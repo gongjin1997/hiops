@@ -366,8 +366,8 @@ export interface CMDBModelRelation {
 
 export interface CMDBModelRequest {
   code: string;
-  description?: unknown;
-  groupName?: unknown;
+  description?: string | null;
+  groupName?: string | null;
   name: string;
 }
 
@@ -422,10 +422,10 @@ export interface CMDBRegionReclassifyRequest {
 }
 
 export interface CMDBTopologyNodeRequest {
-  description?: unknown;
-  level?: unknown;
+  description?: string | null;
+  level?: string | null;
   name: string;
-  parentId?: unknown;
+  parentId?: string | null;
 }
 
 export interface CMDBTopologyNodeResult {
@@ -811,15 +811,15 @@ export interface ConfigItemCandidateListResponse {
 }
 
 export interface ConfigItemCreateRequest {
-  description?: unknown;
+  description?: string | null;
   key: string;
-  labelId?: unknown;
-  name?: unknown;
+  labelId?: string | null;
+  name?: string | null;
   /** @writeOnly */
-  secretValue?: unknown;
-  sensitive?: unknown;
-  type?: unknown;
-  value?: unknown;
+  secretValue?: string | null;
+  sensitive?: boolean | null;
+  type?: string | null;
+  value?: string | null;
 }
 
 export interface ConfigItemHistoryPage {
@@ -853,15 +853,15 @@ export interface ConfigItemRevisionBody {
 }
 
 export interface ConfigItemUpdateRequest {
-  description?: unknown;
+  description?: string | null;
   key: string;
-  labelId?: unknown;
-  name?: unknown;
+  labelId?: string | null;
+  name?: string | null;
   /** @writeOnly */
-  secretValue?: unknown;
-  sensitive?: unknown;
-  type?: unknown;
-  value?: unknown;
+  secretValue?: string | null;
+  sensitive?: boolean | null;
+  type?: string | null;
+  value?: string | null;
 }
 
 export interface ConfigItemWriteResponse {
@@ -895,7 +895,7 @@ export interface ConfigLabelCandidateListResponse {
 }
 
 export interface ConfigLabelCreateRequest {
-  description?: unknown;
+  description?: string | null;
   name: string;
 }
 
@@ -2307,20 +2307,33 @@ export interface ManifestRevision {
 }
 
 export interface MasterDataItem {
-  code?: string;
-  description?: string;
-  id?: string;
-  parentId?: string;
-  sourceName?: string;
-  sourceType?: string;
+  appId: string;
+  childCount: number;
+  code: string;
+  createDate: string;
+  description: string;
+  hostCount: number;
+  id: string;
+  parentId: string;
+  referenceCount: number;
+  ruleCount: number;
+  sourceName: string;
+  sourceType: "enterprise" | "region" | "security_domain";
+  updatedBy: string;
+}
+
+export interface MasterDataPage {
+  items: MasterDataItem[];
+  nextCursor?: string;
+  total: number;
 }
 
 export interface MasterDataWriteRequest {
-  code?: unknown;
-  description?: unknown;
-  parentId?: unknown;
+  code?: string | null;
+  description?: string | null;
+  parentId?: string | null;
   sourceName: string;
-  sourceType: string;
+  sourceType: "enterprise" | "region" | "security_domain";
 }
 
 export interface MasterDataWriteResponse {
@@ -2330,11 +2343,31 @@ export interface MasterDataWriteResponse {
   description: string;
   id: string;
   parentId: string;
-  sourceId: string;
   sourceName: string;
-  sourceParentId: string;
-  sourceType: string;
+  sourceType: "enterprise" | "region" | "security_domain";
   updatedBy: string;
+}
+
+export interface MasterdataMasterDataItem {
+  appId: string;
+  childCount: number;
+  code: string;
+  createDate: string;
+  description: string;
+  hostCount: number;
+  id: string;
+  parentId: string;
+  referenceCount: number;
+  ruleCount: number;
+  sourceName: string;
+  sourceType: "enterprise" | "region" | "security_domain";
+  updatedBy: string;
+}
+
+export interface MasterdataMasterDataPage {
+  items: MasterdataMasterDataItem[];
+  nextCursor?: string;
+  total: number;
 }
 
 export interface MeResponse {
@@ -3142,12 +3175,12 @@ export interface RegionRule {
 export interface RegionRuleInput {
   cidrs?: string[];
   description?: string;
-  enabled?: unknown;
+  enabled?: boolean | null;
   hostnamePatterns?: string[];
-  id?: unknown;
+  id?: string | null;
   labels?: Record<string, string>;
   name: string;
-  priority?: unknown;
+  priority?: number | null;
   targetRegion?: string;
   targetSecurityZone?: string;
   targetTopologyNode?: string;

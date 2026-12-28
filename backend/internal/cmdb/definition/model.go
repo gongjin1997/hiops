@@ -94,7 +94,7 @@ var builtins = map[string]builtin{
 	"m_biz":    layer("业务", "组织架构", "business", "业务拓扑的最上层。", CMDBModelRelation{"m_set", "包含集群"}),
 	"m_set":    layer("集群", "业务拓扑", "cluster", "业务下面的一组模块。", CMDBModelRelation{"m_biz", "属于业务"}, CMDBModelRelation{"m_module", "包含模块"}),
 	"m_module": layer("模块", "业务拓扑", "module", "业务拓扑的最下层。", CMDBModelRelation{"m_set", "属于集群"}),
-	"m_tenant": place("企业", catalog.LevelTenant, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
+	"m_tenant": place("企业", catalog.LevelEnterprise, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
 	"m_region": place("区域", catalog.LevelRegion, "基础数据里的区域，主机按它归类。", CMDBModelRelation{"m_tenant", "属于企业"}, CMDBModelRelation{"m_security_area", "包含安全域"}),
 	"m_security_area": place("安全域", catalog.LevelZone, "基础数据里的安全域，主机按它归类。", CMDBModelRelation{"m_region", "属于区域"},
 		CMDBModelRelation{"m_host", "包含主机"}),
@@ -134,15 +134,7 @@ func place(name, level, description string, relations ...CMDBModelRelation) buil
 		name: name, group: "组织架构",
 		description: description, relations: relations,
 		fields: []CMDBModelField{{"sourceName", "名称", "显示名称"}, {"code", "编码", "对接外部系统用的编码"}, {"parentId", "上级", "上一级的编号"}},
-		count: func(t tally) int {
-			n := 0
-			for _, node := range t.master {
-				if node.Level == level {
-					n++
-				}
-			}
-			return n
-		},
+		count:  func(t tally) int { return len(t.master[level]) },
 	}
 }
 

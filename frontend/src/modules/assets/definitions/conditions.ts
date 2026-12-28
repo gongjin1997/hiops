@@ -28,7 +28,7 @@ export function conditionChoices(
 ): Choices {
   return {
     region: masterPlaces(master, 'region'),
-    securityZone: masterPlaces(master, 'zone'),
+    securityZone: masterPlaces(master, 'security_domain'),
     topologyNode: topologyPlaces(topology),
     lifecycleStatus: statusOptions('hostLifecycle').filter((o) => o.value !== 'retired'),
     channelType: Object.entries(msg.assets.channel).map(([value, label]) => ({ value, label })),

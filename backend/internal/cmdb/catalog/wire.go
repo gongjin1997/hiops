@@ -3,15 +3,12 @@ package catalog
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf16"
 
 	"hiops/internal/httpx"
 
@@ -89,22 +86,6 @@ func BusinessErrorMessage(err error) (string, bool) {
 		return r.message, true
 	}
 	return "", false
-}
-
-func HasText(value string) bool {
-	for _, char := range value {
-		if !unicode.IsSpace(char) || char == '\u00a0' || char == '\u2007' || char == '\u202f' {
-			return true
-		}
-	}
-	return false
-}
-func JavaLength(value string) int { return len(utf16.Encode([]rune(value))) }
-func JavaValue(v any) string {
-	if v == nil {
-		return ""
-	}
-	return fmt.Sprint(v)
 }
 
 func Stamp() string { return time.Now().Format("2006-01-02 15:04:05") }

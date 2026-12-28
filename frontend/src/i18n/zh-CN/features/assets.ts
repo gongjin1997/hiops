@@ -593,10 +593,6 @@ export const assets = {
       noMatch: '没有匹配的分组',
       empty: '还没有基础数据',
       emptyDesc: '企业、区域、安全域在“配置管理 › 基础数据”维护。',
-      levels: { enterprise: '企业', region: '区域', zone: '安全域', other: '其他' } as Record<
-        string,
-        string
-      >,
       code: '编码',
     },
     rules: {

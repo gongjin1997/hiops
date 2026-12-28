@@ -58,14 +58,16 @@ func savedCatalogDoc(t *testing.T, h *sampleproduct.ClusterHarness, doc catalogD
 	if id == "" || doc["appId"] != h.EnvServer().LegacyAppID() {
 		t.Fatal("invalid server identity")
 	}
-	query, action, by, stamp := "SELECT payload FROM config_master_data WHERE id=$1", "config.master_data.save", "updatedBy", "createDate"
+	query, action, by, stamp := `SELECT jsonb_build_object('id',id,'appId',app_id,'sourceName',source_name,'sourceType',source_type,
+ 'parentId',COALESCE(parent_id,''),'code',code,'description',description,'updatedBy',updated_by,'createDate',created_at)
+ FROM config_master_data WHERE id=$1`, "config.master_data.save", "updatedBy", "createDate"
 	if _, label := doc["confId"]; label {
 		query, action, by, stamp = "SELECT payload FROM config_labels WHERE id=$1", "config.label.create", "lastUpdatedBy", "lastUpdatedDate"
 		if len(doc) != 7 || doc["confId"] != id {
 			t.Fatal("wrong label keys")
 		}
-	} else if len(doc) != 11 || doc["sourceId"] != id || doc["parentId"] != doc["sourceParentId"] {
-		t.Fatal("master data aliases")
+	} else if len(doc) != 9 || doc["sourceId"] != nil || doc["sourceParentId"] != nil {
+		t.Fatal("unexpected master data fields")
 	}
 	if _, err := time.Parse(time.RFC3339, doc[stamp].(string)); err != nil {
 		t.Fatal("invalid timestamp")
@@ -75,7 +77,21 @@ func savedCatalogDoc(t *testing.T, h *sampleproduct.ClusterHarness, doc catalogD
 	}
 	var raw []byte
 	var stored catalogDoc
-	if err := h.EnvDB().QueryRowContext(t.Context(), query, id).Scan(&raw); err != nil || json.Unmarshal(raw, &stored) != nil || !reflect.DeepEqual(doc, stored) {
+	if err := h.EnvDB().QueryRowContext(t.Context(), query, id).Scan(&raw); err != nil || json.Unmarshal(raw, &stored) != nil {
+		t.Fatal("missing stored record", err)
+	}
+	if stamp == "createDate" {
+		saved, err := time.Parse(time.RFC3339Nano, stored[stamp].(string))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sent, _ := time.Parse(time.RFC3339Nano, doc[stamp].(string))
+		if !sent.Equal(saved) {
+			t.Fatal("creation timestamp changed")
+		}
+		stored[stamp] = doc[stamp]
+	}
+	if !reflect.DeepEqual(doc, stored) {
 		t.Fatal("response and storage differ")
 	}
 	var count int
@@ -86,7 +102,7 @@ func savedCatalogDoc(t *testing.T, h *sampleproduct.ClusterHarness, doc catalogD
 	}
 }
 
-func TestLabelMasterCompatibilityPostgres(t *testing.T) {
+func TestLabelMasterCreateUpdatePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := catalogURL(h.EnvID)
 	labels, master := base+"/config-center/labels", base+"/master-data"
@@ -106,14 +122,17 @@ func TestLabelMasterCompatibilityPostgres(t *testing.T) {
 	}
 	savedCatalogDoc(t, h, n, "", 1)
 	id := n["id"].(string)
-	for i, parent := range []string{"0", "default", "sample-parent", ""} {
-		x := catalogCall(t, h, "PUT", master+"/"+id, catalogDoc{"sourceName": " 本地节点 ", "sourceType": " Custom.Kind ", "parentId": " " + parent + " ", "code": " X-Y ", "description": " 新说明 "}, 200)
-		if x["id"] != id || x["sourceName"] != "本地节点" || x["sourceType"] != "Custom.Kind" || x["code"] != "X-Y" || x["description"] != "新说明" || x["parentId"] != parent {
-			t.Fatal("update changed an existing input form")
+	p := catalogCall(t, h, "POST", master, catalogDoc{"sourceName": "上级企业", "sourceType": "enterprise"}, 201)
+	for i, parent := range []string{p["id"].(string), ""} {
+		x := catalogCall(t, h, "PUT", master+"/"+id, catalogDoc{"sourceName": " 本地节点 ", "sourceType": " region ", "parentId": " " + parent + " ", "code": " X-Y ", "description": " 新说明 "}, 200)
+		if x["id"] != id || x["sourceName"] != "本地节点" || x["sourceType"] != "region" || x["code"] != "X-Y" || x["description"] != "新说明" || x["parentId"] != parent {
+			t.Fatal("update changed unrelated fields")
+		}
+		if x["createDate"] != n["createDate"] {
+			t.Fatal("PUT reset creation date")
 		}
 		savedCatalogDoc(t, h, x, "", i+2)
 	}
-	t.Log("201, 201, 200, aliases, custom types, parent markers, metadata, stored JSON and audits verified")
 }
 
 func TestLabelMasterRejectedWritesPostgres(t *testing.T) {
@@ -164,7 +183,10 @@ func TestLabelMasterRejectedWritesPostgres(t *testing.T) {
 		reject(method, url, catalogDoc{}, 422, "sourceName", "sourceType")
 		reject(method, url, catalogDoc{"sourceName": nil, "sourceType": nil}, 422, "sourceName", "sourceType")
 		reject(method, url, catalogDoc{"sourceType": "  ", "sourceName": "private-marker"}, 422, "sourceType")
-		reject(method, url, catalogDoc{"sourceType": "private-marker", "sourceName": "　"}, 422, "sourceName")
+		reject(method, url, catalogDoc{"sourceType": "region", "sourceName": "　"}, 422, "sourceName")
+		reject(method, url, catalogDoc{"sourceType": "private-marker", "sourceName": "区域"}, 422, "sourceType")
+		reject(method, url, catalogDoc{"sourceType": "company", "sourceName": "企业"}, 422, "sourceType")
+		reject(method, url, catalogDoc{"sourceType": "region", "sourceName": "区域", "parentId": "missing"}, 422, "parentId")
 		reject(method, url, catalogDoc{"sourceType": " \t", "sourceName": "  ", "description": "private-marker"}, 422, "sourceName", "sourceType")
 		reject(method, url, catalogDoc{"sourceName": "private-marker\x00", "sourceType": "x\x00", "parentId": "x\x00", "description": "x\x00", "code": "x\x00"}, 422, "sourceName", "sourceType", "parentId", "code", "description")
 		reject(method, url, catalogDoc{"sourceName": false}, 400)
@@ -211,9 +233,10 @@ func TestLabelMasterAuthorityPostgres(t *testing.T) {
 	other.EnvID = env.ID
 	a, b := h.EnvDB(), other.EnvDB()
 	global := catalogDoc{"sourceType": "enterprise", "sourceName": "样例企业"}
-	path := "/master-data/shared-record"
-	local := catalogCall(t, h, "PUT", catalogURL(h.EnvID)+path, global, 200)
-	remote := catalogCall(t, &other, "PUT", catalogURL(other.EnvID)+path, catalogDoc{"sourceName": "独立企业", "sourceType": "enterprise"}, 200)
+	local := catalogCall(t, h, "POST", catalogURL(h.EnvID)+"/master-data", global, 201)
+	path := "/master-data/" + local["id"].(string)
+	remote := catalogCall(t, &other, "POST", catalogURL(other.EnvID)+"/master-data", catalogDoc{"sourceName": "独立企业", "sourceType": "enterprise"}, 201)
+	catalogCall(t, &other, "PUT", catalogURL(other.EnvID)+path, global, 404)
 	savedCatalogDoc(t, h, local, "", 1)
 	savedCatalogDoc(t, &other, remote, "", 1)
 	deny := func(user *sampleproduct.ClusterHarness, project string, status int) {
@@ -243,7 +266,7 @@ func TestLabelMasterAuthorityPostgres(t *testing.T) {
 	savedCatalogDoc(t, h, label, uid, 1)
 	n := catalogCall(t, user, "POST", prefix+"/master-data", global, 201)
 	savedCatalogDoc(t, h, n, uid, 1)
-	changed := catalogCall(t, user, "PUT", prefix+path, catalogDoc{"sourceType": "company", "sourceName": "新名称"}, 200)
+	changed := catalogCall(t, user, "PUT", prefix+path, catalogDoc{"sourceType": "enterprise", "sourceName": "新名称"}, 200)
 	savedCatalogDoc(t, h, changed, uid, 1)
 	savedCatalogDoc(t, &other, remote, "", 1)
 	var foreign int
@@ -252,42 +275,34 @@ func TestLabelMasterAuthorityPostgres(t *testing.T) {
 	}
 	h.API("DELETE", member, nil, 200, nil)
 	deny(user, h.EnvID, 404)
-	t.Log("all three: anonymous 401, reader 403, operator 201/201/200, non-member and revoked 404, path-scoped owner, actor and duplicate IDs isolated")
+	t.Log("all three: anonymous 401, reader 403, operator 201/201/200, non-member and revoked 404, path-scoped owner, actor and environment scope isolated")
 }
 
 func TestLabelMasterScopedUpdatePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	own := h.EnvServer().LegacyAppID()
-	for _, key := range []string{"appId", "appid", "envId", "environmentId", "projectId", "legacy", "local"} {
-		doc := catalogDoc{"id": key, "sourceName": "旧记录", "sourceType": "region"}
-		switch key {
-		case "local":
-			doc["appid"] = own
-		case "legacy": // No recorded owner in the current environment.
-		default:
-			doc["appId"] = own
-			doc[key] = "foreign"
-		}
-		raw, err := json.Marshal(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = db.ExecContext(t.Context(), `INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb)`, key, string(raw)); err != nil {
-			t.Fatal(err)
-		}
-		url := catalogURL(h.EnvID) + "/master-data/" + key
-		next := catalogDoc{"sourceName": "更新", "sourceType": "region"}
-		if key == "local" || key == "legacy" {
-			savedCatalogDoc(t, h, catalogCall(t, h, "PUT", url, next, 200), "", 1)
-		} else {
-			before := catalogState(t, db)
-			catalogCall(t, h, "PUT", url, next, 404)
-			if catalogState(t, db) != before {
-				t.Fatal("foreign ownership overwritten")
-			}
-		}
+	base := catalogURL(h.EnvID) + "/master-data/"
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO config_master_data(id,app_id,source_type,source_name,updated_by)
+ VALUES ('local',$1,'region','本地','test'),('foreign','other-app','enterprise','外部','test'),('builtin','cmdb_system','enterprise','内置','test')`, own); err != nil {
+		t.Fatal(err)
 	}
+	next := catalogDoc{"sourceName": "更新", "sourceType": "region"}
+	before := catalogState(t, db)
+	for _, tc := range []struct {
+		id     string
+		status int
+	}{{"missing", 404}, {"foreign", 404}, {"builtin", 409}} {
+		catalogCall(t, h, "PUT", base+tc.id, next, tc.status)
+	}
+	for _, parent := range []string{"foreign", "missing", "local", "0", "default"} {
+		catalogCall(t, h, "PUT", base+"local", catalogDoc{"sourceType": "region", "sourceName": "更新", "parentId": parent}, 422)
+	}
+	catalogCall(t, h, "PUT", base+"local", catalogDoc{"sourceType": "enterprise", "sourceName": "层级错误"}, 422)
+	if before != catalogState(t, db) {
+		t.Fatal("rejected change wrote data or audit")
+	}
+	savedCatalogDoc(t, h, catalogCall(t, h, "PUT", base+"local", next, 200), "", 1)
 }
 
 // PUT replaces the document. Seed a nonempty field before every case so a
@@ -296,7 +311,8 @@ func TestLabelMasterOptionalStringsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	label := catalogDoc{"name": "样例标签", "description": "原说明"}
-	node := catalogDoc{"sourceName": "样例节点", "sourceType": "region", "parentId": "default", "code": "A", "description": "原说明"}
+	parent := catalogCall(t, h, "POST", catalogURL(h.EnvID)+"/master-data", catalogDoc{"sourceType": "enterprise", "sourceName": "测试企业"}, 201)["id"].(string)
+	node := catalogDoc{"sourceName": "样例节点", "sourceType": "region", "parentId": parent, "code": "A", "description": "原说明"}
 	masterFields := []string{"parentId", "code", "description"}
 	for _, op := range []struct {
 		method, path string
@@ -335,6 +351,10 @@ func TestLabelMasterOptionalStringsPostgres(t *testing.T) {
 					case "text":
 						body[key] = " value "
 						want = "value"
+						if key == "parentId" {
+							want = parent
+							body[key] = " " + want + " "
+						}
 					case "invalid":
 						before := catalogState(t, db)
 						for _, bad := range []any{false, 42, []string{"private-marker"}, catalogDoc{"private-marker": true}} {
@@ -351,9 +371,6 @@ func TestLabelMasterOptionalStringsPostgres(t *testing.T) {
 					if result[key] != want {
 						t.Fatalf("%s normalization", mode)
 					}
-					if key == "parentId" && result["sourceParentId"] != want {
-						t.Fatalf("%s parent alias", mode)
-					}
 					for peer, original := range op.seed {
 						if peer != key && result[peer] != original {
 							t.Fatalf("%s changed sibling %s", mode, peer)
@@ -362,5 +379,26 @@ func TestLabelMasterOptionalStringsPostgres(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestMasterDataWriteAuditRollbackPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := catalogURL(h.EnvID) + "/master-data"
+	body := catalogDoc{"sourceName": "保留", "sourceType": "enterprise"}
+	id := catalogCall(t, h, "POST", base, body, 201)["id"].(string)
+	db := h.EnvDB()
+	before := catalogState(t, db)
+	if _, err := h.DB.ExecContext(t.Context(), `CREATE FUNCTION reject_resource_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.action LIKE 'config.master_data.%' THEN RAISE EXCEPTION 'synthetic audit failure'; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER reject_resource BEFORE INSERT ON audit_env_events FOR EACH ROW EXECUTE FUNCTION reject_resource_audit()`); err != nil {
+		t.Fatal(err)
+	}
+	body["sourceName"] = "未提交"
+	catalogCall(t, h, "POST", base, body, 500)
+	catalogCall(t, h, "PUT", base+"/"+id, body, 500)
+	catalogCall(t, h, "DELETE", base+"/"+id, nil, 500)
+	if catalogState(t, db) != before {
+		t.Fatal("partial change after audit failure")
 	}
 }

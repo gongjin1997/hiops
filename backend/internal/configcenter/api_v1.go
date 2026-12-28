@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/audit"
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/configcenter/masterdata"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
@@ -22,26 +23,6 @@ import (
 	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
-
-func init() {
-	registerLabelMasterContracts()
-	openapi.RegisterFragment(openapi.Fragment{
-		Name: "config_center_v1",
-		Schemas: map[string]any{
-			"MasterDataItem": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":          map[string]any{"type": "string"},
-					"sourceType":  map[string]any{"type": "string"},
-					"sourceName":  map[string]any{"type": "string"},
-					"parentId":    map[string]any{"type": "string"},
-					"code":        map[string]any{"type": "string"},
-					"description": map[string]any{"type": "string"},
-				},
-			},
-		},
-	})
-}
 
 type ConfigLabelCreateRequest struct {
 	Name        string `json:"name" label:"标签名称" required:"true" minLength:"1" pattern:"\\S"`
@@ -57,29 +38,9 @@ type ConfigLabelCreateResponse struct {
 	LastUpdatedDate string `json:"lastUpdatedDate" label:"更新时间"`
 }
 
-type MasterDataWriteRequest struct {
-	SourceName  string `json:"sourceName" label:"基础数据名称" required:"true" minLength:"1" pattern:"\\S"`
-	SourceType  string `json:"sourceType" label:"基础数据类型" required:"true" minLength:"1" pattern:"\\S"`
-	ParentID    string `json:"parentId" label:"上级节点编号"`
-	Code        string `json:"code" label:"编码"`
-	Description string `json:"description" label:"说明"`
-}
-
-type MasterDataWriteResponse struct {
-	MasterDataWriteRequest
-	ID             string `json:"id" label:"节点编号"`
-	SourceID       string `json:"sourceId" label:"基础数据编号"`
-	SourceParentID string `json:"sourceParentId" label:"上级基础数据编号"`
-	AppID          string `json:"appId" label:"应用编号"`
-	UpdatedBy      string `json:"updatedBy" label:"更新人编号"`
-	CreateDate     string `json:"createDate" label:"写入时间"`
-}
-
-// Reflect once so POST and PUT share the same component names and the
-// existing read model stays independent of the actual write response.
-func registerLabelMasterContracts() {
+func init() {
 	schemas := map[string]any{}
-	for _, req := range []any{ConfigLabelCreateRequest{}, MasterDataWriteRequest{}} {
+	for _, req := range []any{ConfigLabelCreateRequest{}, masterdata.MasterDataWriteRequest{}} {
 		openapi.ReflectSchema(req, schemas)
 	}
 	// A fresh request decodes null into the zero string. Limit this union
@@ -98,8 +59,9 @@ func registerLabelMasterContracts() {
 	optionalText("ConfigLabelCreateRequest", emptyText, "description")
 	optionalText("MasterDataWriteRequest", emptyText+"PUT 更新时这三种输入都会清空原值。", "parentId", "code", "description")
 	openapi.ReflectSchema(ConfigLabelCreateResponse{}, schemas)
-	openapi.ReflectSchema(MasterDataWriteResponse{}, schemas)
-	for name, date := range map[string]string{"ConfigLabelCreateResponse": "lastUpdatedDate", "MasterDataWriteResponse": "createDate"} {
+	openapi.ReflectSchema(masterdata.MasterDataWriteResponse{}, schemas)
+	openapi.ReflectSchema(masterdata.MasterDataPage{}, schemas)
+	for name, date := range map[string]string{"ConfigLabelCreateResponse": "lastUpdatedDate", "MasterDataWriteResponse": "createDate", "MasterDataItem": "createDate"} {
 		model := schemas[name].(map[string]any)
 		fields := model["properties"].(map[string]any)
 		model["required"] = slices.Sorted(maps.Keys(fields))
@@ -117,8 +79,6 @@ func registerLabelMasterContracts() {
 	})
 }
 
-// Preserve existing trimming and free-form types. Reject invalid PostgreSQL
-// text before it reaches the JSONB write, without reflecting user values.
 func labelMasterField(fe *httpx.FieldErrors, field, label, value string, required bool) string {
 	value = strings.TrimSpace(value)
 	if required && value == "" {
@@ -174,19 +134,12 @@ func (a V1API) RegisterRoutes(m *http.ServeMux) {
 	reg(http.MethodPost, "/config-center/items/{id}/reveal", perm.PermConfigItemReveal, "按权限解密查看单个敏感配置项明文并写审计", a.handleRevealItem)
 	a.registerCandidateRoutes(m)
 
-	// Master Data (single source: config_master_data)
-	reg(http.MethodGet, "/master-data", perm.PermConfigItemRead, "查询环境基础数据（企业/区域/安全域）", func(w http.ResponseWriter, r *http.Request) {
+	register(http.MethodGet, "/master-data", perm.PermConfigItemRead, "查询环境基础数据（企业/区域/安全域）", func(w http.ResponseWriter, r *http.Request) {
 		masterdata.ServePaged(w, r, a.ProjectAuth, a.OpenEnvDB)
-	})
-	register(http.MethodPost, "/master-data", perm.PermConfigMasterdataWrite, "新建基础数据节点", a.handleUpsertMasterData, MasterDataWriteRequest{}, MasterDataWriteResponse{})
-	register(http.MethodPut, "/master-data/{id}", perm.PermConfigMasterdataWrite, "更新基础数据节点", a.handleUpsertMasterData, MasterDataWriteRequest{}, MasterDataWriteResponse{})
-	reg(http.MethodDelete, "/master-data/{id}", perm.PermConfigMasterdataWrite, "删除基础数据节点", func(w http.ResponseWriter, r *http.Request) {
-		masterdata.ServeDelete(w, r, masterdata.DeleteDeps{
-			ProjectAuth: a.ProjectAuth,
-			OpenEnvDB:   a.OpenEnvDB,
-			RecordAudit: a.recordAudit,
-		})
-	})
+	}, nil, masterdata.MasterDataPage{})
+	register(http.MethodPost, "/master-data", perm.PermConfigMasterdataWrite, "新建基础数据节点", a.handleMasterDataChange, masterdata.MasterDataWriteRequest{}, masterdata.MasterDataWriteResponse{})
+	register(http.MethodPut, "/master-data/{id}", perm.PermConfigMasterdataWrite, "更新基础数据节点", a.handleMasterDataChange, masterdata.MasterDataWriteRequest{}, masterdata.MasterDataWriteResponse{})
+	reg(http.MethodDelete, "/master-data/{id}", perm.PermConfigMasterdataWrite, "删除基础数据节点", a.handleMasterDataChange)
 }
 
 func (a V1API) recordAudit(ctx context.Context, envID string, actor httpx.Actor, action, resourceID string, detail map[string]any) {
@@ -875,28 +828,32 @@ func (a V1API) handleRevealItem(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"id": id, "key": doc["key"], "value": plain})
 }
 
-func (a V1API) handleUpsertMasterData(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+func (a V1API) handleMasterDataChange(w http.ResponseWriter, r *http.Request) {
+	api := catalog.API{ProjectAuth: a.ProjectAuth, OpenEnvDB: a.OpenEnvDB}
+	scope, ok := api.Edit(w, r)
 	if !ok {
 		return
 	}
-	envID := r.PathValue("environment")
-	envDB, appID, err := a.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var in MasterDataWriteRequest
-	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
-		return
-	}
+	var in masterdata.MasterDataWriteRequest
 	var fe httpx.FieldErrors
-	in.SourceName = labelMasterField(&fe, "sourceName", "基础数据名称", in.SourceName, true)
-	in.SourceType = labelMasterField(&fe, "sourceType", "基础数据类型", in.SourceType, true)
-	in.ParentID = labelMasterField(&fe, "parentId", "上级节点编号", in.ParentID, false)
-	in.Code = labelMasterField(&fe, "code", "编码", in.Code, false)
-	in.Description = labelMasterField(&fe, "description", "说明", in.Description, false)
-	id := labelMasterField(&fe, "id", "基础数据编号", r.PathValue("id"), r.Method == http.MethodPut)
+	if r.Method != http.MethodDelete {
+		if !httpx.DecodeLimit(w, r, &in, 64<<10) {
+			return
+		}
+		in.SourceName = labelMasterField(&fe, "sourceName", "基础数据名称", in.SourceName, true)
+		in.SourceType = labelMasterField(&fe, "sourceType", "基础数据类型", in.SourceType, true)
+		in.ParentID = labelMasterField(&fe, "parentId", "上级节点编号", in.ParentID, false)
+		in.Code = labelMasterField(&fe, "code", "编码", in.Code, false)
+		in.Description = labelMasterField(&fe, "description", "说明", in.Description, false)
+		switch in.SourceType {
+		case "", catalog.LevelEnterprise, catalog.LevelRegion, catalog.LevelZone:
+		default:
+			if isValidConfigItemPGText(in.SourceType) {
+				fe.Add("sourceType", "请选择企业、区域或安全域")
+			}
+		}
+	}
+	id := labelMasterField(&fe, "id", "基础数据编号", r.PathValue("id"), r.Method != http.MethodPost)
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
@@ -906,35 +863,15 @@ func (a V1API) handleUpsertMasterData(w http.ResponseWriter, r *http.Request) {
 		id = store.UID()
 		status = http.StatusCreated
 	}
-	payload := MasterDataWriteResponse{
-		MasterDataWriteRequest: in, SourceID: id, ID: id, SourceParentID: in.ParentID,
-		AppID: appID, UpdatedBy: actor.ID, CreateDate: time.Now().UTC().Format(time.RFC3339),
-	}
-	raw, err := json.Marshal(payload)
-	if err != nil {
-		httpx.InternalError(w, err)
+	node := masterdata.MasterDataWriteResponse{MasterDataWriteRequest: in, ID: id, AppID: scope.App, UpdatedBy: scope.Actor.ID}
+	if !scope.Write(w, r, "基础数据节点不存在", func(tx *sql.Tx) error {
+		return masterdata.Change(r, tx, scope, &node)
+	}) {
 		return
 	}
-	// Enforce explicit ownership in the upsert itself. Older local rows may
-	// lack ownership fields or use the alternate application spelling.
-	result, err := envDB.ExecContext(r.Context(), `INSERT INTO config_master_data AS current_node(id, payload) VALUES($1, $2::jsonb)
-ON CONFLICT(id) DO UPDATE SET payload=EXCLUDED.payload
- WHERE COALESCE(current_node.payload->'appId','null') IN ('null','""',EXCLUDED.payload->'appId')
- AND COALESCE(current_node.payload->'appid','null') IN ('null','""',EXCLUDED.payload->'appId')
- AND COALESCE(current_node.payload->'envId','null') IN ('null','""',to_jsonb($3::text))
- AND COALESCE(current_node.payload->'environmentId','null') IN ('null','""',to_jsonb($3::text))
- AND COALESCE(current_node.payload->'projectId','null') IN ('null','""',to_jsonb($3::text))`, id, string(raw), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
+	if r.Method == http.MethodDelete {
+		httpx.WriteJSON(w, status, map[string]any{"deleted": true, "id": id})
 		return
 	}
-	if n, err := result.RowsAffected(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	} else if n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "config.master_data.save", id, map[string]any{"sourceType": in.SourceType, "sourceName": in.SourceName})
-	httpx.WriteJSON(w, status, payload)
+	httpx.WriteJSON(w, status, node)
 }

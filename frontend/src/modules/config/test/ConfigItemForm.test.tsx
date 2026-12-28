@@ -151,20 +151,17 @@ const ready = () => waitFor(() => expect(field('key')).toBeTruthy())
 
 it('未知类型不转成字符串，旧标签回退 confId，未挂载值不清空，明确清空有效', () => {
   const old = initialItem(plain)!
-  expect(
-    itemBody(
-      {
-        key: ' routing ',
-        sensitive: 1,
-        description: {},
-        value: false,
-        labelId: [],
-        name: marker,
-        type: 1,
-      },
-      old,
-    ),
-  ).toEqual({
+  const malformed = {
+    key: ' routing ',
+    sensitive: 1,
+    description: {},
+    value: false,
+    labelId: [],
+    name: marker,
+    type: 1,
+  }
+  // @ts-expect-error 非法控件值也要在运行时被拦住。
+  expect(itemBody(malformed, old)).toEqual({
     key: 'routing',
     labelId: 'old',
     sensitive: false,
@@ -181,6 +178,7 @@ it('未知类型不转成字符串，旧标签回退 confId，未挂载值不清
     value: '',
     secretValue: '',
   })
+  // @ts-expect-error 数组不能作为敏感值写入。
   expect(itemBody({ key: 'a', sensitive: true, value: marker, secretValue: [] }).secretValue).toBe(
     '',
   )

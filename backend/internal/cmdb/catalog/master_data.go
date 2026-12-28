@@ -3,7 +3,6 @@ package catalog
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"maps"
 	"slices"
 	"strings"
@@ -11,218 +10,93 @@ import (
 	"hiops/internal/store"
 )
 
-// MasterDataNode represents a normalized enterprise/region/security_domain node read
-// directly from the single master-data store (config_master_data).
-type MasterDataNode struct {
-	SourceID     string
-	SourceName   string
-	Code         string
-	ParentID     string
-	GrandID      string
-	Level        string // LevelTenant、LevelRegion、LevelZone，或者空
-	EnterpriseID string
-	RegionID     string
-}
+// MasterData 按层级和编号索引当前环境的资源分组。
+type MasterData map[string]map[string]*MasterDataNode
 
-// MasterData 是一个环境的企业、区域、安全域。一次读完再查，避免一台主机查一遍库。
-type MasterData []MasterDataNode
+type MasterDataNode struct {
+	ID, Name, Code         string
+	EnterpriseID, RegionID string
+}
 
 const (
-	LevelTenant = "m_tenant"
-	LevelRegion = "m_region"
-	LevelZone   = "m_security_area"
+	LevelEnterprise = "enterprise"
+	LevelRegion     = "region"
+	LevelZone       = "security_domain"
 )
 
-func masterDataRawCode(payload Doc) string {
-	if obj, ok := payload["sourceObj"].(map[string]any); ok {
-		if v := strings.TrimSpace(JavaValue(obj["data"])); v != "" {
-			return v
-		}
-	}
-	if v := strings.TrimSpace(payload.Str("account_id")); v != "" {
-		return v
-	}
-	// The environment master-data API stores code directly. Preserve the
-	// precedence of recorded values on rows imported from earlier versions.
-	if v := strings.TrimSpace(payload.Str("code")); v != "" {
-		return v
-	}
-	return strings.TrimSpace(payload.Str("sourceName"))
-}
-
-func masterDataLevel(sourceType, parentID string) string {
-	switch strings.ToLower(strings.TrimSpace(sourceType)) {
-	case "enterprise", "tenant", "company":
-		return "m_tenant"
-	case "region":
-		return "m_region"
-	case "security_domain", "security_area", "security_zone":
-		return "m_security_area"
-	case "account":
-		return ""
-	default:
-		if strings.TrimSpace(parentID) == "default" {
-			return "m_tenant"
-		}
-		return ""
-	}
-}
-
-// LoadMasterData 读出当前应用能用的基础数据，并算好每个节点属于哪个企业、哪个区域。
+// LoadMasterData 与配置中心共用同一张表。主机列表按编号查，不逐台遍历资源树。
 func LoadMasterData(ctx context.Context, q Reader, app string) (MasterData, error) {
-	query := `SELECT id, payload FROM config_master_data WHERE true`
-	args := []any{}
-	if HasText(app) {
-		query += ` AND (payload->>'appId' IN ('cmdb_system',$1) OR coalesce(payload->>'appId','')='')`
-		args = append(args, app)
-	}
-	query += ` ORDER BY sequence ASC, id ASC LIMIT 9999`
-	rows, err := q.QueryContext(ctx, query, args...)
+	rows, err := q.QueryContext(ctx, `SELECT id,source_name,code,source_type,COALESCE(parent_id,'')
+ FROM config_master_data WHERE app_id IN ($1,$2)`, app, SystemApp)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
-	nodes := make([]MasterDataNode, 0)
-	byID := make(map[string]int)
+	tree := MasterData{LevelEnterprise: {}, LevelRegion: {}, LevelZone: {}}
 	for rows.Next() {
-		var id string
-		var raw []byte
-		if err = rows.Scan(&id, &raw); err != nil {
+		var n MasterDataNode
+		var level, parent string
+		if err := rows.Scan(&n.ID, &n.Name, &n.Code, &level, &parent); err != nil {
 			return nil, err
 		}
-		var payload Doc
-		if err = json.Unmarshal(raw, &payload); err != nil {
-			return nil, err
+		switch level {
+		case LevelEnterprise:
+			n.EnterpriseID = n.ID
+		case LevelRegion:
+			n.RegionID, n.EnterpriseID = n.ID, parent
+		case LevelZone:
+			n.RegionID = parent
 		}
-		sourceID := strings.TrimSpace(payload.Str("sourceId"))
-		if sourceID == "" {
-			sourceID = id
-		}
-		parentID := strings.TrimSpace(payload.Str("sourceParentId"))
-		grandID := strings.TrimSpace(payload.Str("sourceGrandId"))
-		sourceType := strings.TrimSpace(payload.Str("sourceType"))
-		node := MasterDataNode{
-			SourceID:   sourceID,
-			SourceName: strings.TrimSpace(payload.Str("sourceName")),
-			Code:       masterDataRawCode(payload),
-			ParentID:   parentID,
-			GrandID:    grandID,
-			Level:      masterDataLevel(sourceType, parentID),
-		}
-		if node.SourceName == "" {
-			node.SourceName = node.Code
-		}
-		byID[sourceID] = len(nodes)
-		nodes = append(nodes, node)
+		tree[level][n.ID] = &n
 	}
-	if err = rows.Err(); err != nil {
+	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-
-	// Resolve effective enterprise and region ancestry (supporting both 3-level
-	// enterprise -> region -> security_domain and 4-level enterprise -> account -> region -> security_domain).
-	findAncestor := func(startID, wantLevel string) string {
-		cur := startID
-		visited := map[string]bool{}
-		for cur != "" && cur != "default" && !visited[cur] {
-			visited[cur] = true
-			idx, ok := byID[cur]
-			if !ok {
-				break
-			}
-			n := nodes[idx]
-			if n.Level == wantLevel {
-				return n.SourceID
-			}
-			if n.ParentID != "" && n.ParentID != "default" {
-				cur = n.ParentID
-			} else {
-				cur = n.GrandID
-			}
-		}
-		return ""
-	}
-	for i := range nodes {
-		switch nodes[i].Level {
-		case "m_tenant":
-			nodes[i].EnterpriseID = nodes[i].SourceID
-		case "m_region":
-			ent := findAncestor(nodes[i].ParentID, "m_tenant")
-			if ent == "" && nodes[i].GrandID != "" {
-				ent = findAncestor(nodes[i].GrandID, "m_tenant")
-			}
-			if ent == "" && nodes[i].ParentID != "" && nodes[i].ParentID != "default" {
-				ent = nodes[i].ParentID
-			}
-			nodes[i].EnterpriseID = ent
-			nodes[i].RegionID = nodes[i].SourceID
-		case "m_security_area":
-			reg := findAncestor(nodes[i].ParentID, "m_region")
-			if reg == "" && nodes[i].ParentID != "" && nodes[i].ParentID != "default" {
-				reg = nodes[i].ParentID
-			}
-			nodes[i].RegionID = reg
-			ent := findAncestor(nodes[i].ParentID, "m_tenant")
-			if ent == "" && nodes[i].GrandID != "" {
-				ent = findAncestor(nodes[i].GrandID, "m_tenant")
-			}
-			nodes[i].EnterpriseID = ent
+	for _, zone := range tree[LevelZone] {
+		if region := tree[LevelRegion][zone.RegionID]; region != nil {
+			zone.EnterpriseID = region.EnterpriseID
 		}
 	}
-	return nodes, nil
+	return tree, nil
 }
 
-// Find 按编号找一个节点；编号找不到时按编码或名称找，只有一个对得上才算。
+// Find 优先按编号查找。导入时也可用唯一的名称或编码。
 func (m MasterData) Find(level, value string) *MasterDataNode {
-	if value = strings.TrimSpace(value); value == "" {
-		return nil
+	value = strings.TrimSpace(value)
+	if n := m[level][value]; n != nil || value == "" {
+		return n
 	}
-	var byLabel []*MasterDataNode
-	for i := range m {
-		node := &m[i]
-		if node.Level != level {
-			continue
-		}
-		if node.SourceID == value {
-			return node
-		}
-		if node.Code == value || node.SourceName == value {
-			byLabel = append(byLabel, node)
+	return uniqueMatch(m[level], value, "")
+}
+
+func uniqueMatch(nodes map[string]*MasterDataNode, value, region string) *MasterDataNode {
+	var hit *MasterDataNode
+	for _, n := range nodes {
+		if (region == "" || n.RegionID == region) && (n.Name == value || n.Code == value) {
+			if hit != nil {
+				return nil
+			}
+			hit = n
 		}
 	}
-	if len(byLabel) != 1 {
-		return nil
-	}
-	return byLabel[0]
+	return hit
 }
 
 // Names 列出某一级全部节点的名称，按名称排好，重名的只列一次。
 func (m MasterData) Names(level string) []string {
-	var names []string
-	for _, node := range m {
-		if node.Level == level && node.SourceName != "" {
-			names = append(names, node.SourceName)
-		}
+	names := make([]string, 0, len(m[level]))
+	for _, n := range m[level] {
+		names = append(names, n.Name)
 	}
 	slices.Sort(names)
 	return slices.Compact(names)
 }
 
-// FindIn 在一个区域里按名称找安全域。不同区域的安全域常常同名。
 func (m MasterData) FindIn(region, name string) *MasterDataNode {
-	at := slices.IndexFunc(m, func(n MasterDataNode) bool {
-		return n.Level == LevelZone && n.RegionID == region && (n.SourceName == name || n.Code == name)
-	})
-	if region == "" || at < 0 {
+	if region == "" || name == "" {
 		return nil
 	}
-	return &m[at]
-}
-
-// Has 表示这个环境有没有启用这一级基础数据。没启用时允许手写。
-func (m MasterData) Has(level string) bool {
-	return slices.ContainsFunc(m, func(n MasterDataNode) bool { return n.Level == level })
+	return uniqueMatch(m[LevelZone], name, region)
 }
 
 // 主机上记区域和安全域的字段。换归属时整组换掉，不留下上一个区域的编码或名称。
@@ -233,7 +107,7 @@ var (
 
 // RegionFields 是主机归到一个区域时要写的字段。
 func (m MasterData) RegionFields(region *MasterDataNode) map[string]any {
-	fields := map[string]any{"region_id": region.SourceID, "region_code": region.Code, "region_name": region.SourceName}
+	fields := map[string]any{"region_id": region.ID, "region_code": region.Code, "region_name": region.Name}
 	if region.EnterpriseID != "" {
 		fields["enterprise_id"] = region.EnterpriseID
 	}
@@ -243,38 +117,15 @@ func (m MasterData) RegionFields(region *MasterDataNode) map[string]any {
 // ZoneFields 是主机归到一个安全域时要写的字段，不含安全域所在的区域。
 func (m MasterData) ZoneFields(zone *MasterDataNode) map[string]any {
 	return map[string]any{
-		"security_area_id": zone.SourceID, "security_area": zone.SourceID, "security_area_code": zone.Code,
-		"group_id": zone.SourceID, "group_name": zone.SourceName,
+		"security_area_id": zone.ID, "security_area": zone.ID, "security_area_code": zone.Code,
+		"group_id": zone.ID, "group_name": zone.Name,
 	}
 }
 
-// SeedIdleMasterDataGroup runs once in the transaction that creates the environment.
+// SeedIdleMasterDataGroup 在环境建表事务中写入内置分组。
 func SeedIdleMasterDataGroup(ctx context.Context, tx *sql.Tx) error {
-	id := store.UID()
-	now := Stamp()
-	metaDoc := Doc{
-		"sourceId":         id,
-		"sourceName":       "空闲分组",
-		"appId":            SystemApp,
-		"sourceType":       "enterprise",
-		"isUsed":           "yes",
-		"isShare":          "yes",
-		"sourceParentId":   "default",
-		"sourceParentCode": "default",
-		"sourceGrandId":    "",
-		"sourceGrandCode":  "",
-		"sourceObj":        Doc{"data": "free_group"},
-		"type":             "0",
-		"createBy":         "system",
-		"createDate":       now,
-		"lastUpdateBy":     "system",
-		"lastUpdateDate":   now,
-	}
-	raw, err := json.Marshal(metaDoc)
-	if err != nil {
-		return err
-	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(id,payload) VALUES($1,$2::jsonb)`, id, raw)
+	_, err := tx.ExecContext(ctx, `INSERT INTO config_master_data (id,app_id,source_type,source_name,code,updated_by)
+ VALUES ($1,$2,'enterprise','空闲分组','free_group','system')`, store.UID(), SystemApp)
 	return err
 }
 
@@ -301,7 +152,7 @@ func (m MasterData) Normalize(host Doc) {
 	if region := pick(LevelRegion, "region_id", "region_code"); region != nil {
 		maps.Copy(host, m.RegionFields(region))
 	}
-	if tenant := pick(LevelTenant, "enterprise_id"); tenant != nil {
-		host["enterprise_id"] = tenant.SourceID
+	if tenant := pick(LevelEnterprise, "enterprise_id"); tenant != nil {
+		host["enterprise_id"] = tenant.ID
 	}
 }

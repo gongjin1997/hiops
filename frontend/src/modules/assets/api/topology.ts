@@ -10,7 +10,8 @@ import type {
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { api, enc, itemsOf } from '@/lib/request/client'
-import { loadTreePages } from '../treePages'
+import { loadTreePages } from '@/lib/query/tree'
+import M from '../treeMessages.json'
 import { assetKeys } from './keys'
 
 export type TopologyNode = CMDBTopologyNodeResult
@@ -21,7 +22,7 @@ export const useTopology = (env: string, enabled = true) =>
     queryKey: assetKeys.topology(env),
     enabled,
     queryFn: ({ signal }) =>
-      loadTreePages<TopologyNode>((cursor) =>
+      loadTreePages<TopologyNode>(M.changed, (cursor) =>
         api.get<CMDBTopologyPage>(envApi(env, '/cmdb/topology'), {
           signal,
           query: { cursor, limit: 200 },
@@ -50,51 +51,8 @@ export const updateTopologyNode = (
 export const deleteTopologyNode = (env: string, id: string) =>
   api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`))
 
-/** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
-export interface MasterDataItem {
-  id: string
-  appId?: string
-  sourceId?: string
-  sourceType?: string
-  sourceName?: string
-  sourceParentId?: string
-  parentId?: string
-  sourceObj?: { data?: unknown }
-  code?: string
-  description?: string
-}
-
-export type MasterLevel = 'enterprise' | 'region' | 'zone' | 'other'
-
-export function masterLevel(t: string | undefined): MasterLevel {
-  switch (typeof t === 'string' ? t.trim().toLowerCase() : '') {
-    case 'enterprise':
-    case 'tenant':
-    case 'company':
-      return 'enterprise'
-    case 'region':
-      return 'region'
-    case 'security_domain':
-    case 'security_area':
-    case 'security_zone':
-      return 'zone'
-    default:
-      return 'other'
-  }
-}
-
-export const useMasterData = (env: string, enabled = true) =>
-  useQuery({
-    queryKey: assetKeys.masterData(env),
-    enabled,
-    queryFn: ({ signal }) =>
-      loadTreePages<MasterDataItem>((cursor) =>
-        api.get(envApi(env, '/master-data'), { signal, query: { cursor, limit: 200 } }),
-      ),
-    select: (d) => itemsOf(d),
-    staleTime: 60_000,
-    retry: false,
-  })
+export type { MasterDataItem } from '@/api/schema'
+export { useMasterData } from '@/lib/query/tree'
 
 export interface RegionRule {
   id: string

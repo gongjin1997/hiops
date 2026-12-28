@@ -67,23 +67,19 @@ func (b belonging) resolve(in places) (placement, error) {
 	if b.region != nil && *b.region != "" {
 		if region = p.master.Find(catalog.LevelRegion, *b.region); region != nil {
 			p.regionFields = p.master.RegionFields(region)
-		} else if p.master.Has(catalog.LevelRegion) {
-			fields.Add("regionId", "区域在基础数据中不存在")
 		} else {
-			p.regionFields = map[string]any{"region_code": *b.region}
+			fields.Add("regionId", "区域在基础数据中不存在或不唯一")
 		}
 	}
 	if b.zone != nil && *b.zone != "" {
 		p.zoneNode = p.master.Find(catalog.LevelZone, *b.zone)
 		if p.zoneNode == nil && region != nil {
-			p.zoneNode = p.master.FindIn(region.SourceID, *b.zone)
+			p.zoneNode = p.master.FindIn(region.ID, *b.zone)
 		}
 		switch {
-		case p.zoneNode == nil && p.master.Has(catalog.LevelZone):
-			fields.Add("securityZoneId", "安全域在基础数据中不存在")
 		case p.zoneNode == nil:
-			p.zoneFields = map[string]any{"group_id": *b.zone, "security_area": *b.zone}
-		case region != nil && p.zoneNode.RegionID != "" && p.zoneNode.RegionID != region.SourceID:
+			fields.Add("securityZoneId", "安全域在基础数据中不存在或不唯一")
+		case region != nil && p.zoneNode.RegionID != "" && p.zoneNode.RegionID != region.ID:
 			fields.Add("securityZoneId", "安全域不在所选区域里")
 		default:
 			p.zoneFields = p.master.ZoneFields(p.zoneNode)

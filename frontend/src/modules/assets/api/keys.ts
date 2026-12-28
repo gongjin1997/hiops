@@ -1,15 +1,15 @@
 // 资产管理的查询键。主机列表的键是单台主机、使用登记的前缀：主机一变，这几处一起刷新。
 import { groupListKey, hostListKey } from '@/lib/query/hosts'
+import { assetKey } from '@/lib/query/tree'
 
 export const assetKeys = {
   /** 资产管理的全部查询。一台主机变了，拓扑计数、动态分组命中、进程和节点都可能跟着变 */
-  all: (env: string) => [env, 'assets'] as const,
+  all: assetKey,
   hosts: hostListKey,
   host: (env: string, id: string) => [env, 'assets', 'hosts', id] as const,
   hostUsage: (env: string, id: string) => [env, 'assets', 'hosts', id, 'usage'] as const,
   history: (env: string, id: string) => [env, 'assets', 'history', id] as const,
   topology: (env: string) => [env, 'assets', 'topology'] as const,
-  masterData: (env: string) => [env, 'assets', 'master-data'] as const,
   regionRules: (env: string) => [env, 'assets', 'region-rules'] as const,
   processes: (env: string) => [env, 'assets', 'processes'] as const,
   groups: groupListKey,

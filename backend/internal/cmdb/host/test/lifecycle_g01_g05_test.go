@@ -463,7 +463,7 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 		"code":       "sec-core",
 	}, http.StatusCreated, &zone)
 
-	// 3. Valid create referencing master-data sourceIds with explicit lifecycleStatus="planned".
+	// 3. Valid create referencing master-data IDs with explicit lifecycleStatus="planned".
 	var hPlanned host.HostAssetView
 	doHostJSON(t, h, http.MethodPost, hostsURL, map[string]any{
 		"hostName":        "app-node-01",

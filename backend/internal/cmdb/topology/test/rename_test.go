@@ -238,7 +238,7 @@ func TestTopologyRenameConcurrencyPostgres(t *testing.T) {
 	result := make(chan int, 2)
 	for i := 1; i <= 2; i++ {
 		queueRename(t, ctx, h, id, i, result)
-		waitTopologyQueue(t, ctx, gate, result, i)
+		assettest.WaitCatalogQueue(t, ctx, gate, result, i)
 	}
 	if err = gate.Commit(); err != nil {
 		t.Fatal(err)
@@ -277,7 +277,7 @@ func TestTopologyRenameAfterWaitPostgres(t *testing.T) {
 			}
 			done := make(chan int, 1)
 			queueRename(t, ctx, member, id, 1, done)
-			waitTopologyQueue(t, ctx, gate, done, 1)
+			assettest.WaitCatalogQueue(t, ctx, gate, done, 1)
 			want := "old"
 			switch tc.name {
 			case "owner":

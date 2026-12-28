@@ -72,7 +72,7 @@ func checkLabelMasterContracts(t *testing.T, specs []httpx.RouteSpec, doc openap
 		"ConfigLabelCreateRequest":  {"name", "description"},
 		"ConfigLabelCreateResponse": {"id", "confId", "name", "description", "appId", "lastUpdatedBy", "lastUpdatedDate"},
 		"MasterDataWriteRequest":    {"sourceName", "sourceType", "code", "parentId", "description"},
-		"MasterDataWriteResponse":   {"id", "sourceId", "sourceName", "sourceType", "parentId", "sourceParentId", "code", "description", "appId", "updatedBy", "createDate"},
+		"MasterDataWriteResponse":   {"id", "sourceName", "sourceType", "parentId", "code", "description", "appId", "updatedBy", "createDate"},
 	} {
 		schema := doc.Components.Schemas[model].(catalogDoc)
 		props := schema["properties"].(catalogDoc)
@@ -96,8 +96,8 @@ func checkLabelMasterContracts(t *testing.T, specs []httpx.RouteSpec, doc openap
 			} else if p["type"] != "string" {
 				t.Errorf("%s.%s must remain string", model, key)
 			}
-			if key == "sourceType" && p["enum"] != nil {
-				t.Fatal("custom types excluded")
+			if key == "sourceType" && !reflect.DeepEqual(p["enum"], []any{"enterprise", "region", "security_domain"}) {
+				t.Fatalf("unexpected master data kinds: %v", p["enum"])
 			}
 			if (key == "createDate" || key == "lastUpdatedDate") && p["format"] != "date-time" {
 				t.Fatal("timestamp format")

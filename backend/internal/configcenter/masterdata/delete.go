@@ -3,394 +3,143 @@ package masterdata
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 
+	"hiops/internal/audit"
+	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
-	"hiops/internal/iam/token"
-	"hiops/internal/store"
+	"hiops/internal/iam/perm"
 
 	"github.com/lib/pq"
 )
 
-// DeleteDeps wires the environment/control DB handles and audit callback for
-// DELETE /api/v1/environments/{environment}/master-data/{id}.
-type DeleteDeps struct {
-	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
-	RecordAudit func(ctx context.Context, envID string, actor httpx.Actor, action, resourceID string, detail map[string]any)
-}
-
-// ReferenceCounts summarizes full-table references blocking deletion of a
-// master-data node.
-type ReferenceCounts struct {
-	Children int
-	Hosts    int
-	Rules    int
-}
-
-func (c ReferenceCounts) TotalRefs() int {
-	return c.Hosts + c.Rules
-}
-
-func (c ReferenceCounts) Blocked() bool {
-	return c.Children > 0 || c.Hosts > 0 || c.Rules > 0
-}
-
-type nodeLookupKey struct {
-	Idx       int      `json:"idx"`
-	ID        string   `json:"id"`
-	IDKeys    []string `json:"id_keys"`
-	MatchVals []string `json:"match_vals"`
-}
-
-func trimmedStringField(doc map[string]any, key string) string {
-	if doc == nil {
-		return ""
-	}
-	s, ok := doc[key].(string)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(s)
-}
-
-func extractNodeKeys(id string, doc map[string]any) (idKeys, matchVals []string) {
-	addUnique := func(dst *[]string, seen map[string]bool, raw string) {
-		v := strings.TrimSpace(raw)
-		if v == "" || seen[v] {
-			return
-		}
-		seen[v] = true
-		*dst = append(*dst, v)
-	}
-	seenID := map[string]bool{}
-	seenVal := map[string]bool{}
-
-	sourceID := trimmedStringField(doc, "sourceId")
-	code := trimmedStringField(doc, "code")
-	var objCode string
-	if obj, ok := doc["sourceObj"].(map[string]any); ok {
-		objCode = trimmedStringField(obj, "data")
-	}
-
-	addUnique(&idKeys, seenID, id)
-	addUnique(&idKeys, seenID, sourceID)
-
-	addUnique(&matchVals, seenVal, id)
-	addUnique(&matchVals, seenVal, sourceID)
-	addUnique(&matchVals, seenVal, code)
-	addUnique(&matchVals, seenVal, objCode)
-	return idKeys, matchVals
-}
-
-func isSystemMasterDataDoc(doc map[string]any) bool {
-	return trimmedStringField(doc, "appId") == "cmdb_system" || trimmedStringField(doc, "appid") == "cmdb_system"
-}
-
-type sqlQueryRower interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
-}
-
-func batchCountReferences(
-	ctx context.Context,
-	envQ sqlQueryRower,
-	envID, appID string,
-	targets []nodeLookupKey,
-) ([]ReferenceCounts, error) {
-	counts := make([]ReferenceCounts, len(targets))
-	if len(targets) == 0 || envQ == nil {
-		return counts, nil
-	}
-	payloadRaw, err := json.Marshal(targets)
-	if err != nil {
-		return nil, err
-	}
-	payload := string(payloadRaw)
-
-	// 1. Direct visible children across full config_master_data (not limited to page 1).
-	childSQL := `WITH targets AS (
-		SELECT idx, id, ARRAY(SELECT jsonb_array_elements_text(id_keys)) AS id_keys
-		FROM jsonb_to_recordset($3::jsonb) AS t(idx int, id text, id_keys jsonb)
-	)
-	SELECT t.idx, COUNT(c.id)::int
-	FROM targets t
-	LEFT JOIN config_master_data c
-	  ON ` + visibleScopeSQL("c") + `
-	 AND c.id <> t.id
-	 AND (
-	   (jsonb_typeof(c.payload->'sourceParentId')='string' AND btrim(c.payload->>'sourceParentId') = ANY(t.id_keys))
-	   OR (jsonb_typeof(c.payload->'parentId')='string' AND btrim(c.payload->>'parentId') = ANY(t.id_keys))
-	 )
-	GROUP BY t.idx`
-	rows, err := envQ.QueryContext(ctx, childSQL, appID, envID, payload)
-	if err != nil {
-		return nil, err
-	}
-	for rows.Next() {
-		var idx, n int
-		if err := rows.Scan(&idx, &n); err != nil {
-			_ = rows.Close()
-			return nil, err
-		}
-		if idx >= 0 && idx < len(counts) {
-			counts[idx].Children = n
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	// 2. CMDB hosts referencing any target node across the full environment table.
-	hostSQL := `WITH targets AS (
-			SELECT
-				idx,
-				ARRAY(SELECT jsonb_array_elements_text(id_keys)) AS id_keys,
-				ARRAY(SELECT jsonb_array_elements_text(match_vals)) AS match_vals
-			FROM jsonb_to_recordset($3::jsonb) AS t(idx int, id_keys jsonb, match_vals jsonb)
-		)
-		SELECT t.idx, COUNT(h.id)::int
-		FROM targets t
-		LEFT JOIN cmdb_instances h
-		  ON h.kind = 'cmdb_host_t'
-		 AND ` + visibleScopeSQL("h") + `
-		 AND (
-		   (jsonb_typeof(h.payload->'group_id')='string' AND btrim(h.payload->>'group_id') = ANY(t.id_keys))
-		   OR (jsonb_typeof(h.payload->'enterprise_id')='string' AND btrim(h.payload->>'enterprise_id') = ANY(t.id_keys))
-		   OR (jsonb_typeof(h.payload->'region_id')='string' AND btrim(h.payload->>'region_id') = ANY(t.id_keys))
-		   OR (jsonb_typeof(h.payload->'security_area_id')='string' AND btrim(h.payload->>'security_area_id') = ANY(t.id_keys))
-		   OR (jsonb_typeof(h.payload->'security_area')='string' AND btrim(h.payload->>'security_area') = ANY(t.id_keys))
-		   OR (
-		     COALESCE(CASE WHEN jsonb_typeof(h.payload->'region_id')='string' THEN btrim(h.payload->>'region_id') ELSE '' END, '') = ''
-		     AND jsonb_typeof(h.payload->'region_code')='string'
-		     AND btrim(h.payload->>'region_code') = ANY(t.match_vals)
-		   )
-		   OR (
-		     COALESCE(CASE WHEN jsonb_typeof(h.payload->'security_area_id')='string' THEN btrim(h.payload->>'security_area_id') ELSE '' END, '') = ''
-		     AND (
-		       (jsonb_typeof(h.payload->'security_area_code')='string' AND btrim(h.payload->>'security_area_code') = ANY(t.match_vals))
-		       OR (jsonb_typeof(h.payload->'security_area')='string' AND btrim(h.payload->>'security_area') = ANY(t.match_vals))
-		     )
-		   )
-		 )
-		GROUP BY t.idx`
-	hrows, err := envQ.QueryContext(ctx, hostSQL, appID, envID, payload)
-	if err != nil {
-		return nil, err
-	}
-	for hrows.Next() {
-		var idx, n int
-		if err := hrows.Scan(&idx, &n); err != nil {
-			_ = hrows.Close()
-			return nil, err
-		}
-		if idx >= 0 && idx < len(counts) {
-			counts[idx].Hosts = n
-		}
-	}
-	if err := hrows.Close(); err != nil {
-		return nil, err
-	}
-	if err := hrows.Err(); err != nil {
-		return nil, err
-	}
-
-	// 3. Region rules referencing any target node by ID, sourceId, or code.
-	ruleSQL := `WITH targets AS (
-			SELECT idx, ARRAY(SELECT jsonb_array_elements_text(match_vals)) AS match_vals
-			FROM jsonb_to_recordset($2::jsonb) AS t(idx int, match_vals jsonb)
-		)
-		SELECT t.idx, COUNT(r.id)::int
-		FROM targets t
-		LEFT JOIN cmdb_region_rules r
-		  ON r.environment_id = $1
-		 AND (
-		   btrim(r.target_region) = ANY(t.match_vals)
-		   OR btrim(r.target_security_zone) = ANY(t.match_vals)
-		 )
-		GROUP BY t.idx`
-	rrows, err := envQ.QueryContext(ctx, ruleSQL, envID, payload)
-	if err != nil {
-		return nil, err
-	}
-	for rrows.Next() {
-		var idx, n int
-		if err := rrows.Scan(&idx, &n); err != nil {
-			_ = rrows.Close()
-			return nil, err
-		}
-		if idx >= 0 && idx < len(counts) {
-			counts[idx].Rules = n
-		}
-	}
-	if err := rrows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rrows.Err(); err != nil {
-		return nil, err
-	}
-
-	return counts, nil
-}
-
-func verifyDeleteCredential(r *http.Request, tx *sql.Tx, actorID string) error {
-	ctx := r.Context()
-	if raw, ok := token.IsIAMBearerToken(r.Header.Get("Authorization")); ok {
-		var n int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM iam_tokens WHERE token_hash=$1 AND owner_id=$2 AND owner_type='user'
- AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, store.TokenDigest(raw), actorID).Scan(&n)
-		if errors.Is(err, sql.ErrNoRows) {
-			return &httpx.ReleaseError{Status: http.StatusUnauthorized, Message: "会话已失效，请重新登录"}
-		}
-		return err
-	}
-	if c, e := r.Cookie(httpx.SessionCookieName); e == nil && strings.TrimSpace(c.Value) != "" {
-		var n int
-		err := tx.QueryRowContext(ctx, `SELECT 1 FROM iam_sessions WHERE token_hash=$1 AND user_id=$2 AND expires_at>clock_timestamp()
- AND last_seen_at>clock_timestamp()-(COALESCE((SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'),30)*interval '1 minute') FOR SHARE`, store.TokenDigest(c.Value), actorID).Scan(&n)
-		if errors.Is(err, sql.ErrNoRows) {
-			return &httpx.ReleaseError{Status: http.StatusUnauthorized, Message: "会话已失效，请重新登录"}
-		}
-		return err
-	}
-	return nil
-}
-
-func recheckDeleteAuthority(r *http.Request, envTx *sql.Tx, envID string, actor httpx.Actor) error {
-	if actor.ID == "" {
+// countReferences 只按节点编号统计，在一次查询中核对整棵树、当前应用的主机和当前环境的规则。
+// 列表和删除都走这里，分页和搜索不会漏掉其他页里的引用。
+func countReferences(ctx context.Context, tx *sql.Tx, env, app string, items []MasterDataItem) error {
+	if len(items) == 0 {
 		return nil
 	}
-	ctx := r.Context()
-	denied := &httpx.ReleaseError{Status: http.StatusForbidden, Message: "无权删除基础数据节点"}
-	if err := store.AuthorizeChange(ctx, envTx, envID, actor.ID, "operator", denied); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return denied
-		}
+	ids := make([]string, len(items))
+	byID := make(map[string]*MasterDataItem, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+		byID[ids[i]] = &items[i]
+	}
+	rows, err := tx.QueryContext(ctx, `WITH refs(id,kind) AS (
+ SELECT parent_id,'child' FROM config_master_data
+ WHERE app_id IN ($1,'cmdb_system') AND parent_id=ANY($3)
+ UNION ALL
+ SELECT dest.id,'host' FROM cmdb_instances h
+ CROSS JOIN LATERAL (VALUES(h.payload->>'enterprise_id'),(h.payload->>'region_id'),(h.payload->>'security_area_id')) dest(id)
+ WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$1 AND dest.id=ANY($3)
+ UNION ALL
+ SELECT dest.id,'rule' FROM cmdb_region_rules r
+ CROSS JOIN LATERAL (VALUES(r.target_region),(r.target_security_zone)) dest(id)
+ WHERE r.environment_id=$2 AND dest.id=ANY($3)
+ )
+ SELECT id,count(*) FILTER(WHERE kind='child'),count(*) FILTER(WHERE kind='host'),count(*) FILTER(WHERE kind='rule')
+ FROM refs GROUP BY id`, app, env, pq.Array(ids))
+	if err != nil {
 		return err
 	}
-	return verifyDeleteCredential(r, envTx, actor.ID)
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var children, hosts, rules int
+		if err := rows.Scan(&id, &children, &hosts, &rules); err != nil {
+			return err
+		}
+		n := byID[id]
+		n.ChildCount, n.HostCount, n.RuleCount, n.ReferenceCount = children, hosts, rules, hosts+rules
+	}
+	return rows.Err()
 }
 
-// ServeDelete enforces ownership, built-in protection, live authorization,
-// full-table child checks, CMDB host references, and region-rule references
-// before deleting a master-data node.
-func ServeDelete(w http.ResponseWriter, r *http.Request, deps DeleteDeps) {
-	actor, ok := deps.ProjectAuth(w, r, "operator")
-	if !ok {
-		return
+func (n MasterDataItem) blocked() error {
+	if n.ChildCount+n.ReferenceCount == 0 {
+		return nil
 	}
-	envID := strings.TrimSpace(r.PathValue("environment"))
-	id := strings.TrimSpace(r.PathValue("id"))
-	if id == "" || !isValidPGText(id) {
-		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
-		return
+	parts := make([]string, 0, 3)
+	if n.ChildCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d 个子节点", n.ChildCount))
 	}
+	if n.HostCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d 台主机", n.HostCount))
+	}
+	if n.RuleCount > 0 {
+		parts = append(parts, fmt.Sprintf("%d 条区域规则", n.RuleCount))
+	}
+	return &httpx.ReleaseError{Status: http.StatusConflict, Code: httpx.ErrCodeConflict,
+		Message: "基础数据节点仍被引用（" + strings.Join(parts, "、") + "），无法删除",
+		Details: map[string]any{"childCount": n.ChildCount, "hostCount": n.HostCount, "ruleCount": n.RuleCount, "referenceCount": n.ReferenceCount}}
+}
+
+// Change 与主机和区域规则共用目录锁。等锁之后再校验权限、上级和引用，审计和业务数据一起提交。
+func Change(r *http.Request, tx *sql.Tx, scope catalog.Scope, n *MasterDataWriteResponse) error {
 	ctx := r.Context()
-	envDB, appID, err := deps.OpenEnvDB(ctx, envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	var err error
+	if err := scope.LockCatalog(r, tx, perm.PermConfigMasterdataWrite); err != nil {
+		return err
 	}
-	tx, err := envDB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-
-	if err := recheckDeleteAuthority(r, tx, envID, actor); err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema()||':master_data',0))`); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-
-	var raw []byte
-	err = tx.QueryRowContext(ctx, `SELECT m.payload FROM config_master_data m WHERE m.id=$3 AND `+visibleScopeSQL("m")+` FOR UPDATE`, appID, envID, id).Scan(&raw)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var doc map[string]any
-	_ = json.Unmarshal(raw, &doc)
-	if isSystemMasterDataDoc(doc) {
-		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, "内置基础数据节点不允许删除", map[string]any{
-			"reason": "builtin",
-		})
-		return
-	}
-
-	idKeys, matchVals := extractNodeKeys(id, doc)
-	// Lock matching region-rule rows in share mode when visible on tx to guard against
-	// concurrent writes referencing this node.
-	if _, err := tx.ExecContext(ctx, `SELECT 1 FROM cmdb_region_rules WHERE environment_id=$1 AND (btrim(target_region)=ANY($2::text[]) OR btrim(target_security_zone)=ANY($2::text[])) FOR SHARE`, envID, pq.Array(matchVals)); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	allCounts, err := batchCountReferences(ctx, tx, envID, appID, []nodeLookupKey{{
-		Idx:       0,
-		ID:        id,
-		IDKeys:    idKeys,
-		MatchVals: matchVals,
-	}})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	c := allCounts[0]
-	if c.Blocked() {
-		parts := make([]string, 0, 3)
-		if c.Children > 0 {
-			parts = append(parts, fmt.Sprintf("%d 个子节点", c.Children))
+	action := "config.master_data.save"
+	if r.Method != http.MethodPost {
+		var owner, level, name string
+		if err := tx.QueryRowContext(ctx, `SELECT app_id,source_type,source_name FROM config_master_data
+ WHERE id=$1 AND app_id IN ($2,'cmdb_system') FOR UPDATE`, n.ID, scope.App).Scan(&owner, &level, &name); err != nil {
+			return err
 		}
-		if c.Hosts > 0 {
-			parts = append(parts, fmt.Sprintf("%d 台主机", c.Hosts))
+		if owner == catalog.SystemApp {
+			return &httpx.ReleaseError{Status: http.StatusConflict, Code: httpx.ErrCodeConflict, Message: "内置基础数据节点不可更改", Details: map[string]any{"reason": "builtin"}}
 		}
-		if c.Rules > 0 {
-			parts = append(parts, fmt.Sprintf("%d 条区域规则", c.Rules))
+		if r.Method == http.MethodDelete {
+			n.SourceType, n.SourceName = level, name
+			action = "config.master_data.delete"
+		} else if level != n.SourceType {
+			var fields httpx.FieldErrors
+			fields.Add("sourceType", "节点类型不可更改")
+			return &fields
 		}
-		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict,
-			"基础数据节点仍被引用（"+strings.Join(parts, "、")+"），无法删除",
-			map[string]any{
-				"childCount":     c.Children,
-				"hostCount":      c.Hosts,
-				"ruleCount":      c.Rules,
-				"referenceCount": c.TotalRefs(),
-			})
-		return
 	}
-
-	res, err := tx.ExecContext(ctx, `DELETE FROM config_master_data WHERE id=$1`, id)
+	if r.Method == http.MethodDelete {
+		targets := []MasterDataItem{{MasterDataWriteResponse: *n}}
+		if err := countReferences(ctx, tx, scope.Env, scope.App, targets); err != nil {
+			return err
+		}
+		if err := targets[0].blocked(); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM config_master_data WHERE id=$1 AND app_id=$2`, n.ID, scope.App)
+	} else {
+		err = n.save(ctx, tx, r.Method == http.MethodPost)
+	}
 	if err != nil {
-		httpx.InternalError(w, err)
-		return
+		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		httpx.Fail(w, http.StatusNotFound, "基础数据节点不存在")
-		return
+	event := scope.AuditEvent(action, n.ID, map[string]any{"sourceType": n.SourceType, "sourceName": n.SourceName})
+	event.ResourceType = "config"
+	return audit.RecordEnv(ctx, tx, event)
+}
+
+func (n *MasterDataWriteResponse) save(ctx context.Context, tx *sql.Tx, create bool) error {
+	if n.ParentID != "" {
+		parentType := map[string]string{catalog.LevelRegion: catalog.LevelEnterprise, catalog.LevelZone: catalog.LevelRegion}[n.SourceType]
+		var found bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM config_master_data WHERE id=$1 AND app_id IN ($2,'cmdb_system') AND source_type=$3)`, n.ParentID, n.AppID, parentType).Scan(&found); err != nil {
+			return err
+		}
+		if !found {
+			var fields httpx.FieldErrors
+			fields.Add("parentId", "上级节点不存在或层级不匹配")
+			return &fields
+		}
 	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
+	query := `UPDATE config_master_data SET source_name=$3,parent_id=NULLIF($4,''),code=$5,description=$6,updated_by=$7
+ WHERE id=$1 AND app_id=$2 AND source_type=$8 RETURNING created_at`
+	if create {
+		query = `INSERT INTO config_master_data(id,app_id,source_name,parent_id,code,description,updated_by,source_type)
+ VALUES($1,$2,$3,NULLIF($4,''),$5,$6,$7,$8) RETURNING created_at`
 	}
-	if deps.RecordAudit != nil {
-		deps.RecordAudit(ctx, envID, actor, "config.master_data.delete", id, map[string]any{
-			"sourceType": trimmedStringField(doc, "sourceType"),
-			"sourceName": trimmedStringField(doc, "sourceName"),
-		})
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	return tx.QueryRowContext(ctx, query, n.ID, n.AppID, n.SourceName, n.ParentID, n.Code, n.Description, n.UpdatedBy, n.SourceType).Scan(&n.CreateDate)
 }

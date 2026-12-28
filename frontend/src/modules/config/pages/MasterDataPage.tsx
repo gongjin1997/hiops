@@ -4,14 +4,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
 import { Plus } from 'lucide-react'
-import type { MasterDataWriteRequest } from '@/api/schema'
+import type { MasterDataWriteRequest, MasterDataItem } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
-import { labelOf } from '@/lib/status'
-import { configKeys, masterDataApi, useMasterData, type MasterDataNode } from '../api'
-import { catalogRow, masterBody, useCatalogEditor, useCatalogSave } from '../catalogForms'
+import { assetKey, masterLevels as LEVELS, useMasterData } from '@/lib/query/tree'
+import { masterDataApi } from '../api'
+import { masterBody, useCatalogEditor, useCatalogSave } from '../catalogForms'
 import F from '../catalogMessages.json'
 import { compact, useDeleteConfirm, useEnvAccess } from '../util'
 import s from '../config.module.css'
@@ -28,45 +28,24 @@ import {
   PageLoading,
   RowActions,
   Select,
-  StatusTag,
   Tag,
   Textarea,
-  Tooltip,
 } from '@/kit'
 
 const M = msg.config.masterData
-const LEVELS = ['enterprise', 'region', 'security_domain'] as const
+const EMPTY: MasterDataItem[] = []
+const childLevel = (t: MasterDataItem['sourceType']) => LEVELS[LEVELS.indexOf(t) + 1]
+const types = LEVELS.map((value) => ({ value, label: M.types[value] }))
 
-function isRootParent(parentId: string | undefined) {
-  const v = (parentId ?? '').trim().toLowerCase()
-  return !v || v === '0' || v === 'default'
-}
-
-function refCountOf(n: MasterDataNode): number {
-  return Math.max(n.referenceCount ?? 0, (n.hostCount ?? 0) + (n.ruleCount ?? 0))
-}
-
-/** 历史数据的类型写法不统一（tenant、security_area……），归一到三级。 */
-function levelOf(t: string): (typeof LEVELS)[number] | '' {
-  const v = t.toLowerCase()
-  if (v === 'enterprise' || v === 'tenant' || v === 'company') return 'enterprise'
-  if (v === 'region') return 'region'
-  if (v === 'security_domain' || v === 'security_area' || v === 'security_zone')
-    return 'security_domain'
-  return ''
-}
-const typeLabel = (t: string) => labelOf(M.types, levelOf(t) || t, 'config.masterType')
-const childLevel = (t: string) => {
-  const i = LEVELS.indexOf(levelOf(t) as (typeof LEVELS)[number])
-  return i >= 0 && i < LEVELS.length - 1 ? LEVELS[i + 1] : undefined
-}
-
-type CatalogNode = ReturnType<typeof catalogRow>
-interface Row extends CatalogNode {
+interface Row extends MasterDataItem {
   children?: Row[]
 }
 
-type Editing = { mode: 'new' | 'edit' | 'child' | 'copy'; node?: CatalogNode; parent?: CatalogNode }
+type Editing = {
+  mode: 'new' | 'edit' | 'child' | 'copy'
+  node?: MasterDataItem
+  parent?: MasterDataItem
+}
 
 export function MasterDataPage() {
   const { env, can, loading } = useEnvAccess()
@@ -94,87 +73,40 @@ function MasterDataContent({ env }: { env: string }) {
   const confirmDelete = useDeleteConfirm()
   const remove = useAction((id: string) => masterDataApi.remove(env, id), {
     success: M.deleted,
-    invalidate: [configKeys.masterData(env)],
+    invalidate: [assetKey(env)],
     errorToast: false,
   })
 
   const onRemoveError = (err: unknown) => {
     if (isApiError(err) && (err.status === 409 || err.status === 404)) {
-      void client.invalidateQueries({ queryKey: configKeys.masterData(env) })
+      void client.invalidateQueries({ queryKey: assetKey(env) })
     }
   }
 
-  const nodes = useMemo(
-    () => (data.isError ? [] : (data.data?.items ?? []).map(catalogRow)),
-    [data.data, data.isError],
-  )
-  const byRef = useMemo(() => {
-    const m = new Map<string, CatalogNode>()
-    for (const n of nodes) {
-      if (n.id) m.set(n.id, n)
-      const src = typeof n.sourceId === 'string' ? n.sourceId.trim() : ''
-      if (src && !m.has(src)) m.set(src, n)
-    }
-    return m
-  }, [nodes])
-
-  const resolvedParentId = useMemo(() => {
-    const m = new Map<string, string>()
-    for (const n of nodes) {
-      if (n.orphan || isRootParent(n.parentId)) continue
-      const parent = byRef.get(n.parentId.trim())
-      if (parent && parent.id !== n.id) m.set(n.id, parent.id)
-    }
-    // 旧数据中闭环没有根。切断一条展示边，保留所有节点及服务端的子节点计数。
-    const visited = new Set<string>()
-    for (const n of nodes) {
-      const path = new Set<string>()
-      let id: string | undefined = n.id
-      while (id && !visited.has(id)) {
-        path.add(id)
-        visited.add(id)
-        const parent: string | undefined = m.get(id)
-        if (parent && path.has(parent)) m.delete(id)
-        id = parent
-      }
-    }
-    return m
-  }, [nodes, byRef])
-
-  const childCount = useMemo(() => {
-    const m = new Map<string, number>()
-    for (const pid of resolvedParentId.values()) {
-      m.set(pid, (m.get(pid) ?? 0) + 1)
-    }
-    return m
-  }, [resolvedParentId])
+  const nodes = data.isError ? EMPTY : (data.data ?? EMPTY)
 
   // 关键字和层级筛选：命中的节点连同它的上级一起保留，跨游标页构建完整父子树。
   const tree = useMemo(() => {
     const byId = new Map(nodes.map((n) => [n.id, n]))
     const kw = list.q.toLowerCase()
     const type = list.filters.type
-    const hit = (n: MasterDataNode) =>
-      (!kw ||
-        n.sourceName.toLowerCase().includes(kw) ||
-        (n.code ?? '').toLowerCase().includes(kw)) &&
-      (!type || levelOf(n.sourceType) === type)
+    const hit = (n: MasterDataItem) =>
+      (!kw || n.sourceName.toLowerCase().includes(kw) || n.code.toLowerCase().includes(kw)) &&
+      (!type || n.sourceType === type)
     const keep = new Set<string>()
     for (const n of nodes) {
       if (!hit(n)) continue
-      let cur: MasterDataNode | undefined = n
+      let cur: MasterDataItem | undefined = n
       while (cur && !keep.has(cur.id)) {
         keep.add(cur.id)
-        const pid = resolvedParentId.get(cur.id)
-        cur = pid ? byId.get(pid) : undefined
+        cur = byId.get(cur.parentId)
       }
     }
     const rows = new Map<string, Row>()
     for (const n of nodes) if (keep.has(n.id)) rows.set(n.id, { ...n })
     const roots: Row[] = []
     for (const r of rows.values()) {
-      const pid = resolvedParentId.get(r.id)
-      const parent = pid ? rows.get(pid) : undefined
+      const parent = rows.get(r.parentId)
       if (parent) (parent.children ??= []).push(r)
       else roots.push(r)
     }
@@ -184,13 +116,13 @@ function MasterDataContent({ env }: { env: string }) {
     }
     sort(roots)
     return { roots, count: rows.size }
-  }, [nodes, resolvedParentId, list.q, list.filters.type])
+  }, [nodes, list.q, list.filters.type])
 
   const [expanded, setExpanded] = useState<string[]>([])
   useEffect(() => {
     // 数据到达或筛选变化时全部展开（层级只有三级）
-    setExpanded(nodes.filter((n) => childCount.has(n.id)).map((n) => n.id))
-  }, [nodes, childCount, list.q, list.filters.type])
+    setExpanded(nodes.filter((n) => n.childCount > 0).map((n) => n.id))
+  }, [nodes, list.q, list.filters.type])
 
   const columns = compact<Column<Row>>([
     {
@@ -198,21 +130,14 @@ function MasterDataContent({ env }: { env: string }) {
       title: M.cols.name,
       ellipsis: true,
       render: (_, r) => {
-        const refs = refCountOf(r)
-        if (!r.orphan && refs === 0) return <span className="font-semibold">{r.sourceName}</span>
+        const refs = r.referenceCount
+        if (!refs) return <span className="font-semibold">{r.sourceName}</span>
         return (
           <span className={s.nodeName}>
             <span className="truncate font-semibold" title={r.sourceName}>
               {r.sourceName}
             </span>
-            {r.orphan && (
-              <Tooltip content={r.orphanReason || M.orphanFallback}>
-                <StatusTag tone="warning" icon={false}>
-                  {M.orphan}
-                </StatusTag>
-              </Tooltip>
-            )}
-            {refs > 0 && <Tag>{M.refBadge(refs)}</Tag>}
+            <Tag>{M.refBadge(refs)}</Tag>
           </span>
         )
       },
@@ -221,7 +146,7 @@ function MasterDataContent({ env }: { env: string }) {
       key: 'type',
       title: M.cols.type,
       width: 120,
-      render: (_, r) => <Tag>{typeLabel(r.sourceType)}</Tag>,
+      render: (_, r) => <Tag>{M.types[r.sourceType]}</Tag>,
     },
     {
       key: 'code',
@@ -243,11 +168,8 @@ function MasterDataContent({ env }: { env: string }) {
       width: 196,
       render: (_, r) => {
         const next = childLevel(r.sourceType)
-        const kids = Math.max(
-          childCount.get(r.id) ?? 0,
-          typeof r.childCount === 'number' && r.childCount > 0 ? r.childCount : 0,
-        )
-        const refs = refCountOf(r)
+        const kids = r.childCount,
+          refs = r.referenceCount
         const builtin = r.appId === 'cmdb_system'
         const blocked = builtin || kids > 0 || refs > 0
         const reason = builtin
@@ -260,7 +182,11 @@ function MasterDataContent({ env }: { env: string }) {
         return (
           <RowActions
             actions={[
-              { key: 'edit', label: M.edit, onClick: () => setEditing({ mode: 'edit', node: r }) },
+              !builtin && {
+                key: 'edit',
+                label: M.edit,
+                onClick: () => setEditing({ mode: 'edit', node: r }),
+              },
               next && {
                 key: 'child',
                 label: M.addChild,
@@ -316,7 +242,7 @@ function MasterDataContent({ env }: { env: string }) {
               label: M.type,
               value: list.filters.type,
               onChange: (v) => list.setFilter('type', v),
-              options: LEVELS.map((l) => ({ value: l, label: M.types[l] })),
+              options: types,
             },
           ],
           filtered: list.filtered,
@@ -349,7 +275,7 @@ function NodeModal({
 }: {
   env: string
   editing: Editing
-  nodes: CatalogNode[]
+  nodes: MasterDataItem[]
   onClose: () => void
 }) {
   const [form] = Form.useForm<MasterDataWriteRequest>()
@@ -369,34 +295,16 @@ function NodeModal({
       : { sourceType: 'enterprise', sourceName: '' }
 
   const type = Form.useWatch('sourceType', form) ?? initial.sourceType
-  const parentLevel = LEVELS[LEVELS.indexOf(levelOf(type) as (typeof LEVELS)[number]) - 1]
-  const keptParent =
-    node && type === node.sourceType && !isRootParent(node.parentId) ? node.parentId : ''
-  const showParent = !!parentLevel || !!keptParent
-  const types = LEVELS.map((l) => ({
-    value: node && levelOf(node.sourceType) === l ? node.sourceType : l,
-    label: M.types[l],
-  }))
-  if (node && !levelOf(node.sourceType)) {
-    types.push({ value: node.sourceType, label: typeLabel(node.sourceType) })
-  }
+  const parentLevel = LEVELS[LEVELS.indexOf(type) - 1]
   const parents = nodes
-    .filter((n) => n.id !== original?.id && parentLevel && levelOf(n.sourceType) === parentLevel)
+    .filter((n) => n.sourceType === parentLevel)
     .map((n) => ({ value: n.id, label: n.sourceName }))
-  if (keptParent && !parents.some((p) => p.value === keptParent)) {
-    parents.push({
-      value: keptParent,
-      label:
-        nodes.find((n) => n.id === keptParent || n.sourceId === keptParent)?.sourceName ||
-        F.currentParent,
-    })
-  }
 
   const write = useCatalogSave({
     form,
     editable: [
       ...(!fixedType ? ['sourceType' as const] : []),
-      ...(showParent && !parent ? ['parentId' as const] : []),
+      ...(parentLevel && !parent ? ['parentId' as const] : []),
       'sourceName',
       'code',
       'description',
@@ -405,9 +313,8 @@ function NodeModal({
       original
         ? masterDataApi.update(env, original.id, masterBody(v, original))
         : masterDataApi.create(env, masterBody(v)),
-    invalidOriginal: node?.malformed,
     expectedId: original?.id,
-    queryKey: configKeys.masterData(env),
+    queryKey: assetKey(env),
     success: M.saved,
     onClose,
   })
@@ -415,8 +322,8 @@ function NodeModal({
   const title = original
     ? M.formEdit(original.sourceName)
     : parent
-      ? M.formChild(typeLabel(type), parent.sourceName)
-      : M.formNew(typeLabel(type))
+      ? M.formChild(M.types[type], parent.sourceName)
+      : M.formNew(M.types[type])
   const [resetParent, setResetParent] = useState(false)
   return (
     <FormModal open title={title} {...write.modal}>
@@ -440,7 +347,7 @@ function NodeModal({
         >
           <Select disabled={fixedType || undefined} options={types} />
         </Form.Item>
-        {showParent && (
+        {parentLevel && (
           <Form.Item name="parentId" label={M.parent}>
             <Select
               disabled={!!parent || undefined}

@@ -111,30 +111,12 @@ func writeSchemaInterface(b *strings.Builder, name string, raw any, responseOnly
 	}
 	props, _ := obj["properties"].(map[string]any)
 	reqSet := map[string]bool{}
-	if reqs, ok := obj["required"].([]string); ok {
-		for _, r := range reqs {
-			reqSet[r] = true
-		}
-	} else if reqsAny, ok := obj["required"].([]any); ok {
-		for _, r := range reqsAny {
-			if s, ok := r.(string); ok {
-				reqSet[s] = true
-			}
-		}
+	for _, name := range schemaStrings(obj["required"]) {
+		reqSet[name] = true
 	}
-
 	if responseOnly {
-		switch present := obj[PresentFieldsKey].(type) {
-		case []string:
-			for _, p := range present {
-				reqSet[p] = true
-			}
-		case []any:
-			for _, p := range present {
-				if s, ok := p.(string); ok {
-					reqSet[s] = true
-				}
-			}
+		for _, name := range schemaStrings(obj[PresentFieldsKey]) {
+			reqSet[name] = true
 		}
 	}
 
@@ -158,6 +140,23 @@ func writeSchemaInterface(b *strings.Builder, name string, raw any, responseOnly
 	b.WriteString("}\n")
 }
 
+// 内存中构建的定义使用 []string，读回 OpenAPI 文档时同一字段为 []any。
+func schemaStrings(value any) []string {
+	switch values := value.(type) {
+	case []string:
+		return values
+	case []any:
+		out := make([]string, 0, len(values))
+		for _, v := range values {
+			if s, ok := v.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
+}
+
 func schemaToTS(schema map[string]any) string {
 	if schema == nil {
 		return "unknown"
@@ -175,25 +174,26 @@ func schemaToTS(schema map[string]any) string {
 		}
 		return strings.Join(types, " | ")
 	}
-	if enumStrs, ok := schema["enum"].([]string); ok && len(enumStrs) > 0 {
+	if enumStrs := schemaStrings(schema["enum"]); len(enumStrs) > 0 {
 		quoted := make([]string, len(enumStrs))
 		for i, v := range enumStrs {
 			quoted[i] = fmt.Sprintf("%q", v)
 		}
 		return strings.Join(quoted, " | ")
 	}
-	if enumAny, ok := schema["enum"].([]any); ok && len(enumAny) > 0 {
-		quoted := make([]string, 0, len(enumAny))
-		for _, v := range enumAny {
-			if s, ok := v.(string); ok {
-				quoted = append(quoted, fmt.Sprintf("%q", s))
-			}
+	if choices := schemaStrings(schema["type"]); len(choices) > 0 {
+		types := make([]string, len(choices))
+		for i, kind := range choices {
+			types[i] = typedSchemaToTS(kind, schema)
 		}
-		if len(quoted) > 0 {
-			return strings.Join(quoted, " | ")
-		}
+		return strings.Join(types, " | ")
 	}
-	switch t, _ := schema["type"].(string); t {
+	kind, _ := schema["type"].(string)
+	return typedSchemaToTS(kind, schema)
+}
+
+func typedSchemaToTS(kind string, schema map[string]any) string {
+	switch kind {
 	case "string":
 		return "string"
 	case "integer", "number":

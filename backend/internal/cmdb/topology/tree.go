@@ -8,7 +8,6 @@ import (
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 )
 
@@ -17,23 +16,8 @@ type tree struct{ catalog.Scope }
 
 func (t tree) write(w http.ResponseWriter, r *http.Request, change func(*sql.Tx) error) bool {
 	return t.Write(w, r, "拓扑节点不存在", func(tx *sql.Tx) error {
-		ctx := r.Context()
-		if err := catalog.CatalogLock(ctx, tx, t.App); err != nil {
+		if err := t.LockCatalog(r, tx, perm.PermCMDBAssetWrite); err != nil {
 			return err
-		}
-		var bound bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, t.Env).Scan(&bound); err != nil {
-			return err
-		}
-		if !bound || t.App == "" || t.App == catalog.SystemApp {
-			return catalog.NewRejected(http.StatusNotFound, "环境不可用")
-		}
-		decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: t.Actor.ID, EnvID: t.Env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermCMDBAssetWrite})
-		if err != nil {
-			return err
-		}
-		if !decision.Allowed {
-			return catalog.NewRejected(http.StatusForbidden, "没有维护业务拓扑的权限")
 		}
 		return change(tx)
 	})

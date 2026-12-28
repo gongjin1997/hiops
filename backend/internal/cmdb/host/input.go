@@ -6,6 +6,7 @@ import (
 	"net"
 	"slices"
 	"strings"
+	"unicode/utf16"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
@@ -25,6 +26,15 @@ const (
 )
 
 // optional 取一个可以不写的字符串：没写或 null 返回 nil，写了就是值，空串也算写了。
+// 与浏览器输入框的 maxLength 一样，按 UTF-16 码元计数。
+func inputLength(value string) int {
+	n := 0
+	for _, r := range value {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
 func optional(body *httpx.JSONObject, field, typeMessage string) *string {
 	text, ok := body.Text(field, typeMessage)
 	if !ok {
@@ -48,7 +58,7 @@ func readHostName(body *httpx.JSONObject, required bool) *string {
 		body.Reject("hostName", charset)
 	case name == "":
 		body.Reject("hostName", "请填写主机名")
-	case catalog.JavaLength(name) > maxHostName:
+	case inputLength(name) > maxHostName:
 		body.Reject("hostName", "主机名长度不能超过 32 个字符")
 	case !catalog.HostNamePattern.MatchString(name):
 		body.Reject("hostName", charset)
@@ -95,7 +105,7 @@ func readDescription(body *httpx.JSONObject) *string {
 	}
 	if strings.IndexByte(*raw, 0) >= 0 {
 		body.Reject("description", "说明不能包含非法控制字符")
-	} else if catalog.JavaLength(*raw) > maxDesc {
+	} else if inputLength(*raw) > maxDesc {
 		body.Reject("description", "说明长度不能超过 500 个字符")
 	}
 	text := strings.TrimSpace(*raw)

@@ -67,12 +67,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 		t.Fatalf("expected legacy_cmdb_push to be dropped, exists=%v err=%v", pushExists, err)
 	}
 
-	// CMDB reads enterprise/region/security_domain directly from master data with 0 CMDB copies.
-	var cmdbCopies int
-	if err := envDB.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
-		t.Fatalf("expected 0 CMDB master-data copies, got %d (%v)", cmdbCopies, err)
-	}
-	// Region rule directly references master-data sourceIds (resolving code or ID).
+	// Region rule directly references master-data IDs (resolving code or ID).
 	var ruleResp map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules", map[string]any{
 		"name":               "核心生产归类规则",
@@ -83,7 +78,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}, admin, 201, &ruleResp)
 	ruleID, _ := ruleResp["id"].(string)
 	if ruleResp["targetRegion"] != regID || ruleResp["targetSecurityZone"] != zoneID {
-		t.Fatalf("expected region rule to store canonical master-data sourceIds (%s, %s), got %+v", regID, zoneID, ruleResp)
+		t.Fatalf("expected region rule to store canonical master-data IDs (%s, %s), got %+v", regID, zoneID, ruleResp)
 	}
 
 	// Create host via unified /api/v1/environments/main/hosts -> auto-classified to master-data IDs.
@@ -356,7 +351,18 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 
 	admin := loginProjectionUser(t, h, "admin")
 
-	// 1. Create ordered region rules in main environment.
+	place := func(kind, code, parent string) string {
+		t.Helper()
+		var row struct{ ID string }
+		identityRequest(t, h, "POST", "/api/v1/environments/main/master-data", map[string]string{"sourceName": code, "sourceType": kind, "code": code, "parentId": parent}, admin, 201, &row)
+		return row.ID
+	}
+	east := place("region", "cn-east-1", "")
+	south := place("region", "cn-south-1", "")
+	dmz := place("security_domain", "dmz", east)
+	place("security_domain", "app", east)
+	edgeZone := place("security_domain", "edge-dmz", south)
+
 	node := func(name string) string {
 		var created struct{ ID string }
 		identityRequest(t, h, "POST", "/api/v1/environments/main/cmdb/topology", map[string]string{"name": name}, admin, 201, &created)
@@ -496,12 +502,12 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	if !preview.Preview || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
 		t.Fatalf("unexpected reclassify preview: %+v", preview)
 	}
-	if preview.Items[0].After["region_code"] != "cn-manual-zone" || preview.Items[0].After["security_area"] != "edge-dmz" || preview.Items[0].After["topology_node"] != edge {
+	if preview.Items[0].After["region_code"] != "cn-manual-zone" || preview.Items[0].After["security_area"] != edgeZone || preview.Items[0].After["topology_node"] != edge {
 		t.Fatalf("unexpected preview diff: %+v", preview.Items[0])
 	}
 	// Preview must NOT write DB
 	beforeApply := loadHost(host1ID)
-	if beforeApply["security_area"] != "dmz" {
+	if beforeApply["security_area"] != dmz {
 		t.Fatalf("reclassify preview mutated DB: %v", beforeApply["security_area"])
 	}
 
@@ -512,7 +518,7 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		t.Fatalf("unexpected reclassify apply result: %+v", applied)
 	}
 	afterApply := loadHost(host1ID)
-	if afterApply["region_code"] != "cn-manual-zone" || afterApply["security_area"] != "edge-dmz" || afterApply["topology_node"] != edge {
+	if afterApply["region_code"] != "cn-manual-zone" || afterApply["security_area"] != edgeZone || afterApply["topology_node"] != edge {
 		t.Fatalf("reclassify apply did not match expectations: %+v", afterApply)
 	}
 }

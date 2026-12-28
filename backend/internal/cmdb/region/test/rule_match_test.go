@@ -109,7 +109,11 @@ func TestEvaluateReclassifyPreviewDoesNotMutate(t *testing.T) {
 		CIDRs: []string{"10.30.0.0/16"}, TargetRegion: "cn-south-1", TargetSecurityZone: "dmz", TargetTopologyNode: "topo-web",
 	}}
 
-	report, changed := region.Reclassify([]doc{h1, h2}, rules, nil, false, now)
+	places := catalog.MasterData{
+		catalog.LevelRegion: {"cn-south-1": {ID: "cn-south-1", Code: "cn-south-1", Name: "南区"}},
+		catalog.LevelZone:   {"dmz": {ID: "dmz", Code: "dmz", Name: "内网", RegionID: "cn-south-1"}},
+	}
+	report, changed := region.Reclassify([]doc{h1, h2}, rules, places, false, now)
 	if report.TotalHosts != 2 || report.MatchedHosts != 2 || report.UpdatedHosts != 2 || len(changed) != 2 {
 		t.Fatalf("unexpected report summary: %+v", report)
 	}

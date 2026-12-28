@@ -100,7 +100,7 @@ it('编辑规则时保留目标业务节点编号', async () => {
   save(form)
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0]!.body).toMatchObject({
-    targetSecurityZone: 'zone-in',
+    targetSecurityZone: 'z',
     targetTopologyNode: 'l',
     labels: { env: 'prod' },
   })

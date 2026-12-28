@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -253,7 +253,7 @@ func TestTopologyWritePermissionsPostgres(t *testing.T) {
 	}
 	before := topologyState(t, h)
 	queued := queuedTopologyRequest(t, ctx, &user, id, "delete")
-	waitTopologyQueue(t, ctx, gate, queued, 1)
+	assettest.WaitCatalogQueue(t, ctx, gate, queued, 1)
 	h.API("DELETE", member, nil, 200, nil)
 	if err := gate.Commit(); err != nil {
 		t.Fatal("gate release failed")
@@ -276,49 +276,7 @@ func queuedTopologyRequest(t *testing.T, ctx context.Context, h *sampleproduct.C
 	} else if action == "create" {
 		method, path, body = "POST", base, fmt.Sprintf(`{"name":"concurrent","parentId":"%s"}`, id)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, h.HTTP.URL+path, strings.NewReader(body))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.AddCookie(h.AdminCookie)
-	req.AddCookie(h.CSRFCookie)
-	req.Header.Set("X-CSRF-Token", h.CSRFCookie.Value)
-	ch := make(chan int, 1)
-	go func() {
-		resp, err := h.HTTP.Client().Do(req)
-		if err != nil {
-			ch <- 0
-			return
-		}
-		_ = resp.Body.Close()
-		ch <- resp.StatusCode
-	}()
-	return ch
-}
-
-// Queue both HTTP requests behind the existing catalog lock, not
-// behind a timing assumption about which goroutine starts first.
-func waitTopologyQueue(t *testing.T, ctx context.Context, gate *sql.Tx, ch <-chan int, want int) {
-	t.Helper()
-	for {
-		var n int
-		err := gate.QueryRowContext(ctx, `SELECT count(*) FROM pg_locks l JOIN pg_locks w USING(locktype,database,classid,objid,objsubid)
- WHERE l.pid=pg_backend_pid() AND l.locktype='advisory' AND l.granted AND NOT w.granted`).Scan(&n)
-		if err != nil {
-			t.Fatal("unable to confirm lock queue")
-		}
-		if n >= want {
-			return
-		}
-		select {
-		case status := <-ch:
-			t.Fatalf("operation bypassed catalog lock, HTTP %d", status)
-		case <-ctx.Done():
-			t.Fatal("catalog lock queue timed out")
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
+	return assettest.QueueWrite(t, ctx, h, method, path, body)
 }
 
 func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
@@ -340,9 +298,9 @@ func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 			}
 
 			one := queuedTopologyRequest(t, ctx, h, id, first)
-			waitTopologyQueue(t, ctx, gate, one, 1)
+			assettest.WaitCatalogQueue(t, ctx, gate, one, 1)
 			two := queuedTopologyRequest(t, ctx, h, id, second)
-			waitTopologyQueue(t, ctx, gate, two, 2)
+			assettest.WaitCatalogQueue(t, ctx, gate, two, 2)
 			if err := gate.Commit(); err != nil {
 				t.Fatal("cannot release gate")
 			}

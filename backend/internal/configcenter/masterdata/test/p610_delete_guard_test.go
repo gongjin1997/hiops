@@ -123,7 +123,7 @@ func TestP610MasterDataDeleteGuardsCrossPageTreeHostRuleAndRevocationPostgres(t 
 	mainAppID := h.EnvServer().LegacyAppID()
 	for i := 1; i <= 202; i++ {
 		id := fmt.Sprintf("p610-1221-filler-%03d", i)
-		if _, err := envDB.ExecContext(t.Context(), `INSERT INTO config_master_data(id, payload) VALUES ($1, jsonb_build_object('id',$1::text,'sourceId',$1::text,'sourceType','region','sourceName',$2::text,'parentId',$3::text,'sourceParentId',$3::text,'code',$4::text,'appId',$5::text))`,
+		if _, err := envDB.ExecContext(t.Context(), `INSERT INTO config_master_data(id,source_name,parent_id,code,app_id,source_type,updated_by) VALUES ($1,$2,$3,$4,$5,'region','test')`,
 			id, fmt.Sprintf("p610-1221-区域-%03d", i), enterprise, fmt.Sprintf("p610-reg-%03d", i), mainAppID); err != nil {
 			t.Fatalf("seed filler %d: %v", i, err)
 		}
@@ -164,9 +164,9 @@ func TestP610MasterDataDeleteGuardsCrossPageTreeHostRuleAndRevocationPostgres(t 
 	h.API(http.MethodDelete, master+"/"+copied, nil, http.StatusOK, nil)
 
 	// 5. Foreign-owned and built-in cmdb_system delete guards.
-	if _, err := envDB.ExecContext(t.Context(), `INSERT INTO config_master_data(id, payload) VALUES
-		('p610-1221-foreign-md', '{"id":"p610-1221-foreign-md","sourceId":"p610-1221-foreign-md","sourceType":"enterprise","sourceName":"异环境企业","appId":"other-app"}'::jsonb),
-		('p610-1221-builtin-md', '{"id":"p610-1221-builtin-md","sourceId":"p610-1221-builtin-md","sourceType":"enterprise","sourceName":"系统内置企业","appId":"cmdb_system"}'::jsonb)`); err != nil {
+	if _, err := envDB.ExecContext(t.Context(), `INSERT INTO config_master_data(id,app_id,source_type,source_name,updated_by) VALUES
+ ('p610-1221-foreign-md','other-app','enterprise','异环境企业','test'),
+ ('p610-1221-builtin-md','cmdb_system','enterprise','内置','system')`); err != nil {
 		t.Fatalf("seed foreign/builtin master-data: %v", err)
 	}
 	resForeign := h.DoRaw(http.MethodDelete, master+"/p610-1221-foreign-md", nil, nil)

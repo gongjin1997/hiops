@@ -1,10 +1,9 @@
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useQueryClient, type QueryKey } from '@tanstack/react-query'
 
-import type { ConfigLabelCreateRequest, MasterDataWriteRequest } from '@/api/schema'
+import type { ConfigLabelCreateRequest, MasterDataWriteRequest, MasterDataItem } from '@/api/schema'
 import { useMe, useNavigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
-import type { MasterDataInput, MasterDataNode } from './api'
 import T from './catalogMessages.json'
 import { type FormInstance, internalError, toast } from '@/kit'
 
@@ -19,38 +18,16 @@ export function labelBody(v: ConfigLabelCreateRequest) {
   }
 }
 
-// 历史记录可能只有 sourceParentId。外部值进入树、筛选和表单前先收窄，异常非文本不能被静默写空。
-export function catalogRow(n: MasterDataNode) {
-  const parentId = n.parentId === '' || n.parentId == null ? n.sourceParentId : n.parentId
-  const malformed = [parentId, n.code, n.description].some(
-    (v) => v != null && typeof v !== 'string',
-  )
-  return {
-    ...n,
-    parentId: text(parentId),
-    code: text(n.code),
-    description: text(n.description),
-    malformed,
-  }
-}
-
 export function masterBody(
   v: MasterDataWriteRequest,
-  original?: ReturnType<typeof catalogRow>,
-): MasterDataInput {
+  original?: MasterDataItem,
+): MasterDataWriteRequest {
   // PUT 没有局部更新语义。未挂载的控件沿用原值，已清空的控件显式写入空串。
   function optional(key: 'parentId' | 'code' | 'description') {
-    const old = original?.[key]
-    const value = v[key]
-    if (
-      original &&
-      (!Object.hasOwn(v, key) || value === old || (value != null && typeof value !== 'string'))
-    )
-      return text(old)
-    return clean(value)
+    return original && !Object.hasOwn(v, key) ? original[key] : clean(v[key])
   }
   return {
-    sourceType: original?.sourceType ?? clean(v.sourceType),
+    sourceType: original?.sourceType ?? v.sourceType,
     sourceName: clean(v.sourceName),
     parentId: optional('parentId'),
     code: optional('code'),
@@ -122,7 +99,6 @@ interface SaveOptions<V> {
   editable: Field[]
   save: (v: V) => Promise<{ id: string }>
   expectedId?: string
-  invalidOriginal?: boolean
   queryKey: QueryKey
   success: string
   onClose: () => void
@@ -133,7 +109,6 @@ export function useCatalogSave<V extends object>({
   editable,
   save,
   expectedId,
-  invalidOriginal,
   queryKey,
   success,
   onClose,
@@ -146,8 +121,8 @@ export function useCatalogSave<V extends object>({
   const lock = useRef(false)
   const alert = useRef<HTMLDivElement>(null)
   const focusRequested = useRef(false)
-  const locked = invalidOriginal || problem?.locked
-  const notice = invalidOriginal ? T.original : problem?.notice
+  const locked = problem?.locked
+  const notice = problem?.notice
 
   useLayoutEffect(() => {
     active.current = true

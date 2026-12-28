@@ -9,8 +9,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { readAllMasterData } from '../api'
-import { catalogRow, labelBody, masterBody } from '../catalogForms'
+import { readAllMasterData, masterLevels } from '@/lib/query/tree'
+import { labelBody, masterBody } from '../catalogForms'
 import T from '../catalogMessages.json'
 import { ConfigCenterPage } from '../pages/ConfigCenterPage'
 import { MasterDataPage } from '../pages/MasterDataPage'
@@ -18,12 +18,31 @@ import { MasterDataPage } from '../pages/MasterDataPage'
 const root = '/api/v1/environments/a'
 const labels = root + '/config-center/labels'
 const master = root + '/master-data'
-const parent = { id: 'p', sourceType: 'company', sourceName: '演示企业' }
+const masterBase = {
+  appId: 'lab',
+  parentId: '',
+  code: '',
+  description: '',
+  childCount: 0,
+  hostCount: 0,
+  ruleCount: 0,
+  referenceCount: 0,
+  updatedBy: 'test',
+  createDate: '2026-01-01T00:00:00Z',
+}
+const parent = {
+  ...masterBase,
+  id: 'p',
+  sourceType: 'region',
+  sourceName: '演示区域',
+  childCount: 1,
+} as const
 const node = {
+  ...masterBase,
   id: 'n/1',
-  sourceType: 'custom',
-  sourceName: '演示类别',
-  sourceParentId: 'p',
+  sourceType: 'security_domain' as const,
+  sourceName: '演示安全域',
+  parentId: 'p',
   code: 'A1',
   description: '原说明',
 }
@@ -89,8 +108,13 @@ function mount(
       if (path === root + '/settings')
         return Response.json({ environments: [{ slug: 'dev', name: '研发目标' }] })
       if (path === master)
-        return Response.json({ items: rows, nextCursor: next ? 'after-1' : undefined })
-      if (next && path === master + '?cursor=after-1') return Response.json({ items: next })
+        return Response.json({
+          items: rows,
+          total: rows.length + (next?.length ?? 0),
+          nextCursor: next ? 'after-1' : undefined,
+        })
+      if (next && path === master + '?cursor=after-1')
+        return Response.json({ items: next, total: rows.length + next.length })
     }
     if (
       replies.length &&
@@ -135,7 +159,7 @@ async function open(action: '新建标签' | '新建企业' | '编辑' | '复制
   return { modal, field, fill, submit, name: label ? 'name' : 'sourceName' }
 }
 
-it('可选 unknown 仅收窄为文本，兼容空值，不强转对象', () => {
+it('标签和资源分组提交时将空值写成空串', () => {
   expect(labelBody({ name: ' 组 ', description: null })).toEqual({
     name: '组',
     description: '',
@@ -143,28 +167,25 @@ it('可选 unknown 仅收窄为文本，兼容空值，不强转对象', () => {
   expect(
     masterBody({
       sourceName: ' A ',
-      sourceType: '自定义',
-      parentId: false,
-      code: 0,
-      description: [],
+      sourceType: 'region',
+      parentId: null,
+      code: undefined,
+      description: ' ',
     }),
-  ).toEqual({ sourceName: 'A', sourceType: '自定义', parentId: '', code: '', description: '' })
+  ).toEqual({ sourceName: 'A', sourceType: 'region', parentId: '', code: '', description: '' })
 })
 
-it.each(['company', 'tenant', 'security_area', 'security_zone', 'custom'])(
-  '编辑 %s 仅改名称，保留类型和原串',
-  (sourceType) => {
-    const old = catalogRow({ ...node, sourceType, code: ' A ', description: '原值 ' })
-    const body = masterBody({ sourceType: 'region', sourceName: '新名称' }, old)
-    expect(body).toEqual({
-      sourceType,
-      sourceName: '新名称',
-      parentId: 'p',
-      code: ' A ',
-      description: '原值 ',
-    })
-  },
-)
+it.each(masterLevels)('编辑 %s 仅改名称，保留类型和原串', (sourceType) => {
+  const old = { ...node, sourceType, code: ' A ', description: '原值 ' }
+  const body = masterBody({ sourceType: 'region', sourceName: '新名称' }, old)
+  expect(body).toEqual({
+    sourceType,
+    sourceName: '新名称',
+    parentId: 'p',
+    code: ' A ',
+    description: '原值 ',
+  })
+})
 
 it.each(['', null, undefined])('明确清空可选值 %# 不回填旧上级', (value) => {
   const body = masterBody(
@@ -175,7 +196,7 @@ it.each(['', null, undefined])('明确清空可选值 %# 不回填旧上级', (v
       code: value,
       description: value,
     },
-    catalogRow(node),
+    node,
   )
   expect(body).toEqual({
     sourceType: node.sourceType,
@@ -221,7 +242,7 @@ it.each(['新建标签', '新建企业', '复制', '编辑', '新增下级'] as 
       ? { name: '修改后', description: '' }
       : {
           sourceName: '修改后',
-          sourceType: child ? 'region' : fresh ? 'enterprise' : 'custom',
+          sourceType: fresh ? 'enterprise' : node.sourceType,
           parentId: fresh ? '' : 'p',
           code: edit ? node.code : '',
           description: child || fresh ? '' : node.description,
@@ -274,19 +295,15 @@ it('多字段中层级和上级固定时改聚焦编码，保留可见提示', a
   expect(writes).toHaveLength(1)
 })
 
-it('上级只有旧别名且不在候选中时仍保留，编码和说明可主动清空', async () => {
-  const { writes } = mount('master', [ok(node.id)], nav('a'), [
-    { ...node, sourceParentId: 'unlisted-id' },
-  ])
-  const { modal, fill, submit } = await open('编辑')
-  expect(modal.getByText(T.currentParent)).toBeTruthy()
-  expect(document.body.textContent).not.toContain('unlisted-id')
+it('编辑时只保留正式上级编号，编码和说明可以清空', async () => {
+  const { writes } = mount('master', [ok(node.id)])
+  const { fill, submit } = await open('编辑')
   fill('code', '')
   fill('description', '')
   submit()
   await waitFor(() => expect(writes).toHaveLength(1))
   expect(writes[0].body).toEqual({
-    parentId: 'unlisted-id',
+    parentId: parent.id,
     sourceName: node.sourceName,
     sourceType: node.sourceType,
     code: '',
@@ -294,12 +311,19 @@ it('上级只有旧别名且不在候选中时仍保留，编码和说明可主�
   })
 })
 
-it('类型异常的旧值不会静默写空', async () => {
-  mount('master', [], nav('a'), [{ ...node, code: { private: 'private-value' } }])
-  const { modal } = await open('编辑')
-  expect(modal.getByText(T.original)).toBeTruthy()
-  expect(modal.queryByText('保存')).toBeNull()
+it.each([
+  { ...node, code: { private: 'private-value' } },
+  { ...node, parentId: 'missing' },
+  { ...node, sourceType: 'security_zone' },
+  { ...node, parentId: node.id },
+])('分组字段或层级错误时不提供残缺树供编辑 %#', async (row) => {
+  const { writes } = mount('master', [], nav('a'), [parent, row])
+  await waitFor(() =>
+    expect(client.getQueryState(['a', 'assets', 'master-data'])?.status).toBe('error'),
+  )
+  expect(screen.queryByText('编辑')).toBeNull()
   expect(document.body.textContent).not.toContain('private-value')
+  expect(writes).toHaveLength(0)
 })
 
 it.each(['新建标签', '编辑'] as const)('%s 键盘复制完整请求编号，不会误重提', async (action) => {
@@ -415,11 +439,12 @@ it('基础数据按游标补齐跨页父级，引用和子节点均阻止删除'
   const leaf = {
     ...node,
     sourceType: 'security_domain',
-    sourceParentId: 'alias',
+    parentId: parent.id,
+    referenceCount: 3,
     ruleCount: 2,
     hostCount: 1,
   }
-  const owner = { ...parent, sourceType: 'region', sourceId: 'alias', parentId: 'default' }
+  const owner = parent
   const { reads, writes } = mount('master', [], nav('a'), [leaf], [owner])
   await screen.findByText(node.sourceName)
   expect(reads).toEqual([master, master + '?cursor=after-1'])
@@ -455,10 +480,12 @@ it.each(['cursor', 'count', 'duplicate'])('基础数据分页不完整时不交�
   expect(fetch).toHaveBeenCalledTimes(2)
 })
 
-it('存量环形父引用不丢整条分支，内置项禁删', async () => {
-  mount('master', [], nav('a'), [{ ...parent, parentId: node.id, appId: 'cmdb_system' }, node])
+it('内置分组不可编辑或删除，可新增下级', async () => {
+  mount('master', [], nav('a'), [{ ...parent, appId: 'cmdb_system' }, node])
   await screen.findByText(node.sourceName)
   const row = screen.getByText(parent.sourceName).closest('tr')!
+  expect(within(row).queryByText('编辑')).toBeNull()
+  expect(within(row).getByText('新增下级')).toBeTruthy()
   fireEvent.click(within(row).getByRole('button', { name: /更多/ }))
   expect(await screen.findByText(msg.config.masterData.builtin)).toBeTruthy()
 })

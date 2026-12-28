@@ -142,10 +142,7 @@ export function AssetSidebar({ state, nodes }: { state: TreeState; nodes: NodeAc
             {M.retry}
           </Notice>
         ) : (
-          <>
-            {tree.unresolved && <Notice type="warning">{M.disconnected}</Notice>}
-            {tree.ambiguous && <Notice type="warning">{M.ambiguous}</Notice>}
-          </>
+          <>{tree.unresolved && <Notice type="warning">{M.disconnected}</Notice>}</>
         )
       }
       create={nodes.canWrite ? { label: B.add, onClick: () => nodes.add() } : undefined}

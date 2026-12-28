@@ -3,7 +3,7 @@ import { msg } from '@/i18n'
 import { Form, FormEditor, FormSection, Input, NumberInput, Select, Switch, Textarea } from '@/kit'
 import { assetKeys, type RegionRule, saveRegionRule } from '../api'
 import { labelLines, readLabels } from '../hosts/labels'
-import { type Targets, targetValues } from './targets'
+import type { Targets } from './targets'
 
 const R = msg.assets.topology.rules
 
@@ -54,7 +54,9 @@ export function RuleEditor({
         cidrs: record?.cidrs?.join('\n') ?? '',
         hostnamePatterns: record?.hostnamePatterns?.join('\n') ?? '',
         labels: labelLines(record?.labels),
-        ...targetValues(record, targets),
+        targetRegion: record?.targetRegion || undefined,
+        targetSecurityZone: record?.targetSecurityZone || undefined,
+        targetTopologyNode: record?.targetTopologyNode || undefined,
         description: record?.description ?? '',
       }}
       save={(v) =>

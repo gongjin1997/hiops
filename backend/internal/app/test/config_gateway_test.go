@@ -795,7 +795,7 @@ func TestMasterDataStaysInItsEnvironment(t *testing.T) {
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": green}, workerCookie, 404, nil)
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": green}, admin, 200, nil)
 
-	// The legacy API must take its app and actor from the authorized context.
+	// 验证授权环境和当前会话选择的环境不一致时，写入仍按路径隔离。
 	masterData := testNativeAPI + "/environments/" + blue + "/master-data"
 	identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": "独立环境验收企业", "sourceType": "enterprise", "code": "scoped-tenant"}, workerCookie, 201, nil)
 	identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": "只读成员不可写入", "sourceType": "enterprise", "code": "viewer-denied"}, viewerCookie, 403, nil)
@@ -803,12 +803,11 @@ func TestMasterDataStaysInItsEnvironment(t *testing.T) {
 	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool
 	err := s.DB.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM `+blueSchema+`.config_master_data WHERE payload->>'code'='scoped-tenant' AND payload->>'appId'=$1)
-		AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.config_master_data WHERE payload->>'code'='scoped-tenant')
-		AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.config_master_data WHERE payload->>'code'='scoped-tenant')
-		AND NOT EXISTS(SELECT 1 FROM `+blueSchema+`.cmdb_instances WHERE kind='cmdb_m_tenant_t')`, blue).Scan(&owned)
+		EXISTS(SELECT 1 FROM `+blueSchema+`.config_master_data WHERE code='scoped-tenant' AND app_id=$1)
+		AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.config_master_data WHERE code='scoped-tenant')
+ AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.config_master_data WHERE code='scoped-tenant')`, blue).Scan(&owned)
 	if err != nil || !owned {
-		t.Fatalf("master data was not isolated or still created CMDB copy: %v", err)
+		t.Fatalf("master data crossed environments: %v", err)
 	}
 }
 

@@ -172,12 +172,12 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		v.ChannelType = catalog.HostChannelAgent
 	}
 	if zone := f.master.Find(catalog.LevelZone, v.SecurityZoneID); zone != nil {
-		v.SecurityZoneID, v.SecurityZoneName = zone.SourceID, zone.SourceName
+		v.SecurityZoneID, v.SecurityZoneName = zone.ID, zone.Name
 		v.RegionID = cmp.Or(v.RegionID, zone.RegionID)
 		v.EnterpriseID = cmp.Or(v.EnterpriseID, zone.EnterpriseID)
 	}
 	if region := f.master.Find(catalog.LevelRegion, cmp.Or(v.RegionID, v.RegionCode)); region != nil {
-		v.RegionID, v.RegionName = region.SourceID, region.SourceName
+		v.RegionID, v.RegionName = region.ID, region.Name
 		v.RegionCode = cmp.Or(v.RegionCode, region.Code)
 		v.EnterpriseID = cmp.Or(v.EnterpriseID, region.EnterpriseID)
 	}

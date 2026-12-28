@@ -12,10 +12,30 @@ export const nodes = [
   { id: 'l', name: '模块', parentId: 'c', level: 'module' },
   { id: 'b', name: 'Beta业务', level: 'business' },
 ]
+const masterBase = {
+  appId: 'lab',
+  parentId: '',
+  code: '',
+  description: '',
+  childCount: 0,
+  hostCount: 0,
+  ruleCount: 0,
+  referenceCount: 0,
+  updatedBy: 'test',
+  createDate: '2026-01-01T00:00:00Z',
+}
 export const master = [
-  { id: 't', sourceName: '企业甲', sourceType: 'enterprise' },
-  { id: 'r', sourceName: '区域甲', parentId: 't', code: 'NORTH', sourceType: 'region' },
-  { id: 'z', sourceId: 'zone-in', sourceName: '内网', sourceType: 'security_area' },
+  { ...masterBase, id: 't', sourceName: '企业甲', sourceType: 'enterprise', childCount: 1 },
+  {
+    ...masterBase,
+    id: 'r',
+    sourceName: '区域甲',
+    parentId: 't',
+    code: 'NORTH',
+    sourceType: 'region',
+    childCount: 1,
+  },
+  { ...masterBase, id: 'z', sourceName: '内网', parentId: 'r', sourceType: 'security_domain' },
 ]
 const host = (id: string, extra: object = {}) => ({
   id,

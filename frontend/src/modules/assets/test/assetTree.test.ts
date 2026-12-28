@@ -33,23 +33,29 @@ const ledger = [
   host('free'),
   host('one', { topologyNodeId: 'm', topologyNodeName: '记账' }),
 ]
+const masterBase = {
+  appId: 'lab',
+  parentId: '',
+  code: '',
+  description: '',
+  childCount: 0,
+  hostCount: 0,
+  ruleCount: 0,
+  referenceCount: 0,
+  updatedBy: 'test',
+  createDate: '2026-01-01T00:00:00Z',
+}
 const resource: MasterDataItem[] = [
+  { ...masterBase, id: 'z', sourceName: '内网', parentId: 'r', sourceType: 'security_domain' },
   {
-    id: 'zone',
-    sourceId: 'z',
-    sourceName: '内网',
-    sourceType: 'security_area',
-    sourceParentId: 'region',
+    ...masterBase,
+    id: 'r',
+    sourceName: '华东',
+    parentId: 't',
+    sourceType: 'region',
+    childCount: 1,
   },
-  { id: 'region', sourceId: 'r', sourceName: '华东', sourceType: 'region', parentId: 'a' },
-  { id: 'a', sourceName: '账号层', sourceType: 'account', sourceParentId: 't' },
-  {
-    id: 'tenant',
-    sourceId: 't',
-    sourceName: '总公司',
-    sourceType: 'company',
-    sourceParentId: 'default',
-  },
+  { ...masterBase, id: 't', sourceName: '企业甲', sourceType: 'enterprise', childCount: 1 },
 ]
 
 describe('assetTree', () => {
@@ -101,33 +107,36 @@ describe('assetTree', () => {
       [],
       [host('x', { topologyNodeId: 'b' }), host('y', {})],
     )
-    expect(t.ambiguous).toBe(false)
     expect(t.nodes.map((n) => n.count)).toEqual([0, 1])
     expect([...t.byKey.get(UNASSIGNED)!.hostIds]).toEqual(['y'])
   })
 
-  it('真实四层资源树，按 sourceId 兼容 id，安全域归并至企业', () => {
+  it('资源树按安全域、区域和企业编号向上汇总，同一台主机只统计一次', () => {
     const t = assetTree('resource', [], resource, [
       host('x', { securityZoneId: 'z', enterpriseId: 't' }),
-      host('y', { regionId: 'region' }),
-      host('z', { securityZoneName: '内网' }),
+      host('y', { regionId: 'r' }),
+      host('z', { securityZoneId: 'z', regionId: 'r', enterpriseId: 't' }),
       host('free'),
     ])
-    expect(t.nodes.map((n) => n.count)).toEqual([2, 3, 3, 3])
-    expect(t.nodes.map((n) => n.parent)).toEqual(['res:region', 'res:a', 'res:tenant', undefined])
+    expect(t.nodes.map((n) => n.count)).toEqual([2, 3, 3])
+    expect(t.nodes.map((n) => n.parent)).toEqual(['res:r', 'res:t', undefined])
     expect([...t.byKey.get(UNASSIGNED)!.hostIds]).toEqual(['free'])
     expect(t.unresolved).toBe(false)
   })
 
-  it('资源按类别匹配，名称不覆盖明确的其他编号', () => {
+  it('同名区域只按编号匹配，不能按名称猜归属', () => {
     const t = assetTree(
       'resource',
       [],
       [
-        { id: 'a', sourceName: '同名', sourceType: 'region' },
-        { id: 'b', sourceName: '同名', sourceType: 'security_zone' },
+        { ...masterBase, id: 'a', sourceName: '同名', sourceType: 'region' },
+        { ...masterBase, id: 'b', sourceName: '同名', sourceType: 'region' },
       ],
-      [host('x', { regionName: '同名' }), host('y', { regionId: 'else', regionName: '同名' })],
+      [
+        host('x', { regionId: 'a', regionName: '同名' }),
+        host('y', { regionId: 'else', regionName: '同名' }),
+        host('z', { regionName: '同名' }),
+      ],
     )
     expect(t.nodes.map((n) => n.count)).toEqual([1, 0])
   })

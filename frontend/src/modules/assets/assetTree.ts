@@ -1,5 +1,5 @@
 import { msg } from '@/i18n'
-import { masterLevel, type Host, type MasterDataItem, type TopologyNode } from './api'
+import type { Host, MasterDataItem, TopologyNode } from './api'
 import M from './treeMessages.json'
 import { levelKind, masterKind } from './places'
 import { type TreeItem } from '@/kit'
@@ -23,30 +23,14 @@ function node(key: string, label: string): AssetNode {
   return { key, label, children: [], hostIds: new Set() }
 }
 
-const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const T = msg.assets.topology
 
 export function levelName(item: AssetNode) {
   const resource = item.resource
-  if (resource)
-    return resource.sourceType === 'account'
-      ? M.account
-      : T.resource.levels[masterLevel(resource.sourceType)]
+  if (resource) return msg.config.masterData.types[resource.sourceType]
   if (!item.level) return T.business.noLevel
   const kind = levelKind(item.level)
   return T.business.levels[item.level] || (kind === 'other' ? item.level : msg.kinds[kind])
-}
-
-// 同名或编号冲突时不代选归属。
-function index() {
-  const records = new Map<string, AssetNode | null>()
-  return {
-    add: (raw: unknown, item: AssetNode) => {
-      const key = str(raw)
-      if (key) records.set(key, records.has(key) && records.get(key) !== item ? null : item)
-    },
-    get: (raw: unknown) => records.get(str(raw)),
-  }
 }
 
 export function assetTree(
@@ -61,9 +45,7 @@ export function assetTree(
     [ALL, root],
     [UNASSIGNED, loose],
   ])
-  const ids = index()
-  const regions = index()
-  const zones = index()
+  const ids = new Map<string, AssetNode>()
   const parents = new Map<AssetNode, string>()
   const nodes: AssetNode[] = []
 
@@ -76,31 +58,20 @@ export function assetTree(
       item.description = row.description || undefined
       nodes.push(item)
       byKey.set(item.key, item)
-      ids.add(row.id, item)
+      ids.set(row.id, item)
       if (row.parentId) parents.set(item, row.parentId)
     }
   } else {
     for (const row of resources) {
-      const label =
-        str(row.sourceName) ||
-        str(row.code) ||
-        str(row.sourceObj?.data) ||
-        str(row.sourceId) ||
-        row.id
-      const item = node('res:' + encodeURIComponent(row.id), label)
+      const item = node('res:' + encodeURIComponent(row.id), row.sourceName)
       item.resource = row
       item.kind = masterKind(row.sourceType)
-      item.keywords = [str(row.code), str(row.sourceObj?.data)].join(' ')
-      item.description = str(row.description) || undefined
+      item.keywords = row.code
+      item.description = row.description || undefined
       nodes.push(item)
       byKey.set(item.key, item)
-      ids.add(row.sourceId, item)
-      ids.add(row.id, item)
-      const level = masterLevel(row.sourceType)
-      if (level === 'region') regions.add(label, item)
-      if (level === 'zone') zones.add(label, item)
-      const parent = str(row.sourceParentId) || str(row.parentId)
-      if (parent && parent !== 'default') parents.set(item, parent)
+      ids.set(row.id, item)
+      if (row.parentId) parents.set(item, row.parentId)
     }
   }
   for (const [item, parent] of parents) {
@@ -135,36 +106,15 @@ export function assetTree(
       .join(' · ')
   }
 
-  let ambiguous = false
   for (const host of hosts) {
     root.hostIds.add(host.id)
-    let conflict = false
-    const targets = new Set<AssetNode>()
-    const attach = (item?: AssetNode | null) => {
-      if (item) targets.add(item)
-      if (item === null) conflict = true
-    }
-    if (kind === 'business') {
-      if (host.topologyNodeId) attach(ids.get(host.topologyNodeId))
-    } else {
-      if (host.enterpriseId) attach(ids.get(host.enterpriseId))
-      attach(host.regionId ? ids.get(host.regionId) : regions.get(host.regionName))
-      attach(host.securityZoneId ? ids.get(host.securityZoneId) : zones.get(host.securityZoneName))
-    }
-    // 缺少可见节点并不表示主机未归入任何分组。
-    const hasReference =
+    const refs =
       kind === 'business'
-        ? host.topologyNodeId
-        : host.enterpriseId ||
-          host.regionId ||
-          host.regionName ||
-          host.securityZoneId ||
-          host.securityZoneName
-    if (!targets.size) {
-      if (conflict) ambiguous = true
-      if (conflict || !hasReference) loose.hostIds.add(host.id)
-    }
-    targets.forEach((target) => target.hostIds.add(host.id))
+        ? [host.topologyNodeId]
+        : [host.enterpriseId, host.regionId, host.securityZoneId]
+    // 仍有归属但节点未返回时，只计入全部主机。
+    if (!refs.some(Boolean)) loose.hostIds.add(host.id)
+    for (const ref of refs) if (ref) ids.get(ref)?.hostIds.add(host.id)
   }
   function rollup(item: AssetNode) {
     for (const child of item.children) {
@@ -179,9 +129,8 @@ export function assetTree(
     root,
     byKey,
     nodes,
-    ambiguous,
     unresolved: nodes.some((x) => x.unresolved),
     /** 按记录编号找节点：别的页面只知道编号，不知道树里的地址 */
-    find: (id: string) => ids.get(id) ?? undefined,
+    find: (id: string) => ids.get(id),
   }
 }

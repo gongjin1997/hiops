@@ -17,25 +17,16 @@ type placement struct {
 	values map[string]any
 }
 
-// placements 算出一条规则会把主机放到哪里。环境启用了基础数据、规则指向的节点却找不到时，
-// 那一处不动，不把主机放进不存在的区域。
+// placements 只应用当前资源树中存在的目标编号。
 func (r *RegionRule) placements(master catalog.MasterData) []placement {
 	var region, zone map[string]any
-	if r.TargetRegion != "" {
-		if node := master.Find(catalog.LevelRegion, r.TargetRegion); node != nil {
-			region = master.RegionFields(node)
-		} else if !master.Has(catalog.LevelRegion) {
-			region = map[string]any{"region_code": r.TargetRegion}
-		}
+	if node := master[catalog.LevelRegion][r.TargetRegion]; node != nil {
+		region = master.RegionFields(node)
 	}
-	if r.TargetSecurityZone != "" {
-		if node := master.Find(catalog.LevelZone, r.TargetSecurityZone); node != nil {
-			zone = master.ZoneFields(node)
-			if parent := master.Find(catalog.LevelRegion, node.RegionID); parent != nil && r.TargetRegion == "" {
-				region = master.RegionFields(parent)
-			}
-		} else if !master.Has(catalog.LevelZone) {
-			zone = map[string]any{"security_area": r.TargetSecurityZone, "security_area_code": r.TargetSecurityZone}
+	if node := master[catalog.LevelZone][r.TargetSecurityZone]; node != nil {
+		zone = master.ZoneFields(node)
+		if parent := master[catalog.LevelRegion][node.RegionID]; parent != nil && r.TargetRegion == "" {
+			region = master.RegionFields(parent)
 		}
 	}
 	out := []placement{}

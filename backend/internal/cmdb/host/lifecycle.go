@@ -14,7 +14,7 @@ import (
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
-	"hiops/internal/iam/token"
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
 
@@ -31,53 +31,10 @@ func change(w http.ResponseWriter, r *http.Request, scope catalog.Scope, do func
 // admit 让改主机的请求排队：发布、退役、删除、登记使用拿的是同一把锁。等到锁以后重新查环境、
 // 成员和登录状态，不用排队之前看到的结果。
 func admit(r *http.Request, tx *sql.Tx, scope catalog.Scope) error {
-	ctx, actor := r.Context(), scope.Actor
-	if err := store.LockReleaseProject(ctx, tx, scope.Env); err != nil {
+	if err := store.LockReleaseProject(r.Context(), tx, scope.Env); err != nil {
 		return err
 	}
-	if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
-		return err
-	}
-	var admin bool
-	err := tx.QueryRowContext(ctx, `SELECT u.is_admin FROM iam_users u JOIN env_environments e ON e.id=$1
- JOIN env_storages s ON s.environment_id=e.id AND s.namespace=current_schema()
- WHERE u.id=$2 AND u.account_status='active' AND e.deleted_at IS NULL
- FOR SHARE OF u,e,s`, scope.Env, actor.ID).Scan(&admin)
-	if errors.Is(err, sql.ErrNoRows) {
-		return &httpx.ReleaseError{Status: 403, Message: "当前环境或账号不可用"}
-	}
-	if err != nil {
-		return err
-	}
-	if !admin {
-		var level string
-		err = tx.QueryRowContext(ctx, `SELECT level FROM iam_memberships WHERE environment_id=$1 AND user_id=$2 FOR SHARE`, scope.Env, actor.ID).Scan(&level)
-		if errors.Is(err, sql.ErrNoRows) {
-			return &httpx.ReleaseError{Status: 404, Message: "环境不存在"}
-		}
-		if err != nil {
-			return err
-		}
-		if level != "manage" && level != "operate" {
-			return &httpx.ReleaseError{Status: 403, Message: "当前成员无权修改主机"}
-		}
-	}
-	var ok bool
-	if raw, bearer := token.IsIAMBearerToken(r.Header.Get("Authorization")); bearer {
-		err = tx.QueryRowContext(ctx, `SELECT true FROM iam_tokens WHERE owner_type='user' AND owner_id=$1 AND token_hash=$2
- AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR SHARE`, actor.ID, store.TokenDigest(raw)).Scan(&ok)
-	} else if cookie, e := r.Cookie(httpx.SessionCookieName); e == nil && actor.SubjectType != store.SubjectTypePersonalToken {
-		err = tx.QueryRowContext(ctx, `SELECT true FROM iam_sessions WHERE user_id=$1 AND token_hash=$2
- AND expires_at>clock_timestamp() AND last_seen_at>clock_timestamp()-(coalesce(
- (SELECT idle_timeout_minutes FROM iam_auth_settings WHERE id='default'),30)*interval '1 minute') FOR SHARE`, actor.ID, store.TokenDigest(cookie.Value)).Scan(&ok)
-	}
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
-	}
-	if !ok {
-		return &httpx.ReleaseError{Status: 401, Message: "认证已失效，请重新登录"}
-	}
-	return nil
+	return scope.LockCatalog(r, tx, perm.PermCMDBAssetWrite)
 }
 
 // lockHosts 锁住并读出这些主机，顺序和 ids 一样。有一台不存在就整批不做。

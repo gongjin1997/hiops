@@ -1,12 +1,13 @@
 // 配置管理分组的接口（只调用 /api/v1）。配置中心的读写结果使用 OpenAPI 生成类型。
 // 配置中心、基础数据：backend/internal/configcenter/api_v1.go；配置文件：backend/internal/release/catalog.go；
 // 数据字典：backend/internal/configcenter/unified_dictionary.go。
-import { msg } from '@/i18n'
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
   ConfigItemHistoryPage,
+  MasterDataWriteRequest,
+  MasterDataWriteResponse,
   ConfigItemListResponse,
   ConfigLabelCreateResponse,
   ConfigLabelListResponse,
@@ -62,7 +63,6 @@ export const configKeys = {
   manifestRevs: (env: string, service: string) =>
     [env, 'config', 'k8s-manifests', service] as const,
   settings: (env: string) => [env, 'config', 'settings'] as const,
-  masterData: (env: string) => [env, 'config', 'master-data'] as const,
   dictionary: (env: string, ns: string) => [env, 'config', 'dictionaries', ns] as const,
 }
 
@@ -268,101 +268,11 @@ export const k8sManifestApi = {
 
 // ---------- 基础数据 ----------
 
-export interface MasterDataNode {
-  id: string
-  sourceId?: string
-  sourceType: string
-  sourceName: string
-  parentId?: string
-  sourceParentId?: string
-  code?: string
-  description?: string
-  appId?: string
-  updatedBy?: string
-  createDate?: string
-  orphan?: boolean
-  orphanReason?: string
-  childCount?: number
-  referenceCount?: number
-  hostCount?: number
-  ruleCount?: number
-}
-
-export interface MasterDataInput {
-  sourceType: string
-  sourceName: string
-  parentId: string
-  code: string
-  description: string
-}
-
-const MAX_MASTER_DATA_PAGES = 500
-
-/** 沿后端 G03 游标读完本环境全部基础数据，用于跨页构建完整的企业 › 区域 › 安全域树与子节点校验。 */
-export async function readAllMasterData(
-  env: string,
-  signal?: AbortSignal,
-): Promise<Listed<MasterDataNode>> {
-  const path = envApi(env, '/master-data')
-  const all: MasterDataNode[] = []
-  const seenIds = new Set<string>()
-  const seenCursors = new Set<string>()
-  let cursor = ''
-  let total: number | undefined
-  const incomplete = () => new Error(msg.config.masterData.incomplete)
-
-  for (let pageIndex = 0; pageIndex < MAX_MASTER_DATA_PAGES; pageIndex += 1) {
-    const page = cursor
-      ? await api.get<Listed<MasterDataNode>>(path, { signal, query: { cursor } })
-      : await api.get<Listed<MasterDataNode>>(path, { signal })
-    if (
-      !Array.isArray(page?.items) ||
-      (page.total !== undefined &&
-        (!Number.isSafeInteger(page.total) ||
-          page.total < 0 ||
-          (total !== undefined && total !== page.total))) ||
-      (page.nextCursor != null && typeof page.nextCursor !== 'string')
-    )
-      throw incomplete()
-    total ??= page.total
-    for (const row of page.items) {
-      if (
-        !row ||
-        typeof row.id !== 'string' ||
-        !row.id ||
-        seenIds.has(row.id) ||
-        typeof row.sourceName !== 'string' ||
-        typeof row.sourceType !== 'string'
-      )
-        throw incomplete()
-      seenIds.add(row.id)
-      all.push(row)
-    }
-    const next = page.nextCursor?.trim()
-    if (!next) {
-      if (total !== undefined && all.length !== total) throw incomplete()
-      return { items: all, total: all.length }
-    }
-    if (!page.items.length || seenCursors.has(next)) throw incomplete()
-    seenCursors.add(next)
-    cursor = next
-  }
-  throw incomplete()
-}
-
-export function useMasterData(env: string, enabled = true) {
-  return useQuery({
-    queryKey: configKeys.masterData(env),
-    queryFn: ({ signal }) => readAllMasterData(env, signal),
-    enabled: !!env && enabled,
-  })
-}
-
 export const masterDataApi = {
-  create: (env: string, body: MasterDataInput) =>
-    api.post<MasterDataNode>(envApi(env, '/master-data'), body),
-  update: (env: string, id: string, body: MasterDataInput) =>
-    api.put<MasterDataNode>(envApi(env, `/master-data/${enc(id)}`), body),
+  create: (env: string, body: MasterDataWriteRequest) =>
+    api.post<MasterDataWriteResponse>(envApi(env, '/master-data'), body),
+  update: (env: string, id: string, body: MasterDataWriteRequest) =>
+    api.put<MasterDataWriteResponse>(envApi(env, `/master-data/${enc(id)}`), body),
   remove: (env: string, id: string) => api.delete<unknown>(envApi(env, `/master-data/${enc(id)}`)),
 }
 

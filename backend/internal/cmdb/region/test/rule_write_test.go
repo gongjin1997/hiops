@@ -16,7 +16,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/region"
-	"hiops/internal/configcenter"
+	"hiops/internal/configcenter/masterdata"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
@@ -490,12 +490,26 @@ func TestRegionRulesOpenAPIRuntimeContractsPG16(t *testing.T) {
 	}
 }
 
-// TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16 verifies POST 201 / PUT 200 compat inputs,
-// boundary limits, 400/422 VALIDATION_FAILED details.fields, zero echo, zero DB/audit writes on refusal,
-// duplicate ID 409, missing ID 404, and master-data reference resolution on isolated PG16.
-func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
+func TestRegionRulesCreateUpdateAndMasterDataPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	basePath := "/api/v1/environments/" + h.EnvID + "/region-rules"
+	metaSave := func(name, typ, code, parentID string) string {
+		t.Helper()
+		var out masterdata.MasterDataWriteResponse
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/master-data", masterdata.MasterDataWriteRequest{
+			SourceName: name, SourceType: typ, Code: code, ParentID: parentID,
+		}, http.StatusCreated, &out)
+		if out.ID == "" || out.Code != code {
+			t.Fatalf("invalid master data response: %+v", out)
+		}
+		return out.ID
+	}
+	east := metaSave("东区", "region", "cn-east-1", "")
+	north := metaSave("北区", "region", "cn-north-1", "")
+	dataZone := metaSave("数据域", "security_domain", "data-zone", east)
+	metaSave("核心域", "security_domain", "core-db", north)
+	status, badMatch := doRegionRuleJSON(t, h, http.MethodPost, basePath, map[string]any{"name": "交叉归属", "cidrs": []string{"10.98.0.0/16"}, "targetRegion": north, "targetSecurityZone": dataZone})
+	assertRegionRuleG05Fields(t, status, badMatch, nil, "targetSecurityZone")
 
 	node := func(name string) string {
 		var created struct{ ID string }
@@ -523,7 +537,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 	}, http.StatusCreated, &created1)
 	if !strings.HasPrefix(created1.ID, "rr_") || created1.ProjectID != h.EnvID || created1.Name != "华东办公网规则" ||
 		created1.Priority != 100 || created1.Enabled == nil || !*created1.Enabled ||
-		!slices.Equal(created1.CIDRs, []string{"10.10.0.0/16"}) || created1.TargetRegion != "cn-east-1" ||
+		!slices.Equal(created1.CIDRs, []string{"10.10.0.0/16"}) || created1.TargetRegion != east ||
 		created1.CreatedBy == "" || created1.UpdatedBy != created1.CreatedBy || created1.CreatedAt.IsZero() {
 		t.Fatalf("unexpected minimal POST result: %+v", created1)
 	}
@@ -879,19 +893,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 		})
 	}
 
-	// 6. Master-data reference resolution & dual-field missing master-data 422 without echo.
-	metaSave := func(name, typ, code, parentID string) string {
-		t.Helper()
-		var out configcenter.MasterDataWriteResponse
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/master-data", configcenter.MasterDataWriteRequest{
-			SourceName: name, SourceType: typ, Code: code, ParentID: parentID,
-		}, http.StatusCreated, &out)
-		if out.SourceID == "" || out.ID != out.SourceID || out.Code != code {
-			t.Fatalf("invalid master data response: %+v", out)
-		}
-		return out.SourceID
-	}
-	entID := metaSave("测试集团", "enterprise", "test-ent", "default")
+	entID := metaSave("测试集团", "enterprise", "test-ent", "")
 	regID := metaSave("华东一区", "region", "cn-east-master", entID)
 	zoneID := metaSave("生产核心域", "security_domain", "prod-core-master", regID)
 
@@ -904,30 +906,24 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 		"targetSecurityZone": "prod-core-master",
 	}, http.StatusCreated, &masterRule)
 	if masterRule.TargetRegion != regID || masterRule.TargetSecurityZone != zoneID {
-		t.Fatalf("expected canonical master-data sourceIds (%s, %s), got (%s, %s)", regID, zoneID, masterRule.TargetRegion, masterRule.TargetSecurityZone)
+		t.Fatalf("expected canonical master-data IDs (%s, %s), got (%s, %s)", regID, zoneID, masterRule.TargetRegion, masterRule.TargetSecurityZone)
 	}
 
-	// Existing records can carry both formats. A new code must not shadow
-	// either historical identifier, even when both are present.
-	envDB := h.EnvDB()
-	appID := h.EnvServer().LegacyAppID()
-	if _, err := envDB.Exec(`INSERT INTO config_master_data(id,payload)
- VALUES ('previous-east',jsonb_build_object('appId',$1::text,'sourceType','region','sourceName','历史区域','sourceObj',jsonb_build_object('data','east-old'),'account_id','east-alt','code','east-new')),
- ('previous-west',jsonb_build_object('appId',$1::text,'sourceType','region','sourceName','历史西区','account_id','west-old','code','west-new'))`, appID); err != nil {
+	// 同名同编码的区域不能随机匹配，但明确的节点编号仍可解析。
+	other := metaSave("华东一区", "region", "cn-east-master", entID)
+	master, err := catalog.LoadMasterData(t.Context(), h.EnvDB(), h.EnvServer().LegacyAppID())
+	if err != nil {
 		t.Fatal(err)
 	}
-	for code, id := range map[string]string{"east-old": "previous-east", "west-old": "previous-west", "cn-east-master": regID} {
-		master, err := catalog.LoadMasterData(t.Context(), envDB, appID)
-		match := master.Find(catalog.LevelRegion, code)
-		if err != nil || match == nil || match.SourceID != id {
-			t.Fatalf("master data code %q did not resolve to %q: %v", code, id, err)
+	for _, ambiguous := range []string{"华东一区", "cn-east-master"} {
+		if master.Find(catalog.LevelRegion, ambiguous) != nil {
+			t.Fatal("ambiguous region matched")
 		}
 	}
-	for _, code := range []string{"east-alt", "east-new", "west-new"} {
-		master, err := catalog.LoadMasterData(t.Context(), envDB, appID)
-		match := master.Find(catalog.LevelRegion, code)
-		if err != nil || match != nil {
-			t.Fatalf("unexpected historical code override: %q", code)
+	for _, id := range []string{regID, other} {
+		match := master.Find(catalog.LevelRegion, id)
+		if match == nil || match.ID != id || match.EnterpriseID != entID {
+			t.Fatal("explicit ID did not resolve")
 		}
 	}
 
@@ -974,7 +970,9 @@ func TestRegionRulesPermissionsEnvIsolationAndConcurrencyPG16(t *testing.T) {
 	}, http.StatusCreated, &envBResp)
 	envB := envBResp.ID
 	pathB := "/api/v1/environments/" + envB + "/region-rules"
-
+	for _, pair := range [][2]string{{envA, "cn-env-a"}, {envA, "cn-east-1"}, {envB, "cn-evil"}, {envB, "cn-conc"}, {envB, "cn-conc-v2"}} {
+		h.API("POST", "/api/v1/environments/"+pair[0]+"/master-data", map[string]string{"sourceType": "region", "sourceName": pair[1], "code": pair[1]}, 201, nil)
+	}
 	// Seed one rule in envA.
 	var ruleA region.RegionRule
 	h.API(http.MethodPost, pathA, map[string]any{

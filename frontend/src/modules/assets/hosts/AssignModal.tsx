@@ -57,7 +57,12 @@ export function AssignModal({
   const rows = [
     { key: 'topologyNodeId', label: T.node, options: topologyPlaces(topology), clear: T.clearNode },
     { key: 'regionId', label: T.region, options: masterPlaces(master, 'region'), clear: T.auto },
-    { key: 'securityZoneId', label: T.zone, options: masterPlaces(master, 'zone'), clear: T.auto },
+    {
+      key: 'securityZoneId',
+      label: T.zone,
+      options: masterPlaces(master, 'security_domain'),
+      clear: T.auto,
+    },
   ] as const
   return (
     <FormModal

@@ -1,27 +1,20 @@
 // 主机的归属选项：区域、安全域来自基础数据，业务节点来自业务拓扑。
 // 值用稳定的编号，不用名称；业务节点写全路径，同名节点也分得清。
 import type { Kind } from '@/lib/kind'
-import { masterLevel, type MasterDataItem, type MasterLevel, type TopologyNode } from './api'
+import type { MasterDataItem, TopologyNode } from './api'
 
 export interface Place {
   value: string
   label: string
 }
 
-const masterLabel = (m: MasterDataItem) => m.sourceName || m.code || m.sourceId || m.id
-const masterRef = (m: MasterDataItem) => m.sourceId || m.id
-
-export const masterPlaces = (rows: MasterDataItem[] | undefined, level: MasterLevel): Place[] =>
+export const masterPlaces = (
+  rows: MasterDataItem[] | undefined,
+  level: MasterDataItem['sourceType'],
+): Place[] =>
   (rows ?? [])
-    .filter((m) => masterLevel(m.sourceType) === level)
-    .map((m) => ({ value: masterRef(m), label: masterLabel(m) }))
-
-/** 主机上存的可能是基础数据的编号或来源编号，统一成选项里的值。 */
-export function masterValue(rows: MasterDataItem[] | undefined, ref: string | undefined) {
-  if (!ref) return undefined
-  const hit = rows?.find((m) => m.sourceId === ref || m.id === ref)
-  return hit ? masterRef(hit) : ref
-}
+    .filter((m) => m.sourceType === level)
+    .map((m) => ({ value: m.id, label: m.sourceName }))
 
 const levelKinds: Record<string, Kind> = {
   business: 'business',
@@ -30,13 +23,8 @@ const levelKinds: Record<string, Kind> = {
 }
 export const levelKind = (level?: string): Kind => levelKinds[level ?? ''] ?? 'other'
 
-const masterKinds: Record<MasterLevel, Kind> = {
-  enterprise: 'enterprise',
-  region: 'region',
-  zone: 'zone',
-  other: 'other',
-}
-export const masterKind = (type: string | undefined): Kind => masterKinds[masterLevel(type)]
+export const masterKind = (type: MasterDataItem['sourceType']): Kind =>
+  type === 'security_domain' ? 'zone' : type
 
 /** 每个业务节点从最上层写起的路径。上级缺失或成环时到断开的地方为止。 */
 export function topologyPlaces(rows: TopologyNode[] | undefined): Place[] {

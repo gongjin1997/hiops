@@ -78,13 +78,10 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": rules})
 }
 
-// checkTargets 与拓扑变更共用目录锁，避免验证之后节点被删除。
+// checkTargets 在目录锁内核对业务拓扑和资源分组。
 func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog.Scope) error {
 	var fields httpx.FieldErrors
 	if r.TargetTopologyNode != "" {
-		if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
-			return err
-		}
 		found, err := topology.Exists(ctx, tx, scope.App, r.TargetTopologyNode)
 		if err != nil {
 			return err
@@ -107,14 +104,17 @@ func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog
 		{"targetRegion", "目标区域", catalog.LevelRegion, &r.TargetRegion},
 		{"targetSecurityZone", "目标安全域", catalog.LevelZone, &r.TargetSecurityZone},
 	} {
-		if *target.value == "" || !master.Has(target.level) {
+		if *target.value == "" {
 			continue
 		}
 		if node := master.Find(target.level, *target.value); node != nil {
-			*target.value = node.SourceID
+			*target.value = node.ID
 		} else {
 			fields.Add(target.field, target.label+"在基础数据中不存在或不唯一")
 		}
+	}
+	if zone := master[catalog.LevelZone][r.TargetSecurityZone]; zone != nil && zone.RegionID != "" && r.TargetRegion != "" && master[catalog.LevelRegion][r.TargetRegion] != nil && zone.RegionID != r.TargetRegion {
+		fields.Add("targetSecurityZone", "安全域不在所选区域里")
 	}
 	return fields.Err()
 }
@@ -155,6 +155,9 @@ func (a API) save(w http.ResponseWriter, r *http.Request, statement, action stri
 	}
 	ctx := r.Context()
 	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
+		if err := scope.LockCatalog(r, tx, perm.PermCMDBRegionWrite); err != nil {
+			return err
+		}
 		if err := rule.checkTargets(ctx, tx, scope); err != nil {
 			return err
 		}
@@ -183,6 +186,9 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ctx := r.PathValue("ruleId"), r.Context()
 	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
+		if err := scope.LockCatalog(r, tx, perm.PermCMDBRegionWrite); err != nil {
+			return err
+		}
 		var name string
 		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_region_rules WHERE environment_id=$1 AND id=$2 RETURNING name`, scope.Env, id).Scan(&name); err != nil {
 			return err
@@ -227,7 +233,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 	var report ReclassifyReport
 	if !scope.Write(w, r, "环境不可用", func(tx *sql.Tx) error {
 		if !preview {
-			if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
+			if err := scope.LockCatalog(r, tx, perm.PermCMDBRegionWrite); err != nil {
 				return err
 			}
 		}
@@ -280,10 +286,10 @@ func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report Reclassi
 	for _, item := range report.Items {
 		for _, side := range []map[string]string{item.Before, item.After} {
 			if node := master.Find(catalog.LevelRegion, side["region_code"]); node != nil {
-				out[side["region_code"]] = node.SourceName
+				out[side["region_code"]] = node.Name
 			}
 			if node := master.Find(catalog.LevelZone, side["security_area"]); node != nil {
-				out[side["security_area"]] = node.SourceName
+				out[side["security_area"]] = node.Name
 			}
 			if node, ok := nodes[side["topology_node"]]; ok {
 				out[side["topology_node"]] = node.Name

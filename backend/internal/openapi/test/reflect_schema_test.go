@@ -142,3 +142,14 @@ func TestTypeScriptMarksAlwaysPresentResponseFields(t *testing.T) {
 		t.Fatal("a request type's fields must stay optional")
 	}
 }
+
+func TestTypeScriptNullableProperty(t *testing.T) {
+	for _, shape := range []any{[]string{"string", "null"}, []any{"string", "null"}} {
+		doc := openapi.Build(nil)
+		doc.Components.Schemas["GroupInput"] = map[string]any{"type": "object", "properties": map[string]any{"parentId": map[string]any{"type": shape}, "names": map[string]any{"type": "array", "items": map[string]any{"type": shape}}}}
+		ts := openapi.GenerateTypeScript(doc)
+		if !strings.Contains(ts, "parentId?: string | null;") || !strings.Contains(ts, "names?: (string | null)[];") {
+			t.Fatalf("nullable property missing for %T", shape)
+		}
+	}
+}

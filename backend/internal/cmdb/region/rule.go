@@ -18,8 +18,8 @@ type RegionRuleInput struct {
 	CIDRs              []string          `json:"cidrs,omitempty" label:"网段 CIDR 列表" desc:"匹配主机的 IPv4/IPv6 网段 CIDR 列表，最多 64 条非空项，保存时归一化为规范网段前缀；与主机名通配符、标签条件至少配置一项"`
 	HostnamePatterns   []string          `json:"hostnamePatterns,omitempty" label:"主机名通配符列表" desc:"匹配主机名的通配符列表（支持 * 与 ?），最多 64 条非空项，单条去首尾空白后 UTF-8 不超过 255 字节且不含换行或空字符"`
 	Labels             map[string]string `json:"labels,omitempty" label:"标签条件" desc:"匹配主机标签的键值条件，最多 32 项，键值去首尾空白后均非空且不含换行或空字符，键 UTF-8 不超过 64 字节、值 UTF-8 不超过 255 字节"`
-	TargetRegion       string            `json:"targetRegion,omitempty" label:"目标区域" desc:"命中后归属的目标区域标识（不含换行或空字符；环境启用基础数据时须匹配现有区域并归一化为标准 sourceId）；与目标安全域、目标业务拓扑节点至少配置一项"`
-	TargetSecurityZone string            `json:"targetSecurityZone,omitempty" label:"目标安全域" desc:"命中后归属的目标安全域标识（不含换行或空字符；环境启用基础数据时须匹配现有安全域并归一化为标准 sourceId）"`
+	TargetRegion       string            `json:"targetRegion,omitempty" label:"目标区域" desc:"命中后归属的已有区域的编号或唯一编码；与目标安全域、目标业务拓扑节点至少配置一项"`
+	TargetSecurityZone string            `json:"targetSecurityZone,omitempty" label:"目标安全域" desc:"命中后归属的已有安全域的编号或唯一编码，指定区域时必须与其匹配"`
 	TargetTopologyNode string            `json:"targetTopologyNode,omitempty" label:"目标业务拓扑节点" desc:"当前环境的业务拓扑节点编号（不含换行或空字符）"`
 	Description        string            `json:"description,omitempty" label:"规则说明" desc:"规则用途或备注说明，长度不超过 500 个字符，不含空字符" maxLength:"500"`
 }
