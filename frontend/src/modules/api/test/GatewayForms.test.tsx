@@ -168,7 +168,7 @@ it.each([false, true])(
     )
     expect(writes[1]).toMatchObject({
       method: editing ? 'PUT' : 'POST',
-      body: { name: '修改后', domainName: 'new.example.test' },
+      body: { name: '修改后', urlType: 'https', domainName: 'new.example.test' },
     })
   },
 )
@@ -336,6 +336,16 @@ it('后台刷新了同一接口，保留本地授权草稿和打开时的修订�
     method: 'PUT',
     body: { revision: 3, needAuthorize: false, authAppIds: [] },
   })
+})
+
+it('跟随默认路由的接口仍在使用时，提示先指定其他默认路由并保留编辑内容', async () => {
+  mount('routes', [failed(409, M.defaultInUse)])
+  await open()
+  fill('name', '区域中心')
+  click('保存')
+  expect((await screen.findByRole('alert')).textContent).toContain(M.defaultInUse)
+  expect(field('name').value).toBe('区域中心')
+  expect(field('name').maxLength).toBe(64)
 })
 
 it.each([403, 409, 500, 502])(

@@ -76,9 +76,30 @@ func TestP612SelectedRouterAndDefaultPG16(t *testing.T) {
 	t.Run("default", func(t *testing.T) {
 		id := createRule(t, "默认引用", "default", "", 200)
 		invoke(t, id, "/alpha/v1/report")
-		createRouter("新路由", "/beta")
+		current := createRouter("新路由", "/beta")
 		invoke(t, id, "/beta/v1/report")
 		fixed := createRule(t, "固定引用", pinned, "", 200)
+		invoke(t, fixed, "/alpha/v1/report")
+		if code, _ := h.doJSON("DELETE", root+"routers/"+pinned, nil, nil); code != http.StatusConflict {
+			t.Fatalf("delete pinned router HTTP %d", code)
+		}
+		// The new default has no direct reference. Dynamic followers still need it.
+		for _, method := range []string{"DELETE", "PUT"} {
+			var input any
+			if method == "PUT" {
+				input = map[string]any{"name": "新路由", "urlType": "https", "domainName": h.upstreamHostPort() + "/beta", "isDefault": false}
+			}
+			code, raw := h.doJSON(method, root+"routers/"+current, input, nil)
+			if code != http.StatusConflict || p612Message(raw) != "有接口正在跟随默认路由，请先将其他路由设为默认" {
+				t.Fatalf("%s default: HTTP %d %s", method, code, raw)
+			}
+			invoke(t, id, "/beta/v1/report")
+		}
+		createRouter("替代路由", "/gamma")
+		if code, _ := h.doJSON("DELETE", root+"routers/"+current, nil, nil); code != http.StatusOK {
+			t.Fatalf("delete replaced default HTTP %d", code)
+		}
+		invoke(t, id, "/gamma/v1/report")
 		invoke(t, fixed, "/alpha/v1/report")
 	})
 	t.Run("unregistered router address", func(t *testing.T) {

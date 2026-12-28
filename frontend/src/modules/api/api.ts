@@ -8,6 +8,9 @@ import type {
   UnifiedRuleView,
   RuleMonitor,
   GatewayRuleList,
+  GatewayRouterList,
+  RouterInput,
+  UnifiedRouterView,
   GatewayCallPage,
   UnifiedCallView,
   GatewayRuleDetail,
@@ -27,23 +30,8 @@ export type GatewayRule = UnifiedRuleView
 
 export type GatewayRuleInput = NativeRuleInput
 
-export interface GatewayRouter {
-  id: string
-  name: string
-  urlType: string
-  domainName: string
-  isDefault: boolean
-  enabled: boolean
-  createdAt: string
-  updatedAt: string
-}
-
-export interface GatewayRouterInput {
-  name: string
-  urlType: string
-  domainName: string
-  isDefault: boolean
-}
+export type GatewayRouter = UnifiedRouterView
+export type GatewayRouterInput = RouterInput
 
 export interface GatewayUpstream {
   id: string
@@ -153,7 +141,7 @@ export function useGatewayRouters(env: string) {
   return useQuery({
     queryKey: gatewayKeys.routers(env),
     queryFn: ({ signal }) =>
-      api.get<Listed<GatewayRouter>>(envApi(env, '/gateway/routers'), { signal }),
+      api.get<GatewayRouterList>(envApi(env, '/gateway/routers'), { signal }),
     gcTime: 0,
     staleTime: 0,
     retry: false,

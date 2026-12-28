@@ -1652,6 +1652,11 @@ export interface GatewayCallPage {
 
 export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;
 
+export interface GatewayRouterList {
+  items: UnifiedRouterView[];
+  total: number;
+}
+
 export interface GatewayRuleDetail {
   callerAppId: string;
   envId: string;
@@ -3179,7 +3184,7 @@ export interface RouterInput {
   domainName: string;
   isDefault?: boolean;
   name: string;
-  urlType: "https" | "http" | "https://" | "http://";
+  urlType: "https" | "http";
 }
 
 export interface RuleAuthInput {
@@ -4225,7 +4230,7 @@ export interface UnifiedRouterView {
   isDefault: boolean;
   name: string;
   updatedAt: string;
-  urlType: string;
+  urlType: "https" | "http";
 }
 
 export interface UnifiedRuleView {

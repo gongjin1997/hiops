@@ -2,9 +2,7 @@ package gateway
 
 import (
 	"context"
-	"crypto/rand"
 	"database/sql"
-	"fmt"
 
 	"hiops/internal/environment"
 )
@@ -56,12 +54,4 @@ SELECT coalesce(ceil(extract(epoch FROM (CASE
 END - statement_timestamp()))),0)::integer FROM used CROSS JOIN periods`,
 		r.ID, caller, r.PerMinute, r.PerHour, r.PerDay, environment.SettingSiteTimezone, environment.DefaultSiteTimezone).Scan(&retry)
 	return retry, err
-}
-
-func uuid() string {
-	var b [16]byte
-	rand.Read(b[:])
-	b[6] = b[6]&15 | 64
-	b[8] = b[8]&63 | 128
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }

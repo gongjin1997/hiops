@@ -159,12 +159,17 @@ type GatewayRuleDetail struct {
 type UnifiedRouterView struct {
 	ID         string    `json:"id" label:"路由编号" desc:"接口路由唯一标识"`
 	Name       string    `json:"name" label:"路由名称" desc:"环境内唯一路由名称"`
-	URLType    string    `json:"urlType" label:"协议类型" desc:"归一化后的目标协议（https:// 或 http://）"`
+	URLType    string    `json:"urlType" label:"协议类型" desc:"接口路由的目标协议" enum:"https,http"`
 	DomainName string    `json:"domainName" label:"域名与端口" desc:"目标域名与可选端口或固定路径前缀"`
 	IsDefault  bool      `json:"isDefault" label:"默认路由" desc:"是否为当前环境默认接口路由"`
 	Enabled    bool      `json:"enabled" label:"启用状态" desc:"当前接口路由是否启用"`
 	CreatedAt  time.Time `json:"createdAt" label:"创建时间" desc:"接口路由创建时间"`
 	UpdatedAt  time.Time `json:"updatedAt" label:"更新时间" desc:"接口路由最近更新时间"`
+}
+
+type GatewayRouterList struct {
+	Items []UnifiedRouterView `json:"items" required:"true"`
+	Total int                 `json:"total" required:"true"`
 }
 
 // UnifiedCallView represents a sanitized gateway call record from gateway_calls.
@@ -250,10 +255,10 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/rules/batch", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "按修订批量追加应用授权或删除接口", Request: RuleBatchInput{}, Response: RuleBatchResult{}}, s.batchRules)
 
 	// Routers CRUD
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查询环境接口路由列表"}, s.listRoutersAPI)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/routers", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "新建环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.createRouterAPI)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "更新环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.updateRouterAPI)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "删除环境接口路由"}, s.deleteRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/routers", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查询环境接口路由列表", Response: GatewayRouterList{}}, s.listRoutersAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/routers", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "新建环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.writeRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "更新环境接口路由", Request: RouterInput{}, Response: UnifiedRouterView{}}, s.writeRouterAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/routers/{id}", Permission: perm.PermGatewayRuleWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "删除环境接口路由"}, s.writeRouterAPI)
 
 	// Unified calls
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/calls", Permission: perm.PermGatewayCallRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "按条件查询接口调用记录", Response: GatewayCallPage{}}, s.listCallsAPI)
@@ -669,7 +674,7 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.RouterID != "" {
 			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE `+routerSelector+`)`, in.RouterID).Scan(&exists); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM gateway_rules WHERE `+routerSelector+` FOR SHARE)`, in.RouterID).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
@@ -850,228 +855,6 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, RuleAuthResult{ID: id, RuleAuthInput: in})
-}
-
-func listUnifiedRoutersTx(ctx context.Context, db database) ([]UnifiedRouterView, error) {
-	rows, err := db.QueryContext(ctx, `
-SELECT id, name, url_type, domain_name, is_default, enabled, created_at, updated_at
-FROM gateway_rules
-WHERE rule_kind='router'
-ORDER BY name, id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]UnifiedRouterView, 0)
-	for rows.Next() {
-		var r UnifiedRouterView
-		if err := rows.Scan(&r.ID, &r.Name, &r.URLType, &r.DomainName, &r.IsDefault, &r.Enabled, &r.CreatedAt, &r.UpdatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
-}
-
-func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
-		return
-	}
-	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	items := []UnifiedRouterView{}
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
-		var err error
-		items, err = listUnifiedRoutersTx(ctx, tx)
-		return err
-	})
-	if errors.Is(e, ErrEnvNotInitialized) {
-		e = nil
-	}
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": items, "total": len(items)})
-}
-
-func (s *NativeService) createRouterAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
-	}
-	in, fe, skip, ok := decodeRouterInput(w, r)
-	if !ok {
-		return
-	}
-	validateRouterInputFields(&fe, "", in, false, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	if norm, ok := normalizeRouterURLType(in.URLType); ok {
-		in.URLType = norm
-	}
-	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护接口路由"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	id := uuid()
-	var created UnifiedRouterView
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
-		if in.IsDefault {
-			if _, err := tx.ExecContext(ctx, `UPDATE gateway_rules SET is_default=false WHERE rule_kind='router' AND is_default=true`); err != nil {
-				return err
-			}
-		}
-		return tx.QueryRowContext(ctx, `
-INSERT INTO gateway_rules (id, environment_id, rule_kind, name, url_type, domain_name, is_default, enabled, created_by, updated_by)
-VALUES ($1,$2,'router',$3,$4,$5,$6,true,$7,$7)
-RETURNING id, name, url_type, domain_name, is_default, enabled, created_at, updated_at`,
-			id, p, in.Name, in.URLType, in.DomainName, in.IsDefault, a.ID).
-			Scan(&created.ID, &created.Name, &created.URLType, &created.DomainName, &created.IsDefault, &created.Enabled, &created.CreatedAt, &created.UpdatedAt)
-	})
-	if e != nil {
-		gatewayDBError(w, e)
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.router.create", created.Name); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 201, created)
-}
-
-func (s *NativeService) updateRouterAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
-	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	in, fe, skip, ok := decodeRouterInput(w, r)
-	if !ok {
-		return
-	}
-	validateRouterInputFields(&fe, id, in, true, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	if norm, ok := normalizeRouterURLType(in.URLType); ok {
-		in.URLType = norm
-	}
-	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护接口路由"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	var updated UnifiedRouterView
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
-		if in.IsDefault {
-			if _, err := tx.ExecContext(ctx, `UPDATE gateway_rules SET is_default=false WHERE rule_kind='router' AND is_default=true AND id<>$1`, id); err != nil {
-				return err
-			}
-		}
-		return tx.QueryRowContext(ctx, `
-UPDATE gateway_rules
-SET name=$2, url_type=$3, domain_name=$4, is_default=$5, updated_by=$6, updated_at=now()
-WHERE rule_kind='router' AND id=$1
-RETURNING id, name, url_type, domain_name, is_default, enabled, created_at, updated_at`,
-			id, in.Name, in.URLType, in.DomainName, in.IsDefault, a.ID).
-			Scan(&updated.ID, &updated.Name, &updated.URLType, &updated.DomainName, &updated.IsDefault, &updated.Enabled, &updated.CreatedAt, &updated.UpdatedAt)
-	})
-	if e != nil {
-		gatewayDBError(w, e)
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.router.update", updated.Name); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, updated)
-}
-
-func (s *NativeService) deleteRouterAPI(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
-	}
-	ctx, p, id := r.Context(), r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权删除接口路由"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	var inUse, deleted bool
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
-		var refs int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM gateway_rules WHERE rule_kind='api' AND router_id=$1`, id).Scan(&refs); err != nil {
-			return err
-		}
-		if refs > 0 {
-			inUse = true
-			return nil
-		}
-		res, err := tx.ExecContext(ctx, `DELETE FROM gateway_rules WHERE rule_kind='router' AND id=$1`, id)
-		if err != nil {
-			return err
-		}
-		n, _ := res.RowsAffected()
-		deleted = n > 0
-		return nil
-	})
-	if inUse {
-		httpx.Fail(w, 409, "该路由仍被接口规则引用，无法删除")
-		return
-	}
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if !deleted {
-		httpx.Fail(w, 404, "路由不存在")
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.router.delete", id); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]any{"deleted": true, "id": id})
 }
 
 func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {

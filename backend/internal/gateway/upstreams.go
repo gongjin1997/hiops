@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 const (
@@ -168,7 +169,7 @@ func (s *Store) CreateUpstream(ctx context.Context, projectID, actor string, in 
 	if clean.Enabled != nil {
 		enabled = *clean.Enabled
 	}
-	id := uuid()
+	id := store.UID()
 	var out Upstream
 	err = s.db.QueryRowContext(ctx, `
 INSERT INTO gateway_upstreams (id, environment_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by)

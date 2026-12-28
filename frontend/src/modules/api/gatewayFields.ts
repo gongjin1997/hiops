@@ -50,7 +50,9 @@ function globalError(error: unknown) {
     case 404:
       return M.missing
     case 409:
-      return [M.revision, M.duplicate].includes(error.message) ? error.message : M.conflict
+      return [M.revision, M.duplicate, M.defaultInUse].includes(error.message)
+        ? error.message
+        : M.conflict
     default:
       return M.unavailable
   }

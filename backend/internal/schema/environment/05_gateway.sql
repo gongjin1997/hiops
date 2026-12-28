@@ -30,6 +30,7 @@ CREATE TABLE gateway_rules (
  router_id text NOT NULL DEFAULT '',
  url_type text NOT NULL DEFAULT '',
  domain_name text NOT NULL DEFAULT '',
+ CHECK (rule_kind <> 'router' OR (url_type IN ('https','http') AND domain_name <> '')),
  method text NOT NULL DEFAULT 'GET',
  fixed_path text NOT NULL DEFAULT '',
  query_keys text[] NOT NULL DEFAULT '{}' CHECK (cardinality(query_keys) <= 32),

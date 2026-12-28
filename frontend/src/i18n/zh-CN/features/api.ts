@@ -175,7 +175,7 @@ export const apiMsg = {
       saved: '路由已保存',
       deleted: '路由已删除',
       deleteTitle: (name: string) => `删除路由 ${name}？`,
-      deleteBody: '若仍有接口规则引用该路由，删除会被拒绝。',
+      deleteBody: '仍有关联接口时无法删除。若有接口跟随默认路由，请先指定其他默认路由。',
     },
     upstreams: {
       search: '搜索上游名称、别名或地址',

@@ -62,7 +62,8 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = data.Exec(`INSERT INTO gateway_rules(id,rule_kind,name) VALUES('orders','api','订单'),('router','router','路由'),('empty','api','空记录')`); err != nil {
+		if _, err = data.Exec(`INSERT INTO gateway_rules(id,rule_kind,name) VALUES('orders','api','订单'),('empty','api','空记录');
+ INSERT INTO gateway_rules(id,rule_kind,name,url_type,domain_name) VALUES('router','router','路由','https','orders.invalid')`); err != nil {
 			t.Fatal(err)
 		}
 	}

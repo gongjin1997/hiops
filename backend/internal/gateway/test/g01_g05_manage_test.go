@@ -266,7 +266,7 @@ func assertGatewayManageDocContracts(t *testing.T, label string, doc openapi.Doc
 
 	routerProps := checkSchema("RouterInput", []string{"name", "urlType", "domainName", "isDefault"}, []string{"name", "urlType", "domainName"})
 	urlTypeProp, _ := routerProps["urlType"].(map[string]any)
-	if fmt.Sprint(urlTypeProp["enum"]) != "[https http https:// http://]" {
+	if fmt.Sprint(urlTypeProp["enum"]) != "[https http]" {
 		t.Fatalf("%s: RouterInput.urlType enum = %v", label, urlTypeProp["enum"])
 	}
 	checkSchema("UnifiedRouterView", []string{"id", "name", "urlType", "domainName", "isDefault", "enabled", "createdAt", "updatedAt"}, nil)
@@ -322,10 +322,7 @@ func TestGatewayManageOpenAPIOfflineAndRuntimeContracts(t *testing.T) {
 	assertGatewayManageDocContracts(t, "runtime", runtimeDoc)
 }
 
-// TestGatewayRoutersManageG05AndCompatPG16 verifies router create/update G05 field validation,
-// nested/missing/multi-field/duplicate/non-echo cases, zero DB writes on rejection, 409/404 compat,
-// and real GET /routers read-back on isolated PG16.
-func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
+func TestGatewayRoutersManagementPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	_, hostPort := newLoopbackHTTPSUpstream(t)
 	db := h.EnvDB()
@@ -409,7 +406,7 @@ func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("invalid router creates must write 0 rows, got %d", countRouters())
 	}
 
-	// 2. Valid create (bare "https" normalized to "https://") + GET read-back.
+	// Create and read back the same scheme.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, routersPath, map[string]any{
 		"name":       "默认路由",
 		"urlType":    "https",
@@ -423,14 +420,14 @@ func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
 	if err := json.Unmarshal(raw, &r1); err != nil {
 		t.Fatalf("decode created router: %v", err)
 	}
-	if r1.ID == "" || r1.Name != "默认路由" || r1.URLType != "https://" || r1.DomainName != hostPort || !r1.IsDefault || !r1.Enabled {
+	if r1.ID == "" || r1.Name != "默认路由" || r1.URLType != "https" || r1.DomainName != hostPort || !r1.IsDefault || !r1.Enabled {
 		t.Fatalf("unexpected created router: %+v", r1)
 	}
 
-	// Second router with legacy "http://" and isDefault=true flips r1.isDefault=false atomically.
+	// Replacing the default clears the previous flag atomically.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, routersPath, map[string]any{
 		"name":       "次选HTTP路由",
-		"urlType":    "http://",
+		"urlType":    "http",
 		"domainName": "127.0.0.1:18080/v1",
 		"isDefault":  true,
 	})
@@ -443,7 +440,7 @@ func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
 	// Duplicate name -> 409 Conflict.
 	status, _ = doHarnessJSON(t, h, http.MethodPost, routersPath, map[string]any{
 		"name":       "默认路由",
-		"urlType":    "https://",
+		"urlType":    "https",
 		"domainName": hostPort,
 		"isDefault":  false,
 	})
@@ -467,7 +464,7 @@ func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
 	for _, it := range listResp.Items {
 		byID[it.ID] = it
 	}
-	if byID[r1.ID].IsDefault || !byID[r2.ID].IsDefault || byID[r1.ID].URLType != "https://" || byID[r2.ID].URLType != "http://" {
+	if byID[r1.ID].IsDefault || !byID[r2.ID].IsDefault || byID[r1.ID].URLType != "https" || byID[r2.ID].URLType != "http" {
 		t.Fatalf("unexpected router list state: %+v", byID)
 	}
 
@@ -488,7 +485,7 @@ func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
 	if err := db.QueryRow(`SELECT is_default FROM gateway_rules WHERE rule_kind='router' AND id=$1`, r2.ID).Scan(&r2Def); err != nil {
 		t.Fatal(err)
 	}
-	if r1Name != "默认路由" || r1Scheme != "https://" || r1Def || !r2Def {
+	if r1Name != "默认路由" || r1Scheme != "https" || r1Def || !r2Def {
 		t.Fatalf("rejected PUT mutated DB: r1=(%q,%q,%v) r2Def=%v", r1Name, r1Scheme, r1Def, r2Def)
 	}
 
@@ -517,7 +514,7 @@ func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("PUT duplicate router name HTTP %d, want 409", status)
 	}
 
-	// Valid PUT edit updating bare "http" -> "http://" and restoring isDefault=true.
+	// Update the protocol and restore the default.
 	status, raw = doHarnessJSON(t, h, http.MethodPut, routersPath+"/"+r1.ID, map[string]any{
 		"name":       "默认路由-已更新",
 		"urlType":    "http",
@@ -529,7 +526,7 @@ func TestGatewayRoutersManageG05AndCompatPG16(t *testing.T) {
 	}
 	var r1Updated gateway.UnifiedRouterView
 	_ = json.Unmarshal(raw, &r1Updated)
-	if r1Updated.Name != "默认路由-已更新" || r1Updated.URLType != "http://" || !r1Updated.IsDefault {
+	if r1Updated.Name != "默认路由-已更新" || r1Updated.URLType != "http" || !r1Updated.IsDefault {
 		t.Fatalf("unexpected updated router: %+v", r1Updated)
 	}
 }

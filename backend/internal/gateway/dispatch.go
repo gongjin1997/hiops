@@ -162,11 +162,7 @@ func resolveTargetURL(ctx context.Context, db database, defaults map[string]*url
 	if err != nil {
 		return nil, 0, err
 	}
-	prefix, ok := normalizeRouterURLType(scheme)
-	if !ok {
-		return nil, 0, dispatchError{400, "无效的服务地址"}
-	}
-	dest, err := url.Parse(prefix + strings.TrimRight(domain, "/") + rule.Path)
+	dest, err := url.Parse(scheme + "://" + strings.TrimRight(domain, "/") + rule.Path)
 	if err != nil || dest.User != nil || dest.Fragment != "" || dest.RawQuery != "" || dest.Host == "" || !cleanDestination(dest.Path) {
 		return nil, 0, dispatchError{400, "无效的服务地址"}
 	}

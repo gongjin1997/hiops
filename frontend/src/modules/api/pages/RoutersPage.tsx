@@ -36,7 +36,7 @@ import {
 const A = msg.api
 const RT = A.routes
 
-const address = (r: GatewayRouter) => `${r.urlType.replace(/:\/\/$/, '')}://${r.domainName}`
+const address = (r: GatewayRouter) => `${r.urlType}://${r.domainName}`
 
 export function RoutersPage() {
   return (
@@ -212,7 +212,7 @@ function RouterDrawer({
         {...save.formProps}
         initialValues={{
           name: item?.name ?? '',
-          urlType: item?.urlType.replace(/:\/\/$/, '') ?? 'https',
+          urlType: item?.urlType ?? 'https',
           domainName: item?.domainName ?? '',
           isDefault: item?.isDefault ?? false,
         }}
@@ -222,7 +222,7 @@ function RouterDrawer({
           label={RT.routers.name}
           rules={[{ required: true, whitespace: true, message: RT.routers.nameRequired }]}
         >
-          <Input maxLength={128} autoFocus={!item} />
+          <Input maxLength={64} autoFocus={!item} />
         </Form.Item>
         <Form.Item name="urlType" label={RT.routers.urlType} rules={[{ required: true }]}>
           <Select

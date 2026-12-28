@@ -63,7 +63,7 @@ func init() {
 			},
 			"POST " + base + "/routers": {
 				SuccessStatus: "201",
-				Description:   "在当前环境新建接口路由；urlType 支持 https、http、https://、http:// 并统一归一化为带 :// 的形式保存。",
+				Description:   "在当前环境新建接口路由，协议和域名分别保存。",
 			},
 			"PUT " + base + "/routers/{id}": {
 				Description: "更新当前环境指定接口路由；启用默认路由时会在同一事务内取消同环境原默认路由。",
@@ -91,8 +91,8 @@ func init() {
 // RouterInput is the request payload for creating or updating an environment gateway router (P5-24 G01/G05).
 type RouterInput struct {
 	Name       string `json:"name" label:"路由名称" desc:"环境内唯一路由名称，仅支持中文、英文、数字和 ._-，长度不超过 64 个字符" required:"true" minLength:"1" maxLength:"64"`
-	URLType    string `json:"urlType" label:"协议类型" desc:"目标协议类型，支持 https、http、https://、http://，保存后统一归一化为 https:// 或 http://" required:"true" enum:"https,http,https://,http://"`
-	DomainName string `json:"domainName" label:"域名与端口" desc:"目标域名与可选端口或固定路径前缀（如 api.internal.example.com 或 127.0.0.1:8443），仅支持中文、英文、数字和 /_-.:{}" required:"true" minLength:"1" maxLength:"256"`
+	URLType    string `json:"urlType" label:"协议类型" desc:"目标协议" required:"true" enum:"https,http"`
+	DomainName string `json:"domainName" label:"域名与端口" desc:"目标域名与可选端口或固定路径前缀（如 api.internal.example.com 或 127.0.0.1:8443），仅支持中文、英文、数字和 /_-.:" required:"true" minLength:"1" maxLength:"256"`
 	IsDefault  bool   `json:"isDefault" label:"设为默认路由" desc:"开启后作为当前环境默认接口路由，并自动取消同环境原默认路由标记"`
 }
 
@@ -336,11 +336,11 @@ func decodeRouterInput(w http.ResponseWriter, r *http.Request) (RouterInput, htt
 }
 
 func validateRouterInputFields(fe *httpx.FieldErrors, id string, in RouterInput, requireID bool, skip map[string]bool) {
-	if requireID && javaBlank(&id) {
+	if requireID && strings.TrimSpace(id) == "" {
 		fe.Add("id", "路由编号不能为空")
 	}
 	if !skip["name"] {
-		if javaBlank(&in.Name) {
+		if strings.TrimSpace(in.Name) == "" {
 			fe.Add("name", "请输入路由名称")
 		} else if len(utf16.Encode([]rune(in.Name))) > maxRouterNameUTF16Len {
 			fe.Add("name", "路由名称长度不能超过 64 个字符")
@@ -349,19 +349,19 @@ func validateRouterInputFields(fe *httpx.FieldErrors, id string, in RouterInput,
 		}
 	}
 	if !skip["urlType"] {
-		if javaBlank(&in.URLType) {
+		if strings.TrimSpace(in.URLType) == "" {
 			fe.Add("urlType", "请选择协议类型")
-		} else if _, ok := normalizeRouterURLType(in.URLType); !ok {
-			fe.Add("urlType", "协议类型仅支持 http、https、http:// 或 https://")
+		} else if in.URLType != "https" && in.URLType != "http" {
+			fe.Add("urlType", "协议类型仅支持 http 或 https")
 		}
 	}
 	if !skip["domainName"] {
-		if javaBlank(&in.DomainName) {
+		if strings.TrimSpace(in.DomainName) == "" {
 			fe.Add("domainName", "请输入域名与端口")
 		} else if len(utf16.Encode([]rune(in.DomainName))) > maxRouterDomainUTF16Len {
 			fe.Add("domainName", "域名与端口长度不能超过 256 个字符")
-		} else if !routerDomainPattern.MatchString(in.DomainName) {
-			fe.Add("domainName", "域名与端口只能由中文、英文、数字和 /_-.:{} 组成")
+		} else if !validRouterDomain(in.DomainName) {
+			fe.Add("domainName", "请填写有效的域名、可选端口和固定路径，不含协议")
 		}
 	}
 }
