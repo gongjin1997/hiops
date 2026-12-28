@@ -457,11 +457,15 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 	}, nil, 200, nil))
 	var lockSetup struct{ Secret string }
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/setup", nil, lockUserCookie, 200, &lockSetup)
-	lockCodePrev, _ := totp.ComputeTOTPAt(lockSetup.Secret, time.Now().Add(-30*time.Second))
+	// This case only checks lockout. A previous-period code can expire in transit.
+	lockCode, err := totp.ComputeTOTPAt(lockSetup.Secret, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
 	var lockEnabled struct {
 		RecoveryCodes []string `json:"recoveryCodes"`
 	}
-	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": lockCodePrev}, lockUserCookie, 200, &lockEnabled)
+	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": lockCode}, lockUserCookie, 200, &lockEnabled)
 	for i := 1; i <= 4; i++ {
 		identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 			"username": "mfa-lock-user", "password": "MFALockPass!2026", "totpCode": "000000",
