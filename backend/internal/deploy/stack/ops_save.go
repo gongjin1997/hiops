@@ -31,10 +31,11 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, actor string, 
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+env); err != nil {
 		return cfg, err
 	}
-	d := opsDraft{params: params}
-	if err := d.loadScripts(ctx, tx, env, cfg); err != nil {
+	scripts, err := scriptRegistry(ctx, tx, env, cfg, false)
+	if err != nil {
 		return cfg, err
 	}
+	d := opsDraft{params: params, scripts: scripts}
 	d.commands(cfg.Commands)
 	d.checks(cfg.StatusChecks)
 	if err := d.fe.Err(); err != nil {
@@ -195,13 +196,15 @@ func (d *opsDraft) plainText(prefix string, cfg observe.CheckConfig) {
 }
 
 type registeredScript struct {
-	Status, User string
-	Rules        map[string]string
+	Status, User, Name, Kind, Digest string
+	Revision                         int64
+	Rules                            map[string]string
 }
 
-func (d *opsDraft) loadScripts(ctx context.Context, tx *sql.Tx, env string, cfg contract.StackOpsConfig) error {
+// 保存时报告每一处未登记的引用。执行时只取检查脚本，在本次事务内核对正文并锁定登记。
+func scriptRegistry(ctx context.Context, tx *sql.Tx, env string, cfg contract.StackOpsConfig, checking bool) (map[string]registeredScript, error) {
 	var ids []string
-	if len(cfg.Commands) <= maxOps {
+	if !checking && len(cfg.Commands) <= maxOps {
 		for _, c := range cfg.Commands {
 			ids = append(ids, c.ScriptID)
 		}
@@ -214,15 +217,25 @@ func (d *opsDraft) loadScripts(ctx context.Context, tx *sql.Tx, env string, cfg 
 		}
 	}
 	if len(ids) == 0 {
-		return nil
+		return nil, nil
+	}
+	query := `SELECT coalesce(jsonb_object_agg(id,to_jsonb(r)-'id'),'{}') FROM (
+ SELECT id,script_status AS status,execute_user AS "user",param_rules AS rules,
+        script_name AS name,type AS kind,lower(sha256) AS digest,registry_revision AS revision
+ FROM ops_scripts WHERE appid=$1 AND id=ANY($2::text[])`
+	if checking {
+		query += ` AND script_status='approved' AND registry_revision>0 AND content ~ '[^[:space:]]'
+ AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex') ORDER BY id FOR SHARE`
 	}
 	var data []byte
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(jsonb_object_agg(id,
- jsonb_build_object('Status',script_status,'User',execute_user,'Rules',param_rules)), '{}')
- FROM ops_scripts WHERE appid=$1 AND id=ANY($2::text[])`, env, pq.Array(ids)).Scan(&data); err != nil {
-		return err
+	if err := tx.QueryRowContext(ctx, query+") r", env, pq.Array(ids)).Scan(&data); err != nil {
+		return nil, err
 	}
-	return json.Unmarshal(data, &d.scripts)
+	var scripts map[string]registeredScript
+	if json.Unmarshal(data, &scripts) != nil {
+		return nil, ErrCheckConfig
+	}
+	return scripts, nil
 }
 
 func (d *opsDraft) script(field, id string) *registeredScript {

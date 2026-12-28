@@ -332,3 +332,34 @@ func TestBoundStackScriptRejectionsPostgres(t *testing.T) {
 	}
 	t.Log("evidence account, approval, digest, rule and missing argument errors stop the complete set before admission")
 }
+
+func TestBoundStackBatchScriptChecksPostgres(t *testing.T) {
+	f := setup(t)
+	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules)
+ SELECT 'other',appid,'other',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo'`)
+	f.expect(t, "PUT", cfgURL, `{"statusChecks":[
+ {"name":"A","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"a"}}},
+ {"name":"B","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"b"}}},
+ {"name":"C","checkType":"script","config":{"scriptId":"other","scriptArgs":{"zone":"c"}}}]}`, 200)
+	// 同一个登记的第二处引用也必须逐项校验。
+	seed(t, f.db, `UPDATE ops_scripts SET param_rules='{"zone":"a"}' WHERE id='script-demo'`)
+	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)
+	if f.calls.Load() != 0 {
+		t.Fatal("ran checks before validating all references")
+	}
+	seed(t, f.db, `UPDATE ops_scripts SET param_rules='{"zone":".*"}' WHERE id='script-demo'`)
+	f.hook = func(*stack.OpsBinding, observe.CheckDefinition) {
+		if f.calls.Load() == 1 {
+			seed(t, f.db, "UPDATE ops_scripts SET registry_revision=2 WHERE id='other'")
+		}
+	}
+	f.expect(t, "POST", newURL+checkSuffix, "{}", 409)
+	if f.calls.Load() != 1 || f.read(t, newURL)["checkState"] != "unknown" {
+		t.Fatal("continued with a stale registration")
+	}
+	f.hook = nil
+	ack := f.expect(t, "POST", newURL+checkSuffix, "{}", 200)
+	if len(ack["results"].([]any)) != 6 || f.calls.Load() != 4 {
+		t.Fatal("missing results after refresh")
+	}
+}

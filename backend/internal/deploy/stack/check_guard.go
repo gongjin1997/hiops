@@ -76,8 +76,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error
 	return nil
 }
 
-// script validates the selected registration and includes its current data in the stamp.
-func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckConfig) (string, error) {
+func (b *OpsBinding) scriptStamp(ctx context.Context, tx *sql.Tx) (string, error) {
 	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: b.Actor, EnvID: b.Env, Permission: perm.PermOpsRecordRead, ScopeType: perm.ScopeEnvironment})
 	if err != nil {
 		return "", err
@@ -85,28 +84,27 @@ func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckCon
 	if !d.Allowed {
 		return "", ErrCheckDenied
 	}
-	var name, kind, user, digest string
-	var rev int64
-	var raw []byte
-	var intact bool
-	err = tx.QueryRowContext(ctx, `SELECT script_name,type,coalesce(execute_user,''),lower(sha256),registry_revision,param_rules,
-        script_status='approved' AND content ~ '[^[:space:]]' AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex')
-        FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, b.Env, c.ScriptID).Scan(&name, &kind, &user, &digest, &rev, &raw, &intact)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", ErrCheckConfig
-	}
+	scripts, err := scriptRegistry(ctx, tx, b.Env, b.Config, true)
 	if err != nil {
 		return "", err
 	}
-	var rules map[string]string
-	if !intact || rev < 1 || user != "" && user != c.ExecuteUser || json.Unmarshal(raw, &rules) != nil ||
-		len(ScriptParamProblems(rules, c.ScriptArgs, false)) > 0 {
-		return "", ErrCheckConfig
+	for _, chk := range b.Config.StatusChecks {
+		if chk.CheckType != observe.CheckTypeScript {
+			continue
+		}
+		c := chk.Config
+		s, ok := scripts[c.ScriptID]
+		if !ok || s.User != "" && s.User != c.ExecuteUser || len(ScriptParamProblems(s.Rules, c.ScriptArgs, false)) > 0 {
+			return "", ErrCheckConfig
+		}
+		if !(agentproto.ServiceCheckWork{CheckType: observe.CheckTypeScript, ScriptType: s.Kind, ScriptUser: c.ExecuteUser, ScriptDigest: s.Digest, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
+			return "", ErrCheckConfig
+		}
 	}
-	if !(agentproto.ServiceCheckWork{CheckType: "script", ScriptType: kind, ScriptUser: c.ExecuteUser, ScriptDigest: digest, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
-		return "", ErrCheckConfig
+	stamp, err := json.Marshal([]any{b.Binding, scripts})
+	if err != nil {
+		return "", err
 	}
-	stamp, _ := json.Marshal([]any{c.ScriptID, name, user, kind, digest, rev, rules})
 	return store.TokenDigest(string(stamp)), nil
 }
 
@@ -126,7 +124,7 @@ func (b *OpsBinding) prepare(ctx context.Context, tx *sql.Tx) (string, error) {
 		names = append(names, m.HostName)
 		ids = append(ids, m.NodeID)
 	}
-	stamps := []string{b.Binding}
+	hasScripts := false
 	for i := range b.Config.StatusChecks {
 		chk := &b.Config.StatusChecks[i]
 		if chk.ID == "" || chk.Name == "" || len(chk.Name) > 256 {
@@ -145,15 +143,12 @@ func (b *OpsBinding) prepare(ctx context.Context, tx *sql.Tx) (string, error) {
 		if observe.ValidateCheck(&def, false).Any() {
 			return "", ErrCheckConfig
 		}
-		if chk.CheckType == "script" {
-			stamp, err := b.script(ctx, tx, cfg)
-			if err != nil {
-				return "", err
-			}
-			stamps = append(stamps, stamp)
-		}
+		hasScripts = hasScripts || chk.CheckType == observe.CheckTypeScript
 	}
-	return store.TokenDigest(strings.Join(stamps, "\x00")), nil
+	if hasScripts {
+		return b.scriptStamp(ctx, tx)
+	}
+	return b.Binding, nil
 }
 
 func checkDefinition(chk contract.StackOpsCheck) observe.CheckDefinition {
