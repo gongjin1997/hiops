@@ -62,7 +62,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 				switch {
 				case c.component:
 					e.config("password", "组件不能保存或复用口令，请插入普通模板后设置")
-				case keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil:
+				case keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil:
 					e.config("password", hoststep.MissingKey)
 				}
 			}
@@ -74,7 +74,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			s.prepareAPI(r, e, c, c.definitions, "")
 		case "sqlTool":
 			if databases == nil {
-				databases, err = databaseNames(c.ctx, s.ControlDB, env)
+				databases, err = databaseNames(c.ctx, s.DB, env)
 				if err != nil {
 					return nil, err
 				}
@@ -89,7 +89,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 				continue
 			}
 			if st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
-				c.db, c.app, err = s.OpenEnvDB(c.ctx, env)
+				c.db, err = s.OpenEnvDB(c.ctx, env)
 				if err != nil {
 					return nil, err
 				}
@@ -525,7 +525,7 @@ func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl Templa
 		e.add("type", "主机操作编译失败，请检查行数和总长度")
 		return nil, nil
 	}
-	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + st.Key, Kind: st.Type,
+	p := hoststep.Plan{Env: c.env, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + st.Key, Kind: st.Type,
 		Template: tpl.ID, Version: tpl.Version, TemplateRevision: tpl.Revision, Member: strings.TrimSuffix(prefix, ":"),
 		User: point.String("execUser"), Timeout: st.Policy.TimeoutSeconds, Hosts: hosts}
 	if p.Timeout == 0 {

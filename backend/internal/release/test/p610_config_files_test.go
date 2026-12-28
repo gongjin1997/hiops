@@ -21,12 +21,12 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-Aa2", EnvironmentDSN: dsn})
+	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-Aa2", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	envDB, err := s.OpenEnvironmentDB(t.Context(), "main")
+	defer s.Envs.Close()
+	envDB, err := s.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}

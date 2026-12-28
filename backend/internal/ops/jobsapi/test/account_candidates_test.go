@@ -185,14 +185,14 @@ func TestOpsAccountCandidatesG03Postgres(t *testing.T) {
 
 	const adminPass = "OpsCand-Admin!2026"
 	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("5a", 32)},
+		AdminPassword: adminPass,
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("5a", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
@@ -439,11 +439,11 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 	}
 	db := testkit.FreshDB(t, dsn)
 	const password = "Isolated-List-Test-41"
-	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: password, EnvironmentDSN: dsn})
+	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: password, DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", password)
 	viewer := createOpsMember(t, h, admin, "main", "list-reader", "只读成员", "Reader-Test!61", "read")
@@ -580,14 +580,14 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	db := testkit.FreshDB(t, dsn)
 	const adminPass = "P611-Admin-Guard!2026"
 	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("9d", 32)},
+		AdminPassword: adminPass,
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("9d", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
 

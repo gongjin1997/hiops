@@ -53,10 +53,10 @@ CREATE TABLE env_database_connections (
 );
 CREATE UNIQUE INDEX env_database_connections_name_idx ON env_database_connections (environment_id, lower(name));
 
--- 集成配置：对象存储、镜像仓库、K8s 集群等；scope 是 platform 或环境编号。
+-- 集成配置：镜像仓库、上游服务模板、K8s 集群；scope 是 platform 或环境编号。
 CREATE TABLE env_integrations (
  scope text,
- kind text CHECK (kind IN ('object_store','software_object_store','oci_registry','delivery_storage','upstream_defaults','k8s_cluster','named_object_store')),
+ kind text CHECK (kind IN ('oci_registry','upstream_defaults','k8s_cluster')),
  enabled boolean NOT NULL DEFAULT true,
  config jsonb NOT NULL DEFAULT '{}',
  secret_enc bytea,
@@ -69,16 +69,17 @@ CREATE TABLE env_integrations (
 );
 CREATE INDEX ON env_integrations (kind, scope);
 
--- 有名字的对象存储。
+-- 对象存储：收集来的文件存在这里，访问账号加密。
 CREATE TABLE env_file_stores (
  id text PRIMARY KEY,
  environment_id text NOT NULL REFERENCES env_environments,
  name text NOT NULL CHECK (char_length(name) BETWEEN 1 AND 128 AND name = btrim(name)),
  revision bigint NOT NULL CHECK (revision > 0),
- scope text NOT NULL UNIQUE,
- kind text NOT NULL DEFAULT 'named_object_store' CHECK (kind = 'named_object_store'),
- UNIQUE (environment_id, id, revision),
- FOREIGN KEY (scope, kind) REFERENCES env_integrations
+ endpoint text NOT NULL,
+ bucket text NOT NULL,
+ region text NOT NULL DEFAULT '',
+ sealed bytea NOT NULL CHECK (octet_length(sealed) > 0),
+ UNIQUE (environment_id, id, revision)
 );
 CREATE UNIQUE INDEX ON env_file_stores (environment_id, lower(name));
 

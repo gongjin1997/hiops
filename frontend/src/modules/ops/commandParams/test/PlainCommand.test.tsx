@@ -16,7 +16,6 @@ const grants = ['ops.record:read', 'ops.command:execute']
 const root = '/api/v1/environments/main'
 const scripts = ['a', 'b'].map((id) => ({
   id,
-  appId: 'app',
   scriptName: 'demo-' + id,
   type: 'shell',
   grade: 'ordinary',
@@ -57,7 +56,7 @@ function mount(reply: () => Response | Promise<Response>) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [{ id: 'main', appId: 'app', class: 'staging', name: '区域' }])
+  client.setQueryData(envKeys.list, [{ id: 'main', class: 'staging', name: '区域' }])
   client.setQueryData(authKeys.navigation('main'), { environmentId: 'main', permissions: grants })
   client.setQueryData(authKeys.me, { user: { id: 'member' } })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -174,7 +173,7 @@ it.each([false, true])(
   },
 )
 
-it.each(['撤权', '换人', '换应用', '迟回拒绝'])('%s 后丢弃旧选择与在途回执', async (kind) => {
+it.each(['撤权', '换人', '迟回拒绝'])('%s 后丢弃旧选择与在途回执', async (kind) => {
   let finish!: (r: Response) => void
   const pending = new Promise<Response>((resolve) => {
     finish = resolve
@@ -188,7 +187,6 @@ it.each(['撤权', '换人', '换应用', '迟回拒绝'])('%s 后丢弃旧选�
         environmentId: 'main',
         permissions: [grants[1]],
       })
-    else if (kind === '换应用') client.setQueryData(envKeys.list, [{ id: 'main', appId: 'other' }])
     else client.setQueryData(authKeys.me, { user: { id: 'new' } })
   })
   await waitFor(() => expect(screen.queryByDisplayValue('草稿')).toBeNull())

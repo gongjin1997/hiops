@@ -11,10 +11,4 @@ const (
 	LegacyUpgradeAppValue      = "hiops"
 	LegacyUpgradeStageCheck    = "checkPlatform"
 	LegacyUpgradeStageStart    = "startPlatform"
-
-	LegacyStoreTypeUpper = "OBJECT"
-
-	LegacyStoreScheme = "object://"
-
-	LegacyStorageTypeMountUpper = "MOUNT"
 )

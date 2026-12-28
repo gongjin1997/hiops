@@ -1,8 +1,9 @@
-import { readDeliveryFiles, type DeliveryFileEntry } from '../api'
-import { parentOf, type Directory, type Position } from './model'
+import type { DeliveryFileEntry, DeliveryFilePage } from '@/api/schema'
+import { readDeliveryFiles } from '../api'
+import { parentOf, type Position } from './model'
 import L from './messages.json'
 
-export type Located = { view: Directory; entry?: DeliveryFileEntry }
+export type Located = { view: DeliveryFilePage; entry?: DeliveryFileEntry }
 
 // 同名文件可能在不同目录。先查原页，后页删除或前面增删导致行移动时，再从目录第一页核原键。
 export async function locate(
@@ -17,8 +18,7 @@ export async function locate(
   async function read(page: number) {
     if (signal.aborted || !current()) throw new Error(L.changed)
     const view = await readDeliveryFiles(env, prefix, page, signal)
-    if (signal.aborted || !current() || view.mode !== 'native' || !view.canWrite)
-      throw new Error(L.changed)
+    if (signal.aborted || !current() || !view.canWrite) throw new Error(L.changed)
     const entry = view.entries.find((r) => r.key === key && !r.folder)
     return { view, entry }
   }

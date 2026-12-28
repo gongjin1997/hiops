@@ -173,8 +173,8 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-paging")
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at,started_at)
  SELECT 'run-'||lpad(n::text,4,'0'),$1,'ops_job','failed',$2::timestamptz-interval '30 days',$2 FROM generate_series(1,503)n`, env, at)
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date)
- SELECT 'job-'||lpad(n::text,4,'0'),'app','fail',60,0,$1 FROM generate_series(1,501)n`, at)
+		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,status,timeout,apply_type,created_date)
+ SELECT 'job-'||lpad(n::text,4,'0'),'fail',60,0,$1 FROM generate_series(1,501)n`, at)
 		q := n02Window(t, h, env, 7, 1004, 1004) + "&status=failed"
 		for offset := 0; offset <= 1200; offset += 200 {
 			p := n02List(t, h, env, q+fmt.Sprintf("&offset=%d&limit=200", offset))
@@ -221,8 +221,8 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 
 	t.Run("HistoricDetailsAndIDCollisions", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-history")
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date) VALUES
- ('undated','app','success',60,0,NULL),('shared','app','fail',60,0,$1)`, at)
+		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,status,timeout,apply_type,created_date) VALUES
+ ('undated','success',60,0,NULL),('shared','fail',60,0,$1)`, at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at)
  VALUES('shared',$1,'manual','passed',$2)`, env, at)
 		u01SeedExecRun(t, h.DB, env, "shared", execution.KindOpsJob, "", "succeeded", at)

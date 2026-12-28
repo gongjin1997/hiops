@@ -13,7 +13,6 @@ import (
 	"hiops/internal/agent"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
-	"hiops/internal/app"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
 	"hiops/internal/release"
@@ -54,7 +53,7 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	const secret = "provision-fixture-node-token"
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
@@ -310,7 +309,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
  ('peer-target','main','target','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { closeProjectionScopes(s) })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	api := httptest.NewServer(h)
@@ -629,7 +628,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$1,'192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	envExec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('svc-config','main','main','staging','config','release',1);
+	envExec(`INSERT INTO config_files(id,environment_id,group_name,file_name,file_kind,current_version) VALUES('svc-config','main','staging','config','release',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
@@ -641,8 +640,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		{"search-v2", "8.19.26", []byte(strings.ReplaceAll(string(manifest), "8.19.25", "8.19.26"))},
 		{"elf-fixture", "1.1", []byte("\x7fELF test release fixture")},
 	} {
-		envExec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES ($1,'main','main','release',$1,$2,'package',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
-			artifact.ID, artifact.Version, releaseHash(artifact.Body), artifact.Body)
+		testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: artifact.ID, Env: "main", Version: artifact.Version, Filename: "package", Content: artifact.Body})
 	}
 	release := func(node, app, artifact, format string) releaseRecord {
 		t.Helper()
@@ -932,7 +930,7 @@ func enrollmentFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, strin
 	if err := os.WriteFile(file, []byte(program), 0700); err != nil {
 		t.Fatal(err)
 	}
-	s, h := projectionServer(t, Options{EnrollmentAgentBinary: file, LegacyAppID: "enrollment-installed-app"})
+	s, h := projectionServer(t, Options{EnrollmentAgentBinary: file})
 	return s, h, loginProjectionUser(t, h, "admin"), tokenDigest(program)
 }
 
@@ -1164,7 +1162,8 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 }
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
-	db := testkit.Platform(t)
+	s, _ := projectionServer(t, Options{})
+	db := s.DB
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -1190,7 +1189,6 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s := app.NewWithDBForTest(db, Options{})
 	mux := http.NewServeMux()
 	s.ReleaseService().RegisterRoutes(mux)
 	s.NodeService().RegisterNodeLifecycle(mux)
@@ -1207,11 +1205,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		return out
 	}
 	queueByID := func(action, node string) (string, bool, error) {
-		req := httptest.NewRequest(http.MethodPost, "/", nil)
-		req.SetPathValue("environment", "managed")
-		req.Header.Set("ops-appid", "fixture-application")
-		req.Header.Set("userid", "actor")
-		return s.NodeService().QueueNodeAction(req, action, node)
+		return s.NodeService().QueueNodeAction(t.Context(), "managed", "actor", node, action)
 	}
 	queue := func(action string) (string, bool, error) { return queueByID(action, "node-a") }
 	if _, matched, err := queueByID("status", "node-outside"); err != nil || matched {
@@ -1288,7 +1282,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	out := call("node-a", agentproto.LifecycleClaimPath, "", 200)
 	var task struct{ Work *agentproto.LifecycleWork }
 	if err := json.Unmarshal(out.Body.Bytes(), &task); err != nil || task.Work == nil || task.Work.ID != id ||
-		task.Work.Application != "fixture-application" || task.Work.Action != "start" {
+		task.Work.Application != "managed" || task.Work.Action != "start" {
 		t.Fatalf("queued lifecycle work: %s (%v)", out.Body, err)
 	}
 	finish := func(node, state string, want int) {
@@ -1509,7 +1503,7 @@ func TestEnrollmentServesEachArchitecturePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, h := projectionServer(t, Options{EnrollmentAgentBinary: file, LegacyAppID: "enrollment-installed-app"})
+	_, h := projectionServer(t, Options{EnrollmentAgentBinary: file})
 	admin := loginProjectionUser(t, h, "admin")
 
 	var builds struct {

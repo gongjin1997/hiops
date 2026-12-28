@@ -102,7 +102,7 @@ async function mount(patch: object, options: Options = {}) {
   const nav = (permissions: string[]) =>
     client.setQueryData(authKeys.navigation('main'), { environmentId: 'main', permissions })
   nav(options.perms ?? (options.component ? [...grants, 'deploy.component:write'] : grants))
-  client.setQueryData(envKeys.list, [{ id: 'main', appId: 'app' }])
+  client.setQueryData(envKeys.list, [{ id: 'main' }])
   const writes: Record<string, unknown>[] = []
   const calls: string[] = []
   const path = env + (options.component ? '/deploy/components/c' : '/deploy/templates/t')

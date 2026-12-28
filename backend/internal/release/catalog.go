@@ -13,16 +13,15 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
+	"hiops/internal/software"
 
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
-	"io"
 	"log"
 	"mime"
 	"net/http"
 	"os"
 	"path"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -58,15 +57,15 @@ type CatalogConfig struct {
 }
 
 type catalogArtifact struct {
-	CreatedBy     string     `json:"createdBy,omitempty"`
-	CreatedAt     *time.Time `json:"createdAt,omitempty"`
-	PackageFormat string     `json:"packageFormat,omitempty"`
-	ID            string     `json:"id"`
-	Name          string     `json:"name"`
-	Version       string     `json:"version"`
-	Filename      string     `json:"filename"`
-	SHA256        string     `json:"sha256"`
-	Size          int64      `json:"size"`
+	ID            string    `json:"id" required:"true"`
+	Name          string    `json:"name" required:"true"`
+	Version       string    `json:"version" required:"true"`
+	Filename      string    `json:"filename" required:"true"`
+	SHA256        string    `json:"sha256" required:"true"`
+	Size          int64     `json:"size" required:"true"`
+	PackageFormat string    `json:"packageFormat,omitempty" enum:"executable,elasticsearch-tar"`
+	CreatedBy     string    `json:"createdBy" required:"true"`
+	CreatedAt     time.Time `json:"createdAt" required:"true"`
 }
 
 type CatalogItems[T any] struct {
@@ -349,7 +348,7 @@ func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := make([]CatalogConfig, 0)
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id AND r.revision=f.current_version
@@ -393,7 +392,7 @@ func (s *Service) catalogConfigHistory(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := make([]CatalogConfig, 0)
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT f.id, f.file_name, f.release_application, r.revision, r.version_id, r.contents, r.content_encoding
  FROM config_files f
  JOIN config_file_revisions r ON r.file_id=f.id
@@ -485,11 +484,11 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
 	var conflict bool
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		row, err := tx.ExecContext(ctx, `INSERT INTO config_files
-			(id,appid,environment_id,group_name,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
-			SELECT $1,$2,$2,'',$3,'release','',1,$4,$4,$5 WHERE NOT EXISTS
-			(SELECT 1 FROM config_files WHERE appid=$2 AND group_name='' AND file_name=$3)`, config.ID, projectID, config.Name, actor.ID, config.Application)
+			(id,environment_id,group_name,file_name,file_kind,description,current_version,created_by,updated_by,release_application)
+			SELECT $1,$2,'',$3,'release','',1,$4,$4,$5 WHERE NOT EXISTS
+			(SELECT 1 FROM config_files WHERE group_name='' AND file_name=$3)`, config.ID, projectID, config.Name, actor.ID, config.Application)
 		if CatalogConflict(err) {
 			conflict = true
 			return nil
@@ -556,7 +555,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	statusCode := 0
 	statusMsg := ""
 	unchanged := false
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		var current int
 		err := tx.QueryRowContext(ctx, `SELECT file_name, current_version, release_application
 			FROM config_files
@@ -630,11 +629,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 // Use the same inline content checks as ReadReleasePayloadWithKey. A
 // filename or a generic archive alone cannot establish the package format.
 func (a *catalogArtifact) describe(header []byte, creator string, at time.Time) {
-	// Legacy import wrote "migration" and the import time, not upload history.
-	if creator != "" && creator != "migration" {
-		a.CreatedBy = creator
-		a.CreatedAt = &at
-	}
+	a.CreatedBy, a.CreatedAt = creator, at
 	if bytes.HasPrefix(header, []byte("\x7fELF")) {
 		a.PackageFormat = "executable"
 	} else if _, err := agentproto.ParseSoftwareManifest(header); err == nil {
@@ -650,7 +645,7 @@ func scanCatalogArtifact(row CatalogScanner) (catalogArtifact, error) {
 	var kind, location string
 	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &at, &kind, &location, &header)
 	if err == nil {
-		if kind == "local" && location != "" {
+		if kind == "local" {
 			header = readArtifactHeader(location)
 		}
 		a.describe(header, creator, at)
@@ -670,10 +665,9 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := make([]catalogArtifact, 0)
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes),
- created_by,created_at,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
- CASE WHEN storage_kind='inline' THEN substring(body from 1 for 4097) END
+	err = store.InEnvironment(ctx, tx, project, func() error {
+		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,size_bytes,
+ created_by,created_at,storage_kind,storage_location,substring(body from 1 for 4097)
 		FROM software_artifacts WHERE environment_id=$1 AND artifact_type='release' ORDER BY name,version,id`, project)
 		if err != nil {
 			return err
@@ -762,7 +756,7 @@ func (s *Service) catalogStoreArtifact(w http.ResponseWriter, r *http.Request, a
 	}
 	item := catalogArtifact{ID: store.UID(), Name: name, Version: version, Filename: filename,
 		SHA256: u.sha256, Size: u.size}
-	kind, location := "inline", "inline://"+item.ID
+	kind, location := "inline", ""
 	var body any
 	saved := false
 	if dir != "" && u.size > inlineArtifactLimit {
@@ -802,12 +796,12 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		var created time.Time
 		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
-			id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
-			storage_kind,storage_location,source,body,created_by,updated_by
-		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,$8,$9,'Release',$10,$11,$11) RETURNING created_at`,
+			id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
+			storage_kind,storage_location,body,created_by
+		) VALUES ($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`,
 			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID).Scan(&created)
 		if err == nil {
 			item.describe(header, actor.ID, created)
@@ -840,9 +834,8 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var filename, hash, kind, location string
 	var size int64
 	var body []byte
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT filename,digest,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
- coalesce(octet_length(body),size_bytes,0),CASE WHEN coalesce(storage_kind,'inline')='inline' THEN body END
+	err = store.InEnvironment(ctx, tx, project, func() error {
+		return tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,size_bytes,body
  FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type='release'`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
 	})
@@ -855,7 +848,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_ = tx.Commit()
-	content, err := s.openCatalogArtifact(ctx, project, kind, location, size, body)
+	content, err := software.OpenStored(kind, location, size, body)
 	if err != nil {
 		log.Printf("release artifact %s content unavailable (kind=%s): %v", artifactID, kind, err)
 		httpx.Fail(w, http.StatusConflict, "制品文件缺失或与登记信息不一致")
@@ -868,11 +861,5 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filename}))
 	w.Header().Set("ETag", `"`+hash+`"`)
 	httpx.AllowLongTransfer(w)
-	if seeker, ok := content.(io.ReadSeeker); ok {
-		http.ServeContent(w, r, filename, time.Time{}, seeker)
-		return
-	}
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	w.WriteHeader(http.StatusOK)
-	_, _ = io.CopyBuffer(w, io.LimitReader(content, size), make([]byte, 256<<10))
+	http.ServeContent(w, r, filename, time.Time{}, content)
 }

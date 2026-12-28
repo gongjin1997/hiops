@@ -29,7 +29,6 @@ const T = msg.ops.accountChoice
 const rights = ['ops.record:read', 'ops.script:write']
 const baseScript = {
   id: 'script-1',
-  appId: 'app-a',
   scriptName: '检查服务',
   scriptDesc: '说明',
   type: 'shell',
@@ -49,8 +48,8 @@ function mount(candidates: CandidateHandler, initialScript = baseScript) {
   })
   client.setQueryData(authKeys.me, { user: { id: 'u-1' } })
   client.setQueryData(envKeys.list, [
-    { id: 'main', appId: 'app-a', name: '甲区' },
-    { id: 'lab', appId: 'app-b', name: '乙区' },
+    { id: 'main', name: '甲区' },
+    { id: 'lab', name: '乙区' },
   ])
   client.setQueryData(authKeys.navigation('main'), { environmentId: 'main', permissions: rights })
   client.setQueryData(authKeys.navigation('lab'), { environmentId: 'lab', permissions: rights })
@@ -94,7 +93,6 @@ function mount(candidates: CandidateHandler, initialScript = baseScript) {
           {
             ...baseScript,
             id: 'script-lab',
-            appId: 'app-b',
             scriptName: '乙区脚本',
             executeUser: 'lab_user',
           },

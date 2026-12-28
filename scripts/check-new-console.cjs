@@ -103,7 +103,7 @@ function expectedMenus(env) {
       leaf("users", "用户管理", "columnheader", "登录名"),
       leaf("tokens", "访问令牌", "columnheader", "令牌前缀"),
       leaf("menus", "菜单管理", "columnheader", "页面地址", { route: "navigation" }),
-      leaf("integrations", "集成配置", "heading", "文件收集对象存储", { section: "对象存储", shot: "15-admin-integrations.png" }),
+      leaf("integrations", "集成配置", "button", "登记存储", { section: "对象存储", shot: "15-admin-integrations.png" }),
       leaf("oplogs", "操作日志", "searchbox", "搜索动作、对象或操作人", { route: "operation-log" }),
       leaf("upgrade", "平台升级", "panel", "安装与升级记录"),
     ]),

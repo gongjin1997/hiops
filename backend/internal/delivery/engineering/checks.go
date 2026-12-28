@@ -133,7 +133,7 @@ func resolveCheckHostAssetTx(ctx context.Context, tx *sql.Tx, project, cand stri
 	return execpkg.Target{}, fmt.Errorf("未找到已登记的目标主机资产：%s", cand)
 }
 
-func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
+func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
 	work := &agentproto.ServiceCheckWork{
 		CheckID:            def.ID,
 		CheckName:          def.Name,
@@ -160,11 +160,11 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 		var scriptType, content, rawStatus, storedDigest string
 		var err error
 		if def.Config.ScriptID != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE id=$1`, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else if def.Config.ScriptName != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND script_name=$2 ORDER BY created_date DESC LIMIT 1`, app, def.Config.ScriptName).Scan(&scriptType, &content, &rawStatus, &storedDigest)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE script_name=$1 ORDER BY created_date DESC LIMIT 1`, def.Config.ScriptName).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else if work.ScriptDigest != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 ORDER BY created_date DESC LIMIT 1`, app, strings.ToLower(strings.TrimSpace(work.ScriptDigest))).Scan(&scriptType, &content, &rawStatus, &storedDigest)
+			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE lower(coalesce(sha256,''))=$1 ORDER BY created_date DESC LIMIT 1`, strings.ToLower(strings.TrimSpace(work.ScriptDigest))).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		} else {
 			err = sql.ErrNoRows
 		}
@@ -191,7 +191,7 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 	return work, nil
 }
 
-func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
+func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
 	// ResolveTargetsTx takes FOR SHARE on node_agents. Node and release paths
 	// lock the project first, so take the same order here to avoid a deadlock.
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
@@ -199,7 +199,7 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 	}
 	timeout := min(max(def.TimeoutSeconds+15, 20), 300)
 	jobID := "chkjob-" + store.UID()[:16]
-	job := ops.NodeJob{ID: jobID, Environment: project, App: app, Actor: actor,
+	job := ops.NodeJob{ID: jobID, Environment: project, Actor: actor,
 		Kind: "runscript", Name: "服务检查:" + def.Name, Message: "节点服务检查已登记",
 		Fingerprint: ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8],
 		Work:        agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}}
@@ -396,7 +396,11 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	db, err := s.OpenEnvDB(ctx, project)
+	if err != nil {
+		return observe.CheckRun{}, err
+	}
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return observe.CheckRun{}, err
 	}
@@ -415,11 +419,11 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
 	if bound != nil {
-		if err = bound.PrepareDispatch(ctx, tx, project, s.LegacyAppID(), actor, triggerRef, def, targets); err != nil {
+		if err = bound.PrepareDispatch(ctx, tx, project, actor, triggerRef, def, targets); err != nil {
 			return observe.CheckRun{}, err
 		}
 	}
-	spec, err := s.BuildServiceCheckWork(ctx, tx, s.LegacyAppID(), def)
+	spec, err := s.BuildServiceCheckWork(ctx, tx, def)
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
@@ -449,7 +453,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			}
 			detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			defer cancel()
-			_, _ = s.DB.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
+			_, _ = db.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
             summary='堆栈检查结果未确认' WHERE environment_id=$1 AND id=$2 AND status='running'`, project, run.ID)
 		}()
 	}
@@ -470,12 +474,12 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 		qTx := tx
 		if bound == nil {
-			qTx, err = s.DB.BeginTx(ctx, nil)
+			qTx, err = db.BeginTx(ctx, nil)
 			if err != nil {
 				return observe.CheckRun{}, err
 			}
 		}
-		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, s.LegacyAppID(), actor, run.ID, def, spec, targets, attempt)
+		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, actor, run.ID, def, spec, targets, attempt)
 		if qErr != nil {
 			qTx.Rollback()
 			return observe.CheckRun{}, qErr
@@ -498,7 +502,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 					if doneByJob[dj.JobID] {
 						continue
 					}
-					pTx, err := s.DB.BeginTx(ctx, nil)
+					pTx, err := db.BeginTx(ctx, nil)
 					if err != nil {
 						return observe.CheckRun{}, err
 					}
@@ -552,7 +556,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 				attemptResults[i].Detail = nil
 			}
 		}
-		wTx, err := s.DB.BeginTx(ctx, nil)
+		wTx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return observe.CheckRun{}, err
 		}
@@ -565,7 +569,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 	}
 
-	fTx, err := s.DB.BeginTx(ctx, nil)
+	fTx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return observe.CheckRun{}, err
 	}

@@ -40,7 +40,6 @@ CREATE INDEX ON deploy_template_passwords (template_id);
 -- 模板给组件准备的常用命令。
 CREATE TABLE deploy_template_stack_commands (
  id text PRIMARY KEY,
- app_id text NOT NULL,
  template_id text NOT NULL,
  template_version text NOT NULL DEFAULT '',
  command_name text NOT NULL,
@@ -53,14 +52,12 @@ CREATE TABLE deploy_template_stack_commands (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE (app_id, template_id, template_version, command_name)
+ UNIQUE (template_id, template_version, command_name)
 );
-CREATE INDEX ON deploy_template_stack_commands (app_id, template_id, template_version);
 
 -- 模板给组件准备的检查。
 CREATE TABLE deploy_template_stack_checks (
  id text PRIMARY KEY,
- app_id text NOT NULL,
  template_id text NOT NULL,
  template_version text NOT NULL DEFAULT '',
  name text NOT NULL,
@@ -71,9 +68,8 @@ CREATE TABLE deploy_template_stack_checks (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE (app_id, template_id, template_version, name)
+ UNIQUE (template_id, template_version, name)
 );
-CREATE INDEX ON deploy_template_stack_checks (app_id, template_id, template_version);
 
 -- 步骤组件：能插进模板的一组步骤。
 CREATE TABLE deploy_components (
@@ -168,7 +164,6 @@ CREATE INDEX ON delivery_parameter_versions (parameter_type, version_tag, mappin
 -- 部署步骤能调用的外部接口。
 CREATE TABLE env_api_call_rules (
  id text PRIMARY KEY,
- app_id text NOT NULL,
  name text NOT NULL,
  https_prefix text NOT NULL,
  auth_type text NOT NULL CHECK (auth_type IN ('none','bearer','basic','hmac_sha256')),
@@ -180,5 +175,5 @@ CREATE TABLE env_api_call_rules (
  deleted_at timestamptz,
  deleted_by text NOT NULL DEFAULT ''
 );
-CREATE UNIQUE INDEX ON env_api_call_rules (app_id, name) WHERE deleted_at IS NULL;
-CREATE INDEX ON env_api_call_rules (app_id, https_prefix);
+CREATE UNIQUE INDEX ON env_api_call_rules (name) WHERE deleted_at IS NULL;
+CREATE INDEX ON env_api_call_rules (https_prefix);

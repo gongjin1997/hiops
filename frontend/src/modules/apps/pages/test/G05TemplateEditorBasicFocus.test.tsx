@@ -36,9 +36,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
     client.setQueryData(authKeys.me, {
       user: { id: 'operator', username: 'operator', name: '测试员' },
     })
-    client.setQueryData(envKeys.list, [
-      { id: 'lab', appId: 'app-lab', name: '隔离环境', role: 'operator' },
-    ])
+    client.setQueryData(envKeys.list, [{ id: 'lab', name: '隔离环境', role: 'operator' }])
 
     vi.stubGlobal(
       'fetch',
@@ -125,9 +123,7 @@ describe('P5-24 G05 应用部署 TemplateEditorPage 基础字段 422 回跳聚�
     client.setQueryData(authKeys.me, {
       user: { id: 'operator', username: 'operator', name: '测试员' },
     })
-    client.setQueryData(envKeys.list, [
-      { id: 'lab', appId: 'app-lab', name: '隔离环境', role: 'operator' },
-    ])
+    client.setQueryData(envKeys.list, [{ id: 'lab', name: '隔离环境', role: 'operator' }])
 
     vi.stubGlobal(
       'fetch',

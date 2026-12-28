@@ -35,10 +35,8 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	iammenu "hiops/internal/iam/menu"
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -1153,7 +1151,7 @@ func TestSecureLoginCookies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.Close() })
+		t.Cleanup(func() { s.Envs.Close() })
 		return s.Handler(http.NotFoundHandler())
 	}
 	h := start()
@@ -1282,7 +1280,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s, err := New(context.Background(), db, Options{AdminPassword: "test-admin-129837465", EnvironmentDSN: dsn})
+	s, err := New(context.Background(), db, Options{AdminPassword: "test-admin-129837465", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1710,32 +1708,11 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		}
 	}
 
-	sealedFile, err := keyring.SealCredential(credKey, "config/cfg-file-1", "db.host=10.0.0.10\ndb.port=5432\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	envDB := mainEnvDB(t, s)
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,contents) VALUES('cfg-file-1',1,$1)`, sealedFile); err != nil {
-		t.Fatal(err)
-	}
-	// Personal access token of a read member can fetch config files via Bearer auth.
+	// A personal access token reads what its owner can read.
+	const readPath = "/api/v1/environments/main/dictionaries"
 	var pat iamtoken.TokenCreateResponse
-	doAdmin("POST", "/api/v1/me/tokens", map[string]any{"name": "cfg-fetch-pat", "expiresInDays": 30}, 201, &pat)
-	var fetched struct {
-		Environment string `json:"environment"`
-		Group       string `json:"group"`
-		Items       []struct {
-			Name    string `json:"name"`
-			Content string `json:"content"`
-		} `json:"items"`
-	}
-	doBearer("GET", "/api/v1/environments/main/config-files/fetch?group=order-svc", pat.Token, 200, &fetched)
-	if len(fetched.Items) != 1 || fetched.Items[0].Name != "app.properties" || !strings.Contains(fetched.Items[0].Content, "db.host=10.0.0.10") {
-		t.Fatalf("unexpected fetched config files: %+v", fetched)
-	}
+	doAdmin("POST", "/api/v1/me/tokens", map[string]any{"name": "read-token", "expiresInDays": 30}, 201, &pat)
+	doBearer("GET", readPath, pat.Token, 200, nil)
 	// Platform token administration (/api/v1/system/tokens) remains active for PAT list & admin revoke.
 	var sysTokens struct {
 		Items []iamtoken.TokenView `json:"items"`
@@ -1752,7 +1729,7 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		t.Fatalf("expected PAT %s in GET /api/v1/system/tokens, got %+v", pat.Item.ID, sysTokens.Items)
 	}
 	doAdmin("DELETE", "/api/v1/system/tokens/"+pat.Item.ID, nil, 200, nil)
-	doBearer("GET", "/api/v1/environments/main/config-files/fetch?group=order-svc", pat.Token, 401, nil)
+	doBearer("GET", readPath, pat.Token, 401, nil)
 }
 
 var routeParamPattern = regexp.MustCompile(`\{([^}]+)\}`)
@@ -1828,7 +1805,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	}
 	h := s.Handler(nil)
 
-	specs := s.RegisteredAPIRoutes()
+	specs := s.Routes.Specs()
 	if len(specs) < 100 {
 		t.Fatalf("expected at least 100 declared /api/v1 routes, got %d", len(specs))
 	}
@@ -2310,7 +2287,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
@@ -2489,7 +2466,7 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 	}
 	for _, configured := range []bool{false, true} {
 		t.Run(fmt.Sprintf("packageRoot=%t", configured), func(t *testing.T) {
-			opts := app.Options{EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), AdminPassword: testEnvironmentPassword,
+			opts := app.Options{DSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), AdminPassword: testEnvironmentPassword,
 				Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}}
 			if configured {
 				opts.SoftwarePackageRoot = t.TempDir()
@@ -2498,10 +2475,10 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer s.Envs.Close()
 			// Startup already ran recovery. Exercise an explicit early lookup too.
 			if configured {
-				if _, err := s.ProductVersionService().CleanupStaleImports(t.Context()); err != nil {
+				if _, err := s.Versions.CleanupStaleImports(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2565,16 +2542,16 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 				}
 				slices.Sort(missing)
 				slices.Sort(changed)
-				t.Logf("%s: %d paths, %d registered operations, %d schemas, both authorized lists HTTP 200", label, len(got.Paths), len(s.RegisteredAPIRoutes()), len(got.Components.Schemas))
-				if !bytes.Equal(encode(got), encode(want)) || len(s.RegisteredAPIRoutes()) != len(specs) {
+				t.Logf("%s: %d paths, %d registered operations, %d schemas, both authorized lists HTTP 200", label, len(got.Paths), len(s.Routes.Specs()), len(got.Components.Schemas))
+				if !bytes.Equal(encode(got), encode(want)) || len(s.Routes.Specs()) != len(specs) {
 					t.Errorf("%s OpenAPI differs from offline: missing %v, changed %v", label, missing, changed)
 				}
 			}
 			first := s.Handler(nil)
 			inspect("first", first)
-			cached := s.ProductVersionService()
+			cached := s.Versions
 			inspect("rebuilt", s.Handler(nil))
-			if s.ProductVersionService() != cached {
+			if s.Versions != cached {
 				t.Error("handler replaced cached product version service")
 			}
 			inspect("first after rebuild", first)
@@ -2587,8 +2564,8 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	cached := s.ProductVersionService()
+	defer s.Envs.Close()
+	cached := s.Versions
 	handlers := make([]http.Handler, 6)
 	var wg sync.WaitGroup
 	for i := range handlers {
@@ -2604,7 +2581,7 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 			t.Errorf("site handler %d returned HTTP %d and %q", i, rec.Code, rec.Body.String())
 		}
 	}
-	if got := s.ProductVersionService(); got != cached || got.Routes == nil || len(got.Routes.Specs()) != len(s.RegisteredAPIRoutes()) {
+	if got := s.Versions; got != cached || got.Routes == nil || len(got.Routes.Specs()) != len(s.Routes.Specs()) {
 		t.Error("version service lost its server registry")
 	}
 	h := s.Handler(nil)
@@ -2663,7 +2640,7 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 	}
 
 	// 1. 100% route coverage: every registered canonical /api/v1 route must appear in OpenAPI.
-	specs := s.RegisteredAPIRoutes()
+	specs := s.Routes.Specs()
 	for _, spec := range specs {
 		methods, ok := doc.Paths[spec.Pattern]
 		if !ok {
@@ -2880,7 +2857,7 @@ ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patA
 		"expiresInDays": 30,
 	}, opCookie, 201, &patFullOp)
 
-	specs := s.RegisteredAPIRoutes()
+	specs := s.Routes.Specs()
 	seen := map[string]bool{}
 	for _, spec := range specs {
 		key := spec.Method + " " + spec.Pattern
@@ -2920,120 +2897,6 @@ ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patA
 				t.Fatalf("subject=personal_token(operate) route=%s unexpected 5xx=%d: %s", key, rec.Code, rec.Body.String())
 			}
 		}
-	}
-}
-
-func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
-	// 1. OpenAPI contract (G07): zero approval/group/service-account/policy/binding/role/change paths.
-	doc := app.CollectOpenAPIDocument()
-	forbiddenPathSubstrings := []string{
-		"/approvals",
-		"/approval-policies",
-		"/approval-channels",
-		"/operation-risk",
-		"/system/groups",
-		"/system/service-accounts",
-		"/system/bindings",
-		"/environments/{environment}/bindings",
-		"/environments/{environment}/policies",
-		"/system/environments/{environment}/policies",
-		"/apps/{app}/access",
-		"/scripts/approve",
-		"/actions/approve",
-		"/actions/submit",
-		"/changes",
-		"/system/roles",
-		"/account/revoke",
-		"/software-artifacts",
-		"/scripts/import-legacy",
-		"/template-attachments",
-		"/environments/{environment}/inventory",
-		"/environments/{environment}/operations",
-	}
-	for path := range doc.Paths {
-		for _, sub := range forbiddenPathSubstrings {
-			if strings.Contains(path, sub) {
-				t.Errorf("G07/Z7: OpenAPI path %q must be removed (matched %q)", path, sub)
-			}
-		}
-	}
-	if _, ok := doc.Components.Schemas["ApprovalItem"]; ok {
-		t.Errorf("G07/Z7: ApprovalItem schema must be removed from OpenAPI")
-	}
-
-	// 2. Verify retired HTTP endpoints actually return 404 on the mux.
-	srv := &app.Server{}
-	h := srv.Handler(http.NotFoundHandler())
-	retiredRequests := []struct {
-		method, path string
-	}{
-		{"GET", "/api/v1/environments/main/approvals"},
-		{"GET", "/api/v1/environments/main/approvals/summary"},
-		{"POST", "/api/v1/environments/main/approvals/operation-risk"},
-		{"GET", "/api/v1/environments/main/approval-policies"},
-		{"PUT", "/api/v1/environments/main/approval-policies/file.dispatch"},
-		{"GET", "/api/v1/environments/main/operation-risk/policies"},
-		{"GET", "/api/v1/system/roles"},
-		{"GET", "/api/v1/system/groups"},
-		{"POST", "/api/v1/system/groups"},
-		{"GET", "/api/v1/system/service-accounts"},
-		{"POST", "/api/v1/system/service-accounts"},
-		{"GET", "/api/v1/system/bindings"},
-		{"POST", "/api/v1/environments/main/bindings"},
-		{"GET", "/api/v1/environments/main/policies"},
-		{"POST", "/api/v1/environments/main/policies"},
-		{"GET", "/api/v1/system/environments/main/apps/demo/access"},
-		{"PUT", "/api/v1/system/environments/main/apps/demo/access"},
-		{"GET", "/api/v1/system/environments/main/policies/rolesmanager"},
-		{"GET", "/api/v1/environments/main/changes"},
-		{"GET", "/api/v1/environments/main/changes/c1"},
-		{"GET", "/api/v1/session"},
-		{"POST", "/api/v1/account/revoke"},
-		{"GET", "/api/v1/environments/main/inventory"},
-		{"GET", "/api/v1/environments/main/software-artifacts"},
-		{"GET", "/api/v1/environments/main/ops/jobs"},
-	}
-	for _, tc := range retiredRequests {
-		req := httptest.NewRequest(tc.method, tc.path, nil)
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
-		if rec.Code != http.StatusNotFound {
-			t.Errorf("Z7: retired route %s %s returned %d, want 404", tc.method, tc.path, rec.Code)
-		}
-	}
-
-	// 3. Retired permissions removed from catalog (64 total = 10 platform + 54 environment).
-	allPerms := perm.AllPermissions()
-	if len(allPerms) != 64 {
-		t.Errorf("Z7: expected 64 permissions after removing the retired ones, got %d", len(allPerms))
-	}
-	for _, retiredPerm := range []string{
-		"approval.request:create",
-		"approval.request:decide",
-		"ops.script:approve",
-		"release.change:accept",
-		"node.salt:write",
-	} {
-		if perm.ValidPermission(retiredPerm) {
-			t.Errorf("Z7: retired permission %q must not exist in catalog", retiredPerm)
-		}
-	}
-
-	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 43 second-level = 54 items).
-	defs := iammenu.CanonicalNavigationDefs()
-	topCount, childCount := 0, 0
-	for _, d := range defs {
-		if d.Key == "approvals" || d.Key == "system.roles" {
-			t.Errorf("Z7: retired menu key %q must be removed from CanonicalNavigationDefs", d.Key)
-		}
-		if d.ParentKey == "" {
-			topCount++
-		} else {
-			childCount++
-		}
-	}
-	if topCount != 11 || childCount != 43 {
-		t.Errorf("Z7: expected 11 top-level + 43 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 
@@ -3373,7 +3236,7 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{

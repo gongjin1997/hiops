@@ -8,6 +8,7 @@ import (
 	"fmt"
 	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 
 	"net/http"
 	"net/http/cookiejar"
@@ -61,7 +62,7 @@ func TestSchedulePostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	exec := func(query string, args ...any) {
 		t.Helper()
@@ -89,10 +90,10 @@ func TestSchedulePostgres(t *testing.T) {
 	for i := 1; i <= 2; i++ {
 		suffix := fmt.Sprint(i)
 		body := []byte("fixture payload " + suffix)
-		envExec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','package',$2,'fixture',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`, "artifact-"+suffix, suffix, releaseHash(body), body)
+		testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "artifact-" + suffix, Env: "main", Name: "package", Version: suffix, Filename: "fixture", Content: body})
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,'main',$1,'fixture',$2)`, "node-"+suffix, tokenDigest(suffix))
 	}
-	envExec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('settings','main','main','staging','options','release',2)`)
+	envExec(`INSERT INTO config_files(id,environment_id,group_name,file_name,file_kind,current_version) VALUES('settings','main','staging','options','release',2)`)
 	for i := 1; i <= 2; i++ {
 		envExec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('settings',$2,$1,convert_to($3,'UTF8'),'utf8')`, fmt.Sprint("config-", i), i, fmt.Sprint("x=", i))
 	}
@@ -447,21 +448,18 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	_, e = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('n','main','fixture','local','test')`)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('cfg','main','main','staging','settings','release',1);
+	_, e = envDB.Exec(`INSERT INTO config_files(id,environment_id,group_name,file_name,file_kind,current_version) VALUES('cfg','main','staging','settings','release',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg',1,'v1',convert_to('old','UTF8'),'utf8')`)
 	if e != nil {
 		t.Fatal(e)
 	}
-	_, e = envDB.Exec("INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('art','main','main','release','software','1','file',$1,octet_length($2::bytea),'inline','inline://art','Release',$2::bytea)", tokenDigest("bytes"), []byte("bytes"))
-	if e != nil {
-		t.Fatal(e)
-	}
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "art", Env: "main", Name: "software", Version: "1", Filename: "file", Content: []byte("bytes")})
 	input := releaseInput{Name: "并发验证", Application: "service", ArtifactID: "art", ConfigVersionID: "v1", NodeIDs: []string{"n"}}
 	const n = 16
 	start := make(chan struct{})
@@ -579,7 +577,7 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 
 	// Seed minimal stack records in both env schemas so handleStackAction reaches the Z6 check cleanly.
 	for _, eid := range []string{prodID, stgID} {
-		envDB, err := s.OpenEnvironmentDB(t.Context(), eid)
+		envDB, err := s.Envs.Open(t.Context(), eid)
 		if err != nil {
 			t.Fatalf("open env %s: %v", eid, err)
 		}

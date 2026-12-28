@@ -20,20 +20,20 @@ import (
 // The basic target and kernel target share the same random ID. No lookup
 // by filename, display name or "latest matching host" is allowed.
 type binding struct {
-	Range                                                           *agentproto.CollectionRange
-	Env, App, Run, Step, Target, Job, Actor, Node, Host, Credential string
-	Current, Status, Digest, Pin, Stream                            string
-	User, Message                                                   string
-	Size                                                            int64
-	Timely, Valid, Cancel, Verified                                 bool
-	Expires                                                         time.Time
-	Plan                                                            Plan
+	Range                                                      *agentproto.CollectionRange
+	Env, Run, Step, Target, Job, Actor, Node, Host, Credential string
+	Current, Status, Digest, Pin, Stream                       string
+	User, Message                                              string
+	Size                                                       int64
+	Timely, Valid, Cancel, Verified                            bool
+	Expires                                                    time.Time
+	Plan                                                       Plan
 }
 
 func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	b := binding{Env: env, Target: id}
 	var raw, rangeData []byte
-	err := tx.QueryRowContext(ctx, `SELECT o.appid,r.id,s.id,j.job,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
+	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,j.job,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
  j.parameters->>'user',coalesce(t.receipt->>'message',''),
  j.parameters->'collectionRange',coalesce(j.parameters->>'archivePin',''),coalesce(j.parameters->>'collectionStream',''),
  coalesce(j.digest,''),coalesce(j.size_bytes,0),j.deadline>clock_timestamp(),t.cancel_requested_at IS NOT NULL,
@@ -51,14 +51,14 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  AND j.fingerprint=$4 AND j.kind='pushfile'
  AND (j.parameters->'collection') IS NOT DISTINCT FROM (s.input_json->'collection')
  AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path'
- AND j.parameters->>'user'=coalesce(s.input_json->'nodeUsers'->>t.node_name,s.input_json->>'executeUser')
- FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.App, &b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw, &b.User, &b.Message,
+ AND j.parameters->>'user'=s.input_json->'nodeUsers'->>t.node_name
+ FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw, &b.User, &b.Message,
 		&rangeData, &b.Pin, &b.Stream, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
 	if err != nil {
 		return b, err
 	}
 	b.Expires = b.Expires.Add(Retention)
-	if json.Unmarshal(raw, &b.Plan) != nil || b.App != b.Plan.App || b.Pin == "" || b.Stream != "" && b.Stream != agentproto.CollectionStreamVersion {
+	if json.Unmarshal(raw, &b.Plan) != nil || b.Pin == "" || b.Stream != "" && b.Stream != agentproto.CollectionStreamVersion {
 		return b, ErrDenied
 	}
 	if b.Plan.Collection != nil {
@@ -78,19 +78,19 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	return b, nil
 }
 
-func VerifyAgent(r *http.Request, tx *sql.Tx, env, app, id, state string) error {
+func VerifyAgent(r *http.Request, tx *sql.Tx, env, id, state string) error {
 	b, err := lookup(r.Context(), tx, env, id)
 	if err != nil {
 		return err
 	}
-	return b.checkAgent(r, tx, app, state)
+	return b.checkAgent(r, tx, state)
 }
 
-func (b binding) checkAgent(r *http.Request, tx *sql.Tx, app, state string) error {
+func (b binding) checkAgent(r *http.Request, tx *sql.Tx, state string) error {
 	if b.Plan.Collection != nil && !SupportsOptions(r) {
 		return ErrDenied
 	}
-	if b.Cancel || !b.Valid || !b.Timely || b.Current != "running" || b.Status != state || b.App != app ||
+	if b.Cancel || !b.Valid || !b.Timely || b.Current != "running" || b.Status != state ||
 		!declares(r, b.User) {
 		return ErrDenied
 	}
@@ -99,12 +99,12 @@ func (b binding) checkAgent(r *http.Request, tx *sql.Tx, app, state string) erro
 
 // VerifyRead runs on a lease-checked heartbeat immediately before opening
 // the source. Neither the capability cache nor a saved claim is authority.
-func VerifyRead(r *http.Request, tx *sql.Tx, env, app, id string) (string, bool, error) {
+func VerifyRead(r *http.Request, tx *sql.Tx, env, id string) (string, bool, error) {
 	b, err := lookup(r.Context(), tx, env, id)
 	if err != nil {
 		return "", false, err
 	}
-	if err = b.checkAgent(r, tx, app, "running"); err != nil {
+	if err = b.checkAgent(r, tx, "running"); err != nil {
 		return "", false, err
 	}
 	if b.Stream != "" && !WantsStream(r) {
@@ -119,9 +119,9 @@ func VerifyRead(r *http.Request, tx *sql.Tx, env, app, id string) (string, bool,
 
 // AllowReplay acknowledges a lost response only while the exact receipt
 // remains backed by a verified archive and the node lease is still valid.
-func AllowReplay(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) bool {
+func AllowReplay(r *http.Request, tx *sql.Tx, key, env, id, digest string) bool {
 	b, err := lookup(r.Context(), tx, env, id)
-	if err != nil || b.App != app || !b.Timely || b.Digest != digest || !b.matchesTransfer(r) || (b.Stream != "" && r.ContentLength != b.Size) ||
+	if err != nil || !b.Timely || b.Digest != digest || !b.matchesTransfer(r) || (b.Stream != "" && r.ContentLength != b.Size) ||
 		(b.Current != execution.StatusRunning && b.Current != execution.StatusSucceeded) ||
 		!declares(r, b.User) {
 		return false
@@ -137,9 +137,7 @@ func AllowReplay(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) 
 }
 
 func (b binding) owner() string {
-	// b.User equals the old plan's executeUser for jobs admitted before
-	// per-node accounts, so archives sealed then still open.
-	data, _ := json.Marshal([]string{b.Env, b.App, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.Plan.Account, b.User, b.Plan.Path, b.Host})
+	data, _ := json.Marshal([]string{b.Env, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.User, b.Plan.Path, b.Host})
 	if b.Plan.Collection != nil {
 		extra, _ := json.Marshal([]any{b.Plan.Collection, b.Plan.DirectoryHash, b.Range})
 		return Prefix + string(data) + "/" + b.Pin + "/" + string(extra)
@@ -152,12 +150,12 @@ func (b binding) owner() string {
 
 // Receive keeps the bounded single-file contract. Do not stage plaintext
 // in SQL or expose the storage locator to the node.
-func Receive(r *http.Request, tx *sql.Tx, key, env, app, id, digest string, complete func(agentproto.OperationResult) error) error {
+func Receive(r *http.Request, tx *sql.Tx, key, env, id, digest string, complete func(agentproto.OperationResult) error) error {
 	ctx := r.Context()
 	if r.ContentLength == 0 || r.ContentLength > agentproto.CollectionMaxBytes {
 		return ErrDenied
 	}
-	if err := VerifyAgent(r, tx, env, app, id, "running"); err != nil {
+	if err := VerifyAgent(r, tx, env, id, "running"); err != nil {
 		return err
 	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, agentproto.CollectionMaxBytes+1))

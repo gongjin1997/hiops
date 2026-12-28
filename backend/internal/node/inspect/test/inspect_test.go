@@ -74,9 +74,9 @@ func TestInspectPostgres(t *testing.T) {
 			ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "tester", Username: "tester", SubjectType: "user"}, true
 			},
-			OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return db, "main", nil },
+			OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return db, nil },
 		},
-		CheckFiles: func(ctx context.Context, _ *sql.DB, env, _ string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
+		CheckFiles: func(ctx context.Context, _ *sql.DB, env string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
 			if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 18*time.Second {
 				return nil, errors.New("要有时限")
 			}
@@ -149,7 +149,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("cfg=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID())
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -170,7 +170,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 		h.API("POST", base+"/nodes/inspect", obj{"hostIds": ids, "file": obj{"path": path, "sha256": sum}}, 200, &got)
 		if took := time.Since(started); took > 10*time.Second {
 			var state string
-			_ = h.EnvServer().DB.QueryRowContext(t.Context(), `SELECT string_agg(node_name||' '||status||' '||coalesce(receipt::text,''),'; ') FROM ops_basic_targets`).Scan(&state)
+			_ = h.EnvDB().QueryRowContext(t.Context(), `SELECT string_agg(node_name||' '||status||' '||coalesce(receipt::text,''),'; ') FROM ops_basic_targets`).Scan(&state)
 			t.Fatalf("节点在线却等了 %s：%s；%s", took, state, h.Agents[0].StderrText())
 		}
 		out := map[string]string{}

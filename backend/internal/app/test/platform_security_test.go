@@ -15,6 +15,7 @@ import (
 
 	"hiops/internal/app"
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/environment/filestore"
 	"hiops/internal/schema"
 
 	"hiops/internal/environment"
@@ -41,7 +42,6 @@ import (
 	"hiops/internal/iam/ldap"
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
-	"hiops/internal/objectstore"
 	"hiops/internal/observe"
 	"hiops/internal/openapi"
 	"hiops/internal/outbound"
@@ -477,7 +477,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	rows, err := mainEnvDB(t, s).Query(`SELECT relname FROM pg_class
  WHERE relnamespace=ANY(SELECT unnest(current_schemas(false))::regnamespace) AND relkind IN ('r','p') AND NOT relispartition ORDER BY 1`)
 	if err != nil {
@@ -506,7 +506,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 	}
 	want := []string{
 		"audit_platform_logs", "env_environments", "env_storages",
-		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
+		"iam_auth_settings", "iam_memberships", "iam_password_history", "iam_users", "schema_version",
 	}
 	if !slices.Equal(filled, want) {
 		t.Fatalf("a new installation has rows in %v, want %v", filled, want)
@@ -590,7 +590,7 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 	h := &sampleproduct.ClusterHarness{T: t, DB: s.DB, Server: s, HTTP: server, AdminCookie: admin,
 		EnvID: env, AgentBinary: sampleproduct.BuildAgentBinary(t)}
 	h.API("POST", "/api/v1/session/environment", map[string]string{"environmentId": env}, 200, nil)
-	appID := h.EnvServer().LegacyAppID()
+	appID := h.EnvID
 	library := "/api/v1/system/environments/" + env + "/delivery-files/content?key="
 	business := "/api/v1/environments/" + env
 	file := func(key, raw, match string) ([]byte, string) {
@@ -648,7 +648,7 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 	h.API("POST", business+"/ops/file-dispatch", map[string]any{
 		"hosts": h.AgentNames(), "path": "/opt/hiops/files/review.sql", "content": string(data), "mode": 0600,
 	}, 202, &run)
-	service := s.ExecutionService()
+	service := s.Execution
 	deadline := time.Now().Add(25 * time.Second)
 	for time.Now().Before(deadline) {
 		_, _ = service.AdvanceRun(t.Context(), run.ID)
@@ -674,7 +674,7 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 
 func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	db := environmentTestDB(t)
-	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
+	s, err := New(t.Context(), db, Options{AdminPassword: testEnvironmentPassword, DSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -879,30 +879,6 @@ func (r *pausedDeliveryReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
-	db := environmentTestDB(t)
-	config := Options{AdminPassword: testEnvironmentPassword, Delivery: wire.Options{
-		Storage: objectstore.ObjectStore{Endpoint: "https://example.invalid/fixture", DefaultBucket: "external"},
-	}}
-	s, err := New(t.Context(), db, config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if err := objectstore.Native(mainEnvDB(t, s), s.LegacyAppID()).PutStream(t.Context(), "", "local.txt", strings.NewReader("local data"), 10); err != nil {
-		t.Fatal(err)
-	}
-	router := s.Handler(nil)
-	admin := loginProjectionUser(t, router, "admin")
-	target := testSystemEnvironments + "/main/delivery-files"
-	var view portalInput
-	identityRequest(t, router, "GET", target, nil, admin, 200, &view)
-	if view["mode"] != "external" || view["source"] != httpx.LegacyStoreTypeUpper || view["canWrite"] != false || view["entries"] != nil {
-		t.Fatal(view)
-	}
-	identityRequest(t, router, "GET", target+"/content?key=local.txt", nil, admin, 409, nil)
-}
-
 func TestInstalledBinaryHistoryPostgres(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
@@ -1073,7 +1049,7 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	admin := loginProjectionUser(t, h, "admin")
 
 	// Enable strict outbound mode with EMPTY allowlist to prove registered infra
-	// connections (object_store, oci_registry) pass for their own purpose while
+	// connections (object stores, oci_registry) pass for their own purpose while
 	// cloud metadata (169.254.169.254) is rejected on save!
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
 		"outboundStrict":     true,
@@ -1082,24 +1058,12 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}, admin, 200, nil)
 
 	// Cloud metadata endpoint MUST be rejected on save.
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
-		"enabled": true,
-		"config": map[string]any{
-			"endpoint":         "http://169.254.169.254",
-			"bucket":           "meta",
-			"signatureVersion": "v4",
-		},
-		"credentials": map[string]any{"accessKey": "ak", "secretKey": "sk"},
-	}, admin, 422, nil)
+	fileStores := testNativeAPI + "/system/integrations/object-stores"
+	identityRequest(t, h, "POST", fileStores, fileStoreForm("http://169.254.169.254", "meta", "ak", "sk"), admin, 422, nil)
 
 	// Plaintext secrets inside config MUST be rejected.
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
-		"enabled": true,
-		"config": map[string]any{
-			"endpoint":  "http://127.0.0.1:9000",
-			"bucket":    "b",
-			"secretKey": "leaked-in-config",
-		},
+	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/oci_registry", map[string]any{
+		"enabled": true, "config": map[string]any{"url": "http://127.0.0.1:9000", "password": "leaked-in-config"},
 	}, admin, 422, nil)
 
 	// Mock S3 (SigV4) and mock OCI Registry (/v2/ with basic auth).
@@ -1129,20 +1093,11 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}))
 	defer regSrv.Close()
 
-	// 1. Save platform object_store and oci_registry.
-	var objView environment.IntegrationView
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
-		"enabled": true,
-		"config": map[string]any{
-			"endpoint":         s3Srv.URL,
-			"bucket":           "hiops-prod",
-			"region":           "cn-east-1",
-			"signatureVersion": "v4",
-		},
-		"credentials": map[string]any{"accessKey": s3AK, "secretKey": s3SK},
-	}, admin, 200, &objView)
-	if !objView.HasCredentials || objView.Status != "configured_untested" {
-		t.Fatalf("unexpected object_store view: %+v", objView)
+	// 1. Save an object store and the platform oci_registry.
+	var saved filestore.FileStoreEntry
+	created := identityRequest(t, h, "POST", fileStores, fileStoreForm(s3Srv.URL, "hiops-prod", s3AK, s3SK), admin, 201, &saved)
+	if saved.ID == "" || saved.Config.Endpoint != s3Srv.URL || strings.Contains(created.Body.String(), s3SK) {
+		t.Fatalf("unexpected object store: %+v", saved)
 	}
 
 	var regView environment.IntegrationView
@@ -1161,30 +1116,32 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	}
 
 	// Verify GET responses and DB ciphertext never expose plaintext secrets.
-	rawGet := identityRequest(t, h, "GET", testNativeAPI+"/system/integrations", nil, admin, 200, nil)
-	if strings.Contains(rawGet.Body.String(), s3SK) || strings.Contains(rawGet.Body.String(), regPass) {
-		t.Fatalf("GET /system/integrations leaked secret: %s", rawGet.Body.String())
+	for _, path := range []string{testNativeAPI + "/system/integrations", fileStores} {
+		rawGet := identityRequest(t, h, "GET", path, nil, admin, 200, nil)
+		if strings.Contains(rawGet.Body.String(), s3SK) || strings.Contains(rawGet.Body.String(), regPass) {
+			t.Fatalf("GET %s leaked secret: %s", path, rawGet.Body.String())
+		}
 	}
 	var rawCipher []byte
-	if err := s.DB.QueryRow(`SELECT secret_enc FROM env_integrations WHERE scope='platform' AND kind='object_store'`).Scan(&rawCipher); err != nil {
+	if err := s.DB.QueryRow(`SELECT sealed FROM env_file_stores`).Scan(&rawCipher); err != nil {
 		t.Fatal(err)
 	}
 	if len(rawCipher) == 0 || bytes.Contains(rawCipher, []byte(s3SK)) {
-		t.Fatalf("env_integrations.secret_enc was empty or plaintext")
+		t.Fatalf("env_file_stores.sealed was empty or plaintext")
 	}
 
 	// 2. Live connectivity probes succeed even under outboundStrict=true + empty allowlist!
 	var objTest, regTest map[string]any
-	identityRequest(t, h, "POST", testNativeAPI+"/system/integrations/object_store/test", nil, admin, 200, &objTest)
+	identityRequest(t, h, "POST", fileStores+"/"+saved.ID+"/test", map[string]any{"revision": 1}, admin, 200, &objTest)
 	identityRequest(t, h, "POST", testNativeAPI+"/system/integrations/oci_registry/test", nil, admin, 200, &regTest)
-	if objTest["ok"] != true || regTest["ok"] != true {
+	if objTest["passed"] != true || regTest["ok"] != true {
 		t.Fatalf("expected live probes to pass under strict mode, obj=%+v reg=%+v", objTest, regTest)
 	}
 
 	// 3. Single-source status parity: /system/integrations/status and /system/environments/main/registry match DB.
 	var states environment.IntegrationStates
 	identityRequest(t, h, "GET", testNativeAPI+"/system/integrations/status", nil, admin, 200, &states)
-	want := map[string]environment.IntegrationState{"storage": {Status: "configured_tested"}, "registry": {Status: "configured_tested"},
+	want := map[string]environment.IntegrationState{"registry": {Status: "configured_tested"},
 		"upstreams": {Status: "unconfigured"}, "sso": {Status: "unconfigured"}, "notify": {Status: "unconfigured"}}
 	if !maps.Equal(states.Integrations, want) || !states.CredentialKeyReady {
 		t.Fatalf("integration states = %+v", states)
@@ -1216,14 +1173,12 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	if err != nil {
 		t.Fatalf("RotateAll failed: %v", err)
 	}
-	foundEnvIntRotated := false
+	rotated := map[string]int{}
 	for _, sc := range rotReport.Stores {
-		if sc.Store == "env_integrations.secret_enc" && sc.Rotated >= 2 {
-			foundEnvIntRotated = true
-		}
+		rotated[sc.Store] = int(sc.Rotated)
 	}
-	if !foundEnvIntRotated {
-		t.Fatalf("expected env_integrations to rotate >=2 rows, report=%+v", rotReport)
+	if rotated["env_integrations.secret_enc"] != 1 || rotated["env_file_stores.sealed"] != 1 {
+		t.Fatalf("expected the registry and the object store to rotate, report=%+v", rotReport)
 	}
 	krNewOnly, err := keyring.ParseSpec(`{"active":"k2","keys":{"k2":"` + k2 + `"}}`)
 	if err != nil {
@@ -1233,9 +1188,11 @@ func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *t
 	if err != nil || !verReport.OK() || verReport.Old != 0 {
 		t.Fatalf("VerifyAll with k2-only failed: err=%v report=%+v", err, verReport)
 	}
-	if liveStore, ok := environment.ResolveObjectStore(context.Background(), s.DB, `{"active":"k2","keys":{"k2":"`+k2+`"}}`, "main"); !ok || liveStore.AccessKey != s3AK || liveStore.SecretKey != s3SK {
-		t.Fatalf("ResolveObjectStore with k2-only failed: ok=%v store=%+v", ok, liveStore)
-	}
+}
+
+func fileStoreForm(endpoint, bucket, access, secret string) map[string]any {
+	return map[string]any{"envId": "main", "name": bucket, "config": map[string]any{"endpoint": endpoint, "bucket": bucket, "region": "cn-east-1"},
+		"credentials": map[string]any{"accessKey": access, "secretKey": secret}}
 }
 
 func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *testing.T) {
@@ -1245,7 +1202,7 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
 
-	var s3Hits, gwHits atomic.Int32
+	var s3Hits, regHits, gwHits atomic.Int32
 	const s3AK, s3SK = "i24-ak", "i24-sk-secret"
 	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s3Hits.Add(1)
@@ -1260,6 +1217,7 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 
 	const regUser, regPass = "i24-reg-user", "i24-reg-pass"
 	regSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		regHits.Add(1)
 		u, p, ok := r.BasicAuth()
 		if !ok || u != regUser || p != regPass {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -1295,41 +1253,24 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 		"auditRetentionDays": 180,
 	}, admin, 200, nil)
 
-	// Acceptance 1: Strict mode + empty allowlist -> env admin saving loopback or private object_store MUST return 422!
-	for _, badEndpoint := range []string{s3Srv.URL, "https://10.20.30.40:9000", "http://127.0.0.1:9000"} {
-		identityRequest(t, h, "PUT", testNativeAPI+"/environments/main/integrations/object_store", map[string]any{
-			"enabled": true,
-			"config": map[string]any{
-				"endpoint":         badEndpoint,
-				"bucket":           "env-bucket",
-				"signatureVersion": "v4",
-			},
-			"credentials": map[string]any{"accessKey": s3AK, "secretKey": s3SK},
+	// Acceptance 1: Strict mode + empty allowlist -> an env admin cannot save a loopback or private address.
+	envRegistry := testNativeAPI + "/environments/main/integrations/oci_registry"
+	for _, badURL := range []string{regSrv.URL, "https://10.20.30.40:9000", "http://127.0.0.1:9000"} {
+		identityRequest(t, h, "PUT", envRegistry, map[string]any{
+			"enabled": true, "config": map[string]any{"url": badURL, "namespace": "app", "mode": "anonymous", "allowInsecureHttp": true},
 		}, envAdmin, 422, nil)
 	}
-	// Direct DB injection of env-level loopback object_store MUST STILL be refused at dial time (0 hits)!
-	sealedS3, err := keyring.SealCredential(strings.Repeat("6f", 32), "integration/main/object_store", `{"accessKey":"`+s3AK+`","secretKey":"`+s3SK+`"}`)
-	if err != nil {
+	// An environment address that was put into the table directly is still refused when it is dialled.
+	if _, err := s.DB.Exec(`INSERT INTO env_integrations(scope,kind,enabled,config,updated_by) VALUES('main','oci_registry',true,$1::jsonb,'tamper')`,
+		`{"url":"`+regSrv.URL+`","namespace":"app","mode":"anonymous","allowInsecureHttp":true}`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.DB.Exec(`
-INSERT INTO env_integrations(scope,kind,enabled,config,secret_enc,updated_by)
-VALUES('main','object_store',true,$1::jsonb,$2,'tamper')
-ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secret_enc=excluded.secret_enc`,
-		`{"endpoint":"`+s3Srv.URL+`","bucket":"env-bucket","signatureVersion":"v4"}`, sealedS3); err != nil {
-		t.Fatal(err)
+	var tampered environment.IntegrationTestResult
+	identityRequest(t, h, "POST", envRegistry+"/test", nil, envAdmin, 200, &tampered)
+	if tampered.OK || !strings.Contains(tampered.Message, "出站安全策略") || regHits.Load() != 0 {
+		t.Fatalf("tampered registry address: hits=%d %+v", regHits.Load(), tampered)
 	}
-	st, ok := environment.ResolveObjectStore(t.Context(), s.DB, strings.Repeat("6f", 32), "main")
-	if !ok {
-		t.Fatal("expected tampered env object store to resolve")
-	}
-	if probeErr := st.Probe(t.Context()); !errors.Is(probeErr, outbound.ErrDenied) {
-		t.Fatalf("expected direct-DB env loopback object_store to be denied at dial, got: %v", probeErr)
-	}
-	if s3Hits.Load() != 0 {
-		t.Fatalf("tampered env object_store reached loopback server: hits=%d", s3Hits.Load())
-	}
-	identityRequest(t, h, "DELETE", testNativeAPI+"/environments/main/integrations/object_store", nil, envAdmin, 200, nil)
+	identityRequest(t, h, "DELETE", envRegistry, nil, envAdmin, 200, nil)
 
 	// Acceptance 2: gateway.upstream:write is LevelManage (Z1/Z3 -> envOp 403).
 	// Env admin registering http://127.0.0.1 upstream MUST return 422 (even in non-strict mode);
@@ -1385,16 +1326,14 @@ ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secr
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
 		"outboundStrict": true, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
 	}, admin, 200, nil)
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
-		"enabled": true,
-		"config": map[string]any{
-			"endpoint": s3Srv.URL, "bucket": "platform-bucket", "signatureVersion": "v4",
-		},
-		"credentials": map[string]any{"accessKey": s3AK, "secretKey": s3SK},
-	}, admin, 200, nil)
-	var platProbe map[string]any
-	identityRequest(t, h, "POST", testNativeAPI+"/system/integrations/object_store/test", nil, admin, 200, &platProbe)
-	if platProbe["ok"] != true || s3Hits.Load() == 0 {
+	fileStores := testNativeAPI + "/system/integrations/object-stores"
+	form := fileStoreForm(s3Srv.URL, "platform-bucket", s3AK, s3SK)
+	identityRequest(t, h, "POST", fileStores, form, envAdmin, 403, nil)
+	var saved filestore.FileStoreEntry
+	identityRequest(t, h, "POST", fileStores, form, admin, 201, &saved)
+	var platProbe filestore.FileStoreTestResult
+	identityRequest(t, h, "POST", fileStores+"/"+saved.ID+"/test", map[string]any{"revision": 1}, admin, 200, &platProbe)
+	if !platProbe.Passed || s3Hits.Load() == 0 {
 		t.Fatalf("platform-registered private object_store should succeed in strict mode: probe=%+v hits=%d", platProbe, s3Hits.Load())
 	}
 
@@ -1437,23 +1376,17 @@ ON CONFLICT(scope,kind) DO UPDATE SET enabled=true, config=excluded.config, secr
 		},
 	}, admin, 422, nil)
 	// Object store endpoint change without credentials -> MUST return 422!
-	identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
-		"enabled": true,
-		"config": map[string]any{
-			"endpoint": "https://attacker-s3.example.invalid", "bucket": "platform-bucket", "signatureVersion": "v4",
-		},
-	}, admin, 422, nil)
+	edited := fileStoreForm("https://attacker-s3.example.invalid", "platform-bucket", "", "")
+	delete(edited, "credentials")
+	edited["revision"] = 1
+	identityRequest(t, h, "PUT", fileStores+"/"+saved.ID, edited, admin, 422, nil)
 
 	// Acceptance 5: Aliyun 100.100.100.200 & Tencent 169.254.0.23 rejected even for platform admin & in non-strict mode!
 	identityRequest(t, h, "PUT", testNativeAPI+"/system/settings/security", map[string]any{
 		"outboundStrict": false, "outboundAllowlist": []string{}, "auditRetentionDays": 180,
 	}, admin, 200, nil)
 	for _, cloudMeta := range []string{"http://100.100.100.200", "http://169.254.0.23"} {
-		identityRequest(t, h, "PUT", testNativeAPI+"/system/integrations/object_store", map[string]any{
-			"enabled":     true,
-			"config":      map[string]any{"endpoint": cloudMeta, "bucket": "meta", "signatureVersion": "v4"},
-			"credentials": map[string]any{"accessKey": "ak", "secretKey": "sk"},
-		}, admin, 422, nil)
+		identityRequest(t, h, "POST", fileStores, fileStoreForm(cloudMeta, "meta", "ak", "sk"), admin, 422, nil)
 	}
 
 	// Suggestion 4b: LDAP dialer enforces outbound policy in strict mode unless registered as platform LDAP provider.

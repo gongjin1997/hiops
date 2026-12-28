@@ -203,7 +203,7 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 	}
 
 	// 6. Direct Go service calls also return typed httpx.FieldErrors (no string matching).
-	svc := h.Server.ProductVersionService()
+	svc := h.Server.Versions
 	_, directV2Err := svc.ImportManifestV2(ctx, version.ImportRequest{
 		ManifestRelPath: "../bad/manifest-v2.json",
 		PublicKeyBase64: "not-base64!!!",

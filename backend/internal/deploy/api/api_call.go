@@ -86,16 +86,8 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		return nil, 0
 	}
 	env := r.PathValue("environment")
-	if c.app == "" {
-		_, app, err := s.OpenEnvDB(r.Context(), env)
-		if err != nil {
-			e.add("type", "接口规则所属环境不可用")
-			return nil, 0
-		}
-		c.app = app
-	}
 	tokenValue, _ := token.IsIAMBearerToken(r.Header.Get("Authorization"))
-	tokenID, err := apicall.TokenID(r, s.ControlDB, c.actor, tokenValue)
+	tokenID, err := apicall.TokenID(r, s.DB, c.actor, tokenValue)
 	if err != nil {
 		e.add("type", "无法核实原调用身份")
 		return nil, 0
@@ -106,7 +98,7 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		e.add("config", "请求配置无效")
 		return nil, 0
 	}
-	scope := apicall.Scope{Env: env, App: c.app, Actor: c.actor, Step: key}
+	scope := apicall.Scope{Env: env, Actor: c.actor, Step: key}
 	values := c.values
 	if key != "" && values == nil {
 		values = map[string]string{}

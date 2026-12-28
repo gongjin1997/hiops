@@ -56,7 +56,12 @@ var sealedColumns = []sealedColumn{
 	},
 	{
 		name: "env_integrations.secret_enc", table: "env_integrations", id: []string{"scope", "kind"}, value: "secret_enc",
-		owner: func(_ string, c []string) string { return filestore.SecretOwner(c[0], c[1]) },
+		owner: func(_ string, c []string) string { return environment.IntegrationSecretOwner(c[0], c[1]) },
+	},
+	{
+		name: "env_file_stores.sealed", table: "env_file_stores", id: []string{"id"}, value: "sealed",
+		extra: []string{"environment_id", "endpoint", "bucket", "region"},
+		owner: func(_ string, c []string) string { return filestore.SecretOwner(c[0], c[1], c[2], c[3], c[4]) },
 	},
 	{
 		name: "env_database_connections.sealed", table: "env_database_connections", id: []string{"id"}, value: "sealed",
@@ -103,8 +108,8 @@ var sealedColumns = []sealedColumn{
 	},
 	{
 		name: "env_api_call_rules.credentials_encrypted", env: true, table: "env_api_call_rules", id: []string{"id"}, value: "credentials_encrypted",
-		extra: []string{"app_id"}, text: plainText,
-		owner: func(_ string, c []string) string { return apicall.RuleSecretOwner(c[1], c[0]) },
+		text:  plainText,
+		owner: func(_ string, c []string) string { return apicall.RuleSecretOwner(c[0]) },
 	},
 	{
 		name: "delivery_parameter_versions.key_value", env: true, table: "delivery_parameter_versions", id: []string{"id"}, value: "key_value",

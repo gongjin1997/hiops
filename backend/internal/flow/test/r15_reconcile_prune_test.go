@@ -27,7 +27,7 @@ SELECT 'main', id, 'template', 1, 'owner', state, id, id FROM (VALUES ('run-1','
 	var advanced atomic.Int32
 	r := scheduler.NewRunner(db)
 	if err := flow.RegisterScheduledTasks(r, flow.ScheduledTasksDeps{
-		ControlDB:          db,
+		DB:                 db,
 		ExecuteDueSchedule: nil,
 		AdvanceFlow: func(context.Context, string, string) error {
 			advanced.Add(1)

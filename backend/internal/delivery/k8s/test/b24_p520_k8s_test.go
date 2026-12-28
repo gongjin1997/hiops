@@ -75,7 +75,7 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 	envID := h.EnvID
 
 	// 1. Validate ContainerDeployExecutor rejects inline YAML & plaintext params!
-	execDirect := &k8s.ContainerDeployExecutor{DB: h.DB, CredentialKey: h.Server.OptionsForTest().Delivery.CredentialKey}
+	execDirect := &k8s.ContainerDeployExecutor{DB: h.DB, CredentialKey: sampleproduct.CredentialKey}
 	if err := execDirect.Validate(ctx, json.RawMessage(`{"serviceName":"svc","manifestYaml":"kind: ConfigMap"}`)); err == nil {
 		t.Fatalf("B24 #1: expected Validate to reject inline manifestYaml")
 	}
@@ -231,7 +231,7 @@ spec:
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, pPar.ID), map[string]any{}, http.StatusAccepted, nil)
 
 	// One AdvanceRun call dispatches BOTH M3 services non-blockingly!
-	_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, envID)
+	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 	var diagProj workflow.Project
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, pPar.ID), nil, http.StatusOK, &diagProj)
 	if _, okA := fakeK8s.currentObject("Deployment", "b24-ns", "web-a"); !okA {
@@ -265,10 +265,10 @@ spec:
 	freshReg := execution.NewRegistry()
 	freshReg.Register(&k8s.ContainerDeployExecutor{
 		DB:            h.DB,
-		CredentialKey: h.Server.OptionsForTest().Delivery.CredentialKey,
-		SiteService:   h.Server.SiteService(),
+		CredentialKey: sampleproduct.CredentialKey,
+		SiteService:   h.Server.Sites,
 		LoadParamSnapshot: func(ctx context.Context, snapshotID, serviceName string) (map[string]string, error) {
-			snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.OptionsForTest().Delivery.CredentialKey, snapshotID)
+			snap, err := workflow.LoadParamSnapshotByID(ctx, h.DB, sampleproduct.CredentialKey, snapshotID)
 			if err != nil {
 				return nil, err
 			}
@@ -278,8 +278,8 @@ spec:
 	freshExecSvc := execution.NewService(execution.Options{
 		DB:               h.DB,
 		Registry:         freshReg,
-		OnTargetTerminal: h.Server.WorkflowService().ApplyTargetResultTx,
-		OnRunTerminal:    h.Server.WorkflowService().ApplyRunTerminalTx,
+		OnTargetTerminal: h.Server.Workflows.ApplyTargetResultTx,
+		OnRunTerminal:    h.Server.Workflows.ApplyRunTerminalTx,
 	})
 	// While STILL stalled, freshExecSvc MUST keep project running (NOT fake-succeed)!
 	_, _ = freshExecSvc.AdvanceWithBurst(ctx, envID)
@@ -390,14 +390,14 @@ stringData:
 	}, http.StatusCreated, &pCancel)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, pCancel.ID), map[string]any{"forceReinstallServices": []string{"web-a"}}, http.StatusOK, nil)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, pCancel.ID), map[string]any{}, http.StatusAccepted, nil)
-	_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, envID)
+	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 
 	// Confirm v2 objects were applied, then stop execution!
 	if _, existsV2 := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); !existsV2 {
 		t.Fatalf("B24 #6: expected v2 Secret applied before cancel")
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/stop", envID, pCancel.ID), map[string]any{"reason": "测试终止并整服务回滚"}, http.StatusOK, nil)
-	_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, envID)
+	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 
 	if _, stillExists := fakeK8s.currentObject("Secret", "b24-ns", "web-a-extra-v2"); stillExists {
 		t.Fatalf("B24 #6: expected Cancel to delete newly added v2 Secret and roll back entire service!")

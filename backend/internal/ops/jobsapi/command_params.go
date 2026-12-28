@@ -17,6 +17,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 const commandParamsPath = "/environments/{environment}/ops/commands/with-params"
@@ -132,17 +133,17 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		return
 	}
 	ctx := r.Context()
-	// Match the registry's application lock before selecting a digest.
-	// A concurrent new registration may supersede even an unchanged row.
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", "basic-script:"+src.app); err != nil {
+	// Hold the script library still while a digest is chosen: a concurrent new
+	// registration may supersede even an unchanged row.
+	if err := store.LockScripts(ctx, tx, true); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) || !src.bound(w, ctx, tx) {
+	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) {
 		return
 	}
 	digest := strings.ToLower(req.ScriptDigest)
-	script, err := ResolveCommandRegistration(ctx, tx, src.app, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
+	script, err := ResolveCommandRegistration(ctx, tx, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return

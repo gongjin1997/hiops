@@ -77,7 +77,7 @@ type repositoryCursor struct {
 }
 
 func (src jobSource) fileCursor(q, id string) string {
-	scope := strings.Join([]string{repositoryFilesPath, src.env, src.app, src.actor.SubjectType, src.actor.ID, q, id}, "\x00")
+	scope := strings.Join([]string{repositoryFilesPath, src.env, src.actor.SubjectType, src.actor.ID, q, id}, "\x00")
 	return httpx.EncodeCursor(repositoryCursor{ID: id, Check: store.TokenDigest(scope)})
 }
 
@@ -126,7 +126,7 @@ func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if !src.allowed(w, r, tx) || !src.bound(w, ctx, tx) {
+	if !src.allowed(w, r, tx) {
 		return
 	}
 	items, err := software.ListDistributionFiles(ctx, tx, src.env, pg.Query, c.ID, pg.Limit+1, contract.MaxArchive)
@@ -186,7 +186,7 @@ func (s *Service) admitRepositoryFile(w http.ResponseWriter, r *http.Request, tx
 		return
 	}
 	ctx := r.Context()
-	if !src.allowed(w, r, tx) || !src.bound(w, ctx, tx) {
+	if !src.allowed(w, r, tx) {
 		return
 	}
 	// 锁住这一行直到作业受理。是不是文本、摘要对不对，由 ResolveDistributionText 核对。

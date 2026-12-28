@@ -12,6 +12,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/keyring"
+	"hiops/internal/testkit"
 
 	"hiops/internal/delivery/wire"
 
@@ -111,7 +112,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -162,9 +163,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('p407-node','main','converge-node','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('p407-art','main','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline','inline://p407-art','Release',$2::bytea)`, releaseHash(body), body); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p407-art", Env: "main", Name: "pay-app", Version: "1.0.0", Filename: "pay.sh", Content: body})
 
 	// 3a. Create release referencing the release config revision.
 	var rel1 map[string]any
@@ -182,7 +181,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,current_version) VALUES('p407-appcfg','main','main','pay-group','application.properties',0)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,group_name,file_name,current_version) VALUES('p407-appcfg','main','pay-group','application.properties',0)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('p407-appcfg',0,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
@@ -241,7 +240,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -645,7 +644,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	api := httptest.NewServer(s.Handler(nil))
 	defer api.Close()
@@ -707,7 +706,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 		io.WriteString(w, `{"status":"ready"}`)
 	}))
 	defer upstream.Close()
-	s, h := projectionServer(t, Options{LegacyAppID: "installed-app"})
+	s, h := projectionServer(t, Options{})
 	db := s.DB
 	// First use must not need a second connection while the rule transaction holds the first.
 	db.SetMaxOpenConns(1)
@@ -735,7 +734,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	mainRule, blueRule, greenRule := saveRule("main"), saveRule(blue), saveRule(green)
 	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	for _, test := range []struct{ app, id, table string }{
-		{"installed-app", mainRule.ID, mainSchema + ".gateway_rules"},
+		{"main", mainRule.ID, mainSchema + ".gateway_rules"},
 		{blue, blueRule.ID, blueSchema + ".gateway_rules"},
 		{green, greenRule.ID, greenSchema + ".gateway_rules"},
 	} {
@@ -1034,7 +1033,7 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 // 配置所属应用、登记的部署应用和平台认定的调用应用可以是三个不同的值。
 // 授权页必须能从平台读到实际调用应用，不能根据规则、名单或请求头猜测。
 func TestGatewayBoundCallerPostgres(t *testing.T) {
-	const bound, slug = "installed-app", "orders"
+	const bound, slug = "main", "orders"
 	const base = testNativeAPI + "/environments/main/gateway"
 	var hits atomic.Int32
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1048,7 +1047,7 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	defer upstream.Close()
 	pool := x509.NewCertPool()
 	pool.AddCert(upstream.Certificate())
-	_, h := projectionServer(t, Options{LegacyAppID: bound, GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
+	_, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	other := createProjectionEnvironment(t, h, admin, "隔离区")
 	user := grantProjectionUser(t, h, admin, "main", "tester-706", "operator")

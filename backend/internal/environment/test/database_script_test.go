@@ -109,7 +109,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
 	expectField("POST", base+"/run-groups/"+g.ID+"/execute", nil, "members[0]."+ref)
 	// Dispatch a previously admitted step after the registration was renamed.
-	exec := h.Server.ExecutionService()
+	exec := h.Server.Execution
 	req := execution.CreateRunRequest{EnvID: h.EnvID, Kind: execution.KindTemplate, Name: "已改名", Actor: "initial-admin", SourceRef: saved.ID,
 		Steps: []execution.StepSpec{{Key: "sql", ExecutorType: "sqlTool", Input: persisted}}}
 	pending, err := exec.CreateRun(t.Context(), req)

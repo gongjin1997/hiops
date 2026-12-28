@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"regexp"
 	"strconv"
-
-	"hiops/internal/objectstore"
 )
 
 var (
@@ -52,13 +50,6 @@ func (d Document) Objects(key string) []Document {
 type ModelError string
 
 func (e ModelError) Error() string { return string(e) }
-
-type Service struct {
-	DB             *sql.DB
-	Store          objectstore.ObjectStore
-	KittingKitRoot string
-	KittingBucket  string
-}
 
 func UUID() string {
 	var b [16]byte

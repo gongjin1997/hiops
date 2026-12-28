@@ -54,7 +54,7 @@ func (s *Service) listNodeMaintenance(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, db := r.Context(), s.controlDB()
+	ctx, db := r.Context(), s.DB
 	project, node := r.PathValue("environment"), r.PathValue("node")
 	var known bool
 	if release.ValidReleaseText(node, 128) {

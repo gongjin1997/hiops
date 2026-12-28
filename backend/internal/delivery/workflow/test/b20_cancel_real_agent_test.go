@@ -65,7 +65,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 
 	tmpDir := t.TempDir()
 	pidFile1 := filepath.Join(tmpDir, "sleep1.pid")
@@ -207,7 +207,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 
 	// Wait until script step has been claimed by Agent (ops_basic_targets status='running'), then cancel immediately
 	// while the 1.5s script is still running (so it finishes cleanly BEFORE the 5s cancel heartbeat!).
-	envTarget, err := h.Server.OpenEnvironment(ctx, h.EnvID)
+	envDB, err := h.Server.Envs.Open(ctx, h.EnvID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 					parts := strings.SplitN(st.Targets[0].ExternalRef, ":", 3)
 					if len(parts) == 3 {
 						var btStatus string
-						if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, parts[2]).Scan(&btStatus) == nil && btStatus == "running" {
+						if envDB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, parts[2]).Scan(&btStatus) == nil && btStatus == "running" {
 							claimedRace = true
 						}
 					}
@@ -518,7 +518,7 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 	h := sampleproduct.NewClusterHarness(t, 1)
 	ma := h.Agents[0]
 	nodeName := ma.Name
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 
 	proxy := newDisconnectTCPProxy(t, h.HTTP.Listener.Addr().String())
 	h.StopAgent(ma)
@@ -796,7 +796,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 
 	realScript, ok := execSvc.Registry.Get("script")
 	if !ok {
@@ -806,7 +806,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	execSvc.Registry.MustRegister(pausedScript)
 	t.Cleanup(func() { execSvc.Registry.MustRegister(realScript) })
 
-	envTarget, err := h.Server.OpenEnvironment(ctx, h.EnvID)
+	envDB, err := h.Server.Envs.Open(ctx, h.EnvID)
 	if err != nil {
 		t.Fatalf("open env db: %v", err)
 	}
@@ -969,7 +969,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	}
 	partsA := strings.SplitN(extRefA, ":", 3)
 	var cancelReqAt *time.Time
-	if err := envTarget.DB.QueryRowContext(ctx, `SELECT cancel_requested_at FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&cancelReqAt); err != nil {
+	if err := envDB.QueryRowContext(ctx, `SELECT cancel_requested_at FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&cancelReqAt); err != nil {
 		t.Fatalf("Case A: query ops_basic_targets cancel_requested_at: %v", err)
 	}
 	if cancelReqAt == nil {
@@ -980,7 +980,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	deadlineA := stopStartA.Add(12 * time.Second)
 	for time.Now().Before(deadlineA) {
 		var btStatus string
-		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&btStatus) == nil && btStatus == "canceled" && !processAlive(pidA) {
+		if envDB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsA[2]).Scan(&btStatus) == nil && btStatus == "canceled" && !processAlive(pidA) {
 			break
 		}
 		time.Sleep(150 * time.Millisecond)
@@ -1085,7 +1085,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 	doneOnNode := false
 	for range 80 {
 		var btStatus string
-		if envTarget.DB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsB[2]).Scan(&btStatus) == nil && btStatus == "success" {
+		if envDB.QueryRowContext(ctx, `SELECT status FROM ops_basic_targets WHERE id=$1`, partsB[2]).Scan(&btStatus) == nil && btStatus == "success" {
 			doneOnNode = true
 			break
 		}
@@ -1139,7 +1139,7 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	jdbcURL, pgUser, pgPass, pgSchema := h.PGTargetSchema()
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 
 	realSQL, ok := execSvc.Registry.Get("sqlTool")
 	if !ok {

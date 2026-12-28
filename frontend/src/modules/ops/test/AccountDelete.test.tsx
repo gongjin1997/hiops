@@ -42,7 +42,7 @@ function mount(permissions: string[], refuse = { value: false }) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(authKeys.me, { user: { id: 'u1', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions })
-  client.setQueryData(envKeys.list, [{ id: env, appId: 'one' }])
+  client.setQueryData(envKeys.list, [{ id: env }])
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     const u = new URL(url, 'http://local')
     if ((init?.method ?? 'GET') === 'DELETE') {

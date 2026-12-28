@@ -76,7 +76,7 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	}
 	l1, l2 := receiptLink(t, h, first), receiptLink(t, h, second)
 	var ok bool
-	if err := h.EnvDB().QueryRow(`SELECT count(*)=2 AND bool_and(payload IS NULL) AND NOT EXISTS(SELECT 1 FROM software_transfer_files)
+	if err := h.EnvDB().QueryRow(`SELECT count(*)=2 AND bool_and(payload IS NULL) AND NOT EXISTS(SELECT 1 FROM delivery_files)
  FROM ops_basic_jobs WHERE starts_with(fingerprint,$1)`, collectionPrefix).Scan(&ok); err != nil || !ok {
 		t.Fatal("file persisted in SQL")
 	}

@@ -64,10 +64,9 @@ func OpenStored(kind, location string, size int64, body []byte) (io.ReadSeekClos
 }
 
 // 只列上传到软件仓库的制品。上传后不能改，摘要在上传时算好。
-const distributionRows = `SELECT id,name,version,filename,lower(digest),coalesce(octet_length(body),size_bytes),
- storage_kind,storage_location,CASE WHEN storage_kind='inline' THEN body END
- FROM software_artifacts WHERE environment_id=$1 AND artifact_type='release' AND storage_kind IN ('inline','local')
- AND coalesce(octet_length(body),size_bytes) BETWEEN 1 AND $2`
+const distributionRows = `SELECT id,name,version,filename,lower(digest),size_bytes,storage_kind,storage_location,body
+ FROM software_artifacts WHERE environment_id=$1 AND artifact_type='release'
+ AND size_bytes BETWEEN 1 AND $2`
 
 type distributionRow struct {
 	DistributionFile

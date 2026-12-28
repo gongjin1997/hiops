@@ -16,8 +16,8 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, db := u01CreateEnv(t, h, "incident-jobs")
 	path := "/api/v1/environments/" + env + "/incidents"
-	if _, err := db.Exec(`INSERT INTO ops_jobs(job_oid,appid,job_name,status,timeout,apply_type,created_date,last_updated_date)
- VALUES ('standalone',$1,'巡检前置','fail',20,0,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC')`, env); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_jobs(job_oid,job_name,status,timeout,apply_type,created_date,last_updated_date)
+ VALUES ('standalone','巡检前置','fail',20,0,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC')`); err != nil {
 		t.Fatal(err)
 	}
 	u01SeedKernelOpsSubJob(t, db, env, "internal-child", "kernel", "fail", time.Now())

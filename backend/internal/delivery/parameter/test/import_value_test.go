@@ -71,9 +71,9 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "tester"}, true
 				},
-				EnvDB: func(context.Context, string) (*sql.DB, func(), error) {
+				OpenEnvDB: func(context.Context, string) (*sql.DB, error) {
 					t.Fatal("batch reached environment storage")
-					return nil, nil, nil
+					return nil, nil
 				},
 			}
 			api.RegisterRoutes(mux)

@@ -45,7 +45,7 @@ function field(
   editable = true,
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  client.setQueryData(envKeys.list, [{ id: 'lab', appId: 'app' }])
+  client.setQueryData(envKeys.list, [{ id: 'lab' }])
   const update = vi.fn(),
     add = vi.fn()
   function view(locked: boolean, key = 'step') {

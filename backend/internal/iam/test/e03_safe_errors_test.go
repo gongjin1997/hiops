@@ -348,7 +348,6 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	ssoSvc := sso.Service{
 		DB:                   db,
 		Routes:               httpx.NewRouteRegistry(nil),
-		LegacyProject:        func() string { return "main" },
 		AllowPasswordAttempt: func(*http.Request) bool { return true },
 		ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) {
 			if _, err := r.Cookie(httpx.SessionCookieName); err != nil {
@@ -597,15 +596,15 @@ func TestIAME03SSOAndLDAPEndToEndPostgres(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	srv, err := app.New(context.Background(), db, app.Options{
-		AdminPassword:  "IAME03Admin!2026",
-		EnvironmentDSN: dsn,
-		Delivery:       wire.Options{CredentialKey: strings.Repeat("7c", 32)},
+		AdminPassword: "IAME03Admin!2026",
+		DSN:           dsn,
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("7c", 32)},
 	})
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
 	t.Cleanup(func() {
-		srv.Close()
+		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)

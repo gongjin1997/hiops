@@ -26,9 +26,7 @@ function renderOps(path: string, element: React.ReactNode) {
   client.setQueryData(authKeys.me, {
     user: { id: 'u1', name: '平台管理员', isAdmin: true, subjectType: 'user' },
   })
-  client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'app-lab', name: '实施验证', class: 'staging' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
     permissions: ['ops.record:read', 'ops.script:write', 'ops.command:execute'],
@@ -95,7 +93,6 @@ describe('运维列表页默认列精简、内置账号中文化与统一状态�
             {
               id: 'sc-1',
               envId: 'lab',
-              appId: 'app-lab',
               scriptName: '日志清理脚本',
               type: 'shell',
               sha256: 'a'.repeat(64),

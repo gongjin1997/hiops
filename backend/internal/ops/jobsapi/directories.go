@@ -78,7 +78,7 @@ func (s *Service) directoryList(admin bool) http.HandlerFunc {
 		if _, ok := s.directoryActor(w, r, role); !ok {
 			return
 		}
-		rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT id,name,revision,CASE WHEN $2 THEN root_path ELSE '' END
+		rows, err := s.DB.QueryContext(r.Context(), `SELECT id,name,revision,CASE WHEN $2 THEN root_path ELSE '' END
  FROM ops_collection_directories WHERE environment_id=$1 AND revoked_at IS NULL ORDER BY name,id`, r.PathValue("environment"), admin)
 		if err != nil {
 			httpx.InternalError(w, err)
@@ -143,7 +143,7 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ctx := r.Context()
-	tx, err := s.ControlDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -161,7 +161,11 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(ctx, `INSERT INTO ops_collection_directories(id,environment_id,name,root_path,created_by) VALUES($1,$2,$3,$4,$5)`, entry.ID, env, in.Name, in.Path, actor.ID)
 		var pg *pq.Error
 		if errors.As(err, &pg) && pg.Code == "23505" {
-			httpx.Fail(w, 409, "本环境已有同名或相同路径的授权")
+			if strings.Contains(pg.Constraint, "root_path") {
+				httpx.FailField(w, "path", "这个目录已经登记过")
+			} else {
+				httpx.FailField(w, "name", "这个环境里已经有同名的目录")
+			}
 			return
 		}
 		result = entry

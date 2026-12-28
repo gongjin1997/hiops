@@ -334,18 +334,18 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 	if err := os.WriteFile(storageLoc, origBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	h.Server.ResetStageArtifactDownloadsForTest()
+	h.TakeFileDownloads()
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, nil)
 	finalOK := waitProjectSettled(t, h, projTamper.ID, 45*time.Second)
 	if finalOK.Status != workflow.StatusPendingAcceptance || len(finalOK.PlanItems) != 1 || finalOK.PlanItems[0].ExecutionStatus != "succeeded" {
 		t.Fatalf("expected restored artifact deploy succeeded, got status=%s items=%+v", finalOK.Status, finalOK.PlanItems)
 	}
-	if dl := h.Server.StageArtifactDownloadsForTest(); dl != 1 {
+	if dl := h.TakeFileDownloads(); dl != 1 {
 		t.Fatalf("expected exactly 1 HTTP artifact download on initial staging, got %d", dl)
 	}
 
 	// Test 5: Re-deploy same version onto same host -> Agent already has file with matching SHA-256 -> 0 HTTP downloads!
-	h.Server.ResetStageArtifactDownloadsForTest()
+	h.TakeFileDownloads()
 	var projReuse workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name":            "b02-idempotent-proj",
@@ -359,7 +359,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 	if finalReuse.Status != workflow.StatusPendingAcceptance || len(finalReuse.PlanItems) != 1 || finalReuse.PlanItems[0].ExecutionStatus != "succeeded" {
 		t.Fatalf("expected idempotent re-deploy succeeded, got status=%s items=%+v", finalReuse.Status, finalReuse.PlanItems)
 	}
-	if dl := h.Server.StageArtifactDownloadsForTest(); dl != 0 {
+	if dl := h.TakeFileDownloads(); dl != 0 {
 		t.Fatalf("expected 0 HTTP artifact downloads on idempotent retry/redeploy, got %d", dl)
 	}
 }

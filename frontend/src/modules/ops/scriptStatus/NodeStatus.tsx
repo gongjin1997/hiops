@@ -48,14 +48,14 @@ const columns: Column<RecordRow>[] = [
   { key: 'time', title: L.time, width: TIME_WIDTH, render: (_, r) => <Time value={r.syncedAt} /> },
 ]
 
-type Scope = { env: string; app: string; actor: string; subject?: string }
+type Scope = { env: string; actor: string; subject?: string }
 
 export function useNodeStatus(
   scope: Scope,
   enabled: boolean,
   registry: ReturnType<typeof useRegistry>,
 ) {
-  const { env, app, actor, subject } = scope
+  const { env, actor, subject } = scope
   const client = useQueryClient()
   const [selected, setSelected] = useState<Registration & { context: string }>()
   const context = JSON.stringify(scope)
@@ -63,14 +63,9 @@ export function useNodeStatus(
     const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
     const me = client.getQueryState<Me>(authKeys.me)
     const envs = client.getQueryState<Environment[]>(envKeys.list)
-    const source = client.getQueryState<OpsScript[]>([
-      ...opsKeys.scripts(env),
-      'registry',
-      app,
-      actor,
-    ])
+    const source = client.getQueryState<OpsScript[]>([...opsKeys.scripts(env), 'registry', actor])
     const row = source?.data?.find((s) => s.id === script.id)
-    const current = row && registration(row, env, app)
+    const current = row && registration(row, env)
     return (
       enabled &&
       !nav?.error &&
@@ -81,7 +76,7 @@ export function useNodeStatus(
       me?.data?.user?.id === actor &&
       me.data.user.subjectType === subject &&
       !envs?.error &&
-      envs?.data?.find((e) => e.id === env)?.appId === app &&
+      !!envs?.data?.some((e) => e.id === env) &&
       !source?.error &&
       current?.revision === script.revision &&
       current.sha256 === script.sha256 &&
@@ -96,7 +91,7 @@ export function useNodeStatus(
   const close = () => setSelected(undefined)
   return {
     action(row: OpsScript) {
-      const script = enabled && registration(row, env, app)
+      const script = enabled && registration(row, env)
       return script
         ? {
             key: 'nodeStatus',

@@ -1,17 +1,21 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
+  APICallRule,
+  APICallRuleInput,
+  APICallRuleList,
   Application,
   ApplicationSaveRequest,
   BusinessMetricsReport,
+  DeliveryFilePage,
   EnvironmentSettings,
   EnvQueueBreakdown,
+  EnvRegistrySettingsRequest,
   IntegrationStates,
   PermissionCatalog,
   StatusReport,
 } from '@/api/schema'
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
-import { directory } from './deliveryFiles/model'
 import type { AuditEntry } from '@/domain/Audit/Audit'
 import { envRoleToLevel, normalizeEnvRole } from './util'
 import { rangeToQuery } from '@/kit'
@@ -28,7 +32,6 @@ export interface SystemEnvironment {
   /** 目标节点上制品的暂存根目录。 */
   stageRoot: string
   id: string
-  appId: string
   name: string
   role: string
   class: 'production' | 'staging' | 'development' | 'custom' | string
@@ -74,21 +77,6 @@ export interface RegistrySettingsView {
   source: string
 }
 
-export interface RegistrySettingsInput {
-  url: string
-  namespace: string
-  tokenRealm: string
-  mode: string
-  caCertPem?: string
-  allowInsecureHttp?: boolean
-  revision: number
-  credentials?: {
-    username?: string
-    password?: string
-    token?: string
-  }
-}
-
 export interface IntegrationView {
   scope: string
   kind: string
@@ -117,50 +105,6 @@ export interface IntegrationTestResult {
   message: string
   testedAt: string
   latencyMs: number
-}
-
-export interface APICallRule {
-  id: string
-  appId: string
-  name: string
-  httpsPrefix: string
-  authType: 'none' | 'bearer' | 'basic' | 'hmac_sha256' | string
-  hasCredentials: boolean
-  createdBy?: string
-  createdAt?: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-export interface APICallRuleInput {
-  name: string
-  httpsPrefix: string
-  authType: string
-  credentials: {
-    token?: string
-    username?: string
-    password?: string
-    secret?: string
-  }
-}
-
-export interface DeliveryFileEntry {
-  key: string
-  folder: boolean
-  modified?: string
-  size: number
-  sha256?: string
-}
-
-export interface DeliveryFilesView {
-  mode: 'native' | 'external' | 'unavailable' | string
-  source: string
-  canWrite: boolean
-  prefix?: string
-  entries?: DeliveryFileEntry[]
-  page?: number
-  hasMore?: boolean
-  maxBytes?: number
 }
 
 /** 平台用户账号（backend/internal/iam/native_accounts.go）。 */
@@ -516,19 +460,14 @@ export function useEnvIntegration(id: string, kind: string) {
 export function useEnvApiCallRules(id: string) {
   return useQuery({
     queryKey: adminKeys.envApiCallRules(id),
-    queryFn: () => api.get<{ items: APICallRule[] }>(`/environments/${enc(id)}/api-call-rules`),
+    queryFn: () => api.get<APICallRuleList>(`/environments/${enc(id)}/api-call-rules`),
     enabled: !!id,
     placeholderData: keepPreviousData,
   })
 }
 
-export async function readDeliveryFiles(
-  id: string,
-  prefix: string,
-  page: number,
-  signal: AbortSignal,
-) {
-  const data = await api.get<DeliveryFilesView>(`/system/environments/${enc(id)}/delivery-files`, {
+export function readDeliveryFiles(id: string, prefix: string, page: number, signal: AbortSignal) {
+  return api.get<DeliveryFilePage>(`/system/environments/${enc(id)}/delivery-files`, {
     query: { prefix, page },
     expectedStatus: 200,
     signal,
@@ -537,7 +476,6 @@ export async function readDeliveryFiles(
       return signal.aborted
     },
   })
-  return directory(data, id, prefix, page)
 }
 
 export function useEnvDeliveryFiles(id: string, prefix: string, page: number, scope: string) {
@@ -690,7 +628,7 @@ export const adminApi = {
     api.patch<SystemEnvironment>(`/system/environments/${enc(id)}`, body),
   saveApplication: (envId: string, slug: string, body: ApplicationSaveRequest) =>
     api.put<Application>(`/environments/${enc(envId)}/applications/${enc(slug)}`, body),
-  saveEnvRegistry: (envId: string, body: RegistrySettingsInput) =>
+  saveEnvRegistry: (envId: string, body: EnvRegistrySettingsRequest) =>
     api.put<RegistrySettingsView>(`/system/environments/${enc(envId)}/registry`, body),
   saveEnvIntegration: (
     envId: string,
@@ -782,7 +720,7 @@ export const adminApi = {
     body: {
       enabled: boolean
       config: Record<string, unknown>
-      credentials?: Record<string, unknown>
+      credentials?: object
     },
   ) => api.put<IntegrationView>(`/system/integrations/${enc(kind)}`, body),
   testPlatformIntegration: (kind: string) =>

@@ -26,11 +26,11 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 		t.Skip("requires isolated PostgreSQL")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	h := srv.Handler(nil)
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -38,8 +38,8 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO env_environments(id,name) VALUES('other','其他环境');
- INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
+	testkit.AddEnvironment(t, db, "other")
+	exec(`INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password)
  VALUES ('monitor-reader','monitor-reader','查询人员','unused',false,'active',false)`)
 	session := rand.Text()
 	exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'monitor-reader',now()+interval '1 hour')`, store.TokenDigest(session))
@@ -59,7 +59,7 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 	}
 	for _, env := range []string{"main", "other"} {
 		grant(env, perm.LevelRead)
-		data, err := srv.OpenEnvironmentDB(t.Context(), env)
+		data, err := srv.Envs.Open(t.Context(), env)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func TestGatewayRuleMonitorPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	main, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	main, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,11 +25,11 @@ func TestIdleReleasePollSkipsEnvironmentLockPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	idleToken, busyToken := rand.Text(), rand.Text()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('idle','main','idle','192.0.2.10',$1,now()-interval '40 minutes'),
@@ -100,11 +100,11 @@ func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	tok, peerTok := rand.Text(), rand.Text()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('n03','main','n03','192.0.2.20',$1,now()),('n03-peer','main','n03-peer','192.0.2.21',$2,now())`,
@@ -157,11 +157,11 @@ func TestNodeClaimSkipsTaskNotReadyYetPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	token := rand.Text()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('n1','main','n1','192.0.2.20',$1,now())`, release.ReleaseHash([]byte(token))); err != nil {

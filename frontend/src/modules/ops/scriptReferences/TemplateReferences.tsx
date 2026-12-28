@@ -49,7 +49,7 @@ const columns: Column<Reference>[] = [
   },
 ]
 
-type Scope = { env: string; app: string; actor: string; subject?: string }
+type Scope = { env: string; actor: string; subject?: string }
 type Selected = NonNullable<ReturnType<typeof selection>> & { context: string }
 
 export function useTemplateReferences(
@@ -57,7 +57,7 @@ export function useTemplateReferences(
   enabled: boolean,
   registry: ReturnType<typeof useRegistry>,
 ) {
-  const { env, app, actor, subject } = scope
+  const { env, actor, subject } = scope
   const client = useQueryClient()
   const [selected, setSelected] = useState<Selected>()
   const context = JSON.stringify(scope)
@@ -67,12 +67,7 @@ export function useTemplateReferences(
     const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
     const me = client.getQueryState<Me>(authKeys.me)
     const envs = client.getQueryState<Environment[]>(envKeys.list)
-    const source = client.getQueryState<OpsScript[]>([
-      ...opsKeys.scripts(env),
-      'registry',
-      app,
-      actor,
-    ])
+    const source = client.getQueryState<OpsScript[]>([...opsKeys.scripts(env), 'registry', actor])
     const row = source?.data?.find((s) => s.id === script.id)
     return (
       !nav?.error &&
@@ -83,10 +78,10 @@ export function useTemplateReferences(
       me?.data?.user?.id === actor &&
       me.data.user.subjectType === subject &&
       !envs?.error &&
-      envs?.data?.find((e) => e.id === env)?.appId === app &&
+      !!envs?.data?.some((e) => e.id === env) &&
       !source?.error &&
       !!row &&
-      selection(row, env, app)?.stamp === script.stamp
+      selection(row, env)?.stamp === script.stamp
     )
   }
 
@@ -97,7 +92,7 @@ export function useTemplateReferences(
   const close = () => setSelected(undefined)
   return {
     action(row: OpsScript) {
-      const script = enabled && selection(row, env, app)
+      const script = enabled && selection(row, env)
       if (!script) return false
       return {
         key: 'references',

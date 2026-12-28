@@ -13,41 +13,24 @@ import (
 	"hiops/internal/ops"
 )
 
-// EnvScope captures a scoped environment service instance used by stack ops HTTP endpoints.
-type EnvScope struct {
-	DB      *sql.DB
-	AppID   string
-	Service *Service
-}
-
 // Service serves stack ops configuration/execution APIs and stack status checks.
 type Service struct {
-	DB     *sql.DB
-	RootDB *sql.DB
-	Routes *httpx.RouteRegistry
+	DB        *sql.DB
+	OpenEnvDB func(ctx context.Context, env string) (*sql.DB, error)
+	Routes    *httpx.RouteRegistry
 
-	LegacyProject func() string
-	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, func(), error)
+	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 
-	OpsService           func() *ops.Service
-	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, string, string, ops.BasicJobInput, agentproto.OperationWork) ([]exec.Receipt, error)
-	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
-	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
+	// DispatchTargets queues one job for the nodes of a stack.
+	DispatchTargets     func(ctx context.Context, tx *sql.Tx, env, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error)
+	RunNodeServiceCheck func(ctx context.Context, env, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
 
 	SelectMemberSteps      func(ctx context.Context, tx *sql.Tx, template, version, revision string) (string, map[string][2]string, error)
 	ReadStackSharedParams  func(ctx context.Context, tx *sql.Tx, stack, template, version, revision string) (map[string]string, error)
 	SharedParamKeys        func(ctx context.Context, tx *sql.Tx, template, version string) ([]string, error)
-	GetTemplateStackOpsTx  func(ctx context.Context, tx *sql.Tx, app, templateID, version string) (deploy.StackOpsConfig, error)
-	SaveTemplateStackOpsTx func(ctx context.Context, tx *sql.Tx, app, actor string, cfg deploy.StackOpsConfig, params []string) (deploy.StackOpsConfig, error)
+	GetTemplateStackOpsTx  func(ctx context.Context, tx *sql.Tx, templateID, version string) (deploy.StackOpsConfig, error)
+	SaveTemplateStackOpsTx func(ctx context.Context, tx *sql.Tx, actor string, cfg deploy.StackOpsConfig, params []string) (deploy.StackOpsConfig, error)
 	RecordExternalChange   func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
-}
-
-func (s *Service) controlDB() *sql.DB {
-	if s.RootDB != nil {
-		return s.RootDB
-	}
-	return s.DB
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {

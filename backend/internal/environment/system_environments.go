@@ -13,13 +13,13 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
+	"hiops/internal/schema"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
 
 type EnvironmentView struct {
-	AppID               string `json:"appId"`
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
 	Role                string `json:"role"`
@@ -128,35 +128,27 @@ func environmentSessionKey(r *http.Request) string {
 	return ""
 }
 
-func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
+func scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
 	var v EnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Role)
-	v.AppID = v.ID
-	if v.ID == s.LegacyProject() {
-		v.AppID = s.LegacyAppID()
-	}
 	return v, err
 }
 
-func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
+func scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
 	var v SystemEnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Role, &v.Description, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
 	if strings.TrimSpace(v.StageRoot) == "" {
 		v.StageRoot = DefaultStageRoot
 	}
-	v.AppID = v.ID
-	if v.ID == s.LegacyProject() {
-		v.AppID = s.LegacyAppID()
-		v.Builtin = true
-	}
+	v.Builtin = v.ID == store.InstalledEnvironment
 	return v, err
 }
 
 // activeEnvironment takes an already authenticated actor ID. Missing preference
 // and revoked membership both fall back to the caller's first authorized scope.
 func (s *Service) ActiveEnvironment(r *http.Request, actorID string) (EnvironmentView, error) {
-	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), s.LegacyProject())
-	v, err := s.scanEnvironment(row)
+	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), store.InstalledEnvironment)
+	v, err := scanEnvironment(row)
 	v.Selected = err == nil
 	return v, err
 }
@@ -166,7 +158,7 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), s.LegacyProject())
+	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), store.InstalledEnvironment)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -174,7 +166,7 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	out := []EnvironmentView{}
 	for rows.Next() {
-		v, err := s.scanEnvironment(rows)
+		v, err := scanEnvironment(rows)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -218,7 +210,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
  JOIN iam_users u ON u.id=$2 AND `+iam.ActiveLocalAccount+`
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=u.id
  WHERE p.id=$1 AND p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)`, in.EnvironmentID, actor.ID)
-	v, err := s.scanEnvironment(row)
+	v, err := scanEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "环境不存在或尚未授权")
 		return
@@ -272,7 +264,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 	defer rows.Close()
 	out := []SystemEnvironmentView{}
 	for rows.Next() {
-		v, err := s.scanSystemEnvironment(rows)
+		v, err := scanSystemEnvironment(rows)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -383,10 +375,6 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	v.AppID = v.ID
-	if v.ID == s.LegacyProject() {
-		v.AppID = s.LegacyAppID()
-	}
 	ctx := r.Context()
 	tx, err := s.IAM.AccountTransaction(r, actor)
 	if err != nil {
@@ -403,17 +391,13 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		err = auditpkg.Record(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
 	}
 	if err == nil {
-		for _, hook := range s.OnCreated {
-			if hook == nil {
-				continue
-			}
-			if hookErr := hook(ctx, tx, v.ID); hookErr != nil {
-				httpx.InternalError(w, hookErr)
-				return
-			}
+		if err = schema.CreateEnvironment(ctx, tx, v.ID); err == nil {
+			err = s.OnCreated(ctx, tx, v.ID)
 		}
-	}
-	if err == nil {
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
 		err = tx.Commit()
 	}
 	if err != nil {
@@ -450,7 +434,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 	}
 	row := tx.QueryRowContext(ctx, `SELECT `+systemEnvironmentColumns+` FROM env_environments p
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=$1 WHERE p.id=$2 AND p.deleted_at IS NULL FOR NO KEY UPDATE OF p`, actor.ID, id)
-	v, err := s.scanSystemEnvironment(row)
+	v, err := scanSystemEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
@@ -533,7 +517,7 @@ func (s *Service) deleteSystemEnvironment(w http.ResponseWriter, r *http.Request
 		httpx.Fail(w, 409, "环境已更新，请刷新后重试")
 		return
 	}
-	if id == s.LegacyProject() {
+	if id == store.InstalledEnvironment {
 		httpx.Fail(w, 409, "安装时创建的环境不能删除")
 		return
 	}

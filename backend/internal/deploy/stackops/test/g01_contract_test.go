@@ -3,6 +3,7 @@ package stackops_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -104,15 +105,12 @@ func TestStackOpsG01DecodeSemanticsOffline(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = dummyDB.Close() })
 
-	sentinel := &httpx.ReleaseError{Status: http.StatusServiceUnavailable, Message: "synthetic-stop-after-decode"}
 	svc := &stackops.Service{
 		DB: dummyDB,
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "op"}, true
 		},
-		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, func(), error) {
-			return stackops.EnvScope{}, func() {}, sentinel
-		},
+		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return nil, errors.New("synthetic stop after decode") },
 	}
 	svc.RegisterRoutes(mux)
 
@@ -133,12 +131,11 @@ func TestStackOpsG01DecodeSemanticsOffline(t *testing.T) {
 			wantStatus: http.StatusBadRequest,
 		},
 		{
-			name:         "saveStackOpsValidJSONReachesScope",
-			method:       http.MethodPut,
-			path:         "/api/v1/environments/main/deploy/templates/tpl-1/stack-ops?version=v1",
-			body:         `{"commands":[],"statusChecks":[]}`,
-			wantStatus:   http.StatusServiceUnavailable,
-			wantContains: sentinel.Message,
+			name:       "saveStackOpsValidJSONReachesScope",
+			method:     http.MethodPut,
+			path:       "/api/v1/environments/main/deploy/templates/tpl-1/stack-ops?version=v1",
+			body:       `{"commands":[],"statusChecks":[]}`,
+			wantStatus: http.StatusInternalServerError,
 		},
 		{
 			name:       "runCommandMalformedJSON",

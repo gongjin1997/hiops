@@ -14,7 +14,7 @@ const KindObserveIncidents = "observe.incidents"
 
 // ScheduledTasksDeps injects control-plane DB and execution callbacks for observability workers.
 type ScheduledTasksDeps struct {
-	ControlDB            *sql.DB
+	DB                   *sql.DB
 	ExecutePeriodicCheck func(ctx context.Context, task *scheduler.Task) error
 	SweepIncidents       func(ctx context.Context) error
 }
@@ -53,10 +53,10 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			if err := deps.SweepIncidents(ctx); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, deps.ControlDB); err != nil {
+			if err := task.CompleteDB(ctx, deps.DB); err != nil {
 				return err
 			}
-			scheduler.PruneOlderDonePolls(ctx, deps.ControlDB, task)
+			scheduler.PruneOlderDonePolls(ctx, deps.DB, task)
 			return nil
 		},
 	})

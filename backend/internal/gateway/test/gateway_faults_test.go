@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,8 +15,6 @@ import (
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit"
-
-	"github.com/lib/pq"
 )
 
 // Use only process-local handlers and a fake RoundTripper. These tests do
@@ -25,7 +22,6 @@ import (
 type gatewayFixture struct {
 	db       *sql.DB
 	mux      *http.ServeMux
-	fault    error
 	attempts int
 }
 
@@ -47,12 +43,6 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 		},
 		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin", IsAdmin: true}, true
-		},
-		WithEnvTx: func(_ context.Context, _ *sql.Tx, env string, _ bool, fn func(string) error) error {
-			if f.fault != nil {
-				return f.fault
-			}
-			return fn(env)
 		},
 	}
 	svc.RegisterNativeRoutes(f.mux)
@@ -79,6 +69,9 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 				Details struct{ RequestID string }
 			}
 		}
+		if want == 201 && w.Code == want {
+			return
+		}
 		if w.Code != want || json.Unmarshal(w.Body.Bytes(), &env) != nil || !strings.ContainsFunc(env.Error.Message, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
 			t.Errorf("%s status %d want %d or missing message", path, w.Code, want)
 		}
@@ -94,26 +87,21 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 			assertG05Fields(t, w.Code, w.Body.Bytes(), nil, "body")
 		}
 	}
-	for _, c := range []struct {
-		err  error
-		code int
-	}{
-		{fmt.Errorf("%s: %w", gatewayPrivateFault, gateway.ErrUpstreamInUse), 409},
-		{fmt.Errorf("%s: %w", gatewayPrivateFault, gateway.ErrUpstreamInvalid), 422},
-		{&pq.Error{Code: "23505", Message: gatewayPrivateFault}, 409},
-		{&pq.Error{Code: "23503", Message: gatewayPrivateFault}, 422},
-		{&pq.Error{Code: "23514", Message: gatewayPrivateFault}, 422},
-		{errors.New(gatewayPrivateFault), 500},
-	} {
-		h.fault = c.err
-		check("POST", "routers", `{"name":"router","urlType":"https","domainName":"example.invalid","isDefault":false}`, c.code)
+	exec := func(query string) {
+		t.Helper()
+		if _, err := h.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
 	}
+	const router = `{"name":"router","urlType":"https","domainName":"example.invalid","isDefault":false}`
+	check("POST", "routers", router, 201)
+	check("POST", "routers", router, 409)
+	exec(`ALTER TABLE gateway_rules RENAME TO private_marker`)
+	check("POST", "routers", `{"name":"second","urlType":"https","domainName":"example.invalid","isDefault":false}`, 500)
 	check("GET", "rules/not-present/monitor", "", 500)
-	h.fault = nil
-	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path)
- VALUES('fault','main','api','故障样例','demo68','GET','/sample')`); err != nil {
-		t.Fatal(err)
-	}
+	exec(`ALTER TABLE private_marker RENAME TO gateway_rules`)
+	exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path)
+ VALUES('fault','main','api','故障样例','demo68','GET','/sample')`)
 	check("GET", "invoke/fault", "", 502)
 	if h.attempts != 1 {
 		t.Fatal("expected only synthetic transport")

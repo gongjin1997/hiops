@@ -319,7 +319,7 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 2)
 	db := h.EnvDB()
-	appID := h.EnvServer().LegacyAppID()
+	appID := h.EnvID
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
 
@@ -379,7 +379,7 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 
 	// Bridge https://192.0.2.19/hooks/deploy (which passes urlrule non-loopback check)
 	// to our local httptest.NewTLSServer with full TLS + real HTTP headers & body intact.
-	impl, ok := h.Server.ExecutionService().Registry.Get(execution.APICallType)
+	impl, ok := h.Server.Execution.Registry.Get(execution.APICallType)
 	if !ok {
 		t.Fatal("sendAPI executor not registered")
 	}
@@ -408,14 +408,8 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 	// 4. Two uploads of the software repository: one stored in the database, one on disk.
 	const inlineContent = "W04_INLINE_KEY=alpha-dual-host\n"
 	const storedContent = "W04_STORED_KEY=beta-dual-host\n"
-	inlineSHA, err := testkit.SeedRepositoryFile(ctx, db, h.EnvID, "w04-inline-file", "w04-inline.conf", []byte(inlineContent), "")
-	if err != nil {
-		t.Fatalf("seed inline repository file: %v", err)
-	}
-	storedSHA, err := testkit.SeedRepositoryFile(ctx, db, h.EnvID, "w04-stored-file", "w04-stored.conf", []byte(storedContent), t.TempDir())
-	if err != nil {
-		t.Fatalf("seed stored repository file: %v", err)
-	}
+	inlineSHA := testkit.SeedArtifact(t, db, testkit.Artifact{ID: "w04-inline-file", Env: h.EnvID, Filename: "w04-inline.conf", Content: []byte(inlineContent)})
+	storedSHA := testkit.SeedArtifact(t, db, testkit.Artifact{ID: "w04-stored-file", Env: h.EnvID, Filename: "w04-stored.conf", Content: []byte(storedContent), Dir: t.TempDir()})
 
 	// 5. Register workflow script and sync to BOTH real hiops-agent subprocesses.
 	scriptOutDir := t.TempDir()
@@ -838,7 +832,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.le
 	var queuedIso int
 	isoDeadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(isoDeadline) {
-		_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+		_, _ = h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID)
 		if err := db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_targets t ON t.job=o.job_oid
 WHERE o.four_name=$1 AND o.content='{}' AND t.lease_hash IS NULL`,
 			isoStack.ExecutionRunID).Scan(&queuedIso); err == nil && queuedIso == 2 {

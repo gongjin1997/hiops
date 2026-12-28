@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -133,9 +134,17 @@ type ClusterHarness struct {
 	AdminCookie *http.Cookie
 	CSRFCookie  *http.Cookie
 	KitRoot     string
+	// PackageRoot holds the packages and version artifacts of the server.
+	PackageRoot string
 	AgentBinary string
 	Agents      []*ManagedAgent
+
+	downloads *atomic.Int64
 }
+
+// TakeFileDownloads returns how many files the agents downloaded for their
+// tasks since the last call.
+func (h *ClusterHarness) TakeFileDownloads() int64 { return h.downloads.Swap(0) }
 
 // CredentialKey is the key the harness seals credentials with.
 const CredentialKey = "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c"
@@ -176,7 +185,7 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 	adminPass := "SampleCluster!2026-" + suffix
 	srv, err := app.New(context.Background(), db, app.Options{
 		AdminPassword:         adminPass,
-		EnvironmentDSN:        dsn,
+		DSN:                   dsn,
 		EnrollmentAgentBinary: agentBin,
 		SoftwarePackageRoot:   pkgRoot,
 		SoftwareStageDir:      stageDir,
@@ -188,9 +197,15 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
-	t.Cleanup(func() { srv.Close() })
+	t.Cleanup(func() { srv.Envs.Close() })
 
-	ts := httptest.NewServer(srv.Handler(nil))
+	api, downloads := srv.Handler(nil), new(atomic.Int64)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/agent/v1/") && strings.HasSuffix(r.URL.Path, "/file") && r.Method == http.MethodGet {
+			downloads.Add(1)
+		}
+		api.ServeHTTP(w, r)
+	}))
 	t.Cleanup(ts.Close)
 
 	t.Cleanup(func() {
@@ -206,6 +221,8 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 		HTTP:        ts,
 		AdminPass:   adminPass,
 		KitRoot:     kitRoot,
+		PackageRoot: pkgRoot,
+		downloads:   downloads,
 		AgentBinary: agentBin,
 	}
 
@@ -240,11 +257,6 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 		"stageRoot": stageRoot,
 	}, http.StatusCreated, &envResp)
 	h.EnvID = envResp.ID
-
-	// Select this environment as the active session environment for Track-1 legacy requests too.
-	h.API("POST", "/api/v1/session/environment", map[string]any{
-		"environmentId": h.EnvID,
-	}, http.StatusOK, nil)
 
 	if agentCount > 0 {
 		h.StartRealAgents(agentCount)
@@ -473,21 +485,11 @@ func (h *ClusterHarness) AllowLocalOutbound() {
 // EnvDB returns the PostgreSQL handle scoped to the harness's random environment schema.
 func (h *ClusterHarness) EnvDB() *sql.DB {
 	h.T.Helper()
-	db, err := h.Server.OpenEnvironmentDB(context.Background(), h.EnvID)
+	db, err := h.Server.Envs.Open(context.Background(), h.EnvID)
 	if err != nil {
 		h.T.Fatalf("OpenEnvironmentDB(%s): %v", h.EnvID, err)
 	}
 	return db
-}
-
-// EnvServer returns the environment-scoped app.Server for the harness's random environment.
-func (h *ClusterHarness) EnvServer() *app.Server {
-	h.T.Helper()
-	srv, err := h.Server.OpenEnvironment(context.Background(), h.EnvID)
-	if err != nil {
-		h.T.Fatalf("OpenEnvironment(%s): %v", h.EnvID, err)
-	}
-	return srv
 }
 
 // AgentNames returns the host names of all enrolled ManagedAgents.

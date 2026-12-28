@@ -18,7 +18,6 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/app"
 	"hiops/internal/delivery/version"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
@@ -468,7 +467,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		}
 	}
 
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 	runDirectSQL := func(label, kind, stepKey string, input stepMap, setupStack func(runID string)) execution.Run {
 		t.Helper()
 		rawIn, _ := json.Marshal(input)
@@ -624,8 +623,8 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 }
 
 // When the bundled templates of a version cannot be written to an environment,
-// the import says so. Registering its scripts there and a restart add what is
-// missing, and never change what is there.
+// the import says so. Registering its scripts there adds what is missing and
+// never changes what is there.
 func TestW03VersionTemplateSyncPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -641,11 +640,10 @@ func TestW03VersionTemplateSyncPostgres(t *testing.T) {
 	env2 := env2Resp.ID
 
 	env1DB := h.EnvDB()
-	env2Srv, err := h.Server.OpenEnvironment(ctx, env2)
+	env2DB, err := h.Server.Envs.Open(ctx, env2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env2DB := env2Srv.DB
 
 	// Pre-create a user-owned template in env1 with the SAME name ("sample-cfg-core") to verify zero overwrite / zero data loss.
 	var userSameName deployapi.TemplateRecord
@@ -657,7 +655,7 @@ func TestW03VersionTemplateSyncPostgres(t *testing.T) {
 
 	// 1. Simulate mid-way OnVersionImported failure during ImportManifestV2:
 	//    env1 sync succeeds, env2 fails -> Notice MUST report explicit failure feedback + audit event recorded!
-	verSvc := h.Server.ProductVersionService()
+	verSvc := h.Server.Versions
 	origHook := verSvc.OnVersionImported
 	verSvc.OnVersionImported = func(c context.Context, pv version.ProductVersion, actorID string) error {
 		if err := h.Server.SyncVersionTemplatesForEnv(c, env1, pv, actorID); err != nil {
@@ -714,22 +712,7 @@ func TestW03VersionTemplateSyncPostgres(t *testing.T) {
 		t.Fatalf("the user's template was overwritten: %+v", kept)
 	}
 
-	// 4. A restart adds the templates that are missing.
-	writeFixture(t, env2DB, `DELETE FROM deploy_template_versions WHERE template_id LIKE 'pv-%'`)
-	writeFixture(t, env2DB, `DELETE FROM deploy_templates WHERE id LIKE 'pv-%'`)
-	freshOpts := app.Options{EnvironmentDSN: h.DSN, AdminPassword: "Synthetic-Reopen-W03!27"}
-	freshOpts.Delivery.CredentialKey = strings.Repeat("69", 32)
-	reopened, err := app.New(ctx, h.DB, freshOpts)
-	if err != nil {
-		t.Fatalf("app.New: %v", err)
-	}
-	defer func() { _ = reopened.Close() }()
-
-	if err := env2DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_template_versions WHERE source_version_id=$1`, imported.ID).Scan(&env2Count); err != nil || env2Count != 4 {
-		t.Fatalf("expected fresh app.New startup backfill to materialize all 4 bundled templates in env2, got %d err=%v", env2Count, err)
-	}
-
-	// 5. Idempotency & original same-name user template protection across restarts:
+	// 4. Registering again changes neither the user's template nor the bundled ones.
 	var userBefore, bundledBefore string
 	if err := env1DB.QueryRowContext(ctx, `SELECT string_agg(xmin::text||':'||v::text, ',') FROM deploy_template_versions v WHERE template_id=$1`, userSameName.ID).Scan(&userBefore); err != nil {
 		t.Fatal(err)
@@ -737,12 +720,8 @@ func TestW03VersionTemplateSyncPostgres(t *testing.T) {
 	if err := env2DB.QueryRowContext(ctx, `SELECT string_agg(template_id||':'||xmin::text||':'||v::text, E'\n' ORDER BY template_id) FROM deploy_template_versions v WHERE source_version_id=$1`, imported.ID).Scan(&bundledBefore); err != nil {
 		t.Fatal(err)
 	}
-	for round := 0; round < 2; round++ {
-		again, err := app.New(ctx, h.DB, freshOpts)
-		if err != nil {
-			t.Fatalf("restart %d failed: %v", round, err)
-		}
-		_ = again.Close()
+	for _, env := range []string{env1, env2} {
+		h.API(http.MethodPost, "/api/v1/environments/"+env+"/product-versions/"+imported.ID+"/scripts/register", stepMap{}, http.StatusOK, nil)
 	}
 	var userAfter, bundledAfter string
 	if err := env1DB.QueryRowContext(ctx, `SELECT string_agg(xmin::text||':'||v::text, ',') FROM deploy_template_versions v WHERE template_id=$1`, userSameName.ID).Scan(&userAfter); err != nil {

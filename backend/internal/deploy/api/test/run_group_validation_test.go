@@ -133,9 +133,9 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 	var aliasStack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/run-groups/"+createdAlias.ID+"/execute", stepMap{"name": "别名执行"}, http.StatusAccepted, &aliasStack)
 	for i := 0; i < 6; i++ {
-		_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), aliasStack.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceRun(t.Context(), aliasStack.ExecutionRunID)
 	}
-	aliasRun, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, aliasStack.ExecutionRunID)
+	aliasRun, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, aliasStack.ExecutionRunID)
 	if err != nil || aliasRun.Status != execution.StatusSucceeded || len(aliasRun.Steps) != 4 {
 		t.Fatalf("alias run failed: status=%s steps=%d err=%v", aliasRun.Status, len(aliasRun.Steps), err)
 	}
@@ -158,9 +158,9 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 	var diamondStack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/run-groups/"+createdDiamond.ID+"/execute", stepMap{"name": "菱形执行"}, http.StatusAccepted, &diamondStack)
 	for i := 0; i < 8; i++ {
-		_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), diamondStack.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceRun(t.Context(), diamondStack.ExecutionRunID)
 	}
-	diamondRun, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, diamondStack.ExecutionRunID)
+	diamondRun, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, diamondStack.ExecutionRunID)
 	if err != nil || diamondRun.Status != execution.StatusSucceeded || len(diamondRun.Steps) != 8 {
 		t.Fatalf("diamond run failed: status=%s steps=%d err=%v", diamondRun.Status, len(diamondRun.Steps), err)
 	}
@@ -189,7 +189,7 @@ func TestRunGroupExecutionPostgres(t *testing.T) {
 	}}, http.StatusCreated, &fanGroup)
 	var fanStack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/run-groups/"+fanGroup.ID+"/execute", stepMap{"name": "并行分支"}, http.StatusAccepted, &fanStack)
-	fanRun, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, fanStack.ExecutionRunID)
+	fanRun, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, fanStack.ExecutionRunID)
 	if err != nil {
 		t.Fatal(err)
 	}

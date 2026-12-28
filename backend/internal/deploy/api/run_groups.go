@@ -410,20 +410,20 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	plan := stackPlan{group: &group, templates: templates, members: group.Members}
 	if runsOnHostsOrAPI(templates) {
-		if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, scope.env, in.ConfirmEnvironment); err != nil {
+		if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
 		plan.confirm = &in.ConfirmEnvironment
 	}
-	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db, scope.app)
+	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	var fields httpx.FieldErrors
 	params := mergeRunGroupMemberParams(&fields, templates)
-	builder := stepContext{ctx: ctx, db: scope.db, app: scope.app, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
+	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
 		values: ResolveStackParameters(&fields, params, in.Parameters), definitions: params}
 	ends := map[string][]string{}
 	for i, m := range group.Members {

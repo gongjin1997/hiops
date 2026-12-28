@@ -4,12 +4,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import type { DeliveryFileEntry } from '../../api'
+import type { DeliveryFileEntry } from '@/api/schema'
 import L from '../messages.json'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
-import { directory, validKey } from '../model'
+import { validKey } from '../model'
 import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
 
@@ -25,15 +25,19 @@ const nav = (environmentId: string, permissions = [read, write]) => ({
 const actor = (id = 'first') => ({ user: { id, subjectType: 'user', isAdmin: false } })
 const route = (id: string) => '/console/admin/environments/' + id + '/files'
 const target = (id: string) => '/api/v1/system/environments/' + id + '/delivery-files'
-const file = (key: string, hex = 'a') => ({ key, folder: false, size: 3, sha256: hex.repeat(64) })
+const file = (key: string, hex = 'a') => ({
+  key,
+  folder: false,
+  size: 3,
+  sha256: hex.repeat(64),
+  modified: '2026-12-01T00:00:00Z',
+})
 const view = (entries: DeliveryFileEntry[], page = 1, hasMore = false) => ({
   entries,
   prefix: '',
   page,
   hasMore,
   maxBytes: 16,
-  mode: 'native',
-  source: 'delivery',
   canWrite: true,
 })
 const fail = (status: number) => Response.json({ error: { message: 'private-error' } }, { status })
@@ -132,25 +136,13 @@ it.each([
   'a/',
   'bad\\key',
   'a\nname',
+  ' a',
+  'a /b',
+  'a\u202eb',
   '名'.repeat(1400),
 ])('拒绝无效文件键 %#', (k) => {
   expect(validKey(k)).toBe(false)
 })
-it('同名文件和目录按全键区分，拒绝错属和重复项', () => {
-  const data = view([{ key: 'a/', size: 0, folder: true }, file('a')])
-  expect(directory(data, 'a', '', 1).entries.map((r) => r.key)).toEqual(['a/', 'a'])
-  for (const bad of [
-    { page: 2 },
-    { prefix: 'other/' },
-    { envId: 'other' },
-    { entries: [file('a'), file('a')] },
-    { entries: [file('other/same')] },
-    { entries: [file('../a')] },
-    { entries: [], hasMore: true },
-  ])
-    expect(() => directory({ ...data, ...bad }, 'a', '', 1)).toThrow()
-})
-
 it.each(['env.member:write', 'delivery.project:write', 'env.settings:read'])(
   '仅有 %s 不取文件和平台详情',
   async (permission) => {

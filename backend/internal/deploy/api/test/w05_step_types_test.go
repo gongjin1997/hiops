@@ -217,7 +217,7 @@ func w05WaitStack(t *testing.T, h *sampleproduct.ClusterHarness, base, stackID s
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceWithBurst(context.Background(), h.EnvID)
+		_, _ = h.Server.Execution.AdvanceWithBurst(context.Background(), h.EnvID)
 		var detail w05StackDetail
 		h.API(http.MethodGet, base+"/stacks/"+stackID, nil, http.StatusOK, &detail)
 		switch detail.Status {
@@ -274,7 +274,6 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
 	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
-	appID := h.EnvServer().LegacyAppID()
 
 	// 1a. Register an approved shell script and wait for sync to both real hiops-agents.
 	var baseScript ops.ScriptRecord
@@ -296,7 +295,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 
 	// 1d. Register an api-call-rule (sendAPI prerequisite) & normal config item (updateConfig prerequisite).
 	h.API(http.MethodPost, envBase+"/api-call-rules", stepMap{
-		"appId": appID, "name": "w05-api-rule", "httpsPrefix": "https://192.0.2.19/w05",
+		"name": "w05-api-rule", "httpsPrefix": "https://192.0.2.19/w05",
 		"authType": "bearer", "credentials": stepMap{"token": "w05-api-bearer-secret-4455"},
 	}, http.StatusCreated, nil)
 	writeFixture(t, db, `INSERT INTO config_items(id,key,value) VALUES('w05-cfg','w05-cfg','init')`)

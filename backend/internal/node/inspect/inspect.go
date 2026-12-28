@@ -29,7 +29,7 @@ const (
 )
 
 // FileChecker 让这些节点各自核对同一个文件，返回节点编号到结论。时限内没应答的节点不在结果里。
-type FileChecker func(ctx context.Context, db *sql.DB, env, app string, nodes []string, path, sha256 string) (map[string]agentproto.ServiceCheckResult, error)
+type FileChecker func(ctx context.Context, db *sql.DB, env string, nodes []string, path, sha256 string) (map[string]agentproto.ServiceCheckResult, error)
 
 type API struct {
 	envapi.API
@@ -135,7 +135,7 @@ func (a API) checkFile(ctx context.Context, scope envapi.Scope, file InspectFile
 	}
 	ctx, cancel := context.WithTimeout(ctx, fileWait)
 	defer cancel()
-	answers, err := a.CheckFiles(ctx, scope.DB, scope.Env, scope.App, nodes, file.Path, file.SHA256)
+	answers, err := a.CheckFiles(ctx, scope.DB, scope.Env, nodes, file.Path, file.SHA256)
 	if err != nil {
 		return err
 	}

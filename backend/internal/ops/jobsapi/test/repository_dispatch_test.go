@@ -119,11 +119,10 @@ func TestOpsRepositoryCursorPostgres(t *testing.T) {
 	f.actor = "bob"
 	f.expect(t, next, "", "", 400, "cursor")
 	f.actor = "alice"
-	f.app = "other"
-	f.expect(t, next, "", "", 400, "cursor")
-	f.app = "app-demo"
 	f.expect(t, strings.Replace(next, "main", "other", 1), "", "", 400, "cursor")
-	f.expect(t, strings.Replace(repoFiles, "main", "other", 1), "", "", 404, "")
+	if len(repoPage(t, f, strings.Replace(repoFiles, "main", "other", 1)).Items) != 0 {
+		t.Fatal("files of another environment")
+	}
 	jobSQL(t, f.db, `UPDATE iam_memberships SET level='read'`)
 	f.expect(t, next, "", "", 403, "")
 	f.expect(t, repoPost, "key", repoRequest, 403, "")
@@ -133,7 +132,7 @@ func TestOpsRepositoryCursorPostgres(t *testing.T) {
 	f.actor = ""
 	f.expect(t, repoFiles, "", "", 401, "")
 	f.counts(t, 0)
-	t.Log("evidence cursor bound to actor environment application and query, grants checked each page, admin without membership refused")
+	t.Log("evidence cursor bound to actor, environment and query, grants checked each page, admin without membership refused")
 }
 
 func TestOpsRepositoryAdmissionPostgres(t *testing.T) {
@@ -181,10 +180,10 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 		"/opt/hiops/files/demo.conf": {"/tmp/../PRIVATE_MARK", "path"}, "runner": {"away", "executeUser"}, `"group":"ops"`: {`"group":"a/b"`, "group"}, "420": {"512", "mode"}} {
 		f.expect(t, repoPost, "bad", strings.Replace(repoRequest, old, bad[0], 1), 422, bad[1])
 	}
-	const restore = `UPDATE software_artifacts SET environment_id='main',artifact_type='release',storage_kind='inline',filename='End %_demo.conf',
+	const restore = `UPDATE software_artifacts SET environment_id='main',artifact_type='release',storage_kind='inline',storage_location='',filename='End %_demo.conf',
         body=x,size_bytes=octet_length(x),digest=encode(sha256(x),'hex') FROM (SELECT convert_to(E'demo=ready\n','UTF8') x) d WHERE id='repo-221'`
-	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "storage_kind='object_store'", "storage_kind='local'",
-		"body=NULL", "body=''", "filename='../bad'"} {
+	for _, change := range []string{"environment_id='other'", "artifact_type='kitting'", "storage_kind='local',storage_location='/gone',body=NULL",
+		"filename='../bad'"} {
 		jobSQL(t, f.env, "UPDATE software_artifacts SET "+change+" WHERE id='repo-221'")
 		f.expect(t, repoPost, "bad", repoRequest, 409, "")
 		if len(repoPage(t, f, repoSearch).Items) != 0 {

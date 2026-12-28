@@ -9,9 +9,7 @@ import (
 	"errors"
 	"strings"
 
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/step"
-	"hiops/internal/environment"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -53,7 +51,7 @@ func validSHA256Hex(s string) bool {
 // version must be the one pinned when the stack was created.
 func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB, envID, runID, stepKey, sqlFile string) (databaseScriptSource, error) {
 	var runKind string
-	if err := s.platformServer().DB.QueryRowContext(ctx, `SELECT kind FROM exec_runs WHERE id=$1 AND environment_id=$2`, runID, envID).Scan(&runKind); err != nil {
+	if err := s.DB.QueryRowContext(ctx, `SELECT kind FROM exec_runs WHERE id=$1 AND environment_id=$2`, runID, envID).Scan(&runKind); err != nil {
 		return databaseScriptSource{}, errors.New("无法读取数据库脚本的执行记录，拒绝执行")
 	}
 	if runKind != execution.KindTemplate {
@@ -106,8 +104,7 @@ func (s *Server) loadVerifiedVersionSQL(ctx context.Context, versionID, sqlFile,
 	if !validSHA256Hex(expectedSHA) {
 		return "", errors.New("缺少受理时冻结的产品版本 SQL 摘要绑定，拒绝执行")
 	}
-	root := s.platformServer()
-	rows, err := root.DB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
+	rows, err := s.DB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
 FROM delivery_version_files f
 JOIN delivery_product_versions v ON v.id = f.version_id
 WHERE f.version_id=$1 AND v.status='ready'
@@ -152,33 +149,19 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	var source contract.Service
-	var versionSQLContent string
-	var fromVersion bool
-	if cfg.SQLFile != "" || cfg.KittingFile != "" {
-		env, err := s.OpenEnvironment(ctx, req.EnvID)
-		if err != nil {
-			return execution.DispatchResult{}, errors.New("无法读取本环境的 SQL 文件来源")
+	source := step.Service{KitRoot: s.options.Delivery.VersionSourceDir}
+	if source.DB, err = s.Envs.Open(ctx, req.EnvID); err != nil {
+		return execution.DispatchResult{}, errors.New("无法读取本环境的 SQL 文件来源")
+	}
+	var fromVersion databaseScriptSource
+	var script string
+	if cfg.SQLFile != "" {
+		if fromVersion, err = s.resolveDatabaseScriptSource(ctx, source.DB, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile); err != nil {
+			return execution.DispatchResult{}, err
 		}
-		source.DB = env.DB
-		source.KittingKitRoot = env.options.Delivery.VersionSourceDir
-		source.KittingBucket = env.options.Delivery.VersionSourceBucket
-		source.Store = env.options.Delivery.Storage
-		if objects, ok := environment.ResolveObjectStore(ctx, s.DB, s.options.Delivery.CredentialKey, req.EnvID); ok {
-			source.Store = objects
-		}
-		if cfg.SQLFile != "" {
-			resolved, rerr := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
-			if rerr != nil {
-				return execution.DispatchResult{}, rerr
-			}
-			if resolved.versionID != "" {
-				content, verr := s.loadVerifiedVersionSQL(ctx, resolved.versionID, cfg.SQLFile, resolved.expectedSHA256)
-				if verr != nil {
-					return execution.DispatchResult{}, verr
-				}
-				versionSQLContent = content
-				fromVersion = true
+		if fromVersion.versionID != "" {
+			if script, err = s.loadVerifiedVersionSQL(ctx, fromVersion.versionID, cfg.SQLFile, fromVersion.expectedSHA256); err != nil {
+				return execution.DispatchResult{}, err
 			}
 		}
 	}
@@ -187,14 +170,12 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 		return execution.DispatchResult{}, err
 	}
 	defer db.Close()
-	var (
-		result  string
-		skipped bool
-	)
-	if fromVersion {
-		result, skipped, err = step.New(source).ExecuteDatabaseScriptText(ctx, db, cfg.SQLFile, versionSQLContent, cfg)
+	var result string
+	var skipped bool
+	if fromVersion.versionID != "" {
+		result, skipped, err = step.ExecuteSQL(ctx, db, cfg.SQLFile, script, cfg)
 	} else {
-		result, skipped, err = step.New(source).ExecuteDatabaseScript(ctx, db, cfg)
+		result, skipped, err = source.ExecuteDatabaseScript(ctx, db, cfg)
 	}
 	if err != nil {
 		return execution.DispatchResult{}, err

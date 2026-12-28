@@ -6,10 +6,10 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
+	"hiops/internal/delivery/library"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -24,7 +24,7 @@ type SQLFileCandidate struct {
 }
 
 type SQLFileCandidates struct {
-	Items      []SQLFileCandidate `json:"items" label:"原生交付库 SQL 文件" required:"true"`
+	Items      []SQLFileCandidate `json:"items" label:"交付文件库里的 SQL 文件" required:"true"`
 	NextCursor string             `json:"nextCursor,omitempty" label:"下一页游标"`
 }
 
@@ -57,7 +57,7 @@ func (s Source) List(w http.ResponseWriter, r *http.Request) {
 		invalid("q")
 		return
 	}
-	binding := store.TokenDigest(strings.Join([]string{Route, s.Env, s.App, s.Actor, params.Query}, "\x00"))
+	binding := store.TokenDigest(strings.Join([]string{Route, s.Env, s.Actor, params.Query}, "\x00"))
 	var after cursor
 	if raw := strings.TrimSpace(values.Get("cursor")); raw != "" {
 		if len(raw) > 32768 || httpx.DecodeCursor(raw, &after) != nil || after.Scope != binding || !validKey(after.After) || httpx.EncodeCursor(after) != raw {
@@ -78,66 +78,31 @@ func (s Source) List(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Source) page(ctx context.Context, q, after string, limit int) (SQLFileCandidates, error) {
-	page := SQLFileCandidates{Items: make([]SQLFileCandidate, 0, limit+1)}
+	page := SQLFileCandidates{Items: []SQLFileCandidate{}}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return page, err
 	}
 	defer tx.Rollback()
-	if err = s.authorize(ctx, tx, false); err != nil {
+	if err = s.checkMember(ctx, tx, false); err != nil {
 		return page, err
 	}
-	// Sort paths before calculating the digests. Fetch one extra row
-	// for lookahead, continuing in batches past ineligible keys. The
-	// cursor belongs only to this read-only transaction and closes on rollback.
-	_, err = tx.ExecContext(ctx, `DECLARE deploy_sql_candidates NO SCROLL CURSOR FOR
- SELECT pathname,octet_length(contents),encode(sha256,'hex') FROM (
- SELECT pathname,contents,sha256 FROM software_transfer_files
- WHERE appid=$1 AND starts_with(pathname,$3) AND pathname COLLATE "C">$4
- AND lower(right(pathname,4))='.sql'
- AND ($5='' OR strpos(lower(substr(pathname,length($3)+1)),lower($5))>0)
- ORDER BY pathname COLLATE "C" OFFSET 0
- ) candidates WHERE `+eligible+` ORDER BY pathname COLLATE "C"`, s.App, maxBytes, root, root+after, q)
+	rows, err := tx.QueryContext(ctx, `SELECT key,octet_length(contents),encode(sha256,'hex') FROM delivery_files
+ WHERE key>$3 AND ($4='' OR strpos(lower(key),lower($4))>0) AND `+usable+` ORDER BY key LIMIT $5`,
+		maxBytes, maxKey, after, q, limit+1)
 	if err != nil {
 		return page, err
 	}
-	batch := limit + 1
-	for len(page.Items) <= limit {
-		rows, err := tx.QueryContext(ctx, "FETCH FORWARD "+strconv.Itoa(batch)+" FROM deploy_sql_candidates")
-		if err != nil {
+	defer rows.Close()
+	for rows.Next() {
+		var it SQLFileCandidate
+		if err = rows.Scan(&it.Path, &it.SizeBytes, &it.SHA256); err != nil {
 			return page, err
 		}
-		n := 0
-		for rows.Next() {
-			n++
-			var path string
-			var it SQLFileCandidate
-			if err = rows.Scan(&path, &it.SizeBytes, &it.SHA256); err != nil {
-				rows.Close()
-				return page, err
-			}
-			key, ok := strings.CutPrefix(path, root)
-			if !ok || !validKey(key) {
-				continue
-			}
-			it.Path, it.SQLFile = key, prefix+key
-			page.Items = append(page.Items, it)
-			if len(page.Items) > limit {
-				break
-			}
-		}
-		if err = rows.Close(); err != nil {
-			return page, err
-		}
-		if err = rows.Err(); err != nil {
-			return page, err
-		}
-		if n < batch {
-			break
-		}
-		batch = max(batch, httpx.DefaultPageSize)
+		it.SQLFile = library.Scheme + it.Path
+		page.Items = append(page.Items, it)
 	}
-	return page, nil
+	return page, rows.Err()
 }
 
 func Fail(w http.ResponseWriter, err error, field string) {
@@ -145,7 +110,7 @@ func Fail(w http.ResponseWriter, err error, field string) {
 	case errors.Is(err, ErrDenied):
 		httpx.Fail(w, 403, "需要本环境成员身份、模板维护和交付文件读取权限")
 	case errors.Is(err, ErrUnavailable):
-		msg := "本环境原生交付库或 SQL 文件不可用，请核对来源后重新选择"
+		msg := "交付文件库里没有这个 SQL 文件，或者它不能执行，请重新选择"
 		var details map[string]any
 		if field != "" {
 			details = map[string]any{"fields": []httpx.FieldError{{Field: field, Message: msg}}}

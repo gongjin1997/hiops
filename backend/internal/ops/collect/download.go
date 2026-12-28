@@ -11,6 +11,7 @@ import (
 	"hiops/internal/audit"
 	"hiops/internal/execution"
 	"hiops/internal/ops/collect/frames"
+	"hiops/internal/store"
 )
 
 // Download holds a bounded legacy file or a verified, private ciphertext
@@ -51,7 +52,7 @@ func (e Executor) Download(ctx context.Context, env, actor, run, id string) (*Do
 	}
 	defer tx.Rollback()
 	d := &Download{}
-	err = Scoped(ctx, tx, env, func() error {
+	err = store.InEnvironment(ctx, tx, env, func() error {
 		b, err := lookup(ctx, tx, env, id)
 		if err != nil {
 			return err

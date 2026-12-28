@@ -121,14 +121,14 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 
 	const adminPass = "OpsG05-Admin!2026"
 	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("7c", 32)},
+		AdminPassword: adminPass,
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("7c", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)
@@ -425,14 +425,14 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	db := testkit.FreshDB(t, dsn)
 	const pass = "Public-Form-Lab!27"
 	key := strings.Repeat("7c", 32)
-	srv, err := app.New(ctx, db, app.Options{AdminPassword: pass, EnvironmentDSN: dsn, Delivery: delivwire.Options{CredentialKey: key}})
+	srv, err := app.New(ctx, db, app.Options{AdminPassword: pass, DSN: dsn, Delivery: delivwire.Options{CredentialKey: key}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	admin := loginOpsUser(t, srv.Handler(nil), "admin", pass)
 	viewer := createOpsMember(t, srv.Handler(nil), admin, "main", "ops-form-read", "只读成员", "ReadOnly-Form!27", "viewer")
-	iam := srv.IAMService()
+	iam := srv.IAM
 	routes := httpx.NewRouteRegistry(iam.AuthorizeMiddleware)
 	routes.SetIdempotency(db, httpx.DefaultIdempotencyTTL, func(r *http.Request) string { a, _ := iam.SessionActor(r); return a.ID })
 	mux := http.NewServeMux()
@@ -447,7 +447,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	}})
 	ex := execution.NewService(execution.Options{DB: db, Registry: registry, Routes: routes, ProjectAuth: iam.Project})
 	ex.RegisterRoutes(mux)
-	jobsapi.NewService(jobsapi.Options{ControlDB: db, Routes: routes, ExecutionService: ex, ProjectAuth: iam.Project, CredentialKey: key}).RegisterRoutes(mux)
+	jobsapi.NewService(jobsapi.Options{DB: db, Routes: routes, ExecutionService: ex, ProjectAuth: iam.Project, CredentialKey: key}).RegisterRoutes(mux)
 	workflow.NewService(workflow.Options{DB: db, Routes: routes, ProjectAuth: iam.Project}).RegisterRoutes(mux)
 	h := audit.RequestContextMiddleware(mux)
 	const base = "/api/v1/environments/main/"

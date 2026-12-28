@@ -34,9 +34,7 @@ function mount(
       'node.agent:read',
     ],
   })
-  client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'shop', name: '南区验证', class: envClass },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '南区验证', class: envClass }])
   render(
     <TestShell>
       <QueryClientProvider client={client}>

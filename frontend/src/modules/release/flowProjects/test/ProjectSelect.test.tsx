@@ -34,10 +34,7 @@ function mount(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'one' } })
-  client.setQueryData(envKeys.list, [
-    { id: env, appId: 'app' },
-    { id: 'lab', appId: 'lab' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: env }, { id: 'lab' }])
   for (const e of [env, 'lab']) client.setQueryData(authKeys.navigation(e), auth(e, permissions))
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const url = new URL(path, 'http://localhost')
@@ -82,38 +79,34 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each(['actor', 'role', 'app', 'env'])(
-  '复核工程时切换 %s 不能把旧号提交到新环境',
-  async (kind) => {
-    let resolve!: (v: Response) => void
-    const pending = new Promise<Response>((done) => {
-      resolve = done
-    })
-    let active: AbortSignal | null | undefined
-    const { client, router } = mount((_, init) => {
-      if (calls.length === 1) return reply([project])
-      active = init.signal
-      return pending
-    })
-    const form = await open()
-    await form.findByText(/同名工程/)
-    fireEvent.click(form.getByText('保存'))
-    await waitFor(() => expect(!!active).toBe(true))
-    await act(async () => {
-      if (kind === 'actor') client.setQueryData(authKeys.me, { user: { id: 'other' } })
-      if (kind === 'role') client.setQueryData(authKeys.navigation(env), auth(env, perms.slice(1)))
-      if (kind === 'app') client.setQueryData(envKeys.list, [{ id: env, appId: 'new' }])
-      if (kind === 'env') await router.navigate('/console/env/lab/release/workflows')
-    })
-    await waitFor(() => expect(active?.aborted).toBe(true))
-    await act(async () => {
-      resolve(reply([project]))
-      await pending
-    })
-    expect(writes).toHaveLength(0)
-    expect(screen.queryByRole('dialog')).toBeNull()
-  },
-)
+it.each(['actor', 'role', 'env'])('复核工程时切换 %s 不能把旧号提交到新环境', async (kind) => {
+  let resolve!: (v: Response) => void
+  const pending = new Promise<Response>((done) => {
+    resolve = done
+  })
+  let active: AbortSignal | null | undefined
+  const { client, router } = mount((_, init) => {
+    if (calls.length === 1) return reply([project])
+    active = init.signal
+    return pending
+  })
+  const form = await open()
+  await form.findByText(/同名工程/)
+  fireEvent.click(form.getByText('保存'))
+  await waitFor(() => expect(!!active).toBe(true))
+  await act(async () => {
+    if (kind === 'actor') client.setQueryData(authKeys.me, { user: { id: 'other' } })
+    if (kind === 'role') client.setQueryData(authKeys.navigation(env), auth(env, perms.slice(1)))
+    if (kind === 'env') await router.navigate('/console/env/lab/release/workflows')
+  })
+  await waitFor(() => expect(active?.aborted).toBe(true))
+  await act(async () => {
+    resolve(reply([project]))
+    await pending
+  })
+  expect(writes).toHaveLength(0)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
 it('缺读取权限不取工程，已有绑定不能保存', async () => {
   mount(() => reply([]), perms.slice(1))
   const form = await open()

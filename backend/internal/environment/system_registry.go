@@ -79,7 +79,7 @@ func RegistrySecretOwner(env string, cfg EnvRegistryConfiguration) string {
 
 // inheritedRegistry is what an environment without its own registry uses.
 func (s *Service) inheritedRegistry(ctx context.Context, env string) RegistrySettingsView {
-	if view, ok := ResolveOCIRegistry(ctx, s.controlDB(), env); ok {
+	if view, ok := ResolveOCIRegistry(ctx, s.DB, env); ok {
 		return view
 	}
 	return RegistrySettingsView{Source: "unset"}
@@ -217,7 +217,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if in.Mode != "anonymous" {
-			sealed, err = keyring.SealCredential(s.Delivery.CredentialKey, RegistrySecretOwner(env, in.EnvRegistryConfiguration), wire)
+			sealed, err = keyring.SealCredential(s.CredentialKey, RegistrySecretOwner(env, in.EnvRegistryConfiguration), wire)
 			if err != nil {
 				httpx.Fail(w, 422, "环境的加密密钥未配置")
 				return

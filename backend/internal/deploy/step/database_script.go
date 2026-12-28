@@ -2,6 +2,7 @@ package step
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,18 +12,16 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 )
 
+// Service runs database steps with the SQL files of one environment. DB is the
+// pool of the environment, KitRoot the kit directory of the server.
 type Service struct {
-	contract.Service
-}
-
-func New(base contract.Service) Service {
-	return Service{Service: base}
+	DB      *sql.DB
+	KitRoot string
 }
 
 // DatabaseScript is the public config of a name-based template step. Explicit
@@ -104,38 +103,24 @@ func ParseDatabaseScript(raw json.RawMessage, path, label string, fields *httpx.
 	return c
 }
 
-// ExecuteDatabaseScript uses the SQL kit reader and the SQL
-// version transaction. The connection is resolved after admission, at dispatch.
+// ExecuteDatabaseScript runs the text or file of c on db, a connection opened
+// for this dispatch. skipped means the version was already applied.
 func (s Service) ExecuteDatabaseScript(ctx context.Context, db *sql.DB, c DatabaseScript) (message string, skipped bool, err error) {
-	file := c.SQLFile
-	if file == "" {
-		file = c.KittingFile
-	}
-	script := c.SQLContent
+	file, script := cmp.Or(c.SQLFile, c.KittingFile), c.SQLContent
 	if file != "" {
-		data, err := s.loadSQLToolSource(ctx, file)
-		if err != nil {
-			return "", false, errors.New("无法读取本环境的 SQL 文件，请核对来源、文件和权限")
+		if script, err = s.readSQLFile(ctx, file); err != nil {
+			return "", false, err
 		}
-		script = data
 	}
+	return ExecuteSQL(ctx, db, file, script, c)
+}
+
+// ExecuteSQL runs SQL that was read and checked by the caller, such as a file
+// of a product version, with the replacements and version record of c.
+func ExecuteSQL(ctx context.Context, db *sql.DB, file, script string, c DatabaseScript) (string, bool, error) {
 	for _, r := range c.Replace {
 		script = strings.ReplaceAll(script, r.Key, r.Value)
 	}
-	return applyDatabaseScript(ctx, db, file, script, c)
-}
-
-// ExecuteDatabaseScriptText executes pre-verified SQL content (such as an
-// immutable product-version SQL file) using the same replacement and versioned
-// transaction rules as ExecuteDatabaseScript.
-func (s Service) ExecuteDatabaseScriptText(ctx context.Context, db *sql.DB, file, script string, c DatabaseScript) (message string, skipped bool, err error) {
-	for _, r := range c.Replace {
-		script = strings.ReplaceAll(script, r.Key, r.Value)
-	}
-	return applyDatabaseScript(ctx, db, file, script, c)
-}
-
-func applyDatabaseScript(ctx context.Context, db *sql.DB, file, script string, c DatabaseScript) (string, bool, error) {
 	stmts := splitSQLStatements(script)
 	if len(stmts) == 0 {
 		return "", false, errors.New("SQL 脚本内容为空")

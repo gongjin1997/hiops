@@ -123,12 +123,12 @@ func TestAdminInitAndResetPasswordEndToEndPostgres(t *testing.T) {
 	}
 	srv, err := app.New(t.Context(), db, app.Options{
 		AuditSigner: signer,
-		Delivery:    app.Options{}.Delivery,
+		DSN:         dsn,
 	})
 	if err != nil {
 		t.Fatalf("app.New after admin init failed: %v", err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	h := srv.Handler(nil)
 
 	loginReq := httptest.NewRequest(http.MethodPost, "/api/v1/login", strings.NewReader(`{"username":"admin","password":"`+initPw+`"}`))
@@ -224,12 +224,12 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: "Init-Rotate-Pass-2026!", EnvironmentDSN: dsn, AuditSigner: signer})
+	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: "Init-Rotate-Pass-2026!", DSN: dsn, AuditSigner: signer})
 	if err != nil {
 		t.Fatalf("app.New failed: %v", err)
 	}
-	defer srv.Close()
-	envDB, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	defer srv.Envs.Close()
+	envDB, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,group_name,file_name,current_version) VALUES('cfg-1','main','default','app.properties',1)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,group_name,file_name,current_version) VALUES('cfg-1','default','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('cfg-1',1,'cfg-1:v1',$1,'sealed')`, revision); err != nil {
@@ -262,9 +262,9 @@ func TestAdminKeyRotateAndVerifyCommandsPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rule := base64.StdEncoding.EncodeToString(both.Seal(apicall.RuleSecretOwner("main", "rule-1"), []byte(`{"token":"api-bearer-secret"}`)))
-	if _, err := envDB.Exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted)
- VALUES('rule-1','main','billing','https://api.invalid/v1','bearer',$1)`, rule); err != nil {
+	rule := base64.StdEncoding.EncodeToString(both.Seal(apicall.RuleSecretOwner("rule-1"), []byte(`{"token":"api-bearer-secret"}`)))
+	if _, err := envDB.Exec(`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type,credentials_encrypted)
+ VALUES('rule-1','billing','https://api.invalid/v1','bearer',$1)`, rule); err != nil {
 		t.Fatal(err)
 	}
 	if err := audit.RecordPlatform(t.Context(), db, audit.Event{

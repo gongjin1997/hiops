@@ -102,7 +102,7 @@ func ResolveBasicNativeTargets(ctx context.Context, tx *sql.Tx, project string, 
 
 // DispatchBasicJobTx enqueues one ops, template or stack job for the hiops-agent
 // of every listed server and returns receipts in server order.
-func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, app, actor, job, kind string, in BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
+func DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, job, kind string, in BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
 	mode := 0
 	if in.Mode != nil {
 		mode = *in.Mode
@@ -147,7 +147,7 @@ func (s *Service) DispatchBasicJobTx(ctx context.Context, tx *sql.Tx, project, a
 		return nil, err
 	}
 	if kind == "runscript" && work.ScriptDigest != "" {
-		if err := verifyAgentTargetsScriptSyncedTx(ctx, tx, app, work.ScriptDigest, targets); err != nil {
+		if err := verifyAgentTargetsScriptSyncedTx(ctx, tx, work.ScriptDigest, targets); err != nil {
 			return nil, err
 		}
 	}

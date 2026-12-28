@@ -3,9 +3,10 @@ import { useQueryClient } from '@tanstack/react-query'
 
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
-import { adminApi, adminKeys, type DeliveryFileEntry } from '../api'
+import type { DeliveryFileEntry, DeliveryFilePage } from '@/api/schema'
+import { adminApi, adminKeys } from '../api'
 import type { FilesAccess } from './access'
-import { fingerprint, validKey, type Directory } from './model'
+import { validKey } from './model'
 import { locate, type Located } from './lookup'
 import L from './messages.json'
 import { toast, useConfirm, useUnsavedGuard } from '@/kit'
@@ -19,7 +20,11 @@ type Draft = {
 }
 type Issue = 'conflict' | 'unknown' | 'follow'
 
-export function useChange(access: FilesAccess, view: Directory, move: (d: Directory) => void) {
+export function useChange(
+  access: FilesAccess,
+  view: DeliveryFilePage,
+  move: (d: DeliveryFilePage) => void,
+) {
   const client = useQueryClient()
   const confirm = useConfirm()
   const [draft, setDraft] = useState<Draft>()
@@ -58,8 +63,7 @@ export function useChange(access: FilesAccess, view: Directory, move: (d: Direct
   const update = (patch: Partial<Draft>) => {
     if (draft && !running.current) open({ ...draft, ...patch })
   }
-  const validEntry = (entry: DeliveryFileEntry) =>
-    !!fingerprint(entry) && view.entries.includes(entry)
+  const validEntry = (entry: DeliveryFileEntry) => view.entries.includes(entry)
   const allowed = (next: Draft) => current() && (!next.entry || validEntry(next.entry))
   const compare = issue === 'conflict' && latest
   const compareOnly = !!issue && issue !== 'conflict'
@@ -70,16 +74,13 @@ export function useChange(access: FilesAccess, view: Directory, move: (d: Direct
     const remove = kind === 'delete'
     if (!validKey(key)) return setError(L.invalid)
     if (!remove && !file) return setError(F.fileRequired)
-    const maximum = latest?.view.maxBytes ?? view.maxBytes
-    if (file && maximum && file.size > maximum) return setError(L.large)
+    const maximum = view.maxBytes
+    if (file && file.size > maximum) return setError(L.large)
     const entry = latest ? latest.entry : next.entry
-    const digest = entry && fingerprint(entry)
+    const digest = entry?.sha256
     if (
       !checkOnly &&
-      (compareOnly ||
-        (issue === 'conflict' && !latest) ||
-        (entry && !digest) ||
-        (!entry && kind !== 'upload'))
+      (compareOnly || (issue === 'conflict' && !latest) || (!entry && kind !== 'upload'))
     )
       return
     const ctrl = new AbortController()
@@ -118,12 +119,7 @@ export function useChange(access: FilesAccess, view: Directory, move: (d: Direct
         setLatest(result)
         return
       }
-      if (
-        !checkOnly &&
-        (remove
-          ? !!result.entry
-          : !result.entry || !fingerprint(result.entry) || result.entry.size !== file?.size)
-      ) {
+      if (!checkOnly && (remove ? !!result.entry : result.entry?.size !== file?.size)) {
         setIssue('follow')
         setDraft(next)
         return
@@ -163,9 +159,7 @@ export function useChange(access: FilesAccess, view: Directory, move: (d: Direct
     issue,
     latest,
     error,
-    readOnly:
-      !!issue &&
-      (!compare || (compare.entry ? !fingerprint(compare.entry) : draft?.kind !== 'upload')),
+    readOnly: !!issue && (!compare || (!compare.entry && draft?.kind !== 'upload')),
     close: () => {
       if (!running.current) {
         open()

@@ -87,12 +87,12 @@ func (b binding) identity() frames.Identity {
 	return frames.Identity{Owner: b.owner(), Length: b.Size, Digest: b.Digest}
 }
 
-func PrepareStream(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) (*Transfer, error) {
+func PrepareStream(r *http.Request, tx *sql.Tx, key, env, id, digest string) (*Transfer, error) {
 	if !WantsStream(r) || r.ContentLength < 1 || r.ContentLength > agentproto.CollectionStreamMaxBytes || len(r.Header.Values("X-Content-Sha256")) != 1 {
 		return nil, ErrDenied
 	}
 	b, err := lookup(r.Context(), tx, env, id)
-	if err != nil || b.Stream == "" || b.checkAgent(r, tx, app, "running") != nil {
+	if err != nil || b.Stream == "" || b.checkAgent(r, tx, "running") != nil {
 		return nil, ErrDenied
 	}
 	loc, err := b.location(r.Context(), tx, key)
@@ -113,7 +113,7 @@ type conditionalSink struct{ pipe *io.PipeWriter }
 
 func (s conditionalSink) Write(p []byte) (int, error) {
 	n, err := s.pipe.Write(p)
-	if errors.Is(err, objectstore.ErrObjectExists) {
+	if errors.Is(err, objectstore.ErrExists) {
 		return len(p), nil
 	}
 	return n, err
@@ -131,8 +131,7 @@ func (t *Transfer) Send(ctx context.Context, src io.Reader) error {
 	reader, writer := io.Pipe()
 	uploaded := make(chan error, 1)
 	go func() {
-		remote := t.loc.remote
-		err := remote.CreateObject(ctx, remote.DefaultBucket, t.loc.Object, io.NopCloser(reader), encoder.Length())
+		err := t.loc.remote.Create(ctx, t.loc.Object, io.NopCloser(reader), encoder.Length())
 		_ = reader.CloseWithError(err)
 		uploaded <- err
 	}()
@@ -142,7 +141,7 @@ func (t *Transfer) Send(ctx context.Context, src io.Reader) error {
 	if errors.Is(sealErr, frames.ErrInvalid) || ctx.Err() != nil {
 		return ErrDenied
 	}
-	if sealErr != nil || putErr != nil && !errors.Is(putErr, objectstore.ErrObjectExists) {
+	if sealErr != nil || putErr != nil && !errors.Is(putErr, objectstore.ErrExists) {
 		return ErrStreamStore
 	}
 	return t.loc.verifyStream(ctx, t.key, t.file, nil)
@@ -154,7 +153,7 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 	ctx := r.Context()
 	b, err := lookup(ctx, tx, t.b.Env, t.b.Target)
 	b.Range = t.b.Range
-	if err != nil || b.Stream != t.b.Stream || b.owner() != t.file.Owner || b.Credential != t.b.Credential || b.checkAgent(r, tx, t.b.App, "running") != nil {
+	if err != nil || b.Stream != t.b.Stream || b.owner() != t.file.Owner || b.Credential != t.b.Credential || b.checkAgent(r, tx, "running") != nil {
 		return ErrDenied
 	}
 	var id string
@@ -175,9 +174,8 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 func (l location) verifyStream(ctx context.Context, key string, file frames.Identity, copyTo io.Writer) error {
 	ctx, cancel := context.WithTimeout(ctx, 110*time.Second)
 	defer cancel()
-	remote := l.remote
-	body, length, err := remote.OpenObject(ctx, remote.DefaultBucket, l.Object)
-	if errors.Is(err, objectstore.ErrObjectNotFound) {
+	body, length, err := l.remote.Open(ctx, l.Object)
+	if errors.Is(err, objectstore.ErrNotFound) {
 		return ErrDenied
 	}
 	if err != nil {

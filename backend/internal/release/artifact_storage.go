@@ -1,11 +1,9 @@
 package release
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"hiops/internal/software"
 	"io"
 	"io/fs"
 	"mime/multipart"
@@ -20,8 +18,7 @@ import (
 // (storage_kind='local'), so neither upload nor download holds the whole file
 // in memory or in the database. Files up to inlineArtifactLimit stay inline in
 // software_artifacts.body: software manifests are read from there inside the
-// lease transaction. Without a package root every upload stays inline, and rows
-// written before this change keep being read from body.
+// lease transaction. Without a package root every upload stays inline.
 const (
 	inlineArtifactLimit = 64 << 10
 	releaseArtifactDir  = "release-artifacts"
@@ -171,18 +168,6 @@ func readArtifactHeader(location string) []byte {
 	buf := make([]byte, artifactHeaderBytes)
 	n, _ := io.ReadFull(f, buf)
 	return buf[:n]
-}
-
-// openCatalogArtifact opens an artifact body wherever it is stored. Inline and
-// local content can seek, so downloads of them support ranges.
-func (s *Service) openCatalogArtifact(ctx context.Context, project, kind, location string, size int64, body []byte) (io.ReadCloser, error) {
-	if kind == "object_store" && location != "" {
-		if s.OpenObjectStoreArtifact == nil {
-			return nil, errArtifactStorage
-		}
-		return s.OpenObjectStoreArtifact(ctx, project, location)
-	}
-	return software.OpenStored(kind, location, size, body)
 }
 
 // storeArtifactFile moves a finished upload to its final place and returns that path.

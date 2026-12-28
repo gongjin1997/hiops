@@ -6,7 +6,6 @@ CREATE TABLE ops_scripts (
  script_name varchar(32),
  script_desc text,
  authority integer,
- appid varchar(100),
  group_id integer,
  type varchar(32),
  content text,
@@ -30,11 +29,11 @@ CREATE TABLE ops_scripts (
  registry_revision bigint NOT NULL DEFAULT 1,
  CHECK (lower(coalesce(script_status,'')) <> 'approved' OR lower(coalesce(sha256,'')) ~ '^[0-9a-f]{64}$')
 );
-CREATE INDEX ON ops_scripts (appid, script_name, id);
+CREATE INDEX ON ops_scripts (script_name, id);
 
 -- 脚本目录的版本号，节点按它判断要不要同步。
 CREATE TABLE ops_script_registry_meta (
- app_id text PRIMARY KEY,
+ only_row boolean PRIMARY KEY DEFAULT true CHECK (only_row),
  revision bigint NOT NULL DEFAULT 1,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -54,7 +53,6 @@ CREATE INDEX ON ops_node_script_sync (environment_id, node_name);
 CREATE TABLE ops_jobs (
  job_oid varchar(64) PRIMARY KEY,
  job_name varchar(128),
- appid varchar(100) NOT NULL,
  job_group varchar(64),
  status varchar(32) NOT NULL,
  content text,
@@ -69,7 +67,7 @@ CREATE TABLE ops_jobs (
  apply_type smallint NOT NULL,
  four_name varchar(50)
 );
-CREATE INDEX ON ops_jobs (appid, created_date DESC);
+CREATE INDEX ON ops_jobs (created_date DESC);
 
 -- 作业里的步骤。
 CREATE TABLE ops_tasks (

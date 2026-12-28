@@ -148,10 +148,10 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op", Role: "operator"}, true
 		},
-		OpenEnvScope: func(context.Context, string) (*sql.DB, string, func(), error) {
-			t.Fatal("OpenEnvScope must not be called when G05 form validation rejects input")
-			return nil, "", func() {}, nil
-		},
+		Ops: &ops.Service{OpenEnvDB: func(context.Context, string) (*sql.DB, error) {
+			t.Fatal("the environment was opened although the form is invalid")
+			return nil, nil
+		}},
 	}
 	mux := http.NewServeMux()
 	api.RegisterRoutes(mux)

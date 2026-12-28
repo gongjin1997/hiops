@@ -40,7 +40,7 @@ func init() {
 			QueryParameters: []map[string]any{
 				{"name": "q", "in": "query", "description": "按模板编号或该版名称字面检索", "schema": map[string]any{"type": "string"}},
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-				{"name": "cursor", "in": "query", "description": "同一主体、环境、应用、脚本和查询的续页游标", "schema": map[string]any{"type": "string"}},
+				{"name": "cursor", "in": "query", "description": "同一主体、环境、脚本和查询的续页游标", "schema": map[string]any{"type": "string"}},
 			}},
 	}})
 }
@@ -52,9 +52,9 @@ type referenceCursor struct {
 	Check        string `json:"c"`
 }
 type referenceQuery struct {
-	env, app, script, search, binding string
-	limit                             int
-	after                             referenceCursor
+	env, script, search, binding string
+	limit                        int
+	after                        referenceCursor
 }
 
 func (q referenceQuery) cursor(id, v, stamp string) string {
@@ -62,8 +62,8 @@ func (q referenceQuery) cursor(id, v, stamp string) string {
 	return httpx.EncodeCursor(referenceCursor{ID: id, Version: v, Registration: stamp, Check: store.TokenDigest(scope)})
 }
 
-func parseReferenceQuery(w http.ResponseWriter, r *http.Request, a httpx.Actor, app string) (referenceQuery, bool) {
-	q := referenceQuery{env: r.PathValue("environment"), app: app, script: r.PathValue("scriptId")}
+func parseReferenceQuery(w http.ResponseWriter, r *http.Request, a httpx.Actor) (referenceQuery, bool) {
+	q := referenceQuery{env: r.PathValue("environment"), script: r.PathValue("scriptId")}
 	bad := func(field string) (referenceQuery, bool) {
 		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "脚本引用查询参数无效", map[string]any{"field": field})
 		return q, false
@@ -92,7 +92,7 @@ func parseReferenceQuery(w http.ResponseWriter, r *http.Request, a httpx.Actor, 
 		return bad("q")
 	}
 	q.search, q.limit = strings.ToLower(pg.Query), pg.Limit
-	q.binding = store.TokenDigest(strings.Join([]string{referencesPath, a.SubjectType, a.ID, q.env, q.app, q.script, pg.Query}, "\x00"))
+	q.binding = store.TokenDigest(strings.Join([]string{referencesPath, a.SubjectType, a.ID, q.env, q.script, pg.Query}, "\x00"))
 	if raw := vals.Get("cursor"); raw != "" {
 		c := &q.after
 		if len(raw) > 32768 || httpx.DecodeCursor(raw, c) != nil || c.ID == "" || c.Version == "" || strings.ContainsRune(c.ID+c.Version, 0) ||
@@ -124,16 +124,6 @@ func (q referenceQuery) authorized(w http.ResponseWriter, ctx context.Context, t
 			return false
 		}
 	}
-	var bound bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, q.env).Scan(&bound)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !bound {
-		httpx.Fail(w, 404, "当前环境登记不可用")
-		return false
-	}
 	return true
 }
 
@@ -142,7 +132,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 	// status bind continuations without treating a digest as a reference.
 	var stamp string
 	err := tx.QueryRowContext(ctx, `SELECT encode(sha256(convert_to(jsonb_build_array(registry_revision,script_status,sha256)::text,'UTF8')),'hex')
-        FROM ops_scripts WHERE appid=$1 AND id=$2`, q.app, q.script).Scan(&stamp)
+        FROM ops_scripts WHERE id=$1`, q.script).Scan(&stamp)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "脚本不存在或尚未授权")
 		return
@@ -156,7 +146,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 		return
 	}
 	out := ScriptTemplateReferences{ScriptID: q.script, Items: []ScriptTemplateReference{}}
-	rows, err := tx.QueryContext(ctx, referenceRows, q.app, q.script, q.search, q.after.ID, q.after.Version, q.limit+1)
+	rows, err := tx.QueryContext(ctx, referenceRows, q.script, q.search, q.after.ID, q.after.Version, q.limit+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -184,7 +174,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 
 func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
-	open func(context.Context, string) (*sql.DB, string, error)) {
+	open func(context.Context, string) (*sql.DB, error)) {
 	spec := httpx.RouteSpec{Method: "GET", Pattern: referencesPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsScriptTemplateReferences", Summary: "查询直接引用脚本的普通模板版本", Response: ScriptTemplateReferences{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -193,12 +183,12 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 			return
 		}
 		ctx := r.Context()
-		db, app, err := open(ctx, r.PathValue("environment"))
-		if err != nil || db == nil || strings.TrimSpace(app) == "" {
+		db, err := open(ctx, r.PathValue("environment"))
+		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		q, ok := parseReferenceQuery(w, r, a, app)
+		q, ok := parseReferenceQuery(w, r, a)
 		if !ok {
 			return
 		}
@@ -218,11 +208,11 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 // step, a stack command or a stack check, ordered by template and version.
 const referenceRows = `SELECT * FROM (
  SELECT v.template_id,v.name,v.version,array_remove(ARRAY[
-  CASE WHEN v.steps @> jsonb_build_array(jsonb_build_object('type','script','config',jsonb_build_object('scriptId',$2::text))) THEN 'step' END,
-  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_commands c WHERE c.app_id=$1 AND c.template_id=v.template_id AND c.template_version=v.version AND c.script_id=$2) THEN 'command' END,
-  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_checks k WHERE k.app_id=$1 AND k.template_id=v.template_id AND k.template_version=v.version
-   AND k.check_type='script' AND k.config->>'scriptId'=$2) THEN 'check' END],NULL) AS kinds
+  CASE WHEN v.steps @> jsonb_build_array(jsonb_build_object('type','script','config',jsonb_build_object('scriptId',$1::text))) THEN 'step' END,
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_commands c WHERE c.template_id=v.template_id AND c.template_version=v.version AND c.script_id=$1) THEN 'command' END,
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_checks k WHERE k.template_id=v.template_id AND k.template_version=v.version
+   AND k.check_type='script' AND k.config->>'scriptId'=$1) THEN 'check' END],NULL) AS kinds
  FROM deploy_template_versions v
- WHERE v.live AND ($3='' OR strpos(lower(v.template_id),$3)>0 OR strpos(lower(v.name),$3)>0)
-  AND (v.template_id COLLATE "C",v.version COLLATE "C")>($4,$5)
-) refs WHERE kinds<>'{}' ORDER BY template_id COLLATE "C",version COLLATE "C" LIMIT $6`
+ WHERE v.live AND ($2='' OR strpos(lower(v.template_id),$2)>0 OR strpos(lower(v.name),$2)>0)
+  AND (v.template_id COLLATE "C",v.version COLLATE "C")>($3,$4)
+) refs WHERE kinds<>'{}' ORDER BY template_id COLLATE "C",version COLLATE "C" LIMIT $5`

@@ -26,9 +26,9 @@ func jobKeyHeader() []map[string]any {
 }
 
 type jobSource struct {
-	actor                httpx.Actor
-	env, app, permission string
-	db                   *sql.DB
+	actor           httpx.Actor
+	env, permission string
+	db              *sql.DB
 }
 
 func (src jobSource) allowed(w http.ResponseWriter, r *http.Request, q iam.AuthzQueryer) bool {
@@ -60,35 +60,15 @@ func (s *Service) openJobSource(w http.ResponseWriter, r *http.Request, permissi
 	w.Header().Set("Cache-Control", "private, no-store")
 	actor, ok := s.ProjectAuth(w, r, "operator")
 	src := jobSource{actor: actor, env: r.PathValue("environment"), permission: permission}
-	if !ok || !src.allowed(w, r, s.ControlDB) {
-		return src, false
-	}
-	if s.OpenEnvDB == nil {
-		httpx.Fail(w, 500, "环境库不可用")
+	if !ok || !src.allowed(w, r, s.DB) {
 		return src, false
 	}
 	var err error
-	src.db, src.app, err = s.OpenEnvDB(r.Context(), src.env)
-	if err != nil || src.db == nil || src.db == s.ControlDB || strings.TrimSpace(src.app) == "" {
+	if src.db, err = s.OpenEnvDB(r.Context(), src.env); err != nil {
 		httpx.InternalError(w, err)
 		return src, false
 	}
 	return src, true
-}
-
-// bound reports whether the transaction runs on the tables of this environment.
-func (src jobSource) bound(w http.ResponseWriter, ctx context.Context, tx *sql.Tx) bool {
-	var ok bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, src.env).Scan(&ok)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !ok {
-		httpx.Fail(w, 404, "当前环境来源不可用")
-		return false
-	}
-	return true
 }
 
 // Recheck the session, environment and grants after the idempotency lock.
@@ -97,10 +77,9 @@ func (src jobSource) authorizeWrite(w http.ResponseWriter, r *http.Request, tx *
 	ctx := r.Context()
 	var name, class string
 	err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e
-        JOIN env_storages s ON s.environment_id=e.id AND s.namespace=current_schema()
         JOIN iam_memberships m ON m.environment_id=e.id JOIN iam_users u ON u.id=m.user_id
         WHERE e.id=$1 AND u.id=$2 AND u.account_status='active'
-        FOR SHARE OF e,s,m,u`, src.env, src.actor.ID).Scan(&name, &class)
+        FOR SHARE OF e,m,u`, src.env, src.actor.ID).Scan(&name, &class)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 403, "当前环境或成员不可用")
 		return false

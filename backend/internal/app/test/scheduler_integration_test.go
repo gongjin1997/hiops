@@ -34,7 +34,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 
 	var healthy atomic.Bool
 	var hits atomic.Int32
@@ -158,7 +158,7 @@ func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 
 	h := s.Handler(nil)
 	admin := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
@@ -246,7 +246,7 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 
 	// Authenticate as admin.
 	h := s.Handler(nil)
@@ -307,7 +307,7 @@ VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'o
 
 	// 4b. Execution logs: 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
 	envDB := mainEnvDB(t, s)
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs (job_oid, job_name, appid, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'main', 'SUCCESS', 60, 0)`); err != nil {
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs (job_oid, job_name, status, timeout, apply_type) VALUES ('job-ret-1', 'ret-job', 'SUCCESS', 60, 0)`); err != nil {
 		t.Fatalf("seed ops_jobs: %v", err)
 	}
 	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_tasks (id, job_oid, status, task_type, created_date) VALUES ('task-ret-1', 'job-ret-1', 'SUCCESS', 'SCRIPT', now())`); err != nil {
@@ -458,13 +458,13 @@ func TestW12S03AllRegisteredSchedulersOnFreshDBPostgres(t *testing.T) {
 	ctx := context.Background()
 	db := freshIntegrationDB(t, dsn)
 	srv, err := New(ctx, db, Options{
-		AdminPassword:  "hiops-s03-test-password-123!",
-		EnvironmentDSN: dsn,
+		AdminPassword: "hiops-s03-test-password-123!",
+		DSN:           dsn,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	if err := srv.ObserveService().SweepIncidents(ctx); err != nil {
 		t.Fatalf("ObserveService.SweepIncidents failed on fresh DB: %v", err)

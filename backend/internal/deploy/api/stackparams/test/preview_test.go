@@ -84,7 +84,7 @@ func item(t *testing.T, h *sampleproduct.ClusterHarness, id, l, key, value strin
 func global(t *testing.T, h *sampleproduct.ClusterHarness, key, value, encrypt string) {
 	t.Helper()
 	exec(t, h.EnvDB(), `INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,version_tag,version_time,encrypt_tag)
- VALUES($1,$1,$2,'global',$3,'last',1,$4) ON CONFLICT(id) DO UPDATE SET key_value=excluded.key_value,encrypt_tag=excluded.encrypt_tag`, key, value, h.EnvServer().LegacyAppID(), encrypt)
+ VALUES($1,$1,$2,'global',$3,'last',1,$4) ON CONFLICT(id) DO UPDATE SET key_value=excluded.key_value,encrypt_tag=excluded.encrypt_tag`, key, value, h.EnvID, encrypt)
 }
 func local(t *testing.T, h *sampleproduct.ClusterHarness, on bool) {
 	exec(t, h.DB, `UPDATE env_environments SET local_deployment_parameters=$1 WHERE id=$2`, on, h.EnvID)

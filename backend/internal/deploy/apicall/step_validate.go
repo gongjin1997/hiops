@@ -29,12 +29,11 @@ type ExecutionCapabilities struct {
 	PlatformExecutorReady bool
 }
 
-// ValidationContext supplies the environment/application ownership scope,
-// sanitized API call rules snapshot (from ListAPICallRulesTx), offline outbound
+// ValidationContext supplies the environment, its
+// sanitized API call rules snapshot (from listRules), offline outbound
 // policy, and capability flags without performing any network or DB I/O.
 type ValidationContext struct {
 	EnvID                 string
-	AppID                 string
 	Rules                 []APICallRule
 	OutboundPolicy        *outbound.Policy
 	AllowTemplateURL      bool
@@ -365,24 +364,10 @@ func sanitizeURLSyntaxErr(err error) string {
 	return "接口地址无效：" + err.Error()
 }
 
-func scopedRulesForApp(rules []APICallRule, appID string) []APICallRule {
-	appID = strings.TrimSpace(appID)
-	if appID == "" || !isValidStepPGText(appID) {
-		return nil
-	}
-	out := make([]APICallRule, 0, len(rules))
-	for _, r := range rules {
-		if strings.TrimSpace(r.AppID) != "" && r.AppID == appID {
-			out = append(out, r)
-		}
-	}
-	return out
-}
-
 // EvaluateAvailability reports whether sendAPI can be offered in the current
 // environment step library. It fails closed whenever safe execution capability
-// is not enabled or no valid HTTPS call rule exists for the current app.
-func EvaluateAvailability(envID, appID string, rules []APICallRule, caps ExecutionCapabilities) AvailabilityReport {
+// is not enabled or no valid HTTPS call rule exists.
+func EvaluateAvailability(envID string, rules []APICallRule, caps ExecutionCapabilities) AvailabilityReport {
 	envID = strings.TrimSpace(envID)
 	fixPath := ""
 	if envID != "" && isValidStepPGText(envID) {
@@ -395,9 +380,8 @@ func EvaluateAvailability(envID, appID string, rules []APICallRule, caps Executi
 			Requires:          []string{"api_call_executor", "api_call_rule"},
 		}
 	}
-	scoped := scopedRulesForApp(rules, appID)
 	validCount := 0
-	for _, r := range scoped {
+	for _, r := range rules {
 		if _, err := urlrule.ParseHTTPSPrefix(r.HTTPSPrefix); err == nil {
 			validCount++
 		}
@@ -518,10 +502,10 @@ func CheckStaticTargetPolicy(apiURL string, policy *outbound.Policy) error {
 	return nil
 }
 
-// MatchRuleForTarget finds the most specific HTTPS API call rule in appID
-// structurally matching apiURL. Ordering mirrors ListAPICallRulesTx +
+// MatchRuleForTarget finds the most specific HTTPS API call rule
+// structurally matching apiURL. Ordering mirrors listRules +
 // MatchAPICallRuleTx (longest path prefix, then name ASC, id ASC).
-func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate bool) (MatchedRuleInfo, bool, error) {
+func MatchRuleForTarget(rules []APICallRule, apiURL string, allowTemplate bool) (MatchedRuleInfo, bool, error) {
 	apiURL = strings.TrimSpace(apiURL)
 	if apiURL == "" || !isValidStepPGText(apiURL) || len(apiURL) > MaxStepURLBytes || strings.ContainsAny(apiURL, "\r\n") {
 		return MatchedRuleInfo{}, false, errors.New("接口地址无效或超出长度限制")
@@ -536,11 +520,10 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 	if hasTemplate && !allowTemplate {
 		return MatchedRuleInfo{}, false, errors.New("执行前接口地址不能包含未解析的参数占位符")
 	}
-	scoped := scopedRulesForApp(rules, appID)
-	if len(scoped) == 0 {
+	if len(rules) == 0 {
 		return MatchedRuleInfo{}, false, errors.New("当前环境尚未配置接口调用规则，请前往「环境管理 › 接口调用」配置规则后再保存")
 	}
-	slices.SortFunc(scoped, func(a, b APICallRule) int {
+	rules = slices.SortedFunc(slices.Values(rules), func(a, b APICallRule) int {
 		if a.Name != b.Name {
 			return strings.Compare(a.Name, b.Name)
 		}
@@ -550,7 +533,7 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 	var best APICallRule
 	bestPathLen := -1
 	found := false
-	for _, r := range scoped {
+	for _, r := range rules {
 		prefix, perr := urlrule.ParseHTTPSPrefix(r.HTTPSPrefix)
 		if perr != nil {
 			continue
@@ -574,7 +557,6 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 	}
 	return MatchedRuleInfo{
 		ID:             best.ID,
-		AppID:          best.AppID,
 		Name:           best.Name,
 		HTTPSPrefix:    best.HTTPSPrefix,
 		AuthType:       strings.ToLower(strings.TrimSpace(best.AuthType)),
@@ -583,8 +565,8 @@ func MatchRuleForTarget(rules []APICallRule, appID, apiURL string, allowTemplate
 	}, true, nil
 }
 
-// ValidateStepInput validates a decoded StepInput against environment/app
-// ownership, existing API call rules, offline outbound SSRF policy, HTTP method,
+// ValidateStepInput validates a decoded StepInput against the
+// environment's API call rules, offline outbound SSRF policy, HTTP method,
 // headers, receiveParams, request body, timeout, response expectations, and
 // execution capability guards without making any network or database calls.
 func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields *httpx.FieldErrors) (NormalizedStepInput, bool) {
@@ -600,13 +582,9 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields 
 
 	var norm NormalizedStepInput
 
-	// Environment & app ownership context + fail-closed execution gate.
+	// Environment context + fail-closed execution gate.
 	if ctx.EnvID != "" && !isValidStepPGText(ctx.EnvID) {
 		add("apiUrl", "当前环境标识无效")
-	}
-	appID := strings.TrimSpace(ctx.AppID)
-	if appID == "" || !isValidStepPGText(ctx.AppID) {
-		add("apiUrl", "当前环境未绑定有效应用，无法校验接口调用规则")
 	}
 	if ctx.RequireExecutionReady && !ctx.Capabilities.PlatformExecutorReady {
 		add("", "当前尚未启用受控 API 调用执行能力，步骤保持关闭")
@@ -628,7 +606,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields 
 	}
 
 	// Target URL syntax, placeholder safety, offline outbound policy, and environment rule match.
-	validateTargetURLAndRule(in, ctx, appID, &norm, add)
+	validateTargetURLAndRule(in, ctx, &norm, add)
 
 	// Request body format, single-source guard, structured bodyFields, and raw body.
 	validateRequestBody(in, norm.Method, &norm, add)
@@ -651,7 +629,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields 
 	return norm, true
 }
 
-func validateTargetURLAndRule(in StepInput, ctx ValidationContext, appID string, norm *NormalizedStepInput, add func(string, string)) {
+func validateTargetURLAndRule(in StepInput, ctx ValidationContext, norm *NormalizedStepInput, add func(string, string)) {
 	if !isValidStepPGText(in.APIURL) {
 		add("apiUrl", "接口地址包含无效字符")
 		return
@@ -708,23 +686,18 @@ func validateTargetURLAndRule(in StepInput, ctx ValidationContext, appID string,
 		}
 	}
 
-	if appID == "" || !isValidStepPGText(ctx.AppID) {
-		return
-	}
-
-	matched, ok, merr := MatchRuleForTarget(ctx.Rules, appID, apiURL, ctx.AllowTemplateURL)
+	matched, ok, merr := MatchRuleForTarget(ctx.Rules, apiURL, ctx.AllowTemplateURL)
 	if !ok {
 		add("apiUrl", merr.Error())
 		return
 	}
 
-	scoped := scopedRulesForApp(ctx.Rules, appID)
 	ruleID := strings.TrimSpace(in.RuleID)
 	if ruleID != "" && isValidStepPGText(in.RuleID) {
 		var explicit *APICallRule
-		for i := range scoped {
-			if scoped[i].ID == ruleID {
-				explicit = &scoped[i]
+		for i := range ctx.Rules {
+			if ctx.Rules[i].ID == ruleID {
+				explicit = &ctx.Rules[i]
 				break
 			}
 		}

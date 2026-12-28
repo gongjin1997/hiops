@@ -54,9 +54,9 @@ func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, initial boo
 	var revision int64
 	var rules []byte
 	err := tx.QueryRowContext(ctx, `SELECT id,registry_revision,execute_user,type,content,param_rules FROM ops_scripts
- WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
- AND (SELECT count(*) FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved')=1
- FOR SHARE NOWAIT`, p.App, p.Digest).Scan(&id, &revision, &user, &kind, &script, &rules)
+ WHERE lower(sha256)=$1 AND script_status='approved'
+ AND (SELECT count(*) FROM ops_scripts WHERE lower(sha256)=$1 AND script_status='approved')=1
+ FOR SHARE NOWAIT`, p.Digest).Scan(&id, &revision, &user, &kind, &script, &rules)
 	if err != nil || user != p.User || id == "" || revision <= 0 || agentproto.CanonicalScriptType(kind) != "shell" || agentproto.ScriptContentDigest(script) != p.Digest {
 		return nil, errRegistry
 	}
@@ -157,9 +157,9 @@ func Prepare(ctx context.Context, db *sql.DB, p *hoststep.Plan, script string) e
 	return err
 }
 
-func Recheck(ctx context.Context, tx *sql.Tx, env, app, actor string, spec execution.StepSpec) error {
+func Recheck(ctx context.Context, tx *sql.Tx, env, actor string, spec execution.StepSpec) error {
 	p, err := hoststep.Read(spec.Input, spec.ExecutorType)
-	if err != nil || p.Env != env || p.App != app || p.Actor != actor || p.Step != spec.Key {
+	if err != nil || p.Env != env || p.Actor != actor || p.Step != spec.Key {
 		return hoststep.ErrPlan
 	}
 	if err = authorize(ctx, tx, p); err != nil {

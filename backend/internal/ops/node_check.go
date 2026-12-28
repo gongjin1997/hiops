@@ -15,7 +15,7 @@ import (
 
 // NodeCheck 是派给一台节点的一次检查，不属于任何作业页面能看到的作业。
 type NodeCheck struct {
-	App, Name, Actor, Parent string
+	Name, Actor, Parent string
 	// Origin 接在服务检查的指纹前缀后面，说明这次检查从哪来。
 	Origin                             string
 	NodeID, HostName, Address, KeyHash string
@@ -34,9 +34,9 @@ func QueueNodeCheckTx(ctx context.Context, tx *sql.Tx, c NodeCheck) (string, err
 		query string
 		args  []any
 	}{
-		{`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,$7,$7,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-			[]any{job, c.Name, c.App, string(params), c.Work.Timeout, c.Parent, c.Actor}},
+		{`INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$2,'runscript','running',$3,$4,1,$5,$6,$6,clock_timestamp(),clock_timestamp(),clock_timestamp())`,
+			[]any{job, c.Name, string(params), c.Work.Timeout, c.Parent, c.Actor}},
 		{`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
  VALUES($1,'runscript',$2,$3,NULL,$4,clock_timestamp()+make_interval(secs=>$5))`,
 			[]any{job, string(params), c.Actor, ServiceCheckFingerprintPrefix + c.Origin, c.Deadline.Seconds()}},
@@ -57,12 +57,12 @@ const nodeFilePoll = 250 * time.Millisecond
 
 // CheckNodeFiles 让这些节点各自核对同一个文件，等到都答完或 ctx 到期。
 // 没答完的节点不在结果里；到期的作业由过期清理收尾，节点也不会再领取。
-func CheckNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
+func CheckNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return nil, errors.New("核对节点文件必须有截止时间")
 	}
-	queued, err := queueNodeFiles(ctx, db, env, app, nodes, path, sum, time.Until(deadline))
+	queued, err := queueNodeFiles(ctx, db, env, nodes, path, sum, time.Until(deadline))
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +112,7 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 	return answers, nil
 }
 
-func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []string, path, sum string, wait time.Duration) (map[string]string, error) {
+func queueNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string, path, sum string, wait time.Duration) (map[string]string, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -127,7 +127,7 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 	seconds := max(1, int(wait.Seconds()))
 	var checks []NodeCheck
 	for rows.Next() {
-		c := NodeCheck{App: app, Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
+		c := NodeCheck{Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
 			Work: agentproto.OperationWork{Timeout: seconds, ServiceCheck: &agentproto.ServiceCheckWork{CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: seconds}}}
 		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.KeyHash); err != nil {
 			return nil, err

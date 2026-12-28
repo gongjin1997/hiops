@@ -184,7 +184,7 @@ func b1WaitStackTerminal(t *testing.T, h *sampleproduct.ClusterHarness, stackID 
 			return st
 		}
 		if st.ExecutionRunID != "" {
-			_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), st.ExecutionRunID)
+			_, _ = h.Server.Execution.AdvanceRun(t.Context(), st.ExecutionRunID)
 		}
 		time.Sleep(120 * time.Millisecond)
 	}
@@ -210,7 +210,7 @@ func b1AckSignedRegistry(t *testing.T, h *sampleproduct.ClusterHarness, host str
 	if err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, host, key, 1)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, host, key, 1)
 	_ = tx.Rollback()
 	if err != nil {
 		t.Fatalf("BuildSignedScriptRegistryTx(%s): %v", host, err)
@@ -299,7 +299,7 @@ func b1OpsJobCounts(t *testing.T, envDB *sql.DB) string {
 func b1DrainAdvance(t *testing.T, h *sampleproduct.ClusterHarness, runID string) {
 	t.Helper()
 	for range 8 {
-		changed, err := h.Server.ExecutionService().AdvanceRun(t.Context(), runID)
+		changed, err := h.Server.Execution.AdvanceRun(t.Context(), runID)
 		if err != nil {
 			t.Fatalf("AdvanceRun(%s): %v", runID, err)
 		}

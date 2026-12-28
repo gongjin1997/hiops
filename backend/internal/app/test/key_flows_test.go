@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"encoding/json"
+	"hiops/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -76,7 +77,7 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 
 // 关键流程 3：发布与回滚（通过 HTTP API 完成 v1 发布 -> v2 发布 -> 回滚到 v1 全流程）
 func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{LegacyAppID: "keyflow-release"})
+	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
 	nodeToken := strings.Repeat("c3", 24)
@@ -84,7 +85,7 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainDB := mainEnvDB(t, s)
-	if _, err := mainDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('kf-cfg','main','main','staging','app-cfg','release',1)`); err != nil {
+	if _, err := mainDB.Exec(`INSERT INTO config_files(id,environment_id,group_name,file_name,file_kind,current_version) VALUES('kf-cfg','main','staging','app-cfg','release',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mainDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-cfg',1,'kf-cfg-v1',convert_to('PORT=8080','UTF8'),'utf8')`); err != nil {
@@ -92,10 +93,7 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	}
 	for _, ver := range []string{"1.0.0", "2.0.0"} {
 		body := []byte("release-payload-" + ver)
-		if _, err := mainDB.Exec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES($1,'main','main','release','demo-svc',$2,'demo.bin',$3,octet_length($4::bytea),'inline','inline://'||$1,'Release',$4::bytea)`,
-			"kf-art-"+ver, ver, releaseHash(body), body); err != nil {
-			t.Fatal(err)
-		}
+		testkit.SeedArtifact(t, mainDB, testkit.Artifact{ID: "kf-art-" + ver, Env: "main", Name: "demo-svc", Version: ver, Filename: "demo.bin", Content: body})
 	}
 
 	releasesURL := testNativeAPI + "/environments/main/releases"
@@ -151,7 +149,7 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 
 // 关键流程 4：生产环境直发，只要求确认环境名称
 func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{LegacyAppID: "keyflow-change"})
+	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
 	const prodEnvName = "变更关键流程生产环境"
@@ -174,21 +172,18 @@ func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
 ('kf-prod-2',$1,'prod-node-2','192.0.2.62',$3)`, envID, releaseHash([]byte(tok1)), releaseHash([]byte(tok2))); err != nil {
 		t.Fatal(err)
 	}
-	envDB, err := s.OpenEnvironmentDB(t.Context(), envID)
+	envDB, err := s.Envs.Open(t.Context(), envID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES('kf-prod-cfg',$1,$1,'production','prod-cfg','release',1)`, envID); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,group_name,file_name,file_kind,current_version) VALUES('kf-prod-cfg',$1,'production','prod-cfg','release',1)`, envID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('kf-prod-cfg',1,'kf-prod-cfg-1',convert_to('ENV=prod','UTF8'),'utf8')`); err != nil {
 		t.Fatal(err)
 	}
 	body := []byte("production-binary-v1")
-	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body) VALUES('kf-prod-art',$1,$1,'release','core-api','1.0.0','core-api',$2,octet_length($3::bytea),'inline','inline://kf-prod-art','Release',$3::bytea)`,
-		envID, releaseHash(body), body); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "kf-prod-art", Env: envID, Name: "core-api", Version: "1.0.0", Filename: "core-api", Content: body})
 
 	// 生产环境可以直接发布，但必须提供与环境名称一致的 confirmEnvironment
 	releasesURL := testNativeAPI + "/environments/" + envID + "/releases"

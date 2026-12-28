@@ -206,7 +206,6 @@ export const executeKernelAction = (
 
 export interface OpsScript {
   id: string
-  appId: string
   paramRules: Record<string, string>
   scriptName: string
   scriptDesc: string

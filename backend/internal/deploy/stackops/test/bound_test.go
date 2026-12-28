@@ -74,8 +74,8 @@ func setup(t *testing.T) *fixture {
     UPDATE env_environments SET name='Main',environment_class='development';
     INSERT INTO node_agents(id,environment_id,name,address,token_hash)
         SELECT 'node-'||i,'main','host-'||i,'192.0.2.'||i,'fixture' FROM generate_series(1,3)i;
-    INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
-        VALUES ('script-demo','app-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
+    INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+        VALUES ('script-demo','demo','shell','SYNTHETIC',encode(sha256('SYNTHETIC'::bytea),'hex'),'approved','runner','{"zone":".*"}',7);
     INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES ('run','main','template','tpl-demo','operator','succeeded');
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
         SELECT 'step','run','install','script','succeeded',jsonb_build_object('hosts',jsonb_build_array('host-1','host-2'),'scriptName','demo','scriptDigest',sha256) FROM ops_scripts;
@@ -85,8 +85,8 @@ func setup(t *testing.T) *fixture {
         SELECT 'target-'||i,'run',CASE WHEN i=3 THEN 'aux' ELSE 'step' END,'host','host-'||i,'succeeded',1,'basic:main:t-'||i FROM generate_series(1,3)i;
     INSERT INTO exec_attempts(id,target_id,step_id,run_id,attempt_no,external_ref,status,idempotency_key)
         SELECT 'attempt-'||id,id,step_id,run_id,1,external_ref,status,'attempt-'||id FROM exec_targets;
-    INSERT INTO ops_jobs(job_oid,appid,four_name,created_by,status,timeout,apply_type)
-        SELECT 'job-'||i,'app-demo','run','execution-kernel','success',300,0 FROM generate_series(1,3)i;
+    INSERT INTO ops_jobs(job_oid,four_name,created_by,status,timeout,apply_type)
+        SELECT 'job-'||i,'run','execution-kernel','success',300,0 FROM generate_series(1,3)i;
     INSERT INTO ops_tasks(id,job_oid,task_type) SELECT 'kernel-task-'||i,'job-'||i,'runscript' FROM generate_series(1,3)i;
     INSERT INTO ops_basic_jobs(job,kind,requester,deadline,parameters,fingerprint)
         SELECT 'job-'||substr(t.id,8),'runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
@@ -101,14 +101,10 @@ func setup(t *testing.T) *fixture {
 		}
 		return httpx.Actor{ID: f.actor, Role: role, SubjectType: "user"}, true
 	}
-	open := func(context.Context, string) (*sql.DB, string, error) { return f.db, "app-demo", nil }
-	api.NewService(api.Options{Routes: routes, ControlDB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
-	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, LegacyProject: func() string { return "main" },
-		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
-		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
-		OpenEnvScope: func(context.Context, string) (stackops.EnvScope, func(), error) {
-			return stackops.EnvScope{DB: f.db, AppID: "app-demo", Service: f.svc}, func() {}, nil
-		}, RunNodeServiceCheck: f.intercept}
+	open := func(context.Context, string) (*sql.DB, error) { return f.db, nil }
+	api.NewService(api.Options{Routes: routes, DB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
+	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, OpenEnvDB: open, RunNodeServiceCheck: f.intercept,
+		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx}
 	f.svc.RegisterRoutes(f.mux)
 	rev := sampleproduct.SaveTemplate(t, f.db, demoTemplate("v1")).Revision
 	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_build_object('templateId','tpl-demo','templateVersion','v1','templateRevision',$1::text)`, rev)
@@ -132,7 +128,7 @@ func (f *fixture) intercept(ctx context.Context, env, actor string, def observe.
 	for i, node := range hosts {
 		targets = append(targets, exec.Target{HostID: node, HostName: fmt.Sprintf("host-%d", i+1), Address: fmt.Sprintf("192.0.2.%d", i+1)})
 	}
-	if err = b.PrepareDispatch(ctx, tx, env, "app-demo", actor, id, def, targets); err != nil {
+	if err = b.PrepareDispatch(ctx, tx, env, actor, id, def, targets); err != nil {
 		return zero, err
 	}
 	if err = tx.Rollback(); err != nil {

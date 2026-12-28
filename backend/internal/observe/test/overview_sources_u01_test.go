@@ -33,7 +33,7 @@ func TestOverviewAgentDispatchU01Postgres(t *testing.T) {
 	if run.ID == "" || run.Kind != execution.KindOpsJob {
 		t.Fatal("missing accepted job")
 	}
-	engine := h.Server.ExecutionService()
+	engine := h.Server.Execution
 	deadline := time.Now().Add(30 * time.Second)
 	for !execution.IsTerminalStatus(run.Status) && time.Now().Before(deadline) {
 		if _, err := engine.AdvanceRun(t.Context(), run.ID); err != nil {
@@ -52,7 +52,7 @@ func TestOverviewAgentDispatchU01Postgres(t *testing.T) {
 		t.Fatalf("dispatch status=%s finished=%t", run.Status, run.FinishedAt != nil)
 	}
 	agent := h.Agents[0]
-	data, err := os.ReadFile(filepath.Join(agent.ExchangeDir, h.EnvServer().LegacyAppID(), name))
+	data, err := os.ReadFile(filepath.Join(agent.ExchangeDir, h.EnvID, name))
 	if err != nil || string(data) != content {
 		t.Fatalf("agent content mismatch, err=%v", err)
 	}
@@ -77,10 +77,10 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,created_at,started_at)
  SELECT 'batch-'||n, $1, 'ops_job', 'same-object', CASE WHEN n<=500 THEN 'succeeded' ELSE 'failed' END,
  $2::timestamptz - interval '20 days', $2 FROM generate_series(1,503) n`, env, when)
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date,start_time)
- SELECT 'job-'||n,'app','success',60,0,$1::timestamp - interval '20 days',$1 FROM generate_series(1,501) n`, when)
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date)
- VALUES('no-start','app','timed_out',60,0,$1)`, when)
+		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,status,timeout,apply_type,created_date,start_time)
+ SELECT 'job-'||n,'success',60,0,$1::timestamp - interval '20 days',$1 FROM generate_series(1,501) n`, when)
+		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,status,timeout,apply_type,created_date)
+ VALUES('no-start','timed_out',60,0,$1)`, when)
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at)
  VALUES('no-start',$1,'ops_job','pending',$2)`, env, when)
 		ov, _ := u01GetOverview(t, h, env, "")
@@ -120,8 +120,8 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		u01Exec(t, h.DB, `INSERT INTO observe_check_results(run_id,attempt,verdict) VALUES('manual',1,'failed'),('manual',2,'passed')`)
 		// Node-side checks and model transports create jobs under the user,
 		// whereas separate stack commands are independent executions.
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_by,created_date,four_name)
- SELECT id,'app','fail',60,0,'initial-admin',$1,'manual' FROM unnest(ARRAY['check-job','model-script','model-file','cmd']) id`, when)
+		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,status,timeout,apply_type,created_by,created_date,four_name)
+ SELECT id,'fail',60,0,'initial-admin',$1,'manual' FROM unnest(ARRAY['check-job','model-script','model-file','cmd']) id`, when)
 		u01Exec(t, db, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('check-job','runscript','{}','admin','service-check-v1/manual/test/1',now()),
  ('model-script','runscript','{"modelScript":{}}','admin','model-script-v1/a',now()),
@@ -184,8 +184,8 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, env, "stack-ok", execution.KindTemplate, "", "succeeded", start.UTC())
 		u01SeedExecRun(t, h.DB, env, "stack-failed", execution.KindTemplate, "", "failed", start)
 		u01SeedExecRun(t, h.DB, env, "stack-manual", execution.KindTemplate, "", "manual_intervention", start)
-		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,appid,status,timeout,apply_type,created_date)
- VALUES('ops-utc','app','success',60,0,$1)`, start.UTC())
+		u01Exec(t, db, `INSERT INTO ops_jobs(job_oid,status,timeout,apply_type,created_date)
+ VALUES('ops-utc','success',60,0,$1)`, start.UTC())
 		ov, _ := u01GetOverview(t, h, env, "days=14&timezone="+zone)
 		u01AssertDay(t, "14d exact start", u01DayIndex(ov.Days), start.Format(time.DateOnly), 5, 2, 2)
 		if total, done, failed := u01SumDays(ov.Days); total != 5 || done != 2 || failed != 2 {

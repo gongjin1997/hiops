@@ -1,86 +1,55 @@
-// Package sqlfiles exposes read-only metadata for the delivery and kit
-// SQL readers. A reference identifies a logical key, not frozen bytes.
+// Package sqlfiles lets a template author pick the SQL file of a database step:
+// from the delivery file library of the environment, or from the files of a
+// product version. A picked file is a reference, its bytes may change later.
 package sqlfiles
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/recordformat"
-	"path"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/deploy/sqlstep"
-	"hiops/internal/environment"
-	"hiops/internal/httpx"
+	"hiops/internal/delivery/library"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/objectstore"
 )
 
 const (
-	prefix   = "s3://" + objectstore.NativeBucket + "/"
-	root     = "/" + objectstore.NativeBucket + "/"
-	maxBytes = 4 << 20
+	maxBytes     = 4 << 20
+	maxReference = 512
 )
 
 var (
 	ErrDenied      = errors.New("需要交付成员权限")
-	ErrUnavailable = errors.New("原生 SQL 来源不可用")
+	ErrUnavailable = errors.New("SQL 文件不可用")
 )
 
-// Native is injected by the application which owns the open environment.
-// No storage object, client, endpoint or credentials cross this boundary.
-type Native func(env string, db *sql.DB, app string) bool
-
+// Source reads the files of one environment for one user.
 type Source struct {
-	DB              *sql.DB
-	Env, App, Actor string
-	Native          Native
+	DB         *sql.DB
+	Env, Actor string
 }
 
-// ObjectReference recognizes the dispatcher's object forms, including the
-// aliases which otherwise could reinterpret a user-provided string as a key.
-func ObjectReference(file string) bool {
-	return strings.HasPrefix(file, "s3://") || (strings.HasPrefix(file, httpx.LegacyStoreScheme) || strings.HasPrefix(file, recordformat.V1().Reference.Object)) || strings.Contains(file, ":S3File:")
-}
+// LibraryReference reports whether file is meant as a file of the library. A
+// path below the kit directory never contains a colon.
+func LibraryReference(file string) bool { return strings.Contains(file, ":") }
 
-// Relative keys must round-trip literally through loadSQLToolSource. In
-// particular its :S3File: branch takes precedence over the explicit bucket.
 func validKey(key string) bool {
-	if len(path.Base(key)) <= len(".sql") || !utf8.ValidString(key) || utf8.RuneCountInString(prefix+key) > 512 || !strings.HasSuffix(strings.ToLower(key), ".sql") ||
-		strings.ContainsAny(key, "\\:?#%@=") || strings.Contains(key, "${") || sqlstep.HasParentPathSegment(key) ||
-		strings.IndexFunc(key, unicode.IsControl) >= 0 || strings.IndexFunc(key, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) >= 0 {
-		return false
-	}
-	for part := range strings.SplitSeq(key, "/") {
-		if part == "" || part == "." || part == ".." || strings.TrimSpace(part) != part {
-			return false
-		}
-	}
-	return true
+	return library.ValidKey(key) && strings.HasSuffix(strings.ToLower(key), ".sql") && !strings.Contains(key, "${") &&
+		utf8.RuneCountInString(library.Scheme+key) <= maxReference
 }
 
+// Key returns the library key a step refers to.
 func Key(file string) (string, bool) {
-	key, ok := strings.CutPrefix(file, prefix)
+	key, ok := strings.CutPrefix(file, library.Scheme)
 	return key, ok && validKey(key)
 }
 
-func (s Source) authorize(ctx context.Context, tx *sql.Tx, write bool) error {
-	if err := s.checkMember(ctx, tx, write); err != nil {
-		return err
-	}
-	return s.available(ctx, tx)
-}
-
-// checkMember is shared by the two SQL file selectors. Each verifies
-// its own storage binding only after this membership and permission gate.
 func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
-	if s.Env == "" || s.App == "" || s.Actor == "" {
+	if s.Env == "" || s.Actor == "" {
 		return ErrDenied
 	}
 	for _, grant := range []string{perm.PermDeployTemplateWrite, perm.PermDeliveryProjectRead} {
@@ -111,69 +80,40 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	return nil
 }
 
-func (s Source) available(ctx context.Context, tx *sql.Tx) error {
-	if s.Native == nil || !s.Native(s.Env, s.DB, s.App) {
-		return ErrUnavailable
-	}
-	// Reject external overrides even if broken configuration would cause a
-	// resolver to fall back. Never read integration settings or secret data.
-	var available bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-  SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema()
- ) AND NOT EXISTS (
-  SELECT FROM env_integrations WHERE scope IN ($1,$2) AND kind=$3 AND enabled
- )`, s.Env, environment.IntegrationScopePlatform, environment.IntegrationKindObjectStore).Scan(&available)
-	if err != nil {
-		return err
-	}
-	if !available {
-		return ErrUnavailable
-	}
-	return nil
-}
+// usable selects files a database step can run: named like validKey asks for,
+// not empty, at most $1 bytes and without a zero byte. $2 is the longest key.
+const usable = `lower(right(key,4))='.sql' AND length(key)<=$2 AND strpos(key,'${')=0
+ AND CASE WHEN octet_length(contents) BETWEEN 1 AND $1 THEN position(decode('00','hex') IN contents)=0 ELSE false END`
 
-// Check the real byte length and digest inside PostgreSQL. Neither listing
-// nor saving sends the object body to the API process.
-const eligible = `CASE WHEN octet_length(contents) BETWEEN 1 AND $2
- THEN sha256=sha256(contents) AND position(decode('00','hex') in contents)=0 ELSE false END`
+const maxKey = maxReference - len(library.Scheme)
 
-// CheckWrites is called inside the existing template transaction, after the
-// model lock. A missing object, wrong app and stale metadata are indistinguishable.
+// CheckWrites runs in the transaction that saves a template. The error belongs
+// to the key at the returned index.
 func (s Source) CheckWrites(ctx context.Context, tx *sql.Tx, keys []string) (int, error) {
-	if len(keys) == 0 {
-		return 0, nil
-	}
-	if err := s.authorize(ctx, tx, true); err != nil {
+	if err := s.checkMember(ctx, tx, true); err != nil {
 		return 0, err
 	}
-	paths := make([]string, len(keys))
-	for i, key := range keys {
-		if !validKey(key) {
-			return i, ErrUnavailable
-		}
-		paths[i] = root + key
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT pathname FROM software_transfer_files WHERE appid=$1 AND pathname=ANY($3::text[]) AND `+eligible+` ORDER BY pathname FOR SHARE`, s.App, maxBytes, pq.Array(paths))
+	rows, err := tx.QueryContext(ctx, `SELECT key FROM delivery_files WHERE key=ANY($3::text[]) AND `+usable+` ORDER BY key FOR SHARE`,
+		maxBytes, maxKey, pq.Array(keys))
 	if err != nil {
 		return 0, err
 	}
 	defer rows.Close()
 	found := make(map[string]bool, len(keys))
 	for rows.Next() {
-		var path string
-		if err = rows.Scan(&path); err != nil {
+		var key string
+		if err = rows.Scan(&key); err != nil {
 			return 0, err
 		}
-		found[path] = true
+		found[key] = true
 	}
 	if err = rows.Err(); err != nil {
 		return 0, err
 	}
-	for i, path := range paths {
-		if !found[path] {
+	for i, key := range keys {
+		if !found[key] {
 			return i, ErrUnavailable
 		}
 	}
-	// A transfer row may itself have been locked while the override changed.
-	return 0, s.available(ctx, tx)
+	return 0, nil
 }

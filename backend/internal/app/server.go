@@ -8,51 +8,21 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb/definition"
-	"hiops/internal/cmdb/host"
-	"hiops/internal/cmdb/masterdata"
-	"hiops/internal/cmdb/region"
-	"hiops/internal/cmdb/topology"
-	"hiops/internal/configcenter"
-	"hiops/internal/delivery/engineering"
-	"hiops/internal/delivery/k8s"
-	"hiops/internal/delivery/parameter"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/delivery/workflow"
-	deployapi "hiops/internal/deploy/api"
-	"hiops/internal/deploy/apicall"
-	depstack "hiops/internal/deploy/stack"
-	"hiops/internal/deploy/stackops"
-	"hiops/internal/envapi"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
-	"hiops/internal/flow"
-	"hiops/internal/gateway"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/password"
-	"hiops/internal/iam/perm"
-	"hiops/internal/node"
-	"hiops/internal/node/enroll"
-	"hiops/internal/node/inspect"
-	"hiops/internal/notification"
-	"hiops/internal/objectstore"
-	"hiops/internal/observe"
-	"hiops/internal/openapi"
-	"hiops/internal/ops"
-	"hiops/internal/ops/executions"
-	"hiops/internal/ops/jobsapi"
 	"hiops/internal/outbound"
-	"hiops/internal/release"
 	"hiops/internal/schema"
 	"hiops/internal/software"
 	"hiops/internal/store"
@@ -60,85 +30,42 @@ import (
 )
 
 type Options struct {
-	EnrollmentAgentBinary     string
-	SoftwarePackageRoot       string
-	SoftwareStageDir          string
-	Upgrade                   upgrade.Source
-	EnvironmentDSN            string
-	Delivery                  wire.Options
-	ConfigCenter              configcenter.Options
-	ConfigEnvironmentWorkKeys map[string]string
-	AuditSigner               *auditpkg.AuditSigner
-	LegacyProject             string
-	LegacyAppID               string
-	AdminPassword             string
-	SecureCookie              bool
-	StrictCSRF                bool
-	GatewayUpstreamTLS        *tls.Config
+	// DSN reaches the database that New gets. The server opens a pool for each
+	// environment with it and listens for new work.
+	DSN                   string
+	EnrollmentAgentBinary string
+	SoftwarePackageRoot   string
+	SoftwareStageDir      string
+	Upgrade               upgrade.Source
+	Delivery              wire.Options
+	AuditSigner           *auditpkg.AuditSigner
+	AdminPassword         string
+	SecureCookie          bool
+	StrictCSRF            bool
+	GatewayUpstreamTLS    *tls.Config
 }
 
+// Server wires the services of all domains to one database. The services in
+// its fields keep state; the others are built where they are used.
 type Server struct {
-	legacyRoot             *Server
-	autoBoundDelivery      bool
-	scopeMu                sync.Mutex
-	scopesClosed           bool
-	scopes                 map[string]*legacyEnvironment
-	openingScopes          map[string]*environmentOpen
-	environmentConnections store.EnvironmentConnections
-	DB                     *sql.DB
-	options                Options
-	iamSvc                 *iam.Service
-	execSvc                *execution.Service
-	verSvc                 *version.Service
-	siteSvc                *site.Service
-	wfSvc                  *workflow.Service
-	routesOnce             sync.Once
-	routes                 *httpx.RouteRegistry
-	handlerOnce            sync.Once
-	handler                http.Handler
-	stageArtifactDownloads atomic.Int64
-}
+	DB      *sql.DB
+	options Options
+	Envs    *store.Environments
+	Routes  *httpx.RouteRegistry
 
-// StageArtifactDownloadsForTest returns the total number of product-version stage artifact
-// downloads served to hiops-agent nodes (used for B02 idempotent retry verification).
-func (s *Server) StageArtifactDownloadsForTest() int64 {
-	if s == nil {
-		return 0
-	}
-	return s.platformServer().stageArtifactDownloads.Load()
-}
+	IAM       *iam.Service
+	Versions  *version.Service
+	Sites     *site.Service
+	Execution *execution.Service
+	Workflows *workflow.Service
 
-// ResetStageArtifactDownloadsForTest resets the stage artifact download counter.
-func (s *Server) ResetStageArtifactDownloadsForTest() {
-	if s == nil {
-		return
-	}
-	s.platformServer().stageArtifactDownloads.Store(0)
-}
-
-func (options *Options) ConfigureConfigEnvironmentWorkKeys(raw string) error {
-	keys, err := environment.ParseConfigEnvironmentWorkKeys(raw)
-	if err != nil {
-		return err
-	}
-	if keys != nil {
-		options.ConfigEnvironmentWorkKeys = keys
-	}
-	return options.bindInstalledConfigWorkKey()
-}
-
-func (options *Options) bindInstalledConfigWorkKey() error {
-	return environment.BindInstalledConfigWorkKey(options.LegacyProject, store.InstalledEnvironment, &options.ConfigCenter.WorkKey, options.ConfigEnvironmentWorkKeys)
-}
-
-func (s *Server) environmentConfigWorkKey(id string) string {
-	root := s.platformServer()
-	return environment.ConfigWorkKeyForEnvironment(root.LegacyProject(), id, root.options.ConfigCenter.WorkKey, root.options.ConfigEnvironmentWorkKeys)
+	handlerOnce sync.Once
+	handler     http.Handler
 }
 
 func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
-	if err := options.bindInstalledConfigWorkKey(); err != nil {
-		return nil, err
+	if options.DSN == "" {
+		return nil, errors.New("缺少数据库连接地址")
 	}
 	if options.AuditSigner != nil {
 		auditpkg.SetActiveAuditSigner(options.AuditSigner)
@@ -150,30 +77,18 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	outbound.SetOutboundPolicyProvider(func(c context.Context) outbound.OutboundPolicy {
 		return environment.ReadOutboundPolicy(c, db)
 	})
-	s := &Server{DB: db, options: options}
-	iamSvc, err := iam.NewService(db, options.SecureCookie, s.LegacyProject)
+	outbound.SetPlatformRegisteredProvider(func(c context.Context, purpose string) []string {
+		return environment.PlatformRegisteredEndpoints(c, db, purpose)
+	})
+	s, err := assemble(db, options)
 	if err != nil {
 		return nil, err
 	}
-	iamSvc.CredentialKey = options.Delivery.CredentialKey
-	iamSvc.StrictCSRF = options.StrictCSRF
-	iamSvc.ExternalURL = func(c context.Context) string {
-		return environment.ReadExternalURL(c, db)
-	}
-	s.iamSvc = iamSvc
-	s.bindDeliveryLibrary()
-	startupPlatformEndpoints := map[string][]string{}
-	if ep := strings.TrimSpace(options.Delivery.Storage.Endpoint); ep != "" {
-		startupPlatformEndpoints["object_store"] = append(startupPlatformEndpoints["object_store"], ep)
-	}
-	outbound.SetPlatformRegisteredProvider(func(c context.Context, purpose string) []string {
-		return environment.PlatformRegisteredEndpoints(c, db, purpose, startupPlatformEndpoints)
-	})
-	if err = initialize(ctx, db, func(tx *sql.Tx) error { return s.seed(ctx, tx) }); err != nil {
+	if err = initialize(ctx, db, func(tx *sql.Tx) error { return seed(ctx, tx, options.AdminPassword) }); err != nil {
 		return nil, err
 	}
 	environment.SyncRuntimeSettingsFromDB(ctx, db)
-	if cleaned, cerr := s.ProductVersionService().CleanupStaleImports(ctx); cerr != nil {
+	if cleaned, cerr := s.Versions.CleanupStaleImports(ctx); cerr != nil {
 		slog.Warn("cleanup stale product version imports failed", "error", cerr)
 	} else if cleaned > 0 {
 		slog.Info("cleaned up stale importing product versions on startup", "count", cleaned)
@@ -181,549 +96,43 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 	return s, nil
 }
 
-// seed adds what a started server needs in the database: the first
-// administrator, the first environment and the templates bundled with product
-// versions.
-func (s *Server) seed(ctx context.Context, tx *sql.Tx) error {
+// assemble builds the services. It does not use the database.
+func assemble(db *sql.DB, options Options) (*Server, error) {
+	iamSvc, err := iam.NewService(db, options.SecureCookie)
+	if err != nil {
+		return nil, err
+	}
+	iamSvc.CredentialKey = options.Delivery.CredentialKey
+	iamSvc.StrictCSRF = options.StrictCSRF
+	iamSvc.ExternalURL = func(ctx context.Context) string { return environment.ReadExternalURL(ctx, db) }
+	s := &Server{DB: db, options: options, Envs: store.NewEnvironments(db, options.DSN), IAM: iamSvc}
+	s.Routes = httpx.NewRouteRegistry(iamSvc.AuthorizeMiddleware)
+	iamSvc.Routes = s.Routes
+	s.Versions = s.newVersionService()
+	s.Sites = s.newSiteService()
+	s.Execution = s.newExecutionService()
+	s.Workflows = s.newWorkflowService()
+	return s, nil
+}
+
+// seed adds the first administrator and the first environment to a new
+// database.
+func seed(ctx context.Context, tx *sql.Tx, adminPassword string) error {
 	var exists bool
-	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM iam_users WHERE is_admin)").Scan(&exists); err != nil || exists {
 		return err
 	}
-	if !exists {
-		if !iam.ValidPassword(s.options.AdminPassword) {
-			return errors.New("首次启动请通过 HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE 配置管理员口令（12 至 72 字节）")
-		}
-		hash, err := password.Hash(s.options.AdminPassword)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES ('initial-admin','admin','平台管理员',$1,true)", hash); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "INSERT INTO env_environments(id,name) VALUES ('main','默认环境')"); err != nil {
-			return err
-		}
-		if _, _, err = prepareEnvironmentStorage(ctx, tx, "main"); err != nil {
-			return err
-		}
-		if err = iam.SetUserEnvLevelTx(ctx, tx, "main", "initial-admin", perm.LevelManage); err != nil {
-			return fmt.Errorf("授予初始环境管理级别失败：%w", err)
-		}
-		if err = auditpkg.Record(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
-			return err
-		}
+	if !iam.ValidPassword(adminPassword) {
+		return errors.New("首次启动请通过 HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE 配置管理员口令（12 至 72 字节）")
 	}
-	if err := s.backfillBundledVersionTemplatesTx(ctx, tx); err != nil {
-		return fmt.Errorf("同步产品版本自带模板失败：%w", err)
-	}
-	return nil
-}
-
-func (s *Server) bindDeliveryLibrary() {
-	o := &s.options.Delivery
-	st := o.Storage
-	// An explicitly injected test object store must report its own errors.
-	if st.IsNative() || st.Endpoint != "" || st.DefaultBucket != "" || st.AccessKey != "" || st.SecretKey != "" {
-		return
-	}
-	root := s.platformServer()
-	envID := s.LegacyProject()
-	credKey := root.options.Delivery.CredentialKey
-	if credKey == "" {
-		credKey = o.CredentialKey
-	}
-	resolver := func(ctx context.Context, tx *sql.Tx) (objectstore.ObjectStore, bool) {
-		if tx != nil && s.DB == root.DB {
-			return environment.ResolveObjectStore(ctx, tx, credKey, envID)
-		}
-		return environment.ResolveObjectStore(ctx, root.DB, credKey, envID)
-	}
-	if o.VersionSourceDir != "" || o.VersionSourceBucket != "" {
-		o.Storage = (objectstore.ObjectStore{}).WithResolver(resolver)
-		return
-	}
-	s.autoBoundDelivery = true
-	o.Storage = objectstore.Native(s.DB, s.LegacyAppID()).WithResolver(resolver)
-	o.VersionSourceBucket = o.Storage.DefaultBucket
-}
-
-// RegisteredAPIRoutes returns the server's declared /api/v1 routes.
-func (s *Server) RegisteredAPIRoutes() []httpx.RouteSpec {
-	if s.routes == nil {
-		return nil
-	}
-	return s.routes.Specs()
-}
-
-// Startup recovery may create the version service before the HTTP mux.
-// All cached services must capture the same registry that the mux will use.
-func (s *Server) initAPIRoutes(iamSvc *iam.Service) {
-	s.routesOnce.Do(func() {
-		s.routes = httpx.NewRouteRegistry(iamSvc.AuthorizeMiddleware)
-	})
-}
-
-func (s *Server) NodeService() *node.Service {
-	root := s.platformServer()
-	var rootNode *node.Service
-	if root != s {
-		rootNode = root.NodeService()
-	}
-	return &node.Service{
-		DB:      s.DB,
-		RootDB:  root.DB,
-		Root:    rootNode,
-		IAM:     s.IAMService(),
-		Release: s.ReleaseService(),
-		Routes:  s.routes,
-
-		EnrollmentAgentBinary: s.options.EnrollmentAgentBinary,
-		LegacyProject:         s.LegacyProject,
-		LegacyAppID:           s.LegacyAppID,
-		OpenScopedDB: func(ctx context.Context, env string) (*sql.DB, error) {
-			scoped, err := root.legacyEnvironment(ctx, env)
-			if err != nil {
-				return nil, err
-			}
-			return scoped.db, nil
-		},
-	}
-}
-
-func (s *Server) OpsService() *ops.Service {
-	root := s.platformServer()
-	credKey := root.options.Delivery.CredentialKey
-	if credKey == "" {
-		credKey = s.options.Delivery.CredentialKey
-	}
-	return &ops.Service{
-		DB:            s.DB,
-		RootDB:        root.DB,
-		CredentialKey: credKey,
-
-		LegacyAppID: s.LegacyAppID,
-		OpenScopedEnv: func(ctx context.Context, env string) (*sql.DB, string, error) {
-			scoped, err := root.legacyEnvironment(ctx, env)
-			if err != nil {
-				return nil, "", err
-			}
-			return scoped.db, scoped.server.LegacyAppID(), nil
-		},
-		SendStageArtifact: root.sendKernelStageArtifact,
-	}
-}
-
-func (s *Server) ExpireBasicJobs(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
+	hash, err := password.Hash(adminPassword)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return target.OpsService().ExpireBasicJob(ctx)
-}
-
-func (s *Server) EnvironmentService() *environment.Service {
-	root := s.platformServer()
-	return &environment.Service{
-		DB:             s.DB,
-		RootDB:         root.DB,
-		IAM:            s.IAMService(),
-		Routes:         s.routes,
-		EnvironmentDSN: s.options.EnvironmentDSN,
-		Delivery:       s.options.Delivery,
-		LegacyProject:  s.LegacyProject,
-		LegacyAppID:    s.LegacyAppID,
-		RootDeliveryOptions: func() wire.Options {
-			return root.options.Delivery
-		},
-		OpenScopedDelivery: func(ctx context.Context, env string) (*sql.DB, string, wire.Options, error) {
-			scoped, err := root.legacyEnvironment(ctx, env)
-			if err != nil {
-				return nil, "", wire.Options{}, err
-			}
-			return scoped.server.DB, scoped.server.LegacyAppID(), scoped.server.options.Delivery, nil
-		},
-		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
-			func(ctx context.Context, tx *sql.Tx, envID string) error {
-				if _, _, err := prepareEnvironmentStorage(ctx, tx, envID); err != nil {
-					return err
-				}
-				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "system")
-			},
-		},
+	if err = iam.CreateFirstAdminTx(ctx, tx, "admin", "平台管理员", hash, false); err != nil {
+		return err
 	}
-}
-
-func (s *Server) IAMService() *iam.Service {
-	if s.legacyRoot == nil && s.iamSvc != nil {
-		return s.iamSvc
-	}
-	if root := s.platformServer(); root != nil && root.iamSvc != nil {
-		return root.iamSvc.WithScope(s.DB, s.options.SecureCookie, s.LegacyProject)
-	}
-	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, s.LegacyProject)
-	return svc
-}
-
-func (s *Server) EngineeringService() *engineering.Service {
-	return &engineering.Service{DB: s.DB, LegacyAppID: s.LegacyAppID, ObserveService: s.ObserveService}
-}
-
-func (s *Server) runNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
-	target, cleanup, err := s.openStackOpsScope(ctx, project)
-	if err != nil {
-		return observe.CheckRun{}, err
-	}
-	defer cleanup()
-	return target.EngineeringService().RunNodeServiceCheck(ctx, project, actor, def, targetHosts, triggerType, triggerRef)
-}
-
-func (s *Server) openStackOpsScope(ctx context.Context, project string) (*Server, func(), error) {
-	root := s.platformServer()
-	if project == "" {
-		project = root.LegacyProject()
-	}
-	if root.options.EnvironmentDSN == "" && project == root.LegacyProject() {
-		return root, func() {}, nil
-	}
-	scoped, err := root.legacyEnvironment(ctx, project)
-	if err != nil {
-		return nil, nil, err
-	}
-	return scoped.server, func() {}, nil
-}
-
-func (s *Server) auditPlatformEvent(ctx context.Context, project, actor, action, target string) error {
-	return auditpkg.RecordEnvSimple(ctx, s.platformServer().DB, project, actor, action, target)
-}
-
-func (s *Server) StackOpsService() *stackops.Service {
-	root := s.platformServer()
-	return &stackops.Service{
-		DB:            s.DB,
-		RootDB:        root.DB,
-		Routes:        s.routes,
-		LegacyProject: s.LegacyProject,
-		ProjectAuth:   s.IAMService().Project,
-		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, func(), error) {
-			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
-			if err != nil {
-				return stackops.EnvScope{}, nil, err
-			}
-			return stackops.EnvScope{
-				DB:      scoped.DB,
-				AppID:   scoped.LegacyAppID(),
-				Service: scoped.StackOpsService(),
-			}, cleanup, nil
-		},
-		OpsService:             s.OpsService,
-		RunNodeServiceCheck:    s.runNodeServiceCheck,
-		AuditPlatformEvent:     s.auditPlatformEvent,
-		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
-		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
-		SharedParamKeys:        deployapi.StackOpsParamKeys,
-		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
-		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
-		RecordExternalChange:   root.SiteService().RecordExternalChangeIfTracked,
-	}
-}
-
-func (s *Server) ReleaseService() *release.Service {
-	return &release.Service{
-		DB: s.DB,
-
-		Routes:              s.routes,
-		SoftwarePackageRoot: s.options.SoftwarePackageRoot,
-		CredentialKey:       s.options.Delivery.CredentialKey,
-		ProjectAuth:         s.IAMService().Project,
-		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {
-			s.NodeService().RecordReleaseAgentInventory(w, r)
-		},
-		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
-			inFlight, err := node.NodeLifecycleInFlight(ctx, tx, nodeID)
-			if err != nil || inFlight {
-				return inFlight, err
-			}
-			return enroll.ProvisionInFlight(ctx, tx, nodeID)
-		},
-		RequireHosts: func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error {
-			return node.RequireHostsInEnvironment(ctx, tx, envID, hosts)
-		},
-		OpenObjectStoreArtifact: s.platformServer().openObjectStoreArtifact,
-		RecordInventoryChangeTx: func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error {
-			return s.SiteService().RecordExternalChangeIfTrackedTx(ctx, tx, envID, targetKey, sourceKind, runID, summary, actor)
-		},
-	}
-}
-
-func (s *Server) FlowService() *flow.Service {
-	return &flow.Service{
-		DB:          s.DB,
-		Routes:      s.routes,
-		ProjectAuth: s.IAMService().Project,
-		Releases:    s.ReleaseService(),
-	}
-}
-
-func (s *Server) GatewayService() *gateway.NativeService {
-	root := s.platformServer()
-	return &gateway.NativeService{
-		DB:        s.DB,
-		Routes:    s.routes,
-		TLSConfig: root.options.GatewayUpstreamTLS,
-		DefaultUpstreams: func(ctx context.Context, envID string) map[string]*url.URL {
-			return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
-		},
-		ProjectAuth: s.IAMService().Project,
-		WithEnvTx: func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error {
-			if environment == "" {
-				environment = root.LegacyProject()
-			}
-			appID := environment
-			if environment == root.LegacyProject() {
-				appID = root.LegacyAppID()
-			}
-			var namespace string
-			err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", environment).Scan(&namespace)
-			if errors.Is(err, sql.ErrNoRows) {
-				if !createIfMissing {
-					return gateway.ErrEnvNotInitialized
-				}
-				_, namespace, err = prepareEnvironmentStorage(ctx, tx, environment)
-				if err != nil {
-					return err
-				}
-			} else if err != nil {
-				return err
-			}
-			return store.WithEnvironmentScope(ctx, tx, namespace, func() error { return fn(appID) })
-		},
-	}
-}
-
-func (s *Server) ExecutionService() *execution.Service {
-	root := s.platformServer()
-	siteSvc := root.SiteService()
-	root.scopeMu.Lock()
-	defer root.scopeMu.Unlock()
-	if root.execSvc == nil {
-		reg := execution.NewRegistry()
-		execution.RegisterBuiltins(reg, root.buildExecutionAdapter())
-		reg.MustRegister(&apicall.Platform{DB: root.DB, Key: root.options.Delivery.CredentialKey, MainEnv: root.LegacyProject(), MainApp: root.LegacyAppID(), Send: apicall.SendHTTPS})
-		reg.Register(&k8s.ContainerDeployExecutor{
-			DB:                root.DB,
-			CredentialKey:     root.options.Delivery.CredentialKey,
-			SiteService:       siteSvc,
-			LoadParamSnapshot: root.snapshotParams,
-		})
-		root.execSvc = execution.NewService(execution.Options{
-			DB:          root.DB,
-			Registry:    reg,
-			Routes:      root.routes,
-			ProjectAuth: root.IAMService().Project,
-			OnTargetTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run, step execution.Step, target execution.Target) error {
-				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {
-					return root.WorkflowService().ApplyTargetResultTx(ctx, tx, run, step, target)
-				}
-				// B09: record out-of-band host changes (deploy_stack / ops_job) against hosts tracked in delivery_live_inventory.
-				// Releases record theirs when the node reports, through the same site entry point.
-				if target.TargetKind == execution.TargetHost &&
-					target.Status != execution.StatusSkipped && target.Status != execution.StatusCancelled {
-					sourceKind := "ops_job"
-					if run.Kind == execution.KindTemplate {
-						sourceKind = "deploy_stack"
-					}
-					summary := strings.TrimSpace(run.Name)
-					if summary == "" {
-						summary = strings.TrimSpace(step.Name)
-					}
-					return siteSvc.RecordExternalChangeIfTrackedTx(ctx, tx, run.EnvID, target.TargetKey, sourceKind, run.ID, summary, run.Actor)
-				}
-				return nil
-			},
-			OnRunTerminal: func(ctx context.Context, tx *sql.Tx, run execution.Run) error {
-				if run.Kind == execution.KindDeliveryPlan || run.Kind == execution.KindDeliveryVerify {
-					return root.WorkflowService().ApplyRunTerminalTx(ctx, tx, run)
-				}
-				return nil
-			},
-		})
-	}
-	return root.execSvc
-}
-
-func (s *Server) ProductVersionService() *version.Service {
-	root := s.platformServer()
-	root.scopeMu.Lock()
-	defer root.scopeMu.Unlock()
-	if root.verSvc == nil {
-		iamSvc := root.IAMService()
-		root.initAPIRoutes(iamSvc)
-		root.verSvc = version.NewService(version.Options{
-			DB:                root.DB,
-			KitRoot:           root.options.Delivery.VersionSourceDir,
-			ArtifactStoreRoot: root.options.SoftwarePackageRoot,
-			Routes:            root.routes,
-			AccountAdmin:      iamSvc.AccountAdmin,
-			ActorAuth:         iamSvc.Actor,
-			ProjectAuth:       iamSvc.Project,
-			OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
-				target, err := root.OpenEnvironment(ctx, envID)
-				if err != nil {
-					return nil, "", err
-				}
-				return target.DB, target.LegacyAppID(), nil
-			},
-			OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
-				k8sErr := k8s.ProposeManifestsOnVersionImport(ctx, root.DB, pv, actorID)
-				tplErr := root.syncVersionTemplatesOnImport(ctx, pv, actorID)
-				return errors.Join(k8sErr, tplErr)
-			},
-			OnVersionEnvSync: func(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
-				return root.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID)
-			},
-		})
-	}
-	return root.verSvc
-}
-
-func (s *Server) SiteService() *site.Service {
-	root := s.platformServer()
-	verSvc := root.ProductVersionService()
-	root.scopeMu.Lock()
-	defer root.scopeMu.Unlock()
-	if root.siteSvc == nil {
-		iamSvc := root.IAMService()
-		root.siteSvc = site.NewService(site.Options{
-			DB:             root.DB,
-			CredentialKey:  root.options.Delivery.CredentialKey,
-			VersionService: verSvc,
-			PrecheckMaxAge: root.options.Delivery.PrecheckMaxAge,
-			Routes:         root.routes,
-			ProjectAuth:    iamSvc.Project,
-			OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
-				target, err := root.OpenEnvironment(ctx, envID)
-				if err != nil {
-					return nil, "", err
-				}
-				return target.DB, target.LegacyAppID(), nil
-			},
-			GroupHosts: func(ctx context.Context, envID string) (map[string][]string, error) {
-				target, err := root.OpenEnvironment(ctx, envID)
-				if err != nil {
-					return nil, err
-				}
-				return definition.GroupHosts(ctx, target.DB, envID)
-			},
-		})
-		root.siteSvc.OnSitePlanSaved = func(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {
-			if len(bindings) == 0 {
-				return
-			}
-			verID := strings.TrimSpace(versionID)
-			if verID == "" && strings.TrimSpace(product) != "" {
-				_ = root.DB.QueryRowContext(ctx, `SELECT id FROM delivery_product_versions WHERE product=$1 AND status='ready' ORDER BY created_at DESC LIMIT 1`, strings.TrimSpace(product)).Scan(&verID)
-			}
-			if verID == "" {
-				return
-			}
-			pv, err := verSvc.GetVersion(ctx, verID)
-			if err != nil {
-				return
-			}
-			bound := make(map[string]bool, len(bindings))
-			for _, b := range bindings {
-				bound[strings.TrimSpace(b.ServiceName)] = true
-			}
-			for _, sv := range pv.Services {
-				if !bound[sv.Name] || (sv.DeployMode != "container" && strings.TrimSpace(sv.ContainerManifest) == "") {
-					continue
-				}
-				var existingCnt int
-				_ = root.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, envID, sv.Name).Scan(&existingCnt)
-				if existingCnt > 0 {
-					continue
-				}
-				_, content, _, ferr := version.LoadVersionFileContent(ctx, root.DB, pv.ID, sv.Name, "container_manifest")
-				if ferr == nil && strings.TrimSpace(content) != "" {
-					_, _, _ = k8s.CreateVersionProposal(ctx, root.DB, envID, sv.Name, pv.ID, pv.Version, content, actorID)
-				}
-			}
-		}
-	}
-	return root.siteSvc
-}
-
-func (s *Server) WorkflowService() *workflow.Service {
-	root := s.platformServer()
-	verSvc := root.ProductVersionService()
-	siteSvc := root.SiteService()
-	execSvc := root.ExecutionService()
-	root.scopeMu.Lock()
-	defer root.scopeMu.Unlock()
-	if root.wfSvc == nil {
-		iamSvc := root.IAMService()
-		root.wfSvc = workflow.NewService(workflow.Options{
-			DB:               root.DB,
-			CredentialKey:    root.options.Delivery.CredentialKey,
-			VersionService:   verSvc,
-			SiteService:      siteSvc,
-			ExecutionService: execSvc,
-			Routes:           root.routes,
-			ProjectAuth:      iamSvc.Project,
-			ActorAuth:        iamSvc.Actor,
-			VerifyHosts: func(ctx context.Context, envID string, hosts []string) error {
-				scoped, cleanup, err := root.openStackOpsScope(ctx, envID)
-				if err == nil && scoped != nil && scoped.DB != nil {
-					defer cleanup()
-					return node.RequireHostsInEnvironment(ctx, root.DB, envID, hosts, scoped.DB)
-				}
-				return node.RequireHostsInEnvironment(ctx, root.DB, envID, hosts)
-			},
-		})
-	}
-	return root.wfSvc
-}
-
-func (s *Server) NotificationService() *notification.Service {
-	root := s.platformServer()
-	return &notification.Service{
-		DB: root.DB, IAM: root.IAMService(), CredentialKey: root.options.Delivery.CredentialKey,
-		Policy: func(ctx context.Context, tx *sql.Tx) (outbound.OutboundPolicy, error) {
-			if tx != nil {
-				return environment.ReadOutboundPolicyTx(ctx, tx)
-			}
-			return environment.ReadOutboundPolicyStrict(ctx, root.DB)
-		},
-		CheckSource: observe.LockNotificationCheck, ScheduleSource: flow.LockNotificationSchedule,
-	}
-}
-
-func (s *Server) ObserveService() *observe.Service {
-	iamSvc := s.IAMService()
-	root := s.platformServer()
-	return &observe.Service{
-		PrecheckMaxAge: root.SiteService().EffectivePrecheckMaxAge,
-		Trends: executions.TrendService{
-			InEnvironment: root.roleEnvironmentSQL,
-			Jobs:          ops.VisitStandaloneJobsTx,
-			Checks:        observe.VisitCheckRunsTx,
-		},
-		DB:              s.DB,
-		OpenEnvDB:       root.OpenEnvironmentDB,
-		Routes:          s.routes,
-		ProjectAuth:     iamSvc.Project,
-		ActorAuth:       iamSvc.Actor,
-		NodeCheckRunner: s.runNodeServiceCheck,
-	}
-}
-
-func (s *Server) UpgradeService() *upgrade.Service {
-	return &upgrade.Service{
-		DB:               s.DB,
-		Source:           s.options.Upgrade,
-		AccountAdmin:     s.IAMService().AccountAdmin,
-		LockLocalSession: iam.LockLocalSession,
-	}
+	return auditpkg.Record(ctx, tx, store.InstalledEnvironment, iam.FirstAdminID, "environment.create", "默认环境")
 }
 
 // CreateSchema creates the platform tables and the current audit partitions
@@ -751,363 +160,4 @@ func initialize(ctx context.Context, db *sql.DB, seed func(*sql.Tx) error) error
 		return err
 	}
 	return tx.Commit()
-}
-
-func NewWithDBForTest(db *sql.DB, options Options) *Server {
-	return &Server{DB: db, options: options}
-}
-
-func (s *Server) OpenEnvironmentDB(ctx context.Context, envID string) (*sql.DB, error) {
-	scope, err := s.legacyEnvironment(ctx, envID)
-	if err != nil {
-		return nil, err
-	}
-	return scope.db, nil
-}
-
-func (s *Server) OpenEnvironment(ctx context.Context, envID string) (*Server, error) {
-	scope, err := s.legacyEnvironment(ctx, envID)
-	if err != nil {
-		return nil, err
-	}
-	return scope.server, nil
-}
-
-func (s *Server) OptionsForTest() Options { return s.options }
-
-// OpenAPIDocument builds the OpenAPI 3.1.0 specification for all registered /api/v1 routes.
-func (s *Server) OpenAPIDocument() openapi.Document {
-	return openapi.Build(s.RegisteredAPIRoutes())
-}
-
-// CollectOpenAPIDocument constructs an offline route table with no DB dependency so build-time
-// generators (tools/genapitypes) can emit TypeScript types deterministically.
-func CollectOpenAPIDocument() openapi.Document {
-	doc, _ := CollectOpenAPIWithSpecs()
-	return doc
-}
-
-// CollectOpenAPIWithSpecs assembles the OpenAPI document together with registered /api/v1 RouteSpecs without a DB.
-func CollectOpenAPIWithSpecs() (openapi.Document, []httpx.RouteSpec) {
-	srv := &Server{}
-	_ = srv.Handler(nil)
-	return srv.OpenAPIDocument(), srv.routes.Specs()
-}
-
-type siteHandlerKey struct{}
-
-// Handler shares the server's API registrations and stateful services. The
-// optional site belongs to this handler, not to the first caller.
-func (s *Server) Handler(site http.Handler) http.Handler {
-	s.handlerOnce.Do(func() { s.handler = s.buildHandler() })
-	if site == nil {
-		return s.handler
-	}
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		s.handler.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), siteHandlerKey{}, site)))
-	})
-}
-
-func (s *Server) buildHandler() http.Handler {
-	m := http.NewServeMux()
-	iamSvc := s.IAMService()
-	s.initAPIRoutes(iamSvc)
-	s.routes.SetIdempotency(s.DB, httpx.DefaultIdempotencyTTL, func(r *http.Request) string {
-		if actor, err := iamSvc.SessionActor(r); err == nil && actor.ID != "" {
-			return actor.ID
-		}
-		return httpx.ClientIPKey(r)
-	})
-	iamSvc.Routes = s.routes
-	iamSvc.SiteBootstrap = func(ctx context.Context, version string, isAdmin bool) any {
-		return environment.BuildBootstrapSiteInfo(ctx, s.DB, version, isAdmin)
-	}
-	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { httpx.WriteJSON(w, 200, map[string]bool{"ok": true}) })
-	m.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
-		defer cancel()
-		if s.DB.PingContext(ctx) != nil {
-			httpx.Fail(w, 503, "数据库暂不可用")
-			return
-		}
-		switch err := schema.Check(ctx, s.DB); {
-		case errors.Is(err, schema.ErrEmpty), errors.Is(err, schema.ErrMismatch):
-			httpx.Fail(w, 503, "数据库结构和程序不一致")
-			return
-		case err != nil:
-			httpx.Fail(w, 503, "数据库暂不可用")
-			return
-		}
-		httpx.WriteJSON(w, 200, map[string]bool{"ok": true})
-	})
-	iamSvc.RegisterIdentity(m)
-	iamSvc.RegisterRBAC(m)
-	iamSvc.RegisterAuthSecurity(m)
-	iamSvc.RegisterTokens(m)
-	iamSvc.RegisterNativeAccounts(m)
-	envSvc := s.EnvironmentService()
-	envSvc.RegisterSystemEnvironments(m)
-	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: iamSvc.Actor, ProjectAuth: iamSvc.Project}
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索平台审计日志", Method: "GET", Pattern: "/system/audit-logs", Permission: perm.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索环境审计日志", Method: "GET", Pattern: "/environments/{environment}/audit-logs", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment}, auditSearch.ListEnvAuditLogs)
-	envDBOpener := func(ctx context.Context, project string) (*sql.DB, func(), error) {
-		scoped, cleanup, err := s.openStackOpsScope(ctx, project)
-		if err != nil {
-			return nil, nil, err
-		}
-		return scoped.DB, cleanup, nil
-	}
-	dictSvc := configcenter.UnifiedDictionaryService{
-		ControlDB:   s.DB,
-		EnvDB:       envDBOpener,
-		ProjectAuth: iamSvc.Project,
-	}
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/dictionaries", Response: struct {
-		Items []configcenter.UnifiedDictionaryItem `json:"items"`
-		Total int                                  `json:"total"`
-		Page  int                                  `json:"page"`
-	}{}, Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment}, dictSvc.List)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/dictionaries/export", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment}, dictSvc.Export)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "导入字典工作簿", Request: configcenter.DictionaryWorkbookUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: "/environments/{environment}/dictionaries/import", Response: struct {
-		Namespace string           `json:"namespace"`
-		Imported  int              `json:"imported"`
-		Items     []map[string]any `json:"items"`
-	}{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Import)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "新建数据字典项", Request: configcenter.ConfigDictionaryCreateRequest{}, Method: "POST", Pattern: "/environments/{environment}/dictionaries", Response: configcenter.UnifiedDictionaryItem{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Create)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "更新数据字典项", Request: configcenter.ConfigDictionaryUpdateRequest{}, Method: "PUT", Pattern: "/environments/{environment}/dictionaries/{id}", Response: configcenter.UnifiedDictionaryItem{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Update)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{environment}/dictionaries/{id}", Response: struct {
-		Deleted bool   `json:"deleted"`
-		Id      string `json:"id"`
-	}{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Delete)
-	relSvc := s.ReleaseService()
-	relSvc.RegisterCatalog(m)
-	nodeSvc := s.NodeService()
-	nodeSvc.RegisterNodeEnrollment(m)
-	relSvc.RegisterRoutes(m)
-	s.OpsService().RegisterBasicAgent(m)
-	nodeSvc.RegisterNodeLifecycle(m)
-	nodeSvc.RegisterPeerProbeAPI(m)
-	nodeSvc.RegisterNodeProvision(m)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{environment}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment}, relSvc.ReleaseEvents)
-	envSvc.RegisterEnvironment(m)
-	flowSvc := s.FlowService()
-	flowSvc.RegisterFlows(m)
-	flowSvc.RegisterSchedules(m)
-	observeSvc := s.ObserveService()
-	observeSvc.RegisterRoutes(m)
-	s.NotificationService().RegisterRoutes(m, s.routes)
-	s.registerSchedulerRoutes(m)
-	s.UpgradeService().RegisterV1Routes(m, s.routes)
-	openEnvDB := func(ctx context.Context, envID string) (*sql.DB, string, error) {
-		target, err := s.platformServer().OpenEnvironment(ctx, envID)
-		if err != nil {
-			return nil, "", err
-		}
-		return target.DB, target.LegacyAppID(), nil
-	}
-	assets := envapi.API{Routes: s.routes, ProjectAuth: iamSvc.Project, OpenEnvDB: openEnvDB, Tag: "cmdb"}
-	host.API{API: assets}.Register(m)
-	topology.API{API: assets}.Register(m)
-	region.API{API: assets}.Register(m)
-	definition.API{API: assets}.Register(m)
-	masterdata.API{API: assets}.Register(m)
-	configs := assets
-	configs.Tag = "config"
-	configcenter.API{API: configs, CredentialKey: s.options.Delivery.CredentialKey}.Register(m)
-	nodes := assets
-	nodes.Tag = "node"
-	inspect.API{API: nodes, CheckFiles: ops.CheckNodeFiles}.Register(m)
-	s.StackOpsService().RegisterRoutes(m)
-	execSvc := s.ExecutionService()
-	execSvc.RegisterRoutes(m)
-	s.ProductVersionService().RegisterRoutes(m)
-	siteSvc := s.SiteService()
-	siteSvc.RegisterRoutes(m)
-	parameter.API{
-		ControlDB:     s.DB,
-		CredentialKey: s.options.Delivery.CredentialKey,
-		Routes:        s.routes,
-		EnvDB:         envDBOpener,
-		ProjectAuth:   iamSvc.Project,
-	}.RegisterRoutes(m)
-	k8s.API{
-		DB:            s.DB,
-		CredentialKey: s.options.Delivery.CredentialKey,
-		SiteService:   siteSvc,
-		Routes:        s.routes,
-		ProjectAuth:   iamSvc.Project,
-	}.RegisterRoutes(m)
-	s.WorkflowService().RegisterRoutes(m)
-	deployapi.NewService(deployapi.Options{
-		ConfigCredentialKey: s.options.Delivery.CredentialKey,
-		ControlDB:           s.DB,
-		ExecutionService:    execSvc,
-		Routes:              s.routes,
-		ProjectAuth:         iamSvc.Project,
-		// Inspect only the instance already opened for this request. An
-		// explicitly injected store or mount cannot prove a native binding.
-		NativeSQLFiles: func(env string, db *sql.DB, app string) bool {
-			root := s.platformServer()
-			root.scopeMu.Lock()
-			defer root.scopeMu.Unlock()
-			scope := root.scopes[env]
-			if root.scopesClosed || scope == nil || scope.server == nil || scope.db != db {
-				return false
-			}
-			target := scope.server
-			o := &target.options.Delivery
-			return target.DB == db && target.LegacyProject() == env && target.LegacyAppID() == app &&
-				target.autoBoundDelivery && o.Storage.IsNative() && o.Storage.Configured() &&
-				o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
-				o.VersionSourceDir == ""
-		},
-		CheckKittingSQL: func(env string, db *sql.DB, app, rel string) (int64, string, error) {
-			root := s.platformServer()
-			root.scopeMu.Lock()
-			scope := root.scopes[env]
-			if root.scopesClosed || scope == nil || scope.server == nil || scope.db != db || scope.server.DB != db ||
-				scope.server.LegacyProject() != env || scope.server.LegacyAppID() != app {
-				root.scopeMu.Unlock()
-				return 0, "", nil
-			}
-			dir := scope.server.options.Delivery.VersionSourceDir
-			root.scopeMu.Unlock()
-			return deployapi.ReadKittingSQL(dir, rel)
-		},
-		OpenEnvDB: func(ctx context.Context, envID string) (*sql.DB, string, error) {
-			target, err := s.platformServer().OpenEnvironment(ctx, envID)
-			if err != nil {
-				return nil, "", err
-			}
-			return target.DB, target.LegacyAppID(), nil
-		},
-	}).RegisterRoutes(m)
-	jobsapi.NewService(jobsapi.Options{
-		OpenEnvDB:        openEnvDB,
-		ControlDB:        s.DB,
-		CredentialKey:    s.options.Delivery.CredentialKey,
-		ExecutionService: execSvc,
-		Routes:           s.routes,
-		ProjectAuth:      iamSvc.Project,
-	}).RegisterRoutes(m)
-	executions.Service{
-		Trends:        observeSvc.Trends,
-		DB:            s.DB,
-		Routes:        s.routes,
-		ProjectAuth:   iamSvc.Project,
-		ReadJobDetail: ops.ReadJobDetailTx,
-		KernelEvents:  execSvc.ServeEventsSSE,
-	}.RegisterRoutes(m)
-	ops.ScriptRegistryAPI{
-		Ops:         s.OpsService(),
-		Routes:      s.routes,
-		ProjectAuth: iamSvc.Project,
-		OpenEnvScope: func(ctx context.Context, project string) (*sql.DB, string, func(), error) {
-			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
-			if err != nil {
-				return nil, "", nil, err
-			}
-			return scoped.DB, scoped.LegacyAppID(), cleanup, nil
-		},
-	}.RegisterRoutes(m)
-	apicall.APIService{
-		Routes:      s.routes,
-		ProjectAuth: iamSvc.Project,
-		OpenEnvScope: func(ctx context.Context, project string) (apicall.EnvScope, func(), error) {
-			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
-			if err != nil {
-				return apicall.EnvScope{}, nil, err
-			}
-			return apicall.EnvScope{
-				DB:            scoped.DB,
-				AppID:         scoped.LegacyAppID(),
-				CredentialKey: scoped.options.Delivery.CredentialKey,
-			}, cleanup, nil
-		},
-		ReadOutboundPolicy: func(ctx context.Context) (outbound.Policy, error) {
-			settings, err := environment.ReadOutboundPolicyStrict(ctx, s.platformServer().DB)
-			if err != nil {
-				return outbound.StrictDefault, err
-			}
-			allow, err := outbound.ParseAllowlist(settings.Allowlist)
-			if err != nil {
-				return outbound.StrictDefault, err
-			}
-			return outbound.Policy{Strict: true, Allowlist: allow}, nil
-		},
-		AuditPlatformEvent: s.auditPlatformEvent,
-	}.RegisterRoutes(m)
-	configcenter.BearerFetchAPI{
-		Routes:         s.routes,
-		ReadPermission: perm.PermConfigFileRead,
-		ProjectAuth:    iamSvc.Project,
-		OpenEnvScope: func(ctx context.Context, project string) (configcenter.BearerFetchScope, func(), error) {
-			scoped, cleanup, err := s.openStackOpsScope(ctx, project)
-			if err != nil {
-				return configcenter.BearerFetchScope{}, nil, err
-			}
-			return configcenter.BearerFetchScope{
-				DB:            scoped.DB,
-				AppID:         scoped.LegacyAppID(),
-				CredentialKey: scoped.options.Delivery.CredentialKey,
-			}, cleanup, nil
-		},
-	}.RegisterRoutes(m)
-	s.GatewayService().RegisterNativeRoutes(m)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{
-		Method:  "GET",
-		Pattern: "/openapi.json", Response: openapi.Document{},
-		Scope:       httpx.ScopeAuthenticated,
-		Tag:         "system",
-		OperationID: "getOpenAPISpec",
-		Summary:     "获取平台 /api/v1 OpenAPI 3.1 规范",
-	}, func(w http.ResponseWriter, r *http.Request) {
-		httpx.WriteJSON(w, http.StatusOK, s.OpenAPIDocument())
-	})
-	if err := s.routes.Validate(perm.ValidPermission); err != nil {
-		panic("hiops route registry validation failed: " + err.Error())
-	}
-	// Validate the registry built for this handler before accepting requests.
-	specs := s.routes.Specs()
-	if problems := openapi.ValidateAPIContracts(specs, openapi.Build(specs)); len(problems) > 0 {
-		panic("接口声明校验失败：" + strings.Join(problems, "\n"))
-	}
-	notFoundAPI := func(w http.ResponseWriter, r *http.Request) { httpx.Fail(w, 404, "接口不存在") }
-	m.HandleFunc("/api/", notFoundAPI)
-	m.HandleFunc("/agent/", notFoundAPI)
-	m.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		site, _ := r.Context().Value(siteHandlerKey{}).(http.Handler)
-		if site == nil {
-			http.NotFound(w, r)
-			return
-		}
-		if r.Method != http.MethodGet && r.Method != http.MethodHead {
-			w.Header().Set("Allow", "GET, HEAD")
-			httpx.Fail(w, 405, "此资源只支持读取")
-			return
-		}
-		site.ServeHTTP(w, r)
-	}))
-	handler := auditpkg.RequestContextMiddleware(iamSvc.EnforceCSRF(observeSvc.Instrument(m)))
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
-		w.Header().Set("X-Frame-Options", "DENY")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/agent/") {
-			w.Header().Set("Cache-Control", "no-store")
-		}
-		if r.Method != "GET" && r.Method != "HEAD" {
-			origin := r.Header.Get("Origin")
-			if origin != "" {
-				u, err := url.Parse(origin)
-				if err != nil || u.User != nil || u.Host != r.Host || (u.Scheme != "https" && u.Scheme != "http") ||
-					((r.TLS != nil || s.options.SecureCookie) && u.Scheme != "https") {
-					httpx.Fail(w, 403, "请求来源无效")
-					return
-				}
-			}
-		}
-		handler.ServeHTTP(w, r)
-	})
 }

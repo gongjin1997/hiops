@@ -22,9 +22,9 @@ const refPath = "/api/v1/environments/main/ops/scripts/script-demo/template-refe
 const namedPath = refPath + "?q=End%20%25_Template&limit=20"
 
 type refFixture struct {
-	db         *sql.DB
-	mux        *http.ServeMux
-	app, actor string
+	db    *sql.DB
+	mux   *http.ServeMux
+	actor string
 }
 
 func sqlSeed(t *testing.T, db *sql.DB, query string, args ...any) {
@@ -38,30 +38,30 @@ func sqlSeed(t *testing.T, db *sql.DB, query string, args ...any) {
 // command and a check that use it.
 func refSeed(t *testing.T, db *sql.DB) {
 	t.Helper()
-	sqlSeed(t, db, `INSERT INTO ops_scripts(id,appid,script_name,script_status,registry_revision,sha256) VALUES
-     ('script-demo','main','demo','approved',7,repeat('a',64)),('same-digest','main','twin','approved',7,repeat('a',64));
+	sqlSeed(t, db, `INSERT INTO ops_scripts(id,script_name,script_status,registry_revision,sha256) VALUES
+     ('script-demo','demo','approved',7,repeat('a',64)),('same-digest','twin','approved',7,repeat('a',64));
     INSERT INTO deploy_templates(id,current_version) SELECT 'tpl-'||lpad(i::text,3,'0'),'v2' FROM generate_series(1,221)i;
     INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
       SELECT 'tpl-'||lpad(i::text,3,'0'),'r','v2',true,CASE WHEN i=221 THEN 'End %_Template' ELSE 'Template '||i::text END,'[{"key":"PRIVATE_MARK"}]',
        '[{"type":"script","config":{"scriptId":"script-demo","params":{"k":"PRIVATE_MARK"}}},{"type":"script","config":{"scriptId":"script-demo"}}]',now(),now()
       FROM generate_series(1,221)i;
-    INSERT INTO deploy_template_stack_commands(id,app_id,template_id,template_version,command_name,script_id)
-      VALUES ('a','main','tpl-221','v2','PRIVATE_MARK','script-demo'),('b','main','tpl-221','v2','duplicate','script-demo');
-    INSERT INTO deploy_template_stack_checks(id,app_id,template_id,template_version,name,check_type,config)
-      VALUES ('a','main','tpl-221','v2','PRIVATE_MARK','script','{"scriptId":"script-demo","scriptArgs":{"k":"PRIVATE_MARK"}}')`)
+    INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id)
+      VALUES ('a','tpl-221','v2','PRIVATE_MARK','script-demo'),('b','tpl-221','v2','duplicate','script-demo');
+    INSERT INTO deploy_template_stack_checks(id,template_id,template_version,name,check_type,config)
+      VALUES ('a','tpl-221','v2','PRIVATE_MARK','script','{"scriptId":"script-demo","scriptArgs":{"k":"PRIVATE_MARK"}}')`)
 }
 
 func refSetup(t *testing.T) *refFixture {
 	t.Helper()
 	platform := testkit.Platform(t)
-	f := &refFixture{db: testkit.AddEnvironment(t, platform, "main"), mux: http.NewServeMux(), app: "main", actor: "reader"}
-	testkit.AddEnvironment(t, platform, "foreign")
+	f := &refFixture{db: testkit.AddEnvironment(t, platform, "main"), mux: http.NewServeMux(), actor: "reader"}
+	envs := map[string]*sql.DB{"main": f.db, "foreign": testkit.AddEnvironment(t, platform, "foreign")}
 	f.db.SetMaxOpenConns(1)
 	sqlSeed(t, f.db, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES
         ('reader','reader','reader','x',false),('reader2','reader2','reader2','x',false),('admin','admin','admin','x',true);
       INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES ('main','reader','viewer','read'),('main','reader2','viewer','read'),('foreign','reader','viewer','read')`)
 	refSeed(t, f.db)
-	api.NewService(api.Options{ControlDB: f.db, Routes: httpx.NewRouteRegistry(nil),
+	api.NewService(api.Options{DB: f.db, Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
 			if role != "viewer" {
 				t.Fatal(role)
@@ -72,7 +72,7 @@ func refSetup(t *testing.T) *refFixture {
 			}
 			return httpx.Actor{ID: f.actor, SubjectType: "user"}, true
 		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.db, f.app, nil },
+		OpenEnvDB: func(_ context.Context, id string) (*sql.DB, error) { return envs[id], nil },
 	}).RegisterRoutes(f.mux)
 	return f
 }
@@ -159,15 +159,14 @@ func TestScriptReferencesVersionsPostgres(t *testing.T) {
 	}
 	sqlSeed(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
  VALUES('model','replaced','v4',false,'Replaced','[]',$1,now(),now())`, step)
-	sqlSeed(t, f.db, `INSERT INTO deploy_template_stack_commands(id,app_id,template_id,template_version,command_name,script_id) VALUES
-        ('c1','main','model','v3','x','script-demo'),('c2','main','model','v5','x','script-demo'),
-        ('c3','main','model','absent','x','script-demo'),('c4','other','model','v1','x','script-demo'),('c5','main','model','v6','x','script-demo-2');
-    INSERT INTO deploy_template_stack_checks(id,app_id,template_id,template_version,name,check_type,config) VALUES
-        ('k1','main','model','v4','x','script','{"scriptId":"script-demo"}'),
-        ('k2','main','model','v5','x','script','{"scriptId":"script-demo"}'),
-        ('k3','main','model','v1','x','http','{"scriptId":"script-demo"}'),
-        ('k4','other','model','v2','x','script','{"scriptId":"script-demo"}'),
-        ('k5','main','model','v6','x','script','{"scriptName":"script-demo","scriptArgs":{"scriptId":"script-demo"}}')`)
+	sqlSeed(t, f.db, `INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id) VALUES
+        ('c1','model','v3','x','script-demo'),('c2','model','v5','x','script-demo'),
+        ('c3','model','absent','x','script-demo'),('c5','model','v6','x','script-demo-2');
+    INSERT INTO deploy_template_stack_checks(id,template_id,template_version,name,check_type,config) VALUES
+        ('k1','model','v4','x','script','{"scriptId":"script-demo"}'),
+        ('k2','model','v5','x','script','{"scriptId":"script-demo"}'),
+        ('k3','model','v1','x','http','{"scriptId":"script-demo"}'),
+        ('k5','model','v6','x','script','{"scriptName":"script-demo","scriptArgs":{"scriptId":"script-demo"}}')`)
 	base := refPath + "?q=model&limit=1"
 	path := base
 	for i, want := range []string{"First step", "Past step", "Current command", "Fourth check", "Fifth command,check"} {
@@ -203,10 +202,6 @@ func TestScriptReferencesAccessPostgres(t *testing.T) {
 			getRef(t, f.mux, nil, strings.Replace(refPath, pair[0], pair[1], 1), 404, "")
 		}
 	}
-	f.app = "other"
-	getRef(t, f.mux, nil, next, 400, "cursor")
-	getRef(t, f.mux, nil, refPath, 404, "")
-	f.app = "main"
 	f.actor = "reader2"
 	getRef(t, f.mux, nil, next, 400, "cursor")
 	f.actor = "admin"

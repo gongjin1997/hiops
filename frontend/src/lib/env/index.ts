@@ -12,7 +12,6 @@ export interface Environment {
   name: string
   class: EnvClass | string
   role: string
-  appId: string
   /** 正在维护：只能查看，写操作会被拒绝。 */
   maintenanceReadOnly: boolean
   /** 会话的默认环境（列表第一项） */

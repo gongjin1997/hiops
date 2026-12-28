@@ -37,7 +37,7 @@ type Options struct {
 	Routes         *httpx.RouteRegistry
 
 	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
+	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
 	// GroupHosts 查出环境里每个动态分组现在匹配到的主机名。
 	GroupHosts func(ctx context.Context, envID string) (map[string][]string, error)
 }
@@ -51,7 +51,7 @@ type Service struct {
 	Routes         *httpx.RouteRegistry
 
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
+	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, error)
 	GroupHosts                func(ctx context.Context, envID string) (map[string][]string, error)
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
@@ -751,9 +751,6 @@ func (s *Service) recordEnvAudit(ctx context.Context, envID, actorID, actorName,
 // and protected values are never suggested, and a failed read only means no
 // suggestions.
 func (s *Service) environmentParamSuggestions(ctx context.Context, envID, product string, defs []version.ParamDefinition, saved map[string]string) []ParamSuggestion {
-	if s.OpenEnvDB == nil {
-		return nil
-	}
 	var globalKeys, serviceKeys []string
 	for _, d := range defs {
 		if d.Sensitive || strings.EqualFold(d.Type, "secret") {
@@ -771,8 +768,8 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 	if len(globalKeys) == 0 && len(serviceKeys) == 0 {
 		return nil
 	}
-	envDB, appID, err := s.OpenEnvDB(ctx, envID)
-	if err != nil || envDB == nil {
+	envDB, err := s.OpenEnvDB(ctx, envID)
+	if err != nil {
 		return nil
 	}
 	usable := func(value, tag string) bool {
@@ -782,7 +779,7 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID, produc
 	if len(globalKeys) > 0 {
 		rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (key_name) key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
  FROM delivery_parameter_versions WHERE parameter_type='global' AND version_tag='last' AND appid IN ($1,$3,'ALL') AND key_name=ANY($2::text[])
- ORDER BY key_name,(appid=$3) DESC,(appid=$1) DESC,last_updated_time DESC NULLS LAST,version_time DESC,id`, product, pq.Array(globalKeys), appID)
+ ORDER BY key_name,(appid=$3) DESC,(appid=$1) DESC,last_updated_time DESC NULLS LAST,version_time DESC,id`, product, pq.Array(globalKeys), envID)
 		if err != nil {
 			return nil
 		}

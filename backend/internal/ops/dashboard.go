@@ -9,13 +9,12 @@ import (
 	"hiops/internal/execution"
 )
 
-// VisitStandaloneJobsTx reads the scoped environment, where appid identifies
-// an application, not the environment. Transport jobs belong to their parent
-// execution. Direct stack commands and stack configuration pushes are jobs.
+// VisitStandaloneJobsTx reads the jobs of one environment. Transport jobs belong to
+// their parent execution. Direct stack commands and stack configuration pushes are jobs.
 func VisitStandaloneJobsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit func(execution.TrendRecord)) error {
 	rows, err := tx.QueryContext(ctx, `SELECT j.job_oid,COALESCE(COALESCE(j.start_time,j.created_date) AT TIME ZONE 'UTC',now()),j.status,
  CASE WHEN lower(j.status) IN ('success','succeeded','fail','failed','cancel','cancelled') THEN j.last_updated_date AT TIME ZONE 'UTC' END,
- COALESCE(j.job_name,''),concat_ws('/',NULLIF(j.appid,''),NULLIF(j.job_group,'')),COALESCE(j.created_by,''),COALESCE(j.job_group,'')
+ COALESCE(j.job_name,''),COALESCE(j.job_group,''),COALESCE(j.created_by,''),COALESCE(j.job_group,'')
  FROM ops_jobs j
  WHERE ($5 OR (COALESCE(j.start_time,j.created_date) >= ($1::timestamptz AT TIME ZONE 'UTC')
  AND COALESCE(j.start_time,j.created_date) < ($2::timestamptz AT TIME ZONE 'UTC')))
@@ -41,17 +40,17 @@ func VisitStandaloneJobsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWin
 // their inclusion in the top-level list.
 func ReadJobDetailTx(ctx context.Context, tx *sql.Tx, id string) (execution.RecordDetail, error) {
 	var result execution.RecordDetail
-	var name, app, group, actor, content, log string
+	var name, group, actor, content, log string
 	var start time.Time
 	var end sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT COALESCE(job_name,''),appid,COALESCE(job_group,''),status,COALESCE(created_by,''),COALESCE(content,''),
+	err := tx.QueryRowContext(ctx, `SELECT COALESCE(job_name,''),COALESCE(job_group,''),status,COALESCE(created_by,''),COALESCE(content,''),
  COALESCE(COALESCE(start_time,created_date) AT TIME ZONE 'UTC',now()),
  CASE WHEN lower(status) IN ('success','succeeded','fail','failed','cancel','cancelled') THEN last_updated_date AT TIME ZONE 'UTC' END,
  COALESCE((SELECT running_log FROM ops_job_logs WHERE job_oid=$1 ORDER BY created_date DESC LIMIT 1),'')
- FROM ops_jobs WHERE job_oid=$1`, id).Scan(&name, &app, &group, &result.Status, &actor, &content, &start, &end, &log)
+ FROM ops_jobs WHERE job_oid=$1`, id).Scan(&name, &group, &result.Status, &actor, &content, &start, &end, &log)
 	if err != nil {
 		return result, err
 	}
-	result.Fields = map[string]any{"name": name, "appId": app, "jobGroup": group, "actor": actor, "startedAt": start, "endedAt": end.Time, "content": content, "runningLog": log}
+	result.Fields = map[string]any{"name": name, "jobGroup": group, "actor": actor, "startedAt": start, "endedAt": end.Time, "content": content, "runningLog": log}
 	return result, nil
 }

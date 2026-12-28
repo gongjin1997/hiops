@@ -19,7 +19,6 @@ const ENV_PROD: Environment = {
   name: '华东生产',
   class: 'production',
   role: 'admin',
-  appId: 'main',
   maintenanceReadOnly: false,
   selected: true,
 }
@@ -28,7 +27,6 @@ const ENV_DEV: Environment = {
   name: '华北开发',
   class: 'development',
   role: 'operator',
-  appId: 'dev',
   maintenanceReadOnly: false,
   selected: false,
 }

@@ -99,7 +99,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 			continue
 		}
 		if db == nil {
-			if keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
+			if keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil {
 				// A missing implementation is already reported by stepWriteFields.
 				// Keep the key guard for an independently registered executor.
 				if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
@@ -112,7 +112,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 				}
 				continue
 			}
-			if err := configupdate.CanWrite(r.Context(), s.ControlDB, binding.Env, actor, false); err != nil {
+			if err := configupdate.CanWrite(r.Context(), s.DB, binding.Env, actor, false); err != nil {
 				if !errors.Is(err, configupdate.ErrPermission) {
 					return nil, err
 				}
@@ -120,7 +120,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 				continue
 			}
 			var err error
-			db, _, err = s.OpenEnvDB(r.Context(), binding.Env)
+			db, err = s.OpenEnvDB(r.Context(), binding.Env)
 			if err != nil {
 				return nil, err
 			}
@@ -135,13 +135,13 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 // Plan single and grouped stacks with the same row identity and value checks.
 // Freeze the execution input after the kernel step keys have been assigned.
 func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
-	builder.key = s.ConfigCredentialKey
-	builder.controlDB = s.ControlDB
+	builder.key = s.CredentialKey
+	builder.controlDB = s.DB
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		if !st.Disable && hoststep.Fields(st.Type) != nil {
 			raw, _ := token.IsIAMBearerToken(r.Header.Get("Authorization"))
-			id, err := apicall.TokenID(r, s.ControlDB, builder.actor, raw)
+			id, err := apicall.TokenID(r, s.DB, builder.actor, raw)
 			if err != nil {
 				atStep(fields, st, member, i).add("type", "无法核实原执行人授权")
 				return nil, nil
@@ -171,7 +171,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			continue
 		}
 		if !allowed {
-			err := configupdate.CanWrite(builder.ctx, s.ControlDB, a.envID, builder.actor, true)
+			err := configupdate.CanWrite(builder.ctx, s.DB, a.envID, builder.actor, true)
 			if errors.Is(err, configupdate.ErrPermission) {
 				e.add("type", configupdate.ErrPermission.Error())
 				continue
@@ -180,7 +180,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 				return nil, err
 			}
 			if raw, bearer := token.IsIAMBearerToken(r.Header.Get("Authorization")); bearer {
-				err = s.ControlDB.QueryRowContext(builder.ctx, `SELECT id FROM iam_tokens WHERE token_hash=$1 AND owner_type='user' AND owner_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`, store.TokenDigest(raw), builder.actor).Scan(&tokenID)
+				err = s.DB.QueryRowContext(builder.ctx, `SELECT id FROM iam_tokens WHERE token_hash=$1 AND owner_type='user' AND owner_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`, store.TokenDigest(raw), builder.actor).Scan(&tokenID)
 				if err != nil {
 					e.add("type", "原执行人令牌已失效")
 					continue
@@ -208,7 +208,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			if specs[j].Key != binding.Step || specs[j].ExecutorType != configupdate.Type {
 				continue
 			}
-			specs[j].Input, err = configupdate.Freeze(s.ConfigCredentialKey, binding, rows, tokenID)
+			specs[j].Input, err = configupdate.Freeze(s.CredentialKey, binding, rows, tokenID)
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +219,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	return specs, nil
 }
 
-func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, run execution.Run, stepID string) []httpx.FieldError {
+func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, run execution.Run, stepID string) []httpx.FieldError {
 	var fields httpx.FieldErrors
 	for _, st := range run.Steps {
 		if st.ExecutorType != configupdate.Type && hoststep.Fields(st.ExecutorType) == nil {
@@ -233,7 +233,7 @@ func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, r
 		if hoststep.Fields(st.ExecutorType) != nil {
 			tx, err := db.BeginTx(r.Context(), nil)
 			if err == nil {
-				err = hostaction.Recheck(r.Context(), tx, r.PathValue("environment"), app, run.Actor, execution.StepSpec{Key: st.StepKey, ExecutorType: st.ExecutorType, Input: st.Input})
+				err = hostaction.Recheck(r.Context(), tx, r.PathValue("environment"), run.Actor, execution.StepSpec{Key: st.StepKey, ExecutorType: st.ExecutorType, Input: st.Input})
 				tx.Rollback()
 			}
 			if err != nil {
@@ -242,8 +242,8 @@ func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, r
 			continue
 		}
 		b := configupdate.Binding{Env: r.PathValue("environment"), Actor: run.Actor, Step: st.StepKey}
-		if configupdate.CanWrite(r.Context(), s.ControlDB, b.Env, b.Actor, true) != nil ||
-			configupdate.ValidateSnapshot(r.Context(), s.ControlDB, db, s.ConfigCredentialKey, b, st.Input) != nil {
+		if configupdate.CanWrite(r.Context(), s.DB, b.Env, b.Actor, true) != nil ||
+			configupdate.ValidateSnapshot(r.Context(), s.DB, db, s.CredentialKey, b, st.Input) != nil {
 			fields.Add(fmt.Sprintf("steps[%d].config.configs", st.Position), "配置项、原执行人权限或修订已变化，请重新核对后建栈")
 		}
 	}

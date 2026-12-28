@@ -35,7 +35,7 @@ it.each([null, 0, {}, '', ' ', 'x ', 'x\t', false])(
   },
 )
 it.each([file, other, legacy])('reads the returned owner only %#', (row) => {
-  const input = { ...row, appId: 'main' }
+  const input = { ...row }
   const value = revision(input)
   expect(value.application).toEqual(row.application)
   expect(value).not.toHaveProperty('content')

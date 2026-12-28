@@ -45,7 +45,7 @@ func init() {
 			QueryParameters: []map[string]any{
 				{"name": "q", "in": "query", "description": "按节点编号或名称字面检索", "schema": map[string]any{"type": "string"}},
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-				{"name": "cursor", "in": "query", "description": "同一主体、环境、应用、脚本和检索条件的续页游标", "schema": map[string]any{"type": "string"}},
+				{"name": "cursor", "in": "query", "description": "同一主体、环境、脚本和检索条件的续页游标", "schema": map[string]any{"type": "string"}},
 			}},
 	}})
 }
@@ -57,17 +57,17 @@ type nodeCursor struct {
 }
 
 type nodeQuery struct {
-	env, app, script, search, binding string
-	limit                             int
-	after                             nodeCursor
+	env, script, search, binding string
+	limit                        int
+	after                        nodeCursor
 }
 
 func (q nodeQuery) cursor(id, stamp string) string {
 	return httpx.EncodeCursor(nodeCursor{ID: id, Registration: stamp, Check: store.TokenDigest(q.binding + "\x00" + id + "\x00" + stamp)})
 }
 
-func readQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor, app string) (nodeQuery, bool) {
-	q := nodeQuery{env: r.PathValue("environment"), app: app, script: r.PathValue("scriptId")}
+func readQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor) (nodeQuery, bool) {
+	q := nodeQuery{env: r.PathValue("environment"), script: r.PathValue("scriptId")}
 	bad := func(field string) (nodeQuery, bool) {
 		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "脚本节点查询参数无效", map[string]any{"field": field})
 		return q, false
@@ -96,7 +96,7 @@ func readQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor, app st
 		return bad("q")
 	}
 	q.search, q.limit = pg.Query, pg.Limit
-	q.binding = store.TokenDigest(strings.Join([]string{nodeStatusPath, actor.SubjectType, actor.ID, q.env, app, q.script, q.search}, "\x00"))
+	q.binding = store.TokenDigest(strings.Join([]string{nodeStatusPath, actor.SubjectType, actor.ID, q.env, q.script, q.search}, "\x00"))
 	if raw := values.Get("cursor"); raw != "" {
 		c := &q.after
 		if len(raw) > 32768 || httpx.DecodeCursor(raw, c) != nil || strings.TrimSpace(c.ID) == "" || strings.ContainsRune(c.ID, 0) ||
@@ -128,17 +128,6 @@ func (q nodeQuery) authorize(w http.ResponseWriter, ctx context.Context, tx *sql
 			return false
 		}
 	}
-	// A missing environment table must not resolve to a control-plane copy.
-	var bound bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, q.env).Scan(&bound)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !bound {
-		httpx.Fail(w, 404, "当前环境登记不可用")
-		return false
-	}
 	return true
 }
 
@@ -159,8 +148,7 @@ func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, st
 	err := tx.QueryRowContext(ctx, `SELECT lower(coalesce(s.sha256,'')),s.registry_revision,coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,coalesce(s.type,'shell'),
         coalesce(s.script_status='approved' AND s.content ~ '[^[:space:]]' AND lower(s.sha256)=encode(sha256(convert_to(s.content,'UTF8')),'hex')
         AND (s.approved_at IS NULL OR isfinite(s.approved_at) AND s.approved_at<=now()),false)
-        FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON m.app_id=s.appid WHERE s.appid=$1 AND s.id=$2`,
-		q.app, q.script).Scan(&s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
+        FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true WHERE s.id=$1`, q.script).Scan(&s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
 	if err != nil {
 		return s, "", err
 	}
@@ -223,7 +211,7 @@ func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, 
 		if at.Valid && has.Valid && rev > 0 && rev <= reg.latest {
 			row.SyncedRevision = rev
 			row.SyncedAt = at.Time.UTC().Format(time.RFC3339Nano)
-			// The acknowledgement revision covers the application. Later
+			// The acknowledgement revision covers the whole library. Later
 			// unrelated scripts do not invalidate this script's confirmation.
 			switch {
 			case outdated || rev < reg.revision || reg.approved.Valid && at.Time.Before(reg.approved.Time):
@@ -241,7 +229,7 @@ func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, 
 
 func RegisterNodeStatus(reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
-	open func(context.Context, string) (*sql.DB, string, func(), error)) {
+	open func(context.Context, string) (*sql.DB, error)) {
 	spec := httpx.RouteSpec{Method: "GET", Pattern: nodeStatusPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment,
 		Tag: "ops", OperationID: "listOpsScriptNodeStatus", Summary: "查看脚本在有效节点上的最后登记确认", Response: ScriptNodeStatusPage{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
@@ -251,15 +239,12 @@ func RegisterNodeStatus(reg func(httpx.RouteSpec, http.HandlerFunc),
 			return
 		}
 		ctx := r.Context()
-		db, app, cleanup, err := open(ctx, r.PathValue("environment"))
-		if cleanup != nil {
-			defer cleanup()
-		}
-		if err != nil || db == nil || strings.TrimSpace(app) == "" {
+		db, err := open(ctx, r.PathValue("environment"))
+		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		q, ok := readQuery(w, r, a, app)
+		q, ok := readQuery(w, r, a)
 		if !ok {
 			return
 		}

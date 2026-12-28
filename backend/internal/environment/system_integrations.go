@@ -35,7 +35,6 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	ctx := r.Context()
 	states := map[string]IntegrationState{}
 	for section, kind := range map[string]string{
-		"storage":   IntegrationKindObjectStore,
 		"registry":  IntegrationKindOCIRegistry,
 		"upstreams": IntegrationKindUpstreamDefaults,
 	} {
@@ -53,12 +52,12 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 	status, _ := computeIntegrationStatus(sso, sso, "untested")
 	states["sso"] = IntegrationState{status}
-	notify, tested, err := notification.IntegrationState(ctx, s.controlDB())
+	notify, tested, err := notification.IntegrationState(ctx, s.DB)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	status, _ = computeIntegrationStatus(notify, notify, tested)
 	states["notify"] = IntegrationState{status}
-	httpx.WriteJSON(w, http.StatusOK, IntegrationStates{Integrations: states, CredentialKeyReady: s.credentialKey() != ""})
+	httpx.WriteJSON(w, http.StatusOK, IntegrationStates{Integrations: states, CredentialKeyReady: s.CredentialKey != ""})
 }

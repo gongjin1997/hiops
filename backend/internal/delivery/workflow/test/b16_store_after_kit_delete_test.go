@@ -487,7 +487,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	path, plan := snapshotPlan(t, h, pv)
 	// Compute with the same JSONB representation as the planner. The
 	// import HTTP response re-encodes raw documents.
-	storedPV, err := h.Server.ProductVersionService().GetReadyVersion(t.Context(), pv.ID)
+	storedPV, err := h.Server.Versions.GetReadyVersion(t.Context(), pv.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -508,7 +508,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	snapshotReopen(t, h, path, plan)
 	// The HTTP projection omits empty spec maps. Use the persisted items
 	// exactly as the frozen-plan check does.
-	saved, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, plan.ProjectID)
+	saved, err := h.Server.Workflows.GetPlan(t.Context(), h.EnvID, plan.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}

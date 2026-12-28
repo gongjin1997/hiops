@@ -59,7 +59,7 @@ function mount(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u', subjectType: 'user' } })
-  client.setQueryData(envKeys.list, [{ id: 'main', appId: 'a' }])
+  client.setQueryData(envKeys.list, [{ id: 'main' }])
   client.setQueryData(authKeys.navigation('main'), {
     environmentId: 'main',
     permissions: ['config.file:read', 'config.file:write'],

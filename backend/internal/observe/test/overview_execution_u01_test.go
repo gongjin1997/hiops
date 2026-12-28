@@ -52,7 +52,7 @@ func u01CreateEnv(t *testing.T, h *sampleproduct.ClusterHarness, name string) (s
 	if envResp.ID == "" {
 		t.Fatalf("create environment %s returned empty id", name)
 	}
-	envDB, err := h.Server.OpenEnvironmentDB(context.Background(), envResp.ID)
+	envDB, err := h.Server.Envs.Open(context.Background(), envResp.ID)
 	if err != nil {
 		t.Fatalf("OpenEnvironmentDB(%s): %v", envResp.ID, err)
 	}
@@ -179,10 +179,10 @@ func u01SeedKernelOpsSubJob(t *testing.T, envDB *sql.DB, envID, jobID, runID, st
 	t.Helper()
 	ts := at.UTC()
 	if _, err := envDB.Exec(`INSERT INTO ops_jobs(
- job_oid, job_name, appid, job_group, status, content, timeout, apply_type, four_name,
+ job_oid, job_name, job_group, status, content, timeout, apply_type, four_name,
  created_by, last_updated_by, created_date, last_updated_date, start_time
-) VALUES($1,$2,$3,'runscript',$4,'{}',60,1,$5,'execution-kernel','execution-kernel',$6,$6,$6)`,
-		jobID, "kernel:"+jobID, envID, status, runID, ts); err != nil {
+) VALUES($1,$2,'runscript',$3,'{}',60,1,$4,'execution-kernel','execution-kernel',$5,$5,$5)`,
+		jobID, "kernel:"+jobID, status, runID, ts); err != nil {
 		t.Fatalf("seed kernel ops_jobs %s: %v", jobID, err)
 	}
 }
@@ -381,8 +381,8 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, envBeta, "u01-beta-ops-fail", execution.KindOpsJob, "", execution.StatusFailed, ts)
 
 		// envGamma: env-scoped standalone tables must never leak into envAlpha or envBeta.
-		if _, err := envDBGamma.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES('u01-gamma-ops','他环境作业',$1,'runscript','fail','{}',60,0,'initial-admin','initial-admin',$2,$2,$2)`, envGamma, ts); err != nil {
+		if _, err := envDBGamma.Exec(`INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES('u01-gamma-ops','他环境作业','runscript','fail','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, ts); err != nil {
 			t.Fatalf("seed gamma ops_jobs: %v", err)
 		}
 
@@ -522,9 +522,9 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		utcToday := u01DBTodayDate(t, h.DB, "UTC")
 		ts := utcToday.AddDate(0, 0, -1).Add(12 * time.Hour)
 		dayKey := ts.Format("2006-01-02")
-		if _, err := envDB.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time) VALUES
- ('u01-ops-ok','堆栈运维:重启',$1,'runscript','success','{}',60,0,'initial-admin','initial-admin',$2,$2,$2),
- ('u01-ops-fail','堆栈运维:巡检',$1,'runscript','fail','{}',60,0,'initial-admin','initial-admin',$2,$2,$2)`, envID, ts); err != nil {
+		if _, err := envDB.Exec(`INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time) VALUES
+ ('u01-ops-ok','堆栈运维:重启','runscript','success','{}',60,0,'initial-admin','initial-admin',$1,$1,$1),
+ ('u01-ops-fail','堆栈运维:巡检','runscript','fail','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, ts); err != nil {
 			t.Fatalf("seed standalone ops_jobs: %v", err)
 		}
 
@@ -550,7 +550,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	account := sampleproduct.CurrentOSUser(t)
 	base := "/api/v1/environments/" + envID + "/ops"
 	local.API("POST", base+"/accounts", map[string]any{"name": "u01-service", "username": account}, 201, nil)
-	dir := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), "collect")
+	dir := filepath.Join(node.ExchangeDir, local.EnvID, "collect")
 	sample := []byte("u01 synthetic exchange record\n")
 	if os.MkdirAll(dir, 0700) != nil || os.WriteFile(filepath.Join(dir, "report.txt"), sample, 0600) != nil {
 		t.Fatal("cannot prepare private agent fixture")
@@ -581,7 +581,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	if run.ID == "" {
 		t.Fatal("missing agent capability")
 	}
-	engine := local.Server.ExecutionService()
+	engine := local.Server.Execution
 	for !execution.IsTerminalStatus(run.Status) && time.Now().Before(deadline) {
 		if _, err := engine.AdvanceRun(t.Context(), run.ID); err != nil {
 			t.Fatal(err)

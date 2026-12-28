@@ -29,10 +29,10 @@ func list(t *testing.T, h *sampleproduct.ClusterHarness, query string) sqlfiles.
 }
 
 func TestSQLObjectBoundedPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
-	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- SELECT $1,'/delivery/script/'||lpad(i::text,3,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(1,430) i`, h.EnvServer().LegacyAppID())
+	execFixture(t, h.EnvDB(), `INSERT INTO delivery_files(key,contents,sha256,updated_by)
+ SELECT 'script/'||lpad(i::text,3,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(1,430) i`)
 	page := list(t, h, "?limit=200")
 	if len(page.Items) != 200 || page.NextCursor == "" || page.Items[199].Path != "script/200.sql" {
 		t.Fatal("bounded page")
@@ -41,7 +41,7 @@ func TestSQLObjectBoundedPostgres(t *testing.T) {
 }
 
 func TestSQLObjectCandidatesPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
 	before := state(t, h)
 	if page := list(t, h, ""); len(page.Items) != 0 || page.NextCursor != "" {
@@ -54,14 +54,12 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 	file(t, h, "larger.sql", strings.Repeat("x", (4<<20)+1))
 	file(t, h, "empty.sql", "")
 	file(t, h, "binary.sql", "x\x00y")
-	file(t, h, "bad.sql", sampleBody)
-	execFixture(t, h.EnvDB(), `UPDATE software_transfer_files SET sha256=sha256('bad'::bytea) WHERE pathname='/delivery/bad.sql'`)
-	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- VALUES('foreign','/delivery/foreign.sql','xx',sha256('xx'::bytea),'other'),($1,'/other/different.sql','xx',sha256('xx'::bytea),'other')`, h.EnvServer().LegacyAppID())
-	invalid := []string{".sql", "dir/.sql", "a.txt", "../file.sql", "a//file.sql", "a/./file.sql", "/file.sql", "a/ file.sql", "a:bad.sql", "a:S3File:bad.sql", "a\\bad.sql", "test\n.sql", "a%2fb.sql", "a?x.sql", "a@b.sql", "long/" + strings.Repeat("x", 510) + ".sql", "a\u202eb.sql"}
-	for _, key := range invalid {
+	stored := []string{"a.txt", "a${b}.sql", "long/" + strings.Repeat("x", 510) + ".sql"}
+	for _, key := range stored {
 		file(t, h, key, sampleBody)
 	}
+	// Names the library itself refuses.
+	invalid := append(stored, "../file.sql", "a//file.sql", "a/./file.sql", "/file.sql", "a/ file.sql", "a\\bad.sql", "test\n.sql", "a\u202eb.sql")
 	first := list(t, h, "?limit=1")
 	if len(first.Items) != 1 || first.Items[0].Path != "big.sql" || first.Items[0].SizeBytes != 4<<20 || first.NextCursor == "" {
 		t.Fatal("exact limit")
@@ -88,7 +86,7 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 			t.Fatal("query field", tc.field)
 		}
 	}
-	for _, key := range []string{"missing.sql", "bad.sql", "empty.sql", "binary.sql", "larger.sql", "foreign.sql", "different.sql"} {
+	for _, key := range []string{"missing.sql", "empty.sql", "binary.sql", "larger.sql"} {
 		request(t, h, "POST", base(h)+"/templates", template(sourcePrefix+key), 409, nil, nil)
 	}
 	for _, key := range invalid {
@@ -101,11 +99,11 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 		t.Fatal("rejections changed data")
 	}
 	request(t, h, "POST", base(h)+"/templates", template(first.Items[0].SQLFile), 201, nil, nil)
-	t.Log("evidence exact 4 MiB selectable, oversize empty NUL foreign app wrong root and digest mismatch excluded, invalid paths refused, literal search and cursor boundaries")
+	t.Log("evidence exact 4 MiB selectable, oversize, empty and binary files excluded, invalid paths refused, literal search and cursor boundaries")
 }
 
 func TestSQLObjectAuthorizationPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
 	file(t, h, sampleKey, sampleBody)
 	anon := *h
@@ -137,7 +135,7 @@ func TestSQLObjectAuthorizationPostgres(t *testing.T) {
 }
 
 func TestSQLObjectEnvironmentPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
 	file(t, h, sampleKey, sampleBody)
 	file(t, h, "second.sql", sampleBody)
@@ -158,51 +156,18 @@ func TestSQLObjectEnvironmentPostgres(t *testing.T) {
 	}
 	request(t, &b, "POST", base(&b)+"/templates", template(sourcePrefix+"second.sql"), 409, nil, nil)
 	request(t, &b, "POST", base(&b)+"/templates", template(sourcePrefix+sampleKey), 201, nil, nil)
-	execFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind) VALUES($1,'object_store')`, b.EnvID)
-	request(t, &b, "GET", base(&b)+candidates, nil, 409, nil, nil)
-	if page := list(t, h, ""); len(page.Items) != 2 || page.Items[0].SizeBytes != int64(len(sampleBody)) {
-		t.Fatal("wrong environment override")
-	}
-	t.Log("evidence same key two environments distinct digests, other-only file absent, foreign cursor 400, no membership 404, no override fallback")
+	t.Log("evidence same key two environments distinct digests, other-only file absent, foreign cursor 400, no membership 404")
 }
 
-func TestSQLObjectUnsupportedPostgres(t *testing.T) {
-	for _, mode := range []string{"mount", "injected", "bucket", "native"} {
-		t.Run(mode, func(t *testing.T) {
-			f := newFixture(t, mode)
-			h := f.member
-			file(t, h, sampleKey, sampleBody)
-			check := func() {
-				t.Helper()
-				before := state(t, h)
-				request(t, h, "GET", base(h)+candidates, nil, 409, nil, nil)
-				request(t, h, "POST", base(h)+"/templates", template(sourcePrefix+sampleKey), 409, nil, nil)
-				if state(t, h) != before {
-					t.Fatal("unavailable source saved")
-				}
-			}
-			if mode != "native" {
-				check()
-				return
-			}
-			for _, scope := range []string{"main", "platform"} {
-				execFixture(t, h.DB, `INSERT INTO env_integrations(scope,kind,config) VALUES($1,'object_store','{"marker":"secret-marker"}')`, scope)
-				check()
-				execFixture(t, h.DB, `UPDATE env_integrations SET enabled=false WHERE scope=$1 AND kind='object_store'`, scope)
-				if got := list(t, h, ""); len(got.Items) != 1 {
-					t.Fatal("disabled source")
-				}
-			}
-			execFixture(t, h.EnvDB(), `ALTER TABLE software_transfer_files RENAME TO missing_transfer_files`)
-			request(t, h, "GET", base(h)+candidates, nil, 500, nil, nil)
-			request(t, h, "POST", base(h)+"/templates", template(sourcePrefix+sampleKey), 500, nil, nil)
-		})
-	}
-	t.Log("evidence mount explicit injection bucket and enabled environment/platform object_store rejected without fallback, sanitized errors")
+func TestSQLObjectReadFailurePostgres(t *testing.T) {
+	h := newFixture(t).member
+	execFixture(t, h.EnvDB(), `ALTER TABLE delivery_files RENAME TO missing_files`)
+	request(t, h, "GET", base(h)+candidates, nil, 500, nil, nil)
+	request(t, h, "POST", base(h)+"/templates", template(sourcePrefix+sampleKey), 500, nil, nil)
 }
 
 func TestSQLObjectContractPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	var live openapi.Document
 	f.admin.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	doc, specs := app.CollectOpenAPIWithSpecs()
@@ -244,10 +209,10 @@ func TestSQLObjectContractPostgres(t *testing.T) {
 }
 
 func TestSQLObjectTraversalPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
-	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- SELECT $1,'/delivery/'||CASE WHEN i<1 THEN 'a//' ELSE 'b/' END||lpad(i::text,4,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(-224,221) i`, h.EnvServer().LegacyAppID())
+	execFixture(t, h.EnvDB(), `INSERT INTO delivery_files(key,contents,sha256,updated_by)
+ SELECT CASE WHEN i<1 THEN 'a/'||i||'.txt' ELSE 'b/'||lpad(i::text,4,'0')||'.sql' END,'-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(-224,221) i`)
 	var cursor string
 	seen := 0
 	for _, limit := range []int{1, 200, 20} {
@@ -273,5 +238,5 @@ func TestSQLObjectTraversalPostgres(t *testing.T) {
 			request(t, f.admin, "GET", base(h)+candidates+"?cursor="+cursor, nil, 400, nil, nil)
 		}
 	}
-	t.Log("evidence 225 invalid path rows before 221 SQL files, traversal 1/200/20 in order, member-specific cursor")
+	t.Log("evidence 225 other files before 221 SQL files, traversal 1/200/20 in order, member-specific cursor")
 }

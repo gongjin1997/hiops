@@ -89,14 +89,14 @@ func TestMemberLookupAndNodeEnrollFieldErrorsPostgres(t *testing.T) {
 	const adminPass = "G05Admin!2026"
 	srv, err := app.New(ctx, db, app.Options{
 		AdminPassword:         adminPass,
-		EnvironmentDSN:        dsn,
+		DSN:                   dsn,
 		EnrollmentAgentBinary: agentBin,
 		Delivery:              delivwire.Options{CredentialKey: strings.Repeat("9a", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	h := srv.Handler(nil)
 
 	loginRec := doJSON(t, h, http.MethodPost, "/api/v1/login", map[string]string{

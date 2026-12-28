@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -99,7 +98,7 @@ security:
 	if err != nil {
 		t.Fatalf("app.New failed: %v", err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	httpSrv := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(httpSrv.Close)
 
@@ -159,113 +158,6 @@ func doJSON(t *testing.T, client *http.Client, method, endpoint string, body any
 		}
 	}
 	return out
-}
-
-func TestDBIntegrationObjectStoreLiveWithoutFileSettings(t *testing.T) {
-	db, scopedDSN := openIsolatedTestDB(t)
-	const payload = "db-integration-s3-fixture-content"
-	sum := sha256.Sum256([]byte(payload))
-	digest := hex.EncodeToString(sum[:])
-
-	var failProbe atomic.Bool
-	s3Srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.Header.Get("Authorization"), "AWS test-ak:") {
-			http.Error(w, "missing signature", http.StatusForbidden)
-			return
-		}
-		if failProbe.Load() {
-			http.Error(w, "s3 down", http.StatusServiceUnavailable)
-			return
-		}
-		switch r.Method {
-		case http.MethodGet:
-			if r.URL.Path == "/deploy-bucket/" {
-				w.Header().Set("Content-Type", "application/xml")
-				_, _ = io.WriteString(w, `<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>`)
-				return
-			}
-			if r.URL.Path == "/deploy-bucket/main/files/sample.txt" {
-				_, _ = io.WriteString(w, payload)
-				return
-			}
-			http.NotFound(w, r)
-		default:
-			w.WriteHeader(http.StatusOK)
-		}
-	}))
-	defer s3Srv.Close()
-
-	// Boot with clean minimal hiops.yaml.
-	_, httpSrv, client := bootFromConfigYAML(t, db, scopedDSN, "")
-
-	// 1. Before DB configuration, integration status MUST show unconfigured.
-	status0 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
-	ints0 := status0["integrations"].(map[string]any)
-	if ints0["storage"].(map[string]any)["status"] != "unconfigured" {
-		t.Fatalf("expected unconfigured storage initially, got: %+v", ints0["storage"])
-	}
-
-	// 2. Configure object_store via DB API (no restart); verify secret never leaks in response.
-	const akVal, skVal = "test-ak", "test-sk-super-secret-99"
-	putOut := doJSON(t, client, http.MethodPut, httpSrv.URL+"/api/v1/system/integrations/object_store", map[string]any{
-		"enabled": true,
-		"config": map[string]any{
-			"endpoint":         s3Srv.URL,
-			"bucket":           "deploy-bucket",
-			"signatureVersion": "v2",
-		},
-		"credentials": map[string]any{
-			"accessKey": akVal,
-			"secretKey": skVal,
-		},
-	}, http.StatusOK)
-	if putOut["hasCredentials"] != true || putOut["status"] != "configured_untested" || strings.Contains(fmt.Sprint(putOut), skVal) {
-		t.Fatalf("unexpected PUT object_store response: %+v", putOut)
-	}
-	status1 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
-	if status1["integrations"].(map[string]any)["storage"].(map[string]any)["status"] != "configured_untested" {
-		t.Fatalf("expected configured_untested after PUT, got: %+v", status1["integrations"].(map[string]any)["storage"])
-	}
-
-	// 3. Live connectivity test -> configured_tested in /system/integrations/status.
-	testOut := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/system/integrations/object_store/test", nil, http.StatusOK)
-	if testOut["ok"] != true || testOut["status"] != "configured_tested" {
-		t.Fatalf("expected live object_store test to pass, got: %+v", testOut)
-	}
-	status2 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
-	if status2["integrations"].(map[string]any)["storage"].(map[string]any)["status"] != "configured_tested" {
-		t.Fatalf("expected configured_tested after test pass, got: %+v", status2["integrations"].(map[string]any)["storage"])
-	}
-
-	// 4. An artifact kept in the object store can be downloaded at once, without restarting the server.
-	var space string
-	if err := db.QueryRow(`SELECT namespace FROM env_storages WHERE environment_id='main'`).Scan(&space); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec(`INSERT INTO `+space+`.software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source)
- VALUES('sample','main','main','release','sample','1.0','sample.txt',$1,$2,'object_store','deploy-bucket/main/files/sample.txt','Release')`, digest, len(payload)); err != nil {
-		t.Fatal(err)
-	}
-	res, err := client.Get(httpSrv.URL + "/api/v1/environments/main/artifacts/sample/download")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer res.Body.Close()
-	body, err := io.ReadAll(res.Body)
-	if err != nil || res.StatusCode != http.StatusOK || string(body) != payload {
-		t.Fatalf("download from the object store: HTTP %d %q: %v", res.StatusCode, body, err)
-	}
-
-	// 5. Simulate S3 outage -> connectivity test fails and status immediately flips to test_failed.
-	failProbe.Store(true)
-	failOut := doJSON(t, client, http.MethodPost, httpSrv.URL+"/api/v1/system/integrations/object_store/test", nil, http.StatusOK)
-	if failOut["ok"] != false || failOut["status"] != "test_failed" {
-		t.Fatalf("expected failed test result on S3 outage, got: %+v", failOut)
-	}
-	status3 := doJSON(t, client, http.MethodGet, httpSrv.URL+"/api/v1/system/integrations/status", nil, http.StatusOK)
-	if status3["integrations"].(map[string]any)["storage"].(map[string]any)["status"] != "test_failed" {
-		t.Fatalf("expected test_failed in status overview, got: %+v", status3["integrations"].(map[string]any)["storage"])
-	}
 }
 
 func TestDBIntegrationUpstreamsGatewayForwardLiveWithoutFileSettings(t *testing.T) {

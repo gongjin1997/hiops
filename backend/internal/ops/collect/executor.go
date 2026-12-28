@@ -51,7 +51,7 @@ func (p Plan) Create(ctx context.Context, tx *sql.Tx, svc *execution.Service, en
 	if len(run.Steps) != 1 || len(run.Steps[0].Targets) != len(p.Hosts) {
 		return execution.Run{}, ErrDenied
 	}
-	err = Scoped(ctx, tx, env, func() error {
+	err = store.InEnvironment(ctx, tx, env, func() error {
 		for _, target := range run.Steps[0].Targets {
 			if err := p.enqueue(ctx, tx, run, target); err != nil {
 				return err
@@ -64,11 +64,11 @@ func (p Plan) Create(ctx context.Context, tx *sql.Tx, svc *execution.Service, en
 
 func (Executor) Validate(ctx context.Context, input json.RawMessage) error {
 	var p Plan
-	if ctx.Value(admissionKey{}) != true || json.Unmarshal(input, &p) != nil || len(p.Hosts) == 0 || !agentproto.ValidCollectionSelection(p.Path, p.Collection, false) || p.App == "" {
+	if ctx.Value(admissionKey{}) != true || json.Unmarshal(input, &p) != nil || len(p.Hosts) == 0 || !agentproto.ValidCollectionSelection(p.Path, p.Collection, false) {
 		return ErrDenied
 	}
 	for _, host := range p.Hosts {
-		if !agentproto.ValidCollectionUser(p.userFor(host)) {
+		if !agentproto.ValidCollectionUser(p.Users[host]) {
 			return ErrDenied
 		}
 	}
@@ -95,14 +95,14 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	work, err := json.Marshal(struct {
 		agentproto.OperationWork
 		Pin string `json:"archivePin"`
-	}{agentproto.OperationWork{User: p.userFor(t.TargetKey), Path: p.Path, Timeout: 120, Collection: p.Collection}, pin})
+	}{agentproto.OperationWork{User: p.Users[t.TargetKey], Path: p.Path, Timeout: 120, Collection: p.Collection}, pin})
 	if err != nil {
 		return err
 	}
 	// The overview counts the parent execution once. The transport actor
 	// identifies the kernel, while ops_basic_jobs.requester keeps the user.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,'kernel:collect',$2,'pushfile','running','{}',120,1,$3,'execution-kernel','execution-kernel',now(),now(),now())`, job, p.App, run.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,'kernel:collect','pushfile','running','{}',120,1,$2,'execution-kernel','execution-kernel',now(),now(),now())`, job, run.ID); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
@@ -150,7 +150,7 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 	}
 	defer tx.Rollback()
 	out := fail
-	err = Scoped(ctx, tx, r.EnvID, func() error {
+	err = store.InEnvironment(ctx, tx, r.EnvID, func() error {
 		b, err := lookup(ctx, tx, r.EnvID, r.TargetID)
 		if err != nil {
 			return err
@@ -164,7 +164,7 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 				return stop(ctx, tx, b.Job)
 			}
 			if b.Status == "queued" {
-				if app, user := available(r.EnvID, b.Node, b.Credential, b.Plan.Collection != nil); app != b.Plan.App || user != b.User {
+				if available(r.EnvID, b.Node, b.Credential, b.Plan.Collection != nil) != b.User {
 					return stop(ctx, tx, b.Job)
 				}
 			}
@@ -216,7 +216,7 @@ func (e Executor) Cancel(ctx context.Context, r execution.CancelRequest) error {
 		return err
 	}
 	defer tx.Rollback()
-	err = Scoped(ctx, tx, r.EnvID, func() error {
+	err = store.InEnvironment(ctx, tx, r.EnvID, func() error {
 		b, err := lookup(ctx, tx, r.EnvID, r.TargetID)
 		if err != nil {
 			return err

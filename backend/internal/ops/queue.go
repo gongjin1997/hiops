@@ -10,11 +10,11 @@ import (
 
 // NodeJob is work the server gives to managed nodes in one environment.
 type NodeJob struct {
-	ID, Environment, App, Actor string
-	Kind, Name, Message         string
-	Fingerprint                 string
-	Servers                     []BasicServer
-	Work                        agentproto.OperationWork
+	ID, Environment, Actor string
+	Kind, Name, Message    string
+	Fingerprint            string
+	Servers                []BasicServer
+	Work                   agentproto.OperationWork
 }
 
 // QueueNodeJob records the job and one target per server. Work.Timeout counts
@@ -24,8 +24,8 @@ func QueueNodeJob(ctx context.Context, tx *sql.Tx, job NodeJob) error {
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$6,$2,$7,'running',$3,$4,0,$5,$5,clock_timestamp(),clock_timestamp(),clock_timestamp())`, job.ID, job.App, string(work), job.Work.Timeout, job.Actor, job.Name, job.Kind); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES($1,$5,$6,'running',$2,$3,0,$4,$4,clock_timestamp(),clock_timestamp(),clock_timestamp())`, job.ID, string(work), job.Work.Timeout, job.Actor, job.Name, job.Kind); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)

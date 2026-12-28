@@ -19,20 +19,13 @@ function scope(
   const current = matches?.length === 1 ? matches[0] : undefined
   if (
     !user?.id ||
-    !current?.appId?.trim() ||
+    !current ||
     !Array.isArray(permissions) ||
     !permissions.includes('ops.record:read') ||
     !permissions.includes('ops.dispatch:execute')
   )
     return
-  return JSON.stringify([
-    env,
-    current.appId,
-    current.class,
-    current.name,
-    user.subjectType,
-    user.id,
-  ])
+  return JSON.stringify([env, current.class, current.name, user.subjectType, user.id])
 }
 
 export function useRepositoryScope(env: string) {

@@ -95,7 +95,6 @@ type StepInput struct {
 // MatchedRuleInfo carries the sanitized rule match metadata without secrets.
 type MatchedRuleInfo struct {
 	ID             string `json:"id"`
-	AppID          string `json:"appId"`
 	Name           string `json:"name"`
 	HTTPSPrefix    string `json:"httpsPrefix"`
 	AuthType       string `json:"authType"`

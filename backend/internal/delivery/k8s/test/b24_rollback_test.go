@@ -56,7 +56,7 @@ func TestB24P520FailureRollbackPostgres(t *testing.T) {
 	}))
 	defer server.Close()
 	h := newRolloutHarness(t, server.URL)
-	exec, _ := h.Server.ExecutionService().Registry.Get("containerDeploy")
+	exec, _ := h.Server.Execution.Registry.Get("containerDeploy")
 	dispatch := func(input json.RawMessage) execution.DispatchResult {
 		t.Helper()
 		res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "submit", StepInput: input})
@@ -117,7 +117,7 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	defer fake.close()
 	fake.setStall(true)
 	h := newRolloutHarness(t, fake.srv.URL)
-	svc := h.Server.ExecutionService()
+	svc := h.Server.Execution
 	exec, _ := svc.Registry.Get("containerDeploy")
 	input := rolloutInput(t, h, manifestV1)
 	start := func() execution.Run {

@@ -21,7 +21,6 @@ func TestLoadYAMLAndEnvOverrides(t *testing.T) {
 	dir := t.TempDir()
 	credFile := writeSecret(t, "cred.key", strings.Repeat("a1", 32)+"\n")
 	gmKeyFile := writeSecret(t, "gm.key", "super-secret-gm-key\n")
-	workKeyFile := writeSecret(t, "work.key", "0123456789abcdef\n")
 	adminFile := writeSecret(t, "admin.pass", "InitAdminPass!23\n")
 	dbURLFile := writeSecret(t, "db.url", "postgres://hiops:SecretDBPass99@127.0.0.1:5432/hiops?sslmode=disable\n")
 
@@ -37,7 +36,6 @@ database:
 security:
   initial_admin_password_file: "` + adminFile + `"
   credential_key_file: "` + credFile + `"
-  config_work_key_file: "` + workKeyFile + `"
 delivery:
   kit_root: "/srv/kits"
 software:
@@ -65,13 +63,13 @@ audit:
 		t.Fatalf("unexpected startup config: maxOpen=%d kitRoot=%q", cfg.Database.MaxOpenConns, cfg.Delivery.KitRoot)
 	}
 	if sec.CredentialKey != strings.Repeat("a1", 32) ||
-		sec.AuditGMHMACKey != "super-secret-gm-key" || sec.ConfigWorkKey != "0123456789abcdef" ||
+		sec.AuditGMHMACKey != "super-secret-gm-key" ||
 		sec.InitialAdminPassword != "InitAdminPass!23" {
 		t.Fatal("secret files were not loaded cleanly")
 	}
 
 	summary := cfg.Summary(sec)
-	for _, secret := range []string{"SecretDBPass99", "super-secret-gm-key", "0123456789abcdef", "InitAdminPass!23", strings.Repeat("a1", 32)} {
+	for _, secret := range []string{"SecretDBPass99", "super-secret-gm-key", "InitAdminPass!23", strings.Repeat("a1", 32)} {
 		if strings.Contains(summary, secret) {
 			t.Fatalf("config summary leaked secret %q:\n%s", secret, summary)
 		}
@@ -169,8 +167,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 	}
 
 	badCred := writeSecret(t, "bad-cred", "short-secret-value")
-	badWork := writeSecret(t, "bad-work", "short-work")
-	badEnvKeys := writeSecret(t, "bad-env-keys", `{"env1":"too-short"}`)
 
 	cases := []struct {
 		name   string
@@ -179,8 +175,6 @@ func TestLoadRejectsUnknownYAMLKeyAndBadValues(t *testing.T) {
 	}{
 		{"bad listen", []string{"HIOPS_SERVER_LISTEN=not-a-host-port"}, ""},
 		{"bad credential key", []string{"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + badCred}, "short-secret-value"},
-		{"bad config work key", []string{"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE=" + badWork}, "short-work"},
-		{"bad env work keys", []string{"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE=" + badEnvKeys}, "too-short"},
 		{"gm hmac without key", []string{"HIOPS_AUDIT_GM_HMAC_ENABLED=true"}, ""},
 		{"bad bool", []string{"HIOPS_SERVER_SECURE_COOKIE=maybe"}, ""},
 		{"bad systemd scope", []string{"HIOPS_AGENT_SYSTEMD_SCOPE=global"}, ""},

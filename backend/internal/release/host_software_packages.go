@@ -170,7 +170,7 @@ func (s *Service) downloadHostSoftwareArchive(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var raw []byte
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, agent.Project, func() error {
+	err = store.InEnvironment(ctx, tx, agent.Project, func() error {
 		return tx.QueryRowContext(ctx, `SELECT body FROM software_artifacts WHERE id=$1 AND environment_id=$2 AND artifact_type='release' AND octet_length(body)<=4096`, artifactID, agent.Project).Scan(&raw)
 	})
 	if errors.Is(err, sql.ErrNoRows) {

@@ -14,7 +14,7 @@ import (
 const KindStageCleanup = "software.stage_cleanup"
 
 // RegisterScheduledTasks registers the host-local software download staging reaper task.
-func RegisterScheduledTasks(r *scheduler.Runner, controlDB *sql.DB) error {
+func RegisterScheduledTasks(r *scheduler.Runner, db *sql.DB) error {
 	hostName, _ := os.Hostname()
 	if strings.TrimSpace(hostName) == "" {
 		hostName = "local"
@@ -38,15 +38,15 @@ func RegisterScheduledTasks(r *scheduler.Runner, controlDB *sql.DB) error {
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			if task.Env != hostEnv {
-				return task.CompleteDB(ctx, controlDB)
+				return task.CompleteDB(ctx, db)
 			}
 			if _, err := SweepStageDir(ctx, StagingDirectory(), time.Now().Add(-Retention)); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, controlDB); err != nil {
+			if err := task.CompleteDB(ctx, db); err != nil {
 				return err
 			}
-			scheduler.PruneOlderDonePolls(ctx, controlDB, task)
+			scheduler.PruneOlderDonePolls(ctx, db, task)
 			return nil
 		},
 	})

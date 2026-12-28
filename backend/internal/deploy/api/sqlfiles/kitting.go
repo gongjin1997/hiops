@@ -23,8 +23,6 @@ type KittingSQLFile struct {
 	SizeBytes int64  `json:"sizeBytes" label:"实读字节数" required:"true" minimum:"1" maximum:"4194304"`
 }
 
-type KittingReader func(env string, db *sql.DB, app, rel string) (int64, string, error)
-
 func KittingOperation() openapi.OperationOverride {
 	param := func(name, label string, schema map[string]any) map[string]any {
 		return map[string]any{"name": name, "in": "query", "required": true, "description": label, "schema": schema}
@@ -39,9 +37,10 @@ func KittingOperation() openapi.OperationOverride {
 	}
 }
 
-// VerifyKitting authorizes one registration before invoking the environment
-// reader. A version library record alone cannot prove runtime readability.
-func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read KittingReader) error {
+// VerifyKitting checks one registered SQL file and fills in its size. A record
+// in the version library alone does not prove that the step can read the file,
+// so its bytes are read below root, the kit directory of the server.
+func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, root string) error {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
@@ -51,37 +50,21 @@ func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read Ki
 	if err = s.checkMember(ctx, tx, false); err != nil {
 		return err
 	}
-	var bound bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, s.Env).Scan(&bound); err != nil {
-		return err
-	}
-	if !bound {
-		return ErrUnavailable
-	}
 	size, ok, err := version.RegisteredSQLFile(ctx, tx, item.VersionID, item.RelPath, item.SHA256)
 	if err != nil {
 		return err
 	}
-	if !ok || read == nil || size != nil && (*size <= 0 || *size > maxBytes) {
+	if !ok {
 		return ErrUnavailable
 	}
-	n, digest, err := read(s.Env, s.DB, s.App, item.RelPath)
-	if err != nil {
-		return err
-	}
-	if n <= 0 || n > maxBytes || digest != item.SHA256 || size != nil && n != *size {
+	data, err := sqlstep.ReadKitFile(root, item.RelPath, maxBytes)
+	if err != nil || len(data) == 0 || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
 		return ErrUnavailable
 	}
-	item.SizeBytes = n
-	return nil
-}
-
-// ReadKitting 返回数据库脚本步骤实际会读到的内容的大小和摘要。目录由平台配置决定，不从请求里取。
-func ReadKitting(root, rel string) (int64, string, error) {
-	data, err := sqlstep.ReadKitFile(root, rel, maxBytes)
-	if err != nil || len(data) == 0 || len(data) > maxBytes || !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0 {
-		return 0, "", ErrUnavailable
-	}
+	item.SizeBytes = int64(len(data))
 	sum := sha256.Sum256(data)
-	return int64(len(data)), hex.EncodeToString(sum[:]), nil
+	if hex.EncodeToString(sum[:]) != item.SHA256 || size != nil && *size != item.SizeBytes {
+		return ErrUnavailable
+	}
+	return nil
 }

@@ -47,7 +47,8 @@ export function useProjectAction<V = void, R = unknown>(
         return await fn(vars)
       } catch (error) {
         if (!rejectedCommand(error)) throw error
-        void client.invalidateQueries({ queryKey: project })
+        // 409 时 useAction 自己会重读工程
+        if (error.status === 422) void client.invalidateQueries({ queryKey: project })
         void client.invalidateQueries({ queryKey: deliveryKeys.prechecks(env, projectId) })
         throw commandError(error)
       }

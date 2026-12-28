@@ -182,7 +182,7 @@ func Run(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	if mode == "worker" {
 		stopWorkers := startServiceWorkers(ctx, mode, srv)
 		defer stopWorkers()

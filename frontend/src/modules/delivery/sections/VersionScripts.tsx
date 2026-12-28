@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react'
 
-import { useQueryClient } from '@tanstack/react-query'
 import type { ImportScriptRegistration } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
@@ -35,7 +34,6 @@ const D = msg.delivery.scripts
 type Scope = { env: string; versionId: string; projectId?: string }
 
 function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClose: () => void }) {
-  const client = useQueryClient()
   const [form] = Form.useForm<{ executeUser?: ImportScriptRegistration }>()
   const check = useRegistrationCheck(env, 'executeUser')
   const scripts = deliveryKeys.versionScripts(env, versionId)
@@ -43,17 +41,11 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
   const action = useAction(
     async (value?: ImportScriptRegistration) => {
       const choice = await check(value)
-      try {
-        return await registerVersionScripts(
-          env,
-          versionId,
-          choice ? { executeUser: choice.executeUser } : {},
-        )
-      } catch (error) {
-        // 另一位操作人可能刚完成登记。拒绝后也要重读本环境，以真实回读为准。
-        for (const queryKey of [scripts, ...project]) void client.invalidateQueries({ queryKey })
-        throw error
-      }
+      return registerVersionScripts(
+        env,
+        versionId,
+        choice ? { executeUser: choice.executeUser } : {},
+      )
     },
     {
       invalidate: [scripts, ...project],

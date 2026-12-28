@@ -62,19 +62,19 @@ func newFixture(t *testing.T) *fixture {
 		t.Skip("isolated PostgreSQL is required")
 	}
 	db := testkit.FreshDB(t, dsn)
-	s, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: "Sample-Only!123456", Delivery: wire.Options{CredentialKey: strings.Repeat("38", 32)}, SoftwareStageDir: t.TempDir()})
+	s, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: "Sample-Only!123456", Delivery: wire.Options{CredentialKey: strings.Repeat("38", 32)}, SoftwareStageDir: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		s.Close()
+		s.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 	})
 	f := &fixture{t: t, s: s, h: s.Handler(nil)}
-	f.exec(`INSERT INTO env_environments(id,name) VALUES('other','隔离环境');
- INSERT INTO iam_users(id,username,name,password_hash) VALUES('readuser','readuser','只读','fixture'),('operator','operator','实施','fixture');
+	testkit.AddEnvironment(t, db, "other")
+	f.exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('readuser','readuser','只读','fixture'),('operator','operator','实施','fixture');
  INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','readuser','viewer','read'),('main','operator','operator','operate')`)
 	for _, user := range []string{admin, "readuser", "operator"} {
 		f.exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, store.TokenDigest("fixture-"+user), user)

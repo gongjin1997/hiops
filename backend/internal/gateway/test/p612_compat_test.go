@@ -2,7 +2,6 @@ package gateway_test
 
 import (
 	"bytes"
-	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -96,9 +95,6 @@ func newP612Harness(t *testing.T) *p612Harness {
 				actorID = "admin"
 			}
 			return httpx.Actor{ID: actorID, Username: actorID, IsAdmin: actorID == "admin"}, true
-		},
-		WithEnvTx: func(_ context.Context, _ *sql.Tx, env string, _ bool, fn func(appID string) error) error {
-			return fn(env)
 		},
 	}
 	ns.RegisterNativeRoutes(mux)

@@ -378,7 +378,7 @@ func assertPeerPermitsOpenAPI(t *testing.T, label string, doc openapi.Document, 
 	bodylessSamples := []string{
 		"/accounts/{account}/sessions",
 		"/accounts/{account}/sessions/{session}",
-		"/environments/{environment}/api-call-rules/{ruleId}",
+		"/environments/{environment}/api-call-rules/{id}",
 		"/environments/{environment}/dictionaries/{id}",
 	}
 	for _, samplePath := range bodylessSamples {

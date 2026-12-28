@@ -22,7 +22,7 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
-	app := h.EnvServer().LegacyAppID()
+	app := h.EnvID
 	for _, row := range []struct{ id, key, value, kind, appid, mapping, tag string }{
 		{"g-user", "DB_USERNAME", "env-user", "global", "ALL", "", ""},
 		{"g-port-all", "SERVICE_PORT_BASE", "1", "global", "ALL", "", ""},

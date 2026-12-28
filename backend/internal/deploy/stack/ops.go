@@ -13,7 +13,7 @@ import (
 
 // GetTemplateStackOpsTx reads the "堆栈运维" commands and status checks for a
 // deployment template version, annotating each command with its script status.
-func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, templateVersion string) (contract.StackOpsConfig, error) {
+func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, templateID, templateVersion string) (contract.StackOpsConfig, error) {
 	cfg := contract.StackOpsConfig{
 		TemplateID:      templateID,
 		TemplateVersion: templateVersion,
@@ -22,8 +22,8 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 	}
 	cmdRows, err := tx.QueryContext(ctx, `SELECT id, command_name, script_id, script_name, param_mappings, timeout_seconds, exec_user, updated_at
  FROM deploy_template_stack_commands
- WHERE app_id=$1 AND template_id=$2 AND template_version=$3
- ORDER BY command_name, id`, app, templateID, templateVersion)
+ WHERE template_id=$1 AND template_version=$2
+ ORDER BY command_name, id`, templateID, templateVersion)
 	if err != nil {
 		return cfg, err
 	}
@@ -51,7 +51,7 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 	cmdRows.Close()
 
 	for i := range cfg.Commands {
-		status, name, err := lookupStackScriptStatusTx(ctx, tx, app, cfg.Commands[i].ScriptID)
+		status, name, err := lookupStackScriptStatusTx(ctx, tx, cfg.Commands[i].ScriptID)
 		if err != nil {
 			return cfg, err
 		}
@@ -63,8 +63,8 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 
 	chkRows, err := tx.QueryContext(ctx, `SELECT id, name, check_type, config, timeout_seconds, updated_at
  FROM deploy_template_stack_checks
- WHERE app_id=$1 AND template_id=$2 AND template_version=$3
- ORDER BY name, id`, app, templateID, templateVersion)
+ WHERE template_id=$1 AND template_version=$2
+ ORDER BY name, id`, templateID, templateVersion)
 	if err != nil {
 		return cfg, err
 	}
@@ -96,23 +96,22 @@ func normalizeStackScriptStatus(raw string) string {
 	}
 }
 
-func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID string) (status string, name string, err error) {
-	s, err := readScript(ctx, tx, app, scriptID)
+func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, scriptID string) (status string, name string, err error) {
+	s, err := readScript(ctx, tx, scriptID)
 	return s.status, s.name, err
 }
 
 // LockStackCommand checks the exact command selected before waiting for the
 // writer. A deletion, replacement or mapping change must abort this request.
-func LockStackCommand(ctx context.Context, tx *sql.Tx, app string, c contract.StackOpsCommand) error {
+func LockStackCommand(ctx context.Context, tx *sql.Tx, c contract.StackOpsCommand) error {
 	mapping, err := json.Marshal(c.ParamMappings)
 	if err != nil {
 		return err
 	}
 	var id string
 	err = tx.QueryRowContext(ctx, `SELECT id FROM deploy_template_stack_commands
-       WHERE app_id=$1 AND template_id=$2 AND template_version=$3 AND template_version<>'' AND id=$4 AND command_name=$5
-         AND script_id=$6 AND exec_user=$7 AND timeout_seconds=$8 AND param_mappings=$9::jsonb FOR SHARE`,
-		app, c.TemplateID, c.TemplateVersion, c.ID, c.CommandName, c.ScriptID, c.ExecUser, c.TimeoutSeconds, string(mapping)).Scan(&id)
+       WHERE template_id=$1 AND template_version=$2 AND template_version<>'' AND id=$3 AND command_name=$4
+         AND script_id=$5 AND exec_user=$6 AND timeout_seconds=$7 AND param_mappings=$8::jsonb FOR SHARE`, c.TemplateID, c.TemplateVersion, c.ID, c.CommandName, c.ScriptID, c.ExecUser, c.TimeoutSeconds, string(mapping)).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ErrCheckChanged
 	}

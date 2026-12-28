@@ -39,7 +39,6 @@ type Options struct {
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, string, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
@@ -52,41 +51,10 @@ type Options struct {
 // Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
 // streaming artifact verification/transfer, version diffing, unified software_artifacts
 // registration, and automatic environment script registration (Z5).
-type Service struct {
-	DB                *sql.DB
-	KitRoot           string
-	ArtifactStoreRoot string
-	Routes            *httpx.RouteRegistry
-
-	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, string, error)
-
-	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
-	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
-	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
-	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
-	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
-	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
-}
+type Service struct{ Options }
 
 // NewService constructs a Product Version Service.
-func NewService(opts Options) *Service {
-	return &Service{
-		DB:                   opts.DB,
-		KitRoot:              opts.KitRoot,
-		ArtifactStoreRoot:    opts.ArtifactStoreRoot,
-		Routes:               opts.Routes,
-		AccountAdmin:         opts.AccountAdmin,
-		ActorAuth:            opts.ActorAuth,
-		ProjectAuth:          opts.ProjectAuth,
-		OpenEnvDB:            opts.OpenEnvDB,
-		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
-		OnVersionImported:    opts.OnVersionImported,
-		OnVersionEnvSync:     opts.OnVersionEnvSync,
-	}
-}
+func NewService(opts Options) *Service { return &Service{opts} }
 
 // staleImportingTTL applies only to reservations without a known owner.
 const staleImportingTTL = 60 * time.Minute
@@ -510,7 +478,7 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 				"version": imported.Version,
 				"stage":   "post_import_sync",
 			})
-			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请稍后在目标环境重试同步或重启服务恢复")
+			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请到缺少模板的环境核对并登记这个版本的脚本，会一起补上")
 		}
 	}
 	return imported, nil
@@ -1176,9 +1144,9 @@ func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID
 	}
 
 	var registered []map[string]any
-	err = store.WithEnvironmentTables(ctx, tx, target.namespace, func() error {
+	err = store.InEnvironment(ctx, tx, envID, func() error {
 		var err error
-		registered, err = registerArtifactsTx(ctx, tx, pv, envID, target.app, actorID)
+		registered, err = registerArtifactsTx(ctx, tx, pv, envID, actorID)
 		return err
 	})
 	if err != nil {
@@ -1195,7 +1163,7 @@ func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID
 	return registered, nil
 }
 
-func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, appID, actorID string) ([]map[string]any, error) {
+func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, actorID string) ([]map[string]any, error) {
 	var registered []map[string]any
 	for _, a := range pv.Artifacts {
 		if a.Type != "package" && a.Type != "release" {
@@ -1229,10 +1197,10 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, digest, size_bytes,
- storage_kind, storage_location, source, created_by, updated_by
-) VALUES($1,$2,$3,'kitting',$4,$5,$6,$7,$8,'local',$9,'ProductVersion',$10,$11)`,
-			artID, envID, appID, name, ver, filepath.Base(a.Path), strings.ToLower(a.ChecksumSHA256), a.Size, a.StorageLocation, actorID, actorID,
+ id, environment_id, artifact_type, name, version, filename, digest, size_bytes,
+ storage_kind, storage_location, created_by
+) VALUES($1,$2,'kitting',$3,$4,$5,$6,$7,'local',$8,$9)`,
+			artID, envID, name, ver, filepath.Base(a.Path), strings.ToLower(a.ChecksumSHA256), a.Size, a.StorageLocation, actorID,
 		); err != nil {
 			return nil, err
 		}

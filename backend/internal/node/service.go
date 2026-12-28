@@ -1,7 +1,6 @@
 package node
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 
@@ -14,41 +13,16 @@ import (
 
 type Service struct {
 	DB      *sql.DB
-	RootDB  *sql.DB
-	Root    *Service
 	IAM     *iam.Service
 	Routes  *httpx.RouteRegistry
 	Release *release.Service
 
 	EnrollmentAgentBinary string
-	LegacyProject         func() string
-	LegacyAppID           func() string
-	OpenScopedDB          func(ctx context.Context, env string) (*sql.DB, error)
-}
-
-func (s *Service) controlDB() *sql.DB {
-	if s.RootDB != nil {
-		return s.RootDB
-	}
-	return s.DB
-}
-
-func (s *Service) rootService() *Service {
-	if s.Root != nil {
-		return s.Root
-	}
-	if s.RootDB == nil || s.RootDB == s.DB {
-		return s
-	}
-	cp := *s
-	cp.DB = s.RootDB
-	return &cp
 }
 
 func (s *Service) peerProbeService() *peerprobe.Service {
 	return &peerprobe.Service{
 		DB:      s.DB,
-		RootDB:  s.controlDB(),
 		IAM:     s.IAM,
 		Routes:  s.Routes,
 		Release: s.Release,
@@ -58,14 +32,11 @@ func (s *Service) peerProbeService() *peerprobe.Service {
 func (s *Service) enrollService() *enroll.Service {
 	return &enroll.Service{
 		DB:      s.DB,
-		RootDB:  s.controlDB(),
 		IAM:     s.IAM,
 		Routes:  s.Routes,
 		Release: s.Release,
 
 		EnrollmentAgentBinary: s.EnrollmentAgentBinary,
-		LegacyProject:         s.LegacyProject,
-		LegacyAppID:           s.LegacyAppID,
 	}
 }
 

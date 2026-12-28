@@ -17,7 +17,7 @@ import (
 func TestB22ReconcileInvalidStatusKeepsUnconfirmedPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 
 	var returnInvalid bool
 	execSvc.Registry.MustRegister(&customProbeExecutor{

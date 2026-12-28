@@ -24,11 +24,11 @@ type CollectionStore struct {
 	objects map[string][]byte
 	calls   map[string]int
 	fail    string
-	client  objectstore.ObjectStore
+	client  objectstore.Store
 }
 
 func NewCollectionStore(t testing.TB) *CollectionStore {
-	s := &CollectionStore{objects: map[string][]byte{}, calls: map[string]int{}, client: objectstore.ObjectStore{AccessKey: store.UID(), SecretKey: store.UID(), Region: "us-east-1"}}
+	s := &CollectionStore{objects: map[string][]byte{}, calls: map[string]int{}, client: objectstore.Store{AccessKey: store.UID(), SecretKey: store.UID()}}
 	server := httptest.NewServer(s)
 	t.Cleanup(server.Close)
 	s.URL = server.URL
@@ -36,7 +36,7 @@ func NewCollectionStore(t testing.TB) *CollectionStore {
 }
 
 func (s *CollectionStore) Form(env, name string) map[string]any {
-	return map[string]any{"envId": env, "name": name, "config": map[string]any{"endpoint": s.URL, "bucket": "samples", "signatureVersion": "v4"}, "credentials": map[string]any{"accessKey": s.client.AccessKey, "secretKey": s.client.SecretKey}}
+	return map[string]any{"envId": env, "name": name, "config": map[string]any{"endpoint": s.URL, "bucket": "samples", "region": ""}, "credentials": map[string]any{"accessKey": s.client.AccessKey, "secretKey": s.client.SecretKey}}
 }
 
 func (s *CollectionStore) Leaks(data []byte) bool {
@@ -63,7 +63,7 @@ var collectionPath = regexp.MustCompile(`^/samples/collect/[0-9a-f]{32}$`)
 func (s *CollectionStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Get("Authorization")
 	at, err := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
-	s.client.SignV4(r, r.URL.Query(), at)
+	s.client.Sign(r, at)
 	if err != nil || r.Header.Get("Authorization") != auth {
 		w.WriteHeader(403)
 		return

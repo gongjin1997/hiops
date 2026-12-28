@@ -484,8 +484,8 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 
 	// --- Issue 12: Blank/NULL script_status -> "unconfirmed" ("待确认（升级前登记）") until re-saved ---
 	legacyBody := "#!/bin/sh\necho legacy-unconfirmed-ok\n"
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
- VALUES('legacy-blank-1','main','legacy-blank','shell',$1,$2,'[]','ordinary','initial-admin',now())`, legacyBody, currentUser.Username); err != nil {
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_scripts(id,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
+ VALUES('legacy-blank-1','legacy-blank','shell',$1,$2,'[]','ordinary','initial-admin',now())`, legacyBody, currentUser.Username); err != nil {
 		t.Fatal(err)
 	}
 	var blankRec ops.ScriptRecord
@@ -561,8 +561,8 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 
 	// Seed an approved script in ops_script_t with matching SHA-256 digest and synced node cache.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,created_by,created_date,approved_by,approved_at)
- VALUES($1,'main','统一重启脚本','测试','shell',$2,$3,'[]','1','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_scripts(id,script_name,script_desc,type,content,sha256,parameters,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES($1,'统一重启脚本','测试','shell',$2,$3,'[]','1','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
@@ -631,16 +631,15 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		}
 	}
 	bodyBytes := []byte("exec-view-payload")
-	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES('exec-ops-1','巡检脚本作业','main','runscript','success','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, tOld)
+	execSQL(`INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
+ VALUES('exec-ops-1','巡检脚本作业','runscript','success','{}',60,0,'initial-admin','initial-admin',$1,$1,$1)`, tOld)
 	execSQL(`INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)
  VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
- VALUES('exec-art-1','main','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline','inline://exec-art-1','Release',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
-	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
- VALUES('exec-cfg-1','main','main','staging','billing.conf','release',1),
-       ('exec-cfg-prod','main','main','production','billing-prod.conf','release',1)`)
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "exec-art-1", Env: "main", Name: "billing-svc", Version: "1.2.3", Filename: "billing.bin", Content: bodyBytes})
+	execSQL(`INSERT INTO config_files(id,environment_id,group_name,file_name,file_kind,current_version)
+ VALUES('exec-cfg-1','main','staging','billing.conf','release',1),
+       ('exec-cfg-prod','main','production','billing-prod.conf','release',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
        ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
@@ -781,11 +780,10 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Seed an approved script and a file in the software repository.
 	const approvedScript = "echo p409-approved-ok"
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
- VALUES('p409-file','main','main','release','demo-config','1','demo.cfg',$1,5,'inline','inline://p409-file','Release','cfg=1')`, releaseHash([]byte("cfg=1")))
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
 	approvedDigest := releaseHash([]byte(approvedScript))
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
- VALUES('p409-script-1','main','p409-ok','shell',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
+	execSQL(`INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('p409-script-1','p409-ok','shell',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  SELECT id, environment_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE environment_id='main'`, approvedDigest)
 
@@ -884,12 +882,10 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 	  ('p10-prod-node','main','prod-srv-1','10.10.1.10',$1,now()),
 	  ('p10-stg-node','main','stg-srv-1','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
 	execSQL(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
-	 VALUES('p10-art-1','main','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','inline://p10-art-1','Release','pay-binary-1')`,
-		releaseHash([]byte("pay-binary-1")))
-	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES
-	  ('p10-cfg-stg','main','main','staging','app.env','release',1),
-	  ('p10-cfg-prod','main','main','production','app.env','release',1)`)
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p10-art-1", Env: "main", Name: "pay-svc", Version: "1.0.0", Filename: "pay.bin", Content: []byte("pay-binary-1")})
+	execSQL(`INSERT INTO config_files(id,environment_id,group_name,file_name,file_kind,current_version) VALUES
+	  ('p10-cfg-stg','main','staging','app.env','release',1),
+	  ('p10-cfg-prod','main','production','app.env','release',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
 	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
 	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
@@ -1050,7 +1046,7 @@ func runRegisteredScript(t *testing.T, s *Server, h http.Handler, cookie *http.C
 		if time.Now().After(deadline) {
 			t.Fatalf("the script did not finish: %+v", run)
 		}
-		if _, err := s.ExecutionService().AdvanceRun(t.Context(), run.ID); err != nil {
+		if _, err := s.Execution.AdvanceRun(t.Context(), run.ID); err != nil {
 			t.Fatal(err)
 		}
 		identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/executions/"+run.ID, nil, cookie, http.StatusOK, &run)

@@ -159,11 +159,11 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 		t.Cleanup(func() { *key = origKey })
 	}
 	t.Run("decrypt", func(t *testing.T) {
-		badKey(t, &h.Server.SiteService().CredentialKey)
+		badKey(t, &h.Server.Sites.CredentialKey)
 		checkB05Rejection(t, h, projFail.ID, "start", map[string]any{}, "params_unavailable", forbidden...)
 	})
 	t.Run("snapshot_seal", func(t *testing.T) {
-		wf := h.Server.WorkflowService()
+		wf := h.Server.Workflows
 		orig := wf.CredentialKey
 		wf.CredentialKey = "invalid-test-key"
 		t.Cleanup(func() { wf.CredentialKey = orig })
@@ -281,13 +281,13 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 			"scenario": workflow.ScenarioDialingTest, "targetVersionId": v100.ID,
 		}, http.StatusCreated, &dial)
 		h.API(http.MethodPost, base+"/"+dial.ID+"/plan", map[string]any{}, http.StatusOK, nil)
-		badKey(t, &h.Server.SiteService().CredentialKey)
+		badKey(t, &h.Server.Sites.CredentialKey)
 		checkB05Rejection(t, h, dial.ID, "verify", map[string]any{}, "params_unavailable", forbidden...)
 	})
 
 	// Verify & Accept -> acceptance report must record OLD frozen value (18080), not mutated 29999, and DB_PASSWORD redacted!
 	t.Run("verify_frozen_decrypt", func(t *testing.T) {
-		badKey(t, &h.Server.WorkflowService().CredentialKey)
+		badKey(t, &h.Server.Workflows.CredentialKey)
 		checkB05Rejection(t, h, proj.ID, "verify", map[string]any{}, "params_unavailable", forbidden...)
 	})
 	verifyAndWaitSettled(t, h, proj.ID, 30*time.Second)
@@ -345,15 +345,15 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	saveParams("31337")
 
 	t.Run("retry_latest_decrypt", func(t *testing.T) {
-		badKey(t, &h.Server.SiteService().CredentialKey)
+		badKey(t, &h.Server.Sites.CredentialKey)
 		checkB05Rejection(t, h, projRetry.ID, "retry", map[string]any{"useLatestParams": true}, "params_unavailable", forbidden...)
 	})
 	t.Run("retry_frozen_decrypt", func(t *testing.T) {
-		badKey(t, &h.Server.WorkflowService().CredentialKey)
+		badKey(t, &h.Server.Workflows.CredentialKey)
 		checkB05Rejection(t, h, projRetry.ID, "retry", map[string]any{"overallTimeoutSeconds": 300}, "params_unavailable", forbidden...)
 	})
 	t.Run("retry_original_run_decrypt", func(t *testing.T) {
-		badKey(t, &h.Server.WorkflowService().CredentialKey)
+		badKey(t, &h.Server.Workflows.CredentialKey)
 		checkB05Rejection(t, h, projRetry.ID, "retry", map[string]any{}, "params_unavailable", forbidden...)
 	})
 
@@ -370,7 +370,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	if done := waitProjectSettled(t, h, projRetry.ID, 30*time.Second); done.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("Case 4: retry failed with status %s", done.Status)
 	}
-	refreshed, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.WorkflowService().CredentialKey, retried.ParamSnapshotID)
+	refreshed, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, retried.ParamSnapshotID)
 	if err != nil || workflow.FlattenSnapshotParams(refreshed.Plain, "cfg-core")["SERVICE_PORT_BASE"] != "31337" {
 		t.Fatal("Case 4: refreshed snapshot did not capture the new service port")
 	}

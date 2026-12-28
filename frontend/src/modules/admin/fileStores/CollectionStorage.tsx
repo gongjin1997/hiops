@@ -1,226 +1,114 @@
+// 环境详情 · 文件收集存储：选用平台为这个环境登记的一个对象存储。
 import { useState } from 'react'
-
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { usePageCrumbs } from '@/lib/page/meta'
-import { authKeys } from '@/lib/auth'
-import { newIdempotencyKey } from '@/lib/request/client'
-import {
-  bindingKey,
-  fileStores,
-  problem,
-  type Binding,
-  type Candidate,
-  type Selection,
-} from './api'
-import { useOperation } from './useOperation'
+import type { CollectionBinding, FileStoreSummary } from '@/api/schema'
+import { useAction } from '@/lib/query/action'
+import { selectStore, storeKeys, useBinding } from './api'
 import L from './messages.json'
 import s from '../admin.module.css'
 import {
   Button,
-  ConfirmProvider,
+  DescriptionList,
+  ErrorState,
   Form,
   FormActions,
   Hint,
   Loading,
   Notice,
-  RefreshButton,
   SectionTitle,
   Select,
-  toast,
   useConfirm,
 } from '@/kit'
 
-export interface StorageAccess {
-  actor: string
-  write: boolean
-}
-interface Props {
-  env: string
-  name: string
-  access: StorageAccess
-  standalone?: boolean
-}
-
-function StorageCrumbs({ name }: { name: string }) {
-  usePageCrumbs([{ label: name }, { label: L.binding }])
-  return null
-}
-
-export function CollectionStorage({ env, name, access, standalone }: Props) {
-  const client = useQueryClient()
-  const queryKey = [...bindingKey(env), access.actor, access.write]
-  const query = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fileStores.binding(env, signal),
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
-  })
-  const [warning, setWarning] = useState('')
-  const operation = useOperation()
-  const denied = warning === L.denied || problem(query.error, '') === L.denied
-  const binding = !denied && !query.error ? query.data : undefined
-  const locked = operation.busy || query.isFetching
-
-  async function refresh() {
-    if (denied) await client.invalidateQueries({ queryKey: authKeys.navigation(env) })
-    await query.refetch()
-    setWarning('')
-  }
-
-  function save(input: Selection) {
-    if (!access.write || !binding || locked || binding.revision !== input.revision) return
-    setWarning('')
-    void operation.run(
-      (signal) => fileStores.bind(env, input, newIdempotencyKey(), signal),
-      (next) => {
-        client.setQueryData(queryKey, next)
-        void toast.success(next.storeId ? L.bindingSaved : L.unbound)
-      },
-      (error) => {
-        const issue = problem(error, L.bindingUnknown, true)
-        setWarning(issue)
-        if (issue === L.denied) {
-          void client.invalidateQueries({ queryKey: authKeys.navigation(env) })
-        } else {
-          void query.refetch()
-        }
-      },
-    )
-  }
-
-  const issue = query.error ? problem(query.error, L.readError, true) : warning
+export function CollectionStorage({ env, write }: { env: string; write: boolean }) {
+  const query = useBinding(env)
   return (
     <div className={s.section}>
-      {standalone && <StorageCrumbs name={name} />}
-      <div className="flex flex-col gap-4">
-        <SectionTitle
-          extra={
-            issue ? (
-              <Button
-                variant="outline"
-                loading={query.isFetching}
-                disabled={operation.busy}
-                onClick={() => void refresh()}
-              >
-                {L.reread}
-              </Button>
-            ) : (
-              <RefreshButton
-                onRefresh={() => void refresh()}
-                refreshing={query.isFetching}
-                disabled={operation.busy}
-              />
-            )
-          }
-        >
-          {L.binding}
-        </SectionTitle>
-        <Hint>
-          {L.gate}
-          {L.history}
-        </Hint>
-        {issue && <Notice type="error">{issue}</Notice>}
-        {query.isLoading && <Loading rows={2} />}
-        {binding && (
-          <ConfirmProvider
-            key={JSON.stringify([binding.revision, binding.storeId, binding.stores, warning])}
-          >
-            <BindingForm
-              binding={binding}
-              write={access.write}
-              locked={locked}
-              saving={operation.busy}
-              save={save}
-            />
-          </ConfirmProvider>
-        )}
-      </div>
+      <SectionTitle>{L.binding}</SectionTitle>
+      <Hint>{L.history}</Hint>
+      {query.data ? (
+        // 选用变了（别人改的也算），没提交的选择作废
+        <Binding key={query.data.revision} env={env} binding={query.data} write={write} />
+      ) : query.error ? (
+        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
+        <Loading rows={2} />
+      )}
     </div>
   )
 }
 
-function BindingForm({
+function Binding({
+  env,
   binding,
   write,
-  locked,
-  saving,
-  save,
 }: {
-  binding: Binding
+  env: string
+  binding: CollectionBinding
   write: boolean
-  locked: boolean
-  saving: boolean
-  save: (next: Selection) => void
 }) {
-  const [chosen, setChosen] = useState<Candidate>()
   const confirm = useConfirm()
-  const current = binding.stores.find((row) => row.id === binding.storeId)
-  const options = binding.stores.map((row) => ({
-    value: row.id,
-    label: row.name + ' · ' + L.revision + ' ' + row.revision,
-  }))
-
-  async function unbind() {
-    if (!current || locked) return
-    const accepted = await confirm({
-      title: (
-        <span className="[overflow-wrap:anywhere]">
-          {L.unbind} · {current.name}
-        </span>
-      ),
+  const current = binding.stores.find((store) => store.id === binding.storeId)
+  const [chosen, setChosen] = useState(current)
+  const select = useAction(
+    (store?: FileStoreSummary) =>
+      selectStore(env, {
+        revision: binding.revision,
+        storeId: store?.id ?? '',
+        storeRevision: store?.revision ?? 0,
+      }),
+    {
+      invalidate: [storeKeys.binding(env)],
+      success: (_, store) => (store ? L.bindingSaved : L.unbound),
+    },
+  )
+  const unbind = () =>
+    void confirm({
+      title: `${L.unbind} · ${current?.name}`,
       content: L.unbindHint,
-      okText: L.confirmUnbind,
+      okText: L.unbind,
       danger: true,
+      onOk: () => select.mutateAsync(undefined),
     })
-    if (accepted) save({ revision: binding.revision, storeId: '', storeRevision: 0 })
-  }
-
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <strong>{L.current}</strong>
-        <span className="[overflow-wrap:anywhere]">{current?.name ?? L.none}</span>
-        <span className="text-13 text-muted-foreground">
-          {L.selectionRevision} {binding.revision}
-        </span>
-      </div>
-      {!write && <span className="text-13 text-muted-foreground">{L.noWrite}</span>}
-      {!options.length && <Notice type="warning">{L.noOptions}</Notice>}
-      {write && options.length > 0 && (
-        <Form disabled={locked}>
-          <Form.Item label={L.choose} required>
+    <>
+      {!current && (
+        <Notice type="warning">
+          {L.gate}
+          {!binding.stores.length && L.noOptions}
+        </Notice>
+      )}
+      {!write ? (
+        <DescriptionList
+          columns={1}
+          items={[{ label: L.current, value: current?.name ?? L.none }]}
+        />
+      ) : binding.stores.length > 0 ? (
+        <Form disabled={select.isPending}>
+          <Form.Item label={L.current}>
             <Select
-              aria-label={L.choose}
+              aria-label={L.current}
               placeholder={L.chooseHint}
-              options={options}
-              value={chosen?.id ?? current?.id}
-              onChange={(id) => setChosen(binding.stores.find((row) => row.id === id))}
+              options={binding.stores.map((store) => ({ value: store.id, label: store.name }))}
+              value={chosen?.id}
+              onChange={(id) => setChosen(binding.stores.find((store) => store.id === id))}
             />
           </Form.Item>
           <FormActions>
             {current && (
-              <Button variant="destructive-outline" onClick={() => void unbind()}>
+              <Button variant="destructive-outline" onClick={unbind}>
                 {L.unbind}
               </Button>
             )}
             <Button
-              disabled={locked || !chosen || chosen.id === current?.id}
-              loading={saving}
-              onClick={() =>
-                chosen &&
-                save({
-                  revision: binding.revision,
-                  storeId: chosen.id,
-                  storeRevision: chosen.revision,
-                })
-              }
+              disabled={!chosen || chosen.id === current?.id}
+              loading={select.isPending}
+              onClick={() => select.mutate(chosen)}
             >
               {L.saveBinding}
             </Button>
           </FormActions>
         </Form>
-      )}
-    </div>
+      ) : null}
+    </>
   )
 }

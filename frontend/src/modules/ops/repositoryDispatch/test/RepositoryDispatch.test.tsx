@@ -62,9 +62,7 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [
-    { id: 'main', appId: 'app', class: 'staging', name: '本环境' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'main', class: 'staging', name: '本环境' }])
   client.setQueryData(authKeys.navigation('main'), { environmentId: 'main', permissions })
   client.setQueryData(authKeys.me, { user: { id: 'member', subjectType: 'user' } })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
@@ -213,7 +211,7 @@ it.each([400, 403, 404, 409, 422, 500, 200])(
       expect(screen.getByRole<HTMLButtonElement>('button', { name: D.submit }).disabled).toBe(true)
   },
 )
-it.each(['主体', '权限', '应用', '取消', '查询'])(
+it.each(['主体', '权限', '取消', '查询'])(
   '%s 改变后取消在途请求，迟回 401 不跳转',
   async (action) => {
     let finish!: (response: Response) => void
@@ -236,10 +234,6 @@ it.each(['主体', '权限', '应用', '取消', '查询'])(
     if (action === '主体')
       act(() => {
         client.setQueryData(authKeys.me, { user: { id: 'next' } })
-      })
-    if (action === '应用')
-      act(() => {
-        client.setQueryData(envKeys.list, [{ id: 'main', appId: 'another' }])
       })
     if (action === '取消')
       fireEvent.click(dialog().getByRole('button', { name: msg.common.cancel }))

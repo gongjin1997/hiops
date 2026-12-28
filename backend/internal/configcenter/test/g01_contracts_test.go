@@ -72,7 +72,6 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 	routes := []struct {
 		method, path string
 	}{
-		{"GET", "/environments/{environment}/config-files/fetch"},
 		{"POST", "/environments/{environment}/config-center/items/{id}/reveal"},
 		{"GET", "/environments/{environment}/dictionaries"},
 		{"GET", "/environments/{environment}/dictionaries/export"},

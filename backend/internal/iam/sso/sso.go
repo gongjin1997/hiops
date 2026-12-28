@@ -44,7 +44,6 @@ type Service struct {
 
 	SecureCookie         bool
 	ExternalURL          func(context.Context) string
-	LegacyProject        func() string
 	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	AllowPasswordAttempt func(r *http.Request) bool
 	SealSecret           func(owner string, plain []byte) ([]byte, error)
@@ -79,9 +78,6 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 	return httpx.DecodeLimit(w, r, v, limit)
 }
 func changeHTTP(w http.ResponseWriter, err error) { httpx.ChangeHTTP(w, err) }
-func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
-	return auditpkg.Record(ctx, tx, project, actor, action, target)
-}
 func accountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
 	return auditpkg.RecordAccountEvent(ctx, tx, actor, subject, action)
 }
@@ -295,7 +291,7 @@ RETURNING updated_at`,
 		internalError(w, err)
 		return
 	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actor.ID, "system.sso.update", fmt.Sprintf("%s:enabled=%t", kind, in.Enabled)); err != nil {
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, fmt.Sprintf("%s:enabled=%t", kind, in.Enabled), "system.sso.update"); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -969,17 +965,8 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 				return Actor{}, err
 			}
 			// A new account may read the installed environment.
-			defEnv := s.LegacyProject()
-			if defEnv != "" {
-				var envExists bool
-				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, defEnv).Scan(&envExists); err != nil {
-					return Actor{}, err
-				}
-				if envExists {
-					if err := s.SetUserEnvLevelTx(ctx, tx, defEnv, userID, perm.LevelRead); err != nil {
-						return Actor{}, err
-					}
-				}
+			if err := s.SetUserEnvLevelTx(ctx, tx, store.InstalledEnvironment, userID, perm.LevelRead); err != nil {
+				return Actor{}, err
 			}
 			if err := accountEvent(ctx, tx, userID, userID, "sso.auto_provision."+rec.Kind); err != nil {
 				return Actor{}, err

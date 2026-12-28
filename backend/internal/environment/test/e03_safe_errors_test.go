@@ -257,7 +257,7 @@ func TestEnvironmentE03NoRawErrorPassThrough(t *testing.T) {
 	}
 }
 
-func newSyntheticEnvMux(t *testing.T, hooks ...func(context.Context, *sql.Tx, string) error) *http.ServeMux {
+func newSyntheticEnvMux(t *testing.T) *http.ServeMux {
 	t.Helper()
 	e03EnvDriverGlobal.mu.Lock()
 	e03EnvDriverGlobal.failErr = nil
@@ -278,19 +278,15 @@ func newSyntheticEnvMux(t *testing.T, hooks ...func(context.Context, *sql.Tx, st
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	iamSvc, err := iam.NewService(db, false, func() string { return "main" })
+	iamSvc, err := iam.NewService(db, false)
 	if err != nil {
 		t.Fatalf("new iam service: %v", err)
 	}
 	envSvc := &environment.Service{
 		DB:            db,
-		RootDB:        db,
 		IAM:           iamSvc,
 		Routes:        httpx.NewRouteRegistry(nil),
-		LegacyProject: func() string { return "main" },
-		LegacyAppID:   func() string { return "app" },
-		Delivery:      wire.Options{CredentialKey: strings.Repeat("5a", 32)},
-		OnCreated:     hooks,
+		CredentialKey: strings.Repeat("5a", 32),
 	}
 	mux := http.NewServeMux()
 	envSvc.RegisterEnvironment(mux)
@@ -396,8 +392,6 @@ func TestEnvironmentE03IntegrationsValidationSafeErrors(t *testing.T) {
 	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
 	outbound.SetOutboundLookupHostForTest(func(_ context.Context, host string) ([]net.IP, error) {
 		switch host {
-		case "private-s3.internal":
-			return []net.IP{net.ParseIP("10.99.88.71")}, nil
 		case "private-k8s.internal":
 			return []net.IP{net.ParseIP("10.99.88.72")}, nil
 		case "private-up.internal":
@@ -409,16 +403,10 @@ func TestEnvironmentE03IntegrationsValidationSafeErrors(t *testing.T) {
 		}
 	})
 
-	// 1. object_store: SSRF refusal (env scope) must not leak purpose name or internal IP.
-	rec := doSynthEnvReq(mux, http.MethodPut, "/api/v1/environments/main/integrations/object_store",
-		`{"enabled":true,"config":{"endpoint":"https://private-s3.internal:9000","bucket":"ops","signatureVersion":"v4"},"credentials":{"accessKey":"ak","secretKey":"S3_SECRET_VAL_123"}}`, true)
-	assertEnvFieldErrors(t, rec, "config.endpoint")
-	assertNoLeak(t, rec.Body.String(), "object-store", "10.99.88.71", "S3_SECRET_VAL_123")
-
-	// Plaintext secret in config rejected with 422 and never echoes secret value.
-	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/integrations/object_store",
-		`{"enabled":true,"config":{"endpoint":"https://public.example","bucket":"ops","secretKey":"PLAIN_SECRET_SHOULD_NOT_ECHO"}}`, true)
-	assertEnvFieldErrors(t, rec, "config.secretKey")
+	// 1. A plaintext secret in config is rejected with 422 and never echoed.
+	rec := doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/integrations/oci_registry",
+		`{"enabled":true,"config":{"url":"https://public.example","password":"PLAIN_SECRET_SHOULD_NOT_ECHO"}}`, true)
+	assertEnvFieldErrors(t, rec, "config.password")
 	assertNoLeak(t, rec.Body.String(), "PLAIN_SECRET_SHOULD_NOT_ECHO")
 
 	// 2. oci_registry: SSRF refusal on url & tokenRealm.
@@ -483,11 +471,7 @@ func TestEnvironmentE03IntegrationsValidationSafeErrors(t *testing.T) {
 }
 
 func TestEnvironmentE03SettingsAndHooksSafeErrors(t *testing.T) {
-	hookCalled := false
-	mux := newSyntheticEnvMux(t, func(context.Context, *sql.Tx, string) error {
-		hookCalled = true
-		return errors.New("pq: INSERT INTO private_hook_table (/private/hook.sql)")
-	})
+	mux := newSyntheticEnvMux(t)
 
 	// 1. PUT /system/settings/security: invalid allowlist entries must NOT echo untrusted input or leak raw error.
 	rec := doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/settings/security",
@@ -528,17 +512,14 @@ func TestEnvironmentE03SettingsAndHooksSafeErrors(t *testing.T) {
 		t.Fatalf("expected max retention hint, got %s", rec.Body.String())
 	}
 
-	// 4. POST /system/environments: OnCreated hook failure uses httpx.InternalError and does not log/return raw error.
+	// 4. POST /system/environments: a failure while the tables are created returns no detail and logs none.
 	var logBuf bytes.Buffer
 	origOut := log.Writer()
 	log.SetOutput(&logBuf)
 	rec = doSynthEnvReq(mux, http.MethodPost, "/api/v1/system/environments", `{"name":"挂钩异常环境","class":"staging"}`, true)
 	log.SetOutput(origOut)
-	if !hookCalled {
-		t.Fatal("expected OnCreated hook to run")
-	}
-	assertInternalErrorWithRequestID(t, rec, "private_hook_table", "/private/hook.sql")
-	assertNoLeak(t, logBuf.String(), "private_hook_table", "/private/hook.sql")
+	assertInternalErrorWithRequestID(t, rec, "env_storages", "search_path")
+	assertNoLeak(t, logBuf.String(), "env_storages", "search_path")
 
 	// 5. GET /system/integrations/status: DB error returns 500 with requestId and zero SQL leak.
 	e03EnvDriverGlobal.mu.Lock()
@@ -564,7 +545,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	stageDir := t.TempDir()
 	srv, err := app.New(context.Background(), db, app.Options{
 		AdminPassword:    "EnvE03Pass!2026",
-		EnvironmentDSN:   dsn,
+		DSN:              dsn,
 		SoftwareStageDir: stageDir,
 		Delivery: wire.Options{
 			CredentialKey: strings.Repeat("6b", 32),
@@ -574,7 +555,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 		t.Fatalf("app.New: %v", err)
 	}
 	t.Cleanup(func() {
-		srv.Close()
+		srv.Envs.Close()
 		software.SetStagingDirectory("")
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
@@ -650,13 +631,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 		t.Fatalf("configure security allowlist: %d %s", code, raw)
 	}
 
-	// 1. Normal behavior: save & probe passing mock S3, OCI registry, upstream, K8s, and env registry.
-	mockS3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write([]byte(`<ListBucketResult/>`))
-	}))
-	t.Cleanup(mockS3.Close)
-
+	// 1. Normal behavior: save & probe passing mock OCI registry, upstream, K8s, and env registry.
 	mockRegStatus := http.StatusOK
 	mockReg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(mockRegStatus)
@@ -670,33 +645,9 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	t.Cleanup(mockK8s.Close)
 
 	const (
-		s3SecretVal  = "E03_S3_SECRET_KEY_VALUE"
 		regPassVal   = "E03_REG_SECRET_PASS_VALUE"
 		k8sBearerVal = "E03_K8S_BEARER_SECRET_VALUE"
 	)
-
-	// Save & pass object_store probe.
-	code, _, raw = doReq(http.MethodPut, "/api/v1/system/integrations/object_store", map[string]any{
-		"enabled": true,
-		"config": map[string]any{
-			"endpoint":         mockS3.URL,
-			"bucket":           "prod-bucket",
-			"signatureVersion": "v4",
-		},
-		"credentials": map[string]any{
-			"accessKey": "e03-ak",
-			"secretKey": s3SecretVal,
-		},
-	}, true)
-	if code != http.StatusOK {
-		t.Fatalf("save object_store: %d %s", code, raw)
-	}
-	assertNoLeak(t, string(raw), s3SecretVal)
-
-	code, _, raw = doReq(http.MethodPost, "/api/v1/system/integrations/object_store/test", nil, true)
-	if code != http.StatusOK || !strings.Contains(string(raw), `"ok":true`) {
-		t.Fatalf("passing object_store probe: %d %s", code, raw)
-	}
 
 	// Save & pass oci_registry probe, then verify 401 keeps safe Chinese HTTP status message.
 	code, _, raw = doReq(http.MethodPut, "/api/v1/system/integrations/oci_registry", map[string]any{
@@ -772,7 +723,6 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	}
 
 	// 2. Failing probes (closed ports -> connection refused) must NEVER leak dial tcp, IPs, URLs, or secrets in response, DB view, or logs.
-	mockS3.Close()
 	mockReg.Close()
 	mockK8s.Close()
 
@@ -796,7 +746,6 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	origOut := log.Writer()
 	log.SetOutput(&logBuf)
 	for _, probePath := range []string{
-		"/api/v1/system/integrations/object_store/test",
 		"/api/v1/system/integrations/oci_registry/test",
 		"/api/v1/system/integrations/upstream_defaults/test",
 		"/api/v1/environments/main/integrations/k8s_cluster/test",
@@ -823,10 +772,10 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 			log.SetOutput(origOut)
 			t.Fatalf("probe %s missing %s header", probePath, httpx.RequestIDHeader)
 		}
-		assertNoLeak(t, string(raw), "dial tcp", "connection refused", "127.0.0.1", "Get \"http", "x509", "tls:", s3SecretVal, regPassVal, k8sBearerVal)
+		assertNoLeak(t, string(raw), "dial tcp", "connection refused", "127.0.0.1", "Get \"http", "x509", "tls:", regPassVal, k8sBearerVal)
 	}
 	log.SetOutput(origOut)
-	assertNoLeak(t, logBuf.String(), s3SecretVal, regPassVal, k8sBearerVal, "connection refused", "dial tcp")
+	assertNoLeak(t, logBuf.String(), regPassVal, k8sBearerVal, "connection refused", "dial tcp")
 	if !strings.Contains(logBuf.String(), "integration probe failed id=") {
 		t.Fatalf("expected structured probe failure log with requestId, got: %s", logBuf.String())
 	}
@@ -836,7 +785,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET /system/integrations status = %d, want 200", code)
 	}
-	assertNoLeak(t, string(raw), "dial tcp", "connection refused", "Get \"http", s3SecretVal, regPassVal, k8sBearerVal)
+	assertNoLeak(t, string(raw), "dial tcp", "connection refused", "Get \"http", regPassVal, k8sBearerVal)
 	var listResp struct {
 		Items []environment.IntegrationView `json:"items"`
 	}
@@ -845,7 +794,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	}
 	for _, it := range listResp.Items {
 		if it.LastTestStatus == "failed" {
-			assertNoLeak(t, it.LastTestMessage, "dial tcp", "connection refused", "127.0.0.1", "Get \"http", s3SecretVal, regPassVal, k8sBearerVal)
+			assertNoLeak(t, it.LastTestMessage, "dial tcp", "connection refused", "127.0.0.1", "Get \"http", regPassVal, k8sBearerVal)
 			if !envHasHan(it.LastTestMessage) {
 				t.Fatalf("expected Chinese lastTestMessage for %s, got %q", it.Kind, it.LastTestMessage)
 			}
@@ -856,7 +805,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	if code != http.StatusOK {
 		t.Fatalf("GET /system/integrations/status status = %d, want 200", code)
 	}
-	assertNoLeak(t, string(raw), "dial tcp", "connection refused", "Get \"http", s3SecretVal, regPassVal, k8sBearerVal)
+	assertNoLeak(t, string(raw), "dial tcp", "connection refused", "Get \"http", regPassVal, k8sBearerVal)
 
 	code, _, raw = doReq(http.MethodGet, "/api/v1/environments/main/integrations/k8s_cluster", nil, true)
 	if code != http.StatusOK {

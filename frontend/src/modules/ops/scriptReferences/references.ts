@@ -26,10 +26,8 @@ const only = (r: object, fields: string[]) => Object.keys(r).every((k) => fields
 export function selection(
   s: OpsScript & { revision?: number; envId?: string; environmentId?: string },
   env: string,
-  app: string,
 ) {
   if (
-    s.appId !== app ||
     (s.envId !== undefined && s.envId !== env) ||
     (s.environmentId !== undefined && s.environmentId !== env) ||
     !text(s.scriptName) ||

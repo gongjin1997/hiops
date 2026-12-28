@@ -89,7 +89,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		t.Fatalf("latest for the project = %s, want the scoped run %s", latest.ID, scoped.ID)
 	}
 
-	svc := h.Server.SiteService()
+	svc := h.Server.Sites
 	_, scopedViolations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"})
 	for _, v := range scopedViolations {
 		if v.Target == "ghost-offline-host" {

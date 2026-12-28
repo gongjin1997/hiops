@@ -31,8 +31,8 @@ type Definition struct {
 }
 
 type Binding struct {
-	Env, App, Actor, Subject string
-	Request                  StackParameterPreviewRequest
+	Env, Actor, Subject string
+	Request             StackParameterPreviewRequest
 }
 
 var (
@@ -44,7 +44,7 @@ var (
 )
 
 func (b Binding) allow(ctx context.Context, tx *sql.Tx, grant string) error {
-	if b.Actor == "" || b.App == "" || b.Env == "" {
+	if b.Actor == "" || b.Env == "" {
 		return errPermission
 	}
 	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: b.Actor, EnvID: b.Env, Permission: grant, ScopeType: perm.ScopeEnvironment})
@@ -87,14 +87,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 			return s, err
 		}
 	}
-	var bound bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, b.Env).Scan(&bound)
-	if err != nil {
-		return s, err
-	}
-	if !bound {
-		return s, sql.ErrNoRows
-	}
+	var err error
 	if len(b.Request.ConfigLabelIDs) > 0 {
 		if err = b.allow(ctx, tx, perm.PermConfigItemRead); err != nil {
 			return s, err
@@ -121,7 +114,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 			return s, err
 		}
 	}
-	s.Defaults, err = parameter.ReadStackDefaults(ctx, tx, b.App, keys)
+	s.Defaults, err = parameter.ReadStackDefaults(ctx, tx, b.Env, keys)
 	return s, err
 }
 

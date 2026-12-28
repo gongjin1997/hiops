@@ -162,7 +162,7 @@ func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Req
 		where +
 		fmt.Sprintf(` ORDER BY username COLLATE "C" ASC, name COLLATE "C" ASC, id COLLATE "C" ASC LIMIT $%d`, len(args))
 
-	rows, err := s.ControlDB.QueryContext(r.Context(), query, args...)
+	rows, err := s.DB.QueryContext(r.Context(), query, args...)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

@@ -116,10 +116,7 @@ async function mount(steps: TemplateStep[], o: Options = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [
-    { id: 'main', appId: 'main' },
-    { id: 'other', appId: 'other-app' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'main' }, { id: 'other' }])
   for (const env of ['main', 'other'])
     client.setQueryData(authKeys.navigation(env), {
       environmentId: env,

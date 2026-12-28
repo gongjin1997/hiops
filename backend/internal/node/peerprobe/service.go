@@ -11,17 +11,9 @@ import (
 
 type Service struct {
 	DB      *sql.DB
-	RootDB  *sql.DB
 	IAM     *iam.Service
 	Routes  *httpx.RouteRegistry
 	Release *release.Service
-}
-
-func (s *Service) controlDB() *sql.DB {
-	if s.RootDB != nil {
-		return s.RootDB
-	}
-	return s.DB
 }
 
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {

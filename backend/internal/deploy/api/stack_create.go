@@ -94,8 +94,8 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		}
 		defs = append(defs, d)
 	}
-	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Subject: scope.actor.SubjectType, Env: scope.env, App: scope.app, Request: req}, defs: defs, revision: expected}
-	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.ConfigCredentialKey, expected, false)
+	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Subject: scope.actor.SubjectType, Env: scope.env, Request: req}, defs: defs, revision: expected}
+	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.CredentialKey, expected, false)
 	return
 }
 
@@ -113,7 +113,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, scope.env, in.ConfirmEnvironment); err != nil {
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
@@ -153,12 +153,12 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
 		return
 	}
-	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db, scope.app)
+	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	builder := stepContext{ctx: ctx, db: scope.db, app: scope.app, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
+	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
 		definitions: tpl.Parameters, values: ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
@@ -235,7 +235,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
-			if err := hostaction.Recheck(ctx, tx, scope.env, scope.app, scope.actor.ID, spec); err != nil {
+			if err := hostaction.Recheck(ctx, tx, scope.env, scope.actor.ID, spec); err != nil {
 				httpx.FailField(w, fmt.Sprintf("steps[%d].config.hosts", i), "主机、脚本登记或权限已变化，请重新核对")
 				return
 			}
@@ -302,7 +302,7 @@ func (s *Service) templatesUnchanged(w http.ResponseWriter, r *http.Request, tx 
 			stackparams.Changed(w)
 			return false
 		}
-		_, ok := x.binding.Resolve(w, r.Context(), tx, x.defs, s.ConfigCredentialKey, x.revision, true)
+		_, ok := x.binding.Resolve(w, r.Context(), tx, x.defs, s.CredentialKey, x.revision, true)
 		return ok
 	}
 	locked, ok := memberTemplates(w, r, tx, plan.members)
@@ -345,7 +345,7 @@ func (s *Service) bindVersionSQL(ctx context.Context, plan stackPlan) (bound map
 			if file == "" {
 				continue
 			}
-			digest, problem, err := loadVersionSQLDigest(ctx, s.ControlDB, t.SourceVersionID, file)
+			digest, problem, err := loadVersionSQLDigest(ctx, s.DB, t.SourceVersionID, file)
 			if err != nil {
 				return nil, "", "", err
 			}

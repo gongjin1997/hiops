@@ -24,7 +24,6 @@ import (
 	"hiops/internal/environment/ociregistry"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
-	"hiops/internal/objectstore"
 	"hiops/internal/openapi"
 	"hiops/internal/outbound"
 )
@@ -45,25 +44,21 @@ func init() {
 const (
 	IntegrationScopePlatform = "platform"
 
-	IntegrationKindObjectStore      = "object_store"
 	IntegrationKindOCIRegistry      = "oci_registry"
 	IntegrationKindUpstreamDefaults = "upstream_defaults"
 )
 
 var (
 	integrationKindsOrdered = []string{
-		IntegrationKindObjectStore,
 		IntegrationKindOCIRegistry,
 		IntegrationKindUpstreamDefaults,
 		IntegrationKindK8sCluster,
 	}
 	integrationKindNames = map[string]string{
-		IntegrationKindObjectStore:      "默认对象存储",
 		IntegrationKindOCIRegistry:      "默认镜像仓库",
 		IntegrationKindUpstreamDefaults: "默认上游服务模板",
 		IntegrationKindK8sCluster:       "Kubernetes 集群",
 	}
-	integrationRegionRe        = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
 	integrationAliasRe         = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 	safeOCIRegistryProbeHTTPRe = regexp.MustCompile(`^镜像仓库(认证|连通性测试)失败（HTTP ([0-9]{3})）$`)
 )
@@ -113,11 +108,6 @@ func safeIntegrationProbeMessage(kind string, err error) string {
 		return "连接测试超时，请检查目标地址与网络连通性"
 	}
 	switch kind {
-	case IntegrationKindObjectStore:
-		if errors.Is(err, objectstore.ErrStoreConfiguration) {
-			return "对象存储配置不完整或地址无效"
-		}
-		return "对象存储连接测试失败，请核对端点地址、存储桶、访问凭据和网络"
 	case IntegrationKindOCIRegistry:
 		return "镜像仓库连接测试失败，请核对仓库地址、认证凭据、证书和网络"
 	case IntegrationKindUpstreamDefaults:
@@ -192,18 +182,6 @@ type EnvIntegrationWriteRequest struct {
 	Credentials map[string]any `json:"credentials,omitempty" label:"集成认证凭据" writeOnly:"true"`
 }
 
-type objectStoreIntegrationConfig struct {
-	Endpoint         string `json:"endpoint"`
-	Bucket           string `json:"bucket"`
-	Region           string `json:"region,omitempty"`
-	SignatureVersion string `json:"signatureVersion"`
-}
-
-type objectStoreIntegrationSecret struct {
-	AccessKey string `json:"accessKey"`
-	SecretKey string `json:"secretKey"`
-}
-
 type upstreamDefaultItem struct {
 	Alias           string `json:"alias"`
 	Name            string `json:"name,omitempty"`
@@ -217,6 +195,9 @@ type upstreamDefaultItem struct {
 type upstreamDefaultsIntegrationConfig struct {
 	Items []upstreamDefaultItem `json:"items"`
 }
+
+// IntegrationSecretOwner binds the secret of an integration to its scope and kind.
+func IntegrationSecretOwner(scope, kind string) string { return "integration/" + scope + "/" + kind }
 
 func computeIntegrationStatus(configured, enabled bool, lastTestStatus string) (string, string) {
 	if !configured || !enabled {
@@ -232,14 +213,8 @@ func computeIntegrationStatus(configured, enabled bool, lastTestStatus string) (
 	}
 }
 
-func sealFileStore(ctx context.Context, scope string, cfg filestore.FileStoreConfig, c filestore.FileStoreCredentials, key string) ([]byte, []byte, error) {
-	config := map[string]any{"endpoint": cfg.Endpoint, "bucket": cfg.Bucket, "region": cfg.Region, "signatureVersion": cfg.SignatureVersion}
-	credentials := map[string]any{"accessKey": c.AccessKey, "secretKey": c.SecretKey}
-	return validateObjectStoreIntegration(ctx, scope, filestore.Kind, true, config, credentials, nil, nil, false, key)
-}
-
 func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
-	api := filestore.API{DB: s.controlDB(), IAM: s.IAM, Key: s.credentialKey, Seal: sealFileStore}
+	api := filestore.API{DB: s.DB, IAM: s.IAM, Key: s.CredentialKey}
 	api.Register(func(spec httpx.RouteSpec, h http.HandlerFunc) { s.registerDeclared(m, spec, h) })
 
 	// Platform-level default integrations (系统管理 › 集成配置).
@@ -263,15 +238,6 @@ func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
 		Kind    string `json:"kind"`
 	}{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
-}
-
-func (s *Service) credentialKey() string {
-	if s.RootDeliveryOptions != nil {
-		if k := strings.TrimSpace(s.RootDeliveryOptions().CredentialKey); k != "" {
-			return k
-		}
-	}
-	return strings.TrimSpace(s.Delivery.CredentialKey)
 }
 
 // IntegrationQuerier is satisfied by both *sql.DB and *sql.Tx so live resolvers
@@ -391,9 +357,6 @@ func integrationConfigNonEmpty(kind string, raw []byte) bool {
 		return false
 	}
 	switch kind {
-	case IntegrationKindObjectStore:
-		var c objectStoreIntegrationConfig
-		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.Endpoint) != "" && strings.TrimSpace(c.Bucket) != ""
 	case IntegrationKindOCIRegistry:
 		var c EnvRegistryConfiguration
 		return json.Unmarshal(raw, &c) == nil && strings.TrimSpace(c.URL) != ""
@@ -576,7 +539,7 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 		enabled = *in.Enabled
 	}
 	ctx := r.Context()
-	credKey := s.credentialKey()
+	credKey := s.CredentialKey
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -796,8 +759,6 @@ func validateAndSealIntegration(
 	}
 
 	switch kind {
-	case IntegrationKindObjectStore:
-		return validateObjectStoreIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
 	case IntegrationKindOCIRegistry:
 		return validateOCIRegistryIntegration(ctx, scope, kind, enabled, rawConfig, rawCreds, existingConfig, existingSecret, hasExisting, credKey)
 	case IntegrationKindUpstreamDefaults:
@@ -807,108 +768,6 @@ func validateAndSealIntegration(
 	default:
 		return nil, nil, newEnvValidationError("", "不支持的集成配置类型")
 	}
-}
-
-func validateBucketName(bucket string) bool {
-	if bucket == "" || len(bucket) > 128 || bucket == "." || bucket == ".." {
-		return false
-	}
-	return !strings.ContainsAny(bucket, "/\\\r\n\x00 ")
-}
-
-func validateObjectStoreIntegration(
-	ctx context.Context,
-	scope, kind string,
-	enabled bool,
-	rawConfig, rawCreds map[string]any,
-	existingConfig, existingSecret []byte,
-	hasExisting bool,
-	credKey string,
-) ([]byte, []byte, error) {
-	for _, key := range []string{"cachePath", "cache_path", "cacheDir", "cache_dir"} {
-		v, ok := rawConfig[key]
-		if !ok || v == nil {
-			continue
-		}
-		if s, isStr := v.(string); isStr && strings.TrimSpace(s) == "" {
-			continue
-		}
-		return nil, nil, newEnvValidationError("config", "本地缓存目录由平台按数据目录自动推导，不允许手工指定")
-	}
-	b, err := json.Marshal(rawConfig)
-	if err != nil {
-		return nil, nil, newEnvValidationError("config", "对象存储配置格式无效")
-	}
-	var cfg objectStoreIntegrationConfig
-	if err := json.Unmarshal(b, &cfg); err != nil {
-		return nil, nil, newEnvValidationError("config", "对象存储配置格式无效")
-	}
-	cfg.Endpoint = strings.TrimSpace(cfg.Endpoint)
-	cfg.Bucket = strings.TrimSpace(cfg.Bucket)
-	cfg.Region = strings.TrimSpace(cfg.Region)
-	cfg.SignatureVersion = strings.ToLower(strings.TrimSpace(cfg.SignatureVersion))
-	if cfg.SignatureVersion == "" {
-		cfg.SignatureVersion = objectstore.SignatureV4
-	}
-	if cfg.SignatureVersion != objectstore.SignatureV2 && cfg.SignatureVersion != objectstore.SignatureV4 {
-		return nil, nil, newEnvValidationError("config.signatureVersion", "对象存储签名版本仅支持 v4 或 v2")
-	}
-	if !integrationRegionRe.MatchString(cfg.Region) {
-		return nil, nil, newEnvValidationError("config.region", "对象存储区域格式无效")
-	}
-	if enabled || cfg.Endpoint != "" || cfg.Bucket != "" {
-		u, err := url.Parse(cfg.Endpoint)
-		if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" {
-			return nil, nil, newEnvValidationError("config.endpoint", "对象存储端点地址无效（须为 http 或 https 地址）")
-		}
-		purpose := outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}
-		if scope == IntegrationScopePlatform || kind == filestore.Kind {
-			// Platform-level registration itself becomes the trusted infrastructure endpoint
-			// (always-denied metadata addresses are still refused).
-			purpose.Registered = []string{cfg.Endpoint}
-		}
-		if err := outbound.CheckPurposeURLForSave(ctx, purpose, cfg.Endpoint); err != nil {
-			return nil, nil, newEnvValidationError("config.endpoint", "对象存储端点未通过出站安全策略校验，请核对端点地址与平台白名单")
-		}
-		if !validateBucketName(cfg.Bucket) {
-			return nil, nil, newEnvValidationError("config.bucket", "对象存储默认桶名称无效")
-		}
-	}
-
-	var sealed []byte
-	if rawCreds != nil {
-		cb, _ := json.Marshal(rawCreds)
-		var sec objectStoreIntegrationSecret
-		if err := json.Unmarshal(cb, &sec); err != nil {
-			return nil, nil, newEnvValidationError("credentials", "对象存储凭据格式无效")
-		}
-		sec.AccessKey = strings.TrimSpace(sec.AccessKey)
-		sec.SecretKey = strings.TrimSpace(sec.SecretKey)
-		if sec.AccessKey == "" || sec.SecretKey == "" || len(sec.AccessKey) > 512 || len(sec.SecretKey) > 512 ||
-			strings.ContainsAny(sec.AccessKey+sec.SecretKey, "\r\n\x00") {
-			return nil, nil, newEnvValidationError("credentials", "对象存储访问密钥（accessKey 与 secretKey）不能为空且格式须有效")
-		}
-		plain, err := json.Marshal(sec)
-		if err != nil {
-			return nil, nil, err
-		}
-		sealed, err = keyring.SealCredential(credKey, filestore.SecretOwner(scope, kind), string(plain))
-		if err != nil {
-			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存对象存储凭据")
-		}
-	} else if hasExisting && len(existingSecret) > 0 {
-		var oldCfg objectStoreIntegrationConfig
-		_ = json.Unmarshal(existingConfig, &oldCfg)
-		if strings.TrimRight(strings.TrimSpace(oldCfg.Endpoint), "/") != strings.TrimRight(cfg.Endpoint, "/") {
-			return nil, nil, newEnvValidationError("credentials", "修改对象存储端点地址后，必须重新填写访问凭据")
-		}
-		sealed = existingSecret
-	} else if enabled {
-		return nil, nil, newEnvValidationError("credentials", "启用对象存储时必须提供 accessKey 与 secretKey")
-	}
-
-	outJSON, err := json.Marshal(cfg)
-	return outJSON, sealed, err
 }
 
 func validateOCIRegistryIntegration(
@@ -977,7 +836,7 @@ func validateOCIRegistryIntegration(
 		if err != nil {
 			return nil, nil, newEnvValidationError("credentials", safeEnvValidationMessage(err, "镜像仓库凭据无效"))
 		}
-		sealed, err = keyring.SealCredential(credKey, filestore.SecretOwner(scope, kind), wireStr)
+		sealed, err = keyring.SealCredential(credKey, IntegrationSecretOwner(scope, kind), wireStr)
 		if err != nil {
 			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存镜像仓库凭据")
 		}
@@ -1091,14 +950,8 @@ func classifyOCIRegistryProbeError(err error) error {
 }
 
 func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) error {
-	credKey := s.credentialKey()
+	credKey := s.CredentialKey
 	switch row.kind {
-	case IntegrationKindObjectStore:
-		st, err := objectStoreFromRow(row, credKey)
-		if err != nil {
-			return err
-		}
-		return st.Probe(ctx)
 	case IntegrationKindOCIRegistry:
 		var cfg EnvRegistryConfiguration
 		if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
@@ -1107,7 +960,7 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 		var creds string
 		if cfg.Mode != "anonymous" && len(row.secretEnc) > 0 {
 			var err error
-			creds, err = keyring.OpenCredential(credKey, filestore.SecretOwner(row.scope, row.kind), row.secretEnc)
+			creds, err = keyring.OpenCredential(credKey, IntegrationSecretOwner(row.scope, row.kind), row.secretEnc)
 			if err != nil {
 				return newIntegrationProbeError("无法解密镜像仓库凭据")
 			}
@@ -1172,53 +1025,6 @@ func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) e
 	}
 }
 
-func objectStoreFromRow(row integrationRow, credKey string) (objectstore.ObjectStore, error) {
-	var cfg objectStoreIntegrationConfig
-	if err := json.Unmarshal(row.configRaw, &cfg); err != nil {
-		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储配置损坏")
-	}
-	if strings.TrimSpace(cfg.Endpoint) == "" || strings.TrimSpace(cfg.Bucket) == "" {
-		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储端点或默认桶未配置")
-	}
-	plain, err := keyring.OpenCredential(credKey, filestore.SecretOwner(row.scope, row.kind), row.secretEnc)
-	if err != nil {
-		return objectstore.ObjectStore{}, newIntegrationProbeError("无法解密对象存储凭据")
-	}
-	var sec objectStoreIntegrationSecret
-	if err := json.Unmarshal([]byte(plain), &sec); err != nil {
-		return objectstore.ObjectStore{}, newIntegrationProbeError("对象存储凭据损坏")
-	}
-	sigVer := strings.TrimSpace(cfg.SignatureVersion)
-	if sigVer == "" {
-		sigVer = objectstore.SignatureV4
-	}
-	return objectstore.ObjectStore{
-		Endpoint:         strings.TrimSpace(cfg.Endpoint),
-		DefaultBucket:    strings.TrimSpace(cfg.Bucket),
-		AccessKey:        sec.AccessKey,
-		SecretKey:        sec.SecretKey,
-		Region:           strings.TrimSpace(cfg.Region),
-		SignatureVersion: sigVer,
-	}, nil
-}
-
-// ResolveObjectStore reads the live default S3/MinIO object store for envID
-// (checking per-environment override first, then platform default) from env_integrations.
-func ResolveObjectStore(ctx context.Context, db IntegrationQuerier, credKey, envID string) (objectstore.ObjectStore, bool) {
-	if isNilIntegrationQuerier(db) || strings.TrimSpace(credKey) == "" {
-		return objectstore.ObjectStore{}, false
-	}
-	row, _, found, err := loadIntegrationWithFallback(ctx, db, envID, IntegrationKindObjectStore)
-	if err != nil || !found || !row.enabled {
-		return objectstore.ObjectStore{}, false
-	}
-	st, err := objectStoreFromRow(row, credKey)
-	if err != nil || !st.Configured() {
-		return objectstore.ObjectStore{}, false
-	}
-	return st, true
-}
-
 // ResolveOCIRegistry reads the live OCI registry integration (env override -> platform default)
 // from env_integrations for environments without a row in the per-environment registry table.
 func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, envID string) (RegistrySettingsView, bool) {
@@ -1275,47 +1081,14 @@ func ResolveUpstreamDefaults(ctx context.Context, db IntegrationQuerier, envID s
 }
 
 // PlatformRegisteredEndpoints returns ONLY platform-level registered infrastructure endpoints
-// (scope='platform' in env_integrations, enabled platform SSO/LDAP providers, and startup config
-// passed in extra) for the given purpose (方案 3.9 / 问题 24). Environment-scoped rows are NEVER included.
-func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string, extra map[string][]string) []string {
+// (scope='platform' in env_integrations and enabled platform SSO/LDAP providers) for the given
+// purpose (方案 3.9 / 问题 24). Environment-scoped rows are NEVER included.
+func PlatformRegisteredEndpoints(ctx context.Context, db *sql.DB, purpose string) []string {
 	var out []string
-	if extra != nil {
-		out = append(out, extra[purpose]...)
-	}
-	if db == nil {
-		return out
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
 	switch purpose {
 	case "object_store":
-		// Only platform administrators can register these endpoints. Environment
-		// managers can select an existing entry but cannot supply a URL.
-		rows, err := db.QueryContext(ctx, `SELECT DISTINCT i.config->>'endpoint' FROM env_integrations i JOIN env_file_stores s USING(scope,kind) WHERE i.enabled AND i.kind=$1`, filestore.Kind)
-		if err == nil {
-			// Publish the registered set only after reading the entire result.
-			var registered []string
-			for rows.Next() {
-				var endpoint string
-				if err = rows.Scan(&endpoint); err != nil {
-					break
-				}
-				if endpoint != "" {
-					registered = append(registered, endpoint)
-				}
-			}
-			closeErr := rows.Close()
-			if err == nil && rows.Err() == nil && closeErr == nil {
-				out = append(out, registered...)
-			}
-		}
-		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindObjectStore)
-		if err == nil && ok && row.enabled {
-			var cfg objectStoreIntegrationConfig
-			if json.Unmarshal(row.configRaw, &cfg) == nil && strings.TrimSpace(cfg.Endpoint) != "" {
-				out = append(out, strings.TrimSpace(cfg.Endpoint))
-			}
+		if registered, err := filestore.Endpoints(ctx, db); err == nil {
+			out = registered
 		}
 	case "oci_registry":
 		row, ok, err := loadIntegrationRow(ctx, db, IntegrationScopePlatform, IntegrationKindOCIRegistry)

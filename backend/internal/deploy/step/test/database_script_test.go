@@ -7,10 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/deploy/contract"
+	"hiops/internal/delivery/library"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/deploy/step"
-	"hiops/internal/objectstore"
 	"hiops/internal/testkit"
 )
 
@@ -18,7 +17,7 @@ func TestScriptRunsStatementByStatementPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	run := func(script string) string {
 		t.Helper()
-		message, skipped, err := step.Service{}.ExecuteDatabaseScriptText(t.Context(), db, "", script, step.DatabaseScript{})
+		message, skipped, err := step.ExecuteSQL(t.Context(), db, "", script, step.DatabaseScript{})
 		if err != nil || skipped {
 			t.Fatalf("%s: %v (skipped %v)", script, err, skipped)
 		}
@@ -50,7 +49,7 @@ INSERT INTO notes SELECT plus(2), $$dollar; 'quoted'$$, "odd;name" FROM notes WH
 	}
 
 	// One failing statement takes the whole script back, and the answer names it.
-	_, _, err := step.Service{}.ExecuteDatabaseScriptText(t.Context(), db, "", `DELETE FROM notes; INSERT INTO nowhere VALUES (1);`, step.DatabaseScript{})
+	_, _, err := step.ExecuteSQL(t.Context(), db, "", `DELETE FROM notes; INSERT INTO nowhere VALUES (1);`, step.DatabaseScript{})
 	if err == nil || err.Error() != "第 2 条 SQL 执行失败，已回滚" {
 		t.Fatal(err)
 	}
@@ -58,7 +57,7 @@ INSERT INTO notes SELECT plus(2), $$dollar; 'quoted'$$, "odd;name" FROM notes WH
 	if err := db.QueryRow(`SELECT count(*) FROM notes`).Scan(&rows); err != nil || rows != 3 {
 		t.Fatal(rows, err)
 	}
-	if _, _, err := (step.Service{}).ExecuteDatabaseScriptText(t.Context(), db, "", "-- nothing\n;", step.DatabaseScript{}); err == nil || err.Error() != "SQL 脚本内容为空" {
+	if _, _, err := step.ExecuteSQL(t.Context(), db, "", "-- nothing\n;", step.DatabaseScript{}); err == nil || err.Error() != "SQL 脚本内容为空" {
 		t.Fatal(err)
 	}
 }
@@ -72,18 +71,14 @@ func TestScriptFileSourcesPostgres(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(kit, "init.sql"), []byte(`INSERT INTO loaded VALUES ('kit')`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	library := objectstore.Native(db, "main")
-	body := `INSERT INTO loaded VALUES ('store {who}')`
-	if err := library.PutStream(t.Context(), "", "sql/init.sql", strings.NewReader(body), int64(len(body))); err != nil {
-		t.Fatal(err)
-	}
-	service := step.New(contract.Service{DB: db, KittingKitRoot: kit, KittingBucket: objectstore.NativeBucket, Store: library})
+	testkit.SaveDeliveryFile(t, db, "sql/init.sql", `INSERT INTO loaded VALUES ('store {who}')`)
+	service := step.Service{DB: db, KitRoot: kit}
 	config := step.DatabaseScript{}
 	config.Replace = append(config.Replace, struct {
 		Key   string `json:"key"`
 		Value string `json:"value"`
 	}{"{who}", "file"})
-	for _, file := range []string{"init.sql", "s3://" + objectstore.NativeBucket + "/sql/init.sql", "41:0:S3File:/sql/init.sql"} {
+	for _, file := range []string{"init.sql", library.Scheme + "sql/init.sql"} {
 		config.SQLFile, config.SQLVersion = file, file
 		if _, skipped, err := service.ExecuteDatabaseScript(t.Context(), db, config); err != nil || skipped {
 			t.Fatalf("%s: %v (skipped %v)", file, err, skipped)
@@ -102,12 +97,18 @@ func TestScriptFileSourcesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got string
-	if err := db.QueryRow(`SELECT string_agg(source,',' ORDER BY source) FROM loaded`).Scan(&got); err != nil || got != "kit,store again,store file,store file" {
+	if err := db.QueryRow(`SELECT string_agg(source,',' ORDER BY source) FROM loaded`).Scan(&got); err != nil || got != "kit,store again,store file" {
 		t.Fatal(got, err)
 	}
-	for _, file := range []string{"../init.sql", "s3://only-a-bucket", "s3://" + objectstore.NativeBucket + "/missing.sql", "missing.sql"} {
+	for file, want := range map[string]string{
+		"../init.sql":                  "齐套目录里没有可读的 SQL 文件 ../init.sql",
+		"missing.sql":                  "齐套目录里没有可读的 SQL 文件 missing.sql",
+		"s3://other/init.sql":          "齐套目录里没有可读的 SQL 文件 s3://other/init.sql",
+		library.Scheme + "missing.sql": "交付文件库里没有 SQL 文件 missing.sql",
+		library.Scheme + "../init.sql": "交付文件库里没有 SQL 文件 ../init.sql",
+	} {
 		config.SQLFile = file
-		if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, config); err == nil || strings.Contains(err.Error(), file) {
+		if _, _, err := service.ExecuteDatabaseScript(t.Context(), db, config); err == nil || err.Error() != want {
 			t.Fatalf("%s: %v", file, err)
 		}
 	}

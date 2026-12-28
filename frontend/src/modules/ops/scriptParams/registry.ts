@@ -4,9 +4,9 @@ import { envApi } from '@/lib/env'
 import { opsKeys, type OpsScript, type OpsScriptInput } from '../api'
 import L from './messages.json'
 
-export function useRegistry(env: string, app: string, actor: string) {
+export function useRegistry(env: string, actor: string) {
   return useQuery({
-    queryKey: [...opsKeys.scripts(env), 'registry', app, actor],
+    queryKey: [...opsKeys.scripts(env), 'registry', actor],
     // 逐键合并嵌套对象会丢掉合法参数名 __proto__。直接使用本次回读。
     structuralSharing: false,
     gcTime: 0,
@@ -22,12 +22,7 @@ export function useRegistry(env: string, app: string, actor: string) {
       if (
         !Array.isArray(data?.items) ||
         data.items.some(
-          (r) =>
-            !r ||
-            r.appId !== app ||
-            typeof r.scriptName !== 'string' ||
-            typeof r.id !== 'string' ||
-            !r.id.trim(),
+          (r) => !r || typeof r.scriptName !== 'string' || typeof r.id !== 'string' || !r.id.trim(),
         ) ||
         new Set(data.items.map((r) => r.id)).size !== data.items.length
       ) {

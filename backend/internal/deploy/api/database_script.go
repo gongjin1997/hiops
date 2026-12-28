@@ -48,7 +48,7 @@ func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.R
 }
 
 func sqlFileOperation() openapi.OperationOverride {
-	op := fileCandidateOperation("需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列原生交付库的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。")
+	op := fileCandidateOperation("需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列交付文件库里能执行的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。")
 	op.QueryParameters[0]["description"] = "按相对路径搜索，字面匹配"
 	return op
 }
@@ -58,7 +58,7 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	source := sqlfiles.Source{Env: scope.env, App: scope.app, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
+	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID}
 	source.List(w, r)
 }
 
@@ -80,13 +80,13 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 			continue
 		}
 		ref, _ := st.Config["sqlFile"].(string)
-		if !sqlfiles.ObjectReference(ref) || ref == old[st.Key] {
+		if !sqlfiles.LibraryReference(ref) || ref == old[st.Key] {
 			continue
 		}
 		field := fmt.Sprintf("steps[%d].config.sqlFile", i)
 		key, ok := sqlfiles.Key(ref)
 		if !ok {
-			httpx.FailField(w, field, "请选择本环境原生交付库中可用的 SQL 文件")
+			httpx.FailField(w, field, "请选择本环境交付文件库中的 SQL 文件")
 			return false
 		}
 		keys = append(keys, key)
@@ -95,7 +95,7 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 	if len(keys) == 0 {
 		return true
 	}
-	source := sqlfiles.Source{Env: scope.env, App: scope.app, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
+	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID}
 	index, err := source.CheckWrites(r.Context(), tx, keys)
 	if err != nil {
 		sqlfiles.Fail(w, err, fields[index])
@@ -109,7 +109,7 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 var ambiguousKitPath = regexp.MustCompile(`(?i)%(00|25|2e|2f|5c)`)
 
 func validKittingSQLPath(rel string) bool {
-	if !utf8.ValidString(rel) || !validKitPath(rel) || sqlfiles.ObjectReference(rel) || ambiguousKitPath.MatchString(rel) || strings.Contains(rel, "${") ||
+	if !utf8.ValidString(rel) || !validKitPath(rel) || sqlfiles.LibraryReference(rel) || ambiguousKitPath.MatchString(rel) || strings.Contains(rel, "${") ||
 		len(path.Base(rel)) <= 4 || !strings.EqualFold(path.Ext(rel), ".sql") {
 		return false
 	}
@@ -152,8 +152,8 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 		invalid("relPath")
 		return
 	}
-	source := sqlfiles.Source{DB: scope.db, Env: scope.env, App: scope.app, Actor: scope.actor.ID}
-	err = source.VerifyKitting(r.Context(), &item, s.CheckKittingSQL)
+	source := sqlfiles.Source{DB: scope.db, Env: scope.env, Actor: scope.actor.ID}
+	err = source.VerifyKitting(r.Context(), &item, s.KitRoot)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, 404, "当前环境没有该可用版本或已登记的 SQL 文件")
@@ -164,12 +164,4 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 	default:
 		httpx.WriteJSON(w, http.StatusOK, item)
 	}
-}
-
-// ReadKittingSQL 读当前实例齐套目录里登记过的 SQL 文件。
-func ReadKittingSQL(root, rel string) (int64, string, error) {
-	if !validKittingSQLPath(rel) {
-		return 0, "", sqlfiles.ErrUnavailable
-	}
-	return sqlfiles.ReadKitting(root, rel)
 }

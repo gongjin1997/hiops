@@ -22,12 +22,12 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-Aa2", EnvironmentDSN: dsn})
+	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-Aa2", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	env, err := s.OpenEnvironmentDB(t.Context(), "main")
+	defer s.Envs.Close()
+	env, err := s.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,10 +58,7 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 	if _, err = db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','app-a','A'),('main','app-b','B')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,digest,body,storage_kind)
- VALUES('sample','main','main','release','fixture','1',$1,$2,'inline')`, release.ReleaseHash([]byte("data")), []byte("data")); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, env, testkit.Artifact{ID: "sample", Env: "main", Name: "fixture", Version: "1", Content: []byte("data")})
 	data := obj{"application": "app-a", "name": "settings", "content": "first"}
 	cfg := call("POST", "configs", data, 201)
 	data["application"] = "app-b"

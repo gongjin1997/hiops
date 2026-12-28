@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/lib/pq"
 )
@@ -31,11 +32,12 @@ func TokenDigest(v string) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// RoleRanks defines the ordered RBAC precedence for environment roles.
+// EnvironmentAdministrationQuery reports whether user $2 may manage environment $1.
 const EnvironmentAdministrationQuery = `SELECT EXISTS(SELECT 1 FROM env_environments p
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=$2
  WHERE p.id=$1 AND p.deleted_at IS NULL AND ($3 OR m.level='manage'))`
 
+// RoleRanks defines the ordered RBAC precedence for environment roles.
 var RoleRanks = map[string]int{"viewer": 1, "auditor": 1, "operator": 2, "admin": 3}
 
 // LockReleaseProject acquires a transaction-scoped advisory lock for an environment.
@@ -44,87 +46,52 @@ func LockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return err
 }
 
-// EnvSchemaPrefix starts the name of every environment schema.
-const EnvSchemaPrefix = "env_"
-
 // EnvironmentNamespace names the PostgreSQL schema that holds the tables of
 // the environment id, for a platform whose own tables are in schema base.
 func EnvironmentNamespace(base, id string) string {
-	return EnvSchemaPrefix + TokenDigest(base + "\x00" + id)[:32]
+	return "env_" + TokenDigest(base + "\x00" + id)[:32]
 }
 
-// WithEnvironmentTables restricts unqualified SQL to the requested schema
-// namespace during action (for PerEnvironment DDL migrations) and restores the previous search_path afterwards.
-func WithEnvironmentTables(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
-	var prior string
-	if err := tx.QueryRowContext(ctx, "SHOW search_path").Scan(&prior); err != nil {
-		return err
-	}
-	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+pq.QuoteIdentifier(namespace)+",pg_catalog"); err != nil {
-		return err
-	}
-	err := action()
-	_, restoreErr := tx.ExecContext(ctx, "SELECT pg_catalog.set_config('search_path',$1,true)", prior)
-	if err != nil {
-		return err
-	}
-	return restoreErr
-}
-
-// WithEnvironmentScope switches tx's search_path to <namespace>,<control_schema>,pg_catalog
-// for runtime queries so both environment tables and control-plane tables are visible,
-// then restores the previous search_path on return.
-func WithEnvironmentScope(ctx context.Context, tx *sql.Tx, namespace string, action func() error) error {
-	var prior, base string
-	if err := tx.QueryRowContext(ctx, "SELECT current_setting('search_path'), current_schema()").Scan(&prior, &base); err != nil {
-		return err
-	}
-	if base == namespace {
-		return action()
-	}
-	var control string
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce((SELECT n.nspname FROM pg_catalog.pg_class c
- JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
- WHERE c.oid=to_regclass('env_storages')), current_schema())`).Scan(&control); err != nil {
-		return err
-	}
-	path := pq.QuoteIdentifier(namespace) + ",pg_catalog"
-	if control != "" && control != namespace {
-		path = pq.QuoteIdentifier(namespace) + "," + pq.QuoteIdentifier(control) + ",pg_catalog"
-	}
-	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+path); err != nil {
-		return err
-	}
-	err := action()
-	_, restoreErr := tx.ExecContext(ctx, "SELECT pg_catalog.set_config('search_path',$1,true)", prior)
-	if err != nil {
-		return err
-	}
-	return restoreErr
-}
-
-// WithEnvironmentTablesIfScoped switches tx to the environment's registered namespace when one
-// exists in the environment storage registry, or runs action directly in the current schema otherwise.
-func WithEnvironmentTablesIfScoped(ctx context.Context, tx *sql.Tx, project string, action func() error) error {
-	if project == "" {
-		return action()
-	}
-	var hasRegistry bool
-	if err := tx.QueryRowContext(ctx, `SELECT to_regclass('env_storages') IS NOT NULL`).Scan(&hasRegistry); err != nil {
-		return err
-	}
-	if !hasRegistry {
-		return action()
-	}
-	var namespace string
-	err := tx.QueryRowContext(ctx, `SELECT namespace FROM env_storages WHERE environment_id=$1`, project).Scan(&namespace)
+// InEnvironment runs action with the tables of one environment in front of the
+// platform tables, then puts the search path of tx back. A transaction that
+// was opened on the pool of this environment already is in that state.
+func InEnvironment(ctx context.Context, tx *sql.Tx, id string, action func() error) error {
+	var namespace, platform, current, prior string
+	err := tx.QueryRowContext(ctx, `SELECT s.namespace,n.nspname,current_schema(),current_setting('search_path') FROM env_storages s
+ JOIN pg_catalog.pg_class c ON c.oid=s.tableoid JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+ WHERE s.environment_id=$1`, id).Scan(&namespace, &platform, &current, &prior)
 	if errors.Is(err, sql.ErrNoRows) {
-		return action()
+		return fmt.Errorf("环境 %s 没有登记数据表", id)
 	}
 	if err != nil {
 		return err
 	}
-	return WithEnvironmentScope(ctx, tx, namespace, action)
+	if current == namespace {
+		return action()
+	}
+	if _, err = tx.ExecContext(ctx, "SET LOCAL search_path TO "+pq.QuoteIdentifier(namespace)+","+pq.QuoteIdentifier(platform)); err != nil {
+		return err
+	}
+	// Put the path back after an error too: the caller may go on with tx, for
+	// example when no row was found.
+	err = action()
+	_, restoreErr := tx.ExecContext(ctx, "SELECT pg_catalog.set_config('search_path',$1,true)", prior)
+	if err != nil {
+		return err
+	}
+	return restoreErr
+}
+
+// LockScripts makes changes of the script library of one environment wait for
+// each other. Readers that need a script to stay as it is take the lock
+// shared. tx must see the tables of that environment.
+func LockScripts(ctx context.Context, tx *sql.Tx, shared bool) error {
+	lock := "pg_advisory_xact_lock"
+	if shared {
+		lock = "pg_advisory_xact_lock_shared"
+	}
+	_, err := tx.ExecContext(ctx, "SELECT "+lock+"(hashtextextended('scripts:'||current_schema(),0))")
+	return err
 }
 
 // AuthorizeChange locks the environment row and verifies that the user holds at least

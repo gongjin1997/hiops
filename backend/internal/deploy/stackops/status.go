@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 
+	"hiops/internal/audit"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/httpx"
@@ -32,8 +33,8 @@ func statusError(w http.ResponseWriter, err error) {
 	}
 }
 
-func (s *Service) scope(r *http.Request, app, actor, confirm string) stack.CheckScope {
-	return stack.CheckScope{Env: r.PathValue("environment"), App: app, ID: r.PathValue("stackId"), Actor: actor,
+func (s *Service) scope(r *http.Request, actor, confirm string) stack.CheckScope {
+	return stack.CheckScope{Env: r.PathValue("environment"), ID: r.PathValue("stackId"), Actor: actor,
 		Confirm: confirm, Request: r, Select: s.SelectMemberSteps}
 }
 
@@ -44,19 +45,18 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
+	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	defer cleanup()
-	tx, err := env.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		statusError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	scope := s.scope(r, env.AppID, actor.ID, "")
+	scope := s.scope(r, actor.ID, "")
 	if err = scope.Authorize(ctx, tx, false); err != nil {
 		statusError(w, err)
 		return
@@ -150,33 +150,30 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
+	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	defer cleanup()
-	scope := s.scope(r, env.AppID, actor.ID, req.Confirm)
-	b, err := scope.Start(ctx, env.DB, req.Expected, req.Sequence)
+	scope := s.scope(r, actor.ID, req.Confirm)
+	b, err := scope.Start(ctx, db, req.Expected, req.Sequence)
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	results, runErr := env.Service.runChecks(b.Context(ctx), b.App, b.Actor, b.ID, b.Config.StatusChecks)
-	if err = b.Finish(ctx, env.DB, results, runErr); err != nil {
+	results, runErr := s.runChecks(b.Context(ctx), b.Actor, b.ID, b.Config.StatusChecks)
+	if err = b.Finish(ctx, db, results, runErr); err != nil {
 		statusError(w, err)
 		return
 	}
-	if s.AuditPlatformEvent != nil {
-		_ = s.AuditPlatformEvent(ctx, b.Env, b.Actor, "deploy.stack.status.check", b.ID)
-	}
+	_ = audit.RecordEnvSimple(ctx, db, b.Env, b.Actor, "deploy.stack.status.check", b.ID)
 	httpx.WriteJSON(w, 200, StackCheckRun{StackID: b.ID, CheckSequence: b.State.Sequence, CheckState: b.State.Status,
 		Verdict: b.State.Verdict, Results: b.State.Results})
 }
 
-func (s *Service) runChecks(ctx context.Context, app, actor, stackID string, checks []contract.StackOpsCheck) ([]observe.CheckResult, error) {
+func (s *Service) runChecks(ctx context.Context, actor, stackID string, checks []contract.StackOpsCheck) ([]observe.CheckResult, error) {
 	b := stack.ActiveCheck(ctx)
-	if b == nil || b.ID != stackID || b.Actor != actor || b.Env != s.LegacyProject() || b.App != app || s.RunNodeServiceCheck == nil {
+	if b == nil || b.ID != stackID || b.Actor != actor {
 		return nil, stack.ErrCheckUnbound
 	}
 	results := []observe.CheckResult{}

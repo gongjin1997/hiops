@@ -60,7 +60,7 @@ func (a API) selectStore(w http.ResponseWriter, r *http.Request, tx *sql.Tx, act
 	env, ctx := r.PathValue("environment"), r.Context()
 	id, rev, version := *in.StoreID, *in.StoreRevision, *in.Revision
 	if id != "" {
-		s, err := load(ctx, tx, id, false)
+		s, err := load(ctx, tx, id, "FOR SHARE")
 		if err != nil {
 			return nil, err
 		}
@@ -70,7 +70,7 @@ func (a API) selectStore(w http.ResponseWriter, r *http.Request, tx *sql.Tx, act
 		if s.Revision != rev {
 			return nil, errConflict
 		}
-		if _, err = s.remote(a.Key()); err != nil {
+		if _, err = s.remote(a.Key); err != nil {
 			return nil, err
 		}
 	}

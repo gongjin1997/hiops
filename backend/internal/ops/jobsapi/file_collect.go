@@ -17,7 +17,7 @@ import (
 
 func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req FileCollectRequest) {
 	env, ctx := r.PathValue("environment"), r.Context()
-	if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, env, req.ConfirmEnvironment); err != nil {
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, env, req.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
@@ -43,7 +43,7 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	tx, err := s.ControlDB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -128,7 +128,7 @@ func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 403, "文件下载需要本人登录会话")
 		return
 	}
-	service := collect.Executor{DB: s.ControlDB, Key: s.CredentialKey}
+	service := collect.Executor{DB: s.DB, Key: s.CredentialKey}
 	file, err := service.Download(r.Context(), r.PathValue("environment"), actor.ID, r.PathValue("run"), r.PathValue("target"))
 	switch {
 	case errors.Is(err, collect.ErrExpired):

@@ -33,8 +33,8 @@ function mount(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(envKeys.list, [
-    { id: 'a', appId: 'app-a', class: production ? 'production' : 'staging', name: '甲区' },
-    { id: 'b', appId: 'app-b' },
+    { id: 'a', class: production ? 'production' : 'staging', name: '甲区' },
+    { id: 'b' },
   ])
   client.setQueryData(authKeys.me, { user: { id: 'member' } })
   for (const env of ['a', 'b'])
@@ -66,7 +66,6 @@ function mount(
           },
         ].map((row) => ({
           ...row,
-          appId: u.pathname.includes('/a/') ? 'app-a' : 'app-b',
           scriptDesc: '',
           content: '# sample',
           grade: 'ordinary',

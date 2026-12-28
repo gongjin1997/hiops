@@ -11,21 +11,11 @@ import (
 
 type Service struct {
 	DB      *sql.DB
-	RootDB  *sql.DB
 	IAM     *iam.Service
 	Routes  *httpx.RouteRegistry
 	Release *release.Service
 
 	EnrollmentAgentBinary string
-	LegacyProject         func() string
-	LegacyAppID           func() string
-}
-
-func (s *Service) controlDB() *sql.DB {
-	if s.RootDB != nil {
-		return s.RootDB
-	}
-	return s.DB
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {

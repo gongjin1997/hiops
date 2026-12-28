@@ -39,28 +39,27 @@ export function CommandsPage() {
   const user = me.data?.user
   const nav = useNavigation(env)
   const current = useCurrentEnvironment()
-  const app = current.env?.appId
   if (me.isLoading || nav.isLoading || current.loading) return <Notice>{msg.common.loading}</Notice>
   if (
     me.error ||
     nav.error ||
     !user?.id ||
-    !app?.trim() ||
+    !current.env ||
     nav.data?.environmentId !== env ||
     !nav.data.permissions.includes('ops.record:read') ||
     !nav.data.permissions.includes('ops.command:execute')
   )
     return <Notice type="warning">{L.denied}</Notice>
-  const scope = { env, app, actor: user.id, subject: user.subjectType }
+  const scope = { env, actor: user.id, subject: user.subjectType }
   return (
     <Registry key={JSON.stringify([scope, current.env?.class, current.env?.name])} scope={scope} />
   )
 }
 
 function Registry({ scope }: { scope: Scope }) {
-  const { env, app, actor } = scope
+  const { env, actor } = scope
   const [sp, setSp] = useSearchParams()
-  const scriptsQuery = useRegistry(env, app, actor)
+  const scriptsQuery = useRegistry(env, actor)
   const [name, setName] = useState('')
   const [scriptId, setScriptId] = useState(() => sp.get('scriptId') ?? '')
   const [hosts, setHosts] = useState<string[]>([])
@@ -151,8 +150,8 @@ function CommandsForm({
   setTimeoutVal: (n: number) => void
 }) {
   const navigate = useNavigate()
-  const { env, app } = scope
-  const rules = selectedScript ? declaration(selectedScript, env, app) : { fields: [] }
+  const { env } = scope
+  const rules = selectedScript ? declaration(selectedScript, env) : { fields: [] }
   const scriptId = selectedScript?.id ?? ''
   const job = useCommand(
     scope,

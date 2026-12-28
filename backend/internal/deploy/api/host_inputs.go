@@ -34,7 +34,6 @@ type stepContext struct {
 	ctx             context.Context
 	db              *sql.DB
 	controlDB       *sql.DB
-	app             string
 	actor           string
 	confirm         string
 	sourceVersionID string
@@ -227,8 +226,8 @@ func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error)
 	}
 	var user string
 	err := c.db.QueryRowContext(c.ctx, `SELECT coalesce(execute_user,'')
- FROM ops_scripts WHERE appid=$1 AND script_status='approved' AND lower(sha256)=$2
- ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, c.app, digest).Scan(&user)
+ FROM ops_scripts WHERE script_status='approved' AND lower(sha256)=$1
+ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, digest).Scan(&user)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -326,9 +325,9 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		var id, name, kind, user, registered string
 		var rules []byte
 		err := c.db.QueryRowContext(c.ctx, `SELECT id,script_name,coalesce(type,'shell'),coalesce(execute_user,''),lower(sha256),coalesce(param_rules,'{}'::jsonb)
- FROM ops_scripts WHERE appid=$1 AND script_status='approved' AND lower(sha256)=
- CASE WHEN $2='' THEN $3 ELSE (SELECT lower(sha256) FROM ops_scripts WHERE appid=$1 AND id=$2 AND script_status='approved') END
- ORDER BY registry_revision DESC,created_date DESC,id DESC LIMIT 1`, c.app, in.ID, digest).Scan(&id, &name, &kind, &user, &registered, &rules)
+ FROM ops_scripts WHERE script_status='approved' AND lower(sha256)=
+ CASE WHEN $1='' THEN $2 ELSE (SELECT lower(sha256) FROM ops_scripts WHERE id=$1 AND script_status='approved') END
+ ORDER BY registry_revision DESC,created_date DESC,id DESC LIMIT 1`, in.ID, digest).Scan(&id, &name, &kind, &user, &registered, &rules)
 		if errors.Is(err, sql.ErrNoRows) {
 			key := "scriptId"
 			if in.ID == "" {
@@ -481,7 +480,7 @@ func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Requ
 		invalid("q")
 		return
 	}
-	binding := store.TokenDigest(strings.Join([]string{"deploy-software-files", scope.env, scope.app, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
+	binding := store.TokenDigest(strings.Join([]string{"deploy-software-files", scope.env, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
 	var cursor repositoryCursor
 	if token := strings.TrimSpace(values.Get("cursor")); token != "" {
 		if len(token) > 32768 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != binding || !software.ValidDistributionID(cursor.After) || httpx.EncodeCursor(cursor) != token {

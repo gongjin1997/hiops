@@ -31,11 +31,9 @@ export function rulesForSave(rows: Row[]) {
   return Object.fromEntries(rows.map((row) => [row.name.trim(), row.expression]))
 }
 
-export function readRows(script: OpsScript, app: string): Row[] | undefined {
-  const { id, appId, scriptName, scriptDesc, executeUser, content, grade, paramRules } = script
+export function readRows(script: OpsScript): Row[] | undefined {
+  const { id, scriptName, scriptDesc, executeUser, content, grade, paramRules } = script
   if (
-    !app ||
-    appId !== app ||
     typeof id !== 'string' ||
     !id.trim() ||
     id !== id.trim() ||

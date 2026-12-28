@@ -35,7 +35,7 @@ const draft = {
   paramRules: { role: '[ab]' },
   executeUser: 'bound',
 }
-const row = { id: 'id + 1', appId: 'a', sha256: 'a'.repeat(64), status: 'approved', ...draft }
+const row = { id: 'id + 1', sha256: 'a'.repeat(64), status: 'approved', ...draft }
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name)
 const fill = (name: string, v: string) => fireEvent.change(field(name), { target: { value: v } })
@@ -46,10 +46,7 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u' } })
-  client.setQueryData(envKeys.list, [
-    { id: 'main', appId: 'a' },
-    { id: 'lab', appId: 'b' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'main' }, { id: 'lab' }])
   const nav = (grants: string[]) =>
     client.setQueryData(authKeys.navigation('main'), { environmentId: 'main', permissions: grants })
   nav(permissions)
@@ -64,7 +61,7 @@ function mount(patch: object = {}, permissions = rights, reject?: () => Promise<
       if (p.endsWith('/accounts')) return Response.json({ items: [] })
       if (p === path) return Response.json({ items: [current] })
       if (p === '/api/v1/environments/lab/ops/scripts')
-        return Response.json({ items: [{ ...row, appId: 'b', scriptName: 'lab' }] })
+        return Response.json({ items: [{ ...row, scriptName: 'lab' }] })
     }
     if (
       (init.method === 'POST' && p === path) ||
@@ -246,12 +243,4 @@ it('换环境后旧成功不关闭新编辑区', async () => {
   await act(async () => release(Response.json(row)))
   expect(field(L.rule + ' 1').value).toBe('lab-rule')
   expect(writes).toHaveLength(1)
-})
-
-it('返回其他应用的脚本时显示读取失败，不能打开编辑', async () => {
-  const { writes } = mount({ appId: 'other' })
-  await screen.findByText(L.missing)
-  expect(screen.queryByText(S.edit)).toBeNull()
-  expect(screen.queryByText(draft.scriptName)).toBeNull()
-  expect(writes).toHaveLength(0)
 })

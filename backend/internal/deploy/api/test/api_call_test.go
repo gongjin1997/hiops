@@ -135,7 +135,7 @@ func preparedCall(t *testing.T, f *apiFixture, raw apiMap, token string) executi
 	t.Helper()
 	input, _ := json.Marshal(raw)
 	var fe httpx.FieldErrors
-	scope := apicall.Scope{Env: apiEnv, App: apiEnv, Actor: apiActor, Step: "m1:invoke"}
+	scope := apicall.Scope{Env: apiEnv, Actor: apiActor, Step: "m1:invoke"}
 	plan, _ := f.platform.Prepare(t.Context(), scope, input, "config", token, apiEnv, 20, nil, &fe)
 	if fe.Any() || len(plan) == 0 || bytes.Contains(plan, []byte(testMarker)) {
 		t.Fatal("unexpected admission failure or clear input")
@@ -178,7 +178,7 @@ func TestPlatformAPIRuleIdentityAndCapability(t *testing.T) {
 		}},
 		{"missing-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`DELETE FROM env_api_call_rules`) }},
 		{"different-longest-rule", func(f *apiFixture, _ *execution.DispatchRequest) {
-			f.exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type) VALUES('replacement',$1,'longer',$2,'none')`, apiEnv, apiBase+"/submit")
+			f.exec(`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type) VALUES('replacement','longer',$1,'none')`, apiBase+"/submit")
 		}},
 		{"same-id-rotated", func(f *apiFixture, _ *execution.DispatchRequest) { f.changeRule() }},
 		{"stored-credentials-damaged", func(f *apiFixture, _ *execution.DispatchRequest) {

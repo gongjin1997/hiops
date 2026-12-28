@@ -25,7 +25,6 @@ type Service struct {
 	Routes *httpx.RouteRegistry
 
 	ActiveLocalAccount string
-	LegacyProject      func() string
 	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 }
 
@@ -42,9 +41,6 @@ func fail(w http.ResponseWriter, code int, msg string) { httpx.Fail(w, code, msg
 func internalError(w http.ResponseWriter, err error)   { httpx.InternalError(w, err) }
 func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
 	return httpx.DecodeLimit(w, r, v, limit)
-}
-func audit(ctx context.Context, tx *sql.Tx, project, actor, action, target string) error {
-	return auditpkg.Record(ctx, tx, project, actor, action, target)
 }
 func validLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
 func clientIP(r *http.Request) string {
@@ -177,9 +173,9 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 		_, _ = s.DB.ExecContext(ctx, `UPDATE iam_tokens SET last_used_at=clock_timestamp(), last_used_ip=$2 WHERE id=$1`, id, ip)
 	}
 	if !lastUsed.Valid {
-		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.LegacyProject(), actor.ID, "iam.token.first_use", id+"@"+ip)
+		_ = auditpkg.RecordAccountEventDB(ctx, s.DB, actor.ID, id+"@"+ip, "iam.token.first_use")
 	} else if lastIP != "" && ip != "" && lastIP != ip {
-		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.LegacyProject(), actor.ID, "iam.token.source_change", id+":"+lastIP+"->"+ip)
+		_ = auditpkg.RecordAccountEventDB(ctx, s.DB, actor.ID, id+":"+lastIP+"->"+ip, "iam.token.source_change")
 	}
 
 	return &bearerTokenIdentity{
@@ -343,7 +339,7 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING created_at`,
 	if err != nil {
 		return TokenCreateResponse{}, err
 	}
-	if err := audit(ctx, tx, s.LegacyProject(), actorID, "iam.token.create", id+":"+ownerType+":"+ownerID); err != nil {
+	if err := auditpkg.RecordAccountEvent(ctx, tx, actorID, id+":"+ownerType+":"+ownerID, "iam.token.create"); err != nil {
 		return TokenCreateResponse{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -420,7 +416,7 @@ WHERE id=$1 AND revoked_at IS NULL AND ($3='' OR owner_type=$3) AND ($4='' OR ow
 		fail(w, http.StatusNotFound, "访问令牌不存在或已吊销")
 		return
 	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actorID, "iam.token.revoke", tokID); err != nil {
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actorID, tokID, "iam.token.revoke"); err != nil {
 		internalError(w, err)
 		return
 	}

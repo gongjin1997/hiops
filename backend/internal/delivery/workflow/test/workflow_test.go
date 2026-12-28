@@ -35,7 +35,7 @@ func waitProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, projectID
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceWithBurst(t.Context(), h.EnvID)
+		_, _ = h.Server.Execution.AdvanceWithBurst(t.Context(), h.EnvID)
 		var p workflow.Project
 		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projectID, nil, http.StatusOK, &p)
 		if p.Status != workflow.StatusRunning && p.Status != workflow.StatusVerifying {
@@ -192,7 +192,7 @@ func TestAcceptanceReportImmutablePostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_acceptance_reports SET signed_by='customer-b' WHERE id='r-imm'`); err == nil {
 		t.Fatal("expected DB immutability trigger to reject tampering after customer signoff")
 	}
-	legacy, err := h.Server.WorkflowService().GetAcceptanceReport(ctx, "main", "p-imm")
+	legacy, err := h.Server.Workflows.GetAcceptanceReport(ctx, "main", "p-imm")
 	if err != nil || legacy.Snapshot.Version != "1.0.0" || len(legacy.Snapshot.RollbackVersions) != 0 || legacy.ReportDigest != "abc123" {
 		t.Fatal("existing snapshots must still be readable without rollback details")
 	}
@@ -874,12 +874,12 @@ func setupLedger(t *testing.T) *ledgerFixture {
 		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	db := testkit.FreshDB(t, dsn)
-	opts := app.Options{EnvironmentDSN: dsn, AdminPassword: "Isolated-Report-Test-27"}
+	opts := app.Options{DSN: dsn, AdminPassword: "Isolated-Report-Test-27"}
 	s, err := app.New(t.Context(), db, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	f := &ledgerFixture{t: t, s: s, db: db, h: s.Handler(nil)}
 	const api = httpx.APIV1Prefix
 	login := f.request("POST", api+"/login", map[string]string{"username": "admin", "password": opts.AdminPassword}, 200)
@@ -1093,7 +1093,7 @@ func TestLedgerNullPostgres(t *testing.T) {
 			t.Fatal("nullable cursor", pageNo)
 		}
 	}
-	old, err := f.s.WorkflowService().ListDeliveryLedgerForTest(t.Context(), "main", "EdgeProduct", "old-only", "rollback", 50)
+	old, err := f.s.Workflows.ListDeliveryLedgerForTest(t.Context(), "main", "EdgeProduct", "old-only", "rollback", 50)
 	if err != nil || len(old) != 1 || old[0].ID != "report-001" || old[0].AcceptedAt != nil {
 		t.Fatal("old first-page caller", err)
 	}
@@ -1139,7 +1139,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 			want = 50
 		}
 		uri := fmt.Sprintf("%s?limit=%d", candidatesPath, count)
-		legacy, err := f.s.WorkflowService().ListProjectsForTest(t.Context(), "main", "", "", "", count)
+		legacy, err := f.s.Workflows.ListProjectsForTest(t.Context(), "main", "", "", "", count)
 		if err != nil || len(legacy) != want {
 			t.Fatal("legacy", count)
 		}
@@ -1232,7 +1232,7 @@ func TestProjectCandidatesScopePostgres(t *testing.T) {
 func TestBlockedPlanItemRecordsDependencyPostgres(t *testing.T) {
 	f := setupLedger(t)
 	ctx := t.Context()
-	svc := f.s.ExecutionService()
+	svc := f.s.Execution
 	for _, phase := range []string{"failed", "running"} {
 		t.Run(phase, func(t *testing.T) {
 			run, err := svc.CreateRun(ctx, execution.CreateRunRequest{
@@ -1370,7 +1370,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 	runScenario := func(projID string, reverse bool, failSvcs map[string]bool) (*d4RecordingExecutor, map[string]string, map[string]string) {
 		t.Helper()
 		probe := &d4RecordingExecutor{failSvcs: failSvcs, waves: map[string]int{}}
-		execSvc := h.Server.ExecutionService()
+		execSvc := h.Server.Execution
 		execSvc.Registry.MustRegister(probe)
 
 		ordered := workflow.OrderServicesByTierAndDAG(services, reverse)

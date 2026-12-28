@@ -1,5 +1,5 @@
 // 环境详情（页面设计「环境管理」，对象详情模式）：左栏对象面板 + 四组分区导航，右栏按选中分区渲染。
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import { useMe, useNavigation, usePermissions } from '@/lib/auth'
@@ -21,11 +21,10 @@ import { cluster as KC } from '../integrationMessages.json'
 import { EnvDatabaseSection, type DatabaseAccess } from '../sections/EnvDatabaseSection'
 import D from '../databaseMessages.json'
 import { CollectionDirectories } from '../fileStores/CollectionDirectories'
-import { CollectionStorage, type StorageAccess } from '../fileStores/CollectionStorage'
-import L from '../fileStores/messages.json'
+import { CollectionStorage } from '../fileStores/CollectionStorage'
 import { EnvEditDrawer } from '../sections/EnvEditDrawer'
 import { EnvMembersSection } from '../sections/EnvMembersSection'
-import { EnvRegistrySection, EnvStorageSection } from '../sections/EnvRegistryStorageSection'
+import { EnvRegistrySection } from '../sections/RegistrySections'
 import { EnvAppsSection } from '../sections/EnvAppsSection'
 import { MaintenanceButton } from '../sections/MaintenanceButton'
 import { normalizeEnvRole } from '../util'
@@ -33,7 +32,6 @@ import s from '../admin.module.css'
 import {
   Button,
   DescriptionList,
-  Disclosure,
   ErrorState,
   ForbiddenState,
   Loading,
@@ -43,6 +41,7 @@ import {
   ObjectSummary,
   Panel,
   PathText,
+  RequirePerm,
   SectionNav,
   SectionTitle,
   SplitPanel,
@@ -193,83 +192,50 @@ export function EnvironmentDatabasePage() {
   )
 }
 
-// Storage bindings use only the target environment's settings grants. Platform readers retain the original editor.
+// 文件收集存储和目录：有本环境设置权限的成员也能进来，不读平台的环境详情。
 export function EnvironmentStoragePage() {
   const { id = '' } = useParams()
-  const nav = useNavigation(id)
-  const me = useMe()
-  const envs = useEnvironments()
-  const actor = me.data?.user.id
-  const env = envs.data?.find((item) => item.id === id)
-  const permissions = nav.data?.envPermissions ?? nav.data?.permissions ?? []
-  const platform = (nav.data?.platformPermissions ?? nav.data?.permissions ?? []).includes(
-    'system.environment:read',
+  const perms = usePermissions(id)
+  if (perms.has('system.environment:read')) return <EnvironmentDetailPage section="storage" />
+  return (
+    <RequirePerm env={id} any={['env.settings:read']}>
+      <MemberStorage id={id} />
+    </RequirePerm>
   )
-  const access =
-    actor && id && nav.data?.environmentId === id && permissions.includes('env.settings:read')
-      ? { actor, write: permissions.includes('env.settings:write') }
-      : null
-  const key = JSON.stringify([id, actor, access?.write])
-  if (nav.isLoading || me.isLoading || envs.isLoading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
-  if (nav.error || me.error || !actor)
-    return (
-      <Panel padding="none">
-        <ForbiddenState description={L.denied} />
-      </Panel>
-    )
-  // 目录包含物理路径，只采用目标环境的明确授权。平台权限不能代替本人会话和环境写权限。
-  const directories =
-    id &&
-    env &&
-    !envs.error &&
-    me.data?.user.subjectType === 'user' &&
-    nav.data?.environmentId === id &&
-    Array.isArray(nav.data.envPermissions) &&
-    nav.data.envPermissions.includes('env.settings:write') ? (
-      <CollectionDirectories
-        key={'directories:' + key}
-        env={id}
-        name={env.name}
-        production={normalizeEnvClass(env.class) === 'production'}
-      />
-    ) : null
-  if (platform)
-    return <EnvironmentDetailPage key={key} storage={access} directories={directories} />
-  if (!env || envs.error || (!access && !directories))
-    return (
-      <Panel padding="none">
-        <ForbiddenState description={L.denied} />
-      </Panel>
-    )
+}
+
+function MemberStorage({ id }: { id: string }) {
+  const env = useEnvironments().data?.find((item) => item.id === id)
+  usePageCrumbs([{ label: env?.name ?? id }, { label: E.sections.storage }])
   return (
     <Panel padding="none">
-      {access && (
-        <CollectionStorage key={key} standalone env={id} name={env.name} access={access} />
-      )}
-      {directories}
+      <EnvStorageSection id={id} />
     </Panel>
+  )
+}
+
+function EnvStorageSection({ id }: { id: string }) {
+  const write = usePermissions(id).has('env.settings:write')
+  return (
+    <>
+      <CollectionStorage env={id} write={write} />
+      {write && <CollectionDirectories env={id} />}
+    </>
   )
 }
 
 export function EnvironmentDetailPage({
   database,
-  storage,
-  directories,
   clusterPage,
   files,
+  section: fixed,
 }: {
   files?: FilesAccess
   clusterPage?: ClusterProps
   database?: DatabaseAccess
-  storage?: StorageAccess | null
-  directories?: ReactNode
+  section?: EnvSection
 }) {
-  const { id = '', section = storage === undefined ? 'basic' : 'storage' } = useParams()
+  const { id = '', section = fixed ?? 'basic' } = useParams()
   const envQuery = useSystemEnvironment(id)
   const env = envQuery.data
   const overview = useEnvIntegration(
@@ -391,24 +357,7 @@ export function EnvironmentDetailPage({
       {sec === 'members' && <EnvMembersSection envId={env.id} />}
       {sec === 'apps' && <EnvAppsSection envId={env.id} />}
       {sec === 'registry' && <EnvRegistrySection envId={env.id} />}
-      {sec === 'storage' &&
-        env.id === id &&
-        (storage ? (
-          <>
-            <CollectionStorage env={id} name={env.name} access={storage} />
-            {directories}
-            <div className={s.legacy}>
-              <Disclosure lazy label={L.legacy}>
-                <EnvStorageSection envId={id} />
-              </Disclosure>
-            </div>
-          </>
-        ) : (
-          <>
-            {directories}
-            <EnvStorageSection envId={id} />
-          </>
-        ))}
+      {sec === 'storage' && <EnvStorageSection id={env.id} />}
       {database && env.id === id && <EnvDatabaseSection env={env} access={database} />}
       {sec === 'apicall' && <EnvApiCallSection envId={env.id} />}
       {sec === 'k8s' && clusterPage && <EnvK8sSection {...clusterPage} />}

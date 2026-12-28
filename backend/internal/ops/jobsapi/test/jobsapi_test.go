@@ -78,8 +78,8 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, cmdRun.ID)
-		r, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, cmdRun.ID)
+		_, _ = h.Server.Execution.AdvanceRun(ctx, cmdRun.ID)
+		r, err := h.Server.Execution.GetRun(ctx, h.EnvID, cmdRun.ID)
 		if err == nil && execution.IsTerminalStatus(r.Status) {
 			cmdRun = r
 			break
@@ -102,8 +102,8 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	}, http.StatusAccepted, &fileRun)
 	deadline = time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, fileRun.ID)
-		r, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, fileRun.ID)
+		_, _ = h.Server.Execution.AdvanceRun(ctx, fileRun.ID)
+		r, err := h.Server.Execution.GetRun(ctx, h.EnvID, fileRun.ID)
 		if err == nil && execution.IsTerminalStatus(r.Status) {
 			fileRun = r
 			break
@@ -113,7 +113,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	if fileRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected real hiops-agent file dispatch via kernel to succeed, got %+v", fileRun)
 	}
-	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), "p509-dispatched.txt"))
+	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvID, "p509-dispatched.txt"))
 	if err != nil || string(landed) != "hello-from-p509-kernel\n" {
 		t.Fatalf("expected dispatched file content on agent exchange dir, got %q err=%v", string(landed), err)
 	}
@@ -164,7 +164,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 // 真实节点程序：选了备份就先留原文件再覆盖；原来没有文件时说明没有备份；不选不留。
 func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
-	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID())
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvID)
 	file := filepath.Join(dir, "backup.conf")
 	backups := func() []string {
 		t.Helper()
@@ -181,8 +181,8 @@ func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 			"hosts": []string{h.Agents[0].Name}, "path": "/opt/hiops/files/backup.conf", "content": content, "mode": 0o600, "backup": backup,
 		}, http.StatusAccepted, &run)
 		for deadline := time.Now().Add(20 * time.Second); time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
-			_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), run.ID)
-			if r, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, run.ID); err == nil && execution.IsTerminalStatus(r.Status) {
+			_, _ = h.Server.Execution.AdvanceRun(t.Context(), run.ID)
+			if r, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, run.ID); err == nil && execution.IsTerminalStatus(r.Status) {
 				run = r
 				break
 			}

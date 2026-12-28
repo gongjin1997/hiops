@@ -2,49 +2,38 @@ package step
 
 import (
 	"context"
+	"database/sql"
 	"errors"
-	"hiops/internal/deploy/sqlstep"
-	"hiops/internal/httpx"
-	"hiops/internal/recordformat"
+	"fmt"
 	"strings"
+
+	"hiops/internal/delivery/library"
+	"hiops/internal/deploy/sqlstep"
 )
 
-func (s Service) loadSQLToolSource(ctx context.Context, sqlFile string) (string, error) {
-	if sqlstep.HasParentPathSegment(sqlFile) {
-		return "", errors.New("sqlFile 路径包含非法目录跳转")
-	}
-	// 1. S3/object-store reference (s3://bucket/key, legacy scheme, or size:md5:S3File:key)
-	if strings.HasPrefix(sqlFile, "s3://") || (strings.HasPrefix(sqlFile, httpx.LegacyStoreScheme) || strings.HasPrefix(sqlFile, recordformat.V1().Reference.Object)) || strings.Contains(sqlFile, ":S3File:") {
-		if !s.Store.Configured() {
-			return "", errors.New("对象存储未配置")
-		}
-		bucket, key := s.KittingBucket, ""
-		if strings.Contains(sqlFile, ":S3File:") {
-			_, after, _ := strings.Cut(sqlFile, ":S3File:")
-			key = strings.TrimPrefix(after, "/")
-		} else {
-			trimmed := strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(sqlFile, "s3://"), httpx.LegacyStoreScheme), recordformat.V1().Reference.Object)
-			b, k, ok := strings.Cut(trimmed, "/")
-			if !ok || b == "" || k == "" {
-				return "", errors.New("对象存储 SQL 路径格式无效")
-			}
-			bucket, key = b, k
-		}
-		data, err := s.Store.GetLimited(ctx, bucket, key, 4<<20)
+const maxSQLFile = 4 << 20
+
+// readSQLFile reads a file of the delivery library of the environment, or one
+// below the kit directory.
+func (s Service) readSQLFile(ctx context.Context, name string) (string, error) {
+	key, ok := strings.CutPrefix(name, library.Scheme)
+	if !ok {
+		data, err := sqlstep.ReadKitFile(s.KitRoot, name, maxSQLFile)
 		if err != nil {
-			return "", errors.New("从对象存储下载 SQL 文件失败")
+			err = fmt.Errorf("齐套目录里没有可读的 SQL 文件 %s", name)
 		}
-		return string(data), nil
+		return string(data), err
 	}
-	// 2. Local kit mount file (strictly confined under s.kittingKitRoot via os.OpenRoot)
-	if s.KittingKitRoot != "" {
-		data, err := sqlstep.ReadKitFile(s.KittingKitRoot, sqlFile, 4<<20)
-		if err != nil {
-			return "", err
-		}
-		return string(data), nil
+	data, err := library.Read(ctx, s.DB, key, maxSQLFile)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		err = fmt.Errorf("交付文件库里没有 SQL 文件 %s", key)
+	case errors.Is(err, library.ErrTooLarge):
+		err = fmt.Errorf("SQL 文件 %s 超过 4 MiB", key)
+	case err != nil:
+		err = errors.New("读取交付文件库失败")
 	}
-	return "", errors.New("未找到可读的 SQL 文件来源")
+	return string(data), err
 }
 
 // splitSQLStatements splits a script on top-level semicolons. Strings, quoted

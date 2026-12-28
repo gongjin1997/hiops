@@ -174,11 +174,11 @@ func TestP605RetiredNodeExcludedFromOverviewAndIncidentsPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatalf("app.New failed: %T", err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	adminCookie := p605NewSession(t, srv, "initial-admin")
 	handler := srv.Handler(nil)
@@ -277,11 +277,11 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatalf("app.New failed: %T", err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	adminCookie := p605NewSession(t, srv, "initial-admin")
 	handler := srv.Handler(nil)
@@ -494,11 +494,11 @@ func TestP605BusinessMetricsQueueBreakdownTargetParityPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatalf("app.New failed: %T", err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	adminCookie := p605NewSession(t, srv, "initial-admin")
 	handler := srv.Handler(nil)

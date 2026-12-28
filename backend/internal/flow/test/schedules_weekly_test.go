@@ -33,12 +33,12 @@ func newWeeklyAPI(t *testing.T) weeklyAPI {
 	// New also creates an environment schema, which FreshDB cleans up.
 	db := testkit.FreshDB(t, dsn)
 	ctx := t.Context()
-	s, err := app.New(ctx, db, app.Options{AdminPassword: store.UID(), EnvironmentDSN: dsn})
+	s, err := app.New(ctx, db, app.Options{AdminPassword: store.UID(), DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = s.Close()
+		_ = s.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)

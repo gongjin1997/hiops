@@ -68,13 +68,13 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 
 	// Inject a one-shot error inside RecordExecutionSuccessTx!
 	var failOnce atomic.Int32
-	h.Server.SiteService().OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
+	h.Server.Sites.OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
 		if entry.ServiceName == "svc-atom" && failOnce.Add(1) == 1 {
 			return errors.New("模拟现网台账写入故障（应触发内核事务回滚）")
 		}
 		return nil
 	}
-	defer func() { h.Server.SiteService().OnBeforeRecordInventoryTx = nil }()
+	defer func() { h.Server.Sites.OnBeforeRecordInventoryTx = nil }()
 
 	// Concurrent reader continuously asserts atomicity: NEVER plan_item=succeeded without live inventory row!
 	stopReader := make(chan struct{})
@@ -382,7 +382,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	kernelEntered := make(chan struct{})
 	releaseKernel := make(chan struct{})
 	var barrierOnce sync.Once
-	h.Server.SiteService().OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
+	h.Server.Sites.OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
 		if entry.ServiceName == "report-worker" {
 			barrierOnce.Do(func() {
 				close(kernelEntered)
@@ -392,7 +392,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		return nil
 	}
 	defer func() {
-		h.Server.SiteService().OnBeforeRecordInventoryTx = nil
+		h.Server.Sites.OnBeforeRecordInventoryTx = nil
 		select {
 		case <-releaseKernel:
 		default:
@@ -417,7 +417,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 				return
 			default:
 			}
-			_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+			_, _ = h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID)
 			time.Sleep(25 * time.Millisecond)
 		}
 	}()
@@ -436,8 +436,8 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	syncDone := make(chan struct{})
 	go func() {
 		defer close(syncDone)
-		if raceErr = h.Server.WorkflowService().SyncExecution(ctx, h.EnvID, proj.ID); raceErr == nil {
-			raceProj, raceErr = h.Server.WorkflowService().GetProject(ctx, h.EnvID, proj.ID)
+		if raceErr = h.Server.Workflows.SyncExecution(ctx, h.EnvID, proj.ID); raceErr == nil {
+			raceProj, raceErr = h.Server.Workflows.GetProject(ctx, h.EnvID, proj.ID)
 		}
 	}()
 
@@ -514,8 +514,8 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	wf := h.Server.WorkflowService()
-	execSvc := h.Server.ExecutionService()
+	wf := h.Server.Workflows
+	execSvc := h.Server.Execution
 
 	failMarker := filepath.Join(t.TempDir(), "svc.fail")
 	if err := os.WriteFile(failMarker, []byte("1\n"), 0o600); err != nil {
@@ -752,8 +752,8 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	wf := h.Server.WorkflowService()
-	execSvc := h.Server.ExecutionService()
+	wf := h.Server.Workflows
+	execSvc := h.Server.Execution
 
 	failMarker := filepath.Join(t.TempDir(), "lockorder.fail")
 	if err := os.WriteFile(failMarker, []byte("1\n"), 0o600); err != nil {

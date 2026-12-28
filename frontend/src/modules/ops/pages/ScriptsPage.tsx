@@ -46,13 +46,12 @@ export function ScriptsPage() {
   const nav = useNavigation(env)
   const current = useCurrentEnvironment()
   const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken })
-  const app = current.env?.appId
   const actor = me.data?.user.id
   if (nav.isLoading || current.loading) return <Notice>{msg.common.loading}</Notice>
   if (
     nav.error ||
     me.error ||
-    !app ||
+    !current.env ||
     !actor ||
     nav.data?.environmentId !== env ||
     !nav.data.permissions.includes('ops.record:read')
@@ -61,9 +60,8 @@ export function ScriptsPage() {
   const canWrite = nav.data.permissions.includes('ops.script:write')
   return (
     <Registry
-      key={JSON.stringify([env, app, actor, canWrite])}
+      key={JSON.stringify([env, actor, canWrite])}
       env={env}
-      app={app}
       actor={actor}
       subject={me.data?.user.subjectType}
       canReadNodes={nav.data.permissions.includes('node.agent:read')}
@@ -76,7 +74,6 @@ export function ScriptsPage() {
 
 function Registry({
   env,
-  app,
   actor,
   canWrite,
   canExec,
@@ -88,7 +85,6 @@ function Registry({
   canReadNodes: boolean
   canReadTemplates: boolean
   env: string
-  app: string
   actor: string
   canWrite: boolean
   canExec: boolean
@@ -96,9 +92,9 @@ function Registry({
   const navigate = useNavigate()
   const confirm = useConfirm()
   const list = useListState({ filterKeys: ['status'] })
-  const query = useRegistry(env, app, actor)
-  const nodes = useNodeStatus({ env, app, actor, subject }, canReadNodes, query)
-  const references = useTemplateReferences({ env, app, actor, subject }, canReadTemplates, query)
+  const query = useRegistry(env, actor)
+  const nodes = useNodeStatus({ env, actor, subject }, canReadNodes, query)
+  const references = useTemplateReferences({ env, actor, subject }, canReadTemplates, query)
   const [editing, setEditing] = useState<OpsScript | 'new' | null>(null)
 
   const revoke = useAction((id: string) => revokeOpsScript(env, id), {
@@ -227,7 +223,6 @@ function Registry({
         <ScriptEditor
           key={editing === 'new' ? 'new' : 'edit-' + editing.id}
           env={env}
-          app={app}
           initial={editing === 'new' ? undefined : editing}
           latest={query.isError ? undefined : query.data}
           close={() => setEditing(null)}

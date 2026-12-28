@@ -326,7 +326,7 @@ func (s *Service) activateEnrollment(ctx context.Context, tx *sql.Tx, record sto
  reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL WHERE id=$1`, node.id, record.credential); err != nil {
 		return err
 	}
-	if err := store.WithEnvironmentTablesIfScoped(ctx, tx, record.binding.project, func() error { return host.Link(ctx, tx, record.binding.project, node.id, "") }); err != nil {
+	if err := store.InEnvironment(ctx, tx, record.binding.project, func() error { return host.Link(ctx, tx, record.binding.project, node.id, "") }); err != nil {
 		return err
 	}
 	return advanceEnrollment(ctx, tx, `UPDATE node_enrollments SET status='online',observed_at=clock_timestamp()

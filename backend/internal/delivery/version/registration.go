@@ -54,25 +54,8 @@ func (a registrationActor) allow(ctx context.Context, db iam.AuthzQueryer, env, 
 }
 
 type registrationTarget struct {
-	env, app, namespace string
-	request             RegisterVersionScriptsRequest
-}
-
-// OpenEnvironment resolves the configured legacy app ID, which need not be the
-// environment ID. Never open/provision an arbitrary caller-supplied namespace.
-func (s *Service) registry(ctx context.Context, env string) (registrationTarget, error) {
-	if s.OpenEnvDB == nil || env == "" {
-		return registrationTarget{}, errRegistrationStorage
-	}
-	db, app, err := s.OpenEnvDB(ctx, env)
-	if err != nil || db == nil || app == "" {
-		return registrationTarget{}, errRegistrationStorage
-	}
-	target := registrationTarget{env: env, app: app}
-	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&target.namespace); err != nil {
-		return registrationTarget{}, errRegistrationStorage
-	}
-	return target, nil
+	env     string
+	request RegisterVersionScriptsRequest
 }
 
 func (s *Service) registrationTarget(ctx context.Context, env string, actor registrationActor, req RegisterVersionScriptsRequest) (registrationTarget, error) {
@@ -82,9 +65,7 @@ func (s *Service) registrationTarget(ctx context.Context, env string, actor regi
 	if req.ExecuteUser != "" && !executionAccount.MatchString(req.ExecuteUser) {
 		return registrationTarget{}, errIdentity
 	}
-	target, err := s.registry(ctx, env)
-	target.request = req
-	return target, err
+	return registrationTarget{env: env, request: req}, nil
 }
 
 // The default path retains Z5 fan-out. An explicit binding targets that
@@ -93,8 +74,7 @@ func (s *Service) importTargets(ctx context.Context, actor registrationActor, bi
 	if binding != nil && (scripts == 0 || strings.TrimSpace(binding.EnvironmentID) == "" || !executionAccount.MatchString(binding.ExecuteUser)) {
 		return nil, errIdentity
 	}
-	// Offline version stores without a registry never manufacture approvals.
-	if scripts == 0 || (s.OpenEnvDB == nil && binding == nil) {
+	if scripts == 0 {
 		return nil, nil
 	}
 	if err := actor.allow(ctx, s.DB, "", perm.PermSystemIntegrationWrite); err != nil {
@@ -134,18 +114,6 @@ func (s *Service) importTargets(ctx context.Context, actor registrationActor, bi
 	return targets, nil
 }
 
-func (t registrationTarget) checkNamespace(ctx context.Context, tx *sql.Tx, write bool) error {
-	query := `SELECT current_schema(),namespace FROM env_storages WHERE environment_id=$1`
-	if write {
-		query += " FOR SHARE"
-	}
-	var base, ns string
-	if err := tx.QueryRowContext(ctx, query, t.env).Scan(&base, &ns); err != nil || ns != t.namespace || ns != store.EnvSchemaPrefix+store.TokenDigest(base + "\x00" + t.env)[:32] {
-		return errRegistrationStorage
-	}
-	return nil
-}
-
 func (t registrationTarget) visibleVersion(ctx context.Context, tx *sql.Tx, id string) (ProductVersion, error) {
 	if !validVersionID(id) {
 		return ProductVersion{}, sql.ErrNoRows
@@ -160,10 +128,7 @@ func (t registrationTarget) visibleVersion(ctx context.Context, tx *sql.Tx, id s
 // Take the same lock as native script writers before rechecking current IAM.
 // Lock the subject and membership until the environment and control rows commit.
 func (t registrationTarget) lock(ctx context.Context, tx *sql.Tx, actor registrationActor, importing bool) error {
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+t.app); err != nil {
-		return err
-	}
-	if err := t.checkNamespace(ctx, tx, true); err != nil {
+	if err := store.InEnvironment(ctx, tx, t.env, func() error { return store.LockScripts(ctx, tx, false) }); err != nil {
 		return err
 	}
 	var admin bool

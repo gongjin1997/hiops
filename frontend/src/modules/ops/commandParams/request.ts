@@ -8,18 +8,13 @@ import { executeOpsCommand, opsKeys, type KernelRun, type OpsScript } from '../a
 import { identity, type Problem } from './model'
 import L from './messages.json'
 
-export type Scope = { env: string; app: string; actor: string; subject?: string }
+export type Scope = { env: string; actor: string; subject?: string }
 export function authorized(client: QueryClient, scope: Scope, script: OpsScript) {
-  const { env, app, actor, subject } = scope
+  const { env, actor, subject } = scope
   const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
   const me = client.getQueryState<Me>(authKeys.me)
   const envs = client.getQueryState<Environment[]>(envKeys.list)
-  const scripts = client.getQueryState<OpsScript[]>([
-    ...opsKeys.scripts(env),
-    'registry',
-    app,
-    actor,
-  ])
+  const scripts = client.getQueryState<OpsScript[]>([...opsKeys.scripts(env), 'registry', actor])
   const current = scripts?.data?.find((s) => s.id === script.id)
   return (
     !nav?.error &&
@@ -30,7 +25,7 @@ export function authorized(client: QueryClient, scope: Scope, script: OpsScript)
     me?.data?.user?.id === actor &&
     me.data.user.subjectType === subject &&
     !envs?.error &&
-    envs?.data?.find((e) => e.id === env)?.appId === app &&
+    !!envs?.data?.some((e) => e.id === env) &&
     !scripts?.error &&
     !!current &&
     identity(current) === identity(script)

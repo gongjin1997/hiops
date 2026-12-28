@@ -5,7 +5,6 @@ import L from '../messages.json'
 
 const record: OpsScript = {
   id: 's',
-  appId: 'a',
   scriptName: 'sample',
   scriptDesc: '',
   type: 'shell',
@@ -23,9 +22,9 @@ it.each(['__proto__', 'constructor', 'toString', 'hasOwnProperty', '_', 'a'.repe
     const rows = [row(name, ' (?P<word>[a-z]+) ')]
     const paramRules = rulesForSave(rows)!
     expect(Object.keys(paramRules)).toEqual([name])
-    expect(
-      readRows({ ...record, paramRules: JSON.parse(JSON.stringify(paramRules)) }, 'a'),
-    ).toEqual(rows)
+    expect(readRows({ ...record, paramRules: JSON.parse(JSON.stringify(paramRules)) })).toEqual(
+      rows,
+    )
   },
 )
 it.each(['', '2var', 'a.b', 'a-b', 'a'.repeat(65), '中', 'x y'])('非法名称 %#', (key) => {
@@ -63,9 +62,8 @@ it.each([
   { paramRules: { ' a ': 'x' } },
   { paramRules: { p: '' } },
   { paramRules: { p: 'a'.repeat(257) } },
-  { appId: 'b' },
   { type: 'other' },
   { content: '' },
 ])('保护不完整或错属旧稿 %#', (patch) => {
-  expect(readRows({ ...record, ...patch } as OpsScript, 'a')).toBeUndefined()
+  expect(readRows({ ...record, ...patch } as OpsScript)).toBeUndefined()
 })

@@ -3,11 +3,8 @@ package app_test
 import (
 	"database/sql"
 	"os"
-	"strings"
 	"sync"
 	"testing"
-
-	"hiops/internal/store"
 )
 
 // Every business table lives in the schema of its environment. The control
@@ -66,7 +63,7 @@ func TestFreshInstallStorageAtStartup(t *testing.T) {
 	var outcomes [2]error
 	for i := range servers {
 		workers.Go(func() {
-			servers[i], outcomes[i] = New(t.Context(), fresh, Options{AdminPassword: testEnvironmentPassword, EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
+			servers[i], outcomes[i] = New(t.Context(), fresh, Options{AdminPassword: testEnvironmentPassword, DSN: os.Getenv("HIOPS_TEST_DATABASE_URL")})
 		})
 	}
 	workers.Wait()
@@ -75,15 +72,15 @@ func TestFreshInstallStorageAtStartup(t *testing.T) {
 			t.Fatal(err)
 		}
 		srv := servers[i]
-		t.Cleanup(func() { closeProjectionScopes(srv) })
+		t.Cleanup(func() { _ = srv.Envs.Close() })
 	}
 	var n int
 	if err := fresh.QueryRow("SELECT count(*) FROM iam_users WHERE id='initial-admin'").Scan(&n); err != nil || n != 1 {
 		t.Fatalf("cold startup initialized administrator %d times: %v", n, err)
 	}
 	var freshMainNS string
-	if err := fresh.QueryRow("SELECT namespace FROM env_storages WHERE environment_id='main'").Scan(&freshMainNS); err != nil || !strings.HasPrefix(freshMainNS, store.EnvSchemaPrefix) {
-		t.Fatalf("fresh install did not register main env schema: %q %v", freshMainNS, err)
+	if err := fresh.QueryRow("SELECT namespace FROM env_storages WHERE environment_id='main'").Scan(&freshMainNS); err != nil {
+		t.Fatalf("a new installation has no tables for its environment: %v", err)
 	}
 	assertStorageSplit(t, fresh, freshMainNS)
 	freshMainDB := mainEnvDB(t, servers[0])

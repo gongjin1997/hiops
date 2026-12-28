@@ -1,9 +1,6 @@
 package release_test
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +12,7 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/release"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -100,7 +98,6 @@ func TestPlanStartsWithoutApprovalPostgres(t *testing.T) {
 //   - GET /releases/{id}/events?once=1 streams SSE events
 //   - Change actions retry-batch and abandon-remaining recover a failed batch and complete change review!
 func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t *testing.T) {
-	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 
 	// Register 3 logical nodes in staging (no running agent loop so we drive claim/report deterministically!).
@@ -121,16 +118,8 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 
 	// Create 1 inline artifact and 1 release config version.
 	payload := []byte("generic-service-bundle-payload-v1")
-	sum := sha256.Sum256(payload)
-	artDigest := hex.EncodeToString(sum[:])
 	artID := store.UID()
-	envDB := h.EnvDB()
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,$3,'release','cap-svc','1.0.0','cap-svc.tar.gz','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvServer().LegacyAppID(), artDigest, len(payload), payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "cap-svc", Version: "1.0.0", Filename: "cap-svc.tar.gz", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

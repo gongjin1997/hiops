@@ -104,7 +104,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 	}
 	// Advance until terminal.
 	for i := 0; i < 6; i++ {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, rgStack.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceRun(ctx, rgStack.ExecutionRunID)
 	}
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/stacks/"+rgStack.ID, nil, http.StatusOK, &rgStack)
 	if rgStack.Status != execution.StatusSucceeded {
@@ -119,7 +119,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		"serviceName": "order-svc",
 	}, http.StatusAccepted, &st)
 	for i := 0; i < 4; i++ {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, st.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceRun(ctx, st.ExecutionRunID)
 	}
 	var logs struct {
 		Events []execution.Event `json:"events"`
@@ -352,7 +352,7 @@ func TestDeployStackActionBusinessAndNormalPostgres(t *testing.T) {
 		"serviceName": "action-svc",
 	}, http.StatusAccepted, &st)
 	for range 4 {
-		_, _ = h.Server.ExecutionService().AdvanceRun(ctx, st.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceRun(ctx, st.ExecutionRunID)
 	}
 
 	// Terminal cancel -> 409 business rejection preserved.

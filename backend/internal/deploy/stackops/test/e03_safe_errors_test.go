@@ -186,17 +186,14 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "op-1", Role: "operator"}, true
 				},
-				OpenEnvScope: func(context.Context, string) (stackops.EnvScope, func(), error) {
-					return stackops.EnvScope{DB: db, AppID: "app-demo"}, func() {}, nil
-				},
-				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, string) (contract.StackOpsConfig, error) {
+				OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return db, nil },
+				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.getErr
 				},
 				SharedParamKeys: func(context.Context, *sql.Tx, string, string) ([]string, error) { return nil, nil },
-				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, contract.StackOpsConfig, []string) (contract.StackOpsConfig, error) {
+				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, contract.StackOpsConfig, []string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.saveErr
 				},
-				AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 			}
 			svc.RegisterRoutes(mux)
 

@@ -11,11 +11,10 @@ import (
 // KindExpireJobs ends node jobs whose node sent no result before the deadline.
 const KindExpireJobs = "ops.expire"
 
-// ScheduledTasksDeps gives the workers each environment's database and service.
+// ScheduledTasksDeps gives the workers each environment's database.
 type ScheduledTasksDeps struct {
 	ListEnvs  func(context.Context) []string
 	OpenEnvDB func(ctx context.Context, envID string) (*sql.DB, error)
-	Expire    func(ctx context.Context, envID string) (bool, error)
 }
 
 // RegisterScheduledTasks registers the node job workers with the unified scheduler.
@@ -30,6 +29,12 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			return err == nil && scheduler.QueryExists(ctx, db, `SELECT 1 FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.status IN ('queued','running') AND j.deadline<=clock_timestamp()`)
 		},
-		Run: deps.Expire,
+		Run: func(ctx context.Context, envID string) (bool, error) {
+			db, err := deps.OpenEnvDB(ctx, envID)
+			if err != nil {
+				return false, err
+			}
+			return ExpireBasicJob(ctx, db)
+		},
 	})
 }

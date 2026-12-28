@@ -50,10 +50,7 @@ function mount(create: () => Response | Promise<Response>, permissions = grants,
   client.setQueryData(authKeys.me, identity('user-a'))
   client.setQueryData(authKeys.navigation(env), nav(permissions))
   client.setQueryData(authKeys.navigation('lab'), nav(grants, 'lab'))
-  client.setQueryData(envKeys.list, [
-    { id: env, appId: 'one' },
-    { id: 'lab', appId: 'two' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: env }, { id: 'lab' }])
   let saved = false
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const uri = new URL(path, 'http://localhost')
@@ -169,7 +166,7 @@ it('只读无创建入口', async () => {
   expect(screen.queryByText('新建执行账号')).toBeNull()
   expect(writes).toEqual([])
 })
-it.each(['user', 'env', 'permission', 'app'])(
+it.each(['user', 'env', 'permission'])(
   '已发请求在 %s 切换后迟回，旧结果不提示成功或自动重发',
   async (key) => {
     const delayed = hold()
@@ -182,7 +179,6 @@ it.each(['user', 'env', 'permission', 'app'])(
       if (key === 'env') await router.navigate('/console/env/lab/ops/accounts')
       if (key === 'permission')
         client.setQueryData(authKeys.navigation(env), nav(['ops.record:read']))
-      if (key === 'app') client.setQueryData(envKeys.list, [{ id: env, appId: 'other' }])
     })
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     await act(async () => {

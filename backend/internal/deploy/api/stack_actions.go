@@ -92,7 +92,7 @@ func writeStackActionError(w http.ResponseWriter, r *http.Request, action string
 // confirmed, the step types are still available and the targets still exist.
 func (s *Service) retryAllowed(w http.ResponseWriter, r *http.Request, scope envScope, runID string, body DeployStackActionRequest) bool {
 	ctx := r.Context()
-	if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, scope.env, body.ConfirmEnvironment); err != nil {
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, body.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return false
 	}
@@ -101,12 +101,12 @@ func (s *Service) retryAllowed(w http.ResponseWriter, r *http.Request, scope env
 		httpx.InternalError(w, err)
 		return false
 	}
-	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db, scope.app)
+	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
 	}
-	if fields := append(availability.retryFields(current, body.StepID), s.validateConfigRetry(r, scope.db, scope.app, current, body.StepID)...); len(fields) > 0 {
+	if fields := append(availability.retryFields(current, body.StepID), s.validateConfigRetry(r, scope.db, current, body.StepID)...); len(fields) > 0 {
 		httpx.FailFields(w, fields)
 		return false
 	}
@@ -174,7 +174,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			run = fresh
 		}
 	}
-	if err := audit.RecordEnv(ctx, s.ControlDB, scope.event("deploy.stack."+action, st.ID, map[string]any{"executionRunId": run.ID})); err != nil {
+	if err := audit.RecordEnv(ctx, s.DB, scope.event("deploy.stack."+action, st.ID, map[string]any{"executionRunId": run.ID})); err != nil {
 		log.Printf("request failed id=%s: deploy stack action=%s audit (type=%T)", requestID(w, r), action, err)
 	}
 	st.Status, st.Run = run.Status, &run

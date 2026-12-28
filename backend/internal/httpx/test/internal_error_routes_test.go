@@ -163,7 +163,7 @@ func TestE03BusinessResponses(t *testing.T) {
 			mux := http.NewServeMux()
 			ex := execution.NewService(execution.Options{DB: db, Routes: reg, ProjectAuth: auth})
 			ex.RegisterRoutes(mux)
-			jobsapi.NewService(jobsapi.Options{ControlDB: db, Routes: reg, ExecutionService: ex, ProjectAuth: auth, CredentialKey: "bad-SYNTHETIC_PRIVATE"}).RegisterRoutes(mux)
+			jobsapi.NewService(jobsapi.Options{DB: db, Routes: reg, ExecutionService: ex, ProjectAuth: auth, CredentialKey: "bad-SYNTHETIC_PRIVATE"}).RegisterRoutes(mux)
 			workflow.NewService(workflow.Options{DB: db, Routes: reg, ProjectAuth: auth, ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) { return auth(w, r, "") }}).RegisterRoutes(mux)
 			path := "/api/v1/environments/lab/" + tc.path
 

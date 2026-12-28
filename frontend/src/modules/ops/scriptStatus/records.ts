@@ -36,10 +36,8 @@ export function registration(
     approvedSha256?: string
   },
   env: string,
-  app: string,
 ) {
   if (
-    s.appId !== app ||
     (s.envId !== undefined && s.envId !== env) ||
     !text(s.id) ||
     /[\\/]/.test(s.id) ||

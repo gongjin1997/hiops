@@ -12,10 +12,8 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/delivery/wire"
-	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -29,6 +27,7 @@ const sampleBody = "-- fixture only\n"
 type fixture struct {
 	admin, member *sampleproduct.ClusterHarness
 	role          string
+	kits          string // the kit directory of the server
 }
 type document = map[string]any
 
@@ -47,7 +46,7 @@ func request(t *testing.T, h *sampleproduct.ClusterHarness, method, path string,
 	if err != nil || res.StatusCode != status {
 		t.Fatalf("request %s status %d, want %d", method, res.StatusCode, status)
 	}
-	for _, marker := range []string{"fixture only", "secret-marker", "software_transfer_files", "accessKey", "secretKey", "storage_location", "secret_enc", "password_hash"} {
+	for _, marker := range []string{"fixture only", "secret-marker", "delivery_files", "accessKey", "secretKey", "storage_location", "secret_enc", "password_hash"} {
 		if bytes.Contains(data, []byte(marker)) {
 			t.Fatal("unexpected source data or diagnostics")
 		}
@@ -58,7 +57,7 @@ func request(t *testing.T, h *sampleproduct.ClusterHarness, method, path string,
 	return data
 }
 
-func newFixture(t *testing.T, mode string) *fixture {
+func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	dsn := testkit.PostgresDSN(t)
 	db, err := sql.Open("postgres", dsn)
@@ -66,25 +65,15 @@ func newFixture(t *testing.T, mode string) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	pass := "Example!6b" + store.UID()
-	opts := app.Options{AdminPassword: pass, EnvironmentDSN: dsn, LegacyAppID: "local-application", SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32)}}
-	switch mode {
-	case "mount":
-		opts.Delivery.VersionSourceDir = t.TempDir()
-	case "injected":
-		opts.Delivery.Storage = objectstore.Native(db, "local-application")
-	case "bucket":
-		opts.Delivery.VersionSourceBucket = "other"
-	case "native":
-	default:
-		t.Fatal("bad fixture mode")
-	}
+	pass, kits := "Example!6b"+store.UID(), t.TempDir()
+	opts := app.Options{AdminPassword: pass, DSN: dsn, SoftwareStageDir: t.TempDir(),
+		Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32), VersionSourceDir: kits}}
 	srv, err := app.New(t.Context(), db, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		srv.Close()
+		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
@@ -130,17 +119,27 @@ func newFixture(t *testing.T, mode string) *fixture {
 			t.Error("unexpected execution state")
 		}
 	})
-	return &fixture{admin: admin, member: &member, role: role}
+	return &fixture{admin: admin, member: &member, role: role, kits: kits}
 }
 
 func registerName(t *testing.T, h *sampleproduct.ClusterHarness) {
 	execFixture(t, h.DB, `INSERT INTO env_database_connections(id,environment_id,name,dbname,sealed,revision,updated_by)
  VALUES($1,$2,'demo-db','demo','unusable'::bytea,1,'fixture')`, store.UID(), h.EnvID)
 }
+
+// A second environment has its own tables, h.EnvDB() are those of the first.
+func environmentDB(t *testing.T, h *sampleproduct.ClusterHarness) *sql.DB {
+	t.Helper()
+	db, err := h.Server.Envs.Open(t.Context(), h.EnvID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return db
+}
+
 func file(t *testing.T, h *sampleproduct.ClusterHarness, key, value string) {
 	t.Helper()
-	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- VALUES($1,$2,$3::bytea,sha256($3::bytea),'fixture') ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256`, h.EnvServer().LegacyAppID(), "/delivery/"+key, []byte(value))
+	testkit.SaveDeliveryFile(t, environmentDB(t, h), key, value)
 }
 func base(h *sampleproduct.ClusterHarness) string {
 	return "/api/v1/environments/" + h.EnvID + "/deploy"
@@ -162,7 +161,7 @@ func state(t *testing.T, h *sampleproduct.ClusterHarness) string {
 }
 
 func TestSQLObjectWritePostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
 	file(t, h, sampleKey, sampleBody)
 	ref := sourcePrefix + sampleKey
@@ -191,7 +190,7 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	file(t, h, sampleKey, "-- replaced\n")
 	request(t, h, "POST", path+"/save-as", document{"name": "copy"}, 201, nil, nil)
 	request(t, h, "POST", url+"/import", document{"formatVersion": 1, "template": tpl}, 201, nil, nil)
-	execFixture(t, h.EnvDB(), `UPDATE software_transfer_files SET sha256=sha256('wrong'::bytea) WHERE pathname='/delivery/migrations/upgrade.sql'`)
+	file(t, h, sampleKey, "")
 	before = state(t, h)
 	for _, test := range []struct {
 		path string
@@ -217,7 +216,7 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	file(t, h, "other.sql", sampleBody)
 	request(t, h, "PUT", path, template(sourcePrefix+"other.sql"), 200, nil, nil)
 	request(t, h, "POST", path+"/versions", document{"version": "two"}, 201, nil, nil)
-	t.Log("evidence create replay reopen edit import save-as branch, logical replacement accepted, corrupt or missing references rejected, old unchanged value and revision guard preserved")
+	t.Log("evidence create replay reopen edit import save-as branch, logical replacement accepted, unusable or missing references rejected, old unchanged value and revision guard preserved")
 }
 
 func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
@@ -226,11 +225,10 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 		status         int
 	}{
 		{"revoke", `DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='sql-editor')`, 403},
-		{"remove", `DELETE FROM software_transfer_files WHERE pathname='/delivery/migrations/upgrade.sql'`, 409},
-		{"override", `INSERT INTO env_integrations(scope,kind) VALUES('platform','object_store')`, 409},
+		{"remove", `DELETE FROM delivery_files WHERE key='migrations/upgrade.sql'`, 409},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t, "native")
+			f := newFixture(t)
 			h := f.member
 			file(t, h, sampleKey, sampleBody)
 			url := base(h) + "/templates"
@@ -277,31 +275,11 @@ func TestSQLObjectMembershipWaitPostgres(t *testing.T) {
 			}
 		})
 	}
-	t.Log("evidence after model lock membership revocation 403, file removed or platform override 409, zero template or success audit changes")
-}
-
-func TestSQLObjectMissingBindingPostgres(t *testing.T) {
-	f := newFixture(t, "native")
-	h := f.member
-	db := h.EnvDB()
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	s := sqlfiles.Source{DB: db, App: h.EnvServer().LegacyAppID(), Env: h.EnvID, Actor: f.role[strings.LastIndex(f.role, "/")+1:]}
-	if _, err := s.CheckWrites(t.Context(), tx, []string{sampleKey}); err != sqlfiles.ErrUnavailable {
-		t.Fatal("missing binding")
-	}
-	s.Native = func(string, *sql.DB, string) bool { return false }
-	if _, err := s.CheckWrites(t.Context(), tx, []string{sampleKey}); err != sqlfiles.ErrUnavailable {
-		t.Fatal("binding mismatch")
-	}
-	t.Log("evidence absent and negative application binding callbacks fail closed")
+	t.Log("evidence after model lock membership revocation 403, file removed 409, zero template or success audit changes")
 }
 
 func TestSQLObjectFieldsPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
 	file(t, h, sampleKey, sampleBody)
 	ref := sourcePrefix + sampleKey
@@ -311,7 +289,7 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 		{"sqlVersion", "", "sqlVersion"}, {"sqlVersion", strings.Repeat("1", 65), "sqlVersion"},
 		{"sqlContent", "-- inline", "sqlContent"}, {"kittingFile", "other.sql", "sqlContent"},
 		{"secretExtra", "secret-marker", "connectionRef"}, {"SQLFILE", ref, "SQLFILE"},
-		{"sqlFile", httpx.LegacyStoreScheme + "delivery/" + sampleKey, "sqlFile"},
+		{"sqlFile", "object://delivery/" + sampleKey, "sqlFile"},
 		{"sqlFile", "size:S3File:" + sampleKey, "sqlFile"}, {"sqlFile", "s3://other/" + sampleKey, "sqlFile"},
 		{"sqlFile", "s3://user:secret-marker@delivery/" + sampleKey, "sqlFile"},
 	} {

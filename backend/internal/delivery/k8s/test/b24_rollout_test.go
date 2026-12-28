@@ -73,7 +73,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	fake := newFakeK8sServer("test-only")
 	defer fake.close()
 	h := newRolloutHarness(t, fake.srv.URL)
-	svc := h.Server.ExecutionService()
+	svc := h.Server.Execution
 	executor, ok := svc.Registry.Get("containerDeploy")
 	if !ok {
 		t.Fatal("missing containerDeploy")
@@ -122,7 +122,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	}
 	project := func() workflow.Project {
 		t.Helper()
-		p, err := h.Server.WorkflowService().GetProject(ctx, h.EnvID, "proj")
+		p, err := h.Server.Workflows.GetProject(ctx, h.EnvID, "proj")
 		if err != nil || len(p.PlanItems) != 1 {
 			t.Fatalf("read project: %v", err)
 		}
@@ -173,7 +173,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	// apply v1 and remove the new object. Reads must not invoke the executor.
 	syncProject := func() workflow.Project {
 		t.Helper()
-		if _, err := h.Server.WorkflowService().SyncActiveProjects(ctx, h.EnvID); err != nil {
+		if _, err := h.Server.Workflows.SyncActiveProjects(ctx, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		return project()

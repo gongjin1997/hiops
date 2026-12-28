@@ -2,14 +2,13 @@ package flow_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"testing"
 
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -31,14 +30,8 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 		ids[i], toks[i] = n.ID, n.Token
 	}
 	payload := []byte("r04-payload")
-	sum := sha256.Sum256(payload)
 	artID := store.UID()
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,$3,'release','r04-svc','1.0.0','r04-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "r04-svc", Version: "1.0.0", Filename: "r04-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

@@ -2,25 +2,20 @@ package sqlfiles_test
 
 import (
 	"bytes"
-	"context"
-	"database/sql"
 	"encoding/json"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"hiops/internal/app"
-	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 )
 
 func TestKittingSQLAccessPostgres(t *testing.T) {
-	f := newFixture(t, "mount")
+	f := newFixture(t)
 	h := f.member
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
-	mount(t, kitRoot(t, h), kitPath, sampleBody)
+	mount(t, f.kits, kitPath, sampleBody)
 	endpoint := kitURL(h, kitID, kitPath, digest(sampleBody))
 	before := state(t, h)
 	anon := *h
@@ -53,7 +48,7 @@ func TestKittingSQLAccessPostgres(t *testing.T) {
 }
 
 func TestKittingSQLParametersPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	h := f.member
 	sha := digest(sampleBody)
 	good := kitURL(h, kitID, kitPath, sha)
@@ -73,7 +68,7 @@ func TestKittingSQLParametersPostgres(t *testing.T) {
 	for _, s := range []string{"", strings.Repeat("z", 64), "sha256:" + sha, strings.ToUpper(sha)} {
 		invalid(kitURL(h, kitID, kitPath, s), "sha256")
 	}
-	for _, rel := range []string{"", "/a.sql", "/tmp/secret-marker.sql", "db/../a.sql", "db\\a.sql", "./a.sql", "db//a.sql", "a.sql ", "db/ a.sql", "a\n.sql", "a\u202E.sql", "file.yaml", "a?.sql", "blob:S3File:x.sql", "s3://delivery/a.sql", httpx.LegacyStoreScheme + "delivery/a.sql", "%2e%2e/file.sql", "a%2Fb.sql", "a%255c.sql", strings.Repeat("x", 509) + ".sql"} {
+	for _, rel := range []string{"", "/a.sql", "/tmp/secret-marker.sql", "db/../a.sql", "db\\a.sql", "./a.sql", "db//a.sql", "a.sql ", "db/ a.sql", "a\n.sql", "a\u202E.sql", "file.yaml", "a?.sql", "blob:S3File:x.sql", "s3://delivery/a.sql", "object://delivery/a.sql", "%2e%2e/file.sql", "a%2Fb.sql", "a%255c.sql", strings.Repeat("x", 509) + ".sql"} {
 		invalid(kitURL(h, kitID, rel, sha), "relPath")
 	}
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
@@ -84,54 +79,8 @@ func TestKittingSQLParametersPostgres(t *testing.T) {
 	t.Log("evidence malformed or duplicate inputs 400 by field, unregistered path 404, stale digest 409 before lookup, unexpected read error sanitized 500")
 }
 
-func TestKittingSQLReadGatePostgres(t *testing.T) {
-	f := newFixture(t, "native")
-	h := f.member
-	db, appID := h.EnvDB(), h.EnvServer().LegacyAppID()
-	actor := httpx.Actor{ID: f.role[strings.LastIndex(f.role, "/")+1:]}
-	calls := 0
-	svc := deployapi.NewService(deployapi.Options{
-		Routes: httpx.NewRouteRegistry(nil),
-		ProjectAuth: func(_ http.ResponseWriter, _ *http.Request, role string) (httpx.Actor, bool) {
-			if role != "operator" {
-				t.Fatal("role")
-			}
-			return actor, true
-		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return db, appID, nil },
-	})
-	mux := http.NewServeMux()
-	svc.RegisterRoutes(mux)
-	endpoint := kitURL(h, kitID, kitPath, digest(sampleBody))
-	check := func(status, n int) {
-		t.Helper()
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("GET", endpoint, nil))
-		if w.Code != status || calls != n {
-			t.Fatal("read gate", w.Code, calls)
-		}
-	}
-	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
-	check(409, 0)
-	svc.CheckKittingSQL = func(env string, source *sql.DB, app, rel string) (int64, string, error) {
-		calls++
-		if source != db || app != appID || env != h.EnvID || rel != kitPath {
-			t.Fatal("wrong binding")
-		}
-		return int64(len(sampleBody)), digest(sampleBody), nil
-	}
-	check(200, 1)
-	execFixture(t, h.DB, `UPDATE delivery_version_files SET sha256=repeat('0',64) WHERE version_id=$1`, kitID)
-	check(409, 1)
-	execFixture(t, h.DB, `UPDATE delivery_product_versions SET status='importing' WHERE id=$1`, kitID)
-	check(404, 1)
-	request(t, f.admin, "PUT", f.role, document{"level": "read"}, 200, nil, nil)
-	check(403, 1)
-	t.Log("evidence no callback fails closed, one verified read, zero new reads on conflict hidden version or permission loss")
-}
-
 func TestKittingSQLContractPostgres(t *testing.T) {
-	f := newFixture(t, "native")
+	f := newFixture(t)
 	var live openapi.Document
 	f.admin.API("GET", "/api/v1/openapi.json", nil, 200, &live)
 	doc, specs := app.CollectOpenAPIWithSpecs()

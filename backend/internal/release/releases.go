@@ -14,9 +14,7 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/store"
-	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -46,7 +44,6 @@ type Service struct {
 	// single entry point.
 	RecordInventoryChangeTx inventoryRecorder
 	RequireHosts            func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error
-	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
 	downloads               downloadConcurrencyTracker
 }
 
@@ -449,33 +446,14 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	x := ReleasePayload{PackageFormat: input.PackageFormat, ArtifactID: input.ArtifactID, ConfigVersionID: input.ConfigVersionID}
 	var header []byte
 	var storageKind, storageLocation string
-	err := store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,
- CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
- coalesce(storage_kind,'inline'), coalesce(storage_location,'')
+	err := store.InEnvironment(ctx, tx, project, func() error {
+		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,size_bytes,storage_kind,storage_location,substring(body from 1 for 4097)
  FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, input.ArtifactID).
-			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
+			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header); err != nil {
 			return err
 		}
-		if input.PackageFormat != "" && input.PackageFormat != "generic-tar" {
-			if storageKind == "local" && storageLocation != "" {
-				f, oerr := os.Open(strings.TrimPrefix(storageLocation, "file://"))
-				if oerr != nil {
-					return oerr
-				}
-				buf := make([]byte, 4097)
-				n, rerr := f.Read(buf)
-				_ = f.Close()
-				if rerr != nil && !errors.Is(rerr, io.EOF) {
-					return rerr
-				}
-				header = buf[:n]
-			} else if storageKind == "inline" {
-				if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
- FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, x.ArtifactID).Scan(&header); err != nil {
-					return err
-				}
-			}
+		if storageKind == "local" {
+			header = readArtifactHeader(storageLocation)
 		}
 		return nil
 	})
@@ -511,7 +489,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	} else {
 		var fileID, encoding string
 		var rawConfig []byte
-		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+		err = store.InEnvironment(ctx, tx, project, func() error {
 			return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
  FROM config_file_revisions r
  JOIN config_files f ON f.id = r.file_id
@@ -519,7 +497,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
    AND (
      (f.file_kind = 'release' AND f.environment_id = $2
       AND (f.release_application='' OR f.release_application=$3))
-     OR (f.file_kind = 'appcfg' AND (f.environment_id = $2 OR f.environment_id = '' OR f.appid = $2))
+     OR f.file_kind = 'appcfg'
    )`, input.ConfigVersionID, project, input.Application).Scan(&fileID, &rawConfig, &encoding)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
@@ -547,7 +525,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project string, ids []string) ([]ReleaseTarget, error) {
 	type node struct{ id, name, reason string }
 	var nodes []node
-	if err := store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() (err error) {
+	if err := store.InEnvironment(ctx, tx, project, func() (err error) {
 		nodes, err = store.Rows(ctx, tx, func(row *sql.Rows, n *node) error { return row.Scan(&n.id, &n.name, &n.reason) }, `SELECT w.id,coalesce(n.name,w.id),
  CASE WHEN n.id IS NULL THEN '节点不存在' WHEN n.disabled_at IS NOT NULL THEN '已停用' WHEN n.retired_at IS NOT NULL THEN '已退役'
   WHEN h.lifecycle='maintenance' THEN '主机维护中' ELSE '' END

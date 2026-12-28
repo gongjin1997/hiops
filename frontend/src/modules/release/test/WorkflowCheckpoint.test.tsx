@@ -81,8 +81,8 @@ function mount(serve?: (call: Call) => Response | Promise<Response> | undefined,
   client.setQueryData(authKeys.navigation('a'), access)
   client.setQueryData(authKeys.navigation('b'), nav('b', [read]))
   client.setQueryData(envKeys.list, [
-    { id: 'a', appId: 'aa', name: '甲' },
-    { id: 'b', appId: 'bb', name: '乙' },
+    { id: 'a', name: '甲' },
+    { id: 'b', name: '乙' },
   ])
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const call = {

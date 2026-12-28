@@ -42,7 +42,7 @@ func TestRetiredHostTakesNoWorkPostgres(t *testing.T) {
 	exec1(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES('relt','rel','node-1','app-01','running')`)
 	retire(409, "app-01：还有没跑完的发布任务")
 	exec1(`UPDATE release_tasks SET status='succeeded'`)
-	exec1(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by) VALUES('job','check','main','runscript','running','{}',300,0,'initial-admin','initial-admin')`)
+	exec1(`INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,created_by,last_updated_by) VALUES('job','check','runscript','running','{}',300,0,'initial-admin','initial-admin')`)
 	exec1(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('task','job','running','runscript',1,300)`)
 	exec1(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline) VALUES('job','runscript','{}','initial-admin','fp',now()+interval '5 minutes')`)
 	exec1(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status) VALUES('bt','job','task','node-1','app-01','10.88.1.10','h',1,'running')`)

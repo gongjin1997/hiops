@@ -66,12 +66,12 @@ func (p Plan) resolved(ctx context.Context, tx *sql.Tx, env string, lock bool) (
 
 // ClaimOptions returns the physical root only to the authenticated node and
 // only after checking the request as it exists at the moment of dispatch.
-func ClaimOptions(r *http.Request, tx *sql.Tx, env, app, target string) (*agentproto.CollectionOptions, error) {
+func ClaimOptions(r *http.Request, tx *sql.Tx, env, target string) (*agentproto.CollectionOptions, error) {
 	b, err := lookup(r.Context(), tx, env, target)
 	if err != nil {
 		return nil, err
 	}
-	if err = b.checkAgent(r, tx, app, "queued"); err != nil {
+	if err = b.checkAgent(r, tx, "queued"); err != nil {
 		return nil, err
 	}
 	return b.Plan.resolved(r.Context(), tx, env, true)

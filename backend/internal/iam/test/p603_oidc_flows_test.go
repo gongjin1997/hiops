@@ -50,15 +50,15 @@ func TestP603OIDCDefaultCallbackReturnToRecoveryAndIsolationPostgres(t *testing.
 	t.Cleanup(func() { _ = db.Close() })
 
 	srv, err := app.New(context.Background(), db, app.Options{
-		AdminPassword:  "P603OIDCAdmin!2026",
-		EnvironmentDSN: dsn,
-		Delivery:       wire.Options{CredentialKey: strings.Repeat("5e", 32)},
+		AdminPassword: "P603OIDCAdmin!2026",
+		DSN:           dsn,
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("5e", 32)},
 	})
 	if err != nil {
 		t.Fatalf("stage=app-new failed (type=%T)", err)
 	}
 	t.Cleanup(func() {
-		srv.Close()
+		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)

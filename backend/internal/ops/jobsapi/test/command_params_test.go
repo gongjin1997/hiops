@@ -18,6 +18,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/ops/jobsapi"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -27,10 +28,10 @@ const sampleCommand = `{"name":"参数核对","hosts":["node-demo"],"scriptId":"
 const sampleRules = `{"zone":"east|west","enabled":"true|false","HIOPS_HOST":".+"}`
 
 type jobFixture struct {
-	db, env    *sql.DB
-	mux        *http.ServeMux
-	kernel     *execution.Service
-	app, actor string
+	db, env *sql.DB
+	mux     *http.ServeMux
+	kernel  *execution.Service
+	actor   string
 }
 
 func jobSQL(t *testing.T, db *sql.DB, q string, args ...any) {
@@ -45,9 +46,9 @@ func jobSQL(t *testing.T, db *sql.DB, q string, args ...any) {
 func newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	db := testkit.Platform(t)
-	f := &jobFixture{db: db, env: testkit.AddEnvironment(t, db, "main"), mux: http.NewServeMux(), app: "app-demo", actor: "alice"}
+	f := &jobFixture{db: db, env: testkit.AddEnvironment(t, db, "main"), mux: http.NewServeMux(), actor: "alice"}
 	f.env.SetMaxOpenConns(1)
-	testkit.AddEnvironment(t, db, "other")
+	envs := map[string]*sql.DB{"main": f.env, "other": testkit.AddEnvironment(t, db, "other")}
 	testkit.AddAdmin(t, db, "admin")
 	testkit.AddUser(t, db, "alice", "main", perm.LevelOperate)
 	testkit.AddUser(t, db, "bob", "main", perm.LevelOperate)
@@ -70,17 +71,16 @@ func newJobFixture(t *testing.T) *jobFixture {
 	}})
 	f.kernel = execution.NewService(execution.Options{DB: f.db, Registry: reg, Routes: routes, ProjectAuth: auth})
 	f.kernel.RegisterRoutes(f.mux)
-	jobsapi.NewService(jobsapi.Options{ControlDB: f.db, ExecutionService: f.kernel, Routes: routes, ProjectAuth: auth,
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.env, f.app, nil },
+	jobsapi.NewService(jobsapi.Options{DB: f.db, ExecutionService: f.kernel, Routes: routes, ProjectAuth: auth,
+		OpenEnvDB: func(_ context.Context, id string) (*sql.DB, error) { return envs[id], nil },
 	}).RegisterRoutes(f.mux)
 	return f
 }
 
 func commandFixture(t *testing.T) *jobFixture {
 	f := newJobFixture(t)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('script-300','app-demo','demo-300','shell','runner','synthetic-script-300',
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('script-300','demo-300','shell','runner','synthetic-script-300',
         $1,$2,'approved',3,now())`, commandRequest().ScriptDigest, sampleRules)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'foreign','foreign',script_name,type,execute_user,content,sha256,param_rules,script_status,99,now() FROM ops_scripts`)
 	return f
 }
 
@@ -110,7 +110,7 @@ func (f *jobFixture) expect(t *testing.T, url, key, body string, status int, fie
 	t.Helper()
 	w := f.do(url, key, body)
 	if w.Code != status || strings.Contains(w.Body.String(), "PRIVATE_MARK") {
-		t.Fatalf("status %d want %d or value leak", w.Code, status)
+		t.Fatalf("status %d want %d or value leak: %s", w.Code, status, w.Body.String())
 	}
 	if field != "" && !strings.Contains(w.Body.String(), `"field":"`+field+`"`) {
 		t.Fatalf("expected field %s", field)
@@ -282,7 +282,7 @@ func TestCommandParamsLimitsPostgres(t *testing.T) {
 
 func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	f := commandFixture(t)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'second',appid,'demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'second','demo-second',type,'other',content,sha256,param_rules,script_status,4,now()
  FROM ops_scripts WHERE id='script-300'`)
 	f.expect(t, withParams, "mismatch", strings.Replace(sampleCommand, "runner", "other", 1), 409, "")
 	f.expect(t, withParams, "first", sampleCommand, 202, "")
@@ -295,12 +295,12 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, tc := range []struct{ user, name string }{{"runner", "demo-300"}, {"other", "demo-second"}} {
-		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", tc.name, "shell", tc.user)
+		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, commandRequest().ScriptDigest, "", tc.name, "shell", tc.user)
 		if err != nil || r.User != tc.user {
 			t.Fatal("plain command resolved the wrong account", err)
 		}
 	}
-	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
+	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
 		t.Fatal("ambiguous command should require a selection")
 	}
 }
@@ -310,11 +310,8 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	for _, s := range []string{"script-300", "demo-300", "shell", commandRequest().ScriptDigest, "runner"} {
 		f.expect(t, withParams, "key", strings.Replace(sampleCommand, s, "other", 1), 409, "")
 	}
-	f.app = "elsewhere"
-	f.expect(t, withParams, "key", sampleCommand, 409, "")
-	f.app = "app-demo"
-	f.expect(t, strings.Replace(withParams, "main", "other", 1), "key", sampleCommand, 403, "")
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'newer',appid,'second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
+	f.expect(t, strings.Replace(withParams, "main", "other", 1), "key", sampleCommand, 409, "")
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'newer','second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
  FROM ops_scripts WHERE id='script-300'`)
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
 	jobSQL(t, f.env, `UPDATE ops_scripts SET registry_revision=3,created_date=now()+interval '1 hour' WHERE id='newer'`)
@@ -373,7 +370,7 @@ func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('basic-script:app-demo',0))`); err != nil {
+	if err = store.InEnvironment(t.Context(), tx, "main", func() error { return store.LockScripts(t.Context(), tx, false) }); err != nil {
 		t.Fatal(err)
 	}
 	ch := make(chan int, 1)
@@ -403,16 +400,6 @@ func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 	}
 	f.counts(t, 0)
 	t.Log("evidence membership removed while waiting for registry lock, zero writes")
-}
-
-func TestCommandParamsWrongConnectionPostgres(t *testing.T) {
-	f := commandFixture(t)
-	f.env = testkit.AddEnvironment(t, f.db, "third")
-	f.expect(t, withParams, "key", sampleCommand, 403, "")
-	f.env = f.db
-	f.expect(t, withParams, "key", sampleCommand, 500, "")
-	f.counts(t, 0)
-	t.Log("evidence connection to another environment and to the platform tables rejected")
 }
 
 func TestCommandParamsRollbackPostgres(t *testing.T) {

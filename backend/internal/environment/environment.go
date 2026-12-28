@@ -406,7 +406,7 @@ func init() {
 }
 
 func (s *Service) registerDatabaseConnections(m *http.ServeMux) {
-	api := dbconn.API{DB: s.controlDB(), IAM: s.IAM, Key: s.credentialKey}
+	api := dbconn.API{DB: s.DB, IAM: s.IAM, Key: s.CredentialKey}
 	reg := func(method, path, permission, id, summary string, in, out any, h http.HandlerFunc) {
 		s.registerDeclared(m, httpx.RouteSpec{Method: method, Pattern: databasePath + path, Permission: permission, Scope: httpx.ScopeEnvironment, Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out}, h)
 	}
@@ -435,7 +435,7 @@ func (s *Service) databaseList(candidates bool) http.HandlerFunc {
 		if !ok {
 			return
 		}
-		rows, err := s.controlDB().QueryContext(r.Context(), `SELECT name,id,dbname,revision,last_test FROM env_database_connections
+		rows, err := s.DB.QueryContext(r.Context(), `SELECT name,id,dbname,revision,last_test FROM env_database_connections
  WHERE environment_id=$1 AND strpos(lower(name),lower($2))>0 AND ($3='' OR lower(name) COLLATE "C">lower($3) COLLATE "C")
  ORDER BY lower(name) COLLATE "C" LIMIT $4`, env, q, cur.Slug, limit+1)
 		if err != nil {

@@ -56,7 +56,6 @@ function mountAudit() {
   client.setQueryData(envKeys.list, [
     {
       id: 'lab',
-      appId: 'app-lab',
       name: '实施验证',
       class: 'staging',
       role: 'admin',

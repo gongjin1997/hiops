@@ -155,14 +155,14 @@ func TestEnvironmentApplicationCandidatesG03Postgres(t *testing.T) {
 
 	const adminPass = "G03-Admin-Pass!2026"
 	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("7c", 32)},
+		AdminPassword: adminPass,
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("7c", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)
@@ -375,12 +375,12 @@ func TestApplicationRegistrationPostgres(t *testing.T) {
 	}
 	defer db.Close()
 	const adminPass = "App-Admin-Pass!2026"
-	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: adminPass, EnvironmentDSN: dsn,
+	srv, err := app.New(t.Context(), db, app.Options{AdminPassword: adminPass, DSN: dsn,
 		Delivery: delivwire.Options{CredentialKey: strings.Repeat("7c", 32)}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	h := srv.Handler(nil)
 	admin := loginUser(t, h, "admin", adminPass)
 	const orders = "/api/v1/environments/main/applications/orders"

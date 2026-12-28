@@ -143,7 +143,7 @@ func stepFields(typ string) []StepInputField {
 // stepLibrary describes the inputs of each kind of step. The editor of
 // configuration items asks the candidate service for the fields of its rows.
 func (s *Service) stepLibrary(items []execution.ExecutorDescriptor) []DeployStepType {
-	noKey := keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil
+	noKey := keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil
 	out := make([]DeployStepType, len(items))
 	for i, d := range items {
 		out[i].ExecutorDescriptor = d

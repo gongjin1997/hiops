@@ -12,9 +12,9 @@ import M from './messages.json'
 
 export function context(env: string, nav?: Navigation, me?: Me, envs?: Environment[]) {
   const user = me?.user
-  const app = envs?.find((entry) => entry.id === env)?.appId
+  const known = envs?.some((entry) => entry.id === env)
   if (
-    !app ||
+    !known ||
     !user?.id ||
     nav?.environmentId !== env ||
     !nav.permissions.includes('flow.workflow:read')
@@ -35,7 +35,7 @@ export function context(env: string, nav?: Navigation, me?: Me, envs?: Environme
     read,
     deploy,
     schedule,
-    key: JSON.stringify([env, app, user.subjectType, user.id, write, read, deploy, schedule]),
+    key: JSON.stringify([env, user.subjectType, user.id, write, read, deploy, schedule]),
   }
 }
 export type Session = NonNullable<ReturnType<typeof context>>

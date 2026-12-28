@@ -14,7 +14,6 @@ const path = '/api/v1/system/environments'
 const defaultRoot = '/var/lib/hiops/stage'
 const env: SystemEnvironment = {
   id: 'env/42',
-  appId: 'demo',
   role: 'admin',
   name: '研发',
   class: 'development',
@@ -320,51 +319,41 @@ it.each([401, 403, 404])('%s 保留拒绝状态且不重放写入', async (statu
   expect(screen.queryByText('保存')).toBeNull()
   expect(calls).toHaveLength(1)
 })
-it.each([
-  '202',
-  '201',
-  '204',
-  'wrong',
-  'revision',
-  'partial',
-  'path',
-  'missing',
-  'empty',
-  'foreign',
-])('PATCH 回执异常 %s 不关闭、不读错环境', async (mode) => {
-  const r = { stageRoot: '/new' }
-  const reply =
-    mode === '204'
-      ? new Response(null, { status: 204 })
-      : mode === 'partial'
-        ? Response.json({ id: env.id, revision: 9, ...r })
-        : ok(
-            {
-              ...r,
-              ...(mode === 'wrong'
-                ? { id: 'other' }
-                : mode === 'revision'
-                  ? { revision: 10 }
-                  : mode === 'path'
-                    ? { stageRoot: '/wrong' }
-                    : mode === 'missing'
-                      ? { stageRoot: undefined }
-                      : mode === 'empty'
-                        ? { stageRoot: '' }
-                        : mode === 'foreign'
-                          ? { appId: 'other' }
+it.each(['202', '201', '204', 'wrong', 'revision', 'partial', 'path', 'missing', 'empty'])(
+  'PATCH 回执异常 %s 不关闭、不读错环境',
+  async (mode) => {
+    const r = { stageRoot: '/new' }
+    const reply =
+      mode === '204'
+        ? new Response(null, { status: 204 })
+        : mode === 'partial'
+          ? Response.json({ id: env.id, revision: 9, ...r })
+          : ok(
+              {
+                ...r,
+                ...(mode === 'wrong'
+                  ? { id: 'other' }
+                  : mode === 'revision'
+                    ? { revision: 10 }
+                    : mode === 'path'
+                      ? { stageRoot: '/wrong' }
+                      : mode === 'missing'
+                        ? { stageRoot: undefined }
+                        : mode === 'empty'
+                          ? { stageRoot: '' }
                           : {}),
-            },
-            Number(mode) || 200,
-          )
-  const { calls, onClose } = mount([reply])
-  root('/new')
-  click('保存')
-  await screen.findByText(mode === 'missing' ? M.uncertain : M.uncertain)
-  expect(calls).toHaveLength(1)
-  expect(onClose).not.toHaveBeenCalled()
-  expect(field('stageRoot').disabled).toBe(true)
-})
+              },
+              Number(mode) || 200,
+            )
+    const { calls, onClose } = mount([reply])
+    root('/new')
+    click('保存')
+    await screen.findByText(mode === 'missing' ? M.uncertain : M.uncertain)
+    expect(calls).toHaveLength(1)
+    expect(onClose).not.toHaveBeenCalled()
+    expect(field('stageRoot').disabled).toBe(true)
+  },
+)
 it.each(['wrong', 'root', 'revision', 'missing', '202', '500', '403'])(
   '详情 GET 异常 %s 不报成功不自动重放',
   async (mode) => {

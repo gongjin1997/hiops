@@ -37,21 +37,10 @@ func nodeLifecycleRejection(err error) (int, string, bool) {
 	return 0, "", false
 }
 
-func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (string, bool, error) {
-	if !agentproto.ValidLifecycleAction(action) || nodeID == "" {
-		return "", false, nil
-	}
-	root := s.rootService()
-	ctx := r.Context()
-	project, app := r.PathValue("environment"), r.Header.Get("ops-appid")
-	actor := r.Header.Get("userid")
-	if project == "" || app == "" || actor == "" {
-		return "", false, nil
-	}
-	if !release.ValidReleaseText(app, 128) {
-		return "", true, errors.New("本地服务应用标识无效")
-	}
-	tx, err := root.DB.BeginTx(ctx, nil)
+// QueueNodeAction queues an action on the service the node's local policy
+// lists under the environment id. It reports whether the node was found.
+func (s *Service) QueueNodeAction(ctx context.Context, project, actor, nodeID, action string) (string, bool, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -90,12 +79,12 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 	if err := expireNodeLifecycle(ctx, tx, target.id); err != nil {
 		return "", true, err
 	}
-	var pending, priorAction, priorApp string
+	var pending, priorAction string
 	var installed bool
-	err = tx.QueryRowContext(ctx, `SELECT id,action,application,installed_task_id IS NOT NULL FROM node_service_operations
- WHERE node_id=$1 AND status IN ('queued','leased')`, target.id).Scan(&pending, &priorAction, &priorApp, &installed)
+	err = tx.QueryRowContext(ctx, `SELECT id,action,installed_task_id IS NOT NULL FROM node_service_operations
+ WHERE node_id=$1 AND status IN ('queued','leased')`, target.id).Scan(&pending, &priorAction, &installed)
 	if err == nil {
-		if installed || priorAction != action || priorApp != app {
+		if installed || priorAction != action {
 			return "", true, errNodeLifecycleBusy
 		}
 		return pending, true, tx.Commit()
@@ -106,7 +95,7 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 	id := store.UID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_service_operations
  (id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, id, project, target.id, app, target.name, target.address, target.tokenHash, actor, action)
+ VALUES($1,$2,$3,$2,$4,$5,$6,$7,$8,'queued')`, id, project, target.id, target.name, target.address, target.tokenHash, actor, action)
 	if err != nil {
 		return "", true, err
 	}
@@ -279,15 +268,7 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "本地服务动作无效")
 		return
 	}
-	project := r.PathValue("environment")
-	application := project
-	if project == s.LegacyProject() {
-		application = s.LegacyAppID()
-	}
-	trusted := r.Clone(r.Context())
-	trusted.Header.Set("userid", member.ID)
-	trusted.Header.Set("ops-appid", application)
-	id, matched, err := s.QueueNodeAction(trusted, input.Action, input.NodeID)
+	id, matched, err := s.QueueNodeAction(r.Context(), r.PathValue("environment"), member.ID, input.NodeID, input.Action)
 	if status, message, known := nodeLifecycleRejection(err); known {
 		httpx.Fail(w, status, message)
 		return
@@ -346,7 +327,7 @@ func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	view, err := scanNodeLifecycle(s.controlDB().QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
+	view, err := scanNodeLifecycle(s.DB.QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
  WHERE d.environment_id=$1 AND d.id=$2 AND d.installed_task_id IS NULL`, r.PathValue("environment"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "本地服务动作不存在")
@@ -364,7 +345,7 @@ func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "viewer"); !ok {
 		return
 	}
-	ctx, db := r.Context(), s.controlDB()
+	ctx, db := r.Context(), s.DB
 	project, node := r.PathValue("environment"), r.PathValue("node")
 	var known bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {

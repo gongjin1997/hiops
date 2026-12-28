@@ -129,11 +129,11 @@ type ParamHistoryItem struct {
 
 // API serves canonical /api/v1/environments/{environment}/delivery/params/* routes (P5-24 G04 & K02).
 type API struct {
-	ControlDB     *sql.DB
+	DB            *sql.DB
 	CredentialKey string
 	Routes        *httpx.RouteRegistry
 
-	EnvDB       func(ctx context.Context, project string) (*sql.DB, func(), error)
+	OpenEnvDB   func(ctx context.Context, env string) (*sql.DB, error)
 	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 }
 
@@ -235,16 +235,12 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleListHistory)
 }
 
-func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*sql.DB, func(), bool) {
-	if a.EnvDB == nil {
-		return a.ControlDB, func() {}, true
-	}
-	db, cleanup, err := a.EnvDB(r.Context(), project)
+func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*sql.DB, bool) {
+	db, err := a.OpenEnvDB(r.Context(), project)
 	if err != nil {
-		httpx.Fail(w, http.StatusNotFound, "环境不存在或不可访问")
-		return nil, nil, false
+		httpx.InternalError(w, err)
 	}
-	return db, cleanup, true
+	return db, err == nil
 }
 
 // D-02: the parameter pages read the whole list and page it in the browser,
@@ -262,7 +258,7 @@ func capParamList[T any](items []T) ([]T, bool) {
 }
 
 func (a API) recordHistory(ctx context.Context, item ParamHistoryItem) {
-	if a.ControlDB == nil {
+	if a.DB == nil {
 		return
 	}
 	if item.ID == "" {
@@ -278,7 +274,7 @@ func (a API) recordHistory(ctx context.Context, item ParamHistoryItem) {
 	}
 	// D-02: the change itself has committed by now; a lost history row is
 	// logged instead of silently dropped (values never reach the log).
-	if _, err := a.ControlDB.ExecContext(ctx, `INSERT INTO delivery_param_history(
+	if _, err := a.DB.ExecContext(ctx, `INSERT INTO delivery_param_history(
  id, environment_id, category, scope, service_name, param_key, action, old_value, new_value, sensitive, description, actor_id, actor_name, created_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,now())`,
 		item.ID, item.EnvID, item.Category, item.Scope, item.ServiceName, item.ParamKey,
@@ -288,14 +284,14 @@ func (a API) recordHistory(ctx context.Context, item ParamHistoryItem) {
 }
 
 func (a API) recordAudit(ctx context.Context, project string, actor httpx.Actor, action, resourceID string, detail map[string]any) {
-	if a.ControlDB == nil {
+	if a.DB == nil {
 		return
 	}
 	actorName := strings.TrimSpace(actor.Name)
 	if actorName == "" {
 		actorName = actor.Username
 	}
-	_ = audit.RecordEnv(ctx, a.ControlDB, audit.Event{
+	_ = audit.RecordEnv(ctx, a.DB, audit.Event{
 		ProjectID:    project,
 		ActorType:    actor.SubjectType,
 		ActorID:      actor.ID,
@@ -360,11 +356,10 @@ func (a API) handleListGlobal(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("environment")
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	appidFilter := strings.TrimSpace(r.URL.Query().Get("appid"))
@@ -529,11 +524,10 @@ func (a API) handleCreateGlobal(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -577,11 +571,10 @@ func (a API) handleUpdateGlobal(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -621,11 +614,10 @@ func (a API) handleDeleteGlobal(w http.ResponseWriter, r *http.Request) {
 	}
 	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	var appID, key, rawVal, encTag string
 	err := db.QueryRowContext(r.Context(), `DELETE FROM delivery_parameter_versions
  WHERE id=$1 AND parameter_type='global' AND version_tag='last'
@@ -679,11 +671,10 @@ func (a API) handleImportGlobal(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -729,11 +720,10 @@ func (a API) handleRevealGlobal(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil && r.ContentLength != 0 {
 		_ = httpx.DecodeLimit(w, r, &req, 64<<10)
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	var appID, key, rawVal, encTag string
 	err := db.QueryRowContext(r.Context(), `SELECT coalesce(appid,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,'')
  FROM delivery_parameter_versions WHERE id=$1 AND parameter_type='global' AND version_tag='last'`, id).Scan(&appID, &key, &rawVal, &encTag)
@@ -759,11 +749,10 @@ func (a API) handleListService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("environment")
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 
 	q := strings.TrimSpace(r.URL.Query().Get("q"))
 	mapping := strings.TrimSpace(r.URL.Query().Get("mapping"))
@@ -932,11 +921,10 @@ func (a API) handleCreateService(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -980,11 +968,10 @@ func (a API) handleUpdateService(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1024,11 +1011,10 @@ func (a API) handleDeleteService(w http.ResponseWriter, r *http.Request) {
 	}
 	project := r.PathValue("environment")
 	id := strings.TrimSpace(r.PathValue("id"))
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	var appID, mapping, key, rawVal, encTag string
 	err := db.QueryRowContext(r.Context(), `DELETE FROM delivery_parameter_versions
  WHERE id=$1 AND parameter_type='service' AND version_tag='last'
@@ -1082,11 +1068,10 @@ func (a API) handleImportService(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -1132,11 +1117,10 @@ func (a API) handleRevealService(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil && r.ContentLength != 0 {
 		_ = httpx.DecodeLimit(w, r, &req, 64<<10)
 	}
-	db, cleanup, ok := a.openEnv(w, r, project)
+	db, ok := a.openEnv(w, r, project)
 	if !ok {
 		return
 	}
-	defer cleanup()
 	var mapping, key, rawVal, encTag string
 	err := db.QueryRowContext(r.Context(), `SELECT coalesce(mapping,''), key_name, coalesce(key_value,''), coalesce(encrypt_tag,'')
  FROM delivery_parameter_versions WHERE id=$1 AND parameter_type='service' AND version_tag='last'`, id).Scan(&mapping, &key, &rawVal, &encTag)
@@ -1205,7 +1189,7 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	args = append(args, pg.Limit+1)
-	rows, err := a.ControlDB.QueryContext(r.Context(), `SELECT id, environment_id, category, scope, service_name, param_key, action,
+	rows, err := a.DB.QueryContext(r.Context(), `SELECT id, environment_id, category, scope, service_name, param_key, action,
  old_value, new_value, sensitive, description, actor_id, actor_name, created_at
  FROM delivery_param_history `+where+` ORDER BY created_at DESC, id DESC LIMIT $`+fmt.Sprintf("%d", len(args)), args...)
 	if err != nil {

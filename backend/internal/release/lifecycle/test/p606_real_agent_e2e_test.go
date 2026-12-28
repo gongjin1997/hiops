@@ -120,14 +120,14 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackAndZ7Postgres(t *testing
 	}
 	adminPass := "P606-" + rand.Text() + "-Aa2!"
 	srv, err := app.New(t.Context(), db, app.Options{
-		EnvironmentDSN:      dsn,
+		DSN:                 dsn,
 		AdminPassword:       adminPass,
 		SoftwarePackageRoot: pkgRoot,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 
 	// Lightweight download hold gate used ONLY during the real Agent in-flight cancel test
 	// so whichever node claims the single maxConcurrentInstalls=1 slot first is deterministically

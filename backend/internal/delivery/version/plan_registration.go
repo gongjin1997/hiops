@@ -11,8 +11,8 @@ import (
 	"hiops/internal/iam/perm"
 )
 
-// PlanRegistration resolves the environment pool before the workflow takes
-// any row locks. It is single-use and never accepts a task-supplied account.
+// PlanRegistration checks the actor before the workflow takes any row locks.
+// It is single-use and never accepts a task-supplied account.
 type PlanRegistration struct {
 	target registrationTarget
 	actor  registrationActor

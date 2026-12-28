@@ -38,8 +38,8 @@ type Registered = OpsScript & {
   revision?: number
 }
 
-export function declaration(script: Registered, env: string, app: string): Declaration {
-  const rows = readRows(script, app)
+export function declaration(script: Registered, env: string): Declaration {
+  const rows = readRows(script)
   const invalid = { fields: [], error: L.invalid }
   if (
     !rows ||
@@ -70,7 +70,6 @@ export function identity(s?: Registered) {
     s &&
     JSON.stringify([
       s.id,
-      s.appId,
       s.envId,
       s.environmentId,
       s.revision,

@@ -64,7 +64,6 @@ describe('DEF-FE-06：数据字典右侧表格 1280 列宽收口', () => {
     client.setQueryData(envKeys.list, [
       {
         id: 'lab',
-        appId: 'app-lab',
         name: '实施验证',
         class: 'staging',
         role: 'admin',
@@ -108,7 +107,7 @@ function directory(reply: (request: RequestInit) => Response) {
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u1' } })
-  client.setQueryData(envKeys.list, [{ id: 'lab', appId: 'a' }])
+  client.setQueryData(envKeys.list, [{ id: 'lab' }])
   client.setQueryData(authKeys.navigation('lab'), { environmentId: 'lab', permissions: PERMS })
   const style = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))

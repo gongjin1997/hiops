@@ -23,16 +23,15 @@ export interface APICallCredentials {
 }
 
 export interface APICallRule {
-  appId: string;
   authType: "none" | "bearer" | "basic" | "hmac_sha256";
-  createdAt?: string;
-  createdBy?: string;
+  createdAt: string;
+  createdBy: string;
   hasCredentials: boolean;
   httpsPrefix: string;
   id: string;
   name: string;
-  updatedAt?: string;
-  updatedBy?: string;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface APICallRuleInput {
@@ -41,6 +40,10 @@ export interface APICallRuleInput {
   credentials?: APICallCredentials;
   httpsPrefix: string;
   name: string;
+}
+
+export interface APICallRuleList {
+  items: APICallRule[];
 }
 
 export interface AcceptanceReport {
@@ -931,9 +934,18 @@ export interface DeliveryAcceptanceReport {
 export interface DeliveryFileEntry {
   folder: boolean;
   key: string;
-  modified?: string;
+  modified: string;
   sha256?: string;
   size: number;
+}
+
+export interface DeliveryFilePage {
+  canWrite: boolean;
+  entries: DeliveryFileEntry[];
+  hasMore: boolean;
+  maxBytes: number;
+  page: number;
+  prefix: string;
 }
 
 export interface DeliveryLedgerPage {
@@ -1311,7 +1323,6 @@ export interface EnvironmentSettings {
 }
 
 export interface EnvironmentView {
-  appId: string;
   class: string;
   id: string;
   maintenanceReadOnly: boolean;
@@ -1508,8 +1519,7 @@ export interface FileDispatchRequest {
 export interface FileStoreConfig {
   bucket: string;
   endpoint: string;
-  region?: string;
-  signatureVersion?: "v4";
+  region: string;
 }
 
 export interface FileStoreCredentials {
@@ -1526,7 +1536,6 @@ export interface FileStoreDeletion {
 export interface FileStoreEntry {
   config: FileStoreConfig;
   envId: string;
-  hasCredentials: boolean;
   id: string;
   name: string;
   revision: number;
@@ -3322,7 +3331,6 @@ export interface ScriptPrecheckResult {
 }
 
 export interface ScriptRecord {
-  appId: string;
   approvalComment?: string;
   approvedAt?: string;
   approvedBy?: string;
@@ -3863,7 +3871,6 @@ export interface StepWaiver {
 }
 
 export interface SystemEnvironmentView {
-  appId: string;
   builtin: boolean;
   class: string;
   description: string;
@@ -4293,33 +4300,15 @@ export interface accountListView {
 }
 
 export interface catalogArtifact {
-  createdAt?: string;
-  createdBy?: string;
+  createdAt: string;
+  createdBy: string;
   filename: string;
   id: string;
   name: string;
-  packageFormat?: string;
+  packageFormat?: "executable" | "elasticsearch-tar";
   sha256: string;
   size: number;
   version: string;
-}
-
-export interface deliveryFilePage {
-  canWrite: boolean;
-  entries?: DeliveryFileEntry[];
-  hasMore?: boolean;
-  maxBytes?: number;
-  mode: string;
-  page?: number;
-  prefix?: string;
-  source: string;
-}
-
-export interface fetchedFile {
-  content: string;
-  id: string;
-  name: string;
-  version: number;
 }
 
 export interface releasePage {
@@ -4361,9 +4350,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentApiCallRules"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentApiCallRules"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/api-call-rules/{ruleId}": {
-    delete: { operationId: "deleteEnvironmentsEnvironmentApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "putEnvironmentsEnvironmentApiCallRulesRuleId"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/api-call-rules/{id}": {
+    delete: { operationId: "deleteEnvironmentsEnvironmentApiCallRulesId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentApiCallRulesId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/applications": {
     get: { operationId: "getEnvironmentsEnvironmentApplications"; scope: "environment"; error: ErrorEnvelope };
@@ -4469,9 +4458,6 @@ export interface APIPaths {
   "/environments/{environment}/config-center/labels/{id}": {
     delete: { operationId: "deleteEnvironmentsEnvironmentConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/config-files/fetch": {
-    get: { operationId: "getEnvironmentsEnvironmentConfigFilesFetch"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/configs": {
     get: { operationId: "getEnvironmentsEnvironmentConfigs"; scope: "environment"; error: ErrorEnvelope };

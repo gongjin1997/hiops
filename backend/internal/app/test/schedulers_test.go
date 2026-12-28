@@ -11,8 +11,8 @@ func TestSchedulersEndOverdueNodeJobPostgres(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	env := mainEnvDB(t, s)
 	if _, err := env.Exec(`
- INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
- VALUES('silent','silent','main','runscript','running','{}',300,0,'initial-admin','initial-admin');
+ INSERT INTO ops_jobs(job_oid,job_name,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
+ VALUES('silent','silent','runscript','running','{}',300,0,'initial-admin','initial-admin');
  INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('silent-task','silent','running','runscript',1,300);
  INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('silent','runscript','{}','initial-admin','silent',now()-interval '1 minute');
