@@ -53,7 +53,7 @@ func TestStackSourcesAccessPostgres(t *testing.T) {
 	u, role := newOperator(t, h)
 	in := ordinary(t, h)
 	label(t, h, "L1", "scope")
-	item(t, h, "row", "L1", "region", "string", "east")
+	item(t, h, "row", "L1", "region", "east")
 	in.ConfigLabelIDs = []string{"L1"}
 	p := read(t, h, in)
 	userPreview := read(t, u, in)
@@ -73,10 +73,11 @@ func TestStackSourcesAccessPostgres(t *testing.T) {
 	call(t, u, "POST", stacks(h), submit(in, userPreview, obj{}), 403, nil, nil)
 	exec(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='source-editor')`, h.EnvID)
 	call(t, u, "POST", endpoint(h), in, 404, nil, nil)
-	exec(t, h.EnvDB(), `UPDATE config_labels SET payload=payload||'{"appId":"foreign"}'::jsonb WHERE id='L1'`)
+	exec(t, h.EnvDB(), `UPDATE config_items SET label_id=NULL`)
+	exec(t, h.EnvDB(), `DELETE FROM config_labels WHERE id='L1'`)
 	call(t, h, "POST", endpoint(h), in, 404, nil, nil)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
-	t.Log("evidence 401 anonymous, 403 viewer, 404 foreign environment or revoked or wrong label owner, 409 cross-actor token and source removed")
+	t.Log("evidence 401 anonymous, 403 viewer, 404 foreign environment or revoked or deleted label, 409 cross-actor token and source removed")
 }
 
 func TestStackSourcesValidationPostgres(t *testing.T) {
@@ -84,8 +85,8 @@ func TestStackSourcesValidationPostgres(t *testing.T) {
 	in := ordinary(t, h)
 	label(t, h, "one", "a")
 	label(t, h, "two", "b")
-	item(t, h, "one", "one", "region", "string", "east")
-	item(t, h, "two", "two", "region", "string", "west")
+	item(t, h, "one", "one", "region", "east")
+	item(t, h, "two", "two", "region", "west")
 	before := count(t, h)
 	check := func(path string, body any, field string) {
 		t.Helper()
@@ -132,10 +133,10 @@ func TestStackSourcesValidationPostgres(t *testing.T) {
 func TestStackSourcesChangePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	in := ordinary(t, h)
-	label(t, h, "old", "label")
-	label(t, h, "other", "label")
-	item(t, h, "value", "old", "region", "string", "east")
-	item(t, h, "same", "other", "region", "string", "east")
+	label(t, h, "old", "label one")
+	label(t, h, "other", "label two")
+	item(t, h, "value", "old", "region", "east")
+	item(t, h, "same", "other", "region", "east")
 	global(t, h, "region", "global", "0")
 	local(t, h, false)
 	before := count(t, h)
@@ -150,10 +151,10 @@ func TestStackSourcesChangePostgres(t *testing.T) {
 	in.ConfigLabelIDs = []string{"other"}
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	in.ConfigLabelIDs = []string{"old"}
-	item(t, h, "value", "old", "region", "string", "west")
+	item(t, h, "value", "old", "region", "west")
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	p = read(t, h, in)
-	exec(t, h.EnvDB(), `UPDATE config_items SET payload=payload||'{"sensitive":true,"value":"private-marker"}'::jsonb WHERE id='value'`)
+	exec(t, h.EnvDB(), `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='value'`)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	p = read(t, h, in)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 422, nil, nil)
@@ -182,8 +183,8 @@ func TestStackSourcesWaitPostgres(t *testing.T) {
 		change string
 		status int
 	}{
-		{`INSERT INTO config_items(id,payload) SELECT 'i',jsonb_build_object('key','region','appId',payload->>'appId','confId','L','name','region','sensitive',false,'type','string','value','east') FROM config_labels WHERE id='L'`, 409},
-		{`UPDATE config_items SET payload=payload||'{"value":"west"}'::jsonb WHERE id='i'`, 409},
+		{`INSERT INTO config_items(id,label_id,key,value) VALUES('i','L','region','east')`, 409},
+		{`UPDATE config_items SET value='west' WHERE id='i'`, 409},
 		{`DELETE FROM iam_memberships WHERE user_id=(SELECT id FROM iam_users WHERE username='source-editor')`, 403},
 	} {
 		before := count(t, h)

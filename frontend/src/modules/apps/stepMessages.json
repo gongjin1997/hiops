@@ -57,5 +57,15 @@
   "editParams": "调整键值",
   "sqlSave": "可以先添加 SQL 步骤。保存前请先在当前环境登记数据库连接，并选择已登记的连接。",
   "sqlExisting": "保存 SQL 步骤需要选择当前环境已登记的数据库连接。",
-  "keyDuplicate": "键不能为空或重复。"
+  "keyDuplicate": "键不能为空或重复。",
+  "configItem": "配置项",
+  "configRow": "配置行",
+  "configValue": "新值",
+  "configRef": "引用参数",
+  "configHint": "整批一起成功或失败。只能选普通配置项，新值会随模板保存，请勿填写敏感内容。",
+  "configChosen": "已经选过",
+  "configEmpty": "配置中心还没有普通配置项。",
+  "configDenied": "改这一步需要配置项的读取和写入权限。",
+  "singleAttempt": "这类步骤失败后就停止，不能自动重试，也不能容忍部分失败。",
+  "fixPolicy": "恢复默认策略"
 }

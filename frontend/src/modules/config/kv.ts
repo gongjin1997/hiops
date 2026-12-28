@@ -1,9 +1,11 @@
 // 配置管理分组纯函数：批量粘贴 键=值 解析、代码语言推导、条件数组过滤（零 UI 依赖，便于单测）。
 import type { CodeLanguage } from '@/domain/Code/Code'
 
-export interface ParsedKV {
+interface ParsedKV {
   key: string
   value: string
+  /** 在原文的第几行 */
+  line: number
 }
 
 /** 解析批量粘贴的每行 键=值（跳过空行与 # 注释行，重复键保留后者）。 */
@@ -28,10 +30,10 @@ export function parseKeyValueLines(raw: string): { entries: ParsedKV[]; badLines
     }
     const prevIdx = seen.get(key)
     if (prevIdx !== undefined) {
-      entries[prevIdx] = { key, value }
+      entries[prevIdx] = { key, value, line: idx + 1 }
     } else {
       seen.set(key, entries.length)
-      entries.push({ key, value })
+      entries.push({ key, value, line: idx + 1 })
     }
   })
   return { entries, badLines }

@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"encoding/json"
+	"hiops/internal/cmdb/masterdata"
+	"hiops/internal/envapi"
 	"net/http"
 	"strings"
 
@@ -84,7 +86,7 @@ type nodeIndex struct {
 	byNameIP      map[[2]string]liveNode
 }
 
-func loadFacts(ctx context.Context, q catalog.Reader, scope catalog.Scope, withUsage bool, ids ...string) (f facts, err error) {
+func loadFacts(ctx context.Context, q catalog.Reader, scope envapi.Scope, withUsage bool, ids ...string) (f facts, err error) {
 	if f.nodes, err = loadNodes(ctx, q, scope.Env); err != nil {
 		return f, err
 	}
@@ -167,10 +169,10 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 	if v.GoNodeID != "" {
 		v.ChannelType = catalog.HostChannelAgent
 	}
-	if zone := f.master[catalog.LevelZone][v.SecurityZoneID]; zone != nil {
+	if zone := f.master[masterdata.Zone][v.SecurityZoneID]; zone != nil {
 		v.SecurityZoneName = zone.Name
 	}
-	if region := f.master[catalog.LevelRegion][v.RegionID]; region != nil {
+	if region := f.master[masterdata.Region][v.RegionID]; region != nil {
 		v.RegionName, v.RegionCode, v.EnterpriseID = region.Name, region.Code, region.ParentID
 	}
 	if node, ok := f.topology[host.Str("topology_node")]; ok {
@@ -215,13 +217,13 @@ func readList[T any](stored any, out *[]T) {
 }
 
 // ForDefinitions 给进程和动态分组共用。分组还要用同一份拓扑核对条件，二者都不查使用登记。
-func ForDefinitions(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids ...string) ([]HostAssetView, topology.Directory, error) {
+func ForDefinitions(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids ...string) ([]HostAssetView, topology.Directory, error) {
 	views, at, err := loadViews(ctx, q, scope, ids, false)
 	return views, at.topology, err
 }
 
 // loadViews 按编号读取选中的主机，nil 表示全部。表格沿用生成视图时的名称和路径。
-func loadViews(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids []string, withUsage bool) ([]HostAssetView, places, error) {
+func loadViews(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string, withUsage bool) ([]HostAssetView, places, error) {
 	hosts, err := catalog.HostRows(ctx, q, scope.App, ids, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
 	if err != nil || ids != nil && len(hosts) == 0 {
 		return []HostAssetView{}, places{}, err
@@ -293,7 +295,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // respond 用一台主机的最新样子做响应。
-func respond(w http.ResponseWriter, r *http.Request, scope catalog.Scope, status int, host catalog.Doc) {
+func respond(w http.ResponseWriter, r *http.Request, scope envapi.Scope, status int, host catalog.Doc) {
 	f, err := loadFacts(r.Context(), scope.DB, scope, true, host.Str("id"))
 	if err != nil {
 		httpx.ReadError(w, r, err)

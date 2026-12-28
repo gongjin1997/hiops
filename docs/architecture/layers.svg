@@ -63,7 +63,7 @@
 <text class="s" x="342.8" y="390.5" text-anchor="middle">作业、脚本、执行记录</text>
 <rect class="box" x="463.5" y="346" width="221.5" height="58" rx="10"/>
 <text class="t" x="574.2" y="370.5" text-anchor="middle">cmdb</text>
-<text class="s" x="574.2" y="390.5" text-anchor="middle">资产、拓扑、采集</text>
+<text class="s" x="574.2" y="390.5" text-anchor="middle">资产、拓扑、采集、基础数据</text>
 <rect class="box" x="695.0" y="346" width="221.5" height="58" rx="10"/>
 <text class="t" x="805.8" y="370.5" text-anchor="middle">node</text>
 <text class="s" x="805.8" y="390.5" text-anchor="middle">接入、领任务、巡检</text>
@@ -110,8 +110,8 @@
 <text class="h" x="52" y="660">基础</text>
 <text class="s" x="52" y="682">不认识任何业务</text>
 <rect class="box" x="232.0" y="646" width="175.2" height="58" rx="10"/>
-<text class="t" x="319.6" y="670.5" text-anchor="middle">httpx</text>
-<text class="s" x="319.6" y="690.5" text-anchor="middle">路由、错误、幂等</text>
+<text class="t" x="319.6" y="670.5" text-anchor="middle">httpx · envapi</text>
+<text class="s" x="319.6" y="690.5" text-anchor="middle">路由、环境接口、幂等</text>
 <rect class="box" x="417.2" y="646" width="175.2" height="58" rx="10"/>
 <text class="t" x="504.8" y="670.5" text-anchor="middle">openapi</text>
 <text class="s" x="504.8" y="690.5" text-anchor="middle">契约校验、导出</text>

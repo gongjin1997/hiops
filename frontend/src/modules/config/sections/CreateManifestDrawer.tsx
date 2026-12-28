@@ -83,7 +83,7 @@ export function CreateManifestDrawer({
       }}
       onSubmit={() => form.submit()}
       submitting={create.isPending}
-      submitText={msg.config.itemForm.create}
+      submitText={msg.config.create}
       error={create.error && !rejected ? errorText(create.error) : undefined}
       dirty={dirty}
     >

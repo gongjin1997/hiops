@@ -7,7 +7,6 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/objectstore"
@@ -208,12 +207,7 @@ func ensureEnvironmentStorageTx(ctx context.Context, tx *sql.Tx, id, namespace s
 	if _, err := tx.ExecContext(ctx, "INSERT INTO env_storages(environment_id,namespace) VALUES($1,$2)", id, namespace); err != nil {
 		return err
 	}
-	if err := schema.CreateEnvironment(ctx, tx, namespace); err != nil {
-		return err
-	}
-	return store.WithEnvironmentScope(ctx, tx, namespace, func() error {
-		return catalog.SeedIdleMasterDataGroup(ctx, tx)
-	})
+	return schema.CreateEnvironment(ctx, tx, namespace)
 }
 
 func environmentRegistered(ctx context.Context, tx *sql.Tx, id, namespace string) (bool, error) {

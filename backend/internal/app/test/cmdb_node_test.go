@@ -48,18 +48,18 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	// 1. Single Master Data Source & Deletion Protection (方案 6.13)
 	// =========================================================================
 	const masterData = "/api/v1/environments/main/master-data"
-	metaSave := func(name, typ, code, parentID string) string {
+	metaSave := func(name, code, parentID string) string {
 		t.Helper()
 		var out struct{ ID string }
-		identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": name, "sourceType": typ, "code": code, "parentId": parentID}, admin, 201, &out)
+		identityRequest(t, h, "POST", masterData, map[string]any{"name": name, "code": code, "parentId": parentID}, admin, 201, &out)
 		if out.ID == "" {
 			t.Fatalf("missing master data id for %s", name)
 		}
 		return out.ID
 	}
-	entID := metaSave("汉得集团", "enterprise", "hand-ent", "")
-	regID := metaSave("华东一区", "region", "cn-east-1", entID)
-	zoneID := metaSave("生产核心域", "security_domain", "prod-core", regID)
+	entID := metaSave("汉得集团", "hand-ent", "")
+	regID := metaSave("华东一区", "cn-east-1", entID)
+	zoneID := metaSave("生产核心域", "prod-core", regID)
 
 	// The table of the removed push to the CMDB is dropped.
 	var pushExists bool
@@ -78,7 +78,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}, admin, 201, &ruleResp)
 	ruleID, _ := ruleResp["id"].(string)
 	if ruleResp["targetRegion"] != regID || ruleResp["targetSecurityZone"] != zoneID {
-		t.Fatalf("expected region rule to store canonical master-data IDs (%s, %s), got %+v", regID, zoneID, ruleResp)
+		t.Fatalf("expected region rule to store the master-data ids (%s, %s), got %+v", regID, zoneID, ruleResp)
 	}
 
 	// Create host via unified /api/v1/environments/main/hosts -> auto-classified to master-data IDs.
@@ -351,17 +351,18 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 
 	admin := loginProjectionUser(t, h, "admin")
 
-	place := func(kind, code, parent string) string {
+	place := func(code, parent string) string {
 		t.Helper()
 		var row struct{ ID string }
-		identityRequest(t, h, "POST", "/api/v1/environments/main/master-data", map[string]string{"sourceName": code, "sourceType": kind, "code": code, "parentId": parent}, admin, 201, &row)
+		identityRequest(t, h, "POST", "/api/v1/environments/main/master-data", map[string]string{"name": code, "code": code, "parentId": parent}, admin, 201, &row)
 		return row.ID
 	}
-	east := place("region", "cn-east-1", "")
-	south := place("region", "cn-south-1", "")
-	dmz := place("security_domain", "dmz", east)
-	place("security_domain", "app", east)
-	edgeZone := place("security_domain", "edge-dmz", south)
+	corp := place("corp", "")
+	east := place("cn-east-1", corp)
+	south := place("cn-south-1", corp)
+	dmz := place("dmz", east)
+	place("app", east)
+	edgeZone := place("edge-dmz", south)
 
 	node := func(name string) string {
 		var created struct{ ID string }

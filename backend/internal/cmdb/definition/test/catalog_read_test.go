@@ -507,8 +507,8 @@ func TestCMDBModelInstanceCountsPostgres(t *testing.T) {
 		return counts
 	}
 	before := read()
-	if before["m_tenant"] != 1 {
-		t.Fatal("idle group missing")
+	if before["m_tenant"] != 0 {
+		t.Fatal("unexpected seeded enterprise")
 	}
 	for _, app := range []string{h.EnvServer().LegacyAppID(), "outside"} {
 		_, err := h.EnvDB().Exec(`WITH hosts AS (
@@ -516,15 +516,15 @@ func TestCMDBModelInstanceCountsPostgres(t *testing.T) {
  FROM generate_series(1,2) n
  ), processes AS (
  INSERT INTO cmdb_processes(id,payload) VALUES($1,jsonb_build_object('id',$1::text,'appid',$1::text,'name','worker','hostIds','[]'::jsonb))
- ), topology AS (
- INSERT INTO cmdb_topology_nodes(app_id,id,name,level,updated_by)
- SELECT $1,level,level,level,'test' FROM unnest('{business,cluster,module}'::text[]) level
- )
- INSERT INTO config_master_data(id,app_id,source_name,source_type,updated_by)
- SELECT $1||level,$1,level,level,'test' FROM unnest('{enterprise,region,security_domain}'::text[]) level`, app)
+) INSERT INTO cmdb_topology_nodes(app_id,id,name,level,updated_by)
+ SELECT $1,level,level,level,'test' FROM unnest('{business,cluster,module}'::text[]) level`, app)
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	if _, err := h.EnvDB().Exec(`INSERT INTO config_master_data(id,parent_id,name,level,updated_by) VALUES
+ ('corp',null,'企业','enterprise','test'), ('east','corp','华东','region','test'), ('core','east','核心区','security_domain','test')`); err != nil {
+		t.Fatal(err)
 	}
 	after := read()
 	for code, n := range before {

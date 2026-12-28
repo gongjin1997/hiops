@@ -1,4 +1,5 @@
 // 业务拓扑测试共用的一小棵树、基础数据和主机
+import type { MasterDataItem } from '@/api/schema'
 import { list, mountEnv } from '@/testing/env'
 import { screen } from '@testing-library/react'
 import { Component } from '../routes'
@@ -13,29 +14,25 @@ export const nodes = [
   { id: 'b', name: 'Beta业务', level: 'business' },
 ]
 const masterBase = {
-  appId: 'lab',
   parentId: '',
   code: '',
   description: '',
-  childCount: 0,
   hostCount: 0,
   ruleCount: 0,
-  referenceCount: 0,
   updatedBy: 'test',
-  createDate: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
 }
-export const master = [
-  { ...masterBase, id: 't', sourceName: '企业甲', sourceType: 'enterprise', childCount: 1 },
+export const master: MasterDataItem[] = [
+  { ...masterBase, id: 't', name: '企业甲', level: 'enterprise' },
   {
     ...masterBase,
     id: 'r',
-    sourceName: '区域甲',
+    name: '区域甲',
     parentId: 't',
     code: 'NORTH',
-    sourceType: 'region',
-    childCount: 1,
+    level: 'region',
   },
-  { ...masterBase, id: 'z', sourceName: '内网', parentId: 'r', sourceType: 'security_domain' },
+  { ...masterBase, id: 'z', name: '内网', parentId: 'r', level: 'security_domain' },
 ]
 const host = (id: string, extra: object = {}) => ({
   id,

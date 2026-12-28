@@ -1,4 +1,4 @@
-import type { ScriptRecord, StepInputField } from '@/api/schema'
+import type { ScriptRecord, StepInputField, TemplateParam } from '@/api/schema'
 import type { TemplateStep } from './api'
 import type { FieldError } from '@/lib/request/errors'
 import { writeId } from './hostOperations/accounts'
@@ -20,6 +20,24 @@ export const scriptSource = [
   'scriptName',
 ]
 export const sqlSource = ['sqlFile', 'sqlContent', 'kittingFile']
+
+export const UPDATE = 'updateConfig'
+
+/** 可以在步骤里引用的参数：普通文本和开关，键不重复。 */
+export function scalarParams(params: TemplateParam[]) {
+  return params.filter(
+    (p) =>
+      !p.sensitive &&
+      p.key &&
+      !/[{}$]/.test(p.key) &&
+      p.type !== 'host' &&
+      params.filter((v) => v.key === p.key).length === 1,
+  )
+}
+
+/** 平台自己执行的步骤和主机操作只执行一次，不能自动重试或容忍部分失败。 */
+export const invalidPolicy = ({ policy }: TemplateStep) =>
+  !!policy?.retryCount || !!policy?.failureTolerancePercent || policy?.onFailure === 'continue'
 
 export const stepLabel = (key: string) => (Object.hasOwn(M, key) ? M[key as keyof typeof M] : key)
 export function required(field: StepInputField, config: Config) {
@@ -77,7 +95,7 @@ const groups: [RegExp, string][] = [
   [new RegExp(`^config\\.(${fileSource.join('|')})$`), 'config.file-source'],
   [/^config\.(ruleId|authType|apiUrl)$/, 'config.api-rule'],
   [/^(config\.fileParams\[\d+\])\.(mode|owner)$/, '$1.access'],
-  [/^(config\.configs\[\d+\])\.(pid|confId|key|name|type)$/, '$1'],
+  [/^(config\.configs\[\d+\])\.(itemId|key)$/, '$1.itemId'],
 ]
 const grouped = (path: string) =>
   groups.reduce((value, [pattern, group]) => value.replace(pattern, group), path)

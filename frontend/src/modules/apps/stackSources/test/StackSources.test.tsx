@@ -9,10 +9,9 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { Component } from '../../routes'
 import { ConfirmProvider } from '@/kit'
-import { findOption } from '@/testing/select'
 
 const base = '/api/v1/environments/a'
-const choices = base + '/config-center/labels/candidates'
+const choices = base + '/config-center/labels'
 const endpoint = base + '/deploy/stacks/parameter-preview'
 const read = 'deploy.template:read'
 const execute = 'deploy.stack:execute'
@@ -99,7 +98,7 @@ function mount(stub: Stub = {}) {
         return Response.json({
           items: [{ type: 'startStep', displayName: '开始', available: true, inputFields: [] }],
         })
-      if (path === choices) return Response.json({ items: candidates })
+      if (path === choices) return Response.json({ defaultItemCount: 0, items: candidates })
       if (path.endsWith('/versions'))
         return Response.json({
           templateId: data.id,
@@ -146,9 +145,9 @@ const ready = () => waitFor(() => expect(submit().disabled).toBe(false))
 const region = () => screen.getByRole<HTMLInputElement>('textbox', { name: '区域' })
 const setRegion = (value: string) => fireEvent.change(region(), { target: { value } })
 async function select(name: string) {
-  const box = await screen.findByRole('combobox', { name: '搜索配置标签' })
+  const box = await screen.findByRole('combobox', { name: '配置标签' })
   if (box.getAttribute('aria-expanded') !== 'true') fireEvent.mouseDown(box)
-  fireEvent.click(await findOption(name))
+  fireEvent.click(await screen.findByRole('option', { name }))
 }
 async function firstLabel() {
   await screen.findByDisplayValue('global-east')

@@ -112,7 +112,7 @@ async function fillCreate(application?: string) {
   if (application) fireEvent.click(await screen.findByTitle(application))
   else fireEvent.keyDown(app, { key: 'Escape' })
   fireEvent.change(box.getByLabelText(F.content), { target: { value: 'b: 2\n' } })
-  fireEvent.click(box.getByRole('button', { name: msg.config.itemForm.create }))
+  fireEvent.click(box.getByRole('button', { name: msg.config.create }))
   return box
 }
 

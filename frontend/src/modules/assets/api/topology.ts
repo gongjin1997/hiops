@@ -53,7 +53,7 @@ export const deleteTopologyNode = (env: string, id: string) =>
   api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`))
 
 export type { MasterDataItem } from '@/api/schema'
-export { useMasterData } from '@/lib/query/tree'
+export { useMasterData } from '@/lib/query/config'
 
 export type { RegionRule, ReclassifyHostDiff as ReclassifyItem }
 

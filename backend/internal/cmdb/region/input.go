@@ -3,12 +3,12 @@ package region
 import (
 	"encoding/json"
 	"fmt"
+	"hiops/internal/envapi"
 	"net/http"
 	"net/netip"
 	"slices"
 	"strings"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
 )
 
@@ -28,7 +28,7 @@ var inputFields = []string{"id", "name", "priority", "enabled", "cidrs", "hostna
 
 // readRule 读一条规则并把所有字段的问题一次报全。
 func readRule(w http.ResponseWriter, r *http.Request) (RegionRule, bool) {
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return RegionRule{}, false
 	}

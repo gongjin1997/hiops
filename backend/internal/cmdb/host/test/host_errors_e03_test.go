@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/envapi"
 	"io"
 	"log"
 	"net/http"
@@ -21,7 +22,6 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/audit"
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
@@ -145,7 +145,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	defer db.Close()
 
 	var authDenied bool
-	cfg := host.API{API: catalog.API{
+	cfg := host.API{API: envapi.API{
 		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 			if authDenied {
@@ -287,7 +287,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 		})
 	}
 
-	// 4. Same-file usage register & return DB constraint/driver errors via catalog.StoreError.
+	// 4. Same-file usage register & return DB constraint/driver errors via httpx.StoreError.
 	t.Run("usage-register-and-return-db-faults", func(t *testing.T) {
 		conn.usageInsertErr = &pq.Error{Code: "23505", Message: "pq: duplicate key cmdb_host_usages " + e03HostCanary + " /private/host_fixture.sql"}
 		rec := doReq(http.MethodPost, "/hosts/host-1/usage", `{"purpose":"测试登记冲突"}`, "host-usage-23505")

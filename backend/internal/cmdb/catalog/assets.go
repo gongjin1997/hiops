@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/envapi"
 	"net/http"
 
 	"hiops/internal/httpx"
@@ -21,7 +22,7 @@ func CatalogLock(ctx context.Context, tx *sql.Tx, app string) error {
 
 // LockCatalog 只锁资源目录。发布和主机写入如需锁环境，必须在此之前取得环境锁。
 // 等锁后再查环境、成员和登录状态，避免使用排队前的权限。
-func (scope Scope) LockCatalog(r *http.Request, tx *sql.Tx, permission string) error {
+func LockCatalog(scope envapi.Scope, r *http.Request, tx *sql.Tx, permission string) error {
 	if scope.App == "" || scope.App == SystemApp {
 		return &httpx.ReleaseError{Status: http.StatusNotFound, Message: "环境不可用"}
 	}

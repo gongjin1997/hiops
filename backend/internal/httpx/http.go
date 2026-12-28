@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -125,6 +126,11 @@ func ObserveProject(r *http.Request, project string) {
 	}
 }
 
+// Reject 是业务上的拒绝：message 给人看，status 是响应的状态码。
+func Reject(status int, message string) error {
+	return &ReleaseError{Status: status, Message: message}
+}
+
 // ReleaseConflict constructs a 409 ReleaseError.
 func ReleaseConflict(message string) error {
 	return &ReleaseError{Status: http.StatusConflict, Message: message}
@@ -181,9 +187,14 @@ func ChangeHTTP(w http.ResponseWriter, err error) {
 }
 
 // StoreError maps PostgreSQL unique/FK/check errors to 409/422 before falling back to ChangeHTTP.
+// The log names the constraint, never the row.
 func StoreError(w http.ResponseWriter, err error) {
 	var p *pq.Error
 	if errors.As(err, &p) {
+		switch p.Code {
+		case "23505", "23503", "23514":
+			log.Printf("request refused id=%s: sqlstate=%s constraint=%s", SetRequestID(w.Header(), w.Header()), p.Code, p.Constraint)
+		}
 		switch p.Code {
 		case "23505":
 			Fail(w, http.StatusConflict, "和已有的记录冲突，名称或标识可能重复")

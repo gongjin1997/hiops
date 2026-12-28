@@ -23,11 +23,7 @@ func (s *Server) configUpdateAdapter() execution.ConfigUpdateTx {
 		if err := tx.QueryRowContext(ctx, `SELECT current_schema(),namespace FROM env_storages WHERE environment_id=$1 FOR SHARE NOWAIT`, req.EnvID).Scan(&base, &namespace); err != nil || namespace != store.EnvironmentNamespace(base, req.EnvID) {
 			return 0, configupdate.ErrUnavailable
 		}
-		app := req.EnvID
-		if req.EnvID == s.LegacyProject() {
-			app = s.LegacyAppID()
-		}
-		binding := configupdate.Binding{Env: req.EnvID, App: app, Actor: req.Actor, Step: req.StepKey}
+		binding := configupdate.Binding{Env: req.EnvID, Actor: req.Actor, Step: req.StepKey}
 		n, err := configupdate.Apply(ctx, tx, key, namespace, binding, req.StepInput, req.RunID, req.StepID, req.TargetID)
 		if err != nil {
 			return 0, errors.New(configupdate.FailureMessage(err))

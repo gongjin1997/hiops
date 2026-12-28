@@ -88,19 +88,9 @@ func TestFreshInstallStorageAtStartup(t *testing.T) {
 	assertStorageSplit(t, fresh, freshMainNS)
 	freshMainDB := mainEnvDB(t, servers[0])
 	for _, table := range []string{"cmdb_models", "config_labels", "config_items", "config_master_data", "gateway_upstreams", "gateway_rules", "gateway_calls", "gateway_rate_counters", "config_files"} {
-		query := "SELECT count(*) FROM " + table
-		if table == "config_master_data" {
-			// 空闲分组由环境初始化创建。
-			query += " WHERE app_id <> 'cmdb_system'"
-		}
 		var count int
-		if err := freshMainDB.QueryRow(query).Scan(&count); err != nil || count != 0 {
+		if err := freshMainDB.QueryRow("SELECT count(*) FROM " + table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("startup of %s created %d business rows: %v", table, count, err)
 		}
-	}
-	// 默认环境只有一个内置空闲分组。
-	var idleGroups int
-	if err := freshMainDB.QueryRow("SELECT count(*) FROM config_master_data WHERE app_id='cmdb_system' AND code='free_group'").Scan(&idleGroups); err != nil || idleGroups != 1 {
-		t.Fatalf("startup seeded %d idle groups in main environment: %v", idleGroups, err)
 	}
 }

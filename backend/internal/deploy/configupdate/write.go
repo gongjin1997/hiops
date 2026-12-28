@@ -6,13 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"time"
 
 	"hiops/internal/audit"
 	"hiops/internal/configcenter"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // CanWrite is used before saving or preparing a run. Execution also locks
@@ -70,12 +71,9 @@ type rowError struct {
 	reason error
 }
 
-func (e rowError) Error() string {
-	return fmt.Sprintf("第 %d 行：%s", e.index+1, e.reason.Error())
-}
+func (e rowError) Error() string { return fmt.Sprintf("第 %d 行：%s", e.index+1, e.reason) }
 
-// Apply uses the caller's already locked kernel transaction. A failed row,
-// history, audit, or receipt must abort the entire batch.
+// Apply 在执行引擎的事务里改完一批配置项，写历史和审计，返回改了几个。
 func Apply(ctx context.Context, tx *sql.Tx, key, namespace string, b Binding, input json.RawMessage, runID, stepID, targetID string) (int, error) {
 	if err := lockAuthority(ctx, tx, b); err != nil {
 		return 0, err
@@ -84,103 +82,58 @@ func Apply(ctx context.Context, tx *sql.Tx, key, namespace string, b Binding, in
 	if err != nil {
 		return 0, err
 	}
-	if err := checkToken(ctx, tx, b.Actor, batch.TokenID, true); err != nil {
+	if err = checkToken(ctx, tx, b.Actor, batch.TokenID, true); err != nil {
 		return 0, err
 	}
-	rows := batch.Rows
-	if namespace == "" || b.App == "" {
-		return 0, ErrUnavailable
+	ids := make([]string, len(batch.Rows))
+	for i, row := range batch.Rows {
+		ids[i] = row.ItemID
 	}
-	// Preserve every input and validate it before selecting the last occurrence.
-	// A repeated PID receives one revision, one receipt count and the final value.
-	last := make(map[string]int, len(rows))
-	err = store.WithEnvironmentTables(ctx, tx, namespace, func() error {
-		locked, err := configcenter.TryLockDeploymentConfigs(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if !locked {
+	if err = store.WithEnvironmentTables(ctx, tx, namespace, func() error {
+		now, err := current(ctx, tx, batch.Rows, true)
+		var busy *pq.Error
+		if errors.As(err, &busy) && busy.Code == "55P03" {
 			return ErrConflict
 		}
-		targets, err := inspect(ctx, tx, b, rows, true)
 		if err != nil {
 			return err
 		}
-		for i, row := range rows {
-			switch mismatch(row, targets[row.PID]) {
-			case "":
-				last[row.PID] = i
-			case "revision":
-				return rowError{i, ErrConflict}
-			default:
-				return rowError{i, ErrUnavailable}
+		for i, problem := range verify(batch.Rows, now) {
+			if problem != nil {
+				return rowError{i, problem}
 			}
 		}
-		now := time.Now().UTC()
-		for i, row := range rows {
-			if last[row.PID] != i {
-				continue
-			}
-			rev := row.Revision + 1
-			result, err := tx.ExecContext(ctx, `UPDATE config_items SET payload=payload||jsonb_build_object(
- 'value',$2::text,'updatedBy',$3::text,'updatedAt',$4::text,'lastUpdatedBy',$3::text,'lastUpdatedDate',$5::text)
- WHERE id=$1 AND sequence::text||':'||xmin::text=$6`, row.PID, row.Value, b.Actor, now.Format(time.RFC3339Nano), now.Format("2006-01-02 15:04:05"), row.Version)
-			if err != nil {
+		for _, row := range batch.Rows {
+			if _, err = tx.ExecContext(ctx, `UPDATE config_items SET value=$2,revision=revision+1,updated_by=$3,updated_at=now() WHERE id=$1`, row.ItemID, row.Value, b.Actor); err != nil {
 				return err
-			}
-			if n, err := result.RowsAffected(); err != nil || n != 1 {
-				return rowError{i, ErrConflict}
-			}
-			// Match ordinary item history. Never copy an existing payload, secret
-			// or an execution input into history, the receipt, or audit metadata.
-			result, err = tx.ExecContext(ctx, `INSERT INTO config_item_histories(environment_id,conf_id,revision,body,actor)
- SELECT $1,id,$3,jsonb_build_object('key',payload->>'key','sensitive',false,
- 'description',coalesce(payload->>'description',payload->>'desc',''),'value',payload->'value'),$4
- FROM config_items WHERE id=$2`, b.Env, row.PID, rev, b.Actor)
-			if err != nil {
-				return err
-			}
-			if n, err := result.RowsAffected(); err != nil || n != 1 {
-				return rowError{i, ErrConflict}
 			}
 		}
-		return nil
-	})
-	if err != nil {
+		return configcenter.KeepRevision(ctx, tx, ids...)
+	}); err != nil {
 		return 0, err
 	}
-	err = audit.RecordEnv(ctx, tx, audit.Event{ProjectID: b.Env, ActorType: "user", ActorID: b.Actor,
+	return len(ids), audit.RecordEnv(ctx, tx, audit.Event{ProjectID: b.Env, ActorType: "user", ActorID: b.Actor,
 		Action: "deploy.config.update", ResourceType: "config", ResourceID: targetID, Outcome: "success",
-		Detail: map[string]any{"runId": runID, "stepId": stepID, "count": len(last)}})
-	if err != nil {
-		return 0, err
-	}
-	return len(last), nil
+		Detail: map[string]any{"runId": runID, "stepId": stepID, "count": len(ids)}})
 }
 
-// ValidateSnapshot prevents a retry from accepting an out-of-date batch.
+// ValidateSnapshot 在重试前核对这一批还能不能执行。
 func ValidateSnapshot(ctx context.Context, control, db *sql.DB, key string, b Binding, input json.RawMessage) error {
 	batch, err := open(key, b, input)
 	if err != nil {
 		return err
 	}
-	if err := checkToken(ctx, control, b.Actor, batch.TokenID, false); err != nil {
+	if err = checkToken(ctx, control, b.Actor, batch.TokenID, false); err != nil {
 		return err
 	}
-	rows := batch.Rows
-	current, err := inspect(ctx, db, b, rows, false)
+	now, err := current(ctx, db, batch.Rows, false)
 	if err != nil {
 		return err
 	}
-	for i, row := range rows {
-		if field := mismatch(row, current[row.PID]); field != "" {
-			return fmt.Errorf("第 %d 行：%w", i+1, ErrConflict)
-		}
-	}
-	return nil
+	return errors.Join(verify(batch.Rows, now)...)
 }
 
-// FailureMessage never returns driver diagnostics or input.
+// FailureMessage 是执行记录里的失败原因，不带数据库报错和配置内容。
 func FailureMessage(err error) string {
 	var row rowError
 	if errors.As(err, &row) {

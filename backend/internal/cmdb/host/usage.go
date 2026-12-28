@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/envapi"
 	"net/http"
 	"strings"
 	"time"
@@ -137,19 +138,19 @@ func (a API) changeUsage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := admit(r, tx, scope); err != nil {
-			catalog.StoreError(w, err)
+			httpx.StoreError(w, err)
 			return
 		}
 		record, err := saveUsage(r.Context(), tx, scope, r.PathValue("hostId"), id, text)
 		if err != nil {
-			catalog.StoreError(w, err)
+			httpx.StoreError(w, err)
 			return
 		}
 		httpx.WriteJSON(w, status, record)
 	})(w, r)
 }
 
-func saveUsage(ctx context.Context, tx *sql.Tx, scope catalog.Scope, hostID, id, text string) (HostUsage, error) {
+func saveUsage(ctx context.Context, tx *sql.Tx, scope envapi.Scope, hostID, id, text string) (HostUsage, error) {
 	var record HostUsage
 	host, err := HostRecord(ctx, tx, scope.App, hostID)
 	if err != nil {

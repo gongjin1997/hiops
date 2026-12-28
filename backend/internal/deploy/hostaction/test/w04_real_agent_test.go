@@ -357,13 +357,8 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 		"settings": []doc{{"key": "sslmode", "value": "disable"}},
 	}, http.StatusCreated, nil)
 
-	// 2. Seed normal config center label & 2 items for updateConfig.
-	if _, err := db.Exec(`INSERT INTO config_labels(id,payload) VALUES('w04-lbl',jsonb_build_object('appId',$1::text,'name','W04配置组'))`, appID); err != nil {
-		t.Fatalf("seed config_labels: %v", err)
-	}
-	if _, err := db.Exec(`INSERT INTO config_items(id,payload)
-SELECT id,jsonb_build_object('confId','w04-lbl','key',id,'name',id,'type','string','value','before')
-FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
+	// 2. Seed two ordinary config items for updateConfig.
+	if _, err := db.Exec(`INSERT INTO config_items(id,key,value) SELECT id,id,'before' FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		t.Fatalf("seed config_items: %v", err)
 	}
 
@@ -502,8 +497,8 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 				"key": "k-cfg", "name": "配置批量更新", "type": "updateConfig",
 				"config": doc{
 					"configs": []doc{
-						{"pid": "w04_k1", "confId": "w04-lbl", "key": "w04_k1", "name": "w04_k1", "type": "string", "value": "${RELEASE_VER}"},
-						{"pid": "w04_k2", "confId": "w04-lbl", "key": "w04_k2", "name": "w04_k2", "type": "string", "value": "${FEATURE_ON}"},
+						{"itemId": "w04_k1", "key": "w04_k1", "value": "${RELEASE_VER}"},
+						{"itemId": "w04_k2", "key": "w04_k2", "value": "${FEATURE_ON}"},
 					},
 				},
 			},
@@ -598,7 +593,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 	for k, wantVal := range map[string]string{"w04_k1": "2.4.0", "w04_k2": "true"} {
 		var gotVal string
 		var revCount int
-		if err := db.QueryRow(`SELECT payload->>'value', (SELECT count(*) FROM config_item_histories WHERE conf_id=$1) FROM config_items WHERE id=$1`, k).Scan(&gotVal, &revCount); err != nil || gotVal != wantVal || revCount != 1 {
+		if err := db.QueryRow(`SELECT value, (SELECT count(*) FROM config_item_revisions WHERE item_id=$1) FROM config_items WHERE id=$1`, k).Scan(&gotVal, &revCount); err != nil || gotVal != wantVal || revCount != 1 {
 			t.Fatalf("config_items[%s] got=%q rev=%d want=%q/1 err=%v", k, gotVal, revCount, wantVal, err)
 		}
 	}

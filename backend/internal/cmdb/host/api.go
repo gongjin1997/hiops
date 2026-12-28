@@ -2,15 +2,15 @@
 package host
 
 import (
+	"hiops/internal/envapi"
 	"net/http"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 )
 
 // API 提供主机资产接口。
-type API struct{ catalog.API }
+type API struct{ envapi.API }
 
 const missingHost = "主机资产不存在"
 
@@ -23,7 +23,7 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodPost, base+"/batch-assign", write, "批量调整主机的业务节点、区域和安全域", a.batchAssign, AssignHostsRequest{}, HostBatchResult{})
 	a.Handle(m, http.MethodPost, base+"/batch-lifecycle", write, "批量变更主机生命周期（有一台不能变时整批都不变）", a.batchLifecycle, HostsLifecycleRequest{}, HostBatchResult{})
 	a.Handle(m, http.MethodPost, base+"/batch-delete", write, "批量删除主机资产（标记删除，数据保留；有一台不能删时整批都不删）", a.batchDelete, DeleteHostsRequest{}, DeleteHostsResult{})
-	a.Exports(m, catalog.SheetRoutes{Path: base, Label: "主机资产", Read: read, Write: write, Export: a.export, Template: a.template, Import: a.importHosts})
+	a.Exports(m, envapi.SheetRoutes{Path: base, Label: "主机资产", Read: read, Write: write, Export: a.export, Template: a.template, Import: a.importHosts})
 
 	one := func(method, sub, permission, summary string, h http.HandlerFunc, request, response any) {
 		httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{

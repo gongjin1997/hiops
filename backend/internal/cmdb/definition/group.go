@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/envapi"
 	"net/http"
 	"slices"
 	"strings"
@@ -122,7 +123,7 @@ type members struct {
 	nodes topology.Directory
 }
 
-func loadMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope) (m members, err error) {
+func loadMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope) (m members, err error) {
 	m.hosts, m.nodes, err = host.ForDefinitions(ctx, q, scope)
 	m.hosts = slices.DeleteFunc(m.hosts, func(h host.HostAssetView) bool {
 		return h.HostName == "" || h.LifecycleStatus == catalog.HostLifecycleRetired
@@ -229,12 +230,12 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
 	id, status := target(r, body)
-	in := storedGroup{Name: body.Label("name", "动态分组名称", true), Conditions: readConditions(body), Meta: scope.Stamp(id)}
+	in := storedGroup{Name: body.Label("name", "动态分组名称", true), Conditions: readConditions(body), Meta: catalog.NewMeta(scope, id)}
 	in.Description = body.Label("description", "说明", false)
 	body.Only("name", "conditions", "description")
 	if !body.OK(w) {
@@ -269,7 +270,7 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
@@ -292,7 +293,7 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 // GroupHosts 只计算规划引用的分组。多处引用同一分组时也只读一行。
-func GroupHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope, ids []string) (map[string][]string, error) {
+func GroupHosts(ctx context.Context, tx *sql.Tx, scope envapi.Scope, ids []string) (map[string][]string, error) {
 	if len(ids) == 0 {
 		return map[string][]string{}, nil
 	}
@@ -307,7 +308,7 @@ func GroupHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope, ids []stri
 	return hosts, nil
 }
 
-func groupMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids []string) ([]storedGroup, members, error) {
+func groupMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string) ([]storedGroup, members, error) {
 	docs, _, err := readDefinitions[storedGroup](ctx, q, scope, groups, 0, 0, ids...)
 	if err != nil || len(docs) == 0 {
 		return nil, members{}, err

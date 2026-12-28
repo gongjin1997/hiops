@@ -8,13 +8,19 @@ export interface Place {
   label: string
 }
 
-export const masterPlaces = (
-  rows: MasterDataItem[] | undefined,
-  level: MasterDataItem['sourceType'],
-): Place[] =>
-  (rows ?? [])
-    .filter((m) => m.sourceType === level)
-    .map((m) => ({ value: m.id, label: m.sourceName }))
+// 同一企业下区域名唯一，同一区域下安全域名唯一。重名时显示完整上级路径。
+export function masterPlaces(rows: MasterDataItem[] = [], level: MasterDataItem['level']): Place[] {
+  const byID = new Map(rows.map((m) => [m.id, m]))
+  const options = rows.filter((m) => m.level === level)
+  const counts = new Map<string, number>()
+  for (const m of options) counts.set(m.name, (counts.get(m.name) ?? 0) + 1)
+  return options.map(({ id, name, parentId }) => {
+    const parent = byID.get(parentId)
+    if (!parent || counts.get(name) === 1) return { value: id, label: name }
+    const company = byID.get(parent.parentId)
+    return { value: id, label: [company?.name, parent.name, name].filter(Boolean).join(' / ') }
+  })
+}
 
 const levelKinds: Record<string, Kind> = {
   business: 'business',
@@ -23,7 +29,7 @@ const levelKinds: Record<string, Kind> = {
 }
 export const levelKind = (level?: string): Kind => levelKinds[level ?? ''] ?? 'other'
 
-export const masterKind = (type: MasterDataItem['sourceType']): Kind =>
+export const masterKind = (type: MasterDataItem['level']): Kind =>
   type === 'security_domain' ? 'zone' : type
 
 /** 每个业务节点从最上层写起的路径。上级缺失或成环时到断开的地方为止。 */

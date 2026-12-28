@@ -91,8 +91,8 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','east','r1','https://api.invalid/','bearer',$1)`},
 		"delivery_parameter_versions.key_value": {parameter.SecretOwner("service", "", "orders", "DB_PASSWORD"), param,
 			`INSERT INTO delivery_parameter_versions(id,key_name,key_value,encrypt_tag,parameter_type,mapping,version_tag,version_time) VALUES('v1','DB_PASSWORD',$1,'1','service','orders','last',1)`},
-		"config_items.payload": {configcenter.ItemSecretOwner("east", "i1"), plain,
-			`INSERT INTO config_items(id,payload) VALUES('i1',jsonb_build_object('key','K','secretEncB64',$1::text))`},
+		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,
+			`INSERT INTO config_items(id,key,sensitive,secret) VALUES('i1','K',true,$1)`},
 		"config_file_revisions.contents": {configcenter.FileSecretOwner("f1"), bytea,
 			`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES('f1',1,'f1:1',$1,'sealed')`},
 	}
@@ -109,7 +109,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	for _, q := range []string{
 		`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text) VALUES('p2','east','prod','PORT','8080')`,
 		`INSERT INTO delivery_parameter_versions(id,key_name,key_value,parameter_type,appid,version_tag,version_time) VALUES('v2','PORT','8080','global','east','last',1)`,
-		`INSERT INTO config_items(id,payload) VALUES('i2','{"key":"PORT","value":"8080"}')`,
+		`INSERT INTO config_items(id,key,value) VALUES('i2','PORT','8080')`,
 	} {
 		if _, err := env.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -152,15 +152,11 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	if r, err := rotate.RotateAll(ctx, db, both, 1); err != nil || r.TotalRotated != 0 {
 		t.Fatalf("second rotation: err=%v rotated=%d", err, r.TotalRotated)
 	}
-	var item string
-	if err := env.QueryRowContext(ctx, `SELECT payload->>'secretEncB64' FROM config_items WHERE id='i1' AND payload->>'key'='K'`).Scan(&item); err != nil {
+	var raw []byte
+	if err := env.QueryRowContext(ctx, `SELECT secret FROM config_items WHERE id='i1'`).Scan(&raw); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := base64.StdEncoding.DecodeString(item)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, err := keyring.OpenCredential(after, configcenter.ItemSecretOwner("east", "i1"), raw); err != nil || got != "secret of config_items.payload" {
+	if got, err := keyring.OpenCredential(after, configcenter.ItemSecretOwner("east", "i1"), raw); err != nil || got != "secret of config_items.secret" {
 		t.Fatalf("wrong value after the rotation: %q %v", got, err)
 	}
 }
@@ -169,11 +165,11 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 // place that seals values has to be added to one of the two lists.
 func TestEverySealingFileIsKnown(t *testing.T) {
 	rotated := []string{
-		"configcenter/api_v1.go", "delivery/parameter/api_v1.go", "delivery/site/planning.go", "delivery/site/snapshot_values.go",
+		"configcenter/items.go", "delivery/parameter/api_v1.go", "delivery/site/planning.go", "delivery/site/snapshot_values.go",
 		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}
-	inFlight := []string{"deploy/apicall/platform_scope.go", "deploy/configupdate/batch.go", "ops/collect/files.go", "ops/collect/frames/frames.go"}
+	inFlight := []string{"deploy/apicall/platform_scope.go", "deploy/configupdate/rows.go", "ops/collect/files.go", "ops/collect/frames/frames.go"}
 	call := regexp.MustCompile(`\.(SealCredential|SealBytes|SealSecret|sealSecret)\(`)
 	var found []string
 	root := filepath.Join("..", "..", "..")

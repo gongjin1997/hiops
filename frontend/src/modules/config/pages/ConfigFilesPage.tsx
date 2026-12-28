@@ -668,7 +668,7 @@ function CreateFileDrawer({
       }}
       onSubmit={() => form.submit()}
       submitting={create.isPending}
-      submitText={msg.config.itemForm.create}
+      submitText={msg.config.create}
       error={create.error ? errorText(create.error) : undefined}
       dirty={dirty}
     >

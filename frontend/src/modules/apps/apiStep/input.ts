@@ -1,7 +1,8 @@
 import type { TemplateParam } from '@/api/schema'
 import type { TemplateStep } from '../api'
 import type { FieldError } from '@/lib/request/errors'
-import { invalidPolicy, scalarParams } from '../configUpdates'
+import { invalidPolicy, scalarParams } from '../stepInputs'
+import S from '../stepMessages.json'
 import {
   bytes,
   control,
@@ -167,7 +168,7 @@ export function validateRequest(
     return !tail.includes('${')
   }
   if (invalidPolicy(step))
-    out.push({ field: 'steps[' + index + '].policy.retryCount', message: L.invalidPolicy })
+    out.push({ field: 'steps[' + index + '].policy.retryCount', message: S.singleAttempt })
   if (usesSensitive(data)) {
     out.push({ field: 'steps[' + index + '].config', message: L.protected })
     return out

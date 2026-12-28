@@ -298,8 +298,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"appId": appID, "name": "w05-api-rule", "httpsPrefix": "https://192.0.2.19/w05",
 		"authType": "bearer", "credentials": stepMap{"token": "w05-api-bearer-secret-4455"},
 	}, http.StatusCreated, nil)
-	writeFixture(t, db, `INSERT INTO config_labels(id,payload) VALUES('w05-lbl',jsonb_build_object('appId',$1::text,'name','W05分组'))`, appID)
-	writeFixture(t, db, `INSERT INTO config_items(id,payload) VALUES('w05-cfg',jsonb_build_object('confId','w05-lbl','key','w05-cfg','name','w05-cfg','type','string','value','init'))`)
+	writeFixture(t, db, `INSERT INTO config_items(id,key,value) VALUES('w05-cfg','w05-cfg','init')`)
 
 	// Query GET /deploy/step-types on fully configured environment.
 	var stepLib struct {

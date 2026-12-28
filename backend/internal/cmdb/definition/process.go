@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/envapi"
 	"net/http"
 	"path"
 	"slices"
@@ -62,7 +63,7 @@ type storedProcess struct {
 
 type hostBook map[string]host.HostAssetView
 
-func loadHosts(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids ...string) (hostBook, error) {
+func loadHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids ...string) (hostBook, error) {
 	all, _, err := host.ForDefinitions(ctx, q, scope, ids...)
 	book := make(hostBook, len(all))
 	for _, h := range all {
@@ -122,12 +123,12 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
 	id, status := target(r, body)
-	in := readProcess(body, scope.Stamp(id))
+	in := readProcess(body, catalog.NewMeta(scope, id))
 	body.Only("name", "processName", "port", "workDir", "hostIds")
 	if !body.OK(w) {
 		return
@@ -176,7 +177,7 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func processPage(ctx context.Context, scope catalog.Scope, size, offset int, selection ...string) (out CMDBProcessList, err error) {
+func processPage(ctx context.Context, scope envapi.Scope, size, offset int, selection ...string) (out CMDBProcessList, err error) {
 	stored, total, err := readDefinitions[storedProcess](ctx, scope.DB, scope, processes, size, offset, selection...)
 	if err != nil {
 		return out, err

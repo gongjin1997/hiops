@@ -3,6 +3,8 @@ package definition
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/cmdb/masterdata"
+	"hiops/internal/envapi"
 	"maps"
 	"net/http"
 	"slices"
@@ -87,9 +89,9 @@ var builtins = map[string]builtin{
 	"m_biz":    layer("业务", "组织架构", "business", "业务拓扑的最上层。", CMDBModelRelation{"m_set", "包含集群"}),
 	"m_set":    layer("集群", "业务拓扑", "cluster", "业务下面的一组模块。", CMDBModelRelation{"m_biz", "属于业务"}, CMDBModelRelation{"m_module", "包含模块"}),
 	"m_module": layer("模块", "业务拓扑", "module", "业务拓扑的最下层。", CMDBModelRelation{"m_set", "属于集群"}),
-	"m_tenant": place("企业", catalog.LevelEnterprise, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
-	"m_region": place("区域", catalog.LevelRegion, "基础数据里的区域，主机按它归类。", CMDBModelRelation{"m_tenant", "属于企业"}, CMDBModelRelation{"m_security_area", "包含安全域"}),
-	"m_security_area": place("安全域", catalog.LevelZone, "基础数据里的安全域，主机按它归类。", CMDBModelRelation{"m_region", "属于区域"},
+	"m_tenant": place("企业", masterdata.Enterprise, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
+	"m_region": place("区域", masterdata.Region, "基础数据里的区域，主机按它归类。", CMDBModelRelation{"m_tenant", "属于企业"}, CMDBModelRelation{"m_security_area", "包含安全域"}),
+	"m_security_area": place("安全域", masterdata.Zone, "基础数据里的安全域，主机按它归类。", CMDBModelRelation{"m_region", "属于区域"},
 		CMDBModelRelation{"m_host", "包含主机"}),
 }
 
@@ -135,7 +137,7 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
@@ -151,7 +153,7 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if !body.OK(w) {
 		return
 	}
-	result := CMDBModelResult{CMDBModelRequest: in, Meta: scope.Stamp(id)}
+	result := CMDBModelResult{CMDBModelRequest: in, Meta: catalog.NewMeta(scope, id)}
 	if scope.Write(w, r, modelKind.missing(), func(tx *sql.Tx) error {
 		ctx := r.Context()
 		if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
@@ -191,7 +193,7 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out CMDBModelList, err error) {
+func modelPage(ctx context.Context, scope envapi.Scope, size, offset int) (out CMDBModelList, err error) {
 	docs, total, err := readDefinitions[CMDBModelResult](ctx, scope.DB, scope, modelKind, size, offset)
 	if err != nil {
 		return out, err
@@ -225,18 +227,18 @@ func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out 
 }
 
 // 一次聚合当前页的实例数，不把全部业务拓扑和区域节点加载到内存。
-func modelCounts(ctx context.Context, scope catalog.Scope, codes []string) (map[string]int, error) {
+func modelCounts(ctx context.Context, scope envapi.Scope, codes []string) (map[string]int, error) {
 	sources := make([]string, len(codes))
 	for i, code := range codes {
 		sources[i] = builtins[code].countSource
 	}
 	rows, err := scope.DB.QueryContext(ctx, `SELECT 'host',count(*) FROM cmdb_instances
- WHERE kind=$2 AND payload->>'appid'=$1 AND 'host'=ANY($4::text[])
- UNION ALL SELECT 'process',count(*) FROM cmdb_processes WHERE `+localDefinition+` AND 'process'=ANY($4)
+ WHERE kind=$2 AND payload->>'appid'=$1 AND 'host'=ANY($3::text[])
+ UNION ALL SELECT 'process',count(*) FROM cmdb_processes WHERE `+localDefinition+` AND 'process'=ANY($3)
  UNION ALL SELECT level,count(*) FROM cmdb_topology_nodes
- WHERE app_id=$1 AND level IN ('business','cluster','module') AND level=ANY($4) GROUP BY level
- UNION ALL SELECT source_type,count(*) FROM config_master_data
- WHERE app_id IN ($1,$3) AND source_type=ANY($4) GROUP BY source_type`, scope.App, catalog.HostKind, catalog.SystemApp, pq.Array(sources))
+ WHERE app_id=$1 AND level IN ('business','cluster','module') AND level=ANY($3) GROUP BY level
+ UNION ALL SELECT level,count(*) FROM config_master_data
+ WHERE level=ANY($3) GROUP BY level`, scope.App, catalog.HostKind, pq.Array(sources))
 	if err != nil {
 		return nil, err
 	}

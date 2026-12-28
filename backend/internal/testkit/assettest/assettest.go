@@ -111,6 +111,14 @@ func Login(t *testing.T, h *sampleproduct.ClusterHarness, username string) (*sam
 	return &member, person.Account.ID
 }
 
+// Member 新建一个账号，给它当前环境的一级权限（read、operate、manage），返回换成这个身份的 h。
+func Member(t *testing.T, h *sampleproduct.ClusterHarness, username, level string) *sampleproduct.ClusterHarness {
+	t.Helper()
+	member, id := Login(t, h, username)
+	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+id, map[string]string{"level": level}, http.StatusOK, nil)
+	return member
+}
+
 // Environment 再建一个环境，返回它的编号。
 func Environment(t *testing.T, h *sampleproduct.ClusterHarness, name string) string {
 	t.Helper()

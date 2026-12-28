@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { masterPlaces } from '../places'
 import { ALL, assetTree, levelName, UNASSIGNED } from '../assetTree'
 import type { Host, MasterDataItem, TopologyNode } from '../api'
 
@@ -34,28 +35,24 @@ const ledger = [
   host('one', { topologyNodeId: 'm', topologyNodeName: '记账' }),
 ]
 const masterBase = {
-  appId: 'lab',
   parentId: '',
   code: '',
   description: '',
-  childCount: 0,
   hostCount: 0,
   ruleCount: 0,
-  referenceCount: 0,
   updatedBy: 'test',
-  createDate: '2026-01-01T00:00:00Z',
+  updatedAt: '2026-01-01T00:00:00Z',
 }
 const resource: MasterDataItem[] = [
-  { ...masterBase, id: 'z', sourceName: '内网', parentId: 'r', sourceType: 'security_domain' },
+  { ...masterBase, id: 'z', name: '内网', parentId: 'r', level: 'security_domain' },
   {
     ...masterBase,
     id: 'r',
-    sourceName: '华东',
+    name: '华东',
     parentId: 't',
-    sourceType: 'region',
-    childCount: 1,
+    level: 'region',
   },
-  { ...masterBase, id: 't', sourceName: '企业甲', sourceType: 'enterprise', childCount: 1 },
+  { ...masterBase, id: 't', name: '企业甲', level: 'enterprise' },
 ]
 
 describe('assetTree', () => {
@@ -129,8 +126,8 @@ describe('assetTree', () => {
       'resource',
       [],
       [
-        { ...masterBase, id: 'a', sourceName: '同名', sourceType: 'region' },
-        { ...masterBase, id: 'b', sourceName: '同名', sourceType: 'region' },
+        { ...masterBase, id: 'a', name: '同名', level: 'region' },
+        { ...masterBase, id: 'b', name: '同名', level: 'region' },
       ],
       [
         host('x', { regionId: 'a', regionName: '同名' }),
@@ -183,4 +180,21 @@ describe('assetTree', () => {
     expect(matches[0].id).toBe('9999')
     expect(matches.at(-1)?.id).toBe('1')
   })
+})
+
+it('同名区域和安全域显示各自上级，提交值仍用编号', () => {
+  const rows: MasterDataItem[] = [
+    ...resource,
+    { ...masterBase, id: 'b', level: 'enterprise', name: '企业乙' },
+    { ...masterBase, id: 'r2', parentId: 'b', level: 'region', name: '华东' },
+    { ...masterBase, id: 'z2', parentId: 'r2', level: 'security_domain', name: '内网' },
+  ]
+  expect(masterPlaces(rows, 'region')).toEqual([
+    { value: 'r', label: '企业甲 / 华东' },
+    { value: 'r2', label: '企业乙 / 华东' },
+  ])
+  expect(masterPlaces(rows, 'security_domain')).toEqual([
+    { value: 'z', label: '企业甲 / 华东 / 内网' },
+    { value: 'z2', label: '企业乙 / 华东 / 内网' },
+  ])
 })

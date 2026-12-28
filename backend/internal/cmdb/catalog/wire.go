@@ -2,17 +2,10 @@ package catalog
 
 import (
 	"encoding/json"
-	"errors"
-	"log"
-	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
-
-	"hiops/internal/httpx"
-
-	"github.com/lib/pq"
 )
 
 const (
@@ -33,60 +26,6 @@ const (
 var (
 	HostNamePattern = regexp.MustCompile("^[A-Za-z0-9_.-]+$")
 )
-
-func isStandardSQLState(code string) bool {
-	if len(code) != 5 {
-		return false
-	}
-	for i := 0; i < 5; i++ {
-		c := code[i]
-		if !((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z')) {
-			return false
-		}
-	}
-	return true
-}
-
-func StoreError(w http.ResponseWriter, e error) {
-	var p *pq.Error
-	if errors.As(e, &p) {
-		switch p.Code {
-		case "23505":
-			id := httpx.SetRequestID(w.Header(), w.Header())
-			if isStandardSQLState(string(p.Code)) {
-				log.Printf("request failed id=%s op=cmdb.catalog status=409 (type=%T sqlstate=%s)", id, e, p.Code)
-			}
-			httpx.Fail(w, 409, "和已有的记录冲突，名称或标识可能重复")
-			return
-		case "23503", "23514":
-			id := httpx.SetRequestID(w.Header(), w.Header())
-			if isStandardSQLState(string(p.Code)) {
-				log.Printf("request failed id=%s op=cmdb.catalog status=422 (type=%T sqlstate=%s)", id, e, p.Code)
-			}
-			httpx.Fail(w, 422, "输入无效：引用的对象不存在，或内容不符合要求")
-			return
-		}
-	}
-	httpx.ChangeHTTP(w, e)
-}
-
-type rejected struct {
-	status  int
-	message string
-}
-
-func (e rejected) Error() string               { return e.message }
-func NewRejected(status int, msg string) error { return rejected{status: status, message: msg} }
-
-// BusinessErrorMessage extracts the trusted business rejection message from err
-// without forwarding any outer wrapped error context.
-func BusinessErrorMessage(err error) (string, bool) {
-	var r rejected
-	if errors.As(err, &r) {
-		return r.message, true
-	}
-	return "", false
-}
 
 func Stamp() string { return time.Now().Format("2006-01-02 15:04:05") }
 

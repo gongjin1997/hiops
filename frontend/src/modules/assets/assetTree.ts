@@ -27,7 +27,7 @@ const T = msg.assets.topology
 
 export function levelName(item: AssetNode) {
   const resource = item.resource
-  if (resource) return msg.config.masterData.types[resource.sourceType]
+  if (resource) return msg.config.masterData.levels[resource.level]
   if (!item.level) return T.business.noLevel
   const kind = levelKind(item.level)
   return T.business.levels[item.level] || (kind === 'other' ? item.level : msg.kinds[kind])
@@ -63,9 +63,9 @@ export function assetTree(
     }
   } else {
     for (const row of resources) {
-      const item = node('res:' + encodeURIComponent(row.id), row.sourceName)
+      const item = node('res:' + encodeURIComponent(row.id), row.name)
       item.resource = row
-      item.kind = masterKind(row.sourceType)
+      item.kind = masterKind(row.level)
       item.keywords = row.code
       item.description = row.description || undefined
       nodes.push(item)

@@ -1,139 +1,80 @@
-// 配置管理分组的接口（只调用 /api/v1）。配置中心的读写结果使用 OpenAPI 生成类型。
-// 配置中心、基础数据：backend/internal/configcenter/api_v1.go；配置文件：backend/internal/release/catalog.go；
-// 数据字典：backend/internal/configcenter/unified_dictionary.go。
+// 配置管理分组的接口：配置中心（backend/internal/configcenter）、基础数据（cmdb/masterdata）、配置文件和容器清单（release、delivery/k8s）、数据字典。
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
-  ConfigItemHistoryPage,
-  MasterDataWriteRequest,
-  MasterDataWriteResponse,
-  ConfigItemListResponse,
-  ConfigLabelCreateResponse,
-  ConfigLabelListResponse,
+  ConfigItem,
+  ConfigItemBatchRequest,
+  ConfigItemBatchResult,
+  ConfigItemInput,
+  ConfigItemRevisionPage,
+  ConfigItemSecret,
+  ConfigItemUpdateRequest,
+  ConfigLabel,
+  ConfigLabelInput,
   EnvironmentSettings,
   ManifestRevision,
+  MasterDataCreateRequest,
+  MasterDataInput,
+  MasterDataItem,
   SaveManifestRevisionRequest,
 } from '@/api/schema'
 import { manifestPath } from '@/domain/Manifests/requests'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
-
-// ---------- 配置中心 ----------
-
-export interface ConfigItem {
-  revision?: number
-  id: string
-  key: string
-  labelId?: string
-  confId?: string
-  value: string
-  sensitive: boolean
-  hasValue: boolean
-  description?: string
-  appId?: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-export interface ConfigItemInput {
-  labelId: string
-  key: string
-  value: string
-  secretValue: string
-  sensitive: boolean
-  description: string
-}
+import { configCenterKey } from '@/lib/query/config'
 
 interface Listed<T> {
   items: T[]
   total?: number
-  nextCursor?: string
 }
 
 export const configKeys = {
-  center: (env: string) => [env, 'config', 'center'] as const,
-  labels: (env: string) => [...configKeys.center(env), 'labels'] as const,
-  items: (env: string) => [...configKeys.center(env), 'items'] as const,
-  item: (env: string, id: string) => [...configKeys.items(env), id] as const,
-  history: (env: string, id: string) => [...configKeys.item(env, id), 'history'] as const,
   files: (env: string) => [env, 'config', 'files'] as const,
   fileHistory: (env: string, id: string) => [env, 'config', 'files', id, 'versions'] as const,
   settings: (env: string) => [env, 'config', 'settings'] as const,
   dictionary: (env: string, ns: string) => [env, 'config', 'dictionaries', ns] as const,
 }
 
-export function useConfigLabels(env: string) {
-  return useQuery({
-    queryKey: configKeys.labels(env),
+// ---------- 配置中心 ----------
+
+const itemPath = (env: string, id: string) => envApi(env, `/config-center/items/${enc(id)}`)
+
+export const useConfigItem = (env: string, id: string) =>
+  useQuery({
+    queryKey: [...configCenterKey(env), 'item', id],
+    refetchOnMount: 'always',
+    queryFn: ({ signal }) => api.get<ConfigItem>(itemPath(env, id), { signal }),
+  })
+
+export const useConfigItemHistory = (env: string, id: string, page: number, pageSize: number) =>
+  useQuery({
+    queryKey: [...configCenterKey(env), 'item', id, 'history', page, pageSize],
     queryFn: ({ signal }) =>
-      api.get<ConfigLabelListResponse>(envApi(env, '/config-center/labels'), { signal }),
-  })
-}
-
-type ItemQuery =
-  | { id: string }
-  | {
-      labelId?: string
-      page?: number
-      pageSize?: number
-      q?: string
-      key?: string | readonly string[]
-    }
-
-export function loadConfigItems(env: string, query: ItemQuery, signal?: AbortSignal) {
-  return api.get<ConfigItemListResponse>(envApi(env, '/config-center/items'), { query, signal })
-}
-
-export function useConfigItems(env: string, query: ItemQuery) {
-  return useQuery({
-    queryKey: [...configKeys.items(env), query],
-    queryFn: ({ signal }) => loadConfigItems(env, query, signal),
-  })
-}
-
-// 编辑和详情共用按编号查询，不能从上次浏览的分页结果推断当前对象。
-export async function loadConfigItem(env: string, id: string, signal?: AbortSignal) {
-  const result = await loadConfigItems(env, { id }, signal)
-  return result.total === 1 && result.items.length === 1 && result.items[0]?.id === id
-    ? result.items[0]
-    : null
-}
-
-export function useConfigItem(env: string, id: string) {
-  return useQuery({
-    queryKey: configKeys.item(env, id),
-    queryFn: ({ signal }) => loadConfigItem(env, id, signal),
-    enabled: !!id,
-  })
-}
-
-export function useConfigItemHistory(
-  env: string,
-  id: string,
-  revision: number | undefined,
-  query: { before?: string; limit: number },
-) {
-  return useQuery({
-    queryKey: [...configKeys.history(env, id), revision, query],
-    queryFn: ({ signal }) =>
-      api.get<ConfigItemHistoryPage>(envApi(env, `/config-center/items/${enc(id)}/history`), {
-        query,
+      api.get<ConfigItemRevisionPage>(itemPath(env, id) + '/history', {
+        query: { page, pageSize },
         signal,
       }),
-    enabled: !!id && revision !== undefined,
-    gcTime: 0,
   })
-}
 
 export const configApi = {
-  createLabel: (env: string, body: { name: string; description: string }) =>
-    api.post<ConfigLabelCreateResponse>(envApi(env, '/config-center/labels'), body),
+  saveLabel: (env: string, id: string | undefined, body: ConfigLabelInput) =>
+    id
+      ? api.put<ConfigLabel>(envApi(env, `/config-center/labels/${enc(id)}`), body)
+      : api.post<ConfigLabel>(envApi(env, '/config-center/labels'), body),
   deleteLabel: (env: string, id: string) =>
     api.delete<unknown>(envApi(env, `/config-center/labels/${enc(id)}`)),
-  deleteItem: (env: string, id: string) =>
-    api.delete<unknown>(envApi(env, `/config-center/items/${enc(id)}`)),
+  createItem: (env: string, body: ConfigItemInput) =>
+    api.post<ConfigItem>(envApi(env, '/config-center/items'), body),
+  updateItem: (env: string, id: string, body: ConfigItemUpdateRequest) =>
+    api.put<ConfigItem>(itemPath(env, id), body),
+  deleteItem: (env: string, id: string) => api.delete<unknown>(itemPath(env, id)),
+  revealItem: (env: string, id: string) =>
+    api.post<ConfigItemSecret>(itemPath(env, id) + '/reveal'),
+  /** 不带 previewId 只预览，数据不变；带上预览返回的才保存 */
+  saveBatch: (env: string, body: ConfigItemBatchRequest) =>
+    api.post<ConfigItemBatchResult>(envApi(env, '/config-center/items/batch'), body),
 }
 
 // ---------- 配置文件 ----------
@@ -194,10 +135,10 @@ export const k8sManifestApi = {
 // ---------- 基础数据 ----------
 
 export const masterDataApi = {
-  create: (env: string, body: MasterDataWriteRequest) =>
-    api.post<MasterDataWriteResponse>(envApi(env, '/master-data'), body),
-  update: (env: string, id: string, body: MasterDataWriteRequest) =>
-    api.put<MasterDataWriteResponse>(envApi(env, `/master-data/${enc(id)}`), body),
+  create: (env: string, body: MasterDataCreateRequest) =>
+    api.post<MasterDataItem>(envApi(env, '/master-data'), body),
+  update: (env: string, id: string, body: MasterDataInput) =>
+    api.put<MasterDataItem>(envApi(env, `/master-data/${enc(id)}`), body),
   remove: (env: string, id: string) => api.delete<unknown>(envApi(env, `/master-data/${enc(id)}`)),
 }
 

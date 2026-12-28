@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/envapi"
 	"net/http"
 	"strings"
 	"time"
@@ -19,7 +20,7 @@ import (
 )
 
 // change 在一个事务里改主机：先拿锁、复核权限，再执行 do。
-func change(w http.ResponseWriter, r *http.Request, scope catalog.Scope, do func(*sql.Tx) error) bool {
+func change(w http.ResponseWriter, r *http.Request, scope envapi.Scope, do func(*sql.Tx) error) bool {
 	return scope.Write(w, r, missingHost, func(tx *sql.Tx) error {
 		if err := admit(r, tx, scope); err != nil {
 			return err
@@ -30,11 +31,11 @@ func change(w http.ResponseWriter, r *http.Request, scope catalog.Scope, do func
 
 // admit 让改主机的请求排队：发布、退役、删除、登记使用拿的是同一把锁。等到锁以后重新查环境、
 // 成员和登录状态，不用排队之前看到的结果。
-func admit(r *http.Request, tx *sql.Tx, scope catalog.Scope) error {
+func admit(r *http.Request, tx *sql.Tx, scope envapi.Scope) error {
 	if err := store.LockReleaseProject(r.Context(), tx, scope.Env); err != nil {
 		return err
 	}
-	return scope.LockCatalog(r, tx, perm.PermCMDBAssetWrite)
+	return catalog.LockCatalog(scope, r, tx, perm.PermCMDBAssetWrite)
 }
 
 // lockHosts 锁住并读出这些主机，顺序和 ids 一样。有一台不存在就整批不做。
@@ -71,13 +72,13 @@ func lockHosts(ctx context.Context, tx *sql.Tx, app string, ids []string) ([]cat
 		if len(ids) == 1 {
 			return nil, sql.ErrNoRows
 		}
-		return nil, catalog.NewRejected(http.StatusNotFound, fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重试", missing))
+		return nil, httpx.Reject(http.StatusNotFound, fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重试", missing))
 	}
 	return hosts, nil
 }
 
 // changeOne 编辑资料和改生命周期共用这条路径。取得行锁后才核对页面读到的修订号。
-func changeOne(w http.ResponseWriter, r *http.Request, scope catalog.Scope, body *httpx.JSONObject, apply func(*sql.Tx, catalog.Doc) error) {
+func changeOne(w http.ResponseWriter, r *http.Request, scope envapi.Scope, body *httpx.JSONObject, apply func(*sql.Tx, catalog.Doc) error) {
 	revision := readRevision(body)
 	if !body.OK(w) {
 		return
@@ -125,7 +126,7 @@ func eachHost(hosts []catalog.Doc, undone string, do func(catalog.Doc) error) er
 }
 
 // move 把主机改成 status，返回有没有变。已退役改成别的状态就是恢复。
-func move(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc, status, reason string) (bool, error) {
+func move(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc, status, reason string) (bool, error) {
 	from := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
 	wasRetired, retire := catalog.IsHostDocRetired(host), status == catalog.HostLifecycleRetired
 	if retire {
@@ -252,7 +253,7 @@ func (a API) batchDelete(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func remove(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
+func remove(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc) error {
 	blocked, err := busyReason(ctx, tx, scope.Env, host, "删除")
 	if err != nil {
 		return err

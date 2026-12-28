@@ -7,7 +7,6 @@ import { errorText, useAction } from '@/lib/query/action'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { remainingIssues } from '../stepInputs'
 import { useApiStep } from '../apiStep/useApiStep'
-import { useConfigUpdates } from '../configUpdates'
 import {
   appsKeys,
   saveComponent,
@@ -148,12 +147,6 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
   const [disabled, setDisabled] = useState(initial?.disabled ?? false)
   const [steps, setSteps] = useState<TemplateStep[]>(initial?.steps ?? [])
   const registry = useStepTypes(env)
-  const configState = useConfigUpdates(
-    env,
-    steps,
-    JSON.stringify(['component', initial?.id, initial?.revision]),
-    registry.isError ? undefined : registry.data,
-  )
   const apiState = useApiStep({
     env,
     steps,
@@ -204,7 +197,6 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
     setTried(true)
     if (!name.trim() || !code.trim() || steps.length === 0) return
     const issues = [
-      ...configState.validate([], true),
       ...apiState.validate([]),
       ...hostIssues(steps, [], registry.isError ? undefined : registry.data, [], true),
     ]
@@ -248,7 +240,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
             {T.cancel}
           </Button>
           <Button
-            disabled={conflict || configState.unavailable || configState.busy || !!apiState.warning}
+            disabled={conflict || !!apiState.warning}
             loading={save.isPending}
             onClick={submit}
           >
@@ -345,11 +337,9 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
               </Notice>
             )}
           </div>
-          {configState.warning && <Notice type="warning">{configState.warning}</Notice>}
           <StepOrchestrator
             env={env}
             steps={steps}
-            configState={configState}
             apiState={apiState}
             errors={errors}
             allowInsertComponent={false}

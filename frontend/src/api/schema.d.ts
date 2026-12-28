@@ -726,24 +726,6 @@ export interface Components {
   securitySchemes?: Record<string, unknown>;
 }
 
-export interface ConfigCenterItem {
-  appId: string;
-  confId: string;
-  description: string;
-  hasValue: boolean;
-  id: string;
-  key: string;
-  labelId: string;
-  name: string;
-  paramsId: string;
-  revision: number;
-  sensitive: boolean;
-  type: string;
-  updatedAt: string;
-  updatedBy: string;
-  value: string;
-}
-
 export interface ConfigDictionaryCreateRequest {
   code: string;
   description?: string;
@@ -778,130 +760,102 @@ export interface ConfigDictionaryUpdateRequest {
   value?: string;
 }
 
-export interface ConfigItemCandidateItem {
+export interface ConfigItem {
   description: string;
   id: string;
   key: string;
   labelId: string;
   labelName: string;
-  name: string;
-  type: string;
-}
-
-export interface ConfigItemCandidateListResponse {
-  items: ConfigItemCandidateItem[];
-  nextCursor: string;
-}
-
-export interface ConfigItemCreateRequest {
-  description?: string | null;
-  key: string;
-  labelId?: string | null;
-  name?: string | null;
-  /** @writeOnly */
-  secretValue?: string | null;
-  sensitive?: boolean | null;
-  type?: string | null;
-  value?: string | null;
-}
-
-export interface ConfigItemHistoryPage {
-  items: ConfigItemRevision[];
-  nextCursor?: string;
-}
-
-export interface ConfigItemListResponse {
-  items: ConfigCenterItem[];
-  page: number;
-  pageSize: number;
-  total: number;
-}
-
-export interface ConfigItemRevision {
-  actor: string;
-  body: ConfigItemRevisionBody;
-  createdAt: string;
   revision: number;
-}
-
-export interface ConfigItemRevisionBody {
-  description: string;
-  key: string;
-  labelId: string;
-  labelName: string;
-  name: string;
   sensitive: boolean;
-  type: string;
-  value: string;
-}
-
-export interface ConfigItemUpdateRequest {
-  description?: string | null;
-  key: string;
-  labelId?: string | null;
-  name?: string | null;
-  /** @writeOnly */
-  secretValue?: string | null;
-  sensitive?: boolean | null;
-  type?: string | null;
-  value?: string | null;
-}
-
-export interface ConfigItemWriteResponse {
-  appId: string;
-  confId: string;
-  description: string;
-  hasValue: boolean;
-  id: string;
-  key: string;
-  labelId: string;
-  name: string;
-  paramsId: string;
-  sensitive: boolean;
-  type: string;
   updatedAt: string;
   updatedBy: string;
   value: string;
 }
 
-export interface ConfigLabelCandidateItem {
-  description: string;
-  id: string;
-  name: string;
+export interface ConfigItemBatchChange {
+  action: "create" | "update" | "replaceSecret" | "keepSecret" | "same";
+  before: string;
+  key: string;
 }
 
-export interface ConfigLabelCandidateListResponse {
-  items: ConfigLabelCandidateItem[];
-  nextCursor: string;
+export interface ConfigItemBatchRequest {
+  items: ConfigItemBatchRow[];
+  labelId?: string;
+  previewId?: string;
 }
 
-export interface ConfigLabelCreateRequest {
-  description?: string | null;
-  name: string;
+export interface ConfigItemBatchResult {
+  items: ConfigItemBatchChange[];
+  previewId: string;
+  saved: boolean;
 }
 
-export interface ConfigLabelCreateResponse {
-  appId: string;
-  confId: string;
-  description: string;
-  id: string;
-  lastUpdatedBy: string;
-  lastUpdatedDate: string;
-  name: string;
+export interface ConfigItemBatchRow {
+  key: string;
+  value?: string;
 }
 
-export interface ConfigLabelListResponse {
-  defaultCount: number;
-  itemCount: number;
-  items: ConfigLabelSummary[];
+export interface ConfigItemInput {
+  description?: string;
+  key: string;
+  labelId?: string;
+  sensitive?: boolean;
+  value?: string;
+}
+
+export interface ConfigItemPage {
+  items: ConfigItem[];
   total: number;
 }
 
-export interface ConfigLabelSummary {
-  count: number;
+export interface ConfigItemRevision {
+  description: string;
+  key: string;
+  labelName: string;
+  revision: number;
+  sensitive: boolean;
+  updatedAt: string;
+  updatedBy: string;
+  value: string;
+}
+
+export interface ConfigItemRevisionPage {
+  items: ConfigItemRevision[];
+  total: number;
+}
+
+export interface ConfigItemSecret {
+  revision: number;
+  value: string;
+}
+
+export interface ConfigItemUpdateRequest {
+  description?: string;
+  key: string;
+  labelId?: string;
+  revision: number;
+  sensitive?: boolean;
+  value?: string;
+}
+
+export interface ConfigLabel {
   description: string;
   id: string;
+  itemCount: number;
   name: string;
+  updatedAt: string;
+  updatedBy: string;
+}
+
+export interface ConfigLabelInput {
+  description?: string;
+  name: string;
+}
+
+export interface ConfigLabelList {
+  defaultItemCount: number;
+  items: ConfigLabel[];
 }
 
 export interface ConnectionSpec {
@@ -2259,68 +2213,34 @@ export interface ManifestServiceList {
   items: EnvServiceManifestSummary[];
 }
 
+export interface MasterDataCreateRequest {
+  code?: string;
+  description?: string;
+  name: string;
+  parentId?: string;
+}
+
+export interface MasterDataInput {
+  code?: string;
+  description?: string;
+  name: string;
+}
+
 export interface MasterDataItem {
-  appId: string;
-  childCount: number;
   code: string;
-  createDate: string;
   description: string;
   hostCount: number;
   id: string;
+  level: "enterprise" | "region" | "security_domain";
+  name: string;
   parentId: string;
-  referenceCount: number;
   ruleCount: number;
-  sourceName: string;
-  sourceType: "enterprise" | "region" | "security_domain";
+  updatedAt: string;
   updatedBy: string;
 }
 
-export interface MasterDataPage {
+export interface MasterDataList {
   items: MasterDataItem[];
-  nextCursor?: string;
-  total: number;
-}
-
-export interface MasterDataWriteRequest {
-  code?: string | null;
-  description?: string | null;
-  parentId?: string | null;
-  sourceName: string;
-  sourceType: "enterprise" | "region" | "security_domain";
-}
-
-export interface MasterDataWriteResponse {
-  appId: string;
-  code: string;
-  createDate: string;
-  description: string;
-  id: string;
-  parentId: string;
-  sourceName: string;
-  sourceType: "enterprise" | "region" | "security_domain";
-  updatedBy: string;
-}
-
-export interface MasterdataMasterDataItem {
-  appId: string;
-  childCount: number;
-  code: string;
-  createDate: string;
-  description: string;
-  hostCount: number;
-  id: string;
-  parentId: string;
-  referenceCount: number;
-  ruleCount: number;
-  sourceName: string;
-  sourceType: "enterprise" | "region" | "security_domain";
-  updatedBy: string;
-}
-
-export interface MasterdataMasterDataPage {
-  items: MasterdataMasterDataItem[];
-  nextCursor?: string;
-  total: number;
 }
 
 export interface MeResponse {
@@ -4765,11 +4685,12 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/config-center/items/candidates": {
-    get: { operationId: "listConfigCenterItemCandidates"; scope: "environment"; error: ErrorEnvelope };
+  "/environments/{environment}/config-center/items/batch": {
+    post: { operationId: "postEnvironmentsEnvironmentConfigCenterItemsBatch"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/config-center/items/{id}": {
     delete: { operationId: "deleteEnvironmentsEnvironmentConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentConfigCenterItemsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/config-center/items/{id}/history": {
@@ -4782,11 +4703,9 @@ export interface APIPaths {
     get: { operationId: "getEnvironmentsEnvironmentConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentConfigCenterLabels"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/config-center/labels/candidates": {
-    get: { operationId: "listConfigCenterLabelCandidates"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{environment}/config-center/labels/{id}": {
     delete: { operationId: "deleteEnvironmentsEnvironmentConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
+    put: { operationId: "putEnvironmentsEnvironmentConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/config-files/fetch": {
     get: { operationId: "getEnvironmentsEnvironmentConfigFilesFetch"; scope: "environment"; error: ErrorEnvelope };

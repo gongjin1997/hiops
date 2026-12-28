@@ -797,17 +797,17 @@ func TestMasterDataStaysInItsEnvironment(t *testing.T) {
 
 	// 验证授权环境和当前会话选择的环境不一致时，写入仍按路径隔离。
 	masterData := testNativeAPI + "/environments/" + blue + "/master-data"
-	identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": "独立环境验收企业", "sourceType": "enterprise", "code": "scoped-tenant"}, workerCookie, 201, nil)
-	identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": "只读成员不可写入", "sourceType": "enterprise", "code": "viewer-denied"}, viewerCookie, 403, nil)
+	identityRequest(t, h, "POST", masterData, map[string]any{"name": "独立环境验收企业", "code": "scoped-tenant"}, workerCookie, 201, nil)
+	identityRequest(t, h, "POST", masterData, map[string]any{"name": "只读成员不可写入", "code": "viewer-denied"}, viewerCookie, 403, nil)
 	_ = mainEnvDB(t, s)
 	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	var owned bool
 	err := s.DB.QueryRow(`SELECT
-		EXISTS(SELECT 1 FROM `+blueSchema+`.config_master_data WHERE code='scoped-tenant' AND app_id=$1)
-		AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.config_master_data WHERE code='scoped-tenant')
- AND NOT EXISTS(SELECT 1 FROM `+greenSchema+`.config_master_data WHERE code='scoped-tenant')`, blue).Scan(&owned)
+		EXISTS(SELECT 1 FROM ` + blueSchema + `.config_master_data WHERE code='scoped-tenant')
+		AND NOT EXISTS(SELECT 1 FROM ` + mainSchema + `.config_master_data WHERE code='scoped-tenant')
+		AND NOT EXISTS(SELECT 1 FROM ` + greenSchema + `.config_master_data WHERE code='scoped-tenant')`).Scan(&owned)
 	if err != nil || !owned {
-		t.Fatalf("master data crossed environments: %v", err)
+		t.Fatalf("master data was not isolated: %v", err)
 	}
 }
 

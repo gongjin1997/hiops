@@ -33,7 +33,7 @@ const mount = async (at: string, perms = READ, routes = {}) => {
     page: Component,
     at: `assets/nodes/agents/${at}`,
     perms,
-    routes: { '/nodes': list(nodes), ...routes },
+    routes: { '/nodes': list(nodes), '/nodes/*/managed-files': { managedFiles: [] }, ...routes },
   })
   await waitFor(() => expect(document.querySelector(pane)).toBeTruthy())
   return app
@@ -83,6 +83,7 @@ describe('概览', () => {
     expect(await screen.findByText(/停用，不再领取任务/)).toBeTruthy()
     await go('assets/nodes/agents/dst-b')
     expect(await screen.findByText(D.offlineNote)).toBeTruthy()
+    expect(await main().findByText(D.filesNone)).toBeTruthy()
     // 别的环境的节点等于不存在
     await go('assets/nodes/agents/far')
     expect(await screen.findByRole('button', { name: new RegExp(D.list) })).toBeTruthy()

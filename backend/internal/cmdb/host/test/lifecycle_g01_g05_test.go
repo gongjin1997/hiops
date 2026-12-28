@@ -446,21 +446,18 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 		ID string `json:"id"`
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/master-data", envID), map[string]any{
-		"sourceType": "enterprise",
-		"sourceName": "示例总部",
-		"code":       "ent-demo",
+		"name": "示例总部",
+		"code": "ent-demo",
 	}, http.StatusCreated, &ent)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/master-data", envID), map[string]any{
-		"sourceType": "region",
-		"sourceName": "华东一区",
-		"parentId":   ent.ID,
-		"code":       "cn-east-1",
+		"name":     "华东一区",
+		"parentId": ent.ID,
+		"code":     "cn-east-1",
 	}, http.StatusCreated, &reg)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/master-data", envID), map[string]any{
-		"sourceType": "security_domain",
-		"sourceName": "核心生产域",
-		"parentId":   reg.ID,
-		"code":       "sec-core",
+		"name":     "核心生产域",
+		"parentId": reg.ID,
+		"code":     "sec-core",
 	}, http.StatusCreated, &zone)
 
 	// 3. Valid create referencing master-data IDs with explicit lifecycleStatus="planned".

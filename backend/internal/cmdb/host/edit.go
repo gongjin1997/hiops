@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/cmdb/masterdata"
+	"hiops/internal/envapi"
 	"maps"
 	"net/http"
 	"slices"
@@ -29,13 +31,13 @@ func readBelonging(body *httpx.JSONObject) belonging {
 
 // places 是基础数据和业务拓扑，用来核对归属。
 type places struct {
-	master   catalog.MasterData
+	master   masterdata.Data
 	topology topology.Directory
 	rules    []region.RegionRule
 }
 
-func loadPlaces(ctx context.Context, q catalog.Reader, scope catalog.Scope) (p places, err error) {
-	if p.master, err = catalog.LoadMasterData(ctx, q, scope.App); err == nil {
+func loadPlaces(ctx context.Context, q catalog.Reader, scope envapi.Scope) (p places, err error) {
+	if p.master, err = masterdata.Load(ctx, q); err == nil {
 		p.topology, err = topology.Load(ctx, q, scope.App)
 	}
 	return p, err
@@ -54,16 +56,16 @@ func (p places) classify(host catalog.Doc, now time.Time) {
 // resolve 将导入表中的名称或编码转成当前环境的编号。只给安全域时，沿用它的上级区域。
 func (b belonging) resolve(in places) (belonging, error) {
 	var fields httpx.FieldErrors
-	var region *catalog.MasterDataNode
+	var region *masterdata.Node
 	if b.region != nil && *b.region != "" {
-		if region = in.master.Find(catalog.LevelRegion, *b.region); region != nil {
+		if region = in.master.Find(masterdata.Region, *b.region); region != nil {
 			b.region = &region.ID
 		} else {
 			fields.Add("regionId", "区域在基础数据中不存在或不唯一")
 		}
 	}
 	if b.zone != nil && *b.zone != "" {
-		zone := in.master.Find(catalog.LevelZone, *b.zone)
+		zone := in.master.Find(masterdata.Zone, *b.zone)
 		if zone == nil && region != nil {
 			zone = in.master.FindIn(region.ID, *b.zone)
 		}
@@ -88,9 +90,9 @@ func (b belonging) resolve(in places) (belonging, error) {
 }
 
 // put 主机只保存编号。切换或清空区域时一并移除不再匹配的安全域和来源。
-func (b belonging) put(host catalog.Doc, master catalog.MasterData) {
+func (b belonging) put(host catalog.Doc, master masterdata.Data) {
 	if b.region != nil && b.zone == nil {
-		if zone := master[catalog.LevelZone][host.Str("security_zone_id")]; zone != nil && zone.ParentID != "" && zone.ParentID != *b.region {
+		if zone := master[masterdata.Zone][host.Str("security_zone_id")]; zone != nil && zone.ParentID != "" && zone.ParentID != *b.region {
 			b.zone = new(string)
 		}
 	}
@@ -142,7 +144,7 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		if taken {
-			return catalog.NewRejected(http.StatusConflict, hostTaken)
+			return httpx.Reject(http.StatusConflict, hostTaken)
 		}
 		return insertHost(r.Context(), tx, scope, host)
 	}) {
@@ -166,7 +168,7 @@ func readEdit(body *httpx.JSONObject, create bool) edit {
 }
 
 // newHost 组装一台新主机。
-func (e edit) newHost(scope catalog.Scope, at places, lifecycle string) (catalog.Doc, error) {
+func (e edit) newHost(scope envapi.Scope, at places, lifecycle string) (catalog.Doc, error) {
 	place, err := e.to.resolve(at)
 	if err != nil {
 		return nil, err
@@ -181,7 +183,7 @@ func (e edit) newHost(scope catalog.Scope, at places, lifecycle string) (catalog
 }
 
 // apply 改一台已经锁住的主机并保存。
-func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at places, host catalog.Doc) error {
+func (e edit) apply(ctx context.Context, tx *sql.Tx, scope envapi.Scope, at places, host catalog.Doc) error {
 	if catalog.IsHostDocRetired(host) {
 		return httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
 	}
@@ -267,12 +269,12 @@ var shown = map[string]string{
 
 func (at places) differences(before, after catalog.Doc) map[string]any {
 	labelOf := func(key, id string) string {
-		var node *catalog.MasterDataNode
+		var node *masterdata.Node
 		switch key {
 		case "region_id":
-			node = at.master[catalog.LevelRegion][id]
+			node = at.master[masterdata.Region][id]
 		case "security_zone_id":
-			node = at.master[catalog.LevelZone][id]
+			node = at.master[masterdata.Zone][id]
 		}
 		if node != nil {
 			return node.Name + "（" + id + "）"
@@ -290,7 +292,7 @@ func (at places) differences(before, after catalog.Doc) map[string]any {
 
 // rename 改主机名和 IP。已经接入 hiops-agent 的主机不能改：节点靠名称和地址认主机，改了就对不上。
 // 写进部署规划的主机不能改名，规划里记的是主机名。
-func rename(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc, name, address *string) (bool, error) {
+func rename(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc, name, address *string) (bool, error) {
 	newName, newAddress := host.Str("host_name"), host.Str("host_innerip")
 	if name != nil {
 		newName = *name

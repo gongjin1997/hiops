@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"hiops/internal/cmdb/masterdata"
+	"hiops/internal/envapi"
 	"net/http"
 	"strings"
 	"time"
@@ -22,7 +24,7 @@ import (
 )
 
 // API 提供区域规则接口。
-type API struct{ catalog.API }
+type API struct{ envapi.API }
 
 const missingRule = "区域规则不存在"
 
@@ -34,7 +36,7 @@ type ReclassifyRequest struct {
 }
 
 func init() {
-	c := catalog.NewContract("cmdb_region_rules_v1", RegionRuleInput{}, RegionRule{}, ReclassifyRequest{}, ReclassifyReport{})
+	c := envapi.NewContract("cmdb_region_rules_v1", RegionRuleInput{}, RegionRule{}, ReclassifyRequest{}, ReclassifyReport{})
 	_, props := c.Schema("RegionRuleInput")
 	for field, kind := range map[string]string{"id": "string", "priority": "integer", "enabled": "boolean"} {
 		props[field].(map[string]any)["type"] = []string{kind, "null"}
@@ -79,7 +81,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkTargets 在目录锁内核对业务拓扑和资源分组。
-func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog.Scope) error {
+func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope envapi.Scope) error {
 	var fields httpx.FieldErrors
 	if r.TargetTopologyNode != "" {
 		found, err := topology.Exists(ctx, tx, scope.App, r.TargetTopologyNode)
@@ -93,7 +95,7 @@ func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog
 	if r.TargetRegion == "" && r.TargetSecurityZone == "" {
 		return fields.Err()
 	}
-	master, err := catalog.LoadMasterData(ctx, tx, scope.App)
+	master, err := masterdata.Load(ctx, tx)
 	if err != nil {
 		return err
 	}
@@ -101,8 +103,8 @@ func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog
 		field, label, level string
 		value               *string
 	}{
-		{"targetRegion", "目标区域", catalog.LevelRegion, &r.TargetRegion},
-		{"targetSecurityZone", "目标安全域", catalog.LevelZone, &r.TargetSecurityZone},
+		{"targetRegion", "目标区域", masterdata.Region, &r.TargetRegion},
+		{"targetSecurityZone", "目标安全域", masterdata.Zone, &r.TargetSecurityZone},
 	} {
 		if *target.value == "" {
 			continue
@@ -113,7 +115,7 @@ func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog
 			fields.Add(target.field, target.label+"在基础数据中不存在或不唯一")
 		}
 	}
-	if zone := master[catalog.LevelZone][r.TargetSecurityZone]; zone != nil && zone.ParentID != "" && r.TargetRegion != "" && master[catalog.LevelRegion][r.TargetRegion] != nil && zone.ParentID != r.TargetRegion {
+	if zone := master[masterdata.Zone][r.TargetSecurityZone]; zone != nil && zone.ParentID != "" && r.TargetRegion != "" && master[masterdata.Region][r.TargetRegion] != nil && zone.ParentID != r.TargetRegion {
 		fields.Add("targetSecurityZone", "安全域不在所选区域里")
 	}
 	return fields.Err()
@@ -155,7 +157,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, statement, action stri
 	}
 	ctx := r.Context()
 	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
-		if err := scope.LockCatalog(r, tx, perm.PermCMDBRegionWrite); err != nil {
+		if err := catalog.LockCatalog(scope, r, tx, perm.PermCMDBRegionWrite); err != nil {
 			return err
 		}
 		if err := rule.checkTargets(ctx, tx, scope); err != nil {
@@ -168,7 +170,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, statement, action stri
 			cidrs, patterns, labels, rule.TargetRegion, rule.TargetSecurityZone, rule.TargetTopologyNode, rule.Description, scope.Actor.ID))
 		var duplicate *pq.Error
 		if errors.As(err, &duplicate) && duplicate.Code == "23505" {
-			return catalog.NewRejected(http.StatusConflict, "规则编号已存在")
+			return httpx.Reject(http.StatusConflict, "规则编号已存在")
 		}
 		if err != nil {
 			return err
@@ -186,7 +188,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ctx := r.PathValue("ruleId"), r.Context()
 	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
-		if err := scope.LockCatalog(r, tx, perm.PermCMDBRegionWrite); err != nil {
+		if err := catalog.LockCatalog(scope, r, tx, perm.PermCMDBRegionWrite); err != nil {
 			return err
 		}
 		var name string
@@ -234,7 +236,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request) {
 	var report ReclassifyReport
 	if !scope.Write(w, r, "环境不可用", func(tx *sql.Tx) error {
 		if !preview {
-			if err := scope.LockCatalog(r, tx, perm.PermCMDBRegionWrite); err != nil {
+			if err := catalog.LockCatalog(scope, r, tx, perm.PermCMDBRegionWrite); err != nil {
 				return err
 			}
 		}
@@ -242,7 +244,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		master, err := catalog.LoadMasterData(ctx, tx, scope.App)
+		master, err := masterdata.Load(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -287,7 +289,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request) {
 }
 
 // names 给出报告里用到的区域、安全域、业务节点的名称。
-func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report ReclassifyReport, master catalog.MasterData) (map[string]string, error) {
+func names(ctx context.Context, tx *sql.Tx, scope envapi.Scope, report ReclassifyReport, master masterdata.Data) (map[string]string, error) {
 	nodes, err := topology.Load(ctx, tx, scope.App)
 	if err != nil {
 		return nil, err
@@ -295,7 +297,7 @@ func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report Reclassi
 	out := map[string]string{}
 	for _, item := range report.Items {
 		for _, side := range []map[string]string{item.Before, item.After} {
-			for field, level := range map[string]string{"region_id": catalog.LevelRegion, "security_zone_id": catalog.LevelZone} {
+			for field, level := range map[string]string{"region_id": masterdata.Region, "security_zone_id": masterdata.Zone} {
 				if node := master[level][side[field]]; node != nil {
 					out[node.ID] = node.Name
 				}

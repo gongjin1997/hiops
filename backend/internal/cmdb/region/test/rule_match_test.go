@@ -1,6 +1,7 @@
 package region_test
 
 import (
+	"hiops/internal/cmdb/masterdata"
 	"testing"
 	"time"
 
@@ -109,9 +110,9 @@ func TestEvaluateReclassifyPreviewDoesNotMutate(t *testing.T) {
 		CIDRs: []string{"10.30.0.0/16"}, TargetRegion: "cn-south-1", TargetSecurityZone: "dmz", TargetTopologyNode: "topo-web",
 	}}
 
-	places := catalog.MasterData{
-		catalog.LevelRegion: {"cn-south-1": {ID: "cn-south-1", Code: "cn-south-1", Name: "南区"}},
-		catalog.LevelZone:   {"dmz": {ID: "dmz", Code: "dmz", Name: "内网", ParentID: "cn-south-1"}},
+	places := masterdata.Data{
+		masterdata.Region: {"cn-south-1": {ID: "cn-south-1", Code: "cn-south-1", Name: "南区"}},
+		masterdata.Zone:   {"dmz": {ID: "dmz", Code: "dmz", Name: "内网", ParentID: "cn-south-1"}},
 	}
 	report, changed := region.Reclassify([]doc{h1, h2}, rules, places, false, now)
 	if report.TotalHosts != 2 || report.MatchedHosts != 2 || report.UpdatedHosts != 2 || len(changed) != 2 {
@@ -130,9 +131,9 @@ func TestEvaluateReclassifyPreviewDoesNotMutate(t *testing.T) {
 
 func TestRuleMovesRegionAndZoneTogether(t *testing.T) {
 	now := time.Now().UTC()
-	tree := catalog.MasterData{
-		catalog.LevelRegion: {"a": {ID: "a"}, "b": {ID: "b"}},
-		catalog.LevelZone:   {"za": {ID: "za", ParentID: "a"}, "zb": {ID: "zb", ParentID: "b"}},
+	tree := masterdata.Data{
+		masterdata.Region: {"a": {ID: "a"}, "b": {ID: "b"}},
+		masterdata.Zone:   {"za": {ID: "za", ParentID: "a"}, "zb": {ID: "zb", ParentID: "b"}},
 	}
 	for _, tc := range []struct {
 		name, region, zone, manual, wantRegion, wantZone string

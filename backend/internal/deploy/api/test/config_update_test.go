@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/configcenter"
 	api "hiops/internal/deploy/api"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -22,13 +21,12 @@ func configURL(h *sampleproduct.ClusterHarness) string {
 func seedConfig(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	db := h.EnvDB()
-	writeFixture(t, db, `INSERT INTO config_labels(id,payload) VALUES('label',jsonb_build_object('appId',$1::text,'name','group'))`, h.EnvServer().LegacyAppID())
-	writeFixture(t, db, `INSERT INTO config_items(id,payload)
- SELECT id,jsonb_build_object('confId','label','key',id,'name',id,'type','string','value','initial') FROM unnest(array['first','second']) id`)
+	writeFixture(t, db, `INSERT INTO config_labels(id,name) VALUES('label','group')`)
+	writeFixture(t, db, `INSERT INTO config_items(id,label_id,key,value) SELECT id,'label',id,'initial' FROM unnest(array['first','second']) id`)
 }
 
-func configRow(id string, value any) stepMap {
-	return stepMap{"pid": id, "key": id, "name": id, "type": "string", "confId": "label", "value": value}
+func configRow(id, value string) stepMap {
+	return stepMap{"itemId": id, "key": id, "value": value}
 }
 
 func configTemplate(delay int, rows ...stepMap) stepMap {
@@ -69,18 +67,19 @@ func configStack(t *testing.T, h *sampleproduct.ClusterHarness, id string) api.S
 	}
 	return stack
 }
-func assertConfigRow(t *testing.T, db *sql.DB, id, value string, revisions int) {
+
+// assertConfigRow 核对一个配置项现在的值，以及它被改过几次、每次都留了历史。
+func assertConfigRow(t *testing.T, db *sql.DB, id, value string, changes int) {
 	t.Helper()
-	var same, hist bool
-	err := db.QueryRow(`SELECT payload->>'value'=$2,
- (SELECT count(*)=$3 AND coalesce(max(revision),0)=$3
- AND coalesce(bool_and(body->'sensitive'='false'::jsonb AND NOT body ? 'secretEncB64'),true)
- FROM config_item_histories WHERE conf_id=$1)
- FROM config_items WHERE id=$1`, id, value, revisions).Scan(&same, &hist)
-	if err != nil || !same || !hist {
-		t.Fatalf("item %s value match=%t history match=%t", id, same, hist)
+	var got string
+	var revision, kept int
+	err := db.QueryRow(`SELECT value,revision,(SELECT count(*) FROM config_item_revisions r WHERE r.item_id=i.id AND r.revision<=i.revision AND NOT r.sensitive)
+ FROM config_items i WHERE id=$1`, id).Scan(&got, &revision, &kept)
+	if err != nil || got != value || revision != changes+1 || kept != changes {
+		t.Fatalf("item %s value match=%t revision %d history %d, want %d changes: %v", id, got == value, revision, kept, changes, err)
 	}
 }
+
 func TestUpdateConfigSingleBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedConfig(t, h)
@@ -106,7 +105,7 @@ func TestUpdateConfigSingleBatchPostgres(t *testing.T) {
 		t.Fatal("safe single-target contract missing")
 	}
 	const value = "  batch-only-marker  "
-	tplID := configSave(t, h, configTemplate(0, configRow("first", value), configRow("second", false)))
+	tplID := configSave(t, h, configTemplate(0, configRow("first", value), configRow("second", "false")))
 	var saved api.StackRecord
 	key := map[string]string{httpx.IdempotencyKeyHeader: "batch-write-001"}
 	request := stepMap{"templateId": tplID}
@@ -128,8 +127,8 @@ func TestUpdateConfigSingleBatchPostgres(t *testing.T) {
 	assertConfigRow(t, db, "second", "false", 1)
 	var ok bool
 	if err := db.QueryRow(`SELECT
- (SELECT count(*)=2 FROM config_items i JOIN config_item_histories h ON h.conf_id=i.id
- WHERE h.environment_id=$1 AND h.actor=$2 AND h.body->'value'=i.payload->'value')
+ (SELECT count(*)=2 FROM config_items i JOIN config_item_revisions r ON r.item_id=i.id AND r.revision=i.revision
+ WHERE i.updated_by=$2 AND r.updated_by=$2 AND r.value=i.value)
  AND (SELECT count(*)=1 FROM audit_env_events WHERE environment_id=$1 AND action='deploy.config.update' AND resource_id=$3 AND actor_id=$2 AND strpos(detail::text,$4)=0)
  AND (SELECT receipt_json->>'count'='2' AND strpos(receipt_json::text,$4)=0 FROM exec_targets WHERE id=$3)
  AND (SELECT input_json ? 'sealed' AND strpos(input_json::text,$4)=0 FROM exec_steps WHERE id=$5)`, h.EnvID, saved.CreatedBy, target.ID, value, step.ID).Scan(&ok); err != nil || !ok {
@@ -162,45 +161,45 @@ func TestUpdateConfigGuardsPostgres(t *testing.T) {
 		changes stepMap
 		field   string
 	}{
-		{"unknown", stepMap{"pid": "missing"}, "pid"},
-		{"label", stepMap{"confId": "outside"}, "confId"},
-		{"name", stepMap{"name": "wrong"}, "name"},
-		{"type", stepMap{"type": "pwd"}, "type"},
-		{"key", stepMap{"key": "other"}, "key"},
-		{"revision", stepMap{"revision": 1}, "revision"},
-		{"blank", stepMap{"value": "   "}, "value"},
-		{"empty", stepMap{"value": nil}, "value"},
-		{"reference", stepMap{"value": "${absent}"}, "value"},
-		{"nested", stepMap{"value": stepMap{"password": "private-fixture"}}, "value"},
+		{"unknown", stepMap{"itemId": "missing"}, ".itemId"},
+		{"no item", stepMap{"itemId": ""}, ".itemId"},
+		{"key", stepMap{"key": "other"}, ".itemId"},
+		{"no key", stepMap{"key": ""}, ".itemId"},
+		{"blank", stepMap{"value": "   "}, ".value"},
+		{"empty", stepMap{"value": nil}, ".value"},
+		{"reference", stepMap{"value": "${absent}"}, ".value"},
+		{"partial reference", stepMap{"value": "v-${absent}"}, ".value"},
+		{"nested", stepMap{"value": stepMap{"password": "private-fixture"}}, ""},
+		{"extra", stepMap{"revision": 1}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			row := configRow("first", "private-fixture")
 			for k, v := range tc.changes {
 				row[k] = v
 			}
-			badStep(t, h, "POST", base+"/templates", configTemplate(0, row), "steps[0].config.configs[0]."+tc.field)
+			badStep(t, h, "POST", base+"/templates", configTemplate(0, row), "steps[0].config.configs[0]"+tc.field)
 		})
 	}
-	badStep(t, h, "PUT", base+"/templates/"+id, configTemplate(0, configRow("first", 0), configRow("missing", false)), "steps[0].config.configs[1].pid")
-	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "bad", "steps": []stepMap{{"type": "updateConfig", "config": stepMap{"configs": []stepMap{configRow("missing", "private-fixture")}}}}}}, "steps[0].config.configs[0].pid")
-	policyBody := configTemplate(0, configRow("first", false))
+	badStep(t, h, "PUT", base+"/templates/"+id, configTemplate(0, configRow("first", "0"), configRow("missing", "false")), "steps[0].config.configs[1].itemId")
+	badStep(t, h, "POST", base+"/templates", configTemplate(0, configRow("first", "0"), configRow("first", "1")), "steps[0].config.configs[1].itemId")
+	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "bad", "steps": []stepMap{{"type": "updateConfig", "config": stepMap{"configs": []stepMap{configRow("missing", "private-fixture")}}}}}}, "steps[0].config.configs[0].itemId")
+	policyBody := configTemplate(0, configRow("first", "false"))
 	policyBody["steps"].([]stepMap)[0]["policy"] = stepMap{"onFailure": "continue", "retryCount": 1, "failureTolerancePercent": 100}
 	badStep(t, h, "POST", base+"/templates", policyBody, "steps[0].policy.onFailure", "steps[0].policy.retryCount", "steps[0].policy.failureTolerancePercent")
 	bad := configTemplate(0, configRow("first", "${hidden}"))
 	bad["parameters"] = []stepMap{{"key": "hidden", "type": "string", "sensitive": true}}
 	badStep(t, h, "POST", base+"/templates", bad, "steps[0].config.configs[0].value")
-	for _, tc := range []struct{ name, addition string }{
-		{"pwd", `{"type":"PwD"}`}, {"unknown-type", `{"type":"unknown"}`}, {"missing-name", `{"name":null}`}, {"missing-type", `{"type":null}`},
-		{"sensitive", `{"sensitive":true}`}, {"invalid-sensitive", `{"sensitive":"false"}`}, {"enc-key", `{"secretEncB64":null}`},
-		{"secret-key", `{"secretValue":null}`}, {"app", `{"appId":"other"}`}, {"env", `{"environmentId":"other"}`},
-		{"foreign-id", `{"paramsId":"other"}`}, {"wrong-label", `{"labelId":"unknown"}`}, {"no-label", `{"confId":"missing"}`},
+	for _, tc := range []struct{ name, change, undo string }{
+		{"sensitive", `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='first'`, `UPDATE config_items SET sensitive=false,secret=NULL,value='initial' WHERE id='first'`},
+		{"renamed", `UPDATE config_items SET key='renamed' WHERE id='first'`, `UPDATE config_items SET key='first' WHERE id='first'`},
+		{"deleted", `UPDATE config_items SET id='gone' WHERE id='first'`, `UPDATE config_items SET id='first' WHERE id='gone'`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			writeFixture(t, db, `UPDATE config_items SET payload=payload||$1::jsonb WHERE id='first'`, tc.addition)
-			defer writeFixture(t, db, `UPDATE config_items SET payload='{"key":"first","name":"first","value":"initial","type":"string","confId":"label"}' WHERE id='first'`)
-			badStep(t, h, "POST", base+"/templates", safe, "steps[0].config.configs[0].pid")
-			badStep(t, h, "POST", base+"/templates/"+id+"/save-as", stepMap{"name": "copy"}, "steps[0].config.configs[0].pid")
-			badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id}, "steps[0].config.configs[0].pid")
+			writeFixture(t, db, tc.change)
+			defer writeFixture(t, db, tc.undo)
+			badStep(t, h, "POST", base+"/templates", safe, "steps[0].config.configs[0].itemId")
+			badStep(t, h, "POST", base+"/templates/"+id+"/save-as", stepMap{"name": "copy"}, "steps[0].config.configs[0].itemId")
+			badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id}, "steps[0].config.configs[0].itemId")
 			if snapshot != deploymentState(t, db) {
 				t.Error("rejection wrote data")
 			}
@@ -233,8 +232,8 @@ func TestUpdateConfigRollbackPostgres(t *testing.T) {
 	db := h.EnvDB()
 	id := configSave(t, h, configTemplate(0, configRow("first", "new"), configRow("second", "private-fixture")))
 	writeFixture(t, db, `CREATE FUNCTION block_history() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF NEW.conf_id='second' THEN RAISE EXCEPTION 'private-fixture'; END IF; RETURN NEW; END $$;
- CREATE TRIGGER block_history BEFORE INSERT ON config_item_histories FOR EACH ROW EXECUTE FUNCTION block_history()`)
+ BEGIN IF NEW.item_id='second' THEN RAISE EXCEPTION 'private-fixture'; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER block_history BEFORE INSERT ON config_item_revisions FOR EACH ROW EXECUTE FUNCTION block_history()`)
 	stack := configStack(t, h, id)
 	if stack.Status != execution.StatusFailed {
 		t.Fatalf("history fault status %s", stack.Status)
@@ -251,7 +250,7 @@ func TestUpdateConfigRollbackPostgres(t *testing.T) {
  AND NOT EXISTS (SELECT 1 FROM exec_events WHERE run_id=$1 AND strpos(message,'private-fixture')>0)`, stack.ExecutionRunID).Scan(&clean); err != nil || !clean {
 		t.Error("failed write published success or leaked a diagnostic")
 	}
-	writeFixture(t, db, "DROP TRIGGER block_history ON config_item_histories")
+	writeFixture(t, db, "DROP TRIGGER block_history ON config_item_revisions")
 	configHTTP(t, h, "POST", configURL(h)+"/stacks/"+stack.ID+"/actions/retry", nil, 200, &stack, nil)
 	if stack.Status != execution.StatusSucceeded {
 		t.Errorf("retry status %s", stack.Status)
@@ -310,15 +309,16 @@ func TestUpdateConfigConcurrentRevisionPostgres(t *testing.T) {
 	}
 	assertConfigRow(t, db, "first", winner, 1)
 	assertConfigRow(t, db, "second", winner, 1)
-	// A path with no history change must also invalidate the frozen version.
+	// An edit made after the stack was created invalidates the whole batch.
 	pending := plan("stale")
-	writeFixture(t, db, `UPDATE config_items SET payload=payload||'{"value":"edited"}' WHERE id='second'`)
+	writeFixture(t, db, `WITH edited AS (UPDATE config_items SET value='edited',revision=revision+1 WHERE id='second' RETURNING *)
+ INSERT INTO config_item_revisions(item_id,revision,label_name,key,value,sensitive,description,updated_by,updated_at) SELECT id,revision,'group',key,value,sensitive,description,updated_by,updated_at FROM edited`)
 	run := releaseConfig(t, h, pending.ExecutionRunID)
 	if run.Status != execution.StatusFailed {
 		t.Fatal("stale execution overwrote later edit")
 	}
 	assertConfigRow(t, db, "first", winner, 1)
-	assertConfigRow(t, db, "second", "edited", 1)
+	assertConfigRow(t, db, "second", "edited", 2)
 }
 
 func configUser(t *testing.T, h *sampleproduct.ClusterHarness) (*sampleproduct.ClusterHarness, string) {
@@ -399,41 +399,27 @@ func TestUpdateConfigIsolationAndExecutionRecheckPostgres(t *testing.T) {
 	run := configStack(t, h, id)
 	configHTTP(t, h, "POST", configURL(&other)+"/stacks", stepMap{"templateId": id}, 404, nil, nil)
 	for _, tc := range []struct{ name, sql, undo string }{
-		{"flag", `UPDATE config_items SET payload=payload||'{"sensitive":true}' WHERE id='second'`, `UPDATE config_items SET payload=payload-'sensitive' WHERE id='second'`},
-		{"legacy-password", `UPDATE config_items SET payload=payload||'{"type":"pwd"}' WHERE id='second'`, `UPDATE config_items SET payload=payload||'{"type":"string"}' WHERE id='second'`},
-		{"foreign-label", `UPDATE config_labels SET payload=payload||'{"appId":"another-app"}'`, `UPDATE config_labels SET payload=payload||jsonb_build_object('appId',$1::text)`},
-		{"unknown", `UPDATE config_items SET payload=payload-'name' WHERE id='second'`, `UPDATE config_items SET payload=payload||'{"name":"second"}' WHERE id='second'`},
+		{"sensitive", `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='second'`, `UPDATE config_items SET sensitive=false,secret=NULL,value='initial' WHERE id='second'`},
+		{"renamed", `UPDATE config_items SET key='renamed' WHERE id='second'`, `UPDATE config_items SET key='second' WHERE id='second'`},
+		{"deleted", `UPDATE config_items SET id='gone' WHERE id='second'`, `UPDATE config_items SET id='second' WHERE id='gone'`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			pending := configStack(t, h, id)
 			writeFixture(t, db, tc.sql)
-			defer func() {
-				if tc.name == "foreign-label" {
-					writeFixture(t, db, tc.undo, h.EnvServer().LegacyAppID())
-				} else {
-					writeFixture(t, db, tc.undo)
-				}
-			}()
+			defer writeFixture(t, db, tc.undo)
 			r := releaseConfig(t, h, pending.ExecutionRunID)
-			if r.Status != execution.StatusFailed {
-				t.Fatal("execution did not recheck all targets")
-			}
-			if tc.name != "foreign-label" && !strings.Contains(r.Steps[0].Targets[0].ErrorMessage, "第 2 行") {
-				t.Fatal("missing safe row location")
+			if r.Status != execution.StatusFailed || !strings.Contains(r.Steps[0].Targets[0].ErrorMessage, "第 2 行") {
+				t.Fatal("execution did not recheck all targets, or did not name the row")
 			}
 			assertConfigRow(t, db, "first", "initial", 0)
-			var clean bool
-			if db.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM config_item_histories WHERE conf_id='second')`).Scan(&clean) != nil || !clean {
-				t.Fatal("ineligible target has history")
-			}
 		})
 	}
-	// Restore the original metadata but the original snapshot must remain stale.
+	writeFixture(t, db, `UPDATE config_items SET revision=2 WHERE id='second'`)
 	if r := releaseConfig(t, h, run.ExecutionRunID); r.Status != execution.StatusFailed {
 		t.Fatal("stale binding accepted")
 	}
 	assertConfigRow(t, other.EnvDB(), "first", "initial", 0)
-	local := configStack(t, h, configSave(t, h, configTemplate(0, configRow("first", 0))))
+	local := configStack(t, h, configSave(t, h, configTemplate(0, configRow("first", "0"))))
 	if local.Status != execution.StatusSucceeded {
 		t.Fatal("local write failed")
 	}
@@ -462,14 +448,14 @@ func TestUpdateConfigGroupAndComponentPostgres(t *testing.T) {
 	var protected api.RunGroupRecord
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "mixed", "members": []stepMap{{"templateId": id}, {"templateId": privateID}}}, 201, &protected, nil)
 	badStep(t, h, "POST", base+"/run-groups/"+protected.ID+"/execute", inputs, "members[0].steps[0].config.configs[0].value")
-	writeFixture(t, db, `UPDATE config_items SET payload=payload||'{"sensitive":true}' WHERE id='first'`)
+	writeFixture(t, db, `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='first'`)
 	before := deploymentState(t, db)
-	badStep(t, h, "POST", runPath, inputs, "members[0].steps[0].config.configs[0].pid")
-	badStep(t, h, "POST", base+"/components/"+component.ID+"/expand", stepMap{"revision": component.Revision}, "steps[0].config.configs[0].pid")
+	badStep(t, h, "POST", runPath, inputs, "members[0].steps[0].config.configs[0].itemId")
+	badStep(t, h, "POST", base+"/components/"+component.ID+"/expand", stepMap{"revision": component.Revision}, "steps[0].config.configs[0].itemId")
 	if deploymentState(t, db) != before {
 		t.Fatal("invalid group or expansion committed")
 	}
-	writeFixture(t, db, `UPDATE config_items SET payload=payload-'sensitive' WHERE id='first'`)
+	writeFixture(t, db, `UPDATE config_items SET sensitive=false,secret=NULL,value='initial' WHERE id='first'`)
 	var st api.StackRecord
 	configHTTP(t, h, "POST", runPath, inputs, 202, &st, nil)
 	if st.Status != execution.StatusSucceeded || st.Run == nil || len(st.Run.Steps) != 1 || !strings.HasPrefix(st.Run.Steps[0].StepKey, "left:") {
@@ -524,37 +510,22 @@ func TestUpdateConfigTokenRevocationPostgres(t *testing.T) {
 	}
 }
 
-func TestUpdateConfigTypesAndHistoryPostgres(t *testing.T) {
+// 同一个模板可以反复执行，每次都在当时的修订上改，旧的修订保持原样。
+func TestUpdateConfigRunsAgainPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedConfig(t, h)
+	id := configSave(t, h, configTemplate(0, configRow("first", `{"count":0}`), configRow("second", "x")))
+	for range 2 {
+		if run := configStack(t, h, id); run.Status != execution.StatusSucceeded {
+			t.Fatalf("run status %s", run.Status)
+		}
+	}
 	db := h.EnvDB()
-	base := configURL(h)
-	writeFixture(t, db, `UPDATE config_items SET payload=payload||jsonb_build_object('type',CASE id WHEN 'first' THEN 'json' ELSE 'hosts' END) WHERE id IN ('first','second')`)
-	one, two := configRow("first", "[]"), configRow("second", "[]")
-	one["type"], two["type"] = "json", "hosts"
-	badStep(t, h, "POST", base+"/templates", configTemplate(0, one, two), "steps[0].config.configs[0].value", "steps[0].config.configs[1].value")
-	const obj = `{"count":0,"enabled":false}`
-	const hosts = `[{"hostName":"sample","ip":"127.0.0.1"}]`
-	one["value"], two["value"] = obj, hosts
-	one["revision"], two["revision"] = 0, 0
-	id := configSave(t, h, configTemplate(0, one, two))
-	run := configStack(t, h, id)
-	if run.Status != execution.StatusSucceeded {
-		t.Fatal("ordinary typed rows rejected")
-	}
-	assertConfigRow(t, db, "first", obj, 1)
-	assertConfigRow(t, db, "second", hosts, 1)
-	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id}, "steps[0].config.configs[0].revision", "steps[0].config.configs[1].revision")
-	one["revision"], two["revision"] = 1, 1
-	one["value"] = `{"count":1}`
-	run = configStack(t, h, configSave(t, h, configTemplate(0, one, two)))
-	if run.Status != execution.StatusSucceeded {
-		t.Fatal("current revision rejected")
-	}
-	assertConfigRow(t, db, "first", `{"count":1}`, 2)
-	var intact bool
-	if db.QueryRow(`SELECT body->>'value'=$1 FROM config_item_histories WHERE revision=1 AND conf_id='first'`, obj).Scan(&intact) != nil || !intact {
-		t.Fatal("prior revision was modified")
+	assertConfigRow(t, db, "first", `{"count":0}`, 2)
+	assertConfigRow(t, db, "second", "x", 2)
+	var kept string
+	if err := db.QueryRow(`SELECT value FROM config_item_revisions WHERE revision=2 AND item_id='first'`).Scan(&kept); err != nil || kept != `{"count":0}` {
+		t.Fatalf("prior revision was modified: %v", err)
 	}
 }
 
@@ -595,7 +566,7 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	id := configSave(t, h, body)
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id}, "steps[0].config.configs[0].value")
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "parameters": stepMap{"optional": "   "}}, "steps[0].config.configs[0].value")
-	body = configTemplate(0, configRow("first", 0), configRow("second", "other"), configRow("first", false))
+	body = configTemplate(0, configRow("first", "0"), configRow("second", "other"))
 	configHTTP(t, h, "PUT", base+"/templates/"+id, body, 200, nil, nil)
 	var export struct{ Template api.TemplateRecord }
 	configHTTP(t, h, "GET", base+"/templates/"+id+"/export", nil, 200, &export, nil)
@@ -603,22 +574,21 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 		t.Fatal("missing step")
 	}
 	rows, ok := export.Template.Steps[0].Config["configs"].([]any)
-	if !ok || len(rows) != 3 || rows[2].(map[string]any)["value"] != false {
-		t.Fatal("export lost rows or explicit false")
+	if !ok || len(rows) != 2 || rows[1].(map[string]any)["value"] != "other" {
+		t.Fatal("export lost rows")
 	}
 	var copy api.TemplateRecord
 	configHTTP(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": export.Template}, 201, &copy, nil)
 	st := configStack(t, h, copy.ID)
 	if st.Status != execution.StatusSucceeded {
-		t.Fatal("repeated target failed")
+		t.Fatal("imported template failed")
 	}
 	var count int
 	if h.DB.QueryRow(`SELECT receipt_json->>'count' FROM exec_targets WHERE run_id=$1`, st.ExecutionRunID).Scan(&count) != nil || count != 2 {
-		t.Fatal("count must reflect distinct committed items")
+		t.Fatal("receipt count mismatch")
 	}
-	assertConfigRow(t, db, "first", "false", 1)
+	assertConfigRow(t, db, "first", "0", 1)
 	assertConfigRow(t, db, "second", "other", 1)
-	badStep(t, h, "POST", base+"/templates", configTemplate(0, configRow("first", ""), configRow("first", true)), "steps[0].config.configs[0].value")
 }
 
 func TestUpdateConfigCancelPostgres(t *testing.T) {
@@ -638,8 +608,8 @@ func TestUpdateConfigCancelPostgres(t *testing.T) {
 		t.Fatal("missing lock transaction")
 	}
 	defer tx.Rollback()
-	if yes, err := configcenter.TryLockDeploymentConfigs(t.Context(), tx); err != nil || !yes {
-		t.Fatal("cannot take the configuration lock")
+	if _, err := tx.Exec(`SELECT 1 FROM config_items WHERE id='first' FOR UPDATE`); err != nil {
+		t.Fatal(err)
 	}
 	if r := releaseConfig(t, h, st.ExecutionRunID); r.Status != execution.StatusFailed {
 		t.Fatal("batch bypassed existing configuration writer")

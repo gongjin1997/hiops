@@ -94,11 +94,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 			e.add("type", "更新配置需要先选择普通配置项")
 		}
 		path := e.path + ".config.configs"
-		var input httpx.FieldErrors
-		rows := configupdate.Parse(st.Config, path, &input, configResolver(defs, component, nil))
-		for _, issue := range input.List() {
-			fields.Add(issue.Field, issue.Message)
-		}
+		rows := configupdate.Parse(st.Config, path, &fields, configResolver(defs, component, nil))
 		if len(rows) == 0 {
 			continue
 		}
@@ -124,12 +120,12 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 				continue
 			}
 			var err error
-			db, binding.App, err = s.OpenEnvDB(r.Context(), binding.Env)
+			db, _, err = s.OpenEnvDB(r.Context(), binding.Env)
 			if err != nil {
 				return nil, err
 			}
 		}
-		if err := configupdate.Check(r.Context(), db, binding, rows, path, &fields); err != nil {
+		if err := configupdate.Check(r.Context(), db, rows, path, &fields); err != nil {
 			return nil, err
 		}
 	}
@@ -196,10 +192,10 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			allowed = true
 		}
 		path := e.path + ".config.configs"
-		binding := configupdate.Binding{Env: a.envID, App: builder.app, Actor: builder.actor, Step: prefix + st.Key}
+		binding := configupdate.Binding{Env: a.envID, Actor: builder.actor, Step: prefix + st.Key}
 		var issues httpx.FieldErrors
 		rows := configupdate.Parse(st.Config, path, &issues, configResolver(tpl.Parameters, false, &builder))
-		if err := configupdate.Check(builder.ctx, builder.db, binding, rows, path, &issues); err != nil {
+		if err := configupdate.Check(builder.ctx, builder.db, rows, path, &issues); err != nil {
 			return nil, err
 		}
 		if issues.Any() || !a.byType[configupdate.Type].Available {
@@ -240,7 +236,7 @@ func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, r
 			}
 			continue
 		}
-		b := configupdate.Binding{Env: r.PathValue("environment"), App: app, Actor: run.Actor, Step: st.StepKey}
+		b := configupdate.Binding{Env: r.PathValue("environment"), Actor: run.Actor, Step: st.StepKey}
 		if configupdate.CanWrite(r.Context(), s.ControlDB, b.Env, b.Actor, true) != nil ||
 			configupdate.ValidateSnapshot(r.Context(), s.ControlDB, db, s.ConfigCredentialKey, b, st.Input) != nil {
 			fields.Add(fmt.Sprintf("steps[%d].config.configs", st.Position), "配置项、原执行人权限或修订已变化，请重新核对后建栈")

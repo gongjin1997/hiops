@@ -310,16 +310,12 @@ func (col sealedColumn) store(ctx context.Context, tx *sql.Tx, id []string, seal
 	if col.text != nil {
 		args[0] = col.text.encode(sealed)
 	}
-	set := col.set
-	if set == "" {
-		set = col.value + ` = $1`
-	}
 	where := make([]string, len(id))
 	for i, v := range id {
 		args = append(args, v)
 		where[i] = col.id[i] + ` = $` + strconv.Itoa(len(args))
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE `+col.table+` SET `+set+` WHERE `+strings.Join(where, " AND "), args...)
+	_, err := tx.ExecContext(ctx, `UPDATE `+col.table+` SET `+col.value+` = $1 WHERE `+strings.Join(where, " AND "), args...)
 	return err
 }
 

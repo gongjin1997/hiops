@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/envapi"
 	"slices"
 	"time"
 
@@ -36,7 +37,7 @@ func hostTakenByOther(ctx context.Context, q catalog.Reader, app, name, address,
 }
 
 // finishHost 补齐经过 readEdit 和归属校验的新主机。导入和单台登记共用字段来源和归类逻辑。
-func finishHost(scope catalog.Scope, at places, in catalog.Doc, now time.Time) {
+func finishHost(scope envapi.Scope, at places, in catalog.Doc, now time.Time) {
 	in["id"], in["appid"], in["revision"] = store.UID(), scope.App, 1
 	in["channel_type"] = catalog.ComputeHostChannelType(in)
 	keys := make([]string, 0, len(in))
@@ -53,11 +54,11 @@ func finishHost(scope catalog.Scope, at places, in catalog.Doc, now time.Time) {
 // 系统字段不标为手工填写。
 var fixedFields = []string{"id", "appid", catalog.FieldSourcesKey, "revision", "channel_type", "lifecycle_status"}
 
-func creationAudit(scope catalog.Scope, host catalog.Doc) audit.Event {
+func creationAudit(scope envapi.Scope, host catalog.Doc) audit.Event {
 	return scope.AuditEvent("cmdb.host.create", host.Str("id"), map[string]any{"name": host.Str("host_name"), "address": host.Str("host_innerip")})
 }
 
-func insertHost(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
+func insertHost(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc) error {
 	if err := catalog.Persist(ctx, tx, catalog.HostKind, host); err != nil {
 		return err
 	}
@@ -65,7 +66,7 @@ func insertHost(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catal
 }
 
 // insertHosts 在资产目录锁内一次写入所有经校验的新主机，保留表格顺序和逐台审计。
-func insertHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope, hosts []catalog.Doc) error {
+func insertHosts(ctx context.Context, tx *sql.Tx, scope envapi.Scope, hosts []catalog.Doc) error {
 	events := make([]audit.Event, len(hosts))
 	for i, host := range hosts {
 		events[i] = creationAudit(scope, host)

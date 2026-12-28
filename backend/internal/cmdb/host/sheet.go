@@ -6,6 +6,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/cmdb/masterdata"
+	"hiops/internal/envapi"
 	"net/http"
 	"slices"
 	"strconv"
@@ -37,8 +39,8 @@ func hostTable(at places) sheet.Table {
 		{Key: "hostName", Title: "主机名", Width: 24, Must: true, Note: "字母、数字、点、下划线和短横线，不超过 32 个字符，在用的主机不能重名。"},
 		{Key: "address", Title: "IP 地址", Width: 18, Must: true, Note: "一个地址只能登记一台在用的主机。"},
 		{Key: "lifecycleStatus", Title: "生命周期", Width: 12, Options: []string{"规划中", "使用中", "维护中"}, Note: "不填按“使用中”登记。退役和恢复请在主机资产里操作。"},
-		{Key: "regionId", Title: "区域", Width: 18, Options: at.master.Names(catalog.LevelRegion), Note: "不填时按区域规则自动归类。"},
-		{Key: "securityZoneId", Title: "安全域", Width: 18, Options: at.master.Names(catalog.LevelZone), Note: "要在所填的区域里。"},
+		{Key: "regionId", Title: "区域", Width: 18, Options: at.master.Names(masterdata.Region), Note: "不填时按区域规则自动归类。"},
+		{Key: "securityZoneId", Title: "安全域", Width: 18, Options: at.master.Names(masterdata.Zone), Note: "要在所填的区域里。"},
 		{Key: "topologyNodeId", Title: "业务节点", Width: 32, Options: at.topology.Labels(), Note: "从最上层写起，用斜杠隔开，比如“电商 / 订单 / 网关”；没有重名时只写节点名称也行，也可以填业务节点编号。"},
 		{Key: "description", Title: "说明", Width: 32, Note: "不超过 500 个字符。"},
 		{Key: "labels", Title: "标签", Width: 28, Note: "写成“名称=值”，几个标签用分号隔开，比如“用途=压测；机房=A2”。填了就整组替换。"},
@@ -174,7 +176,7 @@ type importer struct {
 	pending   []catalog.Doc // 只有整份都是新增时才暂存，修改仍按行处理
 	ctx       context.Context
 	tx        *sql.Tx
-	scope     catalog.Scope
+	scope     envapi.Scope
 	facts     facts
 	nodes     topology.Names
 	byName    map[string]string // 在用主机的主机名到编号
@@ -182,7 +184,7 @@ type importer struct {
 	rows      map[string]int    // 已经处理过的主机编号到行号
 }
 
-func newImporter(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (*importer, error) {
+func newImporter(ctx context.Context, tx *sql.Tx, scope envapi.Scope) (*importer, error) {
 	in := &importer{ctx: ctx, tx: tx, scope: scope, byName: map[string]string{}, byAddress: map[string]int{}, rows: map[string]int{}}
 	// admit 已持有资产目录锁。只读一次查重字段，不为每一行重新扫描增长中的主机表。
 	rows, err := tx.QueryContext(ctx, `SELECT h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip','')
@@ -252,7 +254,7 @@ func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 		return out, nil
 	}
 	if earlier := in.rows[id]; earlier > 0 {
-		return out, catalog.NewRejected(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一台主机，请只留一行", earlier))
+		return out, httpx.Reject(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一台主机，请只留一行", earlier))
 	}
 	in.rows[id] = row.Number
 	hosts, err := lockHosts(in.ctx, in.tx, in.scope.App, []string{id})
@@ -301,7 +303,7 @@ func (in *importer) create(row sheet.Row) (catalog.Doc, error) {
 		return nil, err
 	}
 	if _, exists := in.byName[*change.name]; exists || in.byAddress[*change.address] > 0 {
-		return nil, catalog.NewRejected(http.StatusConflict, hostTaken)
+		return nil, httpx.Reject(http.StatusConflict, hostTaken)
 	}
 	if in.pending != nil {
 		in.pending = append(in.pending, host)

@@ -21,8 +21,9 @@ func TestReclassifyApplyMatchesPreviewPostgres(t *testing.T) {
 		return n
 	}
 	first := create("pending-1", "192.0.2.221")
-	var east struct{ ID string }
-	h.API("POST", base+"/master-data", map[string]string{"sourceType": "region", "sourceName": "华东"}, 201, &east)
+	var corp, east struct{ ID string }
+	h.API("POST", base+"/master-data", map[string]string{"name": "示例集团"}, 201, &corp)
+	h.API("POST", base+"/master-data", map[string]string{"parentId": corp.ID, "name": "华东"}, 201, &east)
 	h.API("POST", base+"/region-rules", map[string]any{"name": "待定", "hostnamePatterns": []string{"pending-*"}, "targetRegion": east.ID}, 201, nil)
 	path := base + "/region-rules/reclassify"
 	var shown region.ReclassifyReport

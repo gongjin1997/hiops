@@ -3,6 +3,7 @@ package region
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/cmdb/masterdata"
 	"maps"
 	"time"
 
@@ -10,11 +11,11 @@ import (
 )
 
 // place 先确定相容的区域、安全域，再写入编号。预览、手工归类、自动采集共用。
-func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrite bool, now time.Time) (changed bool, skipped []string) {
+func (r *RegionRule) place(host catalog.Doc, master masterdata.Data, overwrite bool, now time.Time) (changed bool, skipped []string) {
 	regionID, zoneID := host.Str("region_id"), host.Str("security_zone_id")
-	oldZone := master[catalog.LevelZone][zoneID]
-	zone := master[catalog.LevelZone][r.TargetSecurityZone]
-	if target := master[catalog.LevelRegion][r.TargetRegion]; target != nil {
+	oldZone := master[masterdata.Zone][zoneID]
+	zone := master[masterdata.Zone][r.TargetSecurityZone]
+	if target := master[masterdata.Region][r.TargetRegion]; target != nil {
 		regionID = target.ID
 	} else if zone != nil && zone.ParentID != "" {
 		regionID = zone.ParentID
@@ -73,7 +74,7 @@ func ApplyTo(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, now 
 	if rule == nil {
 		return false, nil
 	}
-	master, err := catalog.LoadMasterData(ctx, tx, host.Str("appid"))
+	master, err := masterdata.Load(ctx, tx)
 	if err != nil {
 		return false, err
 	}
@@ -81,7 +82,7 @@ func ApplyTo(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, now 
 }
 
 // Apply 根据已匹配的规则补全归属，保留人工填写的字段。表格导入时共用一份基础数据。
-func (r *RegionRule) Apply(host catalog.Doc, master catalog.MasterData, now time.Time) bool {
+func (r *RegionRule) Apply(host catalog.Doc, master masterdata.Data, now time.Time) bool {
 	changed, _ := r.place(host, master, false, now)
 	return changed
 }
@@ -117,7 +118,7 @@ func belongs(host catalog.Doc) map[string]string {
 
 // Reclassify 按规则重新归类一批主机。预览和应用走的是同一段计算，传进来的主机不会被改，
 // 归属变了的主机以新的副本返回。
-func Reclassify(hosts []catalog.Doc, rules []RegionRule, master catalog.MasterData, includeManual bool, now time.Time) (ReclassifyReport, []catalog.Doc) {
+func Reclassify(hosts []catalog.Doc, rules []RegionRule, master masterdata.Data, includeManual bool, now time.Time) (ReclassifyReport, []catalog.Doc) {
 	report := ReclassifyReport{Items: []ReclassifyHostDiff{}, Names: map[string]string{}}
 	var moved []catalog.Doc
 	for _, original := range hosts {

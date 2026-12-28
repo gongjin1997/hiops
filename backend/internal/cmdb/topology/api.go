@@ -3,6 +3,7 @@ package topology
 
 import (
 	"database/sql"
+	"hiops/internal/envapi"
 	"maps"
 	"net/http"
 	"slices"
@@ -16,7 +17,7 @@ import (
 )
 
 // API 提供业务拓扑接口。
-type API struct{ catalog.API }
+type API struct{ envapi.API }
 
 // Register 注册业务拓扑接口。
 func (a API) Register(m *http.ServeMux) {
@@ -51,7 +52,7 @@ type CMDBTopologyUpdateRequest struct {
 }
 
 func init() {
-	c := catalog.NewContract("cmdb_topology_v1", CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{}, CMDBTopologyUpdateRequest{}, CMDBTopologyPage{})
+	c := envapi.NewContract("cmdb_topology_v1", CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{}, CMDBTopologyUpdateRequest{}, CMDBTopologyPage{})
 	for name := range c.Schemas {
 		schema, props := c.Schema(name)
 		schema["additionalProperties"] = false
@@ -90,7 +91,7 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
@@ -104,7 +105,7 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 	if !body.OK(w) {
 		return
 	}
-	node := CMDBTopologyNodeResult{CMDBTopologyNodeRequest: in, Meta: scope.Stamp(store.UID())}
+	node := CMDBTopologyNodeResult{CMDBTopologyNodeRequest: in, Meta: catalog.NewMeta(scope, store.UID())}
 	if (tree{scope}).write(w, r, func(tx *sql.Tx) error { return tree{scope}.create(r.Context(), tx, node) }) {
 		httpx.WriteJSON(w, http.StatusCreated, node)
 	}
@@ -115,7 +116,7 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}

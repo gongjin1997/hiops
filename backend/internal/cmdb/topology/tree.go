@@ -3,6 +3,7 @@ package topology
 import (
 	"context"
 	"database/sql"
+	"hiops/internal/envapi"
 	"net/http"
 	"strings"
 
@@ -12,11 +13,11 @@ import (
 )
 
 // tree 改动业务拓扑。改之前锁住目录，再查一遍环境和权限：排队期间环境可能停用，成员可能被移走。
-type tree struct{ catalog.Scope }
+type tree struct{ envapi.Scope }
 
 func (t tree) write(w http.ResponseWriter, r *http.Request, change func(*sql.Tx) error) bool {
 	return t.Write(w, r, "拓扑节点不存在", func(tx *sql.Tx) error {
-		if err := t.LockCatalog(r, tx, perm.PermCMDBAssetWrite); err != nil {
+		if err := catalog.LockCatalog(t.Scope, r, tx, perm.PermCMDBAssetWrite); err != nil {
 			return err
 		}
 		return change(tx)
@@ -24,7 +25,7 @@ func (t tree) write(w http.ResponseWriter, r *http.Request, change func(*sql.Tx)
 }
 
 func conflict(code, message string) error {
-	return catalog.Blocked{Gate: "topology", Code: code, Message: message}
+	return envapi.Blocked{Gate: "topology", Code: code, Message: message}
 }
 
 func badParent(message string) error {
@@ -73,7 +74,7 @@ func (t tree) update(ctx context.Context, tx *sql.Tx, id string, in CMDBTopology
 	if strings.ContainsRune(id, 0) {
 		return node, sql.ErrNoRows
 	}
-	node.Meta = t.Stamp(id)
+	node.Meta = catalog.NewMeta(t.Scope, id)
 	err = tx.QueryRowContext(ctx, `SELECT name,coalesce(parent_id,''),level,description FROM cmdb_topology_nodes
  WHERE app_id=$1 AND id=$2 FOR UPDATE`, t.App, id).Scan(&node.Name, &node.ParentID, &node.Level, &node.Description)
 	if err != nil {

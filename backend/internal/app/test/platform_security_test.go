@@ -507,7 +507,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 	}
 	want := []string{
 		"audit_platform_logs",
-		"config_master_data", "env_environments", "env_storages",
+		"env_environments", "env_storages",
 		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
 	}
 	if !slices.Equal(filled, want) {

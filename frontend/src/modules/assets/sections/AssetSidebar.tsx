@@ -149,7 +149,7 @@ export function AssetSidebar({ state, nodes }: { state: TreeState; nodes: NodeAc
       menu={(id) => {
         const item = tree.byKey.get(id)
         if (item?.resource)
-          return canMaintain && item.resource.appId !== 'cmdb_system'
+          return canMaintain
             ? [
                 {
                   key: 'maintain',
