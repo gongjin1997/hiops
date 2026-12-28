@@ -578,8 +578,13 @@ func TestZ6ProductionConfirmAcrossAllExecutionEndpointsPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open env %s: %v", eid, err)
 		}
-		if _, err := envDB.Exec(`WITH run AS (INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status) VALUES('run-'||$1::text,$1,'template','tpl-z6','admin','failed') RETURNING id)
-			INSERT INTO deploy_stacks(id,name,template_id,execution_run_id,created_at) SELECT 'stk-z6','stk-z6','tpl-z6',id,now() FROM run`, eid); err != nil {
+		if _, err := envDB.Exec(`WITH run AS (
+ INSERT INTO exec_runs(id,environment_id,kind,source_ref,actor,status,inputs_json)
+ VALUES('run-'||$1::text,$1,'template','tpl-z6','admin','failed',
+        '{"templateId":"tpl-z6","templateVersion":"one","templateRevision":"r1"}')
+ RETURNING id,actor,source_ref,inputs_json)
+ INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at)
+ SELECT 'stk-z6','stk-z6',source_ref,inputs_json->>'templateVersion',inputs_json->>'templateRevision',id,actor,now() FROM run`, eid); err != nil {
 			t.Fatal(err)
 		}
 	}
