@@ -194,7 +194,7 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		t.Fatalf("insert foreign appid host in envA schema: %v", err)
 	}
 
-	// 5. Same-name hosts in the same environment (legacy/migrated data cases):
+	// 5. Same-name hosts in the same environment:
 	//    (a) one retired row (+ retired node_agents at .140) and one active unenrolled row at .141 with identical host_name
 	//    (b) two active host ledger rows with identical host_name at .142 and .143
 	if _, err := envADB.Exec(`INSERT INTO cmdb_instances(kind, id, payload) VALUES
@@ -209,16 +209,18 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		t.Fatalf("insert retired node for same82-ret-row: %v", err)
 	}
 
-	// Create dynamic groups in envA & envB, plus a legacy groupName row in envA.
+	// Create groups in both environments.
 	createGroup := func(env, name, field, pattern string) string {
 		t.Helper()
 		var out struct {
 			ID string `json:"id"`
 		}
+		conditions := []map[string]string{}
+		if pattern != "" {
+			conditions = append(conditions, map[string]string{"field": field, "op": "contains", "value": pattern})
+		}
 		h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", env), map[string]any{
-			"name":         name,
-			"matchField":   field,
-			"matchPattern": pattern,
+			"name": name, "conditions": conditions,
 		}, http.StatusCreated, &out)
 		return out.ID
 	}
@@ -235,10 +237,6 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	gAll := createGroup(envA, "全部活跃主机", "hostName", "")
 	gSharedB := createGroup(envB, "同名跨环境B", "hostName", "dup82-shared")
 
-	if _, err := envADB.Exec(`INSERT INTO cmdb_dynamic_groups(id, payload) VALUES
-		('legacy-dg-82', jsonb_build_object('id','legacy-dg-82','groupName','遗留动态分组','appId',$1::text,'matchField','hostName','matchPattern','web82-one'))`, envA); err != nil {
-		t.Fatalf("insert legacy dynamic group: %v", err)
-	}
 	// Verify envB DB handle is distinct and unused foreign row stays in envB only.
 	var envBHostCount int
 	if err := envBDB.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1`, envB).Scan(&envBHostCount); err != nil || envBHostCount != 2 {
@@ -299,13 +297,7 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	assertEqual("foreign appid host excluded in shared schema", matchedOf(groupsA, gForeign), []string{})
 	assertEqual("same-name retired+active keeps active only", matchedOf(groupsA, gSameRetAct), []string{"same82-ret-act"})
 	assertEqual("same-name two active ledger rows keep count parity", matchedOf(groupsA, gSameTwoAct), []string{"same82-two-active", "same82-two-active"})
-	assertEqual("matchField=address matches host_innerip", matchedOf(groupsA, gAddr), []string{"web82-one"})
-
-	legacyDG := groupsA["legacy-dg-82"]
-	if legacyDG == nil || legacyDG["name"] != "遗留动态分组" {
-		t.Fatalf("expected legacy dynamic group name compatibility, got %#v", legacyDG)
-	}
-	assertEqual("legacy dynamic group matchedHosts", matchedOf(groupsA, "legacy-dg-82"), []string{"web82-one"})
+	assertEqual("address matches host_innerip", matchedOf(groupsA, gAddr), []string{"web82-one"})
 
 	// Exact parity with GET /api/v1/environments/{envA}/hosts filtered by lifecycleStatus != "retired".
 	var hostList struct {
@@ -335,7 +327,7 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		}
 		return strings.Compare(a, b)
 	})
-	assertEqual("empty pattern matches exact non-retired host ledger set from GET /hosts", matchedOf(groupsA, gAll), expectedActive)
+	assertEqual("empty conditions match exact non-retired host ledger set from GET /hosts", matchedOf(groupsA, gAll), expectedActive)
 
 	// Confirm unenrolled matched hosts are NOT enrolled in /nodes (execution eligibility untouched).
 	var nodeList struct {
@@ -403,9 +395,8 @@ FROM generate_series(1, 10000) i ORDER BY i`, envID); err != nil {
 			ID string `json:"id"`
 		}
 		h.API(http.MethodPost, prefix+"/cmdb/dynamic-groups", map[string]any{
-			"name":         name,
-			"matchField":   "hostName",
-			"matchPattern": pattern,
+			"name":       name,
+			"conditions": []map[string]string{{"field": "hostName", "op": "contains", "value": pattern}},
 		}, http.StatusCreated, &out)
 		return out.ID
 	}

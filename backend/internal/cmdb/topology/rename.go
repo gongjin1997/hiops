@@ -217,9 +217,7 @@ const trimCharacters = " \t\r\n\v\f\u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2
 // $3 是名称，$4 是要去掉的空白。
 const (
 	namedCondition = `c->>'field'='topologyNode' AND lower(btrim(c->>'value',$4)) IN (SELECT lower(v) FROM unnest($3::text[]) v)`
-	namedGroup     = `payload->>'matchField' IN ('topologyNode','topology_node','businessGroup','business_group')
-  AND lower(btrim(payload->>'matchPattern',$4)) IN (SELECT lower(v) FROM unnest($3::text[]) v)
-  OR EXISTS(SELECT 1 FROM jsonb_path_query(payload,'$.conditions[*]') AS q(c) WHERE ` + namedCondition + `)`
+	namedGroup     = `EXISTS(SELECT 1 FROM jsonb_path_query(payload,'$.conditions[*]') AS q(c) WHERE ` + namedCondition + `)`
 )
 
 // Return only the category, never the matching host, rule or another row's contents.

@@ -212,11 +212,6 @@ func Owned(payload, app, env string) string {
 	}, " AND ")
 }
 
-// Visible 是“当前应用看得到这条记录”的条件：自己的、没写归属的。
-func Visible(payload, app string) string {
-	return "COALESCE(NULLIF(" + payload + "->>'appid',''),NULLIF(" + payload + "->>'appId',''),'') IN (''," + app + ")"
-}
-
 // Contract 登记一组接口的请求和响应结构。
 type Contract struct {
 	Name    string

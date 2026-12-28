@@ -39,9 +39,7 @@ export const deleteProcess = (env: string, id: string) =>
 
 export type DynamicGroup = CMDBDynamicGroupResult
 export type GroupCondition = CMDBGroupCondition
-export type DynamicGroupInput = Required<
-  Pick<CMDBDynamicGroupRequest, 'name' | 'description' | 'conditions'>
->
+export type DynamicGroupInput = Required<CMDBDynamicGroupRequest>
 
 export const useDynamicGroups = (env: string, enabled = true) =>
   useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d), enabled })

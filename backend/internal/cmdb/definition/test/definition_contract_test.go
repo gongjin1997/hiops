@@ -12,8 +12,6 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-var definitionMatchFields = []string{"", "hostName", "host_name", "address", "host_innerip", "regionCode", "region_code", "regionName", "region_name", "securityZoneName", "group_name", "businessGroup", "business_group", "topologyNode", "topology_node", "lifecycleStatus", "lifecycle_status"}
-
 func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Document) {
 	t.Helper()
 	const base = "/environments/{environment}/cmdb/"
@@ -65,13 +63,17 @@ func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi
 	}
 	for model, labels := range map[string]map[string]string{
 		"CMDBProcess":      {"name": "进程名称", "processName": "进程名", "port": "端口", "workDir": "工作目录", "hostIds": "主机编号列表", "hostNames": "主机名列表"},
-		"CMDBDynamicGroup": {"name": "分组名称", "conditions": "条件", "matchField": "匹配字段", "matchPattern": "匹配值", "description": "说明"},
+		"CMDBDynamicGroup": {"name": "分组名称", "conditions": "条件", "description": "说明"},
 	} {
 		input := doc.Components.Schemas[model+"Request"].(definitionDoc)
 		props := input["properties"].(definitionDoc)
 		required, _ := json.Marshal(input["required"])
-		if string(required) != `["name"]` || len(props) != len(labels) || input["additionalProperties"] != false {
-			t.Fatal("request field set or optionality")
+		want := `["name"]`
+		if model == "CMDBDynamicGroup" {
+			want = `["name","conditions"]`
+		}
+		if string(required) != want || len(props) != len(labels) || input["additionalProperties"] != false {
+			t.Fatalf("%s request fields=%d required=%s", model, len(props), required)
 		}
 		for key, label := range labels {
 			if props[key].(definitionDoc)["title"] != label {
@@ -98,10 +100,7 @@ func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi
 				t.Fatal("host list contract")
 			}
 		} else {
-			field := props["matchField"].(definitionDoc)
-			raw, _ := json.Marshal(field["enum"])
-			want, _ := json.Marshal(definitionMatchFields)
-			if string(raw) != string(want) || field["default"] != "hostName" || result["conditions"] == nil || result["matchedHostIds"] == nil || result["matchField"] != nil {
+			if props["conditions"] == nil || result["conditions"] == nil || result["matchedHostIds"] == nil {
 				t.Fatal("match field contract")
 			}
 		}

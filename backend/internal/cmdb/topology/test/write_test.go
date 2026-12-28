@@ -188,7 +188,7 @@ func TestTopologyWriteReferencesPostgres(t *testing.T) {
 	})
 	t.Run("dynamic-criterion", func(t *testing.T) {
 		topoSeed(t, h, "criterion", nil)
-		topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('filter',jsonb_build_object('id','filter','appid',$1::text,'matchField','businessGroup','matchPattern','name-criterion'))`, app)
+		topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('filter',jsonb_build_object('id','filter','appid',$1::text,'conditions','[{"field":"topologyNode","op":"equals","value":"name-criterion"}]'::jsonb))`, app)
 		denyRemoval(t, h, "criterion", "topology_referenced")
 	})
 	t.Run("snake-parent", func(t *testing.T) {

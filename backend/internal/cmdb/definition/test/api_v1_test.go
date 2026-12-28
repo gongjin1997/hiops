@@ -65,9 +65,8 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 		ID string `json:"id"`
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), map[string]any{
-		"name":         "样例节点分组",
-		"matchField":   "hostName",
-		"matchPattern": "sample-node",
+		"name":       "样例节点分组",
+		"conditions": []map[string]string{{"field": "hostName", "op": "contains", "value": "sample-node"}},
 	}, http.StatusCreated, &dg)
 	// Before the node is registered in the host ledger, dynamic groups must not pull orphan node_agents.
 	respBefore := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), nil, nil)

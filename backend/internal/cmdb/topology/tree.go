@@ -180,9 +180,7 @@ const referenceSQL = `SELECT
   OR (kind IN ('cmdb_m_biz_t','cmdb_m_set_t','cmdb_m_module_t') AND (
       id=ANY($3) OR payload->>'inst_id'=ANY($3) OR payload->>'belong'=ANY($3) OR payload->>'native_group_id'=ANY($3)))))
  OR EXISTS(SELECT 1 FROM cmdb_dynamic_groups WHERE ` + referenceScope + ` AND
-   (payload->>'businessId'=ANY($3) OR (payload->>'matchField' IN ('topologyNode','topology_node','businessGroup','business_group')
-   AND lower(btrim(payload->>'matchPattern')) IN (SELECT lower(v) FROM unnest($4::text[]) v))
-   OR EXISTS(SELECT 1 FROM jsonb_path_query(payload,'$.conditions[*]') AS q(c) WHERE c->>'field'='topologyNode'
+   (payload->>'businessId'=ANY($3) OR EXISTS(SELECT 1 FROM jsonb_path_query(payload,'$.conditions[*]') AS q(c) WHERE c->>'field'='topologyNode'
     AND lower(btrim(c->>'value')) IN (SELECT lower(v) FROM unnest($4::text[]) v))))
  OR EXISTS(SELECT 1 FROM cmdb_topology_nodes WHERE ` + referenceScope + ` AND (payload ? 'child' OR payload ? 'children')
    AND EXISTS(SELECT 1 FROM jsonb_path_query(jsonb_build_array(payload->'child',payload->'children'),

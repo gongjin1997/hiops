@@ -28,11 +28,9 @@ type CMDBGroupCondition struct {
 
 // CMDBDynamicGroupRequest 描述一个动态分组。成员每次按条件现算，不存名单。
 type CMDBDynamicGroupRequest struct {
-	Name         string               `json:"name" label:"分组名称" required:"true" minLength:"1" pattern:"\\S"`
-	Conditions   []CMDBGroupCondition `json:"conditions" label:"条件" desc:"最多 10 个，要同时满足；省略时用 matchField 和 matchPattern"`
-	MatchField   string               `json:"matchField" label:"匹配字段" desc:"兼容只有一个条件的旧调用；留空按主机名匹配"`
-	MatchPattern string               `json:"matchPattern" label:"匹配值" desc:"兼容只有一个条件的旧调用；忽略大小写的包含匹配，留空匹配全部有效主机"`
-	Description  string               `json:"description" label:"说明"`
+	Name        string               `json:"name" label:"分组名称" required:"true" minLength:"1" pattern:"\\S"`
+	Conditions  []CMDBGroupCondition `json:"conditions" label:"条件" desc:"最多 10 个，要同时满足。空数组表示全部有效主机" required:"true"`
+	Description string               `json:"description" label:"说明"`
 }
 
 // CMDBDynamicGroupResult 是一个动态分组和它现在匹配到的主机。
@@ -107,22 +105,6 @@ var fields = map[string]field{
 	},
 }
 
-// legacyFields 是旧调用和旧记录里的字段名。
-var legacyFields = map[string]string{
-	"hostName": "hostName", "host_name": "hostName", "address": "address", "host_innerip": "address",
-	"regionCode": "region", "region_code": "region", "regionName": "region", "region_name": "region",
-	"securityZoneName": "securityZone", "group_name": "securityZone",
-	"businessGroup": "topologyNode", "business_group": "topologyNode", "topologyNode": "topologyNode", "topology_node": "topologyNode",
-	"lifecycleStatus": "lifecycleStatus", "lifecycle_status": "lifecycleStatus",
-}
-
-func legacyFieldNames() []string {
-	return []string{
-		"hostName", "host_name", "address", "host_innerip", "regionCode", "region_code", "regionName", "region_name",
-		"securityZoneName", "group_name", "businessGroup", "business_group", "topologyNode", "topology_node", "lifecycleStatus", "lifecycle_status",
-	}
-}
-
 func (c CMDBGroupCondition) holds(h host.HostAssetView, nodes topology.Directory) bool {
 	read := fields[c.Field]
 	if read == nil {
@@ -134,7 +116,7 @@ func (c CMDBGroupCondition) holds(h host.HostAssetView, nodes topology.Directory
 		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(strings.ToLower(text), value) })
 	}
 	equal := slices.Contains(refs, c.Value) && c.Value != "" || slices.ContainsFunc(texts, func(text string) bool { return strings.ToLower(text) == value })
-	return equal == (c.Op == "equals")
+	return c.Op == "equals" && equal || c.Op == "notEquals" && !equal
 }
 
 // members 是分组能从里面挑的主机：在用的，按主机名排好。
@@ -175,22 +157,26 @@ func (g storedGroup) describe(m members) CMDBDynamicGroupResult {
 }
 
 func readConditions(body *httpx.JSONObject) []CMDBGroupCondition {
-	raw, _ := body.Value("conditions")
-	conditions := []CMDBGroupCondition{}
-	if body.Bad("conditions") || httpx.JSONNull(raw) {
-		return conditions
+	raw, present := body.Value("conditions")
+	if body.Bad("conditions") {
+		return nil
+	}
+	if !present || httpx.JSONNull(raw) {
+		body.Reject("conditions", "请提供条件数组，选择全部有效主机时传空数组")
+		return nil
 	}
 	var items []json.RawMessage
 	if json.Unmarshal(raw, &items) != nil {
 		body.Reject("conditions", "条件须为数组")
-		return conditions
+		return nil
 	}
 	if len(items) > maxConditions {
 		body.Reject("conditions", fmt.Sprintf("条件最多 %d 个", maxConditions))
-		return conditions
+		return nil
 	}
+	conditions := make([]CMDBGroupCondition, len(items))
 	for i, item := range items {
-		conditions = append(conditions, readCondition(body, fmt.Sprintf("conditions[%d]", i), item))
+		conditions[i] = readCondition(body, fmt.Sprintf("conditions[%d]", i), item)
 	}
 	return conditions
 }
@@ -230,15 +216,6 @@ func readCondition(body *httpx.JSONObject, at string, raw json.RawMessage) (c CM
 	return c
 }
 
-// legacyCondition 把旧的单条件写法换成条件列表。值为空匹配全部主机，所以没有条件。
-// 旧记录里不认识的字段名匹配不到任何主机，不能当成“没有条件”放宽到全部。
-func legacyCondition(name, pattern string) []CMDBGroupCondition {
-	if pattern == "" {
-		return []CMDBGroupCondition{}
-	}
-	return []CMDBGroupCondition{{Field: legacyFields[cmp.Or(name, "hostName")], Op: "contains", Value: pattern}}
-}
-
 func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
@@ -250,18 +227,8 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	id, status := target(r, body)
 	in := storedGroup{Name: body.Label("name", "动态分组名称", true), Conditions: readConditions(body), Meta: scope.Stamp(id)}
-	name := body.Label("matchField", "匹配字段", false)
-	if legacyFields[cmp.Or(name, "hostName")] == "" {
-		body.Reject("matchField", "请选择支持的主机台账字段")
-	}
-	pattern := body.Label("matchPattern", "匹配值", false)
 	in.Description = body.Label("description", "说明", false)
-	if raw, written := body.Value("conditions"); !written || httpx.JSONNull(raw) {
-		in.Conditions = legacyCondition(name, pattern)
-	} else if name != "" || pattern != "" {
-		body.Reject("conditions", "conditions 和 matchField、matchPattern 只能写一种")
-	}
-	body.Only("name", "conditions", "matchField", "matchPattern", "description")
+	body.Only("name", "conditions", "description")
 	if !body.OK(w) {
 		return
 	}
@@ -305,32 +272,30 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 
 // GroupHosts 查出环境里每个动态分组现在匹配到的主机名，键是分组编号。部署规划按它决定装到哪些主机。
 func GroupHosts(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (map[string][]string, error) {
-	docs, _, err := groups.rows(ctx, tx, scope, catalog.Visible("payload", "$1"), 0, 0)
-	if err != nil {
-		return nil, err
-	}
-	m, err := loadMembers(ctx, tx, scope)
+	docs, m, err := groupMembers(ctx, tx, scope)
 	if err != nil {
 		return nil, err
 	}
 	hosts := make(map[string][]string, len(docs))
 	for _, doc := range docs {
-		_, hosts[doc.id] = m.match(readGroup(doc).Conditions)
+		_, hosts[doc.ID] = m.match(doc.Conditions)
 	}
 	return hosts, nil
 }
 
-func readGroup(doc document) storedGroup {
-	g := storedGroup{Name: catalog.FirstText(doc.payload, "name", "groupName"), Description: catalog.FirstText(doc.payload, "description"), Meta: doc.meta()}
-	if entries, ok := doc.payload["conditions"].([]any); ok {
-		raw, _ := json.Marshal(entries)
-		if json.Unmarshal(raw, &g.Conditions) != nil {
-			g.Conditions = []CMDBGroupCondition{{}} // 读不懂的条件匹配不到主机
-		}
-		return g
+func groupMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope) ([]storedGroup, members, error) {
+	docs, _, err := readDefinitions[storedGroup](ctx, q, scope, groups, 0, 0)
+	if err != nil || len(docs) == 0 {
+		return nil, members{}, err
 	}
-	g.Conditions = legacyCondition(catalog.FirstText(doc.payload, "matchField"), catalog.FirstText(doc.payload, "matchPattern"))
-	return g
+	// Only an explicit empty array can select every eligible host.
+	for _, doc := range docs {
+		if doc.Conditions == nil || len(doc.Conditions) > maxConditions {
+			return nil, members{}, fmt.Errorf("动态分组 %s 条件无效", doc.ID)
+		}
+	}
+	m, err := loadMembers(ctx, q, scope)
+	return docs, m, err
 }
 
 func (a API) listGroups(w http.ResponseWriter, r *http.Request) {
@@ -338,19 +303,14 @@ func (a API) listGroups(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	docs, total, err := groups.rows(r.Context(), scope.DB, scope, catalog.Visible("payload", "$1"), 0, 0)
+	docs, m, err := groupMembers(r.Context(), scope.DB, scope)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	m, err := loadMembers(r.Context(), scope.DB, scope)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	out := CMDBDynamicGroupList{Items: make([]CMDBDynamicGroupResult, len(docs)), Total: total}
+	out := CMDBDynamicGroupList{Items: make([]CMDBDynamicGroupResult, len(docs)), Total: len(docs)}
 	for i, doc := range docs {
-		out.Items[i] = readGroup(doc).describe(m)
+		out.Items[i] = doc.describe(m)
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
 }

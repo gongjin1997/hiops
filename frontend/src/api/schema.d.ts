@@ -309,10 +309,8 @@ export interface CMDBDynamicGroupPreviewRequest {
 }
 
 export interface CMDBDynamicGroupRequest {
-  conditions?: CMDBGroupCondition[];
+  conditions: CMDBGroupCondition[];
   description?: string;
-  matchField?: "" | "hostName" | "host_name" | "address" | "host_innerip" | "regionCode" | "region_code" | "regionName" | "region_name" | "securityZoneName" | "group_name" | "businessGroup" | "business_group" | "topologyNode" | "topology_node" | "lifecycleStatus" | "lifecycle_status";
-  matchPattern?: string;
   name: string;
 }
 

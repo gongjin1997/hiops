@@ -61,9 +61,6 @@ func init() {
 	}
 	_, process := c.Schema("CMDBProcessRequest")
 	process["port"].(map[string]any)["default"] = 0
-	_, group := c.Schema("CMDBDynamicGroupRequest")
-	match := group["matchField"].(map[string]any)
-	match["default"], match["enum"] = "hostName", append([]string{""}, legacyFieldNames()...)
 
 	for path, text := range map[string][3]string{
 		"models": {"CMDBModel",
@@ -73,7 +70,7 @@ func init() {
 			"登记一个进程和它应该跑在哪些主机上。主机用编号 hostIds 指定；兼容按主机名 hostNames 指定，对应不到主机的名称按文字保留。",
 			"按路径参数 {id} 更新进程，整条替换。记录不存在时返回 404，不会新建。"},
 		"dynamic-groups": {"CMDBDynamicGroup",
-			"新建动态分组。conditions 里的条件要同时满足；省略 conditions 时按兼容字段 matchField 包含 matchPattern 匹配。",
+			"新建动态分组。必须提供 conditions，所有条件同时满足才算匹配。空数组表示全部有效主机。",
 			"按路径参数 {id} 更新动态分组，整条替换。记录不存在时返回 404，不会新建。"},
 	} {
 		base := "/environments/{environment}/cmdb/" + path
@@ -87,6 +84,8 @@ func init() {
 }
 
 // kind 是一类定义：存在哪张表、叫什么、审计怎么记。
+const localDefinition = `payload->'appid'=to_jsonb($1::text)`
+
 type kind struct {
 	table, partition string // partition 是这张表里 kind 列的值，没有这一列的留空
 	label, action    string
@@ -113,7 +112,7 @@ func (k kind) where() string {
 // editable 是“这条记录归当前环境改”的条件，$1 应用，$2 环境。
 func (k kind) editable() string {
 	// 应用编号为空或者是系统应用时，谁的记录都分不清，一条也不给改。
-	where := k.where() + " AND $1 NOT IN ('','" + catalog.SystemApp + "') AND " + catalog.Owned("payload", "$1", "$2")
+	where := k.where() + " AND " + localDefinition + " AND $1 NOT IN ('','" + catalog.SystemApp + "') AND " + catalog.Owned("payload", "$1", "$2")
 	if k.guard != "" {
 		where += " AND " + k.guard
 	}
@@ -196,50 +195,36 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 	}
 }
 
-// document 是库里的一条定义，payload 按原样读出来，兼容旧字段名。
-type document struct {
-	id      string
-	payload map[string]any
-}
-
-func (d document) meta() catalog.Meta {
-	return catalog.Meta{ID: d.id, AppID: catalog.FirstText(d.payload, "appid", "appId"),
-		UpdatedBy: catalog.FirstText(d.payload, "updatedBy"), UpdatedAt: catalog.FirstText(d.payload, "updatedAt")}
-}
-
-func (d document) texts(key string) []string {
-	entries, _ := d.payload[key].([]any)
-	out := []string{}
-	for _, entry := range entries {
-		if text, ok := entry.(string); ok && strings.TrimSpace(text) != "" {
-			out = append(out, text)
+// readDefinitions 只读取当前应用的定义。整批读取时直接用行数，无需另外查询总数。
+func readDefinitions[T any](ctx context.Context, q catalog.Reader, scope catalog.Scope, k kind, size, offset int) (docs []T, total int, err error) {
+	visible := localDefinition
+	if k.table == modelKind.table {
+		visible = "(" + localDefinition + " OR payload->>'appid'='" + catalog.SystemApp + "')"
+	}
+	from := ` FROM ` + k.table + ` WHERE ` + k.where() + ` AND ` + visible
+	if size > 0 {
+		if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App).Scan(&total); err != nil {
+			return nil, 0, err
 		}
 	}
-	return out
-}
-
-// rows 按新旧顺序读出一页看得到的定义和总数。size 为 0 时全部读出来。
-func (k kind) rows(ctx context.Context, q catalog.Reader, scope catalog.Scope, visible string, size, offset int) (docs []document, total int, err error) {
-	from := ` FROM ` + k.table + ` WHERE ` + k.where() + ` AND ` + visible
-	if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	rows, err := q.QueryContext(ctx, `SELECT id,payload`+from+` ORDER BY seq DESC LIMIT NULLIF($2,0) OFFSET $3`, scope.App, size, offset)
+	rows, err := q.QueryContext(ctx, `SELECT payload`+from+` ORDER BY seq DESC LIMIT NULLIF($2,0) OFFSET $3`, scope.App, size, offset)
 	if err != nil {
 		return nil, 0, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var doc document
+		var doc T
 		var raw []byte
-		if err = rows.Scan(&doc.id, &raw); err != nil {
+		if err = rows.Scan(&raw); err != nil {
 			return nil, 0, err
 		}
-		// 内容坏了的行照样列出来，只是没有名称，方便发现和删除。
-		if json.Unmarshal(raw, &doc.payload) != nil || doc.payload == nil {
-			doc.payload = map[string]any{}
+		if err = json.Unmarshal(raw, &doc); err != nil {
+			return nil, 0, err
 		}
 		docs = append(docs, doc)
+	}
+	if size == 0 {
+		total = len(docs)
 	}
 	return docs, total, rows.Err()
 }

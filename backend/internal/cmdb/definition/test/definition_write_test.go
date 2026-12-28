@@ -74,11 +74,19 @@ func assertDefinitionFields(t *testing.T, out definitionDoc, want ...string) {
 	}
 }
 
+func definitionInput(resource, name string) definitionDoc {
+	in := definitionDoc{"name": name}
+	if resource == "dynamic-groups" {
+		in["conditions"] = texts()
+	}
+	return in
+}
+
 func TestCMDBDefinitionRejectedWritesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	for _, resource := range []string{"processes", "dynamic-groups"} {
 		base := definitionURL(h.EnvID, resource)
-		good := definitionCall(t, h, "POST", base, definitionDoc{"name": "保留记录"}, 201)
+		good := definitionCall(t, h, "POST", base, definitionInput(resource, "保留记录"), 201)
 		id := good["id"].(string)
 		state := definitionState(t, h.EnvDB(), h.EnvID)
 		reject := func(method, path string, in any, status int, fields ...string) {
@@ -96,24 +104,27 @@ func TestCMDBDefinitionRejectedWritesPostgres(t *testing.T) {
 			if method == "PUT" {
 				path += "/" + id
 			}
-			reject(method, path, definitionDoc{}, 422, "name")
 			if resource == "processes" {
+				reject(method, path, definitionDoc{}, 422, "name")
 				reject(method, path, definitionDoc{"name": "　 ", "port": 65536, "hostNames": []string{"ok", " ", "private-marker\x00"}, "workDir": "private-marker\x00", "processName": "private-marker\x00"}, 422, "name", "processName", "port", "workDir", "hostNames[1]", "hostNames[2]")
 				reject(method, path, definitionDoc{"name": "private-marker", "port": -1}, 422, "port")
 				reject(method, path, definitionDoc{"name": "private-marker", "port": 1.5}, 422, "port")
 				reject(method, path, definitionDoc{"name": "private-marker", "hostNames": "host"}, 422, "hostNames")
 			} else {
-				reject(method, path, definitionDoc{"name": " ", "matchField": "private-marker", "matchPattern": "private-marker\x00", "description": "private-marker\x00"}, 422, "name", "matchField", "matchPattern", "description")
-				reject(method, path, definitionDoc{"name": "正常", "matchField": "private-marker"}, 422, "matchField")
-				reject(method, path, definitionDoc{"name": "private-marker", "matchField": 1}, 422, "matchField")
+				reject(method, path, definitionDoc{}, 422, "name", "conditions")
+				reject(method, path, definitionDoc{"name": "有效", "conditions": nil}, 422, "conditions")
+				reject(method, path, definitionDoc{"name": "有效", "matchField": "hostName", "matchPattern": "x"}, 422, "conditions", "matchField", "matchPattern")
+				reject(method, path, definitionDoc{"name": "有效", "conditions": texts(), "description": "private-marker\x00"}, 422, "description")
 			}
 			for _, key := range []string{"id", "appid", "appId", "projectId", "envId", "updatedBy", "updatedAt", "matchedHosts"} {
-				reject(method, path, definitionDoc{"name": "保留记录", key: "private-marker"}, 422, key)
+				in := definitionInput(resource, "保留记录")
+				in[key] = "private-marker"
+				reject(method, path, in, 422, key)
 			}
 			reject(method, path, definitionDoc{"name": strings.Repeat("z", 64<<10)}, 400)
 			reject(method, path, nil, 400)
 		}
-		reject("PUT", base+"/%20", definitionDoc{"name": "private-marker"}, 422, "id")
+		reject("PUT", base+"/%20", definitionInput(resource, "private-marker"), 422, "id")
 	}
 	t.Log("four writes rejected semantic, malformed, oversized and identity inputs with unchanged documents and success audits")
 }
@@ -269,20 +280,19 @@ func encode(t *testing.T, value any) []byte {
 func TestCMDBDynamicGroupWritesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	groups := definitionURL(h.EnvID, "dynamic-groups")
-	g := definitionCall(t, h, "POST", groups, definitionDoc{"name": " 业务分组 ", "matchField": "  "}, 201)
+	g := definitionCall(t, h, "POST", groups, definitionInput("dynamic-groups", " 业务分组 "), 201)
 	if g["name"] != "业务分组" || !reflect.DeepEqual(g["conditions"], texts()) || g["description"] != "" {
 		t.Fatalf("group defaults %v", g)
 	}
 	assertDefinitionSaved(t, h, "dynamic-groups", g, 1)
 	path := groups + "/" + g["id"].(string)
-	// 旧的单条件写法，每个字段名都还认。
-	for i, field := range definitionMatchFields {
-		g = definitionCall(t, h, "PUT", path, definitionDoc{"name": "业务分组", "matchField": field, "matchPattern": " [Ab].* ", "description": " 说明 "}, 200)
-		conditions := g["conditions"].([]any)
-		if len(conditions) != 1 || conditions[0].(definitionDoc)["op"] != "contains" || conditions[0].(definitionDoc)["value"] != "[Ab].*" || g["description"] != "说明" {
-			t.Fatalf("legacy field %q became %v", field, g)
-		}
-		assertDefinitionSaved(t, h, "dynamic-groups", g, i+2)
+	g = definitionCall(t, h, "PUT", path, definitionDoc{"name": "业务分组", "conditions": []definitionDoc{{"field": "hostName", "op": "contains", "value": " [Ab].* "}}, "description": " 说明 "}, 200)
+	if g["description"] != "说明" || g["conditions"].([]any)[0].(definitionDoc)["value"] != "[Ab].*" {
+		t.Fatal(g)
+	}
+	assertDefinitionSaved(t, h, "dynamic-groups", g, 2)
+	for _, input := range []definitionDoc{{}, {"conditions": nil}, {"conditions": "wrong"}, {"conditions": make([]any, 11)}} {
+		assertDefinitionFields(t, definitionCall(t, h, "POST", groups+"/preview", input, 422), "conditions")
 	}
 	for _, bad := range []struct {
 		condition any
@@ -298,8 +308,8 @@ func TestCMDBDynamicGroupWritesPostgres(t *testing.T) {
 	} {
 		assertDefinitionFields(t, definitionCall(t, h, "PUT", path, definitionDoc{"name": "业务分组", "conditions": []any{bad.condition}}, 422), bad.field)
 	}
-	assertDefinitionFields(t, definitionCall(t, h, "PUT", path, definitionDoc{"name": "业务分组", "conditions": texts(), "matchField": "hostName"}, 422), "conditions")
-	definitionCall(t, h, "PUT", groups+"/missing", definitionDoc{"name": "业务分组"}, 404)
+	assertDefinitionFields(t, definitionCall(t, h, "PUT", path, definitionDoc{"name": "业务分组", "conditions": texts(), "matchField": "hostName"}, 422), "matchField")
+	definitionCall(t, h, "PUT", groups+"/missing", definitionInput("dynamic-groups", "业务分组"), 404)
 }
 
 func TestCMDBDynamicGroupConditionsPostgres(t *testing.T) {
@@ -413,15 +423,15 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 			setLevel("manage")
 		}
 		url := definitionURL(h.EnvID, resource)
-		doc := definitionCall(t, &user, "POST", url, definitionDoc{"name": "本人登记"}, 201)
+		doc := definitionCall(t, &user, "POST", url, definitionInput(resource, "本人登记"), 201)
 		id := doc["id"].(string)
 		// The same record key in a different authorized schema is independent.
 		copyDefinition(t, a, b, resource, id, other.EnvServer().LegacyAppID())
-		remote := definitionCall(t, &other, "PUT", definitionURL(other.EnvID, resource)+"/"+id, definitionDoc{"name": "另一环境"}, 200)
+		remote := definitionCall(t, &other, "PUT", definitionURL(other.EnvID, resource)+"/"+id, definitionInput(resource, "另一环境"), 200)
 		assertDefinitionSaved(t, &other, resource, remote, 1)
 		beforeB := definitionState(t, b, other.EnvID)
 		headers := map[string]string{"X-User-Id": "private-marker", "X-Project-Id": other.EnvID}
-		res := user.DoRaw("PUT", url+"/"+id, definitionDoc{"name": "本人登记"}, headers)
+		res := user.DoRaw("PUT", url+"/"+id, definitionInput(resource, "本人登记"), headers)
 		var updated definitionDoc
 		err := json.NewDecoder(res.Body).Decode(&updated)
 		res.Body.Close()
@@ -458,7 +468,7 @@ func copyDefinition(t *testing.T, from, to *sql.DB, resource, id, app string) {
 	}
 }
 
-func TestCMDBDefinitionLegacyOwnershipPostgres(t *testing.T) {
+func TestCMDBDefinitionOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	for _, resource := range []string{"processes", "dynamic-groups"} {
@@ -466,12 +476,13 @@ func TestCMDBDefinitionLegacyOwnershipPostgres(t *testing.T) {
 		if resource == "dynamic-groups" {
 			insert = `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES($1,$2::jsonb)`
 		}
-		for _, key := range []string{"appid", "appId", "envId", "environmentId", "projectId", "local", "legacy"} {
-			doc := definitionDoc{"id": key, "name": "旧记录"}
+		for _, key := range []string{"appid", "appId", "envId", "environmentId", "projectId", "local", "missing"} {
+			doc := definitionInput(resource, "归属核对")
+			doc["id"] = key
 			switch key {
 			case "local":
-				doc["appId"] = h.EnvServer().LegacyAppID()
-			case "legacy":
+				doc["appid"] = h.EnvServer().LegacyAppID()
+			case "missing":
 			default:
 				doc["appid"] = h.EnvServer().LegacyAppID()
 				doc[key] = "foreign"
@@ -485,11 +496,11 @@ func TestCMDBDefinitionLegacyOwnershipPostgres(t *testing.T) {
 			}
 			before := definitionState(t, db, h.EnvID)
 			path := definitionURL(h.EnvID, resource) + "/" + key
-			if key == "local" || key == "legacy" {
-				saved := definitionCall(t, h, "PUT", path, definitionDoc{"name": "更新记录"}, 200)
+			if key == "local" {
+				saved := definitionCall(t, h, "PUT", path, definitionInput(resource, "更新记录"), 200)
 				assertDefinitionSaved(t, h, resource, saved, 1)
 			} else {
-				definitionCall(t, h, "PUT", path, definitionDoc{"name": "private-marker"}, 404)
+				definitionCall(t, h, "PUT", path, definitionInput(resource, "private-marker"), 404)
 				if before != definitionState(t, db, h.EnvID) {
 					t.Fatal("foreign owner overwritten")
 				}

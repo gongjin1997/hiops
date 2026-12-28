@@ -184,7 +184,7 @@ func TestTopologyRenameAssociationsPostgres(t *testing.T) {
 	renameReject(t, h, twin, topologyDoc{"name": "free", "expectedName": "twin"}, 409, "topology_name_referenced")
 	id := addTopo(t, h, "original", "")
 	topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','host','{"id":"host","service_group":[{"group_name":"legacy-group"}]}');
- INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('d','{"id":"d","matchField":"businessGroup","matchPattern":"DYNAMIC"}'),
+ INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('d','{"id":"d","conditions":[{"field":"topologyNode","op":"contains","value":"DYNAMIC"}]}'),
  ('c','{"id":"c","conditions":[{"field":"topologyNode","op":"contains","value":"Condition"}]}')`)
 	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node) VALUES('r',$1,'private-marker','regional'),('r2','main','r2','other-env')`, h.EnvID)
 	for _, name := range []string{"condition", "legacy-group", "dynamic", "regional"} {

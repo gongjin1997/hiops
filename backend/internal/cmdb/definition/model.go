@@ -166,8 +166,7 @@ func fieldsOf(model any, keys ...string) []CMDBModelField {
 
 var (
 	builtinCodes  = slices.Sorted(maps.Keys(builtins))
-	editableModel = `payload->>'appid'=$1 AND payload->>'code' NOT IN ('` + strings.Join(builtinCodes, `','`) + `')`
-	visibleModel  = `payload->>'appid' IN ('` + catalog.SystemApp + `',$1)`
+	editableModel = `payload->>'code' NOT IN ('` + strings.Join(builtinCodes, `','`) + `')`
 )
 
 func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
@@ -232,25 +231,21 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out CMDBModelList, err error) {
-	docs, total, err := modelKind.rows(ctx, scope.DB, scope, visibleModel, size, offset)
+	docs, total, err := readDefinitions[CMDBModelResult](ctx, scope.DB, scope, modelKind, size, offset)
 	if err != nil {
 		return out, err
 	}
-	counted, err := count(ctx, scope)
-	if err != nil {
-		return out, err
+	var counted tally
+	if slices.ContainsFunc(docs, func(m CMDBModelResult) bool { return m.AppID == catalog.SystemApp }) {
+		if counted, err = count(ctx, scope); err != nil {
+			return out, err
+		}
 	}
 	out = CMDBModelList{Items: make([]CMDBModelItem, len(docs)), Total: total}
 	for i, doc := range docs {
-		d := catalog.Doc(doc.payload)
 		item := CMDBModelItem{
-			CMDBModelResult: CMDBModelResult{
-				CMDBModelRequest: CMDBModelRequest{
-					Code: d.Str("code"), Name: d.Str("name"), GroupName: d.Str("groupName"), Description: d.Str("description"),
-				},
-				Meta: doc.meta(),
-			},
-			Fields: []CMDBModelField{}, Relations: []CMDBModelRelation{},
+			CMDBModelResult: doc,
+			Fields:          []CMDBModelField{}, Relations: []CMDBModelRelation{},
 		}
 		if known, ok := builtins[item.Code]; ok && item.AppID == catalog.SystemApp {
 			instances := known.count(counted)
@@ -263,7 +258,7 @@ func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out 
 
 func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
 	if err = scope.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_instances WHERE kind=$2 AND payload->>'appid'=$1),
- (SELECT count(*) FROM `+processes.table+` WHERE `+processes.where()+` AND `+catalog.Visible("payload", "$1")+`)`, scope.App, catalog.HostKind).Scan(&t.hosts, &t.processes); err != nil {
+ (SELECT count(*) FROM `+processes.table+` WHERE `+processes.where()+` AND `+localDefinition+`)`, scope.App, catalog.HostKind).Scan(&t.hosts, &t.processes); err != nil {
 		return t, err
 	}
 	if t.nodes, err = topology.Load(ctx, scope.DB, scope.Env, scope.App); err != nil {

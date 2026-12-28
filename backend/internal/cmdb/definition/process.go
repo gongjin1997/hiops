@@ -207,7 +207,7 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 }
 
 func processPage(ctx context.Context, scope catalog.Scope, size, offset int) (out CMDBProcessList, err error) {
-	stored, total, err := readProcesses(ctx, scope.DB, scope, size, offset)
+	stored, total, err := readDefinitions[storedProcess](ctx, scope.DB, scope, processes, size, offset)
 	if err != nil {
 		return out, err
 	}
@@ -218,19 +218,6 @@ func processPage(ctx context.Context, scope catalog.Scope, size, offset int) (ou
 	out.Total = total
 	out.Items, err = describe(ctx, scope.DB, book, stored)
 	return out, err
-}
-
-func readProcesses(ctx context.Context, q catalog.Reader, scope catalog.Scope, size, offset int) ([]storedProcess, int, error) {
-	docs, total, err := processes.rows(ctx, q, scope, catalog.Visible("payload", "$1"), size, offset)
-	stored := make([]storedProcess, len(docs))
-	for i, doc := range docs {
-		stored[i] = storedProcess{
-			Name: catalog.FirstText(doc.payload, "name"), ProcessName: catalog.FirstText(doc.payload, "processName"),
-			Port: int(catalog.HostInt64(doc.payload["port"])), WorkDir: catalog.FirstText(doc.payload, "workDir"),
-			HostIDs: doc.texts("hostIds"), HostNames: doc.texts("hostNames"), Meta: doc.meta(),
-		}
-	}
-	return stored, total, err
 }
 
 // describe 把登记对到现在的主机上，并核对主机上有没有这个进程在跑。
