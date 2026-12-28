@@ -18,6 +18,7 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
+	"hiops/internal/store"
 )
 
 const maxOps = 64
@@ -112,7 +113,7 @@ func (d *opsDraft) commands(rows []contract.StackOpsCommand) {
 		cmd := &rows[i]
 		prefix := fmt.Sprintf("commands[%d]", i)
 		if cmd.ID == "" {
-			cmd.ID = contract.UUID()
+			cmd.ID = store.UID()
 		}
 		cmd.CommandName = d.name(prefix+".commandName", cmd.CommandName, seen)
 		d.timeout(prefix+".timeoutSeconds", &cmd.TimeoutSeconds, 300, 86400)
@@ -149,7 +150,7 @@ func (d *opsDraft) checks(rows []contract.StackOpsCheck) {
 		chk := &rows[i]
 		prefix := fmt.Sprintf("statusChecks[%d]", i)
 		if chk.ID == "" {
-			chk.ID = contract.UUID()
+			chk.ID = store.UID()
 		}
 		chk.Name = d.name(prefix+".name", chk.Name, seen)
 		d.timeout(prefix+".timeoutSeconds", &chk.TimeoutSeconds, 15, 120)

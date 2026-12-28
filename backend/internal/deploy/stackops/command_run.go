@@ -20,21 +20,6 @@ import (
 	"hiops/internal/store"
 )
 
-type commandRequest struct {
-	JobID       string
-	Actor       string
-	StackID     string
-	CommandName string
-	Targets     []stack.CheckMember
-	ExecUser    string
-	ScriptID    string
-	ScriptType  string
-	Script      string
-	Digest      string
-	Parameters  map[string]string
-	TimeoutSec  int
-}
-
 func (s *Service) runStackCommand(
 	w http.ResponseWriter,
 	r *http.Request,
@@ -85,8 +70,8 @@ func (s *Service) runStackCommand(
 		paramRulesRaw  []byte
 		registryRev    int64
 	)
-	err = tx.QueryRowContext(ctx, `SELECT lower(coalesce(type,'shell')), coalesce(content,''), coalesce(script_status,''),
-		coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(registry_revision,0)
+	err = tx.QueryRowContext(ctx, `SELECT coalesce(nullif(lower(btrim(type)),''),'shell'),coalesce(content,''),script_status,
+sha256,execute_user,param_rules,registry_revision
 		FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, project, chosen.ScriptID).
 		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest, &scriptExecUser, &paramRulesRaw, &registryRev)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -111,7 +96,7 @@ func (s *Service) runStackCommand(
 		httpx.Fail(w, http.StatusUnprocessableEntity, "脚本登记的执行账号已变化，请在模板里重新保存运维配置")
 		return
 	}
-	sharedParams, err := s.readSharedParams(ctx, tx, bound)
+	sharedParams, err := s.ReadStackSharedParams(ctx, tx, bound.ID, bound.Config.TemplateID, bound.Config.TemplateVersion, bound.Revision)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -122,31 +107,11 @@ func (s *Service) runStackCommand(
 		return
 	}
 	jobID := store.UID()
-	timeout := chosen.TimeoutSeconds
-	if timeout <= 0 {
-		timeout = 300
+	work := agentproto.OperationWork{
+		User: user, ScriptType: scriptType, ScriptDigest: actualDigest, Parameters: resolvedParams, Timeout: chosen.TimeoutSeconds,
 	}
-	req := commandRequest{
-		JobID:       jobID,
-		Actor:       actor.ID,
-		StackID:     stackID,
-		CommandName: commandName,
-		Targets:     bound.Members,
-		ExecUser:    user,
-		ScriptID:    chosen.ScriptID,
-		ScriptType:  scriptType,
-		Script:      scriptContent,
-		Digest:      actualDigest,
-		Parameters:  resolvedParams,
-		TimeoutSec:  timeout,
-	}
-	receipts, err := s.queueCommandTx(ctx, tx, project, req)
+	receipts, err := s.queueCommandTx(ctx, tx, bound, *chosen, jobID, scriptContent, work)
 	if err != nil {
-		var rejected deploy.IACScriptRejection
-		if errors.As(err, &rejected) {
-			httpx.Fail(w, http.StatusUnprocessableEntity, rejected.Error())
-			return
-		}
 		httpx.RespondReleaseError(w, err)
 		return
 	}
@@ -180,22 +145,6 @@ func (s *Service) runStackCommand(
 		CommandBinding: bound.CommandBinding,
 		Receipts:       safeReceipts,
 	})
-}
-
-func (s *Service) readSharedParams(ctx context.Context, tx *sql.Tx, bound *stack.OpsBinding) (map[string]string, error) {
-	if s.ReadStackSharedParams == nil {
-		return map[string]string{}, nil
-	}
-	params, err := s.ReadStackSharedParams(
-		ctx, tx, bound.ID, bound.Config.TemplateID, bound.Config.TemplateVersion, bound.Revision,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if params == nil {
-		return map[string]string{}, nil
-	}
-	return params, nil
 }
 
 // resolveCommandParams replaces the references of a command's parameters and
@@ -236,62 +185,39 @@ func hasActiveCommandJobTx(ctx context.Context, tx *sql.Tx, env, stackID, comman
 	return active, err
 }
 
-func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, env string, req commandRequest) ([]exec.Receipt, error) {
-	if err := ops.CheckBasicScriptRules(ctx, tx, req.Script); err != nil {
-		var rejected *httpx.ReleaseError
-		if errors.As(err, &rejected) {
-			return nil, deploy.IACScriptRejection(rejected.Message)
-		}
+func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, job, script string, work agentproto.OperationWork) ([]exec.Receipt, error) {
+	if err := ops.CheckBasicScriptRules(ctx, tx, script); err != nil {
 		return nil, err
-	}
-	timeout := req.TimeoutSec
-	if timeout <= 0 {
-		timeout = 300
-	}
-	scriptType := strings.ToLower(strings.TrimSpace(req.ScriptType))
-	if scriptType == "" {
-		scriptType = "shell"
-	}
-	work := agentproto.OperationWork{
-		User:         req.ExecUser,
-		ScriptType:   scriptType,
-		ScriptDigest: req.Digest,
-		Parameters:   req.Parameters,
-		Timeout:      timeout,
 	}
 	wire, err := json.Marshal(work)
 	if err != nil {
 		return nil, err
 	}
-	fp := stackCommandFingerprintPrefix + req.StackID + "/" + req.JobID
+	fp := stackCommandFingerprintPrefix + b.ID + "/" + job
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
  VALUES($1,$2,$3,'runscript',$4,$5,$6,$7,$8,$9,clock_timestamp()+make_interval(secs=>$10))`,
-		req.JobID, "堆栈运维:"+req.CommandName, env, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, timeout); err != nil {
+		job, "堆栈运维:"+cmd.CommandName, b.Env, string(wire), []byte(script), len(script), work.ScriptDigest, b.Actor, fp, work.Timeout); err != nil {
 		return nil, err
 	}
 	// DispatchScriptTargets 通过 ResolveTargetsTx 批量锁定并核对每个指定的 NodeID。
-	targets := make([]exec.Target, len(req.Targets))
-	for i, m := range req.Targets {
+	targets := make([]exec.Target, len(b.Members))
+	for i, m := range b.Members {
 		targets[i] = exec.Target{HostName: m.HostName, Address: m.Address, NodeID: m.NodeID}
 	}
 	dispatch := s.DispatchStackTargets
 	if dispatch == nil {
 		dispatch = ops.DispatchScriptTargets
 	}
-	receipts, err := dispatch(ctx, tx, env, req.JobID, req.ScriptID, targets, work)
+	receipts, err := dispatch(ctx, tx, b.Env, job, cmd.ScriptID, targets, work)
 	if err != nil {
-		var rejected *httpx.ReleaseError
-		if errors.As(err, &rejected) {
-			return nil, deploy.IACScriptRejection(rejected.Message)
-		}
 		return nil, err
 	}
-	if len(receipts) != len(req.Targets) {
-		return nil, deploy.IACScriptRejection("堆栈运维命令未返回完整的主机回执")
+	if len(receipts) != len(b.Members) {
+		return nil, ops.BasicInvalid("堆栈运维命令未返回完整的主机回执")
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
  VALUES($1,$1,jsonb_build_array(jsonb_build_object('taskType','start','message','已登记整栈运维命令，等待各主机的 hiops-agent 执行'))::text,clock_timestamp(),$2)`,
-		req.JobID, req.Actor); err != nil {
+		job, b.Actor); err != nil {
 		return nil, err
 	}
 	return receipts, nil
@@ -307,9 +233,9 @@ t.id,t.job,t.node_id,t.node_name,t.address,t.credential_hash
  FROM ops_jobs j
  JOIN ops_job_targets t ON t.job=j.id
  JOIN ops_scripts x ON x.appid=j.app_id AND x.id=$4 AND x.script_status='approved'
-   AND lower(x.sha256)=j.digest AND coalesce(x.execute_user,'')=$5 AND x.execute_user<>''
+   AND lower(x.sha256)=j.digest AND x.execute_user=$5 AND x.execute_user<>''
  JOIN node_agents n ON n.environment_id=j.app_id AND n.id=t.node_id AND n.name=t.node_name
-   AND coalesce(n.address,'')=t.address
+   AND n.address=t.address
    AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
  WHERE j.id=$1 AND j.run_id IS NULL AND j.app_id=$2 AND j.kind='runscript' AND j.name=$3
    AND j.parameters->>'scriptDigest'=j.digest
@@ -322,11 +248,11 @@ func (s *Service) readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBi
 		return StackCommandJob{}, "", "", sql.ErrNoRows
 	}
 	var paramRulesRaw []byte
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(param_rules,'{}'::jsonb) FROM ops_scripts WHERE appid=$1 AND id=$2 AND script_status='approved'`, b.Env, cmd.ScriptID).Scan(&paramRulesRaw)
+	err := tx.QueryRowContext(ctx, `SELECT param_rules FROM ops_scripts WHERE appid=$1 AND id=$2 AND script_status='approved'`, b.Env, cmd.ScriptID).Scan(&paramRulesRaw)
 	if err != nil {
 		return StackCommandJob{}, "", "", err
 	}
-	sharedParams, err := s.readSharedParams(ctx, tx, b)
+	sharedParams, err := s.ReadStackSharedParams(ctx, tx, b.ID, b.Config.TemplateID, b.Config.TemplateVersion, b.Revision)
 	if err != nil {
 		return StackCommandJob{}, "", "", err
 	}

@@ -554,9 +554,12 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		deadline := time.Now().Add(20 * time.Second)
 		for {
 			resp := h.DoRaw(http.MethodGet, base+"/deploy/stacks/"+st.ID+"/ops/commands/"+cmdName+"/jobs/"+jobID, nil, nil)
-			var raw bytesBuf
-			_, _ = raw.ReadFrom(resp.Body)
+			var raw bytes.Buffer
+			_, err := raw.ReadFrom(resp.Body)
 			resp.Body.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
 			if resp.StatusCode != http.StatusOK {
 				t.Fatalf("GET job %s/%s HTTP %d: %s", cmdName, jobID, resp.StatusCode, raw.String())
 			}
@@ -831,7 +834,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	view0 := f.read(t, newURL)
 	bind0 := view0["commandBinding"].(string)
 
-	// 1. Saving ONLY statusChecks via PUT /stack-ops WITHOUT passing command IDs rewrites row UUIDs and updated_at,
+	// 1. Saving ONLY statusChecks via PUT /stack-ops WITHOUT passing command IDs rewrites row IDs and updated_at,
 	//    but MUST keep commandBinding byte-for-byte identical while changing checkBinding.
 	f.expect(t, "PUT", cfgURL, `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`, 200)
 	viewChk1 := f.read(t, newURL)
@@ -1101,30 +1104,6 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	}
 	finishJob(ackConc["receipts"].([]any))
 }
-
-type bytesBuf struct {
-	data []byte
-}
-
-func (b *bytesBuf) ReadFrom(r interface{ Read([]byte) (int, error) }) (int64, error) {
-	var total int64
-	chunk := make([]byte, 1024)
-	for {
-		n, err := r.Read(chunk)
-		if n > 0 {
-			b.data = append(b.data, chunk[:n]...)
-			total += int64(n)
-		}
-		if errors.Is(err, os.ErrClosed) || err != nil {
-			if err.Error() == "EOF" {
-				return total, nil
-			}
-			return total, err
-		}
-	}
-}
-func (b *bytesBuf) Bytes() []byte  { return b.data }
-func (b *bytesBuf) String() string { return string(b.data) }
 
 func TestStackCommandMappingContractPostgres(t *testing.T) {
 	f := commandFixture(t, 60)

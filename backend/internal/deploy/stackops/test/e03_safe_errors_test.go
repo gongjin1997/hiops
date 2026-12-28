@@ -327,7 +327,7 @@ CREATE TRIGGER trg_fail_stackops_e03 BEFORE INSERT ON deploy_template_stack_comm
 	}
 
 	// Now corrupt config_dictionaries schema (missing ext_value1 column) so exec.ReadScriptRules returns a real pq.Error!
-	// Previously queueCommandTx wrapped that pq.Error in IACScriptRejection and leaked it as 422.
+	// A database error must not be reported as a script-rule rejection.
 	logBuf.Reset()
 	seed(t, f.db, `ALTER TABLE config_dictionaries DROP COLUMN ext_value1`)
 	wRuleDBErr := send(http.MethodPost, runURL, run(), "pg-stackops-rule-dberr")

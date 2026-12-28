@@ -1,12 +1,6 @@
 package contract
 
-import (
-	"hiops/internal/observe"
-)
-
-type IACScriptRejection string
-
-func (e IACScriptRejection) Error() string { return string(e) }
+import "hiops/internal/observe"
 
 type StackOpsCommand struct {
 	ID             string            `json:"id" label:"命令编号"`
