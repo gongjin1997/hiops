@@ -24,7 +24,9 @@ func TestReplacedMachinePostgres(t *testing.T) {
 	}
 	lifecycle := func(id, status string, want int) {
 		t.Helper()
-		identityRequest(t, h, "PUT", hosts+"/"+id+"/lifecycle", map[string]any{"status": status}, admin, want, nil)
+		var current host.HostAssetView
+		identityRequest(t, h, "GET", hosts+"/"+id, nil, admin, 200, &current)
+		identityRequest(t, h, "PUT", hosts+"/"+id+"/lifecycle", map[string]any{"status": status, "revision": current.Revision}, admin, want, nil)
 	}
 	enroll := func(secret string) string {
 		t.Helper()

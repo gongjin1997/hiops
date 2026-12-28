@@ -280,29 +280,15 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	revision, in := readRevision(body, true), readEdit(body, false)
+	in := readEdit(body, false)
 	body.Only("revision", "hostName", "address", "regionId", "securityZoneId", "topologyNodeId", "description", "labels")
-	if !body.OK(w) {
-		return
-	}
-	var host catalog.Doc
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.App, []string{r.PathValue("hostId")})
-		if err != nil {
-			return err
-		}
-		host = hosts[0]
-		if err = checkRevision(host, revision); err != nil {
-			return err
-		}
+	changeOne(w, r, scope, body, func(tx *sql.Tx, host catalog.Doc) error {
 		at, err := loadPlaces(r.Context(), tx, scope)
 		if err != nil {
 			return err
 		}
 		return in.apply(r.Context(), tx, scope, at, host)
-	}) {
-		respond(w, r, scope, http.StatusOK, host)
-	}
+	})
 }
 
 // shown 是审计里会写明前后变化的字段。

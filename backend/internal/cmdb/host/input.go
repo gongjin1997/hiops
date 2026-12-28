@@ -203,10 +203,7 @@ func readReason(body *httpx.JSONObject, retiring bool) string {
 	return strings.TrimSpace(raw)
 }
 
-func readRevision(body *httpx.JSONObject, required bool) int {
-	if !required && !body.Has("revision") {
-		return 0
-	}
+func readRevision(body *httpx.JSONObject) int {
 	raw, ok := body.Value("revision")
 	var revision int
 	if !body.Bad("revision") && (!ok || json.Unmarshal(raw, &revision) != nil || revision <= 0) {

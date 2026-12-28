@@ -164,7 +164,7 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	//    (d) initially active then retired dynamically
 	retAPIID := createHost(envA, "ret82-api", "192.0.2.120", "active")
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/hosts/%s/lifecycle", envA, retAPIID), map[string]any{
-		"status": "retired",
+		"revision": 1, "status": "retired",
 		"reason": "P6-09 退役校验",
 	}, http.StatusOK, nil)
 
@@ -345,12 +345,12 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 	// Dynamic transitions:
 	// (a) Retire ret82-transition in envA -> immediately disappears from envA dynamic group.
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/hosts/%s/lifecycle", envA, retTransitionID), map[string]any{
-		"status": "retired",
+		"revision": 1, "status": "retired",
 		"reason": "动态退役校验",
 	}, http.StatusOK, nil)
 	// (b) Retire dup82-shared in envB -> envB drops it while envA still matches its own dup82-shared!
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/hosts/%s/lifecycle", envB, envBSharedID), map[string]any{
-		"status": "retired",
+		"revision": 1, "status": "retired",
 		"reason": "跨环境B退役校验",
 	}, http.StatusOK, nil)
 
@@ -362,7 +362,7 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 
 	// (c) Retire dup82-shared in envA too -> envA now returns empty.
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/hosts/%s/lifecycle", envA, envASharedID), map[string]any{
-		"status": "retired",
+		"revision": 1, "status": "retired",
 		"reason": "跨环境A退役校验",
 	}, http.StatusOK, nil)
 	groupsAAfterA := readGroups(envA)

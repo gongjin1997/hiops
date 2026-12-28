@@ -133,7 +133,7 @@ func TestHostBatchDeleteSoftPG16(t *testing.T) {
 		t.Fatalf("list after delete: total %d, want %d", list.Total, listedBefore-2)
 	}
 	doHostJSON(t, h, http.MethodGet, hostsURL+"/"+hostA.ID, nil, http.StatusNotFound, nil)
-	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+hostA.ID+"/lifecycle", map[string]any{"status": "maintenance"}, http.StatusNotFound, nil)
+	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+hostA.ID+"/lifecycle", map[string]any{"revision": hostA.Revision, "status": "maintenance"}, http.StatusNotFound, nil)
 	doHostJSON(t, h, http.MethodPost, deleteURL, map[string]any{"ids": []string{hostA.ID}}, http.StatusNotFound, nil)
 
 	// The rows are kept under the deleted kind with who and when.
@@ -160,7 +160,7 @@ func TestHostBatchDeleteSoftPG16(t *testing.T) {
 	}
 
 	// 7. A retired host can be deleted; the busy host can after its usage returns.
-	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+hostC.ID+"/lifecycle", map[string]any{"status": "retired", "reason": "下线后再删除"}, http.StatusOK, nil)
+	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+hostC.ID+"/lifecycle", map[string]any{"revision": hostC.Revision, "status": "retired", "reason": "下线后再删除"}, http.StatusOK, nil)
 	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+busy.ID+"/usage/"+usage.ID+"/return", nil, http.StatusOK, nil)
 	doHostJSON(t, h, http.MethodPost, deleteURL, map[string]any{"ids": []string{hostC.ID, busy.ID}}, http.StatusOK, &result)
 	if result.Deleted != 2 || countHostRows(t, envDB) != rowsBefore-4 {

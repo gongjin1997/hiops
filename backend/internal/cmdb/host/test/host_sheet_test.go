@@ -175,6 +175,7 @@ func TestHostSheetIdentityAndRuleSnapshotPostgres(t *testing.T) {
 	}
 	for _, v := range list.Items {
 		if v.ID == old.ID {
+			old = v
 			if v.HostName != "web-new" || v.Address != "192.0.2.8" || v.TopologyNodeID != manual.ID {
 				t.Fatalf("manual value changed: %+v", v)
 			}
@@ -183,7 +184,7 @@ func TestHostSheetIdentityAndRuleSnapshotPostgres(t *testing.T) {
 		}
 	}
 	// A previously exported name and address can be reused after retirement.
-	h.API(http.MethodPut, env+"/hosts/"+old.ID+"/lifecycle", map[string]string{"status": "retired"}, http.StatusOK, nil)
+	h.API(http.MethodPut, env+"/hosts/"+old.ID+"/lifecycle", map[string]any{"revision": old.Revision, "status": "retired"}, http.StatusOK, nil)
 	reuse := assettest.Import(t, h, env+"/hosts/import", header+",web-new,192.0.2.8,\n", "", http.StatusOK)
 	if reuse.Created != 1 || reuse.Failed != 0 {
 		t.Fatalf("retired host still reserves identity: %+v", reuse)
@@ -225,7 +226,7 @@ func TestHostSheetPreviewIdentityPostgres(t *testing.T) {
 		return assettest.Import(t, h, path+"/import", file, preview, status).PreviewID
 	}
 	preview := send("", 200)
-	h.API("PUT", path+"/"+hostView.ID+"/lifecycle", map[string]string{"status": "retired"}, 200, nil)
+	h.API("PUT", path+"/"+hostView.ID+"/lifecycle", map[string]any{"revision": hostView.Revision, "status": "retired"}, 200, nil)
 	h.API("POST", path, body, 201, &hostView)
 	send(preview, 409)
 	preview = send("", 200)

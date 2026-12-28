@@ -239,7 +239,7 @@ export function useHostWrite<V extends object>(
 
 export type HostAction =
   | { kind: 'use' }
-  | { kind: 'lifecycle'; to: string }
+  | { kind: 'lifecycle'; to: 'active' | 'maintenance' }
   | { kind: 'retire'; production?: string }
   | { kind: 'return'; record: HostUsage }
 

@@ -53,7 +53,7 @@ type HostBatchResult struct {
 
 // UpdateHostLifecycleRequest is the request payload for PUT /environments/{environment}/hosts/{hostId}/lifecycle (P5-24 G01/G05).
 type UpdateHostLifecycleRequest struct {
-	Revision int    `json:"revision,omitempty" label:"当前主机修订" desc:"提交前读取的主机修订号，过期返回冲突。兼容旧请求省略。" minimum:"1"`
+	Revision int    `json:"revision" label:"当前主机修订" desc:"提交前读取的主机修订号，过期返回冲突" required:"true" minimum:"1"`
 	Status   string `json:"status" label:"生命周期状态" desc:"目标生命周期状态，可选 planned、active、maintenance、retired；已退役主机可改回其他状态恢复" required:"true" enum:"planned,active,maintenance,retired"`
 	Reason   string `json:"reason,omitempty" label:"变更原因" desc:"变更依据选填，记入审计，不超过 2400 字节且不能含空字符" maxLength:"2400"`
 }

@@ -119,11 +119,26 @@ func lockHosts(ctx context.Context, tx *sql.Tx, app string, ids []string) ([]cat
 	return hosts, nil
 }
 
-func checkRevision(host catalog.Doc, expected int) error {
-	if expected != 0 && hostRevision(host) != expected {
-		return httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
+// changeOne 编辑资料和改生命周期共用这条路径。取得行锁后才核对页面读到的修订号。
+func changeOne(w http.ResponseWriter, r *http.Request, scope catalog.Scope, body *httpx.JSONObject, apply func(*sql.Tx, catalog.Doc) error) {
+	revision := readRevision(body)
+	if !body.OK(w) {
+		return
 	}
-	return nil
+	var host catalog.Doc
+	if change(w, r, scope, func(tx *sql.Tx) error {
+		hosts, err := lockHosts(r.Context(), tx, scope.App, []string{r.PathValue("hostId")})
+		if err != nil {
+			return err
+		}
+		host = hosts[0]
+		if hostRevision(host) != revision {
+			return httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
+		}
+		return apply(tx, host)
+	}) {
+		respond(w, r, scope, http.StatusOK, host)
+	}
 }
 
 // saveHost 保存改过的主机，修订号加一。
@@ -217,26 +232,11 @@ func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
 	}
 	status := readLifecycle(body)
 	reason := readReason(body, status == catalog.HostLifecycleRetired)
-	revision := readRevision(body, false)
 	body.Only("revision", "status", "reason")
-	if !body.OK(w) {
-		return
-	}
-	var host catalog.Doc
-	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.App, []string{strings.TrimSpace(r.PathValue("hostId"))})
-		if err != nil {
-			return err
-		}
-		host = hosts[0]
-		if err = checkRevision(host, revision); err != nil {
-			return err
-		}
-		_, err = move(r.Context(), tx, scope, host, status, reason)
+	changeOne(w, r, scope, body, func(tx *sql.Tx, host catalog.Doc) error {
+		_, err := move(r.Context(), tx, scope, host, status, reason)
 		return err
-	}) {
-		respond(w, r, scope, http.StatusOK, host)
-	}
+	})
 }
 
 func (a API) batchLifecycle(w http.ResponseWriter, r *http.Request) {

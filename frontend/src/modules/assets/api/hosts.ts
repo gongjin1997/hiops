@@ -14,6 +14,7 @@ import type {
   CreateHostUsageRequest,
   ReturnHostUsageRequest,
   HostsLifecycleRequest,
+  UpdateHostLifecycleRequest,
   UpdateHostRequest,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
@@ -58,10 +59,15 @@ export const updateHost = (env: string, host: Host, patch: HostPatch) =>
 export const setHostLifecycle = (
   env: string,
   id: string,
-  status: string,
+  status: HostLifecycle,
   reason: string,
   revision: number,
-) => api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), { status, reason, revision })
+) =>
+  api.put<Host>(envApi(env, `/hosts/${enc(id)}/lifecycle`), {
+    status,
+    reason,
+    revision,
+  } satisfies UpdateHostLifecycleRequest)
 
 // 三个批量接口都是整批成功或整批不动；有一台不行时返回 409，写明是哪台、为什么。
 export const assignHosts = (env: string, ids: string[], to: HostAssignment) =>

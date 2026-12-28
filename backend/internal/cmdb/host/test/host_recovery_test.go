@@ -22,7 +22,7 @@ func TestHostRecoveryHistoryAndStaleRevisionPG16(t *testing.T) {
 	var v host.HostAssetView
 	h.API("POST", root+"/hosts", map[string]string{"hostName": "restore-qa", "address": "192.0.2.22", "lifecycleStatus": "planned"}, 201, &v)
 	endpoint := root + "/hosts/" + v.ID + "/lifecycle"
-	for _, body := range []string{`{"status":"active","revision":0}`, `{"status":"active","revision":null}`, `{"status":"active","revision":-1}`, `{"status":"active","revision":2,"revision":1}`, `{"status":"active","revision":"1"}`} {
+	for _, body := range []string{`{"status":"active"}`, `{"status":"active","revision":0}`, `{"status":"active","revision":null}`, `{"status":"active","revision":-1}`, `{"status":"active","revision":2,"revision":1}`, `{"status":"active","revision":"1"}`} {
 		status, raw := doHostRawText(t, h, "PUT", endpoint, &body, true)
 		assertHostValidationFields(t, "invalid-revision", status, raw, []string{"revision"})
 	}
@@ -56,9 +56,10 @@ func TestHostRecoveryHistoryAndStaleRevisionPG16(t *testing.T) {
 			t.Errorf("missing authoritative transition %d", i+2)
 		}
 	}
-	// Legacy requests may omit revision. An unchanged state must not produce
-	// an extra audit entry, even if another reason was supplied.
-	h.API("PUT", endpoint, map[string]string{"status": "active", "reason": "无变化"}, 200, nil)
+	// 即使目标状态相同，缺少或过期的修订号也不能通过。
+	h.API("PUT", endpoint, map[string]string{"status": "active"}, 422, nil)
+	h.API("PUT", endpoint, map[string]any{"status": "active", "revision": len(changes)}, 409, nil)
+	h.API("PUT", endpoint, map[string]any{"status": "active", "reason": "无变化", "revision": len(changes) + 1}, 200, nil)
 	var list host.HistoryList
 	h.API("GET", root+"/hosts/"+v.ID+"/history", nil, 200, &list)
 	history := list.Items
@@ -70,6 +71,35 @@ func TestHostRecoveryHistoryAndStaleRevisionPG16(t *testing.T) {
 		if entry.Action != c.action || entry.Reason != c.reason || entry.Revision != i+2 {
 			t.Errorf("history entry %d differs", i+2)
 		}
+	}
+}
+
+func TestHostEditAndLifecycleShareRevisionPG16(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/hosts"
+	var v host.HostAssetView
+	h.API("POST", base, map[string]string{"hostName": "revision-race", "address": "192.0.2.236"}, 201, &v)
+	path := base + "/" + v.ID
+	status := [2]int{}
+	var wg sync.WaitGroup
+	for i, op := range []struct{ path, field, value string }{
+		{path, "description", "新说明"},
+		{path + "/lifecycle", "status", "maintenance"},
+	} {
+		wg.Go(func() {
+			r := h.DoRaw("PUT", op.path, map[string]any{"revision": v.Revision, op.field: op.value}, nil)
+			defer r.Body.Close()
+			status[i] = r.StatusCode
+		})
+	}
+	wg.Wait()
+	if status != [2]int{200, 409} && status != [2]int{409, 200} {
+		t.Fatalf("same revision writes: %v", status)
+	}
+	var got host.HostAssetView
+	h.API("GET", path, nil, 200, &got)
+	if got.Revision != v.Revision+1 || (got.Description == "新说明") != (status[0] == 200) || (got.LifecycleStatus == "maintenance") != (status[1] == 200) {
+		t.Fatalf("unexpected write after %v: %+v", status, got)
 	}
 }
 

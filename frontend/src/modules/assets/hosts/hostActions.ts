@@ -24,8 +24,8 @@ export function hostActions(
         onClick: () => start({ kind: 'lifecycle', to: 'active' }),
       },
     ]
-  const lifecycle = (key: string, label: string, to: string): RowActionDef => ({
-    key,
+  const lifecycle = (to: 'active' | 'maintenance', label: string): RowActionDef => ({
+    key: to,
     label,
     onClick: () => start({ kind: 'lifecycle', to }),
   })
@@ -38,8 +38,8 @@ export function hostActions(
           onClick: () => start({ kind: 'return', record: use }),
         }
       : { key: 'use', label: H.registerUse, onClick: () => start({ kind: 'use' }) },
-    ...(state !== 'active' ? [lifecycle('active', H.setActive, 'active')] : []),
-    ...(state !== 'maintenance' ? [lifecycle('maintenance', H.setMaintenance, 'maintenance')] : []),
+    ...(state !== 'active' ? [lifecycle('active', H.setActive)] : []),
+    ...(state !== 'maintenance' ? [lifecycle('maintenance', H.setMaintenance)] : []),
     {
       key: 'retire',
       label: H.retire,

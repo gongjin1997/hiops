@@ -79,7 +79,7 @@ func TestProcessSheetPreviewIdentityPostgres(t *testing.T) {
 		return assettest.Import(t, h, procs+"/import", file, preview, status).PreviewID
 	}
 	preview := send("", 200)
-	definitionCall(t, h, "PUT", "/api/v1/environments/"+h.EnvID+"/hosts/"+old+"/lifecycle", definitionDoc{"status": "retired"}, 200)
+	definitionCall(t, h, "PUT", "/api/v1/environments/"+h.EnvID+"/hosts/"+old+"/lifecycle", definitionDoc{"revision": 1, "status": "retired"}, 200)
 	fresh := addHost(t, h, "web-01", "192.0.2.33", nil)
 	send(preview, 409)
 	preview = send("", 200)

@@ -137,11 +137,12 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	for _, st := range []string{"active", "maintenance", "active"} {
 		var lv host.HostAssetView
 		identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-			"status": st,
+			"revision": coreView.Revision, "status": st,
 		}, admin, 200, &lv)
 		if lv.LifecycleStatus != st {
 			t.Fatalf("expected lifecycle %s, got %+v", st, lv)
 		}
+		coreView = lv
 	}
 
 	// Z4: Register host usage directly on core-app-01 -> state is immediately 'assigned' (no approval step) -> blocks retirement!
@@ -155,7 +156,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 
 	// Guard 1: Cannot retire while host usage record is 'assigned'.
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "尝试在已登记使用中退役",
+		"revision": coreView.Revision, "status": "retired", "reason": "尝试在已登记使用中退役",
 	}, admin, 409, nil)
 
 	// Return host usage via API -> state becomes 'returned'.
@@ -185,7 +186,7 @@ INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "尝试在发布任务运行中退役",
+		"revision": coreView.Revision, "status": "retired", "reason": "尝试在发布任务运行中退役",
 	}, admin, 409, nil)
 	if _, err := db.Exec(`UPDATE release_tasks SET status='succeeded' WHERE id='relt-p404'`); err != nil {
 		t.Fatal(err)
@@ -204,7 +205,7 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_h
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "尝试在运维作业运行中退役",
+		"revision": coreView.Revision, "status": "retired", "reason": "尝试在运维作业运行中退役",
 	}, admin, 409, nil)
 	if _, err := envDB.Exec(`UPDATE ops_basic_targets SET status='success' WHERE id='bt-p404'`); err != nil {
 		t.Fatal(err)
@@ -213,13 +214,13 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_h
 	// Now all blockers are cleared -> retiring core-app-01 AND old-app-01 MUST succeed!
 	var retiredCore host.HostAssetView
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "服务器硬件下线退役",
+		"revision": coreView.Revision, "status": "retired", "reason": "服务器硬件下线退役",
 	}, admin, 200, &retiredCore)
 	if retiredCore.LifecycleStatus != catalog.HostLifecycleRetired || retiredCore.RetiredAt == "" {
 		t.Fatalf("expected retired core-app-01, got %+v", retiredCore)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+oldHostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "主机下线退役",
+		"revision": oldView.Revision, "status": "retired", "reason": "主机下线退役",
 	}, admin, 200, nil)
 
 	// A retired host cannot be registered for use.
@@ -229,20 +230,20 @@ INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_h
 	// A-01: retirement is reversible; retire it again for the target checks below.
 	var restored host.HostAssetView
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "active",
+		"revision": retiredCore.Revision, "status": "active",
 	}, admin, 200, &restored)
 	if restored.LifecycleStatus != catalog.HostLifecycleActive || restored.RetiredAt != "" {
 		t.Fatalf("expected restored core-app-01, got %+v", restored)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "恢复后再次退役",
-	}, admin, 200, nil)
+		"revision": restored.Revision, "status": "retired", "reason": "恢复后再次退役",
+	}, admin, 200, &retiredCore)
 	// A-04: if the node part of a retirement did not land, retiring again completes it.
 	if _, err := db.Exec(`UPDATE node_agents SET retired_at=NULL WHERE id='node-p404-host'`); err != nil {
 		t.Fatal(err)
 	}
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/hosts/"+hostView.ID+"/lifecycle", map[string]any{
-		"status": "retired", "reason": "补齐节点退役",
+		"revision": retiredCore.Revision, "status": "retired", "reason": "补齐节点退役",
 	}, admin, 200, nil)
 	var nodeRetired bool
 	if err := db.QueryRow(`SELECT retired_at IS NOT NULL FROM node_agents WHERE id='node-p404-host'`).Scan(&nodeRetired); err != nil || !nodeRetired {

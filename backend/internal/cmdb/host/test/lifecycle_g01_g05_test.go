@@ -360,8 +360,8 @@ func assertHostOpenAPIContracts(t *testing.T, label string, doc openapi.Document
 	}
 	updSchema := doc.Components.Schemas["UpdateHostLifecycleRequest"].(map[string]any)
 	updReqJSON, _ := json.Marshal(updSchema["required"])
-	if string(updReqJSON) != `["status"]` {
-		t.Fatalf("%s: UpdateHostLifecycleRequest required=%s, want [status]", label, string(updReqJSON))
+	if string(updReqJSON) != `["revision","status"]` {
+		t.Fatalf("%s: UpdateHostLifecycleRequest required=%s, want [revision status]", label, string(updReqJSON))
 	}
 	usage := doc.Components.Schemas["CreateHostUsageRequest"].(map[string]any)
 	required, _ := json.Marshal(usage["required"])
@@ -662,21 +662,21 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 	}
 
 	// 6f. Nonexistent host -> 404.
-	doHostJSON(t, h, http.MethodPut, hostsURL+"/nonexistent-host-id/lifecycle", map[string]any{"status": "active"}, http.StatusNotFound, nil)
+	doHostJSON(t, h, http.MethodPut, hostsURL+"/nonexistent-host-id/lifecycle", map[string]any{"revision": 1, "status": "active"}, http.StatusNotFound, nil)
 
 	// 7. Valid lifecycle transitions: planned -> active (omitting reason), active -> maintenance (with reason),
 	// maintenance -> maintenance (idempotent), maintenance -> retired (blocked while usage active, then succeeds).
 	var lv host.HostAssetView
-	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"status": "active"}, http.StatusOK, &lv)
+	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"revision": hPlanned.Revision, "status": "active"}, http.StatusOK, &lv)
 	if lv.LifecycleStatus != catalog.HostLifecycleActive || lv.Revision != 2 {
 		t.Fatalf("planned->active mismatch: %+v", lv)
 	}
-	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"status": "maintenance", "reason": "计划内系统补丁维护"}, http.StatusOK, &lv)
+	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"revision": lv.Revision, "status": "maintenance", "reason": "计划内系统补丁维护"}, http.StatusOK, &lv)
 	if lv.LifecycleStatus != catalog.HostLifecycleMaintenance || lv.Revision != 3 {
 		t.Fatalf("active->maintenance mismatch: %+v", lv)
 	}
 	// Idempotent transition does not bump revision.
-	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"status": "maintenance"}, http.StatusOK, &lv)
+	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"revision": lv.Revision, "status": "maintenance"}, http.StatusOK, &lv)
 	if lv.LifecycleStatus != catalog.HostLifecycleMaintenance || lv.Revision != 3 {
 		t.Fatalf("idempotent maintenance mismatch: %+v", lv)
 	}
@@ -687,14 +687,14 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 		"purpose": "退役门控校验使用登记",
 	}, http.StatusCreated, &activeUsage)
 	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{
-		"status": "retired",
+		"revision": lv.Revision, "status": "retired",
 		"reason": "使用未归还时尝试退役",
 	}, http.StatusConflict, nil)
 
 	// Return usage then retire succeeds.
 	doHostJSON(t, h, http.MethodPost, hostsURL+"/"+hPlanned.ID+"/usage/"+activeUsage.ID+"/return", nil, http.StatusOK, nil)
 	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{
-		"status": "retired",
+		"revision": lv.Revision, "status": "retired",
 		"reason": "服务器硬件下线退役",
 	}, http.StatusOK, &lv)
 	if lv.LifecycleStatus != catalog.HostLifecycleRetired || lv.RetiredAt == "" || lv.RetireReason != "服务器硬件下线退役" || lv.Revision != 4 {
@@ -722,10 +722,10 @@ func TestHostCreateAndLifecycleG05PG16(t *testing.T) {
 	doHostJSON(t, h, http.MethodPost, hostsURL, map[string]any{
 		"hostName": "app-node-01", "address": "10.66.1.10", "regionId": reg.ID, "securityZoneId": zone.ID,
 	}, http.StatusCreated, &reused)
-	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"status": "active"}, http.StatusConflict, nil)
-	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+reused.ID+"/lifecycle", map[string]any{"status": "retired"}, http.StatusOK, nil)
+	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"revision": lv.Revision, "status": "active"}, http.StatusConflict, nil)
+	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+reused.ID+"/lifecycle", map[string]any{"revision": reused.Revision, "status": "retired"}, http.StatusOK, nil)
 	var back host.HostAssetView
-	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"status": "active"}, http.StatusOK, &back)
+	doHostJSON(t, h, http.MethodPut, lifecycleURL, map[string]any{"revision": lv.Revision, "status": "active"}, http.StatusOK, &back)
 	if back.LifecycleStatus != catalog.HostLifecycleActive || back.RetiredAt != "" || back.RetireReason != "" || back.Revision != 5 {
 		t.Fatalf("unretire mismatch: %+v", back)
 	}
@@ -914,7 +914,7 @@ func TestHostUsageRegisterAndReturnPG16(t *testing.T) {
 		t.Fatalf("expected nil activeUsage after returning all requests, got %+v", detailAfter.ActiveUsage)
 	}
 	doHostJSON(t, h, http.MethodPut, hostsURL+"/"+hostA.ID+"/lifecycle", map[string]any{
-		"status": "retired",
+		"revision": hostA.Revision, "status": "retired",
 		"reason": "全部归还后下线退役",
 	}, http.StatusOK, nil)
 	doHostJSON(t, h, http.MethodPost, reqURLA, map[string]any{"purpose": "已退役主机不能登记使用"}, http.StatusConflict, nil)
@@ -1023,7 +1023,7 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 	// 4. Cross-environment isolation: envB cannot read or mutate envA's host or request,
 	// and envB can independently register the same hostName & address.
 	doHostJSON(t, h, http.MethodGet, hostsB+"/"+hostA.ID, nil, http.StatusNotFound, nil)
-	doHostJSON(t, h, http.MethodPut, hostsB+"/"+hostA.ID+"/lifecycle", map[string]any{"status": "maintenance"}, http.StatusNotFound, nil)
+	doHostJSON(t, h, http.MethodPut, hostsB+"/"+hostA.ID+"/lifecycle", map[string]any{"revision": hostA.Revision, "status": "maintenance"}, http.StatusNotFound, nil)
 	doHostJSON(t, h, http.MethodPost, hostsB+"/"+hostA.ID+"/usage", map[string]any{"purpose": "跨环境使用登记应被拒绝"}, http.StatusNotFound, nil)
 	doHostJSON(t, h, http.MethodPost, hostsB+"/"+hostA.ID+"/usage/"+reqA.ID+"/return", map[string]any{"reason": "跨环境归还应被拒绝"}, http.StatusConflict, nil)
 
@@ -1050,7 +1050,7 @@ func TestHostManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 		"address":  "10.88.9.30",
 	}, http.StatusCreated, &opHost)
 	doHostJSON(t, operator, http.MethodPut, hostsA+"/"+opHost.ID+"/lifecycle", map[string]any{
-		"status": "maintenance",
+		"revision": opHost.Revision, "status": "maintenance",
 		"reason": "操作员维护变更",
 	}, http.StatusOK, nil)
 	var opReq host.HostUsage
