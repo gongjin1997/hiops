@@ -109,39 +109,11 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 	return hosts
 }
 
-// wholeSeconds reads a timeout that was saved as a number or as digits.
-func wholeSeconds(raw any) (int, bool) {
-	var text string
-	switch value := raw.(type) {
-	case string:
-		text = value
-	case json.Number:
-		text = value.String()
-	case int:
-		text = strconv.Itoa(value)
-	case float64:
-		text = strconv.FormatFloat(value, 'f', -1, 64)
-	default:
-		return 0, false
-	}
-	value, err := strconv.Atoi(text)
-	return value, err == nil && !strings.HasPrefix(text, "+") && value >= 1 && value <= 604800
-}
-
 func hostOptions(e stepErrors, account string) int {
 	if !contract.IACFileUserRegex.MatchString(account) {
 		e.config("execUser", "请选择有效的执行账号")
 	}
-	seconds := e.st.Policy.TimeoutSeconds
-	if raw, ok := e.st.Config["timeout"]; ok {
-		n, valid := wholeSeconds(raw)
-		if !valid || (seconds != 0 && n != seconds) {
-			e.config("timeout", "超时须为 1 至 604800 秒且不能与执行策略冲突")
-		} else {
-			seconds = n
-		}
-	}
-	return seconds
+	return e.st.Policy.TimeoutSeconds
 }
 
 func validDigest(s string) bool {
@@ -162,15 +134,7 @@ func isPlatformScriptEnvKey(key string) bool {
 	return false
 }
 
-type scriptParamEntry struct {
-	key        string
-	raw        string
-	keyField   string
-	valueField string
-}
-
-// Resolve declared, non-sensitive template references once for both params and
-// legacy scriptParams. Plain literals stay unchanged; sensitive or nested refs are rejected.
+// Expand declared, non-sensitive references once. Reject nested references.
 func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) {
 	if !strings.Contains(raw, "${") {
 		if runconfig.HasDeploymentFunction(raw) {
@@ -334,71 +298,20 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			typ = "shell"
 		}
 	}
-	var entries []scriptParamEntry
-	paramRootField := "params"
-	_, hasParamsMap := e.st.Config["params"]
-	if raw, ok := e.st.Config["params"].(map[string]any); ok {
-		for _, k := range sortedConfigKeys(raw) {
-			v, isStr := raw[k].(string)
-			if !isStr {
-				e.config("params", "脚本参数值须为文本")
-				continue
-			}
-			entries = append(entries, scriptParamEntry{key: k, raw: v, keyField: "params", valueField: "params"})
-		}
-	}
-	if raw, ok := e.st.Config["scriptParams"]; ok {
-		paramRootField = "scriptParams"
-		rows, ok := raw.([]any)
-		if !ok || hasParamsMap {
-			e.config("scriptParams", "请使用一种脚本参数格式")
-		} else {
-			seen := map[string]bool{}
-			for i, x := range rows {
-				row, _ := x.(map[string]any)
-				k, _ := row["key"].(string)
-				v, valid := row["value"].(string)
-				keyField := fmt.Sprintf("scriptParams[%d].key", i)
-				valField := fmt.Sprintf("scriptParams[%d].value", i)
-				dup := seen[k]
-				if dup || k == "" {
-					e.config(keyField, "脚本参数名不能为空或重复")
-				} else {
-					seen[k] = true
-				}
-				if !valid {
-					e.config(valField, "脚本参数值须为文本")
-				}
-				if k != "" && !dup && valid {
-					entries = append(entries, scriptParamEntry{key: k, raw: v, keyField: keyField, valueField: valField})
-				}
-			}
-		}
-	}
-	if len(entries) > 64 {
-		e.config(paramRootField, "脚本参数不能超过 64 个")
-	}
-	var resolvedParams map[string]string
-	concreteParams := map[string]bool{}
-	seenKeys := make(map[string]bool, len(entries))
-	if len(entries) > 0 {
-		resolvedParams = make(map[string]string, len(entries))
-	}
-	for _, entry := range entries {
-		seenKeys[entry.key] = true
-		if !agentproto.ValidScriptParamName(entry.key) {
-			e.config(entry.keyField, "脚本参数名或值无效，请检查名称、换行和 2048 字节上限")
+	keys := slices.Sorted(maps.Keys(in.Params))
+	concrete := make(map[string]bool, len(keys))
+	for _, key := range keys {
+		if !agentproto.ValidScriptParamName(key) {
+			e.config("params", "脚本参数名无效")
 			continue
 		}
-		val, concrete, msg := c.resolveScriptParamValue(entry.raw)
+		value, ready, msg := c.resolveScriptParamValue(in.Params[key])
 		if msg != "" {
-			e.config(entry.valueField, msg)
+			e.config("params", msg)
 			continue
 		}
-		resolvedParams[entry.key] = val
-		concreteParams[entry.key] = concrete
+		in.Params[key], concrete[key] = value, ready
 	}
-	in.Params = resolvedParams
 	// A selector pins the registered digest. Re-read at admission, without
 	// exposing script source in a lookup response or trusting a client digest.
 	if in.ID != "" || (c.run && digest != "") {
@@ -441,41 +354,41 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 		var allowed map[string]string
 		if json.Unmarshal(rules, &allowed) != nil {
-			e.config(paramRootField, "登记的参数规则无效")
+			e.config("params", "登记的参数规则无效")
 			return nil, nil
 		}
-		for _, entry := range entries {
-			expr, ok := allowed[entry.key]
+		for _, key := range keys {
+			expr, ok := allowed[key]
 			if !ok {
-				e.config(entry.keyField, "参数未在脚本中登记，请核对参数名")
+				e.config("params", "参数未在脚本中登记，请核对参数名")
 				continue
 			}
 			if len(expr) == 0 || len(expr) > 256 {
-				e.config(entry.valueField, "登记的参数规则无效")
+				e.config("params", "登记的参数规则无效")
 				continue
 			}
 			re, rerr := regexp.Compile("^(?:" + expr + ")$")
 			if rerr != nil {
-				e.config(entry.valueField, "登记的参数规则无效")
+				e.config("params", "登记的参数规则无效")
 				continue
 			}
-			if concreteParams[entry.key] && !re.MatchString(resolvedParams[entry.key]) {
-				e.config(entry.valueField, "参数值不符合已登记格式")
+			if concrete[key] && !re.MatchString(in.Params[key]) {
+				e.config("params", "参数值不符合已登记格式")
 			}
 		}
 		if c.run {
 			for _, k := range slices.Sorted(maps.Keys(allowed)) {
-				if seenKeys[k] || isPlatformScriptEnvKey(k) {
+				if _, present := in.Params[k]; present || isPlatformScriptEnvKey(k) {
 					continue
 				}
 				expr := allowed[k]
 				if len(expr) == 0 || len(expr) > 256 {
-					e.config(paramRootField, "登记的参数规则无效")
+					e.config("params", "登记的参数规则无效")
 					break
 				}
 				re, rerr := regexp.Compile("^(?:" + expr + ")$")
 				if rerr != nil || !re.MatchString("") {
-					e.config(paramRootField, "缺少脚本已登记的必填参数")
+					e.config("params", "缺少脚本已登记的必填参数")
 					break
 				}
 			}
@@ -662,9 +575,34 @@ func repositorySource(cfg map[string]any) bool {
 	return id || sha
 }
 
-// A disabled file step can still be saved or copied. Validate its selector
-// before skipping the other options and never accept an embedded body.
-func (e stepErrors) checkFileSource() {
+// Validate the stored source even for disabled steps that can be copied or re-enabled.
+func (e stepErrors) checkHostFields() {
+	fields := stepFields(e.st.Type)
+	for key := range e.st.Config {
+		if !slices.ContainsFunc(fields, func(f inputField) bool { return f.Key == key }) {
+			if e.st.Type == "sendFile" {
+				e.config("repositoryFileId", "仓库文件仅接受编号、摘要和标准分发选项")
+				break
+			}
+			e.config(key, "脚本步骤只接受步骤库声明的字段")
+		}
+	}
+	if e.st.Type == "script" {
+		if value, ok := e.st.Config["params"]; ok {
+			params, valid := value.(map[string]any)
+			if !valid || len(params) > 64 {
+				e.config("params", "脚本参数须为不超过 64 项的键值对象")
+				return
+			}
+			for _, v := range params {
+				if _, ok := v.(string); !ok {
+					e.config("params", "脚本参数值须为文本")
+					break
+				}
+			}
+		}
+		return
+	}
 	cfg := e.st.Config
 	id, _ := cfg["repositoryFileId"].(string)
 	digest, _ := cfg["repositoryFileSha256"].(string)
@@ -673,13 +611,6 @@ func (e stepErrors) checkFileSource() {
 	}
 	if !validDigest(digest) || strings.ToLower(digest) != digest {
 		e.config("repositoryFileSha256", "请使用所选仓库文件的小写 SHA-256 摘要")
-	}
-	fields := stepFields("sendFile")
-	for key := range cfg {
-		if !slices.ContainsFunc(fields, func(f inputField) bool { return f.Key == key }) {
-			e.config("repositoryFileId", "仓库文件仅接受编号、摘要和标准分发选项")
-			return
-		}
 	}
 }
 

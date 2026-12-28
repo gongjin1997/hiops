@@ -113,18 +113,6 @@ it('未固定摘要也可按选中登记稿选择，不自行固定', async () =
   await click(L.apply)
   expect(update).toHaveBeenCalledWith({ scriptId: 's', params: { region: ' 123 ' } })
 })
-it('旧数组只更新原行且保留旧行其他字段', async () => {
-  const old = { ...base, scriptParams: [{ key: 'zone', value: 'old', index: 4 }] }
-  const { update } = mount(old)
-  await click(L.choose)
-  await select(1, 'flag')
-  input(1, '0')
-  await click(L.apply)
-  expect(update).toHaveBeenCalledWith({
-    ...old,
-    scriptParams: [{ key: 'flag', value: '0', index: 4 }],
-  })
-})
 it('失效名称不可确认，改选时保留当前文字', async () => {
   const { update } = mount({ ...base, params: { old: 'demo' } })
   await click(L.choose)
@@ -135,16 +123,13 @@ it('失效名称不可确认，改选时保留当前文字', async () => {
   await click(L.apply)
   expect(update).toHaveBeenCalledWith({ ...base, params: { region: 'demo' } })
 })
-it('旧行重复时须修正或删除，删除不改写为映射', async () => {
-  const a = { key: 'zone', value: 'A' }
-  const { update } = mount({ ...base, scriptParams: [a, { ...a, value: 'B' }] })
-  await click(L.choose)
-  await screen.findByText(L.duplicate)
-  await click(L.apply)
-  expect(update).not.toHaveBeenCalled()
-  await click(L.remove + ' 2')
-  await click(L.apply)
-  expect(update).toHaveBeenCalledWith({ ...base, scriptParams: [a] })
+it('重复键不会覆盖先填的参数', () => {
+  const rows = [
+    { key: 'zone', value: 'first' },
+    { key: 'zone', value: 'second' },
+  ]
+  expect(issues(rows, ['zone'])[1].name).toBe(L.duplicate)
+  expect(applyParams(base, rows, ['zone'])).toBeUndefined()
 })
 it('取消保留原值，新增未选项不能确认', async () => {
   const { update } = mount()
@@ -218,10 +203,9 @@ it.each([
 it.each([
   { params: null },
   { params: { x: false } },
-  { scriptParams: 'x' },
-  { scriptParams: [{ key: 'x', value: 5 }] },
-  { params: {}, scriptParams: [] },
-])('不自动修复混源或未知数据 %#', (patch) => {
+  { params: [{ key: 'x', value: 'v' }] },
+  { params: { x: null } },
+])('拒绝非文本映射 %#', (patch) => {
   const cfg = { ...base, ...patch }
   expect(readParams(cfg)).toBeUndefined()
   expect(applyParams(cfg, [], [])).toBeUndefined()
@@ -263,8 +247,8 @@ it('空声明只允许清除旧参数，不能新增', async () => {
   await click(L.apply)
   expect(update).toHaveBeenCalledWith({ ...config, params: {} })
 })
-it('混存旧值不进入选择器，不写回任何格式', () => {
-  const { update } = mount({ ...config, scriptParams: [] })
+it('参数格式错误时不进入选择器，也不覆盖原值', () => {
+  const { update } = mount({ ...config, params: [] })
   expect(screen.getByText(L.format)).toBeTruthy()
   expect(screen.queryByText(L.choose)).toBeNull()
   expect(update).not.toHaveBeenCalled()

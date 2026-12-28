@@ -312,7 +312,7 @@ it('SQL 文件改选重置版本及强制执行，正文移除两类文件与选
 it('错误识别平铺、嵌套及行号，改单元格不清另一格，移位不串行', () => {
   expect(fieldPath('config.repositoryFileId')).toBe('file-source')
   expect(fieldPath('hostInfos')).toBe('hosts')
-  expect(fieldPath('config.scriptParams[1].value')).toBe('params[1].value')
+  expect(fieldPath('config.params')).toBe('params')
   const prior = step(sql)
   const errors = ['key', 'value'].map((k) => ({
     field: 'steps[0].config.replace[0].' + k,

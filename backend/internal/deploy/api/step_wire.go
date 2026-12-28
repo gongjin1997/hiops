@@ -241,8 +241,8 @@ func (st TemplateStep) MarshalJSON() ([]byte, error) {
 		st.Config = hostaction.Public(st.Type, st.Config, st.passwordRef != "")
 		st.extra = nil
 	}
-	// Only expose declared fields for database and repository inputs.
-	if (st.Type == "sqlTool" || st.Type == "sendFile") && st.fromStore {
+	// Only expose declared fields for database, script and repository inputs.
+	if (st.Type == "sqlTool" || st.Type == "sendFile" || st.Type == "script") && st.fromStore {
 		cfg := map[string]any{}
 		for _, f := range stepFields(st.Type) {
 			if v, exists := st.Config[f.Key]; exists {

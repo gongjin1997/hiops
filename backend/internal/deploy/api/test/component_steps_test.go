@@ -227,7 +227,7 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	in["steps"] = []stepMap{
 		{"type": "startStep", "key": "a", "name": "first"},
-		{"type": "script", "key": "b", "name": "disabled", "disable": true, "dependsOn": []string{"a"}, "config": stepMap{"note": "retained"}},
+		{"type": "script", "key": "b", "name": "disabled", "disable": true, "dependsOn": []string{"a"}, "config": stepMap{"scriptName": "retained"}},
 		{"type": "sqlTool", "key": "c", "name": "db", "dependsOn": []string{"b"}, "config": stepMap{"connectionRef": "本地测试库", "sqlContent": "SELECT 1", "forceExecute": false}},
 	}
 	var comp deployapi.ComponentRecord
@@ -238,7 +238,7 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 	for n := 0; n < 2; n++ {
 		var exp deployapi.ComponentExpansion
 		componentReply(t, h, "POST", path+"/expand", stepMap{"revision": 1}, 200, &exp)
-		if len(exp.Steps) != 3 || !exp.Steps[1].Disable {
+		if len(exp.Steps) != 3 || !exp.Steps[1].Disable || exp.Steps[1].Config["scriptName"] != "retained" {
 			t.Fatal("disabled child lost")
 		}
 		for i, step := range exp.Steps {

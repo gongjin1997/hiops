@@ -169,8 +169,8 @@ func (e stepErrors) common() {
 	for _, f := range st.inputErrors {
 		e.add(f.Field, f.Message)
 	}
-	if st.Type == "sendFile" {
-		e.checkFileSource()
+	if st.Type == "sendFile" || st.Type == "script" {
+		e.checkHostFields()
 	} else if repositorySource(st.Config) {
 		e.config("repositoryFileId", "仓库文件只能用于文件分发步骤")
 	}

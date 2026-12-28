@@ -72,18 +72,6 @@ export function selection(env: string, app: string, config: Config, scripts?: Re
 }
 
 export function readParams(config: Config): Row[] | undefined {
-  if ('scriptParams' in config) {
-    const rows = config.scriptParams
-    if (
-      'params' in config ||
-      !Array.isArray(rows) ||
-      !rows.every(
-        (row) => object(row) && typeof row.key === 'string' && typeof row.value === 'string',
-      )
-    )
-      return
-    return rows
-  }
   if (!('params' in config)) return []
   const source = config.params
   if (!object(source) || Object.values(source).some((v) => typeof v !== 'string')) return
@@ -116,6 +104,5 @@ export function options(names: string[], rows: Row[], index: number) {
 export function applyParams(config: Config, rows: Row[], names: string[]): Config | undefined {
   if (!readParams(config) || rows.length > 64 || issues(rows, names).some((r) => r.name || r.value))
     return
-  if ('scriptParams' in config) return { ...config, scriptParams: rows }
   return { ...config, params: Object.fromEntries(rows.map((r) => [r.key, r.value])) }
 }

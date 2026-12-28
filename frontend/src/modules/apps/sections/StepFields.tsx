@@ -86,9 +86,7 @@ function ScriptSource({
     'scriptType',
   )
   const mismatch = digest && current && current.sha256 !== digest
-  const paramKeys = Array.isArray(config.scriptParams)
-    ? config.scriptParams.map((row) => text(row?.key))
-    : Object.keys(config.params ?? {})
+  const paramKeys = Object.keys(config.params ?? {})
   const showNames = !template || !has(fields, 'params')
   const rules = showNames ? current?.paramRules : undefined
   const invalidParams = rules && paramKeys.filter((key) => !Object.hasOwn(rules, key))
@@ -446,7 +444,7 @@ function PairRows({
   )
 }
 
-// 字符串映射独立暂存，重复键不能覆盖已填的另一行。旧数组按原行结构更新。
+// 输入时先暂存，待名称唯一再写入映射。
 function Pairs({
   name,
   value,
@@ -633,7 +631,7 @@ export function StepFields({
                 <Pairs
                   name={key}
                   value={val}
-                  array={type === 'replacements' || name === 'scriptParams'}
+                  array={type === 'replacements'}
                   update={write}
                   issues={issues}
                   readOnly={locked}
