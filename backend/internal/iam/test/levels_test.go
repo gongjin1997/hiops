@@ -8,18 +8,7 @@ import (
 )
 
 func TestZ1PermissionLevelsCompletenessAndTable(t *testing.T) {
-	all := perm.AllPermissions()
-	if len(all) == 0 {
-		t.Fatal("permission catalog must not be empty")
-	}
-	for _, p := range all {
-		lv, ok := perm.LevelOf(p.Code)
-		if !ok || lv == perm.LevelNone {
-			t.Fatalf("permission %q missing from LevelOf mapping", p.Code)
-		}
-	}
-
-	// Spot-check exact Section 2.3 classifications for every level.
+	// Check every grant against the same reviewed permission matrix.
 	mustBe := map[perm.Level][]string{
 		perm.LevelPlatform: {
 			perm.PermSystemEnvironmentRead,
@@ -94,37 +83,42 @@ func TestZ1PermissionLevelsCompletenessAndTable(t *testing.T) {
 			perm.PermObserveAlertHandle,
 		},
 	}
+	checked := make(map[string]bool)
 	for wantLevel, codes := range mustBe {
 		for _, code := range codes {
+			if checked[code] || !perm.ValidPermission(code) {
+				t.Fatalf("duplicate or unregistered permission %q in matrix", code)
+			}
+			checked[code] = true
 			got, ok := perm.LevelOf(code)
 			if !ok || got != wantLevel {
 				t.Fatalf("LevelOf(%q) = (%v, %v), want (%v, true)", code, got, ok, wantLevel)
 			}
 		}
 	}
-
+	for _, p := range perm.AllPermissions() {
+		if !checked[p.Code] {
+			t.Errorf("permission %q missing from level matrix", p.Code)
+		}
+	}
 	if _, ok := perm.LevelOf("nonexistent.perm:write"); ok {
 		t.Fatal("unknown permission must not resolve to a level")
 	}
 
-	readPerms := perm.EnvPermissionsForLevel(perm.LevelRead)
-	opPerms := perm.EnvPermissionsForLevel(perm.LevelOperate)
-	mgrPerms := perm.EnvPermissionsForLevel(perm.LevelManage)
-	for _, p := range readPerms {
-		if !slices.Contains(opPerms, p) {
-			t.Fatalf("operate level missing read permission %q", p)
+	platform := mustBe[perm.LevelPlatform]
+	slices.Sort(platform)
+	if got := perm.PlatformPermissions(); !slices.Equal(got, platform) {
+		t.Fatalf("platform grants = %v, want %v", got, platform)
+	}
+	var want []string
+	for _, level := range []perm.Level{perm.LevelNone, perm.LevelRead, perm.LevelOperate, perm.LevelManage, perm.LevelPlatform} {
+		if level != perm.LevelPlatform {
+			want = append(want, mustBe[level]...)
+			slices.Sort(want)
 		}
-	}
-	for _, p := range opPerms {
-		if !slices.Contains(mgrPerms, p) {
-			t.Fatalf("manage level missing operate permission %q", p)
+		if got := perm.EnvPermissionsForLevel(level); !slices.Equal(got, want) {
+			t.Fatalf("environment grants at %v = %v, want %v", level, got, want)
 		}
-	}
-	if slices.Contains(readPerms, perm.PermAuditLogRead) || slices.Contains(opPerms, perm.PermAuditLogRead) {
-		t.Fatal("audit.log:read must belong exclusively to manage level, not read/operate")
-	}
-	if !slices.Contains(mgrPerms, perm.PermAuditLogRead) {
-		t.Fatal("manage level must include audit.log:read")
 	}
 }
 

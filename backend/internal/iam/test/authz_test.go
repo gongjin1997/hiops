@@ -1,7 +1,6 @@
 package iam_test
 
 import (
-	"slices"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -13,7 +12,6 @@ import (
 func TestPermissionCatalogAndMemberLevels(t *testing.T) {
 	perms := perm.AllPermissions()
 	seen := map[string]bool{}
-	platformCount, envCount := 0, 0
 	for _, p := range perms {
 		if seen[p.Code] {
 			t.Fatalf("duplicate permission code: %s", p.Code)
@@ -25,71 +23,23 @@ func TestPermissionCatalogAndMemberLevels(t *testing.T) {
 		if !perm.ValidPermission(p.Code) {
 			t.Fatalf("iam.ValidPermission(%q) returned false", p.Code)
 		}
-		switch p.ScopeType {
-		case perm.ScopePlatform:
-			platformCount++
-		case perm.ScopeEnvironment:
-			envCount++
-		default:
-			t.Fatalf("unexpected scope type %q for permission %s", p.ScopeType, p.Code)
+		level, ok := perm.LevelOf(p.Code)
+		if !ok || level == perm.LevelNone {
+			t.Fatalf("permission %q missing from LevelOf mapping", p.Code)
 		}
-	}
-	if platformCount != 10 || envCount != 53 {
-		t.Fatalf("expected 10 platform + 53 environment permissions, got %d + %d", platformCount, envCount)
+		scope := perm.ScopeEnvironment
+		if level == perm.LevelPlatform {
+			scope = perm.ScopePlatform
+		}
+		if p.ScopeType != scope || strings.HasPrefix(p.Code, "system.") != (scope == perm.ScopePlatform) {
+			t.Fatalf("permission %q at level %v must use %s scope", p.Code, level, scope)
+		}
+		if level == perm.LevelRead && !strings.HasSuffix(p.Code, ":read") {
+			t.Fatalf("read must only hold :read permissions, got %s", p.Code)
+		}
 	}
 	if perm.ValidPermission("custom.fake:write") {
 		t.Fatal("unknown permission must not validate")
-	}
-
-	// The platform administrator's own list holds the 10 system permissions only.
-	platform := perm.PlatformPermissions()
-	if len(platform) != 10 {
-		t.Fatalf("unexpected platform permissions: %v", platform)
-	}
-	for _, p := range platform {
-		if !strings.HasPrefix(p, "system.") {
-			t.Fatalf("platform permissions must not include %s", p)
-		}
-	}
-
-	read, operate, manage := perm.EnvPermissionsForLevel(perm.LevelRead), perm.EnvPermissionsForLevel(perm.LevelOperate), perm.EnvPermissionsForLevel(perm.LevelManage)
-	if len(manage) != envCount {
-		t.Fatalf("manage must hold every environment permission, got %d", len(manage))
-	}
-	for _, p := range manage {
-		if strings.HasPrefix(p, "system.") {
-			t.Fatalf("manage must not hold platform permission %s", p)
-		}
-	}
-	for _, p := range read {
-		if !strings.HasSuffix(p, ":read") {
-			t.Fatalf("read must only hold :read permissions, got %s", p)
-		}
-	}
-	for _, ex := range []string{
-		perm.PermEnvSettingsWrite,
-		perm.PermEnvMemberWrite,
-		perm.PermDeliveryParamReveal,
-		perm.PermConfigItemReveal,
-		perm.PermNodeAgentWrite,
-		perm.PermAuditLogRead,
-	} {
-		if slices.Contains(operate, ex) || slices.Contains(read, ex) {
-			t.Fatalf("operate and read must NOT hold %s", ex)
-		}
-	}
-	for _, inc := range []string{
-		perm.PermReleaseExecute,
-		perm.PermOpsDispatchExecute,
-		perm.PermOpsScriptWrite,
-		perm.PermNodeServiceControl,
-		perm.PermCMDBAssetWrite,
-		perm.PermGatewayRuleWrite,
-		perm.PermObserveAlertHandle,
-	} {
-		if !slices.Contains(operate, inc) {
-			t.Fatalf("operate must hold %s", inc)
-		}
 	}
 }
 
