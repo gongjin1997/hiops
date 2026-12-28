@@ -3,7 +3,6 @@ package ops
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -50,8 +49,8 @@ type ScriptRegistryAPI struct {
 	Ops    *Service
 	Routes *httpx.RouteRegistry
 
-	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope func(ctx context.Context, project string) (*sql.DB, string, error)
+	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
+	OpenEnvDB   func(context.Context, string) (*sql.DB, error)
 }
 
 type ScriptList struct {
@@ -63,33 +62,41 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 		httpx.RegisterAPI(m, a.Routes, spec, h)
 	}
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本仓库列表"}, a.listOpsScripts)
-	scriptread.RegisterCandidates(reg, a.ProjectAuth, a.OpenEnvScope)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.createOpsScript)
+	scriptread.RegisterCandidates(reg, a.ProjectAuth, a.OpenEnvDB)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
-	scriptread.RegisterNodeStatus(reg, a.ProjectAuth, a.OpenEnvScope)
-	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptMutationRequest{}}, a.updateOpsScript)
+	scriptread.RegisterNodeStatus(reg, a.ProjectAuth, a.OpenEnvDB)
+	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}}, a.revokeOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/precheck", Response: ScriptPrecheckResult{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "预检目标主机脚本同步状态", Request: OpsScriptPrecheckRequest{}}, a.precheckOpsScript)
 	reg(httpx.RouteSpec{NoRequestBody: true, Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "轮换节点脚本签名密钥"}, a.rotateNodeScriptSigningKey)
+}
+
+func (a ScriptRegistryAPI) begin(w http.ResponseWriter, r *http.Request, readOnly bool) (*sql.Tx, bool) {
+	db, err := a.OpenEnvDB(r.Context(), r.PathValue("environment"))
+	if err != nil {
+		httpx.RespondReleaseError(w, err)
+		return nil, false
+	}
+	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: readOnly})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return nil, false
+	}
+	return tx, true
 }
 
 func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	db, appID, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "查询脚本列表失败")
+	tx, ok := a.begin(w, r, true)
+	if !ok {
 		return
 	}
 	defer tx.Rollback()
-	items, err := ListScriptsTx(r.Context(), tx, appID, r.URL.Query().Get("q"), r.URL.Query().Get("status"))
+	query := r.URL.Query()
+	items, err := ListScriptsTx(r.Context(), tx, r.PathValue("environment"), query.Get("q"), query.Get("status"))
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -101,20 +108,12 @@ func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) 
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
-	db, appID, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "查询脚本详情失败")
+	tx, ok := a.begin(w, r, true)
+	if !ok {
 		return
 	}
 	defer tx.Rollback()
-	rec, err := GetScriptTx(r.Context(), tx, appID, scriptID)
+	rec, err := GetScriptTx(r.Context(), tx, r.PathValue("environment"), strings.TrimSpace(r.PathValue("scriptId")))
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -122,160 +121,93 @@ func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) 
 	httpx.WriteJSON(w, http.StatusOK, rec)
 }
 
-func (a ScriptRegistryAPI) createOpsScript(w http.ResponseWriter, r *http.Request) {
+func (a ScriptRegistryAPI) saveOpsScript(w http.ResponseWriter, r *http.Request) {
 	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
 	var in OpsScriptMutationRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "脚本请求格式无效")
+	if !httpx.DecodeLimit(w, r, &in, 1<<20) {
 		return
 	}
-	if fe := validateScriptMutationFields(in); fe.Any() {
+	if fe := in.normalize(); fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, appID, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
+	id, action, status := "", "ops.script.create", http.StatusCreated
+	if r.Method == http.MethodPut {
+		id = strings.TrimSpace(r.PathValue("scriptId"))
+		if id == "" {
+			httpx.Fail(w, http.StatusBadRequest, "脚本编号不能为空")
+			return
+		}
+		action, status = "ops.script.update", http.StatusOK
 	}
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "创建脚本失败")
-		return
-	}
-	defer tx.Rollback()
-	rec, err := CreateScriptTx(r.Context(), tx, appID, actor.ID, in)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.create", rec.ID); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "记录脚本创建审计失败")
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交脚本创建失败")
-		return
-	}
-	httpx.WriteJSON(w, http.StatusCreated, rec)
-}
-
-func (a ScriptRegistryAPI) updateOpsScript(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, "operator")
+	tx, ok := a.begin(w, r, false)
 	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
-	var in OpsScriptMutationRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "脚本更新格式无效")
-		return
-	}
-	if fe := validateScriptMutationFields(in); fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	db, appID, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "更新脚本失败")
-		return
-	}
 	defer tx.Rollback()
-	rec, err := UpdateScriptTx(r.Context(), tx, appID, scriptID, actor.ID, in)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, "ops.script.update", rec.ID); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "记录脚本更新审计失败")
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交脚本更新失败")
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, rec)
+	rec, err := saveScriptTx(r.Context(), tx, r.PathValue("environment"), id, actor.ID, in)
+	writeScriptResult(w, r, tx, actor.ID, action, status, rec, err)
 }
 
 func (a ScriptRegistryAPI) revokeOpsScript(w http.ResponseWriter, r *http.Request) {
-	a.runOpsScriptTransition(w, r, "operator", "ops.script.revoke", RevokeScriptTx)
-}
-
-func (a ScriptRegistryAPI) runOpsScriptTransition(
-	w http.ResponseWriter,
-	r *http.Request,
-	minRole, auditAction string,
-	fn func(ctx context.Context, tx *sql.Tx, app, id, actor, comment string) (ScriptRecord, error),
-) {
-	actor, ok := a.ProjectAuth(w, r, minRole)
+	actor, ok := a.ProjectAuth(w, r, "operator")
 	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
-	var body OpsScriptRevokeRequest
-	if r.Body != nil {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
-	}
-	db, appID, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
+	body, ok := httpx.ReadJSONObject(w, r, 64<<10, true)
+	if !ok {
 		return
 	}
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "脚本状态变更失败")
+	body.Only("comment")
+	comment, valid := body.Text("comment", "撤销说明须为字符串")
+	if body.Has("comment") && !valid && !body.Bad("comment") {
+		body.Reject("comment", "撤销说明须为字符串")
+	}
+	if !body.OK(w) {
+		return
+	}
+	tx, ok := a.begin(w, r, false)
+	if !ok {
 		return
 	}
 	defer tx.Rollback()
-	rec, err := fn(r.Context(), tx, appID, scriptID, actor.ID, body.Comment)
+	rec, err := revokeScriptTx(r.Context(), tx, r.PathValue("environment"), strings.TrimSpace(r.PathValue("scriptId")), actor.ID, comment)
+	writeScriptResult(w, r, tx, actor.ID, "ops.script.revoke", http.StatusOK, rec, err)
+}
+
+func writeScriptResult(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor, action string, status int, rec ScriptRecord, err error) {
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	if err := audit.RecordEnvSimple(r.Context(), tx, project, actor.ID, auditAction, rec.ID); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "记录脚本状态变更审计失败")
+	if err := audit.RecordEnvSimple(r.Context(), tx, r.PathValue("environment"), actor, action, rec.ID); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "提交脚本状态变更失败")
+		httpx.RespondReleaseError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, rec)
+	httpx.WriteJSON(w, status, rec)
 }
 
 func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Request) {
 	if _, ok := a.ProjectAuth(w, r, "viewer"); !ok {
 		return
 	}
-	project := r.PathValue("environment")
 	var body OpsScriptPrecheckRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&body); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "预检请求格式无效")
+	if !httpx.DecodeLimit(w, r, &body, 1<<20) {
 		return
 	}
-	db, appID, err := a.OpenEnvScope(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "执行脚本预检失败")
+	tx, ok := a.begin(w, r, true)
+	if !ok {
 		return
 	}
 	defer tx.Rollback()
-	result, err := PrecheckScriptTargetsTx(r.Context(), tx, project, appID, body.ScriptID, body.ScriptType, body.Content, body.TargetHosts)
+	result, err := PrecheckScriptTargetsTx(r.Context(), tx, r.PathValue("environment"), body.ScriptID, body.ScriptType, body.Content, body.TargetHosts)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

@@ -178,7 +178,7 @@ func (f *fixture) register(list []doc) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		bundle, err := ops.BuildSignedScriptRegistryTx(f.t.Context(), tx, "main", "main", h, key, 1)
+		bundle, err := ops.BuildSignedScriptRegistryTx(f.t.Context(), tx, "main", h, key, 1)
 		tx.Rollback()
 		if err != nil || agentproto.VerifyScriptRegistry(&bundle, h, key, 1) != nil {
 			f.t.Fatal("signature")

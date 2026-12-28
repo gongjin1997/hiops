@@ -57,7 +57,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 
 	scriptBody := "#!/bin/sh\necho \"hiops-reg-ok:${TARGET}\"\n"
 
-	// 1. Create script via /api/v1 -> starts in draft.
+	// 1. Saving immediately registers the script.
 	var created ops.ScriptRecord
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts", map[string]any{
 		"scriptName":  "node-reg-demo",
@@ -264,9 +264,17 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	<-agentDone
 
 	// 8. Revoking the script immediately blocks further commands.
+	scriptURL := "/api/v1/environments/main/ops/scripts/" + created.ID
+	revokeURL := scriptURL + "/actions/revoke"
+	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{"comment": false}, admin, http.StatusUnprocessableEntity, nil)
+	var unchanged ops.ScriptRecord
+	identityRequest(t, h, http.MethodGet, scriptURL, nil, admin, http.StatusOK, &unchanged)
+	if unchanged.Status != ops.ScriptStatusApproved || unchanged.Revision != created.Revision {
+		t.Fatalf("invalid revoke changed status or revision: %+v", unchanged)
+	}
 	var revoked ops.ScriptRecord
-	identityRequest(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/main/ops/scripts/%s/actions/revoke", created.ID), map[string]any{
-		"comment": "发现变更，撤销批准",
+	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{
+		"comment": "发现变更，撤销登记",
 	}, admin, http.StatusOK, &revoked)
 	if revoked.Status != ops.ScriptStatusRevoked {
 		t.Fatalf("expected revoked status, got %+v", revoked)

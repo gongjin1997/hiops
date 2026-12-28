@@ -911,10 +911,10 @@ func (s *Server) buildHandler() http.Handler {
 		KernelEvents:  execSvc.ServeEventsSSE,
 	}.RegisterRoutes(m)
 	ops.ScriptRegistryAPI{
-		Ops:          s.OpsService(),
-		Routes:       s.routes,
-		ProjectAuth:  iamSvc.Project,
-		OpenEnvScope: s.environmentAssets,
+		Ops:         s.OpsService(),
+		Routes:      s.routes,
+		ProjectAuth: iamSvc.Project,
+		OpenEnvDB:   s.OpenEnvironmentDB,
 	}.RegisterRoutes(m)
 	apicall.APIService{
 		Routes:      s.routes,

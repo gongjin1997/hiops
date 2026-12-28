@@ -148,13 +148,40 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op", Role: "operator"}, true
 		},
-		OpenEnvScope: func(context.Context, string) (*sql.DB, string, error) {
-			t.Fatal("OpenEnvScope must not be called when G05 form validation rejects input")
-			return nil, "", nil
+		OpenEnvDB: func(context.Context, string) (*sql.DB, error) {
+			t.Fatal("invalid input opened environment database")
+			return nil, nil
 		},
 	}
 	mux := http.NewServeMux()
 	api.RegisterRoutes(mux)
+
+	const base = "/api/v1/environments/env-synth/ops/scripts"
+	const revoke = base + "/script-1/actions/revoke"
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{http.MethodPost, revoke, `{"comment":`, 400},
+		{http.MethodPost, revoke, `{} {}`, 400},
+		{http.MethodPost, revoke, `{"comment":false}`, 422},
+		{http.MethodPost, revoke, `{"comment":null}`, 422},
+		{http.MethodPost, revoke, `{"comment":"first","comment":"second"}`, 422},
+		{http.MethodPost, revoke, `{"reason":"other"}`, 422},
+		{http.MethodPost, revoke, `{"comment":"` + strings.Repeat("x", 64<<10) + `"}`, 400},
+		{http.MethodPost, base, `{"unknown":"field"}`, 400},
+		{http.MethodPut, base + "/script-1", `{} true`, 400},
+		{http.MethodPost, base + "/precheck", `{} {}`, 400},
+		{http.MethodPost, base, `{"scriptName":"demo","type":"shell","content":"echo ok","paramRules":{"arg":"a"," arg ":"b"}}`, 422},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatalf("%s %s body %.50s: status %d, want %d (%s)", tc.method, tc.path, tc.body, w.Code, tc.status, w.Body.String())
+		}
+	}
 
 	for _, tc := range []struct {
 		method string

@@ -135,9 +135,9 @@ INSERT INTO env_storages(environment_id,namespace) VALUES('main',current_schema(
 INSERT INTO node_agents(id,environment_id,name) VALUES('node-1','main','host-unsynced');
 INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_at,registry_revision)
 VALUES
-  ('scr-ok','app-demo','ok-script','shell','echo ok',encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),
-  ('scr-tampered','app-demo','tampered-script','shell','echo changed',encode(sha256('echo orig'::bytea),'hex'),'runner','approved',now(),3),
-  ('scr-revoked','app-demo','revoked-script','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'runner','revoked',now(),4);`)
+  ('scr-ok','main','ok-script','shell','echo ok',encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),
+  ('scr-tampered','main','tampered-script','shell','echo changed',encode(sha256('echo orig'::bytea),'hex'),'runner','approved',now(),3),
+  ('scr-revoked','main','revoked-script','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'runner','revoked',now(),4);`)
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -146,7 +146,7 @@ VALUES
 	defer tx.Rollback()
 
 	// 1. ops.ListScriptsTx digest-mismatch warning uses "内容与登记时不一致" while keeping status="approved".
-	list, err := ops.ListScriptsTx(ctx, tx, "app-demo", "", "")
+	list, err := ops.ListScriptsTx(ctx, tx, "main", "", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -164,7 +164,7 @@ VALUES
 	}
 
 	// 2. ops.PrecheckScriptTargetsTx missing-node reason & hint use "登记" (no "批准").
-	pre, err := ops.PrecheckScriptTargetsTx(ctx, tx, "main", "app-demo", "scr-ok", "shell", "echo ok", []string{"host-unsynced"})
+	pre, err := ops.PrecheckScriptTargetsTx(ctx, tx, "main", "scr-ok", "shell", "echo ok", []string{"host-unsynced"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -175,14 +175,14 @@ VALUES
 
 	// 3. delivery/engineering.BuildServiceCheckWork non-approved & digest-mismatch use registration wording.
 	engSvc := &engineering.Service{}
-	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "app-demo", observe.CheckDefinition{
+	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-revoked"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "尚未登记为可执行") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("BuildServiceCheckWork revoked error unexpected: %v", err)
 	}
-	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "app-demo", observe.CheckDefinition{
+	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-tampered"},
 	})

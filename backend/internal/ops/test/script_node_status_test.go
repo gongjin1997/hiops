@@ -23,9 +23,9 @@ const statesPath = statusPath + "?q=Set%20%25_&limit=20"
 const currentDigest = "72f3a0b50e81309cd1082cd86e5550fdd65d91491c09756b3c4bab984b767a34"
 
 type statusFixture struct {
-	db       *sql.DB
-	who, app string
-	mux      *http.ServeMux
+	db  *sql.DB
+	who string
+	mux *http.ServeMux
 }
 
 func statusSQL(t *testing.T, db *sql.DB, text string, args ...any) {
@@ -37,9 +37,9 @@ func statusSQL(t *testing.T, db *sql.DB, text string, args ...any) {
 
 func insertAcks(t *testing.T, db *sql.DB) {
 	t.Helper()
-	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(app_id,revision) VALUES ('app-demo',9);
+	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(app_id,revision) VALUES ('main',9);
       INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,registry_revision,approved_at)
-      VALUES ('script-demo','app-demo','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
+      VALUES ('script-demo','main','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
       INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_at,synced_digests)
       SELECT id,'main',name,CASE WHEN id='node-003' THEN 6 ELSE 7 END,'2026-10-02 03:04:05+00',
           CASE WHEN id='node-002' THEN jsonb_build_array(repeat('b',64))
@@ -53,7 +53,7 @@ const nodesSelect = ` SELECT 'node-'||lpad(i::text,3,'0'),'main',
 // No node addresses, credentials, client, job tables or signing material.
 func newStatusFixture(t *testing.T) *statusFixture {
 	t.Helper()
-	f := &statusFixture{db: testkit.Postgres(t), who: "viewer", app: "app-demo", mux: http.NewServeMux()}
+	f := &statusFixture{db: testkit.Postgres(t), who: "viewer", mux: http.NewServeMux()}
 	f.db.SetMaxOpenConns(1)
 	statusSQL(t, f.db, `CREATE TABLE env_storages(environment_id text,namespace text);
       CREATE TABLE env_environments(id text);
@@ -81,7 +81,7 @@ func newStatusFixture(t *testing.T) *statusFixture {
 				return httpx.Actor{}, false
 			}
 			return httpx.Actor{ID: f.who, SubjectType: "user"}, true
-		}, OpenEnvScope: func(context.Context, string) (*sql.DB, string, error) { return f.db, f.app, nil }}
+		}, OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return f.db, nil }}
 	a.RegisterRoutes(f.mux)
 	return f
 }
@@ -130,7 +130,7 @@ func TestScriptNodeStatesPostgres(t *testing.T) {
 			t.Fatal(i, row.State)
 		}
 	}
-	// The app advanced for another script. This receipt still covers this registration.
+	// The registry advanced for another script. This receipt still covers this registration.
 	if p.Items[0].SyncedRevision != 7 || p.Items[0].SyncedAt != "2026-10-02T03:04:05Z" {
 		t.Fatal("wrong acknowledgement")
 	}
@@ -143,7 +143,7 @@ func TestScriptNodeStatesPostgres(t *testing.T) {
 			t.Fatal("foreign or namesake receipt")
 		}
 	}
-	t.Log("evidence four states, application and script revisions distinguished, namesake wrong id, wrong project and renamed nodes unknown")
+	t.Log("evidence four states, registry and script revisions distinguished, namesake wrong id, wrong project and renamed nodes unknown")
 }
 
 func TestScriptNodeInvalidReceiptsPostgres(t *testing.T) {
@@ -212,10 +212,9 @@ func TestScriptNodeCursorAndRevocationPostgres(t *testing.T) {
 	for _, pair := range [][2]string{{"script-demo", "other"}, {"main", "foreign"}} {
 		statusRead(t, f.mux, nil, strings.Replace(next, pair[0], pair[1], 1), 400, "cursor")
 	}
-	f.app = "other"
-	statusRead(t, f.mux, nil, next, 400, "cursor")
+	statusSQL(t, f.db, "UPDATE ops_scripts SET appid='foreign' WHERE id='script-demo'")
 	statusRead(t, f.mux, nil, statusPath, 404, "")
-	f.app = "app-demo"
+	statusSQL(t, f.db, "UPDATE ops_scripts SET appid='main' WHERE id='script-demo'")
 	f.who = "other"
 	statusRead(t, f.mux, nil, next, 400, "cursor")
 	f.who = "admin"
@@ -229,7 +228,7 @@ func TestScriptNodeCursorAndRevocationPostgres(t *testing.T) {
 	statusRead(t, f.mux, nil, next, 403, "")
 	statusSQL(t, f.db, "DELETE FROM iam_memberships")
 	statusRead(t, f.mux, nil, next, 404, "")
-	t.Log("evidence cursor bound to script environment query user and application, script changed 409, inactive and removed users denied")
+	t.Log("evidence cursor bound to script environment query and user, script changed 409, inactive and removed users denied")
 }
 
 func TestScriptNodeInvalidRegistrationPostgres(t *testing.T) {

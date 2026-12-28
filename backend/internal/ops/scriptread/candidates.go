@@ -81,9 +81,9 @@ type scriptCandidateCursor struct {
 	Scope    string `json:"s"`
 }
 
-func scriptCandidateScope(envID, appID string, actor httpx.Actor, q string, disabled bool, name string) string {
+func scriptCandidateScope(envID string, actor httpx.Actor, q string, disabled bool, name string) string {
 	return store.TokenDigest(strings.Join([]string{
-		scriptCandidateKind, envID, appID, actor.SubjectType, actor.ID, q, strconv.FormatBool(disabled), name,
+		scriptCandidateKind, envID, actor.SubjectType, actor.ID, q, strconv.FormatBool(disabled), name,
 	}, "\x00"))
 }
 
@@ -93,13 +93,13 @@ func escapeScriptLikePattern(s string) string {
 }
 
 type scriptCandidateQuery struct {
-	env, app, q string
-	limit       int
-	cur         scriptCandidateCursor
-	hasCur      bool
+	env, q string
+	limit  int
+	cur    scriptCandidateCursor
+	hasCur bool
 }
 
-func readScriptCandidateQuery(w http.ResponseWriter, r *http.Request, envID, appID string, actor httpx.Actor) (scriptCandidateQuery, bool) {
+func readScriptCandidateQuery(w http.ResponseWriter, r *http.Request, envID string, actor httpx.Actor) (scriptCandidateQuery, bool) {
 	bad := func(field, msg string) (scriptCandidateQuery, bool) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, msg, map[string]any{"field": field})
 		return scriptCandidateQuery{}, false
@@ -129,7 +129,7 @@ func readScriptCandidateQuery(w http.ResponseWriter, r *http.Request, envID, app
 	if rawCursor == "" {
 		rawCursor = rawBefore
 	}
-	out := scriptCandidateQuery{env: envID, app: appID, q: pg.Query, limit: pg.Limit}
+	out := scriptCandidateQuery{env: envID, q: pg.Query, limit: pg.Limit}
 	if rawCursor != "" {
 		var cur scriptCandidateCursor
 		if len(rawCursor) > 32768 ||
@@ -138,7 +138,7 @@ func readScriptCandidateQuery(w http.ResponseWriter, r *http.Request, envID, app
 			cur.Name == "" ||
 			!utf8.ValidString(cur.Name) ||
 			strings.ContainsRune(cur.Name, 0) ||
-			cur.Scope != scriptCandidateScope(envID, appID, actor, pg.Query, cur.Disabled, cur.Name) ||
+			cur.Scope != scriptCandidateScope(envID, actor, pg.Query, cur.Disabled, cur.Name) ||
 			httpx.EncodeCursor(cur) != rawCursor {
 			return bad("cursor", "翻页游标无效")
 		}
@@ -290,7 +290,7 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 		likePat = escapeScriptLikePattern(q.q)
 	}
 	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL,
-		q.app, q.q, likePat, q.hasCur, q.cur.Disabled, q.cur.Name, q.limit+1)
+		q.env, q.q, likePat, q.hasCur, q.cur.Disabled, q.cur.Name, q.limit+1)
 	if err != nil {
 		return ScriptCandidateListResponse{}, err
 	}
@@ -331,7 +331,7 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 			Kind:     scriptCandidateKind,
 			Disabled: last.Disabled,
 			Name:     last.ID,
-			Scope:    scriptCandidateScope(q.env, q.app, actor, q.q, last.Disabled, last.ID),
+			Scope:    scriptCandidateScope(q.env, actor, q.q, last.Disabled, last.ID),
 		})
 	}
 	return ScriptCandidateListResponse{
@@ -344,7 +344,7 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 func RegisterCandidates(
 	reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
-	open func(context.Context, string) (*sql.DB, string, error),
+	open func(context.Context, string) (*sql.DB, error),
 ) {
 	spec := httpx.RouteSpec{
 		Method:      http.MethodGet,
@@ -364,16 +364,16 @@ func RegisterCandidates(
 		}
 		ctx := r.Context()
 		envID := r.PathValue("environment")
-		db, appID, err := open(ctx, envID)
+		db, err := open(ctx, envID)
 		if err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}
-		if db == nil || strings.TrimSpace(appID) == "" {
+		if db == nil || strings.TrimSpace(envID) == "" {
 			httpx.InternalError(w, fmt.Errorf("当前环境脚本仓库作用域缺失"))
 			return
 		}
-		q, ok := readScriptCandidateQuery(w, r, envID, appID, actor)
+		q, ok := readScriptCandidateQuery(w, r, envID, actor)
 		if !ok {
 			return
 		}

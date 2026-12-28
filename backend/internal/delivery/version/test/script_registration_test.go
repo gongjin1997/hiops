@@ -107,7 +107,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, "synthetic", key, 1)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, "synthetic", key, 1)
 	if err != nil || agentproto.VerifyScriptRegistry(&bundle, "synthetic", key, 1) != nil {
 		t.Fatal("offline registry signature failed")
 	}

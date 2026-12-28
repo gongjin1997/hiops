@@ -68,7 +68,7 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 	if keyState.PendingDelivery {
 		w.Header().Set(agentproto.ScriptKeyPendingHeader, "1")
 	}
-	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.project, a.id, keyState.Key, keyState.KeyVersion)
+	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.id, keyState.Key, keyState.KeyVersion)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
