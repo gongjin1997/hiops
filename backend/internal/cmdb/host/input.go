@@ -43,22 +43,27 @@ type UpdateHostRequest struct {
 
 // AssignHostsRequest 是批量调整归属。没写的不动，空字符串是清空。
 type AssignHostsRequest struct {
-	IDs            []string `json:"ids" label:"主机编号" required:"true" desc:"最多 100 台"`
-	RegionID       *string  `json:"regionId" label:"区域编号"`
-	SecurityZoneID *string  `json:"securityZoneId" label:"安全域编号"`
-	TopologyNodeID *string  `json:"topologyNodeId" label:"业务节点编号"`
+	HostsRequest
+	RegionID       *string `json:"regionId" label:"区域编号"`
+	SecurityZoneID *string `json:"securityZoneId" label:"安全域编号"`
+	TopologyNodeID *string `json:"topologyNodeId" label:"业务节点编号"`
 }
 
 // HostsLifecycleRequest 是变更一批主机的生命周期。已退役改成别的状态就是恢复。
 type HostsLifecycleRequest struct {
-	IDs    []string `json:"ids" label:"主机编号" required:"true" desc:"最多 100 台"`
-	Status string   `json:"status" label:"改成" required:"true" enum:"planned,active,maintenance,retired"`
-	Reason string   `json:"reason" label:"原因" desc:"可以不填"`
+	HostsRequest
+	Status string `json:"status" label:"改成" required:"true" enum:"planned,active,maintenance,retired"`
+	Reason string `json:"reason" label:"原因" desc:"可以不填"`
 }
 
-// HostsRequest 指定一批主机。
+// HostRevision 是确认操作时看到的主机和修订。
+type HostRevision struct {
+	ID       string `json:"id" label:"主机编号" required:"true"`
+	Revision int    `json:"revision" label:"修订号" required:"true" minimum:"1"`
+}
+
 type HostsRequest struct {
-	IDs []string `json:"ids" label:"主机编号" required:"true" desc:"最多 100 台"`
+	Hosts []HostRevision `json:"hosts" label:"所选主机" required:"true" desc:"最多 100 台，任一修订有变化则整批取消"`
 }
 
 // HostBatchResult 是批量操作的结果。
@@ -135,18 +140,25 @@ func (p *patch) check(fields *httpx.FieldErrors) {
 	}
 }
 
-// checkIDs 检查一批主机编号。verb 是要做的事，用在提示里。
-func checkIDs(fields *httpx.FieldErrors, ids []string, verb string) {
-	seen := map[string]bool{}
-	for _, id := range ids {
-		seen[id] = true
+func (in HostsRequest) check(fields *httpx.FieldErrors, verb string) {
+	if len(in.Hosts) == 0 {
+		fields.Add("hosts", "请选择要"+verb+"的主机")
+		return
 	}
-	switch {
-	case len(ids) == 0:
-		fields.Add("ids", "请选择要"+verb+"的主机")
-	case len(ids) > maxBatch:
-		fields.Add("ids", fmt.Sprintf("一次最多%s %d 台主机", verb, maxBatch))
-	case len(seen) < len(ids):
-		fields.Add("ids", "同一台主机选了两次")
+	if len(in.Hosts) > maxBatch {
+		fields.Add("hosts", fmt.Sprintf("一次最多%s %d 台主机", verb, maxBatch))
+		return
+	}
+	seen := make(map[string]bool, len(in.Hosts))
+	for _, h := range in.Hosts {
+		if strings.TrimSpace(h.ID) == "" || strings.IndexByte(h.ID, 0) >= 0 || h.Revision < 1 {
+			fields.Add("hosts", "请选择有效的主机并提供修订号")
+			return
+		}
+		if seen[h.ID] {
+			fields.Add("hosts", "同一台主机选了两次")
+			return
+		}
+		seen[h.ID] = true
 	}
 }

@@ -312,11 +312,21 @@ func (e *editor) taken(v HostAssetView) (name, address bool, err error) {
 
 // each 对一批主机做同一件事，返回变了几台。有主机现在不能做时收齐原因一起报，整批都不改；
 // undone 是“都没有退役”这样的结尾。
-func (e *editor) each(ids []string, undone string, do func(HostAssetView) (changed bool, err error)) (HostBatchResult, error) {
+func (e *editor) each(targets []HostRevision, undone string, do func(HostAssetView) (changed bool, err error)) (HostBatchResult, error) {
 	var result HostBatchResult
+	ids := make([]string, len(targets))
+	for i, v := range targets {
+		ids[i] = v.ID
+	}
 	hosts, err := e.hosts(ids...)
 	if err != nil {
 		return result, err
+	}
+	// hosts 已按输入顺序返回。先核对整批，再改动主机、节点或审计记录。
+	for i, h := range hosts {
+		if h.Revision != targets[i].Revision {
+			return result, httpx.ReleaseConflict(h.HostName + "：主机修订已变化，请刷新后重试")
+		}
 	}
 	var blocked []string
 	for _, host := range hosts {
@@ -391,12 +401,12 @@ func (a API) assign(w http.ResponseWriter, r *http.Request) {
 	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) {
 		p = in.patch()
 		p.check(fields)
-		checkIDs(fields, in.IDs, "调整")
+		in.check(fields, "调整")
 		if p.empty() {
 			fields.Add("body", "请至少选择一项要调整的归属")
 		}
 	}, func(e *editor) (err error) {
-		result, err = e.each(in.IDs, "都没有调整", func(host HostAssetView) (bool, error) {
+		result, err = e.each(in.Hosts, "都没有调整", func(host HostAssetView) (bool, error) {
 			after, err := e.apply(p, host, "cmdb.host.assign")
 			return len(differences(host, after)) > 0, err
 		})

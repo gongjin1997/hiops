@@ -52,10 +52,10 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
   const [open, setOpen] = useState<Open>()
   const close = () => setOpen(undefined)
 
-  const run = async (ids: string[], write: () => Promise<string>) => {
+  const run = async (hosts: Host[], write: () => Promise<string>) => {
     try {
       void toast.success(await write())
-      onDone?.(ids)
+      onDone?.(hosts.map((h) => h.id))
     } finally {
       // 被拒时也重读：多半是别人先改了
       void client.invalidateQueries({ queryKey: assetKeys.all(env) })
@@ -87,7 +87,6 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
   const move = (picked: Host[], to: Move) => {
     const hosts = picked.filter((h) => canMove(h, to))
     if (!hosts.length || !fits(hosts)) return
-    const ids = hosts.map((h) => h.id)
     const { label, title, body, danger } = moves[to]
     let reason = ''
     void confirm({
@@ -111,13 +110,12 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
       okText: label,
       ...(danger ? { danger, ...typed(hosts) } : { warning: true }),
       onOk: () =>
-        run(ids, async () => H.moved((await setHostsLifecycle(env, ids, to, reason)).changed)),
+        run(hosts, async () => H.moved((await setHostsLifecycle(env, hosts, to, reason)).changed)),
     })
   }
 
   const remove = (hosts: Host[]) => {
     if (!fits(hosts)) return
-    const ids = hosts.map((h) => h.id)
     void confirm({
       title: H.deleteTitle(hosts.length, hosts[0].hostName),
       content: (
@@ -129,7 +127,7 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
       okText: msg.common.delete,
       danger: true,
       ...typed(hosts),
-      onOk: () => run(ids, async () => H.deleted((await deleteHosts(env, ids)).changed)),
+      onOk: () => run(hosts, async () => H.deleted((await deleteHosts(env, hosts)).changed)),
     })
   }
 
@@ -155,7 +153,7 @@ export function useHostActions(env: string, onDone?: (ids: string[]) => void) {
       okText: U.giveBack,
       warning: true,
       onOk: () =>
-        run([host.id], async () => {
+        run([host], async () => {
           if (stale) throw new Error(U.changed)
           try {
             await returnHostUse(env, host.id, use.id, note)

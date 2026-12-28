@@ -59,19 +59,23 @@ function patchOf(before: Partial<Values>, now: Values): HostPatch {
 }
 // 只把可编辑字段的校验提示放进表单，隐藏字段和原始输入不回显。
 function validationError(error: ApiError) {
+  const identity = new Set<string>([F.taken, F.planned, F.locked, F.nameError, F.invalidIp])
   const messages = new Map([
-    ['hostName', F.nameError],
-    ['address', F.invalidIp],
+    ['hostName', F.checkName],
+    ['address', F.checkIp],
     ['labels', F.labelsHelp],
-    ['topologyNodeId', F.placeHelp],
-    ['regionId', F.placeHelp],
-    ['securityZoneId', F.placeHelp],
+    ['topologyNodeId', F.checkPlace],
+    ['regionId', F.checkPlace],
+    ['securityZoneId', F.checkPlace],
     ['description', F.invalid],
     ['lifecycleStatus', F.invalid],
   ])
-  const fields = error.fieldErrors.map(({ field }) => ({
+  const fields = error.fieldErrors.map(({ field, message }) => ({
     field: messages.has(field) ? field : '',
-    message: messages.get(field) ?? F.invalid,
+    message:
+      (field === 'hostName' || field === 'address') && identity.has(message)
+        ? message
+        : (messages.get(field) ?? F.invalid),
   }))
   return new ApiError(422, F.invalid, error.code, { fields })
 }

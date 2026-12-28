@@ -40,6 +40,37 @@ func (s setup) edit(id string, body map[string]any) host.HostAssetView {
 	return s.get(id) // 空的字段不在回答里，要用新变量接
 }
 
+func (s setup) targets(ids ...string) []host.HostRevision {
+	s.Helper()
+	out := make([]host.HostRevision, len(ids))
+	for i, id := range ids {
+		out[i] = host.HostRevision{ID: id, Revision: s.get(id).Revision}
+	}
+	return out
+}
+
+func TestHostBatchRevisionPostgres(t *testing.T) {
+	s := newSetup(t)
+	a, b := s.add("app-1", "192.0.2.10"), s.add("app-2", "192.0.2.11")
+	old := s.targets(a.ID, b.ID)
+	s.edit(b.ID, map[string]any{"hostName": "reassigned"})
+	for path, req := range map[string]map[string]any{
+		"delete":    {"hosts": old},
+		"assign":    {"hosts": old, "topologyNodeId": ""},
+		"lifecycle": {"hosts": old, "status": "retired"},
+	} {
+		s.refuse(http.MethodPost, "/batch-"+path, req, http.StatusConflict, "reassigned", "修订已变化")
+		if got := s.get(a.ID); got.Revision != a.Revision || got.LifecycleStatus != host.Active {
+			t.Fatalf("%s 部分写入：%+v", path, got)
+		}
+	}
+	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"hosts": []host.HostRevision{{ID: a.ID}}}, 422, "修订号")
+	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"ids": []string{b.ID}}, 400)
+	if n := s.batch("delete", map[string]any{"hosts": s.targets(b.ID, a.ID)}); n != 2 {
+		t.Fatal(n)
+	}
+}
+
 func (s setup) batch(what string, body map[string]any) int {
 	s.Helper()
 	var out host.HostBatchResult
@@ -147,20 +178,20 @@ func TestHostBatchPostgres(t *testing.T) {
 	a, b, c := s.add("a", "192.0.2.1"), s.add("b", "192.0.2.2"), s.add("c", "192.0.2.3")
 	all := []string{a.ID, b.ID, c.ID}
 
-	if n := s.batch("assign", map[string]any{"ids": all, "securityZoneId": core.ID}); n != 3 || s.get(c.ID).RegionName != "华东" || !s.get(c.ID).LocationManual {
+	if n := s.batch("assign", map[string]any{"hosts": s.targets(all...), "securityZoneId": core.ID}); n != 3 || s.get(c.ID).RegionName != "华东" || !s.get(c.ID).LocationManual {
 		t.Fatalf("调整了 %d 台：%+v", n, s.get(c.ID))
 	}
-	if n := s.batch("assign", map[string]any{"ids": all, "regionId": east.ID}); n != 0 || s.get(a.ID).SecurityZoneID != core.ID {
+	if n := s.batch("assign", map[string]any{"hosts": s.targets(all...), "regionId": east.ID}); n != 0 || s.get(a.ID).SecurityZoneID != core.ID {
 		t.Fatalf("区域没变却动了 %d 台", n)
 	}
-	if n := s.batch("assign", map[string]any{"ids": all[:1], "securityZoneId": ""}); n != 1 || s.get(a.ID).RegionID != east.ID || s.get(a.ID).SecurityZoneID != "" {
+	if n := s.batch("assign", map[string]any{"hosts": s.targets(a.ID), "securityZoneId": ""}); n != 1 || s.get(a.ID).RegionID != east.ID || s.get(a.ID).SecurityZoneID != "" {
 		t.Fatalf("清空安全域动了 %d 台：%+v", n, s.get(a.ID))
 	}
-	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"ids": append(all[:2:2], "none"), "regionId": ""}, http.StatusNotFound, "有 1 台主机不存在")
-	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"ids": all}, http.StatusUnprocessableEntity, "请至少选择一项")
-	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"ids": []string{a.ID, a.ID}, "regionId": ""}, http.StatusUnprocessableEntity, `"ids"`)
-	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"ids": []string{}}, http.StatusUnprocessableEntity, `"ids"`)
-	s.refuse(http.MethodPost, "/batch-lifecycle", map[string]any{"ids": all, "status": "gone"}, http.StatusUnprocessableEntity, `"status"`)
+	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"hosts": append(s.targets(all[:2]...), host.HostRevision{ID: "none", Revision: 1}), "regionId": ""}, http.StatusNotFound, "有 1 台主机不存在")
+	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"hosts": s.targets(all...)}, http.StatusUnprocessableEntity, "请至少选择一项")
+	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"hosts": s.targets(a.ID, a.ID), "regionId": ""}, http.StatusUnprocessableEntity, `"hosts"`)
+	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"hosts": []host.HostRevision{}}, http.StatusUnprocessableEntity, `"hosts"`)
+	s.refuse(http.MethodPost, "/batch-lifecycle", map[string]any{"hosts": s.targets(all...), "status": "gone"}, http.StatusUnprocessableEntity, `"status"`)
 
 	// 使用登记：一台主机同时只有一条，没归还就不能退役。
 	var use host.HostUse
@@ -170,7 +201,7 @@ func TestHostBatchPostgres(t *testing.T) {
 	}
 	s.refuse(http.MethodPost, "/"+c.ID+"/uses", map[string]any{"purpose": "x"}, http.StatusConflict, "正在使用")
 	s.refuse(http.MethodPost, "/"+c.ID+"/uses", map[string]any{"purpose": " "}, http.StatusUnprocessableEntity, `"purpose"`)
-	retire := map[string]any{"ids": all, "status": "retired", "reason": "下架"}
+	retire := map[string]any{"hosts": s.targets(all...), "status": "retired", "reason": "下架"}
 	s.refuse(http.MethodPost, "/batch-lifecycle", retire, http.StatusConflict, "c：还有没归还的使用登记", "这一批都没有变更")
 	if v := s.get(a.ID); v.LifecycleStatus != "active" {
 		t.Fatalf("整批被拒绝后还是变了：%+v", v)
@@ -189,11 +220,13 @@ func TestHostBatchPostgres(t *testing.T) {
 	if v := s.get(b.ID); v.RetiredAt == nil || v.RetireReason != "下架" {
 		t.Fatalf("退役后 %+v", v)
 	}
+	s.refuse(http.MethodPost, "/batch-lifecycle", retire, http.StatusConflict, "修订已变化")
+	retire["hosts"] = s.targets(all...)
 	if n := s.batch("lifecycle", retire); n != 0 {
 		t.Fatalf("重复退役又变了 %d 台", n)
 	}
 	s.refuse(http.MethodPut, "/"+b.ID, map[string]any{"revision": s.get(b.ID).Revision, "description": "x"}, http.StatusConflict, "已退役")
-	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"ids": all, "regionId": ""}, http.StatusConflict, "已退役")
+	s.refuse(http.MethodPost, "/batch-assign", map[string]any{"hosts": s.targets(all...), "regionId": ""}, http.StatusConflict, "已退役")
 	s.refuse(http.MethodPost, "/"+b.ID+"/uses", map[string]any{"purpose": "x"}, http.StatusConflict, "已退役")
 	if n := assettest.Audits(t, s.ClusterHarness, "cmdb.host.retire"); n != 3 {
 		t.Fatalf("退役审计 %d 条", n)
@@ -213,24 +246,24 @@ func TestHostNodePostgres(t *testing.T) {
 		t.Fatalf("地址对不上也连了：%+v", b)
 	}
 
-	s.batch("lifecycle", map[string]any{"ids": []string{a.ID}, "status": "retired"})
+	s.batch("lifecycle", map[string]any{"hosts": s.targets(a.ID), "status": "retired"})
 	if v := s.get(a.ID); !s.nodeRetired(old) || v.NodeOnline || v.NodeID != old {
 		t.Fatalf("节点没有跟着退役：%+v", v)
 	}
-	s.batch("lifecycle", map[string]any{"ids": []string{a.ID}, "status": "active"})
+	s.batch("lifecycle", map[string]any{"hosts": s.targets(a.ID), "status": "active"})
 	if v := s.get(a.ID); s.nodeRetired(old) || !v.NodeOnline || v.RetiredAt != nil {
 		t.Fatalf("节点没有跟着恢复：%+v", v)
 	}
 
 	// 退役后名称给了新机器：旧主机恢复不了，新主机连新节点。
-	s.batch("lifecycle", map[string]any{"ids": []string{a.ID}, "status": "retired"})
+	s.batch("lifecycle", map[string]any{"hosts": s.targets(a.ID), "status": "retired"})
 	if _, err := s.DB.Exec(`UPDATE node_agents SET name='a~old',address='' WHERE id=$1`, old); err != nil {
 		t.Fatal(err)
 	}
 	fresh := s.add("a", "192.0.2.1")
-	s.refuse(http.MethodPost, "/batch-lifecycle", map[string]any{"ids": []string{a.ID}, "status": "active"}, http.StatusConflict, "已有同名或同地址的在用主机")
-	s.batch("delete", map[string]any{"ids": []string{fresh.ID}})
-	s.batch("lifecycle", map[string]any{"ids": []string{a.ID}, "status": "active"})
+	s.refuse(http.MethodPost, "/batch-lifecycle", map[string]any{"hosts": s.targets(a.ID), "status": "active"}, http.StatusConflict, "已有同名或同地址的在用主机")
+	s.batch("delete", map[string]any{"hosts": s.targets(fresh.ID)})
+	s.batch("lifecycle", map[string]any{"hosts": s.targets(a.ID), "status": "active"})
 	if v := s.get(a.ID); v.NodeID != old || s.nodeRetired(old) {
 		t.Fatalf("恢复后没有要回节点：%+v", v)
 	}
@@ -252,7 +285,7 @@ func TestHostNodePostgres(t *testing.T) {
 	assettest.Report(t, s.ClusterHarness, old, token, report, http.StatusBadRequest)
 
 	// 删除：节点跟着退役，数据留着，名称可以再登记，历史还查得到。
-	if n := s.batch("delete", map[string]any{"ids": []string{a.ID}}); n != 1 || !s.nodeRetired(old) {
+	if n := s.batch("delete", map[string]any{"hosts": s.targets(a.ID)}); n != 1 || !s.nodeRetired(old) {
 		t.Fatalf("删除了 %d 台", n)
 	}
 	var list host.HostList
@@ -261,7 +294,7 @@ func TestHostNodePostgres(t *testing.T) {
 		t.Fatalf("删除后列表 %+v", list.Items)
 	}
 	s.refuse(http.MethodGet, "/"+a.ID, nil, http.StatusNotFound)
-	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"ids": []string{a.ID}}, http.StatusNotFound)
+	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"hosts": []host.HostRevision{{ID: a.ID, Revision: 1}}}, http.StatusNotFound)
 	var kept bool
 	if err := s.EnvDB().QueryRow(`SELECT deleted_at IS NOT NULL FROM cmdb_hosts WHERE id=$1`, a.ID).Scan(&kept); err != nil || !kept {
 		t.Fatalf("删除的主机没有留着：%v", err)

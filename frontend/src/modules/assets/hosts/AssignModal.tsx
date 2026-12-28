@@ -29,7 +29,7 @@ export function AssignModal({
       save={(values) =>
         assignHosts(
           env,
-          hosts.map((h) => h.id),
+          hosts,
           Object.fromEntries(chosen(values).map(([key, v]) => [key, v === CLEAR ? '' : v])),
         )
       }

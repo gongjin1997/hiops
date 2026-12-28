@@ -190,7 +190,7 @@ export interface ArtifactEntry {
 }
 
 export interface AssignHostsRequest {
-  ids: string[];
+  hosts: HostRevision[];
   regionId?: string;
   securityZoneId?: string;
   topologyNodeId?: string;
@@ -1714,6 +1714,11 @@ export interface HostList {
   items: HostAssetView[];
 }
 
+export interface HostRevision {
+  id: string;
+  revision: number;
+}
+
 export interface HostTarget {
   address: string;
   hostName: string;
@@ -1739,13 +1744,13 @@ export interface HostUseList {
 }
 
 export interface HostsLifecycleRequest {
-  ids: string[];
+  hosts: HostRevision[];
   reason?: string;
   status: "planned" | "active" | "maintenance" | "retired";
 }
 
 export interface HostsRequest {
-  ids: string[];
+  hosts: HostRevision[];
 }
 
 export interface HttpxActor {

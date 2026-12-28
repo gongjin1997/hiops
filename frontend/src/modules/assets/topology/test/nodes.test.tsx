@@ -137,7 +137,7 @@ it('归入主机：按所选主机提交，写明归了几台', async () => {
     {
       method: 'POST',
       path: '/hosts/batch-assign',
-      body: { ids: ['free'], topologyNodeId: 'b' },
+      body: { hosts: [{ id: 'free', revision: 1 }], topologyNodeId: 'b' },
     },
   ])
 })

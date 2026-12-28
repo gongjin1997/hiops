@@ -20,7 +20,7 @@ import { assetKeys } from './keys'
 export { type Host, useHosts } from '@/lib/query/hosts'
 export type HostInput = CreateHostRequest
 export type HostPatch = Omit<UpdateHostRequest, 'revision'>
-export type HostPlaces = Omit<AssignHostsRequest, 'ids'>
+export type HostPlaces = Omit<AssignHostsRequest, 'hosts'>
 export type HostLifecycle = HostsLifecycleRequest['status']
 export type { HistoryEntry, HostUse }
 
@@ -46,27 +46,30 @@ export const updateHost = (env: string, host: Host, patch: HostPatch) =>
     revision: host.revision,
   } satisfies UpdateHostRequest)
 
-// 三个批量接口都是整批成功或整批不动；有一台不行时返回 409，写明是哪台、为什么。
-export const assignHosts = (env: string, ids: string[], to: HostPlaces) =>
+// 保留确认时的修订，任一主机改变就取消整批。
+const revisions = (rows: Host[]) => rows.map(({ id, revision }) => ({ id, revision }))
+export const assignHosts = (env: string, hosts: Host[], to: HostPlaces) =>
   api.post<HostBatchResult>(envApi(env, '/hosts/batch-assign'), {
-    ids,
+    hosts: revisions(hosts),
     ...to,
   } satisfies AssignHostsRequest)
 
 export const setHostsLifecycle = (
   env: string,
-  ids: string[],
+  hosts: Host[],
   status: HostLifecycle,
   reason: string,
 ) =>
   api.post<HostBatchResult>(envApi(env, '/hosts/batch-lifecycle'), {
-    ids,
+    hosts: revisions(hosts),
     status,
     reason,
   } satisfies HostsLifecycleRequest)
 
-export const deleteHosts = (env: string, ids: string[]) =>
-  api.post<HostBatchResult>(envApi(env, '/hosts/batch-delete'), { ids } satisfies HostsRequest)
+export const deleteHosts = (env: string, hosts: Host[]) =>
+  api.post<HostBatchResult>(envApi(env, '/hosts/batch-delete'), {
+    hosts: revisions(hosts),
+  } satisfies HostsRequest)
 
 export const useHostUses = (env: string, id: string) =>
   useQuery({

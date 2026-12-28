@@ -30,7 +30,7 @@ func TestRetiredHostTakesNoWorkPostgres(t *testing.T) {
 	linked, bare := add("app-01", "10.88.1.10"), add("old-01", "10.88.3.30")
 	retire := func(want int, reason string) {
 		t.Helper()
-		body := identityRequest(t, h, "POST", env+"/hosts/batch-lifecycle", map[string]any{"ids": []string{linked, bare}, "status": "retired"}, admin, want, nil).Body.String()
+		body := identityRequest(t, h, "POST", env+"/hosts/batch-lifecycle", map[string]any{"hosts": []host.HostRevision{{ID: linked, Revision: 1}, {ID: bare, Revision: 1}}, "status": "retired"}, admin, want, nil).Body.String()
 		if !strings.Contains(body, reason) {
 			t.Fatalf("没有说明“%s”：%s", reason, body)
 		}

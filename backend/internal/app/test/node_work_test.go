@@ -64,8 +64,8 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 		if !strings.Contains(response.Body.String(), kind) {
 			t.Fatalf("expected %s in conflict: %s", kind, response.Body)
 		}
-		identityRequest(t, h, "POST", workHosts+"/batch-lifecycle", map[string]any{"ids": []string{asset}, "status": "retired"}, admin, 409, nil)
-		identityRequest(t, h, "POST", workHosts+"/batch-delete", map[string]any{"ids": []string{asset}}, admin, 409, nil)
+		identityRequest(t, h, "POST", workHosts+"/batch-lifecycle", map[string]any{"hosts": []host.HostRevision{{ID: asset, Revision: 1}}, "status": "retired"}, admin, 409, nil)
+		identityRequest(t, h, "POST", workHosts+"/batch-delete", map[string]any{"hosts": []host.HostRevision{{ID: asset, Revision: 1}}}, admin, 409, nil)
 	}
 	// An offline node can no longer claim work. Expired queues must not lock it forever.
 	run(`INSERT INTO node_service_operations(id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status)
@@ -103,7 +103,7 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 	}
 	identityRequest(t, h, "POST", "/api/v1/environments/main/nodes/missing/offline", nil, admin, 404, nil)
 	identityRequest(t, h, "POST", workNode+"/offline", nil, admin, 200, nil)
-	identityRequest(t, h, "POST", workHosts+"/batch-lifecycle", map[string]any{"ids": []string{asset}, "status": "retired"}, admin, 200, nil)
+	identityRequest(t, h, "POST", workHosts+"/batch-lifecycle", map[string]any{"hosts": []host.HostRevision{{ID: asset, Revision: 1}}, "status": "retired"}, admin, 200, nil)
 }
 
 // A dispatch holds a shared node lock until the target is committed. The other
@@ -124,7 +124,7 @@ func TestNodeWorkConcurrentDispatchPostgres(t *testing.T) {
 			queueWork(t, tx, s.EnvironmentID())
 			req := httptest.NewRequest(http.MethodPost, workNode+"/offline", nil)
 			if action == "retire" {
-				req = httptest.NewRequest(http.MethodPost, workHosts+"/batch-lifecycle", strings.NewReader(`{"ids":["`+asset+`"],"status":"retired"}`))
+				req = httptest.NewRequest(http.MethodPost, workHosts+"/batch-lifecycle", strings.NewReader(`{"hosts":[{"id":"`+asset+`","revision":1}],"status":"retired"}`))
 				req.Header.Set("Content-Type", "application/json")
 			}
 			req.AddCookie(admin)

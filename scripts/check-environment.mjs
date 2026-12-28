@@ -147,7 +147,7 @@ const usage = async () => (await reader(host + "/uses")).items;
 assert.deepEqual((await usage()).map((x) => [x.id, x.userId, x.returnedAt]),
   [[registration.id, [requester.id, reviewer.id][winner], undefined]]);
 const lifecycle = p + "/hosts/batch-lifecycle";
-const retire = { ids: [found.id], status: "retired", reason: "验证退役约束" };
+const retire = { hosts: [{ id: found.id, revision: found.revision }], status: "retired", reason: "验证退役约束" };
 await manager(lifecycle, "POST", retire, null, 409);
 const giveBack = host + "/uses/" + registration.id + "/return";
 await reader(giveBack, "POST", {}, null, 403);

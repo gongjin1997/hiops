@@ -67,7 +67,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	if !slices.Equal(binding.Hosts, []string{"other-1", "auth-1"}) || !slices.Equal(binding.GroupHosts, []string{"auth-1", "auth-2"}) || !slices.Equal(generated, []string{"other-1", "auth-1", "auth-2"}) {
 		t.Fatalf("plan %+v generated %v", binding, generated)
 	}
-	h.API(http.MethodPost, env+"/hosts/batch-lifecycle", map[string]any{"ids": []string{second}, "status": "retired"}, http.StatusOK, nil)
+	h.API(http.MethodPost, env+"/hosts/batch-lifecycle", map[string]any{"hosts": []host.HostRevision{{ID: second, Revision: 1}}, "status": "retired"}, http.StatusOK, nil)
 	if _, generated = plan(); !slices.Equal(generated, []string{"other-1", "auth-1"}) {
 		t.Fatalf("a retired host stays in the plan: %v", generated)
 	}

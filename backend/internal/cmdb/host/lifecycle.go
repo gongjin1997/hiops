@@ -77,7 +77,7 @@ func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
 	var in HostsLifecycleRequest
 	var result HostBatchResult
 	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) {
-		checkIDs(fields, in.IDs, "变更")
+		in.check(fields, "变更")
 		if !slices.Contains([]string{Planned, Active, Maintenance, Retired}, in.Status) {
 			fields.Add("status", "请选择要改成的生命周期")
 		}
@@ -85,7 +85,7 @@ func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
 			fields.Add("reason", "原因不能超过 2400 字节，也不能含空字符")
 		}
 	}, func(e *editor) (err error) {
-		result, err = e.each(in.IDs, "都没有变更", func(host HostAssetView) (bool, error) { return e.move(host, in.Status, in.Reason) })
+		result, err = e.each(in.Hosts, "都没有变更", func(host HostAssetView) (bool, error) { return e.move(host, in.Status, in.Reason) })
 		return err
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, result)
@@ -96,8 +96,8 @@ func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
 func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	var in HostsRequest
 	var result HostBatchResult
-	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) { checkIDs(fields, in.IDs, "删除") }, func(e *editor) (err error) {
-		result, err = e.each(in.IDs, "都没有删除", func(host HostAssetView) (bool, error) {
+	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) { in.check(fields, "删除") }, func(e *editor) (err error) {
+		result, err = e.each(in.Hosts, "都没有删除", func(host HostAssetView) (bool, error) {
 			if err := e.idle(host); err != nil {
 				return false, err
 			}

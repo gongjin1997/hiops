@@ -3,6 +3,7 @@ import { hostOf } from '@/testing/hosts'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
+import { hostListKey } from '@/lib/query/hosts'
 import { list, mountEnv, refuse } from '@/testing/env'
 import { nodes, master, READ, WRITE } from '../../testing/tree'
 import { Component } from '../../routes'
@@ -119,7 +120,14 @@ it('退役一批只发一次请求，写明跳过几台；非生产也要输入�
     {
       method: 'POST',
       path: '/hosts/batch-lifecycle',
-      body: { ids: ['h1', 'h2'], status: 'retired', reason: '' },
+      body: {
+        hosts: [
+          { id: 'h1', revision: 1 },
+          { id: 'h2', revision: 1 },
+        ],
+        status: 'retired',
+        reason: '',
+      },
     },
   ])
 })
@@ -134,7 +142,36 @@ it('设为维护中：普通确认，只改需要改的', async () => {
   })
   fireEvent.click(dialog.getByRole('button', { name: H.setMaintenance }))
   await closed()
-  expect(writes()[0]!.body).toEqual({ ids: ['h1'], status: 'maintenance', reason: '硬件检查' })
+  expect(writes()[0]!.body).toEqual({
+    hosts: [{ id: 'h1', revision: 1 }],
+    status: 'maintenance',
+    reason: '硬件检查',
+  })
+})
+
+it('确认框打开后即使列表更新，也要按原修订提交，重新确认才用新修订', async () => {
+  const route = 'POST /hosts/batch-lifecycle'
+  const why = 'app-01：主机修订已变化，请刷新后重试'
+  const { client, answer, writes } = mount('hosts', WRITE, { [route]: () => refuse(409, why) })
+  const confirm = () => bar().getByRole('button', { name: H.setMaintenance })
+  await pick('app-01')
+  fireEvent.click(confirm())
+  const first = await ask()
+  const latest = [host(1, { revision: 2, hostName: 'app-04' }), ...three.slice(1)]
+  answer('/hosts', list(latest))
+  client.setQueryData(hostListKey('lab'), latest)
+  await screen.findByText('app-04')
+  fireEvent.click(first.getByRole('button', { name: H.setMaintenance }))
+  expect(await first.findByText(why)).toBeTruthy()
+  expect(writes()[0]!.body).toMatchObject({ hosts: [{ id: 'h1', revision: 1 }] })
+  fireEvent.click(first.getByRole('button', { name: msg.common.cancel }))
+  await closed()
+  answer(route, { changed: 1 })
+  fireEvent.click(confirm())
+  const second = await ask()
+  fireEvent.click(second.getByRole('button', { name: H.setMaintenance }))
+  await closed()
+  expect(writes()[1]!.body).toMatchObject({ hosts: [{ id: 'h1', revision: 2 }] })
 })
 
 it('包含使用中的登记时整批不能退役或删除，仍可以维护', async () => {
@@ -201,7 +238,7 @@ it('生产环境删一台也要输入主机名，确认框写明是生产环境'
   fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'app-01' } })
   fireEvent.click(ok)
   await waitFor(() => expect(writes()).toHaveLength(1))
-  expect(writes()[0]!.body).toEqual({ ids: ['h1'] })
+  expect(writes()[0]!.body).toEqual({ hosts: [{ id: 'h1', revision: 1 }] })
 })
 
 it('归类只改选了的项，退役的不参与；什么都没选时不提交', async () => {
@@ -225,7 +262,14 @@ it('归类只改选了的项，退役的不参与；什么都没选时不提交'
     {
       method: 'POST',
       path: '/hosts/batch-assign',
-      body: { ids: ['h1', 'h2'], topologyNodeId: 'b', regionId: '' },
+      body: {
+        hosts: [
+          { id: 'h1', revision: 1 },
+          { id: 'h2', revision: 1 },
+        ],
+        topologyNodeId: 'b',
+        regionId: '',
+      },
     },
   ])
 })

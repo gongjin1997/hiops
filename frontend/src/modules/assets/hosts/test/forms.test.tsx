@@ -96,6 +96,27 @@ it('添加主机：名称和地址先在页面上核对，服务端的报错对�
   })
 })
 
+it('部署规划中的主机和已占用的 IP 提示具体原因，不误报格式', async () => {
+  mount(
+    {},
+    {
+      'PUT /hosts/h1': () =>
+        refuse(422, '请核对', {
+          hostName: '主机写在部署规划里，请先在规划里换掉再改名',
+          address: '已有在用的主机用着它',
+        }),
+    },
+  )
+  await open(msg.common.edit)
+  type('hostName', 'server-03')
+  type('address', '192.0.2.53')
+  submit(msg.common.save)
+  expect(await dialog().findByText(H.form.planned)).toBeTruthy()
+  expect(dialog().getByText(H.form.taken)).toBeTruthy()
+  expect(dialog().queryByText(H.form.invalidIp)).toBeNull()
+  expect(dialog().queryByText(H.form.nameError)).toBeNull()
+})
+
 it('编辑只提交改了的字段；没改就关掉，不发请求', async () => {
   const { writes } = mount({}, { 'PUT /hosts/h1': host })
   await open(msg.common.edit)
@@ -173,7 +194,7 @@ it('恢复退役的主机，复用状态接口并提交原因', async () => {
   expect(writes()[0]).toEqual({
     method: 'POST',
     path: '/hosts/batch-lifecycle',
-    body: { ids: ['h1'], status: 'active', reason: '重新启用' },
+    body: { hosts: [{ id: 'h1', revision: 3 }], status: 'active', reason: '重新启用' },
   })
 })
 
@@ -193,7 +214,11 @@ it('生产环境退役一台要输入主机名', async () => {
   await waitFor(() => expect(ok.disabled).toBe(false))
   submit(H.retire)
   await closed()
-  expect(writes()[0]!.body).toEqual({ ids: ['h1'], status: 'retired', reason: '' })
+  expect(writes()[0]!.body).toEqual({
+    hosts: [{ id: 'h1', revision: 3 }],
+    status: 'retired',
+    reason: '',
+  })
 })
 
 it('登记使用：用途必填；登记以后详情写明谁在用，可以归还', async () => {

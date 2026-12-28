@@ -55,7 +55,7 @@ func TestDynamicGroupsPostgres(t *testing.T) {
 	web := s.host("web-1", "192.0.2.1", map[string]any{"securityZoneId": core, "topologyNodeId": order, "labels": map[string]string{"用途": "网关"}})
 	db := s.host("DB-1", "198.51.100.1", map[string]any{"topologyNodeId": shop, "lifecycleStatus": host.Maintenance})
 	gone := s.host("web-9", "192.0.2.9", nil)
-	s.API(http.MethodPost, s.env+"/hosts/batch-lifecycle", map[string]any{"ids": []string{gone}, "status": host.Retired}, http.StatusOK, nil)
+	s.API(http.MethodPost, s.env+"/hosts/batch-lifecycle", map[string]any{"hosts": []host.HostRevision{{ID: gone, Revision: 1}}, "status": host.Retired}, http.StatusOK, nil)
 
 	label := func(op, value string) map[string]string {
 		c := when("label", op, value)
@@ -209,7 +209,7 @@ func TestProcessesPostgres(t *testing.T) {
 	}
 
 	// 删掉的主机从登记里消失，退役的还在。
-	s.API(http.MethodPost, s.env+"/hosts/batch-delete", map[string]any{"ids": []string{b}}, http.StatusOK, nil)
+	s.API(http.MethodPost, s.env+"/hosts/batch-delete", map[string]any{"hosts": []host.HostRevision{{ID: b, Revision: 1}}}, http.StatusOK, nil)
 	page("filter[hostId]="+b, 0, 0)
 	if got := states(); len(got) != 1 {
 		t.Fatalf("删除主机后 %v", got)
