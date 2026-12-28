@@ -195,9 +195,15 @@ func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
 	member := loginProjectionUser(t, h, account.Username)
 	request("POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": env.ID}, member, 200, nil)
 	envPath := testSystemEnvironments + "/" + env.ID
-	dictionaries := testNativeAPI + "/environments/" + env.ID + "/dictionaries"
-	request("GET", dictionaries, nil, admin, 200, nil)
-	request("GET", dictionaries, nil, member, 200, nil)
+	checkDictionaries := func(want int) {
+		t.Helper()
+		for _, space := range []string{"platform", "delivery"} {
+			path := testNativeAPI + "/environments/" + env.ID + "/dictionaries?namespace=" + space
+			request("GET", path, nil, admin, want, nil)
+			request("GET", path, nil, member, want, nil)
+		}
+	}
+	checkDictionaries(200)
 	var listed []systemEnvironmentView
 	request("GET", testSystemEnvironments, nil, admin, 200, &listed)
 	builtin := map[string]bool{}
@@ -249,12 +255,11 @@ FROM flow_versions v CROSS JOIN slot WHERE v.environment_id=$1 AND v.template='r
 		{"PATCH", envPath, admin, map[string]any{"description": "删后修改"}},
 		{"DELETE", envPath, admin, nil},
 		{"GET", envPath + "/members", admin, nil},
-		{"GET", dictionaries, admin, nil},
-		{"GET", dictionaries, member, nil},
 		{"POST", testNativeAPI + "/session/environment", member, map[string]string{"environmentId": env.ID}},
 	} {
 		request(c.method, c.path, c.body, c.cookie, 404, nil)
 	}
+	checkDictionaries(404)
 	var selected sql.NullString
 	if err := s.DB.QueryRow("SELECT environment_id FROM iam_sessions WHERE token_hash=$1", tokenDigest(member.Value)).Scan(&selected); err != nil || selected.Valid {
 		t.Fatalf("sessions keep the deleted environment selected: %v, %v", selected, err)
