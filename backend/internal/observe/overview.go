@@ -1,47 +1,15 @@
 package observe
 
 import (
-	"context"
 	"database/sql"
 	"net/http"
 	"strconv"
-	"strings"
-	"time"
 
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
-
-func resolveOverviewTimezone(ctx context.Context, db *sql.DB, raw string) (string, *time.Location, bool, error) {
-	if raw != "" {
-		if len(raw) > 128 {
-			return "", nil, true, nil
-		}
-		loc, err := time.LoadLocation(raw)
-		if err != nil {
-			return "", nil, true, nil
-		}
-		return raw, loc, false, nil
-	}
-	site, err := environment.LoadSiteSettings(ctx, db)
-	if err != nil {
-		return "", nil, false, err
-	}
-	zone := strings.TrimSpace(site.Timezone)
-	if zone != "" && len(zone) <= 128 {
-		if loc, loadErr := time.LoadLocation(zone); loadErr == nil {
-			return zone, loc, false, nil
-		}
-	}
-	zone = environment.DefaultSiteTimezone
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		return "", nil, false, err
-	}
-	return zone, loc, false, nil
-}
 
 // ProjectOverview handles GET /api/v1/environments/{environment}/overview.
 func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
@@ -58,13 +26,8 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		days = n
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
-	zone, loc, invalidZone, e := resolveOverviewTimezone(ctx, s.DB, r.URL.Query().Get("timezone"))
-	if invalidZone {
-		httpx.Fail(w, 400, "时区无效")
-		return
-	}
-	if e != nil {
-		httpx.ReadError(w, r, e)
+	loc, ok := environment.QuerySiteLocation(w, r, s.DB)
+	if !ok {
 		return
 	}
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -120,7 +83,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		"configs":          configs,
 		"artifacts":        artifacts,
 		"days":             trend.Days,
-		"timezone":         zone,
+		"timezone":         loc.String(),
 		"business":         business,
 		"recentDeliveries": recentDeliveries,
 	})

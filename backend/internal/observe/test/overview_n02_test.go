@@ -127,11 +127,16 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		n02IDs(t, n02List(t, h, env, query+"&status=failed"), "native", "last", "stack")
 		n02IDs(t, n02List(t, h, env, query+"&status=succeeded"), "passed")
 		n02IDs(t, n02List(t, h, env, query+"&type=deploy_stack&status=manual_intervention"), "manual-stack")
-		n02IDs(t, n02List(t, h, env, query+"&target=u01-app&q=initial-admin"), "native")
+		n02IDs(t, n02List(t, h, env, query+"&object=u01-app&q=initial-admin"), "native")
 		n02IDs(t, n02List(t, h, env, n02Window(t, h, env, 7, 4, 2)+"&type=release"))
 		n02IDs(t, n02List(t, h, env, "from="+today.Format(time.DateOnly)+"&to="+today.Format(time.DateOnly)+"&timezone=UTC"), "last")
 		n02IDs(t, n02List(t, h, env, "to="+url.QueryEscape(first.Format(time.RFC3339))), "outside", "native")
-		for _, q := range []string{"type=unknown", "status=bad", "offset=-1", "limit=201", "from=bad", "to=bad"} {
+		// 时间戳按精确边界包含，数据库精度以内的前后 1ns 也要区分。
+		instant := func(at time.Time) string { return url.QueryEscape(at.Format(time.RFC3339Nano)) }
+		n02IDs(t, n02List(t, h, env, "from="+instant(first)+"&to="+instant(first)), "native")
+		n02IDs(t, n02List(t, h, env, "from="+instant(first.Add(time.Nanosecond))+"&to="+instant(at.Add(-time.Nanosecond))))
+		for _, q := range []string{"type=unknown", "type=,", "status=bad", "status=failed,", "offset=-1", "limit=201", "from=bad", "to=bad",
+			"from=2026-01-02&to=2026-01-01", "timezone=%20", "from=2026-01-01+12:00:00"} {
 			h.API("GET", "/api/v1/environments/"+env+"/executions?"+q, nil, 400, nil)
 		}
 	})

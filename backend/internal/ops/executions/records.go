@@ -95,81 +95,55 @@ type ExecutionRecordView struct {
 }
 
 func isBareDate(raw string) bool {
-	return len(raw) == len("2006-01-02") && raw[4] == '-' && raw[7] == '-'
+	return len(raw) == len(time.DateOnly) && raw[4] == '-' && raw[7] == '-'
 }
 
-func resolveExecutionTimezone(ctx context.Context, db *sql.DB, raw string) (*time.Location, bool, error) {
-	raw = strings.TrimSpace(raw)
-	if raw != "" {
-		if len(raw) > 128 {
-			return nil, true, nil
-		}
-		loc, err := time.LoadLocation(raw)
-		if err != nil {
-			return nil, true, nil
-		}
-		return loc, false, nil
-	}
-	if db != nil {
-		site, err := environment.LoadSiteSettings(ctx, db)
-		if err != nil {
-			return nil, false, err
-		}
-		zone := strings.TrimSpace(site.Timezone)
-		if zone != "" && len(zone) <= 128 {
-			if loc, loadErr := time.LoadLocation(zone); loadErr == nil {
-				return loc, false, nil
-			}
-		}
-	}
-	loc, err := time.LoadLocation(environment.DefaultSiteTimezone)
-	if err != nil {
-		return nil, false, err
-	}
-	return loc, false, nil
-}
-
-// parseExecutionQueryTime parses HTTP query bounds (from/to). Bare YYYY-MM-DD
-// dates align to the resolved site (or explicit timezone) calendar day,
-// including 23h/25h DST transitions; RFC3339 with offset and legacy timestamps
-// keep their exact parsing behavior.
-func parseExecutionQueryTime(raw string, endOfDay bool, loc *time.Location) (time.Time, bool) {
-	raw = strings.TrimSpace(raw)
+// 日期按现场自然日计算，带偏移的时间戳按精确时刻计算。
+func executionBound(raw string, endOfDay bool, loc *time.Location) (*time.Time, error) {
 	if raw == "" {
-		return time.Time{}, false
+		return nil, nil
 	}
 	if isBareDate(raw) {
-		d, err := time.Parse("2006-01-02", raw)
+		d, err := time.Parse(time.DateOnly, raw)
 		if err != nil {
-			return time.Time{}, false
+			return nil, err
 		}
-		if loc == nil {
-			loc = time.UTC
-		}
+		y, m, day := d.Date()
+		t := time.Date(y, m, day, 0, 0, 0, 0, loc)
 		if endOfDay {
-			return time.Date(d.Year(), d.Month(), d.Day()+1, 0, 0, 0, 0, loc).Add(-time.Nanosecond).UTC(), true
+			t = time.Date(y, m, day+1, 0, 0, 0, 0, loc).Add(-time.Nanosecond)
 		}
-		return time.Date(d.Year(), d.Month(), d.Day(), 0, 0, 0, 0, loc).UTC(), true
+		return &t, nil
 	}
-	return parseExecutionTime(raw)
+	t, err := time.Parse(time.RFC3339, raw)
+	return &t, err
 }
 
-func parseExecutionTime(raw string) (time.Time, bool) {
-	raw = strings.TrimSpace(raw)
+func executionFilter[T any](raw string, choices map[string]T) (map[string]bool, bool) {
 	if raw == "" {
-		return time.Time{}, false
+		return nil, true
 	}
-	for _, layout := range []string{
-		time.RFC3339Nano,
-		time.RFC3339,
-		"2006-01-02 15:04:05",
-		"2006-01-02",
-	} {
-		if t, err := time.Parse(layout, raw); err == nil {
-			return t.UTC(), true
+	values := map[string]bool{}
+	for v := range strings.SplitSeq(raw, ",") {
+		v = strings.TrimSpace(v)
+		if _, ok := choices[v]; !ok {
+			return nil, false
+		}
+		values[v] = true
+	}
+	return values, true
+}
+
+func containsText(filter string, fields ...string) bool {
+	if filter == "" {
+		return true
+	}
+	for _, v := range fields {
+		if strings.Contains(strings.ToLower(v), filter) {
+			return true
 		}
 	}
-	return time.Time{}, false
+	return false
 }
 
 func (s Service) RegisterRoutes(m *http.ServeMux) {
@@ -229,79 +203,42 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("environment")
 	q := r.URL.Query()
 
-	selectedTypes := map[string]bool{}
-	if rawTypes := strings.TrimSpace(q.Get("type")); rawTypes != "" {
-		for _, tok := range strings.Split(rawTypes, ",") {
-			tok = strings.TrimSpace(tok)
-			if tok == "" {
-				continue
-			}
-			if _, ok := validExecutionTypes[tok]; !ok {
-				httpx.Fail(w, http.StatusBadRequest, "不支持的执行记录类型："+tok)
-				return
-			}
-			selectedTypes[tok] = true
-		}
-	} else {
-		for k := range validExecutionTypes {
-			selectedTypes[k] = true
-		}
+	selectedTypes, ok := executionFilter(q.Get("type"), validExecutionTypes)
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "不支持的执行记录类型")
+		return
 	}
-
-	selectedStatuses := map[string]bool{}
-	if rawStatuses := strings.TrimSpace(q.Get("status")); rawStatuses != "" {
-		for _, tok := range strings.Split(rawStatuses, ",") {
-			tok = strings.ToLower(strings.TrimSpace(tok))
-			if tok == "" {
-				continue
-			}
-			if !validExecutionStatuses[tok] {
-				httpx.Fail(w, http.StatusBadRequest, "不支持的执行状态："+tok)
-				return
-			}
-			selectedStatuses[tok] = true
-		}
+	selectedStatuses, ok := executionFilter(q.Get("status"), validExecutionStatuses)
+	if !ok {
+		httpx.Fail(w, http.StatusBadRequest, "不支持的执行状态")
+		return
 	}
 
 	rawFrom := strings.TrimSpace(q.Get("from"))
 	rawTo := strings.TrimSpace(q.Get("to"))
-	rawZone := strings.TrimSpace(q.Get("timezone"))
 	var dateLoc *time.Location
-	if rawZone != "" || isBareDate(rawFrom) || isBareDate(rawTo) {
-		loc, invalidZone, err := resolveExecutionTimezone(ctx, s.DB, rawZone)
-		if invalidZone {
-			httpx.Fail(w, http.StatusBadRequest, "时区无效")
-			return
-		}
-		if err != nil {
-			httpx.ReadError(w, r, err)
-			return
-		}
-		dateLoc = loc
-	}
-
-	var fromTime, toTime *time.Time
-	if rawFrom != "" {
-		t, ok := parseExecutionQueryTime(rawFrom, false, dateLoc)
+	if q.Get("timezone") != "" || isBareDate(rawFrom) || isBareDate(rawTo) {
+		dateLoc, ok = environment.QuerySiteLocation(w, r, s.DB)
 		if !ok {
-			httpx.Fail(w, http.StatusBadRequest, "开始时间格式无效")
 			return
 		}
-		fromTime = &t
 	}
-	if rawTo != "" {
-		t, ok := parseExecutionQueryTime(rawTo, true, dateLoc)
-		if !ok {
-			httpx.Fail(w, http.StatusBadRequest, "结束时间格式无效")
-			return
-		}
-		toTime = &t
+	fromTime, err := executionBound(rawFrom, false, dateLoc)
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "开始时间格式无效")
+		return
+	}
+	toTime, err := executionBound(rawTo, true, dateLoc)
+	if err != nil {
+		httpx.Fail(w, http.StatusBadRequest, "结束时间格式无效")
+		return
+	}
+	if fromTime != nil && toTime != nil && fromTime.After(*toTime) {
+		httpx.Fail(w, http.StatusBadRequest, "开始时间不能晚于结束时间")
+		return
 	}
 
 	objectFilter := strings.ToLower(strings.TrimSpace(q.Get("object")))
-	if objectFilter == "" {
-		objectFilter = strings.ToLower(strings.TrimSpace(q.Get("target")))
-	}
 	keyword := strings.ToLower(strings.TrimSpace(q.Get("q")))
 	host := strings.TrimSpace(q.Get("host"))
 
@@ -324,11 +261,10 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 		offset = n
 	}
 
-	// PostgreSQL timestamps have microsecond precision. Broaden the SQL bounds
-	// to whole microseconds and apply the exact inclusive instants below.
+	// 数据库时间精确到微秒，将两端都包含的查询区间转成左闭右开。
 	window := execution.TrendWindow{EnvID: project, WithDetails: true, IncludeUndated: fromTime == nil && toTime == nil, Until: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
 	if fromTime != nil {
-		window.From = fromTime.Truncate(time.Microsecond)
+		window.From = fromTime.Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
 	}
 	if toTime != nil {
 		window.Until = toTime.Truncate(time.Microsecond).Add(time.Microsecond)
@@ -356,41 +292,16 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 
 	filtered := make(executionPage, 0, limit)
 	total := 0
-	countsByType := map[string]int{
-		ExecTypeOpsJob:       0,
-		ExecTypeDeployStack:  0,
-		ExecTypeRelease:      0,
-		ExecTypeDeliveryPlan: 0,
-		ExecTypeWorkflowRun:  0,
+	countsByType := make(map[string]int, len(validExecutionTypes))
+	for typ := range validExecutionTypes {
+		countsByType[typ] = 0
 	}
 	_, _, err = s.Trends.visitIndependent(ctx, tx, window, onHost, func(it ExecutionRecordView) {
-		if !selectedTypes[it.Type] {
+		if selectedTypes != nil && !selectedTypes[it.Type] || selectedStatuses != nil && !selectedStatuses[it.Status] {
 			return
 		}
-		if len(selectedStatuses) > 0 && !selectedStatuses[it.Status] {
+		if !containsText(objectFilter, it.ID, it.Name, it.Object) || !containsText(keyword, it.ID, it.Name, it.Object, it.Actor, it.Summary) {
 			return
-		}
-		if fromTime != nil && it.StartedAt.Before(*fromTime) {
-			return
-		}
-		if toTime != nil && it.StartedAt.After(*toTime) {
-			return
-		}
-		if objectFilter != "" {
-			if !strings.Contains(strings.ToLower(it.Object), objectFilter) &&
-				!strings.Contains(strings.ToLower(it.Name), objectFilter) &&
-				!strings.Contains(strings.ToLower(it.ID), objectFilter) {
-				return
-			}
-		}
-		if keyword != "" {
-			if !strings.Contains(strings.ToLower(it.ID), keyword) &&
-				!strings.Contains(strings.ToLower(it.Name), keyword) &&
-				!strings.Contains(strings.ToLower(it.Object), keyword) &&
-				!strings.Contains(strings.ToLower(it.Actor), keyword) &&
-				!strings.Contains(strings.ToLower(it.Summary), keyword) {
-				return
-			}
 		}
 		countsByType[it.Type]++
 		total++
@@ -502,8 +413,12 @@ func init() {
 			},
 		},
 		"GET /environments/{environment}/executions": {QueryParameters: []map[string]any{
-			openapi.StringParameter("query", "type", "执行类型", false),
-			openapi.StringParameter("query", "status", "执行状态", false),
+			openapi.StringParameter("query", "type", "执行类型，多个值以逗号分隔", false),
+			openapi.StringParameter("query", "status", "执行状态，多个值以逗号分隔", false),
+			openapi.StringParameter("query", "from", "开始日期或带时区的 RFC3339 时间，包含起点", false),
+			openapi.StringParameter("query", "to", "结束日期或带时区的 RFC3339 时间，包含终点", false),
+			openapi.StringParameter("query", "timezone", "日期使用的时区，默认采用站点时区", false),
+			openapi.StringParameter("query", "object", "匹配执行编号、名称或目标对象", false),
 			openapi.StringParameter("query", "q", "检索词", false),
 			openapi.StringParameter("query", "host", "主机资产编号，只列在这台主机上执行过的记录", false),
 			openapi.StringParameter("query", "limit", "返回条数", false),

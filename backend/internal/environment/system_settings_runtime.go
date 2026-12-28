@@ -332,6 +332,36 @@ func LoadSiteSettings(ctx context.Context, db *sql.DB) (SiteSettingsView, error)
 	return view, rows.Err()
 }
 
+// QuerySiteLocation 保证总览和执行列表按同一时区划分自然日。
+// 用户显式指定的无效时区返回 400，站点设置损坏时沿用默认时区。
+func QuerySiteLocation(w http.ResponseWriter, r *http.Request, db *sql.DB) (*time.Location, bool) {
+	if zone := r.URL.Query().Get("timezone"); zone != "" {
+		if len(zone) <= 128 {
+			if loc, err := time.LoadLocation(zone); err == nil {
+				return loc, true
+			}
+		}
+		httpx.Fail(w, http.StatusBadRequest, "时区无效")
+		return nil, false
+	}
+	site, err := LoadSiteSettings(r.Context(), db)
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return nil, false
+	}
+	if len(site.Timezone) <= 128 {
+		if loc, err := time.LoadLocation(site.Timezone); err == nil {
+			return loc, true
+		}
+	}
+	loc, err := time.LoadLocation(DefaultSiteTimezone)
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return nil, false
+	}
+	return loc, true
+}
+
 func (s *Service) readSiteSettings(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
