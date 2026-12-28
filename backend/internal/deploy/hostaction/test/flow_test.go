@@ -146,9 +146,27 @@ func actions() []doc {
 
 // Register via the platform route, sign and verify in memory, acknowledge
 // via the node route. No listener, agent process or command execution.
-func (f *fixture) register(list []doc) {
+func (f *fixture) registerScript(name, script string, password bool) ops.ScriptRecord {
+	f.t.Helper()
+	rules := map[string]string{}
+	if password {
+		rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
+	}
+	w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{
+		Name: name, Type: "shell", Content: script, ExecuteUser: "runner", ParamRules: rules,
+	}, nil, 201)
+	var rec ops.ScriptRecord
+	if json.Unmarshal(w.Body.Bytes(), &rec) != nil || rec.ID == "" || rec.Status != "approved" ||
+		rec.Digest != agentproto.ScriptContentDigest(script) || strings.Contains(rec.Content, secret) {
+		f.t.Fatalf("registration mismatch for %s", name)
+	}
+	return rec
+}
+
+func (f *fixture) register(list []doc) []ops.ScriptRecord {
 	f.t.Helper()
 	var digests []string
+	var records []ops.ScriptRecord
 	for i, st := range list {
 		raw, _ := json.Marshal(st["config"])
 		var m contract.Document
@@ -160,20 +178,20 @@ func (f *fixture) register(list []doc) {
 		if err != nil {
 			f.t.Fatal(err)
 		}
-		digest := agentproto.ScriptContentDigest(script)
-		digests = append(digests, digest)
-		rules := map[string]string{}
-		if m["password"] != nil {
-			rules["HIOPS_BUILTIN_SECRET_PASS"] = ".+"
-		}
-		w := f.http("POST", "/api/v1/environments/main/ops/scripts", ops.OpsScriptMutationRequest{Name: fmt.Sprintf("act-%d", i), Type: "shell", Content: script, ExecuteUser: "runner", ParamRules: rules}, nil, 201)
-		var created ops.ScriptRecord
-		if json.Unmarshal(w.Body.Bytes(), &created) != nil || created.Status != "approved" || created.Digest != digest || strings.Contains(created.Content, secret) {
-			f.t.Fatal("registration mismatch")
-		}
+		created := f.registerScript(fmt.Sprintf("act-%d", i), script, m["password"] != nil)
+		digests = append(digests, created.Digest)
+		records = append(records, created)
 	}
 	for i, h := range []string{"node-a", "node-b"} {
 		f.sql(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES($1,'main',$1,$2,$3,now())`, h, fmt.Sprintf("192.0.2.%d", i+1), store.TokenDigest("fixture-"+h))
+	}
+	f.syncRegistry([]string{"node-a", "node-b"}, digests)
+	return records
+}
+
+func (f *fixture) syncRegistry(hosts, digests []string) {
+	f.t.Helper()
+	for i, h := range hosts {
 		key := bytes.Repeat([]byte{byte(i + 1)}, agentproto.ScriptSigningKeyBytes)
 		tx, err := f.db.BeginTx(f.t.Context(), nil)
 		if err != nil {

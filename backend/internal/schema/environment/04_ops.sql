@@ -31,6 +31,7 @@ CREATE TABLE ops_scripts (
  CHECK (lower(coalesce(script_status,'')) <> 'approved' OR lower(coalesce(sha256,'')) ~ '^[0-9a-f]{64}$')
 );
 CREATE INDEX ON ops_scripts (appid, script_name, id);
+CREATE INDEX ON ops_scripts (appid, lower(sha256)) WHERE script_status='approved';
 
 -- 脚本目录的版本号，节点按它判断要不要同步。
 CREATE TABLE ops_script_registry_meta (
