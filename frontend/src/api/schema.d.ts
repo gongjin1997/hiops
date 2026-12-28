@@ -1641,6 +1641,11 @@ export interface FieldError {
   message: string;
 }
 
+export interface FieldProvenance {
+  source: string;
+  updatedAt: string;
+}
+
 export interface File {
   path: string;
   sha256: string;
@@ -1827,7 +1832,7 @@ export interface HostAssetView {
   diskBytes?: number;
   disks?: HostDisk[];
   enterpriseId?: string;
-  fieldSources?: Record<string, unknown>;
+  fieldSources?: { [key: string]: FieldProvenance };
   goNodeDisabled?: boolean;
   goNodeId?: string;
   goNodeOnline: boolean;

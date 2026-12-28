@@ -463,23 +463,23 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 		t.Fatalf("expected collected memory_size > 0, got %+v", collected["memory_size"])
 	}
 	sources, _ := collected["_field_sources"].(map[string]any)
-	if mapField(sources, "os_info")["source"] != catalog.FieldSourceCollected || mapField(sources, "region_code")["source"] != catalog.FieldSourceCollected {
-		t.Fatalf("expected collected provenance on os_info and region_code, got %+v", sources)
+	if mapField(sources, "os_info")["source"] != catalog.FieldSourceCollected || mapField(sources, "region_id")["source"] != catalog.FieldSourceCollected {
+		t.Fatalf("expected collected provenance on os_info and region_id, got %+v", sources)
 	}
 
-	// 4. Fields marked manual -> wait for another collection cycle -> verify they are NOT overwritten!
+	// 已经选好华东的主机，将当前区域标为人工维护，再等待至少两次采集。
 	if _, err := envDB.Exec(`UPDATE cmdb_instances SET payload = payload
- || '{"os_info":"Manual-OS-Enterprise","region_code":"cn-manual-zone"}'::jsonb
+ || '{"os_info":"Manual-OS-Enterprise"}'::jsonb
  || jsonb_build_object('_field_sources', payload->'_field_sources'
-  || '{"os_info":{"source":"manual","updatedAt":"2026-01-01T00:00:00Z"},"region_code":{"source":"manual","updatedAt":"2026-01-01T00:00:00Z"}}'::jsonb)
+  || '{"os_info":{"source":"manual","updatedAt":"2026-01-01T00:00:00Z"},"region_id":{"source":"manual","updatedAt":"2026-01-01T00:00:00Z"}}'::jsonb)
  WHERE kind='cmdb_host_t' AND id=$1`, host1ID); err != nil {
 		t.Fatal(err)
 	}
 	// Let agent send at least 2 more inventory reports (InventoryInterval=100ms).
 	time.Sleep(350 * time.Millisecond)
 	afterManual := loadHost(host1ID)
-	if afterManual["os_info"] != "Manual-OS-Enterprise" || afterManual["region_code"] != "cn-manual-zone" {
-		t.Fatalf("agent collection overwrote manual host fields: os_info=%v region_code=%v", afterManual["os_info"], afterManual["region_code"])
+	if afterManual["os_info"] != "Manual-OS-Enterprise" || afterManual["region_id"] != east {
+		t.Fatalf("agent collection overwrote manual host fields: os_info=%v region_id=%v", afterManual["os_info"], afterManual["region_id"])
 	}
 	// Stop the 100ms background inventory loop before mutating region rules so
 	// an asynchronous collection report cannot race with the preview-only assertion.
@@ -502,24 +502,37 @@ func TestHostCollectionDefaultOnProvenanceAndRegionRules(t *testing.T) {
 	if !preview.Preview || preview.MatchedHosts != 1 || preview.UpdatedHosts != 1 || len(preview.Items) != 1 {
 		t.Fatalf("unexpected reclassify preview: %+v", preview)
 	}
-	if preview.Items[0].After["region_code"] != "cn-manual-zone" || preview.Items[0].After["security_area"] != edgeZone || preview.Items[0].After["topology_node"] != edge {
+	if preview.Items[0].After["region_id"] != east || preview.Items[0].After["security_zone_id"] != dmz || preview.Items[0].After["topology_node"] != edge ||
+		preview.Names[east] != "cn-east-1" || preview.Names[dmz] != "dmz" || len(preview.Items[0].SkippedManualFields) != 1 || preview.Items[0].SkippedManualFields[0] != "region_id" {
 		t.Fatalf("unexpected preview diff: %+v", preview.Items[0])
 	}
 	// Preview must NOT write DB
 	beforeApply := loadHost(host1ID)
-	if beforeApply["security_area"] != dmz {
-		t.Fatalf("reclassify preview mutated DB: %v", beforeApply["security_area"])
+	if beforeApply["security_zone_id"] != dmz {
+		t.Fatalf("reclassify preview mutated DB: %v", beforeApply["security_zone_id"])
 	}
 
-	// Apply reclassify -> updates non-manual security_area/topology_node, preserves manual region_code!
+	// 华南安全域不能放到人工选定的华东区域，业务节点可以独立调整。
 	var applied region.ReclassifyReport
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/apply", map[string]any{}, admin, 200, &applied)
 	if applied.Preview || applied.UpdatedHosts != 1 {
 		t.Fatalf("unexpected reclassify apply result: %+v", applied)
 	}
 	afterApply := loadHost(host1ID)
-	if afterApply["region_code"] != "cn-manual-zone" || afterApply["security_area"] != edgeZone || afterApply["topology_node"] != edge {
+	if afterApply["region_id"] != east || afterApply["security_zone_id"] != dmz || afterApply["topology_node"] != edge {
 		t.Fatalf("reclassify apply did not match expectations: %+v", afterApply)
+	}
+
+	include := map[string]any{"includeManual": true}
+	var forced region.ReclassifyReport
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/preview", include, admin, 200, &forced)
+	if forced.UpdatedHosts != 1 || forced.Items[0].After["region_id"] != south || forced.Items[0].After["security_zone_id"] != edgeZone || forced.Names[south] != "cn-south-1" || forced.Names[edgeZone] != "edge-dmz" || loadHost(host1ID)["region_id"] != east {
+		t.Fatalf("unexpected overwrite preview: %+v", forced)
+	}
+	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules/reclassify/apply", include, admin, 200, nil)
+	moved := loadHost(host1ID)
+	if moved["region_id"] != south || moved["security_zone_id"] != edgeZone || moved["os_info"] != "Manual-OS-Enterprise" || catalog.IsManualHostField(moved, "region_id") {
+		t.Fatalf("overwrite must only change targeted placement: %+v", moved)
 	}
 }
 

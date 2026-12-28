@@ -32,7 +32,8 @@ func countReferences(ctx context.Context, tx *sql.Tx, env, app string, items []M
  WHERE app_id IN ($1,'cmdb_system') AND parent_id=ANY($3)
  UNION ALL
  SELECT dest.id,'host' FROM cmdb_instances h
- CROSS JOIN LATERAL (VALUES(h.payload->>'enterprise_id'),(h.payload->>'region_id'),(h.payload->>'security_area_id')) dest(id)
+ LEFT JOIN config_master_data region ON region.id=h.payload->>'region_id' AND region.app_id IN ($1,'cmdb_system')
+ CROSS JOIN LATERAL (VALUES(region.parent_id),(h.payload->>'region_id'),(h.payload->>'security_zone_id')) dest(id)
  WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$1 AND dest.id=ANY($3)
  UNION ALL
  SELECT dest.id,'rule' FROM cmdb_region_rules r
@@ -85,9 +86,9 @@ func Change(r *http.Request, tx *sql.Tx, scope catalog.Scope, n *MasterDataWrite
 	}
 	action := "config.master_data.save"
 	if r.Method != http.MethodPost {
-		var owner, level, name string
-		if err := tx.QueryRowContext(ctx, `SELECT app_id,source_type,source_name FROM config_master_data
- WHERE id=$1 AND app_id IN ($2,'cmdb_system') FOR UPDATE`, n.ID, scope.App).Scan(&owner, &level, &name); err != nil {
+		var owner, level, name, parent string
+		if err := tx.QueryRowContext(ctx, `SELECT app_id,source_type,source_name,COALESCE(parent_id,'') FROM config_master_data
+ WHERE id=$1 AND app_id IN ($2,'cmdb_system') FOR UPDATE`, n.ID, scope.App).Scan(&owner, &level, &name, &parent); err != nil {
 			return err
 		}
 		if owner == catalog.SystemApp {
@@ -100,6 +101,18 @@ func Change(r *http.Request, tx *sql.Tx, scope catalog.Scope, n *MasterDataWrite
 			var fields httpx.FieldErrors
 			fields.Add("sourceType", "节点类型不可更改")
 			return &fields
+		} else if level == catalog.LevelZone && parent != n.ParentID && n.ParentID != "" {
+			var conflict bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (
+ SELECT 1 FROM cmdb_instances WHERE kind='cmdb_host_t' AND payload->>'appid'=$1 AND payload->>'security_zone_id'=$2 AND payload->>'region_id' IS DISTINCT FROM $3
+ UNION ALL
+ SELECT 1 FROM cmdb_region_rules WHERE environment_id=$4 AND target_security_zone=$2 AND target_region<>'' AND target_region<>$3
+ )`, scope.App, n.ID, n.ParentID, scope.Env).Scan(&conflict); err != nil {
+				return err
+			}
+			if conflict {
+				return httpx.ReleaseConflict("安全域已被其他区域的主机或规则引用，请先调整归属")
+			}
 		}
 	}
 	if r.Method == http.MethodDelete {

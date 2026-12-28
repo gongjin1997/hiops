@@ -4,70 +4,63 @@ import (
 	"context"
 	"database/sql"
 	"maps"
-	"slices"
 	"time"
 
 	"hiops/internal/cmdb/catalog"
 )
 
-// placement 是规则给主机定的一处归属。values 里的字段一起改，或者一起不改：
-// 只改了区域编码、没改区域名称的主机，列表和筛选会对不上。
-type placement struct {
-	field  string // 对外显示和比较用的字段
-	values map[string]any
-}
+// place 先确定相容的区域、安全域，再写入编号。预览、手工归类、自动采集共用。
+func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrite bool, now time.Time) (changed, skipped []string) {
+	regionID, zoneID := host.Str("region_id"), host.Str("security_zone_id")
+	oldZone := master[catalog.LevelZone][zoneID]
+	zone := master[catalog.LevelZone][r.TargetSecurityZone]
+	if target := master[catalog.LevelRegion][r.TargetRegion]; target != nil {
+		regionID = target.ID
+	} else if zone != nil && zone.ParentID != "" {
+		regionID = zone.ParentID
+	}
 
-// placements 只应用当前资源树中存在的目标编号。
-func (r *RegionRule) placements(master catalog.MasterData) []placement {
-	var region, zone map[string]any
-	if node := master[catalog.LevelRegion][r.TargetRegion]; node != nil {
-		region = master.RegionFields(node)
+	// 手工区域不能带入另一区的安全域。手工安全域也不能被单独留在原区域。
+	manual := func(key string) bool { return !overwrite && catalog.IsManualHostField(host, key) }
+	if regionID != host.Str("region_id") && manual("region_id") {
+		skipped = append(skipped, "region_id")
+		regionID = host.Str("region_id")
 	}
-	if node := master[catalog.LevelZone][r.TargetSecurityZone]; node != nil {
-		zone = master.ZoneFields(node)
-		if parent := master[catalog.LevelRegion][node.RegionID]; parent != nil && r.TargetRegion == "" {
-			region = master.RegionFields(parent)
+	if zone != nil && (zone.ParentID == "" || zone.ParentID == regionID) {
+		zoneID = zone.ID
+	} else if oldZone != nil && oldZone.ParentID != "" && oldZone.ParentID != regionID {
+		zoneID = ""
+	}
+	if zoneID != host.Str("security_zone_id") && manual("security_zone_id") {
+		skipped = append(skipped, "security_zone_id")
+		zoneID = host.Str("security_zone_id")
+		if oldZone != nil && oldZone.ParentID != "" {
+			regionID = oldZone.ParentID
 		}
 	}
-	out := []placement{}
-	if region != nil {
-		out = append(out, placement{"region_code", region})
-	}
-	if zone != nil {
-		out = append(out, placement{"security_area", zone})
-	}
-	if r.TargetTopologyNode != "" {
-		out = append(out, placement{"topology_node", map[string]any{"topology_node": r.TargetTopologyNode}})
-	}
-	return out
-}
 
-// place 把主机放到规则指定的地方。人工填过的归属不动，除非 overwrite。
-// 返回改了哪几处、因为人工填过而跳过了哪几处。
-func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrite bool, now time.Time) (changed, skipped []string, dirty bool) {
-	for _, to := range r.placements(master) {
-		keys := slices.Collect(maps.Keys(to.values))
-		differs := host.Str(to.field) != to.values[to.field]
-		if slices.ContainsFunc(keys, func(key string) bool { return catalog.IsManualHostField(host, key) }) {
-			if !overwrite {
-				if differs {
-					skipped = append(skipped, to.field)
-				}
-				continue
-			}
-			catalog.ForgetHostFieldSources(host, keys)
+	set := func(field, value string) {
+		if host.Str(field) == value {
+			return
 		}
-		if catalog.MergeCollectedHostFields(host, to.values, now) {
-			dirty = true
+		if value == "" {
+			delete(host, field)
+		} else {
+			host[field] = value
 		}
-		if differs {
-			changed = append(changed, to.field)
+		catalog.RecordHostFieldSources(host, []string{field}, catalog.FieldSourceCollected, now)
+		changed = append(changed, field)
+	}
+	set("region_id", regionID)
+	set("security_zone_id", zoneID)
+	if node := r.TargetTopologyNode; node != "" && node != host.Str("topology_node") {
+		if manual("topology_node") {
+			skipped = append(skipped, "topology_node")
+		} else {
+			set("topology_node", node)
 		}
 	}
-	if host["_matched_region_rule"] != r.ID {
-		host["_matched_region_rule"], dirty = r.ID, true
-	}
-	return changed, skipped, dirty
+	return changed, skipped
 }
 
 // ApplyTo 在登记、接入和采集时给主机归类。没有命中规则时什么都不改，返回主机有没有变。
@@ -89,8 +82,8 @@ func ApplyTo(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, now 
 
 // Apply 根据已匹配的规则补全归属，保留人工填写的字段。表格导入时共用一份基础数据。
 func (r *RegionRule) Apply(host catalog.Doc, master catalog.MasterData, now time.Time) bool {
-	_, _, dirty := r.place(host, master, false, now)
-	return dirty
+	changed, _ := r.place(host, master, false, now)
+	return len(changed) > 0
 }
 
 // ReclassifyHostDiff describes the dry-run or applied change for one host during reclassification.
@@ -119,7 +112,7 @@ type ReclassifyReport struct {
 
 func belongs(host catalog.Doc) map[string]string {
 	return map[string]string{
-		"region_code": host.Str("region_code"), "security_area": host.Str("security_area"), "topology_node": host.Str("topology_node"),
+		"region_id": host.Str("region_id"), "security_zone_id": host.Str("security_zone_id"), "topology_node": host.Str("topology_node"),
 	}
 }
 
@@ -137,7 +130,7 @@ func Reclassify(hosts []catalog.Doc, rules []RegionRule, master catalog.MasterDa
 		if rule := Match(rules, ExtractHostMatchInput(host)); rule != nil {
 			report.MatchedHosts++
 			diff.MatchedRuleID, diff.MatchedRuleName = rule.ID, rule.Name
-			diff.ChangedFields, diff.SkippedManualFields, _ = rule.place(host, master, includeManual, now)
+			diff.ChangedFields, diff.SkippedManualFields = rule.place(host, master, includeManual, now)
 		}
 		diff.After = belongs(host)
 		if diff.WillChange = len(diff.ChangedFields) > 0; diff.WillChange {

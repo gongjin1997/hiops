@@ -1,7 +1,6 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"maps"
@@ -28,14 +27,6 @@ func readBelonging(body *httpx.JSONObject) belonging {
 	}
 }
 
-// placement 是对过基础数据和业务拓扑的归属，可以直接写到主机上。
-type placement struct {
-	belonging
-	places
-	regionFields, zoneFields map[string]any
-	zoneNode                 *catalog.MasterDataNode
-}
-
 // places 是基础数据和业务拓扑，用来核对归属。
 type places struct {
 	master   catalog.MasterData
@@ -60,71 +51,52 @@ func (p places) classify(host catalog.Doc, now time.Time) {
 	}
 }
 
-func (b belonging) resolve(in places) (placement, error) {
-	p := placement{belonging: b, places: in}
+// resolve 将导入表中的名称或编码转成当前环境的编号。只给安全域时，沿用它的上级区域。
+func (b belonging) resolve(in places) (belonging, error) {
 	var fields httpx.FieldErrors
 	var region *catalog.MasterDataNode
 	if b.region != nil && *b.region != "" {
-		if region = p.master.Find(catalog.LevelRegion, *b.region); region != nil {
-			p.regionFields = p.master.RegionFields(region)
+		if region = in.master.Find(catalog.LevelRegion, *b.region); region != nil {
+			b.region = &region.ID
 		} else {
 			fields.Add("regionId", "区域在基础数据中不存在或不唯一")
 		}
 	}
 	if b.zone != nil && *b.zone != "" {
-		p.zoneNode = p.master.Find(catalog.LevelZone, *b.zone)
-		if p.zoneNode == nil && region != nil {
-			p.zoneNode = p.master.FindIn(region.ID, *b.zone)
+		zone := in.master.Find(catalog.LevelZone, *b.zone)
+		if zone == nil && region != nil {
+			zone = in.master.FindIn(region.ID, *b.zone)
 		}
 		switch {
-		case p.zoneNode == nil:
+		case zone == nil:
 			fields.Add("securityZoneId", "安全域在基础数据中不存在或不唯一")
-		case region != nil && p.zoneNode.RegionID != "" && p.zoneNode.RegionID != region.ID:
+		case region != nil && zone.ParentID != "" && zone.ParentID != region.ID:
 			fields.Add("securityZoneId", "安全域不在所选区域里")
 		default:
-			p.zoneFields = p.master.ZoneFields(p.zoneNode)
-		}
-	}
-	if b.node != nil && *b.node != "" {
-		if _, ok := p.topology[*b.node]; !ok {
-			fields.Add("topologyNodeId", "业务节点不存在")
-		}
-	}
-	if fields.Any() {
-		return p, &fields
-	}
-	return p, nil
-}
-
-// put 把主机放到指定的地方，记成人工填的。区域和安全域要对得上：只给了安全域时区域跟着走，
-// 换了区域、原来的安全域不在里面时把安全域清掉。
-func (p placement) put(host catalog.Doc, now time.Time) {
-	replace := func(keys []string, values map[string]any) {
-		for _, key := range keys {
-			delete(host, key)
-		}
-		catalog.ForgetHostFieldSources(host, keys)
-		maps.Copy(host, values)
-		catalog.RecordHostFieldSources(host, slices.Collect(maps.Keys(values)), catalog.FieldSourceManual, now)
-	}
-	if p.region != nil {
-		replace(catalog.RegionKeys, p.regionFields)
-		old := p.master.Find(catalog.LevelZone, cmp.Or(host.Str("security_area_id"), host.Str("group_id")))
-		if p.zone == nil && old != nil && *p.region != "" && old.RegionID != host.Str("region_id") {
-			replace(catalog.ZoneKeys, nil)
-		}
-	}
-	if p.zone != nil {
-		replace(catalog.ZoneKeys, p.zoneFields)
-		if p.zoneNode != nil && p.regionFields == nil {
-			if parent := p.master.Find(catalog.LevelRegion, p.zoneNode.RegionID); parent != nil {
-				replace(catalog.RegionKeys, p.master.RegionFields(parent))
+			b.zone = &zone.ID
+			if zone.ParentID != "" {
+				b.region = &zone.ParentID
 			}
 		}
 	}
-	if p.node != nil {
-		setText(host, "topology_node", p.node)
+	if b.node != nil && *b.node != "" {
+		if _, ok := in.topology[*b.node]; !ok {
+			fields.Add("topologyNodeId", "业务节点不存在")
+		}
 	}
+	return b, fields.Err()
+}
+
+// put 主机只保存编号。切换或清空区域时一并移除不再匹配的安全域和来源。
+func (b belonging) put(host catalog.Doc, master catalog.MasterData) {
+	if b.region != nil && b.zone == nil {
+		if zone := master[catalog.LevelZone][host.Str("security_zone_id")]; zone != nil && zone.ParentID != "" && zone.ParentID != *b.region {
+			b.zone = new(string)
+		}
+	}
+	setText(host, "region_id", b.region)
+	setText(host, "security_zone_id", b.zone)
+	setText(host, "topology_node", b.node)
 }
 
 // cleared 表示有一处归属被清空，要按区域规则重新归类。
@@ -203,7 +175,7 @@ func (e edit) newHost(scope catalog.Scope, at places, lifecycle string) (catalog
 	setText(host, "description", e.description)
 	setLabels(host, e.labels)
 	now := time.Now().UTC()
-	place.put(host, now)
+	place.put(host, at.master)
 	finishHost(scope, at, host, now)
 	return host, nil
 }
@@ -224,7 +196,7 @@ func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pla
 	}
 	setText(host, "description", e.description)
 	setLabels(host, e.labels)
-	place.put(host, time.Now().UTC())
+	place.put(host, at.master)
 	if e.to.cleared() || renamed || e.labels != nil {
 		if at.rules == nil {
 			if at.rules, err = region.Rules(ctx, tx, scope.Env, true); err != nil {
@@ -236,7 +208,7 @@ func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pla
 	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
 		return err
 	}
-	return scope.Audit(ctx, tx, "cmdb.host.update", host.Str("id"), map[string]any{"name": host.Str("host_name"), "changes": differences(before, host)})
+	return scope.Audit(ctx, tx, "cmdb.host.update", host.Str("id"), map[string]any{"name": host.Str("host_name"), "changes": at.differences(before, host)})
 }
 
 func setText(host catalog.Doc, key string, text *string) {
@@ -289,15 +261,28 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 
 // shown 是审计里会写明前后变化的字段。
 var shown = map[string]string{
-	"host_name": "主机名", "host_innerip": "IP 地址", "region_name": "区域", "region_code": "区域编码", "group_name": "安全域",
+	"host_name": "主机名", "host_innerip": "IP 地址", "region_id": "区域", "security_zone_id": "安全域",
 	"topology_node": "业务节点", "description": "说明",
 }
 
-func differences(before, after catalog.Doc) map[string]any {
+func (at places) differences(before, after catalog.Doc) map[string]any {
+	labelOf := func(key, id string) string {
+		var node *catalog.MasterDataNode
+		switch key {
+		case "region_id":
+			node = at.master[catalog.LevelRegion][id]
+		case "security_zone_id":
+			node = at.master[catalog.LevelZone][id]
+		}
+		if node != nil {
+			return node.Name + "（" + id + "）"
+		}
+		return id
+	}
 	out := map[string]any{}
 	for key, label := range shown {
 		if from, to := before.Str(key), after.Str(key); from != to {
-			out[label] = map[string]string{"from": from, "to": to}
+			out[label] = map[string]string{"from": labelOf(key, from), "to": labelOf(key, to)}
 		}
 	}
 	return out
@@ -398,11 +383,11 @@ func (a API) batchAssign(w http.ResponseWriter, r *http.Request) {
 				return httpx.ReleaseConflict("已退役，请先恢复")
 			}
 			before := maps.Clone(host)
-			place.put(host, time.Now().UTC())
+			place.put(host, at.master)
 			if to.cleared() {
 				at.classify(host, time.Now().UTC())
 			}
-			changes := differences(before, host)
+			changes := at.differences(before, host)
 			if len(changes) == 0 {
 				return nil
 			}

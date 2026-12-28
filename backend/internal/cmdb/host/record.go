@@ -41,7 +41,6 @@ func hostTakenByOther(ctx context.Context, q catalog.Reader, app, name, address,
 func finishHost(scope catalog.Scope, at places, in catalog.Doc, now time.Time) {
 	in["id"], in["appid"], in["revision"] = store.UID(), scope.App, 1
 	in["channel_type"] = catalog.ComputeHostChannelType(in)
-	at.master.Normalize(in)
 	keys := make([]string, 0, len(in))
 	for key := range in {
 		if !slices.Contains(fixedFields, key) {

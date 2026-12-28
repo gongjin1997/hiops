@@ -654,8 +654,8 @@ export const assets = {
       blank: '空',
       // 键是服务端对比结果里的字段
       fields: {
-        region_code: { label: '区域', kind: 'region' },
-        security_area: { label: '安全域', kind: 'zone' },
+        region_id: { label: '区域', kind: 'region' },
+        security_zone_id: { label: '安全域', kind: 'zone' },
         topology_node: { label: '业务节点', kind: 'module' },
       } as const,
     },

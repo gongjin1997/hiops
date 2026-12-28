@@ -72,21 +72,21 @@ func TestFieldProvenanceMergeProtectsManualValues(t *testing.T) {
 		"host_name":    "app-01",
 		"host_innerip": "10.20.1.10",
 		"os_info":      "openEuler-manual",
-		"region_code":  "cn-manual",
+		"region_id":    "cn-manual",
 	}
-	catalog.RecordHostFieldSources(host, []string{"os_info", "region_code"}, catalog.FieldSourceManual, now)
+	catalog.RecordHostFieldSources(host, []string{"os_info", "region_id"}, catalog.FieldSourceManual, now)
 
 	changed := catalog.MergeCollectedHostFields(host, map[string]any{
-		"os_info":     "linux",
-		"uname":       "amd64",
-		"cpu":         8,
-		"region_code": "cn-east-1",
+		"os_info":   "linux",
+		"uname":     "amd64",
+		"cpu":       8,
+		"region_id": "cn-east-1",
 	}, now.Add(time.Minute))
 
 	if !changed {
 		t.Fatal("expected uname/cpu to be merged")
 	}
-	if host["os_info"] != "openEuler-manual" || host["region_code"] != "cn-manual" {
+	if host["os_info"] != "openEuler-manual" || host["region_id"] != "cn-manual" {
 		t.Fatalf("manual fields were overwritten: %+v", host)
 	}
 	if host["uname"] != "amd64" || host["cpu"] != 8 {
@@ -101,8 +101,8 @@ func TestFieldProvenanceMergeProtectsManualValues(t *testing.T) {
 func TestEvaluateReclassifyPreviewDoesNotMutate(t *testing.T) {
 	on := true
 	now := time.Now().UTC()
-	h1 := doc{"id": "h1", "host_name": "web-01", "host_innerip": "10.30.1.5", "region_code": "manual-region"}
-	catalog.RecordHostFieldSources(h1, []string{"region_code"}, catalog.FieldSourceManual, now)
+	h1 := doc{"id": "h1", "host_name": "web-01", "host_innerip": "10.30.1.5", "region_id": "manual-region"}
+	catalog.RecordHostFieldSources(h1, []string{"region_id"}, catalog.FieldSourceManual, now)
 	h2 := doc{"id": "h2", "host_name": "web-02", "host_innerip": "10.30.1.6"}
 	rules := []region.RegionRule{{
 		ID: "r1", Name: "Web 规则", Priority: 10, Enabled: &on,
@@ -111,19 +111,56 @@ func TestEvaluateReclassifyPreviewDoesNotMutate(t *testing.T) {
 
 	places := catalog.MasterData{
 		catalog.LevelRegion: {"cn-south-1": {ID: "cn-south-1", Code: "cn-south-1", Name: "南区"}},
-		catalog.LevelZone:   {"dmz": {ID: "dmz", Code: "dmz", Name: "内网", RegionID: "cn-south-1"}},
+		catalog.LevelZone:   {"dmz": {ID: "dmz", Code: "dmz", Name: "内网", ParentID: "cn-south-1"}},
 	}
 	report, changed := region.Reclassify([]doc{h1, h2}, rules, places, false, now)
 	if report.TotalHosts != 2 || report.MatchedHosts != 2 || report.UpdatedHosts != 2 || len(changed) != 2 {
 		t.Fatalf("unexpected report summary: %+v", report)
 	}
-	// h1's manual region_code must be skipped, while security_area and topology_node change
-	if report.Items[0].After["region_code"] != "manual-region" || len(report.Items[0].SkippedManualFields) != 1 || report.Items[0].SkippedManualFields[0] != "region_code" {
-		t.Fatalf("expected manual region_code skipped on h1: %+v", report.Items[0])
+	// 保护人工区域，但仍应按规则调整独立的业务节点。
+	item := report.Items[0]
+	if item.After["region_id"] != "manual-region" || item.After["security_zone_id"] != "" || item.After["topology_node"] != "topo-web" || len(item.SkippedManualFields) != 1 || item.SkippedManualFields[0] != "region_id" {
+		t.Fatalf("manual region must not receive incompatible zone: %+v", item)
 	}
 	// Original host docs must remain untouched by preview
-	if h1["security_area"] != nil || h2["region_code"] != nil {
+	if h1["security_zone_id"] != nil || h2["region_id"] != nil {
 		t.Fatalf("preview mutated source host docs: h1=%+v h2=%+v", h1, h2)
+	}
+}
+
+func TestRuleMovesRegionAndZoneTogether(t *testing.T) {
+	now := time.Now().UTC()
+	tree := catalog.MasterData{
+		catalog.LevelRegion: {"a": {ID: "a"}, "b": {ID: "b"}},
+		catalog.LevelZone:   {"za": {ID: "za", ParentID: "a"}, "zb": {ID: "zb", ParentID: "b"}},
+	}
+	for _, tc := range []struct {
+		name, region, zone, manual, wantRegion, wantZone string
+	}{
+		{"regionOnlyClearsCollectedZone", "b", "", "", "b", ""},
+		{"manualZoneKeepsItsParent", "b", "", "security_zone_id", "a", "za"},
+		{"manualRegionSkipsZoneInOtherRegion", "", "zb", "region_id", "a", "za"},
+		{"zoneImpliesParent", "", "zb", "", "b", "zb"},
+		{"sameZoneKeepsManualSource", "a", "za", "security_zone_id", "a", "za"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := catalog.Doc{"region_id": "a", "security_zone_id": "za"}
+			catalog.RecordHostFieldSources(h, []string{"region_id", "security_zone_id"}, catalog.FieldSourceCollected, now)
+			if tc.manual != "" {
+				catalog.RecordHostFieldSources(h, []string{tc.manual}, catalog.FieldSourceManual, now)
+			}
+			r := region.RegionRule{ID: "move", TargetRegion: tc.region, TargetSecurityZone: tc.zone}
+			updated := r.Apply(h, tree, now)
+			if updated != (tc.wantRegion != "a" || tc.wantZone != "za") || h.Str("region_id") != tc.wantRegion || h.Str("security_zone_id") != tc.wantZone {
+				t.Fatalf("unexpected placement or change flag %t: %v", updated, h)
+			}
+			if tc.manual != "" && !catalog.IsManualHostField(h, tc.manual) || tc.wantZone == "" && catalog.HostFieldSources(h)["security_zone_id"].Source != "" {
+				t.Fatalf("incorrect field source: %v", h)
+			}
+			if r.Apply(h, tree, now.Add(time.Second)) {
+				t.Fatal("same rule should not cause another write")
+			}
+		})
 	}
 }
 

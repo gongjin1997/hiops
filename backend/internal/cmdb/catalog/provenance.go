@@ -16,8 +16,8 @@ const (
 
 // FieldProvenance records how and when a host asset field was populated.
 type FieldProvenance struct {
-	Source    string `json:"source"`
-	UpdatedAt string `json:"updatedAt"`
+	Source    string `json:"source" label:"来源"`
+	UpdatedAt string `json:"updatedAt" label:"更新时间"`
 }
 
 func isSystemHostField(key string) bool {
@@ -96,9 +96,7 @@ func RecordHostFieldSources(host Doc, keys []string, source string, now time.Tim
 			continue
 		}
 		if isEmptyHostValue(host[k]) {
-			if source == FieldSourceManual {
-				delete(sources, k)
-			}
+			delete(sources, k)
 			continue
 		}
 		sources[k] = map[string]any{
@@ -108,21 +106,11 @@ func RecordHostFieldSources(host Doc, keys []string, source string, now time.Tim
 	}
 }
 
-// ForgetHostFieldSources 忘掉这些字段是怎么来的，之后采集和规则可以改它们。
-func ForgetHostFieldSources(host Doc, keys []string) {
-	sources := ensureFieldSourcesMap(host)
-	for _, key := range keys {
-		delete(sources, key)
-	}
-}
-
 // IsManualHostField reports whether key was manually authored on host and currently holds a value.
 func IsManualHostField(host Doc, key string) bool {
-	if host == nil || isEmptyHostValue(host[key]) {
-		return false
-	}
-	sources := HostFieldSources(host)
-	return sources[key].Source == FieldSourceManual
+	sources, _ := host[FieldSourcesKey].(map[string]any)
+	entry, _ := sources[key].(map[string]any)
+	return entry["source"] == FieldSourceManual && !isEmptyHostValue(host[key])
 }
 
 // MergeCollectedHostFields merges collected attributes into host without ever overwriting manual fields.

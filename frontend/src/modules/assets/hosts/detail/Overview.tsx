@@ -23,11 +23,9 @@ import { AgentPanel } from './AgentPanel'
 const O = msg.assets.hostDetail.overview
 
 /** 这个字段是谁写的：手工填的不会被规则和采集覆盖，要让人看得出来。 */
-function sourceOf(host: Host, ...keys: string[]): string | undefined {
-  for (const key of keys) {
-    const entry = host.fieldSources?.[key] as { source?: string } | undefined
-    if (entry?.source) return O.sources[entry.source]
-  }
+function sourceOf(host: Host, key: string): string | undefined {
+  const entry = host.fieldSources?.[key]
+  return entry && O.sources[entry.source]
 }
 
 export function Overview({
@@ -98,14 +96,14 @@ export function Overview({
           {
             label: O.region,
             value: host.regionName && <KindName kind="region">{host.regionName}</KindName>,
-            hint: sourceOf(host, 'region_code', 'region_name'),
+            hint: sourceOf(host, 'region_id'),
           },
           {
             label: O.zone,
             value: host.securityZoneName && (
               <KindName kind="zone">{host.securityZoneName}</KindName>
             ),
-            hint: sourceOf(host, 'security_area', 'group_name'),
+            hint: sourceOf(host, 'security_zone_id'),
           },
           { label: O.os, value: host.osInfo },
           {

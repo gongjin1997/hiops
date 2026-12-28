@@ -922,7 +922,7 @@ func TestRegionRulesCreateUpdateAndMasterDataPG16(t *testing.T) {
 	}
 	for _, id := range []string{regID, other} {
 		match := master.Find(catalog.LevelRegion, id)
-		if match == nil || match.ID != id || match.EnterpriseID != entID {
+		if match == nil || match.ID != id || match.ParentID != entID {
 			t.Fatal("explicit ID did not resolve")
 		}
 	}

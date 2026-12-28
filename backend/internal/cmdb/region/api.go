@@ -113,7 +113,7 @@ func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope catalog
 			fields.Add(target.field, target.label+"在基础数据中不存在或不唯一")
 		}
 	}
-	if zone := master[catalog.LevelZone][r.TargetSecurityZone]; zone != nil && zone.RegionID != "" && r.TargetRegion != "" && master[catalog.LevelRegion][r.TargetRegion] != nil && zone.RegionID != r.TargetRegion {
+	if zone := master[catalog.LevelZone][r.TargetSecurityZone]; zone != nil && zone.ParentID != "" && r.TargetRegion != "" && master[catalog.LevelRegion][r.TargetRegion] != nil && zone.ParentID != r.TargetRegion {
 		fields.Add("targetSecurityZone", "安全域不在所选区域里")
 	}
 	return fields.Err()
@@ -285,11 +285,10 @@ func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report Reclassi
 	out := map[string]string{}
 	for _, item := range report.Items {
 		for _, side := range []map[string]string{item.Before, item.After} {
-			if node := master.Find(catalog.LevelRegion, side["region_code"]); node != nil {
-				out[side["region_code"]] = node.Name
-			}
-			if node := master.Find(catalog.LevelZone, side["security_area"]); node != nil {
-				out[side["security_area"]] = node.Name
+			for field, level := range map[string]string{"region_id": catalog.LevelRegion, "security_zone_id": catalog.LevelZone} {
+				if node := master[level][side[field]]; node != nil {
+					out[node.ID] = node.Name
+				}
 			}
 			if node, ok := nodes[side["topology_node"]]; ok {
 				out[side["topology_node"]] = node.Name
