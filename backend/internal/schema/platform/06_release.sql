@@ -27,7 +27,7 @@ CREATE TABLE release_records (
  package_format text NOT NULL DEFAULT '' CHECK (package_format IN ('','executable','elasticsearch-tar','generic-tar')),
  max_concurrent_downloads integer NOT NULL DEFAULT 0 CHECK (max_concurrent_downloads >= 0),
  max_concurrent_installs integer NOT NULL DEFAULT 0 CHECK (max_concurrent_installs >= 0),
- execution_run_id text NOT NULL DEFAULT ''
+ flow_run_id text
 );
 CREATE INDEX ON release_records (environment_id, created_at DESC, id DESC);
 CREATE UNIQUE INDEX ON release_records (environment_id, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL;

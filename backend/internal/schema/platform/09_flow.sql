@@ -45,6 +45,9 @@ CREATE TABLE flow_runs (
 CREATE INDEX ON flow_runs (environment_id, id) WHERE state IN ('running','cancelling');
 CREATE INDEX flow_runs_template_created ON flow_runs (environment_id, template, created_at DESC, id DESC);
 
+-- 步骤只记录本次发布，所有重试保留所属编排，不能跨环境挂接。
+ALTER TABLE release_records ADD FOREIGN KEY (environment_id,flow_run_id) REFERENCES flow_runs;
+
 -- 运行里每个步骤的状态。
 CREATE TABLE flow_steps (
  environment_id text,

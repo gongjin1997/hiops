@@ -1,7 +1,6 @@
 package observe_test
 
 import (
-	"crypto/sha256"
 	"database/sql"
 	"fmt"
 	"net/http"
@@ -9,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
@@ -77,18 +78,19 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
  VALUES($1,'wf','tpl',1,'initial-admin','succeeded','wf','a',$2),
  ($1,'wf-old','tpl',1,'initial-admin','failed','old','b',$2::timestamptz-interval '20 days'),
  ($1,'wf-fail','tpl',1,'initial-admin','failed','fail','c',$2)`, env, when)
-		u01SeedExecRun(t, h.DB, env, "flow-kernel", execution.KindRelease, "flow-child", "succeeded", when)
-		u01SeedRelease(t, h.DB, env, "flow-child", "succeeded", "flow-kernel", when)
-		u01SeedRelease(t, h.DB, env, "late-child", "failed", "", when)
+		u01SeedRelease(t, h.DB, env, "flow-child", "succeeded", "wf", when)
+		u01SeedRelease(t, h.DB, env, "late-child", "failed", "wf-old", when)
 		u01Exec(t, h.DB, `INSERT INTO flow_steps(environment_id,run_id,key,kind,state,release_id)
  VALUES($1,'wf','step-a','deploy','succeeded','flow-child'),($1,'wf-old','step-a','deploy','failed','late-child')`, env)
-		// AdvanceFlow replaces release_id on retry. The former attempt still
-		// has the exact workflow key and request hash generated on dispatch.
-		key := "flow-wf-step-a-1234abcd"
-		u01SeedRelease(t, h.DB, env, "prior-attempt", "failed", "", when)
-		u01Exec(t, h.DB, `UPDATE release_records SET idempotency_key=$1,request_hash=$2 WHERE id='prior-attempt'`, key, fmt.Sprintf("%x", sha256.Sum256([]byte(key))))
-		u01SeedRelease(t, h.DB, env, "similar-key", "failed", "", when)
-		u01Exec(t, h.DB, `UPDATE release_records SET idempotency_key='flow-wf-step-a-1234abce' WHERE id='similar-key'`)
+		// 编排重试后，旧尝试不能变成独立发布。
+		u01SeedRelease(t, h.DB, env, "prior-attempt", "failed", "wf", when)
+		u01SeedRelease(t, h.DB, env, "standalone", "failed", "", when)
+		other, _ := u01CreateEnv(t, h, "u01-release-other")
+		u01SeedRelease(t, h.DB, other, "elsewhere", "failed", "", when)
+		_, err := h.DB.Exec(`UPDATE release_records SET flow_run_id='wf' WHERE environment_id=$1 AND id='elsewhere'`, other)
+		if pg, ok := err.(*pq.Error); !ok || pg.Code != "23503" {
+			t.Fatalf("跨环境关联应违反外键约束，实际为 %v", err)
+		}
 		ov, _ := u01GetOverview(t, h, env, "")
 		u01AssertDay(t, "workflow plus standalone release", u01DayIndex(ov.Days), when.Format(time.DateOnly), 3, 1, 2)
 	})
@@ -117,10 +119,9 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 			u01SeedExecRun(t, h.DB, env, "child-"+kind, kind, "same-source", "failed", when)
 		}
 		u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='run-workflow' WHERE environment_id=$1 AND id LIKE 'child-%'`, env)
-		u01SeedExecRun(t, h.DB, env, "old-linked", execution.KindRelease, "old-release", "failed", when)
-		u01SeedRelease(t, h.DB, env, "old-release", "failed", "old-linked", when.AddDate(0, 0, -16))
+		u01SeedRelease(t, h.DB, env, "old-release", "failed", "", when.AddDate(0, 0, -16))
 		u01SeedRelease(t, h.DB, env, "queued-rel", "queued", "", when)
-		u01SeedRelease(t, h.DB, env, "missing-run", "succeeded", "missing", when)
+		u01SeedRelease(t, h.DB, env, "done-rel", "succeeded", "", when)
 		for _, status := range []string{"manual_intervention", "unconfirmed", "pending", "running", "skipped", "cancelled"} {
 			u01SeedExecRun(t, h.DB, env, "status-"+status, execution.KindDeliveryPlan, "proj", status, when)
 		}
@@ -138,21 +139,16 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 			id := fmt.Sprintf("sub-release-%d", i)
 			u01SeedExecRun(t, h.DB, env, id, execution.KindRelease, "", "failed", stamp)
 			u01Exec(t, h.DB, `UPDATE exec_runs SET parent_run_id='outer' WHERE id=$1`, id)
-			u01SeedRelease(t, h.DB, env, "native-"+id, "failed", id, when)
 		}
-		// Linking multiple mirrors must not erase an unrelated execution in
-		// another environment or create several copies of the same run.
-		u01SeedExecRun(t, h.DB, env, "one-release", execution.KindRelease, "", "succeeded", when)
-		u01SeedRelease(t, h.DB, env, "mirror-a", "succeeded", "one-release", when)
-		u01SeedRelease(t, h.DB, env, "mirror-b", "succeeded", "one-release", when)
-		u01SeedRelease(t, h.DB, h.EnvID, "other-env", "failed", "one-release", when)
+		u01SeedRelease(t, h.DB, env, "direct-release", "succeeded", "", when)
+		u01SeedRelease(t, h.DB, h.EnvID, "other-env", "failed", "", when)
 		ov, _ := u01GetOverview(t, h, env, "")
 		u01AssertDay(t, "parent and one independent release", u01DayIndex(ov.Days), when.Format(time.DateOnly), 2, 2, 0)
 		other, _ := u01GetOverview(t, h, h.EnvID, "")
-		u01AssertDay(t, "same link in different environment", u01DayIndex(other.Days), when.Format(time.DateOnly), 1, 0, 1)
+		u01AssertDay(t, "only releases from the requested environment", u01DayIndex(other.Days), when.Format(time.DateOnly), 1, 0, 1)
 	})
 
-	t.Run("ZonedLegacyDatesAndFourteenDayBounds", func(t *testing.T) {
+	t.Run("ZonedDatesAndFourteenDayBounds", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "u01-dates")
 		const zone = "Asia/Shanghai"
 		local := u01DBTodayDate(t, h.DB, zone)

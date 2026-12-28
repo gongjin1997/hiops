@@ -226,22 +226,20 @@ func (s *Service) deriveReleaseTransaction(ctx context.Context, project, source,
 	if err := AuthorizeChange(ctx, tx, project, actor, "operator"); err != nil {
 		return "", false, err
 	}
-	id, created, err := s.deriveReleaseTx(ctx, tx, project, source, actor, operation, key, explicitNodes, nodes)
+	id, created, err := s.deriveReleaseTx(ctx, tx, project, source, actor, operation, key, "", explicitNodes, nodes)
 	if err != nil || !created {
 		return id, created, err
 	}
 	return id, true, tx.Commit()
 }
 
-// DeriveReleaseTx creates a retry or rollback of source inside the caller's
-// transaction, which already holds the project lock and checked the actor. A
-// retry only takes the nodes that failed or were cancelled. When nodes is not
-// empty, only those of them that can take part are acted on (R-11).
-func (s *Service) DeriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key string, nodes ...string) (string, bool, error) {
-	return s.deriveReleaseTx(ctx, tx, project, source, actor, operation, key, len(nodes) > 0, nodes)
+// RetryInFlowTx 在编排的同一个事务中，只重试未成功的节点。
+func (s *Service) RetryInFlowTx(ctx context.Context, tx *sql.Tx, project, source, actor, runID string) (string, error) {
+	id, _, err := s.deriveReleaseTx(ctx, tx, project, source, actor, "retry", store.UID(), runID, false, nil)
+	return id, err
 }
 
-func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key string, explicitNodes bool, nodes []string) (string, bool, error) {
+func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, source, actor, operation, key, flowRunID string, explicitNodes bool, nodes []string) (string, bool, error) {
 	picked, subset, err := normalizeDeriveNodes(explicitNodes, nodes)
 	if err != nil {
 		return "", false, err
@@ -285,6 +283,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 		Name: name, Application: parent.Application,
 		MaxConcurrentDownloads: parent.MaxConcurrentDownloads, MaxConcurrentInstalls: parent.MaxConcurrentInstalls,
 	}
+	payload.FlowRunID = flowRunID
 	id, err := s.InsertRelease(ctx, tx, project, actor, key, fingerprint, operation, source, input, payload, targets)
 	if err != nil {
 		return "", false, err

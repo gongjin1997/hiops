@@ -74,9 +74,7 @@ func TestOverviewD30SiteTimezoneDefaultAndExplicitOverridePostgres(t *testing.T)
 
 		u01SeedExecRun(t, h.DB, envID, "d30-sh-before-ok", execution.KindOpsJob, "", execution.StatusSucceeded, tsBefore)
 		u01SeedExecRun(t, h.DB, envID, "d30-sh-at-fail", execution.KindTemplate, "tpl-d30", execution.StatusFailed, tsAt)
-		// Duplicate mirror linked to release_records must still count once.
-		u01SeedExecRun(t, h.DB, envID, "d30-sh-rel-run", execution.KindRelease, "d30-sh-rel", execution.StatusSucceeded, tsAt)
-		u01SeedRelease(t, h.DB, envID, "d30-sh-rel", "succeeded", "d30-sh-rel-run", tsAt)
+		u01SeedRelease(t, h.DB, envID, "d30-sh-rel", "succeeded", "", tsAt)
 
 		for _, q := range []string{"", "timezone=", "days=7", "days=14"} {
 			ov, rawMap := u01GetOverview(t, h, envID, q)

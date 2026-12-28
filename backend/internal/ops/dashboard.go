@@ -13,8 +13,8 @@ import (
 func VisitStandaloneJobsTx(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, visit func(execution.TrendRecord)) error {
 	rows, err := tx.QueryContext(ctx, `SELECT id,started_at,status,finished_at,name,concat_ws('/',NULLIF(app_id,''),kind),requester,kind
  FROM ops_jobs WHERE run_id IS NULL AND NOT starts_with(fingerprint,$3)
- AND ($4 OR (started_at >= $1 AND started_at < $2))`,
-		w.From, w.Until, ServiceCheckFingerprintPrefix, w.IncludeUndated)
+ AND started_at >= $1 AND started_at < $2`,
+		w.From, w.Until, ServiceCheckFingerprintPrefix)
 	if err != nil {
 		return err
 	}

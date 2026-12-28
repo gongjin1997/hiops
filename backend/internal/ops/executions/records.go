@@ -262,7 +262,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 数据库时间精确到微秒，将两端都包含的查询区间转成左闭右开。
-	window := execution.TrendWindow{EnvID: project, WithDetails: true, IncludeUndated: fromTime == nil && toTime == nil, Until: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
+	window := execution.TrendWindow{EnvID: project, WithDetails: true, Until: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
 	if fromTime != nil {
 		window.From = fromTime.Add(time.Microsecond - time.Nanosecond).Truncate(time.Microsecond)
 	}
@@ -287,7 +287,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// 编排里的发布平时并在编排那一条里；按主机查时要列出真正在这台主机上做的那次发布
-		window.KeepChildren = true
+		window.IncludeFlowReleases = true
 	}
 
 	filtered := make(executionPage, 0, limit)
@@ -296,7 +296,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	for typ := range validExecutionTypes {
 		countsByType[typ] = 0
 	}
-	_, _, err = s.Trends.visitIndependent(ctx, tx, window, onHost, func(it ExecutionRecordView) {
+	err = s.Trends.visitIndependent(ctx, tx, window, onHost, func(it ExecutionRecordView) {
 		if selectedTypes != nil && !selectedTypes[it.Type] || selectedStatuses != nil && !selectedStatuses[it.Status] {
 			return
 		}

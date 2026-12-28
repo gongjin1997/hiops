@@ -946,8 +946,7 @@ func (s *Service) retryFlowStepsTx(ctx context.Context, tx *sql.Tx, p, id, key, 
 			if (x.status != "failed" && x.status != "cancelled") || s.Releases == nil {
 				return 0, nil, httpx.ReleaseConflict("原发布当前状态不允许重试，已保留原记录")
 			}
-			idem := "flow-retry-" + id + "-" + x.key + "-" + store.UID()[:8]
-			rid, _, derr := s.Releases.DeriveReleaseTx(ctx, tx, p, x.release, actor, "retry", idem)
+			rid, derr := s.Releases.RetryInFlowTx(ctx, tx, p, x.release, actor, id)
 			if derr != nil {
 				return 0, nil, derr
 			}
@@ -1190,7 +1189,8 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			}
 			continue
 		}
-		key := "flow-" + id + "-" + n.Key + "-" + store.UID()[:8]
+		payload.FlowRunID = id
+		key := store.UID()
 		rid, err := s.Releases.InsertRelease(ctx, tx, p, owner, key, release.ReleaseHash([]byte(key)), "deploy", "", input, payload, targets)
 		if err != nil {
 			var b *httpx.ReleaseError

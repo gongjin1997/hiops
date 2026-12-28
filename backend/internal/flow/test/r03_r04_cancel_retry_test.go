@@ -168,12 +168,33 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 	if w2 == nil {
 		t.Fatal("the failed node should get the retry")
 	}
+	// 第二次重试会替换步骤上一次的发布编号。前两次失败仍属于这次编排。
+	reportNode(t, h, ids[1], toks[1], w2.TaskID, w2.LeaseToken, "failed")
+	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, run); err != nil {
+		t.Fatal(err)
+	}
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs/"+run+"/actions/retry", map[string]any{}, http.StatusOK, nil)
+	if claimNode(t, h, ids[0], toks[0]) != nil {
+		t.Fatal("successful node got another retry")
+	}
+	w2 = claimNode(t, h, ids[1], toks[1])
+	if w2 == nil {
+		t.Fatal("missing second retry")
+	}
 	reportNode(t, h, ids[1], toks[1], w2.TaskID, w2.LeaseToken, "succeeded")
 	if err := flowSvc.AdvanceFlow(ctx, h.EnvID, run); err != nil {
 		t.Fatal(err)
 	}
 	if rs, ss, _ := state(run); rs != "succeeded" || ss != "succeeded" {
 		t.Fatalf("after the retry: run=%s step=%s", rs, ss)
+	}
+	var page struct {
+		Total int
+		Items []struct{ ID, Type string }
+	}
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/executions", nil, http.StatusOK, &page)
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != run || page.Items[0].Type != "workflow_run" {
+		t.Errorf("one workflow with two retries must count once: %+v", page)
 	}
 
 	// R-03: cancel while the release is still queued; the release is cancelled and the run ends cancelled.

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/url"
-	"regexp"
 	"time"
 
 	"hiops/internal/execution"
@@ -38,8 +37,6 @@ type Overview struct {
 
 type recordRef struct{ kind, id string }
 
-var flowAttemptKey = regexp.MustCompile(`^(flow-.+-)[0-9a-f]{8}$`)
-
 // OverviewTx aggregates complete runs, without the detail list's pagination.
 // An explicit link wins over a coincident ID, name, application or source_ref.
 func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, days int, loc *time.Location) (Overview, error) {
@@ -57,7 +54,7 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 		out.Days[i].Day = date
 		byDate[date] = &out.Days[i]
 	}
-	total, active, err := s.visitIndependent(ctx, tx, w, nil, func(row ExecutionRecordView) {
+	err := s.visitIndependent(ctx, tx, w, nil, func(row ExecutionRecordView) {
 		day := byDate[row.StartedAt.In(loc).Format(time.DateOnly)]
 		if day == nil {
 			return
@@ -84,22 +81,17 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 	if err != nil {
 		return Overview{}, err
 	}
-	out.ReleaseTotal, out.ReleaseActive = total, active
-	return out, nil
+	out.ReleaseTotal, out.ReleaseActive, err = release.OverviewCountsTx(ctx, tx, envID)
+	return out, err
 }
 
 // visitIndependent is the single selection path for the overview and list.
-// Resolve parentage and choose the business record before applying the final
-// date window. Filtering the mirrors by status first changes the result.
-func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, onHost map[recordRef]bool, visit func(ExecutionRecordView)) (int64, int64, error) {
+func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, onHost map[recordRef]bool, visit func(ExecutionRecordView)) error {
 	if w.EnvID == "" || s.InEnvironment == nil || s.Jobs == nil || s.Checks == nil {
-		return 0, 0, errors.New("执行记录查询未配置或环境为空")
+		return errors.New("执行记录查询未配置或环境为空")
 	}
 	base := "/api/v1/environments/" + url.PathEscape(w.EnvID)
 	emit := func(r execution.TrendRecord, typ, route string) {
-		if r.StartedAt.Before(w.From) || !r.StartedAt.Before(w.Until) {
-			return
-		}
 		if onHost != nil {
 			source := typ
 			switch route {
@@ -131,78 +123,18 @@ func (s TrendService) visitIndependent(ctx context.Context, tx *sql.Tx, w execut
 		visit(row)
 	}
 	if err := s.Checks(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "/check-runs/") }); err != nil {
-		return 0, 0, err
+		return err
 	}
 	if err := s.InEnvironment(ctx, tx, w.EnvID, func() error {
 		return s.Jobs(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeOpsJob, "") })
 	}); err != nil {
-		return 0, 0, err
-	}
-	flowReleases, flowKeys := map[string]bool{}, map[string]bool{}
-	if err := flow.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeWorkflowRun, "") }, func(id, prefix string) {
-		flowReleases[id] = id != "" && !w.KeepChildren
-		flowKeys[prefix] = !w.KeepChildren
-	}); err != nil {
-		return 0, 0, err
-	}
-
-	total, active, links, err := release.OverviewCountsTx(ctx, tx, w)
-	if err != nil {
-		return 0, 0, err
-	}
-	isChild := func(id, key string) bool {
-		match := flowAttemptKey.FindStringSubmatch(key)
-		return flowReleases[id] || (match != nil && flowKeys[match[1]])
-	}
-	if err := visitExecutions(ctx, tx, w, links, isChild, emit); err != nil {
-		return 0, 0, err
-	}
-	return total, active, nil
-}
-
-// Native releases own the timestamp, identity and status of linked kernels.
-// Both sides are looked up even across the date boundary. Unlinked runs and
-// dangling references still represent independent executions.
-func visitExecutions(ctx context.Context, tx *sql.Tx, w execution.TrendWindow, links []string, isChild func(id, key string) bool, emit func(execution.TrendRecord, string, string)) error {
-	type releaseRun struct {
-		record        execution.TrendRecord
-		native, child bool
-	}
-	runs := map[string]*releaseRun{}
-	var runIDs []string
-	if err := execution.VisitRunsTx(ctx, tx, w, links, func(r execution.TrendRecord, parent string) {
-		if r.Kind == execution.KindRelease {
-			runs[r.ID] = &releaseRun{record: r, child: parent != ""}
-			runIDs = append(runIDs, r.ID)
-		} else if parent == "" {
-			emit(r, mapKernelKindToExecType(r.Kind), "/executions/")
-		}
-	}); err != nil {
 		return err
 	}
-	if err := release.VisitReleasesTx(ctx, tx, w, runIDs, func(r execution.TrendRecord, runID, key string) {
-		child := isChild(r.ID, key)
-		if linked := runs[runID]; linked != nil {
-			linked.child = linked.child || child
-			prev := linked.record
-			if !linked.native || r.StartedAt.Before(prev.StartedAt) || (r.StartedAt.Equal(prev.StartedAt) && r.ID < prev.ID) {
-				linked.record, linked.native = r, true
-			}
-		} else if !child {
-			emit(r, ExecTypeRelease, "/releases/")
-		}
-	}); err != nil {
+	if err := flow.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeWorkflowRun, "") }); err != nil {
 		return err
 	}
-	for _, r := range runs {
-		if r.child {
-			continue
-		}
-		if r.native {
-			emit(r.record, ExecTypeRelease, "/releases/")
-		} else {
-			emit(r.record, ExecTypeRelease, "/executions/")
-		}
+	if err := execution.VisitRunsTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, mapKernelKindToExecType(r.Kind), "/executions/") }); err != nil {
+		return err
 	}
-	return nil
+	return release.VisitReleasesTx(ctx, tx, w, func(r execution.TrendRecord) { emit(r, ExecTypeRelease, "/releases/") })
 }

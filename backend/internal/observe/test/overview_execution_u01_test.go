@@ -133,18 +133,18 @@ func u01AssertDay(t *testing.T, label string, byDay map[string]u01OverviewDay, d
 	}
 }
 
-func u01SeedRelease(t *testing.T, db *sql.DB, envID, id, status, execRunID string, createdAt time.Time) {
+func u01SeedRelease(t *testing.T, db *sql.DB, envID, id, status, flowRunID string, createdAt time.Time) {
 	t.Helper()
 	sum := sha256.Sum256([]byte("u01-rel-" + id))
 	digest := hex.EncodeToString(sum[:])
 	if _, err := db.Exec(`INSERT INTO release_records(id, environment_id, name, application,
  artifact_id, artifact_name, artifact_version, artifact_filename, artifact_sha256, artifact_size,
  config_version_id, config_content, config_sha256,
- status, operation, requested_by, request_hash, execution_run_id, created_at, updated_at) VALUES($1,$2,$3,'u01-app',
+ status, operation, requested_by, request_hash, flow_run_id, created_at, updated_at) VALUES($1,$2,$3,'u01-app',
  'art-'||$1,'u01-app','1.0.0','u01.bin',$4,128,
  'cfg-'||$1,'K=V',$4,
- $5,'deploy','initial-admin','hash-'||$1,$6,$7,$7)`,
-		id, envID, "发布-"+id, digest, status, execRunID, createdAt.UTC()); err != nil {
+ $5,'deploy','initial-admin','hash-'||$1,NULLIF($6,''),$7,$7)`,
+		id, envID, "发布-"+id, digest, status, flowRunID, createdAt.UTC()); err != nil {
 		t.Fatalf("seed release_records %s: %v", id, err)
 	}
 }
@@ -452,10 +452,8 @@ func TestOverviewExecutionTrendAndDailyFailuresU01Postgres(t *testing.T) {
 		u01SeedKernelOpsSubJob(t, envDB, envID, "u01-kjob-ops-1", opsRunID, "success", ts)
 		u01SeedKernelOpsSubJob(t, envDB, envID, "u01-kjob-ops-2", opsRunID, "success", ts)
 
-		// Execution #4: release linked to an exec_runs row via release_records.execution_run_id (failed).
-		const relRunID = "u01-dedup-rel-run"
-		u01SeedExecRun(t, h.DB, envID, relRunID, execution.KindRelease, "u01-dedup-rel", execution.StatusFailed, ts)
-		u01SeedRelease(t, h.DB, envID, "u01-dedup-rel", "failed", relRunID, ts)
+		// 独立发布直接取发布记录。
+		u01SeedRelease(t, h.DB, envID, "u01-dedup-rel", "failed", "", ts)
 
 		ov, _ := u01GetOverview(t, h, envID, "days=7&timezone=UTC")
 		u01AssertDay(t, "dedup(4-unique-executions)", u01DayIndex(ov.Days), dayKey, 4, 2, 2)
