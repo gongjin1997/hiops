@@ -118,8 +118,6 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     {
       key: 'name',
       title: H.projects.cols.name,
-      // 1280 宽下左栏内宽 623（1200 时 572），各列收窄到不横滚；1366 及以上首列弹性占满余宽
-      ...(narrowProjects ? { width: 148 } : {}),
       render: (_, r) => (
         <NameLink to={envHref(env, `delivery/projects/${enc(r.id)}`)}>{r.name}</NameLink>
       ),
@@ -140,7 +138,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
     {
       key: 'stage',
       title: H.projects.cols.stage,
-      width: 160,
+      width: 144,
       render: (_, r) => {
         const steps = scenarios.data?.find((sc) => sc.code === r.scenario)?.steps
         return (
@@ -240,6 +238,8 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                 noFoot
                 rowKey={(r) => r.id}
                 columns={projectCols}
+                // 1200 宽时左栏内宽 572，1366 时 677：名称列至少留 132，其余列固定，不横滚
+                flexMinWidth={132}
                 data={recentRows}
                 query={projects}
                 empty={{

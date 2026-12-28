@@ -148,7 +148,8 @@ function Results({ scope, revoke }: { scope: Scope; revoke: () => void }) {
               disabled={!data?.items.length || !!incomplete}
             />
           ),
-          filtered: list.filtered,
+          // 翻页时写进地址的“近 7 天”是默认范围，不算筛选
+          filtered: !!(list.q || Object.values(fields).some(Boolean) || (range ?? '7d') !== '7d'),
           onReset: list.reset,
           updatedAt: logs.dataUpdatedAt,
           onRefresh: refresh,

@@ -498,7 +498,8 @@ it('按游标翻页：下一页带游标和第一页的起点，过了一小时�
   page('下一页')
   expect(await screen.findByText('bob')).toBeTruthy()
   expect(router.state.location.search).toBe(`?before=n1&${pinned}`)
-  expect(screen.queryByRole('button', { name: '重置' })).toBeNull()
+  // 翻页不算条件，没有可重置的
+  expect(screen.getByRole<HTMLButtonElement>('button', { name: '重置' }).disabled).toBe(true)
   page('下一页')
   expect(await screen.findByText('carol')).toBeTruthy()
   expect(screen.getByRole('button', { name: '下一页' }).hasAttribute('disabled')).toBe(true)

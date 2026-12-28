@@ -18,7 +18,7 @@ export const Switch = React.forwardRef<
     <SwitchPrimitive.Thumb
       className={cn(
         // 打开时底是墨色（深色下是象牙色），滑块取反色才看得出
-        'pointer-events-none block rounded-full bg-white shadow-sm ring-0 transition-transform duration-200 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] data-[state=checked]:bg-check-foreground data-[state=unchecked]:translate-x-0',
+        'pointer-events-none block rounded-full bg-white shadow-sm ring-0 transition-transform duration-200 [transition-timing-function:cubic-bezier(0.22,1,0.36,1)] data-[state=unchecked]:translate-x-0 data-[state=checked]:bg-check-foreground',
         size === 'sm'
           ? 'size-3 data-[state=checked]:translate-x-3'
           : 'size-4 data-[state=checked]:translate-x-4',

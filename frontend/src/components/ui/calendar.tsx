@@ -31,7 +31,7 @@ export function Calendar({
         week: 'mt-1 flex w-full',
         day: 'relative size-9 p-0 text-center text-sm',
         day_button: cn(
-          'size-9 rounded-md font-normal transition-colors hover:bg-fill active:bg-fill-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'size-9 rounded-md font-normal transition-colors hover:bg-fill focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:bg-fill-hover',
         ),
         selected: '[&>button]:bg-check [&>button]:text-check-foreground [&>button:hover]:bg-check',
         today: '[&>button]:font-semibold [&>button]:shadow-[inset_0_0_0_1px_hsl(var(--control))]',

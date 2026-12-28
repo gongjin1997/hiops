@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
+import { NARROW_PANE, stubTableWidth } from '@/testing/table'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -10,6 +11,7 @@ import { msg } from '@/i18n'
 import { ConfirmProvider } from '@/kit'
 import { ConfigCenterPage } from '../ConfigCenterPage'
 
+beforeEach(() => stubTableWidth(NARROW_PANE))
 afterEach(() => {
   cleanup()
   window.localStorage.clear()

@@ -28,7 +28,6 @@ export const home = {
     viewAll: '查看全部',
     handle: '去处理',
     view: '查看',
-    kindIncident: '告警事件',
     kindExecution: '待核对执行',
     kindManual: '需人工处理',
     kindPrecheck: '预检未通过',

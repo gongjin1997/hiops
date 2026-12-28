@@ -3,6 +3,7 @@ import { fieldEl } from '@/testing/field'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
+import { NARROW_PANE, stubTableWidth } from '@/testing/table'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
@@ -240,6 +241,7 @@ const permission = (write: boolean) => {
 let client: QueryClient
 const unexpected: string[] = []
 beforeEach(() => {
+  stubTableWidth(NARROW_PANE)
   client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   const style = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))

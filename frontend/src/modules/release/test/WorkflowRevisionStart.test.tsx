@@ -287,8 +287,7 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
     mountWorkflows((b) => submitted.push(b))
     expect(await screen.findByText('多修订演练编排')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: '更多' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: '带参数启动' }))
+    fireEvent.click(screen.getByRole('button', { name: '带参数启动' }))
     const dialog = within(await screen.findByRole('dialog'))
     expect(dialog.getByText(/\(v2\)/)).toBeTruthy()
 

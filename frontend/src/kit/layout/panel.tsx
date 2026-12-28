@@ -387,7 +387,7 @@ export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPa
     <div
       key="bar"
       {...handle}
-      className="group/bar relative w-px shrink-0 cursor-col-resize bg-border outline-none before:absolute before:inset-y-0 before:-left-1.5 before:w-3 transition-colors hover:bg-control focus-visible:bg-ring"
+      className="group/bar relative w-px shrink-0 cursor-col-resize bg-border outline-none transition-colors before:absolute before:inset-y-0 before:-left-1.5 before:w-3 hover:bg-control focus-visible:bg-ring"
     />
   )
   return (
@@ -488,12 +488,17 @@ export function SectionTitle({
   const Tag = level === 4 ? 'h3' : 'h4'
   return (
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <span className="flex min-w-0 items-center gap-2.5">
+      <Tag
+        id={id}
+        className={cn(
+          'font-semibold',
+          topic && 'flex items-center gap-2.5',
+          level === 4 ? 'text-base' : 'text-15',
+        )}
+      >
         {topic && <TopicIcon topic={topic} />}
-        <Tag id={id} className={cn('font-semibold', level === 4 ? 'text-base' : 'text-15')}>
-          {children}
-        </Tag>
-      </span>
+        {children}
+      </Tag>
       {extra && (
         <div className="flex flex-wrap items-center gap-2">
           <ButtonSizeContext.Provider value="sm">{extra}</ButtonSizeContext.Provider>

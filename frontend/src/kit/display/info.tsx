@@ -291,7 +291,7 @@ export function StageBar({
       role="img"
       aria-label={msg.common.stageOf(current, total, stage)}
     >
-      <span className="flex w-16 shrink-0 gap-0.5" aria-hidden>
+      <span className="flex w-10 shrink-0 gap-0.5" aria-hidden>
         {Array.from({ length: steps }, (_, i) => (
           <span
             key={i}

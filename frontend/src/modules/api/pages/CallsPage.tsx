@@ -261,8 +261,9 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
             allowAll: true,
             timezone: zone,
             range,
-            from,
-            to,
+            // 相对时段翻页时冻结在地址里的起止不算用户选的
+            from: relative ? undefined : from,
+            to: relative ? undefined : to,
             onChange: (v) => change({ range: v.range, from: v.from, to: v.to }),
           },
         }}

@@ -5,44 +5,40 @@ import type { Hue } from './index'
  * 颜色帮人在一列里认出同类，不表示好坏，所以“删除”“回滚”也不用红。
  * 一张列表最多两列带颜色，其余的列用灰标签或文字（DESIGN.md「分类色」）。
  */
-const action = {
-  install: 'blue',
-  deploy: 'blue',
-  upgrade: 'violet',
-  scale_out: 'teal',
-  scaleOut: 'teal',
-  check: 'olive',
-  dialingTest: 'olive',
-  rollback: 'ochre',
-  retry: 'plum',
-  remove: 'slate',
-} satisfies Record<string, Hue>
-
-const execution = {
-  ops_job: 'teal',
-  deploy_stack: 'violet',
-  template: 'violet',
-  release: 'plum',
-  delivery_plan: 'blue',
-  delivery_verify: 'olive',
-  workflow: 'ochre',
-  workflow_run: 'ochre',
-  service_check: 'moss',
-  container_deploy: 'slate',
-} satisfies Record<string, Hue>
-
 const categories = {
   /** 对目标做什么：交付场景、计划里的动作、发布操作 */
-  action,
+  action: {
+    install: 'blue',
+    deploy: 'blue',
+    upgrade: 'violet',
+    scale_out: 'teal',
+    scaleOut: 'teal',
+    check: 'olive',
+    dialingTest: 'olive',
+    rollback: 'ochre',
+    retry: 'plum',
+    remove: 'slate',
+  },
   /** 哪种执行 */
-  execution,
+  execution: {
+    ops_job: 'teal',
+    deploy_stack: 'violet',
+    template: 'violet',
+    release: 'plum',
+    delivery_plan: 'blue',
+    delivery_verify: 'olive',
+    workflow: 'ochre',
+    workflow_run: 'ochre',
+    service_check: 'moss',
+    container_deploy: 'slate',
+  },
   /** 告警从哪里来：和执行种类、对象种类同色 */
   alert: {
     node: 'blue',
-    job: execution.ops_job,
-    release: execution.release,
-    workflow: execution.workflow,
-    service_check: execution.service_check,
+    job: 'teal',
+    release: 'plum',
+    workflow: 'ochre',
+    service_check: 'moss',
     api: 'slate',
     uncertain: 'violet',
   },
@@ -93,6 +89,6 @@ export type Category = keyof typeof categories
 
 /** 分类标签的颜色：<Tag hue={hueOf('action', r.scenario)}>…</Tag> */
 export function hueOf(category: Category, value: string | null | undefined): Hue | undefined {
-  const hues: Record<string, Hue> = categories[category]
+  const hues = (categories as Record<Category, Record<string, Hue>>)[category]
   return value && Object.hasOwn(hues, value) ? hues[value] : undefined
 }

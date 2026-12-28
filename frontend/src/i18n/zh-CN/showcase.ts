@@ -139,7 +139,7 @@ export const showcase = {
     condition: '匹配条件',
     schedule: '时间',
     scenario: '交付场景',
-    search: '搜索主机名',
+    search: '搜索主机名或 IP',
     state: '状态',
     owner: '负责人',
     add: '添加主机',

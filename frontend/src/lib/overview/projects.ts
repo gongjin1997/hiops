@@ -15,7 +15,8 @@ export const scenarioKey = (env: string) => [env, 'delivery', 'scenarios'] as co
 export const useScenarios = (env: string, enabled = true) =>
   useQuery({
     queryKey: scenarioKey(env),
-    queryFn: () => api.get<{ items: ScenarioDefinition[] }>(envApi(env, '/delivery/scenarios')),
+    queryFn: ({ signal }) =>
+      api.get<{ items: ScenarioDefinition[] }>(envApi(env, '/delivery/scenarios'), { signal }),
     select: (d) => d.items,
     staleTime: 60_000,
     enabled,
