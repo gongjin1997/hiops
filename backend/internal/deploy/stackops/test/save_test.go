@@ -2,7 +2,9 @@ package stackops_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -40,6 +42,7 @@ func TestStackOpsSaveValidationPostgres(t *testing.T) {
 		name, body string
 		want       []string
 	}{
+		{"missing references", `{"commands":[{"commandName":"start","scriptId":"absent"}],"statusChecks":[{"name":"status","checkType":"script","config":{"scriptId":"absent"}}]}`, []string{"commands[0].scriptId", "statusChecks[0].config.scriptId"}},
 		{"every row", `{"commands":[
  {"commandName":"","scriptId":"","timeoutSeconds":86401,"paramMappings":{}},
  {"commandName":"a","scriptId":"no-user","paramMappings":{}},
@@ -72,4 +75,39 @@ func TestStackOpsSaveValidationPostgres(t *testing.T) {
 	f.expect(t, "PUT", "/api/v1/environments/main/deploy/templates/tpl-demo/stack-ops", `{"commands":[],"statusChecks":[]}`, 422)
 	f.expect(t, "PUT", "/api/v1/environments/main/deploy/templates/tpl-demo/stack-ops?version=v9", `{"commands":[],"statusChecks":[]}`, 404)
 	f.expect(t, "PUT", cfgURL, `{"commands":[],"checks":[]}`, 400)
+}
+
+func TestStackOpsSaveBatchPostgres(t *testing.T) {
+	f := setup(t)
+	var commands, checks []string
+	for i := range 64 {
+		commands = append(commands, fmt.Sprintf(`{"id":"m%d","commandName":"cmd-%02d","scriptId":"script-demo","paramMappings":{"zone":"z%d"}}`, i, i, i))
+		checks = append(checks, fmt.Sprintf(`{"id":"c%d","name":"check-%02d","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"z%d"}}}`, i, i, i))
+	}
+	body := `{"commands":[` + strings.Join(commands, ",") + `],"statusChecks":[` + strings.Join(checks, ",") + `]}`
+	f.expect(t, "PUT", cfgURL, body, 200)
+	f.expect(t, "PUT", cfgURL, body, 200)
+	// 最后一条检查写入失败时，不得留下新命令或丢掉已有检查。
+	broken := strings.ReplaceAll(body, "cmd-", "changed-")
+	f.expect(t, "PUT", cfgURL, strings.Replace(broken, `"c63"`, `"c62"`, 1), 422)
+	f.expect(t, "PUT", cfgURL, strings.Replace(body, `"script-demo"`, `"gone"`, 1), 422)
+	cfg := f.read(t, cfgURL)
+	cmds, items := cfg["commands"].([]any), cfg["statusChecks"].([]any)
+	if len(cmds) != 64 || len(items) != 64 {
+		t.Fatalf("commands=%d checks=%d", len(cmds), len(items))
+	}
+	for i := range cmds {
+		cmd := cmds[i].(map[string]any)
+		conf := items[i].(map[string]any)["config"].(map[string]any)
+		zone := fmt.Sprintf("z%d", i)
+		if cmd["commandName"] != fmt.Sprintf("cmd-%02d", i) || cmd["execUser"] != "runner" || conf["executeUser"] != "runner" ||
+			cmd["paramMappings"].(map[string]any)["zone"] != zone || conf["scriptArgs"].(map[string]any)["zone"] != zone {
+			t.Fatalf("row %d: %v / %v", i, cmd, conf)
+		}
+	}
+	f.expect(t, "PUT", cfgURL, `{"commands":[],"statusChecks":[]}`, 200)
+	empty := f.read(t, cfgURL)
+	if len(empty["commands"].([]any))+len(empty["statusChecks"].([]any)) != 0 {
+		t.Fatal("clear left rows")
+	}
 }

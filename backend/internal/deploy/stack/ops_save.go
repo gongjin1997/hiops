@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/url"
@@ -13,6 +12,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
@@ -30,36 +31,35 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, actor string, 
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+env); err != nil {
 		return cfg, err
 	}
-	d := opsDraft{ctx: ctx, tx: tx, env: env, params: params}
-	if err := d.commands(cfg.Commands); err != nil {
+	d := opsDraft{params: params}
+	if err := d.loadScripts(ctx, tx, env, cfg); err != nil {
 		return cfg, err
 	}
-	if err := d.checks(cfg.StatusChecks); err != nil {
-		return cfg, err
-	}
+	d.commands(cfg.Commands)
+	d.checks(cfg.StatusChecks)
 	if err := d.fe.Err(); err != nil {
 		return cfg, err
 	}
-	for _, table := range []string{"deploy_template_stack_commands", "deploy_template_stack_checks"} {
-		if _, err := tx.ExecContext(ctx, `DELETE FROM `+table+` WHERE environment_id=$1 AND template_id=$2 AND template_version=$3`, env, cfg.TemplateID, cfg.TemplateVersion); err != nil {
+	// 删除和写入分开执行，保证重用原 ID 的行不会和待删除的行争用唯一键。
+	if _, err := tx.ExecContext(ctx, `WITH removed AS (
+ DELETE FROM deploy_template_stack_checks WHERE environment_id=$1 AND template_id=$2 AND template_version=$3)
+ DELETE FROM deploy_template_stack_commands WHERE environment_id=$1 AND template_id=$2 AND template_version=$3`, env, cfg.TemplateID, cfg.TemplateVersion); err != nil {
+		return cfg, err
+	}
+	if len(cfg.Commands)+len(cfg.StatusChecks) > 0 {
+		data, err := json.Marshal(cfg)
+		if err != nil {
 			return cfg, err
 		}
-	}
-	for _, cmd := range cfg.Commands {
-		mappings, _ := json.Marshal(cmd.ParamMappings)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_template_stack_commands
+		if _, err = tx.ExecContext(ctx, `WITH commands AS (
+ INSERT INTO deploy_template_stack_commands
  (id,environment_id,template_id,template_version,command_name,script_id,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10,$10)`,
-			cmd.ID, env, cfg.TemplateID, cfg.TemplateVersion, cmd.CommandName, cmd.ScriptID, string(mappings), cmd.TimeoutSeconds, cmd.ExecUser, actor); err != nil {
-			return cfg, err
-		}
-	}
-	for _, chk := range cfg.StatusChecks {
-		config, _ := json.Marshal(chk.Config)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_template_stack_checks
+ SELECT c->>'id',$1,$2,$3,c->>'commandName',c->>'scriptId',c->'paramMappings',(c->>'timeoutSeconds')::int,c->>'execUser',$4,$4
+ FROM jsonb_array_elements(nullif($5::jsonb->'commands','null')) c)
+ INSERT INTO deploy_template_stack_checks
  (id,environment_id,template_id,template_version,name,check_type,config,timeout_seconds,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$9)`,
-			chk.ID, env, cfg.TemplateID, cfg.TemplateVersion, chk.Name, chk.CheckType, string(config), chk.TimeoutSeconds, actor); err != nil {
+ SELECT c->>'id',$1,$2,$3,c->>'name',c->>'checkType',c->'config',(c->>'timeoutSeconds')::int,$4,$4
+ FROM jsonb_array_elements(nullif($5::jsonb->'statusChecks','null')) c`, env, cfg.TemplateID, cfg.TemplateVersion, actor, string(data)); err != nil {
 			return cfg, err
 		}
 	}
@@ -69,11 +69,9 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, actor string, 
 // opsDraft fills in and checks the rows being saved. Every problem is reported
 // on the field it belongs to.
 type opsDraft struct {
-	ctx    context.Context
-	tx     *sql.Tx
-	env    string
-	params []string
-	fe     httpx.FieldErrors
+	scripts map[string]registeredScript
+	params  []string
+	fe      httpx.FieldErrors
 }
 
 func (d *opsDraft) name(field, value string, seen map[string]bool) string {
@@ -99,10 +97,10 @@ func (d *opsDraft) timeout(field string, value *int, fallback, limit int) {
 	}
 }
 
-func (d *opsDraft) commands(rows []contract.StackOpsCommand) error {
+func (d *opsDraft) commands(rows []contract.StackOpsCommand) {
 	if len(rows) > maxOps {
 		d.fe.Add("commands", fmt.Sprintf("运维命令最多 %d 个", maxOps))
-		return nil
+		return
 	}
 	values := map[string]string{"stackId": ""}
 	for _, key := range d.params {
@@ -117,22 +115,19 @@ func (d *opsDraft) commands(rows []contract.StackOpsCommand) error {
 		}
 		cmd.CommandName = d.name(prefix+".commandName", cmd.CommandName, seen)
 		d.timeout(prefix+".timeoutSeconds", &cmd.TimeoutSeconds, 300, 86400)
-		script, err := d.script(prefix+".scriptId", cmd.ScriptID)
-		if err != nil {
-			return err
-		}
+		script := d.script(prefix+".scriptId", cmd.ScriptID)
 		if script == nil {
 			continue
 		}
 		// A command always runs as the account registered with its script.
-		cmd.ExecUser = script.user
-		if script.user == "" {
+		cmd.ExecUser = script.User
+		if script.User == "" {
 			d.fe.Add(prefix+".scriptId", "脚本没有登记执行账号，不能作为运维命令，请先在脚本仓库绑定账号")
 		}
 		if cmd.ParamMappings == nil {
 			cmd.ParamMappings = map[string]string{}
 		}
-		for _, problem := range ScriptParamProblems(script.rules, cmd.ParamMappings, true) {
+		for _, problem := range ScriptParamProblems(script.Rules, cmd.ParamMappings, true) {
 			d.fe.Add(prefix+".paramMappings."+problem.Field, problem.Message)
 		}
 		for _, key := range slices.Sorted(maps.Keys(cmd.ParamMappings)) {
@@ -141,13 +136,12 @@ func (d *opsDraft) commands(rows []contract.StackOpsCommand) error {
 			}
 		}
 	}
-	return nil
 }
 
-func (d *opsDraft) checks(rows []contract.StackOpsCheck) error {
+func (d *opsDraft) checks(rows []contract.StackOpsCheck) {
 	if len(rows) > maxOps {
 		d.fe.Add("statusChecks", fmt.Sprintf("状态检查最多 %d 项", maxOps))
-		return nil
+		return
 	}
 	seen := map[string]bool{}
 	for i := range rows {
@@ -159,21 +153,18 @@ func (d *opsDraft) checks(rows []contract.StackOpsCheck) error {
 		chk.Name = d.name(prefix+".name", chk.Name, seen)
 		d.timeout(prefix+".timeoutSeconds", &chk.TimeoutSeconds, 15, 120)
 		if chk.CheckType == observe.CheckTypeScript {
-			script, err := d.script(prefix+".config.scriptId", chk.Config.ScriptID)
-			if err != nil {
-				return err
-			}
+			script := d.script(prefix+".config.scriptId", chk.Config.ScriptID)
 			if script == nil {
 				continue
 			}
 			args := chk.Config.ScriptArgs
 			user := strings.TrimSpace(chk.Config.ExecuteUser)
-			if script.user != "" {
-				user = script.user
+			if script.User != "" {
+				user = script.User
 			}
 			chk.Config = observe.CheckConfig{ScriptID: chk.Config.ScriptID, ExecuteUser: user, ScriptArgs: args,
 				TargetHosts: chk.Config.TargetHosts, ExpectExitCode: chk.Config.ExpectExitCode}
-			for _, problem := range ScriptParamProblems(script.rules, args, false) {
+			for _, problem := range ScriptParamProblems(script.Rules, args, false) {
 				d.fe.Add(prefix+".config.scriptArgs."+problem.Field, problem.Message)
 			}
 		}
@@ -186,7 +177,6 @@ func (d *opsDraft) checks(rows []contract.StackOpsCheck) error {
 		chk.CheckType, chk.Config = def.CheckType, def.Config
 		d.plainText(prefix+".config", chk.Config)
 	}
-	return nil
 }
 
 var credentialHeader = regexp.MustCompile(`(?i)auth|cookie|token|secret|password|api-?key|session`)
@@ -204,44 +194,50 @@ func (d *opsDraft) plainText(prefix string, cfg observe.CheckConfig) {
 	}
 }
 
-func (d *opsDraft) script(field, id string) (*registeredScript, error) {
-	if id == "" {
-		d.fe.Add(field, "请选择脚本仓库里的已登记脚本")
-		return nil, nil
-	}
-	s, err := readScript(d.ctx, d.tx, d.env, id)
-	if err != nil {
-		return nil, err
-	}
-	switch s.status {
-	case "approved":
-		return &s, nil
-	case "missing":
-		d.fe.Add(field, "脚本不存在，请前往「运维作业 › 脚本仓库」新建并保存登记")
-	default:
-		d.fe.Add(field, "脚本未处于已登记状态("+s.status+")，请前往「运维作业 › 脚本仓库」保存登记")
-	}
-	return nil, nil
-}
-
 type registeredScript struct {
-	status, user string
-	rules        map[string]string
+	Status, User string
+	Rules        map[string]string
 }
 
-func readScript(ctx context.Context, tx *sql.Tx, env, id string) (registeredScript, error) {
-	var s registeredScript
-	var rules []byte
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(script_status,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
- FROM ops_scripts WHERE appid=$1 AND id=$2`, env, id).Scan(&s.status, &s.user, &rules)
-	if errors.Is(err, sql.ErrNoRows) {
-		return registeredScript{status: "missing"}, nil
+func (d *opsDraft) loadScripts(ctx context.Context, tx *sql.Tx, env string, cfg contract.StackOpsConfig) error {
+	var ids []string
+	if len(cfg.Commands) <= maxOps {
+		for _, c := range cfg.Commands {
+			ids = append(ids, c.ScriptID)
+		}
 	}
-	if err != nil {
-		return s, err
+	if len(cfg.StatusChecks) <= maxOps {
+		for _, c := range cfg.StatusChecks {
+			if c.CheckType == observe.CheckTypeScript {
+				ids = append(ids, c.Config.ScriptID)
+			}
+		}
 	}
-	s.status = normalizeStackScriptStatus(s.status)
-	return s, json.Unmarshal(rules, &s.rules)
+	if len(ids) == 0 {
+		return nil
+	}
+	var data []byte
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(jsonb_object_agg(id,
+ jsonb_build_object('Status',script_status,'User',execute_user,'Rules',param_rules)), '{}')
+ FROM ops_scripts WHERE appid=$1 AND id=ANY($2::text[])`, env, pq.Array(ids)).Scan(&data); err != nil {
+		return err
+	}
+	return json.Unmarshal(data, &d.scripts)
+}
+
+func (d *opsDraft) script(field, id string) *registeredScript {
+	s, ok := d.scripts[id]
+	switch {
+	case id == "":
+		d.fe.Add(field, "请选择脚本仓库里的已登记脚本")
+	case !ok:
+		d.fe.Add(field, "脚本不存在，请前往「运维作业 › 脚本仓库」新建并保存登记")
+	case s.Status == "approved":
+		return &s
+	default:
+		d.fe.Add(field, "脚本未处于已登记状态("+s.Status+")，请前往「运维作业 › 脚本仓库」保存登记")
+	}
+	return nil
 }
 
 // ScriptParamProblems compares the given values with the parameters a script

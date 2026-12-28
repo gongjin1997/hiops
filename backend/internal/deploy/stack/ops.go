@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"strings"
 	"time"
 
 	"hiops/internal/deploy/contract"
@@ -20,7 +19,7 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, templateID, tem
 		Commands:        []contract.StackOpsCommand{},
 		StatusChecks:    []contract.StackOpsCheck{},
 	}
-	cmdRows, err := tx.QueryContext(ctx, `SELECT c.id,c.command_name,c.script_id,coalesce(s.script_name,''),s.script_status,s.id IS NOT NULL,
+	cmdRows, err := tx.QueryContext(ctx, `SELECT c.id,c.command_name,c.script_id,coalesce(s.script_name,''),coalesce(s.script_status,'missing'),
  c.param_mappings,c.timeout_seconds,c.exec_user,c.updated_at
  FROM deploy_template_stack_commands c LEFT JOIN ops_scripts s ON s.appid=c.environment_id AND s.id=c.script_id
  WHERE c.environment_id=$1 AND c.template_id=$2 AND c.template_version=$3
@@ -32,17 +31,11 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, templateID, tem
 		var item contract.StackOpsCommand
 		var mappingsRaw []byte
 		var updatedAt time.Time
-		var status sql.NullString
-		var registered bool
 		item.TemplateID = templateID
 		item.TemplateVersion = templateVersion
-		if err := cmdRows.Scan(&item.ID, &item.CommandName, &item.ScriptID, &item.ScriptName, &status, &registered, &mappingsRaw, &item.TimeoutSeconds, &item.ExecUser, &updatedAt); err != nil {
+		if err := cmdRows.Scan(&item.ID, &item.CommandName, &item.ScriptID, &item.ScriptName, &item.ScriptStatus, &mappingsRaw, &item.TimeoutSeconds, &item.ExecUser, &updatedAt); err != nil {
 			cmdRows.Close()
 			return cfg, err
-		}
-		item.ScriptStatus = "missing"
-		if registered {
-			item.ScriptStatus = normalizeStackScriptStatus(status.String)
 		}
 		if json.Unmarshal(mappingsRaw, &item.ParamMappings) != nil || item.ParamMappings == nil {
 			cmdRows.Close()
@@ -81,15 +74,6 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, env, templateID, tem
 		cfg.StatusChecks = append(cfg.StatusChecks, item)
 	}
 	return cfg, chkRows.Err()
-}
-
-func normalizeStackScriptStatus(raw string) string {
-	switch status := strings.ToLower(strings.TrimSpace(raw)); status {
-	case "approved", "revoked":
-		return status
-	default:
-		return "unconfirmed"
-	}
 }
 
 // LockStackCommand checks the exact command selected before waiting for the
