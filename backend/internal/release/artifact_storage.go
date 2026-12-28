@@ -15,13 +15,7 @@ import (
 	"time"
 )
 
-// Release artifacts uploaded through the catalog are kept as files under
-// software.package_root/release-artifacts/<environment hash>/<artifact id>
-// (storage_kind='local'), so neither upload nor download holds the whole file
-// in memory or in the database. Files up to inlineArtifactLimit stay inline in
-// software_artifacts.body: software manifests are read from there inside the
-// lease transaction. Without a package root every upload stays inline, and rows
-// written before this change keep being read from body.
+// 64 KiB 以内的清单随租约读取。配置软件包目录时，更大的制品按环境分目录存放。
 const (
 	inlineArtifactLimit = 64 << 10
 	releaseArtifactDir  = "release-artifacts"
@@ -170,23 +164,22 @@ func (h *headerWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// readArtifactHeader returns the first bytes of a local artifact file, or nil when it cannot be read.
-func readArtifactHeader(location string) []byte {
-	f, err := os.Open(location)
+func readArtifactHeader(location string, size int64) ([]byte, error) {
+	f, err := software.OpenStored("local", location, size, nil)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer f.Close()
-	buf := make([]byte, artifactHeaderBytes)
-	n, _ := io.ReadFull(f, buf)
-	return buf[:n]
+	return io.ReadAll(io.LimitReader(f, artifactHeaderBytes))
 }
 
-// openCatalogArtifact opens an artifact body wherever it is stored. Inline and
-// local content can seek, so downloads of them support ranges.
-func (s *Service) openCatalogArtifact(ctx context.Context, project, kind, location string, size int64, body []byte) (io.ReadCloser, error) {
-	if kind == "object_store" && location != "" {
-		if s.OpenObjectStoreArtifact == nil {
+// 仓库下载和发布任务共用存储读取。内联文件在响应前校验，流式文件由接收端核对摘要。
+func (s *Service) openArtifact(ctx context.Context, project, kind, location string, size int64, digest string, body []byte) (io.ReadCloser, error) {
+	if kind == "inline" && ReleaseHash(body) != digest {
+		return nil, software.ErrStoredContent
+	}
+	if kind == "object_store" {
+		if location == "" || s.OpenObjectStoreArtifact == nil {
 			return nil, errArtifactStorage
 		}
 		return s.OpenObjectStoreArtifact(ctx, project, location)

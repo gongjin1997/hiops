@@ -29,7 +29,7 @@ type DistributionFile struct {
 var (
 	distributionID = regexp.MustCompile(`^[A-Za-z0-9._-]{1,128}$`)
 
-	errStoredContent = errors.New("制品内容缺失或大小不符")
+	ErrStoredContent = errors.New("制品内容缺失或大小不符")
 )
 
 // ValidDistributionID 只认仓库文件编号，不认路径。
@@ -44,8 +44,8 @@ func (inlineContent) Close() error { return nil }
 // OpenStored 打开平台自己存的制品：小文件在数据库里，大文件在软件包目录里。
 func OpenStored(kind, location string, size int64, body []byte) (io.ReadSeekCloser, error) {
 	if kind != "local" {
-		if body == nil {
-			return nil, errStoredContent
+		if kind != "inline" || body == nil || int64(len(body)) != size {
+			return nil, ErrStoredContent
 		}
 		return inlineContent{bytes.NewReader(body)}, nil
 	}
@@ -58,7 +58,7 @@ func OpenStored(kind, location string, size int64, body []byte) (io.ReadSeekClos
 
 func openLocal(location string, size int64) (*os.File, os.FileInfo, error) {
 	if location == "" {
-		return nil, nil, errStoredContent
+		return nil, nil, ErrStoredContent
 	}
 	f, err := os.Open(location)
 	if err != nil {
@@ -67,7 +67,7 @@ func openLocal(location string, size int64) (*os.File, os.FileInfo, error) {
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() != size {
 		_ = f.Close()
-		return nil, nil, errors.Join(errStoredContent, err)
+		return nil, nil, errors.Join(ErrStoredContent, err)
 	}
 	return f, info, nil
 }

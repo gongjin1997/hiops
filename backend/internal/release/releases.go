@@ -17,7 +17,6 @@ import (
 	"hiops/internal/store"
 	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -480,33 +479,18 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	x := ReleasePayload{PackageFormat: input.PackageFormat, ArtifactID: input.ArtifactID, ConfigVersionID: input.ConfigVersionID}
 	var header []byte
 	var storageKind, storageLocation string
+	needsHeader := input.PackageFormat != "" && input.PackageFormat != "generic-tar"
 	err := store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,
- CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
- storage_kind,storage_location
- FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, input.ArtifactID).
-			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,lower(digest),size_bytes,storage_kind,storage_location,
+	 CASE WHEN storage_kind='inline' AND $3 THEN substring(body from 1 for $4) END
+	 FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, input.ArtifactID, needsHeader, artifactHeaderBytes).
+			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header); err != nil {
 			return err
 		}
-		if input.PackageFormat != "" && input.PackageFormat != "generic-tar" {
-			if storageKind == "local" && storageLocation != "" {
-				f, oerr := os.Open(strings.TrimPrefix(storageLocation, "file://"))
-				if oerr != nil {
-					return oerr
-				}
-				buf := make([]byte, 4097)
-				n, rerr := f.Read(buf)
-				_ = f.Close()
-				if rerr != nil && !errors.Is(rerr, io.EOF) {
-					return rerr
-				}
-				header = buf[:n]
-			} else if storageKind == "inline" {
-				if err := tx.QueryRowContext(ctx, `SELECT substring(body from 1 for 4097)
- FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, x.ArtifactID).Scan(&header); err != nil {
-					return err
-				}
-			}
+		if needsHeader && storageKind == "local" {
+			var err error
+			header, err = readArtifactHeader(storageLocation, x.Size)
+			return err
 		}
 		return nil
 	})
@@ -515,7 +499,6 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	} else if err != nil {
 		return x, err
 	} else {
-		x.SHA256 = strings.ToLower(x.SHA256)
 		if hash, herr := hex.DecodeString(x.SHA256); herr != nil || len(hash) != sha256.Size || x.Size < 1 || x.Size > maxReleasePayload {
 			fe.Add("artifactId", "制品大小或 SHA-256 无效")
 		} else if input.PackageFormat != "" {

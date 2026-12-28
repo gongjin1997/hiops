@@ -36,8 +36,8 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 	}
 	manifest := `{"kind":"elasticsearch","version":"8.7.1","sha512":"` + strings.Repeat("a", 128) + `"}`
 	for version, raw := range map[string]string{"elf": "\x7fELFfixture", "manifest": manifest, "large": manifest + strings.Repeat(" ", 4096), "plain": "unrecognized"} {
-		if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,body,storage_kind,created_by)
- VALUES($1,'main','release','fixture',$1,'misleading.tar.gz',$2,'inline','initial-admin')`, version, []byte(raw)); err != nil {
+		if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,body,storage_kind,created_by,size_bytes)
+ VALUES($1,'main','release','fixture',$1,'misleading.tar.gz',$2,'inline','initial-admin',$3)`, version, []byte(raw), len(raw)); err != nil {
 			t.Fatal(err)
 		}
 	}

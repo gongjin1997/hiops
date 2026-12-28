@@ -664,7 +664,7 @@ func scanCatalogArtifact(row CatalogScanner) (CatalogArtifact, error) {
 	err := row.Scan(&a.ID, &a.Name, &a.Version, &a.Filename, &a.SHA256, &a.Size, &creator, &at, &a.FromVersion, &kind, &location, &header)
 	if err == nil {
 		if kind == "local" && location != "" {
-			header = readArtifactHeader(location)
+			header, _ = readArtifactHeader(location, a.Size)
 		}
 		a.describe(header, creator, at)
 	}
@@ -684,10 +684,10 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	items := make([]CatalogArtifact, 0)
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes),
+		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,size_bytes,
  created_by,created_at,artifact_type='kitting',storage_kind,storage_location,
- CASE WHEN storage_kind='inline' THEN substring(body from 1 for 4097) END
-		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project)
+ CASE WHEN storage_kind='inline' THEN substring(body from 1 for $2) END
+		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project, artifactHeaderBytes)
 		if err != nil {
 			return err
 		}
@@ -855,8 +855,8 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var size int64
 	var body []byte
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,
- coalesce(octet_length(body),size_bytes),CASE WHEN storage_kind='inline' THEN body END
+		return tx.QueryRowContext(ctx, `SELECT filename,lower(digest),storage_kind,storage_location,
+ size_bytes,CASE WHEN storage_kind='inline' THEN body END
  FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
 	})
@@ -869,9 +869,9 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_ = tx.Commit()
-	content, err := s.openCatalogArtifact(ctx, project, kind, location, size, body)
+	content, err := s.openArtifact(ctx, project, kind, location, size, hash, body)
 	if err != nil {
-		log.Printf("release artifact %s content unavailable (kind=%s): %v", artifactID, kind, err)
+		log.Printf("request failed id=%s: catalog artifact open (type=%T)", releaseRequestID(w, r), err)
 		httpx.Fail(w, http.StatusConflict, "制品文件缺失或与登记信息不一致")
 		return
 	}

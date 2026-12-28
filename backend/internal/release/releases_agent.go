@@ -10,12 +10,12 @@ import (
 	"errors"
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
+	"hiops/internal/software"
 	"hiops/internal/store"
 	"io"
 	"log"
 	"mime"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 )
@@ -402,14 +402,13 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	if err == nil {
 		defer readTx.Rollback()
 		err = store.WithEnvironmentTablesIfScoped(ctx, readTx, agent.Project, func() error {
-			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,
- CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
- lower(digest), CASE WHEN storage_kind='inline' THEN body END
- FROM software_artifacts WHERE id=$1 AND environment_id=$2 AND artifact_type IN ('release','kitting')`, artifact, agent.Project).
+			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,lower(digest),
+ CASE WHEN storage_kind='inline' THEN body END
+ FROM software_artifacts WHERE id=$1 AND environment_id=$2`, artifact, agent.Project).
 				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		})
 		if err == nil {
-			_ = readTx.Commit()
+			err = readTx.Commit()
 		}
 	}
 	if err != nil {
@@ -420,73 +419,38 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
 		return
 	}
-	if storedSize != size || (storedDigest != "" && storedDigest != strings.ToLower(expected)) {
+	if storedSize != size || storedDigest == "" || storedDigest != strings.ToLower(expected) {
 		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
 		return
 	}
-	if storageKind == "object_store" && storageLocation != "" {
-		if s.OpenObjectStoreArtifact == nil {
-			httpx.Fail(w, http.StatusConflict, "未配置对象存储流式下载通道")
-			return
-		}
-		rc, oerr := s.OpenObjectStoreArtifact(ctx, agent.Project, storageLocation)
-		if oerr != nil {
-			reqID := releaseRequestID(w, r)
-			log.Printf("request failed id=%s: release artifact object store stream (type=%T)", reqID, oerr)
-			httpx.Fail(w, http.StatusConflict, "无法从对象存储读取制品流")
-			return
-		}
-		defer rc.Close()
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "application/octet-stream")
-		httpx.AllowLongTransfer(w)
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
-		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-		w.WriteHeader(http.StatusOK)
-		buf := make([]byte, 256<<10)
-		_, _ = io.CopyBuffer(w, io.LimitReader(rc, size), buf)
-		return
-	}
-	if storageKind == "local" && storageLocation != "" {
-		localPath := strings.TrimPrefix(storageLocation, "file://")
-		f, oerr := os.Open(localPath)
-		if oerr != nil {
-			reqID := releaseRequestID(w, r)
-			log.Printf("request failed id=%s: release artifact local file open (type=%T)", reqID, oerr)
-			httpx.Fail(w, http.StatusConflict, "无法读取本地制品文件")
-			return
-		}
-		defer f.Close()
-		info, serr := f.Stat()
-		if serr != nil || !info.Mode().IsRegular() || info.Size() != size {
-			if serr != nil {
-				reqID := releaseRequestID(w, r)
-				log.Printf("request failed id=%s: release artifact local file stat (type=%T)", reqID, serr)
+	rc, err := s.openArtifact(ctx, agent.Project, storageKind, storageLocation, size, storedDigest, body)
+	if err != nil {
+		log.Printf("request failed id=%s: release artifact open (type=%T)", releaseRequestID(w, r), err)
+		msg := "制品内容与发布快照不一致"
+		switch storageKind {
+		case "object_store":
+			msg = "无法从对象存储读取制品流"
+			if errors.Is(err, errArtifactStorage) {
+				msg = "未配置对象存储流式下载通道"
 			}
-			httpx.Fail(w, http.StatusConflict, "本地制品文件大小与发布快照不一致")
-			return
+		case "local":
+			msg = "无法读取本地制品文件"
+			if errors.Is(err, software.ErrStoredContent) {
+				msg = "本地制品文件大小与发布快照不一致"
+			}
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Type", "application/octet-stream")
-		httpx.AllowLongTransfer(w)
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
-		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-		w.WriteHeader(http.StatusOK)
-		buf := make([]byte, 256<<10)
-		_, _ = io.CopyBuffer(w, io.LimitReader(f, size), buf)
+		httpx.Fail(w, http.StatusConflict, msg)
 		return
 	}
-	if int64(len(body)) != size || ReleaseHash(body) != expected {
-		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
-		return
-	}
+	defer rc.Close()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/octet-stream")
 	httpx.AllowLongTransfer(w)
 	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "payload"}))
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(body)
+	buf := make([]byte, 256<<10)
+	_, _ = io.CopyBuffer(w, io.LimitReader(rc, size), buf)
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {

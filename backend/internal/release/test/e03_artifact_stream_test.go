@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"unicode"
@@ -40,6 +41,7 @@ type releaseArtifactFaultConn struct {
 	artifactBody    []byte
 	artifactDigest  string
 	artifactSize    int64
+	missingDigest   bool
 	lookupErr       error
 }
 
@@ -93,9 +95,13 @@ func (c *releaseArtifactFaultConn) QueryContext(_ context.Context, q string, _ [
 		if c.lookupErr != nil {
 			return nil, c.lookupErr
 		}
+		digest := c.artifactDigest
+		if c.missingDigest {
+			digest = ""
+		}
 		return &releaseStubRows{
 			cols:   []string{"storage_kind", "storage_location", "size_bytes", "digest", "body"},
-			values: [][]driver.Value{{c.storageKind, c.storageLocation, c.artifactSize, c.artifactDigest, c.artifactBody}},
+			values: [][]driver.Value{{c.storageKind, c.storageLocation, c.artifactSize, digest, c.artifactBody}},
 		}, nil
 	default:
 		return &releaseStubRows{cols: []string{"ok"}}, nil
@@ -154,6 +160,33 @@ func TestReleaseArtifactStreamSafeErrorsOffline(t *testing.T) {
 		h.ServeHTTP(w, req)
 		return w
 	}
+
+	t.Run("contentMustMatchSnapshot", func(t *testing.T) {
+		path := t.TempDir() + "/short.bin"
+		if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			name, kind, location string
+			missingDigest        bool
+			body                 []byte
+		}{
+			{"emptyDigest", "inline", "", true, payload},
+			{"changedBody", "inline", "", false, append([]byte("X"), payload[1:]...)},
+			{"localSize", "local", path, false, nil},
+			{"missingObject", "object_store", "", false, payload},
+			{"unknownStorage", "other", "", false, payload},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				conn := &releaseArtifactFaultConn{tokenHash: tokenHash, storageKind: tc.kind, storageLocation: tc.location,
+					artifactDigest: digest, artifactSize: int64(len(payload)), artifactBody: tc.body, missingDigest: tc.missingDigest}
+				w := call(newMux(conn, nil), leaseTok, "Bearer "+nodeToken, "rel-storage")
+				if w.Code != http.StatusConflict || w.Header().Get("Content-Disposition") != "" || strings.Contains(w.Body.String(), string(payload)) {
+					t.Fatalf("invalid content: %d %s", w.Code, w.Body.String())
+				}
+			})
+		}
+	})
 
 	t.Run("objectStoreErrorNeverLeaksURLOrCredentials", func(t *testing.T) {
 		logBuf.Reset()
@@ -222,7 +255,7 @@ func TestReleaseArtifactStreamSafeErrorsOffline(t *testing.T) {
 	t.Run("localFileOpenErrorNeverLeaksFilesystemPath", func(t *testing.T) {
 		logBuf.Reset()
 		conn := &releaseArtifactFaultConn{
-			tokenHash: tokenHash, storageKind: "local", storageLocation: "file://" + releasePathCanary,
+			tokenHash: tokenHash, storageKind: "local", storageLocation: releasePathCanary,
 			artifactDigest: digest, artifactSize: int64(len(payload)),
 		}
 		h := newMux(conn, nil)
