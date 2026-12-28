@@ -93,6 +93,54 @@ func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanIt
 	return hex.EncodeToString(sum[:])
 }
 
+// A scale-out is bound to the current version of the services gaining a
+// host or changing resources. Unchanged services can be on other versions.
+func scaleOutVersion(live []site.LiveInventoryEntry, bindings []site.ServiceBinding, selected []string) (string, error) {
+	limit := toStringSet(selected)
+	byService := make(map[string][]site.LiveInventoryEntry)
+	versions := make(map[string]bool)
+	existing := make(map[instanceKey]bool)
+	for _, entry := range live {
+		if len(limit) > 0 && !limit[entry.ServiceName] {
+			continue
+		}
+		byService[entry.ServiceName] = append(byService[entry.ServiceName], entry)
+		versions[entry.VersionID] = true
+		existing[instanceKey{entry.ServiceName, entry.TargetKey}] = true
+	}
+	changed := make(map[string]bool)
+	for _, b := range bindings {
+		entries := byService[b.ServiceName]
+		if len(entries) == 0 {
+			continue
+		}
+		expand := slices.ContainsFunc(b.TargetHosts(), func(host string) bool { return !existing[instanceKey{b.ServiceName, host}] })
+		for _, e := range entries {
+			if e.TargetKind == "container" && ((b.Replicas > 0 && b.Replicas != e.RunningReplicas) || len(b.Spec) > 0 && !version.ResourceSpecMatches(e.RunningSpec, b.Spec)) {
+				expand = true
+			}
+		}
+		if expand {
+			for _, e := range entries {
+				changed[e.VersionID] = true
+			}
+		}
+	}
+	if len(changed) > 0 {
+		versions = changed
+	}
+	var fe httpx.FieldErrors
+	if len(versions) == 0 || versions[""] {
+		fe.Add("product", "现网缺少可核对的服务版本，请先完成部署")
+	} else if len(versions) > 1 {
+		fe.Add("product", "扩容范围涉及多个现网版本，请按相同版本分别规划扩容")
+	}
+	if fe.Any() {
+		return "", fe.Err()
+	}
+	return slices.Collect(maps.Keys(versions))[0], nil
+}
+
 func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem, version.ProductVersion, error) {
 	if s.VersionService == nil || s.SiteService == nil {
 		return nil, version.ProductVersion{}, errors.New("未挂载产品版本或现场服务")
@@ -428,28 +476,25 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					}
 				}
 			case ScenarioScaleOut:
-				item.ToVersion = targetPV.Version
-				item.ToVersionID = targetPV.ID
-				if tgt.kind == "container" {
-					if hasLive && live.RunningReplicas == replicas && version.ResourceSpecMatches(live.RunningSpec, spec) && !forceSet[svc.Name] {
-						item.Action = ActionSkip
-						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "skipped"
-						item.Reason = "容器服务副本与规格与现网一致，跳过"
-					} else {
-						item.Action = ActionScaleOut
-						item.Reason = fmt.Sprintf("容器服务副本/规格扩容至 %d 副本", replicas)
-					}
+				item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+				if tgt.kind == "container" && (!hasLive || live.RunningReplicas != replicas || !version.ResourceSpecMatches(live.RunningSpec, spec)) {
+					item.Action = ActionScaleOut
+					item.Reason = fmt.Sprintf("容器服务副本和规格调整至 %d 副本", replicas)
+				} else if tgt.kind == "host" && !hasLive {
+					item.Action = ActionScaleOut
+					item.Reason = "扩容新增主机实例"
 				} else {
-					if hasLive && !forceSet[svc.Name] {
-						item.Action = ActionSkip
-						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "skipped"
-						item.Reason = "主机已在现网台账中运行，扩容跳过存量主机"
-					} else {
-						item.Action = ActionScaleOut
-						item.Reason = "扩容新增主机实例"
+					item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "skipped"
+					item.Reason = "扩容跳过已有主机和规格未变的实例"
+				}
+				if item.Action == ActionScaleOut {
+					entries := liveBySvc[svc.Name]
+					if len(entries) == 0 || slices.ContainsFunc(entries, func(e site.LiveInventoryEntry) bool {
+						return e.VersionID != targetPV.ID || e.Version != targetPV.Version
+					}) {
+						return nil, targetPV, &GateError{Status: http.StatusConflict, Message: "扩容服务的现网版本缺失或已变化，请核对台账后新建工程"}
 					}
+					item.ToVersion, item.ToVersionID = targetPV.Version, targetPV.ID
 				}
 			case ScenarioDialingTest:
 				item.Action = ActionCheck

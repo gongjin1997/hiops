@@ -157,17 +157,17 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 	return tx.Commit()
 }
 
-// ListInventoryInstances reads deployment state without fetching unrelated
+// listInventoryInstances reads deployment state without fetching unrelated
 // event history. Planning and running-spec summaries need only these rows.
-func ListInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
+func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string, withFiles bool) ([]LiveInventoryEntry, error) {
 	rows, err := q.QueryContext(ctx, `SELECT
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
- param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
+ param_snapshot_digest, running_replicas, running_spec, CASE WHEN $4 THEN managed_files END, expected_process,
  last_execution_id, last_check_status, last_check_at, updated_at
 FROM delivery_live_inventory
 WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
-ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName))
+ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName), withFiles)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +186,9 @@ ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), s
 			return nil, err
 		}
 		_ = json.Unmarshal(specRaw, &e.RunningSpec)
-		_ = json.Unmarshal(filesRaw, &e.ManagedFiles)
+		if withFiles {
+			_ = json.Unmarshal(filesRaw, &e.ManagedFiles)
+		}
 		if chkAt.Valid {
 			t := chkAt.Time
 			e.LastCheckAt = &t
@@ -202,7 +204,7 @@ ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), s
 // ListLiveInventory reports every unacknowledged change in the count, but
 // only needs to transfer three events per distinct target to the API.
 func (s *Service) ListLiveInventory(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
-	items, err := ListInventoryInstances(ctx, s.DB, envID, product, serviceName)
+	items, err := listInventoryInstances(ctx, s.DB, envID, product, serviceName, true)
 	if err != nil || len(items) == 0 {
 		return items, err
 	}

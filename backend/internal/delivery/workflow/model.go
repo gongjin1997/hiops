@@ -51,12 +51,6 @@ const (
 	StepStatusFailed  = "failed"
 )
 
-// ValidScenario reports whether code is one of the 5 registered Track-2 scenarios.
-func ValidScenario(code string) bool {
-	_, ok := scenarioRegistryMap[code]
-	return ok
-}
-
 // ScenarioDefinition describes one delivery scenario and its backend-owned step tree.
 type ScenarioDefinition struct {
 	Code            string         `json:"code" enum:"deploy,upgrade,scaleOut,dialingTest,rollback"`

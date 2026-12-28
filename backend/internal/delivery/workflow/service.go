@@ -106,6 +106,8 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	switch {
 	case !valid:
 		fe.Add("scenario", "请选择有效的交付场景")
+	case req.Scenario == ScenarioScaleOut && targetVerID != "":
+		fe.Add("targetVersionId", "扩容使用现网版本，不可指定目标版本")
 	case scenario.RequiresVersion && targetVerID == "":
 		fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
 	case product == "" && targetVerID == "":
@@ -123,6 +125,19 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	if err != nil {
 		return Project{}, err
 	}
+	if req.Scenario == ScenarioScaleOut {
+		if s.SiteService == nil {
+			return Project{}, planWriteError()
+		}
+		live, bindings, err := s.SiteService.LoadPlanningTargets(ctx, envID, product)
+		if err != nil {
+			return Project{}, planWriteError()
+		}
+		targetVerID, err = scaleOutVersion(live, bindings, normSel)
+		if err != nil {
+			return Project{}, err
+		}
+	}
 	selJSON, _ := json.Marshal(nonNilSlice(normSel))
 	forceJSON, _ := json.Marshal(nonNilSlice(force))
 
@@ -134,16 +149,20 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	}
 	defer tx.Rollback()
 	if targetVerID != "" {
+		field := "targetVersionId"
+		if req.Scenario == ScenarioScaleOut {
+			field = "product"
+		}
 		pv, err := version.LockProjectVersion(ctx, tx, targetVerID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
-			fe.Add("targetVersionId", "目标产品版本不存在")
+			fe.Add(field, "目标产品版本不存在")
 		case err != nil:
 			return Project{}, planWriteError()
 		case pv.Disabled:
-			fe.Add("targetVersionId", "目标产品版本 "+pv.Version+" 已停用，请选择其他版本，或先在版本库里恢复")
+			fe.Add(field, "目标产品版本 "+pv.Version+" 已停用，请选择其他版本，或先在版本库里恢复")
 		case product != "" && product != pv.Product:
-			fe.Add("targetVersionId", "所选版本与产品不一致，请重新选择版本")
+			fe.Add(field, "所选版本与产品不一致，请重新选择版本")
 		case req.Scenario == ScenarioUpgrade:
 			allowed, err := version.CanUpgrade(ctx, tx, envID, targetVerID)
 			if err != nil {

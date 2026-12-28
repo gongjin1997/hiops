@@ -375,7 +375,7 @@ func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string
 		return nil, nil, err
 	}
 	defer tx.Rollback()
-	live, err := ListInventoryInstances(ctx, tx, envID, product, "")
+	live, err := listInventoryInstances(ctx, tx, envID, product, "", false)
 	if err != nil {
 		return nil, nil, err
 	}

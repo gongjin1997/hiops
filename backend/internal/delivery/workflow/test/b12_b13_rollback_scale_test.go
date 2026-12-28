@@ -300,7 +300,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 
 	var pScaleOutWarn workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
-		"name": "b13-scaleout-warn", "product": "b13-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": v100.ID,
+		"name": "b13-scaleout-warn", "product": "b13-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &pScaleOutWarn)
 	var planSOWarn workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pScaleOutWarn.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planSOWarn)

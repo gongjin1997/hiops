@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -58,6 +60,21 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 		defer tx.Rollback()
 	}
 	scopes := precheckServices(items)
+	if p.Scenario == ScenarioScaleOut {
+		id := p.TargetVersionID
+		services := slices.Collect(maps.Keys(scopes[id]))
+		if len(services) > 0 {
+			var same bool
+			err := tx.QueryRowContext(ctx, `SELECT count(DISTINCT service_name)=cardinality($3::text[]) AND bool_and(version_id=$4 AND version=$5)
+ FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3)`, p.EnvID, p.Product, pq.Array(services), id, p.TargetVersion).Scan(&same)
+			if err != nil {
+				return projectGate{issues: precheckReadError()}
+			}
+			if !same {
+				return projectGate{issues: []httpx.GateViolation{{Gate: "precheck", Code: "precheck_stale", Message: "扩容服务的现网版本已变化，请核对台账后新建工程"}}}
+			}
+		}
+	}
 	result := projectGate{paramsValid: p.Scenario == ScenarioRollback}
 	check := func(id, label string) {
 		var issues []httpx.GateViolation

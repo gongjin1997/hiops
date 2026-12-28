@@ -422,7 +422,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 // plans on the same version remain strictly blocked by precheck expiry.
 func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) {
 	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 1)
+	h := sampleproduct.NewClusterHarness(t, 2)
 	nodeName := h.Agents[0].Name
 
 	art := "scale-artifact\n"
@@ -459,7 +459,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	base := "/api/v1/environments/" + h.EnvID
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": "term-freeze-prod", "versionId": pv.ID,
-		"bindings":   []map[string]any{{"serviceName": "cache-node", "hosts": []string{nodeName}, "replicas": 1}},
+		"bindings":   []map[string]any{{"serviceName": "cache-node", "hosts": []string{nodeName, h.Agents[1].Name}, "replicas": 2}},
 		"parameters": []map[string]any{{"key": "CLUSTER_REGION", "scope": "environment", "value": "cn-east"}},
 	}, http.StatusOK, nil)
 
@@ -469,10 +469,12 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		t.Fatalf("expected precheck pass, got %+v", pre)
 	}
 
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,version,version_id)
+ VALUES($1,'term-freeze-prod','cache-node',$2,$3,$4)`, h.EnvID, nodeName, pv.Version, pv.ID)
 	// 1. ScaleOut project runs through plan -> start -> verify -> accept (exact scenario of bab6522b).
 	var acceptedProj workflow.Project
 	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
-		"name": "已验收扩容工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": pv.ID,
+		"name": "已验收扩容工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &acceptedProj)
 	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
@@ -483,7 +485,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	// 2. Second project abandoned after starting execution (planFrozen=true), third project still planned (active).
 	var abandonedProj workflow.Project
 	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
-		"name": "已放弃工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": pv.ID,
+		"name": "已放弃工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &abandonedProj)
 	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
@@ -492,7 +494,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 
 	var activeProj workflow.Project
 	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
-		"name": "活跃待执行工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut, "targetVersionId": pv.ID,
+		"name": "活跃待执行工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &activeProj)
 	h.API(http.MethodPost, base+"/delivery/projects/"+activeProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
 

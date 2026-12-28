@@ -174,11 +174,10 @@ var scenarioRegistry = []ScenarioDefinition{
 		},
 	},
 	{
-		Code:            ScenarioScaleOut,
-		RequiresVersion: true,
-		Label:           "规格扩容",
-		Description:     "依据部署规划与现网台账差异，仅在新增主机或变更容器副本规格上执行扩容",
-		StageCount:      4,
+		Code:        ScenarioScaleOut,
+		Label:       "规格扩容",
+		Description: "依据部署规划与现网台账差异，仅在新增主机或变更容器副本规格上执行扩容",
+		StageCount:  4,
 		Steps: []StepTemplate{
 			{Key: "scene_confirm", Label: "场景确认", Stage: "场景确认", Description: "识别部署规划中新增的主机或调整后的容器副本规格", DataSource: "现场部署规划与现网台账", ActionHint: "预览待扩容的新增实例与规格差异"},
 			{

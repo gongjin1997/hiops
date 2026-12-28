@@ -500,20 +500,42 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 		t.Fatalf("expected scale-out precheck with 4th real agent to pass, got %+v", pre3)
 	}
 
+	projectsURL := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	scale := map[string]any{"name": "扩容-指定版本", "product": sampleproduct.ProductCode, "targetVersionId": v100.ID, "scenario": workflow.ScenarioScaleOut}
+	assertWFFieldErrors(t, doWFRequest(t, h, "POST", projectsURL, scale, 422), "", "targetVersionId")
+	delete(scale, "targetVersionId")
+	// One planned service cannot inherit two different live versions.
+	setSource := func(versionID, label string) {
+		t.Helper()
+		planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$3,version=$4
+ WHERE environment_id=$1 AND service_name='order-api' AND target_key=$2`, h.EnvID, h.Agents[1].Name, versionID, label)
+	}
+	setSource(v100.ID, v100.Version)
+	assertWFFieldErrors(t, doWFRequest(t, h, "POST", projectsURL, scale, 422), "", "product")
+	setSource(v110.ID, v110.Version)
 	var proj3 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
-		"name":            "场景3-扩容新增节点4",
-		"product":         sampleproduct.ProductCode,
-		"scenario":        workflow.ScenarioScaleOut,
-		"targetVersionId": v110.ID,
+		"name":     "场景3-扩容新增节点4",
+		"product":  sampleproduct.ProductCode,
+		"scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &proj3)
+	if proj3.TargetVersionID != v110.ID {
+		t.Fatalf("expected active order-api version, got %s", proj3.TargetVersionID)
+	}
 	var plan3 workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/plan", map[string]any{}, http.StatusOK, &plan3)
 	// ONLY (order-api, sample-node-4) should execute; all 6 existing instances MUST be skipped!
 	if plan3.ExecutableCount != 1 || plan3.SkippedCount != 6 {
 		t.Fatalf("expected scaleOut to execute ONLY on new host %s (1 exec, 6 skip), got exec=%d skip=%d items=%+v", node4, plan3.ExecutableCount, plan3.SkippedCount, plan3.Items)
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj3)
+	setSource(v100.ID, v100.Version)
+	var stale struct{ Error struct{ Code string } }
+	h.API(http.MethodPost, projectsURL+"/"+proj3.ID+"/actions/start", map[string]any{}, 422, &stale)
+	if stale.Error.Code != "precheck_stale" {
+		t.Fatalf("changed scale-out source: %s", stale.Error.Code)
+	}
+	setSource(v110.ID, v110.Version)
+	h.API(http.MethodPost, projectsURL+"/"+proj3.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj3)
 	proj3 = waitProjectSettled(t, h, proj3.ID, 30*time.Second)
 	proj3 = verifyAndWaitSettled(t, h, proj3.ID, 30*time.Second)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj3.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
