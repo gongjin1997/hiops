@@ -678,10 +678,6 @@ func initialize(ctx context.Context, db *sql.DB, seed func(*sql.Tx) error) error
 	return tx.Commit()
 }
 
-func NewWithDBForTest(db *sql.DB, options Options) *Server {
-	return &Server{DB: db, options: options}
-}
-
 func (s *Server) OpenEnvironmentDB(ctx context.Context, envID string) (*sql.DB, error) {
 	scope, err := s.OpenEnvironment(ctx, envID)
 	if err != nil {

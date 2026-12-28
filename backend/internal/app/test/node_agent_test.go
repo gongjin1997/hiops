@@ -1164,7 +1164,7 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 }
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
-	db := testkit.Platform(t)
+	db, dsn := testkit.PlatformDSN(t)
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -1190,7 +1190,11 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s := app.NewWithDBForTest(db, Options{})
+	s, err := app.New(t.Context(), db, Options{EnvironmentDSN: dsn, AdminPassword: testEnvironmentPassword})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
 	mux := http.NewServeMux()
 	s.ReleaseService().RegisterRoutes(mux)
 	s.NodeService().RegisterNodeLifecycle(mux)
@@ -1296,8 +1300,10 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		call(node, agentproto.LifecycleResultPath+id, string(data), want)
 	}
 	checkReleaseGuard(true)
-	if release := call("node-a", agentAPIPrefix+"/claim", "", http.StatusOK); !strings.Contains(release.Body.String(), `"work":null`) {
-		t.Fatalf("release claim during a leased service action %s", release.Body)
+	reply := call("node-a", agentAPIPrefix+"/claim", "", http.StatusOK)
+	var claim agentproto.ClaimReply[json.RawMessage]
+	if err := json.Unmarshal(reply.Body.Bytes(), &claim); err != nil || claim.Work != nil || claim.Pending == nil || len(claim.Pending) != 0 {
+		t.Fatalf("release claim during a leased service action %s (%v)", reply.Body, err)
 	}
 	finish("node-b", "active", http.StatusConflict)
 	finish("node-a", "inactive", http.StatusBadRequest)
