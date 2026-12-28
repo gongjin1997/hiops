@@ -31,7 +31,7 @@ func TestNativeRuleBatchPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = env.Exec(`INSERT INTO gateway_rules(id,environment_id,name,need_authorize,auth_app_ids)
- SELECT 'rule-'||n,'main','rule-'||n,true,'[{"appid":"keep","createdTime":"before"}]'::jsonb FROM generate_series(1,3)n`); err != nil {
+ SELECT 'rule-'||n,'main','rule-'||n,true,ARRAY['keep'] FROM generate_series(1,3)n`); err != nil {
 		t.Fatal(err)
 	}
 	session := rand.Text()
@@ -55,7 +55,7 @@ func TestNativeRuleBatchPostgres(t *testing.T) {
 	call(add, 409)
 	call(`{"items":[{"id":"rule-1","revision":2},{"id":"rule-2","revision":1}],"action":"delete"}`, 409)
 	var n int
-	if err = env.QueryRow(`SELECT count(*) FROM gateway_rules WHERE revision=2 AND jsonb_array_length(auth_app_ids)=2 AND auth_app_ids->0->>'createdTime'='before' AND auth_app_ids->1->>'appid'='new'`).Scan(&n); err != nil || n != 2 {
+	if err = env.QueryRow(`SELECT count(*) FROM gateway_rules WHERE revision=2 AND auth_app_ids=ARRAY['keep','new']`).Scan(&n); err != nil || n != 2 {
 		t.Fatal("partial update", err)
 	}
 	call(`{"items":[{"id":"rule-2","revision":2},{"id":"rule-1","revision":2}],"action":"delete"}`, 200)

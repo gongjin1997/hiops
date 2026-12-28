@@ -91,7 +91,7 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 	read(3, want)
 	body["revision"] = 3
 	body["needAuthorize"] = true
-	body["authAppIds"] = []obj{{"appid": "test-app"}}
+	// Editing tags must not require sending back the application grant list.
 	for _, v := range []any{nil, []any{false}, []string{" "}, []string{"a\x00b"}} {
 		body["tags"] = v
 		call("PUT", uri, body, 422)
@@ -104,16 +104,19 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 		t.Fatal("tag removal")
 	}
 	var retained bool
-	if err = env.QueryRow("SELECT auth_app_ids->0->>'appid'='test-app' AND fixed_path='/sample' FROM gateway_rules WHERE id=$1", id).Scan(&retained); err != nil || !retained {
+	if err = env.QueryRow("SELECT auth_app_ids=ARRAY['test-app'] AND fixed_path='/sample' FROM gateway_rules WHERE id=$1", id).Scan(&retained); err != nil || !retained {
 		t.Fatal("unrelated state")
 	}
 
-	call("PUT", uri+"/auth", obj{"needAuthorize": true, "authAppIds": []string{"test-app", "second"}}, 200)
+	call("PUT", uri+"/auth", obj{"revision": 4, "needAuthorize": true, "authAppIds": []string{"test-app", "second", " second "}}, 200)
+	call("PUT", uri+"/auth", obj{"revision": 4, "needAuthorize": false, "authAppIds": []string{}}, 409)
+	call("PUT", uri+"/auth", obj{"revision": 5, "needAuthorize": true}, 422)
+	call("PUT", uri+"/auth", obj{"needAuthorize": false, "authAppIds": []string{}}, 422)
 	read(5, []any{})
 	var metadata bool
-	if err = env.QueryRow("SELECT created_at<=updated_at AND created_by<>'' AND updated_by<>'' AND revision=5 AND need_authorize FROM gateway_rules WHERE id=$1", id).Scan(&metadata); err != nil || !metadata {
+	if err = env.QueryRow("SELECT created_at<=updated_at AND created_by<>'' AND updated_by<>'' AND auth_app_ids=ARRAY['test-app','second'] AND revision=5 AND need_authorize FROM gateway_rules WHERE id=$1", id).Scan(&metadata); err != nil || !metadata {
 		t.Fatalf("rule update metadata: %t %v", metadata, err)
 	}
-	call("PUT", rules+"/missing/auth", obj{"needAuthorize": true, "authAppIds": []string{"test-app"}}, 404)
+	call("PUT", rules+"/missing/auth", obj{"revision": 1, "needAuthorize": true, "authAppIds": []string{"test-app"}}, 404)
 
 }

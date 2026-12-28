@@ -542,7 +542,7 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 	}
 	wrl := req(http.MethodPost, envBase+"rules", adminSess, adminCSRF, "", []byte(`{"name":"审计接口","service":"audit-svc","routerId":"`+rtResp.ID+`","method":"GET","path":"/v1/audit","perMinute":60,"enabled":true}`), http.StatusOK)
 	_ = json.Unmarshal(wrl.Body.Bytes(), &rlResp)
-	req(http.MethodPut, envBase+"rules/"+rlResp.ID+"/auth", adminSess, adminCSRF, "", []byte(`{"needAuthorize":true,"authAppIds":["app-a"]}`), http.StatusOK)
+	req(http.MethodPut, envBase+"rules/"+rlResp.ID+"/auth", adminSess, adminCSRF, "", []byte(`{"revision":1,"needAuthorize":true,"authAppIds":["app-a"]}`), http.StatusOK)
 	req(http.MethodPost, envBase+"rules/batch", adminSess, adminCSRF, "", []byte(`{"action":"grant","items":[{"id":"`+rlResp.ID+`","revision":2}],"needAuthorize":true,"authAppIds":["app-b"]}`), http.StatusOK)
 	req(http.MethodPost, envBase+"rules/batch", adminSess, adminCSRF, "", []byte(`{"action":"delete","items":[{"id":"`+rlResp.ID+`","revision":3}]}`), http.StatusOK)
 	req(http.MethodDelete, envBase+"routers/"+rtResp.ID, adminSess, adminCSRF, "", nil, http.StatusOK)

@@ -1,5 +1,6 @@
 // 接口管理分组的接口封装（只调用 /api/v1；类型严格对照 backend/internal/gateway/{native_gateway,upstreams,monitor,store}.go）。
 import { useQuery } from '@tanstack/react-query'
+import type { RuleAuthInput, RuleAuthResult } from '@/api/schema'
 import { api, enc, requestRaw, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { currentSiteTimezone } from '@/lib/format/site'
@@ -41,7 +42,7 @@ export interface GatewayRule {
   perHour: number
   perDay: number
   needAuthorize: boolean
-  authAppIds?: Record<string, string | null>[]
+  authAppIds: string[]
   enabled: boolean
   default: boolean
   revision: number
@@ -59,7 +60,6 @@ export interface GatewayRuleInput {
   method: string
   path: string
   tags?: string[]
-  authAppIds?: GatewayRule['authAppIds']
   queryKeys: string[]
   strictQueryKeys: boolean
   parameters: GatewayParameter[]
@@ -339,11 +339,8 @@ export const gatewayApi = {
     }),
   deleteRule: (env: string, id: string) =>
     api.delete<unknown>(envApi(env, `/gateway/rules/${enc(id)}`)),
-  updateRuleAuth: (
-    env: string,
-    id: string,
-    body: { needAuthorize: boolean; authAppIds: string[] },
-  ) => api.put<unknown>(envApi(env, `/gateway/rules/${enc(id)}/auth`), body),
+  updateRuleAuth: (env: string, id: string, body: RuleAuthInput) =>
+    api.put<RuleAuthResult>(envApi(env, `/gateway/rules/${enc(id)}/auth`), body),
   /** 试调：任何状态码都原样返回（requestRaw），页面显示状态码、调用编号和正文。 */
   invokeRule: async (
     env: string,

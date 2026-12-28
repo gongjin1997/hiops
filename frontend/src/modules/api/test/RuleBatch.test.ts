@@ -13,7 +13,7 @@ const rule = (id: string, revision = 1): GatewayRule => ({
   targetUrl: 'https://hidden.invalid',
   parameters: [{ type: 'static', value: 'hidden-value' }],
   needAuthorize: true,
-  authAppIds: [{ appid: 'keep' }],
+  authAppIds: ['keep'],
   isLimit: false,
   perDay: 0,
   perHour: 0,
@@ -35,7 +35,7 @@ const after = before.map((r) => ({
   ...r,
   revision: 2,
   needAuthorize: true,
-  authAppIds: [{ appid: 'added' }, { appid: 'keep' }],
+  authAppIds: ['added', 'keep'],
 }))
 
 it('按编号跨页保留，同名独立，本页取消仅影响本页', () => {
@@ -67,7 +67,7 @@ it('只发选中编号、修订、去重的新增授权和启用确认', () => {
       body,
       result,
       before,
-      after.map((r) => ({ ...r, authAppIds: [{ appid: 'added' }] })),
+      after.map((r) => ({ ...r, authAppIds: ['added'] })),
     ),
   ).toBeUndefined()
   expect(confirmed(body, result, before, [after[0]])).toBeUndefined()

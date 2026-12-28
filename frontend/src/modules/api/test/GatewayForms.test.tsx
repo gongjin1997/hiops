@@ -40,7 +40,7 @@ const rule = {
   isLimit: true,
   perMinute: 100,
   queryKeys: ['code', 'sort'],
-  authAppIds: [{ appid: 'app1' }, { appid: 'app2' }],
+  authAppIds: ['app1', 'app2'],
   parameters: [
     { type: 'query', source: '', target: '' },
     { type: 'query', source: 'id', target: 'key' },
@@ -243,6 +243,7 @@ it('规则编辑按实际提交行映射错误，删行后不串位，不改变�
     path: '/api/v1/environments/a/gateway/rules/a1',
     body: { revision: 3, parameters: [{ type: 'query', source: 'id', target: 'key' }] },
   })
+  expect(writes[0].body).not.toHaveProperty('authAppIds')
   fireEvent.click(screen.getByRole('button', { name: '删除第 1 行' }))
   click('保存')
   await focused('parameters_0_target')
@@ -310,7 +311,7 @@ it('授权数组下标、同对象重读和修改后重提', async () => {
     client.setQueryData(gatewayKeys.rule('a', 'a1'), {
       envId: 'a',
       callerAppId: 'installed-app',
-      rule: { ...rule, name: '名称已更新', needAuthorize: false, authAppIds: [] },
+      rule: { ...rule, revision: 4, name: '名称已更新', needAuthorize: false, authAppIds: [] },
     })
   })
   await screen.findByText('名称已更新')
@@ -323,7 +324,7 @@ it('授权数组下标、同对象重读和修改后重提', async () => {
   expect(writes[1]).toEqual({
     path: '/api/v1/environments/a/gateway/rules/a1/auth',
     method: 'PUT',
-    body: { needAuthorize: false, authAppIds: [] },
+    body: { revision: 3, needAuthorize: false, authAppIds: [] },
   })
 })
 
@@ -597,6 +598,7 @@ it('D14 只显式授权平台认定的环境调用应用，原名单不丢失', 
   click('保存授权')
   await waitFor(() => expect(writes).toHaveLength(1))
   expect(writes[0].body).toEqual({
+    revision: 3,
     needAuthorize: true,
     authAppIds: ['app1', 'app2', 'installed-app'],
   })

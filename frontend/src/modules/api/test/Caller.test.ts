@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { boundCaller, callerAccess, callerOptions } from '../caller'
 import { applications } from '../batch/session'
 
-const rule = { appId: 'orders', authAppIds: [{ appid: 'orders' }] }
+const rule = { appId: 'orders', authAppIds: ['orders'] }
 const env = 'main',
   callerAppId = 'installed-app'
 const binding = { envId: env, callerAppId }

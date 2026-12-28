@@ -5,7 +5,7 @@ import { hueOf } from '@/lib/kind'
 import { isApiError } from '@/lib/request/errors'
 import { Link, useSearchParams } from '@/lib/router'
 import { labels, hasTag, tagInput, trimTag, validTag } from '../tags/value'
-import { preserveGrants, useRuleWrite } from '../tags/save'
+import { useRuleWrite } from '../tags/save'
 import T from '../tags/messages.json'
 
 import { Plus } from 'lucide-react'
@@ -451,7 +451,6 @@ function RuleDrawer({
     form,
     (v: RuleFormValues) => {
       const body: GatewayRuleInput = {
-        ...preserveGrants(rule),
         ...tagInput(rule?.tags, v.tags),
         name: v.name.trim(),
         appId: v.appId ?? '',

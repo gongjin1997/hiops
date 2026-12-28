@@ -37,7 +37,5 @@ export function callerAccess(
 ) {
   if (!caller) return 'unknown'
   if (rule.appId === caller) return 'owner'
-  return (ids ? ids.includes(caller) : rule.authAppIds?.some((entry) => entry?.appid === caller))
-    ? 'listed'
-    : 'denied'
+  return (ids ?? rule.authAppIds).includes(caller) ? 'listed' : 'denied'
 }

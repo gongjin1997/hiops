@@ -1,5 +1,5 @@
 // 接口详情（页面设计「接口列表」，对象详情模式）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { Link, useParams, useSearchParams } from '@/lib/router'
 
@@ -355,26 +355,28 @@ function AuthTab({
 }) {
   type Grants = { needAuthorize: boolean; authAppIds: string[] }
   const [form] = Form.useForm<Grants>()
-  const initialApps = useMemo(
-    () => (rule.authAppIds ?? []).map((e) => e?.appid ?? '').filter(Boolean),
-    [rule.authAppIds],
-  )
+  const initialApps = rule.authAppIds
+  // 回读更新时保留脏表单打开时的修订号，避免用旧名单覆盖新授权。
+  const revision = useRef(rule.revision)
   const save = useGatewaySave(
     form,
     (v: Grants) =>
       gatewayApi.updateRuleAuth(env, rule.id, {
+        revision: revision.current,
         needAuthorize: v.needAuthorize,
         authAppIds: v.authAppIds ?? [],
       }),
     { success: D.auth.saved, invalidate: [gatewayKeys.rule(env, rule.id), gatewayKeys.rules(env)] },
   )
   useEffect(() => {
-    if (!save.dirty && !save.submitting)
+    if (!save.dirty && !save.submitting) {
+      revision.current = rule.revision
       form.setFieldsValue({
         needAuthorize: rule.needAuthorize,
         authAppIds: initialApps,
       })
-  }, [form, rule.needAuthorize, initialApps, save.dirty, save.submitting])
+    }
+  }, [form, rule.needAuthorize, rule.revision, initialApps, save.dirty, save.submitting])
 
   const appOptions = callerOptions(caller, initialApps)
   const needAuth = Form.useWatch('needAuthorize', form)

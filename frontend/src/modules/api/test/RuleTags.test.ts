@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { GatewayRule } from '../api'
 import { hasTag, labels, tagInput, trimTag, validTag } from '../tags/value'
-import { matchesReceipt, preserveGrants } from '../tags/save'
+import { matchesReceipt } from '../tags/save'
 
 const rule: GatewayRule = {
   id: 'r',
@@ -22,7 +22,7 @@ const rule: GatewayRule = {
   createdAt: '',
   updatedAt: '',
   needAuthorize: true,
-  authAppIds: [{ appid: 'keep', createdTime: 'original' }],
+  authAppIds: ['keep'],
 }
 it('仅用正式标签，旧记录、缺字段、描述和查询键均不补标签', () => {
   expect(labels(rule.tags)).toEqual([])
@@ -52,7 +52,6 @@ it('编辑省略与显式清空采用不同请求', () => {
   expect(tagInput(tags, [])).toEqual({ tags: [] })
   expect(tagInput(tags, ['生产', 'blue'])).toEqual({ tags: ['生产', 'blue'] })
   expect(tagInput(undefined, ['blue'])).toEqual({ tags: ['blue'] })
-  expect(preserveGrants(rule)).toEqual({ authAppIds: [{ appid: 'keep', createdTime: 'original' }] })
 })
 it('150 字节按 UTF-8 计，前后空白不计入', () => {
   expect(validTag(' ' + '验'.repeat(50) + ' ')).toBe(true)

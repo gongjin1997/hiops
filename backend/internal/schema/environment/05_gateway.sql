@@ -44,7 +44,7 @@ CREATE TABLE gateway_rules (
  per_hour integer NOT NULL DEFAULT 0,
  per_day integer NOT NULL DEFAULT 0,
  need_authorize boolean NOT NULL DEFAULT false,
- auth_app_ids jsonb NOT NULL DEFAULT '[]',
+ auth_app_ids text[] NOT NULL DEFAULT '{}' CHECK (cardinality(auth_app_ids) <= 200),
  enabled boolean NOT NULL DEFAULT true,
  is_default boolean NOT NULL DEFAULT false,
  revision integer NOT NULL DEFAULT 1,

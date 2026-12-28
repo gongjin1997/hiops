@@ -8,8 +8,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
-	"time"
 
+	"github.com/lib/pq"
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -144,7 +144,7 @@ func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 		for _, id := range ids {
 			var old lockedRule
 			err := tx.QueryRowContext(ctx, `SELECT revision,need_authorize,auth_app_ids FROM gateway_rules
-    WHERE id=$1 AND rule_kind='api' AND (environment_id='' OR environment_id=$2) FOR UPDATE`, id, env).Scan(&old.revision, &old.enabled, &old.apps)
+    WHERE id=$1 AND rule_kind='api' AND (environment_id='' OR environment_id=$2) FOR UPDATE`, id, env).Scan(&old.revision, &old.enabled, pq.Array(&old.apps))
 			if err != nil {
 				return err
 			}
@@ -220,7 +220,23 @@ func lockRuleBatchActor(r *http.Request, tx *sql.Tx, env, user string) error {
 type lockedRule struct {
 	revision int
 	enabled  bool
-	apps     []byte
+	apps     []string
+}
+
+// 单条保存与批量追加使用同一套标识，保留首次出现的顺序。
+func appendRuleApps(existing, extra []string) []string {
+	apps := make([]string, 0, len(existing)+len(extra))
+	seen := make(map[string]bool, cap(apps))
+	for _, list := range [][]string{existing, extra} {
+		for _, raw := range list {
+			id := strings.TrimSpace(raw)
+			if !seen[id] {
+				seen[id] = true
+				apps = append(apps, id)
+			}
+		}
+	}
+	return apps
 }
 
 func applySelectedRule(r *http.Request, tx *sql.Tx, in RuleBatchInput, sel RuleSelection, prior lockedRule, user string) (RuleBatchItem, error) {
@@ -231,41 +247,16 @@ func applySelectedRule(r *http.Request, tx *sql.Tx, in RuleBatchInput, sel RuleS
 		err := tx.QueryRowContext(ctx, "DELETE FROM gateway_rules WHERE id=$1 AND rule_kind='api' AND revision=$2 RETURNING id", sel.ID, sel.Revision).Scan(&id)
 		return result, err
 	}
-	// Preserve existing application metadata verbatim. Never rebuild unrelated
-	// authorizations or change service-account grants in an application batch.
-	var existing []struct {
-		App string `json:"appid"`
-	}
-	if json.Unmarshal(prior.apps, &existing) != nil || existing == nil {
-		return result, httpx.ReleaseConflict("原应用授权无法识别，请先核对接口")
-	}
-	seen := map[string]bool{}
-	for _, v := range existing {
-		seen[v.App] = true
-	}
-	now := time.Now().Format("2006-01-02 15:04:05")
-	added := []map[string]string{}
-	for _, raw := range in.AuthAppIDs {
-		id := strings.TrimSpace(raw)
-		if !seen[id] {
-			added = append(added, map[string]string{"appid": id, "createdTime": now})
-			seen[id] = true
-		}
-	}
-	if len(added) == 0 && prior.enabled {
+	apps := appendRuleApps(prior.apps, in.AuthAppIDs)
+	if len(apps) == len(prior.apps) && prior.enabled {
 		result.Changed = false
 		return result, nil
 	}
-	if len(existing)+len(added) > maxRuleAuthPrincipals {
+	if len(apps) > maxRuleAuthPrincipals {
 		return result, httpx.ReleaseConflict("追加后授权应用超过 200 个")
 	}
-	extra, err := json.Marshal(added)
-	if err != nil {
-		return result, err
-	}
-	err = tx.QueryRowContext(ctx, `UPDATE gateway_rules SET need_authorize=true,
- auth_app_ids=auth_app_ids || $2::jsonb,
-updated_by=$3, revision=revision+1, updated_at=clock_timestamp()
-WHERE id=$1 AND rule_kind='api' AND revision=$4 RETURNING revision`, sel.ID, extra, user, sel.Revision).Scan(&result.Revision)
+	err := tx.QueryRowContext(ctx, `UPDATE gateway_rules SET need_authorize=true,
+ auth_app_ids=$2,updated_by=$3,revision=revision+1,updated_at=clock_timestamp()
+ WHERE id=$1 AND rule_kind='api' AND revision=$4 RETURNING revision`, sel.ID, pq.Array(apps), user, sel.Revision).Scan(&result.Revision)
 	return result, err
 }

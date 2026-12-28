@@ -25,6 +25,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/lib/pq"
 	"hiops/internal/exec"
 	"hiops/internal/gateway"
 	"hiops/internal/httpx"
@@ -609,6 +610,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 
 	// Configure external API authorization metadata on nativeRuleID (which has perMinute=10).
 	identityRequest(t, h, "PUT", gwBase+"/rules/"+nativeRuleID+"/auth", map[string]any{
+		"revision":      nativeRule["revision"],
 		"needAuthorize": true,
 		"authAppIds":    []string{"partner-app"},
 	}, admin, 200, nil)
@@ -847,7 +849,10 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	}
 	operator := grantProjectionUser(t, h, admin, blue, "gateway-operator", "operate")
 	worker := loginProjectionUser(t, h, operator.Username)
-	identityRequest(t, h, "POST", gatewayPath(blue)+"/rules", rule, worker, 403, nil)
+	second := rule
+	second.Name = "蓝环境值班"
+	identityRequest(t, h, "POST", gatewayPath(blue)+"/rules", second, worker, 200, nil)
+	identityRequest(t, h, "POST", gatewayPath(green)+"/rules", second, worker, 404, nil)
 	identityRequest(t, h, "GET", gatewayPath(green)+"/invoke/"+greenRule.ID, nil, worker, 404, nil)
 
 	call := identityRequest(t, h, "GET", gatewayPath(blue)+"/invoke/"+blueRule.ID, nil, admin, 200, nil).Header().Get("X-Relay-Call")
@@ -875,8 +880,8 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	update := rule
-	update.ID, update.Revision, update.Name = blueRule.ID, blueRule.Revision, "未提交的修改"
-	identityRequest(t, h, "POST", gatewayPath(blue)+"/rules", update, admin, 500, nil)
+	update.Revision, update.Name = blueRule.Revision, "未提交的修改"
+	identityRequest(t, h, "PUT", gatewayPath(blue)+"/rules/"+blueRule.ID, update, admin, 500, nil)
 	err = db.QueryRow(`SELECT EXISTS(SELECT 1 FROM `+blueSchema+`.missing_projection_fixture WHERE id=$1 AND revision=1 AND name=$2)
  AND NOT EXISTS(SELECT 1 FROM `+mainSchema+`.gateway_rules WHERE id=$1)`, blueRule.ID, rule.Name).Scan(&isolated)
 	if err != nil || !isolated {
@@ -968,18 +973,12 @@ func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 
 	saveRule := func(id, appKey, ownerApp string, needAuth bool, authApps []string) {
 		t.Helper()
-		authAppObjs := make([]map[string]*string, 0, len(authApps))
-		for _, a := range authApps {
-			v := a
-			authAppObjs = append(authAppObjs, map[string]*string{"appid": &v})
-		}
-		authAppsJSON, _ := json.Marshal(authAppObjs)
 		if _, err := envDB.Exec(`
 INSERT INTO gateway_rules(
  id, rule_kind, app_id, app_key, name, upstream_alias, method, target_url, fixed_path,
  need_authorize, auth_app_ids, enabled
-) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','svc://billing-svc/v1/echo','/v1/echo',$4,$5::jsonb,true)`,
-			id, ownerApp, appKey, needAuth, string(authAppsJSON)); err != nil {
+) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','svc://billing-svc/v1/echo','/v1/echo',$4,COALESCE($5::text[],'{}'),true)`,
+			id, ownerApp, appKey, needAuth, pq.Array(authApps)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1171,11 +1170,11 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 		t.Fatalf("register app: HTTP %d", w.Code)
 	}
 	identityRequest(t, h, "POST", base+"/upstreams", map[string]any{"alias": "loop", "baseUrl": upstream.URL, "name": "测试上游"}, admin, 201, nil)
-	var rule struct{ ID string }
+	var rule gateway.RuleSaveResult
 	identityRequest(t, h, "POST", base+"/rules", map[string]any{"appId": slug, "name": "测试授权", "service": "loop", "method": "GET", "path": "/echo", "enabled": true, "isLimit": false, "needAuthorize": true, "queryKeys": []string{"q"}}, admin, 200, &rule)
 	permit := func(apps ...string) {
 		t.Helper()
-		identityRequest(t, h, "PUT", base+"/rules/"+rule.ID+"/auth", map[string]any{"needAuthorize": true, "authAppIds": apps}, admin, 200, nil)
+		identityRequest(t, h, "PUT", base+"/rules/"+rule.ID+"/auth", map[string]any{"revision": rule.Revision, "needAuthorize": true, "authAppIds": apps}, admin, 200, &rule)
 	}
 	permit(slug)
 	var detail struct {

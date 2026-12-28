@@ -38,14 +38,12 @@ type RuleSaveResult struct {
 
 // RuleAuthResult is returned by PUT /gateway/rules/{id}/auth (P5-24 G01).
 type RuleAuthResult struct {
-	ID            string               `json:"id" label:"规则编号" desc:"接口规则唯一标识"`
-	NeedAuthorize bool                 `json:"needAuthorize" label:"开启调用授权" desc:"更新后的调用授权开关状态"`
-	AuthAppIDs    []map[string]*string `json:"authAppIds" label:"已授权应用列表" desc:"归一化去重后的已授权应用条目（含 appid 与 createdTime）"`
+	ID string `json:"id" label:"规则编号" desc:"接口规则唯一标识"`
+	RuleAuthInput
 }
 
 var allowedRuleFields = map[string]bool{
 	"tags":            true,
-	"id":              true,
 	"name":            true,
 	"service":         true,
 	"upstreamAlias":   true,
@@ -66,7 +64,6 @@ var allowedRuleFields = map[string]bool{
 	"perHour":         true,
 	"perDay":          true,
 	"needAuthorize":   true,
-	"authAppIds":      true,
 	"enabled":         true,
 	"default":         true,
 	"revision":        true,
@@ -82,6 +79,7 @@ var allowedParameterFields = map[string]bool{
 }
 
 var allowedRuleAuthFields = map[string]bool{
+	"revision":      true,
 	"needAuthorize": true,
 	"authAppIds":    true,
 }
@@ -283,46 +281,6 @@ func decodeRuleURIVariablesField(raw map[string]json.RawMessage, dups map[string
 	*dst = m
 }
 
-func decodeRuleAuthAppEntriesField(raw map[string]json.RawMessage, dups map[string]bool, dst *[]map[string]*string, fe *httpx.FieldErrors, skip map[string]bool) {
-	if dups["authAppIds"] {
-		fe.Add("authAppIds", "请求包含重复字段")
-		skip["authAppIds"] = true
-		return
-	}
-	val, exists := raw["authAppIds"]
-	if !exists || isJSONNull(val) {
-		return
-	}
-	var elems []json.RawMessage
-	if err := json.Unmarshal(val, &elems); err != nil {
-		fe.Add("authAppIds", "已授权应用列表必须为对象数组")
-		skip["authAppIds"] = true
-		return
-	}
-	if len(elems) > maxRuleAuthPrincipals {
-		fe.Add("authAppIds", "已授权应用数量不能超过 200 个")
-		skip["authAppIds"] = true
-		return
-	}
-	out := make([]map[string]*string, 0, len(elems))
-	for i, elem := range elems {
-		trimmed := bytes.TrimSpace(elem)
-		if len(trimmed) == 0 || trimmed[0] != '{' {
-			fe.Add(fmt.Sprintf("authAppIds[%d]", i), "已授权应用条目必须为 JSON 对象")
-			skip["authAppIds"] = true
-			continue
-		}
-		var entry map[string]*string
-		if err := json.Unmarshal(trimmed, &entry); err != nil {
-			fe.Add(fmt.Sprintf("authAppIds[%d]", i), "已授权应用条目字段值必须为字符串")
-			skip["authAppIds"] = true
-			continue
-		}
-		out = append(out, entry)
-	}
-	*dst = out
-}
-
 func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleInput, httpx.FieldErrors, ruleDecodeMeta, bool) {
 	raw, dups, ok := decodeStrictJSONObject(w, r)
 	if !ok {
@@ -337,7 +295,6 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 		paramBadElem: make(map[int]bool),
 	}
 
-	decodeOptionalStringField(raw, dups, "id", "规则编号必须为字符串", &in.ID, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "name", "接口名称必须为字符串", &in.Name, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "service", "上游服务必须为字符串", &in.Service, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "upstreamAlias", "上游别名必须为字符串", &in.UpstreamAlias, &fe, meta.skip)
@@ -364,7 +321,6 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 	decodeOptionalIntField(raw, dups, "perHour", "每小时限额必须为整数", &in.PerHour, &fe, meta.skip)
 	decodeOptionalIntField(raw, dups, "perDay", "每天限额必须为整数", &in.PerDay, &fe, meta.skip)
 	decodeOptionalBoolField(raw, dups, "needAuthorize", "需要授权必须为布尔值", &in.NeedAuthorize, &fe, meta.skip)
-	decodeRuleAuthAppEntriesField(raw, dups, &in.AuthAppIDs, &fe, meta.skip)
 	decodeOptionalBoolField(raw, dups, "enabled", "启用接口必须为布尔值", &in.Enabled, &fe, meta.skip)
 	decodeOptionalBoolField(raw, dups, "default", "默认规则必须为布尔值", &in.Default, &fe, meta.skip)
 	decodeOptionalIntField(raw, dups, "revision", "修订版本必须为整数", &in.Revision, &fe, meta.skip)
@@ -381,17 +337,8 @@ func validRuleTag(tag string) bool {
 }
 
 func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID string, isPut bool, meta ruleDecodeMeta) *dispatchError {
-	if isPut {
-		if strings.TrimSpace(pathID) == "" {
-			fe.Add("id", "规则编号不能为空")
-		} else {
-			in.ID = strings.TrimSpace(pathID)
-		}
-	} else {
-		in.ID = strings.TrimSpace(in.ID)
-		if !meta.skip["id"] && in.ID != "" && (len(in.ID) > maxRulePrincipalLen || strings.ContainsAny(in.ID, "\r\n\x00")) {
-			fe.Add("id", "规则编号格式无效")
-		}
+	if isPut && pathID == "" {
+		fe.Add("id", "规则编号不能为空")
 	}
 
 	if !meta.skip["name"] {
@@ -512,8 +459,12 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 	if !meta.skip["default"] && !meta.skip["enabled"] && in.Default && !in.Enabled {
 		fe.Add("default", "停用状态的接口规则不能设为默认规则")
 	}
-	if !meta.skip["revision"] && in.Revision < 0 {
-		fe.Add("revision", "修订版本不能为负数")
+	if !meta.skip["revision"] {
+		if isPut && in.Revision < 1 {
+			fe.Add("revision", "更新接口须传入当前修订号")
+		} else if in.Revision < 0 {
+			fe.Add("revision", "修订版本不能为负数")
+		}
 	}
 
 	if in.Tags != nil && !meta.skip["tags"] {
@@ -682,6 +633,16 @@ func decodeRuleAuthInput(w http.ResponseWriter, r *http.Request) (RuleAuthInput,
 	var fe httpx.FieldErrors
 	skip := make(map[string]bool)
 	badElems := make(map[string]map[int]bool)
+	decodeOptionalIntField(raw, dups, "revision", "修订版本必须为整数", &in.Revision, &fe, skip)
+	if !skip["revision"] && in.Revision < 1 {
+		fe.Add("revision", "更新授权须传入当前修订号")
+	}
+	if v, ok := raw["needAuthorize"]; !ok || isJSONNull(v) {
+		fe.Add("needAuthorize", "请明确是否开启调用授权")
+	}
+	if v, ok := raw["authAppIds"]; !ok || isJSONNull(v) {
+		fe.Add("authAppIds", "请明确授权应用列表")
+	}
 	decodeOptionalBoolField(raw, dups, "needAuthorize", "开启调用授权必须为布尔值", &in.NeedAuthorize, &fe, skip)
 	decodeOptionalStringArrayField(raw, dups, "authAppIds", "已授权应用必须为字符串数组", "已授权应用标识必须为字符串", &in.AuthAppIDs, &fe, skip, badElems)
 	rejectUnknownObjectFields(raw, allowedRuleAuthFields, &fe)

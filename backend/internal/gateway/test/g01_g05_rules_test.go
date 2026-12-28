@@ -109,10 +109,10 @@ func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Docu
 	}
 
 	ruleProps := checkSchema("NativeRuleInput", []string{
-		"id", "name", "service", "upstreamAlias", "routerId", "routerUrl", "appId", "appKey",
+		"name", "service", "upstreamAlias", "routerId", "routerUrl", "appId", "appKey",
 		"method", "path", "targetUrl", "queryKeys", "strictQueryKeys", "uriVariables", "parameters",
 		"description", "isLimit", "perMinute", "perHour", "perDay", "needAuthorize",
-		"authAppIds", "enabled", "default", "revision",
+		"enabled", "default", "revision",
 	}, []string{"name", "method"})
 	if fmt.Sprint(ruleProps["method"].(map[string]any)["enum"]) != "[GET POST PUT DELETE PATCH HEAD]" {
 		t.Fatalf("%s: NativeRuleInput.method enum = %v", label, ruleProps["method"].(map[string]any)["enum"])
@@ -122,8 +122,9 @@ func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Docu
 		t.Fatalf("%s: Parameter.type enum = %v", label, paramProps["type"].(map[string]any)["enum"])
 	}
 	checkSchema("RuleSaveResult", []string{"id", "revision"}, nil)
-	checkSchema("RuleAuthInput", []string{"needAuthorize", "authAppIds"}, nil)
-	checkSchema("RuleAuthResult", []string{"id", "needAuthorize", "authAppIds"}, nil)
+	authFields := []string{"revision", "needAuthorize", "authAppIds"}
+	checkSchema("RuleAuthInput", authFields, authFields)
+	checkSchema("RuleAuthResult", append([]string{"id"}, authFields...), authFields)
 
 	// Confirm zero duplicate Gateway*-prefixed schemas across all 7 management write routes.
 	for _, dup := range []string{
@@ -275,7 +276,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"queryKeys[1]", "queryKeys[2]",
 		"uriVariables",
 		"parameters[0]", "parameters[1].source", "parameters[1].extraNested",
-		"perMinute", "enabled", "authAppIds[0]", "extraTop",
+		"perMinute", "enabled", "authAppIds", "extraTop",
 	)
 
 	// Duplicate top-level key and duplicate nested parameter key.
@@ -400,6 +401,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 
 	// 3. Invalid PUT /rules/{id} -> 422 VALIDATION_FAILED + row unchanged in DB.
 	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID, map[string]any{
+		"revision":  1,
 		"name":      "",
 		"service":   "orders-api",
 		"method":    "INVALID",
@@ -438,6 +440,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 	// 4. PUT /rules/{id}/auth G05 validation + valid update + read-back + 404 missing id.
 	authSecrets := []string{"AuthSecretApp1", "AuthSecretExtra3"}
 	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", `{
+"revision":2,
 		"needAuthorize": "yes",
 		"authAppIds": ["valid-app", "   ", {"nested": "AuthSecretApp1"}],
 		"extraAuth": {"token": "AuthSecretExtra3"}
@@ -459,6 +462,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 
 	// Valid PUT /rules/{id}/auth with deduplication -> 200 & revision bumped to 3.
 	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+saved1.ID+"/auth", map[string]any{
+		"revision":      2,
 		"needAuthorize": true,
 		"authAppIds":    []string{"app-alpha", "app-alpha", "app-beta"},
 	})
@@ -466,7 +470,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("PUT valid rule auth HTTP %d: %s", status, string(raw))
 	}
 	var authRes gateway.RuleAuthResult
-	if err := json.Unmarshal(raw, &authRes); err != nil || authRes.ID != saved1.ID || !authRes.NeedAuthorize || len(authRes.AuthAppIDs) != 2 {
+	if err := json.Unmarshal(raw, &authRes); err != nil || authRes.ID != saved1.ID || !authRes.NeedAuthorize || authRes.Revision != 3 || !slices.Equal(authRes.AuthAppIDs, []string{"app-alpha", "app-beta"}) {
 		t.Fatalf("unexpected PUT /auth result: %s (err=%v)", string(raw), err)
 	}
 
@@ -482,6 +486,7 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 
 	// PUT /rules/{id}/auth on nonexistent rule -> 404.
 	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/no-such-rule-id/auth", map[string]any{
+		"revision":      1,
 		"needAuthorize": true, "authAppIds": []string{"app-alpha"},
 	})
 	if status != http.StatusNotFound {
@@ -489,8 +494,8 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 	}
 }
 
-// TestGatewayRulesConcurrentRevisionAndConflictsPG16 verifies optimistic concurrency,
-// true parallel goroutine races on POST /rules and PUT /rules/{id}, and duplicate name 409.
+// TestGatewayRulesConcurrentRevisionAndConflictsPG16 covers duplicate names,
+// concurrent edits and changes made from another tab.
 func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	upstreamSrv, _ := newLoopbackHTTPSUpstream(t)
@@ -516,7 +521,7 @@ func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
 		"name": "并发目标规则", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 10, "enabled": true,
 	}, http.StatusOK, &r1)
 	h.API(http.MethodPost, rulesPath, map[string]any{
-		"name": "并发重名对照", "service": "conc-svc", "method": "GET", "path": "/v1/c2", "perMinute": 10, "enabled": true,
+		"name": "并发重名对照", "service": "conc-svc", "method": "GET", "path": "/v1/c2", "perMinute": 10, "enabled": true, "default": true,
 	}, http.StatusOK, &r2)
 
 	// Duplicate name on POST and PUT -> 409.
@@ -527,21 +532,23 @@ func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
 		t.Fatalf("POST duplicate rule name HTTP %d, want 409", status)
 	}
 	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+r2.ID, map[string]any{
-		"name": "并发目标规则", "service": "conc-svc", "method": "GET", "path": "/v1/c2", "perMinute": 10, "enabled": true,
+		"revision": 1,
+		"name":     "并发目标规则", "service": "conc-svc", "method": "GET", "path": "/v1/c2", "perMinute": 10, "enabled": true,
 	})
 	if status != http.StatusConflict {
 		t.Fatalf("PUT duplicate rule name HTTP %d, want 409", status)
 	}
 
-	// Missing id on POST/PUT -> 409.
+	// An update with a missing rule is rejected.
 	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/nonexistent-rule", map[string]any{
-		"name": "不存在规则", "service": "conc-svc", "method": "GET", "path": "/v1/missing", "perMinute": 10, "enabled": true,
+		"revision": 1,
+		"name":     "不存在规则", "service": "conc-svc", "method": "GET", "path": "/v1/missing", "perMinute": 10, "enabled": true,
 	})
 	if status != http.StatusConflict {
 		t.Fatalf("PUT missing rule HTTP %d, want 409", status)
 	}
 
-	// True concurrent race #1: 6 goroutines send POST /rules with identical revision=1.
+	// Concurrent updates must have exactly one winner per revision.
 	const workers = 6
 	runRace := func(label string, expectedRev int, makeReq func(i int) (string, string, map[string]any)) {
 		t.Helper()
@@ -598,14 +605,17 @@ func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
 		}
 	}
 
-	runRace("concurrent-POST-rev1", 1, func(i int) (string, string, map[string]any) {
-		return http.MethodPost, rulesPath, map[string]any{
-			"id": r1.ID, "revision": 1, "name": fmt.Sprintf("POST并发-%d", i),
+	// New rules cannot overwrite an existing rule by supplying its ID.
+	status, raw := doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"id": r1.ID, "name": "覆盖已有规则", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 10, "enabled": true,
+	})
+	assertG05Fields(t, status, raw, nil, "id")
+	runRace("concurrent-PUT-rev1", 1, func(i int) (string, string, map[string]any) {
+		return http.MethodPut, rulesPath + "/" + r1.ID, map[string]any{
+			"revision": 1, "name": fmt.Sprintf("第一次并发-%d", i),
 			"service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 10 + i, "enabled": true,
 		}
 	})
-
-	// True concurrent race #2: 6 goroutines send PUT /rules/{id} with explicit revision=2.
 	runRace("concurrent-PUT-rev2", 2, func(i int) (string, string, map[string]any) {
 		return http.MethodPut, rulesPath + "/" + r1.ID, map[string]any{
 			"revision": 2, "name": fmt.Sprintf("PUT并发-%d", i),
@@ -613,29 +623,36 @@ func TestGatewayRulesConcurrentRevisionAndConflictsPG16(t *testing.T) {
 		}
 	})
 
-	// Backward compatibility: PUT /rules/{id} omitting revision (0) still succeeds and increments revision to 4.
-	var compatPut gateway.RuleSaveResult
-	h.API(http.MethodPut, rulesPath+"/"+r1.ID, map[string]any{
-		"name": "省略修订兼容更新", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 30, "enabled": true,
-	}, http.StatusOK, &compatPut)
-	if compatPut.Revision != 4 {
-		t.Fatalf("PUT without revision got rev=%d, want 4", compatPut.Revision)
-	}
-
-	// Auth update increments revision to 5; stale revision=4 on POST/PUT must fail with 409.
+	// Reject missing revisions and keep the revision unchanged on failure.
+	status, raw = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+r1.ID, map[string]any{
+		"name": "省略修订", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 30, "enabled": true,
+	})
+	assertG05Fields(t, status, raw, nil, "revision")
 	h.API(http.MethodPut, rulesPath+"/"+r1.ID+"/auth", map[string]any{
-		"needAuthorize": true, "authAppIds": []string{"app-x"},
+		"revision": 3, "needAuthorize": true, "authAppIds": []string{"app-x"},
 	}, http.StatusOK, nil)
 	status, _ = doHarnessJSON(t, h, http.MethodPut, rulesPath+"/"+r1.ID, map[string]any{
-		"name": "过期修订", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 30, "enabled": true, "revision": 4,
+		"name": "过期修订", "service": "conc-svc", "method": "GET", "path": "/v1/c1", "perMinute": 30, "enabled": true, "revision": 3,
 	})
 	if status != http.StatusConflict {
 		t.Fatalf("PUT with stale rev after /auth HTTP %d, want 409", status)
 	}
+
+	// Replacing the default changes both rules. Stale edits cannot steal it back.
+	var r3 gateway.RuleSaveResult
+	change := map[string]any{"name": "新默认", "service": "conc-svc", "method": "GET", "path": "/v1/c3", "perMinute": 10, "enabled": true, "default": true}
+	h.API(http.MethodPost, rulesPath, change, http.StatusOK, &r3)
+	change["revision"] = r2.Revision
+	change["name"] = "过期改写默认"
+	h.API(http.MethodPut, rulesPath+"/"+r2.ID, change, http.StatusConflict, nil)
+	change["revision"] = r2.Revision + 1
+	h.API(http.MethodPut, rulesPath+"/"+r2.ID, change, http.StatusOK, nil)
+	h.API(http.MethodPut, rulesPath+"/"+r3.ID+"/auth", map[string]any{
+		"revision": r3.Revision, "needAuthorize": true, "authAppIds": []string{"app-x"},
+	}, http.StatusConflict, nil)
 }
 
-// TestGatewayRulesPermissionsAndEnvIsolationPG16 verifies 401/403/404 permissions (including
-// operator denied on POST /rules as in config_gateway_test) and cross-environment isolation.
+// TestGatewayRulesPermissionsAndEnvIsolationPG16 covers the rule lifecycle by role and environment.
 func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	upstreamSrv, _ := newLoopbackHTTPSUpstream(t)
@@ -671,7 +688,7 @@ func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
 	unauth.AdminCookie, unauth.CSRFCookie = nil, nil
 
 	validRule := map[string]any{"name": "越权规则", "service": "iso-svc", "method": "GET", "path": "/v1/unauth", "perMinute": 10, "enabled": true}
-	validAuth := map[string]any{"needAuthorize": true, "authAppIds": []string{"app-1"}}
+	validAuth := map[string]any{"revision": 1, "needAuthorize": true, "authAppIds": []string{"app-1"}}
 
 	for _, tc := range []struct {
 		method string
@@ -696,10 +713,13 @@ func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
 		}
 	}
 
-	// Preserve existing POST /rules admin-only change gate for operator role (403).
-	if st, _ := doHarnessJSON(t, operator, http.MethodPost, rulesA, validRule); st != http.StatusForbidden {
-		t.Fatalf("operator POST /rules -> HTTP %d, want 403", st)
-	}
+	var added gateway.RuleSaveResult
+	operator.API(http.MethodPost, rulesA, validRule, http.StatusOK, &added)
+	validRule["revision"] = added.Revision
+	operator.API(http.MethodPut, rulesA+"/"+added.ID, validRule, http.StatusOK, &added)
+	validAuth["revision"] = added.Revision
+	operator.API(http.MethodPut, rulesA+"/"+added.ID+"/auth", validAuth, http.StatusOK, nil)
+	operator.API(http.MethodDelete, rulesA+"/"+added.ID, nil, http.StatusOK, nil)
 
 	// Cross-environment isolation: envB cannot see, update, or modify auth of envA's rule.
 	var listB struct {
@@ -714,7 +734,8 @@ func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
 		t.Fatalf("cross-env GET rule HTTP %d, want 404", st)
 	}
 	if st, _ := doHarnessJSON(t, h, http.MethodPut, rulesB+"/"+seededRule.ID, map[string]any{
-		"name": "跨环境改写", "service": "iso-svc", "method": "GET", "path": "/v1/iso", "perMinute": 50, "enabled": true,
+		"revision": 1,
+		"name":     "跨环境改写", "service": "iso-svc", "method": "GET", "path": "/v1/iso", "perMinute": 50, "enabled": true,
 	}); st != http.StatusConflict {
 		t.Fatalf("cross-env PUT rule HTTP %d, want 409", st)
 	}

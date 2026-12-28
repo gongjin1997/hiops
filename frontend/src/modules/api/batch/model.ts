@@ -60,10 +60,6 @@ export function payload(
   return { action, items, authAppIds, needAuthorize: true }
 }
 
-function grants(row: GatewayRule) {
-  return (row.authAppIds ?? []).map((v) => v.appid).filter((v): v is string => !!v)
-}
-
 export function confirmed(
   request: ReturnType<typeof payload>,
   result: Receipt,
@@ -92,8 +88,8 @@ export function confirmed(
         row.revision !== reply.revision
       )
         return
-      const original = new Set(grants(before)),
-        after = new Set(grants(row))
+      const original = new Set(before.authAppIds),
+        after = new Set(row.authAppIds)
       if ([...original, ...request.authAppIds].some((id) => !after.has(id))) return
       if (
         !reply.changed &&

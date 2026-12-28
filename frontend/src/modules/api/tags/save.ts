@@ -19,10 +19,6 @@ export function matchesReceipt(
   )
 }
 
-// 普通编辑走完整规则 PUT，不允许改标签时顺带清空原授权。
-export const preserveGrants = (original?: GatewayRule) =>
-  original?.authAppIds?.length ? { authAppIds: original.authAppIds } : {}
-
 export function useRuleWrite(access: Session, revoke: () => void, original?: GatewayRule) {
   const client = useQueryClient()
   const pending = useRef<AbortController | null>(null)

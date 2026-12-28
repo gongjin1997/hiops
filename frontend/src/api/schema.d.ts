@@ -2276,11 +2276,9 @@ export interface NativeAccount {
 export interface NativeRuleInput {
   appId?: string;
   appKey?: string;
-  authAppIds?: Record<string, string>[];
   default?: boolean;
   description?: string;
   enabled?: boolean;
-  id?: string;
   isLimit?: boolean;
   method: "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD";
   name: string;
@@ -3170,14 +3168,16 @@ export interface RouterInput {
 }
 
 export interface RuleAuthInput {
-  authAppIds?: string[];
-  needAuthorize?: boolean;
+  authAppIds: string[];
+  needAuthorize: boolean;
+  revision: number;
 }
 
 export interface RuleAuthResult {
-  authAppIds?: Record<string, string>[];
+  authAppIds: string[];
   id: string;
   needAuthorize: boolean;
+  revision: number;
 }
 
 export interface RuleBatchInput {

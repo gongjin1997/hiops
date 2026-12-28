@@ -328,7 +328,7 @@ type resolvedRule struct {
 	PerHour         int
 	PerDay          int
 	NeedAuthorize   bool
-	AuthAppIDs      []map[string]*string
+	AuthAppIDs      []string
 	Enabled         bool
 }
 
