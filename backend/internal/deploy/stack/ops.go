@@ -238,27 +238,15 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			return contract.StackOpsConfig{}, fe.Err()
 		}
 		seenChk[name] = true
-		timeout := chk.TimeoutSeconds
-		if timeout <= 0 {
-			timeout = 15
+		if chk.TimeoutSeconds == 0 {
+			chk.TimeoutSeconds = 15
 		}
-		if timeout > 300 {
+		if chk.TimeoutSeconds < 1 || chk.TimeoutSeconds > 120 {
 			var fe httpx.FieldErrors
-			fe.Add(prefix+".timeoutSeconds", "状态检查["+name+"]超时时间须在 1 至 300 秒之间")
+			fe.Add(prefix+".timeoutSeconds", "状态检查["+name+"]超时时间须在 1 至 120 秒之间")
 			return contract.StackOpsConfig{}, fe.Err()
 		}
-		def := observe.CheckDefinition{
-			ScopeType:            observe.ScopeStack,
-			Name:                 name,
-			CheckType:            chk.CheckType,
-			Executor:             observe.ExecutorNode,
-			Config:               chk.Config,
-			TimeoutSeconds:       timeout,
-			Attempts:             1,
-			IntervalSeconds:      1,
-			PassThresholdPercent: 100,
-			Status:               observe.CheckStatusActive,
-		}
+		def := checkDefinition(chk)
 		if err := observe.NormalizeAndValidateCheck(&def, false); err != nil {
 			var validationErr *observe.CheckValidationError
 			if errors.As(err, &validationErr) {
@@ -279,7 +267,7 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, te
 			Name:            name,
 			CheckType:       def.CheckType,
 			Config:          def.Config,
-			TimeoutSeconds:  timeout,
+			TimeoutSeconds:  def.TimeoutSeconds,
 		})
 	}
 

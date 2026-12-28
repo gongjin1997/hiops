@@ -39,7 +39,6 @@ type Props = {
   update: (next: Config) => void
 }
 type State = { scripts: Script[]; excluded: boolean; failed?: boolean }
-const locator = (c: Config) => (c.scriptId ? L.id : c.scriptName ? L.name : L.digest)
 
 export function ScriptFields({ config: c, access, locked, stale, update }: Props) {
   const [state, setState] = useState<State | 'loading'>()
@@ -82,7 +81,7 @@ export function ScriptFields({ config: c, access, locked, stale, update }: Props
       if (!signal.aborted) setState({ scripts: [], excluded: false, failed: true })
     }
   }
-  const binding = String(c.scriptId || c.scriptName || c.scriptDigest || '')
+  const binding = String(c.scriptId || '')
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
@@ -93,7 +92,7 @@ export function ScriptFields({ config: c, access, locked, stale, update }: Props
         )}
         {binding && (
           <Hint>
-            {locator(c)} · {binding}
+            {L.id} · {binding}
           </Hint>
         )}
         {binding && (
@@ -109,9 +108,7 @@ export function ScriptFields({ config: c, access, locked, stale, update }: Props
         <Hint>{L.denied}</Hint>
       ) : problem(c) ? (
         <Hint>{problem(c)}</Hint>
-      ) : (
-        !c.scriptId && <Hint>{L.legacy}</Hint>
-      )}
+      ) : null}
       {enabled &&
         opened?.session === session &&
         opened?.config === c &&
@@ -183,7 +180,7 @@ function Editor({
     if (!script || !next || refused) return
     if (
       script !== initial &&
-      (c.scriptId || c.scriptName || c.scriptDigest || c.scriptArgs || c.executeUser) &&
+      (c.scriptId || c.scriptArgs || c.executeUser) &&
       !(await confirm({ title: L.replace, content: L.notice, okText: L.ok, warning: true }))
     )
       return
@@ -211,7 +208,6 @@ function Editor({
     >
       <div className="flex flex-col gap-4">
         {!!c.scriptId && !initial && <Notice type="warning">{L.unavailable}</Notice>}
-        {!c.scriptId && !!(c.scriptName || c.scriptDigest) && <Notice>{L.legacy}</Notice>}
         <Field label={L.select} required>
           <Select
             aria-label={L.select}

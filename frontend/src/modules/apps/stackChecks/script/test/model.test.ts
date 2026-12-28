@@ -169,14 +169,18 @@ it('以自有键读写参数', () => {
   )
   expect(JSON.stringify(result?.scriptArgs)).toBe('{"__proto__":"1","constructor":"1"}')
 })
+it.each([{ scriptName: 'sample' }, { scriptDigest: hash }, { ...cfg, scriptName: 'sample' }])(
+  '名称和摘要不能代替登记编号，也不能用名称指定第二个脚本 %#',
+  (config) => {
+    expect(checked([{ ...old, config }])).toBeUndefined()
+  },
+)
 it.each([
-  { scriptName: 'sample' },
-  { scriptDigest: hash },
   { ...cfg, scriptDigest: 'b'.repeat(64) },
   { ...cfg, executeUser: 'other' },
   { ...cfg, scriptType: 'python' },
   { ...cfg, scriptArgs: { old: 'v' } },
-])('旧定位或错属保留原形，主动重选只保留扩展与目标 %#', (prior) => {
+])('登记条件不符时重选脚本清空参数，保留扩展与目标 %#', (prior) => {
   const extra = { future: 3, targetHosts: ['test'] }
   const c = { ...extra, ...prior }
   expect(compatible(c, script)).toBe(false)

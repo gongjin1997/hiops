@@ -29,7 +29,7 @@ type StackOpsCheck struct {
 	Name            string              `json:"name" label:"状态检查名称" required:"true" minLength:"1" maxLength:"64"`
 	CheckType       string              `json:"checkType" label:"检查类型" required:"true" enum:"http,tcp,process,script"`
 	Config          observe.CheckConfig `json:"config" label:"检查配置"`
-	TimeoutSeconds  int                 `json:"timeoutSeconds" label:"超时时间（秒）" minimum:"0" maximum:"300" desc:"0 或省略默认 15 秒"`
+	TimeoutSeconds  int                 `json:"timeoutSeconds" label:"超时时间（秒）" minimum:"0" maximum:"120" desc:"0 或省略默认 15 秒"`
 	UpdatedAt       string              `json:"updatedAt,omitempty" label:"更新时间"`
 }
 

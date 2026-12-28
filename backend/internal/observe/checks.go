@@ -62,7 +62,7 @@ type CheckConfig struct {
 	TargetHosts []string `json:"targetHosts,omitempty" label:"目标主机列表"`
 
 	// Script check fields (node executor only)
-	ScriptID       string            `json:"scriptId,omitempty" label:"脚本编号" desc:"脚本编号、名称或摘要可定位脚本，待配置时可留空"`
+	ScriptID       string            `json:"scriptId,omitempty" label:"脚本编号" desc:"堆栈脚本检查必须填写登记编号，其他检查可按名称或摘要选择脚本"`
 	ScriptName     string            `json:"scriptName,omitempty" label:"脚本名称"`
 	ScriptType     string            `json:"scriptType,omitempty" label:"脚本类型" enum:"shell,sh,python,python3"`
 	ScriptDigest   string            `json:"scriptDigest,omitempty" label:"脚本摘要"`
@@ -247,6 +247,10 @@ func normalizeCheckFields(def *CheckDefinition, allowPending bool) *httpx.FieldE
 	}
 
 	missing := normalizeCheckConfig(def.CheckType, &def.Config, &fe)
+	if def.ScopeType == ScopeStack && def.CheckType == CheckTypeScript && (def.Config.ScriptID == "" || def.Config.ScriptName != "") {
+		fe.Add("config.scriptId", "堆栈检查须按登记编号绑定脚本，不能使用脚本名称")
+		return &fe
+	}
 	if len(missing) > 0 {
 		if allowPending || def.Status == CheckStatusPendingConfig {
 			def.Status = CheckStatusPendingConfig

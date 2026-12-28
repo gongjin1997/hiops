@@ -90,7 +90,7 @@ CREATE TABLE deploy_template_stack_checks (
  name text NOT NULL,
  check_type text NOT NULL CHECK (check_type IN ('http','tcp','process','script')),
  config jsonb NOT NULL DEFAULT '{}',
- timeout_seconds integer NOT NULL DEFAULT 15 CHECK (timeout_seconds > 0 AND timeout_seconds <= 300),
+ timeout_seconds integer NOT NULL DEFAULT 15 CHECK (timeout_seconds > 0 AND timeout_seconds <= 120),
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL DEFAULT '',

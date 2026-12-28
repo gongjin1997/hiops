@@ -111,5 +111,5 @@ it('切换检查类型不带入 HTTP 字段', () => {
   })
   expect(switchType(old, 'tcp').config).toEqual({ host: '' })
   expect(switchType(old, 'process').config).toEqual({ minInstances: 1 })
-  expect(switchType(old, 'script').config).toEqual({ scriptName: '' })
+  expect(switchType(old, 'script').config).toEqual({ scriptId: '' })
 })

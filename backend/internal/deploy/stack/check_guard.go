@@ -87,34 +87,23 @@ func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckCon
 	if !d.Allowed {
 		return "", ErrCheckDenied
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,script_name,type,coalesce(execute_user,''),lower(sha256),registry_revision,param_rules,
-        script_status='approved' AND content ~ '[^[:space:]]' AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex')
-        FROM ops_scripts WHERE appid=$1 AND CASE WHEN $2<>'' THEN id=$2 WHEN $3<>'' THEN script_name=$3
-        ELSE lower(sha256)=lower($4) END LIMIT 2 FOR SHARE`, b.App, c.ScriptID, c.ScriptName, c.ScriptDigest)
-	if err != nil {
-		return "", err
-	}
-	defer rows.Close()
-	var id, name, kind, user, digest string
+	var name, kind, user, digest string
 	var rules []byte
 	var rev int64
 	var ok bool
-	if !rows.Next() {
-		if err = rows.Err(); err != nil {
-			return "", err
-		}
+	err = tx.QueryRowContext(ctx, `SELECT script_name,type,coalesce(execute_user,''),lower(sha256),registry_revision,param_rules,
+	script_status='approved' AND content ~ '[^[:space:]]' AND lower(sha256)=encode(sha256(convert_to(content,'UTF8')),'hex')
+	FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, b.App, c.ScriptID).Scan(&name, &kind, &user, &digest, &rev, &rules, &ok)
+	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrCheckConfig
 	}
-	if err = rows.Scan(&id, &name, &kind, &user, &digest, &rev, &rules, &ok); err != nil {
+	if err != nil {
 		return "", err
 	}
-	if rows.Next() || !ok || rev < 1 || id == "" || c.ScriptName != "" && c.ScriptName != name ||
-		c.ScriptDigest != "" && !strings.EqualFold(c.ScriptDigest, digest) || user != "" && user != c.ExecuteUser ||
+	if !ok || rev < 1 || c.ScriptDigest != "" && !strings.EqualFold(c.ScriptDigest, digest) ||
+		user != "" && user != c.ExecuteUser ||
 		c.ScriptType != "" && agentproto.CanonicalScriptType(c.ScriptType) != agentproto.CanonicalScriptType(kind) {
 		return "", ErrCheckConfig
-	}
-	if err = rows.Err(); err != nil {
-		return "", err
 	}
 	var params map[string]string
 	if json.Unmarshal(rules, &params) != nil || params == nil || len(params) > 64 || len(c.ScriptArgs) != len(params) {
@@ -130,11 +119,11 @@ func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckCon
 			return "", ErrCheckConfig
 		}
 	}
-	c.ScriptID, c.ScriptType, c.ScriptDigest = id, kind, digest
+	c.ScriptType, c.ScriptDigest = kind, digest
 	if !(agentproto.ServiceCheckWork{CheckType: "script", ScriptType: kind, ScriptUser: c.ExecuteUser, ScriptDigest: digest, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
 		return "", ErrCheckConfig
 	}
-	raw, _ := json.Marshal([]any{id, name, user, kind, digest, rev, params})
+	raw, _ := json.Marshal([]any{c.ScriptID, name, user, kind, digest, rev, params})
 	return store.TokenDigest(string(raw)), nil
 }
 

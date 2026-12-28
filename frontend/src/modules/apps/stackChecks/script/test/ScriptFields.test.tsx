@@ -118,8 +118,8 @@ it('仅显式打开读取列表，应用保留原参数空白、扩展及账号'
   expect(valid()![0].timeoutSeconds).toBe(120)
   expect(Reflect.ownKeys(valid()![0])).not.toContain(scriptSession)
 })
-it('改绑历史名称需二次确认，取消保留原定位和参数', async () => {
-  const cfg = { scriptName: 'demo', scriptArgs: { old: 'keep' }, targetHosts: ['example'] }
+it('更换脚本需二次确认，取消时保留原编号和参数', async () => {
+  const cfg = { scriptId: 's', scriptArgs: { zone: 'keep' }, targetHosts: ['example'] }
   const { row } = mount(cfg)
   await click(L.title)
   await screen.findByRole('combobox', { name: L.select })

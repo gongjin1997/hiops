@@ -15,15 +15,7 @@ const keys: Record<string, string[]> = {
   http: ['url', 'method', 'headers', 'expectStatusMin', 'expectStatusMax', 'expectBodyContains'],
   tcp: ['host', 'port'],
   process: ['processName', 'processPattern', 'minInstances'],
-  script: [
-    'scriptId',
-    'scriptName',
-    'scriptType',
-    'scriptDigest',
-    'executeUser',
-    'scriptArgs',
-    'expectExitCode',
-  ],
+  script: ['scriptId', 'scriptType', 'scriptDigest', 'executeUser', 'scriptArgs', 'expectExitCode'],
 }
 
 // 不让控件在失焦时舍入或钳制输入。非法数字只出现在本地草稿中。
@@ -81,7 +73,7 @@ export function switchType(row: Draft, checkType: string): Draft {
         ? { host: '' }
         : checkType === 'http'
           ? { url: '' }
-          : { scriptName: '' }
+          : { scriptId: '' }
   if (Object.hasOwn(row.config, 'targetHosts')) config.targetHosts = row.config.targetHosts
   const next = { ...row, checkType, config }
   delete next[scriptSession]

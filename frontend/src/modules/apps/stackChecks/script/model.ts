@@ -131,7 +131,8 @@ export function valueError(value: unknown) {
 export function protectedScript(c: Config) {
   const args = c.scriptArgs
   return (
-    [c.scriptId, c.scriptName].some((v) => v !== undefined && v !== '' && !identifier(v)) ||
+    c.scriptName !== undefined ||
+    (c.scriptId !== undefined && c.scriptId !== '' && !identifier(c.scriptId)) ||
     !!(c.scriptType && !kind(c.scriptType)) ||
     !!(c.scriptDigest && !digest(c.scriptDigest)) ||
     (c.executeUser !== undefined && !account(c.executeUser)) ||
@@ -143,7 +144,7 @@ export function protectedScript(c: Config) {
 }
 
 export function problem(c: Config) {
-  if (!c.scriptId && !c.scriptName && !c.scriptDigest) return L.need
+  if (!c.scriptId) return L.need
   if (c.expectExitCode !== undefined && !validExit(c.expectExitCode)) return L.exitError
 }
 
@@ -153,7 +154,6 @@ export function compatible(c: Config, s: Script) {
     (!c.scriptDigest || String(c.scriptDigest).toLowerCase() === s.digest) &&
     (!c.scriptType || kind(c.scriptType) === s.kind) &&
     (!c.executeUser || c.executeUser === s.user) &&
-    (!c.scriptName || c.scriptName === s.name) &&
     Object.keys(c.scriptArgs ?? {}).every((key) => s.keys.includes(key))
   )
 }
@@ -178,7 +178,7 @@ export function encode(c: Config, script: Script, rows: Argument[], code: unknow
     return
   const next = { ...c }
   if (!compatible(c, script)) {
-    for (const k of ['scriptName', 'scriptType', 'scriptDigest', 'executeUser']) delete next[k]
+    for (const k of ['scriptType', 'scriptDigest', 'executeUser']) delete next[k]
   }
   if (script.user) next.executeUser = script.user
   return {
