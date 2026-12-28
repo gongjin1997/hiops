@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"hiops/cmd/hiops-agent/cli"
+	"hiops/internal/agentproto"
 	"hiops/internal/delivery/engineering"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -168,6 +169,18 @@ VALUES
 
 	// 3. delivery/engineering.BuildServiceCheckWork non-approved & digest-mismatch use registration wording.
 	engSvc := &engineering.Service{}
+	if _, err := tx.ExecContext(ctx, "UPDATE ops_scripts SET script_name='ok-script' WHERE id='scr-revoked'"); err != nil {
+		t.Fatal(err)
+	}
+	work, err := engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: "scr-ok"}})
+	if err != nil || work.ScriptType != "shell" || work.ScriptDigest != agentproto.ScriptContentDigest("echo ok") {
+		t.Fatalf("registration ID did not resolve the intended same-name row: %v", err)
+	}
+	for _, id := range []string{"ok-script", work.ScriptDigest} {
+		if _, err := engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: id}}); err == nil {
+			t.Fatal("name or digest was accepted as a registration ID")
+		}
+	}
 	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-revoked"},

@@ -145,8 +145,10 @@ func TestCheckWriteRejectsBeforeMutationPostgres(t *testing.T) {
 		reject(checkBody{"name": "目标", "checkType": "tcp", "config": checkBody{"host": "private-marker host", "port": 65536}}, 422, "config.host", "config.port")
 		reject(checkBody{"name": "目标", "checkType": "tcp", "status": "pending_config", "config": checkBody{"host": "example.invalid", "port": -1}}, 422, "config.port")
 		reject(checkBody{"name": "进程", "checkType": "process", "executor": "platform", "config": checkBody{"minInstances": 1001}}, 422, "executor", "config.minInstances", "config.processName", "config.processPattern")
-		reject(checkBody{"name": "脚本", "checkType": "script", "executor": "platform", "config": checkBody{"scriptType": "unknown", "scriptArgs": map[string]string{"note": "private-marker"}}}, 422,
-			"executor", "config.scriptType", "config.scriptId", "config.scriptName", "config.scriptDigest")
+		reject(checkBody{"name": "脚本", "checkType": "script", "executor": "platform", "config": checkBody{"scriptArgs": map[string]string{"note": "private-marker"}}}, 422, "executor", "config.scriptId")
+		for _, field := range []string{"scriptName", "scriptDigest", "scriptType"} {
+			reject(checkBody{"name": "脚本", "checkType": "script", "config": checkBody{"scriptId": "script-a", field: "private-marker"}}, 400)
+		}
 	}
 	t.Log("POST and PUT: strict 400, aggregate 422 with nested paths, no definition, audit or subscription changes")
 }
@@ -215,11 +217,9 @@ func TestCheckWriteCompatibilityPostgres(t *testing.T) {
 			t.Fatal("process defaults")
 		}
 	}
-	for _, field := range []string{"scriptId", "scriptName", "scriptDigest"} {
-		d := savedCheck(t, h, "", checkBody{"name": "脚本", "checkType": "script", "config": checkBody{field: "sample", "scriptType": " PYTHON3 "}})
-		if d.Executor != "node" || d.Config.ScriptType != "python3" || d.Config.ExpectExitCode == nil || *d.Config.ExpectExitCode != 0 {
-			t.Fatal("script defaults")
-		}
+	script := savedCheck(t, h, "", checkBody{"name": "脚本", "checkType": "script", "config": checkBody{"scriptId": " sample "}})
+	if script.Executor != "node" || script.Config.ScriptID != "sample" || script.Config.ExpectExitCode == nil || *script.Config.ExpectExitCode != 0 {
+		t.Fatal("script defaults")
 	}
 	explicit := observe.CheckDefinition{ID: "fixture-check", Name: "兼容编号", CheckType: "http", Config: observe.CheckConfig{Method: "post", URL: "http://example.invalid", ExpectStatusMin: 100, ExpectStatusMax: 599}}
 	if got := savedCheck(t, h, "", explicit); got.ID != explicit.ID || got.Config.Method != "POST" {
@@ -340,4 +340,29 @@ func TestCheckRunTargetOverridesPostgres(t *testing.T) {
 			t.Fatalf("optional targets: status=%s err=%v", run.Status, err)
 		}
 	}
+}
+
+func TestServiceCheckScriptLabelsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	var script struct{ ID string }
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/ops/scripts", checkBody{"scriptName": "probe", "type": "shell", "content": "echo private-marker"}, 201, &script)
+	testURL := checksURL(h.EnvID)
+	item := savedCheck(t, h, "", checkBody{"name": "探活", "checkType": "script", "config": checkBody{"scriptId": script.ID}})
+	assertLabel := func(want string) {
+		t.Helper()
+		raw := writeCheck(t, h, "GET", testURL, nil, 200)
+		var got observe.CheckList
+		if err := json.Unmarshal(raw, &got); err != nil || got.ScriptNames[script.ID] != want || bytes.Contains(raw, []byte("private-marker")) {
+			t.Fatalf("wrong script label or script body returned (%v)", err)
+		}
+		for _, row := range got.Items {
+			if row.ID == item.ID && row.Config.ScriptID == script.ID {
+				return
+			}
+		}
+		t.Fatal("check lost its registration")
+	}
+	assertLabel("probe")
+	h.API("PUT", "/api/v1/environments/"+h.EnvID+"/ops/scripts/"+script.ID, checkBody{"scriptName": "probe-renamed", "type": "shell", "content": "echo private-marker"}, 200, nil)
+	assertLabel("probe-renamed")
 }

@@ -32,6 +32,7 @@ function mount(
   options: {
     grants?: string[]
     rows?: CheckDefinition[]
+    scriptNames?: Record<string, string>
     scriptHandler?: (url: URL) => Response | ScriptCandidateListResponse
     accountsStatus?: number
   } = {},
@@ -64,7 +65,8 @@ function mount(
       if (method === 'GET') {
         reads.push(path)
         if (url.pathname.endsWith('/notification-options')) return Response.json({ items: [] })
-        if (url.pathname.endsWith('/checks')) return Response.json({ items: options.rows ?? [] })
+        if (url.pathname.endsWith('/checks'))
+          return Response.json({ items: options.rows ?? [], scriptNames: options.scriptNames })
         if (url.pathname.endsWith('/ops/scripts/candidates')) {
           if (options.scriptHandler) {
             const out = options.scriptHandler(url)
@@ -76,7 +78,7 @@ function mount(
             return Response.json({
               items: [
                 {
-                  id: 'probe_page2.sh',
+                  id: 'script-page2',
                   name: 'probe_page2.sh',
                   description: '检索命中脚本',
                   disabled: false,
@@ -111,7 +113,7 @@ function mount(
           return Response.json({
             items: [
               {
-                id: 'probe_page2.sh',
+                id: 'script-page2',
                 name: 'probe_page2.sh',
                 description: '第二页脚本',
                 disabled: false,
@@ -185,11 +187,11 @@ async function openScriptForm() {
     (el) => el.closest('[role="option"]') || !el.closest('[role="dialog"]'),
   )
   fireEvent.click(opt!)
-  await waitFor(() => expect(fieldEl('scriptName')).toBeTruthy())
+  await waitFor(() => expect(fieldEl('scriptId')).toBeTruthy())
 }
 
 describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确定契约）', () => {
-  it('仅调用 /ops/scripts/candidates 分页与检索，展示禁用原因且不可选，提交只存 config.scriptName 且零全量请求', async () => {
+  it('仅调用 /ops/scripts/candidates 分页与检索，展示禁用原因且不可选，提交只存 config.scriptId 且零全量请求', async () => {
     const { submissions, reads } = mount()
     await openScriptForm()
 
@@ -199,7 +201,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     fireEvent.change(fieldEl('name')!, { target: { value: '脚本探活检查' } })
 
     // 1. 打开脚本下拉：首屏展示启用项和禁用原因，禁用项不可选
-    const scriptInput = fieldEl('scriptName') as HTMLInputElement
+    const scriptInput = fieldEl('scriptId') as HTMLInputElement
     fireEvent.mouseDown(scriptInput)
     expect(await screen.findByRole('option', { name: /^health_probe\.sh/ })).toBeTruthy()
     expect(screen.getByText('脚本摘要不一致，请重新登记')).toBeTruthy()
@@ -272,16 +274,16 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
       checkType: 'script',
       executor: 'node',
       config: {
-        scriptName: 'probe_page2.sh',
+        scriptId: 'script-page2',
         executeUser: 'app_checker',
       },
     })
-    expect(submissions[0]!.body.config).not.toHaveProperty('scriptId')
+    expect(submissions[0]!.body.config).not.toHaveProperty('scriptName')
     expect(submissions[0]!.body.config).not.toHaveProperty('scriptDigest')
     assertNoFullScriptsRead(reads)
   })
 
-  it('编辑旧记录回显已存 scriptName，无候选时保留空态且不回退全量脚本接口', async () => {
+  it('编辑检查用当前名称回显，候选为空时仍保留已绑定的登记编号', async () => {
     const existing: CheckDefinition = {
       id: '42',
       projectId: 'lab',
@@ -290,7 +292,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
       executor: 'node',
       status: 'active',
       scopeType: 'periodic',
-      config: { scriptName: 'legacy_probe.sh', executeUser: 'ops_runner' },
+      config: { scriptId: 'script-existing', executeUser: 'ops_runner' },
       attempts: 1,
       intervalSeconds: 5,
       timeoutSeconds: 10,
@@ -300,6 +302,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
       startupDelaySeconds: 0,
     }
     const { submissions, reads } = mount({
+      scriptNames: { 'script-existing': 'health_probe.sh' },
       rows: [existing],
       scriptHandler: () => ({ items: [], nextCursor: '' }),
     })
@@ -308,19 +311,19 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     fireEvent.click(await screen.findByRole('button', { name: '更多' }))
     fireEvent.click(await screen.findByText(M.edit))
     const dialog = within(await screen.findByRole('dialog'))
-    expect(dialog.getByText('legacy_probe.sh')).toBeTruthy()
+    expect(dialog.getByText('health_probe.sh')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('script-existing')
 
     // 展开空态验证
-    fireEvent.mouseDown(fieldEl('scriptName')!)
+    fireEvent.mouseDown(fieldEl('scriptId')!)
     expect(await screen.findByText(L.scriptEmpty)).toBeTruthy()
 
-    // 未改脚本仅改名后保存，旧 scriptName 保持按名兼容
     fireEvent.change(fieldEl('name')!, { target: { value: '既有脚本检查-改名' } })
     fireEvent.click(dialog.getByRole('button', { name: M.save }))
     await screen.findByText(C.saved)
     expect(submissions).toHaveLength(1)
     expect(submissions[0]!.body.config).toEqual({
-      scriptName: 'legacy_probe.sh',
+      scriptId: 'script-existing',
       executeUser: 'ops_runner',
     })
     assertNoFullScriptsRead(reads)
@@ -330,7 +333,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     const { reads } = mount({ grants: BASE_PERMS })
     await openScriptForm()
 
-    const scriptInput = fieldEl('scriptName') as HTMLInputElement
+    const scriptInput = fieldEl('scriptId') as HTMLInputElement
     const accountInput = fieldEl('executeUser') as HTMLInputElement
     expect(scriptInput.getAttribute('role')).toBe('combobox')
     expect(accountInput.getAttribute('role')).toBe('combobox')
@@ -378,7 +381,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     const wrap = (env: string, canReadOps: boolean) => (
       <QueryClientProvider client={client}>
         <CheckScriptField
-          id="scriptName"
+          id="scriptId"
           env={env}
           canReadOps={canReadOps}
           value=""
@@ -388,13 +391,13 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     )
 
     const view = render(wrap('env-a', true))
-    fireEvent.mouseDown(document.getElementById('scriptName')!)
+    fireEvent.mouseDown(document.getElementById('scriptId')!)
     expect(await screen.findByRole('option', { name: 'env_a_only.sh' })).toBeTruthy()
 
     // 切换环境：旧环境候选立即清空，只读新环境候选
     view.rerender(wrap('env-b', true))
     expect(screen.queryByRole('option', { name: 'env_a_only.sh' })).toBeNull()
-    fireEvent.mouseDown(document.getElementById('scriptName')!)
+    fireEvent.mouseDown(document.getElementById('scriptId')!)
     expect(await screen.findByRole('option', { name: 'env_b_only.sh' })).toBeTruthy()
     expect(screen.queryByRole('option', { name: 'env_a_only.sh' })).toBeNull()
 
@@ -402,7 +405,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     const countBeforeRevoke = reads.length
     view.rerender(wrap('env-b', false))
     expect(screen.queryByRole('option', { name: 'env_b_only.sh' })).toBeNull()
-    fireEvent.mouseDown(document.getElementById('scriptName')!)
+    fireEvent.mouseDown(document.getElementById('scriptId')!)
     expect(await screen.findByText(L.scriptDenied)).toBeTruthy()
     expect(reads).toHaveLength(countBeforeRevoke)
 
@@ -411,7 +414,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
     await act(async () => {
       view.rerender(wrap('env-b', true))
     })
-    fireEvent.mouseDown(document.getElementById('scriptName')!)
+    fireEvent.mouseDown(document.getElementById('scriptId')!)
     expect(await screen.findByText(L.scriptDenied)).toBeTruthy()
     expect(screen.queryByRole('option', { name: 'env_b_only.sh' })).toBeNull()
 

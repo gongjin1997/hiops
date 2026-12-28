@@ -224,7 +224,7 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 	if err := db.QueryRowContext(ctx, `SELECT namespace FROM env_storages WHERE environment_id=$1`, envB.ID).Scan(&envBNS); err != nil {
 		t.Fatal(err)
 	}
-	seedViaAPI := func(eid, name, desc, body string) {
+	seedViaAPI := func(eid, name, desc, body string) string {
 		t.Helper()
 		r := doScriptReq(t, h, http.MethodPost, "/api/v1/environments/"+eid+"/ops/scripts", map[string]any{
 			"scriptName": name,
@@ -239,9 +239,10 @@ func TestOpsScriptCandidatesResolutionEdgeCasesPaginationAndRevocationPostgres(t
 		if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil || out.ID == "" || out.EnvID != eid || strings.Contains(r.Body.String(), `"appId":`) {
 			t.Fatalf("script did not belong to %s: %s", eid, r.Body.String())
 		}
+		return out.ID
 	}
 	bodyA := "#!/bin/sh\necho SECRET_BODY_MARKER_9911\n"
-	seedViaAPI("main", "check-api-seed", "API登记基线脚本", bodyA)
+	seedID := seedViaAPI("main", "check-api-seed", "API登记基线脚本", bodyA)
 	seedViaAPI(envB.ID, "envb-api-seed", "乙环境API登记脚本", bodyA)
 
 	insertScript := func(ns, id, envID, name, desc, typ, content, sha, status string, createdAt *time.Time) {
@@ -263,12 +264,11 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 	insertScript(mainNS, "sc-01", "main", "check-alpha", "标准 Shell 检查", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 	// Uppercase type + uppercase stored sha256 + UTF-8 CRLF raw bytes -> MUST be selectable!
 	insertScript(mainNS, "sc-02", "main", "check-beta", "Python3 检查 %_literal", "PYTHON3", bodyUTF8CRLF, strings.ToUpper(sha256Hex(bodyUTF8CRLF)), "approved", &t1)
-	// Same-name with newer approved (t2) overriding older revoked (t1) -> selectable!
+	// Registration status belongs to the ID even when two labels match.
 	insertScript(mainNS, "sc-03-old", "main", "check-reapproved", "已撤销旧版 OLD_REVOKED_KW", "shell", bodyA, sha256Hex(bodyA), "revoked", &t1)
 	insertScript(mainNS, "sc-03-new", "main", "check-reapproved", "重新登记新版", "shell", bodyA, sha256Hex(bodyA), "approved", &t2)
 
-	// 2. Disabled scripts in main:
-	// 2a. Latest revoked (t2) overriding older approved (t1) with old-desc keyword!
+	// The later revoked registration must not shadow the earlier ID.
 	insertScript(mainNS, "sc-04-old", "main", "check-latest-revoked", "旧说明命中词 OLD_DESC_TRAP_771", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 	insertScript(mainNS, "sc-04-new", "main", "check-latest-revoked", "最新说明已撤销", "shell", bodyA, sha256Hex(bodyA), "revoked", &t2)
 	// 2b. Digest mismatch on approved script (tampered content vs stored sha256):
@@ -276,10 +276,9 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 	// 2d. Unsupported script type ("ruby" and padded " shell "):
 	insertScript(mainNS, "sc-07", "main", "check-bad-type", "类型不支持", "ruby", bodyA, sha256Hex(bodyA), "approved", &t1)
 	insertScript(mainNS, "sc-08", "main", "check-padded-type", "类型带空白", " shell ", bodyA, sha256Hex(bodyA), "approved", &t1)
-	// 2e. Same timestamp tie (t1 == t1) -> disabled!
+	// Ties on both timestamp and name are ordered by ID.
 	insertScript(mainNS, "sc-09-a", "main", "check-tie-time", "同时间A", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 	insertScript(mainNS, "sc-09-b", "main", "check-tie-time", "同时间B", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
-	// 2f. Null timestamp tie (NULL == NULL) -> disabled!
 	insertScript(mainNS, "sc-10-a", "main", "check-tie-null", "空时间A", "shell", bodyA, sha256Hex(bodyA), "approved", nil)
 	insertScript(mainNS, "sc-10-b", "main", "check-tie-null", "空时间B", "shell", bodyA, sha256Hex(bodyA), "approved", nil)
 	// 2g. Non-canonical whitespace name alongside canonical sibling + standalone padded name + blank-only name:
@@ -330,32 +329,34 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 		cursor = page.NextCursor
 	}
 
-	// Expected order: 3 selectable (disabled=false) first in C order, then 9 disabled (disabled=true) in C order.
 	wantOrder := []struct {
-		id         string
-		disabled   bool
-		reasonSub  string
-		descSubstr string
+		id, name              string
+		disabled              bool
+		reasonSub, descSubstr string
 	}{
-		{"check-alpha", false, "", "标准 Shell 检查"},
-		{"check-api-seed", false, "", "API登记基线脚本"},
-		{"check-beta", false, "", "Python3 检查"},
-		{"check-reapproved", false, "", "重新登记新版"},
-		{"  only-padded  ", true, "首尾空白", "独立首尾空白脚本"},
-		{" check-alpha ", true, "首尾空白", "首尾空白撞名脚本"},
-		{"check-bad-type", true, "类型", "类型不支持"},
-		{"check-digest-bad", true, "摘要不一致", "摘要篡改脚本"},
-		{"check-latest-revoked", true, "已撤销", "最新说明已撤销"},
-		{"check-padded-type", true, "类型", "类型带空白"},
-		{"check-tie-null", true, "同名", ""},
-		{"check-tie-time", true, "同名", ""},
+		{"sc-01", "check-alpha", false, "", "标准 Shell 检查"},
+		{seedID, "check-api-seed", false, "", "API登记基线脚本"},
+		{"sc-02", "check-beta", false, "", "Python3 检查"},
+		{"sc-04-old", "check-latest-revoked", false, "", "OLD_DESC_TRAP_771"},
+		{"sc-03-new", "check-reapproved", false, "", "重新登记新版"},
+		{"sc-10-a", "check-tie-null", false, "", "空时间A"},
+		{"sc-10-b", "check-tie-null", false, "", "空时间B"},
+		{"sc-09-a", "check-tie-time", false, "", "同时间A"},
+		{"sc-09-b", "check-tie-time", false, "", "同时间B"},
+		{"sc-12", "  only-padded  ", true, "首尾空白", "独立首尾空白脚本"},
+		{"sc-11", " check-alpha ", true, "首尾空白", "首尾空白撞名脚本"},
+		{"sc-07", "check-bad-type", true, "类型", "类型不支持"},
+		{"sc-05", "check-digest-bad", true, "摘要不一致", "摘要篡改脚本"},
+		{"sc-04-new", "check-latest-revoked", true, "已撤销", "最新说明已撤销"},
+		{"sc-08", "check-padded-type", true, "类型", "类型带空白"},
+		{"sc-03-old", "check-reapproved", true, "已撤销", "已撤销旧版"},
 	}
 	if len(collected) != len(wantOrder) {
 		t.Fatalf("got %d candidates (%+v), want %d", len(collected), collected, len(wantOrder))
 	}
 	for i, w := range wantOrder {
 		got := collected[i]
-		if got.ID != w.id || got.Name != w.id || got.Disabled != w.disabled {
+		if got.ID != w.id || got.Name != w.name || got.Disabled != w.disabled {
 			t.Fatalf("idx %d: got {id=%q name=%q disabled=%v reason=%q}, want {id=%q disabled=%v}", i, got.ID, got.Name, got.Disabled, got.DisabledReason, w.id, w.disabled)
 		}
 		if w.disabled && !strings.Contains(got.DisabledReason, w.reasonSub) {
@@ -369,29 +370,29 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 		}
 	}
 
-	// B. Old-description q trap: querying OLD_DESC_TRAP_771 MUST NOT resurrect the older approved row!
+	// Searching by description returns only the matching registration.
 	trapRec := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/candidates?q=OLD_DESC_TRAP_771", nil, []*http.Cookie{userASess}, nil)
 	if trapRec.Code != http.StatusOK {
 		t.Fatalf("trap q HTTP %d: %s", trapRec.Code, trapRec.Body.String())
 	}
 	var trapPage scriptread.ScriptCandidateListResponse
 	_ = json.Unmarshal(trapRec.Body.Bytes(), &trapPage)
-	if len(trapPage.Items) != 0 {
-		t.Fatalf("older row description resurrected candidate: %+v", trapPage.Items)
+	if len(trapPage.Items) != 1 || trapPage.Items[0].ID != "sc-04-old" || trapPage.Items[0].Disabled {
+		t.Fatalf("description did not resolve the selected ID: %+v", trapPage.Items)
 	}
 
-	// C. Literal LIKE escaping (%_): only matches check-beta, not all rows.
+	// C. Literal search (%_): only matches check-beta, not all rows.
 	litRec := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/candidates?q="+url.QueryEscape("%_literal"), nil, []*http.Cookie{userASess}, nil)
 	if litRec.Code != http.StatusOK {
 		t.Fatalf("literal q HTTP %d: %s", litRec.Code, litRec.Body.String())
 	}
 	var litPage scriptread.ScriptCandidateListResponse
 	_ = json.Unmarshal(litRec.Body.Bytes(), &litPage)
-	if len(litPage.Items) != 1 || litPage.Items[0].ID != "check-beta" {
+	if len(litPage.Items) != 1 || litPage.Items[0].ID != "sc-02" {
 		t.Fatalf("literal %%_ search got %+v, want [check-beta]", litPage.Items)
 	}
 
-	// D. Existing routes compatibility: GET /ops/scripts/{scriptId} and GET /ops/scripts still work with no route clash!
+	// D. GET /ops/scripts/{scriptId} and GET /ops/scripts still work with no route clash!
 	detailRec := doScriptReq(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/sc-01", nil, []*http.Cookie{userASess}, nil)
 	if detailRec.Code != http.StatusOK || !strings.Contains(detailRec.Body.String(), "SECRET_BODY_MARKER_9911") {
 		t.Fatalf("GET /ops/scripts/sc-01 broken: HTTP %d %s", detailRec.Code, detailRec.Body.String())
@@ -425,7 +426,8 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 		{"limit=0", "limit"},
 		{"limit=201", "limit"},
 		{"q=" + strings.Repeat("x", 513), "q"},
-		{"cursor=" + url.QueryEscape(p1.NextCursor) + "&before=" + url.QueryEscape(p1.NextCursor), "cursor"},
+		{"before=" + url.QueryEscape(p1.NextCursor), "q"},
+		{"pageSize=1", "q"},
 		{"cursor=" + url.QueryEscape(p1.NextCursor) + "!", "cursor"},
 		{"cursor=" + url.QueryEscape(pEnvB.NextCursor), "cursor"},      // cross-env
 		{"q=check&cursor=" + url.QueryEscape(p1.NextCursor), "cursor"}, // cross-query
@@ -572,14 +574,14 @@ func TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres(t *testing.T) {
 	if resp.NextCursor != "" {
 		t.Fatalf("expected all candidates within single limit=200 page, got nextCursor=%q (count=%d)", resp.NextCursor, len(resp.Items))
 	}
-	byID := make(map[string]scriptread.ScriptCandidateItem, len(resp.Items))
+	byName := make(map[string]scriptread.ScriptCandidateItem, len(resp.Items))
 	for _, it := range resp.Items {
-		byID[it.ID] = it
+		byName[it.Name] = it
 	}
 
 	// Verify normal names (verify, ops-dev, v, ...) are present and selectable.
 	for _, name := range normalNames {
-		it, ok := byID[name]
+		it, ok := byName[name]
 		if !ok {
 			t.Fatalf("normal script %q missing from candidates", name)
 		}
@@ -590,14 +592,14 @@ func TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres(t *testing.T) {
 
 	// Verify every pure whitespace name (including "\v") was excluded.
 	for _, r := range spaceRunes {
-		if it, exists := byID[string(r)]; exists {
+		if it, exists := byName[string(r)]; exists {
 			t.Fatalf("pure whitespace name U+%04X should be filtered out, got %+v", r, it)
 		}
 	}
 
 	// Verify every leading/trailing unicode.IsSpace name (including chr(11) '\v') is disabled with "首尾空白".
 	for _, name := range wantSpaceDisabled {
-		it, ok := byID[name]
+		it, ok := byName[name]
 		if !ok {
 			t.Fatalf("leading/trailing whitespace script %q missing", name)
 		}

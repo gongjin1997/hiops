@@ -27,7 +27,7 @@ const (
 // service-check script pickers (P5-24 G03 / W09). It never includes script content,
 // paramRules, outputs, digests, or execution user details.
 type ScriptCandidateItem struct {
-	ID             string `json:"id" label:"脚本名称标识" required:"true"`
+	ID             string `json:"id" label:"脚本登记编号" required:"true"`
 	Name           string `json:"name" label:"脚本名称" required:"true"`
 	Description    string `json:"description" label:"脚本说明"`
 	Disabled       bool   `json:"disabled" label:"是否不可选" required:"true"`
@@ -51,7 +51,7 @@ func init() {
 						"name":        "q",
 						"in":          "query",
 						"required":    false,
-						"description": "按生效脚本的名称或说明关键字筛选（不区分大小写）",
+						"description": "按登记脚本的名称或说明关键字筛选（不区分大小写）",
 						"schema":      map[string]any{"type": "string", "maxLength": maxScriptQueryRunes},
 					},
 					{
@@ -65,7 +65,7 @@ func init() {
 						"name":        "cursor",
 						"in":          "query",
 						"required":    false,
-						"description": "上一页返回的稳定翻页游标（绑定环境、应用、主体及检索条件）",
+						"description": "上一页返回的稳定翻页游标（绑定环境、主体及检索条件）",
 						"schema":      map[string]any{"type": "string"},
 					},
 				},
@@ -78,18 +78,14 @@ type scriptCandidateCursor struct {
 	Kind     string `json:"k"`
 	Disabled bool   `json:"d"`
 	Name     string `json:"n"`
+	ID       string `json:"id"`
 	Scope    string `json:"s"`
 }
 
-func scriptCandidateScope(envID string, actor httpx.Actor, q string, disabled bool, name string) string {
+func scriptCandidateScope(envID string, actor httpx.Actor, q string, disabled bool, name, id string) string {
 	return store.TokenDigest(strings.Join([]string{
-		scriptCandidateKind, envID, actor.SubjectType, actor.ID, q, strconv.FormatBool(disabled), name,
+		scriptCandidateKind, envID, actor.SubjectType, actor.ID, q, strconv.FormatBool(disabled), name, id,
 	}, "\x00"))
-}
-
-func escapeScriptLikePattern(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + r.Replace(s) + "%"
 }
 
 type scriptCandidateQuery struct {
@@ -108,9 +104,12 @@ func readScriptCandidateQuery(w http.ResponseWriter, r *http.Request, envID stri
 	if err != nil {
 		return bad("q", "脚本候选查询参数无效")
 	}
-	for _, key := range []string{"q", "limit", "pageSize", "cursor", "before"} {
+	for key, entries := range values {
+		if key != "q" && key != "limit" && key != "cursor" {
+			return bad("q", "脚本候选查询参数无效")
+		}
 		v := values.Get(key)
-		if len(values[key]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
+		if len(entries) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
 			return bad(key, "脚本候选查询参数无效")
 		}
 	}
@@ -122,23 +121,16 @@ func readScriptCandidateQuery(w http.ResponseWriter, r *http.Request, envID stri
 		return bad("q", "搜索关键词过长")
 	}
 	rawCursor := values.Get("cursor")
-	rawBefore := values.Get("before")
-	if rawCursor != "" && rawBefore != "" {
-		return bad("cursor", "翻页游标无效")
-	}
-	if rawCursor == "" {
-		rawCursor = rawBefore
-	}
 	out := scriptCandidateQuery{env: envID, q: pg.Query, limit: pg.Limit}
 	if rawCursor != "" {
 		var cur scriptCandidateCursor
 		if len(rawCursor) > 32768 ||
 			httpx.DecodeCursor(rawCursor, &cur) != nil ||
 			cur.Kind != scriptCandidateKind ||
-			cur.Name == "" ||
+			cur.ID == "" || strings.ContainsRune(cur.ID, 0) || cur.Name == "" ||
 			!utf8.ValidString(cur.Name) ||
 			strings.ContainsRune(cur.Name, 0) ||
-			cur.Scope != scriptCandidateScope(envID, actor, pg.Query, cur.Disabled, cur.Name) ||
+			cur.Scope != scriptCandidateScope(envID, actor, pg.Query, cur.Disabled, cur.Name, cur.ID) ||
 			httpx.EncodeCursor(cur) != rawCursor {
 			return bad("cursor", "翻页游标无效")
 		}
@@ -186,111 +178,33 @@ func authorizeScriptCandidates(w http.ResponseWriter, ctx context.Context, tx *s
 	return true
 }
 
-// scriptCandidatesSQL resolves the effective row per exact script_name across ALL rows in the
-// current application FIRST (matching BuildServiceCheckWork's ORDER BY created_date DESC LIMIT 1),
-// computes tie/non-canonical-name/status/digest/type checks inside PostgreSQL without ever
-// transferring script content over the wire, and ONLY THEN applies q filtering and keyset paging.
+// Each candidate represents one registration. The name is only a label;
+// equal names use the registration ID as the final paging key.
 const scriptCandidatesSQL = `
 WITH ws AS (
   SELECT chr(32) || chr(9) || chr(13) || chr(10) || chr(12) || chr(11) ||
          U&'\0085\00A0\1680\2000\2001\2002\2003\2004\2005\2006\2007\2008\2009\200A\2028\2029\202F\205F\3000' AS chars
 ),
-ranked AS (
-  SELECT
-    coalesce(s.script_name, '') AS script_name,
-    coalesce(s.script_desc, '') AS script_desc,
-    lower(coalesce(s.type, '')) AS script_type,
-    s.script_status AS raw_status,
-    lower(s.sha256) AS stored_digest,
-    encode(sha256(convert_to(coalesce(s.content, ''), 'UTF8')), 'hex') AS actual_digest,
-    s.created_date,
-    ROW_NUMBER() OVER (PARTITION BY coalesce(s.script_name, '') ORDER BY s.created_date DESC, s.id ASC) AS rn,
-    LEAD(s.created_date) OVER (PARTITION BY coalesce(s.script_name, '') ORDER BY s.created_date DESC, s.id ASC) AS next_created_date,
-    COUNT(*) OVER (PARTITION BY coalesce(s.script_name, '')) AS name_count,
-    ws.chars AS ws_chars
-  FROM ops_scripts s
-  CROSS JOIN ws
-  WHERE s.appid = $1
-    AND btrim(coalesce(s.script_name, ''), ws.chars) <> ''
-),
-effective AS (
-  SELECT
-    script_name,
-    script_desc,
-    script_type,
-    raw_status,
-    stored_digest,
-    actual_digest,
-    (name_count > 1 AND created_date IS NOT DISTINCT FROM next_created_date) AS ambiguous_tie,
-    (script_name <> btrim(script_name, ws_chars)) AS non_canonical_name
-  FROM ranked
-  WHERE rn = 1
-),
-evaluated AS (
-  SELECT
-    script_name,
-    script_desc,
-    script_type,
-    raw_status,
-    ambiguous_tie,
-    non_canonical_name,
-    (stored_digest !~ '^[0-9a-f]{64}$' OR stored_digest <> actual_digest) AS digest_mismatch,
-    (
-      non_canonical_name
-      OR ambiguous_tie
-      OR raw_status <> 'approved'
-      OR stored_digest !~ '^[0-9a-f]{64}$'
-      OR stored_digest <> actual_digest
-      OR script_type NOT IN ('shell', 'sh', 'python', 'python3')
-    ) AS disabled
-  FROM effective
-  WHERE ($2 = '' OR script_name ILIKE $3 ESCAPE '\' OR script_desc ILIKE $3 ESCAPE '\')
+candidates AS MATERIALIZED (
+SELECT id,script_name,coalesce(script_desc,'') AS description,
+ CASE WHEN script_name <> btrim(script_name, ws.chars) THEN '脚本名称含首尾空白，请前往脚本仓库规范名称后再选'
+      WHEN script_status = 'revoked' THEN '脚本已撤销，无法用于服务检查'
+      WHEN script_status <> 'approved' THEN '脚本尚未登记为可执行，请前往脚本仓库保存登记后再选'
+      WHEN coalesce(content,'')='' OR lower(sha256) <> encode(sha256(convert_to(content,'UTF8')),'hex')
+           THEN '脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选'
+      WHEN lower(coalesce(type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
+      ELSE '' END AS reason
+FROM ops_scripts CROSS JOIN ws
+WHERE appid=$1 AND btrim(script_name,ws.chars)<>''
+ AND ($2='' OR strpos(lower(script_name),lower($2))>0 OR strpos(lower(script_desc),lower($2))>0)
 )
-SELECT
-  script_name,
-  script_desc,
-  script_type,
-  raw_status,
-  ambiguous_tie,
-  non_canonical_name,
-  digest_mismatch,
-  disabled
-FROM evaluated
-WHERE (
-  NOT $4::boolean
-  OR (disabled > $5::boolean)
-  OR (disabled = $5::boolean AND script_name COLLATE "C" > $6 COLLATE "C")
-)
-ORDER BY disabled ASC, script_name COLLATE "C" ASC
-LIMIT $7
-`
-
-func scriptCandidateDisabledReason(nonCanonicalName, ambiguousTie bool, rawStatus string, digestMismatch bool, scriptType string) string {
-	switch {
-	case nonCanonicalName:
-		return "脚本名称含首尾空白，请前往脚本仓库规范名称后再选"
-	case ambiguousTie:
-		return "存在多条同名脚本且无法唯一确定生效记录，请前往脚本仓库处理重名"
-	case rawStatus == "revoked":
-		return "脚本已撤销，无法用于服务检查"
-	case rawStatus != "approved":
-		return "脚本尚未登记为可执行，请前往脚本仓库保存登记后再选"
-	case digestMismatch:
-		return "脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选"
-	case scriptType != "shell" && scriptType != "sh" && scriptType != "python" && scriptType != "python3":
-		return "脚本类型不支持用于节点服务检查"
-	default:
-		return ""
-	}
-}
+SELECT id,script_name,description,reason FROM candidates
+WHERE NOT $3::boolean OR (reason<>'',script_name COLLATE "C",id COLLATE "C")>($4::boolean,$5::text COLLATE "C",$6::text COLLATE "C")
+ORDER BY (reason<>''), script_name COLLATE "C",id COLLATE "C"
+LIMIT $7`
 
 func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.Actor) (ScriptCandidateListResponse, error) {
-	likePat := ""
-	if q.q != "" {
-		likePat = escapeScriptLikePattern(q.q)
-	}
-	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL,
-		q.env, q.q, likePat, q.hasCur, q.cur.Disabled, q.cur.Name, q.limit+1)
+	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL, q.env, q.q, q.hasCur, q.cur.Disabled, q.cur.Name, q.cur.ID, q.limit+1)
 	if err != nil {
 		return ScriptCandidateListResponse{}, err
 	}
@@ -298,26 +212,13 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 
 	items := make([]ScriptCandidateItem, 0, q.limit+1)
 	for rows.Next() {
-		var name, desc, scriptType, rawStatus string
-		var ambiguousTie, nonCanonicalName, digestMismatch, disabled bool
-		if err := rows.Scan(&name, &desc, &scriptType, &rawStatus, &ambiguousTie, &nonCanonicalName, &digestMismatch, &disabled); err != nil {
+		var item ScriptCandidateItem
+		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.DisabledReason); err != nil {
 			return ScriptCandidateListResponse{}, err
 		}
-		if strings.TrimSpace(name) != name {
-			nonCanonicalName = true
-			disabled = true
-		}
-		reason := ""
-		if disabled {
-			reason = scriptCandidateDisabledReason(nonCanonicalName, ambiguousTie, rawStatus, digestMismatch, scriptType)
-		}
-		items = append(items, ScriptCandidateItem{
-			ID:             name,
-			Name:           name,
-			Description:    strings.TrimSpace(desc),
-			Disabled:       disabled,
-			DisabledReason: reason,
-		})
+		item.Description = strings.TrimSpace(item.Description)
+		item.Disabled = item.DisabledReason != ""
+		items = append(items, item)
 	}
 	if err := rows.Err(); err != nil {
 		return ScriptCandidateListResponse{}, err
@@ -330,8 +231,8 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 		nextCursor = httpx.EncodeCursor(scriptCandidateCursor{
 			Kind:     scriptCandidateKind,
 			Disabled: last.Disabled,
-			Name:     last.ID,
-			Scope:    scriptCandidateScope(q.env, actor, q.q, last.Disabled, last.ID),
+			Name:     last.Name, ID: last.ID,
+			Scope: scriptCandidateScope(q.env, actor, q.q, last.Disabled, last.Name, last.ID),
 		})
 	}
 	return ScriptCandidateListResponse{

@@ -56,13 +56,21 @@ interface FieldProps {
   onChange?: (value: string) => void
 }
 
-export function CheckScriptField({ id, env, canReadOps, disabled, value, onChange }: FieldProps) {
+export function CheckScriptField({
+  id,
+  env,
+  canReadOps,
+  disabled,
+  value,
+  onChange,
+  scriptNames,
+}: FieldProps & { scriptNames?: Record<string, string> }) {
   const saved = value?.trim()
   return (
     <RemoteSelect<ScriptCandidateItem>
       key={`${env}:${canReadOps ? '1' : '0'}`}
       id={id}
-      aria-label={msg.monitor.checks.form.scriptName}
+      aria-label={msg.monitor.checks.form.scriptId}
       queryKey={[env, 'ops', 'scriptCandidates']}
       fetchPage={(q, cursor, signal) => readScriptCandidates(env, q, cursor, signal)}
       itemLabel={scriptLabel}
@@ -74,7 +82,11 @@ export function CheckScriptField({ id, env, canReadOps, disabled, value, onChang
       disabled={disabled}
       placeholder={L.scriptPlaceholder}
       value={saved || undefined}
-      labels={saved ? { [saved]: saved } : undefined}
+      labels={
+        saved
+          ? { [saved]: canReadOps ? scriptNames?.[saved] || L.scriptUnresolved : L.scriptDenied }
+          : undefined
+      }
       onChange={(next, item) => {
         if (!next) onChange?.('')
         else if (item && !item.disabled) onChange?.(item.id)

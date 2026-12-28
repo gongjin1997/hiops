@@ -96,8 +96,13 @@ func assertCheckContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Doc
 			t.Fatalf("bounds %s", name)
 		}
 	}
-	if c["port"].(checkBody)["maximum"] != float64(65535) || c["minInstances"].(checkBody)["maximum"] != float64(1000) || c["method"].(checkBody)["default"] != "GET" || !reflect.DeepEqual(c["scriptType"].(checkBody)["enum"], []any{"shell", "sh", "python", "python3"}) {
+	if c["port"].(checkBody)["maximum"] != float64(65535) || c["minInstances"].(checkBody)["maximum"] != float64(1000) || c["method"].(checkBody)["default"] != "GET" || c["scriptId"].(checkBody)["type"] != "string" {
 		t.Fatal("type-specific configuration")
+	}
+	for _, field := range []string{"scriptName", "scriptType", "scriptDigest"} {
+		if _, ok := c[field]; ok {
+			t.Fatalf("unexpected script routing field %s", field)
+		}
 	}
 	for _, field := range []string{"headers", "scriptArgs"} {
 		if c[field].(checkBody)["additionalProperties"].(checkBody)["type"] != "string" {

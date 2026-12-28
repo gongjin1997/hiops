@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-
+	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 )
@@ -326,9 +328,14 @@ type ObserveCheckRunRequest struct {
 	TargetHosts []string `json:"targetHosts,omitempty" label:"目标主机列表" desc:"节点侧服务检查可选指定的目标主机列表；省略时按检查定义目标执行，平台侧检查忽略此字段"`
 }
 
+type CheckList struct {
+	Items       []CheckDefinition `json:"items" label:"服务检查" required:"true"`
+	ScriptNames map[string]string `json:"scriptNames,omitempty" label:"登记编号对应的脚本名称"`
+}
+
 func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	p := "/environments/{environment}"
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查列表"}, s.handleListChecks)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查列表", Response: CheckList{}}, s.handleListChecks)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "POST", Pattern: p + "/checks", Permission: perm.PermObserveCheckWrite,
 		Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "创建服务检查",
@@ -347,7 +354,8 @@ func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+	actor, ok := s.ProjectAuth(w, r, "viewer")
+	if !ok {
 		return
 	}
 	q := r.URL.Query()
@@ -356,7 +364,47 @@ func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": items})
+	names, err := s.checkScriptNames(r.Context(), r.PathValue("environment"), actor.ID, items)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, CheckList{Items: items, ScriptNames: names})
+}
+
+// Names are for display only. Resolve all visible registrations in one environment query.
+func (s *Service) checkScriptNames(ctx context.Context, env, actor string, items []CheckDefinition) (map[string]string, error) {
+	var ids []string
+	for _, item := range items {
+		if item.CheckType == CheckTypeScript && item.Config.ScriptID != "" {
+			ids = append(ids, item.Config.ScriptID)
+		}
+	}
+	if len(ids) == 0 || s.OpenEnvDB == nil {
+		return nil, nil
+	}
+	access, err := iam.Evaluate(ctx, s.DB, iam.AuthzRequest{SubjectID: actor, EnvID: env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermOpsRecordRead})
+	if err != nil || !access.Allowed {
+		return nil, err
+	}
+	db, err := s.OpenEnvDB(ctx, env)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id,script_name FROM ops_scripts WHERE appid=$1 AND id=ANY($2)`, env, pq.Array(ids))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := map[string]string{}
+	for rows.Next() {
+		var id, name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		names[id] = name
+	}
+	return names, rows.Err()
 }
 
 func (s *Service) handleCreateCheck(w http.ResponseWriter, r *http.Request) {

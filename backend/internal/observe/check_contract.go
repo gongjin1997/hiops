@@ -10,11 +10,10 @@ import (
 	"hiops/internal/openapi"
 )
 
-// A full definition can be sent back by older clients. Server-managed fields
-// are not editable. A caller may supply the ID when recreating a deleted rule.
+// Check definitions share one schema across list, create and update.
 func init() {
 	schemas := map[string]any{}
-	openapi.ReflectSchema(CheckDefinition{}, schemas)
+	openapi.ReflectSchema(CheckList{}, schemas)
 	openapi.ReflectSchema(ObserveCheckRunRequest{}, schemas)
 	def := schemas["CheckDefinition"].(map[string]any)
 	cfg := schemas["CheckConfig"].(map[string]any)
@@ -40,6 +39,7 @@ func init() {
 		Name:    "observe_check_writes",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
+			"GET " + base:                     {ResponseSchema: "CheckList"},
 			"POST " + base:                    {RequestSchema: model, ResponseSchema: model, SuccessStatus: "201"},
 			"PUT " + base + "/{checkId}":      {RequestSchema: model, ResponseSchema: model},
 			"POST " + base + "/{checkId}/run": {RequestSchema: "ObserveCheckRunRequest", RequestBodyOptional: true},
@@ -85,9 +85,6 @@ func normalizeCheckWrite(def *CheckDefinition, allowPending bool) error {
 	text("config.processName", cfg.ProcessName)
 	text("config.processPattern", cfg.ProcessPattern)
 	text("config.scriptId", cfg.ScriptID)
-	text("config.scriptName", cfg.ScriptName)
-	text("config.scriptType", cfg.ScriptType)
-	text("config.scriptDigest", cfg.ScriptDigest)
 	text("config.executeUser", cfg.ExecuteUser)
 	for i, host := range cfg.TargetHosts {
 		if strings.ContainsRune(host, 0) {

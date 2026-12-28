@@ -229,7 +229,7 @@ export const monitor = {
       processName: '进程名称',
       processPattern: '命令行匹配规则',
       minInstances: '最少进程数',
-      scriptName: '已登记脚本名称',
+      scriptId: '已登记脚本',
       executeUser: '执行账号',
       periodSeconds: '周期（秒，0 为仅手动）',
       attempts: '单次尝试次数',

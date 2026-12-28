@@ -2,6 +2,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
+import type { CheckConfig as WireConfig } from '@/api/schema'
 
 export interface Incident {
   id: number
@@ -75,20 +76,9 @@ export interface BusinessMetricsReport {
   collectedAt: string
 }
 
-export interface CheckConfig {
-  targetHosts?: unknown
+export type CheckConfig = Omit<WireConfig, 'method' | 'targetHosts'> & {
   method?: string
-  url?: string
-  expectStatusMin?: number
-  expectStatusMax?: number
-  expectBodyContains?: string
-  host?: string
-  port?: number
-  processName?: string
-  processPattern?: string
-  minInstances?: number
-  scriptName?: string
-  executeUser?: string
+  targetHosts?: unknown
 }
 
 export interface CheckDefinition {
@@ -115,20 +105,10 @@ export interface CheckDefinition {
   updatedAt?: string
 }
 
-export interface CheckInput extends Pick<CheckDefinition, 'scopeType' | 'scopeId' | 'stage'> {
-  name: string
-  checkType: string
-  executor: string
-  status: string
-  config: CheckConfig
-  startupDelaySeconds: number
-  attempts: number
-  intervalSeconds: number
-  timeoutSeconds: number
-  passThresholdPercent: number
-  periodSeconds: number
-  alertAfterFailures: number
-}
+export type CheckInput = Omit<
+  CheckDefinition,
+  'id' | 'projectId' | 'consecutiveFailures' | 'lastVerdict' | 'lastRunAt' | 'updatedAt'
+>
 
 export interface CheckRun {
   projectId?: string
@@ -253,7 +233,10 @@ export function useChecks(env: string) {
   return useQuery({
     queryKey: monitorKeys.checks(env),
     queryFn: ({ signal }) =>
-      api.get<{ items: CheckDefinition[] }>(envApi(env, '/checks'), { signal }),
+      api.get<{ items: CheckDefinition[]; scriptNames?: Record<string, string> }>(
+        envApi(env, '/checks'),
+        { signal },
+      ),
     gcTime: 0,
   })
 }

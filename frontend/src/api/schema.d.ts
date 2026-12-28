@@ -557,10 +557,7 @@ export interface CheckConfig {
   processName?: string;
   processPattern?: string;
   scriptArgs?: Record<string, string>;
-  scriptDigest?: string;
   scriptId?: string;
-  scriptName?: string;
-  scriptType?: "shell" | "sh" | "python" | "python3";
   targetHosts?: string[];
   url?: string;
 }
@@ -590,6 +587,11 @@ export interface CheckDefinition {
   timeoutSeconds?: number;
   updatedAt?: string;
   updatedBy?: string;
+}
+
+export interface CheckList {
+  items: CheckDefinition[];
+  scriptNames?: Record<string, string>;
 }
 
 export interface CheckMember {

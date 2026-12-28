@@ -76,7 +76,7 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error
 	return nil
 }
 
-// script reads the registration a check runs and pins its type and digest.
+// script validates the selected registration and includes its current data in the stamp.
 func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckConfig) (string, error) {
 	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: b.Actor, EnvID: b.Env, Permission: perm.PermOpsRecordRead, ScopeType: perm.ScopeEnvironment})
 	if err != nil {
@@ -103,7 +103,6 @@ func (b *OpsBinding) script(ctx context.Context, tx *sql.Tx, c *observe.CheckCon
 		len(ScriptParamProblems(rules, c.ScriptArgs, false)) > 0 {
 		return "", ErrCheckConfig
 	}
-	c.ScriptType, c.ScriptDigest = kind, digest
 	if !(agentproto.ServiceCheckWork{CheckType: "script", ScriptType: kind, ScriptUser: c.ExecuteUser, ScriptDigest: digest, ScriptArgs: c.ScriptArgs, ExpectExitCode: c.ExpectExitCode}).Valid() {
 		return "", ErrCheckConfig
 	}

@@ -4,7 +4,6 @@ import T from '../incidentMessages.json'
 import { useLocation } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
-import type { CheckConfig as WireConfig } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useNavigation } from '@/lib/auth'
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
@@ -45,12 +44,12 @@ import {
 const M = msg.monitor
 const C = M.checks
 
-function targetSummary(d: CheckDefinition): string {
+function targetSummary(d: CheckDefinition, scriptNames?: Record<string, string>): string {
   const c = d.config ?? {}
   if (d.checkType === 'http' && c.url) return `${c.method || 'GET'} ${c.url || ''}`.trim()
   if (d.checkType === 'tcp' && c.host && c.port) return `${c.host || ''}:${c.port ?? ''}`
   if (d.checkType === 'process') return c.processName || c.processPattern || ''
-  if (d.checkType === 'script') return c.scriptName || ''
+  if (d.checkType === 'script' && c.scriptId) return scriptNames?.[c.scriptId] || L.scriptUnresolved
   return ''
 }
 
@@ -98,6 +97,8 @@ function EnvironmentChecks({
   const confirm = useConfirm()
   const list = useListState({ filterKeys: ['checkType', 'executor'] })
   const checks = useChecks(env)
+  const scriptNames =
+    canReadOps && !checks.error && !checks.isPlaceholderData ? checks.data?.scriptNames : undefined
   const [drawer, setDrawer] = useState<{ item?: CheckDefinition } | null>(null)
   const link = useCheckLink()
   const editable = canWrite && !link.open && !checks.error
@@ -124,9 +125,11 @@ function EnvironmentChecks({
       if (ct && d.checkType !== ct) return false
       if (ex && d.executor !== ex) return false
       if (!q) return true
-      return d.name.toLowerCase().includes(q) || targetSummary(d).toLowerCase().includes(q)
+      return (
+        d.name.toLowerCase().includes(q) || targetSummary(d, scriptNames).toLowerCase().includes(q)
+      )
     })
-  }, [definitions, list.q, list.filters.checkType, list.filters.executor])
+  }, [definitions, list.q, list.filters.checkType, list.filters.executor, scriptNames])
 
   const remove = useAction((id: string) => monitorApi.deleteCheck(env, id), {
     success: C.deleted,
@@ -169,7 +172,7 @@ function EnvironmentChecks({
     {
       key: 'target',
       title: C.cols.target,
-      render: (_, r) => <Mono>{targetSummary(r) || msg.common.empty}</Mono>,
+      render: (_, r) => <Mono>{targetSummary(r, scriptNames) || msg.common.empty}</Mono>,
     },
     {
       key: 'period',
@@ -312,6 +315,7 @@ function EnvironmentChecks({
           <CheckDrawer
             env={env}
             item={drawer.item}
+            scriptNames={scriptNames}
             canReadOps={canReadOps}
             onClose={() => setDrawer(null)}
           />
@@ -334,11 +338,13 @@ function EnvironmentChecks({
 function CheckDrawer({
   env,
   item,
+  scriptNames,
   canReadOps,
   onClose,
 }: {
   env: string
   item?: CheckDefinition
+  scriptNames?: Record<string, string>
   canReadOps: boolean
   onClose: () => void
 }) {
@@ -349,10 +355,7 @@ function CheckDrawer({
   const pendingConfig =
     (Form.useWatch('status', formProps.form) ?? initial.status) === 'pending_config'
   const processPattern = Form.useWatch('processPattern', formProps.form) ?? initial.processPattern
-  const config = item?.checkType === 'script' ? (item.config as WireConfig) : undefined
-  const hasScriptRef = !!(config?.scriptId?.trim() || config?.scriptDigest?.trim())
   const needsProcess = !pendingConfig && !processPattern?.trim()
-  const needsScript = !pendingConfig && !hasScriptRef
 
   return (
     <CheckEditorPanel {...panel}>
@@ -529,13 +532,22 @@ function CheckDrawer({
           <div className="grid grid-cols-12 gap-x-6">
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <Form.Item
-                name="scriptName"
-                label={C.form.scriptName}
+                name="scriptId"
+                label={C.form.scriptId}
                 rules={[
-                  { required: needsScript, whitespace: needsScript, message: L.fields.scriptName },
+                  {
+                    required: !pendingConfig,
+                    whitespace: !pendingConfig,
+                    message: L.fields.scriptId,
+                  },
                 ]}
               >
-                <CheckScriptField env={env} canReadOps={canReadOps} disabled={panel.pending} />
+                <CheckScriptField
+                  env={env}
+                  scriptNames={scriptNames}
+                  canReadOps={canReadOps}
+                  disabled={panel.pending}
+                />
               </Form.Item>
             </div>
             <div className="col-span-12 min-w-0 lg:col-span-6">

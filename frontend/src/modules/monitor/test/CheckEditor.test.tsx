@@ -306,8 +306,6 @@ const variants: { kind: CheckKind; cfg: WireConfig }[] = [
     kind: 'script',
     cfg: {
       scriptId: 'ref',
-      scriptType: 'python3',
-      scriptDigest: 'a'.repeat(64),
       scriptArgs: { arg: hidden, empty: '' },
       executeUser: 'sample',
       expectExitCode: 0,
@@ -315,6 +313,16 @@ const variants: { kind: CheckKind; cfg: WireConfig }[] = [
     },
   },
 ]
+
+it('更换脚本后不沿用原登记的隐藏参数和退出码', () => {
+  const current = {
+    ...rule,
+    checkType: 'script',
+    config: { scriptId: 'first', scriptArgs: { arg: hidden }, expectExitCode: 2 },
+  }
+  const result = checkRequest({ ...initialCheck(current), scriptId: 'second' }, current)
+  expect(result.body?.config).toEqual({ scriptId: 'second' })
+})
 
 it.each(variants)(
   '编辑 $kind 仅改名称时保持完整配置、堆栈阶段及未编辑参数',
@@ -440,7 +448,7 @@ it.each([
   ['http', ['method', 'url', 'expectStatusMin', 'expectStatusMax', 'expectBodyContains']],
   ['tcp', ['host', 'port']],
   ['process', ['processName', 'processPattern', 'minInstances']],
-  ['script', ['scriptName', 'executeUser']],
+  ['script', ['scriptId', 'executeUser']],
 ] as const)('%s 仅映射当前页准确嵌套路径，按表单顺序选首错并去重', (kind, keys) => {
   const fields = [...keys, ...keys]
     .reverse()
@@ -602,10 +610,10 @@ it('脚本检查 422 提示与监控检查文案使用登记语义，不含批�
   const result = checkIssues(
     'script',
     new ApiError(422, hidden, 'VALIDATION_FAILED', {
-      fields: [{ field: 'config.scriptName', message: hidden }],
+      fields: [{ field: 'config.scriptId', message: hidden }],
     }),
   )
-  expect(result.focus).toBe('scriptName')
-  expect(result.fields.get('scriptName')).toEqual([L.fields.scriptName])
-  expect(L.fields.scriptName).toBe('脚本检查缺少已登记脚本标识，请补全配置')
+  expect(result.focus).toBe('scriptId')
+  expect(result.fields.get('scriptId')).toEqual([L.fields.scriptId])
+  expect(L.fields.scriptId).toBe('脚本检查缺少已登记脚本标识，请补全配置')
 })

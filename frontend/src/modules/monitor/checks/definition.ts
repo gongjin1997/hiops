@@ -18,7 +18,7 @@ export interface CheckFormValues {
   processName?: string
   processPattern?: string
   minInstances?: number
-  scriptName?: string
+  scriptId?: string
   executeUser?: string
   periodSeconds: number
   attempts: number
@@ -32,7 +32,7 @@ export const configFields = {
   http: ['method', 'url', 'expectStatusMin', 'expectStatusMax', 'expectBodyContains'],
   tcp: ['host', 'port'],
   process: ['processName', 'processPattern', 'minInstances'],
-  script: ['scriptName', 'executeUser'],
+  script: ['scriptId', 'executeUser'],
 } as const
 export type CheckKind = keyof typeof configFields
 
@@ -55,7 +55,7 @@ export function initialCheck(item?: CheckDefinition): CheckFormValues {
     processName: item?.config?.processName ?? '',
     processPattern: item?.config?.processPattern ?? '',
     minInstances: item?.config?.minInstances ?? 1,
-    scriptName: item?.config?.scriptName ?? '',
+    scriptId: item?.config?.scriptId ?? '',
     executeUser: item?.config?.executeUser ?? '',
     periodSeconds: item?.periodSeconds ?? 60,
     attempts: item?.attempts ?? 1,
@@ -101,6 +101,10 @@ export function checkRequest(v: CheckFormValues, item?: CheckDefinition): Result
     : executor === 'node' && old.targetHosts
       ? { targetHosts: old.targetHosts }
       : {}
+  if (same && v.checkType === 'script' && v.scriptId !== (old.scriptId ?? '')) {
+    delete config.scriptArgs
+    delete config.expectExitCode
+  }
   if (executor === 'node' && v.targetHosts !== undefined) {
     if (
       !Array.isArray(v.targetHosts) ||

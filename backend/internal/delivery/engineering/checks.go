@@ -2,9 +2,7 @@ package engineering
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -91,7 +89,7 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 	return resolved, nil
 }
 
-func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
+func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, envID string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
 	work := &agentproto.ServiceCheckWork{
 		CheckID:            def.ID,
 		CheckName:          def.Name,
@@ -107,8 +105,6 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 		ProcessName:        def.Config.ProcessName,
 		ProcessPattern:     def.Config.ProcessPattern,
 		MinInstances:       def.Config.MinInstances,
-		ScriptType:         def.Config.ScriptType,
-		ScriptDigest:       def.Config.ScriptDigest,
 		ScriptUser:         def.Config.ExecuteUser,
 		ScriptArgs:         def.Config.ScriptArgs,
 		ExpectExitCode:     def.Config.ExpectExitCode,
@@ -116,16 +112,8 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 	}
 	if def.CheckType == observe.CheckTypeScript {
 		var scriptType, content, rawStatus, storedDigest string
-		var err error
-		if def.Config.ScriptID != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND id=$2`, app, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
-		} else if def.Config.ScriptName != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND script_name=$2 ORDER BY created_date DESC LIMIT 1`, app, def.Config.ScriptName).Scan(&scriptType, &content, &rawStatus, &storedDigest)
-		} else if work.ScriptDigest != "" {
-			err = tx.QueryRowContext(ctx, `SELECT lower(type), content, coalesce(script_status,''), coalesce(sha256,'') FROM ops_scripts WHERE appid=$1 AND lower(coalesce(sha256,''))=$2 ORDER BY created_date DESC LIMIT 1`, app, strings.ToLower(strings.TrimSpace(work.ScriptDigest))).Scan(&scriptType, &content, &rawStatus, &storedDigest)
-		} else {
-			err = sql.ErrNoRows
-		}
+		err := tx.QueryRowContext(ctx, `SELECT lower(type),content,script_status,lower(sha256)
+ FROM ops_scripts WHERE appid=$1 AND id=$2`, envID, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errors.New("脚本库中未找到指定的检查脚本")
 		}
@@ -135,9 +123,8 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 		if rawStatus != ops.ScriptStatusApproved {
 			return nil, fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", ops.ScriptStatusLabel(rawStatus))
 		}
-		sum := sha256.Sum256([]byte(content))
-		computedDigest := hex.EncodeToString(sum[:])
-		if !strings.EqualFold(strings.TrimSpace(storedDigest), computedDigest) {
+		computedDigest := agentproto.ScriptContentDigest(content)
+		if storedDigest != computedDigest {
 			return nil, errors.New("检查脚本内容与登记时不一致")
 		}
 		work.ScriptType = scriptType

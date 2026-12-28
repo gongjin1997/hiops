@@ -35,7 +35,7 @@ const (
       {"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}},
       {"id":"process","name":"B Process","checkType":"process","timeoutSeconds":10,"config":{"processName":"PRIVATE_MARK","minInstances":1}},
       {"id":"http","name":"C HTTP","checkType":"http","timeoutSeconds":8,"config":{"method":"HEAD","url":"https://PRIVATE_MARK.invalid/demo","expectStatusMin":200,"expectStatusMax":399}},
-      {"id":"script","name":"D Script","checkType":"script","timeoutSeconds":15,"config":{"scriptId":"script-demo","scriptType":"shell","executeUser":"runner","scriptArgs":{"zone":"PRIVATE_MARK"}}}
+      {"id":"script","name":"D Script","checkType":"script","timeoutSeconds":15,"config":{"scriptId":"script-demo","executeUser":"runner","scriptArgs":{"zone":"PRIVATE_MARK"}}}
     ]}`
 )
 
