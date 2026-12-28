@@ -147,6 +147,7 @@ it('分享地址从服务端加载第 21 页，分组计数不随当前页变化
   const input = screen.getByPlaceholderText(msg.config.items.search)
   input.focus()
   fireEvent.change(input, { target: { value: '新_%' } })
+  fireEvent.keyDown(input, { key: 'Enter' })
   await waitFor(() => expect(queries.at(-1)?.get('q')).toBe('新_%'))
   await screen.findByRole('link', { name: '新_%.default.1' })
   expect(document.activeElement).toBe(input)

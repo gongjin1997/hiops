@@ -1,7 +1,8 @@
 // 操作日志（页面设计「操作日志」，列表模式）：全平台的系统操作日志、登录与账号事件；敏感字段已脱敏；游标翻页；只对平台管理员显示。
 import { useMemo, useState } from 'react'
 import { msg } from '@/i18n'
-import { useCursorPager, useListState } from '@/lib/list'
+import { useSiteTimezone } from '@/lib/auth'
+import { useCursorPager, useListState, useWindowQuery } from '@/lib/list'
 import { statusOptions } from '@/lib/status'
 import { type AuditEntry, auditColumns, AuditDrawer } from '@/domain/Audit/Audit'
 import { useOperationLogs } from '../api'
@@ -20,7 +21,9 @@ export function OperationLogPage() {
     to: list.filters.to,
     before: list.before || undefined,
   }
-  const logs = useOperationLogs(query)
+  const zone = useSiteTimezone()
+  const change = useWindowQuery(false)
+  const logs = useOperationLogs(query, zone)
   const items = logs.data?.items ?? []
   const next = logs.data?.hasMore ? String(items[items.length - 1]?.id ?? '') : undefined
   const pager = useCursorPager(list, next)
@@ -50,6 +53,14 @@ export function OperationLogPage() {
               options: OUTCOME_OPTIONS,
             },
           ],
+          range: {
+            allowAll: true,
+            timezone: zone,
+            range: list.filters.range,
+            from: list.filters.from,
+            to: list.filters.to,
+            onChange: (v) => change({ range: v.range, from: v.from, to: v.to }),
+          },
           filtered: list.filtered,
           onReset: list.reset,
           updatedAt: logs.dataUpdatedAt,

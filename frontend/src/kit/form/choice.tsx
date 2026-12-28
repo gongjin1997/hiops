@@ -1,13 +1,17 @@
 import * as RadioPrimitive from '@radix-ui/react-radio-group'
 import * as React from 'react'
 import { cn } from '@/lib/utils'
+import type { Topic } from '@/lib/kind'
 import { useDisabled } from '../controls/disabled'
+import { TopicIcon } from '../display/kind'
 
 export interface OptionCard {
   value: string
   title: React.ReactNode
   description?: React.ReactNode
   disabled?: boolean
+  /** 选项的图标和颜色，取自主题字典；几个选项要么都写，要么都不写 */
+  topic?: Topic
 }
 
 /** 选项卡片：2 到 6 个需要一句解释、决定后面流程的互斥选项。方向键切换。 */
@@ -45,27 +49,28 @@ export function OptionCards({
           disabled={o.disabled}
           aria-labelledby={`${base}-${o.value}-t`}
           aria-describedby={o.description ? `${base}-${o.value}-d` : undefined}
-          className="group/card flex items-start gap-2.5 rounded-lg border bg-card p-3.5 text-left outline-none transition-colors hover:border-border-strong focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55 data-[state=checked]:border-primary data-[state=checked]:bg-primary-soft"
+          className="group/card flex items-start gap-2.5 rounded-lg border bg-card p-3.5 text-left outline-none transition-colors hover:border-input-hover hover:bg-table-hover focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:text-disabled-foreground disabled:hover:border-border disabled:hover:bg-card data-[state=checked]:border-check data-[state=checked]:bg-selected/60 data-[state=checked]:shadow-[inset_0_0_0_1px_hsl(var(--check))]"
         >
           <span
             aria-hidden
-            className="mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full border border-input bg-card group-data-[state=checked]/card:border-primary"
+            className="mt-[3px] flex size-4 shrink-0 items-center justify-center rounded-full border border-control bg-card group-data-[state=checked]/card:border-check"
           >
-            <RadioPrimitive.Indicator className="size-2 rounded-full bg-primary" />
+            <RadioPrimitive.Indicator className="size-2 rounded-full bg-check" />
           </span>
-          <span className="min-w-0">
+          <span className="min-w-0 flex-1">
             <span id={`${base}-${o.value}-t`} className="block text-sm font-medium">
               {o.title}
             </span>
             {o.description && (
               <span
                 id={`${base}-${o.value}-d`}
-                className="mt-0.5 block text-13 text-muted-foreground"
+                className="mt-0.5 block text-13 text-muted-foreground group-disabled/card:text-disabled-foreground"
               >
                 {o.description}
               </span>
             )}
           </span>
+          {o.topic && <TopicIcon topic={o.topic} />}
         </RadioPrimitive.Item>
       ))}
     </RadioPrimitive.Root>

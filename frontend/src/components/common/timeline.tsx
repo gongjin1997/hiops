@@ -4,10 +4,10 @@ import { cn } from '@/lib/utils'
 
 const dot: Record<Tone, string> = {
   neutral: 'bg-muted-foreground/50',
-  success: 'bg-success',
-  warning: 'bg-warning',
+  success: 'bg-success-dot',
+  warning: 'bg-warning-dot',
   error: 'bg-destructive',
-  processing: 'bg-info',
+  processing: 'bg-info-dot',
 }
 
 export interface TimelineItem {

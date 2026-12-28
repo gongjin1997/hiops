@@ -36,6 +36,7 @@ import {
   EmptyState,
   Field,
   Hint,
+  IconButton,
   Input,
   Notice,
   NumberInput,
@@ -464,7 +465,7 @@ export function StepOrchestrator({
                 key={`${st.key}-${idx}`}
                 className={[
                   s.stepCard,
-                  idx === activeIdx ? 'bg-accent hover:bg-accent' : '',
+                  idx === activeIdx ? 'bg-selected hover:bg-selected' : '',
                   st.disable && 'text-muted-foreground',
                 ].join(' ')}
               >
@@ -474,7 +475,7 @@ export function StepOrchestrator({
                   className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal p-0 text-left font-normal"
                   onClick={() => setSelectedIdx(idx)}
                 >
-                  <span className="inline-flex h-[1.5rem] w-[1.5rem] flex-none items-center justify-center rounded bg-accent text-13 font-semibold">
+                  <span className="inline-flex h-[1.5rem] w-[1.5rem] flex-none items-center justify-center rounded bg-fill text-13 font-semibold">
                     {idx + 1}
                   </span>
                   <span className="flex min-w-0 flex-col items-start [overflow-wrap:anywhere]">
@@ -539,11 +540,11 @@ export function StepOrchestrator({
                     >
                       <ArrowDown />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      className="text-destructive hover:text-destructive"
-                      aria-label={S.remove}
+                    <IconButton
+                      danger
+                      size="sm"
+                      icon={<Trash2 />}
+                      label={S.remove}
                       disabled={requiredBy.has(st.key)}
                       onClick={async () => {
                         if (
@@ -569,9 +570,7 @@ export function StepOrchestrator({
                         const keep = idx < activeIdx ? activeIdx - 1 : activeIdx
                         setSelectedIdx(next.length ? Math.min(keep, next.length - 1) : undefined)
                       }}
-                    >
-                      <Trash2 />
-                    </Button>
+                    />
                   </div>
                 )}
               </div>

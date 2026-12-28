@@ -127,7 +127,7 @@ export function Registry({ inspect }: { inspect: ReturnType<typeof useRegistry> 
                   key: 'name',
                   title: INS.cols.name,
                   ellipsis: true,
-                  render: (_, r) => <span className="font-semibold">{r.name}</span>,
+                  render: (_, r) => <span className="font-medium">{r.name}</span>,
                 },
                 {
                   key: 'addr',

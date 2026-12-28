@@ -37,7 +37,7 @@ it('几个操作排在同一组里，和标题分在两端，不写 size 的按�
   // 三个按钮同一个父元素，这一组是标题的兄弟：两端对齐时不会被拉散到中间
   expect(refresh.parentElement).toBe(create.parentElement)
   expect(exportBtn.parentElement).toBe(create.parentElement)
-  expect(create.parentElement?.parentElement).toBe(heading.parentElement)
+  expect(create.parentElement?.parentElement).toBe(heading.parentElement?.parentElement)
   expect(refresh.className).toContain('h-8')
   expect(create.className).toContain('h-8')
   expect(exportBtn.className).toContain('h-9')

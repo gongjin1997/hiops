@@ -76,7 +76,7 @@ export function EnvAppsSection({ envId, scope }: { envId: string; scope?: string
     {
       key: 'name',
       title: AP.cols.name,
-      render: (_, r) => <span className="font-semibold">{r.name}</span>,
+      render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
     { key: 'slug', title: AP.cols.slug, width: 148, render: (_, r) => <Mono>{r.slug}</Mono> },
     {

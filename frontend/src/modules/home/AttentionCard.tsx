@@ -33,11 +33,9 @@ import {
   Trend,
 } from '@/kit'
 
-const LEAD: Partial<Record<string, string>> = {
-  warning: 'text-warning',
-  error: 'text-destructive',
-  processing: 'text-info',
-  success: 'text-success',
+const LEAD: Record<AttentionRow['tone'], string> = {
+  warning: 'bg-warning-soft text-warning',
+  error: 'bg-destructive-soft text-destructive',
 }
 const H = msg.home.attention
 
@@ -256,10 +254,15 @@ export function AttentionCard({ model: m }: { model: Model }) {
                 : AlertTriangle
             return (
               <li key={row.key} className="flex items-center gap-3 py-2">
-                <Icon
-                  className={cn('size-4 shrink-0', LEAD[row.tone] ?? 'text-muted-foreground')}
+                <span
                   aria-hidden
-                />
+                  className={cn(
+                    'flex size-7 shrink-0 items-center justify-center rounded-md [&_svg]:size-4',
+                    LEAD[row.tone],
+                  )}
+                >
+                  <Icon />
+                </span>
                 {/* 一条一行：左边是什么事，右边是哪一类、什么时候；手机上右边的换到第二行 */}
                 <div
                   title={row.title}

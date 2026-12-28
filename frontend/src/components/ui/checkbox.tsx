@@ -10,7 +10,7 @@ export const Checkbox = React.forwardRef<
   <CheckboxPrimitive.Root
     ref={ref}
     className={cn(
-      "peer relative size-4 shrink-0 rounded-[4px] border border-input bg-card transition-colors after:absolute after:-inset-2.5 after:content-[''] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-primary data-[state=indeterminate]:border-primary data-[state=checked]:bg-primary data-[state=indeterminate]:bg-primary data-[state=checked]:text-primary-foreground data-[state=indeterminate]:text-primary-foreground disabled:data-[state=checked]:border-foreground/30 disabled:data-[state=checked]:bg-foreground/30 disabled:data-[state=checked]:opacity-100",
+      "peer relative size-4 shrink-0 rounded-[4px] border border-control bg-card transition-colors after:absolute after:-inset-2.5 after:content-[''] hover:border-foreground/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-card disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-control aria-[invalid=true]:border-destructive data-[state=checked]:border-check data-[state=indeterminate]:border-check data-[state=checked]:bg-check data-[state=indeterminate]:bg-check data-[state=checked]:text-check-foreground data-[state=indeterminate]:text-check-foreground disabled:data-[state=checked]:border-foreground/30 disabled:data-[state=checked]:bg-foreground/30 disabled:data-[state=checked]:opacity-100",
       className,
     )}
     {...props}

@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useMe, usePermissions } from '@/lib/auth'
-import { useListState } from '@/lib/list'
+import { hueOf } from '@/lib/kind'
+import { useListState, localPage } from '@/lib/list'
 import { labelOf } from '@/lib/status'
 import { errorText, useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
@@ -19,6 +20,7 @@ import {
 import { AccountStatus } from '../sections/AccountStatus'
 import { accountDisplayStatus } from '../util'
 import {
+  Avatar,
   Button,
   type Column,
   DataTable,
@@ -105,7 +107,12 @@ export function UsersPage() {
       key: 'name',
       title: U.cols.name,
       render: (_, r) => (
-        <NameLink to={`/console/admin/users/${enc(r.id)}/profile`}>{r.name}</NameLink>
+        <NameLink
+          icon={<Avatar name={r.name} size="xs" />}
+          to={`/console/admin/users/${enc(r.id)}/profile`}
+        >
+          {r.name}
+        </NameLink>
       ),
     },
     {
@@ -124,13 +131,18 @@ export function UsersPage() {
       key: 'source',
       title: U.cols.source,
       width: 108,
-      render: (_, r) => <Tag>{labelOf(U.sources, r.credentialType, 'admin.userSource')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('account', r.credentialType)}>
+          {labelOf(U.sources, r.credentialType, 'admin.userSource')}
+        </Tag>
+      ),
     },
     {
       key: 'isAdmin',
       title: U.cols.isAdmin,
       width: 120,
-      render: (_, r) => (r.isAdmin ? <Tag>{U.platformAdmin}</Tag> : U.member),
+      render: (_, r) =>
+        r.isAdmin ? <Tag hue={hueOf('level', 'admin')}>{U.platformAdmin}</Tag> : U.member,
     },
     ...(canWrite
       ? [
@@ -214,7 +226,7 @@ export function UsersPage() {
         id="admin.users"
         rowKey={(r) => r.id}
         columns={columns}
-        data={rows}
+        {...localPage(list, rows)}
         query={accounts}
         empty={
           list.filtered

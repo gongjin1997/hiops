@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 const overlayClass =
   'fixed inset-0 z-50 bg-overlay data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0'
 const closeClass =
-  'absolute right-3 top-3 z-10 flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40'
+  'absolute right-3 top-3 z-10 flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-fill hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
 /** 能填的字段：输入框、多行文本、下拉、编辑器、已选中的单选项；按钮和开关不算，禁用和只读的跳过。 */
 const FIELD =

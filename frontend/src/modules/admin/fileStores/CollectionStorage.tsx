@@ -95,6 +95,7 @@ export function CollectionStorage({ env, name, access, standalone }: Props) {
       {standalone && <StorageCrumbs name={name} />}
       <div className="flex flex-col gap-4">
         <SectionTitle
+          topic="upload"
           extra={
             issue ? (
               <Button

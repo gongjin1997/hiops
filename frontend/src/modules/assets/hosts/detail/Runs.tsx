@@ -14,6 +14,7 @@ import {
 import { usePermissions } from '@/lib/auth'
 import { executionHref } from '@/lib/executions/links'
 import { formatActorName } from '@/lib/format'
+import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import { type ExecutionRecord, type Host, useHostRuns } from '../../api'
 
@@ -34,7 +35,7 @@ export function Runs({ env, host }: { env: string; host: Host }) {
         return to ? (
           <NameLink to={to}>{r.name}</NameLink>
         ) : (
-          <span className="font-semibold">{r.name}</span>
+          <span className="font-medium">{r.name}</span>
         )
       },
     },
@@ -43,7 +44,9 @@ export function Runs({ env, host }: { env: string; host: Host }) {
       title: R.cols.type,
       width: 124,
       render: (_, r) => (
-        <Tag>{r.typeLabel || labelOf(msg.ops.execType, r.type, 'ops.execType')}</Tag>
+        <Tag hue={hueOf('execution', r.type)}>
+          {r.typeLabel || labelOf(msg.ops.execType, r.type, 'ops.execType')}
+        </Tag>
       ),
     },
     {

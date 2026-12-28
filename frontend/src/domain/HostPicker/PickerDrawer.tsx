@@ -280,7 +280,7 @@ export function PickerDrawer({
           )}
         </div>
         {pasteOpen && (
-          <div className="flex flex-col gap-2 rounded-md bg-muted p-3">
+          <div className="flex flex-col gap-2 rounded-md bg-well p-3">
             <Textarea
               value={paste}
               onChange={(e) => {

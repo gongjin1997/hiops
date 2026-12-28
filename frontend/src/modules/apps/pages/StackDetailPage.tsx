@@ -1,5 +1,6 @@
 // 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
 import { useEffect, useMemo, useState } from 'react'
+import { hueOf } from '@/lib/kind'
 import { useParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -269,7 +270,11 @@ function StackDetail({
       key: 'kind',
       title: D.targetCols.kind,
       width: 84,
-      render: (_, r) => <Tag>{labelOf(D.targetKinds, r.targetKind, 'apps.targetKind')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('target', r.targetKind)}>
+          {labelOf(D.targetKinds, r.targetKind, 'apps.targetKind')}
+        </Tag>
+      ),
     },
     {
       key: 'st',

@@ -4,7 +4,7 @@ import { Link } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { adminApi, adminKeys, useAdminAccounts, useAdminTokens, type AdminTokenView } from '../api'
@@ -70,7 +70,7 @@ export function TokensPage() {
     {
       key: 'name',
       title: TK.cols.name,
-      render: (_, r) => <span className="font-semibold">{r.name}</span>,
+      render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
     {
       key: 'owner',
@@ -84,7 +84,7 @@ export function TokensPage() {
             to={`/console/admin/users/${enc(r.ownerId)}/tokens`}
             title={`${owner.name} (${owner.username})`}
           >
-            <span className="font-semibold">{owner.name}</span> <Hint>{owner.username}</Hint>
+            <span>{owner.name}</span> <Hint>{owner.username}</Hint>
           </Link>
         )
       },
@@ -99,14 +99,14 @@ export function TokensPage() {
       key: 'created',
       title: TK.cols.createdAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 1360,
       render: (_, r) => <Time value={r.createdAt} />,
     },
     {
       key: 'expires',
       title: TK.cols.expiresAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 1090,
       render: (_, r) => <Time value={r.expiresAt} />,
     },
     {
@@ -168,7 +168,7 @@ export function TokensPage() {
       id="admin.tokens"
       rowKey={(r) => r.id}
       columns={columns}
-      data={tokens.isError ? undefined : rows}
+      {...localPage(list, tokens.isError ? undefined : rows)}
       query={tokens}
       empty={
         list.filtered

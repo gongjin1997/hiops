@@ -1,4 +1,4 @@
-// 组件总览里和“对象”有关的几块：对象图标与分类色、统计卡、用量、对象摘要、拖入文件、抽屉表单
+// 组件总览里要成组看的几块：对象图标、分类标签、分节图标、工具栏、统计、用量、对象摘要、拖入文件、抽屉表单
 import { useState } from 'react'
 import { Pencil } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -8,19 +8,23 @@ import {
   FileDrop,
   Form,
   FormEditor,
+  FormSection,
   Hint,
   Input,
   KindIcon,
   KindName,
   KindTag,
   ObjectSummary,
+  OptionCards,
   StatRow,
   StatTile,
   StatusTag,
+  Tag,
   toast,
+  Toolbar,
   UsageBar,
 } from '@/kit'
-import type { Kind } from '@/lib/kind'
+import { type Category, hueOf, type Kind } from '@/lib/kind'
 
 const O = msg.showcase.objects
 const KINDS = Object.keys(msg.kinds) as Kind[]
@@ -66,6 +70,90 @@ export function KindSamples() {
   )
 }
 
+/** 分类标签：同一个取值在哪一页都是同一种颜色，没有登记颜色的是灰的 */
+const CATEGORY_SAMPLES: [Category, Record<string, string>][] = [
+  ['action', msg.delivery.scenario],
+  ['execution', msg.ops.execType],
+  ['method', { GET: 'GET', POST: 'POST', PUT: 'PUT', PATCH: 'PATCH', DELETE: 'DELETE' }],
+  ['level', msg.admin.common.levels],
+]
+
+export function CategorySamples() {
+  return CATEGORY_SAMPLES.map(([category, labels]) => (
+    <div key={category} className={ROW}>
+      {Object.entries(labels).map(([value, label]) => (
+        <Tag key={value} hue={hueOf(category, value)}>
+          {label}
+        </Tag>
+      ))}
+    </div>
+  ))
+}
+
+const SCENARIOS = ['deploy', 'upgrade', 'scaleOut', 'dialingTest', 'rollback'] as const
+
+/** 表单分节和选项卡片的图标 */
+export function TopicSamples() {
+  const [picked, setPicked] = useState<string>('deploy')
+  return (
+    <>
+      <div className="grid gap-x-6 sm:grid-cols-2 lg:grid-cols-3 [&>h3]:col-span-1 [&>h3]:my-2">
+        <FormSection topic="basic">{msg.common.basicInfo}</FormSection>
+        <FormSection topic="condition">{O.condition}</FormSection>
+        <FormSection topic="schedule">{O.schedule}</FormSection>
+      </div>
+      <OptionCards
+        label={O.scenario}
+        value={picked}
+        onChange={setPicked}
+        options={SCENARIOS.map((code) => ({
+          value: code,
+          topic: code,
+          title: msg.delivery.scenario[code],
+        }))}
+      />
+    </>
+  )
+}
+
+/** 列表工具栏：条件先填着，点“查询”才生效；右边写出现在按什么查 */
+export function ToolbarSample() {
+  const [q, setQ] = useState('')
+  const [state, setState] = useState<string>()
+  const [owner, setOwner] = useState('')
+  const [range, setRange] = useState<{ range?: string; from?: string; to?: string }>({})
+  return (
+    <>
+      <Toolbar
+        inset
+        search={{ value: q, onChange: setQ, placeholder: O.search }}
+        filters={[
+          {
+            key: 'state',
+            label: O.state,
+            value: state,
+            onChange: setState,
+            options: [
+              { value: 'online', label: O.online },
+              { value: 'offline', label: O.offline },
+            ],
+          },
+        ]}
+        moreFields={[{ key: 'owner', label: O.owner, value: owner, onChange: setOwner }]}
+        range={{ ...range, range: range.range, onChange: setRange }}
+        onRefresh={() => undefined}
+        actions={<Button>{O.add}</Button>}
+      />
+      <Hint>
+        {O.applied}
+        {[q, state && O[state as 'online' | 'offline'], owner, range.range]
+          .filter(Boolean)
+          .join(msg.common.listSep) || msg.common.empty}
+      </Hint>
+    </>
+  )
+}
+
 export function ObjectSamples() {
   const [only, setOnly] = useState(false)
   return (
@@ -80,6 +168,11 @@ export function ObjectSamples() {
           pressed={only}
           onClick={() => setOnly((v) => !v)}
         />
+      </StatRow>
+      <StatRow area>
+        <StatTile label={O.hosts} value={1286} unit={O.unit} sub={O.sub} to="#" />
+        <StatTile tone="error" label={O.offline} value={3} unit={O.unit} to="#" />
+        <StatTile label={O.mine} value={12} unit={O.unit} />
       </StatRow>
       <div className="grid gap-6 md:grid-cols-2">
         <div className="overflow-hidden rounded-lg border">

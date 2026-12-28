@@ -67,7 +67,7 @@ export function Services({ env, host }: { env: string; host: Host }) {
           title={`${r.application} ${r.version}`}
         >
           <KindIcon kind="service" />
-          <span className="truncate font-semibold">{r.application}</span>
+          <span className="truncate font-medium">{r.application}</span>
           <Hint>
             <Mono>{r.version}</Mono>
           </Hint>

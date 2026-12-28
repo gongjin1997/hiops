@@ -1,5 +1,7 @@
 // 应用部署纯辅助函数：堆栈名生成、批量参数解析、DAG 环检测、事件转日志行（零 UI 依赖）。
+import { msg } from '@/i18n'
 import type { LogLine } from '@/domain/Log/LogViewer'
+import { labelOf, statusOf } from '@/lib/status'
 import type { Target } from '@/api/schema'
 import type { TemplateStep } from './api'
 
@@ -72,8 +74,12 @@ export function eventsToLogLines(events: RawRunEvent[]): LogLine[] {
           : ev.eventType.startsWith('run.')
             ? 'system'
             : 'info'
-    const text = `[#${ev.seq}] [${ev.eventType}/${ev.status}] ${ev.message || ''}`.trim()
-    return { text, level }
+    const event = labelOf(msg.apps.stacks.eventTypes, ev.eventType, 'apps.stackEvent')
+    return {
+      at: ev.createdAt,
+      text: `[${event} · ${statusOf('execution', ev.status).label}] ${ev.message ?? ''}`.trim(),
+      level,
+    }
   })
 }
 

@@ -115,6 +115,8 @@ it('小时按现场时区，区分两类错误和耗时，零在线不同于无�
   const traffic = hourly(report, 'traffic', 'Asia/Shanghai')
   expect(traffic.x).toEqual(['2026-12-21 00:00:00'])
   expect(traffic.series.map((s) => s.data)).toEqual([[11], [2], [3]])
+  // 错误比调用少几个量级，画在下面单独的刻度里
+  expect(traffic.series.map((s) => !!s.lower)).toEqual([false, true, true])
   expect(hourly(report, 'latency', 'UTC').series.map((s) => s.data)).toEqual([[4], [50]])
   expect(hourly(report, 'online', 'UTC').series.map((s) => s.data)).toEqual([[0], [100]])
   expect(hourly(undefined, 'online', 'UTC').x).toEqual([])

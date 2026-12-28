@@ -31,17 +31,16 @@ export function Calendar({
         week: 'mt-1 flex w-full',
         day: 'relative size-9 p-0 text-center text-sm',
         day_button: cn(
-          'size-9 rounded-md font-normal transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/30',
+          'size-9 rounded-md font-normal transition-colors hover:bg-fill active:bg-fill-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
         ),
-        selected:
-          '[&>button]:bg-primary [&>button]:text-primary-foreground [&>button:hover]:bg-primary',
-        today: '[&>button]:font-semibold [&>button]:text-primary',
-        outside: 'text-muted-foreground/50',
+        selected: '[&>button]:bg-check [&>button]:text-check-foreground [&>button:hover]:bg-check',
+        today: '[&>button]:font-semibold [&>button]:shadow-[inset_0_0_0_1px_hsl(var(--control))]',
+        outside: 'text-disabled-foreground',
         disabled:
-          'text-muted-foreground/40 [&>button]:cursor-not-allowed [&>button:hover]:bg-transparent',
-        range_start: 'rounded-l-md bg-primary-soft',
-        range_end: 'rounded-r-md bg-primary-soft',
-        range_middle: 'bg-primary-soft [&>button]:!bg-transparent [&>button]:!text-foreground',
+          'text-disabled-foreground [&>button]:cursor-not-allowed [&>button:hover]:bg-transparent',
+        range_start: 'rounded-l-md bg-selected',
+        range_end: 'rounded-r-md bg-selected',
+        range_middle: 'bg-selected [&>button]:!bg-transparent [&>button]:!text-foreground',
         hidden: 'invisible',
         ...classNames,
       }}

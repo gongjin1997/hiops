@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
 import { middleEllipsis, timeHint } from '@/lib/format'
+import { hueOf } from '@/lib/kind'
 import { useCursorPager, useDisplayedPage } from '@/lib/list'
 import { enc } from '@/lib/request/client'
 import { Link } from '@/lib/router'
@@ -170,7 +171,11 @@ function Plan({
       key: 'tr',
       title: S.occCols.trigger,
       width: 100,
-      render: (_, r) => <Tag>{labelOf(S.triggerKind, r.trigger, 'schedule.trigger')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('trigger', r.trigger)}>
+          {labelOf(S.triggerKind, r.trigger, 'schedule.trigger')}
+        </Tag>
+      ),
     },
     {
       key: 'st',

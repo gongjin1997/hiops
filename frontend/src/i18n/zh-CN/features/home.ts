@@ -67,6 +67,8 @@ export const home = {
     title: '近 14 天执行次数',
     summary: (total: number, done: number) => `共 ${total} 次，成功 ${done} 次`,
     aria: '近 14 天执行次数趋势',
+    failed: '失败',
+    others: '其余',
     emptyTitle: '近 14 天暂无执行记录',
   },
   nodes: {

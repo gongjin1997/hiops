@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from '@/lib/router'
 import { TemplatesPage } from './pages/TemplatesPage'
 import { TemplateEditorPage } from './pages/TemplateEditorPage'
 import { ComponentsPage } from './pages/ComponentsPage'
+import { ComponentEditorPage } from './pages/ComponentEditorPage'
 import { RunGroupsPage } from './pages/RunGroupsPage'
 import { StacksPage } from './pages/StacksPage'
 import { StackCreatePage } from './pages/StackCreatePage'
@@ -11,6 +12,7 @@ import { NotFound, RequirePerm } from '@/kit'
 
 const READ_TPL = ['deploy.template:read']
 const WRITE_TPL = ['deploy.template:write']
+const WRITE_COMPONENT = ['deploy.component:write']
 const READ_STACK = ['deploy.stack:read']
 const EXEC_STACK = ['deploy.stack:execute']
 
@@ -70,6 +72,22 @@ export function Component() {
         element={
           <RequirePerm any={READ_TPL}>
             <ComponentsPage />
+          </RequirePerm>
+        }
+      />
+      <Route
+        path="components/new"
+        element={
+          <RequirePerm any={WRITE_COMPONENT}>
+            <ComponentEditorPage />
+          </RequirePerm>
+        }
+      />
+      <Route
+        path="components/:id/edit"
+        element={
+          <RequirePerm any={WRITE_COMPONENT}>
+            <ComponentEditorPage />
           </RequirePerm>
         }
       />

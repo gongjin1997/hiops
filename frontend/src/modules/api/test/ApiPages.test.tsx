@@ -528,6 +528,7 @@ it('换时段去掉游标：选“全部时间”后不带起止，翻页也不�
   await screen.findByText('bob')
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '时间' }))
   fireEvent.click((await screen.findAllByText('全部时间')).at(-1)!)
+  fireEvent.click(screen.getByRole('button', { name: '查询' }))
   expect(await screen.findByText('alice')).toBeTruthy()
   expect(router.state.location.search).toBe('?range=all')
   page('下一页')
@@ -677,6 +678,7 @@ it('调用结果字典区分 fail（失败）与 error（错误）：列表和�
 
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '调用结果' }))
   fireEvent.click((await screen.findAllByText('失败')).at(-1)!)
+  fireEvent.click(screen.getByRole('button', { name: '查询' }))
   await waitFor(() => expect(router.state.location.search).toBe('?outcome=fail'))
   await waitFor(() => expect(screen.queryByText('err-caller')).toBeNull())
   expect(
@@ -700,6 +702,7 @@ it('调用结果字典区分 fail（失败）与 error（错误）：列表和�
   // 再切结果筛选为 error：必须清游标并精确传 outcome=error
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '调用结果' }))
   fireEvent.click((await screen.findAllByText('错误')).at(-1)!)
+  fireEvent.click(screen.getByRole('button', { name: '查询' }))
   await waitFor(() => expect(router.state.location.search).toBe('?outcome=error'))
   const lastErrReq = requests.filter((u) => u.pathname === `${root}/calls`).at(-1)!
   expect(lastErrReq.searchParams.get('outcome')).toBe('error')

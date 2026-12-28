@@ -53,7 +53,7 @@ function Review({ env, onClose }: { env: string; onClose: () => void }) {
     {
       key: 'host',
       title: R.previewCols.host,
-      render: (_, r) => <span className="font-semibold">{r.hostName}</span>,
+      render: (_, r) => <span className="font-medium">{r.hostName}</span>,
     },
     {
       key: 'rule',

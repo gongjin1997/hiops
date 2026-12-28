@@ -23,6 +23,8 @@ import { errorContent, renderErrorText } from './request-error'
 
 interface BlockProps {
   icon?: React.ReactNode
+  /** 图标圆的颜色：出错偏红，没权限偏黄，其余是燕麦色 */
+  tone?: 'error' | 'warning'
   title: React.ReactNode
   description?: React.ReactNode
   action?: React.ReactNode
@@ -33,9 +35,16 @@ interface BlockProps {
   className?: string
 }
 
+const stateSpot = {
+  plain: 'bg-area text-foreground/70',
+  error: 'bg-destructive-soft text-destructive',
+  warning: 'bg-warning-soft text-warning',
+}
+
 /** 一块区域的状态：图标、标题、一行说明、下一步。在所在区域里居中。 */
 export function BlockState({
   icon,
+  tone,
   title,
   description,
   action,
@@ -54,7 +63,12 @@ export function BlockState({
       )}
     >
       {!compact && (
-        <span className="mb-2 flex size-11 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-5">
+        <span
+          className={cn(
+            'mb-2 flex size-11 items-center justify-center rounded-full [&_svg]:size-5',
+            stateSpot[tone ?? 'plain'],
+          )}
+        >
           {icon ?? <Inbox aria-hidden />}
         </span>
       )}
@@ -74,7 +88,7 @@ export function BlockState({
 }
 
 /** 还没有数据：说明现在没有什么、下一步做什么。 */
-export function EmptyState(props: Omit<BlockProps, 'icon' | 'role'>) {
+export function EmptyState(props: Omit<BlockProps, 'icon' | 'role' | 'tone'>) {
   return <BlockState {...props} />
 }
 
@@ -112,6 +126,7 @@ export function ErrorState({
   return (
     <BlockState
       role="alert"
+      tone="error"
       compact={compact}
       icon={<CircleAlert aria-hidden />}
       title={title ?? msg.common.errors.readFailed}
@@ -138,6 +153,7 @@ export function ForbiddenState({
 }) {
   return (
     <BlockState
+      tone="warning"
       compact={compact}
       icon={<Lock aria-hidden />}
       title={msg.shell.states.forbiddenBlockTitle}
@@ -229,7 +245,18 @@ export function PageState({
         data-page-state={kind}
         className="flex min-h-full flex-col items-center justify-center px-6 py-16 text-center"
       >
-        <span className="mb-4 flex size-14 items-center justify-center rounded-full bg-muted text-muted-foreground [&_svg]:size-6">
+        <span
+          className={cn(
+            'mb-4 flex size-14 items-center justify-center rounded-full [&_svg]:size-6',
+            stateSpot[
+              kind === 'crash' || kind === 'error'
+                ? 'error'
+                : kind === 'forbidden'
+                  ? 'warning'
+                  : 'plain'
+            ],
+          )}
+        >
           {pageIcon[kind]}
         </span>
         <div className="text-lg font-semibold">{title ?? t}</div>

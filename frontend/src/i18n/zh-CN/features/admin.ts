@@ -14,7 +14,7 @@ export const admin = {
     testResultLine: (ok: boolean, message: string, ms: number) =>
       `${ok ? '连接测试通过' : '连接测试失败'}：${message}（${ms} ms）`,
     sourceTag: (label: string, src: string) => `${label}：${src}`,
-    enabled: '已启用',
+    enabled: '启用',
     disabled: '已停用',
     configured: '已设置',
     unconfigured: '未设置',
@@ -428,6 +428,8 @@ export const admin = {
       actions: '操作',
     },
     revokeOne: '下线',
+    revokeOneTitle: (name: string) => `下线“${name}”的这个会话？`,
+    revokeOneBody: '这台设备上的登录会立即失效，需要重新登录。其他会话不受影响。',
     revokeOneDone: '会话已下线',
     noSessions: '当前没有活跃会话',
     noTokens: '该用户暂无访问令牌',

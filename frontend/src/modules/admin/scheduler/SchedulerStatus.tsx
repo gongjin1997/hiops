@@ -127,6 +127,7 @@ export function SchedulerStatus() {
   return (
     <div className="flex flex-col gap-4">
       <SectionTitle
+        topic="schedule"
         extra={
           <>
             {status.data?.generatedAt && (

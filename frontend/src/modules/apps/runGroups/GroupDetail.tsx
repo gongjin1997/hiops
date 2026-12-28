@@ -101,7 +101,7 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
       ) : (
         <Loading />
       )}
-      <FormSection>{T.groupVersions}</FormSection>
+      <FormSection topic="versions">{T.groupVersions}</FormSection>
       <DataTable<GroupVersion>
         variant="inset"
         columns={columns}

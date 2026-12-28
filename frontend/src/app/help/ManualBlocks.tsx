@@ -13,7 +13,7 @@ function renderInline(nodes: InlineNode[], onSelectRef: (ref: string) => void) {
     if (node.type === 'code') {
       return (
         <code
-          className="break-words rounded bg-muted px-1 py-0.5 font-mono text-code text-xs [overflow-wrap:anywhere]"
+          className="break-words rounded bg-well px-1 py-0.5 font-mono text-code text-xs [overflow-wrap:anywhere]"
           key={idx}
         >
           {node.text}
@@ -30,7 +30,7 @@ function renderInline(nodes: InlineNode[], onSelectRef: (ref: string) => void) {
           key={idx}
           type="button"
           onClick={() => onSelectRef(node.href)}
-          className="rounded text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+          className="rounded text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           {node.label}
         </button>
@@ -91,7 +91,7 @@ export function ManualBlocks({
           return (
             <pre
               key={idx}
-              className="m-0 overflow-auto rounded border bg-muted px-4 py-3 font-mono text-xs"
+              className="m-0 overflow-auto rounded border bg-well px-4 py-3 font-mono text-xs"
             >
               <code>{block.text}</code>
             </pre>
@@ -114,7 +114,7 @@ export function ManualBlocks({
         return (
           <div key={idx} className="overflow-x-auto rounded-md border">
             <table className="w-full border-collapse text-13">
-              <thead className="bg-muted text-left">
+              <thead className="bg-well text-left">
                 <tr>
                   {block.headers.map((h, i) => (
                     <th key={i} className="border-b px-3 py-2 font-medium">

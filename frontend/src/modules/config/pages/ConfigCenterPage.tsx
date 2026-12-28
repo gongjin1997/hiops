@@ -14,17 +14,12 @@ import { formatActorName } from '@/lib/format'
 import { useListState } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
-import {
-  configApi,
-  configKeys,
-  useConfigItems,
-  useConfigLabels,
-  type ConfigItem,
-} from '../api'
+import { configApi, configKeys, useConfigItems, useConfigLabels, type ConfigItem } from '../api'
 import { readBatchItems, savedId, writeItem } from '../itemForm'
 import { labelBody, useCatalogEditor, useCatalogSave } from '../catalogForms'
 import M from '../itemFormMessages.json'
-import { compact, parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from '../util'
+import { compact } from '@/lib/utils'
+import { parseKeyValueLines, useDeleteConfirm, useEnvAccess, type ParsedKV } from '../util'
 import {
   Button,
   type Column,
@@ -152,7 +147,7 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
       key: 'group',
       title: T.items.cols.group,
       width: 112,
-      defaultHidden: true,
+      showFrom: 1040,
       render: (_, r) => labelName(r.labelId),
     },
     {
@@ -181,21 +176,21 @@ function ConfigCenterContent({ env, canWrite }: { env: string; canWrite: boolean
       key: 'description',
       title: T.groups.cols.description,
       width: 160,
-      defaultHidden: true,
+      showFrom: 1240,
       render: (_, r) => r.description || msg.common.empty,
     },
     {
       key: 'updatedBy',
       title: T.items.cols.updatedBy,
       width: 116,
-      defaultHidden: true,
+      showFrom: 900,
       render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
     },
     {
       key: 'updatedAt',
       title: T.items.cols.updatedAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 900,
       render: (_, r) => <Time value={r.updatedAt} />,
     },
     // 修订历史在详情里（键就是详情链接）；没有写权限时整列不显示（DESIGN.md「表格」）

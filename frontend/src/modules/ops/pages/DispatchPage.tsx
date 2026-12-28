@@ -1,6 +1,6 @@
 // 文件分发（页面设计「文件分发」，整页表单模式）：向在线主机下发文本或配置文件，经统一执行内核推进并跳至执行详情。
 // 两栏（D25）：左边填写，右边摘要栏写将要写到哪里、权限和属主、内容大小、目标主机在线情况。
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
 import { FolderOpen, Upload } from 'lucide-react'
@@ -15,6 +15,7 @@ import { formatNumber } from '@/lib/format'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useAccountJob } from '../JobAccount'
 import { dispatchOpsFile } from '../api'
+import { readLocalText } from '../localText'
 import { isValidAbsolutePath, parseOctalMode } from '../util'
 import {
   AsideSection,
@@ -30,7 +31,7 @@ import {
   Notice,
   Select,
   Textarea,
-  toast,
+  useErrorFocus,
 } from '@/kit'
 
 const D = msg.ops.dispatch
@@ -63,6 +64,13 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
   const { file, issues, clear } = repo
   const hidden = issues.source === L.denied
   const [reading, setReading] = useState(false)
+  const [localError, setLocalError] = useState('')
+  /** 点过一次“发起分发”以后，没填好的栏位才标红 */
+  const [tried, setTried] = useState(false)
+  const fields = useRef<HTMLDivElement>(null)
+  const showErrors = useErrorFocus(fields)
+  const hostError = tried && !hosts.length ? D.needHosts : issues.hosts
+  const pathError = tried && !isValidAbsolutePath(path) ? D.needPath : issues.path
   const job = useAccountJob(env, {
     dirty:
       !!name ||
@@ -92,10 +100,11 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
   const handleLoadFile = async (file: File | undefined) => {
     if (!file || reading || job.busy || repo.open) return
     setReading(true)
+    setLocalError('')
     try {
-      setContent(await file.text())
-    } catch {
-      void toast.error(L.localFailed)
+      setContent(await readLocalText(file))
+    } catch (error) {
+      setLocalError((error as Error).message)
     } finally {
       setReading(false)
     }
@@ -103,12 +112,9 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
 
   const handleSubmit = async () => {
     if (reading || repo.open || issues.source || (file && !scope)) return
-    if (hosts.length === 0) {
-      void toast.error(D.needHosts)
-      return
-    }
-    if (!isValidAbsolutePath(path)) {
-      void toast.error(D.needPath)
+    if (!hosts.length || !isValidAbsolutePath(path)) {
+      setTried(true)
+      showErrors()
       return
     }
     await job.start(
@@ -137,6 +143,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
 
   return (
     <FormPage
+      fieldsRef={fields}
       actions={
         <>
           <Button variant="outline" onClick={() => navigate(envHref(env, 'ops/runs'))}>
@@ -202,11 +209,12 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
         />
       </Field>
 
-      <Field label={D.hosts} required error={issues.hosts}>
+      <Field label={D.hosts} required error={hostError}>
         <HostPicker
           env={env}
           disabled={job.busy}
           value={hosts}
+          status={hostError ? 'error' : undefined}
           onChange={(v) => {
             setHosts(v)
             clear('hosts')
@@ -218,7 +226,7 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
 
       <div className="grid grid-cols-12 gap-x-6 gap-y-5">
         <div className="col-span-12 min-w-0 lg:col-span-6">
-          <Field label={D.path} required error={issues.path} help={D.pathHelp}>
+          <Field label={D.path} required error={pathError} help={D.pathHelp}>
             <Input
               aria-label={D.path}
               disabled={job.busy}
@@ -320,10 +328,14 @@ function DispatchForm({ env, scope }: { env: string; scope?: string }) {
             disabled={job.busy || reading}
             rows={14}
             value={content}
-            onChange={(e) => setContent(e.target.value)}
+            onChange={(e) => {
+              setContent(e.target.value)
+              setLocalError('')
+            }}
             className="font-mono text-13"
           />
         )}
+        {!file && localError && <Notice type="error">{localError}</Notice>}
         {(issues.source || issues.form) && (
           <Notice type="error">{issues.source || issues.form}</Notice>
         )}

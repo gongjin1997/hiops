@@ -19,8 +19,11 @@ import {
 } from 'lucide-react'
 import { msg } from '@/i18n'
 
+export { type Category, hueOf } from './category'
+export { type Topic, topicOf } from './topic'
+
 /** 分类色。红、黄、绿、主色留给状态和主操作，这里没有。 */
-export type Hue = 'blue' | 'ochre' | 'plum' | 'teal' | 'violet' | 'olive' | 'indigo' | 'rose'
+export type Hue = 'blue' | 'ochre' | 'plum' | 'teal' | 'violet' | 'olive' | 'moss' | 'slate'
 
 /** hue 不写就是中性灰 */
 interface KindInfo {
@@ -34,19 +37,19 @@ const kinds = {
   agent: { icon: Bot, hue: 'teal' },
   none: { icon: Unplug },
   // 业务拓扑的三级
-  business: { icon: Building2, hue: 'indigo' },
+  business: { icon: Building2, hue: 'slate' },
   set: { icon: Layers, hue: 'plum' },
   module: { icon: Boxes, hue: 'teal' },
   // 资源分组
-  enterprise: { icon: Building2, hue: 'indigo' },
+  enterprise: { icon: Building2, hue: 'slate' },
   region: { icon: Globe2, hue: 'ochre' },
-  zone: { icon: Shield, hue: 'rose' },
+  zone: { icon: Shield, hue: 'moss' },
   // 定义
   process: { icon: Activity, hue: 'olive' },
   group: { icon: Filter, hue: 'plum' },
   model: { icon: Shapes, hue: 'violet' },
   service: { icon: Package, hue: 'ochre' },
-  link: { icon: Network, hue: 'indigo' },
+  link: { icon: Network, hue: 'slate' },
   other: { icon: CircleDashed },
 } satisfies Record<string, KindInfo>
 

@@ -231,7 +231,7 @@ export function StacksPage() {
       key: 'svc',
       title: S.cols.service,
       width: 140,
-      defaultHidden: true,
+      showFrom: 1360,
       render: (_, r) => r.serviceName || msg.common.empty,
     },
     {
@@ -244,7 +244,7 @@ export function StacksPage() {
       key: 'by',
       title: S.cols.creator,
       width: 120,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => <Person name={formatActorName(r.createdBy)} />,
     },
     {

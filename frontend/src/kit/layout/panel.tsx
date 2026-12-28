@@ -7,6 +7,8 @@ import { msg } from '@/i18n'
 import { usePhone } from '@/lib/compat/useMedia'
 import { useNavigate } from '@/lib/router'
 import { cn } from '@/lib/utils'
+import type { Topic } from '@/lib/kind'
+import { TopicIcon } from '../display/kind'
 import { StatusDot } from '../display/status'
 import { Loading } from '../feedback/states'
 import { usePaneSize } from './resize'
@@ -70,19 +72,19 @@ export function TabStrip({
             key={t.key}
             value={t.key}
             className={cn(
-              'group/tab relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50 data-[state=active]:text-foreground',
+              'group/tab relative inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:text-foreground',
               size === 'sm' ? 'h-9 text-13' : 'h-12 text-sm',
             )}
           >
             {t.label}
             {t.count !== undefined && (
-              <span className="min-w-5 rounded-full bg-muted px-1.5 text-center text-2xs font-medium tabular-nums leading-[18px] text-muted-foreground group-data-[state=active]/tab:bg-foreground/10 group-data-[state=active]/tab:text-foreground">
+              <span className="min-w-5 rounded-full bg-fill px-1.5 text-center text-2xs font-medium tabular-nums leading-[18px] text-muted-foreground group-data-[state=active]/tab:bg-selected group-data-[state=active]/tab:text-foreground">
                 {t.count > 999 ? '999+' : t.count}
               </span>
             )}
             <span
               aria-hidden
-              className="absolute inset-x-0 bottom-0 h-0.5 scale-x-0 bg-foreground transition-transform duration-200 group-data-[state=active]/tab:scale-x-100"
+              className="absolute inset-x-0 bottom-0 h-0.5 scale-x-0 bg-check transition-transform duration-200 group-data-[state=active]/tab:scale-x-100"
             />
           </TabsPrimitive.Trigger>
         ))}
@@ -192,7 +194,7 @@ export function Panel({
       data-panel={variant}
       className={cn(
         'flex min-w-0 flex-col outline-none',
-        card && 'rounded-xl border bg-card shadow-card',
+        card && 'rounded-xl border bg-card',
         card && padding === 'none' && 'overflow-hidden',
         height === 'fill' &&
           'min-h-[240px] flex-1 basis-0 flow:min-h-0 flow:flex-none flow:basis-auto',
@@ -366,7 +368,7 @@ export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPa
     <div
       key="side"
       data-split-pane="side"
-      className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto bg-muted/40 dark:bg-background/30"
+      className="flex min-h-0 min-w-0 shrink-0 flex-col overflow-auto bg-well/70 dark:bg-background/40"
       style={{ width: size }}
     >
       {side}
@@ -385,7 +387,7 @@ export function SplitPanel({ side, phoneSideLabel, children, ...panel }: SplitPa
     <div
       key="bar"
       {...handle}
-      className="group/bar relative w-px shrink-0 cursor-col-resize bg-border outline-none before:absolute before:inset-y-0 before:-left-1.5 before:w-3 hover:bg-border-strong focus-visible:bg-ring"
+      className="group/bar relative w-px shrink-0 cursor-col-resize bg-border outline-none before:absolute before:inset-y-0 before:-left-1.5 before:w-3 transition-colors hover:bg-control focus-visible:bg-ring"
     />
   )
   return (
@@ -469,24 +471,29 @@ export function LogPane({ children }: { children: React.ReactNode }) {
   )
 }
 
-/** 卡片里的分组标题，右侧可带操作。 */
+/** 卡片里的分组标题，右侧可带操作。topic 是这一节在说什么，标题左边放它的图标色块；同一页的几节要写都写。 */
 export function SectionTitle({
   children,
   extra,
+  topic,
   level = 5,
   id,
 }: {
   children: React.ReactNode
   extra?: React.ReactNode
+  topic?: Topic
   level?: 4 | 5
   id?: string
 }) {
   const Tag = level === 4 ? 'h3' : 'h4'
   return (
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <Tag id={id} className={cn('font-semibold', level === 4 ? 'text-base' : 'text-15')}>
-        {children}
-      </Tag>
+      <span className="flex min-w-0 items-center gap-2.5">
+        {topic && <TopicIcon topic={topic} />}
+        <Tag id={id} className={cn('font-semibold', level === 4 ? 'text-base' : 'text-15')}>
+          {children}
+        </Tag>
+      </span>
       {extra && (
         <div className="flex flex-wrap items-center gap-2">
           <ButtonSizeContext.Provider value="sm">{extra}</ButtonSizeContext.Provider>

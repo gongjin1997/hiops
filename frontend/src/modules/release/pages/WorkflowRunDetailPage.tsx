@@ -17,6 +17,7 @@ import { lastEvent, validRun, waiting } from '../checkpoint/rules'
 import { DecisionDialog } from '../checkpoint/DecisionDialog'
 import L from '../checkpoint/messages.json'
 import { flowEventsToLogLines } from '../util'
+import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import {
   Button,
@@ -148,7 +149,7 @@ function RunDetail({ access }: { access: RunAccess }) {
         return phone ? (
           <span className="flex flex-wrap items-center gap-2">
             <span className="min-w-0 break-all">{key}</span>
-            <Tag>{kind(r)}</Tag>
+            <Tag hue={hueOf('flowStep', r.kind)}>{kind(r)}</Tag>
             {r.releaseId && releaseLink(r.releaseId)}
           </span>
         ) : (
@@ -161,7 +162,7 @@ function RunDetail({ access }: { access: RunAccess }) {
       title: D.stepCols.kind,
       width: 112,
       showFrom: baseWidth,
-      render: (_, r) => <Tag>{kind(r)}</Tag>,
+      render: (_, r) => <Tag hue={hueOf('flowStep', r.kind)}>{kind(r)}</Tag>,
     },
     {
       key: 'st',

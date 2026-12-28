@@ -4,6 +4,7 @@ import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
 import { executionHref } from '@/lib/executions/links'
 import { enc } from '@/lib/request/client'
+import { labelOf } from '@/lib/status'
 import type { ExecutionPage, FailedPrecheckItem, HomeIncident } from './api'
 
 const H = msg.home.attention
@@ -220,11 +221,11 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
       if (inc.state !== 'open') continue
       add({
         key: 'incident:' + inc.id,
-        label: H.kindIncident,
+        label: labelOf(msg.monitor.alerts.kinds, inc.kind, 'monitor.alertKind'),
         tone: 'error',
         title: inc.name,
         at: inc.lastSeen,
-        to: envHref(env, 'monitor/alerts'),
+        to: envHref(env, `monitor/alerts?alert=${inc.id}`),
       })
     }
   }

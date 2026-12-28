@@ -15,6 +15,7 @@ import { ENV_CLASS_TONE, normalizeEnvClass, useEnvironments, type Environment } 
 import { useAction, errorText } from '@/lib/query/action'
 import { broadcastAuthzSync, resetLastPermVersion } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
+import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import {
   accountApi,
@@ -55,6 +56,7 @@ import {
   Status,
   StatusDot,
   StatusTag,
+  Tag,
   Time,
   TIME_WIDTH,
   toast,
@@ -110,7 +112,11 @@ export function AccountPage() {
 function Profile() {
   const envs = useEnvironments()
   const columns: Column<Environment>[] = [
-    { key: 'name', title: T.envName, render: (_, e) => e.name },
+    {
+      key: 'name',
+      title: T.envName,
+      render: (_, e) => <span className="font-medium">{e.name}</span>,
+    },
     {
       key: 'class',
       title: T.envClass,
@@ -128,7 +134,9 @@ function Profile() {
       key: 'level',
       title: T.envLevel,
       width: 160,
-      render: (_, e) => labelOf(T.level, e.role, 'account.level'),
+      render: (_, e) => (
+        <Tag hue={hueOf('level', e.role)}>{labelOf(T.level, e.role, 'account.level')}</Tag>
+      ),
     },
   ]
   return (
@@ -208,7 +216,9 @@ function PasswordBlock({ username }: { username: string }) {
   }
   return (
     <section className="flex flex-col gap-4" aria-labelledby="pw-title">
-      <SectionTitle id="pw-title">{T.password}</SectionTitle>
+      <SectionTitle id="pw-title" topic="auth">
+        {T.password}
+      </SectionTitle>
       <p className="text-muted-foreground">{T.passwordDesc}</p>
       {error && <Notice type="error">{error}</Notice>}
       <Form form={form} requiredMark={false} onFinish={submit}>
@@ -335,6 +345,7 @@ function MfaBlock() {
     <section className="flex flex-col gap-4" aria-labelledby="mfa-title">
       <SectionTitle
         id="mfa-title"
+        topic="mfa"
         extra={
           st && (
             <StatusDot tone={st.enabled ? 'success' : st.required ? 'warning' : 'neutral'}>
@@ -618,7 +629,7 @@ function Sessions() {
       key: 'createdAt',
       title: T.cols.createdAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 900,
       render: (_, r) => <Time value={r.createdAt} />,
     },
     {
@@ -631,7 +642,7 @@ function Sessions() {
       key: 'expiresAt',
       title: T.cols.expiresAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 1080,
       render: (_, r) => <Time value={r.expiresAt} />,
     },
     {
@@ -720,20 +731,20 @@ function Tokens() {
         title: T.cols.name,
         width: 144,
         ellipsis: true,
-        render: (_, r) => <b>{r.name}</b>,
+        render: (_, r) => <span className="font-medium">{r.name}</span>,
       },
       {
         key: 'prefix',
         title: T.cols.prefix,
         width: 176,
-        defaultHidden: true,
+        showFrom: 1080,
         render: (_, r) => <Mono>{r.tokenPrefix}</Mono>,
       },
       {
         key: 'created',
         title: T.cols.tokenCreated,
         width: TIME_WIDTH,
-        defaultHidden: true,
+        showFrom: 900,
         render: (_, r) => <Time value={r.createdAt} />,
       },
       {

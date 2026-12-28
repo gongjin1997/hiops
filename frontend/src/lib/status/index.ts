@@ -98,6 +98,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
     failed: E,
     cancelled: N,
   },
+  switch: { active: S, disabled: N, pending_config: W },
   schedule: { active: S, paused: W, completed: N, cancelled: N },
   scheduleOccurrence: { started: S, skipped: W, blocked: E, pending: N, failed: E },
   nodeJob: {

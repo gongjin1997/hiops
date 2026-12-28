@@ -1,4 +1,4 @@
-import { ChevronDown, ListFilter, RefreshCw, Search } from 'lucide-react'
+import { ChevronDown, ListFilter, RefreshCw, RotateCcw, Search } from 'lucide-react'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
@@ -15,10 +15,13 @@ import { type ActionDef, ActionMenu } from '../overlay/menu'
 import { Drawer } from '../overlay/modal'
 import { Select } from '../select/select'
 import { useBottomBar } from './bottom-bar'
+import { type Conditions, useConditions } from './conditions'
+import { TimeRangeFilter } from './time-range'
 
 /*
- * 工具栏：左边搜索和筛选，右边更新时间、刷新、表格设置和页面级操作。
- * 没有“查询”按钮，筛选立即生效并写进地址。始终一行：放不下的筛选收进“更多筛选”。
+ * 工具栏：左边是条件、“查询”和“重置”，右边是更新时间、刷新、表格设置和页面级操作。
+ * 改条件不会马上查，点“查询”或回车才一起生效并写进地址；“重置”清空条件并立即生效。
+ * 始终一行：放不下的筛选收进“更多筛选”。
  * 勾选了行时左边换成批量操作，这一行的高度和位置不变。
  */
 
@@ -36,13 +39,12 @@ export interface FilterDef {
   required?: boolean
 }
 
-/** 收在“更多筛选”里的自定义条件 */
+/** 总是收在“更多筛选”里的文字条件 */
 export interface MoreField {
   key: string
   label: string
-  /** 条件是否生效，计入按钮上的数字 */
-  active: boolean
-  node: React.ReactNode
+  value: string
+  onChange: (v: string) => void
 }
 
 export interface BatchAction {
@@ -64,10 +66,12 @@ export interface ToolbarProps {
   search?: { value: string; onChange: (v: string) => void; placeholder: string; width?: number }
   /** 按顺序排，放不下的收进“更多筛选” */
   filters?: FilterDef[]
-  moreFilters?: React.ReactNode
-  /** 总是收在“更多筛选”里的条件 */
   moreFields?: MoreField[]
+  /** 时间范围，排在筛选后面 */
+  range?: React.ComponentProps<typeof TimeRangeFilter>
+  /** 有条件在生效；不写就看各个条件有没有值 */
   filtered?: boolean
+  /** 不写就逐个清空条件 */
   onReset?: () => void
   /** 数据最后更新时间（毫秒） */
   updatedAt?: number
@@ -77,20 +81,20 @@ export interface ToolbarProps {
   tools?: React.ReactNode
   /** 页面级操作，主按钮在最右 */
   actions?: React.ReactNode
-  /** 筛选后面的其他控件（时间范围等） */
+  /** 条件后面的其他内容（所在目录等） */
   children?: React.ReactNode
   batch?: ToolbarBatch
   inset?: boolean
 }
 
-const SEARCH_WIDTH = 256
+const SEARCH_WIDTH = 240
 const FILTER_WIDTH = 140
 const MORE_WIDTH = 124
 const GAP = 8
 /** “更新于 14:32:08”加上它右边的间距 */
 const UPDATED_WIDTH = 104
 
-/** 搜索框：回车或停止输入 300 毫秒后生效；输入法还在组字时不触发。 */
+/** 边输边找的搜索框：选对象的弹窗、左栏列表用。列表页的条件用工具栏，点“查询”才生效。 */
 export function SearchInput({
   value,
   onChange,
@@ -149,7 +153,50 @@ export function SearchInput({
   )
 }
 
-/** 下拉筛选：没选时写字段名，选中后写“状态：进行中”，选中即生效。 */
+/** 工具栏里的关键字：只改草稿，回车等于点“查询”；按 ↓ 直接到第一行，不用一路按 Tab。 */
+function KeywordInput({
+  value,
+  onChange,
+  placeholder,
+  width = SEARCH_WIDTH,
+  onSubmit,
+}: {
+  value: string
+  onChange: (v: string) => void
+  placeholder: string
+  width?: number | '100%'
+  onSubmit: () => void
+}) {
+  return (
+    <Input
+      size="sm"
+      type="search"
+      enterKeyHint="search"
+      style={{ width }}
+      // 先折叠筛选；没有可折叠的了，搜索框再缩窄，不压到右边的按钮
+      wrapperClassName={width === '100%' ? 'shrink-0' : 'min-w-28 shrink'}
+      className="[&::-webkit-search-cancel-button]:hidden"
+      leading={<Search aria-hidden />}
+      clearable
+      value={value}
+      placeholder={placeholder}
+      aria-label={placeholder}
+      onChange={(e) => onChange(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key !== 'ArrowDown') return
+        const row = e.currentTarget
+          .closest('[data-table-frame]')
+          ?.querySelector<HTMLElement>('tbody a[href], tbody td button:not([role="checkbox"])')
+        if (!row) return
+        e.preventDefault()
+        row.focus()
+      }}
+      onEnter={onSubmit}
+    />
+  )
+}
+
+/** 下拉筛选：没选时写字段名，选中后写“状态：进行中”。 */
 export function FilterSelect({
   label,
   options,
@@ -186,7 +233,7 @@ export function FilterSelect({
 function CountDot({ n }: { n: number }) {
   if (!n) return null
   return (
-    <span className="min-w-[18px] rounded-full bg-primary px-1 text-center text-2xs font-semibold tabular-nums leading-[18px] text-primary-foreground">
+    <span className="min-w-[18px] rounded-full bg-selected px-1 text-center text-2xs font-semibold tabular-nums leading-[18px]">
       {n}
     </span>
   )
@@ -201,7 +248,70 @@ function FilterRow({ label, children }: { label: string; children: React.ReactNo
   )
 }
 
-function FilterFields({ filters, fields }: { filters: FilterDef[]; fields: MoreField[] }) {
+/** 改了还没查：按钮角上的小圆点 */
+const DirtyDot = () => (
+  <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-full bg-primary" />
+)
+
+/** “查询”和“重置”。compact：手机上“查询”只留图标，“重置”用得上时才出现。 */
+function QueryButtons({
+  conditions,
+  compact,
+  onReset,
+}: {
+  conditions: Conditions
+  compact?: boolean
+  onReset?: () => void
+}) {
+  const { dirty, resettable, submit, reset } = conditions
+  const hint = React.useId()
+  return (
+    <>
+      <Button
+        variant="outline"
+        size={compact ? 'icon-sm' : 'sm'}
+        className="relative shrink-0"
+        aria-label={compact ? msg.common.query : undefined}
+        aria-describedby={dirty ? hint : undefined}
+        onClick={submit}
+      >
+        <Search aria-hidden />
+        {!compact && msg.common.query}
+        {dirty && <DirtyDot />}
+      </Button>
+      {dirty && (
+        <span hidden id={hint}>
+          {msg.common.queryDirty}
+        </span>
+      )}
+      {(!compact || resettable) && (
+        <Button
+          variant="quiet"
+          size="sm"
+          className="shrink-0"
+          disabled={!resettable}
+          onClick={() => {
+            reset()
+            onReset?.()
+          }}
+        >
+          <RotateCcw aria-hidden />
+          {msg.common.reset}
+        </Button>
+      )}
+    </>
+  )
+}
+
+function FilterFields({
+  filters,
+  fields,
+  onSubmit,
+}: {
+  filters: FilterDef[]
+  fields: MoreField[]
+  onSubmit: () => void
+}) {
   return (
     <>
       {filters.map(({ key, ...f }) => (
@@ -211,28 +321,60 @@ function FilterFields({ filters, fields }: { filters: FilterDef[]; fields: MoreF
       ))}
       {fields.map((f) => (
         <FilterRow key={f.key} label={f.label}>
-          {f.node}
+          <Input
+            clearable
+            value={f.value}
+            aria-label={f.label}
+            onChange={(e) => f.onChange(e.target.value)}
+            onEnter={onSubmit}
+          />
         </FilterRow>
       ))}
     </>
   )
 }
-const activeCount = (filters: FilterDef[], fields: MoreField[]) =>
-  filters.filter((f) => f.value).length + fields.filter((f) => f.active).length
+/** 按钮上的数字：收起来的条件里有几个在生效（不算还没查的草稿） */
+const activeCount = (props: ToolbarProps, filters: FilterDef[]) =>
+  (props.filters ?? []).filter((f) => f.value && filters.some((x) => x.key === f.key)).length +
+  (props.moreFields ?? []).filter((f) => f.value).length
 
-/** “更多筛选”：按钮上的数字是其中已经选了几个。 */
-function MoreFilters({ filters, fields }: { filters: FilterDef[]; fields: MoreField[] }) {
+const conditionKeys = (filters: FilterDef[], fields: MoreField[]) => [
+  ...filters.map((f) => `filter.${f.key}`),
+  ...fields.map((f) => `more.${f.key}`),
+]
+
+/** “更多筛选”：里面的条件和外面的一样，点“查询”才生效。 */
+function MoreFilters({
+  filters,
+  count,
+  conditions,
+}: {
+  filters: FilterDef[]
+  count: number
+  conditions: Conditions
+}) {
+  const [open, setOpen] = React.useState(false)
+  const fields = conditions.moreFields
+  const submit = () => {
+    conditions.submit()
+    setOpen(false)
+  }
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" size="sm">
+        <Button variant="outline" size="sm" className="relative">
           <ListFilter aria-hidden />
           {msg.common.moreFilters}
-          <CountDot n={activeCount(filters, fields)} />
+          <CountDot n={count} />
+          {conditions.dirtyIn(conditionKeys(filters, fields)) && <DirtyDot />}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="flex w-72 flex-col gap-3">
-        <FilterFields filters={filters} fields={fields} />
+        <FilterFields filters={filters} fields={fields} onSubmit={submit} />
+        <Button className="mt-1" onClick={submit}>
+          <Search aria-hidden />
+          {msg.common.query}
+        </Button>
       </PopoverContent>
     </Popover>
   )
@@ -384,48 +526,45 @@ function BatchGroup({
 }
 
 /** 手机上：一行搜索和“筛选”按钮，条件全部放进从底部升起的面板；页面级操作放到屏幕底部，拇指够得着。 */
-function PhoneToolbar({
-  search,
-  filters = [],
-  moreFilters,
-  moreFields = [],
-  filtered,
-  onReset,
-  onRefresh,
-  refreshing,
-  tools,
-  actions,
-  children,
-  inset,
-}: ToolbarProps) {
+function PhoneToolbar(props: ToolbarProps) {
+  const { onRefresh, refreshing, tools, actions, children, inset } = props
+  const conditions = useConditions(props)
+  const { search, filters, moreFields, range } = conditions
   const [open, setOpen] = React.useState(false)
   const bottom = useBottomBar(!!actions && !inset)
-  const hasPanel = filters.length > 0 || moreFields.length > 0 || React.Children.count(children) > 0
+  const inPanel = filters.length > 0 || moreFields.length > 0 || !!range
+  const hasPanel = inPanel || React.Children.count(children) > 0
+  const submit = () => {
+    conditions.submit()
+    setOpen(false)
+  }
   return (
     <div role="toolbar" className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-3">
       {search && (
         <div className="min-w-32 flex-1">
-          <SearchInput {...search} width="100%" />
+          <KeywordInput {...search} width="100%" onSubmit={conditions.submit} />
         </div>
       )}
       {hasPanel && (
-        <Button variant="outline" size="sm" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+        <Button
+          variant="outline"
+          size="sm"
+          className="relative"
+          aria-haspopup="dialog"
+          onClick={() => setOpen(true)}
+        >
           <ListFilter aria-hidden />
           {msg.common.filter}
-          <CountDot n={activeCount(filters, moreFields)} />
+          <CountDot n={activeCount(props, filters)} />
+          {conditions.dirtyIn([...conditionKeys(filters, moreFields), 'range']) && <DirtyDot />}
         </Button>
       )}
-      {moreFilters}
+      {search && <QueryButtons conditions={conditions} compact />}
       {(onRefresh || tools) && (
         <span className="ml-auto flex items-center gap-0.5">
           {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
           {tools}
         </span>
-      )}
-      {filtered && onReset && !hasPanel && (
-        <Button variant="quiet" size="sm" onClick={onReset}>
-          {msg.common.reset}
-        </Button>
       )}
       {actions && !bottom && <span className="flex w-full flex-wrap gap-2">{actions}</span>}
       {actions &&
@@ -448,19 +587,26 @@ function PhoneToolbar({
           onClose={() => setOpen(false)}
           bodyClassName="flex flex-col gap-4"
           footer={
-            <>
-              {onReset && (
-                <Button variant="outline" className="flex-1" disabled={!filtered} onClick={onReset}>
+            inPanel && (
+              <>
+                <Button
+                  variant="outline"
+                  className="flex-1"
+                  disabled={!conditions.resettable}
+                  onClick={conditions.reset}
+                >
                   {msg.common.reset}
                 </Button>
-              )}
-              <Button className="flex-1" onClick={() => setOpen(false)}>
-                {msg.common.filterDone}
-              </Button>
-            </>
+                <Button className="flex-1" onClick={submit}>
+                  <Search aria-hidden />
+                  {msg.common.query}
+                </Button>
+              </>
+            )
           }
         >
-          <FilterFields filters={filters} fields={moreFields} />
+          <FilterFields filters={filters} fields={moreFields} onSubmit={submit} />
+          {range && <TimeRangeFilter {...range} />}
           {children}
         </Drawer>
       )}
@@ -477,23 +623,10 @@ export function Toolbar(props: ToolbarProps) {
   )
 }
 
-function WideToolbar({
-  search,
-  filters = [],
-  moreFilters,
-  moreFields = [],
-  filtered,
-  onReset,
-  updatedAt,
-  onRefresh,
-  refreshing,
-  tools,
-  actions,
-  children,
-  batch,
-  inset,
-  phone,
-}: ToolbarProps & { phone: boolean }) {
+function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
+  const { updatedAt, onRefresh, refreshing, tools, actions, children, batch, inset } = props
+  const conditions = useConditions(props)
+  const { search, filters, moreFields, range } = conditions
   const bar = React.useRef<HTMLDivElement>(null)
   const left = React.useRef<HTMLDivElement>(null)
   const right = React.useRef<HTMLDivElement>(null)
@@ -513,9 +646,9 @@ function WideToolbar({
   React.useLayoutEffect(() => {
     shownTime.current = showTime
   })
-  // 只有一个下拉，或页面自带“更多筛选”时不收，收起来只会多出一个按钮
+  // 只有一个下拉时不收，收起来只会多出一个按钮
   const inline = phone
-    ? filters.length <= 1 || moreFilters
+    ? filters.length <= 1
       ? filters.length
       : 0
     : width
@@ -546,7 +679,7 @@ function WideToolbar({
                 data-natural={search.width ?? SEARCH_WIDTH}
                 className="flex min-w-28 flex-[0_1_auto]"
               >
-                <SearchInput {...search} />
+                <KeywordInput {...search} onSubmit={conditions.submit} />
               </span>
             )}
             {filters.slice(0, inline).map(({ key, ...f }) => (
@@ -556,16 +689,24 @@ function WideToolbar({
             ))}
             {(folded.length > 0 || moreFields.length > 0) && (
               <span data-fold="" className="shrink-0">
-                <MoreFilters filters={folded} fields={moreFields} />
+                <MoreFilters
+                  filters={folded}
+                  count={activeCount(props, folded)}
+                  conditions={conditions}
+                />
               </span>
             )}
-            {moreFilters}
-            {children}
-            {filtered && onReset && (
-              <Button variant="quiet" size="sm" onClick={onReset}>
-                {msg.common.reset}
-              </Button>
+            {range && <TimeRangeFilter {...range} />}
+            {conditions.any && (
+              <QueryButtons
+                conditions={conditions}
+                // “重置”点完就不可用了，焦点交给搜索框，接着输下一个
+                onReset={() =>
+                  left.current?.querySelector<HTMLElement>('input[type="search"]')?.focus()
+                }
+              />
             )}
+            {children}
           </>
         )}
       </div>

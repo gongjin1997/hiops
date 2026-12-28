@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@/lib/router'
+import { hueOf } from '@/lib/kind'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -141,7 +142,12 @@ function ChannelSection({ model, list, statusError, userId }: Props & { userId: 
         </NameLink>
       ),
     },
-    { key: 'kind', title: N.kind, width: 136, render: (_, c) => <Tag>{F.kinds[c.kind]}</Tag> },
+    {
+      key: 'kind',
+      title: N.kind,
+      width: 136,
+      render: (_, c) => <Tag hue={hueOf('channel', c.kind)}>{F.kinds[c.kind]}</Tag>,
+    },
     { key: 'purposes', width: 112, title: N.purposes, render: (_, c) => purposeText(c.purposes) },
     {
       key: 'status',
@@ -154,7 +160,7 @@ function ChannelSection({ model, list, statusError, userId }: Props & { userId: 
     },
     {
       key: 'time',
-      defaultHidden: true,
+      showFrom: 1080,
       width: TIME_WIDTH,
       title: C.lastTestedAt,
       render: (_, c) => {

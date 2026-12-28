@@ -1,6 +1,7 @@
 // 接口列表（页面设计「接口列表」，主从模式）：左栏按上游服务分组，右栏为接口规则表格；新建/编辑用 720 宽抽屉，全表单无 JSON 编辑（R1）。
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
+import { hueOf } from '@/lib/kind'
 import { isApiError } from '@/lib/request/errors'
 import { Link, useSearchParams } from '@/lib/router'
 import { labels, hasTag, tagInput, trimTag, validTag } from '../tags/value'
@@ -14,7 +15,7 @@ import { BatchTable } from '../batch/BatchTable'
 import { readRules, session, useRuleList, type Session } from '../batch/session'
 import L from '../batch/messages.json'
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { ParameterFields } from './ParameterFields'
 import { queryTags, ruleParameters } from '../gatewayFields'
@@ -47,7 +48,7 @@ import {
   Select,
   SideList,
   SplitPanel,
-  StatusDot,
+  Status,
   Switch,
   Tag,
   Textarea,
@@ -149,8 +150,6 @@ function Rules({ access }: { access: Session }) {
       )
     })
   }, [all, selectedGroup, list.filters, list.q, badTag, rules.error, filtered.error, filtered.data])
-  const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)))
-  const paged = rows.slice((page - 1) * list.pageSize, page * list.pageSize)
 
   const remove = useAction((id: string) => gatewayApi.deleteRule(env, id), {
     success: R.deleted,
@@ -173,7 +172,7 @@ function Rules({ access }: { access: Session }) {
       key: 'app',
       title: R.form.app,
       width: 116,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => <Mono>{r.appId || msg.common.empty}</Mono>,
     },
     {
@@ -193,7 +192,7 @@ function Rules({ access }: { access: Session }) {
       title: R.cols.method,
       width: 80,
       render: (_, r) => (
-        <Tag>
+        <Tag hue={hueOf('method', r.method)}>
           <Mono>{r.method}</Mono>
         </Tag>
       ),
@@ -213,7 +212,7 @@ function Rules({ access }: { access: Session }) {
       key: 'upstream',
       title: R.cols.upstream,
       width: 140,
-      defaultHidden: true,
+      showFrom: 900,
       render: (_, r) => {
         const alias = r.upstreamAlias || r.service
         return alias ? (upstreamMap.get(alias) ?? alias) : r.routerUrl || msg.common.empty
@@ -235,24 +234,24 @@ function Rules({ access }: { access: Session }) {
       key: 'auth',
       title: R.cols.auth,
       width: 96,
-      defaultHidden: true,
-      render: (_, r) => (r.needAuthorize ? <Tag>{R.authRequired}</Tag> : <Tag>{R.authOpen}</Tag>),
+      showFrom: 1040,
+      render: (_, r) => (
+        <Tag hue={hueOf('auth', r.needAuthorize ? 'required' : 'open')}>
+          {r.needAuthorize ? R.authRequired : R.authOpen}
+        </Tag>
+      ),
     },
     {
       key: 'status',
       title: R.cols.status,
       width: 88,
-      render: (_, r) => (
-        <StatusDot tone={r.enabled ? 'success' : 'neutral'}>
-          {r.enabled ? A.common.enabled : A.common.disabled}
-        </StatusDot>
-      ),
+      render: (_, r) => <Status domain="switch" value={r.enabled ? 'active' : 'disabled'} />,
     },
     {
       key: 'updatedAt',
       title: R.cols.updatedAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 1360,
       render: (_, r) => <Time value={r.updatedAt} />,
     },
     ...(canWrite
@@ -372,17 +371,13 @@ function Rules({ access }: { access: Session }) {
           matches={rows}
           columns={columns}
           rowKey={(r) => r.id}
-          data={query.data && !query.error ? paged : undefined}
+          {...localPage(list, query.data && !query.error ? rows : undefined)}
           query={{
             isLoading: query.isLoading,
             isFetching: refreshing,
             error: query.error,
             refetch: query.refetch,
           }}
-          total={rows.length}
-          page={page}
-          pageSize={list.pageSize}
-          onPageChange={(p, ps) => list.setPage(p, ps)}
           empty={{
             title: R.emptyTitle,
             description: R.emptyDesc,
@@ -521,7 +516,7 @@ function RuleDrawer({
           needAuthorize: rule?.needAuthorize ?? false,
         }}
       >
-        <FormSection>{R.form.secBasic}</FormSection>
+        <FormSection topic="basic">{R.form.secBasic}</FormSection>
         {!upstreams.isLoading && upstreamList.length === 0 && (
           <Notice type="warning">
             {R.form.upstreamEmptyHint}{' '}
@@ -633,7 +628,7 @@ function RuleDrawer({
         <Form.Item name="description" label={R.form.description}>
           <Textarea autoResize={{ minRows: 2, maxRows: 4 }} maxLength={512} />
         </Form.Item>
-        <FormSection>{R.form.secParams}</FormSection>
+        <FormSection topic="params">{R.form.secParams}</FormSection>
         <Form.Item name="queryKeys" label={R.form.queryKeys}>
           <Select
             multiple
@@ -673,7 +668,7 @@ function RuleDrawer({
             </>
           )}
         </Form.List>
-        <FormSection>{R.form.secLimit}</FormSection>
+        <FormSection topic="limit">{R.form.secLimit}</FormSection>
         <Form.Item name="isLimit" label={R.form.isLimit} valuePropName="checked">
           <Switch />
         </Form.Item>
@@ -696,7 +691,7 @@ function RuleDrawer({
             </div>
           </div>
         )}
-        <FormSection>{R.form.secAuth}</FormSection>
+        <FormSection topic="auth">{R.form.secAuth}</FormSection>
         <Form.Item name="needAuthorize" label={R.form.needAuthorize} valuePropName="checked">
           <Switch />
         </Form.Item>

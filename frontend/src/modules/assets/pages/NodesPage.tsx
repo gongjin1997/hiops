@@ -21,7 +21,7 @@ import {
 } from '@/kit'
 import { useNavigation } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { enc } from '@/lib/request/client'
 import { useNavigate, useSearchParams } from '@/lib/router'
 import { statusOptions } from '@/lib/status'
@@ -174,7 +174,6 @@ function NodeList({ env }: { env: string }) {
       </>
     ),
   }
-  const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)))
 
   return (
     <>
@@ -193,11 +192,7 @@ function NodeList({ env }: { env: string }) {
           toolbar={toolbar}
           rowKey={(r) => r.id}
           columns={columns}
-          data={rows.slice((page - 1) * list.pageSize, page * list.pageSize)}
-          total={rows.length}
-          page={page}
-          pageSize={list.pageSize}
-          onPageChange={list.setPage}
+          {...localPage(list, rows)}
           query={nodes}
           empty={{ title: A.empty, description: A.emptyDesc }}
           noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}

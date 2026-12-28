@@ -47,16 +47,18 @@ export function Pagination({
     const next = Math.min(count, Math.max(1, n))
     if (next !== page) onChange(next, pageSize)
   }
-  const step = (label: string, to: number, icon: React.ReactNode) => (
+  /** 上一页、下一页带文字；手机上只留箭头 */
+  const step = (label: string, to: number, before?: React.ReactNode, after?: React.ReactNode) => (
     <Button
-      variant="quiet"
-      size="icon-sm"
+      variant="outline"
+      size={simple ? 'icon-sm' : 'sm'}
       aria-label={label}
-      title={label}
       disabled={disabled || to < 1 || to > count}
       onClick={() => go(to)}
     >
-      {icon}
+      {before}
+      {!simple && label}
+      {after}
     </Button>
   )
   return (
@@ -79,8 +81,8 @@ export function Pagination({
           onChange={(n) => onChange(1, n)}
         />
       )}
-      <div className="flex items-center gap-0.5">
-        {step(msg.common.prevPage, page - 1, <ChevronLeft aria-hidden />)}
+      <div className="flex items-center gap-1">
+        {step(T.prevPage, page - 1, <ChevronLeft aria-hidden />)}
         {simple ? (
           <span className="px-1.5 tabular-nums">
             {page} / {count}
@@ -104,10 +106,10 @@ export function Pagination({
                 aria-current={n === page ? 'page' : undefined}
                 onClick={() => go(n)}
                 className={cn(
-                  'h-8 min-w-8 rounded-md px-1.5 tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring/50',
+                  'h-8 min-w-8 rounded-md px-1.5 tabular-nums outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring',
                   n === page
-                    ? 'bg-accent font-semibold text-foreground'
-                    : 'text-muted-foreground hover:bg-accent/70 hover:text-foreground',
+                    ? 'bg-selected font-semibold text-foreground'
+                    : 'text-muted-foreground hover:bg-fill hover:text-foreground active:bg-fill-hover',
                 )}
               >
                 {n}
@@ -115,9 +117,10 @@ export function Pagination({
             ),
           )
         )}
-        {step(msg.common.nextPage, page + 1, <ChevronRight aria-hidden />)}
+        {step(T.nextPage, page + 1, undefined, <ChevronRight aria-hidden />)}
       </div>
-      {!simple && count > 20 && (
+      {/* 页码露不全时才需要跳页 */}
+      {!simple && count > 7 && (
         <label className="flex items-center gap-2 text-muted-foreground">
           {T.jumpTo}
           <span className="w-16">
@@ -134,6 +137,7 @@ export function Pagination({
               }}
             />
           </span>
+          {T.jumpUnit}
         </label>
       )}
     </nav>

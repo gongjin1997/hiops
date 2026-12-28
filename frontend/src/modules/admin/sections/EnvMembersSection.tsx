@@ -1,5 +1,6 @@
 // 环境详情 · 成员分区（页面设计「环境管理」）：管理/实施/只读三档级别、添加成员抽屉、调整级别与移除确认、级别说明（P6-15）。
 import { useMemo, useState, type ReactNode } from 'react'
+import { hueOf } from '@/lib/kind'
 import { useParams } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
@@ -12,6 +13,7 @@ import { LevelGuideDrawer } from '../levels/LevelGuide'
 import LG from '../levels/messages.json'
 import { envRoleToLevel, normalizeEnvRole, type EnvLevelRole } from '../util'
 import {
+  Avatar,
   Button,
   type Column,
   ConfirmProvider,
@@ -152,14 +154,21 @@ function Members({ access }: { access: MemberAccess }) {
     {
       key: 'name',
       title: M.cols.name,
-      render: (_, r) => <Person name={r.name} username={r.username} />,
+      render: (_, r) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <Avatar name={r.name} size="xs" />
+          <Person name={r.name} username={r.username} />
+        </span>
+      ),
     },
     {
       key: 'level',
       title: M.cols.level,
       width: 120,
       render: (_, r) => (
-        <Tag>{labelOf(C.levels, normalizeEnvRole(r.role, r.level), 'admin.envLevel')}</Tag>
+        <Tag hue={hueOf('level', normalizeEnvRole(r.role, r.level))}>
+          {labelOf(C.levels, normalizeEnvRole(r.role, r.level), 'admin.envLevel')}
+        </Tag>
       ),
     },
     {

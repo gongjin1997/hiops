@@ -1,6 +1,7 @@
 // 运行指标（页面设计「运行指标」，总览模式）：关键指标卡 + 两列（接口趋势与路由统计、近 14 天执行趋势与现网版本分布）。
 import { lazy, Suspense, useMemo, useState } from 'react'
 
+import { hueOf } from '@/lib/kind'
 import { useNavigate, useSearchParams } from '@/lib/router'
 import T from '../incidentMessages.json'
 import { msg } from '@/i18n'
@@ -135,8 +136,8 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
     {
       key: 'route',
       title: K.routeCols.route,
-      width: 168,
-      render: (_, r) => <span>{formatMetricRoute(r.route)}</span>,
+      ellipsis: true,
+      render: (_, r) => <span title={r.route}>{formatMetricRoute(r.route)}</span>,
     },
     {
       key: 'calls',
@@ -184,7 +185,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
       title: K.versionCols.product,
       width: 120,
       defaultHidden: true,
-      render: (_, r) => <span className="font-semibold">{r.product || msg.common.empty}</span>,
+      render: (_, r) => <span className="font-medium">{r.product || msg.common.empty}</span>,
     },
     {
       key: 'version',
@@ -196,7 +197,11 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
       key: 'kind',
       title: K.versionCols.kind,
       width: 80,
-      render: (_, r) => <Tag>{labelOf(K.targetKinds, r.targetKind, 'monitor.targetKind')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('target', r.targetKind)}>
+          {labelOf(K.targetKinds, r.targetKind, 'monitor.targetKind')}
+        </Tag>
+      ),
     },
     {
       key: 'instances',
@@ -380,7 +385,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                   ariaLabel={apiTitle}
                   kind={apiChart.x.length === 1 ? 'bar' : 'line'}
                   asTable={view === 'table'}
-                  height={144}
+                  height={192}
                 />
               )}
             </div>

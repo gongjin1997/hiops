@@ -249,19 +249,19 @@ it('无权访问时两个列表均不取', async () => {
 it.each([
   ['templates', '模板', '221'],
   ['run-groups', '运行组', '113'],
-])('%s 连续输入跨过搜索防抖与接口回包，光标仍留在同一输入框', async (menu, name, id) => {
+])('%s 连续查询跨过接口回包，光标仍留在同一输入框', async (menu, name, id) => {
   mount('/console/env/a/apps/' + menu + '?pageSize=10')
   await screen.findByText(name + '1')
   const input = screen.getByRole('searchbox', { name: /搜索/ })
   input.focus()
-  fireEvent.change(input, { target: { value: name + id } })
+  search(name + id)
   await screen.findByText('共 1 条')
   expect(screen.getByText(name + id)).toBeTruthy()
   expect(document.activeElement).toBe(input)
-  fireEvent.change(input, { target: { value: name + id + '0' } })
+  search(name + id + '0')
   await screen.findByText('共 0 条')
   expect(document.activeElement).toBe(input)
-  fireEvent.change(input, { target: { value: '' } })
+  search('')
   await screen.findByText(name + '1')
   expect(document.activeElement).toBe(input)
 })

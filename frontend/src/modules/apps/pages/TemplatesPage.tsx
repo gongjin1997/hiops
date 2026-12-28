@@ -1,6 +1,7 @@
 // 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
 import { useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
+import { hueOf } from '@/lib/kind'
 
 import { Plus, Upload } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -230,7 +231,9 @@ function EnvironmentTemplates({ env }: { env: string }) {
       title: T.cols.source,
       width: 112,
       render: (_, r) => (
-        <Tag>{r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}</Tag>
+        <Tag hue={hueOf('source', r.readOnly || r.sourceVersionId ? 'version' : 'local')}>
+          {r.readOnly || r.sourceVersionId ? T.sourceVersion : T.sourceLocal}
+        </Tag>
       ),
     },
     {
@@ -238,7 +241,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
       title: T.cols.steps,
       width: 80,
       align: 'right',
-      defaultHidden: true,
+      showFrom: 1000,
       render: (_, r) => String(r.steps?.length ?? 0),
     },
     {
@@ -254,14 +257,14 @@ function EnvironmentTemplates({ env }: { env: string }) {
       title: T.cols.params,
       width: 88,
       align: 'right',
-      defaultHidden: true,
+      showFrom: 1000,
       render: (_, r) => String(r.parameters?.length ?? 0),
     },
     {
       key: 'updatedByName',
       title: U.title,
       width: 96,
-      defaultHidden: true,
+      showFrom: 1000,
       render: (_, row) => currentUpdater(row),
     },
     {

@@ -85,7 +85,7 @@ export {
   UsageBar,
 } from './display/info'
 export type { DescItem, SegmentPart } from './display/info'
-export { Spinner } from '@/components/ui/misc'
+export { Avatar, Spinner } from '@/components/ui/misc'
 export { Tooltip } from '@/components/ui/tooltip'
 export { type TimelineItem, Timeline } from '@/components/common/timeline'
 export { Steps } from '@/components/common/steps'

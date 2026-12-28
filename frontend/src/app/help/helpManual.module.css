@@ -15,7 +15,7 @@
 }
 
 .article:focus-visible {
-  outline: 2px solid hsl(var(--primary));
+  outline: 2px solid hsl(var(--ring));
   outline-offset: 0.25rem;
   border-radius: calc(var(--radius) - 4px);
 }

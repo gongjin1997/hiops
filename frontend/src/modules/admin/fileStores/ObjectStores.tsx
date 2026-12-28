@@ -237,6 +237,7 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
   return (
     <div className="flex flex-col gap-3">
       <SectionTitle
+        topic="storage"
         extra={
           <div className="flex flex-wrap items-center gap-2">
             {issue ? (
@@ -256,7 +257,11 @@ function Registry({ actor, write }: { actor: string; write: boolean }) {
               />
             )}
             {write && rows && !!options.length && (
-              <Button disabled={blocked} onClick={() => setPanel({ view: false })}>
+              <Button
+                variant="outline"
+                disabled={blocked}
+                onClick={() => setPanel({ view: false })}
+              >
                 <Plus aria-hidden />
                 {L.add}
               </Button>

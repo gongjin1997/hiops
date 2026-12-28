@@ -11,13 +11,16 @@ import { AttentionCard, AttentionTile, useAttention } from '../AttentionCard'
 import { useMe, usePermissions, useNavigation } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
+import { hueOf } from '@/lib/kind'
 import { useMedia } from '@/lib/compat/useMedia'
 import { enc } from '@/lib/request/client'
 import {
   inProgress,
+  projectStageLabel,
   projectStageProgress,
   recentProjects,
   useProjectIndex,
+  useScenarios,
 } from '@/lib/overview/projects'
 import { summarize, useHealth, labels } from '@/lib/overview/health'
 import { useHomeHosts, type HomeProject } from '../api'
@@ -48,6 +51,7 @@ import {
   StatRow,
   StatTile,
   Status,
+  Tag,
   Time,
   TIME_WIDTH,
   Trend,
@@ -85,6 +89,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const canExecRead = perms.has('ops.record:read')
   const overview = useExecutionOverview(env, canObserve)
   const projects = useProjectIndex<HomeProject>(env, [env, 'delivery', 'projects'])
+  const scenarios = useScenarios(env, canDelivery)
   const hosts = useHomeHosts(env, canHosts, scope)
   // 退役的主机不算在健康状态里
   const list = useMemo(
@@ -126,17 +131,24 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
           {
             key: 'scenario',
             title: H.projects.cols.scenario,
-            width: 82,
-            render: (_: unknown, r: HomeProject) => r.scenarioLabel || r.scenario,
+            width: 96,
+            render: (_: unknown, r: HomeProject) => (
+              <Tag hue={hueOf('action', r.scenario)}>{r.scenarioLabel || r.scenario}</Tag>
+            ),
           },
         ]),
     {
       key: 'stage',
       title: H.projects.cols.stage,
-      width: narrowProjects ? 120 : 128,
+      width: 160,
       render: (_, r) => {
-        const st = projectStageProgress(r)
-        return <StageBar total={st.total} done={st.done} failed={st.failed} allOk={st.allOk} />
+        const steps = scenarios.data?.find((sc) => sc.code === r.scenario)?.steps
+        return (
+          <StageBar
+            {...projectStageProgress(r)}
+            stage={projectStageLabel(steps, r.currentStep, r.status)}
+          />
+        )
       },
     },
     {
@@ -159,7 +171,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
 
   return (
     <>
-      <StatRow>
+      <StatRow area>
         <StatTile
           label={H.stats.runningProjects}
           value={active === undefined ? msg.common.empty : formatNumber(active)}
@@ -275,8 +287,9 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
             ) : (
               <div className="relative -mx-2">
                 <MiniBars
-                  values={trend.days.map((d) => d.total)}
+                  values={trend.days}
                   label={H.trend.aria}
+                  legend={[H.trend.failed, H.trend.others]}
                   startLabel={trend.days[0]?.day.slice(5)}
                   endLabel={trend.days.at(-1)?.day.slice(5)}
                 />

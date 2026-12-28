@@ -22,7 +22,7 @@ export function SiteInfo() {
       <PopoverTrigger
         aria-label={label}
         title={label}
-        className="flex h-8 max-w-72 items-center gap-1.5 rounded-md px-2 text-13 text-shell-muted transition-colors hover:bg-shell-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-shell-accent max-sm:hidden"
+        className="flex h-8 max-w-72 items-center gap-1.5 rounded-md px-2 text-13 text-shell-muted transition-colors hover:bg-shell-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-shell-accent max-sm:hidden"
       >
         <Icon
           className={wrong ? 'size-4 shrink-0 text-destructive' : 'size-4 shrink-0'}

@@ -1,7 +1,9 @@
 import { CircleCheck, CircleX, Info, LoaderCircle, TriangleAlert } from 'lucide-react'
 import type * as React from 'react'
+import type { Hue } from '@/lib/kind'
 import { statusOf, type StatusDomain, type Tone } from '@/lib/status'
 import { cn } from '@/lib/utils'
+import { hueSoft } from './hue'
 
 /*
  * 状态怎么显示。颜色和文字都来自状态字典（lib/status），页面不写颜色；文字一律要有，不只靠颜色区分。
@@ -11,13 +13,13 @@ import { cn } from '@/lib/utils'
 const dot: Record<Tone, string> = {
   // 空心：没有结论的状态，和绿、蓝在色弱的人眼里也不会混
   neutral: 'border-[1.5px] border-muted-foreground/70',
-  success: 'bg-[hsl(var(--success-dot))]',
-  warning: 'bg-[hsl(var(--warning-dot))]',
+  success: 'bg-success-dot',
+  warning: 'bg-warning-dot',
   error: 'bg-destructive',
-  processing: 'bg-[hsl(var(--info-dot))]',
+  processing: 'bg-info-dot',
 }
 const soft: Record<Tone, string> = {
-  neutral: 'bg-muted text-foreground/75',
+  neutral: 'bg-fill text-foreground/75',
   success: 'bg-success-soft text-success',
   warning: 'bg-warning-soft text-warning',
   error: 'bg-destructive-soft text-destructive',
@@ -128,15 +130,20 @@ export function StatusBadge({
   return <StatusTag tone={st.tone}>{st.label}</StatusTag>
 }
 
-/** 分类标签：没有好坏之分的属性（类型、来源、架构）。可以带一个移除按钮。 */
+/**
+ * 分类标签：没有好坏之分的属性（类型、来源、架构）。可以带一个移除按钮。
+ * hue 从分类字典取（lib/kind 的 hueOf），同一个取值在哪一页都是同一种颜色；不写就是灰的。
+ */
 export function Tag({
   children,
+  hue,
   onRemove,
   removeLabel,
   className,
   title,
 }: {
   children: React.ReactNode
+  hue?: Hue
   onRemove?: () => void
   removeLabel?: string
   className?: string
@@ -147,7 +154,8 @@ export function Tag({
       title={title}
       data-tag=""
       className={cn(
-        'inline-flex h-[22px] max-w-full items-center gap-0.5 rounded bg-secondary px-1.5 align-middle text-xs text-foreground/80',
+        'inline-flex h-[22px] max-w-full items-center gap-0.5 rounded px-1.5 align-middle text-xs',
+        hue ? hueSoft[hue] : 'bg-tag text-foreground/85',
         onRemove && 'pr-0.5',
         className,
       )}
@@ -157,7 +165,7 @@ export function Tag({
         <button
           type="button"
           aria-label={removeLabel}
-          className="flex size-[18px] shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-foreground/10 hover:text-foreground"
+          className="flex size-[18px] shrink-0 items-center justify-center rounded text-current opacity-70 transition-opacity hover:bg-foreground/10 hover:opacity-100"
           onClick={onRemove}
         >
           <svg viewBox="0 0 12 12" className="size-2.5" aria-hidden>

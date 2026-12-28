@@ -144,7 +144,7 @@ export function EnvSwitcher({
     <a
       key={href}
       href={href}
-      className="shrink-0 rounded text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      className="shrink-0 rounded text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       onClick={(ev) => {
         ev.preventDefault()
         if (back) dismiss()
@@ -166,7 +166,7 @@ export function EnvSwitcher({
           aria-haspopup="listbox"
           aria-expanded={open}
           title={platform ? T.header.globalHint : undefined}
-          className="flex h-8 min-w-0 shrink-0 items-center gap-2 rounded-md px-2 text-sm font-medium text-shell-foreground transition-colors hover:bg-shell-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 data-[state=open]:bg-shell-accent max-sm:max-w-[55%] max-sm:shrink"
+          className="flex h-8 min-w-0 shrink-0 items-center gap-2 rounded-md px-2 text-sm font-medium text-shell-foreground transition-colors hover:bg-shell-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-shell-accent max-sm:max-w-[55%] max-sm:shrink"
           onKeyDown={(ev) => {
             if (ev.key === 'ArrowDown' && !open) {
               ev.preventDefault()
@@ -239,7 +239,7 @@ export function EnvSwitcher({
                 aria-selected={isCurrent}
                 className={cn(
                   'flex h-9 cursor-pointer items-center gap-2 rounded-md px-2.5 text-sm',
-                  i === active && 'bg-accent',
+                  i === active && 'bg-fill',
                   isCurrent && 'font-medium',
                 )}
                 onMouseEnter={() => setActive(i)}

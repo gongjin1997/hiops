@@ -117,7 +117,10 @@ function DefaultObjectStore() {
 
   return (
     <div className="flex flex-col gap-4">
-      <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>
+      <SectionTitle
+        topic="storage"
+        extra={item && <Status domain="integration" value={item.status} />}
+      >
         {I.storage.defaultTitle}
       </SectionTitle>
       <span className="text-13 text-muted-foreground">{I.storage.defaultDesc}</span>
@@ -272,7 +275,10 @@ export function IntegrationsRegistrySection() {
   return (
     <div className={s.section}>
       <div className="flex flex-col gap-4">
-        <SectionTitle extra={item && <Status domain="integration" value={item.status} />}>
+        <SectionTitle
+          topic="repository"
+          extra={item && <Status domain="integration" value={item.status} />}
+        >
           {I.registry.title}
         </SectionTitle>
         <span className="text-13 text-muted-foreground">{I.registry.desc}</span>

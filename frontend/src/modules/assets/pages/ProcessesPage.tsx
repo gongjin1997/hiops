@@ -24,7 +24,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { statusOf, statusOptions } from '@/lib/status'
@@ -175,11 +175,7 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
       <DataTable<ProcessDef>
         id="assets.processes"
         columns={columns}
-        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
-        total={rows.length}
-        page={list.page}
-        pageSize={list.pageSize}
-        onPageChange={list.setPage}
+        {...localPage(list, rows)}
         rowKey={(r) => r.id}
         query={query}
         empty={{ title: P.empty, description: P.emptyDesc }}

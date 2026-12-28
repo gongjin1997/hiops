@@ -321,13 +321,16 @@ export const adminKeys = {
 /**
  * GET /api/v1/system/audit-logs：游标翻页（before = 上一页最后一条的 id）。
  */
-export function useOperationLogs(query: Query & { range?: string; from?: string; to?: string }) {
+export function useOperationLogs(
+  query: Query & { range?: string; from?: string; to?: string },
+  zone: string | undefined,
+) {
   return useQuery({
-    queryKey: adminKeys.opLogs(query),
+    queryKey: [...adminKeys.opLogs(query), zone],
     queryFn: () => {
       const { range, from, to, ...rest } = query
       return api.get<AuditPage>('/system/audit-logs', {
-        query: { limit: 50, ...rest, ...rangeToQuery(range, from, to) },
+        query: { limit: 50, ...rest, ...rangeToQuery(range, from, to, '7d', zone) },
       })
     },
     placeholderData: keepPreviousData,

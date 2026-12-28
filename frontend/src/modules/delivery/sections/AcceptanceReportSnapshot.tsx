@@ -3,6 +3,8 @@ import { useMemo } from 'react'
 import { ChevronDown } from 'lucide-react'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
+import { hueOf } from '@/lib/kind'
+import { projectStepName, useScenarios } from '@/lib/overview/projects'
 import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
 import { acceptanceReportUrl, type AcceptanceReport, type PlanItem, type StepWaiver } from '../api'
@@ -72,6 +74,13 @@ export function AcceptanceReportExportButton({
       </Button>
     </ActionMenu>
   )
+}
+
+/** 步骤名称取自交付场景的定义；没有权限读场景时退回步骤标识。 */
+export function StepName({ env, scenario, step }: { env: string; scenario: string; step: string }) {
+  const scenarios = useScenarios(env)
+  const steps = scenarios.data?.find((item) => item.code === scenario)?.steps
+  return <>{projectStepName(steps, step) ?? step}</>
 }
 
 function itemVersion(it: PlanItem): string {
@@ -176,7 +185,11 @@ export function AcceptanceReportSnapshot({
       key: 'act',
       title: D.run.cols.action,
       width: 64,
-      render: (_, r) => <Tag>{labelOf(D.run.action, r.action, 'delivery.action')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('action', r.action)}>
+          {labelOf(D.run.action, r.action, 'delivery.action')}
+        </Tag>
+      ),
     },
     {
       key: 'ver',
@@ -224,7 +237,13 @@ export function AcceptanceReportSnapshot({
   ]
 
   const waiverCols: Column<StepWaiver>[] = [
-    { key: 'step', title: D.accept.waiverCols.step, dataIndex: 'stepKey', width: 104 },
+    {
+      key: 'step',
+      title: D.accept.waiverCols.step,
+      width: 160,
+      ellipsis: true,
+      render: (_, r) => <StepName env={env} scenario={report.scenario} step={r.stepKey} />,
+    },
     {
       key: 'item',
       title: D.accept.waiverCols.item,

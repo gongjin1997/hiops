@@ -206,12 +206,7 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
     expect(screen.queryByText('未运行')).toBeNull()
     expect(pages).toEqual([])
     async function open() {
-      const direct = screen.queryByRole('button', { name: '运行记录' })
-      if (direct) fireEvent.click(direct)
-      else {
-        fireEvent.click(screen.getByRole('button', { name: '更多' }))
-        fireEvent.click(await screen.findByRole('menuitem', { name: '运行记录' }))
-      }
+      fireEvent.click(screen.getByRole('button', { name: '多修订演练编排' }))
       const dialog = within(await screen.findByRole('dialog'))
       await dialog.findByText('首页发起人')
       return dialog
@@ -250,7 +245,7 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
         return Response.json({ items: [{ ...previousRun, id: 'older', owner: '再次查询' }] })
       },
     )
-    fireEvent.click(await screen.findByRole('button', { name: '运行记录' }))
+    fireEvent.click(await screen.findByRole('button', { name: '多修订演练编排' }))
     const drawer = within(await screen.findByRole('dialog'))
     await drawer.findByText('已读记录')
     expect(drawer.getByRole('link').getAttribute('href')).toContain('/runs/latest')

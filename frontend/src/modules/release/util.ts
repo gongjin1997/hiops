@@ -46,6 +46,7 @@ export function releaseEventsToLogLines(
     progress?: number
     message: string
     nodeId?: string
+    createdAt?: string
   }[],
   nodeNames?: ReadonlyMap<string, string>,
 ): LogLine[] {
@@ -54,7 +55,8 @@ export function releaseEventsToLogLines(
     const statusLabel = statusOf('release', ev.status).label
     const nodeLabel = ev.nodeId ? nodeNames?.get(ev.nodeId) || shortId(ev.nodeId) : ''
     return {
-      text: `[#${ev.seq}] [${kindLabel} · ${statusLabel}${ev.progress ? ` ${ev.progress}%` : ''}] ${nodeLabel ? `(${nodeLabel}) ` : ''}${ev.message}`.trim(),
+      at: ev.createdAt,
+      text: `[${kindLabel} · ${statusLabel}${ev.progress ? ` ${ev.progress}%` : ''}] ${nodeLabel ? `(${nodeLabel}) ` : ''}${ev.message}`.trim(),
       level:
         ev.status === 'failed'
           ? 'error'
@@ -68,7 +70,14 @@ export function releaseEventsToLogLines(
 }
 
 export function flowEventsToLogLines(
-  events: { seq: number; step: string; action: string; actor: string; reason: string }[],
+  events: {
+    seq: number
+    step: string
+    action: string
+    actor: string
+    reason: string
+    at?: string
+  }[],
 ): LogLine[] {
   const W = msg.release.workflows
   return events.map((ev) => {
@@ -76,7 +85,8 @@ export function flowEventsToLogLines(
     const actionLabel = labelOf(W.eventActions, ev.action, 'release.flowEventAction')
     const actorLabel = ev.actor === 'worker' ? W.detailPage.systemActor : formatActorName(ev.actor)
     return {
-      text: `[#${ev.seq}] [${scope} · ${actionLabel}]${actorLabel ? ` (${actorLabel})` : ''} ${ev.reason}`.trim(),
+      at: ev.at,
+      text: `[${scope} · ${actionLabel}]${actorLabel ? ` (${actorLabel})` : ''} ${ev.reason}`.trim(),
       level:
         ev.action.includes('fail') || ev.action === 'reject'
           ? 'error'

@@ -1,5 +1,6 @@
 // 接口详情（页面设计「接口列表」，对象详情模式）：左栏对象面板，右栏四页签“概览”“授权”“监控”“测试”；测试请求用表格式键值输入（R1）。
 import { useEffect, useMemo, useState } from 'react'
+import { hueOf } from '@/lib/kind'
 import { Link, useParams, useSearchParams } from '@/lib/router'
 
 import { Play, Plus, Trash2 } from 'lucide-react'
@@ -45,6 +46,7 @@ import {
   Form,
   FormActions,
   Hint,
+  IconButton,
   Input,
   Loading,
   Mono,
@@ -60,7 +62,7 @@ import {
   SplitPanel,
   StatRow,
   StatTile,
-  StatusDot,
+  Status,
   Switch,
   Tag,
   Time,
@@ -135,12 +137,10 @@ function RuleDetail({
           name={rule.name}
           meta={
             <div className="flex flex-wrap items-center gap-2">
-              <Tag>
+              <Tag hue={hueOf('method', rule.method)}>
                 <Mono>{rule.method}</Mono>
               </Tag>
-              <StatusDot tone={rule.enabled ? 'success' : 'neutral'}>
-                {rule.enabled ? A.common.enabled : A.common.disabled}
-              </StatusDot>
+              <Status domain="switch" value={rule.enabled ? 'active' : 'disabled'} />
             </div>
           }
           facts={[
@@ -742,15 +742,12 @@ function TestTab({
                   )
                 }
               />
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="text-destructive hover:text-destructive"
+              <IconButton
+                danger
+                icon={<Trash2 />}
                 onClick={() => setFields((prev) => prev.filter((_, i) => i !== idx))}
-                aria-label={A.common.delete}
-              >
-                <Trash2 aria-hidden />
-              </Button>
+                label={A.common.delete}
+              />
             </div>
           ))}
           <div>

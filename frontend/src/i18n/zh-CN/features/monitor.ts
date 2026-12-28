@@ -83,6 +83,7 @@ export const monitor = {
     chartTotal: '总次数',
     chartDone: '成功',
     chartFailed: '失败',
+    chartOthers: '其余',
     routesTitle: '接口路由统计',
     routeCols: {
       route: '接口路由',
@@ -110,6 +111,8 @@ export const monitor = {
       DELETE: '删除',
     } as Record<string, string>,
     routeFallback: '平台接口',
+    routeSingle: '详情',
+    routeSep: ' · ',
     routeResources: {
       bootstrap: '启动配置',
       navigation: '导航菜单',
@@ -176,10 +179,6 @@ export const monitor = {
     executor: '执行位置',
     types: { http: 'HTTP', tcp: 'TCP', process: '进程', script: '脚本' } as Record<string, string>,
     executors: { platform: '平台侧', node: '节点侧' } as Record<string, string>,
-    statuses: { active: '已启用', disabled: '已停用', pending_config: '待配置' } as Record<
-      string,
-      string
-    >,
     create: '新建检查',
     edit: (name: string) => `编辑检查 ${name}`,
     runNow: '试运行',

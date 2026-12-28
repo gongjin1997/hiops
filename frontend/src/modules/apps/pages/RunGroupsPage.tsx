@@ -674,7 +674,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
             </div>
             {!stored.loading && !groupLocked && (
               <>
-                <FormSection>{T.execParams}</FormSection>
+                <FormSection topic="params">{T.execParams}</FormSection>
                 {!paramRows.length ? (
                   <Hint>{T.execParamsEmpty}</Hint>
                 ) : (

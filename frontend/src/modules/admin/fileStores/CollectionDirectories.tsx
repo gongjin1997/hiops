@@ -209,6 +209,7 @@ function DirectoryPanel({ env, name, production }: Props) {
       aria-label={D.title}
     >
       <SectionTitle
+        topic="repository"
         extra={
           <>
             <div className="flex flex-wrap items-center gap-2">

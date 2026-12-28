@@ -1,17 +1,19 @@
 // 脚本仓库（页面设计「脚本仓库」，列表模式）：管理 Shell/Python 运维脚本（使用 CodeEditor，R1 允许范围），保存即按摘要登记并支持停用与跳转执行。
 import { useMemo, useState } from 'react'
 import { skipToken, useQuery } from '@tanstack/react-query'
+import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { authKeys, useNavigation, type Me } from '@/lib/auth'
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
 import { opsKeys, revokeOpsScript, type OpsScript } from '../api'
+import { ScriptDetail } from '../scriptParams/ScriptDetail'
 import { ScriptEditor } from '../scriptParams/ScriptEditor'
 import { useRegistry } from '../scriptParams/registry'
 import { useNodeStatus } from '../scriptStatus/NodeStatus'
@@ -23,6 +25,7 @@ import {
   CopyText,
   DataTable,
   Mono,
+  NameLink,
   Notice,
   RowActions,
   Status,
@@ -100,6 +103,8 @@ function Registry({
   const nodes = useNodeStatus({ env, app, actor, subject }, canReadNodes, query)
   const references = useTemplateReferences({ env, app, actor, subject }, canReadTemplates, query)
   const [editing, setEditing] = useState<OpsScript | 'new' | null>(null)
+  const [viewing, setViewing] = useState<string>()
+  const viewed = query.isError ? undefined : query.data?.find((r) => r.id === viewing)
 
   const revoke = useAction((id: string) => revokeOpsScript(env, id), {
     invalidate: [opsKeys.scripts(env)],
@@ -118,12 +123,18 @@ function Registry({
   }, [query.data, list.q, list.filters.status])
 
   const cols: Column<OpsScript>[] = [
-    { key: 'name', title: S.cols.name, dataIndex: 'scriptName', ellipsis: true },
+    {
+      key: 'name',
+      title: S.cols.name,
+      render: (_, r) => <NameLink onClick={() => setViewing(r.id)}>{r.scriptName}</NameLink>,
+    },
     {
       key: 'type',
       title: S.cols.type,
       width: 92,
-      render: (_, r) => <Tag>{labelOf(S.types, r.type, 'ops.scriptType')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('script', r.type)}>{labelOf(S.types, r.type, 'ops.scriptType')}</Tag>
+      ),
     },
     {
       key: 'sha',
@@ -135,7 +146,7 @@ function Registry({
       key: 'user',
       title: S.cols.execUser,
       width: 120,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => (r.executeUser ? <Mono>{r.executeUser}</Mono> : msg.common.empty),
     },
     {
@@ -193,7 +204,7 @@ function Registry({
       <DataTable<OpsScript>
         id="ops.scripts"
         columns={cols}
-        data={query.isError || !query.data ? undefined : rows}
+        {...localPage(list, query.isError || !query.data ? undefined : rows)}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
@@ -221,6 +232,7 @@ function Registry({
           ) : undefined,
         }}
       />
+      {viewed && <ScriptDetail app={app} script={viewed} close={() => setViewing(undefined)} />}
       {nodes.drawer}
       {references.drawer}
       {canWrite && editing && (

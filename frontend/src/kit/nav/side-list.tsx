@@ -48,8 +48,8 @@ export interface SideListProps {
 }
 
 export const sideRow =
-  'relative flex w-full items-center gap-2 rounded-md text-left text-sm transition-colors hover:bg-accent/70'
-export const sideRowOn = 'bg-accent font-medium hover:bg-accent'
+  'relative flex w-full items-center gap-2 rounded-md text-left text-sm transition-colors hover:bg-fill'
+export const sideRowOn = 'bg-selected font-medium hover:bg-selected'
 
 /** 项右端的“更多”：平时隐藏，悬停、聚焦或打开菜单时出现。 */
 export function ItemMenu({
@@ -70,7 +70,7 @@ export function ItemMenu({
         tabIndex={tabIndex}
         onClick={(e) => e.stopPropagation()}
         className={cn(
-          'flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring/50',
+          'flex size-7 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:bg-foreground/10 hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring',
           open
             ? 'opacity-100'
             : 'opacity-0 group-focus-within/item:opacity-100 group-hover/item:opacity-100 max-md:opacity-100',
@@ -190,7 +190,7 @@ function Body({ label, head, search, groups, selected, onSelect, empty, create }
                         aria-current={on ? 'true' : undefined}
                         title={it.title}
                         onClick={() => onSelect(it.key)}
-                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/50"
+                        className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         <span className="min-w-0 flex-1">
                           <span data-side-label="" className="block truncate">

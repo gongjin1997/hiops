@@ -5,28 +5,32 @@ import * as React from 'react'
 import { useDisabled } from '@/kit/controls/disabled'
 import { cn } from '@/lib/utils'
 
+/** 实心按钮不可用时的样子：底去掉，换成一圈浅边框 */
+const hollow = 'disabled:bg-transparent disabled:shadow-[inset_0_0_0_1px_hsl(var(--border-strong))]'
+
 export const buttonVariants = cva(
-  'inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 focus-visible:ring-offset-1 focus-visible:ring-offset-background active:scale-[0.98] disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
+  'inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-md text-sm font-medium transition-[color,background-color,border-color,box-shadow,transform] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card active:scale-[0.98] disabled:pointer-events-none disabled:text-disabled-foreground [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0',
   {
     variants: {
       variant: {
-        // 不可用的主按钮变成中性灰，而不是半透明的橙色（那样像“正在加载”或“颜色出错”）
-        default:
-          'bg-primary text-primary-foreground hover:bg-primary-hover disabled:bg-foreground/[0.07] disabled:text-foreground/35 disabled:opacity-100',
-        secondary: 'bg-foreground/[0.05] text-foreground hover:bg-foreground/[0.09]',
+        /*
+         * 默认、悬停、按下三级，相邻两级色差 3 以上，按下去看得出来。
+         * 不可用的不上底色，只留一圈浅边框和浅字：灰底像另一种能点的按钮，半透明的橙色像正在加载。
+         */
+        default: `bg-primary text-primary-foreground hover:bg-primary-hover active:bg-primary-active ${hollow}`,
         outline:
-          'border border-input bg-card text-foreground hover:border-border-strong hover:bg-accent disabled:border-border disabled:text-foreground/35 disabled:opacity-100',
-        ghost: 'text-foreground/85 hover:bg-accent hover:text-foreground',
+          'border border-input bg-card text-foreground hover:border-input-hover hover:bg-fill active:bg-fill-hover disabled:border-border disabled:bg-transparent',
+        ghost:
+          'text-foreground/85 hover:bg-fill hover:text-foreground active:bg-fill-hover active:text-foreground',
         /** 表格行内操作等次要动作：默认灰色文字，悬停才显出来 */
-        quiet: 'text-muted-foreground hover:bg-accent hover:text-foreground',
-        soft: 'bg-secondary text-secondary-foreground hover:bg-accent',
-        destructive:
-          'bg-destructive text-destructive-foreground hover:bg-destructive-hover disabled:bg-foreground/[0.07] disabled:text-foreground/35 disabled:opacity-100',
+        quiet:
+          'text-muted-foreground hover:bg-fill hover:text-foreground active:bg-fill-hover active:text-foreground',
+        destructive: `bg-destructive-strong text-destructive-strong-foreground hover:bg-destructive-strong-hover active:bg-destructive-strong-active ${hollow}`,
         'destructive-outline':
-          'border border-destructive/40 bg-card text-destructive hover:bg-destructive-soft',
+          'border border-destructive/40 bg-card text-destructive hover:bg-destructive-soft active:bg-destructive/20 disabled:border-border disabled:bg-transparent',
         /** 新增一项：虚线框，放在列表末尾 */
         dashed:
-          'border border-dashed border-border-strong bg-transparent text-foreground/85 hover:border-foreground/40 hover:bg-accent/60 disabled:text-foreground/35 disabled:opacity-100',
+          'border border-dashed border-control bg-transparent text-foreground/85 hover:border-foreground/50 hover:bg-fill hover:text-foreground active:bg-fill-hover disabled:border-border',
         /** 句子里、表格里的文字按钮：细下划线，悬停加深 */
         link: 'text-foreground underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground',
         'link-destructive':
@@ -50,6 +54,18 @@ export const buttonVariants = cva(
     defaultVariants: { variant: 'default', size: 'default' },
   },
 )
+
+/** 提交中保持原来的颜色，盖掉“不可用”的样子 */
+const busyLook: Partial<Record<string, string>> = {
+  default: 'disabled:bg-primary disabled:text-primary-foreground disabled:shadow-none',
+  destructive:
+    'disabled:bg-destructive-strong disabled:text-destructive-strong-foreground disabled:shadow-none',
+  outline: 'disabled:border-input disabled:bg-card disabled:text-foreground',
+  'destructive-outline':
+    'disabled:border-destructive/40 disabled:bg-card disabled:text-destructive',
+  ghost: 'disabled:text-foreground/85',
+  quiet: 'disabled:text-muted-foreground',
+}
 
 export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>, VariantProps<typeof buttonVariants> {
@@ -92,13 +108,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           buttonVariants({ variant, size }),
           // 加载中：转圈顶替按钮自己的图标，宽度不跳；颜色保持原样
           loading && '[&>svg:not(.animate-spin)]:hidden',
-          loading &&
-            !disabled &&
-            (variant === 'default' || variant == null
-              ? 'disabled:bg-primary disabled:text-primary-foreground disabled:opacity-85'
-              : variant === 'destructive'
-                ? 'disabled:bg-destructive disabled:text-destructive-foreground disabled:opacity-85'
-                : 'disabled:opacity-80'),
+          loading && !disabled && busyLook[variant ?? 'default'],
           className,
         )}
         disabled={disabled || loading}

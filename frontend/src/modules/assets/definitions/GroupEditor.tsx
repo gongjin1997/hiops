@@ -74,6 +74,7 @@ export function GroupEditor({
         })
       }
     >
+      <FormSection topic="basic">{msg.common.basicInfo}</FormSection>
       <Form.Item
         name="name"
         label={G.name}
@@ -84,7 +85,7 @@ export function GroupEditor({
       <Form.Item name="description" label={G.description}>
         <Textarea rows={2} />
       </Form.Item>
-      <FormSection>{G.conditions}</FormSection>
+      <FormSection topic="condition">{G.conditions}</FormSection>
       <p className="mb-3 text-13 text-muted-foreground">{G.conditionsHelp}</p>
       <Form.List name="conditions">
         {(rows, { add, remove }, { errors }) => (
@@ -226,7 +227,7 @@ function Preview({
     <section
       aria-label={G.preview}
       aria-live="polite"
-      className="mt-6 flex flex-col gap-3 rounded-lg border bg-muted/40 p-4"
+      className="mt-6 flex flex-col gap-3 rounded-lg border bg-well p-4"
     >
       <div className="flex items-baseline gap-2">
         <h4 className="text-15 font-semibold">{G.preview}</h4>
