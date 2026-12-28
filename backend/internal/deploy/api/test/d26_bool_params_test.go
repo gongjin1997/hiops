@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/app"
 	deployapi "hiops/internal/deploy/api"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
@@ -51,14 +52,13 @@ func hasFieldError(fields []httpx.FieldError, target string) bool {
 func TestD26TemplateParamValidationUnitAndJSONDistinction(t *testing.T) {
 	// 1. JSON decode + validation distinguishes omitted/null/empty vs explicit false vs true.
 	const rawJSON = `[
-		{"key":"skipInit","label":"跳过初始化","type":"boolean","defaultValue":false,"description":"布尔默认值 false"},
+		{"key":"skipInit","label":"跳过初始化","type":"bool","defaultValue":false,"description":"布尔默认值 false"},
 		{"key":"enableTrace","type":"bool","defaultValue":"true"},
 		{"key":"unsetFlag","type":"bool"},
 		{"key":"nullFlag","type":"bool","defaultValue":null},
 		{"key":"emptyFlag","type":"bool","defaultValue":""},
-		{"key":"explicitDefBool","type":"bool","defaultBool":false},
-		{"key":"hosts","type":"hosts","defaultValue":"web-01, web-02"},
-		{"key":"plain","defaultValue":"hello"}
+		{"key":"hosts","type":"host","defaultValue":"web-01, web-02"},
+		{"key":"plain","type":"string","defaultValue":"hello"}
 	]`
 	var decoded []deployapi.TemplateParam
 	if err := json.Unmarshal([]byte(rawJSON), &decoded); err != nil {
@@ -72,30 +72,21 @@ func TestD26TemplateParamValidationUnitAndJSONDistinction(t *testing.T) {
 	for _, p := range norm {
 		byKey[p.Key] = p
 	}
-	if p := byKey["skipInit"]; p.Type != deployapi.ParamTypeBool || !p.HasDefault() || p.DefaultValue != "false" || p.Description != "布尔默认值 false" {
+	if p := byKey["skipInit"]; p.Type != contract.ParamTypeBool || !p.HasDefault() || p.DefaultValue != "false" || p.Description != "布尔默认值 false" {
 		t.Fatalf("skipInit mismatch: %+v", p)
-	} else if bv, ok := p.DefaultBoolValue(); !ok || bv != false {
-		t.Fatalf("skipInit DefaultBoolValue() = (%v, %v), want (false, true)", bv, ok)
 	}
-	if p := byKey["enableTrace"]; p.Type != deployapi.ParamTypeBool || !p.HasDefault() || p.DefaultValue != "true" {
+	if p := byKey["enableTrace"]; p.Type != contract.ParamTypeBool || !p.HasDefault() || p.DefaultValue != "true" {
 		t.Fatalf("enableTrace mismatch: %+v", p)
-	} else if bv, ok := p.DefaultBoolValue(); !ok || bv != true {
-		t.Fatalf("enableTrace DefaultBoolValue() = (%v, %v), want (true, true)", bv, ok)
 	}
 	for _, unsetKey := range []string{"unsetFlag", "nullFlag", "emptyFlag"} {
-		if p := byKey[unsetKey]; p.Type != deployapi.ParamTypeBool || p.HasDefault() || p.DefaultValue != "" {
+		if p := byKey[unsetKey]; p.Type != contract.ParamTypeBool || p.HasDefault() || p.DefaultValue != "" {
 			t.Fatalf("%s should be unset, got %+v", unsetKey, p)
-		} else if _, ok := p.DefaultBoolValue(); ok {
-			t.Fatalf("%s DefaultBoolValue() must be unset", unsetKey)
 		}
 	}
-	if p := byKey["explicitDefBool"]; p.Type != deployapi.ParamTypeBool || !p.HasDefault() || p.DefaultValue != "false" {
-		t.Fatalf("explicitDefBool mismatch: %+v", p)
-	}
-	if p := byKey["hosts"]; p.Type != deployapi.ParamTypeHost || p.DefaultValue != "web-01,web-02" {
+	if p := byKey["hosts"]; p.Type != contract.ParamTypeHost || p.DefaultValue != "web-01,web-02" {
 		t.Fatalf("hosts mismatch: %+v", p)
 	}
-	if p := byKey["plain"]; p.Type != deployapi.ParamTypeString || p.DefaultValue != "hello" {
+	if p := byKey["plain"]; p.Type != contract.ParamTypeString || p.DefaultValue != "hello" {
 		t.Fatalf("plain mismatch: %+v", p)
 	}
 
@@ -132,7 +123,7 @@ func TestD26TemplateParamValidationUnitAndJSONDistinction(t *testing.T) {
 		{"key":"badTypeSecret","type":"secret"},
 		{"key":"badTypeNum","type":123},
 		{"key":"badBoolStr","type":"bool","defaultValue":"yes"},
-		{"key":"badBoolOne","type":"boolean","defaultValue":"1"},
+		{"key":"badBoolOne","type":"bool","defaultValue":"1"},
 		{"key":"badBoolZero","type":"bool","defaultValue":0},
 		{"key":"conflictBool","type":"bool","defaultValue":"true","defaultBool":false},
 		{"key":"conflictEmptyBool","type":"bool","defaultValue":"","defaultBool":false},
@@ -155,8 +146,8 @@ func TestD26TemplateParamValidationUnitAndJSONDistinction(t *testing.T) {
 		"parameters[3].defaultValue",
 		"parameters[4].defaultValue",
 		"parameters[5].defaultValue",
-		"parameters[6].defaultValue",
-		"parameters[7].defaultValue",
+		"parameters[6].defaultBool",
+		"parameters[7].defaultBool",
 		"parameters[8].defaultValue",
 		"parameters[9].defaultBool",
 		"parameters[10].defaultValue",
@@ -214,8 +205,7 @@ func TestD26OpenAPIDeployTemplateParamSchema(t *testing.T) {
 	}
 }
 
-func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
-	ctx := context.Background()
+func TestD26TemplateBoolParamsRoundTripAndStacksPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 
@@ -243,11 +233,11 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 		"version":     "1.0.0",
 		"description": "布尔参数验证模板",
 		"parameters": []map[string]any{
-			{"key": "skipInit", "label": "跳过初始化", "type": "boolean", "defaultValue": false, "description": "默认 false"},
+			{"key": "skipInit", "label": "跳过初始化", "type": "bool", "defaultValue": false, "description": "默认 false"},
 			{"key": "enableTrace", "label": "启用追踪", "type": "bool", "defaultValue": true},
 			{"key": "mustConfirm", "label": "必选开关", "type": "bool", "required": true},
 			{"key": "optionalFlag", "label": "可选开关", "type": "bool"},
-			{"key": "targetHosts", "label": "目标主机", "type": "hosts", "defaultValue": "app-01,app-02"},
+			{"key": "targetHosts", "label": "目标主机", "type": "host", "defaultValue": "app-01,app-02"},
 			{"key": "releaseTag", "label": "标签", "type": "string", "defaultValue": "v1"},
 		},
 		"steps": []map[string]any{
@@ -262,21 +252,19 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 	for _, p := range fetched.Parameters {
 		gotParams[p.Key] = p
 	}
-	if p := gotParams["skipInit"]; p.Type != deployapi.ParamTypeBool || p.DefaultValue != "false" {
+	if p := gotParams["skipInit"]; p.Type != contract.ParamTypeBool || p.DefaultValue != "false" {
 		t.Fatalf("GET skipInit lost explicit false: %+v", p)
-	} else if bv, ok := p.DefaultBoolValue(); !ok || bv != false {
-		t.Fatalf("GET skipInit DefaultBoolValue() = (%v, %v), want (false, true)", bv, ok)
 	}
-	if p := gotParams["enableTrace"]; p.Type != deployapi.ParamTypeBool || p.DefaultValue != "true" {
+	if p := gotParams["enableTrace"]; p.Type != contract.ParamTypeBool || p.DefaultValue != "true" {
 		t.Fatalf("GET enableTrace mismatch: %+v", p)
 	}
-	if p := gotParams["mustConfirm"]; p.Type != deployapi.ParamTypeBool || !p.Required || p.HasDefault() || p.DefaultValue != "" {
+	if p := gotParams["mustConfirm"]; p.Type != contract.ParamTypeBool || !p.Required || p.HasDefault() || p.DefaultValue != "" {
 		t.Fatalf("GET mustConfirm should stay unset: %+v", p)
 	}
-	if p := gotParams["optionalFlag"]; p.Type != deployapi.ParamTypeBool || p.Required || p.HasDefault() || p.DefaultValue != "" {
+	if p := gotParams["optionalFlag"]; p.Type != contract.ParamTypeBool || p.Required || p.HasDefault() || p.DefaultValue != "" {
 		t.Fatalf("GET optionalFlag should stay unset: %+v", p)
 	}
-	if p := gotParams["targetHosts"]; p.Type != deployapi.ParamTypeHost || p.DefaultValue != "app-01,app-02" {
+	if p := gotParams["targetHosts"]; p.Type != contract.ParamTypeHost || p.DefaultValue != "app-01,app-02" {
 		t.Fatalf("GET targetHosts mismatch: %+v", p)
 	}
 
@@ -302,10 +290,10 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 	for _, p := range imported.Parameters {
 		impByKey[p.Key] = p
 	}
-	if p := impByKey["skipInit"]; p.Type != deployapi.ParamTypeBool || p.DefaultValue != "false" {
+	if p := impByKey["skipInit"]; p.Type != contract.ParamTypeBool || p.DefaultValue != "false" {
 		t.Fatalf("import lost explicit false: %+v", p)
 	}
-	if p := impByKey["optionalFlag"]; p.Type != deployapi.ParamTypeBool || p.HasDefault() || p.DefaultValue != "" {
+	if p := impByKey["optionalFlag"]; p.Type != contract.ParamTypeBool || p.HasDefault() || p.DefaultValue != "" {
 		t.Fatalf("import must keep optionalFlag unset: %+v", p)
 	}
 
@@ -322,82 +310,8 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 		t.Fatalf("import invalid param type: status=%d env=%+v", status, errEnv)
 	}
 
-	// 5. Legacy template round-trip (stepParams + declaredVars in deploy_templates without "parameters").
-	envDB, err := h.Server.OpenEnvironmentDB(ctx, h.EnvID)
-	if err != nil {
-		t.Fatalf("OpenEnvironmentDB: %v", err)
-	}
-	legacyID := store.UID()
-	legacyPayload := `{
-		"amName": "legacy-bool-model",
-		"amVersion": "2.1.0",
-		"descInfo": "旧版部署模板",
-		"stepParams": [
-			{"name": "nodes", "type": "hosts", "desc": "部署主机"},
-			{"name": "appPort", "type": "string", "desc": "服务端口", "value": "8080"},
-			{"name": "skipInit", "type": "boolean", "desc": "跳过初始化", "value": false}
-		],
-		"declaredVars": [
-			{"key": "TARGET_ENV", "defaultVal": "staging"},
-			{"varName": "skipWarmup", "varType": "boolean", "defaultVal": false, "desc": "跳过预热"},
-			{"varName": "dryRun", "varType": "boolean", "desc": "干跑模式（未设默认值）"}
-		],
-		"steps": [{"key": "s1", "name": "起始", "type": "startStep"}]
-	}`
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, legacyID, legacyPayload); err != nil {
-		t.Fatalf("seed legacy template: %v", err)
-	}
-	var legacyRead deployapi.TemplateRecord
-	h.API(http.MethodGet, base+"/templates/"+legacyID, nil, http.StatusOK, &legacyRead)
-	if legacyRead.Description != "旧版部署模板" {
-		t.Fatalf("expected legacy descInfo fallback, got %q", legacyRead.Description)
-	}
-	legMap := map[string]deployapi.TemplateParam{}
-	for _, p := range legacyRead.Parameters {
-		legMap[p.Key] = p
-	}
-	if len(legMap) != 6 {
-		t.Fatalf("expected 6 legacy parameters decoded, got %d: %+v", len(legMap), legacyRead.Parameters)
-	}
-	if p := legMap["nodes"]; p.Type != deployapi.ParamTypeHost || p.Description != "部署主机" {
-		t.Fatalf("legacy hosts param mismatch: %+v", p)
-	}
-	if p := legMap["appPort"]; p.Type != deployapi.ParamTypeString || p.DefaultValue != "8080" {
-		t.Fatalf("legacy string param mismatch: %+v", p)
-	}
-	if p := legMap["skipInit"]; p.Type != deployapi.ParamTypeBool || p.DefaultValue != "false" {
-		t.Fatalf("legacy stepParams bool false mismatch: %+v", p)
-	}
-	if p := legMap["skipWarmup"]; p.Type != deployapi.ParamTypeBool || p.DefaultValue != "false" || p.Description != "跳过预热" {
-		t.Fatalf("legacy declaredVars bool false mismatch: %+v", p)
-	}
-	if p := legMap["dryRun"]; p.Type != deployapi.ParamTypeBool || p.HasDefault() || p.DefaultValue != "" {
-		t.Fatalf("legacy declaredVars unset bool must stay unset, got %+v", p)
-	}
-	if p := legMap["TARGET_ENV"]; p.Type != deployapi.ParamTypeString || p.DefaultValue != "staging" {
-		t.Fatalf("legacy declaredVars string mismatch: %+v", p)
-	}
-
-	// Save-as from legacy template must preserve all decoded parameters cleanly.
-	var legacyClone deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/"+legacyID+"/save-as", map[string]any{"name": "legacy-clone"}, http.StatusCreated, &legacyClone)
-	var legacyCloneReload deployapi.TemplateRecord
-	h.API(http.MethodGet, base+"/templates/"+legacyClone.ID, nil, http.StatusOK, &legacyCloneReload)
-	if len(legacyCloneReload.Parameters) != 6 {
-		t.Fatalf("save-as clone lost legacy parameters: %+v", legacyCloneReload.Parameters)
-	}
-
-	// Direct import of legacy JSON envelope (no "parameters", only stepParams/declaredVars).
-	var legacyImported deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/import", map[string]any{
-		"template": json.RawMessage(legacyPayload),
-	}, http.StatusCreated, &legacyImported)
-	if len(legacyImported.Parameters) != 6 {
-		t.Fatalf("legacy import lost parameters: %+v", legacyImported.Parameters)
-	}
-
-	// 6. Stack creation: omitted vs explicit false vs invalid boolean values.
-	// 6a) Omitting required boolean param without default -> 422 parameters.mustConfirm.
+	// 5. Stack creation: omitted vs explicit false vs invalid boolean values.
+	// 5a) Omitting required boolean param without default -> 422 parameters.mustConfirm.
 	resp = h.DoRaw(http.MethodPost, base+"/stacks", map[string]any{
 		"name":       "missing-required-bool",
 		"templateId": created.ID,
@@ -408,7 +322,7 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 		t.Fatalf("omitted required bool: status=%d env=%+v", status, errEnv)
 	}
 
-	// 6b) Empty string or null for required boolean param -> still unprovided -> 422.
+	// 5b) Empty string or null for required boolean param -> still unprovided -> 422.
 	resp = h.DoRaw(http.MethodPost, base+"/stacks", map[string]any{
 		"name":       "empty-required-bool",
 		"templateId": created.ID,
@@ -421,7 +335,7 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 		t.Fatalf("empty/invalid bool inputs: status=%d env=%+v", status, errEnv)
 	}
 
-	// 6c) Explicit JSON false satisfies required bool, explicit "false" overrides default true,
+	// 5c) Explicit JSON false satisfies required bool, explicit "false" overrides default true,
 	//     omitted skipInit gets default "false", omitted optionalFlag stays omitted (NOT "false"!).
 	var stack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", map[string]any{
@@ -448,7 +362,7 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 		t.Fatalf("omitted optional bool without default must stay omitted (not %q)", v)
 	}
 
-	// 7. Run-group execution also validates and resolves member boolean parameters.
+	// 6. Run-group execution also validates and resolves member boolean parameters.
 	var rg deployapi.RunGroupRecord
 	h.API(http.MethodPost, base+"/run-groups", map[string]any{
 		"name": "d26-bool-rg",
@@ -477,9 +391,21 @@ func TestD26TemplateBoolParamsRoundTripLegacyAndStacksPostgres(t *testing.T) {
 	if _, exists := rgStack.Parameters["optionalFlag"]; exists {
 		t.Fatalf("run-group optional unset bool must stay omitted: %+v", rgStack.Parameters)
 	}
+	// 拼写错误不能在任务中生成未声明参数。
+	for _, endpoint := range []string{base + "/stacks", base + "/run-groups/" + rg.ID + "/execute"} {
+		req := map[string]any{"parameters": map[string]any{"mustConfirm": false, "mustConfrm": "true"}}
+		if endpoint == base+"/stacks" {
+			req["templateId"] = created.ID
+		}
+		resp = h.DoRaw(http.MethodPost, endpoint, req, nil)
+		status, errEnv = readFieldErrors(t, resp)
+		if status != 422 || !hasFieldError(errEnv.Error.Details.Fields, "parameters.mustConfrm") {
+			t.Errorf("%s accepted undeclared parameter: status=%d", endpoint, status)
+		}
+	}
 }
 
-func TestD26TemplateImportStrictLegacyAndCanonicalFieldsPostgres(t *testing.T) {
+func TestD26TemplateImportCurrentFormatPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	root := "/api/v1/environments/" + h.EnvID + "/deploy/templates"
@@ -498,19 +424,15 @@ func TestD26TemplateImportStrictLegacyAndCanonicalFieldsPostgres(t *testing.T) {
 		wantVal   string
 	}{
 		{"canonicalOK", "parameters", []M{{"key": "enabled", "type": "bool", "defaultValue": false}}, http.StatusCreated, "", "false"},
-		{"legacyDeclaredVarsOK", "declaredVars", []M{{"key": "enabled", "varType": "boolean", "defaultVal": false}}, http.StatusCreated, "", "false"},
-		{"legacyStepParamsUnset", "stepParams", []M{{"name": "enabled", "type": "boolean"}}, http.StatusCreated, "", "unset"},
-		{"legacyTextAndHostOK", "declaredVars", []M{{"key": "nodes", "varType": "hosts", "defaultVal": "web-01, web-02"}, {"key": "note", "varType": "string", "defaultVal": "ok"}}, http.StatusCreated, "", "multi"},
+		{"unset", "parameters", []M{{"key": "enabled", "type": "bool"}}, http.StatusCreated, "", "unset"},
+		{"textAndHost", "parameters", []M{{"key": "nodes", "type": "host", "defaultValue": []string{"web-01", "web-02"}}, {"key": "note", "type": "string", "defaultValue": "ok"}}, http.StatusCreated, "", "multi"},
 		{"canonicalInvalidBool", "parameters", []M{{"key": "enabled", "type": "bool", "defaultValue": "yes"}}, http.StatusUnprocessableEntity, "parameters[0].defaultValue", ""},
 		{"canonicalInvalidLabel", "parameters", []M{{"key": "enabled", "type": "bool", "label": []any{"bad"}}}, http.StatusUnprocessableEntity, "parameters[0].label", ""},
-		{"legacyDeclaredVarsInvalidBool", "declaredVars", []M{{"key": "enabled", "varType": "boolean", "defaultVal": "yes"}}, http.StatusUnprocessableEntity, "declaredVars[0].defaultVal", ""},
-		{"legacyStepParamsNumericBool", "stepParams", []M{{"name": "enabled", "type": "boolean", "value": 1}}, http.StatusUnprocessableEntity, "stepParams[0].value", ""},
-		{"legacyDeclaredVarsTypeArray", "declaredVars", []M{{"key": "enabled", "varType": []any{"boolean"}, "defaultVal": "false"}}, http.StatusUnprocessableEntity, "declaredVars[0].varType", ""},
-		{"legacyStepParamsTypeObject", "stepParams", []M{{"name": "enabled", "type": M{"name": "bool"}, "value": false}}, http.StatusUnprocessableEntity, "stepParams[0].type", ""},
-		{"legacyDeclaredVarsKeyArray", "declaredVars", []M{{"key": []any{"enabled"}, "varType": "boolean"}}, http.StatusUnprocessableEntity, "declaredVars[0].key", ""},
-		{"legacyStepParamsNonArray", "stepParams", M{"name": "enabled", "type": "boolean"}, http.StatusUnprocessableEntity, "stepParams", ""},
-		{"legacyDeclaredVarsNonStringDefault", "declaredVars", []M{{"key": "note", "varType": "string", "defaultVal": false}}, http.StatusUnprocessableEntity, "declaredVars[0].defaultVal", ""},
-		{"legacyStepParamsInvalidHostDefault", "stepParams", []M{{"name": "nodes", "type": "hosts", "value": true}}, http.StatusUnprocessableEntity, "stepParams[0].value", ""},
+		{"invalidNumber", "parameters", []M{{"key": "x", "type": "bool", "defaultValue": 1}}, 422, "parameters[0].defaultValue", ""},
+		{"invalidType", "parameters", []M{{"key": "x", "type": M{}}}, 422, "parameters[0].type", ""},
+		{"invalidHost", "parameters", []M{{"key": "x", "type": "host", "defaultValue": true}}, 422, "parameters[0].defaultValue", ""},
+		{"unknownDefault", "parameters", []M{{"key": "x", "type": "bool", "defaultBool": true}}, 422, "parameters[0].defaultBool", ""},
+		{"duplicate", "parameters", []M{{"key": "x", "type": "host"}, {"key": "x", "type": "bool"}}, 422, "parameters[1].key", ""},
 	}
 
 	for i, tc := range cases {
@@ -521,7 +443,7 @@ func TestD26TemplateImportStrictLegacyAndCanonicalFieldsPostgres(t *testing.T) {
 				tc.source: tc.rawList,
 				"steps":   []M{{"key": "s1", "type": "startStep", "name": "准备"}},
 			}
-			resp := h.DoRaw(http.MethodPost, root+"/import", M{"template": tpl}, nil)
+			resp := h.DoRaw(http.MethodPost, root+"/import", M{"formatVersion": 2, "template": tpl}, nil)
 			var written int
 			if qerr := db.QueryRowContext(ctx, "SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload::jsonb->>'name'=$1", name).Scan(&written); qerr != nil {
 				t.Fatal(qerr)
@@ -556,71 +478,54 @@ func TestD26TemplateImportStrictLegacyAndCanonicalFieldsPostgres(t *testing.T) {
 			}
 			switch tc.wantVal {
 			case "false":
-				if len(ret.Parameters) != 1 || ret.Parameters[0]["type"] != deployapi.ParamTypeBool || ret.Parameters[0]["defaultValue"] != "false" {
+				if len(ret.Parameters) != 1 || ret.Parameters[0]["type"] != contract.ParamTypeBool || ret.Parameters[0]["defaultValue"] != "false" {
 					t.Fatalf("lost explicit false: %+v", ret.Parameters)
 				}
 				if _, hasDefBool := ret.Parameters[0]["defaultBool"]; hasDefBool {
 					t.Fatalf("must not echo defaultBool: %+v", ret.Parameters)
 				}
 			case "unset":
-				if len(ret.Parameters) != 1 || ret.Parameters[0]["type"] != deployapi.ParamTypeBool || ret.Parameters[0]["defaultValue"] != nil || ret.Parameters[0]["defaultBool"] != nil {
+				if len(ret.Parameters) != 1 || ret.Parameters[0]["type"] != contract.ParamTypeBool || ret.Parameters[0]["defaultValue"] != nil || ret.Parameters[0]["defaultBool"] != nil {
 					t.Fatalf("expected unset bool param, got %+v", ret.Parameters)
 				}
 			case "multi":
-				if len(ret.Parameters) != 2 || ret.Parameters[0]["type"] != deployapi.ParamTypeHost || ret.Parameters[0]["defaultValue"] != "web-01,web-02" || ret.Parameters[1]["type"] != deployapi.ParamTypeString || ret.Parameters[1]["defaultValue"] != "ok" {
-					t.Fatalf("legacy host+text mismatch: %+v", ret.Parameters)
+				if len(ret.Parameters) != 2 || ret.Parameters[0]["type"] != contract.ParamTypeHost || ret.Parameters[0]["defaultValue"] != "web-01,web-02" || ret.Parameters[1]["type"] != contract.ParamTypeString || ret.Parameters[1]["defaultValue"] != "ok" {
+					t.Fatalf("host+text mismatch: %+v", ret.Parameters)
 				}
 			}
 		})
 	}
 
-	// Conflicting stepParams vs declaredVars on same key must also reject with 422 and 0 writes.
-	conflictName := "d26-import-conflict-types"
-	resp := h.DoRaw(http.MethodPost, root+"/import", M{
-		"template": M{
-			"name":         conflictName,
-			"stepParams":   []M{{"name": "flag", "type": "hosts"}},
-			"declaredVars": []M{{"key": "flag", "varType": "boolean", "defaultVal": false}},
-			"steps":        []M{{"key": "s1", "type": "startStep", "name": "准备"}},
-		},
-	}, nil)
-	status, errEnv := readFieldErrors(t, resp)
-	var conflictWritten int
-	_ = db.QueryRowContext(ctx, "SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload::jsonb->>'name'=$1", conflictName).Scan(&conflictWritten)
-	if status != http.StatusUnprocessableEntity || conflictWritten != 0 || !hasFieldError(errEnv.Error.Details.Fields, "declaredVars[0].varType") {
-		t.Fatalf("conflict import: status=%d written=%d env=%+v", status, conflictWritten, errEnv)
+	for _, field := range []string{"stepParams", "declaredVars", "amName", "amVersion", "descInfo"} {
+		tpl := M{"name": "unknown-fields", "steps": []M{{"type": "startStep", "name": "准备"}}, field: []M{{"name": "flag"}}}
+		h.API(http.MethodPost, root+"/import", M{"formatVersion": 2, "template": tpl}, 400, nil)
+	}
+	for _, format := range []any{nil, 1, 3, "2"} {
+		tpl := M{"name": "unknown-fields", "steps": []M{{"type": "startStep", "name": "准备"}}}
+		h.API(http.MethodPost, root+"/import", M{"formatVersion": format, "template": tpl}, 400, nil)
+	}
+	var written int
+	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE payload->>'name'='unknown-fields'`).Scan(&written); err != nil || written != 0 {
+		t.Fatalf("invalid files inserted %d templates, err %v", written, err)
 	}
 }
 
-// TestD26TemplateEditorReadModifyDefaultValuePutRoundTripPostgres verifies the
-// existing TemplateEditorPage flow (GET -> keep row fields -> change only defaultValue -> PUT -> GET)
-// works losslessly for boolean parameters without dual-field drift, while still
-// rejecting genuinely contradictory defaultValue + defaultBool inputs.
 func TestD26TemplateEditorReadModifyDefaultValuePutRoundTripPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	root := "/api/v1/environments/" + h.EnvID + "/deploy/templates"
 	type M = map[string]any
 
 	for _, tc := range []struct {
-		title    string
-		initial  any
-		next     string
-		omitBool bool
+		title   string
+		initial any
+		next    string
 	}{
-		{"editorFalseToTrue", "false", "true", false},
-		{"editorFalseToClear", "false", "", false},
-		{"editorJSONFalseToTrue", false, "true", false},
-		{"editorStandaloneDefBoolToClear", nil, "", false},
-		{"textOnlySetTrue", "false", "true", true},
-		{"textOnlyClear", "false", "", true},
+		{"editorFalseToTrue", "false", "true"},
+		{"editorFalseToClear", "false", ""},
+		{"editorJSONFalseToTrue", false, "true"},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
-			initParam := M{"key": "enabled", "type": "bool"}
-			if tc.initial == nil {
-				initParam["defaultBool"] = false
-			} else {
-				initParam["defaultValue"] = tc.initial
-			}
+			initParam := M{"key": "enabled", "type": "bool", "defaultValue": tc.initial}
 			body := M{
 				"name":       "ed-" + tc.title,
 				"version":    "1",
@@ -642,9 +547,6 @@ func TestD26TemplateEditorReadModifyDefaultValuePutRoundTripPostgres(t *testing.
 
 			param := before.Parameters[0]
 			param["defaultValue"] = tc.next
-			if tc.omitBool {
-				delete(param, "defaultBool")
-			}
 			body["parameters"] = []M{param}
 			h.API(http.MethodPut, route, body, http.StatusOK, nil)
 
@@ -666,7 +568,7 @@ func TestD26TemplateEditorReadModifyDefaultValuePutRoundTripPostgres(t *testing.
 		})
 	}
 
-	// Genuine contradiction on PUT (explicit defaultValue + conflicting defaultBool) MUST still return 422.
+	// A second default field is never accepted.
 	var saved struct{ ID string }
 	h.API(http.MethodPost, root, M{
 		"name":       "ed-contradiction",
@@ -685,17 +587,12 @@ func TestD26TemplateEditorReadModifyDefaultValuePutRoundTripPostgres(t *testing.
 			"steps":      []M{{"key": "s1", "name": "准备", "type": "startStep"}},
 		}, nil)
 		status, errEnv := readFieldErrors(t, resp)
-		if status != http.StatusUnprocessableEntity || !hasFieldError(errEnv.Error.Details.Fields, "parameters[0].defaultValue") {
+		if status != 422 || !hasFieldError(errEnv.Error.Details.Fields, "parameters[0].defaultBool") {
 			t.Fatalf("contradictory PUT %v: status=%d env=%+v", badParam, status, errEnv)
 		}
 	}
 }
 
-// TestD26TemplateSaveAsStrictValidationPostgres verifies handleSaveAsTemplate
-// validates raw stored parameter declarations (canonical parameters and legacy
-// stepParams/declaredVars) before creating a clone, rejecting invalid stored
-// values with 422 field-level errors without inserting a copy or mutating source,
-// while allowing valid explicit false and unset boolean templates to save-as cleanly.
 func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -706,7 +603,7 @@ func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 	}
 	type M = map[string]any
 
-	// 1. Invalid stored templates (canonical and legacy) MUST be rejected by save-as (422),
+	// 1. Invalid stored templates MUST be rejected by save-as (422),
 	//    leaving row count unchanged and source payload untouched, while GET still stays readable.
 	badCases := []struct {
 		title     string
@@ -722,26 +619,6 @@ func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 			"storedCanonicalInvalidType",
 			M{"name": "src-bad-type", "version": "1", "parameters": []M{{"key": "flag", "type": "magic"}}, "steps": []M{{"key": "s1", "name": "准备", "type": "startStep"}}},
 			"parameters[0].type",
-		},
-		{
-			"storedLegacyDeclaredVarsInvalidBool",
-			M{"amName": "src-bad-dv", "amVersion": "1", "declaredVars": []M{{"varName": "flag", "varType": "boolean", "defaultVal": "yes"}}, "steps": []M{{"key": "s1", "name": "准备", "type": "startStep"}}},
-			"declaredVars[0].defaultVal",
-		},
-		{
-			"storedLegacyDeclaredVarsTypeArray",
-			M{"amName": "src-bad-dv-arr", "amVersion": "1", "declaredVars": []M{{"key": "flag", "varType": []any{"boolean"}, "defaultVal": false}}, "steps": []M{{"key": "s1", "name": "准备", "type": "startStep"}}},
-			"declaredVars[0].varType",
-		},
-		{
-			"storedLegacyStepParamsNumericBool",
-			M{"amName": "src-bad-sp", "amVersion": "1", "stepParams": []M{{"name": "flag", "type": "boolean", "value": 1}}, "steps": []M{{"key": "s1", "name": "准备", "type": "startStep"}}},
-			"stepParams[0].value",
-		},
-		{
-			"storedLegacyStepParamsTypeObject",
-			M{"amName": "src-bad-sp-obj", "amVersion": "1", "stepParams": []M{{"name": "flag", "type": M{"name": "bool"}, "value": false}}, "steps": []M{{"key": "s1", "name": "准备", "type": "startStep"}}},
-			"stepParams[0].type",
 		},
 	}
 
@@ -790,28 +667,26 @@ func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 		})
 	}
 
-	// 2. Valid stored legacy template (explicit false + unset bool + hosts + string) saves-as cleanly
-	//    and reads back with single lossless defaultValue representation (no defaultBool echoed).
-	validLegacyID := store.UID()
-	validLegacyDoc, _ := json.Marshal(M{
-		"amName":    "valid-legacy-saveas",
-		"amVersion": "1.0.0",
-		"declaredVars": []M{
-			{"varName": "flagFalse", "varType": "boolean", "defaultVal": false},
-			{"varName": "flagUnset", "varType": "boolean"},
-			{"varName": "nodes", "varType": "hosts", "defaultVal": "web-01,web-02"},
-			{"varName": "note", "varType": "string", "defaultVal": "hello"},
+	validSourceID := store.UID()
+	validSourceDoc, _ := json.Marshal(M{
+		"name":    "valid-saveas",
+		"version": "1.0.0",
+		"parameters": []M{
+			{"key": "flagFalse", "type": "bool", "defaultValue": "false"},
+			{"key": "flagUnset", "type": "bool"},
+			{"key": "nodes", "type": "host", "defaultValue": "web-01,web-02"},
+			{"key": "note", "type": "string", "defaultValue": "hello"},
 		},
 		"steps": []M{{"key": "s1", "name": "准备", "type": "startStep"}},
 	})
-	if _, err := db.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, validLegacyID, validLegacyDoc); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, validSourceID, validSourceDoc); err != nil {
 		t.Fatal(err)
 	}
 	var cloned struct {
 		ID         string `json:"id"`
 		Parameters []M    `json:"parameters"`
 	}
-	h.API(http.MethodPost, root+"/"+validLegacyID+"/save-as", M{"name": "valid-legacy-copy"}, http.StatusCreated, &cloned)
+	h.API(http.MethodPost, root+"/"+validSourceID+"/save-as", M{"name": "valid-copy"}, http.StatusCreated, &cloned)
 	var reread struct {
 		Parameters []M `json:"parameters"`
 	}
@@ -825,128 +700,10 @@ func TestD26TemplateSaveAsStrictValidationPostgres(t *testing.T) {
 	if reread.Parameters[1]["key"] != "flagUnset" || reread.Parameters[1]["defaultValue"] != nil || reread.Parameters[1]["defaultBool"] != nil {
 		t.Fatalf("flagUnset mismatch: %+v", reread.Parameters[1])
 	}
-	if reread.Parameters[2]["type"] != deployapi.ParamTypeHost || reread.Parameters[2]["defaultValue"] != "web-01,web-02" {
+	if reread.Parameters[2]["type"] != contract.ParamTypeHost || reread.Parameters[2]["defaultValue"] != "web-01,web-02" {
 		t.Fatalf("nodes mismatch: %+v", reread.Parameters[2])
 	}
-	if reread.Parameters[3]["type"] != deployapi.ParamTypeString || reread.Parameters[3]["defaultValue"] != "hello" {
+	if reread.Parameters[3]["type"] != contract.ParamTypeString || reread.Parameters[3]["defaultValue"] != "hello" {
 		t.Fatalf("note mismatch: %+v", reread.Parameters[3])
-	}
-}
-
-// TestD26MergedLegacySameKeyDefaultValidationPostgres verifies that when
-// stepParams and declaredVars declare the same key and declaredVars omits
-// varType (inheriting boolean/host from stepParams) or upgrades string->boolean,
-// both import and save-as validate source defaults against the final merged
-// type, report exact original field paths on 422 with zero new rows, and
-// preserve export -> re-import round-trip for valid merged declarations.
-func TestD26MergedLegacySameKeyDefaultValidationPostgres(t *testing.T) {
-	ctx := context.Background()
-	h := sampleproduct.NewClusterHarness(t, 0)
-	root := "/api/v1/environments/" + h.EnvID + "/deploy/templates"
-	db, err := h.Server.OpenEnvironmentDB(ctx, h.EnvID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	type M = map[string]any
-
-	for _, mode := range []string{"import", "save-as"} {
-		for _, tc := range []struct {
-			title     string
-			stepParam M
-			declVar   M
-			wantOK    bool
-			wantType  string
-			wantVal   string
-			wantField string
-		}{
-			{"inheritedBoolStrFalse", M{"name": "flag", "type": "boolean"}, M{"key": "flag", "defaultVal": "false"}, true, "bool", "false", ""},
-			{"inheritedBoolJSONFalse", M{"name": "flag", "type": "boolean"}, M{"key": "flag", "defaultVal": false}, true, "bool", "false", ""},
-			{"inheritedBoolUnset", M{"name": "flag", "type": "boolean"}, M{"key": "flag"}, true, "bool", "", ""},
-			{"explicitBoolInvalid", M{"name": "flag", "type": "boolean"}, M{"key": "flag", "varType": "boolean", "defaultVal": "yes"}, false, "", "", "declaredVars[0].defaultVal"},
-			{"inheritedBoolInvalid", M{"name": "flag", "type": "boolean"}, M{"key": "flag", "defaultVal": "yes"}, false, "", "", "declaredVars[0].defaultVal"},
-			{"inheritedHostValid", M{"name": "nodes", "type": "hosts"}, M{"key": "nodes", "defaultVal": "web-01, web-02"}, true, "host", "web-01,web-02", ""},
-			{"inheritedHostInvalid", M{"name": "nodes", "type": "hosts"}, M{"key": "nodes", "defaultVal": "web-01,,bad"}, false, "", "", "declaredVars[0].defaultVal"},
-			{"upgradedBoolStepDefaultInvalid", M{"name": "flag", "type": "string", "value": "yes"}, M{"key": "flag", "varType": "boolean", "defaultVal": false}, false, "", "", "stepParams[0].value"},
-		} {
-			t.Run(mode+"/"+tc.title, func(t *testing.T) {
-				name := "d26-merged-" + mode + "-" + tc.title
-				data := M{
-					"name":         name,
-					"stepParams":   []M{tc.stepParam},
-					"declaredVars": []M{tc.declVar},
-					"steps":        []M{{"key": "s1", "name": "准备", "type": "startStep"}},
-				}
-				var resp *http.Response
-				var srcID string
-				var rawSrc []byte
-				if mode == "import" {
-					resp = h.DoRaw(http.MethodPost, root+"/import", M{"template": data}, nil)
-				} else {
-					srcID = store.UID()
-					data["name"] = "source-" + name
-					var merr error
-					rawSrc, merr = json.Marshal(data)
-					if merr != nil {
-						t.Fatal(merr)
-					}
-					if _, eerr := db.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2)`, srcID, rawSrc); eerr != nil {
-						t.Fatal(eerr)
-					}
-					resp = h.DoRaw(http.MethodPost, root+"/"+srcID+"/save-as", M{"name": name}, nil)
-					var same bool
-					if serr := db.QueryRowContext(ctx, `SELECT payload::jsonb=$2::jsonb FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, srcID, string(rawSrc)).Scan(&same); serr != nil || !same {
-						t.Fatalf("save-as mutated source template: same=%v err=%v", same, serr)
-					}
-				}
-
-				var written int
-				if qerr := db.QueryRowContext(ctx, `SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload::jsonb->>'name'=$1`, name).Scan(&written); qerr != nil {
-					t.Fatal(qerr)
-				}
-
-				if !tc.wantOK {
-					status, errEnv := readFieldErrors(t, resp)
-					if status != http.StatusUnprocessableEntity || written != 0 || !hasFieldError(errEnv.Error.Details.Fields, tc.wantField) {
-						t.Fatalf("status=%d written=%d fields=%+v, want 422 written=0 field=%q", status, written, errEnv.Error.Details.Fields, tc.wantField)
-					}
-					return
-				}
-
-				defer resp.Body.Close()
-				if resp.StatusCode != http.StatusCreated || written != 1 {
-					raw, _ := io.ReadAll(resp.Body)
-					t.Fatalf("status=%d written=%d body=%s, want 201 written=1", resp.StatusCode, written, string(raw))
-				}
-				var created struct {
-					ID         string `json:"id"`
-					Parameters []M    `json:"parameters"`
-				}
-				if derr := json.NewDecoder(resp.Body).Decode(&created); derr != nil {
-					t.Fatal(derr)
-				}
-				if len(created.Parameters) != 1 || created.Parameters[0]["type"] != tc.wantType {
-					t.Fatalf("merged parameters mismatch: %+v", created.Parameters)
-				}
-				if _, echoed := created.Parameters[0]["defaultBool"]; echoed {
-					t.Fatalf("must not echo defaultBool: %+v", created.Parameters[0])
-				}
-				gotVal, exists := created.Parameters[0]["defaultValue"]
-				if (tc.wantVal == "" && exists) || (tc.wantVal != "" && gotVal != tc.wantVal) {
-					t.Fatalf("defaultValue = %v (exists=%v), want %q", gotVal, exists, tc.wantVal)
-				}
-
-				// Export -> change name -> re-import MUST round-trip cleanly with 201.
-				var exported M
-				h.API(http.MethodGet, root+"/"+created.ID+"/export", nil, http.StatusOK, &exported)
-				exported["template"].(M)["name"] = "again-" + name
-				var reimported struct {
-					Parameters []M `json:"parameters"`
-				}
-				h.API(http.MethodPost, root+"/import", exported, http.StatusCreated, &reimported)
-				if len(reimported.Parameters) != 1 || reimported.Parameters[0]["type"] != tc.wantType {
-					t.Fatalf("re-import mismatch: %+v", reimported.Parameters)
-				}
-			})
-		}
 	}
 }

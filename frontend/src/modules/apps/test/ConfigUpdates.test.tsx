@@ -6,7 +6,7 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import type { StepTypeDescriptor, TemplateStep } from '../api'
+import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
 import {
   chooseTarget,
   eligible,
@@ -53,9 +53,9 @@ const a: Item = {
 }
 const b = { ...a, id: 'b', name: '参数乙', key: 'second' }
 const unknown = { ...a, id: 'x', name: '未识别', type: 'unknown' }
-const ordinary = { key: 'flag', label: '已声明', type: 'bool' }
+const ordinary = { key: 'flag', label: '已声明', type: 'bool' } satisfies TemplateParam
 const secret = { ...ordinary, key: 'private', label: '受保护', sensitive: true }
-const params = [ordinary, secret, { key: 'nodes', type: 'host' }]
+const params: TemplateParam[] = [ordinary, secret, { key: 'nodes', type: 'host' }]
 const draft = (): ConfigRow => ({ ...chooseTarget(a), value: crypto.randomUUID(), revision: 0 })
 const sourceComponent = { id: 'c', revision: 3, name: '来源', code: 'origin' }
 const step = (...configs: ConfigRow[]): TemplateStep => ({

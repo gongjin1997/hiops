@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { ApiError } from '@/lib/request/errors'
-import type { StepTypeDescriptor, TemplateStep } from '../api'
+import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
 import { TemplateEditorPage } from '../pages/TemplateEditorPage'
 import { ComponentEditor } from '../sections/ComponentEditor'
 import { declaredFields, remainingIssues } from '../stepInputs'
@@ -98,7 +98,7 @@ const step = (config?: Record<string, unknown>): TemplateStep => ({
 })
 const editable = (v: RequestData = valid()) => step(v)
 const permissions = ['deploy.template:read', 'deploy.template:write', 'env.settings:read']
-const params = [
+const params: TemplateParam[] = [
   { key: 'flag', type: 'bool', label: '开关' },
   { key: 'part', type: 'string', label: '片段' },
   { key: 'hidden', sensitive: true, type: 'string' },

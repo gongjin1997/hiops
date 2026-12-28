@@ -50,7 +50,7 @@ const step: TemplateStep = {
 }
 const params: TemplateParam[] = [
   { key: 'dir', type: 'string' },
-  { key: 'hidden', sensitive: true },
+  { key: 'hidden', type: 'string', sensitive: true },
   { key: 'node', type: 'host' },
 ]
 

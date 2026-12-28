@@ -190,14 +190,14 @@ func TestSQLObjectWritePostgres(t *testing.T) {
 	}
 	file(t, h, sampleKey, "-- replaced\n")
 	request(t, h, "POST", path+"/save-as", document{"name": "copy"}, 201, nil, nil)
-	request(t, h, "POST", url+"/import", document{"template": tpl}, 201, nil, nil)
+	request(t, h, "POST", url+"/import", document{"formatVersion": 2, "template": tpl}, 201, nil, nil)
 	execFixture(t, h.EnvDB(), `UPDATE software_transfer_files SET sha256=sha256('wrong'::bytea) WHERE pathname='/delivery/migrations/upgrade.sql'`)
 	before = state(t, h)
 	for _, test := range []struct {
 		path string
 		body any
 	}{
-		{url, tpl}, {url + "/import", document{"template": tpl}}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
+		{url, tpl}, {url + "/import", document{"formatVersion": 2, "template": tpl}}, {path + "/save-as", document{"name": "no"}}, {path + "/versions", document{"version": "two"}},
 	} {
 		raw := request(t, h, "POST", test.path, test.body, 409, nil, nil)
 		if !bytes.Contains(raw, []byte("steps[0].config.sqlFile")) {
@@ -331,7 +331,7 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 		t.Fatal("mixed batch source")
 	}
 	flat := document{"name": "legacy", "steps": []document{{"stepType": "sqlTool", "stepName": "sql", "sqlVersion": "1", "connectionRef": "demo-db", "sqlFile": sourcePrefix + "missing.sql"}}}
-	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"template": flat}, 409, nil, nil), []byte("steps[0].sqlFile")) {
+	if !bytes.Contains(request(t, h, "POST", path+"/import", document{"formatVersion": 2, "template": flat}, 409, nil, nil), []byte("steps[0].sqlFile")) {
 		t.Fatal("flat field")
 	}
 	if before != state(t, h) {

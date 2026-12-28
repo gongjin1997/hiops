@@ -53,7 +53,7 @@ func TestStackActionAuditAtomicPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	var tpl api.TemplateRecord
-	h.API("POST", base+"/templates", api.TemplateRecord{Name: "audit", Steps: []api.TemplateStep{{Key: "start", Name: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}}}}, 201, &tpl)
+	h.API("POST", base+"/templates", api.DeployTemplateCreateRequest{Name: "audit", Steps: []api.TemplateStep{{Key: "start", Name: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}}}}, 201, &tpl)
 	var st api.StackRecord
 	h.API("POST", base+"/stacks", apiMap{"templateId": tpl.ID}, 202, &st)
 	if st.ID == "" || st.ExecutionRunID == "" || st.Status != execution.StatusRunning {

@@ -241,43 +241,37 @@ func TestRunGroupLegacyRecordReadsAsV1Postgres(t *testing.T) {
 
 // A legacy protection flag is part of the selected revision. A plain member
 // declaring the same key must not make its value public on a group stack.
-func TestRunGroupLegacyProtectedParameterPostgres(t *testing.T) {
+func TestRunGroupVersionSensitiveParameterPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
 	var tpl deployapi.TemplateRecord
 	input := versionInput("start")
-	input["parameters"] = []stepMap{{"key": "legacyValue", "type": "string"}, {"key": "ordinary", "type": "string"}}
+	input["parameters"] = []stepMap{{"key": "sharedInput", "type": "string", "sensitive": true}, {"key": "ordinary", "type": "string"}}
 	h.API("POST", base+"/templates", input, 201, &tpl)
-	h.API("POST", base+"/templates/"+tpl.ID+"/versions", stepMap{"version": "two", "expectedRevision": tpl.Revision}, 201, nil)
-	// Only the historical version has legacy metadata. The current version is plain.
+	// 同一参数仅在一个成员版本标为敏感，整个运行组都不能写入公开参数。
+	h.API("POST", base+"/templates/"+tpl.ID+"/versions", stepMap{"version": "two", "expectedRevision": tpl.Revision, "parameters": []stepMap{{"key": "sharedInput", "type": "string"}, {"key": "ordinary", "type": "string"}}}, 201, nil)
 	db := h.EnvDB()
-	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,parameters,0,protected}','true')
- WHERE id=$1 AND payload#>>'{versions,0,version}'='one'`, tpl.ID)
-	var protected bool
-	if err := db.QueryRow(`SELECT payload#>>'{versions,0,parameters,0,protected}'='true' FROM deploy_template_versions WHERE id=$1`, tpl.ID).Scan(&protected); err != nil || !protected {
-		t.Fatal("missing protected fixture")
-	}
 	var group deployapi.RunGroupRecord
 	h.API("POST", base+"/run-groups", stepMap{"name": "历史参数", "members": []stepMap{
 		{"key": "a", "templateId": tpl.ID, "templateVersion": "two"},
 		{"key": "b", "templateId": tpl.ID, "templateVersion": "one", "dependsOn": []string{"a"}},
 	}}, 201, &group)
 	var st deployapi.StackRecord
-	h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": stepMap{"legacyValue": "isolated-marker", "ordinary": "visible"}}, 202, &st)
+	h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": stepMap{"sharedInput": "isolated-marker", "ordinary": "visible"}}, 202, &st)
 	var saved bool
-	if err := db.QueryRow(`SELECT (payload->'parameters') ? 'legacyValue' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, st.ID).Scan(&saved); err != nil {
+	if err := db.QueryRow(`SELECT (payload->'parameters') ? 'sharedInput' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, st.ID).Scan(&saved); err != nil {
 		t.Fatal(err)
 	}
 	if saved {
 		t.Fatal("protected member value persisted in stack parameters")
 	}
-	// Existing group stacks can still have the pre-fix payload.
-	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,legacyValue}','"old-marker"') WHERE id=$1`, st.ID)
+	// 读取时也按冻结版本的敏感标记过滤。
+	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,sharedInput}','"old-marker"') WHERE id=$1`, st.ID)
 	var detail deployapi.StackRecord
 	h.API("GET", base+"/stacks/"+st.ID, nil, 200, &detail)
 	for _, record := range []deployapi.StackRecord{st, detail} {
-		if _, ok := record.Parameters["legacyValue"]; ok || record.Parameters["ordinary"] != "visible" {
-			t.Fatal("legacy parameter exposed or ordinary parameter lost")
+		if _, ok := record.Parameters["sharedInput"]; ok || record.Parameters["ordinary"] != "visible" {
+			t.Fatal("sensitive parameter exposed or ordinary parameter lost")
 		}
 	}
 }

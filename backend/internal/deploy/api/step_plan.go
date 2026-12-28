@@ -224,7 +224,7 @@ func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (
 		if m := versionParamRefRegex.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
 			key := m[1]
 			for _, p := range c.groupDefs {
-				if p.Key == key && (p.Sensitive || p.rawSensitiveInvalid) {
+				if p.Key == key && p.Sensitive {
 					e.config("connectionRef", "数据库连接引用不能使用敏感模板参数")
 					return nil, false
 				}
@@ -236,7 +236,7 @@ func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (
 					break
 				}
 			}
-			if def == nil || def.Sensitive || def.rawSensitiveInvalid || def.Type != ParamTypeString {
+			if def == nil || def.Sensitive || def.Type != contract.ParamTypeString {
 				e.config("connectionRef", "数据库连接引用只能使用已声明的非敏感文本参数")
 				return nil, false
 			}
@@ -511,22 +511,22 @@ func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.
 			return "/reference", true
 		}
 		for _, p := range group {
-			if p.Key == key && (p.Sensitive || p.rawSensitiveInvalid) {
+			if p.Key == key && p.Sensitive {
 				return "", false
 			}
 		}
 		for _, p := range c.definitions {
-			if p.Key != key || p.Sensitive || p.rawSensitiveInvalid || (p.Type != ParamTypeString && p.Type != ParamTypeHost) {
+			if p.Key != key || p.Sensitive || (p.Type != contract.ParamTypeString && p.Type != contract.ParamTypeHost) {
 				continue
 			}
 			if !c.run {
-				if p.Type == ParamTypeHost {
+				if p.Type == contract.ParamTypeHost {
 					return "host", true
 				}
 				return "/reference", true
 			}
 			val := c.values[key]
-			if p.Type == ParamTypeHost && !contract.ValidCloudComputeID(val) {
+			if p.Type == contract.ParamTypeHost && !contract.ValidCloudComputeID(val) {
 				return "", false
 			}
 			if c.apiParams != nil {

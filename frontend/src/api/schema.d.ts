@@ -1104,30 +1104,6 @@ export interface DeliveryProjectPage {
   nextCursor?: string;
 }
 
-export interface DeployLegacyDeclaredVar {
-  defaultVal?: Record<string, unknown>;
-  defaultValue?: Record<string, unknown>;
-  desc?: string;
-  description?: string;
-  key?: string;
-  name?: string;
-  type?: string;
-  varName?: string;
-  varType?: string;
-}
-
-export interface DeployLegacyStepParam {
-  defaultVal?: Record<string, unknown>;
-  defaultValue?: Record<string, unknown>;
-  desc?: string;
-  description?: string;
-  key?: string;
-  name?: string;
-  type?: string;
-  value?: Record<string, unknown>;
-  varType?: string;
-}
-
 export interface DeployRunGroupCreateRequest {
   description?: string;
   members: RunGroupMember[];
@@ -1245,28 +1221,9 @@ export interface DeployTemplateCreateRequest {
   version?: string;
 }
 
-export interface DeployTemplateImportPayload {
-  amName?: string;
-  amVersion?: string;
-  createdBy?: string;
-  declaredVars?: DeployLegacyDeclaredVar[];
-  descInfo?: string;
-  description?: string;
-  id?: string;
-  name?: string;
-  parameters?: TemplateParam[];
-  readOnly?: boolean;
-  revision?: string;
-  sourceVersionId?: string;
-  stepParams?: DeployLegacyStepParam[];
-  steps: TemplateStep[];
-  updatedAt?: string;
-  version?: string;
-}
-
 export interface DeployTemplateImportRequest {
-  formatVersion?: number;
-  template: DeployTemplateImportPayload;
+  formatVersion: number;
+  template: TemplateRecord;
 }
 
 export interface DeployTemplateList {
@@ -1287,7 +1244,7 @@ export interface DeployTemplateListItem {
   readOnly: boolean;
   revision?: string;
   sourceVersionId?: string;
-  steps?: TemplateStep[];
+  steps: TemplateStep[];
   updatedAt?: string;
   updatedByName?: string;
   version: string;
@@ -4183,15 +4140,15 @@ export interface TemplateParam {
 export interface TemplateRecord {
   createdBy?: string;
   description?: string;
-  id: string;
+  id?: string;
   name: string;
   parameters?: TemplateParam[];
-  readOnly: boolean;
+  readOnly?: boolean;
   revision?: string;
   sourceVersionId?: string;
-  steps?: TemplateStep[];
+  steps: TemplateStep[];
   updatedAt?: string;
-  version: string;
+  version?: string;
 }
 
 export interface TemplateStep {

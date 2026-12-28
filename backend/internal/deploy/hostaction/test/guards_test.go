@@ -116,7 +116,7 @@ func TestD27ValidationPostgres(t *testing.T) {
 		}
 		f.api("", "PUT", path, doc{"steps": []any{st}, "baseVersion": "v1", "expectedRevision": saved["revision"]}, 422)
 	}
-	f.api("", "POST", "templates/import", doc{"template": saved}, 422)
+	f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": saved}, 422)
 	f.api("", "PUT", path, doc{"steps": saved["steps"], "baseVersion": "v1", "expectedRevision": "stale"}, 409)
 	if f.api("", "GET", path, nil, 200)["revision"] != saved["revision"] {
 		t.Fatal("failed edit changed original")
@@ -132,7 +132,7 @@ func TestD27CompatibilityPostgres(t *testing.T) {
 	old := doc{"stepType": "copyFile", "stepName": "legacy", "hostInfos": "${nodes}", "executeUser": "runner", "fileParams": []doc{{"sourcePath": "${dir}/a", "targetPath": "${dir}/b"}}}
 	defs := []doc{{"type": "host", "key": "nodes"}, {"type": "string", "key": "dir"}}
 	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": []doc{old}}, 422)
-	item := f.api("", "POST", "templates/import", doc{"template": doc{"amName": "legacy", "amVersion": "1", "steps": []doc{old}, "parameters": defs}}, 201)
+	item := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "example", "version": "1", "steps": []doc{old}, "parameters": defs}}, 201)
 	path := "templates/" + item["id"].(string)
 	read := f.api("", "GET", path, nil, 200)
 	st := read["steps"].([]any)[0].(map[string]any)
@@ -144,7 +144,7 @@ func TestD27CompatibilityPostgres(t *testing.T) {
 		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": []string{"node-a", "node-b"}, "dir": p}}, 422)
 	}
 	old["fileParams"] = []doc{{"srcPath": "/srv/demo/a", "destPath": "/etc/."}}
-	res := f.api("", "POST", "templates/import", doc{"template": doc{"name": "flat", "steps": []doc{old}, "parameters": defs}}, 422)
+	res := f.api("", "POST", "templates/import", doc{"formatVersion": 2, "template": doc{"name": "flat", "steps": []doc{old}, "parameters": defs}}, 422)
 	raw, _ := json.Marshal(res)
 	if !strings.Contains(string(raw), "steps[0].fileParams[0].destPath") {
 		t.Fatal("wrong flat path")

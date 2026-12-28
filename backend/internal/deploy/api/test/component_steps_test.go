@@ -257,7 +257,7 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 	}
 	componentIssue(t, h, "POST", base, stepMap{"name": "nested", "code": "recursive", "steps": steps}, 422, "steps[2].sourceComponent")
 	var tpl deployapi.TemplateRecord
-	componentReply(t, h, "POST", templates, deployapi.TemplateRecord{Name: "owner", Steps: steps}, 201, &tpl)
+	componentReply(t, h, "POST", templates, deployapi.DeployTemplateCreateRequest{Name: "owner", Steps: steps}, 201, &tpl)
 	in["revision"] = 1
 	in["name"] = "Edited source"
 	in["disabled"] = true

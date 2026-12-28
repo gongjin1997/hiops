@@ -18,7 +18,6 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
-	"hiops/internal/deploy/api/stackparams"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -151,7 +150,7 @@ func (s templateScope) snapshot(id string, d, parent templateDoc) (templateSnaps
 		projectVersionTemplate(&tpl)
 	}
 	identity, err := json.Marshal([]any{s.env, s.app, id, tpl.Version, tpl.Name, tpl.Description, tpl.ReadOnly, tpl.SourceVersionID,
-		d["appId"], d["amType"], d["steps"], d["parameters"], d["declaredVars"], d["stepParams"]})
+		d["appId"], d["amType"], d["steps"], d["parameters"]})
 	if err != nil {
 		return templateSnapshot{}, err
 	}
@@ -900,8 +899,7 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 	if edit.Parameters != nil {
 		req.Parameters, fields = ValidateAndNormalizeTemplateParams(edit.Parameters)
 	} else {
-		raw, _ := json.Marshal(base.doc)
-		req.Parameters, fields = validateRawTemplateParams(raw)
+		req.Parameters, fields = storedParams(base.doc)
 	}
 	if len(fields) > 0 {
 		httpx.FailFields(w, fields)
@@ -1138,7 +1136,7 @@ func StackOpsMemberSteps(ctx context.Context, tx *sql.Tx, env, app, id, version,
 	}
 	host := ""
 	for _, p := range x.Parameters {
-		if p.Type != ParamTypeHost {
+		if p.Type != contract.ParamTypeHost {
 			continue
 		}
 		if host != "" || p.Key == "" || p.Sensitive {
@@ -1195,9 +1193,8 @@ func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, env, app, stackID, id
 		return nil, nil
 	}
 	allowed := map[string]bool{}
-	protected := stackparams.ProtectedKeys(x.doc)
 	for _, p := range x.Parameters {
-		if p.Key == "" || p.Sensitive || p.rawSensitiveInvalid || protected[p.Key] || p.Type == ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
+		if p.Key == "" || p.Sensitive || p.Type == contract.ParamTypeHost || p.Key == "hostName" || p.Key == "hostIp" || p.Key == "stackId" {
 			continue
 		}
 		allowed[p.Key] = true

@@ -167,7 +167,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		method, url string
 		body        any
 	}{
-		{"POST", "/templates", broken}, {"PUT", "/templates/" + saved.ID, broken}, {"POST", "/templates/import", stepMap{"template": broken}},
+		{"POST", "/templates", broken}, {"PUT", "/templates/" + saved.ID, broken}, {"POST", "/templates/import", stepMap{"formatVersion": 2, "template": broken}},
 		{"POST", "/templates/" + original + "/save-as", stepMap{"name": "copy"}}, {"POST", "/components", broken},
 	} {
 		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.repositoryFileId", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].type")
@@ -233,8 +233,8 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 	const source = "echo sample"
 	const contents = "local fixture only"
 	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "local", "type": "shell", "content": source, "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, nil)
-	legacy := stepMap{"amName": "legacy", "amVersion": "3", "stepParams": []stepMap{
-		{"name": "nodes", "type": "hosts"}, {"name": "feature", "type": "boolean", "value": false},
+	legacy := stepMap{"name": "arguments", "version": "3", "parameters": []stepMap{
+		{"key": "nodes", "type": "host"}, {"key": "feature", "type": "bool", "defaultValue": "false"},
 	}, "steps": []stepMap{
 		{"stepName": "delay", "stepType": "startStep", "key": "before", "policy": stepMap{"startAfterSeconds": 600}},
 		{"stepName": "ignore", "stepType": "script", "key": "off", "disable": true, "script": "old", "ext": stepMap{"enabled": false, "id": json.Number("9007199254740993")}},
@@ -254,11 +254,12 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 		t.Fatal("legacy fields lost on read")
 	}
 	read.Name = "edit"
-	h.API("PUT", base+"/templates/"+id, read, 200, nil)
+	h.API("PUT", base+"/templates/"+id, templateEdit(read), 200, nil)
 	var copyTpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates/"+id+"/save-as", stepMap{"name": "copy"}, 201, &copyTpl)
 	var exported struct {
-		Template json.RawMessage `json:"template"`
+		FormatVersion int             `json:"formatVersion"`
+		Template      json.RawMessage `json:"template"`
 	}
 	h.API("GET", base+"/templates/"+copyTpl.ID+"/export", nil, 200, &exported)
 	if !bytes.Contains(exported.Template, []byte("9007199254740993")) {
@@ -446,7 +447,7 @@ func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
 	if len(detail.Steps) != 2 || !detail.Steps[0].Disable || detail.Steps[1].Config["hosts"] != "${nodes}" {
 		t.Fatal("component lost fields")
 	}
-	badStep(t, h, "POST", base+"/templates", comp, "steps[1].config.hosts")
+	badStep(t, h, "POST", base+"/templates", stepMap{"name": comp["name"], "steps": comp["steps"]}, "steps[1].config.hosts")
 	t.Log("disabled step survives metadata edit and component read; no all-disabled run; component host placeholders revalidated in template")
 }
 
@@ -492,9 +493,9 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	first := stepMap{"stepType": "startStep", "stepName": "hold", "policy": stepMap{"startAfterSeconds": 600}}
 	skip := stepMap{"stepType": "startStep", "stepName": "skip", "disable": true, "dependsOn": []string{"step-1"}}
 	last := stepMap{"stepType": "startStep", "stepName": "next", "key": "s1", "dependsOn": []string{"step-2"}}
-	doc := stepMap{"amName": "default keys", "steps": []stepMap{first, skip, last}}
+	doc := stepMap{"name": "default keys", "steps": []stepMap{first, skip, last}}
 	var saved deployapi.TemplateRecord
-	h.API("POST", base+"/templates/import", stepMap{"template": doc}, 201, &saved)
+	h.API("POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": doc}, 201, &saved)
 	var reopened deployapi.TemplateRecord
 	h.API("GET", base+"/templates/"+saved.ID, nil, 200, &reopened)
 	want := []string{"step-1", "step-2", "s1"}
@@ -560,7 +561,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 	// data must still be diagnosed relative to its original member and step.
 	last["key"] = "step-1"
 	last["dependsOn"] = []string{"missing"}
-	badStep(t, h, "POST", base+"/templates/import", stepMap{"template": doc}, "steps[2].key", "steps[2].dependsOn[0]")
+	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": doc}, "steps[2].key", "steps[2].dependsOn[0]")
 	raw, err = json.Marshal(doc)
 	if err != nil {
 		t.Fatal(err)
@@ -840,7 +841,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 		var copy deployapi.TemplateRecord
 		in := stepMap{"name": "copy"}
 		if endpoint == base+"/import" {
-			in = stepMap{"template": tpl}
+			in = stepMap{"formatVersion": 2, "template": tpl}
 		}
 		data = configHTTP(t, h, "POST", endpoint, in, 201, &copy, nil)
 		check(copy, data)
@@ -859,7 +860,7 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 		method, url string
 		body        any
 	}{
-		{"POST", base, tpl}, {"PUT", path, stepMap{"description": "no"}}, {"POST", base + "/import", stepMap{"template": tpl}},
+		{"POST", base, tpl}, {"PUT", path, stepMap{"description": "no"}}, {"POST", base + "/import", stepMap{"formatVersion": 2, "template": tpl}},
 		{"POST", path + "/save-as", stepMap{"name": "no"}}, {"POST", path + "/versions", stepMap{"version": "three"}},
 	} {
 		badStep(t, h, tc.method, tc.url, tc.body, "steps[0].config.repositoryFileId")
@@ -911,7 +912,7 @@ func TestRepositorySourceFieldsPostgres(t *testing.T) {
 		{"type": "sqlTool", "name": "wrong", "disable": true, "config": good},
 		{"type": "sendFile", "name": "wrong", "config": repositoryConfig("saved", strings.Repeat("0", 64))},
 	} {
-		badStep(t, h, "POST", base+"/templates/import", stepMap{"template": stepMap{"name": "invalid", "steps": []stepMap{step}}}, field)
+		badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": stepMap{"name": "invalid", "steps": []stepMap{step}}}, field)
 	}
 	flat := repositoryConfig("saved", sum)
 	flat["stepType"], flat["stepName"] = "sendFile", "flat"
@@ -948,7 +949,7 @@ func TestRepositoryScopePostgres(t *testing.T) {
 	configHTTP(t, member, "GET", otherPath, nil, 404, nil, nil)
 	otherBefore := versionState(t, &other)
 	configHTTP(t, member, "POST", configURL(&other)+"/templates", tpl, 404, nil, nil)
-	badStep(t, &other, "POST", configURL(&other)+"/templates/import", stepMap{"template": tpl}, "steps[0].config.repositoryFileId")
+	badStep(t, &other, "POST", configURL(&other)+"/templates/import", stepMap{"formatVersion": 2, "template": tpl}, "steps[0].config.repositoryFileId")
 	unchangedVersions(t, &other, otherBefore)
 	id := configSave(t, member, tpl)
 	saved := base + "/templates/" + id
@@ -959,7 +960,7 @@ func TestRepositoryScopePostgres(t *testing.T) {
 		method, path string
 		body         any
 	}{
-		{"POST", base + "/templates", tpl}, {"PUT", saved, tpl}, {"POST", base + "/templates/import", stepMap{"template": tpl}},
+		{"POST", base + "/templates", tpl}, {"PUT", saved, tpl}, {"POST", base + "/templates/import", stepMap{"formatVersion": 2, "template": tpl}},
 		{"POST", saved + "/save-as", stepMap{"name": "no"}}, {"POST", saved + "/versions", stepMap{"version": "next"}},
 	} {
 		configHTTP(t, member, tc.method, tc.path, tc.body, 403, nil, nil)
@@ -1151,7 +1152,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 		{"key": "TARGET_HOSTS", "type": "host", "required": true},
 		{"key": "SP608_MARKER", "type": "string", "required": true},
 		{"key": "ENV_TAG", "type": "string", "defaultValue": "prod"},
-		{"key": "FLAG", "type": "bool", "defaultBool": true},
+		{"key": "FLAG", "type": "bool", "defaultValue": "true"},
 		{"key": "OPT_TEXT", "type": "string", "required": false},
 		{"key": "SECRET_VAL", "type": "string", "sensitive": true},
 	}
@@ -1253,12 +1254,12 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 
 	legacyID := store.UID()
 	legacyPayload, err := json.Marshal(stepMap{
-		"amName": "p608-f1-legacy-scriptParams", "amVersion": "1",
-		"stepParams": []stepMap{
-			{"name": "TARGET_HOSTS", "type": "hosts", "required": true},
-			{"name": "SP608_MARKER", "type": "string", "required": true},
-			{"name": "ENV_TAG", "type": "string", "value": "prod"},
-			{"name": "FLAG", "type": "boolean", "value": true},
+		"name": "p608-f1-scriptParams", "version": "1",
+		"parameters": []stepMap{
+			{"key": "TARGET_HOSTS", "type": "host", "required": true},
+			{"key": "SP608_MARKER", "type": "string", "required": true},
+			{"key": "ENV_TAG", "type": "string", "defaultValue": "prod"},
+			{"key": "FLAG", "type": "bool", "defaultValue": "true"},
 		},
 		"steps": []stepMap{{
 			"stepName": "双节点参数替换-scriptParams", "stepType": "script", "key": "run",
@@ -1280,7 +1281,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 	// Verify legacy template round-trip preserves flat scriptParams shape without mutating placeholders.
 	var legacyRead deployapi.TemplateRecord
 	h.API("GET", base+"/templates/"+legacyID, nil, 200, &legacyRead)
-	h.API("PUT", base+"/templates/"+legacyID, legacyRead, 200, nil)
+	h.API("PUT", base+"/templates/"+legacyID, templateEdit(legacyRead), 200, nil)
 	var flatPreserved bool
 	if err := db.QueryRow(`SELECT payload->'steps'->0->'scriptParams'->0->>'value'='${SP608_MARKER}' AND NOT (payload->'steps'->0 ? 'params') FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, legacyID).Scan(&flatPreserved); err != nil || !flatPreserved {
 		t.Fatalf("legacy scriptParams flat shape not preserved: preserved=%v err=%v", flatPreserved, err)

@@ -184,7 +184,7 @@ func TestUpdateConfigGuardsPostgres(t *testing.T) {
 		})
 	}
 	badStep(t, h, "PUT", base+"/templates/"+id, configTemplate(0, configRow("first", 0), configRow("missing", false)), "steps[0].config.configs[1].pid")
-	badStep(t, h, "POST", base+"/templates/import", stepMap{"template": stepMap{"name": "bad", "steps": []stepMap{{"stepType": "updateConfig", "configs": []stepMap{configRow("missing", "private-fixture")}}}}}, "steps[0].configs[0].pid")
+	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": stepMap{"name": "bad", "steps": []stepMap{{"stepType": "updateConfig", "configs": []stepMap{configRow("missing", "private-fixture")}}}}}, "steps[0].configs[0].pid")
 	policyBody := configTemplate(0, configRow("first", false))
 	policyBody["steps"].([]stepMap)[0]["policy"] = stepMap{"onFailure": "continue", "retryCount": 1, "failureTolerancePercent": 100}
 	badStep(t, h, "POST", base+"/templates", policyBody, "steps[0].policy.onFailure", "steps[0].policy.retryCount", "steps[0].policy.failureTolerancePercent")
@@ -621,7 +621,7 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 		t.Fatal("export lost rows or explicit false")
 	}
 	var copy api.TemplateRecord
-	configHTTP(t, h, "POST", base+"/templates/import", stepMap{"template": export.Template}, 201, &copy, nil)
+	configHTTP(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": export.Template}, 201, &copy, nil)
 	st := configStack(t, h, copy.ID)
 	if st.Status != execution.StatusSucceeded {
 		t.Fatal("repeated target failed")

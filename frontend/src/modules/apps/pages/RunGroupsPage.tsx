@@ -22,7 +22,7 @@ import {
   useGroupVersions,
 } from '../runGroups/requests'
 import { VersionDialog, type VersionFields } from '../versions/VersionControls'
-import { mergeGroupParameters, paramKind, stackValues, type Override } from '../parameters'
+import { mergeGroupParameters, stackValues, type Override } from '../parameters'
 import PM from '../parameterMessages.json'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
 import { nextMemberKey, removeMember, renameMember } from '../groupGraph'
@@ -715,7 +715,7 @@ function EnvironmentRunGroups({ env }: { env: string }) {
                         setOverrides((prev) => {
                           const updated = new Map(prev)
                           if (next === undefined) updated.delete(param.key)
-                          else updated.set(param.key, { type: paramKind(param), value: next })
+                          else updated.set(param.key, { type: param.type, value: next })
                           return updated
                         })
                       }

@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/configupdate"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
@@ -69,7 +70,7 @@ func configResolver(defs []TemplateParam, component bool, run *stepContext) conf
 			return "", true
 		}
 		for _, d := range defs {
-			if d.Key == key && !d.Sensitive && (d.Type == ParamTypeString || d.Type == ParamTypeBool) {
+			if d.Key == key && !d.Sensitive && (d.Type == contract.ParamTypeString || d.Type == contract.ParamTypeBool) {
 				if run == nil {
 					return "", true
 				}

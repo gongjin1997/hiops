@@ -6,6 +6,7 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
+import type { TemplateParam } from '../api'
 import { booleanValue, previewParameters, stackValues } from '../parameters'
 import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
@@ -18,7 +19,7 @@ const step = {
   config: { retained: false },
   sourceComponent: origin,
 }
-const params = [
+const params: TemplateParam[] = [
   {
     key: 'off',
     type: 'bool',
@@ -242,13 +243,13 @@ it('版本模板只能以已存参数另存，另存错误保留字段路径', a
     path === detail
       ? json({ ...tpl, readOnly: true })
       : path.endsWith('/save-as')
-        ? failure('declaredVars[0].defaultVal')
+        ? failure('parameters[0].defaultValue')
         : undefined,
   )
   await open()
   expect(screen.queryByText('保存模板')).toBeNull()
   await click('另存为')
-  await screen.findByText(/declaredVars\[0\].defaultVal/)
+  await screen.findByText(/parameters\[0\].defaultValue/)
   expect(sent[0].body).not.toHaveProperty('parameters')
 })
 
@@ -279,7 +280,7 @@ it('列表导入提取模板内容，不携带文件编号、只读标记和修�
   }
   importText(async () => '\uFEFF' + JSON.stringify(file))
   await screen.findByText(/parameters\[0\].defaultValue/)
-  expect(sent.map((s) => s.body)).toEqual([{ template: content }])
+  expect(sent.map((s) => s.body)).toEqual([{ formatVersion: 2, template: content }])
 })
 
 it.each([

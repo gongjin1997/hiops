@@ -513,7 +513,8 @@ func TestW03AllLegacyTypesAmbiguousReadOnlyAndSampleProductPostgres(t *testing.T
 
 	// Export -> Import round-trip preserves adapted sample template cleanly.
 	var exported struct {
-		Template json.RawMessage `json:"template"`
+		FormatVersion int             `json:"formatVersion"`
+		Template      json.RawMessage `json:"template"`
 	}
 	h.API(http.MethodGet, base+"/templates/"+adaptedTpl.ID+"/export", nil, http.StatusOK, &exported)
 	var imported deployapi.TemplateRecord

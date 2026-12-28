@@ -68,8 +68,7 @@ export interface TemplateStep extends WireStep {
   type: string
 }
 
-// 旧模板可能缺类型或带历史类型，读回保留原值，编辑选项只提供当前三类。
-export type TemplateParam = Omit<WireParam, 'type'> & { type?: string }
+export type TemplateParam = WireParam
 
 export interface DeployTemplate {
   revision?: string
@@ -326,7 +325,7 @@ export const exportTemplate = (
 export const importTemplate = (env: string, template: Draft) =>
   api.post<DeployTemplate>(
     envApi(env, '/deploy/templates/import'),
-    { template },
+    { formatVersion: 2, template },
     { idempotent: true },
   )
 

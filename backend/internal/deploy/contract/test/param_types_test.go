@@ -1,7 +1,6 @@
 package contract_test
 
 import (
-	"encoding/json"
 	"testing"
 
 	"hiops/internal/deploy/contract"
@@ -40,39 +39,6 @@ func TestParseStrictBoolValueDistinguishesUnprovidedFromFalse(t *testing.T) {
 			val, prov, ok := contract.ParseStrictBoolValue(tc.raw)
 			if val != tc.wantVal || prov != tc.wantProv || ok != tc.wantOK {
 				t.Fatalf("ParseStrictBoolValue(%#v) = (%v, %v, %v), want (%v, %v, %v)",
-					tc.raw, val, prov, ok, tc.wantVal, tc.wantProv, tc.wantOK)
-			}
-		})
-	}
-}
-
-func TestParseStrictBoolJSONDistinguishesOmittedNullEmptyFromFalse(t *testing.T) {
-	cases := []struct {
-		name     string
-		raw      string
-		wantVal  bool
-		wantProv bool
-		wantOK   bool
-	}{
-		{"empty raw", "", false, false, true},
-		{"json null", "null", false, false, true},
-		{"json empty string", `""`, false, false, true},
-		{"json false", "false", false, true, true},
-		{"json true", "true", true, true, true},
-		{"json string false", `"false"`, false, true, true},
-		{"json string true", `"true"`, true, true, true},
-		{"json number 0", "0", false, true, false},
-		{"json number 1", "1", false, true, false},
-		{"json string yes", `"yes"`, false, true, false},
-		{"json string 1", `"1"`, false, true, false},
-		{"json array", `[false]`, false, true, false},
-		{"json object", `{"value":false}`, false, true, false},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			val, prov, ok := contract.ParseStrictBoolJSON(json.RawMessage(tc.raw))
-			if val != tc.wantVal || prov != tc.wantProv || ok != tc.wantOK {
-				t.Fatalf("ParseStrictBoolJSON(%s) = (%v, %v, %v), want (%v, %v, %v)",
 					tc.raw, val, prov, ok, tc.wantVal, tc.wantProv, tc.wantOK)
 			}
 		})

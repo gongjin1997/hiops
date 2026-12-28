@@ -101,7 +101,7 @@ const stableOrder = templateOrder + `,coalesce(t.id,v.id) COLLATE "C"`
 // Keep scope aliases, identity, current-version selection and searchable
 // fields. Leave step definitions and parameter bodies in PostgreSQL until
 // after the page is selected. Invalid history stays invalid for readHistory.
-const omitted = `ARRAY['steps','parameters','stepParams','declaredVars','description','descInfo','v1Revisions']`
+const omitted = `ARRAY['steps','parameters','description','descInfo','v1Revisions']`
 const headers = `SELECT coalesce(t.id,v.id),
  CASE WHEN jsonb_typeof(v.payload->'versions')='array' THEN
   jsonb_set(v.payload-` + omitted + `,'{versions}',coalesce((

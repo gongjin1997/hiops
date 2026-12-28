@@ -178,20 +178,8 @@ type TemplateParam struct {
 	Required     bool   `json:"required,omitempty" label:"是否必填"`
 	Sensitive    bool   `json:"sensitive,omitempty" label:"是否敏感"`
 
-	rawDefault          json.RawMessage
-	hasRawDefault       bool
-	rawDefaultBool      json.RawMessage
-	hasRawDefBool       bool
-	inputDefaultBool    *bool
-	rawKeyInvalid       bool
-	rawLabelInvalid     bool
-	rawDescInvalid      bool
-	rawTypeInvalid      bool
-	rawDefaultInvalid   bool
-	rawDefaultIsBool    bool
-	rawDefBoolInvalid   bool
-	rawRequiredInvalid  bool
-	rawSensitiveInvalid bool
+	inputDefault any
+	invalid      []string
 }
 
 // DeployTemplateCreateRequest is the request payload for POST /environments/{environment}/deploy/templates (G01).
@@ -212,56 +200,10 @@ type DeployTemplateSaveAsRequest struct {
 	Description string `json:"description,omitempty" label:"模板描述" desc:"留空时沿用原模板描述"`
 }
 
-// DeployLegacyStepParam covers legacy stepParams items accepted by template import.
-type DeployLegacyStepParam struct {
-	Name         string `json:"name,omitempty" label:"参数名"`
-	Key          string `json:"key,omitempty" label:"参数键"`
-	Type         string `json:"type,omitempty" label:"参数类型"`
-	VarType      string `json:"varType,omitempty" label:"变量类型"`
-	Desc         string `json:"desc,omitempty" label:"参数说明"`
-	Description  string `json:"description,omitempty" label:"参数描述"`
-	DefaultValue any    `json:"defaultValue,omitempty" label:"默认值"`
-	DefaultVal   any    `json:"defaultVal,omitempty" label:"旧默认值"`
-	Value        any    `json:"value,omitempty" label:"参数值"`
-}
-
-// DeployLegacyDeclaredVar covers legacy declaredVars items accepted by template import.
-type DeployLegacyDeclaredVar struct {
-	VarName      string `json:"varName,omitempty" label:"变量名"`
-	Key          string `json:"key,omitempty" label:"变量键"`
-	Name         string `json:"name,omitempty" label:"名称"`
-	VarType      string `json:"varType,omitempty" label:"变量类型"`
-	Type         string `json:"type,omitempty" label:"参数类型"`
-	Desc         string `json:"desc,omitempty" label:"变量说明"`
-	Description  string `json:"description,omitempty" label:"变量描述"`
-	DefaultVal   any    `json:"defaultVal,omitempty" label:"旧默认值"`
-	DefaultValue any    `json:"defaultValue,omitempty" label:"默认值"`
-}
-
-// DeployTemplateImportPayload is the template object inside POST /environments/{environment}/deploy/templates/import (G01).
-type DeployTemplateImportPayload struct {
-	ID              string                    `json:"id,omitempty" label:"原模板编号" desc:"导入时忽略并重新生成"`
-	Revision        string                    `json:"revision,omitempty" label:"原模板修订" desc:"导入时忽略并重新计算"`
-	Name            string                    `json:"name,omitempty" label:"模板名称" desc:"与旧字段 amName 至少填写一项"`
-	Version         string                    `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"留空时兼容旧字段 amVersion 或默认 1.0.0"`
-	Description     string                    `json:"description,omitempty" label:"模板描述" desc:"留空时兼容旧字段 descInfo"`
-	ReadOnly        bool                      `json:"readOnly,omitempty" label:"原只读标记" desc:"导入后统一生成可编辑的环境本地模板"`
-	SourceVersionID string                    `json:"sourceVersionId,omitempty" label:"原来源产品版本编号" desc:"导入后清空归属"`
-	Parameters      []TemplateParam           `json:"parameters,omitempty" label:"模板参数列表"`
-	Steps           []TemplateStep            `json:"steps" label:"部署步骤列表" required:"true"`
-	CreatedBy       string                    `json:"createdBy,omitempty" label:"原创建人" desc:"导入时以当前操作人为准"`
-	UpdatedAt       string                    `json:"updatedAt,omitempty" label:"原更新时间" desc:"导入时以当前时间为准"`
-	AMName          string                    `json:"amName,omitempty" label:"旧版模板名称" desc:"兼容旧版导出文件"`
-	AMVersion       string                    `json:"amVersion,omitempty" label:"旧版模板版本号" desc:"兼容旧版导出文件"`
-	DescInfo        string                    `json:"descInfo,omitempty" label:"旧版模板描述" desc:"兼容旧版导出文件"`
-	StepParams      []DeployLegacyStepParam   `json:"stepParams,omitempty" label:"旧版步骤参数列表" desc:"未传 parameters 时生效"`
-	DeclaredVars    []DeployLegacyDeclaredVar `json:"declaredVars,omitempty" label:"旧版声明变量列表" desc:"未传 parameters 时生效"`
-}
-
-// DeployTemplateImportRequest is the request payload for POST /environments/{environment}/deploy/templates/import (G01).
+// 同一结构供模板导出和导入使用。导入只复制可编辑内容。
 type DeployTemplateImportRequest struct {
-	FormatVersion int                         `json:"formatVersion,omitempty" label:"导出格式版本" minimum:"1"`
-	Template      DeployTemplateImportPayload `json:"template" label:"部署模板内容" required:"true"`
+	FormatVersion int            `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"2" maximum:"2"`
+	Template      TemplateRecord `json:"template" label:"部署模板内容" required:"true"`
 }
 
 // DeployRunGroupCreateRequest is the request payload for POST /environments/{environment}/deploy/run-groups (G01).
@@ -291,17 +233,17 @@ type DeployStackActionRequest struct {
 // TemplateRecord is the clean ISS-24-compliant /api/v1 deployment template object.
 type TemplateRecord struct {
 	storedApp       string
-	ID              string          `json:"id"`
-	Revision        string          `json:"revision,omitempty"`
-	Name            string          `json:"name"`
-	Version         string          `json:"version"`
-	Description     string          `json:"description,omitempty"`
-	ReadOnly        bool            `json:"readOnly"`
-	SourceVersionID string          `json:"sourceVersionId,omitempty"`
-	Parameters      []TemplateParam `json:"parameters"`
-	Steps           []TemplateStep  `json:"steps"`
-	CreatedBy       string          `json:"createdBy,omitempty"`
-	UpdatedAt       string          `json:"updatedAt,omitempty"`
+	ID              string          `json:"id" label:"原模板编号"`
+	Revision        string          `json:"revision,omitempty" label:"原模板修订"`
+	Name            string          `json:"name" label:"模板名称" required:"true" minLength:"1"`
+	Version         string          `json:"version" label:"模板版本号" maxLength:"64"`
+	Description     string          `json:"description,omitempty" label:"模板描述"`
+	ReadOnly        bool            `json:"readOnly" label:"原只读标记"`
+	SourceVersionID string          `json:"sourceVersionId,omitempty" label:"原产品版本编号"`
+	Parameters      []TemplateParam `json:"parameters" label:"模板参数列表"`
+	Steps           []TemplateStep  `json:"steps" label:"部署步骤列表" required:"true"`
+	CreatedBy       string          `json:"createdBy,omitempty" label:"原创建人"`
+	UpdatedAt       string          `json:"updatedAt,omitempty" label:"原更新时间"`
 }
 
 // RunGroupMember references one template inside a composite run group.
@@ -388,10 +330,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployTemplate", Summary: "获取部署模板详情"}, s.handleGetTemplate)
 	reg(httpx.RouteSpec{Method: "PUT", Pattern: base + "/templates/{id}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "updateDeployTemplate", Summary: "修改环境本地部署模板（版本归属只读模板拒绝修改）", Request: DeployTemplateUpdateRequest{}}, s.handleUpdateTemplate)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/{id}/save-as", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "saveAsDeployTemplate", Summary: "将只读版本模板另存为可编辑的环境本地模板", Request: DeployTemplateSaveAsRequest{}}, s.handleSaveAsTemplate)
-	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Response: struct {
-		FormatVersion int            `json:"formatVersion"`
-		Template      TemplateRecord `json:"template"`
-	}{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
+	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/export", Response: DeployTemplateImportRequest{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "exportDeployTemplate", Summary: "导出部署模板 JSON"}, s.handleExportTemplate)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates/import", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "importDeployTemplate", Summary: "导入部署模板 JSON", Request: DeployTemplateImportRequest{}}, s.handleImportTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}/graph", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployTemplateGraph", Summary: "获取部署模板步骤编排图数据"}, s.handleTemplateGraph)
 
@@ -615,6 +554,10 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "name", "模板名称不能为空")
 		return
 	}
+	s.createTemplate(w, r, actor, in, "deploy.template.create")
+}
+
+func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, actor httpx.Actor, in DeployTemplateCreateRequest, action string) {
 	req := TemplateRecord{
 		Name:            in.Name,
 		Version:         in.Version,
@@ -646,7 +589,7 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 	req.CreatedBy = actor.ID
 	req.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 
-	s.writer(templateScope{envID, appID}, envDB).create(w, r, actor, req, "deploy.template.create", nil)
+	s.writer(templateScope{envID, appID}, envDB).create(w, r, actor, req, action, nil)
 }
 
 func (s *Service) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
@@ -681,16 +624,12 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, err)
 		return
 	}
-	raw, _ := json.Marshal(selected.doc)
-	normParams, paramFields := validateRawTemplateParams(raw)
+	normParams, paramFields := storedParams(selected.doc)
 	if len(paramFields) > 0 {
 		httpx.FailFields(w, paramFields)
 		return
 	}
-	var stored struct {
-		Steps []json.RawMessage `json:"steps"`
-	}
-	if err := json.Unmarshal(raw, &stored); err != nil {
+	if _, ok := selected.doc["steps"].([]any); !ok {
 		httpx.FailField(w, "steps", "原模板的步骤必须为列表")
 		return
 	}
@@ -725,7 +664,7 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
 	if tpl, ok := s.readTemplate(w, r); ok {
-		httpx.WriteJSON(w, 200, map[string]any{"formatVersion": 2, "template": tpl})
+		httpx.WriteJSON(w, 200, DeployTemplateImportRequest{FormatVersion: 2, Template: tpl})
 	}
 }
 
@@ -734,63 +673,18 @@ func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var rawEnv struct {
-		Template json.RawMessage `json:"template"`
-	}
-	if !deploymentBody(w, r, &rawEnv, false) {
+	var archive DeployTemplateImportRequest
+	if !deploymentBody(w, r, &archive, false) {
 		return
 	}
-	if len(rawEnv.Template) == 0 || isJSONNull(rawEnv.Template) {
-		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
+	tpl := archive.Template
+	if archive.FormatVersion != 2 || strings.TrimSpace(tpl.Name) == "" {
+		httpx.Fail(w, http.StatusBadRequest, "请选择包含模板名称的第 2 版模板导出文件")
 		return
 	}
-	var rawMap map[string]any
-	if err := json.Unmarshal(rawEnv.Template, &rawMap); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
-		return
-	}
-	var tpl TemplateRecord
-	if err := json.Unmarshal(rawEnv.Template, &tpl); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
-		return
-	}
-	if strings.TrimSpace(tpl.Name) == "" {
-		tpl.Name, _ = rawMap["amName"].(string)
-	}
-	if strings.TrimSpace(tpl.Name) == "" {
-		httpx.Fail(w, http.StatusBadRequest, "导入模板 JSON 格式无效或缺少模板名称")
-		return
-	}
-	if strings.TrimSpace(tpl.Version) == "" {
-		tpl.Version, _ = rawMap["amVersion"].(string)
-	}
-	if strings.TrimSpace(tpl.Description) == "" {
-		tpl.Description, _ = rawMap["descInfo"].(string)
-	}
-	normParams, paramFields := validateRawTemplateParams(rawEnv.Template)
-	if len(paramFields) > 0 {
-		httpx.FailFields(w, paramFields)
-		return
-	}
-	tpl.Parameters = normParams
-	if !s.validateDeployment(w, r, actor.ID, tpl.Steps, tpl.Parameters, false) {
-		return
-	}
-	envID := r.PathValue("environment")
-	envDB, appID, err := s.OpenEnvDB(r.Context(), envID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	tpl.ID = store.UID()
-	tpl.ReadOnly = false
-	tpl.SourceVersionID = ""
-	tpl.CreatedBy = actor.ID
-	tpl.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	if tpl.Version == "" {
-		tpl.Version = "1.0.0"
-	}
-	s.writer(templateScope{envID, appID}, envDB).create(w, r, actor, tpl, "deploy.template.import", nil)
+	s.createTemplate(w, r, actor, DeployTemplateCreateRequest{
+		Name: tpl.Name, Version: tpl.Version, Description: tpl.Description, Parameters: tpl.Parameters, Steps: tpl.Steps,
+	}, "deploy.template.import")
 }
 
 func (s *Service) handleTemplateGraph(w http.ResponseWriter, r *http.Request) {
@@ -1125,20 +1019,14 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		stackparams.Changed(w)
 		return
 	}
-	raw, err := json.Marshal(snapshot.doc)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	params, issues := validateRawTemplateParams(raw)
+	params, issues := storedParams(snapshot.doc)
 	if len(issues) > 0 {
 		httpx.FailField(w, "parameters", "模板参数声明无效，请核对模板版本")
 		return
 	}
-	protected := stackparams.ProtectedKeys(snapshot.doc)
 	defs := make([]stackparams.Definition, 0, len(params))
 	for _, p := range params {
-		d := stackparams.Definition{Key: p.Key, Kind: p.Type, Sensitive: p.Sensitive || protected[p.Key]}
+		d := stackparams.Definition{Key: p.Key, Kind: p.Type, Sensitive: p.Sensitive}
 		if !d.Sensitive {
 			d.Default = p.DefaultValue
 		}
@@ -1177,7 +1065,6 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	var tpl TemplateRecord
 	var fields httpx.FieldErrors
 	var selection *stackSelection
-	var protectedKeys map[string]bool
 	if in.WithSources {
 		req := in.Selection()
 		if !req.Validate(w) {
@@ -1213,7 +1100,6 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		tpl = snapshot.TemplateRecord
-		protectedKeys = stackparams.ProtectedKeys(snapshot.doc)
 	}
 	if len(tpl.Steps) == 0 {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
@@ -1225,7 +1111,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
-	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, protected: protectedKeys, definitions: tpl.Parameters, values: resolvedParams}
+	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, definitions: tpl.Parameters, values: resolvedParams}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
 		repositoryStepError(w, err)
@@ -1330,11 +1216,8 @@ func (s templateScope) filterStackParameters(ctx context.Context, q templateRead
 		for _, param := range x.Parameters {
 			key := strings.TrimSpace(param.Key)
 			if allowed, seen := public[key]; !seen || allowed {
-				public[key] = !param.Sensitive && !param.rawSensitiveInvalid
+				public[key] = !param.Sensitive
 			}
-		}
-		for key := range stackparams.ProtectedKeys(x.doc) {
-			public[key] = false
 		}
 	}
 	for key := range values {
@@ -1751,10 +1634,6 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 }
 
 func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
-	params := make([]TemplateParam, len(tpl.Parameters))
-	for i, p := range tpl.Parameters {
-		params[i] = normalizeTemplateParamForRead(p)
-	}
 	doc := map[string]any{
 		"appId":           appID,
 		"name":            tpl.Name,
@@ -1765,7 +1644,7 @@ func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
 		"descInfo":        tpl.Description,
 		"readOnly":        tpl.ReadOnly,
 		"sourceVersionId": tpl.SourceVersionID,
-		"parameters":      params,
+		"parameters":      tpl.Parameters,
 		"steps":           storedDeploymentSteps(tpl.Steps),
 		"createdBy":       tpl.CreatedBy,
 		"updatedAt":       tpl.UpdatedAt,
@@ -1790,16 +1669,8 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	if tpl.Description == "" {
 		tpl.Description, _ = m["descInfo"].(string)
 	}
-	if _, hasParams := m["parameters"]; hasParams {
-		if tpl.Parameters == nil {
-			tpl.Parameters = []TemplateParam{}
-		} else {
-			for i, p := range tpl.Parameters {
-				tpl.Parameters[i] = normalizeTemplateParamForRead(p)
-			}
-		}
-	} else {
-		tpl.Parameters = decodeLegacyTemplateParams(m)
+	if tpl.Parameters == nil {
+		tpl.Parameters = []TemplateParam{}
 	}
 	if tpl.Steps == nil {
 		tpl.Steps = []TemplateStep{}
@@ -1845,7 +1716,7 @@ func projectVersionTemplate(tpl *TemplateRecord) {
 				st.Config["connectionRef"] = "${DB_CONNECTION_REF}"
 				ensureParam(TemplateParam{
 					Key:         "DB_CONNECTION_REF",
-					Type:        ParamTypeString,
+					Type:        contract.ParamTypeString,
 					Required:    true,
 					Description: "本环境已登记数据库连接名称",
 				})
@@ -1855,7 +1726,7 @@ func projectVersionTemplate(tpl *TemplateRecord) {
 				st.Config["hosts"] = "${TARGET_HOSTS}"
 				ensureParam(TemplateParam{
 					Key:         "TARGET_HOSTS",
-					Type:        ParamTypeHost,
+					Type:        contract.ParamTypeHost,
 					Required:    true,
 					Description: "目标部署主机",
 				})
@@ -1898,7 +1769,12 @@ func deploymentBody(w http.ResponseWriter, r *http.Request, dst any, optional bo
 		httpx.FailField(w, field, "请明确填写唯一有效的版本或修订")
 		return false
 	}
-	if err := json.Unmarshal(raw, dst); err != nil {
+	body := json.NewDecoder(bytes.NewReader(raw))
+	switch dst.(type) {
+	case *DeployTemplateImportRequest, *DeployTemplateCreateRequest, *DeployTemplateUpdateRequest:
+		body.DisallowUnknownFields()
+	}
+	if err := body.Decode(dst); err != nil {
 		httpx.Fail(w, 400, "请求体字段格式无效")
 		return false
 	}
@@ -1920,7 +1796,7 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 		}
 		lower := strings.ToLower(key)
 		switch lower {
-		case "templateversion", "baseversion", "baserevision", "expectedrevision", "version", "templateid", "members", "steps", "removedlegacystepkeys":
+		case "templateversion", "baseversion", "baserevision", "expectedrevision", "version", "templateid", "members", "steps", "template", "formatversion", "parameters", "removedlegacystepkeys":
 			if seen[lower] {
 				return path + key
 			}
@@ -1928,7 +1804,11 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 		default:
 			continue
 		}
-		if lower == "members" && path == "" {
+		if lower == "template" && path == "" {
+			if field := invalidSelector(value, "template.", false); field != "" {
+				return field
+			}
+		} else if lower == "members" && path == "" {
 			var members []json.RawMessage
 			if json.Unmarshal(value, &members) != nil {
 				return key
@@ -2005,17 +1885,6 @@ func (s templateScope) members(w http.ResponseWriter, r *http.Request, q templat
 			continue
 		}
 		templates[i] = selected.TemplateRecord
-		// Typed parameters omit legacy protection flags. Restore them from
-		// the pinned revision before merging same-name group parameters.
-		if protected := stackparams.ProtectedKeys(selected.doc); len(protected) > 0 {
-			params := slices.Clone(selected.Parameters)
-			for j := range params {
-				if protected[strings.TrimSpace(params[j].Key)] {
-					params[j].Sensitive = true
-				}
-			}
-			templates[i].Parameters = params
-		}
 	}
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())

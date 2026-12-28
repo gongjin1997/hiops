@@ -10,6 +10,7 @@ import { Component } from '../../routes'
 import { readPreview, type PreviewRequest } from '../model'
 import { ConfirmProvider } from '@/kit'
 import { findOption } from '@/testing/select'
+import type { TemplateParam } from '../../api'
 
 const base = '/api/v1/environments/a'
 const choices = base + '/config-center/labels/candidates'
@@ -28,7 +29,7 @@ const data = {
     { key: 'enabled', label: '启用', type: 'bool', defaultValue: 'true' },
     { key: 'region', label: '区域', type: 'string', required: true },
     { key: 'port', label: '端口', type: 'string', defaultValue: '80' },
-  ],
+  ] satisfies TemplateParam[],
   steps: [{ key: 's', name: '测试步骤', type: 'startStep' }],
 }
 const candidates = [

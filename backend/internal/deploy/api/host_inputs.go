@@ -41,7 +41,6 @@ type stepContext struct {
 	confirm         string
 	sourceVersionID string
 	apiParams       map[string]bool
-	protected       map[string]bool
 	definitions     []TemplateParam
 	groupDefs       []TemplateParam
 	values          map[string]string
@@ -67,7 +66,7 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 		var names []string
 		for _, token := range tokens {
 			key := token[1]
-			if !c.component && !slices.ContainsFunc(c.definitions, func(p TemplateParam) bool { return p.Key == key && p.Type == ParamTypeHost }) {
+			if !c.component && !slices.ContainsFunc(c.definitions, func(p TemplateParam) bool { return p.Key == key && p.Type == contract.ParamTypeHost }) {
 				e.config("hosts", "请引用本模板声明的主机类型参数")
 				return nil
 			}
@@ -195,7 +194,7 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 			return ""
 		}
 		for _, p := range c.groupDefs {
-			if p.Key == refKey && (p.Sensitive || p.rawSensitiveInvalid) {
+			if p.Key == refKey && p.Sensitive {
 				badMsg = "脚本参数不能引用敏感模板参数"
 				return ""
 			}
@@ -211,11 +210,11 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 			badMsg = "脚本参数引用的模板参数未声明"
 			return ""
 		}
-		if def.Sensitive || def.rawSensitiveInvalid {
+		if def.Sensitive {
 			badMsg = "脚本参数不能引用敏感模板参数"
 			return ""
 		}
-		if def.Type != ParamTypeString && def.Type != ParamTypeBool && def.Type != ParamTypeHost {
+		if def.Type != contract.ParamTypeString && def.Type != contract.ParamTypeBool && def.Type != contract.ParamTypeHost {
 			badMsg = "脚本参数仅支持引用文本、布尔或主机类型的非敏感参数"
 			return ""
 		}

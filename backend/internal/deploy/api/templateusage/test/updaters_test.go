@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -201,7 +202,7 @@ func TestTemplateUpdaterContractPostgres(t *testing.T) {
 			Required   []string
 		}
 		raw, _ := json.Marshal(doc.Components.Schemas["DeployTemplateListItem"])
-		if json.Unmarshal(raw, &obj) != nil || obj.Properties["updatedByName"].Type != "string" || len(obj.Required) != 1 || obj.Required[0] != "deployCount" {
+		if json.Unmarshal(raw, &obj) != nil || obj.Properties["updatedByName"].Type != "string" || len(obj.Required) != 3 || !slices.Contains(obj.Required, "deployCount") || !slices.Contains(obj.Required, "name") || !slices.Contains(obj.Required, "steps") {
 			t.Fatal("list contract")
 		}
 		raw, _ = json.Marshal(doc.Components.Schemas["DeployTemplate"])

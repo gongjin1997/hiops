@@ -347,7 +347,7 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 	}{
 		{http.MethodPost, "/templates", broken},
 		{http.MethodPut, "/templates/" + saved.ID, broken},
-		{http.MethodPost, "/templates/import", stepMap{"template": broken}},
+		{http.MethodPost, "/templates/import", stepMap{"formatVersion": 2, "template": broken}},
 		{http.MethodPost, "/templates/" + original + "/save-as", stepMap{"name": "copy-bad"}},
 		{http.MethodPost, "/components", compBroken},
 	} {
@@ -446,7 +446,7 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		{stepMap{"type": "containerDeploy", "name": "off-params", "disable": true, "config": stepMap{"params": stepMap{"TOKEN": "private-fixture"}}}, "config.params"},
 	} {
 		badStep(t, h, http.MethodPost, base+"/templates/import", stepMap{
-			"template": stepMap{"amName": "flat-invalid", "steps": []stepMap{tc.row}},
+			"formatVersion": 2, "template": stepMap{"name": "flat-invalid", "steps": []stepMap{tc.row}},
 		}, "steps[0]."+tc.key)
 	}
 
@@ -543,11 +543,12 @@ func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 
 	// GET -> PUT -> save-as -> export -> import round-trip
 	read.Name = "legacy-remaining-edited"
-	h.API(http.MethodPut, base+"/templates/"+id, read, http.StatusOK, nil)
+	h.API(http.MethodPut, base+"/templates/"+id, templateEdit(read), http.StatusOK, nil)
 	var copied deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "legacy-remaining-copy"}, http.StatusCreated, &copied)
 	var exported struct {
-		Template json.RawMessage `json:"template"`
+		FormatVersion int             `json:"formatVersion"`
+		Template      json.RawMessage `json:"template"`
 	}
 	h.API(http.MethodGet, base+"/templates/"+copied.ID+"/export", nil, http.StatusOK, &exported)
 	var imported deployapi.TemplateRecord
@@ -757,7 +758,7 @@ func TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres(t *testing.T) {
 	var read deployapi.TemplateRecord
 	h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &read)
 	assertKeptIntact("initial GET", read.Steps)
-	h.API(http.MethodPut, base+"/templates/"+id, read, http.StatusOK, nil)
+	h.API(http.MethodPut, base+"/templates/"+id, templateEdit(read), http.StatusOK, nil)
 	var afterPut deployapi.TemplateRecord
 	h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &afterPut)
 	assertKeptIntact("post-PUT GET", afterPut.Steps)
@@ -771,7 +772,8 @@ func TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres(t *testing.T) {
 
 	// 3) export -> import preserves extensions and explicit false
 	var exported struct {
-		Template json.RawMessage `json:"template"`
+		FormatVersion int             `json:"formatVersion"`
+		Template      json.RawMessage `json:"template"`
 	}
 	h.API(http.MethodGet, base+"/templates/"+copied.ID+"/export", nil, http.StatusOK, &exported)
 	var imported deployapi.TemplateRecord

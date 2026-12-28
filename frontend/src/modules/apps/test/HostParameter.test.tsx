@@ -83,7 +83,12 @@ describe('步骤内主机参数', () => {
     change('参数名', ' web.nodes ')
     change('显示名称', ' 门户主机 ')
     click(create)
-    const param = { key: 'web.nodes', type: 'host', label: '门户主机', required: true }
+    const param: TemplateParam = {
+      key: 'web.nodes',
+      type: 'host',
+      label: '门户主机',
+      required: true,
+    }
     expect(add.mock.calls).toEqual([[param]])
     expect(update.mock.calls).toEqual([[{ ...config, hosts: '${web.nodes}' }]])
     expect(stackValues([param], new Map()).rows[0].missing).toBe(true)
@@ -95,7 +100,7 @@ describe('步骤内主机参数', () => {
   })
   it('旧 hostInfos 引用取消后原样保留，确认只更新旧键', async () => {
     const { add, update } = field({ hostInfos: '${old[1,0]}', extra: false }, [
-      { key: 'old', type: 'hosts' },
+      { key: 'old', type: 'host' },
     ])
     await chooseNew()
     change('参数名', 'later')
@@ -171,7 +176,7 @@ describe('步骤内主机参数', () => {
     expect(update).not.toHaveBeenCalled()
   })
   it('没有模板参数写入口时保留原具体主机选择和已声明的主机类型', async () => {
-    const { update } = field({}, [known, { key: 'old', type: 'hosts', label: '旧主机' }], false)
+    const { update } = field({}, [known, { key: 'old', type: 'host', label: '旧主机' }], false)
     expect(screen.getByText('选择主机')).toBeTruthy()
     click('主机参数')
     fireEvent.mouseDown(box())

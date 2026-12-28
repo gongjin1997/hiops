@@ -8,7 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../routes'
-import { appsKeys } from '../api'
+import { appsKeys, type TemplateParam } from '../api'
 import { executionGraph, groupPreview } from '../groupGraph'
 import { ConfirmProvider, FormNavigation } from '@/kit'
 
@@ -32,7 +32,7 @@ const data = (version: string, revision: string, name: string) => ({
   parameters: [
     { key: 'flag', label: name + '选项', type: 'bool', defaultValue: 'false' },
     { key: 'mode', label: name + '模式', type: 'string', defaultValue: version },
-  ],
+  ] satisfies TemplateParam[],
   steps: [
     {
       key: 'one',

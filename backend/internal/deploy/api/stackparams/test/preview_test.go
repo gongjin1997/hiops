@@ -230,14 +230,6 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	t.Log("evidence sensitive and encrypted fields, ownership aliases, malformed globals and sensitive template defaults unavailable without substitution")
 }
 
-func TestStackSourcesLegacyProtection(t *testing.T) {
-	doc := obj{"stepParams": []any{obj{"name": "old", "sensitive": true}}, "declaredVars": []any{obj{"varName": "other", "encrypted": true}}, "parameters": []any{obj{"key": "safe", "sensitive": false}, obj{"key": "unknown", "sensitive": nil}}}
-	denied := stackparams.ProtectedKeys(doc)
-	if len(denied) != 3 || !denied["old"] || !denied["other"] || !denied["unknown"] {
-		t.Fatal("lost protection")
-	}
-}
-
 func TestStackSourcesSnapshotPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	in := ordinary(t, h)

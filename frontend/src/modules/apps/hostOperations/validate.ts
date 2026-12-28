@@ -1,7 +1,6 @@
 import type { FieldError } from '@/lib/request/errors'
 import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
 import { editableType } from '../stepInputs'
-import { paramKind } from '../parameters'
 import { accountIssue, passwordIssue } from './accounts'
 import { fileAction, hostAction, object, secretAction, unique } from './declarations'
 import { fileIssues, variable } from './files'
@@ -10,8 +9,7 @@ import M from './messages.json'
 function hosts(value: unknown, params: TemplateParam[]) {
   if (typeof value === 'string')
     return (
-      params.filter((p) => p.key && paramKind(p) === 'host' && variable(p.key) === value).length ===
-      1
+      params.filter((p) => p.key && p.type === 'host' && variable(p.key) === value).length === 1
     )
   return (
     Array.isArray(value) &&

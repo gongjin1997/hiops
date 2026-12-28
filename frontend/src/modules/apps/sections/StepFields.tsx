@@ -32,7 +32,6 @@ import O from '../hostOperations/messages.json'
 import { StepAccount } from '../executionAccount/StepAccount'
 import { ComponentSQL, SqlSource } from './ComponentSource'
 import { FileSource } from './FileSource'
-import { paramKind } from '../parameters'
 import { NewHostParameter } from './NewHostParameter'
 import H from './hostParamMessages.json'
 import M from '../stepMessages.json'
@@ -268,7 +267,7 @@ function Hosts({
   onChange: (value: unknown) => void
   error?: string
 }) {
-  const choices = params.filter((p) => p.key && paramKind(p) === 'host')
+  const choices = params.filter((p) => p.key && p.type === 'host')
   const expr = typeof value === 'string' && value.includes('${')
   const filled = Array.isArray(value) ? value.length > 0 : !!value
   const [ref, setRef] = useState(expr || (!!addHostParam && !filled))

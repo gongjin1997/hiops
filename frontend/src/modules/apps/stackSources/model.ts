@@ -1,5 +1,5 @@
 import type { DeployTemplate, TemplateParam } from '../api'
-import { booleanValue, paramKind, type stackValues } from '../parameters'
+import { booleanValue, type stackValues } from '../parameters'
 import { inScope } from '../stackTemplates/requests'
 import M from './messages.json'
 
@@ -74,8 +74,7 @@ export function readPreview(
     )
       return invalid()
     const def = byKey.get(r.key)
-    if (!def || !r.type || paramKind(def) !== paramKind({ key: r.key, type: r.type }))
-      return invalid()
+    if (!def || !r.type || def.type !== r.type) return invalid()
     const manual = request.manualKeys.includes(r.key)
     const source = r.source
     if (
@@ -119,10 +118,10 @@ export function readPreview(
       issue ||
       protectedData(r) ||
       def.sensitive ||
-      paramKind(def) === 'secret' ||
+      !['string', 'host', 'bool'].includes(def.type) ||
       typeof r.value !== 'string' ||
       !r.value ||
-      (paramKind(def) === 'bool' && !booleanValue(r.value))
+      (def.type === 'bool' && !booleanValue(r.value))
     )
       return invalid()
     items.set(r.key, {
@@ -158,7 +157,7 @@ export function displayRows(rows: Rows, preview?: Preview): Rows {
 }
 
 export function manualInputs(template: DeployTemplate, inputs: Record<string, string>) {
-  const types = new Map(template.parameters.map((p) => [p.key, paramKind(p)]))
+  const types = new Map(template.parameters.map((p) => [p.key, p.type]))
   return Object.fromEntries(
     Object.entries(inputs).map(([key, value]) => [
       key,

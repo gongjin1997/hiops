@@ -136,10 +136,10 @@ func normalize(kind, value string, global bool) (string, bool) {
 	switch kind {
 	case contract.ParamTypeString:
 		return value, true
-	case contract.ParamTypeAPIBool:
+	case contract.ParamTypeBool:
 		v, provided, ok := contract.ParseStrictBoolValue(value)
 		return strconv.FormatBool(v), provided && ok
-	case contract.ParamTypeAPIHost:
+	case contract.ParamTypeHost:
 		if global && !strings.HasPrefix(strings.TrimSpace(value), "[") {
 			value = strings.TrimRight(strings.NewReplacer(";", ",", " ", ",").Replace(value), ",")
 		}
@@ -321,35 +321,4 @@ func (p StackParameterPreview) Values(fields *httpx.FieldErrors, inputs map[stri
 		}
 	}
 	return raw
-}
-
-// ProtectedKeys keeps protection flags from legacy parameter declarations.
-func ProtectedKeys(doc map[string]any) map[string]bool {
-	// Legacy normalization discards unknown protection metadata. Do not
-	// turn that loss into a displayable default or a new source lookup.
-	protected := map[string]bool{}
-	for _, group := range []string{"parameters", "stepParams", "declaredVars"} {
-		records, _ := doc[group].([]any)
-		for _, record := range records {
-			entry, _ := record.(map[string]any)
-			for name, flag := range entry {
-				switch strings.ToLower(name) {
-				case "sensitive", "encrypted", "encrypt", "protected":
-					if flag == false {
-						continue
-					}
-				case "secretencb64", "secretvalue", "encryptedvalue", "ciphertext":
-				default:
-					continue
-				}
-				for _, alias := range []string{"key", "name", "varName"} {
-					if key, ok := entry[alias].(string); ok {
-						protected[strings.TrimSpace(key)] = true
-					}
-				}
-			}
-		}
-	}
-
-	return protected
 }

@@ -32,7 +32,7 @@ const source = {
     name: '不同名称',
     revision: 'source-rev',
     createdBy: 'foreign',
-    appId: 'other',
+    sourceVersionId: 'other',
     readOnly: false,
     version: 'v2',
     steps,
@@ -206,7 +206,7 @@ it('将产品格式的步骤作为新版本提交时保留直接属性', async (
   const { writes } = mount()
   await open()
   const flat = [{ key: 'start', stepType: 'startStep', stepName: '入口', stepId: 123 }]
-  upload({ version: 'v2', steps: flat })
+  upload({ formatVersion: 2, template: { name: '组件流程', version: 'v2', steps: flat } })
   await panel().findByDisplayValue('v2')
   submit()
   await waitFor(() => expect(writes).toHaveLength(1))
@@ -308,27 +308,25 @@ it('旧主体的迟回不切换目标', async () => {
   expect(router.state.location.pathname).toBe(page + '/edit')
   expect(writes).toHaveLength(1)
 })
-it('原始模板可显式清空参数和说明，旧参数按规范字段转换并保留 false', () => {
-  expect(parseTemplate(JSON.stringify({ steps }))).toEqual({
+it('只读当前模板文件，保留布尔否、未设置以及显式空说明', () => {
+  const tpl = {
+    steps,
+    parameters: [
+      { key: 'flag', type: 'bool', defaultValue: false },
+      { key: 'skip', type: 'bool' },
+    ],
+  }
+  expect(parseTemplate(JSON.stringify({ formatVersion: 2, template: tpl }))).toEqual({
     steps,
     version: '',
-    parameters: [],
     description: '',
+    parameters: [
+      { key: 'flag', type: 'bool', defaultValue: 'false' },
+      { key: 'skip', type: 'bool' },
+    ],
   })
-  const parsed = parseTemplate(
-    JSON.stringify({
-      steps,
-      amVersion: '3',
-      descInfo: '说明',
-      stepParams: [{ name: 'flag', type: 'boolean', value: false }],
-      declaredVars: [{ varName: 'nodes', varType: 'hosts' }],
-    }),
-  )
-  expect(parsed.parameters).toEqual([
-    { key: 'flag', type: 'bool', defaultValue: 'false' },
-    { key: 'nodes', type: 'host' },
-  ])
-  expect(parsed.description).toBe('说明')
+  expect(() => parseTemplate(JSON.stringify(tpl))).toThrow()
+  expect(() => parseTemplate(JSON.stringify({ formatVersion: 1, template: tpl }))).toThrow()
 })
 it.each([
   {},
@@ -337,11 +335,14 @@ it.each([
   { steps: [{ type: 'unknownType', disable: true }] },
   { steps: [{ type: 'common' }] },
   { steps: [{ stepType: 'common' }] },
-  { steps, stepParams: [{ name: 'x', key: 'y' }] },
+  { steps, stepParams: [] },
+  { steps, declaredVars: [] },
+  { steps, amName: 'old' },
   { steps, parameters: [{}] },
-  { steps, formatVersion: 9 },
+  { steps, parameters: [{ key: 'active', type: 'boolean' }] },
+  { steps, parameters: [{ key: 'active', type: 'bool', defaultBool: false }] },
 ])('不完整或无法安全映射的输入拒绝导入 %#', (data) => {
-  expect(() => parseTemplate(JSON.stringify(data))).toThrow()
+  expect(() => parseTemplate(JSON.stringify({ formatVersion: 2, template: data }))).toThrow()
 })
 
 it.each(['9007199254740993', '-9007199254740993', '9007199254740992', '1e100', '1e400'])(
@@ -373,7 +374,7 @@ it('边界整数、字符串编号和普通小数原样保留，深层配置也�
     small: Number.MIN_SAFE_INTEGER,
     ratio: 0.25,
   }
-  const data = JSON.stringify({ steps: [{ ...steps[0], config }] })
+  const data = JSON.stringify({ formatVersion: 2, template: { steps: [{ ...steps[0], config }] } })
   expect(parseTemplate(data).steps[0].config).toEqual(config)
   expect(() => parseTemplate(data.replace('"9007199254740993"', '9007199254740993'))).toThrow(
     /安全整数范围/,

@@ -19,7 +19,7 @@ import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
 import { ConnectionChoice } from '../sections/StepCandidates'
-import { parameterError, paramKind, stackValues, type Override } from '../parameters'
+import { parameterError, stackValues, type Override } from '../parameters'
 import P from '../parameterMessages.json'
 import { appsKeys, createStack, type DeployStack, type StepTypeDescriptor } from '../api'
 import { authKeys, useNavigation, type Me } from '@/lib/auth'
@@ -218,9 +218,7 @@ function StackForm({
   const targetHosts = [
     ...new Set(
       rows.flatMap((row) =>
-        paramKind(row.param) === 'host' && row.resolved
-          ? row.resolved.split(',').filter(Boolean)
-          : [],
+        row.param.type === 'host' && row.resolved ? row.resolved.split(',').filter(Boolean) : [],
       ),
     ),
   ]
@@ -228,7 +226,7 @@ function StackForm({
   // 刷新时仅保留当前模板里同名同类型的覆盖。已移除的键不能随请求带回。
   useEffect(() => {
     if (!template || !verified) return
-    const types = new Map(template.parameters?.map((p) => [p.key, paramKind(p)]))
+    const types = new Map(template.parameters?.map((p) => [p.key, p.type]))
     const kept = new Map([...overrides].filter(([key, item]) => types.get(key) === item.type))
     if (kept.size !== overrides.size) {
       setOverrides(kept)
@@ -546,7 +544,7 @@ function StackForm({
                 />
               )}
             </AsideSection>
-            {(template.parameters ?? []).some((p) => paramKind(p) === 'host') && (
+            {(template.parameters ?? []).some((p) => p.type === 'host') && (
               <AsideSection title={C.asideHosts}>
                 <TargetHostList env={env} value={targetHosts} valueKey="hostName" />
               </AsideSection>
@@ -689,7 +687,7 @@ function StackForm({
                     const updated = new Map(prev)
                     if (next === undefined || (sources.enabled && next === ''))
                       updated.delete(param.key)
-                    else updated.set(param.key, { type: paramKind(param), value: next })
+                    else updated.set(param.key, { type: param.type, value: next })
                     return updated
                   })
                 }
@@ -711,7 +709,7 @@ function StackForm({
                     }
                     control={
                       connectionParams.has(param.key) &&
-                      paramKind(param) === 'string' &&
+                      param.type === 'string' &&
                       !param.sensitive ? (
                         <ConnectionChoice
                           env={env}

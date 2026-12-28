@@ -46,7 +46,7 @@ func TestW03CustomRemovalPostgres(t *testing.T) {
 	}
 	f.api("export", "GET", path+"/export", nil, 200)
 	f.api("save-as", "POST", path+"/save-as", doc{"name": "copy"}, 422)
-	f.api("import", "POST", "templates/import", doc{"template": original}, 422)
+	f.api("import", "POST", "templates/import", doc{"formatVersion": 2, "template": original}, 422)
 	expectField(t, f.api("denied", "POST", "stacks", doc{"templateId": "legacy-one", "templateVersion": "1.0"}, 422), "steps[0].type")
 	f.api("unchanged", "POST", path+"/versions", doc{"baseVersion": "1.0", "version": "2.0", "expectedRevision": original["revision"], "steps": steps}, 422)
 	native := doc{"key": "old-user", "name": "旧操作", "type": "delUser", "disable": true, "config": doc{"hosts": []string{"node-a"}, "execUser": "runner", "userName": "appuser"}}

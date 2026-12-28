@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
@@ -37,7 +38,7 @@ func apiResolver(defs []TemplateParam, group []TemplateParam, values map[string]
 			if d.Key != name {
 				continue
 			}
-			if d.Sensitive || d.rawSensitiveInvalid || d.Type != ParamTypeString && d.Type != ParamTypeBool {
+			if d.Sensitive || d.Type != contract.ParamTypeString && d.Type != contract.ParamTypeBool {
 				return nil, false
 			}
 			if values == nil {
@@ -50,7 +51,7 @@ func apiResolver(defs []TemplateParam, group []TemplateParam, values map[string]
 			if !ok || value == "" {
 				return nil, false
 			}
-			if d.Type == ParamTypeBool {
+			if d.Type == contract.ParamTypeBool {
 				b, err := strconv.ParseBool(value)
 				return b, err == nil
 			}
@@ -225,18 +226,13 @@ func (c stepContext) stackParameters() map[string]string {
 	for k := range c.apiParams {
 		mark(k)
 	}
-	for k, ok := range c.protected {
-		if ok {
-			mark(k)
-		}
-	}
 	for _, def := range c.definitions {
-		if def.Sensitive || def.rawSensitiveInvalid {
+		if def.Sensitive {
 			mark(def.Key)
 		}
 	}
 	for _, def := range c.groupDefs {
-		if def.Sensitive || def.rawSensitiveInvalid {
+		if def.Sensitive {
 			mark(def.Key)
 		}
 	}

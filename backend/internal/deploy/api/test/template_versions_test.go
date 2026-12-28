@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -27,6 +28,10 @@ type versionStack struct {
 	ID, ExecutionRunID, TemplateVersion, TemplateRevision, TemplateName string
 	Members                                                             []struct{ Key, TemplateID, TemplateVersion, TemplateRevision string }
 	Run                                                                 struct{ Steps []struct{ StepKey string } }
+}
+
+func templateEdit(tpl deployapi.TemplateRecord) deployapi.DeployTemplateUpdateRequest {
+	return deployapi.DeployTemplateUpdateRequest{Name: tpl.Name, Version: tpl.Version, Description: &tpl.Description, ExpectedRevision: tpl.Revision, Parameters: tpl.Parameters, Steps: tpl.Steps}
 }
 
 func versionInput(key string) stepMap {
@@ -245,13 +250,13 @@ func seedOldTemplate(t *testing.T, h *sampleproduct.ClusterHarness, id string, v
 	doc := func(v string) stepMap {
 		return stepMap{"amId": id, "appId": h.EnvServer().LegacyAppID(), "amName": "old-model", "amType": "app", "amVersion": v,
 			"descInfo": "legacy-" + v, "createBy": "initial-admin", "createDate": "2026-01-02 15:04:05", "stepParams": nil,
-			"declaredVars": []stepMap{{"key": "flag", "varType": "boolean", "defaultVal": false}},
-			"steps":        []stepMap{{"stepName": "old-" + v, "stepType": "startStep"}}}
+			"parameters": []stepMap{{"key": "flag", "type": "bool", "defaultValue": "false"}},
+			"steps":      []stepMap{{"stepName": "old-" + v, "stepType": "startStep"}}}
 	}
 	latest := versions[len(versions)-1]
 	current, history := doc(latest), doc(latest)
 	current["share"], history["share"] = "Y", "Y"
-	for _, key := range []string{"amVersion", "descInfo", "declaredVars", "steps", "stepParams"} {
+	for _, key := range []string{"amVersion", "descInfo", "parameters", "steps"} {
 		delete(history, key)
 	}
 	docs := []stepMap{}
@@ -739,7 +744,10 @@ func TestTemplateUpdaterReadAndImportPostgres(t *testing.T) {
 	}
 	file := versionInput("from-file")
 	file["updatedBy"], file["lastUpdateBy"], file["updatedByName"] = "untrusted", "untrusted", "input-marker"
-	configHTTP(t, operator, "POST", base+"/import", stepMap{"template": file}, 201, &imported, nil)
+	configHTTP(t, operator, "POST", base+"/import", stepMap{"formatVersion": 2, "template": file}, 400, nil, nil)
+	file = versionInput("from-file")
+	file["createdBy"], file["updatedAt"] = "untrusted", "input-marker"
+	configHTTP(t, operator, "POST", base+"/import", stepMap{"formatVersion": 2, "template": file}, 201, &imported, nil)
 	configHTTP(t, h, "PUT", role, stepMap{"level": "read"}, 200, nil, nil)
 	before := versionState(t, h)
 	verify := func(reader *sampleproduct.ClusterHarness, visible bool) {

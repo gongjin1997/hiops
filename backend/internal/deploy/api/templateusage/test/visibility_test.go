@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"testing"
 
 	"hiops/internal/app"
@@ -210,7 +211,7 @@ func TestTemplateVisibilityContractPostgres(t *testing.T) {
 			t.Fatal("list schema")
 		}
 		scope := item.Properties["visibilityScope"]
-		if scope.Type != "string" || len(scope.Enum) != 1 || scope.Enum[0] != "environment" || len(item.Required) != 1 || item.Required[0] != "deployCount" {
+		if scope.Type != "string" || len(scope.Enum) != 1 || scope.Enum[0] != "environment" || len(item.Required) != 3 || !slices.Contains(item.Required, "deployCount") || !slices.Contains(item.Required, "name") || !slices.Contains(item.Required, "steps") {
 			t.Fatal("optional enum required on list only")
 		}
 		raw, _ = json.Marshal(doc.Components.Schemas["DeployTemplate"])

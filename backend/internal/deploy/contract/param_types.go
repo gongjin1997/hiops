@@ -8,31 +8,11 @@ import (
 const (
 	// ParamTypeString is the canonical text parameter type across deploy templates.
 	ParamTypeString = "string"
-	// ParamTypeHosts is the legacy deploy-engine host-list parameter type.
-	ParamTypeHosts = "hosts"
-	// ParamTypeBoolean is the legacy deploy-engine boolean parameter type.
-	ParamTypeBoolean = "boolean"
-	// ParamTypeAPIHost is the canonical /api/v1 template host parameter type.
-	ParamTypeAPIHost = "host"
-	// ParamTypeAPIBool is the canonical /api/v1 template boolean parameter type.
-	ParamTypeAPIBool = "bool"
+	// ParamTypeHost is the canonical /api/v1 template host parameter type.
+	ParamTypeHost = "host"
+	// ParamTypeBool is the canonical /api/v1 template boolean parameter type.
+	ParamTypeBool = "bool"
 )
-
-// NormalizeAPIParamType normalizes a template parameter type into the canonical
-// /api/v1 vocabulary ("string", "host", "bool"). An empty string defaults to
-// "string" for compatibility with historical templates.
-func NormalizeAPIParamType(raw string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", ParamTypeString:
-		return ParamTypeString, true
-	case ParamTypeAPIHost, ParamTypeHosts:
-		return ParamTypeAPIHost, true
-	case ParamTypeAPIBool, ParamTypeBoolean:
-		return ParamTypeAPIBool, true
-	default:
-		return "", false
-	}
-}
 
 // ParseStrictBoolValue parses a boolean template parameter value while strictly
 // distinguishing unprovided (nil or empty string) from explicit false.
@@ -59,28 +39,6 @@ func ParseStrictBoolValue(raw any) (val bool, provided bool, ok bool) {
 	default:
 		return false, true, false
 	}
-}
-
-// ParseStrictBoolJSON parses a raw JSON value for a boolean template parameter,
-// strictly distinguishing omitted/null/empty-string from explicit false.
-func ParseStrictBoolJSON(raw json.RawMessage) (val bool, provided bool, ok bool) {
-	trimmed := strings.TrimSpace(string(raw))
-	switch trimmed {
-	case "", "null":
-		return false, false, true
-	case "true":
-		return true, true, true
-	case "false":
-		return false, true, true
-	}
-	if len(trimmed) >= 2 && trimmed[0] == '"' {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return false, true, false
-		}
-		return ParseStrictBoolValue(s)
-	}
-	return false, true, false
 }
 
 // FormatHostParamValue formats a host parameter value (comma-separated string or

@@ -1,6 +1,5 @@
 import type { TemplateParam, StepInputField } from '../api'
 import type { Issue } from '../stepInputs'
-import { paramKind } from '../parameters'
 import { object, rowField } from './declarations'
 import M from './messages.json'
 
@@ -29,7 +28,7 @@ export const variables = (params: TemplateParam[]) =>
     (p) =>
       !p.sensitive &&
       !!p.key &&
-      ['string', 'host'].includes(paramKind(p)) &&
+      ['string', 'host'].includes(p.type) &&
       params.filter((other) => other.key === p.key).length === 1,
   )
 
@@ -48,7 +47,7 @@ export function pathIssue(path: string, params: TemplateParam[], writes: boolean
     const allowed = variables(params)
     const rest = value.replace(/\$\{([^{}]+)\}/g, (ref, key) => {
       const p = allowed.find((item) => item.key === key)
-      return p && (absolute || paramKind(p) === 'string') ? '_' : ref
+      return p && (absolute || p.type === 'string') ? '_' : ref
     })
     if (rest.includes('${')) return M.invalidVar
   }

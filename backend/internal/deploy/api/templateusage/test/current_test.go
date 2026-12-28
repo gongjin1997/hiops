@@ -8,6 +8,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -263,7 +264,7 @@ func TestTemplateListUsageContractPostgres(t *testing.T) {
 			t.Fatal("invalid item schema")
 		}
 		count := schema.Properties["deployCount"]
-		if count.Type != "integer" || count.Minimum == nil || *count.Minimum != 0 || len(schema.Required) != 1 || schema.Required[0] != "deployCount" {
+		if count.Type != "integer" || count.Minimum == nil || *count.Minimum != 0 || len(schema.Required) != 3 || !slices.Contains(schema.Required, "deployCount") || !slices.Contains(schema.Required, "name") || !slices.Contains(schema.Required, "steps") {
 			t.Fatal("required nonnegative integer")
 		}
 		b, _ = json.Marshal(doc.Components.Schemas["DeployTemplate"])

@@ -232,10 +232,10 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 	}
 	base := "/api/v1/environments/" + other.ID + "/deploy"
 	var tpl deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{
+	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "本地模板", Version: "1", Steps: deploymentSteps()[:1],
 	}, http.StatusCreated, &tpl)
-	h.API(http.MethodPut, base+"/templates/"+tpl.ID, deployapi.TemplateRecord{
+	h.API(http.MethodPut, base+"/templates/"+tpl.ID, deployapi.DeployTemplateUpdateRequest{
 		Version: "2", Steps: deploymentSteps(),
 	}, http.StatusOK, nil)
 	d := stepLibrary(t, h, other.ID, false, false, false)
@@ -252,10 +252,10 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	writeFixture(t, db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status)
 		VALUES('another','other','ready','shell','echo ready',repeat('1',64),'approved')`)
 	var a, b deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{
+	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "版本模板", ReadOnly: true, SourceVersionID: "v1", Steps: deploymentSteps()[:4],
 	}, http.StatusCreated, &a)
-	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{
+	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "组合成员", Steps: deploymentSteps(),
 	}, http.StatusCreated, &b)
 	var group deployapi.RunGroupRecord
@@ -300,7 +300,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	var tpl deployapi.TemplateRecord
 	steps := deploymentSteps()
 	steps[4].Config["envId"] = h.EnvID
-	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{
+	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "原始模板", Version: "1", Steps: steps,
 	}, http.StatusCreated, &tpl)
 	body := map[string]string{"templateId": tpl.ID}
@@ -313,7 +313,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	}
 	actions := base + "/stacks/" + stack.ID + "/actions/"
 	// A newer version of the template has no runtime prerequisites.
-	h.API(http.MethodPut, base+"/templates/"+tpl.ID, deployapi.TemplateRecord{
+	h.API(http.MethodPut, base+"/templates/"+tpl.ID, deployapi.DeployTemplateUpdateRequest{
 		Version: "2", Steps: steps[:1],
 	}, http.StatusOK, nil)
 	h.StopAgent(h.Agents[0])
@@ -360,7 +360,7 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	registerOnlineNode(t, h)
 	// A valid file request to a missing node fails locally before node I/O.
 	var tpl deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{
+	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "文件", Steps: deploymentSteps()[1:2],
 	}, http.StatusCreated, &tpl)
 	var stack deployapi.StackRecord
@@ -429,7 +429,7 @@ func TestU02ContainerEnvironmentPostgres(t *testing.T) {
 	steps := deploymentSteps()
 	steps = []deployapi.TemplateStep{steps[0], steps[4]}
 	var tpl deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates", deployapi.TemplateRecord{Name: "容器", Steps: steps}, http.StatusCreated, &tpl)
+	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{Name: "容器", Steps: steps}, http.StatusCreated, &tpl)
 	body := map[string]string{"templateId": tpl.ID}
 	var stack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", body, http.StatusAccepted, &stack)

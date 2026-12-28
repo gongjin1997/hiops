@@ -25,7 +25,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	other, otherSchema := localConnection(t, h, in.Name)
 	databaseRequest(t, h, "POST", connectionPath("main"), other, 201, nil)
 	config := map[string]any{"connectionRef": in.Name, "sqlContent": "CREATE TABLE IF NOT EXISTS d26_sample(n int); INSERT INTO d26_sample VALUES (NUM)", "replace": []map[string]string{{"key": "NUM", "value": "42"}}}
-	tpl := deployapi.TemplateRecord{Name: "样例", Steps: []deployapi.TemplateStep{{Key: "database", Type: "sqlTool", Config: config}}}
+	tpl := deployapi.DeployTemplateCreateRequest{Name: "样例", Steps: []deployapi.TemplateStep{{Key: "database", Type: "sqlTool", Config: config}}}
 	expectField := func(method, url string, body any, field string) {
 		t.Helper()
 		raw := databaseRequest(t, h, method, url, body, 422, nil)
@@ -105,7 +105,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	databaseRequest(t, h, "PUT", path+"/"+d.ID, in, 200, nil)
 	expectField("PUT", base+"/templates/"+saved.ID, tpl, ref)
 	expectField("POST", base+"/templates/"+saved.ID+"/save-as", map[string]any{}, ref)
-	expectField("POST", base+"/templates/import", map[string]any{"template": tpl}, ref)
+	expectField("POST", base+"/templates/import", map[string]any{"formatVersion": 2, "template": tpl}, ref)
 	expectField("POST", base+"/components", map[string]any{"name": tpl.Name, "code": "database", "steps": tpl.Steps}, ref)
 	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
 	expectField("POST", base+"/run-groups/"+g.ID+"/execute", nil, "members[0]."+ref)
@@ -140,7 +140,7 @@ func TestD26RegisteredStepAndRetryPostgres(t *testing.T) {
 	databaseRequest(t, h, "POST", path, in, 201, &d)
 	var tpl deployapi.TemplateRecord
 	cfg := map[string]any{"connectionRef": in.Name, "sqlContent": "SELECT 1"}
-	databaseRequest(t, h, "POST", base+"/templates", deployapi.TemplateRecord{Name: "测试", Steps: []deployapi.TemplateStep{{Key: "a", Type: "sqlTool", Config: cfg}}}, 201, &tpl)
+	databaseRequest(t, h, "POST", base+"/templates", deployapi.DeployTemplateCreateRequest{Name: "测试", Steps: []deployapi.TemplateStep{{Key: "a", Type: "sqlTool", Config: cfg}}}, 201, &tpl)
 	h.API("PUT", "/api/v1/system/settings/security", map[string]any{"outboundStrict": true, "outboundAllowlist": []string{}}, 200, nil)
 	var st deployapi.StackRecord
 	raw := databaseRequest(t, h, "POST", base+"/stacks", map[string]string{"templateId": tpl.ID}, 202, &st)
