@@ -169,7 +169,7 @@ func TestEverySealingFileIsKnown(t *testing.T) {
 		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}
-	inFlight := []string{"deploy/apicall/platform_scope.go", "deploy/configupdate/rows.go", "ops/collect/files.go", "ops/collect/frames/frames.go"}
+	inFlight := []string{"deploy/apicall/platform_scope.go", "deploy/configupdate/rows.go", "ops/collect/frames/frames.go"}
 	call := regexp.MustCompile(`\.(SealCredential|SealBytes|SealSecret|sealSecret)\(`)
 	var found []string
 	root := filepath.Join("..", "..", "..")
