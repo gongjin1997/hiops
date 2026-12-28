@@ -37,6 +37,12 @@ func init() {
 		Name: "flow_api_v1", Reflected: reflected,
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
+			"GET /environments/{environment}/schedules/{schedule}": {QueryParameters: historyParams()},
+			"GET /environments/{environment}/schedules": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "q", "按计划或模板名称搜索", false),
+				{"name": "page", "in": "query", "description": "页码", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
+				{"name": "pageSize", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 20}},
+			}},
 			"GET /environments/{environment}/workflows/templates/{template}/runs": {QueryParameters: historyParams()},
 			"POST /environments/{environment}/schedules/{schedule}/runs":          {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
 			"POST /environments/{environment}/workflows/templates": {

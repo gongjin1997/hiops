@@ -1,12 +1,12 @@
-// 已保存的任务定义不可变，所有调度规则的修改都在提交前完成。
-import { useLayoutEffect, useEffect, useMemo, useRef, useState } from 'react'
+// 修改计划会建立新的任务，触发记录仍归原来的计划。
+import { useLayoutEffect, useEffect, useRef, useState } from 'react'
 import { Link } from '@/lib/router'
 import type { Dayjs } from 'dayjs'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useBootstrapInfo, useMe, usePermissions, useSiteTimezone } from '@/lib/auth'
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useDisplayedPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { enc, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
@@ -19,20 +19,22 @@ import {
   replayScheduleOccurrence,
   resumeSchedule,
   runScheduleNow,
-  useScheduleDetail,
   useSchedules,
   useWorkflows,
   type ScheduleOccurrence,
   type ScheduleRecord,
 } from '../api'
-import { labelOf, statusOf } from '@/lib/status'
-import { middleEllipsis, timeHint } from '@/lib/format'
+import {
+  ScheduleDetails,
+  ScheduleResult,
+  ScheduleTime,
+  type ScheduleTarget,
+} from './ScheduleDetails'
 import { formatLocalStartDisplay } from '../util'
 import {
   atWeekday,
   localFormat,
   localTimeAt,
-  occurrenceReasonText,
   parseLocalStart,
   ruleText,
   scheduleInput,
@@ -52,7 +54,7 @@ import {
   schedulable,
   type Bindings,
 } from '../deploySteps/model'
-import { ScheduleBindings, SchedulePreview, useBindingScope } from '../deploySteps/ScheduleBindings'
+import { ScheduleBindings, useBindingScope } from '../deploySteps/ScheduleBindings'
 import D from '../deploySteps/messages.json'
 import { useNotificationBinding } from '@/domain/NotificationBinding/NotificationBinding'
 import {
@@ -60,19 +62,19 @@ import {
   type Column,
   DataTable,
   DateTimePicker,
-  DescriptionList,
   Form,
   FormDrawer,
   Hint,
   Input,
-  Mono,
+  NameLink,
+  Loading,
+  ForbiddenState,
   Notice,
   ReasonModal,
   RowActions,
   Segmented,
   Select,
   Status,
-  Tag,
   TIME_WIDTH,
   Tooltip,
   useConfirm,
@@ -81,50 +83,28 @@ import {
 
 const S = msg.release.schedules
 
-const DISPLAY = 'YYYY-MM-DD HH:mm:ss'
-
-function ScheduleTime({
-  value,
-  site,
-  plan,
-}: {
-  value?: string | null
-  site?: string
-  plan: string
-}) {
-  if (!value) return msg.common.empty
-  const instant = new Date(value)
-  const displayZone = site ?? 'UTC'
-  const date = localTimeAt(instant, displayZone)
-  if (!date) return msg.common.empty
-  const planned = localTimeAt(instant, plan)
-  const browserHint = timeHint(instant, displayZone)
-  return (
-    <Tooltip
-      content={
-        <div className="flex flex-col gap-0.5">
-          {site && <span>{S.siteAt(site)}</span>}
-          <span>{S.planAt(plan)}</span>
-          <span>{S.plannedTime(planned?.format(DISPLAY) ?? msg.common.empty)}</span>
-          {browserHint && <span>{browserHint}</span>}
-          <span>UTC {localTimeAt(instant, 'UTC')?.format(DISPLAY)}</span>
-        </div>
-      }
-    >
-      <time tabIndex={0} dateTime={value} className="tabular-nums">
-        {date.format(DISPLAY)}
-      </time>
-    </Tooltip>
-  )
-}
-
 export function SchedulesPage() {
   const env = useRequiredEnvId()
   const session = useBindingScope(env)
-  return <EnvironmentSchedules key={session?.key ?? env} env={env} session={session} />
+  const access = usePermissions(env)
+  const actor = useMe()
+  if (access.loading || actor.isLoading) return <Loading />
+  if (access.error || actor.error || !actor.data?.user?.id || !access.has('flow.workflow:read')) {
+    return <ForbiddenState />
+  }
+  const scope = JSON.stringify([env, actor.data.user.id, !!actor.data.user.isAdmin, session?.key])
+  return <EnvironmentSchedules key={scope} env={env} session={session} readScope={scope} />
 }
 
-function EnvironmentSchedules({ env, session }: { env: string; session?: Session }) {
+function EnvironmentSchedules({
+  env,
+  session,
+  readScope,
+}: {
+  env: string
+  session?: Session
+  readScope: string
+}) {
   const queryClient = useQueryClient()
   const perms = usePermissions(env)
   const user = useMe().data?.user
@@ -137,19 +117,27 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   const canExec = perms.has('flow.workflow:execute')
   const canManage = (r: ScheduleRecord) =>
     user?.isAdmin || current.env?.role === 'admin' || user?.id === r.ownerId
-  const query = useSchedules(env, session?.key)
+  const query = useSchedules(env, list.query, readScope)
+  const scope = JSON.stringify([readScope, list.q, list.pageSize])
+  const confirmed = query.isFetching || query.error ? undefined : query.data
+  const page = useDisplayedPage(scope, confirmed, query.isFetching && !query.error)
+  const rows = page?.items ?? []
+  const stale = !confirmed
+  useEffect(() => {
+    if (!confirmed) return
+    const last = Math.max(1, Math.ceil(confirmed.total / list.pageSize))
+    if (list.page > last) list.setPage(last)
+  }, [confirmed, list.page, list.pageSize, list.setPage])
   const notifications = useNotificationBinding(
     env,
     'task',
     !perms.error && perms.has('flow.workflow:read'),
-    query.data,
+    query.error ? undefined : query.data?.items,
     (row) => canWrite && !!user?.id && canManage(row),
   )
   const [createOpen, setCreateOpen] = useState(false)
   const [editTarget, setEditTarget] = useState<ScheduleRecord | null>(null)
-  const [historyTarget, setHistoryTarget] = useState<ScheduleRecord | null>(null)
-  const detailQuery = useScheduleDetail(env, historyTarget?.id, session?.key)
-
+  const [target, setTarget] = useState<ScheduleTarget>()
   const [runTarget, setRunTarget] = useState<{ schedule: ScheduleRecord; occId?: string } | null>(
     null,
   )
@@ -177,7 +165,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       errorToast: false,
       // 被取消的任务离开列表，正开着它的触发记录抽屉一并关闭。
       onSuccess: (result) =>
-        setHistoryTarget((target) => (target?.id === result.id ? null : target)),
+        setTarget((active) => (active?.row.id === result.id ? undefined : active)),
     },
   )
   const askCancel = (r: ScheduleRecord) =>
@@ -258,26 +246,22 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
     setRunTarget(next)
   }
 
-  const rows = useMemo(() => {
-    const kw = list.q.trim().toLowerCase()
-    return query.data?.filter(
-      (r) => !kw || r.name.toLowerCase().includes(kw) || r.templateName.toLowerCase().includes(kw),
-    )
-  }, [query.data, list.q])
-
   const cols: Column<ScheduleRecord>[] = [
-    { key: 'name', title: S.cols.name, dataIndex: 'name' },
     {
-      key: 'tpl',
-      title: S.cols.template,
-      width: 160,
-      render: (_, r) => S.fixedRevision(r.templateName, r.revision),
+      key: 'name',
+      title: S.cols.name,
+      render: (_, r) => (
+        <NameLink disabled={stale} onClick={() => setTarget({ row: r, initial: 'definition' })}>
+          {r.name}
+        </NameLink>
+      ),
     },
     {
       // 时区是规则的补充：辅助色跟在规则后面，不单占一列（DESIGN.md「表格」）。
       key: 'rule',
       title: S.cols.rule,
       width: 220,
+      showFrom: 944,
       render: (_, r) => (
         <Tooltip content={S.firstAt(formatLocalStartDisplay(r.localStart), r.timezone)}>
           <span>
@@ -288,6 +272,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
     },
     {
       key: 'next',
+      label: site ? S.cols.nextRun : S.utcNextRun,
       title: site ? (
         <Tooltip content={S.siteAt(site)}>
           <span>{S.cols.nextRun}</span>
@@ -299,113 +284,88 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
       render: (_, r) => <ScheduleTime value={r.nextRunAt} site={site} plan={r.timezone} />,
     },
     {
+      key: 'last',
+      title: S.cols.lastResult,
+      width: 116,
+      render: (_, r) => {
+        const last = r.latest
+        if (!last) return <Hint>{S.neverTriggered}</Hint>
+        return <ScheduleResult value={last} />
+      },
+    },
+    {
       key: 'st',
       title: S.cols.state,
       width: 104,
       render: (_, r) => <Status domain="schedule" value={r.state} />,
     },
     {
+      key: 'tpl',
+      title: S.cols.template,
+      width: 160,
+      showFrom: 1100,
+      render: (_, r) => S.fixedRevision(r.templateName, r.revision),
+    },
+    {
       key: 'ops',
       title: S.cols.actions,
-      width: 140,
+      width: 164,
       render: (_, r) => (
         <RowActions
           max={2}
           actions={[
-            { key: 'hist', label: S.history, onClick: () => setHistoryTarget(r) },
+            {
+              key: 'hist',
+              label: S.history,
+              disabled: stale,
+              disabledReason: msg.common.loading,
+              onClick: () => setTarget({ row: r, initial: 'history' }),
+            },
             canExec && canManage(r)
-              ? { key: 'run', label: S.runNow, onClick: () => openRunTarget({ schedule: r }) }
+              ? {
+                  key: 'run',
+                  disabled: stale,
+                  disabledReason: msg.common.loading,
+                  label: S.runNow,
+                  onClick: () => openRunTarget({ schedule: r }),
+                }
               : false,
             canWrite && canManage(r) && session?.schedule && r.state !== 'completed'
-              ? { key: 'edit', label: S.edit, onClick: () => setEditTarget(r) }
+              ? {
+                  key: 'edit',
+                  disabled: stale,
+                  disabledReason: msg.common.loading,
+                  label: S.edit,
+                  onClick: () => setEditTarget(r),
+                }
               : false,
             canWrite && canManage(r) && r.state === 'active'
-              ? { key: 'pause', label: S.pause, onClick: () => pause.mutate(r.id) }
+              ? {
+                  key: 'pause',
+                  disabled: stale,
+                  disabledReason: msg.common.loading,
+                  label: S.pause,
+                  onClick: () => pause.mutate(r.id),
+                }
               : false,
             canWrite && canManage(r) && r.state === 'paused'
-              ? { key: 'res', label: S.resume, onClick: () => resume.mutate(r.id) }
-              : false,
-            notifications.action(r.id),
-            canWrite && canManage(r)
-              ? { key: 'cancel', label: S.cancel, danger: true, onClick: () => askCancel(r) }
-              : false,
-          ]}
-        />
-      ),
-    },
-  ]
-
-  const historyRecord = detailQuery.data?.schedule ?? historyTarget
-
-  const occCols: Column<ScheduleOccurrence>[] = [
-    {
-      key: 'tr',
-      title: S.occCols.trigger,
-      width: 100,
-      render: (_, r) => <Tag>{labelOf(S.triggerKind, r.trigger, 'schedule.trigger')}</Tag>,
-    },
-    {
-      key: 'at',
-      title: site ? S.occCols.scheduledAt : S.utcScheduledAt,
-      width: TIME_WIDTH,
-      render: (_, r) => (
-        <ScheduleTime value={r.scheduledAt} site={site} plan={historyRecord?.timezone ?? 'UTC'} />
-      ),
-    },
-    {
-      key: 'st',
-      title: S.occCols.state,
-      width: 100,
-      render: (_, r) => <Status domain="scheduleOccurrence" value={r.state} />,
-    },
-    {
-      key: 'run',
-      title: S.occCols.run,
-      width: 140,
-      render: (_, r) => {
-        if (!r.workflowRunId) return msg.common.empty
-        const shown = middleEllipsis(r.workflowRunId, 8, 4)
-        const link = (
-          <Link to={envHref(env, `release/workflows/runs/${enc(r.workflowRunId)}`)}>
-            <Mono>{shown}</Mono>
-          </Link>
-        )
-        return shown !== r.workflowRunId ? (
-          <Tooltip content={r.workflowRunId}>{link}</Tooltip>
-        ) : (
-          link
-        )
-      },
-    },
-    {
-      key: 'msg',
-      title: S.occCols.reason,
-      ellipsis: true,
-      render: (_, r) => {
-        const text = occurrenceReasonText(r)
-        return text === msg.common.empty ? (
-          text
-        ) : (
-          <Tooltip content={text}>
-            <span>{text}</span>
-          </Tooltip>
-        )
-      },
-    },
-    {
-      key: 'ops',
-      title: S.occCols.actions,
-      width: 96,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            canExec && historyRecord && canManage(historyRecord) && r.state !== 'started'
               ? {
-                  key: 'rep',
-                  label: S.replay,
-                  disabled: r.state === 'skipped',
-                  disabledReason: S.skipped,
-                  onClick: () => openRunTarget({ schedule: historyRecord, occId: r.id }),
+                  key: 'res',
+                  disabled: stale,
+                  disabledReason: msg.common.loading,
+                  label: S.resume,
+                  onClick: () => resume.mutate(r.id),
+                }
+              : false,
+            !stale && notifications.action(r.id),
+            canWrite && canManage(r)
+              ? {
+                  key: 'cancel',
+                  disabled: stale,
+                  disabledReason: msg.common.loading,
+                  label: S.cancel,
+                  danger: true,
+                  onClick: () => askCancel(r),
                 }
               : false,
           ]}
@@ -417,6 +377,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
   return (
     <>
       <DataTable<ScheduleRecord>
+        flexMinWidth={132}
         id="release.schedules"
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: S.search },
@@ -439,6 +400,10 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
         notice={notifications.feedback}
         columns={cols}
         data={rows}
+        total={page?.total}
+        page={list.page}
+        pageSize={list.pageSize}
+        onPageChange={list.setPage}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
@@ -453,7 +418,7 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
           onClose={() => setCreateOpen(false)}
           onCreated={() => {
             setCreateOpen(false)
-            if (list.filtered) list.reset()
+            if (list.filtered || list.page > 1) list.reset()
           }}
         />
       )}
@@ -469,61 +434,19 @@ function EnvironmentSchedules({ env, session }: { env: string; session?: Session
           onCreated={() => setEditTarget(null)}
         />
       )}
-      <FormDrawer
-        open={historyTarget !== null}
-        title={historyTarget ? S.historyTitle(historyTarget.name) : ''}
-        size={960}
-        readOnly
-        onClose={() => setHistoryTarget(null)}
-        onSubmit={() => setHistoryTarget(null)}
-      >
-        {historyRecord && (
-          <div className="flex flex-col gap-6">
-            <DescriptionList
-              columns={2}
-              items={[
-                {
-                  label: S.template,
-                  value: S.fixedRevision(historyRecord.templateName, historyRecord.revision),
-                },
-                {
-                  label: S.cols.rule,
-                  value: ruleText(historyRecord.kind, historyRecord.localStart),
-                },
-                { label: S.localStart, value: formatLocalStartDisplay(historyRecord.localStart) },
-                {
-                  label: S.cols.timezone,
-                  value: S.zoneOption(zoneName(historyRecord.timezone), historyRecord.timezone),
-                },
-                {
-                  label: S.missedPolicy,
-                  value: labelOf(S.missed, historyRecord.missedPolicy, 'schedule.missed'),
-                },
-                { label: S.cols.state, value: statusOf('schedule', historyRecord.state).label },
-              ]}
-            />
-            {session?.deploy && !detailQuery.isFetching && !detailQuery.error && (
-              <SchedulePreview
-                row={historyRecord}
-                detail={detailQuery.data?.schedule}
-                session={session}
-              />
-            )}
-            <DataTable<ScheduleOccurrence>
-              variant="inset"
-              columns={occCols}
-              data={
-                detailQuery.error || detailQuery.isFetching
-                  ? undefined
-                  : detailQuery.data?.occurrences
-              }
-              rowKey={(r) => r.id}
-              query={detailQuery}
-              empty={{ title: S.noOccs }}
-            />
-          </div>
-        )}
-      </FormDrawer>
+      {target && (
+        <ScheduleDetails
+          key={target.row.id}
+          target={target}
+          env={env}
+          scope={readScope}
+          session={session}
+          site={site}
+          canReplay={canExec && canManage(target.row)}
+          onReplay={(schedule, occId) => openRunTarget({ schedule, occId })}
+          onClose={() => setTarget(undefined)}
+        />
+      )}
       <ReasonModal
         open={runTarget !== null}
         title={

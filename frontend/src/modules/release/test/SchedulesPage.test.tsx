@@ -78,6 +78,8 @@ function mount({
   run,
   replay,
   occurrencesBySchedule,
+  page,
+  detail,
   templates = [template],
 }: {
   permissions?: string[]
@@ -92,6 +94,8 @@ function mount({
   ) => Response | Promise<Response>
   replay?: (id: string, occId: string, body: { reason?: string }) => Response | Promise<Response>
   occurrencesBySchedule?: Record<string, ScheduleOccurrence[]>
+  page?: (params: URLSearchParams) => Response | Promise<Response>
+  detail?: (schedule: ScheduleRecord, params: URLSearchParams) => Response | Promise<Response>
   templates?: (typeof template)[]
 } = {}) {
   const client = new QueryClient({
@@ -155,8 +159,15 @@ function mount({
         rows.unshift(record)
         return Response.json(record, { status: 201 })
       }
-      if (url === base) return Response.json(rows)
-      const schedule = rows.find((r) => url === base + '/' + r.id)
+      const read = new URL(url, 'http://localhost')
+      if (read.pathname === base) {
+        if (page) return page(read.searchParams)
+        const q = read.searchParams.get('q') ?? ''
+        const items = rows.filter((r) => r.name.includes(q) || r.templateName.includes(q))
+        return Response.json({ items, total: items.length })
+      }
+      const schedule = rows.find((r) => read.pathname === base + '/' + r.id)
+      if (schedule && detail) return detail(schedule, read.searchParams)
       if (schedule)
         return Response.json({ schedule, occurrences: occurrencesBySchedule?.[schedule.id] ?? [] })
       throw new Error(url)
@@ -336,7 +347,7 @@ it('拦截连续提交，缺少创建回执时不提示成功，相同请求重�
   expect(writes[1]).toEqual(writes[0])
 })
 
-it('已保存任务均无定义编辑入口，只读只能查看；切换触发记录不串修订、时间和状态', async () => {
+it('只读成员在任务配置与触发记录间切换，不串修订、时间和状态', async () => {
   mount({ permissions: ['flow.workflow:read'] })
   await screen.findByText(once.name)
   expect(screen.queryByRole('button', { name: /新建|编辑|暂停|恢复|立即执行|更多/ })).toBeNull()
@@ -351,13 +362,14 @@ it('已保存任务均无定义编辑入口，只读只能查看；切换触发�
     fireEvent.click(tr.getByText('触发记录'))
     const dialog = within(await screen.findByRole('dialog'))
     await dialog.findByText('还没有触发记录')
+    fireEvent.click(dialog.getByRole('tab', { name: '任务配置' }))
     expect(dialog.getByText('节点检查 · 修订 2')).toBeTruthy()
     expect(dialog.getByText(state)).toBeTruthy()
     expect(dialog.getByText(start)).toBeTruthy()
     expect(
       dialog.getByText(row.missedPolicy === 'skip' ? '跳过错过窗口' : '补跑最近一次'),
     ).toBeTruthy()
-    fireEvent.click(dialog.getByText('关闭'))
+    fireEvent.click(dialog.getByRole('button', { name: '关闭窗口' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   }
   expect(writes).toHaveLength(0)
@@ -552,6 +564,7 @@ it('受阻触发记录重放成功后优先展示本次已受理说明，并将�
       reason: '目标节点已停用',
       blockedReason: '目标节点已停用',
       createdAt: '2028-02-06T10:15:00Z',
+      updatedAt: '2028-02-06T10:15:00Z',
     },
     {
       id: 'occ-skipped',
@@ -562,6 +575,7 @@ it('受阻触发记录重放成功后优先展示本次已受理说明，并将�
       state: 'skipped',
       reason: '上一次运行尚未结束，跳过本次',
       createdAt: '2028-01-30T10:15:00Z',
+      updatedAt: '2028-01-30T10:15:00Z',
     },
   ]
   mount({
@@ -617,6 +631,7 @@ it('立即执行无回执重试复用同次幂等键，已受理后新意图换�
           workflowRunId: '',
           reason: '缺少运行编号的坏回执',
           createdAt: '2028-02-06T10:15:00Z',
+          updatedAt: '2028-02-06T10:15:00Z',
         })
       }
       if (attemptCount === 3) {
@@ -629,6 +644,7 @@ it('立即执行无回执重试复用同次幂等键，已受理后新意图换�
           workflowRunId: 'run-manual-01',
           reason: '已受理编排运行',
           createdAt: '2028-02-06T10:15:00Z',
+          updatedAt: '2028-02-06T10:15:00Z',
         }
         occs.unshift(started)
         return Response.json(started, { status: 200 })
@@ -642,6 +658,7 @@ it('立即执行无回执重试复用同次幂等键，已受理后新意图换�
         reason: '节点维护中',
         blockedReason: '节点维护中',
         createdAt: '2028-02-06T10:16:00Z',
+        updatedAt: '2028-02-06T10:16:00Z',
       }
       occs.unshift(blocked)
       return Response.json(blocked, { status: 201 })
@@ -741,4 +758,203 @@ it('现场时区晚到前点星期产生的时区提示在异步到达后清除�
   await waitFor(() =>
     expect(dialog.queryByText('首次执行时间须晚于所选时区的当前时间。')).toBeNull(),
   )
+})
+
+it('定时任务翻到第 2 页，按真实运行结果显示，触发记录独立翻页', async () => {
+  const pages: string[] = []
+  const cursors: string[] = []
+  const latest = {
+    id: 'launch',
+    createdAt: once.createdAt,
+    state: 'started',
+    workflowRunId: 'workflow-failed',
+    runState: 'failed',
+  }
+  const entry = { ...weekly, latest }
+  mount({
+    permissions: ['flow.workflow:read'],
+    page: (params) => {
+      expect(params.get('pageSize')).toBe('20')
+      const p = params.get('page')!
+      pages.push(p)
+      return Response.json({
+        items:
+          p === '2'
+            ? [entry]
+            : Array.from({ length: 20 }, (_, i) => ({
+                ...once,
+                id: 'row-' + i,
+                name: '计划-' + i,
+              })),
+        total: 21,
+      })
+    },
+    detail: (schedule, params) => {
+      const token = params.get('before') ?? ''
+      cursors.push(token)
+      const attempt = {
+        scheduleId: schedule.id,
+        trigger: 'manual',
+        requestedBy: 'operator',
+        reason: '手工启动',
+        ...(token
+          ? {
+              id: 'earlier',
+              state: 'blocked',
+              blockedReason: '执行条件不符',
+              createdAt: once.createdAt,
+            }
+          : latest),
+      }
+      return Response.json({ schedule, occurrences: [attempt], nextCursor: token ? '' : 'older' })
+    },
+  })
+  await screen.findByText('计划-1')
+  expect(screen.getAllByText('尚未触发')).toHaveLength(20)
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  const name = await screen.findByRole('button', { name: weekly.name })
+  const line = within(name.closest('tr')!)
+  expect(line.getByText('失败')).toBeTruthy()
+  expect(line.queryByText('已启动')).toBeNull()
+  expect(cursors).toEqual([])
+  fireEvent.click(name)
+  const history = within(await screen.findByRole('dialog'))
+  await history.findByText('节点检查 · 修订 2')
+  expect(history.getByRole('tab', { name: '任务配置' }).getAttribute('aria-selected')).toBe('true')
+  fireEvent.click(history.getByRole('tab', { name: '触发记录' }))
+  await history.findByText('失败')
+  expect(history.getByText(/触发时间/)).toBeTruthy()
+  expect(history.getByText('手动触发').closest('tr')!.querySelector('time')?.dateTime).toBe(
+    once.createdAt,
+  )
+  fireEvent.click(history.getByRole('button', { name: '下一页' }))
+  await history.findByText('已阻断')
+  expect(history.queryByText('失败')).toBeNull()
+  fireEvent.click(history.getByRole('button', { name: '上一页' }))
+  await history.findByText('失败')
+  expect(pages).toEqual(['1', '2'])
+  expect(cursors).toEqual(['', 'older', ''])
+})
+
+it('任务读取权限撤回时卸载触发抽屉，忽略尚未返回的记录', async () => {
+  const reply = pendingResponse()
+  const load = vi.fn(() => reply.promise)
+  const client = mount({ detail: load })
+  fireEvent.click(await screen.findByRole('button', { name: weekly.name }))
+  await waitFor(() => expect(load).toHaveBeenCalledTimes(1))
+  await act(async () => {
+    client.setQueryData(authKeys.navigation('lab'), { environmentId: 'lab', permissions: [] })
+  })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.queryByText(weekly.name)).toBeNull()
+  await act(async () => {
+    reply.resolve(
+      Response.json({
+        schedule: weekly,
+        occurrences: [
+          {
+            scheduleId: weekly.id,
+            id: 'old',
+            trigger: 'manual',
+            reason: '旧页面触发说明',
+            state: 'blocked',
+          },
+        ],
+      }),
+    )
+  })
+  expect(screen.queryByText('旧页面触发说明')).toBeNull()
+  expect(screen.queryByText(weekly.name)).toBeNull()
+  expect(writes).toHaveLength(0)
+})
+
+it('切换登录账号时，旧任务在新请求完成前立即清空', async () => {
+  const reply = pendingResponse()
+  let called = 0
+  const client = mount({
+    page: () => (++called === 1 ? Response.json({ items: [weekly], total: 1 }) : reply.promise),
+  })
+  await screen.findByText(weekly.name)
+  await act(async () => {
+    client.setQueryData(authKeys.me, { user: { id: 'reader' } })
+  })
+  await waitFor(() => expect(called).toBe(2))
+  expect(screen.queryByText(weekly.name)).toBeNull()
+  await act(async () => {
+    reply.resolve(Response.json({ items: [daily], total: 1 }))
+  })
+  await screen.findByText(daily.name)
+  expect(screen.queryByText(weekly.name)).toBeNull()
+})
+
+it('定时任务翻页时旧行禁用，返回末页后显示正确的任务', async () => {
+  const second = pendingResponse()
+  mount({
+    permissions: ['flow.workflow:read'],
+    page: (params) =>
+      params.get('page') === '2' ? second.promise : Response.json({ items: [weekly], total: 21 }),
+  })
+  const task = await screen.findByRole('button', { name: weekly.name })
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await waitFor(() => expect((task as HTMLButtonElement).disabled).toBe(true))
+  const records = within(task.closest('tr')!).getByRole('button', {
+    name: '触发记录',
+  }) as HTMLButtonElement
+  expect(records.disabled).toBe(true)
+  fireEvent.click(task)
+  fireEvent.click(records)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  await act(async () => second.resolve(Response.json({ items: [daily], total: 21 })))
+  expect(await screen.findByRole('button', { name: daily.name })).toBeTruthy()
+  expect(screen.queryByText(weekly.name)).toBeNull()
+})
+
+it('触发记录翻页时不重放、不进旧运行，出错后只重试当前页', async () => {
+  const second = pendingResponse()
+  const cursors: string[] = []
+  mount({
+    detail: (schedule, params) => {
+      const cursor = params.get('before') ?? ''
+      cursors.push(cursor)
+      if (cursor)
+        return cursors.length === 2 ? second.promise : Response.json({ schedule, occurrences: [] })
+      const attempt = {
+        scheduleId: schedule.id,
+        trigger: 'manual',
+        requestedBy: 'operator',
+        createdAt: once.createdAt,
+      }
+      return Response.json({
+        schedule,
+        nextCursor: 'older',
+        occurrences: [
+          { ...attempt, id: 'hold', state: 'blocked', reason: '需要检查配置' },
+          {
+            ...attempt,
+            id: 'start',
+            state: 'started',
+            workflowRunId: 'active-run',
+            reason: '已受理编排运行',
+          },
+        ],
+      })
+    },
+  })
+  const line = within((await screen.findByText(weekly.name)).closest('tr')!)
+  fireEvent.click(line.getByRole('button', { name: '触发记录' }))
+  const history = within(await screen.findByRole('dialog'))
+  await history.findByRole('link', { name: 'active-run' })
+  fireEvent.click(history.getByRole('button', { name: '下一页' }))
+  await waitFor(() => expect(history.queryByRole('link', { name: 'active-run' })).toBeNull())
+  expect(history.getByText('active-run')).toBeTruthy()
+  expect((history.getByRole('button', { name: '重放' }) as HTMLButtonElement).disabled).toBe(true)
+  await act(async () =>
+    second.resolve(Response.json({ error: { message: '未读取到触发记录' } }, { status: 503 })),
+  )
+  const retry = await history.findByRole('button', { name: '重试' })
+  expect(history.queryByText('active-run')).toBeNull()
+  fireEvent.click(retry)
+  await history.findByText('还没有触发记录')
+  expect(cursors).toEqual(['', 'older', 'older'])
+  expect(runWrites).toHaveLength(0)
 })

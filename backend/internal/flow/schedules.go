@@ -54,6 +54,7 @@ type ScheduleOccurrence struct {
 	SkippedThrough *time.Time `json:"skippedThrough,omitempty"`
 	State          string     `json:"state"`
 	WorkflowRunID  string     `json:"workflowRunId,omitempty"`
+	RunState       string     `json:"runState,omitempty" label:"编排执行结果"`
 	Reason         string     `json:"reason"`
 	BlockedReason  string     `json:"blockedReason,omitempty"`
 	CreatedAt      time.Time  `json:"createdAt"`
@@ -62,14 +63,17 @@ type ScheduleOccurrence struct {
 	ownerBlocked bool
 }
 
+type ScheduleDetailPage struct {
+	Schedule    ScheduleRecord       `json:"schedule"`
+	Occurrences []ScheduleOccurrence `json:"occurrences"`
+	NextCursor  string               `json:"nextCursor,omitempty"`
+}
+
 func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	path := "/environments/{environment}/schedules"
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path, Response: []ScheduleRecord{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "查询定时任务列表"}, s.listSchedules)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path, Response: SchedulePage{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "查询定时任务列表"}, s.listSchedules)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: path, Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "创建编排定时任务", Request: FlowScheduleCreateRequest{}}, s.createSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Response: struct {
-		Schedule    ScheduleRecord       `json:"schedule"`
-		Occurrences []ScheduleOccurrence `json:"occurrences"`
-	}{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Response: ScheduleDetailPage{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: path + "/{schedule}", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "修改定时任务（取消原计划并按新定义建立同名计划，原触发记录保留）", Request: FlowScheduleCreateRequest{}}, s.updateSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "暂停定时任务"}, s.pauseSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "恢复定时任务"}, s.resumeSchedule)
@@ -78,59 +82,47 @@ func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Response: ScheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
 }
 
-const scheduleFields = `s.id,s.environment_id,s.owner_id,s.name,s.template_id,t.name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,
-s.state,s.next_run_at,s.bindings,s.execution_spec,s.fingerprint,s.created_at,s.updated_at`
+const schedulePublicFields = `s.id,s.environment_id,s.owner_id,s.name,s.template_id,t.name AS template_name,s.revision,s.kind,s.timezone,s.local_start,s.missed_policy,
+s.state,s.next_run_at,s.bindings,s.created_at,s.updated_at`
+
+const scheduleFields = schedulePublicFields + `,s.execution_spec,s.fingerprint`
 
 const scheduleJoin = ` FROM flow_schedules s JOIN flow_templates t ON (t.environment_id,t.id)=(s.environment_id,s.template_id)`
 
 const occurrenceFields = `id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,state,COALESCE(workflow_run_id,''),reason,blocked_reason,created_at,updated_at`
 
+func scheduleDest(x *ScheduleRecord, bindings *[]byte) []any {
+	return []any{&x.ID, &x.ProjectID, &x.OwnerID, &x.Name, &x.TemplateID, &x.TemplateName, &x.Revision, &x.Kind, &x.Timezone,
+		&x.LocalStart, &x.MissedPolicy, &x.State, &x.NextRunAt, bindings, &x.CreatedAt, &x.UpdatedAt}
+}
+
 func scanScheduleRecord(row release.ReleaseScanner) (ScheduleRecord, error) {
 	var x ScheduleRecord
 	var bindings []byte
-	err := row.Scan(&x.ID, &x.ProjectID, &x.OwnerID, &x.Name, &x.TemplateID, &x.TemplateName, &x.Revision, &x.Kind, &x.Timezone,
-		&x.LocalStart, &x.MissedPolicy, &x.State, &x.NextRunAt, &bindings, &x.executionSpec, &x.fingerprint, &x.CreatedAt, &x.UpdatedAt)
+	err := row.Scan(append(scheduleDest(&x, &bindings), &x.executionSpec, &x.fingerprint)...)
 	if err == nil {
 		err = json.Unmarshal(bindings, &x.Bindings)
 	}
 	return x, err
 }
 
-func scanScheduleOccurrence(row release.ReleaseScanner) (ScheduleOccurrence, error) {
-	var x ScheduleOccurrence
-	err := row.Scan(&x.ID, &x.ScheduleID, &x.RequestedBy, &x.Trigger, &x.ScheduledAt, &x.SkippedThrough, &x.State, &x.WorkflowRunID,
-		&x.Reason, &x.BlockedReason, &x.CreatedAt, &x.UpdatedAt)
-	return x, err
+func occurrenceDest(x *ScheduleOccurrence) []any {
+	return []any{&x.ID, &x.ScheduleID, &x.RequestedBy, &x.Trigger, &x.ScheduledAt, &x.SkippedThrough, &x.State, &x.WorkflowRunID,
+		&x.Reason, &x.BlockedReason, &x.CreatedAt, &x.UpdatedAt}
 }
 
-func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
-		return
-	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+scheduleFields+scheduleJoin+` WHERE s.environment_id=$1 AND s.state<>'cancelled' ORDER BY s.created_at DESC,s.id LIMIT 300`, r.PathValue("environment"))
-	if err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []ScheduleRecord{}
-	for rows.Next() {
-		x, err := scanScheduleRecord(rows)
-		if err != nil {
-			httpx.StoreError(w, err)
-			return
-		}
-		items = append(items, x)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, items)
+func scanScheduleOccurrence(row release.ReleaseScanner) (ScheduleOccurrence, error) {
+	var x ScheduleOccurrence
+	err := row.Scan(occurrenceDest(&x)...)
+	return x, err
 }
 
 func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, "viewer"); !ok {
+		return
+	}
+	window, ok := readHistoryWindow(w, r)
+	if !ok {
 		return
 	}
 	ctx, project, id := r.Context(), r.PathValue("environment"), r.PathValue("schedule")
@@ -145,7 +137,7 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
-	occurrences, err := listScheduleOccurrences(ctx, tx, project, id)
+	occurrences, err := listScheduleOccurrences(ctx, tx, project, id, window)
 	if err == nil {
 		err = tx.Commit()
 	}
@@ -153,19 +145,35 @@ func (s *Service) getSchedule(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"schedule": schedule, "occurrences": occurrences})
+	page := ScheduleDetailPage{Schedule: schedule, Occurrences: occurrences}
+	if len(occurrences) > window.limit {
+		page.Occurrences = occurrences[:window.limit]
+		last := page.Occurrences[window.limit-1]
+		page.NextCursor = window.next(last.CreatedAt, last.ID)
+	}
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, project, id string) ([]ScheduleOccurrence, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences WHERE environment_id=$1 AND schedule_id=$2 ORDER BY created_at DESC,id DESC LIMIT 200`, project, id)
+func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, env, id string, p historyWindow) ([]ScheduleOccurrence, error) {
+	query := `SELECT o.id,o.schedule_id,o.requested_by,o.trigger_kind,o.scheduled_at,o.skipped_through,
+ o.state,COALESCE(o.workflow_run_id,''),o.reason,o.blocked_reason,o.created_at,o.updated_at,COALESCE(r.state,'')
+ FROM flow_schedule_occurrences o
+ LEFT JOIN flow_runs r ON r.environment_id=o.environment_id AND r.id=o.workflow_run_id
+ WHERE o.environment_id=$1 AND o.schedule_id=$2`
+	args := []any{env, id, p.limit + 1}
+	if p.before.ID != "" {
+		query += ` AND (o.created_at,o.id)<($4,$5)`
+		args = append(args, p.before.CreatedAt, p.before.ID)
+	}
+	rows, err := tx.QueryContext(ctx, query+` ORDER BY o.created_at DESC,o.id DESC LIMIT $3`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	occurrences := []ScheduleOccurrence{}
+	occurrences := make([]ScheduleOccurrence, 0, p.limit)
 	for rows.Next() {
-		x, err := scanScheduleOccurrence(rows)
-		if err != nil {
+		var x ScheduleOccurrence
+		if err := rows.Scan(append(occurrenceDest(&x), &x.RunState)...); err != nil {
 			return nil, err
 		}
 		occurrences = append(occurrences, x)

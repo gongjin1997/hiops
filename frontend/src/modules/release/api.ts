@@ -1,5 +1,8 @@
 // 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,workflows,schedules}）。
 import type {
+  FlowScheduleCreateRequest,
+  ScheduleListItem,
+  ScheduleOccurrence as ScheduleOccurrenceDto,
   ReleaseEvent,
   ReleaseNode,
   ReleaseRecord,
@@ -7,7 +10,7 @@ import type {
   WorkflowRunPage,
 } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
-import { api, enc, itemsOf, newIdempotencyKey } from '@/lib/request/client'
+import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 
 // U-03: release records use the types generated from the Go structs.
@@ -261,68 +264,77 @@ export function workflowRunAction(
 
 // ───────────── 定时任务 ─────────────
 
-export interface ScheduleInput {
-  name: string
-  templateId: string
-  revision: number
-  kind: 'once' | 'daily' | 'weekly'
-  timezone: string
-  localStart: string
-  missedPolicy: 'skip' | 'latest'
-  bindings: Record<string, { artifactId?: string; configVersionId?: string; nodeIds?: string[] }>
-}
-
-export interface ScheduleRecord extends ScheduleInput {
-  id: string
-  projectId: string
-  ownerId: string
-  templateName: string
-  state: string
+// 表单总是提交 bindings。没有下次执行时间或手动触发没有计划时间时，接口返回 null。
+export type ScheduleInput = Required<FlowScheduleCreateRequest>
+export type ScheduleRecord = Omit<ScheduleListItem, 'bindings' | 'nextRunAt'> & {
+  bindings: ScheduleInput['bindings']
   nextRunAt?: string | null
-  createdAt: string
-  updatedAt: string
 }
-
-export interface ScheduleOccurrence {
-  id: string
-  scheduleId: string
-  requestedBy: string
-  trigger: string
+export type ScheduleOccurrence = Omit<ScheduleOccurrenceDto, 'scheduledAt'> & {
   scheduledAt?: string | null
-  state: string
-  workflowRunId?: string
-  reason: string
-  blockedReason?: string
-  createdAt: string
 }
 
-export const useSchedules = (env: string, scope?: string) =>
+export const useSchedules = (
+  env: string,
+  params: Record<string, string | number>,
+  scope?: string,
+) =>
   useQuery({
-    queryKey: scope ? [...releaseKeys.schedules(env), scope] : releaseKeys.schedules(env),
-    ...(scope && { gcTime: 0, staleTime: 0, retry: false }),
-    queryFn: ({ signal }) =>
-      api.get<ScheduleRecord[] | { items: ScheduleRecord[] }>(envApi(env, '/schedules'), {
-        signal,
-      }),
-    select: (d) => itemsOf(d),
-  })
-
-export const useScheduleDetail = (env: string, id: string | undefined, scope?: string) =>
-  useQuery({
-    queryKey: [...releaseKeys.schedule(env, id ?? ''), scope],
+    queryKey: [...releaseKeys.schedules(env), scope, params],
     gcTime: 0,
     staleTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
-      const data = await api.get<{ schedule: ScheduleRecord; occurrences: ScheduleOccurrence[] }>(
-        envApi(env, `/schedules/${enc(id ?? '')}`),
-        { signal, expectedStatus: 200 },
+      const page = await api.get<{ items: ScheduleRecord[]; total: number }>(
+        envApi(env, '/schedules'),
+        {
+          query: params,
+          signal,
+          expectedStatus: 200,
+          get skipAuthRedirect() {
+            return signal.aborted
+          },
+        },
       )
+      if (
+        !Number.isSafeInteger(page?.total) ||
+        page.total < 0 ||
+        !Array.isArray(page.items) ||
+        page.items.length > page.total ||
+        page.items.some((item) => item.projectId !== env)
+      ) {
+        throw new Error()
+      }
+      return page
+    },
+  })
+
+export const useScheduleDetail = (
+  env: string,
+  id: string | undefined,
+  scope?: string,
+  before?: string,
+) =>
+  useQuery({
+    queryKey: [...releaseKeys.schedule(env, id ?? ''), scope, before ?? ''],
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const data = await api.get<{
+        schedule: ScheduleRecord
+        occurrences: ScheduleOccurrence[]
+        nextCursor?: string
+      }>(envApi(env, `/schedules/${enc(id ?? '')}`), {
+        signal,
+        expectedStatus: 200,
+        query: before ? { before } : undefined,
+      })
       if (
         data?.schedule?.id !== id ||
         data.schedule.projectId !== env ||
         !Array.isArray(data.occurrences) ||
-        data.occurrences.some((item) => item.scheduleId && item.scheduleId !== id)
+        data.occurrences.some((item) => item.scheduleId !== id)
       )
         throw new Error()
       return data

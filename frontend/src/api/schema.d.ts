@@ -3474,12 +3474,39 @@ export interface ScenarioDefinition {
   steps?: StepTemplate[];
 }
 
+export interface ScheduleDetailPage {
+  nextCursor?: string;
+  occurrences?: ScheduleOccurrence[];
+  schedule: ScheduleRecord;
+}
+
+export interface ScheduleListItem {
+  bindings?: { [key: string]: FlowScheduleBinding };
+  createdAt: string;
+  id: string;
+  kind: "once" | "daily" | "weekly";
+  latest?: ScheduleResult;
+  localStart: string;
+  missedPolicy: "skip" | "latest";
+  name: string;
+  nextRunAt?: string;
+  ownerId: string;
+  projectId: string;
+  revision: number;
+  state: string;
+  templateId: string;
+  templateName: string;
+  timezone: string;
+  updatedAt: string;
+}
+
 export interface ScheduleOccurrence {
   blockedReason?: string;
   createdAt: string;
   id: string;
   reason: string;
   requestedBy: string;
+  runState?: string;
   scheduleId: string;
   scheduledAt?: string;
   skippedThrough?: string;
@@ -3487,6 +3514,11 @@ export interface ScheduleOccurrence {
   trigger: string;
   updatedAt: string;
   workflowRunId?: string;
+}
+
+export interface SchedulePage {
+  items?: ScheduleListItem[];
+  total: number;
 }
 
 export interface ScheduleRecord {
@@ -3506,6 +3538,14 @@ export interface ScheduleRecord {
   templateName: string;
   timezone: string;
   updatedAt: string;
+}
+
+export interface ScheduleResult {
+  createdAt: string;
+  id: string;
+  runState?: string;
+  state: string;
+  workflowRunId?: string;
 }
 
 export interface ScheduleTriggerRequest {

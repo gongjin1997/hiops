@@ -160,10 +160,10 @@ func TestWeeklySchedulePostgres(t *testing.T) {
 	changed.Name = "另一计划"
 	a.request(t, "POST", "/schedules", "operator", "same-key", changed, 409, nil)
 	save(template, 1, "revised")
-	var list []flow.ScheduleRecord
+	var list flow.SchedulePage
 	a.request(t, "GET", "/schedules", "viewer", "", nil, 200, &list)
-	if len(list) != 1 || list[0].ID != created.ID || list[0].OwnerID != "operator" || list[0].Kind != "weekly" ||
-		list[0].Timezone != in.Timezone || list[0].LocalStart != in.LocalStart || list[0].TemplateID != template || list[0].Revision != 1 {
+	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != created.ID || list.Items[0].OwnerID != "operator" || list.Items[0].Kind != "weekly" ||
+		list.Items[0].Timezone != in.Timezone || list.Items[0].LocalStart != in.LocalStart || list.Items[0].TemplateID != template || list.Items[0].Revision != 1 {
 		t.Fatalf("unexpected list: %+v", list)
 	}
 	if err := service.ExecuteDueSchedule(ctx, "main", created.ID, first.Add(-time.Second)); err != nil {

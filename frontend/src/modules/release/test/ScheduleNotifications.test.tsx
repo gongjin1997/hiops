@@ -6,7 +6,6 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { releaseKeys } from '../api'
 import { SchedulesPage } from '../pages/SchedulesPage'
 import { ConfirmProvider } from '@/kit'
 
@@ -47,7 +46,14 @@ function mount(
   client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Tokyo' } })
   const writes: { key: string | null; body: unknown }[] = []
   const requests = vi.fn(async (url: string, init: RequestInit) => {
-    if (url === root + 'schedules') return Response.json([schedule])
+    const pathname = new URL(url, 'http://localhost').pathname
+    if (pathname === root + 'schedules')
+      return Response.json({ items: [{ ...schedule, projectId: 'sample' }], total: 1 })
+    if (pathname === '/api/v1/environments/other/schedules')
+      return Response.json({
+        items: [{ ...schedule, projectId: 'other', name: '乙区任务' }],
+        total: 1,
+      })
     if (url === options) return candidates()
     if (url !== path) throw new Error(url)
     if (init.method === 'PUT')
@@ -244,7 +250,7 @@ it.each(kinds)('task %s 单独可选，使用绑定修订提交失败事件并�
   ).toEqual(['GET', 'PUT', 'GET'])
   expect(
     requests.mock.calls
-      .filter(([url]) => url !== path && !url.endsWith('/schedules'))
+      .filter(([url]) => url !== path && !url.split('?')[0]?.endsWith('/schedules'))
       .map(([url]) => url),
   ).toEqual([options, options])
 })
@@ -317,8 +323,7 @@ it('同号任务切换环境后不接收原机器人绑定的迟回', async () =
     true,
     () => Response.json({ items: [item] }),
   )
-  client.setQueryData(authKeys.navigation('other'), { permissions: [] })
-  client.setQueryData(releaseKeys.schedules('other'), [{ ...schedule, name: '乙区任务' }])
+  client.setQueryData(authKeys.navigation('other'), { permissions: ['flow.workflow:read'] })
   await open()
   await act(async () => router.navigate('/other'))
   await screen.findByText('乙区任务')

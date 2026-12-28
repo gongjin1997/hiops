@@ -96,6 +96,7 @@ CREATE TABLE flow_schedules (
  FOREIGN KEY (environment_id, template_id, revision) REFERENCES flow_versions,
  CHECK ((state IN ('completed','cancelled')) = (next_run_at IS NULL))
 );
+CREATE INDEX flow_schedules_environment_created ON flow_schedules (environment_id, created_at DESC, id DESC) WHERE state <> 'cancelled';
 CREATE UNIQUE INDEX flow_schedules_live_name ON flow_schedules (environment_id, name) WHERE state <> 'cancelled';
 CREATE INDEX ON flow_schedules (next_run_at, environment_id, id) WHERE state = 'active';
 

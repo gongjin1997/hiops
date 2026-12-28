@@ -77,9 +77,9 @@ func TestScheduleCancelPostgres(t *testing.T) {
 		t.Fatalf("unexpected cancel result: %+v", cancelled)
 	}
 
-	var list []flow.ScheduleRecord
+	var list flow.SchedulePage
 	a.request(t, "GET", "/schedules", "viewer", "", nil, 200, &list)
-	if len(list) != 0 {
+	if list.Total != 0 || len(list.Items) != 0 {
 		t.Fatalf("cancelled schedule still listed: %+v", list)
 	}
 	var detail struct {
@@ -136,7 +136,7 @@ func TestScheduleCancelPostgres(t *testing.T) {
 	}
 	a.request(t, "POST", "/schedules", "operator", "cancel-duplicate", in, 409, nil)
 	a.request(t, "GET", "/schedules", "viewer", "", nil, 200, &list)
-	if len(list) != 1 || list[0].ID != reused.ID {
+	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != reused.ID {
 		t.Fatalf("unexpected list after reuse: %+v", list)
 	}
 	t.Logf("cancelled %s kept 1 trigger record and run %s; name reused by %s", plan.ID, manual.WorkflowRunID, reused.ID)

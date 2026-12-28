@@ -114,7 +114,7 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
         return Response.json({ site: { timezone: 'Asia/Shanghai' } })
       if (url.pathname.endsWith('/workflows'))
         return Response.json({ templates: [DEPLOY_TPL], latestRuns: [] })
-      if (url.pathname.endsWith('/schedules')) return Response.json([])
+      if (url.pathname.endsWith('/schedules')) return Response.json({ items: [], total: 0 })
       if (url.pathname.endsWith('/releases')) return Response.json({ items: [], hasMore: false })
       if (url.pathname.endsWith('/applications'))
         return Response.json({ items: [{ id: 'app-demo', name: '示例应用' }], nextCursor: '' })
