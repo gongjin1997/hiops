@@ -88,7 +88,7 @@ const rootHelpText = `Hand Infra OPS（汉得基础架构运维平台）节点�
 
 核心与连接选项（二选一：已接入目录 --enrollment-state，或手动提供 --server / --node / --token-file）:
   --enrollment-state <目录>     从私有目录加载已完成接入的本机节点身份与凭据（默认取自配置）
-  --config <文件>               指定 hiops.yaml 配置文件路径（请使用空格传参，如 --config /etc/hiops/hiops.yaml；未指定时按默认路径与环境变量加载）
+  --config <文件>               指定 hiops.yaml 路径，省略时读取环境变量或默认路径
   --server <地址>               平台服务地址（HTTPS URL；手动运行模式必填，可由配置提供）
   --node <编号>                 平台分配的节点编号（手动运行模式必填，可由配置提供）
   --token-file <文件>           节点认证令牌文件路径（仅本人可读；不接受命令行直接传明文令牌）
@@ -115,7 +115,7 @@ const rootHelpText = `Hand Infra OPS（汉得基础架构运维平台）节点�
 
 注意事项:
   1. version、--version、help、--help、-h 均完全离线可用，不读取配置文件、不连接数据库，也不启动节点。
-  2. 命令行选项会覆盖 hiops.yaml 及 HIOPS_AGENT_* 环境变量中的同名设置；指定 --config 时请使用空格传参（如 --config /etc/hiops/hiops.yaml），不要使用 --config=... 等号写法（等号写法会沿用环境变量或默认配置预加载）。
+2. 命令行选项优先于 hiops.yaml 及 HIOPS_AGENT_* 环境变量。--config /etc/hiops/hiops.yaml 和 --config=/etc/hiops/hiops.yaml 两种写法等效。
   3. 切勿将令牌或接入票据明文写在命令行参数中，请始终使用权限为 chmod 600 的私有文件或标准输入管道。
 
 常用示例:

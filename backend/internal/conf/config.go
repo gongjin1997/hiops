@@ -73,8 +73,6 @@ type AgentConfig struct {
 	SupervisorState    string `yaml:"supervisor_state"`
 	SupervisorReleases string `yaml:"supervisor_releases"`
 	SupervisorTrust    string `yaml:"supervisor_trust"`
-
-	// 已停用。旧节点的配置里可能还写着它，认得它才不会在升级后启动失败。
 }
 
 type DeliveryConfig struct {

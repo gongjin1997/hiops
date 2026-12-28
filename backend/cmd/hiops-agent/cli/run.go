@@ -43,14 +43,6 @@ type Runners struct {
 	Enroll        func(ctx context.Context, opts agent.EnrollmentOptions, stdin io.Reader, stdout io.Writer) error
 }
 
-type rootFlagTargets struct {
-	configPath  *string
-	tokenFile   *string
-	showVersion *bool
-	options     *agent.Options
-	supervisor  *agent.SupervisorOptions
-}
-
 // Run executes the hiops-agent CLI using production loaders and runtime runners.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
 	runners := Runners{
@@ -99,68 +91,45 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		}
 	}
 
-	var (
-		preConfigPath  string
-		preTokenFile   string
-		preShowVersion bool
-		preOptions     agent.Options
-		preSupervisor  agent.SupervisorOptions
-	)
-	preFS := flag.NewFlagSet("hiops-agent", flag.ContinueOnError)
-	preFS.SetOutput(io.Discard)
-	bindRootFlags(preFS, conf.AgentConfig{}, "", rootFlagTargets{
-		configPath:  &preConfigPath,
-		tokenFile:   &preTokenFile,
-		showVersion: &preShowVersion,
-		options:     &preOptions,
-		supervisor:  &preSupervisor,
-	})
-	if err := preFS.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return writeRootHelp(stdout)
-		}
-	} else if preShowVersion {
-		return writeVersionInfo(stdout)
-	}
-
-	// Preserve legacy pre-load precedence: only space-separated -config / --config selects
-	// the config path before LoadConfig; --config=path falls through to env/default loading.
-	configPath := legacyConfigPath(args)
-	cfg, sec, err := runners.LoadConfig(configPath)
-	if err != nil {
-		return err
-	}
-
-	reportInventory := cfg.Agent.ReportInventory
-	build := readBuildMetadata()
-	options := agent.Options{
-		BuildVersion: build.Version, BuildRevision: build.ReportRevision,
-		Token:             sec.AgentToken,
-		AllowInsecureHTTP: cfg.Agent.AllowHTTP,
-		ReportInventory:   &reportInventory,
-	}
-	var (
-		tokenFile   string
-		showVersion bool
-		supervisor  agent.SupervisorOptions
-	)
+	var options agent.Options
+	var supervisor agent.SupervisorOptions
+	var tokenFile string
+	var cfg conf.Config
 	fs := flag.NewFlagSet("hiops-agent", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	bindRootFlags(fs, cfg.Agent, configPath, rootFlagTargets{
-		configPath:  &configPath,
-		tokenFile:   &tokenFile,
-		showVersion: &showVersion,
-		options:     &options,
-		supervisor:  &supervisor,
-	})
+	configPath := fs.String("config", "", "hiops.yaml 配置文件路径")
+	showVersion := fs.Bool("version", false, "离线显示程序版本信息并退出")
+	fs.DurationVar(&options.PollInterval, "poll", 0, "心跳与任务领取轮询间隔覆盖")
+	fs.BoolVar(&options.AllowInsecureHTTP, "allow-http", false, "允许以明文 HTTP 连接非回环平台地址（危险，仅限可信内网）")
+	paths := []struct {
+		name          string
+		dst, fallback *string
+		help          string
+	}{
+		{"enrollment-state", &options.EnrollmentDir, &cfg.Agent.EnrollmentState, "已完成接入的本机节点私有状态目录"},
+		{"server", &options.ServerURL, &cfg.Agent.Server, "平台服务地址"},
+		{"node", &options.NodeID, &cfg.Agent.NodeID, "平台分配的节点编号"},
+		{"root", &options.Root, &cfg.Agent.Root, "节点本地受管安装根目录"},
+		{"services-file", &options.ServicesFile, &cfg.Agent.ServicesFile, "本地服务白名单文件"},
+		{"exchange-root", &options.ExchangeRoot, &cfg.Agent.ExchangeRoot, "环境级文件交换本地根目录"},
+		{"exchange-prefix", &options.ExchangePrefix, &cfg.Agent.ExchangePrefix, "映射到文件交换目录的绝对路径前缀"},
+		{"peer-checks-file", &options.PeerChecksFile, &cfg.Agent.PeerChecksFile, "本地对等节点与服务端口检查清单"},
+		{"token-file", &tokenFile, &cfg.Agent.TokenFile, "节点认证令牌文件路径"},
+		{"supervisor-state", &supervisor.StateDir, &cfg.Agent.SupervisorState, "本地监督器与已批准发行的私有状态目录"},
+		{"supervisor-releases", &supervisor.ReleasesDir, &cfg.Agent.SupervisorReleases, "本地候选发行版本目录"},
+		{"supervisor-trust", &supervisor.TrustFile, &cfg.Agent.SupervisorTrust, "本地版本号到 SHA-256 摘要的批准清单文件"},
+	}
+	for _, p := range paths {
+		fs.StringVar(p.dst, p.name, "", p.help)
+	}
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return writeRootHelp(stdout)
 		}
-		return &ExitError{
-			Code: 2,
-			Err:  sanitizeFlagError("", "hiops-agent --help", fs, err),
-		}
+		return &ExitError{Code: 2, Err: sanitizeFlagError("", "hiops-agent --help", fs, err)}
+	}
+	if *showVersion {
+		return writeVersionInfo(stdout)
 	}
 	if fs.NArg() != 0 {
 		return &ExitError{
@@ -169,6 +138,25 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		}
 	}
 
+	// 只解析一次命令行。未指定的选项从配置读取，显式空串和 false 保留。
+	cfg, sec, err := runners.LoadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	provided := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+	for _, p := range paths {
+		if !provided[p.name] {
+			*p.dst = *p.fallback
+		}
+	}
+	if !provided["allow-http"] {
+		options.AllowInsecureHTTP = cfg.Agent.AllowHTTP
+	}
+	build := readBuildMetadata()
+	options.BuildVersion, options.BuildRevision = build.Version, build.ReportRevision
+	options.Token = sec.AgentToken
+	options.ReportInventory = &cfg.Agent.ReportInventory
 	if tokenFile != "" && tokenFile != cfg.Agent.TokenFile {
 		tok, err := runners.ReadSecret("agent.token_file", tokenFile)
 		if err != nil {
@@ -182,42 +170,6 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		return runners.RunSupervisor(ctx, supervisor)
 	}
 	return runners.RunAgent(ctx, options)
-}
-
-func legacyConfigPath(args []string) string {
-	var configPath string
-	for i := 0; i < len(args); i++ {
-		if args[i] == "-config" || args[i] == "--config" {
-			if i+1 < len(args) {
-				configPath = args[i+1]
-			}
-		}
-	}
-	return configPath
-}
-
-func bindRootFlags(fs *flag.FlagSet, defaults conf.AgentConfig, configDefault string, target rootFlagTargets) {
-	fs.StringVar(target.configPath, "config", configDefault, "hiops.yaml 配置文件路径")
-	fs.StringVar(&target.options.EnrollmentDir, "enrollment-state", defaults.EnrollmentState, "已完成接入的本机节点私有状态目录")
-	fs.StringVar(&target.options.ServerURL, "server", defaults.Server, "平台服务地址")
-	fs.StringVar(&target.options.NodeID, "node", defaults.NodeID, "平台分配的节点编号")
-	fs.StringVar(&target.options.Root, "root", defaults.Root, "节点本地受管安装根目录")
-	fs.StringVar(&target.options.ServicesFile, "services-file", defaults.ServicesFile, "本地服务白名单文件")
-	fs.StringVar(&target.options.ExchangeRoot, "exchange-root", defaults.ExchangeRoot, "环境级文件交换本地根目录")
-	fs.StringVar(&target.options.ExchangePrefix, "exchange-prefix", defaults.ExchangePrefix, "映射到文件交换目录的绝对路径前缀")
-	fs.StringVar(&target.options.PeerChecksFile, "peer-checks-file", defaults.PeerChecksFile, "本地对等节点与服务端口检查清单")
-	fs.BoolVar(&target.options.AllowInsecureHTTP, "allow-http", defaults.AllowHTTP, "允许以明文 HTTP 连接非回环平台地址（危险，仅限可信内网）")
-	fs.DurationVar(&target.options.PollInterval, "poll", 0, "心跳与任务领取轮询间隔覆盖")
-	fs.StringVar(target.tokenFile, "token-file", defaults.TokenFile, "节点认证令牌文件路径")
-	fs.StringVar(&target.supervisor.StateDir, "supervisor-state", defaults.SupervisorState, "本地监督器与已批准发行的私有状态目录")
-	fs.StringVar(&target.supervisor.ReleasesDir, "supervisor-releases", defaults.SupervisorReleases, "本地候选发行版本目录")
-	fs.StringVar(&target.supervisor.TrustFile, "supervisor-trust", defaults.SupervisorTrust, "本地版本号到 SHA-256 摘要的批准清单文件")
-	fs.BoolVar(target.showVersion, "version", false, "离线显示程序版本信息并退出")
-	// Start commands written for an older version may still pass these. They have
-	// no effect, but refusing them would take the node offline after an upgrade.
-	for _, name := range []string{"iac-operations-file", "operations-file", "stack-status-file"} {
-		fs.String(name, "", "已停用，写了也不起作用")
-	}
 }
 
 func runVersion(args []string, stdout io.Writer) error {

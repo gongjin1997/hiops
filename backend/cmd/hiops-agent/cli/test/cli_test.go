@@ -165,8 +165,7 @@ func TestOfflineRootHelpChineseAndComplete(t *testing.T) {
 		"help",
 		"--enrollment-state",
 		"--config",
-		"空格传参",
-		"--config=...",
+		"--config /etc/hiops/hiops.yaml", "--config=/etc/hiops/hiops.yaml",
 		"--server",
 		"--node",
 		"--token-file",
@@ -269,32 +268,20 @@ func TestOfflineEnrollHelpOrderingAndWarnings(t *testing.T) {
 	}
 }
 
-func TestLegacyConfigPathPrecedence(t *testing.T) {
+func TestConfigPathPrecedence(t *testing.T) {
+	const path = "arg.yaml"
 	cases := []struct {
 		name           string
 		args           []string
 		wantConfigPath string
 	}{
-		{
-			name:           "double dash space selects arg path",
-			args:           []string{"--config", "arg-absent.yaml"},
-			wantConfigPath: "arg-absent.yaml",
-		},
-		{
-			name:           "single dash space selects arg path",
-			args:           []string{"-config", "arg-absent.yaml"},
-			wantConfigPath: "arg-absent.yaml",
-		},
-		{
-			name:           "double dash equals falls back to env or default",
-			args:           []string{"--config=arg-absent.yaml"},
-			wantConfigPath: "",
-		},
-		{
-			name:           "single dash equals falls back to env or default",
-			args:           []string{"-config=arg-absent.yaml"},
-			wantConfigPath: "",
-		},
+		{"default", nil, ""},
+		{"single dash", []string{"-config", path}, path},
+		{"double dash", []string{"--config", path}, path},
+		{"equals", []string{"--config=" + path}, path},
+		{"single equals", []string{"-config=" + path}, path},
+		{"last wins", []string{"--config", "unused.yaml", "-config=" + path}, path},
+		{"flag as a value", []string{"-node", "--config", "-config=" + path}, path},
 	}
 
 	for _, tc := range cases {
@@ -436,10 +423,6 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			"-exchange-root", "/tmp/exchange",
 			"-exchange-prefix", "/srv/files",
 			"-peer-checks-file", "/tmp/peers.json",
-			// Retired flags: an old start command must still bring the node up.
-			"-operations-file", "/tmp/ops.json",
-			"-iac-operations-file", "/tmp/iac.json",
-			"-stack-status-file", "/tmp/stacks.json",
 			"-allow-http=false",
 			"-poll", "250ms",
 			"-token-file", "/tmp/new.token",
@@ -498,6 +481,9 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			wantContain string
 			forbid      []string
 		}{
+			{name: "removed operations file", args: []string{"--operations-file", "unused/path"}, wantContain: "存在不支持的选项", forbid: []string{"unused/path"}},
+			{name: "removed iac file", args: []string{"--iac-operations-file", "unused/path"}, wantContain: "存在不支持的选项", forbid: []string{"unused/path"}},
+			{name: "removed status file", args: []string{"--stack-status-file", "unused/path"}, wantContain: "存在不支持的选项", forbid: []string{"unused/path"}},
 			{
 				name:        "invalid poll duration",
 				args:        []string{"--poll=TOPSECRET_DURATION_9988"},
@@ -676,7 +662,7 @@ func TestEnrollFlagPreservationAndValidation(t *testing.T) {
 	})
 }
 
-func TestCompiledBinaryOfflineCLIAndCompat(t *testing.T) {
+func TestCompiledBinaryOfflineCLIAndConfig(t *testing.T) {
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", "..", ".."))
 	if err != nil {
 		t.Fatalf("resolve repo root: %v", err)
@@ -764,8 +750,7 @@ func TestCompiledBinaryOfflineCLIAndCompat(t *testing.T) {
 		}
 	}
 
-	// Config pre-load parity with baseline: space-separated --config/-config uses arg path;
-	// --config=/ -config= falls through to HIOPS_CONFIG_FILE (env-absent.yaml).
+	// 两种参数写法都以命令行指定的文件为准。
 	configEnv := []string{"HIOPS_CONFIG_FILE=env-absent.yaml"}
 	configCases := []struct {
 		args       []string
@@ -774,8 +759,8 @@ func TestCompiledBinaryOfflineCLIAndCompat(t *testing.T) {
 	}{
 		{[]string{"--config", "arg-absent.yaml"}, "arg-absent.yaml", "env-absent.yaml"},
 		{[]string{"-config", "arg-absent.yaml"}, "arg-absent.yaml", "env-absent.yaml"},
-		{[]string{"--config=arg-absent.yaml"}, "env-absent.yaml", "arg-absent.yaml"},
-		{[]string{"-config=arg-absent.yaml"}, "env-absent.yaml", "arg-absent.yaml"},
+		{[]string{"--config=arg-absent.yaml"}, "arg-absent.yaml", "env-absent.yaml"},
+		{[]string{"-config=arg-absent.yaml"}, "arg-absent.yaml", "env-absent.yaml"},
 	}
 	for _, tc := range configCases {
 		_, stderr, code := runBinWithEnv(stampedBin, configEnv, tc.args...)
