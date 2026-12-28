@@ -14,12 +14,15 @@ const B = msg.assets.topology.business
 const next: Record<string, string> = { business: 'cluster', cluster: 'module' }
 
 /** 这个节点和它的全部下级：不能移到自己下面。 */
-export function subtree(rows: TopologyNode[], id: string) {
-  const found = new Set([id])
-  for (let size = 0; size !== found.size;) {
-    size = found.size
-    for (const n of rows) if (found.has(n.parentId ?? '')) found.add(n.id)
+function subtree(rows: TopologyNode[], id: string) {
+  const children = new Map<string, string[]>()
+  for (const row of rows) {
+    const list = children.get(row.parentId)
+    if (list) list.push(row.id)
+    else children.set(row.parentId, [row.id])
   }
+  const found = new Set([id])
+  for (const parent of found) for (const child of children.get(parent) ?? []) found.add(child)
   return found
 }
 
@@ -42,10 +45,8 @@ export function NodeEditor({
 }) {
   const [form] = Form.useForm<TopologyNodeInput>()
   const own = record ? subtree(rows, record.id) : new Set<string>()
-  const parents = topologyPlaces(rows).filter(
-    (p) => !own.has(p.value) && rows.find((n) => n.id === p.value)?.editable,
-  )
-  const level = record?.level ?? (parent ? (next[parent.level ?? ''] ?? 'module') : 'business')
+  const parents = topologyPlaces(rows).filter((p) => !own.has(p.value))
+  const level = record?.level ?? (parent ? (next[parent.level] ?? 'module') : 'business')
   const levels = Object.entries(B.levels).map(([value, label]) => ({ value, label }))
   if (level && !B.levels[level]) levels.push({ value: level, label: level })
   return (

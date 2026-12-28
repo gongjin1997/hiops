@@ -1,11 +1,5 @@
 import { msg } from '@/i18n'
-import {
-  masterLevel,
-  type Host,
-  type MasterDataItem,
-  type TopologyBranch,
-  type TopologyNode,
-} from './api'
+import { masterLevel, type Host, type MasterDataItem, type TopologyNode } from './api'
 import M from './treeMessages.json'
 import { levelKind, masterKind } from './places'
 import { type TreeItem } from '@/kit'
@@ -43,7 +37,7 @@ export function levelName(item: AssetNode) {
   return T.business.levels[item.level] || (kind === 'other' ? item.level : msg.kinds[kind])
 }
 
-// 同名的节点不能靠名称确定唯一归属。保留原始记录 ID 和旧 sourceId / instId 的独立索引。
+// 同名或编号冲突时不代选归属。
 function index() {
   const records = new Map<string, AssetNode | null>()
   return {
@@ -73,37 +67,17 @@ export function assetTree(
   const parents = new Map<AssetNode, string>()
   const nodes: AssetNode[] = []
 
-  function addBranch(record: TopologyBranch, key: string, parent?: AssetNode) {
-    const label = str(record.name) || str(record.objName) || str(record.instName)
-    const item = node(key, label || record.id || record.instId || M.unlabelled)
-    nodes.push(item)
-    byKey.set(key, item)
-    item.level = str(record.level)
-    item.kind = levelKind(item.level)
-    item.description = str(record.description) || undefined
-    item.keywords = [record.instName, record.objName].filter(Boolean).join(' ')
-    ids.add(record.id, item)
-    ids.add(record.instId, item)
-    if (parent) item.parent = parent.key
-    else if (str(record.parentId)) parents.set(item, str(record.parentId))
-    // 内嵌节点的定位符只用于地址，绝不把它提交为可写记录 ID。
-    const used = new Set<string>()
-    if (Array.isArray(record.child))
-      record.child.forEach((child, i) => {
-        if (!child || typeof child !== 'object') return
-        const identity = str(child.id) || str(child.instId)
-        const part =
-          identity && !used.has(identity) ? 'id:' + encodeURIComponent(identity) : 'index:' + i
-        used.add(identity)
-        addBranch(child, key + '/' + part, item)
-      })
-    return item
-  }
-
   if (kind === 'business') {
     for (const row of business) {
-      const item = addBranch(row, 'biz:' + encodeURIComponent(row.id))
+      const item = node('biz:' + encodeURIComponent(row.id), row.name)
       item.business = row
+      item.level = row.level
+      item.kind = levelKind(row.level)
+      item.description = row.description || undefined
+      nodes.push(item)
+      byKey.set(item.key, item)
+      ids.add(row.id, item)
+      if (row.parentId) parents.set(item, row.parentId)
     }
   } else {
     for (const row of resources) {
@@ -156,13 +130,7 @@ export function assetTree(
   for (const item of nodes) {
     const parent = item.parent && byKey.get(item.parent)
     ;(parent || root).children.push(item)
-    item.title = [
-      item.label,
-      levelName(item),
-      item.unresolved && M.unresolved,
-      !item.business && !item.resource && M.legacy,
-      item.description,
-    ]
+    item.title = [item.label, levelName(item), item.unresolved && M.unresolved, item.description]
       .filter(Boolean)
       .join(' · ')
   }

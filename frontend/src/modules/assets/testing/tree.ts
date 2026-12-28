@@ -7,10 +7,10 @@ export const READ = ['cmdb.asset:read', 'config.item:read']
 export const WRITE = [...READ, 'cmdb.asset:write']
 
 export const nodes = [
-  { id: 'p', name: 'Alpha业务', level: 'business', description: '核心', editable: true },
-  { id: 'c', name: '集群', parentId: 'p', level: 'cluster', editable: true },
-  { id: 'l', name: '模块', parentId: 'c', level: 'module', editable: true },
-  { id: 'b', name: 'Beta业务', level: 'business', editable: true },
+  { id: 'p', name: 'Alpha业务', level: 'business', description: '核心' },
+  { id: 'c', name: '集群', parentId: 'p', level: 'cluster' },
+  { id: 'l', name: '模块', parentId: 'c', level: 'module' },
+  { id: 'b', name: 'Beta业务', level: 'business' },
 ]
 export const master = [
   { id: 't', sourceName: '企业甲', sourceType: 'enterprise' },

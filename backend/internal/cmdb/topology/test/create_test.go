@@ -47,11 +47,11 @@ func checkTopologyCreateContract(t *testing.T, specs []httpx.RouteSpec, doc open
 		t.Fatal("expected exactly one topology create route")
 	}
 	ref := func(body any) any {
-		return body.(definitionDoc)["content"].(definitionDoc)["application/json"].(definitionDoc)["schema"].(definitionDoc)["$ref"]
+		return body.(topologyDoc)["content"].(topologyDoc)["application/json"].(topologyDoc)["schema"].(topologyDoc)["$ref"]
 	}
-	op := doc.Paths[topologyCreatePath]["post"].(definitionDoc)
-	body := op["requestBody"].(definitionDoc)
-	replies := op["responses"].(definitionDoc)
+	op := doc.Paths[topologyCreatePath]["post"].(topologyDoc)
+	body := op["requestBody"].(topologyDoc)
+	replies := op["responses"].(topologyDoc)
 	if op["operationId"] != "postEnvironmentsEnvironmentCmdbTopology" || body["required"] != true ||
 		ref(body) != "#/components/schemas/"+req || replies["200"] != nil || ref(replies["201"]) != "#/components/schemas/"+res {
 		t.Fatal("wrong request or create response")
@@ -62,30 +62,24 @@ func checkTopologyCreateContract(t *testing.T, specs []httpx.RouteSpec, doc open
 		}
 	}
 	for _, key := range []string{req, res} {
-		schema := doc.Components.Schemas[key].(definitionDoc)
-		props := schema["properties"].(definitionDoc)
+		schema := doc.Components.Schemas[key].(topologyDoc)
+		props := schema["properties"].(topologyDoc)
 		required := []string{"name"}
-		size := 5
+		size := 4
 		if key == res {
-			size = 9
-			required = []string{"appid", "description", "hostIds", "id", "level", "name", "parentId", "updatedAt", "updatedBy"}
-			if props["updatedAt"].(definitionDoc)["format"] != "date-time" {
+			size = 8
+			required = []string{"appid", "description", "id", "level", "name", "parentId", "updatedAt", "updatedBy"}
+			if props["updatedAt"].(topologyDoc)["format"] != "date-time" {
 				t.Fatal("missing updatedAt format")
 			}
 		}
 		if len(props) != size || !slices.Equal(assettest.SchemaTypes(schema["required"]), required) || schema["additionalProperties"] != false {
 			t.Fatalf("unexpected fields in %s", key)
 		}
-		for _, field := range []string{"name", "parentId", "level", "description", "hostIds", "id", "appid", "updatedBy", "updatedAt"}[:size] {
-			prop := props[field].(definitionDoc)
+		for _, field := range []string{"name", "parentId", "level", "description", "id", "appid", "updatedBy", "updatedAt"}[:size] {
+			prop := props[field].(topologyDoc)
 			types := []string{"string"}
-			if field == "hostIds" {
-				types = []string{"array", "null"}
-				item := prop["items"].(definitionDoc)
-				if item["type"] != "string" || item["pattern"] != `\S` || fmt.Sprint(item["minLength"]) != "1" {
-					t.Fatal("wrong hostIds item type")
-				}
-			} else if key == req && field != "name" {
+			if key == req && field != "name" {
 				types = []string{"string", "null"}
 				if prop["default"] != "" {
 					t.Fatalf("wrong default %s", field)
@@ -96,7 +90,7 @@ func checkTopologyCreateContract(t *testing.T, specs []httpx.RouteSpec, doc open
 				t.Fatalf("wrong label or nullability for %s.%s", key, field)
 			}
 		}
-		name := props["name"].(definitionDoc)
+		name := props["name"].(topologyDoc)
 		if fmt.Sprint(name["minLength"]) != "1" || name["pattern"] != `\S` {
 			t.Fatal("name constraints missing")
 		}
@@ -125,7 +119,7 @@ func TestTopologyCreateContractRuntimePostgres(t *testing.T) {
 	}
 }
 
-func TestTopologyCreateCompatibilityPostgres(t *testing.T) {
+func TestTopologyCreateReadbackPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	other := *h
 	other.EnvID = "main"
@@ -135,13 +129,12 @@ func TestTopologyCreateCompatibilityPostgres(t *testing.T) {
 	parent := addTopo(t, h, "parent", "")
 	for _, tc := range []struct {
 		title, body, name, parent, level, description string
-		hosts                                         any
 	}{
-		{"omitted", `{"name":"  根　"}`, "根", "", "", "", nil},
-		{"null", `{"name":"node","parentId":null,"description":null,"level":null,"hostIds":null}`, "node", "", "", "", nil},
-		{"empty", `{"name":"empty","parentId":" \t","level":" ","description":"","hostIds":[]}`, "empty", "", "", "", []any{}},
-		{"child", fmt.Sprintf(`{"name":" 子节点 ","parentId":"  %s\n","level":" 自定义层级 ","description":"  第一行\n第二行\t","hostIds":[" z ","a","a"]}`, parent), "子节点", parent, "自定义层级", "第一行\n第二行", []any{" z ", "a", "a"}},
-		{"exact-limit", `{"name":"limit"}` + strings.Repeat(" ", (64<<10)-len(`{"name":"limit"}`)), "limit", "", "", "", nil},
+		{"omitted", `{"name":"  根　"}`, "根", "", "", ""},
+		{"null", `{"name":"node","parentId":null,"description":null,"level":null}`, "node", "", "", ""},
+		{"empty", `{"name":"empty","parentId":" \t","level":" ","description":""}`, "empty", "", "", ""},
+		{"child", fmt.Sprintf(`{"name":" 子节点 ","parentId":"  %s\n","level":" 集群 ","description":"  第一行\n第二行\t"}`, parent), "子节点", parent, "集群", "第一行\n第二行"},
+		{"exact-limit", `{"name":"limit"}` + strings.Repeat(" ", (64<<10)-len(`{"name":"limit"}`)), "limit", "", "", ""},
 	} {
 		t.Run(tc.title, func(t *testing.T) {
 			code, raw := assettest.Raw(t, actor, "POST", topoURL(h), []byte(tc.body), map[string]string{"X-Project-Id": other.EnvID, "X-User-Id": "forged"})
@@ -154,16 +147,12 @@ func TestTopologyCreateCompatibilityPostgres(t *testing.T) {
 			if _, err := time.Parse(time.RFC3339, at); err != nil || id == "" {
 				t.Fatal("missing server metadata")
 			}
-			want := topologyDoc{"id": id, "name": tc.name, "parentId": tc.parent, "level": tc.level, "description": tc.description, "hostIds": tc.hosts,
+			want := topologyDoc{"id": id, "name": tc.name, "parentId": tc.parent, "level": tc.level, "description": tc.description,
 				"appid": h.EnvServer().LegacyAppID(), "updatedBy": uid, "updatedAt": at}
 			if !reflect.DeepEqual(result, want) {
 				t.Fatal("create response fields or normalization differ")
 			}
-			var stored bool
 			var audits int
-			if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT payload=$2::jsonb FROM cmdb_topology_nodes WHERE id=$1`, id, string(raw)).Scan(&stored); err != nil || !stored {
-				t.Fatal("stored payload differs from 201")
-			}
 			if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM audit_env_events
  WHERE environment_id=$1 AND resource_type='cmdb' AND resource_id=$2 AND actor_id=$3
  AND action='cmdb.topology.create' AND outcome='success' AND detail->>'name'=$4`, h.EnvID, id, uid, tc.name).Scan(&audits); err != nil || audits != 1 {
@@ -171,7 +160,6 @@ func TestTopologyCreateCompatibilityPostgres(t *testing.T) {
 			}
 			var page struct{ Items []topologyDoc }
 			h.API("GET", topoURL(h), nil, 200, &page)
-			want["editable"] = true // 列表多告诉页面这个节点能改
 			matches := 0
 			for _, item := range page.Items {
 				if item["id"] == id {
@@ -186,15 +174,15 @@ func TestTopologyCreateCompatibilityPostgres(t *testing.T) {
 			}
 		})
 	}
-	t.Log("201 nine fields, storage, GET and actor audit checked, other environment unchanged")
+	t.Log("201 eight fields, GET and actor audit checked, other environment unchanged")
 }
 
 func TestTopologyCreateValidationPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	other := *h
 	other.EnvID = "main"
-	topoSeed(t, &other, "other-only", nil)
-	topoSeed(t, h, "wrong-app", topologyDoc{"appId": "private-marker"})
+	topoSeed(t, &other, "other-only", "")
+	topoSeed(t, h, "wrong-app", "private-marker")
 	for _, tc := range []struct {
 		title, body string
 		status      int
@@ -210,13 +198,10 @@ func TestTopologyCreateValidationPostgres(t *testing.T) {
 		{"missing", `{}`, 422, "name"},
 		{"null-name", `{"name":null}`, 422, "name"},
 		{"blank-name", `{"name":"\t　\n"}`, 422, "name"},
-		{"types", `{"name":1,"parentId":true,"level":[],"description":{},"hostIds":"private-marker"}`, 422, "name parentId level hostIds description"},
-		{"nul", `{"name":"private-marker\u0000","parentId":"a\u0000","level":"\u0000","description":"\u0000","hostIds":["ok","\u0000"]}`, 422, "name parentId level hostIds[1] description"},
-		{"hosts", `{"name":"private-marker","hostIds":["ok",null,{},true,3,[],"","\t "]}`, 422, "hostIds[1] hostIds[2] hostIds[3] hostIds[4] hostIds[5] hostIds[6] hostIds[7]"},
-		{"host-null-item", `{"name":"private-marker","hostIds":["valid",null]}`, 422, "hostIds[1]"},
-		{"host-blank-item", `{"name":"private-marker","hostIds":["valid","　"]}`, 422, "hostIds[1]"},
-		{"host-invalid-container", `{"name":"private-marker","hostIds":{}}`, 422, "hostIds"},
-		{"duplicate", `{"name":"private-marker","\u006eame":"next","parentId":"absent","parentId":"","level":null,"level":"x","hostIds":null,"hostIds":[],"description":"x","description":null}`, 422, "name parentId level hostIds description"},
+		{"types", `{"name":1,"parentId":true,"level":[],"description":{},"hostIds":"private-marker"}`, 422, "name parentId level description hostIds"},
+		{"nul", `{"name":"private-marker\u0000","parentId":"a\u0000","level":"\u0000","description":"\u0000","hostIds":["ok","\u0000"]}`, 422, "name parentId level description hostIds"},
+		{"host-membership", `{"name":"private-marker","hostIds":["host"]}`, 422, "hostIds"},
+		{"duplicate", `{"name":"private-marker","\u006eame":"next","parentId":"absent","parentId":"","level":null,"level":"x","hostIds":null,"hostIds":[],"description":"x","description":null}`, 422, "name parentId level description hostIds"},
 		{"metadata", `{"name":"private-marker","appid":"fake","id":"fake","updatedAt":0,"updatedBy":"fake"}`, 422, "appid id updatedAt updatedBy"},
 		{"unknown", `{"name":"private-marker","Name":"alias","extra":1,"private-marker key":1}`, 422, "Name extra body"},
 		{"missing-parent", `{"name":"child","parentId":"private-marker"}`, 422, "parentId"},

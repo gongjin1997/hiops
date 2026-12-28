@@ -34,7 +34,7 @@ func TestTopologyUpdateMovesNodePostgres(t *testing.T) {
 	for _, node := range page.Items {
 		seen[node["id"].(string)] = node
 	}
-	if n := seen[order]; n["parentId"] != "" || n["level"] != "cluster" || n["description"] != "收单和退款" || n["editable"] != true {
+	if n := seen[order]; n["parentId"] != "" || n["level"] != "cluster" || n["description"] != "收单和退款" {
 		t.Fatalf("移动后的节点不对：%v", n)
 	}
 	if seen[gateway]["parentId"] != order {
@@ -49,7 +49,7 @@ func TestTopologyUpdateMovesNodePostgres(t *testing.T) {
 	}{
 		"移到自己下面":  {order, topologyDoc{"expectedName": "交易", "name": "交易", "parentId": order}, 422, "自己的下级"},
 		"移到自己的下级": {order, topologyDoc{"expectedName": "交易", "name": "交易", "parentId": gateway}, 422, "自己的下级"},
-		"上级不存在":   {order, topologyDoc{"expectedName": "交易", "name": "交易", "parentId": "nobody"}, 422, "独立父节点"},
+		"上级不存在":   {order, topologyDoc{"expectedName": "交易", "name": "交易", "parentId": "nobody"}, 422, "上级节点"},
 		"原名已经变了":  {order, topologyDoc{"expectedName": "订单", "name": "交易"}, 409, "节点名称已变更"},
 		"名称是空的":   {order, topologyDoc{"expectedName": "交易", "name": " "}, 422, "拓扑节点名称"},
 		"没有这个节点":  {"nobody", topologyDoc{"expectedName": "交易", "name": "交易"}, 404, "拓扑节点不存在"},

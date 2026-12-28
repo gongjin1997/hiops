@@ -94,7 +94,7 @@ func loadFacts(ctx context.Context, q catalog.Reader, env, app string, withUsage
 	if f.master, err = catalog.LoadMasterData(ctx, q, app); err != nil {
 		return f, err
 	}
-	if f.topology, err = topology.Load(ctx, q, env, app); err != nil {
+	if f.topology, err = topology.Load(ctx, q, app); err != nil {
 		return f, err
 	}
 	if withUsage {
@@ -187,7 +187,7 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 		v.RegionCode = cmp.Or(v.RegionCode, region.Code)
 		v.EnterpriseID = cmp.Or(v.EnterpriseID, region.EnterpriseID)
 	}
-	if node, ok := f.topology.Of(host); ok {
+	if node, ok := f.topology[host.Str("topology_node")]; ok {
 		v.TopologyNodeID, v.TopologyNodeName = node.ID, node.Name
 	}
 	v.ActiveRequest = f.usage[id]
@@ -239,7 +239,7 @@ func All(ctx context.Context, q catalog.Reader, env, app string, withUsage bool,
 		return []HostAssetView{}, topology.Directory{}, err
 	}
 	if len(hosts) == 0 {
-		nodes, err := topology.Load(ctx, q, env, app)
+		nodes, err := topology.Load(ctx, q, app)
 		return []HostAssetView{}, nodes, err
 	}
 	f, err := loadFacts(ctx, q, env, app, withUsage)

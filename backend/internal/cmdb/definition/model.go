@@ -262,7 +262,7 @@ func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
  (SELECT count(*) FROM `+processes.table+` WHERE `+localDefinition+`)`, scope.App, catalog.HostKind).Scan(&t.hosts, &t.processes); err != nil {
 		return t, err
 	}
-	if t.nodes, err = topology.Load(ctx, scope.DB, scope.Env, scope.App); err != nil {
+	if t.nodes, err = topology.Load(ctx, scope.DB, scope.App); err != nil {
 		return t, err
 	}
 	t.master, err = catalog.LoadMasterData(ctx, scope.DB, scope.App)

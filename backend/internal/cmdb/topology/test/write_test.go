@@ -17,7 +17,7 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-type topologyDoc map[string]any
+type topologyDoc = map[string]any
 
 func topoURL(h *sampleproduct.ClusterHarness) string {
 	return "/api/v1/environments/" + h.EnvID + "/cmdb/topology"
@@ -54,27 +54,20 @@ func topoExec(t *testing.T, db *sql.DB, stmt string, args ...any) {
 	}
 }
 
-func topoSeed(t *testing.T, h *sampleproduct.ClusterHarness, id string, extras topologyDoc) {
+func topoSeed(t *testing.T, h *sampleproduct.ClusterHarness, id, app string) {
 	t.Helper()
-	doc := topologyDoc{"name": "name-" + id, "id": id, "appid": h.EnvServer().LegacyAppID()}
-	for key, v := range extras {
-		doc[key] = v
+	if app == "" {
+		app = h.EnvServer().LegacyAppID()
 	}
-	b, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	topoExec(t, h.EnvDB(), `INSERT INTO cmdb_topology_nodes(id,payload) VALUES($1,$2::jsonb)`, id, b)
+	topoExec(t, h.EnvDB(), `INSERT INTO cmdb_topology_nodes(app_id,id,name,updated_by) VALUES($1,$2,$2,'fixture')`, app, id)
 }
 
-// Compare complete stored topology documents and the successful operation count.
-// Never include the payload or response body in test diagnostics.
 func topologyState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
 	var result string
-	if err := h.EnvDB().QueryRow(`SELECT md5(coalesce(string_agg(seq::text||payload::text,',' ORDER BY id),''))||':'||
+	if err := h.EnvDB().QueryRow(`SELECT md5(coalesce(string_agg(to_jsonb(n)::text,',' ORDER BY app_id,id),''))||':'||
  (SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action IN('cmdb.topology.create','cmdb.topology.delete'))::text
- FROM cmdb_topology_nodes`, h.EnvID).Scan(&result); err != nil {
+ FROM cmdb_topology_nodes n`, h.EnvID).Scan(&result); err != nil {
 		t.Fatal(err)
 	}
 	return result
@@ -145,149 +138,58 @@ func TestTopologyWriteTreePostgres(t *testing.T) {
 
 func TestTopologyWriteReferencesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
-	app := h.EnvServer().LegacyAppID()
-	for _, tc := range []struct {
-		id, reason string
-		extra      topologyDoc
-	}{
-		{"nested", "topology_nested", topologyDoc{"child": []any{topologyDoc{"instId": "legacy", "propertyName": "private-marker", "child": []any{topologyDoc{"large": json.Number("9007199254740995")}}}}}},
-		{"object", "topology_nested", topologyDoc{"child": topologyDoc{"old": "private-marker"}}},
-		{"unreadable", "topology_nested", topologyDoc{"child": "private-marker"}},
-		{"children", "topology_nested", topologyDoc{"children": []any{topologyDoc{"name": "private-marker"}}}},
-		{"bound", "topology_referenced", topologyDoc{"hostIds": []string{"private-marker"}}},
-		{"bad-host-list", "topology_referenced", topologyDoc{"hostIds": "private-marker"}},
-	} {
-		t.Run(tc.id, func(t *testing.T) {
-			topoSeed(t, h, tc.id, tc.extra)
-			denyRemoval(t, h, tc.id, tc.reason)
-		})
-	}
-	denyParent(t, h, "legacy")
-	topoCall(t, h, "DELETE", topoURL(h)+"/legacy", nil, 404)
-	for _, tc := range []struct {
-		id, key string
-		byName  bool
-	}{
-		{"host-node", "topology_node", false}, {"host-name", "topology_node", true}, {"biz-name", "business_group", true}, {"biz-id", "business_group", false}, {"group-ref", "group_id", false},
-	} {
-		t.Run(tc.id, func(t *testing.T) {
-			topoSeed(t, h, tc.id, nil)
-			ref := tc.id
-			if tc.byName {
-				ref = "name-" + ref
-			}
-			topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object('id',$1::text,'appid',$2::text,$3::text,$4::text))`, "ref-"+tc.id, app, tc.key, ref)
-			denyRemoval(t, h, tc.id, "topology_referenced")
-		})
-	}
-	t.Run("legacy-service-group", func(t *testing.T) {
-		topoSeed(t, h, "service", topologyDoc{"instId": "legacy-service"})
-		topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','service-host',jsonb_build_object('id','service-host','appid',$1::text,'service_group','[{"group_id":"legacy-service"}]'::jsonb))`, app)
-		denyRemoval(t, h, "service", "topology_referenced")
-	})
-	t.Run("dynamic-criterion", func(t *testing.T) {
-		topoSeed(t, h, "criterion", nil)
-		topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('filter',jsonb_build_object('id','filter','appid',$1::text,'conditions','[{"field":"topologyNode","op":"equals","value":"name-criterion"}]'::jsonb))`, app)
-		denyRemoval(t, h, "criterion", "topology_referenced")
-	})
-	t.Run("snake-parent", func(t *testing.T) {
-		topoSeed(t, h, "p", nil)
-		topoSeed(t, h, "c", topologyDoc{"parent_id": "\tp\n"})
-		denyRemoval(t, h, "p", "topology_children")
-		addTopo(t, h, "grandchild", "c")
-	})
-	t.Run("region-rule", func(t *testing.T) {
-		topoSeed(t, h, "rule", nil)
-		topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node,enabled) VALUES('r',$1,'r','name-rule',false)`, h.EnvID)
-		denyRemoval(t, h, "rule", "topology_referenced")
-	})
-	t.Run("dynamic", func(t *testing.T) {
-		topoSeed(t, h, "biz", topologyDoc{"instId": "old-biz"})
-		topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('g',jsonb_build_object('id','g','appId',$1::text,'businessId','old-biz'))`, app)
-		denyRemoval(t, h, "biz", "topology_referenced")
-	})
-	t.Run("instance", func(t *testing.T) {
-		topoSeed(t, h, "legacy-root", topologyDoc{"instId": "original-biz", "objId": "m_biz"})
-		topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_m_set_t','cluster',jsonb_build_object('id','cluster','appid',$1::text,'belong','original-biz'))`, app)
-		denyRemoval(t, h, "legacy-root", "topology_referenced")
-	})
-	t.Run("dynamic-condition", func(t *testing.T) {
-		topoSeed(t, h, "condition", nil)
-		topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('by-id',jsonb_build_object('id','by-id','appid',$1::text,
- 'conditions','[{"field":"topologyNode","op":"equals","value":"condition"}]'::jsonb))`, app)
-		denyRemoval(t, h, "condition", "topology_referenced")
-	})
-	t.Run("nested-reference", func(t *testing.T) {
-		topoSeed(t, h, "also-flat", nil)
-		topoSeed(t, h, "owner", topologyDoc{"child": []any{topologyDoc{"child": []any{topologyDoc{"instId": "also-flat"}}}}})
-		denyRemoval(t, h, "also-flat", "topology_referenced")
-	})
-	t.Run("later-page", func(t *testing.T) {
-		parent := addTopo(t, h, "many", "")
-		topoExec(t, db, `INSERT INTO cmdb_topology_nodes(id,payload) SELECT 'n'||i,jsonb_build_object('id','n'||i,'appid',$1::text,'name','row') FROM generate_series(1,205) i`, app)
-		addTopo(t, h, "child-past-200", parent)
-		denyRemoval(t, h, parent, "topology_children")
-	})
-	topoSeed(t, h, "empty", topologyDoc{"hostIds": []string{}, "child": []any{}})
-	topoCall(t, h, "DELETE", topoURL(h)+"/empty", nil, 200)
+	app, db := h.EnvServer().LegacyAppID(), h.EnvDB()
+	// 子节点落在第二页以外，删除检查仍需覆盖整棵树。
+	root := addTopo(t, h, "parent", "")
+	topoExec(t, db, `INSERT INTO cmdb_topology_nodes(app_id,id,parent_id,name,updated_by)
+ SELECT $1,'n'||i,CASE WHEN i=303 THEN $2::text END,'节点'||i,'seed' FROM generate_series(1,303) i`, app, root)
+	denyRemoval(t, h, root, "topology_children")
+	base := "/api/v1/environments/" + h.EnvID
+	h.API("POST", base+"/hosts", topologyDoc{"hostName": "node-1", "address": "192.0.2.5", "topologyNodeId": "n301"}, 201, nil)
+	denyRemoval(t, h, "n301", "topology_referenced")
+	h.API("POST", base+"/cmdb/dynamic-groups", topologyDoc{"name": "业务主机", "conditions": []topologyDoc{
+		{"field": "topologyNode", "key": "", "op": "equals", "value": "n302"},
+	}}, 201, nil)
+	denyRemoval(t, h, "n302", "topology_referenced")
+	h.API("POST", base+"/region-rules", topologyDoc{"name": "网关归类", "targetTopologyNode": "n303", "hostnamePatterns": []string{"web-*"}}, 201, nil)
+	denyRemoval(t, h, "n303", "topology_referenced")
+	// 名称相同但编号不同的节点不能相互阻塞。
+	sameName := addTopo(t, h, "节点301", "")
+	topoCall(t, h, "DELETE", topoURL(h)+"/"+sameName, nil, 200)
 }
 
 func TestTopologyWriteScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	other := *h
 	other.EnvID = "main"
-	local := h.EnvServer().LegacyAppID()
-	topoSeed(t, &other, "elsewhere", nil)
-	topoSeed(t, &other, "same", nil)
-	topoSeed(t, h, "same", nil)
+	topoSeed(t, &other, "elsewhere", "")
+	topoSeed(t, &other, "same", "")
+	topoSeed(t, h, "same", "")
 	addTopo(t, &other, "other-child", "same")
 	otherBefore := topologyState(t, &other)
+	topoSeed(t, h, "foreign", "elsewhere")
+	topoSeed(t, h, "system", catalog.SystemApp)
 	before := topologyState(t, h)
-	denyParent(t, h, "elsewhere")
-	absent := topoCall(t, h, "DELETE", topoURL(h)+"/elsewhere", nil, 404)
-	if before != topologyState(t, h) {
-		t.Fatal("foreign environment deletion had side effects")
+	absent := topoCall(t, h, "DELETE", topoURL(h)+"/missing", nil, 404)
+	for _, id := range []string{"elsewhere", "foreign", "system"} {
+		denyParent(t, h, id)
+		raw := topoCall(t, h, "DELETE", topoURL(h)+"/"+id, nil, 404)
+		if !bytes.Equal(raw, absent) || before != topologyState(t, h) {
+			t.Fatal("其他应用或环境的记录被修改")
+		}
 	}
-	for _, tc := range []struct {
-		id  string
-		doc topologyDoc
-	}{
-		{"other-app", topologyDoc{"appid": "private-marker"}},
-		{"bad-alias", topologyDoc{"appId": "private-marker"}},
-		{"foreign-env", topologyDoc{"envId": "private-marker"}},
-		{"foreign-project", topologyDoc{"projectId": "private-marker"}},
-		{"foreign-long", topologyDoc{"environmentId": "private-marker"}},
-		{"unbound", topologyDoc{"appid": nil}},
-		{"malformed", topologyDoc{"appid": []string{local}}},
-		{"system", topologyDoc{"appid": "cmdb_system"}},
-	} {
-		t.Run(tc.id, func(t *testing.T) {
-			topoSeed(t, h, tc.id, tc.doc)
-			denyParent(t, h, tc.id)
-			snapshot := topologyState(t, h)
-			raw := topoCall(t, h, "DELETE", topoURL(h)+"/"+tc.id, nil, 404)
-			if !bytes.Equal(raw, absent) || snapshot != topologyState(t, h) {
-				t.Fatal("outside owner distinguishable or modified")
-			}
-		})
+	for _, parent := range []string{"missing", "foreign", "self"} {
+		if _, err := h.EnvDB().ExecContext(t.Context(), `INSERT INTO cmdb_topology_nodes(app_id,id,parent_id,name,updated_by)
+ VALUES($1,'self',$2,'测试','seed')`, h.EnvServer().LegacyAppID(), parent); err == nil {
+			t.Fatalf("不应接受上级 %s", parent)
+		}
 	}
-	// Text in other applications and references in a different environment
-	// cannot turn an unreferenced local record into a group.
-	topoExec(t, h.EnvDB(), `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','foreign','{"id":"foreign","appid":"other","business_group":"name-same"}')`)
+	topoExec(t, h.EnvDB(), `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','foreign','{"id":"foreign","appid":"other","topology_node":"same"}')`)
 	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node) VALUES('other',$1,'other','same')`, other.EnvID)
 	topoCall(t, h, "DELETE", topoURL(h)+"/same", nil, 200)
 	if topologyState(t, &other) != otherBefore {
-		t.Fatal("cross-environment change")
+		t.Fatal("跨环境修改了记录")
 	}
-	topoSeed(t, h, "legacy-parent", topologyDoc{"appid": nil, "appId": local, "instId": "source-id"})
-	topoSeed(t, h, "legacy-child", topologyDoc{"parentId": "source-id"})
-	denyRemoval(t, h, "legacy-parent", "topology_children")
-	topoSeed(t, h, "orphan", topologyDoc{"parentId": "lost"})
-	topoSeed(t, h, "cycle", topologyDoc{"parentId": "cycle"})
-	denyParent(t, h, "orphan")
-	denyParent(t, h, "cycle")
-	t.Log("environment boundaries, same identifiers, app aliases, missing owner, system nodes, orphans and cycles verified")
 }
 
 func TestTopologyWritePermissionsPostgres(t *testing.T) {
@@ -446,7 +348,7 @@ func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 			}
 			a, b := <-one, <-two
 			var parents, children int
-			if err := db.QueryRow(`SELECT count(*) FILTER(WHERE id=$1),count(*) FILTER(WHERE payload->>'parentId'=$1)
+			if err := db.QueryRow(`SELECT count(*) FILTER(WHERE id=$1),count(*) FILTER(WHERE parent_id=$1)
  + (SELECT count(*) FROM cmdb_region_rules WHERE target_topology_node=$1 AND environment_id=$2)
  + (SELECT count(*) FROM cmdb_dynamic_groups WHERE payload#>>'{conditions,0,value}'=$1)
  FROM cmdb_topology_nodes`, id, h.EnvID).Scan(&parents, &children); err != nil {

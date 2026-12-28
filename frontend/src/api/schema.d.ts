@@ -423,7 +423,6 @@ export interface CMDBRegionReclassifyRequest {
 
 export interface CMDBTopologyNodeRequest {
   description?: unknown;
-  hostIds?: unknown;
   level?: unknown;
   name: string;
   parentId?: unknown;
@@ -432,13 +431,18 @@ export interface CMDBTopologyNodeRequest {
 export interface CMDBTopologyNodeResult {
   appid: string;
   description: string;
-  hostIds: unknown;
   id: string;
   level: string;
   name: string;
   parentId: string;
   updatedAt: string;
   updatedBy: string;
+}
+
+export interface CMDBTopologyPage {
+  items: CMDBTopologyNodeResult[];
+  nextCursor?: string;
+  total: number;
 }
 
 export interface CMDBTopologyUpdateRequest {
@@ -447,17 +451,6 @@ export interface CMDBTopologyUpdateRequest {
   level?: string;
   name: string;
   parentId?: string;
-}
-
-export interface CMDBTopologyUpdateResult {
-  appid: string;
-  description: string;
-  id: string;
-  level: string;
-  name: string;
-  parentId: string;
-  updatedAt: string;
-  updatedBy: string;
 }
 
 export interface CandidateItem {

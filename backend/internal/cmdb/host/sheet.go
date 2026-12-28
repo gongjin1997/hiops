@@ -14,6 +14,7 @@ import (
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/cmdb/region"
+	"hiops/internal/cmdb/topology"
 	"hiops/internal/httpx"
 	"hiops/internal/sheet"
 )
@@ -38,7 +39,7 @@ func hostTable(at places) sheet.Table {
 		{Key: "lifecycleStatus", Title: "生命周期", Width: 12, Options: []string{"规划中", "使用中", "维护中"}, Note: "不填按“使用中”登记。退役和恢复请在主机资产里操作。"},
 		{Key: "regionId", Title: "区域", Width: 18, Options: at.master.Names(catalog.LevelRegion), Note: "不填时按区域规则自动归类。"},
 		{Key: "securityZoneId", Title: "安全域", Width: 18, Options: at.master.Names(catalog.LevelZone), Note: "要在所填的区域里。"},
-		{Key: "topologyNodeId", Title: "业务节点", Width: 32, Options: at.topology.Labels(), Note: "从最上层写起，用斜杠隔开，比如“电商 / 订单 / 网关”；没有重名时只写节点名称也行。"},
+		{Key: "topologyNodeId", Title: "业务节点", Width: 32, Options: at.topology.Labels(), Note: "从最上层写起，用斜杠隔开，比如“电商 / 订单 / 网关”；没有重名时只写节点名称也行，也可以填业务节点编号。"},
 		{Key: "description", Title: "说明", Width: 32, Note: "不超过 500 个字符。"},
 		{Key: "labels", Title: "标签", Width: 28, Note: "写成“名称=值”，几个标签用分号隔开，比如“用途=压测；机房=A2”。填了就整组替换。"},
 		{Key: "id", Title: "主机编号", Width: 36, Note: "新增时空着。改已有主机的主机名时，靠它认出是哪一台；不改名可以不填。"},
@@ -180,6 +181,7 @@ type importer struct {
 	tx        *sql.Tx
 	scope     catalog.Scope
 	facts     facts
+	nodes     topology.Names
 	at        places
 	byName    map[string]string // 在用主机的主机名到编号
 	byAddress map[string]int    // 在用主机占用的地址，改地址后释放原地址
@@ -212,6 +214,7 @@ func newImporter(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (*importe
 	if in.facts, err = loadFacts(ctx, tx, scope.Env, scope.App, true); err != nil {
 		return nil, err
 	}
+	in.nodes = in.facts.topology.Names()
 	in.at = places{master: in.facts.master, topology: in.facts.topology}
 	in.at.rules, err = region.Rules(ctx, tx, scope.Env, true)
 	return in, err
@@ -358,9 +361,9 @@ func (in *importer) read(row sheet.Row, now sheet.Values) (body *httpx.JSONObjec
 	if text, written := row.Text("topologyNodeId"); written && text != now["topologyNodeId"] {
 		values["topologyNodeId"] = ""
 		if text != "" {
-			node, missing := in.at.topology.Locate(text)
+			id, missing := in.nodes.Locate(text)
 			fields.Add("topologyNodeId", missing)
-			values["topologyNodeId"] = node.ID
+			values["topologyNodeId"] = id
 		}
 	}
 	if text, written := row.Text("labels"); written && text != now["labels"] {

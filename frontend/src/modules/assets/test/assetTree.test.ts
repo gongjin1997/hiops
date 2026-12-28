@@ -12,12 +12,20 @@ const host = (id: string, extra: Partial<Host> = {}): Host => ({
   goNodeOnline: false,
   ...extra,
 })
+const base = {
+  appid: 'assets',
+  updatedBy: 'test',
+  updatedAt: '2026-01-01T00:00:00Z',
+  level: '',
+  parentId: '',
+  description: '',
+}
 const tree: TopologyNode[] = [
-  { id: 'c', name: '东区', parentId: 'a' },
-  { id: 'b', name: '第二业务' },
-  { id: 'a', name: '交易', hostIds: ['one', 'gone'] },
-  { id: 'm', name: '记账', parentId: 'c', hostIds: ['one', 'two'] },
-  { id: 'd', name: '西区', parentId: 'a' },
+  { ...base, id: 'c', name: '东区', parentId: 'a' },
+  { ...base, id: 'b', name: '第二业务' },
+  { ...base, id: 'a', name: '交易' },
+  { ...base, id: 'm', name: '记账', parentId: 'c' },
+  { ...base, id: 'd', name: '西区', parentId: 'a' },
 ]
 const ledger = [
   host('retired', { topologyNodeId: 'm', lifecycleStatus: 'retired' }),
@@ -52,7 +60,7 @@ describe('assetTree', () => {
     expect(model.byKey.get('biz:m')?.parent).toBe('biz:c')
   })
 
-  it('父级汇总按主机 ID 去重，忽略不存在的主机，主机台账仍按原序', () => {
+  it('父级只汇总台账中的实际归属，主机顺序保持不变', () => {
     const { byKey } = assetTree('business', tree, [], ledger)
     expect(byKey.get(ALL)?.count).toBe(4)
     expect(byKey.get('biz:c')?.count).toBe(3)
@@ -65,46 +73,15 @@ describe('assetTree', () => {
     expect([...byKey.get(UNASSIGNED)!.hostIds]).toEqual(['free'])
   })
 
-  it('内嵌 child 的 instId 与外层记录分开，不会变为可写实体', () => {
-    const legacy = [
-      {
-        id: 'old',
-        name: '旧业务',
-        instId: 'old-root',
-        child: [{ name: '旧集群', instId: 's', child: [{ name: '模块', instId: 'm' }] }],
-      },
-    ]
-    const { nodes } = assetTree('business', legacy, [], ledger)
-    expect(nodes.map((n) => n.label)).toEqual(['旧业务', '旧集群', '模块'])
-    expect(nodes[2].business).toBeUndefined()
-    expect(nodes[2].parent).toBe(nodes[1].key)
-    expect(nodes[0].count).toBe(3)
-  })
-
-  it('旧节点缺名、重复或缺少 ID 时仍能逐个定位', () => {
-    const { nodes } = assetTree(
-      'business',
-      [
-        { id: 'old/a', name: '', child: [{ instId: 'c' }, { instId: 'c' }, { objName: '旧' }] },
-        { id: 'old', name: '副本', child: [{ instId: 'c' }] },
-      ],
-      [],
-      [],
-    )
-    expect(new Set(nodes.map((n) => n.key)).size).toBe(6)
-    expect(nodes[3].label).toBe('旧')
-    expect(nodes[0].label).toBe('old/a')
-  })
-
   it('循环、缺父、自引用单列，正常下级不丢失', () => {
     const t = assetTree(
       'business',
       [
-        { id: 'a', name: 'A', parentId: 'b' },
-        { id: 'b', name: 'B', parentId: 'a' },
-        { id: 'c', name: 'C', parentId: 'a' },
-        { id: 'd', name: 'D', parentId: 'd' },
-        { id: 'e', name: 'E', parentId: 'missing' },
+        { ...base, id: 'a', name: 'A', parentId: 'b' },
+        { ...base, id: 'b', name: 'B', parentId: 'a' },
+        { ...base, id: 'c', name: 'C', parentId: 'a' },
+        { ...base, id: 'd', name: 'D', parentId: 'd' },
+        { ...base, id: 'e', name: 'E', parentId: 'missing' },
       ],
       [],
       [],
@@ -118,8 +95,8 @@ describe('assetTree', () => {
     const t = assetTree(
       'business',
       [
-        { id: 'a', name: 'A' },
-        { id: 'b', name: 'A' },
+        { ...base, id: 'a', name: 'A' },
+        { ...base, id: 'b', name: 'A' },
       ],
       [],
       [host('x', { topologyNodeId: 'b' }), host('y', {})],
@@ -167,20 +144,20 @@ describe('assetTree', () => {
     expect(t.nodes.every((n) => n.count === 0)).toBe(true)
   })
 
-  it('旧数据里按区域、安全域分层的节点也有名称和图标，没写层级的显示“未分层”', () => {
+  it('业务、模块和自定义层级各自显示名称和图标', () => {
     const { nodes } = assetTree(
       'business',
       [
-        { id: 'r', name: '华东', level: 'region' },
-        { id: 'm', name: '记账', level: 'module' },
-        { id: 'x', name: '其他' },
-        { id: 'y', name: '自定', level: '产品线' },
+        { ...base, id: 'r', name: '交易', level: 'business' },
+        { ...base, id: 'm', name: '记账', level: 'module' },
+        { ...base, id: 'x', name: '其他' },
+        { ...base, id: 'y', name: '自定', level: '产品线' },
       ],
       [],
       [],
     )
     expect(nodes.map((n) => [levelName(n), n.kind])).toEqual([
-      ['区域', 'region'],
+      ['业务', 'business'],
       ['模块', 'module'],
       ['未分层', 'other'],
       ['产品线', 'other'],

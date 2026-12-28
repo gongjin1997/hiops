@@ -272,7 +272,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 
 // names 给出报告里用到的区域、安全域、业务节点的名称。
 func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report ReclassifyReport, master catalog.MasterData) (map[string]string, error) {
-	nodes, err := topology.Load(ctx, tx, scope.Env, scope.App)
+	nodes, err := topology.Load(ctx, tx, scope.App)
 	if err != nil {
 		return nil, err
 	}
@@ -285,7 +285,7 @@ func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report Reclassi
 			if node := master.Find(catalog.LevelZone, side["security_area"]); node != nil {
 				out[side["security_area"]] = node.SourceName
 			}
-			if node, ok := nodes.Find(side["topology_node"]); ok {
+			if node, ok := nodes[side["topology_node"]]; ok {
 				out[side["topology_node"]] = node.Name
 			}
 		}

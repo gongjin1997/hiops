@@ -66,15 +66,15 @@ func TestTopologyRenameRoundTripPostgres(t *testing.T) {
 	other := *h
 	other.EnvID = "main"
 	id := addTopo(t, h, "old", "")
-	topoSeed(t, &other, id, topologyDoc{"name": "old"})
+	topoSeed(t, &other, id, "")
 	child := addTopo(t, h, "child", id)
 	db := h.EnvDB()
-	topoExec(t, db, `UPDATE cmdb_topology_nodes SET payload=payload||'{"description":"保留","hostIds":["host"],"custom":{"x":9007199254740995}}'::jsonb WHERE id=$1`, id)
+	topoExec(t, db, `UPDATE cmdb_topology_nodes SET description='保留' WHERE id=$1`, id)
 	topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','host',jsonb_build_object('id','host','appid',$1::text,'topology_node',$2::text))`, h.EnvServer().LegacyAppID(), id)
 	stable := func() string {
 		var s string
-		if err := db.QueryRow(`SELECT jsonb_agg(jsonb_build_array(id,seq,
- CASE WHEN id=$1 THEN payload-'name'-'updatedBy'-'updatedAt' ELSE payload END) ORDER BY seq,id)::text FROM cmdb_topology_nodes`, id).Scan(&s); err != nil {
+		if err := db.QueryRow(`SELECT jsonb_agg(jsonb_build_array(id,seq,parent_id,level,description,
+ CASE WHEN id<>$1 THEN name END) ORDER BY seq,id)::text FROM cmdb_topology_nodes`, id).Scan(&s); err != nil {
 			t.Fatal(err)
 		}
 		return s
@@ -121,79 +121,54 @@ func TestTopologyRenameRoundTripPostgres(t *testing.T) {
 		t.Fatal("missing rename audit")
 	}
 	renameReject(t, h, id, body, 409, "topology_name_changed")
-	t.Log("evidence trimmed 200, 8 fields, same-ID isolation, preserved order, child, host IDs and large JSON number, audit once, stale 409")
 }
 
 func TestTopologyRenameScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	body := topologyDoc{"name": "private-marker", "expectedName": "old"}
-	missing := renameReject(t, h, "missing", body, 404, "")
-	for id, extra := range map[string]topologyDoc{
-		"system": {"appid": "cmdb_system"}, "alias": {"appId": "foreign"}, "unowned": {"appid": nil}, "malformed": {"appid": 12},
-		"env": {"envId": "main"}, "env-long": {"environmentId": "main"}, "project": {"projectId": "main"},
-		"child": {"child": []any{topologyDoc{"instId": "shadow"}}}, "children": {"children": []any{topologyDoc{"id": "branch"}}},
-		"malformed-legacy": {"child": true}, "builtin": {"scope": 0}, "idle": {"objId": "m_tenant"},
-		"all": {}, "unassigned": {}, "biz:node/id:child": {}, "bad-name": {"name": false},
-	} {
-		t.Run(id, func(t *testing.T) {
-			topoSeed(t, h, id, extra)
-			if !bytes.Equal(missing, renameReject(t, h, id, body, 404, "")) {
-				t.Fatal("protected node distinct from missing")
-			}
-		})
+	topoSeed(t, h, "foreign", "other")
+	body := topologyDoc{"name": "private-marker", "expectedName": "foreign"}
+	for _, id := range []string{"missing", "foreign", "all", "unassigned", "biz:root"} {
+		renameReject(t, h, id, body, 404, "")
 	}
-	topoSeed(t, h, "shadow", nil)
-	renameReject(t, h, "shadow", body, 404, "")
-	topoSeed(t, h, "legacy-alias", topologyDoc{"appid": nil, "appId": h.EnvServer().LegacyAppID(), "child": []any{}})
-	topoCall(t, h, "PUT", renameURL(h, "legacy-alias"), topologyDoc{"name": "changed", "expectedName": "name-legacy-alias"}, 200)
 }
 
 func TestTopologyRenameAssociationsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	db, appID := h.EnvDB(), h.EnvServer().LegacyAppID()
-	for _, key := range []string{"topologyNode", "topology_node", "business_group", "businessGroup"} {
-		t.Run(key, func(t *testing.T) {
-			id := addTopo(t, h, "old-"+key, "")
-			topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,
- jsonb_build_object('id',$1::text,'appid',$2::text,$3::text,$4::text))`, "private-marker-"+key, appID, key, "\told-"+key+"　")
-			// 主机改成按编号指，改名后还挂在这个节点上。
-			topoCall(t, h, "PUT", renameURL(h, id), topologyDoc{"name": "next-" + key, "expectedName": "old-" + key}, 200)
-			var linked bool
-			if err := db.QueryRow(`SELECT payload=jsonb_build_object('id',$1::text,'appid',$2::text,'topology_node',$3::text) FROM cmdb_instances WHERE id=$1`,
-				"private-marker-"+key, appID, id).Scan(&linked); err != nil || !linked {
-				t.Fatal("host lost its node", err)
-			}
-		})
+	id := addTopo(t, h, "网关", "")
+	other := addTopo(t, h, "网关", "")
+	base := "/api/v1/environments/" + h.EnvID
+	var a, b struct{ ID string }
+	h.API("POST", base+"/hosts", topologyDoc{"hostName": "web-1", "address": "192.0.2.1", "topologyNodeId": id}, 201, &a)
+	h.API("POST", base+"/hosts", topologyDoc{"hostName": "web-2", "address": "192.0.2.2", "topologyNodeId": other}, 201, &b)
+	h.API("POST", base+"/cmdb/dynamic-groups", topologyDoc{"name": "一组", "conditions": []topologyDoc{
+		{"field": "topologyNode", "op": "equals", "value": id},
+	}}, 201, nil)
+	h.API("POST", base+"/region-rules", topologyDoc{"name": "归类", "targetTopologyNode": id, "hostnamePatterns": []string{"web-*"}}, 201, nil)
+	topoCall(t, h, "PUT", renameURL(h, id), topologyDoc{"name": "网关一", "expectedName": "网关"}, 200)
+	var hosts struct {
+		Items []struct{ ID, TopologyNodeID, TopologyNodeName string }
 	}
-	named := addTopo(t, h, "named", "")
-	topoExec(t, db, `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('by-name',jsonb_build_object('id','by-name','appid',$1::text,
- 'conditions','[{"field":"hostName","key":"","op":"equals","value":"named"},{"field":"topologyNode","key":"","op":"equals","value":"Named"}]'::jsonb))`, appID)
-	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node) VALUES('by-name',$1,'by-name','named')`, h.EnvID)
-	topoCall(t, h, "PUT", renameURL(h, named), topologyDoc{"name": "renamed", "expectedName": "named"}, 200)
-	var linked bool
-	if err := db.QueryRow(`SELECT payload->'conditions'->0->>'value'='named' AND payload->'conditions'->1->>'value'=$1
- AND (SELECT target_topology_node FROM cmdb_region_rules WHERE id='by-name')=$1
- AND (SELECT detail->>'relinked'='2' FROM audit_env_events WHERE resource_id=$1 AND action='cmdb.topology.update')
- FROM cmdb_dynamic_groups WHERE id='by-name'`, named).Scan(&linked); err != nil || !linked {
-		t.Fatal("group or rule lost its node", err)
+	h.API("GET", base+"/hosts", nil, 200, &hosts)
+	if len(hosts.Items) != 2 {
+		t.Fatal(hosts)
 	}
-	// 有重名节点时说不清主机挂在谁下面，仍然不让改。
-	twin := addTopo(t, h, "twin", "")
-	topoSeed(t, h, "twin-2", topologyDoc{"name": "twin"})
-	topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','on-twin',jsonb_build_object('id','on-twin','appid',$1::text,'topology_node','twin'))`, appID)
-	renameReject(t, h, twin, topologyDoc{"name": "free", "expectedName": "twin"}, 409, "topology_name_referenced")
-	id := addTopo(t, h, "original", "")
-	topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','host','{"id":"host","service_group":[{"group_name":"legacy-group"}]}');
- INSERT INTO cmdb_dynamic_groups(id,payload) VALUES('d','{"id":"d","conditions":[{"field":"topologyNode","op":"contains","value":"DYNAMIC"}]}'),
- ('c','{"id":"c","conditions":[{"field":"topologyNode","op":"contains","value":"Condition"}]}')`)
-	topoExec(t, h.DB, `INSERT INTO cmdb_region_rules(id,environment_id,name,target_topology_node) VALUES('r',$1,'private-marker','regional'),('r2','main','r2','other-env')`, h.EnvID)
-	for _, name := range []string{"condition", "legacy-group", "dynamic", "regional"} {
-		t.Run(name, func(t *testing.T) {
-			renameReject(t, h, id, topologyDoc{"name": name, "expectedName": "original"}, 409, "topology_name_referenced")
-		})
+	for _, host := range hosts.Items {
+		if host.ID == a.ID && (host.TopologyNodeID != id || host.TopologyNodeName != "网关一") ||
+			host.ID == b.ID && (host.TopologyNodeID != other || host.TopologyNodeName != "网关") {
+			t.Fatal(host)
+		}
 	}
-	topoCall(t, h, "PUT", renameURL(h, id), topologyDoc{"name": "other-env", "expectedName": "original"}, 200)
-	t.Log("evidence both old-name loss and new-name capture refused, foreign rule ignored")
+	var groups struct {
+		Items []struct{ MatchedHostIDs []string }
+	}
+	h.API("GET", base+"/cmdb/dynamic-groups", nil, 200, &groups)
+	if len(groups.Items) != 1 || !slices.Equal(groups.Items[0].MatchedHostIDs, []string{a.ID}) {
+		t.Fatal(groups)
+	}
+	var ref string
+	if err := h.DB.QueryRow(`SELECT target_topology_node FROM cmdb_region_rules WHERE environment_id=$1`, h.EnvID).Scan(&ref); err != nil || ref != id {
+		t.Fatal(ref, err)
+	}
 }
 
 func TestTopologyRenameValidationPostgres(t *testing.T) {
@@ -271,7 +246,7 @@ func TestTopologyRenameConcurrencyPostgres(t *testing.T) {
 	codes := []int{<-result, <-result}
 	slices.Sort(codes)
 	var ok bool
-	if err = h.EnvDB().QueryRow(`SELECT count(*)=1 AND bool_and(a.detail->>'name'=n.payload->>'name')
+	if err = h.EnvDB().QueryRow(`SELECT count(*)=1 AND bool_and(a.detail->>'name'=n.name)
  FROM audit_env_events a JOIN cmdb_topology_nodes n ON n.id=a.resource_id
  WHERE a.environment_id=$1 AND a.resource_id=$2 AND a.action='cmdb.topology.update'`, h.EnvID, id).Scan(&ok); err != nil || !ok || !slices.Equal(codes, []int{200, 409}) {
 		t.Fatalf("unexpected queued results %v", codes)
@@ -287,7 +262,7 @@ func TestTopologyRenameAfterWaitPostgres(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		status int
-	}{{"owner", 404}, {"name", 409}, {"association", 409}, {"permission", 403}} {
+	}{{"owner", 404}, {"name", 409}, {"permission", 403}} {
 		t.Run(tc.name, func(t *testing.T) {
 			id := addTopo(t, h, "old", "")
 			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -306,12 +281,10 @@ func TestTopologyRenameAfterWaitPostgres(t *testing.T) {
 			want := "old"
 			switch tc.name {
 			case "owner":
-				_, err = gate.ExecContext(ctx, `UPDATE cmdb_topology_nodes SET payload=payload||'{"appId":"elsewhere"}' WHERE id=$1`, id)
+				_, err = gate.ExecContext(ctx, `UPDATE cmdb_topology_nodes SET app_id='elsewhere' WHERE id=$1`, id)
 			case "name":
 				want = "newer"
-				_, err = gate.ExecContext(ctx, `UPDATE cmdb_topology_nodes SET payload=payload||'{"name":"newer"}' WHERE id=$1`, id)
-			case "association":
-				_, err = gate.ExecContext(ctx, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','queued-host','{"id":"queued-host","business_group":"old"}')`)
+				_, err = gate.ExecContext(ctx, `UPDATE cmdb_topology_nodes SET name='newer' WHERE id=$1`, id)
 			case "permission":
 				h.API("DELETE", role, nil, 200, nil)
 			}
@@ -325,13 +298,13 @@ func TestTopologyRenameAfterWaitPostgres(t *testing.T) {
 				t.Fatalf("queued rename %d", code)
 			}
 			var ok bool
-			if err = h.EnvDB().QueryRow(`SELECT payload->>'name'=$2 AND NOT EXISTS (SELECT 1 FROM audit_env_events
+			if err = h.EnvDB().QueryRow(`SELECT name=$2 AND NOT EXISTS (SELECT 1 FROM audit_env_events
  WHERE environment_id=$3 AND action='cmdb.topology.update' AND resource_id=$1) FROM cmdb_topology_nodes WHERE id=$1`, id, want, h.EnvID).Scan(&ok); err != nil || !ok {
 				t.Fatal("rejected queued write mutated row or audit")
 			}
 		})
 	}
-	t.Log("evidence queued owner/name/association/permission changes 404/409/409/403, no successful audit")
+	t.Log("evidence queued owner/name/permission changes 404/409/403, no successful audit")
 }
 
 func TestTopologyRenamePermissionsAndRollbackPostgres(t *testing.T) {
@@ -381,12 +354,12 @@ func TestTopologyRenameContractPostgres(t *testing.T) {
 		if issues := openapi.ValidateDomainWriteContracts(specs, d, match); len(issues) != 0 {
 			t.Fatal(issues)
 		}
-		op := d.Paths[path]["put"].(definitionDoc)
-		responses := op["responses"].(definitionDoc)
+		op := d.Paths[path]["put"].(topologyDoc)
+		responses := op["responses"].(topologyDoc)
 		ref := func(x any) any {
-			return x.(definitionDoc)["content"].(definitionDoc)["application/json"].(definitionDoc)["schema"].(definitionDoc)["$ref"]
+			return x.(topologyDoc)["content"].(topologyDoc)["application/json"].(topologyDoc)["schema"].(topologyDoc)["$ref"]
 		}
-		if ref(op["requestBody"]) != "#/components/schemas/CMDBTopologyUpdateRequest" || ref(responses["200"]) != "#/components/schemas/CMDBTopologyUpdateResult" {
+		if ref(op["requestBody"]) != "#/components/schemas/CMDBTopologyUpdateRequest" || ref(responses["200"]) != "#/components/schemas/CMDBTopologyNodeResult" {
 			t.Fatal("unexpected schema refs")
 		}
 		for _, code := range []string{"400", "401", "403", "404", "409", "422", "500"} {
@@ -395,8 +368,8 @@ func TestTopologyRenameContractPostgres(t *testing.T) {
 			}
 		}
 		for k, want := range map[string][]string{"Request": {"expectedName", "name"}, "Result": {"appid", "description", "id", "level", "name", "parentId", "updatedAt", "updatedBy"}} {
-			o := d.Components.Schemas["CMDBTopologyUpdate"+k].(definitionDoc)
-			if len(o["properties"].(definitionDoc)) != map[string]int{"Request": 5, "Result": 8}[k] || o["additionalProperties"] != false || !reflect.DeepEqual(assettest.SchemaTypes(o["required"]), want) {
+			o := d.Components.Schemas[map[string]string{"Request": "CMDBTopologyUpdateRequest", "Result": "CMDBTopologyNodeResult"}[k]].(topologyDoc)
+			if len(o["properties"].(topologyDoc)) != map[string]int{"Request": 5, "Result": 8}[k] || o["additionalProperties"] != false || !reflect.DeepEqual(assettest.SchemaTypes(o["required"]), want) {
 				t.Fatal("unexpected rename fields")
 			}
 		}

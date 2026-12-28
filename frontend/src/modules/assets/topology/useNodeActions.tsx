@@ -21,7 +21,7 @@ export interface NodeActions {
   canWrite: boolean
   add: (parent?: TopologyNode) => void
   addHosts: (node: TopologyNode) => void
-  /** 这个节点能做的操作；不能改的（旧版内嵌的、别的应用的）返回空 */
+  /** 仅有维护权限的成员可以操作业务节点。 */
   of: (node: TopologyNode | undefined) => (ActionDef | false)[]
   dialog: ReactNode
 }
@@ -49,7 +49,7 @@ export function useNodeActions(state: TreeState): NodeActions {
     add: (parent) => setTask({ type: 'add', parent }),
     addHosts: (node) => setTask({ type: 'hosts', node }),
     of: (node) =>
-      canWrite && node?.editable
+      canWrite && node
         ? [
             { key: 'edit', label: B.edit, onClick: () => setTask({ type: 'edit', node }) },
             node.level !== 'module' && {

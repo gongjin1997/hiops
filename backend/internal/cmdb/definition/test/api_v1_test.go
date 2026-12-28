@@ -41,9 +41,8 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 		ID string `json:"id"`
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/cmdb/topology", envID), map[string]any{
-		"name":    "核心交易集群",
-		"level":   "cluster",
-		"hostIds": []string{h.Agents[0].Name},
+		"name":  "核心交易集群",
+		"level": "cluster",
 	}, http.StatusCreated, &topo)
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/topology", envID), nil, http.StatusOK, nil)
 
@@ -65,7 +64,7 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 	}
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), map[string]any{
 		"name":       "样例节点分组",
-		"conditions": []map[string]string{{"field": "hostName", "op": "contains", "value": "sample-node"}},
+		"conditions": []map[string]string{{"field": "hostName", "op": "contains", "value": "sample-node"}, {"field": "topologyNode", "op": "equals", "value": topo.ID}},
 	}, http.StatusCreated, &dg)
 	// Before the node is registered in the host ledger, dynamic groups must not pull orphan node_agents.
 	respBefore := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), nil, nil)
@@ -76,8 +75,9 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 	}
 	// Register the host in this environment's host ledger and confirm dynamic group readback matches it.
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/hosts", envID), map[string]any{
-		"hostName": h.Agents[0].Name,
-		"address":  h.Agents[0].Address,
+		"hostName":       h.Agents[0].Name,
+		"address":        h.Agents[0].Address,
+		"topologyNodeId": topo.ID,
 	}, http.StatusCreated, nil)
 	resp := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), nil, nil)
 	rawDG, _ := io.ReadAll(resp.Body)

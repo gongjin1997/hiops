@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import type {
   CMDBTopologyNodeResult,
   CMDBTopologyUpdateRequest,
-  CMDBTopologyUpdateResult,
+  CMDBTopologyPage,
   ReclassifyHostDiff,
   ReclassifyReport,
   RegionRuleInput,
@@ -13,35 +13,8 @@ import { api, enc, itemsOf } from '@/lib/request/client'
 import { loadTreePages } from '../treePages'
 import { assetKeys } from './keys'
 
-export interface TopologyBranch {
-  id?: string
-  instId?: string
-  appid?: string
-  child?: TopologyBranch[]
-  name?: string
-  instName?: string
-  objName?: string
-  parentId?: string
-  level?: string
-  hostIds?: string[]
-  description?: string
-}
-
-export interface TopologyNode extends TopologyBranch {
-  id: string
-  name: string
-  /** 能不能改名、移动、删除；旧版内嵌的、内置的、归别的应用的不能 */
-  editable?: boolean
-  updatedAt?: string
-}
-
-/** 空的 parentId 是最上层 */
-export interface TopologyNodeInput {
-  name: string
-  parentId: string
-  level: string
-  description: string
-}
+export type TopologyNode = CMDBTopologyNodeResult
+export type TopologyNodeInput = Pick<TopologyNode, 'name' | 'parentId' | 'level' | 'description'>
 
 export const useTopology = (env: string, enabled = true) =>
   useQuery({
@@ -49,7 +22,10 @@ export const useTopology = (env: string, enabled = true) =>
     enabled,
     queryFn: ({ signal }) =>
       loadTreePages<TopologyNode>((cursor) =>
-        api.get(envApi(env, '/cmdb/topology'), { signal, query: { cursor, limit: 200 } }),
+        api.get<CMDBTopologyPage>(envApi(env, '/cmdb/topology'), {
+          signal,
+          query: { cursor, limit: 200 },
+        }),
       ),
     select: (d) => itemsOf(d),
     staleTime: 60_000,
@@ -65,12 +41,12 @@ export const updateTopologyNode = (
   expectedName: string,
   body: TopologyNodeInput,
 ) =>
-  api.put<CMDBTopologyUpdateResult>(envApi(env, `/cmdb/topology/${enc(id)}`), {
+  api.put<TopologyNode>(envApi(env, `/cmdb/topology/${enc(id)}`), {
     ...body,
     expectedName,
   } satisfies CMDBTopologyUpdateRequest)
 
-/** 删除业务拓扑节点：服务端在锁内核对子节点、旧版嵌套数据和主机、业务引用，有的话 409 说明原因。 */
+/** 删除业务拓扑节点：服务端在锁内核对子节点、主机、分组和规则引用，有的话 409 说明原因。 */
 export const deleteTopologyNode = (env: string, id: string) =>
   api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`))
 

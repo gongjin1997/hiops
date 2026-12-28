@@ -1,6 +1,6 @@
 // 主机的归属选项：区域、安全域来自基础数据，业务节点来自业务拓扑。
 // 值用稳定的编号，不用名称；业务节点写全路径，同名节点也分得清。
-import { isKind, type Kind } from '@/lib/kind'
+import type { Kind } from '@/lib/kind'
 import { masterLevel, type MasterDataItem, type MasterLevel, type TopologyNode } from './api'
 
 export interface Place {
@@ -25,16 +25,10 @@ export function masterValue(rows: MasterDataItem[] | undefined, ref: string | un
 
 const levelKinds: Record<string, Kind> = {
   business: 'business',
-  biz: 'business',
   cluster: 'set',
-  set: 'set',
   module: 'module',
 }
-/** 业务拓扑的层级对应哪种图标。一般是业务、集群、模块，也有按区域、安全域分层的。 */
-export function levelKind(level: string | undefined): Kind {
-  const key = level?.trim().toLowerCase() ?? ''
-  return levelKinds[key] ?? (isKind(key) ? key : 'other')
-}
+export const levelKind = (level?: string): Kind => levelKinds[level ?? ''] ?? 'other'
 
 const masterKinds: Record<MasterLevel, Kind> = {
   enterprise: 'enterprise',
@@ -48,16 +42,12 @@ export const masterKind = (type: string | undefined): Kind => masterKinds[master
 export function topologyPlaces(rows: TopologyNode[] | undefined): Place[] {
   const byId = new Map((rows ?? []).map((n) => [n.id, n]))
   return (rows ?? []).map((n) => {
-    const path = [n.name || n.id]
+    const path = [n.name]
     const seen = new Set([n.id])
-    for (
-      let up = byId.get(n.parentId ?? '');
-      up && !seen.has(up.id);
-      up = byId.get(up.parentId ?? '')
-    ) {
+    for (let up = byId.get(n.parentId); up && !seen.has(up.id); up = byId.get(up.parentId)) {
       seen.add(up.id)
-      path.unshift(up.name || up.id)
+      path.push(up.name)
     }
-    return { value: n.id, label: path.join(' / ') }
+    return { value: n.id, label: path.reverse().join(' / ') }
   })
 }

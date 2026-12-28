@@ -142,7 +142,7 @@ func (m members) checkNodes(conditions []CMDBGroupCondition) (invalid httpx.Fiel
 		if c.Op != "equals" && c.Op != "notEquals" {
 			invalid.Add(fmt.Sprintf("conditions[%d].op", i), "业务节点只能选择“是”或“不是”")
 		}
-		if node, ok := m.nodes.Find(c.Value); !ok || node.ID != c.Value {
+		if _, ok := m.nodes[c.Value]; !ok {
 			invalid.Add(fmt.Sprintf("conditions[%d].value", i), "请选择当前环境的业务节点")
 		}
 	}

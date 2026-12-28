@@ -52,7 +52,7 @@
 <text class="s" x="890" y="67" text-anchor="end">42 张表</text>
 <rect class="box" x="674" y="84.0" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="115.5">资产</text>
-<text class="s" x="690" y="135.5">主机、模型、拓扑、动态分组</text>
+<text class="s" x="690" y="135.5">主机、模型、业务节点、动态分组</text>
 <rect class="box" x="674" y="168.5" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="200.0">部署</text>
 <text class="s" x="690" y="220.0">模板、堆栈、运行组</text>
@@ -67,7 +67,7 @@
 <text class="s" x="1150" y="67" text-anchor="end">42 张表</text>
 <rect class="box" x="934" y="84.0" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="115.5">资产</text>
-<text class="s" x="950" y="135.5">主机、模型、拓扑、动态分组</text>
+<text class="s" x="950" y="135.5">主机、模型、业务节点、动态分组</text>
 <rect class="box" x="934" y="168.5" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="200.0">部署</text>
 <text class="s" x="950" y="220.0">模板、堆栈、运行组</text>

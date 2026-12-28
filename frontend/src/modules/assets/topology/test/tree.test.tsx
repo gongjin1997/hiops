@@ -146,21 +146,15 @@ it('资源分组在“配置管理 › 基础数据”维护，菜单直接带�
   await waitFor(() => expect(at()).toBe(`config/master-data?q=${encodeURIComponent('区域甲')}`))
 })
 
-it('只读成员没有菜单和新建；不能改的节点也没有菜单', async () => {
+it('只读成员没有节点菜单和新建入口', async () => {
   mountTree('topology')
   await seen('模块')
   expect(within(screen.getByRole('tree')).queryByRole('button')).toBeNull()
   expect(screen.queryByRole('button', { name: B.add })).toBeNull()
 })
 
-it('旧版内嵌的和内置的节点只能看', async () => {
-  mountTree('topology', WRITE, {
-    '/cmdb/topology': list([
-      { id: 'old', name: '旧版', editable: false, child: [{ instId: 'in', name: '内嵌' }] },
-      { id: 'n', name: '新版', level: 'business', editable: true },
-    ]),
-  })
-  await seen('内嵌')
-  for (const name of ['旧版', '内嵌']) expect(within(item(name)).queryByRole('button')).toBeNull()
-  expect(within(item('新版')).getByRole('button')).toBeTruthy()
+it('有维护权限时可以直接修改业务节点', async () => {
+  mountTree('topology', WRITE)
+  await seen('模块')
+  expect(within(item('Alpha业务')).getByRole('button')).toBeTruthy()
 })

@@ -34,7 +34,6 @@ type placement struct {
 	places
 	regionFields, zoneFields map[string]any
 	zoneNode                 *catalog.MasterDataNode
-	nodeID                   string
 }
 
 // places 是基础数据和业务拓扑，用来核对归属。
@@ -46,7 +45,7 @@ type places struct {
 
 func loadPlaces(ctx context.Context, q catalog.Reader, scope catalog.Scope) (p places, err error) {
 	if p.master, err = catalog.LoadMasterData(ctx, q, scope.App); err == nil {
-		p.topology, err = topology.Load(ctx, q, scope.Env, scope.App)
+		p.topology, err = topology.Load(ctx, q, scope.App)
 	}
 	return p, err
 }
@@ -91,9 +90,7 @@ func (b belonging) resolve(in places) (placement, error) {
 		}
 	}
 	if b.node != nil && *b.node != "" {
-		if node, ok := p.topology.Find(*b.node); ok && node.ID == *b.node {
-			p.nodeID = node.ID
-		} else {
+		if _, ok := p.topology[*b.node]; !ok {
 			fields.Add("topologyNodeId", "业务节点不存在")
 		}
 	}
@@ -130,9 +127,7 @@ func (p placement) put(host catalog.Doc, now time.Time) {
 		}
 	}
 	if p.node != nil {
-		topology.Put(host, p.nodeID)
-		catalog.ForgetHostFieldSources(host, []string{"topology_node"})
-		catalog.RecordHostFieldSources(host, []string{"topology_node"}, catalog.FieldSourceManual, now)
+		setText(host, "topology_node", p.node)
 	}
 }
 
@@ -241,11 +236,6 @@ func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pla
 			}
 		}
 		at.classify(host, time.Now().UTC())
-	}
-	if e.to.node != nil {
-		if err = topology.Detach(ctx, tx, scope.Env, scope.App, []string{host.Str("id")}); err != nil {
-			return err
-		}
 	}
 	if err = saveHost(ctx, tx, scope.Actor.ID, host); err != nil {
 		return err
@@ -415,11 +405,6 @@ func (a API) batchAssign(w http.ResponseWriter, r *http.Request) {
 		place, err := to.resolve(at)
 		if err != nil {
 			return err
-		}
-		if to.node != nil {
-			if err = topology.Detach(ctx, tx, scope.Env, scope.App, ids); err != nil {
-				return err
-			}
 		}
 		if to.cleared() {
 			if at.rules, err = region.Rules(ctx, tx, scope.Env, true); err != nil {
