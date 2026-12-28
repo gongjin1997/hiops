@@ -90,7 +90,7 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	if nodeID == "" {
 		return ErrDenied
 	}
-	job, task := store.UID(), store.UID()
+	job := store.UID()
 	loc := location{Ref: p.storage, Object: "collect/" + store.UID()}
 	pin := loc.pin(run.EnvID, job, t.ID)
 	work, err := json.Marshal(struct {
@@ -118,16 +118,10 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 		run.EnvID, job, t.ID, loc.ID, loc.Revision, loc.Object, pin).Scan(&reserved); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date) VALUES($1,$2,'new','pushfile',1,120,now())`, task, job); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, task, t.TargetKey); err != nil {
-		return err
-	}
 	var id string
-	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
- SELECT $1,$2,$3,id,name,address,token_hash,1,'queued' FROM node_agents
- WHERE environment_id=$4 AND name=$5 AND id=$6 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, task, run.EnvID, t.TargetKey, nodeID).Scan(&id)
+	return tx.QueryRowContext(ctx, `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+SELECT $1,$2,id,name,address,token_hash,'queued' FROM node_agents
+WHERE environment_id=$3 AND name=$4 AND id=$5 AND disabled_at IS NULL AND retired_at IS NULL RETURNING id`, t.ID, job, run.EnvID, t.TargetKey, nodeID).Scan(&id)
 }
 
 func (e Executor) Dispatch(_ context.Context, r execution.DispatchRequest) (execution.DispatchResult, error) {
@@ -205,8 +199,7 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 
 func stop(ctx context.Context, tx *sql.Tx, job string) error {
 	_, err := tx.ExecContext(ctx, `WITH stopped AS (UPDATE ops_basic_targets SET status='canceled',cancel_requested_at=now(),finished_at=now()
- WHERE job=$1 AND status IN ('queued','running') RETURNING task),
- tasks AS (UPDATE ops_tasks SET status='fail' WHERE id IN (SELECT task FROM stopped))
+WHERE job=$1 AND status IN ('queued','running') RETURNING id)
  UPDATE ops_jobs SET status='fail',last_updated_date=now() WHERE job_oid=$1 AND EXISTS(SELECT 1 FROM stopped)`, job)
 	return err
 }

@@ -41,7 +41,6 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 	}
 	type row struct {
 		Job         string  `json:"job"`
-		Task        string  `json:"task"`
 		Target      string  `json:"target"`
 		App         string  `json:"app"`
 		Name        string  `json:"name"`
@@ -64,7 +63,7 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 			return nil, err
 		}
 		ids[i] = store.UID()
-		rows[i] = row{Job: store.UID(), Task: store.UID(), Target: ids[i], App: c.App, Name: c.Name,
+		rows[i] = row{Job: store.UID(), Target: ids[i], App: c.App, Name: c.Name,
 			Actor: c.Actor, Parent: c.Parent, Fingerprint: ServiceCheckFingerprintPrefix + c.Origin,
 			Params: string(params), Timeout: c.Work.Timeout, Seconds: c.Deadline.Seconds(),
 			Node: c.NodeID, Host: c.HostName, Address: c.Address, KeyHash: c.KeyHash}
@@ -75,7 +74,7 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 	}
 	res, err := tx.ExecContext(ctx, `WITH checks AS (
  SELECT * FROM jsonb_to_recordset($1::jsonb) AS c(
-   job text,task text,target text,app text,name text,actor text,parent text,fingerprint text,
+   job text,target text,app text,name text,actor text,parent text,fingerprint text,
    params text,timeout int,seconds double precision,node text,host text,address text,key_hash text)
 ), jobs AS (
  INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
@@ -85,17 +84,10 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
  INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
  SELECT job,'runscript',params::jsonb,actor,NULL,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
  FROM checks JOIN jobs ON job_oid=job RETURNING job
-), tasks AS (
- INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
- SELECT task,job,'new','runscript',1,timeout,clock_timestamp()
- FROM checks JOIN basic USING(job) RETURNING id
-), hosts AS (
- INSERT INTO ops_task_hosts(task_oid,host_name)
- SELECT task,host FROM checks JOIN tasks ON id=task RETURNING task_oid
 )
- INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
- SELECT target,job,task,node,host,address,key_hash,1,'queued'
- FROM checks JOIN hosts ON task_oid=task`, string(data))
+INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+SELECT target,job,node,host,address,key_hash,'queued'
+FROM checks JOIN basic USING(job)`, string(data))
 	if err != nil {
 		return nil, err
 	}

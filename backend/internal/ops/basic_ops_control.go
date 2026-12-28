@@ -9,44 +9,6 @@ import (
 	"hiops/internal/httpx"
 )
 
-type BasicServer struct {
-	HostName string `json:"hostName"`
-	Address  string `json:"ip1"`
-}
-
-type BasicParameters struct {
-	Mode        string                 `json:"mode,omitempty"`
-	Group       string                 `json:"group,omitempty"`
-	Name        string                 `json:"fileName,omitempty"`
-	Destination string                 `json:"destFile,omitempty"`
-	Replace     *bool                  `json:"replace,omitempty"`
-	Source      string                 `json:"source,omitempty"`
-	Package     string                 `json:"packageID,omitempty"`
-	Path        string                 `json:"fileUrl,omitempty"`
-	ScriptType  string                 `json:"scriptType,omitempty"`
-	Script      string                 `json:"script,omitempty"`
-	Parameters  []BasicScriptParameter `json:"parameter,omitempty"`
-}
-
-type BasicScriptParameter struct {
-	Key         string `json:"key"`
-	Value       string `json:"value"`
-	Description string `json:"desc,omitempty"`
-}
-
-type BasicJobInput struct {
-	Name       string          `json:"jobName"`
-	Type       string          `json:"taskExeType"`
-	Mode       *int            `json:"jobType"`
-	Timeout    int             `json:"timeout"`
-	Servers    []BasicServer   `json:"serverList"`
-	User       string          `json:"executeUser"`
-	ApplyType  int             `json:"applyType"`
-	Reference  string          `json:"fourName"`
-	AgentTag   int             `json:"agentTag"`
-	Parameters BasicParameters `json:"jobParameters"`
-}
-
 var basicIdentity = regexp.MustCompile(`^[a-zA-Z0-9._-]+$`)
 var basicDigest = regexp.MustCompile(`^[a-f0-9]{64}$`)
 

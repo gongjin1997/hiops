@@ -10,7 +10,6 @@ import (
 	"hiops/internal/exec"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
-	"hiops/internal/ops"
 )
 
 // EnvScope captures a scoped environment service instance used by stack ops HTTP endpoints.
@@ -30,8 +29,7 @@ type Service struct {
 	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, error)
 
-	OpsService           func() *ops.Service
-	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, string, string, ops.BasicJobInput, agentproto.OperationWork) ([]exec.Receipt, error)
+	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, []exec.Target, agentproto.OperationWork) ([]exec.Receipt, error)
 	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
 	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
 

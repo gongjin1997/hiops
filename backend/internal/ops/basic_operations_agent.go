@@ -162,21 +162,20 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	ctx := r.Context()
 	collectUser := collect.Observe(a.project, a.id, a.hash, r)
-	var id, kind, job, task, digest string
+	var id, kind, job, digest string
 	var size int64
 	var encoded []byte
 	var fingerprint string
 	var deadline time.Time
-	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,t.task,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
+	e = tx.QueryRowContext(ctx, `SELECT t.id,j.kind,t.job,j.parameters,coalesce(j.digest,''),coalesce(j.size_bytes,0),j.fingerprint,j.deadline
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
  WHERE t.node_id=$1 AND t.node_name=$2 AND t.address=$3 AND t.credential_hash=$4 AND t.status='queued' AND j.deadline>clock_timestamp()
  AND (NOT starts_with(j.fingerprint,$5) OR $6)
  AND (NOT starts_with(j.fingerprint,$7) OR ($8::text<>'' AND j.parameters->>'user'=$8
  AND EXISTS(SELECT 1 FROM exec_targets k WHERE k.id=t.id AND k.status='running' AND k.external_ref=j.fingerprint)))
- AND NOT EXISTS(SELECT 1 FROM ops_basic_targets prev WHERE prev.job=t.job AND prev.ordinal<t.ordinal AND prev.status<>'success')
- ORDER BY j.deadline,t.ordinal,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.name, a.address, a.hash,
+ ORDER BY j.deadline,t.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED`, a.id, a.name, a.address, a.hash,
 		ServiceCheckFingerprintPrefix, r.Header.Get(agentproto.ServiceCheckHeader) == agentproto.ServiceCheckVersion, collect.Prefix, collectUser).
-		Scan(&id, &kind, &job, &task, &encoded, &digest, &size, &fingerprint, &deadline)
+		Scan(&id, &kind, &job, &encoded, &digest, &size, &fingerprint, &deadline)
 	if errors.Is(e, sql.ErrNoRows) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 		return
@@ -195,7 +194,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.project, a.id, a.name, id, job, fingerprint)
 		if !allowed {
 			out := hostaction.Project(agentproto.OperationResult{})
-			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, out); err != nil || tx.Commit() != nil {
+			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, kind: kind}, out); err != nil || tx.Commit() != nil {
 				httpx.Fail(w, 503, "主机操作待核对")
 				return
 			}
@@ -206,7 +205,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
 		options, err := collect.ClaimOptions(r, tx, a.project, id)
 		if err != nil {
-			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
+			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
 			if err == nil {
 				err = tx.Commit()
 			}
@@ -228,7 +227,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			refused = "节点程序版本过旧，升级后才能核对文件"
 		}
 		if refused != "" {
-			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind},
+			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, kind: kind},
 				agentproto.OperationResult{Message: refused}); err != nil {
 				httpx.InternalError(w, err)
 				return
@@ -268,10 +267,6 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 		return
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE ops_tasks SET status='running' WHERE id=$1", task); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
 	if e = tx.Commit(); e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -280,11 +275,11 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 }
 
 type BasicClaim struct {
-	id, job, task, kind, status, digest string
-	size                                int64
-	receipt                             []byte
-	parameters                          json.RawMessage
-	fingerprint                         string
+	id, job, kind, status, digest string
+	size                          int64
+	receipt                       []byte
+	parameters                    json.RawMessage
+	fingerprint                   string
 }
 
 func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClaim, error) {
@@ -295,9 +290,9 @@ func LoadBasicClaim(r *http.Request, tx *sql.Tx, a BasicNodeIdentity) (BasicClai
 	}
 	var hash string
 	var timely bool
-	e := tx.QueryRowContext(r.Context(), `SELECT t.job,t.task,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
+	e := tx.QueryRowContext(r.Context(), `SELECT t.job,j.kind,t.status,coalesce(t.lease_hash,''),j.deadline>clock_timestamp(),coalesce(j.digest,''),coalesce(j.size_bytes,0),t.receipt,coalesce(j.parameters,'{}'::jsonb),j.fingerprint
  FROM ops_basic_targets t JOIN ops_basic_jobs j ON j.job=t.job
- WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 FOR UPDATE OF j`, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.task, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
+ WHERE t.id=$1 AND t.node_id=$2 AND t.node_name=$3 AND t.address=$4 AND t.credential_hash=$5 FOR UPDATE OF j`, c.id, a.id, a.name, a.address, a.hash).Scan(&c.job, &c.kind, &c.status, &hash, &timely, &c.digest, &c.size, &c.receipt, &c.parameters, &c.fingerprint)
 	if errors.Is(e, sql.ErrNoRows) {
 		return c, &httpx.ReleaseError{Status: 404, Message: "该节点没有此作业"}
 	}
@@ -523,39 +518,26 @@ func completeBasicTarget(ctx context.Context, tx *sql.Tx, c BasicClaim, out agen
 	if _, e = tx.ExecContext(ctx, "UPDATE ops_basic_targets SET status=$2,receipt=$3,finished_at=clock_timestamp() WHERE id=$1", c.id, state, string(raw)); e != nil {
 		return e
 	}
-	if !out.Success {
-		if _, e = tx.ExecContext(ctx, `UPDATE ops_basic_targets SET status='canceled' WHERE job=$1 AND status='queued' AND ordinal>(SELECT ordinal FROM ops_basic_targets WHERE id=$2)`, c.job, c.id); e != nil {
-			return e
-		}
-	}
-	return RefreshBasicJob(ctx, tx, c.job)
+	return finishBasicJob(ctx, tx, c.job)
 }
 
-func RefreshBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
-	_, e := tx.ExecContext(ctx, `UPDATE ops_tasks o SET status=g.status FROM
- (SELECT task,CASE WHEN bool_or(status='running') THEN 'running' WHEN bool_or(status='queued') THEN 'new' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END status
- FROM ops_basic_targets WHERE job=$1 GROUP BY task) g WHERE g.task=o.id`, job)
-	if e != nil {
-		return e
-	}
-	var status string
-	e = tx.QueryRowContext(ctx, `SELECT CASE WHEN bool_or(status IN ('running','queued')) THEN 'running' WHEN bool_and(status='success') THEN 'success' ELSE 'fail' END FROM ops_basic_targets WHERE job=$1`, job).Scan(&status)
-	if e != nil {
-		return e
-	}
-	if _, e = tx.ExecContext(ctx, "UPDATE ops_jobs SET status=$2,last_updated_date=clock_timestamp() WHERE job_oid=$1", job, status); e != nil {
-		return e
-	}
-	if status != "running" {
-		if _, e = tx.ExecContext(ctx, "UPDATE ops_tasks SET status=$2 WHERE job_oid=$1 AND task_type='end'", job, status); e != nil {
-			return e
-		}
-		if _, e = tx.ExecContext(ctx, `UPDATE ops_job_logs SET running_log=(running_log::jsonb||jsonb_build_array(jsonb_build_object('taskType','end','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'message',$2::text)))::text WHERE job_oid=$1`, job, status); e != nil {
-			return e
-		}
-		_, e = tx.ExecContext(ctx, "UPDATE ops_basic_jobs SET payload=NULL WHERE job=$1", job)
-	}
-	return e
+// The caller holds the job row lock. While any node is still working the job
+// is already running. Only the last completion releases the payload and logs.
+func finishBasicJob(ctx context.Context, tx *sql.Tx, job string) error {
+	_, err := tx.ExecContext(ctx, `WITH updated AS (
+ UPDATE ops_jobs SET status=CASE WHEN EXISTS (
+   SELECT 1 FROM ops_basic_targets WHERE job=$1 AND status<>'success'
+ ) THEN 'fail' ELSE 'success' END,last_updated_date=clock_timestamp()
+ WHERE job_oid=$1 AND status='running' AND NOT EXISTS (
+   SELECT 1 FROM ops_basic_targets WHERE job=$1 AND status IN ('queued','running')
+ ) RETURNING job_oid,status
+), cleanup AS (
+ UPDATE ops_basic_jobs j SET payload=NULL FROM updated u WHERE j.job=u.job_oid AND j.payload IS NOT NULL
+)
+UPDATE ops_job_logs l SET running_log=(l.running_log::jsonb||jsonb_build_array(jsonb_build_object(
+ 'taskType','end','time',to_char(clock_timestamp(),'YYYY-MM-DD HH24:MI:SS'),'message',u.status)))::text
+FROM updated u WHERE l.job_oid=u.job_oid`, job)
+	return err
 }
 
 func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
@@ -564,10 +546,10 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 		return false, e
 	}
 	defer tx.Rollback()
-	var job, fingerprint, app string
-	e = tx.QueryRowContext(ctx, `SELECT j.job,j.fingerprint,o.appid FROM ops_basic_jobs j JOIN ops_jobs o ON o.job_oid=j.job
+	var job string
+	e = tx.QueryRowContext(ctx, `SELECT j.job FROM ops_basic_jobs j
  WHERE j.deadline<=clock_timestamp() AND EXISTS
- (SELECT 1 FROM ops_basic_targets t WHERE t.job=j.job AND t.status IN ('queued','running')) ORDER BY j.deadline LIMIT 1 FOR UPDATE OF j SKIP LOCKED`).Scan(&job, &fingerprint, &app)
+ (SELECT 1 FROM ops_basic_targets t WHERE t.job=j.job AND t.status IN ('queued','running')) ORDER BY j.deadline LIMIT 1 FOR UPDATE OF j SKIP LOCKED`).Scan(&job)
 	if errors.Is(e, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -578,7 +560,7 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 	if e != nil {
 		return false, e
 	}
-	if e = RefreshBasicJob(ctx, tx, job); e != nil {
+	if e = finishBasicJob(ctx, tx, job); e != nil {
 		return false, e
 	}
 	return true, tx.Commit()

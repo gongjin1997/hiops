@@ -581,8 +581,8 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, envID, scriptID, s
 // verifyAgentTargetsScriptSyncedTx enforces submit-time target-node pre-check for
 // hiops-agent targets executing registered scripts.
 func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, environmentID, app, digest string, targets []exec.Target) error {
-	if len(targets) == 0 || digest == "" {
-		return nil
+	if digest == "" {
+		return BasicInvalid("请选择已登记的脚本")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT coalesce(script_name,''), coalesce(script_status,''), approved_at IS NOT NULL, coalesce(sha256,''), coalesce(content,'')
  FROM ops_scripts WHERE appid=$1`, app)

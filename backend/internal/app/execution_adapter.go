@@ -364,40 +364,20 @@ func (d *kernelPQDialer) DialTimeout(network, address string, timeout time.Durat
 	return outbound.DialContext(nil, outbound.Purpose{Name: "kernel-sql"}, timeout)(ctx, network, address)
 }
 
-type kernelAgentTarget struct {
-	nodeID    string
-	nodeName  string
-	nodeAddr  string
-	tokenHash string
-}
-
 // resolveKernelAgentTargetTx enforces unified host-channel resolution (hiops-agent only,
 // fail-closed on hosts without hiops-agent, retired CMDB/inventory/node assets, or duplicate nodes).
-func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host string) (kernelAgentTarget, error) {
+func resolveKernelAgentTargetTx(ctx context.Context, tx *sql.Tx, envID, host string) (execpkg.Target, error) {
 	resolved, err := execpkg.ResolveTargetsTx(ctx, tx, envID, []execpkg.Target{{HostName: host}})
 	if err != nil {
 		if errors.Is(err, execpkg.ErrHostRetired) {
-			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 已停用或退役，拒绝执行", host)
+			return execpkg.Target{}, fmt.Errorf("目标主机 %s 已停用或退役，拒绝执行", host)
 		}
 		if errors.Is(err, execpkg.ErrHostUnregistered) {
-			return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
+			return execpkg.Target{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
 		}
-		return kernelAgentTarget{}, errors.New("核对目标主机的接入状态失败")
+		return execpkg.Target{}, errors.New("核对目标主机的接入状态失败")
 	}
-	if len(resolved) != 1 || resolved[0].NodeID == "" || resolved[0].CredentialHash == "" {
-		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
-	}
-	t := kernelAgentTarget{
-		nodeID:    resolved[0].NodeID,
-		nodeName:  resolved[0].HostName,
-		tokenHash: resolved[0].CredentialHash,
-	}
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(address,'') FROM node_agents
-WHERE environment_id=$1 AND id=$2 AND name=$3 AND disabled_at IS NULL AND retired_at IS NULL`,
-		envID, t.nodeID, t.nodeName).Scan(&t.nodeAddr); err != nil {
-		return kernelAgentTarget{}, fmt.Errorf("目标主机 %s 没有接入 hiops-agent，或者匹配到多个节点，拒绝执行", host)
-	}
-	return t, nil
+	return resolved[0], nil
 }
 
 func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
@@ -473,7 +453,6 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	nodeID, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
 
 	// Verify script is registered in ops_scripts (latest revision wins), matches digest,
 	// satisfies environment script risk rules, and read its registered param_rules (B01/Z5/W05).
@@ -530,7 +509,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		"HIOPS_SERVICE":      strings.TrimSpace(in.ServiceName),
 		"HIOPS_VERSION":      strings.TrimSpace(in.Version),
 		"HIOPS_FROM_VERSION": strings.TrimSpace(fromVersion),
-		"HIOPS_HOST":         nodeName,
+		"HIOPS_HOST":         agentTarget.HostName,
 		"HIOPS_ARTIFACT_DIR": strings.TrimSpace(in.ArtifactDir),
 	}
 	workParams := make(map[string]string, len(paramRules))
@@ -547,9 +526,6 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		workParams[key] = val
 	}
 
-	jobID := store.UID()
-	taskID := store.UID()
-	targetID := store.UID()
 	work := agentproto.OperationWork{
 		User:         execUser,
 		Timeout:      timeout,
@@ -557,63 +533,61 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 		ScriptDigest: digest,
 		Parameters:   workParams,
 	}
-	paramsJSON, _ := json.Marshal(work)
 	fpSum := sha256.Sum256([]byte("kernel:" + req.RunID + ":" + req.StepID + ":" + host + ":" + req.IdempotencyKey))
 	fp := hex.EncodeToString(fpSum[:])
 
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:"+in.ScriptName, envID, publicScriptContent(req.StepKey, paramsJSON), timeout, req.RunID,
-	); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	// Give ops_basic_jobs.deadline a +30s grace window beyond work.Timeout so the Agent's
-	// timeout receipt ("脚本执行超时（N 秒）") is always accepted cleanly before server expiry (B04).
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,requester,request_key,fingerprint,deadline)
- VALUES($1,'runscript',$2,'execution-kernel',NULL,$3,clock_timestamp()+make_interval(secs=>$4))`,
-		jobID, string(paramsJSON), fp, timeout+30,
-	); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
- VALUES($1,$2,'new','runscript',1,$3,clock_timestamp())`, taskID, jobID, timeout); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,1,'queued')`,
-		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, tokenHash,
-	); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	return execution.DispatchResult{
-		Done:        false,
-		Status:      execution.StatusRunning,
-		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
-		Message:     fmt.Sprintf("已下发脚本 %s 到节点 %s", in.ScriptName, nodeName),
-	}, nil
+	return commitKernelJob(ctx, tx, req, agentTarget, kernelJob{
+		kind: "runscript", name: "kernel:" + in.ScriptName, work: work, fingerprint: fp,
+		message: fmt.Sprintf("已下发脚本 %s 到节点 %s", in.ScriptName, agentTarget.HostName),
+	})
 }
 
-// Legacy job lists and details return ops_jobs.content. The agent still
-// receives the unmodified work via ops_basic_jobs.parameters.
-func publicScriptContent(step string, work []byte) string {
-	if step == execution.StepOpsCommand {
-		return "{}"
-	}
-	return string(work)
+type kernelJob struct {
+	kind, name, fingerprint, message string
+	work                             agentproto.OperationWork
+	payload                          []byte
+	size                             int64
+	digest                           string
 }
 
-// Keep the file and destination private in the operations log and execution events.
-func fileDispatchProjection(step, hash, host, path string, params []byte) (fingerprint, content, message string) {
-	if step == execution.StepOpsFile {
-		return ops.FileDispatchFingerprint + hash, "{}", "已提交文件分发"
+// Write the job, its private input and the exact resolved target in one statement.
+// Only a committed target can be handed to an agent or referenced by a run.
+func commitKernelJob(ctx context.Context, tx *sql.Tx, req execution.DispatchRequest, node execpkg.Target, job kernelJob) (execution.DispatchResult, error) {
+	params, err := json.Marshal(job.work)
+	if err != nil {
+		return execution.DispatchResult{}, err
 	}
-	return hash, string(params), fmt.Sprintf("已下发文件到 %s:%s", host, path)
+	content := string(params)
+	if req.StepKey == execution.StepOpsCommand || req.StepKey == execution.StepOpsFile {
+		content = "{}"
+	}
+	lease := job.work.Timeout
+	if job.kind == "runscript" {
+		// Allow the node to deliver its timeout receipt before server expiry.
+		lease += 30
+	}
+	var targetID string
+	err = tx.QueryRowContext(ctx, `WITH created AS (
+INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
+VALUES($1,$2,$3,$4,'running',$5,$6,1,$7,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())
+RETURNING job_oid,job_group
+), queued AS (
+INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+SELECT job_oid,job_group,$8::jsonb,$9,CASE WHEN job_group='sendfile' THEN $10::bigint END,NULLIF($11,''),
+'execution-kernel',$12,clock_timestamp()+make_interval(secs=>$13) FROM created RETURNING job
+)
+INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+SELECT $14,job,$15,$16,$17,$18,'queued' FROM queued RETURNING id`,
+		store.UID(), job.name, req.EnvID, job.kind, content, job.work.Timeout, req.RunID,
+		string(params), job.payload, job.size, job.digest, job.fingerprint, lease,
+		store.UID(), node.NodeID, node.HostName, node.Address, node.CredentialHash).Scan(&targetID)
+	if err != nil {
+		return execution.DispatchResult{}, err
+	}
+	if err = tx.Commit(); err != nil {
+		return execution.DispatchResult{}, err
+	}
+	return execution.DispatchResult{Status: execution.StatusRunning, ExternalRef: "basic:" + req.EnvID + ":" + targetID, Message: job.message}, nil
 }
 
 func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
@@ -656,8 +630,6 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 		Backup:  in.Backup,
 		Timeout: timeout,
 	}
-	paramsJSON, _ := json.Marshal(work)
-	jobID, taskID, targetID := store.UID(), store.UID(), store.UID()
 	fpSum := sha256.Sum256([]byte("sendfile:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.Path))
 
 	tx, err := target.DB.BeginTx(ctx, nil)
@@ -669,39 +641,16 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	nodeID, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
-	fp, publicContent, message := fileDispatchProjection(req.StepKey, hex.EncodeToString(fpSum[:]), nodeName, in.Path, paramsJSON)
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:sendfile", target.EnvironmentID(), publicContent, timeout, req.RunID); err != nil {
-		return execution.DispatchResult{}, err
+	fp := hex.EncodeToString(fpSum[:])
+	message := fmt.Sprintf("已下发文件到 %s:%s", agentTarget.HostName, in.Path)
+	if req.StepKey == execution.StepOpsFile {
+		fp = ops.FileDispatchFingerprint + fp
+		message = "已提交文件分发"
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,request_key,fingerprint,deadline)
- VALUES($1,'sendfile',$2,$3,$4,$5,'execution-kernel',NULL,$6,clock_timestamp()+make_interval(secs=>$7))`,
-		jobID, string(paramsJSON), payload, len(payload), digest, fp, timeout); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
- VALUES($1,$2,'new','sendfile',1,$3,clock_timestamp())`, taskID, jobID, timeout); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,1,'queued')`,
-		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, tokenHash); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	return execution.DispatchResult{
-		Done:        false,
-		Status:      execution.StatusRunning,
-		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
-		Message:     message,
-	}, nil
+	return commitKernelJob(ctx, tx, req, agentTarget, kernelJob{
+		kind: "sendfile", name: "kernel:sendfile", message: message, work: work,
+		payload: payload, size: int64(len(payload)), digest: digest, fingerprint: fp,
+	})
 }
 
 // dispatchKernelSendArtifact queues a streaming stage-artifact download work order on hiops-agent (B02 Step 2).
@@ -774,8 +723,6 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 			ArtifactID: in.ArtifactID,
 		},
 	}
-	paramsJSON, _ := json.Marshal(work)
-	jobID, taskID, targetID := store.UID(), store.UID(), store.UID()
 	fpSum := sha256.Sum256([]byte("stage-artifact:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.ArtifactID + ":" + req.IdempotencyKey))
 	fp := hex.EncodeToString(fpSum[:])
 
@@ -788,38 +735,11 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	nodeID, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
- VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:sendArtifact:"+filename, target.EnvironmentID(), string(paramsJSON), timeout, req.RunID); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,request_key,fingerprint,deadline)
- VALUES($1,'sendfile',$2,NULL,$3,$4,'execution-kernel',NULL,$5,clock_timestamp()+make_interval(secs=>$6))`,
-		jobID, string(paramsJSON), artSize, artSHA, fp, timeout); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
- VALUES($1,$2,'new','sendfile',1,$3,clock_timestamp())`, taskID, jobID, timeout); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)`, taskID, nodeName); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,1,'queued')`,
-		targetID, jobID, taskID, nodeID, nodeName, nodeAddr, tokenHash); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return execution.DispatchResult{}, err
-	}
-	return execution.DispatchResult{
-		Done:        false,
-		Status:      execution.StatusRunning,
-		ExternalRef: "basic:" + req.EnvID + ":" + targetID,
-		Message:     fmt.Sprintf("已下发制品 %s 到 %s:%s/%s", filename, nodeName, stageRoot, relPath),
-	}, nil
+	return commitKernelJob(ctx, tx, req, agentTarget, kernelJob{
+		kind: "sendfile", name: "kernel:sendArtifact:" + filename, work: work,
+		size: artSize, digest: artSHA, fingerprint: fp,
+		message: fmt.Sprintf("已下发制品 %s 到 %s:%s/%s", filename, agentTarget.HostName, stageRoot, relPath),
+	})
 }
 
 // sendKernelStageArtifact streams a product-version artifact directly from local storage to hiops-agent
@@ -1257,7 +1177,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 	targetID, err := ops.QueueNodeCheckTx(ctx, tx, ops.NodeCheck{
 		App: envTarget.EnvironmentID(), Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
-		NodeID: agentTarget.nodeID, HostName: agentTarget.nodeName, Address: agentTarget.nodeAddr, KeyHash: agentTarget.tokenHash,
+		NodeID: agentTarget.NodeID, HostName: agentTarget.HostName, Address: agentTarget.Address, KeyHash: agentTarget.CredentialHash,
 		Work: opWork, Deadline: time.Duration(opTimeout+30) * time.Second,
 	})
 	if err != nil {

@@ -701,8 +701,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// 按主机筛选：看执行目标，不看名称里有没有主机名；名称相近的 web-10 不算进 web-1。
 	host1, host10 := testkit.SeedHost(t, mainEnvDB(t, s), "web-1", "10.9.0.1"), testkit.SeedHost(t, mainEnvDB(t, s), "web-10", "10.9.0.10")
-	execSQL(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date) VALUES('exec-ops-1-t','exec-ops-1','success','runscript',1,60,$1)`, tOld)
-	execSQL(`INSERT INTO ops_task_hosts(task_oid,host_name) VALUES('exec-ops-1-t','web-10')`)
+	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-10','main','web-10','10.9.0.10','example-10',$1)`, host10)
+	execSQL(`INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline) VALUES('exec-ops-1','runscript','{}','initial-admin','sample',now())`)
+	execSQL(`INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES('exec-target-10','exec-ops-1','exec-node-10','web-10','10.9.0.10','example-10','success')`)
 	execSQL(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,host_asset_id) VALUES('exec-node-1','main','web-1','10.9.0.1','',$1)`, host1)
 	execSQL(`INSERT INTO release_tasks(id,release_id,node_id,node_name) VALUES('exec-rel-1-t','exec-rel-1','exec-node-1','web-1')`)
 	for host, want := range map[string]string{host1: "exec-rel-1", host10: "exec-ops-1"} {

@@ -54,10 +54,6 @@ node AS (
 job AS (
  SELECT j.job_oid,j.created_by,j.four_name FROM ops_jobs j WHERE j.job_oid IN (
    SELECT b.job FROM ops_basic_targets b WHERE b.node_id IN (SELECT id FROM node)
-   UNION ALL
-   SELECT t.job_oid FROM ops_tasks t JOIN ops_task_hosts h ON h.task_oid=t.id
-   WHERE lower(h.host_name) IN (SELECT ref FROM alias)
-   AND NOT EXISTS (SELECT 1 FROM ops_basic_targets b WHERE b.task=t.id AND b.node_id IS NOT NULL)
  )
 ),
 run AS (

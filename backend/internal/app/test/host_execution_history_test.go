@@ -36,16 +36,14 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
 	seed(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,four_name)
  SELECT job,job,'main','runscript','success','{}',60,0,CASE WHEN job='transport' THEN 'execution-kernel' ELSE 'initial-admin' END,
  'initial-admin',now(),CASE WHEN job='transport' THEN 'child' ELSE '' END
- FROM unnest(ARRAY['job-old','job-new','ambiguous','transport','legacy','release-old']) job;
- INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
- SELECT 'task-'||job_oid,job_oid,'success','runscript',1,60,now() FROM ops_jobs;
- INSERT INTO ops_task_hosts(task_oid,host_name)
- SELECT id,CASE WHEN job_oid IN ('legacy','release-old','transport') THEN 'other' ELSE 'web' END FROM ops_tasks;
+ FROM unnest(ARRAY['job-old','job-new','ambiguous','transport','job-alone','release-old']) job;
  INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
- SELECT job_oid,'runscript','{}','initial-admin',job_oid,now() FROM ops_jobs WHERE job_oid IN ('job-old','job-new','transport');
- INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status)
- SELECT 'target-'||job,job,'task-'||job,CASE WHEN job='job-new' THEN 'node-new' ELSE 'node-old' END,'web','192.0.2.1','hash',1,'success'
- FROM ops_basic_jobs;
+ SELECT job_oid,'runscript','{}','initial-admin',job_oid,now() FROM ops_jobs WHERE job_oid<>'ambiguous';
+INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status)
+SELECT 'target-'||job,job,
+ CASE WHEN job='job-new' THEN 'node-new' WHEN job IN ('job-old','transport') THEN 'node-old' ELSE 'node-alone' END,
+ CASE WHEN job IN ('job-alone','release-old') THEN 'other' ELSE 'web' END,'192.0.2.1','hash','success'
+FROM ops_basic_jobs;
  INSERT INTO exec_runs(id,environment_id,kind,parent_run_id) VALUES
  ('parent','main','operation',''),('child','main','operation','parent'),('bare','main','operation',''),
  ('by-id','main','operation',''),('by-asset','main','operation',''),('container','main','operation','');
@@ -74,7 +72,7 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
 	}
 	assertHistory("old", "ops_job/job-old", "ops_job/parent", "ops_job/by-asset", "release/release-old")
 	assertHistory("new", "ops_job/job-new", "ops_job/by-id", "release/release-new")
-	assertHistory("alone", "ops_job/legacy", "ops_job/release-old", "release/release-alone")
+	assertHistory("alone", "ops_job/job-alone", "ops_job/release-old", "release/release-alone")
 	// Soft deletion preserves history. Do not reassign ambiguous, name-only
 	// records to the remaining host just because the old one left the list.
 	seed(`UPDATE cmdb_hosts SET deleted_at=now() WHERE id='old'`)
@@ -83,6 +81,6 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
 	var global struct{ Total int }
 	identityRequest(t, h, "GET", "/api/v1/environments/main/executions?q=ambiguous", nil, admin, 200, &global)
 	if global.Total != 1 {
-		t.Errorf("name-only job must remain visible globally, got %d", global.Total)
+		t.Errorf("job with no recorded target must remain visible globally, got %d", global.Total)
 	}
 }

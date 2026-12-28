@@ -144,7 +144,7 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 	}
 	timeout := min(max(def.TimeoutSeconds+15, 20), 300)
 	jobID := "chkjob-" + store.UID()[:16]
-	job := ops.NodeJob{ID: jobID, Environment: project, App: project, Actor: actor,
+	job := ops.NodeJob{ID: jobID, App: project, Actor: actor,
 		Kind: "runscript", Name: "服务检查:" + def.Name, Message: "节点服务检查已登记",
 		Fingerprint: ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8],
 		Work:        agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}}
@@ -169,7 +169,7 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 			return nil, nil, match.Err
 		}
 		hosts = append(hosts, match.Target.HostName)
-		job.Servers = append(job.Servers, ops.BasicServer{HostName: match.Target.HostName, Address: match.Target.Address})
+		job.Targets = append(job.Targets, match.Target)
 	}
 	if len(hosts) == 0 {
 		return nil, immediate, nil

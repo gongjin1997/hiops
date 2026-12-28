@@ -13,11 +13,10 @@ func TestSchedulersEndOverdueNodeJobPostgres(t *testing.T) {
 	if _, err := env.Exec(`
  INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by)
  VALUES('silent','silent','main','runscript','running','{}',300,0,'initial-admin','initial-admin');
- INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second) VALUES('silent-task','silent','running','runscript',1,300);
  INSERT INTO ops_basic_jobs(job,kind,parameters,requester,fingerprint,deadline)
  VALUES('silent','runscript','{}','initial-admin','silent',now()-interval '1 minute');
- INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,credential_hash,address,ordinal,status)
- VALUES('silent-target','silent','silent-task','node-a','node-a','hash','192.0.2.9',1,'running')`); err != nil {
+INSERT INTO ops_basic_targets(id,job,node_id,node_name,credential_hash,address,status)
+VALUES('silent-target','silent','node-a','node-a','hash','192.0.2.9','running')`); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())

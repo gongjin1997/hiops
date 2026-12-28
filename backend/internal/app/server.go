@@ -365,7 +365,6 @@ func (s *Server) StackOpsService() *stackops.Service {
 				Service: scoped.StackOpsService(),
 			}, nil
 		},
-		OpsService:             s.OpsService,
 		RunNodeServiceCheck:    s.runNodeServiceCheck,
 		AuditPlatformEvent:     s.auditPlatformEvent,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,

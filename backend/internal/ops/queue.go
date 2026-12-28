@@ -6,15 +6,16 @@ import (
 	"encoding/json"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/exec"
 )
 
 // NodeJob is work the server gives to managed nodes in one environment.
 type NodeJob struct {
-	ID, Environment, App, Actor string
-	Kind, Name, Message         string
-	Fingerprint                 string
-	Servers                     []BasicServer
-	Work                        agentproto.OperationWork
+	ID, App, Actor      string
+	Kind, Name, Message string
+	Fingerprint         string
+	Targets             []exec.Target
+	Work                agentproto.OperationWork
 }
 
 // QueueNodeJob records the job and one target per server. Work.Timeout counts
@@ -32,8 +33,7 @@ func QueueNodeJob(ctx context.Context, tx *sql.Tx, job NodeJob) error {
  VALUES($1,$2,$3,$4,$5,clock_timestamp()+make_interval(secs=>$6))`, job.ID, job.Kind, string(work), job.Actor, job.Fingerprint, job.Work.Timeout); err != nil {
 		return err
 	}
-	mode := 0
-	if err = InsertBasicTargets(ctx, tx, job.Environment, job.ID, BasicJobInput{Type: job.Kind, Timeout: job.Work.Timeout, Mode: &mode, Servers: job.Servers}); err != nil {
+	if _, err = insertBasicBatch(ctx, tx, job.ID, job.Targets); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO ops_job_logs(id,job_oid,running_log,created_date,created_by)

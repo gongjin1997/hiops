@@ -119,7 +119,7 @@ func (b binding) owner() string {
 }
 
 func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size int64, complete func(agentproto.OperationResult) error) error {
-	// RefreshBasicJob clears transport buffers. Publish only after it has
+	// The final receipt clears transport buffers. Publish only after it has
 	// finished, in this same transaction, with no plaintext in receipts.
 	err := complete(agentproto.OperationResult{Success: true, Message: "已核验受管文件", FileUser: b.User, SHA256: digest})
 	if err != nil {

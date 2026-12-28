@@ -89,12 +89,11 @@ func setup(t *testing.T) *fixture {
         SELECT 'attempt-'||id,id,step_id,run_id,1,external_ref,status,'attempt-'||id FROM exec_targets;
     INSERT INTO ops_jobs(job_oid,appid,four_name,created_by,status,timeout,apply_type)
         SELECT 'job-'||i,'app-demo','run','execution-kernel','success',300,0 FROM generate_series(1,3)i;
-    INSERT INTO ops_tasks(id,job_oid,task_type) SELECT 'kernel-task-'||i,'job-'||i,'runscript' FROM generate_series(1,3)i;
     INSERT INTO ops_basic_jobs(job,kind,requester,deadline,parameters,fingerprint)
         SELECT 'job-'||substr(t.id,8),'runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
         encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':attempt-'||t.id,'UTF8')),'hex') FROM exec_targets t CROSS JOIN ops_scripts;
-    INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status,receipt)
-        SELECT 't-'||i,'job-'||i,'kernel-task-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture',1,'success','{"success":true}' FROM generate_series(1,3)i`)
+INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status,receipt)
+ SELECT 't-'||i,'job-'||i,'node-'||i,'host-'||i,'192.0.2.'||i,'fixture','success','{"success":true}' FROM generate_series(1,3)i`)
 	routes := httpx.NewRouteRegistry(nil)
 	auth := func(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
 		if f.actor == "" {

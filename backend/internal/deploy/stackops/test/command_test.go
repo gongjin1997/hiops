@@ -23,7 +23,6 @@ import (
 	"hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
 	"hiops/internal/exec"
-	"hiops/internal/ops"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -34,6 +33,24 @@ const (
 	jobsURL = cmdURL + "/jobs/"
 )
 
+func queueCommandFixture(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target) ([]exec.Receipt, error) {
+	if env != "main" || app != "app-demo" || len(servers) != 2 || servers[0].HostName != "host-1" || servers[1].HostName != "host-2" {
+		return nil, fmt.Errorf("unexpected dispatch: %s %s %+v", env, app, servers)
+	}
+	receipts := make([]exec.Receipt, len(servers))
+	for i, srv := range servers {
+		if srv.NodeID != fmt.Sprintf("node-%d", i+1) {
+			return nil, fmt.Errorf("unexpected node: %s", srv.NodeID)
+		}
+		targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES($1,$2,$3,$4,$5,'fixture','queued')`, targetID, job, srv.NodeID, srv.HostName, srv.Address); err != nil {
+			return nil, err
+		}
+		receipts[i] = exec.Receipt{JobID: job, TargetID: targetID, HostID: srv.NodeID, HostName: srv.HostName, Address: srv.Address, Status: "queued"}
+	}
+	return receipts, nil
+}
+
 func commandFixture(t *testing.T, timeout int) *fixture {
 	t.Helper()
 	f := setup(t)
@@ -42,39 +59,12 @@ func commandFixture(t *testing.T, timeout int) *fixture {
     UPDATE deploy_stacks SET parameters='{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}';
     UPDATE ops_scripts SET param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb WHERE id='script-demo';`)
 
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
-		if env != "main" || app != "app-demo" || kind != "runscript" {
-			return nil, fmt.Errorf("unexpected dispatch args: env=%s app=%s kind=%s", env, app, kind)
-		}
-		if len(in.Servers) != 2 || in.Servers[0].HostName != "host-1" || in.Servers[1].HostName != "host-2" {
-			return nil, fmt.Errorf("unexpected servers: %+v", in.Servers)
-		}
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if work.User != "runner" || work.Timeout != timeout || work.Parameters["zone"] != "staging-1" || work.Parameters["fixed"] != "steady" || work.Parameters["sid"] != "stack-new" {
 			return nil, fmt.Errorf("unexpected work: %+v", work)
 		}
 		f.calls.Add(1)
-		taskID := "task-" + job
-		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_tasks(id,job_oid,task_type) VALUES($1,$2,'runscript')", taskID, job); err != nil {
-			return nil, err
-		}
-		receipts := make([]exec.Receipt, len(in.Servers))
-		for i, srv := range in.Servers {
-			nodeID := fmt.Sprintf("node-%d", i+1)
-			targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
-			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, srv.HostName); err != nil {
-				return nil, err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,ordinal)
-				VALUES($1,$2,$3,$4,$5,$6,'fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
-				return nil, err
-			}
-			receipts[i] = exec.Receipt{
-				JobID: job, TargetID: targetID, HostID: nodeID,
-				HostName: srv.HostName, Address: srv.Address,
-				Status: "queued",
-			}
-		}
-		return receipts, nil
+		return queueCommandFixture(ctx, tx, env, app, job, servers)
 	}
 
 	const tplCmd = `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}]}`
@@ -393,11 +383,10 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"wrong-host", `UPDATE ops_basic_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_basic_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_basic_targets WHERE id LIKE 'mtgt-%-2'`},
-		{"extra-target", `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,receipt,finished_at,ordinal) SELECT id||'-x',job,task,'node-3',node_name,address,credential_hash,status,receipt,finished_at,3 FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
+		{"extra-target", `INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status,receipt,finished_at) SELECT id||'-x',job,'node-3',node_name,address,credential_hash,status,receipt,finished_at FROM ops_basic_targets WHERE id LIKE 'mtgt-%-1'`},
 		{"node-gone", `UPDATE ops_basic_targets SET node_id='gone' WHERE id LIKE 'mtgt-%-2'`},
-		{"moved-task", `INSERT INTO ops_jobs SELECT (jsonb_populate_record(j,'{"job_oid":"other"}')).* FROM ops_jobs j WHERE created_by='operator';
-			UPDATE ops_tasks SET job_oid='other' WHERE id LIKE 'task-%'`},
-		{"missing-task-host", `DELETE FROM ops_task_hosts WHERE host_name='host-2'`},
+		{"duplicate-host", `UPDATE ops_basic_targets SET node_name='host-1' WHERE id LIKE 'mtgt-%-2'`},
+		{"replaced-target-id", `UPDATE ops_basic_targets SET id=id||'-changed' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-mapping", `UPDATE deploy_template_stack_commands SET param_mappings='{"zone":"staging-1","fixed":"steady","sid":"${stackId}"}'::jsonb WHERE id='cmd-1'`},
 		{"renamed-command", `UPDATE deploy_template_stack_commands SET command_name='other' WHERE id='cmd-1'`},
 		{"other-account", `UPDATE deploy_template_stack_commands SET exec_user='other' WHERE id='cmd-1'`},
@@ -430,8 +419,8 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	rb := commandFixture(t, 60)
 	rbBind := rb.read(t, newURL)["commandBinding"].(string)
 	prior := rb.svc.DispatchStackTargets
-	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
-		rows, err := prior(ctx, tx, env, app, actor, job, kind, in, work)
+	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		rows, err := prior(ctx, tx, env, app, job, servers, work)
 		if err == nil && len(rows) == 2 {
 			rows[1].TargetID = "mismatched-target"
 		}
@@ -629,6 +618,14 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 			t.Fatalf("expected real exitCode=42 on %+v", tg)
 		}
 	}
+	for job, want := range map[string]string{runOK.JobID: "success", run42.JobID: "fail"} {
+		var settled bool
+		if err := db.QueryRow(`SELECT o.status=$2 AND b.payload IS NULL AND jsonb_array_length(l.running_log::jsonb)=2
+ AND l.running_log::jsonb#>>'{1,taskType}'='end' AND l.running_log::jsonb#>>'{1,message}'=$2
+ FROM ops_jobs o JOIN ops_basic_jobs b ON b.job=o.job_oid JOIN ops_job_logs l ON l.job_oid=o.job_oid WHERE b.job=$1`, job, want).Scan(&settled); err != nil || !settled {
+			t.Fatalf("expected %s with payload cleared and one terminal entry for %s: %v", want, job, err)
+		}
+	}
 
 	// Verify server-side /agent/v1/operations/{id}/result rejects inconsistent exitCode with 422
 	// and accepts older agent receipts omitting exitCode (leaving exitCode=nil).
@@ -649,7 +646,6 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	// Pause background agent loops isn't needed if we claim directly for a synthetic non-stack script job or inject a claimed target.
 	// Insert a minimal claimed runscript target directly on env DB to test /agent/v1/operations/{id}/result validation.
 	synJob := "0123456789abcdef0123456789abcdef"
-	synTask := "task-" + synJob
 	synTarget := "tgt-" + synJob
 	synLease := strings.Repeat("a", 64)
 	if _, err := db.Exec(`INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,created_by,last_updated_by,created_date,last_updated_date,start_time)
@@ -660,17 +656,13 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		VALUES($1,'runscript','{}',convert_to('echo hi','UTF8'),7,$2,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, synJob, agentproto.ScriptContentDigest("echo hi")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_tasks(id,job_oid,status,task_type,order_by_task,timeout_second,created_date)
-		VALUES($1,$2,'running','runscript',1,60,clock_timestamp())`, synTask, synJob); err != nil {
-		t.Fatal(err)
-	}
 	var credHash, node1Addr string
 	if err := h.DB.QueryRow(`SELECT token_hash,coalesce(address,'') FROM node_agents WHERE id=$1`, node1ID).Scan(&credHash, &node1Addr); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,ordinal,status,lease_hash)
-		VALUES($1,$2,$3,$4,$5,$6,$7,1,'running',$8)`,
-		synTarget, synJob, synTask, node1ID, node1, node1Addr, credHash, store.TokenDigest(synLease)); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_basic_targets(id,job,node_id,node_name,address,credential_hash,status,lease_hash)
+ VALUES($1,$2,$3,$4,$5,$6,'running',$7)`,
+		synTarget, synJob, node1ID, node1, node1Addr, credHash, store.TokenDigest(synLease)); err != nil {
 		t.Fatal(err)
 	}
 	postAgentResult := func(payload map[string]any) *http.Response {
@@ -727,41 +719,14 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		user, zone, digest, scriptType string
 		timeout                        int
 	}
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
-		if env != "main" || app != "app-demo" || kind != "runscript" {
-			return nil, fmt.Errorf("unexpected dispatch args: env=%s app=%s kind=%s", env, app, kind)
-		}
-		if len(in.Servers) != 2 || in.Servers[0].HostName != "host-1" || in.Servers[1].HostName != "host-2" {
-			return nil, fmt.Errorf("unexpected servers: %+v", in.Servers)
-		}
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if work.User != expWork.user || work.Timeout != expWork.timeout || work.ScriptDigest != expWork.digest ||
 			work.ScriptType != expWork.scriptType || work.Parameters["zone"] != expWork.zone ||
 			work.Parameters["fixed"] != "steady" || work.Parameters["sid"] != "stack-new" {
 			return nil, fmt.Errorf("dispatched work mismatch: got=%+v want=%+v", work, expWork)
 		}
 		f.calls.Add(1)
-		taskID := "task-" + job
-		if _, err := tx.ExecContext(ctx, "INSERT INTO ops_tasks(id,job_oid,task_type) VALUES($1,$2,'runscript')", taskID, job); err != nil {
-			return nil, err
-		}
-		receipts := make([]exec.Receipt, len(in.Servers))
-		for i, srv := range in.Servers {
-			nodeID := fmt.Sprintf("node-%d", i+1)
-			targetID := fmt.Sprintf("mtgt-%s-%d", job, i+1)
-			if _, err := tx.ExecContext(ctx, "INSERT INTO ops_task_hosts(task_oid,host_name) VALUES($1,$2)", taskID, srv.HostName); err != nil {
-				return nil, err
-			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_targets(id,job,task,node_id,node_name,address,credential_hash,status,ordinal)
-				VALUES($1,$2,$3,$4,$5,$6,'fixture','queued',$7)`, targetID, job, taskID, nodeID, srv.HostName, srv.Address, i+1); err != nil {
-				return nil, err
-			}
-			receipts[i] = exec.Receipt{
-				JobID: job, TargetID: targetID, HostID: nodeID,
-				HostName: srv.HostName, Address: srv.Address,
-				Status: "queued",
-			}
-		}
-		return receipts, nil
+		return queueCommandFixture(ctx, tx, env, app, job, servers)
 	}
 
 	altContent := "#!/bin/sh\necho alt-script-v1\n"

@@ -307,22 +307,15 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req commandReq
 		req.JobID, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, deadline); err != nil {
 		return nil, err
 	}
-	servers := make([]ops.BasicServer, len(req.Targets))
+	targets := make([]exec.Target, len(req.Targets))
 	for i, m := range req.Targets {
-		servers[i] = ops.BasicServer{HostName: m.HostName, Address: m.Address}
-	}
-	mode := 0
-	in := ops.BasicJobInput{
-		Type:    "runscript",
-		Timeout: timeout,
-		Mode:    &mode,
-		Servers: servers,
+		targets[i] = exec.Target{HostName: m.HostName, Address: m.Address, NodeID: m.NodeID}
 	}
 	dispatch := s.DispatchStackTargets
 	if dispatch == nil {
-		dispatch = s.OpsService().DispatchBasicJobTx
+		dispatch = ops.DispatchScriptTargets
 	}
-	receipts, err := dispatch(ctx, tx, env, req.App, req.Actor, req.JobID, "runscript", in, work)
+	receipts, err := dispatch(ctx, tx, env, req.App, req.JobID, targets, work)
 	if err != nil {
 		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {
@@ -346,12 +339,11 @@ const commandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.add
  encode(sha256(convert_to(jsonb_build_array(
    j.requester, j.digest, j.parameters, extract(epoch from j.deadline),
    x.registry_revision, x.execute_user, x.type,
-   t.task, t.node_id, t.address, t.credential_hash
+t.id,t.job,t.node_id,t.node_name,t.address,t.credential_hash
  )::text,'UTF8')),'hex')
  FROM ops_jobs o
  JOIN ops_basic_jobs j ON j.job=o.job_oid AND j.kind='runscript' AND j.requester=o.created_by
  JOIN ops_basic_targets t ON t.job=j.job
- JOIN ops_tasks k ON k.id=t.task AND k.job_oid=j.job AND k.task_type='runscript'
  JOIN ops_scripts x ON x.appid=o.appid AND x.id=$4 AND x.script_status='approved'
    AND lower(x.sha256)=j.digest AND coalesce(x.execute_user,'')=$5 AND x.execute_user<>''
  JOIN node_agents n ON n.environment_id=$6 AND n.id=t.node_id AND n.name=t.node_name
@@ -360,9 +352,7 @@ const commandJobSQL = `SELECT j.fingerprint, t.id, t.node_id, t.node_name, t.add
  WHERE o.job_oid=$1 AND o.appid=$2 AND o.job_group='runscript' AND o.job_name=$3
    AND j.parameters->>'scriptDigest'=j.digest
    AND (SELECT count(*) FROM ops_basic_targets WHERE job=j.job)=$7
-   AND (SELECT count(*) FROM ops_task_hosts WHERE task_oid=t.task)=$7
-   AND (SELECT count(DISTINCT host_name) FROM ops_task_hosts WHERE task_oid=t.task)=$7
-   AND EXISTS(SELECT 1 FROM ops_task_hosts h WHERE h.task_oid=t.task AND h.host_name=t.node_name)
+AND (SELECT count(DISTINCT node_name) FROM ops_basic_targets WHERE job=j.job)=$7
  ORDER BY t.node_name COLLATE "C", t.id`
 
 func (s *Service) readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, job string) (StackCommandJob, string, string, error) {

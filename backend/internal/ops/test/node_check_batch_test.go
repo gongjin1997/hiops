@@ -41,7 +41,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  DO $$
  DECLARE tbl text;
  BEGIN
-   FOREACH tbl IN ARRAY ARRAY['ops_jobs','ops_basic_jobs','ops_tasks','ops_task_hosts','ops_basic_targets'] LOOP
+   FOREACH tbl IN ARRAY ARRAY['ops_jobs','ops_basic_jobs','ops_basic_targets'] LOOP
      EXECUTE format('CREATE TRIGGER count_batch AFTER INSERT ON %I FOR EACH STATEMENT EXECUTE FUNCTION count_file_checks()',tbl);
    END LOOP;
  END $$;
@@ -84,14 +84,13 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	var targets, jobs, origins int
 	if err := env.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT j.job_oid),count(DISTINCT b.fingerprint)
  FROM ops_basic_targets d JOIN ops_jobs j ON j.job_oid=d.job JOIN ops_basic_jobs b ON b.job=d.job
- JOIN ops_tasks t ON t.id=d.task AND t.job_oid=d.job JOIN ops_task_hosts h ON h.task_oid=t.id
  JOIN node_agents n ON n.id=d.node_id
  WHERE j.appid=$1 AND j.created_by='node-inspect' AND j.job_name='节点巡检：核对文件'
- AND j.content::jsonb=b.parameters AND t.timeout_second=j.timeout AND j.timeout>0
+ AND j.content::jsonb=b.parameters AND (b.parameters->>'timeout')::int=j.timeout AND j.timeout>0
  AND b.parameters#>>'{serviceCheck,filePath}'=$2 AND b.parameters#>>'{serviceCheck,fileSha256}'=$3
  AND b.fingerprint LIKE $4 AND b.deadline>j.created_date AND b.requester=j.created_by
- AND n.name=h.host_name AND n.name=d.node_name AND n.address=d.address AND n.environment_id='main'
- AND d.credential_hash=n.token_hash AND d.ordinal=1`, s.EnvironmentID(), path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
+ AND n.name=d.node_name AND n.address=d.address AND n.environment_id='main'
+ AND d.credential_hash=n.token_hash`, s.EnvironmentID(), path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
 		t.Fatal(err)
 	}
 	if targets != 32 || jobs != 32 || origins != 32 {
@@ -101,7 +100,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	if err := env.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT name) FROM check_inserts`).Scan(&writes, &tables); err != nil {
 		t.Fatal(err)
 	}
-	if writes != 5 || tables != 5 {
+	if writes != 3 || tables != 3 {
 		t.Errorf("%d insert statements on %d tables, want one per table", writes, tables)
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen)
