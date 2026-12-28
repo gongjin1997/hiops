@@ -13,6 +13,7 @@ import (
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 )
 
@@ -143,7 +144,7 @@ type members struct {
 	nodes topology.Directory
 }
 
-func loadMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope) (m members, err error) {
+func loadMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope) (m members, err error) {
 	if m.nodes, err = topology.Load(ctx, q, scope.Env, scope.App); err != nil {
 		return m, err
 	}
@@ -244,12 +245,12 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
 	id, status := target(r, body)
-	in := storedGroup{Name: body.Label("name", "动态分组名称", true), Conditions: readConditions(body), Meta: scope.Stamp(id)}
+	in := storedGroup{Name: body.Label("name", "动态分组名称", true), Conditions: readConditions(body), Meta: catalog.NewMeta(scope, id)}
 	name := body.Label("matchField", "匹配字段", false)
 	if legacyFields[cmp.Or(name, "hostName")] == "" {
 		body.Reject("matchField", "请选择支持的主机台账字段")
@@ -285,7 +286,7 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
@@ -304,7 +305,7 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 }
 
 // GroupHosts 查出环境里每个动态分组现在匹配到的主机名，键是分组编号。部署规划按它决定装到哪些主机。
-func GroupHosts(ctx context.Context, scope catalog.Scope) (map[string][]string, error) {
+func GroupHosts(ctx context.Context, scope envapi.Scope) (map[string][]string, error) {
 	docs, _, err := groups.rows(ctx, scope.DB, scope, catalog.Visible("payload", "$1"), 0, 0)
 	if err != nil {
 		return nil, err

@@ -9,21 +9,19 @@ import type { TemplateParam } from '@/api/schema'
 import { usePermissions } from '@/lib/auth'
 import { labelOf } from '@/lib/status'
 import type { FieldError } from '@/lib/request/errors'
-import { UPDATE, invalidPolicy, useConfigUpdates, type ConfigState } from '../configUpdates'
 import { ApiFields, RuleActions } from '../apiStep/ApiFields'
 import { SEND } from '../apiStep/rules'
 import { initialRequest } from '../apiStep/input'
 import type { ApiStepState } from '../apiStep/useApiStep'
 import L from '../apiStep/messages.json'
 import { ConfigUpdateFields } from './ConfigUpdateFields'
-import Q from '../configMessages.json'
 import { fixPath, hostAction, initialConfig, stepType } from '../hostOperations/declarations'
 import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import { group } from '../hostOperations/validate'
 import O from '../hostOperations/messages.json'
 import { StepLibrary } from './StepLibrary'
 import { StepFields } from './StepFields'
-import { fieldError, fieldPath } from '../stepInputs'
+import { fieldError, fieldPath, invalidPolicy, UPDATE } from '../stepInputs'
 import M from '../stepMessages.json'
 import { ComponentPicker } from './ComponentPicker'
 import { useStepTypes, type TemplateStep } from '../api'
@@ -56,7 +54,6 @@ export interface StepOrchestratorProps {
   steps: TemplateStep[]
   params?: TemplateParam[]
   addHostParam?: (param: TemplateParam) => void
-  configState?: ConfigState
   apiState?: ApiStepState
   onChange: (next: TemplateStep[]) => void
   readOnly?: boolean
@@ -69,7 +66,6 @@ export function StepOrchestrator({
   steps,
   params = [],
   addHostParam,
-  configState,
   apiState,
   onChange,
   readOnly,
@@ -85,11 +81,11 @@ export function StepOrchestrator({
   const registry = stepTypes.isError ? undefined : stepTypes.data
   const perms = usePermissions(env)
   const confirm = useConfirm()
-  const fallback = useConfigUpdates(env, [], '', stepTypes.data, true)
-  const state = configState ?? fallback
+  const canUpdateConfig =
+    !perms.error && perms.has('config.item:read') && perms.has('config.item:write')
   const apiReady = apiState && !apiState.problem
   const protectedStep = (st: TemplateStep) =>
-    state.protectedStep(st) || (st.type === SEND && (!apiState || !!apiState.guard(st)))
+    st.type === SEND && (!apiState || !!apiState.guard(st))
   const panel = useRef<HTMLDivElement>(null)
   const canInsert =
     allowInsertComponent && !readOnly && !perms.error && perms.has('deploy.template:write')
@@ -178,7 +174,7 @@ export function StepOrchestrator({
     const list = (reliable ?? []).filter(
       (d) =>
         (allowInsertComponent || d.type !== 'addUser') &&
-        (d.type !== UPDATE || state.enabled) &&
+        (d.type !== UPDATE || canUpdateConfig) &&
         (d.type !== SEND || apiReady) &&
         [d.displayName, d.type].some((v) => v?.toLowerCase().includes(term)),
     )
@@ -275,7 +271,7 @@ export function StepOrchestrator({
     stepTypes.isLoading,
     stepTypes.isError,
     steps,
-    state.enabled,
+    canUpdateConfig,
     apiReady,
     search,
     position,
@@ -306,7 +302,7 @@ export function StepOrchestrator({
         : apiActive && fieldPath(jump) === 'body'
           ? 'bodyFields'
           : fieldPath(jump)
-    const path = apiPath.replace(/^(configs\[\d+\])\.(name|key|type)$/, '$1.pid')
+    const path = apiPath.replace(/^(configs\[\d+\])\.key$/, '$1.itemId')
     const field = path.split(/[.[\]]/)[0]
     const source = [
       'scriptId',
@@ -523,15 +519,6 @@ export function StepOrchestrator({
                           }))
                         )
                           return
-                        if (
-                          st.type === UPDATE &&
-                          !(await confirm({
-                            title: Q.removeStep,
-                            danger: true,
-                            okText: msg.common.remove,
-                          }))
-                        )
-                          return
                         const next = steps.filter((_, i) => i !== idx)
                         onChange(next)
                         setSelectedIdx(Math.max(0, Math.min(activeIdx, next.length - 1)))
@@ -662,16 +649,20 @@ export function StepOrchestrator({
                         update={(config) => updateActive({ config })}
                       />
                     ) : configActive ? (
-                      <ConfigUpdateFields
-                        key={JSON.stringify([state.context, activeIdx, activeStep.key])}
-                        env={env}
-                        step={activeStep}
-                        params={params}
-                        state={state}
-                        issues={activeIssues}
-                        readOnly={readOnly}
-                        update={(config) => updateActive({ config })}
-                      />
+                      <>
+                        {!readOnly && !canUpdateConfig && (
+                          <Notice type="warning">{M.configDenied}</Notice>
+                        )}
+                        <ConfigUpdateFields
+                          key={JSON.stringify([env, activeIdx, activeStep.key])}
+                          env={env}
+                          config={activeStep.config ?? {}}
+                          params={params}
+                          issues={activeIssues}
+                          readOnly={locked || !canUpdateConfig}
+                          update={(config) => updateActive({ config })}
+                        />
+                      </>
                     ) : (
                       <StepFields
                         key={JSON.stringify([
@@ -713,12 +704,12 @@ export function StepOrchestrator({
                           })
                         }
                       >
-                        {apiActive ? L.fixPolicy : Q.fixPolicy}
+                        {M.fixPolicy}
                       </Button>
                     )
                   }
                 >
-                  {apiActive ? L.invalidPolicy : Q.invalidPolicy}
+                  {M.singleAttempt}
                 </Notice>
               )}
               <div className="grid grid-cols-12 gap-x-6 gap-y-5">

@@ -16,9 +16,9 @@ describe('配置管理辅助函数', () => {
       ].join('\n'),
     )
     expect(res.entries).toEqual([
-      { key: 'DB_HOST', value: '10.0.0.99' },
-      { key: 'DB_PORT', value: '5432' },
-      { key: 'URL', value: 'https://example.com?a=1&b=2' },
+      { key: 'DB_HOST', value: '10.0.0.99', line: 5 },
+      { key: 'DB_PORT', value: '5432', line: 3 },
+      { key: 'URL', value: 'https://example.com?a=1&b=2', line: 6 },
     ])
     expect(res.badLines).toEqual([4])
   })

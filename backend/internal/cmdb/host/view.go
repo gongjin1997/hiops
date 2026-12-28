@@ -9,7 +9,9 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 )
 
@@ -73,7 +75,7 @@ type HostListResult struct {
 // 读一次给一批主机用。任何一样读不出来都算失败，不把读不到当成没有。
 type facts struct {
 	nodes    nodeIndex
-	master   catalog.MasterData
+	master   masterdata.Data
 	topology topology.Directory
 	usage    map[string]*HostReqView
 }
@@ -92,7 +94,7 @@ func loadFacts(ctx context.Context, q catalog.Reader, env, app string) (f facts,
 	if f.nodes, err = loadNodes(ctx, q, env); err != nil {
 		return f, err
 	}
-	if f.master, err = catalog.LoadMasterData(ctx, q, app); err != nil {
+	if f.master, err = masterdata.Load(ctx, q); err != nil {
 		return f, err
 	}
 	if f.topology, err = topology.Load(ctx, q, env, app); err != nil {
@@ -176,15 +178,14 @@ func (f facts) view(host catalog.Doc) HostAssetView {
 	if v.GoNodeID != "" {
 		v.ChannelType = catalog.HostChannelAgent
 	}
-	if zone := f.master.Find(catalog.LevelZone, v.SecurityZoneID); zone != nil {
-		v.SecurityZoneID, v.SecurityZoneName = zone.SourceID, zone.SourceName
-		v.RegionID = cmp.Or(v.RegionID, zone.RegionID)
-		v.EnterpriseID = cmp.Or(v.EnterpriseID, zone.EnterpriseID)
+	if zone := f.master.Find(masterdata.Zone, v.SecurityZoneID); zone != nil {
+		v.SecurityZoneID, v.SecurityZoneName = zone.ID, zone.Name
+		v.RegionID = cmp.Or(v.RegionID, zone.ParentID)
 	}
-	if region := f.master.Find(catalog.LevelRegion, cmp.Or(v.RegionID, v.RegionCode)); region != nil {
-		v.RegionID, v.RegionName = region.SourceID, region.SourceName
+	if region := f.master.Find(masterdata.Region, cmp.Or(v.RegionID, v.RegionCode)); region != nil {
+		v.RegionID, v.RegionName = region.ID, region.Name
 		v.RegionCode = cmp.Or(v.RegionCode, region.Code)
-		v.EnterpriseID = cmp.Or(v.EnterpriseID, region.EnterpriseID)
+		v.EnterpriseID = cmp.Or(v.EnterpriseID, region.ParentID)
 	}
 	if node, ok := f.topology.Of(host); ok {
 		v.TopologyNodeID, v.TopologyNodeName = node.ID, node.Name
@@ -303,7 +304,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 }
 
 // respond 用一台主机的最新样子做响应。
-func respond(w http.ResponseWriter, r *http.Request, scope catalog.Scope, status int, host catalog.Doc) {
+func respond(w http.ResponseWriter, r *http.Request, scope envapi.Scope, status int, host catalog.Doc) {
 	f, err := loadFacts(r.Context(), scope.DB, scope.Env, scope.App)
 	if err != nil {
 		httpx.InternalError(w, err)

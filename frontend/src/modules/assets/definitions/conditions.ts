@@ -1,8 +1,9 @@
 // 动态分组的条件：怎么写成一句话，每个字段的值从哪里选。
+import type { MasterDataItem } from '@/api/schema'
 import { msg } from '@/i18n'
 import type { Kind } from '@/lib/kind'
 import { labelOf, statusOptions } from '@/lib/status'
-import type { GroupCondition, MasterDataItem, TopologyNode } from '../api'
+import type { GroupCondition, TopologyNode } from '../api'
 import { masterPlaces, type Place, topologyPlaces } from '../places'
 
 const G = msg.assets.groups
@@ -28,7 +29,7 @@ export function conditionChoices(
 ): Choices {
   return {
     region: masterPlaces(master, 'region'),
-    securityZone: masterPlaces(master, 'zone'),
+    securityZone: masterPlaces(master, 'security_domain'),
     topologyNode: topologyPlaces(topology),
     lifecycleStatus: statusOptions('hostLifecycle').filter((o) => o.value !== 'retired'),
     channelType: Object.entries(msg.assets.channel).map(([value, label]) => ({ value, label })),

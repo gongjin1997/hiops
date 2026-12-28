@@ -17,6 +17,7 @@ import (
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 )
 
@@ -74,7 +75,7 @@ type hostBook struct {
 	byName map[string]host.HostAssetView // 同名时在用的优先
 }
 
-func loadHosts(ctx context.Context, q catalog.Reader, scope catalog.Scope) (hostBook, error) {
+func loadHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope) (hostBook, error) {
 	book := hostBook{byID: map[string]host.HostAssetView{}, byName: map[string]host.HostAssetView{}}
 	all, err := host.All(ctx, q, scope.Env, scope.App)
 	for _, h := range all {
@@ -151,12 +152,12 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
 	id, status := target(r, body)
-	in, names := readProcess(body, scope.Stamp(id))
+	in, names := readProcess(body, catalog.NewMeta(scope, id))
 	body.Only("name", "processName", "port", "workDir", "hostIds", "hostNames")
 	if !body.OK(w) {
 		return
@@ -206,7 +207,7 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func processPage(ctx context.Context, scope catalog.Scope, size, offset int) (out CMDBProcessList, err error) {
+func processPage(ctx context.Context, scope envapi.Scope, size, offset int) (out CMDBProcessList, err error) {
 	stored, total, err := readProcesses(ctx, scope.DB, scope, size, offset)
 	if err != nil {
 		return out, err
@@ -220,7 +221,7 @@ func processPage(ctx context.Context, scope catalog.Scope, size, offset int) (ou
 	return out, err
 }
 
-func readProcesses(ctx context.Context, q catalog.Reader, scope catalog.Scope, size, offset int) ([]storedProcess, int, error) {
+func readProcesses(ctx context.Context, q catalog.Reader, scope envapi.Scope, size, offset int) ([]storedProcess, int, error) {
 	docs, total, err := processes.rows(ctx, q, scope, catalog.Visible("payload", "$1"), size, offset)
 	stored := make([]storedProcess, len(docs))
 	for i, doc := range docs {

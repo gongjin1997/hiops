@@ -1,4 +1,4 @@
-// 业务拓扑、基础数据、区域规则（backend/internal/cmdb/topology、region，backend/internal/configcenter）。
+// 业务拓扑、区域规则（backend/internal/cmdb/topology、region）。
 import { useQuery } from '@tanstack/react-query'
 import type {
   CMDBTopologyNodeResult,
@@ -73,52 +73,6 @@ export const updateTopologyNode = (
 /** 删除业务拓扑节点：服务端在锁内核对子节点、旧版嵌套数据和主机、业务引用，有的话 409 说明原因。 */
 export const deleteTopologyNode = (env: string, id: string) =>
   api.delete<{ deleted: boolean; id: string }>(envApi(env, `/cmdb/topology/${enc(id)}`))
-
-/** 基础数据（企业、区域、安全域）：config_master_data 的 payload。 */
-export interface MasterDataItem {
-  id: string
-  appId?: string
-  sourceId?: string
-  sourceType?: string
-  sourceName?: string
-  sourceParentId?: string
-  parentId?: string
-  sourceObj?: { data?: unknown }
-  code?: string
-  description?: string
-}
-
-export type MasterLevel = 'enterprise' | 'region' | 'zone' | 'other'
-
-export function masterLevel(t: string | undefined): MasterLevel {
-  switch (typeof t === 'string' ? t.trim().toLowerCase() : '') {
-    case 'enterprise':
-    case 'tenant':
-    case 'company':
-      return 'enterprise'
-    case 'region':
-      return 'region'
-    case 'security_domain':
-    case 'security_area':
-    case 'security_zone':
-      return 'zone'
-    default:
-      return 'other'
-  }
-}
-
-export const useMasterData = (env: string, enabled = true) =>
-  useQuery({
-    queryKey: assetKeys.masterData(env),
-    enabled,
-    queryFn: ({ signal }) =>
-      loadTreePages<MasterDataItem>((cursor) =>
-        api.get(envApi(env, '/master-data'), { signal, query: { cursor, limit: 200 } }),
-      ),
-    select: (d) => itemsOf(d),
-    staleTime: 60_000,
-    retry: false,
-  })
 
 export interface RegionRule {
   id: string

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -18,7 +19,7 @@ import (
 )
 
 // API 提供业务拓扑接口。
-type API struct{ catalog.API }
+type API struct{ envapi.API }
 
 // Register 注册业务拓扑接口。
 func (a API) Register(m *http.ServeMux) {
@@ -63,7 +64,7 @@ type CMDBTopologyUpdateResult struct {
 }
 
 func init() {
-	c := catalog.NewContract("cmdb_topology_v1", CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{}, CMDBTopologyUpdateRequest{}, CMDBTopologyUpdateResult{})
+	c := envapi.NewContract("cmdb_topology_v1", CMDBTopologyNodeRequest{}, CMDBTopologyNodeResult{}, CMDBTopologyUpdateRequest{}, CMDBTopologyUpdateResult{})
 	for name := range c.Schemas {
 		schema, props := c.Schema(name)
 		schema["additionalProperties"] = false
@@ -128,7 +129,7 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
@@ -143,7 +144,7 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 	if !body.OK(w) {
 		return
 	}
-	node := CMDBTopologyNodeResult{CMDBTopologyNodeRequest: in, Meta: scope.Stamp(store.UID())}
+	node := CMDBTopologyNodeResult{CMDBTopologyNodeRequest: in, Meta: catalog.NewMeta(scope, store.UID())}
 	if (tree{scope}).write(w, r, func(tx *sql.Tx) error { return tree{scope}.create(r.Context(), tx, node) }) {
 		httpx.WriteJSON(w, http.StatusCreated, node)
 	}
@@ -154,7 +155,7 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
@@ -178,7 +179,7 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 	}
 	var result CMDBTopologyUpdateResult
 	if (tree{scope}).write(w, r, func(tx *sql.Tx) error {
-		result.Meta = scope.Stamp(r.PathValue("id"))
+		result.Meta = catalog.NewMeta(scope, r.PathValue("id"))
 		node, err := tree{scope}.update(r.Context(), tx, r.PathValue("id"), in, result.UpdatedAt)
 		result.Name, result.ParentID = in.Name, catalog.FirstText(node, "parentId", "parent_id")
 		result.Level, result.Description = catalog.FirstText(node, "level"), catalog.FirstText(node, "description")

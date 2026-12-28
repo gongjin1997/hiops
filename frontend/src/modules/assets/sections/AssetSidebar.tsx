@@ -1,11 +1,12 @@
 // 左栏的树：业务拓扑或资源分组。主机资产和业务拓扑两页共用，选中的节点写在地址里。
+import { useMasterData } from '@/lib/query/config'
 import { useEffect, useMemo } from 'react'
 import { msg } from '@/i18n'
 import { Button, Notice, Segmented, SideTree } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { useNavigate, useSearchParams } from '@/lib/router'
-import { useHosts, useMasterData, useTopology } from '../api'
+import { useHosts, useTopology } from '../api'
 import { ALL, assetTree, type TreeKind } from '../assetTree'
 import type { NodeActions } from '../topology/useNodeActions'
 import M from '../treeMessages.json'
@@ -152,7 +153,7 @@ export function AssetSidebar({ state, nodes }: { state: TreeState; nodes: NodeAc
       menu={(id) => {
         const item = tree.byKey.get(id)
         if (item?.resource)
-          return canMaintain && item.resource.appId !== 'cmdb_system'
+          return canMaintain
             ? [
                 {
                   key: 'maintain',

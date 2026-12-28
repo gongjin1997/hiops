@@ -7,7 +7,6 @@
 # 更新方式：go run ./tools/layoutcheck -write-baseline（只删除或调低条目）。规则见 docs/开发指南.md「目录规则」。
 alias backend/internal/agent 3
 alias backend/internal/agent/software 1
-alias backend/internal/configcenter 1
 alias backend/internal/delivery/wire 1
 alias backend/internal/deploy/apicall 2
 alias backend/internal/flow 1
@@ -21,7 +20,6 @@ forwarder backend/internal/agent 1
 forwarder backend/internal/agent/enroll 1
 forwarder backend/internal/agentproto 8
 forwarder backend/internal/audit 2
-forwarder backend/internal/cmdb/host 1
 forwarder backend/internal/delivery/wire 2
 forwarder backend/internal/deploy/apicall 1
 forwarder backend/internal/deploy/stackops 1

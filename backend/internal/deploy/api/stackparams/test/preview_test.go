@@ -74,12 +74,12 @@ func ordinary(t *testing.T, h *sampleproduct.ClusterHarness) selection {
 }
 func label(t *testing.T, h *sampleproduct.ClusterHarness, id, name string) {
 	t.Helper()
-	exec(t, h.EnvDB(), `INSERT INTO config_labels(id,payload) VALUES($1,jsonb_build_object('id',$1::text,'name',$2::text,'appId',$3::text,'envId',$4::text))`, id, name, h.EnvServer().LegacyAppID(), h.EnvID)
+	exec(t, h.EnvDB(), `INSERT INTO config_labels(id,name) VALUES($1,$2)`, id, name)
 }
-func item(t *testing.T, h *sampleproduct.ClusterHarness, id, l, key, kind, value string) {
+func item(t *testing.T, h *sampleproduct.ClusterHarness, id, l, key, value string) {
 	t.Helper()
-	b, _ := json.Marshal(obj{"id": id, "paramsId": id, "appId": h.EnvServer().LegacyAppID(), "envId": h.EnvID, "key": key, "name": key, "confId": l, "labelId": l, "type": kind, "sensitive": false, "value": value})
-	exec(t, h.EnvDB(), `INSERT INTO config_items(id,payload) VALUES($1,$2::jsonb) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload`, id, string(b))
+	exec(t, h.EnvDB(), `INSERT INTO config_items(id,label_id,key,value) VALUES($1,$2,$3,$4)
+ ON CONFLICT(id) DO UPDATE SET value=excluded.value,sensitive=false,secret=NULL`, id, l, key, value)
 }
 func global(t *testing.T, h *sampleproduct.ClusterHarness, key, value, encrypt string) {
 	t.Helper()
@@ -137,10 +137,10 @@ func TestStackSourcesPrecedencePostgres(t *testing.T) {
 	in := ordinary(t, h)
 	label(t, h, "L1", "一组")
 	label(t, h, "L2", "二组")
-	item(t, h, "r1", "L1", "region", "string", "east")
-	item(t, h, "r2", "L2", "region", "string", "west")
-	item(t, h, "node", "L1", "nodes", "hosts", `[{"hostName":"node1"},{"hostName":"node2"}]`)
-	item(t, h, "skip", "L1", "unrelated", "string", "private-marker")
+	item(t, h, "r1", "L1", "region", "east")
+	item(t, h, "r2", "L2", "region", "west")
+	item(t, h, "node", "L1", "nodes", "node1;node2")
+	item(t, h, "skip", "L1", "unrelated", "private-marker")
 	global(t, h, "region", "global", "0")
 	global(t, h, "enabled", "false", "0")
 	global(t, h, "nodes", "a;b c", "0")
@@ -194,19 +194,13 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	label(t, h, "L1", "bound")
 	in.ConfigLabelIDs = []string{"L1"}
 	before := count(t, h)
-	for _, patch := range []string{
-		`{"sensitive":true}`, `{"sensitive":"false"}`, `{"sensitive":null}`, `{"secretValue":"private-marker"}`, `{"secretEncB64":""}`,
-		`{"type":"pwd"}`, `{"type":"json"}`, `{"type":"hosts"}`, `{"encrypt":true}`,
-		`{"appId":"outside"}`, `{"appId":null}`, `{"envId":"elsewhere"}`, `{"labelId":"outside"}`, `{"confId":"outside"}`, `{"paramsId":"other"}`,
-	} {
-		item(t, h, "p", "L1", "region", "string", "private-marker")
-		exec(t, h.EnvDB(), `UPDATE config_items SET payload=payload||$1::jsonb WHERE id='p'`, patch)
-		expect(t, read(t, h, in), "region", "conflict", "")
-	}
-	item(t, h, "p", "L1", "region", "string", "AESGCM:private-marker")
+	item(t, h, "p", "L1", "region", "private-marker")
+	exec(t, h.EnvDB(), `UPDATE config_items SET sensitive=true,secret='x',value='' WHERE id='p'`)
+	expect(t, read(t, h, in), "region", "conflict", "")
+	item(t, h, "p", "L1", "region", "AESGCM:private-marker")
 	expect(t, read(t, h, in), "region", "conflict", "")
 	for _, prefix := range []string{recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
-		item(t, h, "p", "L1", "region", "string", prefix+"private-marker")
+		item(t, h, "p", "L1", "region", prefix+"private-marker")
 		expect(t, read(t, h, in), "region", "conflict", "")
 	}
 	in.ConfigLabelIDs = []string{}
@@ -227,7 +221,7 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	expect(t, read(t, h, protected), "hidden", "conflict", "")
 	protected.ManualKeys = []string{"hidden"}
 	expect(t, read(t, h, protected), "hidden", "conflict", "")
-	t.Log("evidence sensitive and encrypted fields, ownership aliases, malformed globals and sensitive template defaults unavailable without substitution")
+	t.Log("evidence sensitive and encrypted values, malformed globals and sensitive template defaults unavailable without substitution")
 }
 
 func TestStackSourcesSnapshotPostgres(t *testing.T) {
@@ -241,7 +235,7 @@ func TestStackSourcesSnapshotPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`INSERT INTO config_items(id,payload) VALUES('pending','{}'::jsonb)`); err != nil {
+	if _, err = tx.Exec(`INSERT INTO config_items(id,key,value) VALUES('pending','pending','x')`); err != nil {
 		t.Fatal(err)
 	}
 	// A read-only preview may still see the previous committed snapshot.

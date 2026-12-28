@@ -72,7 +72,7 @@ function expectedMenus(env) {
       leaf("models", "资产模型", "columnheader", "模型名称"),
     ]),
     group("config", "配置管理", "config", [
-      leaf("items", "配置中心", "searchbox", "搜索键或说明", { shot: "09-config-center.png" }),
+      leaf("items", "配置中心", "searchbox", "搜索键、值或说明", { shot: "09-config-center.png" }),
       leaf("files", "配置文件", "searchbox", "搜索文件名"),
       leaf("masterdata", "基础数据", "combobox", "层级", { route: "master-data" }),
       leaf("dictionaries", "数据字典", "radio", "平台空间", { route: "dictionary" }),

@@ -1,26 +1,26 @@
 // 主机的归属选项：区域、安全域来自基础数据，业务节点来自业务拓扑。
 // 值用稳定的编号，不用名称；业务节点写全路径，同名节点也分得清。
 import { isKind, type Kind } from '@/lib/kind'
-import { masterLevel, type MasterDataItem, type MasterLevel, type TopologyNode } from './api'
+import type { MasterDataItem } from '@/api/schema'
+import type { TopologyNode } from './api'
 
 export interface Place {
   value: string
   label: string
 }
 
-const masterLabel = (m: MasterDataItem) => m.sourceName || m.code || m.sourceId || m.id
-const masterRef = (m: MasterDataItem) => m.sourceId || m.id
-
-export const masterPlaces = (rows: MasterDataItem[] | undefined, level: MasterLevel): Place[] =>
-  (rows ?? [])
-    .filter((m) => masterLevel(m.sourceType) === level)
-    .map((m) => ({ value: masterRef(m), label: masterLabel(m) }))
-
-/** 主机上存的可能是基础数据的编号或来源编号，统一成选项里的值。 */
-export function masterValue(rows: MasterDataItem[] | undefined, ref: string | undefined) {
-  if (!ref) return undefined
-  const hit = rows?.find((m) => m.sourceId === ref || m.id === ref)
-  return hit ? masterRef(hit) : ref
+/** 安全域带上区域名称：不同区域里常有同名的安全域。 */
+export function masterPlaces(
+  rows: MasterDataItem[] | undefined,
+  level: MasterDataItem['level'],
+): Place[] {
+  const names = new Map((rows ?? []).map((m) => [m.id, m.name]))
+  return (rows ?? [])
+    .filter((m) => m.level === level)
+    .map((m) => ({
+      value: m.id,
+      label: level === 'security_domain' ? `${names.get(m.parentId)} / ${m.name}` : m.name,
+    }))
 }
 
 const levelKinds: Record<string, Kind> = {
@@ -36,13 +36,11 @@ export function levelKind(level: string | undefined): Kind {
   return levelKinds[key] ?? (isKind(key) ? key : 'other')
 }
 
-const masterKinds: Record<MasterLevel, Kind> = {
+export const masterKinds: Record<MasterDataItem['level'], Kind> = {
   enterprise: 'enterprise',
   region: 'region',
-  zone: 'zone',
-  other: 'other',
+  security_domain: 'zone',
 }
-export const masterKind = (type: string | undefined): Kind => masterKinds[masterLevel(type)]
 
 /** 早先有的地方存的是节点名称：没有重名时换成编号，对不上的原样返回。 */
 export function topologyValue(rows: TopologyNode[] | undefined, ref: string | undefined) {

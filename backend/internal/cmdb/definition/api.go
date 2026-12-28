@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -20,7 +21,7 @@ import (
 )
 
 // API 提供资产模型、进程和动态分组接口。
-type API struct{ catalog.API }
+type API struct{ envapi.API }
 
 // Register 注册资产模型、进程和动态分组接口。
 func (a API) Register(m *http.ServeMux) {
@@ -34,7 +35,7 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodPost, "/cmdb/processes", asset, "新建进程定义", a.saveProcess, CMDBProcessRequest{}, CMDBProcessResult{})
 	a.Handle(m, http.MethodPut, "/cmdb/processes/{id}", asset, "更新进程定义", a.saveProcess, CMDBProcessRequest{}, CMDBProcessResult{})
 	a.Handle(m, http.MethodDelete, "/cmdb/processes/{id}", asset, "删除进程定义", a.deleteProcess, nil, nil)
-	a.Exports(m, catalog.SheetRoutes{Path: "/cmdb/processes", Label: "进程", Read: read, Write: asset, Export: a.exportProcesses, Template: a.processTemplate, Import: a.importProcesses})
+	a.Exports(m, envapi.SheetRoutes{Path: "/cmdb/processes", Label: "进程", Read: read, Write: asset, Export: a.exportProcesses, Template: a.processTemplate, Import: a.importProcesses})
 
 	a.Handle(m, http.MethodGet, "/cmdb/dynamic-groups", read, "查询环境动态分组及匹配主机", a.listGroups, nil, CMDBDynamicGroupList{})
 	a.Handle(m, http.MethodPost, "/cmdb/dynamic-groups", model, "新建环境动态分组", a.saveGroup, CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{})
@@ -44,7 +45,7 @@ func (a API) Register(m *http.ServeMux) {
 }
 
 func init() {
-	c := catalog.NewContract("cmdb_definitions_v1", CMDBModelRequest{}, CMDBModelResult{}, CMDBModelList{},
+	c := envapi.NewContract("cmdb_definitions_v1", CMDBModelRequest{}, CMDBModelResult{}, CMDBModelList{},
 		CMDBProcessRequest{}, CMDBProcessResult{}, CMDBProcessList{},
 		CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{}, CMDBDynamicGroupList{}, CMDBDynamicGroupPreviewRequest{}, CMDBDynamicGroupPreview{})
 	for _, name := range []string{"CMDBModel", "CMDBProcess", "CMDBDynamicGroup"} {
@@ -135,7 +136,7 @@ func target(r *http.Request, body *httpx.JSONObject) (id string, status int) {
 }
 
 // save 写入一条定义和它的审计。更新时整条替换，记录不在或者不归当前环境管时返回 sql.ErrNoRows。
-func (k kind) save(ctx context.Context, tx *sql.Tx, scope catalog.Scope, id string, create bool, payload any, detail map[string]any) error {
+func (k kind) save(ctx context.Context, tx *sql.Tx, scope envapi.Scope, id string, create bool, payload any, detail map[string]any) error {
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -181,7 +182,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 			var user string
 			err := tx.QueryRowContext(r.Context(), k.usedBy, scope.Env, id).Scan(&user)
 			if err == nil {
-				return catalog.NewRejected(http.StatusConflict, "部署规划里的服务“"+user+"”正在用这个"+k.label+"，请先在部署参数里换掉再删除")
+				return httpx.Reject(http.StatusConflict, "部署规划里的服务“"+user+"”正在用这个"+k.label+"，请先在部署参数里换掉再删除")
 			}
 			if !errors.Is(err, sql.ErrNoRows) {
 				return err
@@ -219,7 +220,7 @@ func (d document) texts(key string) []string {
 }
 
 // rows 按新旧顺序读出一页看得到的定义和总数。size 为 0 时全部读出来。
-func (k kind) rows(ctx context.Context, q catalog.Reader, scope catalog.Scope, visible string, size, offset int) (docs []document, total int, err error) {
+func (k kind) rows(ctx context.Context, q catalog.Reader, scope envapi.Scope, visible string, size, offset int) (docs []document, total int, err error) {
 	from := ` FROM ` + k.table + ` WHERE ` + k.where() + ` AND ` + visible
 	if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App).Scan(&total); err != nil {
 		return nil, 0, err

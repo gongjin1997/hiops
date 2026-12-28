@@ -1,113 +1,79 @@
-// 配置管理分组的接口（只调用 /api/v1；类型对照 Go 处理函数手写，OpenAPI 里只有路径）。
-// 配置中心、基础数据：backend/internal/configcenter/api_v1.go；配置文件：backend/internal/release/catalog.go；
-// 数据字典：backend/internal/configcenter/unified_dictionary.go。
-import { msg } from '@/i18n'
+// 配置管理分组的接口：配置中心（backend/internal/configcenter）、基础数据（cmdb/masterdata）、配置文件和容器清单（release、delivery/k8s）、数据字典。
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
+  ConfigItem,
+  ConfigItemBatchRequest,
+  ConfigItemBatchResult,
+  ConfigItemInput,
+  ConfigItemRevisionPage,
+  ConfigItemSecret,
+  ConfigItemUpdateRequest,
+  ConfigLabel,
+  ConfigLabelInput,
   EnvironmentSettings,
   ManifestRevision,
+  MasterDataCreateRequest,
+  MasterDataInput,
+  MasterDataItem,
   SaveManifestRevisionRequest,
 } from '@/api/schema'
 import { manifestPath } from '@/domain/Manifests/requests'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
-
-// ---------- 配置中心 ----------
-
-export interface ConfigLabel {
-  id: string
-  name: string
-  environment?: string
-  description?: string
-  appId?: string
-  lastUpdatedBy?: string
-  lastUpdatedDate?: string
-}
-
-export interface ConfigItem {
-  revision?: number
-  id: string
-  key: string
-  labelId?: string
-  confId?: string
-  value: string
-  sensitive: boolean
-  hasValue: boolean
-  description?: string
-  appId?: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-export interface ConfigItemInput {
-  labelId: string
-  key: string
-  value: string
-  secretValue: string
-  sensitive: boolean
-  description: string
-}
-
-export interface ConfigItemRevision {
-  revision: number
-  body: { key?: string; value?: string; sensitive?: boolean; description?: string }
-  actor: string
-  createdAt: string
-}
+import { configCenterKey } from '@/lib/query/config'
 
 interface Listed<T> {
   items: T[]
   total?: number
-  nextCursor?: string
 }
 
 export const configKeys = {
-  labels: (env: string) => [env, 'config', 'labels'] as const,
-  items: (env: string) => [env, 'config', 'items'] as const,
-  item: (env: string, id: string) => [env, 'config', 'items', id] as const,
-  history: (env: string, id: string) => [env, 'config', 'items', id, 'history'] as const,
   files: (env: string) => [env, 'config', 'files'] as const,
   fileHistory: (env: string, id: string) => [env, 'config', 'files', id, 'versions'] as const,
   settings: (env: string) => [env, 'config', 'settings'] as const,
-  masterData: (env: string) => [env, 'config', 'master-data'] as const,
   dictionary: (env: string, ns: string) => [env, 'config', 'dictionaries', ns] as const,
 }
 
-export function useConfigLabels(env: string) {
-  return useQuery({
-    queryKey: configKeys.labels(env),
-    queryFn: () => api.get<Listed<ConfigLabel>>(envApi(env, '/config-center/labels')),
-  })
-}
+// ---------- 配置中心 ----------
 
-/** 列表最多返回 200 条（后端上限）；关键字和分组在前端筛。 */
-export function useConfigItems(env: string) {
-  return useQuery({
-    queryKey: configKeys.items(env),
+const itemPath = (env: string, id: string) => envApi(env, `/config-center/items/${enc(id)}`)
+
+export const useConfigItem = (env: string, id: string) =>
+  useQuery({
+    queryKey: [...configCenterKey(env), 'item', id],
+    queryFn: ({ signal }) => api.get<ConfigItem>(itemPath(env, id), { signal }),
+  })
+
+export const useConfigItemHistory = (env: string, id: string, page: number, pageSize: number) =>
+  useQuery({
+    queryKey: [...configCenterKey(env), 'item', id, 'history', page, pageSize],
     queryFn: ({ signal }) =>
-      api.get<Listed<ConfigItem>>(envApi(env, '/config-center/items'), { signal }),
+      api.get<ConfigItemRevisionPage>(itemPath(env, id) + '/history', {
+        query: { page, pageSize },
+        signal,
+      }),
   })
-}
-
-export function useConfigItemHistory(env: string, id: string) {
-  return useQuery({
-    queryKey: configKeys.history(env, id),
-    queryFn: () =>
-      api.get<Listed<ConfigItemRevision>>(envApi(env, `/config-center/items/${enc(id)}/history`)),
-    enabled: !!id,
-  })
-}
 
 export const configApi = {
-  createLabel: (env: string, body: { name: string; description: string }) =>
-    api.post<ConfigLabel>(envApi(env, '/config-center/labels'), body),
+  saveLabel: (env: string, id: string | undefined, body: ConfigLabelInput) =>
+    id
+      ? api.put<ConfigLabel>(envApi(env, `/config-center/labels/${enc(id)}`), body)
+      : api.post<ConfigLabel>(envApi(env, '/config-center/labels'), body),
   deleteLabel: (env: string, id: string) =>
     api.delete<unknown>(envApi(env, `/config-center/labels/${enc(id)}`)),
-  deleteItem: (env: string, id: string) =>
-    api.delete<unknown>(envApi(env, `/config-center/items/${enc(id)}`)),
+  createItem: (env: string, body: ConfigItemInput) =>
+    api.post<ConfigItem>(envApi(env, '/config-center/items'), body),
+  updateItem: (env: string, id: string, body: ConfigItemUpdateRequest) =>
+    api.put<ConfigItem>(itemPath(env, id), body),
+  deleteItem: (env: string, id: string) => api.delete<unknown>(itemPath(env, id)),
+  revealItem: (env: string, id: string) =>
+    api.post<ConfigItemSecret>(itemPath(env, id) + '/reveal'),
+  /** 不带 previewId 只预览，数据不变；带上预览返回的才保存 */
+  saveBatch: (env: string, body: ConfigItemBatchRequest) =>
+    api.post<ConfigItemBatchResult>(envApi(env, '/config-center/items/batch'), body),
 }
 
 // ---------- 配置文件 ----------
@@ -167,101 +133,11 @@ export const k8sManifestApi = {
 
 // ---------- 基础数据 ----------
 
-export interface MasterDataNode {
-  id: string
-  sourceId?: string
-  sourceType: string
-  sourceName: string
-  parentId?: string
-  sourceParentId?: string
-  code?: string
-  description?: string
-  appId?: string
-  updatedBy?: string
-  createDate?: string
-  orphan?: boolean
-  orphanReason?: string
-  childCount?: number
-  referenceCount?: number
-  hostCount?: number
-  ruleCount?: number
-}
-
-export interface MasterDataInput {
-  sourceType: string
-  sourceName: string
-  parentId: string
-  code: string
-  description: string
-}
-
-const MAX_MASTER_DATA_PAGES = 500
-
-/** 沿后端 G03 游标读完本环境全部基础数据，用于跨页构建完整的企业 › 区域 › 安全域树与子节点校验。 */
-export async function readAllMasterData(
-  env: string,
-  signal?: AbortSignal,
-): Promise<Listed<MasterDataNode>> {
-  const path = envApi(env, '/master-data')
-  const all: MasterDataNode[] = []
-  const seenIds = new Set<string>()
-  const seenCursors = new Set<string>()
-  let cursor = ''
-  let total: number | undefined
-  const incomplete = () => new Error(msg.config.masterData.incomplete)
-
-  for (let pageIndex = 0; pageIndex < MAX_MASTER_DATA_PAGES; pageIndex += 1) {
-    const page = cursor
-      ? await api.get<Listed<MasterDataNode>>(path, { signal, query: { cursor } })
-      : await api.get<Listed<MasterDataNode>>(path, { signal })
-    if (
-      !Array.isArray(page?.items) ||
-      (page.total !== undefined &&
-        (!Number.isSafeInteger(page.total) ||
-          page.total < 0 ||
-          (total !== undefined && total !== page.total))) ||
-      (page.nextCursor != null && typeof page.nextCursor !== 'string')
-    )
-      throw incomplete()
-    total ??= page.total
-    for (const row of page.items) {
-      if (
-        !row ||
-        typeof row.id !== 'string' ||
-        !row.id ||
-        seenIds.has(row.id) ||
-        typeof row.sourceName !== 'string' ||
-        typeof row.sourceType !== 'string'
-      )
-        throw incomplete()
-      seenIds.add(row.id)
-      all.push(row)
-    }
-    const next = page.nextCursor?.trim()
-    if (!next) {
-      if (total !== undefined && all.length !== total) throw incomplete()
-      return { items: all, total: all.length }
-    }
-    if (!page.items.length || seenCursors.has(next)) throw incomplete()
-    seenCursors.add(next)
-    cursor = next
-  }
-  throw incomplete()
-}
-
-export function useMasterData(env: string, enabled = true) {
-  return useQuery({
-    queryKey: configKeys.masterData(env),
-    queryFn: ({ signal }) => readAllMasterData(env, signal),
-    enabled: !!env && enabled,
-  })
-}
-
 export const masterDataApi = {
-  create: (env: string, body: MasterDataInput) =>
-    api.post<MasterDataNode>(envApi(env, '/master-data'), body),
+  create: (env: string, body: MasterDataCreateRequest) =>
+    api.post<MasterDataItem>(envApi(env, '/master-data'), body),
   update: (env: string, id: string, body: MasterDataInput) =>
-    api.put<MasterDataNode>(envApi(env, `/master-data/${enc(id)}`), body),
+    api.put<MasterDataItem>(envApi(env, `/master-data/${enc(id)}`), body),
   remove: (env: string, id: string) => api.delete<unknown>(envApi(env, `/master-data/${enc(id)}`)),
 }
 

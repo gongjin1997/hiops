@@ -1,7 +1,7 @@
 package host
 
 import (
-	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 )
@@ -84,7 +84,7 @@ type ReturnHostUsageRequest struct {
 
 func init() {
 	const base = "/environments/{environment}/hosts"
-	c := catalog.NewContract("cmdb_host_manage_v1", CreateHostRequest{}, UpdateHostRequest{}, AssignHostsRequest{}, HostsLifecycleRequest{},
+	c := envapi.NewContract("cmdb_host_manage_v1", CreateHostRequest{}, UpdateHostRequest{}, AssignHostsRequest{}, HostsLifecycleRequest{},
 		HostBatchResult{}, UpdateHostLifecycleRequest{}, CreateHostUsageRequest{}, ReturnHostUsageRequest{}, HostAssetView{},
 		DeleteHostsRequest{}, DeleteHostsResult{}, HostListResult{}, HostUsageList{})
 	retryKey := []map[string]any{{"name": httpx.IdempotencyKeyHeader, "in": "header", "required": false,

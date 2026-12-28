@@ -10,7 +10,6 @@ import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId
 import { formatTime } from '@/lib/format'
 import { errorText, useAction } from '@/lib/query/action'
 import { useApiStep } from '../apiStep/useApiStep'
-import { useConfigUpdates } from '../configUpdates'
 import { hostIssues, stepBlocked } from '../hostOperations/validate'
 import { hostAction } from '../hostOperations/declarations'
 import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
@@ -119,13 +118,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
   }, [query.data, initialized])
 
   const readOnly = !canWrite || !!query.data?.readOnly
-  const configState = useConfigUpdates(
-    env,
-    steps,
-    JSON.stringify(['template', id, version]),
-    stepTypes.isError ? undefined : stepTypes.data,
-    readOnly,
-  )
   const apiState = useApiStep({
     env,
     steps,
@@ -253,11 +245,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     if (save.isError) save.reset()
   }
 
-  const draftIssues = () => [
-    ...configState.validate(params, false),
-    ...apiState.validate(params),
-    ...issues(),
-  ]
+  const draftIssues = () => [...apiState.validate(params), ...issues()]
   const showIssues = (errors: FieldError[]) => {
     if (save.isError) save.reset()
     setStepErrors(errors)
@@ -393,10 +381,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
               <Button
                 variant="outline"
                 onClick={openBranch}
-                disabled={
-                  busy ||
-                  (!readOnly && (configState.unavailable || configState.busy || !!apiState.warning))
-                }
+                disabled={busy || (!readOnly && !!apiState.warning)}
               >
                 {L.branch}
               </Button>
@@ -448,11 +433,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             </>
           ) : (
             !readOnly && (
-              <Button
-                disabled={configState.unavailable || configState.busy || !!apiState.warning}
-                loading={save.isPending}
-                onClick={handleSave}
-              >
+              <Button disabled={!!apiState.warning} loading={save.isPending} onClick={handleSave}>
                 {E.save}
               </Button>
             )
@@ -469,7 +450,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         {!readOnly && tab !== 'steps' && apiState.warning && (
           <Notice type="warning">{apiState.warning}</Notice>
         )}
-        {!readOnly && configState.warning && <Notice type="warning">{configState.warning}</Notice>}
         {apiState.hasApi &&
           save.isError &&
           !(
@@ -749,7 +729,6 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             }
             steps={steps}
             params={params}
-            configState={configState}
             apiState={apiState}
             readOnly={readOnly || busy}
             errors={isApiError(save.error) ? save.error.fieldErrors : stepErrors}

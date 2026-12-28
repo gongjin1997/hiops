@@ -20,11 +20,12 @@ import {
   Status,
 } from '@/kit'
 import { normalizeEnvClass, envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { useMasterData } from '@/lib/query/config'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { useParams } from '@/lib/router'
-import { useHost, useMasterData, useTopology } from '../api'
+import { useHost, useTopology } from '../api'
 import { useHostWriteAccess } from '../hostForms'
 import M from '../hostMessages.json'
 import { History } from '../hosts/detail/History'

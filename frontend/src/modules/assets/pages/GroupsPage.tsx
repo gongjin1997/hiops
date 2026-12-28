@@ -1,4 +1,5 @@
 // 动态分组（页面设计「动态分组」，列表模式）：按条件圈定主机，成员每次现算。
+import { useMasterData } from '@/lib/query/config'
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
 import { ChannelTags } from '@/domain/HostPicker/ChannelTags'
@@ -32,7 +33,6 @@ import {
   type Host,
   useDynamicGroups,
   useHosts,
-  useMasterData,
   useTopology,
 } from '../api'
 import { conditionChoices, conditionKind, conditionText } from '../definitions/conditions'

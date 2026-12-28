@@ -1,29 +1,28 @@
 // 区域规则归到哪里：规则里存编号，页面写名称。
 import { KindName } from '@/kit'
 import type { Kind } from '@/lib/kind'
-import type { MasterDataItem, RegionRule, TopologyNode } from '../api'
-import { masterPlaces, masterValue, type Place, topologyPlaces, topologyValue } from '../places'
+import type { MasterDataItem } from '@/api/schema'
+import type { RegionRule, TopologyNode } from '../api'
+import { masterPlaces, type Place, topologyPlaces, topologyValue } from '../places'
 
 export interface Targets {
   regions: Place[]
   zones: Place[]
   nodes: Place[]
-  master?: MasterDataItem[]
   topology?: TopologyNode[]
 }
 
 export const ruleTargets = (master?: MasterDataItem[], topology?: TopologyNode[]): Targets => ({
   regions: masterPlaces(master, 'region'),
-  zones: masterPlaces(master, 'zone'),
+  zones: masterPlaces(master, 'security_domain'),
   nodes: topologyPlaces(topology),
-  master,
   topology,
 })
 
-/** 早先的规则存的是名称；能对上的换成编号，对不上的原样留着。 */
+/** 业务节点存的是名称时，能对上的换成编号，对不上的原样留着。 */
 export const targetValues = (rule: RegionRule | undefined, at: Targets) => ({
-  targetRegion: masterValue(at.master, rule?.targetRegion),
-  targetSecurityZone: masterValue(at.master, rule?.targetSecurityZone),
+  targetRegion: rule?.targetRegion,
+  targetSecurityZone: rule?.targetSecurityZone,
   targetTopologyNode: topologyValue(at.topology, rule?.targetTopologyNode),
 })
 

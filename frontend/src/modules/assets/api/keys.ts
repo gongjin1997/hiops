@@ -9,7 +9,6 @@ export const assetKeys = {
   hostRequests: (env: string, id: string) => [env, 'assets', 'hosts', id, 'requests'] as const,
   history: (env: string, id: string) => [env, 'assets', 'history', id] as const,
   topology: (env: string) => [env, 'assets', 'topology'] as const,
-  masterData: (env: string) => [env, 'assets', 'master-data'] as const,
   regionRules: (env: string) => [env, 'assets', 'region-rules'] as const,
   processes: (env: string) => [env, 'assets', 'processes'] as const,
   groups: groupListKey,

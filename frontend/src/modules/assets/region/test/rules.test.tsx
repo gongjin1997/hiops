@@ -88,7 +88,7 @@ it('新建：空行原样提交，服务端报的“第几项”就是输入框�
   })
 })
 
-it('编辑旧规则时，存的是名称的归类目标换成编号', async () => {
+it('编辑规则时，存的是业务节点名称的换成编号', async () => {
   const { writes } = mount(WRITE, {
     '/region-rules': list([
       { ...rule, targetRegion: undefined, targetSecurityZone: 'z', targetTopologyNode: '模块' },
@@ -100,7 +100,7 @@ it('编辑旧规则时，存的是名称的归类目标换成编号', async () =
   save(form)
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0]!.body).toMatchObject({
-    targetSecurityZone: 'zone-in',
+    targetSecurityZone: 'z',
     targetTopologyNode: 'l',
     labels: { env: 'prod' },
   })

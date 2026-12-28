@@ -506,8 +506,8 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 	}
 	want := []string{
 		"audit_platform_logs", "cmdb_association_types", "cmdb_associations", "cmdb_instances",
-		"cmdb_model_columns", "cmdb_model_groups", "cmdb_models", "cmdb_topology_levels", "cmdb_topology_nodes",
-		"config_master_data", "env_environments", "env_storages",
+		"cmdb_model_columns", "cmdb_model_groups", "cmdb_models", "cmdb_topology_levels",
+		"env_environments", "env_storages",
 		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
 	}
 	if !slices.Equal(filled, want) {

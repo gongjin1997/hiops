@@ -16,6 +16,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
+import { useMasterData } from '@/lib/query/config'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction } from '@/lib/query/action'
 import {
@@ -23,7 +24,6 @@ import {
   deleteRegionRule,
   type RegionRule,
   saveRegionRule,
-  useMasterData,
   useRegionRules,
   useTopology,
 } from '../api'

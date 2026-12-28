@@ -87,7 +87,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			if keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
 				continue
 			}
-			ready, err := configupdate.Available(ctx, envDB, envID, appID)
+			ready, err := configupdate.Available(ctx, envDB)
 			if err != nil {
 				return nil, err
 			}

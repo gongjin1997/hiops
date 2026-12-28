@@ -3,7 +3,6 @@ import type { stackValues } from '../parameters'
 import M from './messages.json'
 
 export type Mode = 'template' | 'global' | 'labels'
-export type Label = { id: string; name: string }
 export type Preview = { revision: string; items: Map<string, StackParameterItem> }
 
 export const readPreview = (raw: StackParameterPreview): Preview => ({

@@ -12,7 +12,9 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -20,7 +22,7 @@ import (
 )
 
 // API 提供区域规则接口。
-type API struct{ catalog.API }
+type API struct{ envapi.API }
 
 const missingRule = "区域规则不存在"
 
@@ -32,7 +34,7 @@ type CMDBRegionReclassifyRequest struct {
 }
 
 func init() {
-	c := catalog.NewContract("cmdb_region_rules_v1", RegionRuleInput{}, RegionRule{}, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
+	c := envapi.NewContract("cmdb_region_rules_v1", RegionRuleInput{}, RegionRule{}, CMDBRegionReclassifyRequest{}, ReclassifyReport{})
 	_, props := c.Schema("RegionRuleInput")
 	for field, kind := range map[string]string{"id": "string", "priority": "integer", "enabled": "boolean"} {
 		props[field].(map[string]any)["type"] = []string{kind, "null"}
@@ -79,23 +81,26 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 }
 
 // checkTargets 环境启用了基础数据时，目标必须是其中的一个，并换成它的编号。
-func (r *RegionRule) checkTargets(master catalog.MasterData) error {
+func (r *RegionRule) checkTargets(master masterdata.Data) error {
 	var fields httpx.FieldErrors
 	for _, target := range []struct {
 		field, label, level string
 		value               *string
 	}{
-		{"targetRegion", "目标区域", catalog.LevelRegion, &r.TargetRegion},
-		{"targetSecurityZone", "目标安全域", catalog.LevelZone, &r.TargetSecurityZone},
+		{"targetRegion", "目标区域", masterdata.Region, &r.TargetRegion},
+		{"targetSecurityZone", "目标安全域", masterdata.Zone, &r.TargetSecurityZone},
 	} {
-		if *target.value == "" || !master.Has(target.level) {
+		if *target.value == "" || master.Count(target.level) == 0 {
 			continue
 		}
 		if node := master.Find(target.level, *target.value); node != nil {
-			*target.value = node.SourceID
+			*target.value = node.ID
 		} else {
 			fields.Add(target.field, target.label+"在基础数据中不存在或不唯一")
 		}
+	}
+	if zone := master.Find(masterdata.Zone, r.TargetSecurityZone); zone != nil && r.TargetRegion != "" && zone.ParentID != r.TargetRegion {
+		fields.Add("targetSecurityZone", "目标安全域不在目标区域里")
 	}
 	return fields.Err()
 }
@@ -136,7 +141,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, statement, action stri
 	}
 	ctx := r.Context()
 	if scope.Write(w, r, missingRule, func(tx *sql.Tx) error {
-		master, err := catalog.LoadMasterData(ctx, tx, scope.App)
+		master, err := masterdata.Load(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -150,7 +155,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, statement, action stri
 			cidrs, patterns, labels, rule.TargetRegion, rule.TargetSecurityZone, rule.TargetTopologyNode, rule.Description, scope.Actor.ID))
 		var duplicate *pq.Error
 		if errors.As(err, &duplicate) && duplicate.Code == "23505" {
-			return catalog.NewRejected(http.StatusConflict, "规则编号已存在")
+			return httpx.Reject(http.StatusConflict, "规则编号已存在")
 		}
 		if err != nil {
 			return err
@@ -220,7 +225,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 		if err != nil {
 			return err
 		}
-		master, err := catalog.LoadMasterData(ctx, tx, scope.App)
+		master, err := masterdata.Load(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -254,7 +259,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, preview bool) {
 }
 
 // names 给出报告里用到的区域、安全域、业务节点的名称。
-func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report ReclassifyReport, master catalog.MasterData) (map[string]string, error) {
+func names(ctx context.Context, tx *sql.Tx, scope envapi.Scope, report ReclassifyReport, master masterdata.Data) (map[string]string, error) {
 	nodes, err := topology.Load(ctx, tx, scope.Env, scope.App)
 	if err != nil {
 		return nil, err
@@ -262,11 +267,11 @@ func names(ctx context.Context, tx *sql.Tx, scope catalog.Scope, report Reclassi
 	out := map[string]string{}
 	for _, item := range report.Items {
 		for _, side := range []map[string]string{item.Before, item.After} {
-			if node := master.Find(catalog.LevelRegion, side["region_code"]); node != nil {
-				out[side["region_code"]] = node.SourceName
+			if node := master.Find(masterdata.Region, side["region_code"]); node != nil {
+				out[side["region_code"]] = node.Name
 			}
-			if node := master.Find(catalog.LevelZone, side["security_area"]); node != nil {
-				out[side["security_area"]] = node.SourceName
+			if node := master.Find(masterdata.Zone, side["security_area"]); node != nil {
+				out[side["security_area"]] = node.Name
 			}
 			if node, ok := nodes.Find(side["topology_node"]); ok {
 				out[side["topology_node"]] = node.Name

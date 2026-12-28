@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -18,7 +19,7 @@ import (
 
 // tree 改动业务拓扑。改之前锁住目录，再查一遍环境和权限：排队期间环境可能停用，成员可能被移走。
 // 旧版的嵌套节点只读，不转换也不改写。
-type tree struct{ catalog.Scope }
+type tree struct{ envapi.Scope }
 
 func (t tree) write(w http.ResponseWriter, r *http.Request, change func(*sql.Tx) error) bool {
 	return t.Write(w, r, "拓扑节点不存在", func(tx *sql.Tx) error {
@@ -31,21 +32,21 @@ func (t tree) write(w http.ResponseWriter, r *http.Request, change func(*sql.Tx)
 			return err
 		}
 		if !bound || t.App == "" || t.App == catalog.SystemApp {
-			return catalog.NewRejected(http.StatusNotFound, "环境不可用")
+			return httpx.Reject(http.StatusNotFound, "环境不可用")
 		}
 		decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: t.Actor.ID, EnvID: t.Env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermCMDBAssetWrite})
 		if err != nil {
 			return err
 		}
 		if !decision.Allowed {
-			return catalog.NewRejected(http.StatusForbidden, "没有维护业务拓扑的权限")
+			return httpx.Reject(http.StatusForbidden, "没有维护业务拓扑的权限")
 		}
 		return change(tx)
 	})
 }
 
 func conflict(code, message string) error {
-	return catalog.Blocked{Gate: "topology", Code: code, Message: message}
+	return envapi.Blocked{Gate: "topology", Code: code, Message: message}
 }
 
 func badParent(message string) error {

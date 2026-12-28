@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
@@ -116,7 +117,7 @@ type HostUsageList struct {
 
 // usageChange 是一次登记或者归还。request 为空时是登记。
 type usageChange struct {
-	catalog.Scope
+	envapi.Scope
 	host, request string
 	in            CreateHostUsageRequest
 	reason        string // 归还原因
@@ -211,7 +212,7 @@ func (a API) changeUsage(w http.ResponseWriter, r *http.Request, status int, rea
 			err = commit()
 		}
 		if err != nil {
-			catalog.StoreError(w, err)
+			httpx.StoreError(w, err)
 			return
 		}
 		httpx.WriteJSON(w, status, record)

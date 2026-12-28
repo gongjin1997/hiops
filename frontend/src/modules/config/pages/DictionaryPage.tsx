@@ -456,7 +456,7 @@ function CategoryModal({
       onClose={onClose}
       onSubmit={() => form.submit()}
       submitting={save.isPending}
-      submitText={msg.config.itemForm.create}
+      submitText={msg.config.create}
       error={save.error ? errorText(save.error) : undefined}
       dirty={dirty}
     >

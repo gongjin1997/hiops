@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/masterdata"
 )
 
 // placement 是规则给主机定的一处归属。values 里的字段一起改，或者一起不改：
@@ -19,22 +20,22 @@ type placement struct {
 
 // placements 算出一条规则会把主机放到哪里。环境启用了基础数据、规则指向的节点却找不到时，
 // 那一处不动，不把主机放进不存在的区域。
-func (r *RegionRule) placements(master catalog.MasterData) []placement {
+func (r *RegionRule) placements(master masterdata.Data) []placement {
 	var region, zone map[string]any
 	if r.TargetRegion != "" {
-		if node := master.Find(catalog.LevelRegion, r.TargetRegion); node != nil {
-			region = master.RegionFields(node)
-		} else if !master.Has(catalog.LevelRegion) {
+		if node := master.Find(masterdata.Region, r.TargetRegion); node != nil {
+			region = masterdata.RegionFields(node)
+		} else if master.Count(masterdata.Region) == 0 {
 			region = map[string]any{"region_code": r.TargetRegion}
 		}
 	}
 	if r.TargetSecurityZone != "" {
-		if node := master.Find(catalog.LevelZone, r.TargetSecurityZone); node != nil {
-			zone = master.ZoneFields(node)
-			if parent := master.Find(catalog.LevelRegion, node.RegionID); parent != nil && r.TargetRegion == "" {
-				region = master.RegionFields(parent)
+		if node := master.Find(masterdata.Zone, r.TargetSecurityZone); node != nil {
+			zone = masterdata.ZoneFields(node)
+			if r.TargetRegion == "" {
+				region = masterdata.RegionFields(master.Find(masterdata.Region, node.ParentID))
 			}
-		} else if !master.Has(catalog.LevelZone) {
+		} else if master.Count(masterdata.Zone) == 0 {
 			zone = map[string]any{"security_area": r.TargetSecurityZone, "security_area_code": r.TargetSecurityZone}
 		}
 	}
@@ -53,7 +54,7 @@ func (r *RegionRule) placements(master catalog.MasterData) []placement {
 
 // place 把主机放到规则指定的地方。人工填过的归属不动，除非 overwrite。
 // 返回改了哪几处、因为人工填过而跳过了哪几处。
-func (r *RegionRule) place(host catalog.Doc, master catalog.MasterData, overwrite bool, now time.Time) (changed, skipped []string, dirty bool) {
+func (r *RegionRule) place(host catalog.Doc, master masterdata.Data, overwrite bool, now time.Time) (changed, skipped []string, dirty bool) {
 	for _, to := range r.placements(master) {
 		keys := slices.Collect(maps.Keys(to.values))
 		differs := host.Str(to.field) != to.values[to.field]
@@ -89,7 +90,7 @@ func ApplyTo(ctx context.Context, tx *sql.Tx, env string, host catalog.Doc, now 
 	if rule == nil {
 		return false, nil
 	}
-	master, err := catalog.LoadMasterData(ctx, tx, host.Str("appid"))
+	master, err := masterdata.Load(ctx, tx)
 	if err != nil {
 		return false, err
 	}
@@ -129,7 +130,7 @@ func belongs(host catalog.Doc) map[string]string {
 
 // Reclassify 按规则重新归类一批主机。预览和应用走的是同一段计算，传进来的主机不会被改，
 // 归属变了的主机以新的副本返回。
-func Reclassify(hosts []catalog.Doc, rules []RegionRule, master catalog.MasterData, includeManual bool, now time.Time) (ReclassifyReport, []catalog.Doc) {
+func Reclassify(hosts []catalog.Doc, rules []RegionRule, master masterdata.Data, includeManual bool, now time.Time) (ReclassifyReport, []catalog.Doc) {
 	report := ReclassifyReport{Preview: true, TotalHosts: len(hosts), Items: make([]ReclassifyHostDiff, 0, len(hosts)), Names: map[string]string{}}
 	var moved []catalog.Doc
 	for _, original := range hosts {

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/sheet"
 	"hiops/internal/store"
@@ -107,7 +108,7 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 type processImporter struct {
 	ctx    context.Context
 	tx     *sql.Tx
-	scope  catalog.Scope
+	scope  envapi.Scope
 	book   hostBook
 	byID   map[string]storedProcess
 	byName map[string][]string
@@ -138,7 +139,7 @@ func (in *processImporter) save(row sheet.Row) (out sheet.Outcome, err error) {
 		return out, &fields
 	}
 	if earlier := in.rows[id]; earlier > 0 {
-		return out, catalog.NewRejected(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一条进程，请只留一行", earlier))
+		return out, httpx.Reject(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一条进程，请只留一行", earlier))
 	}
 	now := sheet.Values{}
 	if exists {
@@ -153,7 +154,7 @@ func (in *processImporter) save(row sheet.Row) (out sheet.Outcome, err error) {
 	if err != nil {
 		return out, err
 	}
-	next, _ := readProcess(body, in.scope.Stamp(id))
+	next, _ := readProcess(body, catalog.NewMeta(in.scope, id))
 	if body.Errors.Any() {
 		return out, &body.Errors
 	}

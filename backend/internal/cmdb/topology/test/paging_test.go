@@ -177,29 +177,11 @@ func TestTopologyPagingCompatOver200AndIsolationPostgres(t *testing.T) {
 	viewerBeta := createTopoMember(t, platformH, admin, envBeta.ID, "topo-vw-beta", "测试环境只读", "TopoVwBeta!2026b", "read")
 	outsider := createTopoMember(t, platformH, admin, "", "topo-outsider", "无权限账号", "TopoOut!2026c", "")
 
-	// 1. Legacy compatibility on fresh env: idle group preserved, nextCursor omitted.
+	// 1. A new environment has no topology.
 	var initPage topologyPageEnvelope
 	initRaw := doTopoJSON(t, pagedMux, http.MethodGet, "/api/v1/environments/main/cmdb/topology", nil, viewerMain, http.StatusOK, &initPage)
-	if strings.Contains(string(initRaw), `"nextCursor"`) {
-		t.Fatalf("expected nextCursor omitted when total <= 200, got %s", string(initRaw))
-	}
-	if initPage.Total != len(initPage.Items) || initPage.Total < 1 {
-		t.Fatalf("unexpected fresh topology page: total=%d len=%d", initPage.Total, len(initPage.Items))
-	}
-	foundIdle := false
-	for _, it := range initPage.Items {
-		if it["objName"] == "空闲分组" {
-			foundIdle = true
-			if it["name"] != "空闲分组" || it["objId"] != "m_tenant" || it["appid"] != "cmdb_system" {
-				t.Fatalf("idle group legacy fields broken: %#v", it)
-			}
-			if _, hasOrphan := it["orphan"]; hasOrphan {
-				t.Fatalf("idle root group must not be marked orphan: %#v", it)
-			}
-		}
-	}
-	if !foundIdle {
-		t.Fatalf("expected seeded idle group in fresh env topology")
+	if strings.Contains(string(initRaw), `"nextCursor"`) || initPage.Total != 0 || len(initPage.Items) != 0 {
+		t.Fatalf("unexpected fresh topology page: %s", initRaw)
 	}
 
 	// 2. Seed canonical v1 hierarchy + legacy nested child tree + legacy parent_id + stale orphan + foreign appid rows.

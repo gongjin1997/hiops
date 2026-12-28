@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Canonical /api/v1 error codes (方案 3.4, P5-01).
@@ -75,6 +77,41 @@ func (f *FieldErrors) Add(field, message string) {
 		return
 	}
 	f.items = append(f.items, FieldError{Field: field, Message: message})
+}
+
+// Line 去掉首尾空白，检查一行文字：不能含控制字符，不能超过 limit 个字符。
+func (f *FieldErrors) Line(field, label, value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if strings.IndexFunc(value, unicode.IsControl) >= 0 {
+		f.Add(field, label+"不能包含换行等控制字符")
+	} else if utf8.RuneCountInString(value) > limit {
+		f.Add(field, fmt.Sprintf("%s不能超过 %d 个字符", label, limit))
+	}
+	return value
+}
+
+// Name 和 Line 一样，但必须填写。
+func (f *FieldErrors) Name(field, label, value string, limit int) string {
+	if value = f.Line(field, label, value, limit); value == "" {
+		f.Add(field, "请填写"+label)
+	}
+	return value
+}
+
+// Note 去掉首尾空白，检查一段可以换行的说明。
+func (f *FieldErrors) Note(field, label, value string, limit int) string {
+	value = strings.TrimSpace(value)
+	if strings.ContainsRune(value, 0) {
+		f.Add(field, label+"不能包含空字符")
+	} else if utf8.RuneCountInString(value) > limit {
+		f.Add(field, fmt.Sprintf("%s不能超过 %d 个字符", label, limit))
+	}
+	return value
+}
+
+// OneField 是只有一个字段出错时的错误。
+func OneField(field, message string) error {
+	return &FieldErrors{items: []FieldError{{Field: field, Message: message}}}
 }
 
 // Any reports whether at least one field error has been recorded.

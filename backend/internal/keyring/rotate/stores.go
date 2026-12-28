@@ -31,7 +31,6 @@ type sealedColumn struct {
 	extra []string                            // more columns the owner is built from
 	owner func(env string, c []string) string // c: the key, then the extra columns, as text
 	text  *textForm                           // nil: the value is bytea
-	set   string                              // assignment that stores the new value $1; default: value = $1
 }
 
 // textForm is how a sealed value is written in a text column.
@@ -113,9 +112,8 @@ var sealedColumns = []sealedColumn{
 		owner: func(_ string, c []string) string { return parameter.SecretOwner(c[1], c[2], c[3], c[4]) },
 	},
 	{
-		name: "config_items.payload", env: true, table: "config_items", id: []string{"id"}, value: "payload->>'secretEncB64'", text: plainText,
+		name: "config_items.secret", env: true, table: "config_items", id: []string{"id"}, value: "secret",
 		owner: func(env string, c []string) string { return configcenter.ItemSecretOwner(env, c[0]) },
-		set:   "payload = jsonb_set(payload, '{secretEncB64}', to_jsonb($1::text))",
 	},
 	{
 		name: "config_file_revisions.contents", env: true, table: "config_file_revisions", id: []string{"file_id", "revision"}, value: "contents",

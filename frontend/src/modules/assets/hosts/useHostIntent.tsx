@@ -1,8 +1,9 @@
 // 点了某台主机的某个操作：打开对应的表单或确认框。
 // 打开以后主机又变了（别人改过、已退役、登记变了），表单锁住并说明，不拿旧内容提交。
+import type { MasterDataItem } from '@/api/schema'
 import { type ReactNode, useEffect, useState } from 'react'
 import { ConfirmProvider } from '@/kit'
-import type { Host, MasterDataItem, TopologyNode } from '../api'
+import type { Host, TopologyNode } from '../api'
 import { HostActionModal } from '../hostForms'
 import type { HostIntent } from './hostActions'
 import { HostDrawer } from './HostDrawer'

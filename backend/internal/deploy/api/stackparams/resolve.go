@@ -74,8 +74,8 @@ func stabilize(ctx context.Context, tx *sql.Tx, labels bool) error {
 }
 
 type sources struct {
-	Labels   []configcenter.StackLabel
-	Values   []configcenter.StackValue
+	Labels   []configcenter.Label
+	Values   []configcenter.LabelValue
 	Global   bool
 	Defaults []parameter.StackDefault
 }
@@ -104,7 +104,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 				return s, err
 			}
 		}
-		s.Labels, s.Values, err = configcenter.ReadStackLabels(ctx, tx, b.App, b.Env, b.Request.ConfigLabelIDs, keys)
+		s.Labels, s.Values, err = configcenter.ReadLabels(ctx, tx, b.Request.ConfigLabelIDs, keys)
 		return s, err
 	}
 	// The environment row is already held FOR SHARE by templateScope.begin
@@ -146,21 +146,9 @@ func normalize(kind, value string) (string, bool) {
 	return "", false
 }
 
-// hostNames reads a stored host list: the rows of a configuration item, or
-// names separated by commas, semicolons or spaces.
-func hostNames(value string) any {
-	if !strings.HasPrefix(strings.TrimSpace(value), "[") {
-		return strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' || r == ' ' })
-	}
-	var rows []struct{ HostName string }
-	if json.Unmarshal([]byte(value), &rows) != nil {
-		return nil
-	}
-	names := make([]string, len(rows))
-	for i, row := range rows {
-		names[i] = row.HostName
-	}
-	return names
+// hostNames splits a stored host list: names separated by commas, semicolons or spaces.
+func hostNames(value string) []string {
+	return strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' || r == ' ' })
 }
 
 const (
@@ -210,7 +198,7 @@ func (b Binding) resolve(ctx context.Context, tx *sql.Tx, defs []Definition, loc
 		return out, err
 	}
 	labels := map[string]string{}
-	matches := map[string][]configcenter.StackValue{}
+	matches := map[string][]configcenter.LabelValue{}
 	globals := map[string]parameter.StackDefault{}
 	for _, l := range s.Labels {
 		labels[l.ID] = l.Name
@@ -233,14 +221,10 @@ func (b Binding) resolve(ctx context.Context, tx *sql.Tx, defs []Definition, loc
 		case len(rows) > 1:
 			item.block(conflict)
 		case len(rows) == 1:
-			x := rows[0]
-			if !x.Value.Valid || labels[x.Label] == "" || !(d.Kind == "string" && x.Kind == "string" || d.Kind == "host" && x.Kind == "hosts") {
-				item.block(invalidSource)
-			} else {
-				item.set("label", x.Value.String)
-				if item.Issue == "" {
-					item.LabelID, item.LabelName = x.Label, labels[x.Label]
-				}
+			if x := rows[0]; x.Sensitive {
+				item.block(protectedSource)
+			} else if item.set("label", x.Value); item.Issue == "" {
+				item.LabelID, item.LabelName = x.LabelID, labels[x.LabelID]
 			}
 		case hasGlobal:
 			if !g.Value.Valid {

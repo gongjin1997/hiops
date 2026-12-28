@@ -4,7 +4,7 @@ import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import type { DeployTemplate } from '../api'
-import { readPreview, type Label, type Mode, type Preview } from './model'
+import { readPreview, type Mode, type Preview } from './model'
 import M from './messages.json'
 
 type Failure = { message: string; fields: string[] }
@@ -32,7 +32,7 @@ export function useStackSources(
   const config = permissions.includes('config.item:read')
   const global = permissions.includes('delivery.param:read')
   const [mode, setMode] = useState<Mode>(global ? 'global' : 'template')
-  const [labels, setLabels] = useState<Label[]>([])
+  const [labels, setLabels] = useState<string[]>([])
   const [attempt, refresh] = useState(0)
   const [locked, setLocked] = useState<string>()
   const [reply, setReply] = useState<Reply>()
@@ -47,7 +47,7 @@ export function useStackSources(
       templateId: template.id,
       templateVersion: template.version,
       templateRevision: template.revision,
-      configLabelIds: mode === 'global' ? [] : labels.map((l) => l.id),
+      configLabelIds: mode === 'global' ? [] : labels,
       manualKeys: JSON.parse(keys),
     }
   }, [template, enabled, permitted, empty, locked, mode, labels, keys])
@@ -106,7 +106,7 @@ export function useStackSources(
       setLabels([])
       if (locked !== M.changed) setLocked(undefined)
     },
-    changeLabels: (next: Label[]) => {
+    changeLabels: (next: string[]) => {
       if (locked !== M.changed) setLocked(undefined)
       setLabels(next)
     },
@@ -117,10 +117,6 @@ export function useStackSources(
     reject: (error: unknown) => {
       if (enabled && isApiError(error) && [401, 403, 404, 409].includes(error.status))
         setLocked(failure(error).message)
-    },
-    denyLabels: () => {
-      setLabels([])
-      setLocked(M.denied)
     },
   }
 }

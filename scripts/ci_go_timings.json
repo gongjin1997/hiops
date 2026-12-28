@@ -16,7 +16,7 @@
     "hiops/internal/cmdb/host/test": 17,
     "hiops/internal/cmdb/test": 8,
     "hiops/internal/conf/test": 0,
-    "hiops/internal/configcenter/masterdata/test": 4,
+    "hiops/internal/cmdb/masterdata/test": 4,
     "hiops/internal/configcenter/test": 93,
     "hiops/internal/delivery/k8s/test": 36,
     "hiops/internal/delivery/parameter/test": 7,

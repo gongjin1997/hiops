@@ -1,13 +1,8 @@
 import { msg } from '@/i18n'
-import {
-  masterLevel,
-  type Host,
-  type MasterDataItem,
-  type TopologyBranch,
-  type TopologyNode,
-} from './api'
+import type { MasterDataItem } from '@/api/schema'
+import { type Host, type TopologyBranch, type TopologyNode } from './api'
 import M from './treeMessages.json'
-import { levelKind, masterKind } from './places'
+import { levelKind, masterKinds } from './places'
 import { type TreeItem } from '@/kit'
 
 export type TreeKind = 'business' | 'resource'
@@ -33,17 +28,13 @@ const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '')
 const T = msg.assets.topology
 
 export function levelName(item: AssetNode) {
-  const resource = item.resource
-  if (resource)
-    return resource.sourceType === 'account'
-      ? M.account
-      : T.resource.levels[masterLevel(resource.sourceType)]
+  if (item.resource) return msg.config.masterData.levels[item.resource.level]
   if (!item.level) return T.business.noLevel
   const kind = levelKind(item.level)
   return T.business.levels[item.level] || (kind === 'other' ? item.level : msg.kinds[kind])
 }
 
-// 同名的节点不能靠名称确定唯一归属。保留原始记录 ID 和旧 sourceId / instId 的独立索引。
+// 同名的节点不能靠名称确定唯一归属。保留原始记录 ID 和旧 instId 的独立索引。
 function index() {
   const records = new Map<string, AssetNode | null>()
   return {
@@ -68,8 +59,6 @@ export function assetTree(
     [UNASSIGNED, loose],
   ])
   const ids = index()
-  const regions = index()
-  const zones = index()
   const parents = new Map<AssetNode, string>()
   const nodes: AssetNode[] = []
 
@@ -107,26 +96,15 @@ export function assetTree(
     }
   } else {
     for (const row of resources) {
-      const label =
-        str(row.sourceName) ||
-        str(row.code) ||
-        str(row.sourceObj?.data) ||
-        str(row.sourceId) ||
-        row.id
-      const item = node('res:' + encodeURIComponent(row.id), label)
+      const item = node('res:' + encodeURIComponent(row.id), row.name)
       item.resource = row
-      item.kind = masterKind(row.sourceType)
-      item.keywords = [str(row.code), str(row.sourceObj?.data)].join(' ')
-      item.description = str(row.description) || undefined
+      item.kind = masterKinds[row.level]
+      item.keywords = row.code
+      item.description = row.description || undefined
       nodes.push(item)
       byKey.set(item.key, item)
-      ids.add(row.sourceId, item)
       ids.add(row.id, item)
-      const level = masterLevel(row.sourceType)
-      if (level === 'region') regions.add(label, item)
-      if (level === 'zone') zones.add(label, item)
-      const parent = str(row.sourceParentId) || str(row.parentId)
-      if (parent && parent !== 'default') parents.set(item, parent)
+      if (row.parentId) parents.set(item, row.parentId)
     }
   }
   for (const [item, parent] of parents) {
@@ -181,19 +159,13 @@ export function assetTree(
       if (host.topologyNodeId) attach(ids.get(host.topologyNodeId))
       else if (host.businessGroup) conflict = true
     } else {
-      if (host.enterpriseId) attach(ids.get(host.enterpriseId))
-      attach(host.regionId ? ids.get(host.regionId) : regions.get(host.regionName))
-      attach(host.securityZoneId ? ids.get(host.securityZoneId) : zones.get(host.securityZoneName))
+      for (const id of [host.enterpriseId, host.regionId, host.securityZoneId]) attach(ids.get(id))
     }
     // 缺少可见节点并不表示主机未归入任何分组。
     const hasReference =
       kind === 'business'
         ? host.topologyNodeId || host.businessGroup
-        : host.enterpriseId ||
-          host.regionId ||
-          host.regionName ||
-          host.securityZoneId ||
-          host.securityZoneName
+        : host.enterpriseId || host.regionId || host.securityZoneId
     if (!targets.size) {
       if (conflict) ambiguous = true
       if (conflict || !hasReference) loose.hostIds.add(host.id)

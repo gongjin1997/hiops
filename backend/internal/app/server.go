@@ -16,9 +16,9 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/cmdb"
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/region"
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/configcenter"
@@ -33,6 +33,7 @@ import (
 	"hiops/internal/deploy/apicall"
 	depstack "hiops/internal/deploy/stack"
 	"hiops/internal/deploy/stackops"
+	"hiops/internal/envapi"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/flow"
@@ -659,7 +660,7 @@ func (s *Server) SiteService() *site.Service {
 				if err != nil {
 					return nil, err
 				}
-				return definition.GroupHosts(ctx, catalog.Scope{Env: envID, App: target.LegacyAppID(), DB: target.DB})
+				return definition.GroupHosts(ctx, envapi.Scope{Env: envID, App: target.LegacyAppID(), DB: target.DB})
 			},
 		})
 		root.siteSvc.OnSitePlanSaved = func(ctx context.Context, envID, product, versionID string, bindings []site.ServiceBinding, actorID string) {
@@ -952,18 +953,15 @@ func (s *Server) buildHandler() http.Handler {
 		}
 		return target.DB, target.LegacyAppID(), nil
 	}
-	assets := catalog.API{Routes: s.routes, ProjectAuth: iamSvc.Project, OpenEnvDB: openEnvDB}
+	assets := envapi.API{Routes: s.routes, ProjectAuth: iamSvc.Project, OpenEnvDB: openEnvDB, Tag: "cmdb"}
 	host.API{API: assets}.Register(m)
 	topology.API{API: assets}.Register(m)
 	region.API{API: assets}.Register(m)
 	definition.API{API: assets}.Register(m)
-	configcenter.V1API{
-		ControlDB:     s.DB,
-		CredentialKey: s.options.Delivery.CredentialKey,
-		Routes:        s.routes,
-		ProjectAuth:   iamSvc.Project,
-		OpenEnvDB:     openEnvDB,
-	}.RegisterRoutes(m)
+	masterdata.API{API: assets}.Register(m)
+	configs := assets
+	configs.Tag = "config"
+	configcenter.API{API: configs, CredentialKey: s.options.Delivery.CredentialKey}.Register(m)
 	inspect.NewService(inspect.Options{
 		ControlDB:   s.DB,
 		Routes:      s.routes,

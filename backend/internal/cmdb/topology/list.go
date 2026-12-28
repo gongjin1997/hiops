@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 )
 
@@ -74,7 +75,7 @@ func queryValues(raw string, names ...string) (values map[string]string, bad map
 	return values, bad
 }
 
-func parsePage(s catalog.Scope, raw string) (pageQuery, *httpx.FieldErrors) {
+func parsePage(s envapi.Scope, raw string) (pageQuery, *httpx.FieldErrors) {
 	var fields httpx.FieldErrors
 	values, bad := queryValues(raw, "q", "limit", "cursor")
 	q := pageQuery{limit: defaultPageLimit, cursor: cursor{

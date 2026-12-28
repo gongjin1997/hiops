@@ -13,13 +13,14 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
 )
 
 // change 在一个事务里改主机：先拿锁、复核权限，再执行 do。
-func change(w http.ResponseWriter, r *http.Request, scope catalog.Scope, do func(*sql.Tx) error) bool {
+func change(w http.ResponseWriter, r *http.Request, scope envapi.Scope, do func(*sql.Tx) error) bool {
 	return scope.Write(w, r, missingHost, func(tx *sql.Tx) error {
 		if err := admit(r, tx, scope); err != nil {
 			return err
@@ -30,7 +31,7 @@ func change(w http.ResponseWriter, r *http.Request, scope catalog.Scope, do func
 
 // admit 让改主机的请求排队：发布、退役、删除、登记使用拿的是同一把锁。等到锁以后重新查环境、
 // 成员和登录状态，不用排队之前看到的结果。
-func admit(r *http.Request, tx *sql.Tx, scope catalog.Scope) error {
+func admit(r *http.Request, tx *sql.Tx, scope envapi.Scope) error {
 	ctx, actor := r.Context(), scope.Actor
 	if err := store.LockReleaseProject(ctx, tx, scope.Env); err != nil {
 		return err
@@ -114,7 +115,7 @@ func lockHosts(ctx context.Context, tx *sql.Tx, app string, ids []string) ([]cat
 		if len(ids) == 1 {
 			return nil, sql.ErrNoRows
 		}
-		return nil, catalog.NewRejected(http.StatusNotFound, fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重试", missing))
+		return nil, httpx.Reject(http.StatusNotFound, fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重试", missing))
 	}
 	return hosts, nil
 }
@@ -160,7 +161,7 @@ func eachHost(hosts []catalog.Doc, undone string, do func(catalog.Doc) error) er
 }
 
 // move 把主机改成 status，返回有没有变。已退役改成别的状态就是恢复。
-func move(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc, status, reason string) (bool, error) {
+func move(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc, status, reason string) (bool, error) {
 	from := catalog.NormalizeHostLifecycle(host.Str("lifecycle_status"))
 	wasRetired, retire := catalog.IsHostDocRetired(host), status == catalog.HostLifecycleRetired
 	if retire && !wasRetired {
@@ -302,7 +303,7 @@ func (a API) batchDelete(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func remove(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc) error {
+func remove(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc) error {
 	blocked, err := busyReason(ctx, tx, scope.Env, host, "删除")
 	if err != nil {
 		return err

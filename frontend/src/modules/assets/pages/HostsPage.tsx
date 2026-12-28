@@ -40,7 +40,7 @@ import { HostDrawer } from '../hosts/HostDrawer'
 import { HostHexView } from '../hosts/HostHexView'
 import { useHostBatch } from '../hosts/useHostBatch'
 import { useHostIntent } from '../hosts/useHostIntent'
-import { levelKind, masterPlaces, masterValue } from '../places'
+import { levelKind, masterPlaces } from '../places'
 import { useNodeActions } from '../topology/useNodeActions'
 import { AssetSidebar, useAssetTree } from '../sections/AssetSidebar'
 import { EnrollDrawer } from '../sections/EnrollDrawer'
@@ -84,13 +84,13 @@ function EnvironmentHosts({ env }: { env: string }) {
       if (bad && !abnormal(classify(h).state)) return false
       if (channel && h.channelType !== channel) return false
       if (lifecycle && h.lifecycleStatus !== lifecycle) return false
-      if (region && masterValue(master, h.regionId) !== masterValue(master, region)) return false
+      if (region && h.regionId !== region) return false
       return (
         !terms.length ||
         terms.some((t) => h.hostName.toLowerCase().includes(t) || h.address.includes(t))
       )
     })
-  }, [scoped, list.q, list.filters, bad, classify, master])
+  }, [scoped, list.q, list.filters, bad, classify])
 
   const [selected, setSelected] = useState<Key[]>([])
   useEffect(() => {

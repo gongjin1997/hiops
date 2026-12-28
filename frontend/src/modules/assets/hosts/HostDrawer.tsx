@@ -1,4 +1,5 @@
 // 添加、编辑主机。编辑只提交改过的字段；接入了 hiops-agent 或还在规划里的主机，名称和 IP 不能改。
+import type { MasterDataItem } from '@/api/schema'
 import { msg } from '@/i18n'
 import { Form, FormDrawer, FormSection, Input, Notice, Select, Textarea } from '@/kit'
 import {
@@ -7,12 +8,11 @@ import {
   type Host,
   type HostInput,
   type HostPatch,
-  type MasterDataItem,
   type TopologyNode,
 } from '../api'
 import { useHostWrite } from '../hostForms'
 import M from '../hostMessages.json'
-import { masterPlaces, masterValue, topologyPlaces } from '../places'
+import { masterPlaces, topologyPlaces } from '../places'
 import { isValidIpAddress } from '../util'
 import { labelLines, readLabels } from './labels'
 
@@ -32,13 +32,13 @@ interface Values {
 
 export const hasChannel = (h: Host) => !!h.goNodeId
 
-function initialValues(host: Host | undefined, master: MasterDataItem[] | undefined): Values {
+function initialValues(host: Host | undefined): Values {
   if (!host) return { hostName: '', address: '', lifecycleStatus: 'active' }
   return {
     hostName: host.hostName,
     address: host.address,
-    regionId: masterValue(master, host.regionId),
-    securityZoneId: masterValue(master, host.securityZoneId),
+    regionId: host.regionId || undefined,
+    securityZoneId: host.securityZoneId || undefined,
     topologyNodeId: host.topologyNodeId || undefined,
     labels: labelLines(host.labels),
     description: host.description ?? '',
@@ -81,7 +81,7 @@ export function HostDrawer({
   onClose: () => void
 }) {
   const [form] = Form.useForm<Values>()
-  const initial = initialValues(host, master)
+  const initial = initialValues(host)
   const locked = !!host && hasChannel(host)
   const save = useHostWrite(
     env,
@@ -183,7 +183,7 @@ export function HostDrawer({
             clearable
             searchable
             placeholder={F.auto}
-            options={masterPlaces(master, 'zone')}
+            options={masterPlaces(master, 'security_domain')}
           />
         </Form.Item>
         <FormSection>{F.more}</FormSection>

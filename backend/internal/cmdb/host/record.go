@@ -11,7 +11,9 @@ import (
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/hostref"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/region"
+	"hiops/internal/httpx"
 )
 
 const hostTaken = "主机名或 IP 地址在当前环境已存在"
@@ -43,15 +45,15 @@ func otherHost(ctx context.Context, q catalog.Reader, app, name, address, self s
 func SaveManagedHost(ctx context.Context, tx *sql.Tx, project, app, actor string, in catalog.Doc) (catalog.Doc, error) {
 	name, address := in.Str("host_name"), in.Str("host_innerip")
 	if net.ParseIP(address) == nil {
-		return nil, catalog.Invalid("主机 IP 地址无效")
+		return nil, httpx.Reject(http.StatusUnprocessableEntity, "主机 IP 地址无效")
 	}
 	if name == "" || catalog.JavaLength(name) > maxHostName || !catalog.HostNamePattern.MatchString(name) {
-		return nil, catalog.Invalid("主机名只能由字母、数字、点、下划线和短横线组成，不能超过 32 个字符")
+		return nil, httpx.Reject(http.StatusUnprocessableEntity, "主机名只能由字母、数字、点、下划线和短横线组成，不能超过 32 个字符")
 	}
 	if other, err := otherHost(ctx, tx, app, name, address, ""); err != nil {
 		return nil, err
 	} else if other != nil {
-		return nil, catalog.NewRejected(http.StatusConflict, hostTaken)
+		return nil, httpx.Reject(http.StatusConflict, hostTaken)
 	}
 	in["id"], in["appid"], in["revision"] = catalog.NewID(true), app, hostRevision(in)
 	if in.Str("lifecycle_status") == "" {
@@ -80,7 +82,7 @@ func SaveManagedHost(ctx context.Context, tx *sql.Tx, project, app, actor string
 }
 
 func normalize(ctx context.Context, tx *sql.Tx, app string, host catalog.Doc) error {
-	master, err := catalog.LoadMasterData(ctx, tx, app)
+	master, err := masterdata.Load(ctx, tx)
 	if err == nil {
 		master.Normalize(host)
 	}

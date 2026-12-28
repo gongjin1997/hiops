@@ -16,6 +16,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
 
 	"github.com/xuri/excelize/v2"
@@ -74,9 +75,8 @@ func TestP610DualSpaceDictionaryXLSXDimensionRedactionAndParentUpdatePostgres(t 
 	base := fmt.Sprintf("/api/v1/environments/%s/dictionaries", envID)
 	envDB := h.EnvDB()
 
-	viewer, viewerID := loginCandidateUser(t, h, "p610-dict-viewer")
-	operator, operatorID := loginCandidateUser(t, h, "p610-dict-oper")
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envID, viewerID), map[string]any{"level": "read"}, http.StatusOK, nil)
+	viewer := assettest.Member(t, h, "p610-dict-viewer", "read")
+	operator, operatorID := assettest.Login(t, h, "p610-dict-oper")
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envID, operatorID), map[string]any{"level": "operate"}, http.StatusOK, nil)
 
 	const secretMarker = "P610_DICT_SECRET_CIPHER_DO_NOT_LEAK"

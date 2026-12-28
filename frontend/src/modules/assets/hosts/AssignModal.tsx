@@ -1,17 +1,11 @@
 // 批量归类：把勾选的主机放到同一个业务节点、区域或安全域。只改勾上的那几项。
+import type { MasterDataItem } from '@/api/schema'
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import { useAction } from '@/lib/query/action'
 import { errorContent, Field, FormModal, Select } from '@/kit'
-import {
-  assetKeys,
-  assignHosts,
-  type Host,
-  type HostAssignment,
-  type MasterDataItem,
-  type TopologyNode,
-} from '../api'
+import { assetKeys, assignHosts, type Host, type HostAssignment, type TopologyNode } from '../api'
 import { masterPlaces, topologyPlaces } from '../places'
 
 const T = msg.assets.hosts.assign
@@ -57,7 +51,12 @@ export function AssignModal({
   const rows = [
     { key: 'topologyNodeId', label: T.node, options: topologyPlaces(topology), clear: T.clearNode },
     { key: 'regionId', label: T.region, options: masterPlaces(master, 'region'), clear: T.auto },
-    { key: 'securityZoneId', label: T.zone, options: masterPlaces(master, 'zone'), clear: T.auto },
+    {
+      key: 'securityZoneId',
+      label: T.zone,
+      options: masterPlaces(master, 'security_domain'),
+      clear: T.auto,
+    },
   ] as const
   return (
     <FormModal

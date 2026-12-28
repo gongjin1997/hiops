@@ -8,7 +8,6 @@ import (
 const (
 	processCatalog     = "cmdb_process_t"
 	hostProcessCatalog = "cmdb_host_process_t"
-	bizCatalog         = "cmdb_biz_group_t"
 )
 
 func CatalogLockKey(app string) string { return "cmdb-catalog:" + app }

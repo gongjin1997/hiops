@@ -1,4 +1,5 @@
 // 勾选主机以后的操作。服务端整批成功或整批不动；有一台不行时，原因留在确认框里。
+import type { MasterDataItem } from '@/api/schema'
 import { type ReactNode, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { msg } from '@/i18n'
@@ -11,7 +12,6 @@ import {
   setHostsLifecycle,
   type Host,
   type HostLifecycle,
-  type MasterDataItem,
   type TopologyNode,
 } from '../api'
 import { AssignModal } from './AssignModal'

@@ -11,7 +11,9 @@ import (
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 )
@@ -71,7 +73,7 @@ type builtin struct {
 type tally struct {
 	hosts, processes int
 	nodes            topology.Directory
-	master           catalog.MasterData
+	master           masterdata.Data
 }
 
 // 内置模型的字段和关系按系统实际记录的写，不用初始化数据里的旧字段表：那里有不少从没存过的字段。
@@ -92,9 +94,9 @@ var builtins = map[string]builtin{
 	"m_biz":    layer("business", "业务拓扑的最上层。", CMDBModelRelation{"m_set", "包含集群"}),
 	"m_set":    layer("cluster", "业务下面的一组模块。", CMDBModelRelation{"m_biz", "属于业务"}, CMDBModelRelation{"m_module", "包含模块"}),
 	"m_module": layer("module", "业务拓扑的最下层。", CMDBModelRelation{"m_set", "属于集群"}),
-	"m_tenant": place(catalog.LevelTenant, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
-	"m_region": place(catalog.LevelRegion, "基础数据里的区域，主机按它归类。", CMDBModelRelation{"m_tenant", "属于企业"}, CMDBModelRelation{"m_security_area", "包含安全域"}),
-	"m_security_area": place(catalog.LevelZone, "基础数据里的安全域，主机按它归类。", CMDBModelRelation{"m_region", "属于区域"},
+	"m_tenant": place(masterdata.Enterprise, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
+	"m_region": place(masterdata.Region, "基础数据里的区域，主机按它归类。", CMDBModelRelation{"m_tenant", "属于企业"}, CMDBModelRelation{"m_security_area", "包含安全域"}),
+	"m_security_area": place(masterdata.Zone, "基础数据里的安全域，主机按它归类。", CMDBModelRelation{"m_region", "属于区域"},
 		CMDBModelRelation{"m_host", "包含主机"}),
 }
 
@@ -109,16 +111,8 @@ func layer(level, description string, relations ...CMDBModelRelation) builtin {
 func place(level, description string, relations ...CMDBModelRelation) builtin {
 	return builtin{
 		description: description, relations: relations,
-		fields: []CMDBModelField{{"sourceName", "名称", "显示名称"}, {"code", "编码", "对接外部系统用的编码"}, {"parentId", "上级", "上一级的编号"}},
-		count: func(t tally) int {
-			n := 0
-			for _, node := range t.master {
-				if node.Level == level {
-					n++
-				}
-			}
-			return n
-		},
+		fields: fieldsOf(masterdata.MasterDataCreateRequest{}, "name", "code", "parentId", "description"),
+		count:  func(t tally) int { return t.master.Count(level) },
 	}
 }
 
@@ -155,7 +149,7 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, catalog.MaxBodyBytes, false)
+	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
 	if !ok {
 		return
 	}
@@ -171,7 +165,7 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if !body.OK(w) {
 		return
 	}
-	result := CMDBModelResult{CMDBModelRequest: in, UniqueID: in.Code, Meta: scope.Stamp(id)}
+	result := CMDBModelResult{CMDBModelRequest: in, UniqueID: in.Code, Meta: catalog.NewMeta(scope, id)}
 	if scope.Write(w, r, modelKind.missing(), func(tx *sql.Tx) error {
 		ctx := r.Context()
 		if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
@@ -212,7 +206,7 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out CMDBModelList, err error) {
+func modelPage(ctx context.Context, scope envapi.Scope, size, offset int) (out CMDBModelList, err error) {
 	docs, total, err := modelKind.rows(ctx, scope.DB, scope, visibleModel, size, offset)
 	if err != nil {
 		return out, err
@@ -250,7 +244,7 @@ func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out 
 	return out, nil
 }
 
-func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
+func count(ctx context.Context, scope envapi.Scope) (t tally, err error) {
 	if err = scope.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_instances WHERE kind=$2 AND payload->>'appid'=$1),
  (SELECT count(*) FROM `+processes.table+` WHERE `+processes.where()+` AND `+catalog.Visible("payload", "$1")+`)`, scope.App, catalog.HostKind).Scan(&t.hosts, &t.processes); err != nil {
 		return t, err
@@ -258,12 +252,12 @@ func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
 	if t.nodes, err = topology.Load(ctx, scope.DB, scope.Env, scope.App); err != nil {
 		return t, err
 	}
-	t.master, err = catalog.LoadMasterData(ctx, scope.DB, scope.App)
+	t.master, err = masterdata.Load(ctx, scope.DB)
 	return t, err
 }
 
 // loadModelGroups 读旧版的模型分组名称，环境自己改过名的优先。
-func loadModelGroups(ctx context.Context, scope catalog.Scope) (map[string]string, error) {
+func loadModelGroups(ctx context.Context, scope envapi.Scope) (map[string]string, error) {
 	names := map[string]string{}
 	rows, err := scope.DB.QueryContext(ctx, `SELECT COALESCE(NULLIF(payload->>'uniqueId',''),payload->>'code',''),COALESCE(NULLIF(payload->>'groupName',''),payload->>'name','')
  FROM cmdb_model_groups WHERE COALESCE(payload->>'appid','') IN ('','`+catalog.SystemApp+`',$1) ORDER BY (payload->>'appid'=$1) NULLS FIRST,seq`, scope.App)

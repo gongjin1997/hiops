@@ -12,8 +12,10 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/region"
 	"hiops/internal/cmdb/topology"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 )
 
@@ -33,18 +35,18 @@ type placement struct {
 	belonging
 	places
 	regionFields, zoneFields map[string]any
-	zoneNode                 *catalog.MasterDataNode
+	zoneNode                 *masterdata.Node
 	nodeID                   string
 }
 
 // places 是基础数据和业务拓扑，用来核对归属。
 type places struct {
-	master   catalog.MasterData
+	master   masterdata.Data
 	topology topology.Directory
 }
 
-func loadPlaces(ctx context.Context, q catalog.Reader, scope catalog.Scope) (p places, err error) {
-	if p.master, err = catalog.LoadMasterData(ctx, q, scope.App); err == nil {
+func loadPlaces(ctx context.Context, q catalog.Reader, scope envapi.Scope) (p places, err error) {
+	if p.master, err = masterdata.Load(ctx, q); err == nil {
 		p.topology, err = topology.Load(ctx, q, scope.Env, scope.App)
 	}
 	return p, err
@@ -53,30 +55,30 @@ func loadPlaces(ctx context.Context, q catalog.Reader, scope catalog.Scope) (p p
 func (b belonging) resolve(in places) (placement, error) {
 	p := placement{belonging: b, places: in}
 	var fields httpx.FieldErrors
-	var region *catalog.MasterDataNode
+	var region *masterdata.Node
 	if b.region != nil && *b.region != "" {
-		if region = p.master.Find(catalog.LevelRegion, *b.region); region != nil {
-			p.regionFields = p.master.RegionFields(region)
-		} else if p.master.Has(catalog.LevelRegion) {
+		if region = p.master.Find(masterdata.Region, *b.region); region != nil {
+			p.regionFields = masterdata.RegionFields(region)
+		} else if p.master.Count(masterdata.Region) > 0 {
 			fields.Add("regionId", "区域在基础数据中不存在")
 		} else {
 			p.regionFields = map[string]any{"region_code": *b.region}
 		}
 	}
 	if b.zone != nil && *b.zone != "" {
-		p.zoneNode = p.master.Find(catalog.LevelZone, *b.zone)
+		p.zoneNode = p.master.Find(masterdata.Zone, *b.zone)
 		if p.zoneNode == nil && region != nil {
-			p.zoneNode = p.master.FindIn(region.SourceID, *b.zone)
+			p.zoneNode = p.master.FindIn(region.ID, *b.zone)
 		}
 		switch {
-		case p.zoneNode == nil && p.master.Has(catalog.LevelZone):
+		case p.zoneNode == nil && p.master.Count(masterdata.Zone) > 0:
 			fields.Add("securityZoneId", "安全域在基础数据中不存在")
 		case p.zoneNode == nil:
 			p.zoneFields = map[string]any{"group_id": *b.zone, "security_area": *b.zone}
-		case region != nil && p.zoneNode.RegionID != "" && p.zoneNode.RegionID != region.SourceID:
+		case region != nil && p.zoneNode.ParentID != region.ID:
 			fields.Add("securityZoneId", "安全域不在所选区域里")
 		default:
-			p.zoneFields = p.master.ZoneFields(p.zoneNode)
+			p.zoneFields = masterdata.ZoneFields(p.zoneNode)
 		}
 	}
 	if b.node != nil && *b.node != "" {
@@ -104,18 +106,16 @@ func (p placement) put(host catalog.Doc, now time.Time) {
 		catalog.RecordHostFieldSources(host, slices.Collect(maps.Keys(values)), catalog.FieldSourceManual, now)
 	}
 	if p.region != nil {
-		replace(catalog.RegionKeys, p.regionFields)
-		old := p.master.Find(catalog.LevelZone, cmp.Or(host.Str("security_area_id"), host.Str("group_id")))
-		if p.zone == nil && old != nil && *p.region != "" && old.RegionID != host.Str("region_id") {
-			replace(catalog.ZoneKeys, nil)
+		replace(masterdata.RegionKeys, p.regionFields)
+		old := p.master.Find(masterdata.Zone, cmp.Or(host.Str("security_area_id"), host.Str("group_id")))
+		if p.zone == nil && old != nil && *p.region != "" && old.ParentID != host.Str("region_id") {
+			replace(masterdata.ZoneKeys, nil)
 		}
 	}
 	if p.zone != nil {
-		replace(catalog.ZoneKeys, p.zoneFields)
+		replace(masterdata.ZoneKeys, p.zoneFields)
 		if p.zoneNode != nil && p.regionFields == nil {
-			if parent := p.master.Find(catalog.LevelRegion, p.zoneNode.RegionID); parent != nil {
-				replace(catalog.RegionKeys, p.master.RegionFields(parent))
-			}
+			replace(masterdata.RegionKeys, masterdata.RegionFields(p.master.Find(masterdata.Region, p.zoneNode.ParentID)))
 		}
 	}
 	if p.node != nil {
@@ -190,7 +190,7 @@ func readEdit(body *httpx.JSONObject, create bool) edit {
 }
 
 // create 登记一台主机。group 是对应不到节点的业务分组文字，没有时为空。
-func (e edit) create(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at places, lifecycle, group string) (catalog.Doc, error) {
+func (e edit) create(ctx context.Context, tx *sql.Tx, scope envapi.Scope, at places, lifecycle, group string) (catalog.Doc, error) {
 	place, err := e.to.resolve(at)
 	if err != nil {
 		return nil, err
@@ -209,7 +209,7 @@ func (e edit) create(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at pl
 }
 
 // apply 改一台已经锁住的主机并保存。
-func (e edit) apply(ctx context.Context, tx *sql.Tx, scope catalog.Scope, at places, host catalog.Doc) error {
+func (e edit) apply(ctx context.Context, tx *sql.Tx, scope envapi.Scope, at places, host catalog.Doc) error {
 	if catalog.IsHostDocRetired(host) {
 		return httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
 	}
@@ -321,7 +321,7 @@ func differences(before, after catalog.Doc) map[string]any {
 
 // rename 改主机名和 IP。已经接入 hiops-agent 的主机不能改：节点靠名称和地址认主机，改了就对不上。
 // 写进部署规划的主机不能改名，规划里记的是主机名。
-func rename(ctx context.Context, tx *sql.Tx, scope catalog.Scope, host catalog.Doc, name, address *string) (bool, error) {
+func rename(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc, name, address *string) (bool, error) {
 	newName, newAddress := host.Str("host_name"), host.Str("host_innerip")
 	if name != nil {
 		newName = *name

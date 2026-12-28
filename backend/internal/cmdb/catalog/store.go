@@ -37,8 +37,6 @@ func TableForKind(kind string) (table string, hasKindCol bool) {
 		return "cmdb_associations", false
 	case TopologyKind:
 		return "cmdb_topology_levels", false
-	case bizCatalog:
-		return "cmdb_topology_nodes", false
 	case "cmdb_dynamic_group_t":
 		return "cmdb_dynamic_groups", false
 	case processCatalog, hostProcessCatalog:

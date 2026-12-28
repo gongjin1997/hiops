@@ -48,31 +48,20 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	// 1. Single Master Data Source & Deletion Protection (方案 6.13)
 	// =========================================================================
 	const masterData = "/api/v1/environments/main/master-data"
-	metaSave := func(name, typ, code, parentID string) string {
+	metaSave := func(name, code, parentID string) string {
 		t.Helper()
 		var out struct{ ID string }
-		identityRequest(t, h, "POST", masterData, map[string]any{"sourceName": name, "sourceType": typ, "code": code, "parentId": parentID}, admin, 201, &out)
+		identityRequest(t, h, "POST", masterData, map[string]any{"name": name, "code": code, "parentId": parentID}, admin, 201, &out)
 		if out.ID == "" {
 			t.Fatalf("missing master data id for %s", name)
 		}
 		return out.ID
 	}
-	entID := metaSave("汉得集团", "enterprise", "hand-ent", "")
-	regID := metaSave("华东一区", "region", "cn-east-1", entID)
-	zoneID := metaSave("生产核心域", "security_domain", "prod-core", regID)
+	entID := metaSave("汉得集团", "hand-ent", "")
+	regID := metaSave("华东一区", "cn-east-1", entID)
+	zoneID := metaSave("生产核心域", "prod-core", regID)
 
-	// The table of the removed push to the CMDB is dropped.
-	var pushExists bool
-	if err := db.QueryRow(`SELECT to_regclass('legacy_cmdb_push') IS NOT NULL`).Scan(&pushExists); err != nil || pushExists {
-		t.Fatalf("expected legacy_cmdb_push to be dropped, exists=%v err=%v", pushExists, err)
-	}
-
-	// CMDB reads enterprise/region/security_domain directly from master data with 0 CMDB copies.
-	var cmdbCopies int
-	if err := envDB.QueryRow(`SELECT count(*) FROM cmdb_instances WHERE kind IN ('cmdb_m_tenant_t','cmdb_m_region_t','cmdb_m_security_area_t')`).Scan(&cmdbCopies); err != nil || cmdbCopies != 0 {
-		t.Fatalf("expected 0 CMDB master-data copies, got %d (%v)", cmdbCopies, err)
-	}
-	// Region rule directly references master-data sourceIds (resolving code or ID).
+	// A region rule names its targets by code or id and stores the id.
 	var ruleResp map[string]any
 	identityRequest(t, h, "POST", "/api/v1/environments/main/region-rules", map[string]any{
 		"name":               "核心生产归类规则",
@@ -83,7 +72,7 @@ func TestHostAssetAggregationMasterDataAndRetireGuards(t *testing.T) {
 	}, admin, 201, &ruleResp)
 	ruleID, _ := ruleResp["id"].(string)
 	if ruleResp["targetRegion"] != regID || ruleResp["targetSecurityZone"] != zoneID {
-		t.Fatalf("expected region rule to store canonical master-data sourceIds (%s, %s), got %+v", regID, zoneID, ruleResp)
+		t.Fatalf("expected region rule to store the master-data ids (%s, %s), got %+v", regID, zoneID, ruleResp)
 	}
 
 	// Create host via unified /api/v1/environments/main/hosts -> auto-classified to master-data IDs.

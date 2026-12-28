@@ -4,11 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"net/http"
 	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/region"
+	"hiops/internal/httpx"
 )
 
 type assetScanTarget struct {
@@ -18,7 +20,7 @@ type assetScanTarget struct {
 
 func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string) ([]assetScanTarget, error) {
 	if project == "" {
-		return nil, catalog.Invalid("缺少当前环境")
+		return nil, httpx.Reject(http.StatusUnprocessableEntity, "缺少当前环境")
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT h.payload,i.payload->'snapshot'
  FROM cmdb_instances h JOIN cmdb_instances i ON i.kind=$1 AND i.payload->>'appid'=$2
@@ -46,7 +48,7 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string) ([]a
 			return nil, err
 		}
 		if destination.Str("id") == previous {
-			return nil, catalog.Invalid("主机匹配到多个已登记节点")
+			return nil, httpx.Reject(http.StatusUnprocessableEntity, "主机匹配到多个已登记节点")
 		}
 		previous = destination.Str("id")
 		var snapshot agentproto.InventorySnapshot
@@ -56,7 +58,7 @@ func assetScanTargets(ctx context.Context, tx *sql.Tx, project, app string) ([]a
 		targets = append(targets, assetScanTarget{destination, snapshot})
 	}
 	if len(targets) > 10000 {
-		return nil, catalog.Invalid("单次资产复扫的目标过多")
+		return nil, httpx.Reject(http.StatusUnprocessableEntity, "单次资产复扫的目标过多")
 	}
 	return targets, rows.Err()
 }

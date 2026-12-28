@@ -5,9 +5,11 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"net/http"
 
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/collect"
+	"hiops/internal/httpx"
 )
 
 const assetMigrationFlag = "cmdb_margation_flag_t"
@@ -17,12 +19,11 @@ const assetScanJobCatalog = "cmdb_job_entity_t"
 var assetInitialData []byte
 
 // SeedAssetCatalog idempotently seeds built-in CMDB models, groups, fields,
-// association types, associations, business models, scan job catalog, and idle
-// group into the current environment transaction (K01).
+// association types, associations, business models and scan job catalog into the current environment transaction (K01).
 // Returns seeded=true if initialization ran and seeded=false if already done.
 func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor string) (bool, error) {
 	if !catalog.HasText(app) {
-		return false, catalog.Invalid("缺少环境应用标识")
+		return false, httpx.Reject(http.StatusUnprocessableEntity, "缺少环境应用标识")
 	}
 	if !catalog.HasText(actor) {
 		actor = "system"
@@ -75,9 +76,6 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 			}
 		}
 	}
-	if err := seedIdleAssetGroup(ctx, tx); err != nil {
-		return false, err
-	}
 	if err := assignLegacyAccountIDs(ctx, tx, app); err != nil {
 		return false, err
 	}
@@ -98,10 +96,6 @@ func SeedAssetCatalog(ctx context.Context, tx *sql.Tx, project, app, actor strin
 		return false, err
 	}
 	return true, nil
-}
-
-func seedIdleAssetGroup(ctx context.Context, tx *sql.Tx) error {
-	return catalog.SeedIdleMasterDataGroup(ctx, tx)
 }
 
 func assignLegacyAccountIDs(ctx context.Context, tx *sql.Tx, app string) error {

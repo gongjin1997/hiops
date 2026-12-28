@@ -14,9 +14,8 @@ import (
 	"testing"
 
 	"hiops/internal/app"
-	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/masterdata"
 	"hiops/internal/cmdb/region"
-	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
@@ -863,20 +862,14 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 	}
 
 	// 6. Master-data reference resolution & dual-field missing master-data 422 without echo.
-	metaSave := func(name, typ, code, parentID string) string {
+	metaSave := func(name, code, parentID string) string {
 		t.Helper()
-		var out configcenter.MasterDataWriteResponse
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/master-data", configcenter.MasterDataWriteRequest{
-			SourceName: name, SourceType: typ, Code: code, ParentID: parentID,
-		}, http.StatusCreated, &out)
-		if out.SourceID == "" || out.ID != out.SourceID || out.Code != code {
-			t.Fatalf("invalid master data response: %+v", out)
-		}
-		return out.SourceID
+		var out masterdata.MasterDataItem
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/master-data", map[string]any{"name": name, "code": code, "parentId": parentID}, http.StatusCreated, &out)
+		return out.ID
 	}
-	entID := metaSave("测试集团", "enterprise", "test-ent", "default")
-	regID := metaSave("华东一区", "region", "cn-east-master", entID)
-	zoneID := metaSave("生产核心域", "security_domain", "prod-core-master", regID)
+	regID := metaSave("华东一区", "cn-east-master", metaSave("测试集团", "test-ent", ""))
+	zoneID := metaSave("生产核心域", "prod-core-master", regID)
 
 	var masterRule region.RegionRule
 	h.API(http.MethodPost, basePath, map[string]any{
@@ -887,31 +880,7 @@ func TestRegionRulesCreateUpdateG05CompatAndMasterDataPG16(t *testing.T) {
 		"targetSecurityZone": "prod-core-master",
 	}, http.StatusCreated, &masterRule)
 	if masterRule.TargetRegion != regID || masterRule.TargetSecurityZone != zoneID {
-		t.Fatalf("expected canonical master-data sourceIds (%s, %s), got (%s, %s)", regID, zoneID, masterRule.TargetRegion, masterRule.TargetSecurityZone)
-	}
-
-	// Existing records can carry both formats. A new code must not shadow
-	// either historical identifier, even when both are present.
-	envDB := h.EnvDB()
-	appID := h.EnvServer().LegacyAppID()
-	if _, err := envDB.Exec(`INSERT INTO config_master_data(id,payload)
- VALUES ('previous-east',jsonb_build_object('appId',$1::text,'sourceType','region','sourceName','历史区域','sourceObj',jsonb_build_object('data','east-old'),'account_id','east-alt','code','east-new')),
- ('previous-west',jsonb_build_object('appId',$1::text,'sourceType','region','sourceName','历史西区','account_id','west-old','code','west-new'))`, appID); err != nil {
-		t.Fatal(err)
-	}
-	for code, id := range map[string]string{"east-old": "previous-east", "west-old": "previous-west", "cn-east-master": regID} {
-		master, err := catalog.LoadMasterData(t.Context(), envDB, appID)
-		match := master.Find(catalog.LevelRegion, code)
-		if err != nil || match == nil || match.SourceID != id {
-			t.Fatalf("master data code %q did not resolve to %q: %v", code, id, err)
-		}
-	}
-	for _, code := range []string{"east-alt", "east-new", "west-new"} {
-		master, err := catalog.LoadMasterData(t.Context(), envDB, appID)
-		match := master.Find(catalog.LevelRegion, code)
-		if err != nil || match != nil {
-			t.Fatalf("unexpected historical code override: %q", code)
-		}
+		t.Fatalf("expected master-data ids (%s, %s), got (%s, %s)", regID, zoneID, masterRule.TargetRegion, masterRule.TargetSecurityZone)
 	}
 
 	// Both targetRegion and targetSecurityZone missing -> ONE 422 with BOTH fields, ZERO echo, ZERO write!

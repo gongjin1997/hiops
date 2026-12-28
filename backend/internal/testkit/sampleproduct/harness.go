@@ -137,6 +137,9 @@ type ClusterHarness struct {
 	Agents      []*ManagedAgent
 }
 
+// CredentialKey is the key the harness seals credentials with.
+const CredentialKey = "7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c7c"
+
 // NewClusterHarness boots a fresh isolated platform server with a random environment name
 // and enrolls+starts agentCount real hiops-agent OS processes.
 func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
@@ -178,7 +181,7 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 		SoftwarePackageRoot:   pkgRoot,
 		SoftwareStageDir:      stageDir,
 		Delivery: wire.Options{
-			CredentialKey:    strings.Repeat("7c", 32),
+			CredentialKey:    CredentialKey,
 			VersionSourceDir: kitRoot,
 		},
 	})

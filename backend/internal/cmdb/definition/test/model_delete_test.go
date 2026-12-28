@@ -16,11 +16,11 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/envapi"
 	"hiops/internal/testkit/assettest"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit"
@@ -340,7 +340,7 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	run := func(target *sql.DB, app string, openErr error, id string, want int) {
 		t.Helper()
 		mux := http.NewServeMux()
-		definition.API{API: catalog.API{
+		definition.API{API: envapi.API{
 			Routes: httpx.NewRouteRegistry(nil),
 			ProjectAuth: func(w http.ResponseWriter, r *http.Request, role string) (httpx.Actor, bool) {
 				if role != "operator" {

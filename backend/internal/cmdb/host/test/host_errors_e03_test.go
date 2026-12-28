@@ -21,8 +21,8 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/audit"
-	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/host"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -150,7 +150,7 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 	defer db.Close()
 
 	var authDenied bool
-	cfg := host.API{API: catalog.API{
+	cfg := host.API{API: envapi.API{
 		Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, _ string) (httpx.Actor, bool) {
 			if authDenied {
