@@ -1,4 +1,4 @@
-// 主机详情：hiops-agent 按权限显示，旧地址带到新位置，各分区的空状态
+// 主机详情：hiops-agent 按权限显示，无效分区不发请求，各分区的空状态
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
@@ -62,9 +62,11 @@ it('没接入的主机写明并给接入入口；退役的不给', async () => {
   expect(screen.queryByRole('button', { name: P.enroll })).toBeNull()
 })
 
-it('旧的“执行通道”地址带到概览', async () => {
-  const { at } = mount('channels')
-  await waitFor(() => expect(at()).toBe('assets/hosts/h1/overview'))
+it('无效详情分区不读取主机和关联资料', async () => {
+  const { reads } = mount('channels')
+  expect(await screen.findByText(msg.shell.states.notFoundTitle)).toBeTruthy()
+  expect(reads('/hosts/h1')).toBe(0)
+  expect(reads('/cmdb/topology')).toBe(0)
 })
 
 it('没有采集到配置时说明怎么会有，不写成 0', async () => {

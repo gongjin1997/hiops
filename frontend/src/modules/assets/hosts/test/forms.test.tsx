@@ -203,6 +203,7 @@ it('登记使用：用途必填；登记以后详情写明谁在用，可以归�
   expect((await screen.findAllByText('经办人')).length).toBeGreaterThan(1)
   answer('POST /hosts/h1/usage/r1/return', { ...use, state: 'returned' })
   await more(U.giveBack)
+  expect(dialog().getByText(U.giveBackBody)).toBeTruthy()
   submit(U.giveBack)
   await closed()
   expect(writes()[1]).toEqual({

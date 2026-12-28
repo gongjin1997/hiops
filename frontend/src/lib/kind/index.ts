@@ -56,5 +56,3 @@ export const kindOf = (kind: Kind): KindInfo & { label: string } => ({
   ...kinds[kind],
   label: msg.kinds[kind],
 })
-
-export const isKind = (v: string | undefined): v is Kind => !!v && Object.hasOwn(kinds, v)

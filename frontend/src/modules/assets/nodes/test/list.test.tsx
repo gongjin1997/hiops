@@ -55,8 +55,8 @@ it('筛选没有命中时写明原因，点一下恢复全部', async () => {
   expect(await screen.findByText('web-1')).toBeTruthy()
 })
 
-it('旧地址 nodes/agents 带着筛选回到列表', async () => {
-  const { at } = mount('assets/nodes/agents?status=registered', many(8))
+it('直接打开带状态筛选的执行节点列表', async () => {
+  const { at } = mount('assets/nodes?status=registered', many(8))
   expect(await screen.findByText('n-5')).toBeTruthy()
   expect(screen.queryByText('n-0')).toBeNull()
   expect(at()).toBe('assets/nodes?status=registered')

@@ -23,7 +23,7 @@ import { normalizeEnvClass, envHref, useCurrentEnvironment, useRequiredEnvId } f
 import { usePageCrumbs } from '@/lib/page/meta'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { Navigate, useParams } from '@/lib/router'
+import { useParams } from '@/lib/router'
 import { useHost, useMasterData, useTopology } from '../api'
 import { useHostWriteAccess } from '../hostForms'
 import M from '../hostMessages.json'
@@ -43,26 +43,25 @@ type Section = (typeof SECTIONS)[number]
 
 export function HostDetailPage() {
   const env = useRequiredEnvId()
-  const { id = '' } = useParams()
+  const { id = '', section = 'overview' } = useParams()
+  const current = SECTIONS.find((key) => key === section)
+  if (!current) return <NotFound />
   // 换主机就重新开始，不把上一台的表单带过来
-  return <HostDetail key={JSON.stringify([env, id])} env={env} id={id} />
+  return <HostDetail key={JSON.stringify([env, id])} env={env} id={id} current={current} />
 }
 
-function HostDetail({ env, id }: { env: string; id: string }) {
-  const { section = 'overview' } = useParams()
+function HostDetail({ env, id, current }: { env: string; id: string; current: Section }) {
   const { env: environment } = useCurrentEnvironment()
   const query = useHost(env, id)
   const canWrite = useHostWriteAccess(env)
   const topology = useTopology(env)
   const master = useMasterData(env, canWrite)
   const host = query.data
-  const known = SECTIONS.includes(section as Section)
-  const current = section as Section
   const base = envHref(env, `assets/hosts/${enc(id)}`)
 
   usePageCrumbs([
     host && { label: host.hostName, to: `${base}/overview` },
-    known && { label: D.tabs[current] },
+    { label: D.tabs[current] },
   ])
   const intent = useHostIntent({
     env,
@@ -77,9 +76,6 @@ function HostDetail({ env, id }: { env: string; id: string }) {
     [topology.data, host?.topologyNodeId],
   )
 
-  // 接入信息并进了概览，旧地址带过去
-  if (section === 'channels') return <Navigate to={`${base}/overview`} replace />
-  if (!known) return <NotFound />
   if (query.isLoading)
     return (
       <Panel padding="none">

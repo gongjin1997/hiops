@@ -297,7 +297,7 @@ export const assets = {
       registered: '已登记使用',
       returned: '已归还',
       giveBackTitle: (name: string) => `归还 ${name}？`,
-      giveBackBody: '归还后这台主机回到空闲状态，记录保留。',
+      giveBackBody: '归还会结束本次使用登记，保留使用记录。主机的生命周期不变。',
       cols: { user: '使用人', purpose: '用途', state: '状态', updated: '更新时间' },
       records: '使用记录',
       empty: '还没有使用记录',

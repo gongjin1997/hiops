@@ -12,6 +12,7 @@ import { topologyPlaces } from '../places'
 
 const B = msg.assets.topology.business
 const next: Record<string, string> = { business: 'cluster', cluster: 'module' }
+const childLevel = (node?: TopologyNode) => (node ? (next[node.level] ?? 'module') : 'business')
 
 /** 这个节点和它的全部下级：不能移到自己下面。 */
 function subtree(rows: TopologyNode[], id: string) {
@@ -46,7 +47,7 @@ export function NodeEditor({
   const [form] = Form.useForm<TopologyNodeInput>()
   const own = record ? subtree(rows, record.id) : new Set<string>()
   const parents = topologyPlaces(rows).filter((p) => !own.has(p.value))
-  const level = record?.level ?? (parent ? (next[parent.level] ?? 'module') : 'business')
+  const level = record?.level ?? childLevel(parent)
   const levels = Object.entries(B.levels).map(([value, label]) => ({ value, label }))
   if (level && !B.levels[level]) levels.push({ value: level, label: level })
   return (
@@ -85,7 +86,17 @@ export function NodeEditor({
         <Input autoFocus maxLength={64} spellCheck={false} />
       </Form.Item>
       <Form.Item name="parentId" label={B.facts.parent}>
-        <Select clearable searchable placeholder={B.root} options={parents} />
+        <Select
+          clearable
+          searchable
+          placeholder={B.root}
+          options={parents}
+          onChange={(id) => {
+            if (record || form.isFieldTouched('level')) return
+            const value = childLevel(rows.find((row) => row.id === id))
+            form.setFields([{ name: 'level', value, touched: false }])
+          }}
+        />
       </Form.Item>
       <Form.Item name="level" label={B.level}>
         <Select options={levels} />

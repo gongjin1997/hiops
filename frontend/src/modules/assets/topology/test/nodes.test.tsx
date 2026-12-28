@@ -55,6 +55,26 @@ it('在节点下新建：层级自动往下走一层，保存后选中它', asyn
   ])
 })
 
+it('从根节点新建时换上级按新位置推荐层级，手工选择的层级不被覆盖', async () => {
+  const { writes } = mountTree('topology', WRITE, { 'POST /cmdb/topology': { id: 'new' } })
+  await seen('Alpha业务')
+  fireEvent.click(main().getByRole('button', { name: B.add }))
+  const form = await dialog(B.addTitle)
+  const select = async (label: string, choice: string) => {
+    fireEvent.mouseDown(form.getByRole('combobox', { name: label }))
+    fireEvent.click(await screen.findByRole('option', { name: choice }))
+  }
+  await select(B.facts.parent, 'Alpha业务')
+  expect(form.getByText(B.levels.cluster)).toBeTruthy()
+  await select(B.facts.parent, 'Alpha业务 / 集群')
+  expect(form.getByText(B.levels.module)).toBeTruthy()
+  await select(B.level, B.levels.business)
+  await select(B.facts.parent, 'Beta业务')
+  type('name', '自定义层级')
+  fireEvent.click(form.getByRole('button', { name: B.add }))
+  await waitFor(() => expect(writes()[0]?.body).toMatchObject({ parentId: 'b', level: 'business' }))
+})
+
 it('编辑可以换上级，不能选自己和自己的下级；带上打开时看到的名称', async () => {
   const { writes } = mountTree('topology', WRITE, { 'PUT /cmdb/topology/c': { id: 'c' } })
   await menu('集群', B.edit)
