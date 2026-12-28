@@ -84,7 +84,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_files WHERE environment_id=$1 OR (environment_id='' AND appid=$1)`, p).Scan(&configs); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE (environment_id=$1 OR (environment_id='' AND app_id=$1))`, p).Scan(&artifacts); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM software_artifacts WHERE environment_id=$1`, p).Scan(&artifacts); err != nil {
 			return err
 		}
 		return nil

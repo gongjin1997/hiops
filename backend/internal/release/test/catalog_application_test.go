@@ -58,8 +58,8 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 	if _, err = db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','app-a','A'),('main','app-b','B')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,digest,body,storage_kind)
- VALUES('sample','main','main','release','fixture','1',$1,$2,'inline')`, release.ReleaseHash([]byte("data")), []byte("data")); err != nil {
+	if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,digest,body,storage_kind)
+ VALUES('sample','main','release','fixture','1',$1,$2,'inline')`, release.ReleaseHash([]byte("data")), []byte("data")); err != nil {
 		t.Fatal(err)
 	}
 	data := obj{"application": "app-a", "name": "settings", "content": "first"}

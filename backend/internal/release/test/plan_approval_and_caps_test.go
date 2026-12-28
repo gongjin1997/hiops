@@ -126,9 +126,9 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 	artID := store.UID()
 	envDB := h.EnvDB()
 	if _, err := envDB.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,$3,'release','cap-svc','1.0.0','cap-svc.tar.gz','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvID, artDigest, len(payload), payload); err != nil {
+ id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+) VALUES($1,$2,'release','cap-svc','1.0.0','cap-svc.tar.gz','inline',$3,$4,$5,'admin')`,
+		artID, h.EnvID, artDigest, len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 	var cfg struct {

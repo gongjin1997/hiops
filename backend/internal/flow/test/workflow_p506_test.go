@@ -78,9 +78,9 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,$3,'release','flow-svc','1.0.0','flow-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+ id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+) VALUES($1,$2,'release','flow-svc','1.0.0','flow-svc.bin','inline',$3,$4,$5,'admin')`,
+		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 	var cfg struct {

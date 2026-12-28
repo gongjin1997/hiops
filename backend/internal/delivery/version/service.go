@@ -1248,9 +1248,9 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
 			continue
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, digest, size_bytes,
- storage_kind, storage_location, source, created_by, updated_by
-) VALUES($1,$2,$2,'kitting',$3,$4,$5,$6,$7,'local',$8,'ProductVersion',$9,$9)`,
+ id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
+ storage_kind,storage_location,created_by
+ ) VALUES($1,$2,'kitting',$3,$4,$5,$6,$7,'local',$8,$9)`,
 			artID, envID, name, ver, filepath.Base(a.Path), strings.ToLower(a.ChecksumSHA256), a.Size, a.StorageLocation, actorID,
 		); err != nil {
 			return nil, err

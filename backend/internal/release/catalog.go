@@ -683,7 +683,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	items := make([]catalogArtifact, 0)
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,coalesce(octet_length(body),size_bytes),
- created_by,created_at,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
+ created_by,created_at,storage_kind,storage_location,
  CASE WHEN storage_kind='inline' THEN substring(body from 1 for 4097) END
 		FROM software_artifacts WHERE environment_id=$1 AND artifact_type='release' ORDER BY name,version,id`, project)
 		if err != nil {
@@ -816,9 +816,9 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
 		var created time.Time
 		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
-			id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,
-			storage_kind,storage_location,source,body,created_by,updated_by,metadata
-		) VALUES ($1,$2,$2,'release',$3,$4,$5,$6,$7,$8,$9,'Release',$10,$11,$11,
+ id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
+ storage_kind,storage_location,body,created_by,metadata
+ ) VALUES ($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,$11,
 			jsonb_build_object('distributionText',$12::boolean,'distributionMtime',$13::bigint)) RETURNING created_at`,
 			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID, upload.text, upload.modified).Scan(&created)
 		if err == nil {
@@ -853,8 +853,8 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var size int64
 	var body []byte
 	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT filename,digest,coalesce(storage_kind,'inline'),coalesce(storage_location,''),
- coalesce(octet_length(body),size_bytes,0),CASE WHEN coalesce(storage_kind,'inline')='inline' THEN body END
+		return tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,
+ coalesce(octet_length(body),size_bytes),CASE WHEN storage_kind='inline' THEN body END
  FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type='release'`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
 	})

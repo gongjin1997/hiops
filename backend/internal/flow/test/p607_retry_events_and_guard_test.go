@@ -49,9 +49,9 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,$3,'release','p607-svc','1.0.0','p607-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+ id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+) VALUES($1,$2,'release','p607-svc','1.0.0','p607-svc.bin','inline',$3,$4,$5,'admin')`,
+		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 	var cfg struct {
@@ -306,9 +306,9 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,$3,'release','enc-svc','1.0.0','enc-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+ id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+) VALUES($1,$2,'release','enc-svc','1.0.0','enc-svc.bin','inline',$3,$4,$5,'admin')`,
+		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 
@@ -517,9 +517,9 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 	sum := sha256.Sum256(payload)
 	artID := store.UID()
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,$3,'release','sup-svc','1.0.0','sup-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+ id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
+) VALUES($1,$2,'release','sup-svc','1.0.0','sup-svc.bin','inline',$3,$4,$5,'admin')`,
+		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 	var cfg struct {

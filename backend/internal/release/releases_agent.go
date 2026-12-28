@@ -402,9 +402,9 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	if err == nil {
 		defer readTx.Rollback()
 		err = store.WithEnvironmentTablesIfScoped(ctx, readTx, agent.Project, func() error {
-			return readTx.QueryRowContext(ctx, `SELECT coalesce(storage_kind,'inline'), coalesce(storage_location,''),
+			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,
  CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
- lower(coalesce(digest,'')), CASE WHEN storage_kind='inline' THEN body ELSE NULL END
+ lower(digest), CASE WHEN storage_kind='inline' THEN body END
  FROM software_artifacts WHERE id=$1 AND environment_id=$2 AND artifact_type IN ('release','kitting')`, artifact, agent.Project).
 				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		})

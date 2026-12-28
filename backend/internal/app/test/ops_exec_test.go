@@ -641,8 +641,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	execSQL(`INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
  VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
- VALUES('exec-art-1','main','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline','inline://exec-art-1','Release',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
+	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
+ VALUES('exec-art-1','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline','inline://exec-art-1',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
 	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
  VALUES('exec-cfg-1','main','main','staging','billing.conf','release',1),
        ('exec-cfg-prod','main','main','production','billing-prod.conf','release',1)`)
@@ -789,8 +789,8 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Seed an approved script and a file in the software repository.
 	const approvedScript = "echo p409-approved-ok"
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
- VALUES('p409-file','main','main','release','demo-config','1','demo.cfg',$1,5,'inline','inline://p409-file','Release','cfg=1')`, releaseHash([]byte("cfg=1")))
+	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
+ VALUES('p409-file','main','release','demo-config','1','demo.cfg',$1,5,'inline','inline://p409-file','cfg=1')`, releaseHash([]byte("cfg=1")))
 	approvedDigest := releaseHash([]byte(approvedScript))
 	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
  VALUES('p409-script-1','main','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
@@ -895,8 +895,8 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 	  ('p10-prod-node','main','prod-srv-1','10.10.1.10',$1,now()),
 	  ('p10-stg-node','main','stg-srv-1','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
 	execSQL(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,app_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,source,body)
-	 VALUES('p10-art-1','main','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','inline://p10-art-1','Release','pay-binary-1')`,
+	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
+	 VALUES('p10-art-1','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','inline://p10-art-1','pay-binary-1')`,
 		releaseHash([]byte("pay-binary-1")))
 	execSQL(`INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version) VALUES
 	  ('p10-cfg-stg','main','main','staging','app.env','release',1),

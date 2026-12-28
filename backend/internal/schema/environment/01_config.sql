@@ -122,30 +122,20 @@ CREATE UNIQUE INDEX ON config_file_revisions (version_id);
 -- 软件仓库里的制品，发布用的定下后不能改。
 CREATE TABLE software_artifacts (
  id text PRIMARY KEY,
- environment_id text NOT NULL DEFAULT '',
- app_id text NOT NULL DEFAULT '',
+ environment_id text NOT NULL CHECK (environment_id <> ''),
  artifact_type text NOT NULL DEFAULT 'release' CHECK (artifact_type IN ('release','kitting')),
  name text NOT NULL DEFAULT '',
  version text NOT NULL DEFAULT '',
  filename text NOT NULL DEFAULT '',
  digest text NOT NULL DEFAULT '',
  size_bytes bigint NOT NULL DEFAULT 0,
- storage_kind text NOT NULL DEFAULT 'object_store' CHECK (storage_kind IN ('object_store','local','inline','registry')),
+ storage_kind text NOT NULL DEFAULT 'object_store' CHECK (storage_kind IN ('object_store','local','inline')),
  storage_location text NOT NULL DEFAULT '',
- source text NOT NULL DEFAULT '',
- file_type text NOT NULL DEFAULT '',
- release_notes text NOT NULL DEFAULT '',
- signature_url text NOT NULL DEFAULT '',
- s3_file_oid text NOT NULL DEFAULT '',
  body bytea,
  metadata jsonb NOT NULL DEFAULT '{}',
  created_by text NOT NULL DEFAULT '',
- created_at timestamptz NOT NULL DEFAULT now(),
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now()
+ created_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON software_artifacts (app_id, storage_location, created_at DESC);
-CREATE INDEX ON software_artifacts (storage_location, created_at DESC);
 CREATE INDEX ON software_artifacts (environment_id, artifact_type, created_at DESC, id);
 CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version) WHERE artifact_type = 'release';
 

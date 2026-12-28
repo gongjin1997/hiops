@@ -481,9 +481,9 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	var header []byte
 	var storageKind, storageLocation string
 	err := store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT name,version::text,filename,digest,
+		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,
  CASE WHEN storage_kind='inline' AND body IS NOT NULL THEN octet_length(body) ELSE size_bytes END,
- coalesce(storage_kind,'inline'), coalesce(storage_location,'')
+ storage_kind,storage_location
  FROM software_artifacts WHERE environment_id=$1 AND id=$2 AND artifact_type IN ('release','kitting')`, project, input.ArtifactID).
 			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation); err != nil {
 			return err
