@@ -598,7 +598,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       data-table-frame={variant}
       className={cn(
         'flex min-w-0 flex-col',
-        inset && 'overflow-hidden rounded-lg border bg-card',
+        inset && 'shrink-0 overflow-hidden rounded-lg border bg-card',
         !byContent && 'min-h-0 flex-1',
         !inDrawer && !byContent && 'flow:min-h-fit',
       )}

@@ -575,6 +575,19 @@ export function Component() {
         />
       </Panel>
 
+      <Section title={T.sections.inset}>
+        <DataTable<Row>
+          variant="inset"
+          ariaLabel={T.sections.inset}
+          noFoot
+          columns={columns.slice(0, 3)}
+          data={ROWS.slice(0, 2)}
+          rowKey={(r) => r.id}
+          query={LOADED}
+          empty={{ title: T.table.empty }}
+        />
+      </Section>
+
       <Section title={T.sections.overlay}>
         <Overlays />
       </Section>

@@ -318,6 +318,8 @@ it('详情分栏按弹性列预留最小宽度，固定列和默认值不受影�
     />
   )
   const { rerender } = render(table())
+  const frame = screen.getByRole('table').closest('[data-table-frame="inset"]')
+  expect(frame?.classList.contains('shrink-0')).toBe(true)
   expect(screen.getByRole('table').style.minWidth).toBe('416px')
   rerender(table(112))
   expect(screen.getByRole('table').style.minWidth).toBe('320px')

@@ -150,13 +150,20 @@ describe('组件总览', () => {
 })
 
 it('仅剩退役时直接显示危险色，其他行将退役收进更多', () => {
-  mount()
-  const failed = within(screen.getByRole('row', { name: /web-04/ }))
+  const { container } = mount()
+  const table = within(container.querySelector<HTMLElement>('[data-table-frame="bare"]')!)
+  const failed = within(table.getByRole('row', { name: /web-04/ }))
   const retire = failed.getByRole('button', { name: T.table.retire })
   expect(retire.classList.contains('text-destructive')).toBe(true)
-  const normal = within(screen.getByRole('row', { name: /web-01/ }))
+  const normal = within(table.getByRole('row', { name: /web-01/ }))
   expect(normal.queryByRole('button', { name: T.table.retire })).toBeNull()
   expect(normal.getByRole('button', { name: msg.common.more })).toBeTruthy()
+})
+
+it('内嵌表格示例保留表头和全部目标行', () => {
+  mount()
+  const inset = screen.getByRole('table', { name: T.sections.inset })
+  expect(within(inset).getAllByRole('row')).toHaveLength(3)
 })
 
 it('演示刷新时只在表体显示进度，表行和外部操作仍在原处', () => {

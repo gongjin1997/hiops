@@ -13,6 +13,7 @@ export const showcase = {
     navigation: '分区导航',
     data: '数据格式',
     table: '表格',
+    inset: '详情中的表格',
     overlay: '弹层和提示',
     states: '空、错误和读取',
     charts: '图形',

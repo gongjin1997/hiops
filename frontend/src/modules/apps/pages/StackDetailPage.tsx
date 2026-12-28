@@ -348,11 +348,15 @@ export function StackDetailPage() {
             )}
             <SectionTitle>{D.logsTitle}</SectionTitle>
             {logsQuery.error ? (
-              <ErrorState error={logsQuery.error} onRetry={() => void logsQuery.refetch()} />
+              <ErrorState
+                compact
+                error={logsQuery.error}
+                onRetry={() => void logsQuery.refetch()}
+              />
             ) : logsQuery.isLoading ? (
               <Loading />
             ) : logLines.length === 0 ? (
-              <EmptyState title={D.noLogs} />
+              <EmptyState compact title={D.noLogs} />
             ) : (
               <LogViewer
                 lines={logLines}
