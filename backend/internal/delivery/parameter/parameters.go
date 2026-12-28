@@ -9,9 +9,9 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 const (
@@ -56,9 +56,9 @@ func (p parameterRow) display() string {
 }
 
 // Read the exact import identities and (for an edit by ID) its former row.
-// The advisory lock also covers first inserts and moves to a new identity.
+// Serialize edits within this environment, including inserts that have no row to lock.
 func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, edits []parameterEdit) ([]parameterRow, error) {
-	if err := preparation.LockParameters(ctx, tx); err != nil {
+	if _, err := tx.ExecContext(ctx, `LOCK TABLE delivery_parameter_versions IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 		return nil, err
 	}
 	owners, keys := make(pq.StringArray, len(edits)), make(pq.StringArray, len(edits))
@@ -75,8 +75,7 @@ func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, ed
 	rows, err := tx.QueryContext(ctx, `SELECT id,coalesce(appid,''),coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')
  FROM delivery_parameter_versions
  WHERE parameter_type=$1 AND version_tag='last'
- AND (($2<>'' AND id=$2) OR (`+column+`,key_name) IN (SELECT * FROM unnest($3::text[],$4::text[])))
- ORDER BY id FOR UPDATE`, kind, target, owners, keys)
+ AND (($2<>'' AND id=$2) OR (`+column+`,key_name) IN (SELECT * FROM unnest($3::text[],$4::text[])))`, kind, target, owners, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -158,10 +157,7 @@ func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target str
 		row := parameterRow{ID: prior.ID, AppID: p.appID, Mapping: p.mapping, Key: p.key, Value: p.value, Sensitive: sensitive, Description: p.description, oldDisplay: prior.display(), action: "update", updatedAt: now}
 		if row.ID == "" {
 			row.action = "create"
-			row.ID, err = wire.NewID()
-			if err != nil {
-				return nil, err
-			}
+			row.ID = store.UID()
 		}
 		if sensitive {
 			// Preserve a blank edit, sealing an existing ordinary value on promotion.

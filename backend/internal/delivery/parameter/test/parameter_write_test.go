@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/delivery/parameter"
-	"hiops/internal/delivery/preparation"
 	"hiops/internal/delivery/wire"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -164,9 +163,6 @@ func TestParameterWriteWaitPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if err := preparation.LockParameters(ctx, tx); err != nil {
-				t.Fatal(err)
-			}
 			category := strings.TrimSuffix(kind, "s")
 			if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_parameter_versions
  (id,key_name,key_value,parameter_type,appid,mapping,version_tag,version_time,encrypt_tag)
@@ -183,7 +179,7 @@ func TestParameterWriteWaitPostgres(t *testing.T) {
 			for {
 				var waiting bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(
- SELECT 1 FROM pg_locks l WHERE l.locktype='advisory' AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid)))`).Scan(&waiting); err != nil {
+ SELECT 1 FROM pg_locks l WHERE l.locktype='relation' AND l.relation='delivery_parameter_versions'::regclass AND NOT l.granted AND pg_backend_pid()=ANY(pg_blocking_pids(l.pid)))`).Scan(&waiting); err != nil {
 					t.Fatal(err)
 				}
 				if waiting {
