@@ -47,18 +47,11 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		t.Fatalf("expected >=5 implemented template step types, got %d", len(stepTypes.Items))
 	}
 
-	// 2) Seed a version-owned read-only template -> PUT MUST be rejected (409), save-as creates editable copy!
-	var roTpl deployapi.TemplateRecord
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/deploy/templates", map[string]any{
-		"name":            "erp-order-tpl",
-		"version":         "1.0.0",
-		"readOnly":        true,
-		"sourceVersionId": "ver-sample-100",
-		"steps": []map[string]any{
-			{"key": "s1", "name": "准备阶段", "type": "startStep"},
-			{"key": "s2", "name": "收尾阶段", "type": "startStep", "dependsOn": []string{"s1"}},
-		},
-	}, http.StatusCreated, &roTpl)
+	// 产品模板通过同步产生，本地只能另存副本。
+	roTpl := syncProductTemplate(t, h, "erp-order-tpl", []deployapi.TemplateStep{
+		{Key: "s1", Name: "准备阶段", Type: "startStep"},
+		{Key: "s2", Name: "收尾阶段", Type: "startStep", DependsOn: []string{"s1"}},
+	})
 
 	badPut := h.DoRaw(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/deploy/templates/"+roTpl.ID, map[string]any{
 		"description": "试图原地修改版本只读模板",

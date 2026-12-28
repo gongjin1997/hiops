@@ -256,3 +256,44 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
 		t.Fatalf("ready templates total=%d distinct=%d valid=%d", total, distinct, good)
 	}
 }
+
+func syncProductTemplate(t *testing.T, h *sampleproduct.ClusterHarness, name string, steps []deployapi.TemplateStep) deployapi.TemplateRecord {
+	t.Helper()
+	doc, err := json.Marshal(deployapi.DeployTemplateCreateRequest{Name: name, Steps: steps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pv := version.ProductVersion{ID: store.UID(), Product: "sample", Version: "1.0.0", Services: []version.ServiceSpec{
+		{Name: "sample", DeployMode: "template", TemplateRef: "sample", TemplateDoc: doc},
+	}}
+	if err := h.Server.SyncVersionTemplatesForEnv(t.Context(), h.EnvID, pv, "system"); err != nil {
+		t.Fatal(err)
+	}
+	var list deployapi.DeployTemplateList
+	h.API(http.MethodGet, configURL(h)+"/templates", nil, 200, &list)
+	for _, item := range list.Items {
+		if item.SourceVersionID == pv.ID && item.ReadOnly && item.Name == name {
+			return item.TemplateRecord
+		}
+	}
+	t.Fatal("产品模板未出现在只读列表中")
+	return deployapi.TemplateRecord{}
+}
+
+func TestLocalTemplateOwnershipPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h) + "/templates"
+	steps := []deployapi.TemplateStep{{Type: "startStep", Key: "a", Name: "准备"}}
+	before := versionState(t, h)
+	for field, value := range (stepMap{"readOnly": true, "sourceVersionId": "product"}) {
+		body := stepMap{"name": "local", "steps": steps, field: value}
+		h.API(http.MethodPost, base, body, http.StatusBadRequest, nil)
+	}
+	unchangedVersions(t, h, before)
+	origin := syncProductTemplate(t, h, "product", steps)
+	var copy deployapi.TemplateRecord
+	h.API(http.MethodPost, base+"/import", deployapi.DeployTemplateImportRequest{FormatVersion: 2, Template: origin}, 201, &copy)
+	if copy.ReadOnly || copy.SourceVersionID != "" || copy.ID == origin.ID || len(copy.Steps) != 1 {
+		t.Fatal("导入产品模板必须创建可编辑的本地副本")
+	}
+}

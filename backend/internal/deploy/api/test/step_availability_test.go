@@ -257,13 +257,11 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	registerOnlineNode(t, h)
 	writeFixture(t, db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status)
 		VALUES('another','other','ready','shell','echo ready',repeat('1',64),'approved')`)
-	var a, b deployapi.TemplateRecord
+	var b deployapi.TemplateRecord
 	steps := deploymentSteps(t, db, h.EnvID)
 	product := slices.Clone(steps[:4])
 	product[1] = deployapi.TemplateStep{Key: "gap", Type: "sleepStep"}
-	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "版本模板", ReadOnly: true, SourceVersionID: "v1", Steps: product,
-	}, http.StatusCreated, &a)
+	a := syncProductTemplate(t, h, "版本模板", product)
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "组合成员", Steps: steps,
 	}, http.StatusCreated, &b)

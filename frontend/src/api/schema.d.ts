@@ -1215,8 +1215,6 @@ export interface DeployTemplateCreateRequest {
   description?: string;
   name: string;
   parameters?: TemplateParam[];
-  readOnly?: boolean;
-  sourceVersionId?: string;
   steps: TemplateStep[];
   version?: string;
 }

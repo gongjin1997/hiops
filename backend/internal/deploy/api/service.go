@@ -165,13 +165,11 @@ type TemplateStep struct {
 
 // DeployTemplateCreateRequest is the request payload for POST /environments/{environment}/deploy/templates (G01).
 type DeployTemplateCreateRequest struct {
-	Name            string                   `json:"name" label:"模板名称" required:"true" minLength:"1"`
-	Version         string                   `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"留空默认 1.0.0"`
-	Description     string                   `json:"description,omitempty" label:"模板描述"`
-	ReadOnly        bool                     `json:"readOnly,omitempty" label:"是否只读模板" desc:"产品版本来源模板标记为只读"`
-	SourceVersionID string                   `json:"sourceVersionId,omitempty" label:"来源产品版本编号"`
-	Parameters      []contract.TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
-	Steps           []TemplateStep           `json:"steps" label:"部署步骤列表" required:"true"`
+	Name        string                   `json:"name" label:"模板名称" required:"true" minLength:"1"`
+	Version     string                   `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"留空默认 1.0.0"`
+	Description string                   `json:"description,omitempty" label:"模板描述"`
+	Parameters  []contract.TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
+	Steps       []TemplateStep           `json:"steps" label:"部署步骤列表" required:"true"`
 }
 
 // DeployTemplateSaveAsRequest is the optional request payload for POST /environments/{environment}/deploy/templates/{id}/save-as (G01).
@@ -540,13 +538,11 @@ func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, actor httpx.Actor, in DeployTemplateCreateRequest, action string) {
 	req := TemplateRecord{
-		Name:            in.Name,
-		Version:         in.Version,
-		Description:     in.Description,
-		ReadOnly:        in.ReadOnly,
-		SourceVersionID: in.SourceVersionID,
-		Parameters:      in.Parameters,
-		Steps:           in.Steps,
+		Name:        in.Name,
+		Version:     in.Version,
+		Description: in.Description,
+		Parameters:  in.Parameters,
+		Steps:       in.Steps,
 	}
 	normParams, paramFields := contract.ValidateAndNormalizeTemplateParams(req.Parameters)
 	if len(paramFields) > 0 {

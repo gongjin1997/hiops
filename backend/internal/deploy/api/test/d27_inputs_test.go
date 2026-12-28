@@ -933,9 +933,9 @@ func TestRepositorySourceFieldsPostgres(t *testing.T) {
 	flat["stepType"], flat["stepName"] = "sendFile", "flat"
 	badStep(t, h, "POST", base+"/templates", stepMap{"name": "raw", "steps": []stepMap{flat}}, "steps[0].repositoryFileId")
 	tpl["sourceVersionId"] = "product"
-	badStep(t, h, "POST", base+"/templates", tpl, field)
+	h.API("POST", base+"/templates", tpl, http.StatusBadRequest, nil)
 	unchangedVersions(t, h, before)
-	t.Log("evidence indexed 422 on incomplete, mixed, invalid or stale pins, disabled and flat inputs, components, product templates, SQL. No documents or execution writes")
+	t.Log("仓库文件引用错误、平铺输入、错误的组件和 SQL 返回 422，手填产品归属返回 400，未写模板或执行记录")
 }
 
 func TestRepositoryScopePostgres(t *testing.T) {

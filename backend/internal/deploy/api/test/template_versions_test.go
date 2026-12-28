@@ -197,9 +197,8 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	var b versionView
 	configHTTP(t, h, "POST", otherBase+"/templates", versionInput("other"), 201, &b, nil)
 	a := configSave(t, h, versionInput("local"))
-	in := versionInput("product")
-	in["sourceVersionId"] = "product-source"
-	p := configSave(t, h, in)
+	product := syncProductTemplate(t, h, "product", []deployapi.TemplateStep{{Key: "first", Name: "准备", Type: "startStep"}})
+	p := product.ID
 	path := base + "/templates/" + p
 	writeFixture(t, h.EnvDB(), `INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t','foreign','{"appId":"different","name":"hidden","amVersion":"1"}')`)
 	db := h.EnvDB()
@@ -232,7 +231,7 @@ func TestTemplateVersionsIsolationPostgres(t *testing.T) {
 	unchangedVersions(t, h, before)
 	var cp versionView
 	configHTTP(t, h, "POST", path+"/save-as", stepMap{"name": "editable"}, 201, &cp, nil)
-	if cp.ID == p || cp.ReadOnly || cp.SourceVersionID != "" || !versionsOf(t, h, path, "one")["one"].ReadOnly {
+	if cp.ID == p || cp.ReadOnly || cp.SourceVersionID != "" || !versionsOf(t, h, path, product.Version)[product.Version].ReadOnly {
 		t.Fatal("product ownership lost")
 	}
 	user, member := configUser(t, h)
