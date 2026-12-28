@@ -71,10 +71,9 @@ type HostListResult struct {
 // facts 是主机以外、要拼到主机上的东西：节点、基础数据、业务拓扑和使用登记。
 // 读一次给一批主机用。任何一样读不出来都算失败，不把读不到当成没有。
 type facts struct {
-	nodes    nodeIndex
-	master   catalog.MasterData
-	topology topology.Directory
-	usage    map[string]*HostReqView
+	nodes nodeIndex
+	places
+	usage map[string]*HostReqView
 }
 
 type liveNode struct {
@@ -87,18 +86,15 @@ type nodeIndex struct {
 	byNameIP      map[[2]string]liveNode
 }
 
-func loadFacts(ctx context.Context, q catalog.Reader, env, app string, withUsage bool) (f facts, err error) {
-	if f.nodes, err = loadNodes(ctx, q, env); err != nil {
+func loadFacts(ctx context.Context, q catalog.Reader, scope catalog.Scope, withUsage bool) (f facts, err error) {
+	if f.nodes, err = loadNodes(ctx, q, scope.Env); err != nil {
 		return f, err
 	}
-	if f.master, err = catalog.LoadMasterData(ctx, q, app); err != nil {
-		return f, err
-	}
-	if f.topology, err = topology.Load(ctx, q, app); err != nil {
+	if f.places, err = loadPlaces(ctx, q, scope); err != nil {
 		return f, err
 	}
 	if withUsage {
-		f.usage, err = loadOpenUsage(ctx, q, env)
+		f.usage, err = loadOpenUsage(ctx, q, scope.Env)
 	}
 	return f, err
 }
@@ -231,26 +227,31 @@ func readList[T any](stored any, out *[]T) {
 	}
 }
 
-// All 返回一个环境的全部主机，含已退役的，最近改过的在前。别的业务要看主机也用它，
-// 分组复用同一份拓扑。进程和分组不展示使用登记，可跳过该查询。
-func All(ctx context.Context, q catalog.Reader, env, app string, withUsage bool, ids ...string) ([]HostAssetView, topology.Directory, error) {
-	hosts, err := catalog.HostRows(ctx, q, app, ids, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
+// ForDefinitions 给进程和动态分组共用。分组还要用同一份拓扑核对条件，二者都不查使用登记。
+func ForDefinitions(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids ...string) ([]HostAssetView, topology.Directory, error) {
+	views, at, err := loadViews(ctx, q, scope, ids, false)
+	return views, at.topology, err
+}
+
+// loadViews 按编号读取选中的主机，nil 表示全部。表格沿用生成视图时的名称和路径。
+func loadViews(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids []string, withUsage bool) ([]HostAssetView, places, error) {
+	hosts, err := catalog.HostRows(ctx, q, scope.App, ids, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
 	if err != nil || ids != nil && len(hosts) == 0 {
-		return []HostAssetView{}, topology.Directory{}, err
+		return []HostAssetView{}, places{}, err
 	}
 	if len(hosts) == 0 {
-		nodes, err := topology.Load(ctx, q, app)
-		return []HostAssetView{}, nodes, err
+		at, err := loadPlaces(ctx, q, scope)
+		return []HostAssetView{}, at, err
 	}
-	f, err := loadFacts(ctx, q, env, app, withUsage)
+	f, err := loadFacts(ctx, q, scope, withUsage)
 	if err != nil {
-		return nil, topology.Directory{}, err
+		return nil, places{}, err
 	}
 	views := make([]HostAssetView, len(hosts))
 	for i, host := range hosts {
 		views[i] = f.view(host)
 	}
-	return views, f.topology, nil
+	return views, f.places, nil
 }
 
 type listFilter struct{ lifecycle, channel, region, zone, text string }
@@ -268,7 +269,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, _, err := All(r.Context(), scope.DB, scope.Env, scope.App, true)
+	views, _, err := loadViews(r.Context(), scope.DB, scope, nil, true)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -306,7 +307,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 
 // respond 用一台主机的最新样子做响应。
 func respond(w http.ResponseWriter, r *http.Request, scope catalog.Scope, status int, host catalog.Doc) {
-	f, err := loadFacts(r.Context(), scope.DB, scope.Env, scope.App, true)
+	f, err := loadFacts(r.Context(), scope.DB, scope, true)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return

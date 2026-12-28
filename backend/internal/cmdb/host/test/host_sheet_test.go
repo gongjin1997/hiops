@@ -58,6 +58,8 @@ func TestHostSheetPostgres(t *testing.T) {
 	}
 	assettest.Import(t, h, env+"/hosts/import", first, preview.PreviewID, http.StatusConflict)
 
+	assettest.CheckSelection(t, h, env+"/hosts", now["web-02"].ID, "web-02")
+
 	// 导出的文件原样再导入，没有任何变化。
 	resp := h.DoRaw(http.MethodPost, env+"/hosts/export", map[string]any{}, nil)
 	book, _ := io.ReadAll(resp.Body)

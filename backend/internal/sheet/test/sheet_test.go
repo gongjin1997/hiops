@@ -2,6 +2,7 @@ package sheet_test
 
 import (
 	"bytes"
+	"net/http/httptest"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,25 @@ import (
 
 	"hiops/internal/sheet"
 )
+
+func TestSheetSelection(t *testing.T) {
+	for body, want := range map[string]string{`{}`: "ab", `{"ids":[]}`: "", `{"ids":["b","gone","a"]}`: "ba"} {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/", strings.NewReader(body))
+		ids, ok := sheet.ReadSelection(w, r)
+		if !ok {
+			t.Fatalf("%s: %s", body, w.Body.String())
+		}
+		rows := sheet.Pick([]string{"a", "b"}, ids, func(id string) string { return id }, func(id string) sheet.Values { return sheet.Values{"name": id} })
+		var got string
+		for _, row := range rows {
+			got += row["name"]
+		}
+		if got != want {
+			t.Errorf("%s: got %q, want %q", body, got, want)
+		}
+	}
+}
 
 var table = sheet.Table{Name: "主机", Limit: 3, Columns: []sheet.Column{
 	{Key: "name", Title: "主机名", Must: true},

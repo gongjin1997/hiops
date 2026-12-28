@@ -253,13 +253,3 @@ func (c Contract) Sheets(path, label string) {
 func (c Contract) Register() {
 	openapi.RegisterFragment(openapi.Fragment{Name: c.Name, Schemas: c.Schemas, Reflected: c.types, Operations: c.Ops})
 }
-
-// FirstText 按顺序取第一个非空的字符串字段，用来兼容旧字段名。
-func FirstText(doc map[string]any, keys ...string) string {
-	for _, key := range keys {
-		if text, _ := doc[key].(string); strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
-		}
-	}
-	return ""
-}

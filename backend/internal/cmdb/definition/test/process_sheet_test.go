@@ -37,6 +37,8 @@ func TestProcessSheetPostgres(t *testing.T) {
 		t.Fatalf("processes %+v", got)
 	}
 
+	assettest.CheckSelection(t, h, env+"/cmdb/processes", processes()[1].ID, "订单网关")
+
 	const edit = "进程名称,端口,主机,工作目录\n订单网关,9090,web-2,/srv\n对账任务,,,\n"
 	preview = send(edit, "", http.StatusOK)
 	if preview.Updated != 1 || preview.Unchanged != 1 || len(preview.Rows[0].Changes) != 3 {

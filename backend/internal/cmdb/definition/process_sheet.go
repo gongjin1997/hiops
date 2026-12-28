@@ -58,14 +58,14 @@ func (a API) exportProcesses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ids, all, ok := sheet.ReadSelection(w, r)
+	ids, ok := sheet.ReadSelection(w, r)
 	if !ok {
 		return
 	}
-	page, err := processPage(r.Context(), scope, 0, 0)
+	page, err := processPage(r.Context(), scope, 0, 0, ids...)
 	var book []byte
 	if err == nil {
-		book, err = processTable.Export(sheet.Pick(page.Items, ids, all, func(p CMDBProcessResult) string { return p.ID }, processCells))
+		book, err = processTable.Export(sheet.Pick(page.Items, ids, func(p CMDBProcessResult) string { return p.ID }, processCells))
 	}
 	if err != nil {
 		httpx.InternalError(w, err)

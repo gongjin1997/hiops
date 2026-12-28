@@ -63,7 +63,7 @@ type storedProcess struct {
 type hostBook map[string]host.HostAssetView
 
 func loadHosts(ctx context.Context, q catalog.Reader, scope catalog.Scope, ids ...string) (hostBook, error) {
-	all, _, err := host.All(ctx, q, scope.Env, scope.App, false, ids...)
+	all, _, err := host.ForDefinitions(ctx, q, scope, ids...)
 	book := make(hostBook, len(all))
 	for _, h := range all {
 		book[h.ID] = h
@@ -176,8 +176,8 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func processPage(ctx context.Context, scope catalog.Scope, size, offset int) (out CMDBProcessList, err error) {
-	stored, total, err := readDefinitions[storedProcess](ctx, scope.DB, scope, processes, size, offset)
+func processPage(ctx context.Context, scope catalog.Scope, size, offset int, selection ...string) (out CMDBProcessList, err error) {
+	stored, total, err := readDefinitions[storedProcess](ctx, scope.DB, scope, processes, size, offset, selection...)
 	if err != nil {
 		return out, err
 	}

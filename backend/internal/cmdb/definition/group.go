@@ -123,7 +123,7 @@ type members struct {
 }
 
 func loadMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope) (m members, err error) {
-	m.hosts, m.nodes, err = host.All(ctx, q, scope.Env, scope.App, false)
+	m.hosts, m.nodes, err = host.ForDefinitions(ctx, q, scope)
 	m.hosts = slices.DeleteFunc(m.hosts, func(h host.HostAssetView) bool {
 		return h.HostName == "" || h.LifecycleStatus == catalog.HostLifecycleRetired
 	})

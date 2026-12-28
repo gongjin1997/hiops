@@ -115,22 +115,17 @@ func (a API) export(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ids, all, ok := sheet.ReadSelection(w, r)
+	ids, ok := sheet.ReadSelection(w, r)
 	if !ok {
 		return
 	}
-	views, _, err := All(r.Context(), scope.DB, scope.Env, scope.App, true)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	at, err := loadPlaces(r.Context(), scope.DB, scope)
+	views, at, err := loadViews(r.Context(), scope.DB, scope, ids, true)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	table := hostTable(at)
-	book, err := table.Export(sheet.Pick(views, ids, all, func(v HostAssetView) string { return v.ID }, func(v HostAssetView) sheet.Values { return cells(v, at) }))
+	book, err := table.Export(sheet.Pick(views, ids, func(v HostAssetView) string { return v.ID }, func(v HostAssetView) sheet.Values { return cells(v, at) }))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -182,7 +177,6 @@ type importer struct {
 	scope     catalog.Scope
 	facts     facts
 	nodes     topology.Names
-	at        places
 	byName    map[string]string // 在用主机的主机名到编号
 	byAddress map[string]int    // 在用主机占用的地址，改地址后释放原地址
 	rows      map[string]int    // 已经处理过的主机编号到行号
@@ -211,12 +205,11 @@ func newImporter(ctx context.Context, tx *sql.Tx, scope catalog.Scope) (*importe
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	if in.facts, err = loadFacts(ctx, tx, scope.Env, scope.App, true); err != nil {
+	if in.facts, err = loadFacts(ctx, tx, scope, true); err != nil {
 		return nil, err
 	}
 	in.nodes = in.facts.topology.Names()
-	in.at = places{master: in.facts.master, topology: in.facts.topology}
-	in.at.rules, err = region.Rules(ctx, tx, scope.Env, true)
+	in.facts.rules, err = region.Rules(ctx, tx, scope.Env, true)
 	return in, err
 }
 
@@ -239,7 +232,7 @@ func (in *importer) writer(rows []sheet.Row) sheet.Writer {
 func (in *importer) cells(host catalog.Doc, out *sheet.Outcome) sheet.Values {
 	v := in.facts.view(host)
 	out.References = append(out.References, v.RegionID, v.SecurityZoneID, v.TopologyNodeID)
-	return cells(v, in.at)
+	return cells(v, in.facts.places)
 }
 
 func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
@@ -303,7 +296,7 @@ func (in *importer) create(row sheet.Row) (catalog.Doc, error) {
 	if body.Errors.Any() {
 		return nil, &body.Errors
 	}
-	host, err := change.newHost(in.scope, in.at, lifecycle)
+	host, err := change.newHost(in.scope, in.facts.places, lifecycle)
 	if err != nil {
 		return nil, err
 	}
@@ -338,7 +331,7 @@ func (in *importer) update(row sheet.Row, host catalog.Doc, now sheet.Values) er
 	if change.empty() {
 		return nil
 	}
-	return change.apply(in.ctx, in.tx, in.scope, in.at, host)
+	return change.apply(in.ctx, in.tx, in.scope, in.facts.places, host)
 }
 
 func (e edit) empty() bool {

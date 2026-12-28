@@ -130,10 +130,10 @@ func (t Table) Export(rows []Values) ([]byte, error) {
 	return buffer.Bytes(), nil
 }
 
-// Pick 挑出要导出的记录并换成表格的行。all 为真时全部导出，否则按 ids 的顺序，已经不在的跳过。
-func Pick[T any](items []T, ids []string, all bool, id func(T) string, cells func(T) Values) []Values {
+// Pick 挑出要导出的记录并换成表格的行。ids 为 nil 时全部导出，否则按 ids 的顺序，已经不在的跳过。
+func Pick[T any](items []T, ids []string, id func(T) string, cells func(T) Values) []Values {
 	rows := []Values{}
-	if all {
+	if ids == nil {
 		for _, item := range items {
 			rows = append(rows, cells(item))
 		}

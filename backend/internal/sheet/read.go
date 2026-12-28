@@ -66,21 +66,28 @@ type SheetExportRequest struct {
 
 const maxSelection = 20000
 
-// ReadSelection 读出要导出的编号。all 为真时导出全部。返回 ok 为假时响应已经写好。
-func ReadSelection(w http.ResponseWriter, r *http.Request) (ids []string, all, ok bool) {
+// ReadSelection 仅省略 ids 时返回 nil，空数组只导出表头。
+func ReadSelection(w http.ResponseWriter, r *http.Request) (ids []string, ok bool) {
 	body, ok := httpx.ReadJSONObject(w, r, 2<<20, true)
 	if !ok {
-		return nil, false, false
+		return nil, false
 	}
 	raw, chosen := body.Value("ids")
 	switch {
-	case chosen && json.Unmarshal(raw, &ids) != nil:
+	case body.Has("ids") && (!chosen || json.Unmarshal(raw, &ids) != nil):
 		body.Reject("ids", "记录编号须为字符串数组")
 	case len(ids) > maxSelection:
 		body.Reject("ids", fmt.Sprintf("一次最多导出 %d 条", maxSelection))
+	default:
+		for _, id := range ids {
+			if strings.TrimSpace(id) == "" || strings.ContainsRune(id, 0) {
+				body.Reject("ids", "请填写有效的记录编号")
+				break
+			}
+		}
 	}
 	body.Only("ids")
-	return ids, !chosen, body.OK(w)
+	return ids, body.OK(w)
 }
 
 // Receive 读出上传的表格。返回 false 时响应已经写好。

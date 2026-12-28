@@ -12,6 +12,26 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
+// CheckSelection 核对导出只含被选中的一条。省略筛选才是全部，错误输入不能变成全量导出。
+func CheckSelection(t *testing.T, h *sampleproduct.ClusterHarness, path, id, name string) {
+	t.Helper()
+	data, err := json.Marshal(sheet.SheetExportRequest{IDs: []string{"missing", id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, file := Raw(t, h, http.MethodPost, path+"/export", data, nil)
+	if status != http.StatusOK {
+		t.Fatalf("export status %d", status)
+	}
+	got := Import(t, h, path+"/import", string(file), "", http.StatusOK)
+	if got.Unchanged != 1 || len(got.Rows) != 1 || got.Rows[0].Name != name {
+		t.Fatalf("selection: %+v, want only %s", got, name)
+	}
+	for _, bad := range []any{nil, []any{nil}, []string{" "}, []string{"bad\x00id"}} {
+		h.API(http.MethodPost, path+"/export", map[string]any{"ids": bad}, http.StatusUnprocessableEntity, nil)
+	}
+}
+
 // Import 上传一份表格并检查状态码。previewID 为空时只预览。
 func Import(t *testing.T, h *sampleproduct.ClusterHarness, path, file, previewID string, status int) (out sheet.SheetImportResult) {
 	t.Helper()
