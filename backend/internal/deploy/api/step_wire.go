@@ -144,8 +144,6 @@ func (st *TemplateStep) normalizeKeys() {
 		alias("script", "scriptContent")
 		alias("executeUser", "execUser")
 		alias("hostInfos", "hosts")
-	case "sleepStep":
-		alias("sleepSecond", "seconds")
 	}
 	for k := range st.Config {
 		if reservedStepKey(k) {
@@ -170,7 +168,7 @@ func (st *TemplateStep) normalizeKeys() {
 // historical marker on round trips, never pass it as a step input parameter.
 func legacyHostPlaceholder(typ, key string, v any) bool {
 	switch typ {
-	case "sqlTool", "startStep", "sleepStep":
+	case "sqlTool":
 		return key == "hostInfos" && v == `[{"hostName":"default","ip":"default"}]`
 	}
 	return false
@@ -242,7 +240,7 @@ func (st TemplateStep) MarshalJSON() ([]byte, error) {
 		st.extra = nil
 	}
 	// Only expose declared fields for database, script and repository inputs.
-	if (st.Type == "sqlTool" || st.Type == "sendFile" || st.Type == "script") && st.fromStore {
+	if (st.Type == "sqlTool" || st.Type == "sendFile" || st.Type == "script" || st.Type == "startStep" || st.Type == "sleepStep") && st.fromStore {
 		cfg := map[string]any{}
 		for _, f := range stepFields(st.Type) {
 			if v, exists := st.Config[f.Key]; exists {

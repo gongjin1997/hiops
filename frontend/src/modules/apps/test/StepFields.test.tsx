@@ -387,14 +387,17 @@ it('无产品读取权限时不发候选请求，取消保留原值', async () =
   expect(requests.some((r) => r.pathname.includes('product-versions'))).toBe(false)
 })
 
-it('登记延时后按秒数与毫秒录入，保留 sleepSecond 别名', async () => {
-  const get = mount(step({ sleepSecond: 1, ext: false }, 'sleepStep'), [
+it('延时按秒数和毫秒录入，清空秒数后仍保留毫秒', async () => {
+  const get = mount(step({ seconds: 1 }, 'sleepStep'), [
     descriptor('sleepStep', [field('seconds', 'integer'), field('millis', 'integer')]),
   ])
   await screen.findByLabelText('等待秒数')
   change('等待秒数', '2')
   change('附加毫秒', '100')
-  expect(get().config).toEqual({ sleepSecond: 2, millis: 100, ext: false })
+  expect(get().config).toEqual({ seconds: 2, millis: 100 })
+  expect(screen.getByText(/最长 24 小时/)).toBeTruthy()
+  change('等待秒数', '')
+  expect(get().config).toEqual({ millis: 100 })
   expect(screen.queryByText('执行命令或动作')).toBeNull()
 })
 
@@ -429,8 +432,8 @@ it('按 #120 容器声明只渲染七个字段，不丢掉旧环境、数字 0 �
   expect(screen.queryByText('hidden')).toBeNull()
 })
 
-it('原版的延时没有 inputFields 时不注入占位命令或主机，原数据只读', async () => {
-  const old = step({ sleepSecond: 20, readonlyNote: false }, 'sleepStep')
+it('延时步骤缺少字段声明时保留只读值', async () => {
+  const old = step({ seconds: 20 }, 'sleepStep')
   const get = mount(old, [descriptor('sleepStep')])
   await screen.findByText('此步骤没有可用的字段声明，已保留原值。')
   expect(screen.getByLabelText('步骤名称').hasAttribute('disabled')).toBe(true)
@@ -545,9 +548,7 @@ it('P-12：主机步骤可设每批主机数、最大并发、容忍比例和取
     cancelOthersOnFailure: false,
   })
   cleanup()
-  mount(step({ sleepSecond: 1 }, 'sleepStep'), [
-    descriptor('sleepStep', [field('seconds', 'integer')]),
-  ])
+  mount(step({ seconds: 1 }, 'sleepStep'), [descriptor('sleepStep', [field('seconds', 'integer')])])
   await screen.findByLabelText('等待秒数')
   expect(screen.queryByLabelText('每批主机数')).toBeNull()
 })

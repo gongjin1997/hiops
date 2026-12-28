@@ -414,7 +414,7 @@ it('规则选择不暴露其他应用，改选需确认，取消后保持输入'
 
 it('不匹配时不提交，更新合法地址只改当前步骤并保留旧配置、参数与来源', async () => {
   const origin = { id: 'c', code: 'old', name: '原组件', revision: 7 }
-  const other = { key: 'begin', name: '原有步骤', type: 'startStep', config: { kept: false } }
+  const other = { key: 'begin', name: '原有步骤', type: 'startStep', config: {} }
   await mount([{ ...editable(), sourceComponent: origin }, other])
   await ready()
   change(L.url, target + '-extra')

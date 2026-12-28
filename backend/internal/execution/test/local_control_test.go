@@ -11,45 +11,52 @@ import (
 )
 
 func TestLocalControlAtomicPostgres(t *testing.T) {
-	for _, event := range []string{"target", "run"} {
-		t.Run(event, func(t *testing.T) {
-			s, counter := countedExecution(t)
-			ctx := t.Context()
-			req := admissionRequest(t, nil)
-			req.Steps = []execution.StepSpec{{Key: "start", Name: "起点", ExecutorType: "startStep"}}
-			run, err := s.CreateRun(ctx, req)
-			if err != nil {
-				t.Fatal(err)
-			}
-			failed := errors.New("injected local callback failure")
-			if event == "target" {
-				s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error { return failed })
-			} else {
-				s.OnRunTerminal = func(context.Context, *sql.Tx, execution.Run) error { return failed }
-			}
-			if _, err := s.AdvanceRun(ctx, run.ID); !errors.Is(err, failed) {
-				t.Fatalf("callback error=%v", err)
-			}
-			after, err := s.GetRun(ctx, run.EnvID, run.ID)
-			if err != nil || after.Status != execution.StatusPending || after.Steps[0].Status != execution.StatusPending || after.Steps[0].Targets[0].AttemptCount != 0 {
-				t.Fatalf("control stuck without an external job: status=%s err=%v", after.Status, err)
-			}
-			s.OnTargetsTerminal = nil
-			s.OnRunTerminal = nil
-			retrySQL(t, s, "UPDATE exec_runs SET error_count=2,error_message='internal' WHERE id=$1", run.ID)
-			counter.calls.Store(0)
-			run = advanceProbe(t, s, run)
-			t.Logf("control step and detail read: %d calls", counter.calls.Load())
-			tgt := run.Steps[0].Targets[0]
-			if run.Status != execution.StatusSucceeded || run.ErrorCount != 0 || run.ErrorMessage != "" || len(tgt.Attempts) != 1 || tgt.Attempts[0].Message != "控制步骤已完成" || tgt.Attempts[0].FinishedAt == nil || tgt.ExternalRef != "" {
-				t.Fatalf("recovery: status=%s attempts=%d ref=%s", run.Status, tgt.AttemptCount, tgt.ExternalRef)
-			}
-			var started int
-			if err := s.DB.QueryRowContext(ctx, "SELECT count(*) FROM exec_events WHERE run_id=$1 AND event_type='run.started'", run.ID).Scan(&started); err != nil || started != 1 {
-				t.Fatalf("start events=%d err=%v", started, err)
-			}
-		})
+	for _, typ := range []string{"startStep", "sleepStep"} {
+		for _, event := range []string{"target", "run"} {
+			t.Run(typ+"/"+event, func(t *testing.T) {
+				s, counter := countedExecution(t)
+				ctx := t.Context()
+				req := admissionRequest(t, nil)
+				req.Steps = []execution.StepSpec{{Key: "start", Name: "起点", ExecutorType: typ}}
+				run, err := s.CreateRun(ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				failed := errors.New("injected local callback failure")
+				if event == "target" {
+					s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error { return failed })
+				} else {
+					s.OnRunTerminal = func(context.Context, *sql.Tx, execution.Run) error { return failed }
+				}
+				if _, err := s.AdvanceRun(ctx, run.ID); !errors.Is(err, failed) {
+					t.Fatalf("callback error=%v", err)
+				}
+				after, err := s.GetRun(ctx, run.EnvID, run.ID)
+				if err != nil || after.Status != execution.StatusPending || after.Steps[0].Status != execution.StatusPending || after.Steps[0].Targets[0].AttemptCount != 0 {
+					t.Fatalf("control stuck without an external job: status=%s err=%v", after.Status, err)
+				}
+				s.OnTargetsTerminal = nil
+				s.OnRunTerminal = nil
+				retrySQL(t, s, "UPDATE exec_runs SET error_count=2,error_message='internal' WHERE id=$1", run.ID)
+				counter.calls.Store(0)
+				run = advanceProbe(t, s, run)
+				t.Logf("control step and detail read: %d calls", counter.calls.Load())
+				tgt := run.Steps[0].Targets[0]
+				want := "控制步骤已完成"
+				if typ == "sleepStep" {
+					want = "无需等待，立即完成"
+				}
+				if run.Status != execution.StatusSucceeded || run.ErrorCount != 0 || run.ErrorMessage != "" || len(tgt.Attempts) != 1 || tgt.Attempts[0].Message != want || tgt.Attempts[0].FinishedAt == nil || tgt.ExternalRef != "" {
+					t.Fatalf("recovery: status=%s attempts=%d ref=%s", run.Status, tgt.AttemptCount, tgt.ExternalRef)
+				}
+				var started int
+				if err := s.DB.QueryRowContext(ctx, "SELECT count(*) FROM exec_events WHERE run_id=$1 AND event_type='run.started'", run.ID).Scan(&started); err != nil || started != 1 {
+					t.Fatalf("start events=%d err=%v", started, err)
+				}
+			})
+		}
 	}
+
 }
 
 func TestLocalControlOverridePostgres(t *testing.T) {
@@ -80,27 +87,75 @@ func TestLocalControlOverridePostgres(t *testing.T) {
 	}
 }
 
-func TestLocalControlLegacyCollectionPostgres(t *testing.T) {
-	s := admissionService(t)
-	req := admissionRequest(t, nil)
-	req.Steps = []execution.StepSpec{{Key: "file-collect", ExecutorType: "startStep", Input: []byte(`{"path":"/demo","hosts":["demo"]}`), Policy: execution.StepPolicy{RetryCount: 1, RetryIntervalSeconds: 60}}}
-	run, err := s.CreateRun(t.Context(), req)
-	if err != nil {
-		t.Fatal(err)
+func TestControlInputAndReceipt(t *testing.T) {
+	r := execution.NewRegistry()
+	execution.RegisterBuiltins(r, execution.TemplateStepAdapter{})
+	for typ, cases := range map[string][]string{
+		"startStep": {`{"note":false}`, `{"hosts":["n"],"path":"/tmp/x"}`, `null`},
+		"sleepStep": {`{"sleepSecond":1}`, `{"seconds":1,"sleepSecond":2}`, `{"seconds":86400,"millis":1}`, `{"millis":86400001}`, `{"seconds":null}`, `{"SECONDS":2}`, `{"millis":9223372036854775807}`},
+	} {
+		ctrl, ok := r.Get(typ)
+		if !ok {
+			t.Fatal(typ)
+		}
+		for _, input := range cases {
+			if err := ctrl.Validate(t.Context(), []byte(input)); err == nil {
+				t.Errorf("%s accepted %s", typ, input)
+			}
+		}
 	}
-	closed := 0
-	s.OnTargetsTerminal = eachTerminalTarget(func(context.Context, *sql.Tx, execution.Run, execution.Step, execution.Target) error {
-		closed++
-		return nil
-	})
-	run = advanceProbe(t, s, run)
-	tgt := run.Steps[0].Targets[0]
-	if run.Status != execution.StatusRunning || tgt.Status != execution.StatusFailed || tgt.FinishedAt != nil || tgt.NextRetryAt == nil || closed != 0 {
-		t.Fatalf("legacy retry status=%s next=%v callbacks=%d", run.Status, tgt.NextRetryAt, closed)
+	wait, _ := r.Get("sleepStep")
+	for _, raw := range []string{`{}`, `{"wakeAt":"not-a-time"}`, `{"wakeAt":null}`} {
+		res, err := wait.Query(t.Context(), execution.QueryRequest{Receipt: []byte(raw)})
+		if err != nil || !res.Done || res.Status != execution.StatusFailed {
+			t.Errorf("bad delay receipt %s: status=%s err=%v", raw, res.Status, err)
+		}
 	}
-	retrySQL(t, s, "UPDATE exec_targets SET next_retry_at=now() WHERE run_id=$1", run.ID)
-	run = advanceProbe(t, s, run)
-	if run.Status != execution.StatusFailed || run.Steps[0].Targets[0].AttemptCount != 2 || closed != 1 {
-		t.Fatalf("legacy final status=%s callbacks=%d", run.Status, closed)
+}
+
+func TestDelayedControlPostgres(t *testing.T) {
+	for _, broken := range []bool{false, true} {
+		s := admissionService(t)
+		req := admissionRequest(t, nil)
+		req.Steps = []execution.StepSpec{
+			{Key: "wait", ExecutorType: "sleepStep", Input: []byte(`{"seconds":60,"millis":500}`)},
+			{Key: "next", ExecutorType: "startStep", DependsOn: []string{"wait"}},
+		}
+		run, err := s.CreateRun(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		run = advanceProbe(t, s, run)
+		target := run.Steps[0].Targets[0]
+		if target.Status != execution.StatusRunning || target.ExternalRef == "" || len(target.Attempts) != 1 || target.StartedAt == nil {
+			t.Fatal("timer not reserved")
+		}
+		var interval float64
+		err = s.DB.QueryRowContext(t.Context(), `SELECT extract(epoch FROM (receipt_json->>'wakeAt')::timestamptz-started_at) FROM exec_targets WHERE id=$1`, target.ID).Scan(&interval)
+		if err != nil || interval < 60.49 || interval > 60.51 {
+			t.Fatalf("wake deadline not based on reservation: %.3f, %v", interval, err)
+		}
+		run = advanceProbe(t, s, run)
+		if run.Steps[1].Targets[0].AttemptCount > 0 || run.Steps[0].Status != execution.StatusRunning {
+			t.Fatal("delay skipped")
+		}
+		receipt := `{"wakeAt":"2000-01-01T00:00:00Z"}`
+		want := execution.StatusSucceeded
+		if broken {
+			receipt = "{}"
+			want = execution.StatusFailed
+		}
+		retrySQL(t, s, `UPDATE exec_targets SET receipt_json=$1 WHERE id=$2`, receipt, target.ID)
+		run = advanceProbe(t, s, run)
+		if run.Steps[0].Status != want || run.Steps[0].Targets[0].AttemptCount != 1 {
+			t.Fatalf("delay status=%s, want %s", run.Steps[0].Status, want)
+		}
+		if broken {
+			if run.Steps[1].Targets[0].AttemptCount > 0 || run.Status != execution.StatusFailed {
+				t.Fatal("bad receipt allowed downstream step")
+			}
+		} else if run = advanceProbe(t, s, run); run.Status != execution.StatusSucceeded {
+			t.Fatalf("run=%s", run.Status)
+		}
 	}
 }

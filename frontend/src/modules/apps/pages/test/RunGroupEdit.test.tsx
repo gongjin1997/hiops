@@ -16,7 +16,7 @@ const access = [
   'deploy.stack:read',
   'deploy.stack:execute',
 ]
-const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: { kept: 0 } })
+const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: {} })
 type Template = {
   id: string
   version: string

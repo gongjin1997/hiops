@@ -36,7 +36,7 @@ type BuiltinDescriptor struct {
 // BuiltinStepTypes contains only supported steps. Platform-only executors stay out of the template library.
 var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "startStep", DisplayName: "流程起止控制", Category: "control", Description: "流程同步与起止检查点", TargetsHosts: false},
-	{Type: "sleepStep", DisplayName: "延时等待", Category: "control", Description: "按配置秒数延时等待", TargetsHosts: false},
+	{Type: "sleepStep", DisplayName: "延时等待", Category: "control", Description: "按秒数和毫秒数延时等待，合计不超过 24 小时", TargetsHosts: false},
 	{Type: "script", DisplayName: "执行脚本", Category: "host", Description: "由 hiops-agent 在目标主机执行已登记脚本", TargetsHosts: true},
 	{Type: "sendFile", DisplayName: "分发文件", Category: "host", Description: "由 hiops-agent 把文件写到目标主机", TargetsHosts: true},
 	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "以单个批次更新本环境普通配置项并记录修订", TargetsHosts: false},
@@ -88,10 +88,8 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 		switch d.Type {
 		case "updateConfig":
 			reg.MustRegister(configUpdateExecutor{delegatedStepExecutor{baseBuiltinExecutor: base, adapter: adapter}})
-		case "startStep":
-			reg.MustRegister(startStepExecutor{baseBuiltinExecutor: base})
-		case "sleepStep":
-			reg.MustRegister(sleepStepExecutor{baseBuiltinExecutor: base})
+		case "startStep", "sleepStep":
+			reg.MustRegister(controlStepExecutor{baseBuiltinExecutor: base})
 		default:
 			reg.MustRegister(delegatedStepExecutor{baseBuiltinExecutor: base, adapter: adapter})
 		}
@@ -169,84 +167,107 @@ func (b baseBuiltinExecutor) Descriptor() ExecutorDescriptor {
 
 const OpsCollectType = "opsFileCollect"
 
-type startStepExecutor struct {
-	baseBuiltinExecutor
+type controlStepExecutor struct{ baseBuiltinExecutor }
+
+// Delay is used both by the template editor and by the local timer.
+// Validate before converting to time.Duration to avoid overflowing on large input.
+type Delay struct {
+	Seconds int `json:"seconds,omitempty"`
+	Millis  int `json:"millis,omitempty"`
 }
 
-func (e startStepExecutor) Validate(_ context.Context, _ json.RawMessage) error { return nil }
-func (e startStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
-	return []TargetSpec{{Kind: TargetExternal, Key: "control:" + req.StepKey, ServiceName: req.ServiceName}}, nil
-}
-
-// Control points are pure local decisions. The scheduler can persist
-// this result in the same transaction as the reservation.
-func controlResult(key string, input json.RawMessage) QueryResult {
-	if legacyCollection(key, input) {
-		return QueryResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}
+func (d Delay) Check(report func(string, string)) {
+	if d.Seconds < 0 || d.Seconds > 86400 {
+		report("seconds", "延时秒数须为 0 至 86400 的整数")
 	}
-	return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}
+	if d.Millis < 0 || d.Millis > 86400000 {
+		report("millis", "延时毫秒数须为 0 至 86400000 的整数")
+	} else if d.Seconds >= 0 && d.Seconds <= 86400 && d.Seconds*1000+d.Millis > 86400000 {
+		report("millis", "总延时不能超过 86400 秒")
+	}
 }
-func (e startStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
-	return controlResult(req.StepKey, req.StepInput).observed(""), nil
-}
-func (e startStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResult, error) {
-	return controlResult(req.StepKey, req.StepInput), nil
-}
-func (e startStepExecutor) Cancel(_ context.Context, _ CancelRequest) error { return nil }
-
-type sleepStepExecutor struct {
-	baseBuiltinExecutor
-}
-
-func (e sleepStepExecutor) Validate(_ context.Context, raw json.RawMessage) error {
+func (e controlStepExecutor) duration(raw json.RawMessage) (time.Duration, error) {
 	if len(raw) == 0 {
-		return nil
+		return 0, nil
 	}
-	var in struct {
-		Seconds     int `json:"seconds"`
-		Millis      int `json:"millis"`
-		SleepSecond int `json:"sleepSecond"`
+	var fields map[string]*int
+	if json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return 0, errors.New("控制步骤需要有效的配置对象")
 	}
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return fmt.Errorf("sleepStep 输入格式无效: %w", err)
+	if e.Type() == "startStep" && len(fields) > 0 {
+		return 0, errors.New("流程起止控制不接受配置字段")
 	}
-	if in.Seconds < 0 || in.Millis < 0 || in.SleepSecond < 0 || in.Seconds > 86400 || in.SleepSecond > 86400 {
-		return errors.New("sleepStep 延时范围无效（0..86400 秒）")
+	in := Delay{}
+	for key, n := range fields {
+		if n == nil {
+			return 0, errors.New("延时不能为空")
+		}
+		switch key {
+		case "seconds":
+			in.Seconds = *n
+		case "millis":
+			in.Millis = *n
+		default:
+			return 0, errors.New("延时只接受秒数和毫秒数")
+		}
 	}
-	return nil
+	var err error
+	in.Check(func(_, message string) { err = errors.New(message) })
+	if err != nil {
+		return 0, err
+	}
+	return time.Duration(in.Seconds)*time.Second + time.Duration(in.Millis)*time.Millisecond, nil
 }
-func (e sleepStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
-	return []TargetSpec{{Kind: TargetExternal, Key: "sleep:" + req.StepKey, ServiceName: req.ServiceName}}, nil
+func (e controlStepExecutor) Validate(_ context.Context, raw json.RawMessage) error {
+	_, err := e.duration(raw)
+	return err
 }
-func (e sleepStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
-	var in struct {
-		Seconds     int `json:"seconds"`
-		Millis      int `json:"millis"`
-		SleepSecond int `json:"sleepSecond"`
+func (e controlStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
+	prefix := "control:"
+	if e.Type() == "sleepStep" {
+		prefix = "sleep:"
 	}
-	_ = json.Unmarshal(req.StepInput, &in)
-	dur := time.Duration(in.Seconds)*time.Second + time.Duration(in.SleepSecond)*time.Second + time.Duration(in.Millis)*time.Millisecond
-	if dur <= 0 {
-		return DispatchResult{Done: true, Status: StatusSucceeded, Message: "无需等待，立即完成"}, nil
-	}
-	until := time.Now().UTC().Add(dur)
-	rec, _ := json.Marshal(map[string]any{"wakeAt": until.Format(time.RFC3339Nano)})
-	return DispatchResult{Done: false, Status: StatusRunning, ExternalRef: "sleep:" + req.TargetID, Message: "延时等待中", Receipt: rec}, nil
+	return []TargetSpec{{Kind: TargetExternal, Key: prefix + req.StepKey, ServiceName: req.ServiceName}}, nil
 }
-func (e sleepStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResult, error) {
-	var rec struct {
-		WakeAt string `json:"wakeAt"`
-	}
-	if err := json.Unmarshal(req.Receipt, &rec); err != nil || rec.WakeAt == "" {
-		return QueryResult{Done: true, Status: StatusSucceeded, Message: "延时已完成"}, nil
-	}
-	t, err := time.Parse(time.RFC3339Nano, rec.WakeAt)
-	if err != nil || !time.Now().UTC().Before(t) {
-		return QueryResult{Done: true, Status: StatusSucceeded, Message: "延时等待已到期完成"}, nil
-	}
-	return QueryResult{Done: false, Status: StatusRunning, Message: "延时等待中"}, nil
+
+type delayReceipt struct {
+	WakeAt time.Time `json:"wakeAt"`
 }
-func (e sleepStepExecutor) Cancel(_ context.Context, _ CancelRequest) error { return nil }
+
+func (e controlStepExecutor) start(req DispatchRequest, now time.Time) DispatchResult {
+	dur, err := e.duration(req.StepInput)
+	if err != nil {
+		return DispatchResult{Done: true, Status: StatusFailed, Message: err.Error()}
+	}
+	if e.Type() == "startStep" {
+		return DispatchResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}
+	}
+	if dur == 0 {
+		return DispatchResult{Done: true, Status: StatusSucceeded, Message: "无需等待，立即完成"}
+	}
+	rec, _ := json.Marshal(delayReceipt{WakeAt: now.UTC().Add(dur)})
+	return DispatchResult{Status: StatusRunning, ExternalRef: "sleep:" + req.TargetID, Message: "延时等待中", Receipt: rec}
+}
+func (e controlStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
+	return e.start(req, time.Now()), nil
+}
+func (e controlStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResult, error) {
+	if e.Type() == "startStep" {
+		if _, err := e.duration(req.StepInput); err != nil {
+			return QueryResult{Done: true, Status: StatusFailed, Message: err.Error()}, nil
+		}
+		return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
+	}
+	var rec delayReceipt
+	if json.Unmarshal(req.Receipt, &rec) != nil || rec.WakeAt.IsZero() {
+		return QueryResult{Done: true, Status: StatusFailed, Message: "延时回执无效，无法确认等待结束"}, nil
+	}
+	if time.Now().Before(rec.WakeAt) {
+		return QueryResult{Status: StatusRunning, Message: "延时等待中"}, nil
+	}
+	return QueryResult{Done: true, Status: StatusSucceeded, Message: "延时已完成"}, nil
+}
+func (e controlStepExecutor) Cancel(_ context.Context, _ CancelRequest) error { return nil }
 
 type delegatedStepExecutor struct {
 	baseBuiltinExecutor
@@ -351,11 +372,4 @@ func (e delegatedStepExecutor) Cancel(ctx context.Context, req CancelRequest) er
 		return nil
 	}
 	return e.adapter.Cancel(ctx, e.desc.Type, req)
-}
-func legacyCollection(key string, input json.RawMessage) bool {
-	if key != "file-collect" {
-		return false
-	}
-	var fields map[string]json.RawMessage
-	return json.Unmarshal(input, &fields) == nil && fields["path"] != nil && fields["hosts"] != nil
 }

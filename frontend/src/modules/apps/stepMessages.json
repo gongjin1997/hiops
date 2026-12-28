@@ -44,6 +44,7 @@
   "addRow": "添加一行",
   "lockTimeoutSeconds": "锁超时（秒）",
   "statementTimeoutSeconds": "语句超时（秒）",
+  "delayHint": "等待秒数和附加毫秒相加，最长 24 小时。都为零或留空时立即完成。",
   "seconds": "等待秒数",
   "millis": "附加毫秒",
   "serviceName": "服务名称",

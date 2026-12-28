@@ -231,12 +231,12 @@ func TestD27RemainingStepFieldParity(t *testing.T) {
 	if !ok {
 		t.Fatal("sleepStep executor missing")
 	}
-	for _, good := range []string{`{}`, `{"seconds":10}`, `{"millis":500}`, `{"seconds":5,"millis":250}`, `{"sleepSecond":30}`} {
+	for _, good := range []string{`{}`, `{"seconds":10}`, `{"millis":500}`, `{"seconds":5,"millis":250}`, `{"seconds":86399,"millis":1000}`, `{"millis":86400000}`} {
 		if err := sleepExec.Validate(context.Background(), json.RawMessage(good)); err != nil {
 			t.Fatalf("sleepStep Validate(%s) failed: %v", good, err)
 		}
 	}
-	for _, bad := range []string{`{"seconds":-1}`, `{"seconds":86401}`, `{"millis":-1}`, `{"seconds":"10"}`, `{"sleepSecond":-1}`} {
+	for _, bad := range []string{`{"seconds":-1}`, `{"seconds":86401}`, `{"millis":-1}`, `{"seconds":"10"}`, `{"sleepSecond":5}`, `{"seconds":86400,"millis":1}`} {
 		if err := sleepExec.Validate(context.Background(), json.RawMessage(bad)); err == nil {
 			t.Fatalf("sleepStep Validate(%s) unexpectedly succeeded", bad)
 		}
@@ -363,38 +363,16 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		cfg   stepMap
 		field string
 	}{
-		{"startStep", stepMap{"seconds": 1}, "seconds"},
-		{"startStep", stepMap{"scriptContent": "echo private-fixture"}, "scriptContent"},
-		{"startStep", stepMap{"hosts": []string{"10.0.0.1"}}, "hosts"},
-		{"startStep", stepMap{"sqlContent": "select 1"}, "sqlContent"},
-		{"startStep", stepMap{"serviceName": "web-a"}, "serviceName"},
-		{"startStep", stepMap{"apiUrl": "http://127.0.0.1/private-fixture"}, "apiUrl"},
-		{"startStep", stepMap{"configs": []stepMap{{"key": "k"}}}, "configs"},
-		{"startStep", stepMap{"password": "private-fixture"}, "password"},
-		{"startStep", stepMap{"dbPassword": "private-fixture"}, "dbPassword"},
-		{"startStep", stepMap{"signingSecret": "private-fixture"}, "signingSecret"},
-		{"startStep", stepMap{"api_token": "private-fixture"}, "api_token"},
-		{"startStep", stepMap{"privateKey": "private-fixture"}, "privateKey"},
-		{"startStep", stepMap{"connectionUrl": "postgres://u:private-fixture@db/app"}, "connectionUrl"},
-		{"startStep", stepMap{"kubeconfig": "private-fixture"}, "kubeconfig"},
-		{"startStep", stepMap{"manifestYaml": "kind: ConfigMap"}, "manifestYaml"},
-		{"startStep", stepMap{"containerManifest": "kind: ConfigMap"}, "containerManifest"},
-		{"startStep", stepMap{"params": stepMap{"K": "private-fixture"}}, "params"},
-		{"startStep", stepMap{"paramSnapshotId": "snap-private-fixture"}, "paramSnapshotId"},
-		{"startStep", stepMap{"meta": stepMap{"password": "private-fixture"}}, "meta"},
-		{"startStep", stepMap{"items": []any{stepMap{"apiToken": "private-fixture"}}}, "items"},
-		{"startStep", stepMap{"note": "postgres://u:private-fixture@db/app"}, "note"},
-		{"startStep", stepMap{"note": "-----BEGIN PRIVATE KEY-----\nprivate-fixture\n-----END PRIVATE KEY-----"}, "note"},
-		{"startStep", stepMap{"note": "Bearer private-fixture-token"}, "note"},
+		{"startStep", stepMap{"note": false}, "note"},
+		{"startStep", stepMap{"command": "private-fixture"}, "command"},
+		{"startStep", stepMap{"meta": stepMap{"token": "private-fixture"}}, "meta"},
 		{"sleepStep", stepMap{"seconds": 86401}, "seconds"},
 		{"sleepStep", stepMap{"seconds": "10"}, "seconds"},
 		{"sleepStep", stepMap{"seconds": 1.5}, "seconds"},
 		{"sleepStep", stepMap{"seconds": nil}, "seconds"},
 		{"sleepStep", stepMap{"millis": -1}, "millis"},
 		{"sleepStep", stepMap{"seconds": 86400, "millis": 1}, "millis"},
-		{"sleepStep", stepMap{"sleepSecond": -1}, "sleepSecond"},
-		{"sleepStep", stepMap{"sleepSecond": "5"}, "sleepSecond"},
-		{"sleepStep", stepMap{"sleepSecond": 86401}, "sleepSecond"},
+		{"sleepStep", stepMap{"sleepSecond": 5}, "sleepSecond"},
 		{"sleepStep", stepMap{"seconds": 5, "sleepSecond": 5}, "sleepSecond"},
 		{"sleepStep", stepMap{"command": "echo hi"}, "command"},
 		{"containerDeploy", stepMap{"manifestRevisionId": "r1"}, "serviceName"},
@@ -426,126 +404,69 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 		}, "steps[0].config."+tc.field)
 	}
 
-	// Flat import error locations (including alias sleepSecond and disabled secret/inline guards)
+	// Invalid input must be rejected even for disabled drafts.
 	for _, tc := range []struct {
 		row stepMap
 		key string
 	}{
-		{stepMap{"stepType": "startStep", "stepName": "s", "command": "private-fixture"}, "command"},
-		{stepMap{"stepType": "startStep", "stepName": "s", "password": "private-fixture"}, "password"},
+		{stepMap{"type": "startStep", "name": "disabled", "disable": true, "config": stepMap{"data": false}}, "config.data"},
 		{stepMap{"type": "startStep", "name": "off-secret", "disable": true, "config": stepMap{"password": "private-fixture"}}, "config.password"},
 		{stepMap{"type": "startStep", "name": "off-nested-secret", "disable": true, "config": stepMap{"meta": stepMap{"token": "private-fixture"}}}, "config.meta"},
 		{stepMap{"type": "startStep", "name": "off-params", "disable": true, "config": stepMap{"params": stepMap{"K": "private-fixture"}}}, "config.params"},
 		{stepMap{"type": "startStep", "name": "off-manifest", "disable": true, "config": stepMap{"manifestYaml": "private-fixture"}}, "config.manifestYaml"},
-		{stepMap{"stepType": "sleepStep", "stepName": "w", "sleepSecond": -5}, "sleepSecond"},
-		{stepMap{"stepType": "sleepStep", "stepName": "w", "seconds": 5, "sleepSecond": 5}, "sleepSecond"},
-		{stepMap{"stepType": "sleepStep", "stepName": "w", "startAmId": "src", "startName": "ready", "amName": "src"}, "startAmId"},
-		{stepMap{"stepType": "containerDeploy", "stepName": "c", "serviceName": "web"}, "manifestRevisionId"},
-		{stepMap{"stepType": "containerDeploy", "stepName": "c", "serviceName": "web", "manifestRevisionId": "r1", "params": stepMap{"K": "private-fixture"}}, "params"},
+		{stepMap{"type": "sleepStep", "name": "disabled", "disable": true, "config": stepMap{"seconds": 86400, "millis": 1}}, "config.millis"},
+		{stepMap{"type": "sleepStep", "name": "wait", "config": stepMap{"sleepSecond": 5}}, "config.sleepSecond"},
+		{stepMap{"type": "containerDeploy", "name": "cluster", "config": stepMap{"serviceName": "web"}}, "config.manifestRevisionId"},
 		{stepMap{"type": "containerDeploy", "name": "off-inline", "disable": true, "config": stepMap{"manifestYaml": "private-fixture"}}, "config.manifestYaml"},
 		{stepMap{"type": "containerDeploy", "name": "off-params", "disable": true, "config": stepMap{"params": stepMap{"TOKEN": "private-fixture"}}}, "config.params"},
 	} {
 		badStep(t, h, http.MethodPost, base+"/templates/import", stepMap{
-			"formatVersion": 2, "template": stepMap{"name": "flat-invalid", "steps": []stepMap{tc.row}},
+			"formatVersion": 2, "template": stepMap{"name": "invalid-step", "steps": []stepMap{tc.row}},
 		}, "steps[0]."+tc.key)
 	}
 
 	if snapshot() != before {
 		t.Fatal("invalid remaining-step writes mutated DB")
 	}
-	t.Log("all 5 write paths, nested/flat/alias error locations, disabled containerDeploy inline/params guards, and InternalOnly exclusions verified with zero DB drift")
+	t.Log("all write paths reject unsupported fields without modifying templates")
 }
 
-// TestD27RemainingStepLegacyAndExecutionPostgres verifies real PG16 legacy round-trips
-// (GET -> PUT -> save-as -> export -> import -> stack -> run-group) and admission checks
-// for startStep, sleepStep (including legacy sleepSecond & signal-wait rejection),
-// containerDeploy.
-func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
+func TestD27ControlAndContainerExecutionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	registerAvailabilityCluster(t, h.DB, h.EnvID)
 
-	// 1) Legacy PG16 template combining historical startStep + sleepStep (sleepSecond + default hostInfos placeholder)
-	//    + zero-duration sleepStep + disabled legacy signal sleepStep + full 7-field containerDeploy + disabled draft containerDeploy.
-	legacy := stepMap{
-		"amName":    "legacy-remaining",
-		"amVersion": "2.1",
+	var created deployapi.TemplateRecord
+	h.API(http.MethodPost, base+"/templates", stepMap{
+		"name": "control-steps", "version": "2.1",
 		"steps": []stepMap{
-			{
-				"stepType":  "startStep",
-				"stepName":  "hold",
-				"key":       "s-start",
-				"stepId":    "legacy-start-id",
-				"descInfo":  "checkpoint",
-				"hostInfos": `[{"hostName":"default","ip":"default"}]`,
-				"policy":    stepMap{"startAfterSeconds": 600},
-			},
-			{
-				"stepType":    "sleepStep",
-				"stepName":    "legacy-delay",
-				"key":         "s-sleep-alias",
-				"sleepSecond": 15,
-				"millis":      250,
-				"hostInfos":   `[{"hostName":"default","ip":"default"}]`,
-			},
-			{
-				"stepType": "sleepStep",
-				"stepName": "zero-delay",
-				"key":      "s-sleep-zero",
-			},
-			{
-				"stepType":  "sleepStep",
-				"stepName":  "disabled-signal",
-				"key":       "s-sleep-off",
-				"disable":   true,
-				"startAmId": "old-src",
-				"startName": "ready",
-				"amName":    "old-src",
-			},
-			{
-				"stepType":              "containerDeploy",
-				"stepName":              "deploy-web",
-				"key":                   "s-container",
-				"serviceName":           "web-a",
-				"manifestRevisionId":    "rev-001",
-				"namespace":             "prod-a",
-				"replicas":              2,
-				"spec":                  stepMap{"cpu": "500m", "memory": "512Mi", "cpuLimit": "1", "memoryLimit": "1Gi"},
-				"registryHost":          "registry.site.local:5000/apps",
-				"rolloutTimeoutSeconds": 120,
-				"dependsOn":             []string{"s-sleep-off"},
-			},
-			{
-				"stepType":    "containerDeploy",
-				"stepName":    "draft-container",
-				"key":         "s-container-off",
-				"disable":     true,
-				"serviceName": "draft-svc",
-			},
+			{"type": "startStep", "name": "hold", "key": "s-start", "policy": stepMap{"startAfterSeconds": 600}},
+			{"type": "sleepStep", "name": "wait", "key": "s-sleep", "config": stepMap{"seconds": 15, "millis": 250}},
+			{"type": "sleepStep", "name": "zero", "key": "s-sleep-zero", "config": stepMap{"seconds": 0, "millis": 0}},
+			{"type": "sleepStep", "name": "disabled", "key": "s-sleep-off", "disable": true, "config": stepMap{"seconds": 30}},
+			{"type": "containerDeploy", "name": "deploy-web", "key": "s-container", "dependsOn": []string{"s-sleep-off"}, "config": stepMap{
+				"serviceName": "web-a", "manifestRevisionId": "rev-001", "namespace": "prod-a", "replicas": 2,
+				"spec": stepMap{"cpu": "500m", "memory": "512Mi", "cpuLimit": "1", "memoryLimit": "1Gi"}, "registryHost": "registry.site.local:5000/apps", "rolloutTimeoutSeconds": 120,
+			}},
+			{"type": "containerDeploy", "name": "draft-container", "key": "s-container-off", "disable": true, "config": stepMap{"serviceName": "draft-svc"}},
 		},
-	}
-	rawLegacy, err := json.Marshal(legacy)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := store.UID()
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, rawLegacy)
-
+	}, http.StatusCreated, &created)
+	id := created.ID
 	var read deployapi.TemplateRecord
 	h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &read)
 	if len(read.Steps) != 6 || read.Steps[1].Type != "sleepStep" || read.Steps[1].Config["seconds"] != json.Number("15") || read.Steps[1].Config["millis"] != json.Number("250") {
-		t.Fatalf("legacy sleepStep normalization failed on GET: %+v", read.Steps)
+		t.Fatalf("delay readback failed on GET: %+v", read.Steps)
 	}
 	if !read.Steps[3].Disable || !read.Steps[5].Disable {
 		t.Fatal("disabled steps lost on GET")
 	}
 
 	// GET -> PUT -> save-as -> export -> import round-trip
-	read.Name = "legacy-remaining-edited"
+	read.Name = "control-edited"
 	h.API(http.MethodPut, base+"/templates/"+id, templateEdit(read), http.StatusOK, nil)
 	var copied deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "legacy-remaining-copy"}, http.StatusCreated, &copied)
+	h.API(http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "control-copy"}, http.StatusCreated, &copied)
 	var exported struct {
 		FormatVersion int             `json:"formatVersion"`
 		Template      json.RawMessage `json:"template"`
@@ -557,17 +478,8 @@ func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 		t.Fatalf("round-trip lost containerDeploy fields: %+v", imported.Steps)
 	}
 
-	// Verify single flat storage and preserved metadata/placeholders in DB
-	var storedOK bool
-	err = db.QueryRow(`SELECT
-		payload->'steps'->0->>'stepType'='startStep' AND payload->'steps'->0 ? 'hostInfos' AND payload->'steps'->0->>'stepId'='legacy-start-id'
-		AND payload->'steps'->1->>'stepType'='sleepStep' AND (payload->'steps'->1->>'seconds')::int=15 AND (payload->'steps'->1->>'millis')::int=250
-		AND payload->'steps'->3->>'startAmId'='old-src' AND (payload->'steps'->3->>'disable')::boolean=true
-		AND payload->'steps'->4->>'stepType'='containerDeploy' AND payload->'steps'->4->>'serviceName'='web-a' AND payload->'steps'->4->>'manifestRevisionId'='rev-001'
-		AND NOT (payload->'steps'->4 ?| ARRAY['config','type'])
-		FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, imported.ID).Scan(&storedOK)
-	if err != nil || !storedOK {
-		t.Fatalf("persisted flat shape check failed: ok=%v err=%v", storedOK, err)
+	if len(imported.Steps[0].Config) != 0 || imported.Steps[3].Config["seconds"] != json.Number("30") || !imported.Steps[3].Disable {
+		t.Fatal("control input changed during round trip")
 	}
 
 	// Execute via both single stack and run group, inspecting projected kernel StepSpec inputs
@@ -588,11 +500,9 @@ func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 		if err != nil || len(run.Steps) != 4 {
 			t.Fatalf("expected 4 enabled steps in run, got %d err=%v", len(run.Steps), err)
 		}
-		// Step 0: startStep -> {} (no legacy hostInfos leaked!)
 		if string(bytes.TrimSpace(run.Steps[0].Input)) != "{}" {
 			t.Fatalf("startStep projected input = %s, want {}", string(run.Steps[0].Input))
 		}
-		// Step 1: sleepStep -> {"millis":250,"seconds":15} (no hostInfos!)
 		var slp map[string]any
 		if json.Unmarshal(run.Steps[1].Input, &slp) != nil || slp["seconds"] != float64(15) || slp["millis"] != float64(250) || len(slp) != 2 {
 			t.Fatalf("sleepStep projected input = %s, want {seconds:15,millis:250}", string(run.Steps[1].Input))
@@ -647,17 +557,22 @@ func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 	}
 	h.API(http.MethodPost, base+"/stacks/"+liveStack.ID+"/actions/cancel", nil, http.StatusOK, nil)
 
-	// 3) Pre-existing invalid stored templates (enabled legacy signal sleepStep & corrupt containerDeploy)
-	//    must be rejected with indexed 422 on save-as, stack creation, and run-group execution with zero exec state changes.
+	// Stored invalid inputs cannot be cloned, started or included in a group.
 	for _, tc := range []struct {
 		name  string
 		raw   string
 		field string
 	}{
-		{"legacy-signal-sleep", `{"amName":"old-signal","steps":[{"stepType":"sleepStep","stepName":"await","startAmId":"src","startName":"ready","amName":"src"}]}`, "steps[0].startAmId"},
-		{"corrupt-container-missing-rev", `{"amName":"bad-k8s","steps":[{"stepType":"containerDeploy","stepName":"web","serviceName":"web-a"}]}`, "steps[0].manifestRevisionId"},
-		{"corrupt-container-params", `{"amName":"bad-k8s-params","steps":[{"stepType":"containerDeploy","stepName":"web","serviceName":"web-a","manifestRevisionId":"r1","params":{"K":"private-fixture"}}]}`, "steps[0].params"},
-		{"corrupt-container-snapshot", `{"amName":"bad-k8s-snap","steps":[{"stepType":"containerDeploy","stepName":"web","serviceName":"web-a","manifestRevisionId":"r1","paramSnapshotId":"foreign-snap"}]}`, "steps[0].paramSnapshotId"},
+		{"invalid-delay", `{"name":"old-signal","steps":[{"type":"sleepStep","name":"await","config":{"startAmId":"src","startName":"ready","amName":"src"}}]}`, "steps[0].config.startAmId"},
+		{"corrupt-container-missing-rev", `{"name":"bad-k8s","steps":[{"type":"containerDeploy","name":"web","config":{"serviceName":"web-a"}}]}`, "steps[0].config.manifestRevisionId"},
+		{"corrupt-container-params", `{"name":"bad-k8s-params","steps":[{"type":"containerDeploy","name":"web","config":{"serviceName":"web-a","manifestRevisionId":"r1","params":{"K":"private-fixture"}}}]}`, "steps[0].config.params"},
+		{"corrupt-container-snapshot", `{"name":"bad-k8s-snap","steps":[{"type":"containerDeploy","name":"web","config":{"serviceName":"web-a","manifestRevisionId":"r1","paramSnapshotId":"foreign-snap"}}]}`, "steps[0].config.paramSnapshotId"},
+		{"start-command", `{"name":"bad-start-cmd","steps":[{"type":"startStep","name":"entry","config":{"command":"private-fixture"}}]}`, "steps[0].config.command"},
+		{"start-hosts", `{"name":"bad-start-hosts","steps":[{"type":"startStep","name":"entry","config":{"hosts":["10.0.0.1"]}}]}`, "steps[0].config.hosts"},
+		{"start-password", `{"name":"bad-start-pwd","steps":[{"type":"startStep","name":"entry","config":{"password":"private-fixture"}}]}`, "steps[0].config.password"},
+		{"start-nested-secret", `{"name":"bad-start-nested","steps":[{"type":"startStep","name":"entry","config":{"meta":{"dbPassword":"private-fixture"}}}]}`, "steps[0].config.meta"},
+		{"start-manifest", `{"name":"bad-start-manifest","steps":[{"type":"startStep","name":"entry","config":{"manifestYaml":"private-fixture"}}]}`, "steps[0].config.manifestYaml"},
+		{"start-params", `{"name":"bad-start-params","steps":[{"type":"startStep","name":"entry","config":{"params":{"K":"private-fixture"}}}]}`, "steps[0].config.params"},
 	} {
 		badID := store.UID()
 		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, badID, tc.raw)
@@ -676,189 +591,4 @@ func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 	}
 
 	t.Log("PG16 control execution, stack and run group checks, malformed stored steps")
-}
-
-// TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres verifies that legacy startStep
-// extension data (including explicit false booleans such as kept=false and extension=false,
-// large numeric IDs, and custom markers) survives GET -> PUT, save-as, export -> import,
-// component CRUD/expand, single-stack creation, and run-group execution while always
-// projecting an empty JSON object "{}" to the startStep executor and continuing to reject
-// dangerous secret/inline/action fields across write and admission paths.
-func TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	db := h.EnvDB()
-
-	id := "d27-startstep-ext-probe"
-	orig := []stepMap{
-		{
-			"key":       "a",
-			"stepName":  "原始入口",
-			"stepType":  "startStep",
-			"kept":      false,
-			"extension": false,
-			"fixture":   "${local_flag}",
-			"ext":       stepMap{"enabled": false, "id": json.Number("9007199254740993"), "note": "保留扩展"},
-		},
-		{
-			"key":       "b",
-			"stepName":  "原始出口",
-			"stepType":  "startStep",
-			"dependsOn": []string{"a"},
-		},
-		{
-			"key":      "c",
-			"stepName": "停用草稿",
-			"stepType": "startStep",
-			"disable":  true,
-			"kept":     false,
-			"command":  "draft-ignored-when-disabled",
-		},
-	}
-	templateRaw, err := json.Marshal(stepMap{"amName": "起止扩展兼容验收", "amVersion": "1.0.0", "steps": orig})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`, id, templateRaw)
-
-	assertKeptIntact := func(label string, steps []deployapi.TemplateStep) {
-		t.Helper()
-		if len(steps) != 3 {
-			t.Fatalf("%s expected 3 steps, got %d", label, len(steps))
-		}
-		if steps[0].Config["kept"] != false || steps[0].Config["extension"] != false || steps[0].Config["fixture"] != "${local_flag}" {
-			t.Fatalf("%s lost top-level startStep extensions: %#v", label, steps[0].Config)
-		}
-		ext, ok := steps[0].Config["ext"].(map[string]any)
-		if !ok || ext["enabled"] != false || ext["id"] != json.Number("9007199254740993") || ext["note"] != "保留扩展" {
-			t.Fatalf("%s lost nested startStep extension: %#v", label, steps[0].Config["ext"])
-		}
-		if !steps[2].Disable || steps[2].Config["kept"] != false {
-			t.Fatalf("%s lost disabled startStep kept=false: %#v", label, steps[2])
-		}
-	}
-
-	assertDBKeptFalse := func(label, tplID string) {
-		t.Helper()
-		var ok bool
-		err := db.QueryRow(`SELECT
-			payload->'steps'->0->'kept' = 'false'::jsonb
-			AND payload->'steps'->0->'extension' = 'false'::jsonb
-			AND payload->'steps'->0->'ext'->'enabled' = 'false'::jsonb
-			AND payload->'steps'->0->'ext'->>'id' = '9007199254740993'
-			AND payload->'steps'->0->>'fixture' = '${local_flag}'
-			AND payload->'steps'->2->'kept' = 'false'::jsonb
-			FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, tplID).Scan(&ok)
-		if err != nil || !ok {
-			t.Fatalf("%s DB storage lost explicit false or extension precision: ok=%v err=%v", label, ok, err)
-		}
-	}
-
-	// 1) GET -> PUT verbatim -> GET
-	var read deployapi.TemplateRecord
-	h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &read)
-	assertKeptIntact("initial GET", read.Steps)
-	h.API(http.MethodPut, base+"/templates/"+id, templateEdit(read), http.StatusOK, nil)
-	var afterPut deployapi.TemplateRecord
-	h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &afterPut)
-	assertKeptIntact("post-PUT GET", afterPut.Steps)
-	assertDBKeptFalse("post-PUT", id)
-
-	// 2) save-as preserves extensions and explicit false
-	var copied deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "起止扩展另存"}, http.StatusCreated, &copied)
-	assertKeptIntact("save-as", copied.Steps)
-	assertDBKeptFalse("save-as", copied.ID)
-
-	// 3) export -> import preserves extensions and explicit false
-	var exported struct {
-		FormatVersion int             `json:"formatVersion"`
-		Template      json.RawMessage `json:"template"`
-	}
-	h.API(http.MethodGet, base+"/templates/"+copied.ID+"/export", nil, http.StatusOK, &exported)
-	var imported deployapi.TemplateRecord
-	h.API(http.MethodPost, base+"/templates/import", exported, http.StatusCreated, &imported)
-	assertKeptIntact("import", imported.Steps)
-	assertDBKeptFalse("import", imported.ID)
-
-	// 4) Single stack and run-group execution both succeed (202) and project strictly "{}" to startStep executor
-	var group deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", stepMap{
-		"name":    "start-ext-group",
-		"members": []stepMap{{"templateId": id, "key": "g1"}},
-	}, http.StatusCreated, &group)
-
-	for _, tc := range []struct {
-		label string
-		url   string
-		body  stepMap
-	}{
-		{"single-stack", "/stacks", stepMap{"templateId": id}},
-		{"run-group", "/run-groups/" + group.ID + "/execute", stepMap{}},
-	} {
-		var stack deployapi.StackRecord
-		h.API(http.MethodPost, base+tc.url, tc.body, http.StatusAccepted, &stack)
-		run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
-		if err != nil || len(run.Steps) != 2 {
-			t.Fatalf("%s expected 2 enabled startSteps, got %d err=%v", tc.label, len(run.Steps), err)
-		}
-		for idx, st := range run.Steps {
-			if !bytes.Equal(bytes.TrimSpace(st.Input), []byte("{}")) {
-				t.Fatalf("%s step[%d] executor input = %s, want {}", tc.label, idx, string(st.Input))
-			}
-		}
-		h.API(http.MethodPost, base+"/stacks/"+stack.ID+"/actions/cancel", nil, http.StatusOK, nil)
-	}
-
-	// 5) Component creation and expansion preserve explicit false values.
-	var comp deployapi.ComponentRecord
-	h.API(http.MethodPost, base+"/components", stepMap{
-		"name": "起止扩展组件",
-		"code": "start-ext-comp",
-		"steps": []stepMap{
-			{"key": "a", "name": "准备", "type": "startStep", "disable": false, "config": stepMap{"kept": false, "extension": false}},
-		},
-	}, http.StatusCreated, &comp)
-	if len(comp.Steps) != 1 || comp.Steps[0].Config["kept"] != false || comp.Steps[0].Config["extension"] != false {
-		t.Fatalf("component create lost startStep extension false: %+v", comp.Steps)
-	}
-	var expanded deployapi.ComponentExpansion
-	h.API(http.MethodPost, base+"/components/"+comp.ID+"/expand", stepMap{"revision": comp.Revision}, http.StatusOK, &expanded)
-	if len(expanded.Steps) != 1 || expanded.Steps[0].Config["kept"] != false || expanded.Steps[0].Config["extension"] != false {
-		t.Fatalf("component expand lost startStep extension false: %+v", expanded.Steps)
-	}
-
-	// 6) Corrupt pre-existing stored startStep templates with dangerous secret/inline/action fields
-	//    must still be rejected 422 on save-as, stack creation, and run-group execution with zero state drift.
-	for _, tc := range []struct {
-		name  string
-		raw   string
-		field string
-	}{
-		{"start-command", `{"amName":"bad-start-cmd","steps":[{"stepType":"startStep","stepName":"entry","command":"private-fixture"}]}`, "steps[0].command"},
-		{"start-hosts", `{"amName":"bad-start-hosts","steps":[{"stepType":"startStep","stepName":"entry","hosts":["10.0.0.1"]}]}`, "steps[0].hosts"},
-		{"start-password", `{"amName":"bad-start-pwd","steps":[{"stepType":"startStep","stepName":"entry","password":"private-fixture"}]}`, "steps[0].password"},
-		{"start-nested-secret", `{"amName":"bad-start-nested","steps":[{"stepType":"startStep","stepName":"entry","meta":{"dbPassword":"private-fixture"}}]}`, "steps[0].meta"},
-		{"start-manifest", `{"amName":"bad-start-manifest","steps":[{"stepType":"startStep","stepName":"entry","manifestYaml":"private-fixture"}]}`, "steps[0].manifestYaml"},
-		{"start-params", `{"amName":"bad-start-params","steps":[{"stepType":"startStep","stepName":"entry","params":{"K":"private-fixture"}}]}`, "steps[0].params"},
-	} {
-		badID := store.UID()
-		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, badID, tc.raw)
-		var badRG deployapi.RunGroupRecord
-		h.API(http.MethodPost, base+"/run-groups", stepMap{
-			"name":    "bad-start-rg-" + tc.name,
-			"members": []stepMap{{"key": "m0", "templateId": badID}},
-		}, http.StatusCreated, &badRG)
-		beforeState := deploymentState(t, db)
-		badStep(t, h, http.MethodPost, base+"/templates/"+badID+"/save-as", stepMap{"name": "clone"}, tc.field)
-		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": badID}, tc.field)
-		badStep(t, h, http.MethodPost, base+"/run-groups/"+badRG.ID+"/execute", stepMap{}, "members[0]."+tc.field)
-		if afterState := deploymentState(t, db); afterState != beforeState {
-			t.Fatalf("%s mutated execution state on rejected admission", tc.name)
-		}
-	}
-
-	// Verify DB kept=false still untouched at the very end
-	assertDBKeptFalse("final", id)
-	t.Log("PG16 startStep legacy extensions (kept=false, extension=false, nested int64), empty executor projection {}, component round-trip, and dangerous field guards all passed")
 }

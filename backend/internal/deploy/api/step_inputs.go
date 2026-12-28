@@ -43,11 +43,6 @@ type fileInput struct {
 
 type startInput struct{}
 
-type sleepInput struct {
-	Seconds int `json:"seconds"`
-	Millis  int `json:"millis"`
-}
-
 // containerDeployInput defines the template-editable inputs read by
 // ContainerDeployExecutor. Delivery-workflow internal fields and disallowed
 // inline fields stay out of templates; envId remains accepted for admission.
@@ -97,7 +92,7 @@ func stepFields(typ string) []inputField {
 	case "startStep":
 		schema = reflect.TypeFor[startInput]()
 	case "sleepStep":
-		schema = reflect.TypeFor[sleepInput]()
+		schema = reflect.TypeFor[execution.Delay]()
 	case "containerDeploy":
 		schema = reflect.TypeFor[containerDeployInput]()
 	default:
@@ -213,10 +208,8 @@ func (e stepErrors) decode(out any) bool {
 }
 
 var (
-	k8sNamespaceRegex     = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
-	k8sQuantityRegex      = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
-	startAssignmentRegex  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:password|passwd|passphrase|secret|access_?key|secret_?key|private_?key|token|authorization|connection_?url|dsn|sslkey|username)["']?\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:postgres|postgresql|mysql)://`)
-	startSecretValueRegex = regexp.MustCompile(`(?i)(?:postgres|postgresql|mysql|mongodb|redis)://|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bbearer\s+[a-z0-9._~+/-]{8,}`)
+	k8sNamespaceRegex = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
+	k8sQuantityRegex  = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
 )
 
 func sortedConfigKeys(cfg map[string]any) []string {
@@ -228,163 +221,22 @@ func sortedConfigKeys(cfg map[string]any) []string {
 	return keys
 }
 
-func splitStartKeyWords(k string) []string {
-	var words []string
-	var cur []rune
-	runes := []rune(k)
-	flush := func() {
-		if len(cur) > 0 {
-			words = append(words, strings.ToLower(string(cur)))
-			cur = cur[:0]
+func controlStepInput(e stepErrors) json.RawMessage {
+	if e.st.Type == "startStep" {
+		for _, key := range sortedConfigKeys(e.st.Config) {
+			e.config(key, "流程起止控制不接受配置字段")
 		}
+		return json.RawMessage("{}")
 	}
-	for i, r := range runes {
-		isLower := r >= 'a' && r <= 'z'
-		isUpper := r >= 'A' && r <= 'Z'
-		isDigit := r >= '0' && r <= '9'
-		if !isLower && !isUpper && !isDigit {
-			flush()
-			continue
-		}
-		if isUpper && len(cur) > 0 {
-			prev := runes[i-1]
-			prevLowerOrDigit := (prev >= 'a' && prev <= 'z') || (prev >= '0' && prev <= '9')
-			nextLower := i+1 < len(runes) && runes[i+1] >= 'a' && runes[i+1] <= 'z'
-			if prevLowerOrDigit || nextLower {
-				flush()
-			}
-		}
-		cur = append(cur, r)
-	}
-	flush()
-	return words
-}
-
-func isDangerousStartSecretKey(k string) bool {
-	words := splitStartKeyWords(k)
-	for _, w := range words {
-		switch w {
-		case "password", "passwd", "pwd", "passphrase",
-			"secret", "token", "authorization",
-			"credential", "credentials", "creds",
-			"dsn", "kubeconfig":
-			return true
-		}
-	}
-	norm := strings.Join(words, "")
-	switch norm {
-	case "auth", "params", "paramsnapshotid", "manifestyaml", "containermanifest":
-		return true
-	}
-	for _, sub := range []string{
-		"password", "passwd", "passphrase", "kubeconfig",
-		"privatekey", "sshkey", "sslkey", "tlskey", "accesskey", "secretkey",
-		"connectionurl", "connurl", "databaseurl", "dburl", "jdbcurl",
-		"manifestyaml", "containermanifest",
-	} {
-		if strings.Contains(norm, sub) {
-			return true
-		}
-	}
-	return false
-}
-
-func hasDangerousStartSecretValue(v any, depth int) bool {
-	if depth > 32 {
-		return true
-	}
-	switch x := v.(type) {
-	case map[string]any:
-		for k, val := range x {
-			if isDangerousStartSecretKey(k) || hasDangerousStartSecretValue(val, depth+1) {
-				return true
-			}
-		}
-	case []any:
-		for _, elem := range x {
-			if hasDangerousStartSecretValue(elem, depth+1) {
-				return true
-			}
-		}
-	case string:
-		if startAssignmentRegex.MatchString(x) || startSecretValueRegex.MatchString(x) {
-			return true
-		}
-	}
-	return false
-}
-
-func isDangerousStartActionKey(k string) bool {
-	switch strings.Join(splitStartKeyWords(k), "") {
-	case "command", "cmd",
-		"script", "scriptcontent", "scriptid", "scriptdigest", "scripttype", "scriptname",
-		"execuser", "executeuser",
-		"hosts", "hostinfos",
-		"filepath", "sourcepath", "kittingfile", "targetpath", "fileparams",
-		"sql", "sqlcontent", "sqlfile", "connectionref", "username", "dbhost", "dbport", "dbuser", "dbname",
-		"seconds", "millis", "sleepsecond", "sleepseconds", "startamid", "startname", "amname",
-		"servicename", "manifestrevisionid", "namespace", "replicas", "registryhost", "rollouttimeoutseconds",
-		"managedbyworkflow", "expectedrenderdigest",
-		"apiurl", "webhookurl", "callbackurl",
-		"configs", "confid", "configid",
-		"yamlstring":
-		return true
-	}
-	return false
-}
-
-// startStepInput keeps harmless legacy extension fields (such as kept=false or
-// extension=false) on template round-trips, rejects known dangerous secret,
-// inline-manifest, or misleading executable fields without echoing values, and
-// always projects an empty JSON object "{}" to the startStep executor.
-func startStepInput(e stepErrors) json.RawMessage {
-	for _, k := range sortedConfigKeys(e.st.Config) {
-		if reservedStepKey(k) {
-			continue
-		}
-		if isDangerousStartSecretKey(k) || hasDangerousStartSecretValue(e.st.Config[k], 0) {
-			e.config(k, "流程起止控制步骤不能包含敏感、凭据或内联清单字段")
-			continue
-		}
-		if !e.st.Disable && isDangerousStartActionKey(k) {
-			e.config(k, "流程起止控制步骤不执行该配置字段，请改用对应步骤类型或移除")
-		}
-	}
-	return json.RawMessage("{}")
-}
-
-func sleepStepInput(e stepErrors) json.RawMessage {
-	var in sleepInput
+	var in execution.Delay
 	e.decode(&in)
-	for _, k := range sortedConfigKeys(e.st.Config) {
-		if k == "seconds" || k == "millis" || reservedStepKey(k) {
-			continue
+	for _, key := range sortedConfigKeys(e.st.Config) {
+		if key != "seconds" && key != "millis" {
+			e.config(key, "延时等待只接受秒数和毫秒数")
 		}
-		if k == "sleepSecond" {
-			if _, dup := e.st.Config["seconds"]; dup {
-				continue
-			}
-		}
-		e.config(k, "延时等待步骤仅支持 seconds 和 millis，请移除不支持的字段")
 	}
-	if in.Seconds < 0 || in.Seconds > 86400 {
-		e.config("seconds", "延时秒数须为 0 至 86400 的整数")
-	}
-	if in.Millis < 0 || in.Millis > 86400000 {
-		e.config("millis", "延时毫秒数须为 0 至 86400000 的整数")
-	}
-	if in.Seconds >= 0 && in.Seconds <= 86400 && in.Millis >= 0 && in.Millis <= 86400000 &&
-		int64(in.Seconds)*1000+int64(in.Millis) > 86400000 {
-		e.config("millis", "总延时不能超过 86400 秒")
-	}
-	out := map[string]any{}
-	if in.Seconds > 0 {
-		out["seconds"] = in.Seconds
-	}
-	if in.Millis > 0 {
-		out["millis"] = in.Millis
-	}
-	raw, _ := json.Marshal(out)
+	in.Check(e.config)
+	raw, _ := json.Marshal(in)
 	return raw
 }
 

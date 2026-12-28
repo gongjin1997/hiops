@@ -59,7 +59,6 @@ const aliases: Record<string, string> = {
   hostInfos: 'hosts',
   executeUser: 'execUser',
   script: 'scriptContent',
-  sleepSecond: 'seconds',
 }
 export function configKey(key: string, config: Config) {
   if (key in config) return key

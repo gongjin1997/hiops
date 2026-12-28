@@ -12,7 +12,7 @@ import { ConfirmProvider } from '@/kit'
 
 // 运行组启动填参数（页面设计「运行分组」“一键部署”）：合并成员模板版本声明的参数，同名只填一次，注明来自哪些成员。
 const access = ['deploy.template:read', 'deploy.stack:read', 'deploy.stack:execute']
-const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: { kept: 0 } })
+const step = (key: string, name: string) => ({ key, type: 'startStep', name, config: {} })
 type Param = {
   key: string
   label?: string

@@ -525,6 +525,7 @@ export function StepFields({
   const direct = sql && 'sqlContent' in config && !config.sqlFile && !config.kittingFile
   return (
     <div className="flex flex-col gap-3">
+      {step.type === 'sleepStep' && <Hint>{M.delayHint}</Hint>}
       {fileAction(step.type) && <Notice type="warning">{O.guard}</Notice>}
       {(step.type === 'delGroup' || step.type === 'delUser') && (
         <Notice type="warning">{O.danger}</Notice>

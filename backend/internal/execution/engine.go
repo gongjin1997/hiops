@@ -302,7 +302,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 			// A plugin may include private input in its error. Only expose known
 			// validation guidance. Expansion and storage errors remain internal.
 			message := "步骤输入校验失败，请按执行器要求填写"
-			if _, builtin := exec.(sleepStepExecutor); builtin {
+			if _, builtin := exec.(controlStepExecutor); builtin && st.ExecutorType == "sleepStep" {
 				message = "请检查延时范围（0..86400 秒）与输入格式"
 			}
 			field("input", message)
@@ -551,9 +551,8 @@ func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (b
 	}
 	phase1TerminalTargets = append(phase1TerminalTargets, blocked.targets...)
 
-	// Pure control points and transactional configuration writes have
-	// no remote job to reconcile if a callback fails. Commit the attempt
-	// together with its outcome. Registry overrides still run in phase 2.
+	// Persist local control outcomes and wake times with the reservation.
+	// Only concrete built-ins are local. Registry overrides run in phase 2.
 	pending := dispatches[:0]
 	localWrites := false
 	for _, d := range dispatches {
@@ -563,9 +562,14 @@ func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (b
 			if err := exec.apply(ctx, tx, run, *d.step, *d.target, d.req.IdempotencyKey, d.req.AttemptNo, now); err != nil {
 				return false, err
 			}
-		case startStepExecutor:
-			result := controlResult(d.req.StepKey, d.req.StepInput)
-			terminal, err = writeResultTx(ctx, tx, runEnvID, d.step, d.target, StatusRunning, result.observed(""), now, nil)
+		case controlStepExecutor:
+			result := exec.start(d.req, now)
+			if result.Done {
+				terminal, err = writeResultTx(ctx, tx, runEnvID, d.step, d.target, StatusRunning, result, now, nil)
+			} else {
+				terminal = false
+				err = acceptDispatchTx(ctx, tx, runEnvID, d, StatusRunning, result, now)
+			}
 			if err != nil {
 				return false, err
 			}

@@ -660,17 +660,16 @@ func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
 		t.Fatal("bound revision lost")
 	}
 
-	// An existing versioned parent can preserve a sibling. Float conversion
-	// anywhere in the parent rewrite must not change the old step or revision.
+	// JSON floating point conversion must not round a sibling's 64-bit counter.
 	const other = "old-model-2"
 	seedOldTemplate(t, h, other, "one")
-	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,steps,0,ext}','9007199254740993') WHERE id=$1`, other)
-	writeFixture(t, db, `UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,ext}','9007199254740993') WHERE id=$1`, other)
+	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,deployNum}','9007199254740993') WHERE id=$1`, other)
+	writeFixture(t, db, `UPDATE deploy_templates SET payload=jsonb_set(payload,'{deployNum}','9007199254740993') WHERE id=$1`, other)
 	original := boundVersionStack(t, h, other)
 	configHTTP(t, h, "POST", base+"/templates/"+other+"/versions", stepMap{"version": "two"}, 201, nil, nil)
 	configHTTP(t, h, "GET", base+"/templates/"+other+"/versions/one?revision="+original.TemplateRevision, nil, 200, nil, nil)
 	var intact bool
-	if err := db.QueryRow(`SELECT payload#>>'{versions,0,steps,0,ext}'='9007199254740993' FROM deploy_template_versions WHERE id=$1`, other).Scan(&intact); err != nil || !intact {
+	if err := db.QueryRow(`SELECT payload#>>'{versions,0,deployNum}'='9007199254740993' FROM deploy_template_versions WHERE id=$1`, other).Scan(&intact); err != nil || !intact {
 		t.Fatal("a new version changed a large number of the old one")
 	}
 }

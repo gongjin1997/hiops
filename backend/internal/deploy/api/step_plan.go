@@ -124,12 +124,8 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			if err != nil {
 				return nil, err
 			}
-		case "startStep":
-			startStepInput(e)
-		case "sleepStep":
-			if !st.Disable {
-				sleepStepInput(e)
-			}
+		case "startStep", "sleepStep":
+			controlStepInput(e)
 		case "containerDeploy":
 			containerStepInput(e, false)
 		}
@@ -451,10 +447,8 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 					return nil, err
 				}
 			}
-		case "startStep":
-			raw = startStepInput(e)
-		case "sleepStep":
-			raw = sleepStepInput(e)
+		case "startStep", "sleepStep":
+			raw = controlStepInput(e)
 		case "containerDeploy":
 			if a.byType[typ].Available {
 				raw = containerStepInput(e, true)
