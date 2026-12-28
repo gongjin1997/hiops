@@ -176,7 +176,7 @@ def create_delivery(env):
     assert all(e["projectId"] == created["id"] and e["envId"] == env for e in events)
     assert events[0]["seq"] < events[1]["seq"]
     # 业务拓扑放在每个环境自己的库里，恢复后逐库比对。
-    request("/api/v1/environments/" + env + "/cmdb/topology", {"name": "恢复验证业务"})
+    request("/api/v1/environments/" + env + "/cmdb/topology", {"level": "business", "name": "恢复验证业务"})
     return created["id"]
 
 
