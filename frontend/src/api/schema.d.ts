@@ -3027,6 +3027,7 @@ export interface ProductVersionListItem {
   serviceCount: number;
   signatureAlgorithm?: string;
   signedVerified: boolean;
+  upgradeAllowed?: boolean;
   upgradeFrom?: string[];
   version: string;
 }
@@ -3503,11 +3504,12 @@ export interface SavePlanRequest {
 }
 
 export interface ScenarioDefinition {
-  code: string;
+  code: "deploy" | "upgrade" | "scaleOut" | "dialingTest" | "rollback";
   description: string;
   label: string;
+  requiresVersion: boolean;
   stageCount: number;
-  steps?: StepTemplate[];
+  steps: StepTemplate[];
 }
 
 export interface ScheduleDetailPage {

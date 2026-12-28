@@ -59,11 +59,12 @@ func ValidScenario(code string) bool {
 
 // ScenarioDefinition describes one delivery scenario and its backend-owned step tree.
 type ScenarioDefinition struct {
-	Code        string         `json:"code"`
-	Label       string         `json:"label"`
-	Description string         `json:"description"`
-	StageCount  int            `json:"stageCount"`
-	Steps       []StepTemplate `json:"steps"`
+	Code            string         `json:"code" enum:"deploy,upgrade,scaleOut,dialingTest,rollback"`
+	RequiresVersion bool           `json:"requiresVersion" label:"须选择目标产品版本"`
+	Label           string         `json:"label"`
+	Description     string         `json:"description"`
+	StageCount      int            `json:"stageCount"`
+	Steps           []StepTemplate `json:"steps" required:"true"`
 }
 
 // StepTemplate declares one step node in a scenario's step tree.
@@ -375,7 +376,7 @@ type LedgerEntry struct {
 
 // CreateProjectRequest creates a Track-2 delivery workflow project.
 type CreateProjectRequest struct {
-	Name                   string   `json:"name" label:"工程名称" required:"true" minLength:"1" maxLength:"128"`
+	Name                   string   `json:"name" label:"工程名称" required:"true" minLength:"1" maxLength:"256"`
 	Product                string   `json:"product" label:"产品名称" maxLength:"128"`
 	Scenario               string   `json:"scenario" label:"交付场景" required:"true" enum:"deploy,upgrade,scaleOut,dialingTest,rollback"`
 	TargetVersionID        string   `json:"targetVersionId" label:"目标产品版本"`

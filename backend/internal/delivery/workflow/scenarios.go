@@ -88,10 +88,11 @@ func ValidateProjectCommandState(command, status string, planFrozen bool) error 
 // Adding a new scenario only requires adding one entry here.
 var scenarioRegistry = []ScenarioDefinition{
 	{
-		Code:        ScenarioDeploy,
-		Label:       "全量部署",
-		Description: "基于产品版本与部署规划，按向导完成新站点的全量部署与验收",
-		StageCount:  4,
+		Code:            ScenarioDeploy,
+		RequiresVersion: true,
+		Label:           "全量部署",
+		Description:     "基于产品版本与部署规划，按向导完成新站点的全量部署与验收",
+		StageCount:      4,
 		Steps: []StepTemplate{
 			{
 				Key:         "scene_confirm",
@@ -137,10 +138,11 @@ var scenarioRegistry = []ScenarioDefinition{
 		},
 	},
 	{
-		Code:        ScenarioUpgrade,
-		Label:       "补丁升级",
-		Description: "基于现网台账与目标版本差异，仅升级发生变化的服务（可选强制重装）",
-		StageCount:  4,
+		Code:            ScenarioUpgrade,
+		RequiresVersion: true,
+		Label:           "补丁升级",
+		Description:     "基于现网台账与目标版本差异，仅升级发生变化的服务（可选强制重装）",
+		StageCount:      4,
 		Steps: []StepTemplate{
 			{Key: "scene_confirm", Label: "场景确认", Stage: "场景确认", Description: "对比现网台账与目标版本差异，生成最小变更升级计划", DataSource: "现网台账与目标产品版本差异", ActionHint: "预览哪些服务将升级、哪些未变跳过"},
 			{
@@ -172,10 +174,11 @@ var scenarioRegistry = []ScenarioDefinition{
 		},
 	},
 	{
-		Code:        ScenarioScaleOut,
-		Label:       "规格扩容",
-		Description: "依据部署规划与现网台账差异，仅在新增主机或变更容器副本规格上执行扩容",
-		StageCount:  4,
+		Code:            ScenarioScaleOut,
+		RequiresVersion: true,
+		Label:           "规格扩容",
+		Description:     "依据部署规划与现网台账差异，仅在新增主机或变更容器副本规格上执行扩容",
+		StageCount:      4,
 		Steps: []StepTemplate{
 			{Key: "scene_confirm", Label: "场景确认", Stage: "场景确认", Description: "识别部署规划中新增的主机或调整后的容器副本规格", DataSource: "现场部署规划与现网台账", ActionHint: "预览待扩容的新增实例与规格差异"},
 			{

@@ -177,7 +177,9 @@ func (o *JSONObject) Only(fields ...string) {
 	sort.Strings(unknown)
 	unsafe := false
 	for _, key := range unknown {
-		if SafeFieldName.MatchString(key) {
+		if i := slices.IndexFunc(fields, func(field string) bool { return strings.EqualFold(key, field) }); i >= 0 {
+			o.Reject(fields[i], "字段名大小写不正确")
+		} else if SafeFieldName.MatchString(key) {
 			o.Errors.Add(key, "不支持该字段")
 		} else if !unsafe {
 			o.Errors.Add("body", "请求包含不支持的字段")

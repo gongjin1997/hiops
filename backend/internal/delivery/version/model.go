@@ -160,7 +160,8 @@ type ProductVersionListItem struct {
 	ServiceCount   int64      `json:"serviceCount" label:"版本服务数" required:"true" minimum:"0"`
 	DisabledAt     *time.Time `json:"disabledAt,omitempty" label:"停用时间" desc:"停用的版本不出现在新建交付工程里，已有工程不受影响"`
 
-	Deployment *VersionDeployment `json:"deployment,omitempty" label:"本环境部署情况" desc:"仅环境列表按可见证据提供，缺失表示未知"`
+	UpgradeAllowed *bool              `json:"upgradeAllowed,omitempty" label:"可从本环境升级" desc:"未授权查看环境现网时不返回"`
+	Deployment     *VersionDeployment `json:"deployment,omitempty" label:"本环境部署情况" desc:"仅环境列表按可见证据提供，缺失表示未知"`
 }
 
 // VersionDeployment contains only positive evidence for this environment.

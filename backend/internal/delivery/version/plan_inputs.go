@@ -71,6 +71,22 @@ func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string) (PrecheckVersi
 	return v, nil
 }
 
+// Report only a match in the current environment and product. Empty upgradeFrom
+// means the version puts no restrictions on its source.
+func upgradeAllowedSQL(env string) string {
+	return `(p.upgrade_from='[]'::jsonb OR EXISTS (
+ SELECT 1 FROM delivery_live_inventory i
+ WHERE i.environment_id=` + env + ` AND i.product=p.product AND i.running_replicas>0
+ AND i.version<>'' AND p.upgrade_from ? i.version))`
+}
+
+// The picker is only a snapshot. Check the locked target again on submission.
+func CanUpgrade(ctx context.Context, tx *sql.Tx, env, id string) (bool, error) {
+	var allowed bool
+	err := tx.QueryRowContext(ctx, "SELECT "+upgradeAllowedSQL("$2")+" FROM delivery_product_versions p WHERE p.id=$1", id, env).Scan(&allowed)
+	return allowed, err
+}
+
 // ProjectVersion is the part of the imported version needed to bind a
 // project or seal a report. It excludes scripts, defaults and file paths.
 type ProjectVersion struct {

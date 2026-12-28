@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import { Link, useNavigate } from '@/lib/router'
 
 import { msg } from '@/i18n'
+import type { CreateProjectRequest } from '@/api/schema'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
@@ -11,6 +12,7 @@ import { enc } from '@/lib/request/client'
 import { usePageCrumbs } from '@/lib/page/meta'
 import {
   createProject,
+  type ScenarioDef,
   deliveryKeys,
   useEnvVersions,
   useLiveInventory,
@@ -22,6 +24,8 @@ import {
   AsideSection,
   Button,
   DescriptionList,
+  ErrorState,
+  PageLoading,
   Form,
   FormPage,
   Input,
@@ -36,103 +40,91 @@ import {
 const D = msg.delivery
 const C = D.create
 
-interface CreateFormValues {
-  name: string
-  targetVersionId?: string
-  product?: string
-  description?: string
-}
+type CreateFormValues = Pick<
+  CreateProjectRequest,
+  'name' | 'targetVersionId' | 'product' | 'description'
+>
 
 export function ProjectCreatePage() {
   const env = useRequiredEnvId()
   usePageCrumbs([{ label: D.list.newProject }])
+  const scenarios = useScenarios(env)
+  if (scenarios.isLoading) return <PageLoading />
+  if (scenarios.error || !scenarios.data?.length)
+    return (
+      <ErrorState
+        error={scenarios.error ?? new Error(C.noScenarios)}
+        onRetry={() => void scenarios.refetch()}
+      />
+    )
+  return <CreateForm key={env} env={env} scenarios={scenarios.data} />
+}
+
+function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] }) {
   const navigate = useNavigate()
   const [form] = Form.useForm<CreateFormValues>()
-  const [scenario, setScenario] = useState('deploy')
+  const [code, setCode] = useState<string>('deploy')
+  const scenario = scenarios.find((entry) => entry.code === code)
+  const needsVersion = !!scenario?.requiresVersion
+  const versions = useEnvVersions(env, needsVersion)
+  const needsInventory = !needsVersion
+  const inventory = useLiveInventory(env, '', '', needsInventory)
+  const failed =
+    (needsVersion && versions.error && versions) || (needsInventory && inventory.error && inventory)
+  const loading = (needsVersion && versions.isLoading) || (needsInventory && inventory.isLoading)
+  const live = [...new Set(inventory.data?.map((row) => row.product).filter(Boolean))]
+  const versionOptions = (versions.data ?? [])
+    .filter((v) => !v.disabledAt)
+    .map((v) => ({
+      value: v.id,
+      label: `${v.product} · ${v.version} (${v.signedVerified ? C.signed : C.unsigned})`,
+      disabled: code === 'upgrade' && !v.upgradeAllowed,
+      meta: v,
+    }))
   const pickedId = Form.useWatch('targetVersionId', form)
-  const picked = useProductVersion(pickedId || undefined)
+  const picked = useProductVersion(
+    needsVersion && versionOptions.some((o) => o.value === pickedId && !o.disabled)
+      ? pickedId
+      : undefined,
+  )
   const tierCounts = useMemo(() => {
     const m = new Map<string, number>()
     for (const sv of picked.data?.services ?? []) m.set(sv.tier, (m.get(sv.tier) ?? 0) + 1)
     return [...m.entries()].sort(([a], [b]) => tierOrder(a) - tierOrder(b))
   }, [picked.data])
 
-  const scenarios = useScenarios(env)
-  const versions = useEnvVersions(env)
-  const inventory = useLiveInventory(
-    env,
-    '',
-    '',
-    scenario === 'upgrade' || scenario === 'rollback' || scenario === 'dialingTest',
-  )
+  const create = useAction((body: CreateProjectRequest) => createProject(env, body), {
+    invalidate: [deliveryKeys.projects(env)],
+    success: C.created,
+    form,
+  })
 
-  const liveVersionSet = useMemo(() => {
-    const out = new Set<string>()
-    for (const it of inventory.data ?? []) {
-      if (it.version) out.add(it.version)
+  const submit = (values: CreateFormValues) => {
+    if (!scenario || failed || loading || create.isPending) return
+    const choice = versionOptions.find((item) => item.value === values.targetVersionId)
+    if (needsVersion && (!choice || choice.disabled)) {
+      form.setFields([
+        {
+          name: 'targetVersionId',
+          errors: [choice?.disabled ? C.cannotUpgrade : C.versionRequired],
+        },
+      ])
+      return
     }
-    return out
-  }, [inventory.data])
-
-  const liveProducts = useMemo(() => {
-    const out = new Set<string>()
-    for (const it of inventory.data ?? []) if (it.product) out.add(it.product)
-    for (const v of versions.data ?? []) if (v.product) out.add(v.product)
-    return [...out]
-  }, [inventory.data, versions.data])
-
-  const scenarioCards = useMemo(() => {
-    const list = scenarios.data ?? []
-    if (list.length > 0) {
-      return list.map((sc) => ({ value: sc.code, title: sc.label, description: sc.description }))
+    if (!needsVersion && !live.includes(values.product ?? '')) {
+      form.setFields([{ name: 'product', errors: [C.productRequired] }])
+      return
     }
-    return Object.entries(D.scenario).map(([value, title]) => ({
-      value,
-      title,
-      description: D.scenarioDesc[value],
-    }))
-  }, [scenarios.data])
-
-  const needsVersion = scenario === 'deploy' || scenario === 'upgrade' || scenario === 'scaleOut'
-
-  const versionOptions = useMemo(() => {
-    return (versions.data ?? [])
-      .filter((v) => !v.disabledAt)
-      .map((v) => {
-        const upgradeBlocked =
-          scenario === 'upgrade' &&
-          liveVersionSet.size > 0 &&
-          (v.upgradeFrom?.length ?? 0) > 0 &&
-          ![...liveVersionSet].some((lv) => v.upgradeFrom?.includes(lv))
-        return {
-          value: v.id,
-          disabled: upgradeBlocked,
-          label: `${v.product} · ${v.version} (${v.signedVerified ? C.signed : C.unsigned})`,
-          meta: v,
-          upgradeBlocked,
-        }
-      })
-  }, [versions.data, scenario, liveVersionSet])
-
-  const create = useAction(
-    (v: CreateFormValues) => {
-      const chosen = (versions.data ?? []).find((x) => x.id === v.targetVersionId)
-      const product = chosen?.product || v.product || liveProducts[0] || ''
-      return createProject(env, {
-        name: v.name.trim(),
-        product,
-        scenario,
-        targetVersionId: needsVersion ? v.targetVersionId : undefined,
-        description: (v.description ?? '').trim(),
-      })
-    },
-    {
-      invalidate: [deliveryKeys.projects(env)],
-      success: C.created,
-      form,
-      onSuccess: (proj) => navigate(envHref(env, `delivery/projects/${enc(proj.id)}`)),
-    },
-  )
+    create.mutate(
+      {
+        name: values.name.trim(),
+        scenario: scenario.code,
+        description: values.description?.trim(),
+        ...(needsVersion ? { targetVersionId: choice?.value } : { product: values.product }),
+      },
+      { onSuccess: (proj) => navigate(envHref(env, `delivery/projects/${enc(proj.id)}`)) },
+    )
+  }
 
   return (
     <FormPage
@@ -141,7 +133,11 @@ export function ProjectCreatePage() {
           <Button variant="outline" onClick={() => navigate(envHref(env, 'delivery/projects'))}>
             {msg.common.cancel}
           </Button>
-          <Button loading={create.isPending} onClick={() => form.submit()}>
+          <Button
+            disabled={!scenario || !!failed || loading}
+            loading={create.isPending}
+            onClick={() => form.submit()}
+          >
             {C.submit}
           </Button>
         </>
@@ -150,10 +146,12 @@ export function ProjectCreatePage() {
         <>
           <AsideSection title={C.flowTitle}>
             <NumberedSteps
-              items={(C.flow[scenario] ?? []).map(([stage, detail]) => ({
-                key: stage,
-                title: stage,
-                detail,
+              items={(scenario?.steps ?? []).map((stage) => ({
+                key: stage.key,
+                title: stage.stage,
+                detail:
+                  stage.children?.map((item) => item.label).join(msg.common.listSep) ||
+                  stage.description,
               }))}
             />
             <span className="text-13 text-muted-foreground">{C.flowNote}</span>
@@ -199,7 +197,7 @@ export function ProjectCreatePage() {
           ) : (
             <AsideSection title={C.versionSourceTitle}>
               <span className="text-13 text-muted-foreground">
-                {scenario === 'rollback' ? C.versionRollback : C.versionFromLedger}
+                {code === 'rollback' ? C.versionRollback : C.versionFromLedger}
               </span>
             </AsideSection>
           )}
@@ -213,14 +211,21 @@ export function ProjectCreatePage() {
         {C.notice}
       </Notice>
 
-      <Form form={form} onFinish={(values) => create.mutate(values)}>
+      <Form form={form} onFinish={submit} disabled={create.isPending}>
         <Form.Item label={C.scenario}>
           <OptionCards
             label={C.scenario}
             columns={3}
-            options={scenarioCards}
-            value={scenario}
-            onChange={setScenario}
+            options={scenarios.map((item) => ({
+              value: item.code,
+              title: item.label,
+              description: item.description,
+            }))}
+            value={code}
+            onChange={(next) => {
+              form.resetFields(['product', 'targetVersionId'])
+              setCode(next)
+            }}
           />
         </Form.Item>
 
@@ -235,7 +240,9 @@ export function ProjectCreatePage() {
           <Input />
         </Form.Item>
 
-        {needsVersion ? (
+        {failed ? (
+          <ErrorState compact error={failed.error} onRetry={() => void failed.refetch()} />
+        ) : needsVersion ? (
           <Form.Item
             name="targetVersionId"
             label={C.version}
@@ -244,13 +251,9 @@ export function ProjectCreatePage() {
             <Select
               searchable
               placeholder={C.versionPlaceholder}
-              loading={versions.isLoading}
+              loading={loading}
               emptyText={C.noVersions}
-              options={versionOptions.map((o) => ({
-                value: o.value,
-                label: o.label,
-                disabled: o.disabled,
-              }))}
+              options={versionOptions}
               renderOption={(opt) => {
                 const item = versionOptions.find((x) => x.value === opt.value)
                 if (!item) return opt.label
@@ -264,7 +267,7 @@ export function ProjectCreatePage() {
                         {item.meta.signedVerified ? C.signed : C.unsigned}
                       </StatusDot>{' '}
                       · {C.importedAt(formatTime(item.meta.createdAt))}
-                      {item.upgradeBlocked && ` · ${C.cannotUpgrade}`}
+                      {item.disabled && ` · ${C.cannotUpgrade}`}
                     </div>
                   </div>
                 )
@@ -272,16 +275,24 @@ export function ProjectCreatePage() {
             />
           </Form.Item>
         ) : (
-          <Form.Item name="product" label={C.product}>
+          <Form.Item
+            name="product"
+            label={C.product}
+            rules={[{ required: true, message: C.productRequired }]}
+          >
             <Select
-              clearable
               searchable
-              options={liveProducts.map((p) => ({ value: p, label: p }))}
+              loading={loading}
+              options={live.map((p) => ({ value: p, label: p }))}
             />
           </Form.Item>
         )}
 
-        <Form.Item name="description" label={C.description}>
+        <Form.Item
+          name="description"
+          label={C.description}
+          rules={[{ max: 500, message: C.descriptionTooLong }]}
+        >
           <Textarea rows={3} />
         </Form.Item>
       </Form>

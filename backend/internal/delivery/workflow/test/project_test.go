@@ -1192,3 +1192,29 @@ func TestDeliveryScopeRevisionPostgres(t *testing.T) {
 		current = next
 	}
 }
+
+func TestProjectUpgradeSourcePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,upgrade_from)
+ VALUES('next','erp','2.0','next-sha','ready','["1.0"]')`)
+	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,version,running_replicas)
+ VALUES ($1,'erp','erp-api','host','1.5',1),($1,'crm','crm-api','host','1.0',1),($1,'erp','worker','host','1.0',0)`, h.EnvID)
+	check := func(want bool) {
+		t.Helper()
+		var list version.ProductVersionList
+		h.API("GET", base+"/product-versions?product=erp", nil, 200, &list)
+		if len(list.Items) != 1 || list.Items[0].UpgradeAllowed == nil || *list.Items[0].UpgradeAllowed != want {
+			t.Fatalf("expected upgradeAllowed=%v", want)
+		}
+	}
+	check(false)
+	body := map[string]string{"name": "升级", "scenario": "upgrade", "targetVersionId": "next"}
+	assertWFFieldErrors(t, doWFRequest(t, h, "POST", base+"/delivery/projects", body, 422), "", "targetVersionId")
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version='1.0' WHERE environment_id=$1 AND service_name='erp-api'`, h.EnvID)
+	check(true)
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version='1.5' WHERE environment_id=$1 AND service_name='erp-api'`, h.EnvID)
+	assertWFFieldErrors(t, doWFRequest(t, h, "POST", base+"/delivery/projects", body, 422), "", "targetVersionId")
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET running_replicas=1 WHERE environment_id=$1 AND service_name='worker'`, h.EnvID)
+	h.API("POST", base+"/delivery/projects", body, 201, nil)
+}

@@ -765,7 +765,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
  )`
 	// No join to a restricted source when the corresponding permission is
 	// absent. The platform query has no dependency on environment tables.
-	columns, joins := "NULL::bigint, NULL::boolean", ""
+	columns, joins, upgrade := "NULL::bigint, NULL::boolean", "", "NULL::boolean"
 	if inventory {
 		args = append(args, envID)
 		query += `, live AS (
@@ -777,6 +777,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
    AND btrim(l.target_key)<>'' AND btrim(l.service_name)<>''
  GROUP BY p.id
  )`
+		upgrade = upgradeAllowedSQL("$3")
 		columns = "live.deployed, NULL::boolean"
 		joins = " LEFT JOIN live ON live.id=p.id"
 	}
@@ -801,7 +802,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		joins += " LEFT JOIN active ON active.id=p.id"
 	}
 	rows, err := db.QueryContext(ctx, query+`
- SELECT p.*, coalesce(c.service_count,0), `+columns+`
+ SELECT p.*, coalesce(c.service_count,0), `+columns+`, `+upgrade+`
  FROM page p LEFT JOIN counts c ON c.version_id=p.id`+joins+`
  ORDER BY p.created_at DESC, p.id DESC`, args...)
 	if err != nil {
@@ -815,7 +816,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		var deploying sql.NullBool
 		var upRaw []byte
 		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.Description,
-			&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt, &pv.DisabledAt, &pv.ServiceCount, &deployed, &deploying); err != nil {
+			&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt, &pv.DisabledAt, &pv.ServiceCount, &deployed, &deploying, &pv.UpgradeAllowed); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)

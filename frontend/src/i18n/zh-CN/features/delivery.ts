@@ -7,13 +7,6 @@ export const delivery = {
     dialingTest: '服务调测',
     rollback: '回滚',
   } as Record<string, string>,
-  scenarioDesc: {
-    deploy: '基于齐套制品，按向导完成新站点的全量部署',
-    upgrade: '对已有服务做日常维护和补丁升级',
-    scaleOut: '不需要制品，调整服务的规格和实例数',
-    dialingTest: '快速检查各服务的运行状态',
-    rollback: '把服务实例回到现网台账里的上一个版本',
-  } as Record<string, string>,
   list: {
     search: '搜索工程名称或版本',
     scenario: '场景',
@@ -85,37 +78,9 @@ export const delivery = {
     product: '产品',
     flowTitle: '工程会经过这些步骤',
     flowNote: '步骤由场景决定；每一步做完、检查通过后才能进入下一步。',
-    flow: {
-      deploy: [
-        ['场景确认', ''],
-        ['部署前准备', '脚本登记与制品核对、现场规划与参数确认、部署前检查'],
-        ['部署与调测', '分层服务部署、服务全量调测'],
-        ['验收', '导出验收报告'],
-      ],
-      upgrade: [
-        ['场景确认', ''],
-        ['升级前准备', '增量脚本登记、新增参数确认、升级前检查'],
-        ['升级与调测', '服务升级部署、服务调测'],
-        ['验收', '导出验收报告'],
-      ],
-      scaleOut: [
-        ['场景确认', ''],
-        ['扩容前准备', '规格与新增主机确认、扩容前检查'],
-        ['执行与调测', '服务扩容部署、服务调测'],
-        ['验收', '导出验收报告'],
-      ],
-      dialingTest: [
-        ['场景确认', ''],
-        ['服务调测', '按服务目录里的检查项逐个检查'],
-        ['验收', '导出验收报告'],
-      ],
-      rollback: [
-        ['场景确认', '选择要回滚的服务实例，显示现网版本和回滚到的版本'],
-        ['回滚前检查', ''],
-        ['回滚与调测', '服务回滚部署、服务调测'],
-        ['验收', '导出验收报告'],
-      ],
-    } as Record<string, [string, string][]>,
+    productRequired: '请选择现网产品',
+    noScenarios: '没有可用的交付场景',
+    descriptionTooLong: '描述不能超过 500 个字',
     versionTitle: '目标版本',
     versionPick: '在左边选择目标版本后，这里显示版本里的服务、制品和参数。',
     versionFacts: {

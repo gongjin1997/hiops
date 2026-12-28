@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/url"
@@ -199,64 +198,27 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	raw, ok := readProjectFields(w, r)
+	body, ok := readProjectFields(w, r, false)
 	if !ok {
 		return
 	}
-	var fe httpx.FieldErrors
-	sel, hasSel, badSelType := extractRawSelectedServices(raw)
-	if hasSel {
-		delete(raw, "selectedServices")
-		if badSelType {
-			fe.Add("selectedServices", "选择的服务须为字符串数组")
-		} else if normSel, serr := ValidateSelectedServices(sel, false); serr != nil {
-			if sfe, ok := httpx.AsFieldErrors(serr); ok {
-				for _, item := range sfe.List() {
-					fe.Add(item.Field, item.Message)
-				}
-			}
-		} else {
-			sel = normSel
-		}
-	}
-	b, _ := json.Marshal(raw)
 	var req CreateProjectRequest
-	if err := json.Unmarshal(b, &req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
-		return
-	}
-	if hasSel && !badSelType && len(sel) > 0 {
-		req.SelectedServices = sel
-	}
-	if strings.TrimSpace(req.Name) == "" {
-		fe.Add("name", "工程名称不能为空")
-	} else if len([]rune(strings.TrimSpace(req.Name))) > 256 {
-		fe.Add("name", "工程名称不能超过 256 个字符")
-	}
-	scenario := strings.TrimSpace(req.Scenario)
-	if scenario == "" {
-		fe.Add("scenario", "请选择交付场景")
-	} else if !ValidScenario(scenario) {
-		fe.Add("scenario", "不支持的交付场景")
-	} else {
-		needsVersion := scenario != ScenarioDialingTest && scenario != ScenarioRollback
-		if needsVersion && strings.TrimSpace(req.TargetVersionID) == "" {
-			fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
-		} else if !needsVersion && strings.TrimSpace(req.Product) == "" && strings.TrimSpace(req.TargetVersionID) == "" {
-			fe.Add("product", "请填写产品标识或选择目标产品版本")
-		}
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
+	body.read("name", "工程名称须为字符串", &req.Name)
+	body.read("scenario", "交付场景须为字符串", &req.Scenario)
+	body.read("product", "产品名称须为字符串", &req.Product)
+	body.read("targetVersionId", "目标产品版本须为字符串", &req.TargetVersionID)
+	body.read("description", "说明须为字符串", &req.Description)
+	body.selection(&req.SelectedServices, &req.ForceReinstallServices)
+	if !body.valid(w) {
 		return
 	}
 	proj, err := s.CreateProject(r.Context(), r.PathValue("environment"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
-		if fErr, ok := httpx.AsFieldErrors(err); ok {
-			httpx.FailFields(w, fErr.List())
+		if _, fields := httpx.AsFieldErrors(err); fields {
+			writeWorkflowErr(w, err)
 			return
 		}
-		if _, ok := errors.AsType[*GateError](err); ok {
+		if _, gate := errors.AsType[*GateError](err); gate {
 			writeWorkflowErr(w, err)
 			return
 		}
@@ -264,13 +226,7 @@ func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {
 			httpx.Fail(w, http.StatusConflict, "创建交付工程失败（名称可能已存在）")
 			return
 		}
-		msg := "创建交付工程未能确认，请核对目标版本和工程列表"
-		if errors.Is(err, sql.ErrNoRows) && req.TargetVersionID != "" {
-			msg = "目标产品版本不存在"
-		} else if input, ok := errors.AsType[projectInputError](err); ok {
-			msg = input.Error()
-		}
-		httpx.Fail(w, http.StatusUnprocessableEntity, msg)
+		httpx.Fail(w, http.StatusUnprocessableEntity, "创建交付工程未能确认，请核对目标版本和工程列表")
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, proj)
@@ -298,12 +254,12 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	// Reject any attempt to write status/currentStep/planDigest directly!
-	raw, ok := readProjectFields(w, r)
+	body, ok := readProjectFields(w, r, false)
 	if !ok {
 		return
 	}
 	for _, forbidden := range []string{"status", "currentStep", "planDigest", "planFrozen", "executionStatus", "checkStatus"} {
-		if _, exists := raw[forbidden]; exists {
+		if body.Has(forbidden) {
 			httpx.FailGate(w, http.StatusUnprocessableEntity, "交付工程状态与阶段由后端依据执行和检查结果推导，禁止客户端直接写入", []httpx.GateViolation{{
 				Code:    "client_status_write_forbidden",
 				Message: "不允许客户端直接修改字段 " + forbidden,
@@ -311,31 +267,13 @@ func (s *Service) handleUpdateProjectConfig(w http.ResponseWriter, r *http.Reque
 			return
 		}
 	}
-	sel, hasSel, badSelType := extractRawSelectedServices(raw)
-	if hasSel {
-		if badSelType {
-			httpx.FailField(w, "selectedServices", "选择的服务须为字符串数组")
-			return
-		}
-		delete(raw, "selectedServices")
-	}
 	var req UpdateProjectConfigRequest
-	if value, exists := raw["expectedProjectUpdatedAt"]; exists {
-		if json.Unmarshal(value, &req.ExpectedProjectUpdatedAt) != nil || req.ExpectedProjectUpdatedAt == nil {
-			httpx.FailField(w, "expectedProjectUpdatedAt", "请原样传回工程更新时间")
-			return
-		}
-		delete(raw, "expectedProjectUpdatedAt")
-	}
-	b, _ := json.Marshal(raw)
-	if err := json.Unmarshal(b, &req); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+	body.read("description", "说明须为字符串", &req.Description)
+	body.read("expectedProjectUpdatedAt", "请原样传回工程更新时间", &req.ExpectedProjectUpdatedAt)
+	body.selection(&req.SelectedServices, &req.ForceReinstallServices)
+	if !body.valid(w) {
 		return
 	}
-	if hasSel {
-		req.SelectedServices = sel
-	}
-
 	proj, err := s.UpdateProjectConfig(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		writeProjectAccessError(w, err)
@@ -711,11 +649,6 @@ func writeWorkflowErr(w http.ResponseWriter, err error) {
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "交付工程或计划项不存在")
-		return
-	}
-	var input projectInputError
-	if errors.As(err, &input) {
-		httpx.Fail(w, http.StatusUnprocessableEntity, string(input))
 		return
 	}
 	httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "交付工程操作未完成，请重新读取计划及执行状态"))

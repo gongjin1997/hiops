@@ -1,7 +1,6 @@
 package workflow
 
 import (
-	"encoding/json"
 	"net/http"
 	"strings"
 	"unicode/utf8"
@@ -13,21 +12,11 @@ import (
 // starting a state transition, even if a different command accepts them.
 func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (ActionRequest, bool) {
 	var req ActionRequest
-	body, ok := httpx.ReadJSONObject(w, r, 2<<20, true)
+	body, ok := readProjectFields(w, r, true)
 	if !ok {
 		return req, false
 	}
-	var fields []string
-	read := func(key, message string, dest any) {
-		fields = append(fields, key)
-		if !body.Has(key) {
-			return
-		}
-		raw, present := body.Value(key)
-		if !body.Bad(key) && (!present || json.Unmarshal(raw, dest) != nil) {
-			body.Reject(key, message)
-		}
-	}
+	read := body.read
 	text := func(key, label string) string {
 		var value string
 		read(key, label+"须为字符串", &value)
@@ -113,8 +102,7 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		httpx.Fail(w, http.StatusNotFound, "接口不存在")
 		return req, false
 	}
-	body.Only(fields...)
-	return req, body.OK(w)
+	return req, body.valid(w)
 }
 
 func (req ActionRequest) checkProjectSnapshot(proj Project) error {

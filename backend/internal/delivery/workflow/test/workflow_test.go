@@ -1566,6 +1566,17 @@ func TestDeliveryProjectAndActionG05FieldErrorsPostgres(t *testing.T) {
 		t.Fatalf("expected targetVersionId field error, got %+v", f3)
 	}
 
+	for _, bad := range []string{
+		`{"name":"one","name":"two","scenario":"rollback","product":"erp"}`,
+		`{"name":"old","scenario":"rollback","product":"erp","targetVersion":"do-not-echo"}`,
+		`{"name":"old","scenario":"rollback","product":"erp","currentStep":"do-not-echo"}`,
+	} {
+		decodeFields(t, h.DoRaw("POST", base, json.RawMessage(bad), nil), 422)
+	}
+	fields := decodeFields(t, h.DoRaw("POST", base, map[string]string{"name": "test", "scenario": "rollback", "product": "erp", "description": strings.Repeat("字", 501)}, nil), 422)
+	if fields["description"] == "" {
+		t.Fatal("missing description error")
+	}
 	// 4. skip / waive / confirm-removed with missing planItemId return 422 with details.fields on planItemId.
 	var proj workflow.Project
 	h.API(http.MethodPost, base, map[string]any{

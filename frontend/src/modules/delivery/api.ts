@@ -1,5 +1,6 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type {
+  CreateProjectRequest,
   GlobalParamInput,
   ServiceParamInput,
   UpsertCertificateRequest,
@@ -139,7 +140,7 @@ export const useScenarios = (env: string) =>
   useQuery({
     queryKey: deliveryKeys.scenarios(env),
     queryFn: () => api.get<{ items: ScenarioDef[] }>(envApi(env, '/delivery/scenarios')),
-    select: (d) => itemsOf(d),
+    select: (d) => d.items,
     staleTime: 60_000,
   })
 
@@ -207,17 +208,8 @@ export function useRemovalEligibility(env: string, projectId: string, row?: Plan
   })
 }
 
-export const createProject = (
-  env: string,
-  body: {
-    name: string
-    product: string
-    scenario: string
-    targetVersionId?: string
-    description?: string
-    selectedServices?: string[]
-  },
-) => api.post<DeliveryProject>(envApi(env, '/delivery/projects'), body, { idempotent: true })
+export const createProject = (env: string, body: CreateProjectRequest) =>
+  api.post<DeliveryProject>(envApi(env, '/delivery/projects'), body, { idempotent: true })
 
 export const updateProjectConfig = (env: string, id: string, body: UpdateProjectConfigRequest) =>
   api.patch<DeliveryProject>(envApi(env, `/delivery/projects/${enc(id)}`), body)
@@ -349,9 +341,10 @@ export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
 
 // ───────────── 产品版本库 ─────────────
 
-export const useEnvVersions = (env: string) =>
+export const useEnvVersions = (env: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.envVersions(env),
+    enabled,
     queryFn: () =>
       api.get<ProductVersionList>(envApi(env, '/product-versions'), { query: { limit: 200 } }),
     select: (d) => d.items,
@@ -567,7 +560,7 @@ export const useLiveInventory = (env: string, product = '', serviceName = '', en
       api.get<{ items: LiveInventoryEntry[] }>(envApi(env, '/site/inventory'), {
         query: { product, serviceName },
       }),
-    select: (d) => itemsOf(d),
+    select: (d) => d.items,
     enabled,
   })
 

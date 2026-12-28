@@ -1,11 +1,9 @@
 package workflow
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -116,79 +114,40 @@ func reinstallSelection(raw, selected []string) ([]string, error) {
 	return names, nil
 }
 
-// extractRawSelectedServices inspects the optional "selectedServices" JSON entry
-// from a decoded raw object so HTTP handlers distinguish omitted (absent),
-// explicit null, wrong JSON type, and explicit array ([] or non-empty).
-func extractRawSelectedServices(raw map[string]json.RawMessage) (sel []string, present bool, badType bool) {
-	rawSel, exists := raw["selectedServices"]
-	if !exists {
-		return nil, false, false
-	}
-	trimmed := bytes.TrimSpace(rawSel)
-	if bytes.Equal(trimmed, []byte("null")) {
-		return []string{}, true, false
-	}
-	var parsed []string
-	if err := json.Unmarshal(trimmed, &parsed); err != nil {
-		return nil, true, true
-	}
-	if parsed == nil {
-		parsed = []string{}
-	}
-	return parsed, true, false
+// Project creation, configuration and commands share strict JSON decoding.
+// Only omitted fields keep their default. Null and duplicate fields are errors.
+type projectFields struct {
+	*httpx.JSONObject
+	fields []string
 }
 
-// readProjectFields keeps omitted and explicit null selections distinct.
-// Match the casing rules of encoding/json, but never let a second selection
-// silently replace the first one before validation.
-func readProjectFields(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, bool) {
-	invalid := func() (map[string]json.RawMessage, bool) {
-		httpx.Fail(w, http.StatusBadRequest, "请求体 JSON 格式无效")
+func readProjectFields(w http.ResponseWriter, r *http.Request, optional bool) (*projectFields, bool) {
+	obj, ok := httpx.ReadJSONObject(w, r, 2<<20, optional)
+	if !ok {
 		return nil, false
 	}
-	dec := json.NewDecoder(r.Body)
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
-		return invalid()
+	return &projectFields{JSONObject: obj}, true
+}
+
+func (p *projectFields) read(key, message string, dest any) {
+	p.fields = append(p.fields, key)
+	if !p.Has(key) {
+		return
 	}
-	raw := make(map[string]json.RawMessage)
-	for dec.More() {
-		tok, err := dec.Token()
-		key, ok := tok.(string)
-		if err != nil || !ok {
-			return invalid()
-		}
-		switch {
-		case strings.EqualFold(key, "selectedServices"):
-			key = "selectedServices"
-		case strings.EqualFold(key, "forceReinstallServices"):
-			key = "forceReinstallServices"
-		case strings.EqualFold(key, "expectedProjectUpdatedAt"):
-			key = "expectedProjectUpdatedAt"
-		}
-		if _, exists := raw[key]; exists && (key == "selectedServices" || key == "forceReinstallServices" || key == "expectedProjectUpdatedAt") {
-			httpx.FailField(w, key, "字段不能重复提交")
-			return nil, false
-		}
-		var value json.RawMessage
-		if err := dec.Decode(&value); err != nil {
-			return invalid()
-		}
-		if key == "forceReinstallServices" {
-			var names []string
-			if json.Unmarshal(value, &names) != nil || names == nil {
-				httpx.FailField(w, key, "强制重装服务须为字符串数组")
-				return nil, false
-			}
-		}
-		raw[key] = value
+	raw, ok := p.Value(key)
+	if !p.Bad(key) && (!ok || json.Unmarshal(raw, dest) != nil) {
+		p.Reject(key, message)
 	}
-	if tok, err := dec.Token(); err != nil || tok != json.Delim('}') {
-		return invalid()
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return invalid()
-	}
-	return raw, true
+}
+
+func (p *projectFields) selection(selected, force *[]string) {
+	p.read("selectedServices", "选择的服务须为字符串数组", selected)
+	p.read("forceReinstallServices", "强制重装服务须为字符串数组", force)
+}
+
+func (p *projectFields) valid(w http.ResponseWriter) bool {
+	p.Only(p.fields...)
+	return p.OK(w)
 }
 
 // Keep the exact timestamp, including PostgreSQL's sub-millisecond precision.

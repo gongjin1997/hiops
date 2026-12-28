@@ -76,20 +76,45 @@ type GateError struct {
 
 func (e *GateError) Error() string { return e.Message }
 
-// Keep the input messages distinct from database and provider errors.
-type projectInputError string
+const badDescription = "工程说明不能包含空字符且不能超过 500 个字符"
 
-func (e projectInputError) Error() string { return string(e) }
+func validProjectDescription(value string) bool {
+	return !strings.ContainsRune(value, 0) && utf8.RuneCountInString(strings.TrimSpace(value)) <= 500
+}
 
 // CreateProject creates a new Track-2 delivery workflow project in draft state.
 func (s *Service) CreateProject(ctx context.Context, envID string, req CreateProjectRequest, actorID, actorName, actorType string) (Project, error) {
 	name := strings.TrimSpace(req.Name)
-	if name == "" || len([]rune(name)) > 256 {
-		return Project{}, projectInputError("工程名称不能为空且不超过 256 个字符")
+	req.Scenario = strings.TrimSpace(req.Scenario)
+	product := strings.TrimSpace(req.Product)
+	targetVerID := strings.TrimSpace(req.TargetVersionID)
+	targetVer := ""
+	var fe httpx.FieldErrors
+	if name == "" || utf8.RuneCountInString(name) > 256 || strings.ContainsRune(name, 0) {
+		fe.Add("name", "工程名称不能为空且不超过 256 个字符")
 	}
-	if !ValidScenario(req.Scenario) {
-		return Project{}, projectInputError("不支持的交付场景: " + req.Scenario)
+	if utf8.RuneCountInString(product) > 128 || strings.ContainsRune(product, 0) {
+		fe.Add("product", "产品名称无效或超过 128 个字符")
 	}
+	if strings.ContainsRune(targetVerID, 0) {
+		fe.Add("targetVersionId", "目标产品版本无效")
+	}
+	if !validProjectDescription(req.Description) {
+		fe.Add("description", badDescription)
+	}
+	scenario, valid := GetScenarioDefinition(req.Scenario)
+	switch {
+	case !valid:
+		fe.Add("scenario", "请选择有效的交付场景")
+	case scenario.RequiresVersion && targetVerID == "":
+		fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
+	case product == "" && targetVerID == "":
+		fe.Add("product", "请填写产品标识或选择目标产品版本")
+	}
+	if fe.Any() {
+		return Project{}, fe.Err()
+	}
+
 	normSel, err := ValidateSelectedServices(req.SelectedServices, false)
 	if err != nil {
 		return Project{}, err
@@ -98,20 +123,6 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	if err != nil {
 		return Project{}, err
 	}
-	product := strings.TrimSpace(req.Product)
-	targetVerID := strings.TrimSpace(req.TargetVersionID)
-	targetVer := ""
-	var fe httpx.FieldErrors
-	needsVersion := req.Scenario != ScenarioDialingTest && req.Scenario != ScenarioRollback
-	if needsVersion && targetVerID == "" {
-		fe.Add("targetVersionId", "该交付场景必须指定目标产品版本")
-	} else if product == "" && targetVerID == "" {
-		fe.Add("product", "请填写产品标识或选择目标产品版本")
-	}
-	if fe.Any() {
-		return Project{}, fe.Err()
-	}
-
 	selJSON, _ := json.Marshal(nonNilSlice(normSel))
 	forceJSON, _ := json.Marshal(nonNilSlice(force))
 
@@ -133,6 +144,14 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 			fe.Add("targetVersionId", "目标产品版本 "+pv.Version+" 已停用，请选择其他版本，或先在版本库里恢复")
 		case product != "" && product != pv.Product:
 			fe.Add("targetVersionId", "所选版本与产品不一致，请重新选择版本")
+		case req.Scenario == ScenarioUpgrade:
+			allowed, err := version.CanUpgrade(ctx, tx, envID, targetVerID)
+			if err != nil {
+				return Project{}, planWriteError()
+			}
+			if !allowed {
+				fe.Add("targetVersionId", "不能从本环境该产品的现网版本升级，请重新选择")
+			}
 		}
 		if fe.Any() {
 			return Project{}, fe.Err()
@@ -193,6 +212,11 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		}
 	}
 	if req.Description != nil {
+		if !validProjectDescription(*req.Description) {
+			var fe httpx.FieldErrors
+			fe.Add("description", badDescription)
+			return Project{}, fe.Err()
+		}
 		proj.Description = strings.TrimSpace(*req.Description)
 	}
 	scopeChanged := false
