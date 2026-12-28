@@ -11,8 +11,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/api/listpage"
@@ -480,10 +478,6 @@ func (s templateScope) commit(w http.ResponseWriter, r *http.Request, tx *sql.Tx
 	return true
 }
 
-func validVersion(v string) bool {
-	return strings.TrimSpace(v) == v && v != "" && v != "." && v != ".." && utf8.RuneCountInString(v) <= 64 && !strings.ContainsAny(v, "/\\?#") && strings.IndexFunc(v, unicode.IsControl) < 0
-}
-
 // DeployTemplateUpdateRequest is the request payload for PUT /environments/{environment}/deploy/templates/{id} (G01).
 type DeployTemplateUpdateRequest struct {
 	Name             string                   `json:"name,omitempty" label:"模板名称"`
@@ -542,7 +536,7 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 			edit.Version = current.Version
 		}
 	}
-	if !validVersion(edit.Version) && edit.Version != current.Version {
+	if !contract.ValidVersion(edit.Version) {
 		httpx.FailField(w, "version", "版本号须为 1 至 64 个有效字符")
 		return
 	}
@@ -642,7 +636,7 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 
 // 新建、导入和另存均创建本地模板，另存时在锁内重查原修订。
 func (s templateWriter) create(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req TemplateRecord, action string, source *TemplateRecord) {
-	if !validVersion(req.Version) {
+	if !contract.ValidVersion(req.Version) {
 		httpx.FailField(w, "version", "版本号须为 1 至 64 个有效字符")
 		return
 	}

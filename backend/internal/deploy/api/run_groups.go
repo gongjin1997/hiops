@@ -217,7 +217,7 @@ func (s *Service) writeRunGroup(w http.ResponseWriter, r *http.Request, branch b
 	if strings.TrimSpace(in.ExpectedRevision) == "" {
 		fields.Add("expectedRevision", "请先读取运行组，再带上修订保存")
 	}
-	if branch && !validVersion(in.Version) {
+	if branch && !contract.ValidVersion(in.Version) {
 		fields.Add("version", "版本号须为 1 至 64 个有效字符")
 	}
 	req := RunGroupRecord{Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description), Members: in.Members}

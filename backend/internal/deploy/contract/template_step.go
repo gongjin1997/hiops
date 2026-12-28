@@ -4,10 +4,18 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/execution"
 )
+
+// ValidVersion 检查模板和运行组使用的版本号。版本号也作为路径段传递。
+func ValidVersion(v string) bool {
+	return v != "" && v != "." && v != ".." && strings.TrimSpace(v) == v && utf8.RuneCountInString(v) <= 64 &&
+		!strings.ContainsAny(v, "/\\?#") && strings.IndexFunc(v, unicode.IsControl) < 0
+}
 
 // ScriptInput 是模板编辑、产品包和执行前校验共用的脚本配置。
 type ScriptInput struct {

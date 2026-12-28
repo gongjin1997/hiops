@@ -8,7 +8,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/configupdate"
@@ -59,12 +58,12 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 	if httpx.StrictJSON(bytes.NewReader(raw), &tpl) != nil || len(tpl.Steps) == 0 {
 		return nil, errors.New("请提供模板对象和非空 steps，步骤使用 type 与 config")
 	}
-	tpl.Name, tpl.Version = strings.TrimSpace(tpl.Name), strings.TrimSpace(tpl.Version)
+	tpl.Name = strings.TrimSpace(tpl.Name)
 	if tpl.Name == "" {
 		tpl.Name = m.Product + "-" + svc.Name
 	}
-	if utf8.RuneCountInString(tpl.Version) > 64 {
-		return nil, errors.New("模板版本号不能超过 64 个字符")
+	if tpl.Version != "" && !contract.ValidVersion(tpl.Version) {
+		return nil, errors.New("请填写 1 至 64 个字符的模板版本号，不能包含路径分隔符、问号、井号或控制字符")
 	}
 	visible := serviceParameters(m.Parameters, svc.Name)
 	defs := map[string]contract.TemplateParam{}

@@ -448,12 +448,18 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 		`{"steps":[{"type":"script","config":{"scriptContent":"exit 0"}}],"parameters":[{"key":"TARGET_HOSTS","type":"bool"}]}`,
 		`{"steps":[{"type":"startStep"}],"parameters":[{"key":"p","type":"host"},{"key":"p","type":"string"}]}`,
 		`{"version":123,"steps":[{"type":"startStep"}]}`,
+		`{"version":"release/1","steps":[{"type":"startStep"}]}`,
+		`{"version":"..","steps":[{"type":"startStep"}]}`,
+		`{"version":"beta?copy","steps":[{"type":"startStep"}]}`,
+		`{"version":" preview ","steps":[{"type":"startStep"}]}`,
+		`{"version":"v\t1","steps":[{"type":"startStep"}]}`,
 	} {
 		importDoc(doc, http.StatusUnprocessableEntity)
 	}
 	importDoc(`{"name":"安装","version":"1.2","steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}`, http.StatusCreated)
 	var good bool
 	err := h.DB.QueryRow(`SELECT template_doc->'parameters' @> '[{"key":"ZONE","defaultValue":"service-region"},{"key":"TARGET_HOSTS","type":"host"}]'
+	AND template_doc->>'version'='1.2'
 	AND template_doc#>>'{steps,0,config,params,ZONE}'='${ZONE}'
 	AND NOT (template_doc#>'{steps,0,config,params}' ? 'PRIVATE')
 	AND template_doc::text NOT LIKE '%hidden-value%'
