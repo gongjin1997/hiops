@@ -19,10 +19,6 @@ func TableForKind(kind string) (table string, hasKindCol bool) {
 	switch kind {
 	case bizCatalog:
 		return "cmdb_topology_nodes", false
-	case "cmdb_dynamic_group_t":
-		return "cmdb_dynamic_groups", false
-	case processCatalog, hostProcessCatalog:
-		return "cmdb_processes", true
 	default:
 		return "cmdb_instances", true
 	}

@@ -258,7 +258,7 @@ func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out 
 
 func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
 	if err = scope.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_instances WHERE kind=$2 AND payload->>'appid'=$1),
- (SELECT count(*) FROM `+processes.table+` WHERE `+processes.where()+` AND `+localDefinition+`)`, scope.App, catalog.HostKind).Scan(&t.hosts, &t.processes); err != nil {
+ (SELECT count(*) FROM `+processes.table+` WHERE `+localDefinition+`)`, scope.App, catalog.HostKind).Scan(&t.hosts, &t.processes); err != nil {
 		return t, err
 	}
 	if t.nodes, err = topology.Load(ctx, scope.DB, scope.Env, scope.App); err != nil {

@@ -20,7 +20,7 @@ import { assetKeys } from './keys'
 
 export type ProcessDef = CMDBProcessResult
 export type ProcessHost = CMDBProcessHost
-export type ProcessInput = Required<Omit<CMDBProcessRequest, 'hostNames'>>
+export type ProcessInput = Required<CMDBProcessRequest>
 
 export const useProcesses = (env: string) =>
   useQuery({

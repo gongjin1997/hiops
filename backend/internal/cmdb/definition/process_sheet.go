@@ -26,17 +26,22 @@ var processTable = sheet.Table{Name: "进程", Limit: 2000, Columns: []sheet.Col
 	{Key: "running", Title: "运行情况", Width: 28, View: true},
 }}
 
+func processValues(id, name, process, dir string, port int, hosts []string) sheet.Values {
+	out := sheet.Values{"id": id, "name": name, "processName": process, "workDir": dir, "hostNames": strings.Join(hosts, "、")}
+	if port > 0 {
+		out["port"] = strconv.Itoa(port)
+	}
+	return out
+}
+
 func processCells(p CMDBProcessResult) sheet.Values {
-	out := sheet.Values{
-		"id": p.ID, "name": p.Name, "processName": p.ProcessName, "workDir": p.WorkDir, "hostNames": strings.Join(p.HostNames, "、"),
-	}
-	if p.Port > 0 {
-		out["port"] = strconv.Itoa(p.Port)
-	}
 	states := map[string]int{}
+	names := make([]string, 0, len(p.Hosts))
 	for _, h := range p.Hosts {
 		states[h.State]++
+		names = append(names, h.HostName)
 	}
+	out := processValues(p.ID, p.Name, p.ProcessName, p.WorkDir, p.Port, names)
 	var parts []string
 	for _, state := range [][2]string{{"running", "在跑"}, {"missing", "没看到"}, {"unknown", "没法判断"}} {
 		if n := states[state[0]]; n > 0 {
@@ -100,26 +105,44 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 			in.byName[p.Name] = append(in.byName[p.Name], p.ID)
 		}
 		in.book, err = loadHosts(in.ctx, tx, scope)
-		return sheet.Writer{Save: in.save}, err
+		if err != nil {
+			return sheet.Writer{}, err
+		}
+		in.hostIDs = make(map[string]string, len(in.book))
+		for _, h := range in.book {
+			if h.LifecycleStatus == catalog.HostLifecycleRetired {
+				continue
+			}
+			if _, exists := in.hostIDs[h.HostName]; exists {
+				in.hostIDs[h.HostName] = "" // 同名主机无法唯一确定
+			} else {
+				in.hostIDs[h.HostName] = h.ID
+			}
+		}
+		return sheet.Writer{Save: in.save}, nil
 	})
 }
 
 type processImporter struct {
-	ctx    context.Context
-	tx     *sql.Tx
-	scope  catalog.Scope
-	book   hostBook
-	byID   map[string]storedProcess
-	byName map[string][]string
-	rows   map[string]int // 已经处理过的编号到行号
+	ctx     context.Context
+	tx      *sql.Tx
+	scope   catalog.Scope
+	book    hostBook
+	hostIDs map[string]string
+	byID    map[string]storedProcess
+	byName  map[string][]string
+	rows    map[string]int // 已经处理过的编号到行号
 }
 
-func (in *processImporter) cells(p storedProcess) (sheet.Values, error) {
-	shown, err := describe(in.ctx, in.tx, in.book, []storedProcess{p})
-	if err != nil {
-		return nil, err
+// 导入只比较可编辑列，不为每一行查询进程采集结果。
+func (in *processImporter) cells(p storedProcess) sheet.Values {
+	names := make([]string, 0, len(p.HostIDs))
+	for _, id := range p.HostIDs {
+		if h, ok := in.book[id]; ok {
+			names = append(names, h.HostName)
+		}
 	}
-	return processCells(shown[0]), nil
+	return processValues(p.ID, p.Name, p.ProcessName, p.WorkDir, p.Port, names)
 }
 
 func (in *processImporter) save(row sheet.Row) (out sheet.Outcome, err error) {
@@ -142,29 +165,20 @@ func (in *processImporter) save(row sheet.Row) (out sheet.Outcome, err error) {
 	}
 	now := sheet.Values{}
 	if exists {
-		if now, err = in.cells(old); err != nil {
-			return out, err
-		}
+		now = in.cells(old)
 		out.Before = now
 	} else {
 		id = store.UID()
 	}
-	body, names, err := in.read(row, now, old.HostNames)
+	body, err := in.read(row, now, old.HostIDs)
 	if err != nil {
 		return out, err
 	}
-	next, _ := readProcess(body, in.scope.Stamp(id))
+	next := readProcess(body, in.scope.Stamp(id))
 	if body.Errors.Any() {
 		return out, &body.Errors
 	}
-	if names == nil { // 没改主机：编号和对不上的名称都照旧
-		next.HostIDs, next.HostNames = append([]string{}, old.HostIDs...), append([]string{}, old.HostNames...)
-	} else {
-		next.place(in.book, names)
-	}
-	if out.After, err = in.cells(next); err != nil {
-		return out, err
-	}
+	out.After = in.cells(next)
 	if !exists {
 		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
 	}
@@ -185,8 +199,8 @@ func same(a, b sheet.Values) bool {
 	return !slices.ContainsFunc(processTable.Columns, func(c sheet.Column) bool { return !c.View && a[c.Key] != b[c.Key] })
 }
 
-// read 用一行的内容盖住现在的值，换成接口的字段。names 为 nil 表示没改主机。
-func (in *processImporter) read(row sheet.Row, now sheet.Values, held []string) (body *httpx.JSONObject, names []string, err error) {
+// 表格用名称录入主机，保存时和接口共用一套编号校验。
+func (in *processImporter) read(row sheet.Row, now sheet.Values, held []string) (*httpx.JSONObject, error) {
 	values := map[string]any{}
 	for _, key := range []string{"name", "processName", "workDir", "port"} {
 		text, written := row.Text(key)
@@ -201,33 +215,26 @@ func (in *processImporter) read(row sheet.Row, now sheet.Values, held []string) 
 			values[key] = text // 不是数字，由校验报错
 		}
 	}
-	if text, written := row.Text("hostNames"); written && text != now["hostNames"] {
-		names = []string{}
+	ids := []string{}
+	if text, written := row.Text("hostNames"); !written || text == now["hostNames"] {
+		ids = append(ids, held...)
+	} else {
+		var fields httpx.FieldErrors
 		for name := range strings.FieldsFuncSeq(text, func(r rune) bool { return strings.ContainsRune("、,，;；\n ", r) }) {
-			if !slices.Contains(names, name) {
-				names = append(names, name)
+			id, ok := in.hostIDs[name]
+			switch {
+			case !ok:
+				fields.Add("hostNames", "主机资产里没有 "+name)
+			case id == "":
+				fields.Add("hostNames", "存在同名主机，无法确定 "+name)
+			default:
+				ids = append(ids, id)
 			}
 		}
-		if err := in.known(names, held); err != nil {
-			return nil, nil, err
+		if fields.Any() {
+			return nil, &fields
 		}
 	}
-	body, err = httpx.JSONObjectOf(values)
-	return body, names, err
-}
-
-// known 检查主机名都在台账里。表格里写错一个字，不该悄悄记成一段文字；
-// 原来就按文字记着的（held）照旧。
-func (in *processImporter) known(names, held []string) error {
-	var missing []string
-	for _, name := range names {
-		if _, ok := in.book.byName[name]; !ok && !slices.Contains(held, name) {
-			missing = append(missing, name)
-		}
-	}
-	var fields httpx.FieldErrors
-	if len(missing) > 0 {
-		fields.Add("hostNames", "主机资产里没有 "+strings.Join(missing, "、"))
-	}
-	return fields.Err()
+	values["hostIds"] = ids
+	return httpx.JSONObjectOf(values)
 }

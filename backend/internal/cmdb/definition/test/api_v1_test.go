@@ -56,7 +56,6 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 		"processName": "order-api",
 		"port":        18080,
 		"workDir":     "/opt/sample-erp/order-api",
-		"hostNames":   []string{h.Agents[0].Name},
 	}, http.StatusCreated, &proc)
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/processes", envID), nil, http.StatusOK, nil)
 

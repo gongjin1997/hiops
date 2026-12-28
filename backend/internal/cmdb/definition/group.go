@@ -156,7 +156,7 @@ func readConditions(body *httpx.JSONObject) []CMDBGroupCondition {
 	if body.Bad("conditions") {
 		return nil
 	}
-	if !present || httpx.JSONNull(raw) {
+	if !present {
 		body.Reject("conditions", "请提供条件数组，选择全部有效主机时传空数组")
 		return nil
 	}

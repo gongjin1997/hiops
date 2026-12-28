@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/cmdb/topology"
@@ -237,9 +239,15 @@ func readList[T any](stored any, out *[]T) {
 
 // All 返回一个环境的全部主机，含已退役的，最近改过的在前。别的业务要看主机也用它，
 // 分组复用同一份拓扑。进程和分组不展示使用登记，可跳过该查询。
-func All(ctx context.Context, q catalog.Reader, env, app string, withUsage bool) ([]HostAssetView, topology.Directory, error) {
+func All(ctx context.Context, q catalog.Reader, env, app string, withUsage bool, ids ...string) ([]HostAssetView, topology.Directory, error) {
 	p := catalog.Where(catalog.HostKind)
 	p.Match("appid", app)
+	if ids != nil {
+		if len(ids) == 0 {
+			return []HostAssetView{}, topology.Directory{}, nil
+		}
+		p.Add("id=ANY(?)", pq.Array(ids))
+	}
 	hosts, err := catalog.All(ctx, q, p, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
 	if err != nil || len(hosts) == 0 {
 		return []HostAssetView{}, topology.Directory{}, err

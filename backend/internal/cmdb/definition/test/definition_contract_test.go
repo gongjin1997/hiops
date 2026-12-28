@@ -62,7 +62,7 @@ func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi
 		}
 	}
 	for model, labels := range map[string]map[string]string{
-		"CMDBProcess":      {"name": "进程名称", "processName": "进程名", "port": "端口", "workDir": "工作目录", "hostIds": "主机编号列表", "hostNames": "主机名列表"},
+		"CMDBProcess":      {"name": "进程名称", "processName": "进程名", "port": "端口", "workDir": "工作目录", "hostIds": "主机编号列表"},
 		"CMDBDynamicGroup": {"name": "分组名称", "conditions": "条件", "description": "说明"},
 	} {
 		input := doc.Components.Schemas[model+"Request"].(definitionDoc)
@@ -95,8 +95,8 @@ func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi
 			if p["minimum"] != float64(0) || p["maximum"] != float64(65535) || p["default"] != float64(0) || p["type"] != "integer" {
 				t.Fatal("port contract")
 			}
-			hosts := props["hostNames"].(definitionDoc)
-			if hosts["type"] != "array" || hosts["items"].(definitionDoc)["type"] != "string" || result["hosts"] == nil || result["hostNames"] == nil {
+			hosts := props["hostIds"].(definitionDoc)
+			if hosts["type"] != "array" || hosts["items"].(definitionDoc)["type"] != "string" || result["hosts"] == nil || result["hostNames"] != nil {
 				t.Fatal("host list contract")
 			}
 		} else {

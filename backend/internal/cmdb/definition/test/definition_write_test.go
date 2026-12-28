@@ -45,7 +45,7 @@ func definitionState(t *testing.T, db *sql.DB, env string) string {
 	t.Helper()
 	var state string
 	err := db.QueryRowContext(t.Context(), `SELECT jsonb_build_array(
- (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM cmdb_processes p WHERE kind='cmdb_process_t'),
+ (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM cmdb_processes p),
  (SELECT jsonb_agg(to_jsonb(g) ORDER BY id) FROM cmdb_dynamic_groups g),
  (SELECT jsonb_agg(to_jsonb(a) ORDER BY id) FROM audit_env_events a WHERE environment_id=$1
  AND action IN ('cmdb.process.save','cmdb.dynamic_group.save') AND outcome='success'))::text`, env).Scan(&state)
@@ -106,10 +106,11 @@ func TestCMDBDefinitionRejectedWritesPostgres(t *testing.T) {
 			}
 			if resource == "processes" {
 				reject(method, path, definitionDoc{}, 422, "name")
-				reject(method, path, definitionDoc{"name": "　 ", "port": 65536, "hostNames": []string{"ok", " ", "private-marker\x00"}, "workDir": "private-marker\x00", "processName": "private-marker\x00"}, 422, "name", "processName", "port", "workDir", "hostNames[1]", "hostNames[2]")
+				reject(method, path, definitionDoc{"name": "　 ", "port": 65536, "hostIds": []string{"ok", " ", "private-marker\x00"}, "workDir": "private-marker\x00", "processName": "private-marker\x00"}, 422, "name", "processName", "port", "workDir", "hostIds[1]", "hostIds[2]")
 				reject(method, path, definitionDoc{"name": "private-marker", "port": -1}, 422, "port")
 				reject(method, path, definitionDoc{"name": "private-marker", "port": 1.5}, 422, "port")
-				reject(method, path, definitionDoc{"name": "private-marker", "hostNames": "host"}, 422, "hostNames")
+				reject(method, path, definitionDoc{"name": "private-marker", "hostNames": texts("node-one")}, 422, "hostNames")
+				reject(method, path, definitionDoc{"name": "invalid", "hostIds": nil}, 422, "hostIds")
 			} else {
 				reject(method, path, definitionDoc{}, 422, "name", "conditions")
 				reject(method, path, definitionDoc{"name": "有效", "conditions": nil}, 422, "conditions")
@@ -138,7 +139,7 @@ func assertDefinitionSaved(t *testing.T, h *sampleproduct.ClusterHarness, resour
 	if _, err := time.Parse(time.RFC3339, doc["updatedAt"].(string)); err != nil {
 		t.Fatal("update time")
 	}
-	stmt, action := `SELECT payload FROM cmdb_processes WHERE kind='cmdb_process_t' AND id=$1`, "cmdb.process.save"
+	stmt, action := `SELECT payload FROM cmdb_processes WHERE id=$1`, "cmdb.process.save"
 	if resource == "dynamic-groups" {
 		stmt, action = `SELECT payload FROM cmdb_dynamic_groups WHERE id=$1`, "cmdb.dynamic_group.save"
 	}
@@ -149,7 +150,7 @@ func assertDefinitionSaved(t *testing.T, h *sampleproduct.ClusterHarness, resour
 	}
 	// 响应里的主机和匹配结果是读的时候现算的，不存。
 	for key, value := range stored {
-		if key != "hostIds" && key != "hostNames" && !reflect.DeepEqual(value, doc[key]) {
+		if key != "hostIds" && !reflect.DeepEqual(value, doc[key]) {
 			t.Fatalf("stored %s=%v, response %v", key, value, doc[key])
 		}
 	}
@@ -180,29 +181,32 @@ func TestCMDBProcessWritesPostgres(t *testing.T) {
 	one, two := addHost(t, h, "node-one", "192.0.2.11", nil), addHost(t, h, "node-two", "192.0.2.12", nil)
 	procs := definitionURL(h.EnvID, "processes")
 	p := definitionCall(t, h, "POST", procs, definitionDoc{"name": " 订单接口 "}, 201)
-	if p["name"] != "订单接口" || p["port"] != float64(0) || !reflect.DeepEqual(p["hosts"], texts()) || !reflect.DeepEqual(p["hostNames"], texts()) || p["processName"] != "" || p["workDir"] != "" {
+	if p["name"] != "订单接口" || p["port"] != float64(0) || !reflect.DeepEqual(p["hosts"], texts()) || p["hostNames"] != nil || p["processName"] != "" || p["workDir"] != "" {
 		t.Fatalf("process defaults %v", p)
 	}
 	assertDefinitionSaved(t, h, "processes", p, 1)
 	path := procs + "/" + p["id"].(string)
-	stored := func() (ids, names []any) {
+	stored := func() []any {
 		t.Helper()
 		var raw []byte
 		var doc definitionDoc
 		if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT payload FROM cmdb_processes WHERE id=$1`, p["id"]).Scan(&raw); err != nil || json.Unmarshal(raw, &doc) != nil {
 			t.Fatal("read stored process", err)
 		}
-		return doc["hostIds"].([]any), doc["hostNames"].([]any)
+		if _, ok := doc["hostNames"]; ok {
+			t.Fatal("stored duplicate host names")
+		}
+		return doc["hostIds"].([]any)
 	}
 
-	// 按名称指定的，台账里有的存编号，没有的按文字留着。
+	// 只存主机编号，去重保序。
 	p = definitionCall(t, h, "PUT", path, definitionDoc{"name": "订单接口", "port": 65535, "workDir": " /demo/work ", "processName": " sample worker ",
-		"hostNames": texts("node-two", "unregistered", "node-one", "node-two")}, 200)
-	if p["port"] != float64(65535) || p["workDir"] != "/demo/work" || p["processName"] != "sample worker" || !reflect.DeepEqual(p["hostNames"], texts("node-two", "node-one", "unregistered")) {
+		"hostIds": texts(two, one, two)}, 200)
+	if p["port"] != float64(65535) || p["workDir"] != "/demo/work" || p["processName"] != "sample worker" || len(p["hosts"].([]any)) != 2 {
 		t.Fatalf("process input changed: %v", p)
 	}
-	if ids, names := stored(); !reflect.DeepEqual(ids, texts(two, one)) || !reflect.DeepEqual(names, texts("unregistered")) {
-		t.Fatalf("stored hosts %v %v", ids, names)
+	if ids := stored(); !reflect.DeepEqual(ids, texts(two, one)) {
+		t.Fatalf("stored hosts %v", ids)
 	}
 	assertDefinitionSaved(t, h, "processes", p, 2)
 
@@ -210,17 +214,17 @@ func TestCMDBProcessWritesPostgres(t *testing.T) {
 	definitionCall(t, h, "PUT", "/api/v1/environments/"+h.EnvID+"/hosts/"+one, definitionDoc{"revision": 1, "hostName": "node-first"}, 200)
 	list := definitionCall(t, h, "GET", procs, nil, 200)
 	item := list["items"].([]any)[0].(definitionDoc)
-	if list["total"] != float64(1) || !reflect.DeepEqual(item["hostNames"], texts("node-two", "node-first", "unregistered")) {
+	if list["total"] != float64(1) || len(item["hosts"].([]any)) != 2 || item["hosts"].([]any)[0].(definitionDoc)["hostName"] != "node-two" {
 		t.Fatalf("process list %v", list)
 	}
-	if first := item["hosts"].([]any)[1].(definitionDoc); first["id"] != one || first["address"] != "192.0.2.11" || first["state"] != "unknown" {
+	if first := item["hosts"].([]any)[1].(definitionDoc); first["id"] != one || first["hostName"] != "node-first" || first["address"] != "192.0.2.11" || first["state"] != "unknown" {
 		t.Fatalf("host without an agent must be unknown: %v", first)
 	}
 
 	out := definitionCall(t, h, "PUT", path, definitionDoc{"name": "订单接口", "hostIds": []string{one, "missing"}}, 422)
 	assertDefinitionFields(t, out, "hostIds[1]")
 	p = definitionCall(t, h, "PUT", path, definitionDoc{"name": "订单接口", "hostIds": []string{one, one}}, 200)
-	if !reflect.DeepEqual(p["hostNames"], texts("node-first")) || p["workDir"] != "" {
+	if len(p["hosts"].([]any)) != 1 || p["hosts"].([]any)[0].(definitionDoc)["hostName"] != "node-first" || p["workDir"] != "" {
 		t.Fatalf("host ids %v", p)
 	}
 	definitionCall(t, h, "PUT", procs+"/missing", definitionDoc{"name": "订单接口"}, 404)
@@ -452,18 +456,12 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 // copyDefinition 把一条记录原样放进另一个环境，去掉归属，编号不变。
 func copyDefinition(t *testing.T, from, to *sql.DB, resource, id, app string) {
 	t.Helper()
-	table, kind := "cmdb_processes", "kind,"
-	switch resource {
-	case "dynamic-groups":
-		table, kind = "cmdb_dynamic_groups", ""
-	case "models":
-		table, kind = "cmdb_models", ""
-	}
+	table := map[string]string{"processes": "cmdb_processes", "models": "cmdb_models", "dynamic-groups": "cmdb_dynamic_groups"}[resource]
 	var row []byte
-	if err := from.QueryRowContext(t.Context(), `SELECT to_jsonb(r) FROM `+table+` r WHERE id=$1`, id).Scan(&row); err != nil {
+	if err := from.QueryRowContext(t.Context(), `SELECT payload FROM `+table+` WHERE id=$1`, id).Scan(&row); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := to.ExecContext(t.Context(), `INSERT INTO `+table+`(`+kind+`id,payload) SELECT `+kind+`id,jsonb_set(payload,'{appid}',to_jsonb($2::text)) FROM jsonb_populate_record(NULL::`+table+`,$1::jsonb)`, row, app); err != nil {
+	if _, err := to.ExecContext(t.Context(), `INSERT INTO `+table+`(id,payload) VALUES($1,jsonb_set($2::jsonb,'{appid}',to_jsonb($3::text)))`, id, row, app); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -472,7 +470,7 @@ func TestCMDBDefinitionOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	for _, resource := range []string{"processes", "dynamic-groups"} {
-		insert := `INSERT INTO cmdb_processes(kind,id,payload) VALUES('cmdb_process_t',$1,$2::jsonb)`
+		insert := `INSERT INTO cmdb_processes(id,payload) VALUES($1,$2::jsonb)`
 		if resource == "dynamic-groups" {
 			insert = `INSERT INTO cmdb_dynamic_groups(id,payload) VALUES($1,$2::jsonb)`
 		}

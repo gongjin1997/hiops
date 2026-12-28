@@ -33,7 +33,7 @@ func TestProcessSheetPostgres(t *testing.T) {
 		t.Fatalf("preview %+v", preview)
 	}
 	send(first, preview.PreviewID, http.StatusOK)
-	if got := processes(); len(got) != 2 || got[1].Port != 8080 || !slices.Equal(got[1].HostNames, []string{"web-1", "web-2"}) {
+	if got := processes(); len(got) != 2 || got[1].Port != 8080 || len(got[1].Hosts) != 2 || got[1].Hosts[0].HostName != "web-1" || got[1].Hosts[1].HostName != "web-2" {
 		t.Fatalf("processes %+v", got)
 	}
 
@@ -43,10 +43,19 @@ func TestProcessSheetPostgres(t *testing.T) {
 		t.Fatalf("edit preview %+v", preview)
 	}
 	send(edit, preview.PreviewID, http.StatusOK)
-	if got := processes(); got[1].Port != 9090 || got[1].ProcessName != "nginx" || !slices.Equal(got[1].HostNames, []string{"web-2"}) || got[1].WorkDir != "/srv" {
+	if got := processes(); got[1].Port != 9090 || got[1].ProcessName != "nginx" || len(got[1].Hosts) != 1 || got[1].Hosts[0].HostName != "web-2" || got[1].WorkDir != "/srv" {
 		t.Fatalf("processes %+v", got)
 	}
 
+	const clear = "进程名称,主机\n订单网关,-\n对账任务,web-1、web-1\n"
+	preview = send(clear, "", 200)
+	if preview.Updated != 1 || preview.Unchanged != 1 {
+		t.Fatal(preview)
+	}
+	send(clear, preview.PreviewID, 200)
+	if got := processes(); len(got[1].Hosts) != 0 || len(got[0].Hosts) != 1 {
+		t.Fatal(got)
+	}
 	bad := send("进程名称,端口,主机\n新进程,八零,web-9\n订单网关,99999,\n", "", http.StatusOK)
 	want := []sheet.SheetImportProblem{{Column: "主机", Message: "主机资产里没有 web-9"}, {Column: "端口", Message: "端口应在 0 到 65535 之间"}}
 	if bad.Failed != 2 || bad.PreviewID != "" || !slices.Equal(append(bad.Rows[0].Problems, bad.Rows[1].Problems...), want) {

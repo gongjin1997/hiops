@@ -398,7 +398,6 @@ export interface CMDBProcessList {
 
 export interface CMDBProcessRequest {
   hostIds?: string[];
-  hostNames?: string[];
   name: string;
   port?: number;
   processName?: string;
@@ -407,7 +406,6 @@ export interface CMDBProcessRequest {
 
 export interface CMDBProcessResult {
   appid: string;
-  hostNames: string[];
   hosts: CMDBProcessHost[];
   id: string;
   name: string;

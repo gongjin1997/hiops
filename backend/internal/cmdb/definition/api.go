@@ -69,7 +69,7 @@ func init() {
 			"在当前环境新建资产模型；code 与 name 去首尾空白后必填，groupName 与 description 省略或为 null 时默认为空字符串。",
 			"按路径参数 {id} 更新当前环境资产模型（禁止覆盖系统内置或其他环境记录）；code 与 name 去首尾空白后必填。"},
 		"processes": {"CMDBProcess",
-			"登记一个进程和它应该跑在哪些主机上。主机用编号 hostIds 指定；兼容按主机名 hostNames 指定，对应不到主机的名称按文字保留。",
+			"登记进程，使用资产台账的 hostIds 指定主机。",
 			"按路径参数 {id} 更新进程，整条替换。记录不存在时返回 404，不会新建。"},
 		"dynamic-groups": {"CMDBDynamicGroup",
 			"新建动态分组。必须提供 conditions，所有条件同时满足才算匹配。空数组表示全部有效主机。",
@@ -85,36 +85,28 @@ func init() {
 	c.Register()
 }
 
-// kind 是一类定义：存在哪张表、叫什么、审计怎么记。
 const localDefinition = `payload->'appid'=to_jsonb($1::text)`
 
 type kind struct {
-	table, partition string // partition 是这张表里 kind 列的值，没有这一列的留空
-	label, action    string
-	guard            string // 额外的“允许改”条件
-	usedBy           string // 查出谁在用它的语句，$1 环境，$2 编号；有人在用就不能删
+	table         string
+	label, action string
+	guard         string // 额外的“允许改”条件
+	usedBy        string // 查出谁在用它的语句，$1 环境，$2 编号；有人在用就不能删
 }
 
 var (
 	modelKind = kind{table: "cmdb_models", label: "资产模型", action: "cmdb.model", guard: editableModel}
-	processes = kind{table: "cmdb_processes", partition: "cmdb_process_t", label: "进程记录", action: "cmdb.process"}
+	processes = kind{table: "cmdb_processes", label: "进程记录", action: "cmdb.process"}
 	groups    = kind{table: "cmdb_dynamic_groups", label: "动态分组", action: "cmdb.dynamic_group",
 		usedBy: `SELECT service_name FROM delivery_site_service_bindings WHERE environment_id=$1 AND dynamic_group_id=$2 ORDER BY service_name LIMIT 1`}
 )
 
 func (k kind) missing() string { return k.label + "不存在" }
 
-func (k kind) where() string {
-	if k.partition == "" {
-		return "true"
-	}
-	return "kind='" + k.partition + "'"
-}
-
 // editable 是“这条记录归当前环境改”的条件，$1 应用，$2 环境。
 func (k kind) editable() string {
 	// 应用编号为空或者是系统应用时，谁的记录都分不清，一条也不给改。
-	where := k.where() + " AND " + localDefinition + " AND $1 NOT IN ('','" + catalog.SystemApp + "') AND " + catalog.Owned("payload", "$1", "$2")
+	where := localDefinition + " AND $1 NOT IN ('','" + catalog.SystemApp + "') AND " + catalog.Owned("payload", "$1", "$2")
 	if k.guard != "" {
 		where += " AND " + k.guard
 	}
@@ -142,11 +134,7 @@ func (k kind) save(ctx context.Context, tx *sql.Tx, scope catalog.Scope, id stri
 		return err
 	}
 	if create {
-		columns, values := "id,payload", "$1,$2::jsonb"
-		if k.partition != "" {
-			columns, values = "kind,"+columns, "'"+k.partition+"',"+values
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO `+k.table+`(`+columns+`) VALUES(`+values+`)`, id, raw)
+		_, err = tx.ExecContext(ctx, `INSERT INTO `+k.table+`(id,payload) VALUES($1,$2::jsonb)`, id, raw)
 	} else {
 		err = one(tx.ExecContext(ctx, `UPDATE `+k.table+` SET payload=$4::jsonb WHERE id=$3 AND `+k.editable(), scope.App, scope.Env, id, raw))
 	}
@@ -203,7 +191,7 @@ func readDefinitions[T any](ctx context.Context, q catalog.Reader, scope catalog
 	if k.table == modelKind.table {
 		visible = "(" + localDefinition + " OR payload->>'appid'='" + catalog.SystemApp + "')"
 	}
-	from := ` FROM ` + k.table + ` WHERE ` + k.where() + ` AND ` + visible + ` AND ($2::text[] IS NULL OR id=ANY($2))`
+	from := ` FROM ` + k.table + ` WHERE ` + visible + ` AND ($2::text[] IS NULL OR id=ANY($2))`
 	if size > 0 {
 		if err = q.QueryRowContext(ctx, `SELECT count(*)`+from, scope.App, pq.Array(ids)).Scan(&total); err != nil {
 			return nil, 0, err
