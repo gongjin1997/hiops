@@ -9,8 +9,7 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// Use the harness's isolated database. The second service relies on
-// implicit resolution of the only declared connection, just like sqlTool.
+// Use the harness's isolated database. A SQL service must explicitly name its connection.
 func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -68,6 +67,9 @@ func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
 			t.Errorf("expected only %q to be blocked, passed=%d failed=%d", wantService, passed, failed)
 		}
 	}
+	// Even a single declaration cannot substitute for a missing service binding.
+	run("reader")
+	exec(`UPDATE delivery_version_services SET connection_name='orders' WHERE id='b'`)
 	run("")
 	if _, err := h.Server.SiteService().SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{
 		Product: "checkout", VersionID: "defaults", Parameters: []site.ParamValueInput{
