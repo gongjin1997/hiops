@@ -461,7 +461,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	appID := target.EnvironmentID()
+	envID := target.EnvironmentID()
 
 	tx, err := target.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -480,7 +480,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	var execUser, scriptType, scriptContent string
 	var rawParamRules []byte
 	if req.StepKey == "command-exec" || req.StepKey == execution.StepCommandWithParams {
-		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, appID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
+		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, envID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
 		if lookupErr != nil {
 			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
 		}
@@ -488,7 +488,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
 FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
 ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
-		appID, digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
+		envID, digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
 	}
 	if strings.TrimSpace(scriptContent) == "" || agentproto.ScriptContentDigest(scriptContent) != digest {
@@ -563,7 +563,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
 
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'runscript','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:"+in.ScriptName, appID, publicScriptContent(req.StepKey, paramsJSON), timeout, req.RunID,
+		jobID, "kernel:"+in.ScriptName, envID, publicScriptContent(req.StepKey, paramsJSON), timeout, req.RunID,
 	); err != nil {
 		return execution.DispatchResult{}, err
 	}

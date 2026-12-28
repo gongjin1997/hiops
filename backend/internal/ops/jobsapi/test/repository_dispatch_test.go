@@ -119,9 +119,6 @@ func TestOpsRepositoryCursorPostgres(t *testing.T) {
 	f.actor = "bob"
 	f.expect(t, next, "", "", 400, "cursor")
 	f.actor = "alice"
-	f.app = "other"
-	f.expect(t, next, "", "", 400, "cursor")
-	f.app = "app-demo"
 	f.expect(t, strings.Replace(next, "main", "other", 1), "", "", 400, "cursor")
 	f.expect(t, strings.Replace(repoFiles, "main", "other", 1), "", "", 404, "")
 	jobSQL(t, f.db, `UPDATE iam_memberships SET level='read'`)

@@ -14,15 +14,15 @@ type CommandRegistration struct {
 	Rules                         []byte
 }
 
-// ResolveCommandRegistration follows the agent's registry key: application,
+// ResolveCommandRegistration follows the agent's registry key: environment,
 // content digest, language and registered account. A newer revision for a
 // different account must never change the identity of the selected script.
-func ResolveCommandRegistration(ctx context.Context, tx *sql.Tx, app, digest, id, name, kind, account string) (CommandRegistration, error) {
+func ResolveCommandRegistration(ctx context.Context, tx *sql.Tx, envID, digest, id, name, kind, account string) (CommandRegistration, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT id,coalesce(script_name,''),coalesce(type,'shell'),
  coalesce(execute_user,''),coalesce(content,''),coalesce(param_rules,'{}'::jsonb)
  FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
  AND ($3='' OR coalesce(execute_user,'') IN ('',$3))
- ORDER BY (coalesce(execute_user,'')=$3) DESC,registry_revision DESC,created_date DESC,id DESC FOR SHARE`, app, digest, account)
+ ORDER BY (coalesce(execute_user,'')=$3) DESC,registry_revision DESC,created_date DESC,id DESC FOR SHARE`, envID, digest, account)
 	if err != nil {
 		return CommandRegistration{}, err
 	}

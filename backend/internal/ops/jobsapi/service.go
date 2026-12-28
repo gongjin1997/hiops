@@ -67,7 +67,7 @@ func init() {
 
 // Options configures the canonical P5-09 Ops Jobs service.
 type Options struct {
-	OpenEnvDB        func(context.Context, string) (*sql.DB, string, error)
+	OpenEnvDB        func(context.Context, string) (*sql.DB, error)
 	ControlDB        *sql.DB
 	CredentialKey    string
 	ExecutionService *execution.Service

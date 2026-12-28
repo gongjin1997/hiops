@@ -895,7 +895,7 @@ func (s *Server) buildHandler() http.Handler {
 		OpenEnvDB: s.environmentAssets,
 	}).RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{
-		OpenEnvDB:        s.environmentAssets,
+		OpenEnvDB:        s.OpenEnvironmentDB,
 		ControlDB:        s.DB,
 		CredentialKey:    s.options.Delivery.CredentialKey,
 		ExecutionService: execSvc,

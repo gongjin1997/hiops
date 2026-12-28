@@ -77,7 +77,7 @@ type repositoryCursor struct {
 }
 
 func (src jobSource) fileCursor(q, id string) string {
-	scope := strings.Join([]string{repositoryFilesPath, src.env, src.app, src.actor.SubjectType, src.actor.ID, q, id}, "\x00")
+	scope := strings.Join([]string{repositoryFilesPath, src.env, src.actor.SubjectType, src.actor.ID, q, id}, "\x00")
 	return httpx.EncodeCursor(repositoryCursor{ID: id, Check: store.TokenDigest(scope)})
 }
 

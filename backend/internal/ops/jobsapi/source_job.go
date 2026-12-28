@@ -26,9 +26,9 @@ func jobKeyHeader() []map[string]any {
 }
 
 type jobSource struct {
-	actor                httpx.Actor
-	env, app, permission string
-	db                   *sql.DB
+	actor           httpx.Actor
+	env, permission string
+	db              *sql.DB
 }
 
 func (src jobSource) allowed(w http.ResponseWriter, r *http.Request, q iam.AuthzQueryer) bool {
@@ -68,8 +68,8 @@ func (s *Service) openJobSource(w http.ResponseWriter, r *http.Request, permissi
 		return src, false
 	}
 	var err error
-	src.db, src.app, err = s.OpenEnvDB(r.Context(), src.env)
-	if err != nil || src.db == nil || src.db == s.ControlDB || strings.TrimSpace(src.app) == "" {
+	src.db, err = s.OpenEnvDB(r.Context(), src.env)
+	if err != nil || src.db == nil || src.db == s.ControlDB {
 		httpx.InternalError(w, err)
 		return src, false
 	}

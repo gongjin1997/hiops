@@ -27,10 +27,10 @@ const sampleCommand = `{"name":"参数核对","hosts":["node-demo"],"scriptId":"
 const sampleRules = `{"zone":"east|west","enabled":"true|false","HIOPS_HOST":".+"}`
 
 type jobFixture struct {
-	db, env    *sql.DB
-	mux        *http.ServeMux
-	kernel     *execution.Service
-	app, actor string
+	db, env *sql.DB
+	mux     *http.ServeMux
+	kernel  *execution.Service
+	actor   string
 }
 
 func jobSQL(t *testing.T, db *sql.DB, q string, args ...any) {
@@ -45,7 +45,7 @@ func jobSQL(t *testing.T, db *sql.DB, q string, args ...any) {
 func newJobFixture(t *testing.T) *jobFixture {
 	t.Helper()
 	db := testkit.Platform(t)
-	f := &jobFixture{db: db, env: testkit.AddEnvironment(t, db, "main"), mux: http.NewServeMux(), app: "app-demo", actor: "alice"}
+	f := &jobFixture{db: db, env: testkit.AddEnvironment(t, db, "main"), mux: http.NewServeMux(), actor: "alice"}
 	f.env.SetMaxOpenConns(1)
 	testkit.AddEnvironment(t, db, "other")
 	testkit.AddAdmin(t, db, "admin")
@@ -71,14 +71,14 @@ func newJobFixture(t *testing.T) *jobFixture {
 	f.kernel = execution.NewService(execution.Options{DB: f.db, Registry: reg, Routes: routes, ProjectAuth: auth})
 	f.kernel.RegisterRoutes(f.mux)
 	jobsapi.NewService(jobsapi.Options{ControlDB: f.db, ExecutionService: f.kernel, Routes: routes, ProjectAuth: auth,
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.env, f.app, nil },
+		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return f.env, nil },
 	}).RegisterRoutes(f.mux)
 	return f
 }
 
 func commandFixture(t *testing.T) *jobFixture {
 	f := newJobFixture(t)
-	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('script-300','app-demo','demo-300','shell','runner','synthetic-script-300',
+	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) VALUES ('script-300','main','demo-300','shell','runner','synthetic-script-300',
         $1,$2,'approved',3,now())`, commandRequest().ScriptDigest, sampleRules)
 	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'foreign','foreign',script_name,type,execute_user,content,sha256,param_rules,script_status,99,now() FROM ops_scripts`)
 	return f
@@ -295,12 +295,12 @@ func TestCommandRegistrationByAccountPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, tc := range []struct{ user, name string }{{"runner", "demo-300"}, {"other", "demo-second"}} {
-		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", tc.name, "shell", tc.user)
+		r, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, "main", commandRequest().ScriptDigest, "", tc.name, "shell", tc.user)
 		if err != nil || r.User != tc.user {
 			t.Fatal("plain command resolved the wrong account", err)
 		}
 	}
-	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, f.app, commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
+	if _, err := jobsapi.ResolveCommandRegistration(t.Context(), tx, "main", commandRequest().ScriptDigest, "", "", "shell", ""); err != sql.ErrNoRows {
 		t.Fatal("ambiguous command should require a selection")
 	}
 }
@@ -310,9 +310,9 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	for _, s := range []string{"script-300", "demo-300", "shell", commandRequest().ScriptDigest, "runner"} {
 		f.expect(t, withParams, "key", strings.Replace(sampleCommand, s, "other", 1), 409, "")
 	}
-	f.app = "elsewhere"
+	jobSQL(t, f.env, `UPDATE ops_scripts SET appid='other' WHERE id='script-300'`)
 	f.expect(t, withParams, "key", sampleCommand, 409, "")
-	f.app = "app-demo"
+	jobSQL(t, f.env, `UPDATE ops_scripts SET appid='main' WHERE id='script-300'`)
 	f.expect(t, strings.Replace(withParams, "main", "other", 1), "key", sampleCommand, 403, "")
 	jobSQL(t, f.env, `INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,param_rules,script_status,registry_revision,created_date) SELECT 'newer',appid,'second',type,'runner',content,sha256,param_rules,script_status,4,created_date-interval '2 days'
  FROM ops_scripts WHERE id='script-300'`)
@@ -329,7 +329,7 @@ func TestCommandParamsRegistrationPostgres(t *testing.T) {
 	f.expect(t, withParams, "key", strings.Replace(sampleCommand, "runner", "local", 1), 202, "")
 	f.expect(t, withParams, "second", strings.Replace(sampleCommand, `"executeUser":"runner",`, "", 1), 202, "")
 	f.counts(t, 2)
-	t.Log("evidence same digest ordered by revision then creation, stale registration, foreign app and environment, actual content drift, bound and unbound accounts")
+	t.Log("evidence same digest ordered by revision then creation, stale registration, foreign registration and environment, actual content drift, bound and unbound accounts")
 }
 
 // D61: a deleted execution account no longer admits commands; the row is
@@ -373,7 +373,7 @@ func TestCommandParamsRevokeWhileWaitingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('basic-script:app-demo',0))`); err != nil {
+	if _, err = tx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended('basic-script:main',0))`); err != nil {
 		t.Fatal(err)
 	}
 	ch := make(chan int, 1)
