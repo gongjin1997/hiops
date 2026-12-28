@@ -324,6 +324,12 @@ func TestCMDBDynamicGroupConditionsPostgres(t *testing.T) {
 	}
 	business := node("交易", "business", "")
 	module := node("支付", "module", node("主集群", "cluster", business))
+	groups := definitionURL(h.EnvID, "dynamic-groups")
+	// 还没有主机时也能按已有业务节点建立分组和预览。
+	target := definitionDoc{"field": "topologyNode", "op": "equals", "value": business}
+	if got := definitionCall(t, h, "POST", groups+"/preview", definitionDoc{"conditions": []any{target}}, 200); got["total"] != float64(0) {
+		t.Fatal(got)
+	}
 	web := addHost(t, h, "web-1", "192.0.2.21", definitionDoc{"topologyNodeId": module, "labels": definitionDoc{"env": "Prod", "空": ""}})
 	job := addHost(t, h, "job-1", "192.0.2.22", definitionDoc{"lifecycleStatus": "maintenance", "labels": definitionDoc{"env": "test"}})
 	gone := addHost(t, h, "web-2", "192.0.2.23", definitionDoc{"topologyNodeId": module})
@@ -344,8 +350,6 @@ func TestCMDBDynamicGroupConditionsPostgres(t *testing.T) {
 		{[]any{condition("hostName", "notEquals", "web-1")}, texts(job)},
 		{[]any{condition("topologyNode", "equals", module)}, texts(web)},
 		{[]any{condition("topologyNode", "equals", business)}, texts(web)},
-		{[]any{condition("topologyNode", "equals", "交易")}, texts(web)},
-		{[]any{condition("topologyNode", "contains", module[:8])}, texts()}, // 编号只比相等
 		{[]any{condition("topologyNode", "notEquals", business)}, texts(job)},
 		{[]any{condition("lifecycleStatus", "equals", "maintenance")}, texts(job)},
 		{[]any{label("env", "equals", "prod")}, texts(web)},
@@ -360,7 +364,19 @@ func TestCMDBDynamicGroupConditionsPostgres(t *testing.T) {
 		}
 	}
 	before := definitionState(t, h.EnvDB(), h.EnvID)
-	saved := definitionCall(t, h, "POST", definitionURL(h.EnvID, "dynamic-groups"), definitionDoc{"name": "交易主机", "conditions": []any{condition("topologyNode", "equals", business)}}, 201)
+	for _, tc := range []struct{ op, value, key string }{
+		{"notEquals", "missing", "value"}, {"equals", "交易", "value"}, {"contains", business, "op"},
+	} {
+		bad := definitionDoc{"conditions": []any{condition("topologyNode", tc.op, tc.value)}}
+		key := "conditions[0]." + tc.key
+		assertDefinitionFields(t, definitionCall(t, h, "POST", groups+"/preview", bad, 422), key)
+		bad["name"] = "错误分组"
+		assertDefinitionFields(t, definitionCall(t, h, "POST", groups, bad, 422), key)
+	}
+	if before != definitionState(t, h.EnvDB(), h.EnvID) {
+		t.Fatal("错误条件写入了动态分组")
+	}
+	saved := definitionCall(t, h, "POST", groups, definitionDoc{"name": "交易主机", "conditions": []any{condition("topologyNode", "equals", business)}}, 201)
 	if !reflect.DeepEqual(saved["matchedHostIds"], texts(web)) || !reflect.DeepEqual(saved["matchedHosts"], texts("web-1")) || before == definitionState(t, h.EnvDB(), h.EnvID) {
 		t.Fatalf("saved group %v", saved)
 	}

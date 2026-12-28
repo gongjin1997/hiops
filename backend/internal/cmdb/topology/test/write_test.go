@@ -367,7 +367,9 @@ func queuedTopologyRequest(t *testing.T, ctx context.Context, h *sampleproduct.C
 	t.Helper()
 	base := topoURL(h)
 	method, path, body := "DELETE", base+"/"+id, ""
-	if action == "rule" {
+	if action == "group" {
+		method, path, body = "POST", "/api/v1/environments/"+h.EnvID+"/cmdb/dynamic-groups", fmt.Sprintf(`{"name":"主机组","conditions":[{"field":"topologyNode","op":"notEquals","value":"%s"}]}`, id)
+	} else if action == "rule" {
 		method, path, body = "POST", "/api/v1/environments/"+h.EnvID+"/region-rules", fmt.Sprintf(`{"name":"归类","hostnamePatterns":["web-*"],"targetTopologyNode":"%s"}`, id)
 	} else if action == "create" {
 		method, path, body = "POST", base, fmt.Sprintf(`{"name":"concurrent","parentId":"%s"}`, id)
@@ -420,7 +422,7 @@ func waitTopologyQueue(t *testing.T, ctx context.Context, gate *sql.Tx, ch <-cha
 func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	for _, actions := range [][2]string{{"create", "delete"}, {"delete", "create"}, {"rule", "delete"}, {"delete", "rule"}} {
+	for _, actions := range [][2]string{{"create", "delete"}, {"delete", "create"}, {"rule", "delete"}, {"delete", "rule"}, {"group", "delete"}, {"delete", "group"}} {
 		first, second := actions[0], actions[1]
 		t.Run(first+"-"+second, func(t *testing.T) {
 			id := addTopo(t, h, first+"-"+second, "")
@@ -446,6 +448,7 @@ func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 			var parents, children int
 			if err := db.QueryRow(`SELECT count(*) FILTER(WHERE id=$1),count(*) FILTER(WHERE payload->>'parentId'=$1)
  + (SELECT count(*) FROM cmdb_region_rules WHERE target_topology_node=$1 AND environment_id=$2)
+ + (SELECT count(*) FROM cmdb_dynamic_groups WHERE payload#>>'{conditions,0,value}'=$1)
  FROM cmdb_topology_nodes`, id, h.EnvID).Scan(&parents, &children); err != nil {
 				t.Fatal(err)
 			}

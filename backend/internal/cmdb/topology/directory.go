@@ -109,6 +109,17 @@ func (d Directory) Count(level string) int {
 	return len(ids)
 }
 
+// InBranch 检查节点自身和全部上级，匹配主机时无需逐条构造路径和名称列表。
+func (d Directory) InBranch(id, ancestor string) bool {
+	for steps := 0; id != "" && steps < len(d.parent); steps++ {
+		if id == ancestor {
+			return true
+		}
+		id = d.parent[id]
+	}
+	return false
+}
+
 // Path 返回从最上层到这个节点的一串节点。断了链的从断的地方开始。
 func (d Directory) Path(id string) []Node {
 	var path []Node

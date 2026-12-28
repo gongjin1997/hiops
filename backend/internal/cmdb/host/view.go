@@ -235,8 +235,12 @@ func readList[T any](stored any, out *[]T) {
 // 分组复用同一份拓扑。进程和分组不展示使用登记，可跳过该查询。
 func All(ctx context.Context, q catalog.Reader, env, app string, withUsage bool, ids ...string) ([]HostAssetView, topology.Directory, error) {
 	hosts, err := catalog.HostRows(ctx, q, app, ids, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
-	if err != nil || len(hosts) == 0 {
+	if err != nil || ids != nil && len(hosts) == 0 {
 		return []HostAssetView{}, topology.Directory{}, err
+	}
+	if len(hosts) == 0 {
+		nodes, err := topology.Load(ctx, q, env, app)
+		return []HostAssetView{}, nodes, err
 	}
 	f, err := loadFacts(ctx, q, env, app, withUsage)
 	if err != nil {

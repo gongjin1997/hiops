@@ -22,8 +22,8 @@ const maxConditions = 10
 type CMDBGroupCondition struct {
 	Field string `json:"field" label:"主机字段" required:"true" enum:"hostName,address,region,securityZone,topologyNode,lifecycleStatus,channelType,label"`
 	Key   string `json:"key" label:"标签键" desc:"字段是 label 时必填"`
-	Op    string `json:"op" label:"比较方式" required:"true" enum:"contains,equals,notEquals" desc:"都不区分大小写"`
-	Value string `json:"value" label:"比较值" desc:"区域、安全域和业务节点用 equals 时可以填编号，改名不受影响；业务节点含下级节点"`
+	Op    string `json:"op" label:"比较方式" required:"true" enum:"contains,equals,notEquals" desc:"文本不区分大小写，业务节点只支持 equals 和 notEquals"`
+	Value string `json:"value" label:"比较值" desc:"业务节点须填当前环境的节点编号，匹配含下级。区域和安全域可按编号比较"`
 }
 
 // CMDBDynamicGroupRequest 描述一个动态分组。成员每次按条件现算，不存名单。
@@ -69,34 +69,28 @@ type storedGroup struct {
 
 // field 取出主机上用来比较的内容。texts 参加全部比较，refs 是编号，只参加相等比较：
 // 编号是随机的，按“包含”比会碰巧对上。
-type field func(h host.HostAssetView, nodes topology.Directory, key string) (texts, refs []string)
+type field func(h host.HostAssetView, key string) (texts, refs []string)
 
 var fields = map[string]field{
-	"hostName": func(h host.HostAssetView, _ topology.Directory, _ string) (texts, refs []string) {
+	"hostName": func(h host.HostAssetView, _ string) (texts, refs []string) {
 		return []string{h.HostName}, []string{h.ID}
 	},
-	"address": func(h host.HostAssetView, _ topology.Directory, _ string) (texts, refs []string) {
+	"address": func(h host.HostAssetView, _ string) (texts, refs []string) {
 		return []string{h.Address}, nil
 	},
-	"region": func(h host.HostAssetView, _ topology.Directory, _ string) (texts, refs []string) {
+	"region": func(h host.HostAssetView, _ string) (texts, refs []string) {
 		return []string{h.RegionName, h.RegionCode}, []string{h.RegionID}
 	},
-	"securityZone": func(h host.HostAssetView, _ topology.Directory, _ string) (texts, refs []string) {
+	"securityZone": func(h host.HostAssetView, _ string) (texts, refs []string) {
 		return []string{h.SecurityZoneName}, []string{h.SecurityZoneID}
 	},
-	"topologyNode": func(h host.HostAssetView, nodes topology.Directory, _ string) (texts, refs []string) {
-		for _, node := range nodes.Path(h.TopologyNodeID) {
-			texts, refs = append(texts, node.Name), append(refs, node.ID)
-		}
-		return texts, refs
-	},
-	"lifecycleStatus": func(h host.HostAssetView, _ topology.Directory, _ string) (texts, refs []string) {
+	"lifecycleStatus": func(h host.HostAssetView, _ string) (texts, refs []string) {
 		return []string{h.LifecycleStatus}, nil
 	},
-	"channelType": func(h host.HostAssetView, _ topology.Directory, _ string) (texts, refs []string) {
+	"channelType": func(h host.HostAssetView, _ string) (texts, refs []string) {
 		return []string{h.ChannelType}, nil
 	},
-	"label": func(h host.HostAssetView, _ topology.Directory, key string) (texts, refs []string) {
+	"label": func(h host.HostAssetView, key string) (texts, refs []string) {
 		if value, ok := h.Labels[key]; ok {
 			return []string{value}, nil
 		}
@@ -105,11 +99,15 @@ var fields = map[string]field{
 }
 
 func (c CMDBGroupCondition) holds(h host.HostAssetView, nodes topology.Directory) bool {
+	if c.Field == "topologyNode" {
+		in := nodes.InBranch(h.TopologyNodeID, c.Value)
+		return c.Op == "equals" && in || c.Op == "notEquals" && !in
+	}
 	read := fields[c.Field]
 	if read == nil {
 		return false
 	}
-	texts, refs := read(h, nodes, c.Key)
+	texts, refs := read(h, c.Key)
 	value := strings.ToLower(c.Value)
 	if c.Op == "contains" {
 		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(strings.ToLower(text), value) })
@@ -133,6 +131,22 @@ func loadMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope) (m 
 		return cmp.Or(strings.Compare(strings.ToLower(a.HostName), strings.ToLower(b.HostName)), strings.Compare(a.ID, b.ID))
 	})
 	return m, err
+}
+
+// 节点名称可以重复。不能让失效的“不是这个节点”条件意外圈中全部主机。
+func (m members) checkNodes(conditions []CMDBGroupCondition) (invalid httpx.FieldErrors) {
+	for i, c := range conditions {
+		if c.Field != "topologyNode" {
+			continue
+		}
+		if c.Op != "equals" && c.Op != "notEquals" {
+			invalid.Add(fmt.Sprintf("conditions[%d].op", i), "业务节点只能选择“是”或“不是”")
+		}
+		if node, ok := m.nodes.Find(c.Value); !ok || node.ID != c.Value {
+			invalid.Add(fmt.Sprintf("conditions[%d].value", i), "请选择当前环境的业务节点")
+		}
+	}
+	return invalid
 }
 
 func (m members) match(conditions []CMDBGroupCondition) (ids, names []string) {
@@ -193,7 +207,7 @@ func readCondition(body *httpx.JSONObject, at string, raw json.RawMessage) (c CM
 			*text = strings.TrimSpace(*text)
 		}
 	}
-	if fields[c.Field] == nil {
+	if fields[c.Field] == nil && c.Field != "topologyNode" {
 		reject(".field", "请选择主机字段")
 	}
 	if c.Field == "label" && c.Key == "" {
@@ -228,12 +242,21 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	var result CMDBDynamicGroupResult
 	if scope.Write(w, r, groups.missing(), func(tx *sql.Tx) error {
-		if err := groups.save(r.Context(), tx, scope, id, status == http.StatusCreated, in, map[string]any{"name": in.Name}); err != nil {
+		if err := catalog.CatalogLock(r.Context(), tx, scope.App); err != nil {
 			return err
 		}
 		m, err := loadMembers(r.Context(), tx, scope)
+		if err != nil {
+			return err
+		}
+		if fields := m.checkNodes(in.Conditions); fields.Any() {
+			return &fields
+		}
+		if err := groups.save(r.Context(), tx, scope, id, status == http.StatusCreated, in, map[string]any{"name": in.Name}); err != nil {
+			return err
+		}
 		result = in.describe(m)
-		return err
+		return nil
 	}) {
 		httpx.WriteJSON(w, status, result)
 	}
@@ -258,6 +281,10 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 	m, err := loadMembers(r.Context(), scope.DB, scope)
 	if err != nil {
 		httpx.InternalError(w, err)
+		return
+	}
+	if fields := m.checkNodes(conditions); fields.Any() {
+		httpx.FailFields(w, fields.List())
 		return
 	}
 	ids, _ := m.match(conditions)
@@ -285,14 +312,17 @@ func groupMembers(ctx context.Context, q catalog.Reader, scope catalog.Scope, id
 	if err != nil || len(docs) == 0 {
 		return nil, members{}, err
 	}
-	// Only an explicit empty array can select every eligible host.
+	m, err := loadMembers(ctx, q, scope)
+	if err != nil {
+		return nil, members{}, err
+	}
+	// 只有明确的空数组可以圈定全部有效主机。
 	for _, doc := range docs {
-		if doc.Conditions == nil || len(doc.Conditions) > maxConditions {
+		if fields := m.checkNodes(doc.Conditions); doc.Conditions == nil || len(doc.Conditions) > maxConditions || fields.Any() {
 			return nil, members{}, fmt.Errorf("动态分组 %s 条件无效", doc.ID)
 		}
 	}
-	m, err := loadMembers(ctx, q, scope)
-	return docs, m, err
+	return docs, m, nil
 }
 
 func (a API) listGroups(w http.ResponseWriter, r *http.Request) {
