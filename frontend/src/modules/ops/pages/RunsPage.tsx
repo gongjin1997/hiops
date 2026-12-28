@@ -16,7 +16,6 @@ import {
   DataTable,
   ErrorState,
   Loading,
-  Mono,
   NameLink,
   Panel,
   Person,
@@ -109,7 +108,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       key: 'obj',
       title: R.cols.object,
       ellipsis: true,
-      render: (_, r) => (r.object ? <Mono>{r.object}</Mono> : msg.common.empty),
+      render: (_, r) => r.object || msg.common.empty,
     },
     {
       key: 'st',

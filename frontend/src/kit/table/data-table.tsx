@@ -57,7 +57,7 @@ export interface DataTableProps<T> {
   /**
    * panel：独占一张卡片（列表页，默认）；
    * bare：没有外框，填满所在的卡片或分栏；
-   * inset：嵌在表单、抽屉、详情分节里的小表格，有外框，按内容高度
+   * inset：嵌在表单、抽屉、详情分节里的小表格，不画外框（外面已经是卡片），表头铺底色，按内容高度
    * drawer：独占抽屉，手机上也只滚动表体
    */
   variant?: 'panel' | 'bare' | 'inset' | 'drawer'
@@ -610,7 +610,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       data-table-frame={variant}
       className={cn(
         'flex min-w-0 flex-col',
-        inset && 'overflow-hidden rounded-lg border bg-card',
         !byContent && 'min-h-0 flex-1',
         !inDrawer && !byContent && 'flow:min-h-fit',
       )}
@@ -671,7 +670,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 }
 
 const headCell =
-  'sticky top-0 z-10 h-10 border-b border-border-strong bg-card text-left text-13 font-medium text-muted-foreground [[data-table-frame=inset]_&]:bg-well'
+  'sticky top-0 z-10 h-10 border-b border-border-strong bg-card text-left text-13 font-medium text-muted-foreground [[data-table-frame=inset]_&]:border-transparent [[data-table-frame=inset]_&]:bg-well [[data-table-frame=inset]_&]:first:rounded-l-md [[data-table-frame=inset]_&]:last:rounded-r-md'
 const bodyCell =
   'border-b border-table-border bg-card align-middle transition-colors duration-100 group-hover/row:bg-table-hover group-data-[selected]/row:bg-selected'
 const align = (c: { align?: string }) =>

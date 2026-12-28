@@ -32,6 +32,8 @@ export const apiMsg = {
     authRequired: '需授权',
     authOpen: '免授权',
     limitOff: '不限流',
+    /** 限额写 0 表示不单独限制 */
+    noLimit: '不限',
     limitText: (m: number) => `${m} 次/分`,
     emptyTitle: '还没有接口规则',
     emptyDesc: '将已登记的上游服务包装为受控接口，支持参数映射、流控与调用审计。',

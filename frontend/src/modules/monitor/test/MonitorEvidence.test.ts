@@ -1,7 +1,8 @@
 import { expect, it } from 'vitest'
 import type { CheckDefinition, Incident, TelemetryReport } from '../api'
 import { checkRequest, initialCheck } from '../checks/definition'
-import { episodeDuration, incidentHref, incidentName } from '../incidentSource'
+import { episodeDuration, incidentHref } from '../incidentSource'
+import { incidentName } from '@/lib/overview/incidentName'
 import { hourly, jobRates, jobTrend } from '../series'
 
 const event: Incident = {

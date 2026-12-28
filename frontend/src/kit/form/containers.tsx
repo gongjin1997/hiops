@@ -11,6 +11,7 @@ import { DisabledContext, useDisabled } from '../controls/disabled'
 import { NumberInput } from '../controls/number-input'
 import { PasswordInput } from '../controls/password-input'
 import { GROUP_CONTROL, Switch } from '../controls/toggles'
+import { SectionHeading } from '../display/heading'
 import { TopicIcon } from '../display/kind'
 import { Notice } from '../feedback/notice'
 import { Panel, type PanelProps } from '../layout/panel'
@@ -141,7 +142,7 @@ export function AsideSection({
   return (
     <section className="flex min-w-0 flex-col gap-3 text-sm">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="text-15 font-semibold">{title}</h3>
+        <SectionHeading className="text-15 font-semibold">{title}</SectionHeading>
         {extra}
       </div>
       {children}
@@ -281,10 +282,10 @@ export function SettingsForm<V = unknown>({
 /** 表单里的分组标题。topic 是这一节在说什么，标题左边放它的图标色块；一张表单里的几节要写都写。 */
 export function FormSection({ topic, children }: { topic?: Topic; children: React.ReactNode }) {
   return (
-    <h3 className="col-span-full mb-4 mt-8 flex items-center gap-2.5 text-15 font-semibold first:mt-0">
+    <SectionHeading className="col-span-full mb-4 mt-8 flex items-center gap-2.5 text-15 font-semibold first:mt-0">
       {topic && <TopicIcon topic={topic} />}
       {children}
-    </h3>
+    </SectionHeading>
   )
 }
 

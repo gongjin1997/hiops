@@ -1,13 +1,13 @@
 /* 资产管理分组样式：仅用令牌（DESIGN.md「颜色」）。 */
 .hintPad {
-  padding: 0 1.5rem 0.75rem;
+  padding: 0 1.25rem 0.75rem;
 }
 /* 名称按钮默认可折行。巡检表单行展示，完整名称可从标题和详情查看。 */
 .inspectionHost > button {
   max-width: 100%;
 }
 .hexBody {
-  padding: 1.25rem 1.5rem;
+  padding: 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 1rem;

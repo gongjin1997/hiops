@@ -14,6 +14,7 @@ import {
   Input,
   Loading,
   Notice,
+  SectionTitle,
   Select,
   Tag,
   Textarea,
@@ -229,10 +230,11 @@ function Preview({
       aria-live="polite"
       className="mt-6 flex flex-col gap-3 rounded-lg border bg-well p-4"
     >
-      <div className="flex items-baseline gap-2">
-        <h4 className="text-15 font-semibold">{G.preview}</h4>
-        {ready && preview.data && <Hint>{G.previewCount(preview.data.total)}</Hint>}
-      </div>
+      <SectionTitle
+        extra={ready && preview.data && <Hint>{G.previewCount(preview.data.total)}</Hint>}
+      >
+        {G.preview}
+      </SectionTitle>
       {!ready ? (
         <Hint>{G.previewWait}</Hint>
       ) : preview.error ? (

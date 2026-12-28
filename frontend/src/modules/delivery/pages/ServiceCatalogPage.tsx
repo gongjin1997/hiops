@@ -408,7 +408,6 @@ export function ServiceCatalogPage() {
             <div className="flex flex-col gap-4">
               <DescriptionList
                 items={[
-                  { label: C.facts.name, value: activeSpec.name },
                   { label: C.facts.app, value: <Mono>{activeSpec.app}</Mono> },
                   {
                     label: C.facts.tier,

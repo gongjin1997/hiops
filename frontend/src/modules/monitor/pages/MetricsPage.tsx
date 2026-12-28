@@ -20,7 +20,7 @@ import {
 } from '../api'
 import { CheckMetrics } from './CheckMetrics'
 import { checkSeries, hourly, jobRates, jobTrend } from '../series'
-import { formatMetricRoute } from '../routeName'
+import { formatMetricRoute } from '@/lib/format/routeName'
 import s from '../monitor.module.css'
 import {
   Button,

@@ -19,7 +19,8 @@ import {
 } from '../incident'
 import T from '../incidentMessages.json'
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from '../api'
-import { episodeDuration, incidentName, IncidentSource, LatestCheck } from '../incidentSource'
+import { episodeDuration, IncidentSource, LatestCheck } from '../incidentSource'
+import { incidentName } from '@/lib/overview/incidentName'
 import {
   Button,
   type Column,

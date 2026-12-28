@@ -6,7 +6,7 @@ import { createMemoryRouter, MemoryRouter, Route, Routes, RouterProvider } from 
 
 import { authKeys } from '@/lib/auth'
 import { MetricsPage } from '../pages/MetricsPage'
-import { formatMetricRoute } from '../routeName'
+import { formatMetricRoute } from '@/lib/format/routeName'
 
 afterEach(() => {
   cleanup()

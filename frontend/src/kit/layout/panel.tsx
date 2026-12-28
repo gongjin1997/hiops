@@ -8,6 +8,7 @@ import { usePhone } from '@/lib/compat/useMedia'
 import { useNavigate } from '@/lib/router'
 import { cn } from '@/lib/utils'
 import type { Topic } from '@/lib/kind'
+import { SectionHeading, UnderHeading } from '../display/heading'
 import { TopicIcon } from '../display/kind'
 import { StatusDot } from '../display/status'
 import { Loading } from '../feedback/states'
@@ -253,6 +254,8 @@ export function Panel({
         >
           {loading ? (
             <Loading rows={6} className={padding === 'none' ? 'p-5' : undefined} />
+          ) : title ? (
+            <UnderHeading>{children}</UnderHeading>
           ) : (
             children
           )}
@@ -476,29 +479,22 @@ export function SectionTitle({
   children,
   extra,
   topic,
-  level = 5,
   id,
 }: {
   children: React.ReactNode
   extra?: React.ReactNode
   topic?: Topic
-  level?: 4 | 5
   id?: string
 }) {
-  const Tag = level === 4 ? 'h3' : 'h4'
   return (
     <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <Tag
+      <SectionHeading
         id={id}
-        className={cn(
-          'font-semibold',
-          topic && 'flex items-center gap-2.5',
-          level === 4 ? 'text-base' : 'text-15',
-        )}
+        className={cn('text-15 font-semibold', topic && 'flex items-center gap-2.5')}
       >
         {topic && <TopicIcon topic={topic} />}
         {children}
-      </Tag>
+      </SectionHeading>
       {extra && (
         <div className="flex flex-wrap items-center gap-2">
           <ButtonSizeContext.Provider value="sm">{extra}</ButtonSizeContext.Provider>

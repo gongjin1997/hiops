@@ -801,7 +801,6 @@ export const delivery = {
     timing: '启动时控',
     timingValue: (d: number, i: number, t: number) => `延迟 ${d} 秒、间隔 ${i} 秒、超时 ${t} 秒`,
     facts: {
-      name: '服务',
       app: '应用标识',
       tier: '层级',
       mode: '部署形态',

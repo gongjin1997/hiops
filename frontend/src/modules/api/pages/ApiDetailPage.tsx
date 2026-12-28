@@ -256,6 +256,7 @@ function OverviewTab({
     },
   ]
 
+  const limit = (n?: number) => (rule.isLimit ? n || A.rules.noLimit : msg.common.empty)
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-col gap-3">
@@ -314,10 +315,10 @@ function OverviewTab({
             },
             {
               label: A.rules.form.perMinute,
-              value: rule.isLimit ? rule.perMinute : msg.common.empty,
+              value: limit(rule.perMinute),
             },
-            { label: A.rules.form.perHour, value: rule.isLimit ? rule.perHour : msg.common.empty },
-            { label: A.rules.form.perDay, value: rule.isLimit ? rule.perDay : msg.common.empty },
+            { label: A.rules.form.perHour, value: limit(rule.perHour) },
+            { label: A.rules.form.perDay, value: limit(rule.perDay) },
           ]}
         />
       </div>

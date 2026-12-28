@@ -4,6 +4,7 @@ import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
 import { executionHref } from '@/lib/executions/links'
 import { enc } from '@/lib/request/client'
+import { incidentName } from '@/lib/overview/incidentName'
 import { labelOf } from '@/lib/status'
 import type { ExecutionPage, FailedPrecheckItem, HomeIncident } from './api'
 
@@ -198,9 +199,10 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
         label: H.kindPrecheck,
         tone: 'warning',
         title: H.precheckTitle(fp.product, fp.failedCount),
+        // 说不出版本时就不写：类别已经写着“预检未通过”
         source:
           [readableLabel(fp.versionId), readableLabel(fp.id)].filter(Boolean).join(' · ') ||
-          H.kindPrecheck,
+          undefined,
         at: fp.createdAt,
         check:
           has('delivery.project:read') && fp.product && fp.versionId
@@ -223,7 +225,7 @@ export function mergeAttention(env: string, has: Has, sources: Sources) {
         key: 'incident:' + inc.id,
         label: labelOf(msg.monitor.alerts.kinds, inc.kind, 'monitor.alertKind'),
         tone: 'error',
-        title: inc.name,
+        title: incidentName(inc),
         at: inc.lastSeen,
         to: envHref(env, `monitor/alerts?alert=${inc.id}`),
       })

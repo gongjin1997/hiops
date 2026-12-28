@@ -205,7 +205,7 @@ function DirectoryPanel({ env, name, production }: Props) {
   ]
   return (
     <section
-      className="mx-6 mb-6 mt-0 flex min-w-0 flex-none flex-col gap-3 border-t pt-5 [overflow-wrap:anywhere]"
+      className="mx-5 mb-5 mt-0 flex min-w-0 flex-none flex-col gap-3 border-t pt-5 [overflow-wrap:anywhere]"
       aria-label={D.title}
     >
       <SectionTitle

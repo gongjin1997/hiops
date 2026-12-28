@@ -72,7 +72,6 @@ function TreeView({ env }: { env: string }) {
       >
         <PaneSection>
           <SectionTitle
-            level={4}
             extra={
               <>
                 <Button
@@ -158,7 +157,7 @@ function Totals({ state }: { state: TreeState }) {
   }
   const loose = tree.byKey.get(UNASSIGNED)?.count ?? 0
   return (
-    <StatRow>
+    <StatRow bare>
       {[...counts].slice(0, 3).map(([name, { node, count }]) => (
         <StatTile key={name} kind={node.kind} label={name} value={count} unit={B.unit} />
       ))}
