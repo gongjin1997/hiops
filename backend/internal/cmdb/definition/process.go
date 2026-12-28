@@ -110,7 +110,7 @@ func readProcess(body *httpx.JSONObject, meta catalog.Meta) storedProcess {
 }
 
 func (p storedProcess) save(ctx context.Context, tx *sql.Tx, scope envapi.Scope, create bool) error {
-	args := []any{scope.App, p.ID, p.Name, p.ProcessName, p.Port, p.WorkDir, pq.Array(p.HostIDs), p.UpdatedBy, p.UpdatedAt}
+	args := []any{scope.Env, p.ID, p.Name, p.ProcessName, p.Port, p.WorkDir, pq.Array(p.HostIDs), p.UpdatedBy, p.UpdatedAt}
 	stmt := `INSERT INTO cmdb_processes(app_id,id,name,process_name,port,work_dir,host_ids,updated_by,updated_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`
 	if !create {
@@ -234,7 +234,7 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 
 func (f processQuery) page(ctx context.Context, scope envapi.Scope) (out CMDBProcessList, err error) {
 	err = store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
-		stored, total, err := f.read(ctx, tx, scope.App)
+		stored, total, err := f.read(ctx, tx, scope.Env)
 		if err != nil {
 			return err
 		}

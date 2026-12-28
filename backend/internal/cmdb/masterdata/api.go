@@ -65,7 +65,7 @@ const used = `WITH hosts AS (
  SELECT ref,count(*) AS n FROM cmdb_instances h
  LEFT JOIN config_master_data region ON region.id=h.payload->>'region_id'
  CROSS JOIN LATERAL (VALUES (region.parent_id),(region.id),(h.payload->>'security_zone_id')) v(ref)
- WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$2 AND ref IS NOT NULL GROUP BY ref
+ WHERE h.kind='cmdb_host_t' AND h.payload->>'appid'=$1 AND ref IS NOT NULL GROUP BY ref
 ), rules AS (
  SELECT ref,count(*) AS n FROM cmdb_region_rules r
  CROSS JOIN LATERAL (VALUES (r.target_region),(r.target_security_zone)) v(ref)
@@ -82,7 +82,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	items, err := store.Rows(r.Context(), scope.DB, func(row *sql.Rows, item *MasterDataItem) error { return item.scan(row) }, used+` ORDER BY m.name,m.id`, scope.Env, scope.App)
+	items, err := store.Rows(r.Context(), scope.DB, func(row *sql.Rows, item *MasterDataItem) error { return item.scan(row) }, used+` ORDER BY m.name,m.id`, scope.Env)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -193,7 +193,7 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 
 // saved 读回刚写的节点并记审计。节点不存在时返回 sql.ErrNoRows。
 func saved(ctx context.Context, tx *sql.Tx, scope envapi.Scope, item *MasterDataItem, action string) error {
-	if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$3`, scope.Env, scope.App, item.ID)); err != nil {
+	if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$2`, scope.Env, item.ID)); err != nil {
 		return err
 	}
 	return scope.Audit(ctx, tx, action, item.ID, map[string]any{"name": item.Name, "level": item.Level})
@@ -211,7 +211,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 			return err
 		}
 		// 和改主机、改区域规则排队，数完以后不会再有新的引用。
-		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$3 FOR UPDATE OF m`, scope.Env, scope.App, item.ID)); err != nil {
+		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$2 FOR UPDATE OF m`, scope.Env, item.ID)); err != nil {
 			return err
 		}
 		var children int

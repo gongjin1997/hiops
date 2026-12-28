@@ -84,7 +84,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 func (r *RegionRule) checkTargets(ctx context.Context, tx *sql.Tx, scope envapi.Scope) error {
 	var fields httpx.FieldErrors
 	if r.TargetTopologyNode != "" {
-		found, err := topology.Exists(ctx, tx, scope.App, r.TargetTopologyNode)
+		found, err := topology.Exists(ctx, tx, scope.Env, r.TargetTopologyNode)
 		if err != nil {
 			return err
 		}
@@ -252,7 +252,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request) {
 		if !preview {
 			order += " FOR UPDATE"
 		}
-		hosts, err := catalog.HostRows(ctx, tx, scope.App, in.HostIDs, order)
+		hosts, err := catalog.HostRows(ctx, tx, scope.Env, in.HostIDs, order)
 		if err != nil {
 			return err
 		}
@@ -264,7 +264,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request) {
 			}
 			// 只核对会修改的主机。未命中的主机变化不影响确认。
 			hash := sha256.New()
-			if err = json.NewEncoder(hash).Encode([]any{scope.Env, scope.App, scope.Actor.ID, in.HostIDs, in.IncludeManual, report.Items, report.Names}); err != nil {
+			if err = json.NewEncoder(hash).Encode([]any{scope.Env, scope.Actor.ID, in.HostIDs, in.IncludeManual, report.Items, report.Names}); err != nil {
 				return err
 			}
 			report.PreviewID = hex.EncodeToString(hash.Sum(nil))
@@ -290,7 +290,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request) {
 
 // names 给出报告里用到的区域、安全域、业务节点的名称。
 func names(ctx context.Context, tx *sql.Tx, scope envapi.Scope, report ReclassifyReport, master masterdata.Data) (map[string]string, error) {
-	nodes, err := topology.Load(ctx, tx, scope.App)
+	nodes, err := topology.Load(ctx, tx, scope.Env)
 	if err != nil {
 		return nil, err
 	}

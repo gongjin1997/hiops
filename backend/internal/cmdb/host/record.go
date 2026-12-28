@@ -38,7 +38,7 @@ func hostTakenByOther(ctx context.Context, q catalog.Reader, app, name, address,
 
 // finishHost 补齐经过 readEdit 和归属校验的新主机。导入和单台登记共用字段来源和归类逻辑。
 func finishHost(scope envapi.Scope, at places, in catalog.Doc, now time.Time) {
-	in["id"], in["appid"], in["revision"] = store.UID(), scope.App, 1
+	in["id"], in["appid"], in["revision"] = store.UID(), scope.Env, 1
 	in["channel_type"] = catalog.ComputeHostChannelType(in)
 	keys := make([]string, 0, len(in))
 	for key := range in {

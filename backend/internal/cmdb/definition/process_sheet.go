@@ -108,7 +108,7 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 			return sheet.Writer{}, err
 		}
 		in := &processImporter{ctx: r.Context(), tx: tx, scope: scope, byID: map[string]storedProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
-		stored, _, err := (processQuery{}).read(in.ctx, tx, scope.App)
+		stored, _, err := (processQuery{}).read(in.ctx, tx, scope.Env)
 		if err != nil {
 			return sheet.Writer{}, err
 		}

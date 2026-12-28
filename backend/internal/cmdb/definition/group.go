@@ -250,7 +250,7 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 			stmt = `UPDATE cmdb_dynamic_groups SET name=$3,description=$4,conditions=$5,updated_by=$6,updated_at=$7
  WHERE id=$2 AND ` + localDefinition
 		}
-		if err = one(tx.ExecContext(r.Context(), stmt, scope.App, id, in.Name, in.Description, raw, in.UpdatedBy, in.UpdatedAt)); err != nil {
+		if err = one(tx.ExecContext(r.Context(), stmt, scope.Env, id, in.Name, in.Description, raw, in.UpdatedBy, in.UpdatedAt)); err != nil {
 			return err
 		}
 		if err = scope.Audit(r.Context(), tx, groups.action+".save", id, map[string]any{"name": in.Name}); err != nil {
@@ -350,7 +350,7 @@ func groupMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids
 			return err
 		}
 		return json.Unmarshal(raw, &g.Conditions)
-	}, query, scope.App, pq.Array(ids))
+	}, query, scope.Env, pq.Array(ids))
 	if err != nil || len(docs) == 0 {
 		return nil, members{}, err
 	}

@@ -38,7 +38,7 @@ type places struct {
 
 func loadPlaces(ctx context.Context, q catalog.Reader, scope envapi.Scope) (p places, err error) {
 	if p.master, err = masterdata.Load(ctx, q); err == nil {
-		p.topology, err = topology.Load(ctx, q, scope.App)
+		p.topology, err = topology.Load(ctx, q, scope.Env)
 	}
 	return p, err
 }
@@ -139,7 +139,7 @@ func (a API) create(w http.ResponseWriter, r *http.Request) {
 		if host, err = in.newHost(scope, at, lifecycle); err != nil {
 			return err
 		}
-		taken, err := hostTakenByOther(r.Context(), tx, scope.App, *in.name, *in.address, "")
+		taken, err := hostTakenByOther(r.Context(), tx, scope.Env, *in.name, *in.address, "")
 		if err != nil {
 			return err
 		}
@@ -332,7 +332,7 @@ func rename(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Do
 			return false, &fields
 		}
 	}
-	taken, err := hostTakenByOther(ctx, tx, scope.App, newName, newAddress, host.Str("id"))
+	taken, err := hostTakenByOther(ctx, tx, scope.Env, newName, newAddress, host.Str("id"))
 	if err != nil {
 		return false, err
 	}
@@ -363,7 +363,7 @@ func (a API) batchAssign(w http.ResponseWriter, r *http.Request) {
 	result := HostBatchResult{IDs: ids}
 	if change(w, r, scope, func(tx *sql.Tx) error {
 		ctx := r.Context()
-		hosts, err := lockHosts(ctx, tx, scope.App, ids)
+		hosts, err := lockHosts(ctx, tx, scope.Env, ids)
 		if err != nil {
 			return err
 		}

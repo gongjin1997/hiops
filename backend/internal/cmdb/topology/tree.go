@@ -45,7 +45,7 @@ func (t tree) checkParent(ctx context.Context, tx *sql.Tx, parent, self string) 
  UNION
  SELECT n.id,n.parent_id FROM cmdb_topology_nodes n JOIN chain c ON n.id=c.parent_id WHERE n.app_id=$1
 )
-SELECT EXISTS(SELECT FROM chain WHERE parent_id IS NULL), EXISTS(SELECT FROM chain WHERE id=$3)`, t.App, parent, self).Scan(&valid, &cycle)
+SELECT EXISTS(SELECT FROM chain WHERE parent_id IS NULL), EXISTS(SELECT FROM chain WHERE id=$3)`, t.Env, parent, self).Scan(&valid, &cycle)
 	if err != nil {
 		return err
 	}
@@ -63,7 +63,7 @@ func (t tree) create(ctx context.Context, tx *sql.Tx, node CMDBTopologyNodeResul
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO cmdb_topology_nodes(app_id,id,parent_id,name,level,description,updated_by,updated_at)
- VALUES($1,$2,nullif($3,''),$4,$5,$6,$7,$8)`, t.App, node.ID, node.ParentID, node.Name, node.Level, node.Description, t.Actor.ID, node.UpdatedAt); err != nil {
+ VALUES($1,$2,nullif($3,''),$4,$5,$6,$7,$8)`, t.Env, node.ID, node.ParentID, node.Name, node.Level, node.Description, t.Actor.ID, node.UpdatedAt); err != nil {
 		return err
 	}
 	return t.Audit(ctx, tx, "cmdb.topology.create", node.ID, map[string]any{"name": node.Name})
@@ -76,7 +76,7 @@ func (t tree) update(ctx context.Context, tx *sql.Tx, id string, in CMDBTopology
 	}
 	node.Meta = catalog.NewMeta(t.Scope, id)
 	err = tx.QueryRowContext(ctx, `SELECT name,coalesce(parent_id,''),level,description FROM cmdb_topology_nodes
- WHERE app_id=$1 AND id=$2 FOR UPDATE`, t.App, id).Scan(&node.Name, &node.ParentID, &node.Level, &node.Description)
+ WHERE app_id=$1 AND id=$2 FOR UPDATE`, t.Env, id).Scan(&node.Name, &node.ParentID, &node.Level, &node.Description)
 	if err != nil {
 		return node, err
 	}
@@ -97,7 +97,7 @@ func (t tree) update(ctx context.Context, tx *sql.Tx, id string, in CMDBTopology
 		if err := t.checkParent(ctx, tx, *in.ParentID, id); err != nil {
 			return node, err
 		}
-		nodes, err := Load(ctx, tx, t.App)
+		nodes, err := Load(ctx, tx, t.Env)
 		if err != nil {
 			return node, err
 		}
@@ -105,7 +105,7 @@ func (t tree) update(ctx context.Context, tx *sql.Tx, id string, in CMDBTopology
 		node.ParentID = *in.ParentID
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE cmdb_topology_nodes SET parent_id=nullif($3,''),name=$4,level=$5,description=$6,updated_by=$7,updated_at=$8
- WHERE app_id=$1 AND id=$2`, t.App, id, node.ParentID, node.Name, node.Level, node.Description, t.Actor.ID, node.UpdatedAt)
+ WHERE app_id=$1 AND id=$2`, t.Env, id, node.ParentID, node.Name, node.Level, node.Description, t.Actor.ID, node.UpdatedAt)
 	if err != nil {
 		return node, err
 	}
@@ -123,7 +123,7 @@ func (t tree) remove(ctx context.Context, tx *sql.Tx, id string) error {
  WHEN EXISTS (SELECT FROM cmdb_dynamic_groups WHERE app_id=$1
   AND conditions @> jsonb_build_array(jsonb_build_object('field','topologyNode','value',$2::text))) THEN '动态分组'
  WHEN EXISTS (SELECT FROM cmdb_region_rules WHERE environment_id=$3 AND target_topology_node=$2) THEN '区域规则'
- ELSE '' END FROM cmdb_topology_nodes WHERE app_id=$1 AND id=$2 FOR UPDATE`, t.App, id, t.Env).Scan(&source)
+ ELSE '' END FROM cmdb_topology_nodes WHERE app_id=$1 AND id=$2 FOR UPDATE`, t.Env, id, t.Env).Scan(&source)
 	if err != nil {
 		return err
 	}
@@ -133,7 +133,7 @@ func (t tree) remove(ctx context.Context, tx *sql.Tx, id string) error {
 	if source != "" {
 		return conflict("topology_referenced", source+"仍在使用这个业务节点，不能删除")
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_topology_nodes WHERE app_id=$1 AND id=$2`, t.App, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_topology_nodes WHERE app_id=$1 AND id=$2`, t.Env, id); err != nil {
 		return err
 	}
 	return t.Audit(ctx, tx, "cmdb.topology.delete", id, nil)

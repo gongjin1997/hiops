@@ -79,7 +79,7 @@ func (a API) listUsage(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	host, err := HostRecord(r.Context(), scope.DB, scope.App, r.PathValue("hostId"))
+	host, err := HostRecord(r.Context(), scope.DB, scope.Env, r.PathValue("hostId"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -152,7 +152,7 @@ func (a API) changeUsage(w http.ResponseWriter, r *http.Request) {
 
 func saveUsage(ctx context.Context, tx *sql.Tx, scope envapi.Scope, hostID, id, text string) (HostUsage, error) {
 	var record HostUsage
-	host, err := HostRecord(ctx, tx, scope.App, hostID)
+	host, err := HostRecord(ctx, tx, scope.Env, hostID)
 	if err != nil {
 		return record, err
 	}

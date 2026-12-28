@@ -60,14 +60,14 @@ func (i inspection) hosts(ctx context.Context, after string, limit int, ids []st
 	defer tx.Rollback()
 	var total int
 	if ids == nil {
-		if err = tx.QueryRowContext(ctx, "SELECT count(*)"+hostScope, i.app).Scan(&total); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT count(*)"+hostScope, i.env).Scan(&total); err != nil {
 			return nil, 0, err
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip',''),coalesce(h.payload->>'go_node_id',''),
  coalesce(h.payload->>'go_node_id','')='' OR NOT EXISTS(SELECT 1 FROM cmdb_instances x WHERE `+hostref.InUse("x")+`
  AND x.id<>h.id AND x.payload->>'appid'=$1 AND x.payload->>'go_node_id'=h.payload->>'go_node_id')`+hostScope+`
- AND h.id>$2 AND ($4::text[] IS NULL OR h.id=ANY($4::text[])) ORDER BY h.id LIMIT $3`, i.app, after, limit, pq.Array(ids))
+ AND h.id>$2 AND ($4::text[] IS NULL OR h.id=ANY($4::text[])) ORDER BY h.id LIMIT $3`, i.env, after, limit, pq.Array(ids))
 	if err != nil {
 		return nil, 0, err
 	}
@@ -159,11 +159,11 @@ func (i inspection) resolve(r *http.Request) ([]*host, error) {
 	if err := i.authorize(r); err != nil {
 		return nil, err
 	}
-	db, app, err := i.OpenEnvDB(r.Context(), i.env)
+	db, err := i.OpenEnvDB(r.Context(), i.env)
 	if err != nil {
 		return nil, err
 	}
-	if db != i.db || app != i.app {
+	if db != i.db {
 		return nil, changed
 	}
 	ids := make([]string, len(i.Targets))
@@ -209,7 +209,7 @@ func (i inspection) check(r *http.Request, out map[string]any) error {
 		if len(nodes) > 0 {
 			ctx, cancel := context.WithDeadline(r.Context(), i.now.Add(maxFileWait))
 			defer cancel()
-			if answers, err = i.CheckFiles(ctx, i.db, i.env, i.app, nodes, i.File.Path, strings.ToLower(strings.TrimPrefix(i.File.Digest, "sha256:"))); err != nil {
+			if answers, err = i.CheckFiles(ctx, i.db, i.env, nodes, i.File.Path, strings.ToLower(strings.TrimPrefix(i.File.Digest, "sha256:"))); err != nil {
 				return err
 			}
 			if hosts, err = i.resolve(r); err != nil {

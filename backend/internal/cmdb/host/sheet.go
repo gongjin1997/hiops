@@ -188,7 +188,7 @@ func newImporter(ctx context.Context, tx *sql.Tx, scope envapi.Scope) (*importer
 	in := &importer{ctx: ctx, tx: tx, scope: scope, byName: map[string]string{}, byAddress: map[string]int{}, rows: map[string]int{}}
 	// admit 已持有资产目录锁。只读一次查重字段，不为每一行重新扫描增长中的主机表。
 	rows, err := tx.QueryContext(ctx, `SELECT h.id,coalesce(h.payload->>'host_name',''),coalesce(h.payload->>'host_innerip','')
- FROM cmdb_instances h WHERE h.payload->>'appid'=$1 AND `+hostref.InUse("h"), scope.App)
+ FROM cmdb_instances h WHERE h.payload->>'appid'=$1 AND `+hostref.InUse("h"), scope.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -257,7 +257,7 @@ func (in *importer) save(row sheet.Row) (out sheet.Outcome, err error) {
 		return out, httpx.Reject(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一台主机，请只留一行", earlier))
 	}
 	in.rows[id] = row.Number
-	hosts, err := lockHosts(in.ctx, in.tx, in.scope.App, []string{id})
+	hosts, err := lockHosts(in.ctx, in.tx, in.scope.Env, []string{id})
 	if errors.Is(err, sql.ErrNoRows) {
 		var fields httpx.FieldErrors
 		fields.Add("id", "没有这台主机。新增主机时这一格要空着")

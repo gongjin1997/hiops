@@ -231,7 +231,7 @@ func readList[T any](stored any, out *[]T) {
 
 // ProcessHosts 不读拓扑、区域规则和使用登记，只匹配主机及其采集节点。
 func ProcessHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string) (map[string]HostTarget, error) {
-	rows, err := catalog.HostRows(ctx, q, scope.App, ids, "id")
+	rows, err := catalog.HostRows(ctx, q, scope.Env, ids, "id")
 	if err != nil || len(rows) == 0 {
 		return nil, err
 	}
@@ -249,7 +249,7 @@ func ProcessHosts(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids
 
 // ForGroups 用同一份拓扑展示分组成员和校验分组条件。
 func ForGroups(ctx context.Context, q catalog.Reader, scope envapi.Scope) ([]HostAssetView, topology.Directory, error) {
-	rows, err := catalog.HostRows(ctx, q, scope.App, nil, `lower(payload->>'host_name') COLLATE "C",id COLLATE "C"`)
+	rows, err := catalog.HostRows(ctx, q, scope.Env, nil, `lower(payload->>'host_name') COLLATE "C",id COLLATE "C"`)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -269,7 +269,7 @@ func ForGroups(ctx context.Context, q catalog.Reader, scope envapi.Scope) ([]Hos
 
 // loadViews 按编号读取选中的主机，nil 表示全部。表格沿用生成视图时的名称和路径。
 func loadViews(ctx context.Context, q catalog.Reader, scope envapi.Scope, ids []string) ([]HostAssetView, places, error) {
-	hosts, err := catalog.HostRows(ctx, q, scope.App, ids, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
+	hosts, err := catalog.HostRows(ctx, q, scope.Env, ids, "(payload->>'last_updated_date') DESC NULLS LAST, seq")
 	if err != nil || ids != nil && len(hosts) == 0 {
 		return []HostAssetView{}, places{}, err
 	}
@@ -327,7 +327,7 @@ func (a API) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	host, err := HostRecord(r.Context(), scope.DB, scope.App, r.PathValue("hostId"))
+	host, err := HostRecord(r.Context(), scope.DB, scope.Env, r.PathValue("hostId"))
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return

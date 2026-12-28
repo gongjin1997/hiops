@@ -166,7 +166,7 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if scope.Write(w, r, modelKind.missing(), func(tx *sql.Tx) error {
 		ctx := r.Context()
 		// 由同一条唯一约束裁决并发保存，无需锁住主机和业务拓扑。
-		args := []any{scope.App, id, in.Name, in.GroupName, in.Description, result.UpdatedBy, result.UpdatedAt}
+		args := []any{scope.Env, id, in.Name, in.GroupName, in.Description, result.UpdatedBy, result.UpdatedAt}
 		var err error
 		var fields httpx.FieldErrors
 		if status == http.StatusCreated {
@@ -212,7 +212,7 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 	out := CMDBModelList{Items: []CMDBModelItem{}}
 	ctx := r.Context()
 	err := store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
-		return out.fill(ctx, tx, scope.App, page)
+		return out.fill(ctx, tx, scope.Env, page)
 	})
 	if err != nil {
 		httpx.InternalError(w, err)

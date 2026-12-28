@@ -85,7 +85,7 @@ func changeOne(w http.ResponseWriter, r *http.Request, scope envapi.Scope, body 
 	}
 	var host catalog.Doc
 	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.App, []string{r.PathValue("hostId")})
+		hosts, err := lockHosts(r.Context(), tx, scope.Env, []string{r.PathValue("hostId")})
 		if err != nil {
 			return err
 		}
@@ -140,7 +140,7 @@ func move(ctx context.Context, tx *sql.Tx, scope envapi.Scope, host catalog.Doc,
 	}
 	if wasRetired && !retire {
 		from = catalog.HostLifecycleRetired
-		if taken, err := hostTakenByOther(ctx, tx, scope.App, host.Str("host_name"), host.Str("host_innerip"), host.Str("id")); err != nil {
+		if taken, err := hostTakenByOther(ctx, tx, scope.Env, host.Str("host_name"), host.Str("host_innerip"), host.Str("id")); err != nil {
 			return false, err
 		} else if taken {
 			return false, httpx.ReleaseConflict("已有同名或同地址的在用主机，不能恢复这台退役主机")
@@ -207,7 +207,7 @@ func (a API) batchLifecycle(w http.ResponseWriter, r *http.Request) {
 	}
 	result := HostBatchResult{IDs: ids}
 	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.App, ids)
+		hosts, err := lockHosts(r.Context(), tx, scope.Env, ids)
 		if err != nil {
 			return err
 		}
@@ -243,7 +243,7 @@ func (a API) batchDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if change(w, r, scope, func(tx *sql.Tx) error {
-		hosts, err := lockHosts(r.Context(), tx, scope.App, ids)
+		hosts, err := lockHosts(r.Context(), tx, scope.Env, ids)
 		if err != nil {
 			return err
 		}

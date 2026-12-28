@@ -69,7 +69,7 @@ func requireDeleteResponse(t *testing.T, id string, status int, raw []byte) {
 
 func TestModelDeleteOwnershipPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	app, env := h.EnvID, h.EnvID
+	env := h.EnvID
 	db := h.EnvDB()
 	status, missing := assettest.JSON(t, h, "DELETE", modelDeletePath(env, "absent"), nil)
 	var envelope httpx.ErrorEnvelope
@@ -80,9 +80,9 @@ func TestModelDeleteOwnershipPG16(t *testing.T) {
 		name, owner, code string
 		allow             bool
 	}{
-		{"local", app, "local", true},
+		{"local", env, "local", true},
 		{"system", "cmdb_system", "system", false},
-		{"builtin-code", app, "m_host", false},
+		{"builtin-code", env, "m_host", false},
 		{"foreign", "elsewhere", "foreign", false},
 	}
 	check := func(t *testing.T, id, owner, code string, allow bool) {
@@ -290,7 +290,7 @@ func (c modelDeleteConn) ExecContext(ctx context.Context, query string, args []d
 func (modelDeleteResult) RowsAffected() (int64, error) { return 1, errors.New("private-marker") }
 
 func TestModelDeleteReadFailuresPG16(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
+	const envID = "123"
 	dsn := testkit.PostgresDSN(t)
 	db, err := sql.Open("postgres", dsn)
 	if err != nil {
@@ -310,7 +310,7 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	}
 	faulty := sql.OpenDB(modelDeleteConnector{connector})
 	defer faulty.Close()
-	run := func(target *sql.DB, app string, openErr error, id string, want int) {
+	run := func(target *sql.DB, openErr error, id string, want int) {
 		t.Helper()
 		mux := http.NewServeMux()
 		definition.API{API: envapi.API{
@@ -321,15 +321,15 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 				}
 				return httpx.Actor{ID: "actor", Username: "synthetic", SubjectType: "user"}, true
 			},
-			OpenEnvDB: func(_ context.Context, env string) (*sql.DB, string, error) {
-				if env != h.EnvID {
+			OpenEnvDB: func(_ context.Context, env string) (*sql.DB, error) {
+				if env != envID {
 					t.Fatal("wrong environment")
 				}
-				return target, app, openErr
+				return target, openErr
 			},
 		}}.Register(mux)
 		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, httptest.NewRequest("DELETE", modelDeletePath(h.EnvID, id), nil))
+		mux.ServeHTTP(w, httptest.NewRequest("DELETE", modelDeletePath(envID, id), nil))
 		if w.Code != want {
 			t.Fatalf("DELETE status=%d want=%d", w.Code, want)
 		}
@@ -347,16 +347,15 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 			}
 		}
 	}
-	run(nil, "", errors.New("private-marker"), "target", 500)
-	run(faulty, "123", nil, "target", 500)
+	run(nil, errors.New("private-marker"), "target", 500)
+	run(faulty, nil, "target", 500)
 	var n int
 	if err = db.QueryRow("SELECT count(*) FROM cmdb_models WHERE id='target'").Scan(&n); err != nil || n != 1 {
 		t.Fatal("RowsAffected error did not roll back", err)
 	}
-	run(db, "", nil, "target", 404)
-	run(db, "cmdb_system", nil, "target", 404)
+	// 同一个环境库中的其他归属也不可删除。
 	seedModel(t, db, "other", "0123", "other")
-	run(db, "123", nil, "other", 404)
+	run(db, nil, "other", 404)
 	// A deferred trigger makes the DELETE affect a row but rejects its commit.
 	seedModel(t, db, "deferred", "123", "deferred")
 	if _, err = db.Exec(`CREATE FUNCTION reject_model_delete() RETURNS trigger LANGUAGE plpgsql AS $delete_probe$
@@ -365,18 +364,18 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
  DEFERRABLE INITIALLY DEFERRED FOR EACH ROW WHEN (OLD.id='deferred') EXECUTE FUNCTION reject_model_delete()`); err != nil {
 		t.Fatal(err)
 	}
-	run(db, "123", nil, "deferred", 500)
+	run(db, nil, "deferred", 500)
 	if err = db.QueryRow("SELECT count(*) FROM cmdb_models").Scan(&n); err != nil || n != 3 {
 		t.Fatal("error path changed a row", err)
 	}
-	run(db, "123", nil, "target", 200)
+	run(db, nil, "target", 200)
 	if _, err = db.Exec("ALTER TABLE cmdb_models RENAME TO hidden_models"); err != nil {
 		t.Fatal(err)
 	}
-	run(db, "123", nil, "other", 500)
+	run(db, nil, "other", 500)
 	var total, actual int
 	if err = db.QueryRowContext(t.Context(), `SELECT count(*),count(*) FILTER (WHERE resource_id='target' AND actor_id='actor')
- FROM audit_env_events WHERE environment_id=$1 AND action='cmdb.model.delete' AND outcome='success'`, h.EnvID).Scan(&total, &actual); err != nil || total != 1 || actual != 1 {
+ FROM audit_env_events WHERE environment_id=$1 AND action='cmdb.model.delete' AND outcome='success'`, envID).Scan(&total, &actual); err != nil || total != 1 || actual != 1 {
 		t.Fatal("only the confirmed delete may be audited as successful", err)
 	}
 	t.Log("open, execution, RowsAffected and deferred commit errors sanitized; failures rolled back, only the successful deletion audited")

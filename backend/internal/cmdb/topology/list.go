@@ -30,12 +30,11 @@ type CMDBTopologyPage struct {
 	NextCursor string                   `json:"nextCursor,omitempty" label:"下一页游标"`
 }
 
-// cursor 绑定环境、应用、身份和搜索词，换了任何一个都不能接着翻。
+// cursor 绑定环境、身份和搜索词，换了任何一个都不能接着翻。
 type cursor struct {
 	Version int    `json:"v"`
 	Kind    string `json:"kind"`
 	EnvID   string `json:"env"`
-	AppID   string `json:"app"`
 	Subject string `json:"sub"`
 	Query   string `json:"q,omitempty"`
 	Seq     *int64 `json:"seq"`
@@ -77,7 +76,7 @@ func parsePage(s envapi.Scope, raw string) (pageQuery, *httpx.FieldErrors) {
 	var fields httpx.FieldErrors
 	values, bad := queryValues(raw, "q", "limit", "cursor")
 	q := pageQuery{limit: defaultPageLimit, cursor: cursor{
-		Version: cursorVersion, Kind: cursorKind, EnvID: s.Env, AppID: s.App,
+		Version: cursorVersion, Kind: cursorKind, EnvID: s.Env,
 		Subject: strings.TrimSpace(s.Actor.SubjectType) + ":" + strings.TrimSpace(s.Actor.ID), Query: values["q"],
 	}}
 	if bad["q"] {
@@ -123,7 +122,7 @@ func (q *pageQuery) resume(text string) bool {
 
 func (q pageQuery) run(ctx context.Context, db *sql.DB) (CMDBTopologyPage, error) {
 	out := CMDBTopologyPage{Items: []CMDBTopologyNodeResult{}}
-	args := []any{q.AppID}
+	args := []any{q.EnvID}
 	where := "app_id=$1"
 	if q.Query != "" {
 		args = append(args, q.Query)
@@ -155,7 +154,7 @@ func (q pageQuery) run(ctx context.Context, db *sql.DB) (CMDBTopologyPage, error
 		if err := rows.Scan(&seq, &node.ID, &node.ParentID, &node.Name, &node.Level, &node.Description, &node.UpdatedBy, &at); err != nil {
 			return out, err
 		}
-		node.AppID, node.UpdatedAt = q.AppID, at.UTC().Format(time.RFC3339)
+		node.AppID, node.UpdatedAt = q.EnvID, at.UTC().Format(time.RFC3339)
 		out.Items = append(out.Items, node)
 		q.Seq, q.ID = &seq, node.ID
 	}

@@ -559,7 +559,7 @@ func (s *Server) SiteService() *site.Service {
 				var hosts map[string][]string
 				err := root.withEnvTablesTx(ctx, tx, envID, false, func() error {
 					var err error
-					hosts, err = definition.GroupHosts(ctx, tx, envapi.Scope{Env: envID, App: envID}, ids, protect)
+					hosts, err = definition.GroupHosts(ctx, tx, envapi.Scope{Env: envID}, ids, protect)
 					return err
 				})
 				if err == nil && hosts == nil {
@@ -830,7 +830,7 @@ func (s *Server) buildHandler() http.Handler {
 	s.NotificationService().RegisterRoutes(m, s.routes)
 	s.registerSchedulerRoutes(m)
 	s.UpgradeService().RegisterV1Routes(m, s.routes)
-	assets := envapi.API{Routes: s.routes, ProjectAuth: iamSvc.Project, OpenEnvDB: s.environmentAssets, Tag: "cmdb"}
+	assets := envapi.API{Routes: s.routes, ProjectAuth: iamSvc.Project, OpenEnvDB: s.OpenEnvironmentDB, Tag: "cmdb"}
 	host.API{API: assets}.Register(m)
 	topology.API{API: assets}.Register(m)
 	region.API{API: assets}.Register(m)
@@ -843,7 +843,7 @@ func (s *Server) buildHandler() http.Handler {
 		ControlDB:   s.DB,
 		Routes:      s.routes,
 		ProjectAuth: iamSvc.Project,
-		OpenEnvDB:   s.environmentAssets,
+		OpenEnvDB:   s.OpenEnvironmentDB,
 		CheckFiles:  ops.CheckNodeFiles,
 	}).RegisterRoutes(m)
 	s.StackOpsService().RegisterRoutes(m)

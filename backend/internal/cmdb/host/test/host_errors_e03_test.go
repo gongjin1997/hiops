@@ -86,7 +86,7 @@ func (c *e03HostConn) QueryContext(_ context.Context, query string, _ []driver.N
 	case strings.Contains(query, "FROM cmdb_instances") && strings.Contains(query, "host_name"):
 		return &e03HostRows{values: []driver.Value{c.nameTaken}}, nil
 	case strings.Contains(query, "FROM cmdb_instances") && strings.Contains(query, "id="):
-		return &e03HostRows{values: []driver.Value{[]byte(`{"id":"host-1","appid":"app-demo","host_name":"web-01","host_innerip":"192.0.2.20","lifecycle_status":"active"}`)}}, nil
+		return &e03HostRows{values: []driver.Value{[]byte(`{"id":"host-1","appid":"env-demo","host_name":"web-01","host_innerip":"192.0.2.20","lifecycle_status":"active"}`)}}, nil
 	case strings.Contains(query, "FROM cmdb_region_rules"):
 		return &e03HostRows{}, nil
 	case strings.Contains(query, "INSERT INTO cmdb_host_usages"):
@@ -154,8 +154,8 @@ func TestHostCreateSafeErrorsAndBusinessRejectionsSynthetic(t *testing.T) {
 			}
 			return httpx.Actor{ID: "u-op", Name: "操作员", Username: "op", SubjectType: "user", IsAdmin: true}, true
 		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) {
-			return db, "app-demo", nil
+		OpenEnvDB: func(context.Context, string) (*sql.DB, error) {
+			return db, nil
 		},
 	}}
 	mux := http.NewServeMux()

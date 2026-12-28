@@ -48,9 +48,9 @@ type files struct {
 	during func()
 }
 
-func (f *files) check(ctx context.Context, _ *sql.DB, env, app string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
-	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 18*time.Second || env != "main" || app != "main" {
-		return nil, fmt.Errorf("范围或时限不对：%s %s", env, app)
+func (f *files) check(ctx context.Context, _ *sql.DB, env string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > 18*time.Second || env != "main" {
+		return nil, fmt.Errorf("范围或时限不对：%s", env)
 	}
 	f.asked, f.path, f.sum = append(f.asked, nodes...), path, sum
 	if f.during != nil {
@@ -119,13 +119,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, db: db, env: env.DB, h: mux, cookie: w.Result().Cookies()[0], files: &files{}}
 	inspect.NewService(inspect.Options{
 		ControlDB: db, Routes: httpx.NewRouteRegistry(iam.AuthorizeMiddleware), ProjectAuth: iam.Project,
-		OpenEnvDB: func(ctx context.Context, id string) (*sql.DB, string, error) {
-			srv, err := s.OpenEnvironment(ctx, id)
-			if err != nil {
-				return nil, "", err
-			}
-			return srv.DB, srv.EnvironmentID(), nil
-		},
+		OpenEnvDB:  s.OpenEnvironmentDB,
 		CheckFiles: f.files.check,
 	}).RegisterRoutes(mux)
 	return f

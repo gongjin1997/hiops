@@ -16,5 +16,5 @@ type Meta struct {
 
 // NewMeta 是写进一条资产定义的归属和更新信息。
 func NewMeta(scope envapi.Scope, id string) Meta {
-	return Meta{ID: id, AppID: scope.App, UpdatedBy: scope.Actor.ID, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
+	return Meta{ID: id, AppID: scope.Env, UpdatedBy: scope.Actor.ID, UpdatedAt: time.Now().UTC().Format(time.RFC3339)}
 }

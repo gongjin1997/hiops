@@ -60,13 +60,13 @@ func init() {
 }
 
 // FileChecker 让这些节点各自核对同一个文件，返回节点编号到结论。时限内没应答的节点不在结果里。
-type FileChecker func(ctx context.Context, db *sql.DB, env, app string, nodes []string, path, sha256 string) (map[string]agentproto.ServiceCheckResult, error)
+type FileChecker func(ctx context.Context, db *sql.DB, env string, nodes []string, path, sha256 string) (map[string]agentproto.ServiceCheckResult, error)
 
 type Options struct {
 	ControlDB   *sql.DB
 	Routes      *httpx.RouteRegistry
 	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
+	OpenEnvDB   func(context.Context, string) (*sql.DB, error)
 	CheckFiles  FileChecker
 }
 
@@ -118,10 +118,10 @@ type NodeInspectionFinding struct {
 
 type inspection struct {
 	*Service
-	actor         httpx.Actor
-	env, app, key string
-	db            *sql.DB
-	now           time.Time
+	actor    httpx.Actor
+	env, key string
+	db       *sql.DB
+	now      time.Time
 	Request
 }
 
@@ -264,15 +264,15 @@ func (i inspection) read(r *http.Request) (map[string]any, error) {
 	if err := i.authorize(r); err != nil {
 		return nil, err
 	}
-	db, app, err := i.OpenEnvDB(r.Context(), i.env)
+	db, err := i.OpenEnvDB(r.Context(), i.env)
 	if err != nil {
 		return nil, err
 	}
-	if app == "" || db == nil {
+	if db == nil {
 		return nil, denied
 	}
-	i.db, i.app = db, app
-	i.key = store.TokenDigest(strings.Join([]string{"inspection", i.actor.SubjectType, i.actor.ID, i.env, app}, "\x00"))
+	i.db = db
+	i.key = store.TokenDigest(strings.Join([]string{"inspection", i.actor.SubjectType, i.actor.ID, i.env}, "\x00"))
 	out := map[string]any{"envId": i.env, "inspectedAt": i.now}
 	switch i.Mode {
 	case "candidates":

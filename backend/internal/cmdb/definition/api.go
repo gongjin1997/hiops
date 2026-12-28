@@ -188,7 +188,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, k kind) {
 			}
 		}
 		// 删除先取得行锁。若正在保存引用，等它提交后再查；已被使用则回滚整个事务。
-		if err := one(tx.ExecContext(r.Context(), `DELETE FROM `+k.table+` WHERE id=$2 AND `+k.editable(), scope.App, id)); err != nil {
+		if err := one(tx.ExecContext(r.Context(), `DELETE FROM `+k.table+` WHERE id=$2 AND `+k.editable(), scope.Env, id)); err != nil {
 			return err
 		}
 		if k == groups {

@@ -21,7 +21,7 @@ const MaxBodyBytes = 64 << 10
 type API struct {
 	Routes      *httpx.RouteRegistry
 	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB   func(context.Context, string) (*sql.DB, string, error)
+	OpenEnvDB   func(context.Context, string) (*sql.DB, error)
 	// Tag 是接口文档里的分组，也是审计记录的资源类型。
 	Tag string
 }
@@ -56,18 +56,18 @@ func (a API) open(w http.ResponseWriter, r *http.Request, role string) (Scope, b
 		return Scope{}, false
 	}
 	env := strings.TrimSpace(r.PathValue("environment"))
-	db, app, err := a.OpenEnvDB(r.Context(), env)
+	db, err := a.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return Scope{}, false
 	}
-	return Scope{Env: env, App: app, DB: db, Actor: actor, resource: a.Tag}, true
+	return Scope{Env: env, DB: db, Actor: actor, resource: a.Tag}, true
 }
 
 // Scope 是一次请求的范围：哪个环境、谁在操作。环境库的连接也能看到控制库的表，
 // 所以业务数据和审计写在同一个事务里。
 type Scope struct {
-	Env, App string
+	Env      string
 	DB       *sql.DB
 	Actor    httpx.Actor
 	resource string

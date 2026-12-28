@@ -113,12 +113,12 @@ const nodeFilePoll = 250 * time.Millisecond
 
 // CheckNodeFiles 让这些节点各自核对同一个文件，等到都答完或 ctx 到期。
 // 没答完的节点不在结果里；到期的作业由过期清理收尾，节点也不会再领取。
-func CheckNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
+func CheckNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string, path, sum string) (map[string]agentproto.ServiceCheckResult, error) {
 	deadline, ok := ctx.Deadline()
 	if !ok {
 		return nil, errors.New("核对节点文件必须有截止时间")
 	}
-	queued, err := queueNodeFiles(ctx, db, env, app, nodes, path, sum, time.Until(deadline))
+	queued, err := queueNodeFiles(ctx, db, env, nodes, path, sum, time.Until(deadline))
 	if err != nil {
 		return nil, err
 	}
@@ -170,7 +170,7 @@ func CheckNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 	return answers, nil
 }
 
-func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []string, path, sum string, wait time.Duration) (map[string]string, error) {
+func queueNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string, path, sum string, wait time.Duration) (map[string]string, error) {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -186,7 +186,7 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env, app string, nodes []st
 	seconds := max(1, int(wait.Seconds()))
 	var checks []NodeCheck
 	for rows.Next() {
-		c := NodeCheck{App: app, Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
+		c := NodeCheck{App: env, Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
 			Work: agentproto.OperationWork{Timeout: seconds, ServiceCheck: &agentproto.ServiceCheckWork{CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: seconds}}}
 		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.KeyHash); err != nil {
 			return nil, err

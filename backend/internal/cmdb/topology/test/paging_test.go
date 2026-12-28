@@ -290,16 +290,16 @@ func TestTopologyPagingAndIsolationPostgres(t *testing.T) {
 
 	// Cross-kind cursor (master-data cursor replayed on topology).
 	wrongKindCur := httpx.EncodeCursor(map[string]any{
-		"v": 1, "kind": "config_master_data", "env": "main", "app": mainAppID, "sub": "user:admin", "seq": 1, "id": "x",
+		"v": 1, "kind": "config_master_data", "env": "main", "sub": "user:admin", "seq": 1, "id": "x",
 	})
 	errKind := doTopoJSON(t, pagedMux, http.MethodGet, "/api/v1/environments/main/cmdb/topology?cursor="+url.QueryEscape(wrongKindCur), nil, admin, http.StatusUnprocessableEntity, nil)
 	assertG05Fields(t, errKind, "cursor")
 
 	// Malformed, extra field, trailing bytes, negative seq, empty id, oversized cursor — ZERO echo!
 	const secretSentinel = "SECRET_CUR_ECHO_9911"
-	extraFieldCur := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"kind":"cmdb_topology","env":"main","app":"main","sub":"x","seq":1,"id":"a","extra":1}`))
-	trailingCur := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"kind":"cmdb_topology","env":"main","app":"main","sub":"x","seq":1,"id":"a"}{"junk":true}`))
-	negSeqCur := httpx.EncodeCursor(map[string]any{"v": 1, "kind": "cmdb_topology", "env": "main", "app": mainAppID, "sub": "x", "seq": -1, "id": "a"})
+	extraFieldCur := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"kind":"cmdb_topology","env":"main","sub":"x","seq":1,"id":"a","extra":1}`))
+	trailingCur := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"kind":"cmdb_topology","env":"main","sub":"x","seq":1,"id":"a"}{"junk":true}`))
+	negSeqCur := httpx.EncodeCursor(map[string]any{"v": 1, "kind": "cmdb_topology", "env": "main", "sub": "x", "seq": -1, "id": "a"})
 	oversizedCur := strings.Repeat("A", 2050) + secretSentinel
 	for _, badCur := range []string{"not-valid-base64-" + secretSentinel, extraFieldCur, trailingCur, negSeqCur, oversizedCur} {
 		rawErr := doTopoJSON(t, pagedMux, http.MethodGet, "/api/v1/environments/main/cmdb/topology?cursor="+url.QueryEscape(badCur), nil, viewerMain, http.StatusUnprocessableEntity, nil)
