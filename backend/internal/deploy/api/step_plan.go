@@ -59,15 +59,6 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		st := &steps[i]
 		e := atStep(&fields, st, 0, i)
 		e.common()
-		if repositorySource(st.Config) {
-			if st.Type != "sendFile" || (st.flat && !st.fromStore) {
-				e.config("repositoryFileId", "仓库文件只能写在文件分发步骤的 config 里")
-				continue
-			}
-			if !validRepositoryPair(e) {
-				continue
-			}
-		}
 		if c.component && st.SourceComponent != nil {
 			e.add("sourceComponent", "组件不能嵌套其他组件，请先移除来源引用")
 		}
@@ -416,7 +407,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			depsByKey[local] = deps
 			continue
 		}
-		if repositorySource(st.Config) && (tpl.storedApp == "" || tpl.storedApp != c.app || tpl.ReadOnly || tpl.SourceVersionID != "" || st.Type != "sendFile") {
+		if st.Type == "sendFile" && (tpl.storedApp == "" || tpl.storedApp != c.app || tpl.ReadOnly || tpl.SourceVersionID != "") {
 			e.config("repositoryFileId", "仓库文件仅适用于本应用的普通模板文件分发步骤")
 			continue
 		}

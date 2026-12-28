@@ -357,7 +357,7 @@ const librarian = [maintain, 'deploy.template:write', 'ops.record:read']
 it('取消更换仓库文件后，原编号、摘要和参数顺序原样保留', async () => {
   const config = {
     ...chosen,
-    hostInfos: '${nodes[1,0]}',
+    hosts: '${nodes[1,0]}',
     targetPath: '/app/old',
     execUser: 'app',
   }
@@ -378,15 +378,15 @@ it('取消更换仓库文件后，原编号、摘要和参数顺序原样保留'
   })
 })
 
-it('组件里的内联正文换成仓库文件后保留目标、主机和账号', async () => {
-  const config = { path: '/app/file', content: 'inline', hosts: ['alpha'], execUser: 'app' }
+it('组件更换仓库文件后保留目标、主机和账号', async () => {
+  const config = { ...chosen, targetPath: '/app/file', hosts: ['alpha'], execUser: 'app' }
   const file = { ...item, steps: [{ ...first, type: 'sendFile', config }] }
   mount(
     librarian,
     (u) => repository(u) ?? (u.pathname === path && !writes().length ? response(file) : undefined),
   )
   await click('编辑')
-  await screen.findByText('已有内联内容')
+  await screen.findByText(chosen.repositoryFileId)
   await click('更换来源')
   const dialog = within(await screen.findByRole('dialog', { name: '更换来源' }))
   fireEvent.click(await dialog.findByRole('button', { name: '选择' }))

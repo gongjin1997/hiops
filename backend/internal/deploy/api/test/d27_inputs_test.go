@@ -111,8 +111,8 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 			if f.Type == "" {
 				t.Fatal("missing data type")
 			}
-			if d.Type == "sendFile" && strings.HasPrefix(f.Key, "repositoryFile") && (f.Type != "string" || f.Choice != "source" || f.Required) {
-				t.Fatal("repository selectors must be optional source strings")
+			if d.Type == "sendFile" && strings.HasPrefix(f.Key, "repositoryFile") && (f.Type != "string" || f.Choice != "source" || !f.Required || len(f.RequiredFor) != 0) {
+				t.Fatal("repository selectors must be required source strings")
 			}
 			if f.Key == "sqlVersion" && !slices.Equal(f.RequiredFor, []string{"sqlFile", "kittingFile"}) {
 				t.Fatal("missing file version requirement")
@@ -185,10 +185,10 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		{"script", stepMap{"scriptContent": "echo node", "scriptDigest": strings.Repeat("f", 64)}, "scriptDigest"},
 		{"script", stepMap{"scriptContent": "hello", "scriptParams": []stepMap{{"key": "ARG", "value": "a"}, {"key": "ARG", "value": "b"}}}, "scriptParams[1].key"},
 		{"sendFile", stepMap{"targetPath": "/tmp/x"}, "repositoryFileId"},
-		{"sendFile", stepMap{"content": "private-fixture", "targetPath": "/tmp/x"}, "content"},
-		{"sendFile", stepMap{"content": "text", "path": "relative"}, "path"},
-		{"sendFile", stepMap{"content": "text", "path": "/"}, "path"},
-		{"sendFile", stepMap{"content": "text", "path": "/tmp/x", "mode": 777}, "mode"},
+		{"sendFile", stepMap{"content": "private-fixture", "targetPath": "/tmp/x"}, "repositoryFileId"},
+		{"sendFile", stepMap{"targetPath": "relative"}, "targetPath"},
+		{"sendFile", stepMap{"targetPath": "/"}, "targetPath"},
+		{"sendFile", stepMap{"targetPath": "/tmp/x", "mode": 777}, "mode"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "forceExecute": "false"}, "forceExecute"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "forceExecute": true}, "forceExecute"},
 		{"sqlTool", stepMap{"connectionRef": "n", "sqlContent": "SELECT 1", "lockTimeoutSeconds": -1}, "lockTimeoutSeconds"},
@@ -232,13 +232,14 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 	base := env + "/deploy"
 	const source = "echo sample"
 	const contents = "local fixture only"
+	sum := seedRepositoryFile(t, h, "settings-file", []byte(contents), "")
 	h.API("POST", env+"/ops/scripts", stepMap{"scriptName": "local", "type": "shell", "content": source, "executeUser": "service", "paramRules": map[string]string{"FLAVOR": "^[a-z]+$"}}, 201, nil)
-	legacy := stepMap{"name": "arguments", "version": "3", "parameters": []stepMap{
+	legacy := stepMap{"appId": h.EnvID, "name": "arguments", "version": "3", "parameters": []stepMap{
 		{"key": "nodes", "type": "host"}, {"key": "feature", "type": "bool", "defaultValue": "false"},
 	}, "steps": []stepMap{
 		{"stepName": "delay", "stepType": "startStep", "key": "before", "policy": stepMap{"startAfterSeconds": 600}},
 		{"stepName": "ignore", "stepType": "script", "key": "off", "disable": true, "script": "old", "ext": stepMap{"enabled": false, "id": json.Number("9007199254740993")}},
-		{"stepName": "publish settings", "stepType": "sendFile", "key": "file", "content": contents, "targetPath": "/config/[appid].txt", "execUser": "service", "hostInfos": "${nodes[1,0]}", "timeOut": "120", "user": "owner", "group": "ops", "mode": 416, "dependsOn": []string{"off"}},
+		{"name": "publish settings", "type": "sendFile", "key": "file", "config": stepMap{"repositoryFileId": "settings-file", "repositoryFileSha256": sum, "targetPath": "/config/[appid].txt", "execUser": "service", "hosts": "${nodes[1,0]}", "user": "owner", "group": "ops", "mode": 416}, "policy": stepMap{"timeoutSeconds": 120}, "dependsOn": []string{"off"}},
 		{"stepName": "run", "stepType": "script", "key": "script", "script": source, "scriptType": "sh", "execUser": "service", "hostInfos": "${nodes}", "scriptParams": []stepMap{{"key": "FLAVOR", "value": "blue"}}, "timeOut": "60", "policy": stepMap{"onFailure": "continue"}},
 		{"stepName": "db", "stepType": "sqlTool", "key": "db", "hostInfos": `[{"hostName":"default","ip":"default"}]`, "connectionRef": "本地测试库", "sqlContent": "SELECT N", "replace": []stepMap{{"key": "N", "value": "1"}}, "forceExecute": false},
 	}}
@@ -273,19 +274,19 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 	var ok bool
 	err = db.QueryRow(`SELECT
  payload->'steps'->2->>'stepType'='sendFile' AND NOT (payload->'steps'->2 ?| ARRAY['config','type'])
- AND payload->'steps'->2->>'content'=$3
- AND payload->'steps'->2->>'hostInfos'='${nodes[1,0]}' AND payload->'steps'->2->>'timeOut'='120'
+ AND payload->'steps'->2->>'repositoryFileSha256'=$3 AND NOT (payload->'steps'->2 ? 'content')
+ AND payload->'steps'->2->>'hosts'='${nodes[1,0]}' AND payload->'steps'->2->>'timeOut'='120'
  AND payload->'steps'->3->'scriptParams'->0->>'key'='FLAVOR' AND payload->'steps'->3->>'script'=$2
  AND payload->'steps'->4 ? 'hostInfos' AND payload->'steps'->1->'ext'->'enabled'='false'::jsonb AND payload->'steps'->4->'forceExecute'='false'::jsonb
- FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, imported.ID, source, contents).Scan(&ok)
+ FROM deploy_templates WHERE family='dp_appmodel_t' AND id=$1`, imported.ID, source, sum).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("single flat shape or attributes lost: %v", err)
 	}
 	var group deployapi.RunGroupRecord
 	h.API("POST", base+"/run-groups", stepMap{"name": "pair", "members": []stepMap{{"templateId": imported.ID, "key": "m"}}}, 201, &group)
 	params := stepMap{"nodes": []string{"one", "two"}}
-	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": imported.ID, "parameters": stepMap{"nodes": []string{"one"}}}, "steps[2].hostInfos")
-	badStep(t, h, "POST", base+"/run-groups/"+group.ID+"/execute", stepMap{}, "members[0].steps[2].hostInfos")
+	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": imported.ID, "parameters": stepMap{"nodes": []string{"one"}}}, "steps[2].config.hosts")
+	badStep(t, h, "POST", base+"/run-groups/"+group.ID+"/execute", stepMap{}, "members[0].steps[2].config.hosts")
 	for _, prefix := range []string{"", "m:"} {
 		var stack deployapi.StackRecord
 		if prefix == "" {
@@ -330,7 +331,7 @@ func TestD27LegacyTemplateAndExecutionInputsPostgres(t *testing.T) {
 		}
 		h.API("POST", base+"/stacks/"+stack.ID+"/actions/cancel", nil, 200, nil)
 	}
-	t.Log("legacy GET -> PUT -> save-as -> export -> import, dual file attributes, exact extension ID and false retained; stack and run-group four enabled steps, hosts [two,one], script parameters, file bytes, timeout, users and SQL verified before dispatch")
+	t.Log("legacy GET -> PUT -> save-as -> export -> import, pinned repository file, exact extension ID and false retained; stack and run-group four enabled steps, hosts [two,one], script parameters, file bytes, timeout, users and SQL verified before dispatch")
 }
 
 // Exercise the actual application adapters against local queue tables. The
@@ -463,6 +464,7 @@ func TestD27StoredMalformedAndLegacyConnectionPostgres(t *testing.T) {
 		{`{"name":"broken","steps":[{"type":"script","name":"x","config":"lost"}]}`, "steps[0].config"},
 		{`{"name":"broken","steps":[{"stepType":"sendFile","stepName":"x","disable":"false"}]}`, "steps[0].disable"},
 		{`{"name":"broken","steps":[{"stepType":"sqlTool","stepName":"x","sqlContent":"SELECT 1","password":"private-fixture"}]}`, "steps[0].config.connectionRef"},
+		{`{"name":"broken","steps":[{"name":"x","type":"sendFile","disable":true,"config":{"content":"private-fixture","path":"/tmp/x","storageLocation":"private-fixture"}}]}`, "steps[0].config.repositoryFileId"},
 	} {
 		id := store.UID()
 		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, tc.raw)
@@ -471,12 +473,12 @@ func TestD27StoredMalformedAndLegacyConnectionPostgres(t *testing.T) {
 		if err := db.QueryRow(`SELECT count(*) FROM deploy_templates WHERE family='dp_appmodel_t' AND payload->>'name' LIKE 'broken%'`).Scan(&count); err != nil || count != i+1 {
 			t.Fatal("unexpected duplicate")
 		}
-		if i == 3 {
+		if strings.Contains(tc.raw, "private-fixture") {
 			for _, s := range []string{"", "/export"} {
 				var raw json.RawMessage
 				h.API("GET", base+"/"+id+s, nil, 200, &raw)
 				if bytes.Contains(raw, []byte("private-fixture")) || bytes.Contains(raw, []byte("password")) {
-					t.Fatal("stored credential leaked into template read")
+					t.Fatal("stored secret or file content returned with template")
 				}
 			}
 		}
@@ -871,6 +873,21 @@ func TestRepositorySaveReopenPostgres(t *testing.T) {
 		t.Fatal("unexpected storage data in template", err)
 	}
 	t.Log("evidence create, replay, edit, new version, reopen both, save-as and import, conflicts 409, replaced file rejected on five write paths without writes or success audit")
+}
+
+func TestRepositoryInlineBodyRejectedPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h)
+	before := versionState(t, h)
+	for _, disable := range []bool{false, true} {
+		cfg := stepMap{"content": "private-fixture", "path": "/tmp/x", "hosts": []string{"sample-node"}, "execUser": "service"}
+		tpl := repositoryTemplate(cfg)
+		tpl["steps"].([]stepMap)[0]["disable"] = disable
+		badStep(t, h, "POST", base+"/templates", tpl, "steps[0].config.repositoryFileId")
+		badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": tpl}, "steps[0].config.repositoryFileId")
+		badStep(t, h, "POST", base+"/components", stepMap{"name": "file", "code": "file", "steps": tpl["steps"]}, "steps[0].config.repositoryFileId")
+	}
+	unchangedVersions(t, h, before)
 }
 
 func TestRepositorySourceFieldsPostgres(t *testing.T) {

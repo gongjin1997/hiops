@@ -510,40 +510,18 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 	if in.Mode < 0 || in.Mode > 0777 {
 		e.config("mode", "文件权限须为 0 至 0777 范围内的整数")
 	}
-	if repositorySource(e.st.Config) {
-		if !c.run {
-			return nil, nil
-		}
-		if !validRepositoryPair(e) {
-			return nil, nil
-		}
-		text, err := c.repositoryText(in)
-		if errors.Is(err, sql.ErrNoRows) {
-			e.config("repositoryFileId", invalidRepositoryFile)
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		return fileStepInput(in, hosts, timeout, string(text)), nil
-	}
-	raw, inline := e.st.Config["content"]
-	if !inline {
-		e.config("repositoryFileId", "请从软件仓库选择要分发的文件")
+	if !c.run || e.fields.Any() {
 		return nil, nil
 	}
-	if !e.st.flat && e.st.aliases["targetPath"] != "path" {
-		e.config("content", "请选择文件来源，不要把正文写进表单")
+	text, err := c.repositoryText(in)
+	if errors.Is(err, sql.ErrNoRows) {
+		e.config("repositoryFileId", invalidRepositoryFile)
+		return nil, nil
 	}
-	content, isString := raw.(string)
-	if !isString || content == "" || len(content) > contract.MaxArchive || strings.ContainsRune(content, 0) {
-		e.config("content", "旧版分发内容须为有界文本")
+	if err != nil {
+		return nil, err
 	}
-	return fileStepInput(in, hosts, timeout, content), nil
-}
-
-func fileStepInput(in fileInput, hosts []string, timeout int, content string) map[string]any {
-	return map[string]any{"hosts": hosts, "path": in.TargetPath, "content": content, "execUser": in.ExecUser, "user": in.User, "group": in.Group, "mode": in.Mode, "timeout": timeout}
+	return map[string]any{"hosts": hosts, "path": in.TargetPath, "content": string(text), "execUser": in.ExecUser, "user": in.User, "group": in.Group, "mode": in.Mode, "timeout": timeout}, nil
 }
 
 func validKitPath(p string) bool {
@@ -684,33 +662,25 @@ func repositorySource(cfg map[string]any) bool {
 	return id || sha
 }
 
-func validRepositoryPair(e stepErrors) bool {
+// A disabled file step can still be saved or copied. Validate its selector
+// before skipping the other options and never accept an embedded body.
+func (e stepErrors) checkFileSource() {
 	cfg := e.st.Config
 	id, _ := cfg["repositoryFileId"].(string)
 	digest, _ := cfg["repositoryFileSha256"].(string)
-	valid := true
-	if !software.ValidDistributionID(id) {
+	if e.st.flat && !e.st.fromStore || !software.ValidDistributionID(id) {
 		e.config("repositoryFileId", "请选择本环境可分发的仓库文件")
-		valid = false
 	}
 	if !validDigest(digest) || strings.ToLower(digest) != digest {
 		e.config("repositoryFileSha256", "请使用所选仓库文件的小写 SHA-256 摘要")
-		valid = false
 	}
-	// Only persist the selector and normal sendFile options. In particular
-	// a client-supplied body, location or alternate source is never retained.
+	fields := stepFields("sendFile")
 	for key := range cfg {
-		switch key {
-		case "repositoryFileId", "repositoryFileSha256", "targetPath", "execUser", "hosts", "user", "group", "mode", "timeout":
-		case "content":
-			e.config("repositoryFileId", "仓库文件不能与内联正文混用")
-			return false
-		default:
+		if !slices.ContainsFunc(fields, func(f inputField) bool { return f.Key == key }) {
 			e.config("repositoryFileId", "仓库文件仅接受编号、摘要和标准分发选项")
-			return false
+			return
 		}
 	}
-	return valid
 }
 
 const invalidRepositoryFile = "仓库文件不可用或内容已变化，请重新选择"
@@ -718,7 +688,7 @@ const invalidRepositoryFile = "仓库文件不可用或内容已变化，请重�
 // All template write paths, including inherited and disabled steps, converge
 // here under the existing model lock.
 func (s templateScope) checkRepositoryWrites(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base templateSnapshot, req TemplateRecord) bool {
-	i := slices.IndexFunc(req.Steps, func(st TemplateStep) bool { return repositorySource(st.Config) })
+	i := slices.IndexFunc(req.Steps, func(st TemplateStep) bool { return st.Type == "sendFile" })
 	if i < 0 {
 		return true
 	}
@@ -739,7 +709,7 @@ func (s templateScope) checkRepositoryFiles(w http.ResponseWriter, r *http.Reque
 	ctx := r.Context()
 	checked := false
 	for i, st := range steps {
-		if !repositorySource(st.Config) {
+		if st.Type != "sendFile" {
 			continue
 		}
 		if !checked {

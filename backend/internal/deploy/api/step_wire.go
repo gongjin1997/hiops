@@ -144,9 +144,6 @@ func (st *TemplateStep) normalizeKeys() {
 		alias("script", "scriptContent")
 		alias("executeUser", "execUser")
 		alias("hostInfos", "hosts")
-	case "sendFile":
-		alias("path", "targetPath")
-		alias("hostInfos", "hosts")
 	case "sleepStep":
 		alias("sleepSecond", "seconds")
 	}
@@ -198,7 +195,7 @@ func reservedStepKey(k string) bool {
 func (st TemplateStep) flatErrors() bool {
 	// Save-as and admission use the editor's field path for stored selectors.
 	// A flat JSON import still points at the submitted flat key.
-	return st.flat && !(st.fromStore && (hoststep.Fields(st.Type) != nil || st.Type == "sqlTool" || repositorySource(st.Config)))
+	return st.flat && !(st.fromStore && (hoststep.Fields(st.Type) != nil || st.Type == "sqlTool" || st.Type == "sendFile"))
 }
 
 func (st TemplateStep) property(k string) string {
@@ -244,9 +241,8 @@ func (st TemplateStep) MarshalJSON() ([]byte, error) {
 		st.Config = hostaction.Public(st.Type, st.Config, st.passwordRef != "")
 		st.extra = nil
 	}
-	// Never expose an old connection string or secret as a newly visible
-	// flat attribute. Existing stored steps still use their original dispatch.
-	if st.Type == "sqlTool" && st.fromStore {
+	// Only expose declared fields for database and repository inputs.
+	if (st.Type == "sqlTool" || st.Type == "sendFile") && st.fromStore {
 		cfg := map[string]any{}
 		for _, f := range stepFields(st.Type) {
 			if v, exists := st.Config[f.Key]; exists {
@@ -261,11 +257,6 @@ func (st TemplateStep) MarshalJSON() ([]byte, error) {
 			}
 		}
 		st.extra = extra
-	}
-	if st.Type == "sendFile" && st.Config["content"] != nil && st.Config["targetPath"] != nil {
-		st.Config = maps.Clone(st.Config)
-		st.Config["path"] = st.Config["targetPath"]
-		delete(st.Config, "targetPath")
 	}
 	type wire TemplateStep
 	if len(st.extra) == 0 {
@@ -315,8 +306,6 @@ func storedSteps(steps []TemplateStep) []map[string]any {
 		}
 		if st.Type == "script" {
 			rename("scriptContent", "script")
-		}
-		if st.Type == "script" || st.Type == "sendFile" {
 			if v, ok := obj["hosts"].(string); ok && (strings.HasPrefix(v, "${") || st.aliases["hosts"] == "hostInfos") {
 				rename("hosts", "hostInfos")
 			}

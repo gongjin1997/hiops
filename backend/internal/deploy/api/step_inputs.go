@@ -31,8 +31,8 @@ type scriptInput struct {
 }
 
 type fileInput struct {
-	RepositoryFileID     string `json:"repositoryFileId" choice:"source" requiredFor:"repositoryFileSha256"`
-	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" requiredFor:"repositoryFileId"`
+	RepositoryFileID     string `json:"repositoryFileId" choice:"source" required:"true"`
+	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" required:"true"`
 	TargetPath           string `json:"targetPath" required:"true"`
 	ExecUser             string `json:"execUser" required:"true"`
 	Hosts                any    `json:"hosts" required:"true" field:"hosts"`
@@ -168,6 +168,11 @@ func (e stepErrors) common() {
 	st := e.st
 	for _, f := range st.inputErrors {
 		e.add(f.Field, f.Message)
+	}
+	if st.Type == "sendFile" {
+		e.checkFileSource()
+	} else if repositorySource(st.Config) {
+		e.config("repositoryFileId", "仓库文件只能用于文件分发步骤")
 	}
 	p := st.Policy
 	if p.TimeoutSeconds < 0 || p.TimeoutSeconds > 604800 {

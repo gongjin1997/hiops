@@ -17,12 +17,10 @@ import type {
 import { StepOrchestrator } from '../sections/StepOrchestrator'
 import {
   changed,
-  configKey,
   declaredFields,
   fieldPath,
   isApproved,
   remainingIssues,
-  replaceFile,
   replaceSql,
   required,
   scriptConfig,
@@ -293,31 +291,8 @@ it('改选脚本只写一份账号、保留参数与扩展，改正文解绑原�
   expect(old.scriptId).toBe('a')
 })
 
-it('换仓库文件时清掉旧路径别名和内联正文，未碰字段逐项保留', () => {
-  const old = {
-    path: '/tmp/old',
-    content: 'old',
-    hosts: ['b', 'a'],
-    execUser: 'svc',
-    user: 'app',
-    group: 'ops',
-    mode: 416,
-    extra: false,
-  }
-  expect(replaceFile(old, { id: 'new', sha256: 'a'.repeat(64) })).toEqual({
-    repositoryFileId: 'new',
-    repositoryFileSha256: 'a'.repeat(64),
-    targetPath: old.path,
-    hosts: old.hosts,
-    execUser: 'svc',
-    user: 'app',
-    group: 'ops',
-    mode: 416,
-    extra: false,
-  })
-  expect(configKey('targetPath', old)).toBe('path')
-  expect(configKey('hosts', { hostInfos: 'old' })).toBe('hostInfos')
-  expect(changed(old, 'mode', 0).mode).toBe(0)
+it('权限设为 0 时保留整数', () => {
+  expect(changed({ mode: 416 }, 'mode', 0).mode).toBe(0)
 })
 
 it('SQL 文件改选重置版本及强制执行，正文移除两类文件与选项', () => {
@@ -464,9 +439,10 @@ it('原版的延时没有 inputFields 时不注入占位命令或主机，原数
   expect(get()).toEqual(old)
 })
 
-it('普通分发把八进制转为整数，旧内联目标不增加第二个路径', async () => {
+it('文件分发将八进制权限转为整数，修改路径后保留仓库文件', async () => {
+  const file = { repositoryFileId: 'f', repositoryFileSha256: 'a'.repeat(64) }
   const get = mount(
-    step({ path: '/tmp/old', content: 'old', execUser: 'svc', user: 'app', mode: 416 }, 'sendFile'),
+    step({ ...file, targetPath: '/tmp/old', execUser: 'svc', user: 'app', mode: 416 }, 'sendFile'),
     [
       descriptor('sendFile', [
         source('repositoryFileId'),
@@ -481,8 +457,8 @@ it('普通分发把八进制转为整数，旧内联目标不增加第二个路�
   change('文件权限（八进制）', '0890')
   expect(screen.getByRole('alert').textContent).toContain('八进制')
   expect(get().config).toEqual({
-    path: '/tmp/new',
-    content: 'old',
+    ...file,
+    targetPath: '/tmp/new',
     execUser: 'svc',
     user: 'app',
     mode: 384,

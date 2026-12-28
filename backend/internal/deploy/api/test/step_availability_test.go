@@ -44,10 +44,15 @@ func markNodesOffline(t *testing.T, h *sampleproduct.ClusterHarness) {
 
 // The first step stays pending dispatch. These tests cover admission and cancellation
 // through the real kernel without submitting a file, script or container workload.
-func deploymentSteps() []deployapi.TemplateStep {
+func deploymentSteps(t *testing.T, db *sql.DB, env string) []deployapi.TemplateStep {
+	t.Helper()
+	sum, err := testkit.SeedRepositoryFile(t.Context(), db, env, "ready-file", "ready.txt", []byte("private-fixture"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	return []deployapi.TemplateStep{
 		{Key: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}},
-		{Key: "file", Type: " sendFile ", Config: map[string]any{"content": "private-fixture", "path": "/tmp/fixture.txt", "hosts": []string{"sample-node"}, "execUser": "service"}},
+		{Key: "file", Type: " sendFile ", Config: map[string]any{"repositoryFileId": "ready-file", "repositoryFileSha256": sum, "targetPath": "/tmp/fixture.txt", "hosts": []string{"sample-node"}, "execUser": "service"}},
 		{Key: "wait", Type: "sleepStep"},
 		{Key: "run", Type: "script", Config: map[string]any{"scriptContent": "echo ready", "hosts": []string{"sample-node"}, "execUser": "service"}},
 		{Key: "container", Type: "containerDeploy", Config: map[string]any{"serviceName": "sample", "manifestRevisionId": "r1"}},
@@ -231,12 +236,13 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "/api/v1/environments/" + other.ID + "/deploy"
+	steps := deploymentSteps(t, db, other.ID)
 	var tpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "本地模板", Version: "1", Steps: deploymentSteps()[:1],
+		Name: "本地模板", Version: "1", Steps: steps[:1],
 	}, http.StatusCreated, &tpl)
 	h.API(http.MethodPut, base+"/templates/"+tpl.ID, deployapi.DeployTemplateUpdateRequest{
-		Version: "2", Steps: deploymentSteps(),
+		Version: "2", Steps: steps,
 	}, http.StatusOK, nil)
 	d := stepLibrary(t, h, other.ID, false, false, false)
 	rejectDeployment(t, h, db, base+"/stacks", map[string]string{"templateId": tpl.ID},
@@ -252,11 +258,14 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	writeFixture(t, db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status)
 		VALUES('another','other','ready','shell','echo ready',repeat('1',64),'approved')`)
 	var a, b deployapi.TemplateRecord
+	steps := deploymentSteps(t, db, h.EnvID)
+	product := slices.Clone(steps[:4])
+	product[1] = deployapi.TemplateStep{Key: "gap", Type: "sleepStep"}
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "版本模板", ReadOnly: true, SourceVersionID: "v1", Steps: deploymentSteps()[:4],
+		Name: "版本模板", ReadOnly: true, SourceVersionID: "v1", Steps: product,
 	}, http.StatusCreated, &a)
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "组合成员", Steps: deploymentSteps(),
+		Name: "组合成员", Steps: steps,
 	}, http.StatusCreated, &b)
 	var group deployapi.RunGroupRecord
 	h.API(http.MethodPost, base+"/run-groups", deployapi.RunGroupRecord{
@@ -281,7 +290,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	h.API(http.MethodPost, actions+"cancel", nil, http.StatusOK, nil)
 	// A group stack's positions are those of its original flattened execution.
 	rejectDeployment(t, h, db, actions+"resume", nil,
-		stepIssue{"steps[1].type", 1, d["sendFile"]}, stepIssue{"steps[3].type", 3, d["script"]},
+		stepIssue{"steps[3].type", 3, d["script"]},
 		stepIssue{"steps[5].type", 5, d["sendFile"]}, stepIssue{"steps[7].type", 7, d["script"]})
 }
 
@@ -298,7 +307,7 @@ func TestU02RetryUsesExecutionStepsAndLiveConditionsPostgres(t *testing.T) {
 	registerAvailabilityCluster(t, h.DB, h.EnvID)
 	stepLibrary(t, h, h.EnvID, true, true, true)
 	var tpl deployapi.TemplateRecord
-	steps := deploymentSteps()
+	steps := deploymentSteps(t, db, h.EnvID)
 	steps[4].Config["envId"] = h.EnvID
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "原始模板", Version: "1", Steps: steps,
@@ -361,7 +370,7 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 	// A valid file request to a missing node fails locally before node I/O.
 	var tpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
-		Name: "文件", Steps: deploymentSteps()[1:2],
+		Name: "文件", Steps: deploymentSteps(t, db, h.EnvID)[1:2],
 	}, http.StatusCreated, &tpl)
 	var stack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", map[string]string{"templateId": tpl.ID}, http.StatusAccepted, &stack)
@@ -389,7 +398,7 @@ func TestU02ExcludedTemplateTypesPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	d := stepLibrary(t, h, h.EnvID, false, false, false)
-	tpl := deployapi.TemplateRecord{ID: store.UID(), Name: "存量模板", Steps: deploymentSteps()[:1]}
+	tpl := deployapi.TemplateRecord{ID: store.UID(), Name: "存量模板", Steps: []deployapi.TemplateStep{{Key: "start", Type: "startStep"}}}
 	var issues []stepIssue
 	for _, typ := range []string{"common", "fileOps", "userOps", "updateConfig", "sendAPI", "createStack", "installMinion", "app", "releaseInstall", "sendArtifact", "serviceCheck"} {
 		if _, exists := d[typ]; exists {
@@ -426,8 +435,10 @@ func TestU02ContainerEnvironmentPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/environments", map[string]string{
 		"name": "other-" + store.UID()[:8], "class": "staging", "stageRoot": t.TempDir(),
 	}, http.StatusCreated, &other)
-	steps := deploymentSteps()
-	steps = []deployapi.TemplateStep{steps[0], steps[4]}
+	steps := []deployapi.TemplateStep{
+		{Key: "start", Type: "startStep", Policy: execution.StepPolicy{StartAfterSeconds: 600}},
+		{Key: "container", Type: "containerDeploy", Config: map[string]any{"serviceName": "sample", "manifestRevisionId": "r1"}},
+	}
 	var tpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{Name: "容器", Steps: steps}, http.StatusCreated, &tpl)
 	body := map[string]string{"templateId": tpl.ID}

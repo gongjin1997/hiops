@@ -279,7 +279,6 @@ export const apps = {
     scriptChanged: '切换登记脚本会替换原脚本来源与固定摘要，请核对参数和账号。',
     replace: '确认更换',
     replaceFile: '更换来源',
-    inline: '已有内联内容',
     kit: '齐套文件',
     connection: '数据库连接',
     sqlText: 'SQL 正文',

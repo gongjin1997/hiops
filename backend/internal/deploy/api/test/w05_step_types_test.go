@@ -607,9 +607,10 @@ spec:
 	}
 
 	// Script and file steps name their hosts at run time: the step to the bare host fails, nothing is queued.
+	mixedFile := seedRepositoryFile(t, h, "bare-mixed", []byte("sample"), "")
 	for i, config := range []stepMap{
 		{"type": "script", "config": stepMap{"scriptId": copyActScript.ID, "execUser": execUser, "hosts": []string{"bare-mixed"}}},
-		{"type": "sendFile", "config": stepMap{"content": "sample", "path": "/opt/hiops/files/bare.conf", "execUser": execUser, "hosts": []string{"bare-mixed"}}},
+		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare-mixed", "repositoryFileSha256": mixedFile, "targetPath": "/opt/hiops/files/bare.conf", "execUser": execUser, "hosts": []string{"bare-mixed"}}},
 	} {
 		config["key"], config["name"] = "k-1", "步骤"
 		var tpl deployapi.TemplateRecord

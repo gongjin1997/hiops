@@ -18,7 +18,7 @@ export const text = (value: unknown) => (typeof value === 'string' ? value : '')
 export const repositoryId = 'repositoryFileId'
 export const repositoryDigest = 'repositoryFileSha256'
 // 文件分发的来源：仓库文件编号和摘要，或早期模板里的内联正文
-const fileSources = ['content', repositoryId, repositoryDigest]
+const fileSources = [repositoryId, repositoryDigest]
 
 // 服务端已实现且可供模板编排的类型。环境条件不足可先保存，不开放内部或未实现执行器。
 const known = new Set([
@@ -59,7 +59,6 @@ export function required(field: StepInputField, config: Config) {
 const aliases: Record<string, string> = {
   hostInfos: 'hosts',
   executeUser: 'execUser',
-  path: 'targetPath',
   script: 'scriptContent',
   scriptParams: 'params',
   sleepSecond: 'seconds',
@@ -131,15 +130,6 @@ export function replaceSql(config: Config, key: string, value: string) {
     delete next[k]
   if (key !== 'sqlContent') next.forceExecute = false
   next[key] = value
-  return next
-}
-
-export function replaceFile(config: Config, file: { id: string; sha256: string }) {
-  const next = { ...config }
-  if ('path' in next && !('targetPath' in next)) next.targetPath = next.path
-  for (const k of ['path', ...fileSources]) delete next[k]
-  next[repositoryId] = file.id
-  next[repositoryDigest] = file.sha256
   return next
 }
 

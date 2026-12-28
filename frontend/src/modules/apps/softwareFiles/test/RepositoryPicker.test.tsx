@@ -35,7 +35,7 @@ const json = (value: unknown) => Response.json(value)
 const list = (...items: unknown[]) => json({ items })
 const error = (status: number) =>
   Response.json({ error: { message: 'private-marker' } }, { status })
-const source = (key: string) => ({ key, type: 'string', choice: 'source', required: false })
+const source = (key: string) => ({ key, type: 'string', choice: 'source', required: true })
 const original = {
   repositoryFileId: 'old',
   repositoryFileSha256: 'd'.repeat(64),
@@ -241,21 +241,23 @@ it('选择后取消不改旧值，翻页改选并保存，重开保留编号与�
   expect(calls).toHaveLength(count)
 }, 12000)
 
-it('从旧内联切到仓库不残留旧来源', async () => {
-  const { writes } = mount(() => list(second), undefined, {
-    content: 'old',
-    path: '/target',
-    hostInfos: 'node',
-    execUser: 'svc',
-  })
-  await choose()
-  await save()
-  expect(writes[0].body.steps[0].config).toEqual({
-    ...pair,
+it('第一次选择仓库文件只提交编号、摘要和已填的分发设置', async () => {
+  const config = {
     targetPath: '/target',
-    hostInfos: 'node',
+    hosts: ['b', 'a'],
     execUser: 'svc',
-  })
+    mode: 416,
+    user: 'app',
+    group: 'ops',
+  }
+  const { writes } = mount(() => list(second), undefined, config)
+  await steps()
+  await click(L.choose)
+  await click(M.select)
+  await click(msg.common.ok)
+  await screen.findByText('second')
+  await save()
+  expect(writes[0].body.steps[0].config).toEqual({ ...config, ...pair })
 })
 
 it.each([[read], [read, record], [read, write]])('权限不全不读仓库 %#', async (...permissions) => {

@@ -5,7 +5,6 @@ import { validChoice, type RepositoryChoice } from '@/domain/RepositoryFiles/can
 import { msg } from '@/i18n'
 import {
   fieldError,
-  replaceFile,
   repositoryDigest,
   repositoryId,
   text,
@@ -37,7 +36,6 @@ function Editor({ env, config, readOnly, update, issues, scope }: Props & { scop
   const client = useQueryClient()
   const [draft, setDraft] = useState<{ choice?: RepositoryChoice; tried?: boolean }>()
   const saved = { id: text(config[repositoryId]), sha256: text(config[repositoryDigest]) }
-  const inline = 'content' in config
   const chosen = validChoice(saved)
   const close = () => setDraft(undefined)
   const replace = () => {
@@ -46,7 +44,7 @@ function Editor({ env, config, readOnly, update, issues, scope }: Props & { scop
       setDraft({ tried: true })
       return
     }
-    update(replaceFile(config, draft.choice))
+    update({ ...config, [repositoryId]: draft.choice.id, [repositoryDigest]: draft.choice.sha256 })
     close()
   }
   return (
@@ -58,13 +56,13 @@ function Editor({ env, config, readOnly, update, issues, scope }: Props & { scop
             <Hint>{saved.sha256}</Hint>
           </div>
         ) : (
-          <div>{inline ? C.inline : M.missingSource}</div>
+          <div>{M.missingSource}</div>
         )}
         {!readOnly &&
           (scope ? (
             <div>
               <Button variant="outline" size="sm" onClick={() => setDraft({})}>
-                {chosen || inline ? C.replaceFile : W.choose}
+                {chosen ? C.replaceFile : W.choose}
               </Button>
             </div>
           ) : (
@@ -73,14 +71,14 @@ function Editor({ env, config, readOnly, update, issues, scope }: Props & { scop
         {draft && scope && (
           <FormModal
             open
-            title={chosen || inline ? C.replaceFile : W.choose}
+            title={chosen ? C.replaceFile : W.choose}
             onClose={close}
             onSubmit={replace}
-            submitText={chosen || inline ? C.replace : msg.common.ok}
+            submitText={chosen ? C.replace : msg.common.ok}
             error={draft.tried && !draft.choice ? W.pick : undefined}
           >
             <div className="flex flex-col gap-3">
-              {(chosen || inline) && <Notice type="warning">{W.replace}</Notice>}
+              {chosen && <Notice type="warning">{W.replace}</Notice>}
               <RepositoryPicker
                 env={env}
                 scope={scope}
