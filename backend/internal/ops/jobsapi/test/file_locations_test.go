@@ -44,7 +44,6 @@ func TestFileStoreFrozenAcrossSwitchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	a, b := registerStorage(t, h, "before"), registerStorage(t, h, "after")
 	p, q := newPeer(t, h, "before-switch"), newPeer(t, h, "after-switch")
-	collectAccount(t, h, p.username)
 	mustBind(t, h, a.ID, 1, 0)
 	first := peerRun(t, h, p.host)
 	id := first.Steps[0].Targets[0].ID
@@ -148,7 +147,6 @@ func TestFileStorePutAndReceiptRollbackPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	s := h.UseCollectionStore()
 	p := newPeer(t, h, "store-rollback")
-	collectAccount(t, h, p.username)
 	run := peerRun(t, h, p.host)
 	work := p.claim(t)
 	if work == nil {
@@ -198,7 +196,6 @@ func TestFileStorePendingCleanupPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	s := h.UseCollectionStore()
 	a, b := newPeer(t, h, "pending-orphan"), newPeer(t, h, "pending-absent")
-	collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
 	w := a.claim(t)
 	if w == nil {

@@ -51,7 +51,6 @@ func TestCollectionDirectoryRevocationPostgres(t *testing.T) {
 	s := h.UseCollectionStore()
 	p, _ := streamNode(t, h, "guarded-claim", 1<<20)
 	q, _ := streamNode(t, h, "guarded-read", 1<<20)
-	collectAccount(t, h, p.username)
 	servePeer(t, p)
 	servePeer(t, q)
 	root := t.TempDir()
@@ -103,7 +102,6 @@ func TestCollectionDirectoryRevocationDuringTransferPostgres(t *testing.T) {
 	s := registerStreamStore(t, h, "pause", true)
 	mustBind(t, h, s.id, 1, 0)
 	p, _ := streamNode(t, h, "guarded-finalize", 1<<20)
-	collectAccount(t, h, p.username)
 	servePeer(t, p)
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "a.log"), bytes.Repeat([]byte{0x55}, 2<<20), 0600); err != nil {
@@ -144,7 +142,6 @@ func TestCollectionDirectoryRangeForgeryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	s := h.UseCollectionStore()
 	p, _ := streamNode(t, h, "range-check", 1<<20)
-	collectAccount(t, h, p.username)
 	servePeer(t, p)
 	run := admitScoped(t, h, requestFile(p, savedGrant{}, collectPath, 4))
 	w := scopedClaim(t, p)

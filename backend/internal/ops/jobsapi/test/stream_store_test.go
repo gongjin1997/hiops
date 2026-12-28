@@ -257,7 +257,6 @@ func exerciseSize(t *testing.T, size int64) {
 	b := registerStreamStore(t, h, "replacement", false)
 	mustBind(t, h, a.id, 1, 0)
 	p, path := streamNode(t, h, "size-peer", size)
-	collectAccount(t, h, p.username)
 	run := peerRun(t, h, p.host)
 	id := run.Steps[0].Targets[0].ID
 	key := objectKey(t, h, id, a.id)
@@ -323,7 +322,6 @@ func TestFileStreamTooLargePostgres(t *testing.T) {
 	s := registerStreamStore(t, h, "size-refusal", false)
 	mustBind(t, h, s.id, 1, 0)
 	p, _ := streamNode(t, h, "oversized", agentproto.CollectionStreamMaxBytes+1)
-	collectAccount(t, h, p.username)
 	run := peerRun(t, h, p.host)
 	if err := operation.NewRunner(p.client).ServeBasicOperation(t.Context()); err != nil {
 		t.Fatal("sample node failed")

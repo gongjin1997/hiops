@@ -1,8 +1,6 @@
 package jobsapi
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -143,44 +141,6 @@ func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {
 			panic(http.ErrAbortHandler)
 		}
 	}
-}
-
-// Unknown legacy fields remain compatible. An ambiguous scope or tail
-// field must never turn a partial collection into a full-file request.
-func checkCollectionFields(w http.ResponseWriter, body []byte) bool {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	_, _ = dec.Token()
-	canonical := map[string]string{"directoryid": "directoryId", "directoryrevision": "directoryRevision", "tailbytes": "tailBytes", "path": "path"}
-	normalize := strings.NewReplacer("_", "", "-", "")
-	seen := map[string]bool{}
-	for dec.More() {
-		token, err := dec.Token()
-		var raw json.RawMessage
-		if err != nil || dec.Decode(&raw) != nil {
-			httpx.FailField(w, "body", "请求格式无效")
-			return false
-		}
-		key, ok := token.(string)
-		if !ok {
-			httpx.FailField(w, "body", "请求字段格式无效")
-			return false
-		}
-		norm := strings.ToLower(normalize.Replace(key))
-		if field, known := canonical[norm]; known {
-			if seen[norm] || key != field || bytes.Equal(raw, []byte("null")) {
-				httpx.FailField(w, field, "请使用唯一且有效的收集选项")
-				return false
-			}
-			seen[norm] = true
-			continue
-		}
-		switch norm {
-		case "root", "directory", "directorypath", "rootpath", "collection", "offset", "length", "range", "tail":
-			httpx.FailField(w, "path", "请选择已授权目录并仅指定单个文件")
-			return false
-		}
-	}
-	return true
 }
 
 func collectionOptions(req FileCollectRequest, fe *httpx.FieldErrors) *agentproto.CollectionOptions {

@@ -58,7 +58,7 @@ func expectUnbound(t *testing.T, h *sampleproduct.ClusterHarness, p *collectionP
 			Details struct{ Violations []httpx.GateViolation }
 		}
 	}
-	body := collectMap{"hosts": []string{p.host}, "path": collectPath, "executeUser": p.username}
+	body := collectMap{"hosts": []string{p.host}, "path": collectPath}
 	collectRequest(t, h, "POST", collectURL(h), body, nil, 409, &denied)
 	v := denied.Error.Details.Violations
 	if denied.Error.Code != httpx.ErrCodeGateUnsatisfied || len(v) != 1 || v[0].Gate != "file_collect" || v[0].Code != "storage_unavailable" ||
@@ -70,7 +70,6 @@ func expectUnbound(t *testing.T, h *sampleproduct.ClusterHarness, p *collectionP
 func TestFileStoreSelectionAndSecretsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	p := newPeer(t, h, "store-authority")
-	collectAccount(t, h, p.username)
 	// Even a configured singleton must not be used implicitly.
 	old := sampleproduct.NewCollectionStore(t)
 	form := old.Form(h.EnvID, "old")

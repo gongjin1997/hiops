@@ -103,14 +103,14 @@ func assertG05Validation(t *testing.T, label string, code int, body []byte, want
 	}
 }
 
-// TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres verifies E/G05 across all three ops job
+// TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres verifies E/G05 across all three ops job
 // creation endpoints (file-dispatch, commands, file-collect):
 //   - HTTP 422 VALIDATION_FAILED with exact details.fields for missing, blank, malformed, and wrong-type inputs
 //   - Zero user-content/secret echoing in error envelopes
 //   - Zero DB writes (exec_runs, exec_steps, exec_targets, audit_env_events) on rejected requests
 //   - Auth (401/403) precedes input validation; production confirm (production_confirm_required) preserved
-//   - Legal submissions, unknown legacy extra fields, and Idempotency-Key replay remain intact.
-func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
+//   - Unknown and duplicate fields fail before admission. Valid submissions can be replayed.
+func TestOpsJobsG05FieldErrorsZeroWriteAndReplayPostgres(t *testing.T) {
 	ctx := context.Background()
 	dsn := testkit.PostgresDSN(t)
 	db, err := sql.Open("postgres", dsn)
@@ -229,6 +229,15 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 		{"collect-trailing-tokens", collectURL, `{"hosts":["h1"],"path":"/var/log/a.log"}{"extra":"` + secretRaw + `"}`, []string{"body"}},
 		{"collect-wrong-type-hosts", collectURL, `{"hosts":"` + secretRaw + `","path":"/var/log/a.log"}`, []string{"hosts"}},
 		{"collect-wrong-type-path", collectURL, `{"hosts":["h1"],"path":12345}`, []string{"path"}},
+		{"dispatch-unknown", dispatchURL, `{"hosts":["h1"],"path":"/tmp/a","legacyExtra":"` + secretRaw + `"}`, []string{"body"}},
+		{"dispatch-false-null", dispatchURL, `{"hosts":["h1"],"path":"/tmp/a","backup":null}`, []string{"backup"}},
+		{"commands-duplicated", commandsURL, `{"hosts":["h1"],"h\u006fsts":["h2"],"scriptDigest":"abc"}`, []string{"hosts"}},
+		{"commands-unknown-policy", commandsURL, `{"hosts":["h1"],"scriptDigest":"abc","policy":{"timeout":1}}`, []string{"policy"}},
+		{"commands-repeated-policy", commandsURL, `{"policy":{"retryCount":1,"retryCount":2}}`, []string{"policy"}},
+		{"commands-case", commandsURL, `{"HOSTS":["h1"],"scriptDigest":"abc"}`, []string{"body"}},
+		{"commands-utf16", commandsURL, `{"hosts":["h1"],"scriptDigest":"abc","name":"\ud800"}`, []string{"body"}},
+		{"collect-old-account", collectURL, `{"hosts":["h1"],"path":"/opt/hiops/files/x","executeUser":"` + secretUser + `"}`, []string{"body"}},
+		{"collect-duplicate", collectURL, `{"hosts":["h1"],"path":"/opt/hiops/files/x","tailBytes":4,"tailBytes":12}`, []string{"tailBytes"}},
 	}
 
 	for _, tc := range cases {
@@ -238,7 +247,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 		)
 	}
 
-	// Verify ZERO DB writes across all 49 rejected requests!
+	// Verify ZERO DB writes across all rejected requests.
 	if afterInvalid := snapshotOpsDB(t, ctx, db); afterInvalid != before {
 		t.Fatalf("rejected G05 requests mutated DB: before=%+v after=%+v", before, afterInvalid)
 	}
@@ -285,7 +294,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 		t.Fatalf("rejected production requests mutated DB: before=%+v after=%+v", prodBefore, afterProdReject)
 	}
 
-	// 4. Normal valid submissions + unknown legacy extra fields + Idempotency-Key replay across all 3 endpoints.
+	// 4. Valid submissions and Idempotency-Key replay across all 3 endpoints.
 	for _, tc := range []struct {
 		label   string
 		url     string
@@ -299,14 +308,13 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 			idemKey: "g05-dispatch-idem-1",
 			stepKey: "file-dispatch",
 			body: map[string]any{
-				"name":        "G05兼容文件分发",
+				"name":        "G05文件分发",
 				"hosts":       []string{"sample-local-host-1"},
 				"path":        "/opt/sample/g05.conf",
 				"content":     "ok=1\n",
 				"executeUser": "ops-default",
 				"group":       "opsgrp",
 				"mode":        0o644,
-				"legacyExtra": "ignored-compat-field",
 			},
 		},
 		{
@@ -315,26 +323,24 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 			idemKey: "g05-commands-idem-1",
 			stepKey: "command-exec",
 			body: map[string]any{
-				"name":         "G05兼容命令执行",
+				"name":         "G05命令执行",
 				"hosts":        []string{"sample-local-host-1"},
 				"scriptName":   "g05-echo",
 				"scriptDigest": strings.Repeat("b", 64),
 				"scriptType":   "shell",
 				"executeUser":  "ops-default",
 				"timeout":      60,
-				"legacyExtra":  "ignored-compat-field",
 			},
 		},
 		{
-			label:   "collect-legacy-idem",
+			label:   "collect-idem",
 			url:     collectURL,
 			idemKey: "g05-collect-idem-1",
 			stepKey: "file-collect",
 			body: map[string]any{
-				"name":        "G05兼容文件收集",
-				"hosts":       []string{"sample-local-host-1"},
-				"path":        "/var/log/sample/g05.log",
-				"legacyExtra": "ignored-compat-field",
+				"name":  "G05文件收集",
+				"hosts": []string{"sample-local-host-1"},
+				"path":  "/var/log/sample/g05.log",
 			},
 		},
 	} {
@@ -378,7 +384,7 @@ func TestOpsJobsG05FieldErrorsZeroWriteAndCompatPostgres(t *testing.T) {
 		"confirmEnvironment": "G05验证生产环境",
 	}, admin, nil, http.StatusAccepted, nil)
 
-	t.Log("all 49 G05 field/blank/malformed/type cases across 3 ops endpoints returned exact 422 VALIDATION_FAILED with zero echo and zero DB writes; auth, prod-confirm, unknown-field compat, and idempotency replay preserved")
+	t.Logf("%d invalid job submissions identified the field without recording an execution or reflecting private input. Production confirmation and replay verified.", len(cases))
 }
 
 func TestSubmissionContracts(t *testing.T) {
@@ -519,8 +525,9 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 		call("viewer", p, "{}", "", viewer, 403)
 	}
 	call("account", account, "{}", "", admin, 422, "name", "username")
-	call("name", account, `{"name":" ","username":"runner","secret":"PRIVATE_FORM_SENTINEL"}`, "", admin, 422, "name")
-	call("username", account, `{"name":"lab","secret":"PRIVATE_FORM_SENTINEL"}`, "", admin, 422, "username")
+	call("name", account, `{"name":" ","username":"runner"}`, "", admin, 422, "name")
+	call("username", account, `{"name":"lab"}`, "", admin, 422, "username")
+	call("unknown", account, `{"name":"lab","username":"runner","secret":"PRIVATE_FORM_SENTINEL"}`, "", admin, 422, "body")
 	call("wrongType", account, `{"name":123,"username":"runner"}`, "", admin, 422, "name")
 	call("command", command, "{}", "", admin, 422, "hosts", "scriptDigest")
 	call("dispatch", "ops/file-dispatch", "{}", "", admin, 422, "hosts", "path")
@@ -547,7 +554,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	}{
 		{"accountOK", account, `{"name":"lab","username":"runner"}`, 201},
 		{"executionOK", run, `{"envId":"other","actor":"spoof","actorType":"spoof","kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, 202},
-		{"commandOK", command, `{"hosts":["lab-host"],"scriptDigest":"fixture","policy":{"retryCount":1},"legacy":true}`, 202},
+		{"commandOK", command, `{"hosts":["lab-host"],"scriptDigest":"fixture","policy":{"retryCount":1}}`, 202},
 	} {
 		first := call(tc.label, tc.path, tc.body, "idem-"+tc.label, admin, tc.want)
 		again := call(tc.label+"Again", tc.path, tc.body, "idem-"+tc.label, admin, tc.want)

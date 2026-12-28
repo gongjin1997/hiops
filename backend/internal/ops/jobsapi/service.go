@@ -4,12 +4,10 @@
 package jobsapi
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -124,44 +122,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: "DELETE", Pattern: base + "/accounts/{id}", Response: struct {
 		Deleted bool `json:"deleted"`
 	}{}, Permission: perm.PermOpsAccountWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "deleteOpsAccount", Summary: "删除执行账号"}, s.handleDeleteAccount)
-}
-
-func decodeOpsJobRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
-	if r.Body == nil {
-		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
-		return false
-	}
-	dec := json.NewDecoder(r.Body)
-	var raw json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
-		return false
-	}
-	var extra json.RawMessage
-	if err := dec.Decode(&extra); err != io.EOF {
-		httpx.FailField(w, "body", "请求体不能包含多余内容")
-		return false
-	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
-		return false
-	}
-	if _, collection := dst.(*FileCollectRequest); collection && !checkCollectionFields(w, trimmed) {
-		return false
-	}
-	if err := json.Unmarshal(trimmed, dst); err != nil {
-		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &typeErr) {
-			if field := httpx.JSONTypeField(dst, typeErr); field != "" {
-				httpx.FailField(w, field, "字段类型无效")
-				return false
-			}
-		}
-		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
-		return false
-	}
-	return true
 }
 
 func validateOpsHosts(fe *httpx.FieldErrors, hosts []string) {

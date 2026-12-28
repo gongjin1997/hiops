@@ -52,7 +52,7 @@ func revoke(t *testing.T, h *sampleproduct.ClusterHarness, g savedGrant) {
 }
 
 func requestFile(p *collectionPeer, g savedGrant, file string, tail int64) collectMap {
-	body := collectMap{"hosts": []string{p.host}, "executeUser": p.username, "path": file}
+	body := collectMap{"hosts": []string{p.host}, "path": file}
 	if g.ID != "" {
 		body["directoryId"] = g.ID
 		body["directoryRevision"] = g.Revision
@@ -112,7 +112,6 @@ func TestCollectionDirectoryWindowsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	s := h.UseCollectionStore()
 	p, workspace := streamNode(t, h, "scoped-windows", 1<<20)
-	collectAccount(t, h, p.username)
 	servePeer(t, p)
 	root := t.TempDir()
 	dir := filepath.Join(root, "private-marker-log")
@@ -219,7 +218,6 @@ func TestCollectionDirectoryRolesPostgres(t *testing.T) {
 	collectRequest(t, admin, "POST", url, collectMap{"name": "other", "path": dir}, nil, 409, nil)
 	collectRequest(t, admin, "POST", url, collectMap{"name": "LOGS", "path": t.TempDir()}, nil, 409, nil)
 	p := newPeer(t, h, "foreign-test")
-	collectAccount(t, h, p.username)
 	before := snapshotOpsDB(t, t.Context(), h.DB)
 	collectRequest(t, h, "POST", collectURL(h), requestFile(p, foreign, "a.log", 0), nil, 404, nil)
 	want := requestFile(p, g, "a.log", 1)

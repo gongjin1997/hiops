@@ -14,10 +14,10 @@ import (
 
 // Validate an already parsed JSON object before decoding into Go. The
 // default decoder otherwise folds field names and silently keeps duplicates.
-func jobObject(raw []byte, typ reflect.Type) (string, bool) {
+func jobObject(raw []byte, typ reflect.Type) string {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
-		return "", false
+		return "body"
 	}
 	fields := map[string]reflect.Type{}
 	if typ != nil {
@@ -31,33 +31,38 @@ func jobObject(raw []byte, typ reflect.Type) (string, bool) {
 	for dec.More() {
 		t, err := dec.Token()
 		k, ok := t.(string)
-		if err != nil || !ok || seen[k] || typ != nil && fields[k] == nil {
-			return "", false
+		if err != nil || !ok || typ != nil && fields[k] == nil {
+			return "body"
+		}
+		if seen[k] {
+			if typ == nil || k == "params" {
+				return "body"
+			}
+			return k
 		}
 		seen[k] = true
 		var value json.RawMessage
 		if dec.Decode(&value) != nil {
-			return "", false
+			return "body"
 		}
-		if typ == nil {
-			if value[0] != '"' || len(seen) > 64 {
-				return "", false
+		switch {
+		case typ == nil:
+			if len(seen) > 64 || value[0] != '"' {
+				return "body"
 			}
-			continue
-		}
-		if k == "params" {
-			if _, ok := jobObject(value, nil); !ok {
-				return "params", false
+		case k == "params":
+			if jobObject(value, nil) != "" {
+				return k
 			}
-		} else if fields[k].Kind() == reflect.Struct {
-			if _, ok := jobObject(value, fields[k]); !ok {
-				return "", false
+		case fields[k].Kind() == reflect.Struct:
+			if jobObject(value, fields[k]) != "" {
+				return k
 			}
-		} else if value[0] == 'n' {
-			return "", false
+		case httpx.JSONNull(value):
+			return k
 		}
 	}
-	return "", true
+	return ""
 }
 
 // Reject invalid UTF-16 escapes instead of replacing them with U+FFFD.
@@ -91,22 +96,46 @@ func exactText(raw []byte) bool {
 	return true
 }
 
-func decodeSourceJob(w http.ResponseWriter, r *http.Request, dst any) bool {
-	// AtomicIdempotency has already bounded the body and hashed its exact bytes.
-	if r.Body != nil {
-		raw, err := io.ReadAll(r.Body)
-		if err == nil && json.Valid(raw) && exactText(raw) {
-			field, valid := jobObject(raw, reflect.TypeOf(dst).Elem())
-			if field == "params" {
-				httpx.FailField(w, "params", "请以不重复的键提交最多 64 个文本参数")
-				return false
-			}
-			if valid && json.Unmarshal(raw, dst) == nil {
-				return true
+// Return only schema field names. Never echo user-supplied keys or values.
+func readJobRequest(r *http.Request, dst any) string {
+	if r.Body == nil {
+		return "body"
+	}
+	raw, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, 2<<20))
+	if err != nil || !json.Valid(raw) || !exactText(raw) {
+		return "body"
+	}
+	if field := jobObject(raw, reflect.TypeOf(dst).Elem()); field != "" {
+		return field
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		if e, ok := err.(*json.UnmarshalTypeError); ok {
+			if field := httpx.JSONTypeField(dst, e); field != "" {
+				return field
 			}
 		}
+		return "body"
 	}
-	httpx.Fail(w, 400, "请求格式无效，请核对字段和类型")
+	return ""
+}
+
+func decodeOpsJobRequest(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if field := readJobRequest(r, dst); field != "" {
+		httpx.FailField(w, field, "请求格式无效，请核对字段和类型")
+		return false
+	}
+	return true
+}
+
+func decodeSourceJob(w http.ResponseWriter, r *http.Request, dst any) bool {
+	switch readJobRequest(r, dst) {
+	case "":
+		return true
+	case "params":
+		httpx.FailField(w, "params", "请以不重复的键提交最多 64 个文本参数")
+	default:
+		httpx.Fail(w, 400, "请求格式无效，请核对字段和类型")
+	}
 	return false
 }
 

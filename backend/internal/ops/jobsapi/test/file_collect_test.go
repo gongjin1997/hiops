@@ -77,13 +77,12 @@ func TestOpsCollectNoControlSuccessPostgres(t *testing.T) {
 	if denied.Error.Code != httpx.ErrCodeValidationFailed || len(denied.Error.Details.Fields) == 0 || denied.Error.Details.Fields[0].Field != "hosts" {
 		t.Fatal("missing hosts location")
 	}
-	// An execution account from an old client is ignored, not checked.
 	body["executeUser"] = "sampleoperator"
-	collectRequest(t, h, "POST", url, body, nil, 422, nil)
+	invalid := collectRequest(t, h, "POST", url, body, nil, 422, nil)
+	assertG05Validation(t, "collect-account", 422, invalid, []string{"body"}, "sampleoperator")
 	if before != snapshotOpsDB(t, t.Context(), h.DB) {
 		t.Fatal("rejection created execution or audit")
 	}
-	t.Log("unregistered host refused before run creation, with or without an old executeUser field")
 }
 
 func TestOpsCollectProductionPostgres(t *testing.T) {
@@ -94,7 +93,7 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 	before := snapshotOpsDB(t, t.Context(), h.DB)
 	for _, name := range []string{"", "wrong", "collect-prod"} {
 		var failure g05ErrorEnvelope
-		collectRequest(t, h, "POST", url, collectMap{"hosts": []string{"missing"}, "path": collectPath, "executeUser": "sampleoperator", "confirmEnvironment": name}, nil, 422, &failure)
+		collectRequest(t, h, "POST", url, collectMap{"hosts": []string{"missing"}, "path": collectPath, "confirmEnvironment": name}, nil, 422, &failure)
 		if (name != "collect-prod") != (failure.Error.Code == httpx.ErrCodeProductionConfirmRequired) {
 			t.Fatal("production confirmation mismatch")
 		}
@@ -140,13 +139,6 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 		t.Fatal("confirmed target download mismatch")
 	}
 	t.Log("isolated production label: wrong name zero work, correct name and real receipt, exact download bytes")
-}
-
-func collectAccount(t *testing.T, h *sampleproduct.ClusterHarness, username string) string {
-	t.Helper()
-	var record struct{ ID string }
-	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/ops/accounts", collectMap{"name": "test-service", "username": username}, nil, 201, &record)
-	return record.ID
 }
 
 func TestOpsCollectLegacyAgentPostgres(t *testing.T) {
@@ -276,7 +268,7 @@ func (p *collectionPeer) file(t *testing.T, w *agentproto.OperationWork, content
 func peerRun(t *testing.T, h *sampleproduct.ClusterHarness, hosts ...string) execution.Run {
 	t.Helper()
 	var run execution.Run
-	body := collectMap{"hosts": hosts, "path": collectPath, "executeUser": sampleproduct.CurrentOSUser(t), "legacyExtra": "kept-compatible"}
+	body := collectMap{"hosts": hosts, "path": collectPath}
 	key := map[string]string{httpx.IdempotencyKeyHeader: "collection-" + strings.Join(hosts, "-")}
 	first := collectRequest(t, h, "POST", collectURL(h), body, key, 202, &run)
 	replay := collectRequest(t, h, "POST", collectURL(h), body, key, 202, nil)
@@ -422,7 +414,6 @@ func TestOpsCollectFailedHostPostgres(t *testing.T) {
 	h.UseCollectionStore()
 	a, b := newPeer(t, h, "success-host"), newPeer(t, h, "missing-host")
 	c, d := newPeer(t, h, "absent-host"), newPeer(t, h, "denied-host")
-	collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host, c.host, d.host)
 	ok, missing, absent, denied := a.claim(t), b.claim(t), c.claim(t), d.claim(t)
 	if ok == nil || missing == nil || absent == nil || denied == nil {
@@ -493,7 +484,6 @@ func TestOpsCollectInvalidationPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.UseCollectionStore()
 	peer := newPeer(t, h, "only-node")
-	collectAccount(t, h, peer.username)
 	operator := collectionMember(t, h, "collect-worker", "operate")
 	run := peerRun(t, operator, peer.host)
 	w := peer.claim(t)
@@ -528,8 +518,8 @@ func TestOpsCollectNoBypassPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.UseCollectionStore()
 	peer := newPeer(t, h, "cancel-test")
-	collectAccount(t, h, peer.username)
-	req := collectMap{"hosts": []string{peer.host}, "path": collectPath, "executeUser": peer.username}
+
+	req := collectMap{"hosts": []string{peer.host}, "path": collectPath}
 	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/executions", collectMap{"kind": execution.KindOpsJob, "steps": []collectMap{{"stepKey": "file-collect", "executorType": "opsFileCollect", "input": req}}}, nil, 422, nil)
 	run := peerRun(t, h, peer.host)
 	s := h.Server.ExecutionService()
@@ -550,7 +540,6 @@ func TestOpsCollectDamagedArchivePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	backend := h.UseCollectionStore()
 	a, b := newPeer(t, h, "tamper-test"), newPeer(t, h, "retire-test")
-	collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
 	wa, wb := a.claim(t), b.claim(t)
 	if a.file(t, wa, []byte("private-marker"), false) != 200 || b.file(t, wb, []byte("private-marker"), false) != 200 {
@@ -608,7 +597,6 @@ func TestOpsCollectExpiredHandoffPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.UseCollectionStore()
 	a, b := newPeer(t, h, "late-claim"), newPeer(t, h, "late-upload")
-	collectAccount(t, h, a.username)
 	run := peerRun(t, h, a.host, b.host)
 	work := b.claim(t)
 	if work == nil {
@@ -656,7 +644,7 @@ func (p *collectionPeer) readStatus(t *testing.T, w *agentproto.OperationWork) i
 
 func submitRealCollection(t *testing.T, h *sampleproduct.ClusterHarness, file string) execution.Run {
 	t.Helper()
-	req := collectMap{"hosts": h.AgentNames(), "path": file, "executeUser": sampleproduct.CurrentOSUser(t), "confirmEnvironment": h.EnvName}
+	req := collectMap{"hosts": h.AgentNames(), "path": file, "confirmEnvironment": h.EnvName}
 	// An online heartbeat can precede the first operations claim.
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
