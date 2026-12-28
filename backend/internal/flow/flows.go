@@ -175,6 +175,13 @@ func (f *FlowTemplateSpec) normalize() error {
 		} else {
 			nodes[n.Key] = true
 		}
+		n.DeliveryProjectID = strings.TrimSpace(n.DeliveryProjectID)
+		if n.Kind != "delivery_plan" && n.DeliveryProjectID != "" {
+			fe.Add(stepPrefix+".deliveryProjectId", "只有交付计划步骤可以关联交付工程")
+		}
+		if n.Kind != "deploy" && n.Release != nil {
+			fe.Add(stepPrefix+".release", "此步骤不接受部署参数")
+		}
 		switch n.Kind {
 		case "deploy":
 			if n.Release == nil {
@@ -195,14 +202,10 @@ func (f *FlowTemplateSpec) normalize() error {
 				}
 			}
 		case "delivery_plan":
-			n.DeliveryProjectID = strings.TrimSpace(n.DeliveryProjectID)
 			if n.DeliveryProjectID == "" || strings.ContainsRune(n.DeliveryProjectID, 0) {
 				fe.Add(stepPrefix+".deliveryProjectId", "请选择当前环境可用的交付工程")
 			}
 		case "checkpoint":
-			if n.Release != nil {
-				fe.Add(stepPrefix+".release", "此步骤不接受部署参数")
-			}
 		default:
 			fe.Add(stepPrefix+".kind", "步骤类型不受支持")
 		}
@@ -547,6 +550,21 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
+	// The intent includes only normalized overrides. Retry the same request even
+	// if the node picker returned its selection in a different order.
+	var fe httpx.FieldErrors
+	in.Template = strings.TrimSpace(in.Template)
+	if !release.ValidReleaseText(in.Template, 128) {
+		fe.Add("template", "请选择有效的编排模板")
+	}
+	if in.Revision < 1 {
+		fe.Add("revision", "请选择有效的编排模板修订号")
+	}
+	normalizeBindings(&fe, in.Bindings)
+	if fe.Any() {
+		httpx.FailFields(w, fe.List())
+		return
+	}
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.StoreError(w, e)
@@ -576,27 +594,24 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		httpx.StoreError(w, e)
 		return
 	}
-	var spec FlowTemplateSpec
 	e = tx.QueryRowContext(ctx, "SELECT spec FROM flow_versions WHERE environment_id=$1 AND template=$2 AND revision=$3", p, in.Template, in.Revision).Scan(&raw)
-	if e == nil {
-		e = json.Unmarshal(raw, &spec)
-	}
 	if e != nil {
 		httpx.StoreError(w, e)
 		return
 	}
+	spec, e := bindFlowTemplate(raw, in.Bindings)
+	if e != nil {
+		httpx.ChangeHTTP(w, e)
+		return
+	}
 	var executionSpec []byte
 	if len(in.Bindings) > 0 {
-		if spec, executionSpec, e = s.bindManualRun(ctx, tx, p, spec, in.Bindings); e != nil {
-			if fe, ok := httpx.AsFieldErrors(e); ok {
-				httpx.FailFields(w, fe.List())
-				return
-			}
-			var re *httpx.ReleaseError
-			if errors.As(e, &re) {
-				httpx.RespondReleaseError(w, re)
-				return
-			}
+		if e = s.validateBoundTargets(ctx, tx, p, spec, "template"); e != nil {
+			httpx.ChangeHTTP(w, e)
+			return
+		}
+		executionSpec, e = json.Marshal(spec)
+		if e != nil {
 			httpx.StoreError(w, e)
 			return
 		}
@@ -610,57 +625,6 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 201, map[string]string{"id": id})
-}
-
-// bindManualRun applies a manual run's deploy step overrides (R-08), checks the
-// resulting releases the way a schedule's are checked, and returns the spec this run
-// executes, which is kept with the run.
-func (s *Service) bindManualRun(ctx context.Context, tx *sql.Tx, p string, spec FlowTemplateSpec, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, []byte, error) {
-	var fe httpx.FieldErrors
-	if len(bindings) > 100 {
-		fe.Add("bindings", "参数绑定数量不能超过 100 项")
-		return spec, nil, scheduleFieldsError(fe)
-	}
-	normalizeBindings(&fe, bindings)
-	if fe.Any() {
-		return spec, nil, scheduleFieldsError(fe)
-	}
-	used := 0
-	for i := range spec.Steps {
-		node := &spec.Steps[i]
-		b, ok := bindings[node.Key]
-		if !ok {
-			continue
-		}
-		if node.Kind != "deploy" || node.Release == nil {
-			fe.Add("bindings."+node.Key, "参数只能绑定到模板声明的部署步骤")
-			continue
-		}
-		used++
-		copied := *node.Release
-		copied.NodeIDs = append([]string(nil), copied.NodeIDs...)
-		if b.ArtifactID != nil {
-			copied.ArtifactID = *b.ArtifactID
-		}
-		if b.ConfigVersionID != nil {
-			copied.ConfigVersionID = *b.ConfigVersionID
-		}
-		if b.NodeIDs != nil {
-			copied.NodeIDs = append([]string(nil), b.NodeIDs...)
-		}
-		node.Release = &copied
-	}
-	if !fe.Any() && used != len(bindings) {
-		fe.Add("bindings", "参数只能绑定到模板声明的部署步骤")
-	}
-	if fe.Any() {
-		return spec, nil, scheduleFieldsError(fe)
-	}
-	if err := s.validateScheduledTarget(ctx, tx, p, spec); err != nil {
-		return spec, nil, err
-	}
-	raw, err := json.Marshal(spec)
-	return spec, raw, err
 }
 
 func (s *Service) readFlow(w http.ResponseWriter, r *http.Request) {
@@ -1016,7 +980,6 @@ type flowStatus struct{ state, release, reason string }
 const (
 	deliveryWaiting       = "等待关联交付计划完成验收"
 	deliveryFailedWaiting = "关联交付计划执行失败，等待在交付工程中重试或放弃"
-	retiredStep           = "这种步骤已经下线"
 )
 
 func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
@@ -1191,9 +1154,9 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			}
 			continue
 		}
-		if n.Release == nil {
+		if n.Kind != "deploy" || n.Release == nil {
 			failed = true
-			if e = set(n.Key, "failed", "", retiredStep); e != nil {
+			if e = set(n.Key, "failed", "", "步骤类型或部署参数无效"); e != nil {
 				return e
 			}
 			continue

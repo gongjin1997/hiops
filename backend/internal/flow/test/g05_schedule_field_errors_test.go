@@ -130,6 +130,12 @@ func TestFlowScheduleG05FieldErrorsContractOffline(t *testing.T) {
 			wantFields: []string{"spec.name", "spec.steps[0].key", "spec.steps[0].kind", "spec.steps[0].after", "spec.steps[1].after", "spec.steps[1].release.name", "spec.steps[1].release.nodeIds"},
 		},
 		{
+			name:       "workflowStepFieldsBelongToItsKind",
+			path:       "/api/v1/environments/main/workflows/templates",
+			body:       `{"expectedRevision":0,"spec":{"name":"mixed","steps":[{"key":"wait","kind":"checkpoint","deliveryProjectId":"other","release":{}},{"key":"plan","kind":"delivery_plan","deliveryProjectId":"project","release":{}},{"key":"app","kind":"deploy","deliveryProjectId":"other","release":{"application":"app","artifactId":"a1","nodeIds":["n1"]}}]}}`,
+			wantFields: []string{"spec.steps[0].deliveryProjectId", "spec.steps[0].release", "spec.steps[1].release", "spec.steps[2].deliveryProjectId"},
+		},
+		{
 			name:       "workflowTemplateCycleReturns422SpecSteps",
 			path:       "/api/v1/environments/main/workflows/templates",
 			body:       `{"expectedRevision":0,"spec":{"name":"cycle-tpl","steps":[{"key":"s1","kind":"checkpoint","after":["s2"]},{"key":"s2","kind":"checkpoint","after":["s1"]}]}}`,
@@ -236,7 +242,7 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 		t.Fatal("missing admin cookie")
 	}
 
-	// Create one checkpoint workflow template and one change workflow template.
+	// A checkpoint can be scheduled. Unknown steps cannot be saved.
 	cpRec := doReq(http.MethodPost, "/api/v1/environments/main/workflows/templates", map[string]any{
 		"expectedRevision": 0,
 		"spec": map[string]any{
@@ -253,37 +259,36 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 	}
 	_ = json.Unmarshal(cpRec.Body.Bytes(), &cpTpl)
 
-	chgRec := doReq(http.MethodPost, "/api/v1/environments/main/workflows/templates", map[string]any{
+	invalidStep := doReq(http.MethodPost, "/api/v1/environments/main/workflows/templates", map[string]any{
 		"expectedRevision": 0,
 		"spec": map[string]any{
-			"name":  "g05-change-tpl",
-			"steps": []map[string]any{{"key": "chg", "kind": "change", "after": []string{}}},
+			"name":  "g05-invalid-kind",
+			"steps": []map[string]any{{"key": "bad", "kind": "unknown", "after": []string{}}},
 		},
 	}, admin)
-	// Change steps are retired: a new template cannot contain one.
-	if chgCode, chgFields := decodeFlowG05(t, chgRec, http.StatusUnprocessableEntity); chgCode != httpx.ErrCodeValidationFailed || chgFields["spec.steps[0].kind"] != "步骤类型不受支持" {
-		t.Fatalf("change step template: code=%q fields=%v", chgCode, chgFields)
+	if invalidCode, invalidFields := decodeFlowG05(t, invalidStep, http.StatusUnprocessableEntity); invalidCode != httpx.ErrCodeValidationFailed || invalidFields["spec.steps[0].kind"] != "步骤类型不受支持" {
+		t.Fatalf("unknown step kind: code=%q fields=%v", invalidCode, invalidFields)
 	}
-	// A template saved earlier keeps its step; schedules still refuse it.
-	chgTpl := struct {
+	// A delivery plan is valid for manual runs only.
+	manualTpl := struct {
 		ID       string
 		Revision int
-	}{"g05-change-old", 1}
-	if _, err := db.ExecContext(ctx, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main',$1,'g05-change-tpl',1)`, chgTpl.ID); err != nil {
+	}{"g05-manual", 1}
+	if _, err := db.ExecContext(ctx, `INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main',$1,'g05-delivery-tpl',1)`, manualTpl.ID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main',$1,1,$2)`, chgTpl.ID, `{"name":"g05-change-tpl","steps":[{"key":"chg","kind":"change","after":[]}]}`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main',$1,1,$2)`, manualTpl.ID, `{"name":"g05-delivery-tpl","steps":[{"key":"plan","kind":"delivery_plan","deliveryProjectId":"project-1","after":[]}]}`); err != nil {
 		t.Fatal(err)
 	}
 
 	future := time.Now().UTC().Add(2 * time.Hour).Truncate(time.Minute).Format("2006-01-02T15:04")
 	past := time.Now().UTC().Add(-2 * time.Hour).Truncate(time.Minute).Format("2006-01-02T15:04")
 
-	// 1. Change-step template -> 422 templateId
+	// 1. Delivery template -> 422 templateId
 	rec := doReq(http.MethodPost, "/api/v1/environments/main/schedules", map[string]any{
-		"name":         "sched-chg",
-		"templateId":   chgTpl.ID,
-		"revision":     chgTpl.Revision,
+		"name":         "sched-manual",
+		"templateId":   manualTpl.ID,
+		"revision":     manualTpl.Revision,
 		"kind":         "once",
 		"timezone":     "UTC",
 		"localStart":   future,
@@ -291,7 +296,7 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 	}, admin)
 	code, fields := decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
 	if code != httpx.ErrCodeValidationFailed || fields["templateId"] == "" {
-		t.Fatalf("change template schedule: code=%q fields=%v", code, fields)
+		t.Fatalf("delivery template schedule: code=%q fields=%v", code, fields)
 	}
 
 	// 2. Unbound step key in bindings -> 422 bindings.ghost

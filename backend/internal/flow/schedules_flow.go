@@ -5,24 +5,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"sort"
+
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	nodepkg "hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
-	"net/http"
-	"sort"
 )
 
 // insertFlowRun requires the caller to hold the project's write lock and authorize
 // the owner. The caller owns idempotency and commits the enclosing operation.
 func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, revision int, key, fingerprint string, spec FlowTemplateSpec, executionSpec []byte, reason string) (string, error) {
-	// Versions are frozen, so one saved before a step kind was removed can still name it.
-	for _, n := range spec.Steps {
-		if n.Kind != "deploy" && n.Kind != "delivery_plan" && n.Kind != "checkpoint" {
-			return "", httpx.ChangeBad("模板里有已经下线的步骤类型，请先改用人工确认点并保存新版本")
-		}
-	}
 	id := store.UID()
 	var override any
 	if len(executionSpec) > 0 {
@@ -63,6 +58,19 @@ type FlowScheduleBinding struct {
 }
 
 func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, error) {
+	spec, err := bindFlowTemplate(raw, bindings)
+	// Schedules can only change the selected template, not its declared step kinds.
+	for _, step := range spec.Steps {
+		if step.Kind != "deploy" && step.Kind != "checkpoint" {
+			return spec, scheduleFieldError("templateId", "定时任务只支持部署步骤和人工确认点")
+		}
+	}
+	return spec, err
+}
+
+// Both manual runs and schedules bind a fresh copy of the selected revision.
+// Callers normalize the request before computing the idempotency fingerprint.
+func bindFlowTemplate(raw []byte, bindings map[string]FlowScheduleBinding) (FlowTemplateSpec, error) {
 	var spec FlowTemplateSpec
 	if err := json.Unmarshal(raw, &spec); err != nil {
 		return spec, err
@@ -70,9 +78,6 @@ func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) 
 	used := map[string]bool{}
 	for i := range spec.Steps {
 		node := &spec.Steps[i]
-		if node.Kind != "deploy" && node.Kind != "checkpoint" {
-			return spec, scheduleFieldError("templateId", "定时任务只支持部署步骤和人工确认点")
-		}
 		binding, exists := bindings[node.Key]
 		if !exists || node.Kind != "deploy" || node.Release == nil {
 			continue
@@ -106,10 +111,11 @@ func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) 
 		}
 		return spec, scheduleFieldsError(fe)
 	}
-	return spec, spec.normalize()
+	err := spec.normalize()
+	return spec, err
 }
 
-func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, project string, spec FlowTemplateSpec) error {
+func (s *Service) validateBoundTargets(ctx context.Context, tx *sql.Tx, project string, spec FlowTemplateSpec, templateField string) error {
 	var fe httpx.FieldErrors
 	for _, node := range spec.Steps {
 		if node.Kind != "deploy" {
@@ -122,7 +128,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 			return err
 		}
 		if archived {
-			return httpx.ReleaseConflict("计划的目标应用已归档")
+			return httpx.ReleaseConflict("目标应用已归档")
 		}
 		prefix := "bindings." + node.Key + "."
 		hasEnvErr := false
@@ -133,7 +139,7 @@ func (s *Service) validateScheduledTarget(ctx context.Context, tx *sql.Tx, proje
 					for _, f := range list {
 						if f.Field == "environment" {
 							hasEnvErr = true
-							fe.Add("templateId", f.Message)
+							fe.Add(templateField, f.Message)
 						} else {
 							fe.Add(prefix+f.Field, f.Message)
 						}
@@ -192,7 +198,7 @@ func (s *Service) startScheduledTemplate(ctx context.Context, tx *sql.Tx, schedu
 	if err != nil {
 		return "", err
 	}
-	if err := s.validateScheduledTarget(ctx, tx, schedule.ProjectID, spec); err != nil {
+	if err := s.validateBoundTargets(ctx, tx, schedule.ProjectID, spec, "templateId"); err != nil {
 		return "", err
 	}
 	return insertFlowRun(ctx, tx, schedule.ProjectID, schedule.OwnerID, schedule.TemplateID, schedule.Revision,

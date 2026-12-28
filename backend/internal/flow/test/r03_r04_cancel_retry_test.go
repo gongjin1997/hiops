@@ -9,14 +9,14 @@ import (
 	"net/http"
 	"testing"
 
+	"hiops/internal/flow"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// R-03: cancelling a workflow cancels the release its deploy step has in flight.
-// R-04: retrying a workflow re-sends only the nodes that failed.
-func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
-	ctx := context.Background()
+func newTwoNodeFlow(t *testing.T) (*sampleproduct.ClusterHarness, []string, []string, flow.FlowRunStartRequest) {
+	t.Helper()
+	ctx := t.Context()
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ids := make([]string, 2)
 	toks := make([]string, 2)
@@ -56,9 +56,58 @@ func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
 			}},
 		}},
 	}, http.StatusCreated, &tpl)
+	return h, ids, toks, flow.FlowRunStartRequest{Template: tpl.ID, Revision: tpl.Revision}
+}
+
+func TestManualFlowBindingsUseTargetSetPostgres(t *testing.T) {
+	h, ids, _, in := newTwoNodeFlow(t)
+	submit := func(key string, req flow.FlowRunStartRequest, want int) string {
+		t.Helper()
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs", req, map[string]string{"Idempotency-Key": key})
+		defer resp.Body.Close()
+		if resp.StatusCode != want {
+			body, _ := io.ReadAll(resp.Body)
+			t.Fatalf("%s got %d, want %d: %s", key, resp.StatusCode, want, body)
+		}
+		if want >= 400 {
+			return ""
+		}
+		var result struct{ ID string }
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.ID == "" {
+			t.Fatalf("missing run id: %v", err)
+		}
+		return result.ID
+	}
+	in.Bindings = map[string]flow.FlowScheduleBinding{"d1": {NodeIDs: []string{ids[1], ids[0]}}}
+	original := submit("two-nodes", in, 201)
+	in.Bindings["d1"] = flow.FlowScheduleBinding{NodeIDs: ids}
+	if again := submit("two-nodes", in, 200); again != original {
+		t.Fatal("different order created another workflow")
+	}
+	in.Bindings["d1"] = flow.FlowScheduleBinding{NodeIDs: []string{" " + ids[0] + " ", ids[1], ids[0]}}
+	if again := submit("two-nodes", in, 200); again != original {
+		t.Fatal("retried intent created another workflow")
+	}
+	in.Bindings["d1"] = flow.FlowScheduleBinding{NodeIDs: ids[:1]}
+	submit("two-nodes", in, 409)
+	in.Bindings["d1"] = flow.FlowScheduleBinding{}
+	submit("empty", in, 422)
+	in.Bindings = map[string]flow.FlowScheduleBinding{"missing": {NodeIDs: ids}}
+	submit("other-step", in, 422)
+	var count int
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM flow_runs WHERE environment_id=$1 AND template=$2`, h.EnvID, in.Template).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("created %d runs, want exactly one: %v", count, err)
+	}
+}
+
+// R-03: cancelling a workflow cancels the release its deploy step has in flight.
+// R-04: retrying a workflow re-sends only the nodes that failed.
+func TestFlowCancelStopsReleaseAndRetryOnlyFailedNodesPostgres(t *testing.T) {
+	ctx := context.Background()
+	h, ids, toks, request := newTwoNodeFlow(t)
 	flowSvc := h.Server.FlowService()
 	start := func() string {
-		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs", map[string]any{"template": tpl.ID, "revision": tpl.Revision},
+		resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs", request,
 			map[string]string{"Idempotency-Key": "run-" + store.UID()})
 		raw, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()

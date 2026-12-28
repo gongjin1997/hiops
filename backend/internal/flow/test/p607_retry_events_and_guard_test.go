@@ -372,7 +372,7 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 		t.Fatalf("encrypted config deploy step did not materialize plaintext into release: state=%s hasPlain=%v", stepState, strings.Contains(configContent, "MODE=encrypted-ok"))
 	}
 
-	// Also verify schedule creation & binding validation decrypt the same sealed config via validateScheduledTarget.
+	// Also verify schedule creation & binding validation decrypt the same sealed config via validateBoundTargets.
 	var sched flow.ScheduleRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/schedules", map[string]any{
 		"name":         "enc-cfg-schedule",
@@ -389,6 +389,59 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	if sched.ID == "" || sched.State != "active" {
 		t.Fatalf("expected active schedule with sealed config, got %+v", sched)
 	}
+
+	t.Run("manualBindingIntent", func(t *testing.T) {
+		headers := map[string]string{"Idempotency-Key": "bound-run-" + store.UID()}
+		const step = "deploy_enc"
+		start := func(binding string, artifact string, nodes []string, want int) string {
+			t.Helper()
+			resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/workflows/runs", map[string]any{
+				"template": tpl.ID, "revision": tpl.Revision,
+				"bindings": map[string]any{binding: map[string]any{"artifactId": artifact, "nodeIds": nodes}},
+			}, headers)
+			defer resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Fatalf("manual run = HTTP %d, want %d", resp.StatusCode, want)
+			}
+			if want >= 400 {
+				var envelope struct {
+					Error struct {
+						Details struct{ Fields []struct{ Field string } }
+					}
+				}
+				if want == http.StatusUnprocessableEntity {
+					if err := json.NewDecoder(resp.Body).Decode(&envelope); err != nil || len(envelope.Error.Details.Fields) != 1 || envelope.Error.Details.Fields[0].Field != "bindings."+binding {
+						t.Fatalf("bad binding path, got %+v, decode error %v", envelope, err)
+					}
+				}
+				return ""
+			}
+			var result struct{ ID string }
+			if err := json.NewDecoder(resp.Body).Decode(&result); err != nil || result.ID == "" {
+				t.Fatalf("missing workflow run id, error %v", err)
+			}
+			return result.ID
+		}
+		start("ghost", artID, []string{nodeOut.ID}, http.StatusUnprocessableEntity)
+		id := start(step, "  "+artID+" ", []string{" " + nodeOut.ID, "", nodeOut.ID}, http.StatusCreated)
+		replayed := start(step, artID, []string{nodeOut.ID}, http.StatusOK)
+		if replayed != id {
+			t.Fatalf("different run IDs on retry: %s, %s", id, replayed)
+		}
+		start(step, "different", []string{nodeOut.ID}, http.StatusConflict)
+		var stored flow.FlowTemplateSpec
+		var execution []byte
+		if err := h.DB.QueryRowContext(ctx, `SELECT execution_spec FROM flow_runs WHERE environment_id=$1 AND id=$2`, h.EnvID, id).Scan(&execution); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(execution, &stored); err != nil || len(stored.Steps) != 1 || stored.Steps[0].Release == nil {
+			t.Fatalf("missing execution spec, error %v", err)
+		}
+		input := stored.Steps[0].Release
+		if input.ArtifactID != artID || input.ConfigVersionID != verID || !slices.Equal(input.NodeIDs, []string{nodeOut.ID}) {
+			t.Fatal("run did not retain the normalized overrides and fixed config")
+		}
+	})
 }
 
 // TestScheduleCompletedRejectsUpdatePostgres verifies that PUT /schedules/{id}

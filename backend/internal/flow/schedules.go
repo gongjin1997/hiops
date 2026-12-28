@@ -390,7 +390,7 @@ func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, act
 	if err != nil {
 		return empty, err
 	}
-	if err := s.validateScheduledTarget(ctx, tx, project, spec); err != nil {
+	if err := s.validateBoundTargets(ctx, tx, project, spec, "templateId"); err != nil {
 		return empty, err
 	}
 	next := calendar.nextAfter(time.Time{})

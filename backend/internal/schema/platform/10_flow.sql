@@ -46,7 +46,7 @@ CREATE TABLE flow_steps (
  environment_id text,
  run_id text,
  key text,
- kind text NOT NULL,
+ kind text NOT NULL CHECK (kind IN ('deploy','delivery_plan','checkpoint')),
  state text NOT NULL CHECK (state IN ('pending','waiting','running','succeeded','failed','skipped')),
  release_id text UNIQUE REFERENCES release_records,
  started_at timestamptz,
