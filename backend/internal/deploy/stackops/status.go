@@ -44,12 +44,11 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
+	env, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := env.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		statusError(w, err)
@@ -150,12 +149,11 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	env, cleanup, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
+	env, err := s.OpenEnvScope(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	defer cleanup()
 	scope := s.scope(r, env.AppID, actor.ID, req.Confirm)
 	b, err := scope.Start(ctx, env.DB, req.Expected, req.Sequence)
 	if err != nil {

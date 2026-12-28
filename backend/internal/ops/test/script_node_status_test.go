@@ -81,7 +81,7 @@ func newStatusFixture(t *testing.T) *statusFixture {
 				return httpx.Actor{}, false
 			}
 			return httpx.Actor{ID: f.who, SubjectType: "user"}, true
-		}, OpenEnvScope: func(context.Context, string) (*sql.DB, string, func(), error) { return f.db, f.app, func() {}, nil }}
+		}, OpenEnvScope: func(context.Context, string) (*sql.DB, string, error) { return f.db, f.app, nil }}
 	a.RegisterRoutes(f.mux)
 	return f
 }

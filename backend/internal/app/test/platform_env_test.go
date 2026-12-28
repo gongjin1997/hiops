@@ -685,6 +685,19 @@ func environmentMeasurementDSN(t *testing.T, dsn, app string, path ...string) st
 func TestSharedEnvironmentSessionsDiscardDeadConnectionsAndClose(t *testing.T) {
 	s, probes := prepareEnvironmentSessionProbes(t, 2)
 	ctx := t.Context()
+	firstScope, err := s.OpenEnvironment(ctx, probes[0].scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range probes {
+		db, err := firstScope.OpenEnvironmentDB(ctx, p.scope)
+		if err != nil || db != p.db {
+			t.Fatalf("scope %s opened a second pool: %v", p.scope, err)
+		}
+	}
+	if _, err := firstScope.OpenEnvironment(ctx, ""); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("empty environment: %v", err)
+	}
 	const query = "SELECT pg_backend_pid(),value FROM environment_session_probe"
 	first, err := environmentMeasurementProbe(ctx, probes[0].db, query, probes[0].scope)
 	if err != nil {
@@ -719,6 +732,9 @@ func TestSharedEnvironmentSessionsDiscardDeadConnectionsAndClose(t *testing.T) {
 	}
 	if _, err := s.OpenEnvironment(ctx, probes[1].scope); !errors.Is(err, sql.ErrConnDone) {
 		t.Fatalf("closed root accepted a scope: %v", err)
+	}
+	if _, err := firstScope.OpenEnvironmentDB(ctx, probes[0].scope); !errors.Is(err, sql.ErrConnDone) {
+		t.Fatalf("child bypassed closed pool: %v", err)
 	}
 	if err := s.DB.PingContext(ctx); err != nil {
 		t.Fatal(err)

@@ -129,7 +129,7 @@ type API struct {
 	CredentialKey string
 	Routes        *httpx.RouteRegistry
 
-	EnvDB       func(ctx context.Context, project string) (*sql.DB, func(), error)
+	EnvDB       func(ctx context.Context, project string) (*sql.DB, error)
 	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
 }
 
@@ -188,13 +188,13 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 	}, a.handleListHistory)
 }
 
-func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*sql.DB, func(), bool) {
-	db, cleanup, err := a.EnvDB(r.Context(), project)
+func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*sql.DB, bool) {
+	db, err := a.EnvDB(r.Context(), project)
 	if err != nil {
 		httpx.Fail(w, http.StatusNotFound, "环境不存在或不可访问")
-		return nil, nil, false
+		return nil, false
 	}
-	return db, cleanup, true
+	return db, true
 }
 
 // Fetch one extra row so the UI can report a truncated list.
@@ -227,11 +227,10 @@ func (a API) parameterList(kind string) http.HandlerFunc {
 			return
 		}
 		project := r.PathValue("environment")
-		db, cleanup, ok := a.openEnv(w, r, project)
+		db, ok := a.openEnv(w, r, project)
 		if !ok {
 			return
 		}
-		defer cleanup()
 
 		query := r.URL.Query()
 		owner := "appid"
@@ -305,11 +304,10 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 		}
 		project := r.PathValue("environment")
 		id := strings.TrimSpace(r.PathValue("id"))
-		db, cleanup, ok := a.openEnv(w, r, project)
+		db, ok := a.openEnv(w, r, project)
 		if !ok {
 			return
 		}
-		defer cleanup()
 
 		const columns = `appid,coalesce(mapping,''),key_name,coalesce(key_value,''),coalesce(encrypt_tag,'')`
 		const from = ` FROM delivery_parameter_versions WHERE id=$1 AND parameter_type=$2 AND version_tag='last' AND appid IN ($3,'ALL')`

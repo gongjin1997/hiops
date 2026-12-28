@@ -108,8 +108,8 @@ func setup(t *testing.T) *fixture {
 	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, LegacyProject: func() string { return "main" },
 		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
-		OpenEnvScope: func(context.Context, string) (stackops.EnvScope, func(), error) {
-			return stackops.EnvScope{DB: f.db, AppID: "app-demo", Service: f.svc}, func() {}, nil
+		OpenEnvScope: func(context.Context, string) (stackops.EnvScope, error) {
+			return stackops.EnvScope{DB: f.db, AppID: "app-demo", Service: f.svc}, nil
 		}, RunNodeServiceCheck: f.intercept}
 	f.svc.RegisterRoutes(f.mux)
 	rev := sampleproduct.SaveTemplate(t, f.db, demoTemplate("v1")).Revision

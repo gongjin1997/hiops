@@ -52,7 +52,7 @@ type APIService struct {
 	Routes *httpx.RouteRegistry
 
 	ProjectAuth        func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope       func(ctx context.Context, project string) (EnvScope, func(), error)
+	OpenEnvScope       func(ctx context.Context, project string) (EnvScope, error)
 	ReadOutboundPolicy func(ctx context.Context) (outbound.Policy, error)
 	AuditPlatformEvent func(ctx context.Context, project, actor, action, target string) error
 }
@@ -129,12 +129,11 @@ func (s APIService) listAPICallRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("environment")
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -168,12 +167,11 @@ func (s APIService) createAPICallRule(w http.ResponseWriter, r *http.Request) {
 		writeAPICallRuleError(w, r, "check api call rule outbound policy", "读取出站安全策略失败，请稍后重试或联系管理员", err)
 		return
 	}
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -213,12 +211,11 @@ func (s APIService) updateAPICallRule(w http.ResponseWriter, r *http.Request) {
 		writeAPICallRuleError(w, r, "check api call rule outbound policy", "读取出站安全策略失败，请稍后重试或联系管理员", err)
 		return
 	}
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -245,12 +242,11 @@ func (s APIService) deleteAPICallRule(w http.ResponseWriter, r *http.Request) {
 	}
 	project := r.PathValue("environment")
 	ruleID := strings.TrimSpace(r.PathValue("ruleId"))
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)

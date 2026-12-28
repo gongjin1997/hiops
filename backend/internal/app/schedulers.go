@@ -102,11 +102,7 @@ func (s *Server) targetEnvironment(ctx context.Context, envID string) (*Server, 
 	if envID == s.LegacyProject() && s.options.EnvironmentDSN == "" {
 		return s, nil
 	}
-	scope, err := s.legacyEnvironment(ctx, envID)
-	if err != nil {
-		return nil, err
-	}
-	return scope.server, nil
+	return s.OpenEnvironment(ctx, envID)
 }
 
 // RunSchedulers starts the unified database-backed scheduler (方案 3.8, P4-16)

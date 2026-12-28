@@ -51,7 +51,7 @@ type ScriptRegistryAPI struct {
 	Routes *httpx.RouteRegistry
 
 	ProjectAuth  func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope func(ctx context.Context, project string) (*sql.DB, string, func(), error)
+	OpenEnvScope func(ctx context.Context, project string) (*sql.DB, string, error)
 }
 
 type ScriptList struct {
@@ -78,12 +78,11 @@ func (a ScriptRegistryAPI) listOpsScripts(w http.ResponseWriter, r *http.Request
 		return
 	}
 	project := r.PathValue("environment")
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
+	db, appID, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "查询脚本列表失败")
@@ -104,12 +103,11 @@ func (a ScriptRegistryAPI) getOpsScript(w http.ResponseWriter, r *http.Request) 
 	}
 	project := r.PathValue("environment")
 	scriptID := strings.TrimSpace(r.PathValue("scriptId"))
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
+	db, appID, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "查询脚本详情失败")
@@ -139,12 +137,11 @@ func (a ScriptRegistryAPI) createOpsScript(w http.ResponseWriter, r *http.Reques
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
+	db, appID, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "创建脚本失败")
@@ -183,12 +180,11 @@ func (a ScriptRegistryAPI) updateOpsScript(w http.ResponseWriter, r *http.Reques
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
+	db, appID, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "更新脚本失败")
@@ -231,12 +227,11 @@ func (a ScriptRegistryAPI) runOpsScriptTransition(
 	if r.Body != nil {
 		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&body)
 	}
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
+	db, appID, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "脚本状态变更失败")
@@ -269,12 +264,11 @@ func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Requ
 		httpx.Fail(w, http.StatusBadRequest, "预检请求格式无效")
 		return
 	}
-	db, appID, cleanup, err := a.OpenEnvScope(r.Context(), project)
+	db, appID, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.Fail(w, http.StatusInternalServerError, "执行脚本预检失败")

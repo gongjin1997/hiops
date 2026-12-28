@@ -56,7 +56,7 @@ func TestParameterHistoryCanceledAfterCommitPostgres(t *testing.T) {
 	envDB := h.EnvDB()
 	api := parameter.API{
 		ControlDB: h.DB, Routes: httpx.NewRouteRegistry(nil),
-		EnvDB: func(context.Context, string) (*sql.DB, func(), error) { return envDB, func() {}, nil },
+		EnvDB: func(context.Context, string) (*sql.DB, error) { return envDB, nil },
 		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "demo", Username: "demo", SubjectType: "user"}, true
 		},

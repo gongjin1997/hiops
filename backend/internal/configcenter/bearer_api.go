@@ -30,7 +30,7 @@ type BearerFetchAPI struct {
 
 	ReadPermission string
 	ProjectAuth    func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvScope   func(ctx context.Context, project string) (BearerFetchScope, func(), error)
+	OpenEnvScope   func(ctx context.Context, project string) (BearerFetchScope, error)
 }
 
 func (a BearerFetchAPI) RegisterRoutes(m *http.ServeMux) {
@@ -59,12 +59,11 @@ func (a BearerFetchAPI) handleFetchConfigFiles(w http.ResponseWriter, r *http.Re
 		httpx.Fail(w, http.StatusUnprocessableEntity, "缺少配置分组参数 group")
 		return
 	}
-	scoped, cleanup, err := a.OpenEnvScope(r.Context(), project)
+	scoped, err := a.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	if scoped.CredentialKey == "" {
 		httpx.Fail(w, http.StatusServiceUnavailable, "配置文件解密密钥未配置")
 		return

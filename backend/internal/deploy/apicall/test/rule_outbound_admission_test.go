@@ -159,9 +159,9 @@ func TestP608F4OutboundPolicyReadFailureIsFailClosedAndSanitized(t *testing.T) {
 		ReadOutboundPolicy: func(context.Context) (outbound.Policy, error) {
 			return outbound.Policy{}, errors.New("pq: " + apiCallSQLCanary)
 		},
-		OpenEnvScope: func(context.Context, string) (apicall.EnvScope, func(), error) {
+		OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
 			t.Fatal("OpenEnvScope must not be called when ReadOutboundPolicy fails")
-			return apicall.EnvScope{}, func() {}, nil
+			return apicall.EnvScope{}, nil
 		},
 	}
 	svc.RegisterRoutes(mux)

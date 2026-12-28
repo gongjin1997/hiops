@@ -135,12 +135,11 @@ func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
 		return
 	}
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -171,12 +170,11 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &body, 2<<20) {
 		return
 	}
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -226,12 +224,11 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
+	scoped, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := scoped.DB.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)

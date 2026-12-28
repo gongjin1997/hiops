@@ -344,7 +344,7 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 func RegisterCandidates(
 	reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
-	open func(context.Context, string) (*sql.DB, string, func(), error),
+	open func(context.Context, string) (*sql.DB, string, error),
 ) {
 	spec := httpx.RouteSpec{
 		Method:      http.MethodGet,
@@ -364,10 +364,7 @@ func RegisterCandidates(
 		}
 		ctx := r.Context()
 		envID := r.PathValue("environment")
-		db, appID, cleanup, err := open(ctx, envID)
-		if cleanup != nil {
-			defer cleanup()
-		}
+		db, appID, err := open(ctx, envID)
 		if err != nil {
 			httpx.RespondReleaseError(w, err)
 			return

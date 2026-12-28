@@ -142,11 +142,10 @@ func (a API) parameterWrite(kind string, batch bool) http.HandlerFunc {
 			httpx.Fail(w, http.StatusNotFound, "参数不存在")
 			return
 		}
-		db, cleanup, ok := a.openEnv(w, r, project)
+		db, ok := a.openEnv(w, r, project)
 		if !ok {
 			return
 		}
-		defer cleanup()
 		tx, err := db.BeginTx(r.Context(), nil)
 		if err != nil {
 			httpx.InternalError(w, err)

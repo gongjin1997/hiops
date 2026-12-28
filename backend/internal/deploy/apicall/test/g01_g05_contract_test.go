@@ -176,9 +176,9 @@ func TestAPICallG05FieldErrorsAndHTTPValidation(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
 		},
-		OpenEnvScope: func(ctx context.Context, project string) (apicall.EnvScope, func(), error) {
+		OpenEnvScope: func(ctx context.Context, project string) (apicall.EnvScope, error) {
 			t.Fatalf("OpenEnvScope should not be called on invalid form input")
-			return apicall.EnvScope{}, func() {}, nil
+			return apicall.EnvScope{}, nil
 		},
 	}
 	svc.RegisterRoutes(mux)

@@ -14,27 +14,27 @@ import (
 	"hiops/internal/store"
 )
 
-type legacyEnvironment struct {
-	db     *sql.DB
-	server *Server
-}
-
 // The platform owns identities, node receipts and installation-wide settings.
 // Business documents are read from the current server's environment database.
 func (s *Server) platformServer() *Server {
-	if s.legacyRoot != nil {
-		return s.legacyRoot
+	if s.platform != nil {
+		return s.platform
 	}
 	return s
 }
 
 type environmentOpen struct {
 	done  chan struct{}
-	scope *legacyEnvironment
+	scope *Server
 	err   error
 }
 
-func (s *Server) legacyEnvironment(ctx context.Context, id string) (*legacyEnvironment, error) {
+// OpenEnvironment 由平台统一缓存环境服务。即使从子服务打开环境，也使用同一份连接池。
+func (s *Server) OpenEnvironment(ctx context.Context, id string) (*Server, error) {
+	s = s.platformServer()
+	if id == "" {
+		return nil, sql.ErrNoRows
+	}
 	for ctx.Err() == nil {
 		s.scopeMu.Lock()
 		if s.scopesClosed {
@@ -64,7 +64,7 @@ func (s *Server) legacyEnvironment(ctx context.Context, id string) (*legacyEnvir
 		opening := &environmentOpen{done: make(chan struct{})}
 		s.openingScopes[id] = opening
 		s.scopeMu.Unlock()
-		opening.scope, opening.err = s.openLegacyEnvironment(ctx, id)
+		opening.scope, opening.err = s.openEnvironment(ctx, id)
 		if opening.err != nil && ctx.Err() != nil {
 			opening.err = ctx.Err()
 		}
@@ -72,13 +72,13 @@ func (s *Server) legacyEnvironment(ctx context.Context, id string) (*legacyEnvir
 		if s.scopesClosed && opening.err == nil {
 			rejected := opening.scope
 			s.scopeMu.Unlock()
-			_ = rejected.db.Close()
+			_ = rejected.DB.Close()
 			s.scopeMu.Lock()
 			opening.scope, opening.err = nil, sql.ErrConnDone
 		}
 		if opening.err == nil {
 			if s.scopes == nil {
-				s.scopes = make(map[string]*legacyEnvironment)
+				s.scopes = make(map[string]*Server)
 			}
 			s.scopes[id] = opening.scope
 		}
@@ -104,7 +104,7 @@ func (s *Server) Close() error {
 	s.scopeMu.Unlock()
 	err := s.environmentConnections.Close()
 	for _, scope := range scopes {
-		err = errors.Join(err, scope.db.Close())
+		err = errors.Join(err, scope.DB.Close())
 	}
 	for _, open := range pending {
 		<-open.done
@@ -114,7 +114,7 @@ func (s *Server) Close() error {
 
 // PostgreSQL still serializes schema creation by namespace between processes.
 // In this process only the opener uses a database connection or builds handlers.
-func (s *Server) openLegacyEnvironment(ctx context.Context, id string) (*legacyEnvironment, error) {
+func (s *Server) openEnvironment(ctx context.Context, id string) (*Server, error) {
 	if s.options.EnvironmentDSN == "" {
 		return nil, errors.New("环境数据连接未设置")
 	}
@@ -136,25 +136,21 @@ func (s *Server) openLegacyEnvironment(ctx context.Context, id string) (*legacyE
 		return nil, err
 	}
 	child := &Server{
-		DB:         db,
-		options:    s.environmentOptions(id),
-		legacyRoot: s,
+		DB:       db,
+		options:  s.environmentOptions(id),
+		platform: s,
 	}
 	child.bindDeliveryLibrary()
-	return &legacyEnvironment{db: db, server: child}, nil
+	return child, nil
 }
 
 // installedServer resolves the scoped *Server for the installed environment when
 // a per-environment operation is invoked directly on the root control-plane Server.
 func (s *Server) installedServer(ctx context.Context) (*Server, error) {
-	if s.legacyRoot != nil || s.options.EnvironmentDSN == "" {
+	if s.platform != nil || s.options.EnvironmentDSN == "" {
 		return s, nil
 	}
-	scope, err := s.legacyEnvironment(ctx, s.LegacyProject())
-	if err != nil {
-		return nil, err
-	}
-	return scope.server, nil
+	return s.OpenEnvironment(ctx, s.LegacyProject())
 }
 
 // Bind external capabilities only to the environment that owns them.

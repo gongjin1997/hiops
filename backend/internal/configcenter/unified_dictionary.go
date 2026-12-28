@@ -84,15 +84,8 @@ type DictionaryWorkbookUpload struct {
 
 type UnifiedDictionaryService struct {
 	ControlDB   *sql.DB
-	EnvDB       func(ctx context.Context, project string) (*sql.DB, func(), error)
+	EnvDB       func(ctx context.Context, project string) (*sql.DB, error)
 	ProjectAuth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-}
-
-func (s UnifiedDictionaryService) envDB(ctx context.Context, project string) (*sql.DB, func(), error) {
-	if s.EnvDB != nil {
-		return s.EnvDB(ctx, project)
-	}
-	return s.ControlDB, func() {}, nil
 }
 
 func validDictionaryNamespace(ns string) bool {
@@ -142,12 +135,11 @@ func (s UnifiedDictionaryService) List(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("environment")
-	db, cleanup, err := s.envDB(r.Context(), project)
+	db, err := s.EnvDB(r.Context(), project)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	defer cleanup()
 	limit, ok := httpx.ReadLimit(w, r, 100, 500)
 	if !ok {
 		return
@@ -329,12 +321,11 @@ func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request)
 		in.Value = in.ExtValue1
 	}
 
-	db, cleanup, err := s.envDB(r.Context(), project)
+	db, err := s.EnvDB(r.Context(), project)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -419,12 +410,11 @@ func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	db, cleanup, err := s.envDB(r.Context(), project)
+	db, err := s.EnvDB(r.Context(), project)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -561,12 +551,11 @@ func (s UnifiedDictionaryService) Delete(w http.ResponseWriter, r *http.Request)
 	project := r.PathValue("environment")
 	idParam := strings.TrimSpace(r.PathValue("id"))
 
-	db, cleanup, err := s.envDB(r.Context(), project)
+	db, err := s.EnvDB(r.Context(), project)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -650,12 +639,11 @@ func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx := r.Context()
-	db, cleanup, err := s.envDB(ctx, r.PathValue("environment"))
+	db, err := s.EnvDB(ctx, r.PathValue("environment"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	defer cleanup()
 	rows, err := db.QueryContext(ctx, `SELECT `+unifiedDictSelectCols+` FROM config_dictionaries WHERE namespace=$1 ORDER BY order_num DESC NULLS LAST,created_at DESC,dic_id`, ns)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -738,12 +726,11 @@ func (s UnifiedDictionaryService) Import(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ctx, project := r.Context(), r.PathValue("environment")
-	db, cleanup, err := s.envDB(ctx, project)
+	db, err := s.EnvDB(ctx, project)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	defer cleanup()
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		httpx.InternalError(w, err)

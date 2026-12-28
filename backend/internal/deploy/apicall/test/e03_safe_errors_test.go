@@ -136,9 +136,9 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 			ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 				return httpx.Actor{ID: "admin", IsAdmin: true}, true
 			},
-			OpenEnvScope: func(context.Context, string) (apicall.EnvScope, func(), error) {
+			OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
 				t.Fatal("OpenEnvScope must not be called for invalid prefix")
-				return apicall.EnvScope{}, func() {}, nil
+				return apicall.EnvScope{}, nil
 			},
 		}
 		svc.RegisterRoutes(mux)
@@ -310,8 +310,8 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 				ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 					return httpx.Actor{ID: "admin", IsAdmin: true}, true
 				},
-				OpenEnvScope: func(context.Context, string) (apicall.EnvScope, func(), error) {
-					return apicall.EnvScope{DB: db, AppID: "main", CredentialKey: tc.credKey}, func() {}, nil
+				OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
+					return apicall.EnvScope{DB: db, AppID: "main", CredentialKey: tc.credKey}, nil
 				},
 				AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 			}
@@ -378,9 +378,9 @@ func TestAPICallSafeErrorsOffline(t *testing.T) {
 				httpx.Fail(w, http.StatusForbidden, "权限不足")
 				return httpx.Actor{}, false
 			},
-			OpenEnvScope: func(context.Context, string) (apicall.EnvScope, func(), error) {
+			OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
 				t.Fatal("OpenEnvScope must not be called when unauthorized")
-				return apicall.EnvScope{}, func() {}, nil
+				return apicall.EnvScope{}, nil
 			},
 		}
 		svc.RegisterRoutes(mux)
@@ -424,8 +424,8 @@ func TestAPICallCRUDAndErrorsPostgres(t *testing.T) {
 		ProjectAuth: func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin-pg", IsAdmin: true}, true
 		},
-		OpenEnvScope: func(context.Context, string) (apicall.EnvScope, func(), error) {
-			return apicall.EnvScope{DB: db, AppID: "app-pg", CredentialKey: credKey}, func() {}, nil
+		OpenEnvScope: func(context.Context, string) (apicall.EnvScope, error) {
+			return apicall.EnvScope{DB: db, AppID: "app-pg", CredentialKey: credKey}, nil
 		},
 		AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
 	}
