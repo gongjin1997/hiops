@@ -109,11 +109,11 @@ func assertGatewayRulesDocContracts(t *testing.T, label string, doc openapi.Docu
 	}
 
 	ruleProps := checkSchema("NativeRuleInput", []string{
-		"name", "service", "upstreamAlias", "routerId", "routerUrl", "appId", "appKey",
-		"method", "path", "targetUrl", "queryKeys", "strictQueryKeys", "uriVariables", "parameters",
+		"name", "service", "routerId", "appId", "appKey",
+		"method", "path", "queryKeys", "strictQueryKeys", "parameters",
 		"description", "isLimit", "perMinute", "perHour", "perDay", "needAuthorize",
 		"enabled", "default", "revision",
-	}, []string{"name", "method"})
+	}, []string{"name", "method", "path"})
 	if fmt.Sprint(ruleProps["method"].(map[string]any)["enum"]) != "[GET POST PUT DELETE PATCH HEAD]" {
 		t.Fatalf("%s: NativeRuleInput.method enum = %v", label, ruleProps["method"].(map[string]any)["enum"])
 	}
@@ -187,11 +187,11 @@ func TestGatewayRulesManageOpenAPIOfflineAndRuntimeContracts(t *testing.T) {
 	assertGatewayRulesDocContracts(t, "runtime-rules3", runtimeDoc)
 }
 
-// TestGatewayRulesManageG05AndCompatPG16 verifies single/multi-field/nested validation,
+// TestGatewayRulesManagementPG16 verifies single/multi-field/nested validation,
 // secret non-echo, zero DB writes on rejection, 403 protected-header preservation,
 // list/detail read-back, and RuleAuth validation across POST /rules, PUT /rules/{id},
 // and PUT /rules/{id}/auth on isolated PG16.
-func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
+func TestGatewayRulesManagementPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	upstreamSrv, hostPort := newLoopbackHTTPSUpstream(t)
 	db := h.EnvDB()
@@ -261,7 +261,6 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		"method": ["GET"],
 		"service": 123,
 		"queryKeys": ["validKey", {"bad": "NestedRuleSec2"}, "bad key!"],
-		"uriVariables": ["not-an-object"],
 		"parameters": [
 			"not-an-object",
 			{"type": "query", "targetIn": "query", "source": {"s": "NestedRuleSec3"}, "target": "region", "extraNested": "NestedRuleSec4"}
@@ -274,26 +273,25 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 	assertG05Fields(t, status, raw, nestedSecrets,
 		"name", "method", "service",
 		"queryKeys[1]", "queryKeys[2]",
-		"uriVariables",
 		"parameters[0]", "parameters[1].source", "parameters[1].extraNested",
 		"perMinute", "enabled", "authAppIds", "extraTop",
 	)
 
 	// Duplicate top-level key and duplicate nested parameter key.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, `{"name":"dup1","name":"dup2","service":"orders-api","method":"GET","path":"/v1/ok","perMinute":10,"enabled":true,"parameters":[{"type":"query","type":"header","targetIn": "query", "targetIn":"header","source":"a","target":"b"}]}`)
-	assertG05Fields(t, status, raw, nil, "name", "parameters[0].type")
+	assertG05Fields(t, status, raw, nil, "name", "parameters[0].type", "parameters[0].targetIn")
 
-	// DB reference checks: disabled upstream (via upstreamAlias) AND nonexistent routerId returned together in 422!
+	// Report both missing references in a single response.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
-		"name":          "缺失引用规则",
-		"upstreamAlias": "disabled-api",
-		"routerId":      "no-such-router-id",
-		"method":        "GET",
-		"path":          "/v1/ref-check",
-		"perMinute":     100,
-		"enabled":       true,
+		"name":      "缺失引用规则",
+		"service":   "disabled-api",
+		"routerId":  "no-such-router-id",
+		"method":    "GET",
+		"path":      "/v1/ref-check",
+		"perMinute": 100,
+		"enabled":   true,
 	})
-	assertG05Fields(t, status, raw, nil, "upstreamAlias", "routerId")
+	assertG05Fields(t, status, raw, nil, "service", "routerId")
 
 	// Protected header parameter MUST preserve 403 Forbidden (security invariant!).
 	status, _ = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
@@ -322,9 +320,10 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("invalid rule creates must write 0 rows, got %d", countRules())
 	}
 
-	// 2. Valid POST /rules (via service, via routerId, via svc:// targetUrl) + GET list & detail read-back.
+	// Rules are addressed by a fixed path and an upstream or registered router.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
 		"name":            "订单查询接口",
+		"appKey":          "orders-list",
 		"service":         "orders-api",
 		"method":          "GET",
 		"path":            "/v1/orders",
@@ -349,21 +348,18 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("unexpected POST rule result: %s (err=%v)", string(raw), err)
 	}
 
-	// Compat: create via targetUrl="svc://orders-api/v1/compat" without explicit service/path.
+	// An external key identifies just one rule in this environment.
+	h.API(http.MethodPost, rulesPath, map[string]any{"name": "订单重名键", "appKey": "orders-list", "service": "orders-api", "method": "GET", "path": "/other", "isLimit": false}, http.StatusConflict, nil)
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
-		"name":      "旧目标串兼容规则",
-		"targetUrl": "svc://orders-api/v1/compat",
-		"method":    "POST",
-		"isLimit":   false,
-		"enabled":   true,
+		"name": "字段检查", "routerId": seededRouter.ID, "method": "GET", "isLimit": false,
+		"upstreamAlias": "orders-api", "routerUrl": "retired", "targetUrl": "retired", "uriVariables": map[string]any{},
 	})
-	if status != http.StatusOK {
-		t.Fatalf("POST svc:// compat rule HTTP %d: %s", status, string(raw))
-	}
-	var saved2 gateway.RuleSaveResult
-	_ = json.Unmarshal(raw, &saved2)
+	assertG05Fields(t, status, raw, nil, "upstreamAlias", "routerUrl", "targetUrl", "uriVariables", "path")
+	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
+		"name": "路径检查", "routerId": seededRouter.ID, "path": "/v1/{city", "method": "GET", "isLimit": false,
+	})
+	assertG05Fields(t, status, raw, nil, "path")
 
-	// Compat: create via routerId only.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
 		"name":      "路由绑定规则",
 		"routerId":  seededRouter.ID,
@@ -385,9 +381,14 @@ func TestGatewayRulesManageG05AndCompatPG16(t *testing.T) {
 		Items []gateway.UnifiedRuleView `json:"items"`
 		Total int                       `json:"total"`
 	}
-	if err := json.Unmarshal(raw, &ruleList); err != nil || ruleList.Total != 3 {
+	if err := json.Unmarshal(raw, &ruleList); err != nil || ruleList.Total != 2 {
 		t.Fatalf("GET rules list mismatch: total=%d err=%v", ruleList.Total, err)
 	}
+	h.API(http.MethodGet, rulesPath+"?service=orders-api", nil, http.StatusOK, &ruleList)
+	if ruleList.Total != 1 || len(ruleList.Items) != 1 || ruleList.Items[0].ID != saved1.ID || ruleList.Items[0].Service != "orders-api" || !slices.Equal(ruleList.Items[0].QueryKeys, []string{"city", "status"}) {
+		t.Fatal("service filter or query keys changed")
+	}
+
 	status, raw = doHarnessJSON(t, h, http.MethodGet, rulesPath+"/"+saved1.ID, nil)
 	if status != http.StatusOK {
 		t.Fatalf("GET rule detail HTTP %d: %s", status, string(raw))

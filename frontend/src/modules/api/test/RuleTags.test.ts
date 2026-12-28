@@ -12,7 +12,7 @@ const rule: GatewayRule = {
   queryKeys: ['blue'],
   method: 'GET',
   path: '/blue',
-  upstreamAlias: 'blue',
+  service: 'blue',
   isLimit: false,
   perMinute: 0,
   perHour: 0,

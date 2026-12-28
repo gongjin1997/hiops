@@ -46,7 +46,7 @@ function mountList(
             appId: 'orders-app',
             method: 'GET',
             path: '/orders/status',
-            upstreamAlias: 'orders-svc',
+            service: 'orders-svc',
             enabled: true,
             default: false,
             isLimit: true,

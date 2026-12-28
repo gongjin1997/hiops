@@ -52,21 +52,6 @@ type Store struct{ db database }
 // WithTx lets callers commit unified gateway mutations inside an existing transaction.
 func WithTx(tx *sql.Tx) *Store { return &Store{db: tx} }
 
-func parseSvcURL(raw string) (alias, fixedPath string) {
-	if !strings.HasPrefix(raw, "svc://") {
-		return "", ""
-	}
-	rest := strings.TrimPrefix(raw, "svc://")
-	a, p, found := strings.Cut(rest, "/")
-	if !gatewaySlug.MatchString(a) {
-		return "", ""
-	}
-	if found {
-		return a, "/" + p
-	}
-	return a, "/"
-}
-
 // SaveRequestData persists a request preview record into the unified gateway_calls table.
 func (s *Store) SaveRequestData(ctx context.Context, row RequestData) (string, error) {
 	if !hasText(row.DataID) {

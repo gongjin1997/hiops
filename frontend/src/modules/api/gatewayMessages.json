@@ -59,8 +59,8 @@
   "remove": "删除第 {n} 行",
   "protectedHeader": "受保护请求头不能参与转发",
   "forbiddenHeader": "请求头不能参与转发",
-  "revision": "规则不存在或修订已变化",
-  "duplicate": "名称、别名或默认规则发生冲突",
+  "revision": "接口已更新或删除，请刷新后重试",
+  "duplicate": "名称、别名、外部接口键或默认规则发生冲突",
   "badInput": "提交的配置未通过校验，请核对填写的内容。",
   "defaultDisabled": "停用状态的接口规则不能设为默认规则",
   "validation": [

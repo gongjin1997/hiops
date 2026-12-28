@@ -70,13 +70,12 @@ func validateUpstreamInput(ctx context.Context, in UpstreamInput) (UpstreamInput
 	return clean, nil
 }
 
-// ResolveUpstreams merges enabled DB-registered gateway_upstreams with transitional
-// fallback aliases. DB records take precedence over transitional aliases (including
-// explicitly disabling an alias when enabled=false in DB).
-func ResolveUpstreams(ctx context.Context, db database, fallback map[string]*url.URL) (map[string]*ResolvedUpstream, error) {
-	resolved := make(map[string]*ResolvedUpstream, len(fallback))
+// Environment rows override defaults, including explicit disablement.
+// Requests with an alias need just one registration, regardless of environment size.
+func resolveUpstreams(ctx context.Context, db database, fallback map[string]*url.URL, service string) (map[string]*ResolvedUpstream, error) {
+	resolved := make(map[string]*ResolvedUpstream)
 	for alias, u := range fallback {
-		if u == nil {
+		if u == nil || service != "" && service != alias {
 			continue
 		}
 		cp := *u
@@ -85,16 +84,16 @@ func ResolveUpstreams(ctx context.Context, db database, fallback map[string]*url
 			Timeout: time.Duration(defaultUpstreamTimeoutMs) * time.Millisecond,
 		}
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id, alias, name, base_url, timeout_ms, health_check_path, enabled FROM gateway_upstreams ORDER BY alias`)
+	rows, err := db.QueryContext(ctx, `SELECT alias,base_url,timeout_ms,enabled FROM gateway_upstreams WHERE $1='' OR alias=$1`, service)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id, alias, name, baseURL, healthPath string
+		var alias, baseURL string
 		var timeoutMs int
 		var enabled bool
-		if err := rows.Scan(&id, &alias, &name, &baseURL, &timeoutMs, &healthPath, &enabled); err != nil {
+		if err := rows.Scan(&alias, &baseURL, &timeoutMs, &enabled); err != nil {
 			return nil, err
 		}
 		if !enabled {
@@ -116,8 +115,7 @@ func ResolveUpstreams(ctx context.Context, db database, fallback map[string]*url
 	return resolved, rows.Err()
 }
 
-// ListUpstreams returns all persisted upstreams in gateway_upstreams plus any active
-// transitional fallback aliases not shadowed by a DB entry.
+// ListUpstreams includes any active defaults without an environment override.
 func (s *Store) ListUpstreams(ctx context.Context, fallback map[string]*url.URL) ([]Upstream, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, environment_id, alias, name, base_url, timeout_ms, health_check_path, description, enabled, created_by, updated_by, created_at, updated_at
 FROM gateway_upstreams ORDER BY alias, id`)
@@ -245,7 +243,7 @@ func (s *Store) DeleteUpstream(ctx context.Context, id string) error {
 		return err
 	}
 	var refs int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM gateway_rules WHERE rule_kind='api' AND (upstream_alias=$1 OR target_url LIKE 'svc://' || $1 || '/%' OR target_url = 'svc://' || $1)`, alias).Scan(&refs); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM gateway_rules WHERE rule_kind='api' AND upstream_alias=$1`, alias).Scan(&refs); err != nil {
 		return err
 	}
 	if refs > 0 {

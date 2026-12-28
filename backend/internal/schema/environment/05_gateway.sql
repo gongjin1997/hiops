@@ -28,16 +28,13 @@ CREATE TABLE gateway_rules (
  app_key text NOT NULL DEFAULT '',
  upstream_alias text NOT NULL DEFAULT '',
  router_id text NOT NULL DEFAULT '',
- router_url text NOT NULL DEFAULT '',
  url_type text NOT NULL DEFAULT '',
  domain_name text NOT NULL DEFAULT '',
  method text NOT NULL DEFAULT 'GET',
- target_url text NOT NULL DEFAULT '',
  fixed_path text NOT NULL DEFAULT '',
- query_keys jsonb NOT NULL DEFAULT '[]',
+ query_keys text[] NOT NULL DEFAULT '{}' CHECK (cardinality(query_keys) <= 32),
  strict_query_keys boolean NOT NULL DEFAULT false,
- uri_variables jsonb NOT NULL DEFAULT '{}',
- parameters jsonb NOT NULL DEFAULT '[]',
+ parameters jsonb NOT NULL DEFAULT '[]' CHECK(jsonb_typeof(parameters)='array' AND jsonb_array_length(parameters)<=128),
  description text NOT NULL DEFAULT '',
  is_limit boolean NOT NULL DEFAULT false,
  per_minute integer NOT NULL DEFAULT 0,
@@ -55,7 +52,8 @@ CREATE TABLE gateway_rules (
  tags text[] NOT NULL DEFAULT '{}'
 );
 CREATE UNIQUE INDEX ON gateway_rules (rule_kind, name) WHERE name <> '';
-CREATE INDEX ON gateway_rules (app_key) WHERE app_key <> '';
+CREATE UNIQUE INDEX ON gateway_rules (app_key) WHERE rule_kind='api' AND app_key <> '';
+CREATE INDEX ON gateway_rules (upstream_alias) WHERE rule_kind='api' AND upstream_alias <> '';
 CREATE UNIQUE INDEX ON gateway_rules (rule_kind) WHERE is_default = true;
 CREATE INDEX ON gateway_rules (router_id) WHERE router_id <> '';
 

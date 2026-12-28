@@ -2284,20 +2284,16 @@ export interface NativeRuleInput {
   name: string;
   needAuthorize?: boolean;
   parameters?: Parameter[];
-  path?: string;
+  path: string;
   perDay?: number;
   perHour?: number;
   perMinute?: number;
   queryKeys?: string[];
   revision?: number;
   routerId?: string;
-  routerUrl?: string;
   service?: string;
   strictQueryKeys?: boolean;
   tags?: string[];
-  targetUrl?: string;
-  upstreamAlias?: string;
-  uriVariables?: Record<string, unknown>;
 }
 
 export interface NavigationItem {

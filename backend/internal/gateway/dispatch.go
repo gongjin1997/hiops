@@ -2,14 +2,14 @@ package gateway
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
-	"fmt"
+	"errors"
 	"hiops/internal/httpx"
 	"hiops/internal/recordformat"
 	"net/http"
 	"net/url"
 	"path"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -95,26 +95,6 @@ func applyParameters(r *http.Request, headers http.Header, params url.Values, bo
 	return body, nil
 }
 
-func substituteURIVariables(r *http.Request, u *url.URL, vars map[string]any) error {
-	for _, token := range uriField.FindAllString(u.Path, -1) {
-		name := strings.Trim(token, "{}")
-		value := ""
-		if v, ok := vars[name]; ok {
-			value = fmt.Sprint(v)
-		}
-		if value == "" && !forbiddenOutbound(name) {
-			value = r.Header.Get(name)
-		}
-		if value == "" || strings.ContainsAny(value, "/?#\\") || value == "." || value == ".." {
-			return dispatchError{400, "缺少或无效的路由变量 " + name}
-		}
-		u.Path = strings.ReplaceAll(u.Path, token, value)
-	}
-	return nil
-}
-
-var uriField = regexp.MustCompile(`\{[A-Za-z0-9_.-]+\}`)
-
 func forbiddenOutbound(name string) bool {
 	switch strings.ToLower(name) {
 	case "authorization", "proxy-authorization", "cookie", "set-cookie", "host", "connection", "content-length", "transfer-encoding", "appid", "userid", "runtime", "appkey", "x-forwarded-for", "forwarded":
@@ -137,114 +117,81 @@ func dispatchHeader(h http.Header, name, value string) error {
 	return nil
 }
 
-func resolveTargetURL(ctx context.Context, db database, fallback map[string]*url.URL, raw, upstreamAlias string) (*url.URL, time.Duration, error) {
-	parsed, err := url.Parse(raw)
-	if err != nil || raw == "" || parsed.User != nil || parsed.Fragment != "" {
-		return nil, 0, dispatchError{400, "无效的服务地址"}
+// The default router is followed at call time, pinned routers use their ID.
+const routerSelector = "rule_kind='router' AND enabled AND (($1='default' AND is_default) OR ($1<>'default' AND id=$1))"
+
+func resolveTargetURL(ctx context.Context, db database, defaults map[string]*url.URL, rule UnifiedRuleView, headers http.Header) (*url.URL, time.Duration, error) {
+	for _, token := range rulePathToken.FindAllString(rule.Path, -1) {
+		name := token[1 : len(token)-1]
+		value := headers.Get(name)
+		if forbiddenOutbound(name) || value == "" || strings.Contains(value, "/") || value == "." || value == ".." {
+			return nil, 0, dispatchError{400, "缺少或无效的路由变量 " + name}
+		}
+		rule.Path = strings.ReplaceAll(rule.Path, token, value)
 	}
-	if !parsed.IsAbs() && parsed.Host != "" {
-		return nil, 0, dispatchError{400, "无效的相对地址"}
+	if !validFixedPath(rule.Path) {
+		return nil, 0, dispatchError{400, "路径格式无效"}
 	}
-	origins, err := ResolveUpstreams(ctx, db, fallback)
+	origins, err := resolveUpstreams(ctx, db, defaults, rule.Service)
 	if err != nil {
 		return nil, 0, err
 	}
-	for alias, resolved := range origins {
-		// A router may add a prefix, but cannot silently select another upstream.
-		if upstreamAlias != "" && alias != upstreamAlias {
-			continue
+	upstream := origins[rule.Service]
+	if rule.Service != "" && upstream == nil {
+		return nil, 0, dispatchError{503, "上游服务 " + rule.Service + " 未登记或已停用"}
+	}
+	if rule.RouterID == "" {
+		if upstream == nil {
+			return nil, 0, dispatchError{409, "接口未关联启用的上游规则"}
 		}
-		base := resolved.URL
-		var endpoint url.URL
-		switch {
-		case parsed.Scheme == "svc" && parsed.Host == alias:
-			endpoint = *base
-			endpoint.Path = strings.TrimRight(base.Path, "/") + "/" + strings.TrimLeft(parsed.Path, "/")
-			endpoint.RawQuery = parsed.RawQuery
-		case parsed.IsAbs() && strings.EqualFold(parsed.Host, base.Host) && strings.EqualFold(parsed.Scheme, base.Scheme):
-			endpoint = *parsed
-		default:
-			continue
-		}
-		clean := path.Clean(endpoint.Path)
-		prefix := strings.TrimRight(base.Path, "/")
-		if prefix != "" && clean != prefix && !strings.HasPrefix(clean, prefix+"/") {
-			continue
-		}
-		if strings.Contains(endpoint.Path, "\\") || (path.Clean(endpoint.Path) != strings.TrimRight(endpoint.Path, "/") && endpoint.Path != "/") {
+
+		dest := *upstream.URL
+		dest.Path = strings.TrimRight(dest.Path, "/") + rule.Path
+		dest.RawPath = ""
+		dest.RawQuery = ""
+		if !cleanDestination(dest.Path) {
 			return nil, 0, dispatchError{400, "路径格式无效"}
 		}
-		return &endpoint, resolved.Timeout, nil
+		return &dest, upstream.Timeout, nil
 	}
-	return nil, 0, dispatchError{403, "该服务地址未登记为允许的上游"}
+	var scheme, domain string
+	err = db.QueryRowContext(ctx, "SELECT url_type,domain_name FROM gateway_rules WHERE "+routerSelector, rule.RouterID).Scan(&scheme, &domain)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, 0, dispatchError{400, "找不到路由服务"}
+	}
+	if err != nil {
+		return nil, 0, err
+	}
+	prefix, ok := normalizeRouterURLType(scheme)
+	if !ok {
+		return nil, 0, dispatchError{400, "无效的服务地址"}
+	}
+	dest, err := url.Parse(prefix + strings.TrimRight(domain, "/") + rule.Path)
+	if err != nil || dest.User != nil || dest.Fragment != "" || dest.RawQuery != "" || dest.Host == "" || !cleanDestination(dest.Path) {
+		return nil, 0, dispatchError{400, "无效的服务地址"}
+	}
+	// Multiple services can cover one host. Pick the longest registered path,
+	// then the first alias for equal paths, so timeouts do not depend on map order.
+	selected, matched := "", -1
+	for alias, origin := range origins {
+		base := origin.URL
+		if !strings.EqualFold(base.Host, dest.Host) || !strings.EqualFold(base.Scheme, dest.Scheme) {
+			continue
+		}
+		root := strings.TrimRight(base.Path, "/")
+		if root != "" && dest.Path != root && !strings.HasPrefix(dest.Path, root+"/") {
+			continue
+		}
+		if len(root) > matched || len(root) == matched && alias < selected {
+			selected, matched = alias, len(root)
+		}
+	}
+	if matched < 0 {
+		return nil, 0, dispatchError{503, "转发地址不在已登记的上游服务下，需先在上游服务里登记"}
+	}
+	return dest, origins[selected].Timeout, nil
 }
 
-type resolvedRule struct {
-	ID              string
-	Name            string
-	AppID           string
-	UpstreamAlias   string
-	RouterID        string
-	RouterURL       string
-	Method          string
-	TargetURL       string
-	FixedPath       string
-	QueryKeys       []string
-	StrictQueryKeys bool
-	URIVariables    map[string]any
-	Parameters      []Parameter
-	IsLimit         bool
-	PerMinute       int
-	PerHour         int
-	PerDay          int
-	NeedAuthorize   bool
-	AuthAppIDs      []string
-	Enabled         bool
-}
-
-// Keep dynamic default references distinct from pinned router IDs at save and dispatch.
-const routerSelector = "rule_kind='router' AND enabled AND (($1='default' AND is_default) OR ($1<>'default' AND id=$1))"
-
-func resolveRuleAddress(ctx context.Context, db database, rule resolvedRule) (string, error) {
-	address := rule.TargetURL
-	if address == "" {
-		address = rule.FixedPath
-	}
-	if rule.RouterID != "" {
-		// Native saves also materialize svc://alias/path for compatibility. A
-		// router prefixes only the fixed path, never a nested service URL.
-		if rule.UpstreamAlias != "" && address == "svc://"+rule.UpstreamAlias+rule.FixedPath {
-			address = rule.FixedPath
-		}
-		var prefix, domain string
-		err := db.QueryRowContext(ctx, `
-SELECT coalesce(url_type,''), coalesce(domain_name,'')
-FROM gateway_rules
-WHERE `+routerSelector+` LIMIT 1`, rule.RouterID).Scan(&prefix, &domain)
-		if err != nil {
-			return "", dispatchError{400, "找不到路由服务"}
-		}
-		if norm, ok := normalizeRouterURLType(prefix); ok {
-			prefix = norm
-		}
-		return strings.TrimRight(prefix+domain, "/") + "/" + strings.TrimLeft(address, "/"), nil
-	}
-	if rule.RouterURL != "" {
-		return strings.TrimRight(rule.RouterURL, "/") + "/" + strings.TrimLeft(address, "/"), nil
-	}
-	if rule.UpstreamAlias != "" {
-		p := rule.FixedPath
-		if p == "" {
-			if _, parsedPath := parseSvcURL(address); parsedPath != "" {
-				p = parsedPath
-			} else if strings.HasPrefix(address, "/") {
-				p = address
-			}
-		}
-		return "svc://" + rule.UpstreamAlias + p, nil
-	}
-	if strings.HasPrefix(address, "/") {
-		return "", dispatchError{409, "接口未关联启用的上游规则"}
-	}
-	return address, nil
+func cleanDestination(p string) bool {
+	return !strings.ContainsAny(p, "\\{}") && (p == "/" || path.Clean(p) == strings.TrimRight(p, "/"))
 }

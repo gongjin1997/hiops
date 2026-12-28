@@ -30,6 +30,7 @@ import (
 	"github.com/lib/pq"
 )
 
+var rulePathToken = regexp.MustCompile(`\{[A-Za-z0-9_.-]+\}`)
 var gatewaySlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 // ErrEnvNotInitialized indicates a sibling environment has not yet materialized its schema.
@@ -40,7 +41,7 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 	if errors.As(e, &p) {
 		switch p.Code {
 		case "23505":
-			httpx.Fail(w, 409, "名称、别名或默认规则发生冲突")
+			httpx.Fail(w, 409, "名称、别名、外部接口键或默认规则发生冲突")
 			return
 		case "23503", "23514":
 			httpx.FailField(w, "body", "引用的对象或输入参数无效")
@@ -90,64 +91,56 @@ func validGatewayPathID(id string) bool {
 
 // NativeRuleInput is the request payload for creating/updating a unified gateway rule (P5-24 G01/G05).
 type NativeRuleInput struct {
-	Tags            []string       `json:"tags,omitzero" label:"接口标签" desc:"文本标签，省略保留原值，空数组清空。首尾空白去除后按首次出现顺序去重。"`
-	Name            string         `json:"name" label:"接口名称" desc:"环境内唯一接口规则名称，长度 1 至 150 字节" required:"true" minLength:"1" maxLength:"150"`
-	Service         string         `json:"service" label:"上游服务" desc:"已登记且启用的上游服务别名（与 upstreamAlias 等价）；与 routerId 须至少填写一项" maxLength:"64"`
-	UpstreamAlias   string         `json:"upstreamAlias" label:"上游别名" desc:"上游服务别名，在 service 留空时作为上游服务标识使用" maxLength:"64"`
-	RouterID        string         `json:"routerId" label:"关联路由" desc:"当前环境已登记接口路由编号；与上游服务须至少填写一项" maxLength:"64"`
-	RouterURL       string         `json:"routerUrl" label:"路由地址" desc:"可选兼容路由前缀地址" maxLength:"512"`
-	AppID           string         `json:"appId" label:"所属应用" desc:"所属应用标识，留空时默认归属当前环境默认应用" maxLength:"64"`
-	AppKey          string         `json:"appKey" label:"外部接口键" desc:"可选唯一外部调用标识，更新留空时保留原值" maxLength:"128"`
-	Method          string         `json:"method" label:"请求方法" desc:"允许转发的 HTTP 方法" required:"true" enum:"GET,POST,PUT,DELETE,PATCH,HEAD"`
-	Path            string         `json:"path" label:"固定请求路径" desc:"以 / 开头的固定转发路径，不允许 //、.、..、查询参数或非法字符；指定上游服务时必填" maxLength:"400"`
-	TargetURL       string         `json:"targetUrl" label:"目标地址" desc:"可选 svc://<alias>/<path> 兼容目标地址，在 path 为空时用于推导上游别名与固定路径" maxLength:"512"`
-	QueryKeys       []string       `json:"queryKeys" label:"允许透传的查询键" desc:"允许透传的查询参数名白名单，最多 32 项，每项须为合法标识且不重复"`
-	StrictQueryKeys *bool          `json:"strictQueryKeys" label:"严格校验查询键" desc:"是否拒绝未在 queryKeys 中声明的查询参数，省略时默认开启"`
-	URIVariables    map[string]any `json:"uriVariables" label:"路径变量模板" desc:"可选路径变量元数据键值映射"`
-	Parameters      []Parameter    `json:"parameters" label:"参数映射" desc:"查询参数、请求头或静态参数映射列表，受保护请求头会被安全拒绝"`
-	Description     string         `json:"description" label:"说明" desc:"接口规则说明，留空时默认使用接口名称，长度不超过 512 字符" maxLength:"512"`
-	IsLimit         *bool          `json:"isLimit" label:"启用流控" desc:"是否开启频次限流，省略时默认开启"`
-	PerMinute       int            `json:"perMinute" label:"每分钟限额" desc:"启用流控时每分钟允许调用次数，范围 1 至 6000" minimum:"0" maximum:"6000"`
-	PerHour         int            `json:"perHour" label:"每小时限额" desc:"每小时允许调用次数上限，0 表示不单独限制" minimum:"0"`
-	PerDay          int            `json:"perDay" label:"每天限额" desc:"每天允许调用次数上限，0 表示不单独限制" minimum:"0"`
-	NeedAuthorize   bool           `json:"needAuthorize" label:"需要授权" desc:"开启后仅已授权应用或服务账号可调用该接口"`
-	Enabled         bool           `json:"enabled" label:"启用接口" desc:"当前接口规则是否启用；设为默认规则时必须处于启用状态"`
-	Default         bool           `json:"default" label:"默认规则" desc:"是否设为当前环境默认接口规则，仅启用状态可设为默认"`
-	Revision        int            `json:"revision" label:"修订版本" desc:"新建时省略或填 0。更新时必须传入当前修订号" minimum:"0"`
+	Tags            []string    `json:"tags,omitzero" label:"接口标签" desc:"文本标签，省略保留原值，空数组清空。首尾空白去除后按首次出现顺序去重。"`
+	Name            string      `json:"name" label:"接口名称" desc:"环境内唯一接口规则名称，长度 1 至 150 字节" required:"true" minLength:"1" maxLength:"150"`
+	Service         string      `json:"service" label:"上游服务" desc:"已登记且启用的上游服务别名，与 routerId 须至少填写一项" maxLength:"64"`
+	RouterID        string      `json:"routerId" label:"关联路由" desc:"当前环境已登记接口路由编号；与上游服务须至少填写一项" maxLength:"64"`
+	AppID           string      `json:"appId" label:"所属应用" desc:"所属应用标识，留空时默认归属当前环境默认应用" maxLength:"64"`
+	AppKey          string      `json:"appKey" label:"外部接口键" desc:"可选唯一外部调用标识，更新留空时保留原值" maxLength:"128"`
+	Method          string      `json:"method" label:"请求方法" desc:"允许转发的 HTTP 方法" required:"true" enum:"GET,POST,PUT,DELETE,PATCH,HEAD"`
+	Path            string      `json:"path" label:"固定请求路径" desc:"以 / 开头的固定转发路径，不允许 //、.、..、查询参数或非法字符" required:"true" maxLength:"400"`
+	QueryKeys       []string    `json:"queryKeys" label:"允许透传的查询键" desc:"允许透传的查询参数名白名单，最多 32 项，每项须为合法标识且不重复"`
+	StrictQueryKeys *bool       `json:"strictQueryKeys" label:"严格校验查询键" desc:"是否拒绝未在 queryKeys 中声明的查询参数，省略时默认开启"`
+	Parameters      []Parameter `json:"parameters" label:"参数映射" desc:"查询参数、请求头、请求体或静态参数映射列表，受保护请求头会被安全拒绝"`
+	Description     string      `json:"description" label:"说明" desc:"接口规则说明，留空时默认使用接口名称，长度不超过 512 字符" maxLength:"512"`
+	IsLimit         *bool       `json:"isLimit" label:"启用流控" desc:"是否开启频次限流，省略时默认开启"`
+	PerMinute       int         `json:"perMinute" label:"每分钟限额" desc:"启用流控时每分钟允许调用次数，范围 1 至 6000" minimum:"0" maximum:"6000"`
+	PerHour         int         `json:"perHour" label:"每小时限额" desc:"每小时允许调用次数上限，0 表示不单独限制" minimum:"0"`
+	PerDay          int         `json:"perDay" label:"每天限额" desc:"每天允许调用次数上限，0 表示不单独限制" minimum:"0"`
+	NeedAuthorize   bool        `json:"needAuthorize" label:"需要授权" desc:"开启后仅已授权应用或服务账号可调用该接口"`
+	Enabled         bool        `json:"enabled" label:"启用接口" desc:"当前接口规则是否启用；设为默认规则时必须处于启用状态"`
+	Default         bool        `json:"default" label:"默认规则" desc:"是否设为当前环境默认接口规则，仅启用状态可设为默认"`
+	Revision        int         `json:"revision" label:"修订版本" desc:"新建时省略或填 0。更新时必须传入当前修订号" minimum:"0"`
 }
 
 // UnifiedRuleView is the unified JSON representation of a gateway API rule.
 type UnifiedRuleView struct {
-	Tags            []string       `json:"tags"`
-	ID              string         `json:"id"`
-	Name            string         `json:"name"`
-	AppID           string         `json:"appId,omitempty"`
-	AppKey          string         `json:"appKey,omitempty"`
-	Service         string         `json:"service,omitempty"`
-	UpstreamAlias   string         `json:"upstreamAlias,omitempty"`
-	RouterID        string         `json:"routerId,omitempty"`
-	RouterURL       string         `json:"routerUrl,omitempty"`
-	Method          string         `json:"method"`
-	Path            string         `json:"path,omitempty"`
-	TargetURL       string         `json:"targetUrl,omitempty"`
-	QueryKeys       []string       `json:"queryKeys"`
-	StrictQueryKeys bool           `json:"strictQueryKeys"`
-	URIVariables    map[string]any `json:"uriVariables,omitempty"`
-	Parameters      []Parameter    `json:"parameters,omitempty"`
-	Description     string         `json:"description,omitempty"`
-	IsLimit         bool           `json:"isLimit"`
-	PerMinute       int            `json:"perMinute"`
-	PerHour         int            `json:"perHour"`
-	PerDay          int            `json:"perDay"`
-	NeedAuthorize   bool           `json:"needAuthorize"`
-	AuthAppIDs      []string       `json:"authAppIds" required:"true"`
-	Enabled         bool           `json:"enabled"`
-	Default         bool           `json:"default"`
-	Revision        int            `json:"revision"`
-	CreatedBy       string         `json:"createdBy,omitempty"`
-	UpdatedBy       string         `json:"updatedBy,omitempty"`
-	CreatedAt       time.Time      `json:"createdAt"`
-	UpdatedAt       time.Time      `json:"updatedAt"`
+	Tags            []string    `json:"tags"`
+	ID              string      `json:"id"`
+	Name            string      `json:"name"`
+	AppID           string      `json:"appId,omitempty"`
+	AppKey          string      `json:"appKey,omitempty"`
+	Service         string      `json:"service,omitempty"`
+	RouterID        string      `json:"routerId,omitempty"`
+	Method          string      `json:"method"`
+	Path            string      `json:"path,omitempty"`
+	QueryKeys       []string    `json:"queryKeys"`
+	StrictQueryKeys bool        `json:"strictQueryKeys"`
+	Parameters      []Parameter `json:"parameters,omitempty"`
+	Description     string      `json:"description,omitempty"`
+	IsLimit         bool        `json:"isLimit"`
+	PerMinute       int         `json:"perMinute"`
+	PerHour         int         `json:"perHour"`
+	PerDay          int         `json:"perDay"`
+	NeedAuthorize   bool        `json:"needAuthorize"`
+	AuthAppIDs      []string    `json:"authAppIds" required:"true"`
+	Enabled         bool        `json:"enabled"`
+	Default         bool        `json:"default"`
+	Revision        int         `json:"revision"`
+	CreatedBy       string      `json:"createdBy,omitempty"`
+	UpdatedBy       string      `json:"updatedBy,omitempty"`
+	CreatedAt       time.Time   `json:"createdAt"`
+	UpdatedAt       time.Time   `json:"updatedAt"`
 }
 
 // UnifiedRouterView represents a gateway router entry stored in gateway_rules (rule_kind='router').
@@ -207,7 +200,7 @@ func validFixedPath(v string) bool {
 			return false
 		}
 		for _, r := range c {
-			if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' || r == '~' || r == '{' || r == '}') {
+			if !(r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '-' || r == '_' || r == '.' || r == '~') {
 				return false
 			}
 		}
@@ -258,13 +251,12 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 
 func scanUnifiedRules(ctx context.Context, db database, where string, args ...any) ([]UnifiedRuleView, error) {
 	rows, err := db.QueryContext(ctx, `
-SELECT id, name, app_id, app_key, upstream_alias, router_id, router_url, method, target_url, fixed_path,
- query_keys, strict_query_keys, uri_variables, parameters, description, is_limit, per_minute, per_hour, per_day,
+SELECT id, name, app_id, app_key, upstream_alias, router_id, method, fixed_path,
+ query_keys, strict_query_keys, parameters, description, is_limit, per_minute, per_hour, per_day,
  need_authorize, auth_app_ids, enabled, is_default, revision,
  created_by, updated_by, created_at, updated_at,tags
 FROM gateway_rules
-WHERE rule_kind = 'api'`+where+`
-ORDER BY COALESCE(NULLIF(name,''), id), id`, args...)
+WHERE rule_kind='api'`+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -272,25 +264,19 @@ ORDER BY COALESCE(NULLIF(name,''), id), id`, args...)
 	out := make([]UnifiedRuleView, 0)
 	for rows.Next() {
 		var r UnifiedRuleView
-		var qkRaw, uvRaw, pRaw []byte
+		var pRaw []byte
 		if err := rows.Scan(
-			&r.ID, &r.Name, &r.AppID, &r.AppKey, &r.UpstreamAlias, &r.RouterID, &r.RouterURL,
-			&r.Method, &r.TargetURL, &r.Path,
-			&qkRaw, &r.StrictQueryKeys, &uvRaw, &pRaw, &r.Description,
+			&r.ID, &r.Name, &r.AppID, &r.AppKey, &r.Service, &r.RouterID, &r.Method, &r.Path,
+			pq.Array(&r.QueryKeys), &r.StrictQueryKeys, &pRaw, &r.Description,
 			&r.IsLimit, &r.PerMinute, &r.PerHour, &r.PerDay,
 			&r.NeedAuthorize, pq.Array(&r.AuthAppIDs), &r.Enabled, &r.Default, &r.Revision,
 			&r.CreatedBy, &r.UpdatedBy, &r.CreatedAt, &r.UpdatedAt, pq.Array(&r.Tags),
 		); err != nil {
 			return nil, err
 		}
-		r.Service = r.UpstreamAlias
-		if r.Path == "" {
-			r.Path = r.TargetURL
+		if err := json.Unmarshal(pRaw, &r.Parameters); err != nil {
+			return nil, err
 		}
-		r.QueryKeys = []string{}
-		_ = json.Unmarshal(qkRaw, &r.QueryKeys)
-		_ = json.Unmarshal(uvRaw, &r.URIVariables)
-		_ = json.Unmarshal(pRaw, &r.Parameters)
 		out = append(out, r)
 	}
 	return out, rows.Err()
@@ -506,7 +492,7 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 	if v := strings.TrimSpace(q.Get("q")); v != "" {
 		args = append(args, "%"+v+"%")
 		n := len(args)
-		preds = append(preds, fmt.Sprintf("(name ILIKE $%d OR description ILIKE $%d OR fixed_path ILIKE $%d OR target_url ILIKE $%d OR app_key ILIKE $%d)", n, n, n, n, n))
+		preds = append(preds, fmt.Sprintf("(name ILIKE $%[1]d OR description ILIKE $%[1]d OR fixed_path ILIKE $%[1]d OR app_key ILIKE $%[1]d)", n))
 	}
 	if q.Has("tag") {
 		tag := strings.TrimSpace(q.Get("tag"))
@@ -525,7 +511,7 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 		args = append(args, strings.ToUpper(v))
 		preds = append(preds, fmt.Sprintf("method = $%d", len(args)))
 	}
-	if v := strings.TrimSpace(q.Get("upstreamAlias")); v != "" {
+	if v := strings.TrimSpace(q.Get("service")); v != "" {
 		args = append(args, v)
 		preds = append(preds, fmt.Sprintf("upstream_alias = $%d", len(args)))
 	}
@@ -556,7 +542,7 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 	e = s.runEnvTx(ctx, tx, p, false, func(appID string) error {
 		callerAppID = appID
 		var err error
-		items, err = scanUnifiedRules(ctx, tx, where, args...)
+		items, err = scanUnifiedRules(ctx, tx, where+" ORDER BY name,id", args...)
 		return err
 	})
 	if errors.Is(e, ErrEnvNotInitialized) {
@@ -648,9 +634,6 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	if in.QueryKeys == nil {
 		in.QueryKeys = []string{}
 	}
-	if in.URIVariables == nil {
-		in.URIVariables = map[string]any{}
-	}
 	if in.Parameters == nil {
 		in.Parameters = []Parameter{}
 	}
@@ -658,8 +641,6 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	if in.StrictQueryKeys != nil {
 		strictQuery = *in.StrictQueryKeys
 	}
-	keysJSON, _ := json.Marshal(in.QueryKeys)
-	uvJSON, _ := json.Marshal(in.URIVariables)
 	paramsJSON, _ := json.Marshal(in.Parameters)
 
 	ctx, p := r.Context(), r.PathValue("environment")
@@ -677,16 +658,14 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	rev := 1
 	var refFields httpx.FieldErrors
 	e = s.runEnvTx(ctx, tx, p, true, func(appID string) error {
-		resolved, err := ResolveUpstreams(ctx, tx, fallback)
-		if err != nil {
-			return err
-		}
-		if in.Service != "" && resolved[in.Service] == nil {
-			field := "service"
-			if meta.usedUpstreamAlias {
-				field = "upstreamAlias"
+		if in.Service != "" {
+			resolved, err := resolveUpstreams(ctx, tx, fallback, in.Service)
+			if err != nil {
+				return err
 			}
-			refFields.Add(field, "上游服务未登记或已停用")
+			if resolved[in.Service] == nil {
+				refFields.Add("service", "上游服务未登记或已停用")
+			}
 		}
 		if in.RouterID != "" {
 			var exists bool
@@ -704,10 +683,6 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		if ruleAppID == "" {
 			ruleAppID = appID
 		}
-		targetURL := strings.TrimSpace(in.TargetURL)
-		if targetURL == "" && in.Service != "" {
-			targetURL = "svc://" + in.Service + in.Path
-		}
 		desc := strings.TrimSpace(in.Description)
 		if desc == "" {
 			desc = in.Name
@@ -722,47 +697,41 @@ WHERE rule_kind='api' AND is_default AND id<>$1`, id, a.ID); err != nil {
 				return err
 			}
 		}
+		values := []any{
+			id, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID,
+			in.Method, in.Path, pq.Array(in.QueryKeys), strictQuery, string(paramsJSON), desc,
+			isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, in.Enabled, in.Default, a.ID, pq.Array(in.Tags),
+		}
 		if !update {
-			_, err = tx.ExecContext(ctx, `
+			_, err := tx.ExecContext(ctx, `
 INSERT INTO gateway_rules (
- id, environment_id, rule_kind, name, app_id, app_key, upstream_alias, router_id, router_url,
- method, target_url, fixed_path, query_keys, strict_query_keys, uri_variables, parameters,
-description, is_limit, per_minute, per_hour, per_day, need_authorize,
- enabled, is_default, revision, created_by, updated_by, tags
+ id, name, app_id, app_key, upstream_alias, router_id,
+ method, fixed_path, query_keys, strict_query_keys, parameters, description,
+ is_limit, per_minute, per_hour, per_day, need_authorize, enabled, is_default,
+ created_by, updated_by, tags, environment_id
 ) VALUES (
- $1,$2,'api',$3,$4,$5,$6,$7,$8,
- $9,$10,$11,$12::jsonb,$13,$14::jsonb,$15::jsonb,
-$16,$17,$18,$19,$20,$21,
- $22,$23,1,$24,$24,COALESCE($25::text[],'{}'::text[])
-)`,
-				id, p, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
-				in.Method, targetURL, in.Path, string(keysJSON), strictQuery, string(uvJSON), string(paramsJSON),
-				desc, isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize,
-				in.Enabled, in.Default, a.ID, pq.Array(in.Tags))
+ $1,$2,$3,$4,$5,$6,
+ $7,$8,$9,$10,$11::jsonb,$12,
+ $13,$14,$15,$16,$17,$18,$19,
+ $20,$20,COALESCE($21::text[],'{}'),$22
+)`, append(values, p)...)
 			return err
 		}
 		return tx.QueryRowContext(ctx, `
 UPDATE gateway_rules SET
- name=$2, app_id=$3, app_key=COALESCE(NULLIF($4,''), app_key), upstream_alias=$5, router_id=$6, router_url=$7,
- method=$8, target_url=$9, fixed_path=$10, query_keys=$11::jsonb, strict_query_keys=$12,
- uri_variables=$13::jsonb, parameters=$14::jsonb, description=$15, is_limit=$16,
-per_minute=$17, per_hour=$18, per_day=$19, need_authorize=$20,
- enabled=$21, is_default=$22, revision=revision+1,
- updated_by=$23, updated_at=clock_timestamp(), tags=COALESCE($24::text[],tags)
-WHERE rule_kind='api' AND id=$1 AND revision=$25
-RETURNING revision`,
-			id, in.Name, ruleAppID, strings.TrimSpace(in.AppKey), in.Service, in.RouterID, in.RouterURL,
-			in.Method, targetURL, in.Path, string(keysJSON), strictQuery,
-			string(uvJSON), string(paramsJSON), desc, isLimit,
-			in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize,
-			in.Enabled, in.Default, a.ID, pq.Array(in.Tags), in.Revision).Scan(&rev)
+ name=$2, app_id=$3, app_key=COALESCE(NULLIF($4,''), app_key), upstream_alias=$5, router_id=$6,
+ method=$7, fixed_path=$8, query_keys=$9, strict_query_keys=$10, parameters=$11::jsonb, description=$12,
+ is_limit=$13, per_minute=$14, per_hour=$15, per_day=$16, need_authorize=$17, enabled=$18, is_default=$19,
+ updated_by=$20, updated_at=clock_timestamp(), tags=COALESCE($21::text[],tags), revision=revision+1
+WHERE rule_kind='api' AND id=$1 AND revision=$22
+RETURNING revision`, append(values, in.Revision)...).Scan(&rev)
 	})
 	if refFields.Any() {
 		httpx.FailFields(w, refFields.List())
 		return
 	}
 	if errors.Is(e, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusConflict, "规则不存在或修订已变化")
+		httpx.Fail(w, http.StatusConflict, "接口已更新或删除，请刷新后重试")
 		return
 	}
 	if e != nil {
@@ -858,7 +827,7 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 			return err
 		}
 		if revision != in.Revision {
-			return httpx.ReleaseConflict("规则修订已变化，请刷新后再配置授权")
+			return httpx.ReleaseConflict("接口已更新或删除，请刷新后重试")
 		}
 		return tx.QueryRowContext(ctx, `
  UPDATE gateway_rules SET need_authorize=$2,auth_app_ids=$3,updated_by=$4,revision=revision+1,updated_at=clock_timestamp()
@@ -1282,7 +1251,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, 200, item)
 }
 
-func authorizeExternalCaller(rule resolvedRule, envAppID string, claims []string) error {
+func authorizeExternalCaller(rule UnifiedRuleView, envAppID string, claims []string) error {
 	// A caller header is only a consistency check. Do not let the first of
 	// multiple claims hide a conflicting value in either dispatcher.
 	if len(claims) > 1 {
@@ -1344,7 +1313,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var rule resolvedRule
+	var rule UnifiedRuleView
 	var dest *url.URL
 	var timeout time.Duration
 	var callID string
@@ -1355,42 +1324,19 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	var allowHeader string
 
 	e = s.runEnvTx(ctx, tx, p, true, func(envAppID string) error {
-		var queryKeysRaw, uriVarsRaw, paramsRaw []byte
-		var err error
-		if ruleRef == "default" {
-			err = tx.QueryRowContext(ctx, `
-SELECT id, name, app_id, upstream_alias, router_id, router_url, method, target_url, fixed_path,
- query_keys, strict_query_keys, uri_variables, parameters, is_limit, per_minute, per_hour, per_day,
- need_authorize, auth_app_ids, enabled
-FROM gateway_rules WHERE rule_kind='api' AND is_default=true LIMIT 1`).Scan(
-				&rule.ID, &rule.Name, &rule.AppID, &rule.UpstreamAlias, &rule.RouterID, &rule.RouterURL,
-				&rule.Method, &rule.TargetURL, &rule.FixedPath,
-				&queryKeysRaw, &rule.StrictQueryKeys, &uriVarsRaw, &paramsRaw,
-				&rule.IsLimit, &rule.PerMinute, &rule.PerHour, &rule.PerDay,
-				&rule.NeedAuthorize, pq.Array(&rule.AuthAppIDs), &rule.Enabled,
-			)
-		} else {
-			err = tx.QueryRowContext(ctx, `
-SELECT id, name, app_id, upstream_alias, router_id, router_url, method, target_url, fixed_path,
- query_keys, strict_query_keys, uri_variables, parameters, is_limit, per_minute, per_hour, per_day,
- need_authorize, auth_app_ids, enabled
-FROM gateway_rules
-WHERE rule_kind='api' AND (id=$1 OR app_key=$1 OR (name=$1 AND name<>''))
-ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
-				&rule.ID, &rule.Name, &rule.AppID, &rule.UpstreamAlias, &rule.RouterID, &rule.RouterURL,
-				&rule.Method, &rule.TargetURL, &rule.FixedPath,
-				&queryKeysRaw, &rule.StrictQueryKeys, &uriVarsRaw, &paramsRaw,
-				&rule.IsLimit, &rule.PerMinute, &rule.PerHour, &rule.PerDay,
-				&rule.NeedAuthorize, pq.Array(&rule.AuthAppIDs), &rule.Enabled,
-			)
-		}
+		// The same row supplies list, detail and invocation. Resolve explicit IDs before
+		// external keys or names. "default" follows the environment's current default.
+		rules, err := scanUnifiedRules(ctx, tx, `
+ AND (($1='default' AND is_default) OR ($1<>'default' AND (id=$1 OR app_key=$1 OR name=$1)))
+ ORDER BY (id=$1) DESC,(app_key=$1) DESC LIMIT 1`, ruleRef)
 		if err != nil {
-			httpErr = err
+			return err
+		}
+		if len(rules) == 0 {
+			httpErr = sql.ErrNoRows
 			return nil
 		}
-		_ = json.Unmarshal(queryKeysRaw, &rule.QueryKeys)
-		_ = json.Unmarshal(uriVarsRaw, &rule.URIVariables)
-		_ = json.Unmarshal(paramsRaw, &rule.Parameters)
+		rule = rules[0]
 
 		if !rule.Enabled {
 			httpErr = &httpx.ReleaseError{Status: 409, Message: "接口规则已停用"}
@@ -1405,31 +1351,11 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 			httpErr = &httpx.ReleaseError{Status: 405, Message: "方法与已登记规则不符"}
 			return nil
 		}
-		addr, err := resolveRuleAddress(ctx, tx, rule)
+		dest, timeout, err = resolveTargetURL(ctx, tx, fallback, rule, r.Header)
 		if err != nil {
 			var de dispatchError
 			if errors.As(err, &de) {
 				httpErr = &httpx.ReleaseError{Status: de.status, Message: de.message}
-				return nil
-			}
-			return err
-		}
-		dest, timeout, err = resolveTargetURL(ctx, tx, fallback, addr, rule.UpstreamAlias)
-		if err != nil {
-			var de dispatchError
-			if errors.As(err, &de) {
-				status := de.status
-				msg := de.message
-				if status == 403 {
-					// Say which registration is missing: the alias, or an
-					// upstream covering the router's address.
-					status = 503
-					msg = "上游服务 " + rule.UpstreamAlias + " 未登记或已停用"
-					if rule.UpstreamAlias == "" {
-						msg = "转发地址不在已登记的上游服务下，需先在上游服务里登记"
-					}
-				}
-				httpErr = &httpx.ReleaseError{Status: status, Message: msg}
 				return nil
 			}
 			return err
@@ -1472,14 +1398,6 @@ ORDER BY (id=$1) DESC LIMIT 1`, ruleRef).Scan(
 				}
 				return err
 			}
-		}
-		if err = substituteURIVariables(r, dest, rule.URIVariables); err != nil {
-			var de dispatchError
-			if errors.As(err, &de) {
-				httpErr = &httpx.ReleaseError{Status: de.status, Message: de.message}
-				return nil
-			}
-			return err
 		}
 		dest.RawQuery = mergedParams.Encode()
 		dest.RawPath = ""

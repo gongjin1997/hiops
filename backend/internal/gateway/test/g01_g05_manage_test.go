@@ -739,13 +739,13 @@ func TestGatewayUpstreamsManageG05AndCompatPG16(t *testing.T) {
 
 	// Bind a gateway rule to orders-svc, then verify alias rename returns 409 Conflict.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
-		"name":          "引用订单上游规则",
-		"upstreamAlias": "orders-svc",
-		"method":        "GET",
-		"path":          "/v1/orders",
-		"enabled":       true,
-		"isLimit":       true,
-		"perMinute":     60,
+		"name":      "引用订单上游规则",
+		"service":   "orders-svc",
+		"method":    "GET",
+		"path":      "/v1/orders",
+		"enabled":   true,
+		"isLimit":   true,
+		"perMinute": 60,
 	})
 	if status != http.StatusOK {
 		t.Fatalf("create rule bound to upstream HTTP %d: %s", status, string(raw))

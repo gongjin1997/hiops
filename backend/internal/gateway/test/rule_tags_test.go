@@ -58,7 +58,7 @@ func TestNativeRuleTagsPostgres(t *testing.T) {
 	}
 
 	if _, err = env.Exec(`INSERT INTO gateway_rules(id,rule_kind,name,description,query_keys)
- VALUES('route','router','route','','[]'),('legacy','api','legacy','blue','["blue"]')`); err != nil {
+ VALUES('route','router','route','','{}'),('untagged','api','untagged','blue','{blue}')`); err != nil {
 		t.Fatal(err)
 	}
 	const rules = "gateway/rules"

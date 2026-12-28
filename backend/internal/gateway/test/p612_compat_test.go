@@ -546,8 +546,8 @@ func TestP612ParameterMappingPG16(t *testing.T) {
 	// Pre-stored DB row with forbidden header mapping still blocked at dispatch (403).
 	forbiddenStoredID := "stored-forbidden-hdr"
 	if _, err := h.db.Exec(`
-INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute)
-VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', 'svc://demo68/v1/forbidden', '/v1/forbidden',
+INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, fixed_path, parameters, enabled, is_limit, per_minute)
+VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', '/v1/forbidden',
         '[{"type":"header","targetIn":"query","source":"Authorization","target":"X-Leak"}]'::jsonb, true, false, 100)`, forbiddenStoredID); err != nil {
 		t.Fatalf("insert stored forbidden header rule: %v", err)
 	}
@@ -639,8 +639,8 @@ VALUES ($1, 'main', 'api', '预存受保护头规则', 'main', 'demo68', 'GET', 
 	// Pre-stored DB row with unknown parameter type must also fail deterministically (422) at dispatch, never silently 200.
 	unknownStoredID := "stored-unknown-param-type"
 	if _, err := h.db.Exec(`
-INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, target_url, fixed_path, parameters, enabled, is_limit, per_minute)
-VALUES ($1, 'main', 'api', '预存未知类型规则', 'main', 'demo68', 'GET', 'svc://demo68/v1/unknown', '/v1/unknown',
+INSERT INTO gateway_rules (id, environment_id, rule_kind, name, app_id, upstream_alias, method, fixed_path, parameters, enabled, is_limit, per_minute)
+VALUES ($1, 'main', 'api', '预存未知类型规则', 'main', 'demo68', 'GET', '/v1/unknown',
         '[{"type":"magic","source":"city","target":"region"}]'::jsonb, true, false, 100)`, unknownStoredID); err != nil {
 		t.Fatalf("insert stored unknown param type rule: %v", err)
 	}
@@ -658,8 +658,8 @@ func TestP612QueryMultiEmptyAndBodyPG16(t *testing.T) {
 		{"POST", `[{"type":"body","source":"city","targetIn":"query","target":"region"},{"type":"static","targetIn":"body","target":"tag","value":"  east "},{"type":"body","source":"seq","targetIn":"body","target":"copy"}]`},
 	} {
 		if _, err := h.db.Exec(`
- INSERT INTO gateway_rules (id,environment_id,rule_kind,name,app_id,upstream_alias,method,target_url,fixed_path,parameters,enabled,is_limit,per_minute,strict_query_keys)
- VALUES ($1,'main','api',$1,'main','demo68',$1,'svc://demo68/v1/regions','/v1/regions',$2::jsonb,true,false,100,false)`, tc.method, tc.params); err != nil {
+ INSERT INTO gateway_rules (id,environment_id,rule_kind,name,app_id,upstream_alias,method,fixed_path,parameters,enabled,is_limit,per_minute,strict_query_keys)
+ VALUES ($1,'main','api',$1,'main','demo68',$1,'/v1/regions',$2::jsonb,true,false,100,false)`, tc.method, tc.params); err != nil {
 			t.Fatal(err)
 		}
 	}

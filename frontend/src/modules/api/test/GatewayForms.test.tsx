@@ -258,9 +258,9 @@ it('规则编辑按实际提交行映射错误，删行后不串位，不改变�
   ])
 }, 12000)
 
-it('新建规则的上游与路由联动，别名回到上游选择器，受保护请求头保留拒绝原因', async () => {
+it('新建规则的上游与路由联动，错误回到上游选择器，受保护请求头保留拒绝原因', async () => {
   mount('apis', [
-    invalid(['routerId', '引用的路由服务不存在'], ['upstreamAlias', '上游服务未登记或已停用']),
+    invalid(['routerId', '引用的路由服务不存在'], ['service', '上游服务未登记或已停用']),
     failed(403, M.protectedHeader, { fields: [{ field: 'path', message: 'private-value' }] }),
   ])
   await open('新建接口')
@@ -303,8 +303,11 @@ it('查询键错误归并到多选控件，整行错误归到该行，越界和�
   expect(document.body.textContent).not.toContain('private-value')
 })
 
-it('授权数组下标、同对象重读和修改后重提', async () => {
-  const { client } = mount('apis/a1/auth', [invalid(['authAppIds[1]', '已授权应用标识不能为空'])])
+it('后台刷新了同一接口，保留本地授权草稿和打开时的修订号，提示冲突', async () => {
+  const { client } = mount('apis/a1/auth', [
+    invalid(['authAppIds[1]', '已授权应用标识不能为空']),
+    failed(409, M.revision),
+  ])
   await screen.findByText('保存授权')
   await waitFor(() => expect(field('authAppIds')).toBeTruthy())
   fireEvent.click(field('needAuthorize'))
@@ -325,7 +328,9 @@ it('授权数组下标、同对象重读和修改后重提', async () => {
   fireEvent.click(field('needAuthorize'))
   await waitFor(() => expect(field('authAppIds')).toBeNull())
   click('保存授权')
-  await screen.findByText('接口授权已更新')
+  await screen.findByText(M.revision)
+  expect(screen.queryByText('接口授权已更新')).toBeNull()
+  expect(field('authAppIds')).toBeNull()
   expect(writes[1]).toEqual({
     path: '/api/v1/environments/a/gateway/rules/a1/auth',
     method: 'PUT',

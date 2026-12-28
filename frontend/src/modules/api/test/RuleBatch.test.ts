@@ -10,7 +10,6 @@ const rule = (id: string, revision = 1): GatewayRule => ({
   method: 'GET',
   path: '/test?id=hidden',
   appKey: 'hidden-appkey',
-  targetUrl: 'https://hidden.invalid',
   parameters: [{ type: 'static', targetIn: 'query', target: 'fixed', value: 'hidden-value' }],
   needAuthorize: true,
   authAppIds: ['keep'],

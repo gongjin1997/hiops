@@ -1,6 +1,6 @@
 // 接口管理分组的接口封装（只调用 /api/v1；类型严格对照 backend/internal/gateway/{native_gateway,upstreams,monitor,store}.go）。
 import { useQuery } from '@tanstack/react-query'
-import type { Parameter, RuleAuthInput, RuleAuthResult } from '@/api/schema'
+import type { NativeRuleInput, Parameter, RuleAuthInput, RuleAuthResult } from '@/api/schema'
 import { api, enc, requestRaw, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { currentSiteTimezone } from '@/lib/format/site'
@@ -19,12 +19,9 @@ export interface GatewayRule {
   appId?: string
   appKey?: string
   service?: string
-  upstreamAlias?: string
   routerId?: string
-  routerUrl?: string
   method: string
-  path?: string
-  targetUrl?: string
+  path: string
   tags?: string[]
   queryKeys?: string[]
   strictQueryKeys?: boolean
@@ -45,27 +42,7 @@ export interface GatewayRule {
   updatedAt: string
 }
 
-export interface GatewayRuleInput {
-  name: string
-  service: string
-  routerId: string
-  appId: string
-  method: string
-  path: string
-  tags?: string[]
-  queryKeys: string[]
-  strictQueryKeys: boolean
-  parameters: GatewayParameter[]
-  description: string
-  isLimit: boolean
-  perMinute: number
-  perHour: number
-  perDay: number
-  needAuthorize: boolean
-  enabled: boolean
-  default: boolean
-  revision?: number
-}
+export type GatewayRuleInput = NativeRuleInput
 
 export interface GatewayMonitorStats {
   historyCount: number

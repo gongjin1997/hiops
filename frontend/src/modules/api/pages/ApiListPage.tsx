@@ -27,7 +27,6 @@ import {
   useGatewayApps,
   useGatewayRouters,
   useGatewayUpstreams,
-  type GatewayParameter,
   type GatewayRule,
   type GatewayRuleInput,
 } from '../api'
@@ -124,7 +123,7 @@ function Rules({ access }: { access: Session }) {
   const groupEntries = useMemo(() => {
     const counts = new Map<string, number>()
     for (const r of all) {
-      const k = r.upstreamAlias || r.service || UNGROUPED
+      const k = r.service || UNGROUPED
       counts.set(k, (counts.get(k) ?? 0) + 1)
     }
     return [...counts.entries()].sort(([a], [b]) => a.localeCompare(b))
@@ -136,7 +135,7 @@ function Rules({ access }: { access: Session }) {
     if (badTag || rules.error || (filtered.error && list.filters.tag)) return []
     const visible = list.filters.tag ? (filtered.data?.items ?? []) : all
     return visible.filter((r) => {
-      const grp = r.upstreamAlias || r.service || UNGROUPED
+      const grp = r.service || UNGROUPED
       if (selectedGroup !== ALL_GROUP && grp !== selectedGroup) return false
       if (list.filters.appId && r.appId !== list.filters.appId) return false
       if (m && r.method.toUpperCase() !== m) return false
@@ -144,9 +143,8 @@ function Rules({ access }: { access: Session }) {
       if (!q) return true
       return (
         r.name.toLowerCase().includes(q) ||
-        (r.path ?? '').toLowerCase().includes(q) ||
-        (r.routerUrl ?? '').toLowerCase().includes(q) ||
-        (r.upstreamAlias ?? r.service ?? '').toLowerCase().includes(q)
+        r.path.toLowerCase().includes(q) ||
+        (r.service ?? '').toLowerCase().includes(q)
       )
     })
   }, [all, selectedGroup, list.filters, list.q, badTag, rules.error, filtered.error, filtered.data])
@@ -201,12 +199,7 @@ function Rules({ access }: { access: Session }) {
       key: 'path',
       title: R.cols.path,
       width: 180,
-      render: (_, r) => (
-        <Mono>
-          {(r.path || r.targetUrl?.replace(/^https?:\/\/[^/]+/i, ''))?.split(/[?#]/)[0] ||
-            msg.common.empty}
-        </Mono>
-      ),
+      render: (_, r) => <Mono>{r.path}</Mono>,
     },
     {
       key: 'upstream',
@@ -214,8 +207,8 @@ function Rules({ access }: { access: Session }) {
       width: 140,
       showFrom: 900,
       render: (_, r) => {
-        const alias = r.upstreamAlias || r.service
-        return alias ? (upstreamMap.get(alias) ?? alias) : r.routerUrl || msg.common.empty
+        const alias = r.service
+        return alias ? (upstreamMap.get(alias) ?? alias) : msg.common.empty
       },
     },
     {
@@ -407,26 +400,6 @@ function Rules({ access }: { access: Session }) {
   )
 }
 
-interface RuleFormValues {
-  name: string
-  appId?: string
-  service?: string
-  routerId?: string
-  method: string
-  path?: string
-  enabled: boolean
-  description?: string
-  tags?: string[]
-  queryKeys?: string[]
-  strictQueryKeys: boolean
-  parameters?: GatewayParameter[]
-  isLimit: boolean
-  perMinute: number
-  perHour: number
-  perDay: number
-  needAuthorize: boolean
-}
-
 function RuleDrawer({
   access,
   rule,
@@ -440,7 +413,7 @@ function RuleDrawer({
 }) {
   const env = access.env
   const { write, uncertain } = useRuleWrite(access, revoke, rule)
-  const [form] = Form.useForm<RuleFormValues>()
+  const [form] = Form.useForm<GatewayRuleInput>()
   const upstreams = useGatewayUpstreams(env)
   const routers = useGatewayRouters(env)
   const apps = useGatewayApps(env, access.apps)
@@ -449,7 +422,7 @@ function RuleDrawer({
 
   const save = useGatewaySave(
     form,
-    (v: RuleFormValues) => {
+    (v: GatewayRuleInput) => {
       const body: GatewayRuleInput = {
         ...tagInput(rule?.tags, v.tags),
         name: v.name.trim(),
@@ -498,7 +471,7 @@ function RuleDrawer({
         initialValues={{
           name: rule?.name ?? '',
           appId: rule?.appId || undefined,
-          service: rule?.upstreamAlias || rule?.service || undefined,
+          service: rule?.service || undefined,
           routerId: rule?.routerId || undefined,
           method: rule?.method ?? 'GET',
           path: rule?.path ?? '/',

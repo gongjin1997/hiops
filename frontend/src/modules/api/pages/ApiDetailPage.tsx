@@ -123,7 +123,7 @@ function RuleDetail({
     return <ObjectGone what={D.gone} listLabel={D.backList} listTo={envHref(env, 'api/apis')} />
 
   const canWrite = perms.has('gateway.rule:write')
-  const alias = rule.upstreamAlias || rule.service
+  const alias = rule.service
   const base = envHref(env, `api/apis/${encodeURIComponent(rule.id)}`)
   const active = (['overview', 'auth', 'monitor', 'test'] as const).includes(tab as 'overview')
     ? tab
@@ -151,14 +151,12 @@ function RuleDetail({
             },
             {
               label: D.facts.path,
-              value: <Mono>{rule.path || rule.targetUrl || msg.common.empty}</Mono>,
+              value: <Mono>{rule.path}</Mono>,
             },
             {
               label: D.facts.router,
               value:
-                rule.routerId === 'default'
-                  ? M.defaultRoute
-                  : rule.routerUrl || rule.routerId || msg.common.empty,
+                rule.routerId === 'default' ? M.defaultRoute : rule.routerId || msg.common.empty,
             },
             { label: D.facts.revision, value: `V${rule.revision}` },
             { label: D.facts.updatedAt, value: <Time value={rule.updatedAt} /> },

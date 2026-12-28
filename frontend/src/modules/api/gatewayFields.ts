@@ -128,7 +128,7 @@ export function gatewayErrors(
       notice = M.lockedAlias
       continue
     } else if (/^[a-zA-Z]+$/.test(field)) {
-      target = controls.get(field === 'upstreamAlias' ? 'service' : field)
+      target = controls.get(field)
     }
     if (!target) {
       notice ??= M.unknown

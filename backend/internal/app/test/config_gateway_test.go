@@ -975,9 +975,9 @@ func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 		t.Helper()
 		if _, err := envDB.Exec(`
 INSERT INTO gateway_rules(
- id, rule_kind, app_id, app_key, name, upstream_alias, method, target_url, fixed_path,
+ id, rule_kind, app_id, app_key, name, upstream_alias, method, fixed_path,
  need_authorize, auth_app_ids, enabled
-) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','svc://billing-svc/v1/echo','/v1/echo',$4,COALESCE($5::text[],'{}'),true)`,
+) VALUES($1,'api',$2,$3,$1,'billing-svc','GET','/v1/echo',$4,COALESCE($5::text[],'{}'),true)`,
 			id, ownerApp, appKey, needAuth, pq.Array(authApps)); err != nil {
 			t.Fatal(err)
 		}

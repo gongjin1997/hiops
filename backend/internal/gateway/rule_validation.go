@@ -21,10 +21,8 @@ const (
 	maxRulePrincipalLen    = 128
 	maxRuleAppIDLen        = 64
 	maxRuleAppKeyLen       = 128
-	maxRuleRouterURLLen    = 512
 	maxRuleDescUTF16Len    = 512
 	maxRulePerMinuteLimit  = 6000
-	maxRuleTargetURLLen    = 512
 	maxRuleServiceAliasLen = 64
 	maxRuleRouterIDLen     = 64
 )
@@ -45,17 +43,13 @@ var allowedRuleFields = map[string]bool{
 	"tags":            true,
 	"name":            true,
 	"service":         true,
-	"upstreamAlias":   true,
 	"routerId":        true,
-	"routerUrl":       true,
 	"appId":           true,
 	"appKey":          true,
 	"method":          true,
 	"path":            true,
-	"targetUrl":       true,
 	"queryKeys":       true,
 	"strictQueryKeys": true,
-	"uriVariables":    true,
 	"parameters":      true,
 	"description":     true,
 	"isLimit":         true,
@@ -83,11 +77,10 @@ var allowedRuleAuthFields = map[string]bool{
 }
 
 type ruleDecodeMeta struct {
-	skip              map[string]bool
-	usedUpstreamAlias bool
-	arrayBadElem      map[string]map[int]bool
-	paramSkip         map[int]map[string]bool
-	paramBadElem      map[int]bool
+	skip         map[string]bool
+	arrayBadElem map[string]map[int]bool
+	paramSkip    map[int]map[string]bool
+	paramBadElem map[int]bool
 }
 
 func parseJSONObjectMembers(trimmed []byte) (map[string]json.RawMessage, map[string]bool, bool) {
@@ -252,30 +245,6 @@ func decodeRuleParametersField(raw map[string]json.RawMessage, dups map[string]b
 	*dst = out
 }
 
-func decodeRuleURIVariablesField(raw map[string]json.RawMessage, dups map[string]bool, dst *map[string]any, fe *httpx.FieldErrors, skip map[string]bool) {
-	if dups["uriVariables"] {
-		fe.Add("uriVariables", "请求包含重复字段")
-		skip["uriVariables"] = true
-		return
-	}
-	val, exists := raw["uriVariables"]
-	if !exists || isJSONNull(val) {
-		return
-	}
-	if len(val) == 0 || val[0] != '{' {
-		fe.Add("uriVariables", "路径变量模板必须为 JSON 对象")
-		skip["uriVariables"] = true
-		return
-	}
-	var m map[string]any
-	if err := json.Unmarshal(val, &m); err != nil {
-		fe.Add("uriVariables", "路径变量模板必须为 JSON 对象")
-		skip["uriVariables"] = true
-		return
-	}
-	*dst = m
-}
-
 func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleInput, httpx.FieldErrors, ruleDecodeMeta, bool) {
 	raw, dups, ok := decodeStrictJSONObject(w, r)
 	if !ok {
@@ -292,14 +261,11 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 
 	decodeOptionalStringField(raw, dups, "name", "接口名称必须为字符串", &in.Name, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "service", "上游服务必须为字符串", &in.Service, &fe, meta.skip)
-	decodeOptionalStringField(raw, dups, "upstreamAlias", "上游别名必须为字符串", &in.UpstreamAlias, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "routerId", "关联路由必须为字符串", &in.RouterID, &fe, meta.skip)
-	decodeOptionalStringField(raw, dups, "routerUrl", "路由地址必须为字符串", &in.RouterURL, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "appId", "所属应用必须为字符串", &in.AppID, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "appKey", "外部接口键必须为字符串", &in.AppKey, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "method", "请求方法必须为字符串", &in.Method, &fe, meta.skip)
 	decodeOptionalStringField(raw, dups, "path", "固定请求路径必须为字符串", &in.Path, &fe, meta.skip)
-	decodeOptionalStringField(raw, dups, "targetUrl", "目标地址必须为字符串", &in.TargetURL, &fe, meta.skip)
 	if value, present := raw["tags"]; present && isJSONNull(value) {
 		fe.Add("tags", "标签必须为字符串数组，清空请传空数组")
 		meta.skip["tags"] = true
@@ -308,7 +274,6 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 	}
 	decodeOptionalStringArrayField(raw, dups, "queryKeys", "允许透传的查询键必须为字符串数组", "查询参数名称必须为字符串", &in.QueryKeys, &fe, meta.skip, meta.arrayBadElem)
 	decodeOptionalBoolPtrField(raw, dups, "strictQueryKeys", "严格校验查询键必须为布尔值", &in.StrictQueryKeys, &fe, meta.skip)
-	decodeRuleURIVariablesField(raw, dups, &in.URIVariables, &fe, meta.skip)
 	decodeRuleParametersField(raw, dups, &in.Parameters, &fe, &meta)
 	decodeOptionalStringField(raw, dups, "description", "说明必须为字符串", &in.Description, &fe, meta.skip)
 	decodeOptionalBoolPtrField(raw, dups, "isLimit", "启用流控必须为布尔值", &in.IsLimit, &fe, meta.skip)
@@ -321,9 +286,6 @@ func decodeNativeRuleInput(w http.ResponseWriter, r *http.Request) (NativeRuleIn
 	decodeOptionalIntField(raw, dups, "revision", "修订版本必须为整数", &in.Revision, &fe, meta.skip)
 	rejectUnknownObjectFields(raw, allowedRuleFields, &fe)
 
-	if strings.TrimSpace(in.Service) == "" && strings.TrimSpace(in.UpstreamAlias) != "" {
-		meta.usedUpstreamAlias = true
-	}
 	return in, fe, meta, true
 }
 
@@ -359,37 +321,15 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 		}
 	}
 
-	service := strings.TrimSpace(in.Service)
-	if service == "" {
-		service = strings.TrimSpace(in.UpstreamAlias)
-	}
-	in.Service = service
+	in.Service = strings.TrimSpace(in.Service)
 	in.RouterID = strings.TrimSpace(in.RouterID)
-	in.RouterURL = strings.TrimSpace(in.RouterURL)
-	in.TargetURL = strings.TrimSpace(in.TargetURL)
-
-	pathVal := strings.TrimSpace(in.Path)
-	if pathVal == "" && strings.HasPrefix(in.TargetURL, "svc://") {
-		alias, fp := parseSvcURL(in.TargetURL)
-		if in.Service == "" {
-			in.Service = alias
-		}
-		pathVal = fp
+	in.Path = strings.TrimSpace(in.Path)
+	if !meta.skip["service"] && !meta.skip["routerId"] && in.Service == "" && in.RouterID == "" {
+		fe.Add("service", "请至少选择一个上游服务或关联路由")
 	}
-	in.Path = pathVal
-
-	serviceField := "service"
-	if meta.usedUpstreamAlias {
-		serviceField = "upstreamAlias"
-	}
-	if !meta.skip["service"] && !meta.skip["upstreamAlias"] && !meta.skip["routerId"] && !meta.skip["targetUrl"] {
-		if in.Service == "" && in.RouterID == "" {
-			fe.Add("service", "请至少选择一个上游服务或关联路由")
-		}
-	}
-	if !meta.skip["service"] && !meta.skip["upstreamAlias"] && in.Service != "" {
+	if !meta.skip["service"] && in.Service != "" {
 		if len(in.Service) > maxRuleServiceAliasLen || strings.ContainsAny(in.Service, "\r\n\x00") {
-			fe.Add(serviceField, "上游服务别名格式无效")
+			fe.Add("service", "上游服务别名格式无效")
 		}
 	}
 	if !meta.skip["routerId"] && in.RouterID != "" {
@@ -397,20 +337,10 @@ func validateNativeRuleFields(fe *httpx.FieldErrors, in *NativeRuleInput, pathID
 			fe.Add("routerId", "关联路由编号格式无效")
 		}
 	}
-	if !meta.skip["routerUrl"] && in.RouterURL != "" {
-		if len(in.RouterURL) > maxRuleRouterURLLen || strings.ContainsAny(in.RouterURL, "\r\n\x00") {
-			fe.Add("routerUrl", "路由地址格式无效或超过长度限制")
-		}
-	}
-	if !meta.skip["targetUrl"] && in.TargetURL != "" {
-		if len(in.TargetURL) > maxRuleTargetURLLen || strings.ContainsAny(in.TargetURL, "\r\n\x00") {
-			fe.Add("targetUrl", "目标地址格式无效或超过长度限制")
-		}
-	}
-	if !meta.skip["path"] && in.Service != "" {
+	if !meta.skip["path"] {
 		if in.Path == "" {
 			fe.Add("path", "请输入以 / 开头的固定请求路径")
-		} else if !validFixedPath(in.Path) {
+		} else if len(in.Path) > 400 || !validFixedPath(rulePathToken.ReplaceAllString(in.Path, "v")) {
 			fe.Add("path", "固定请求路径须以 / 开头，长度不超过 400 字符，且不能包含 //、.、..、查询参数或非法字符")
 		}
 	}
