@@ -22,16 +22,8 @@ import type {
 } from '@/api/schema'
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
 import { directory } from './deliveryFiles/model'
-import type { AuditEntry } from '@/domain/Audit/Audit'
+import { validatePage, type AuditPageData } from '@/domain/Audit/page'
 import { envRoleToLevel, normalizeEnvRole } from './util'
-import { rangeToQuery } from '@/kit'
-
-export interface AuditPage {
-  items: AuditEntry[]
-  hasMore: boolean
-  total: number
-  totalCapped?: boolean
-}
 
 export type { SystemEnvironment }
 
@@ -283,22 +275,21 @@ export const adminKeys = {
   upgradeDetail: (id: string) => ['platform', 'upgrades', id] as const,
 }
 
-/**
- * GET /api/v1/system/audit-logs：游标翻页（before = 上一页最后一条的 id）。
- */
-export function useOperationLogs(
-  query: Query & { range?: string; from?: string; to?: string },
-  zone: string | undefined,
-) {
+export function useOperationLogs(query: Query, before: string, generation: number, first?: string) {
   return useQuery({
-    queryKey: [...adminKeys.opLogs(query), zone],
-    queryFn: () => {
-      const { range, from, to, ...rest } = query
-      return api.get<AuditPage>('/system/audit-logs', {
-        query: { limit: 50, ...rest, ...rangeToQuery(range, from, to, '7d', zone) },
+    queryKey: [...adminKeys.opLogs(query), before, generation, first],
+    queryFn: async ({ signal }) => {
+      const data = await api.get<AuditPageData>('/system/audit-logs', {
+        query: { limit: 50, ...query, before: before || first },
+        signal,
+        expectedStatus: 200,
       })
+      return validatePage(data, undefined, 50, before, first)
     },
-    placeholderData: keepPreviousData,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
   })
 }
 

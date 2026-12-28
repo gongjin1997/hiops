@@ -143,70 +143,42 @@ func normalizeOutcome(outcome string) string {
 
 // InferResourceType derives a normalized domain resource type from an audit action string.
 func InferResourceType(action string) string {
-	a := strings.ToLower(strings.TrimSpace(action))
-	switch {
-	case strings.HasPrefix(a, "auth."), strings.HasPrefix(a, "session."):
-		return "auth"
-	case strings.HasPrefix(a, "account."):
-		return "user"
-	case strings.HasPrefix(a, "iam.token."):
-		return "token"
-	case strings.HasPrefix(a, "iam.role."), strings.HasPrefix(a, "system.role."):
-		return "role"
-	case strings.HasPrefix(a, "iam.group."), strings.HasPrefix(a, "system.group."):
-		return "group"
-	case strings.HasPrefix(a, "iam.binding."):
-		return "binding"
-	case strings.HasPrefix(a, "iam.policy."):
-		return "policy"
-	case strings.HasPrefix(a, "iam.sso."), strings.HasPrefix(a, "system.sso."):
-		return "sso"
-	case strings.HasPrefix(a, "system.auth."):
-		return "auth"
-	case strings.HasPrefix(a, "iam."):
-		return "iam"
-	case strings.HasPrefix(a, "system.environment."), a == "environment.create", a == "environment.update", a == "environment.delete":
-		return "environment"
-	case strings.HasPrefix(a, "system.menu."), strings.HasPrefix(a, "legacy.system.menu."):
-		return "menu"
-	case strings.HasPrefix(a, "system.integration."):
-		return "integration"
-	case strings.HasPrefix(a, "system.dictionary."):
-		return "dictionary"
-	case strings.HasPrefix(a, "system.config."), strings.HasPrefix(a, "legacy.config."), strings.HasPrefix(a, "config."):
-		return "config"
-	case strings.HasPrefix(a, "upgrade."), strings.HasPrefix(a, "platform."):
-		return "upgrade"
-	case strings.HasPrefix(a, "cmdb."), strings.HasPrefix(a, "legacy.cmdb."), strings.HasPrefix(a, "inventory."), strings.HasPrefix(a, "asset."), strings.HasPrefix(a, "group."), strings.HasPrefix(a, "model."):
-		return "cmdb"
-	case strings.HasPrefix(a, "software."), strings.HasPrefix(a, "file."):
-		return "software"
-	case strings.HasPrefix(a, "release."), strings.HasPrefix(a, "artifact."):
-		return "release"
-	case strings.HasPrefix(a, "change."):
-		return "change"
-	case strings.HasPrefix(a, "flow."), strings.HasPrefix(a, "schedule."):
-		return "flow"
-	case strings.HasPrefix(a, "approval."), strings.HasPrefix(a, "risk."), strings.HasPrefix(a, "request."):
-		return "approval"
-	case strings.HasPrefix(a, "deploy."), strings.HasPrefix(a, "appmodel"), strings.HasPrefix(a, "component."), strings.HasPrefix(a, "stack."):
-		return "deploy"
-	case strings.HasPrefix(a, "delivery."), strings.HasPrefix(a, "engineering."):
-		return "delivery"
-	case strings.HasPrefix(a, "node."), strings.HasPrefix(a, "salt."), strings.HasPrefix(a, "legacy.salt."):
-		return "node"
-	case strings.HasPrefix(a, "ops."), strings.HasPrefix(a, "foundation."):
-		return "ops"
-	case strings.HasPrefix(a, "gateway."), strings.HasPrefix(a, "legacy.runtime."):
-		return "gateway"
-	case strings.HasPrefix(a, "observe."), strings.HasPrefix(a, "check."), strings.HasPrefix(a, "incident."):
-		return "observe"
-	default:
-		if idx := strings.IndexByte(a, '.'); idx > 0 {
-			return a[:idx]
-		}
+	domain, rest, ok := strings.Cut(strings.ToLower(strings.TrimSpace(action)), ".")
+	if !ok || domain == "" {
 		return "general"
 	}
+	kind, _, nested := strings.Cut(rest, ".")
+	switch domain {
+	case "session":
+		return "auth"
+	case "account":
+		return "user"
+	case "iam":
+		if nested {
+			switch kind {
+			case "token", "role", "group", "binding", "policy", "sso":
+				return kind
+			}
+		}
+	case "system":
+		if nested {
+			switch kind {
+			case "role", "group", "sso", "auth", "environment", "menu", "integration", "dictionary", "config":
+				return kind
+			}
+		}
+	case "platform":
+		return "upgrade"
+	case "file":
+		return "software"
+	case "artifact":
+		return "release"
+	case "schedule":
+		return "flow"
+	case "component":
+		return "deploy"
+	}
+	return domain
 }
 
 // IsPlatformAction identifies events belonging in audit_platform_logs (方案 6.3, 7.6).
@@ -220,8 +192,8 @@ func IsPlatformAction(action string) bool {
 		"auth.", "account.", "credential.", "session.",
 		"iam.role.", "iam.group.", "iam.service_account.", "iam.token.", "iam.sso.", "iam.mfa.", "iam.auth.",
 		"system.role.", "system.group.", "system.sso.", "system.auth.",
-		"system.environment.", "system.user.", "system.menu.", "legacy.system.menu.", "system.integration.", "system.settings.",
-		"audit.partition.", "admin.", "upgrade.", "platform.", "oplog.",
+		"system.environment.", "system.user.", "system.menu.", "system.integration.", "system.settings.",
+		"audit.partition.", "admin.", "upgrade.", "platform.",
 	} {
 		if strings.HasPrefix(a, prefix) {
 			return true

@@ -1,6 +1,6 @@
 // DEF-FE-06 回归测试：审计日志与操作日志中文化动作/对象、短 ID、动作列不误归操作列且默认隐藏来源地址。
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
@@ -79,17 +79,25 @@ function mountAudit() {
   )
 }
 
-function mountOpLog() {
+function mountOpLog(initialEntry = '/console/admin/operation-log') {
+  const calls: URLSearchParams[] = []
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () =>
-      Response.json({
+    vi.fn(async (url: string) => {
+      const route = new URL(url, 'https://fixture.invalid')
+      expect(route.pathname).toBe('/api/v1/system/audit-logs')
+      const params = route.searchParams
+      calls.push(params)
+      if (params.get('before') === 'invalid')
+        return Response.json({ error: { message: 'invalid cursor' } }, { status: 400 })
+      const second = params.get('before') === 'next-page'
+      return Response.json({
         items: [
           {
-            id: 2,
+            id: second ? 8 : 2,
             occurredAt: '2026-12-17T12:00:00Z',
             actorId: 'initial-admin',
-            actorName: '平台管理员',
+            actorName: second ? '值班同事' : '平台管理员',
             actorType: 'user',
             action: 'auth.login',
             resourceType: 'auth',
@@ -101,20 +109,27 @@ function mountOpLog() {
             detail: {},
           },
         ],
-        hasMore: false,
-      }),
-    ),
+        hasMore: !second,
+        first: 'first-page',
+        next: second ? undefined : 'next-page',
+        total: second ? 0 : 2,
+      })
+    }),
   )
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
   const router = createMemoryRouter(
     [{ path: '/console/admin/operation-log', element: <OperationLogPage /> }],
-    { initialEntries: ['/console/admin/operation-log'] },
+    { initialEntries: [initialEntry] },
   )
-  return render(
-    <QueryClientProvider client={client}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
+  return {
+    calls,
+    ...render(
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>,
+    ),
+  }
 }
 
 afterEach(() => {
@@ -188,4 +203,29 @@ describe('DEF-FE-06：审计与操作日志格式化与表格列宽收口', () =
     expect(headers).not.toContain('来源地址')
     expect(container.textContent).toContain('账号会话 · 初始管理员')
   })
+  it('操作日志的续页链接失效时可清除游标并回到首页', async () => {
+    const { calls } = mountOpLog('/console/admin/operation-log?before=invalid&range=all')
+    fireEvent.click(await screen.findByRole('button', { name: '回到首页' }))
+    await screen.findByText('平台管理员')
+    expect(calls.map((q) => q.get('before'))).toEqual(['invalid', null])
+  })
+  it.each(['', '?range=custom&from=2025-01-01&to=2025-01-03', '?range=all'])(
+    '操作日志 %s 按原时间范围翻页，回到首屏复用记录上界，刷新后释放',
+    async (suffix) => {
+      const { calls } = mountOpLog('/console/admin/operation-log' + suffix)
+      await screen.findByText('登录平台')
+      fireEvent.click(screen.getByText('下一页'))
+      await screen.findByText('值班同事')
+      fireEvent.click(screen.getByText('上一页'))
+      await screen.findByText('平台管理员')
+      expect(calls.map((q) => q.get('before'))).toEqual([null, 'next-page', 'first-page'])
+      for (const name of ['from', 'to']) {
+        expect(calls[0].has(name)).toBe(suffix !== '?range=all')
+        expect(new Set(calls.map((q) => q.get(name))).size).toBe(1)
+      }
+      fireEvent.click(screen.getByRole('button', { name: /刷新/ }))
+      await waitFor(() => expect(calls).toHaveLength(4))
+      expect(calls[3].has('before')).toBe(false)
+    },
+  )
 })

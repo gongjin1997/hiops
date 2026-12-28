@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { authKeys } from '@/lib/auth'
 import type { AuditEntry } from '@/domain/Audit/Audit'
-import { current, validatePage } from '../api'
+import { current } from '../api'
+import { validatePage } from '@/domain/Audit/page'
 import { collect, csvLine } from '../export'
 
 const actor = { user: { id: 'reader', subjectType: 'user' } }
@@ -158,7 +159,9 @@ it.each(['=1+1', ' @example', '-1', '\t+value', '＋text', '＝text'])(
     expect(line).not.toMatch(/[\r\n\t]|hidden/)
   },
 )
-it('保留合法空列表以及旧数字链接尾页', () => {
+it('校验合法空列表、续页和环境归属', () => {
   expect(validatePage({ ...last, items: [] }, 'main', 50).items).toEqual([])
-  expect(validatePage(last, 'main', 50, '3').items).toHaveLength(1)
+  expect(validatePage(last, 'main', 50, first.next, start).items).toHaveLength(1)
+  expect(() => validatePage(first, undefined, 50)).toThrow()
+  expect(() => validatePage({ ...first, next: undefined }, 'main', 50)).toThrow()
 })

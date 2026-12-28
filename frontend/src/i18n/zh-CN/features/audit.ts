@@ -1,5 +1,7 @@
 // 审计日志分组的文案（页面设计「审计日志」：环境内全部业务写操作审计，游标翻页、只读）。
 export const audit = {
+  invalid: '无法确认审计记录的完整性，请刷新后再试。',
+  firstPage: '回到首页',
   search: '搜索操作人、动作或对象',
   outcome: '结果',
   actorType: {
@@ -102,7 +104,6 @@ export const audit = {
     'system.upgrade.start': '发起平台升级',
     'system.upgrade.confirm': '确认平台升级',
     'system.upgrade.clear': '清理升级状态',
-    'system.upgrade.from_previous': '迁移旧版升级数据',
     'system.settings.site.update': '更新站点设置',
     'system.settings.security.update': '更新安全设置',
     'system.settings.retention.update': '更新留存设置',

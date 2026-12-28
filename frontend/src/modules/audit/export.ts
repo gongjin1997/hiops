@@ -53,7 +53,7 @@ export async function collect(
   progress: (n: number) => void,
   first: string,
 ) {
-  if (!first.trim()) throw new Error(L.invalid)
+  if (!first.trim()) throw new Error(T.invalid)
   const lines = [header.map(cell).join(',')]
   const ids = new Set<number>()
   const cursors = new Set<string>()
@@ -66,21 +66,20 @@ export async function collect(
       total = page.total
       capped = !!page.totalCapped
     }
-    if (page.hasMore && !page.next) throw new Error(L.legacy)
-    if (before && !page.items.length) throw new Error(L.invalid)
+    if (before && !page.items.length) throw new Error(T.invalid)
     for (const row of page.items) {
-      if (ids.has(row.id)) throw new Error(L.invalid)
+      if (ids.has(row.id)) throw new Error(T.invalid)
       ids.add(row.id)
       lines.push(csvLine(row))
     }
     progress(ids.size)
     before = page.next
     if (before) {
-      if (cursors.has(before) || (!capped && ids.size >= total)) throw new Error(L.invalid)
+      if (cursors.has(before) || (!capped && ids.size >= total)) throw new Error(T.invalid)
       cursors.add(before)
     }
   } while (before)
-  if (!ids.size || (capped ? ids.size <= total : ids.size !== total)) throw new Error(L.invalid)
+  if (!ids.size || (capped ? ids.size <= total : ids.size !== total)) throw new Error(T.invalid)
   // 完成前再核服务器当前主体及环境授权，失效时丢弃整份结果。
   const options = { signal, expectedStatus: 200, skipAuthRedirect: true }
   const me = await api.get<Me>('/me', options)
