@@ -6,50 +6,45 @@ import (
 	"strconv"
 	"strings"
 
+	"database/sql"
 	"hiops/internal/agentproto"
-	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
 	"hiops/internal/store"
 )
 
-func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req FileCollectRequest) {
-	env, ctx := r.PathValue("environment"), r.Context()
-	if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, env, req.ConfirmEnvironment); err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	// Existing node work does not carry a token lease to revalidate at handoff.
-	if store.SubjectTypeFromContext(ctx) == store.SubjectTypePersonalToken {
-		httpx.Fail(w, http.StatusForbidden, "文件收集需要本人登录会话")
+func (s *Service) admitCollection(w http.ResponseWriter, r *http.Request, tx *sql.Tx, src jobSource) {
+	var req FileCollectRequest
+	if !decodeOpsJobRequest(w, r, &req) {
 		return
 	}
 	var fe httpx.FieldErrors
+	if len(req.Hosts) == 0 {
+		fe.Add("hosts", "请至少选择一台目标主机")
+	}
 	if strings.ContainsRune(req.Name, 0) {
 		fe.Add("name", "请输入有效的作业名称")
 	}
-	options := collectionOptions(req, &fe)
 	seen := map[string]bool{}
 	for _, host := range req.Hosts {
-		if host != strings.TrimSpace(host) || len(host) > 128 || strings.ContainsAny(host, "\x00\r\n") || seen[host] || len(req.Hosts) > 200 {
+		if host == "" || host != strings.TrimSpace(host) || len(host) > 128 || strings.ContainsAny(host, "\x00\r\n") || seen[host] || len(req.Hosts) > 200 {
 			fe.Add("hosts", "请选择不重复的受管主机，最多 200 台")
 			break
 		}
 		seen[host] = true
 	}
+	options := collectionOptions(req, &fe)
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	tx, err := s.ControlDB.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
+	ctx, env, actor := r.Context(), src.env, src.actor
+	if !src.authorizeWrite(w, r, tx, req.ConfirmEnvironment) {
 		return
 	}
-	defer tx.Rollback()
 	// Each node reads with the account its node program runs as.
 	p := collect.Plan{Collection: options, Hosts: req.Hosts, Path: req.Path, Confirm: req.ConfirmEnvironment}
-	err = p.Check(ctx, tx, env, actor.ID, s.CredentialKey, &fe)
+	err := p.Check(ctx, tx, env, s.CredentialKey, &fe)
 	switch {
 	case errors.Is(err, collect.ErrDirectory):
 		httpx.Fail(w, 404, "本环境没有该有效目录授权")
@@ -60,16 +55,13 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 	case errors.Is(err, collect.ErrOptions):
 		httpx.FailGate(w, 409, "文件收集选项不可用", []httpx.GateViolation{{Gate: "file_collect", Code: "collection_options_unavailable", Message: collect.ErrOptions.Error()}})
 		return
-	}
-	if errors.Is(err, collect.ErrStorage) {
+	case errors.Is(err, collect.ErrStorage):
 		httpx.FailGate(w, 409, "文件收集存储不可用", []httpx.GateViolation{{Gate: "file_collect", Code: "storage_unavailable", Message: collect.ErrStorage.Error()}})
 		return
-	}
-	if errors.Is(err, collect.ErrDenied) {
+	case errors.Is(err, collect.ErrDenied):
 		httpx.FailGate(w, 409, "无法核验文件收集能力", []httpx.GateViolation{{Gate: "file_collect", Code: "collection_unavailable", Message: "所选节点要在线、属于同一应用，并且节点程序支持文件收集"}})
 		return
-	}
-	if err != nil {
+	case err != nil:
 		httpx.InternalError(w, err)
 		return
 	}
@@ -85,29 +77,18 @@ func (s *Service) startCollection(w http.ResponseWriter, r *http.Request, actor 
 		}
 	}
 	run, err := p.Create(ctx, tx, s.ExecutionService, env, actor.ID, actor.SubjectType, name)
-	if err == nil {
-		// Who collected which file, from which nodes, read by which node account.
-		detail := map[string]any{"targets": len(req.Hosts), "hosts": req.Hosts, "path": req.Path, "nodeUsers": p.Users}
-		if options != nil {
-			if options.DirectoryID != "" {
-				detail["directoryId"] = options.DirectoryID
-				detail["directoryRevision"] = options.Revision
-			}
-			if options.TailBytes > 0 {
-				detail["tailBytes"] = options.TailBytes
-			}
+	// Who collected which file, from which nodes, read by which node account.
+	detail := map[string]any{"targets": len(req.Hosts), "hosts": req.Hosts, "path": req.Path, "nodeUsers": p.Users}
+	if options != nil {
+		if options.DirectoryID != "" {
+			detail["directoryId"] = options.DirectoryID
+			detail["directoryRevision"] = options.Revision
 		}
-		err = audit.RecordEnv(ctx, tx, audit.Event{ProjectID: env, ActorType: actor.SubjectType, ActorID: actor.ID, Action: "ops.file_collect.create", ResourceType: "ops", ResourceID: run.ID, Outcome: "success", Detail: detail})
+		if options.TailBytes > 0 {
+			detail["tailBytes"] = options.TailBytes
+		}
 	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	run = s.ExecutionService.AdvanceCommitted(ctx, run)
-	httpx.WriteJSON(w, http.StatusAccepted, run)
+	src.receipt(w, ctx, tx, run, err, "ops.file_collect.create", detail)
 }
 
 func (s *Service) downloadCollection(w http.ResponseWriter, r *http.Request) {

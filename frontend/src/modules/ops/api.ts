@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import type {
   AccountCandidateListResponse,
   ExecutionAccountView,
+  FileCollectRequest,
   FileDispatchRequest,
   OpsCommandRequest,
   ScriptRecord as OpsScript,
@@ -69,7 +70,11 @@ export interface KernelRun {
 
 export type JobIntent = { input: string; key: string }
 
-type JobRequest = { commands: OpsCommandRequest; 'file-dispatch': FileDispatchRequest }
+type JobRequest = {
+  commands: OpsCommandRequest
+  'file-dispatch': FileDispatchRequest
+  'file-collect': FileCollectRequest
+}
 
 // Keep one key for an unchanged submission until its admission is known.
 export async function submitJob<K extends keyof JobRequest>(
@@ -101,12 +106,6 @@ export async function submitJob<K extends keyof JobRequest>(
     throw new Error()
   return run.id
 }
-
-export const collectOpsFile = (
-  env: string,
-  body: { name?: string; hosts: string[]; path: string; confirmEnvironment?: string },
-  signal: AbortSignal,
-) => api.post<KernelRun>(envApi(env, '/ops/file-collect'), body, { signal, idempotent: true })
 
 export const collectionPath = (env: string, run: string, target: string) =>
   envApi(env, `/ops/file-collect/${enc(run)}/targets/${enc(target)}/download`)

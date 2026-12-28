@@ -137,6 +137,11 @@ func updateRetryMembers(ctx context.Context, tx *sql.Tx, runID string, ids []str
 	return nil
 }
 
+func sameRunOrigin(a, b Run) bool {
+	return a.ID == b.ID && a.EnvID == b.EnvID && a.Kind == b.Kind && a.SourceRef == b.SourceRef &&
+		a.ParentRunID == b.ParentRunID && a.ServiceName == b.ServiceName && a.Actor == b.Actor && a.ActorType == b.ActorType
+}
+
 // Retry probes do not hold the run lock. A completed probe belongs only to
 // the observed attempt. An intervening retry can finish before we take the
 // lock, so checking just the terminal run status is insufficient.

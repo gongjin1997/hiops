@@ -139,7 +139,7 @@ func authorized(ctx context.Context, tx *sql.Tx, env, actor string, p Plan) erro
 	return nil
 }
 
-func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fields *httpx.FieldErrors) error {
+func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, key string, fields *httpx.FieldErrors) error {
 	root, err := p.directory(ctx, tx, env, true)
 	if err != nil {
 		return err
@@ -150,54 +150,49 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 	if keyring.ValidateRequiredCredentialKey(key) != nil {
 		return ErrStorage
 	}
-	return Scoped(ctx, tx, env, func() error {
-		input := make([]exec.Target, len(p.Hosts))
-		for i, host := range p.Hosts {
-			input[i].HostName = host
-		}
-		targets, err := exec.ResolveTargetsTx(ctx, tx, env, input)
-		if errors.Is(err, exec.ErrHostRetired) || errors.Is(err, exec.ErrHostUnregistered) {
-			fields.Add("hosts", "请选择当前环境内已登记、未退役且唯一的受管节点")
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		ids := make([]string, len(targets))
-		for i, target := range targets {
-			ids[i] = target.NodeID
-		}
-		var online int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_agents n WHERE n.environment_id=$1 AND n.id=ANY($2)
- AND `+hostref.LockedHeartbeat("n"), env, pq.Array(ids)).Scan(&online); err != nil {
-			return err
-		}
-		if online != len(targets) {
-			fields.Add("hosts", "所选节点当前不在线")
-			return nil
-		}
-		p.nodes = make(map[string]string, len(targets))
-		p.Users = make(map[string]string, len(targets))
-		for _, node := range targets {
-			app, user := available(env, node.NodeID, node.CredentialHash, p.Collection != nil)
-			if app == "" && p.Collection != nil {
-				return ErrOptions
-			}
-			if app == "" || p.App != "" && p.App != app {
-				return ErrDenied
-			}
-			p.App = app
-			p.nodes[node.HostName] = node.NodeID
-			p.Users[node.HostName] = user
-		}
-		if err := authorized(ctx, tx, env, actor, *p); err != nil {
-			return err
-		}
-		ref, err := filestore.Selection(ctx, tx, env, key)
-		if err != nil {
-			return ErrStorage
-		}
-		p.storage = ref
+	input := make([]exec.Target, len(p.Hosts))
+	for i, host := range p.Hosts {
+		input[i].HostName = host
+	}
+	targets, err := exec.ResolveTargetsTx(ctx, tx, env, input)
+	if errors.Is(err, exec.ErrHostRetired) || errors.Is(err, exec.ErrHostUnregistered) {
+		fields.Add("hosts", "请选择当前环境内已登记、未退役且唯一的受管节点")
 		return nil
-	})
+	}
+	if err != nil {
+		return err
+	}
+	ids := make([]string, len(targets))
+	for i, target := range targets {
+		ids[i] = target.NodeID
+	}
+	var online int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_agents n WHERE n.environment_id=$1 AND n.id=ANY($2)
+ AND `+hostref.LockedHeartbeat("n"), env, pq.Array(ids)).Scan(&online); err != nil {
+		return err
+	}
+	if online != len(targets) {
+		fields.Add("hosts", "所选节点当前不在线")
+		return nil
+	}
+	p.nodes = make(map[string]string, len(targets))
+	p.Users = make(map[string]string, len(targets))
+	for _, node := range targets {
+		app, user := available(env, node.NodeID, node.CredentialHash, p.Collection != nil)
+		if app == "" && p.Collection != nil {
+			return ErrOptions
+		}
+		if app == "" || p.App != "" && p.App != app {
+			return ErrDenied
+		}
+		p.App = app
+		p.nodes[node.HostName] = node.NodeID
+		p.Users[node.HostName] = user
+	}
+	ref, err := filestore.Selection(ctx, tx, env, key)
+	if err != nil {
+		return ErrStorage
+	}
+	p.storage = ref
+	return nil
 }

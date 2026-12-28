@@ -51,15 +51,12 @@ func (p Plan) Create(ctx context.Context, tx *sql.Tx, svc *execution.Service, en
 	if len(run.Steps) != 1 || len(run.Steps[0].Targets) != len(p.Hosts) {
 		return execution.Run{}, ErrDenied
 	}
-	err = Scoped(ctx, tx, env, func() error {
-		for _, target := range run.Steps[0].Targets {
-			if err := p.enqueue(ctx, tx, run, target); err != nil {
-				return err
-			}
+	for _, target := range run.Steps[0].Targets {
+		if err := p.enqueue(ctx, tx, run, target); err != nil {
+			return execution.Run{}, err
 		}
-		return nil
-	})
-	return run, err
+	}
+	return run, nil
 }
 
 func (Executor) Validate(ctx context.Context, input json.RawMessage) error {

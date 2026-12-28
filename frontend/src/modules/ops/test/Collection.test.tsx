@@ -258,7 +258,7 @@ function mount(opts: Options = {}) {
     if (input === base + '/ops/file-collect' && init.method === 'POST') {
       postKeys.push(new Headers(init.headers).get('Idempotency-Key'))
       posts.push(JSON.parse(String(init.body)))
-      return opts.post ? opts.post() : Response.json(run(), { status: 202 })
+      return opts.post ? opts.post() : Response.json(run('pending'), { status: 202 })
     }
     if (input === base + '/executions/r') return Response.json(opts.detail ?? run('running'))
     if (input.endsWith('/download') && init.method === 'GET') {
@@ -392,16 +392,19 @@ it('切环境后不复用路径或主机', async () => {
   expect(screen.queryByText('更改')).toBeNull()
 })
 
-it('响应归属异常时停止重发并提示核对', async () => {
-  const { posts } = mount({
-    post: () => Response.json({ ...run(), envId: 'other' }, { status: 202 }),
-  })
-  await fill()
-  fireEvent.click(submit())
-  await screen.findByText(T.unknown)
-  expect(submit().hasAttribute('disabled')).toBe(true)
-  expect(posts).toHaveLength(1)
-})
+it.each([{ envId: 'other' }, { status: 'succeeded' }, { kind: 'delivery' }, { id: '../invalid' }])(
+  '受理回执异常时停止重发并提示核对 %j',
+  async (invalid) => {
+    const { posts } = mount({
+      post: () => Response.json({ ...run('pending'), ...invalid }, { status: 202 }),
+    })
+    await fill()
+    fireEvent.click(submit())
+    await screen.findByText(T.unknown)
+    expect(submit().hasAttribute('disabled')).toBe(true)
+    expect(posts).toHaveLength(1)
+  },
+)
 
 it('用访问令牌时不能发起收集', async () => {
   const { posts } = mount({ subject: 'personal_token' })
@@ -577,10 +580,11 @@ it('无大文件 Worker 时保留合法回执并明确提示，不能发下载�
   expect(downloads).toEqual([])
 })
 
-it('收集帮助说明双方协商、旧节点限额与真实目录授权入口', async () => {
+it('收集帮助只列当前上限与目录授权入口', async () => {
   mount()
   await screen.findByText(T.pathHelp)
-  expect(T.pathHelp).toMatch(/协商.*1 GiB.*8 MiB/)
+  expect(T.pathHelp).toContain('1 GiB')
+  expect(T.pathHelp).not.toMatch(/8 MiB|旧版/)
   expect(T.pathHelp).toMatch(/默认工作区.*环境管理.*收集目录/)
   expect(T.intro).toContain('所选目录内')
   expect(T.intro).not.toContain('所有文件都能读')
@@ -862,7 +866,7 @@ it.each(['1', '1073741824'])('无登记项时工作区也能取末尾 %s，不�
   fireEvent.click(submit())
   await screen.findByText(T.waiting)
   expect(posts).toEqual([{ hosts: ['demo'], path, tailBytes: Number(bytes) }])
-  expect(directoryReads).toEqual(['GET ' + candidates, 'GET ' + candidates])
+  expect(directoryReads).toEqual(['GET ' + candidates])
 })
 
 it('路径和尾长错误分别定位，不发请求或退回整份', async () => {
@@ -885,14 +889,14 @@ it('路径和尾长错误分别定位，不发请求或退回整份', async () =
   expect(directoryReads).toHaveLength(1)
 })
 
-it('旧服务无候选仅保留原工作区整份请求', async () => {
+it('目录列表读取失败不影响默认工作区的末尾截取', async () => {
   const { posts, directoryReads } = mount({ choices: () => failure(404) })
   await fill()
-  expect(toggleTail().disabled).toBe(true)
-  expect(screen.getByText(T.scopeMissing)).toBeTruthy()
+  await screen.findByText(T.scopeFailed)
+  await chooseTail('13')
   fireEvent.click(submit())
   await screen.findByText(T.waiting)
-  expect(posts).toEqual([{ hosts: ['demo'], path }])
+  expect(posts).toEqual([{ hosts: ['demo'], path, tailBytes: 13 }])
   expect(directoryReads).toHaveLength(1)
 })
 
@@ -912,14 +916,15 @@ it.each(
   expect(posts).toEqual([])
 })
 
-it('复核工作区末尾时能力消失，保留尾长且不能发起整份', async () => {
+it('提交时授权目录失效，保留末尾长度且不改成工作区收集', async () => {
   const { posts } = mount({
-    choices: (n) => (n === 1 ? Response.json({ items: [] }) : failure(404)),
+    choices: (n) => (n === 1 ? Response.json({ items: [dir] }) : failure(404)),
   })
   await fill()
+  await chooseDirectory()
   await chooseTail()
   fireEvent.click(submit())
-  await screen.findAllByText(T.scopeMissing)
+  await screen.findAllByText(T.scopeFailed)
   expect(toggleTail().checked).toBe(true)
   expect(screen.getByDisplayValue('13')).toBeTruthy()
   expect(submit().hasAttribute('disabled')).toBe(true)
@@ -970,7 +975,8 @@ it('422 目录修订、相对文件和尾长拒绝分别落到字段，不展示
 it('只在明确重选新修订后重新提交，仍是原尾长，使用新幂等键', async () => {
   const { posts, postKeys } = mount({
     choices: (n) => Response.json({ items: [{ ...dir, revision: n > 2 ? 4 : 3 }] }),
-    post: () => (posts.length === 1 ? failure(409) : Response.json(run(), { status: 202 })),
+    post: () =>
+      posts.length === 1 ? failure(409) : Response.json(run('pending'), { status: 202 }),
   })
   await fill()
   await chooseDirectory()
@@ -1005,7 +1011,7 @@ it.each([
 ])('不使用异常候选或披露根路径 $items', async (response) => {
   mount({ choices: () => Response.json(response) })
   await screen.findByText(T.scopeFailed)
-  expect(toggleTail().disabled).toBe(true)
+  expect(toggleTail().disabled).toBe(false)
   expect(document.body.innerHTML).not.toContain('physical')
 })
 
@@ -1051,6 +1057,7 @@ it('复核时读取权限被撤销，候选迟到也不能提交', async () => {
         : Response.json({ items: [dir] }),
   })
   await fill()
+  await chooseDirectory()
   await chooseTail()
   fireEvent.click(submit())
   await waitFor(() => expect(finish).toBeTruthy())
@@ -1215,7 +1222,7 @@ it('已发请求切到其他环境，旧受理响应不能带用户跳回原执�
   })
   fireEvent.click(await screen.findByText('离开'))
   await waitFor(() => expect(router.state.location.pathname).toContain('/other/'))
-  await act(async () => reply(Response.json(run(), { status: 202 })))
+  await act(async () => reply(Response.json(run('pending'), { status: 202 })))
   expect(posts).toHaveLength(1)
   expect(router.state.location.pathname).toBe('/console/env/other/ops/collect')
   expect(screen.queryByDisplayValue(relative)).toBeNull()

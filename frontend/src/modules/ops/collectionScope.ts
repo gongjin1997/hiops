@@ -57,7 +57,6 @@ export function currentChoice(list: DirectoryChoice[], selected: DirectoryChoice
 
 export function scopeFailure(error: unknown) {
   if (isApiError(error) && error.status === 403) return T.scopeDenied
-  if (isApiError(error) && error.status === 404) return T.scopeMissing
   return T.scopeFailed
 }
 

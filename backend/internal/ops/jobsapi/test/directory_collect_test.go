@@ -66,10 +66,10 @@ func admitScoped(t *testing.T, h *sampleproduct.ClusterHarness, body collectMap)
 	t.Helper()
 	var run execution.Run
 	raw := collectRequest(t, h, "POST", collectURL(h), body, nil, 202, &run)
-	if len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || bytes.Contains(raw, []byte("private-marker")) {
+	if run.Status != execution.StatusPending || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || bytes.Contains(raw, []byte("private-marker")) {
 		t.Fatal("bad scoped acceptance")
 	}
-	return run
+	return refreshCollection(t, h, run.ID)
 }
 func servePeer(t *testing.T, p *collectionPeer) {
 	t.Helper()

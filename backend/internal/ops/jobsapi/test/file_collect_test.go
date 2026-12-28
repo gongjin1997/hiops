@@ -19,6 +19,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -48,6 +49,15 @@ func collectURL(h *sampleproduct.ClusterHarness) string {
 
 func collectRequest(t *testing.T, h *sampleproduct.ClusterHarness, method, url string, body any, headers map[string]string, code int, out any) []byte {
 	t.Helper()
+	if method == http.MethodPost && strings.HasSuffix(url, "/ops/file-collect") {
+		if _, explicit := headers[httpx.IdempotencyKeyHeader]; !explicit {
+			h := map[string]string{httpx.IdempotencyKeyHeader: store.UID()}
+			for k, v := range headers {
+				h[k] = v
+			}
+			headers = h
+		}
+	}
 	res := h.DoRaw(method, url, body, headers)
 	defer res.Body.Close()
 	data, err := io.ReadAll(res.Body)
@@ -73,6 +83,7 @@ func TestOpsCollectNoControlSuccessPostgres(t *testing.T) {
 	url := collectURL(h)
 	body := collectMap{"name": "private-marker", "hosts": []string{"sample-missing"}, "path": collectPath}
 	before := snapshotOpsDB(t, t.Context(), h.DB)
+	collectRequest(t, h, "POST", url, body, map[string]string{httpx.IdempotencyKeyHeader: ""}, http.StatusBadRequest, nil)
 	var denied g05ErrorEnvelope
 	collectRequest(t, h, http.MethodPost, url, body, nil, 422, &denied)
 	if denied.Error.Code != httpx.ErrCodeValidationFailed || len(denied.Error.Details.Fields) == 0 || denied.Error.Details.Fields[0].Field != "hosts" {
@@ -177,6 +188,38 @@ func TestOpsCollectRequiresStreamPostgres(t *testing.T) {
 	t.Log("online node without streaming: 409, zero runs, jobs and success audits")
 }
 
+func TestOpsCollectAtomicReceiptPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	h.UseCollectionStore()
+	p := newPeer(t, h, "receipt-node")
+	db := h.EnvDB()
+	body := collectMap{"hosts": []string{p.host}, "path": collectPath}
+	key := map[string]string{httpx.IdempotencyKeyHeader: "collect-receipt"}
+	before := snapshotOpsDB(t, t.Context(), db)
+	jobSQL(t, db, "ALTER TABLE api_idempotency_keys ADD CONSTRAINT reject_receipt CHECK (false) NOT VALID")
+	collectRequest(t, h, "POST", collectURL(h), body, key, 500, nil)
+	var clean bool
+	err := db.QueryRow(`SELECT NOT EXISTS (SELECT FROM ops_basic_jobs WHERE kind='pushfile')
+AND NOT EXISTS (SELECT FROM ops_collection_objects)
+AND NOT EXISTS (SELECT FROM exec_target_locks)`).Scan(&clean)
+	if err != nil || !clean || before != snapshotOpsDB(t, t.Context(), db) || p.claim(t) != nil {
+		t.Fatalf("failed receipt left work, audit, lock or storage reservation: %v", err)
+	}
+	jobSQL(t, db, "ALTER TABLE api_idempotency_keys DROP CONSTRAINT reject_receipt")
+	var run execution.Run
+	ack := collectRequest(t, h, "POST", collectURL(h), body, key, 202, &run)
+	if run.Status != execution.StatusPending || p.claim(t) != nil {
+		t.Fatal("node received work before the scheduler advanced the pending run")
+	}
+	body["tailBytes"] = 8
+	collectRequest(t, h, "POST", collectURL(h), body, key, 409, nil)
+	delete(body, "tailBytes")
+	refreshCollection(t, h, run.ID)
+	if !bytes.Equal(ack, collectRequest(t, h, "POST", collectURL(h), body, key, 202, nil)) || p.claim(t) == nil || p.claim(t) != nil {
+		t.Fatal("expected one committed receipt and one node claim")
+	}
+}
+
 // A peer sends fixture bytes to the real endpoints. Real-agent tests cover filesystem reads.
 type collectionPeer struct {
 	client              *transport.Client
@@ -261,10 +304,10 @@ func peerRun(t *testing.T, h *sampleproduct.ClusterHarness, hosts ...string) exe
 	key := map[string]string{httpx.IdempotencyKeyHeader: "collection-" + strings.Join(hosts, "-")}
 	first := collectRequest(t, h, "POST", collectURL(h), body, key, 202, &run)
 	replay := collectRequest(t, h, "POST", collectURL(h), body, key, 202, nil)
-	if !bytes.Equal(first, replay) || run.Status == execution.StatusSucceeded || len(run.Steps) != 1 || run.Steps[0].ExecutorType != "opsFileCollect" || len(run.Steps[0].Targets) != len(hosts) {
+	if !bytes.Equal(first, replay) || run.Status != execution.StatusPending || len(run.Steps) != 1 || run.Steps[0].ExecutorType != "opsFileCollect" || len(run.Steps[0].Targets) != len(hosts) {
 		t.Fatal("false success, replay drift or missing host targets")
 	}
-	return run
+	return refreshCollection(t, h, run.ID)
 }
 func refreshCollection(t *testing.T, h *sampleproduct.ClusterHarness, id string) execution.Run {
 	t.Helper()
@@ -635,9 +678,10 @@ func submitRealCollection(t *testing.T, h *sampleproduct.ClusterHarness, file st
 	t.Helper()
 	req := collectMap{"hosts": h.AgentNames(), "path": file, "confirmEnvironment": h.EnvName}
 	// An online heartbeat can precede the first operations claim.
+	key := map[string]string{httpx.IdempotencyKeyHeader: store.UID()}
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
-		response := h.DoRaw("POST", collectURL(h), req, nil)
+		response := h.DoRaw("POST", collectURL(h), req, key)
 		var run execution.Run
 		if response.StatusCode == 409 {
 			var denied httpx.ErrorEnvelope
@@ -651,7 +695,7 @@ func submitRealCollection(t *testing.T, h *sampleproduct.ClusterHarness, file st
 		}
 		err := json.NewDecoder(response.Body).Decode(&run)
 		response.Body.Close()
-		if err != nil || response.StatusCode != 202 || run.ID == "" || len(run.Steps) != 1 || run.Steps[0].ExecutorType != "opsFileCollect" || len(run.Steps[0].Targets) != len(h.Agents) {
+		if err != nil || response.StatusCode != 202 || run.Status != execution.StatusPending || run.ID == "" || len(run.Steps) != 1 || run.Steps[0].ExecutorType != "opsFileCollect" || len(run.Steps[0].Targets) != len(h.Agents) {
 			t.Fatalf("unexpected real-node admission HTTP %d", response.StatusCode)
 		}
 		for time.Now().Before(deadline) {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -558,7 +559,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 	var run execution.Run
 	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		response := local.DoRaw("POST", base+"/file-collect", body, nil)
+		response := local.DoRaw("POST", base+"/file-collect", body, map[string]string{httpx.IdempotencyKeyHeader: "u01-collect"})
 		if response.StatusCode == 409 {
 			// The first authenticated operation poll can follow the online heartbeat.
 			var rejection struct{ Error struct{ Code string } }
@@ -572,7 +573,7 @@ func u01CollectWithReceipt(t *testing.T, h *sampleproduct.ClusterHarness, envID 
 		}
 		err := json.NewDecoder(response.Body).Decode(&run)
 		response.Body.Close()
-		if err != nil || response.StatusCode != 202 || run.ID == "" || run.Kind != execution.KindOpsJob {
+		if err != nil || response.StatusCode != 202 || run.Status != execution.StatusPending || run.ID == "" || run.Kind != execution.KindOpsJob {
 			t.Fatalf("collection submission HTTP %d", response.StatusCode)
 		}
 		break

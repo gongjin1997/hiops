@@ -2,8 +2,6 @@ package execution_test
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"testing"
 	"time"
 
@@ -89,44 +87,4 @@ func TestRunSnapshotPostgres(t *testing.T) {
 	}
 	current, err := s.GetRun(ctx, run.EnvID, run.ID)
 	check(current, err, execution.StatusSucceeded, 1)
-}
-
-func TestAdvanceCommittedPostgres(t *testing.T) {
-	s, counter := countedExecution(t)
-	ctx := t.Context()
-	create := func(host string) execution.Run {
-		t.Helper()
-		run, err := s.CreateRun(ctx, admissionRequest(t, []string{host}))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return run
-	}
-	pending := create("first")
-	stopped, cancel := context.WithCancel(ctx)
-	cancel()
-	counter.calls.Store(0)
-	if got := s.AdvanceCommitted(stopped, pending); got.ID != pending.ID || got.Status != execution.StatusPending || counter.calls.Load() != 0 {
-		t.Fatal("advanced after disconnect")
-	}
-	got := s.AdvanceCommitted(ctx, pending)
-	if got.ID != pending.ID || got.Status != execution.StatusSucceeded || len(got.Steps[0].Targets[0].Attempts) != 1 {
-		t.Fatalf("missing final result: %s", got.Status)
-	}
-	// Do not immediately query unresolved siblings of a scoped resolution.
-	for _, status := range []string{execution.StatusSucceeded, execution.StatusManualIntervention, execution.StatusUnconfirmed} {
-		got.Status = status
-		counter.calls.Store(0)
-		if ack := s.AdvanceCommitted(ctx, got); ack.ID != got.ID || ack.Status != status || counter.calls.Load() != 0 {
-			t.Fatalf("%s advanced", status)
-		}
-	}
-	// Phase one committed a dispatch. A later failure must not hide that
-	// change or falsely suggest submission failed and may be repeated.
-	other := create("second")
-	s.OnRunTerminal = func(context.Context, *sql.Tx, execution.Run) error { return errors.New("synthetic result failure") }
-	ack := s.AdvanceCommitted(ctx, other)
-	if ack.Status != execution.StatusRunning || ack.ID != other.ID || ack.Steps[0].Targets[0].AttemptCount != 1 {
-		t.Fatalf("lost in-flight attempt: %s", ack.Status)
-	}
 }

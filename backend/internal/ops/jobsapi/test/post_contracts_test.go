@@ -441,11 +441,12 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 
 	// Collection without a registered directory is limited to the exchange area.
 	beforeCollect := snapshotOpsDB(t, ctx, db)
+	collectKey := map[string]string{httpx.IdempotencyKeyHeader: "collect-validation"}
 	for _, body := range []map[string]any{
 		{"hosts": []string{"sample-local-host-1"}, "path": "/var/log/sample/app.log"},
 		{"name": "日志收集验证", "hosts": []string{"sample-local-host-1", "sample-local-host-2"}, "path": "/var/log/sample/error.log"},
 	} {
-		data := doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", body, admin, nil, 422, nil)
+		data := doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", body, admin, collectKey, 422, nil)
 		assertG05Validation(t, "collection-path", 422, data, []string{"path"})
 	}
 	if snapshotOpsDB(t, ctx, db) != beforeCollect {
@@ -456,13 +457,14 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", map[string]any{
 		"hosts": []string{},
 		"path":  "/var/log/sample/error.log",
-	}, admin, nil, http.StatusUnprocessableEntity, nil)
+	}, admin, collectKey, http.StatusUnprocessableEntity, nil)
 	doOpsJSON(t, h, http.MethodPost, "/api/v1/environments/main/ops/file-collect", map[string]any{
 		"hosts": []string{"sample-local-host-1"},
 		"path":  "",
-	}, admin, nil, http.StatusUnprocessableEntity, nil)
+	}, admin, collectKey, http.StatusUnprocessableEntity, nil)
 	badReq := httptest.NewRequest(http.MethodPost, "/api/v1/environments/main/ops/file-collect", strings.NewReader("{bad-json"))
 	badReq.Header.Set("Content-Type", "application/json")
+	badReq.Header.Set(httpx.IdempotencyKeyHeader, "collect-malformed")
 	badReq.AddCookie(admin)
 	badRec := httptest.NewRecorder()
 	h.ServeHTTP(badRec, badReq)

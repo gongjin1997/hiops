@@ -62,6 +62,11 @@ func (s *Service) openJobSource(w http.ResponseWriter, r *http.Request, permissi
 	if !ok || !src.allowed(w, r, s.ControlDB) {
 		return src, false
 	}
+	// The node handoff can only recheck the operator's own session.
+	if permission == perm.PermOpsCollectExecute && (actor.SubjectType == store.SubjectTypePersonalToken || store.SubjectTypeFromContext(r.Context()) == store.SubjectTypePersonalToken) {
+		httpx.Fail(w, http.StatusForbidden, "文件收集需要本人登录会话")
+		return src, false
+	}
 	if s.OpenEnvDB == nil {
 		httpx.Fail(w, 500, "环境库不可用")
 		return src, false
@@ -173,13 +178,18 @@ func (s *Service) acceptJob(w http.ResponseWriter, ctx context.Context, tx *sql.
 	run, err := s.ExecutionService.CreateRunTx(ctx, tx, execution.CreateRunRequest{
 		EnvID: src.env, Kind: execution.KindOpsJob, Name: step.Name, Actor: actor.ID, ActorType: actor.SubjectType, Steps: []execution.StepSpec{step},
 	})
+	src.receipt(w, ctx, tx, run, err, action, map[string]any{"targets": targets})
+}
+
+func (src jobSource) receipt(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, run execution.Run, err error, action string, detail map[string]any) {
+	actor := src.actor
 	if errors.Is(err, execution.ErrTargetLocked) {
 		httpx.Fail(w, 409, "作业目标已被占用")
 		return
 	}
 	if err == nil {
 		err = audit.RecordEnv(ctx, tx, audit.Event{ProjectID: src.env, ActorType: actor.SubjectType, ActorID: actor.ID, ActorName: actor.Username,
-			Action: action, ResourceType: "ops_job", ResourceID: run.ID, Outcome: "success", Detail: map[string]any{"targets": targets}})
+			Action: action, ResourceType: "ops_job", ResourceID: run.ID, Outcome: "success", Detail: detail})
 	}
 	if err != nil {
 		httpx.InternalError(w, err)

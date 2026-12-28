@@ -7,11 +7,10 @@ import { msg } from '@/i18n'
 import { HostPicker, TargetHostList } from '@/domain/HostPicker/HostPicker'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { validRunId } from '@/lib/executions/links'
 import { useHosts } from '@/lib/query/hosts'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { collectOpsFile } from '../api'
+import { submitJob, type JobIntent } from '../api'
 import {
   parseTail,
   tailUnits,
@@ -119,6 +118,7 @@ function CollectForm({
   const [unknown, setUnknown] = useState(false)
   const [accepted, setAccepted] = useState('')
   const active = useRef<AbortController | null>(null)
+  const intent = useRef<JobIntent | null>(null)
   const locked = useRef(false)
   useLayoutEffect(() => {
     const op = new AbortController()
@@ -139,7 +139,6 @@ function CollectForm({
   const choices = available ? directories.data : []
   const stale = directory && available && !currentChoice(choices, directory)
   const directoryError = errors.directory || (stale ? T.revoked : undefined)
-  const scoped = !!directory || tail
   const tailBytes = tail ? parseTail(amount, unit) : undefined
   const rangeLabel = !tail
     ? T.full
@@ -156,7 +155,7 @@ function CollectForm({
     denied ||
     disabled ||
     !!directoryError ||
-    (scoped && (!available || directories.isFetching))
+    (!!directory && (!available || directories.isFetching))
   // Move focus once per rejected submission, never while the user corrects another field.
   const report = (issues: CollectErrors) => {
     focusIssue.current = issues.directory
@@ -229,8 +228,7 @@ function CollectForm({
         return
       signal.throwIfAborted()
       setBusy(true)
-      // Recheck support even for workspace tails. Old servers may ignore unknown fields.
-      if (scoped) {
+      if (directory) {
         const latest = await directories.refetch()
         signal.throwIfAborted()
         if (!latest.isSuccess) {
@@ -238,8 +236,7 @@ function CollectForm({
           setErrors({})
           return
         }
-        if (directory && !currentChoice(latest.data, directory))
-          return report({ directory: T.revoked })
+        if (!currentChoice(latest.data, directory)) return report({ directory: T.revoked })
       }
       if (!stillAuthorized()) return
       const request = {
@@ -251,21 +248,13 @@ function CollectForm({
         ...(tail && { tailBytes }),
       }
       sent = true
-      const run = await collectOpsFile(env, request, signal)
-      if (signal.aborted || !stillAuthorized()) return
-      if (
-        run?.envId !== env ||
-        run.kind !== 'ops_job' ||
-        typeof run.id !== 'string' ||
-        !validRunId(run.id)
-      ) {
-        setUnknown(true)
-        return
-      }
+      const current = () => !signal.aborted && !!stillAuthorized()
+      const id = await submitJob(env, 'file-collect', request, intent, signal, current)
+      if (!current()) return
       void toast.info(C.submitted)
-      setAccepted(run.id)
+      setAccepted(id)
     } catch (err) {
-      if (signal.aborted) return
+      if (signal.aborted || !stillAuthorized()) return
       if (!sent) {
         setErrors({ form: T.rejected })
       } else if (!isApiError(err) || !err.status || err.status >= 500 || err.status === 408) {
@@ -424,7 +413,7 @@ function CollectForm({
               }}
             >
               <Radio value={false}>{T.full}</Radio>
-              <Radio value={true} disabled={!available || directories.isFetching}>
+              <Radio value={true} disabled={denied}>
                 {T.tail}
               </Radio>
             </RadioGroup>
