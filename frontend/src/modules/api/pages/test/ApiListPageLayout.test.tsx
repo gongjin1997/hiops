@@ -1,8 +1,9 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
+import { NARROW_PANE, stubTableWidth } from '@/testing/table'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -11,6 +12,7 @@ import { ConfirmProvider } from '@/kit'
 import { ApiListPage } from '../ApiListPage'
 import { gatewayKeys } from '../../api'
 
+beforeEach(() => stubTableWidth(NARROW_PANE))
 afterEach(() => {
   cleanup()
   window.localStorage.clear()
@@ -108,19 +110,25 @@ describe('ApiListPage 默认列精简与可恢复列（DEF-FE-B2-03）', () => {
   })
 })
 
-it('在同一输入框里连续搜索，命中、无结果和清空都不丢焦点', async () => {
+it('改关键字不会马上查，回车才查；命中、无结果和清空都不丢焦点', async () => {
   const { router } = mountList()
   await screen.findByText('查询订单状态')
   const input = screen.getByRole('searchbox', { name: msg.api.rules.search })
   input.focus()
+  const find = (value: string) => {
+    fireEvent.change(input, { target: { value } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
   fireEvent.change(input, { target: { value: 'orders' } })
+  expect(router.state.location.search).toBe('')
+  find('orders')
   await waitFor(() => expect(router.state.location.search).toContain('q=orders'))
   expect(screen.getByText('查询订单状态')).toBeTruthy()
   expect(document.activeElement).toBe(input)
-  fireEvent.change(input, { target: { value: 'orders.none' } })
+  find('orders.none')
   await screen.findByText(msg.api.rules.noMatch)
   expect(document.activeElement).toBe(input)
-  fireEvent.change(input, { target: { value: '' } })
+  find('')
   await screen.findByText('查询订单状态')
   expect(document.activeElement).toBe(input)
 })

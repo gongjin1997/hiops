@@ -97,8 +97,9 @@ export const release = {
   workflows: {
     search: '搜索编排名称',
     noMatch: '未找到匹配的编排模板',
-    runs: '运行记录',
-    runsTitle: (name: string) => `运行记录 · ${name}`,
+    detailTitle: (name: string, revision: number) => `${name} · v${revision}`,
+    stepsLabel: '编排步骤',
+    stepAfterText: (keys: string) => `在 ${keys} 之后`,
     neverRun: '未运行',
     createTemplate: '新建编排模板',
     editTemplate: '新建修订',

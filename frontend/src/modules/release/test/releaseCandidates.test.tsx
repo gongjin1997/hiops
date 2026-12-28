@@ -349,6 +349,7 @@ it('搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡�
   const search = screen.getByPlaceholderText('搜索发布名称') as HTMLInputElement
   search.focus()
   fireEvent.change(search, { target: { value: '第一页' } })
+  fireEvent.keyDown(search, { key: 'Enter' })
   expect(await screen.findByText('第一页发布')).toBeTruthy()
   expect(screen.getByPlaceholderText('搜索发布名称')).toBe(search)
   expect(document.activeElement).toBe(search)

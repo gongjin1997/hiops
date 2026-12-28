@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ScenarioDefinition } from '@/api/schema'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
@@ -6,7 +7,20 @@ import L from './summary.json'
 
 export const inProgress = (status: string) => status === 'running' || status === 'verifying'
 
-export { projectStageProgress } from './projectStage'
+export { projectStageLabel, projectStageProgress, projectStepName } from './projectStage'
+
+export const scenarioKey = (env: string) => [env, 'delivery', 'scenarios'] as const
+
+/** 交付场景的定义：各阶段的名称从这里来 */
+export const useScenarios = (env: string, enabled = true) =>
+  useQuery({
+    queryKey: scenarioKey(env),
+    queryFn: ({ signal }) =>
+      api.get<{ items: ScenarioDefinition[] }>(envApi(env, '/delivery/scenarios'), { signal }),
+    select: (d) => d.items,
+    staleTime: 60_000,
+    enabled,
+  })
 
 function updatedTimeParts(value?: string): { ms: number; tail: string } {
   if (typeof value !== 'string' || !value.trim()) return { ms: -Infinity, tail: '' }

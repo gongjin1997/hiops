@@ -6,7 +6,7 @@ import { createMemoryRouter, MemoryRouter, Route, Routes, RouterProvider } from 
 
 import { authKeys } from '@/lib/auth'
 import { MetricsPage } from '../pages/MetricsPage'
-import { formatMetricRoute } from '../routeName'
+import { formatMetricRoute } from '@/lib/format/routeName'
 
 afterEach(() => {
   cleanup()
@@ -25,6 +25,14 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
     expect(formatMetricRoute('POST /api/v1/environments/{project}/releases')).toBe(
       '提交 · 发布记录',
     )
+  })
+
+  it('同一个对象的列表、单条和子资源名称不重复', () => {
+    const base = 'GET /api/v1/environments/{project}/delivery/ledger'
+    const names = [base, `${base}/{id}`, `${base}/{id}/report`].map(formatMetricRoute)
+    expect(new Set(names).size).toBe(3)
+    expect(names[1]).toBe('查询 · 交付台账详情')
+    expect(names[2]).toBe('查询 · 交付台账 · report')
   })
 
   it('路由与版本分布表默认隐藏次要列、翻译部署形态且展示中文路由摘要', async () => {

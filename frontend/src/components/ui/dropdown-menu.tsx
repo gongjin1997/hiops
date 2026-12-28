@@ -15,7 +15,7 @@ export const DropdownMenuSubTrigger = React.forwardRef<
 >(({ className, children, ...props }, ref) => (
   <DropdownMenuPrimitive.SubTrigger
     ref={ref}
-    className={cn(itemBase, 'data-[state=open]:bg-accent', className)}
+    className={cn(itemBase, 'data-[state=open]:bg-fill', className)}
     {...props}
   >
     {children}
@@ -83,7 +83,7 @@ export const DropdownMenuCheckboxItem = React.forwardRef<
   >
     <span className="absolute left-2 flex size-4 items-center justify-center">
       <DropdownMenuPrimitive.ItemIndicator>
-        <Check className="text-primary" />
+        <Check className="!text-foreground" />
       </DropdownMenuPrimitive.ItemIndicator>
     </span>
     {children}
@@ -98,7 +98,7 @@ export const DropdownMenuRadioItem = React.forwardRef<
   <DropdownMenuPrimitive.RadioItem ref={ref} className={cn(itemBase, 'pl-8', className)} {...props}>
     <span className="absolute left-2 flex size-4 items-center justify-center">
       <DropdownMenuPrimitive.ItemIndicator>
-        <span className="size-1.5 rounded-full bg-primary" />
+        <span className="size-1.5 rounded-full bg-check" />
       </DropdownMenuPrimitive.ItemIndicator>
     </span>
     {children}

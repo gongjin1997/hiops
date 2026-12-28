@@ -43,6 +43,8 @@ it('整棵树默认展开；搜索和筛选留下命中项的各级上级', asyn
   await screen.findByText('隔离区')
   expect(row('华东').getByText('EAST')).toBeTruthy()
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: '隔离' } })
+  expect(screen.getByText('内网')).toBeTruthy()
+  fireEvent.keyDown(screen.getByRole('searchbox'), { key: 'Enter' })
   await waitFor(() => expect(screen.queryByText('内网')).toBeNull())
   for (const name of ['总公司', '华东', '隔离区']) expect(screen.getByText(name)).toBeTruthy()
   expect(page.reads('/master-data')).toBe(1)

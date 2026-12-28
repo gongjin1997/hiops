@@ -1,6 +1,7 @@
 // 发布记录（页面设计「发布记录」，列表模式）：应用发布列表、受控发布发起抽屉（含并发下载/安装限流与生产二次确认）、终止/重试/回滚。
 // 制品在“运维作业 › 软件仓库”、发布配置在“配置管理 › 配置文件”维护，这里不再重复列出；发起发布时可以就地上传制品。
 import { useLayoutEffect, useRef, useState } from 'react'
+import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
@@ -47,7 +48,6 @@ import {
   NumberInput,
   Panel,
   RowActions,
-  SearchInput,
   Select,
   Status,
   Tag,
@@ -281,21 +281,25 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       key: 'config',
       title: L.configId,
       width: 148,
-      defaultHidden: true,
+      showFrom: 1360,
       render: (_, r) => <CopyText value={r.configVersionId} head={6} />,
     },
     {
       key: 'op',
       title: R.cols.op,
       width: 88,
-      defaultHidden: true,
-      render: (_, r) => <Tag>{labelOf(R.op, r.operation, 'release.operation')}</Tag>,
+      showFrom: 1040,
+      render: (_, r) => (
+        <Tag hue={hueOf('action', r.operation)}>
+          {labelOf(R.op, r.operation, 'release.operation')}
+        </Tag>
+      ),
     },
     {
       key: 'cnt',
       title: R.cols.nodes,
       width: 72,
-      defaultHidden: true,
+      showFrom: 1040,
       align: 'right',
       dataIndex: 'nodeCount',
     },
@@ -358,15 +362,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             {
               key: 'application',
               label: L.appFilter,
-              active: !!list.filters.application,
-              node: (
-                <SearchInput
-                  width="100%"
-                  value={list.filters.application ?? ''}
-                  placeholder={L.appFilter}
-                  onChange={(v) => list.setFilter('application', v.trim())}
-                />
-              ),
+              value: list.filters.application ?? '',
+              onChange: (v) => list.setFilter('application', v),
             },
           ],
           filters: [

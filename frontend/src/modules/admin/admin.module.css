@@ -3,11 +3,11 @@
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
-  padding: 1.5rem;
+  padding: 1.25rem;
 }
 /* 收起来的旧连接：标题与分区左对齐，展开的表单自己不再留左右边 */
 .legacy {
-  padding: 0 1.5rem 1.5rem;
+  padding: 0 1.25rem 1.25rem;
 }
 .legacy .section {
   padding: 0.5rem 0 0;

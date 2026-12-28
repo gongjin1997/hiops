@@ -10,7 +10,17 @@ import { managedHeader } from './rules'
 import { bodyTypes, references, type BodyRow, type Pair, type RequestData } from './input'
 import L from './messages.json'
 import s from './editor.module.css'
-import { Button, Hint, Input, NumberInput, SectionTitle, Select, Switch, useConfirm } from '@/kit'
+import {
+  Button,
+  Hint,
+  IconButton,
+  Input,
+  NumberInput,
+  SectionTitle,
+  Select,
+  Switch,
+  useConfirm,
+} from '@/kit'
 
 export type Options = ReturnType<typeof references>
 export function InsertRef({
@@ -138,15 +148,12 @@ export function RequestRows({ block, data, params, issues, patch }: Props) {
         const path = block + '[' + i + ']'
         const rowError = fieldError(issues, path)
         const remove = (
-          <Button
-            variant="ghost"
-            size="icon-sm"
-            className="text-destructive hover:text-destructive"
-            aria-label={msg.common.remove + name}
+          <IconButton
+            danger
+            icon={<Trash2 />}
+            label={msg.common.remove + name}
             onClick={() => change(i)}
-          >
-            <Trash2 />
-          </Button>
+          />
         )
         if (typeof row === 'string')
           return (

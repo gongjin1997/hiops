@@ -25,7 +25,7 @@ export const PasswordInput = React.forwardRef<HTMLInputElement, PasswordInputPro
               aria-label={label}
               title={label}
               aria-pressed={shown}
-              className="flex size-7 items-center justify-center rounded hover:bg-accent hover:text-foreground"
+              className="flex size-7 items-center justify-center rounded hover:bg-fill hover:text-foreground"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setShown((v) => !v)}
             >

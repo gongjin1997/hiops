@@ -1,6 +1,7 @@
 // /console/components 组件总览：公共组件和它们的状态，改样式以后在这里核对。只给平台管理员看。
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Download, MoreHorizontal, Plus } from 'lucide-react'
+import { MiniBars } from '@/domain/Chart/MiniCharts'
 import { TimeSeries } from '@/domain/Chart/TimeSeries'
 import { HexGrid, type HexItem } from '@/domain/Hex/HexGrid'
 import { Logo } from '@/domain/Logo/Logo'
@@ -51,17 +52,30 @@ import {
 import { useMe } from '@/lib/auth'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useSearchParams } from '@/lib/router'
-import { DropSample, EditorSample, KindSamples, ObjectSamples } from './objects'
+import {
+  CategorySamples,
+  DropSample,
+  EditorSample,
+  KindSamples,
+  ObjectSamples,
+  ToolbarSample,
+  TopicSamples,
+} from './objects'
 
 const T = msg.showcase
 const SWATCH: [string, string][] = [
   ['background', 'bg-background'],
   ['card', 'bg-card'],
-  ['muted', 'bg-muted'],
+  ['well', 'bg-well'],
+  ['area', 'bg-area'],
+  ['fill', 'bg-fill'],
+  ['selected', 'bg-selected'],
   ['border', 'bg-border'],
-  ['primary', 'bg-primary'],
+  ['control', 'bg-control'],
   ['foreground', 'bg-foreground'],
   ['muted-foreground', 'bg-muted-foreground'],
+  ['check', 'bg-check'],
+  ['primary', 'bg-primary'],
   ['success', 'bg-success'],
   ['info', 'bg-info'],
   ['warning', 'bg-warning'],
@@ -364,8 +378,17 @@ export function Component() {
         <KindSamples />
       </Section>
 
+      <Section title={T.sections.categories}>
+        <CategorySamples />
+      </Section>
+
+      <Section title={T.sections.topics}>
+        <TopicSamples />
+      </Section>
+
       <Section title={T.sections.type}>
         <div className="flex flex-col gap-2">
+          <p className="num-display text-num-lg">1,286</p>
           <p className="text-xl font-semibold">{T.typeSample}</p>
           <p className="text-base font-medium">{T.typeSample}</p>
           <p className="text-sm">{T.typeSample}</p>
@@ -389,11 +412,15 @@ export function Component() {
             <Download aria-hidden />
             {T.buttons.outline}
           </Button>
+          <Button variant="quiet">{T.buttons.quiet}</Button>
           <Button variant="ghost">{T.buttons.ghost}</Button>
+          <Button variant="dashed">
+            <Plus aria-hidden />
+            {T.buttons.dashed}
+          </Button>
           <Button variant="destructive">{T.buttons.danger}</Button>
           <Button variant="destructive-outline">{T.buttons.danger}</Button>
           <Button loading>{T.buttons.loading}</Button>
-          <Button disabled>{T.buttons.disabled}</Button>
           <Button size="sm">{T.buttons.primary}</Button>
           <ActionMenu
             items={[
@@ -411,6 +438,19 @@ export function Component() {
             <IconButton label={T.buttons.more} icon={<MoreHorizontal aria-hidden />} />
           </ActionMenu>
         </Line>
+        <Line>
+          {(
+            ['default', 'outline', 'quiet', 'ghost', 'destructive', 'destructive-outline'] as const
+          ).map((variant) => (
+            <Button key={variant} variant={variant} disabled>
+              {T.buttons.disabled}
+            </Button>
+          ))}
+        </Line>
+      </Section>
+
+      <Section title={T.sections.toolbar}>
+        <ToolbarSample />
       </Section>
 
       <Section title={T.sections.fields}>
@@ -616,6 +656,27 @@ export function Component() {
             name: T.charts.line.replace('{n}', String(n)),
             data: wave(n),
           }))}
+        />
+        <TimeSeries
+          ariaLabel={T.charts.calls}
+          height={256}
+          x={HOURS}
+          series={[
+            { name: T.charts.calls, data: wave(4).map((n) => n * 21) },
+            {
+              name: T.charts.errors,
+              color: 'destructive',
+              lower: true,
+              data: wave(1).map((n) => Math.max(0, Math.round((n - 40) / 6))),
+            },
+          ]}
+        />
+        <MiniBars
+          label={T.charts.days}
+          legend={[T.tones.error, T.charts.others]}
+          values={wave(2)
+            .slice(0, 14)
+            .map((total, i) => ({ total, failed: i % 5 === 3 ? 6 : i % 4 === 0 ? 2 : 0 }))}
         />
         <HexGrid
           ariaLabel={T.charts.hosts}

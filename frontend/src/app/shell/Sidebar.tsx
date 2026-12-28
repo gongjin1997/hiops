@@ -19,9 +19,9 @@ import type { NavNode } from '@/lib/auth'
 import { findNav, navHref, NAV, type NavGroup, type NavLeaf } from '../nav'
 
 const itemBase =
-  'flex h-9 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/60 [&_svg]:size-4 [&_svg]:shrink-0'
-const itemOn = 'bg-shell-accent font-medium text-shell-foreground'
-const itemOff = 'text-shell-muted hover:bg-shell-accent/60 hover:text-shell-foreground'
+  'flex h-9 w-full shrink-0 items-center gap-2.5 rounded-md px-2.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4 [&_svg]:shrink-0'
+const itemOn = 'bg-shell-selected font-medium text-shell-foreground'
+const itemOff = 'text-shell-muted hover:bg-shell-accent hover:text-shell-foreground'
 
 export interface SidebarProps {
   env: string | undefined
@@ -442,7 +442,7 @@ export function Sidebar({ env, collapsed, navItems, permissions, onNavigate }: S
           data-sidebar-item=""
           className={cn(
             itemBase,
-            isCurrentGroup ? 'font-medium text-shell-foreground hover:bg-shell-accent/60' : itemOff,
+            isCurrentGroup ? 'font-medium text-shell-foreground hover:bg-shell-accent' : itemOff,
           )}
           aria-expanded={isOpen}
           onClick={() => setOpen(isOpen ? null : g.group.key)}

@@ -45,10 +45,10 @@
 .resize:hover::before,
 .resize:focus-visible::before,
 .resize:active::before {
-  background: hsl(var(--primary));
+  background: hsl(var(--check));
 }
 .resize:focus-visible {
-  outline: 2px solid hsl(var(--primary));
+  outline: 2px solid hsl(var(--ring));
   outline-offset: -2px;
 }
 .full {

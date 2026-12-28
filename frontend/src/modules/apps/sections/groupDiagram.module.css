@@ -96,10 +96,11 @@
   font: inherit;
 }
 .start {
-  background: hsl(var(--accent));
+  background: hsl(var(--check));
   justify-content: center;
   font-weight: 600;
-  border-color: hsl(var(--primary));
+  border-color: hsl(var(--check));
+  color: hsl(var(--check-foreground));
 }
 .node {
   background: hsl(var(--card));
@@ -109,7 +110,8 @@
   flex: none;
 }
 .node:hover {
-  border-color: hsl(var(--foreground));
+  border-color: hsl(var(--control));
+  background: hsl(var(--table-hover));
 }
 .node[data-active='true'] {
   outline: 2px solid hsl(var(--foreground));
@@ -147,5 +149,5 @@
   cursor: pointer;
 }
 .here {
-  fill: hsl(var(--primary));
+  fill: hsl(var(--check));
 }

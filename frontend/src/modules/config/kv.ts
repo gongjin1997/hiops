@@ -49,6 +49,3 @@ export function languageOf(name: string): CodeLanguage {
   if (n.endsWith('.sql')) return 'sql'
   return 'text'
 }
-
-/** 去掉按条件不出现的项（列、操作）：compact<Column<Row>>([..., canWrite && {...}])。 */
-export const compact = <T>(xs: (T | false | null | undefined)[]): T[] => xs.filter(Boolean) as T[]

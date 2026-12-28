@@ -3,19 +3,11 @@ import { envHref } from '@/lib/env'
 import { enc } from '@/lib/request/client'
 import { validRunId } from '@/lib/executions/links'
 import { formatDuration, secondsBetween } from '@/lib/format'
+import { incidentName } from '@/lib/overview/incidentName'
 import { msg } from '@/i18n'
 import { Hint, NameLink, Time } from '@/kit'
 import { useCheckRuns, type Incident } from './api'
-import { formatMetricRoute } from './routeName'
 import T from './incidentMessages.json'
-
-/** 告警只写对象的名称：发生了什么由“来源”列说明，服务端给服务检查加的前缀去掉。 */
-export function incidentName(item: Incident) {
-  if (item.kind === 'api') return formatMetricRoute(item.sourceId)
-  return item.kind === 'service_check' && item.name.startsWith(T.checkPrefix)
-    ? item.name.slice(T.checkPrefix.length)
-    : item.name
-}
 
 export function episodeDuration(item: Incident) {
   return formatDuration(secondsBetween(item.firstSeen, item.sourceResolvedAt))

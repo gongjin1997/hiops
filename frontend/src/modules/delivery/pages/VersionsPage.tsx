@@ -6,7 +6,7 @@ import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
@@ -161,7 +161,7 @@ function VersionList({
       key: 'up',
       title: V.cols.upgradeFrom,
       width: 160,
-      defaultHidden: true,
+      showFrom: 1360,
       render: (_, r) =>
         (r.upgradeFrom ?? []).length > 0 ? (
           <Mono>{r.upgradeFrom?.join(', ')}</Mono>
@@ -173,7 +173,7 @@ function VersionList({
       key: 'by',
       title: V.cols.creator,
       width: 120,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => <Person name={r.createdBy} />,
     },
     {
@@ -221,7 +221,7 @@ function VersionList({
       <DataTable<ProductVersionListItem>
         id="delivery.versions"
         columns={cols}
-        data={query.isError ? undefined : rows}
+        {...localPage(list, query.isError ? undefined : rows)}
         noFoot={!query.isSuccess}
         rowKey={(r) => r.id}
         query={query}

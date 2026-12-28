@@ -27,11 +27,11 @@
 }
 .zone:hover,
 .picker[data-dragging] .zone {
-  border-color: hsl(var(--primary));
-  background: hsl(var(--muted));
+  border-color: hsl(var(--control));
+  background: hsl(var(--selected) / 0.5);
 }
 .picker[data-dragging] {
-  outline: 2px solid hsl(var(--primary));
+  outline: 2px solid hsl(var(--ring));
   outline-offset: 2px;
   border-radius: calc(var(--radius) - 2px);
 }
@@ -99,14 +99,14 @@
 .track {
   width: clamp(64px, calc(var(--upload-width, 720px) * 0.17), 160px);
   height: 4px;
-  background: hsl(var(--secondary));
+  background: hsl(var(--fill-hover));
   border-radius: 9999px;
 }
 .track > span {
   display: block;
   height: 100%;
   border-radius: inherit;
-  background: hsl(var(--info));
+  background: hsl(var(--info-dot));
 }
 .file[data-state='failed'] .track > span {
   background: hsl(var(--destructive));

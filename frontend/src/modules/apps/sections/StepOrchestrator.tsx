@@ -33,6 +33,7 @@ import {
   EmptyState,
   Field,
   Hint,
+  IconButton,
   Input,
   Notice,
   NumberInput,
@@ -429,23 +430,19 @@ export function StepOrchestrator({
             {steps.map((st, idx) => (
               <div
                 key={`${st.key}-${idx}`}
-                role="button"
-                tabIndex={0}
                 className={[
                   s.stepCard,
-                  idx === activeIdx ? 'bg-accent hover:bg-accent' : '',
+                  idx === activeIdx ? 'bg-selected hover:bg-selected' : '',
                   st.disable && 'text-muted-foreground',
                 ].join(' ')}
-                onClick={() => setSelectedIdx(idx)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault()
-                    setSelectedIdx(idx)
-                  }
-                }}
               >
-                <div className="flex items-center gap-2">
-                  <span className="inline-flex h-[1.5rem] w-[1.5rem] flex-none items-center justify-center rounded bg-accent text-13 font-semibold">
+                <Button
+                  variant="ghost"
+                  aria-pressed={idx === activeIdx}
+                  className="h-auto min-w-0 flex-1 justify-start gap-2 whitespace-normal p-0 text-left font-normal"
+                  onClick={() => setSelectedIdx(idx)}
+                >
+                  <span className="inline-flex h-[1.5rem] w-[1.5rem] flex-none items-center justify-center rounded bg-fill text-13 font-semibold">
                     {idx + 1}
                   </span>
                   <div className="min-w-0 [overflow-wrap:anywhere]">
@@ -474,7 +471,7 @@ export function StepOrchestrator({
                       </div>
                     )}
                   </div>
-                </div>
+                </Button>
                 {!readOnly && !protectedStep(st) && (
                   <div className="flex items-center gap-1">
                     <Button
@@ -482,8 +479,7 @@ export function StepOrchestrator({
                       size="icon-xs"
                       aria-label={S.moveUp}
                       disabled={idx === 0}
-                      onClick={(e) => {
-                        e.stopPropagation()
+                      onClick={() => {
                         onChange(moveItem(steps, idx, idx - 1))
                         setSelectedIdx(idx - 1)
                       }}
@@ -495,21 +491,19 @@ export function StepOrchestrator({
                       size="icon-xs"
                       aria-label={S.moveDown}
                       disabled={idx === steps.length - 1}
-                      onClick={(e) => {
-                        e.stopPropagation()
+                      onClick={() => {
                         onChange(moveItem(steps, idx, idx + 1))
                         setSelectedIdx(idx + 1)
                       }}
                     >
                       <ArrowDown />
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-xs"
-                      className="text-destructive hover:text-destructive"
-                      aria-label={S.remove}
-                      onClick={async (e) => {
-                        e.stopPropagation()
+                    <IconButton
+                      danger
+                      size="sm"
+                      icon={<Trash2 />}
+                      label={S.remove}
+                      onClick={async () => {
                         if (
                           st.type === SEND &&
                           !(await confirm({
@@ -523,9 +517,7 @@ export function StepOrchestrator({
                         onChange(next)
                         setSelectedIdx(Math.max(0, Math.min(activeIdx, next.length - 1)))
                       }}
-                    >
-                      <Trash2 />
-                    </Button>
+                    />
                   </div>
                 )}
               </div>

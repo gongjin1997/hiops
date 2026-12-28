@@ -26,6 +26,24 @@ export interface ListStateApi extends ListState {
   query: Record<string, string | number>
 }
 
+/** 同一次操作里攒着的查询串 */
+let batch: URLSearchParams | null = null
+
+/**
+ * 改查询串。点一次“查询”会连着改几个条件，路由的函数式更新拿到的是上次渲染时的地址，
+ * 后一次会盖掉前一次；这里让同一次操作里的几次修改接着上一次的结果改。
+ */
+function editQuery(prev: URLSearchParams, edit: (p: URLSearchParams) => void): URLSearchParams {
+  const next = new URLSearchParams(batch ?? prev)
+  edit(next)
+  if (!batch)
+    queueMicrotask(() => {
+      batch = null
+    })
+  batch = next
+  return next
+}
+
 export function useListState(
   opts: {
     filterKeys?: string[]
@@ -55,14 +73,7 @@ export function useListState(
 
   const update = useCallback(
     (fn: (p: URLSearchParams) => void) => {
-      setSp(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          fn(next)
-          return next
-        },
-        { replace: true },
-      )
+      setSp((prev) => editQuery(prev, fn), { replace: true })
     },
     [setSp],
   )
@@ -117,6 +128,24 @@ export function useLastPage(list: ListStateApi, total: number | undefined) {
 }
 
 /**
+ * 整份数据已经在页面里的列表（DESIGN.md「分页」）：按地址里的页码切出当前页，展开到 DataTable 上。
+ * 删掉几行或换了筛选以后页码可能超出，停在最后一页；`rows` 为空值表示还没拿到数据。
+ */
+export function localPage<T>(
+  list: Pick<ListStateApi, 'page' | 'pageSize' | 'setPage'>,
+  rows: T[] | undefined,
+) {
+  const page = Math.min(list.page, Math.max(1, Math.ceil((rows?.length ?? 0) / list.pageSize)))
+  return {
+    data: rows?.slice((page - 1) * list.pageSize, page * list.pageSize),
+    total: rows?.length,
+    page,
+    pageSize: list.pageSize,
+    onPageChange: list.setPage,
+  }
+}
+
+/**
  * 游标翻页（DESIGN.md「分页」）：按时间持续增长的数据用“上一页、下一页”，不显示总页数。
  * 当前游标在地址里（?before=），走过的游标记在内存里，用来回到上一页；从分享的链接打开时“上一页”回到第一页。
  */
@@ -151,22 +180,21 @@ export function useWindowQuery(relative: boolean) {
   return useCallback(
     (changes: Record<string, string | undefined>, paging = false) =>
       setParams(
-        (prev) => {
-          const next = new URLSearchParams(prev)
-          if (!paging) {
-            next.delete('before')
-            next.delete('page')
-            if (relative) {
-              next.delete('from')
-              next.delete('to')
+        (prev) =>
+          editQuery(prev, (next) => {
+            if (!paging) {
+              next.delete('before')
+              next.delete('page')
+              if (relative) {
+                next.delete('from')
+                next.delete('to')
+              }
             }
-          }
-          for (const [key, value] of Object.entries(changes)) {
-            if (value) next.set(key, value)
-            else next.delete(key)
-          }
-          return next
-        },
+            for (const [key, value] of Object.entries(changes)) {
+              if (value) next.set(key, value)
+              else next.delete(key)
+            }
+          }),
         { replace: true },
       ),
     [relative, setParams],

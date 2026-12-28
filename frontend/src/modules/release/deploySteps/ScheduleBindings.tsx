@@ -46,7 +46,7 @@ export function ScheduleBindings({
   // 放在表单最后：标题和说明，然后每个应用发布步骤一组（FormGroup，组与组之间一条分隔线，不画框）
   return (
     <>
-      <FormSection>{L.bound}</FormSection>
+      <FormSection topic="params">{L.bound}</FormSection>
       <div className="flex flex-col gap-6">
         <Hint>{L.overrideTip}</Hint>
         {topErrors.length > 0 && <Notice type="error">{topErrors.join(msg.common.listSep)}</Notice>}

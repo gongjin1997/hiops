@@ -170,7 +170,8 @@ it.each(['权限', '环境', '身份', '错属'])(
         </QueryClientProvider>
       </TestShell>,
     )
-    await waitFor(() => expect(held).toHaveLength(2))
+    // 主机、工程，和工程阶段的名称
+    await waitFor(() => expect(held).toHaveLength(3))
     changed = true
     await act(async () => {
       if (kind === '环境') await router.navigate('/console/env/b/home')
@@ -182,7 +183,7 @@ it.each(['权限', '环境', '身份', '错属'])(
     if (kind === '身份' || kind === '环境') {
       expect(await screen.findByText('fresh')).toBeTruthy()
       expect(await screen.findByRole('gridcell', { name: /fresh/ })).toBeTruthy()
-    } else expect(requests).toHaveLength(2)
+    } else expect(requests).toHaveLength(3)
     expect(screen.queryByText('late')).toBeNull()
     expect(screen.queryByRole('gridcell', { name: /late/ })).toBeNull()
     expect(requests.some((url) => url.includes('cursor='))).toBe(false)
@@ -326,7 +327,7 @@ it.each([
       // 末列是时间列 188 加外侧留白 8；首列弹性，最小总宽不超过左栏（1200 宽时 572，1366 宽时 677），不横滚
       // 窄栏收起“场景”，宽度让给工程名称
       expect(cols).toEqual(
-        narrow ? ['', '120px', '100px', '196px'] : ['', '82px', '128px', '108px', '196px'],
+        narrow ? ['', '144px', '100px', '196px'] : ['', '96px', '144px', '108px', '196px'],
       )
       expect(screen.queryByRole('columnheader', { name: '场景' }) === null).toBe(narrow)
       const bodyTable = container.querySelector('[data-table-scroll] table') as HTMLElement | null

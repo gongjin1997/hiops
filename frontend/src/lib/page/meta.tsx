@@ -6,6 +6,8 @@ export interface Crumb {
   label: string
   /** 有地址的面包屑是链接；最后一项总是当前页的 h1，不是链接 */
   to?: string
+  /** 点开是同组的页面（“资产管理”下的主机资产、执行节点…），当前页打勾 */
+  menu?: { label: string; to: string; current: boolean }[]
 }
 
 interface Ctx {

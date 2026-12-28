@@ -61,6 +61,8 @@ it('标签、搜索和翻页都交给服务端，敏感值不显示', async () =
   // 已经选了标签，就不再单列一列标签
   expect(screen.queryByRole('columnheader', { name: T.items.cols.group })).toBeNull()
   fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'pool' } })
+  expect(page.lastQuery('/config-center/items')).not.toHaveProperty('q')
+  fireEvent.click(screen.getByRole('button', { name: msg.common.query }))
   await waitFor(() =>
     expect(page.lastQuery('/config-center/items')).toMatchObject({ q: 'pool', labelId: 'l1' }),
   )

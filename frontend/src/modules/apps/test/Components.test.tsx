@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { msg } from '@/i18n'
-import { mountEnv, refuse } from '@/testing/env'
+import { mountEnv, refuse, type Call } from '@/testing/env'
 import L from '../versions/messages.json'
 import { Component } from '../routes'
 
@@ -141,6 +141,19 @@ it('编辑带读到的修订；别人先改过时草稿留着，不能覆盖', a
   expect(screen.getByRole<HTMLButtonElement>('button', { name: C.save }).disabled).toBe(true)
 })
 
+it('组件编辑和复制可以直达，取消时保留列表条件', async () => {
+  const { at, go } = mount([maintain], {}, 'apps/components?q=pair')
+  await click(T.edit)
+  await screen.findByDisplayValue(item.code)
+  expect(at()).toBe('apps/components/c%201/edit')
+  await click(T.cancel)
+  await screen.findByText(C.add)
+  expect(at()).toBe('apps/components?q=pair')
+  await go('apps/components/new?from=c%201')
+  await screen.findByText(C.copyHint)
+  expect(screen.getByLabelText<HTMLInputElement>(C.code).value).toBe('')
+})
+
 it('复制时名称和编码要重新填，保存成一个新组件', async () => {
   const { writes } = mount([maintain])
   await click(T.copy)
@@ -190,7 +203,10 @@ it('插入两次是两组独立的步骤，依赖、策略和来源原样保存'
   let n = 0
   const { calls, writes } = mount(
     [write],
-    { ['POST ' + path + '/expand']: () => ({ steps: expansion(++n) }) },
+    {
+      ['POST ' + path + '/expand']: () => ({ steps: expansion(++n) }),
+      ['PUT ' + tpl]: ({ body }: Call) => ({ ...body, id: 't', revision: 'r2' }),
+    },
     'apps/templates/t/edit',
   )
   await openSteps()

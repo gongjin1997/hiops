@@ -43,8 +43,12 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
     return {
       x: nodes.map((p) => formatTime(p.hour, zone)),
       series: [
-        { name: T.online, data: nodes.map((p) => p.onlineRate) },
-        { name: T.offline, data: nodes.map((p) => Math.round((100 - p.onlineRate) * 100) / 100) },
+        { name: T.online, color: 'success-dot', data: nodes.map((p) => p.onlineRate) },
+        {
+          name: T.offline,
+          color: 'destructive',
+          data: nodes.map((p) => Math.round((100 - p.onlineRate) * 100) / 100),
+        },
       ],
     }
   }
@@ -58,8 +62,19 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
           ]
         : [
             { name: K.chartCalls, data: pts.map((p) => p.calls) },
-            { name: K.routeCols.clientErrors, data: pts.map((p) => p.clientErrors ?? null) },
-            { name: K.routeCols.serverErrors, data: pts.map((p) => p.serverErrors ?? p.errors) },
+            // 错误比调用少得多，共用一根轴会一直贴着 0，单独画在下半张
+            {
+              name: K.routeCols.clientErrors,
+              color: 'warning-dot',
+              lower: true,
+              data: pts.map((p) => p.clientErrors ?? null),
+            },
+            {
+              name: K.routeCols.serverErrors,
+              color: 'destructive',
+              lower: true,
+              data: pts.map((p) => p.serverErrors ?? p.errors),
+            },
           ],
   }
 }

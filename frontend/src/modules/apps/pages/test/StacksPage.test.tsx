@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
 import { mountEnv } from '@/testing/env'
+import { NARROW_TABLE, stubTableWidth } from '@/testing/table'
 import { Component } from '../../routes'
 import { appsKeys } from '../../api'
 
@@ -44,7 +45,8 @@ const row = async (name: string) =>
 const buttons = (r: { queryAllByRole: (role: string) => HTMLElement[] }) =>
   r.queryAllByRole('button').map((b) => b.textContent || b.getAttribute('aria-label'))
 
-it('模板绑定一行写完，服务名和创建人默认不显示；打开创建人列时内置账号写中文', async () => {
+it('模板绑定一行写完，窄屏时不显示服务名和创建人；打开创建人列时内置账号写中文', async () => {
+  stubTableWidth(NARROW_TABLE)
   mount()
   await row('失败的')
   expect(screen.getAllByRole('link', { name: 'redis-native · 1.0.0' })).toHaveLength(items.length)
@@ -64,6 +66,9 @@ it('类型和状态都由服务端筛选，换条件从第一页读', async () =
   expect(read()).toMatchObject({ kind: 'template', before: 'x' })
   fireEvent.mouseDown(screen.getByRole('combobox', { name: S.cols.status }))
   fireEvent.click(await screen.findByRole('option', { name: msg.apps.status.failed }))
+  expect(read()).toMatchObject({ kind: 'template', before: 'x' })
+  expect(at()).not.toContain('status=failed')
+  fireEvent.click(screen.getByRole('button', { name: msg.common.query }))
   await waitFor(() => expect(read()).toMatchObject({ kind: 'template', status: 'failed' }))
   expect(read().before).toBeUndefined()
   expect(at()).toContain('status=failed')

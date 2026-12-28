@@ -123,6 +123,7 @@ export function HostDrawer({
       extraFooter={save.error && <div className="min-w-0 flex-[0_0_100%]">{save.error}</div>}
     >
       <Form {...save.formProps} initialValues={initial}>
+        <FormSection topic="basic">{msg.common.basicInfo}</FormSection>
         <Form.Item
           name="hostName"
           label={F.hostName}
@@ -160,7 +161,7 @@ export function HostDrawer({
             />
           </Form.Item>
         )}
-        <FormSection>{F.belonging}</FormSection>
+        <FormSection topic="belong">{F.belonging}</FormSection>
         <Form.Item name="topologyNodeId" label={F.business}>
           <Select clearable searchable placeholder={F.none} options={topologyPlaces(topology)} />
         </Form.Item>
@@ -184,7 +185,7 @@ export function HostDrawer({
             options={masterPlaces(master, 'security_domain')}
           />
         </Form.Item>
-        <FormSection>{F.more}</FormSection>
+        <FormSection topic="more">{F.more}</FormSection>
         <Form.Item
           name="labels"
           label={F.labels}

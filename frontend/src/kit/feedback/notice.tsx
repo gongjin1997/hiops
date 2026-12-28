@@ -8,7 +8,7 @@ import { renderErrorText } from './request-error'
 export type NoticeType = 'info' | 'success' | 'warning' | 'error'
 
 const look: Record<NoticeType, { box: string; icon: React.ReactNode }> = {
-  info: { box: 'bg-muted', icon: <Info className="text-info" aria-hidden /> },
+  info: { box: 'bg-info-soft', icon: <Info className="text-info" aria-hidden /> },
   success: { box: 'bg-success-soft', icon: <CircleCheck className="text-success" aria-hidden /> },
   warning: { box: 'bg-warning-soft', icon: <TriangleAlert className="text-warning" aria-hidden /> },
   error: {

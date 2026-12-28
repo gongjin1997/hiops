@@ -1,4 +1,4 @@
-import { Button, Form, type FormInstance, Input, Select } from '@/kit'
+import { Form, type FormInstance, IconButton, Input, Select } from '@/kit'
 import { Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import type { GatewayParameter } from '../api'
@@ -72,15 +72,12 @@ export function ParameterFields({ index, remove }: { index: number; remove: () =
       <Form.Item name={[index, 'desc']} hidden>
         <Input />
       </Form.Item>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        className="text-destructive hover:text-destructive"
+      <IconButton
+        danger
+        icon={<Trash2 />}
         onClick={remove}
-        aria-label={M.remove.replace('{n}', String(index + 1))}
-      >
-        <Trash2 aria-hidden />
-      </Button>
+        label={M.remove.replace('{n}', String(index + 1))}
+      />
     </div>
   )
 }

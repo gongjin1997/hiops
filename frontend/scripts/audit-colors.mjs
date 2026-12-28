@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * 配色体检：读 src/styles/globals.css 里浅色、深色两套变量，算出
- *   - 各层（侧栏、画布、卡片、表头、悬停、选中、边框）的色号和明度，相邻两层的明度差
+ *   - 各层（侧栏、画布、卡片、悬停、选中、边框）的色号和明度，相邻两层的明度差
  *   - 文字和状态色在各自底色上的对比度（WCAG，正文要 4.5 以上）
- *   - 图表和分类色的色差，以及红色弱、绿色弱、蓝色弱模拟后的色差（OKLab 距离乘 100）
+ *   - 组件的各个状态：按钮默认、悬停、按下，焦点环，控件边框，表格的行，四种状态浅底，相邻两个分不分得开
+ *   - 图表和分类色的色差，以及红色弱、绿色弱、蓝色弱模拟后的色差（OKLab 距离乘 100，2 以内几乎看不出）
  * 输出 Markdown；加 --check 只列不合格的，有就退出 1（npm run lint 会跑）：
  *   node scripts/audit-colors.mjs > /tmp/colors.md
  *   node scripts/audit-colors.mjs --check
@@ -118,7 +119,46 @@ const closest = (cols, m, adjacent) => {
     }
   return best
 }
-const HUES = ['blue', 'ochre', 'plum', 'teal', 'violet', 'olive', 'indigo', 'rose']
+const HUES = ['blue', 'ochre', 'plum', 'teal', 'violet', 'olive', 'slate', 'moss']
+
+/**
+ * 组件的状态，按组件真正画出来的颜色查。一行是：比较什么、两个变量、用色差还是对比度、下限。
+ * 改了组件用的变量，在这里加一行。
+ */
+const STATES = [
+  ['主按钮 默认 / 悬停', 'primary', 'primary-hover', 'd', 3],
+  ['主按钮 悬停 / 按下', 'primary-hover', 'primary-active', 'd', 3],
+  ['描边、无框按钮 卡片 / 悬停', 'card', 'fill', 'd', 3],
+  ['描边、无框按钮 悬停 / 按下', 'fill', 'fill-hover', 'd', 3],
+  ['危险按钮 默认 / 悬停', 'destructive-strong', 'destructive-strong-hover', 'd', 3],
+  ['危险按钮 悬停 / 按下', 'destructive-strong-hover', 'destructive-strong-active', 'd', 3],
+  ['主按钮 / 危险按钮', 'primary', 'destructive-strong', 'd', 9],
+  ['不可用的字 / 卡片', 'disabled-foreground', 'card', 'c', 2.8],
+  ['不可用的字 / 普通的字', 'disabled-foreground', 'muted-foreground', 'd', 10],
+  ['焦点环 / 卡片', 'ring', 'card', 'c', 3],
+  ['焦点环 / 画布', 'ring', 'background', 'c', 3],
+  ['焦点环 / 侧栏', 'ring', 'shell', 'c', 3],
+  ['焦点环 / 选中的行', 'ring', 'selected', 'c', 3],
+  ['勾选框、开关的边 / 卡片', 'control', 'card', 'c', 3],
+  ['勾上的底 / 卡片', 'check', 'card', 'c', 4.5],
+  ['输入框的边 / 卡片', 'input', 'card', 'c', 1.8],
+  ['输入框的边 / 悬停', 'input', 'input-hover', 'd', 3],
+  ['行线 / 卡片', 'table-border', 'card', 'd', 3],
+  ['悬停的行 / 卡片', 'table-hover', 'card', 'd', 2.5],
+  ['选中的行 / 悬停的行', 'selected', 'table-hover', 'd', 4],
+  ['选中的行 / 失败的底', 'selected', 'destructive-soft', 'd', 4],
+  ['选中的行 / 警告的底', 'selected', 'warning-soft', 'd', 4],
+  ['灰标签 / 悬停的行', 'tag', 'table-hover', 'd', 4],
+  ['灰标签 / 选中的行', 'tag', 'selected', 'd', 2.5],
+  ['当前菜单 / 侧栏', 'shell-selected', 'shell', 'd', 5],
+  ['当前菜单 / 悬停的菜单', 'shell-selected', 'shell-accent', 'd', 2.5],
+  ['成功 / 警告的底', 'success-soft', 'warning-soft', 'd', 4],
+  ['成功 / 失败的底', 'success-soft', 'destructive-soft', 'd', 5],
+  ['成功 / 进行中的底', 'success-soft', 'info-soft', 'd', 5],
+  ['警告 / 失败的底', 'warning-soft', 'destructive-soft', 'd', 5],
+  ['警告 / 进行中的底', 'warning-soft', 'info-soft', 'd', 5],
+  ['失败 / 进行中的底', 'destructive-soft', 'info-soft', 'd', 5],
+]
 const bad = []
 
 const out = []
@@ -132,11 +172,13 @@ for (const [theme, V] of [
     'shell',
     'background',
     'card',
-    'table-head',
+    'popover',
+    'well',
+    'area',
+    'fill',
     'table-hover',
-    'accent',
-    'muted',
-    'primary-soft',
+    'selected',
+    'tag',
     'border',
     'border-strong',
   ])
@@ -151,11 +193,11 @@ for (const [theme, V] of [
   for (const [a, b] of [
     ['shell', 'background'],
     ['background', 'card'],
-    ['card', 'table-head'],
+    ['card', 'well'],
     ['card', 'table-hover'],
-    ['card', 'accent'],
+    ['card', 'fill'],
     ['shell', 'shell-accent'],
-    ['card', 'primary-soft'],
+    ['card', 'selected'],
     ['card', 'border'],
   ])
     out.push(
@@ -167,10 +209,19 @@ for (const [theme, V] of [
     ['foreground', 'background'],
     ['muted-foreground', 'card'],
     ['muted-foreground', 'background'],
-    ['muted-foreground', 'table-head'],
+    ['muted-foreground', 'table-hover'],
+    ['muted-foreground', 'fill'],
+    ['muted-foreground', 'selected'],
+    ['foreground', 'area'],
     ['shell-muted', 'shell'],
+    ['shell-muted', 'shell-accent'],
     ['primary-foreground', 'primary'],
-    ['primary', 'card'],
+    ['primary-foreground', 'primary-hover'],
+    ['destructive-strong-foreground', 'destructive-strong'],
+    ['check-foreground', 'check'],
+    ['success', 'card'],
+    ['warning', 'card'],
+    ['destructive', 'card'],
     ['success', 'success-soft'],
     ['warning', 'warning-soft'],
     ['destructive', 'destructive-soft'],
@@ -182,6 +233,19 @@ for (const [theme, V] of [
     if (c < 4.5) bad.push(`${theme} --${a} 压在 --${b} 上对比度只有 ${c.toFixed(2)}，要 4.5 以上`)
     out.push(`| \`--${a}\` | \`--${b}\` | ${c.toFixed(2)}${c >= 4.5 ? '' : ' ⚠'} |`)
   }
+  out.push('', '组件的状态：', '', '| 比较 | 数值 | 下限 |', '|---|---|---|')
+  for (const [name, a, b, how, floor] of STATES) {
+    const v = how === 'c' ? contrast(C(a), C(b)) : dE(C(a), C(b))
+    const unit = how === 'c' ? '对比度' : '色差'
+    if (v < floor) bad.push(`${theme} ${name}：${unit}只有 ${v.toFixed(1)}，要 ${floor}`)
+    out.push(`| ${name} | ${unit} ${v.toFixed(1)}${v >= floor ? '' : ' ⚠'} | ${floor} |`)
+  }
+  const soft = HUES.map((h) => [`hue-${h}-soft`, C(`hue-${h}-soft`)])
+  const [dSoft, pSoft] = closest(soft, null, false)
+  const softFloor = theme === '浅色' ? 3 : 2.5
+  if (dSoft < softFloor)
+    bad.push(`${theme} 分类标签的浅底 ${pSoft} 色差只有 ${dSoft.toFixed(1)}，要 ${softFloor}`)
+  out.push('', `分类标签的浅底里最接近的两种：${pSoft}，色差 ${dSoft.toFixed(1)}。`)
   const ch = [1, 2, 3, 4, 5, 6, 7, 8].map((i) => [`chart-${i}`, C(`chart-${i}`)])
   out.push('', '图表系列色：', '', '| 系列 | 色号 | 和卡片的对比度（3 以上） |', '|---|---|---|')
   for (const [n, rgb] of ch) {

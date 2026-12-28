@@ -28,11 +28,10 @@ export const home = {
     viewAll: '查看全部',
     handle: '去处理',
     view: '查看',
-    kindIncident: '告警事件',
     kindExecution: '待核对执行',
     kindManual: '需人工处理',
     kindPrecheck: '预检未通过',
-    precheckTitle: (product: string, failed: number) => `${product} 预检未通过（${failed} 项）`,
+    precheckTitle: (product: string, failed: number) => `${product}（${failed} 项未通过）`,
     emptyTitle: '当前没有需要处理的事项',
     emptyDesc: '执行、预检、告警及有权处理的清单与下线事项会汇总在这里。',
     removalTitle: (service: string, host: string, project: string) =>
@@ -67,6 +66,8 @@ export const home = {
     title: '近 14 天执行次数',
     summary: (total: number, done: number) => `共 ${total} 次，成功 ${done} 次`,
     aria: '近 14 天执行次数趋势',
+    failed: '失败',
+    others: '其余',
     emptyTitle: '近 14 天暂无执行记录',
   },
   nodes: {

@@ -6,14 +6,16 @@ import { saveFile } from '@/lib/download'
 import type { ComponentArchive, ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
-import { useRequiredEnvId } from '@/lib/env'
+import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useLastPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
+import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
+import { useLocation, useNavigate } from '@/lib/router'
 import { readArchive } from '../exportFile'
 import { appsKeys, deleteComponent, exportComponent, importComponent, useComponents } from '../api'
-import { ComponentDetails, ComponentEditor } from '../sections/ComponentEditor'
+import { ComponentDetails } from '../sections/ComponentEditor'
 import { ComponentPicker } from '../sections/ComponentPicker'
 import {
   Button,
@@ -25,7 +27,7 @@ import {
   NameLink,
   Person,
   RowActions,
-  Tag,
+  Status,
   Time,
   TIME_WIDTH,
   useConfirm,
@@ -43,8 +45,12 @@ function Components({ env }: { env: string }) {
   const perms = usePermissions(env)
   const canWrite = !perms.error && perms.has('deploy.component:write')
   const confirm = useConfirm()
+  const navigate = useNavigate()
+  const { search } = useLocation()
+  // 带上列表的条件，保存或取消后回到原来那一页
+  const edit = (path: string) =>
+    navigate(envHref(env, `apps/components/${path}`), { state: { list: search } })
   const list = useListState()
-  const [editor, setEditor] = useState<{ id?: string; copy?: boolean }>()
   const [view, setView] = useState('')
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
@@ -59,9 +65,6 @@ function Components({ env }: { env: string }) {
     saveFile(await exportComponent(env, row.id), `${row.code || row.name}-v${row.revision}.json`)
   })
 
-  if (editor && canWrite)
-    return <ComponentEditor env={env} {...editor} close={() => setEditor(undefined)} />
-
   const cols: Column<ComponentRecord>[] = [
     {
       key: 'name',
@@ -73,7 +76,7 @@ function Components({ env }: { env: string }) {
       key: 'revision',
       title: msg.apps.editor.version,
       width: 96,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => C.revision(r.revision),
     },
     { key: 'steps', title: C.cols.steps, width: 80, align: 'right', render: (_, r) => r.stepCount },
@@ -82,13 +85,13 @@ function Components({ env }: { env: string }) {
       key: 'state',
       title: C.state,
       width: 104,
-      render: (_, r) => <Tag>{r.disabled ? T.disabled : T.enabled}</Tag>,
+      render: (_, r) => <Status domain="switch" value={r.disabled ? 'disabled' : 'active'} />,
     },
     {
       key: 'by',
       title: C.updatedBy,
       width: 128,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
     },
     {
@@ -104,11 +107,15 @@ function Components({ env }: { env: string }) {
       render: (_, row) => (
         <RowActions
           actions={[
-            canWrite && { key: 'edit', label: T.edit, onClick: () => setEditor({ id: row.id }) },
+            canWrite && {
+              key: 'edit',
+              label: T.edit,
+              onClick: () => edit(`${enc(row.id)}/edit`),
+            },
             canWrite && {
               key: 'copy',
               label: T.copy,
-              onClick: () => setEditor({ id: row.id, copy: true }),
+              onClick: () => edit(`new?from=${enc(row.id)}`),
             },
             { key: 'export', label: T.export, onClick: () => download.mutate(row) },
             canWrite && {
@@ -162,7 +169,7 @@ function Components({ env }: { env: string }) {
                 {T.export}
               </Button>
               {canWrite && (
-                <Button onClick={() => setEditor({})}>
+                <Button onClick={() => edit('new')}>
                   <Plus />
                   {C.add}
                 </Button>

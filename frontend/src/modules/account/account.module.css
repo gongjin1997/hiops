@@ -1,6 +1,6 @@
 /* 个人账号（页面设计「个人账号」，对象详情模式）：右栏的分区内容；安全分区左右两栏，窄屏上下排。 */
 .section {
-  padding: 1.5rem;
+  padding: 1.25rem;
   display: flex;
   flex-direction: column;
   gap: 2rem;

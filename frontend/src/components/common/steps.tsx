@@ -37,7 +37,7 @@ export function Steps({
               >
                 <span
                   className={cn(
-                    'absolute inset-0 origin-left bg-primary transition-transform duration-500 ease-out max-sm:origin-top',
+                    'absolute inset-0 origin-left bg-check transition-transform duration-500 ease-out max-sm:origin-top',
                     done ? 'scale-100' : 'scale-0',
                   )}
                 />
@@ -46,8 +46,8 @@ export function Steps({
             <span
               className={cn(
                 'relative z-[1] flex size-6 shrink-0 items-center justify-center rounded-full border text-2xs font-medium tabular-nums transition-[background-color,border-color,color,box-shadow] duration-300',
-                done && 'border-primary bg-primary text-primary-foreground',
-                active && 'border-primary bg-card text-primary-hover ring-4 ring-primary/10',
+                done && 'border-check bg-check text-check-foreground',
+                active && 'border-check bg-card text-foreground ring-4 ring-foreground/10',
                 !done && !active && 'border-input bg-card text-muted-foreground',
               )}
             >

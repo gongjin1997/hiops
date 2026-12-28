@@ -214,6 +214,7 @@ describe('工程参数的部署规划与服务候选', () => {
     fireEvent.click(screen.getByRole('button', { name: msg.common.nextPage }))
     expect(await screen.findByText('OLDER_KEY')).toBeTruthy()
     fireEvent.change(screen.getByPlaceholderText(P.search), { target: { value: 'LATEST' } })
+    fireEvent.click(screen.getByRole('button', { name: msg.common.query }))
     await waitFor(() => expect(router.state.location.search).toBe('?q=LATEST'))
     expect(await screen.findByText('LATEST_KEY')).toBeTruthy()
     expect(
@@ -416,6 +417,7 @@ describe('工程参数的部署规划与服务候选', () => {
       act(() => searchBox.focus())
       expect(document.activeElement).toBe(searchBox)
       fireEvent.change(searchBox, { target: { value: 'no-match-keyword' } })
+      fireEvent.keyDown(searchBox, { key: 'Enter' })
       await waitFor(() =>
         expect(document.querySelectorAll('[data-table-frame=bare]')).toHaveLength(1),
       )

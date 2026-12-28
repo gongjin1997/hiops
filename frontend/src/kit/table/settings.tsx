@@ -109,7 +109,7 @@ export function ColumnMenu<T>({
                   move(c.key, order.indexOf(c.key) + (e.key === 'ArrowUp' ? -1 : 1))
                 }}
                 className={cn(
-                  'flex min-h-8 items-center gap-2 rounded px-1.5 hover:bg-accent/60',
+                  'flex min-h-8 items-center gap-2 rounded px-1.5 hover:bg-fill',
                   dragging === c.key && 'opacity-50',
                 )}
               >

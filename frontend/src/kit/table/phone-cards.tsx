@@ -63,7 +63,7 @@ function Card<T>({
       data-row-key={key}
       className={cn(
         'border-b px-4 py-3 last:border-b-0',
-        checked && 'bg-primary-soft',
+        checked && 'bg-selected',
         rowClassName?.(row),
       )}
       style={depth ? { paddingLeft: 16 + depth * 16 } : undefined}
@@ -131,7 +131,7 @@ function Card<T>({
         </div>
       )}
       {canExpand && detail && (
-        <div className="mt-3 rounded-lg bg-muted p-3">{expansion?.render?.(row)}</div>
+        <div className="mt-3 rounded-lg bg-well p-3">{expansion?.render?.(row)}</div>
       )}
     </li>
   )

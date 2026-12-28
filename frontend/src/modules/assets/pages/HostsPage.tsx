@@ -24,7 +24,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { envHref, normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { abnormal, useHealth } from '@/lib/overview/health'
 import L from '@/lib/overview/summary.json'
 import { enc } from '@/lib/request/client'
@@ -262,8 +262,6 @@ function EnvironmentHosts({ env }: { env: string }) {
       {uncertain && L.noHealth} {health.hint}
     </Hint>
   )
-  // 筛选以后当前页可能超出范围，停在最后一页
-  const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)))
 
   return (
     <>
@@ -289,11 +287,7 @@ function EnvironmentHosts({ env }: { env: string }) {
                   }
                 : undefined
             }
-            data={rows.slice((page - 1) * list.pageSize, page * list.pageSize)}
-            total={rows.length}
-            page={page}
-            pageSize={list.pageSize}
-            onPageChange={list.setPage}
+            {...localPage(list, rows)}
             query={hosts}
             empty={{ title: H.emptyTitle }}
           />

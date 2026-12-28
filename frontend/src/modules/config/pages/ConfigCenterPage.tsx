@@ -13,7 +13,8 @@ import { configCenterKey, configLabelsQuery, readConfigItems } from '@/lib/query
 import { useLocation } from '@/lib/router'
 import { configApi } from '../api'
 import { BatchPaste } from '../sections/BatchPaste'
-import { compact, useDeleteConfirm, useEnvAccess } from '../util'
+import { compact } from '@/lib/utils'
+import { useDeleteConfirm, useEnvAccess } from '../util'
 import {
   Button,
   type Column,
@@ -96,7 +97,8 @@ export function ConfigCenterPage() {
     selected === ALL && {
       key: 'group',
       title: T.items.cols.group,
-      width: 128,
+      width: 112,
+      showFrom: 1040,
       ellipsis: true,
       render: (_, r) => r.labelName,
     },
@@ -118,21 +120,21 @@ export function ConfigCenterPage() {
       title: T.groups.cols.description,
       width: 160,
       ellipsis: true,
-      defaultHidden: true,
+      showFrom: 1240,
       render: (_, r) => r.description || msg.common.empty,
     },
     {
       key: 'updatedBy',
       title: T.items.cols.updatedBy,
       width: 116,
-      defaultHidden: true,
+      showFrom: 900,
       render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
     },
     {
       key: 'updatedAt',
       title: T.items.cols.updatedAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 900,
       render: (_, r) => <Time value={r.updatedAt} />,
     },
     canWrite && {

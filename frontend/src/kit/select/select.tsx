@@ -354,15 +354,15 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
           data-disabled={disabled || undefined}
           data-select=""
           className={cn(
-            'group/select relative flex h-9 w-full min-w-0 items-center gap-1 rounded-md border border-input bg-card pl-3 pr-2 text-sm transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/15 hover:border-border-strong',
+            'group/select relative flex h-9 w-full min-w-0 items-center gap-1 rounded-md border border-input bg-card pl-3 pr-2 text-sm transition-[border-color,box-shadow] focus-within:border-ring focus-within:ring-[3px] focus-within:ring-ring/20',
             controlSizes[size],
             size !== 'default' && 'pr-1.5',
             multiple && 'h-auto min-h-9 py-1',
             multiple && values.length > 0 && 'pl-1.5',
             multiple && size === 'sm' && 'min-h-8',
             disabled
-              ? 'cursor-not-allowed bg-muted opacity-70 hover:border-input'
-              : 'cursor-pointer',
+              ? 'cursor-not-allowed border-border bg-fill text-muted-foreground'
+              : 'cursor-pointer hover:border-input-hover',
             invalid && 'border-destructive hover:border-destructive',
             className,
           )}
@@ -386,7 +386,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
                   <span
                     key={String(v)}
                     data-tag=""
-                    className="inline-flex h-6 max-w-full items-center gap-0.5 rounded bg-secondary pl-2 pr-0.5 text-13"
+                    className="inline-flex h-6 max-w-full items-center gap-0.5 rounded bg-tag pl-2 pr-0.5 text-13"
                   >
                     <span className="truncate">{renderValue ? renderValue(o) : labelOf(o)}</span>
                     {!disabled && (
@@ -483,7 +483,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
               type="button"
               tabIndex={-1}
               aria-label={msg.common.clear}
-              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-accent hover:text-foreground focus-visible:opacity-100 group-focus-within/select:opacity-100 group-hover/select:opacity-100"
+              className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-fill hover:text-foreground focus-visible:opacity-100 group-focus-within/select:opacity-100 group-hover/select:opacity-100"
               onMouseDown={(e) => {
                 e.preventDefault()
                 e.stopPropagation()
@@ -522,7 +522,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
           onWheel={(e) => e.stopPropagation()}
           onTouchMove={(e) => e.stopPropagation()}
           className={cn(
-            'z-50 flex max-h-[min(var(--radix-popover-content-available-height),340px)] w-max min-w-[var(--radix-popover-trigger-width)] max-w-[min(520px,calc(100vw-24px))] flex-col overflow-hidden rounded-lg border bg-popover text-popover-foreground shadow-pop data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1',
+            'z-50 flex max-h-[min(var(--radix-popover-content-available-height),340px)] w-max min-w-[var(--radix-popover-trigger-width)] max-w-[min(520px,calc(100vw-24px))] flex-col overflow-hidden rounded-lg border bg-popover text-foreground shadow-pop data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[side=bottom]:slide-in-from-top-1 data-[side=top]:slide-in-from-bottom-1',
           )}
         >
           <div
@@ -572,7 +572,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
                         className={cn(
                           'relative flex min-h-8 select-none items-center gap-2 rounded-md py-1.5 pl-2 pr-8 text-sm',
                           off ? 'cursor-not-allowed text-muted-foreground/70' : 'cursor-pointer',
-                          i === active && !off && 'bg-accent',
+                          i === active && !off && 'bg-fill',
                           on && 'font-medium',
                         )}
                         onMouseMove={() => !off && active !== i && setActive(i)}
@@ -593,7 +593,7 @@ export function Select<V extends string | number = string>(props: SelectProps<V>
                           )}
                         </span>
                         {on && (
-                          <Check aria-hidden className="absolute right-2 size-4 text-primary" />
+                          <Check aria-hidden className="absolute right-2 size-4 text-foreground" />
                         )}
                       </div>
                     )
@@ -682,7 +682,7 @@ export function ComboInput({
             value={value}
             placeholder={placeholder}
             disabled={disabled}
-            className="flex h-9 w-full rounded-md border border-input bg-card px-3 pr-9 text-sm transition-colors placeholder:text-muted-foreground hover:border-border-strong focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/15 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-70 aria-[invalid=true]:border-destructive"
+            className="flex h-9 w-full rounded-md border border-input bg-card px-3 pr-9 text-sm transition-colors placeholder:text-muted-foreground hover:border-input-hover focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-fill disabled:text-muted-foreground aria-[invalid=true]:border-destructive"
             onChange={(e) => {
               onChange?.(e.target.value)
               setActive(-1)
@@ -721,7 +721,7 @@ export function ComboInput({
               type="button"
               tabIndex={-1}
               aria-label={msg.common.clear}
-              className="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+              className="absolute right-2 top-1/2 flex size-5 -translate-y-1/2 items-center justify-center rounded text-muted-foreground hover:bg-fill hover:text-foreground"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => onChange?.('')}
             >
@@ -758,7 +758,7 @@ export function ComboInput({
                 title={textOf(labelOf(o)) || undefined}
                 className={cn(
                   'flex min-h-8 cursor-pointer items-center rounded-md px-2 text-sm',
-                  i === active && 'bg-accent',
+                  i === active && 'bg-fill',
                 )}
                 onMouseMove={() => setActive(i)}
                 onClick={() => pick(o)}

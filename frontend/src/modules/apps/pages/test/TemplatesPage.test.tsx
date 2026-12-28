@@ -4,6 +4,7 @@ import { expect, it } from 'vitest'
 
 import { msg } from '@/i18n'
 import { mountEnv, refuse, type Call } from '@/testing/env'
+import { NARROW_TABLE, stubTableWidth } from '@/testing/table'
 import V from '../../versions/messages.json'
 import { Component } from '../../routes'
 
@@ -64,6 +65,8 @@ it.each([
   const box = screen.getByRole<HTMLInputElement>('searchbox')
   box.focus()
   fireEvent.change(box, { target: { value: '没有这个' } })
+  expect(at()).toBe(o.at + '?page=3')
+  fireEvent.keyDown(box, { key: 'Enter' })
   await screen.findByText(o.none)
   expect(document.activeElement).toBe(box)
   expect(lastQuery(o.path)).toMatchObject({
@@ -75,7 +78,8 @@ it.each([
   expect(at()).toBe(o.at)
 })
 
-it('一行写清版本、部署次数和更新时间，最后更新人默认不显示', async () => {
+it('一行写清版本、部署次数和更新时间，窄屏时不显示最后更新人', async () => {
+  stubTableWidth(NARROW_TABLE)
   mount('apps/templates')
   expect(await cells('模板7')).toEqual(expect.arrayContaining(['模板7', 'v7', T.sourceLocal, '7']))
   expect(screen.queryByRole('columnheader', { name: V.by })).toBeNull()

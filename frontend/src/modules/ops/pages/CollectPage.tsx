@@ -12,7 +12,14 @@ import { validRunId } from '@/lib/executions/links'
 import { enc, itemsOf } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { collectOpsFile } from '../api'
-import { parseTail, validCollectionPath, validHosts, validRelativeFile } from '../collection'
+import {
+  parseTail,
+  tailUnits,
+  type TailUnit,
+  validCollectionPath,
+  validHosts,
+  validRelativeFile,
+} from '../collection'
 import {
   collectErrors,
   currentChoice,
@@ -46,6 +53,8 @@ const directoryLabel = (d?: DirectoryChoice) =>
   d
     ? T.registered.replace('{revision}', String(d.revision)).replace('{name}', () => d.name)
     : T.workspace
+
+const unitLabel = (unit: TailUnit) => (unit === 'B' ? T.tailUnitBytes : unit)
 
 export function CollectPage() {
   const env = useRequiredEnvId()
@@ -98,7 +107,8 @@ function CollectForm({
   const directories = useCollectionChoices(env, actor, canRead)
   const [directory, setDirectory] = useState<DirectoryChoice>()
   const [tail, setTail] = useState(false)
-  const [bytes, setBytes] = useState('')
+  const [amount, setAmount] = useState('')
+  const [unit, setUnit] = useState<TailUnit>('MiB')
   const [errors, setErrors] = useState<CollectErrors>({})
   const pathInput = useRef<HTMLInputElement>(null)
   const tailInput = useRef<HTMLInputElement>(null)
@@ -113,7 +123,7 @@ function CollectForm({
     const op = new AbortController()
     active.current = op
     return () => op.abort()
-  }, [canRead, hosts, path, name, directory, tail, bytes])
+  }, [canRead, hosts, path, name, directory, tail, amount, unit])
 
   useUnsavedGuard(
     !accepted && !unknown && !!(name || path || hosts.length || directory || tail),
@@ -129,11 +139,11 @@ function CollectForm({
   const stale = directory && available && !currentChoice(choices, directory)
   const directoryError = errors.directory || (stale ? T.revoked : undefined)
   const scoped = !!directory || tail
-  const tailBytes = tail ? parseTail(bytes) : undefined
+  const tailBytes = tail ? parseTail(amount, unit) : undefined
   const rangeLabel = !tail
     ? T.full
     : tailBytes
-      ? T.tailSummary.replace('{bytes}', String(tailBytes))
+      ? T.tailSummary.replace('{size}', `${amount} ${unitLabel(unit)}`)
       : T.tail
   const pathLabel = directory ? T.relative : C.path
   const clear = (field: keyof CollectErrors) =>
@@ -428,19 +438,35 @@ function CollectForm({
         <div className="col-span-12 min-w-0 lg:col-span-6">
           {tail && (
             <Field required label={T.tailLabel} error={errors.tailBytes} help={T.tailHelp}>
-              <Input
-                ref={tailInput}
-                aria-label={T.tailLabel}
-                aria-invalid={!!errors.tailBytes}
-                inputMode="numeric"
-                disabled={disabled}
-                value={bytes}
-                placeholder="1 – 1073741824"
-                onChange={(e) => {
-                  setBytes(e.target.value)
-                  clear('tailBytes')
-                }}
-              />
+              <div className="flex items-start gap-2">
+                <Input
+                  ref={tailInput}
+                  aria-label={T.tailLabel}
+                  aria-invalid={!!errors.tailBytes}
+                  wrapperClassName="flex-1"
+                  inputMode="numeric"
+                  disabled={disabled}
+                  value={amount}
+                  onChange={(e) => {
+                    setAmount(e.target.value)
+                    clear('tailBytes')
+                  }}
+                />
+                <Select
+                  className="w-24"
+                  aria-label={T.tailUnit}
+                  disabled={disabled}
+                  value={unit}
+                  options={(Object.keys(tailUnits) as TailUnit[]).map((value) => ({
+                    value,
+                    label: unitLabel(value),
+                  }))}
+                  onChange={(next) => {
+                    setUnit(next)
+                    clear('tailBytes')
+                  }}
+                />
+              </div>
             </Field>
           )}
         </div>

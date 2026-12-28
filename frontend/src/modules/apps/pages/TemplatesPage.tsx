@@ -1,6 +1,7 @@
 // 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
 import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
+import { hueOf } from '@/lib/kind'
 
 import { Plus, Upload } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -124,14 +125,18 @@ function Templates({ env }: { env: string }) {
       key: 'src',
       title: T.cols.source,
       width: 112,
-      render: (_, r) => <Tag>{product(r) ? T.sourceVersion : T.sourceLocal}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('source', product(r) ? 'version' : 'local')}>
+          {product(r) ? T.sourceVersion : T.sourceLocal}
+        </Tag>
+      ),
     },
     {
       key: 'steps',
       title: T.cols.steps,
       width: 80,
       align: 'right',
-      defaultHidden: true,
+      showFrom: 1120,
       render: (_, r) => r.steps.length,
     },
     {
@@ -147,7 +152,7 @@ function Templates({ env }: { env: string }) {
       title: T.cols.params,
       width: 88,
       align: 'right',
-      defaultHidden: true,
+      showFrom: 1120,
       render: (_, r) => r.parameters.length,
     },
     {
@@ -155,7 +160,7 @@ function Templates({ env }: { env: string }) {
       title: V.by,
       width: 96,
       ellipsis: true,
-      defaultHidden: true,
+      showFrom: 1120,
       render: (_, r) => <Person name={formatActorName(r.updatedByName)} />,
     },
     {

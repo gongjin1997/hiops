@@ -1,6 +1,7 @@
 // 服务目录（页面设计「服务目录」，主从模式、对象详情模式）：按产品版本展示分层服务清单（M1/M2/M3）、检查项配置及现网实例台账（支持推断、确认、漂移检查）。
 // 左栏是侧栏列表（版本下拉 + 搜索 + 按层级分组）；没有版本或服务时只在右栏放一个空态，带下一步。
 import { useMemo, useState } from 'react'
+import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 
 import { msg } from '@/i18n'
@@ -124,7 +125,9 @@ export function ServiceCatalogPage() {
       key: 'k',
       title: C.checkCols.kind,
       width: 84,
-      render: (_, r) => <Tag>{labelOf(C.checkKind, r.kind, 'delivery.checkKind')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('probe', r.kind)}>{labelOf(C.checkKind, r.kind, 'delivery.checkKind')}</Tag>
+      ),
     },
     {
       key: 'ex',
@@ -170,7 +173,11 @@ export function ServiceCatalogPage() {
       title: C.instanceCols.kind,
       width: 72,
       defaultHidden: true,
-      render: (_, r) => <Tag>{labelOf(C.kind, r.targetKind, 'delivery.targetKind')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('target', r.targetKind)}>
+          {labelOf(C.kind, r.targetKind, 'delivery.targetKind')}
+        </Tag>
+      ),
     },
     {
       key: 'ver',
@@ -401,9 +408,11 @@ export function ServiceCatalogPage() {
             <div className="flex flex-col gap-4">
               <DescriptionList
                 items={[
-                  { label: C.facts.name, value: activeSpec.name },
                   { label: C.facts.app, value: <Mono>{activeSpec.app}</Mono> },
-                  { label: C.facts.tier, value: <Tag>{activeSpec.tier}</Tag> },
+                  {
+                    label: C.facts.tier,
+                    value: <Tag hue={hueOf('tier', activeSpec.tier)}>{activeSpec.tier}</Tag>,
+                  },
                   ...(activeSpec.deployMode !== 'container' || showContainer
                     ? [
                         {

@@ -1,13 +1,13 @@
 // 执行记录（页面设计「执行记录」，列表模式）：统一汇聚运维作业、应用堆栈、发布、交付与编排的跨引擎执行记录。
 import { useMemo } from 'react'
-import { useSearchParams } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { useBootstrapInfo, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { siteTimezone, zoneId } from '@/lib/format/calendar'
-import { useListState } from '@/lib/list'
+import { hueOf } from '@/lib/kind'
+import { useListState, useWindowQuery } from '@/lib/list'
 import { executionHref } from '@/lib/executions/links'
 import { labelOf, statusOptions } from '@/lib/status'
 import { useUnifiedExecutions, type UnifiedExecutionRecord } from '../api'
@@ -16,7 +16,6 @@ import {
   DataTable,
   ErrorState,
   Loading,
-  Mono,
   NameLink,
   Panel,
   Person,
@@ -25,7 +24,6 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
-  TimeRangeFilter,
 } from '@/kit'
 
 const R = msg.ops.runs
@@ -68,7 +66,6 @@ export function RunsPage() {
 
 function RunList({ env, zone }: { env: string; zone: string }) {
   const { has } = usePermissions(env)
-  const [params, setParams] = useSearchParams()
   const list = useListState({ filterKeys: ['type', 'status', 'range', 'from', 'to'] })
   const { type, status, range, from, to } = list.filters
   const bounds = useMemo(() => rangeToQuery(range, from, to, 'all', zone), [zone, range, from, to])
@@ -84,26 +81,8 @@ function RunList({ env, zone }: { env: string; zone: string }) {
     },
     zone,
   )
-  // 筛选成对更新，避免产生只有一个日期或沿用原页码的中间请求。每次导航都能前进、后退。
-  function change(values: Record<string, string | undefined>) {
-    const next = new URLSearchParams(params)
-    next.delete('page')
-    next.delete('before')
-    for (const [key, value] of Object.entries(values)) {
-      if (value) next.set(key, value)
-      else next.delete(key)
-    }
-    setParams(next)
-  }
-  const reset = () =>
-    change({
-      type: undefined,
-      status: undefined,
-      range: undefined,
-      from: undefined,
-      to: undefined,
-      q: undefined,
-    })
+  // 起止时间成对更新，避免产生只有一个日期或沿用原页码的中间请求
+  const change = useWindowQuery(false)
   const targetHref = (record: UnifiedExecutionRecord) => executionHref(env, record, has)
 
   const cols: Column<UnifiedExecutionRecord>[] = [
@@ -119,13 +98,17 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       key: 'type',
       title: R.cols.type,
       width: 132,
-      render: (_, r) => <Tag>{r.typeLabel || labelOf(TP, r.type, 'ops.execType')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('execution', r.type)}>
+          {r.typeLabel || labelOf(TP, r.type, 'ops.execType')}
+        </Tag>
+      ),
     },
     {
       key: 'obj',
       title: R.cols.object,
       ellipsis: true,
-      render: (_, r) => (r.object ? <Mono>{r.object}</Mono> : msg.common.empty),
+      render: (_, r) => r.object || msg.common.empty,
     },
     {
       key: 'st',
@@ -149,7 +132,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       key: 'end',
       title: R.cols.finishedAt,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => <Time value={r.finishedAt} />,
     },
     // 名称就是详情链接，不再另设“详情”行操作（DESIGN.md「表格」）
@@ -172,7 +155,7 @@ function RunList({ env, zone }: { env: string; zone: string }) {
       rowKey={(r) => `${r.type}:${r.id}:${r.detailPath}`}
       query={query}
       empty={{ title: R.empty, description: R.emptyDesc }}
-      noMatch={list.filtered && { title: R.noMatch, onClear: reset }}
+      noMatch={list.filtered && { title: R.noMatch, onClear: list.reset }}
       toolbar={{
         search: { value: list.q, onChange: (q) => change({ q: q.trim() }), placeholder: R.search },
         filters: [
@@ -193,19 +176,17 @@ function RunList({ env, zone }: { env: string; zone: string }) {
             options: RUN_STATUS_OPTIONS,
           },
         ],
-        children: (
-          <TimeRangeFilter
-            allowAll
-            defaultRange="all"
-            timezone={zone}
-            range={range}
-            from={from}
-            to={to}
-            onChange={(v) => change({ range: v.range, from: v.from, to: v.to })}
-          />
-        ),
+        range: {
+          allowAll: true,
+          defaultRange: 'all',
+          timezone: zone,
+          range,
+          from,
+          to,
+          onChange: (v) => change({ range: v.range, from: v.from, to: v.to }),
+        },
         filtered: list.filtered,
-        onReset: reset,
+        onReset: list.reset,
         updatedAt: query.dataUpdatedAt,
         onRefresh: () => void query.refetch(),
         refreshing: query.isFetching,

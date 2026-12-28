@@ -1,7 +1,8 @@
 // @vitest-environment node
 // 配置管理分组纯函数单测：批量粘贴 键=值 解析（F14）、文件语言推导与紧凑过滤。
 import { describe, expect, it } from 'vitest'
-import { compact, languageOf, parseKeyValueLines } from '../kv'
+import { compact } from '@/lib/utils'
+import { languageOf, parseKeyValueLines } from '../kv'
 
 describe('配置管理辅助函数', () => {
   it('批量粘贴正确解析 键=值、忽略空行与注释、保留后者并记录无效行号', () => {

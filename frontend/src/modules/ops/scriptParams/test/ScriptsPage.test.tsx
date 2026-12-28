@@ -110,6 +110,8 @@ it('脚本筛选只列出已登记和已停用', async () => {
   expect(screen.getByRole('option', { name: '已登记' })).toBeTruthy()
   expect(screen.queryByRole('option', { name: /草稿|待登记|待核对|已驳回/ })).toBeNull()
   fireEvent.click(revoked)
+  expect(screen.getByText(row.scriptName)).toBeTruthy()
+  await click(msg.common.query)
   await waitFor(() => expect(screen.queryByText(row.scriptName)).toBeNull())
 })
 

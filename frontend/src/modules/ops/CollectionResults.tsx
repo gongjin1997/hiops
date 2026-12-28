@@ -58,7 +58,7 @@ function ReceiptInfo({ target, file }: Row) {
         <>
           <span className="font-semibold">
             {range.mode === 'tail'
-              ? T.tailSummary.replace('{bytes}', String(range.tailBytes))
+              ? T.tailSummary.replace('{size}', `${range.tailBytes} ${T.tailUnitBytes}`)
               : T.full}
           </span>
           <div className="flex flex-wrap items-center gap-1 text-13 text-muted-foreground">

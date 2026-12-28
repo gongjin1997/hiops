@@ -754,6 +754,8 @@ async function chooseDirectory() {
 async function chooseTail(value = '13') {
   await waitFor(() => expect(toggleTail().disabled).toBe(false))
   fireEvent.click(toggleTail())
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: T.tailUnit }))
+  fireEvent.click(await screen.findByRole('option', { name: T.tailUnitBytes }))
   type(tailBox(), value)
 }
 
@@ -777,7 +779,7 @@ it('相对路径复用节点字节限制，拒绝绝对、跳转、目录和空�
     expect(validRelativeFile(p), p).toBe(true)
 })
 
-it('只接受 1 至 1 GiB 的十进制整数字节', () => {
+it('只接受十进制整数，按单位换算后在 1 字节到 1 GiB 之间', () => {
   for (const v of [
     '',
     ' ',
@@ -794,10 +796,13 @@ it('只接受 1 至 1 GiB 的十进制整数字节', () => {
     '１',
     '1073741825',
   ]) {
-    expect(parseTail(v), v).toBeUndefined()
+    expect(parseTail(v, 'B'), v).toBeUndefined()
   }
-  expect(parseTail('1')).toBe(1)
-  expect(parseTail('1073741824')).toBe(1024 ** 3)
+  expect(parseTail('1', 'B')).toBe(1)
+  expect(parseTail('1073741824', 'B')).toBe(1024 ** 3)
+  expect(parseTail('64', 'KiB')).toBe(64 * 1024)
+  expect(parseTail('1024', 'MiB')).toBe(1024 ** 3)
+  expect(parseTail('1025', 'MiB')).toBeUndefined()
 })
 
 it('授权目录生产确认显示路径、目录修订与尾长，仅用候选、同份授权和一个幂等键', async () => {

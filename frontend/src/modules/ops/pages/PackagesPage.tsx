@@ -5,7 +5,7 @@ import { Upload } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useMe, usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { softwareDownloadUrl, useSoftwarePackages, type SoftwareArtifact } from '../api'
 import { PackageUploadDrawer } from '../PackageUploadDrawer'
 import t from '../i18n/zh-CN/packageUpload.json'
@@ -101,7 +101,7 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
       <DataTable<SoftwareArtifact>
         id="ops.packages"
         columns={cols}
-        data={rows}
+        {...localPage(list, rows)}
         rowKey={(r) => r.id}
         query={query}
         empty={list.filtered ? { title: P.noMatch } : { title: P.empty, description: P.emptyDesc }}

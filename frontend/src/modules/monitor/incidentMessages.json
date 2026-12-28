@@ -20,7 +20,6 @@
   "duration": "持续时长",
   "handler": "处理人",
   "source": "关联对象",
-  "checkPrefix": "服务检查连续失败：",
   "start": "首次发生",
   "system": "系统",
   "recovered": "故障已恢复",

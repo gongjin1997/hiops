@@ -260,7 +260,14 @@ function UserSessionsSection({ user }: { user: AdminAccount }) {
                 key: 'revoke',
                 label: U.revokeOne,
                 danger: true,
-                onClick: () => revokeOne.mutate(r.id),
+                onClick: () =>
+                  void confirm({
+                    title: U.revokeOneTitle(user.name),
+                    content: U.revokeOneBody,
+                    okText: U.revokeOne,
+                    danger: true,
+                    onOk: () => revokeOne.mutateAsync(r.id),
+                  }),
               },
             ]}
           />
@@ -321,7 +328,7 @@ function UserTokensSection({ user }: { user: AdminAccount }) {
     {
       key: 'name',
       title: TK.cols.name,
-      render: (_, r) => <span className="font-semibold">{r.name}</span>,
+      render: (_, r) => <span className="font-medium">{r.name}</span>,
     },
     {
       key: 'prefix',

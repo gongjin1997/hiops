@@ -1,6 +1,7 @@
 // 时间序列图（DESIGN.md「图表」）：每张图有等价的数据表视图；没有数据时显示空态，不画空坐标轴。
 import { lazy, Suspense } from 'react'
 import { msg } from '@/i18n'
+import { cn } from '@/lib/utils'
 import type { Series } from './TimeSeriesImpl'
 import s from './chart.module.css'
 import { EmptyState } from '@/kit'
@@ -25,6 +26,7 @@ export function TimeSeries({
   asTable?: boolean
   height?: number
 }) {
+  const split = series.some((sr) => sr.lower)
   const empty = !x.length || series.every((sr) => sr.data.every((v) => v === null || v === 0))
   if (empty) return <EmptyState title={msg.common.chartEmpty} />
   if (asTable) {
@@ -52,7 +54,10 @@ export function TimeSeries({
     )
   }
   return (
-    <div className="h-full min-h-[200px] w-full" style={{ height }}>
+    <div
+      className={cn('h-full w-full', split ? 'min-h-[256px]' : 'min-h-[200px]')}
+      style={{ height }}
+    >
       <Suspense fallback={null}>
         <Impl x={x} series={series} kind={kind} unit={unit} ariaLabel={ariaLabel} />
       </Suspense>

@@ -29,7 +29,7 @@ export function StepLibrary({ items }: { items: LibraryEntry[] }) {
       role="menuitem"
       tabIndex={it.disabled ? -1 : 0}
       aria-disabled={it.disabled || undefined}
-      className="cursor-pointer rounded-md px-2.5 py-1.5 text-sm transition-colors hover:bg-accent focus-visible:bg-accent focus-visible:outline-none aria-disabled:cursor-default aria-disabled:text-muted-foreground aria-disabled:hover:bg-transparent"
+      className="cursor-pointer rounded-md px-2.5 py-1.5 text-sm transition-colors hover:bg-fill focus-visible:bg-fill focus-visible:outline-none aria-disabled:cursor-default aria-disabled:text-muted-foreground aria-disabled:hover:bg-transparent"
       onClick={() => !it.disabled && it.onClick?.()}
       onKeyDown={(e) => {
         if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return

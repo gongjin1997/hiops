@@ -101,6 +101,7 @@ export function EnvRegistrySection({ envId }: { envId: string }) {
   return (
     <div className={s.section}>
       <SectionTitle
+        topic="repository"
         extra={
           reg.data && (
             <>
@@ -263,6 +264,7 @@ export function EnvStorageSection({ envId }: { envId: string }) {
   return (
     <div className={s.section}>
       <SectionTitle
+        topic="storage"
         extra={
           data && (
             <>

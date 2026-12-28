@@ -141,7 +141,7 @@ export function PeerChecks({
       ellipsis: true,
       render: (_, r) => (
         <span title={`${r.targetName || r.targetNode} ${r.targetAddress}:${r.port}`}>
-          <span className="font-semibold">{r.targetName || r.targetNode}</span>{' '}
+          <span className="font-medium">{r.targetName || r.targetNode}</span>{' '}
           <Mono>
             {r.targetAddress}:{r.port}
           </Mono>

@@ -56,7 +56,7 @@ export function Overview({
         </Notice>
       )}
       {measured ? (
-        <StatRow>
+        <StatRow bare>
           <StatTile
             label={O.cpu}
             value={host.cpu || msg.common.empty}

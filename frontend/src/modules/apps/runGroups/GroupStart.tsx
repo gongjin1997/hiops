@@ -167,7 +167,7 @@ export function GroupStart({
         </div>
         {!locked && (
           <>
-            <FormSection>{T.execParams}</FormSection>
+            <FormSection topic="params">{T.execParams}</FormSection>
             <Hint>{rows.length ? T.execParamsHint : T.execParamsEmpty}</Hint>
             {rows.map(({ param, value, override, missing }) => {
               const types = conflicts.get(param.key)

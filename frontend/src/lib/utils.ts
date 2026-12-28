@@ -41,3 +41,6 @@ export function initials(name?: string | null) {
   const parts = trimmed.split(/\s+/)
   return (parts[0][0] + (parts[1]?.[0] ?? '')).toUpperCase()
 }
+
+/** 去掉按条件不出现的项（列、操作）：compact<Column<Row>>([..., canWrite && {...}])。 */
+export const compact = <T>(xs: (T | false | null | undefined)[]): T[] => xs.filter(Boolean) as T[]

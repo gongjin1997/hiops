@@ -247,6 +247,7 @@ it('时间筛选切回全部时间一次删除两个日期，保留状态与类�
   await screen.findByText(check.name)
   fireEvent.mouseDown(screen.getByRole('combobox', { name: '时间' }))
   fireEvent.click(await findOption('全部时间'))
+  fireEvent.click(screen.getByRole('button', { name: '查询' }))
   await waitFor(() =>
     expect(Object.fromEntries(calls.at(-1)!.searchParams)).toEqual({
       type: 'ops_job',

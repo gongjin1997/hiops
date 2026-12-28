@@ -1,11 +1,12 @@
 // DEF-FE-06 回归测试：数据字典右侧表格默认隐藏次要列并接入列设置，避免 1280 横向溢出。
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { fieldEl } from '@/testing/field'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
+import { NARROW_PANE, stubTableWidth } from '@/testing/table'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import L from '../dictionary/messages.json'
@@ -13,6 +14,7 @@ import { DictionaryPage } from '../pages/DictionaryPage'
 
 const PERMS = ['config.item:read', 'config.dictionary:write']
 
+beforeEach(() => stubTableWidth(NARROW_PANE))
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

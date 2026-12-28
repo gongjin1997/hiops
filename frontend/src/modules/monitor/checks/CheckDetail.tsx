@@ -174,7 +174,7 @@ function Facts({
           },
         longName && { label: C.cols.name, value: check.name, span: 'all' },
         { label: L.id, value: <Mono>{check.id}</Mono> },
-        { label: C.form.status, value: label(C.statuses, check.status) },
+        { label: C.form.status, value: <Status domain="switch" value={check.status} /> },
         { label: C.cols.type, value: label(C.types, check.checkType) },
         { label: C.cols.executor, value: label(C.executors, check.executor) },
         { label: C.cols.verdict, value: <Status domain="checkVerdict" value={verdict} /> },

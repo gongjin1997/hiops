@@ -801,7 +801,7 @@ function Cells({ overview, initial, drill, restore, ...props }: CellsProps) {
                       <path
                         d={hexPath(cx, cy, r + 2.5, Math.max(1, w * 0.1))}
                         fill="none"
-                        stroke={cssVar('primary')}
+                        stroke={cssVar('check')}
                         strokeWidth={2}
                         pointerEvents="none"
                       />

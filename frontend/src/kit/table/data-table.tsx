@@ -59,7 +59,7 @@ export interface DataTableProps<T> {
   /**
    * panel：独占一张卡片（列表页，默认）；
    * bare：没有外框，填满所在的卡片或分栏；
-   * inset：嵌在表单、抽屉、详情分节里的小表格，有外框，按内容高度
+   * inset：嵌在表单、抽屉、详情分节里的小表格，不画外框（外面已经是卡片），表头铺底色，按内容高度
    * drawer：独占抽屉，手机上也只滚动表体
    */
   variant?: 'panel' | 'bare' | 'inset' | 'drawer'
@@ -312,9 +312,12 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     <tbody aria-hidden>
       {showSkeleton &&
         Array.from({ length: 6 }, (_, i) => (
-          <tr key={i} className="border-b">
+          <tr key={i}>
             {visible.map((c, j) => (
-              <td key={c.key} className={cn(rowHeight[density], pad)}>
+              <td
+                key={c.key}
+                className={cn('border-b border-table-border', rowHeight[density], pad)}
+              >
                 <Skeleton
                   className="h-3.5"
                   style={{ width: `${38 + ((c.key.length * 13 + i * 11 + j * 7) % 45)}%` }}
@@ -436,7 +439,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               <tr data-row-detail={key}>
                 <td
                   colSpan={visible.length + (selectable ? 1 : 0) + 1}
-                  className="border-b bg-muted/50 px-5 py-4"
+                  className="border-b bg-well px-5 py-4"
                 >
                   {expansion.render?.(row)}
                 </td>
@@ -518,7 +521,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     !settingsInHead && (toolbar || settings || batch) ? (
       <Toolbar
         {...toolbar}
-        moreFields={toolbar?.moreFields}
         inset={inset}
         batch={batch}
         tools={
@@ -551,10 +553,25 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         )}
       >
         <span className="tabular-nums">
-          {cursor
-            ? msg.common.pageRows(formatNumber(rows.length))
-            : msg.common.total(formatNumber(total ?? rows.length))}
+          {!cursor && !!onPageChange && rows.length > 0 && !phone && (
+            <span>
+              {msg.common.rowsShown(
+                formatNumber((page - 1) * pageSize + 1),
+                formatNumber((page - 1) * pageSize + rows.length),
+              )}
+            </span>
+          )}
+          <span>
+            {cursor
+              ? msg.common.pageRows(formatNumber(rows.length))
+              : msg.common.total(formatNumber(total ?? rows.length))}
+          </span>
         </span>
+        {edges.below > 0 && !phone && (
+          <span aria-hidden className="tabular-nums">
+            {msg.common.rowsBelow(formatNumber(edges.below))}
+          </span>
+        )}
         {footExtra}
         {cursor ? (
           (cursor.hasPrev || cursor.hasNext) && (
@@ -598,7 +615,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       data-table-frame={variant}
       className={cn(
         'flex min-w-0 flex-col',
-        inset && 'shrink-0 overflow-hidden rounded-lg border bg-card',
+        inset && 'shrink-0',
         !byContent && 'min-h-0 flex-1',
         !inDrawer && !byContent && 'flow:min-h-fit',
       )}
@@ -648,6 +665,12 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       >
         {table}
       </div>
+      {edges.below > 0 && !edges.left && !edges.right && !phone && (
+        // 最后露出来的一行渐隐，说明下面还有；不挡点击。有横向滚动条时不画，免得盖住它
+        <div aria-hidden className="relative z-20 h-0 shrink-0">
+          <div className="table-more pointer-events-none absolute inset-x-0 bottom-0 h-6" />
+        </div>
+      )}
       {foot}
     </div>
   )
@@ -673,22 +696,43 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 }
 
 const headCell =
-  'sticky top-0 z-10 h-10 border-y bg-table-head text-left text-13 font-medium text-muted-foreground first:border-l-0 [[data-table-frame=inset]_&]:border-t-0'
+  'sticky top-0 z-10 h-10 border-b border-border-strong bg-card text-left text-13 font-medium text-muted-foreground [[data-table-frame=inset]_&]:border-transparent [[data-table-frame=inset]_&]:bg-well [[data-table-frame=inset]_&]:first:rounded-l-md [[data-table-frame=inset]_&]:last:rounded-r-md'
 const bodyCell =
-  'border-b bg-card align-middle transition-colors duration-100 group-hover/row:bg-table-hover group-data-[selected]/row:bg-primary-soft'
+  'border-b border-table-border bg-card align-middle transition-colors duration-100 group-hover/row:bg-table-hover group-data-[selected]/row:bg-selected'
 const align = (c: { align?: string }) =>
   c.align === 'right' ? 'text-right tabular-nums' : c.align === 'center' ? 'text-center' : undefined
 
-/** 左右还有没滚到的内容：钉住的列在那一侧画一条分界。 */
+/** 滚动区下边沿以下还有几行。行的位置从上到下递增，二分查找第一行看不见的。 */
+function rowsBelow(el: HTMLElement) {
+  const bottom = el.scrollTop + el.clientHeight
+  if (el.scrollHeight - bottom < 2) return 0
+  const rows = el.querySelectorAll<HTMLElement>('tbody > tr[data-row-key]')
+  let lo = 0
+  let hi = rows.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    // 露出大半行就算看得见
+    if (rows[mid].offsetTop + rows[mid].offsetHeight * 0.6 <= bottom) lo = mid + 1
+    else hi = mid
+  }
+  return rows.length - lo
+}
+
+/** 左右还有没滚到的内容：钉住的列在那一侧画一条分界；下面还有几行：写在合计旁边。 */
 function useScrollEdges(ref: React.RefObject<HTMLElement | null>) {
-  const [edges, setEdges] = React.useState({ left: false, right: false })
+  const [edges, setEdges] = React.useState({ left: false, right: false, below: 0 })
   React.useEffect(() => {
     const el = ref.current
     if (!el) return
     const read = () => {
       const left = el.scrollLeft > 1
       const right = el.scrollLeft + el.clientWidth < el.scrollWidth - 1
-      setEdges((prev) => (prev.left === left && prev.right === right ? prev : { left, right }))
+      const below = rowsBelow(el)
+      setEdges((prev) =>
+        prev.left === left && prev.right === right && prev.below === below
+          ? prev
+          : { left, right, below },
+      )
     }
     read()
     el.addEventListener('scroll', read, { passive: true })

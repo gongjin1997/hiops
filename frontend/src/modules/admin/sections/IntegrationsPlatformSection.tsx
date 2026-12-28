@@ -32,7 +32,7 @@ import {
   SectionTitle,
   Select,
   SettingsForm,
-  StatusDot,
+  Status,
   Switch,
   Textarea,
   useConfirm,
@@ -86,7 +86,7 @@ export function IntegrationsUpstreamsSection() {
       key: 'name',
       title: I.upstreams.cols.name,
       width: 148,
-      render: (_, r) => <span className="font-semibold">{r.name || r.alias}</span>,
+      render: (_, r) => <span className="font-medium">{r.name || r.alias}</span>,
     },
     { key: 'url', title: I.upstreams.cols.baseUrl, render: (_, r) => <Mono>{r.baseUrl}</Mono> },
     {
@@ -108,11 +108,7 @@ export function IntegrationsUpstreamsSection() {
       key: 'enabled',
       title: I.upstreams.cols.enabled,
       width: 96,
-      render: (_, r) => (
-        <StatusDot tone={r.enabled ? 'success' : 'neutral'}>
-          {r.enabled ? C.enabled : C.disabled}
-        </StatusDot>
-      ),
+      render: (_, r) => <Status domain="switch" value={r.enabled ? 'active' : 'disabled'} />,
     },
     {
       key: 'ops',
@@ -280,7 +276,7 @@ export function IntegrationsSSOSection() {
 
   return (
     <div className={s.section}>
-      <SectionTitle>{I.sso.title}</SectionTitle>
+      <SectionTitle topic="auth">{I.sso.title}</SectionTitle>
       <Hint>{I.sso.desc}</Hint>
       <OIDCForm item={oidc} canWrite={canWrite} />
       <div className="mx-0 my-2 h-px bg-border" />

@@ -89,7 +89,7 @@ function Detail({ id }: { id: string }) {
       width: 112,
       render: (_, r) => (
         <div className="flex items-center gap-2">
-          <span className="font-mono font-semibold">{D.revision(r.revision)}</span>
+          <span className="font-mono font-medium">{D.revision(r.revision)}</span>
           {r.revision === item.revision && <Tag>{D.current}</Tag>}
         </div>
       ),

@@ -6,11 +6,12 @@ import { useSearchParams } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
 import { configKeys, dictApi, useDictionary, type DictInput, type DictItem } from '../api'
 import { useRequiredEnvId } from '@/lib/env'
-import { compact, useDeleteConfirm } from '../util'
+import { compact } from '@/lib/utils'
+import { useDeleteConfirm } from '../util'
 import { Workbook } from '../dictionary/Workbook'
 import { useAccessState, check, type Access } from '../dictionary/access'
 import { hierarchy } from '../dictionary/model'
@@ -165,14 +166,14 @@ function Directory({ scope }: { scope: Access }) {
       key: 'encrypted',
       title: L.fields.encrypted,
       width: 92,
-      defaultHidden: true,
+      showFrom: 1000,
       render: (_, r) => (r.encrypted ? L.yes : L.no),
     },
     {
       key: 'description',
       title: D.cols.description,
       width: 160,
-      defaultHidden: true,
+      showFrom: 900,
       render: (_, r) => r.description || msg.common.empty,
     },
     {
@@ -189,7 +190,7 @@ function Directory({ scope }: { scope: Access }) {
       key: 'order',
       title: D.cols.order,
       width: 76,
-      defaultHidden: true,
+      showFrom: 1160,
       render: (_, r) => r.orderNum ?? msg.common.empty,
     },
     canWrite && {
@@ -349,16 +350,8 @@ function Directory({ scope }: { scope: Access }) {
           notice={tableNotice}
           columns={columns}
           rowKey={(r) => r.id}
-          data={
-            dict.isSuccess
-              ? children.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)
-              : undefined
-          }
+          {...localPage(list, dict.isSuccess ? children : undefined)}
           query={dict}
-          total={children.length}
-          page={list.page}
-          pageSize={list.pageSize}
-          onPageChange={(p, ps) => list.setPage(p, ps)}
           empty={
             category
               ? {

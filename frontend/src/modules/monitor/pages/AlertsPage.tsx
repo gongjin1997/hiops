@@ -5,8 +5,10 @@ import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
-import { useListState } from '@/lib/list'
+import { hueOf } from '@/lib/kind'
+import { useListState, localPage } from '@/lib/list'
 import { isApiError } from '@/lib/request/errors'
+import { useSearchParams } from '@/lib/router'
 import { labelOf, statusOptions } from '@/lib/status'
 import {
   allowsIncidentAction,
@@ -17,7 +19,8 @@ import {
 } from '../incident'
 import T from '../incidentMessages.json'
 import { monitorApi, monitorKeys, useIncidentDetail, useIncidents, type Incident } from '../api'
-import { episodeDuration, incidentName, IncidentSource, LatestCheck } from '../incidentSource'
+import { episodeDuration, IncidentSource, LatestCheck } from '../incidentSource'
+import { incidentName } from '@/lib/overview/incidentName'
 import {
   Button,
   type Column,
@@ -76,7 +79,19 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
   const incidents = useIncidents(env, { state, kind, checkId })
   const history = !state || state === 'closed' || state === 'resolved'
   const limited = history && !incidents.error && (incidents.data?.length ?? 0) >= 300
-  const [detailId, setDetailId] = useState<number | null>(null)
+  // 打开的详情写在地址里：总览的待办、别人发来的链接都能直接定位到这一条
+  const [params, setParams] = useSearchParams()
+  const detailId = Number(params.get('alert')) || null
+  const setDetailId = (id: number | null) =>
+    setParams(
+      (prev) => {
+        const next = new URLSearchParams(prev)
+        if (id) next.set('alert', String(id))
+        else next.delete('alert')
+        return next
+      },
+      { replace: true },
+    )
   const [acting, setActing] = useState<{ item: Incident; action: IncidentAction } | null>(null)
 
   const rows = useMemo(() => {
@@ -102,7 +117,9 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
       key: 'kind',
       title: A.cols.kind,
       width: 124,
-      render: (_, r) => <Tag>{labelOf(A.kinds, r.kind, 'monitor.alertKind')}</Tag>,
+      render: (_, r) => (
+        <Tag hue={hueOf('alert', r.kind)}>{labelOf(A.kinds, r.kind, 'monitor.alertKind')}</Tag>
+      ),
     },
     {
       key: 'state',
@@ -114,7 +131,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
       key: 'firstSeen',
       title: A.cols.firstSeen,
       width: TIME_WIDTH,
-      defaultHidden: true,
+      showFrom: 1440,
       render: (_, r) => <Time value={r.firstSeen} />,
     },
     {
@@ -127,14 +144,14 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
       key: 'duration',
       title: T.duration,
       width: 136,
-      defaultHidden: true,
+      showFrom: 1100,
       render: (_, r) => episodeDuration(r),
     },
     {
       key: 'handler',
       title: T.handler,
       width: 112,
-      defaultHidden: true,
+      showFrom: 1200,
       render: (_, r) => formatActorName(r.handler ?? '') || msg.common.empty,
     },
     {
@@ -201,16 +218,8 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
         }
         columns={columns}
         rowKey={(r) => String(r.id)}
-        data={
-          !incidents.error && incidents.data
-            ? rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)
-            : undefined
-        }
+        {...localPage(list, !incidents.error && incidents.data ? rows : undefined)}
         query={incidents}
-        total={rows.length}
-        page={list.page}
-        pageSize={list.pageSize}
-        onPageChange={(p, ps) => list.setPage(p, ps)}
         empty={{ title: A.emptyTitle, description: A.emptyDesc }}
         noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav['monitor.alerts']}

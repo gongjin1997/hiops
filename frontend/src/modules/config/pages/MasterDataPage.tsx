@@ -8,7 +8,8 @@ import { useAction } from '@/lib/query/action'
 import { useMasterData } from '@/lib/query/config'
 import { assetKey } from '@/lib/query/tree'
 import { masterDataApi } from '../api'
-import { compact, useDeleteConfirm, useEnvAccess } from '../util'
+import { compact } from '@/lib/utils'
+import { useDeleteConfirm, useEnvAccess } from '../util'
 import {
   Button,
   type Column,
@@ -16,15 +17,16 @@ import {
   Form,
   FormEditor,
   Input,
+  KindTag,
   Mono,
   RowActions,
-  Tag,
   Textarea,
 } from '@/kit'
 
 const M = msg.config.masterData
 const LEVELS = ['enterprise', 'region', 'security_domain'] as const
 const nextLevel = (item?: MasterDataItem) => LEVELS[item ? LEVELS.indexOf(item.level) + 1 : 0]
+const KINDS = { enterprise: 'enterprise', region: 'region', security_domain: 'zone' } as const
 
 interface Row extends MasterDataItem {
   /** 直接下级有几个，不受搜索影响 */
@@ -89,7 +91,7 @@ export function MasterDataPage() {
       title: M.cols.name,
       ellipsis: true,
       render: (_, r) => (
-        <span className="font-semibold" title={r.name}>
+        <span className="font-medium" title={r.name}>
           {r.name}
         </span>
       ),
@@ -97,8 +99,8 @@ export function MasterDataPage() {
     {
       key: 'level',
       title: M.cols.level,
-      width: 96,
-      render: (_, r) => <Tag>{M.levels[r.level]}</Tag>,
+      width: 120,
+      render: (_, r) => <KindTag kind={KINDS[r.level]}>{M.levels[r.level]}</KindTag>,
     },
     {
       key: 'code',

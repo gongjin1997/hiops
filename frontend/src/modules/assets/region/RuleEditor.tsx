@@ -78,6 +78,7 @@ export function RuleEditor({
       invalidate={[assetKeys.regionRules(env)]}
       onClose={onClose}
     >
+      <FormSection topic="basic">{msg.common.basicInfo}</FormSection>
       <Form.Item
         name="name"
         label={R.name}
@@ -96,7 +97,7 @@ export function RuleEditor({
       <Form.Item name="enabled" label={R.enabled} valuePropName="checked">
         <Switch />
       </Form.Item>
-      <FormSection>{R.condition}</FormSection>
+      <FormSection topic="condition">{R.condition}</FormSection>
       <p className="mb-3 text-13 text-muted-foreground">{R.conditionHelp}</p>
       <Form.Item
         name="cidrs"
@@ -118,7 +119,7 @@ export function RuleEditor({
       >
         <Textarea rows={2} spellCheck={false} />
       </Form.Item>
-      <FormSection>{R.cols.target}</FormSection>
+      <FormSection topic="target">{R.cols.target}</FormSection>
       <Form.Item
         name="targetRegion"
         label={R.region}

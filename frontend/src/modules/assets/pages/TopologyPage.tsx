@@ -21,7 +21,7 @@ import {
   SubTabs,
 } from '@/kit'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState } from '@/lib/list'
+import { useListState, localPage } from '@/lib/list'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useNavigate, useSearchParams } from '@/lib/router'
 import type { Host } from '../api'
@@ -72,7 +72,6 @@ function TreeView({ env }: { env: string }) {
       >
         <PaneSection>
           <SectionTitle
-            level={4}
             extra={
               <>
                 <Button
@@ -158,7 +157,7 @@ function Totals({ state }: { state: TreeState }) {
   }
   const loose = tree.byKey.get(UNASSIGNED)?.count ?? 0
   return (
-    <StatRow>
+    <StatRow bare>
       {[...counts].slice(0, 3).map(([name, { node, count }]) => (
         <StatTile key={name} kind={node.kind} label={name} value={count} unit={B.unit} />
       ))}
@@ -283,11 +282,7 @@ function Children({
       }}
       rowKey={(r) => r.key}
       columns={columns}
-      data={found.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
-      total={found.length}
-      page={list.page}
-      pageSize={list.pageSize}
-      onPageChange={list.setPage}
+      {...localPage(list, found)}
       query={state.query}
       empty={{ title: B.noMatch }}
     />
@@ -346,11 +341,7 @@ function NodeHosts({ state, canWrite }: { state: TreeState; canWrite: boolean })
               }
             : undefined
         }
-        data={rows.slice((list.page - 1) * list.pageSize, list.page * list.pageSize)}
-        total={rows.length}
-        page={list.page}
-        pageSize={list.pageSize}
-        onPageChange={list.setPage}
+        {...localPage(list, rows)}
         query={hosts}
         empty={{ title: B.noHosts }}
         noMatch={list.filtered && { title: msg.assets.hosts.noMatch, onClear: list.reset }}

@@ -5,7 +5,7 @@ import { cn } from '@/lib/utils'
 import { msg } from '@/i18n'
 
 export const inputBase =
-  'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-none hover:border-border-strong focus-visible:ring-[3px] focus-visible:ring-ring/15 disabled:cursor-not-allowed disabled:bg-muted disabled:opacity-70 aria-[invalid=true]:border-destructive aria-[invalid=true]:focus-visible:ring-destructive/20'
+  'flex h-9 w-full rounded-md border border-input bg-card px-3 text-sm transition-colors placeholder:text-muted-foreground hover:border-input-hover focus-visible:border-ring focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/20 disabled:cursor-not-allowed disabled:border-border disabled:bg-fill disabled:text-muted-foreground aria-[invalid=true]:border-destructive aria-[invalid=true]:hover:border-destructive aria-[invalid=true]:focus-visible:ring-destructive/20'
 
 export const controlSizes = {
   sm: 'h-8 px-2.5 text-13',
@@ -113,7 +113,7 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>((allProps, r
               type="button"
               tabIndex={-1}
               aria-label={msg.common.clear}
-              className="flex size-6 items-center justify-center rounded hover:bg-accent hover:text-foreground"
+              className="flex size-6 items-center justify-center rounded hover:bg-fill hover:text-foreground"
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => clearNative(inner.current)}
             >

@@ -17,7 +17,7 @@ const diffTheme = EditorView.theme({
     textDecoration: `underline ${cssVar('success-dot')}`,
   },
   '.cm-collapsedLines': {
-    backgroundColor: cssVar('accent'),
+    backgroundColor: cssVar('fill'),
     color: cssVar('muted-foreground'),
     fontFamily: FONT,
   },

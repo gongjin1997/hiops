@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react'
 
 import type { PermissionCatalogItem } from '@/api/schema'
+import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import { usePermissionCatalog } from '../api'
 import L from './messages.json'
@@ -22,7 +23,9 @@ const cols: Column<PermissionCatalogItem>[] = [
     key: 'level',
     title: L.cols.level,
     width: 112,
-    render: (_, p) => <Tag>{labelOf(L.levels, p.level, 'admin.permissionLevel')}</Tag>,
+    render: (_, p) => (
+      <Tag hue={hueOf('level', p.level)}>{labelOf(L.levels, p.level, 'admin.permissionLevel')}</Tag>
+    ),
   },
   {
     key: 'code',

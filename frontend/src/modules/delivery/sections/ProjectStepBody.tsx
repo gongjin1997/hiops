@@ -2,6 +2,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
+import { hueOf } from '@/lib/kind'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
 import { isApiError } from '@/lib/request/errors'
@@ -20,6 +21,7 @@ import {
   acceptanceSignoffItems,
   AcceptanceReportExportButton,
   AcceptanceReportSnapshot,
+  StepName,
 } from './AcceptanceReportSnapshot'
 import { BindingHosts } from './BindingHosts'
 import { VersionScripts } from './VersionScripts'
@@ -662,7 +664,7 @@ const planColumns: Column<PlanRow>[] = [
     key: 'planAction',
     title: D.run.cols.action,
     width: 64,
-    render: (_, r) => <Tag>{r.actionLabel}</Tag>,
+    render: (_, r) => <Tag hue={hueOf('action', r.action)}>{r.actionLabel}</Tag>,
   },
   {
     key: 'ex',
@@ -1708,7 +1710,15 @@ function AcceptStep({
           <DataTable
             variant="inset"
             columns={[
-              { key: 'step', title: D.accept.waiverCols.step, dataIndex: 'stepKey', width: 112 },
+              {
+                key: 'step',
+                title: D.accept.waiverCols.step,
+                width: 160,
+                ellipsis: true,
+                render: (_, r) => (
+                  <StepName env={env} scenario={project.scenario} step={r.stepKey} />
+                ),
+              },
               {
                 key: 'item',
                 title: D.accept.waiverCols.item,

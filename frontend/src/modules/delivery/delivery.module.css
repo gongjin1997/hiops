@@ -19,10 +19,10 @@
 /* 场景确认里的服务层级：组名一行，下面是勾选项；不画边框（D39） */
 
 .locatedItem > td {
-  background: hsl(var(--accent));
+  background: hsl(var(--selected));
 }
 .locatedItem {
-  outline: 2px solid hsl(var(--primary));
+  outline: 2px solid hsl(var(--ring));
   outline-offset: -2px;
   scroll-margin-block: 3rem;
 }
