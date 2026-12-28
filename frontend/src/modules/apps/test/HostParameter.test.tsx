@@ -98,8 +98,8 @@ describe('步骤内主机参数', () => {
       'web.nodes': 'lab1,lab2',
     })
   })
-  it('旧 hostInfos 引用取消后原样保留，确认只更新旧键', async () => {
-    const { add, update } = field({ hostInfos: '${old[1,0]}', extra: false }, [
+  it('取消时保留带下标的引用，确认后只更新主机字段', async () => {
+    const { add, update } = field({ hosts: '${old[1,0]}', extra: false }, [
       { key: 'old', type: 'host' },
     ])
     await chooseNew()
@@ -111,7 +111,7 @@ describe('步骤内主机参数', () => {
     change('参数名', 'nodes2')
     click(create)
     expect(add.mock.calls).toEqual([[{ key: 'nodes2', type: 'host', required: true }]])
-    expect(update.mock.calls).toEqual([[{ hostInfos: '${nodes2}', extra: false }]])
+    expect(update.mock.calls).toEqual([[{ hosts: '${nodes2}', extra: false }]])
   })
   it('拒绝重名、空键、超长、主机列表下标及无法引用的键，按字符计数', async () => {
     const createParam = vi.fn()

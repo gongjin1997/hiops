@@ -147,7 +147,7 @@ func atStep(fields *httpx.FieldErrors, st *TemplateStep, member, index int) step
 func (e stepErrors) add(k, msg string) {
 	e.fields.Add(e.path+"."+k, e.label+" "+msg)
 }
-func (e stepErrors) config(k, msg string) { e.add(e.st.property(k), msg) }
+func (e stepErrors) config(k, msg string) { e.add("config."+k, msg) }
 
 func (e stepErrors) common() {
 	st := e.st
@@ -161,11 +161,7 @@ func (e stepErrors) common() {
 	}
 	if hoststep.Fields(st.Type) != nil || st.Type == "script" || st.Type == "sendFile" || st.Type == "sqlTool" {
 		if strings.TrimSpace(st.Name) == "" && strings.TrimSpace(st.Key) == "" {
-			key := "name"
-			if st.flat {
-				key = "stepName"
-			}
-			e.add(key, "请填写步骤显示名")
+			e.add("name", "请填写步骤显示名")
 		}
 	}
 }
@@ -268,9 +264,6 @@ func containerStepInput(e stepErrors, run bool) json.RawMessage {
 	var in containerDeployInput
 	e.decode(&in)
 	for _, k := range sortedConfigKeys(e.st.Config) {
-		if reservedStepKey(k) {
-			continue
-		}
 		switch k {
 		case "serviceName", "manifestRevisionId", "namespace", "replicas", "spec", "registryHost", "rolloutTimeoutSeconds",
 			"manifestYaml", "containerManifest", "params":

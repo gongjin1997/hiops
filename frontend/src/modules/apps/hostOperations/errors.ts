@@ -26,7 +26,6 @@ export function hostError(err: unknown, steps: TemplateStep[]) {
     let key = (match[2] ?? '').replace(/^config\./, '')
     if (rowField(step.type, key)) key = 'fileParams[0].' + key
     if (key === 'passwordSet') key = 'password'
-    if (key === 'timeOut' || key === 'timeoutSeconds') key = 'policy.timeoutSeconds'
     const valid =
       /^(?:hosts|execUser|groupName|userName|password|gid|fileParams(?:\[\d+\](?:\.(?:filePath|srcPath|destPath|oldStr|newStr|mode|owner))?)?)$/
     const field = /^(?:type|key|name|policy\.timeoutSeconds)$/.test(key)

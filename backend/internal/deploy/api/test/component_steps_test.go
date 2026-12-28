@@ -197,11 +197,18 @@ func TestComponentActiveCatalogAndArchivePostgres(t *testing.T) {
 	}
 	componentIssue(t, h, "GET", path+"/export?revision=2", nil, 409, "revision")
 	doc := exampleComponent("保留长编号", "number")
-	doc["steps"].([]stepMap)[0]["stepId"] = json.Number("9007199254740993")
+	steps := doc["steps"].([]stepMap)
+	steps[0]["stepId"] = json.Number("9007199254740993")
+	archiveBody := stepMap{"formatVersion": 1, "component": doc}
+	componentIssue(t, h, "POST", base+"/import", archiveBody, 422, "steps[0].stepId")
+	delete(steps[0], "stepId")
+	const key = "9007199254740993"
+	steps[0]["key"] = key
+	steps[1]["dependsOn"] = []string{key}
 	var imported deployapi.ComponentRecord
-	componentReply(t, h, "POST", base+"/import", stepMap{"formatVersion": 1, "component": doc}, 201, &imported)
+	componentReply(t, h, "POST", base+"/import", archiveBody, 201, &imported)
 	archive := componentReply(t, h, "GET", base+"/"+imported.ID+"/export?revision=1", nil, 200, nil)
-	if !bytes.Contains(archive, []byte(`"stepId":9007199254740993`)) {
+	if !bytes.Contains(archive, []byte(`"key":"9007199254740993"`)) || !bytes.Contains(archive, []byte(`"dependsOn":["9007199254740993"]`)) {
 		t.Fatalf("导入后步骤编号变化 %s", archive)
 	}
 	componentIssue(t, h, "DELETE", path, nil, 422, "revision")
@@ -217,6 +224,22 @@ func TestComponentActiveCatalogAndArchivePostgres(t *testing.T) {
 	if same.Revision != 1 {
 		t.Fatal("rejected import or delete changed original component")
 	}
+}
+
+func TestComponentStoredStepFieldsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := componentsPath(h.EnvID)
+	var comp deployapi.ComponentRecord
+	componentReply(t, h, "POST", base, exampleComponent("Stored", "stored"), 201, &comp)
+	path := base + "/" + comp.ID
+	writeFixture(t, h.EnvDB(), `UPDATE deploy_components SET steps='[{"type":"startStep","key":"a","name":"step","config":{"removed":"obsolete-marker"}}]'::jsonb WHERE id=$1`, comp.ID)
+	for _, suffix := range []string{"", "/export?revision=1"} {
+		raw := componentReply(t, h, "GET", path+suffix, nil, 200, nil)
+		if strings.Contains(string(raw), "obsolete-marker") || strings.Contains(string(raw), "removed") {
+			t.Errorf("returned undeclared input for %q", suffix)
+		}
+	}
+	componentIssue(t, h, "POST", path+"/expand", stepMap{"revision": 1}, 422, "steps[0].config.removed")
 }
 
 func TestD26ComponentExpansionPostgres(t *testing.T) {

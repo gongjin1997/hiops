@@ -573,7 +573,7 @@ func (e stepErrors) checkHostFields() {
 	cfg := e.st.Config
 	id, _ := cfg["repositoryFileId"].(string)
 	digest, _ := cfg["repositoryFileSha256"].(string)
-	if e.st.flat && !e.st.fromStore || !software.ValidDistributionID(id) {
+	if !software.ValidDistributionID(id) {
 		e.config("repositoryFileId", "请选择本环境可分发的仓库文件")
 	}
 	if !validDigest(digest) || strings.ToLower(digest) != digest {

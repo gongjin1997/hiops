@@ -5,11 +5,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"maps"
 	"net/http"
-	"strconv"
 	"strings"
 
+	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/configupdate"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/execution"
@@ -19,101 +19,60 @@ import (
 	"hiops/internal/store"
 )
 
-// UnmarshalJSON keeps non-string values intact, including large numeric extension IDs.
-// Shape errors are attached to the step so callers can report indexed 422 fields.
+// 模板、组件和产品包共用 type/config。错误留在步骤上，由调用方补全下标。
 func (st *TemplateStep) UnmarshalJSON(raw []byte) error {
 	*st = TemplateStep{}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil || obj == nil {
+	obj, dup, ok := httpx.JSONMembers(raw)
+	if !ok {
 		st.issue("type", "步骤须为对象")
 		return nil
 	}
-	_, st.flat = obj["stepType"]
-	typ, name := "type", "name"
-	if st.flat {
-		typ, name = "stepType", "stepName"
-		for _, k := range []string{"type", "config", "name"} {
-			if _, ok := obj[k]; ok {
-				st.issue(k, "不能混用两种步骤格式")
+	for key, value := range obj {
+		if dup[key] || httpx.JSONNull(value) {
+			st.issue(key, "字段重复或为空")
+			continue
+		}
+		var dst any
+		switch key {
+		case "type":
+			dst = &st.Type
+		case "name":
+			dst = &st.Name
+		case "key":
+			dst = &st.Key
+		case "dependsOn":
+			dst = &st.DependsOn
+		case "disable":
+			dst = &st.Disable
+		case "sourceComponent":
+			dst = &st.SourceComponent
+		case "config":
+			dst = &st.Config
+		case "policy":
+			fields, repeated, ok := httpx.JSONMembers(value)
+			if !ok {
+				st.issue(key, "执行策略须为对象")
+				continue
 			}
-		}
-	}
-	take := func(k string, dst any) {
-		v, exists := obj[k]
-		if !exists {
-			return
-		}
-		delete(obj, k)
-		b, _ := json.Marshal(v)
-		if v == nil || json.Unmarshal(b, dst) != nil {
-			st.issue(k, "字段类型无效")
-		}
-	}
-	take(typ, &st.Type)
-	take(name, &st.Name)
-	take("key", &st.Key)
-	take("disable", &st.Disable)
-	if obj["sourceComponent"] != nil {
-		take("sourceComponent", &st.SourceComponent)
-	}
-	delete(obj, "sourceComponent")
-	if _, ok := obj["disabled"]; ok {
-		st.issue("disabled", "模板步骤的禁用字段为 disable")
-	}
-	if obj["dependsOn"] != nil {
-		take("dependsOn", &st.DependsOn)
-	}
-	delete(obj, "dependsOn")
-	if pol, ok := obj["policy"]; ok {
-		delete(obj, "policy")
-		if m, ok := pol.(map[string]any); ok {
-			for key, value := range m {
-				b, _ := json.Marshal(map[string]any{key: value})
-				policyDecoder := json.NewDecoder(bytes.NewReader(b))
-				policyDecoder.DisallowUnknownFields()
-				if value == nil || policyDecoder.Decode(&st.Policy) != nil || key == "timeoutSeconds" && st.Policy.TimeoutSeconds <= 0 {
-					st.issue("policy."+key, "策略字段类型无效")
+			for k, v := range fields {
+				one, _ := json.Marshal(map[string]json.RawMessage{k: v})
+				if repeated[k] || httpx.JSONNull(v) || httpx.StrictJSON(bytes.NewReader(one), &st.Policy) != nil || k == "timeoutSeconds" && st.Policy.TimeoutSeconds <= 0 {
+					st.issue("policy."+k, "策略字段类型无效")
 				}
 			}
-		} else if pol != nil {
-			st.issue("policy", "执行策略须为对象")
+			continue
+		default:
+			st.issue(key, "步骤不支持此字段，类型专用字段请放入 config")
+			continue
 		}
-	}
-	if v, ok := obj["timeOut"]; ok {
-		delete(obj, "timeOut")
-		if v != "" {
-			n, err := strconv.Atoi(fmt.Sprint(v))
-			if err != nil || n < 1 || n > 604800 || (st.Policy.TimeoutSeconds != 0 && st.Policy.TimeoutSeconds != n) {
-				st.issue("timeOut", "超时须为 1 至 604800 秒且不能与策略冲突")
-			} else {
-				st.Policy.TimeoutSeconds = n
-			}
+		dec := json.NewDecoder(bytes.NewReader(value))
+		dec.UseNumber()
+		dec.DisallowUnknownFields()
+		if dec.Decode(dst) != nil {
+			st.issue(key, "字段类型无效")
 		}
-	}
-	if st.flat {
-		st.Config = obj
-	} else {
-		if cfg, ok := obj["config"]; ok {
-			if cfg != nil {
-				if m, ok := cfg.(map[string]any); ok {
-					st.Config = m
-				} else {
-					st.issue("config", "步骤属性须为对象")
-				}
-			}
-			delete(obj, "config")
-		}
-		for key := range obj {
-			if !stepMetadata(key) && !legacyHostPlaceholder(st.Type, key, obj[key]) {
-				st.issue(key, "请将类型专用字段放入 config")
-			}
-		}
-		st.extra = obj
 	}
 	st.Type = strings.TrimSpace(st.Type)
-	st.normalizeKeys()
 	st.checkAPIWire(raw)
 	return nil
 }
@@ -122,88 +81,27 @@ func (st *TemplateStep) issue(k, msg string) {
 	st.inputErrors = append(st.inputErrors, httpx.FieldError{Field: k, Message: msg})
 }
 
-func (st *TemplateStep) normalizeKeys() {
-	alias := func(old, key string) {
-		v, ok := st.Config[old]
-		if !ok {
-			return
-		}
-		if _, dup := st.Config[key]; dup {
-			st.issue(st.property(old), "请勿同时指定 "+key+" 和 "+old)
-			return
-		}
-		if st.aliases == nil {
-			st.aliases = map[string]string{}
-		}
-		st.aliases[key] = old
-		st.Config[key] = v
-		delete(st.Config, old)
-	}
-	switch st.Type {
-	case "script":
-		alias("script", "scriptContent")
-		alias("executeUser", "execUser")
-		alias("hostInfos", "hosts")
-	}
-	for k := range st.Config {
-		if reservedStepKey(k) {
-			st.issue(st.property(k), "公共字段不能写在步骤属性中")
-		}
-	}
-	// Preserve legacy step metadata separately from strict SQL inputs.
-	if st.flat {
-		for k, v := range st.Config {
-			if stepMetadata(k) || legacyHostPlaceholder(st.Type, k, v) {
-				if st.extra == nil {
-					st.extra = map[string]any{}
-				}
-				st.extra[k] = v
-				delete(st.Config, k)
+// 库内的接口和配置步骤必须先校验，再提供给编辑、导出或执行。
+func readStoredSteps(steps []TemplateStep) {
+	for i := range steps {
+		st := &steps[i]
+		st.fromStore = true
+		switch st.Type {
+		case execution.APICallType:
+			raw, err := json.Marshal(st.Config)
+			if err != nil || len(st.inputErrors) != 0 || !apicall.SafeStoredInput(raw) {
+				st.Config = nil
 			}
+		case configupdate.Type:
+			var fs httpx.FieldErrors
+			configupdate.Parse(st.Config, "configs", &fs, configResolver(nil, true, nil))
+			if fs.Any() || len(st.inputErrors) != 0 {
+				st.Config = nil
+			}
+		default:
+			st.readHostAction()
 		}
 	}
-}
-
-// PrepareSteps adds this marker even to non-host steps. Preserve the exact
-// historical marker on round trips, never pass it as a step input parameter.
-func legacyHostPlaceholder(typ, key string, v any) bool {
-	switch typ {
-	case "sqlTool":
-		return key == "hostInfos" && v == `[{"hostName":"default","ip":"default"}]`
-	}
-	return false
-}
-
-func stepMetadata(k string) bool {
-	switch k {
-	case "stepId", "id", "description", "descInfo", "stepDesc", "position", "isError", "updatedAt", "createdAt":
-		return true
-	}
-	return false
-}
-
-func reservedStepKey(k string) bool {
-	switch k {
-	case "stepType", "stepName", "type", "name", "key", "policy", "config", "dependsOn", "disable", "disabled", "timeOut", "sourceComponent":
-		return true
-	}
-	return false
-}
-
-func (st TemplateStep) flatErrors() bool {
-	// Save-as and admission use the editor's field path for stored selectors.
-	// A flat JSON import still points at the submitted flat key.
-	return st.flat && !(st.fromStore && (hoststep.Fields(st.Type) != nil || st.Type == "sqlTool" || st.Type == "sendFile"))
-}
-
-func (st TemplateStep) property(k string) string {
-	if alias := st.aliases[k]; alias != "" {
-		k = alias
-	}
-	if st.flatErrors() {
-		return k
-	}
-	return "config." + k
 }
 
 const passwordRefField = "passwordRef"
@@ -217,14 +115,14 @@ func (st *TemplateStep) readHostAction() {
 	if v, ok := st.Config[passwordRefField]; ok {
 		st.passwordRef, _ = v.(string)
 		if st.passwordRef == "" || (st.Type != "addUser" && st.Type != "updateUser") {
-			st.issue(st.property("password"), "口令记录无效")
+			st.issue("config.password", "口令记录无效")
 		}
 		delete(st.Config, passwordRefField)
 	}
 	invalid := len(st.inputErrors) > 0
 	if _, ok := st.Config["password"]; ok {
 		delete(st.Config, "password")
-		st.issue(st.property("password"), "口令记录无效，请重新填写")
+		st.issue("config.password", "口令记录无效，请重新填写")
 	}
 	if invalid || hostaction.Public(st.Type, st.Config, false) == nil {
 		st.issue("type", "主机操作的字段或格式无效，请重新配置")
@@ -232,98 +130,40 @@ func (st *TemplateStep) readHostAction() {
 	}
 }
 
-// The HTTP editor still uses type/config. Only the persistence boundary emits
-// stepType with direct attributes. Do not write a shadow copy of the config.
+// 输出只返回声明过的配置。主机口令和库内引用都不在公开结构中。
 func (st TemplateStep) MarshalJSON() ([]byte, error) {
-	if hoststep.Fields(st.Type) != nil || st.Type == "fileOps" || st.Type == "userOps" {
+	if hoststep.Fields(st.Type) != nil {
 		st.Config = hostaction.Public(st.Type, st.Config, st.passwordRef != "")
-		st.extra = nil
-	}
-	// Only expose declared fields for database, script and repository inputs.
-	if (st.Type == "sqlTool" || st.Type == "sendFile" || st.Type == "script" || st.Type == "startStep" || st.Type == "sleepStep") && st.fromStore {
-		cfg := map[string]any{}
-		for _, f := range stepFields(st.Type) {
-			if v, exists := st.Config[f.Key]; exists {
-				cfg[f.Key] = v
-			}
-		}
-		st.Config = cfg
-		extra := map[string]any{}
-		for k, v := range st.extra {
-			if stepMetadata(k) || legacyHostPlaceholder(st.Type, k, v) {
-				extra[k] = v
-			}
-		}
-		st.extra = extra
-	}
-	type wire TemplateStep
-	if len(st.extra) == 0 {
-		return json.Marshal(wire(st))
-	}
-	m := maps.Clone(st.extra)
-	m["key"], m["type"], m["name"], m["disable"], m["policy"] = st.Key, st.Type, st.Name, st.Disable, st.Policy
-	if st.SourceComponent != nil {
-		m["sourceComponent"] = st.SourceComponent
-	}
-	if len(st.DependsOn) > 0 {
-		m["dependsOn"] = st.DependsOn
-	}
-	if len(st.Config) > 0 {
-		m["config"] = st.Config
-	}
-	return json.Marshal(m)
-}
-
-func storedSteps(steps []TemplateStep) []map[string]any {
-	out := make([]map[string]any, 0, len(steps))
-	for _, st := range steps {
-		obj := map[string]any{}
-		maps.Copy(obj, st.extra)
-		maps.Copy(obj, st.Config)
-		if hoststep.Fields(st.Type) != nil {
-			delete(obj, "password")
-			delete(obj, "passwordSet")
-			// Keep only the selected host identities. An old hostInfos row can
-			// contain unrelated private inventory attributes.
-			if text, present, ok := contract.FormatHostParamValue(st.Config["hosts"]); present && ok {
-				if strings.Contains(text, "${") {
-					obj["hosts"] = text
-				} else {
-					obj["hosts"] = strings.Split(text, ",")
+	} else if st.fromStore {
+		switch st.Type {
+		case execution.APICallType, configupdate.Type:
+			// 读取时已经用对应的解析器检查。
+		default:
+			cfg := map[string]any{}
+			for _, f := range stepFields(st.Type) {
+				if v, ok := st.Config[f.Key]; ok {
+					cfg[f.Key] = v
 				}
 			}
-			if st.passwordRef != "" {
-				obj[passwordRefField] = st.passwordRef
+			st.Config = cfg
+		}
+	}
+	return json.Marshal(storedStep(st))
+}
+
+type storedStep TemplateStep
+
+func storedSteps(steps []TemplateStep) []storedStep {
+	out := make([]storedStep, len(steps))
+	for i, st := range steps {
+		out[i] = storedStep(st)
+		if hoststep.Fields(st.Type) != nil {
+			cfg := hostaction.Public(st.Type, st.Config, false)
+			if st.passwordRef != "" && cfg != nil {
+				cfg[passwordRefField] = st.passwordRef
 			}
+			out[i].Config = cfg
 		}
-		rename := func(k, old string) {
-			if v, ok := obj[k]; ok {
-				obj[old] = v
-				delete(obj, k)
-			}
-		}
-		if st.Type == "script" {
-			rename("scriptContent", "script")
-			if v, ok := obj["hosts"].(string); ok && (strings.HasPrefix(v, "${") || st.aliases["hosts"] == "hostInfos") {
-				rename("hosts", "hostInfos")
-			}
-		}
-		obj["stepType"], obj["stepName"], obj["key"], obj["disable"] = st.Type, st.Name, st.Key, st.Disable
-		if st.SourceComponent != nil {
-			obj["sourceComponent"] = st.SourceComponent
-		}
-		if len(st.DependsOn) > 0 {
-			obj["dependsOn"] = st.DependsOn
-		}
-		policy := st.Policy
-		if policy.TimeoutSeconds > 0 {
-			obj["timeOut"] = strconv.Itoa(policy.TimeoutSeconds)
-			policy.TimeoutSeconds = 0
-		}
-		if policy != (execution.StepPolicy{}) {
-			obj["policy"] = policy
-		}
-		out = append(out, obj)
 	}
 	return out
 }

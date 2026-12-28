@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/configcenter"
 	api "hiops/internal/deploy/api"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
@@ -184,7 +183,7 @@ func TestUpdateConfigGuardsPostgres(t *testing.T) {
 		})
 	}
 	badStep(t, h, "PUT", base+"/templates/"+id, configTemplate(0, configRow("first", 0), configRow("missing", false)), "steps[0].config.configs[1].pid")
-	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": stepMap{"name": "bad", "steps": []stepMap{{"stepType": "updateConfig", "configs": []stepMap{configRow("missing", "private-fixture")}}}}}, "steps[0].configs[0].pid")
+	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 2, "template": configTemplate(0, configRow("missing", "private-fixture"))}, "steps[0].config.configs[0].pid")
 	policyBody := configTemplate(0, configRow("first", false))
 	policyBody["steps"].([]stepMap)[0]["policy"] = stepMap{"onFailure": "continue", "retryCount": 1, "failureTolerancePercent": 100}
 	badStep(t, h, "POST", base+"/templates", policyBody, "steps[0].policy.onFailure", "steps[0].policy.retryCount", "steps[0].policy.failureTolerancePercent")
@@ -603,12 +602,8 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "parameters": stepMap{"optional": "   "}}, "steps[0].config.configs[0].value")
 	body = configTemplate(0, configRow("first", 0), configRow("second", "other"), configRow("first", false))
 	configHTTP(t, h, "PUT", base+"/templates/"+id, body, 200, nil, nil)
-	var stored []byte
-	if db.QueryRow(`SELECT payload->'steps'->0 FROM deploy_templates WHERE id=$1`, id).Scan(&stored) != nil {
-		t.Fatal("missing stored step")
-	}
-	doc, err := contract.DecodeDocument(stored)
-	if err != nil || len(doc.Objects("configUpdateRows")) != 3 {
+	var count int
+	if db.QueryRow(`SELECT jsonb_array_length(payload#>'{steps,0,config,configs}') FROM deploy_templates WHERE id=$1`, id).Scan(&count) != nil || count != 3 {
 		t.Fatal("ordered rows not persisted")
 	}
 	var export struct{ Template api.TemplateRecord }
@@ -626,32 +621,31 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	if st.Status != execution.StatusSucceeded {
 		t.Fatal("repeated target failed")
 	}
-	var count int
 	if h.DB.QueryRow(`SELECT receipt_json->>'count' FROM exec_targets WHERE run_id=$1`, st.ExecutionRunID).Scan(&count) != nil || count != 2 {
 		t.Fatal("count must reflect distinct committed items")
 	}
 	assertConfigRow(t, db, "first", "false", 1)
 	assertConfigRow(t, db, "second", "other", 1)
 	badStep(t, h, "POST", base+"/templates", configTemplate(0, configRow("first", ""), configRow("first", true)), "steps[0].config.configs[0].value")
-	t.Log("missing references rejected before execution, duplicate inputs validated in order, one revision per distinct target, legacy parser refused batch")
+	t.Log("missing references rejected before execution, duplicate inputs validated in order, one revision per distinct target")
 }
 
-func TestUpdateConfigLegacyAndCancelPostgres(t *testing.T) {
+func TestUpdateConfigInvalidStoredAndCancelPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedConfig(t, h)
 	db, base := h.EnvDB(), configURL(h)
-	old := stepMap{"stepType": "updateConfig", "stepName": "old", "configs": []stepMap{configRow("first", "private-fixture")}}
+	old := stepMap{"type": "updateConfig", "name": "invalid", "config": stepMap{"configUpdateRows": []stepMap{configRow("first", "private-fixture")}}}
 	legacy, _ := json.Marshal(stepMap{"steps": []stepMap{old}, "name": "legacy"})
 	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','old',$1)`, legacy)
 	for _, path := range []string{"/templates", "/templates/old", "/templates/old/export"} {
 		if raw := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil); bytes.Contains(raw, []byte("private-fixture")) {
-			t.Fatal("legacy value exposed")
+			t.Fatal("unexpected value exposed")
 		}
 	}
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": "old"}, "steps[0].config.configs")
 	var unchanged bool
 	if db.QueryRow(`SELECT count(*)=1 AND bool_and(payload=$1::jsonb) FROM deploy_templates WHERE id='old'`, legacy).Scan(&unchanged) != nil || !unchanged {
-		t.Fatal("legacy payload changed")
+		t.Fatal("invalid input was rewritten")
 	}
 	id := configSave(t, h, configTemplate(600, configRow("first", "new")))
 	st := configStack(t, h, id)

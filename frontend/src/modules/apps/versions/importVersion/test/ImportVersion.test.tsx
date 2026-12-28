@@ -202,15 +202,23 @@ it('用目标名称、版本与修订创建一次同号新版本，原版和新�
   expect(writes).toHaveLength(1)
 })
 
-it('将产品格式的步骤作为新版本提交时保留直接属性', async () => {
+it('将等待步骤导入新版本时保留策略和配置', async () => {
   const { writes } = mount()
   await open()
-  const flat = [{ key: 'start', stepType: 'startStep', stepName: '入口', stepId: 123 }]
-  upload({ formatVersion: 2, template: { name: '组件流程', version: 'v2', steps: flat } })
+  const wait = [
+    {
+      key: 'wait',
+      type: 'sleepStep',
+      name: '等待',
+      config: { seconds: 1, millis: 250 },
+      policy: { timeoutSeconds: 4 },
+    },
+  ]
+  upload({ formatVersion: 2, template: { name: '组件流程', version: 'v2', steps: wait } })
   await panel().findByDisplayValue('v2')
   submit()
   await waitFor(() => expect(writes).toHaveLength(1))
-  expect(writes[0].body).toMatchObject({ steps: flat })
+  expect(writes[0].body).toMatchObject({ steps: wait })
 })
 
 it('本地读取后取消不写，已用版本号不能提交', async () => {
@@ -334,7 +342,9 @@ it.each([
   { steps: [] },
   { steps: [{ type: 'unknownType', disable: true }] },
   { steps: [{ type: 'common' }] },
-  { steps: [{ stepType: 'common' }] },
+  { steps: [{ stepType: 'startStep', stepName: '入口' }] },
+  { steps: [{ type: 'startStep', timeOut: 60 }] },
+  { steps: [{ type: 'sleepStep', seconds: 2 }] },
   { steps, stepParams: [] },
   { steps, declaredVars: [] },
   { steps, amName: 'old' },
@@ -352,9 +362,9 @@ it.each(['9007199254740993', '-9007199254740993', '9007199254740992', '1e100', '
     await choose()
     const count = calls.length
     const raw =
-      '{"formatVersion":2,"template":{"version":"v2","steps":[{"type":"startStep","stepId":' +
+      '{"formatVersion":2,"template":{"version":"v2","steps":[{"type":"startStep","sourceComponent":{"id":"c","name":"组件","revision":' +
       value +
-      '}]}}'
+      '}}]}}'
     fireEvent.change(panel().getByLabelText(L.file), {
       target: { files: [{ text: async () => raw }] },
     })

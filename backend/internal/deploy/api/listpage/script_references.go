@@ -286,13 +286,11 @@ CROSS JOIN LATERAL (
                    'version','amVersion','latestVersion','readOnly','sourceVersionId')), '{}'::jsonb)
      || jsonb_build_object('directScriptStep', i>=0 AND EXISTS (
        SELECT FROM jsonb_array_elements(CASE WHEN jsonb_typeof(doc->'steps')='array' THEN doc->'steps' ELSE '[]'::jsonb END) s(step)
-       CROSS JOIN LATERAL (SELECT CASE
-         WHEN step->>'stepType'='script' AND NOT step ?| ARRAY['type','config'] THEN step
-         WHEN step->>'type'='script' AND NOT step ?| ARRAY['stepType','scriptId','scriptContent','script'] THEN step->'config'
-       END) b(cfg)
-       WHERE cfg->'scriptId'=to_jsonb($2::text)
-         AND (NOT cfg ? 'scriptContent' OR cfg->'scriptContent'='""'::jsonb)
-         AND (NOT cfg ? 'script' OR cfg->'script'='""'::jsonb)
+       WHERE step->>'type'='script'
+         AND step#>'{config,scriptId}'=to_jsonb($2::text)
+         AND NOT step ?| ARRAY['stepType','scriptId','scriptContent','script']
+         AND NOT (step->'config' ? 'script')
+         AND (NOT step->'config' ? 'scriptContent' OR step#>'{config,scriptContent}'='""'::jsonb)
      )) ELSE 'null'::jsonb END AS header
    FROM (
      SELECT -1 AS i,p.parent AS doc WHERE p.parent IS NOT NULL

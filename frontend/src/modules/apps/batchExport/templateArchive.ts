@@ -46,7 +46,7 @@ export async function readExport(
   { id, version, revision }: ExportChoice,
 ): Promise<ReadResult> {
   try {
-    // 单版导出原始字节直接入包。解析得到的数值不能重新写回文件（例如 64 位 stepId）。
+    // 单版导出原始字节直接入包。解析得到的数值不能重新写回文件（例如组件的修订号）。
     const body = await api.get<Blob>(envApi(env, `/deploy/templates/${enc(id)}/export`), {
       query: { version, revision },
       responseType: 'blob',

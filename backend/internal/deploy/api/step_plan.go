@@ -63,22 +63,14 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		}
 		st.Key = stepKey(*st, i)
 		if !known[st.Type] {
-			k := "type"
-			if st.flat {
-				k = "stepType"
-			}
 			if reason := conditionalStepReason(st.Type, false); reason != "" {
-				e.add(k, reason)
+				e.add("type", reason)
 			} else {
-				e.add(k, fmt.Sprintf("步骤类型 %q 为空、停用或尚未支持，请从步骤库重新选择", st.Type))
+				e.add("type", fmt.Sprintf("步骤类型 %q 为空、停用或尚未支持，请从步骤库重新选择", st.Type))
 			}
 			continue
 		}
 		if hoststep.Fields(st.Type) != nil {
-			if st.flat && !st.fromStore {
-				e.add("type", "主机操作请使用 type 和 config")
-				continue
-			}
 			c.actionInput(e, c.definitions)
 			if _, set := st.Config["password"]; set || st.passwordRef != "" {
 				switch {
@@ -103,11 +95,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			}
 			if st.checkSQLShape(st.Config, e) {
 				raw, _ := json.Marshal(st.Config)
-				prefix := e.path
-				if !st.flatErrors() {
-					prefix += ".config"
-				}
-				checkDatabaseStep(&fields, prefix, e.label, raw, databases)
+				checkDatabaseStep(&fields, e.path+".config", e.label, raw, databases)
 			}
 		case "script", "sendFile":
 			if st.Disable {

@@ -251,7 +251,7 @@ func seedOldTemplate(t *testing.T, h *sampleproduct.ClusterHarness, id string, v
 		return stepMap{"amId": id, "appId": h.EnvServer().LegacyAppID(), "amName": "old-model", "amType": "app", "amVersion": v,
 			"descInfo": "legacy-" + v, "createBy": "initial-admin", "createDate": "2026-01-02 15:04:05", "stepParams": nil,
 			"parameters": []stepMap{{"key": "flag", "type": "bool", "defaultValue": "false"}},
-			"steps":      []stepMap{{"stepName": "old-" + v, "stepType": "startStep"}}}
+			"steps":      []stepMap{{"name": "old-" + v, "type": "startStep"}}}
 	}
 	latest := versions[len(versions)-1]
 	current, history := doc(latest), doc(latest)
@@ -281,7 +281,7 @@ func TestTemplateVersionsLegacyPostgres(t *testing.T) {
 	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,deployNum}','7')||'{"extra":9007199254740993}'::jsonb WHERE id=$1`, id)
 	writeFixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload) VALUES ('dp_appgroup_t','pinned',jsonb_build_object('name','prior','members','[]'::jsonb,'versions',jsonb_build_array(jsonb_build_object('version','g1','members',jsonb_build_array(jsonb_build_object('templateId',$1::text,'templateVersion','old'))))))`, id)
 	writeFixture(t, db, `INSERT INTO deploy_run_groups(family,id,payload) VALUES ('dp_appgroup_t','unpinned',jsonb_build_object('name','dynamic','members',jsonb_build_array(jsonb_build_object('templateId',$1::text))))`, id)
-	writeFixture(t, db, `INSERT INTO deploy_template_versions(id,payload) VALUES ('only',jsonb_build_object('appId',$1::text,'amId','only','amName','only','latestVersion','prior','versions','[{"amId":"only","amVersion":"prior","steps":[{"stepName":"one","stepType":"startStep"}]}]'::jsonb))`, app)
+	writeFixture(t, db, `INSERT INTO deploy_template_versions(id,payload) VALUES ('only',jsonb_build_object('appId',$1::text,'amId','only','amName','only','latestVersion','prior','versions','[{"amId":"only","amVersion":"prior","steps":[{"name":"one","type":"startStep"}]}]'::jsonb))`, app)
 	base := configURL(h)
 	path := base + "/templates/" + id
 	before := versionState(t, h)
@@ -650,7 +650,7 @@ func TestTemplateVersionsBridgeHistoryPostgres(t *testing.T) {
 	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t',$1,
  jsonb_build_object('appId',$2::text,'name','prior','amName','prior','version','prior','amVersion','prior',
  'parameters','[{"key":"flag","type":"bool","defaultValue":"false"}]'::jsonb,
- 'steps','[{"stepName":"before","stepType":"startStep"}]'::jsonb))`, id, h.EnvServer().LegacyAppID())
+ 'steps','[{"name":"before","type":"startStep"}]'::jsonb))`, id, h.EnvServer().LegacyAppID())
 	stack := boundVersionStack(t, h, id)
 	path := base + "/templates/" + id
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "next"}, 201, nil, nil)
@@ -680,7 +680,7 @@ func TestTemplateVersionsBridgeGroupPostgres(t *testing.T) {
 	const id = "without-versions"
 	writeFixture(t, h.EnvDB(), `INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t',$1,
  jsonb_build_object('appId',$2::text,'amId',$1::text,'amName','group-member','amType','app','amVersion','fixed',
- 'steps','[{"stepName":"first","stepType":"startStep"}]'::jsonb))`, id, h.EnvServer().LegacyAppID())
+ 'steps','[{"name":"first","type":"startStep"}]'::jsonb))`, id, h.EnvServer().LegacyAppID())
 	var g versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "pinned", "members": []stepMap{{"templateId": id}}}, 201, &g, nil)
 	if len(g.Members) != 1 || g.Members[0].TemplateVersion != "fixed" {
@@ -701,7 +701,7 @@ func TestTemplateVersionsDivergedBridgePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	const id = "old-model-3"
 	seedOldTemplate(t, h, id, "one")
-	writeFixture(t, h.EnvDB(), `UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,stepName}','"bridge-only"') WHERE family='dp_appmodel_t' AND id=$1`, id)
+	writeFixture(t, h.EnvDB(), `UPDATE deploy_templates SET payload=jsonb_set(payload,'{steps,0,name}','"bridge-only"') WHERE family='dp_appmodel_t' AND id=$1`, id)
 	st := boundVersionStack(t, h, id)
 	var prior versionView
 	configHTTP(t, h, "GET", configURL(h)+"/templates/"+id+"/versions/one?revision="+st.TemplateRevision, nil, 200, &prior, nil)

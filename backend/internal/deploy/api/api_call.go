@@ -101,9 +101,6 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		return nil, 0
 	}
 	path := e.path + ".config"
-	if st.flat && !st.fromStore {
-		path = e.path
-	}
 	input, err := json.Marshal(st.Config)
 	if err != nil {
 		e.add("config", "请求配置无效")
@@ -152,31 +149,11 @@ func includesAPI(templates []TemplateRecord) bool {
 	return false
 }
 
-// Never emit top-level apiUrl/body/header into the shared legacy model.
-const storedAPIKey = "platformCallV1"
-
-func protectLegacyAPI(st *TemplateStep) {
-	if st.Type != execution.APICallType {
-		return
-	}
-	cfg, ok := st.Config[storedAPIKey].(map[string]any)
-	if !ok || !st.flat || len(st.Config) != 1 || len(st.inputErrors) != 0 || len(st.extra) != 0 {
-		st.Config, st.extra = nil, nil
-		return
-	}
-	raw, err := json.Marshal(cfg)
-	if err != nil || !apicall.SafeStoredInput(raw) {
-		st.Config, st.extra = nil, nil
-		return
-	}
-	st.Config = cfg
-}
-
 func (st *TemplateStep) checkAPIWire(raw []byte) {
 	if st.Type != execution.APICallType {
 		return
 	}
-	if !apicall.UnambiguousJSON(raw) || len(st.extra) > 0 || len(st.inputErrors) > 0 {
+	if !apicall.UnambiguousJSON(raw) || len(st.inputErrors) > 0 {
 		st.inputErrors = []httpx.FieldError{{Field: "config", Message: "接口步骤存在重复、混合或不支持的属性"}}
 	}
 	for k := range st.Config {

@@ -94,7 +94,7 @@ func (s templateWriter) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx
 		if !sqlfiles.ObjectReference(ref) || ref == old[stepKey(st, i)] {
 			continue
 		}
-		field := fmt.Sprintf("steps[%d].%s", i, st.property("sqlFile"))
+		field := fmt.Sprintf("steps[%d].config.sqlFile", i)
 		key, ok := sqlfiles.Key(ref)
 		if !ok || req.ReadOnly || req.SourceVersionID != "" {
 			httpx.FailField(w, field, "请选择本环境原生交付库中可用的 SQL 文件")

@@ -570,7 +570,7 @@ func TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres(t *testing.T) {
 	// A missing referenced parameter must stop admission.
 	assertStack422("missing-ref-value", tplExpandMap.ID, tplExpandMap.Version, map[string]any{
 		"TARGET_HOSTS": strings.Join(hosts, ","), "FLAG_ON": true, "OPT_TAG": "ok",
-	}, "steps[0].params", "提供有效值")
+	}, "steps[0].config.params", "提供有效值")
 
 	// 4b. Nested "${...}" inside runtime parameter value (single-pass expansion must refuse).
 	assertStack422("nested-var-value-map", tplExpandMap.ID, tplExpandMap.Version, map[string]any{
@@ -578,13 +578,13 @@ func TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres(t *testing.T) {
 		"MARK_PREFIX":  "${OPT_TAG}",
 		"FLAG_ON":      true,
 		"OPT_TAG":      "inner",
-	}, "steps[0].params", "不能包含嵌套变量或表达式")
+	}, "steps[0].config.params", "不能包含嵌套变量或表达式")
 
 	assertStack422("nested-function-value", tplExpandMap.ID, tplExpandMap.Version, map[string]any{
 		"TARGET_HOSTS": strings.Join(hosts, ","),
 		"MARK_PREFIX":  "{Fn::randomPass}",
 		"FLAG_ON":      true, "OPT_TAG": "ok",
-	}, "steps[0].params", "不能包含嵌套变量或表达式")
+	}, "steps[0].config.params", "不能包含嵌套变量或表达式")
 
 	// 4c. Expanded runtime value violating ops_scripts.param_rules regex -> 422 at stack admission (NOT deferred to Agent).
 	assertStack422("expanded-regex-fail-map", tplExpandMap.ID, tplExpandMap.Version, map[string]any{
@@ -592,7 +592,7 @@ func TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres(t *testing.T) {
 		"MARK_PREFIX":  "bad space!",
 		"FLAG_ON":      true,
 		"OPT_TAG":      "ok",
-	}, "steps[0].params", "参数值不符合已登记格式")
+	}, "steps[0].config.params", "参数值不符合已登记格式")
 
 	// 4d. Omitting required registered script param (SP608_MARKER does not match ""; HIOPS_HOST is platform key and may be omitted).
 	var tplMissingReq deployapi.TemplateRecord
@@ -612,7 +612,7 @@ func TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres(t *testing.T) {
 	}, http.StatusCreated, &tplMissingReq)
 	assertStack422("omitted-required-script-param", tplMissingReq.ID, tplMissingReq.Version, map[string]any{
 		"TARGET_HOSTS": strings.Join(hosts, ","),
-	}, "steps[0].params", "缺少脚本已登记的必填参数")
+	}, "steps[0].config.params", "缺少脚本已登记的必填参数")
 
 	// 4e. Run-group sibling sensitive override: member 1 declares SHARED_TOKEN non-sensitive and references it in script params;
 	// member 2 declares SHARED_TOKEN sensitive -> run-group execute MUST reject with 422 and zero exec_runs!
@@ -659,7 +659,7 @@ func TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres(t *testing.T) {
 			"TARGET_HOSTS": strings.Join(hosts, ","),
 			"SHARED_TOKEN": "top-secret-value",
 		},
-	}, map[string]string{httpx.IdempotencyKeyHeader: store.UID()}, "members[0].steps[0].params", "不能引用敏感模板参数")
+	}, map[string]string{httpx.IdempotencyKeyHeader: store.UID()}, "members[0].steps[0].config.params", "不能引用敏感模板参数")
 	if afterGrp := p608PFDeploymentState(t, envDB); afterGrp != beforeGrp {
 		t.Fatalf("rejected run-group mutated deployment state: before=%s after=%s", beforeGrp, afterGrp)
 	}

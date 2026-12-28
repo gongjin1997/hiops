@@ -30,13 +30,8 @@ const known = new Set([
 ])
 export const editableType = (type: string) =>
   known.has(type) || type === SEND || type === UPDATE || hostAction(type)
-export const hasUnsupportedType = (steps?: (TemplateStep | { stepType: string })[]) =>
-  !!steps?.some((step) => {
-    // 产品文件用 stepType 加直接属性。编辑器用 type 和 config，禁止两者混用。
-    if ('stepType' in step)
-      return 'type' in step || typeof step.stepType !== 'string' || !editableType(step.stepType)
-    return !editableType(step.type)
-  })
+export const hasUnsupportedType = (steps?: TemplateStep[]) =>
+  !!steps?.some((step) => !editableType(step.type))
 export const deploymentBlocked = (steps?: TemplateStep[]) =>
   !steps?.some((st) => !st.disable) || hasUnsupportedType(steps)
 export function declaredFields(d?: StepTypeDescriptor) {
@@ -55,21 +50,9 @@ export function required(field: StepInputField, config: Config) {
   return field.required || field.requiredFor?.some((key) => !!config[key])
 }
 
-const aliases: Record<string, string> = {
-  hostInfos: 'hosts',
-  executeUser: 'execUser',
-  script: 'scriptContent',
-}
-export function configKey(key: string, config: Config) {
-  if (key in config) return key
-  return Object.keys(aliases).find((name) => aliases[name] === key && name in config) ?? key
-}
-
 export function fieldPath(path: string) {
-  if (fileSources.includes(path.replace(/^config\./, ''))) return 'file-source'
-  return path
-    .replace(/^config\./, '')
-    .replace(/^[^.[\]]+/, (k) => (Object.hasOwn(aliases, k) ? aliases[k] : k))
+  const name = path.replace(/^config\./, '')
+  return fileSources.includes(name) ? 'file-source' : name
 }
 
 export function fieldError(issues: Issue[], ...keys: string[]) {
@@ -99,21 +82,11 @@ export function isApproved(script: RegisteredScriptOption) {
 
 export function scriptConfig(config: Config, script?: RegisteredScriptOption) {
   const next = { ...config }
-  for (const k of [
-    'scriptId',
-    'scriptContent',
-    'script',
-    'scriptDigest',
-    'scriptName',
-    'scriptType',
-  ])
+  for (const k of ['scriptId', 'scriptContent', 'scriptDigest', 'scriptName', 'scriptType'])
     delete next[k]
   if (script) {
     next.scriptId = script.id
-    if (script.executeUser) {
-      delete next.executeUser
-      next.execUser = script.executeUser
-    }
+    if (script.executeUser) next.execUser = script.executeUser
   } else {
     next.scriptType = 'shell'
     next.scriptContent = ''
@@ -146,8 +119,7 @@ export function remainingIssues(errors: FieldError[], old: TemplateStep[], next:
     const key = path.split(/[.[\]]/)[0]
     const read = (row: TemplateStep) => {
       const cfg = row.config ?? {}
-      const name = configKey(key, cfg)
-      if (name in cfg || match[2].startsWith('config.')) return cfg[name]
+      if (key in cfg || match[2].startsWith('config.')) return cfg[key]
       if (path.startsWith('policy.')) return row.policy?.[path.slice(7) as keyof typeof row.policy]
       return row[key as keyof TemplateStep]
     }
@@ -201,7 +173,7 @@ export function remainingIssues(errors: FieldError[], old: TemplateStep[], next:
     }
     if (
       ['scriptId', 'scriptContent', 'scriptType', 'scriptDigest', 'scriptName'].includes(key) &&
-      ['scriptId', 'script', 'scriptContent', 'scriptType', 'scriptDigest'].some(
+      ['scriptId', 'scriptContent', 'scriptType', 'scriptDigest'].some(
         (k) => step.config?.[k] !== edited.config?.[k],
       )
     )

@@ -160,10 +160,7 @@ type TemplateStep struct {
 
 	passwordRef string // deploy_template_passwords
 	fromStore   bool
-	flat        bool
 	inputErrors []httpx.FieldError
-	aliases     map[string]string
-	extra       map[string]any
 }
 
 // DeployTemplateCreateRequest is the request payload for POST /environments/{environment}/deploy/templates (G01).
@@ -1629,7 +1626,7 @@ func encodeTemplatePayload(appID string, tpl TemplateRecord) []byte {
 		"readOnly":        tpl.ReadOnly,
 		"sourceVersionId": tpl.SourceVersionID,
 		"parameters":      tpl.Parameters,
-		"steps":           storedDeploymentSteps(tpl.Steps),
+		"steps":           storedSteps(tpl.Steps),
 		"createdBy":       tpl.CreatedBy,
 		"updatedAt":       tpl.UpdatedAt,
 	}
@@ -1659,12 +1656,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 	if tpl.Steps == nil {
 		tpl.Steps = []TemplateStep{}
 	}
-	for i := range tpl.Steps {
-		tpl.Steps[i].fromStore = true
-		tpl.Steps[i].readHostAction()
-		protectLegacyConfig(&tpl.Steps[i])
-		protectLegacyAPI(&tpl.Steps[i])
-	}
+	readStoredSteps(tpl.Steps)
 	return tpl
 }
 

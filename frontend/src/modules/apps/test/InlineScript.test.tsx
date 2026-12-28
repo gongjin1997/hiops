@@ -32,9 +32,9 @@ vi.mock('@/domain/Code/Code', () => ({
 }))
 
 const old = {
-  script: '  # 甲\r\n# 乙\r\n',
+  scriptContent: '  # 甲\r\n# 乙\r\n',
   scriptDigest: 'b'.repeat(64),
-  executeUser: 'legacy',
+  execUser: 'service',
   hosts: ['alpha'],
   params: { label: 'v' },
 }
@@ -128,7 +128,7 @@ it('仅切换语言保留原文与摘要，编辑后清除旧来源并保留账�
   expect(update).toHaveBeenLastCalledWith({
     scriptType: 'python',
     scriptContent,
-    executeUser: old.executeUser,
+    execUser: old.execUser,
     hosts: old.hosts,
     params: old.params,
   })

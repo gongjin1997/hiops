@@ -79,7 +79,7 @@ export function ScriptParameters({ env, config, errors, locked, update }: Props)
               <Input readOnly aria-label={L.name + ' ' + (index + 1)} value={row.key} />
               <Textarea
                 readOnly
-                autoResize
+                autoResize={{ minRows: 1, maxRows: 4 }}
                 aria-label={L.value + ' ' + (index + 1)}
                 value={row.value}
               />

@@ -203,7 +203,7 @@ it('缺失修订时不借列表行版本或修订', async () => {
 
 it('只解析导出身份，原文中的长整数、空格及末尾换行逐字节保留', async () => {
   const raw =
-    '{"formatVersion":2, "template":{"name":"门户","id":"t","version":"v2","revision":"r2","steps":[{"stepId":9007199254740993,"nested":{"large":9223372036854775807}}]}}\n'
+    '{"formatVersion":2, "template":{"name":"门户","id":"t","version":"v2","revision":"r2","steps":[{"type":"startStep","sourceComponent":{"id":"a","name":"甲","revision":9007199254740993}}]}}\n'
   const { create, link } = mount((u) =>
     u.pathname.endsWith('/export') ? new Response(raw) : undefined,
   )

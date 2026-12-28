@@ -284,7 +284,7 @@ it('列表导入提取模板内容，不携带文件编号、只读标记和修�
 })
 
 it.each([
-  '{"name":"x","steps":[{"type":"startStep","stepId":9007199254740993}]}',
+  '{"formatVersion":2,"template":{"name":"x","steps":[{"type":"startStep","sourceComponent":{"id":"c","name":"组件","revision":9007199254740993}}]}}',
   '{"name":"x","steps":[{"type":"unknown","disable":true}]}',
   '{"name":"x","steps":[{"stepType":"common"}]}',
   '{"name":"x","steps":[]}',

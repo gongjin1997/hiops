@@ -43,7 +43,7 @@ const inline = {
   scriptContent: 'echo sample',
   scriptType: 'shell',
   hosts: ['alpha'],
-  executeUser: 'legacy',
+  execUser: 'deploy',
 }
 const scriptInputs = [
   sourceField('scriptId'),
@@ -210,7 +210,7 @@ for (const type of ['script', 'sendFile']) {
       type,
     )
     await steps()
-    await screen.findByText(type === 'script' ? 'legacy' : 'svc')
+    await screen.findByText(type === 'script' ? 'deploy' : 'svc')
     expect(calls).toHaveLength(0)
     open()
     await pick('first')
@@ -234,16 +234,7 @@ for (const type of ['script', 'sendFile']) {
       path: tpl,
       body: { expectedRevision: 'rev-1' },
     })
-    expect(writes[0].body.steps[0].config).toEqual(
-      type === 'script'
-        ? {
-            hosts: inline.hosts,
-            scriptType: inline.scriptType,
-            scriptContent: inline.scriptContent,
-            execUser: 'runner',
-          }
-        : { ...original, execUser: 'runner' },
-    )
+    expect(writes[0].body.steps[0].config).toEqual({ ...initial, execUser: 'runner' })
     const n = calls.length
     await act(() => router.navigate('/away'))
     await act(() => router.navigate(page()))
@@ -253,7 +244,7 @@ for (const type of ['script', 'sendFile']) {
   })
 }
 
-it('禁用、非法用户名和退出搜索不改旧稿，未选择时保留旧别名', async () => {
+it('禁用、非法用户名和退出搜索不改旧稿，未选择时保留原用户名', async () => {
   const { writes } = mount(
     () => list(account('disabled', true), account('invalid name')),
     undefined,
@@ -265,7 +256,7 @@ it('禁用、非法用户名和退出搜索不改旧稿，未选择时保留旧�
   await pick('disabled')
   await pick('invalid name')
   fireEvent.keyDown(box(), { key: 'Escape', keyCode: 27 })
-  await screen.findByText('legacy')
+  await screen.findByText('deploy')
   fireEvent.change(screen.getByLabelText('步骤名称'), { target: { value: '已修改' } })
   await save()
   expect(writes[0].body.steps[0].config).toEqual(inline)

@@ -54,7 +54,7 @@ const fixed = {
   scriptId: a.id,
   scriptDigest: a.sha256,
   hosts: ['alpha'],
-  executeUser: 'legacy',
+  execUser: 'fixed',
   params: { test: 'ok' },
 }
 const unpinned = { scriptId: b.id, execUser: 'fixed' }

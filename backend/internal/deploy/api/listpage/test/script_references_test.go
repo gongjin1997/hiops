@@ -42,7 +42,7 @@ func refSeed(t *testing.T, db *sql.DB) {
       SELECT 'dp_appmodel_t','tpl-'||lpad(i::text,3,'0'),jsonb_build_object('appId','app-demo','version','v2',
        'name',CASE WHEN i=221 THEN 'End %_Template' ELSE 'Template '||i::text END,
        'parameters','[{"key":"PRIVATE_MARK"}]'::jsonb,'steps',
-       '[{"type":"script","config":{"scriptId":"script-demo","params":{"k":"PRIVATE_MARK"}}},{"stepType":"script","scriptId":"script-demo"}]'::jsonb)
+       '[{"type":"script","config":{"scriptId":"script-demo","params":{"k":"PRIVATE_MARK"}}},{"type":"script","config":{"scriptId":"script-demo"}}]'::jsonb)
       FROM generate_series(1,221) i;
     INSERT INTO deploy_template_stack_commands(id,app_id,template_id,template_version,command_name,script_id)
       VALUES ('a','app-demo','tpl-221','v2','PRIVATE_MARK','script-demo'),('b','app-demo','tpl-221','v2','duplicate','script-demo');
@@ -118,7 +118,7 @@ func (f *refFixture) page(t *testing.T, url string) listpage.ScriptTemplateRefer
 func TestScriptReferencesPagesPostgres(t *testing.T) {
 	f := refSetup(t)
 	sqlSeed(t, f.db, `INSERT INTO deploy_templates(family,id,payload)
-        SELECT 'dp_appmodel_t','bad-'||i::text,'{"appId":"app-demo","envId":"foreign","name":"PRIVATE_MARK","steps":[{"stepType":"script","scriptId":"script-demo"}]}'::jsonb FROM generate_series(1,225)i;
+        SELECT 'dp_appmodel_t','bad-'||i::text,'{"appId":"app-demo","envId":"foreign","name":"PRIVATE_MARK","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}'::jsonb FROM generate_series(1,225)i;
         SET default_transaction_read_only=on`)
 	path := refPath
 	count := 0
@@ -159,10 +159,10 @@ func TestScriptReferencesHistoryPostgres(t *testing.T) {
 	sqlSeed(t, f.db, `INSERT INTO deploy_template_versions(id,payload) VALUES
      ('model','{"appId":"app-demo","amName":"Parent","latestVersion":"v3","versions":[
          {"version":"v3","name":"old bridge","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]},
-         {"version":"v2","name":"Past","steps":[{"stepType":"script","scriptId":"script-demo","disable":true}]},
+         {"version":"v2","name":"Past","steps":[{"type":"script","disable":true,"config":{"scriptId":"script-demo"}}]},
          {"version":"v1","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]},
          {"version":"v4"},{"version":"v5"}]}');
-    INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t','model','{"amVersion":"v3","name":"Bridge","share":"N","steps":[{"stepType":"script","scriptId":"other"}]}');
+    INSERT INTO deploy_templates(family,id,payload) VALUES ('dp_appmodel_t','model','{"amVersion":"v3","name":"Bridge","share":"N","steps":[{"type":"script","config":{"scriptId":"other"}}]}');
     INSERT INTO deploy_template_stack_commands(app_id,template_id,template_version,script_id) VALUES
         ('app-demo','model','v3','script-demo'),('app-demo','model','v5','script-demo'),
         ('app-demo','model','absent','script-demo'),('other','model','v1','script-demo');
@@ -214,18 +214,18 @@ func TestScriptReferencesExplicitOnlyPostgres(t *testing.T) {
      ('dp_appmodel_t','probe-id','{"name":"probe","directScriptStep":true,"scriptId":"script-demo","steps":[
        {"type":"script","config":{"scriptName":"script-demo","scriptDigest":"script-demo","scriptContent":"script-demo"}},
        {"type":"script","config":{"scriptId":"script-demo-2","params":{"scriptId":"script-demo"}}},
-       {"stepType":"script","scriptId":"script-demo","script":"mixed"},
+       {"stepType":"script","scriptId":"script-demo"},{"type":"script","config":{"scriptId":"script-demo","script":"mixed"}},
        {"type":"script","stepType":"script","scriptId":"script-demo"},
        {"type":"script","scriptId":"script-demo"},{"type":"common","config":{"scriptId":"script-demo"}},
        {"stepType":"script","scriptId":1},{"type":"script","config":{"scriptId":["script-demo"]}}]}'),
-     ('not-a-template','probe-group','{"steps":[{"stepType":"script","scriptId":"script-demo"}]}');
+     ('not-a-template','probe-group','{"steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}');
      INSERT INTO deploy_template_stack_checks(app_id,template_id,template_version,check_type,config) VALUES
        ('app-demo','probe-id','v1','script','{"scriptName":"script-demo","scriptDigest":"script-demo","scriptArgs":{"scriptId":"script-demo"}}');
      INSERT INTO deploy_template_stack_commands(app_id,template_id,template_version,script_id) VALUES
        ('app-demo','probe-id','v1','script-demo-extra'),('app-demo','probe-group','v1','script-demo');
      INSERT INTO deploy_template_versions(id,payload) VALUES
-       ('probe-archived','{"versions":[{"version":"v1"}],"v1Revisions":{"old":{"version":"old","steps":[{"stepType":"script","scriptId":"script-demo"}]}}}'),
-       ('probe-dup','{"versions":[{"version":"v1"},{"version":"v1","steps":[{"stepType":"script","scriptId":"script-demo"}]}]}'),
+       ('probe-archived','{"versions":[{"version":"v1"}],"v1Revisions":{"old":{"version":"old","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}}}'),
+       ('probe-dup','{"versions":[{"version":"v1"},{"version":"v1","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}]}'),
        ('probe-unknown','{"versions":[{"version":"v1","steps":[{"script":{"scriptId":"script-demo"}}]}]}')`)
 	if len(f.page(t, refPath+"?q=probe").Items) != 0 {
 		t.Fatal("inferred reference")
@@ -240,13 +240,13 @@ func TestScriptReferencesExplicitOnlyPostgres(t *testing.T) {
 func TestScriptReferencesOwnershipPostgres(t *testing.T) {
 	f := refSetup(t)
 	sqlSeed(t, f.db, `INSERT INTO deploy_template_versions(id,payload) VALUES
-      ('probe-scope','{"appId":"app-demo","versions":[{"version":"v1","steps":[{"stepType":"script","scriptId":"script-demo"}]},{"version":"v2","appid":"foreign"}]}'),
-      ('probe-id','{"amId":"wrong","versions":[{"version":"v1","steps":[{"stepType":"script","scriptId":"script-demo"}]}]}'),
-      ('probe-table','{"amName":"Fallback","versions":[{"amVersion":"only","steps":[{"stepType":"script","scriptId":"script-demo"}]}]}');
+      ('probe-scope','{"appId":"app-demo","versions":[{"version":"v1","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]},{"version":"v2","appid":"foreign"}]}'),
+      ('probe-id','{"amId":"wrong","versions":[{"version":"v1","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}]}'),
+      ('probe-table','{"amName":"Fallback","versions":[{"amVersion":"only","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}]}');
     INSERT INTO deploy_templates(family,id,payload) VALUES
-      ('dp_appmodel_t','probe-bridge','{"version":"v1","name":"B","environmentId":"foreign","steps":[{"stepType":"script","scriptId":"script-demo"}]}'),
-      ('dp_appmodel_t','probe-app','{"appId":"other","name":"B","steps":[{"stepType":"script","scriptId":"script-demo"}]}'),
-      ('dp_appmodel_t','probe-legacy','{"name":"Legacy","share":"N","steps":[{"stepType":"script","scriptId":"script-demo"}]}')`)
+      ('dp_appmodel_t','probe-bridge','{"version":"v1","name":"B","environmentId":"foreign","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}'),
+      ('dp_appmodel_t','probe-app','{"appId":"other","name":"B","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}'),
+      ('dp_appmodel_t','probe-legacy','{"name":"Legacy","share":"N","steps":[{"type":"script","config":{"scriptId":"script-demo"}}]}')`)
 	p := f.page(t, refPath+"?q=probe")
 	if len(p.Items) != 2 || p.Items[0].TemplateID != "probe-legacy" || p.Items[0].TemplateVersion != "v1" || p.Items[1].TemplateID != "probe-table" {
 		t.Fatal("scope")

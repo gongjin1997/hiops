@@ -25,7 +25,6 @@ export function selection(env: string, app: string, config: Config, scripts?: Re
     typeof app !== 'string' ||
     !app.trim() ||
     'scriptContent' in config ||
-    'script' in config ||
     !Array.isArray(scripts)
   )
     return

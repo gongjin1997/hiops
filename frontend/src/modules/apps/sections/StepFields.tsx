@@ -12,7 +12,6 @@ import {
 } from '../api'
 import {
   changed,
-  configKey,
   fieldError,
   isApproved,
   required,
@@ -73,7 +72,7 @@ function ScriptSource({
 }: Props & { template: boolean }) {
   const scripts = useRegisteredScripts(env)
   const confirm = useConfirm()
-  const direct = 'scriptContent' in config || 'script' in config
+  const direct = 'scriptContent' in config
   const choices = (scripts.data ?? []).filter(isApproved)
   const current = choices.find((x) => x.id === config.scriptId)
   const digest = text(config.scriptDigest)
@@ -120,8 +119,8 @@ function ScriptSource({
       return
     update(scriptConfig(config, script))
   }
-  const body = text(config[configKey('scriptContent', config)])
-  // CodeMirror 按 LF 读取换行。仅转换显示值，未编辑时保留原文、旧字段和摘要。
+  const body = text(config.scriptContent)
+  // CodeMirror 按 LF 读取换行。仅转换显示值，未编辑时保留原文和摘要。
   const content = body.replace(/\r\n?/g, '\n')
   const language = ['python', 'python3'].includes(text(config.scriptType).trim().toLowerCase())
     ? 'python'
@@ -542,10 +541,9 @@ export function StepFields({
             />
           )
         }
-        const name = configKey(key, config)
-        const val = config[name]
+        const val = config[key]
         const error = fieldError(issues, key)
-        const write = (v: unknown) => update(changed(config, name, v))
+        const write = (v: unknown) => update(changed(config, key, v))
         const locked = readOnly || !!field.unavailableReason
         if (operation && key === 'fileParams')
           return (
@@ -598,11 +596,7 @@ export function StepFields({
                   scriptId={script ? text(config.scriptId) : undefined}
                   invalid={!!error}
                   value={text(val)}
-                  choose={(id) => {
-                    const next: Config = { ...config, execUser: id }
-                    delete next.executeUser
-                    update(next)
-                  }}
+                  choose={write}
                 />
               ) : type === 'hosts' ? (
                 <Hosts
@@ -619,7 +613,7 @@ export function StepFields({
                 script &&
                 key === 'params' &&
                 type === 'stringMap' &&
-                (config.scriptId || !('scriptContent' in config || 'script' in config)) ? (
+                (config.scriptId || !('scriptContent' in config)) ? (
                 <ScriptParameters
                   key={step.key}
                   env={env}

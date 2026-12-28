@@ -108,7 +108,7 @@ func TestW03RejectEmptyUnknownStepsAndLegacyFormatStackPostgres(t *testing.T) {
 
 	// 4. Legacy-format template stored directly in deploy_templates (stepType instead of type) -> stack creation MUST return 422!
 	legacyID := store.UID()
-	legacyPayload := `{"amName":"旧格式模板","amVersion":"1.0.0","steps":[{"stepType":"script","stepName":"安装脚本"},{"stepType":"sendFile","stepName":"发文件"}]}`
+	legacyPayload := `{"name":"旧格式模板","version":"1.0.0","steps":[{"stepType":"script","stepName":"安装脚本"},{"stepType":"sendFile","stepName":"发文件"}]}`
 	envDB, err := h.Server.OpenEnvironmentDB(ctx, h.EnvID)
 	if err != nil {
 		t.Fatalf("OpenEnvironmentDB: %v", err)
@@ -181,7 +181,7 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	//    must be readable on GET (never crash) and rejected with 422 on PUT / versions / save-as / stacks / run-group,
 	//    both enabled and disabled, with zero execution runs created.
 	beforeState := deploymentState(t, db)
-	unsupportedLegacy := []struct {
+	unsupported := []struct {
 		name, typ string
 		extra     stepMap
 	}{
@@ -198,30 +198,30 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 		{"retiredCloud", "awsEc2", stepMap{"region": "us-east-1"}},
 	}
 	for _, disable := range []bool{false, true} {
-		for _, tc := range unsupportedLegacy {
+		for _, tc := range unsupported {
 			id := store.UID()
-			stepDoc := stepMap{"stepType": tc.typ, "stepName": "存量-" + tc.name, "key": "k-" + tc.name, "disable": disable}
-			for k, v := range tc.extra {
-				stepDoc[k] = v
+			stepDoc := stepMap{"type": tc.typ, "name": "类型-" + tc.name, "key": "k-" + tc.name, "disable": disable}
+			if tc.extra != nil {
+				stepDoc["config"] = tc.extra
 			}
 			raw, _ := json.Marshal(stepMap{
-				"appId": h.EnvServer().LegacyAppID(), "amName": "w03-unsup-" + tc.name, "amVersion": "1.0",
-				"steps": []stepMap{{"stepType": "startStep", "stepName": "起点", "key": "start"}, stepDoc},
+				"appId": h.EnvServer().LegacyAppID(), "name": "w03-unsup-" + tc.name, "version": "1.0",
+				"steps": []stepMap{{"type": "startStep", "name": "起点", "key": "start"}, stepDoc},
 			})
 			writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, raw)
 
 			var got deployapi.TemplateRecord
 			h.API(http.MethodGet, base+"/templates/"+id, nil, http.StatusOK, &got)
 			if len(got.Steps) != 2 || got.Steps[1].Type != tc.typ {
-				t.Fatalf("legacy %s (disable=%v) GET projection mismatch: %+v", tc.name, disable, got.Steps)
+				t.Fatalf("invalid %s (disable=%v) GET projection mismatch: %+v", tc.name, disable, got.Steps)
 			}
 			badStep(t, h, http.MethodPut, base+"/templates/"+id, stepMap{"steps": got.Steps, "expectedRevision": got.Revision}, "steps[1].type")
-			badStep(t, h, http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "copy-" + tc.name}, "steps[1].stepType")
+			badStep(t, h, http.MethodPost, base+"/templates/"+id+"/save-as", stepMap{"name": "copy-" + tc.name}, "steps[1].type")
 			badStep(t, h, http.MethodPost, base+"/stacks", stepMap{"templateId": id}, "steps[1].type")
 		}
 	}
 	if deploymentState(t, db) != beforeState {
-		t.Fatal("unsupported legacy types mutated execution state")
+		t.Fatal("unsupported types mutated execution state")
 	}
 
 	// 2. Legacy secret-bearing unmigrated types (sqlTool legacy conn, sendAPI legacy top-level,
@@ -235,29 +235,29 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	}{
 		{
 			"legacy-sql-inline-cred",
-			stepMap{"stepType": "sqlTool", "stepName": "旧库脚本", "key": "s1", "connectionUrl": "jdbc:postgresql://127.0.0.1:5432/db", "username": "u1", "password": secretCanary, "sqlContent": "SELECT 1"},
+			stepMap{"type": "sqlTool", "name": "旧库脚本", "key": "s1", "config": stepMap{"connectionUrl": "jdbc:postgresql://127.0.0.1:5432/db", "username": "u1", "password": secretCanary, "sqlContent": "SELECT 1"}},
 			"steps[0].config.connectionRef",
 		},
 		{
 			"legacy-sendapi-raw",
-			stepMap{"stepType": "sendAPI", "stepName": "旧接口", "key": "s1", "execMachine": "local", "apiUrl": "https://legacy.example.invalid/hook", "apiType": "POST", "outParam": "res", "successCode": "200", "header": []stepMap{{"key": "Authorization", "value": "Bearer " + secretCanary}}},
+			stepMap{"type": "sendAPI", "name": "旧接口", "key": "s1", "config": stepMap{"execMachine": "local", "apiUrl": "https://legacy.example.invalid/hook", "apiType": "POST", "outParam": "res", "successCode": "200", "header": []stepMap{{"key": "Authorization", "value": "Bearer " + secretCanary}}}},
 			"steps[0].type",
 		},
 		{
 			"legacy-updateconfig-raw",
-			stepMap{"stepType": "updateConfig", "stepName": "旧配置", "key": "s1", "configs": []stepMap{{"confId": "c1", "paramName": "k", "paramValue": secretCanary}}},
+			stepMap{"type": "updateConfig", "name": "旧配置", "key": "s1", "config": stepMap{"configs": []stepMap{{"confId": "c1", "paramName": "k", "paramValue": secretCanary}}}},
 			"steps[0].type",
 		},
 		{
 			"legacy-adduser-plaintext-pass",
-			stepMap{"stepType": "addUser", "stepName": "旧建用户", "key": "s1", "execUser": execUser, "hosts": []string{node1}, "userName": "appuser", "password": secretCanary},
+			stepMap{"type": "addUser", "name": "旧建用户", "key": "s1", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "userName": "appuser", "password": secretCanary}},
 			"steps[0].config.password",
 		},
 	}
 	for _, tc := range secretCases {
 		id := store.UID()
 		raw, _ := json.Marshal(stepMap{
-			"appId": h.EnvServer().LegacyAppID(), "amName": tc.name, "amVersion": "1.0",
+			"appId": h.EnvServer().LegacyAppID(), "name": tc.name, "version": "1.0",
 			"steps": []stepMap{tc.stepDoc},
 		})
 		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, raw)
@@ -281,42 +281,42 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	}{
 		{
 			"dup-top-host-alias",
-			stepMap{"stepType": "copyFile", "stepName": "歧义主机", "key": "amb-1", "execUser": execUser, "hosts": []string{node1}, "hostInfos": node2, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}},
+			stepMap{"type": "copyFile", "name": "歧义主机", "key": "amb-1", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "hostInfos": node2, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
 		},
 		{
 			"dup-top-user-alias",
-			stepMap{"stepType": "copyFile", "stepName": "歧义账号", "key": "amb-2", "execUser": execUser, "executeUser": "otheruser", "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}},
+			stepMap{"type": "copyFile", "name": "歧义账号", "key": "amb-2", "config": stepMap{"execUser": execUser, "executeUser": "otheruser", "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
 		},
 		{
 			"dup-row-src-alias",
-			stepMap{"stepType": "copyFile", "stepName": "歧义路径", "key": "amb-3", "execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "sourcePath": "/srv/other", "destPath": "/srv/b"}}},
+			stepMap{"type": "copyFile", "name": "歧义路径", "key": "amb-3", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "sourcePath": "/srv/other", "destPath": "/srv/b"}}}},
 		},
 		{
 			"ambig-owner-and-group",
-			stepMap{"stepType": "updatePermissions", "stepName": "歧义属组", "key": "amb-4", "execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"filePath": "/srv/a", "owner": "u1:g1", "group": "g2"}}},
+			stepMap{"type": "updatePermissions", "name": "歧义属组", "key": "amb-4", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"filePath": "/srv/a", "owner": "u1:g1", "group": "g2"}}}},
 		},
 		{
 			"unmodeled-row-attr",
-			stepMap{"stepType": "copyFile", "stepName": "未建模行属性", "key": "amb-5", "execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b", "recursive": true}}},
+			stepMap{"type": "copyFile", "name": "未建模行属性", "key": "amb-5", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b", "recursive": true}}}},
 		},
 		{
 			"unmodeled-top-attr",
-			stepMap{"stepType": "delGroup", "stepName": "未建模顶层属性", "key": "amb-6", "execUser": execUser, "hosts": []string{node1}, "groupName": "appops", "sudo": true},
+			stepMap{"type": "delGroup", "name": "未建模顶层属性", "key": "amb-6", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "groupName": "appops", "sudo": true}},
 		},
 		{
 			"non-string-row-mode",
-			stepMap{"stepType": "updatePermissions", "stepName": "非文本权限", "key": "amb-7", "execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"filePath": "/srv/a", "mode": 640}}},
+			stepMap{"type": "updatePermissions", "name": "非文本权限", "key": "amb-7", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"filePath": "/srv/a", "mode": 640}}}},
 		},
 		{
 			"mixed-step-format",
-			stepMap{"stepType": "copyFile", "type": "deleteFile", "stepName": "混用格式", "key": "amb-8", "execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}},
+			stepMap{"stepType": "copyFile", "type": "deleteFile", "name": "混用格式", "key": "amb-8", "config": stepMap{"execUser": execUser, "hosts": []string{node1}, "fileParams": []stepMap{{"srcPath": "/srv/a", "destPath": "/srv/b"}}}},
 		},
 	}
 	for _, tc := range ambiguousCases {
 		id := store.UID()
 		raw, _ := json.Marshal(stepMap{
-			"appId": h.EnvServer().LegacyAppID(), "amName": "w03-ambig-" + tc.name, "amVersion": "1.0",
-			"steps": []stepMap{tc.stepDoc, {"stepType": "startStep", "stepName": "尾步", "key": "tail"}},
+			"appId": h.EnvServer().LegacyAppID(), "name": "w03-ambig-" + tc.name, "version": "1.0",
+			"steps": []stepMap{tc.stepDoc, {"type": "startStep", "name": "尾步", "key": "tail"}},
 		})
 		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, raw)
 
@@ -362,7 +362,7 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	// Malformed non-array stored steps MUST NOT be silently wiped to [] by metadata-only PUT / versions.
 	malformedID := store.UID()
 	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`,
-		malformedID, `{"appId":"`+h.EnvServer().LegacyAppID()+`","amName":"malformed-steps","amVersion":"1.0","steps":"bad-non-array"}`)
+		malformedID, `{"appId":"`+h.EnvServer().LegacyAppID()+`","name":"malformed-steps","version":"1.0","steps":"bad-non-array"}`)
 	badStep(t, h, http.MethodPut, base+"/templates/"+malformedID, stepMap{"name": "try-wipe"}, "steps")
 	badStep(t, h, http.MethodPost, base+"/templates/"+malformedID+"/versions", stepMap{"version": "2.0", "name": "try-wipe-v2"}, "steps")
 	var stillMalformed string

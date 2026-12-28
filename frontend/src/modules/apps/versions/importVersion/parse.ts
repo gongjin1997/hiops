@@ -8,6 +8,17 @@ type ObjectMap = Record<string, unknown>
 const object = (value: unknown): value is ObjectMap =>
   !!value && typeof value === 'object' && !Array.isArray(value)
 
+const stepKeys = new Set([
+  'key',
+  'name',
+  'type',
+  'dependsOn',
+  'config',
+  'policy',
+  'disable',
+  'sourceComponent',
+])
+
 const paramKeys = new Set([
   'key',
   'type',
@@ -99,18 +110,18 @@ function readTemplate(text: string) {
   const steps = tpl.steps
   for (const step of steps) {
     if (!object(step)) throw new Error(L.invalid)
-    const type = step.stepType ?? step.type
+    const type = step.type
     if (
       typeof type !== 'string' ||
       !type.trim() ||
-      ('stepType' in step && ('config' in step || 'type' in step || 'name' in step)) ||
-      (step.config != null && !object(step.config))
+      Object.keys(step).some((k) => !stepKeys.has(k)) ||
+      (step.config !== undefined && !object(step.config))
     )
       throw new Error(L.invalid)
     if (
-      hostAction(type.trim()) &&
-      ('stepType' in step ||
-        [step, step.config].some((v) => object(v) && ('password' in v || 'passwordSet' in v)))
+      hostAction(type) &&
+      object(step.config) &&
+      ('password' in step.config || 'passwordSet' in step.config || 'passwordRef' in step.config)
     )
       throw new Error(L.invalid)
     if (!editableType(type)) throw new Error(V.unsupported)

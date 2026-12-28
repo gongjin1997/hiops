@@ -28,7 +28,10 @@ const requestPath = (id: string) =>
 const raw = (i: number) =>
   JSON.stringify({
     formatVersion: 2,
-    template: { ...items[i], steps: [{ stepId: 12345 }] },
+    template: {
+      ...items[i],
+      steps: [{ type: 'startStep', sourceComponent: { id: 'a', name: '甲', revision: 12345 } }],
+    },
   }).replace('12345', '9007199254740993') + '\n'
 const fail = (status: number) => Response.json({ error: { message: '读取失败' } }, { status })
 const requests: URL[] = []

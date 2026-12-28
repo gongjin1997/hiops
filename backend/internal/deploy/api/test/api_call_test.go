@@ -523,11 +523,11 @@ func TestPlatformAPIReferencesAndLegacySeparation(t *testing.T) {
 	tpl := apiTemplate(input)
 	tpl["parameters"] = params
 	id := saveAPI(t, mux, tpl)
-	// A stored call must never be consumable as an old flat model action.
+	// The call uses the same config path on disk and in the editor.
 	var stored struct {
 		Steps []apiMap `json:"steps"`
 	}
-	if json.Unmarshal(f.docs[id], &stored) != nil || len(stored.Steps) != 1 || stored.Steps[0]["apiUrl"] != nil || stored.Steps[0]["platformCallV1"] == nil {
+	if json.Unmarshal(f.docs[id], &stored) != nil || len(stored.Steps) != 1 || stored.Steps[0]["apiUrl"] != nil || stored.Steps[0]["config"] == nil || stored.Steps[0]["platformCallV1"] != nil {
 		t.Fatal("unsafe storage projection")
 	}
 	for _, v := range []string{"", "../outside", "a/b", "a?other=1", "a\r\nb", "${nested}"} {
@@ -553,7 +553,7 @@ func TestPlatformAPIReferencesAndLegacySeparation(t *testing.T) {
 	}
 	params[0].(apiMap)["sensitive"] = true
 	invokeAPI(t, mux, "POST", "deploy/templates", tpl, 422)
-	f.docs["old"] = []byte(`{"name":"old","appId":"test-app","steps":[{"stepType":"sendAPI","stepName":"old","key":"invoke","apiUrl":"` + apiBase + `","body":"` + testMarker + `"}]}`)
+	f.docs["old"] = []byte(`{"name":"old","appId":"test-app","steps":[{"type":"sendAPI","name":"invalid","key":"invoke","config":{"platformCallV1":{"apiUrl":"` + apiBase + `","body":"` + testMarker + `"}}}]}`)
 	raw := invokeAPI(t, mux, "GET", "deploy/templates/old", nil, 200)
 	if bytes.Contains(raw, []byte(testMarker)) || bytes.Contains(raw, []byte(apiBase)) {
 		t.Fatal("legacy values exposed")

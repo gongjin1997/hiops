@@ -19,7 +19,9 @@ func (c componentScope) read(r *http.Request) (ComponentRecord, error) {
 	err := c.db.QueryRowContext(r.Context(), `SELECT `+componentColumns+`,steps FROM deploy_components WHERE `+liveComponent+` AND id=$3`, c.env, c.app, r.PathValue("id")).Scan(
 		&item.ID, &item.Name, &item.Code, &item.Category, &item.Description, &item.Disabled, &item.Revision, &item.UpdatedBy, &item.UpdatedAt, &raw)
 	if err == nil {
-		err = json.Unmarshal(raw, &item.Steps)
+		if err = json.Unmarshal(raw, &item.Steps); err == nil {
+			readStoredSteps(item.Steps)
+		}
 	}
 	return item, err
 }

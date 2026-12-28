@@ -157,13 +157,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('导入组件保留原文件，长编号不经过浏览器数字转换', async () => {
+it('导入组件保留原文件，步骤标识原样发给服务端', async () => {
   mount([maintain], (url) => (url.pathname === base + '/import' ? response(item) : undefined))
   await screen.findByText('两步组件')
   await click('导入')
   const dialog = within(await screen.findByRole('dialog'))
   const raw =
-    '{"formatVersion":1,"component":{"name":"长编号","code":"number","steps":[{"type":"startStep","name":"准备","stepId":9007199254740993}]}}'
+    '{"formatVersion":1,"component":{"name":"长编号","code":"number","steps":[{"type":"startStep","name":"准备","key":"9007199254740993"}]}}'
   const file = new File([raw], 'component.json', { type: 'application/json' })
   fireEvent.change(dialog.getByLabelText('导入组件'), { target: { files: [file] } })
   fireEvent.click(dialog.getByRole('button', { name: '导入' }))

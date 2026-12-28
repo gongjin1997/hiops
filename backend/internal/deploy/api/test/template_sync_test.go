@@ -105,11 +105,11 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	userOccupiedRaw, _ := json.Marshal(stepMap{
 		"amId": cfgBundledID, "appId": env2Srv.LegacyAppID(), "amName": "用户占位模板", "amVersion": "9.9",
 		"description": "绝不可被同步覆盖", "customUserKeep": "keep-value",
-		"steps": []stepMap{{"stepType": "startStep", "stepName": "保留原步骤", "key": "k1"}},
+		"steps": []stepMap{{"type": "startStep", "name": "保留原步骤", "key": "k1"}},
 	})
 	verOccupiedRaw, _ := json.Marshal(stepMap{
 		"id": authBundledID, "appId": env2Srv.LegacyAppID(), "latestVersion": "1.0",
-		"versions": []stepMap{{"amId": authBundledID, "appId": env2Srv.LegacyAppID(), "amName": "版本表占位模板", "amVersion": "1.0", "steps": []stepMap{{"stepType": "startStep", "key": "k2"}}}},
+		"versions": []stepMap{{"amId": authBundledID, "appId": env2Srv.LegacyAppID(), "amName": "版本表占位模板", "amVersion": "1.0", "steps": []stepMap{{"type": "startStep", "key": "k2"}}}},
 	})
 	if _, err := env2DB.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload) VALUES('dp_appmodel_t', $1, $2::jsonb)`, cfgBundledID, string(userOccupiedRaw)); err != nil {
 		t.Fatal(err)
