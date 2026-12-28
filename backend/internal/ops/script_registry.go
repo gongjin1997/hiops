@@ -20,41 +20,36 @@ import (
 )
 
 const (
-	ScriptStatusUnconfirmed     = "unconfirmed"
-	ScriptStatusDraft           = "draft"
-	ScriptStatusPendingApproval = "pending_approval"
-	ScriptStatusApproved        = "approved"
-	ScriptStatusRevoked         = "revoked"
+	ScriptStatusApproved = "approved"
+	ScriptStatusRevoked  = "revoked"
 )
 
 type ScriptRecord struct {
-	ID              string            `json:"id"`
-	EnvID           string            `json:"envId"`
-	Name            string            `json:"scriptName"`
-	Description     string            `json:"scriptDesc"`
-	Type            string            `json:"type"`
-	Content         string            `json:"content"`
-	Digest          string            `json:"sha256"`
-	ExecuteUser     string            `json:"executeUser,omitempty"`
-	Grade           string            `json:"grade"`
-	ParamRules      map[string]string `json:"paramRules"`
-	Status          string            `json:"status"`
-	StatusLabel     string            `json:"statusLabel"`
-	ApprovedDigest  string            `json:"approvedSha256,omitempty"`
-	DigestMismatch  bool              `json:"digestMismatch,omitempty"`
-	Warning         string            `json:"warning,omitempty"`
-	SubmittedBy     string            `json:"submittedBy,omitempty"`
-	SubmittedAt     string            `json:"submittedAt,omitempty"`
-	ApprovedBy      string            `json:"approvedBy,omitempty"`
-	ApprovedAt      string            `json:"approvedAt,omitempty"`
-	RevokedBy       string            `json:"revokedBy,omitempty"`
-	RevokedAt       string            `json:"revokedAt,omitempty"`
-	ApprovalComment string            `json:"approvalComment,omitempty"`
-	Revision        int64             `json:"revision"`
-	CreatedBy       string            `json:"createdBy,omitempty"`
-	CreatedAt       string            `json:"createdAt,omitempty"`
-	UpdatedBy       string            `json:"updatedBy,omitempty"`
-	UpdatedAt       string            `json:"updatedAt,omitempty"`
+	ID             string            `json:"id"`
+	EnvID          string            `json:"envId"`
+	Name           string            `json:"scriptName"`
+	Description    string            `json:"scriptDesc"`
+	Type           string            `json:"type"`
+	Content        string            `json:"content"`
+	Digest         string            `json:"sha256"`
+	ExecuteUser    string            `json:"executeUser,omitempty"`
+	Grade          string            `json:"grade"`
+	ParamRules     map[string]string `json:"paramRules"`
+	Status         string            `json:"status"`
+	StatusLabel    string            `json:"statusLabel"`
+	ApprovedDigest string            `json:"approvedSha256,omitempty"`
+	DigestMismatch bool              `json:"digestMismatch,omitempty"`
+	Warning        string            `json:"warning,omitempty"`
+	ApprovedBy     string            `json:"approvedBy,omitempty"`
+	ApprovedAt     string            `json:"approvedAt,omitempty"`
+	RevokedBy      string            `json:"revokedBy,omitempty"`
+	RevokedAt      string            `json:"revokedAt,omitempty"`
+	RevokeComment  string            `json:"revokeComment,omitempty"`
+	Revision       int64             `json:"revision"`
+	CreatedBy      string            `json:"createdBy,omitempty"`
+	CreatedAt      string            `json:"createdAt,omitempty"`
+	UpdatedBy      string            `json:"updatedBy,omitempty"`
+	UpdatedAt      string            `json:"updatedAt,omitempty"`
 }
 
 // OpsScriptMutationRequest is the request payload for POST /ops/scripts and
@@ -88,36 +83,14 @@ type ScriptPrecheckResult struct {
 	MissingNodes []string               `json:"missingNodes"`
 }
 
-// NormalizeScriptStatus enforces a single status semantics across listing, prechecks,
-// job admission, and bundle signing: blank/NULL/legacy values are NEVER treated as approved;
-// they are classified as "unconfirmed" ("待确认（升级前登记）") and must be submitted and approved.
-func NormalizeScriptStatus(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case ScriptStatusDraft:
-		return ScriptStatusDraft
-	case ScriptStatusPendingApproval:
-		return ScriptStatusPendingApproval
-	case ScriptStatusApproved:
-		return ScriptStatusApproved
-	case ScriptStatusRevoked, "disabled":
-		return ScriptStatusRevoked
-	default:
-		return ScriptStatusUnconfirmed
-	}
-}
-
 func ScriptStatusLabel(status string) string {
-	switch NormalizeScriptStatus(status) {
-	case ScriptStatusDraft:
-		return "草稿"
-	case ScriptStatusPendingApproval:
-		return "待批准"
+	switch status {
 	case ScriptStatusApproved:
 		return "已登记"
 	case ScriptStatusRevoked:
 		return "已撤销"
 	default:
-		return "待确认（升级前登记）"
+		return "未登记"
 	}
 }
 
@@ -190,18 +163,16 @@ func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
 func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 	var rec ScriptRecord
 	var rawRules []byte
-	var rawStatus sql.NullString
 	var storedDigest string
-	var submittedAt, approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
+	var approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
 	if err := scan(
 		&rec.ID, &rec.EnvID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
-		&rec.ExecuteUser, &rec.Grade, &rawRules, &rawStatus,
-		&rec.SubmittedBy, &submittedAt, &rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
-		&rec.ApprovalComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,
+		&rec.ExecuteUser, &rec.Grade, &rawRules, &rec.Status,
+		&rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
+		&rec.RevokeComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,
 	); err != nil {
 		return rec, err
 	}
-	rec.Status = NormalizeScriptStatus(rawStatus.String)
 	rec.StatusLabel = ScriptStatusLabel(rec.Status)
 	actualDigest := agentproto.ScriptContentDigest(rec.Content)
 	storedDigest = strings.ToLower(strings.TrimSpace(storedDigest))
@@ -216,9 +187,6 @@ func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 	rec.ParamRules = map[string]string{}
 	if len(rawRules) > 0 {
 		_ = json.Unmarshal(rawRules, &rec.ParamRules)
-	}
-	if submittedAt.Valid {
-		rec.SubmittedAt = submittedAt.Time.UTC().Format(time.RFC3339)
 	}
 	if approvedAt.Valid {
 		rec.ApprovedAt = approvedAt.Time.UTC().Format(time.RFC3339)
@@ -238,8 +206,8 @@ func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 const scriptSelectColumns = `id, coalesce(appid,''), coalesce(script_name,''), coalesce(script_desc,''),
  coalesce(type,'shell'), coalesce(content,''), coalesce(sha256,''), coalesce(execute_user,''),
  coalesce(grade,'ordinary'), coalesce(param_rules,'{}'::jsonb),
- script_status, coalesce(submitted_by,''), submitted_at, coalesce(approved_by,''), approved_at,
- coalesce(revoked_by,''), revoked_at, coalesce(approval_comment,''), coalesce(registry_revision,1),
+ script_status, approved_by, approved_at,
+ revoked_by, revoked_at, revoke_comment, registry_revision,
  coalesce(created_by,''), created_date, coalesce(last_updated_by,''), last_updated_date`
 
 func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]ScriptRecord, error) {
@@ -317,13 +285,13 @@ func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in O
 	}
 
 	const create = `INSERT INTO ops_scripts
- (appid,id,script_name,script_desc,type,content,sha256,execute_user,parameters,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13,$14::text,now(),$14::text,now(),$14::text,now())`
+ (appid,id,script_name,script_desc,type,content,sha256,execute_user,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::text,now(),$13::text,now(),$13::text,now())`
 	const update = `UPDATE ops_scripts
  SET script_name=$3, script_desc=$4, type=$5, content=$6, sha256=$7, execute_user=$8,
-     parameters=$9, param_rules=$10::jsonb, grade=$11, script_status=$12, registry_revision=$13,
-     approved_by=$14::text, approved_at=now(), revoked_by='', revoked_at=NULL, approval_comment='',
-     last_updated_by=$14::text, last_updated_date=now()
+     param_rules=$9::jsonb, grade=$10, script_status=$11, registry_revision=$12,
+     approved_by=$13::text, approved_at=now(), revoked_by='', revoked_at=NULL, revoke_comment='',
+     last_updated_by=$13::text, last_updated_date=now()
  WHERE appid=$1 AND id=$2`
 	statement := update
 	if id == "" {
@@ -331,7 +299,7 @@ func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in O
 	}
 	rules, _ := json.Marshal(in.ParamRules)
 	row := tx.QueryRowContext(ctx, statement+" RETURNING "+scriptSelectColumns, envID, id, in.Name, in.Description, in.Type, in.Content,
-		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, legacyParamListFromRules(in.ParamRules), string(rules), in.Grade, ScriptStatusApproved, rev, actor)
+		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, string(rules), in.Grade, ScriptStatusApproved, rev, actor)
 	return scriptRow(row)
 }
 
@@ -351,7 +319,7 @@ func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment s
 		return ScriptRecord{}, err
 	}
 	row := tx.QueryRowContext(ctx, `UPDATE ops_scripts
- SET script_status=$3, revoked_by=$4::text, revoked_at=now(), approval_comment=$5,
+ SET script_status=$3, revoked_by=$4::text, revoked_at=now(), revoke_comment=$5,
      registry_revision=$6, last_updated_by=$4::text, last_updated_date=now()
  WHERE appid=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, ScriptStatusRevoked, actor, strings.TrimSpace(comment), rev)
 	return scriptRow(row)
@@ -383,8 +351,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		if err := rows.Scan(&id, &name, &kind, &content, &storedDigest, &execUser, &rawRules, &status); err != nil {
 			return agentproto.SignedScriptRegistry{}, err
 		}
-		normStatus := NormalizeScriptStatus(status)
-		if normStatus == ScriptStatusRevoked {
+		if status == ScriptStatusRevoked {
 			d := strings.ToLower(strings.TrimSpace(storedDigest))
 			if d == "" && content != "" {
 				d = agentproto.ScriptContentDigest(content)
@@ -396,7 +363,7 @@ func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID 
 		}
 		// Only explicitly approved scripts whose current content SHA-256 matches the
 		// approved sha256 stored at approval time are signed and distributed to nodes (Issue 7b).
-		if !strings.EqualFold(strings.TrimSpace(status), ScriptStatusApproved) || strings.TrimSpace(content) == "" {
+		if status != ScriptStatusApproved || strings.TrimSpace(content) == "" {
 			continue
 		}
 		digest := agentproto.ScriptContentDigest(content)
@@ -611,22 +578,8 @@ func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, envID, scriptID, s
 	return res, nil
 }
 
-func legacyParamListFromRules(rules map[string]string) string {
-	list := make([]map[string]string, 0, len(rules))
-	keys := make([]string, 0, len(rules))
-	for k := range rules {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	for _, k := range keys {
-		list = append(list, map[string]string{"key": k, "regex": rules[k]})
-	}
-	raw, _ := json.Marshal(list)
-	return string(raw)
-}
-
 // verifyAgentTargetsScriptSyncedTx enforces submit-time target-node pre-check for
-// hiops-agent targets executing approved scripts managed via the approval workflow.
+// hiops-agent targets executing registered scripts.
 func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, environmentID, app, digest string, targets []exec.Target) error {
 	if len(targets) == 0 || digest == "" {
 		return nil
@@ -654,7 +607,7 @@ func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, environme
 		if actual == digest || strings.EqualFold(strings.TrimSpace(sha), digest) {
 			found = true
 			scriptName = name
-			scriptStatus = NormalizeScriptStatus(st)
+			scriptStatus = st
 			hasApproved = approvedFlag
 			digestMismatch = scriptStatus == ScriptStatusApproved && (!strings.EqualFold(strings.TrimSpace(sha), actual) || actual != digest)
 			break

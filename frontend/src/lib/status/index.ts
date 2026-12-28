@@ -182,11 +182,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   auditSign: { verified: S, unsigned: W, invalid: E },
   gatewayCall: { success: S, fail: E, error: E, denied: E, rate_limited: W },
   script: {
-    draft: N,
-    unconfirmed: W,
-    pending_approval: W,
     approved: S,
-    rejected: E,
     revoked: E,
     unregistered: W,
   },

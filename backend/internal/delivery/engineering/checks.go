@@ -132,7 +132,7 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 		if err != nil {
 			return nil, err
 		}
-		if ops.NormalizeScriptStatus(rawStatus) != ops.ScriptStatusApproved {
+		if rawStatus != ops.ScriptStatusApproved {
 			return nil, fmt.Errorf("检查脚本当前状态为「%s」，尚未登记为可执行", ops.ScriptStatusLabel(rawStatus))
 		}
 		sum := sha256.Sum256([]byte(content))

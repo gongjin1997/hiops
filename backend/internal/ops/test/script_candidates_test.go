@@ -263,8 +263,6 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 	insertScript(mainNS, "sc-01", "main", "check-alpha", "标准 Shell 检查", "shell", bodyA, sha256Hex(bodyA), "approved", &t1)
 	// Uppercase type + uppercase stored sha256 + UTF-8 CRLF raw bytes -> MUST be selectable!
 	insertScript(mainNS, "sc-02", "main", "check-beta", "Python3 检查 %_literal", "PYTHON3", bodyUTF8CRLF, strings.ToUpper(sha256Hex(bodyUTF8CRLF)), "approved", &t1)
-	// Legacy whitespace-padded status & sha256 (passes CHECK constraint, accepted by BuildServiceCheckWork) -> MUST be selectable!
-	insertScript(mainNS, "sc-02b", "main", "check-padded-digest", "兼容空白摘要脚本", "sh", bodyA, "  "+strings.ToUpper(sha256Hex(bodyA))+"\n", " approved ", &t1)
 	// Same-name with newer approved (t2) overriding older revoked (t1) -> selectable!
 	insertScript(mainNS, "sc-03-old", "main", "check-reapproved", "已撤销旧版 OLD_REVOKED_KW", "shell", bodyA, sha256Hex(bodyA), "revoked", &t1)
 	insertScript(mainNS, "sc-03-new", "main", "check-reapproved", "重新登记新版", "shell", bodyA, sha256Hex(bodyA), "approved", &t2)
@@ -275,8 +273,6 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 	insertScript(mainNS, "sc-04-new", "main", "check-latest-revoked", "最新说明已撤销", "shell", bodyA, sha256Hex(bodyA), "revoked", &t2)
 	// 2b. Digest mismatch on approved script (tampered content vs stored sha256):
 	insertScript(mainNS, "sc-05", "main", "check-digest-bad", "摘要篡改脚本", "shell", bodyA+"#tampered", sha256Hex(bodyA), "approved", &t1)
-	// 2c. Draft (not registered):
-	insertScript(mainNS, "sc-06", "main", "check-draft", "草稿脚本", "shell", bodyA, sha256Hex(bodyA), "draft", &t1)
 	// 2d. Unsupported script type ("ruby" and padded " shell "):
 	insertScript(mainNS, "sc-07", "main", "check-bad-type", "类型不支持", "ruby", bodyA, sha256Hex(bodyA), "approved", &t1)
 	insertScript(mainNS, "sc-08", "main", "check-padded-type", "类型带空白", " shell ", bodyA, sha256Hex(bodyA), "approved", &t1)
@@ -344,13 +340,11 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 		{"check-alpha", false, "", "标准 Shell 检查"},
 		{"check-api-seed", false, "", "API登记基线脚本"},
 		{"check-beta", false, "", "Python3 检查"},
-		{"check-padded-digest", false, "", "兼容空白摘要脚本"},
 		{"check-reapproved", false, "", "重新登记新版"},
 		{"  only-padded  ", true, "首尾空白", "独立首尾空白脚本"},
 		{" check-alpha ", true, "首尾空白", "首尾空白撞名脚本"},
 		{"check-bad-type", true, "类型", "类型不支持"},
 		{"check-digest-bad", true, "摘要不一致", "摘要篡改脚本"},
-		{"check-draft", true, "登记", "草稿脚本"},
 		{"check-latest-revoked", true, "已撤销", "最新说明已撤销"},
 		{"check-padded-type", true, "类型", "类型带空白"},
 		{"check-tie-null", true, "同名", ""},
@@ -492,10 +486,8 @@ VALUES ($1,$2,$3,$4,$5,$6,$7,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::j
 // TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres verifies that PostgreSQL whitespace
 // trimming in GET /ops/scripts/candidates matches Go strings.TrimSpace / unicode.IsSpace exactly:
 //   - never interprets '\v' as literal 'v' (normal names like "verify", "ops-dev", "v" stay selectable)
-//   - abnormal statuses like "approvedv" / "vapproved" stay disabled
 //   - every Go unicode.IsSpace rune (including vertical tab chr(11)) at the start/end of a script name
 //     marks the candidate disabled ("首尾空白"), and pure whitespace names (including "\v") are ignored
-//   - digest comparisons trim only true Go whitespace (accepting "\v" padding, rejecting "v" corruption)
 func TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres(t *testing.T) {
 	ctx := context.Background()
 	dsn := testkit.PostgresDSN(t)
@@ -525,12 +517,12 @@ func TestOpsScriptCandidatesWhitespaceTrimSpaceParityPostgres(t *testing.T) {
 	body := "#!/bin/sh\necho ok\n"
 	digest := sha256Hex(body)
 	t1 := time.Date(2026, 12, 3, 10, 0, 0, 0, time.UTC)
-	insert := func(id, name, desc, sha, status string) {
+	insert := func(id, name, desc string) {
 		t.Helper()
 		q := `INSERT INTO "` + mainNS + `".ops_scripts
 (id, appid, script_name, script_desc, type, content, sha256, execute_user, param_rules, grade, script_status, created_date)
-VALUES ($1,$2,$3,$4,'shell',$5,$6,'opsuser','{}'::jsonb,'ordinary',$7,$8)`
-		if _, err := db.ExecContext(ctx, q, id, "main", name, desc, body, sha, status, t1); err != nil {
+ VALUES ($1,$2,$3,$4,'shell',$5,$6,'opsuser','{}'::jsonb,'ordinary','approved',$7)`
+		if _, err := db.ExecContext(ctx, q, id, "main", name, desc, body, digest, t1); err != nil {
 			t.Fatalf("insert %s (%q): %v", id, name, err)
 		}
 	}
@@ -538,19 +530,8 @@ VALUES ($1,$2,$3,$4,'shell',$5,$6,'opsuser','{}'::jsonb,'ordinary',$7,$8)`
 	// 1. Normal names containing leading/trailing/solo 'v' and other escape-prone letters MUST be selectable.
 	normalNames := []string{"verify", "ops-dev", "v", "version-v", "t", "r", "n", "f", "b"}
 	for i, name := range normalNames {
-		insert(fmt.Sprintf("ws-ok-%d", i), name, "正常脚本-"+name, digest, "approved")
+		insert(fmt.Sprintf("ws-ok-%d", i), name, "正常脚本-"+name)
 	}
-
-	// 2. Abnormal statuses containing 'v' MUST NOT be trimmed into "approved" (must be disabled).
-	insert("ws-bad-st-1", "check-status-approvedv", "异常状态尾部v", digest, "approvedv")
-	insert("ws-bad-st-2", "check-status-vapproved", "异常状态首部v", digest, "vapproved")
-
-	// 3. Digest regressions:
-	//    - vertical-tab/form-feed padded status & uppercase digest matches Go TrimSpace -> selectable
-	//    - leading/trailing literal 'v' on stored sha256 MUST NOT be trimmed -> disabled ("摘要不一致")
-	insert("ws-dig-vt-ok", "check-digest-vt-ok", "垂直制表符包裹摘要", "\v"+strings.ToUpper(digest)+"\f", "\vapproved\v")
-	insert("ws-dig-v-lead", "check-digest-v-lead", "摘要首部多余v", "v"+digest, " approved ")
-	insert("ws-dig-v-trail", "check-digest-v-trail", "摘要尾部多余v", digest+"v", " approved ")
 
 	// 4. Every Go unicode.IsSpace rune (including chr(11) '\v', '\t', '\r', '\n', '\f', ' ', U+0085, U+00A0, U+3000...):
 	//    - as pure script_name -> MUST be ignored (filtered out)
@@ -568,14 +549,14 @@ VALUES ($1,$2,$3,$4,'shell',$5,$6,'opsuser','{}'::jsonb,'ordinary',$7,$8)`
 	for i, r := range spaceRunes {
 		rs := string(r)
 		// Pure single-space-rune name -> must be filtered out completely.
-		insert(fmt.Sprintf("ws-only-%d", i), rs, "纯空白名应忽略", digest, "approved")
+		insert(fmt.Sprintf("ws-only-%d", i), rs, "纯空白名应忽略")
 		// Leading space rune -> must appear as disabled ("首尾空白").
 		lead := fmt.Sprintf("%slead-%04x", rs, r)
-		insert(fmt.Sprintf("ws-lead-%d", i), lead, "首部空白控制符", digest, "approved")
+		insert(fmt.Sprintf("ws-lead-%d", i), lead, "首部空白控制符")
 		wantSpaceDisabled = append(wantSpaceDisabled, lead)
 		// Trailing space rune -> must appear as disabled ("首尾空白").
 		trail := fmt.Sprintf("trail-%04x%s", r, rs)
-		insert(fmt.Sprintf("ws-trail-%d", i), trail, "尾部空白控制符", digest, "approved")
+		insert(fmt.Sprintf("ws-trail-%d", i), trail, "尾部空白控制符")
 		wantSpaceDisabled = append(wantSpaceDisabled, trail)
 	}
 
@@ -604,31 +585,6 @@ VALUES ($1,$2,$3,$4,'shell',$5,$6,'opsuser','{}'::jsonb,'ordinary',$7,$8)`
 		}
 		if it.Disabled || it.DisabledReason != "" {
 			t.Fatalf("normal script %q unexpectedly disabled: %+v", name, it)
-		}
-	}
-
-	// Verify abnormal statuses approvedv / vapproved are disabled (NOT treated as approved).
-	for _, name := range []string{"check-status-approvedv", "check-status-vapproved"} {
-		it, ok := byID[name]
-		if !ok {
-			t.Fatalf("abnormal status script %q missing", name)
-		}
-		if !it.Disabled || !strings.Contains(it.DisabledReason, "登记") {
-			t.Fatalf("abnormal status script %q expected disabled(登记), got %+v", name, it)
-		}
-	}
-
-	// Verify digest regressions.
-	if it, ok := byID["check-digest-vt-ok"]; !ok || it.Disabled || it.DisabledReason != "" {
-		t.Fatalf("vt-padded digest/status script expected selectable, got ok=%v %+v", ok, it)
-	}
-	for _, name := range []string{"check-digest-v-lead", "check-digest-v-trail"} {
-		it, ok := byID[name]
-		if !ok {
-			t.Fatalf("corrupt digest script %q missing", name)
-		}
-		if !it.Disabled || !strings.Contains(it.DisabledReason, "摘要不一致") {
-			t.Fatalf("corrupt digest script %q expected disabled(摘要不一致), got %+v", name, it)
 		}
 	}
 

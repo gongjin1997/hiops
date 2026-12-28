@@ -3572,7 +3572,6 @@ export interface ScriptPrecheckResult {
 }
 
 export interface ScriptRecord {
-  approvalComment?: string;
   approvedAt?: string;
   approvedBy?: string;
   approvedSha256?: string;
@@ -3586,6 +3585,7 @@ export interface ScriptRecord {
   id: string;
   paramRules?: Record<string, string>;
   revision: number;
+  revokeComment?: string;
   revokedAt?: string;
   revokedBy?: string;
   scriptDesc: string;
@@ -3593,8 +3593,6 @@ export interface ScriptRecord {
   sha256: string;
   status: string;
   statusLabel: string;
-  submittedAt?: string;
-  submittedBy?: string;
   type: string;
   updatedAt?: string;
   updatedBy?: string;

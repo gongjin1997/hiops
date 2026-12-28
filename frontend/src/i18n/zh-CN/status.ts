@@ -281,11 +281,7 @@ export const status = {
   },
   /** 运维脚本与版本脚本登记状态 */
   script: {
-    draft: '草稿',
-    unconfirmed: '待核对',
-    pending_approval: '待登记',
     approved: '已登记',
-    rejected: '已驳回',
     revoked: '已停用',
     unregistered: '未登记',
   },

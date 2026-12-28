@@ -276,7 +276,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	identityRequest(t, h, http.MethodPost, revokeURL, map[string]any{
 		"comment": "发现变更，撤销登记",
 	}, admin, http.StatusOK, &revoked)
-	if revoked.Status != ops.ScriptStatusRevoked {
+	if revoked.Status != ops.ScriptStatusRevoked || revoked.RevokeComment != "发现变更，撤销登记" {
 		t.Fatalf("expected revoked status, got %+v", revoked)
 	}
 	if _, refused := run("srv-01"); !strings.Contains(refused, "脚本登记或摘要已变化") {
@@ -333,14 +333,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	}
 }
 
-// TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus covers Audit Issues 7 and 12:
-//   - Issue 7a/c: environment operator editing an approved script via legacy PUT resets status to
-//     draft, removes it from the signed node bundle, and node rejects execution.
-//   - Issue 7b/c: DB trigger resets approval on direct UPDATE; simulated trigger-bypass tamper is
-//     skipped by bundle signing and flagged "内容与批准时不一致" in the script list.
-//   - Issue 12: blank/NULL script_status shows "待确认（升级前登记）", fails template save & job
-//     precheck with "尚未批准" (distinct from node-sync), can be submitted directly, approved
-//     (with reviewed digest binding), synced, and executed on a real hiops-agent.
+// Registration is immediate. Invalid states are rejected before a node can receive them.
 func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 	ctx := context.Background()
 	currentUser, err := user.Current()
@@ -489,47 +482,38 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		}
 	}
 
-	// --- Issue 12: Blank/NULL script_status -> "unconfirmed" ("待确认（升级前登记）") until re-saved ---
-	legacyBody := "#!/bin/sh\necho legacy-unconfirmed-ok\n"
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_scripts(id,appid,script_name,type,content,execute_user,parameters,grade,created_by,created_date)
- VALUES('legacy-blank-1','main','legacy-blank','shell',$1,$2,'[]','ordinary','initial-admin',now())`, legacyBody, currentUser.Username); err != nil {
-		t.Fatal(err)
+	// Only registered and revoked scripts can be stored, even with a valid digest.
+	for _, status := range []any{nil, "", "draft", "pending_approval", "disabled", " approved ", "APPROVED", "approvedv"} {
+		if _, err := envDB.ExecContext(ctx, `UPDATE ops_scripts SET script_status=$2 WHERE id=$1`, created.ID, status); err == nil {
+			t.Fatalf("accepted invalid script state %v", status)
+		}
 	}
-	var blankRec ops.ScriptRecord
-	identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/ops/scripts/legacy-blank-1", nil, admin, http.StatusOK, &blankRec)
-	if blankRec.Status != ops.ScriptStatusUnconfirmed || blankRec.StatusLabel != "待确认（升级前登记）" {
-		t.Fatalf("expected blank script_status -> unconfirmed / 待确认（升级前登记）, got %+v", blankRec)
+	// Re-saving a revoked script registers the edit and clears the previous revocation.
+	scriptURL := "/api/v1/environments/main/ops/scripts/" + created.ID
+	var revoked, restored ops.ScriptRecord
+	identityRequest(t, h, http.MethodPost, scriptURL+"/actions/revoke", map[string]any{"comment": "更正内容"}, opCookie, http.StatusOK, &revoked)
+	if revoked.RevokeComment != "更正内容" {
+		t.Fatalf("missing revoke reason: %+v", revoked)
 	}
-	// Running the unconfirmed script says that it is not registered (not that the node lacks it).
-	blankRec.Digest = agentproto.ScriptContentDigest(legacyBody)
-	if _, refused := runRegisteredScript(t, s, h, admin, blankRec, hostName, nil); !strings.Contains(refused, "登记") || strings.Contains(refused, "尚未同步") {
-		t.Fatalf("expected the unconfirmed script to be refused, got %q", refused)
-	}
-	// Z5: Saving (PUT) the unconfirmed script registers it immediately -> agent syncs -> real execution succeeds!
-	var appBlank ops.ScriptRecord
-	identityRequest(t, h, http.MethodPut, "/api/v1/environments/main/ops/scripts/legacy-blank-1", map[string]any{
-		"scriptName":  "legacy-blank",
-		"type":        "shell",
-		"content":     legacyBody,
-		"executeUser": currentUser.Username,
-		"grade":       "ordinary",
-	}, opCookie, http.StatusOK, &appBlank)
-	if appBlank.Status != ops.ScriptStatusApproved {
-		t.Fatalf("Z5: expected status=approved immediately after PUT save, got %+v", appBlank)
+	identityRequest(t, h, http.MethodPut, scriptURL, map[string]any{
+		"scriptName": "guard-demo", "type": "shell", "content": "#!/bin/sh\necho registered-again\n",
+		"executeUser": currentUser.Username, "grade": "ordinary"}, opCookie, http.StatusOK, &restored)
+	if restored.Status != ops.ScriptStatusApproved || restored.Revision <= revoked.Revision || restored.RevokeComment != "" || restored.RevokedAt != "" || restored.RevokedBy != "" {
+		t.Fatalf("saving did not replace the revocation: %+v", restored)
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		var synced bool
-		_ = envDB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, appBlank.Digest, nodeID).Scan(&synced)
+		_ = envDB.QueryRowContext(ctx, `SELECT synced_digests ? $1 FROM ops_node_script_sync WHERE node_id=$2`, restored.Digest, nodeID).Scan(&synced)
 		if synced {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("timed out waiting for agent to sync newly approved legacy-blank-1 script")
+			t.Fatal("timed out waiting for agent to sync re-registered script")
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	if done, refused := runRegisteredScript(t, s, h, admin, appBlank, hostName, nil); done.Status != execution.StatusSucceeded || !strings.Contains(runOutput(done), "legacy-unconfirmed-ok") {
+	if done, refused := runRegisteredScript(t, s, h, admin, restored, hostName, nil); done.Status != execution.StatusSucceeded || !strings.Contains(runOutput(done), "registered-again") {
 		t.Fatalf("run of the registered script: %s %q %s", done.Status, runOutput(done), refused)
 	}
 }
@@ -566,10 +550,10 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
  VALUES($1,'main',$2,$3,$4)`, agentNodeID, agentHost, agentIP, tokenDigest(agentToken))
 	seedHostAsset(t, s, "main", "asset-unified-bare", bareHost, bareIP)
 
-	// Seed an approved script in ops_script_t with matching SHA-256 digest and synced node cache.
+	// Seed an approved script with its current digest.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,parameters,grade,script_status,created_by,created_date,approved_by,approved_at)
- VALUES($1,'main','统一重启脚本','测试','shell',$2,$3,'[]','1','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES($1,'main','统一重启脚本','测试','shell',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 

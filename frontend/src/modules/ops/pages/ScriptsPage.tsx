@@ -33,13 +33,7 @@ import {
 } from '@/kit'
 
 const S = msg.ops.scripts
-const SCRIPT_STATUS_OPTIONS = statusOptions('script', [
-  'draft',
-  'unconfirmed',
-  'pending_approval',
-  'approved',
-  'revoked',
-])
+const SCRIPT_STATUS_OPTIONS = statusOptions('script', ['approved', 'revoked'])
 
 export function ScriptsPage() {
   const env = useRequiredEnvId()

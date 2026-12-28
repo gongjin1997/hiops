@@ -102,7 +102,7 @@ func (s *Service) runStackCommand(
 		httpx.InternalError(w, err)
 		return
 	}
-	if ops.NormalizeScriptStatus(scriptStatus) != ops.ScriptStatusApproved || registryRev < 1 {
+	if scriptStatus != ops.ScriptStatusApproved || registryRev < 1 {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本尚未登记，无法执行")
 		return
 	}

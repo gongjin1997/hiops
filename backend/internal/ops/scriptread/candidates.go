@@ -200,8 +200,8 @@ ranked AS (
     coalesce(s.script_name, '') AS script_name,
     coalesce(s.script_desc, '') AS script_desc,
     lower(coalesce(s.type, '')) AS script_type,
-    lower(btrim(coalesce(s.script_status, ''), ws.chars)) AS raw_status,
-    lower(btrim(coalesce(s.sha256, ''), ws.chars)) AS stored_digest,
+    s.script_status AS raw_status,
+    lower(s.sha256) AS stored_digest,
     encode(sha256(convert_to(coalesce(s.content, ''), 'UTF8')), 'hex') AS actual_digest,
     s.created_date,
     ROW_NUMBER() OVER (PARTITION BY coalesce(s.script_name, '') ORDER BY s.created_date DESC, s.id ASC) AS rn,
@@ -271,7 +271,7 @@ func scriptCandidateDisabledReason(nonCanonicalName, ambiguousTie bool, rawStatu
 		return "脚本名称含首尾空白，请前往脚本仓库规范名称后再选"
 	case ambiguousTie:
 		return "存在多条同名脚本且无法唯一确定生效记录，请前往脚本仓库处理重名"
-	case rawStatus == "revoked" || rawStatus == "disabled":
+	case rawStatus == "revoked":
 		return "脚本已撤销，无法用于服务检查"
 	case rawStatus != "approved":
 		return "脚本尚未登记为可执行，请前往脚本仓库保存登记后再选"

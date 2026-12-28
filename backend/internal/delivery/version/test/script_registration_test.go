@@ -462,7 +462,7 @@ func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 		t.Fatal("long original name not preserved")
 	}
 	registrationExec(t, h.EnvDB(), `INSERT INTO ops_scripts(id,appid,script_name,type,content,script_status)
-  VALUES('reserved',$1,$2,'shell','private-marker','draft')`, h.EnvID, view.Items[3].OpsScriptName)
+  VALUES('reserved',$1,$2,'shell','private-marker','revoked')`, h.EnvID, view.Items[3].OpsScriptName)
 	before := registrationSnapshot(t, h)
 	registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 409, nil)
 	if registrationSnapshot(t, h) != before {

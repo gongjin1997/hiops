@@ -102,6 +102,17 @@ const edit = async () => {
   await click(S.edit)
   await screen.findByLabelText(S.name)
 }
+it('脚本筛选只列出已登记和已停用', async () => {
+  mount()
+  await screen.findByText(row.scriptName)
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: S.status }))
+  const revoked = await screen.findByRole('option', { name: '已停用' })
+  expect(screen.getByRole('option', { name: '已登记' })).toBeTruthy()
+  expect(screen.queryByRole('option', { name: /草稿|待登记|待核对|已驳回/ })).toBeNull()
+  fireEvent.click(revoked)
+  await waitFor(() => expect(screen.queryByText(row.scriptName)).toBeNull())
+})
+
 it('新建使用 ordinary 和显式空输出，保留表达式', async () => {
   const { writes } = mount()
   await click(S.add)

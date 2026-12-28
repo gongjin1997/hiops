@@ -1,17 +1,14 @@
 -- 运维作业：脚本、作业和分到主机的任务。
 
--- 脚本和审批状态。
+-- 保存即登记。停用后编辑保存可重新登记。
 CREATE TABLE ops_scripts (
  id varchar(128) PRIMARY KEY,
- script_name varchar(32),
+ script_name varchar(32) NOT NULL,
  script_desc text,
- authority integer,
- appid varchar(100),
- group_id integer,
+ appid varchar(100) NOT NULL,
  type varchar(32),
  content text,
- script_status varchar(32),
- parameters text,
+ script_status varchar(32) NOT NULL CHECK (script_status IN ('approved','revoked')),
  grade varchar(32),
  created_date timestamp(6),
  created_by varchar(32),
@@ -20,15 +17,13 @@ CREATE TABLE ops_scripts (
  sha256 text NOT NULL DEFAULT '',
  execute_user text NOT NULL DEFAULT '',
  param_rules jsonb NOT NULL DEFAULT '{}',
- submitted_by text NOT NULL DEFAULT '',
- submitted_at timestamptz,
  approved_by text NOT NULL DEFAULT '',
  approved_at timestamptz,
  revoked_by text NOT NULL DEFAULT '',
  revoked_at timestamptz,
- approval_comment text NOT NULL DEFAULT '',
+ revoke_comment text NOT NULL DEFAULT '',
  registry_revision bigint NOT NULL DEFAULT 1,
- CHECK (lower(coalesce(script_status,'')) <> 'approved' OR lower(coalesce(sha256,'')) ~ '^[0-9a-f]{64}$')
+ CHECK (script_status <> 'approved' OR lower(sha256) ~ '^[0-9a-f]{64}$')
 );
 CREATE INDEX ON ops_scripts (appid, script_name, id);
 CREATE INDEX ON ops_scripts (appid, lower(sha256)) WHERE script_status='approved';

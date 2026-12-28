@@ -18,10 +18,6 @@ import (
 )
 
 func TestScriptRegistrationWordingOffline(t *testing.T) {
-	// 1. Historical pending_approval status label is preserved while approved -> "已登记".
-	if got := ops.ScriptStatusLabel(ops.ScriptStatusPendingApproval); got != "待批准" {
-		t.Fatalf("historical pending_approval label changed: got %q, want 待批准", got)
-	}
 	if got := ops.ScriptStatusLabel(ops.ScriptStatusApproved); got != "已登记" {
 		t.Fatalf("approved label got %q, want 已登记", got)
 	}
@@ -93,17 +89,14 @@ CREATE TABLE IF NOT EXISTS ops_scripts (
 	content text NOT NULL DEFAULT '',
 	sha256 text NOT NULL DEFAULT '',
 	execute_user text NOT NULL DEFAULT '',
-	parameters text NOT NULL DEFAULT '[]',
 	param_rules jsonb NOT NULL DEFAULT '{}'::jsonb,
 	grade text NOT NULL DEFAULT 'ordinary',
 	script_status text NOT NULL DEFAULT '',
-	submitted_by text NOT NULL DEFAULT '',
-	submitted_at timestamptz,
 	approved_by text NOT NULL DEFAULT '',
 	approved_at timestamptz,
 	revoked_by text NOT NULL DEFAULT '',
 	revoked_at timestamptz,
-	approval_comment text NOT NULL DEFAULT '',
+	revoke_comment text NOT NULL DEFAULT '',
 	registry_revision bigint NOT NULL DEFAULT 0,
 	created_by text NOT NULL DEFAULT '',
 	created_date timestamptz NOT NULL DEFAULT now(),
