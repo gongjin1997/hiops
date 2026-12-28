@@ -352,7 +352,6 @@ export interface CMDBModelItem {
   instances?: number;
   name: string;
   relations?: CMDBModelRelation[];
-  uniqueId: string;
   updatedAt: string;
   updatedBy: string;
 }
@@ -381,7 +380,6 @@ export interface CMDBModelResult {
   groupName: string;
   id: string;
   name: string;
-  uniqueId: string;
   updatedAt: string;
   updatedBy: string;
 }

@@ -38,7 +38,7 @@ func seedDeleteModel(t *testing.T, db *sql.DB, id string, fields map[string]any)
 		t.Fatal(err)
 	}
 	_, err = db.ExecContext(t.Context(), `INSERT INTO cmdb_models(id,payload)
- VALUES($1,jsonb_build_object('id',$1::text,'uniqueId',$1::text,'name','private-marker') || $2::jsonb)`, id, string(raw))
+ VALUES($1,jsonb_build_object('id',$1::text,'code',$1::text,'name','private-marker') || $2::jsonb)`, id, string(raw))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,15 +85,14 @@ func TestModelDeleteOwnershipPG16(t *testing.T) {
 		doc   map[string]any
 		allow bool
 	}{
-		{"legacy", map[string]any{}, true},
-		{"empty", map[string]any{"appid": "", "appId": "", "envId": "", "environmentId": "", "projectId": "", "scope": ""}, true},
-		{"null", map[string]any{"appid": nil, "appId": nil, "envId": nil, "environmentId": nil, "projectId": nil, "scope": nil}, true},
-		{"legacy-local", map[string]any{"appId": app, "scope": "1"}, true},
-		{"positive", map[string]any{"scope": 2}, true},
-		{"local", map[string]any{"appid": app, "appId": app, "envId": env, "environmentId": env, "projectId": env, "scope": json.RawMessage("1.0")}, true},
+		{"missing-owner", map[string]any{}, false},
+		{"empty", map[string]any{"appid": ""}, false},
+		{"null", map[string]any{"appid": nil}, false},
+		{"noncanonical", map[string]any{"appId": app}, false},
+		{"local", map[string]any{"appid": app}, true},
 		{"system", map[string]any{"appid": "cmdb_system"}, false},
 		{"system-alias", map[string]any{"appId": "cmdb_system"}, false},
-		{"builtin-code", map[string]any{"uniqueId": "m_host"}, false},
+		{"builtin-code", map[string]any{"appid": app, "code": "m_host"}, false},
 		{"conflict-app", map[string]any{"appid": app, "appId": "elsewhere"}, false},
 		{"conflict-lower", map[string]any{"appId": app, "appid": "elsewhere"}, false},
 		{"conflict-env", map[string]any{"envId": env, "projectId": env, "environmentId": "elsewhere"}, false},
@@ -130,16 +129,12 @@ func TestModelDeleteOwnershipPG16(t *testing.T) {
 			t.Run(name, func(t *testing.T) { check(t, name, map[string]any{key: v}, false) })
 		}
 	}
-	for n, v := range []any{"0", 0, json.RawMessage("-0.0"), json.RawMessage("0.00"), "0.0", "unknown", false, []int{1}, map[string]int{"n": 1}, 1.5, -1} {
-		name := fmt.Sprintf("bad-scope-%d", n)
-		t.Run(name, func(t *testing.T) { check(t, name, map[string]any{"scope": v}, false) })
-	}
 	var builtIn string
-	if err := db.QueryRowContext(t.Context(), `SELECT id FROM cmdb_models WHERE payload->>'appid'='cmdb_system' AND payload->>'uniqueId'='m_host'`).Scan(&builtIn); err != nil {
+	if err := db.QueryRowContext(t.Context(), `SELECT id FROM cmdb_models WHERE payload->>'appid'='cmdb_system' AND payload->>'code'='m_host'`).Scan(&builtIn); err != nil {
 		t.Fatal(err)
 	}
 	t.Run("seeded-system", func(t *testing.T) { check(t, builtIn, nil, false) })
-	t.Log("seeded built-in, both application aliases, three environment aliases, malformed fields, legacy and local controls")
+
 }
 
 func TestModelDeletePermissionsAndRetryPG16(t *testing.T) {
@@ -148,7 +143,7 @@ func TestModelDeletePermissionsAndRetryPG16(t *testing.T) {
 	other.EnvID = assettest.Environment(t, h, "delete-other")
 	const id = "same-id"
 	for _, env := range []*sampleproduct.ClusterHarness{h, &other} {
-		seedDeleteModel(t, env.EnvDB(), id, map[string]any{})
+		seedDeleteModel(t, env.EnvDB(), id, map[string]any{"appid": env.EnvServer().LegacyAppID()})
 		env.API("PUT", modelDeletePath(env.EnvID, id), map[string]string{"code": "local-model", "name": "同编号模型"}, 200, nil)
 	}
 	first, _, _ := modelDeleteState(t, h, id)
@@ -385,7 +380,7 @@ func TestModelDeleteReadFailuresPG16(t *testing.T) {
 	seedDeleteModel(t, db, "number", map[string]any{"appid": 123, "envId": h.EnvID})
 	run(db, "123", nil, "number", 404)
 	// A deferred trigger makes the DELETE affect a row but rejects its commit.
-	seedDeleteModel(t, db, "deferred", map[string]any{"appId": "123"})
+	seedDeleteModel(t, db, "deferred", map[string]any{"appid": "123"})
 	if _, err = db.Exec(`CREATE FUNCTION reject_model_delete() RETURNS trigger LANGUAGE plpgsql AS $delete_probe$
  BEGIN RAISE EXCEPTION 'private-marker'; END; $delete_probe$;
  CREATE CONSTRAINT TRIGGER reject_model_delete AFTER DELETE ON cmdb_models

@@ -13,11 +13,11 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func TestCMDBV1ListModelsBuiltinCompatPostgres(t *testing.T) {
+func TestCMDBListModelsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 
-	// 1. Built-in 8 models seeded on environment creation must expose name/code/groupName while preserving legacy fields.
+	// Each fresh environment exposes the same built-in definitions.
 	var list struct {
 		Items []map[string]any `json:"items"`
 		Total int              `json:"total"`
@@ -25,18 +25,17 @@ func TestCMDBV1ListModelsBuiltinCompatPostgres(t *testing.T) {
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/models?pageSize=200", envID), nil, http.StatusOK, &list)
 
 	wantBuiltins := map[string]struct {
-		name       string
-		modelGroup string
-		groupName  string
+		name      string
+		groupName string
 	}{
-		"m_module":        {name: "模块", modelGroup: "t_biz", groupName: "业务拓扑"},
-		"m_set":           {name: "集群", modelGroup: "t_biz", groupName: "业务拓扑"},
-		"m_biz":           {name: "业务", modelGroup: "t_org", groupName: "组织架构"},
-		"m_process":       {name: "进程", modelGroup: "t_biz", groupName: "业务拓扑"},
-		"m_tenant":        {name: "企业", modelGroup: "t_org", groupName: "组织架构"},
-		"m_region":        {name: "区域", modelGroup: "t_org", groupName: "组织架构"},
-		"m_security_area": {name: "安全域", modelGroup: "t_org", groupName: "组织架构"},
-		"m_host":          {name: "主机", modelGroup: "t_host", groupName: "主机管理"},
+		"m_module":        {name: "模块", groupName: "业务拓扑"},
+		"m_set":           {name: "集群", groupName: "业务拓扑"},
+		"m_biz":           {name: "业务", groupName: "组织架构"},
+		"m_process":       {name: "进程", groupName: "业务拓扑"},
+		"m_tenant":        {name: "企业", groupName: "组织架构"},
+		"m_region":        {name: "区域", groupName: "组织架构"},
+		"m_security_area": {name: "安全域", groupName: "组织架构"},
+		"m_host":          {name: "主机", groupName: "主机管理"},
 	}
 
 	byCode := map[string]map[string]any{}
@@ -61,29 +60,26 @@ func TestCMDBV1ListModelsBuiltinCompatPostgres(t *testing.T) {
 		if got["groupName"] != want.groupName {
 			t.Fatalf("model %s: groupName=%v, want %q", code, got["groupName"], want.groupName)
 		}
-		// Legacy fields must be preserved unchanged.
-		if got["uniqueId"] != code {
-			t.Fatalf("model %s: legacy uniqueId=%v, want %q", code, got["uniqueId"], code)
+		if _, duplicate := got["uniqueId"]; duplicate || got["builtin"] != true || got["instances"] == nil || len(got["fields"].([]any)) == 0 {
+			t.Fatalf("model %s: unexpected fields: %#v", code, got)
 		}
 		if got["appid"] != "cmdb_system" {
-			t.Fatalf("model %s: legacy appid=%v, want cmdb_system", code, got["appid"])
+			t.Fatalf("model %s: appid=%v, want cmdb_system", code, got["appid"])
 		}
 	}
 
-	// 2. Custom v1 model, legacy custom-group fallback, empty/null-safe row, and foreign appid isolation.
+	// A custom model has no instances and belongs only to its environment.
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/cmdb/models", envID), map[string]any{
 		"code":        "Ledger_82",
 		"name":        "样例账务库",
 		"groupName":   "数据库资源",
-		"description": "P6-09 兼容模型",
+		"description": "核对模型分组",
 	}, http.StatusCreated, nil)
 
 	envDB := h.EnvDB()
 	if _, err := envDB.Exec(`INSERT INTO cmdb_models(id, payload) VALUES
-		('legacy-fallback-82', jsonb_build_object('id','legacy-fallback-82','uniqueId','m_custom_legacy','modelName','遗留扩展模型','modelGroup','t_unmapped_group','appid',$1::text)),
-		('legacy-blank-82', jsonb_build_object('id','legacy-blank-82','name',NULL,'code',NULL,'appid',$1::text)),
-		('foreign-model-82', '{"id":"foreign-model-82","uniqueId":"m_foreign","modelName":"跨环境泄漏","appid":"other-env-appid"}'::jsonb)`, envID); err != nil {
-		t.Fatalf("seed legacy models: %v", err)
+		('foreign-model-82', '{"id":"foreign-model-82","code":"m_foreign","name":"外部模型","appid":"other-env-appid"}'::jsonb)`); err != nil {
+		t.Fatal(err)
 	}
 
 	list.Items = nil
@@ -101,7 +97,7 @@ func TestCMDBV1ListModelsBuiltinCompatPostgres(t *testing.T) {
 		}
 		if item["code"] == "Ledger_82" {
 			foundLedger = true
-			if item["name"] != "样例账务库" || item["groupName"] != "数据库资源" || item["uniqueId"] != "Ledger_82" {
+			if item["name"] != "样例账务库" || item["groupName"] != "数据库资源" || item["builtin"] != false || item["instances"] != nil {
 				t.Fatalf("unexpected custom model payload: %#v", item)
 			}
 		}
@@ -112,14 +108,7 @@ func TestCMDBV1ListModelsBuiltinCompatPostgres(t *testing.T) {
 	if _, leaked := byID["foreign-model-82"]; leaked {
 		t.Fatal("foreign appid model leaked into current environment models list")
 	}
-	legacy := byID["legacy-fallback-82"]
-	if legacy == nil || legacy["code"] != "m_custom_legacy" || legacy["name"] != "遗留扩展模型" || legacy["groupName"] != "t_unmapped_group" {
-		t.Fatalf("unexpected legacy fallback model: %#v", legacy)
-	}
-	blank := byID["legacy-blank-82"]
-	if blank == nil || blank["name"] != "" || blank["code"] != "" {
-		t.Fatalf("expected blank-safe strings for null legacy model, got %#v", blank)
-	}
+
 }
 
 func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {

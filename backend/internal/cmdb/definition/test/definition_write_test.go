@@ -416,7 +416,7 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 		doc := definitionCall(t, &user, "POST", url, definitionDoc{"name": "本人登记"}, 201)
 		id := doc["id"].(string)
 		// The same record key in a different authorized schema is independent.
-		copyDefinition(t, a, b, resource, id)
+		copyDefinition(t, a, b, resource, id, other.EnvServer().LegacyAppID())
 		remote := definitionCall(t, &other, "PUT", definitionURL(other.EnvID, resource)+"/"+id, definitionDoc{"name": "另一环境"}, 200)
 		assertDefinitionSaved(t, &other, resource, remote, 1)
 		beforeB := definitionState(t, b, other.EnvID)
@@ -440,7 +440,7 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 }
 
 // copyDefinition 把一条记录原样放进另一个环境，去掉归属，编号不变。
-func copyDefinition(t *testing.T, from, to *sql.DB, resource, id string) {
+func copyDefinition(t *testing.T, from, to *sql.DB, resource, id, app string) {
 	t.Helper()
 	table, kind := "cmdb_processes", "kind,"
 	switch resource {
@@ -453,7 +453,7 @@ func copyDefinition(t *testing.T, from, to *sql.DB, resource, id string) {
 	if err := from.QueryRowContext(t.Context(), `SELECT to_jsonb(r) FROM `+table+` r WHERE id=$1`, id).Scan(&row); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := to.ExecContext(t.Context(), `INSERT INTO `+table+`(`+kind+`id,payload) SELECT `+kind+`id,payload-'appid' FROM jsonb_populate_record(NULL::`+table+`,$1::jsonb)`, row); err != nil {
+	if _, err := to.ExecContext(t.Context(), `INSERT INTO `+table+`(`+kind+`id,payload) SELECT `+kind+`id,jsonb_set(payload,'{appid}',to_jsonb($2::text)) FROM jsonb_populate_record(NULL::`+table+`,$1::jsonb)`, row, app); err != nil {
 		t.Fatal(err)
 	}
 }

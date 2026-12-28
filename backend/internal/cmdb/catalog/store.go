@@ -11,42 +11,18 @@ import (
 	"strings"
 )
 
-const (
-	GroupsKind       = "modelgroup"
-	ModelsKind       = "model"
-	ColumnsKind      = "modelcolumns"
-	TypesKind        = "association"
-	AssociationsKind = "modelassociation"
-	TopologyKind     = "businessmodel"
-	SystemApp        = "cmdb_system"
-)
+const SystemApp = "cmdb_system"
 
 // TableForKind maps a CMDB document kind to its dedicated split table and reports whether
 // that table carries a kind discriminator column (P4-12).
 func TableForKind(kind string) (table string, hasKindCol bool) {
 	switch kind {
-	case ModelsKind:
-		return "cmdb_models", false
-	case GroupsKind:
-		return "cmdb_model_groups", false
-	case ColumnsKind:
-		return "cmdb_model_columns", false
-	case TypesKind:
-		return "cmdb_association_types", false
-	case AssociationsKind:
-		return "cmdb_associations", false
-	case TopologyKind:
-		return "cmdb_topology_levels", false
 	case bizCatalog:
 		return "cmdb_topology_nodes", false
 	case "cmdb_dynamic_group_t":
 		return "cmdb_dynamic_groups", false
 	case processCatalog, hostProcessCatalog:
 		return "cmdb_processes", true
-	case SystemUserKind:
-		return "cmdb_accounts", false
-	case SystemUserHost:
-		return "cmdb_account_hosts", false
 	default:
 		return "cmdb_instances", true
 	}

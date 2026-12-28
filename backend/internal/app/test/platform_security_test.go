@@ -506,8 +506,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 		}
 	}
 	want := []string{
-		"audit_platform_logs", "cmdb_association_types", "cmdb_associations", "cmdb_instances",
-		"cmdb_model_columns", "cmdb_model_groups", "cmdb_models", "cmdb_topology_levels", "cmdb_topology_nodes",
+		"audit_platform_logs", "cmdb_models", "cmdb_topology_nodes",
 		"config_master_data", "env_environments", "env_storages",
 		"iam_auth_settings", "iam_memberships", "iam_users", "schema_version",
 	}
@@ -1714,10 +1713,7 @@ func TestSiteSettingsBootstrapG06Postgres(t *testing.T) {
 	}
 }
 
-// TestNewEnvironmentSeedsAssetCatalogK01Postgres verifies P5-24 K01:
-// - default environment 'main' has its asset catalog seeded automatically on boot;
-// - creating a new environment seeds its asset catalog in the same transaction;
-// - POST .../cmdb/api/init is idempotent and creates no duplicate records.
+// Both the default and newly created environment must expose every built-in model once.
 func TestNewEnvironmentSeedsAssetCatalogK01Postgres(t *testing.T) {
 	_, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
@@ -1733,8 +1729,8 @@ func TestNewEnvironmentSeedsAssetCatalogK01Postgres(t *testing.T) {
 	// 1. Default environment 'main' already has seeded asset models right after startup.
 	var mainModels modelList
 	identityRequest(t, h, "GET", "/api/v1/environments/main/cmdb/models", nil, admin, http.StatusOK, &mainModels)
-	if len(mainModels.Items) < 8 {
-		t.Fatalf("expected default env 'main' to have >= 8 seeded asset models without manual init, got %d", len(mainModels.Items))
+	if len(mainModels.Items) != 8 {
+		t.Fatalf("expected default env 'main' to have 8 seeded asset models without manual init, got %d", len(mainModels.Items))
 	}
 
 	// 2. Creating a brand-new environment immediately initializes its asset catalog in the same transaction.

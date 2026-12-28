@@ -23,8 +23,6 @@ const (
 	// DeletedHostKind 是标记删除的主机（P6-09，决策 D59）：行和内容都留着，
 	// 按 HostKind 读主机的地方都看不到它，名称和地址可以再用。
 	DeletedHostKind = "cmdb_host_deleted"
-	SystemUserKind  = "cmdb_system_user_t"
-	SystemUserHost  = "cmdb_system_user_host_t"
 
 	HostLifecyclePlanned     = "planned"
 	HostLifecycleActive      = "active"

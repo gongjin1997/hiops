@@ -15,7 +15,6 @@ import (
 	"time"
 
 	auditpkg "hiops/internal/audit"
-	"hiops/internal/cmdb"
 	"hiops/internal/cmdb/catalog"
 	"hiops/internal/cmdb/definition"
 	"hiops/internal/cmdb/host"
@@ -208,9 +207,9 @@ func (s *Server) seed(ctx context.Context, tx *sql.Tx) error {
 		if err = auditpkg.Record(ctx, tx, "main", "initial-admin", "environment.create", "默认环境"); err != nil {
 			return err
 		}
-	}
-	if err := s.backfillEnvironmentAssetCatalogsTx(ctx, tx); err != nil {
-		return fmt.Errorf("初始化环境资产目录失败：%w", err)
+		if _, _, err = prepareEnvironmentStorage(ctx, tx, "main"); err != nil {
+			return fmt.Errorf("初始化默认环境失败：%w", err)
+		}
 	}
 	if err := s.backfillBundledVersionTemplatesTx(ctx, tx); err != nil {
 		return fmt.Errorf("同步产品版本自带模板失败：%w", err)
@@ -343,57 +342,13 @@ func (s *Server) EnvironmentService() *environment.Service {
 		},
 		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
 			func(ctx context.Context, tx *sql.Tx, envID string) error {
-				if _, err := root.seedEnvironmentAssetCatalogTx(ctx, tx, envID); err != nil {
+				if _, _, err := prepareEnvironmentStorage(ctx, tx, envID); err != nil {
 					return err
 				}
 				return root.syncReadyVersionTemplatesToEnvTx(ctx, tx, envID, "system")
 			},
 		},
 	}
-}
-
-func (s *Server) seedEnvironmentAssetCatalogTx(ctx context.Context, tx *sql.Tx, envID string) (bool, error) {
-	root := s.platformServer()
-	appID := root.environmentAppID(envID)
-	var seeded bool
-	err := root.withEnvTablesTx(ctx, tx, envID, true, func() error {
-		var seedErr error
-		seeded, seedErr = cmdb.SeedAssetCatalog(ctx, tx, envID, appID, "system")
-		return seedErr
-	})
-	return seeded, err
-}
-
-func (s *Server) backfillEnvironmentAssetCatalogsTx(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM env_environments ORDER BY id`)
-	if err != nil {
-		return err
-	}
-	var envIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		envIDs = append(envIDs, id)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for _, envID := range envIDs {
-		seeded, err := s.seedEnvironmentAssetCatalogTx(ctx, tx, envID)
-		if err != nil {
-			return fmt.Errorf("环境 %s 出错：%w", envID, err)
-		}
-		if seeded {
-			slog.Info("initialized environment asset catalog", "environment", envID)
-		}
-	}
-	return nil
 }
 
 func (s *Server) IAMService() *iam.Service {

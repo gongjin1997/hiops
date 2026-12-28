@@ -202,12 +202,12 @@ func assertCMDBModelDocContracts(t *testing.T, label string, specs []httpx.Route
 		}
 	}
 
-	// Verify CMDBModelResult schema (all 9 fields required non-null strings including uniqueId).
+	// Verify CMDBModelResult schema (all fields required non-null strings).
 	resSchema, ok := doc.Components.Schemas["CMDBModelResult"].(map[string]any)
 	if !ok {
 		t.Fatalf("%s: missing schema CMDBModelResult", label)
 	}
-	wantResFields := []string{"appid", "code", "description", "groupName", "id", "name", "uniqueId", "updatedAt", "updatedBy"}
+	wantResFields := []string{"appid", "code", "description", "groupName", "id", "name", "updatedAt", "updatedBy"}
 	if gotReq := readRequired(resSchema); !slices.Equal(gotReq, wantResFields) {
 		t.Fatalf("%s: CMDBModelResult required = %v, want %v", label, gotReq, wantResFields)
 	}
@@ -248,7 +248,6 @@ func TestCMDBModelsOpenAPIOfflineContracts(t *testing.T) {
 	for _, want := range []string{
 		"export interface CMDBModelRequest {",
 		"export interface CMDBModelResult {",
-		"uniqueId: string;",
 		`post: { operationId: "postEnvironmentsEnvironmentCmdbModels"; scope: "environment"; error: ErrorEnvelope };`,
 		`put: { operationId: "putEnvironmentsEnvironmentCmdbModelsId"; scope: "environment"; error: ErrorEnvelope };`,
 	} {
@@ -300,8 +299,8 @@ func TestCMDBModelsOpenAPIRuntimeContractsPG16(t *testing.T) {
 
 func assertModelPersistedAndAudited(t *testing.T, h *sampleproduct.ClusterHarness, res definition.CMDBModelResult, wantAudits int) {
 	t.Helper()
-	if res.ID == "" || res.UniqueID != res.Code || res.AppID != h.EnvServer().LegacyAppID() || res.UpdatedBy == "" {
-		t.Fatalf("unexpected model write metadata/compat: %+v", res)
+	if res.ID == "" || res.AppID != h.EnvServer().LegacyAppID() || res.UpdatedBy == "" {
+		t.Fatalf("unexpected model write metadata: %+v", res)
 	}
 	if _, err := time.Parse(time.RFC3339, res.UpdatedAt); err != nil {
 		t.Fatalf("invalid updatedAt %q: %v", res.UpdatedAt, err)
@@ -323,15 +322,15 @@ func assertModelPersistedAndAudited(t *testing.T, h *sampleproduct.ClusterHarnes
 	}
 }
 
-// TestCMDBModelsCreateUpdateDefaultsNullAndG05PG16 verifies POST 201 / PUT 200 compat inputs,
-// uniqueId preservation, omitted & explicit null defaults on groupName/description,
+// TestCMDBModelsCreateUpdateDefaultsNullAndG05PG16 verifies POST 201 / PUT 200 input fields,
+// omitted & explicit null defaults on groupName/description,
 // 400/422 VALIDATION_FAILED details.fields, zero echo, and zero DB/audit writes on rejection.
 func TestCMDBModelsCreateUpdateDefaultsNullAndG05PG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/cmdb/models"
 
-	// 1. 10-case compat matrix covering omitted, explicit null on groupName/description, and full trimmed inputs for BOTH POST and PUT.
-	t.Run("defaults_null_and_compat_10_cases", func(t *testing.T) {
+	// 1. 10 cases covering omitted, explicit null on groupName/description, and full trimmed inputs for BOTH POST and PUT.
+	t.Run("optional_fields_and_trimming", func(t *testing.T) {
 		cases := []struct {
 			name      string
 			payload   map[string]any
@@ -385,7 +384,7 @@ func TestCMDBModelsCreateUpdateDefaultsNullAndG05PG16(t *testing.T) {
 		for _, tc := range cases {
 			var postRes definition.CMDBModelResult
 			h.API(http.MethodPost, base, tc.payload, http.StatusCreated, &postRes)
-			if postRes.Code != tc.wantCode || postRes.UniqueID != tc.wantCode || postRes.Name != tc.wantName ||
+			if postRes.Code != tc.wantCode || postRes.Name != tc.wantName ||
 				postRes.GroupName != tc.wantGroup || postRes.Description != tc.wantDesc {
 				t.Fatalf("POST %s unexpected result: %+v", tc.name, postRes)
 			}
@@ -398,7 +397,7 @@ func TestCMDBModelsCreateUpdateDefaultsNullAndG05PG16(t *testing.T) {
 			putPayload["name"] = tc.wantName + "-更新"
 			var putRes definition.CMDBModelResult
 			h.API(http.MethodPut, base+"/"+postRes.ID, putPayload, http.StatusOK, &putRes)
-			if putRes.ID != postRes.ID || putRes.Code != tc.wantCode || putRes.UniqueID != tc.wantCode ||
+			if putRes.ID != postRes.ID || putRes.Code != tc.wantCode ||
 				putRes.Name != tc.wantName+"-更新" || putRes.GroupName != tc.wantGroup || putRes.Description != tc.wantDesc {
 				t.Fatalf("PUT %s unexpected result: %+v", tc.name, putRes)
 			}
@@ -626,7 +625,7 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 
 	// Same ID in envB is isolated from envA.
 	beforeA := cmdbModelsDBState(t, h, envA)
-	copyDefinition(t, h.EnvDB(), otherH.EnvDB(), "models", seeded.ID)
+	copyDefinition(t, h.EnvDB(), otherH.EnvDB(), "models", seeded.ID, otherH.EnvServer().LegacyAppID())
 	var envBRes definition.CMDBModelResult
 	h.API(http.MethodPut, pathB+"/"+seeded.ID, map[string]any{"code": "env_b_model", "name": "环境B同ID模型"}, http.StatusOK, &envBRes)
 	assertModelPersistedAndAudited(t, &otherH, envBRes, 1)
@@ -634,7 +633,7 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 		t.Fatal("writing same model ID in envB mutated envA")
 	}
 
-	// Legacy & foreign & built-in system ownership guards in envA.
+	// Only canonical local models are editable.
 	envDB := h.EnvDB()
 	appID := h.EnvServer().LegacyAppID()
 	seedRows := []struct {
@@ -642,23 +641,16 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 		doc      map[string]any
 		editable bool
 	}{
-		{"legacy-no-owner", map[string]any{"id": "legacy-no-owner", "uniqueId": "legacy_u", "name": "旧无归属模型"}, true},
-		{"legacy-local-appid", map[string]any{"id": "legacy-local-appid", "uniqueId": "local_u", "appId": appID, "name": "本环境旧模型"}, true},
-		{"legacy-scope-one", map[string]any{"id": "legacy-scope-one", "uniqueId": "scope_one_u", "scope": json.RawMessage("1"), "name": "非零范围旧模型"}, true},
-		{"foreign-appid", map[string]any{"id": "foreign-appid", "uniqueId": "for_1", "appid": "other-app", "name": "外环境1"}, false},
-		{"foreign-appId", map[string]any{"id": "foreign-appId", "uniqueId": "for_2", "appid": appID, "appId": "other-app", "name": "外环境2"}, false},
-		{"foreign-envId", map[string]any{"id": "foreign-envId", "uniqueId": "for_3", "appid": appID, "envId": "other-env", "name": "外环境3"}, false},
-		{"foreign-environmentId", map[string]any{"id": "foreign-environmentId", "uniqueId": "for_4", "appid": appID, "environmentId": "other-env", "name": "外环境4"}, false},
-		{"foreign-projectId", map[string]any{"id": "foreign-projectId", "uniqueId": "for_5", "appid": appID, "projectId": "other-env", "name": "外环境5"}, false},
-		{"builtin-system-app", map[string]any{"id": "builtin-system-app", "uniqueId": "m_sys_test", "appid": "cmdb_system", "name": "内置系统模型"}, false},
-		{"builtin-scope-str", map[string]any{"id": "builtin-scope-str", "uniqueId": "m_scope_str", "scope": "0", "name": "内置范围字符串"}, false},
-		{"builtin-scope-num", map[string]any{"id": "builtin-scope-num", "uniqueId": "m_scope_num", "scope": json.RawMessage("0"), "name": "内置范围整数零"}, false},
-		{"builtin-scope-num-scale1", map[string]any{"id": "builtin-scope-num-scale1", "uniqueId": "m_scope_0_0", "scope": json.RawMessage("0.0"), "name": "内置范围小数零一位"}, false},
-		{"builtin-scope-num-scale2", map[string]any{"id": "builtin-scope-num-scale2", "uniqueId": "m_scope_0_00", "scope": json.RawMessage("0.00"), "name": "内置范围小数零两位"}, false},
-		{"builtin-scope-num-negzero", map[string]any{"id": "builtin-scope-num-negzero", "uniqueId": "m_scope_neg0", "scope": json.RawMessage("-0.0"), "name": "内置范围负小数零"}, false},
-		{"builtin-scope-sys-scale1", map[string]any{"id": "builtin-scope-sys-scale1", "uniqueId": "m_scope_sys_0_0", "appid": "cmdb_system", "scope": json.RawMessage("0.0"), "name": "系统内置小数零"}, false},
+		{"no-owner", map[string]any{}, false},
+		{"local", map[string]any{"appid": appID}, true},
+		{"noncanonical", map[string]any{"appId": appID}, false},
+		{"foreign", map[string]any{"appid": "other-app"}, false},
+		{"conflicting-app", map[string]any{"appid": appID, "appId": "other-app"}, false},
+		{"conflicting-env", map[string]any{"appid": appID, "envId": "other-env"}, false},
+		{"system", map[string]any{"appid": "cmdb_system"}, false},
 	}
 	for _, sr := range seedRows {
+		sr.doc["id"], sr.doc["code"], sr.doc["name"] = sr.id, sr.id, sr.id
 		b, err := json.Marshal(sr.doc)
 		if err != nil {
 			t.Fatal(err)
@@ -670,8 +662,8 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 		st, raw := assettest.JSON(t, h, http.MethodPut, pathA+"/"+sr.id, map[string]any{"code": "updated_" + sr.id, "name": "尝试更新"})
 		if sr.editable {
 			var res definition.CMDBModelResult
-			if st != http.StatusOK || json.Unmarshal(raw, &res) != nil || res.ID != sr.id || res.UniqueID != "updated_"+sr.id {
-				t.Fatalf("editable legacy row %s PUT failed: HTTP %d body=%s", sr.id, st, string(raw))
+			if st != http.StatusOK || json.Unmarshal(raw, &res) != nil || res.ID != sr.id || res.Code != "updated_"+sr.id {
+				t.Fatalf("editable row %s PUT failed: HTTP %d body=%s", sr.id, st, string(raw))
 			}
 			assertModelPersistedAndAudited(t, h, res, 1)
 		} else {
@@ -703,7 +695,7 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 				return
 			}
 			var r definition.CMDBModelResult
-			if err := json.Unmarshal(raw, &r); err != nil || r.ID == "" || r.UniqueID != fmt.Sprintf("conc_model_%d", idx) {
+			if err := json.Unmarshal(raw, &r); err != nil || r.ID == "" || r.Code != fmt.Sprintf("conc_model_%d", idx) {
 				postErrs <- fmt.Errorf("concurrent POST %d bad body: %s", idx, string(raw))
 				return
 			}

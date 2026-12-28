@@ -1,9 +1,9 @@
 package definition
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"maps"
 	"net/http"
 	"slices"
@@ -24,10 +24,9 @@ type CMDBModelRequest struct {
 	Description string `json:"description" label:"模型说明" desc:"模型说明，没有时为空字符串"`
 }
 
-// CMDBModelResult 是保存后的资产模型。uniqueId 和 code 一样，给旧调用方用。
+// CMDBModelResult 是保存后的资产模型。
 type CMDBModelResult struct {
 	CMDBModelRequest
-	UniqueID string `json:"uniqueId" label:"唯一模型标识" desc:"和模型编码相同的兼容字段"`
 	catalog.Meta
 }
 
@@ -61,10 +60,10 @@ type CMDBModelList struct {
 
 // builtin 是系统自己维护的一类资产。
 type builtin struct {
-	description string
-	fields      []CMDBModelField
-	relations   []CMDBModelRelation
-	count       func(tally) int
+	name, group, description string
+	fields                   []CMDBModelField
+	relations                []CMDBModelRelation
+	count                    func(tally) int
 }
 
 // tally 是数内置模型有多少实例要用的东西。
@@ -74,9 +73,10 @@ type tally struct {
 	master           catalog.MasterData
 }
 
-// 内置模型的字段和关系按系统实际记录的写，不用初始化数据里的旧字段表：那里有不少从没存过的字段。
+// 名称、分组、字段和关系由同一份内置定义维护。
 var builtins = map[string]builtin{
 	"m_host": {
+		name: "主机", group: "主机管理",
 		description: "登记在主机台账里的服务器。",
 		fields: fieldsOf(host.HostAssetView{}, "hostName", "address", "lifecycleStatus", "channelType", "regionName", "securityZoneName",
 			"topologyNodeName", "description", "labels", "osInfo", "arch", "cpu", "memoryBytes", "diskBytes"),
@@ -84,30 +84,53 @@ var builtins = map[string]builtin{
 		count:     func(t tally) int { return t.hosts },
 	},
 	"m_process": {
+		name: "进程", group: "业务拓扑",
 		description: "登记的进程，写明应该跑在哪些主机上。",
 		fields:      fieldsOf(CMDBProcessResult{}, "name", "processName", "port", "workDir", "hosts"),
 		relations:   []CMDBModelRelation{{"m_host", "运行在主机上"}},
 		count:       func(t tally) int { return t.processes },
 	},
-	"m_biz":    layer("business", "业务拓扑的最上层。", CMDBModelRelation{"m_set", "包含集群"}),
-	"m_set":    layer("cluster", "业务下面的一组模块。", CMDBModelRelation{"m_biz", "属于业务"}, CMDBModelRelation{"m_module", "包含模块"}),
-	"m_module": layer("module", "业务拓扑的最下层。", CMDBModelRelation{"m_set", "属于集群"}),
-	"m_tenant": place(catalog.LevelTenant, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
-	"m_region": place(catalog.LevelRegion, "基础数据里的区域，主机按它归类。", CMDBModelRelation{"m_tenant", "属于企业"}, CMDBModelRelation{"m_security_area", "包含安全域"}),
-	"m_security_area": place(catalog.LevelZone, "基础数据里的安全域，主机按它归类。", CMDBModelRelation{"m_region", "属于区域"},
+	"m_biz":    layer("业务", "组织架构", "business", "业务拓扑的最上层。", CMDBModelRelation{"m_set", "包含集群"}),
+	"m_set":    layer("集群", "业务拓扑", "cluster", "业务下面的一组模块。", CMDBModelRelation{"m_biz", "属于业务"}, CMDBModelRelation{"m_module", "包含模块"}),
+	"m_module": layer("模块", "业务拓扑", "module", "业务拓扑的最下层。", CMDBModelRelation{"m_set", "属于集群"}),
+	"m_tenant": place("企业", catalog.LevelTenant, "基础数据里的企业。", CMDBModelRelation{"m_region", "包含区域"}),
+	"m_region": place("区域", catalog.LevelRegion, "基础数据里的区域，主机按它归类。", CMDBModelRelation{"m_tenant", "属于企业"}, CMDBModelRelation{"m_security_area", "包含安全域"}),
+	"m_security_area": place("安全域", catalog.LevelZone, "基础数据里的安全域，主机按它归类。", CMDBModelRelation{"m_region", "属于区域"},
 		CMDBModelRelation{"m_host", "包含主机"}),
 }
 
-func layer(level, description string, relations ...CMDBModelRelation) builtin {
+// SeedModels runs once, in the transaction that creates this environment's tables.
+func SeedModels(ctx context.Context, tx *sql.Tx) error {
+	scope := catalog.Scope{App: catalog.SystemApp, Actor: httpx.Actor{ID: "system"}}
+	models := make([]CMDBModelResult, 0, len(builtins))
+	for _, code := range builtinCodes {
+		model := builtins[code]
+		models = append(models, CMDBModelResult{
+			CMDBModelRequest: CMDBModelRequest{Code: code, Name: model.name, GroupName: model.group, Description: model.description},
+			Meta:             scope.Stamp(catalog.NewID(true)),
+		})
+	}
+	raw, err := json.Marshal(models)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO cmdb_models(id,payload)
+ SELECT m->>'id',m FROM jsonb_array_elements($1::jsonb) m`, raw)
+	return err
+}
+
+func layer(name, group, level, description string, relations ...CMDBModelRelation) builtin {
 	return builtin{
+		name: name, group: group,
 		description: description, relations: append(relations, CMDBModelRelation{"m_host", "挂着主机"}),
 		fields: fieldsOf(topology.CMDBTopologyNodeRequest{}, "name", "parentId", "level", "description"),
 		count:  func(t tally) int { return t.nodes.Count(level) },
 	}
 }
 
-func place(level, description string, relations ...CMDBModelRelation) builtin {
+func place(name, level, description string, relations ...CMDBModelRelation) builtin {
 	return builtin{
+		name: name, group: "组织架构",
 		description: description, relations: relations,
 		fields: []CMDBModelField{{"sourceName", "名称", "显示名称"}, {"code", "编码", "对接外部系统用的编码"}, {"parentId", "上级", "上一级的编号"}},
 		count: func(t tally) int {
@@ -142,12 +165,9 @@ func fieldsOf(model any, keys ...string) []CMDBModelField {
 }
 
 var (
-	builtinCodes = `'` + strings.Join(slices.Sorted(maps.Keys(builtins)), `','`) + `'`
-
-	// 内置模型有三种记号：归系统应用、scope 为 0、编码在名单里。scope 写坏了的也当内置处理，不让改。
-	editableModel = `COALESCE(payload->>'uniqueId','') NOT IN (` + builtinCodes + `)
- AND COALESCE(payload->>'scope','') ~ '^([1-9][0-9]*([.]0+)?)?$'`
-	visibleModel = `(COALESCE(payload->>'appid','') IN ('','` + catalog.SystemApp + `',$1) OR payload->>'scope'='0')`
+	builtinCodes  = slices.Sorted(maps.Keys(builtins))
+	editableModel = `payload->>'appid'=$1 AND payload->>'code' NOT IN ('` + strings.Join(builtinCodes, `','`) + `')`
+	visibleModel  = `payload->>'appid' IN ('` + catalog.SystemApp + `',$1)`
 )
 
 func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
@@ -171,15 +191,14 @@ func (a API) saveModel(w http.ResponseWriter, r *http.Request) {
 	if !body.OK(w) {
 		return
 	}
-	result := CMDBModelResult{CMDBModelRequest: in, UniqueID: in.Code, Meta: scope.Stamp(id)}
+	result := CMDBModelResult{CMDBModelRequest: in, Meta: scope.Stamp(id)}
 	if scope.Write(w, r, modelKind.missing(), func(tx *sql.Tx) error {
 		ctx := r.Context()
 		if err := catalog.CatalogLock(ctx, tx, scope.App); err != nil {
 			return err
 		}
 		var taken bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_models WHERE `+visibleModel+`
- AND id<>$2 AND COALESCE(NULLIF(payload->>'code',''),payload->>'uniqueId')=$3)`, scope.App, id, in.Code).Scan(&taken); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM cmdb_models WHERE payload->>'appid'=$1 AND id<>$2 AND payload->>'code'=$3)`, scope.App, id, in.Code).Scan(&taken); err != nil {
 			return err
 		}
 		if taken {
@@ -217,33 +236,25 @@ func modelPage(ctx context.Context, scope catalog.Scope, size, offset int) (out 
 	if err != nil {
 		return out, err
 	}
-	groupNames, err := loadModelGroups(ctx, scope)
-	if err != nil {
-		return out, err
-	}
 	counted, err := count(ctx, scope)
 	if err != nil {
 		return out, err
 	}
 	out = CMDBModelList{Items: make([]CMDBModelItem, len(docs)), Total: total}
 	for i, doc := range docs {
-		code := catalog.FirstText(doc.payload, "code", "uniqueId")
-		group := catalog.FirstText(doc.payload, "groupName", "modelGroup")
+		d := catalog.Doc(doc.payload)
 		item := CMDBModelItem{
 			CMDBModelResult: CMDBModelResult{
 				CMDBModelRequest: CMDBModelRequest{
-					Code: code, Name: catalog.FirstText(doc.payload, "name", "modelName", "code", "uniqueId"),
-					GroupName: cmp.Or(groupNames[group], group), Description: catalog.FirstText(doc.payload, "description"),
+					Code: d.Str("code"), Name: d.Str("name"), GroupName: d.Str("groupName"), Description: d.Str("description"),
 				},
-				UniqueID: catalog.FirstText(doc.payload, "uniqueId", "code"), Meta: doc.meta(),
+				Meta: doc.meta(),
 			},
 			Fields: []CMDBModelField{}, Relations: []CMDBModelRelation{},
 		}
-		// 判断内置不只看编码，免得自定义模型用了同一个编码就改不动。
-		if known, ok := builtins[code]; ok && (item.AppID == catalog.SystemApp || catalog.JavaValue(doc.payload["scope"]) == "0") {
+		if known, ok := builtins[item.Code]; ok && item.AppID == catalog.SystemApp {
 			instances := known.count(counted)
 			item.Builtin, item.Fields, item.Relations, item.Instances = true, known.fields, known.relations, &instances
-			item.Description = cmp.Or(item.Description, known.description)
 		}
 		out.Items[i] = item
 	}
@@ -260,25 +271,4 @@ func count(ctx context.Context, scope catalog.Scope) (t tally, err error) {
 	}
 	t.master, err = catalog.LoadMasterData(ctx, scope.DB, scope.App)
 	return t, err
-}
-
-// loadModelGroups 读旧版的模型分组名称，环境自己改过名的优先。
-func loadModelGroups(ctx context.Context, scope catalog.Scope) (map[string]string, error) {
-	names := map[string]string{}
-	rows, err := scope.DB.QueryContext(ctx, `SELECT COALESCE(NULLIF(payload->>'uniqueId',''),payload->>'code',''),COALESCE(NULLIF(payload->>'groupName',''),payload->>'name','')
- FROM cmdb_model_groups WHERE COALESCE(payload->>'appid','') IN ('','`+catalog.SystemApp+`',$1) ORDER BY (payload->>'appid'=$1) NULLS FIRST,seq`, scope.App)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var code, name string
-		if err = rows.Scan(&code, &name); err != nil {
-			return nil, err
-		}
-		if name != "" {
-			names[code] = name
-		}
-	}
-	return names, rows.Err()
 }
