@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 
 	"github.com/lib/pq"
 
@@ -79,15 +78,18 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 		if err := contract.LockModelWrites(ctx, tx); err != nil {
 			return nil, err
 		}
-		suffix = " FOR UPDATE"
+		suffix = " FOR UPDATE OF d"
 	}
 	// Stacks of a run group have no template of their own and no operations.
 	b := &OpsBinding{CheckScope: s}
-	var template, version, creator string
+	var template, version string
+	var ready bool
 	var state []byte
-	err := tx.QueryRowContext(ctx, `SELECT template_id,template_version,template_revision,execution_run_id,created_by,CASE WHEN $3 THEN ops_check END
- FROM deploy_stacks WHERE id=$1 AND template_id<>'' AND EXISTS(
- SELECT FROM env_storages WHERE environment_id=$2 AND namespace=current_schema())`+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &creator, &state)
+	err := tx.QueryRowContext(ctx, `SELECT d.template_id,d.template_version,d.template_revision,d.execution_run_id,
+ r.status IN ('succeeded','succeeded_with_warnings'),CASE WHEN $3 THEN d.ops_check END
+ FROM deploy_stacks d JOIN exec_runs r ON `+RunJoin+` AND r.environment_id=$2
+ WHERE d.id=$1 AND d.template_id<>'' AND EXISTS(
+ SELECT FROM env_storages WHERE environment_id=$2 AND namespace=current_schema())`+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &ready, &state)
 	if err != nil {
 		return nil, err
 	}
@@ -96,9 +98,11 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 			return nil, fmt.Errorf("读取堆栈 %s 的检查状态: %w", s.ID, err)
 		}
 	}
-	b.Members, err = b.runMembers(ctx, tx, template, version, creator)
-	if err != nil {
-		return nil, err
+	if ready && b.Select != nil {
+		b.Members, err = b.runMembers(ctx, tx, template, version)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if b.Members == nil {
 		b.Members = []CheckMember{}
@@ -140,100 +144,66 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 	return b, nil
 }
 
-// Only deployment steps from the pinned template may establish membership.
-// A target key alone is not evidence: follow its final successful attempt
-// through the kernel-created transport job back to its current node.
-const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
- FROM exec_targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
+// 每一步的所有目标必须成功，且最终回执、脚本和当前节点都一致。分组后每个节点
+// 应恰有每步一条回执，成员编号取步骤键最小的一步，和模板中的步骤顺序无关。
+const opsMembersSQL = `WITH selected AS MATERIALIZED (
+  SELECT s.id,s.step_key,k.value AS digest,s.input_json->'hosts' AS hosts,
+         (SELECT count(*) FROM exec_targets t WHERE t.step_id=s.id) AS total
+  FROM jsonb_each_text($3::jsonb) k
+  JOIN exec_steps s ON s.run_id=$2 AND s.step_key=k.key AND s.executor_type='script' AND s.status='succeeded'
+  WHERE jsonb_typeof(s.input_json->'hosts')='array' AND k.value ~ '^[0-9a-f]{64}$' AND s.input_json->>'scriptDigest'=k.value
+)
+SELECT (array_agg(t.id ORDER BY s.step_key COLLATE "C"))[1],t.target_key,n.id,n.address,count(*),max(s.total)
+FROM selected s JOIN deploy_stacks d ON d.id=$4 AND (NOT d.parameters ? $5 OR
+  d.parameters->>$5=array_to_string(ARRAY(SELECT jsonb_array_elements_text(s.hosts)),','))
+JOIN exec_targets t ON t.step_id=s.id AND t.run_id=$2 AND t.target_kind='host' AND t.status='succeeded'
+  AND t.id<>'' AND s.hosts ? t.target_key
+JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
   AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref AND a.status='succeeded'
- JOIN ops_job_targets b ON t.external_ref='basic:'||$1||':'||b.id
+JOIN ops_job_targets b ON starts_with(t.external_ref,'basic:'||$1||':')
+  AND b.id=substr(t.external_ref,length('basic:'||$1||':')+1)
   AND b.status='success' AND b.receipt->'success'='true'::jsonb AND b.node_name=t.target_key
- JOIN ops_jobs j ON j.id=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
-  AND j.parameters->>'scriptDigest'=$4 AND a.idempotency_key<>''
+JOIN ops_jobs j ON j.id=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
+  AND j.parameters->>'scriptDigest'=s.digest AND a.idempotency_key<>''
   AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
- AND j.app_id=$1 AND j.run_id=$2
- JOIN node_agents n ON n.id=b.node_id AND n.environment_id=$1 AND n.name=b.node_name
-  AND coalesce(n.address,'')=b.address AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
- WHERE t.run_id=$2 AND t.step_id=$3 AND t.target_kind='host' AND t.status='succeeded'
- ORDER BY t.target_key COLLATE "C",t.id`
+  AND j.app_id=$1 AND j.run_id=$2
+JOIN node_agents n ON n.id=b.node_id AND n.environment_id=$1 AND n.name=b.node_name
+  AND n.address=b.address AND n.address<>'' AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
+WHERE s.total BETWEEN 1 AND 100 AND s.total=jsonb_array_length(s.hosts)
+GROUP BY t.target_key,n.id,n.address ORDER BY t.target_key COLLATE "C"`
 
-func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v, creator string) ([]CheckMember, error) {
-	if b.Select == nil {
-		return nil, nil
-	}
-	var ready bool
-	err := tx.QueryRowContext(ctx, `SELECT r.status IN ('succeeded','succeeded_with_warnings') FROM exec_runs r
-       WHERE r.id=$1 AND r.environment_id=$2 AND r.kind='template' AND r.source_ref=$3 AND r.actor=$6
-       AND r.inputs_json=jsonb_build_object('templateId',$3::text,'templateVersion',$4::text,'templateRevision',$5::text)`,
-		b.Run, b.Env, tpl, v, b.Revision, creator).Scan(&ready)
-	if err != nil {
-		return nil, err
-	}
-	if !ready {
-		return nil, nil
-	}
+func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) ([]CheckMember, error) {
 	hostKey, steps, err := b.Select(ctx, tx, tpl, v, b.Revision)
+	if err != nil || len(steps) == 0 {
+		return nil, err
+	}
+	data, err := json.Marshal(steps)
 	if err != nil {
 		return nil, err
 	}
-	keys := make([]string, 0, len(steps))
-	for k := range steps {
-		keys = append(keys, k)
+	rows, err := tx.QueryContext(ctx, opsMembersSQL, b.Env, b.Run, string(data), b.ID, hostKey)
+	if err != nil {
+		return nil, err
 	}
-	slices.Sort(keys)
+	defer rows.Close()
 	var members []CheckMember
-	for _, key := range keys {
-		digest := steps[key]
-		var step string
-		var hosts []byte
-		var count int
-		err = tx.QueryRowContext(ctx, `SELECT s.id,s.input_json->'hosts',
-           (SELECT count(*) FROM exec_targets t WHERE t.step_id=s.id)
-           FROM exec_steps s WHERE s.run_id=$1 AND s.step_key=$2 AND s.executor_type='script' AND s.status='succeeded'
-           AND EXISTS(SELECT FROM deploy_stacks d WHERE d.id=$4
-             AND (NOT d.parameters ? $5 OR d.parameters->>$5=array_to_string(ARRAY(SELECT jsonb_array_elements_text(s.input_json->'hosts')),',')))
-           AND jsonb_typeof(s.input_json->'hosts')='array' AND s.input_json->>'scriptDigest' ~ '^[0-9a-f]{64}$'
-           AND s.input_json->>'scriptDigest'=$3`, b.Run, key, digest, b.ID, hostKey).Scan(&step, &hosts, &count)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil {
+	var total int
+	for rows.Next() {
+		var m CheckMember
+		var proofs int
+		if err := rows.Scan(&m.MemberID, &m.HostName, &m.NodeID, &m.Address, &proofs, &total); err != nil {
 			return nil, err
 		}
-		var names []string
-		if json.Unmarshal(hosts, &names) != nil || len(names) != count || count == 0 || count > 100 {
+		if proofs != len(steps) || m.MemberID == "" || m.HostName == "" || m.NodeID == "" {
 			return nil, nil
 		}
-		slices.Sort(names)
-		rows, err := tx.QueryContext(ctx, opsMembersSQL, b.Env, b.Run, step, digest)
-		if err != nil {
-			return nil, err
-		}
-		found := []CheckMember{}
-		for rows.Next() {
-			var m CheckMember
-			if err = rows.Scan(&m.MemberID, &m.HostName, &m.NodeID, &m.Address); err != nil {
-				rows.Close()
-				return nil, err
-			}
-			found = append(found, m)
-		}
-		rows.Close()
-		if err = rows.Err(); err != nil {
-			return nil, err
-		}
-		if len(found) != count || members != nil && len(members) != count {
-			return nil, nil
-		}
-		for i, m := range found {
-			if m.MemberID == "" || m.HostName != names[i] || m.HostName == "" || i > 0 && names[i] == names[i-1] || m.NodeID == "" || m.Address == "" ||
-				members != nil && (m.NodeID != members[i].NodeID || m.HostName != members[i].HostName) {
-				return nil, nil
-			}
-		}
-		if members == nil {
-			members = found
-		}
+		members = append(members, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(members) != total {
+		return nil, nil
 	}
 	return members, nil
 }

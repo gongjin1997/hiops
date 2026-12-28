@@ -25,6 +25,9 @@ func TestBoundStackScopePostgres(t *testing.T) {
 		want         int
 	}{
 		{"hosts-drift", `UPDATE deploy_stacks SET parameters='{"nodes":"host-1"}'`, 409},
+		{"repeated-host", `UPDATE deploy_stacks SET parameters='{}';UPDATE exec_steps SET input_json=jsonb_set(input_json,'{hosts}','["host-1","host-1"]') WHERE id='step'`, 409},
+		{"invalid-host-list", `UPDATE exec_steps SET input_json=jsonb_set(input_json,'{hosts}','{"host-1":true}') WHERE id='step'`, 409},
+		{"wrong-channel", `UPDATE exec_targets SET external_ref='other:main:t-1' WHERE id='target-1'; UPDATE exec_attempts SET external_ref='other:main:t-1' WHERE target_id='target-1'`, 409},
 		{"receipt-failed", `UPDATE ops_job_targets SET receipt='{"success":false}' WHERE id='t-2'`, 409},
 		{"receipt-other-step", `UPDATE ops_jobs SET fingerprint='other' WHERE id='job-2'`, 409},
 		{"wrong-env", "UPDATE exec_runs SET environment_id='outside'", 404},
@@ -58,6 +61,47 @@ func TestBoundStackScopePostgres(t *testing.T) {
 		})
 	}
 	t.Log("evidence wrong scope, run, group, partial attempts, missing or wrong job or node, inactive and retired refused before checks")
+}
+
+// Add seven more successful template steps on both nodes. Their target IDs
+// differ, but membership still comes from the first step in key order.
+func addStackMemberSteps(t *testing.T, f *fixture) {
+	t.Helper()
+	seed(t, f.db, `UPDATE deploy_template_versions SET steps=steps||
+ (SELECT jsonb_agg(jsonb_set(steps->0,'{key}',to_jsonb('install-'||i))) FROM generate_series(2,8)i);
+ INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,input_json)
+ SELECT 'extra-'||i,run_id,'install-'||i,executor_type,status,input_json FROM exec_steps CROSS JOIN generate_series(2,8)i WHERE id='step';
+ INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,attempt_count,external_ref)
+ SELECT i||'-'||id,run_id,'extra-'||i,target_kind,target_key,status,attempt_count,'basic:main:'||i||'-'||id
+ FROM exec_targets CROSS JOIN generate_series(2,8)i WHERE step_id='step';
+ INSERT INTO exec_attempts(id,target_id,step_id,run_id,attempt_no,external_ref,status,idempotency_key)
+ SELECT id,id,step_id,run_id,1,external_ref,status,id FROM exec_targets WHERE step_id LIKE 'extra-%';
+ INSERT INTO ops_jobs(id,name,app_id,run_id,status,kind,requester,deadline,parameters,fingerprint)
+ SELECT t.id,'bound','main',t.run_id,'success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
+ encode(sha256(convert_to('kernel:run:'||t.step_id||':'||t.target_key||':'||t.id,'UTF8')),'hex')
+ FROM exec_targets t CROSS JOIN ops_scripts WHERE t.step_id LIKE 'extra-%';
+ INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt)
+ SELECT t.id,t.id,n.id,n.name,n.address,n.token_hash,'success','{"success":true}'
+ FROM exec_targets t JOIN node_agents n ON n.name=t.target_key WHERE t.step_id LIKE 'extra-%'`)
+}
+
+func TestBoundStackAllMemberStepsPostgres(t *testing.T) {
+	f := setup(t)
+	f.save(t)
+	before := f.read(t, newURL)
+	addStackMemberSteps(t, f)
+	view := f.read(t, newURL)
+	if view["checkBinding"] != before["checkBinding"] || len(view["members"].([]any)) != 2 {
+		t.Fatal("complete steps changed member identity")
+	}
+	seed(t, f.db, `UPDATE ops_job_targets SET receipt='{"success":false}' WHERE id='8-target-2'`)
+	f.expect(t, "POST", newURL+checkSuffix, request(view), 409)
+	seed(t, f.db, `UPDATE ops_job_targets SET receipt='{"success":true}' WHERE id='8-target-2';
+ DELETE FROM exec_steps WHERE id='extra-4'`)
+	f.expect(t, "POST", newURL+checkSuffix, "{}", 409)
+	if f.calls.Load() != 0 {
+		t.Fatal("dispatched with incomplete deployment evidence")
+	}
 }
 
 func TestBoundStackVersionPostgres(t *testing.T) {
