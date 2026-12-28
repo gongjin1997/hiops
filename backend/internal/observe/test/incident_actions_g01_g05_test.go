@@ -650,12 +650,12 @@ func TestIncidentActionsPermissionsEnvIsolationAndConcurrencyPG16(t *testing.T) 
 	urlB := fmt.Sprintf("/api/v1/environments/%s/incidents/%d/actions", envB, incB)
 
 	viewer, viewerID := loginIncidentUser(t, h, "inc_view_"+store.UID()[:6])
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, viewerID), map[string]string{"role": "viewer"}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, viewerID), map[string]string{"level": "read"}, http.StatusOK, nil)
 
 	outsider, _ := loginIncidentUser(t, h, "inc_out_"+store.UID()[:6])
 
 	operator, opID := loginIncidentUser(t, h, "inc_op_"+store.UID()[:6])
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, opID), map[string]string{"role": "operator"}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, opID), map[string]string{"level": "operate"}, http.StatusOK, nil)
 
 	validBody := `{"action":"ack","revision":1,"reason":"权限测试处置说明"}`
 	invalidBody := `{}`

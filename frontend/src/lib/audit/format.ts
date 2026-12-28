@@ -53,8 +53,8 @@ function formatAuditResourceId(resourceType: string | undefined, resourceId: str
   if (resourceType === 'environment' || resourceType === 'env') {
     const m = /^(.+?)\s*\/\s*([a-z_]+)$/i.exec(resourceId)
     if (m) {
-      const roleLabel = own(msg.shell.envRole, m[2]!.toLowerCase())
-      if (roleLabel) return `${m[1]} / ${roleLabel}`
+      const levelLabel = own(msg.common.envLevels, m[2]!.toLowerCase())
+      if (levelLabel) return `${m[1]} / ${levelLabel}`
     }
   }
   return resourceId

@@ -185,7 +185,7 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 			svc := &stackops.Service{
 				DB: db,
 				ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
-					return httpx.Actor{ID: "op-1", Role: "operator"}, true
+					return httpx.Actor{ID: "op-1"}, true
 				},
 				OpenEnvironment: func(context.Context, string) (*stackops.Service, error) {
 					return &stackops.Service{DB: db, EnvironmentID: "main"}, nil

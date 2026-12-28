@@ -16,6 +16,7 @@ import { envKeys } from '@/lib/env'
 import { api, enc, type RequestOptions } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { adminKeys, type SystemEnvironment, type SystemEnvironmentInput } from '../api'
+import { isMemberLevel } from '../util'
 import M from '../stageRootMessages.json'
 import {
   Button,
@@ -135,7 +136,7 @@ function complete(row: SystemEnvironment | undefined): row is SystemEnvironment 
     typeof row.name !== 'string' ||
     !trim(row.name) ||
     typeof row.description !== 'string' ||
-    typeof row.role !== 'string' ||
+    (row.level !== undefined && !isMemberLevel(row.level)) ||
     typeof row.class !== 'string' ||
     !Object.hasOwn(E.classes, row.class)
   )

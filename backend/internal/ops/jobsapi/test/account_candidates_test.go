@@ -562,7 +562,7 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 	read("other", other+"?page=1", admin, 200)
 	exec(`DELETE FROM iam_memberships WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='list-reader')`)
 	read("revoked", path+"?page=11", viewer, 404)
-	exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level) SELECT 'main',id,'viewer','read' FROM iam_users WHERE username='list-reader'`)
+	exec(`INSERT INTO iam_memberships(environment_id,user_id,level) SELECT 'main',id,'read' FROM iam_users WHERE username='list-reader'`)
 	if !slices.Equal(get("restored", "?page=11", 11, 20, 201, 1), last) {
 		t.Fatal("restoration")
 	}
@@ -935,7 +935,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	callRaw("revoked-pat-delete-401", http.MethodDelete, mainBase+"/"+acctDash.ID, "", nil, manageAuth, http.StatusUnauthorized)
 
 	// Downgrade manage -> operate: read/candidates remain 200; create (even replaying earlier Idempotency-Key) & delete become 403.
-	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate', role='operator' WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
+	if _, err := db.ExecContext(ctx, `UPDATE iam_memberships SET level='operate' WHERE environment_id='main' AND user_id=(SELECT id FROM iam_users WHERE username='p611-manage')`); err != nil {
 		t.Fatal(err)
 	}
 	detail(acctDash, manageMain)
@@ -955,7 +955,7 @@ func TestOpsAccountsP611BoundaryAndRevocationPostgres(t *testing.T) {
 	callRaw("unmembered-delete-404", http.MethodDelete, mainBase+"/"+acctDash.ID, "", manageMain, nil, http.StatusNotFound)
 
 	// Restore membership and verify detail before disabling both users.
-	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(environment_id,user_id,role,level) SELECT 'main',id,'admin','manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO iam_memberships(environment_id,user_id,level) SELECT 'main',id,'manage' FROM iam_users WHERE username='p611-manage'`); err != nil {
 		t.Fatal(err)
 	}
 	detail(acctDash, manageMain)

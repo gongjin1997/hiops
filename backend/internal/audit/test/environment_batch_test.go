@@ -48,7 +48,7 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := audit.SearchService{DB: db, ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
-		return httpx.Actor{ID: "reader", Role: "admin", IsAdmin: true}, true
+		return httpx.Actor{ID: "reader", IsAdmin: true}, true
 	}}
 	req := httptest.NewRequest(http.MethodGet, "/audit-logs?limit=20", nil)
 	req.SetPathValue("environment", "main")

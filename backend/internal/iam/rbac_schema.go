@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	iamperm "hiops/internal/iam/perm"
-	// AuthorizationSchema defines the unified IAM authorization tables (Migration v105, 方案 7.7).
 )
 
 // SetUserEnvLevelTx gives a user one level in an environment. LevelNone ends the membership.
@@ -13,12 +12,10 @@ func SetUserEnvLevelTx(ctx context.Context, tx *sql.Tx, envID, userID string, lv
 		return RemoveUserEnvLevelTx(ctx, tx, envID, userID)
 	}
 	_, err := tx.ExecContext(ctx, `
-INSERT INTO iam_memberships(environment_id, user_id, role, level, updated_at)
-VALUES($1, $2, $3, $4, now())
+INSERT INTO iam_memberships(environment_id, user_id, level)
+VALUES($1, $2, $3)
 ON CONFLICT(environment_id, user_id) DO UPDATE SET
-  role = EXCLUDED.role,
-  level = EXCLUDED.level,
-  updated_at = now()`, envID, userID, iamperm.LevelToLegacyRole(lv), lv.String())
+  level = EXCLUDED.level, updated_at = now()`, envID, userID, lv.String())
 	return err
 }
 

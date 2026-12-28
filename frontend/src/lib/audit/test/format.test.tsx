@@ -58,7 +58,7 @@ function mountAudit() {
       id: 'lab',
       name: '实施验证',
       class: 'staging',
-      role: 'admin',
+      level: 'manage',
       selected: true,
     },
   ])

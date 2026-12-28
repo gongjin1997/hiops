@@ -133,7 +133,7 @@ func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
 func TestDictionaryCreateAndImportSemanticsG05Synthetic(t *testing.T) {
 	svc := configcenter.UnifiedDictionaryService{
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
-			return httpx.Actor{ID: "synthetic-op", Name: "合成实施员", Role: "operator"}, true
+			return httpx.Actor{ID: "synthetic-op", Name: "合成实施员"}, true
 		},
 	}
 

@@ -54,8 +54,8 @@ func TestNodeManagedFilesPostgres(t *testing.T) {
 func TestSessionLockChecksTheLevelAgainPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-	operator := grantProjectionUser(t, h, admin, "main", "lock-operator", "operator")
-	outsider := grantProjectionUser(t, h, admin, "main", "lock-outsider", "viewer")
+	operator := grantProjectionUser(t, h, admin, "main", "lock-operator", "operate")
+	outsider := grantProjectionUser(t, h, admin, "main", "lock-outsider", "read")
 	sessions := map[string]string{}
 	for _, name := range []string{"admin", operator.Username, outsider.Username} {
 		sessions[name] = loginProjectionUser(t, h, name).String()

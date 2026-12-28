@@ -664,7 +664,7 @@ func TestVersionRegistrationPermissionsAfterWaitPostgres(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	registrationExec(t, h.DB, `UPDATE iam_memberships SET level='read',role='viewer' WHERE environment_id=$1 AND user_id=$2`, h.EnvID, uid)
+	registrationExec(t, h.DB, `UPDATE iam_memberships SET level='read' WHERE environment_id=$1 AND user_id=$2`, h.EnvID, uid)
 	if err := holder.Commit(); err != nil {
 		t.Fatal(err)
 	}

@@ -39,7 +39,7 @@ func TestPreviewVersionsAccessPostgres(t *testing.T) {
 		t.Fatal("missing cursor")
 	}
 	next := path + "&cursor=" + url.QueryEscape(first.NextCursor)
-	catalogExec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT $1,id,'manage','admin' FROM iam_users WHERE username='admin'`, h.EnvID)
+	catalogExec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level) SELECT $1,id,'manage' FROM iam_users WHERE username='admin'`, h.EnvID)
 	catalogGET(t, admin, path, 200, nil)
 	catalogGET(t, admin, next, 400, nil)
 	for _, source := range []string{"busy-1", "busy", "gone", " "} {

@@ -166,7 +166,7 @@ func TestPreviewSnapshotsAccessPostgres(t *testing.T) {
 	catalogGET(t, &anon, path, 401, nil)
 	catalogExec(t, h.DB, `DELETE FROM iam_memberships WHERE environment_id=$1 AND user_id=(SELECT id FROM iam_users WHERE username='admin')`, h.EnvID)
 	catalogGET(t, admin, path, 403, nil)
-	catalogExec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT $1,id,'read','viewer' FROM iam_users WHERE username='admin'`, h.EnvID)
+	catalogExec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level) SELECT $1,id,'read' FROM iam_users WHERE username='admin'`, h.EnvID)
 	catalogGET(t, admin, path, 200, nil)
 	catalogGET(t, admin, path+"&cursor="+c, 400, nil)
 	catalogGET(t, h, strings.Replace(path, "v-001", "v-002", 1)+"&cursor="+c, 400, nil)

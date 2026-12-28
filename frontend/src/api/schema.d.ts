@@ -134,7 +134,6 @@ export interface Actor {
   id: string;
   isAdmin: boolean;
   name: string;
-  role?: string;
   subjectType?: "user" | "personal_token";
   username: string;
 }
@@ -1218,8 +1217,7 @@ export interface EnvIntegrationWriteRequest {
 }
 
 export interface EnvMemberSetRequest {
-  level?: "manage" | "operate" | "read";
-  role?: "admin" | "operator" | "viewer" | "auditor";
+  level: "manage" | "operate" | "read";
 }
 
 export interface EnvQueueBreakdown {
@@ -1319,10 +1317,9 @@ export interface EnvironmentIntegrationView {
 
 export interface EnvironmentMember {
   id: string;
-  level?: string;
+  level?: "manage" | "operate" | "read";
   name: string;
-  role?: string;
-  status: string;
+  status?: string;
   username: string;
 }
 
@@ -1333,9 +1330,9 @@ export interface EnvironmentSettings {
 export interface EnvironmentView {
   class: string;
   id: string;
+  level?: "manage" | "operate" | "read";
   maintenanceReadOnly: boolean;
   name: string;
-  role: string;
   selected: boolean;
 }
 
@@ -1762,7 +1759,6 @@ export interface HttpxActor {
   id: string;
   isAdmin: boolean;
   name: string;
-  role?: string;
   subjectType?: string;
   username: string;
 }
@@ -3626,7 +3622,6 @@ export interface SessionResponse {
   passwordExpired: boolean;
   passwordExpiresInDays: number;
   passwordExpiringSoon: boolean;
-  role?: string;
   subjectType?: string;
   username: string;
 }
@@ -4005,11 +4000,11 @@ export interface SystemEnvironmentView {
   class: string;
   description: string;
   id: string;
+  level?: "manage" | "operate" | "read";
   localDeploymentParameters: boolean;
   maintenanceReadOnly: boolean;
   name: string;
   revision: number;
-  role: string;
   selected: boolean;
   stageRoot: string;
 }

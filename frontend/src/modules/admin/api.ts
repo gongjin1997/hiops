@@ -2,6 +2,8 @@
 import type {
   APICallRule,
   APICallRuleInput,
+  EnvironmentMember,
+  EnvMemberSetRequest,
   SystemEnvironmentView as SystemEnvironment,
 } from '@/api/schema'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
@@ -23,7 +25,7 @@ import type {
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
 import { directory } from './deliveryFiles/model'
 import { validatePage, type AuditPageData } from '@/domain/Audit/page'
-import { envRoleToLevel, normalizeEnvRole } from './util'
+import { isMemberLevel } from './util'
 
 export type { SystemEnvironment }
 
@@ -38,14 +40,7 @@ export interface SystemEnvironmentInput {
   revision?: number
 }
 
-export interface EnvironmentMember {
-  id: string
-  username: string
-  name: string
-  role?: string
-  level?: string
-  status: string
-}
+export type ManagedMember = Required<EnvironmentMember>
 
 export interface RegistrySettingsView {
   url: string
@@ -366,7 +361,10 @@ export function useEnvMembers(id: string, owner: string, allowed: () => boolean)
         signal.aborted ||
         !allowed() ||
         !Array.isArray(items) ||
-        items.some((m) => !m?.id || !m.username) ||
+        !items.every(
+          (m): m is ManagedMember =>
+            !!m?.id && !!m.username && isMemberLevel(m.level) && !!m.status,
+        ) ||
         new Set(items.map((m) => m.id)).size !== items.length
       )
         throw new Error()
@@ -566,12 +564,16 @@ export const adminApi = {
       `/system/environments/${enc(envId)}/members/lookup`,
       memberOptions(signal, { query: { username } }),
     ),
-  setEnvMember: (envId: string, userId: string, role: string, signal: AbortSignal) => {
-    const normalized = normalizeEnvRole(role)
+  setEnvMember: (
+    envId: string,
+    userId: string,
+    level: EnvMemberSetRequest['level'],
+    signal: AbortSignal,
+  ) => {
     return request<EnvironmentMember>(
       'PUT',
       `/system/environments/${enc(envId)}/members/${enc(userId)}`,
-      memberOptions(signal, { body: { role: normalized, level: envRoleToLevel(normalized) } }),
+      memberOptions(signal, { body: { level } satisfies EnvMemberSetRequest }),
     )
   },
   removeEnvMember: (envId: string, userId: string, signal: AbortSignal) =>

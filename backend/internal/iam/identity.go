@@ -117,7 +117,7 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 	})
 	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/members", Response: []httpx.Actor{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境成员列表"}, s.listMembers)
+	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/members", Response: []EnvironmentMember{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
 func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
@@ -290,7 +290,6 @@ func (s *Service) Project(w http.ResponseWriter, r *http.Request, minimum perm.L
 			httpx.Fail(w, 404, "环境不存在")
 			return a, false
 		}
-		a.Role = "admin"
 		httpx.ObserveProject(r, project)
 		return a, true
 	}
@@ -303,7 +302,6 @@ func (s *Service) Project(w http.ResponseWriter, r *http.Request, minimum perm.L
 		httpx.Fail(w, 404, "环境不存在")
 		return a, false
 	}
-	a.Role = perm.LevelToLegacyRole(lv)
 	httpx.ObserveProject(r, project)
 	if !perm.Decide(false, lv, true, minimum) {
 		httpx.Fail(w, 403, "当前成员级别无此操作权限")
@@ -590,20 +588,38 @@ func (s *Service) EndSession(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// EnvironmentMember is an account with an optional environment level.
+// The administrative list additionally includes local account status.
+type EnvironmentMember struct {
+	ID       string `json:"id"`
+	Username string `json:"username"`
+	Name     string `json:"name"`
+	Level    string `json:"level,omitempty" enum:"manage,operate,read"`
+	Status   string `json:"status,omitempty"`
+}
+
 func (s *Service) listMembers(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.Project(w, r, perm.LevelRead); !ok {
-		return
+	if _, ok := s.Project(w, r, perm.LevelRead); ok {
+		s.ListEnvironmentMembers(w, r, false)
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role FROM iam_memberships m JOIN iam_users u ON m.user_id=u.id WHERE m.environment_id=$1 ORDER BY u.name`, r.PathValue("environment"))
+}
+
+// ListEnvironmentMembers serves a previously authorized list. Only the
+// environment management route may include the account status.
+func (s *Service) ListEnvironmentMembers(w http.ResponseWriter, r *http.Request, includeStatus bool) {
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.level,
+ CASE WHEN $2 THEN u.account_status ELSE '' END
+ FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id WHERE m.environment_id=$1
+ ORDER BY CASE WHEN $2 THEN u.username ELSE u.name END,u.id`, r.PathValue("environment"), includeStatus)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
-	out := []httpx.Actor{}
+	out := []EnvironmentMember{}
 	for rows.Next() {
-		var a httpx.Actor
-		if err := rows.Scan(&a.ID, &a.Username, &a.Name, &a.Role); err != nil {
+		var a EnvironmentMember
+		if err := rows.Scan(&a.ID, &a.Username, &a.Name, &a.Level, &a.Status); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}

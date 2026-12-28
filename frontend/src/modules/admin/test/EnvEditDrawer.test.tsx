@@ -14,7 +14,7 @@ const path = '/api/v1/system/environments'
 const defaultRoot = '/var/lib/hiops/stage'
 const env: SystemEnvironment = {
   id: 'env/42',
-  role: 'admin',
+  level: 'manage',
   name: '研发',
   class: 'development',
   description: '原说明',

@@ -9,6 +9,7 @@ import (
 	delivwire "hiops/internal/delivery/wire"
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 
 	"net/http"
 	"net/http/cookiejar"
@@ -80,12 +81,12 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	for _, user := range []string{"initial-admin", "operator-a", "operator-b", "viewer"} {
 		if user != "initial-admin" {
-			role := "operator"
+			level := perm.LevelOperate
 			if user == "viewer" {
-				role = "viewer"
+				level = perm.LevelRead
 			}
 			exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,$1,'fixture')`, user)
-			setTestEnvRole(t, db, "main", user, role)
+			setTestEnvLevel(t, db, "main", user, level)
 		}
 		exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, tokenDigest("schedule-fixture-"+user), user)
 	}
@@ -220,7 +221,7 @@ func TestSchedulePostgres(t *testing.T) {
 	in.Name, in.MissedPolicy = "revoked", "latest"
 	var revoked scheduleRecord
 	a.request("POST", "/schedules", "operator-a", "", in, 201, &revoked)
-	setTestEnvRole(t, db, "main", "operator-a", "")
+	setTestEnvLevel(t, db, "main", "operator-a", perm.LevelNone)
 	if err := s.FlowService().ExecuteDueSchedule(ctx, "main", revoked.ID, start.Add(2*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +232,7 @@ func TestSchedulePostgres(t *testing.T) {
 	}
 	blocked := revokedPath + "/runs/" + detail.Occurrences[0].ID + "/replay"
 	a.request("POST", blocked, "initial-admin", "", nil, 403, nil)
-	setTestEnvRole(t, db, "main", "operator-a", "operator")
+	setTestEnvLevel(t, db, "main", "operator-a", perm.LevelOperate)
 	a.request("POST", blocked, "initial-admin", "", nil, 200, &replay)
 	if replay.State != "started" || replay.WorkflowRunID == "" || !strings.Contains(replay.BlockedReason, "不属于") {
 		t.Fatalf("missing replay or previous blocker: %+v", replay)

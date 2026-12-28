@@ -215,7 +215,7 @@ const validProvisionTarget = `
   LEFT JOIN iam_memberships m ON m.environment_id=n.environment_id AND m.user_id=u.id
  WHERE n.id=q.node_id AND n.environment_id=q.environment_id AND n.disabled_at IS NULL AND n.name=q.node_name
  AND coalesce(n.address,'')=q.node_address AND n.token_hash=q.node_token_hash
- AND (u.is_admin OR m.role='admin'))`
+ AND (u.is_admin OR m.level='manage'))`
 
 const ProvisionInFlightClause = `status='leased' AND lease_until>=clock_timestamp()`
 

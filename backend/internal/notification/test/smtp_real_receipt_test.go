@@ -357,7 +357,7 @@ func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.
 
 	// Add an environment admin user (manage level) to verify full RBAC matrix on schedule bindings.
 	f.exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('envadmin','envadmin','环境管理员','fixture');
- INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','envadmin','admin','manage')`)
+ INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','envadmin','manage')`)
 	f.exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'envadmin',clock_timestamp()+interval '1 hour')`, store.TokenDigest("fixture-envadmin"))
 
 	// Configure site metadata & external URL so rendered links and site footer are verified end-to-end.

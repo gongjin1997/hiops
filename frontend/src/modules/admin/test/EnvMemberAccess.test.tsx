@@ -18,7 +18,6 @@ const member = {
   id: 'other',
   username: 'other',
   name: '甲成员',
-  role: 'viewer',
   level: 'read',
   status: 'active',
 }
@@ -37,7 +36,7 @@ const click = async (name: string) => fireEvent.click(await screen.findByRole('b
 const M = msg.admin.env.members
 const C = msg.admin.common
 const fail = (status: number) => Response.json({ error: { message: 'private-error' } }, { status })
-type Read = { path: string; method: string; signal?: AbortSignal | null }
+type Read = { path: string; method: string; signal?: AbortSignal | null; body?: BodyInit | null }
 const calls: Read[] = []
 
 function mount(
@@ -57,7 +56,7 @@ function mount(
   client.setQueryData(authKeys.navigation('b'), grant('b'))
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const path = new URL(input, 'http://localhost').pathname
-    const call = { path, method: init.method!, signal: init.signal }
+    const call = { path, method: init.method!, signal: init.signal, body: init.body }
     calls.push(call)
     const custom = reply?.(call)
     if (custom) return custom
@@ -100,6 +99,20 @@ it.each([grant('b'), grant('a', false), { ...grant('a'), envPermissions: [] }])(
     expect(screen.queryByText(M.add)).toBeNull()
   },
 )
+
+it('调整成员只发送所选级别，不依赖旧角色字段', async () => {
+  mount(({ method }) =>
+    method === 'PUT' ? Response.json({ ...member, level: 'manage' }) : undefined,
+  )
+  await click(M.adjustLevel)
+  fireEvent.click(await screen.findByText(msg.common.envLevels.manage))
+  await click(C.save)
+  await waitFor(() => expect(calls.filter((c) => c.method === 'PUT')).toHaveLength(1))
+  const update = calls.find((c) => c.method === 'PUT')!
+  expect(update.path).toBe(A + '/' + member.id)
+  expect(JSON.parse(String(update.body))).toEqual({ level: 'manage' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
 
 it('成员权限不能打开同级平台设置', async () => {
   mount(undefined, grant('a'), 'basic')

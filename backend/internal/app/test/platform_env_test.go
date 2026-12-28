@@ -50,7 +50,7 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	}
 	request("POST", testSystemEnvironments, input, admin, 409, nil)
 	request("POST", testSystemEnvironments, map[string]any{"name": "错误设置", "settings": map[string]any{"readOnlyWindow": true}}, admin, 400, nil)
-	if production.Role != "admin" || production.Class != "production" || !production.MaintenanceReadOnly || production.Revision != 1 {
+	if production.Level != "manage" || production.Class != "production" || !production.MaintenanceReadOnly || production.Revision != 1 {
 		t.Fatalf("unexpected new environment: %+v", production)
 	}
 	productionPath := testSystemEnvironments + "/" + production.ID
@@ -86,23 +86,50 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 		t.Fatalf("new local account lookup: %+v", lookup)
 	}
 	memberPath := productionPath + "/members/" + account.Account.ID
-	request("PUT", memberPath, map[string]string{"role": "operator"}, admin, 200, nil)
-	request("PUT", productionPath+"/members/initial-admin", map[string]string{"role": "viewer"}, admin, 409, nil)
+	for _, bad := range []map[string]string{{"role": "admin"}, {"level": "operate", "role": "viewer"}} {
+		request("PUT", memberPath, bad, admin, http.StatusBadRequest, nil)
+	}
+	for _, bad := range []map[string]string{{"level": "operator"}, {"level": "platform"}, {}} {
+		request("PUT", memberPath, bad, admin, http.StatusUnprocessableEntity, nil)
+	}
+	var saved map[string]any
+	request("PUT", memberPath, map[string]string{"level": "operate"}, admin, 200, &saved)
+	if _, old := saved["role"]; old || saved["level"] != "operate" || saved["status"] != "active" {
+		t.Fatalf("unexpected membership: %v", saved)
+	}
+	request("PUT", productionPath+"/members/initial-admin", map[string]string{"level": "read"}, admin, 409, nil)
 	setFirstPassword(t, handler, account.Account.Username, account.TemporaryPassword, testEnvironmentPassword)
 	operator := login(account.Account.Username)
 	otherSession := login(account.Account.Username)
 	var accessible []environmentView
 	request("GET", testNativeAPI+"/environments", nil, operator, 200, &accessible)
-	if len(accessible) != 1 || accessible[0].ID != production.ID || accessible[0].Role != "operator" || !accessible[0].Selected {
-		t.Fatalf("unrelated environments were visible or operator role missing: %+v", accessible)
+	if len(accessible) != 1 || accessible[0].ID != production.ID || accessible[0].Level != "operate" || !accessible[0].Selected {
+		t.Fatalf("unrelated environments were visible or operate level missing: %+v", accessible)
+	}
+	var public []map[string]any
+	request("GET", testNativeAPI+"/environments/"+production.ID+"/members", nil, operator, 200, &public)
+	if len(public) != 2 {
+		t.Fatalf("wrong member count: %v", public)
+	}
+	for _, member := range public {
+		_, status := member["status"]
+		_, role := member["role"]
+		if status || role || member["level"] == nil {
+			t.Fatalf("unexpected public member: %v", member)
+		}
+	}
+	var managed []environmentMember
+	request("GET", productionPath+"/members", nil, admin, 200, &managed)
+	if len(managed) != 2 || managed[1].Level != "operate" || managed[1].Status != "active" {
+		t.Fatalf("wrong management list: %v", managed)
 	}
 	request("GET", testSystemEnvironments, nil, operator, 403, nil)
 	request("GET", productionPath+"/members/lookup?username=admin", nil, operator, 404, nil)
-	request("PUT", memberPath, map[string]string{"role": "admin"}, operator, 404, nil)
+	request("PUT", memberPath, map[string]string{"level": "manage"}, operator, 404, nil)
 	request("POST", testNativeAPI+"/environments", map[string]string{"name": "越权"}, operator, 404, nil)
-	request("POST", testNativeAPI+"/environments/"+production.ID+"/members", map[string]string{"role": "admin"}, operator, 404, nil)
+	request("POST", testNativeAPI+"/environments/"+production.ID+"/members", map[string]string{"level": "manage"}, operator, 404, nil)
 	request("POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": "main"}, operator, 404, nil)
-	request("PUT", testSystemEnvironments+"/main/members/"+account.Account.ID, map[string]string{"role": "viewer"}, admin, 200, nil)
+	request("PUT", testSystemEnvironments+"/main/members/"+account.Account.ID, map[string]string{"level": "read"}, admin, 200, nil)
 	request("POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": production.ID}, operator, 200, nil)
 	request("GET", testNativeAPI+"/environments", nil, otherSession, 200, &accessible)
 	if len(accessible) != 2 || accessible[0].ID != "main" || !accessible[0].Selected {
@@ -126,13 +153,13 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", "/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("no environment should return sql.ErrNoRows: %v", err)
 	}
-	request("PUT", testSystemEnvironments+"/main/members/"+account.Account.ID, map[string]string{"role": "viewer"}, admin, 200, nil)
+	request("PUT", testSystemEnvironments+"/main/members/"+account.Account.ID, map[string]string{"level": "read"}, admin, 200, nil)
 	request("PATCH", testNativeAPI+"/accounts/"+account.Account.ID, map[string]bool{"enabled": false}, admin, 200, nil)
 	if _, err = s.EnvironmentService().ActiveEnvironment(httptest.NewRequest("GET", "/", nil), account.Account.ID); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatalf("a disabled account with an existing grant has an environment: %v", err)
 	}
 	request("GET", productionPath+"/members/lookup?username=release-operator", nil, admin, 404, nil)
-	request("PUT", memberPath, map[string]string{"role": "operator"}, admin, 409, nil)
+	request("PUT", memberPath, map[string]string{"level": "operate"}, admin, 409, nil)
 	var events int
 	err = db.QueryRow(`SELECT
  (SELECT count(*) FROM audit_platform_logs WHERE (detail->>'projectId'=$1 OR resource_id=$1) AND action IN ('environment.create','environment.update'))
@@ -164,7 +191,7 @@ func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
 	if _, err := s.OpenEnvironment(ctx, env.ID); err != nil {
 		t.Fatal(err)
 	}
-	account := grantProjectionUser(t, h, admin, env.ID, "delete-operator", "operator")
+	account := grantProjectionUser(t, h, admin, env.ID, "delete-operator", "operate")
 	member := loginProjectionUser(t, h, account.Username)
 	request("POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": env.ID}, member, 200, nil)
 	envPath := testSystemEnvironments + "/" + env.ID
@@ -277,13 +304,13 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 	identityRequest(t, handler, "POST", testNativeAPI+"/accounts", map[string]string{"username": "environment-admin", "name": "环境管理员"}, admin, 201, &account)
 	setFirstPassword(t, handler, account.Account.Username, account.TemporaryPassword, testEnvironmentPassword)
 	const grants = testSystemEnvironments + "/main/members/"
-	identityRequest(t, handler, "PUT", grants+account.Account.ID, map[string]string{"role": "admin"}, admin, 200, nil)
+	identityRequest(t, handler, "PUT", grants+account.Account.ID, map[string]string{"level": "manage"}, admin, 200, nil)
 	envAdmin := login(account.Account.Username)
 	start := make(chan struct{})
 	results := make(chan int, 2)
 	demote := func(actor *http.Cookie, target string) {
 		<-start
-		r := httptest.NewRequest("PUT", grants+target, strings.NewReader(`{"role":"viewer"}`))
+		r := httptest.NewRequest("PUT", grants+target, strings.NewReader(`{"level": "read"}`))
 		r.AddCookie(actor)
 		w := httptest.NewRecorder()
 		handler.ServeHTTP(w, r)
@@ -301,7 +328,7 @@ func TestConcurrentEnvironmentDemotionsKeepOneAdministrator(t *testing.T) {
 	}
 	var lastAdmin string
 	var administratorCount int
-	err = db.QueryRow(`SELECT count(*),COALESCE(min(user_id),'') FROM iam_memberships WHERE environment_id='main' AND role='admin'`).Scan(&administratorCount, &lastAdmin)
+	err = db.QueryRow(`SELECT count(*),COALESCE(min(user_id),'') FROM iam_memberships WHERE environment_id='main' AND level='manage'`).Scan(&administratorCount, &lastAdmin)
 	if err != nil || administratorCount != 1 || lastAdmin == "" {
 		t.Fatalf("expected exactly one environment administrator, got %d: %v", administratorCount, err)
 	}

@@ -347,7 +347,7 @@ func TestAuditSigningAndSearchAcrossDomains(t *testing.T) {
 	}
 
 	// 6. Verify RBAC permissions: env_auditor can read env audit logs; env_viewer cannot.
-	viewer := grantProjectionUser(t, h, admin, "main", "audit-viewer-p405", "viewer")
+	viewer := grantProjectionUser(t, h, admin, "main", "audit-viewer-p405", "read")
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/audit-logs", nil, viewerCookie, 403, nil)
 	identityRequest(t, h, "GET", "/api/v1/system/audit-logs", nil, viewerCookie, 403, nil)

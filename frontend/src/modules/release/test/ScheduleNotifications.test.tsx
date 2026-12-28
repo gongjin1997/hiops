@@ -38,7 +38,7 @@ function mount(
   })
   client.setQueryData(authKeys.me, { user: { id: user, isAdmin: user === 'platform' } })
   client.setQueryData(envKeys.list, [
-    { id: 'sample', role: user === 'admin' ? 'admin' : 'operator' },
+    { id: 'sample', level: user === 'admin' ? 'manage' : 'operate' },
   ])
   client.setQueryData(authKeys.navigation('sample'), {
     permissions: ['flow.workflow:read', ...(write ? ['flow.schedule:write'] : [])],

@@ -74,7 +74,7 @@ const categories = {
   /** 菜单给环境用还是给平台用 */
   scope: { platform: 'violet', environment: 'blue' },
   /** 权限级别；只读是灰的 */
-  level: { admin: 'violet', operator: 'blue' },
+  level: { platform: 'violet', manage: 'violet', operate: 'blue' },
   trigger: { scheduled: 'violet' },
   /** 接口的请求方法 */
   method: { GET: 'blue', POST: 'teal', PUT: 'olive', PATCH: 'moss', DELETE: 'ochre' },

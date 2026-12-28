@@ -280,13 +280,7 @@ func (s *Service) permVersion(ctx context.Context, actor httpx.Actor) string {
 		`SELECT is_admin, account_status, username FROM iam_users WHERE id=$1`,
 		actor.ID,
 	).Scan(&isAdmin, &accountStatus, &username); err != nil {
-		// Minimal test schemas may omit username column.
-		if fallbackErr := s.DB.QueryRowContext(ctx,
-			`SELECT is_admin, account_status FROM iam_users WHERE id=$1`,
-			actor.ID,
-		).Scan(&isAdmin, &accountStatus); fallbackErr != nil {
-			return ""
-		}
+		return ""
 	}
 
 	var envState, menuState string
@@ -297,7 +291,7 @@ SELECT
   COALESCE((SELECT string_agg(menu_key || ':' || enabled::text || ':' || show_order::text || ':' || display_name, ',' ORDER BY menu_key) FROM iam_menu_settings), '')`,
 		).Scan(&envState, &menuState)
 		if err != nil {
-			envState, menuState = "", ""
+			return ""
 		}
 	} else {
 		err := s.DB.QueryRowContext(ctx, `
@@ -317,13 +311,7 @@ SELECT
 			actor.ID,
 		).Scan(&envState, &menuState)
 		if err != nil {
-			// Minimal test schemas may omit env_environments or iam_menu_settings.
-			if fallbackErr := s.DB.QueryRowContext(ctx, `
-SELECT COALESCE((SELECT string_agg(environment_id || '=' || role, ',' ORDER BY environment_id) FROM iam_memberships WHERE user_id=$1), '')`,
-				actor.ID,
-			).Scan(&envState); fallbackErr != nil {
-				return ""
-			}
+			return ""
 		}
 	}
 
@@ -475,7 +463,6 @@ func (s *Service) AuthorizeMiddleware(spec httpx.RouteSpec, next http.HandlerFun
 		}
 
 		serve := func(envID string, level iamperm.Level) {
-			actor.Role = iamperm.LevelToLegacyRole(level)
 			ctx := withAuthorizedContext(r.Context(), authorizedContext{
 				actor: actor, subjectType: iamperm.SubjectUser, authSubjectType: authSubjectType,
 				scope: spec.Scope, envID: envID, decision: allowedAt(level),

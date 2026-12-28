@@ -122,7 +122,7 @@ func e06CreateNonAdminUser(t *testing.T, h http.Handler, adminCookies []*http.Co
 		t.Fatalf("expected temporary password in account creation response: %s", rec.Body.String())
 	}
 	// Grant environment admin role on main so test proves even an environment admin is denied platform upgrades (403).
-	memberBody, _ := json.Marshal(map[string]string{"role": "admin"})
+	memberBody, _ := json.Marshal(map[string]string{"level": "manage"})
 	mReq := httptest.NewRequest(http.MethodPut, "/api/v1/system/environments/main/members/"+cred.Account.ID, bytes.NewReader(memberBody))
 	mReq.Header.Set("Content-Type", "application/json")
 	e06AttachAuth(mReq, adminCookies)

@@ -33,7 +33,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	}
 	s, h := projectionServer(t, Options{SoftwarePackageRoot: root})
 	admin := loginProjectionUser(t, h, "admin")
-	grantProjectionUser(t, h, admin, "main", "software-viewer", "viewer")
+	grantProjectionUser(t, h, admin, "main", "software-viewer", "read")
 	viewer := loginProjectionUser(t, h, "software-viewer")
 	bundle := []byte("synthetic software repository content for transfer verification")
 	sum := sha512.Sum512(bundle)

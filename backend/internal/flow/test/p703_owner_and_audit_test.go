@@ -40,7 +40,7 @@ func TestFlowP703OwnerDisplayNameAndAuditDetailsPostgres(t *testing.T) {
 		t.Fatal("expected created operator account ID")
 	}
 	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+opID, map[string]any{
-		"role": "operate",
+		"level": "operate",
 	}, http.StatusOK, nil)
 
 	jar, err := cookiejar.New(nil)

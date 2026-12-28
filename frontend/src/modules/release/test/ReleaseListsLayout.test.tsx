@@ -60,7 +60,7 @@ function mountRoute(
       id: 'lab',
       name: '实施验证',
       class: 'staging',
-      role: isAdmin ? 'admin' : 'viewer',
+      level: isAdmin ? 'manage' : 'read',
       defaultTarget: 'east',
       selected: true,
     },

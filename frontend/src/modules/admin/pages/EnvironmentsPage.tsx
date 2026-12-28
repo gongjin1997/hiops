@@ -22,7 +22,6 @@ import {
   type SystemEnvironment,
 } from '../api'
 import { EnvEditDrawer } from '../sections/EnvEditDrawer'
-import { normalizeEnvRole } from '../util'
 import {
   Button,
   type Column,
@@ -167,10 +166,8 @@ export function EnvironmentsPage() {
       title: E.cols.myRole,
       width: 108,
       render: (_, r) =>
-        r.role ? (
-          <Tag hue={hueOf('level', normalizeEnvRole(r.role))}>
-            {labelOf(C.levels, normalizeEnvRole(r.role), 'admin.envLevel')}
-          </Tag>
+        r.level ? (
+          <Tag hue={hueOf('level', r.level)}>{msg.common.envLevels[r.level]}</Tag>
         ) : (
           msg.common.empty
         ),
@@ -216,7 +213,7 @@ export function EnvironmentsPage() {
               label: E.membersAction,
               onClick: () => navigate(`/console/admin/environments/${enc(r.id)}/members`),
             },
-            !r.selected && r.role
+            !r.selected && r.level
               ? { key: 'default', label: E.setDefault, onClick: () => setDefault.mutate(r) }
               : false,
             canWrite && {

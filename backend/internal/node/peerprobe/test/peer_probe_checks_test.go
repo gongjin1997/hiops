@@ -165,9 +165,9 @@ func TestPeerProbeChecksQueueLimitAndPermissionsPG16(t *testing.T) {
 
 	// 只读成员能看许可，不能发起；操作员也不能发起（与授予许可同为环境管理员）；未登录 401。
 	viewer, viewerID := loginPermitUser(t, h, "chk_view_"+store.UID()[:6])
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", env, viewerID), map[string]string{"role": "viewer"}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", env, viewerID), map[string]string{"level": "read"}, http.StatusOK, nil)
 	operator, operatorID := loginPermitUser(t, h, "chk_op_"+store.UID()[:6])
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", env, operatorID), map[string]string{"role": "operator"}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", env, operatorID), map[string]string{"level": "operate"}, http.StatusOK, nil)
 	var list peerprobe.PeerProbePermitList
 	doPermitJSON(t, viewer, http.MethodGet, base+"/peer-permits", nil, http.StatusOK, &list)
 	if len(list.Items) != 1 {

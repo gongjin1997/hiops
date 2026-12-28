@@ -266,7 +266,7 @@ func TestSQLObjectTraversalPostgres(t *testing.T) {
 			t.Fatal("lookahead missing or excessive")
 		}
 		if seen == 1 {
-			execFixture(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level,role) SELECT 'main',id,'manage','admin' FROM iam_users WHERE username='admin' ON CONFLICT(environment_id,user_id) DO UPDATE SET level='manage'`)
+			execFixture(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level) SELECT 'main',id,'manage' FROM iam_users WHERE username='admin' ON CONFLICT(environment_id,user_id) DO UPDATE SET level='manage'`)
 			if page := list(t, f.admin, "?limit=1"); len(page.Items) != 1 {
 				t.Fatal("admin with membership")
 			}

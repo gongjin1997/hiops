@@ -142,7 +142,7 @@ export function UsersPage() {
       title: U.cols.isAdmin,
       width: 120,
       render: (_, r) =>
-        r.isAdmin ? <Tag hue={hueOf('level', 'admin')}>{U.platformAdmin}</Tag> : U.member,
+        r.isAdmin ? <Tag hue={hueOf('level', 'platform')}>{U.platformAdmin}</Tag> : U.member,
     },
     ...(canWrite
       ? [

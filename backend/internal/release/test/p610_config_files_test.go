@@ -165,7 +165,7 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 	if err := db.QueryRow(`INSERT INTO iam_users(id,username,name,password_hash,account_status) VALUES('u-cf-oper','cf-oper','实施','x','active') RETURNING id`).Scan(&operID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main',$1,'viewer','read'),('main',$2,'operator','operate')`, viewerID, operID); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main',$1,'read'),('main',$2,'operate')`, viewerID, operID); err != nil {
 		t.Fatal(err)
 	}
 	viewerSess, operSess := rand.Text(), rand.Text()

@@ -155,15 +155,6 @@ export const shell = {
     development: '开发',
     custom: '自定义',
   },
-  envRole: {
-    admin: '管理',
-    manage: '管理',
-    operator: '实施',
-    operate: '实施',
-    viewer: '只读',
-    read: '只读',
-    auditor: '只读',
-  } as Record<string, string>,
   /** 环境打开维护只读后，环境内每一页顶部的提示。 */
   maintenance: {
     title: '环境正在维护，现在只能查看。',

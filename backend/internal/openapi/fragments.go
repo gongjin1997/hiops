@@ -87,7 +87,6 @@ func baseSchemas() map[string]any {
 				"id":          map[string]any{"type": "string"},
 				"name":        map[string]any{"type": "string"},
 				"username":    map[string]any{"type": "string"},
-				"role":        map[string]any{"type": "string"},
 				"isAdmin":     map[string]any{"type": "boolean"},
 				"subjectType": map[string]any{"type": "string", "enum": []string{"user", "personal_token"}},
 			},

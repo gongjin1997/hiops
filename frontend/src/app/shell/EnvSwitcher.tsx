@@ -253,7 +253,7 @@ export function EnvSwitcher({
                   </span>
                 )}
                 <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                  {labelOf(T.envRole, e.role, 'shell.envRole')}
+                  {labelOf(msg.common.envLevels, e.level, 'common.envLevels')}
                 </span>
                 <Check className={cn('size-4 shrink-0', !isCurrent && 'invisible')} aria-hidden />
               </div>

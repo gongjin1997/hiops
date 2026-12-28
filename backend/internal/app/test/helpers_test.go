@@ -49,7 +49,7 @@ type (
 	releaseError              = httpx.ReleaseError
 	environmentView           = environment.EnvironmentView
 	systemEnvironmentView     = environment.SystemEnvironmentView
-	environmentMember         = environment.EnvironmentMember
+	environmentMember         = iam.EnvironmentMember
 	deliveryFileEntry         = environment.DeliveryFileEntry
 	registrySettingsView      = environment.RegistrySettingsView
 	registryConfiguration     = environment.EnvRegistryConfiguration
@@ -126,9 +126,8 @@ func attachTestCSRF(client *http.Client, req *http.Request) {
 	testkit.AttachCSRF(client, req)
 }
 
-func setTestEnvRole(t *testing.T, db *sql.DB, envID, userID, role string) {
+func setTestEnvLevel(t *testing.T, db *sql.DB, envID, userID string, level perm.Level) {
 	t.Helper()
-	level, _ := perm.LegacyRoleToLevel(role)
 	tx, err := db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -301,12 +300,12 @@ func createProjectionEnvironment(t *testing.T, h http.Handler, admin *http.Cooki
 	return env.ID
 }
 
-func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, envID, user, role string) nativeAccount {
+func grantProjectionUser(t *testing.T, h http.Handler, admin *http.Cookie, envID, user, level string) nativeAccount {
 	t.Helper()
 	var credential accountCredential
 	identityRequest(t, h, "POST", testNativeAPI+"/accounts", map[string]string{"username": user, "name": user}, admin, 201, &credential)
 	setFirstPassword(t, h, user, credential.TemporaryPassword, testEnvironmentPassword)
-	identityRequest(t, h, "PUT", testSystemEnvironments+"/"+envID+"/members/"+credential.Account.ID, map[string]string{"role": role}, admin, 200, nil)
+	identityRequest(t, h, "PUT", testSystemEnvironments+"/"+envID+"/members/"+credential.Account.ID, map[string]string{"level": level}, admin, 200, nil)
 	return credential.Account
 }
 
@@ -320,8 +319,8 @@ func projectionSchema(t *testing.T, s *Server, envID string) string {
 }
 
 // provisionEnvironmentMember creates a local account through the administrator's requester,
-// lets firstLogin complete the account's first sign-in with its own client, and grants the role.
-func provisionEnvironmentMember(t *testing.T, request testJSONRequest, firstLogin func(username, temporary, password string), envID, username, name, password, role string) string {
+// lets firstLogin complete the account's first sign-in with its own client, and grants the level.
+func provisionEnvironmentMember(t *testing.T, request testJSONRequest, firstLogin func(username, temporary, password string), envID, username, name, password, level string) string {
 	t.Helper()
 	post := func(method, path string, body map[string]string, status int) map[string]any {
 		t.Helper()
@@ -339,7 +338,7 @@ func provisionEnvironmentMember(t *testing.T, request testJSONRequest, firstLogi
 		t.Fatal("account provisioning did not return an ID and a temporary password")
 	}
 	firstLogin(username, temporary, password)
-	post("PUT", "/system/environments/"+envID+"/members/"+id, map[string]string{"role": role}, 200)
+	post("PUT", "/system/environments/"+envID+"/members/"+id, map[string]string{"level": level}, 200)
 	return id
 }
 

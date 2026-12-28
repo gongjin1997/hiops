@@ -360,7 +360,7 @@ func TestScriptApprovalBypassGuardDigestIntegrityAndBlankStatus(t *testing.T) {
 		Delivery:      wire.Options{CredentialKey: credKey},
 	})
 	admin := loginProjectionUser(t, h, "admin")
-	opUser := grantProjectionUser(t, h, admin, "main", "script-op-guard", "operator")
+	opUser := grantProjectionUser(t, h, admin, "main", "script-op-guard", "operate")
 	opCookie := loginProjectionUser(t, h, opUser.Username)
 	ts := httptest.NewServer(h)
 	defer ts.Close()
@@ -589,9 +589,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 	})
 
 	admin := loginProjectionUser(t, h, "admin")
-	opUser := grantProjectionUser(t, h, admin, "main", "p409-op", "operator")
+	opUser := grantProjectionUser(t, h, admin, "main", "p409-op", "operate")
 	opCookie := loginProjectionUser(t, h, opUser.Username)
-	viewer := grantProjectionUser(t, h, admin, "main", "p409-viewer", "viewer")
+	viewer := grantProjectionUser(t, h, admin, "main", "p409-viewer", "read")
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
 
 	doJSON := func(method, path string, body any, cookie *http.Cookie, headers map[string]string) *httptest.ResponseRecorder {
@@ -871,7 +871,7 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 		Delivery: wire.Options{CredentialKey: strings.Repeat("51", 32)},
 	})
 	admin := loginProjectionUser(t, h, "admin")
-	opUser := grantProjectionUser(t, h, admin, "main", "p10-op", "operator")
+	opUser := grantProjectionUser(t, h, admin, "main", "p10-op", "operate")
 	opCookie := loginProjectionUser(t, h, opUser.Username)
 
 	doJSON := func(method, path string, body any, cookie *http.Cookie, headers map[string]string) *httptest.ResponseRecorder {

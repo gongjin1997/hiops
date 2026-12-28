@@ -664,8 +664,8 @@ func TestGatewayRulesPermissionsAndEnvIsolationPG16(t *testing.T) {
 	viewer, viewerID := loginGatewayTestUser(t, h, "gwrview-"+store.UID()[:6])
 	operator, opID := loginGatewayTestUser(t, h, "gwrop-"+store.UID()[:6])
 	outsider, _ := loginGatewayTestUser(t, h, "gwrout-"+store.UID()[:6])
-	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+viewerID, map[string]string{"role": "viewer"}, http.StatusOK, nil)
-	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+opID, map[string]string{"role": "operator"}, http.StatusOK, nil)
+	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+viewerID, map[string]string{"level": "read"}, http.StatusOK, nil)
+	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+opID, map[string]string{"level": "operate"}, http.StatusOK, nil)
 
 	unauth := *h
 	unauth.AdminCookie, unauth.CSRFCookie = nil, nil

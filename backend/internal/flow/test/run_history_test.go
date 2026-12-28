@@ -60,8 +60,8 @@ func TestWorkflowTemplateHistoryPostgres(t *testing.T) {
 	f.request("another template", "GET", path("cold")+"?before="+url.QueryEscape(page.NextCursor), nil, 400)
 	other := "/api/v1/environments/" + f.other + "/workflows/templates/hot/runs"
 	f.request("outside membership", "GET", other, nil, 404)
-	f.exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level)
-	    VALUES($1,'initial-admin','operator','operate')`, f.other)
+	f.exec(`INSERT INTO iam_memberships(environment_id,user_id,level)
+	    VALUES($1,'initial-admin','operate')`, f.other)
 	f.request("another environment", "GET", other+"?before="+url.QueryEscape(page.NextCursor), nil, 400)
 	var otherPage flow.WorkflowRunPage
 	if err := json.Unmarshal(f.request("independent history", "GET", other, nil, 200), &otherPage); err != nil ||

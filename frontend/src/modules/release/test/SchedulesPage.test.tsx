@@ -105,7 +105,7 @@ function mount({
   })
   client.setQueryData(authKeys.navigation('lab'), { environmentId: 'lab', permissions })
   client.setQueryData(authKeys.me, { user: { id: 'operator' } })
-  client.setQueryData(envKeys.list, [{ id: 'lab', role: 'operator' }])
+  client.setQueryData(envKeys.list, [{ id: 'lab', level: 'operate' }])
   const rows: ScheduleRecord[] = [once, daily, weekly]
   vi.stubGlobal(
     'fetch',

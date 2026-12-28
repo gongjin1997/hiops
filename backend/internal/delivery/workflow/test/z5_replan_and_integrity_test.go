@@ -1629,7 +1629,7 @@ func TestPlanRegistrationConcurrentPostgres(t *testing.T) {
 	t.Run("revokedWhileWaiting", func(t *testing.T) {
 		before := planState(t, h)
 		codes := f.behindWriter(t, op, "/plan", 1, func() {
-			planExec(t, h.DB, `UPDATE iam_memberships SET level='read',role='viewer' WHERE user_id=$1 AND environment_id=$2`, uid, h.EnvID)
+			planExec(t, h.DB, `UPDATE iam_memberships SET level='read' WHERE user_id=$1 AND environment_id=$2`, uid, h.EnvID)
 		})
 		if codes[0] != 403 || planState(t, h) != before {
 			t.Fatal("member revocation ignored", codes)

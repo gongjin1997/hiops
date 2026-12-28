@@ -25,7 +25,6 @@ CREATE UNIQUE INDEX ON iam_users (account_number);
 CREATE TABLE iam_memberships (
  environment_id text REFERENCES env_environments ON DELETE CASCADE,
  user_id text REFERENCES iam_users ON DELETE CASCADE,
- role text NOT NULL CHECK (role IN ('admin','operator','viewer')),
  level text NOT NULL CHECK (level IN ('manage','operate','read')),
  updated_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (environment_id, user_id)

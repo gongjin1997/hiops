@@ -159,7 +159,7 @@ const validPeerProbeTargets = `
  AND src.disabled_at IS NULL AND src.retired_at IS NULL AND dst.disabled_at IS NULL AND dst.retired_at IS NULL
  AND src.token_hash=q.source_token_hash AND src.address=host(q.source_address)
  AND dst.address=host(q.target_address) AND p.target_address=q.target_address AND p.target_port=q.target_port
- AND (u.is_admin OR m.role='admin'))`
+ AND (u.is_admin OR m.level='manage'))`
 
 func (s *Service) claimPeerProbe(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

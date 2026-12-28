@@ -2,6 +2,7 @@
 export const common = {
   product: '运维平台',
   titleSep: ' · ',
+  envLevels: { manage: '管理', operate: '实施', read: '只读' },
   empty: '—',
   yes: '是',
   no: '否',

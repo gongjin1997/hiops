@@ -68,7 +68,7 @@ describe('DEF-FE-06：数据字典右侧表格 1280 列宽收口', () => {
         id: 'lab',
         name: '实施验证',
         class: 'staging',
-        role: 'admin',
+        level: 'manage',
         selected: true,
       },
     ])

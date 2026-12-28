@@ -448,7 +448,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 		DB:          db,
 		CheckRunner: runner,
 		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
-			return httpx.Actor{ID: "operator-1", Username: "op", Name: "操作员", Role: "operator"}, true
+			return httpx.Actor{ID: "operator-1", Username: "op", Name: "操作员"}, true
 		},
 	}
 	mux := http.NewServeMux()

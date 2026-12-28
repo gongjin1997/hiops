@@ -181,19 +181,6 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		httpx.Fail(w, 404, "环境不存在或尚未授权管理")
 		return
 	}
-	// Hold the membership while a scoped admin changes repository settings.
-	if !admin {
-		var role string
-		err = tx.QueryRowContext(ctx, `SELECT role FROM iam_memberships WHERE environment_id=$1 AND user_id=$2`, env, actor.ID).Scan(&role)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && role != "admin" {
-			httpx.Fail(w, 404, "环境不存在或尚未授权管理")
-			return
-		}
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-	}
 	old, err := readRegisteredRegistry(tx.QueryRowContext(ctx, selectEnvironmentRegistry+" FOR UPDATE", env))
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)

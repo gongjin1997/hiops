@@ -74,11 +74,11 @@ func (s *Service) QueueNodeAction(ctx context.Context, project, actor, action, n
 		return "", true, errNodeLifecycleUnavailable
 	}
 	var isAdmin bool
-	var role string
-	err = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.role,'')
+	var manage bool
+	err = tx.QueryRowContext(ctx, `SELECT u.is_admin, coalesce(m.level='manage',false)
  FROM iam_users u LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id
- WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, project, actor).Scan(&isAdmin, &role)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && role != "admin" {
+ WHERE u.id=$2 AND u.account_status='active' FOR SHARE OF u`, project, actor).Scan(&isAdmin, &manage)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !isAdmin && !manage {
 		return "", true, errNodeLifecycleAuthority
 	}
 	if err != nil {
@@ -161,7 +161,7 @@ func (s *Service) claimNodeLifecycle(w http.ResponseWriter, r *http.Request) {
    AND n.name=d.target_name AND coalesce(n.address,'')=d.target_address
    AND n.token_hash=d.target_token_hash
    AND u.id=d.actor AND u.account_status='active'
-   AND (u.is_admin OR EXISTS(SELECT 1 FROM iam_memberships m WHERE m.environment_id=d.environment_id AND m.user_id=d.actor AND m.role='admin'))
+   AND (u.is_admin OR EXISTS(SELECT 1 FROM iam_memberships m WHERE m.environment_id=d.environment_id AND m.user_id=d.actor AND m.level='manage'))
    AND NOT EXISTS(SELECT 1 FROM release_tasks t WHERE t.node_id=n.id AND t.status='running')
    AND NOT EXISTS(SELECT 1 FROM node_agent_installs q WHERE q.node_id=n.id AND `+enroll.ProvisionInFlightClause+`)
  RETURNING d.id,d.action,d.application`, agent.ID, agent.Project, release.ReleaseHash([]byte(lease))).

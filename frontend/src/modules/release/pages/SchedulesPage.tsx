@@ -119,7 +119,7 @@ function EnvironmentSchedules({
   const canWrite = perms.has('flow.schedule:write')
   const canExec = perms.has('flow.workflow:execute')
   const canManage = (r: ScheduleRecord) =>
-    user?.isAdmin || current.env?.role === 'admin' || user?.id === r.ownerId
+    user?.isAdmin || current.env?.level === 'manage' || user?.id === r.ownerId
   const query = useSchedules(env, list.query, readScope)
   const scope = JSON.stringify([readScope, list.q, list.pageSize])
   const confirmed = query.isFetching || query.error ? undefined : query.data

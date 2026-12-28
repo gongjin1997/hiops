@@ -18,7 +18,7 @@ const ENV_PROD: Environment = {
   id: 'main',
   name: '华东生产',
   class: 'production',
-  role: 'admin',
+  level: 'manage',
   maintenanceReadOnly: false,
   selected: true,
 }
@@ -26,7 +26,7 @@ const ENV_DEV: Environment = {
   id: 'dev',
   name: '华北开发',
   class: 'development',
-  role: 'operator',
+  level: 'operate',
   maintenanceReadOnly: false,
   selected: false,
 }
@@ -291,7 +291,7 @@ it('主动撤权（权限版本变化与失权响应）：已开页立即切无�
 
   // 5. 服务端降权 manage -> read，回切标签页（focus）：无需手动刷新，审计页立即变无权限，侧栏移除审计菜单
   permVersion = 'v3-read'
-  environments = [{ ...ENV_PROD, role: 'viewer' }, ENV_DEV]
+  environments = [{ ...ENV_PROD, level: 'read' }, ENV_DEV]
   navMain = {
     environmentId: 'main',
     items: [HOME_NODE, OPS_READ_NODE],
@@ -575,7 +575,7 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
         return jsonWithVersion(makeMe(), activeUser.ver)
       }
       if (u.pathname === '/api/v1/environments')
-        return jsonWithVersion([{ ...ENV_PROD, role: 'viewer' }], activeUser.ver)
+        return jsonWithVersion([{ ...ENV_PROD, level: 'read' }], activeUser.ver)
       if (u.pathname === '/api/v1/me/navigation') return jsonWithVersion(navRead, activeUser.ver)
       if (u.pathname === '/api/v1/environments/main/sample-data') {
         return jsonWithVersion({ owner: activeUser.username }, activeUser.ver)

@@ -150,7 +150,7 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 	api := ops.ScriptRegistryAPI{
 		Routes: reg,
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, _ perm.Level) (httpx.Actor, bool) {
-			return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op", Role: "operator"}, true
+			return httpx.Actor{ID: "synthetic-op", Username: "synthetic-op"}, true
 		},
 		OpenEnvDB: func(context.Context, string) (*sql.DB, error) {
 			t.Fatal("invalid input opened environment database")

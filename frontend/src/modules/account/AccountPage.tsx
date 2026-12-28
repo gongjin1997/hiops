@@ -135,7 +135,9 @@ function Profile() {
       title: T.envLevel,
       width: 160,
       render: (_, e) => (
-        <Tag hue={hueOf('level', e.role)}>{labelOf(T.level, e.role, 'account.level')}</Tag>
+        <Tag hue={hueOf('level', e.level)}>
+          {labelOf(msg.common.envLevels, e.level, 'common.envLevels')}
+        </Tag>
       ),
     },
   ]

@@ -8,10 +8,11 @@ import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useMemberAccess, useMemberRequest, type MemberAccess } from './memberAccess'
 import { labelOf, statusOf } from '@/lib/status'
-import { adminApi, useAdminAccounts, useEnvMembers, type EnvironmentMember } from '../api'
+import type { EnvironmentMember } from '@/api/schema'
+import { adminApi, useAdminAccounts, useEnvMembers, type ManagedMember } from '../api'
 import { LevelGuideDrawer } from '../levels/LevelGuide'
 import LG from '../levels/messages.json'
-import { envRoleToLevel, normalizeEnvRole, type EnvLevelRole } from '../util'
+import { memberLevels, isMemberLevel, type MemberLevel } from '../util'
 import {
   Avatar,
   Button,
@@ -41,8 +42,6 @@ import {
 
 const M = msg.admin.env.members
 const C = msg.admin.common
-
-const LEVEL_OPTIONS: EnvLevelRole[] = ['admin', 'operator', 'viewer']
 
 // 精确成员路由。平台保留详情，环境管理级只进入目标成员区。
 export function MembersEntry({ platform }: { platform: ReactNode }) {
@@ -94,13 +93,12 @@ function MembersScope({ access }: { access: MemberAccess }) {
 async function saveLevel(
   access: MemberAccess,
   user: string,
-  role: EnvLevelRole,
+  level: MemberLevel,
   signal: AbortSignal,
 ) {
   if (!user || user === access.actor) throw new Error()
-  const result = await adminApi.setEnvMember(access.id, user, role, signal)
-  if (result?.id !== user || result.role !== role || result.level !== envRoleToLevel(role))
-    throw new Error()
+  const result = await adminApi.setEnvMember(access.id, user, level, signal)
+  if (result?.id !== user || result.level !== level) throw new Error()
   return result
 }
 
@@ -109,7 +107,7 @@ function Members({ access }: { access: MemberAccess }) {
   const members = useEnvMembers(access.id, access.key, access.allowed)
   const [q, setQ] = useState('')
   const [adding, setAdding] = useState(false)
-  const [editing, setEditing] = useState<EnvironmentMember | null>(null)
+  const [editing, setEditing] = useState<ManagedMember | null>(null)
   const [guide, setGuide] = useState(false)
 
   const rows = useMemo(() => {
@@ -140,7 +138,7 @@ function Members({ access }: { access: MemberAccess }) {
   if (!members.isSuccess || members.isFetching) return <Loading />
   const canWrite = access.write && !remove.busy
 
-  async function askRemove(member: EnvironmentMember) {
+  async function askRemove(member: ManagedMember) {
     const ok = await confirm({
       title: M.removeTitle(member.name),
       content: M.removeDesc,
@@ -150,7 +148,7 @@ function Members({ access }: { access: MemberAccess }) {
     if (ok) void remove.run(member.id)
   }
 
-  const columns: Column<EnvironmentMember>[] = [
+  const columns: Column<ManagedMember>[] = [
     {
       key: 'name',
       title: M.cols.name,
@@ -165,11 +163,7 @@ function Members({ access }: { access: MemberAccess }) {
       key: 'level',
       title: M.cols.level,
       width: 120,
-      render: (_, r) => (
-        <Tag hue={hueOf('level', normalizeEnvRole(r.role, r.level))}>
-          {labelOf(C.levels, normalizeEnvRole(r.role, r.level), 'admin.envLevel')}
-        </Tag>
-      ),
+      render: (_, r) => <Tag hue={hueOf('level', r.level)}>{msg.common.envLevels[r.level]}</Tag>,
     },
     {
       key: 'status',
@@ -227,7 +221,7 @@ function Members({ access }: { access: MemberAccess }) {
 
   return (
     <>
-      <DataTable<EnvironmentMember>
+      <DataTable<ManagedMember>
         id="admin.members"
         notice={remove.error && <Notice type="error">{remove.error}</Notice>}
         toolbar={{
@@ -295,7 +289,7 @@ function AddMemberDrawer({
   const [selectedUserId, setSelectedUserId] = useState<string>('')
   const [lookupInput, setLookupInput] = useState('')
   const [foundMember, setFoundMember] = useState<EnvironmentMember | null>(null)
-  const [role, setRole] = useState<EnvLevelRole>('operator')
+  const [level, setLevel] = useState<MemberLevel>('operate')
 
   const lookup = useMemberRequest(
     access,
@@ -319,7 +313,7 @@ function AddMemberDrawer({
 
   const save = useMemberRequest(
     access,
-    (_: void, signal) => saveLevel(access, selectedUserId, role, signal),
+    (_: void, signal) => saveLevel(access, selectedUserId, level, signal),
     onSaved,
   )
   function search() {
@@ -340,7 +334,7 @@ function AddMemberDrawer({
   return (
     <FormDrawer
       open
-      dirty={!!selectedUserId || !!lookupInput || role !== 'operator'}
+      dirty={!!selectedUserId || !!lookupInput || level !== 'operate'}
       size={480}
       title={M.addTitle}
       submitText={C.save}
@@ -392,7 +386,7 @@ function AddMemberDrawer({
           </Form.Item>
         )}
         <Form.Item label={M.levelLabel} required>
-          <LevelRadios disabled={save.busy} value={role} onChange={setRole} />
+          <LevelRadios disabled={save.busy} value={level} onChange={setLevel} />
         </Form.Item>
       </Form>
     </FormDrawer>
@@ -405,8 +399,8 @@ function LevelRadios({
   onChange,
   disabled,
 }: {
-  value: EnvLevelRole
-  onChange: (role: EnvLevelRole) => void
+  value: MemberLevel
+  onChange: (level: MemberLevel) => void
   disabled: boolean
 }) {
   return (
@@ -414,11 +408,13 @@ function LevelRadios({
       vertical
       disabled={disabled}
       value={value}
-      onChange={(next) => onChange(next as EnvLevelRole)}
+      onChange={(next) => {
+        if (isMemberLevel(next)) onChange(next)
+      }}
     >
-      {LEVEL_OPTIONS.map((lv) => (
+      {memberLevels.map((lv) => (
         <Radio key={lv} value={lv}>
-          <span className="font-semibold">{C.levels[lv]}</span>
+          <span className="font-semibold">{msg.common.envLevels[lv]}</span>
           <div>
             <Hint>{C.levelHints[lv]}</Hint>
           </div>
@@ -436,13 +432,13 @@ function AdjustLevelModal({
 }: {
   access: MemberAccess
   onSaved: () => void
-  member: EnvironmentMember
+  member: ManagedMember
   onClose: () => void
 }) {
-  const [role, setRole] = useState<EnvLevelRole>(normalizeEnvRole(member.role, member.level))
+  const [level, setLevel] = useState<MemberLevel>(member.level)
   const save = useMemberRequest(
     access,
-    (_: void, signal) => saveLevel(access, member.id, role, signal),
+    (_: void, signal) => saveLevel(access, member.id, level, signal),
     onSaved,
   )
 
@@ -457,7 +453,7 @@ function AdjustLevelModal({
       onSubmit={() => void save.run()}
     >
       {!!save.error && <Notice type="error">{save.error}</Notice>}
-      <LevelRadios disabled={save.busy} value={role} onChange={setRole} />
+      <LevelRadios disabled={save.busy} value={level} onChange={setLevel} />
     </FormModal>
   )
 }

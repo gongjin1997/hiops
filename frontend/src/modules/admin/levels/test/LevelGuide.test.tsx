@@ -15,7 +15,6 @@ const member = {
   id: 'other',
   username: 'other',
   name: '甲成员',
-  role: 'viewer',
   level: 'read',
   status: 'active',
 }

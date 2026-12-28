@@ -69,11 +69,11 @@ function mountAccount(path: string, handler: FetchHandler) {
 describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
   it('基本资料列出能进入的环境、类型和我的级别，不重复左栏的姓名和登录名', async () => {
     mountAccount('/account/profile', () =>
-      Response.json([{ id: 'lab', name: '实施验证', class: 'production', role: 'operator' }]),
+      Response.json([{ id: 'lab', name: '实施验证', class: 'production', level: 'operate' }]),
     )
     const row = (await screen.findByText('实施验证')).closest('tr')!
     expect(within(row).getByText(msg.shell.envClass.production)).toBeTruthy()
-    expect(within(row).getByText(msg.account.level.operator)).toBeTruthy()
+    expect(within(row).getByText(msg.common.envLevels.operate)).toBeTruthy()
     expect(screen.getAllByText('member_a')).toHaveLength(1)
   })
 
@@ -88,7 +88,7 @@ describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
             { status: 503 },
           )
         }
-        return Response.json([{ id: 'lab', name: '实施验证', role: 'operator' }])
+        return Response.json([{ id: 'lab', name: '实施验证', level: 'operate' }])
       }
       return Response.json({ items: [] })
     })

@@ -21,7 +21,7 @@ import (
 type EnvironmentView struct {
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
-	Role                string `json:"role"`
+	Level               string `json:"level,omitempty" enum:"manage,operate,read"`
 	Class               string `json:"class"`
 	MaintenanceReadOnly bool   `json:"maintenanceReadOnly"`
 	Selected            bool   `json:"selected"`
@@ -68,22 +68,12 @@ type EnvSystemUpdateRequest struct {
 
 // EnvMemberSetRequest is the request payload for PUT /api/v1/system/environments/{environment}/members/{user}.
 type EnvMemberSetRequest struct {
-	Role  string `json:"role,omitempty" label:"兼容成员角色" enum:"admin,operator,viewer,auditor"`
-	Level string `json:"level,omitempty" label:"成员权限级别" enum:"manage,operate,read"`
-}
-
-type EnvironmentMember struct {
-	ID       string `json:"id"`
-	Username string `json:"username"`
-	Name     string `json:"name"`
-	Role     string `json:"role,omitempty"`
-	Level    string `json:"level,omitempty"`
-	Status   string `json:"status"`
+	Level string `json:"level" label:"成员权限级别" required:"true" enum:"manage,operate,read"`
 }
 
 const environmentColumns = `p.id,p.name,p.environment_class,p.maintenance_readonly`
 
-const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is_admin THEN 'admin' ELSE m.role END AS role
+const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is_admin THEN 'manage' ELSE m.level END AS level
  FROM env_environments p
  JOIN iam_users u ON u.id=$1 AND ` + iam.ActiveLocalAccount + `
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=u.id
@@ -92,7 +82,7 @@ const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is
  WHERE p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
-const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.role,''),p.environment_description,p.environment_revision,p.local_deployment_parameters,COALESCE(NULLIF(p.stage_root,''),'` + DefaultStageRoot + `')`
+const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.level,''),p.environment_description,p.environment_revision,p.local_deployment_parameters,COALESCE(NULLIF(p.stage_root,''),'` + DefaultStageRoot + `')`
 
 const grantableLocalAccount = `(` + iam.ActiveLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
@@ -112,9 +102,9 @@ func (s *Service) RegisterSystemEnvironments(mux *http.ServeMux) {
 		Deleted bool   `json:"deleted"`
 		Id      string `json:"id"`
 	}{}, Permission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopePlatform, Summary: "删除系统环境（标记删除，数据保留；安装时创建的环境和还有执行没结束的环境不能删）"}, s.deleteSystemEnvironment)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{environment}/members", Response: []EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "查询指定系统环境的成员列表"}, s.readSystemEnvironmentMembers)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{environment}/members/lookup", Response: EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "按登录名查找可授权的环境成员账号"}, s.lookupSystemEnvironmentMember)
-	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{environment}/members/{user}", Response: EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "设置指定系统环境的成员权限级别", Request: EnvMemberSetRequest{}, DuringMaintenance: []string{"*"}}, s.writeSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{environment}/members", Response: []iam.EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "查询指定系统环境的成员列表"}, s.readSystemEnvironmentMembers)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "GET", Pattern: system + "/{environment}/members/lookup", Response: iam.EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "按登录名查找可授权的环境成员账号"}, s.lookupSystemEnvironmentMember)
+	s.registerDeclared(mux, httpx.RouteSpec{Method: "PUT", Pattern: system + "/{environment}/members/{user}", Response: iam.EnvironmentMember{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "设置指定系统环境的成员权限级别", Request: EnvMemberSetRequest{}, DuringMaintenance: []string{"*"}}, s.writeSystemEnvironmentMember)
 	s.registerDeclared(mux, httpx.RouteSpec{Method: "DELETE", Pattern: system + "/{environment}/members/{user}", Response: struct {
 		Ok bool `json:"ok"`
 	}{}, Permission: perm.PermEnvMemberWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "移除指定系统环境的成员权限", DuringMaintenance: []string{"*"}}, s.writeSystemEnvironmentMember)
@@ -129,13 +119,13 @@ func environmentSessionKey(r *http.Request) string {
 
 func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
 	var v EnvironmentView
-	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Role)
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Level)
 	return v, err
 }
 
 func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
 	var v SystemEnvironmentView
-	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Role, &v.Description, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
+	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Level, &v.Description, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
 	if strings.TrimSpace(v.StageRoot) == "" {
 		v.StageRoot = DefaultStageRoot
 	}
@@ -204,7 +194,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	row := tx.QueryRowContext(ctx, `SELECT `+environmentColumns+`,CASE WHEN u.is_admin THEN 'admin' ELSE m.role END AS role
+	row := tx.QueryRowContext(ctx, `SELECT `+environmentColumns+`,CASE WHEN u.is_admin THEN 'manage' ELSE m.level END AS level
  FROM env_environments p
  JOIN iam_users u ON u.id=$2 AND `+iam.ActiveLocalAccount+`
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=u.id
@@ -365,7 +355,7 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	in := EnvSystemUpdateRequest(rawIn)
-	v := SystemEnvironmentView{EnvironmentView: EnvironmentView{ID: store.UID(), Class: "custom", Role: "admin"}, Revision: 1}
+	v := SystemEnvironmentView{EnvironmentView: EnvironmentView{ID: store.UID(), Class: "custom", Level: perm.MemberLevelManage}, Revision: 1}
 	if err := in.apply(&v); err != nil {
 		if fe, ok := httpx.AsFieldErrors(err); ok {
 			httpx.FailFields(w, fe.List())
@@ -579,27 +569,7 @@ func (s *Service) readSystemEnvironmentMembers(w http.ResponseWriter, r *http.Re
 	if !s.readEnvironmentAdministrator(w, r) {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT u.id,u.username,u.name,m.role,m.level,u.account_status
- FROM iam_memberships m JOIN iam_users u ON u.id=m.user_id WHERE m.environment_id=$1 ORDER BY u.username`, r.PathValue("environment"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := []EnvironmentMember{}
-	for rows.Next() {
-		var member EnvironmentMember
-		if err = rows.Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Level, &member.Status); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		out = append(out, member)
-	}
-	if err = rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, out)
+	s.IAM.ListEnvironmentMembers(w, r, true)
 }
 
 func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.Request) {
@@ -611,7 +581,7 @@ func (s *Service) lookupSystemEnvironmentMember(w http.ResponseWriter, r *http.R
 		httpx.FailField(w, "username", "请输入完整登录名")
 		return
 	}
-	var member EnvironmentMember
+	var member iam.EnvironmentMember
 	err := s.DB.QueryRowContext(r.Context(), `SELECT u.id,u.username,u.name,u.account_status
  FROM iam_users u WHERE u.username=$1 AND `+grantableLocalAccount, username).
 		Scan(&member.ID, &member.Username, &member.Name, &member.Status)
@@ -638,17 +608,12 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		if !httpx.DecodeLimit(w, r, &in, 4<<10) {
 			return
 		}
-		rawLevel := strings.TrimSpace(in.Level)
-		if rawLevel == "" {
-			rawLevel = strings.TrimSpace(in.Role)
-		}
 		var valid bool
-		targetLevel, valid = perm.LegacyRoleToLevel(rawLevel)
+		targetLevel, valid = perm.ParseMemberLevel(in.Level)
 		if !valid {
 			httpx.FailField(w, "level", "环境成员级别无效（仅支持 manage/operate/read）")
 			return
 		}
-		in.Role = perm.LevelToLegacyRole(targetLevel)
 		in.Level = targetLevel.String()
 	}
 	environment, target := r.PathValue("environment"), r.PathValue("user")
@@ -689,12 +654,12 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		httpx.Fail(w, 409, "自己的环境权限需要由其他授权管理员调整")
 		return
 	}
-	var member EnvironmentMember
+	var member iam.EnvironmentMember
 	var grantable bool
-	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.role,''),COALESCE(m.level,''),u.account_status,`+grantableLocalAccount+`
+	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username,u.name,COALESCE(m.level,''),u.account_status,`+grantableLocalAccount+`
  FROM iam_users u LEFT JOIN iam_memberships m ON m.user_id=u.id AND m.environment_id=$1
  WHERE u.id=$2 AND u.id<>'demo-user' FOR SHARE OF u`, environment, target).
-		Scan(&member.ID, &member.Username, &member.Name, &member.Role, &member.Level, &member.Status, &grantable)
+		Scan(&member.ID, &member.Username, &member.Name, &member.Level, &member.Status, &grantable)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "本地账号不存在")
 		return
@@ -703,7 +668,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		httpx.InternalError(w, err)
 		return
 	}
-	if remove && member.Role == "" {
+	if remove && member.Level == "" {
 		httpx.Fail(w, 404, "环境成员不存在")
 		return
 	}
@@ -711,7 +676,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		httpx.Fail(w, 409, "此账号当前不可授权")
 		return
 	}
-	if member.Role == "admin" && in.Role != "admin" {
+	if member.Level == perm.MemberLevelManage && targetLevel != perm.LevelManage {
 		var another bool
 		err = tx.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM iam_memberships m
@@ -734,16 +699,14 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		if err == nil {
 			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.remove", member.Username)
 		}
-	} else if member.Role != in.Role || member.Level != in.Level {
-		prevRole := member.Role
+	} else if member.Level != in.Level {
 		err = iam.SetUserEnvLevelTx(ctx, tx, environment, target, targetLevel)
-		if err == nil && prevRole != "" {
+		if err == nil && member.Level != "" {
 			err = iam.RevokeOtherSessionsTx(ctx, tx, target)
 		}
 		if err == nil {
 			err = auditpkg.Record(ctx, tx, environment, actor.ID, "environment.member.set", member.Username+" / "+in.Level)
 		}
-		member.Role = in.Role
 		member.Level = in.Level
 	}
 	if err == nil {

@@ -1176,8 +1176,8 @@ func TestSystemMemberLevelRecoveryPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 	env := createProjectionEnvironment(t, h, admin, "成员级别验收")
-	target := grantProjectionUser(t, h, admin, env, "level-member", "viewer")
-	manager := grantProjectionUser(t, h, admin, env, "level-manager", "admin")
+	target := grantProjectionUser(t, h, admin, env, "level-member", "read")
+	manager := grantProjectionUser(t, h, admin, env, "level-manager", "manage")
 	editor := loginProjectionUser(t, h, manager.Username)
 	user := loginProjectionUser(t, h, target.Username)
 	members := "/api/v1/system/environments/" + env + "/members"
@@ -1320,8 +1320,8 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 		first := client()
 		do(first, "POST", "/login", map[string]string{"username": username, "password": temporary}, 200)
 		do(first, "POST", "/me/password", map[string]string{"current": temporary, "new": password}, 200)
-	}, "main", "reader", "Reader", "reader-test-1298374", "viewer")
-	readerRolePath := "/system/environments/main/members/" + readerID
+	}, "main", "reader", "Reader", "reader-test-1298374", "read")
+	readerLevelPath := "/system/environments/main/members/" + readerID
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "GET", "/environments/main/configs", nil, 200)
 	do(b, "POST", "/environments/main/configs", map[string]string{}, 403)
@@ -1333,7 +1333,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(a, "PATCH", "/accounts/"+readerID, map[string]bool{"isAdmin": false}, 200)
 	do(b, "GET", "/accounts", nil, 403)
 	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 404)
-	do(a, "PUT", readerRolePath, map[string]string{"role": "operator"}, 200)
+	do(a, "PUT", readerLevelPath, map[string]string{"level": "operate"}, 200)
 	do(b, "POST", "/environments/main/configs", map[string]string{"name": "feature", "content": "{}"}, 201)
 	c := client()
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
@@ -1346,8 +1346,8 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	do(c, "GET", "/environments/main/configs", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "Reader-Next-Pass-01"}, 200)
-	do(a, "PUT", readerRolePath, map[string]string{"role": "admin"}, 200)
-	do(b, "PUT", "/system/environments/main/members/unregistered", map[string]string{"role": "viewer"}, 404)
+	do(a, "PUT", readerLevelPath, map[string]string{"level": "manage"}, 200)
+	do(b, "PUT", "/system/environments/main/members/unregistered", map[string]string{"level": "read"}, 404)
 }
 
 func TestNativeAccountLifecycle(t *testing.T) {
@@ -1594,8 +1594,8 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 		"username": "pat-op", "name": "令牌操作员",
 	}, adminSess, adminCSRF, 201, &opUser)
 	setFirstPassword(t, h, "pat-op", opUser.TemporaryPassword, "PatOpPass!2026")
-	callCookie("PUT", "/api/v1/system/environments/main/members/"+opUser.Account.ID, map[string]string{"role": "operator"}, adminSess, adminCSRF, 200, nil)
-	callCookie("PUT", "/api/v1/system/environments/"+env2.ID+"/members/"+opUser.Account.ID, map[string]string{"role": "operator"}, adminSess, adminCSRF, 200, nil)
+	callCookie("PUT", "/api/v1/system/environments/main/members/"+opUser.Account.ID, map[string]string{"level": "operate"}, adminSess, adminCSRF, 200, nil)
+	callCookie("PUT", "/api/v1/system/environments/"+env2.ID+"/members/"+opUser.Account.ID, map[string]string{"level": "operate"}, adminSess, adminCSRF, 200, nil)
 	opSess, opCSRF := loginWithCSRF("pat-op", "PatOpPass!2026")
 
 	// 1. Expiry mandatory & <= 365 days; personal tokens inherit owner permissions without narrowing (任务书 2.2 / Z3).
@@ -2371,7 +2371,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	// revoke via DELETE /members -> BOTH /api/v1 and legacy operator endpoints must reject, and iam_memberships returns 0 rows.
 	u1ID, u1Pass := provisionUser("ss-user1", false)
 	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+u1ID, map[string]string{
-		"role": "operator",
+		"level": "operate",
 	}, adminCookie, 200, nil)
 	u1Cookie := loginAs("ss-user1", u1Pass)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/overview", nil, u1Cookie, 200, nil)
@@ -2426,9 +2426,9 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "PUT", "/api/v1/system/environments/main/members/"+u3ID, map[string]string{
 		"level": "operate",
 	}, adminCookie, 200, nil)
-	var u3ViewRole, u3ViewLevel string
-	if err := db.QueryRow(`SELECT role, level FROM iam_memberships WHERE environment_id='main' AND user_id=$1`, u3ID).Scan(&u3ViewRole, &u3ViewLevel); err != nil || u3ViewRole != "operator" || u3ViewLevel != "operate" {
-		t.Fatalf("expected iam_memberships role=operator level=operate, got %q/%q (err=%v)", u3ViewRole, u3ViewLevel, err)
+	var currentLevel string
+	if err := db.QueryRow(`SELECT level FROM iam_memberships WHERE environment_id='main' AND user_id=$1`, u3ID).Scan(&currentLevel); err != nil || currentLevel != "operate" {
+		t.Fatalf("expected operate membership, got %q (err=%v)", currentLevel, err)
 	}
 	u3Cookie := loginAs("ss-user3", u3Pass)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/ops/scripts", map[string]any{
@@ -2440,9 +2440,8 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	identityRequest(t, h, "POST", "/api/v1/system/environments", map[string]string{
 		"name": "新业务环境", "class": "staging",
 	}, adminCookie, 201, &createdEnv)
-	var envCreatorRole string
-	if err := db.QueryRow(`SELECT role FROM iam_memberships WHERE environment_id=$1 AND user_id='initial-admin'`, createdEnv.ID).Scan(&envCreatorRole); err != nil || envCreatorRole != "admin" {
-		t.Fatalf("expected env creator admin binding, got %q (err=%v)", envCreatorRole, err)
+	if err := db.QueryRow(`SELECT level FROM iam_memberships WHERE environment_id=$1 AND user_id='initial-admin'`, createdEnv.ID).Scan(&currentLevel); err != nil || currentLevel != "manage" {
+		t.Fatalf("expected creator manage membership, got %q (err=%v)", currentLevel, err)
 	}
 	u4ID, u4Pass := provisionUser("ss-padmin", true)
 	u4Cookie := loginAs("ss-padmin", u4Pass)

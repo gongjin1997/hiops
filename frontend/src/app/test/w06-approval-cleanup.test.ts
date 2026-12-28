@@ -1,7 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { envRoleToLevel, normalizeEnvRole } from '@/modules/admin/util'
 import { productionConfirmMeta } from '@/lib/env'
 
 function collectFiles(dir: string, match: (path: string) => boolean, skipI18n = true): string[] {
@@ -77,7 +76,7 @@ describe('W06 & Z6 前端审批清理与生产执行确认', () => {
         id: 'env-prod',
         name: '华东生产',
         class: 'production',
-        role: 'operator',
+        level: 'operate',
         maintenanceReadOnly: false,
         selected: true,
       },
@@ -95,7 +94,7 @@ describe('W06 & Z6 前端审批清理与生产执行确认', () => {
         id: 'env-stg',
         name: '预发布',
         class: 'staging',
-        role: 'operator',
+        level: 'operate',
         maintenanceReadOnly: false,
         selected: false,
       },
@@ -104,19 +103,6 @@ describe('W06 & Z6 前端审批清理与生产执行确认', () => {
     expect(staging.isProd).toBe(false)
     expect(staging.confirmEnvironment).toBeUndefined()
     expect(staging.confirmProps).toEqual({})
-  })
-
-  it('环境成员三级角色与后端 level 双向映射正确', () => {
-    expect(normalizeEnvRole('admin')).toBe('admin')
-    expect(normalizeEnvRole('manage')).toBe('admin')
-    expect(normalizeEnvRole(undefined, 'manage')).toBe('admin')
-    expect(normalizeEnvRole('operator')).toBe('operator')
-    expect(normalizeEnvRole(undefined, 'operate')).toBe('operator')
-    expect(normalizeEnvRole('viewer')).toBe('viewer')
-    expect(normalizeEnvRole(undefined, 'read')).toBe('viewer')
-    expect(envRoleToLevel('admin')).toBe('manage')
-    expect(envRoleToLevel('operator')).toBe('operate')
-    expect(envRoleToLevel('viewer')).toBe('read')
   })
 
   it('应用部署、监控检查与运维作业全部文案统一登记语义，不再回退批准或审批旧称', () => {

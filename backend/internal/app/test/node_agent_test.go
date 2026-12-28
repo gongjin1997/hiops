@@ -208,7 +208,7 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 		})
 	}
 	awaitCandidate("1.0.0")
-	viewer := grantProjectionUser(t, router, admin, "main", "provision-viewer", "viewer")
+	viewer := grantProjectionUser(t, router, admin, "main", "provision-viewer", "read")
 	observer := loginProjectionUser(t, router, viewer.Username)
 	// Exercise permission, target identity and candidate selection on the current API.
 	const provision = testNativeAPI + "/environments/main/nodes/provision-fixture/provision"
@@ -601,11 +601,11 @@ const testInstalledServices = testNativeAPI + "/environments/main/host-services"
 func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-	grantProjectionUser(t, h, admin, "main", "service-viewer", "viewer")
+	grantProjectionUser(t, h, admin, "main", "service-viewer", "read")
 	viewer := loginProjectionUser(t, h, "service-viewer")
-	grantProjectionUser(t, h, admin, "main", "service-operator", "operator")
+	grantProjectionUser(t, h, admin, "main", "service-operator", "operate")
 	operator := loginProjectionUser(t, h, "service-operator")
-	delegated := grantProjectionUser(t, h, admin, "main", "service-admin", "admin")
+	delegated := grantProjectionUser(t, h, admin, "main", "service-admin", "manage")
 	delegate := loginProjectionUser(t, h, delegated.Username)
 	foreign := createProjectionEnvironment(t, h, admin, "主机服务隔离环境")
 
@@ -888,13 +888,13 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 
 	input.Action = "stop"
 	memberPath := testSystemEnvironments + "/main/members/" + delegated.ID
-	revoke := func(role string) {
+	revoke := func(level string) {
 		t.Helper()
-		identityRequest(t, h, "PUT", memberPath, map[string]string{"role": role}, admin, 200, nil)
+		identityRequest(t, h, "PUT", memberPath, map[string]string{"level": level}, admin, 200, nil)
 	}
 	revokedBeforeClaim := operationID(request(servicePath, "revoked-queued", input, delegate))
-	revoke("viewer")
-	revoke("admin")
+	revoke("read")
+	revoke("manage")
 	if claim(host, agentproto.InstalledServicesClaimPath) != nil {
 		t.Fatal("re-granted account revived a queued operation after revocation")
 	}
@@ -904,7 +904,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	if current == nil || current.ID != revokedAfterClaim {
 		t.Fatalf("authorized stop operation was not leased: %+v", current)
 	}
-	revoke("viewer")
+	revoke("read")
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "inactive", Health: "not-running"}, 409)
 	expectEnrollmentCode(t, request(servicePath, "while-may-still-be-running", input, admin), 409)
 	exec("UPDATE node_service_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", revokedAfterClaim)
@@ -991,7 +991,7 @@ func assertEnrollmentNodeState(t *testing.T, db *sql.DB, node, digest string, on
 func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
 	input := nodeEnrollmentInput{Name: "lan-node", Address: "192.0.2.81"}
-	member := grantProjectionUser(t, h, admin, "main", "enrollment-operator", "operator")
+	member := grantProjectionUser(t, h, admin, "main", "enrollment-operator", "operate")
 	operator := loginProjectionUser(t, h, member.Username)
 	identityRequest(t, h, "POST", enrollmentTestPath, input, nil, 401, nil)
 	identityRequest(t, h, "POST", enrollmentTestPath, input, operator, 403, nil)
@@ -1074,7 +1074,7 @@ func TestExistingHostNativeEnrollmentPostgres(t *testing.T) {
 
 func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	s, h, admin, digest := enrollmentFixture(t)
-	requester := grantProjectionUser(t, h, admin, "main", "enrollment-issuer", "admin")
+	requester := grantProjectionUser(t, h, admin, "main", "enrollment-issuer", "manage")
 	issuer := loginProjectionUser(t, h, requester.Username)
 	issue := func(name, address string, cookie *http.Cookie) agentproto.EnrollRecord {
 		return issueEnrollmentFixture(t, h, enrollmentTestPath, cookie, nodeEnrollmentInput{Name: name, Address: address})
@@ -1118,9 +1118,9 @@ func TestHostEnrollmentRejectsChangedAuthorityAndTargetPostgres(t *testing.T) {
 	}
 	membershipChanged := issue("membership-node", "192.0.2.86", issuer)
 	claim(membershipChanged, 200)
-	identityRequest(t, h, "PUT", testSystemEnvironments+"/main/members/"+requester.ID, map[string]string{"role": "viewer"}, admin, 200, nil)
+	identityRequest(t, h, "PUT", testSystemEnvironments+"/main/members/"+requester.ID, map[string]string{"level": "read"}, admin, 200, nil)
 	observe(membershipChanged, 403)
-	identityRequest(t, h, "PUT", testSystemEnvironments+"/main/members/"+requester.ID, map[string]string{"role": "admin"}, admin, 200, nil)
+	identityRequest(t, h, "PUT", testSystemEnvironments+"/main/members/"+requester.ID, map[string]string{"level": "manage"}, admin, 200, nil)
 	claim(membershipChanged, 403)
 	observe(membershipChanged, 403)
 	assertEnrollmentNodeState(t, s.DB, membershipChanged.NodeID, "", false)
@@ -1342,7 +1342,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	if _, matched, err := queueByID("stop", "node-a"); err != nil || !matched {
 		t.Fatalf("new request for updated registration: matched=%t (%v)", matched, err)
 	}
-	setTestEnvRole(t, db, "managed", "actor", "viewer")
+	setTestEnvLevel(t, db, "managed", "actor", perm.LevelRead)
 	if out := call("node-a", agentproto.LifecycleClaimPath, "", 200); !strings.Contains(out.Body.String(), `"work":null`) {
 		t.Fatalf("revoked actor's operation was claimed: %s", out.Body)
 	}

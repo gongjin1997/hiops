@@ -811,7 +811,7 @@ func TestGatewayManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 	viewer, viewerID := loginGatewayTestUser(t, h, "gwviewer-"+store.UID()[:6])
 	outsider, _ := loginGatewayTestUser(t, h, "gwout-"+store.UID()[:6])
 	h.API(http.MethodPut, "/api/v1/system/environments/"+h.EnvID+"/members/"+viewerID, map[string]string{
-		"role": "viewer",
+		"level": "read",
 	}, http.StatusOK, nil)
 
 	unauth := *h

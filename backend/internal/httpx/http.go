@@ -26,12 +26,11 @@ const (
 // ProjectAuth checks the minimum level in the requested environment.
 type ProjectAuth func(http.ResponseWriter, *http.Request, perm.Level) (Actor, bool)
 
-// Actor represents an authenticated platform principal and optional environment role.
+// Actor represents an authenticated platform principal.
 type Actor struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Username    string `json:"username"`
-	Role        string `json:"role,omitempty"`
 	IsAdmin     bool   `json:"isAdmin"`
 	SubjectType string `json:"subjectType,omitempty"`
 }

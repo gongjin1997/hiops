@@ -59,7 +59,7 @@ func refSetup(t *testing.T) *refFixture {
 	f.db.SetMaxOpenConns(1)
 	sqlSeed(t, f.db, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES
         ('reader','reader','reader','x',false),('reader2','reader2','reader2','x',false),('admin','admin','admin','x',true);
-      INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES ('main','reader','viewer','read'),('main','reader2','viewer','read'),('foreign','reader','viewer','read')`)
+      INSERT INTO iam_memberships(environment_id,user_id,level) VALUES ('main','reader','read'),('main','reader2','read'),('foreign','reader','read')`)
 	refSeed(t, f.db)
 	api.NewService(api.Options{ControlDB: f.db, Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {

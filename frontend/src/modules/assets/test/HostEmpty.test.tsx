@@ -10,8 +10,8 @@ import { SessionEnvironmentSelection } from '@/lib/env/selection'
 import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
 
-const main = { id: 'a', name: '甲环境', class: 'production', role: 'viewer' }
-const other = { id: 'b', name: '乙环境', class: 'development', role: 'viewer' }
+const main = { id: 'a', name: '甲环境', class: 'production', level: 'read' }
+const other = { id: 'b', name: '乙环境', class: 'development', level: 'read' }
 const empty = () => Response.json({ items: [] })
 const action = () => screen.queryByRole('button', { name: '切换环境' })
 

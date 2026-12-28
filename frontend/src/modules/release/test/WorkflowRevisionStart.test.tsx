@@ -148,7 +148,7 @@ function mountWorkflows(
     permissions: PERMS,
     envPermissions: PERMS,
   })
-  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', role: 'operate' }])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', level: 'operate' }])
   const router = createMemoryRouter(
     [
       { path: '/console/env/:env/release/workflows', element: <WorkflowsPage /> },

@@ -1,20 +1,8 @@
-// 系统管理分组纯辅助函数：级别映射、账号状态、令牌健康度、文件大小格式化与文本行解析。
-
-/** 将后端环境角色/级别（admin/manage、operator/operate、viewer/read）归入三档环境级别（DESIGN.md「权限在界面上的表现」）。 */
-export type EnvLevelRole = 'admin' | 'operator' | 'viewer'
-export type EnvLevelCode = 'manage' | 'operate' | 'read'
-
-export function normalizeEnvRole(role?: string, level?: string): EnvLevelRole {
-  const v = (level || role || '').trim().toLowerCase()
-  if (v === 'admin' || v === 'manage') return 'admin'
-  if (v === 'operator' || v === 'operate') return 'operator'
-  return 'viewer'
-}
-
-export function envRoleToLevel(role: EnvLevelRole): EnvLevelCode {
-  if (role === 'admin') return 'manage'
-  if (role === 'operator') return 'operate'
-  return 'read'
+import type { EnvMemberSetRequest } from '@/api/schema'
+export type MemberLevel = EnvMemberSetRequest['level']
+export const memberLevels: MemberLevel[] = ['manage', 'operate', 'read']
+export function isMemberLevel(value: unknown): value is MemberLevel {
+  return memberLevels.some((level) => level === value)
 }
 
 /** 判断账号状态要用的字段（AdminAccount 的子集）。 */

@@ -78,7 +78,7 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 			return httpx.Actor{ID: uidFull, IsAdmin: true}, true
 		},
 		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
-			return httpx.Actor{ID: uidFull, Role: "admin", IsAdmin: true}, true
+			return httpx.Actor{ID: uidFull, IsAdmin: true}, true
 		},
 	}
 

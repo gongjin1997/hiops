@@ -43,16 +43,10 @@ export const admin = {
       test_failed: '测试失败',
       unconfigured: '未配置',
     } as Record<string, string>,
-    levels: {
-      admin: '管理',
-      operator: '实施',
-      viewer: '只读',
-      auditor: '只读',
-    } as Record<string, string>,
     levelHints: {
-      admin: '可管理环境设置与成员、查看审计日志并执行业务操作',
-      operator: '可执行发布、部署与运维作业，不可修改环境设置或成员',
-      viewer: '可查看环境内的业务数据，不能修改或执行操作',
+      manage: '可管理环境设置与成员、查看审计日志并执行业务操作',
+      operate: '可执行发布、部署与运维作业，不可修改环境设置或成员',
+      read: '可查看环境内的业务数据，不能修改或执行操作',
     } as Record<string, string>,
   },
   opLog: {

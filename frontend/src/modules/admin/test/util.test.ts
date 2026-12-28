@@ -1,5 +1,4 @@
 // @vitest-environment node
-// 系统管理分组纯辅助函数单测：环境三档级别映射、账号状态、令牌健康度、多行列表与字节格式化。
 import { describe, expect, it } from 'vitest'
 import { statusOf } from '@/lib/status'
 import {
@@ -7,17 +6,17 @@ import {
   accountPasswordTag,
   computeTokenHealth,
   formatBytes,
-  normalizeEnvRole,
+  isMemberLevel,
+  memberLevels,
   parseLineList,
 } from '../util'
 
 describe('系统管理辅助函数', () => {
-  it('将后端环境角色正确归入三档环境级别', () => {
-    expect(normalizeEnvRole('admin')).toBe('admin')
-    expect(normalizeEnvRole('operator')).toBe('operator')
-    expect(normalizeEnvRole('viewer')).toBe('viewer')
-    expect(normalizeEnvRole('auditor')).toBe('viewer')
-    expect(normalizeEnvRole(undefined)).toBe('viewer')
+  it('只接收环境成员接口定义的三级权限', () => {
+    expect(memberLevels).toEqual(['manage', 'operate', 'read'])
+    expect(memberLevels.every(isMemberLevel)).toBe(true)
+    for (const value of ['admin', 'operator', 'viewer', 'auditor', 'platform', '', undefined, null])
+      expect(isMemberLevel(value)).toBe(false)
   })
 
   it('账号状态：锁定期内显示已锁定，临时密码过期优先于须改密，已停用不加须改密', () => {

@@ -97,12 +97,6 @@ const (
 	// Audit permissions
 	PermAuditLogRead = "audit.log:read"
 
-	// Environment membership labels.
-	RoleEnvAdmin    = "env_admin"
-	RoleEnvOperator = "env_operator"
-	RoleEnvViewer   = "env_viewer"
-	RoleEnvAuditor  = "env_auditor"
-
 	// Scope types
 	ScopePlatform    = "platform"
 	ScopeEnvironment = "environment"

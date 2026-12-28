@@ -66,7 +66,7 @@ func reader(t *testing.T, h *sampleproduct.ClusterHarness, id, env string) *samp
 	t.Helper()
 	session := store.UID()
 	exec(t, h.DB, `INSERT INTO iam_users(id,username,name,password_hash) VALUES($1,$1,'读者','fixture')`, id)
-	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES($1,$2,'viewer','read')`, env, id)
+	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level) VALUES($1,$2,'read')`, env, id)
 	exec(t, h.DB, `INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, store.TokenDigest(session), id)
 	user := *h
 	user.AdminCookie, user.CSRFCookie = &http.Cookie{Name: httpx.SessionCookieName, Value: session}, nil
@@ -100,7 +100,7 @@ func TestListPagesPostgres(t *testing.T) {
 	}
 	seed(t, h.EnvDB())
 	exec(t, h.DB, `INSERT INTO iam_users(id,username,name,password_hash) VALUES('editor','editor-login','林小明','fixture')`)
-	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES($1,'editor','viewer','read')`, h.EnvID)
+	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level) VALUES($1,'editor','read')`, h.EnvID)
 	viewer := reader(t, h, "viewer", h.EnvID)
 	for _, tc := range []struct {
 		endpoint, prefix string
@@ -242,8 +242,8 @@ func TestMemberNamesPostgres(t *testing.T) {
  ('login','login-g',' LOGIN-G ','fixture','active'),('same','login-h','same','fixture','active'),
  ('embedded','login-i','姓名 abcdef0123456789abcdef0123456789','fixture','active'),
  ('bidi','login-j','姓名'||chr(8238),'fixture','active'),('outsider','login-k','外人','fixture','active')`)
-	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,role,level)
- SELECT CASE WHEN id='elsewhere' THEN 'main' ELSE $1 END,id,'viewer','read' FROM iam_users WHERE username LIKE 'login-%' AND id<>'outsider'`, h.EnvID)
+	exec(t, h.DB, `INSERT INTO iam_memberships(environment_id,user_id,level)
+ SELECT CASE WHEN id='elsewhere' THEN 'main' ELSE $1 END,id,'read' FROM iam_users WHERE username LIKE 'login-%' AND id<>'outsider'`, h.EnvID)
 	ids := []string{"editor", "editor", "elsewhere", "inactive", "blank", "number", "login", "same", "embedded", "bidi", "outsider", "missing", ""}
 	check := func(env, viewer, want string) {
 		t.Helper()

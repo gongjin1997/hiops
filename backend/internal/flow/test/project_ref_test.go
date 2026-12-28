@@ -97,8 +97,8 @@ func newRefFixture(t *testing.T) *refFixture {
  ('PRIVATE_SENTINEL',$1,'另一环境工程','OtherProduct','deploy','running')`, f.other)
 	f.exec(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
  DELETE FROM iam_memberships WHERE user_id='initial-admin' AND environment_id<>'main';
- INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin','operator','operate')
- ON CONFLICT(environment_id,user_id) DO UPDATE SET level='operate',role='operator'`)
+ INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','initial-admin','operate')
+ ON CONFLICT(environment_id,user_id) DO UPDATE SET level='operate'`)
 	return f
 }
 
@@ -291,10 +291,10 @@ func (f *refFixture) raceSave(label, mutation, bearer string, body refMap, want 
 func TestWorkflowDeliveryProjectAuthorityPostgres(t *testing.T) {
 	f := newRefFixture(t)
 	req := refBody("编排并发", "", 0, "current")
-	const downgrade = "UPDATE iam_memberships SET level='read',role='viewer' WHERE environment_id='main' AND user_id='initial-admin'"
+	const downgrade = "UPDATE iam_memberships SET level='read' WHERE environment_id='main' AND user_id='initial-admin'"
 	f.raceSave("membership", downgrade, "", req, 403)
 	f.save("viewer", req, 403)
-	f.exec("UPDATE iam_memberships SET level='operate',role='operator' WHERE environment_id='main' AND user_id='initial-admin'")
+	f.exec("UPDATE iam_memberships SET level='operate' WHERE environment_id='main' AND user_id='initial-admin'")
 	bearer, prefix, digest, err := token.GenerateOpaqueTokenForTest(token.PATTokenPrefix)
 	if err != nil {
 		t.Fatal("fixture")

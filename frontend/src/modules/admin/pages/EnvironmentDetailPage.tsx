@@ -28,7 +28,6 @@ import { EnvMembersSection } from '../sections/EnvMembersSection'
 import { EnvRegistrySection, EnvStorageSection } from '../sections/EnvRegistryStorageSection'
 import { EnvAppsSection } from '../sections/EnvAppsSection'
 import { MaintenanceButton } from '../sections/MaintenanceButton'
-import { normalizeEnvRole } from '../util'
 import s from '../admin.module.css'
 import {
   Button,
@@ -342,7 +341,7 @@ export function EnvironmentDetailPage({
             facts={[
               {
                 label: E.facts.myRole,
-                value: env.role ? C.levels[normalizeEnvRole(env.role)] : msg.common.empty,
+                value: env.level ? msg.common.envLevels[env.level] : msg.common.empty,
               },
               { label: E.facts.id, value: <Mono>{env.id}</Mono> },
             ]}

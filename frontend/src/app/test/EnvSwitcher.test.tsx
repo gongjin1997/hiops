@@ -11,8 +11,8 @@ import { SessionEnvironmentSelection } from '@/lib/env/selection'
 import { FormNavigation, useUnsavedGuard } from '@/kit'
 import { EnvSwitcher } from '../shell/EnvSwitcher'
 
-const current = { id: 'a', name: '甲环境', class: 'development', role: 'viewer' }
-const other = { id: 'b', name: '乙环境', class: 'staging', role: 'viewer' }
+const current = { id: 'a', name: '甲环境', class: 'development', level: 'read' }
+const other = { id: 'b', name: '乙环境', class: 'staging', level: 'read' }
 
 function TestPage({ dirty }: { dirty: boolean }) {
   const [edited, setEdited] = useState(dirty)
@@ -181,7 +181,7 @@ it('多环境搜索时空结果与输入法回车不跳转，关闭后清空检�
 
 it('加载中、失权或未知深链接环境不回显原始 32 位环境编号，展示可读“切换环境”且可合法切换', async () => {
   const rawId = 'f89aa9209cd60b70bdb773d0bd1c116c'
-  const prod = { id: 'main', name: '华东生产', class: 'production', role: 'viewer' }
+  const prod = { id: 'main', name: '华东生产', class: 'production', level: 'read' }
 
   // 1. 环境列表加载中：不回显 rawId，也不误标生产
   const pendingClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })

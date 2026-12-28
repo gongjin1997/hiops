@@ -1069,9 +1069,9 @@ func TestLedgerAccessPostgres(t *testing.T) {
 	f := setupLedger(t)
 	cursor := f.page("", allLedgerPath+"?limit=2").NextCursor
 	f.sql("UPDATE iam_users SET is_admin=false WHERE id='initial-admin'")
-	for _, grant := range [][2]string{{"admin", "manage"}, {"operator", "operate"}, {"viewer", "read"}} {
-		f.sql(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin',$1,$2)
- ON CONFLICT(environment_id,user_id) DO UPDATE SET role=excluded.role,level=excluded.level`, grant[0], grant[1])
+	for _, level := range []string{"manage", "operate", "read"} {
+		f.sql(`INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','initial-admin',$1)
+ ON CONFLICT(environment_id,user_id) DO UPDATE SET level=excluded.level`, level)
 		f.read("forbidden", allLedgerPath+"?cursor="+cursor, 403)
 		f.read("", allLedgerPath+"?envId=main", 403)
 		if p := f.page("", envLedgerPath+"?q=EdgeVersion"); len(p.Items) != 1 || p.Items[0].EnvID != "main" {
@@ -1224,12 +1224,12 @@ func TestProjectCandidatesScopePostgres(t *testing.T) {
 	f.read("", candidatesPath+"?q=%00", 400)
 	f.read("", candidatesPath+"?q=x&q=y", 400)
 	f.sql(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
- INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','initial-admin','viewer','read') ON CONFLICT(environment_id,user_id) DO UPDATE SET role='viewer',level='read'`)
+ INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','initial-admin','read') ON CONFLICT(environment_id,user_id) DO UPDATE SET level='read'`)
 	f.read("", candidatesPath+"?cursor="+c, 200)
 	f.sql("DELETE FROM iam_memberships WHERE user_id='initial-admin' AND environment_id=$1", f.other)
 	f.read("", other, 404)
 	f.sql(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('reader2','reader2','reader2','fixture');
- INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','reader2','viewer','read');
+ INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','reader2','read');
  UPDATE iam_sessions SET user_id='reader2' WHERE user_id='initial-admin'`)
 	f.read("switched", candidatesPath+"?cursor="+c, 400)
 	next := f.candidates("", candidatesPath+"?limit=1").NextCursor
@@ -1238,7 +1238,7 @@ func TestProjectCandidatesScopePostgres(t *testing.T) {
 	}
 	f.sql("DELETE FROM iam_memberships WHERE user_id='reader2'")
 	f.read("revoked", candidatesPath+"?cursor="+next, 404)
-	f.sql(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','reader2','viewer','read')`)
+	f.sql(`INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','reader2','read')`)
 	f.read("", candidatesPath+"?cursor="+next, 200)
 	f.sql("ALTER TABLE delivery_v2_projects RENAME TO unavailable_projects")
 	f.read("failure", candidatesPath, 500)

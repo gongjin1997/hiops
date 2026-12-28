@@ -600,15 +600,15 @@ func TestPeerPermitsPermissionsEnvIsolationAndConcurrencyPG16(t *testing.T) {
 
 	// Create viewer, operator, outsider, and project-scoped admin users.
 	viewer, viewerID := loginPermitUser(t, h, "pp_view_"+store.UID()[:6])
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, viewerID), map[string]string{"role": "viewer"}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, viewerID), map[string]string{"level": "read"}, http.StatusOK, nil)
 
 	operator, opID := loginPermitUser(t, h, "pp_op_"+store.UID()[:6])
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, opID), map[string]string{"role": "operator"}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, opID), map[string]string{"level": "operate"}, http.StatusOK, nil)
 
 	outsider, _ := loginPermitUser(t, h, "pp_out_"+store.UID()[:6])
 
 	projAdmin, adminID := loginPermitUser(t, h, "pp_adm_"+store.UID()[:6])
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, adminID), map[string]string{"role": "admin"}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envA, adminID), map[string]string{"level": "manage"}, http.StatusOK, nil)
 
 	validBody := `{"targetNode":"node-a2","port":8443}`
 	invalidBody := `{}`

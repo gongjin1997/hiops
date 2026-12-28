@@ -385,7 +385,7 @@ func TestP605VersionDistributionMixedEmptyDeletedEnvAndPermsPostgres(t *testing.
  VALUES('u-reader','p605-reader','只读成员','unused',false,'active',false)`); err != nil {
 		t.Fatalf("seed reader user failed: %T", err)
 	}
-	if _, err := db.Exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','u-reader','viewer','read')`); err != nil {
+	if _, err := db.Exec(`INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','u-reader','read')`); err != nil {
 		t.Fatalf("seed membership failed: %T", err)
 	}
 	readerCookie := p605NewSession(t, srv, "u-reader")

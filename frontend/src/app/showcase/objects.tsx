@@ -75,7 +75,7 @@ const CATEGORY_SAMPLES: [Category, Record<string, string>][] = [
   ['action', msg.delivery.scenario],
   ['execution', msg.ops.execType],
   ['method', { GET: 'GET', POST: 'POST', PUT: 'PUT', PATCH: 'PATCH', DELETE: 'DELETE' }],
-  ['level', msg.admin.common.levels],
+  ['level', msg.common.envLevels],
 ]
 
 export function CategorySamples() {

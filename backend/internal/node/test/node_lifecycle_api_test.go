@@ -27,15 +27,15 @@ func seedLifecycleNode(t *testing.T, h *sampleproduct.ClusterHarness, id, addres
 }
 
 // lifecycleMember 新建一个账号、按角色加入环境并登录，返回用它的会话发请求的副本。
-func lifecycleMember(t *testing.T, h *sampleproduct.ClusterHarness, role string) *sampleproduct.ClusterHarness {
+func lifecycleMember(t *testing.T, h *sampleproduct.ClusterHarness, level string) *sampleproduct.ClusterHarness {
 	t.Helper()
-	username := "lc_" + role + "_" + store.UID()[:6]
+	username := "lc_" + level + "_" + store.UID()[:6]
 	var person struct {
 		Account           struct{ ID string }
 		TemporaryPassword string
 	}
 	h.API(http.MethodPost, "/api/v1/accounts", map[string]string{"username": username, "name": username}, http.StatusCreated, &person)
-	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", h.EnvID, person.Account.ID), map[string]string{"role": role}, http.StatusOK, nil)
+	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", h.EnvID, person.Account.ID), map[string]string{"level": level}, http.StatusOK, nil)
 	member := *h
 	login := func(password string) {
 		member.AdminCookie, member.CSRFCookie = nil, nil
@@ -153,7 +153,7 @@ func TestNodeLifecyclePermissionsPG16(t *testing.T) {
 	h.API(http.MethodPost, base+"/node-lifecycle", map[string]string{"nodeId": "lc-p", "action": "status"}, http.StatusAccepted, &queued)
 
 	// 只读成员能看列表和结果，不能提交。
-	viewer := lifecycleMember(t, h, "viewer")
+	viewer := lifecycleMember(t, h, "read")
 	var list node.NodeLifecycleOperationList
 	viewer.API(http.MethodGet, base+"/nodes/lc-p/lifecycle", nil, http.StatusOK, &list)
 	if len(list.Items) != 1 || list.Items[0].ID != queued.ID {
@@ -163,7 +163,7 @@ func TestNodeLifecyclePermissionsPG16(t *testing.T) {
 	viewer.API(http.MethodPost, base+"/node-lifecycle", map[string]string{"nodeId": "lc-p", "action": "status"}, http.StatusForbidden, nil)
 
 	// 操作级成员过了路由权限，但本地服务控制要环境管理员：403 并说明原因，不留记录。
-	operator := lifecycleMember(t, h, "operator")
+	operator := lifecycleMember(t, h, "operate")
 	lifecycleFailure(t, operator, map[string]string{"nodeId": "lc-p", "action": "status"}, http.StatusForbidden, "本地服务控制需要当前环境管理员权限")
 	var count int
 	if err := h.DB.QueryRow(`SELECT count(*) FROM node_service_operations WHERE environment_id=$1`, h.EnvID).Scan(&count); err != nil || count != 1 {

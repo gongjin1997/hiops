@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-const base = { description: '', role: 'admin', localDeploymentParameters: false }
+const base = { description: '', level: 'manage', localDeploymentParameters: false }
 const initial = [
   {
     ...base,

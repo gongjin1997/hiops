@@ -27,7 +27,7 @@ function renderAccount(path: string) {
     user: { id: 'u1', name: '平台管理员', username: 'admin', isAdmin: true },
     security: {},
   })
-  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', role: 'admin' }])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', level: 'manage' }])
   const router = createMemoryRouter([{ path: '/account/:section', element: <AccountPage /> }], {
     initialEntries: [path],
   })

@@ -36,7 +36,7 @@ func TestReleaseArtifactImmutableAndIsolatedPostgres(t *testing.T) {
 	})
 	envDB := mainEnvDB(t, s)
 	admin := loginProjectionUser(t, h, "admin")
-	viewer := grantProjectionUser(t, h, admin, "main", "p408-viewer", "viewer")
+	viewer := grantProjectionUser(t, h, admin, "main", "p408-viewer", "read")
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
 
 	uploadReleaseArtifact := func(envID, name, version, fileName string, content []byte) map[string]any {
@@ -354,7 +354,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 		t.Fatalf("expected PUT update to normalize 拨测标签 -> 检查标签, got %q", delivItem.Name)
 	}
 
-	viewer := grantProjectionUser(t, h, admin, "main", "dict-viewer-p406", "viewer")
+	viewer := grantProjectionUser(t, h, admin, "main", "dict-viewer-p406", "read")
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
 	identityRequest(t, h, "GET", "/api/v1/environments/main/dictionaries?namespace=platform", nil, viewerCookie, 200, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
@@ -546,13 +546,13 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 		t.Fatalf("Z7: retired service account token must be rejected with 401 (got %d: %s)", rec.Code, rec.Body.String())
 	}
 	// Issue a real user PAT for an operator and a viewer to verify external API caller auth & isolation.
-	opUser := grantProjectionUser(t, h, admin, "main", "gw-pat-op", "operator")
+	opUser := grantProjectionUser(t, h, admin, "main", "gw-pat-op", "operate")
 	opCookie := loginProjectionUser(t, h, opUser.Username)
 	var opPAT struct {
 		Token string `json:"token"`
 	}
 	identityRequest(t, h, "POST", testNativeAPI+"/me/tokens", map[string]any{"name": "gw-op-pat", "expiresInDays": 7}, opCookie, 201, &opPAT)
-	vwUser := grantProjectionUser(t, h, admin, "main", "gw-pat-vw", "viewer")
+	vwUser := grantProjectionUser(t, h, admin, "main", "gw-pat-vw", "read")
 	vwCookie := loginProjectionUser(t, h, vwUser.Username)
 	var vwPAT struct {
 		Token string `json:"token"`
@@ -756,7 +756,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 			t.Fatalf("%s app=%q, want %q: %v", test.table, app, test.app, err)
 		}
 	}
-	operator := grantProjectionUser(t, h, admin, blue, "gateway-operator", "operator")
+	operator := grantProjectionUser(t, h, admin, blue, "gateway-operator", "operate")
 	worker := loginProjectionUser(t, h, operator.Username)
 	identityRequest(t, h, "POST", gatewayPath(blue)+"/rules", rule, worker, 403, nil)
 	identityRequest(t, h, "GET", gatewayPath(green)+"/invoke/"+greenRule.ID, nil, worker, 404, nil)
@@ -800,8 +800,8 @@ func TestMasterDataStaysInItsEnvironment(t *testing.T) {
 	admin := loginProjectionUser(t, h, "admin")
 	blue := createProjectionEnvironment(t, h, admin, "CMDB 蓝环境")
 	green := createProjectionEnvironment(t, h, admin, "CMDB 绿环境")
-	operator := grantProjectionUser(t, h, admin, blue, "cmdb-push-operator", "operator")
-	viewer := grantProjectionUser(t, h, admin, blue, "cmdb-push-viewer", "viewer")
+	operator := grantProjectionUser(t, h, admin, blue, "cmdb-push-operator", "operate")
+	viewer := grantProjectionUser(t, h, admin, blue, "cmdb-push-viewer", "read")
 	workerCookie := loginProjectionUser(t, h, operator.Username)
 	viewerCookie := loginProjectionUser(t, h, viewer.Username)
 	identityRequest(t, h, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": green}, workerCookie, 404, nil)
@@ -854,7 +854,7 @@ func TestGatewayExternalCallerAuthPostgres(t *testing.T) {
 		"role": "env_operator", "scopeType": "environment",
 	}, admin, 404, nil)
 
-	opUser := grantProjectionUser(t, h, admin, "main", "gw-parity-op", "operator")
+	opUser := grantProjectionUser(t, h, admin, "main", "gw-parity-op", "operate")
 	opCookie := loginProjectionUser(t, h, opUser.Username)
 	var opPAT struct {
 		Token string `json:"token"`
@@ -1064,7 +1064,7 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	_, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	other := createProjectionEnvironment(t, h, admin, "隔离区")
-	user := grantProjectionUser(t, h, admin, "main", "tester-706", "operator")
+	user := grantProjectionUser(t, h, admin, "main", "tester-706", "operate")
 	member := loginProjectionUser(t, h, user.Username)
 	var pat struct {
 		Token string

@@ -58,34 +58,6 @@ func ParseMemberLevel(raw string) (Level, bool) {
 	}
 }
 
-// LegacyRoleToLevel maps legacy environment roles/built-in role codes and member levels to Level.
-func LegacyRoleToLevel(raw string) (Level, bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case MemberLevelManage, "admin", RoleEnvAdmin:
-		return LevelManage, true
-	case MemberLevelOperate, "operator", RoleEnvOperator:
-		return LevelOperate, true
-	case MemberLevelRead, "viewer", "auditor", RoleEnvViewer, RoleEnvAuditor:
-		return LevelRead, true
-	default:
-		return LevelNone, false
-	}
-}
-
-// LevelToLegacyRole maps an environment Level to its compatibility role label ("admin"/"operator"/"viewer").
-func LevelToLegacyRole(l Level) string {
-	switch l {
-	case LevelPlatform, LevelManage:
-		return "admin"
-	case LevelOperate:
-		return "operator"
-	case LevelRead:
-		return "viewer"
-	default:
-		return ""
-	}
-}
-
 // permissionLevels maps every code-defined permission in permissionCatalog to its required Level (任务书 2.3).
 var permissionLevels = map[string]Level{
 	// 平台（system.* 全部 12 个）

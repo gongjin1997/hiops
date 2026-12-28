@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/iam/perm"
 	"maps"
 	"slices"
 
@@ -517,7 +518,7 @@ func TestFreshInstallRowsPostgres(t *testing.T) {
 func TestNativeEnvironmentOperationAliases(t *testing.T) {
 	_, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-	reader := grantProjectionUser(t, h, admin, "main", "env-alias-reader", "viewer")
+	reader := grantProjectionUser(t, h, admin, "main", "env-alias-reader", "read")
 	viewer := loginProjectionUser(t, h, reader.Username)
 	other := createProjectionEnvironment(t, h, admin, "独立验收环境")
 	writeOperations := []struct{ method, path string }{
@@ -674,10 +675,10 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		return environment.ID
 	}
 	first, second := adminAdd("文件库第一环境"), adminAdd("文件库第二环境")
-	writerUser := grantProjectionUser(t, handler, admin, first, "files-writer", "admin")
-	operatorUser := grantProjectionUser(t, handler, admin, first, "files-operator", "operator")
+	writerUser := grantProjectionUser(t, handler, admin, first, "files-writer", "manage")
+	operatorUser := grantProjectionUser(t, handler, admin, first, "files-operator", "operate")
 	operator := loginProjectionUser(t, handler, operatorUser.Username)
-	viewerUser := grantProjectionUser(t, handler, admin, first, "files-viewer", "viewer")
+	viewerUser := grantProjectionUser(t, handler, admin, first, "files-viewer", "read")
 	writer, viewer := loginProjectionUser(t, handler, writerUser.Username), loginProjectionUser(t, handler, viewerUser.Username)
 	var session environmentView
 	identityRequest(t, handler, "POST", testNativeAPI+"/session/environment", map[string]string{"environmentId": second}, admin, 200, &session)
@@ -764,9 +765,9 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 		expect("DELETE", file, session, nil, firstVersion, "", 403)
 	}
 	for _, change := range []struct {
-		role   string
+		level  perm.Level
 		status int
-	}{{"viewer", 403}, {"operator", 403}, {"", 404}} {
+	}{{perm.LevelRead, 403}, {perm.LevelOperate, 403}, {perm.LevelNone, 404}} {
 		r, w := io.Pipe()
 		started := make(chan struct{})
 		blocked := &pausedDeliveryReader{Reader: r, started: started}
@@ -786,15 +787,15 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 			_ = w.Close()
 			t.Fatal("upload did not reach the byte stream")
 		}
-		setTestEnvRole(t, db, first, writerUser.ID, change.role)
+		setTestEnvLevel(t, db, first, writerUser.ID, change.level)
 		if _, err := w.Write([]byte("new bytes")); err != nil {
 			t.Fatal(err)
 		}
 		_ = w.Close()
 		if reply := <-response; reply.Code != change.status {
-			t.Fatalf("upload after role change to %q returned %d: %s", change.role, reply.Code, reply.Body)
+			t.Fatalf("upload after level change to %q returned %d: %s", change.level, reply.Code, reply.Body)
 		}
-		setTestEnvRole(t, db, first, writerUser.ID, "admin")
+		setTestEnvLevel(t, db, first, writerUser.ID, perm.LevelManage)
 	}
 	req := httptest.NewRequest("PUT", file, strings.NewReader("truncated"))
 	req.Header.Set("If-Match", firstVersion)
@@ -846,7 +847,7 @@ func TestEnvironmentDeliveryFilesPostgres(t *testing.T) {
 	}
 	// Z3: platform admin bypasses iam_memberships (200 even after membership removal);
 	// revoking platform admin without membership yields 404.
-	setTestEnvRole(t, db, second, adminUID, "")
+	setTestEnvLevel(t, db, second, adminUID, perm.LevelNone)
 	expect("GET", secondPath, admin, nil, "", "", 200)
 	setTestPlatformAdmin(t, db, adminUID, false)
 	expect("GET", secondPath, admin, nil, "", "", 404)
@@ -899,7 +900,7 @@ func TestInstalledBinaryHistoryPostgres(t *testing.T) {
 	}
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
-	user := grantProjectionUser(t, h, admin, "main", "release-viewer", "viewer")
+	user := grantProjectionUser(t, h, admin, "main", "release-viewer", "read")
 	viewer := loginProjectionUser(t, h, user.Username)
 	if e = s.UpgradeService().RecordRunningInstallation(ctx); e != nil {
 		t.Fatal(e)
@@ -1271,9 +1272,9 @@ func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *te
 		GatewayUpstreamTLS: &tls.Config{RootCAs: caPool, MinVersion: tls.VersionTLS12},
 	})
 	admin := loginProjectionUser(t, h, "admin")
-	envAdminAcc := grantProjectionUser(t, h, admin, "main", "i24-env-admin", "admin")
+	envAdminAcc := grantProjectionUser(t, h, admin, "main", "i24-env-admin", "manage")
 	envAdmin := loginProjectionUser(t, h, envAdminAcc.Username)
-	envOpAcc := grantProjectionUser(t, h, admin, "main", "i24-env-op", "operator")
+	envOpAcc := grantProjectionUser(t, h, admin, "main", "i24-env-op", "operate")
 	envOp := loginProjectionUser(t, h, envOpAcc.Username)
 
 	// Enable strict mode with EMPTY allowlist.
@@ -1579,7 +1580,7 @@ func TestDeliveryParamsG04AndK02Postgres(t *testing.T) {
 		t.Fatalf("expected revealed secret, got %q", revealed.Value)
 	}
 	// Showing a stored secret takes manage level; whoever may only change parameters is refused.
-	operator := grantProjectionUser(t, h, admin, "main", "param-operator", "operator")
+	operator := grantProjectionUser(t, h, admin, "main", "param-operator", "operate")
 	operatorCookie := loginProjectionUser(t, h, operator.Username)
 	for _, kind := range []string{"global", "services"} {
 		identityRequest(t, h, "POST", "/api/v1/environments/main/delivery/params/"+kind+"/"+createdGlobal.ID+"/reveal", map[string]any{}, operatorCookie, http.StatusForbidden, nil)
@@ -1684,7 +1685,7 @@ func TestSiteSettingsBootstrapG06Postgres(t *testing.T) {
 		"name": "华东生产现场", "timezone": "Asia/Tokyo",
 	}, admin, http.StatusOK, nil)
 
-	viewerAccount := grantProjectionUser(t, h, admin, "main", "readiness-viewer", "viewer")
+	viewerAccount := grantProjectionUser(t, h, admin, "main", "readiness-viewer", "read")
 	viewer := loginProjectionUser(t, h, viewerAccount.Username)
 	var viewerBoot struct {
 		Site struct {

@@ -171,8 +171,8 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 					nil)
 			case "PUT /system/environments/{environment}/members/{user}":
 				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"role", "level"},
+					[]string{"level"},
+					[]string{"level"},
 					nil)
 			case "PUT /system/environments/{environment}/registry":
 				props := assertEnvSchemaFields(t, doc, ref, wantSchema,
@@ -411,8 +411,8 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 		t.Fatalf("PATCH /system/environments unknown field status = %d, want 400; body=%s", rec.Code, rec.Body.String())
 	}
 
-	// 5. PUT /system/environments/{environment}/members/{user} validates role/level.
-	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/members/u-1", `{"role":"superuser"}`), "level")
+	// 5. PUT /system/environments/{environment}/members/{user} validates level.
+	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/members/u-1", `{"level":"superuser"}`), "level")
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/environments/prod/members/u-1", `{"level":"L9"}`), "level")
 
 	// 6. PUT /system/environments/{environment}/registry validates revision, url/namespace, mode, and caCertPem.

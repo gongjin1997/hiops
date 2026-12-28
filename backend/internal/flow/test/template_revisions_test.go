@@ -52,8 +52,8 @@ func TestWorkflowRevisionOptionsPostgres(t *testing.T) {
 	const revisionPath = "/templates/sample/revisions/"
 	f.request("outside environment", "GET", other+revisionPath+"1", nil, 404)
 	f.request("outside options", "GET", other+"/template-options", nil, 404)
-	f.exec(`INSERT INTO iam_memberships(environment_id,user_id,role,level)
-             VALUES($1,'initial-admin','operator','operate')`, f.other)
+	f.exec(`INSERT INTO iam_memberships(environment_id,user_id,level)
+             VALUES($1,'initial-admin','operate')`, f.other)
 	f.request("another environment", "GET", other+"/template-options?"+query+"&cursor="+token, nil, 400)
 	f.exec(`UPDATE flow_templates SET revision=206 WHERE environment_id='main' AND id='sample'`)
 	f.exec(`INSERT INTO flow_versions(environment_id,template,revision,spec)

@@ -162,8 +162,8 @@ func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
 	}, admin, nil, http.StatusCreated, &prodEnv)
 	envID := prodEnv.ID
 
-	grantProjectionUser(t, h, admin, envID, "kf-operator", "operator")
-	grantProjectionUser(t, h, admin, envID, "kf-reviewer", "admin")
+	grantProjectionUser(t, h, admin, envID, "kf-operator", "operate")
+	grantProjectionUser(t, h, admin, envID, "kf-reviewer", "manage")
 	operator := loginProjectionUser(t, h, "kf-operator")
 	reviewer := loginProjectionUser(t, h, "kf-reviewer")
 

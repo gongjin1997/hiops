@@ -109,7 +109,6 @@ describe('环境详情页的表格分区在分栏里用 bare', () => {
             id: 'other',
             username: 'other',
             name: '甲成员',
-            role: 'viewer',
             level: 'read',
             status: 'active',
           },

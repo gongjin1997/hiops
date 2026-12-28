@@ -10,15 +10,6 @@ export const account = {
   envClass: '类型',
   envLevel: '我的级别',
   noEnvironments: '还没有加入任何环境',
-  level: {
-    admin: '管理',
-    operator: '实施',
-    auditor: '只读',
-    viewer: '只读',
-    manage: '管理',
-    operate: '实施',
-    read: '只读',
-  } as Record<string, string>,
   // 安全
   password: '修改密码',
   passwordDesc: '保存后所有设备上的登录同时失效，需要用新密码重新登录。',
