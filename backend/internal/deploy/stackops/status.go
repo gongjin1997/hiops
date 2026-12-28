@@ -184,7 +184,7 @@ func (s *Service) runChecks(ctx context.Context, app, actor, stackID string, che
 		if err != nil {
 			return nil, err
 		}
-		if run.CheckID != def.ID || run.ProjectID != b.Env || run.TriggerRef != stackID || run.TriggerType != observe.TriggerStack || run.ID == "" {
+		if run.CheckID != def.ID || run.EnvID != b.Env || run.TriggerRef != stackID || run.TriggerType != observe.TriggerStack || run.ID == "" {
 			return nil, stack.ErrCheckChanged
 		}
 		for _, r := range run.Results {

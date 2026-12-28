@@ -211,7 +211,7 @@ func (b *OpsBinding) ValidateDispatch(ctx context.Context, tx *sql.Tx, project, 
 // PrepareDispatch is only used for stack check definitions. Put the
 // observation definition and first run in the same transaction as handoff.
 func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, app, actor, stackID string, def observe.CheckDefinition, targets []exec.Target) error {
-	if def.ScopeType != observe.ScopeStack || def.ProjectID != project || def.ScopeID != stackID || def.Attempts != 1 {
+	if def.ScopeType != observe.ScopeStack || def.EnvID != project || def.ScopeID != stackID || def.Attempts != 1 {
 		return ErrCheckChanged
 	}
 	if err := b.ValidateDispatch(ctx, tx, project, app, actor, stackID, targets); err != nil {
@@ -265,7 +265,7 @@ func (b *OpsBinding) RuntimeID(checkID string) string {
 
 func (b *OpsBinding) Definition(c contract.StackOpsCheck) observe.CheckDefinition {
 	d := checkDefinition(c)
-	d.ScopeID, d.ProjectID, d.ID = b.ID, b.Env, b.RuntimeID(c.ID)
+	d.ScopeID, d.EnvID, d.ID = b.ID, b.Env, b.RuntimeID(c.ID)
 	return d
 }
 

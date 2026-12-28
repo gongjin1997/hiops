@@ -73,7 +73,7 @@ type CheckConfig struct {
 // CheckDefinition describes one persisted service check rule in observe_checks.
 type CheckDefinition struct {
 	ID                   string      `json:"id" label:"检查编号" desc:"创建时可保留原编号，更新以路径编号为准"`
-	ProjectID            string      `json:"projectId" label:"环境编号" desc:"以路径环境为准"`
+	EnvID                string      `json:"envId" label:"环境编号" desc:"以路径环境为准"`
 	ScopeType            string      `json:"scopeType" label:"归属类型" enum:"periodic,service,stack" desc:"独立检查默认 periodic，编辑时保留原归属"`
 	ScopeID              string      `json:"scopeId,omitempty" label:"归属对象编号"`
 	Stage                string      `json:"stage,omitempty" label:"检查阶段" desc:"编辑时保留原阶段"`
@@ -101,7 +101,7 @@ type CheckDefinition struct {
 // CheckRun records one execution of a single check or a multi-check batch.
 type CheckRun struct {
 	ID          string        `json:"id"`
-	ProjectID   string        `json:"projectId"`
+	EnvID       string        `json:"envId"`
 	CheckID     string        `json:"checkId,omitempty"`
 	TriggerType string        `json:"triggerType"`
 	TriggerRef  string        `json:"triggerRef,omitempty"`

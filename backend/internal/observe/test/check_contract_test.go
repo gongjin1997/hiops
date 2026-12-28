@@ -80,7 +80,7 @@ func assertCheckContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi.Doc
 	if !reflect.DeepEqual(models["CheckDefinition"].(checkBody)["required"], []any{"name", "checkType"}) || d["name"].(checkBody)["maxLength"] != float64(128) || d["config"].(checkBody)["$ref"] != "#/components/schemas/CheckConfig" {
 		t.Fatal("definition fields")
 	}
-	for _, key := range []string{"projectId", "consecutiveFailures", "lastVerdict", "lastRunAt", "createdBy", "createdAt", "updatedBy", "updatedAt"} {
+	for _, key := range []string{"envId", "consecutiveFailures", "lastVerdict", "lastRunAt", "createdBy", "createdAt", "updatedBy", "updatedAt"} {
 		if d[key].(checkBody)["readOnly"] != true {
 			t.Fatalf("server field %s", key)
 		}

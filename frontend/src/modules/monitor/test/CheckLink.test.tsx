@@ -21,11 +21,11 @@ const base = (env = 'a') => '/api/v1/environments/' + env
 const historyPath = (id: string, env = 'a') =>
   base(env) + '/check-runs?' + new URLSearchParams({ checkId: id, limit: '30' })
 const privateText = 'hidden-marker'
-function definition(id: string, projectId = 'a') {
+function definition(id: string, envId = 'a') {
   return {
     id,
-    projectId,
-    name: projectId + '-' + id,
+    envId,
+    name: envId + '-' + id,
     scopeType: 'periodic',
     checkType: 'http',
     executor: 'platform',
@@ -38,16 +38,16 @@ function definition(id: string, projectId = 'a') {
     lastRunAt: '2026-12-12T12:20:00Z',
   }
 }
-function record(checkId: string, projectId = 'a') {
+function record(checkId: string, envId = 'a') {
   return {
     id: 'run',
     checkId,
-    projectId,
+    envId,
     triggerType: 'periodic',
     status: 'fail',
     passRate: 25,
     startedAt: '2026-12-12T12:20:00Z',
-    summary: 'history-' + projectId + '-' + checkId,
+    summary: 'history-' + envId + '-' + checkId,
   }
 }
 const reject = (status: number) =>
@@ -302,7 +302,7 @@ it.each(['same', 'other', 'close', 'revoke'])(
   },
 )
 
-it.each([{ checkId: 'other' }, { projectId: 'b' }, { checkId: undefined }])(
+it.each([{ checkId: 'other' }, { envId: 'b' }, { checkId: undefined }, { envId: undefined }])(
   '运行记录归属异常不展示原文 %#',
   async (change) => {
     const { unexpected } = mount('?check=one', {

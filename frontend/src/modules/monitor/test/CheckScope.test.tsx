@@ -32,6 +32,7 @@ function mount(
   const original = {
     ...scope,
     id: 'rule/1',
+    envId: 'a',
     name: '已有检查',
     checkType: 'http',
     executor: 'platform',
@@ -70,8 +71,8 @@ function mount(
     }
     const body = JSON.parse(String(init.body))
     writes.push({ method: init.method, path, body })
-    if (init.method === 'POST') items.push({ ...body, id: 'new' })
-    else items[0] = { ...body, id: original.id }
+    if (init.method === 'POST') items.push({ ...body, envId: 'a', id: 'new' })
+    else items[0] = { ...body, envId: 'a', id: original.id }
     return Response.json(items.at(-1), { status: init.method === 'POST' ? 201 : 200 })
   })
   const router = createMemoryRouter([{ path: '/:env', element: <ChecksPage /> }], {

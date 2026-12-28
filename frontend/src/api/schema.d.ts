@@ -570,6 +570,7 @@ export interface CheckDefinition {
   consecutiveFailures?: number;
   createdAt?: string;
   createdBy?: string;
+  envId?: string;
   executor?: "platform" | "node";
   id?: string;
   intervalSeconds?: number;
@@ -578,7 +579,6 @@ export interface CheckDefinition {
   name: string;
   passThresholdPercent?: number;
   periodSeconds?: number;
-  projectId?: string;
   scopeId?: string;
   scopeType?: "periodic" | "service" | "stack";
   stage?: string;

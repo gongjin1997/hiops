@@ -9,11 +9,7 @@ export function indexChecks(env: string, items?: CheckDefinition[]) {
   for (const row of Array.isArray(items) ? items : []) {
     if (typeof row?.id !== 'string' || !row.id.trim()) continue
     if (byId.has(row.id)) byId.set(row.id, null)
-    else if (
-      (row.projectId === undefined || row.projectId === env) &&
-      typeof row.name === 'string' &&
-      row.name.trim()
-    ) {
+    else if (row.envId === env && typeof row.name === 'string' && row.name.trim()) {
       byId.set(row.id, row)
     }
   }

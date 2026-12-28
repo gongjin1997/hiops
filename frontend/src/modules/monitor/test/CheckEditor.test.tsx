@@ -26,7 +26,7 @@ const requestId = 'req_3f9c2a1e4d6b708192a3b4c5'
 const config = { host: 'example.invalid', port: 443, targetHosts: ['b', 'a'] }
 const rule: CheckDefinition = {
   id: 'rule/1',
-  projectId: 'lab',
+  envId: 'lab',
   name: '初始定义',
   checkType: 'tcp',
   executor: 'platform',
@@ -48,7 +48,7 @@ const rule: CheckDefinition = {
 const api = (env = 'lab') => '/api/v1/environments/' + env + '/checks'
 const success = (w: Submission) =>
   Response.json(
-    { ...w.body, projectId: 'lab', id: w.method === 'POST' ? 'added' : rule.id },
+    { ...w.body, envId: 'lab', id: w.method === 'POST' ? 'added' : rule.id },
     { status: w.method === 'POST' ? 201 : 200 },
   )
 const failure = (status: number, details: unknown = {}) =>
@@ -91,7 +91,7 @@ function mount(
       if (url.endsWith('/notification-options?purpose=alert')) return Response.json({ items: [] })
       for (const env of ['lab', 'other']) {
         if (url === api(env))
-          return Response.json({ items: [{ ...rule, projectId: env, ...options.row }] })
+          return Response.json({ items: [{ ...rule, envId: env, ...options.row }] })
       }
     }
     if (
@@ -222,7 +222,7 @@ it.each([false, true])('编辑=%s 多字段 422 聚焦表单首错，保留草�
     })
   for (const key of [
     'id',
-    'projectId',
+    'envId',
     'updatedBy',
     'lastVerdict',
     'consecutiveFailures',
@@ -576,7 +576,7 @@ it('撤权在响应到达时生效，恢复权限也不会重新打开旧稿', a
   expect(screen.queryByRole('dialog')).toBeNull()
 })
 
-it.each([{ id: 'wrong' }, { id: rule.id, projectId: 'other' }, {}])(
+it.each([{ id: 'wrong', envId: 'lab' }, { id: rule.id, envId: 'other' }, { id: rule.id }, {}])(
   '拒绝错误成功回执 %#',
   async (data) => {
     mount({ save: () => Response.json(data) })

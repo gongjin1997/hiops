@@ -44,7 +44,7 @@ func savedCheck(t *testing.T, h *sampleproduct.ClusterHarness, id string, input 
 	}
 	raw := writeCheck(t, h, method, path, input, status)
 	var got observe.CheckDefinition
-	if json.Unmarshal(raw, &got) != nil || got.ID == "" || (id != "" && got.ID != id) || got.ProjectID != h.EnvID || got.CreatedBy == "" || got.UpdatedBy == "" {
+	if json.Unmarshal(raw, &got) != nil || got.ID == "" || (id != "" && got.ID != id) || got.EnvID != h.EnvID || got.CreatedBy == "" || got.UpdatedBy == "" {
 		t.Fatal("invalid check identity")
 	}
 	stored, err := h.Server.ObserveService().GetCheck(t.Context(), h.EnvID, got.ID)
@@ -124,6 +124,7 @@ func TestCheckWriteRejectsBeforeMutationPostgres(t *testing.T) {
 		}
 		reject(nil, 400)
 		reject(checkBody{"other": "private-marker"}, 400)
+		reject(checkBody{"projectId": "private-marker"}, 400)
 		reject(checkBody{"timeoutSeconds": "private-marker"}, 400)
 		reject(checkBody{"config": checkBody{"extra": 1}}, 400)
 		reject(checkBody{"config": checkBody{"headers": map[string]int{"bad": 1}}}, 400)
@@ -153,7 +154,18 @@ func TestCheckWriteRejectsBeforeMutationPostgres(t *testing.T) {
 	t.Log("POST and PUT: strict 400, aggregate 422 with nested paths, no definition, audit or subscription changes")
 }
 
-func TestCheckWriteCompatibilityPostgres(t *testing.T) {
+func TestCheckCreateReturnsStoredHistoryPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	saved := savedCheck(t, h, "", checkBody{
+		"name": "状态回读", "checkType": "tcp", "config": checkBody{"host": "example.invalid", "port": 443},
+		"consecutiveFailures": 10, "lastVerdict": "failed", "lastRunAt": "2026-01-01T00:00:00Z",
+	})
+	if saved.ConsecutiveFailures != 0 || saved.LastVerdict != "" || saved.LastRunAt != nil {
+		t.Fatal("new check inherited caller-supplied history")
+	}
+}
+
+func TestCheckWriteDefaultsAndStatePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	saved := savedCheck(t, h, "", checkBody{"name": " 独立项 ", "checkType": " HTTP ", "config": checkBody{"url": " https://example.invalid/status "}})
 	if saved.Name != "独立项" || saved.ScopeType != "periodic" || saved.Executor != "platform" || saved.Status != "active" || saved.Attempts != 1 || saved.TimeoutSeconds != 10 || saved.IntervalSeconds != 0 || saved.PassThresholdPercent != 100 || saved.AlertAfterFailures != 3 || saved.Config.Method != "GET" || saved.Config.ExpectStatusMin != 200 || saved.Config.ExpectStatusMax != 399 || saved.Config.URL != "https://example.invalid/status" {
@@ -177,10 +189,10 @@ func TestCheckWriteCompatibilityPostgres(t *testing.T) {
 	if checkWriteState(t, h) != before {
 		t.Fatal("invalid edit changed bound check")
 	}
-	// Older clients can echo the full read projection, including timestamps.
+	// Server-managed fields in the response must come from the stored check.
 	full := saved
 	full.ID = "body-id"
-	full.ProjectID = "different-project"
+	full.EnvID = "different-env"
 	full.CreatedBy = "different-user"
 	full.UpdatedBy = "different-user"
 	full.ConsecutiveFailures = 10
@@ -221,7 +233,7 @@ func TestCheckWriteCompatibilityPostgres(t *testing.T) {
 	if script.Executor != "node" || script.Config.ScriptID != "sample" || script.Config.ExpectExitCode == nil || *script.Config.ExpectExitCode != 0 {
 		t.Fatal("script defaults")
 	}
-	explicit := observe.CheckDefinition{ID: "fixture-check", Name: "兼容编号", CheckType: "http", Config: observe.CheckConfig{Method: "post", URL: "http://example.invalid", ExpectStatusMin: 100, ExpectStatusMax: 599}}
+	explicit := observe.CheckDefinition{ID: "fixture-check", Name: "指定编号", CheckType: "http", Config: observe.CheckConfig{Method: "post", URL: "http://example.invalid", ExpectStatusMin: 100, ExpectStatusMax: 599}}
 	if got := savedCheck(t, h, "", explicit); got.ID != explicit.ID || got.Config.Method != "POST" {
 		t.Fatal("explicit creation ID or HTTP method")
 	}

@@ -318,7 +318,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			CheckedAt: now,
 		}
 		return s.ObserveService().RecordCheckRun(ctx, observe.CheckRun{
-			ProjectID:   project,
+			EnvID:       project,
 			CheckID:     def.ID,
 			TriggerType: triggerType,
 			TriggerRef:  triggerRef,
@@ -371,7 +371,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
 	run, err := observe.CreateRunningCheckRunTx(ctx, tx, observe.CheckRun{
-		ProjectID:   project,
+		EnvID:       project,
 		CheckID:     def.ID,
 		TriggerType: triggerType,
 		TriggerRef:  triggerRef,

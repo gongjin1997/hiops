@@ -57,7 +57,7 @@ export function useCheckEditor({ env, item, onClose }: Props) {
 
   async function submit(values: CheckFormValues) {
     if (!current() || locked.current) return
-    if (item && (!item.id?.trim() || (item.projectId && item.projectId !== env))) {
+    if (item && (!item.id?.trim() || item.envId !== env)) {
       setIssue({ failure: L.missing })
       return
     }
@@ -78,7 +78,7 @@ export function useCheckEditor({ env, item, onClose }: Props) {
         typeof result?.id !== 'string' ||
         !result.id.trim() ||
         (item && result.id !== item.id) ||
-        (result.projectId !== undefined && result.projectId !== env)
+        result.envId !== env
       ) {
         setIssue({ failure: L.failed })
         return

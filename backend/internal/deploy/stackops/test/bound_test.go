@@ -141,7 +141,7 @@ func (f *fixture) intercept(ctx context.Context, env, actor string, def observe.
 		return zero, err
 	}
 	f.calls.Add(1)
-	run := observe.CheckRun{ID: "private", ProjectID: env, CheckID: def.ID, TriggerRef: id, TriggerType: kind, Status: "passed"}
+	run := observe.CheckRun{ID: "private", EnvID: env, CheckID: def.ID, TriggerRef: id, TriggerType: kind, Status: "passed"}
 	for _, target := range targets {
 		if target.CredentialHash == "" {
 			return zero, errors.New("target without an agent")

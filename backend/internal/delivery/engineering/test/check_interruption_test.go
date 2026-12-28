@@ -30,7 +30,7 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
 			}
 			svc := &engineering.Service{DB: db}
 			def := observe.CheckDefinition{
-				ID: "probe", ProjectID: "env", Name: "probe", CheckType: observe.CheckTypeTCP, Executor: observe.ExecutorNode,
+				ID: "probe", EnvID: "env", Name: "probe", CheckType: observe.CheckTypeTCP, Executor: observe.ExecutorNode,
 				Attempts: 2, IntervalSeconds: 60, TimeoutSeconds: 2,
 				Config: observe.CheckConfig{TargetHosts: []string{"bare"}, Host: "localhost", Port: 9000},
 			}

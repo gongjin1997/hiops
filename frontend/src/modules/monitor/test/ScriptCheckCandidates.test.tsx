@@ -147,7 +147,7 @@ function mount(
         const matchedId = url.pathname.match(/\/checks\/([^/]+)$/)?.[1]
         submissions.push({ method, path, body })
         return Response.json(
-          { ...body, id: matchedId ? decodeURIComponent(matchedId) : 'chk-new', projectId: 'lab' },
+          { ...body, id: matchedId ? decodeURIComponent(matchedId) : 'chk-new', envId: 'lab' },
           { status: method === 'POST' ? 201 : 200 },
         )
       }
@@ -286,7 +286,7 @@ describe('W09 服务检查脚本与执行账号候选选择（RemoteSelect 确�
   it('编辑检查用当前名称回显，候选为空时仍保留已绑定的登记编号', async () => {
     const existing: CheckDefinition = {
       id: '42',
-      projectId: 'lab',
+      envId: 'lab',
       name: '既有脚本检查',
       checkType: 'script',
       executor: 'node',

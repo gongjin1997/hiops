@@ -41,7 +41,7 @@ type CheckMetricsReport struct {
 }
 
 func recordCheckRunMetricsTx(ctx context.Context, tx *sql.Tx, run CheckRun) error {
-	if run.ProjectID == "" {
+	if run.EnvID == "" {
 		return nil
 	}
 	finishedAt := time.Now().UTC()
@@ -133,7 +133,7 @@ ON CONFLICT (environment_id, minute, check_id) DO UPDATE SET
  timed_out = observe_check_minute_stats.timed_out + EXCLUDED.timed_out,
  total_duration_ms = observe_check_minute_stats.total_duration_ms + EXCLUDED.total_duration_ms,
  max_duration_ms = GREATEST(observe_check_minute_stats.max_duration_ms, EXCLUDED.max_duration_ms)`,
-			run.ProjectID, minute, cid, a.name, runsCount, passedInc, failedInc, timeoutInc, a.totalDur, a.maxDur); err != nil {
+			run.EnvID, minute, cid, a.name, runsCount, passedInc, failedInc, timeoutInc, a.totalDur, a.maxDur); err != nil {
 			return err
 		}
 	}

@@ -113,11 +113,7 @@ function History({ env, id }: { env: string; id: string }) {
   if (
     runs.error ||
     (!runs.isPending &&
-      (!Array.isArray(items) ||
-        items.some(
-          (r: CheckRun & { projectId?: string }) =>
-            !r || r.checkId !== id || (r.projectId !== undefined && r.projectId !== env),
-        )))
+      (!Array.isArray(items) || items.some((r) => !r || r.checkId !== id || r.envId !== env)))
   ) {
     return failure(runs.error, () => void runs.refetch(), true)
   }

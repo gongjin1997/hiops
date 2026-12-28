@@ -38,12 +38,12 @@ func CreateRunningCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (Che
 	_, err := tx.ExecContext(ctx, `INSERT INTO observe_check_runs(
  id,environment_id,check_id,trigger_type,trigger_ref,status,total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		run.ID, run.ProjectID, checkIDArg, run.TriggerType, run.TriggerRef, run.Status,
+		run.ID, run.EnvID, checkIDArg, run.TriggerType, run.TriggerRef, run.Status,
 		run.TotalItems, run.PassedItems, run.PassRate, run.Summary, run.StartedBy, run.StartedAt, run.FinishedAt)
 	// Manual platform and node trials share this insert. Audit the run once,
 	// not each attempt, and never include the check configuration.
 	if err == nil && run.TriggerType == TriggerManual && run.StartedBy != "" {
-		err = audit.Record(ctx, tx, run.ProjectID, run.StartedBy, "observe.check.run", run.ID)
+		err = audit.Record(ctx, tx, run.EnvID, run.StartedBy, "observe.check.run", run.ID)
 	}
 	return run, err
 }
@@ -157,7 +157,7 @@ func FinalizeCheckRunTx(ctx context.Context, tx *sql.Tx, project, runID string, 
 	err := tx.QueryRowContext(ctx, `SELECT id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
  total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
  FROM observe_check_runs WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, runID).Scan(
-		&run.ID, &run.ProjectID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
+		&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
 		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished)
 	if err != nil {
 		return CheckRun{}, err
@@ -272,7 +272,7 @@ SET consecutive_failures = CASE
     updated_at = now()
 WHERE environment_id = $1 AND id = $2
 RETURNING consecutive_failures`,
-			run.ProjectID, def.ID, verdict, *run.FinishedAt).Scan(&failures)
+			run.EnvID, def.ID, verdict, *run.FinishedAt).Scan(&failures)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}

@@ -20,7 +20,7 @@ func init() {
 	def["additionalProperties"] = false
 	cfg["additionalProperties"] = false
 	fields := def["properties"].(map[string]any)
-	for _, name := range []string{"projectId", "consecutiveFailures", "lastVerdict", "lastRunAt", "createdBy", "createdAt", "updatedBy", "updatedAt"} {
+	for _, name := range []string{"envId", "consecutiveFailures", "lastVerdict", "lastRunAt", "createdBy", "createdAt", "updatedBy", "updatedAt"} {
 		fields[name].(map[string]any)["readOnly"] = true
 	}
 	for field, value := range map[string]any{
@@ -60,8 +60,8 @@ func writeCheckDefinitionErr(w http.ResponseWriter, err error) {
 
 // Check only the two management writes for unstoreable PostgreSQL text.
 // Never include a header name, argument key or submitted value in errors.
-func normalizeCheckWrite(def *CheckDefinition, allowPending bool) error {
-	fields := ValidateCheck(def, allowPending)
+func normalizeCheckWrite(def *CheckDefinition) error {
+	fields := ValidateCheck(def, false)
 	cfg := def.Config
 	text := func(path, value string) {
 		if !strings.ContainsRune(value, 0) {

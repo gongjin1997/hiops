@@ -35,6 +35,7 @@ function mount(
         items: [
           {
             id: 'rule/1',
+            envId: url === root + 'a/checks' ? 'a' : 'b',
             name: url === root + 'a/checks' ? '甲检查' : '乙检查',
             checkType: 'process',
             config: {},

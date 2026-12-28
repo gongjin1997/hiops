@@ -83,7 +83,7 @@ export type CheckConfig = Omit<WireConfig, 'method' | 'targetHosts'> & {
 
 export interface CheckDefinition {
   id: string
-  projectId?: string
+  envId: string
   scopeType: 'periodic' | 'service' | 'stack'
   scopeId?: string
   stage?: string
@@ -107,11 +107,11 @@ export interface CheckDefinition {
 
 export type CheckInput = Omit<
   CheckDefinition,
-  'id' | 'projectId' | 'consecutiveFailures' | 'lastVerdict' | 'lastRunAt' | 'updatedAt'
+  'id' | 'envId' | 'consecutiveFailures' | 'lastVerdict' | 'lastRunAt' | 'updatedAt'
 >
 
 export interface CheckRun {
-  projectId?: string
+  envId: string
   id: string
   checkId?: string
   triggerType: string

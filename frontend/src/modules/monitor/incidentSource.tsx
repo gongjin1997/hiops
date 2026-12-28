@@ -57,12 +57,7 @@ export function LatestCheck({ env, id }: { env: string; id: string }) {
   const runs = useCheckRuns(env, id)
   const latest = runs.data?.items?.[0]
   if (runs.isLoading) return <Hint>{T.reading}</Hint>
-  if (
-    runs.error ||
-    !latest ||
-    latest.checkId !== id ||
-    (latest.projectId && latest.projectId !== env)
-  ) {
+  if (runs.error || !latest || latest.checkId !== id || latest.envId !== env) {
     return <Hint>{msg.common.empty}</Hint>
   }
   return (

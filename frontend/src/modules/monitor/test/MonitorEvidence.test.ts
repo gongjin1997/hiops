@@ -67,7 +67,7 @@ it('节点目标按顺序去重，允许清空，切回平台时移除本次选�
   }
   const body = checkRequest(values).body!
   expect(body.config.targetHosts).toEqual(['a', 'b'])
-  const original: CheckDefinition = { ...body, id: 'one', consecutiveFailures: 0 }
+  const original: CheckDefinition = { ...body, id: 'one', envId: 'main', consecutiveFailures: 0 }
   expect(initialCheck(original).targetHosts).toEqual(['a', 'b'])
   expect(
     checkRequest({ ...values, targetHosts: [] }, original).body?.config.targetHosts,
