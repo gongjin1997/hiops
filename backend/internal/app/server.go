@@ -522,7 +522,7 @@ func (s *Server) ProductVersionService() *version.Service {
 			AccountAdmin:      iamSvc.AccountAdmin,
 			ActorAuth:         iamSvc.Actor,
 			ProjectAuth:       iamSvc.Project,
-			OpenEnvDB:         root.environmentAssets,
+			OpenEnvDB:         root.OpenEnvironmentDB,
 			OnVersionImported: func(ctx context.Context, pv version.ProductVersion, actorID string) error {
 				k8sErr := k8s.ProposeManifestsOnVersionImport(ctx, root.DB, pv, actorID)
 				tplErr := root.syncVersionTemplatesOnImport(ctx, pv, actorID)
@@ -552,7 +552,7 @@ func (s *Server) SiteService() *site.Service {
 			PrecheckMaxAge: root.options.Delivery.PrecheckMaxAge,
 			Routes:         root.routes,
 			ProjectAuth:    iamSvc.Project,
-			OpenEnvDB:      root.environmentAssets,
+			OpenEnvDB:      root.OpenEnvironmentDB,
 			GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string, protect bool) (map[string][]string, error) {
 				var hosts map[string][]string
 				err := root.withEnvTablesTx(ctx, tx, envID, false, func() error {

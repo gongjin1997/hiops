@@ -256,8 +256,9 @@ func CreateScriptTx(ctx context.Context, tx *sql.Tx, envID, actor string, in Ops
 	return saveScriptTx(ctx, tx, envID, "", actor, in)
 }
 
-// Job submission takes the shared side of the same lock while reading the registration.
-func lockScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID string) error {
+// LockScriptRegistryTx serializes registration from the script library and
+// version imports. Job submission takes the shared side of this lock.
+func LockScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID string) error {
 	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "basic-script:"+envID)
 	return err
 }
@@ -267,7 +268,7 @@ func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in O
 	if err := CheckBasicScriptRules(ctx, tx, in.Content); err != nil {
 		return ScriptRecord{}, err
 	}
-	if err := lockScriptRegistryTx(ctx, tx, envID); err != nil {
+	if err := LockScriptRegistryTx(ctx, tx, envID); err != nil {
 		return ScriptRecord{}, err
 	}
 	var duplicate bool
@@ -302,7 +303,7 @@ func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in O
 }
 
 func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment string) (ScriptRecord, error) {
-	if err := lockScriptRegistryTx(ctx, tx, envID); err != nil {
+	if err := LockScriptRegistryTx(ctx, tx, envID); err != nil {
 		return ScriptRecord{}, err
 	}
 	rec, err := GetScriptTx(ctx, tx, envID, id)

@@ -37,7 +37,7 @@ type Options struct {
 	Routes         *httpx.RouteRegistry
 
 	ProjectAuth func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, string, error)
+	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
 	// GroupHosts 只展开当前部署规划用到的动态分组。
 	GroupHosts groupResolver
 }
@@ -51,7 +51,7 @@ type Service struct {
 	Routes         *httpx.RouteRegistry
 
 	ProjectAuth               func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
-	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, string, error)
+	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, error)
 	GroupHosts                groupResolver
 	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
 	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
@@ -658,7 +658,7 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID string,
 	if len(keys) == 0 {
 		return nil
 	}
-	envDB, appID, err := s.OpenEnvDB(ctx, envID)
+	envDB, err := s.OpenEnvDB(ctx, envID)
 	if err != nil || envDB == nil {
 		return nil
 	}
@@ -666,7 +666,7 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID string,
 	rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (mapping,key_name) mapping,key_name,key_value,sensitive
  FROM delivery_parameters
  WHERE appid IN ($1,'ALL') AND (mapping,key_name) IN (SELECT * FROM unnest($2::text[],$3::text[]))
- ORDER BY mapping,key_name,(appid=$1) DESC`, appID, pq.Array(services), pq.Array(keys))
+ ORDER BY mapping,key_name,(appid=$1) DESC`, envID, pq.Array(services), pq.Array(keys))
 	if err != nil {
 		return nil
 	}

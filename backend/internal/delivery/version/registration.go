@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/ops"
 	"hiops/internal/store"
 )
 
@@ -56,21 +57,20 @@ func (a registrationActor) allow(ctx context.Context, db iam.AuthzQueryer, env, 
 }
 
 type registrationTarget struct {
-	env, app, namespace string
-	request             RegisterVersionScriptsRequest
+	env, namespace string
+	request        RegisterVersionScriptsRequest
 }
 
-// OpenEnvironment resolves the configured legacy app ID, which need not be the
-// environment ID. Never open/provision an arbitrary caller-supplied namespace.
+// Resolve the namespace through the environment service, never from a request.
 func (s *Service) registry(ctx context.Context, env string) (registrationTarget, error) {
 	if s.OpenEnvDB == nil || env == "" {
 		return registrationTarget{}, errRegistrationStorage
 	}
-	db, app, err := s.OpenEnvDB(ctx, env)
-	if err != nil || db == nil || app == "" {
+	db, err := s.OpenEnvDB(ctx, env)
+	if err != nil || db == nil {
 		return registrationTarget{}, errRegistrationStorage
 	}
-	target := registrationTarget{env: env, app: app}
+	target := registrationTarget{env: env}
 	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&target.namespace); err != nil {
 		return registrationTarget{}, errRegistrationStorage
 	}
@@ -145,7 +145,7 @@ func (t registrationTarget) checkNamespace(ctx context.Context, tx *sql.Tx, writ
 		query += " FOR SHARE"
 	}
 	var base, ns string
-	if err := tx.QueryRowContext(ctx, query, t.env).Scan(&base, &ns); err != nil || ns != t.namespace || ns != store.EnvSchemaPrefix+store.TokenDigest(base + "\x00" + t.env)[:32] {
+	if err := tx.QueryRowContext(ctx, query, t.env).Scan(&base, &ns); err != nil || ns != t.namespace || ns != store.EnvironmentNamespace(base, t.env) {
 		return errRegistrationStorage
 	}
 	return nil
@@ -165,7 +165,7 @@ func (t registrationTarget) visibleVersion(ctx context.Context, tx *sql.Tx, id s
 // Take the same lock as native script writers before rechecking current IAM.
 // Lock the subject and membership until the environment and control rows commit.
 func (t registrationTarget) lock(ctx context.Context, tx *sql.Tx, actor registrationActor, importing bool) error {
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+t.app); err != nil {
+	if err := ops.LockScriptRegistryTx(ctx, tx, t.env); err != nil {
 		return err
 	}
 	if err := t.checkNamespace(ctx, tx, true); err != nil {

@@ -481,9 +481,6 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 	if registrationSnapshot(t, h) != before {
 		t.Fatal("new version changed identity on same digest")
 	}
-	// A legacy registry can have a missing counter. The next revision must
-	// still win dispatch's ordering without editing the old records.
-	registrationExec(t, h.EnvDB(), `DELETE FROM ops_script_registry_meta WHERE app_id=$1`, h.EnvID)
 	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(second, h.EnvID, "sample-runner"), 201, &v2)
 	assertRegistration(t, h, v2, "sample-runner")
 	var oldID, newID string
@@ -499,7 +496,7 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 		}
 	}
 	var ok bool
-	if err := h.EnvDB().QueryRow(`SELECT a.sha256=b.sha256 AND a.id<>b.id AND a.registry_revision<b.registry_revision AND
+	if err := h.EnvDB().QueryRow(`SELECT a.sha256=b.sha256 AND a.id<>b.id AND a.registry_revision<b.registry_revision AND b.registry_revision<=(SELECT revision FROM ops_script_registry_meta WHERE app_id=b.appid) AND
  a.execute_user=b.execute_user AND a.param_rules ? 'DB_PASSWORD' AND NOT (b.param_rules ? 'DB_PASSWORD')
  AND b.param_rules ? 'SERVICE_PORT_BASE' FROM ops_scripts a JOIN ops_scripts b ON a.appid=b.appid WHERE a.id=$1 AND b.id=$2`, oldID, newID).Scan(&ok); err != nil || !ok {
 		t.Fatal("B01 rules or identity lost")

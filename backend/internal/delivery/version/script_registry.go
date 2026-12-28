@@ -73,7 +73,7 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, pv Product
 		if write {
 			query += " FOR SHARE"
 		}
-		rows, err := tx.QueryContext(ctx, query, t.app, pq.Array(digests))
+		rows, err := tx.QueryContext(ctx, query, t.env, pq.Array(digests))
 		if err != nil {
 			return err
 		}
@@ -126,13 +126,13 @@ func registryName(pv ProductVersion, sc ScriptEntry) string {
 func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVersion, sc ScriptEntry, rules map[string]string, user, actor string) (registryScript, error) {
 	name := registryName(pv, sc)
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_name=$2)`, t.app, name).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_name=$2)`, t.env, name).Scan(&exists); err != nil {
 		return registryScript{}, err
 	}
 	if exists {
 		return registryScript{}, errRegistrationConflict
 	}
-	rec, err := ops.CreateScriptTx(ctx, tx, t.app, actor, ops.OpsScriptMutationRequest{
+	rec, err := ops.CreateScriptTx(ctx, tx, t.env, actor, ops.OpsScriptMutationRequest{
 		Name: name, Description: "产品版本脚本 " + pv.Product + "@" + pv.Version + " (" + sc.Service + ")",
 		Type: scriptKind(sc.Type), Content: sc.Content, ParamRules: rules, ExecuteUser: user,
 	})
@@ -201,16 +201,6 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, pv P
 				// identity. Two rules for one digest in this batch are ambiguous.
 				if seen[digest] {
 					return errRegistrationConflict
-				}
-				// Older app rows can predate the revision counter. The native
-				// creator must advance past the highest legacy revision.
-				if registered == 0 {
-					if _, err := tx.ExecContext(ctx, `INSERT INTO ops_script_registry_meta(app_id, revision, updated_at)
- SELECT $1,coalesce(max(registry_revision),1),now() FROM ops_scripts WHERE appid=$1
- ON CONFLICT (app_id) DO UPDATE SET revision=EXCLUDED.revision,updated_at=now()
- WHERE ops_script_registry_meta.revision < EXCLUDED.revision`, t.app); err != nil {
-						return err
-					}
 				}
 				created, err := t.create(ctx, tx, pv, sc, rules, user, actor.id)
 				if err != nil {

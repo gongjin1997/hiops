@@ -859,9 +859,9 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET scenario='deploy',status='planned',current_step='prepare',
  target_version_id='readiness', target_version='1.0.0' WHERE id=$1`, id)
 	opens := 0
-	siteSvc.OpenEnvDB = func(context.Context, string) (*sql.DB, string, error) {
+	siteSvc.OpenEnvDB = func(context.Context, string) (*sql.DB, error) {
 		opens++
-		return nil, "", errors.New("unexpected environment lookup")
+		return nil, errors.New("unexpected environment lookup")
 	}
 	h.DB.SetMaxOpenConns(1)
 	check := func(valid bool) {
