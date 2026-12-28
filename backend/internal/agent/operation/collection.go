@@ -32,8 +32,7 @@ const (
 
 // Every Linux node announces the account it runs as. The exchange area is
 // only needed for workspace paths; registered directories work without it.
-func (a *Runner) advertiseCollection(headers http.Header) {
-	account := collectionAccount()
+func advertiseCollection(headers http.Header, account string) {
 	if account == "" {
 		return
 	}
@@ -69,12 +68,8 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 		return errCollectionScope
 	}
 	headers := make(http.Header)
-	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
-	headers.Set(agentproto.CollectionUserHeader, account)
-	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
-	headers.Set(agentproto.CollectionScopeHeader, agentproto.CollectionScopeVersion)
-	// Recheck the live lease, requester, account and exact path before
-	// opening any file. A bare heartbeat from an older server is insufficient.
+	advertiseCollection(headers, account)
+	// Recheck the lease, requester, account and exact path before opening a file.
 	check, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	res, err := a.RequestHeaders(check, "POST", agentproto.OperationPrefix+w.ID+"/heartbeat", w.Lease, nil, headers)
@@ -87,30 +82,19 @@ func (a *Runner) collectScopedFile(ctx context.Context, w *agentproto.OperationW
 	if err != nil || ack.Status != "running" || ack.CollectionBinding != agentproto.CollectionReadBinding(w.ID, w.Environment, account, w.Path, w.Collection) || ctx.Err() != nil {
 		return errCollectionScope
 	}
-	// A pre-upgrade server only returns the original read binding. Never
-	// increase the file limit on the strength of our own advertisement.
-	limit := int64(agentproto.CollectionMaxBytes)
-	switch versions := res.Header.Values(agentproto.CollectionStreamHeader); {
-	case len(versions) == 0:
-		if w.Collection != nil {
-			return errCollectionScope
-		}
-		headers.Del(agentproto.CollectionStreamHeader)
-	case len(versions) == 1 && versions[0] == agentproto.CollectionStreamVersion:
-		limit = agentproto.CollectionStreamMaxBytes
-	default:
+	if !agentproto.SupportsCollectionStream(res.Header.Values(agentproto.CollectionStreamHeader)) {
 		return errCollectionScope
 	}
 	path, err := a.collectionFile(w)
 	if err != nil {
 		return err
 	}
-	file, err := openCollectionFile(path, account, w, limit)
+	file, err := openCollectionFile(path, account, w)
 	if err != nil {
 		return err
 	}
 	defer file.Close()
-	return a.uploadCollection(ctx, file, w, headers, limit)
+	return a.uploadCollection(ctx, file, w, headers)
 }
 
 // collectionFile maps the work to a local path. A registered directory is
@@ -138,7 +122,7 @@ func (a *Runner) collectionFile(w *agentproto.OperationWork) (string, error) {
 
 // uploadCollection sends the selected part of a file and its digest. A lost
 // reply is sent again; the platform answers a repeated digest with its receipt.
-func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header, limit int64) error {
+func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentproto.OperationWork, headers http.Header) error {
 	info, e := file.Stat()
 	if e != nil || !info.Mode().IsRegular() {
 		return basicFileError("源文件类型或大小不支持")
@@ -152,7 +136,7 @@ func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentpr
 		headers.Set(agentproto.CollectionSourceHeader, strconv.FormatInt(length, 10))
 		offset, length = selected.Offset, selected.Length
 	}
-	if length > limit || w.Collection == nil && length == 0 {
+	if length > agentproto.CollectionStreamMaxBytes || w.Collection == nil && length == 0 {
 		return basicFileError("源文件类型或大小不支持")
 	}
 	hash := sha256.New()
@@ -165,16 +149,12 @@ func (a *Runner) uploadCollection(ctx context.Context, file *os.File, w *agentpr
 	for attempt := 0; attempt < 3; attempt++ {
 		response, e := a.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(file, offset, length), headers)
 		if e == nil {
-			if headers.Get(agentproto.CollectionStreamHeader) != "" {
-				var receipt agentproto.OperationResult
-				err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&receipt)
-				response.Body.Close()
-				if err != nil || !receipt.Success || receipt.Canceled || receipt.FileUser != w.User || receipt.SHA256 != headers.Get("X-Content-Sha256") {
-					continue
-				}
-				return nil
-			}
+			var receipt agentproto.OperationResult
+			err := json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&receipt)
 			response.Body.Close()
+			if err != nil || !receipt.Success || receipt.Canceled || receipt.FileUser != w.User || receipt.SHA256 != headers.Get("X-Content-Sha256") {
+				continue
+			}
 			return nil
 		}
 		var remote *transport.ResponseError

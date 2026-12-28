@@ -2,19 +2,15 @@ package collect
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"time"
 
-	"hiops/internal/cmdb/hostref"
-
 	"hiops/internal/agentproto"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/execution"
-	"hiops/internal/keyring"
 )
 
 // The basic target and kernel target share the same random ID. No lookup
@@ -22,7 +18,7 @@ import (
 type binding struct {
 	Range                                                           *agentproto.CollectionRange
 	Env, App, Run, Step, Target, Job, Actor, Node, Host, Credential string
-	Current, Status, Digest, Pin, Stream                            string
+	Current, Status, Digest, Pin                                    string
 	User, Message                                                   string
 	Size                                                            int64
 	Timely, Valid, Cancel, Verified                                 bool
@@ -35,7 +31,7 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
 	var raw, rangeData []byte
 	err := tx.QueryRowContext(ctx, `SELECT o.appid,r.id,s.id,j.job,r.actor,t.node_id,t.node_name,t.credential_hash,k.status,t.status,s.input_json,
  j.parameters->>'user',coalesce(t.receipt->>'message',''),
- j.parameters->'collectionRange',coalesce(j.parameters->>'archivePin',''),coalesce(j.parameters->>'collectionStream',''),
+ j.parameters->'collectionRange',coalesce(j.parameters->>'archivePin',''),
  coalesce(j.digest,''),coalesce(j.size_bytes,0),j.deadline>clock_timestamp(),t.cancel_requested_at IS NOT NULL,
  coalesce(t.finished_at,j.deadline),
  coalesce(t.receipt->'success'='true'::jsonb AND t.receipt->>'sha256'=j.digest AND t.receipt->>'fileUser'=j.parameters->>'user',false),
@@ -51,39 +47,29 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  AND j.fingerprint=$4 AND j.kind='pushfile'
  AND (j.parameters->'collection') IS NOT DISTINCT FROM (s.input_json->'collection')
  AND o.created_by='execution-kernel' AND j.parameters->>'path'=s.input_json->>'path'
- AND j.parameters->>'user'=coalesce(s.input_json->'nodeUsers'->>t.node_name,s.input_json->>'executeUser')
+ AND j.parameters->>'user'=s.input_json->'nodeUsers'->>t.node_name
+ AND (t.status NOT IN ('queued','running') OR EXISTS (
+   SELECT 1 FROM ops_collection_objects a WHERE a.environment_id=r.environment_id AND a.job=t.job
+   AND a.target_id=t.id AND a.archive_pin=j.parameters->>'archivePin' AND a.expires_at>clock_timestamp()))
  FOR UPDATE OF j`, id, env, execution.OpsCollectType, Prefix+id).Scan(&b.App, &b.Run, &b.Step, &b.Job, &b.Actor, &b.Node, &b.Host, &b.Credential, &b.Current, &b.Status, &raw, &b.User, &b.Message,
-		&rangeData, &b.Pin, &b.Stream, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
+		&rangeData, &b.Pin, &b.Digest, &b.Size, &b.Timely, &b.Cancel, &b.Expires, &b.Verified, &b.Valid)
 	if err != nil {
 		return b, err
 	}
 	b.Expires = b.Expires.Add(Retention)
-	if json.Unmarshal(raw, &b.Plan) != nil || b.App != b.Plan.App || b.Pin == "" || b.Stream != "" && b.Stream != agentproto.CollectionStreamVersion {
+	if json.Unmarshal(raw, &b.Plan) != nil || b.App != b.Plan.App || b.Pin == "" {
 		return b, ErrDenied
 	}
-	if b.Plan.Collection != nil {
-		if b.Status != "queued" && b.Stream == "" {
+	if b.Plan.Collection != nil && b.Status == "success" {
+		if json.Unmarshal(rangeData, &b.Range) != nil || b.Range == nil {
 			return b, ErrDenied
 		}
-		if b.Status == "success" {
-			if json.Unmarshal(rangeData, &b.Range) != nil || b.Range == nil {
-				return b, ErrDenied
-			}
-			expected, ok := agentproto.CollectionWindow(b.Range.SourceSize, b.Plan.Collection.TailBytes)
-			if !ok || expected != *b.Range || expected.Length != b.Size {
-				return b, ErrDenied
-			}
+		expected, ok := agentproto.CollectionWindow(b.Range.SourceSize, b.Plan.Collection.TailBytes)
+		if !ok || expected != *b.Range || expected.Length != b.Size {
+			return b, ErrDenied
 		}
 	}
 	return b, nil
-}
-
-func VerifyAgent(r *http.Request, tx *sql.Tx, env, app, id, state string) error {
-	b, err := lookup(r.Context(), tx, env, id)
-	if err != nil {
-		return err
-	}
-	return b.checkAgent(r, tx, app, state)
 }
 
 func (b binding) checkAgent(r *http.Request, tx *sql.Tx, app, state string) error {
@@ -99,90 +85,44 @@ func (b binding) checkAgent(r *http.Request, tx *sql.Tx, app, state string) erro
 
 // VerifyRead runs on a lease-checked heartbeat immediately before opening
 // the source. Neither the capability cache nor a saved claim is authority.
-func VerifyRead(r *http.Request, tx *sql.Tx, env, app, id string) (string, bool, error) {
+func VerifyRead(r *http.Request, tx *sql.Tx, env, app, id string) (string, error) {
 	b, err := lookup(r.Context(), tx, env, id)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
 	if err = b.checkAgent(r, tx, app, "running"); err != nil {
-		return "", false, err
-	}
-	if b.Stream != "" && !WantsStream(r) {
-		return "", false, ErrDenied
+		return "", err
 	}
 	options, err := b.Plan.resolved(r.Context(), tx, env, true)
 	if err != nil {
-		return "", false, err
+		return "", err
 	}
-	return agentproto.CollectionReadBinding(id, env, b.User, b.Plan.Path, options), b.Stream != "", nil
+	return agentproto.CollectionReadBinding(id, env, b.User, b.Plan.Path, options), nil
 }
 
 // AllowReplay acknowledges a lost response only while the exact receipt
 // remains backed by a verified archive and the node lease is still valid.
 func AllowReplay(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) bool {
 	b, err := lookup(r.Context(), tx, env, id)
-	if err != nil || b.App != app || !b.Timely || b.Digest != digest || !b.matchesTransfer(r) || (b.Stream != "" && r.ContentLength != b.Size) ||
+	if err != nil || b.App != app || !b.Timely || b.Digest != digest || r.ContentLength != b.Size || len(r.Header.Values("X-Content-Sha256")) != 1 ||
 		(b.Current != execution.StatusRunning && b.Current != execution.StatusSucceeded) ||
 		!declares(r, b.User) {
 		return false
 	}
-	if b.Plan.Collection != nil {
-		actual, err := b.selectedRange(r)
-		if err != nil || b.Range == nil || *b.Range != *actual {
-			return false
-		}
+	actual, err := b.selectedRange(r)
+	if err != nil || (actual != nil && (b.Range == nil || *b.Range != *actual)) {
+		return false
 	}
-	_, err = b.read(r.Context(), tx, key, nil)
-	return err == nil
+	return b.verifyArchive(r.Context(), tx, key, nil) == nil
 }
 
 func (b binding) owner() string {
-	// b.User equals the old plan's executeUser for jobs admitted before
-	// per-node accounts, so archives sealed then still open.
-	data, _ := json.Marshal([]string{b.Env, b.App, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.Plan.Account, b.User, b.Plan.Path, b.Host})
+	data, _ := json.Marshal([]string{b.Env, b.App, b.Run, b.Step, b.Target, b.Job, b.Node, b.Actor, b.User, b.Plan.Path, b.Host})
 	if b.Plan.Collection != nil {
 		extra, _ := json.Marshal([]any{b.Plan.Collection, b.Plan.DirectoryHash, b.Range})
 		return Prefix + string(data) + "/" + b.Pin + "/" + string(extra)
 	}
-	if b.Pin != "" {
-		return Prefix + string(data) + "/" + b.Pin
-	}
-	return Prefix + string(data)
-}
-
-// Receive keeps the bounded single-file contract. Do not stage plaintext
-// in SQL or expose the storage locator to the node.
-func Receive(r *http.Request, tx *sql.Tx, key, env, app, id, digest string, complete func(agentproto.OperationResult) error) error {
-	ctx := r.Context()
-	if r.ContentLength == 0 || r.ContentLength > agentproto.CollectionMaxBytes {
-		return ErrDenied
-	}
-	if err := VerifyAgent(r, tx, env, app, id, "running"); err != nil {
-		return err
-	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, agentproto.CollectionMaxBytes+1))
-	if err != nil || (r.ContentLength >= 0 && int64(len(body)) != r.ContentLength) {
-		return ErrDenied
-	}
-	sum := sha256.Sum256(body)
-	if len(body) == 0 || len(body) > agentproto.CollectionMaxBytes || hex.EncodeToString(sum[:]) != digest {
-		return ErrDenied
-	}
-	b, err := lookup(ctx, tx, env, id)
-	if err != nil {
-		return err
-	}
-	if b.Stream != "" || !b.matchesTransfer(r) || b.Cancel || !b.Valid || !b.Timely || b.Current != "running" || b.Status != "running" || authorized(ctx, tx, env, b.Actor, b.Plan) != nil {
-		return ErrDenied
-	}
-	sealed, err := keyring.SealBytes(key, b.owner(), body)
-	if err != nil {
-		return ErrDenied
-	}
-	if err = b.upload(ctx, tx, key, sealed, digest); err != nil {
-		return err
-	}
-	return b.publish(ctx, tx, digest, int64(len(body)), complete)
+	return Prefix + string(data) + "/" + b.Pin
 }
 
 func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size int64, complete func(agentproto.OperationResult) error) error {
@@ -212,46 +152,27 @@ func (b binding) publish(ctx context.Context, tx *sql.Tx, digest string, size in
  WHERE job=$1 AND deadline>clock_timestamp() RETURNING job`, b.Job, digest, size).Scan(&saved)
 }
 
-func (b binding) read(ctx context.Context, tx *sql.Tx, key string, spool io.Writer) ([]byte, error) {
-	limit := int64(agentproto.CollectionMaxBytes)
-	if b.Stream != "" {
-		limit = agentproto.CollectionStreamMaxBytes
-	}
-	if b.Status != "success" || !b.Verified || !b.Valid || b.Size <= 0 || b.Size > limit || b.Cancel {
-		return nil, ErrDenied
+func (b binding) verifyArchive(ctx context.Context, tx *sql.Tx, key string, spool io.Writer) error {
+	if b.Status != "success" || !b.Verified || !b.Valid || b.Size <= 0 || b.Size > agentproto.CollectionStreamMaxBytes || b.Cancel {
+		return ErrDenied
 	}
 	if err := authorized(ctx, tx, b.Env, b.Actor, b.Plan); err != nil {
-		return nil, err
+		return err
 	}
 	if !time.Now().Before(b.Expires) {
-		return nil, ErrExpired
+		return ErrExpired
 	}
 	loc, err := b.location(ctx, tx, key)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if b.Stream != "" {
-		if err = loc.verifyStream(ctx, key, b.identity(), spool); err != nil {
-			return nil, ErrDenied
-		}
-		// A revoke can commit during the object read. Recheck before
-		// emitting a result, replaying a receipt or auditing a download.
-		if _, err = b.Plan.resolved(ctx, tx, b.Env, true); err != nil {
-			return nil, ErrDenied
-		}
-		return nil, nil
+	if err = loc.verifyStream(ctx, key, b.identity(), spool); err != nil {
+		return ErrDenied
 	}
-	sealed, err := loc.fetch(ctx)
-	if err != nil {
-		return nil, ErrDenied
+	// A revoke can commit during the object read. Recheck before
+	// emitting a result, replaying a receipt or auditing a download.
+	if _, err = b.Plan.resolved(ctx, tx, b.Env, true); err != nil {
+		return ErrDenied
 	}
-	body, err := keyring.OpenBytes(key, b.owner(), sealed)
-	if err != nil || int64(len(body)) != b.Size {
-		return nil, ErrDenied
-	}
-	sum := sha256.Sum256(body)
-	if hex.EncodeToString(sum[:]) != b.Digest {
-		return nil, ErrDenied
-	}
-	return body, nil
+	return nil
 }

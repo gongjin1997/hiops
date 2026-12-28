@@ -10,19 +10,21 @@ import (
 	"unicode/utf8"
 )
 
-// CollectionKind is distinct from legacy pushfile so an older agent cannot
-// silently ignore the identity and pre-read checks on a scoped collection.
+// CollectionKind requires a bound node account and a pre-read lease check.
 const (
 	CollectionKind           = "collectFile"
 	CollectionHeader         = "X-HiOPS-Collection"
 	CollectionVersion        = "exchange-user-v1"
 	CollectionUserHeader     = "X-HiOPS-Collection-User"
 	CollectionRoot           = "/opt/hiops/files"
-	CollectionMaxBytes       = 8 << 20 // unchanged for unnegotiated or inherited work
 	CollectionStreamHeader   = "X-HiOPS-Collection-Stream"
 	CollectionStreamVersion  = "frames-v1"
 	CollectionStreamMaxBytes = 1 << 30
 )
+
+func SupportsCollectionStream(versions []string) bool {
+	return len(versions) == 1 && versions[0] == CollectionStreamVersion
+}
 
 // ValidCollectionUser checks the account name a node program reports. Every
 // account collects, root included: the node reads with its own identity.

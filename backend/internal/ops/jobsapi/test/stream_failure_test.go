@@ -5,12 +5,8 @@ package jobsapi_test
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -18,7 +14,6 @@ import (
 	"time"
 
 	"hiops/internal/agent/operation"
-	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
 	"hiops/internal/execution"
 	"hiops/internal/ops/collect"
@@ -26,26 +21,13 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func streamHeaders(p *collectionPeer) http.Header {
-	h := p.headers()
-	h.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
-	return h
-}
-
 func claimStream(t *testing.T, p *collectionPeer) *agentproto.OperationWork {
 	t.Helper()
-	res, err := p.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, streamHeaders(p))
-	if err != nil {
-		t.Fatal("stream claim")
-	}
-	var body struct{ Work *agentproto.OperationWork }
-	err = json.NewDecoder(res.Body).Decode(&body)
-	res.Body.Close()
-	if err != nil || body.Work == nil {
+	w := p.claim(t)
+	if w == nil {
 		t.Fatal("no active lease")
 	}
-	w := body.Work
-	res, err = p.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+w.ID+"/heartbeat", w.Lease, nil, streamHeaders(p))
+	res, err := p.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+w.ID+"/heartbeat", w.Lease, nil, p.headers())
 	if err != nil {
 		t.Fatal("stream check")
 	}
@@ -55,26 +37,6 @@ func claimStream(t *testing.T, p *collectionPeer) *agentproto.OperationWork {
 		t.Fatal("unconfirmed stream")
 	}
 	return w
-}
-
-func putStream(ctx context.Context, p *collectionPeer, w *agentproto.OperationWork, data []byte, wrong bool) int {
-	headers := streamHeaders(p)
-	digest := sha256.Sum256(data)
-	if wrong {
-		digest[0] ^= 1
-	}
-	headers.Set("X-Content-Sha256", hex.EncodeToString(digest[:]))
-	headers.Set("Content-Type", "application/octet-stream")
-	res, err := p.client.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, bytes.NewReader(data), headers)
-	if err != nil {
-		var response *transport.ResponseError
-		if errors.As(err, &response) {
-			return response.Code
-		}
-		return 0
-	}
-	res.Body.Close()
-	return res.StatusCode
 }
 
 func TestFileStreamFailureRetryAndTamperPostgres(t *testing.T) {
@@ -225,42 +187,44 @@ func TestFileStreamCancelDuringPutPostgres(t *testing.T) {
 	t.Log("cancel committed during paused PUT, late completion 409, no success or download, reserved ciphertext reclaimed")
 }
 
-func TestFileStreamNegotiationAndLimitPostgres(t *testing.T) {
+func TestFileStreamVersionAndLimitPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	s := registerStreamStore(t, h, "negotiate", false)
 	mustBind(t, h, s.id, 1, 0)
-	a, b := newPeer(t, h, "only-v1"), newPeer(t, h, "only-v2")
-	peerRun(t, h, a.host, b.host)
-	old, w := a.claim(t), claimStream(t, b)
-	if old == nil {
-		t.Fatal("no legacy claim")
-	}
-	if putStream(t.Context(), a, old, []byte("sample"), false) != 422 || b.file(t, w, []byte("sample"), false) != 422 {
-		t.Fatal("upload switched negotiated mode")
-	}
-	// Check declared sizes directly at the actual router without transferring
-	// a GiB of rejected input or allowing a transport to normalize the header.
-	for _, length := range []int64{0, -1, agentproto.CollectionStreamMaxBytes + 1} {
+	b := newPeer(t, h, "stream")
+	peerRun(t, h, b.host)
+	w := claimStream(t, b)
+	// Exercise the router directly so the client cannot normalize the length.
+	version := agentproto.CollectionStreamVersion
+	for _, tc := range []struct {
+		version string
+		size    int64
+	}{{"", 6}, {"unknown", 6}, {version, 0}, {version, -1}, {version, agentproto.CollectionStreamMaxBytes + 1}} {
 		req := httptest.NewRequest("PUT", agentproto.OperationPrefix+w.ID+"/file", bytes.NewReader([]byte("sample")))
-		req.ContentLength = length
-		req.Header = streamHeaders(b)
+		req.Header = b.headers()
+		req.ContentLength = tc.size
+		if tc.version == "" {
+			req.Header.Del(agentproto.CollectionStreamHeader)
+		} else {
+			req.Header.Set(agentproto.CollectionStreamHeader, tc.version)
+		}
 		req.Header.Set("X-Content-Sha256", strings.Repeat("a", 64))
 		req.Header.Set("Authorization", "Bearer "+b.client.Opts.Token)
 		req.Header.Set("X-Node-ID", b.client.Opts.NodeID)
 		req.Header.Set("X-Lease-Token", w.Lease)
-		recorder := httptest.NewRecorder()
-		h.HTTP.Config.Handler.ServeHTTP(recorder, req)
-		if recorder.Code != 422 {
-			t.Fatalf("invalid length %d status %d", length, recorder.Code)
+		rec := httptest.NewRecorder()
+		h.HTTP.Config.Handler.ServeHTTP(rec, req)
+		if rec.Code != 422 {
+			t.Fatalf("stream version %q length %d returned %d", tc.version, tc.size, rec.Code)
 		}
 	}
 	if s.attempts.Load() != 0 {
 		t.Fatal("bad mode or length reached S3")
 	}
-	if a.file(t, old, []byte("sample"), false) != 200 || putStream(t.Context(), b, w, []byte("sample"), false) != 200 {
-		t.Fatal("correct modes failed")
+	if putStream(t.Context(), b, w, []byte("sample"), false) != 200 {
+		t.Fatal("correct upload failed")
 	}
-	t.Log("pinned old and new claims reject mode switching, zero/unknown/1 GiB+1 return 422 before S3")
+	t.Log("missing or wrong upload version, zero/unknown/1 GiB+1 lengths refused before object write")
 }
 
 func TestFileStreamAgentLostReplyPostgres(t *testing.T) {

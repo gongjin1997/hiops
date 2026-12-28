@@ -68,7 +68,7 @@ func (Executor) Validate(ctx context.Context, input json.RawMessage) error {
 		return ErrDenied
 	}
 	for _, host := range p.Hosts {
-		if !agentproto.ValidCollectionUser(p.userFor(host)) {
+		if !agentproto.ValidCollectionUser(p.Users[host]) {
 			return ErrDenied
 		}
 	}
@@ -99,7 +99,7 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 	work, err := json.Marshal(struct {
 		agentproto.OperationWork
 		Pin string `json:"archivePin"`
-	}{agentproto.OperationWork{User: p.userFor(t.TargetKey), Path: p.Path, Timeout: 120, Collection: p.Collection}, pin})
+	}{agentproto.OperationWork{User: p.Users[t.TargetKey], Path: p.Path, Timeout: 120, Collection: p.Collection}, pin})
 	if err != nil {
 		return err
 	}
@@ -113,11 +113,11 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
  VALUES($1,'pushfile',$2,$3,$4,clock_timestamp()+interval '150 seconds')`, job, work, run.Actor, Prefix+t.ID); err != nil {
 		return err
 	}
-	// Reserve before any external write. A failed PUT, lost reply or rolled
-	// back receipt still leaves the same exact object covered by retention.
+	// Failed or abandoned uploads remain reserved until three minutes after
+	// the lease. A verified receipt extends retention to 24 hours from completion.
 	var reserved string
 	if err = tx.QueryRowContext(ctx, `INSERT INTO ops_collection_objects(environment_id,job,target_id,store_id,store_revision,object_key,archive_pin,expires_at)
- SELECT $1,job,$3,$4,$5,$6,$7,deadline+interval '24 hours' FROM ops_basic_jobs WHERE job=$2 RETURNING job`,
+ SELECT $1,job,$3,$4,$5,$6,$7,deadline+interval '3 minutes' FROM ops_basic_jobs WHERE job=$2 RETURNING job`,
 		run.EnvID, job, t.ID, loc.ID, loc.Revision, loc.Object, pin).Scan(&reserved); err != nil {
 		return err
 	}
@@ -179,7 +179,7 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 		case "canceled":
 			out = execution.QueryResult{Status: execution.StatusCancelled, Done: true, Message: "收集已取消"}
 		case "success":
-			if _, err := b.read(ctx, tx, e.Key, nil); err != nil {
+			if err := b.verifyArchive(ctx, tx, e.Key, nil); err != nil {
 				return err
 			}
 			info := Result{Range: b.Range, Size: b.Size, SHA256: b.Digest, ExpiresAt: b.Expires, NodeUser: b.User, Download: "/api/v1/environments/" + url.PathEscape(r.EnvID) + "/ops/file-collect/" + r.RunID + "/targets/" + r.TargetID + "/download"}

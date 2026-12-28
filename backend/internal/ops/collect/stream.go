@@ -16,11 +16,6 @@ import (
 
 var ErrStreamStore = errors.New("收集对象存储暂时不可用")
 
-func WantsStream(r *http.Request) bool {
-	values := r.Header.Values(agentproto.CollectionStreamHeader)
-	return len(values) == 1 && values[0] == agentproto.CollectionStreamVersion
-}
-
 func (b binding) selectedRange(r *http.Request) (*agentproto.CollectionRange, error) {
 	v := r.Header.Values(agentproto.CollectionSourceHeader)
 	if b.Plan.Collection == nil {
@@ -43,39 +38,6 @@ func (b binding) selectedRange(r *http.Request) (*agentproto.CollectionRange, er
 	return &out, nil
 }
 
-func (b binding) matchesTransfer(r *http.Request) bool {
-	if b.Plan.Collection == nil && len(r.Header.Values(agentproto.CollectionSourceHeader)) != 0 {
-		return false
-	}
-	if b.Stream != "" {
-		return WantsStream(r)
-	}
-	return len(r.Header.Values(agentproto.CollectionStreamHeader)) == 0
-}
-
-// EnableStream is called inside authenticated claim, under the job lock.
-// Only a pinned job can negotiate. Earlier leases and SQL archives keep v1.
-// Failed attempts retain their exact reservation through the lease plus
-// a grace period for late S3 responses. Success replaces it with 24 hours.
-func EnableStream(ctx context.Context, tx *sql.Tx, env, target, job string) error {
-	var id string
-	err := tx.QueryRowContext(ctx, `WITH reserved AS (
- UPDATE ops_collection_objects o SET expires_at=least(o.expires_at,j.deadline+interval '3 minutes')
- FROM ops_basic_jobs j WHERE o.environment_id=$1 AND o.job=$2 AND o.target_id=$3 AND j.job=o.job
- AND j.parameters->>'archivePin'=o.archive_pin AND o.expires_at>clock_timestamp()
- RETURNING o.job)
- UPDATE ops_basic_jobs j SET parameters=j.parameters||jsonb_build_object('collectionStream',$4::text)
- FROM reserved WHERE j.job=reserved.job RETURNING j.job`, env, job, target, agentproto.CollectionStreamVersion).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		// Only a genuinely pre-migration lease has no reservation.
-		var legacy bool
-		if err = tx.QueryRowContext(ctx, "SELECT NOT jsonb_exists(parameters,'archivePin') FROM ops_basic_jobs WHERE job=$1", job).Scan(&legacy); err == nil && !legacy {
-			return ErrDenied
-		}
-	}
-	return err
-}
-
 type Transfer struct {
 	b    binding
 	loc  location
@@ -88,11 +50,11 @@ func (b binding) identity() frames.Identity {
 }
 
 func PrepareStream(r *http.Request, tx *sql.Tx, key, env, app, id, digest string) (*Transfer, error) {
-	if !WantsStream(r) || r.ContentLength < 1 || r.ContentLength > agentproto.CollectionStreamMaxBytes || len(r.Header.Values("X-Content-Sha256")) != 1 {
+	if r.ContentLength < 1 || r.ContentLength > agentproto.CollectionStreamMaxBytes || len(r.Header.Values("X-Content-Sha256")) != 1 {
 		return nil, ErrDenied
 	}
 	b, err := lookup(r.Context(), tx, env, id)
-	if err != nil || b.Stream == "" || b.checkAgent(r, tx, app, "running") != nil {
+	if err != nil || b.checkAgent(r, tx, app, "running") != nil {
 		return nil, ErrDenied
 	}
 	loc, err := b.location(r.Context(), tx, key)
@@ -154,7 +116,7 @@ func (t *Transfer) Finalize(r *http.Request, tx *sql.Tx, complete func(agentprot
 	ctx := r.Context()
 	b, err := lookup(ctx, tx, t.b.Env, t.b.Target)
 	b.Range = t.b.Range
-	if err != nil || b.Stream != t.b.Stream || b.owner() != t.file.Owner || b.Credential != t.b.Credential || b.checkAgent(r, tx, t.b.App, "running") != nil {
+	if err != nil || b.owner() != t.file.Owner || b.Credential != t.b.Credential || b.checkAgent(r, tx, t.b.App, "running") != nil {
 		return ErrDenied
 	}
 	var id string

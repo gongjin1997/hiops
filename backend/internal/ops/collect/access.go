@@ -34,6 +34,9 @@ var ErrStorage = errors.New("请在集成配置中为本环境的文件收集选
 var ErrExpired = errors.New("文件收集下载已失效")
 
 func declares(r *http.Request, username string) bool {
+	if !agentproto.SupportsCollectionStream(r.Header.Values(agentproto.CollectionStreamHeader)) {
+		return false
+	}
 	return len(r.Header.Values(agentproto.CollectionHeader)) == 1 && len(r.Header.Values(agentproto.CollectionUserHeader)) == 1 &&
 		r.Header.Get(agentproto.CollectionHeader) == agentproto.CollectionVersion && r.Header.Get(agentproto.CollectionUserHeader) == username
 }
@@ -108,21 +111,9 @@ type Plan struct {
 	storage       filestore.Ref                 // resolved inside the admission transaction, never from JSON
 	Hosts         []string                      `json:"hosts"`
 	Path          string                        `json:"path"`
-	// Jobs admitted before 2026-12-15 read every host as one registered
-	// execution account. Newer jobs keep the node account of each host.
-	User    string            `json:"executeUser,omitempty"`
-	Account string            `json:"accountId,omitempty"`
-	Users   map[string]string `json:"nodeUsers,omitempty"`
-	App     string            `json:"appId"`
-	Confirm string            `json:"confirmEnvironment,omitempty"`
-}
-
-// userFor is the account the host's node program reported at admission.
-func (p Plan) userFor(host string) string {
-	if user, ok := p.Users[host]; ok {
-		return user
-	}
-	return p.User
+	Users         map[string]string             `json:"nodeUsers"`
+	App           string                        `json:"appId"`
+	Confirm       string                        `json:"confirmEnvironment,omitempty"`
 }
 
 // Control stays with the permission, the operator's own session, the
@@ -156,7 +147,6 @@ func (p *Plan) Check(ctx context.Context, tx *sql.Tx, env, actor, key string, fi
 	if root != "" {
 		p.DirectoryHash = store.TokenDigest(root)
 	}
-	p.User, p.Account = "", ""
 	if keyring.ValidateRequiredCredentialKey(key) != nil {
 		return ErrStorage
 	}

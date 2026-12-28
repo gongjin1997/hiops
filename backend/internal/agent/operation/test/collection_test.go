@@ -60,8 +60,6 @@ func TestCollectionCapabilityAnnouncesAccount(t *testing.T) {
 	}
 }
 
-// collectionServer answers the read check with the exact binding and keeps
-// the upload body. It never negotiates streaming, like a v1 server.
 func collectionServer(t *testing.T, work *agentproto.OperationWork, deny string, uploaded *[]byte) (*httptest.Server, *atomic.Int32, *atomic.Int32) {
 	var checks, uploads atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,21 +70,29 @@ func collectionServer(t *testing.T, work *agentproto.OperationWork, deny string,
 				return
 			}
 			*uploaded, _ = io.ReadAll(r.Body)
-			w.WriteHeader(200)
+			if !agentproto.SupportsCollectionStream(r.Header.Values(agentproto.CollectionStreamHeader)) {
+				t.Error("missing transfer version")
+			}
+			_ = json.NewEncoder(w).Encode(agentproto.OperationResult{Success: true, FileUser: work.User, SHA256: r.Header.Get("X-Content-Sha256")})
 			return
 		}
 		checks.Add(1)
-		if r.Header.Get("X-Lease-Token") != work.Lease || r.Header.Get(agentproto.CollectionHeader) != agentproto.CollectionVersion || r.Header.Get(agentproto.CollectionUserHeader) != work.User {
+		if r.Header.Get("X-Lease-Token") != work.Lease || r.Header.Get(agentproto.CollectionHeader) != agentproto.CollectionVersion || r.Header.Get(agentproto.CollectionUserHeader) != work.User || !agentproto.SupportsCollectionStream(r.Header.Values(agentproto.CollectionStreamHeader)) {
 			t.Error("authorization missing on read check")
 			w.WriteHeader(403)
 			return
 		}
+		w.Header().Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 		reply := agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(work.ID, work.Environment, work.User, work.Path)}
 		switch deny {
 		case "revoked":
 			w.WriteHeader(403)
 			return
-		case "old-server":
+		case "no-stream":
+			w.Header().Del(agentproto.CollectionStreamHeader)
+		case "conflicting-stream":
+			w.Header().Add(agentproto.CollectionStreamHeader, "other")
+		case "missing-binding":
 			reply.CollectionBinding = ""
 		case "wrong-path":
 			reply.CollectionBinding = agentproto.CollectionBinding(work.ID, work.Environment, work.User, work.Path+"-changed")
@@ -120,7 +126,7 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 	must(os.Symlink("loop-b", sample("loop-a")))
 	must(os.Symlink("loop-a", sample("loop-b")))
 	must(os.WriteFile(sample("large"), nil, 0600))
-	must(os.Truncate(sample("large"), agentproto.CollectionMaxBytes+1))
+	must(os.Truncate(sample("large"), agentproto.CollectionStreamMaxBytes+1))
 	must(os.WriteFile(sample("locked"), []byte("sample"), 0))
 
 	for _, tc := range []struct {
@@ -128,7 +134,8 @@ func TestCollectionRejectsInvalidScopeBeforeUpload(t *testing.T) {
 		readCheck           bool
 	}{
 		{"other-identity", "ok", "", false}, {"missing-user", "ok", "", false}, {"mixed-action", "ok", "", false},
-		{"traversal", "../ok", "", false}, {"invalid-lease", "ok", "", false}, {"revoked", "ok", "", true}, {"old-server", "ok", "", true},
+		{"traversal", "../ok", "", false}, {"invalid-lease", "ok", "", false}, {"revoked", "ok", "", true},
+		{"missing-binding", "ok", "", true}, {"no-stream", "ok", "", true}, {"conflicting-stream", "ok", "", true},
 		{"wrong-path", "ok", "", true}, {"canceled", "ok", "", true}, {"missing", "missing", "文件不存在", true}, {"empty", "empty", "文件为空", true},
 		{"directory", "folder", "不是普通文件", true}, {"fifo", "fifo", "不是普通文件", true}, {"link-loop", "loop-a", "成环", true},
 		{"oversize", "large", "超过大小上限", true}, {"no-permission", "locked", "节点程序账号 " + u.Username + " 没有读权限", true},
@@ -220,49 +227,5 @@ func TestCollectionWireRejectsAmbiguousFields(t *testing.T) {
 		if _, err := operation.DecodeBasicOperationClaim(strings.NewReader(body)); err == nil {
 			t.Fatal("ambiguous collection work accepted")
 		}
-	}
-}
-
-func TestCollectionOldServerKeepsOriginalLimit(t *testing.T) {
-	u, err := user.Current()
-	if err != nil {
-		t.Fatal("missing test identity")
-	}
-	root := t.TempDir()
-	dir := filepath.Join(root, "staging")
-	if os.MkdirAll(dir, 0700) != nil {
-		t.Fatal("workspace fixture")
-	}
-	file := filepath.Join(dir, "report")
-	if os.WriteFile(file, []byte("sample"), 0600) != nil {
-		t.Fatal("file fixture")
-	}
-	w := agentproto.OperationWork{Kind: agentproto.CollectionKind, ID: "target", Lease: strings.Repeat("c", 64), Environment: "staging", User: u.Username, Path: agentproto.CollectionRoot + "/report", Timeout: 120}
-	var puts atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
-		if r.Method == "POST" {
-			if r.Header.Get(agentproto.CollectionStreamHeader) != agentproto.CollectionStreamVersion {
-				t.Error("missing capability request")
-			}
-			// Exact v1 binding, but no new server capability.
-			_ = json.NewEncoder(out).Encode(agentproto.OperationHeartbeatResponse{Status: "running", CollectionBinding: agentproto.CollectionBinding(w.ID, w.Environment, w.User, w.Path)})
-			return
-		}
-		if r.Method != "PUT" || r.Header.Get(agentproto.CollectionStreamHeader) != "" {
-			t.Error("unnegotiated stream")
-		}
-		puts.Add(1)
-		out.WriteHeader(200)
-	}))
-	defer server.Close()
-	node := newTestAgent(Options{ExchangeRoot: root}, server.URL, server.Client())
-	if _, uploaded := node.ApplyBasicOperation(t.Context(), &w); !uploaded || puts.Load() != 1 {
-		t.Fatal("old server small upload rejected")
-	}
-	if os.Truncate(file, agentproto.CollectionMaxBytes+1) != nil {
-		t.Fatal("oversize fixture")
-	}
-	if out, uploaded := node.ApplyBasicOperation(t.Context(), &w); out.Success || uploaded || puts.Load() != 1 {
-		t.Fatal("old server received an oversized upload")
 	}
 }

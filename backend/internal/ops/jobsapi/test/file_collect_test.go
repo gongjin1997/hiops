@@ -2,6 +2,7 @@ package jobsapi_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -141,20 +142,22 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 	t.Log("isolated production label: wrong name zero work, correct name and real receipt, exact download bytes")
 }
 
-func TestOpsCollectLegacyAgentPostgres(t *testing.T) {
+func TestOpsCollectRequiresStreamPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	node := registerPeer(t, h, "legacy-node")
+	node := registerPeer(t, h, "missing-stream")
 	user := node.username
-	res, err := node.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, nil)
+	headers := node.headers()
+	headers.Del(agentproto.CollectionStreamHeader)
+	res, err := node.client.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
 	if err != nil {
-		t.Fatal("legacy operation claim failed")
+		t.Fatal("claim without stream failed")
 	}
 	res.Body.Close()
 	before := snapshotOpsDB(t, t.Context(), h.DB)
 	req := collectMap{"hosts": []string{node.host}, "path": collectPath}
 	// A caller cannot supply the capability through the ops request.
 	var rejection httpx.ErrorEnvelope
-	collectRequest(t, h, "POST", collectURL(h), req, map[string]string{collectionCapability: collectionVersion, collectionUser: user}, 409, &rejection)
+	collectRequest(t, h, "POST", collectURL(h), req, map[string]string{collectionCapability: collectionVersion, collectionUser: user, agentproto.CollectionStreamHeader: agentproto.CollectionStreamVersion}, 409, &rejection)
 	if rejection.Error.Code != httpx.ErrCodeGateUnsatisfied {
 		t.Fatal("missing capability gate")
 	}
@@ -169,17 +172,15 @@ func TestOpsCollectLegacyAgentPostgres(t *testing.T) {
 	collectRequest(t, h, "POST", collectURL(h), req, nil, 422, nil)
 	var clean bool
 	if h.EnvDB().QueryRow(`SELECT NOT EXISTS (SELECT 1 FROM ops_basic_jobs WHERE kind='pushfile')`).Scan(&clean) != nil || !clean || snapshotOpsDB(t, t.Context(), h.DB) != before {
-		t.Fatal("legacy node received a collection request")
+		t.Fatal("node without streaming received a collection request")
 	}
-	t.Log("online legacy client without collection capability: 409, zero runs, jobs and success audits")
+	t.Log("online node without streaming: 409, zero runs, jobs and success audits")
 }
 
-// A local test peer implements just the proposed claim and upload contract.
-// It can read only its one newly created regular file, never an incoming path.
-// It does not substitute for validating the shipping node implementation.
+// A peer sends fixture bytes to the real endpoints. Real-agent tests cover filesystem reads.
 type collectionPeer struct {
-	client                   *transport.Client
-	username, host, app, dir string
+	client              *transport.Client
+	username, host, app string
 }
 
 func registerPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *collectionPeer {
@@ -190,8 +191,7 @@ func registerPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *c
 	if _, err := c.Claim(t.Context()); err != nil {
 		t.Fatal("test peer heartbeat failed")
 	}
-	p := &collectionPeer{client: c, username: sampleproduct.CurrentOSUser(t), host: name, app: h.EnvID, dir: filepath.Join(t.TempDir(), h.EnvID, "collect")}
-	return p
+	return &collectionPeer{client: c, username: sampleproduct.CurrentOSUser(t), host: name, app: h.EnvID}
 }
 func newPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *collectionPeer {
 	t.Helper()
@@ -206,6 +206,7 @@ func (p *collectionPeer) headers() http.Header {
 	hdr := http.Header{}
 	hdr.Set(collectionCapability, collectionVersion)
 	hdr.Set(collectionUser, p.username)
+	hdr.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 	return hdr
 }
 func (p *collectionPeer) claim(t *testing.T) *agentproto.OperationWork {
@@ -230,36 +231,24 @@ func (p *collectionPeer) file(t *testing.T, w *agentproto.OperationWork, content
 	if w == nil || w.Path != collectPath || w.User != sampleproduct.CurrentOSUser(t) {
 		t.Fatal("missing file identity")
 	}
-	if err := os.MkdirAll(p.dir, 0700); err != nil {
-		t.Fatal("cannot prepare private sample directory")
-	}
-	file := filepath.Join(p.dir, "report.txt")
-	if err := os.WriteFile(file, contents, 0600); err != nil {
-		t.Fatal("failed writing synthetic sample")
-	}
-	f, err := os.Open(file)
-	if err != nil {
-		t.Fatal("cannot open synthetic sample")
-	}
-	defer f.Close()
-	st, err := f.Stat()
-	if err != nil || !st.Mode().IsRegular() {
-		t.Fatal("invalid fixture")
-	}
-	sum := sha256.Sum256(contents)
+	return putStream(t.Context(), p, w, contents, wrong)
+}
+
+func putStream(ctx context.Context, p *collectionPeer, w *agentproto.OperationWork, data []byte, wrong bool) int {
+	headers := p.headers()
+	digest := sha256.Sum256(data)
 	if wrong {
-		sum[0] ^= 1
+		digest[0] ^= 1
 	}
-	hdr := p.headers()
-	hdr.Set("X-Content-Sha256", hex.EncodeToString(sum[:]))
-	hdr.Set("Content-Type", "application/octet-stream")
-	res, err := p.client.RequestHeaders(t.Context(), "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, io.NewSectionReader(f, 0, st.Size()), hdr)
+	headers.Set("X-Content-Sha256", hex.EncodeToString(digest[:]))
+	headers.Set("Content-Type", "application/octet-stream")
+	res, err := p.client.RequestHeaders(ctx, "PUT", agentproto.OperationPrefix+w.ID+"/file", w.Lease, bytes.NewReader(data), headers)
 	if err != nil {
-		var remote *transport.ResponseError
-		if errors.As(err, &remote) {
-			return remote.Code
+		var response *transport.ResponseError
+		if errors.As(err, &response) {
+			return response.Code
 		}
-		t.Fatal("file request interrupted")
+		return 0
 	}
 	res.Body.Close()
 	return res.StatusCode

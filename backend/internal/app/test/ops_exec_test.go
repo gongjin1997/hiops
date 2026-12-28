@@ -791,8 +791,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		t.Fatal("staging heartbeat failed")
 	}
 	headers := http.Header{}
-	headers.Set("X-HiOPS-Collection", "exchange-user-v1")
-	headers.Set("X-HiOPS-Collection-User", sampleproduct.CurrentOSUser(t))
+	headers.Set(agentproto.CollectionHeader, agentproto.CollectionVersion)
+	headers.Set(agentproto.CollectionUserHeader, sampleproduct.CurrentOSUser(t))
+	headers.Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 	resp, err := peer.RequestHeaders(t.Context(), "POST", agentproto.OperationPrefix+"claim", "", nil, headers)
 	if err != nil {
 		t.Fatal("capability claim failed")

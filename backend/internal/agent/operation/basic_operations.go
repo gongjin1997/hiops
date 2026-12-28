@@ -29,7 +29,7 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 		agentproto.ServiceCheckHeader: {agentproto.ServiceCheckVersion},
 		agentproto.FileCheckHeader:    {agentproto.FileCheckVersion},
 	}
-	a.advertiseCollection(headers)
+	advertiseCollection(headers, collectionAccount())
 	if a.HasSignedScriptCache() {
 		headers.Set(agentproto.ScriptRegistryHeader, agentproto.ScriptRegistryVersion)
 	}

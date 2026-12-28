@@ -16,7 +16,7 @@ var ErrOptions = errors.New("节点不支持授权目录或末尾片段，请先
 
 func SupportsOptions(r *http.Request) bool {
 	v := r.Header.Values(agentproto.CollectionScopeHeader)
-	return len(v) == 1 && v[0] == agentproto.CollectionScopeVersion && WantsStream(r)
+	return len(v) == 1 && v[0] == agentproto.CollectionScopeVersion
 }
 
 func (p Plan) directory(ctx context.Context, tx *sql.Tx, env string, lock bool) (string, error) {

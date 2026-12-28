@@ -27,7 +27,7 @@ func collectionAccount() string {
 // matter. Two rules keep the read correct: the target must be a regular file
 // (O_NONBLOCK keeps a FIFO or device from blocking the open) and must fit the
 // size limit unless only its tail is requested.
-func openCollectionFile(path, account string, w *agentproto.OperationWork, limit int64) (*os.File, error) {
+func openCollectionFile(path, account string, w *agentproto.OperationWork) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC|unix.O_NONBLOCK|unix.O_NOCTTY, 0)
 	if err != nil {
 		return nil, collectionOpenError(err, account)
@@ -41,7 +41,7 @@ func openCollectionFile(path, account string, w *agentproto.OperationWork, limit
 		err = errCollectionNotFile
 	case info.Size < 1:
 		err = errCollectionEmpty
-	case info.Size > limit && (w.Collection == nil || w.Collection.TailBytes <= 0):
+	case info.Size > agentproto.CollectionStreamMaxBytes && (w.Collection == nil || w.Collection.TailBytes <= 0):
 		err = errCollectionTooLarge
 	}
 	if err != nil {

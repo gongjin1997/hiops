@@ -27,7 +27,7 @@ import (
 )
 
 func scopeHeaders(p *collectionPeer) http.Header {
-	hdr := streamHeaders(p)
+	hdr := p.headers()
 	hdr.Set(agentproto.CollectionScopeHeader, agentproto.CollectionScopeVersion)
 	return hdr
 }

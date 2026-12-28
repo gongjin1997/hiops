@@ -1,18 +1,11 @@
 package collect
 
 import (
-	"bytes"
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
-	"time"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/environment/filestore"
-	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 	"hiops/internal/store"
 )
@@ -40,41 +33,4 @@ func (b binding) location(ctx context.Context, tx *sql.Tx, key string) (location
 		return location{}, ErrDenied
 	}
 	return l, nil
-}
-
-func (l location) fetch(ctx context.Context) ([]byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	return l.remote.GetLimited(ctx, l.remote.DefaultBucket, l.Object, agentproto.CollectionMaxBytes+4096)
-}
-
-// Never overwrite a previous PUT. After an ambiguous commit, reuse the
-// reserved object only if both its authenticated owner and digest match.
-func (b binding) upload(ctx context.Context, tx *sql.Tx, key string, sealed []byte, digest string) error {
-	l, err := b.location(ctx, tx, key)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	defer cancel()
-	err = l.remote.CreateObject(ctx, l.remote.DefaultBucket, l.Object, bytes.NewReader(sealed), int64(len(sealed)))
-	if err != nil && !errors.Is(err, objectstore.ErrObjectExists) {
-		return ErrDenied
-	}
-	saved, err := l.fetch(ctx)
-	if err != nil {
-		return ErrDenied
-	}
-	if bytes.Equal(saved, sealed) {
-		return nil
-	}
-	prior, err := keyring.OpenBytes(key, b.owner(), saved)
-	if err != nil {
-		return ErrDenied
-	}
-	sum := sha256.Sum256(prior)
-	if hex.EncodeToString(sum[:]) != digest {
-		return ErrDenied
-	}
-	return nil
 }

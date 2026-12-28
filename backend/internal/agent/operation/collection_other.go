@@ -10,6 +10,6 @@ import (
 
 // File collection is built for Linux nodes only.
 func collectionAccount() string { return "" }
-func openCollectionFile(string, string, *agentproto.OperationWork, int64) (*os.File, error) {
+func openCollectionFile(string, string, *agentproto.OperationWork) (*os.File, error) {
 	return nil, errCollectionUnreadable
 }

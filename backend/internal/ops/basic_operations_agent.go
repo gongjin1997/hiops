@@ -218,12 +218,6 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteJSON(w, 200, map[string]any{"work": nil})
 			return
 		}
-		if collect.WantsStream(r) {
-			if err := collect.EnableStream(ctx, tx, a.project, id, job); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-		}
 		work = agentproto.OperationWork{User: work.User, Path: work.Path, Timeout: 120, Collection: options}
 	}
 	serviceCheck := strings.HasPrefix(fingerprint, ServiceCheckFingerprintPrefix)
@@ -380,25 +374,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 409, "节点已提交其他回执")
 		return
 	}
-	if len(r.Header.Values(agentproto.CollectionStreamHeader)) > 0 {
-		s.receiveStream(w, r, tx, a, c, digest)
-		return
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionMaxBytes)
-	var out agentproto.OperationResult
-	err := collect.Receive(r, tx, s.CredentialKey, a.project, a.project, c.id, digest, func(result agentproto.OperationResult) error {
-		out = result
-		return completeBasicTarget(ctx, tx, c, result)
-	})
-	if err != nil {
-		httpx.Fail(w, 422, "授权已失效或文件未通过核验")
-		return
-	}
-	if err = tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, out)
+	s.receiveStream(w, r, tx, a, c, digest)
 }
 
 // heartbeatBasicOperation handles periodic 5s Agent heartbeats during long-running
@@ -441,14 +417,12 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	}
 	reply := agentproto.OperationHeartbeatResponse{Status: effStatus}
 	if r.Header.Get(agentproto.CollectionHeader) != "" {
-		binding, stream, err := collect.VerifyRead(r, tx, a.project, a.project, targetID)
+		binding, err := collect.VerifyRead(r, tx, a.project, a.project, targetID)
 		if err != nil || effStatus != "running" {
 			httpx.Fail(w, http.StatusForbidden, "文件收集授权或节点绑定已失效")
 			return
 		}
-		if stream {
-			w.Header().Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
-		}
+		w.Header().Set(agentproto.CollectionStreamHeader, agentproto.CollectionStreamVersion)
 		reply.CollectionBinding = binding
 	}
 	httpx.WriteJSON(w, http.StatusOK, reply)
