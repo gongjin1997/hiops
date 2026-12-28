@@ -33,11 +33,9 @@ const (
 // ConfigLabelCandidateItem is one safe G03 dropdown option for a config label
 // owned by the current environment's application. ID maps directly to confId / labelId.
 type ConfigLabelCandidateItem struct {
-	ID             string `json:"id" label:"配置标签标识" required:"true"`
-	Name           string `json:"name" label:"标签名称" required:"true"`
-	Description    string `json:"description" label:"说明"`
-	Disabled       bool   `json:"disabled" label:"是否禁选" required:"true"`
-	DisabledReason string `json:"disabledReason" label:"禁选原因"`
+	ID          string `json:"id" label:"配置标签标识" required:"true"`
+	Name        string `json:"name" label:"标签名称" required:"true"`
+	Description string `json:"description" label:"说明"`
 }
 
 // ConfigLabelCandidateListResponse is the G03 cursor-paginated config label candidate envelope.
@@ -50,15 +48,13 @@ type ConfigLabelCandidateListResponse struct {
 // well-typed config item owned by the current environment's application.
 // ID maps directly to pid and LabelID maps directly to confId in updateConfig.
 type ConfigItemCandidateItem struct {
-	ID             string `json:"id" label:"配置项标识" required:"true"`
-	LabelID        string `json:"labelId" label:"所属标签标识" required:"true"`
-	LabelName      string `json:"labelName" label:"所属标签名称" required:"true"`
-	Key            string `json:"key" label:"配置键" required:"true"`
-	Name           string `json:"name" label:"参数名称" required:"true"`
-	Type           string `json:"type" label:"参数类型" required:"true"`
-	Description    string `json:"description" label:"说明"`
-	Disabled       bool   `json:"disabled" label:"是否禁选" required:"true"`
-	DisabledReason string `json:"disabledReason" label:"禁选原因"`
+	ID          string `json:"id" label:"配置项标识" required:"true"`
+	LabelID     string `json:"labelId" label:"所属标签标识" required:"true"`
+	LabelName   string `json:"labelName" label:"所属标签名称" required:"true"`
+	Key         string `json:"key" label:"配置键" required:"true"`
+	Name        string `json:"name" label:"参数名称" required:"true"`
+	Type        string `json:"type" label:"参数类型" required:"true"`
+	Description string `json:"description" label:"说明"`
 }
 
 // ConfigItemCandidateListResponse is the G03 cursor-paginated config item candidate envelope.

@@ -1,45 +1,7 @@
-import type { StepTypeDescriptor } from '../api'
+import type { APICallRule } from '@/api/schema'
 import L from './messages.json'
 
 export const SEND = 'sendAPI'
-const declared: Record<string, string> = {
-  execMachine: 'string',
-  apiUrl: 'string',
-  apiType: 'string',
-  ruleId: 'string',
-  authType: 'string',
-  header: 'headers',
-  receiveParams: 'params',
-  bodyFormat: 'string',
-  bodyFields: 'bodyFields',
-  body: 'string',
-  timeoutSeconds: 'integer',
-  successCode: 'string',
-  successTexts: 'stringList',
-}
-
-export function apiRegistered(t?: StepTypeDescriptor) {
-  const fields = t?.inputFields
-  return (
-    t?.type === SEND &&
-    t.available === true &&
-    !t.unavailableReason &&
-    !t.deprecated &&
-    t.targetsHosts === false &&
-    Array.isArray(fields) &&
-    fields.length === Object.keys(declared).length &&
-    new Set(fields.map((f) => f?.key)).size === fields.length &&
-    fields.every(
-      (f) =>
-        !!f &&
-        Object.hasOwn(declared, f.key) &&
-        f.type === declared[f.key] &&
-        !f.unavailableReason &&
-        (f.key === 'apiUrl' || f.key === 'apiType') === f.required,
-    )
-  )
-}
-
 export const authLabels: Record<string, string> = {
   none: L.none,
   bearer: L.bearer,
@@ -161,41 +123,27 @@ function target(raw: string, prefix: boolean) {
   }
 }
 
-// /api/v1/environments/{project}/api-call-rules 在现有声明中没有响应类型。只接收匹配需要的元数据。
-export interface APICallRule {
-  id: string
-  appId: string
-  name: string
-  httpsPrefix: string
+/** 匹配只用这几项。 */
+export type RuleRow = Pick<
+  APICallRule,
+  'id' | 'name' | 'httpsPrefix' | 'authType' | 'hasCredentials'
+>
+export type Rule = Pick<RuleRow, 'id' | 'name' | 'httpsPrefix'> & {
   authType: string
-  hasCredentials: boolean
-}
-export type Rule = Pick<APICallRule, 'id' | 'name' | 'httpsPrefix' | 'authType'> & {
   origin: string
   path: string
   usable: boolean
 }
 const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 
-// 不向查询缓存转存凭据或整个响应。不可用的更长前缀仍参与匹配，避免退回宽泛规则。
-export function scopedRules(items: APICallRule[], appId: string) {
+// 不可用的更长前缀仍参与匹配，避免退回宽泛规则。
+export function scopedRules(items: RuleRow[]) {
   const list: Rule[] = []
   for (const item of items) {
-    if (!appId || item?.appId !== appId || typeof item.httpsPrefix !== 'string') continue
     const loc = target(item.httpsPrefix, true)
     if (!loc) continue
     const { id, name, authType, hasCredentials } = item
-    const usable =
-      [id, name, authType].every(
-        (s) => typeof s === 'string' && !!s.trim() && !control(s) && !secret(s),
-      ) &&
-      Object.hasOwn(authLabels, authType) &&
-      hasCredentials === (authType !== 'none') &&
-      !('disabled' in item && item.disabled) &&
-      !('available' in item && item.available !== true) &&
-      !('disabledReason' in item && item.disabledReason) &&
-      !('unavailableReason' in item && item.unavailableReason) &&
-      !Object.keys(item).some((k) => k !== 'hasCredentials' && sensitiveKey(k))
+    const usable = Object.hasOwn(authLabels, authType) && hasCredentials === (authType !== 'none')
     list.push({
       ...loc,
       id: usable ? id : '',

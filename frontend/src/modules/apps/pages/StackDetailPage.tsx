@@ -1,4 +1,5 @@
 // 部署堆栈详情（页面设计「部署堆栈」，执行详情模式）：左栏对象面板与步骤列表，右栏执行目标与日志、堆栈运维（状态检查与运维命令）、执行参数。
+import type { Target } from '@/api/schema'
 import { useMemo, useState } from 'react'
 import { useParams } from '@/lib/router'
 
@@ -11,18 +12,10 @@ import { formatActorName, middleEllipsis } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import G from '../groupText.json'
-import Ops from '../stackStatus/messages.json'
-import { StackOperations } from '../stackStatus/StackOperations'
+import { StackOperations } from '../stackOps/StackOperations'
 import { Bindings } from '../versions/Bindings'
 import L from '../versions/messages.json'
-import {
-  appsKeys,
-  executeStackAction,
-  type StackAction,
-  useStack,
-  useStackLogs,
-  type ExecTarget,
-} from '../api'
+import { appsKeys, executeStackAction, type StackAction, useStack, useStackLogs } from '../api'
 import { eventsToLogLines, hasTargetReadback, readTargetReadback } from '../util'
 import { GroupDiagram } from '../sections/GroupDiagram'
 import { executionGraph } from '../groupGraph'
@@ -49,7 +42,6 @@ import {
   SideList,
   SplitPanel,
   Status,
-  StatusDot,
   Tag,
   Time,
   useConfirm,
@@ -68,20 +60,14 @@ export function StackDetailPage() {
 
   const canExec = perms.has('deploy.stack:execute')
 
-  const [selectedTab, setTab] = useState('execution')
+  const [tab, setTab] = useState('execution')
   const [selectedStepId, setSelectedStepId] = useState('')
 
   const stackQuery = useStack(env, id)
   const stack = stackQuery.data
   usePageCrumbs([stack && { label: stack.name }])
   const running = stack?.status === 'running' || stack?.status === 'pending'
-  const logId =
-    !stackQuery.error &&
-    stack?.id === id &&
-    (stack?.executionRunId || stack?.run || stack?.runGroupId)
-      ? id
-      : undefined
-  const logsQuery = useStackLogs(env, logId, running)
+  const logsQuery = useStackLogs(env, stack?.id, running)
 
   const act = useAction(
     (
@@ -126,7 +112,11 @@ export function StackDetailPage() {
     stack?.status === 'unconfirmed' ||
     stack?.status === 'manual_intervention'
   const paramEntries = useMemo(
-    () => Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({ key, value })),
+    () =>
+      Object.entries(stack?.parameters ?? {}).map(([key, value]) => ({
+        key,
+        value: String(value),
+      })),
     [stack?.parameters],
   )
 
@@ -149,17 +139,7 @@ export function StackDetailPage() {
     return <ErrorState error={stackQuery.error} onRetry={() => void stackQuery.refetch()} />
   }
 
-  // 只接受普通详情已返回的原版记录。无执行记录时不读取日志，也不展示部署操作。
-  const opsOnly =
-    stack.id === id &&
-    !stack.runGroupId &&
-    stack.executionRunId === '' &&
-    !stack.run &&
-    stack.status === 'unknown' &&
-    !!stack.templateId &&
-    !!stack.templateVersion
-  const tab = opsOnly ? 'ops' : selectedTab
-  const formatTargetSummary = (target: ExecTarget): string => {
+  const formatTargetSummary = (target: Target): string => {
     const rb = readTargetReadback(target, activeStep?.executorType)
     if (target.errorMessage) {
       const prefix =
@@ -185,7 +165,7 @@ export function StackDetailPage() {
   )
 
   const targetExpansion = showTargetReadback
-    ? rowExpansion<ExecTarget>({
+    ? rowExpansion<Target>({
         show: D.targetReadback.showDetail,
         hide: D.targetReadback.hideDetail,
         name: (r) => r.targetKey,
@@ -223,7 +203,7 @@ export function StackDetailPage() {
       })
     : undefined
 
-  const targetCols: Column<ExecTarget>[] = [
+  const targetCols: Column<Target>[] = [
     {
       key: 'tgt',
       title: D.targetCols.target,
@@ -271,61 +251,35 @@ export function StackDetailPage() {
         <>
           <ObjectSummary
             name={stack.name}
-            meta={
-              opsOnly ? (
-                <StatusDot tone="neutral">{Ops.unknown}</StatusDot>
-              ) : (
-                <Status domain="execution" value={stack.status} />
-              )
-            }
-            facts={
-              opsOnly
-                ? [
-                    {
-                      label: L.version,
-                      value: (
-                        <Mono>
-                          {stack.templateName || middleEllipsis(stack.templateId ?? '', 8, 4)} ·{' '}
-                          {stack.templateVersion}
-                        </Mono>
-                      ),
-                    },
-                  ]
-                : [
-                    ...(!stack.runGroupId
-                      ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }]
-                      : []),
-                    { label: D.facts.service, value: stack.serviceName || msg.common.empty },
-                    {
-                      label: D.facts.creator,
-                      value: <Person name={formatActorName(stack.createdBy)} />,
-                    },
-                    { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
-                    { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },
-                  ]
-            }
+            meta={<Status domain="execution" value={stack.status} />}
+            facts={[
+              ...(!stack.runGroupId
+                ? [{ label: L.version, value: <Bindings env={env} stack={stack} /> }]
+                : []),
+              { label: D.facts.service, value: stack.serviceName || msg.common.empty },
+              {
+                label: D.facts.creator,
+                value: <Person name={formatActorName(stack.createdBy)} />,
+              },
+              { label: D.facts.createdAt, value: <Time value={stack.createdAt} /> },
+              { label: D.facts.runId, value: <CopyText value={stack.executionRunId} /> },
+            ]}
           />
-          {opsOnly ? (
-            <div className="flex h-full min-h-0 flex-col gap-3 p-4">
-              <Notice>{Ops.noRun}</Notice>
-            </div>
-          ) : (
-            <SideList
-              label={D.stepsTitle}
-              selected={activeStep?.id}
-              onSelect={setSelectedStepId}
-              groups={[
-                {
-                  label: D.stepsTitle,
-                  items: steps.map((st) => ({
-                    key: st.id,
-                    label: st.name,
-                    hint: <Status domain="execution" value={st.status} />,
-                  })),
-                },
-              ]}
-            />
-          )}
+          <SideList
+            label={D.stepsTitle}
+            selected={activeStep?.id}
+            onSelect={setSelectedStepId}
+            groups={[
+              {
+                label: D.stepsTitle,
+                items: steps.map((st) => ({
+                  key: st.id,
+                  label: st.name,
+                  hint: <Status domain="execution" value={st.status} />,
+                })),
+              },
+            ]}
+          />
         </>
       }
     >
@@ -413,13 +367,11 @@ export function StackDetailPage() {
         tabs={{
           active: tab,
           onChange: setTab,
-          items: opsOnly
-            ? [{ key: 'ops', label: D.tabs.ops }]
-            : [
-                { key: 'execution', label: D.tabs.execution },
-                ...(!stack.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
-                { key: 'params', label: D.tabs.params, count: paramEntries.length },
-              ],
+          items: [
+            { key: 'execution', label: D.tabs.execution },
+            ...(!stack.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
+            { key: 'params', label: D.tabs.params, count: paramEntries.length },
+          ],
         }}
       >
         {tab === 'execution' && (
@@ -442,7 +394,7 @@ export function StackDetailPage() {
             {activeStep && (
               <>
                 <SectionTitle>{D.targetsTitle}</SectionTitle>
-                <DataTable<ExecTarget>
+                <DataTable<Target>
                   variant="inset"
                   columns={targetCols}
                   expansion={targetExpansion}
@@ -467,9 +419,7 @@ export function StackDetailPage() {
             )}
           </div>
         )}
-        {tab === 'ops' && !stack.runGroupId && id && (
-          <StackOperations env={env} id={id} stack={stack} />
-        )}
+        {tab === 'ops' && !stack.runGroupId && <StackOperations env={env} stack={stack} />}
         {tab === 'params' && (
           <DataTable
             variant="inset"

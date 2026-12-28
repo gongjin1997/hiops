@@ -2,12 +2,10 @@ package api_test
 
 import (
 	"bytes"
-	"encoding/json"
 	"slices"
 	"testing"
 
 	deployapi "hiops/internal/deploy/api"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -22,7 +20,7 @@ func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 	snapshot := func() string {
 		t.Helper()
 		var groups string
-		if err := db.QueryRow("SELECT coalesce(md5(string_agg(payload::text, '|' ORDER BY id)), '') FROM deploy_run_groups").Scan(&groups); err != nil {
+		if err := db.QueryRow("SELECT coalesce(md5(string_agg(g::text, '|' ORDER BY group_id,version)), '') FROM deploy_run_group_versions g").Scan(&groups); err != nil {
 			t.Fatal(err)
 		}
 		return groups + deploymentState(t, db)
@@ -40,23 +38,10 @@ func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			group := deployapi.RunGroupRecord{Name: tc.name, Members: tc.members}
-			if tc.name != "unavailable" {
-				before := snapshot()
-				badStep(t, h, "POST", path, group, tc.field)
-				if before != snapshot() {
-					t.Fatal("invalid create changed groups or execution state")
-				}
-			}
-			id := store.UID()
-			raw, err := json.Marshal(group)
-			if err != nil {
-				t.Fatal(err)
-			}
-			writeFixture(t, db, "INSERT INTO deploy_run_groups(family,id,payload) VALUES('dp_appgroup_t',$1,$2::jsonb)", id, raw)
 			before := snapshot()
-			badStep(t, h, "POST", path+"/"+id+"/execute", stepMap{}, tc.field)
+			badStep(t, h, "POST", path, group, tc.field)
 			if before != snapshot() {
-				t.Fatal("invalid group launch changed stored data")
+				t.Fatal("invalid create changed groups or execution state")
 			}
 		})
 	}
@@ -157,14 +142,13 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	h.API("GET", path+"/versions", nil, 404, nil)
 	h.API("POST", path+"/execute", stepMap{}, 404, nil)
 	h.API("DELETE", path, nil, 404, nil)
-	// D61: the group and both versions stay under the deleted family with who
-	// removed it when; the list no longer shows it.
-	var family, deletedBy, deletedAt string
+	// D61: the group and both versions stay, with who removed it; the list no
+	// longer shows it.
+	var deletedBy string
 	var keptVersions int
-	if err := db.QueryRow(`SELECT family, coalesce(payload->>'deletedBy',''), coalesce(payload->>'deletedAt',''), jsonb_array_length(payload->'versions')
- FROM deploy_run_groups WHERE id=$1`, rg.ID).Scan(&family, &deletedBy, &deletedAt, &keptVersions); err != nil ||
-		family != contract.DeletedRunGroupFamily || deletedBy != rg.UpdatedBy || deletedAt == "" || keptVersions != 2 {
-		t.Fatalf("soft delete family=%q by=%q at=%q versions=%d err=%v", family, deletedBy, deletedAt, keptVersions, err)
+	if err := db.QueryRow(`SELECT deleted_by,(SELECT count(*) FROM deploy_run_group_versions WHERE group_id=g.id)
+ FROM deploy_run_groups g WHERE id=$1 AND deleted_at IS NOT NULL`, rg.ID).Scan(&deletedBy, &keptVersions); err != nil || deletedBy != rg.UpdatedBy || keptVersions != 2 {
+		t.Fatalf("soft delete by=%q versions=%d err=%v", deletedBy, keptVersions, err)
 	}
 	h.API("GET", base+"/run-groups", nil, 200, &list)
 	if len(list.Items) != 0 {
@@ -172,7 +156,7 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	}
 	var kept deployapi.StackRecord
 	h.API("GET", base+"/stacks/"+stack.ID, nil, 200, &kept)
-	if kept.RunGroupID != rg.ID || kept.RunGroupVersion != "v1" {
+	if kept.RunGroupID != rg.ID || kept.RunGroupVersion != "v1" || kept.RunGroupName != "组A" {
 		t.Fatalf("stack after delete: %+v", kept)
 	}
 	h.API("GET", base+"/templates/"+second.ID+"/versions", nil, 200, &refs)
@@ -200,89 +184,39 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	}
 }
 
-// TestRunGroupLegacyRecordReadsAsV1Postgres: run groups saved before
-// versions existed have no version fields; they read, edit and start as v1.
-func TestRunGroupLegacyRecordReadsAsV1Postgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	db := h.EnvDB()
-	base := "/api/v1/environments/" + h.EnvID + "/deploy"
-	var tpl deployapi.TemplateRecord
-	h.API("POST", base+"/templates", stepMap{"name": "旧组模板", "version": "1.0", "steps": []stepMap{{"type": "startStep", "name": "初始", "key": "one"}}}, 201, &tpl)
-	id := store.UID()
-	raw, err := json.Marshal(stepMap{"name": "旧组", "members": []stepMap{{"key": "a", "templateId": tpl.ID}}, "legacyField": json.Number("12345678901234567890")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, db, "INSERT INTO deploy_run_groups(family,id,payload) VALUES('dp_appgroup_t',$1,$2::jsonb)", id, raw)
-	path := base + "/run-groups/" + id
-	var stack deployapi.StackRecord
-	h.API("POST", path+"/execute", stepMap{"name": "旧组运行"}, 202, &stack)
-	var got deployapi.RunGroupRecord
-	h.API("GET", path, nil, 200, &got)
-	if got.Version != "v1" || got.Revision == "" {
-		t.Fatalf("legacy get: %+v", got)
-	}
-	var versions deployapi.RunGroupVersionList
-	h.API("GET", path+"/versions", nil, 200, &versions)
-	if len(versions.Items) != 1 || versions.Items[0].Version != "v1" || versions.Items[0].DeployCount != 1 {
-		t.Fatalf("legacy versions: %+v", versions)
-	}
-	var v2 deployapi.RunGroupRecord
-	h.API("POST", path+"/versions", stepMap{"version": "v2", "expectedRevision": got.Revision, "name": "旧组", "members": []stepMap{{"key": "a", "templateId": tpl.ID}}}, 201, &v2)
-	h.API("GET", path+"/versions", nil, 200, &versions)
-	if len(versions.Items) != 2 || versions.Items[1].Version != "v1" || versions.Items[1].DeployCount != 1 || versions.Items[0].DeployCount != 0 {
-		t.Fatalf("legacy history after branch: %+v", versions)
-	}
-	var kept string
-	if err := db.QueryRow(`SELECT payload->>'legacyField' FROM deploy_run_groups WHERE id=$1`, id).Scan(&kept); err != nil || kept != "12345678901234567890" {
-		t.Fatalf("unknown stored key lost: %q %v", kept, err)
-	}
-}
-
-// A legacy protection flag is part of the selected revision. A plain member
-// declaring the same key must not make its value public on a group stack.
-func TestRunGroupLegacyProtectedParameterPostgres(t *testing.T) {
+// One member may declare a parameter sensitive and another not. Then the value
+// is kept out of the group stack.
+func TestRunGroupSensitiveParameterPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
-	var tpl deployapi.TemplateRecord
+	var plain, private deployapi.TemplateRecord
 	input := versionInput("start")
-	input["parameters"] = []stepMap{{"key": "legacyValue", "type": "string"}, {"key": "ordinary", "type": "string"}}
-	h.API("POST", base+"/templates", input, 201, &tpl)
-	h.API("POST", base+"/templates/"+tpl.ID+"/versions", stepMap{"version": "two", "expectedRevision": tpl.Revision}, 201, nil)
-	// Only the historical version has legacy metadata. The current version is plain.
-	db := h.EnvDB()
-	writeFixture(t, db, `UPDATE deploy_template_versions SET payload=jsonb_set(payload,'{versions,0,parameters,0,protected}','true')
- WHERE id=$1 AND payload#>>'{versions,0,version}'='one'`, tpl.ID)
-	var protected bool
-	if err := db.QueryRow(`SELECT payload#>>'{versions,0,parameters,0,protected}'='true' FROM deploy_template_versions WHERE id=$1`, tpl.ID).Scan(&protected); err != nil || !protected {
-		t.Fatal("missing protected fixture")
-	}
+	input["parameters"] = []stepMap{{"key": "shared", "type": "string"}, {"key": "ordinary", "type": "string"}}
+	h.API("POST", base+"/templates", input, 201, &plain)
+	input["parameters"] = []stepMap{{"key": "shared", "type": "string", "sensitive": true}}
+	h.API("POST", base+"/templates", input, 201, &private)
 	var group deployapi.RunGroupRecord
-	h.API("POST", base+"/run-groups", stepMap{"name": "历史参数", "members": []stepMap{
-		{"key": "a", "templateId": tpl.ID, "templateVersion": "two"},
-		{"key": "b", "templateId": tpl.ID, "templateVersion": "one", "dependsOn": []string{"a"}},
+	h.API("POST", base+"/run-groups", stepMap{"name": "两种声明", "members": []stepMap{
+		{"templateId": plain.ID}, {"templateId": private.ID, "dependsOn": []string{"m1"}},
 	}}, 201, &group)
-	var st deployapi.StackRecord
-	h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": stepMap{"legacyValue": "isolated-marker", "ordinary": "visible"}}, 202, &st)
-	var saved bool
-	if err := db.QueryRow(`SELECT (payload->'parameters') ? 'legacyValue' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`, st.ID).Scan(&saved); err != nil {
-		t.Fatal(err)
+	if group.Members[0].Key != "m1" || group.Members[1].Key != "m2" {
+		t.Fatalf("member keys: %+v", group.Members)
 	}
-	if saved {
-		t.Fatal("protected member value persisted in stack parameters")
-	}
-	// Existing group stacks can still have the pre-fix payload.
-	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,legacyValue}','"old-marker"') WHERE id=$1`, st.ID)
-	var detail deployapi.StackRecord
+	var st, detail deployapi.StackRecord
+	h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": stepMap{"shared": "isolated-marker", "ordinary": "visible"}}, 202, &st)
 	h.API("GET", base+"/stacks/"+st.ID, nil, 200, &detail)
 	for _, record := range []deployapi.StackRecord{st, detail} {
-		if _, ok := record.Parameters["legacyValue"]; ok || record.Parameters["ordinary"] != "visible" {
-			t.Fatal("legacy parameter exposed or ordinary parameter lost")
+		if _, ok := record.Parameters["shared"]; ok || record.Parameters["ordinary"] != "visible" {
+			t.Fatalf("parameters: %v", record.Parameters)
 		}
+	}
+	var saved bool
+	if err := h.EnvDB().QueryRow(`SELECT row_to_json(s)::text LIKE '%isolated-marker%' FROM deploy_stacks s WHERE id=$1`, st.ID).Scan(&saved); err != nil || saved {
+		t.Fatalf("sensitive value saved: %v %v", saved, err)
 	}
 }
 
-func TestStackHistoryProtectsParametersPostgres(t *testing.T) {
+func TestStackKeepsSensitiveParametersOutPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := configURL(h)
 	var tpl deployapi.TemplateRecord
@@ -291,30 +225,14 @@ func TestStackHistoryProtectsParametersPostgres(t *testing.T) {
 	h.API("POST", base+"/templates", input, 201, &tpl)
 	var stack deployapi.StackRecord
 	h.API("POST", base+"/stacks", stepMap{"templateId": tpl.ID, "parameters": stepMap{"visible": "keep-value", "privateChoice": "new-marker"}}, 202, &stack)
-	if _, ok := stack.Parameters["privateChoice"]; ok {
-		t.Fatal("unexpected sensitive field at admission")
-	}
-	// Recreate an old payload with an already persisted private value in a disposable database.
-	db := h.EnvDB()
-	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,privateChoice}','"p608-history-only"') WHERE id=$1`, stack.ID)
 	for _, path := range []string{"/stacks", "/stacks/" + stack.ID} {
 		body := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil)
-		if bytes.Contains(body, []byte("p608-history-only")) {
-			t.Errorf("%s: pre-fix sensitive value still projected", path)
-		}
-		if !bytes.Contains(body, []byte("keep-value")) {
-			t.Errorf("%s: ordinary value lost", path)
+		if bytes.Contains(body, []byte("new-marker")) || !bytes.Contains(body, []byte("keep-value")) {
+			t.Errorf("%s: %s", path, body)
 		}
 	}
-	// A missing revision must not fall back to today's declarations.
-	writeFixture(t, db, `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{templateRevision}','"missing"') WHERE id=$1`, stack.ID)
-	var unavailable deployapi.StackRecord
-	h.API("GET", base+"/stacks/"+stack.ID, nil, 200, &unavailable)
-	if len(unavailable.Parameters) != 0 {
-		t.Fatal("unverified parameter values projected")
-	}
-	var kept bool
-	if err := db.QueryRow(`SELECT payload#>>'{parameters,privateChoice}'='p608-history-only' FROM deploy_stacks WHERE id=$1`, stack.ID).Scan(&kept); err != nil || !kept {
-		t.Fatal("historical storage changed")
+	var saved bool
+	if err := h.EnvDB().QueryRow(`SELECT row_to_json(s)::text LIKE '%new-marker%' FROM deploy_stacks s WHERE id=$1`, stack.ID).Scan(&saved); err != nil || saved {
+		t.Fatalf("sensitive value saved: %v %v", saved, err)
 	}
 }

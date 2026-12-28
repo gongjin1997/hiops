@@ -5,14 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"hiops/internal/deploy/contract"
-	"hiops/internal/httpx"
-	"hiops/internal/observe"
 )
 
 // GetTemplateStackOpsTx reads the "堆栈运维" commands and status checks for a
@@ -92,223 +88,17 @@ func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, tem
 }
 
 func normalizeStackScriptStatus(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "approved":
-		return "approved"
-	case "revoked", "disabled":
-		return "revoked"
-	case "draft", "pending_approval":
-		return strings.ToLower(strings.TrimSpace(raw))
+	switch status := strings.ToLower(strings.TrimSpace(raw)); status {
+	case "approved", "revoked":
+		return status
 	default:
 		return "unconfirmed"
 	}
 }
 
 func lookupStackScriptStatusTx(ctx context.Context, tx *sql.Tx, app, scriptID string) (status string, name string, err error) {
-	var rawStatus sql.NullString
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(script_name,''), script_status FROM ops_scripts WHERE appid=$1 AND id=$2`, app, scriptID).Scan(&name, &rawStatus)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "missing", "", nil
-	}
-	if err != nil {
-		return "", "", err
-	}
-	return normalizeStackScriptStatus(rawStatus.String), name, nil
-}
-
-var ErrInvalidTemplateID = contract.ModelError("部署模板标识无效")
-
-// SaveTemplateStackOpsTx validates and atomically replaces the "堆栈运维"
-// commands and status checks for a deployment template version.
-func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, app, templateID, templateVersion, actor string, commands []contract.StackOpsCommand, checks []contract.StackOpsCheck) (contract.StackOpsConfig, error) {
-	if strings.TrimSpace(templateID) == "" || !contract.ValidCloudComputeID(templateID) {
-		return contract.StackOpsConfig{}, ErrInvalidTemplateID
-	}
-	if len(commands) > 64 {
-		var fe httpx.FieldErrors
-		fe.Add("commands", "堆栈运维命令或状态检查数量超出上限")
-		return contract.StackOpsConfig{}, fe.Err()
-	}
-	if len(checks) > 64 {
-		var fe httpx.FieldErrors
-		fe.Add("statusChecks", "堆栈运维命令或状态检查数量超出上限")
-		return contract.StackOpsConfig{}, fe.Err()
-	}
-	if err := contract.LockModelWrites(ctx, tx); err != nil {
-		return contract.StackOpsConfig{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+app); err != nil {
-		return contract.StackOpsConfig{}, err
-	}
-	seenCmd := map[string]bool{}
-	cleanCmds := make([]contract.StackOpsCommand, 0, len(commands))
-	for i, cmd := range commands {
-		prefix := fmt.Sprintf("commands[%d]", i)
-		name := strings.TrimSpace(cmd.CommandName)
-		if name == "" || utf8.RuneCountInString(name) > 64 {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".commandName", "堆栈运维命令名不能为空且不超过 64 个字符")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		if seenCmd[name] {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".commandName", "同一模板版本内的堆栈运维命令名不能重复: "+name)
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		seenCmd[name] = true
-		scriptID := strings.TrimSpace(cmd.ScriptID)
-		if scriptID == "" || len(scriptID) > 128 {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".scriptId", "命令["+name+"]必须绑定脚本仓库中的已登记脚本")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		scriptName := strings.TrimSpace(cmd.ScriptName)
-		status, foundName, err := lookupStackScriptStatusTx(ctx, tx, app, scriptID)
-		if err != nil {
-			return contract.StackOpsConfig{}, err
-		}
-		if status == "missing" {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本不存在，请前往「运维作业 › 脚本仓库」新建并保存登记")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		if status != "approved" {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".scriptId", "命令["+name+"]绑定的脚本未处于已登记状态("+status+")，请前往「运维作业 › 脚本仓库」保存登记")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		if foundName != "" {
-			scriptName = foundName
-		}
-		timeout := cmd.TimeoutSeconds
-		if timeout <= 0 {
-			timeout = 300
-		}
-		if timeout > 86400 {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".timeoutSeconds", "命令["+name+"]超时时间须在 1 至 86400 秒之间")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		execUser := strings.TrimSpace(cmd.ExecUser)
-		if execUser != "" && (!contract.VariableRegex.MatchString(execUser) || len(execUser) > 32) {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".execUser", "命令["+name+"]执行账号格式无效")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		mappings := map[string]string{}
-		for k, v := range cmd.ParamMappings {
-			k = strings.TrimSpace(k)
-			if k == "" || len(k) > 64 || strings.ContainsRune(v, '\x00') || len(v) > 2048 {
-				var fe httpx.FieldErrors
-				fe.Add(prefix+".paramMappings", "命令["+name+"]参数映射无效")
-				return contract.StackOpsConfig{}, fe.Err()
-			}
-			mappings[k] = v
-		}
-		id := strings.TrimSpace(cmd.ID)
-		if id == "" {
-			id = contract.UUID()
-		}
-		cleanCmds = append(cleanCmds, contract.StackOpsCommand{
-			ID:              id,
-			TemplateID:      templateID,
-			TemplateVersion: templateVersion,
-			CommandName:     name,
-			ScriptID:        scriptID,
-			ScriptName:      scriptName,
-			ParamMappings:   mappings,
-			TimeoutSeconds:  timeout,
-			ExecUser:        execUser,
-		})
-	}
-
-	seenChk := map[string]bool{}
-	cleanChecks := make([]contract.StackOpsCheck, 0, len(checks))
-	for i, chk := range checks {
-		prefix := fmt.Sprintf("statusChecks[%d]", i)
-		name := strings.TrimSpace(chk.Name)
-		if name == "" || utf8.RuneCountInString(name) > 64 {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".name", "状态检查名称不能为空且不超过 64 个字符")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		if seenChk[name] {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".name", "同一模板版本内的状态检查名称不能重复: "+name)
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		seenChk[name] = true
-		timeout := chk.TimeoutSeconds
-		if timeout <= 0 {
-			timeout = 15
-		}
-		if timeout > 300 {
-			var fe httpx.FieldErrors
-			fe.Add(prefix+".timeoutSeconds", "状态检查["+name+"]超时时间须在 1 至 300 秒之间")
-			return contract.StackOpsConfig{}, fe.Err()
-		}
-		def := observe.CheckDefinition{
-			ScopeType:            observe.ScopeStack,
-			Name:                 name,
-			CheckType:            chk.CheckType,
-			Executor:             observe.ExecutorNode,
-			Config:               chk.Config,
-			TimeoutSeconds:       timeout,
-			Attempts:             1,
-			IntervalSeconds:      1,
-			PassThresholdPercent: 100,
-			Status:               observe.CheckStatusActive,
-		}
-		if err := observe.NormalizeAndValidateCheck(&def, false); err != nil {
-			var validationErr *observe.CheckValidationError
-			if errors.As(err, &validationErr) {
-				var fe httpx.FieldErrors
-				fe.Add(prefix+".config", fmt.Sprintf("状态检查[%s]配置无效: %s", name, validationErr.Message))
-				return contract.StackOpsConfig{}, fe.Err()
-			}
-			return contract.StackOpsConfig{}, err
-		}
-		id := strings.TrimSpace(chk.ID)
-		if id == "" {
-			id = contract.UUID()
-		}
-		cleanChecks = append(cleanChecks, contract.StackOpsCheck{
-			ID:              id,
-			TemplateID:      templateID,
-			TemplateVersion: templateVersion,
-			Name:            name,
-			CheckType:       def.CheckType,
-			Config:          def.Config,
-			TimeoutSeconds:  timeout,
-		})
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM deploy_template_stack_commands WHERE app_id=$1 AND template_id=$2 AND template_version=$3`, app, templateID, templateVersion); err != nil {
-		return contract.StackOpsConfig{}, err
-	}
-	for _, cmd := range cleanCmds {
-		rawMap, _ := json.Marshal(cmd.ParamMappings)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_template_stack_commands
- (id,app_id,template_id,template_version,command_name,script_id,script_name,param_mappings,timeout_seconds,exec_user,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$11)`,
-			cmd.ID, app, templateID, templateVersion, cmd.CommandName, cmd.ScriptID, cmd.ScriptName, string(rawMap), cmd.TimeoutSeconds, cmd.ExecUser, actor); err != nil {
-			return contract.StackOpsConfig{}, err
-		}
-	}
-
-	if _, err := tx.ExecContext(ctx, `DELETE FROM deploy_template_stack_checks WHERE app_id=$1 AND template_id=$2 AND template_version=$3`, app, templateID, templateVersion); err != nil {
-		return contract.StackOpsConfig{}, err
-	}
-	for _, chk := range cleanChecks {
-		rawCfg, _ := json.Marshal(chk.Config)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_template_stack_checks
- (id,app_id,template_id,template_version,name,check_type,config,timeout_seconds,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$9)`,
-			chk.ID, app, templateID, templateVersion, chk.Name, string(chk.CheckType), string(rawCfg), chk.TimeoutSeconds, actor); err != nil {
-			return contract.StackOpsConfig{}, err
-		}
-	}
-	return GetTemplateStackOpsTx(ctx, tx, app, templateID, templateVersion)
+	s, err := readScript(ctx, tx, app, scriptID)
+	return s.status, s.name, err
 }
 
 // LockStackCommand checks the exact command selected before waiting for the

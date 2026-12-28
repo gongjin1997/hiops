@@ -38,11 +38,10 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			_, err = stack.SaveTemplateStackOpsTx(ctx, tx, "app-demo", "tpl-demo", "v1", "operator", []contract.StackOpsCommand{{
+			_, err = stack.SaveTemplateStackOpsTx(ctx, tx, "app-demo", "operator", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 				CommandName: "restart",
 				ScriptID:    tc.scriptID,
-				ExecUser:    "runner",
-			}}, nil)
+			}}}, nil)
 			if err == nil {
 				t.Fatalf("expected error for %s", tc.name)
 			}
@@ -55,7 +54,7 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 
 	// 2. Save a valid command binding on script-demo, tamper ops_scripts.content in the database and
 	//    verify the run returns HTTP 422 "命令绑定的脚本内容与登记时不一致，无法执行" (no "批准").
-	cmdPayload := `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","execUser":"runner","timeoutSeconds":60,"paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stack.id}"}}],"statusChecks":[]}`
+	cmdPayload := `{"commands":[{"commandName":"restart","scriptId":"script-demo","execUser":"runner","timeoutSeconds":60,"paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}],"statusChecks":[]}`
 	f.expect(t, "PUT", cfgURL, cmdPayload, 200)
 
 	// Tamper script-demo content without updating sha256.

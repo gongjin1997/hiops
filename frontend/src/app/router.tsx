@@ -20,7 +20,6 @@ export const router = createBrowserRouter([
     errorElement: <RouteError />,
     hydrateFallbackElement: hydrate,
   },
-  { path: '/activate', element: <Navigate to="/login" replace /> },
   {
     element: <RequireSession />,
     children: [

@@ -46,7 +46,7 @@ func TestScriptRegistrationWordingOffline(t *testing.T) {
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{},
 	}
-	err := observe.NormalizeAndValidateCheck(&def, false)
+	err := observe.ValidateCheck(&def, false).Err()
 	if err == nil || !strings.Contains(err.Error(), "缺少已登记脚本标识") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("observe script check error unexpected: %v", err)
 	}

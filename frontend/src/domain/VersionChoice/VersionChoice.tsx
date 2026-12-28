@@ -1,49 +1,46 @@
-import { failure, readVersions, type Option } from './candidates'
-import L from './messages.json'
-import { Field, RemoteSelect } from '@/kit'
+import type { ProductVersionCandidate, ProductVersionCandidates } from '@/api/schema'
 
-// 产品版本：按环境检索，候选的值是版本编号，显示“产品 · 版本 · 名称”。
-// 检索和翻页只换候选；授权被收回时清掉已选，已选文件与在途核验随之失效。
+import { msg } from '@/i18n'
+import { envApi } from '@/lib/env'
+import { api } from '@/lib/request/client'
+import L from './messages.json'
+import { RemoteSelect } from '@/kit'
+
+export const versionLabel = (v: { product: string; version: string; name?: string }) =>
+  [v.product, v.version, v.name].filter(Boolean).join(msg.common.titleSep)
+
+/** 选本环境能用的产品版本，值是版本编号。 */
 export function VersionChoice({
   env,
-  scope,
-  selected,
-  change,
+  value,
+  disabled,
+  onChange,
 }: {
   env: string
-  scope: string
-  selected?: Option
-  change: (option?: Option) => void
+  value?: string
+  disabled?: boolean
+  onChange: (version: ProductVersionCandidate) => void
 }) {
   return (
-    <Field label={L.label} required>
-      <RemoteSelect
-        aria-label={L.label}
-        placeholder={L.placeholder}
-        clearable={false}
-        queryKey={[env, 'apps', 'kit-versions', scope]}
-        fetchPage={async (q, cursor, signal) => {
-          const { options, next } = await readVersions(env, q, cursor, signal)
-          return {
-            items: options.map(({ value, label }) => ({ id: value, name: label })),
-            nextCursor: next,
-          }
-        }}
-        deniedText={(e) => {
-          const reason = failure(e)
-          return reason === L.denied || reason === L.query ? reason : undefined
-        }}
-        texts={{ noMatch: L.noMatch, failed: L.failed, expired: L.cursor, restart: L.restart }}
-        emptyHint={L.empty}
-        value={selected?.value}
-        labels={selected ? { [selected.value]: selected.label } : undefined}
-        onChange={(id, item) => {
-          if (id && item && id !== selected?.value) change({ value: id, label: item.name ?? id })
-        }}
-        onLoad={({ error }) => {
-          if (error && failure(error) === L.denied && selected) change()
-        }}
-      />
-    </Field>
+    <RemoteSelect<ProductVersionCandidate>
+      aria-label={L.label}
+      placeholder={L.placeholder}
+      clearable={false}
+      disabled={disabled}
+      queryKey={[env, 'product-version-candidates']}
+      fetchPage={(q, cursor, signal) =>
+        api.get<ProductVersionCandidates>(envApi(env, '/product-versions/candidates'), {
+          query: { q, limit: 20, cursor },
+          signal,
+        })
+      }
+      itemLabel={versionLabel}
+      texts={{ noMatch: L.noMatch }}
+      emptyHint={L.empty}
+      value={value}
+      onChange={(id, item) => {
+        if (item && id !== value) onChange(item)
+      }}
+    />
   )
 }

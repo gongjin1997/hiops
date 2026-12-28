@@ -1,11 +1,8 @@
 package stackops
 
 import (
-	"bytes"
 	"database/sql"
-	"encoding/json"
 	"errors"
-	"io"
 	"log"
 	"net/http"
 	"strings"
@@ -19,24 +16,23 @@ import (
 	"github.com/lib/pq"
 )
 
-const stackCommandFingerprintPrefix = "stack-cmd-v2/"
+const stackCommandFingerprintPrefix = "stack-cmd/"
 
 // DeployStackOpsSaveRequest is the request payload for PUT /environments/{environment}/deploy/templates/{templateId}/stack-ops (G01).
 type DeployStackOpsSaveRequest struct {
-	TemplateVersion string                   `json:"templateVersion,omitempty" label:"模板版本" desc:"可由查询参数 version 或请求体提供"`
-	Commands        []deploy.StackOpsCommand `json:"commands,omitempty" label:"运维命令列表"`
-	StatusChecks    []deploy.StackOpsCheck   `json:"statusChecks,omitempty" label:"状态检查列表"`
+	Commands     []deploy.StackOpsCommand `json:"commands" label:"运维命令列表" required:"true"`
+	StatusChecks []deploy.StackOpsCheck   `json:"statusChecks" label:"状态检查列表" required:"true"`
 }
 
 // DeployStackOpsCommandRunRequest is the request payload for POST /environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run (G01).
 type DeployStackOpsCommandRunRequest struct {
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行堆栈运维命令时须填写当前环境名称"`
-	ExpectedBinding    string `json:"expectedBinding,omitempty" label:"期望命令绑定摘要" minLength:"64" maxLength:"64" desc:"必填，须与运维视图返回的 64 位 commandBinding 一致"`
+	ExpectedBinding    string `json:"expectedBinding" label:"期望命令绑定摘要" required:"true" desc:"运维视图返回的 commandBinding，已变化时返回 409"`
 }
 
 // StackCommandReceipt is the safe per-target admission receipt returned on command run.
 type StackCommandReceipt struct {
-	MemberID string `json:"memberId,omitempty" label:"成员编号"`
+	MemberID string `json:"memberId" label:"成员编号"`
 	JobID    string `json:"jobId" label:"作业编号"`
 	TargetID string `json:"targetId" label:"目标作业编号"`
 	HostName string `json:"hostName" label:"主机名"`
@@ -48,37 +44,34 @@ type DeployStackOpsCommandRunResponse struct {
 	JobID          string                `json:"jobId" label:"作业编号"`
 	StackID        string                `json:"stackId" label:"堆栈编号"`
 	CommandName    string                `json:"commandName" label:"运维命令名称"`
-	CommandBinding string                `json:"commandBinding,omitempty" label:"命令绑定摘要"`
-	Receipts       []StackCommandReceipt `json:"receipts" label:"逐机受理回执"`
+	CommandBinding string                `json:"commandBinding" label:"命令绑定摘要"`
+	Receipts       []StackCommandReceipt `json:"receipts" label:"逐机受理回执" required:"true"`
 }
 
 func init() {
 	schemas := map[string]any{}
-	openapi.ReflectSchema(struct {
-		Save       DeployStackOpsSaveRequest
-		CommandRun DeployStackOpsCommandRunRequest
-		CommandRes DeployStackOpsCommandRunResponse
-		StatusChk  DeployStackOpsStatusCheckRequest
-		CmdTarget  stack.CommandTarget
-	}{}, schemas)
+	reflected := openapi.NewReflector(schemas)
+	reflected.Schema(struct {
+		Save      DeployStackOpsSaveRequest
+		Command   DeployStackOpsCommandRunRequest
+		StatusChk DeployStackOpsStatusCheckRequest
+	}{})
 	// StackOpsCheck.Config uses observe.CheckConfig. Preserve the strict
 	// definition, defaults and bounds registered by observe_check_writes.
 	delete(schemas, "CheckConfig")
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "deploy_stackops_v1",
-		Schemas: schemas,
+		Name:      "deploy_stackops_v1",
+		Reflected: reflected,
+		Schemas:   schemas,
 		Operations: map[string]openapi.OperationOverride{
 			"PUT /environments/{environment}/deploy/templates/{templateId}/stack-ops": {
 				RequestSchema: "DeployStackOpsSaveRequest",
 			},
 			"POST /environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {
-				RequestSchema:       "DeployStackOpsCommandRunRequest",
-				ResponseSchema:      "DeployStackOpsCommandRunResponse",
-				RequestBodyOptional: true,
+				RequestSchema: "DeployStackOpsCommandRunRequest",
 			},
 			"POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check": {
-				RequestSchema:       "DeployStackOpsStatusCheckRequest",
-				RequestBodyOptional: true,
+				RequestSchema: "DeployStackOpsStatusCheckRequest",
 			},
 		},
 	})
@@ -88,11 +81,11 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/jobs/{jobId}",
 		Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getStackCommandJob",
 		Summary: "按堆栈版本和作业编号读取堆栈命令状态", Response: StackCommandJob{}}, s.getStackCommandJob)
-	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "读取模板堆栈运维配置"}, s.getTemplateStackOps)
-	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "保存模板堆栈运维配置", Request: DeployStackOpsSaveRequest{}}, s.saveTemplateStackOps)
-	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "获取部署堆栈运维视图"}, s.getStackOpsView)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "读取模板堆栈运维配置", Response: deploy.StackOpsConfig{}}, s.getTemplateStackOps)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "保存模板堆栈运维配置", Request: DeployStackOpsSaveRequest{}, Response: deploy.StackOpsConfig{}}, s.saveTemplateStackOps)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "获取部署堆栈运维视图", Response: StackOpsView{}}, s.getStackOpsView)
 	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run", Permission: perm.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "执行部署堆栈运维命令", Request: DeployStackOpsCommandRunRequest{}, Response: DeployStackOpsCommandRunResponse{}}, s.runStackOpsCommand)
-	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops/status/check", Permission: perm.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "触发部署堆栈状态检查", Request: DeployStackOpsStatusCheckRequest{}}, s.triggerStackOpsStatusCheck)
+	s.registerDeclared(m, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops/status/check", Permission: perm.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "触发部署堆栈状态检查", Request: DeployStackOpsStatusCheckRequest{}, Response: StackCheckRun{}}, s.triggerStackOpsStatusCheck)
 }
 
 func stackOpsRequestID(w http.ResponseWriter, r *http.Request) string {
@@ -119,9 +112,6 @@ func writeTemplateStackOpsError(w http.ResponseWriter, r *http.Request, op, fall
 	switch {
 	case errors.Is(err, stack.ErrCheckConfig):
 		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrCheckConfig.Error())
-		return
-	case errors.Is(err, stack.ErrInvalidTemplateID):
-		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrInvalidTemplateID.Error())
 		return
 	}
 	var pqErr *pq.Error
@@ -173,17 +163,13 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	project := r.PathValue("environment")
 	templateID := strings.TrimSpace(r.PathValue("templateId"))
 	version := strings.TrimSpace(r.URL.Query().Get("version"))
-	if templateID == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
+	if templateID == "" || version == "" {
+		httpx.Fail(w, http.StatusUnprocessableEntity, "缺少部署模板或版本")
 		return
 	}
 	var body DeployStackOpsSaveRequest
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&body); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "堆栈运维配置格式无效")
+	if !httpx.DecodeLimit(w, r, &body, 2<<20) {
 		return
-	}
-	if version == "" {
-		version = strings.TrimSpace(body.TemplateVersion)
 	}
 	scoped, cleanup, err := s.OpenEnvScope(r.Context(), project)
 	if err != nil {
@@ -197,7 +183,17 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, scoped.AppID, templateID, version, actor.ID, body.Commands, body.StatusChecks)
+	params, err := s.SharedParamKeys(r.Context(), tx, templateID, version)
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "找不到可以配置运维的部署模板版本")
+		return
+	}
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, scoped.AppID, actor.ID,
+		deploy.StackOpsConfig{TemplateID: templateID, TemplateVersion: version, Commands: body.Commands, StatusChecks: body.StatusChecks}, params)
 	if err != nil {
 		writeTemplateStackOpsError(w, r, "save template stack ops", "保存堆栈运维配置失败，请稍后重试或联系管理员", err)
 		return
@@ -208,53 +204,6 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	}
 	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.template.stack_ops.save", templateID)
 	httpx.WriteJSON(w, http.StatusOK, saved)
-}
-
-func decodeCommandRun(w http.ResponseWriter, r *http.Request, in *DeployStackOpsCommandRunRequest) bool {
-	if r.Body == nil || r.Body == http.NoBody {
-		return true
-	}
-	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
-	if err != nil {
-		return false
-	}
-	trimmed := bytes.Trim(raw, " \t\r\n")
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return true
-	}
-	d := json.NewDecoder(bytes.NewReader(raw))
-	start, err := d.Token()
-	if err != nil || start != json.Delim('{') {
-		return false
-	}
-	seen := map[string]bool{}
-	for d.More() {
-		t, err := d.Token()
-		k, ok := t.(string)
-		if err != nil || !ok || seen[k] {
-			return false
-		}
-		seen[k] = true
-		switch k {
-		case "confirmEnvironment":
-			var confirm *string
-			if d.Decode(&confirm) != nil || confirm == nil {
-				return false
-			}
-			in.ConfirmEnvironment = *confirm
-		case "expectedBinding":
-			var binding *string
-			if d.Decode(&binding) != nil || binding == nil || len(*binding) != 64 || strings.Trim(*binding, "0123456789abcdef") != "" {
-				return false
-			}
-			in.ExpectedBinding = *binding
-		default:
-			// Explicitly reject client-supplied member/host/target/parameter overrides.
-			return false
-		}
-	}
-	end, err := d.Token()
-	return err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
 }
 
 func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
@@ -270,8 +219,7 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body DeployStackOpsCommandRunRequest
-	if !decodeCommandRun(w, r, &body) {
-		httpx.Fail(w, 400, "堆栈命令请求格式无效")
+	if !httpx.Decode(w, r, &body) {
 		return
 	}
 	if err := httpx.RequireProductionConfirm(r.Context(), s.controlDB(), project, body.ConfirmEnvironment); err != nil {

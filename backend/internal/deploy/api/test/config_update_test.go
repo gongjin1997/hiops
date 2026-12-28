@@ -10,7 +10,6 @@ import (
 
 	"hiops/internal/configcenter"
 	api "hiops/internal/deploy/api"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
@@ -148,7 +147,6 @@ func TestUpdateConfigSingleBatchPostgres(t *testing.T) {
 	}
 	assertConfigRow(t, db, "first", value, 1)
 	assertConfigRow(t, db, "second", "false", 1)
-	t.Log("one external batch, two ordinary rows, HTTP replay and committed receipt replay, one revision per row")
 }
 
 func TestUpdateConfigGuardsPostgres(t *testing.T) {
@@ -184,7 +182,7 @@ func TestUpdateConfigGuardsPostgres(t *testing.T) {
 		})
 	}
 	badStep(t, h, "PUT", base+"/templates/"+id, configTemplate(0, configRow("first", 0), configRow("missing", false)), "steps[0].config.configs[1].pid")
-	badStep(t, h, "POST", base+"/templates/import", stepMap{"template": stepMap{"name": "bad", "steps": []stepMap{{"stepType": "updateConfig", "configs": []stepMap{configRow("missing", "private-fixture")}}}}}, "steps[0].configs[0].pid")
+	badStep(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": stepMap{"name": "bad", "steps": []stepMap{{"type": "updateConfig", "config": stepMap{"configs": []stepMap{configRow("missing", "private-fixture")}}}}}}, "steps[0].config.configs[0].pid")
 	policyBody := configTemplate(0, configRow("first", false))
 	policyBody["steps"].([]stepMap)[0]["policy"] = stepMap{"onFailure": "continue", "retryCount": 1, "failureTolerancePercent": 100}
 	badStep(t, h, "POST", base+"/templates", policyBody, "steps[0].policy.onFailure", "steps[0].policy.retryCount", "steps[0].policy.failureTolerancePercent")
@@ -260,7 +258,6 @@ func TestUpdateConfigRollbackPostgres(t *testing.T) {
 	}
 	assertConfigRow(t, db, "first", "new", 1)
 	assertConfigRow(t, db, "second", "private-fixture", 1)
-	t.Log("second history insertion fault rolled back both values, revisions and receipt; manual retry committed once")
 }
 
 func TestUpdateConfigConcurrentRevisionPostgres(t *testing.T) {
@@ -322,7 +319,6 @@ func TestUpdateConfigConcurrentRevisionPostgres(t *testing.T) {
 	}
 	assertConfigRow(t, db, "first", winner, 1)
 	assertConfigRow(t, db, "second", "edited", 1)
-	t.Log("parallel preflight snapshots, one complete winner; subsequent unversioned edit preserved")
 }
 
 func configUser(t *testing.T, h *sampleproduct.ClusterHarness) (*sampleproduct.ClusterHarness, string) {
@@ -389,7 +385,6 @@ func TestUpdateConfigOriginalActorPostgres(t *testing.T) {
 		t.Fatal("authorized operator failed")
 	}
 	assertConfigRow(t, db, "first", "changed", 1)
-	t.Log("read-only 403, revoked 404, both delayed executions rejected, admin cannot retry as the original actor, fresh operator run succeeded")
 }
 
 func TestUpdateConfigIsolationAndExecutionRecheckPostgres(t *testing.T) {
@@ -489,7 +484,7 @@ func TestUpdateConfigNoHostFanoutPostgres(t *testing.T) {
 	if !ok || exec.TargetsHosts() {
 		t.Fatal("configuration updates must not be host targets")
 	}
-	targets, err := exec.ExpandTargets(t.Context(), execution.ExpandRequest{StepKey: "write", RunInputs: json.RawMessage(`{"hosts":["a","b"]}`), StepInput: json.RawMessage(`{"hosts":["a","b"]}`)})
+	targets, err := exec.ExpandTargets(t.Context(), execution.ExpandRequest{StepKey: "write", StepInput: json.RawMessage(`{"hosts":["a","b"]}`)})
 	if err != nil || len(targets) != 1 || targets[0].Kind != execution.TargetExternal {
 		t.Fatal("batch fanned out")
 	}
@@ -586,7 +581,6 @@ func TestUpdateConfigReceiptRollbackPostgres(t *testing.T) {
 		t.Fatal("recovery failed")
 	}
 	assertConfigRow(t, h.EnvDB(), "first", "new", 1)
-	t.Log("receipt failed after business write, history, audit and attempt rolled back, next advance applied once")
 }
 
 func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
@@ -603,25 +597,17 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "parameters": stepMap{"optional": "   "}}, "steps[0].config.configs[0].value")
 	body = configTemplate(0, configRow("first", 0), configRow("second", "other"), configRow("first", false))
 	configHTTP(t, h, "PUT", base+"/templates/"+id, body, 200, nil, nil)
-	var stored []byte
-	if db.QueryRow(`SELECT payload->'steps'->0 FROM deploy_templates WHERE id=$1`, id).Scan(&stored) != nil {
-		t.Fatal("missing stored step")
-	}
-	doc, err := contract.DecodeDocument(stored)
-	if err != nil || len(doc.Objects("configUpdateRows")) != 3 {
-		t.Fatal("ordered rows not persisted")
-	}
 	var export struct{ Template api.TemplateRecord }
-	raw := configHTTP(t, h, "GET", base+"/templates/"+id+"/export", nil, 200, &export, nil)
-	if len(export.Template.Steps) != 1 || bytes.Contains(raw, []byte("configUpdateRows")) {
-		t.Fatal("private storage format surfaced")
+	configHTTP(t, h, "GET", base+"/templates/"+id+"/export", nil, 200, &export, nil)
+	if len(export.Template.Steps) != 1 {
+		t.Fatal("missing step")
 	}
 	rows, ok := export.Template.Steps[0].Config["configs"].([]any)
 	if !ok || len(rows) != 3 || rows[2].(map[string]any)["value"] != false {
 		t.Fatal("export lost rows or explicit false")
 	}
 	var copy api.TemplateRecord
-	configHTTP(t, h, "POST", base+"/templates/import", stepMap{"template": export.Template}, 201, &copy, nil)
+	configHTTP(t, h, "POST", base+"/templates/import", stepMap{"formatVersion": 1, "template": export.Template}, 201, &copy, nil)
 	st := configStack(t, h, copy.ID)
 	if st.Status != execution.StatusSucceeded {
 		t.Fatal("repeated target failed")
@@ -633,27 +619,12 @@ func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	assertConfigRow(t, db, "first", "false", 1)
 	assertConfigRow(t, db, "second", "other", 1)
 	badStep(t, h, "POST", base+"/templates", configTemplate(0, configRow("first", ""), configRow("first", true)), "steps[0].config.configs[0].value")
-	t.Log("missing references rejected before execution, duplicate inputs validated in order, one revision per distinct target, legacy parser refused batch")
 }
 
-func TestUpdateConfigLegacyAndCancelPostgres(t *testing.T) {
+func TestUpdateConfigCancelPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedConfig(t, h)
 	db, base := h.EnvDB(), configURL(h)
-	old := stepMap{"stepType": "updateConfig", "stepName": "old", "configs": []stepMap{configRow("first", "private-fixture")}}
-	legacy, _ := json.Marshal(stepMap{"steps": []stepMap{old}, "name": "legacy"})
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','old',$1),('dp_component_t','old',$1)`, legacy)
-	for _, path := range []string{"/templates", "/templates/old", "/templates/old/export", "/components/old", "/components/old/export"} {
-		if raw := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil); bytes.Contains(raw, []byte("private-fixture")) {
-			t.Fatal("legacy value exposed")
-		}
-	}
-	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": "old"}, "steps[0].config.configs")
-	configHTTP(t, h, "POST", base+"/components/old/expand", stepMap{"revision": 1}, 409, nil, nil)
-	var unchanged bool
-	if db.QueryRow(`SELECT count(*)=2 AND bool_and(payload=$1::jsonb) FROM deploy_templates WHERE id='old'`, legacy).Scan(&unchanged) != nil || !unchanged {
-		t.Fatal("legacy payload changed")
-	}
 	id := configSave(t, h, configTemplate(600, configRow("first", "new")))
 	st := configStack(t, h, id)
 	configHTTP(t, h, "POST", base+"/stacks/"+st.ID+"/actions/cancel", nil, 200, nil, nil)
@@ -668,14 +639,13 @@ func TestUpdateConfigLegacyAndCancelPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	if yes, err := configcenter.TryLockDeploymentConfigs(t.Context(), tx); err != nil || !yes {
-		t.Fatal("cannot acquire compatibility lock")
+		t.Fatal("cannot take the configuration lock")
 	}
 	if r := releaseConfig(t, h, st.ExecutionRunID); r.Status != execution.StatusFailed {
 		t.Fatal("batch bypassed existing configuration writer")
 	}
 	if tx.Rollback() != nil {
-		t.Fatal("cannot release compatibility lock")
+		t.Fatal("cannot release the configuration lock")
 	}
 	assertConfigRow(t, db, "first", "initial", 0)
-	t.Log("legacy data protected, cancelled and locked batches did not write")
 }

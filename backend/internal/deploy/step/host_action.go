@@ -61,25 +61,7 @@ const accountCommandLocator = `_hiops_find_account_cmd() {
 // the node runs with /bin/sh. Account steps locate their tools under
 // /usr/sbin:/sbin:/usr/bin:/bin without widening the node's PATH. The bytes are
 // what an administrator approved: changing them invalidates every registration.
-func CompileRegisteredAction(point contract.Document) (string, error) {
-	return compileAction(point, true)
-}
-
-// CompileLegacyRegisteredAction compiles the bytes that the five account steps
-// had before they located their tools, so that registrations approved back then
-// still match. Other steps return an empty string.
-func CompileLegacyRegisteredAction(point contract.Document) (string, error) {
-	switch point.String("stepType") {
-	case "addGroup", "delGroup", "addUser", "delUser", "updateUser":
-		return compileAction(point, false)
-	}
-	return "", nil
-}
-
-func compileAction(point contract.Document, locate bool) (string, error) {
-	if point["script"] != nil || point["scriptParams"] != nil {
-		return "", contract.ModelError("主机操作不能包含自定义脚本或参数")
-	}
+func CompileRegisteredAction(kind string, point contract.Document) (string, error) {
 	if !contract.IACFileUserRegex.MatchString(point.String("execUser")) {
 		return "", contract.ModelError("主机操作的执行账号无效")
 	}
@@ -87,7 +69,6 @@ func compileAction(point contract.Document, locate bool) (string, error) {
 		return "", err
 	}
 	lines := []string{"set -eu"}
-	kind := point.String("stepType")
 	switch kind {
 	case "addGroup":
 		groupName := strings.TrimSpace(point.String("groupName"))
@@ -100,23 +81,15 @@ func compileAction(point contract.Document, locate bool) (string, error) {
 				return "", contract.ModelError("addGroup 的 gid 须为有效整数")
 			}
 		}
-		if locate {
-			lines = append(lines, accountCommandLocator)
-			lines = append(lines, fmt.Sprintf("if ! getent group %s >/dev/null 2>&1; then", shellSingleQuote(groupName)))
-			lines = append(lines, `  _hiops_groupadd="$(_hiops_find_account_cmd groupadd)"`)
-			if gid != "" {
-				lines = append(lines, fmt.Sprintf(`  "$_hiops_groupadd" -g %s %s`, shellSingleQuote(gid), shellSingleQuote(groupName)))
-			} else {
-				lines = append(lines, fmt.Sprintf(`  "$_hiops_groupadd" %s`, shellSingleQuote(groupName)))
-			}
-			lines = append(lines, "fi")
-		} else if gid != "" {
-			lines = append(lines, fmt.Sprintf("getent group %s >/dev/null 2>&1 || groupadd -g %s %s",
-				shellSingleQuote(groupName), shellSingleQuote(gid), shellSingleQuote(groupName)))
+		lines = append(lines, accountCommandLocator)
+		lines = append(lines, fmt.Sprintf("if ! getent group %s >/dev/null 2>&1; then", shellSingleQuote(groupName)))
+		lines = append(lines, `  _hiops_groupadd="$(_hiops_find_account_cmd groupadd)"`)
+		if gid != "" {
+			lines = append(lines, fmt.Sprintf(`  "$_hiops_groupadd" -g %s %s`, shellSingleQuote(gid), shellSingleQuote(groupName)))
 		} else {
-			lines = append(lines, fmt.Sprintf("getent group %s >/dev/null 2>&1 || groupadd %s",
-				shellSingleQuote(groupName), shellSingleQuote(groupName)))
+			lines = append(lines, fmt.Sprintf(`  "$_hiops_groupadd" %s`, shellSingleQuote(groupName)))
 		}
+		lines = append(lines, "fi")
 
 	case "delGroup":
 		groupName := strings.TrimSpace(point.String("groupName"))
@@ -126,16 +99,11 @@ func compileAction(point contract.Document, locate bool) (string, error) {
 		if strings.EqualFold(groupName, "root") {
 			return "", contract.ModelError("禁止删除 root 系统用户组")
 		}
-		if locate {
-			lines = append(lines, accountCommandLocator)
-			lines = append(lines, fmt.Sprintf("if getent group %s >/dev/null 2>&1; then", shellSingleQuote(groupName)))
-			lines = append(lines, `  _hiops_groupdel="$(_hiops_find_account_cmd groupdel)"`)
-			lines = append(lines, fmt.Sprintf(`  "$_hiops_groupdel" %s`, shellSingleQuote(groupName)))
-			lines = append(lines, "fi")
-		} else {
-			lines = append(lines, fmt.Sprintf("if getent group %s >/dev/null 2>&1; then groupdel %s; fi",
-				shellSingleQuote(groupName), shellSingleQuote(groupName)))
-		}
+		lines = append(lines, accountCommandLocator)
+		lines = append(lines, fmt.Sprintf("if getent group %s >/dev/null 2>&1; then", shellSingleQuote(groupName)))
+		lines = append(lines, `  _hiops_groupdel="$(_hiops_find_account_cmd groupdel)"`)
+		lines = append(lines, fmt.Sprintf(`  "$_hiops_groupdel" %s`, shellSingleQuote(groupName)))
+		lines = append(lines, "fi")
 
 	case "addUser":
 		userName := strings.TrimSpace(point.String("userName"))
@@ -159,34 +127,21 @@ func compileAction(point contract.Document, locate bool) (string, error) {
 				return "", err
 			}
 		}
-		if locate {
-			lines = append(lines, accountCommandLocator)
-			lines = append(lines, `_hiops_chpasswd="$(_hiops_find_account_cmd chpasswd)"`)
-			args := []string{`"$_hiops_useradd"`, "-m"}
-			if groupName != "" {
-				args = append(args, "-g", shellSingleQuote(groupName))
-			}
-			if homeDir != "" {
-				args = append(args, "-d", shellSingleQuote(homeDir))
-			}
-			args = append(args, shellSingleQuote(userName))
-			lines = append(lines, fmt.Sprintf("if ! id -u %s >/dev/null 2>&1; then", shellSingleQuote(userName)))
-			lines = append(lines, `  _hiops_useradd="$(_hiops_find_account_cmd useradd)"`)
-			lines = append(lines, "  "+strings.Join(args, " "))
-			lines = append(lines, "fi")
-			lines = append(lines, fmt.Sprintf(`printf '%%s:%%s\n' %s "${HIOPS_BUILTIN_SECRET_PASS}" | "$_hiops_chpasswd"`, shellSingleQuote(userName)))
-		} else {
-			args := []string{"useradd", "-m"}
-			if groupName != "" {
-				args = append(args, "-g", shellSingleQuote(groupName))
-			}
-			if homeDir != "" {
-				args = append(args, "-d", shellSingleQuote(homeDir))
-			}
-			args = append(args, shellSingleQuote(userName))
-			lines = append(lines, fmt.Sprintf("id -u %s >/dev/null 2>&1 || %s", shellSingleQuote(userName), strings.Join(args, " ")))
-			lines = append(lines, fmt.Sprintf("printf '%%s:%%s\\n' %s \"${HIOPS_BUILTIN_SECRET_PASS}\" | chpasswd", shellSingleQuote(userName)))
+		lines = append(lines, accountCommandLocator)
+		lines = append(lines, `_hiops_chpasswd="$(_hiops_find_account_cmd chpasswd)"`)
+		args := []string{`"$_hiops_useradd"`, "-m"}
+		if groupName != "" {
+			args = append(args, "-g", shellSingleQuote(groupName))
 		}
+		if homeDir != "" {
+			args = append(args, "-d", shellSingleQuote(homeDir))
+		}
+		args = append(args, shellSingleQuote(userName))
+		lines = append(lines, fmt.Sprintf("if ! id -u %s >/dev/null 2>&1; then", shellSingleQuote(userName)))
+		lines = append(lines, `  _hiops_useradd="$(_hiops_find_account_cmd useradd)"`)
+		lines = append(lines, "  "+strings.Join(args, " "))
+		lines = append(lines, "fi")
+		lines = append(lines, fmt.Sprintf(`printf '%%s:%%s\n' %s "${HIOPS_BUILTIN_SECRET_PASS}" | "$_hiops_chpasswd"`, shellSingleQuote(userName)))
 
 	case "delUser":
 		userName := strings.TrimSpace(point.String("userName"))
@@ -196,16 +151,11 @@ func compileAction(point contract.Document, locate bool) (string, error) {
 		if strings.EqualFold(userName, "root") {
 			return "", contract.ModelError("禁止删除 root 账号")
 		}
-		if locate {
-			lines = append(lines, accountCommandLocator)
-			lines = append(lines, fmt.Sprintf("if id -u %s >/dev/null 2>&1; then", shellSingleQuote(userName)))
-			lines = append(lines, `  _hiops_userdel="$(_hiops_find_account_cmd userdel)"`)
-			lines = append(lines, fmt.Sprintf(`  "$_hiops_userdel" -r %s`, shellSingleQuote(userName)))
-			lines = append(lines, "fi")
-		} else {
-			lines = append(lines, fmt.Sprintf("if id -u %s >/dev/null 2>&1; then userdel -r %s; fi",
-				shellSingleQuote(userName), shellSingleQuote(userName)))
-		}
+		lines = append(lines, accountCommandLocator)
+		lines = append(lines, fmt.Sprintf("if id -u %s >/dev/null 2>&1; then", shellSingleQuote(userName)))
+		lines = append(lines, `  _hiops_userdel="$(_hiops_find_account_cmd userdel)"`)
+		lines = append(lines, fmt.Sprintf(`  "$_hiops_userdel" -r %s`, shellSingleQuote(userName)))
+		lines = append(lines, "fi")
 
 	case "updateUser":
 		userName := strings.TrimSpace(point.String("userName"))
@@ -217,34 +167,22 @@ func compileAction(point contract.Document, locate bool) (string, error) {
 			return "", contract.ModelError("updateUser 的 groupName 格式无效")
 		}
 		password := point.String("password")
-		if locate {
-			hasPass := strings.TrimSpace(password) != ""
-			if groupName == "" && !hasPass {
-				lines = append(lines, fmt.Sprintf("id %s", shellSingleQuote(userName)))
-			} else {
-				lines = append(lines, accountCommandLocator)
-				if groupName != "" {
-					lines = append(lines, `_hiops_usermod="$(_hiops_find_account_cmd usermod)"`)
-				}
-				if hasPass {
-					lines = append(lines, `_hiops_chpasswd="$(_hiops_find_account_cmd chpasswd)"`)
-				}
-				if groupName != "" {
-					lines = append(lines, fmt.Sprintf(`"$_hiops_usermod" -g %s %s`, shellSingleQuote(groupName), shellSingleQuote(userName)))
-				}
-				if hasPass {
-					lines = append(lines, fmt.Sprintf(`printf '%%s:%%s\n' %s "${HIOPS_BUILTIN_SECRET_PASS}" | "$_hiops_chpasswd"`, shellSingleQuote(userName)))
-				}
-			}
+		hasPass := strings.TrimSpace(password) != ""
+		if groupName == "" && !hasPass {
+			lines = append(lines, fmt.Sprintf("id %s", shellSingleQuote(userName)))
 		} else {
+			lines = append(lines, accountCommandLocator)
 			if groupName != "" {
-				lines = append(lines, fmt.Sprintf("usermod -g %s %s", shellSingleQuote(groupName), shellSingleQuote(userName)))
+				lines = append(lines, `_hiops_usermod="$(_hiops_find_account_cmd usermod)"`)
 			}
-			if strings.TrimSpace(password) != "" {
-				lines = append(lines, fmt.Sprintf("printf '%%s:%%s\\n' %s \"${HIOPS_BUILTIN_SECRET_PASS}\" | chpasswd", shellSingleQuote(userName)))
+			if hasPass {
+				lines = append(lines, `_hiops_chpasswd="$(_hiops_find_account_cmd chpasswd)"`)
 			}
-			if groupName == "" && strings.TrimSpace(password) == "" {
-				lines = append(lines, fmt.Sprintf("id %s", shellSingleQuote(userName)))
+			if groupName != "" {
+				lines = append(lines, fmt.Sprintf(`"$_hiops_usermod" -g %s %s`, shellSingleQuote(groupName), shellSingleQuote(userName)))
+			}
+			if hasPass {
+				lines = append(lines, fmt.Sprintf(`printf '%%s:%%s\n' %s "${HIOPS_BUILTIN_SECRET_PASS}" | "$_hiops_chpasswd"`, shellSingleQuote(userName)))
 			}
 		}
 

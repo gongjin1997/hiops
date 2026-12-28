@@ -65,7 +65,7 @@ func TestCreateRefusesForeignDatabasePostgres(t *testing.T) {
 func TestEnvironmentsAreSeparatePostgres(t *testing.T) {
 	platform := testkit.Platform(t)
 	east, west := testkit.AddEnvironment(t, platform, "east"), testkit.AddEnvironment(t, platform, "west")
-	if _, err := east.Exec("INSERT INTO deploy_run_groups(family,id,payload) VALUES('f','one','{}')"); err != nil {
+	if _, err := east.Exec("INSERT INTO deploy_run_groups(id,name,current_version,revision) VALUES('one','one','1',1)"); err != nil {
 		t.Fatal(err)
 	}
 	for db, want := range map[*sql.DB]int{east: 1, west: 0} {

@@ -1,12 +1,14 @@
 package api
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"hiops/internal/httpx"
@@ -42,33 +44,16 @@ type ComponentVersion struct {
 type ComponentUpdate struct {
 	ComponentInput
 	ComponentVersion
-	disabledSet bool
 }
 
-// Keep the original record fields directly addressable in Go composite literals.
-// Old arrays can lack a code. New ComponentInput writes always require one.
+// ComponentRecord is one stored component.
 type ComponentRecord struct {
-	Name           string           `json:"name" label:"组件名称" required:"true"`
-	Code           string           `json:"code" label:"组件编码"`
-	Category       string           `json:"category,omitempty" label:"分组"`
-	Description    string           `json:"description,omitempty" label:"描述"`
-	Disabled       bool             `json:"disabled" label:"已停用" required:"true"`
-	Steps          []TemplateStep   `json:"steps" label:"组件步骤" required:"true"`
-	Revision       int64            `json:"revision" label:"组件修订" required:"true"`
-	ID             string           `json:"id" label:"组件编号" required:"true"`
-	StepCount      int              `json:"stepCount" label:"步骤数量" required:"true"`
-	UpdatedBy      string           `json:"updatedBy" label:"更新人"`
-	UpdatedAt      string           `json:"updatedAt" label:"更新时间"`
-	ReadOnly       bool             `json:"readOnly" label:"是否只读" required:"true"`
-	Insertable     bool             `json:"insertable" label:"是否可插入" required:"true"`
-	DisabledReason string           `json:"disabledReason" label:"停用或不可插入原因"`
-	LegacySource   *ComponentSource `json:"legacySource,omitempty" label:"旧组件原始内容"`
-}
-
-type ComponentSource struct {
-	ContentType string `json:"contentType" label:"旧内容格式"`
-	Content     string `json:"content" label:"旧内容正文"`
-	Redacted    bool   `json:"redacted" label:"是否已脱敏隐藏"`
+	ID string `json:"id" label:"组件编号" required:"true"`
+	ComponentInput
+	Revision  int64  `json:"revision" label:"组件修订" required:"true"`
+	StepCount int    `json:"stepCount" label:"步骤数量" required:"true"`
+	UpdatedBy string `json:"updatedBy" label:"更新人"`
+	UpdatedAt string `json:"updatedAt" label:"更新时间"`
 }
 
 type ComponentList struct {
@@ -78,9 +63,15 @@ type ComponentList struct {
 	PageSize int               `json:"pageSize" label:"每页条数" required:"true"`
 }
 
+// exportFormat is written into exported template and component files, and
+// checked when one is imported.
+const exportFormat = 1
+
+const wrongExportFile = "请选择从本系统导出的文件"
+
 type ComponentArchive struct {
-	FormatVersion int             `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"1"`
-	Component     ComponentRecord `json:"component" label:"组件内容" required:"true"`
+	FormatVersion int            `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"1"`
+	Component     ComponentInput `json:"component" label:"组件内容" required:"true"`
 }
 
 type ComponentExpansion struct {
@@ -108,7 +99,7 @@ func init() {
 		"POST " + componentBase + "/{id}/expand": {RequestSchema: "ComponentVersion", ResponseSchema: "ComponentExpansion"},
 		"GET " + componentBase: {ResponseSchema: "ComponentList", QueryParameters: []map[string]any{
 			{"name": "q", "in": "query", "description": "组件名称或编码", "schema": map[string]any{"type": "string"}},
-			{"name": "usableOnly", "in": "query", "description": "仅列出可展开的组件", "schema": map[string]any{"type": "boolean"}},
+			{"name": "usableOnly", "in": "query", "description": "只列没有停用的组件", "schema": map[string]any{"type": "boolean"}},
 			{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 1}},
 			{"name": "pageSize", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 100, "maximum": httpx.MaxPageSize}},
 		}},
@@ -127,34 +118,13 @@ func (s *Service) registerComponentRoutes(register func(httpx.RouteSpec, http.Ha
 	}
 	const read, write = perm.PermDeployTemplateRead, perm.PermDeployComponentWrt
 	route("GET", "", read, "listDeployComponents", "查询组件模板列表", nil, ComponentList{}, s.handleListComponents)
-	route("GET", "/{id}", read, "getDeployComponent", "查看组件步骤及旧内容", nil, ComponentRecord{}, s.handleGetComponent)
+	route("GET", "/{id}", read, "getDeployComponent", "查看组件", nil, ComponentRecord{}, s.handleGetComponent)
 	route("GET", "/{id}/export", read, "exportDeployComponent", "导出组件文件", nil, ComponentArchive{}, s.handleExportComponent)
-	route("POST", "", write, "createDeployComponent", "新建组件模板", ComponentInput{}, ComponentRecord{}, s.handleCreateComponent)
-	route("POST", "/import", write, "importDeployComponent", "导入组件文件", ComponentArchive{}, ComponentRecord{}, s.handleImportComponent)
-	route("PUT", "/{id}", write, "updateDeployComponent", "按修订更新组件", ComponentUpdate{}, ComponentRecord{}, s.handleUpdateComponent)
+	route("POST", "", write, "createDeployComponent", "新建组件模板", ComponentInput{}, ComponentRecord{}, s.saveComponent("create"))
+	route("POST", "/import", write, "importDeployComponent", "导入组件文件", ComponentArchive{}, ComponentRecord{}, s.saveComponent("import"))
+	route("PUT", "/{id}", write, "updateDeployComponent", "按修订更新组件", ComponentUpdate{}, ComponentRecord{}, s.saveComponent("update"))
 	route("DELETE", "/{id}", write, "deleteDeployComponent", "删除组件模板", nil, nil, s.handleDeleteComponent)
 	route("POST", "/{id}/expand", perm.PermDeployTemplateWrite, "expandDeployComponent", "复制独立步骤到模板编辑器", ComponentVersion{}, ComponentExpansion{}, s.handleExpandComponent)
-}
-
-type componentScope struct {
-	db       *sql.DB
-	actor    httpx.Actor
-	env, app string
-}
-
-func (s *Service) componentScope(w http.ResponseWriter, r *http.Request, role string) (componentScope, bool) {
-	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, role)
-	if !ok {
-		return componentScope{}, false
-	}
-	env := r.PathValue("environment")
-	db, app, err := s.OpenEnvDB(r.Context(), env)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return componentScope{}, false
-	}
-	return componentScope{db: db, actor: actor, env: env, app: app}, true
 }
 
 func componentConflict(w http.ResponseWriter, field, msg string) {
@@ -173,41 +143,55 @@ func componentFound(w http.ResponseWriter, err error) bool {
 	return false
 }
 
-func (s *Service) readComponent(w http.ResponseWriter, r *http.Request, role string) (ComponentRecord, bool) {
-	scope, ok := s.componentScope(w, r, role)
-	if !ok {
-		return ComponentRecord{}, false
-	}
-	row, err := scope.find(r, scope.db, false)
-	if !componentFound(w, err) {
-		return ComponentRecord{}, false
-	}
-	c, err := s.projectComponent(r, row)
+const componentColumns = `id,name,code,category,description,disabled,revision,steps,updated_by,updated_at`
+
+func scanComponent(row rowScanner) (ComponentRecord, error) {
+	var c ComponentRecord
+	var steps []byte
+	var updated time.Time
+	err := row.Scan(&c.ID, &c.Name, &c.Code, &c.Category, &c.Description, &c.Disabled, &c.Revision, &steps, &c.UpdatedBy, &updated)
 	if err != nil {
-		httpx.InternalError(w, err)
-		return ComponentRecord{}, false
+		return ComponentRecord{}, err
 	}
-	return c, true
+	if c.Steps, err = decodeSteps(steps); err != nil {
+		return ComponentRecord{}, fmt.Errorf("读取组件 %s 的步骤: %w", c.ID, err)
+	}
+	c.UpdatedAt, c.StepCount = wireTime(updated), len(c.Steps)
+	return c, nil
+}
+
+func readComponent(ctx context.Context, q reader, id string) (ComponentRecord, error) {
+	return scanComponent(q.QueryRowContext(ctx, `SELECT `+componentColumns+` FROM deploy_components WHERE id=$1 AND deleted_at IS NULL`, id))
+}
+
+// component reads the component named in the path.
+func (s *Service) component(w http.ResponseWriter, r *http.Request, level string) (envScope, ComponentRecord, bool) {
+	scope, ok := s.open(w, r, level)
+	if !ok {
+		return scope, ComponentRecord{}, false
+	}
+	c, err := readComponent(r.Context(), scope.db, r.PathValue("id"))
+	return scope, c, componentFound(w, err)
 }
 
 func (s *Service) handleGetComponent(w http.ResponseWriter, r *http.Request) {
-	if c, ok := s.readComponent(w, r, "viewer"); ok {
+	if _, c, ok := s.component(w, r, "viewer"); ok {
 		httpx.WriteJSON(w, 200, c)
 	}
 }
 
 func (s *Service) handleExportComponent(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.readComponent(w, r, "viewer")
+	_, c, ok := s.component(w, r, "viewer")
 	if !ok {
 		return
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="component.json"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	httpx.WriteJSON(w, 200, ComponentArchive{FormatVersion: 1, Component: c})
+	httpx.WriteJSON(w, 200, ComponentArchive{FormatVersion: exportFormat, Component: c.ComponentInput})
 }
 
 func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.componentScope(w, r, "viewer")
+	scope, ok := s.open(w, r, "viewer")
 	if !ok {
 		return
 	}
@@ -224,37 +208,32 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 		}
 		usable = v
 	}
-	rows, err := scope.list(r, pg.Query)
+	tx, err := scope.snapshot(r.Context())
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	const match = ` FROM deploy_components WHERE deleted_at IS NULL AND NOT (disabled AND $2)
+ AND ($1='' OR strpos(lower(name),lower($1))>0 OR strpos(lower(code),lower($1))>0) `
+	out := ComponentList{Items: []ComponentRecord{}, Page: pg.Page, PageSize: pg.PageSize}
+	if err := tx.QueryRowContext(r.Context(), `SELECT count(*)`+match, pg.Query, usable).Scan(&out.Total); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	rows, err := tx.QueryContext(r.Context(), `SELECT `+componentColumns+match+`ORDER BY seq DESC LIMIT $3 OFFSET $4`, pg.Query, usable, pg.PageSize, pg.Offset())
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
-	out := ComponentList{Items: []ComponentRecord{}, Page: pg.Page, PageSize: pg.PageSize}
 	for rows.Next() {
-		var row componentRow
-		if err = rows.Scan(&row.family, &row.id, &row.raw); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		// Counting an unfiltered page does not need to parse off-page YAML.
-		if !usable && (out.Total < pg.Offset() || len(out.Items) >= pg.PageSize) {
-			out.Total++
-			continue
-		}
-		c, err := s.projectComponent(r, row)
+		c, err := scanComponent(rows)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		if usable && !c.Insertable {
-			continue
-		}
-		if out.Total >= pg.Offset() && len(out.Items) < pg.PageSize {
-			c.LegacySource = nil
-			out.Items = append(out.Items, c)
-		}
-		out.Total++
+		out.Items = append(out.Items, c)
 	}
 	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)
@@ -276,20 +255,19 @@ func componentRevision(w http.ResponseWriter, got, want int64) bool {
 }
 
 func (s *Service) handleExpandComponent(w http.ResponseWriter, r *http.Request) {
-	c, ok := s.readComponent(w, r, "operator")
+	scope, c, ok := s.component(w, r, "operator")
 	if !ok {
 		return
 	}
-	if !c.Insertable {
-		componentConflict(w, "steps", c.DisabledReason)
+	if c.Disabled {
+		componentConflict(w, "steps", "组件已停用")
 		return
 	}
 	var v ComponentVersion
 	if !httpx.DecodeLimit(w, r, &v, 4096) || !componentRevision(w, v.Revision, c.Revision) {
 		return
 	}
-	actor, ok := s.ProjectAuth(w, r, "operator")
-	if !ok || !s.validateDeployment(w, r, actor.ID, c.Steps, nil, true) {
+	if !s.validateDeployment(w, r, scope.actor.ID, c.Steps, nil, true) {
 		return
 	}
 	// Allocate all keys before rewriting dependencies. Two insertions must
@@ -338,12 +316,120 @@ func (s *Service) componentFields(r *http.Request, actor string, in *ComponentIn
 	return append(append(fields.List(), issues...), extra...), err
 }
 
-func (s *Service) handleCreateComponent(w http.ResponseWriter, r *http.Request) {
-	s.saveComponent(w, r, "create")
+// saveComponent returns the handler for one way of writing a component.
+func (s *Service) saveComponent(op string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := s.open(w, r, "operator")
+		if !ok {
+			return
+		}
+		var in ComponentUpdate
+		if op == "import" {
+			var file ComponentArchive
+			if !readBody(w, r, &file, false) {
+				return
+			}
+			if file.FormatVersion != exportFormat {
+				httpx.FailField(w, "formatVersion", wrongExportFile)
+				return
+			}
+			in.ComponentInput = file.Component
+		} else if !readBody(w, r, &in, false) {
+			return
+		}
+		issues, err := s.componentFields(r, scope.actor.ID, &in.ComponentInput)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		tx := scope.begin(w, r, perm.PermDeployComponentWrt, nil)
+		if tx == nil {
+			return
+		}
+		defer tx.Rollback()
+		id, revision, status := store.UID(), int64(1), http.StatusCreated
+		if op == "update" {
+			id, status = r.PathValue("id"), http.StatusOK
+			old, err := readComponent(r.Context(), tx, id)
+			if !componentFound(w, err) || !componentRevision(w, in.Revision, old.Revision) {
+				return
+			}
+			revision = old.Revision + 1
+		}
+		if len(issues) > 0 {
+			httpx.FailFields(w, issues)
+			return
+		}
+		if !scope.checkRepositoryFiles(w, r, tx, in.Steps) || !componentUnique(w, r, tx, id, in.ComponentInput) {
+			return
+		}
+		steps, err := encodeSteps(in.Steps)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		saved, err := scanComponent(tx.QueryRowContext(r.Context(), `INSERT INTO deploy_components(id,name,code,category,description,disabled,revision,steps,updated_by,updated_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,now())
+ ON CONFLICT (id) DO UPDATE SET name=excluded.name,code=excluded.code,category=excluded.category,description=excluded.description,disabled=excluded.disabled,
+  revision=excluded.revision,steps=excluded.steps,updated_by=excluded.updated_by,updated_at=excluded.updated_at
+ RETURNING `+componentColumns, id, in.Name, in.Code, in.Category, in.Description, in.Disabled, revision, string(steps), scope.actor.ID))
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if scope.commit(w, r, tx, "deploy.component."+op, saved.ID, map[string]any{"revision": saved.Revision}) {
+			httpx.WriteJSON(w, status, saved)
+		}
+	}
 }
-func (s *Service) handleUpdateComponent(w http.ResponseWriter, r *http.Request) {
-	s.saveComponent(w, r, "update")
+
+func componentUnique(w http.ResponseWriter, r *http.Request, tx *sql.Tx, id string, in ComponentInput) bool {
+	var code, name bool
+	err := tx.QueryRowContext(r.Context(), `SELECT coalesce(bool_or(code=$2),false),coalesce(bool_or(name=$3),false)
+ FROM deploy_components WHERE deleted_at IS NULL AND id<>$1`, id, in.Code, in.Name).Scan(&code, &name)
+	switch {
+	case err != nil:
+		httpx.InternalError(w, err)
+	case code:
+		componentConflict(w, "code", "当前环境已存在相同组件编码")
+	case name:
+		componentConflict(w, "name", "当前环境已存在同名组件")
+	default:
+		return true
+	}
+	return false
 }
-func (s *Service) handleImportComponent(w http.ResponseWriter, r *http.Request) {
-	s.saveComponent(w, r, "import")
+
+// handleDeleteComponent hides the component from lists and pickers (D61). The
+// row stays with who removed it and when; saved templates are not affected.
+func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, "operator")
+	if !ok {
+		return
+	}
+	var version int64
+	if raw := strings.TrimSpace(r.URL.Query().Get("revision")); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil || n < 1 {
+			httpx.FailField(w, "revision", "组件修订须为正整数")
+			return
+		}
+		version = n
+	}
+	tx := scope.begin(w, r, perm.PermDeployComponentWrt, nil)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	c, err := readComponent(r.Context(), tx, r.PathValue("id"))
+	if !componentFound(w, err) || version != 0 && !componentRevision(w, version, c.Revision) {
+		return
+	}
+	if _, err := (exactWriter{tx}).ExecContext(r.Context(), `UPDATE deploy_components SET deleted_by=$2,deleted_at=now() WHERE id=$1`, c.ID, scope.actor.ID); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if scope.commit(w, r, tx, "deploy.component.delete", c.ID, map[string]any{"revision": c.Revision}) {
+		httpx.WriteJSON(w, 200, map[string]bool{"deleted": true})
+	}
 }

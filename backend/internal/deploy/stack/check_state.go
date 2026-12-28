@@ -11,17 +11,16 @@ import (
 )
 
 type MemberResult struct {
-	MemberID   string `json:"memberId"`
-	TargetHost string `json:"targetHost"`
-	CheckID    string `json:"checkId"`
-	CheckName  string `json:"checkName"`
-	CheckType  string `json:"checkType"`
-	Verdict    string `json:"verdict"`
-	CheckedAt  string `json:"checkedAt,omitempty"`
+	MemberID   string `json:"memberId" label:"成员编号"`
+	TargetHost string `json:"targetHost" label:"主机名"`
+	CheckID    string `json:"checkId" label:"检查编号"`
+	CheckName  string `json:"checkName" label:"状态检查名称"`
+	CheckType  string `json:"checkType" label:"检查类型"`
+	Verdict    string `json:"verdict" label:"结论" enum:"passed,failed,timeout,unknown"`
+	CheckedAt  string `json:"checkedAt,omitempty" label:"检查时间"`
 }
 
-// Internal state is merged into the original document while its row is
-// locked.
+// CheckState is the last check of the stack, kept in deploy_stacks.ops_check.
 type CheckState struct {
 	Sequence int64          `json:"sequence"`
 	Token    string         `json:"token"`
@@ -41,12 +40,11 @@ func (b *OpsBinding) current(cur *OpsBinding) bool {
 }
 
 func (b *OpsBinding) save(ctx context.Context, tx *sql.Tx, prior string) error {
-	raw, err := json.Marshal(map[string]any{"opsCheck": b.State})
+	raw, err := json.Marshal(b.State)
 	if err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE deploy_stacks SET payload=payload||$3::jsonb WHERE family='dp_stack_v1' AND id=$1 AND payload->>'appId'=$2
- AND coalesce(payload#>>'{opsCheck,token}','')=$4`, b.ID, b.App, string(raw), prior)
+	r, err := tx.ExecContext(ctx, `UPDATE deploy_stacks SET ops_check=$2 WHERE id=$1 AND coalesce(ops_check->>'token','')=$3`, b.ID, string(raw), prior)
 	if err != nil {
 		return err
 	}

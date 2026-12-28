@@ -1,0 +1,11 @@
+{
+  "title": "查看登记脚本",
+  "digest": "内容摘要",
+  "revoked": "（未处于已登记状态）",
+  "user": "以脚本登记的账号 {user} 执行",
+  "format": "格式：{rule}",
+  "boundOnly": "脚本登记了执行账号 {user}，只能选它",
+  "none": "这个脚本没有登记参数",
+  "undeclared": "脚本没有登记这个参数，请移除",
+  "remove": "移除参数 {name}"
+}

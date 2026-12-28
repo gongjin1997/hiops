@@ -70,7 +70,7 @@ func captureStackOpsLogs(t *testing.T) *bytes.Buffer {
 
 func TestStackOpsSafeErrorsOffline(t *testing.T) {
 	logBuf := captureStackOpsLogs(t)
-	const validSaveBody = `{"templateVersion":"v1","commands":[],"statusChecks":[]}`
+	const validSaveBody = `{"commands":[],"statusChecks":[]}`
 
 	var wrappedFE httpx.FieldErrors
 	wrappedFE.Add("commands[0].commandName", "堆栈运维命令名不能为空且不超过 64 个字符")
@@ -151,16 +151,6 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 			wantSubstr: "堆栈运维命令名不能为空",
 		},
 		{
-			name:       "saveWrappedInvalidTemplateSentinelStripsOuterCanary",
-			method:     http.MethodPut,
-			path:       "/api/v1/environments/main/deploy/templates/tpl-1/stack-ops?version=v1",
-			body:       validSaveBody,
-			saveErr:    fmt.Errorf("pq: %s: %w", stackOpsSQLCanary, stack.ErrInvalidTemplateID),
-			wantStatus: http.StatusUnprocessableEntity,
-			wantCode:   httpx.ErrCodeValidationFailed,
-			wantSubstr: stack.ErrInvalidTemplateID.Error(),
-		},
-		{
 			name:       "saveWrappedSentinelStripsOuterCanary",
 			method:     http.MethodPut,
 			path:       "/api/v1/environments/main/deploy/templates/tpl-1/stack-ops?version=v1",
@@ -202,7 +192,8 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.getErr
 				},
-				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, string, string, []contract.StackOpsCommand, []contract.StackOpsCheck) (contract.StackOpsConfig, error) {
+				SharedParamKeys: func(context.Context, *sql.Tx, string, string) ([]string, error) { return nil, nil },
+				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string, contract.StackOpsConfig, []string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.saveErr
 				},
 				AuditPlatformEvent: func(context.Context, string, string, string, string) error { return nil },
@@ -278,7 +269,7 @@ func TestStackOpsSaveReadAndCommandErrorsPostgres(t *testing.T) {
 	}
 
 	// Normal save + read.
-	savePayload := `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","timeoutSeconds":60,"execUser":"runner","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}],"statusChecks":[{"name":"tcp-1","checkType":"tcp","timeoutSeconds":5,"config":{"host":"127.0.0.1","port":8080}}]}`
+	savePayload := `{"commands":[{"commandName":"restart","scriptId":"script-demo","timeoutSeconds":60,"execUser":"runner","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}],"statusChecks":[{"name":"tcp-1","checkType":"tcp","timeoutSeconds":5,"config":{"host":"127.0.0.1","port":8080}}]}`
 	wSave := send(http.MethodPut, cfgURL, savePayload, "pg-stackops-save")
 	if wSave.Code != http.StatusOK || !strings.Contains(wSave.Body.String(), `"commandName":"restart"`) {
 		t.Fatalf("save stack-ops failed: %d %s", wSave.Code, wSave.Body.String())
@@ -289,16 +280,16 @@ func TestStackOpsSaveReadAndCommandErrorsPostgres(t *testing.T) {
 	}
 
 	// Business rejection: 422 details.fields for invalid status check config.
-	badCfg := `{"templateVersion":"v1","commands":[],"statusChecks":[{"name":"bad-http","checkType":"http","timeoutSeconds":5,"config":{"method":"TRACE","url":"ftp://bad.invalid"}}]}`
+	badCfg := `{"commands":[],"statusChecks":[{"name":"bad-http","checkType":"http","timeoutSeconds":5,"config":{"method":"TRACE","url":"ftp://bad.invalid"}}]}`
 	wBad := send(http.MethodPut, cfgURL, badCfg, "pg-stackops-badcfg")
-	if wBad.Code != http.StatusUnprocessableEntity || !strings.Contains(wBad.Body.String(), `"field":"statusChecks[0].config"`) {
+	if wBad.Code != http.StatusUnprocessableEntity || !strings.Contains(wBad.Body.String(), `"field":"statusChecks[0].config.`) {
 		t.Fatalf("expected 422 details.fields for bad check config, got %d %s", wBad.Code, wBad.Body.String())
 	}
 
-	// Business rejection: invalid templateId -> 422 ErrInvalidTemplateID.
-	wBadTpl := send(http.MethodPut, stackBase+"templates/bad$tpl/stack-ops?version=v1", `{"templateVersion":"v1","commands":[],"statusChecks":[]}`, "pg-stackops-badtpl")
-	if wBadTpl.Code != http.StatusUnprocessableEntity || !strings.Contains(wBadTpl.Body.String(), stack.ErrInvalidTemplateID.Error()) {
-		t.Fatalf("expected 422 invalid templateId, got %d %s", wBadTpl.Code, wBadTpl.Body.String())
+	// Business rejection: unknown template -> 404.
+	wBadTpl := send(http.MethodPut, stackBase+"templates/bad$tpl/stack-ops?version=v1", `{"commands":[],"statusChecks":[]}`, "pg-stackops-badtpl")
+	if wBadTpl.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 for an unknown template, got %d %s", wBadTpl.Code, wBadTpl.Body.String())
 	}
 
 	// Real PG error during save (trigger raising SQL canary) -> 422 safe Chinese, zero leak!

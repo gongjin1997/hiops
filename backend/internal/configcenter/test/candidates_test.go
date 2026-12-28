@@ -328,9 +328,6 @@ func TestConfigCenterCandidatesOver200PaginationAndSearchPostgres(t *testing.T) 
 			if _, dup := seenLabels[it.ID]; dup {
 				t.Fatalf("duplicate label %q across pages", it.ID)
 			}
-			if it.Disabled || it.DisabledReason != "" {
-				t.Fatalf("unexpected disabled label candidate: %+v", it)
-			}
 			seenLabels[it.ID] = it
 		}
 		pages++
@@ -380,9 +377,6 @@ func TestConfigCenterCandidatesOver200PaginationAndSearchPostgres(t *testing.T) 
 		for _, it := range page.Items {
 			if _, dup := seenItems[it.ID]; dup {
 				t.Fatalf("duplicate item %q across pages", it.ID)
-			}
-			if it.Disabled || it.DisabledReason != "" {
-				t.Fatalf("unexpected disabled item candidate: %+v", it)
 			}
 			seenItems[it.ID] = it
 		}

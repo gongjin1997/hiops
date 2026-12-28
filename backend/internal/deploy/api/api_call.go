@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
@@ -37,7 +38,7 @@ func apiResolver(defs []TemplateParam, group []TemplateParam, values map[string]
 			if d.Key != name {
 				continue
 			}
-			if d.Sensitive || d.rawSensitiveInvalid || d.Type != ParamTypeString && d.Type != ParamTypeBool {
+			if d.Sensitive || d.Type != contract.ParamTypeString && d.Type != contract.ParamTypeBool {
 				return nil, false
 			}
 			if values == nil {
@@ -50,7 +51,7 @@ func apiResolver(defs []TemplateParam, group []TemplateParam, values map[string]
 			if !ok || value == "" {
 				return nil, false
 			}
-			if d.Type == ParamTypeBool {
+			if d.Type == contract.ParamTypeBool {
 				b, err := strconv.ParseBool(value)
 				return b, err == nil
 			}
@@ -79,9 +80,6 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		e.add("type", "请选择当前环境的接口调用规则并填写请求")
 		return nil, 0
 	}
-	if c.inspect {
-		return nil, 0
-	}
 	p := s.apiPlatform()
 	if p == nil || !p.Descriptor().Available {
 		e.add("type", "当前接口调用能力未启用")
@@ -103,9 +101,6 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		return nil, 0
 	}
 	path := e.path + ".config"
-	if st.flat && !st.fromStore {
-		path = e.path
-	}
 	input, err := json.Marshal(st.Config)
 	if err != nil {
 		e.add("config", "请求配置无效")
@@ -126,11 +121,7 @@ func (s *Service) prepareAPISpecs(r *http.Request, builder stepContext, fields *
 			continue
 		}
 		e := atStep(fields, st, member, i)
-		if tpl.storedApp == "" || tpl.storedApp != builder.app {
-			e.add("type", "模板不属于当前应用")
-			continue
-		}
-		key := prefix + stepKey(*st, i)
+		key := prefix + st.Key
 		sealed, timeout := s.prepareAPI(r, e, builder, tpl.Parameters, key)
 		for j := range specs {
 			if specs[j].Key == key && specs[j].ExecutorType == execution.APICallType {
@@ -152,41 +143,6 @@ func includesAPI(templates []TemplateRecord) bool {
 		}
 	}
 	return false
-}
-
-// Never emit top-level apiUrl/body/header into the shared legacy model.
-const storedAPIKey = "platformCallV1"
-
-func protectLegacyAPI(st *TemplateStep) {
-	if st.Type != execution.APICallType {
-		return
-	}
-	cfg, ok := st.Config[storedAPIKey].(map[string]any)
-	if !ok || !st.flat || len(st.Config) != 1 || len(st.inputErrors) != 0 || len(st.extra) != 0 {
-		st.Config, st.extra = nil, nil
-		return
-	}
-	raw, err := json.Marshal(cfg)
-	if err != nil || !apicall.SafeStoredInput(raw) {
-		st.Config, st.extra = nil, nil
-		return
-	}
-	st.Config = cfg
-}
-
-func (st *TemplateStep) checkAPIWire(raw []byte) {
-	if st.Type != execution.APICallType {
-		return
-	}
-	if !apicall.UnambiguousJSON(raw) || len(st.extra) > 0 || len(st.inputErrors) > 0 {
-		st.inputErrors = []httpx.FieldError{{Field: "config", Message: "接口步骤存在重复、混合或不支持的属性"}}
-	}
-	for k := range st.Config {
-		if strings.TrimSpace(k) != k {
-			st.issue("config", "接口参数名无效")
-			break
-		}
-	}
 }
 
 // A cache miss may resolve the same POST to entirely different steps.
@@ -228,18 +184,8 @@ func (c stepContext) stackParameters() map[string]string {
 	for k := range c.apiParams {
 		mark(k)
 	}
-	for k, ok := range c.protected {
-		if ok {
-			mark(k)
-		}
-	}
 	for _, def := range c.definitions {
-		if def.Sensitive || def.rawSensitiveInvalid {
-			mark(def.Key)
-		}
-	}
-	for _, def := range c.groupDefs {
-		if def.Sensitive || def.rawSensitiveInvalid {
+		if def.Sensitive {
 			mark(def.Key)
 		}
 	}

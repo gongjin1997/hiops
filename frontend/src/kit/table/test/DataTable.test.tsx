@@ -12,6 +12,7 @@ import { MemoryRouter } from '@/lib/router'
 import { Button } from '@/kit'
 import { msg } from '@/i18n'
 import { DataTable, LOADED, Panel, type BatchAction, type Column } from '@/kit'
+import { ApiError } from '@/lib/request/errors'
 import { isActionColumn, resolveColumns } from '../columns'
 
 interface Host {
@@ -296,4 +297,28 @@ it('游标翻页：左边写本页条数；只有一页时不摆翻页按钮', (
   expect(
     screen.getByRole<HTMLButtonElement>('button', { name: msg.common.nextPage }).disabled,
   ).toBe(false)
+})
+
+it('刷新失败时留着旧数据并写明；没有权限了就不再显示', () => {
+  const retry = vi.fn()
+  const table = (error: unknown) => (
+    <DataTable<Host>
+      columns={COLUMNS}
+      rowKey={(r) => r.id}
+      data={HOSTS}
+      query={{ ...LOADED, error, refetch: retry }}
+      total={2}
+      empty={{ title: '没有主机' }}
+    />
+  )
+  const view = render(table(new Error('网络不通')))
+  expect(screen.getByText('web-01')).toBeTruthy()
+  expect(screen.getByText(msg.common.staleRows)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: msg.common.retry }))
+  expect(retry).toHaveBeenCalledOnce()
+
+  view.rerender(table(new ApiError(403, '没有权限了')))
+  expect(screen.queryByText('web-01')).toBeNull()
+  expect(screen.queryByText(msg.common.total('2'))).toBeNull()
+  expect(screen.getByText(/没有权限了/)).toBeTruthy()
 })

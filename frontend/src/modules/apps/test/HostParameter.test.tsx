@@ -1,3 +1,4 @@
+import type { TemplateParam } from '@/api/schema'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -8,7 +9,6 @@ import { envKeys } from '@/lib/env'
 import { StepFields } from '../sections/StepFields'
 import { NewHostParameter } from '../sections/NewHostParameter'
 import { stackValues } from '../parameters'
-import type { TemplateParam } from '../api'
 import { ConfirmProvider } from '@/kit'
 
 beforeEach(() => {
@@ -83,7 +83,12 @@ describe('步骤内主机参数', () => {
     change('参数名', ' web.nodes ')
     change('显示名称', ' 门户主机 ')
     click(create)
-    const param = { key: 'web.nodes', type: 'host', label: '门户主机', required: true }
+    const param: TemplateParam = {
+      key: 'web.nodes',
+      type: 'host',
+      label: '门户主机',
+      required: true,
+    }
     expect(add.mock.calls).toEqual([[param]])
     expect(update.mock.calls).toEqual([[{ ...config, hosts: '${web.nodes}' }]])
     expect(stackValues([param], new Map()).rows[0].missing).toBe(true)
@@ -93,10 +98,8 @@ describe('步骤内主机参数', () => {
       'web.nodes': 'lab1,lab2',
     })
   })
-  it('旧 hostInfos 引用取消后原样保留，确认只更新旧键', async () => {
-    const { add, update } = field({ hostInfos: '${old[1,0]}', extra: false }, [
-      { key: 'old', type: 'hosts' },
-    ])
+  it('换掉已选的主机参数：取消后不变，确认只改这一项', async () => {
+    const { add, update } = field({ hosts: '${old}', extra: false }, [{ key: 'old', type: 'host' }])
     await chooseNew()
     change('参数名', 'later')
     click('取消')
@@ -106,7 +109,7 @@ describe('步骤内主机参数', () => {
     change('参数名', 'nodes2')
     click(create)
     expect(add.mock.calls).toEqual([[{ key: 'nodes2', type: 'host', required: true }]])
-    expect(update.mock.calls).toEqual([[{ hostInfos: '${nodes2}', extra: false }]])
+    expect(update.mock.calls).toEqual([[{ hosts: '${nodes2}', extra: false }]])
   })
   it('拒绝重名、空键、超长、主机列表下标及无法引用的键，按字符计数', async () => {
     const createParam = vi.fn()
@@ -171,7 +174,7 @@ describe('步骤内主机参数', () => {
     expect(update).not.toHaveBeenCalled()
   })
   it('没有模板参数写入口时保留原具体主机选择和已声明的主机类型', async () => {
-    const { update } = field({}, [known, { key: 'old', type: 'hosts', label: '旧主机' }], false)
+    const { update } = field({}, [known, { key: 'old', type: 'host', label: '旧主机' }], false)
     expect(screen.getByText('选择主机')).toBeTruthy()
     click('主机参数')
     fireEvent.mouseDown(box())

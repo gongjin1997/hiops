@@ -25,8 +25,8 @@ import (
 )
 
 // TestW05StepTypesAvailabilityAndLibraryFilteringPostgres verifies W05 Step 1 / G02:
-//   - GET /deploy/step-types excludes unimplemented step types and deprecated "common"
-//   - Every returned step type carries available, unavailableReason, fixPath, deprecated, requires
+//   - GET /deploy/step-types excludes internal step types and those without an executor
+//   - Every returned step type carries available, unavailableReason, fixPath, requires
 //   - On a fresh environment with no online hiops-agent, scripts or K8s cluster, host/script/container steps
 //     are marked available=false with Chinese unavailableReason and fixPath pointing to where to configure them.
 func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
@@ -42,10 +42,10 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 		byType[it.Type] = it
 	}
 
-	// Deprecated "common" and unimplemented/internal types must NOT appear in template step library.
-	for _, excluded := range []string{"common", "fileOps", "userOps", "updateConfig", "sendAPI", "createStack", "installMinion", "app", "releaseInstall", "serviceCheck"} {
+	// Internal types and those without an executor must not appear.
+	for _, excluded := range []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck"} {
 		if _, found := byType[excluded]; found {
-			t.Fatalf("step type %q must not appear in template step library before implementation / when deprecated", excluded)
+			t.Fatalf("step type %q must not appear in template step library", excluded)
 		}
 	}
 
@@ -57,9 +57,6 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 		}
 		if !d.Available {
 			t.Fatalf("expected %q to be available=true, got %+v", want, d)
-		}
-		if d.Deprecated {
-			t.Fatalf("expected %q deprecated=false", want)
 		}
 	}
 
@@ -243,7 +240,7 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 
 // TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres verifies W05 end-to-end on isolated PG16:
 //  1. Complete 18-type step library matrix on a fully configured environment (all 18 executable types available=true,
-//     exact backend<->frontend inputFields contract parity, all 9 excluded/deprecated/internal types absent & 422-rejected).
+//     exact backend<->frontend inputFields contract parity, all internal types absent & 422-rejected).
 //  2. containerDeploy end-to-end execution through /deploy/stacks against a controlled local mock K8s API server
 //     (Server-Side Apply + rollout check + same-run-ID read-back across /stacks/{id}, /stacks, /logs, /executions/{runId},
 //     zero K8s credential leakage).
@@ -324,7 +321,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
 		"containerDeploy":   {"container", false, "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
 		"updateConfig":      {"config", false, "configs", []string{"configuration_item"}},
-		"sendAPI":           {"external", false, "execMachine apiUrl apiType ruleId authType header receiveParams bodyFormat bodyFields body timeoutSeconds successCode successTexts", []string{"api_call_rule"}},
+		"sendAPI":           {"external", false, "apiUrl apiType ruleId authType header receiveParams bodyFormat bodyFields body timeoutSeconds successCode successTexts", []string{"api_call_rule"}},
 		"copyFile":          {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},
 		"deleteFile":        {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},
 		"sedProfile":        {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},
@@ -350,7 +347,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		if !ok {
 			t.Fatalf("unexpected step type in library: %+v", d)
 		}
-		if !d.Available || d.Deprecated || d.UnavailableReason != "" || d.FixPath != "" {
+		if !d.Available || d.UnavailableReason != "" || d.FixPath != "" {
 			t.Fatalf("step type %q expected available=true & clean descriptor on full env, got %+v", d.Type, d)
 		}
 		if d.TargetsHosts != spec.targetsHosts {
@@ -372,8 +369,8 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 			}
 		}
 	}
-	// Verify all 9 excluded/deprecated/unimplemented/internal types are absent from library and rejected 422 (enabled & disabled).
-	excludedTypes := []string{"common", "app", "createStack", "installMinion", "fileOps", "userOps", "releaseInstall", "sendArtifact", "serviceCheck"}
+	// Verify that internal and unknown types are absent from library and rejected 422 (enabled & disabled).
+	excludedTypes := []string{"sendArtifact", "serviceCheck", "unknown"}
 	for _, ex := range excludedTypes {
 		if _, found := byType[ex]; found {
 			t.Fatalf("excluded type %q appeared in fully-configured step-types", ex)
@@ -385,7 +382,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 			}, "steps[0].type")
 		}
 	}
-	t.Logf("W05 Part 1 passed: all 18 executable step types available=true with exact backend<->frontend contracts; all 9 excluded types absent and 422-rejected")
+	t.Logf("W05 Part 1 passed: all 18 executable step types available=true with exact backend<->frontend contracts; internal types absent and 422-rejected")
 
 	// =========================================================================
 	// PART 2: containerDeploy E2E execution & same-run-ID read-back
@@ -572,8 +569,7 @@ spec:
 		"execUser":   execUser,
 		"fileParams": []stepMap{{"srcPath": "/srv/w05-src", "destPath": "/srv/w05-dst"}},
 	}
-	compiledCopy, err := step.CompileRegisteredAction(contract.Document{
-		"stepType":   "copyFile",
+	compiledCopy, err := step.CompileRegisteredAction("copyFile", contract.Document{
 		"hosts":      []any{node1, "bare-mixed"},
 		"execUser":   execUser,
 		"fileParams": []any{map[string]any{"srcPath": "/srv/w05-src", "destPath": "/srv/w05-dst"}},
@@ -610,9 +606,10 @@ spec:
 	}
 
 	// Script and file steps name their hosts at run time: the step to the bare host fails, nothing is queued.
+	mixedFile := seedRepositoryFile(t, h, "bare.conf", []byte("SAMPLE=NO\n"), "")
 	for i, config := range []stepMap{
 		{"type": "script", "config": stepMap{"scriptId": copyActScript.ID, "execUser": execUser, "hosts": []string{"bare-mixed"}}},
-		{"type": "sendFile", "config": stepMap{"content": "sample", "path": "/opt/hiops/files/bare.conf", "execUser": execUser, "hosts": []string{"bare-mixed"}}},
+		{"type": "sendFile", "config": stepMap{"repositoryFileId": "bare.conf", "repositoryFileSha256": mixedFile, "targetPath": "/opt/hiops/files/bare.conf", "execUser": execUser, "hosts": []string{"bare-mixed"}}},
 	} {
 		config["key"], config["name"] = "k-1", "步骤"
 		var tpl deployapi.TemplateRecord

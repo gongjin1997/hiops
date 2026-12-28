@@ -60,12 +60,12 @@ export function RecentCard(props: Props) {
   return <WithDeployments key={JSON.stringify([env, actor])} {...props} all={all} />
 }
 
-function WithDeployments({ env, actor, canDelivery, children, all }: Props & { all: ReactNode }) {
+function WithDeployments({ env, canDelivery, children, all }: Props & { all: ReactNode }) {
   const [tab, setTab] = useState('projects')
   const narrow = useMedia('(max-width: 1359px)')
   const active = !canDelivery || tab === 'deployments'
   const current = useCurrentEnvironment()
-  const query = useRecentDeployments(env, actor, current.env?.appId, active && !current.loading)
+  const query = useRecentDeployments(env, active && !current.loading)
   const denied = isApiError(query.error) && [401, 403].includes(query.error.status)
   const extra = active
     ? !denied && (

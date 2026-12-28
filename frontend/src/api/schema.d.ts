@@ -554,14 +554,14 @@ export interface CheckConfig {
   expectExitCode?: number;
   expectStatusMax?: number;
   expectStatusMin?: number;
-  headers?: Record<string, unknown>;
+  headers?: { [key: string]: string };
   host?: string;
   method?: "GET" | "HEAD" | "POST";
   minInstances?: number;
   port?: number;
   processName?: string;
   processPattern?: string;
-  scriptArgs?: Record<string, unknown>;
+  scriptArgs?: { [key: string]: string };
   scriptDigest?: string;
   scriptId?: string;
   scriptName?: string;
@@ -595,6 +595,11 @@ export interface CheckDefinition {
   timeoutSeconds?: number;
   updatedAt?: string;
   updatedBy?: string;
+}
+
+export interface CheckMember {
+  hostName: string;
+  memberId: string;
 }
 
 export interface CheckSpec {
@@ -661,13 +666,8 @@ export interface CommandResult {
   status: string;
 }
 
-export interface CommandTarget {
-  hostName: string;
-  memberId: string;
-}
-
 export interface ComponentArchive {
-  component: ComponentRecord;
+  component: ComponentInput;
   formatVersion: number;
 }
 
@@ -700,26 +700,16 @@ export interface ComponentOrigin {
 
 export interface ComponentRecord {
   category?: string;
-  code?: string;
+  code: string;
   description?: string;
   disabled: boolean;
-  disabledReason?: string;
   id: string;
-  insertable: boolean;
-  legacySource?: ComponentSource;
   name: string;
-  readOnly: boolean;
   revision: number;
   stepCount: number;
   steps: TemplateStep[];
-  updatedAt?: string;
-  updatedBy?: string;
-}
-
-export interface ComponentSource {
-  content?: string;
-  contentType?: string;
-  redacted?: boolean;
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface ComponentUpdate {
@@ -790,8 +780,6 @@ export interface ConfigDictionaryUpdateRequest {
 
 export interface ConfigItemCandidateItem {
   description: string;
-  disabled: boolean;
-  disabledReason: string;
   id: string;
   key: string;
   labelId: string;
@@ -848,8 +836,6 @@ export interface ConfigItemWriteResponse {
 
 export interface ConfigLabelCandidateItem {
   description: string;
-  disabled: boolean;
-  disabledReason: string;
   id: string;
   name: string;
 }
@@ -907,7 +893,7 @@ export interface CreateHostRequest {
   businessGroup?: string;
   description?: string;
   hostName: string;
-  labels?: Record<string, unknown>;
+  labels?: { [key: string]: string };
   lifecycleStatus?: "planned" | "active" | "maintenance";
   regionId?: string;
   securityZoneId?: string;
@@ -1071,30 +1057,6 @@ export interface DeliveryProjectV2 {
   targetVersionId?: string;
 }
 
-export interface DeployLegacyDeclaredVar {
-  defaultVal?: Record<string, unknown>;
-  defaultValue?: Record<string, unknown>;
-  desc?: string;
-  description?: string;
-  key?: string;
-  name?: string;
-  type?: string;
-  varName?: string;
-  varType?: string;
-}
-
-export interface DeployLegacyStepParam {
-  defaultVal?: Record<string, unknown>;
-  defaultValue?: Record<string, unknown>;
-  desc?: string;
-  description?: string;
-  key?: string;
-  name?: string;
-  type?: string;
-  value?: Record<string, unknown>;
-  varType?: string;
-}
-
 export interface DeployRunGroupCreateRequest {
   description?: string;
   members: RunGroupMember[];
@@ -1132,20 +1094,6 @@ export interface DeployRunGroupVersionCreateRequest {
   version: string;
 }
 
-export interface DeployStack {
-  createdAt?: string;
-  executionRunId?: string;
-  id?: string;
-  members?: Record<string, unknown>[];
-  name?: string;
-  sourceVersionId?: string;
-  status?: string;
-  templateId?: string;
-  templateName?: string;
-  templateRevision?: string;
-  templateVersion?: string;
-}
-
 export interface DeployStackActionRequest {
   confirmEnvironment?: string;
   rationale?: string;
@@ -1167,21 +1115,20 @@ export interface DeployStackCreateRequest {
 
 export interface DeployStackOpsCommandRunRequest {
   confirmEnvironment?: string;
-  expectedBinding?: string;
+  expectedBinding: string;
 }
 
 export interface DeployStackOpsCommandRunResponse {
-  commandBinding?: string;
+  commandBinding: string;
   commandName: string;
   jobId: string;
-  receipts?: StackCommandReceipt[];
+  receipts: StackCommandReceipt[];
   stackId: string;
 }
 
 export interface DeployStackOpsSaveRequest {
-  commands?: StackOpsCommand[];
-  statusChecks?: StackOpsCheck[];
-  templateVersion?: string;
+  commands: StackOpsCommand[];
+  statusChecks: StackOpsCheck[];
 }
 
 export interface DeployStackOpsStatusCheckRequest {
@@ -1190,49 +1137,41 @@ export interface DeployStackOpsStatusCheckRequest {
   expectedCheckSequence?: number;
 }
 
-export interface DeployTemplate {
+export interface DeployStepType {
+  available: boolean;
+  category: string;
   description?: string;
-  id?: string;
-  name?: string;
-  parameters?: TemplateParam[];
-  readOnly?: boolean;
-  revision?: string;
-  sourceVersionId?: string;
-  updatedAt?: string;
-  version?: string;
+  displayName: string;
+  fixPath?: string;
+  inputFields?: StepInputField[];
+  requires?: string[];
+  targetsHosts: boolean;
+  type: string;
+  unavailableReason?: string;
+}
+
+export interface DeployStepTypeList {
+  items: DeployStepType[];
 }
 
 export interface DeployTemplateCreateRequest {
   description?: string;
   name: string;
   parameters?: TemplateParam[];
-  readOnly?: boolean;
-  sourceVersionId?: string;
   steps: TemplateStep[];
   version?: string;
 }
 
 export interface DeployTemplateImportPayload {
-  amName?: string;
-  amVersion?: string;
-  createdBy?: string;
-  declaredVars?: DeployLegacyDeclaredVar[];
-  descInfo?: string;
   description?: string;
-  id?: string;
-  name?: string;
+  name: string;
   parameters?: TemplateParam[];
-  readOnly?: boolean;
-  revision?: string;
-  sourceVersionId?: string;
-  stepParams?: DeployLegacyStepParam[];
   steps: TemplateStep[];
-  updatedAt?: string;
   version?: string;
 }
 
 export interface DeployTemplateImportRequest {
-  formatVersion?: number;
+  formatVersion: number;
   template: DeployTemplateImportPayload;
 }
 
@@ -1250,15 +1189,14 @@ export interface DeployTemplateListItem {
   description?: string;
   id: string;
   name: string;
-  parameters?: TemplateParam[];
+  parameters: TemplateParam[];
   readOnly: boolean;
-  revision?: string;
+  revision: string;
   sourceVersionId?: string;
-  steps?: TemplateStep[];
-  updatedAt?: string;
+  steps: TemplateStep[];
+  updatedAt: string;
   updatedByName?: string;
   version: string;
-  visibilityScope?: "environment";
 }
 
 export interface DeployTemplateSaveAsRequest {
@@ -1274,7 +1212,6 @@ export interface DeployTemplateUpdateRequest {
   expectedRevision?: string;
   name?: string;
   parameters?: TemplateParam[];
-  removedLegacyStepKeys?: string[];
   steps?: TemplateStep[];
   version?: string;
 }
@@ -1286,7 +1223,6 @@ export interface DeployTemplateVersionCreateRequest {
   expectedRevision?: string;
   name?: string;
   parameters?: TemplateParam[];
-  removedLegacyStepKeys?: string[];
   steps?: TemplateStep[];
   version: string;
 }
@@ -1313,8 +1249,8 @@ export interface Document {
   components: Components;
   info: Info;
   openapi: string;
-  paths?: Record<string, unknown>;
-  security?: Record<string, unknown>[];
+  paths?: { [key: string]: Record<string, unknown> };
+  security?: { [key: string]: string[] }[];
   servers?: Server[];
   tags?: Tag[];
 }
@@ -1383,6 +1319,15 @@ export interface EnvRetentionSettingsInput {
   executionLogDays?: number;
   gatewayCallDays?: number;
   webhookDeliveryDays?: number;
+}
+
+export interface EnvServiceManifestSummary {
+  activeRevision?: ManifestRevision;
+  lastRenderDigest?: string;
+  latestPending?: ManifestRevision;
+  pendingCount: number;
+  serviceName: string;
+  totalRevisions: number;
 }
 
 export interface EnvSessionSelectRequest {
@@ -1599,6 +1544,14 @@ export interface FailureSummary {
   updatedAt: string;
 }
 
+export interface Field {
+  fields?: Field[];
+  key: string;
+  required: boolean;
+  type: string;
+  unavailableReason?: string;
+}
+
 export interface FieldError {
   field: string;
   message: string;
@@ -1809,7 +1762,7 @@ export interface HostAssetView {
   hostName: string;
   id: string;
   interfaces?: HostInterface[];
-  labels?: Record<string, unknown>;
+  labels?: { [key: string]: string };
   lifecycleStatus: string;
   memoryBytes?: number;
   nativeAssetId?: string;
@@ -2185,7 +2138,7 @@ export interface LiveWorkloadSpec {
   name: string;
   namespace: string;
   readyReplicas: number;
-  runningSpec?: Record<string, unknown>;
+  runningSpec?: { [key: string]: string };
 }
 
 export interface LoginRequest {
@@ -2196,7 +2149,7 @@ export interface LoginRequest {
 }
 
 export interface ManifestPreview {
-  effectiveSpec: Record<string, unknown>;
+  effectiveSpec: { [key: string]: string };
   objects: ManifestPreviewObject[];
   redactedContent: string;
   renderDigest: string;
@@ -2264,8 +2217,16 @@ export interface ManifestRevision {
   sourceKind: string;
   sourceVersion?: string;
   sourceVersionId?: string;
-  status: string;
+  status: "active" | "pending" | "superseded" | "ignored";
   summary?: string;
+}
+
+export interface ManifestRevisionList {
+  items: ManifestRevision[];
+}
+
+export interface ManifestServiceList {
+  items: EnvServiceManifestSummary[];
 }
 
 export interface MasterDataItem {
@@ -2308,6 +2269,16 @@ export interface MeResponse {
   user: HttpxActor;
 }
 
+export interface MemberResult {
+  checkId: string;
+  checkName: string;
+  checkType: string;
+  checkedAt?: string;
+  memberId: string;
+  targetHost: string;
+  verdict: "passed" | "failed" | "timeout" | "unknown";
+}
+
 export interface NativeAccount {
   credentialType: string;
   id: string;
@@ -2320,7 +2291,7 @@ export interface NativeAccount {
 export interface NativeRuleInput {
   appId?: string;
   appKey?: string;
-  authAppIds?: Record<string, unknown>[];
+  authAppIds?: { [key: string]: string }[];
   default?: boolean;
   description?: string;
   enabled?: boolean;
@@ -2507,7 +2478,7 @@ export interface OpsCommandParamsRequest {
   hosts: string[];
   name?: string;
   /** @writeOnly */
-  params: Record<string, unknown>;
+  params: { [key: string]: string };
   policy?: OpsStepPolicy;
   scriptDigest: string;
   scriptId: string;
@@ -2559,7 +2530,7 @@ export interface OpsScriptMutationRequest {
   content: string;
   executeUser?: string;
   grade?: "ordinary" | "danger" | "update";
-  paramRules?: Record<string, unknown>;
+  paramRules?: { [key: string]: string };
   scriptDesc?: string;
   scriptName: string;
   type: "shell" | "python";
@@ -2764,7 +2735,7 @@ export interface PlanItem {
   scriptName?: string;
   seq: number;
   serviceName: string;
-  spec?: Record<string, unknown>;
+  spec?: { [key: string]: string };
   startedAt?: string;
   targetKey: string;
   targetKind: string;
@@ -2959,8 +2930,8 @@ export interface ProjectSummary {
 
 export interface ReclassifyHostDiff {
   address: string;
-  after?: Record<string, unknown>;
-  before?: Record<string, unknown>;
+  after?: { [key: string]: string };
+  before?: { [key: string]: string };
   changedFields?: string[];
   hostId: string;
   hostName: string;
@@ -2973,7 +2944,7 @@ export interface ReclassifyHostDiff {
 export interface ReclassifyReport {
   items?: ReclassifyHostDiff[];
   matchedHosts: number;
-  names?: Record<string, unknown>;
+  names?: { [key: string]: string };
   preview: boolean;
   totalHosts: number;
   updatedHosts: number;
@@ -2995,7 +2966,7 @@ export interface RegionRule {
   enabled?: boolean;
   hostnamePatterns?: string[];
   id: string;
-  labels?: Record<string, unknown>;
+  labels?: { [key: string]: string };
   name: string;
   priority: number;
   projectId: string;
@@ -3012,7 +2983,7 @@ export interface RegionRuleInput {
   enabled?: unknown;
   hostnamePatterns?: string[];
   id?: unknown;
-  labels?: Record<string, unknown>;
+  labels?: { [key: string]: string };
   name: string;
   priority?: unknown;
   targetRegion?: string;
@@ -3184,7 +3155,7 @@ export interface RuleAuthInput {
 }
 
 export interface RuleAuthResult {
-  authAppIds?: Record<string, unknown>[];
+  authAppIds?: { [key: string]: string }[];
   id: string;
   needAuthorize: boolean;
 }
@@ -3257,7 +3228,6 @@ export interface Run {
 export interface RunGroupMember {
   dependsOn?: string[];
   key?: string;
-  name?: string;
   templateId: string;
   templateVersion?: string;
 }
@@ -3267,15 +3237,21 @@ export interface RunGroupRecord {
   id: string;
   members: RunGroupMember[];
   name: string;
-  revision?: string;
-  updatedAt?: string;
+  revision: string;
+  updatedAt: string;
   updatedBy?: string;
+  version: string;
+}
+
+export interface RunGroupReference {
+  id: string;
+  name: string;
   version?: string;
 }
 
 export interface RunGroupVersionList {
   currentVersion: string;
-  items?: RunGroupVersionRow[];
+  items: RunGroupVersionRow[];
   revision: string;
   runGroupId: string;
 }
@@ -3409,6 +3385,10 @@ export interface ScriptEntry {
   type: string;
 }
 
+export interface ScriptList {
+  items: ScriptRecord[];
+}
+
 export interface ScriptNodeConfirmation {
   nodeId: string;
   nodeName: string;
@@ -3457,7 +3437,7 @@ export interface ScriptRecord {
   executeUser?: string;
   grade: string;
   id: string;
-  paramRules?: Record<string, unknown>;
+  paramRules?: { [key: string]: string };
   revision: number;
   revokedAt?: string;
   revokedBy?: string;
@@ -3517,7 +3497,7 @@ export interface ServiceBinding {
   product?: string;
   replicas?: number;
   serviceName: string;
-  spec?: Record<string, unknown>;
+  spec?: { [key: string]: string };
   updatedAt?: string;
   updatedBy?: string;
   workPath?: string;
@@ -3566,7 +3546,7 @@ export interface ServiceSpec {
   connection?: string;
   containerManifest?: string;
   defaultReplicas: number;
-  defaultSpec?: Record<string, unknown>;
+  defaultSpec?: { [key: string]: string };
   dependsOn?: string[];
   deployMode: string;
   deployTimeoutSeconds: number;
@@ -3675,14 +3655,14 @@ export interface SiteLiveInventoryEntry {
   lastCheckAt?: string;
   lastCheckStatus?: string;
   lastExecutionId?: string;
-  managedFiles?: Record<string, unknown>;
+  managedFiles?: { [key: string]: string };
   paramSnapshotDigest?: string;
   previousVersion?: string;
   previousVersionId?: string;
   product: string;
   recentExternalEvents?: InventoryExternalEvent[];
   runningReplicas: number;
-  runningSpec?: Record<string, unknown>;
+  runningSpec?: { [key: string]: string };
   serviceName: string;
   targetKey: string;
   targetKind: string;
@@ -3747,14 +3727,22 @@ export interface SoftwareFileCandidates {
   nextCursor?: string;
 }
 
+export interface StackCheckRun {
+  checkSequence: number;
+  checkState: "complete" | "unknown";
+  results: MemberResult[];
+  stackId: string;
+  verdict: string;
+}
+
 export interface StackCommandJob {
   commandId: string;
   commandName: string;
   finishedAt?: string;
   jobId: string;
   stackId: string;
-  status: string;
-  targets?: StackCommandJobTarget[];
+  status: "queued" | "running" | "success" | "fail" | "canceled" | "timeout" | "unknown";
+  targets: StackCommandJobTarget[];
   templateId: string;
   templateVersion: string;
 }
@@ -3772,7 +3760,7 @@ export interface StackCommandJobTarget {
 export interface StackCommandReceipt {
   hostName: string;
   jobId: string;
-  memberId?: string;
+  memberId: string;
   status: string;
   targetId: string;
 }
@@ -3791,8 +3779,6 @@ export interface StackOpsCheck {
   config?: CheckConfig;
   id?: string;
   name: string;
-  templateId?: string;
-  templateVersion?: string;
   timeoutSeconds?: number;
   updatedAt?: string;
 }
@@ -3801,14 +3787,50 @@ export interface StackOpsCommand {
   commandName: string;
   execUser?: string;
   id?: string;
-  paramMappings?: Record<string, unknown>;
+  paramMappings?: { [key: string]: string };
   scriptId: string;
   scriptName?: string;
   scriptStatus?: string;
-  templateId?: string;
-  templateVersion?: string;
   timeoutSeconds?: number;
   updatedAt?: string;
+}
+
+export interface StackOpsConfig {
+  commands: StackOpsCommand[];
+  hasNewerOpsConfig?: boolean;
+  statusChecks: StackOpsCheck[];
+  templateId: string;
+  templateVersion: string;
+}
+
+export interface StackOpsView {
+  checkBinding?: string;
+  checkSequence: number;
+  checkState: "none" | "running" | "complete" | "unknown";
+  commandBinding?: string;
+  commands: StackOpsViewCommand[];
+  hasNewerOpsConfig: boolean;
+  lastStatusCheckAt?: string;
+  members: CheckMember[];
+  stackId: string;
+  statusCheckResults: MemberResult[];
+  statusChecks: StackOpsViewCheck[];
+  templateId: string;
+  templateVersion: string;
+  unavailableReason?: string;
+}
+
+export interface StackOpsViewCheck {
+  checkType: "http" | "tcp" | "process" | "script";
+  id: string;
+  name: string;
+  timeoutSeconds: number;
+}
+
+export interface StackOpsViewCommand {
+  commandName: string;
+  id: string;
+  scriptStatus: string;
 }
 
 export interface StackPage {
@@ -3842,18 +3864,20 @@ export interface StackParameterPreviewRequest {
 }
 
 export interface StackRecord {
-  createdAt?: string;
+  createdAt: string;
   createdBy?: string;
   executionRunId: string;
   id: string;
   members?: StackMember[];
   name: string;
-  parameters?: Record<string, unknown>;
+  parameters?: { [key: string]: string };
   run?: Run;
   runGroupId?: string;
+  runGroupName?: string;
   runGroupVersion?: string;
   serviceName?: string;
   sourceVersionId?: string;
+  startedAt?: string;
   status: string;
   templateId?: string;
   templateName?: string;
@@ -3883,6 +3907,16 @@ export interface Step {
   summary?: Record<string, unknown>;
   targets?: Target[];
   updatedAt: string;
+}
+
+export interface StepInputField {
+  choice?: string;
+  fields?: Field[];
+  key: string;
+  required: boolean;
+  requiredFor?: string[];
+  type: string;
+  unavailableReason?: string;
 }
 
 export interface StepNode {
@@ -4002,12 +4036,12 @@ export interface TemplateRecord {
   description?: string;
   id: string;
   name: string;
-  parameters?: TemplateParam[];
+  parameters: TemplateParam[];
   readOnly: boolean;
-  revision?: string;
+  revision: string;
   sourceVersionId?: string;
-  steps?: TemplateStep[];
-  updatedAt?: string;
+  steps: TemplateStep[];
+  updatedAt: string;
   version: string;
 }
 
@@ -4020,6 +4054,27 @@ export interface TemplateStep {
   policy?: StepPolicy;
   sourceComponent?: ComponentOrigin;
   type: string;
+}
+
+export interface TemplateVersionList {
+  currentVersion: string;
+  items: TemplateVersionRow[];
+  revision: string;
+  templateId: string;
+}
+
+export interface TemplateVersionRow {
+  current: boolean;
+  deployCount: number;
+  description: string;
+  readOnly: boolean;
+  revision: string;
+  runGroups: RunGroupReference[];
+  sourceVersionId?: string;
+  stepCount: number;
+  updatedAt: string;
+  updatedBy: string;
+  version: string;
 }
 
 export interface TestAccepted {
@@ -4132,7 +4187,7 @@ export interface UpdateHostRequest {
   address?: string;
   description?: string;
   hostName?: string;
-  labels?: Record<string, unknown>;
+  labels?: { [key: string]: string };
   regionId?: string;
   revision: number;
   securityZoneId?: string;
@@ -4377,29 +4432,9 @@ export interface fetchedFile {
   version: number;
 }
 
-export interface groupReference {
-  id: string;
-  name: string;
-  version?: string;
-}
-
 export interface releasePage {
   items?: ReleaseRecord[];
   next: string;
-}
-
-export interface templateVersionRow {
-  current: boolean;
-  deployCount: number;
-  description: string;
-  readOnly: boolean;
-  revision: string;
-  runGroups?: groupReference[];
-  sourceVersionId?: string;
-  stepCount: number;
-  updatedAt: string;
-  updatedBy: string;
-  version: string;
 }
 
 export interface APIPaths {
@@ -4669,9 +4704,6 @@ export interface APIPaths {
   "/environments/{environment}/deploy/run-groups/{id}/execute": {
     post: { operationId: "executeDeployRunGroup"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/deploy/run-groups/{id}/graph": {
-    get: { operationId: "getDeployRunGroupGraph"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{environment}/deploy/run-groups/{id}/versions": {
     get: { operationId: "listDeployRunGroupVersions"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDeployRunGroupVersion"; scope: "environment"; error: ErrorEnvelope };
@@ -4729,9 +4761,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/deploy/templates/{id}/export": {
     get: { operationId: "exportDeployTemplate"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/deploy/templates/{id}/graph": {
-    get: { operationId: "getDeployTemplateGraph"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/deploy/templates/{id}/save-as": {
     post: { operationId: "saveAsDeployTemplate"; scope: "environment"; error: ErrorEnvelope };

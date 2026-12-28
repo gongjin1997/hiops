@@ -47,26 +47,6 @@ func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.R
 	}
 }
 
-// Already stored, pre-D26 configurations retain their existing execution
-// path. A key explicitly supplied as connectionRef never falls back to it.
-func legacyDatabaseStep(raw json.RawMessage) bool {
-	var keys map[string]any
-	if json.Unmarshal(raw, &keys) != nil {
-		return false
-	}
-	for k := range keys {
-		if strings.EqualFold(k, "connectionRef") {
-			return false
-		}
-	}
-	for _, key := range []string{"connectionUrl", "paramSnapshotId"} {
-		if x, ok := keys[key].(string); ok && strings.TrimSpace(x) != "" {
-			return true
-		}
-	}
-	return false
-}
-
 func sqlFileOperation() openapi.OperationOverride {
 	op := fileCandidateOperation("需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列原生交付库的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。")
 	op.QueryParameters[0]["description"] = "按相对路径搜索，字面匹配"
@@ -74,7 +54,7 @@ func sqlFileOperation() openapi.OperationOverride {
 }
 
 func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.componentScope(w, r, "operator")
+	scope, ok := s.open(w, r, "operator")
 	if !ok {
 		return
 	}
@@ -82,26 +62,15 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 	source.List(w, r)
 }
 
-type templateWriter struct {
-	templateScope
-	db     *sql.DB
-	key    string
-	native sqlfiles.Native
-}
-
-func (s *Service) writer(scope templateScope, db *sql.DB) templateWriter {
-	return templateWriter{templateScope: scope, db: db, key: s.ConfigCredentialKey, native: s.NativeSQLFiles}
-}
-
 // The baseline is the locked version, not a client declaration. Only an
 // unchanged reference on the same step of this exact version is grandfathered.
 // Copy, import and branch all introduce new references.
-func (s templateWriter) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, base templateSnapshot, req TemplateRecord) bool {
+func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.Tx, scope envScope, base, req TemplateRecord) bool {
 	old := map[string]string{}
 	if base.ID == req.ID && base.Version == req.Version {
-		for i, st := range base.Steps {
+		for _, st := range base.Steps {
 			if st.Type == "sqlTool" {
-				old[stepKey(st, i)], _ = st.Config["sqlFile"].(string)
+				old[st.Key], _ = st.Config["sqlFile"].(string)
 			}
 		}
 	}
@@ -111,17 +80,13 @@ func (s templateWriter) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx
 			continue
 		}
 		ref, _ := st.Config["sqlFile"].(string)
-		if !sqlfiles.ObjectReference(ref) || ref == old[stepKey(st, i)] {
+		if !sqlfiles.ObjectReference(ref) || ref == old[st.Key] {
 			continue
 		}
-		field := fmt.Sprintf("steps[%d].%s", i, st.property("sqlFile"))
+		field := fmt.Sprintf("steps[%d].config.sqlFile", i)
 		key, ok := sqlfiles.Key(ref)
-		if !ok || req.ReadOnly || req.SourceVersionID != "" {
+		if !ok {
 			httpx.FailField(w, field, "请选择本环境原生交付库中可用的 SQL 文件")
-			return false
-		}
-		if base.ID != "" && base.storedApp != s.app {
-			versionFailure(w, errScope)
 			return false
 		}
 		keys = append(keys, key)
@@ -130,7 +95,7 @@ func (s templateWriter) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx
 	if len(keys) == 0 {
 		return true
 	}
-	source := sqlfiles.Source{Env: s.env, App: s.app, DB: s.db, Actor: actor.ID, Native: s.native}
+	source := sqlfiles.Source{Env: scope.env, App: scope.app, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
 	index, err := source.CheckWrites(r.Context(), tx, keys)
 	if err != nil {
 		sqlfiles.Fail(w, err, fields[index])
@@ -157,7 +122,7 @@ func validKittingSQLPath(rel string) bool {
 }
 
 func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.componentScope(w, r, "operator")
+	scope, ok := s.open(w, r, "operator")
 	if !ok {
 		return
 	}

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/testkit"
@@ -57,7 +58,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	scriptBody := "#!/bin/sh\nset -eu\necho \"p509-kernel-cmd-ok\"\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	digest := hex.EncodeToString(sum[:])
-	h.RegisterApproveAndSyncScripts([]sampleproduct.ScriptEntry{
+	h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
 		{Name: "p509-echo", Service: "ops", Type: "shell", Content: scriptBody, SHA256: digest},
 	}, execUser)
 

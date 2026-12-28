@@ -280,7 +280,7 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 	scriptBody := "#!/bin/sh\nset -eu\necho b09-ops-change\n"
 	sum := sha256.Sum256([]byte(scriptBody))
 	digest := hex.EncodeToString(sum[:])
-	h.RegisterApproveAndSyncScripts([]sampleproduct.ScriptEntry{
+	h.RegisterApproveAndSyncScripts([]version.ScriptEntry{
 		{Name: "b09-hotfix-cmd", Service: "ops", Type: "shell", Content: scriptBody, SHA256: digest},
 	}, execUser)
 

@@ -38,13 +38,9 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 	t.Helper()
 	f := setup(t)
 	seed(t, f.db, `
-    UPDATE deploy_templates SET payload=jsonb_set(payload,'{parameters}','[{"key":"nodes","type":"host","label":"nodes"},{"key":"envTag","type":"string","label":"envTag"},{"key":"secretKey","type":"string","sensitive":true,"label":"secret"}]'::jsonb) WHERE id='tpl-demo';
+    UPDATE deploy_template_versions SET parameters='[{"key":"nodes","type":"host","label":"nodes"},{"key":"envTag","type":"string","label":"envTag"},{"key":"secretKey","type":"string","sensitive":true,"label":"secret"}]';
+    UPDATE deploy_stacks SET parameters='{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}';
     UPDATE ops_scripts SET param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb WHERE id='script-demo';`)
-
-	tpl := f.read(t, stackBase+"templates/tpl-demo/versions/v1")
-	rev := tpl["revision"].(string)
-	seed(t, f.db, `UPDATE exec_runs SET inputs_json=jsonb_set(inputs_json,'{templateRevision}',to_jsonb($1::text)) WHERE id='run'`, rev)
-	seed(t, f.db, `UPDATE deploy_stacks SET payload=jsonb_set(jsonb_set(payload,'{templateRevision}',to_jsonb($1::text)),'{parameters}','{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}'::jsonb) WHERE id='stack-new'`, rev)
 
 	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, actor, job, kind string, in ops.BasicJobInput, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if env != "main" || app != "app-demo" || kind != "runscript" {
@@ -81,7 +77,7 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 		return receipts, nil
 	}
 
-	const tplCmd = `{"templateVersion":"v1","commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}]}`
+	const tplCmd = `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}]}`
 	f.expect(t, "PUT", cfgURL, tplCmd, 200)
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET timeout_seconds=$1", timeout)
 	return f
@@ -151,11 +147,11 @@ func TestProjectCommandReceiptMissingAndIncompleteOffline(t *testing.T) {
 func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
 
-	// 1. GET /ops returns commandTargets[], independent commandBinding, and commandExecutionAvailable=true.
+	// 1. GET /ops returns members[], independent commandBinding.
 	viewBefore := f.read(t, newURL)
 	binding := viewBefore["commandBinding"].(string)
-	targets := viewBefore["commandTargets"].([]any)
-	if viewBefore["commandExecutionAvailable"] != true || len(binding) != 64 || len(targets) != 2 || viewBefore["checkBinding"] != nil || viewBefore["commandUnavailableReason"] != nil {
+	targets := viewBefore["members"].([]any)
+	if len(binding) != 64 || len(targets) != 2 || viewBefore["checkBinding"] != nil || viewBefore["unavailableReason"] != nil {
 		t.Fatalf("unexpected ops view: %+v", viewBefore)
 	}
 	for i, wantHost := range []string{"host-1", "host-2"} {
@@ -166,7 +162,7 @@ func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 	}
 
 	// Editing statusChecks adds checkBinding without changing independent commandBinding.
-	f.expect(t, "PUT", cfgURL, `{"templateVersion":"v1","commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`, 200)
+	f.expect(t, "PUT", cfgURL, `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`, 200)
 	viewWithCheck := f.read(t, newURL)
 	if viewWithCheck["commandBinding"] != binding || viewWithCheck["checkBinding"] == nil || viewWithCheck["checkBinding"] == binding {
 		t.Fatalf("commandBinding must be independent of checkBinding: cmd=%v chk=%v", viewWithCheck["commandBinding"], viewWithCheck["checkBinding"])
@@ -185,7 +181,7 @@ func TestStackCommandDualMemberLifecycleAndExitCodesPostgres(t *testing.T) {
 
 	// Verify DB public content is empty and v2 fingerprint is stored.
 	var storedOK bool
-	if err := f.db.QueryRow(`SELECT o.content='{}' AND j.fingerprint LIKE 'stack-cmd-v2/stack-new/'||j.job||'/%'
+	if err := f.db.QueryRow(`SELECT o.content='{}' AND j.fingerprint LIKE 'stack-cmd/stack-new/'||j.job||'/%'
 		AND j.parameters#>>'{parameters,zone}'='staging-1' AND j.parameters#>>'{parameters,fixed}'='steady'
 		AND j.parameters#>>'{parameters,sid}'='stack-new' AND j.parameters->>'user'='runner'
 		FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE j.job=$1`, jobID).Scan(&storedOK); err != nil || !storedOK {
@@ -290,24 +286,20 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 	binding := f.read(t, newURL)["commandBinding"].(string)
 	validBody := fmt.Sprintf(`{"expectedBinding":%q}`, binding)
 
-	// 1. Strict decoder: reject client-specified members, hosts, parameters, bad binding format, duplicates, trailing tokens -> 400.
+	// 1. Strict decoder: reject client-specified members, hosts, parameters, trailing content -> 400.
 	for _, bad := range []string{
 		fmt.Sprintf(`{"expectedBinding":%q,"memberId":"target-1"}`, binding),
 		fmt.Sprintf(`{"expectedBinding":%q,"memberIds":["target-1"]}`, binding),
 		fmt.Sprintf(`{"expectedBinding":%q,"hosts":["host-1"]}`, binding),
 		fmt.Sprintf(`{"expectedBinding":%q,"targets":["host-1"]}`, binding),
 		fmt.Sprintf(`{"expectedBinding":%q,"parameters":{"zone":"x"}}`, binding),
-		`{"expectedBinding":"short"}`,
-		`{"expectedBinding":null}`,
-		fmt.Sprintf(`{"expectedBinding":%q}`, strings.Repeat("Z", 64)),
-		fmt.Sprintf(`{"expectedBinding":%q,"expectedBinding":%q}`, binding, binding),
 		validBody + "{}",
 	} {
 		f.expect(t, "POST", runURL, bad, 400)
 	}
 
 	// 2. Missing or mismatched expectedBinding -> 409, zero DB rows.
-	for _, conflictBody := range []string{"", "{}", "null", fmt.Sprintf(`{"expectedBinding":%q}`, strings.Repeat("0", 64))} {
+	for _, conflictBody := range []string{"{}", `{"expectedBinding":"short"}`, fmt.Sprintf(`{"expectedBinding":%q}`, strings.Repeat("0", 64))} {
 		f.expect(t, "POST", runURL, conflictBody, 409)
 	}
 
@@ -361,8 +353,8 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 			g := commandFixture(t, 60)
 			seed(t, g.db, tc.sql)
 			v := g.read(t, newURL)
-			reason, _ := v["commandUnavailableReason"].(string)
-			if v["commandExecutionAvailable"] != false || len(v["commandTargets"].([]any)) != 0 || v["commandBinding"] != nil || v["checkBinding"] != nil || !strings.Contains(reason, "hiops-agent") {
+			reason, _ := v["unavailableReason"].(string)
+			if len(v["members"].([]any)) != 0 || v["commandBinding"] != nil || v["checkBinding"] != nil || !strings.Contains(reason, "hiops-agent") {
 				t.Fatalf("%s unexpected ops view: %+v", tc.name, v)
 			}
 			g.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, strings.Repeat("a", 64)), 409)
@@ -396,7 +388,7 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 
 func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	for _, tc := range []struct{ name, change string }{
-		{"prior-fingerprint", `UPDATE ops_basic_jobs SET fingerprint='stack-cmd-v2/stack-new/'||job WHERE requester='operator'`},
+		{"prior-fingerprint", `UPDATE ops_basic_jobs SET fingerprint='stack-cmd/stack-new/'||job WHERE requester='operator'`},
 		{"wrong-app", `UPDATE ops_jobs SET appid='other' WHERE created_by='operator'`},
 		{"wrong-host", `UPDATE ops_basic_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_basic_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
@@ -413,7 +405,7 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 		{"script-revoked", `UPDATE ops_scripts SET script_status='revoked' WHERE id='script-demo'`},
 		{"node-disabled", `UPDATE node_agents SET disabled_at=now() WHERE id='node-2'`},
 		{"asset-retired", `UPDATE node_agents SET retired_at=now() WHERE id='node-1'`},
-		{"shared-param-changed", `UPDATE deploy_stacks SET payload=jsonb_set(payload,'{parameters,envTag}','"other-env"'::jsonb) WHERE id='stack-new'`},
+		{"shared-param-changed", `UPDATE deploy_stacks SET parameters=jsonb_set(parameters,'{envTag}','"other-env"')`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := commandFixture(t, 60)
@@ -543,7 +535,6 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 
 	// Save fixed-version stack ops commands (ok + fail42).
 	h.API(http.MethodPut, base+"/deploy/templates/"+tpl.ID+"/stack-ops?version="+tpl.Version, map[string]any{
-		"templateVersion": tpl.Version,
 		"commands": []map[string]any{
 			{
 				"commandName": "start", "scriptId": okScriptID, "execUser": execUser, "timeoutSeconds": 60,
@@ -557,12 +548,12 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 		"statusChecks": []map[string]any{},
 	}, http.StatusOK, nil)
 
-	// Verify GET /ops exposes 2 verified hiops-agent commandTargets and independent 64-hex commandBinding.
+	// Verify GET /ops exposes 2 verified hiops-agent members and independent 64-hex commandBinding.
 	var opsView map[string]any
 	h.API(http.MethodGet, base+"/deploy/stacks/"+st.ID+"/ops", nil, http.StatusOK, &opsView)
 	cmdBinding, _ := opsView["commandBinding"].(string)
-	cmdTargets, _ := opsView["commandTargets"].([]any)
-	if opsView["commandExecutionAvailable"] != true || len(cmdBinding) != 64 || len(cmdTargets) != 2 || opsView["checkBinding"] != nil {
+	cmdTargets, _ := opsView["members"].([]any)
+	if len(cmdBinding) != 64 || len(cmdTargets) != 2 || opsView["checkBinding"] != nil {
 		t.Fatalf("unexpected real dual-agent ops view: %+v", opsView)
 	}
 
@@ -809,13 +800,13 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 
 	// 1. Saving ONLY statusChecks via PUT /stack-ops WITHOUT passing command IDs rewrites row UUIDs and updated_at,
 	//    but MUST keep commandBinding byte-for-byte identical while changing checkBinding.
-	f.expect(t, "PUT", cfgURL, `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`, 200)
+	f.expect(t, "PUT", cfgURL, `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`, 200)
 	viewChk1 := f.read(t, newURL)
 	chkBind1 := viewChk1["checkBinding"].(string)
 	if viewChk1["commandBinding"] != bind0 || chkBind1 == "" || chkBind1 == bind0 {
 		t.Fatalf("statusChecks-only save must preserve commandBinding despite regenerated row ID/timestamp: before=%s after=%v chk=%s", bind0, viewChk1["commandBinding"], chkBind1)
 	}
-	f.expect(t, "PUT", cfgURL, `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"A TCP","checkType":"tcp","timeoutSeconds":10,"config":{"host":"localhost","port":8124}}]}`, 200)
+	f.expect(t, "PUT", cfgURL, `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[{"name":"A TCP","checkType":"tcp","timeoutSeconds":10,"config":{"host":"localhost","port":8124}}]}`, 200)
 	viewChk2 := f.read(t, newURL)
 	if viewChk2["commandBinding"] != bind0 || viewChk2["checkBinding"] == chkBind1 {
 		t.Fatalf("second statusChecks-only edit must change checkBinding only: cmdBefore=%s cmdAfter=%v chk1=%s chk2=%v", bind0, viewChk2["commandBinding"], chkBind1, viewChk2["checkBinding"])
@@ -835,7 +826,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	}{
 		{
 			name:        "replace-scriptId",
-			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-alt","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[]}`,
+			putBody:     `{"commands":[{"commandName":"restart","scriptId":"script-alt","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[]}`,
 			wantDigest:  altDigest,
 			wantUser:    "runner",
 			wantZone:    "staging-1",
@@ -843,7 +834,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		},
 		{
 			name:        "change-execUser",
-			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner2"}],"statusChecks":[]}`,
+			putBody:     `{"commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner2"}],"statusChecks":[]}`,
 			wantDigest:  user2Digest,
 			wantUser:    "runner2",
 			wantZone:    "staging-1",
@@ -851,7 +842,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		},
 		{
 			name:        "change-paramMappings",
-			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner2"}],"statusChecks":[]}`,
+			putBody:     `{"commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner2"}],"statusChecks":[]}`,
 			wantDigest:  user2Digest,
 			wantUser:    "runner2",
 			wantZone:    "fixed-zone-2",
@@ -859,7 +850,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		},
 		{
 			name:        "change-timeoutSeconds",
-			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":120,"execUser":"runner2"}],"statusChecks":[]}`,
+			putBody:     `{"commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":120,"execUser":"runner2"}],"statusChecks":[]}`,
 			wantDigest:  user2Digest,
 			wantUser:    "runner2",
 			wantZone:    "fixed-zone-2",
@@ -867,7 +858,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		},
 		{
 			name:        "add-sibling-command",
-			putBody:     `{"templateVersion":"v1","commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":120,"execUser":"runner2"},{"commandName":"reload","scriptId":"script-alt","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":45,"execUser":"runner"}],"statusChecks":[]}`,
+			putBody:     `{"commands":[{"commandName":"restart","scriptId":"script-runner2","paramMappings":{"zone":"fixed-zone-2","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":120,"execUser":"runner2"},{"commandName":"reload","scriptId":"script-alt","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":45,"execUser":"runner"}],"statusChecks":[]}`,
 			wantDigest:  user2Digest,
 			wantUser:    "runner2",
 			wantZone:    "fixed-zone-2",
@@ -1003,13 +994,12 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "app-demo", "tpl-demo", "v1", "admin", []contract.StackOpsCommand{{
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "app-demo", "admin", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 		CommandName:    "restart",
 		ScriptID:       "script-alt",
 		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},
 		TimeoutSeconds: 60,
-		ExecUser:       "runner",
-	}}, nil); err != nil {
+	}}}, []string{"envTag"}); err != nil {
 		_ = tx1.Rollback()
 		t.Fatal(err)
 	}

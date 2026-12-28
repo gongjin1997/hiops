@@ -48,116 +48,57 @@ func validSHA256Hex(s string) bool {
 	return true
 }
 
-func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB, envID, appID, runID, stepKey, sqlFile string) (databaseScriptSource, error) {
-	runID = strings.TrimSpace(runID)
-	stepKey = strings.TrimSpace(stepKey)
-	if envDB == nil || runID == "" || stepKey == "" {
-		return databaseScriptSource{}, errors.New("无法确认数据库脚本的执行来源记录，拒绝执行")
-	}
-	root := s.platformServer()
-	var runKind, sourceRef string
-	if err := root.DB.QueryRowContext(ctx, `SELECT kind, source_ref FROM exec_runs WHERE id=$1 AND environment_id=$2`, runID, envID).Scan(&runKind, &sourceRef); err != nil {
+// resolveDatabaseScriptSource finds where the SQL file of a running step comes
+// from. Only a stack that was admitted may run a file. A file of a product
+// version must be the one pinned when the stack was created.
+func (s *Server) resolveDatabaseScriptSource(ctx context.Context, envDB *sql.DB, envID, runID, stepKey, sqlFile string) (databaseScriptSource, error) {
+	var runKind string
+	if err := s.platformServer().DB.QueryRowContext(ctx, `SELECT kind FROM exec_runs WHERE id=$1 AND environment_id=$2`, runID, envID).Scan(&runKind); err != nil {
 		return databaseScriptSource{}, errors.New("无法读取数据库脚本的执行记录，拒绝执行")
 	}
 	if runKind != execution.KindTemplate {
 		return databaseScriptSource{}, errors.New("数据库脚本文件仅允许通过已受理的部署模板堆栈执行")
 	}
-
-	rows, err := envDB.QueryContext(ctx, `SELECT id, payload FROM deploy_stacks WHERE family='dp_stack_v1' AND payload->>'executionRunId'=$1 LIMIT 2`, runID)
+	var source, group string
+	var rawMembers, rawSQL []byte
+	err := envDB.QueryRowContext(ctx, `SELECT source_version_id,run_group_id,members,version_sql FROM deploy_stacks WHERE execution_run_id=$1`, runID).Scan(&source, &group, &rawMembers, &rawSQL)
 	if err != nil {
-		return databaseScriptSource{}, errors.New("无法读取数据库脚本所属堆栈来源记录，拒绝执行")
+		return databaseScriptSource{}, errors.New("无法确认数据库脚本所属的堆栈，拒绝执行")
 	}
-	defer rows.Close()
-	var rowID string
-	var raw []byte
-	count := 0
-	for rows.Next() {
-		count++
-		if count > 1 {
-			return databaseScriptSource{}, errors.New("数据库脚本所属堆栈来源记录不唯一，拒绝执行")
-		}
-		if err := rows.Scan(&rowID, &raw); err != nil {
-			return databaseScriptSource{}, errors.New("无法读取数据库脚本所属堆栈来源记录，拒绝执行")
-		}
-	}
-	if err := rows.Err(); err != nil || count != 1 {
-		return databaseScriptSource{}, errors.New("无法确认数据库脚本所属堆栈来源记录，拒绝执行")
-	}
-
-	var st struct {
-		ID              string `json:"id"`
-		AppID           string `json:"appId"`
-		ExecutionRunID  string `json:"executionRunId"`
-		TemplateID      string `json:"templateId"`
+	var members []struct {
+		Key             string `json:"key"`
 		SourceVersionID string `json:"sourceVersionId"`
-		RunGroupID      string `json:"runGroupId"`
-		Members         []struct {
-			Key             string `json:"key"`
-			TemplateID      string `json:"templateId"`
-			SourceVersionID string `json:"sourceVersionId"`
-		} `json:"members"`
-		VersionSQL map[string]struct {
-			VersionID string `json:"versionId"`
-			SQLFile   string `json:"sqlFile"`
-			SHA256    string `json:"sha256"`
-		} `json:"versionSqlBindings"`
 	}
-	if err := json.Unmarshal(raw, &st); err != nil {
+	var pinned map[string]struct {
+		VersionID string `json:"versionId"`
+		SQLFile   string `json:"sqlFile"`
+		SHA256    string `json:"sha256"`
+	}
+	if errors.Join(json.Unmarshal(rawMembers, &members), json.Unmarshal(rawSQL, &pinned)) != nil {
 		return databaseScriptSource{}, errors.New("堆栈来源记录损坏，无法确认数据库脚本来源")
 	}
-	if strings.TrimSpace(st.ExecutionRunID) != runID ||
-		(strings.TrimSpace(st.ID) != "" && strings.TrimSpace(st.ID) != rowID) ||
-		(strings.TrimSpace(st.AppID) != "" && strings.TrimSpace(st.AppID) != appID) {
-		return databaseScriptSource{}, errors.New("堆栈来源记录与当前执行不匹配，拒绝执行")
-	}
-
-	var sourceVersionID string
-	isRunGroup := strings.TrimSpace(st.RunGroupID) != "" || len(st.Members) > 0 || strings.HasPrefix(strings.TrimSpace(sourceRef), "run-group:")
-	if isRunGroup {
-		matchedCount := 0
-		var matchedTplID, matchedVerID string
-		for _, m := range st.Members {
-			if m.Key != "" && strings.HasPrefix(stepKey, m.Key+":") {
-				matchedCount++
-				matchedTplID = strings.TrimSpace(m.TemplateID)
-				matchedVerID = strings.TrimSpace(m.SourceVersionID)
+	if group != "" {
+		found := false
+		for _, m := range members {
+			if strings.HasPrefix(stepKey, m.Key+":") {
+				source, found = m.SourceVersionID, true
 			}
 		}
-		if matchedCount != 1 {
-			return databaseScriptSource{}, errors.New("无法唯一匹配运行组成员来源，拒绝执行数据库脚本")
+		if !found {
+			return databaseScriptSource{}, errors.New("步骤不属于运行组的任何成员，拒绝执行数据库脚本")
 		}
-		if matchedTplID == "" {
-			return databaseScriptSource{}, errors.New("运行组成员缺少模板来源记录，拒绝执行数据库脚本")
-		}
-		if rootVer := strings.TrimSpace(st.SourceVersionID); rootVer != "" && rootVer != matchedVerID {
-			return databaseScriptSource{}, errors.New("堆栈与运行组成员的产品版本来源不一致，拒绝执行数据库脚本")
-		}
-		sourceVersionID = matchedVerID
-	} else {
-		if strings.TrimSpace(st.TemplateID) == "" {
-			return databaseScriptSource{}, errors.New("堆栈缺少模板来源记录，拒绝执行数据库脚本")
-		}
-		sourceVersionID = strings.TrimSpace(st.SourceVersionID)
 	}
-
-	bound, hasBound := st.VersionSQL[stepKey]
-	if sourceVersionID == "" {
-		if hasBound {
-			return databaseScriptSource{}, errors.New("普通堆栈存在冲突的产品版本 SQL 绑定，拒绝执行")
-		}
+	if source == "" {
 		return databaseScriptSource{}, nil
 	}
-	if !hasBound {
+	pin, ok := pinned[stepKey]
+	if !ok {
 		return databaseScriptSource{}, errors.New("缺少受理时冻结的产品版本 SQL 文件绑定，拒绝执行")
 	}
-	wantVer := strings.TrimSpace(bound.VersionID)
-	wantFile := strings.TrimLeft(strings.TrimSpace(bound.SQLFile), "/")
-	gotFile := strings.TrimLeft(strings.TrimSpace(sqlFile), "/")
-	wantSHA := strings.ToLower(strings.TrimSpace(bound.SHA256))
-	if wantVer != sourceVersionID || wantFile != gotFile || !validSHA256Hex(wantSHA) {
-		return databaseScriptSource{}, errors.New("产品版本 SQL 来源绑定不匹配或已被篡改，拒绝执行")
+	if pin.VersionID != source || strings.TrimLeft(pin.SQLFile, "/") != strings.TrimLeft(strings.TrimSpace(sqlFile), "/") || !validSHA256Hex(pin.SHA256) {
+		return databaseScriptSource{}, errors.New("产品版本 SQL 来源绑定不匹配，拒绝执行")
 	}
-	return databaseScriptSource{versionID: sourceVersionID, expectedSHA256: wantSHA}, nil
+	return databaseScriptSource{versionID: source, expectedSHA256: pin.SHA256}, nil
 }
 
 func (s *Server) loadVerifiedVersionSQL(ctx context.Context, versionID, sqlFile, expectedSHA string) (string, error) {
@@ -212,7 +153,6 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 		return execution.DispatchResult{}, err
 	}
 	var source contract.Service
-	var appID string
 	var versionSQLContent string
 	var fromVersion bool
 	if cfg.SQLFile != "" || cfg.KittingFile != "" {
@@ -220,7 +160,6 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 		if err != nil {
 			return execution.DispatchResult{}, errors.New("无法读取本环境的 SQL 文件来源")
 		}
-		appID = env.LegacyAppID()
 		source.DB = env.DB
 		source.KittingKitRoot = env.options.Delivery.VersionSourceDir
 		source.KittingBucket = env.options.Delivery.VersionSourceBucket
@@ -229,7 +168,7 @@ func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.Dispa
 			source.Store = objects
 		}
 		if cfg.SQLFile != "" {
-			resolved, rerr := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, appID, req.RunID, req.StepKey, cfg.SQLFile)
+			resolved, rerr := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
 			if rerr != nil {
 				return execution.DispatchResult{}, rerr
 			}

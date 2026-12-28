@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/configupdate"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
@@ -18,46 +19,22 @@ import (
 	"hiops/internal/store"
 )
 
-// Keep the normal field registry for the other step types. The row editor
-// obtains identity columns from the current environment's candidate service.
-func (s *Service) deploymentLibrary(items []execution.ExecutorDescriptor) []any {
-	views := stepLibrary(items)
-	out := make([]any, len(views))
-	for i, v := range views {
-		if v.InputFields != nil && hoststep.Fields(v.Type) != nil && keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
-			for j, f := range *v.InputFields {
-				if f.Type == "password" {
-					(*v.InputFields)[j].UnavailableReason = hoststep.MissingKey
-				}
-			}
-		}
-		out[i] = v
-		if v.Type == configupdate.Type {
-			out[i] = struct {
-				execution.ExecutorDescriptor
-				InputFields []inputField `json:"inputFields"`
-			}{v.ExecutorDescriptor, []inputField{{Key: "configs", Type: "configUpdates", Required: true}}}
-		}
-	}
-	return out
-}
-
 func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) bool {
+	issues, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
 	extra, err := s.configWriteFields(r, actor, steps, defs, component)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
 	}
-	if len(extra) == 0 {
-		return s.checkStepWrites(w, r, actor, steps, defs, component)
-	}
-	other, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
-	if err != nil {
-		httpx.InternalError(w, err)
+	if issues = append(issues, extra...); len(issues) > 0 {
+		httpx.FailFields(w, issues)
 		return false
 	}
-	httpx.FailFields(w, append(other, extra...))
-	return false
+	return true
 }
 
 func configResolver(defs []TemplateParam, component bool, run *stepContext) configupdate.Resolve {
@@ -69,7 +46,7 @@ func configResolver(defs []TemplateParam, component bool, run *stepContext) conf
 			return "", true
 		}
 		for _, d := range defs {
-			if d.Key == key && !d.Sensitive && (d.Type == ParamTypeString || d.Type == ParamTypeBool) {
+			if d.Key == key && !d.Sensitive && (d.Type == contract.ParamTypeString || d.Type == contract.ParamTypeBool) {
 				if run == nil {
 					return "", true
 				}
@@ -102,13 +79,6 @@ func checkConfigPolicy(e stepErrors) {
 	}
 }
 
-func configPath(e stepErrors) string {
-	if e.st.fromStore {
-		return e.path + ".config.configs"
-	}
-	return e.path + "." + e.st.property("configs")
-}
-
 func (s *Service) configWriteFields(r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) ([]httpx.FieldError, error) {
 	var fields httpx.FieldErrors
 	var db *sql.DB
@@ -123,7 +93,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 		if st.Config["configs"] == nil {
 			e.add("type", "更新配置需要先选择普通配置项")
 		}
-		path := configPath(e)
+		path := e.path + ".config.configs"
 		var input httpx.FieldErrors
 		rows := configupdate.Parse(st.Config, path, &input, configResolver(defs, component, nil))
 		for _, issue := range input.List() {
@@ -188,8 +158,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	if err != nil {
 		return nil, err
 	}
-	// specs already rejected each unavailable API step. Preparing it again
-	// would add an unrelated ownership error for an unbound legacy template.
+	// specs already rejected each API step when the type is unavailable.
 	if a.byType[execution.APICallType].Available {
 		s.prepareAPISpecs(r, builder, fields, tpl, member, prefix, specs)
 	}
@@ -226,8 +195,8 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			}
 			allowed = true
 		}
-		path := configPath(e)
-		binding := configupdate.Binding{Env: a.envID, App: builder.app, Actor: builder.actor, Step: prefix + stepKey(*st, i)}
+		path := e.path + ".config.configs"
+		binding := configupdate.Binding{Env: a.envID, App: builder.app, Actor: builder.actor, Step: prefix + st.Key}
 		var issues httpx.FieldErrors
 		rows := configupdate.Parse(st.Config, path, &issues, configResolver(tpl.Parameters, false, &builder))
 		if err := configupdate.Check(builder.ctx, builder.db, binding, rows, path, &issues); err != nil {
@@ -283,44 +252,4 @@ func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, r
 		}
 	}
 	return fields.List()
-}
-
-// The legacy model and the unified API share deploy_templates. Persist a single
-// distinct attribute so the model's configs parser cannot execute this batch.
-const configRowsKey = "configUpdateRows"
-
-func storedDeploymentSteps(steps []TemplateStep) []map[string]any {
-	out := storedSteps(steps)
-	for i, step := range steps {
-		if step.Type == execution.APICallType {
-			for key := range step.Config {
-				delete(out[i], key)
-			}
-			out[i][storedAPIKey] = step.Config
-		}
-		if step.Type == configupdate.Type {
-			out[i][configRowsKey] = out[i]["configs"]
-			delete(out[i], "configs")
-		}
-	}
-	return out
-}
-
-// Never publish legacy configs, unknown fields or mixed formats. The original
-// document remains untouched. Admission reports the missing type or rows once.
-func protectLegacyConfig(st *TemplateStep) {
-	if st.Type != configupdate.Type {
-		return
-	}
-	rows, ok := st.Config[configRowsKey]
-	if !ok || !st.flat || len(st.Config) != 1 || len(st.inputErrors) != 0 {
-		st.Config, st.extra = nil, nil
-		return
-	}
-	st.Config = map[string]any{"configs": rows}
-	var fs httpx.FieldErrors
-	configupdate.Parse(st.Config, "configs", &fs, configResolver(nil, true, nil))
-	if fs.Any() {
-		st.Config, st.extra = nil, nil
-	}
 }

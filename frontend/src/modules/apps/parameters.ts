@@ -1,17 +1,12 @@
+import type { TemplateParam } from '@/api/schema'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
 import { errorText } from '@/lib/query/action'
-import type { DeployTemplate, TemplateParam } from './api'
+import type { DeployTemplate } from './api'
 import P from './parameterMessages.json'
 
-export const paramKind = (p: TemplateParam) =>
-  p.type === 'boolean' ? 'bool' : p.type === 'hosts' ? 'host' : p.type || 'string'
-
-export const booleanValue = (raw: unknown) => {
-  if (raw == null) return undefined
-  if (typeof raw === 'boolean') return String(raw)
-  if (typeof raw !== 'string') return null
-  const value = raw.trim()
+export const booleanValue = (raw?: string) => {
+  const value = raw?.trim()
   if (!value) return undefined
   return value === 'true' || value === 'false' ? value : null
 }
@@ -41,7 +36,7 @@ export function stackValues<T extends TemplateParam>(
   // 只提交手动填写的参数。默认值由当前模板解析，不能把缺省的布尔值补成 false。
   const inputs = new Map<string, string>()
   const rows = defs.map((param) => {
-    const type = paramKind(param)
+    const type = param.type
     const entry = overrides.get(param.key)
     const override = entry?.type === type ? entry.value : undefined
     if (override !== undefined && override !== '') inputs.set(param.key, override)
@@ -71,15 +66,14 @@ export function previewParameters(text: string, params: TemplateParam[]) {
     const eq = raw.indexOf('=')
     const key = eq < 0 ? '' : raw.slice(0, eq).trim()
     const pos = found.get(key)
-    const p = pos === undefined ? { key, type: 'string' } : params[pos]
-    const kind = paramKind(p)
+    const p: TemplateParam = pos === undefined ? { key, type: 'string' } : params[pos]
+    const kind = p.type
     const value = raw.slice(eq + 1)
     const normalized = kind === 'bool' ? booleanValue(value) : value
     let issue: string | undefined
     if (!key || /\s/.test(key)) issue = P.bulkInvalid
     else if (seen.has(key) || duplicates.has(key)) issue = P.bulkDuplicate
     else if (kind === 'host') issue = P.bulkHost
-    else if (!['string', 'bool'].includes(kind)) issue = P.bulkType
     else if (normalized === null) issue = P.boolInvalid
     lines.push({ line: index + 1, key, issue, replace: pos !== undefined })
     seen.add(key)
@@ -91,7 +85,7 @@ export function previewParameters(text: string, params: TemplateParam[]) {
 export type GroupParam = TemplateParam & { members: string[] }
 
 const hasDefault = (p: TemplateParam) =>
-  paramKind(p) === 'bool' ? !!p.defaultValue?.trim() : !!p.defaultValue
+  p.type === 'bool' ? !!p.defaultValue?.trim() : !!p.defaultValue
 
 // 运行组启动时的参数表，规则与服务端 mergeRunGroupMemberParams 相同：按去掉首尾空白的键合并，同名只填一次；
 // 类型不同记为冲突（服务端会拒绝）；必填、敏感取并集；默认值取第一个有默认值的成员。members 记下参数来自哪些成员。
@@ -113,9 +107,9 @@ export function mergeGroupParameters(
       }
       const cur = params[at]
       if (!cur.members.includes(member)) cur.members = [...cur.members, member]
-      if (paramKind(cur) !== paramKind(p)) {
-        const types = conflicts.get(key) ?? [paramKind(cur)]
-        if (!types.includes(paramKind(p))) types.push(paramKind(p))
+      if (cur.type !== p.type) {
+        const types = conflicts.get(key) ?? [cur.type]
+        if (!types.includes(p.type)) types.push(p.type)
         conflicts.set(key, types)
         continue
       }

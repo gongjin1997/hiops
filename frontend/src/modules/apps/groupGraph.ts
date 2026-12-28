@@ -1,7 +1,7 @@
-import type { DeployTemplate, ExecStep, RunGroupMember, StackMember } from './api'
+import type { StackMember, Step } from '@/api/schema'
+import type { DeployTemplate, RunGroupMember } from './api'
 import { hasDependencyCycle } from './util'
 import L from './groupText.json'
-import V from './versions/messages.json'
 
 export interface GraphStep {
   id: string
@@ -48,13 +48,9 @@ export function nextMemberKey(members: RunGroupMember[]) {
 // Match stepContext.specs: a member starts after the last enabled step of its
 // predecessors. A disabled step forwards its dependencies, never a fake node.
 export function groupPreview(
-  input: RunGroupMember[],
+  members: RunGroupMember[],
   templates: DeployTemplate[],
-  stored = false,
-  unpinned = templates,
 ): GraphColumn[] {
-  // Existing groups may use the mN fallback without ever persisting that key.
-  const members = stored ? input.map((m, i) => (m.key ? m : { ...m, key: 'm' + (i + 1) })) : input
   const sources = new Map(templates.map((t) => [JSON.stringify([t.id, t.version]), t]))
   const keys = new Set<string>()
   const duplicate = new Set<string>()
@@ -66,16 +62,12 @@ export function groupPreview(
   const last = new Map<string, string>()
   return members.map((member, index) => {
     const { key, templateId, dependsOn = [] } = member
-    const tpl =
-      member.templateVersion === undefined
-        ? unpinned.find((t) => t.id === templateId)
-        : sources.get(JSON.stringify([templateId, member.templateVersion]))
-    const label = tpl?.name || member.name
-    const version = member.templateVersion ?? (stored ? V.notPinned : tpl?.version)
+    const tpl = sources.get(JSON.stringify([templateId, member.templateVersion]))
+    const label = tpl?.name
     const col: GraphColumn = {
       key,
       label: key || 'm' + (index + 1),
-      source: [label, version].filter(Boolean).join(' · '),
+      source: [label, member.templateVersion].filter(Boolean).join(' · '),
       steps: [],
     }
     if (duplicate.has(key)) col.error = L.duplicate
@@ -85,16 +77,15 @@ export function groupPreview(
       dependsOn.some((dep) => !last.has(dep))
     )
       col.error = L.invalid
-    if (!tpl) return { ...col, error: col.error ?? L.missing }
+    if (!tpl) return { ...col, error: col.error ?? (templateId ? L.missing : L.choose) }
     const refs = new Map<string, string[]>()
     const starts = new Set<string>()
     let previous = dependsOn.flatMap((dep) => last.get(dep) ?? [])
-    for (const [i, step] of (tpl.steps ?? []).entries()) {
-      const local = step.key || 'step-' + (i + 1)
+    for (const step of tpl.steps) {
+      const local = step.key
       const explicit = step.dependsOn ?? []
       if (
         refs.has(local) ||
-        local !== local.trim() ||
         new Set(explicit).size !== explicit.length ||
         explicit.some((dep) => !refs.has(dep))
       ) {
@@ -106,12 +97,6 @@ export function groupPreview(
       if (step.disable) {
         refs.set(local, deps)
         continue
-      }
-      if (
-        step.type === 'sleepStep' &&
-        ['startAmId', 'startName', 'amName'].some((k) => !!step.config?.[k])
-      ) {
-        col.error ??= L.unavailable
       }
       if (step.type === 'startStep' && step.name) {
         if (starts.has(step.name)) col.error ??= L.duplicateStart
@@ -131,7 +116,10 @@ export function groupPreview(
 
 // Use only the persisted run. A live template may have changed since launch.
 export function executionGraph(
-  steps: (ExecStep & { dependsOn?: string[] })[],
+  steps: Pick<
+    Step,
+    'id' | 'stepKey' | 'name' | 'executorType' | 'position' | 'status' | 'dependsOn'
+  >[],
   bindings: StackMember[] = [],
 ): GraphColumn[] {
   const columns = new Map<string, GraphColumn>()
@@ -140,11 +128,9 @@ export function executionGraph(
     const member = split < 1 ? '' : step.stepKey.slice(0, split)
     if (!columns.has(member)) {
       const match = bindings.find((item) => item.key === member)
-      const source = match
-        ? [match.templateName, match.templateVersion, match.templateRevision?.slice(0, 8)]
-            .filter(Boolean)
-            .join(' · ')
-        : ''
+      const source =
+        match &&
+        [match.templateName, match.templateVersion, match.templateRevision.slice(0, 8)].join(' · ')
       columns.set(member, {
         key: member,
         label: member || L.single,

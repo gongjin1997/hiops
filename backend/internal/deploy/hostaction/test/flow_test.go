@@ -155,8 +155,7 @@ func (f *fixture) register(list []doc) {
 		if json.Unmarshal(raw, &m) != nil {
 			f.t.Fatal("fixture format")
 		}
-		m["stepType"] = st["type"]
-		script, err := step.CompileRegisteredAction(m)
+		script, err := step.CompileRegisteredAction(st["type"].(string), m)
 		if err != nil {
 			f.t.Fatal(err)
 		}
@@ -232,9 +231,6 @@ func (f *fixture) checkCatalog(label string, ready bool) map[string]map[string]a
 	for _, item := range data["items"].([]any) {
 		m := item.(map[string]any)
 		seen[m["type"].(string)] = m
-	}
-	if seen["fileOps"] != nil || seen["userOps"] != nil {
-		f.t.Fatal("aggregate")
 	}
 	for _, d := range hoststep.Definitions() {
 		m := seen[d.Type]
@@ -338,7 +334,7 @@ func TestD27FlowPostgres(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_basic_jobs j ON j.job=o.job_oid WHERE o.content='{}' AND o.four_name=$1`, run).Scan(&count); err != nil || count != 20 {
 		t.Fatal("private jobs", count, err)
 	}
-	for _, table := range []string{"deploy_templates", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
+	for _, table := range []string{"deploy_template_versions", "deploy_stacks", "exec_steps", "exec_runs", "exec_targets", "exec_attempts", "ops_jobs", "ops_basic_jobs", "ops_basic_targets"} {
 		if err := f.db.QueryRow("SELECT count(*) FROM "+table+" m WHERE strpos(to_jsonb(m)::text,$1)>0 OR strpos(to_jsonb(m)::text,$2)>0", secret, private).Scan(&count); err != nil || count != 0 {
 			t.Fatal("private text in", table, err)
 		}

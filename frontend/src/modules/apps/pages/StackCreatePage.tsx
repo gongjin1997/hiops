@@ -1,52 +1,40 @@
 // 新建部署堆栈（页面设计「部署堆栈」，整页表单模式）：自动生成堆栈名、选部署模板、按模板声明渲染结构化参数输入（含 HostPicker / Switch），生产环境二次确认。
 // 两栏（D25）：右边摘要栏列出模板会执行的步骤（缺执行条件的步骤标出原因和去配置）和目标主机；有步骤缺条件时不启动。
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 import { RefreshCw, TriangleAlert } from 'lucide-react'
 import { msg } from '@/i18n'
 import { TargetHostList } from '@/domain/HostPicker/HostPicker'
-import {
-  envApi,
-  envHref,
-  productionConfirmMeta,
-  useCurrentEnvironment,
-  useEnvironments,
-  useRequiredEnvId,
-} from '@/lib/env'
+import { useNavigation } from '@/lib/auth'
+import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
-import { api, enc } from '@/lib/request/client'
+import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
+import { appsKeys, createStack, useStepTypes, type TemplateStep } from '../api'
 import { StackParameterRow, ValueHint } from '../sections/ParameterFields'
-import { ConnectionChoice } from '../sections/StepCandidates'
-import { parameterError, paramKind, stackValues, type Override } from '../parameters'
+import { Connection } from '../sources/Connection'
+import { parameterError, stackValues, type Override } from '../parameters'
 import P from '../parameterMessages.json'
-import { appsKeys, createStack, type DeployStack, type StepTypeDescriptor } from '../api'
-import { authKeys, useNavigation, type Me } from '@/lib/auth'
-import { skipToken, useQuery } from '@tanstack/react-query'
 import { SourceFields } from '../stackSources/SourceFields'
 import { useStackSources } from '../stackSources/useStackSources'
-import { displayRows, manualInputs, sourceName } from '../stackSources/model'
+import { displayRows, sourceName } from '../stackSources/model'
 import S from '../stackSources/messages.json'
-import { StackTemplateCard } from '../stackTemplates/StackTemplateCard'
-import { checkCurrent, inScope, type StackChoice } from '../stackTemplates/requests'
-import M from '../stackTemplates/messages.json'
+import { StackTemplateCard } from '../templatePicker/StackTemplateCard'
+import type { TemplateChoice } from '../templatePicker/TemplatePicker'
+import M from '../templatePicker/messages.json'
 import {
-  hasCommon,
-  hasRevision,
   product,
+  runnable,
   useDetail,
   useIntent,
   useVersions,
   versionHref,
 } from '../versions/requests'
 import L from '../versions/messages.json'
-import W from '../legacySteps/messages.json'
-import { containsCustom } from '../legacySteps/model'
-import { fixPath, hostAction } from '../hostOperations/declarations'
-import { missingConditions, stackScope, useStackConditions } from '../stackTemplates/conditions'
-import { hostError } from '../hostOperations/errors'
-import { HostActionNotice, HostStackRejectedError } from '../hostOperations/RegistrationGuidance'
+import { fixPath, hostAction, stepType } from '../hostOperations/declarations'
+import { stepBlocked } from '../hostOperations/validate'
+import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import O from '../hostOperations/messages.json'
 import { generateStackName } from '../util'
 import s from '../apps.module.css'
@@ -78,138 +66,75 @@ const C = msg.apps.stacks.createPage
 export function StackCreatePage() {
   const env = useRequiredEnvId()
   usePageCrumbs([{ label: C.title }])
-  const envs = useEnvironments()
   const nav = useNavigation(env)
-  const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken })
-  const target = envs.data?.find((e) => e.id === env)
-  const scope = stackScope(env, target, me.data?.user, nav.data)
-  if (nav.isLoading || envs.isLoading) return <PageLoading />
-  if (me.error || nav.error || envs.error || !target || !scope || !nav.data)
+  if (nav.isLoading) return <PageLoading />
+  if (nav.error) return <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />
+  const permissions = nav.data?.permissions ?? []
+  if (!permissions.includes('deploy.template:read'))
     return <Notice type="warning">{L.noAccess}</Notice>
-  return (
-    <StackForm
-      key={scope}
-      scope={scope}
-      env={env}
-      app={target.appId}
-      permissions={nav.data.permissions}
-    />
+  return <StackForm key={env} env={env} permissions={permissions} />
+}
+
+/** 数据库连接直接引用某个参数时，这个参数用连接选择器填写。 */
+function connectionParams(steps: TemplateStep[]) {
+  return new Set(
+    steps.flatMap((st) => {
+      const ref = st.type === 'sqlTool' && !st.disable ? st.config?.connectionRef : undefined
+      const match = typeof ref === 'string' && /^\$\{([\w.-]+)\}$/.exec(ref.trim())
+      return match ? [match[1]] : []
+    }),
   )
 }
 
-function StackForm({
-  env,
-  app,
-  scope,
-  permissions,
-}: {
-  env: string
-  app: string
-  scope: string
-  permissions: string[]
-}) {
-  const { env: envObj } = useCurrentEnvironment()
-  const prod = productionConfirmMeta(envObj, env)
+function StackForm({ env, permissions }: { env: string; permissions: string[] }) {
+  const prod = productionConfirmMeta(useCurrentEnvironment().env, env)
   const navigate = useNavigate()
-  const [sp, setSp] = useSearchParams()
   const confirm = useConfirm()
+  const intent = useIntent()
+  const fields = useRef<HTMLDivElement>(null)
+
+  // 模板和版本写在地址里；只带模板时用打开那一刻的当前版本，之后不随版本表变化。
+  const [sp, setSp] = useSearchParams()
+  const templateId = sp.get('templateId') ?? ''
+  const version = sp.get('templateVersion') ?? undefined
+  const list = useVersions(env, templateId)
+  const currentVersion = list.data?.currentVersion
+  const select = (choice: TemplateChoice) =>
+    setSp({ templateId: choice.id, templateVersion: choice.version }, { replace: true })
+  useEffect(() => {
+    if (!version && currentVersion)
+      setSp({ templateId, templateVersion: currentVersion }, { replace: true })
+  }, [version, templateId, currentVersion, setSp])
 
   const [name, setName] = useState(() => generateStackName())
-  const templateId = sp.get('templateId') ?? ''
-  const manual = sp.has('chooseVersion')
-  const requested = sp.getAll('templateVersion')
-  const explicit = requested.length > 1 || sp.getAll('templateId').length > 1 ? '' : requested[0]
-  const intent = useIntent()
-  const [chosen, setChosen] = useState<{ id: string; version: string }>()
-  const list = useVersions(env, templateId)
-  const version = explicit ?? (!manual && chosen?.id === templateId ? chosen.version : undefined)
-  useEffect(() => {
-    if (!manual && version === undefined && list.data?.currentVersion)
-      setChosen({ id: templateId, version: list.data.currentVersion })
-  }, [manual, version, templateId, list.data])
-  const [accepted, setAccepted] = useState<StackChoice>()
-  const [checking, setChecking] = useState(false)
-  const [stale, setStale] = useState(false)
   const [serviceName, setServiceName] = useState('')
   const [overrides, setOverrides] = useState(new Map<string, Override>())
   const [onlyMissing, setOnlyMissing] = useState(false)
   const [editingKey, setEditingKey] = useState<string>()
   const [dropped, setDropped] = useState(false)
-  const active = useRef(true)
-  const pending = useRef(false)
-  const fields = useRef<HTMLDivElement>(null)
-  const controller = useRef<AbortController | null>(null)
-  useLayoutEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-      controller.current?.abort()
-    }
-  }, [templateId, version])
   const [tried, setTried] = useState(false)
 
-  const templateDetail = useDetail(env, version === undefined ? undefined : templateId, { version })
-  const row = list.data?.items.find((item) => item.version === version)
-  const scopeOK =
-    inScope(list.data, env, envObj?.appId) && inScope(templateDetail.data, env, envObj?.appId)
-  const template =
-    scopeOK && !list.error && !templateDetail.isError ? templateDetail.data : undefined
-  const expected =
-    accepted?.id === templateId && accepted.version === version ? accepted.revision : undefined
-  const verified =
-    hasRevision(row?.revision) &&
-    row.revision === template?.revision &&
-    (expected === undefined || expected === row.revision) &&
-    !stale
-  const conditions = useStackConditions(
-    env,
-    app,
-    scope,
-    templateId,
-    version,
-    verified ? row?.revision : undefined,
-  )
-  const stepTypes = conditions.query
-  const registry = stepTypes.isFetchedAfterMount && !stepTypes.error ? stepTypes.data : undefined
-  const typeOf = useMemo(() => new Map((registry ?? []).map((d) => [d.type, d])), [registry])
+  const detail = useDetail(env, version ? templateId : undefined, { version })
+  const template = detail.error ? undefined : detail.data
+  const stepTypes = useStepTypes(env)
+  const registry = stepTypes.data
   const steps = template?.steps ?? []
-  const connectionParams = useMemo(() => {
-    const keys = new Set<string>()
-    for (const st of template?.steps ?? []) {
-      if (st.type !== 'sqlTool' || st.disable) continue
-      const raw = typeof st.config?.connectionRef === 'string' ? st.config.connectionRef.trim() : ''
-      const m = /^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$/.exec(raw)
-      if (m) keys.add(m[1])
-    }
-    return keys
-  }, [template?.steps])
+  const unmet = steps.flatMap((st) => {
+    const reason = registry && stepBlocked(st, registry)
+    return reason ? [{ key: st.key, reason }] : []
+  })
   const operations = steps.some((st) => hostAction(st.type) && !st.disable)
-  const empty = !steps.some((st) => !st.disable)
-  const unknown = !hasCommon(steps) && missingConditions(steps, registry)
-  const unmetSteps = steps.filter((st) => !st.disable && typeOf.get(st.type)?.available === false)
+  const empty = !runnable(steps)
   const blocked =
-    !verified ||
-    list.isFetching ||
-    templateDetail.isFetching ||
-    templateDetail.isError ||
-    !template ||
-    hasCommon(template.steps) ||
-    empty ||
-    unknown ||
-    unmetSteps.length > 0
+    !template || detail.isFetching || stepTypes.isFetching || !registry || empty || !!unmet.length
+
+  const connections = useMemo(() => connectionParams(template?.steps ?? []), [template])
   const { rows: localRows, inputs } = stackValues(template?.parameters ?? [], overrides)
   const ordinary = template && !product(template) ? template : undefined
-  const sources = useStackSources(
-    env,
-    envObj?.appId,
-    blocked ? undefined : ordinary,
-    permissions,
-    inputs,
-  )
+  const sources = useStackSources(env, blocked ? undefined : ordinary, permissions, inputs)
   const rows = sources.enabled ? displayRows(localRows, sources.preview) : localRows
-  useLayoutEffect(() => () => controller.current?.abort(), [sources.request, row?.revision])
-  const missingRequired = rows.filter((row) => row.param.required && row.missing)
   const missing = rows.filter((row) => row.missing)
+  const missingRequired = missing.filter((row) => row.param.required)
   // 正在填写的未配置项保留到失焦，避免输入首个字符后行被过滤。
   const visibleRows = onlyMissing
     ? rows.filter((r) => r.missing || r.param.key === editingKey)
@@ -217,82 +142,35 @@ function StackForm({
   const targetHosts = [
     ...new Set(
       rows.flatMap((row) =>
-        paramKind(row.param) === 'host' && row.resolved
-          ? row.resolved.split(',').filter(Boolean)
-          : [],
+        row.param.type === 'host' && row.resolved ? row.resolved.split(',').filter(Boolean) : [],
       ),
     ),
   ]
 
   // 刷新时仅保留当前模板里同名同类型的覆盖。已移除的键不能随请求带回。
   useEffect(() => {
-    if (!template || !verified) return
-    const types = new Map(template.parameters?.map((p) => [p.key, paramKind(p)]))
+    if (!template) return
+    const types = new Map(template.parameters.map((p) => [p.key, p.type]))
     const kept = new Map([...overrides].filter(([key, item]) => types.get(key) === item.type))
     if (kept.size !== overrides.size) {
       setOverrides(kept)
       setDropped(true)
     }
-  }, [template, verified, overrides])
+  }, [template, overrides])
 
-  const approved = useRef<StepTypeDescriptor[] | undefined>(undefined)
   const submitMutation = useAction(
-    (confirmEnvironment?: string) => {
-      if (
-        !active.current ||
-        controller.current?.signal.aborted ||
-        !conditions.ready(steps, approved.current) ||
-        !version ||
-        !template ||
-        sources.blocked
-      )
-        throw new Error(L.unavailable)
+    async (confirmEnvironment?: string) => {
       const body = {
         name: name.trim() || undefined,
         templateId,
         templateVersion: version,
+        templateRevision: template?.revision,
         serviceName: serviceName.trim() || undefined,
         parameters: inputs,
         confirmEnvironment,
-      }
-      const enriched = sources.submission && {
-        ...body,
         ...sources.submission,
-        parameters: manualInputs(template, inputs),
       }
-      const request = enriched || body
-      const create =
-        enriched || operations
-          ? api.post<DeployStack>(envApi(env, '/deploy/stacks'), request, {
-              idempotencyKey: intent.key(env, request),
-              expectedStatus: 202,
-            })
-          : createStack(env, body, intent.key(env, body))
-      return create
-        .catch((err) => {
-          if (!operations) throw err
-          if (!isApiError(err) || !err.status || err.status >= 500 || err.status < 400)
-            throw new Error(O.unknown)
-          if (err.status === 422) throw new HostStackRejectedError(O.notAccepted)
-          throw hostError(err, steps)
-        })
-        .then((stack) => {
-          if (
-            operations &&
-            (typeof stack?.id !== 'string' ||
-              !stack.id.trim() ||
-              typeof stack.executionRunId !== 'string' ||
-              !stack.executionRunId.trim() ||
-              (stack.templateId != null && stack.templateId !== templateId) ||
-              (stack.templateRevision != null && stack.templateRevision !== row?.revision) ||
-              (stack.run && (stack.run.id !== stack.executionRunId || stack.run.envId !== env)) ||
-              (stack.templateVersion != null && stack.templateVersion !== version))
-          )
-            throw new Error(O.unknown)
-          if (!stack?.id) throw new Error(L.invalidResponse)
-          if (enriched) sources.complete()
-          return stack
-        })
+      return createStack(env, body, intent.key(env, body))
     },
     {
       invalidate: [appsKeys.stacks(env), appsKeys.template(env, templateId)],
@@ -309,126 +187,65 @@ function StackForm({
   // 等提交成功状态解除草稿离开保护后再进入回执页。
   const savedId = submitMutation.data?.id
   useEffect(() => {
-    if (submitMutation.isSuccess && savedId && active.current)
-      navigate(envHref(env, `apps/stacks/${enc(savedId)}`))
-  }, [env, navigate, savedId, submitMutation.isSuccess])
-  const changeTemplate = async (choice: StackChoice) => {
+    if (savedId) navigate(envHref(env, `apps/stacks/${enc(savedId)}`))
+  }, [env, navigate, savedId])
+
+  const changeTemplate = async (choice: TemplateChoice) => {
+    if (templateId === choice.id && version === choice.version) return
     if (
-      pending.current ||
-      (templateId === choice.id &&
-        version === choice.version &&
-        verified &&
-        row?.revision === choice.revision)
+      overrides.size &&
+      !(await confirm({
+        title: P.switchTemplate,
+        content: P.replace,
+        okText: P.switchTemplate,
+        warning: true,
+      }))
     )
       return
-    const nextCheck = new AbortController()
-    controller.current = nextCheck
-    pending.current = true
-    setChecking(true)
-    try {
-      if (
-        overrides.size &&
-        !(await confirm({
-          title: P.switchTemplate,
-          content: P.replace,
-          okText: P.switchTemplate,
-          warning: true,
-        }))
-      )
-        return
-      if (nextCheck.signal.aborted) return
-      const valid = await checkCurrent(env, envObj?.appId, choice, nextCheck.signal)
-      if (nextCheck.signal.aborted) return
-      if (!valid) {
-        void toast.error(M.changed)
-        return
-      }
-      const next = new URLSearchParams(sp)
-      next.set('templateId', choice.id)
-      next.set('templateVersion', choice.version)
-      next.delete('chooseVersion')
-      setOverrides(new Map())
-      setChosen(undefined)
-      setAccepted(choice)
-      setStale(false)
-      setSp(next, { replace: true })
-      setEditingKey(undefined)
-      setTried(false)
-      setOnlyMissing(false)
-      setDropped(false)
-      submitMutation.reset()
-    } catch {
-      if (!nextCheck.signal.aborted) void toast.error(M.unavailable)
-    } finally {
-      pending.current = false
-      setChecking(false)
-    }
+    setOverrides(new Map())
+    setEditingKey(undefined)
+    setTried(false)
+    setOnlyMissing(false)
+    setDropped(false)
+    submitMutation.reset()
+    select(choice)
   }
+  const refresh = () => {
+    submitMutation.reset()
+    sources.refresh()
+    setDropped(false)
+    void list.refetch()
+    void stepTypes.refetch()
+    if (version) void detail.refetch()
+  }
+
   const errors = isApiError(submitMutation.error) ? submitMutation.error.fieldErrors : []
   const showErrors = useErrorFocus(fields, submitMutation.error)
-
   const handleSubmit = async () => {
-    if (pending.current) return
     setTried(true)
     setOnlyMissing(false)
     showErrors()
-    if (!templateId || blocked || stepTypes.isFetching || !conditions.ready(steps, registry)) {
-      void toast.error(templateId ? P.invalidTemplate : C.selectTemplateFirst)
+    const problem = blocked
+      ? templateId
+        ? P.invalidTemplate
+        : C.selectTemplateFirst
+      : sources.blocked
+        ? S.blocked
+        : missingRequired.length
+          ? C.missingParams(missingRequired.length)
+          : rows.some((row) => row.invalid) && P.boolInvalid
+    if (problem) return void toast.error(problem)
+    if (
+      prod.isProd &&
+      !(await confirm({
+        title: C.prodConfirmTitle(name.trim() || (template?.name ?? '')),
+        content: C.prodConfirmBody,
+        okText: C.submit,
+        ...prod.confirmProps,
+      }))
+    )
       return
-    }
-    if (sources.blocked) {
-      void toast.error(S.blocked)
-      return
-    }
-    if (missingRequired.length > 0) {
-      void toast.error(C.missingParams(missingRequired.length))
-      return
-    }
-    if (rows.some((row) => row.invalid)) {
-      void toast.error(P.boolInvalid)
-      return
-    }
-    pending.current = true
-    const submitCheck = new AbortController()
-    controller.current = submitCheck
-    setChecking(true)
-    try {
-      if (
-        prod.isProd &&
-        !(await confirm({
-          title: C.prodConfirmTitle(name.trim() || templateId),
-          content: C.prodConfirmBody,
-          okText: C.submit,
-          ...prod.confirmProps,
-        }))
-      )
-        return
-      if (submitCheck.signal.aborted || !version || !row || !conditions.ready(steps, registry))
-        return
-      const current = await checkCurrent(
-        env,
-        app,
-        { id: templateId, version, revision: row.revision },
-        submitCheck.signal,
-        steps,
-      )
-      if (submitCheck.signal.aborted) return
-      if (!current) {
-        setStale(true)
-        return
-      }
-      if (!conditions.current()) return
-      const fresh = await stepTypes.refetch()
-      if (submitCheck.signal.aborted || fresh.error || !conditions.ready(steps, fresh.data)) return
-      approved.current = fresh.data
-      await submitMutation.mutateAsync(prod.confirmEnvironment).catch(sources.reject)
-    } catch {
-      if (!submitCheck.signal.aborted) void toast.error(M.unavailable)
-    } finally {
-      approved.current = undefined
-      pending.current = false
-      setChecking(false)
-    }
+    submitMutation.mutate(prod.confirmEnvironment, { onError: sources.reject })
   }
 
   return (
@@ -439,9 +256,7 @@ function StackForm({
             {msg.common.cancel}
           </Button>
           <Button
-            disabled={
-              checking || sources.blocked || (!!templateId && (blocked || stepTypes.isFetching))
-            }
+            disabled={sources.blocked || (!!templateId && blocked)}
             loading={submitMutation.isPending}
             onClick={() => void handleSubmit()}
           >
@@ -470,11 +285,8 @@ function StackForm({
                     label: C.facts.source,
                     value: product(template) ? C.facts.sourceVersion : C.facts.sourceLocal,
                   },
-                  { label: C.facts.params, value: C.countOf(template.parameters?.length ?? 0) },
-                  {
-                    label: C.facts.updatedAt,
-                    value: template.updatedAt ? formatTime(template.updatedAt) : msg.common.empty,
-                  },
+                  { label: C.facts.params, value: C.countOf(template.parameters.length) },
+                  { label: C.facts.updatedAt, value: formatTime(template.updatedAt) },
                 ]}
               />
             </AsideSection>
@@ -485,58 +297,41 @@ function StackForm({
               }
             >
               {empty && <Notice type="warning">{O.emptySteps}</Notice>}
-              {containsCustom(steps) && <Notice type="warning">{W.warning}</Notice>}
-              {verified &&
-                !containsCustom(steps) &&
-                (stepTypes.isFetching ? (
-                  <Notice>{M.loadingSteps}</Notice>
-                ) : unknown || unmetSteps.length > 0 ? (
-                  <Notice
-                    type="warning"
-                    action={
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={checking}
-                        onClick={() => void stepTypes.refetch()}
-                      >
-                        {msg.common.retry}
-                      </Button>
-                    }
-                  >
-                    {unmetSteps.length
-                      ? C.unmetWarn(unmetSteps.length)
-                      : operations
-                        ? O.missing
-                        : M.unknownSteps}
-                  </Notice>
-                ) : (
-                  operations && (
-                    <HostActionNotice
-                      env={env}
-                      permissions={permissions}
-                      body={O.stackHint}
-                      version={template.version}
-                    />
-                  )
-                ))}
+              {stepTypes.isFetching ? (
+                <Notice>{C.loadingSteps}</Notice>
+              ) : stepTypes.error || unmet.length > 0 ? (
+                <Notice
+                  type="warning"
+                  action={
+                    <Button variant="outline" size="sm" onClick={() => void stepTypes.refetch()}>
+                      {msg.common.retry}
+                    </Button>
+                  }
+                >
+                  {stepTypes.error ? C.unknownSteps : C.unmetWarn(unmet.length)}
+                </Notice>
+              ) : (
+                operations && (
+                  <HostActionNotice env={env} body={O.stackHint} version={template.version} />
+                )
+              )}
               {steps.length === 0 ? (
                 <span className="text-13 text-muted-foreground">{C.asideNoSteps}</span>
               ) : (
                 <NumberedSteps
                   items={steps.map((st) => {
-                    const d = stepTypes.isFetching ? undefined : typeOf.get(st.type)
-                    const href = d && fixPath(env, d)
-                    const title = st.name || st.key
-                    const typeLabel = d?.displayName ?? st.type
+                    const type = stepType(registry, st.type)
+                    const typeLabel = type?.displayName ?? st.type
+                    const reason = unmet.find((item) => item.key === st.key)?.reason
+                    const href = type && fixPath(type)
                     return {
                       key: st.key,
-                      title,
-                      detail: typeLabel !== title ? typeLabel : undefined,
-                      extra: !st.disable && !st.legacyCustom && d?.available === false && (
+                      title: st.name,
+                      detail: typeLabel !== st.name ? typeLabel : undefined,
+                      extra: reason && (
                         <span className={s.stepWarn}>
                           <TriangleAlert size={12} aria-hidden />
-                          <span>{d.unavailableReason}</span>
+                          <span>{reason}</span>
                           {href && <Link to={href}>{C.goConfig}</Link>}
                         </span>
                       ),
@@ -545,7 +340,7 @@ function StackForm({
                 />
               )}
             </AsideSection>
-            {(template.parameters ?? []).some((p) => paramKind(p) === 'host') && (
+            {template.parameters.some((p) => p.type === 'host') && (
               <AsideSection title={C.asideHosts}>
                 <TargetHostList env={env} value={targetHosts} valueKey="hostName" />
               </AsideSection>
@@ -554,7 +349,7 @@ function StackForm({
         )
       }
     >
-      <FormLock locked={checking || submitMutation.isPending}>
+      <FormLock locked={submitMutation.isPending}>
         <div className="flex flex-col gap-5">
           <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-6">
@@ -579,42 +374,28 @@ function StackForm({
             </div>
           </div>
 
-          <Field
-            label={M.title}
-            required
-            help={templateId ? (manual && !version ? L.choose : L.stackRule) : undefined}
-          >
+          <Field label={M.title} required help={templateId ? L.stackRule : undefined}>
             <StackTemplateCard
               env={env}
               id={templateId}
               version={version}
               versions={list}
-              manual={manual}
-              template={verified ? template : undefined}
-              loading={list.isLoading || templateDetail.isLoading}
-              busy={checking || submitMutation.isPending}
-              change={changeTemplate}
+              template={template}
+              loading={list.isLoading || detail.isLoading}
+              busy={submitMutation.isPending}
+              change={(choice) => void changeTemplate(choice)}
             />
           </Field>
-
-          {templateId &&
-            (list.error ? (
-              <ErrorState error={list.error} onRetry={() => void list.refetch()} />
-            ) : !list.isFetching && !list.data?.items.length ? (
-              <Notice>{L.empty}</Notice>
-            ) : null)}
-          {templateId && !scopeOK && <Notice type="error">{M.unavailable}</Notice>}
-          {templateId && template && !verified && <Notice type="warning">{L.changed}</Notice>}
-          {templateId && hasCommon(template?.steps) && <Notice type="warning">{L.common}</Notice>}
-          {verified && !!ordinary?.parameters.length && (
+          {list.error && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
+          {!!ordinary?.parameters.length && (
             <SourceFields
               env={env}
-              app={envObj?.appId}
               state={sources}
               clearError={() => submitMutation.reset()}
               labelError={
-                errors.some((f) => f.field.startsWith('configLabelIds')) ||
-                sources.fields.some((field) => field.startsWith('configLabelIds'))
+                [...errors.map((f) => f.field), ...sources.fields].some((field) =>
+                  field.startsWith('configLabelIds'),
+                )
                   ? S.labelError
                   : undefined
               }
@@ -626,16 +407,8 @@ function StackForm({
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() => {
-                    submitMutation.reset()
-                    sources.refresh()
-                    setDropped(false)
-                    setStale(false)
-                    setAccepted(undefined)
-                    void list.refetch()
-                    if (version !== undefined) void templateDetail.refetch()
-                  }}
-                  loading={templateDetail.isFetching}
+                  onClick={refresh}
+                  loading={detail.isFetching || stepTypes.isFetching}
                 >
                   <RefreshCw />
                   {P.refresh}
@@ -648,14 +421,11 @@ function StackForm({
           {dropped && <Notice type="warning">{P.badType}</Notice>}
           {!templateId ? (
             <Hint>{C.selectTemplateFirst}</Hint>
-          ) : templateDetail.isLoading || list.isLoading ? (
-            <Loading />
-          ) : templateDetail.isError ? (
-            <ErrorState
-              error={templateDetail.error}
-              onRetry={() => void templateDetail.refetch()}
-            />
-          ) : !template ? null : !rows.length ? (
+          ) : detail.error ? (
+            <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
+          ) : !template ? (
+            !list.error && <Loading />
+          ) : !rows.length ? (
             <Hint>{C.paramsEmpty}</Hint>
           ) : (
             <div ref={fields}>
@@ -673,14 +443,10 @@ function StackForm({
               )}
               {onlyMissing && !visibleRows.length && <Notice>{P.noneMissing}</Notice>}
               {visibleRows.map(({ param, value, override, missing }) => {
-                const server = errors.find((e) => e.field === 'parameters.' + param.key)?.message
                 const source = sources.preview?.items.get(param.key)
-                const previewError = sources.fields.includes('parameters.' + param.key)
-                  ? S.field
-                  : source?.issue
                 const error =
-                  server ||
-                  previewError ||
+                  errors.find((e) => e.field === 'parameters.' + param.key)?.message ||
+                  (sources.fields.includes('parameters.' + param.key) ? S.field : source?.issue) ||
                   (tried && param.required && missing ? P.missingRequired : undefined)
                 const change = (next?: string) => {
                   if (submitMutation.isError) submitMutation.reset()
@@ -688,10 +454,15 @@ function StackForm({
                     const updated = new Map(prev)
                     if (next === undefined || (sources.enabled && next === ''))
                       updated.delete(param.key)
-                    else updated.set(param.key, { type: paramKind(param), value: next })
+                    else updated.set(param.key, { type: param.type, value: next })
                     return updated
                   })
                 }
+                const resetLabel = sources.enabled
+                  ? S.clear
+                  : param.defaultValue
+                    ? msg.common.restoreDefault
+                    : P.reset
                 return (
                   <StackParameterRow
                     key={param.key}
@@ -709,47 +480,23 @@ function StackForm({
                       )
                     }
                     control={
-                      connectionParams.has(param.key) &&
-                      paramKind(param) === 'string' &&
-                      !param.sensitive ? (
-                        <ConnectionChoice
-                          env={env}
-                          value={value ?? ''}
-                          onSelect={(next) => change(next)}
-                        />
+                      connections.has(param.key) && param.type === 'string' && !param.sensitive ? (
+                        <Connection env={env} value={value ?? ''} onSelect={change} />
                       ) : undefined
                     }
                     reset={
-                      override !== undefined
-                        ? {
-                            onClick: () => change(),
-                            label: sources.enabled
-                              ? S.clear
-                              : param.defaultValue
-                                ? msg.common.restoreDefault
-                                : P.reset,
-                          }
-                        : undefined
+                      override === undefined
+                        ? undefined
+                        : { onClick: () => change(), label: resetLabel }
                     }
                   />
                 )
               })}
             </div>
           )}
-          {!!submitMutation.error &&
-            !sources.error &&
-            (submitMutation.error instanceof HostStackRejectedError ? (
-              <HostActionNotice
-                env={env}
-                permissions={permissions}
-                type="error"
-                title={submitMutation.error.message}
-                body={O.notAcceptedGuide}
-                version={template?.version}
-              />
-            ) : (
-              <Notice type="error">{parameterError(submitMutation.error)}</Notice>
-            ))}
+          {!!submitMutation.error && !sources.error && (
+            <Notice type="error">{parameterError(submitMutation.error)}</Notice>
+          )}
         </div>
       </FormLock>
     </FormPage>

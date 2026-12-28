@@ -38,13 +38,11 @@ const grants = ['deploy.template:read', 'deploy.template:write', 'env.settings:r
 const rule = {
   id: 'a',
   name: '演示规则',
-  appId: 'app',
   httpsPrefix: 'https://demo.invalid/fixture',
   authType: 'none',
   hasCredentials: false,
 }
 const base = {
-  execMachine: 'local',
   apiType: 'POST',
   apiUrl: rule.httpsPrefix,
   ruleId: 'a',
@@ -55,7 +53,6 @@ const base = {
   header: [{ key: 'X-Mode', value: 'demo' }],
 }
 const keys = [
-  'execMachine',
   'apiUrl',
   'apiType',
   'ruleId',
@@ -313,16 +310,15 @@ it('规则缺少认证配置，其他规则可用也不允许打开正文', asyn
   expect(writes).toHaveLength(0)
 })
 
-it('提交被拒仅显示本地提示，重新打开保留原始文字', async () => {
+it('服务端拒绝时写出它的原因，重新打开还是原来的文字', async () => {
   const { writes } = await mount({}, { reject: true })
   await click(J.open)
   await type(text)
   await click(J.apply)
   await save()
-  await screen.findAllByText(L.badBody)
+  await screen.findAllByText(marker)
   await click(J.edit)
   expect((await editor()).value).toBe(text)
-  expect(document.body.innerHTML.includes(marker)).toBe(false)
   expect(writes).toHaveLength(1)
 })
 
@@ -331,7 +327,7 @@ it.each([{ component: true }, { perms: grants.slice(0, 2) }, { readOnly: true }]
   async (options) => {
     const { calls, writes } = await mount({ body: '{"x":"' + marker + '"}' }, options)
     await screen.findAllByText(
-      options.component ? L.legacy : options.readOnly ? L.readonly : L.denied,
+      options.component ? L.invalid : options.readOnly ? L.readonly : L.denied,
     )
     expect(screen.queryByText(J.edit)).toBeNull()
     expect(document.body.innerHTML.includes(marker)).toBe(false)

@@ -1,4 +1,5 @@
 // 运行组详情抽屉（页面设计「运行分组」）：版本下拉、所选版本的编排图和版本表。历史版本只读，可以在“启动执行”里选它。
+import type { RunGroupVersionRow } from '@/api/schema'
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
@@ -6,7 +7,8 @@ import { formatActorName } from '@/lib/format'
 import type { RunGroup } from '../api'
 import { StoredGroup } from '../versions/GroupVersions'
 import V from '../versions/messages.json'
-import { useGroupAt, useGroupVersions, type GroupVersion } from './requests'
+import { GroupVersionSelect } from './GroupVersionSelect'
+import { useGroupAt, useGroupVersions } from './requests'
 import {
   Button,
   type Column,
@@ -17,7 +19,6 @@ import {
   Mono,
   Notice,
   Person,
-  Select,
   Tag,
   Time,
   TIME_WIDTH,
@@ -29,11 +30,8 @@ const C = T.groupVersionCols
 export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
   const versions = useGroupVersions(env, group.id)
   const [version, setVersion] = useState(group.version)
-  const history = !!version && version !== group.version
-  const at = useGroupAt(env, group.id, history ? version : undefined)
-  const members = history ? at.data?.members : group.members
-  const items = versions.data?.items ?? []
-  const columns: Column<GroupVersion>[] = [
+  const { history, members, query } = useGroupAt(env, group, version)
+  const columns: Column<RunGroupVersionRow>[] = [
     {
       key: 'version',
       title: C.version,
@@ -88,28 +86,17 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
   ]
   return (
     <div className="flex flex-col gap-4">
-      {items.length > 1 && (
-        <Select
-          aria-label={T.execVersion}
-          className="min-w-[10rem] max-w-[14rem] tabular-nums"
-          value={version}
-          onChange={setVersion}
-          options={items.map((v) => ({
-            value: v.version,
-            label: v.version + (v.current ? ' · ' + V.current : ''),
-          }))}
-        />
-      )}
+      <GroupVersionSelect list={versions} value={version} onChange={setVersion} />
       {history && <Notice>{T.groupHistory(version)}</Notice>}
-      {at.error ? (
-        <ErrorState error={at.error} onRetry={() => void at.refetch()} />
+      {query.error ? (
+        <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : members ? (
         <StoredGroup key={version} env={env} members={members} />
       ) : (
         <Loading />
       )}
       <FormSection>{T.groupVersions}</FormSection>
-      <DataTable<GroupVersion>
+      <DataTable<RunGroupVersionRow>
         variant="inset"
         columns={columns}
         data={versions.data?.items}

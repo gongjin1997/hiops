@@ -1,6 +1,6 @@
 // 应用部署纯辅助函数：堆栈名生成、批量参数解析、DAG 环检测、事件转日志行（零 UI 依赖）。
+import type { Target } from '@/api/schema'
 import type { LogLine } from '@/domain/Log/LogViewer'
-import type { ExecTarget } from './api'
 
 /** 生成默认堆栈名称 job-YYYYMMDD-HHmmss（不调用 toISOString，符合 R5）。 */
 export function generateStackName(now: Date = new Date()): string {
@@ -82,7 +82,7 @@ function intInRange(value: unknown, min: number, max: number): number | undefine
 }
 
 // 与节点回执校验一致，取消、未确认和自相矛盾的回执均不推断退出码。
-function scriptExitCode({ status, output }: Pick<ExecTarget, 'status' | 'output'>) {
+function scriptExitCode({ status, output }: Pick<Target, 'status' | 'output'>) {
   if (!output || (output.canceled !== undefined && output.canceled !== false)) return
   if (status === 'succeeded' && output.success === true && output.exitCode === 0) return 0
   if (status === 'failed' && output.success === false) return intInRange(output.exitCode, 1, 255)
@@ -90,7 +90,7 @@ function scriptExitCode({ status, output }: Pick<ExecTarget, 'status' | 'output'
 
 /** 仅从执行目标的 output / receipt 中按白名单提取可核验摘要、路径、HTTP 状态码与可信退出码，不展开任意原始正文。 */
 export function readTargetReadback(
-  target: Pick<ExecTarget, 'status' | 'output' | 'receipt'>,
+  target: Pick<Target, 'status' | 'output' | 'receipt'>,
   executorType?: string,
 ): TargetReadback {
   const out = target.output && typeof target.output === 'object' ? target.output : undefined

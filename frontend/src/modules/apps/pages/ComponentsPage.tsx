@@ -1,5 +1,5 @@
 // 组件模板（页面设计「组件模板」）。维护组件与将它展开到模板是两项独立权限。
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
 import { Plus } from 'lucide-react'
 import { saveFile } from '@/lib/download'
@@ -8,9 +8,10 @@ import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
-import { useListState } from '@/lib/list'
+import { useLastPage, useListState } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
+import { readArchive } from '../exportFile'
 import { appsKeys, deleteComponent, exportComponent, importComponent, useComponents } from '../api'
 import { ComponentDetails, ComponentEditor } from '../sections/ComponentEditor'
 import { ComponentPicker } from '../sections/ComponentPicker'
@@ -48,6 +49,7 @@ function Components({ env }: { env: string }) {
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
   const query = useComponents(env, { q: list.q, page: list.page, pageSize: list.pageSize })
+  useLastPage(list, query.data?.total)
   const del = useAction((row: ComponentRecord) => deleteComponent(env, row), {
     invalidate: [appsKeys.components(env)],
     success: C.removed,
@@ -56,12 +58,6 @@ function Components({ env }: { env: string }) {
   const download = useAction(async (row: ComponentRecord) => {
     saveFile(await exportComponent(env, row.id), `${row.code || row.name}-v${row.revision}.json`)
   })
-
-  useEffect(() => {
-    if (query.data && !query.isFetching && list.page > 1 && !query.data.items.length) {
-      list.setPage(Math.max(1, Math.ceil(query.data.total / list.pageSize)))
-    }
-  }, [list, query.data, query.isFetching])
 
   if (editor && canWrite)
     return <ComponentEditor env={env} {...editor} close={() => setEditor(undefined)} />
@@ -86,11 +82,7 @@ function Components({ env }: { env: string }) {
       key: 'state',
       title: C.state,
       width: 104,
-      render: (_, r) => (
-        <span title={r.disabledReason}>
-          <Tag>{r.disabled ? T.disabled : T.enabled}</Tag>
-        </span>
-      ),
+      render: (_, r) => <Tag>{r.disabled ? T.disabled : T.enabled}</Tag>,
     },
     {
       key: 'by',
@@ -109,35 +101,32 @@ function Components({ env }: { env: string }) {
       key: 'ops',
       title: C.cols.actions,
       width: canWrite ? 160 : 96,
-      render: (_, row) => {
-        const writable = canWrite && !row.readOnly
-        return (
-          <RowActions
-            actions={[
-              writable && { key: 'edit', label: T.edit, onClick: () => setEditor({ id: row.id }) },
-              writable && {
-                key: 'copy',
-                label: T.copy,
-                onClick: () => setEditor({ id: row.id, copy: true }),
-              },
-              { key: 'export', label: T.export, onClick: () => download.mutate(row) },
-              writable && {
-                key: 'delete',
-                label: C.remove,
-                danger: true,
-                onClick: () =>
-                  void confirm({
-                    title: C.removeTitle(row.name),
-                    content: C.removeBody,
-                    okText: C.remove,
-                    danger: true,
-                    onOk: () => del.mutateAsync(row),
-                  }),
-              },
-            ]}
-          />
-        )
-      },
+      render: (_, row) => (
+        <RowActions
+          actions={[
+            canWrite && { key: 'edit', label: T.edit, onClick: () => setEditor({ id: row.id }) },
+            canWrite && {
+              key: 'copy',
+              label: T.copy,
+              onClick: () => setEditor({ id: row.id, copy: true }),
+            },
+            { key: 'export', label: T.export, onClick: () => download.mutate(row) },
+            canWrite && {
+              key: 'delete',
+              label: C.remove,
+              danger: true,
+              onClick: () =>
+                void confirm({
+                  title: C.removeTitle(row.name),
+                  content: C.removeBody,
+                  okText: C.remove,
+                  danger: true,
+                  onOk: () => del.mutateAsync(row),
+                }),
+            },
+          ]}
+        />
+      ),
     },
   ]
 
@@ -197,29 +186,11 @@ function Components({ env }: { env: string }) {
 
 function ImportDialog({ env, close }: { env: string; close: () => void }) {
   const [file, setFile] = useState<File>()
-  const active = useRef(false)
-  useEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
   const upload = useAction(
     async () => {
-      if (!file || file.size > 8 << 20) throw new Error(C.invalidFile)
-      let archive: ComponentArchive
-      try {
-        archive = JSON.parse(await file.text())
-      } catch {
-        throw new Error(C.invalidFile)
-      }
-      if (
-        !active.current ||
-        archive?.formatVersion !== 1 ||
-        !Array.isArray(archive.component?.steps)
-      )
-        throw new Error(C.invalidFile)
-      return importComponent(env, archive)
+      if (!file) throw new Error(C.invalidFile)
+      const { component } = await readArchive<ComponentArchive>(file, 'component', C.invalidFile)
+      return importComponent(env, { formatVersion: 1, component })
     },
     {
       errorToast: false,

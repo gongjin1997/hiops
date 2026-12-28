@@ -28,15 +28,12 @@ import (
 type b1Map = map[string]any
 
 type b1OpsView struct {
-	StackID                   string                     `json:"stackId"`
-	BindingState              string                     `json:"bindingState"`
-	CheckBinding              string                     `json:"checkBinding"`
-	CommandBinding            string                     `json:"commandBinding"`
-	CommandExecutionAvailable bool                       `json:"commandExecutionAvailable"`
-	CommandUnavailableReason  string                     `json:"commandUnavailableReason"`
-	CommandTargets            []stack.CommandTarget      `json:"commandTargets"`
-	Members                   []stack.CheckMember        `json:"members"`
-	Commands                  []contract.StackOpsCommand `json:"commands"`
+	StackID           string                     `json:"stackId"`
+	CheckBinding      string                     `json:"checkBinding"`
+	CommandBinding    string                     `json:"commandBinding"`
+	UnavailableReason string                     `json:"unavailableReason"`
+	Members           []stack.CheckMember        `json:"members"`
+	Commands          []contract.StackOpsCommand `json:"commands"`
 }
 
 func b1ExecSQL(t *testing.T, db *sql.DB, query string, args ...any) {
@@ -314,7 +311,7 @@ func b1DrainAdvance(t *testing.T, h *sampleproduct.ClusterHarness, runID string)
 
 // TestSP608DB1ModernWholeStackCommandDualRealAgentsPostgres independently verifies S-P608D-B1
 // end-to-end on isolated PG16 with TWO real hiops-agent OS processes:
-//   - GET ops returns independent commandBinding & commandTargets[{memberId,hostName,channel}] unaffected by checkBinding updates
+//   - GET ops returns independent commandBinding & members[{memberId,hostName,channel}] unaffected by checkBinding updates
 //   - POST run enforces strict payload (expectedBinding + optional confirmEnvironment only), rejects missing/drifted binding (409),
 //     rejects client target/param overrides (400), rejects sensitive/per-host placeholders (422), and enforces production confirmEnvironment (422)
 //   - Dual real agents return different verifiable exitCodes (node-1: success exitCode=0, node-2: fail exitCode=42) accurately
@@ -403,10 +400,9 @@ esac
 		t.Fatalf("deploy stack status=%s, want succeeded", done.Status)
 	}
 
-	// 3. Configure template stack-ops with valid command, sensitive-ref command, per-host placeholder command, and 1 status check.
+	// 3. Configure template stack-ops with a valid command, two commands with refused references, and 1 status check.
 	saveOps := func(checks []b1Map) {
 		h.API(http.MethodPut, envBase+"/templates/"+tpl.ID+"/stack-ops?version="+tpl.Version, b1Map{
-			"templateVersion": tpl.Version,
 			"commands": []b1Map{
 				{
 					"commandName":    "dual-diff",
@@ -424,7 +420,7 @@ esac
 					"execUser":       execUser,
 					"timeoutSeconds": 60,
 					"paramMappings": map[string]string{
-						"OPS_TAG":   "${DB_SECRET}",
+						"OPS_TAG":   "${OPS_TAG}",
 						"STACK_REF": "${stackId}",
 					},
 				},
@@ -434,32 +430,36 @@ esac
 					"execUser":       execUser,
 					"timeoutSeconds": 60,
 					"paramMappings": map[string]string{
-						"OPS_TAG":   "${hostName}",
+						"OPS_TAG":   "${OPS_TAG}",
 						"STACK_REF": "${stackId}",
 					},
 				},
 			},
 			"statusChecks": checks,
 		}, http.StatusOK, nil)
+		// Saving refuses these references; running has to refuse them as well.
+		for name, ref := range map[string]string{"bad-secret": "${DB_SECRET}", "bad-perhost": "${hostName}"} {
+			b1ExecSQL(t, h.EnvDB(), `UPDATE deploy_template_stack_commands SET param_mappings=jsonb_set(param_mappings,'{OPS_TAG}',to_jsonb($2::text)) WHERE command_name=$1`, name, ref)
+		}
 	}
 	saveOps([]b1Map{{
 		"name": "proc-1", "checkType": "process", "timeoutSeconds": 10,
 		"config": b1Map{"processName": "hiops-agent"},
 	}})
 
-	// 4. GET ops: independent commandBinding & commandTargets, decoupled from statusChecks/checkBinding.
+	// 4. GET ops: independent commandBinding & members, decoupled from statusChecks/checkBinding.
 	var ops1 b1OpsView
 	h.API(http.MethodGet, envBase+"/stacks/"+st.ID+"/ops", nil, http.StatusOK, &ops1)
-	if ops1.BindingState != "verified" || !ops1.CommandExecutionAvailable || len(ops1.CommandBinding) != 64 || len(ops1.CheckBinding) != 64 {
+	if len(ops1.CommandBinding) != 64 || len(ops1.CheckBinding) != 64 {
 		t.Fatalf("unexpected ops view: %+v", ops1)
 	}
 	if ops1.CommandBinding == ops1.CheckBinding {
 		t.Fatal("commandBinding must be cryptographically independent from checkBinding")
 	}
-	if len(ops1.CommandTargets) != 2 || ops1.CommandTargets[0].HostName != hosts[0] || ops1.CommandTargets[1].HostName != hosts[1] ||
-		ops1.CommandTargets[0].MemberID == "" || ops1.CommandTargets[1].MemberID == "" ||
-		ops1.CommandTargets[0].MemberID == ops1.CommandTargets[1].MemberID {
-		t.Fatalf("unexpected commandTargets: %+v", ops1.CommandTargets)
+	if len(ops1.Members) != 2 || ops1.Members[0].HostName != hosts[0] || ops1.Members[1].HostName != hosts[1] ||
+		ops1.Members[0].MemberID == "" || ops1.Members[1].MemberID == "" ||
+		ops1.Members[0].MemberID == ops1.Members[1].MemberID {
+		t.Fatalf("unexpected members: %+v", ops1.Members)
 	}
 
 	// Adding a second status check MUST change checkBinding while keeping commandBinding identical.
@@ -481,9 +481,8 @@ esac
 	// 5. Strict request guards: client override fields -> 400; missing/drifted binding -> 409; sensitive/per-host param -> 422.
 	for _, badBody := range []b1Map{
 		{"expectedBinding": ops2.CommandBinding, "hostName": hosts[0]},
-		{"expectedBinding": ops2.CommandBinding, "memberId": ops2.CommandTargets[0].MemberID},
+		{"expectedBinding": ops2.CommandBinding, "memberId": ops2.Members[0].MemberID},
 		{"expectedBinding": ops2.CommandBinding, "parameters": map[string]string{"OPS_TAG": "override"}},
-		{"expectedBinding": "not-64-hex"},
 	} {
 		code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodPost, runPath, badBody, nil))
 		if code != http.StatusBadRequest {
@@ -492,6 +491,7 @@ esac
 	}
 	for _, badBindingBody := range []any{
 		b1Map{},
+		b1Map{"expectedBinding": "short"},
 		b1Map{"expectedBinding": strings.Repeat("a", 64)},
 		b1Map{"expectedBinding": ops2.CheckBinding}, // checkBinding cannot substitute for commandBinding!
 	} {
@@ -518,8 +518,8 @@ esac
 	}
 	receiptByHost := map[string]stackops.StackCommandReceipt{}
 	for i, rc := range runResp.Receipts {
-		if rc.JobID != runResp.JobID || rc.MemberID != ops2.CommandTargets[i].MemberID ||
-			rc.HostName != ops2.CommandTargets[i].HostName || rc.Status != "queued" || rc.TargetID == "" {
+		if rc.JobID != runResp.JobID || rc.MemberID != ops2.Members[i].MemberID ||
+			rc.HostName != ops2.Members[i].HostName || rc.Status != "queued" || rc.TargetID == "" {
 			t.Fatalf("unexpected receipt[%d]: %+v", i, rc)
 		}
 		receiptByHost[rc.HostName] = rc
@@ -678,9 +678,8 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		}
 		var saved contract.StackOpsConfig
 		h.API(http.MethodPut, envBase+"/templates/"+tpl.ID+"/stack-ops?version="+tpl.Version, b1Map{
-			"templateVersion": tpl.Version,
-			"commands":        cmds,
-			"statusChecks":    checks,
+			"commands":     cmds,
+			"statusChecks": checks,
 		}, http.StatusOK, &saved)
 		for _, c := range saved.Commands {
 			switch c.CommandName {
@@ -697,7 +696,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 
 	var opsView b1OpsView
 	h.API(http.MethodGet, envBase+"/stacks/"+stack1.ID+"/ops", nil, http.StatusOK, &opsView)
-	if !opsView.CommandExecutionAvailable || len(opsView.CommandBinding) != 64 || len(opsView.CommandTargets) != 2 {
+	if len(opsView.CommandBinding) != 64 || len(opsView.Members) != 2 {
 		t.Fatalf("unexpected stack1 ops view: %+v", opsView)
 	}
 
@@ -875,7 +874,7 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 	b1ExecSQL(t, h.DB, `UPDATE node_agents SET retired_at=now() WHERE environment_id=$1 AND id='node-b'`, h.EnvID)
 	var opsRetired b1OpsView
 	h.API(http.MethodGet, envBase+"/stacks/"+stack1.ID+"/ops", nil, http.StatusOK, &opsRetired)
-	if opsRetired.CommandExecutionAvailable || opsRetired.CommandBinding != "" || len(opsRetired.CommandTargets) != 0 || opsRetired.CommandUnavailableReason == "" {
+	if opsRetired.CommandBinding != "" || len(opsRetired.Members) != 0 || opsRetired.UnavailableReason == "" {
 		t.Fatalf("retired member must disable command execution: %+v", opsRetired)
 	}
 	if code, _, _ := b1ReadRaw(t, h.DoRaw(http.MethodPost, run1Path, b1Map{"expectedBinding": opsView.CommandBinding}, nil)); code != http.StatusConflict {
@@ -955,8 +954,8 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 		stack2.ExecutionRunID, h.EnvID)
 	var opsMixed b1OpsView
 	h.API(http.MethodGet, envBase+"/stacks/"+stack2.ID+"/ops", nil, http.StatusOK, &opsMixed)
-	if opsMixed.CommandExecutionAvailable || opsMixed.CommandBinding != "" || len(opsMixed.CommandTargets) != 0 ||
-		!strings.Contains(opsMixed.CommandUnavailableReason, "hiops-agent") {
+	if opsMixed.CommandBinding != "" || len(opsMixed.Members) != 0 ||
+		!strings.Contains(opsMixed.UnavailableReason, "hiops-agent") {
 		t.Fatalf("a member without a verified agent must disable the whole-group command: %+v", opsMixed)
 	}
 	beforeMixed := b1OpsJobCounts(t, envDB)

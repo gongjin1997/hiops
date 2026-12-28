@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/configupdate"
@@ -30,7 +29,7 @@ type stepAvailability struct {
 const noOnlineAgentReason = "本环境还没有在线的 hiops-agent"
 
 func listedStep(d execution.ExecutorDescriptor) bool {
-	return d.Implemented && !d.Deprecated && !d.InternalOnly
+	return d.Implemented && !d.InternalOnly
 }
 
 func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB, appID string) (*stepAvailability, error) {
@@ -173,7 +172,7 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 	d, listed := a.byType[typ]
 	switch {
 	case typ == "":
-		fields.Add(path+".type", label+" 缺少步骤类型，请先按统一步骤格式适配旧模板")
+		fields.Add(path+".type", label+" 缺少步骤类型，请从步骤库选择")
 	case !listed:
 		if reason := conditionalStepReason(typ, a.supported[typ]); reason != "" {
 			fields.Add(path+".type", label+" "+reason)
@@ -181,22 +180,9 @@ func (a *stepAvailability) checkStep(fields *httpx.FieldErrors, member, index in
 			fields.Add(path+".type", label+" 的步骤类型已停用或不支持部署，请替换为步骤库中的可用类型")
 		}
 	case typ == "sqlTool":
-		if !legacyDatabaseStep(input) {
-			checkDatabaseStep(fields, path+".config", label, input, a.databases)
-		}
+		checkDatabaseStep(fields, path+".config", label, input, a.databases)
 	case !d.Available:
 		fields.Add(path+".type", fmt.Sprintf("%s（%s）%s，请前往 %s 配置", label, d.DisplayName, d.UnavailableReason, d.FixPath))
-	}
-	if typ == "containerDeploy" {
-		// The container executor accepts an explicit environment override.
-		var config struct {
-			EnvID string `json:"envId"`
-		}
-		err := json.Unmarshal(input, &config)
-		target := strings.TrimSpace(config.EnvID)
-		if err != nil || (target != "" && target != a.envID) {
-			fields.Add(path+".config.envId", label+" 的容器部署环境必须与当前环境一致，请清空此字段或选择当前环境")
-		}
 	}
 }
 

@@ -1,0 +1,55 @@
+import type { DistributionFile, SoftwareFileCandidates } from '@/api/schema'
+
+import { msg } from '@/i18n'
+import { envApi } from '@/lib/env'
+import { formatBytes } from '@/lib/format'
+import { api } from '@/lib/request/client'
+import { fieldError, repositoryDigest, repositoryId, text } from '../stepInputs'
+import type { SourceProps } from './props'
+import L from './messages.json'
+import { Field, RemoteSelect } from '@/kit'
+
+/** 文件分发的来源：软件仓库里的一个文件，步骤里只存编号和摘要。 */
+export function RepositoryFile({ env, config, issues, readOnly, update }: SourceProps) {
+  const id = text(config[repositoryId])
+  const digest = text(config[repositoryDigest])
+  const error = fieldError(issues, 'file-source')
+  return (
+    <Field
+      label={L.file}
+      required
+      data-field="file-source"
+      error={error}
+      help={digest ? L.sha + ' ' + digest : L.fileHint}
+    >
+      <RemoteSelect<DistributionFile & { description: string }>
+        aria-label={L.file}
+        aria-invalid={!!error}
+        placeholder={L.fileSearch}
+        clearable={false}
+        disabled={readOnly}
+        queryKey={[env, 'apps', 'software-files']}
+        fetchPage={async (q, cursor, signal) => {
+          const page = await api.get<SoftwareFileCandidates>(
+            envApi(env, '/deploy/software-files/candidates'),
+            { query: { q, limit: 20, cursor }, signal },
+          )
+          return {
+            ...page,
+            items: page.items.map((file) => ({
+              ...file,
+              description: [file.software, file.version, formatBytes(file.sizeBytes), file.id]
+                .filter(Boolean)
+                .join(msg.common.titleSep),
+            })),
+          }
+        }}
+        emptyHint={L.fileEmpty}
+        value={id || undefined}
+        onChange={(_, file) => {
+          if (file) update({ ...config, [repositoryId]: file.id, [repositoryDigest]: file.sha256 })
+        }}
+      />
+    </Field>
+  )
+}

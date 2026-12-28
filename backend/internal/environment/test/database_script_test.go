@@ -12,7 +12,6 @@ import (
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
-	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -105,8 +104,8 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	databaseRequest(t, h, "PUT", path+"/"+d.ID, in, 200, nil)
 	expectField("PUT", base+"/templates/"+saved.ID, tpl, ref)
 	expectField("POST", base+"/templates/"+saved.ID+"/save-as", map[string]any{}, ref)
-	expectField("POST", base+"/templates/import", map[string]any{"template": tpl}, ref)
-	expectField("POST", base+"/components", tpl, ref)
+	expectField("POST", base+"/templates/import", map[string]any{"formatVersion": 1, "template": tpl}, ref)
+	expectField("POST", base+"/components", deployapi.ComponentInput{Name: "脚本", Code: "d26-sql", Steps: tpl.Steps}, ref)
 	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
 	expectField("POST", base+"/run-groups/"+g.ID+"/execute", nil, "members[0]."+ref)
 	// Dispatch a previously admitted step after the registration was renamed.
@@ -130,10 +129,10 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	t.Log("authenticated deployment, exact environment, inline twice, kit file once, group, five save paths, stale stack and group 422, stale dispatch failed")
 }
 
-func TestD26LegacyAndRetryPostgres(t *testing.T) {
+func TestD26RetryRechecksConnectionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
-	in, schema := localConnection(t, h, "样例连接")
+	in, _ := localConnection(t, h, "样例连接")
 	path := connectionPath(h.EnvID)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	var d dbconn.DatabaseConnectionDetail
@@ -153,26 +152,7 @@ func TestD26LegacyAndRetryPostgres(t *testing.T) {
 	in.Password = ""
 	databaseRequest(t, h, "PUT", path+"/"+d.ID, in, 200, nil)
 	databaseRequest(t, h, "POST", base+"/stacks/"+st.ID+"/actions/retry", map[string]any{}, 422, nil)
-	// A pre-existing inline template retains its old dispatch path. No
-	// registration is inferred, and this is never accepted as a new write.
-	jdbc, usr, pw, legacySchema := h.PGTargetSchema()
-	old := deployapi.TemplateRecord{ID: store.UID(), Name: "旧模板", Steps: []deployapi.TemplateStep{{Key: "old", Type: "sqlTool", Config: map[string]any{"connectionUrl": jdbc, "username": usr, "password": pw, "sqlContent": "CREATE TABLE d26_legacy(n int)"}}}}
-	data, _ := json.Marshal(old)
-	if _, err := h.EnvDB().Exec(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`, old.ID, data); err != nil {
-		t.Fatal(err)
-	}
-	// Avoid printing or exporting the legacy payload.
-	resp := h.DoRaw("POST", base+"/stacks", map[string]any{"templateId": old.ID}, nil)
-	defer resp.Body.Close()
-	var oldStack deployapi.StackRecord
-	if resp.StatusCode != 202 || json.NewDecoder(resp.Body).Decode(&oldStack) != nil || oldStack.Status != execution.StatusSucceeded {
-		t.Fatal("legacy dispatch", resp.StatusCode, oldStack.Status)
-	}
-	var good bool
-	if err := h.DB.QueryRow("SELECT to_regclass($1) IS NOT NULL AND to_regclass($2) IS NULL", legacySchema+".d26_legacy", schema+".d26_legacy").Scan(&good); err != nil || !good {
-		t.Fatal("legacy target changed")
-	}
-	t.Log("outbound denial sanitized, retry after rename 422, stored legacy template executed on its own isolated target")
+	t.Log("outbound denial sanitized, retry after rename 422")
 }
 
 func TestD26OpenAPI(t *testing.T) {

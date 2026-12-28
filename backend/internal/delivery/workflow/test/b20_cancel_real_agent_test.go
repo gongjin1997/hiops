@@ -1152,6 +1152,7 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 	sqlScript := "CREATE TABLE IF NOT EXISTS b20_mid_sql_ok (id int PRIMARY KEY, note text NOT NULL);\nINSERT INTO b20_mid_sql_ok(id, note) VALUES (42, 'committed-before-stop') ON CONFLICT DO NOTHING;\n"
 	rel := writeManifestFixture(t, h.KitRoot, "b20-sql/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b20-sql-sync",
 		"name":          "B20 同步 SQL 提交竞态测试",
 		"version":       "1.0.0",
@@ -1159,7 +1160,7 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-sync-svc", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sqlScript), "size": len(sqlScript)},
 		},
 		"services": []map[string]any{
-			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-sync-svc", "app": "b20-sql-sync", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "connection": "db", "sqlVersion": "b20-sql-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{},
 	}, map[string]string{"/init.sql": sqlScript})

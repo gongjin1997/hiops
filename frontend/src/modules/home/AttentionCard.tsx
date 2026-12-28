@@ -36,8 +36,6 @@ import {
 const LEAD: Partial<Record<string, string>> = {
   warning: 'text-warning',
   error: 'text-destructive',
-  processing: 'text-info',
-  success: 'text-success',
 }
 const H = msg.home.attention
 

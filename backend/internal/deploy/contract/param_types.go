@@ -5,34 +5,12 @@ import (
 	"strings"
 )
 
+// The three template parameter types.
 const (
-	// ParamTypeString is the canonical text parameter type across deploy templates.
 	ParamTypeString = "string"
-	// ParamTypeHosts is the legacy deploy-engine host-list parameter type.
-	ParamTypeHosts = "hosts"
-	// ParamTypeBoolean is the legacy deploy-engine boolean parameter type.
-	ParamTypeBoolean = "boolean"
-	// ParamTypeAPIHost is the canonical /api/v1 template host parameter type.
-	ParamTypeAPIHost = "host"
-	// ParamTypeAPIBool is the canonical /api/v1 template boolean parameter type.
-	ParamTypeAPIBool = "bool"
+	ParamTypeHost   = "host"
+	ParamTypeBool   = "bool"
 )
-
-// NormalizeAPIParamType normalizes a template parameter type into the canonical
-// /api/v1 vocabulary ("string", "host", "bool"). An empty string defaults to
-// "string" for compatibility with historical templates.
-func NormalizeAPIParamType(raw string) (string, bool) {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", ParamTypeString:
-		return ParamTypeString, true
-	case ParamTypeAPIHost, ParamTypeHosts:
-		return ParamTypeAPIHost, true
-	case ParamTypeAPIBool, ParamTypeBoolean:
-		return ParamTypeAPIBool, true
-	default:
-		return "", false
-	}
-}
 
 // ParseStrictBoolValue parses a boolean template parameter value while strictly
 // distinguishing unprovided (nil or empty string) from explicit false.
@@ -45,126 +23,64 @@ func ParseStrictBoolValue(raw any) (val bool, provided bool, ok bool) {
 	case bool:
 		return v, true, true
 	case string:
-		trimmed := strings.TrimSpace(v)
-		switch trimmed {
+		switch strings.TrimSpace(v) {
 		case "":
 			return false, false, true
 		case "true":
 			return true, true, true
 		case "false":
 			return false, true, true
-		default:
-			return false, true, false
 		}
-	default:
-		return false, true, false
-	}
-}
-
-// ParseStrictBoolJSON parses a raw JSON value for a boolean template parameter,
-// strictly distinguishing omitted/null/empty-string from explicit false.
-func ParseStrictBoolJSON(raw json.RawMessage) (val bool, provided bool, ok bool) {
-	trimmed := strings.TrimSpace(string(raw))
-	switch trimmed {
-	case "", "null":
-		return false, false, true
-	case "true":
-		return true, true, true
-	case "false":
-		return false, true, true
-	}
-	if len(trimmed) >= 2 && trimmed[0] == '"' {
-		var s string
-		if err := json.Unmarshal(raw, &s); err != nil {
-			return false, true, false
-		}
-		return ParseStrictBoolValue(s)
 	}
 	return false, true, false
 }
 
-// FormatHostParamValue formats a host parameter value (comma-separated string or
-// legacy host-object slice) into a normalized comma-separated hostName string.
+// ParseStrictBoolJSON parses a raw JSON boolean parameter value (or JSON string)
+// strictly distinguishing omitted/null/empty-string from explicit false.
+func ParseStrictBoolJSON(raw json.RawMessage) (val bool, provided bool, ok bool) {
+	if len(raw) == 0 {
+		return false, false, true
+	}
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return false, true, false
+	}
+	return ParseStrictBoolValue(v)
+}
+
+// FormatHostParamValue turns a host selection, either a list of names or one
+// comma-separated text, into comma-separated names.
 func FormatHostParamValue(raw any) (text string, provided bool, ok bool) {
+	var names []string
 	switch v := raw.(type) {
 	case nil:
 		return "", false, true
 	case string:
-		trimmed := strings.TrimSpace(v)
-		if trimmed == "" {
+		if strings.TrimSpace(v) == "" {
 			return "", false, true
 		}
-		if strings.HasPrefix(trimmed, "[") {
-			var decoded []any
-			if err := json.Unmarshal([]byte(trimmed), &decoded); err != nil {
-				return "", true, false
-			}
-			return formatHostSlice(decoded)
-		}
-		parts := strings.Split(trimmed, ",")
-		names := make([]string, 0, len(parts))
-		for _, part := range parts {
-			name := strings.TrimSpace(part)
-			if name == "" {
-				return "", true, false
-			}
-			names = append(names, name)
-		}
-		return strings.Join(names, ","), true, true
-	case []any:
-		return formatHostSlice(v)
-	case []Document:
-		items := make([]any, len(v))
-		for i, doc := range v {
-			items[i] = map[string]any(doc)
-		}
-		return formatHostSlice(items)
+		names = strings.Split(v, ",")
 	case []string:
-		if len(v) == 0 {
-			return "", false, true
-		}
-		names := make([]string, 0, len(v))
-		for _, part := range v {
-			name := strings.TrimSpace(part)
-			if name == "" {
+		names = v
+	case []any:
+		for _, item := range v {
+			name, isText := item.(string)
+			if !isText {
 				return "", true, false
 			}
 			names = append(names, name)
 		}
-		return strings.Join(names, ","), true, true
 	default:
 		return "", true, false
 	}
-}
-
-func formatHostSlice(items []any) (string, bool, bool) {
-	if len(items) == 0 {
+	if len(names) == 0 {
 		return "", false, true
 	}
-	names := make([]string, 0, len(items))
-	for _, item := range items {
-		switch elem := item.(type) {
-		case string:
-			name := strings.TrimSpace(elem)
-			if name == "" {
-				return "", true, false
-			}
-			names = append(names, name)
-		case map[string]any:
-			name := strings.TrimSpace(Document(elem).String("hostName"))
-			if name == "" {
-				return "", true, false
-			}
-			names = append(names, name)
-		case Document:
-			name := strings.TrimSpace(elem.String("hostName"))
-			if name == "" {
-				return "", true, false
-			}
-			names = append(names, name)
-		default:
+	out := make([]string, len(names))
+	for i, name := range names {
+		if out[i] = strings.TrimSpace(name); out[i] == "" {
 			return "", true, false
 		}
 	}
-	return strings.Join(names, ","), true, true
+	return strings.Join(out, ","), true, true
 }

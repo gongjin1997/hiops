@@ -13,7 +13,6 @@ import (
 
 	"hiops/internal/app"
 	deployapi "hiops/internal/deploy/api"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
@@ -58,20 +57,10 @@ func componentIssue(t *testing.T, h *sampleproduct.ClusterHarness, method, path 
 	}
 }
 
-func seedComponent(t *testing.T, db *sql.DB, family, id string, doc stepMap) {
-	t.Helper()
-	raw, err := json.Marshal(doc)
-	if err != nil {
-		t.Fatal(err)
-	}
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES($1,$2,$3::jsonb)`, family, id, raw)
-}
-
 func componentSnapshot(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var result string
-	if err := db.QueryRow(`SELECT md5(coalesce(string_agg(family||id||payload::text,',' ORDER BY family,id),''))
- FROM deploy_templates WHERE family IN ('dp_component_t','ops_component_template_t')`).Scan(&result); err != nil {
+	if err := db.QueryRow(`SELECT md5(coalesce(string_agg(c::text,',' ORDER BY id),'')) FROM deploy_components c`).Scan(&result); err != nil {
 		t.Fatal(err)
 	}
 	return result
@@ -86,14 +75,8 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	var c, replay deployapi.ComponentRecord
 	raw := componentReply(t, h, "POST", base, candidate, 201, &c, key)
 	again := componentReply(t, h, "POST", base, candidate, 201, &replay, key)
-	if !bytes.Equal(raw, again) || replay.ID != c.ID || c.Revision != 1 || c.ID == "" || c.Name != "双步" || c.Code != "A_100%" || c.StepCount != 2 || !c.Insertable || c.UpdatedBy == "" || c.UpdatedAt == "" {
+	if !bytes.Equal(raw, again) || replay.ID != c.ID || c.Revision != 1 || c.ID == "" || c.Name != "双步" || c.Code != "A_100%" || c.StepCount != 2 || c.Disabled || c.UpdatedBy == "" || c.UpdatedAt == "" {
 		t.Fatal("create or replay mismatch")
-	}
-	var correct bool
-	if err := db.QueryRow(`SELECT jsonb_typeof(payload->'steps')='array' AND payload->'steps'->1->>'stepType'='startStep'
- AND payload->'steps'->1->'dependsOn'->>0='a' AND NOT (payload ? 'content') AND NOT (payload->'steps'->0 ? 'config')
- FROM deploy_templates WHERE family='dp_component_t' AND id=$1`, c.ID).Scan(&correct); err != nil || !correct {
-		t.Fatal("missing flat step storage", err)
 	}
 	path := base + "/" + c.ID
 	componentIssue(t, h, "POST", base, exampleComponent("copy", c.Code), 409, "code")
@@ -109,13 +92,13 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 		value any
 	}{
 		{"name", "  "}, {"code", " "}, {"code", strings.Repeat("甲", 65)}, {"name", strings.Repeat("乙", 65)},
-		{"steps", []stepMap{}}, {"category", strings.Repeat("类", 65)}, {"disabled", "false"},
+		{"steps", []stepMap{}}, {"category", strings.Repeat("类", 65)},
 	} {
 		in := exampleComponent("try", "test")
 		in[tc.key] = tc.value
 		componentIssue(t, h, "POST", base, in, 422, tc.key)
 	}
-	missing := exampleComponent("legacy caller", "missing")
+	missing := exampleComponent("no code", "missing")
 	delete(missing, "code")
 	componentIssue(t, h, "POST", base, missing, 422, "code")
 	componentIssue(t, h, "POST", base, stepMap{"name": "empty", "code": "empty"}, 422, "steps")
@@ -129,7 +112,7 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 		t.Fatal("archive response")
 	}
 	resp.Body.Close()
-	if exported.FormatVersion != 1 || exported.Component.ID != c.ID || exported.Component.Steps[1].DependsOn[0] != "a" {
+	if exported.FormatVersion != 1 || exported.Component.Code != c.Code || exported.Component.Steps[1].DependsOn[0] != "a" {
 		t.Fatal("lost data in export")
 	}
 	componentIssue(t, h, "POST", base+"/import", exported, 409, "code")
@@ -160,12 +143,11 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	}
 	componentReply(t, h, "DELETE", path+"?revision=2", nil, 200, nil)
 	componentReply(t, h, "GET", path, nil, 404, nil)
-	// D61: the row stays under the deleted family, says who removed it when,
-	// and no longer holds its name or code.
-	var family, deletedBy, deletedAt string
-	if err := db.QueryRow(`SELECT family, coalesce(payload->>'deletedBy',''), coalesce(payload->>'deletedAt','') FROM deploy_templates WHERE id=$1`, c.ID).Scan(&family, &deletedBy, &deletedAt); err != nil ||
-		family != contract.DeletedComponentFamily || deletedBy != updated.UpdatedBy || deletedAt == "" {
-		t.Fatalf("soft delete family=%q by=%q at=%q err=%v", family, deletedBy, deletedAt, err)
+	// D61: the row stays, says who removed it when, and no longer holds its
+	// name or code.
+	var deletedBy string
+	if err := db.QueryRow(`SELECT deleted_by FROM deploy_components WHERE id=$1 AND deleted_at IS NOT NULL`, c.ID).Scan(&deletedBy); err != nil || deletedBy != updated.UpdatedBy {
+		t.Fatalf("soft delete by=%q err=%v", deletedBy, err)
 	}
 	componentReply(t, h, "GET", base, nil, 200, &list)
 	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != copied.ID {
@@ -180,115 +162,6 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	if err := db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND resource_id=$2 AND action LIKE 'deploy.component.%'`, h.EnvID, c.ID).Scan(&count); err != nil || count != 3 {
 		t.Fatalf("audit count=%d err=%v", count, err)
 	}
-	t.Log("array storage, idempotent replay, 64-character limits, conflict, field locations, file import/export, revision, pagination, soft delete frees name and code, three audit events")
-}
-
-func TestD26ComponentLegacyProtectionPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 0)
-	base := componentsPath(h.EnvID)
-	db := h.EnvDB()
-	const yamlSteps = "steps:\n  - stepType: startStep\n    stepName: prepare\n    key: a\n  - stepType: startStep\n    stepName: done\n    dependsOn: [a]\n    disable: false\n"
-	cases := []struct {
-		id, typ, kind, content string
-		count                  int
-	}{
-		{"shared", "通用", "YAML", yamlSteps, 2},
-		{"json-list", httpx.LegacyComponentType, "JSON", `[{"stepType":"startStep","stepName":"hello","disable":false}]`, 1},
-		{"single", "general", "JSON", `{"type":"startStep","name":"single"}`, 1},
-		{"broken", "general", "YAML", "steps: [\n", 0},
-		{"partial", "general", "JSON", `{"steps":[{"type":"startStep"},{"type":"unknown"}]}`, 0},
-		{"bad-config", "general", "JSON", `{"steps":[{"type":"sendFile","name":"incomplete"}]}`, 0},
-		{"other", "IAC", "JSON", `{"stepType":"startStep"}`, 0},
-		{"document", "通用", "YAML", "kind: ConfigMap\nmetadata: {}\n", 0},
-		{"many", "通用", "YAML", "stepType: startStep\n---\nstepType: startStep\n", 0},
-		{"alias", "通用", "YAML", "steps: [&first {stepType: startStep}, *first]", 0},
-		{"dup", "通用", "JSON", `{"stepType":"updateConfig","stepType":"startStep"}`, 0},
-		{"secret", "通用", "JSON", `{"stepType":"sqlTool","password":"fixture-sensitive"}`, 0},
-		{"escaped", "通用", "JSON", `{"stepType":"startStep","pass\u0077ord":"fixture-sensitive"}`, 0},
-	}
-	for _, x := range cases {
-		seedComponent(t, db, contract.ComponentTemplateFamily, x.id, stepMap{"id": x.id, "name": "old " + x.id, "code": "old-" + x.id, "type": x.typ, "contentType": x.kind, "content": x.content, "group": "group", "desc": "desc", "lastUpdatedBy": "prior"})
-	}
-	seedComponent(t, db, "dp_component_t", "shared", stepMap{"name": "prior array", "steps": []stepMap{{"type": "startStep", "name": "go"}}})
-	seedComponent(t, db, "dp_component_t", "foreign", stepMap{"name": "wrong owner", "appId": "different", "steps": []stepMap{{"type": "startStep"}}})
-	before := componentSnapshot(t, db)
-	var list deployapi.ComponentList
-	raw := componentReply(t, h, "GET", base, nil, 200, &list)
-	if list.Total != len(cases)+1 || bytes.Contains(raw, []byte("legacySource")) || bytes.Contains(raw, []byte("fixture-sensitive")) {
-		t.Fatal("legacy list scope or source exposed")
-	}
-	byCode := map[string]deployapi.ComponentRecord{}
-	for _, it := range list.Items {
-		byCode[it.Code] = it
-	}
-	for _, x := range cases {
-		old := byCode["old-"+x.id]
-		if old.ID == "" || old.ID == x.id || old.StepCount != x.count || old.Insertable != (x.count > 0) || old.Category != "group" || old.Description != "desc" || old.UpdatedBy != "prior" {
-			t.Fatalf("bad projection %s count=%d", x.id, old.StepCount)
-		}
-		path := base + "/" + old.ID
-		var detail deployapi.ComponentRecord
-		componentReply(t, h, "GET", path, nil, 200, &detail)
-		var archive deployapi.ComponentArchive
-		raw := componentReply(t, h, "GET", path+"/export", nil, 200, &archive)
-		if detail.LegacySource == nil || archive.Component.LegacySource == nil || detail.LegacySource.ContentType != x.kind || bytes.Contains(raw, []byte("fixture-sensitive")) {
-			t.Fatal("source or redaction", x.id)
-		}
-		if x.id == "secret" || x.id == "escaped" {
-			if !detail.LegacySource.Redacted || detail.LegacySource.Content != "" {
-				t.Fatal("legacy secret exposed")
-			}
-		} else if detail.LegacySource.Content != x.content || archive.Component.LegacySource.Content != x.content {
-			t.Fatal("original not preserved", x.id)
-		}
-		if x.count == 0 {
-			if !detail.Disabled || !detail.ReadOnly || detail.DisabledReason == "" || len(detail.Steps) > 0 {
-				t.Fatal("partial steps exposed", x.id)
-			}
-			body := exampleComponent("overwrite", "blocked")
-			body["revision"] = 1
-			componentIssue(t, h, "PUT", path, body, 409, "steps")
-			componentIssue(t, h, "DELETE", path, nil, 409, "steps")
-			componentIssue(t, h, "POST", path+"/expand", stepMap{"revision": 1}, 409, "steps")
-			componentIssue(t, h, "POST", base+"/import", archive, 409, "steps")
-		}
-	}
-	componentReply(t, h, "GET", base+"?usableOnly=true", nil, 200, &list)
-	if list.Total != 4 {
-		t.Fatalf("insertable total=%d", list.Total)
-	}
-	componentReply(t, h, "GET", base+"/foreign", nil, 404, nil)
-	if componentSnapshot(t, db) != before {
-		t.Fatal("legacy reads or failed requests changed originals")
-	}
-	old := byCode["old-shared"]
-	componentIssue(t, h, "POST", base, exampleComponent("duplicate", old.Code), 409, "code")
-	componentIssue(t, h, "POST", base, exampleComponent(old.Name, "other"), 409, "name")
-	old.Description = "converted"
-	var edited deployapi.ComponentRecord
-	componentReply(t, h, "PUT", base+"/"+old.ID, old, 200, &edited)
-	if edited.Revision != 2 || edited.LegacySource == nil || edited.LegacySource.Content != yamlSteps || edited.ID != old.ID {
-		t.Fatal("lost legacy source on edit")
-	}
-	var correct bool
-	if err := db.QueryRow(`SELECT payload->'originalPayload'->>'content'=$1 AND jsonb_array_length(payload->'steps')=2 AND NOT payload ? 'content' FROM deploy_templates WHERE family='ops_component_template_t' AND id='shared'`, yamlSteps).Scan(&correct); err != nil || !correct {
-		t.Fatal("first edit not persisted as steps", err)
-	}
-	native := byCode[""]
-	if native.ID != "shared" || native.Revision != 1 || native.ReadOnly {
-		t.Fatal("native identity or default revision")
-	}
-	native.Code = "filled"
-	componentReply(t, h, "PUT", base+"/shared", native, 200, &edited)
-	if edited.ID != "shared" || edited.Revision != 2 {
-		t.Fatal("missing code upgrade failed")
-	}
-	componentReply(t, h, "DELETE", base+"/shared", nil, 200, nil)
-	componentReply(t, h, "GET", base+"/"+old.ID, nil, 200, &edited)
-	if edited.Name != old.Name || edited.LegacySource.Content != yamlSteps {
-		t.Fatal("ID collision affected old source")
-	}
-	t.Log("native and old IDs disambiguated, 3 JSON/YAML conversions, 10 protected cases, all reads and blocked writes preserve originals, native missing-code edit and explicit legacy conversion")
 }
 
 func TestD26ComponentExpansionPostgres(t *testing.T) {
@@ -299,7 +172,7 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 	registerAvailabilityDatabase(t, h, h.EnvID)
 	in["steps"] = []stepMap{
 		{"type": "startStep", "key": "a", "name": "first"},
-		{"type": "script", "key": "b", "name": "disabled", "disable": true, "dependsOn": []string{"a"}, "config": stepMap{"note": "retained"}},
+		{"type": "script", "key": "b", "name": "disabled", "disable": true, "dependsOn": []string{"a"}, "config": stepMap{"scriptContent": "echo later"}},
 		{"type": "sqlTool", "key": "c", "name": "db", "dependsOn": []string{"b"}, "config": stepMap{"connectionRef": "本地测试库", "sqlContent": "SELECT 1", "forceExecute": false}},
 	}
 	var comp deployapi.ComponentRecord
@@ -335,6 +208,13 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 	in["disabled"] = true
 	componentReply(t, h, "PUT", path, in, 200, nil)
 	componentIssue(t, h, "POST", path+"/expand", stepMap{"revision": 2}, 409, "steps")
+	for query, want := range map[string]int{"": 1, "?usableOnly=false": 1, "?usableOnly=true": 0} {
+		var list deployapi.ComponentList
+		componentReply(t, h, "GET", base+query, nil, 200, &list)
+		if list.Total != want || len(list.Items) != want {
+			t.Fatalf("%q lists %d components, want %d", query, list.Total, want)
+		}
+	}
 	componentReply(t, h, "DELETE", path+"?revision=2", nil, 200, nil)
 	var archive json.RawMessage
 	componentReply(t, h, "GET", templates+"/"+tpl.ID+"/export", nil, 200, &archive)
@@ -350,7 +230,6 @@ func TestD26ComponentExpansionPostgres(t *testing.T) {
 			t.Fatal("snapshot or SQL input changed")
 		}
 	}
-	t.Log("two insertions preserve original keys a,b, isolate all 6 new keys and dependencies, retain disabled child and SQL provenance after edit, disable, deletion and template reimport")
 }
 
 func TestD26ComponentOpenAPI(t *testing.T) {
@@ -438,7 +317,6 @@ func TestD26ComponentPermissionsPostgres(t *testing.T) {
 	componentReply(t, &member, "GET", path, nil, 404, nil)
 	componentReply(t, &member, "POST", path+"/expand", stepMap{"revision": 2}, 404, nil)
 	componentReply(t, &member, "DELETE", path, nil, 404, nil)
-	t.Log("same codes in separate environments, other ID 404, anonymous 401, read list/detail/export 200, 5 rejected writes 403, operator update and expansion allowed, revocation 404")
 }
 
 func TestD26ComponentConcurrentWritesPostgres(t *testing.T) {
@@ -457,7 +335,7 @@ func TestD26ComponentConcurrentWritesPostgres(t *testing.T) {
 	}
 	x, y := both("POST", base, exampleComponent("one", "concurrent"), exampleComponent("two", "concurrent"))
 	var n int
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM deploy_templates WHERE family IN ('dp_component_t','ops_component_template_t') AND payload->>'code'='concurrent'`).Scan(&n); err != nil || n != 1 || min(x, y) != 201 || max(x, y) != 409 {
+	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM deploy_components WHERE code='concurrent'`).Scan(&n); err != nil || n != 1 || min(x, y) != 201 || max(x, y) != 409 {
 		t.Fatalf("two creates with one code: HTTP %d and %d, rows=%d err=%v", x, y, n, err)
 	}
 	var latest deployapi.ComponentRecord
@@ -488,7 +366,7 @@ func TestD26ComponentAuditRollbackAndBindingPostgres(t *testing.T) {
 	// A dangling reference must be repairable, but cannot be expanded.
 	var get deployapi.ComponentRecord
 	componentReply(t, h, "GET", path, nil, 200, &get)
-	if get.ReadOnly || get.StepCount != 1 {
+	if get.Disabled || get.StepCount != 1 {
 		t.Fatal("lost editable steps")
 	}
 	componentIssue(t, h, "POST", path+"/expand", stepMap{"revision": 1}, 422, "steps[0].config.connectionRef")
@@ -515,5 +393,4 @@ func TestD26ComponentAuditRollbackAndBindingPostgres(t *testing.T) {
 			t.Fatal("audit failure leaked or committed")
 		}
 	}
-	t.Log("stale SQL reference blocks edit/expand until repaired; audit failures return generic 500 and roll back all three mutations")
 }

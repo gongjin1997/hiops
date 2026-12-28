@@ -23,23 +23,8 @@ import (
 	"hiops/internal/keyring"
 )
 
-// checkStepWrites is shared by create, update, import, save-as and component
-// creation. Availability (e.g. live hosts) is still evaluated at deployment.
-func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) bool {
-	fields, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if len(fields) != 0 {
-		httpx.FailFields(w, fields)
-		return false
-	}
-	return true
-}
-
-// Inspection validates stored components without I/O against live script or
-// connection registries. Expanding or saving them revalidates those bindings.
+// stepWriteFields checks steps that are saved or copied into a template.
+// Availability (e.g. live hosts) is still evaluated at deployment.
 func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepContext) ([]httpx.FieldError, error) {
 	if len(steps) == 0 {
 		return nil, nil
@@ -47,6 +32,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	if s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return []httpx.FieldError{{Field: "steps", Message: "执行内核未初始化"}}, nil
 	}
+	fillStepKeys(steps)
 	c.ctx = r.Context()
 	known := map[string]bool{}
 	for _, d := range s.ExecutionService.Registry.List() {
@@ -58,33 +44,15 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(&fields, st, 0, i)
-		if st.legacyCustom() {
-			e.add("type", legacyCustomReason)
-			continue
-		}
 		e.common()
-		if repositorySource(st.Config) {
-			if st.Type != "sendFile" || (st.flat && !st.fromStore) {
-				e.config("repositoryFileId", "仓库文件只能写在文件分发步骤的 config 里")
-				continue
-			}
-			if !validRepositoryPair(e) {
-				continue
-			}
-		}
 		if c.component && st.SourceComponent != nil {
 			e.add("sourceComponent", "组件不能嵌套其他组件，请先移除来源引用")
 		}
-		st.Key = stepKey(*st, i)
 		if !known[st.Type] {
-			k := "type"
-			if st.flat {
-				k = "stepType"
-			}
 			if reason := conditionalStepReason(st.Type, false); reason != "" {
-				e.add(k, reason)
+				e.add("type", reason)
 			} else {
-				e.add(k, fmt.Sprintf("步骤类型 %q 为空、停用或尚未支持，请从步骤库重新选择", st.Type))
+				e.add("type", fmt.Sprintf("步骤类型 %q 为空、停用或尚未支持，请从步骤库重新选择", st.Type))
 			}
 			continue
 		}
@@ -105,7 +73,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		case execution.APICallType:
 			s.prepareAPI(r, e, c, c.definitions, "")
 		case "sqlTool":
-			if !c.inspect && databases == nil {
+			if databases == nil {
 				databases, err = databaseNames(c.ctx, s.ControlDB, env)
 				if err != nil {
 					return nil, err
@@ -113,21 +81,14 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			}
 			if st.checkSQLShape(st.Config, e) {
 				raw, _ := json.Marshal(st.Config)
-				prefix := e.path
-				if !st.flatErrors() {
-					prefix += ".config"
-				}
-				if c.inspect {
-					step.ParseDatabaseScript(raw, prefix, e.label, &fields)
-				} else {
-					checkDatabaseStep(&fields, prefix, e.label, raw, databases)
-				}
+				prefix := e.path + ".config"
+				checkDatabaseStep(&fields, prefix, e.label, raw, databases)
 			}
 		case "script", "sendFile":
 			if st.Disable {
 				continue
 			}
-			if !c.inspect && st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
+			if st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
 				c.db, c.app, err = s.OpenEnvDB(c.ctx, env)
 				if err != nil {
 					return nil, err
@@ -137,14 +98,12 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			if err != nil {
 				return nil, err
 			}
-		case "startStep":
-			startStepInput(e)
 		case "sleepStep":
 			if !st.Disable {
 				sleepStepInput(e)
 			}
 		case "containerDeploy":
-			containerStepInput(e, false)
+			containerStepInput(e)
 		}
 	}
 	checkStepKeys(&fields, steps, 0)
@@ -152,11 +111,8 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 }
 
 func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
-	// Additional connection fields are rejected by the D26 parser even in
-	// disabled steps. Validate scalar types here for precise field locations.
-	allowed := map[string]bool{}
+	// Validate scalar types here for precise field locations.
 	for _, f := range stepFields(st.Type) {
-		allowed[f.Key] = true
 		v, ok := cfg[f.Key]
 		if !ok {
 			continue
@@ -200,12 +156,6 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 			}
 		}
 	}
-	for key := range cfg {
-		if !allowed[key] {
-			e.config("connectionRef", "仅允许登记连接名称和数据库脚本字段")
-			return false
-		}
-	}
 	if path, _ := cfg["kittingFile"].(string); path != "" && !validKitPath(path) {
 		e.config("kittingFile", "齐套文件须为相对路径")
 		return false
@@ -220,15 +170,11 @@ func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (
 	if cfg == nil {
 		cfg = map[string]any{}
 	}
-	delete(cfg, "connectionUrl")
-	delete(cfg, "username")
-	delete(cfg, "password")
-	delete(cfg, "paramSnapshotId")
 	if rawRef, ok := cfg["connectionRef"].(string); ok {
 		if m := versionParamRefRegex.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
 			key := m[1]
 			for _, p := range c.groupDefs {
-				if p.Key == key && (p.Sensitive || p.rawSensitiveInvalid) {
+				if p.Key == key && p.Sensitive {
 					e.config("connectionRef", "数据库连接引用不能使用敏感模板参数")
 					return nil, false
 				}
@@ -240,7 +186,7 @@ func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (
 					break
 				}
 			}
-			if def == nil || def.Sensitive || def.rawSensitiveInvalid || def.Type != ParamTypeString {
+			if def == nil || def.Sensitive || def.Type != contract.ParamTypeString {
 				e.config("connectionRef", "数据库连接引用只能使用已声明的非敏感文本参数")
 				return nil, false
 			}
@@ -324,13 +270,13 @@ func (c stepContext) hostInput(e stepErrors) (json.RawMessage, error) {
 	return json.Marshal(out)
 }
 
-// Missing keys use the original template position, including disabled steps.
-// Only the execution graph adds the member prefix, after resolving local keys.
-func stepKey(st TemplateStep, index int) string {
-	if st.Key != "" {
-		return st.Key
+// fillStepKeys gives every step without a key one from its position.
+func fillStepKeys(steps []TemplateStep) {
+	for i := range steps {
+		if steps[i].Key == "" {
+			steps[i].Key = fmt.Sprintf("step-%d", i+1)
+		}
 	}
-	return fmt.Sprintf("step-%d", index+1)
 }
 
 // OpenEnds lists the steps no other step in specs depends on, in order: what a
@@ -356,8 +302,7 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(fields, st, member, i)
-		key := stepKey(*st, i)
-		if key != strings.TrimSpace(key) || seen[key] {
+		if st.Key != strings.TrimSpace(st.Key) || seen[st.Key] {
 			e.add("key", "步骤标识不能重复或含首尾空格")
 		}
 		deps := map[string]bool{}
@@ -367,7 +312,7 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 			}
 			deps[dep] = true
 		}
-		seen[key] = true
+		seen[st.Key] = true
 	}
 }
 
@@ -377,17 +322,14 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 // so far, so after parallel branches it waits for all of them (P-05), and in a
 // plain chain that is simply the previous enabled step.
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
+	// Templates that came with a product version are not checked when they are saved.
 	checkStepKeys(fields, tpl.Steps, member)
 	group := c.definitions
 	c.groupDefs = group
 	c.definitions = tpl.Parameters
 	c.run = true
 	c.env = a.envID
-	if tpl.ReadOnly && tpl.SourceVersionID != "" {
-		c.sourceVersionID = tpl.SourceVersionID
-	} else {
-		c.sourceVersionID = ""
-	}
+	c.sourceVersionID = tpl.SourceVersionID
 	var out []execution.StepSpec
 	depsByKey := map[string][]string{}
 	// tails holds the steps no later step depends on yet, in template order.
@@ -397,16 +339,11 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		e := atStep(fields, st, member, i)
 		// A disabled, supported draft can be skipped. A retired, unknown
 		// or unrepresentable step cannot silently disappear from a run.
-		if st.legacyCustom() {
-			e.add("type", legacyCustomReason)
-			continue
-		}
 		if !a.supported[st.Type] {
 			a.checkStep(fields, member, i, st.Type, nil)
 			continue
 		}
 		e.common()
-		local := stepKey(*st, i)
 		deps := append([]string(nil), tails...)
 		if len(st.DependsOn) > 0 {
 			deps = nil
@@ -421,11 +358,11 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			}
 		}
 		if st.Disable {
-			depsByKey[local] = deps
+			depsByKey[st.Key] = deps
 			continue
 		}
-		if repositorySource(st.Config) && (tpl.storedApp == "" || tpl.storedApp != c.app || tpl.ReadOnly || tpl.SourceVersionID != "" || st.Type != "sendFile") {
-			e.config("repositoryFileId", "仓库文件仅适用于本应用的普通模板文件分发步骤")
+		if st.Type == "sendFile" && c.sourceVersionID != "" {
+			e.config("repositoryFileId", "仓库文件仅适用于本环境的普通模板")
 			continue
 		}
 		var raw json.RawMessage
@@ -444,7 +381,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			if err != nil {
 				return nil, err
 			}
-			if (st.flat || !legacyDatabaseStep(raw)) && !st.checkSQLShape(cfg, e) {
+			if !st.checkSQLShape(cfg, e) {
 				continue
 			}
 			a.checkStep(fields, member, i, typ, raw)
@@ -469,18 +406,18 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 				}
 			}
 		case "startStep":
-			raw = startStepInput(e)
+			raw = json.RawMessage("{}")
 		case "sleepStep":
 			raw = sleepStepInput(e)
 		case "containerDeploy":
 			if a.byType[typ].Available {
-				raw = containerStepInput(e, true)
+				raw = containerStepInput(e)
 			}
 		}
 		if hoststep.Fields(typ) != nil {
 			raw = nil
 			if a.byType[typ].Available {
-				raw, err = c.prepareHost(e, group, tpl, prefix, local)
+				raw, err = c.prepareHost(e, group, tpl, prefix)
 				if err != nil {
 					return nil, err
 				}
@@ -490,11 +427,11 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		if member > 0 {
 			name = tpl.Name + "/" + name
 		}
-		sk := prefix + local
+		sk := prefix + st.Key
 		out = append(out, execution.StepSpec{Key: sk, Name: name, ExecutorType: typ, PreparedHostAction: hoststep.Fields(typ) != nil && raw != nil, DependsOn: deps, Input: raw, Policy: st.Policy})
 		tails = slices.DeleteFunc(tails, func(k string) bool { return slices.Contains(deps, k) })
 		tails = append(tails, sk)
-		depsByKey[local] = []string{sk}
+		depsByKey[st.Key] = []string{sk}
 	}
 	if len(out) == 0 && !fields.Any() {
 		key := "steps"
@@ -515,22 +452,22 @@ func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.
 			return "/reference", true
 		}
 		for _, p := range group {
-			if p.Key == key && (p.Sensitive || p.rawSensitiveInvalid) {
+			if p.Key == key && p.Sensitive {
 				return "", false
 			}
 		}
 		for _, p := range c.definitions {
-			if p.Key != key || p.Sensitive || p.rawSensitiveInvalid || (p.Type != ParamTypeString && p.Type != ParamTypeHost) {
+			if p.Key != key || p.Sensitive || (p.Type != contract.ParamTypeString && p.Type != contract.ParamTypeHost) {
 				continue
 			}
 			if !c.run {
-				if p.Type == ParamTypeHost {
+				if p.Type == contract.ParamTypeHost {
 					return "host", true
 				}
 				return "/reference", true
 			}
 			val := c.values[key]
-			if p.Type == ParamTypeHost && !contract.ValidCloudComputeID(val) {
+			if p.Type == contract.ParamTypeHost && !contract.ValidCloudComputeID(val) {
 				return "", false
 			}
 			if c.apiParams != nil {
@@ -564,7 +501,7 @@ func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.
 			}
 			point["hosts"] = list
 			if !c.run {
-				if _, err := step.CompileRegisteredAction(point); err != nil {
+				if _, err := step.CompileRegisteredAction(st.Type, point); err != nil {
 					e.add("type", "该主机操作无法编译，请检查字段和总长度")
 				}
 			}
@@ -573,9 +510,9 @@ func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.
 	return point, hosts
 }
 
-func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl TemplateRecord, prefix, local string) (json.RawMessage, error) {
+func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl TemplateRecord, prefix string) (json.RawMessage, error) {
 	st := e.st
-	if tpl.storedApp != c.app || tpl.ID == "" || tpl.Version == "" || tpl.Revision == "" {
+	if tpl.ID == "" || tpl.Version == "" || tpl.Revision == "" {
 		e.add("type", "无法确认当前环境模板的固定版本")
 		return nil, nil
 	}
@@ -583,17 +520,12 @@ func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl Templa
 	if e.fields.Any() || len(hosts) == 0 {
 		return nil, nil
 	}
-	script, err := step.CompileRegisteredAction(point)
+	script, err := step.CompileRegisteredAction(st.Type, point)
 	if err != nil {
 		e.add("type", "主机操作编译失败，请检查行数和总长度")
 		return nil, nil
 	}
-	legacyScript, err := step.CompileLegacyRegisteredAction(point)
-	if err != nil {
-		e.add("type", "主机操作编译失败，请检查行数和总长度")
-		return nil, nil
-	}
-	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + local, Kind: st.Type,
+	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + st.Key, Kind: st.Type,
 		Template: tpl.ID, Version: tpl.Version, TemplateRevision: tpl.Revision, Member: strings.TrimSuffix(prefix, ":"),
 		User: point.String("execUser"), Timeout: st.Policy.TimeoutSeconds, Hosts: hosts}
 	if p.Timeout == 0 {
@@ -611,7 +543,7 @@ func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl Templa
 			return nil, nil
 		}
 	}
-	if err := hostaction.Prepare(c.ctx, c.db, &p, script, legacyScript); err != nil {
+	if err := hostaction.Prepare(c.ctx, c.db, &p, script); err != nil {
 		e.config("hosts", err.Error())
 		return nil, nil
 	}

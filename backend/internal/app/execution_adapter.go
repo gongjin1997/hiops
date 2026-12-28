@@ -41,18 +41,8 @@ import (
 // P5-15 unified Execution Kernel.
 func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 	root := s.platformServer()
-	supported := map[string]bool{
-		"sqlTool":      true,
-		"script":       true,
-		"sendFile":     true,
-		"sendArtifact": true,
-		"serviceCheck": true,
-	}
 	return execution.TemplateStepAdapter{
 		UpdateConfig: root.configUpdateAdapter(),
-		Supports: func(stepType string) bool {
-			return supported[stepType] || hoststep.Fields(stepType) != nil
-		},
 		Dispatch: func(ctx context.Context, stepType string, req execution.DispatchRequest) (execution.DispatchResult, error) {
 			if hoststep.Fields(stepType) != nil {
 				target, err := root.OpenEnvironment(ctx, req.EnvID)
@@ -105,14 +95,21 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 	}
 }
 
+// snapshotParams reads the frozen parameters of a delivery that a service
+// sees. Parameters of the service replace those of the environment.
+func (s *Server) snapshotParams(ctx context.Context, snapshot, service string) (map[string]string, error) {
+	snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("加载参数快照失败: %w", err)
+	}
+	return workflow.FlattenSnapshotParams(snap.Plain, service), nil
+}
+
 func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.DispatchRequest) (result execution.DispatchResult, dispatchErr error) {
 	var in struct {
 		VersionID               string                     `json:"versionId"`
 		ServiceName             string                     `json:"serviceName"`
 		ParamSnapshotID         string                     `json:"paramSnapshotId"`
-		ConnectionURL           string                     `json:"connectionUrl"`
-		Username                string                     `json:"username"`
-		Password                string                     `json:"password"`
 		ConnectionRef           string                     `json:"connectionRef"`
 		ConnectionURLParam      string                     `json:"connectionUrlParam"`
 		ConnectionUserParam     string                     `json:"connectionUserParam"`
@@ -136,54 +133,17 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		first := chain[0]
 		if first.VersionID != in.VersionID || first.SQLFile != in.SQLFile || first.RollbackFromSQLVersion != in.RollbackFromVersion ||
 			chain[len(chain)-1].SQLVersion != in.SQLVersion || in.SQLContent != "" || in.ParamSnapshotID == "" ||
-			in.ConnectionURL != "" || in.Username != "" || in.Password != "" ||
 			first.Connection.RegisteredName() != in.ConnectionRef || first.Connection.URLParam != in.ConnectionURLParam || first.Connection.UserParam != in.ConnectionUserParam || first.Connection.PasswordParam != in.ConnectionPasswordParam {
 			return execution.DispatchResult{}, errors.New("回退脚本、SQL 版本或数据库连接与计划不符")
 		}
 		in.RollbackChain = chain
 	}
-	if in.ConnectionRef != "" {
-		if in.ConnectionURL != "" || in.Username != "" || in.Password != "" || in.ConnectionURLParam != "" || in.ConnectionUserParam != "" || in.ConnectionPasswordParam != "" {
-			return execution.DispatchResult{}, errors.New("登记连接不能同时指定其他数据库连接信息")
-		}
-		if in.ParamSnapshotID == "" {
-			return s.dispatchDatabaseScript(ctx, req)
-		}
+	// A step of a deployment template names a registered connection.
+	if in.ParamSnapshotID == "" {
+		return s.dispatchDatabaseScript(ctx, req)
 	}
-	if in.ConnectionRef == "" && strings.TrimSpace(in.ParamSnapshotID) != "" {
-		credKey := s.options.Delivery.CredentialKey
-		if credKey == "" && s.siteSvc != nil {
-			credKey = s.siteSvc.CredentialKey
-		}
-		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
-		if err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载 sqlTool 参数快照失败: %w", err)
-		}
-		flat := workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
-		urlKey := strings.TrimSpace(in.ConnectionURLParam)
-		if urlKey == "" {
-			urlKey = "DB_JDBC_URL"
-		}
-		userKey := strings.TrimSpace(in.ConnectionUserParam)
-		if userKey == "" && strings.TrimSpace(in.ConnectionURLParam) == "" {
-			userKey = "DB_USERNAME"
-		}
-		passKey := strings.TrimSpace(in.ConnectionPasswordParam)
-		if passKey == "" && strings.TrimSpace(in.ConnectionURLParam) == "" {
-			passKey = "DB_PASSWORD"
-		}
-		if strings.TrimSpace(in.ConnectionURL) == "" {
-			in.ConnectionURL = strings.TrimSpace(flat[urlKey])
-		}
-		if strings.TrimSpace(in.Username) == "" && userKey != "" {
-			in.Username = strings.TrimSpace(flat[userKey])
-		}
-		if in.Password == "" && passKey != "" {
-			in.Password = flat[passKey]
-		}
-	}
-	if in.ConnectionRef == "" && strings.TrimSpace(in.ConnectionURL) == "" {
-		return execution.DispatchResult{}, errors.New("sqlTool 缺少目标数据库连接串（connectionUrl）")
+	if (in.ConnectionRef == "") == (in.ConnectionURLParam == "") {
+		return execution.DispatchResult{}, errors.New("sqlTool 须指定一个数据库连接：登记名称或地址参数")
 	}
 	sqlText := strings.TrimSpace(in.SQLContent)
 	if sqlText == "" && !in.IsRollback {
@@ -219,7 +179,11 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 			}
 		}()
 	} else {
-		dsn, err := sqlstep.TargetDSN(in.ConnectionURL, in.Username, in.Password)
+		params, err := s.snapshotParams(ctx, in.ParamSnapshotID, in.ServiceName)
+		if err != nil {
+			return execution.DispatchResult{}, err
+		}
+		dsn, err := sqlstep.TargetDSN(params[in.ConnectionURLParam], params[in.ConnectionUserParam], params[in.ConnectionPasswordParam])
 		if err != nil {
 			return execution.DispatchResult{}, err
 		}
@@ -470,15 +434,10 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 
 	flatParams := map[string]string{}
 	if strings.TrimSpace(in.ParamSnapshotID) != "" {
-		credKey := s.options.Delivery.CredentialKey
-		if credKey == "" && s.siteSvc != nil {
-			credKey = s.siteSvc.CredentialKey
+		var err error
+		if flatParams, err = s.snapshotParams(ctx, in.ParamSnapshotID, in.ServiceName); err != nil {
+			return execution.DispatchResult{}, err
 		}
-		snap, serr := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
-		if serr != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载脚本参数快照失败: %w", serr)
-		}
-		flatParams = workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName)
 	}
 	for k, v := range in.Params {
 		if _, exists := flatParams[k]; !exists {
@@ -983,7 +942,6 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		ConnectionUserParam     string            `json:"connectionUserParam"`
 		ConnectionPasswordParam string            `json:"connectionPasswordParam"`
 		Check                   version.CheckSpec `json:"check"`
-		Params                  map[string]string `json:"params"`
 	}
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("serviceCheck 输入解析失败: %w", err)
@@ -993,39 +951,18 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		envID = req.EnvID
 	}
 
-	// B17 #8: Load frozen B05 parameter snapshot and merge environment -> service scope (service overrides env!).
+	// The frozen parameters of the delivery replace ${KEY} in the target.
 	params := map[string]string{}
-	if strings.TrimSpace(in.ParamSnapshotID) != "" {
-		credKey := s.options.Delivery.CredentialKey
-		if credKey == "" && s.siteSvc != nil {
-			credKey = s.siteSvc.CredentialKey
-		}
-		snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, credKey, in.ParamSnapshotID)
-		if err != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载服务检查参数快照失败: %w", err)
-		}
-		for k, v := range workflow.FlattenSnapshotParams(snap.Plain, in.ServiceName) {
-			params[k] = v
+	if in.ParamSnapshotID != "" {
+		var err error
+		if params, err = s.snapshotParams(ctx, in.ParamSnapshotID, in.ServiceName); err != nil {
+			return execution.DispatchResult{}, err
 		}
 	}
-	for k, v := range in.Params {
-		params[k] = v
-	}
-	if strings.TrimSpace(in.ConnectionURLParam) != "" {
-		params["__HIOPS_CONN_URL_PARAM"] = strings.TrimSpace(in.ConnectionURLParam)
-	}
-	if strings.TrimSpace(in.ConnectionUserParam) != "" {
-		params["__HIOPS_CONN_USER_PARAM"] = strings.TrimSpace(in.ConnectionUserParam)
-	}
-	if strings.TrimSpace(in.ConnectionPasswordParam) != "" {
-		params["__HIOPS_CONN_PASS_PARAM"] = strings.TrimSpace(in.ConnectionPasswordParam)
-	}
+	account := databaseAccount{user: params[in.ConnectionUserParam], password: params[in.ConnectionPasswordParam]}
 
 	target := in.Check.Target
 	for k, v := range params {
-		if strings.HasPrefix(k, "__HIOPS_") {
-			continue
-		}
 		target = strings.ReplaceAll(target, "${"+k+"}", v)
 	}
 
@@ -1059,7 +996,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 			}
 			return execution.DispatchResult{Done: true, Status: st, Output: raw, Message: out.Message}, nil
 		case "http", "tcp":
-			out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, params)
+			out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, account)
 			raw, _ := json.Marshal(out)
 			st := execution.StatusFailed
 			if out.Passed {
@@ -1089,15 +1026,11 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 				return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded, Output: raw, Message: out.Message}, nil
 			}
 			if strings.TrimSpace(target) == "" || kind == "connection" {
-				urlKey := strings.TrimSpace(params["__HIOPS_CONN_URL_PARAM"])
-				if urlKey == "" {
-					urlKey = "DB_JDBC_URL"
-				}
-				target = strings.TrimSpace(params[urlKey])
+				target = strings.TrimSpace(params[in.ConnectionURLParam])
 			}
 			specCopy := in.Check
 			specCopy.Kind = "tcp"
-			out := s.executePlatformHTTPOrTCPCheck(ctx, specCopy, target, params)
+			out := s.executePlatformHTTPOrTCPCheck(ctx, specCopy, target, account)
 			raw, _ := json.Marshal(out)
 			st := execution.StatusFailed
 			if out.Passed {
@@ -1119,7 +1052,7 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 
 	// Platform-side http / tcp checks.
 	if kind == "http" || kind == "tcp" {
-		out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, params)
+		out := s.executePlatformHTTPOrTCPCheck(ctx, in.Check, target, account)
 		raw, _ := json.Marshal(out)
 		st := execution.StatusFailed
 		if out.Passed {
@@ -1140,11 +1073,7 @@ func (s *Server) executeContainerWorkloadCheck(ctx context.Context, envID, servi
 		Execution: "platform",
 		Target:    target,
 	}
-	credKey := s.options.Delivery.CredentialKey
-	if credKey == "" && s.siteSvc != nil {
-		credKey = s.siteSvc.CredentialKey
-	}
-	cluster, ok, err := environment.ResolveK8sCluster(ctx, s.DB, credKey, envID)
+	cluster, ok, err := environment.ResolveK8sCluster(ctx, s.DB, s.options.Delivery.CredentialKey, envID)
 	if err != nil {
 		out.Message = "读取 Kubernetes 集群配置失败: " + err.Error()
 		out.LatencyMS = time.Since(start).Milliseconds()
@@ -1352,8 +1281,10 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 	}, nil
 }
 
+type databaseAccount struct{ user, password string }
+
 // executePlatformHTTPOrTCPCheck runs one platform-side HTTP or TCP/DB service check.
-func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target string, params map[string]string) workflow.CheckOutcome {
+func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version.CheckSpec, target string, account databaseAccount) workflow.CheckOutcome {
 	start := time.Now()
 	out := workflow.CheckOutcome{
 		Name:      spec.Name,
@@ -1369,15 +1300,7 @@ func (s *Server) executePlatformHTTPOrTCPCheck(ctx context.Context, spec version
 	switch strings.ToLower(strings.TrimSpace(spec.Kind)) {
 	case "tcp":
 		if strings.HasPrefix(target, "jdbc:") || strings.HasPrefix(target, "postgres://") {
-			userKey := strings.TrimSpace(params["__HIOPS_CONN_USER_PARAM"])
-			if userKey == "" {
-				userKey = "DB_USERNAME"
-			}
-			passKey := strings.TrimSpace(params["__HIOPS_CONN_PASS_PARAM"])
-			if passKey == "" {
-				passKey = "DB_PASSWORD"
-			}
-			dsn, err := sqlstep.TargetDSN(target, params[userKey], params[passKey])
+			dsn, err := sqlstep.TargetDSN(target, account.user, account.password)
 			if err != nil {
 				out.Message = err.Error()
 				out.LatencyMS = time.Since(start).Milliseconds()

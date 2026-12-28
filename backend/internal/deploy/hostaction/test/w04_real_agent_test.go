@@ -254,7 +254,7 @@ func verifySameRunReadback(t *testing.T, h *sampleproduct.ClusterHarness, envBas
 	for _, it := range listResp.Items {
 		if it.ID == stackID {
 			foundList = true
-			if it.ExecutionRunID != runID || it.Status != wantStatus || it.Run == nil || it.Run.ID != runID || len(it.Run.Steps) != wantSteps {
+			if it.ExecutionRunID != runID || it.Status != wantStatus || it.StartedAt == "" {
 				t.Fatalf("GET /stacks list mismatch for %s: runId=%s status=%s", stackID, it.ExecutionRunID, it.Status)
 			}
 			break
@@ -650,8 +650,7 @@ FROM unnest(array['w04_k1','w04_k2']) id`); err != nil {
 		rawCfg, _ := json.Marshal(st["config"])
 		var m contract.Document
 		_ = json.Unmarshal(rawCfg, &m)
-		m["stepType"] = st["type"]
-		compiled, err := step.CompileRegisteredAction(m)
+		compiled, err := step.CompileRegisteredAction(st["type"].(string), m)
 		if err != nil {
 			t.Fatalf("compile %v: %v", st["type"], err)
 		}
@@ -746,8 +745,7 @@ WHERE o.four_name=$1 AND o.content='{}' AND t.status='success' AND coalesce(t.le
 		rawCfg, _ := json.Marshal(st["config"])
 		var m contract.Document
 		_ = json.Unmarshal(rawCfg, &m)
-		m["stepType"] = st["type"]
-		compiled, err := step.CompileRegisteredAction(m)
+		compiled, err := step.CompileRegisteredAction(st["type"].(string), m)
 		if err != nil {
 			t.Fatalf("compile %v: %v", st["type"], err)
 		}

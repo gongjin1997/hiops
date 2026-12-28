@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"hiops/internal/delivery/version"
 	"io"
 	"os"
 	"path/filepath"
@@ -28,124 +29,15 @@ type BuildOptions struct {
 	IncludeContainer   bool               // Include container service gateway-k8s (for P5-19)
 }
 
-// ParamDefinition describes a typed parameter required by a product version (Manifest v2).
-type ParamDefinition struct {
-	Key          string `json:"key"`
-	Scope        string `json:"scope"` // "environment" or "service"
-	Service      string `json:"service,omitempty"`
-	Type         string `json:"type"` // "string", "int", "bool", "host_list", "secret", "jdbc"
-	Required     bool   `json:"required"`
-	DefaultValue string `json:"defaultValue,omitempty"`
-	Sensitive    bool   `json:"sensitive,omitempty"`
-	Description  string `json:"description"`
-}
-
-// CheckSpec describes a service check shipped with the product version.
-type CheckSpec struct {
-	Name            string `json:"name"`
-	Kind            string `json:"kind"`      // "http", "tcp", "process", "script"
-	Execution       string `json:"execution"` // "platform" or "node"
-	Target          string `json:"target"`
-	ExpectedCode    int    `json:"expectedCode,omitempty"`
-	ExpectedContent string `json:"expectedContent,omitempty"`
-	TimeoutSeconds  int    `json:"timeoutSeconds"`
-	Retries         int    `json:"retries"`
-	IntervalSeconds int    `json:"intervalSeconds"`
-	StartupWaitSec  int    `json:"startupWaitSeconds,omitempty"`
-}
-
-// FailurePolicySpec configures default step/host failure handling for a service.
-type FailurePolicySpec struct {
-	RetryCount              int    `json:"retryCount,omitempty"`
-	RetryIntervalSeconds    int    `json:"retryIntervalSeconds,omitempty"`
-	OnFailure               string `json:"onFailure,omitempty"` // "fail" or "continue"
-	BatchSize               int    `json:"batchSize,omitempty"`
-	MaxConcurrency          int    `json:"maxConcurrency,omitempty"`
-	FailureTolerancePercent int    `json:"failureTolerancePercent,omitempty"`
-	CancelOthersOnFailure   *bool  `json:"cancelOthersOnFailure,omitempty"`
-}
-
-// ScriptEntry describes a script shipped in the product version along with its SHA-256 digest.
-type ScriptEntry struct {
-	Name    string   `json:"name"`
-	Service string   `json:"service"`
-	Type    string   `json:"type"` // "shell" or "sql"
-	Path    string   `json:"path"`
-	Content string   `json:"-"`
-	SHA256  string   `json:"sha256"`
-	Params  []string `json:"params,omitempty"`
-}
-
-// ArtifactEntry describes an artifact inside both Manifest v1 (artifactory[]) and Manifest v2.
-type ArtifactEntry struct {
-	ID             string `json:"id"`
-	Type           string `json:"type"`
-	Name           string `json:"name"`
-	ServiceName    string `json:"service_name"`
-	Version        string `json:"version"`
-	Path           string `json:"path"`
-	Pathname       string `json:"pathname,omitempty"`
-	TagInfo        string `json:"tag_info,omitempty"`
-	ChecksumSHA256 string `json:"checksum_sha256"`
-	Size           int64  `json:"size"`
-}
-
-// ServiceSpec describes one service in the product version (Manifest v2).
-type ServiceSpec struct {
-	Name                 string            `json:"name"`
-	App                  string            `json:"app"`
-	Tier                 string            `json:"tier"` // M1, M2, M3
-	DependsOn            []string          `json:"dependsOn,omitempty"`
-	DeployMode           string            `json:"deployMode"` // "template", "release", "container"
-	TemplateRef          string            `json:"templateRef"`
-	ArtifactRefs         []string          `json:"artifactRefs"`
-	DefaultReplicas      int               `json:"defaultReplicas"`
-	DefaultSpec          map[string]string `json:"defaultSpec,omitempty"`
-	DeployTimeoutSeconds int               `json:"deployTimeoutSeconds"`
-	FailurePolicy        FailurePolicySpec `json:"failurePolicy,omitempty"`
-	Checks               []CheckSpec       `json:"checks,omitempty"`
-	SQLFile              string            `json:"sqlFile,omitempty"`
-	SQLVersion           string            `json:"sqlVersion,omitempty"`
-	ContainerManifest    string            `json:"containerManifest,omitempty"`
-}
-
-// ManifestV2 is the version-2 product delivery manifest defined by 方案 5.8 & 6.14 (P5-16).
-type ManifestV2 struct {
-	FormatVersion int               `json:"formatVersion"`
-	Product       string            `json:"product"`
-	Name          string            `json:"name"`
-	Version       string            `json:"version"`
-	Description   string            `json:"description"`
-	UpgradeFrom   []string          `json:"upgradeFrom,omitempty"`
-	Artifactory   []ArtifactEntry   `json:"artifactory"`
-	Services      []ServiceSpec     `json:"services"`
-	Parameters    []ParamDefinition `json:"parameters"`
-	Scripts       []ScriptEntry     `json:"scripts"`
-	Signature     string            `json:"signature,omitempty"`
-	SignatureAlg  string            `json:"signatureAlgorithm,omitempty"`
-}
-
-// ManifestV1 is the legacy-compatible package.json manifest (方案 5.8 v1).
-type ManifestV1 struct {
-	ID          string          `json:"id"`
-	Name        string          `json:"name"`
-	Version     string          `json:"version"`
-	Description string          `json:"description"`
-	KittingType string          `json:"kitting_type"`
-	Artifactory []ArtifactEntry `json:"artifactory"`
-}
-
 // BuiltVersion holds the generated fixture directory and parsed manifests for one version.
 type BuiltVersion struct {
 	Version        string
 	RootDir        string // Kit root dir passed to HIOPS_DELIVERY_KIT_ROOT
 	ProductDir     string // <RootDir>/<Version>/<ProductCode>
-	ManifestV1Path string
 	ManifestV2Path string
-	ManifestV1     ManifestV1
-	ManifestV2     ManifestV2
+	ManifestV2     version.ManifestV2
 	Templates      map[string]map[string]any // templateRef -> native template document
-	Scripts        map[string]ScriptEntry
+	Scripts        map[string]version.ScriptEntry
 	PublicKey      ed25519.PublicKey
 }
 
@@ -154,40 +46,17 @@ func GenerateSigningKeyPair() (ed25519.PublicKey, ed25519.PrivateKey, error) {
 	return ed25519.GenerateKey(rand.Reader)
 }
 
-// CanonicalManifestV2Bytes returns deterministic JSON bytes of m with Signature fields cleared.
-func CanonicalManifestV2Bytes(m ManifestV2) ([]byte, error) {
-	m.Signature = ""
-	m.SignatureAlg = ""
-	return json.Marshal(m)
-}
-
-// VerifyManifestV2Signature verifies the optional Ed25519 signature on m.
-func VerifyManifestV2Signature(m ManifestV2, pub ed25519.PublicKey) bool {
-	if m.Signature == "" || len(pub) != ed25519.PublicKeySize {
-		return false
-	}
-	sig, err := base64.StdEncoding.DecodeString(m.Signature)
-	if err != nil {
-		return false
-	}
-	payload, err := CanonicalManifestV2Bytes(m)
-	if err != nil {
-		return false
-	}
-	return ed25519.Verify(pub, payload, sig)
-}
-
 // BuildVersion writes a complete on-disk sample product kit for version "1.0.0" or "1.1.0".
 // Large artifacts are streamed directly to disk while computing SHA-256 so memory stays O(1).
-func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, error) {
-	if version != "1.0.0" && version != "1.1.0" {
-		return nil, fmt.Errorf("不支持样例产品版本 %q（支持 1.0.0 和 1.1.0）", version)
+func BuildVersion(rootDir, release string, opts BuildOptions) (*BuiltVersion, error) {
+	if release != "1.0.0" && release != "1.1.0" {
+		return nil, fmt.Errorf("不支持样例产品版本 %q（支持 1.0.0 和 1.1.0）", release)
 	}
 	if opts.LargeArtifactBytes <= 0 {
 		opts.LargeArtifactBytes = 1 << 20 // 1 MiB default for fast tests
 	}
 
-	prodDir := filepath.Join(rootDir, version, ProductCode)
+	prodDir := filepath.Join(rootDir, release, ProductCode)
 	if err := os.MkdirAll(prodDir, 0o700); err != nil {
 		return nil, err
 	}
@@ -250,7 +119,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	authVer := "1.0.0"
 	orderVer := "1.0.0"
 	orderScriptBody := "#!/bin/sh\nset -eu\necho \"order-api-ready v1.0.0\"\n"
-	if version == "1.1.0" {
+	if release == "1.1.0" {
 		authVer = "1.1.0"
 		orderVer = "1.1.0"
 		orderScriptBody = "#!/bin/sh\nset -eu\necho \"order-api-ready v1.1.0 rate_limit=${ORDER_RATE_LIMIT}\"\n"
@@ -261,13 +130,13 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	authScriptBody := "#!/bin/sh\nset -eu\necho \"auth-svc-ready\"\n"
 	reportScriptBody := "#!/bin/sh\nset -eu\ntest -s \"${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\necho \"report-worker-ready v1.0.0 artifact=${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\n"
 
-	artifacts := make([]ArtifactEntry, 0, 12)
+	artifacts := make([]version.ArtifactEntry, 0, 12)
 	addTextArtifact := func(id, typ, name, svc, ver, relPath, tag, content string) error {
 		sum, sz, err := writeText(relPath, content)
 		if err != nil {
 			return err
 		}
-		artifacts = append(artifacts, ArtifactEntry{
+		artifacts = append(artifacts, version.ArtifactEntry{
 			ID:             id,
 			Type:           typ,
 			Name:           name,
@@ -302,7 +171,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	if err != nil {
 		return nil, err
 	}
-	artifacts = append(artifacts, ArtifactEntry{
+	artifacts = append(artifacts, version.ArtifactEntry{
 		ID:             "art-report-worker",
 		Type:           "package",
 		Name:           "report-worker.bin",
@@ -315,13 +184,13 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	})
 
 	// 4. Scripts with SHA-256 digests
-	scriptDefs := []ScriptEntry{
+	scriptDefs := []version.ScriptEntry{
 		{Name: "cfg-core-deploy", Service: "cfg-core", Type: "shell", Path: "/scripts/cfg-core-deploy.sh", Content: cfgScriptBody},
 		{Name: "auth-svc-deploy", Service: "auth-svc", Type: "shell", Path: "/scripts/auth-svc-deploy.sh", Content: authScriptBody},
 		{Name: "order-api-deploy", Service: "order-api", Type: "shell", Path: "/scripts/order-api-deploy.sh", Content: orderScriptBody},
 		{Name: "report-worker-deploy", Service: "report-worker", Type: "shell", Path: "/scripts/report-worker-deploy.sh", Content: reportScriptBody},
 	}
-	scriptsMap := make(map[string]ScriptEntry, len(scriptDefs))
+	scriptsMap := make(map[string]version.ScriptEntry, len(scriptDefs))
 	for i := range scriptDefs {
 		sum, _, err := writeText(scriptDefs[i].Path, scriptDefs[i].Content)
 		if err != nil {
@@ -332,70 +201,39 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	}
 
 	// 5. Native template definitions
+	scriptTemplate := func(name, ver, step, script string) map[string]any {
+		return map[string]any{"name": name, "version": ver, "steps": []map[string]any{
+			{"key": "deploy", "name": step, "type": "script", "config": map[string]any{"scriptName": script, "scriptContent": scriptsMap[script].Content}},
+		}}
+	}
 	templates := map[string]map[string]any{
-		"tpl-db-init": {
-			"amName":    "sample-db-init",
-			"amVersion": "1.0.0",
-			"steps": []map[string]any{
-				{
-					"stepName":      "执行数据库初始化脚本",
-					"stepType":      "sqlTool",
-					"connectionUrl": "${DB_JDBC_URL}",
-					"username":      "${DB_USERNAME}",
-					"password":      "${DB_PASSWORD}",
-					"sqlFile":       "/db-init/1.0.0/001_init.sql",
-					"sqlVersion":    "1.0.0",
-				},
-			},
-		},
-		"tpl-cfg-core": {
-			"amName":    "sample-cfg-core",
-			"amVersion": "1.0.0",
-			"steps": []map[string]any{
-				{"stepName": "执行核心配置脚本", "stepType": "script", "scriptName": "cfg-core-deploy", "script": cfgScriptBody},
-			},
-		},
-		"tpl-auth-svc": {
-			"amName":    "sample-auth-svc",
-			"amVersion": authVer,
-			"steps": []map[string]any{
-				{"stepName": "执行认证服务脚本", "stepType": "script", "scriptName": "auth-svc-deploy", "script": authScriptBody},
-			},
-		},
-		"tpl-order-api": {
-			"amName":    "sample-order-api",
-			"amVersion": orderVer,
-			"steps": []map[string]any{
-				{"stepName": "执行订单接口脚本", "stepType": "script", "scriptName": "order-api-deploy", "script": orderScriptBody},
-			},
-		},
-		"tpl-report-worker": {
-			"amName":    "sample-report-worker",
-			"amVersion": "1.0.0",
-			"steps": []map[string]any{
-				{"stepName": "执行报表作业脚本", "stepType": "script", "scriptName": "report-worker-deploy", "script": reportScriptBody},
-			},
-		},
+		"tpl-db-init": {"name": "sample-db-init", "version": "1.0.0", "steps": []map[string]any{
+			{"key": "init", "name": "执行数据库初始化脚本", "type": "sqlTool", "config": map[string]any{"sqlFile": "/db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"}},
+		}},
+		"tpl-cfg-core":      scriptTemplate("sample-cfg-core", "1.0.0", "执行核心配置脚本", "cfg-core-deploy"),
+		"tpl-auth-svc":      scriptTemplate("sample-auth-svc", authVer, "执行认证服务脚本", "auth-svc-deploy"),
+		"tpl-order-api":     scriptTemplate("sample-order-api", orderVer, "执行订单接口脚本", "order-api-deploy"),
+		"tpl-report-worker": scriptTemplate("sample-report-worker", "1.0.0", "执行报表作业脚本", "report-worker-deploy"),
 	}
 	for tplRef, doc := range templates {
 		raw, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
 			return nil, err
 		}
-		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), version, "/templates/"+tplRef+".json", "Deploy Template&NZ", string(raw)); err != nil {
+		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), release, "/templates/"+tplRef+".json", "Deploy Template&NZ", string(raw)); err != nil {
 			return nil, err
 		}
 	}
 
 	// 6. Parameters (1.1.0 adds ORDER_RATE_LIMIT)
-	params := []ParamDefinition{
+	params := []version.ParamDefinition{
 		{Key: "DB_JDBC_URL", Scope: "environment", Type: "jdbc", Required: true, Description: "PostgreSQL 目标库连接串"},
 		{Key: "DB_USERNAME", Scope: "environment", Type: "string", Required: true, DefaultValue: "hiops", Description: "数据库账号"},
 		{Key: "DB_PASSWORD", Scope: "environment", Type: "secret", Required: true, Sensitive: true, Description: "数据库密码"},
 		{Key: "SERVICE_PORT_BASE", Scope: "environment", Type: "int", Required: false, DefaultValue: "18080", Description: "基础服务端口"},
 	}
-	if version == "1.1.0" {
-		params = append(params, ParamDefinition{
+	if release == "1.1.0" {
+		params = append(params, version.ParamDefinition{
 			Key:          "ORDER_RATE_LIMIT",
 			Scope:        "service",
 			Service:      "order-api",
@@ -408,7 +246,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 
 	// 7. Five services across M1/M2/M3 with explicit DAG dependsOn + checks + timeouts + failure policy
 	cancelTrue := true
-	services := []ServiceSpec{
+	services := []version.ServiceSpec{
 		{
 			Name:                 "db-init",
 			App:                  ProductCode,
@@ -419,9 +257,10 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			DefaultReplicas:      1,
 			DefaultSpec:          map[string]string{"cpu": "1", "memory": "512Mi"},
 			DeployTimeoutSeconds: 600,
+			Connection:           "sample",
 			SQLFile:              "/db-init/1.0.0/001_init.sql",
 			SQLVersion:           "1.0.0",
-			FailurePolicy:        FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
+			FailurePolicy:        version.FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
 		},
 		{
 			Name:                 "cfg-core",
@@ -433,8 +272,8 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			DefaultReplicas:      1,
 			DefaultSpec:          map[string]string{"cpu": "1", "memory": "1Gi"},
 			DeployTimeoutSeconds: 600,
-			FailurePolicy:        FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
-			Checks: []CheckSpec{
+			FailurePolicy:        version.FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
+			Checks: []version.CheckSpec{
 				{Name: "cfg-core-script-check", Kind: "script", Execution: "node", Target: "cfg-core-deploy", TimeoutSeconds: 15, Retries: 2, IntervalSeconds: 1},
 			},
 		},
@@ -449,8 +288,8 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			DefaultReplicas:      1,
 			DefaultSpec:          map[string]string{"cpu": "2", "memory": "2Gi"},
 			DeployTimeoutSeconds: 900,
-			FailurePolicy:        FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
-			Checks: []CheckSpec{
+			FailurePolicy:        version.FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
+			Checks: []version.CheckSpec{
 				{Name: "auth-svc-script-check", Kind: "script", Execution: "node", Target: "auth-svc-deploy", TimeoutSeconds: 15, Retries: 2, IntervalSeconds: 1},
 			},
 		},
@@ -465,8 +304,8 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			DefaultReplicas:      2,
 			DefaultSpec:          map[string]string{"cpu": "2", "memory": "4Gi"},
 			DeployTimeoutSeconds: 900,
-			FailurePolicy:        FailurePolicySpec{RetryCount: 2, RetryIntervalSeconds: 2, OnFailure: "fail", BatchSize: 1, MaxConcurrency: 2, FailureTolerancePercent: 0, CancelOthersOnFailure: &cancelTrue},
-			Checks: []CheckSpec{
+			FailurePolicy:        version.FailurePolicySpec{RetryCount: 2, RetryIntervalSeconds: 2, OnFailure: "fail", BatchSize: 1, MaxConcurrency: 2, FailureTolerancePercent: 0, CancelOthersOnFailure: &cancelTrue},
+			Checks: []version.CheckSpec{
 				{Name: "order-api-script-check", Kind: "script", Execution: "node", Target: "order-api-deploy", TimeoutSeconds: 15, Retries: 2, IntervalSeconds: 1},
 			},
 		},
@@ -481,7 +320,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			DefaultReplicas:      1,
 			DefaultSpec:          map[string]string{"cpu": "2", "memory": "4Gi"},
 			DeployTimeoutSeconds: 1800,
-			FailurePolicy:        FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
+			FailurePolicy:        version.FailurePolicySpec{RetryCount: 1, RetryIntervalSeconds: 2, OnFailure: "fail"},
 		},
 	}
 
@@ -511,11 +350,11 @@ spec:
             limits:
               cpu: "1000m"
               memory: "1Gi"
-`, version)
-		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", version, "/gateway-k8s/"+version+"/gateway-k8s.yaml", "Deploy Template&NZ", k8sManifest); err != nil {
+`, release)
+		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", release, "/gateway-k8s/"+release+"/gateway-k8s.yaml", "Deploy Template&NZ", k8sManifest); err != nil {
 			return nil, err
 		}
-		services = append(services, ServiceSpec{
+		services = append(services, version.ServiceSpec{
 			Name:                 "gateway-k8s",
 			App:                  ProductCode,
 			Tier:                 "M3",
@@ -526,30 +365,23 @@ spec:
 			DefaultReplicas:      2,
 			DefaultSpec:          map[string]string{"cpu": "500m", "cpuLimit": "1000m", "memory": "512Mi", "memoryLimit": "1Gi"},
 			DeployTimeoutSeconds: 600,
-			ContainerManifest:    "/gateway-k8s/" + version + "/gateway-k8s.yaml",
+			ContainerManifest:    "/gateway-k8s/" + release + "/gateway-k8s.yaml",
 		})
 	}
 
 	var upgradeFrom []string
-	if version == "1.1.0" {
+	if release == "1.1.0" {
 		upgradeFrom = []string{"1.0.0"}
 	}
 
-	v1 := ManifestV1{
-		ID:          "kit-" + ProductCode + "-" + version,
-		Name:        ProductCode,
-		Version:     version,
-		Description: ProductName + " " + version + " 交付齐套（v1 兼容清单）",
-		KittingType: "standard",
-		Artifactory: artifacts,
-	}
-	v2 := ManifestV2{
+	v2 := version.ManifestV2{
 		FormatVersion: 2,
 		Product:       ProductCode,
 		Name:          ProductName,
-		Version:       version,
-		Description:   ProductName + " " + version + " 产品版本清单（v2）",
+		Version:       release,
+		Description:   ProductName + " " + release + " 产品版本清单（v2）",
 		UpgradeFrom:   upgradeFrom,
+		Connections:   []version.ConnectionSpec{{Name: "sample", Type: "postgres", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}},
 		Artifactory:   artifacts,
 		Services:      services,
 		Parameters:    params,
@@ -558,7 +390,7 @@ spec:
 
 	var pubKey ed25519.PublicKey
 	if len(opts.SigningKey) == ed25519.PrivateKeySize {
-		canonical, err := CanonicalManifestV2Bytes(v2)
+		canonical, err := json.Marshal(v2)
 		if err != nil {
 			return nil, err
 		}
@@ -568,93 +400,24 @@ spec:
 		pubKey = opts.SigningKey.Public().(ed25519.PublicKey)
 	}
 
-	v1Bytes, err := json.MarshalIndent(v1, "", "  ")
-	if err != nil {
-		return nil, err
-	}
 	v2Bytes, err := json.MarshalIndent(v2, "", "  ")
 	if err != nil {
 		return nil, err
 	}
 
-	v1Path := filepath.Join(prodDir, "package.json")
 	v2Path := filepath.Join(prodDir, "manifest-v2.json")
-	if err := os.WriteFile(v1Path, v1Bytes, 0o600); err != nil {
-		return nil, err
-	}
 	if err := os.WriteFile(v2Path, v2Bytes, 0o600); err != nil {
 		return nil, err
 	}
 
 	return &BuiltVersion{
-		Version:        version,
+		Version:        release,
 		RootDir:        rootDir,
 		ProductDir:     prodDir,
-		ManifestV1Path: v1Path,
 		ManifestV2Path: v2Path,
-		ManifestV1:     v1,
 		ManifestV2:     v2,
 		Templates:      templates,
 		Scripts:        scriptsMap,
 		PublicKey:      pubKey,
 	}, nil
-}
-
-// DiffServiceChanges compares two ManifestV2 versions and returns sorted names of services
-// whose artifacts, template ref, scripts, SQL, or container manifest changed.
-func DiffServiceChanges(from, to ManifestV2) []string {
-	artDigest := func(m ManifestV2) map[string]string {
-		out := make(map[string]string, len(m.Artifactory))
-		for _, a := range m.Artifactory {
-			out[a.ID] = a.ChecksumSHA256
-		}
-		return out
-	}
-	scriptDigest := func(m ManifestV2) map[string]string {
-		out := make(map[string]string, len(m.Scripts))
-		for _, s := range m.Scripts {
-			out[s.Service+":"+s.Name] = s.SHA256
-		}
-		return out
-	}
-	fromArts, toArts := artDigest(from), artDigest(to)
-	fromScripts, toScripts := scriptDigest(from), scriptDigest(to)
-	fromSvc := make(map[string]ServiceSpec, len(from.Services))
-	for _, s := range from.Services {
-		fromSvc[s.Name] = s
-	}
-
-	var changed []string
-	for _, cur := range to.Services {
-		prev, ok := fromSvc[cur.Name]
-		if !ok {
-			changed = append(changed, cur.Name)
-			continue
-		}
-		if prev.TemplateRef != cur.TemplateRef || prev.DeployMode != cur.DeployMode ||
-			prev.SQLVersion != cur.SQLVersion || prev.ContainerManifest != cur.ContainerManifest ||
-			len(prev.ArtifactRefs) != len(cur.ArtifactRefs) {
-			changed = append(changed, cur.Name)
-			continue
-		}
-		diffFound := false
-		for i, ref := range cur.ArtifactRefs {
-			if prev.ArtifactRefs[i] != ref || fromArts[ref] != toArts[ref] {
-				diffFound = true
-				break
-			}
-		}
-		if !diffFound {
-			for k, d := range toScripts {
-				if strings.HasPrefix(k, cur.Name+":") && fromScripts[k] != d {
-					diffFound = true
-					break
-				}
-			}
-		}
-		if diffFound {
-			changed = append(changed, cur.Name)
-		}
-	}
-	return changed
 }

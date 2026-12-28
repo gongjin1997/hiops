@@ -4,7 +4,6 @@
 package hostaction
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -13,7 +12,6 @@ import (
 	"unicode"
 
 	"hiops/internal/deploy/contract"
-	"hiops/internal/deploy/runconfig"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution/hoststep"
 )
@@ -30,10 +28,10 @@ var (
 
 func validName(s string) bool { return name.MatchString(s) && !strings.EqualFold(s, "root") }
 
-// A path is resolved once, before quoting. Reject nested/default/function
+// A path is resolved once, before quoting. Reject nested and default
 // expressions and apply the compiler's directory guard to the resolved path.
 func pathValue(s string, write bool, resolve Resolve) (string, bool) {
-	if len(s) > 512 || strings.Contains(s, "..") || strings.TrimSpace(s) != s || strings.IndexFunc(s, unicode.IsControl) >= 0 || runconfig.HasDeploymentFunction(s) {
+	if len(s) > 512 || strings.Contains(s, "..") || strings.TrimSpace(s) != s || strings.IndexFunc(s, unicode.IsControl) >= 0 {
 		return "", false
 	}
 	ok := true
@@ -44,7 +42,7 @@ func pathValue(s string, write bool, resolve Resolve) (string, bool) {
 		}
 		return v
 	})
-	if !ok || strings.ContainsAny(value, "$\\") || strings.TrimSpace(value) != value || strings.IndexFunc(value, unicode.IsControl) >= 0 || runconfig.HasDeploymentFunction(value) {
+	if !ok || strings.ContainsAny(value, "$\\") || strings.TrimSpace(value) != value || strings.IndexFunc(value, unicode.IsControl) >= 0 {
 		return "", false
 	}
 	clean, err := step.BuiltinPath(value, write)
@@ -76,56 +74,6 @@ func checkKeys(cfg map[string]any, fields []hoststep.Field, prefix string, issue
 		text, ok := v.(string)
 		if !ok || (strings.TrimSpace(text) == "" && f.Required && f.Key != "newStr") || strings.ContainsAny(text, "\r\n\x00") {
 			issue(prefix+f.Key, "须为有效的单行文本")
-		}
-	}
-}
-
-// Normalize only the old compiler's documented spellings. An alias collision
-// is an error even when two values happen to be equal.
-func Normalize(kind string, cfg map[string]any, issue Issue) {
-	if n, ok := cfg["gid"].(json.Number); ok {
-		cfg["gid"] = n.String()
-	}
-	rows, _ := cfg["fileParams"].([]any)
-	for i, v := range rows {
-		row, _ := v.(map[string]any)
-		alias := func(to string, keys ...string) {
-			for _, k := range keys {
-				val, ok := row[k]
-				if !ok {
-					continue
-				}
-				if _, dup := row[to]; dup {
-					issue(fmt.Sprintf("fileParams[%d].%s", i, k), "请勿重复指定同一属性")
-					continue
-				}
-				row[to] = val
-				delete(row, k)
-			}
-		}
-		switch kind {
-		case "copyFile":
-			alias("srcPath", "sourcePath", "filePath")
-			alias("destPath", "targetPath", "dstPath")
-		case "deleteFile":
-			alias("filePath", "targetPath", "destPath")
-		case "sedProfile":
-			alias("filePath", "targetPath", "profilePath")
-			alias("oldStr", "sourceContent", "key")
-			alias("newStr", "targetContent", "value")
-		case "uncompress":
-			alias("filePath", "srcPath", "sourcePath")
-			alias("destPath", "targetPath", "uncompressDir")
-		case "updatePermissions":
-			alias("filePath", "targetPath", "destPath")
-			alias("mode", "permissions", "authority")
-			alias("owner", "user")
-			if g, ok := row["group"].(string); ok {
-				if own, ok := row["owner"].(string); ok && own != "" && g != "" && !strings.Contains(own, ":") {
-					row["owner"] = own + ":" + g
-					delete(row, "group")
-				}
-			}
 		}
 	}
 }
@@ -210,7 +158,7 @@ func Input(kind string, cfg map[string]any, hasSecret bool, resolve Resolve, iss
 						}
 					}
 				case "oldStr", "newStr":
-					if len(s) > 64<<10 || strings.Contains(s, "${") || runconfig.HasDeploymentFunction(s) {
+					if len(s) > 64<<10 || strings.Contains(s, "${") {
 						issue(prefix+k, "替换内容须为有界单行原文，不能包含未解析变量")
 					}
 				}
@@ -226,55 +174,9 @@ func Input(kind string, cfg map[string]any, hasSecret bool, resolve Resolve, iss
 		}
 		data["fileParams"] = resolved
 	}
-	data["stepType"] = kind
 	return contract.Document(data)
 }
 
 func ValidPassword(s string) bool {
-	return len(s) <= 2048 && strings.TrimSpace(s) != "" && !strings.ContainsAny(s, ":\x00\r\n") && strings.Trim(s, "*•●") != "" && !strings.Contains(s, "${") && !runconfig.HasDeploymentFunction(s)
-}
-
-// Public filters old custom scripts, raw credentials and unsupported extensions
-// even for a disabled step. Never serialize a nested old host document.
-func Public(kind string, cfg map[string]any, sealed bool) map[string]any {
-	out := map[string]any{}
-	for _, f := range hoststep.Fields(kind) {
-		v, ok := cfg[f.Key]
-		if !ok {
-			continue
-		}
-		switch f.Type {
-		case "password":
-		case "hosts":
-			if names, present, ok := contract.FormatHostParamValue(v); ok && present {
-				if strings.Contains(names, "${") {
-					out[f.Key] = names
-				} else {
-					out[f.Key] = strings.Split(names, ",")
-				}
-			}
-		case "array":
-			rows, _ := v.([]any)
-			list := make([]any, 0, len(rows))
-			for _, x := range rows {
-				src, _ := x.(map[string]any)
-				dst := map[string]string{}
-				for _, col := range f.Fields {
-					if s, ok := src[col.Key].(string); ok {
-						dst[col.Key] = s
-					}
-				}
-				list = append(list, dst)
-			}
-			out[f.Key] = list
-		default:
-			if s, ok := v.(string); ok {
-				out[f.Key] = s
-			}
-		}
-	}
-	if sealed {
-		out["passwordSet"] = true
-	}
-	return out
+	return len(s) <= 2048 && strings.TrimSpace(s) != "" && !strings.ContainsAny(s, ":\x00\r\n") && strings.Trim(s, "*•●") != "" && !strings.Contains(s, "${")
 }

@@ -217,8 +217,8 @@ func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntr
 		if seen[prev.sqlVersion] {
 			return nil, errors.New("回退历史循环或 SQL 版本重复")
 		}
-		conn, ok := version.ResolveServiceConnection(cur.pv, cur.svc)
-		if cur.svc.Connection != "" && (!ok || conn.Name != cur.svc.Connection) {
+		conn, ok := version.ServiceConnection(cur.pv, cur.svc)
+		if !ok {
 			return nil, fmt.Errorf("版本 %s 缺少数据库连接声明", cur.pv.Version)
 		}
 		if len(chain) > 0 && chain[0].Connection != conn {

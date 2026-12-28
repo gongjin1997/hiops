@@ -10,7 +10,6 @@
   "verified": "已核对",
   "packed": "已加入 ZIP",
   "stale": "版本或修订已失效",
-  "mismatch": "返回内容不符",
   "failed": "读取失败",
   "denied": "无权读取",
   "stopped": "权限不足，已停止读取。未发起下载。",

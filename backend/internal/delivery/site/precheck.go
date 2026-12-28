@@ -429,8 +429,7 @@ FROM node_agents WHERE environment_id=$1`, envID)
 		}
 	}
 
-	// 4. Database connectivity check: probe manifest-declared connections (B15 #3),
-	// with legacy DB_JDBC_URL/DB_USERNAME/DB_PASSWORD compatibility and warning when undeclared.
+	// 4. Database connectivity check: probe the connections that the manifest declares.
 	plainParams, err := s.LoadPlainParamValues(ctx, envID, pv.Product)
 	if err != nil {
 		return PrecheckRun{}, err
@@ -452,63 +451,41 @@ FROM node_agents WHERE environment_id=$1`, envID)
 		}
 		return ""
 	}
-	hasDBService := false
-	for _, sv := range pv.Services {
-		if strings.TrimSpace(sv.SQLFile) != "" {
-			hasDBService = true
-			break
-		}
-	}
 	// Remember which revisions we actually tested. Never sign off an edit
 	// made between a successful ping and construction of the final digest.
 	var probed []dbconn.Connection
-	if len(pv.Connections) > 0 {
-		for _, conn := range pv.Connections {
-			if name := conn.RegisteredName(); name != "" {
-				label := fmt.Sprintf("数据库连接检查（%s）", name)
-				details := map[string]any{"connection": name}
-				c, lookupErr := dbconn.Lookup(ctx, s.DB, s.CredentialKey, envID, "", name)
-				switch {
-				case errors.Is(lookupErr, sql.ErrNoRows):
-					addItem("database_registration", "", "", label, PrecheckFailed, fmt.Sprintf("本环境未登记数据库连接「%s」", name), details)
-				case lookupErr != nil:
-					return PrecheckRun{}, dbconn.ErrUnavailable
-				case c.Ping(ctx) != nil:
-					addItem("connectivity_db", "", "", label, PrecheckFailed, "已登记的数据库连接测试失败", details)
-				default:
-					probed = append(probed, dbconn.Connection{ID: c.ID, Name: c.Name, Revision: c.Revision})
-					addItem("connectivity_db", "", "", label, PrecheckPassed, "已登记的数据库连接测试通过", details)
-				}
-				continue
+	for _, conn := range pv.Connections {
+		if name := conn.RegisteredName(); name != "" {
+			label := fmt.Sprintf("数据库连接检查（%s）", name)
+			details := map[string]any{"connection": name}
+			c, lookupErr := dbconn.Lookup(ctx, s.DB, s.CredentialKey, envID, "", name)
+			switch {
+			case errors.Is(lookupErr, sql.ErrNoRows):
+				addItem("database_registration", "", "", label, PrecheckFailed, fmt.Sprintf("本环境未登记数据库连接「%s」", name), details)
+			case lookupErr != nil:
+				return PrecheckRun{}, dbconn.ErrUnavailable
+			case c.Ping(ctx) != nil:
+				addItem("connectivity_db", "", "", label, PrecheckFailed, "已登记的数据库连接测试失败", details)
+			default:
+				probed = append(probed, dbconn.Connection{ID: c.ID, Name: c.Name, Revision: c.Revision})
+				addItem("connectivity_db", "", "", label, PrecheckPassed, "已登记的数据库连接测试通过", details)
 			}
-			jdbcURL := strings.TrimSpace(lookupConnParam(conn.Name, conn.URLParam))
-			if jdbcURL == "" {
-				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
-					fmt.Sprintf("连接 %s 缺少参数 %s", conn.Name, conn.URLParam), map[string]any{"connection": conn.Name, "urlParam": conn.URLParam})
-				continue
-			}
-			dbUser := strings.TrimSpace(lookupConnParam(conn.Name, conn.UserParam))
-			dbPass := lookupConnParam(conn.Name, conn.PasswordParam)
-			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
-				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
-					fmt.Sprintf("数据库 %s 不可连通，请核对连接参数和网络", conn.Name), map[string]any{"connection": conn.Name})
-			} else {
-				addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckPassed,
-					fmt.Sprintf("数据库 %s（PostgreSQL）连通性校验通过", conn.Name), map[string]any{"connection": conn.Name})
-			}
+			continue
 		}
-	} else {
-		if hasDBService {
-			addItem("connectivity_db", "", "", "数据库连接声明检查", PrecheckWarning, "版本未声明数据库连接", nil)
+		jdbcURL := strings.TrimSpace(lookupConnParam(conn.Name, conn.URLParam))
+		if jdbcURL == "" {
+			addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
+				fmt.Sprintf("连接 %s 缺少参数 %s", conn.Name, conn.URLParam), map[string]any{"connection": conn.Name, "urlParam": conn.URLParam})
+			continue
 		}
-		if jdbcURL := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_JDBC_URL")]); jdbcURL != "" {
-			dbUser := strings.TrimSpace(plainParams[paramLookupKey("environment", "", "DB_USERNAME")])
-			dbPass := plainParams[paramLookupKey("environment", "", "DB_PASSWORD")]
-			if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
-				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckFailed, "目标数据库不可连通，请核对连接参数和网络", nil)
-			} else {
-				addItem("connectivity_db", "", "", "目标数据库连通性检查", PrecheckPassed, "目标 PostgreSQL 数据库连通性校验通过", nil)
-			}
+		dbUser := strings.TrimSpace(lookupConnParam(conn.Name, conn.UserParam))
+		dbPass := lookupConnParam(conn.Name, conn.PasswordParam)
+		if err := probePostgresConnectivity(ctx, jdbcURL, dbUser, dbPass); err != nil {
+			addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckFailed,
+				fmt.Sprintf("数据库 %s 不可连通，请核对连接参数和网络", conn.Name), map[string]any{"connection": conn.Name})
+		} else {
+			addItem("connectivity_db", "", "", fmt.Sprintf("数据库连接检查（%s）", conn.Name), PrecheckPassed,
+				fmt.Sprintf("数据库 %s（PostgreSQL）连通性校验通过", conn.Name), map[string]any{"connection": conn.Name})
 		}
 	}
 

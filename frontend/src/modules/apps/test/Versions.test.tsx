@@ -9,7 +9,6 @@ import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../routes'
 import { appsKeys } from '../api'
-import { executionGraph, groupPreview } from '../groupGraph'
 import { ConfirmProvider } from '@/kit'
 
 const root = '/console/env/a/apps/'
@@ -84,7 +83,7 @@ function mount(
 ) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   qc.setQueryData(authKeys.me, { user: { id: 'tester', subjectType: 'user' } })
-  qc.setQueryData(envKeys.list, [{ id: 'a', appId: 'service', name: '甲区', class: 'staging' }])
+  qc.setQueryData(envKeys.list, [{ id: 'a', name: '甲区', class: 'staging' }])
   qc.setQueryData(authKeys.navigation('a'), { environmentId: 'a', permissions })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const url = new URL(input, 'http://localhost')
@@ -342,17 +341,6 @@ it('无写权不显示新版本与副本入口', async () => {
   await field(original.name)
   expect(screen.queryByRole('button', { name: /^保存|另存/ })).toBeNull()
 })
-it('旧通用步骤的原件不允许通过版本入口写回', async () => {
-  mount(edit, undefined, access, { ...current, steps: [{ ...current.steps[0], type: 'common' }] })
-  await field(current.name)
-  expect(screen.queryByText('另存为新版本')).toBeNull()
-  const attempt = screen.queryByRole('button', { name: '保存模板' })
-  if (attempt)
-    await act(async () => {
-      fireEvent.click(attempt)
-    })
-  expect(writes()).toEqual([])
-})
 it('显式版本缺失不取默认详情', async () => {
   mount('templates/t/versions/missing')
   await screen.findByText('无法读取指定版本')
@@ -372,17 +360,6 @@ it('迟到的历史详情不会污染另一版本草稿', async () => {
   })
   await field('当前草稿')
 })
-it('应用切换时不复用同环境同编号下的缓存', async () => {
-  const { qc } = mount(edit, (r) =>
-    r.path === tpl && read(tpl).length > 1 ? json(data('v2', 'other', '乙应用')) : undefined,
-  )
-  await field(current.name)
-  await act(async () => {
-    qc.setQueryData(envKeys.list, [{ id: 'a', appId: 'other' }])
-  })
-  await field('乙应用')
-  expect(read(tpl)).toHaveLength(2)
-})
 
 it('栈只读链接固定同号旧修订，禁止修改原件', async () => {
   mount('stacks/s')
@@ -393,15 +370,6 @@ it('栈只读链接固定同号旧修订，禁止修改原件', async () => {
   expect(screen.queryByText('保存模板')).toBeNull()
   expect(read(tpl)).toHaveLength(0)
 })
-it.each([{ templateId: 't' }, { ...binding, templateRevision: '' }, { templateName: '同名' }])(
-  '旧栈缺绑定或缺修订不补当前 %#',
-  async (fields) => {
-    mount('stacks/s', (r) => (r.path === '/stacks/s' ? json({ ...stack, ...fields }) : undefined))
-    await screen.findByText(/未记录/)
-    expect(screen.queryByRole('link', { name: /v2|同名/ })).toBeNull()
-    expect(calls.some((c) => c.path.startsWith('/templates'))).toBe(false)
-  },
-)
 it('组栈逐成员呈现冻结修订，只有栈读权时不取模板', async () => {
   mount(
     'stacks/s',
@@ -446,9 +414,9 @@ it('建栈按所选版本读取参数，防连点，网络不明时同意图复�
   expect(writes()[0].body).toMatchObject({
     templateId: 't',
     templateVersion: 'v1',
+    templateRevision: original.revision,
     parameters: { mode: '覆盖值' },
   })
-  expect(writes()[0].body).not.toHaveProperty('templateRevision')
 })
 it('建栈显式未知版本禁止提交', async () => {
   mount('stacks/new?templateId=t&templateVersion=gone')
@@ -456,73 +424,27 @@ it('建栈显式未知版本禁止提交', async () => {
   expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
   expect(read(tpl)).toHaveLength(0)
 })
-it('同模板多号预览逐个查找，不回退其他版本，执行图依据冻结成员', () => {
-  const members = [
-    { key: 'a', templateId: 't', templateVersion: 'v1' },
-    { key: 'b', templateId: 't', templateVersion: 'v2' },
-  ]
-  const preview = groupPreview(members, [current, original])
-  expect(preview.map((c) => c.steps[0].label)).toEqual([
-    original.steps[0].name,
-    current.steps[0].name,
-  ])
-  expect(groupPreview(members, [current])[0].error).toBeTruthy()
-  const run = executionGraph(
-    [
-      {
-        id: '1',
-        stepKey: 'a:one',
-        name: '旧步骤',
-        executorType: 'startStep',
-        position: 1,
-        status: 'succeeded',
-      },
-    ],
-    [{ ...binding, key: 'a' }],
-  )
-  expect(run[0].source).toContain('原始修订 · v2')
-})
-
-it('新组两成员可以是同一模板的不同版本，只保存版本号', async () => {
-  mount('run-groups', (r) => (r.method === 'POST' ? json({ ...r.body, id: 'g' }, 201) : undefined))
-  await waitFor(() => expect(read('/templates')).toHaveLength(1))
-  await click('新建运行组')
-  const drawer = within(await screen.findByRole('dialog'))
-  change(drawer.getAllByRole('textbox')[0], '同模板两版')
-  await click('添加成员')
-  await choose('成员版本 m1', 'v1')
-  await drawer.findByText('第一版启动')
-  await drawer.findByText('第二版启动')
-  await click('保存')
-  await waitFor(() => expect(writes()).toHaveLength(1))
-  expect(writes()[0].body.members).toEqual([
-    { key: 'm1', templateId: 't', templateVersion: 'v1', dependsOn: [] },
-    { key: 'm2', templateId: 't', templateVersion: 'v2', dependsOn: [] },
-  ])
-})
-it('已存组区分固定号和旧成员的执行时取值，缺号不按名猜', async () => {
+it('成员引用的版本不存在时写明，不拿别的版本顶替', async () => {
   mount('run-groups', (r) =>
     r.path === '/run-groups'
       ? json({
           items: [
             {
               id: 'g',
-              name: '旧运行组',
+              name: '运行组甲',
               members: [
                 { key: 'a', templateId: 't', templateVersion: 'v1' },
-                { key: 'b', templateId: 't' },
-                { key: 'c', templateId: 't', templateVersion: 'gone', name: current.name },
+                { key: 'c', templateId: 't', templateVersion: 'gone' },
               ],
             },
           ],
         })
       : undefined,
   )
-  await click('旧运行组')
+  await click('运行组甲')
   await screen.findByText('第一版启动')
-  await screen.findByText(/未固定版本/)
   await screen.findByText(/找不到成员模板/)
-  expect(screen.getAllByText('第二版启动')).toHaveLength(1)
+  expect(screen.queryByText('第二版启动')).toBeNull()
   expect(writes()).toEqual([])
 })
 
@@ -588,14 +510,6 @@ it('版本列表为空或未返回摘要时不开放保存和建版', async () =
   await screen.findByText('没有版本记录')
   expect(screen.queryByText('另存为新版本') || screen.queryByText('保存模板')).toBeNull()
 })
-it('修订不符不能用响应中同号当前内容代替', async () => {
-  mount('templates/t/versions/v2/revisions/missing', (r) =>
-    r.path.endsWith('/versions/v2') ? json(current) : undefined,
-  )
-  await screen.findByText(/未能核对所选模板/)
-  expect(read(tpl)).toHaveLength(0)
-  expect(screen.queryByDisplayValue(current.name)).toBeNull()
-})
 it('存在运维草稿时取消切版不丢字段，不能直接生成新号', async () => {
   mount()
   await field(current.name)
@@ -606,7 +520,7 @@ it('存在运维草稿时取消切版不丢字段，不能直接生成新号', a
   await click('继续编辑')
   await field('草稿命令')
   await click('另存为新版本')
-  await screen.findByText(/请先在堆栈运维中保存/)
+  await screen.findByText(/请先保存或放弃修改/)
   expect(writes()).toEqual([])
 })
 it('指定版本建栈失败恢复参数，换版取消保留、确认清空', async () => {
@@ -625,47 +539,6 @@ it('指定版本建栈失败恢复参数，换版取消保留、确认清空', a
   await field('v2')
   expect(screen.queryByDisplayValue('手填值')).toBeNull()
   expect(writes()).toHaveLength(1)
-})
-it('栈列表与再次部署均保留原模板号，不能把当前名称和版本补到旧栈', async () => {
-  const { router } = mount('stacks', (r) =>
-    r.path === '/stacks'
-      ? json({
-          items: [
-            { ...stack, ...binding, templateVersion: 'v1' },
-            { ...stack, id: 'old', name: '未绑定', templateId: 't' },
-          ],
-        })
-      : undefined,
-  )
-  await screen.findByRole('link', { name: /原始修订.*v1/ })
-  expect(screen.queryByText(/第二版/)).toBeNull()
-  expect(read('/templates')).toHaveLength(0)
-  await click('再次部署')
-  await waitFor(() => expect(router.state.location.search).toContain('templateVersion=v1'))
-})
-it('应用堆栈和运行组堆栈在一张表里按类型筛选，原来的页签地址带上类型', async () => {
-  // 类型筛选交给服务端：带 kind 只回该类型
-  const { router } = mount('stacks/run-groups', (r) =>
-    r.path === '/stacks'
-      ? json({
-          items: [
-            { ...stack, id: 'a1', name: '应用栈甲' },
-            { ...stack, id: 'g1', name: '组合栈乙', runGroupId: 'g' },
-          ].filter((x) => r.url.searchParams.get('kind') !== 'run-group' || 'runGroupId' in x),
-        })
-      : r.path === '/run-groups'
-        ? json({ items: [{ id: 'g', name: '灰度组', members: [] }] })
-        : undefined,
-  )
-  await screen.findByText('组合栈乙')
-  expect(router.state.location.pathname).toBe('/console/env/a/apps/stacks')
-  expect(router.state.location.search).toBe('?kind=run-group')
-  expect(screen.queryByText('应用栈甲')).toBeNull()
-  expect(screen.queryAllByRole('tab')).toHaveLength(0)
-  await screen.findByText('灰度组')
-  await click('重置')
-  await screen.findByText('应用栈甲')
-  expect(screen.getByText('组合栈乙')).toBeTruthy()
 })
 it('显式查询参数指定缺失版本也不回退当前', async () => {
   mount(edit + '?version=missing')
@@ -702,41 +575,7 @@ it('权限在确认前收回时不写入', async () => {
   })
   expect(writes()).toHaveLength(0)
 })
-it('历史版本详情失效不拿同模板其他版填充未固定的成员', async () => {
-  mount('run-groups', (r) =>
-    r.path === '/run-groups'
-      ? json({
-          items: [
-            {
-              id: 'g',
-              name: '引用组',
-              members: [
-                { key: 'a', templateId: 't', templateVersion: 'v1' },
-                { key: 'b', templateId: 't' },
-              ],
-            },
-          ],
-        })
-      : r.path === tpl
-        ? fail(404)
-        : undefined,
-  )
-  await click('引用组')
-  await screen.findByText(/找不到成员模板/)
-  expect(screen.getAllByText('第一版启动')).toHaveLength(1)
-})
 
-it('旧堆栈再次部署须另选版本，不沿用当前版', async () => {
-  mount('stacks', (r) =>
-    r.path === '/stacks' ? json({ items: [{ ...stack, templateId: 't' }] }) : undefined,
-  )
-  await click('选择版本后部署')
-  await screen.findByText(/此堆栈未记录模板版本/)
-  expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
-  expect(read(tpl).length + read(tpl + '/versions/v2').length).toBe(0)
-  await choose('选择模板版本', 'v1')
-  await field('v1')
-})
 it('当前草稿另存新号不重复确认，参数和步骤与修改一并提交', async () => {
   const { router } = mount(edit, (r) => {
     if (r.method === 'POST' || r.path.endsWith('/versions/v3'))
@@ -781,7 +620,7 @@ it('运行组执行不提交实时预览的版本或修订，失败保留输入'
   await d.findByText('运行组已更改')
   expect(d.getByDisplayValue('不重复执行')).toBeTruthy()
   expect(writes()).toHaveLength(1)
-  expect(writes()[0].body).toEqual({ name: '不重复执行' })
+  expect(writes()[0].body).toEqual({ name: '不重复执行', parameters: {} })
   expect(writes()[0].key).toBeTruthy()
 })
 it('已确认的覆盖遇到 409，只有主动确认丢弃才重新读取当前版', async () => {
@@ -813,21 +652,6 @@ it('模板列表的部署带明确版号，切到历史版后摘要与参数使�
     '/t/versions/v1',
   )
   expect(screen.getByText('第一版启动')).toBeTruthy()
-  expect(screen.queryByText('第二版启动')).toBeNull()
-})
-it('新成员以版本接口公布的当前号为准，显式选择后不被刷新重置', async () => {
-  const { qc } = mount('run-groups', (r) =>
-    r.path === '/templates' ? json({ items: [original] }) : undefined,
-  )
-  await waitFor(() => expect(read('/templates')).toHaveLength(1))
-  await click('新建运行组')
-  await screen.findByText('第二版启动')
-  await choose('成员版本 m1', 'v1')
-  await screen.findByText('第一版启动')
-  await act(async () => {
-    await qc.invalidateQueries({ queryKey: appsKeys.template('a', 't') })
-  })
-  await screen.findByText('第一版启动')
   expect(screen.queryByText('第二版启动')).toBeNull()
 })
 it('同号已改写时强制按冻结修订读取，404 不查当前详情也不读运维', async () => {
@@ -889,7 +713,7 @@ it('版本页签删除：当前版本和被运行组引用的版本禁用并写�
     expect(
       screen
         .getAllByRole('menuitem')
-        .find((i) => i.textContent?.includes('被运行组引用：灰度组 g1'))
+        .find((i) => i.textContent?.includes('被运行组引用：灰度组 · g1'))
         ?.getAttribute('aria-disabled'),
     ).toBe('true'),
   )
@@ -915,11 +739,7 @@ it('版本页签删除：当前版本和被运行组引用的版本禁用并写�
 
 it('生产环境删除版本要输入版本号', async () => {
   const { qc } = mountVersions({ value: false })
-  act(() =>
-    qc.setQueryData(envKeys.list, [
-      { id: 'a', appId: 'service', name: '甲区', class: 'production' },
-    ]),
-  )
+  act(() => qc.setQueryData(envKeys.list, [{ id: 'a', name: '甲区', class: 'production' }]))
   await field(current.name)
   await tab(/^版本/)
   await openMore('v0')

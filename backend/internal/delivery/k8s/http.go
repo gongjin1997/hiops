@@ -95,6 +95,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Tag:         "config",
 		OperationID: "listEnvK8sManifests",
 		Summary:     "查询当前环境各容器服务的清单当前修订与待确认提议",
+		Response:    ManifestServiceList{},
 	}, a.handleListManifests)
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
@@ -104,7 +105,8 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
 		OperationID: "listServiceK8sManifestRevisions",
-		Summary:     "查询指定容器服务的全部清单修订与差异基线",
+		Summary:     "查询指定容器服务的全部清单修订",
+		Response:    ManifestRevisionList{},
 	}, a.handleListRevisions)
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
@@ -220,7 +222,7 @@ func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
 		maskRevision(items[i].ActiveRevision)
 		maskRevision(items[i].LatestPending)
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	httpx.WriteJSON(w, http.StatusOK, ManifestServiceList{Items: items})
 }
 
 func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
@@ -236,7 +238,7 @@ func (a API) handleListRevisions(w http.ResponseWriter, r *http.Request) {
 	for i := range items {
 		maskRevision(&items[i])
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	httpx.WriteJSON(w, http.StatusOK, ManifestRevisionList{Items: items})
 }
 
 func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {

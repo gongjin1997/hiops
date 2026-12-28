@@ -41,9 +41,9 @@ type StackCommandJob struct {
 	TemplateVersion string                  `json:"templateVersion" label:"模板版本"`
 	CommandID       string                  `json:"commandId" label:"命令编号"`
 	CommandName     string                  `json:"commandName" label:"运维命令名称"`
-	Status          string                  `json:"status" label:"执行状态"`
+	Status          string                  `json:"status" label:"执行状态" enum:"queued,running,success,fail,canceled,timeout,unknown"`
 	FinishedAt      string                  `json:"finishedAt,omitempty" label:"完成时间"`
-	Targets         []StackCommandJobTarget `json:"targets" label:"逐机执行结果"`
+	Targets         []StackCommandJobTarget `json:"targets" label:"逐机执行结果" required:"true"`
 }
 
 func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
@@ -115,12 +115,6 @@ func commandReadError(w http.ResponseWriter, err error) {
 }
 
 func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
-	if b.Config.TemplateVersion == "" || b.Config.TemplateID == "" {
-		return nil
-	}
-	if b.Doc.String("id") != b.ID || b.Doc.String("templateId") != b.Config.TemplateID || b.Doc.String("templateVersion") != b.Config.TemplateVersion {
-		return nil
-	}
 	for i := range b.Config.Commands {
 		c := &b.Config.Commands[i]
 		if c.CommandName == name && c.ID != "" {

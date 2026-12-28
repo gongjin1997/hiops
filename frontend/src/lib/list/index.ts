@@ -1,6 +1,6 @@
 // 列表状态（DESIGN.md「地址」「工具栏与筛选」「分页」）：关键字、筛选、页码写在查询串里，刷新和分享都能还原。
 // ?q=&status=&page=2&pageSize=20；按时间增长的列表用游标 ?before=。
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
 
 export const PAGE_SIZES = [10, 20, 50, 100] as const
@@ -106,6 +106,14 @@ export function useListState(
     },
   }
   return api
+}
+
+/** 最后一页的内容被删光，或从过期链接打开时，按服务端给的总数回到有效页。 */
+export function useLastPage(list: ListStateApi, total: number | undefined) {
+  const last = total === undefined ? list.page : Math.max(1, Math.ceil(total / list.pageSize))
+  useEffect(() => {
+    if (list.page > last) list.setPage(last)
+  }, [list, last])
 }
 
 /**

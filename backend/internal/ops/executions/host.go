@@ -64,7 +64,7 @@ UNION SELECT r.id FROM release_records r WHERE r.environment_id=$1 AND (r.execut
 	var stacks []string
 	err = s.InEnvironment(ctx, tx, env, func() error {
 		return tx.QueryRowContext(ctx, `SELECT coalesce(array_agg(id),'{}') FROM deploy_stacks
- WHERE payload->>'executionRunId'=ANY($1)`, pq.Array(runs)).Scan(pq.Array(&stacks))
+ WHERE execution_run_id=ANY($1)`, pq.Array(runs)).Scan(pq.Array(&stacks))
 	})
 	for _, id := range stacks {
 		ids[id] = true

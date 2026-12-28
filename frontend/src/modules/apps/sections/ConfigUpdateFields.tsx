@@ -1,8 +1,9 @@
+import type { TemplateParam } from '@/api/schema'
 import { useState } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
-import type { TemplateParam, TemplateStep } from '../api'
+import type { TemplateStep } from '../api'
 import { fieldError, type Config, type Issue } from '../stepInputs'
 import {
   chooseTarget,
@@ -33,7 +34,7 @@ export function ConfigUpdateFields({ env, step, state, params, readOnly, issues,
   const [editing, setEditing] = useState<number>()
   const confirm = useConfirm()
   const rows = updateRows(step)
-  if (!rows) return <Notice type="warning">{M.legacy}</Notice>
+  if (!rows) return <Notice type="warning">{M.malformed}</Notice>
   const error = fieldError(issues, 'configs')
   const writable = state.enabled && !readOnly
   const blocked = !writable || state.busy || state.failed

@@ -649,7 +649,6 @@ export const assets = {
       previewEmpty: '没有主机需要改变',
       apply: '应用',
       applied: (n: number) => `已重新归类 ${n} 台主机`,
-      skipped: (f: string) => `手工值保留：${f}`,
       blank: '空',
       // 键是服务端对比结果里的字段
       fields: {

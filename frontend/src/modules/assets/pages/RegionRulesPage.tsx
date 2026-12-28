@@ -15,6 +15,7 @@ import {
   useConfirm,
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
+import { useRequiredEnvId } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction } from '@/lib/query/action'
 import {
@@ -35,7 +36,8 @@ const T = msg.assets.topology
 const R = T.rules
 const SHOWN = 3
 
-export function RegionRulesPage({ env }: { env: string }) {
+export function RegionRulesPage() {
+  const env = useRequiredEnvId()
   usePageCrumbs([{ label: T.tabs.rules }])
   const canWrite = usePermissions(env).has('cmdb.region:write')
   // 换环境或失去权限时重新开始，不留下已经打开的表单

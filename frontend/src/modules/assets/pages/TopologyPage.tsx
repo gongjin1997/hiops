@@ -12,7 +12,6 @@ import {
   KindIcon,
   Mono,
   NameLink,
-  NotFound,
   PaneSection,
   RowActions,
   SectionTitle,
@@ -24,7 +23,7 @@ import {
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useListState } from '@/lib/list'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
+import { useNavigate, useSearchParams } from '@/lib/router'
 import type { Host } from '../api'
 import { ALL, type AssetNode, levelName, UNASSIGNED } from '../assetTree'
 import { AssignModal } from '../hosts/AssignModal'
@@ -33,30 +32,16 @@ import { levelKind } from '../places'
 import { AssetSidebar, type TreeState, useAssetTree } from '../sections/AssetSidebar'
 import { type NodeActions, useNodeActions } from '../topology/useNodeActions'
 import M from '../treeMessages.json'
-import { RegionRulesPage } from './RegionRulesPage'
 
 const T = msg.assets.topology
 const B = T.business
 
 /**
  * 业务拓扑不分页签（D55）：侧栏的切换在业务树和资源分组之间换树（?tree=resource），
- * 区域规则是从右侧标题进入的子页 topology/rules。旧的 topology/business、topology/resource 转到对应的树。
+ * 区域规则是从右侧标题进入的子页 topology/rules。
  */
 export function TopologyPage() {
   const env = useRequiredEnvId()
-  const { tab } = useParams()
-  const { search } = useLocation()
-  if (tab === 'business' || tab === 'resource') {
-    const params = new URLSearchParams(search)
-    if (tab === 'resource') {
-      params.set('tree', 'resource')
-      params.set('treeEnv', env)
-    } else params.delete('tree')
-    const query = params.toString()
-    return <Navigate to={envHref(env, 'assets/topology') + (query ? `?${query}` : '')} replace />
-  }
-  if (tab === 'rules') return <RegionRulesPage env={env} />
-  if (tab) return <NotFound />
   return <TreeView key={env} env={env} />
 }
 

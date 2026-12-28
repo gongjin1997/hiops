@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"hiops/internal/environment/dbconn"
@@ -177,33 +178,13 @@ var BuiltinPlanningParams = map[string]bool{
 	"appId":       true,
 }
 
-// ParseAndValidateManifestV2 parses raw Manifest v2 JSON, rejects original vendor
-// 3-level manifests, validates required SHA-256 digests, DAG dependencies, and
-// optional Ed25519 signature (Decision D3 & D4).
+// ParseAndValidateManifestV2 parses raw Manifest v2 JSON, validates required
+// SHA-256 digests, DAG dependencies, and optional Ed25519 signature
+// (Decision D3 & D4).
 func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig bool) (ManifestV2, string, bool, error) {
 	if len(raw) == 0 || len(raw) > 8<<20 {
 		return ManifestV2{}, "", false, httpx.Rejection("清单文件为空或超出 8 MiB 上限")
 	}
-	// Reject legacy original vendor 3-level manifest keys immediately (方案 5.8).
-	var top map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &top); err != nil {
-		return ManifestV2{}, "", false, fmt.Errorf("不支持的清单格式: %w", err)
-	}
-	for _, forbidden := range []string{"KittingID", "Product", "Artifacts"} {
-		if _, exists := top[forbidden]; exists {
-			return ManifestV2{}, "", false, httpx.Rejection("不支持的清单格式")
-		}
-	}
-	if rawType, ok := top["Type"]; ok {
-		var t string
-		if json.Unmarshal(rawType, &t) == nil {
-			switch strings.TrimSpace(t) {
-			case "Solution", "Product", "Service-Product":
-				return ManifestV2{}, "", false, httpx.Rejection("不支持的清单格式")
-			}
-		}
-	}
-
 	var m ManifestV2
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return ManifestV2{}, "", false, fmt.Errorf("解析清单第 2 版失败: %w", err)
@@ -292,12 +273,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
 		}
 		svcNames[s.Name] = true
-		if s.SQLFile != "" && s.Connection == "" && len(m.Connections) > 1 {
-			for _, conn := range m.Connections {
-				if conn.RegisteredName() != "" {
-					return ManifestV2{}, "", false, fmt.Errorf("服务 %s 需指定已声明的数据库连接名称", s.Name)
-				}
-			}
+		if s.SQLFile != "" && s.Connection == "" {
+			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 有数据库脚本，请用 connection 写明连接，并在 connections 中声明", s.Name)
 		}
 		if s.Connection != "" {
 			if _, ok := connByName[s.Connection]; !ok {
@@ -508,8 +485,8 @@ func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error 
 	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
 }
 
-// RegisteredName distinguishes name-only D26 entries from existing B15
-// parameter declarations. Never silently replace a parameter-bound target.
+// RegisteredName is the name of the connection registered in the environment.
+// It is empty when the connection takes its address from parameters.
 func (c ConnectionSpec) RegisteredName() string {
 	if c.URLParam != "" {
 		return ""
@@ -517,28 +494,13 @@ func (c ConnectionSpec) RegisteredName() string {
 	return c.Name
 }
 
-// ResolveServiceConnection returns the manifest-declared ConnectionSpec for svc.
-// When the manifest declares connections and svc names one (or there is a single postgres connection),
-// declared is true. Otherwise it returns the legacy DB_JDBC_URL / DB_USERNAME / DB_PASSWORD fallback with declared=false (B15).
-func ResolveServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpec, bool) {
-	connName := strings.TrimSpace(svc.Connection)
-	if connName != "" {
-		for _, c := range pv.Connections {
-			if strings.TrimSpace(c.Name) == connName {
-				return c, true
-			}
-		}
+// ServiceConnection returns the declared connection that the service uses.
+func ServiceConnection(pv ProductVersion, svc ServiceSpec) (ConnectionSpec, bool) {
+	i := slices.IndexFunc(pv.Connections, func(c ConnectionSpec) bool { return c.Name == svc.Connection })
+	if svc.Connection == "" || i < 0 {
+		return ConnectionSpec{}, false
 	}
-	if len(pv.Connections) == 1 {
-		return pv.Connections[0], true
-	}
-	return ConnectionSpec{
-		Name:          "default",
-		Type:          "postgres",
-		URLParam:      "DB_JDBC_URL",
-		UserParam:     "DB_USERNAME",
-		PasswordParam: "DB_PASSWORD",
-	}, false
+	return pv.Connections[i], true
 }
 
 // VerifyManifestSignature verifies the Ed25519 signature over canonical ManifestV2 JSON.

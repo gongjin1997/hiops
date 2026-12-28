@@ -1,17 +1,15 @@
+import type { DeployStepType, TemplateParam } from '@/api/schema'
 import type { FieldError } from '@/lib/request/errors'
-import type { StepTypeDescriptor, TemplateParam, TemplateStep } from '../api'
-import { editableType } from '../stepInputs'
-import { paramKind } from '../parameters'
+import type { TemplateStep } from '../api'
 import { accountIssue, passwordIssue } from './accounts'
-import { fileAction, hostAction, object, secretAction, unique } from './declarations'
+import { fileAction, hostAction, object, secretAction, stepType } from './declarations'
 import { fileIssues, variable } from './files'
 import M from './messages.json'
 
 function hosts(value: unknown, params: TemplateParam[]) {
   if (typeof value === 'string')
     return (
-      params.filter((p) => p.key && paramKind(p) === 'host' && variable(p.key) === value).length ===
-      1
+      params.filter((p) => p.key && p.type === 'host' && variable(p.key) === value).length === 1
     )
   return (
     Array.isArray(value) &&
@@ -30,7 +28,7 @@ function hosts(value: unknown, params: TemplateParam[]) {
 export function hostIssues(
   steps: TemplateStep[],
   params: TemplateParam[],
-  registry?: StepTypeDescriptor[],
+  registry?: DeployStepType[],
   original: TemplateStep[] = [],
   component = false,
 ) {
@@ -39,15 +37,10 @@ export function hostIssues(
     const type = st.type
     const add = (key: string, message: string) =>
       errors.push({ field: 'steps[' + i + '].' + key, message })
-    if (st.legacyCustom) return add('type', M.retired)
-    if (
-      (!editableType(type) && type !== 'common') ||
-      registry?.some((d) => d.type === type && d.deprecated)
-    )
-      return add('type', M.retired)
-    if (!hostAction(type)) return
-    const fields = unique(registry, type)?.inputFields
-    if (!fields) return add('type', M.missing)
+    const declared = stepType(registry, type)
+    if (!declared && (registry || hostAction(type))) return add('type', M.missing)
+    if (!declared || !hostAction(type)) return
+    const fields = declared.inputFields ?? []
     const policy = st.policy
     if (
       policy?.retryCount ||
@@ -93,22 +86,15 @@ export function hostIssues(
   return errors
 }
 
-export function unavailable(steps: TemplateStep[], registry?: StepTypeDescriptor[]) {
-  return steps.some((st) => {
-    if (
-      st.legacyCustom ||
-      !editableType(st.type) ||
-      registry?.some((d) => d.type === st.type && d.deprecated)
-    )
-      return true
-    if (st.disable || !hostAction(st.type)) return false
-    const d = unique(registry, st.type)
-    return (
-      d?.available !== true ||
-      (!!st.config?.passwordSet &&
-        d.inputFields?.some((f) => f.key === 'password' && f.unavailableReason))
-    )
-  })
+/** 启用的步骤在本环境还不能执行的原因。 */
+export function stepBlocked(step: TemplateStep, registry: DeployStepType[]) {
+  if (step.disable) return undefined
+  const type = stepType(registry, step.type)
+  if (!type) return M.missing
+  if (!type.available) return type.unavailableReason
+  return step.config?.passwordSet
+    ? type.inputFields?.find((f) => f.key === 'password')?.unavailableReason
+    : undefined
 }
 
 export function group(type: string) {

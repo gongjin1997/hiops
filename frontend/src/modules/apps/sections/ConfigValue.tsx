@@ -1,3 +1,4 @@
+import type { TemplateParam } from '@/api/schema'
 import { useState } from 'react'
 
 import { useQuery } from '@tanstack/react-query'
@@ -5,7 +6,6 @@ import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import type { PickerHost } from '@/domain/HostPicker/hosts'
 import { usePermissions } from '@/lib/auth'
 import { msg } from '@/i18n'
-import type { TemplateParam } from '../api'
 import { scalarParams, type ConfigRow } from '../configUpdates'
 import M from '../configMessages.json'
 import { Button, FormModal, Hint, Input, Select, Switch, Textarea, useConfirm } from '@/kit'

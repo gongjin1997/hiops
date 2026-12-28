@@ -3,7 +3,6 @@ package api_test
 import (
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"io"
@@ -18,34 +17,12 @@ import (
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
 type apiMap = map[string]any
-
-func (f *apiFixture) routes() (*http.ServeMux, *execution.Service) {
-	reg := execution.NewRegistry()
-	execution.RegisterBuiltins(reg, execution.TemplateStepAdapter{UpdateConfig: func(context.Context, *sql.Tx, execution.DispatchRequest) (int, error) {
-		return 0, errors.New("unrelated executor")
-	}})
-	reg.MustRegister(f.platform)
-	routes := httpx.NewRouteRegistry(nil)
-	auth := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
-		if r.PathValue("environment") != apiEnv {
-			httpx.Fail(w, 404, "environment")
-			return httpx.Actor{}, false
-		}
-		return httpx.Actor{ID: apiActor, SubjectType: "user"}, true
-	}
-	engine := execution.NewService(execution.Options{DB: f.db, Registry: reg, Routes: routes, ProjectAuth: auth})
-	srv := api.NewService(api.Options{ControlDB: f.db, ConfigCredentialKey: f.platform.Key, ExecutionService: engine, ProjectAuth: auth, Routes: routes,
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.db, apiApp, nil }})
-	mux := http.NewServeMux()
-	srv.RegisterRoutes(mux)
-	engine.RegisterRoutes(mux)
-	return mux, engine
-}
 
 func invokeAPI(t *testing.T, mux http.Handler, method, path string, input any, status int) []byte {
 	t.Helper()
@@ -98,9 +75,9 @@ func TestPlatformAPIAdmissionAndExecution(t *testing.T) {
 	for _, mode := range []string{"template", "group"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAPIFixture(t)
-			mux, _ := f.routes()
+			mux, engine := f.routes()
 			meta := invokeAPI(t, mux, "GET", "deploy/step-types", nil, 200)
-			if !bytes.Contains(meta, []byte("sendAPI")) || !bytes.Contains(meta, []byte("bodyFields")) || !bytes.Contains(meta, []byte("updateConfig")) {
+			if !bytes.Contains(meta, []byte("sendAPI")) || !bytes.Contains(meta, []byte("bodyFields")) {
 				t.Fatal("step library regression")
 			}
 			f.platform.Send = func(req *http.Request, timeout time.Duration) (*http.Response, error) {
@@ -114,14 +91,14 @@ func TestPlatformAPIAdmissionAndExecution(t *testing.T) {
 			}
 			id := saveAPI(t, mux, apiTemplate(apiInput()))
 			raw := invokeAPI(t, mux, "GET", "deploy/templates/"+id, nil, 200)
-			if !bytes.Contains(raw, []byte("apiUrl")) || bytes.Contains(raw, []byte("platformCallV1")) {
+			if !bytes.Contains(raw, []byte("apiUrl")) {
 				t.Fatal("template projection")
 			}
 			path := "deploy/stacks"
 			request := apiMap{"templateId": id}
 			wantStep := "invoke"
 			if mode == "group" {
-				f.envClass = "production"
+				f.exec(`UPDATE env_environments SET environment_class='production'`)
 				invalid := apiMap{"name": "bad", "members": []any{apiMap{"templateId": id, "dependsOn": []string{"missing"}}}}
 				invokeAPI(t, mux, "POST", "deploy/run-groups", invalid, 422)
 				var group api.RunGroupRecord
@@ -131,56 +108,85 @@ func TestPlatformAPIAdmissionAndExecution(t *testing.T) {
 				}
 				path = "deploy/run-groups/" + group.ID + "/execute"
 				invokeAPI(t, mux, "POST", path, apiMap{"confirmEnvironment": "wrong"}, 422)
-				if f.sends.Load() != 0 || f.run.ID != "" {
+				if f.sends.Load() != 0 || f.runs() != 0 {
 					t.Fatal("group bypassed environment confirmation")
 				}
-				request = apiMap{"confirmEnvironment": f.envName}
+				request = apiMap{"confirmEnvironment": apiEnv}
 				wantStep = "m1:invoke"
 			}
 			raw = invokeAPI(t, mux, "POST", path, request, 202)
 			var st api.StackRecord
-			if json.Unmarshal(raw, &st) != nil || st.Run == nil || st.Run.Status != execution.StatusSucceeded || len(st.Run.Steps) != 1 || st.Run.Steps[0].StepKey != wantStep || len(st.Run.Steps[0].Targets) != 1 || f.sends.Load() != 1 || f.reserveCount != 1 {
-				t.Fatalf("terminal projection: sends=%d reservations=%d run=%s", f.sends.Load(), f.reserveCount, f.run.Status)
+			if json.Unmarshal(raw, &st) != nil || st.Run == nil || st.Run.Status != execution.StatusSucceeded || len(st.Run.Steps) != 1 || st.Run.Steps[0].StepKey != wantStep || len(st.Run.Steps[0].Targets) != 1 || f.sends.Load() != 1 || f.reserved() != 1 {
+				t.Fatalf("terminal projection: sends=%d reservations=%d %s", f.sends.Load(), f.reserved(), raw)
 			}
-			if bytes.Contains(raw, []byte(testMarker)) || bytes.Contains(raw, []byte("sealed")) || bytes.Contains(raw, []byte(apiBase)) || !bytes.Contains(raw, []byte(`"httpStatus":201`)) || strings.Contains(strings.Join(f.events, " "), testMarker) {
+			if bytes.Contains(raw, []byte(testMarker)) || bytes.Contains(raw, []byte("sealed")) || bytes.Contains(raw, []byte(apiBase)) || !bytes.Contains(raw, []byte(`"httpStatus":201`)) {
 				t.Fatal("receipt leaked data or missing HTTP status")
 			}
-			t.Log("in-process route to kernel: one external target, one reserved send, status only")
+			events, err := engine.ListEventsAfter(t.Context(), apiEnv, st.ExecutionRunID, 0, 200)
+			if data, _ := json.Marshal(events); err != nil || len(events) == 0 || bytes.Contains(data, []byte(testMarker)) {
+				t.Fatal("events missing or leaked data")
+			}
 		})
 	}
 }
 
+// preparedCall seals a call and starts the only target of a running run.
 func preparedCall(t *testing.T, f *apiFixture, raw apiMap, token string) execution.DispatchRequest {
 	t.Helper()
 	input, _ := json.Marshal(raw)
 	var fe httpx.FieldErrors
-	scope := apicall.Scope{Env: apiEnv, App: apiApp, Actor: apiActor, Step: "m1:invoke"}
-	plan, _ := f.platform.Prepare(t.Context(), scope, input, "config", token, f.envName, 20, nil, &fe)
+	scope := apicall.Scope{Env: apiEnv, App: apiEnv, Actor: apiActor, Step: "m1:invoke"}
+	plan, _ := f.platform.Prepare(t.Context(), scope, input, "config", token, apiEnv, 20, nil, &fe)
 	if fe.Any() || len(plan) == 0 || bytes.Contains(plan, []byte(testMarker)) {
 		t.Fatal("unexpected admission failure or clear input")
 	}
-	d := execution.DispatchRequest{EnvID: apiEnv, RunID: "run", StepID: "step", StepKey: scope.Step, TargetID: "target", TargetKind: execution.TargetExternal, TargetKey: "platform", Actor: apiActor, AttemptNo: 1, StepInput: plan}
-	d.IdempotencyKey = f.platform.IdempotencyKey(d)
+	d := execution.DispatchRequest{EnvID: apiEnv, RunID: "run", StepID: "step", StepKey: scope.Step, TargetID: "target", TargetKind: execution.TargetExternal, TargetKey: "platform", Actor: apiActor, StepInput: plan}
+	f.seedRun(execution.Run{ID: d.RunID, Status: "running", Steps: []execution.Step{{
+		ID: d.StepID, StepKey: d.StepKey, ExecutorType: execution.APICallType, Status: "running", Input: d.StepInput,
+		Targets: []execution.Target{{ID: d.TargetID, TargetKey: d.TargetKey, Status: "running"}},
+	}}})
+	f.nextAttempt(&d)
 	return d
 }
 
+// nextAttempt opens another attempt on the target, as the engine does.
+func (f *apiFixture) nextAttempt(d *execution.DispatchRequest) {
+	d.AttemptNo++
+	d.IdempotencyKey = f.platform.IdempotencyKey(*d)
+	f.exec(`UPDATE exec_targets SET status='running',attempt_count=$1,external_ref='',deadline=now()+interval '1 minute'`, d.AttemptNo)
+	f.exec(`INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,idempotency_key) VALUES($1,$2,$3,$4,$5,$6)`,
+		store.UID(), d.RunID, d.StepID, d.TargetID, d.AttemptNo, d.IdempotencyKey)
+}
+
 func TestPlatformAPIRuleIdentityAndCapability(t *testing.T) {
+	const token = "sample-token"
 	for _, tc := range []struct {
 		name   string
 		change func(*apiFixture, *execution.DispatchRequest)
 	}{
-		{"member-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.level = "read" }},
-		{"user-disabled", func(f *apiFixture, _ *execution.DispatchRequest) { f.disabled = true }},
-		{"token-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.revoked = true }},
-		{"wrong-namespace", func(f *apiFixture, _ *execution.DispatchRequest) { f.ns = "other" }},
-		{"new-production-name", func(f *apiFixture, _ *execution.DispatchRequest) { f.envClass = "production"; f.envName = "changed" }},
-		{"foreign-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.ruleApp = "other" }},
-		{"missing-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.missing = true }},
-		{"different-longest-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.ruleID = "replacement"; f.prefix += "/submit" }},
-		{"same-id-rotated", func(f *apiFixture, _ *execution.DispatchRequest) { f.version = "new" }},
-		{"stored-credentials-damaged", func(f *apiFixture, _ *execution.DispatchRequest) { f.broken = true }},
-		{"policy-read-failed", func(f *apiFixture, _ *execution.DispatchRequest) { f.noPolicy = true }},
-		{"new-app", func(f *apiFixture, _ *execution.DispatchRequest) { f.platform.MainApp = "other" }},
+		{"member-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.setLevel(perm.LevelRead) }},
+		{"user-disabled", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`UPDATE iam_users SET account_status='disabled'`)
+		}},
+		{"token-revoked", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`UPDATE iam_tokens SET revoked_at=now()`) }},
+		{"wrong-namespace", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`UPDATE env_storages SET namespace=namespace||'x'`)
+			f.t.Cleanup(func() { f.exec(`UPDATE env_storages SET namespace=rtrim(namespace,'x')`) })
+		}},
+		{"new-production-name", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`UPDATE env_environments SET environment_class='production',name='changed'`)
+		}},
+		{"missing-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`DELETE FROM env_api_call_rules`) }},
+		{"different-longest-rule", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`INSERT INTO env_api_call_rules(id,app_id,name,https_prefix,auth_type) VALUES('replacement',$1,'longer',$2,'none')`, apiEnv, apiBase+"/submit")
+		}},
+		{"same-id-rotated", func(f *apiFixture, _ *execution.DispatchRequest) { f.changeRule() }},
+		{"stored-credentials-damaged", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`UPDATE env_api_call_rules SET credentials_encrypted='broken'`)
+		}},
+		{"policy-read-failed", func(f *apiFixture, _ *execution.DispatchRequest) {
+			f.exec(`ALTER TABLE system_settings RENAME TO unreadable`)
+		}},
 		{"capability-off", func(f *apiFixture, _ *execution.DispatchRequest) { f.platform.Send = nil }},
 		{"key-unavailable", func(f *apiFixture, _ *execution.DispatchRequest) { f.platform.Key = "" }},
 		{"actor-swap", func(_ *apiFixture, r *execution.DispatchRequest) { r.Actor = "other" }},
@@ -197,20 +203,13 @@ func TestPlatformAPIRuleIdentityAndCapability(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAPIFixture(t)
-			f.auth = apicall.AuthTypeBearer
-			var err error
-			f.encrypted, err = apicall.SealCredentials(f.platform.Key, apiApp, f.ruleID, f.auth, apicall.APICallCredentials{Token: testMarker})
-			if err != nil {
-				t.Fatal("seal failed")
-			}
+			f.useAuth(apicall.AuthTypeBearer, apicall.APICallCredentials{Token: testMarker})
+			f.exec(`INSERT INTO iam_tokens(id,name,token_prefix,token_hash,owner_type,owner_id,expires_at) VALUES('token-id','token','sample',$1,'user',$2,now()+interval '1 hour')`, store.TokenDigest(token), apiActor)
 			d := preparedCall(t, f, apiInput(), "token-id")
-			if f.authReads != 0 {
-				t.Fatal("credentials read before send")
-			}
 			tc.change(f, &d)
 			result, err := f.platform.Dispatch(t.Context(), d)
 			safe, _ := json.Marshal(result)
-			if err != nil || result.Status != "failed" || !result.Done || !bytes.Contains(safe, []byte("not_sent")) || bytes.Contains(safe, []byte(testMarker)) || f.sends.Load() != 0 || f.reserveCount != 0 {
+			if err != nil || result.Status != "failed" || !result.Done || !bytes.Contains(safe, []byte("not_sent")) || bytes.Contains(safe, []byte(testMarker)) || f.sends.Load() != 0 || f.reserved() != 0 {
 				t.Fatal("unauthorized request or leaked denial")
 			}
 		})
@@ -221,12 +220,8 @@ func TestPlatformAPIAuthAndBoundReceipts(t *testing.T) {
 	for _, kind := range []string{"none", "basic", "bearer", "hmac_sha256"} {
 		t.Run(kind, func(t *testing.T) {
 			f := newAPIFixture(t)
-			f.auth = kind
-			creds := apicall.APICallCredentials{Username: "sample", Password: testMarker, Token: testMarker, Secret: testMarker}
-			var err error
-			f.encrypted, err = apicall.SealCredentials(f.platform.Key, apiApp, f.ruleID, kind, creds)
-			if err != nil {
-				t.Fatal("sealed fixture failed")
+			if kind != apicall.AuthTypeNone {
+				f.useAuth(kind, apicall.APICallCredentials{Username: "sample", Password: testMarker, Token: testMarker, Secret: testMarker})
 			}
 			input := apiInput()
 			input["bodyFormat"] = "form"
@@ -234,7 +229,7 @@ func TestPlatformAPIAuthAndBoundReceipts(t *testing.T) {
 			d := preparedCall(t, f, input, "")
 			f.platform.Send = func(r *http.Request, timeout time.Duration) (*http.Response, error) {
 				f.sends.Add(1)
-				if f.reserveCount != 1 || timeout != 20*time.Second || r.Header.Get("Idempotency-Key") != d.IdempotencyKey {
+				if f.reserved() != 1 || timeout != 20*time.Second || r.Header.Get("Idempotency-Key") != d.IdempotencyKey {
 					t.Error("send before reservation or incorrect timeout")
 				}
 				data, err := io.ReadAll(r.Body)
@@ -252,12 +247,14 @@ func TestPlatformAPIAuthAndBoundReceipts(t *testing.T) {
 			if err != nil || outcome.Status != "succeeded" || strings.Contains(string(data), testMarker) || !bytes.Contains(data, []byte(`"httpStatus":201`)) {
 				t.Fatal("unexpected receipt")
 			}
-			d.AttemptNo++
-			if f.platform.IdempotencyKey(d) != d.IdempotencyKey {
+			identity := d.IdempotencyKey
+			f.exec(`UPDATE exec_attempts SET external_ref=$1`, outcome.ExternalRef)
+			f.nextAttempt(&d)
+			if d.IdempotencyKey != identity {
 				t.Fatal("attempt changed identity")
 			}
 			again, _ := f.platform.Dispatch(t.Context(), d)
-			if again.Status != "unconfirmed" || f.sends.Load() != 1 || f.reserveCount != 1 {
+			if again.Status != "unconfirmed" || f.sends.Load() != 1 {
 				t.Fatal("previously reserved target replayed")
 			}
 		})
@@ -269,7 +266,10 @@ func TestPlatformAPINoReplayOnUncertainOutcome(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			f := newAPIFixture(t)
 			d := preparedCall(t, f, apiInput(), "")
-			f.loseCommit = scenario == "lost-commit"
+			if scenario == "lost-commit" {
+				f.exec(`CREATE FUNCTION refuse_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'lost'; END $$`)
+				f.exec(`CREATE CONSTRAINT TRIGGER refuse AFTER UPDATE ON exec_targets DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION refuse_commit()`)
+			}
 			f.platform.Send = func(_ *http.Request, _ time.Duration) (*http.Response, error) {
 				f.sends.Add(1)
 				status := 200
@@ -300,9 +300,15 @@ func TestPlatformAPINoReplayOnUncertainOutcome(t *testing.T) {
 			if q, _ := f.platform.Query(t.Context(), execution.QueryRequest{ExternalRef: result.ExternalRef}); q.Done || q.Status != "unconfirmed" {
 				t.Fatal("unsafe probe")
 			}
-			d.AttemptNo = 2
+			if scenario == "lost-commit" {
+				if f.sends.Load() != 0 {
+					t.Fatal("sent without a record")
+				}
+				return
+			}
+			f.nextAttempt(&d)
 			again, _ := f.platform.Dispatch(t.Context(), d)
-			if again.Status != "unconfirmed" || f.sends.Load() > 1 || f.loseCommit && f.sends.Load() != 0 {
+			if again.Status != "unconfirmed" || f.sends.Load() != 1 {
 				t.Fatal("request replayed")
 			}
 		})
@@ -326,22 +332,21 @@ func TestPlatformAPIDispatchRace(t *testing.T) {
 			success++
 		}
 	}
-	if success != 1 || f.sends.Load() != 1 || f.reserveCount != 1 {
+	if success != 1 || f.sends.Load() != 1 || f.reserved() != 1 {
 		t.Fatal("concurrent duplicate send")
 	}
-	t.Log("eight contenders, one reservation and one in-process send")
 }
 
 func TestPlatformAPIOutboundRecheck(t *testing.T) {
 	for _, mode := range []string{"mixed-addresses", "unresolved", "revoke-after-lookup", "rule-change-after-lookup", "revoked-before-lookup", "capability-lost"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newAPIFixture(t)
-			f.prefix = "https://example.invalid/allowed"
+			f.exec(`UPDATE env_api_call_rules SET https_prefix='https://example.invalid/allowed'`)
 			in := apiInput()
-			in["apiUrl"] = f.prefix + "/submit"
+			in["apiUrl"] = "https://example.invalid/allowed/submit"
 			d := preparedCall(t, f, in, "")
 			if mode == "revoked-before-lookup" {
-				f.disabled = true
+				f.exec(`UPDATE iam_users SET account_status='disabled'`)
 			}
 			lookups := 0
 			outbound.SetOutboundLookupHostForTest(func(_ context.Context, name string) ([]net.IP, error) {
@@ -356,9 +361,9 @@ func TestPlatformAPIOutboundRecheck(t *testing.T) {
 				case "unresolved":
 					return nil, errors.New(testMarker)
 				case "revoke-after-lookup":
-					f.level = "read"
+					f.setLevel(perm.LevelRead)
 				case "rule-change-after-lookup":
-					f.version = "rotated"
+					f.changeRule()
 				case "capability-lost":
 					f.platform.Send = nil
 				}
@@ -366,7 +371,7 @@ func TestPlatformAPIOutboundRecheck(t *testing.T) {
 			})
 			defer outbound.SetOutboundLookupHostForTest(nil)
 			result, err := f.platform.Dispatch(t.Context(), d)
-			if err != nil || result.Status != "failed" || f.sends.Load() != 0 || f.reserveCount != 0 || (lookups == 0) != (mode == "revoked-before-lookup") {
+			if err != nil || result.Status != "failed" || f.sends.Load() != 0 || f.reserved() != 0 || (lookups == 0) != (mode == "revoked-before-lookup") {
 				t.Fatal("live outbound or authorization gate failed")
 			}
 		})
@@ -406,25 +411,27 @@ func TestPlatformAPICanonicalRoutesRejectUnsafeInput(t *testing.T) {
 		tpl["steps"].([]any)[0].(apiMap)["policy"] = policy
 		invokeAPI(t, mux, "POST", "deploy/templates", tpl, 422)
 	}
-	if len(f.docs) != 0 || f.run.ID != "" || f.sends.Load() != 0 {
+	if f.count(`SELECT count(*) FROM deploy_templates`) != 0 || f.runs() != 0 || f.sends.Load() != 0 {
 		t.Fatal("rejection persisted")
 	}
 	var direct execution.CreateRunRequest
 	json.Unmarshal([]byte(`{"kind":"template","sourceRef":"template-id","actor":"sample-operator","envId":"lab","steps":[{"executorType":"sendAPI","stepKey":"invoke","preparedAPI":true,"input":{"sealed":"QUJD"},"policy":{"timeoutSeconds":5}}]}`), &direct)
 	base := execution.NewRegistry()
-	execution.RegisterBuiltins(base, execution.TemplateStepAdapter{Supports: func(string) bool { return true }})
+	execution.RegisterBuiltins(base, execution.TemplateStepAdapter{Dispatch: func(context.Context, string, execution.DispatchRequest) (execution.DispatchResult, error) {
+		return execution.DispatchResult{Done: true, Status: execution.StatusSucceeded}, nil
+	}})
 	unavailable, _ := base.Get("sendAPI")
 	if unavailable.Validate(t.Context(), json.RawMessage("{}")) == nil {
 		t.Fatal("generic adapter enabled API step")
 	}
-	if _, err := eng.CreateRun(t.Context(), direct); err == nil || f.run.ID != "" {
+	if _, err := eng.CreateRun(t.Context(), direct); err == nil || f.runs() != 0 {
 		t.Fatal("generic caller admitted")
 	}
-	f.missing = true
+	f.exec(`UPDATE env_api_call_rules SET deleted_at=now()`)
 	if bytes.Contains(invokeAPI(t, mux, "GET", "deploy/step-types", nil, 200), []byte("sendAPI")) {
 		t.Fatal("missing rules exposed capability")
 	}
-	f.missing = false
+	f.exec(`UPDATE env_api_call_rules SET deleted_at=NULL`)
 	f.platform.Send = nil
 	if bytes.Contains(invokeAPI(t, mux, "GET", "deploy/step-types", nil, 200), []byte("sendAPI")) {
 		t.Fatal("missing adapter exposed capability")
@@ -455,64 +462,61 @@ func TestPlatformAPIStateAndManualRetry(t *testing.T) {
 				if mode == "response-lost" {
 					want = execution.StatusUnconfirmed
 				}
-				if f.run.Status != want || f.run.Steps[0].Targets[0].ExternalRef == "" || bytes.Contains(raw, []byte(testMarker)) {
+				run := f.run(engine)
+				if run.Status != want || run.Steps[0].Targets[0].ExternalRef == "" || bytes.Contains(raw, []byte(testMarker)) {
 					t.Fatal("failed or uncertain response projected incorrectly")
 				}
-				if _, err := engine.RetryRun(t.Context(), apiEnv, f.run.ID, execution.ResolutionInput{ActorID: apiActor}); err == nil {
+				if _, err := engine.RetryRun(t.Context(), apiEnv, run.ID, execution.ResolutionInput{ActorID: apiActor}); err == nil {
 					t.Fatal("manual replay accepted")
 				}
-				if _, err := engine.AdvanceRun(t.Context(), f.run.ID); err != nil || f.sends.Load() != 1 {
+				if _, err := engine.AdvanceRun(t.Context(), run.ID); err != nil || f.sends.Load() != 1 {
 					t.Fatal("poll repeated request")
 				}
 				return
 			}
 			d := preparedCall(t, f, apiInput(), "")
-			st := execution.Step{ID: d.StepID, StepKey: d.StepKey, ExecutorType: "sendAPI", Input: d.StepInput, Policy: execution.StepPolicy{TimeoutSeconds: 20}, Status: "failed", Targets: []execution.Target{
-				{ID: d.TargetID, TargetKind: "external", TargetKey: "platform", Status: "failed", AttemptCount: 1, Receipt: json.RawMessage(`{"state":"not_sent"}`)},
-			}}
-			f.run = execution.Run{ID: d.RunID, EnvID: apiEnv, Kind: execution.KindTemplate, Actor: apiActor, ActorType: "user", Status: "failed", SourceRef: "template-id"}
-			selected := st.StepKey
+			f.exec(`DELETE FROM exec_attempts`)
+			f.exec(`UPDATE exec_runs SET status='failed'`)
+			f.exec(`UPDATE exec_steps SET status='failed'`)
+			f.exec(`UPDATE exec_targets SET status='failed',receipt_json='{"state":"not_sent"}'`)
+			selected := d.StepKey
 			if strings.HasPrefix(mode, "downstream") {
-				st.Status = "cancelled"
-				target := &st.Targets[0]
-				target.Status = "cancelled"
-				target.AttemptCount = 0
-				target.Receipt = nil
-				if mode == "downstream-sent" {
-					target.AttemptCount = 1
-					target.Receipt = json.RawMessage(`{"state":"sending"}`)
-				}
 				selected = "parent"
-				f.run.Steps = []execution.Step{{ID: selected, StepKey: selected, ExecutorType: "startStep", Status: "failed", Targets: []execution.Target{{ID: "parent-target", TargetKind: "external", TargetKey: "control", Status: "failed"}}}}
+				f.exec(`UPDATE exec_steps SET status='cancelled',position=1`)
+				f.exec(`UPDATE exec_targets SET status='cancelled',attempt_count=0,receipt_json='{}'`)
+				if mode == "downstream-sent" {
+					f.exec(`UPDATE exec_targets SET attempt_count=1,receipt_json='{"state":"sending"}'`)
+				}
+				f.exec(`INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES('parent',$1,'parent','startStep','failed')`, d.RunID)
+				f.exec(`INSERT INTO exec_targets(id,run_id,step_id,target_key,status) VALUES('parent-target',$1,'parent','control','failed')`, d.RunID)
 			}
-			f.run.Steps = append(f.run.Steps, st)
 			if strings.HasSuffix(mode, "revoked") {
-				f.level = "read"
+				f.setLevel(perm.LevelRead)
 			}
 			if mode == "downstream-changed-rule" {
-				f.version = "new"
+				f.changeRule()
 			}
 			if mode == "downstream-no-capability" {
 				f.platform.Send = nil
 			}
-			_, err := engine.RetryRun(t.Context(), apiEnv, f.run.ID, execution.ResolutionInput{StepID: selected, ActorID: apiActor})
+			_, err := engine.RetryRun(t.Context(), apiEnv, d.RunID, execution.ResolutionInput{StepID: selected, ActorID: apiActor})
 			if mode == "not-sent" {
-				if err != nil || f.run.Status != "running" {
+				if err != nil || f.run(engine).Status != "running" {
 					t.Fatal("verified unsent retry refused")
 				}
-				if _, err = engine.AdvanceRun(t.Context(), f.run.ID); err != nil || f.sends.Load() != 1 || f.run.Status != "succeeded" {
+				if _, err = engine.AdvanceRun(t.Context(), d.RunID); err != nil || f.sends.Load() != 1 || f.run(engine).Status != "succeeded" {
 					t.Fatal("verified unsent retry failed")
 				}
-			} else if err == nil || f.run.Status != "failed" || f.sends.Load() != 0 || f.reserveCount != 0 {
+			} else if err == nil || f.run(engine).Status != "failed" || f.sends.Load() != 0 || f.reserved() != 0 {
 				t.Fatal("retry reset a blocked member")
 			}
 		})
 	}
 }
 
-func TestPlatformAPIReferencesAndLegacySeparation(t *testing.T) {
+func TestPlatformAPIParameterReferences(t *testing.T) {
 	f := newAPIFixture(t)
-	mux, _ := f.routes()
+	mux, engine := f.routes()
 	input := apiInput()
 	input["apiUrl"] = apiBase + "/${label}"
 	input["receiveParams"] = []any{apiMap{"key": "label", "value": "${path}"}}
@@ -522,17 +526,10 @@ func TestPlatformAPIReferencesAndLegacySeparation(t *testing.T) {
 	tpl := apiTemplate(input)
 	tpl["parameters"] = params
 	id := saveAPI(t, mux, tpl)
-	// A stored call must never be consumable as an old flat model action.
-	var stored struct {
-		Steps []apiMap `json:"steps"`
-	}
-	if json.Unmarshal(f.docs[id], &stored) != nil || len(stored.Steps) != 1 || stored.Steps[0]["apiUrl"] != nil || stored.Steps[0]["platformCallV1"] == nil {
-		t.Fatal("unsafe storage projection")
-	}
 	for _, v := range []string{"", "../outside", "a/b", "a?other=1", "a\r\nb", "${nested}"} {
 		invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": id, "parameters": apiMap{"path": v, "flag": false}}, 422)
 	}
-	if f.sends.Load() != 0 || f.run.ID != "" {
+	if f.sends.Load() != 0 || f.runs() != 0 {
 		t.Fatal("invalid expansion created run")
 	}
 	f.platform.Send = func(r *http.Request, _ time.Duration) (*http.Response, error) {
@@ -547,27 +544,16 @@ func TestPlatformAPIReferencesAndLegacySeparation(t *testing.T) {
 	if bytes.Contains(stackData, []byte("ready")) || bytes.Contains(stackData, []byte(`"flag"`)) {
 		t.Fatal("materialized input leaked in stack")
 	}
-	if f.sends.Load() != 1 || f.run.Status != "succeeded" {
+	if f.sends.Load() != 1 || f.run(engine).Status != "succeeded" {
 		t.Fatal("materialized call did not run")
 	}
 	params[0].(apiMap)["sensitive"] = true
 	invokeAPI(t, mux, "POST", "deploy/templates", tpl, 422)
-	f.docs["old"] = []byte(`{"name":"old","appId":"test-app","steps":[{"stepType":"sendAPI","stepName":"old","key":"invoke","apiUrl":"` + apiBase + `","body":"` + testMarker + `"}]}`)
-	raw := invokeAPI(t, mux, "GET", "deploy/templates/old", nil, 200)
-	if bytes.Contains(raw, []byte(testMarker)) || bytes.Contains(raw, []byte(apiBase)) {
-		t.Fatal("legacy values exposed")
-	}
-	invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": "old"}, 422)
-	f.docs["other"] = bytes.Replace(f.docs[id], []byte(`"appId":"test-app"`), []byte(`"appId":"foreign"`), 1)
-	invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": "other", "parameters": apiMap{"path": "ready", "flag": true}}, 422)
-	if f.sends.Load() != 1 {
-		t.Fatal("legacy or foreign document invoked")
-	}
 }
 
 func TestPlatformAPIDurableAdmissionKey(t *testing.T) {
 	f := newAPIFixture(t)
-	mux, _ := f.routes()
+	mux, engine := f.routes()
 	id := saveAPI(t, mux, apiTemplate(apiInput()))
 	in, _ := json.Marshal(apiMap{"templateId": id})
 	// Deliberately omit the HTTP response cache in this test. A previously
@@ -581,12 +567,12 @@ func TestPlatformAPIDurableAdmissionKey(t *testing.T) {
 			t.Fatalf("durable admission HTTP %d", rec.Code)
 		}
 	}
-	if f.sends.Load() != 1 || !strings.HasPrefix(f.run.IdempotencyKey, "api-run:") {
+	if f.sends.Load() != 1 || !strings.HasPrefix(f.run(engine).IdempotencyKey, "api-run:") {
 		t.Fatal("a cache loss repeated the send")
 	}
 }
 
-func TestPlatformAPIApplicationAndGroupPolicy(t *testing.T) {
+func TestPlatformAPIGroupPolicy(t *testing.T) {
 	f := newAPIFixture(t)
 	mux, _ := f.routes()
 	templateID := saveAPI(t, mux, apiTemplate(apiInput()))
@@ -595,171 +581,85 @@ func TestPlatformAPIApplicationAndGroupPolicy(t *testing.T) {
 	if json.Unmarshal(raw, &group) != nil || group.ID == "" {
 		t.Fatal("missing group")
 	}
-	f.level = "read"
+	f.setLevel(perm.LevelRead)
 	body := invokeAPI(t, mux, "POST", "deploy/run-groups/"+group.ID+"/execute", apiMap{}, 422)
 	if !bytes.Contains(body, []byte("members[0].steps[0].config.apiUrl")) || bytes.Contains(body, []byte(testMarker)) {
 		t.Fatal("group authorization field mismatch")
 	}
-	f.level = "operate"
-	f.ruleApp = "another"
+	f.setLevel(perm.LevelOperate)
+	f.exec(`UPDATE env_environments SET environment_class='production'`)
 	invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": templateID}, 422)
-	f.ruleApp = apiApp
-	f.envClass = "production"
-	invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": templateID}, 422)
-	if f.sends.Load() != 0 || f.run.ID != "" {
+	if f.sends.Load() != 0 || f.runs() != 0 {
 		t.Fatal("denied group or stack admitted")
 	}
 }
 
 func TestPlatformAPIUnconfirmedCancellation(t *testing.T) {
 	f := newAPIFixture(t)
-	mux, _ := f.routes()
-	f.platform.Send = func(r *http.Request, _ time.Duration) (*http.Response, error) {
+	mux, engine := f.routes()
+	f.platform.Send = func(*http.Request, time.Duration) (*http.Response, error) {
 		f.sends.Add(1)
 		// A cancellation or timeout occurred while the response was in flight.
-		f.run.Status = execution.StatusUnconfirmed
-		st := &f.run.Steps[0]
-		st.Status = execution.StatusUnconfirmed
-		st.Targets[0].Status = execution.StatusUnconfirmed
+		for _, table := range []string{"exec_runs", "exec_steps", "exec_targets"} {
+			f.exec(`UPDATE ` + table + ` SET status='unconfirmed'`)
+		}
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(testMarker))}, nil
 	}
 	id := saveAPI(t, mux, apiTemplate(apiInput()))
 	data := invokeAPI(t, mux, "POST", "deploy/stacks", apiMap{"templateId": id}, 202)
-	if f.run.Status != "unconfirmed" || f.run.Steps[0].Targets[0].Status != "unconfirmed" || bytes.Contains(data, []byte(testMarker)) || f.sends.Load() != 1 {
+	run := f.run(engine)
+	if run.Status != "unconfirmed" || run.Steps[0].Targets[0].Status != "unconfirmed" || bytes.Contains(data, []byte(testMarker)) || f.sends.Load() != 1 {
 		t.Fatal("late completion overwrote cancellation")
 	}
 }
 
-func TestStackListRefreshesEmbeddedRun(t *testing.T) {
+func TestStackStatusAndLogs(t *testing.T) {
 	f := newAPIFixture(t)
-	// List holds its result set while GetRun performs a separate read.
-	f.db.SetMaxOpenConns(2)
 	mux, _ := f.routes()
 	list := func() []api.StackRecord {
 		t.Helper()
-		raw := invokeAPI(t, mux, "GET", "deploy/stacks", nil, 200)
-		var page struct {
-			Items []api.StackRecord `json:"items"`
-		}
-		if json.Unmarshal(raw, &page) != nil {
+		var page api.StackPage
+		if json.Unmarshal(invokeAPI(t, mux, "GET", "deploy/stacks", nil, 200), &page) != nil {
 			t.Fatal("invalid list")
 		}
 		return page.Items
 	}
-	for _, embedded := range []bool{true, false} {
-		st := api.StackRecord{ID: "stack", ExecutionRunID: "run", Status: "running"}
-		if embedded {
-			st.Run = &execution.Run{ID: "run", EnvID: apiEnv, Status: "running", Steps: []execution.Step{{ID: "old", Status: "pending"}}}
+	f.seedRun(execution.Run{ID: "run", Status: "running", Steps: []execution.Step{{
+		ID: "step", StepKey: "step", ExecutorType: "startStep", Status: "running", Targets: []execution.Target{{ID: "target", TargetKey: "control", Status: "running"}},
+	}}})
+	f.exec(`INSERT INTO deploy_stacks(id,name,template_id,execution_run_id,created_at) VALUES('stack','stack','template','run',now())`)
+	// The list and the details always show the state of the run itself.
+	for _, state := range []string{"running", "succeeded", "failed"} {
+		f.exec(`UPDATE exec_runs SET status=$1,started_at=now()`, state)
+		f.exec(`UPDATE exec_targets SET status=$1`, state)
+		if got := list(); len(got) != 1 || got[0].Status != state || got[0].StartedAt == "" || got[0].Run != nil {
+			t.Fatalf("list %+v, want %s", got, state)
 		}
-		f.docs["stack"], _ = json.Marshal(st)
-		for _, state := range []string{"succeeded", "failed"} {
-			f.run = execution.Run{ID: "run", EnvID: apiEnv, Status: state, Kind: execution.KindTemplate, Steps: []execution.Step{{ID: "step", ExecutorType: "script", Status: state, Input: json.RawMessage("{}"), Targets: []execution.Target{{ID: "target", TargetKey: "host", TargetKind: "host", Status: state, Receipt: json.RawMessage("{}"), Output: json.RawMessage("{}")}}}}}
-			got := list()
-			if len(got) != 1 || got[0].Status != state || got[0].Run == nil || got[0].Run.ID != st.ExecutionRunID || got[0].Run.Status != state {
-				t.Fatal("stale run", embedded, state)
-			}
-			steps := got[0].Run.Steps
-			if len(steps) != 1 || steps[0].ID != "step" || steps[0].Status != state || len(steps[0].Targets) != 1 || steps[0].Targets[0].ID != "target" || steps[0].Targets[0].Status != state {
-				t.Fatal("stale nested state")
-			}
-		}
-		for _, missing := range []execution.Run{{ID: "run", EnvID: "other", Status: "succeeded"}, {ID: "different", EnvID: apiEnv, Status: "failed"}} {
-			f.run = missing
-			got := list()
-			if len(got) != 1 || got[0].Status != "running" || (got[0].Run != nil) != embedded || embedded && got[0].Run.Status != "running" {
-				t.Fatal("unavailable reference must retain stored projection")
-			}
+		var st api.StackRecord
+		if json.Unmarshal(invokeAPI(t, mux, "GET", "deploy/stacks/stack", nil, 200), &st) != nil || st.Status != state || st.Run == nil || st.Run.Steps[0].Targets[0].Status != state {
+			t.Fatalf("details %+v, want %s", st, state)
 		}
 	}
-	for _, raw := range []string{`{"id":"stack","appId":"other"}`, `{"id":"stack","envId":"other"}`, `{"id":"different"}`} {
-		f.docs["stack"] = []byte(raw)
-		if len(list()) != 0 {
-			t.Fatal("foreign row")
-		}
+	if raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200); !bytes.Contains(raw, []byte(`"events":[]`)) {
+		t.Fatalf("events must be an empty list: %s", raw)
 	}
-	f.docs["stack"] = []byte(`{"id":"stack","status":"pending"}`)
-	if got := list(); len(got) != 1 || got[0].Run != nil || got[0].Status != "pending" {
-		t.Fatal("invented run")
+	f.exec(`INSERT INTO exec_events(run_id,environment_id,event_type) VALUES('run',$1,'run.succeeded')`, apiEnv)
+	if raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200); !bytes.Contains(raw, []byte(`"run.succeeded"`)) {
+		t.Fatalf("missing event: %s", raw)
 	}
-	f.docs["stack"] = []byte(`{"id":"stack","executionRunId":"read-error","status":"pending","run":{"id":"read-error","status":"pending"}}`)
-	if got := list(); len(got) != 1 || got[0].Run == nil || got[0].Run.Status != "pending" || got[0].Status != "pending" {
-		t.Fatal("read error must preserve snapshot")
-	}
-	denied := httptest.NewRecorder()
-	mux.ServeHTTP(denied, httptest.NewRequest("GET", "/api/v1/environments/other/deploy/stacks", nil))
-	if denied.Code != 404 || strings.Contains(denied.Body.String(), "read-error") {
-		t.Fatal("wrong scope")
-	}
-	if f.sends.Load() != 0 || f.reserveCount != 0 {
-		t.Fatal("unexpected dispatch")
-	}
-}
-
-func TestStackLogsHandlesReadFailureAndEmptyEvents(t *testing.T) {
-	f := newAPIFixture(t)
-	mux, _ := f.routes()
-
-	// 1. Stack row DB lookup failure must return 500 (never falsely report 404 or leak internal error).
-	rawErr := invokeAPI(t, mux, "GET", "deploy/stacks/stack-read-error/logs", nil, 500)
-	if bytes.Contains(rawErr, []byte(testMarker)) {
-		t.Fatal("stack lookup failure leaked internal detail")
-	}
-
-	// 2. Missing stack returns 404; foreign app/env row returns 404.
+	invokeAPI(t, mux, "GET", "deploy/stacks/absent", nil, 404)
 	invokeAPI(t, mux, "GET", "deploy/stacks/absent/logs", nil, 404)
-	for _, raw := range []string{
-		`{"id":"foreign","appId":"other","executionRunId":"run"}`,
-		`{"id":"foreign","appId":"` + apiApp + `","envId":"other","executionRunId":"run"}`,
-	} {
-		f.docs["foreign"] = []byte(raw)
-		invokeAPI(t, mux, "GET", "deploy/stacks/foreign/logs", nil, 404)
-	}
-	delete(f.docs, "foreign")
-
-	// 3. Stack without executionRunId returns 200 with JSON array [] (never null).
-	f.docs["empty-run"] = []byte(`{"id":"empty-run","appId":"` + apiApp + `","status":"pending"}`)
-	emptyRaw := invokeAPI(t, mux, "GET", "deploy/stacks/empty-run/logs", nil, 200)
-	if !bytes.Contains(emptyRaw, []byte(`"events":[]`)) {
-		t.Fatalf("expected non-null empty events array, got %s", string(emptyRaw))
-	}
-
-	// 4. Stack with executionRunId whose run has 0 events (or belongs to another env) returns [] (never null or foreign events).
-	f.docs["stack"] = []byte(`{"id":"stack","appId":"` + apiApp + `","executionRunId":"run","status":"running"}`)
-	f.run = execution.Run{ID: "run", EnvID: "other", Status: "succeeded"}
-	f.events = []string{"run.succeeded"}
-	foreignEvRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200)
-	if !bytes.Contains(foreignEvRaw, []byte(`"events":[]`)) {
-		t.Fatalf("expected empty events array when run belongs to other env, got %s", string(foreignEvRaw))
-	}
-
-	// 5. Same-env events return cleanly in order.
-	f.run = execution.Run{ID: "run", EnvID: apiEnv, Kind: execution.KindTemplate, Status: "succeeded"}
-	sameEnvRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200)
-	if !bytes.Contains(sameEnvRaw, []byte(`"run.succeeded"`)) {
-		t.Fatalf("expected same-env events in stack logs, got %s", string(sameEnvRaw))
-	}
-
-	// 6. ListEventsAfter DB failure returns 500 without leaking raw error text.
-	f.docs["ev-err"] = []byte(`{"id":"ev-err","appId":"` + apiApp + `","executionRunId":"events-read-error","status":"running"}`)
-	f.run = execution.Run{ID: "events-read-error", EnvID: apiEnv, Kind: execution.KindTemplate, Status: "running"}
-	evErrRaw := invokeAPI(t, mux, "GET", "deploy/stacks/ev-err/logs", nil, 500)
-	if bytes.Contains(evErrRaw, []byte(testMarker)) {
+	f.exec(`ALTER TABLE exec_events RENAME TO unreadable`)
+	if raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 500); bytes.Contains(raw, []byte("exec_events")) {
 		t.Fatal("events query failure leaked internal detail")
 	}
-
-	// 7. Nil ExecutionService with non-empty executionRunId returns 500 instead of panicking.
-	routes := httpx.NewRouteRegistry(nil)
-	auth := func(w http.ResponseWriter, r *http.Request, _ string) (httpx.Actor, bool) {
-		return httpx.Actor{ID: apiActor, SubjectType: "user"}, true
+	f.exec(`ALTER TABLE deploy_stacks RENAME TO deploy_stacks_unreadable`)
+	if raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack", nil, 500); bytes.Contains(raw, []byte("deploy_stacks")) {
+		t.Fatal("stack query failure leaked internal detail")
 	}
-	noExecSvc := api.NewService(api.Options{
-		ControlDB: f.db, ProjectAuth: auth, Routes: routes,
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.db, apiApp, nil },
-	})
-	noExecMux := http.NewServeMux()
-	noExecSvc.RegisterRoutes(noExecMux)
-	invokeAPI(t, noExecMux, "GET", "deploy/stacks/stack/logs", nil, 500)
-	invokeAPI(t, noExecMux, "GET", "deploy/stacks/empty-run/logs", nil, 200)
+	if f.sends.Load() != 0 {
+		t.Fatal("unexpected dispatch")
+	}
 }
 
 func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
@@ -786,9 +686,6 @@ func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
 	}
 	if bytes.Contains(rawCreate, []byte(secretVal)) || st.Parameters["deploySecret"] != "" || st.Parameters["envTag"] != "staging-x" {
 		t.Fatal("single stack creation leaked sensitive parameter or lost shared parameter")
-	}
-	if bytes.Contains(f.docs[st.ID], []byte(secretVal)) {
-		t.Fatal("sensitive parameter persisted to deploy_stacks payload")
 	}
 	rawGet := invokeAPI(t, mux, "GET", "deploy/stacks/"+st.ID, nil, 200)
 	if bytes.Contains(rawGet, []byte(secretVal)) {
@@ -822,137 +719,10 @@ func TestStackAndRunGroupNeverPersistSensitiveParameters(t *testing.T) {
 	if json.Unmarshal(rawExec, &rgStack) != nil || rgStack.ID == "" {
 		t.Fatal("decode run group stack failed")
 	}
-	if bytes.Contains(rawExec, []byte(secretVal)) || bytes.Contains(f.docs[rgStack.ID], []byte(secretVal)) || rgStack.Parameters["envTag"] != "staging-x" {
+	if bytes.Contains(rawExec, []byte(secretVal)) || rgStack.Parameters["envTag"] != "staging-x" {
 		t.Fatal("run group stack leaked sensitive parameter or lost shared parameter")
 	}
-}
-
-func TestStackRunOwnershipAndCrossReferenceBinding(t *testing.T) {
-	f := newAPIFixture(t)
-	f.db.SetMaxOpenConns(3)
-	mux, _ := f.routes()
-	f.events = []string{"run.succeeded"}
-
-	cases := []struct {
-		name      string
-		st        api.StackRecord
-		otherDoc  []byte
-		run       execution.Run
-		wantMatch bool
-		logsCode  int
-	}{
-		{
-			name:      "valid-template-binding",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", TemplateRevision: "rev-1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded", Inputs: json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v1","templateRevision":"rev-1"}`)},
-			wantMatch: true,
-			logsCode:  200,
-		},
-		{
-			name:      "different-template-source",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-B", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name:      "different-kind",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindOpsJob, SourceRef: "tpl-A", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name:      "different-fixed-version-and-revision",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", TemplateRevision: "rev-1", ExecutionRunID: "r1", Status: "pending"},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded", Inputs: json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v2","templateRevision":"rev-2"}`)},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name:      "shared-run-owned-by-another-stack",
-			st:        api.StackRecord{ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", TemplateRevision: "rev-1", ExecutionRunID: "r1", Status: "pending"},
-			otherDoc:  []byte(`{"id":"stack-2","appId":"` + apiApp + `","templateId":"tpl-A","templateVersion":"v1","templateRevision":"rev-1","executionRunId":"r1"}`),
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded", Inputs: json.RawMessage(`{"templateId":"tpl-A","templateVersion":"v1","templateRevision":"rev-1"}`)},
-			wantMatch: false,
-			logsCode:  409,
-		},
-		{
-			name: "mismatched-embedded-snapshot-on-read-error",
-			st: api.StackRecord{
-				ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "read-error", Status: "pending",
-				Run: &execution.Run{ID: "other-run", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-B", Status: "succeeded"},
-			},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  500,
-		},
-		{
-			name: "missing-ref-strips-foreign-embedded-snapshot",
-			st: api.StackRecord{
-				ID: "stack", TemplateID: "tpl-A", TemplateVersion: "v1", ExecutionRunID: "", Status: "pending",
-				Run: &execution.Run{ID: "other-run", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-B", Status: "succeeded"},
-			},
-			run:       execution.Run{ID: "r1", EnvID: apiEnv, Kind: execution.KindTemplate, SourceRef: "tpl-A", Status: "succeeded"},
-			wantMatch: false,
-			logsCode:  200,
-		},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			f.docs = map[string][]byte{}
-			f.docs["stack"], _ = json.Marshal(struct {
-				api.StackRecord
-				App string `json:"appId"`
-			}{tc.st, apiApp})
-			if len(tc.otherDoc) > 0 {
-				f.docs["stack-2"] = tc.otherDoc
-			}
-			f.run = tc.run
-
-			// List & detail projection checks.
-			for _, path := range []string{"deploy/stacks", "deploy/stacks/stack"} {
-				raw := invokeAPI(t, mux, "GET", path, nil, 200)
-				var got api.StackRecord
-				if path == "deploy/stacks" {
-					var page struct {
-						Items []api.StackRecord `json:"items"`
-					}
-					if json.Unmarshal(raw, &page) != nil || len(page.Items) != 1 {
-						t.Fatalf("unexpected list response for %s", tc.name)
-					}
-					got = page.Items[0]
-				} else if json.Unmarshal(raw, &got) != nil {
-					t.Fatalf("unexpected detail response for %s", tc.name)
-				}
-				if tc.wantMatch {
-					if got.Run == nil || got.Run.ID != tc.run.ID || got.Status != "succeeded" {
-						t.Fatalf("%s (%s): valid run not projected", tc.name, path)
-					}
-				} else if got.Run != nil || got.Status == "succeeded" {
-					t.Fatalf("%s (%s): unrelated execution projected", tc.name, path)
-				}
-			}
-
-			// Logs endpoint must reject or return empty events, never foreign events.
-			logsRaw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, tc.logsCode)
-			if tc.wantMatch {
-				if !bytes.Contains(logsRaw, []byte(`"run.succeeded"`)) {
-					t.Fatalf("%s: expected own events in logs", tc.name)
-				}
-			} else if bytes.Contains(logsRaw, []byte(`"run.succeeded"`)) {
-				t.Fatalf("%s: foreign events leaked in stack logs", tc.name)
-			}
-
-			// Control actions (cancel/retry) must never touch an unrelated execution run.
-			if !tc.wantMatch {
-				f.run.Status = execution.StatusRunning
-				invokeAPI(t, mux, "POST", "deploy/stacks/stack/actions/cancel", apiMap{}, 409)
-				if f.run.Status != execution.StatusRunning {
-					t.Fatalf("%s: cancel mutated unrelated run", tc.name)
-				}
-			}
-		})
+	if f.count(`SELECT (SELECT count(*) FROM deploy_stacks s WHERE strpos(s::text,$1)>0)+(SELECT count(*) FROM exec_runs r WHERE strpos(r::text,$1)>0)`, secretVal) != 0 {
+		t.Fatal("sensitive parameter stored")
 	}
 }

@@ -1,149 +1,63 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 
-import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
-import { isApiError } from '@/lib/request/errors'
-import { errorText } from '@/lib/query/action'
-import { envApi } from '@/lib/env'
-import { api, enc } from '@/lib/request/client'
-import type { DeployTemplate } from '../api'
+import { errorText, useAction } from '@/lib/query/action'
+import type { TemplateListRow } from '../api'
+import { downloadTemplate } from '../exportFile'
 import { VersionSelect } from '../versions/VersionControls'
-import { hasRevision, useVersions, validVersion } from '../versions/requests'
+import { useVersions } from '../versions/requests'
 import V from '../versions/messages.json'
 import M from './templateExportMessages.json'
-import { Button, Field, Hint, Modal, Notice, RadioGroup } from '@/kit'
+import { ErrorState, Field, Hint, Modal, Notice } from '@/kit'
 
-type Props = { env: string; template: Pick<DeployTemplate, 'id' | 'name'>; onClose: () => void }
+const T = msg.apps.templates
 
-export function TemplateExportDialog({ env, template, onClose }: Props) {
+export function TemplateExportDialog({
+  env,
+  template,
+  onClose,
+}: {
+  env: string
+  template: TemplateListRow
+  onClose: () => void
+}) {
   const list = useVersions(env, template.id)
-  const [version, setVersion] = useState<string>()
-  const [pending, setPending] = useState(false)
-  const [failure, setFailure] = useState<unknown>()
-  const inFlight = useRef(false)
-  // 取消或切换环境后，已发出的只读请求即使返回也不能触发下载。
-  useLayoutEffect(
-    () => () => {
-      inFlight.current = false
+  const [version, setVersion] = useState(template.version)
+  const row = list.data?.items.find((item) => item.version === version)
+  const download = useAction(
+    async () => {
+      if (row) await downloadTemplate(env, { ...template, version, revision: row.revision })
     },
-    [],
+    { errorToast: false, onSuccess: onClose },
   )
-  const close = () => {
-    inFlight.current = false
-    onClose()
-  }
-  const data = list.data
-  const selected = data?.items.find((row) => row.version === (version ?? data.currentVersion))
-  const unavailable =
-    !data ||
-    data.templateId !== template.id ||
-    !selected ||
-    typeof selected.version !== 'string' ||
-    !validVersion(selected.version) ||
-    !hasRevision(selected.revision)
-  const error = list.error ?? failure
-  const denied = isApiError(error) && [401, 403].includes(error.status)
-  const ready = !list.isFetching && !list.isError && !unavailable && !denied
-  const download = async () => {
-    if (!ready || !selected || inFlight.current) return
-    const { version, revision } = selected
-    inFlight.current = true
-    setPending(true)
-    setFailure(undefined)
-    try {
-      // 解析结果只用于核对元数据。原始响应中的 64 位编号不能经 JS Number 再序列化。
-      const body = await api.get<Blob>(
-        envApi(env, `/deploy/templates/${enc(template.id)}/export`),
-        {
-          query: { version, revision },
-          responseType: 'blob',
-          expectedStatus: 200,
-        },
-      )
-      const bytes = await body.arrayBuffer()
-      if (!inFlight.current) return
-      let file
-      try {
-        file = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-      } catch {
-        throw new Error(M.invalid)
-      }
-      const row = file?.template
-      if (
-        file?.formatVersion !== 2 ||
-        row?.id !== template.id ||
-        row.version !== version ||
-        row.revision !== revision
-      ) {
-        throw new Error(M.invalid)
-      }
-      saveFile(
-        bytes,
-        (row.name || template.name) + '-' + version + '.json',
-        'application/json;charset=utf-8',
-      )
-      close()
-    } catch (err) {
-      if (!inFlight.current) return
-      inFlight.current = false
-      setPending(false)
-      setFailure(err)
-    }
-  }
   return (
     <Modal
       open
       title={M.title}
       width={520}
-      okText={msg.apps.templates.export}
+      okText={T.export}
       cancelText={msg.common.cancel}
-      onClose={close}
-      onOk={() => void download()}
-      busy={pending}
-      okDisabled={!ready}
+      onClose={onClose}
+      onOk={() => download.mutate()}
+      busy={download.isPending}
+      okDisabled={!row || list.isFetching}
     >
       <div className="flex flex-col gap-4">
-        <Field label={msg.apps.templates.cols.name}>{template.name}</Field>
+        <Field label={T.cols.name}>{template.name}</Field>
         <Field label={V.title} required>
           <VersionSelect
             list={list}
-            version={selected?.version}
-            disabled={pending || list.isFetching || denied}
+            version={version}
+            disabled={download.isPending || list.isFetching}
             onChange={(value) => {
               setVersion(value)
-              setFailure(undefined)
+              download.reset()
             }}
           />
         </Field>
-        <Field label={M.format}>
-          <RadioGroup
-            aria-label={M.format}
-            value="json"
-            options={[{ value: 'json', label: M.json }]}
-          />
-          <Hint>{M.scope}</Hint>
-        </Field>
-        {denied ? (
-          <Notice type="warning">{M.denied}</Notice>
-        ) : !list.isFetching && (error || unavailable) ? (
-          <Notice
-            type="error"
-            action={
-              <Button
-                variant="link"
-                onClick={() => {
-                  setFailure(undefined)
-                  setVersion(undefined)
-                  void list.refetch()
-                }}
-              >
-                {V.retry}
-              </Button>
-            }
-          >
-            {error ? errorText(error) : data?.items.length === 0 ? V.empty : V.unavailable}
-          </Notice>
-        ) : null}
+        <Hint>{M.scope}</Hint>
+        {list.error && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
+        {!!download.error && <Notice type="error">{errorText(download.error)}</Notice>}
       </div>
     </Modal>
   )

@@ -24,7 +24,6 @@ type ExpandRequest struct {
 	EnvID       string
 	StepKey     string
 	ServiceName string
-	RunInputs   json.RawMessage
 	StepInput   json.RawMessage
 }
 
@@ -115,7 +114,6 @@ type ExecutorDescriptor struct {
 	Available         bool     `json:"available"`
 	UnavailableReason string   `json:"unavailableReason,omitempty"`
 	FixPath           string   `json:"fixPath,omitempty"`
-	Deprecated        bool     `json:"deprecated,omitempty"`
 	Requires          []string `json:"requires,omitempty"`
 	Implemented       bool     `json:"-"`
 	InternalOnly      bool     `json:"-"`

@@ -1,10 +1,10 @@
+import type { TemplateParam } from '@/api/schema'
 import { useRef, type ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
-import type { TemplateParam } from '../api'
 import { fieldError, type Issue } from '../stepInputs'
 import { managedHeader } from './rules'
 import { bodyTypes, references, type BodyRow, type Pair, type RequestData } from './input'

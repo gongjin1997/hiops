@@ -1,12 +1,11 @@
+import type { TemplateVersionRow } from '@/api/schema'
 import { useState } from 'react'
 
-import { saveFile } from '@/lib/download'
 import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
-import { exportTemplate } from '../api'
-import { product, validVersion, type TemplateVersion, type useVersions } from './requests'
+import { product, validVersion, type useVersions } from './requests'
 import L from './messages.json'
 import {
   type Column,
@@ -68,34 +67,14 @@ export function VersionSelect({
   )
 }
 
-export async function downloadVersion(env: string, id: string, version: string, revision: string) {
-  if (!version || !revision) throw new Error(L.unverified)
-  const res = await exportTemplate(env, id, { version, revision })
-  if (
-    res.template?.id !== id ||
-    res.template.version !== version ||
-    res.template.revision !== revision
-  )
-    throw new Error(L.unavailable)
-  saveFile(
-    JSON.stringify(res, null, 2),
-    res.template.name + '-' + version + '.json',
-    'application/json;charset=utf-8',
-  )
-}
+const groupNames = (r: TemplateVersionRow) =>
+  r.runGroups.map((g) => g.name + ' · ' + g.version).join(msg.common.listSep)
 
 /** 删除禁用的原因：当前版本、产品版本、被运行组引用的版本不能删（页面设计「部署模板」）。 */
-export function deleteBlocked(r: TemplateVersion) {
+function deleteBlocked(r: TemplateVersionRow) {
   if (r.current) return L.deleteCurrent
   if (product(r)) return L.deleteProduct
-  if (r.runGroups?.length)
-    return (
-      L.deleteReferenced +
-      r.runGroups
-        .map((g) => [g.name || L.group, g.version].filter(Boolean).join(' '))
-        .join(msg.common.listSep)
-    )
-  return undefined
+  return r.runGroups.length ? L.deleteReferenced + groupNames(r) : undefined
 }
 
 export function VersionTable({
@@ -106,14 +85,10 @@ export function VersionTable({
 }: {
   list: Versions
   onView: (version: string) => void
-  onExport: (row: TemplateVersion) => void
-  onDelete?: (row: TemplateVersion) => void
+  onExport: (row: TemplateVersionRow) => void
+  onDelete?: (row: TemplateVersionRow) => void
 }) {
-  const groups = (row: TemplateVersion) =>
-    row.runGroups
-      ?.map((g) => [g.name || L.group, g.version].filter(Boolean).join(' · '))
-      .join(msg.common.listSep) || msg.common.empty
-  const expansion = rowExpansion<TemplateVersion>({
+  const expansion = rowExpansion<TemplateVersionRow>({
     show: L.showDetails,
     hide: L.hideDetails,
     name: (r) => r.version,
@@ -128,12 +103,12 @@ export function VersionTable({
             value: r.description || msg.common.empty,
             span: 'all',
           },
-          { label: L.groups, value: groups(r), span: 'all' },
+          { label: L.groups, value: groupNames(r) || msg.common.empty, span: 'all' },
         ]}
       />
     ),
   })
-  const columns: Column<TemplateVersion>[] = [
+  const columns: Column<TemplateVersionRow>[] = [
     {
       key: 'name',
       title: L.title,
@@ -159,16 +134,22 @@ export function VersionTable({
       title: T.cols.steps,
       width: 72,
       align: 'right',
-      render: (_, r) => r.stepCount ?? msg.common.empty,
+      render: (_, r) => r.stepCount,
     },
     {
       key: 'count',
       title: L.count,
       width: 84,
       align: 'right',
-      render: (_, r) => r.deployCount ?? msg.common.empty,
+      render: (_, r) => r.deployCount,
     },
-    { key: 'groups', title: L.groups, width: 120, ellipsis: true, render: (_, r) => groups(r) },
+    {
+      key: 'groups',
+      title: L.groups,
+      width: 120,
+      ellipsis: true,
+      render: (_, r) => groupNames(r) || msg.common.empty,
+    },
     {
       key: 'by',
       title: L.by,

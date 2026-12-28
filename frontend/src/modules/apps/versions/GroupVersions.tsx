@@ -1,50 +1,50 @@
 import { useQueries } from '@tanstack/react-query'
 
 import type { RunGroupMember } from '../api'
-import { blocked } from '../legacySteps/model'
 import { groupPreview } from '../groupGraph'
 import { GroupDiagram } from '../sections/GroupDiagram'
-import { hasCommon, hasRevision, templateOptions, useAppId } from './requests'
+import { runnable, templateOptions } from './requests'
 import L from './messages.json'
 import { Hint, Loading } from '@/kit'
 
-// 按模板和指定版号去重。旧组中没有版号的成员只预览当前内容，绝不将预览值写入组。
-export function useGroupPreview(env: string, members: RunGroupMember[], stored = false) {
-  const app = useAppId(env)
-  const ready = members.filter((m) => stored || m.templateVersion !== undefined)
+const pair = (id: string, version?: string) => JSON.stringify([id, version])
+
+/** 各成员固定的模板版本，相同的只读一次。 */
+export function useMemberTemplates(env: string, members: RunGroupMember[]) {
   const pairs = Array.from(
-    new Map(ready.map((m) => [JSON.stringify([m.templateId, m.templateVersion]), m])).values(),
+    new Map(
+      members
+        .filter((m) => m.templateId && m.templateVersion)
+        .map((m) => [pair(m.templateId, m.templateVersion), m]),
+    ).values(),
   )
   const details = useQueries({
-    queries: pairs.map((m) =>
-      templateOptions(env, app, m.templateId, { version: m.templateVersion }),
-    ),
+    queries: pairs.map((m) => templateOptions(env, m.templateId, { version: m.templateVersion })),
   })
-  const loading = details.some((item) => item.isFetching)
-  const records = details.map((item) => (item.error ? undefined : item.data))
-  const unpinned = records.flatMap((tpl, i) =>
-    tpl && pairs[i].templateVersion === undefined ? [tpl] : [],
-  )
-  const pinned = records.flatMap((tpl, i) =>
-    tpl && pairs[i].templateVersion !== undefined ? [tpl] : [],
-  )
-  const columns = groupPreview(members, pinned, stored, unpinned)
-  const invalid = records.some(
-    (t) => !hasRevision(t?.revision) || hasCommon(t?.steps) || blocked(t?.steps ?? []),
-  )
-  // 每个成员对应读到的模板（与编排图同一份），运行组启动时据此合并参数；成员标识缺省时与服务端一样用 mN。
-  const byPair = new Map(
-    pairs.map((m, i) => [JSON.stringify([m.templateId, m.templateVersion]), records[i]]),
-  )
-  const bound = members.map((m, i) => ({
-    key: m.key || 'm' + (i + 1),
-    template: byPair.get(JSON.stringify([m.templateId, m.templateVersion])),
-  }))
-  return { columns, loading, invalid, members: bound }
+  return {
+    records: details.flatMap((item) => (item.data && !item.error ? [item.data] : [])),
+    loading: details.some((item) => item.isFetching),
+    missing: details.some((item) => !item.data || !!item.error),
+  }
+}
+
+export function useGroupPreview(env: string, members: RunGroupMember[]) {
+  const { records, loading, missing } = useMemberTemplates(env, members)
+  return {
+    columns: groupPreview(members, records),
+    loading,
+    missing,
+    runnable: members.length > 0 && !missing && records.every((t) => runnable(t.steps)),
+    // 每个成员对应读到的模板（与编排图同一份），运行组启动时据此合并参数。
+    members: members.map((m) => ({
+      key: m.key,
+      template: records.find((t) => t.id === m.templateId && t.version === m.templateVersion),
+    })),
+  }
 }
 
 export function StoredGroup({ env, members }: { env: string; members: RunGroupMember[] }) {
-  const { columns, loading } = useGroupPreview(env, members, true)
+  const { columns, loading } = useGroupPreview(env, members)
   return (
     <>
       <Hint>{L.groupRule}</Hint>

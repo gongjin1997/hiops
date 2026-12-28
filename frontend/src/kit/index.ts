@@ -17,8 +17,7 @@ export { DateTimePicker } from './controls/date-time'
 // 选择
 export { ComboInput, Select } from './select/select'
 export { RemoteSelect } from './select/remote-select'
-export type { CandidateLike } from './select/remote-select'
-export { PickList } from './select/pick-list'
+export type { CandidateLike, RemoteSelectSingleProps } from './select/remote-select'
 
 // 表单
 export { Form } from './form/form'

@@ -162,7 +162,6 @@ export const delivery = {
       replan: '重新规划',
       start: '开始执行',
       verify: '执行调测',
-      next: '下一步',
       retry: '重试失败项',
       skip: '跳过',
       waive: '豁免',
@@ -171,9 +170,6 @@ export const delivery = {
       'confirm-succeeded': '确认成功',
       'abandon-item': '放弃处理',
       stop: '停止执行',
-      cancel: '放弃工程',
-      abandon: '放弃工程',
-      accept: '验收',
     } as Record<string, string>,
     actionDone: {
       plan: '计划已生成',

@@ -1,249 +1,81 @@
-import { useState } from 'react'
-import { useMatch } from '@/lib/router'
+import type { TemplateParam } from '@/api/schema'
+import { useState, type ComponentType } from 'react'
 
-import { CodeEditor } from '@/domain/Code/Code'
+import { AccountSelect } from '@/domain/AccountSelect/AccountSelect'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { msg } from '@/i18n'
-import {
-  useRegisteredScripts,
-  type StepInputField,
-  type TemplateParam,
-  type TemplateStep,
-} from '../api'
+import { useRegisteredScripts, type TemplateStep } from '../api'
 import {
   changed,
-  configKey,
   fieldError,
-  isApproved,
+  fileSource,
   required,
-  scriptConfig,
+  scriptSource,
+  sqlSource,
   stepLabel,
   text,
-  type Config,
-  type Issue,
 } from '../stepInputs'
-import { ScriptParameters } from '../scriptParameters/ScriptParameters'
-import { ScriptPreview } from '../scriptPreview/ScriptPreview'
-import { ManifestChoice, manifestField } from '../manifestChoice/ManifestChoice'
 import { AccountField } from '../hostOperations/AccountFields'
 import { FileFields } from '../hostOperations/FileFields'
 import { fileAction, hostAction } from '../hostOperations/declarations'
 import O from '../hostOperations/messages.json'
-import { StepAccount } from '../executionAccount/StepAccount'
-import { ComponentSQL, SqlSource } from './ComponentSource'
-import { FileSource } from './FileSource'
-import { paramKind } from '../parameters'
+import B from '../scripts/messages.json'
+import { Connection } from '../sources/Connection'
+import { ManifestSource } from '../sources/ManifestSource'
+import type { SourceProps } from '../sources/props'
+import { RepositoryFile } from '../sources/RepositoryFile'
+import { ScriptSource } from '../sources/ScriptSource'
+import { SqlSource } from '../sources/SqlSource'
 import { NewHostParameter } from './NewHostParameter'
+import { PairRows, Pairs } from './Pairs'
 import H from './hostParamMessages.json'
 import M from '../stepMessages.json'
-import s from '../apps.module.css'
 import {
   Button,
   Checkbox,
   Field,
-  FormModal,
   Hint,
   Input,
   Notice,
   NumberInput,
   Select,
-  Textarea,
   useConfirm,
 } from '@/kit'
 
 const C = msg.apps.components
 const S = msg.apps.editor.steps.fields
-type Props = {
-  env: string
-  fields: StepInputField[]
-  config: Config
-  issues: Issue[]
-  readOnly?: boolean
-  update: (config: Config) => void
-}
-const has = (fields: StepInputField[], key: string) => fields.some((f) => f.key === key)
-
-function ScriptSource({
+/** 执行账号。脚本登记了账号时只能用那一个。 */
+function StepAccount({
   env,
-  fields,
-  config,
-  update,
-  issues,
-  readOnly,
-  template,
-}: Props & { template: boolean }) {
-  const scripts = useRegisteredScripts(env)
-  const confirm = useConfirm()
-  const direct = 'scriptContent' in config || 'script' in config
-  const choices = (scripts.data ?? []).filter(isApproved)
-  const current = choices.find((x) => x.id === config.scriptId)
-  const digest = text(config.scriptDigest)
-  const error = fieldError(
-    issues,
-    'scriptId',
-    'scriptDigest',
-    'scriptName',
-    'scriptContent',
-    'scriptType',
-  )
-  const mismatch = digest && current && current.sha256 !== digest
-  const paramKeys = Array.isArray(config.scriptParams)
-    ? config.scriptParams.map((row) => text(row?.key))
-    : Object.keys(config.params ?? {})
-  const showNames = !template || !has(fields, 'params')
-  const rules = showNames ? current?.paramRules : undefined
-  const invalidParams = rules && paramKeys.filter((key) => !Object.hasOwn(rules, key))
-  const change = async (id?: string) => {
-    const script = choices.find((x) => x.id === id)
-    if (readOnly || (id && !script) || (id && id === config.scriptId && !mismatch && !direct))
-      return
-    if (
-      (config.scriptId || config.scriptName || digest || direct) &&
-      !(await confirm({
-        title: C.replace,
-        content: (
-          <div className="flex flex-col gap-2">
-            {id ? C.scriptChanged : M.directChange}
-            {script?.executeUser && (
-              <Hint>
-                {S.execUser} · {script.executeUser}
-              </Hint>
-            )}
-            {showNames && script?.paramRules && (
-              <Hint>
-                {M.params} · {Object.keys(script.paramRules).join(', ') || msg.common.empty}
-              </Hint>
-            )}
-          </div>
-        ),
-        okText: C.replace,
-        warning: true,
-      }))
-    )
-      return
-    update(scriptConfig(config, script))
-  }
-  const body = text(config[configKey('scriptContent', config)])
-  // CodeMirror 按 LF 读取换行。仅转换显示值，未编辑时保留原文、旧字段和摘要。
-  const content = body.replace(/\r\n?/g, '\n')
-  const language = ['python', 'python3'].includes(text(config.scriptType).trim().toLowerCase())
-    ? 'python'
-    : 'shell'
-  const edit = (value: string) => {
-    if (readOnly || value === content) return
-    update({
-      ...scriptConfig(config),
-      scriptType: config.scriptType || 'shell',
-      scriptContent: value,
-    })
-  }
+  value,
+  scriptId,
+  locked,
+  invalid,
+  choose,
+}: {
+  env: string
+  value: string
+  scriptId?: string
+  locked?: boolean
+  invalid: boolean
+  choose: (id: string) => void
+}) {
+  const scripts = useRegisteredScripts(env, !!scriptId)
+  const bound = scriptId && scripts.data?.find((s) => s.id === scriptId)?.executeUser
   return (
-    <div className="flex flex-col gap-2" data-field="script-source">
-      {has(fields, 'scriptId') && (
-        <Field label={S.scriptId} error={!direct && error} required={!direct}>
-          <div className="flex items-center gap-2">
-            <div className="flex min-h-0 flex-1 flex-col gap-4">
-              <Select
-                aria-label={S.scriptId}
-                disabled={readOnly}
-                searchable
-                value={text(config.scriptId) || undefined}
-                onSelect={(id) => void change(id)}
-                loading={scripts.isLoading}
-                emptyText={scripts.isError ? msg.common.errors.readFailed : msg.common.noOptions}
-                options={choices.map((sc) => ({
-                  value: sc.id,
-                  label: (sc.scriptName || sc.name || sc.id) + ' (' + (sc.type || 'shell') + ')',
-                }))}
-              />
-            </div>
-            {template && !direct && current && !scripts.isError && (
-              <ScriptPreview env={env} id={current.id} pinned={config.scriptDigest} />
-            )}
-          </div>
-          {scripts.isError && !readOnly && (
-            <Button variant="outline" size="sm" onClick={() => void scripts.refetch()}>
-              {msg.common.retry}
-            </Button>
-          )}
-        </Field>
-      )}
-      {!!config.scriptId && !current && !scripts.isLoading && <Hint>{M.unverified}</Hint>}
-      {!!digest && (
-        <Hint>
-          {M.scriptDigest} · {digest}
-        </Hint>
-      )}
-      {mismatch && (
-        <Notice
-          type="warning"
-          action={
-            !readOnly && (
-              <Button variant="outline" size="sm" onClick={() => void change(current.id)}>
-                {M.reselect}
-              </Button>
-            )
-          }
-        >
-          {M.mismatch}
-        </Notice>
-      )}
-      {!!current && !digest && <Hint>{M.pending}</Hint>}
-      {rules && (
-        <Hint>
-          {M.params} · {Object.keys(rules).join(', ') || msg.common.empty}
-        </Hint>
-      )}
-      {!!invalidParams?.length && (
-        <Notice type="warning">
-          {M.rules} {invalidParams.join(', ')}
-        </Notice>
-      )}
-      {has(fields, 'scriptContent') &&
-        (direct ? (
-          <>
-            {has(fields, 'scriptType') && (
-              <Field label={M.scriptType}>
-                <Select
-                  aria-label={M.scriptType}
-                  disabled={readOnly}
-                  value={text(config.scriptType) || 'shell'}
-                  onChange={(type) => update({ ...config, scriptType: type })}
-                  options={['shell', 'python'].map((value) => ({ value }))}
-                />
-              </Field>
-            )}
-            <Field label={M.scriptContent} error={error} required>
-              {template ? (
-                <CodeEditor
-                  ariaLabel={M.scriptContent}
-                  value={content}
-                  language={language}
-                  readOnly={readOnly}
-                  onChange={edit}
-                  placeholder={msg.common.scriptPlaceholder}
-                />
-              ) : (
-                <Textarea
-                  aria-label={M.scriptContent}
-                  value={body}
-                  rows={5}
-                  disabled={readOnly}
-                  onChange={(e) => edit(e.target.value)}
-                />
-              )}
-              <Hint>{M.inline}</Hint>
-            </Field>
-          </>
-        ) : (
-          !readOnly && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button variant="outline" size="sm" onClick={() => void change()}>
-                {M.direct}
-              </Button>
-            </div>
-          )
-        ))}
+    <div className="flex flex-col gap-1">
+      <AccountSelect
+        env={env}
+        clearable={false}
+        disabled={locked || (!!bound && value === bound)}
+        invalid={invalid}
+        itemDisabled={(item) =>
+          bound && item.id !== bound ? B.boundOnly.replace('{user}', bound) : undefined
+        }
+        value={value || undefined}
+        onChange={(id) => id && choose(id)}
+      />
+      {bound && !locked && <Hint>{B.user.replace('{user}', bound)}</Hint>}
     </div>
   )
 }
@@ -268,7 +100,7 @@ function Hosts({
   onChange: (value: unknown) => void
   error?: string
 }) {
-  const choices = params.filter((p) => p.key && paramKind(p) === 'host')
+  const choices = params.filter((p) => p.key && p.type === 'host')
   const expr = typeof value === 'string' && value.includes('${')
   const filled = Array.isArray(value) ? value.length > 0 : !!value
   const [ref, setRef] = useState(expr || (!!addHostParam && !filled))
@@ -282,12 +114,7 @@ function Hosts({
     setRef(!(ref || expr))
     if (filled) onChange(undefined)
   }
-  const names = Array.isArray(value)
-    ? value.map((v) => text(v?.hostName ?? v)).filter(Boolean)
-    : text(value)
-        .split(',')
-        .map((v) => v.trim())
-        .filter(Boolean)
+  const names = Array.isArray(value) ? value.map(text) : []
   return (
     <div className="flex flex-col gap-1">
       {ref || expr ? (
@@ -382,150 +209,30 @@ function OctalMode({
   )
 }
 
-type Pair = { key: string; value: string }
-function PairRows({
-  rows,
-  name,
-  readOnly,
-  update,
-  issues,
-}: {
-  rows: Pair[]
-  name: string
-  readOnly?: boolean
-  update: (rows: Pair[]) => void
-  issues: Issue[]
-}) {
-  return (
-    <div className="flex flex-col gap-2">
-      {rows.map((row, i) => (
-        <div className={s.inputRow} key={i}>
-          {(['key', 'value'] as const).map((k) => {
-            const path = name + '[' + i + '].' + k
-            const error = fieldError(issues, path, name + '.' + row?.key)
-            return (
-              <div className="flex flex-col gap-1" key={k} data-field={path}>
-                <Input
-                  disabled={readOnly}
-                  aria-label={stepLabel(name) + ' ' + (i + 1) + ' ' + M[k]}
-                  placeholder={M[k]}
-                  value={text(row?.[k])}
-                  aria-invalid={!!error}
-                  onChange={(e) =>
-                    update(
-                      rows.map((item, j) => (i === j ? { ...item, [k]: e.target.value } : item)),
-                    )
-                  }
-                />
-                {error && (
-                  <span role="alert" className="text-13 text-destructive">
-                    {error}
-                  </span>
-                )}
-              </div>
-            )
-          })}
-          {!readOnly && (
-            <Button variant="outline" onClick={() => update(rows.filter((_, j) => i !== j))}>
-              {msg.common.remove}
-            </Button>
-          )}
-        </div>
-      ))}
-      {!readOnly && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => update([...rows, { key: '', value: '' }])}
-          >
-            {M.addRow}
-          </Button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-// 字符串映射独立暂存，重复键不能覆盖已填的另一行。旧数组按原行结构更新。
-function Pairs({
-  name,
-  value,
-  array,
-  readOnly,
-  issues,
-  update,
-}: {
-  name: string
-  value: unknown
-  array: boolean
-  readOnly?: boolean
-  issues: Issue[]
-  update: (value: unknown) => void
-}) {
-  const [draft, setDraft] = useState<Pair[]>()
-  if (array)
-    return (
-      <PairRows
-        rows={Array.isArray(value) ? value : []}
-        name={name}
-        issues={issues}
-        update={update}
-        readOnly={readOnly}
-      />
-    )
-  const rows = Object.entries(value ?? {}).map(([key, v]) => ({ key, value: text(v) }))
-  const invalid =
-    draft &&
-    (draft.some((r) => !r.key.trim()) || new Set(draft.map((r) => r.key)).size !== draft.length)
-  return (
-    <div className="flex flex-col gap-2">
-      {!!rows.length && (
-        <PairRows rows={rows} name={name} issues={issues} readOnly update={() => undefined} />
-      )}
-      {!readOnly && (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => setDraft(rows)}>
-            {M.editParams}
-          </Button>
-        </div>
-      )}
-      {draft && !readOnly && (
-        <FormModal
-          open
-          title={stepLabel(name)}
-          submitText={msg.common.save}
-          onClose={() => setDraft(undefined)}
-          error={invalid ? M.keyDuplicate : undefined}
-          onSubmit={() => {
-            if (invalid) return
-            update(Object.fromEntries(draft.map((r) => [r.key, r.value])))
-            setDraft(undefined)
-          }}
-        >
-          <PairRows rows={draft} name={name} issues={issues} update={setDraft} />
-        </FormModal>
-      )}
-    </div>
-  )
+// 这几类步骤的来源由几个字段一起决定，用一个组件选。
+const sources: Record<string, { keys: string[]; Field: ComponentType<SourceProps> }> = {
+  script: { keys: [...scriptSource, 'params'], Field: ScriptSource },
+  sendFile: { keys: fileSource, Field: RepositoryFile },
+  sqlTool: { keys: sqlSource, Field: SqlSource },
+  containerDeploy: { keys: ['serviceName', 'manifestRevisionId'], Field: ManifestSource },
 }
 
 export function StepFields({
   step,
   params,
   addHostParam,
+  component = false,
   ...props
-}: Props & HostCreation & { step: TemplateStep; params: TemplateParam[] }) {
+}: SourceProps &
+  HostCreation & {
+    step: TemplateStep
+    params: TemplateParam[]
+    /** 在组件里编辑：组件会导出给别处用，不存口令 */
+    component?: boolean
+  }) {
   const { env, fields, readOnly, config, issues, update } = props
-  const template = useMatch('/console/env/:env/apps/templates/*')
-  const container =
-    template && step.type === 'containerDeploy' && fields.find((f) => manifestField(f.key))
-  const sql = step.type === 'sqlTool'
-  const script = step.type === 'script'
-  const file = step.type === 'sendFile'
   const operation = hostAction(step.type)
-  const source = fields.find((f) => f.choice === 'source')
-  const direct = sql && 'sqlContent' in config && !config.sqlFile && !config.kittingFile
+  const source = sources[step.type]
   return (
     <div className="flex flex-col gap-3">
       {fileAction(step.type) && <Notice type="warning">{O.guard}</Notice>}
@@ -534,20 +241,15 @@ export function StepFields({
       )}
       {fields.map((field) => {
         const { key, type } = field
-        if (container && manifestField(key)) {
-          if (field !== container) return null
-          return (
-            <ManifestChoice
-              key={key}
-              {...props}
-              readOnly={readOnly || template.params.env !== env}
-            />
-          )
+        if (source?.keys.includes(key)) {
+          if (field !== fields.find((f) => source.keys.includes(f.key))) return null
+          return <source.Field key={step.key + key} {...props} />
         }
-        const name = configKey(key, config)
-        const val = config[name]
+        // 直接编写的 SQL 没有版本号，也不会跳过执行。
+        if ('sqlContent' in config && (key === 'sqlVersion' || key === 'forceExecute')) return null
+        const val = config[key]
         const error = fieldError(issues, key)
-        const write = (v: unknown) => update(changed(config, name, v))
+        const write = (v: unknown) => update(changed(config, key, v))
         const locked = readOnly || !!field.unavailableReason
         if (operation && key === 'fileParams')
           return (
@@ -567,7 +269,7 @@ export function StepFields({
             <AccountField
               key={key}
               type={step.type}
-              component={!template}
+              component={component}
               field={field}
               config={config}
               update={update}
@@ -575,36 +277,26 @@ export function StepFields({
               locked={locked}
             />
           )
-        if (field.choice === 'source') {
-          if (field !== source) return null
-          if (script) return <ScriptSource key={key} {...props} template={!!template} />
-          if (file) return <FileSource key={key} {...props} />
-          if (sql) return <SqlSource key={key} {...props} />
-        }
-        if (sql && key === 'connectionRef') return <ComponentSQL key={key} {...props} />
-        if (sql && direct && (key === 'sqlVersion' || key === 'forceExecute')) return null
-        if (script && ['scriptDigest', 'scriptType', 'scriptContent', 'scriptId'].includes(key))
-          return null
-        if (script && key === 'scriptName' && !val) return null
         const label = Object.hasOwn(S, key) ? S[key as keyof typeof S] : stepLabel(key)
         return (
           <div key={key} data-field={key}>
             <Field label={label} required={required(field, config)} error={error}>
-              {key === 'execUser' &&
-              type === 'string' &&
-              (script || file || operation) &&
-              template ? (
+              {key === 'execUser' ? (
                 <StepAccount
                   env={env}
-                  locked={locked || template.params.env !== env}
-                  scriptId={script ? text(config.scriptId) : undefined}
+                  locked={locked}
+                  scriptId={text(config.scriptId)}
                   invalid={!!error}
                   value={text(val)}
-                  choose={(id) => {
-                    const next: Config = { ...config, execUser: id }
-                    delete next.executeUser
-                    update(next)
-                  }}
+                  choose={(id) => update({ ...config, execUser: id })}
+                />
+              ) : key === 'connectionRef' ? (
+                <Connection
+                  env={env}
+                  value={text(val)}
+                  disabled={locked}
+                  invalid={!!error}
+                  onSelect={write}
                 />
               ) : type === 'hosts' ? (
                 <Hosts
@@ -617,27 +309,23 @@ export function StepFields({
                   readOnly={locked}
                   error={error}
                 />
-              ) : template &&
-                script &&
-                key === 'params' &&
-                type === 'stringMap' &&
-                (config.scriptId || !('scriptContent' in config || 'script' in config)) ? (
-                <ScriptParameters
-                  key={step.key}
-                  env={env}
-                  config={config}
-                  update={update}
-                  errors={issues}
-                  locked={!!locked || template.params.env !== env || !has(fields, 'scriptId')}
-                />
-              ) : type === 'replacements' || type === 'stringMap' ? (
-                <Pairs
-                  name={key}
-                  value={val}
-                  array={type === 'replacements' || name === 'scriptParams'}
-                  update={write}
-                  issues={issues}
+              ) : type === 'replacements' ? (
+                <PairRows
+                  rows={Array.isArray(val) ? val : []}
+                  label={label}
+                  path={key}
                   readOnly={locked}
+                  errorOf={(...paths) => fieldError(issues, ...paths) || undefined}
+                  update={write}
+                />
+              ) : type === 'stringMap' ? (
+                <Pairs
+                  label={label}
+                  path={key}
+                  value={val}
+                  readOnly={locked}
+                  errorOf={(...paths) => fieldError(issues, ...paths) || undefined}
+                  update={write}
                 />
               ) : type === 'boolean' ? (
                 <Checkbox
@@ -660,7 +348,7 @@ export function StepFields({
               ) : type === 'string' ? (
                 <Input
                   aria-label={label}
-                  disabled={locked || key === 'scriptName'}
+                  disabled={locked}
                   value={text(val)}
                   aria-invalid={!!error}
                   onChange={(e) => write(e.target.value)}

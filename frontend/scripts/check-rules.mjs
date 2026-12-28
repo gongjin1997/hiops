@@ -65,6 +65,7 @@ if (existsSync(openapiPath)) {
 const R1_CODE_EDITOR_ALLOW = [
   'config/pages/ConfigFilesPage.tsx',
   'config/sections/ContainerManifestsPane.tsx',
+  'config/sections/CreateManifestDrawer.tsx',
   'ops/pages/',
 ]
 

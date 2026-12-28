@@ -2,18 +2,19 @@ package app
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
+	"slices"
 	"strings"
-	"time"
 
-	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
+	deployapi "hiops/internal/deploy/api"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
 )
 
@@ -200,36 +201,33 @@ FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, p
 }
 
 func hasBundledTemplates(pv version.ProductVersion) bool {
-	for _, svc := range pv.Services {
-		if svc.DeployMode == "template" && strings.TrimSpace(svc.TemplateRef) != "" && len(bytes.TrimSpace(svc.TemplateDoc)) > 2 {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(pv.Services, bundlesTemplate)
 }
 
+func bundlesTemplate(svc version.ServiceSpec) bool {
+	return svc.DeployMode == "template" && strings.TrimSpace(svc.TemplateRef) != "" && len(bytes.TrimSpace(svc.TemplateDoc)) > 2
+}
+
+// syncVersionTemplatesToEnvTx adds the templates that the environment does not
+// have yet. A template of a product version never changes afterwards.
 func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID string, pv version.ProductVersion, actorID string) error {
-	root := s.platformServer()
-	appID := envID
-	if envID == root.LegacyProject() {
-		appID = root.LegacyAppID()
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	return root.withEnvTablesTx(ctx, tx, envID, true, func() error {
+	return s.platformServer().withEnvTablesTx(ctx, tx, envID, true, func() error {
 		for _, svc := range pv.Services {
-			if svc.DeployMode != "template" || strings.TrimSpace(svc.TemplateRef) == "" {
+			if !bundlesTemplate(svc) {
 				continue
 			}
-			tplID, payload, ok := buildBundledTemplatePayload(pv, svc, appID, actorID, now)
-			if !ok {
+			tpl, err := bundledTemplate(pv, svc)
+			if err != nil {
+				return err
+			}
+			var exists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM deploy_templates WHERE id=$1)`, tpl.ID).Scan(&exists); err != nil {
+				return err
+			}
+			if exists {
 				continue
 			}
-			if _, err := tx.ExecContext(ctx, `INSERT INTO deploy_templates(family, id, payload)
-SELECT 'dp_appmodel_t', $1, $2::jsonb
-WHERE NOT EXISTS (
-  SELECT 1 FROM deploy_template_versions WHERE id=$1
-)
-ON CONFLICT (family, id) DO NOTHING`, tplID, string(payload)); err != nil {
+			if _, err := deployapi.SaveTemplate(ctx, tx, cmp.Or(strings.TrimSpace(actorID), "system"), tpl); err != nil {
 				return err
 			}
 		}
@@ -237,234 +235,102 @@ ON CONFLICT (family, id) DO NOTHING`, tplID, string(payload)); err != nil {
 	})
 }
 
-func buildBundledTemplatePayload(pv version.ProductVersion, svc version.ServiceSpec, appID, actorID, now string) (string, []byte, bool) {
-	rawDoc := bytes.TrimSpace(svc.TemplateDoc)
-	if len(rawDoc) == 0 || string(rawDoc) == "{}" {
-		return "", nil, false
+// bundledTemplate turns the template file of a service, which has the format
+// of an exported template, into the read-only template of an environment.
+func bundledTemplate(pv version.ProductVersion, svc version.ServiceSpec) (deployapi.TemplateRecord, error) {
+	var src deployapi.DeployTemplateImportPayload
+	if err := json.Unmarshal(svc.TemplateDoc, &src); err != nil {
+		return deployapi.TemplateRecord{}, fmt.Errorf("产品版本 %s@%s 的服务 %s 自带模板格式无效: %w", pv.Product, pv.Version, svc.Name, err)
 	}
-	var src map[string]any
-	if err := json.Unmarshal(rawDoc, &src); err != nil || src == nil {
-		return "", nil, false
+	tpl := deployapi.TemplateRecord{
+		ID:              bundledTemplateID(pv.ID, svc.TemplateRef),
+		Name:            cmp.Or(strings.TrimSpace(src.Name), pv.Product+"-"+svc.Name),
+		Version:         cmp.Or(strings.TrimSpace(src.Version), pv.Version),
+		Description:     cmp.Or(strings.TrimSpace(src.Description), fmt.Sprintf("产品版本 %s@%s 自带模板（服务 %s）", pv.Product, pv.Version, svc.Name)),
+		SourceVersionID: pv.ID,
+		Parameters:      append([]deployapi.TemplateParam{}, src.Parameters...),
+		Steps:           src.Steps,
 	}
-	rawSteps, _ := src["steps"].([]any)
-	if len(rawSteps) == 0 {
-		return "", nil, false
-	}
-
-	tplID := bundledTemplateID(pv.ID, svc.TemplateRef)
-	doc := maps.Clone(src)
-	amName := strings.TrimSpace(bundledString(doc["amName"], doc["name"]))
-	if amName == "" {
-		amName = pv.Product + "-" + svc.Name
-	}
-	amVersion := strings.TrimSpace(bundledString(doc["amVersion"], doc["version"]))
-	if amVersion == "" {
-		amVersion = pv.Version
-	}
-	desc := strings.TrimSpace(bundledString(doc["description"], doc["descInfo"]))
-	if desc == "" {
-		desc = fmt.Sprintf("产品版本 %s@%s 自带模板（服务 %s）", pv.Product, pv.Version, svc.Name)
-	}
-	creator := strings.TrimSpace(actorID)
-	if creator == "" {
-		creator = "system"
-	}
-
-	doc["amId"] = tplID
-	doc["appId"] = appID
-	doc["amName"] = amName
-	doc["amVersion"] = amVersion
-	doc["description"] = desc
-	doc["readOnly"] = true
-	doc["sourceVersionId"] = pv.ID
-	doc["deployNum"] = "0"
-	if strings.TrimSpace(bundledString(doc["createBy"])) == "" {
-		doc["createBy"] = creator
-	}
-	if strings.TrimSpace(bundledString(doc["createDate"])) == "" {
-		doc["createDate"] = now
-	}
-	doc["lastUpdateDate"] = now
-
-	var params []map[string]any
-	seenParam := map[string]bool{}
-	addParam := func(p map[string]any) {
-		key := strings.TrimSpace(bundledString(p["key"]))
-		if key == "" || seenParam[key] {
-			return
-		}
-		seenParam[key] = true
-		params = append(params, p)
-	}
-	if existing, ok := doc["parameters"].([]any); ok {
-		for _, item := range existing {
-			if m, ok := item.(map[string]any); ok {
-				addParam(maps.Clone(m))
-			}
+	addParam := func(p deployapi.TemplateParam) {
+		if !slices.ContainsFunc(tpl.Parameters, func(have deployapi.TemplateParam) bool { return have.Key == p.Key }) {
+			tpl.Parameters = append(tpl.Parameters, p)
 		}
 	}
-
-	// Build non-sensitive manifest parameters visible to this service (service overrides env).
-	visibleByKey := map[string]version.ParamDefinition{}
-	var visibleOrder []string
-	for _, p := range pv.Parameters {
-		if p.Scope == "service" {
-			continue
+	for i := range tpl.Steps {
+		st := &tpl.Steps[i]
+		if st.Config == nil {
+			st.Config = map[string]any{}
 		}
-		if _, seen := visibleByKey[p.Key]; !seen {
-			visibleOrder = append(visibleOrder, p.Key)
-		}
-		visibleByKey[p.Key] = p
-	}
-	for _, p := range pv.Parameters {
-		if p.Scope != "service" || strings.TrimSpace(p.Service) != strings.TrimSpace(svc.Name) {
-			continue
-		}
-		if _, seen := visibleByKey[p.Key]; !seen {
-			visibleOrder = append(visibleOrder, p.Key)
-		}
-		visibleByKey[p.Key] = p
-	}
-
-	outSteps := make([]any, 0, len(rawSteps))
-	for i, item := range rawSteps {
-		m, ok := item.(map[string]any)
-		if !ok || m == nil {
-			outSteps = append(outSteps, item)
-			continue
-		}
-		st := maps.Clone(m)
-		if strings.TrimSpace(bundledString(st["key"])) == "" {
-			st["key"] = fmt.Sprintf("step-%d", i+1)
-		}
-		stepType := strings.TrimSpace(bundledString(st["stepType"], st["type"]))
-		cfg := st
-		nested := false
-		if _, flat := st["stepType"]; !flat {
-			nested = true
-			if sub, ok := st["config"].(map[string]any); ok {
-				cfg = maps.Clone(sub)
-			} else {
-				cfg = map[string]any{}
-			}
-		}
-
-		switch stepType {
+		switch st.Type {
 		case "sqlTool":
-			// Never persist legacy JDBC credentials or plaintext passwords in deploy_templates.
-			delete(cfg, "connectionUrl")
-			delete(cfg, "username")
-			delete(cfg, "password")
-			delete(cfg, "paramSnapshotId")
-			if strings.TrimSpace(bundledString(cfg["connectionRef"])) == "" {
-				cfg["connectionRef"] = "${DB_CONNECTION_REF}"
-				addParam(map[string]any{
-					"key":         "DB_CONNECTION_REF",
-					"type":        "string",
-					"required":    true,
-					"description": "本环境已登记数据库连接名称",
-				})
+			if configText(st.Config["connectionRef"]) == "" {
+				st.Config["connectionRef"] = "${DB_CONNECTION_REF}"
+				addParam(deployapi.TemplateParam{Key: "DB_CONNECTION_REF", Type: contract.ParamTypeString, Required: true, Description: "本环境已登记数据库连接名称"})
 			}
 		case "script":
-			// Never fabricate execUser; admission resolves the environment's registered account or rejects.
-			scriptText := bundledString(cfg["script"], cfg["scriptContent"])
-			scriptType := strings.TrimSpace(bundledString(cfg["scriptType"]))
-			if scriptType == "" {
-				scriptType = "shell"
-				cfg["scriptType"] = scriptType
+			if _, provided, _ := contract.FormatHostParamValue(st.Config["hosts"]); !provided {
+				st.Config["hosts"] = "${TARGET_HOSTS}"
+				addParam(deployapi.TemplateParam{Key: "TARGET_HOSTS", Type: contract.ParamTypeHost, Required: true, Description: "目标部署主机"})
 			}
-			if scriptText != "" && strings.TrimSpace(bundledString(cfg["scriptDigest"])) == "" {
-				cfg["scriptDigest"] = agentproto.ScriptContentDigest(scriptText)
-			}
-			if !hasNonEmptyValue(cfg["hosts"]) && !hasNonEmptyValue(cfg["hostInfos"]) {
-				cfg["hosts"] = "${TARGET_HOSTS}"
-				addParam(map[string]any{
-					"key":         "TARGET_HOSTS",
-					"type":        "host",
-					"required":    true,
-					"description": "目标部署主机",
-				})
-			}
-			if scriptText != "" {
-				var stepParams map[string]any
-				if existing, ok := cfg["params"].(map[string]any); ok {
-					stepParams = maps.Clone(existing)
-				}
-				for _, key := range visibleOrder {
-					p := visibleByKey[key]
-					if p.Sensitive || strings.EqualFold(strings.TrimSpace(p.Type), "secret") || !version.ValidScriptParamKey(p.Key) {
-						continue
-					}
-					if !version.ScriptReferencesParam(scriptType, scriptText, p.Key) {
-						continue
-					}
-					addParam(map[string]any{
-						"key":          p.Key,
-						"type":         bundledTemplateParamType(p.Type),
-						"required":     p.Required,
-						"defaultValue": p.DefaultValue,
-						"description":  p.Description,
-					})
-					if stepParams == nil {
-						stepParams = map[string]any{}
-					}
-					if _, exists := stepParams[p.Key]; !exists {
-						stepParams[p.Key] = "${" + p.Key + "}"
-					}
-				}
-				if len(stepParams) > 0 {
-					cfg["params"] = stepParams
-				}
-			}
+			bindScriptParams(st.Config, pv, svc.Name, addParam)
 		}
-
-		if nested {
-			st["config"] = cfg
-		}
-		outSteps = append(outSteps, st)
 	}
+	return tpl, nil
+}
 
-	doc["steps"] = outSteps
+// bindScriptParams declares the parameters of the product version that a
+// script reads, and passes them to it. Sensitive ones are never copied.
+func bindScriptParams(config map[string]any, pv version.ProductVersion, service string, declare func(deployapi.TemplateParam)) {
+	text := configText(config["scriptContent"])
+	if text == "" {
+		return
+	}
+	kind := cmp.Or(configText(config["scriptType"]), "shell")
+	// A parameter of the service replaces the one of the environment.
+	visible := map[string]version.ParamDefinition{}
+	var keys []string
+	for _, scope := range []string{"environment", "service"} {
+		for _, p := range pv.Parameters {
+			if (p.Scope == "service") != (scope == "service") || scope == "service" && p.Service != service {
+				continue
+			}
+			if _, seen := visible[p.Key]; !seen {
+				keys = append(keys, p.Key)
+			}
+			visible[p.Key] = p
+		}
+	}
+	params, _ := config["params"].(map[string]any)
 	if params == nil {
-		params = []map[string]any{}
+		params = map[string]any{}
 	}
-	doc["parameters"] = params
-	payload, err := json.Marshal(doc)
-	if err != nil {
-		return "", nil, false
-	}
-	return tplID, payload, true
-}
-
-func bundledTemplateParamType(manifestType string) string {
-	switch strings.ToLower(strings.TrimSpace(manifestType)) {
-	case "bool", "boolean":
-		return "bool"
-	case "host_list":
-		return "host"
-	default:
-		return "string"
-	}
-}
-
-func bundledString(values ...any) string {
-	for _, v := range values {
-		if s, ok := v.(string); ok && s != "" {
-			return s
+	for _, key := range keys {
+		p := visible[key]
+		if p.Sensitive || p.Type == "secret" || !version.ValidScriptParamKey(key) || !version.ScriptReferencesParam(kind, text, key) {
+			continue
+		}
+		declare(deployapi.TemplateParam{Key: key, Type: templateParamType(p.Type), Required: p.Required, DefaultValue: p.DefaultValue, Description: p.Description})
+		if _, set := params[key]; !set {
+			params[key] = "${" + key + "}"
 		}
 	}
-	return ""
+	if len(params) > 0 {
+		config["params"] = params
+	}
 }
 
-func hasNonEmptyValue(v any) bool {
-	switch x := v.(type) {
-	case nil:
-		return false
-	case string:
-		return strings.TrimSpace(x) != ""
-	case []any:
-		return len(x) > 0
+func templateParamType(manifestType string) string {
+	switch manifestType {
+	case "bool":
+		return contract.ParamTypeBool
+	case "host_list":
+		return contract.ParamTypeHost
 	default:
-		return true
+		return contract.ParamTypeString
 	}
+}
+
+func configText(v any) string {
+	s, _ := v.(string)
+	return strings.TrimSpace(s)
 }

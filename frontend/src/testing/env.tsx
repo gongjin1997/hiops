@@ -132,6 +132,9 @@ export function mountEnv({
         .map(({ method, path, body }) => ({ method, path, body })),
     /** 某个地址读了几次 */
     reads: (path: string) => calls.filter((c) => c.method === 'GET' && c.path === path).length,
+    /** 某个地址最近一次读的查询参数 */
+    lastQuery: (path: string) =>
+      Object.fromEntries(calls.filter((c) => c.method === 'GET' && c.path === path).at(-1)!.query),
     /** 改掉一个回答，后写的先用 */
     answer: (route: string, value: Answer) => answers.push([route, value]),
     go: (to: string) =>

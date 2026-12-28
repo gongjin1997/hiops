@@ -88,9 +88,6 @@ func resolveInput(raw []byte, v ValidationContext, path string, fields *httpx.Fi
 	}
 	before := len(fields.List())
 	add := func(k, msg string) { fields.Add(path+"."+k, msg) }
-	if norm.OutParam != "" {
-		add("outParam", "当前执行器不保存接口响应原文或输出变量")
-	}
 	if norm.BodyFormat == BodyFormatRaw {
 		add("bodyFormat", "请使用可核验的 JSON 或表单")
 	}
@@ -214,42 +211,6 @@ func safePairs(raw string) bool {
 	}
 	for k, v := range values {
 		if k == "" || len(v) != 1 || strings.Contains(k, "${") || !utf8.ValidString(k+v[0]) || strings.IndexFunc(k+v[0], unicode.IsControl) >= 0 {
-			return false
-		}
-	}
-	return true
-}
-
-// Stored templates may predate the current rules. Check their public shape
-// without inventing an application rule or publishing legacy credentials.
-// A subsequent write or deployment must still pass Prepare with live policy.
-func SafeStoredInput(raw []byte) bool {
-	var fields httpx.FieldErrors
-	in, ok := ParseStepInput(raw, "config", &fields)
-	if !ok || in.AuthMigrationStatus != "" || in.OutParam != "" || in.APIURL == "" || !UnambiguousJSON(raw) {
-		return false
-	}
-	if _, err := validateURLPlaceholdersAndTail(in.APIURL); err != nil {
-		return false
-	}
-	u, err := url.Parse(in.APIURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.Fragment != "" || !safePairs(u.RawQuery) {
-		return false
-	}
-	if _, _, ok := inspectQueryOrFormPairs(u.RawQuery, true, ""); !ok {
-		return false
-	}
-	var n NormalizedStepInput
-	add := func(k, msg string) { fields.Add(k, msg) }
-	validateRequestBody(in, strings.ToUpper(strings.TrimSpace(in.Method)), &n, add)
-	validateRequestHeaders(in.Headers, &n, add)
-	validateReceiveParams(in.ReceiveParams, &n, add)
-	validateResponseExpectations(in, &n, add)
-	if fields.Any() || n.BodyFormat == BodyFormatRaw || n.BodyFormat == BodyFormatJSON && n.Body != "" && !UnambiguousJSON([]byte(n.Body)) {
-		return false
-	}
-	for _, t := range n.SuccessTexts {
-		if inlineSecretValRegex.MatchString(t) {
 			return false
 		}
 	}

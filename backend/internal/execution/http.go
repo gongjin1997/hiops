@@ -130,7 +130,7 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, st := range req.Steps {
-		if strings.TrimSpace(st.ExecutorType) == OpsCollectType || strings.TrimSpace(req.Kind) == KindOpsJob && strings.TrimSpace(st.Key) == "file-collect" {
+		if strings.TrimSpace(st.ExecutorType) == OpsCollectType {
 			httpx.FailField(w, "steps", "文件收集必须从运维收集入口提交")
 			return
 		}

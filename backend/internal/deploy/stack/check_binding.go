@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -26,52 +27,27 @@ var (
 type CheckScope struct {
 	Request                      *http.Request
 	Env, App, ID, Actor, Confirm string
-	Select                       func(context.Context, *sql.Tx, string, string, string, string, string) (string, map[string][2]string, error)
+	Select                       func(ctx context.Context, tx *sql.Tx, template, version, revision string) (string, map[string][2]string, error)
 }
 
 type CheckMember struct {
-	MemberID string `json:"memberId"`
-	HostName string `json:"hostName"`
-	NodeID   string `json:"-"`
-	Address  string `json:"-"`
-}
-
-type CommandTarget struct {
 	MemberID string `json:"memberId" label:"成员编号"`
 	HostName string `json:"hostName" label:"主机名"`
 	NodeID   string `json:"-"`
 	Address  string `json:"-"`
 }
 
-const (
-	commandUnavailableReason = "无法确认堆栈全部成员都已接入 hiops-agent、属于当前环境并使用固定模板版本，整组运维命令不可用"
-)
+const noMembers = "无法确认堆栈全部成员都已接入 hiops-agent、属于当前环境并使用固定模板版本，不能检查状态或执行运维命令"
 
 type OpsBinding struct {
 	CheckScope
-	Doc                      contract.Document
-	Config                   contract.StackOpsConfig
-	Members                  []CheckMember
-	Binding                  string
-	CommandTargets           []CommandTarget
-	CommandBinding           string
-	CommandUnavailableReason string
-	State                    CheckState
-}
-
-func sameScope(doc contract.Document, env, app string) bool {
-	if alias, ok := doc["appid"]; ok && alias != app {
-		return false
-	}
-	if doc["appId"] != app || app == "" || env == "" {
-		return false
-	}
-	for _, key := range []string{"envId", "environmentId", "projectId"} {
-		if v, ok := doc[key]; ok && v != "" && v != env {
-			return false
-		}
-	}
-	return true
+	Run, Revision     string // the execution and the template revision of the stack
+	Config            contract.StackOpsConfig
+	Members           []CheckMember
+	Binding           string
+	CommandBinding    string
+	UnavailableReason string
+	State             CheckState
 }
 
 func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBinding, error) {
@@ -92,25 +68,21 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		}
 		suffix = " FOR UPDATE"
 	}
-	var raw []byte
-	err := tx.QueryRowContext(ctx, `SELECT payload-'parameters'-'run' FROM deploy_stacks WHERE family='dp_stack_v1' AND id=$1`+suffix, s.ID).Scan(&raw)
+	// Stacks of a run group have no template of their own and no operations.
+	b := &OpsBinding{CheckScope: s, Members: []CheckMember{}}
+	var template, version, creator string
+	var state []byte
+	err := tx.QueryRowContext(ctx, `SELECT template_id,template_version,template_revision,execution_run_id,created_by,ops_check
+ FROM deploy_stacks WHERE id=$1 AND template_id<>''`+suffix, s.ID).Scan(&template, &version, &b.Revision, &b.Run, &creator, &state)
 	if err != nil {
 		return nil, err
 	}
-	b := &OpsBinding{CheckScope: s, Members: []CheckMember{}}
-	b.Doc, err = contract.DecodeDocument(raw)
-	if err != nil || !sameScope(b.Doc, s.Env, s.App) {
-		return nil, sql.ErrNoRows
+	if state != nil {
+		if err := json.Unmarshal(state, &b.State); err != nil {
+			return nil, fmt.Errorf("读取堆栈 %s 的检查状态: %w", s.ID, err)
+		}
 	}
-	if b.Doc["id"] != s.ID || b.Doc.String("runGroupId") != "" || b.Doc["members"] != nil {
-		return nil, sql.ErrNoRows
-	}
-	template, _ := b.Doc["templateId"].(string)
-	version, _ := b.Doc["templateVersion"].(string)
-	if template == "" || version == "" {
-		return nil, sql.ErrNoRows
-	}
-	b.Members, err = b.runMembers(ctx, tx, template, version)
+	b.Members, err = b.runMembers(ctx, tx, template, version, creator)
 	if err != nil {
 		return nil, err
 	}
@@ -141,46 +113,23 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		return nil, err
 	}
 	if len(b.Members) > 0 {
-		ids := []string{s.Env, s.App, s.ID, template, version, b.Doc.String("executionRunId"), b.Doc.String("templateRevision"), b.Doc.String("groupId")}
+		ids := []string{s.Env, s.App, s.ID, template, version, b.Run, b.Revision}
 		for _, m := range b.Members {
 			ids = append(ids, m.MemberID, m.NodeID, m.HostName, m.Address)
 		}
 		data, _ := json.Marshal([]any{ids, b.Config.StatusChecks})
 		b.Binding = store.TokenDigest(string(data))
-	}
-	if len(b.Members) > 0 {
-		b.CommandTargets = make([]CommandTarget, len(b.Members))
-		cmdIDs := []string{"stack-cmd-binding-v2", s.Env, s.App, s.ID, template, version, b.Doc.String("executionRunId"), b.Doc.String("templateRevision")}
-		for i, m := range b.Members {
-			b.CommandTargets[i] = CommandTarget{
-				MemberID: m.MemberID,
-				HostName: m.HostName,
-				NodeID:   m.NodeID,
-				Address:  m.Address,
-			}
-			cmdIDs = append(cmdIDs, m.MemberID, m.NodeID, m.HostName, m.Address)
-		}
 		cmdSpecs, err := buildCommandBindingSnapshotTx(ctx, tx, s.App, b.Config.Commands, lock)
 		if err != nil {
 			return nil, err
 		}
-		cmdData, err := json.Marshal([]any{cmdIDs, cmdSpecs})
+		data, err = json.Marshal([]any{append([]string{"command"}, ids...), cmdSpecs})
 		if err != nil {
 			return nil, err
 		}
-		b.CommandBinding = store.TokenDigest(string(cmdData))
-		b.CommandUnavailableReason = ""
+		b.CommandBinding = store.TokenDigest(string(data))
 	} else {
-		b.CommandTargets = []CommandTarget{}
-		if b.CommandUnavailableReason == "" {
-			b.CommandUnavailableReason = commandUnavailableReason
-		}
-	}
-	if b.Doc["opsCheck"] != nil {
-		data, _ := json.Marshal(b.Doc["opsCheck"])
-		if json.Unmarshal(data, &b.State) != nil || b.State.Sequence < 0 {
-			return nil, ErrCheckChanged
-		}
+		b.UnavailableReason = noMembers
 	}
 	return b, nil
 }
@@ -202,25 +151,22 @@ const opsMembersSQL = `SELECT t.id,t.target_key,n.id,coalesce(n.address,'')
  WHERE t.run_id=$3 AND t.step_id=$4 AND t.target_kind='host' AND t.status='succeeded'
  ORDER BY t.target_key COLLATE "C",t.id`
 
-func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) ([]CheckMember, error) {
-	doc := b.Doc
-	run, revision := doc.String("executionRunId"), doc.String("templateRevision")
-	if run == "" || revision == "" || b.Select == nil {
+func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v, creator string) ([]CheckMember, error) {
+	if b.Select == nil {
 		return nil, nil
 	}
 	var ready bool
 	err := tx.QueryRowContext(ctx, `SELECT r.status IN ('succeeded','succeeded_with_warnings') FROM exec_runs r
        WHERE r.id=$1 AND r.environment_id=$2 AND r.kind='template' AND r.source_ref=$3 AND r.actor=$6
-       AND r.inputs_json=jsonb_build_object('templateId',$3::text,'templateVersion',$4::text,'templateRevision',$5::text)
-       AND NOT EXISTS(SELECT FROM deploy_stacks WHERE family='dp_stack_v1' AND id<>$7 AND payload->>'executionRunId'=$1)`,
-		run, b.Env, tpl, v, revision, doc.String("createdBy"), b.ID).Scan(&ready)
+       AND r.inputs_json=jsonb_build_object('templateId',$3::text,'templateVersion',$4::text,'templateRevision',$5::text)`,
+		b.Run, b.Env, tpl, v, b.Revision, creator).Scan(&ready)
 	if err != nil {
 		return nil, err
 	}
 	if !ready {
 		return nil, nil
 	}
-	hostKey, steps, err := b.Select(ctx, tx, b.Env, b.App, tpl, v, revision)
+	hostKey, steps, err := b.Select(ctx, tx, tpl, v, b.Revision)
 	if err != nil {
 		return nil, err
 	}
@@ -238,13 +184,12 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) 
 		err = tx.QueryRowContext(ctx, `SELECT s.id,s.input_json->>'scriptDigest',s.input_json->'hosts',
            (SELECT count(*) FROM exec_targets t WHERE t.step_id=s.id)
            FROM exec_steps s WHERE s.run_id=$1 AND s.step_key=$2 AND s.executor_type='script' AND s.status='succeeded'
-           AND EXISTS(SELECT FROM deploy_stacks d WHERE d.family='dp_stack_v1' AND d.id=$6
-             AND (NOT (d.payload->'parameters' ? $7) OR NOT (d.payload ? 'parameters')
-               OR d.payload->'parameters'->>$7=array_to_string(ARRAY(SELECT jsonb_array_elements_text(s.input_json->'hosts')),',')))
+           AND EXISTS(SELECT FROM deploy_stacks d WHERE d.id=$6
+             AND (NOT d.parameters ? $7 OR d.parameters->>$7=array_to_string(ARRAY(SELECT jsonb_array_elements_text(s.input_json->'hosts')),',')))
            AND jsonb_typeof(s.input_json->'hosts')='array' AND s.input_json->>'scriptDigest' ~ '^[0-9a-f]{64}$'
            AND (s.input_json->>'scriptDigest'=$3 OR ($3='' AND EXISTS(
              SELECT FROM ops_scripts x WHERE x.appid=$4 AND x.id=$5 AND lower(x.sha256)=s.input_json->>'scriptDigest'
-              AND x.script_name=s.input_json->>'scriptName')))`, run, key, spec[1], b.App, spec[0], b.ID, hostKey).Scan(&step, &digest, &hosts, &count)
+              AND x.script_name=s.input_json->>'scriptName')))`, b.Run, key, spec[1], b.App, spec[0], b.ID, hostKey).Scan(&step, &digest, &hosts, &count)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -256,7 +201,7 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v string) 
 			return nil, nil
 		}
 		slices.Sort(names)
-		rows, err := tx.QueryContext(ctx, opsMembersSQL, b.Env, b.App, run, step, digest)
+		rows, err := tx.QueryContext(ctx, opsMembersSQL, b.Env, b.App, b.Run, step, digest)
 		if err != nil {
 			return nil, err
 		}

@@ -210,7 +210,8 @@ func schemaToTS(schema map[string]any) string {
 		}
 		return item + "[]"
 	case "object":
-		if extra, ok := schema["additionalProperties"].(map[string]any); ok && extra["$ref"] != nil {
+		if extra, ok := schema["additionalProperties"].(map[string]any); ok {
+			// A type may refer to itself inside an index signature, not inside Record.
 			return "{ [key: string]: " + schemaToTS(extra) + " }"
 		}
 		return "Record<string, unknown>"

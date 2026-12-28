@@ -5,12 +5,15 @@ import type {
   ConfigItemCandidateListResponse,
   ConfigLabelCandidateItem,
   ConfigLabelCandidateListResponse,
+  DeployStepType,
+  TemplateParam,
 } from '@/api/schema'
 import { authKeys, usePermissions, type Me } from '@/lib/auth'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import { isApiError, type FieldError } from '@/lib/request/errors'
-import type { StepTypeDescriptor, TemplateParam, TemplateStep } from './api'
+import type { TemplateStep } from './api'
+import { stepType } from './hostOperations/declarations'
 import M from './configMessages.json'
 
 export const UPDATE = 'updateConfig'
@@ -29,47 +32,6 @@ const validText = (v: unknown) =>
   !v.includes(String.fromCharCode(0)) &&
   new TextEncoder().encode(v).length <= 1024
 
-export function registered(t?: StepTypeDescriptor) {
-  const fields = t?.inputFields
-  return (
-    t?.type === UPDATE &&
-    !t.deprecated &&
-    t.available !== false &&
-    !t.unavailableReason &&
-    t.targetsHosts === false &&
-    Array.isArray(fields) &&
-    fields.length === 1 &&
-    fields[0]?.key === 'configs' &&
-    fields[0].type === 'configUpdates' &&
-    fields[0].required === true &&
-    !fields[0].unavailableReason
-  )
-}
-
-export function safeOption(target: Label) {
-  return (
-    !!target &&
-    target.disabled === false &&
-    !target.disabledReason &&
-    validText(target.id) &&
-    validText(target.name) &&
-    !['secretValue', 'secretEncB64', 'value', 'body', 'configs'].some((k) =>
-      Object.hasOwn(target, k),
-    ) &&
-    (!('sensitive' in target) || target.sensitive === false)
-  )
-}
-export function safeLabel(target: Label) {
-  return safeOption(target) && !target.id.includes('\t') && Array.from(target.id).length <= 128
-}
-export function eligible(target: Item, label?: string) {
-  return (
-    safeOption(target) &&
-    [target.key, target.labelId, target.labelName].every(validText) &&
-    types.includes(target.type) &&
-    (!label || target.labelId === label)
-  )
-}
 export const sameTarget = (row: Selection, target: Item) =>
   row.pid === target.id &&
   row.confId === target.labelId &&
@@ -118,7 +80,7 @@ export function scalarParams(params: TemplateParam[]) {
       !p.sensitive &&
       p.key &&
       !/[{}$]/.test(p.key) &&
-      ['string', 'bool'].includes(p.type ?? '') &&
+      p.type !== 'host' &&
       params.filter((v) => v.key === p.key).length === 1,
   )
 }
@@ -202,7 +164,7 @@ async function verify(env: string, ids: string[], signal: AbortSignal) {
     )
     signal.throwIfAborted()
     for (const item of page.items) {
-      if (wanted.has(item.id) && eligible(item)) result.set(item.id, item)
+      if (wanted.has(item.id)) result.set(item.id, item)
     }
     cursor = page.nextCursor || ''
   } while (cursor && result.size < wanted.size)
@@ -235,14 +197,14 @@ export function useConfigUpdates(
   env: string,
   steps: TemplateStep[],
   scope: string,
-  types?: StepTypeDescriptor[],
+  types?: DeployStepType[],
   readOnly = false,
 ) {
   const perms = usePermissions(env)
   const actor = useQueryClient().getQueryData<Me>(authKeys.me)?.user?.id
   const allowed =
     !readOnly && !perms.error && perms.has('config.item:read') && perms.has('config.item:write')
-  const enabled = allowed && registered(types?.find((t) => t.type === UPDATE))
+  const enabled = allowed && !!stepType(types, UPDATE)?.available
   const updates = steps.filter((s) => s.type === UPDATE)
   const ids = [...new Set(updates.flatMap((s) => updateRows(s)?.map((r) => r.pid) ?? []))].sort()
   const context = JSON.stringify([env, actor, scope, allowed])
@@ -269,7 +231,7 @@ export function useConfigUpdates(
       : !enabled
         ? M.unavailable
         : updates.some((s) => !updateRows(s))
-          ? M.legacy
+          ? M.malformed
           : failed
             ? failure
             : undefined
@@ -283,7 +245,7 @@ export function useConfigUpdates(
         errors.push({ field: 'steps[' + i + '].config.configs' + path, message })
       if (!allowed) add('', M.forbidden)
       else if (!enabled) add('', M.unavailable)
-      else if (!rows) add('', M.legacy)
+      else if (!rows) add('', M.malformed)
       else if (failed || busy) add('', busy ? M.busy : failure)
       else if (invalidPolicy(step)) add('', M.invalidPolicy)
       else if (!rows.length || rows.length > 200) add('', rows.length ? M.limit : M.missing)

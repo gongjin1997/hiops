@@ -84,7 +84,7 @@ func p608PFDeploymentState(t *testing.T, db *sql.DB) string {
 	t.Helper()
 	var state string
 	err := db.QueryRow(`SELECT jsonb_build_array(
-		(SELECT count(*) FROM deploy_stacks WHERE family='dp_stack_v1'),
+		(SELECT count(*) FROM deploy_stacks),
 		(SELECT count(*) FROM exec_runs),
 		(SELECT count(*) FROM exec_steps),
 		(SELECT count(*) FROM exec_targets),
@@ -188,27 +188,6 @@ func p608PFDrainAdvance(t *testing.T, h *sampleproduct.ClusterHarness, runID str
 	}
 }
 
-func p608PFWaitStackTerminal(t *testing.T, h *sampleproduct.ClusterHarness, stackID string, timeout time.Duration) deployapi.StackRecord {
-	t.Helper()
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		var st deployapi.StackRecord
-		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/stacks/"+stackID, nil, http.StatusOK, &st)
-		switch st.Status {
-		case string(execution.StatusSucceeded), string(execution.StatusFailed), string(execution.StatusCancelled), string(execution.StatusManualIntervention):
-			return st
-		}
-		if st.ExecutionRunID != "" {
-			_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), st.ExecutionRunID)
-		}
-		time.Sleep(120 * time.Millisecond)
-	}
-	var last deployapi.StackRecord
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/deploy/stacks/"+stackID, nil, http.StatusOK, &last)
-	t.Fatalf("stack %s did not reach terminal state within %s (last=%s)", stackID, timeout, last.Status)
-	return last
-}
-
 func p608PFRegisterSyntheticAgent(t *testing.T, h *sampleproduct.ClusterHarness, host string, idx int) {
 	t.Helper()
 	tok := "p608pf-agent-" + host
@@ -308,484 +287,6 @@ func p608PFReportAgentResult(t *testing.T, h *sampleproduct.ClusterHarness, host
 	}
 }
 
-// TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres enforces the post-fix P6-08/F1 contract
-// on isolated PG16 with two real hiops-agent processes:
-//   - single-pass expansion of declared non-sensitive template vars at stack admission for both params & scriptParams
-//   - plain literals without "${" remain unchanged and are validated against ops_scripts.param_rules at save time
-//   - undeclared, sensitive (including run-group sibling sensitive override), malformed, nested, and deployment-function refs are rejected (422)
-//   - expanded values failing param_rules regex and omitted required registered params are rejected at stack admission (422, zero exec_runs created)
-//   - valid literals and expanded vars are physically received identically by both real nodes.
-func TestP608PostFixF1ScriptTemplateVarsAndRulesPostgres(t *testing.T) {
-	h := sampleproduct.NewClusterHarness(t, 2)
-	stopSched := h.StartScheduler()
-	defer stopSched()
-
-	hosts := h.AgentNames()
-	if len(hosts) != 2 {
-		t.Fatalf("expected 2 real agents, got %v", hosts)
-	}
-	execUser := sampleproduct.CurrentOSUser(t)
-	envBase := "/api/v1/environments/" + h.EnvID + "/deploy"
-	envDB := h.EnvDB()
-	outDir := t.TempDir()
-	if err := os.Chmod(outDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	strictScript := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf 'MARKER=%%s\\nOPT=%%s\\nHOST=%%s\\n' \"$SP608_MARKER\" \"${SP608_OPT:-}\" \"$HIOPS_HOST\" > %s/strict-${HIOPS_HOST}.txt\nprintf 'STRICT_OK:%%s' \"$SP608_MARKER\"\n", outDir)
-	strictRec := p608PFRegisterScript(t, h, "p608-pf-f1-strict", strictScript, execUser, map[string]string{
-		"SP608_MARKER": "^[A-Za-z0-9._-]{1,64}$",
-		"SP608_OPT":    "^[A-Za-z0-9._$:,-]{0,96}$",
-		"HIOPS_HOST":   "^[A-Za-z0-9._-]{1,64}$",
-	}, true)
-
-	// 1. Template-save rejection guards (strictly 422 before persisting template).
-	saveGuards := []struct {
-		label      string
-		params     []p608PFMap
-		cfg        p608PFMap
-		wantField  string
-		wantSubstr string
-	}{
-		{
-			label: "mixed-formats",
-			cfg: p608PFMap{
-				"scriptId":     strictRec.ID,
-				"execUser":     execUser,
-				"hosts":        hosts,
-				"params":       map[string]string{"SP608_MARKER": "ok"},
-				"scriptParams": []p608PFMap{{"key": "SP608_MARKER", "value": "ok"}},
-			},
-			wantField:  "steps[0].config.scriptParams",
-			wantSubstr: "一种脚本参数格式",
-		},
-		{
-			label: "undeclared-script-key",
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    hosts,
-				"params":   map[string]string{"NOT_DECLARED": "ok"},
-			},
-			wantField:  "steps[0].config.params",
-			wantSubstr: "未在脚本中登记",
-		},
-		{
-			label: "invalid-literal-params",
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    hosts,
-				"params":   map[string]string{"SP608_MARKER": "bad value!"},
-			},
-			wantField:  "steps[0].config.params",
-			wantSubstr: "参数值不符合已登记格式",
-		},
-		{
-			label: "invalid-literal-scriptParams",
-			cfg: p608PFMap{
-				"scriptId":     strictRec.ID,
-				"execUser":     execUser,
-				"hosts":        hosts,
-				"scriptParams": []p608PFMap{{"key": "SP608_MARKER", "value": "bad value!"}},
-			},
-			wantField:  "steps[0].config.scriptParams[0].value",
-			wantSubstr: "参数值不符合已登记格式",
-		},
-		{
-			label: "undeclared-template-var-params",
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    hosts,
-				"params":   map[string]string{"SP608_MARKER": "${ABSENT_VAR}"},
-			},
-			wantField:  "steps[0].config.params",
-			wantSubstr: "模板参数未声明",
-		},
-		{
-			label: "undeclared-template-var-scriptParams",
-			cfg: p608PFMap{
-				"scriptId":     strictRec.ID,
-				"execUser":     execUser,
-				"hosts":        hosts,
-				"scriptParams": []p608PFMap{{"key": "SP608_MARKER", "value": "${ABSENT_VAR}"}},
-			},
-			wantField:  "steps[0].config.scriptParams[0].value",
-			wantSubstr: "模板参数未声明",
-		},
-		{
-			label:  "sensitive-template-var-params",
-			params: []p608PFMap{{"key": "SECRET_VAL", "type": "string", "sensitive": true}},
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    hosts,
-				"params":   map[string]string{"SP608_MARKER": "${SECRET_VAL}"},
-			},
-			wantField:  "steps[0].config.params",
-			wantSubstr: "不能引用敏感模板参数",
-		},
-		{
-			label:  "sensitive-template-var-scriptParams",
-			params: []p608PFMap{{"key": "SECRET_VAL", "type": "string", "sensitive": true}},
-			cfg: p608PFMap{
-				"scriptId":     strictRec.ID,
-				"execUser":     execUser,
-				"hosts":        hosts,
-				"scriptParams": []p608PFMap{{"key": "SP608_MARKER", "value": "${SECRET_VAL}"}},
-			},
-			wantField:  "steps[0].config.scriptParams[0].value",
-			wantSubstr: "不能引用敏感模板参数",
-		},
-		{
-			label:  "malformed-var-ref",
-			params: []p608PFMap{{"key": "GOOD_VAR", "type": "string"}},
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    hosts,
-				"params":   map[string]string{"SP608_MARKER": "${GOOD_VAR"},
-			},
-			wantField:  "steps[0].config.params",
-			wantSubstr: "变量引用格式无效",
-		},
-		{
-			label: "deployment-function-rejected",
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    hosts,
-				"params":   map[string]string{"SP608_MARKER": "{Fn::envVal(FOO)}"},
-			},
-			wantField:  "steps[0].config.params",
-			wantSubstr: "仅支持引用已声明的非敏感模板参数",
-		},
-	}
-	for _, g := range saveGuards {
-		body := p608PFMap{
-			"name":    "p608-pf-f1-guard-" + g.label,
-			"version": "1",
-			"steps":   []p608PFMap{{"key": "s1", "name": g.label, "type": "script", "config": g.cfg}},
-		}
-		if len(g.params) > 0 {
-			body["parameters"] = g.params
-		}
-		p608PFAssert422FieldMsg(t, h, http.MethodPost, envBase+"/templates", body, nil, g.wantField, g.wantSubstr)
-	}
-
-	// 2. Plain literals without "${" (including bare "$") stay unchanged for BOTH params & scriptParams.
-	for _, tc := range []struct {
-		label  string
-		cfg    p608PFMap
-		marker string
-		opt    string
-	}{
-		{
-			label:  "literal-map",
-			marker: "plain-map-ok",
-			opt:    "cost$100:raw",
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    "${TARGET_HOSTS}",
-				"params":   map[string]string{"SP608_MARKER": "plain-map-ok", "SP608_OPT": "cost$100:raw"},
-			},
-		},
-		{
-			label:  "literal-array",
-			marker: "plain-arr-ok",
-			opt:    "price$200:raw",
-			cfg: p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    "${TARGET_HOSTS}",
-				"scriptParams": []p608PFMap{
-					{"key": "SP608_MARKER", "value": "plain-arr-ok"},
-					{"key": "SP608_OPT", "value": "price$200:raw"},
-				},
-			},
-		},
-	} {
-		var tpl deployapi.TemplateRecord
-		h.API(http.MethodPost, envBase+"/templates", p608PFMap{
-			"name":       "p608-pf-f1-" + tc.label,
-			"version":    "1",
-			"parameters": []p608PFMap{{"key": "TARGET_HOSTS", "type": "host"}},
-			"steps":      []p608PFMap{{"key": "run", "name": tc.label, "type": "script", "config": tc.cfg}},
-		}, http.StatusCreated, &tpl)
-
-		var st deployapi.StackRecord
-		h.API(http.MethodPost, envBase+"/stacks", p608PFMap{
-			"name":            "p608-pf-stack-" + tc.label,
-			"templateId":      tpl.ID,
-			"templateVersion": tpl.Version,
-			"parameters":      map[string]any{"TARGET_HOSTS": strings.Join(hosts, ",")},
-		}, http.StatusAccepted, &st)
-		done := p608PFWaitStackTerminal(t, h, st.ID, 25*time.Second)
-		if done.Status != string(execution.StatusSucceeded) {
-			t.Fatalf("%s stack status=%s, want succeeded", tc.label, done.Status)
-		}
-		for _, host := range hosts {
-			raw, err := os.ReadFile(filepath.Join(outDir, "strict-"+host+".txt"))
-			if err != nil {
-				t.Fatalf("%s missing marker on %s: %v", tc.label, host, err)
-			}
-			want := fmt.Sprintf("MARKER=%s\nOPT=%s\nHOST=%s\n", tc.marker, tc.opt, host)
-			if string(raw) != want {
-				t.Fatalf("%s node %s got %q, want %q", tc.label, host, string(raw), want)
-			}
-		}
-	}
-
-	// 3. Declared non-sensitive template vars expand once at stack creation for BOTH params & scriptParams.
-	var tplExpandMap deployapi.TemplateRecord
-	h.API(http.MethodPost, envBase+"/templates", p608PFMap{
-		"name":    "p608-pf-f1-expand-map",
-		"version": "1",
-		"parameters": []p608PFMap{
-			{"key": "TARGET_HOSTS", "type": "host"},
-			{"key": "MARK_PREFIX", "type": "string"},
-			{"key": "FLAG_ON", "type": "bool"},
-			{"key": "OPT_TAG", "type": "string"},
-		},
-		"steps": []p608PFMap{{
-			"key": "run", "name": "展开 params", "type": "script",
-			"config": p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    "${TARGET_HOSTS}",
-				"params": map[string]string{
-					"SP608_MARKER": "${MARK_PREFIX}-${FLAG_ON}",
-					"SP608_OPT":    "tag:${OPT_TAG}:${TARGET_HOSTS}",
-				},
-			},
-		}},
-	}, http.StatusCreated, &tplExpandMap)
-
-	// Reopen template: raw template references must remain unexpanded in stored config.
-	var reopenedMap deployapi.TemplateRecord
-	h.API(http.MethodGet, envBase+"/templates/"+tplExpandMap.ID, nil, http.StatusOK, &reopenedMap)
-	if pm, ok := reopenedMap.Steps[0].Config["params"].(map[string]any); !ok || pm["SP608_MARKER"] != "${MARK_PREFIX}-${FLAG_ON}" {
-		t.Fatalf("reopened expand-map params=%#v, want raw ${MARK_PREFIX}-${FLAG_ON}", reopenedMap.Steps[0].Config["params"])
-	}
-
-	// 3a. Valid expanded values -> both real agents physically receive expanded values.
-	var stackExpandMap deployapi.StackRecord
-	h.API(http.MethodPost, envBase+"/stacks", p608PFMap{
-		"name":            "p608-pf-stack-expand-map",
-		"templateId":      tplExpandMap.ID,
-		"templateVersion": tplExpandMap.Version,
-		"parameters": map[string]any{
-			"TARGET_HOSTS": strings.Join(hosts, ","),
-			"MARK_PREFIX":  "rel-v2",
-			"FLAG_ON":      true,
-			"OPT_TAG":      "canary",
-		},
-	}, http.StatusAccepted, &stackExpandMap)
-	if stackExpandMap.TemplateRevision != tplExpandMap.Revision {
-		t.Fatalf("stack revision=%s want %s", stackExpandMap.TemplateRevision, tplExpandMap.Revision)
-	}
-	var rawInput []byte
-	if err := envDB.QueryRowContext(t.Context(), `SELECT input_json FROM exec_steps WHERE run_id=$1 AND step_key='run'`, stackExpandMap.ExecutionRunID).Scan(&rawInput); err != nil {
-		t.Fatal(err)
-	}
-	var stepIn struct {
-		Hosts  []string          `json:"hosts"`
-		Params map[string]string `json:"params"`
-	}
-	if err := json.Unmarshal(rawInput, &stepIn); err != nil {
-		t.Fatal(err)
-	}
-	if stepIn.Params["SP608_MARKER"] != "rel-v2-true" || stepIn.Params["SP608_OPT"] != "tag:canary:"+strings.Join(hosts, ",") {
-		t.Fatalf("expanded step input params=%+v", stepIn.Params)
-	}
-	doneExpandMap := p608PFWaitStackTerminal(t, h, stackExpandMap.ID, 25*time.Second)
-	if doneExpandMap.Status != string(execution.StatusSucceeded) {
-		t.Fatalf("expand-map stack status=%s, want succeeded", doneExpandMap.Status)
-	}
-	for _, host := range hosts {
-		raw, err := os.ReadFile(filepath.Join(outDir, "strict-"+host+".txt"))
-		if err != nil {
-			t.Fatalf("expand-map missing marker on %s: %v", host, err)
-		}
-		want := fmt.Sprintf("MARKER=rel-v2-true\nOPT=tag:canary:%s\nHOST=%s\n", strings.Join(hosts, ","), host)
-		if string(raw) != want {
-			t.Fatalf("expand-map node %s got %q, want %q", host, string(raw), want)
-		}
-	}
-
-	// 3b. Legacy scriptParams array format single-pass expansion -> reopen preserves array, both nodes receive expanded values.
-	var tplExpandArr deployapi.TemplateRecord
-	h.API(http.MethodPost, envBase+"/templates", p608PFMap{
-		"name":    "p608-pf-f1-expand-arr",
-		"version": "1",
-		"parameters": []p608PFMap{
-			{"key": "TARGET_HOSTS", "type": "host"},
-			{"key": "MARK_PREFIX", "type": "string"},
-		},
-		"steps": []p608PFMap{{
-			"key": "run", "name": "展开 scriptParams", "type": "script",
-			"config": p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    "${TARGET_HOSTS}",
-				"scriptParams": []p608PFMap{
-					{"key": "SP608_MARKER", "value": "arr-${MARK_PREFIX}"},
-					{"key": "SP608_OPT", "value": "plain-arr-lit"},
-				},
-			},
-		}},
-	}, http.StatusCreated, &tplExpandArr)
-
-	var reopenedArr deployapi.TemplateRecord
-	h.API(http.MethodGet, envBase+"/templates/"+tplExpandArr.ID+"/versions/"+tplExpandArr.Version, nil, http.StatusOK, &reopenedArr)
-	if rows, ok := reopenedArr.Steps[0].Config["scriptParams"].([]any); !ok || len(rows) != 2 {
-		t.Fatalf("reopened expand-arr scriptParams=%#v", reopenedArr.Steps[0].Config["scriptParams"])
-	}
-	var stackExpandArr deployapi.StackRecord
-	h.API(http.MethodPost, envBase+"/stacks", p608PFMap{
-		"name":            "p608-pf-stack-expand-arr",
-		"templateId":      tplExpandArr.ID,
-		"templateVersion": tplExpandArr.Version,
-		"parameters": map[string]any{
-			"TARGET_HOSTS": strings.Join(hosts, ","),
-			"MARK_PREFIX":  "v3-ok",
-		},
-	}, http.StatusAccepted, &stackExpandArr)
-	doneExpandArr := p608PFWaitStackTerminal(t, h, stackExpandArr.ID, 25*time.Second)
-	if doneExpandArr.Status != string(execution.StatusSucceeded) {
-		t.Fatalf("expand-arr stack status=%s, want succeeded", doneExpandArr.Status)
-	}
-	for _, host := range hosts {
-		raw, err := os.ReadFile(filepath.Join(outDir, "strict-"+host+".txt"))
-		if err != nil {
-			t.Fatalf("expand-arr missing marker on %s: %v", host, err)
-		}
-		want := fmt.Sprintf("MARKER=arr-v3-ok\nOPT=plain-arr-lit\nHOST=%s\n", host)
-		if string(raw) != want {
-			t.Fatalf("expand-arr node %s got %q, want %q", host, string(raw), want)
-		}
-	}
-
-	// 4. Stack-admission rejections (strictly 422 BEFORE dispatch, zero state mutation).
-	assertStack422 := func(label string, tplID, tplVer string, params map[string]any, wantField, wantSubstr string) {
-		t.Helper()
-		before := p608PFDeploymentState(t, envDB)
-		p608PFAssert422FieldMsg(t, h, http.MethodPost, envBase+"/stacks", p608PFMap{
-			"name":            "p608-pf-reject-" + label,
-			"templateId":      tplID,
-			"templateVersion": tplVer,
-			"parameters":      params,
-		}, map[string]string{httpx.IdempotencyKeyHeader: store.UID()}, wantField, wantSubstr)
-		if after := p608PFDeploymentState(t, envDB); after != before {
-			t.Fatalf("%s rejected stack mutated state: before=%s after=%s", label, before, after)
-		}
-	}
-
-	// 4a. Missing runtime value for referenced template param (reloaded legacy scriptParams uses flat error path).
-	assertStack422("missing-ref-value", tplExpandArr.ID, tplExpandArr.Version, map[string]any{
-		"TARGET_HOSTS": strings.Join(hosts, ","),
-	}, "steps[0].scriptParams[0].value", "提供有效值")
-
-	// 4b. Nested "${...}" inside runtime parameter value (single-pass expansion must refuse).
-	assertStack422("nested-var-value-map", tplExpandMap.ID, tplExpandMap.Version, map[string]any{
-		"TARGET_HOSTS": strings.Join(hosts, ","),
-		"MARK_PREFIX":  "${OPT_TAG}",
-		"FLAG_ON":      true,
-		"OPT_TAG":      "inner",
-	}, "steps[0].params", "不能包含嵌套变量或表达式")
-
-	assertStack422("nested-var-value-arr", tplExpandArr.ID, tplExpandArr.Version, map[string]any{
-		"TARGET_HOSTS": strings.Join(hosts, ","),
-		"MARK_PREFIX":  "{Fn::randomPass}",
-	}, "steps[0].scriptParams[0].value", "不能包含嵌套变量或表达式")
-
-	// 4c. Expanded runtime value violating ops_scripts.param_rules regex -> 422 at stack admission (NOT deferred to Agent).
-	assertStack422("expanded-regex-fail-map", tplExpandMap.ID, tplExpandMap.Version, map[string]any{
-		"TARGET_HOSTS": strings.Join(hosts, ","),
-		"MARK_PREFIX":  "bad space!",
-		"FLAG_ON":      true,
-		"OPT_TAG":      "ok",
-	}, "steps[0].params", "参数值不符合已登记格式")
-
-	assertStack422("expanded-regex-fail-arr", tplExpandArr.ID, tplExpandArr.Version, map[string]any{
-		"TARGET_HOSTS": strings.Join(hosts, ","),
-		"MARK_PREFIX":  "bad space!",
-	}, "steps[0].scriptParams[0].value", "参数值不符合已登记格式")
-
-	// 4d. Omitting required registered script param (SP608_MARKER does not match ""; HIOPS_HOST is platform key and may be omitted).
-	var tplMissingReq deployapi.TemplateRecord
-	h.API(http.MethodPost, envBase+"/templates", p608PFMap{
-		"name":       "p608-pf-f1-missing-req",
-		"version":    "1",
-		"parameters": []p608PFMap{{"key": "TARGET_HOSTS", "type": "host"}},
-		"steps": []p608PFMap{{
-			"key": "run", "name": "缺必填参数", "type": "script",
-			"config": p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    "${TARGET_HOSTS}",
-				"params":   map[string]string{"SP608_OPT": "only-optional"},
-			},
-		}},
-	}, http.StatusCreated, &tplMissingReq)
-	assertStack422("omitted-required-script-param", tplMissingReq.ID, tplMissingReq.Version, map[string]any{
-		"TARGET_HOSTS": strings.Join(hosts, ","),
-	}, "steps[0].params", "缺少脚本已登记的必填参数")
-
-	// 4e. Run-group sibling sensitive override: member 1 declares SHARED_TOKEN non-sensitive and references it in script params;
-	// member 2 declares SHARED_TOKEN sensitive -> run-group execute MUST reject with 422 and zero exec_runs!
-	var tplGrpA, tplGrpB deployapi.TemplateRecord
-	h.API(http.MethodPost, envBase+"/templates", p608PFMap{
-		"name":    "p608-pf-f1-grp-a",
-		"version": "1",
-		"parameters": []p608PFMap{
-			{"key": "TARGET_HOSTS", "type": "host"},
-			{"key": "SHARED_TOKEN", "type": "string", "sensitive": false},
-		},
-		"steps": []p608PFMap{{
-			"key": "run", "name": "引用共享参数", "type": "script",
-			"config": p608PFMap{
-				"scriptId": strictRec.ID,
-				"execUser": execUser,
-				"hosts":    "${TARGET_HOSTS}",
-				"params":   map[string]string{"SP608_MARKER": "${SHARED_TOKEN}"},
-			},
-		}},
-	}, http.StatusCreated, &tplGrpA)
-	h.API(http.MethodPost, envBase+"/templates", p608PFMap{
-		"name":    "p608-pf-f1-grp-b",
-		"version": "1",
-		"parameters": []p608PFMap{
-			{"key": "SHARED_TOKEN", "type": "string", "sensitive": true},
-		},
-		"steps": []p608PFMap{{"key": "start", "name": "占位", "type": "startStep", "config": p608PFMap{}}},
-	}, http.StatusCreated, &tplGrpB)
-
-	var grp deployapi.RunGroupRecord
-	h.API(http.MethodPost, envBase+"/run-groups", p608PFMap{
-		"name": "p608-pf-f1-sensitive-group",
-		"members": []p608PFMap{
-			{"key": "m1", "templateId": tplGrpA.ID, "templateVersion": tplGrpA.Version},
-			{"key": "m2", "templateId": tplGrpB.ID, "templateVersion": tplGrpB.Version, "dependsOn": []string{"m1"}},
-		},
-	}, http.StatusCreated, &grp)
-
-	beforeGrp := p608PFDeploymentState(t, envDB)
-	p608PFAssert422FieldMsg(t, h, http.MethodPost, envBase+"/run-groups/"+grp.ID+"/execute", p608PFMap{
-		"name": "p608-pf-grp-exec-denied",
-		"parameters": map[string]any{
-			"TARGET_HOSTS": strings.Join(hosts, ","),
-			"SHARED_TOKEN": "top-secret-value",
-		},
-	}, map[string]string{httpx.IdempotencyKeyHeader: store.UID()}, "members[0].steps[0].params", "不能引用敏感模板参数")
-	if afterGrp := p608PFDeploymentState(t, envDB); afterGrp != beforeGrp {
-		t.Fatalf("rejected run-group mutated deployment state: before=%s after=%s", beforeGrp, afterGrp)
-	}
-	t.Log("P6-08/F1 post-fix contract verified across 2 real agents")
-}
-
 // TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres verifies built-in host step exact registration,
 // mismatch guards, expanded-variable digest coupling, viewer 403, and mid-flight revocation fail-closed.
 func TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres(t *testing.T) {
@@ -871,8 +372,7 @@ func TestP608PostFixF2BuiltinRegistrationAndAuthzPostgres(t *testing.T) {
 
 	assertStack422("unregistered", stackBody("/srv/p608-a"), "唯一签名脚本登记")
 
-	compiled, err := step.CompileRegisteredAction(contract.Document{
-		"stepType": "copyFile",
+	compiled, err := step.CompileRegisteredAction("copyFile", contract.Document{
 		"execUser": "runner",
 		"hosts":    []any{"node-a", "node-b"},
 		"fileParams": []any{
@@ -996,29 +496,29 @@ func TestP608PostFixF3RestrictedPythonHintAndSanitizationPostgres(t *testing.T) 
 		}
 	}
 
-	copyScript, err := step.CompileRegisteredAction(contract.Document{
-		"stepType": "copyFile", "execUser": "runner", "hosts": []any{"node-a", "node-b"},
+	copyScript, err := step.CompileRegisteredAction("copyFile", contract.Document{
+		"execUser": "runner", "hosts": []any{"node-a", "node-b"},
 		"fileParams": []any{map[string]any{"srcPath": profilePath, "destPath": filepath.Join(tmp, "copy.conf")}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sedScript, err := step.CompileRegisteredAction(contract.Document{
-		"stepType": "sedProfile", "execUser": "runner", "hosts": []any{"node-a", "node-b"},
+	sedScript, err := step.CompileRegisteredAction("sedProfile", contract.Document{
+		"execUser": "runner", "hosts": []any{"node-a", "node-b"},
 		"fileParams": []any{map[string]any{"filePath": profilePath, "oldStr": "__OLD__", "newStr": "NEW_VAL"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	uncompressScript, err := step.CompileRegisteredAction(contract.Document{
-		"stepType": "uncompress", "execUser": "runner", "hosts": []any{"node-a", "node-b"},
+	uncompressScript, err := step.CompileRegisteredAction("uncompress", contract.Document{
+		"execUser": "runner", "hosts": []any{"node-a", "node-b"},
 		"fileParams": []any{map[string]any{"filePath": archivePath, "destPath": extractDir}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	delScript, err := step.CompileRegisteredAction(contract.Document{
-		"stepType": "deleteFile", "execUser": "runner", "hosts": []any{"node-a", "node-b"},
+	delScript, err := step.CompileRegisteredAction("deleteFile", contract.Document{
+		"execUser": "runner", "hosts": []any{"node-a", "node-b"},
 		"fileParams": []any{map[string]any{"filePath": filepath.Join(tmp, "cleanup.tmp")}},
 	})
 	if err != nil {

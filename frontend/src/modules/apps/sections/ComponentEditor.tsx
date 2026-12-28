@@ -1,5 +1,4 @@
 import { hostIssues } from '../hostOperations/validate'
-import { hostError } from '../hostOperations/errors'
 import { useEffect, useRef, useState } from 'react'
 
 import { msg } from '@/i18n'
@@ -7,7 +6,6 @@ import { formatActorName } from '@/lib/format'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { remainingIssues } from '../stepInputs'
-import { apiSaveError } from '../apiStep/input'
 import { useApiStep } from '../apiStep/useApiStep'
 import { useConfigUpdates } from '../configUpdates'
 import {
@@ -56,7 +54,6 @@ export function ComponentDetails({
 }) {
   const detail = useComponent(env, id, true)
   const item = detail.data
-  const source = item?.legacySource
   return (
     <FormDrawer
       title={item ? C.viewTitle(item.name) : T.detail}
@@ -89,21 +86,6 @@ export function ComponentDetails({
               { label: C.description, value: item.description || T.empty, span: 'all' },
             ]}
           />
-          {item.disabledReason && <Notice type="warning">{item.disabledReason}</Notice>}
-          {source && (
-            <details>
-              <summary>
-                {C.oldContent} {source.contentType}
-              </summary>
-              {source.redacted ? (
-                <Notice>{C.hidden}</Notice>
-              ) : (
-                <pre className="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">
-                  {source.content}
-                </pre>
-              )}
-            </details>
-          )}
           {!!item.steps.length && (
             <div className={s.preview}>
               <StepOrchestrator
@@ -134,7 +116,7 @@ export function ComponentEditor(props: EditorProps) {
         ]
       : [{ label: C.addTitle }],
   )
-  if (props.id && (query.error || !query.data || query.data.readOnly)) {
+  if (props.id && (query.error || !query.data)) {
     return (
       <Panel
         footer={
@@ -147,8 +129,6 @@ export function ComponentEditor(props: EditorProps) {
       >
         {query.error ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-        ) : query.data ? (
-          <Notice type="warning">{query.data.disabledReason || C.readOnly}</Notice>
         ) : (
           <Loading />
         )}
@@ -208,9 +188,7 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
           steps,
         },
         original,
-      ).catch((err) => {
-        throw hostError(apiSaveError(err, steps), steps)
-      }),
+      ),
     {
       success: original ? C.saved : C.created,
       invalidate: [appsKeys.components(env)],
@@ -282,7 +260,6 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
       <FormLock locked={save.isPending}>
         <div className="flex flex-col gap-4">
           {copy && <Notice>{C.copyHint}</Notice>}
-          {original && !original.code && <Notice>{C.legacyHint}</Notice>}
           <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-4">
               <Field label={C.name} required error={nameError}>

@@ -63,14 +63,6 @@ func TestD27RegistrationGuard(t *testing.T) {
 		}).Descriptor().Implemented || impl.Validate(t.Context(), json.RawMessage(`{}`)) == nil {
 			t.Error("no adapter", a.Type)
 		}
-		if _, err := impl.ExpandTargets(t.Context(), execution.ExpandRequest{RunInputs: json.RawMessage(`{"hosts":["fallback"]}`)}); err == nil {
-			t.Error("fallback", a.Type)
-		}
-	}
-	for _, typ := range []string{"fileOps", "userOps"} {
-		if _, ok := reg.Get(typ); ok {
-			t.Fatal("aggregate registered")
-		}
 	}
 }
 
@@ -83,7 +75,7 @@ func (f *fixture) count(q string, want int) {
 }
 func TestD27ValidationPostgres(t *testing.T) {
 	f := setup(t, true)
-	for _, typ := range []string{"", "unsupported", "fileOps", "userOps", "common"} {
+	for _, typ := range []string{"", "unsupported"} {
 		f.api("", "POST", "templates", doc{"name": "invalid", "steps": []doc{{"name": "bad", "type": typ}}}, 422)
 	}
 	v := f.api("", "POST", "templates", doc{"name": "draft", "steps": []doc{}}, 201)
@@ -116,7 +108,7 @@ func TestD27ValidationPostgres(t *testing.T) {
 		}
 		f.api("", "PUT", path, doc{"steps": []any{st}, "baseVersion": "v1", "expectedRevision": saved["revision"]}, 422)
 	}
-	f.api("", "POST", "templates/import", doc{"template": saved}, 422)
+	f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": saved}, 422)
 	f.api("", "PUT", path, doc{"steps": saved["steps"], "baseVersion": "v1", "expectedRevision": "stale"}, 409)
 	if f.api("", "GET", path, nil, 200)["revision"] != saved["revision"] {
 		t.Fatal("failed edit changed original")
@@ -126,38 +118,25 @@ func TestD27ValidationPostgres(t *testing.T) {
 	t.Log("evidence zero-step draft cannot execute, unsupported and injected attributes, credential marker changes, component, copy/import and stale save rejected")
 }
 
-func TestD27CompatibilityPostgres(t *testing.T) {
+func TestD27ParametersPostgres(t *testing.T) {
 	f := setup(t, true)
 	f.register(actions()[:1])
-	old := doc{"stepType": "copyFile", "stepName": "legacy", "hostInfos": "${nodes}", "executeUser": "runner", "fileParams": []doc{{"sourcePath": "${dir}/a", "targetPath": "${dir}/b"}}}
+	copyStep := func(src, dest string) []doc {
+		return []doc{{"key": "copy", "name": "copy", "type": "copyFile", "config": doc{"hosts": "${nodes}", "execUser": "runner", "fileParams": []doc{{"srcPath": src, "destPath": dest}}}}}
+	}
 	defs := []doc{{"type": "host", "key": "nodes"}, {"type": "string", "key": "dir"}}
-	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": []doc{old}}, 422)
-	item := f.api("", "POST", "templates/import", doc{"template": doc{"amName": "legacy", "amVersion": "1", "steps": []doc{old}, "parameters": defs}}, 201)
-	path := "templates/" + item["id"].(string)
-	read := f.api("", "GET", path, nil, 200)
-	st := read["steps"].([]any)[0].(map[string]any)
-	if st["type"] != "copyFile" || st["config"].(map[string]any)["execUser"] != "runner" {
-		t.Fatal("legacy read")
-	}
-	f.api("", "PUT", path, doc{"steps": read["steps"], "expectedRevision": read["revision"]}, 200)
+	f.api("", "POST", "templates", doc{"name": "undeclared", "steps": copyStep("${dir}/a", "${dir}/b")}, 422)
+	item := f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "copy", "version": "1", "steps": copyStep("${dir}/a", "${dir}/b"), "parameters": defs}}, 201)
 	for _, p := range []string{"/srv/../demo", "relative", "${dir}", "/bad\npath"} {
-		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": []string{"node-a", "node-b"}, "dir": p}}, 422)
+		f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": "node-a,node-b", "dir": p}}, 422)
 	}
-	old["fileParams"] = []doc{{"srcPath": "/srv/demo/a", "destPath": "/etc/."}}
-	res := f.api("", "POST", "templates/import", doc{"template": doc{"name": "flat", "steps": []doc{old}, "parameters": defs}}, 422)
-	raw, _ := json.Marshal(res)
-	if !strings.Contains(string(raw), "steps[0].fileParams[0].destPath") {
-		t.Fatal("wrong flat path")
+	raw, _ := json.Marshal(f.api("", "POST", "templates/import", doc{"formatVersion": 1, "template": doc{"name": "etc", "steps": copyStep("/srv/demo/a", "/etc/."), "parameters": defs}}, 422))
+	if !strings.Contains(string(raw), "steps[0].config.fileParams[0].destPath") {
+		t.Fatalf("wrong field: %s", raw)
 	}
 	f.count("SELECT count(*) FROM exec_runs", 0)
-	f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": []string{"node-a", "node-b"}, "dir": "/srv/demo"}}, 202)
+	f.api("", "POST", "stacks", doc{"templateId": item["id"], "templateVersion": "1", "parameters": doc{"nodes": "node-a,node-b", "dir": "/srv/demo"}}, 202)
 	f.count("SELECT count(*) FROM ops_basic_targets WHERE status='queued'", 2)
-	// A directly persisted legacy password has no server-bound sealed owner.
-	f.sql(`INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','legacy-user',jsonb_build_object('appId','main','amName','legacy-user','amVersion','1','steps',jsonb_build_array(jsonb_build_object('stepType','addUser','stepName','old','execUser','runner','hosts',jsonb_build_array('node-a'),'userName','app','password',$1::text))))`, secret)
-	f.api("", "GET", "templates/legacy-user", nil, 200)
-	f.api("", "GET", "templates/legacy-user/export", nil, 200)
-	f.api("", "POST", "stacks", doc{"templateId": "legacy-user"}, 422)
-	t.Log("evidence old flat aliases roundtrip, declared path and host references resolved before admission, old plaintext hidden and cannot run")
 }
 
 func TestD27DriftPostgres(t *testing.T) {

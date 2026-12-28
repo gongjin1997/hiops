@@ -1,8 +1,8 @@
 // 配置文件 › 容器清单（页面设计「容器清单」，P5-20 第 4 项 / B24）：按环境和服务维护容器清单修订、对比版本基线提议并采用或忽略。
 // 左栏按服务列出，地址 config/files/manifests/{服务}，没选服务时打开第一个；左栏顶部的类别切换由配置文件页传入。
 // 右栏顶部是“内容、预览、修订历史”三个页签：内容铺满右栏（PaneFill），修订历史是一张表。
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Link, Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
+import { useMemo, useState, type ReactNode } from 'react'
+import { Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
 
 import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -11,21 +11,13 @@ import { envHref } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { errorText, useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
-import {
-  configKeys,
-  k8sManifestApi,
-  useK8sManifestRevisions,
-  useK8sManifests,
-  type EnvK8sManifestSummary,
-  type K8sManifestRevision,
-} from '../api'
+import { ManifestPreview } from '@/domain/Manifests/ManifestPreview'
+import { manifestKeys, useManifestRevisions, useManifests } from '@/domain/Manifests/requests'
+import type { EnvServiceManifestSummary, ManifestRevision } from '@/api/schema'
+import { k8sManifestApi } from '../api'
 import { isApiError } from '@/lib/request/errors'
-import { useQueryClient } from '@tanstack/react-query'
-import { VersionChoice } from '@/domain/VersionChoice/VersionChoice'
-import type { Option } from '@/domain/VersionChoice/candidates'
-import { readServices, useCreateScope, useManifestServices } from '../manifestCatalog'
-import P from '../manifestMessages.json'
-import { ManifestPreviewPane } from './ManifestPreview'
+import { containsMask } from '../util'
+import { CreateManifestDrawer } from './CreateManifestDrawer'
 import {
   BlockState,
   Button,
@@ -34,10 +26,8 @@ import {
   DataTable,
   EmptyState,
   ErrorState,
-  Form,
-  FormDrawer,
+  Field,
   FormModal,
-  Input,
   Notice,
   PageLoading,
   PaneFill,
@@ -62,6 +52,9 @@ import {
 const F = msg.config.files
 const M = F.manifests
 
+/** 采用过的修订才能预览：现在生效的，或以前生效过的。 */
+const applied = (r: ManifestRevision) => r.status === 'active' || r.status === 'superseded'
+
 interface ManifestAccess {
   env: string
   canWrite: boolean
@@ -75,11 +68,10 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   const { env, canWrite, canReadCatalog } = access
   const { service } = useParams()
   const navigate = useNavigate()
-  const list = useK8sManifests(env)
+  const list = useManifests(env)
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
-  const accessScope = useCreateScope(env)
-  const canCreate = !!accessScope.key && canWrite && canReadCatalog && !!list.data && !list.error
+  const canCreate = canWrite && canReadCatalog && !!list.data && !list.error
 
   const all = useMemo(
     () => (list.isError ? [] : (list.data?.items ?? [])),
@@ -94,15 +86,8 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
     { label: M.listLabel, to: active ? envHref(env, 'config/files/manifests') : undefined },
     active && { label: active.serviceName },
   ])
-  const open = (svc: string, revision?: string) =>
-    navigate(
-      envHref(
-        env,
-        'config/files/manifests/' +
-          encodeURIComponent(svc) +
-          (revision ? '?rev=' + encodeURIComponent(revision) : ''),
-      ),
-    )
+  const open = (svc: string) =>
+    navigate(envHref(env, 'config/files/manifests/' + encodeURIComponent(svc)))
   // 没选服务时打开左栏的第一个，右栏不留一块“请选择”的空白
   const first = !q && !service ? filtered[0] : undefined
   if (first)
@@ -177,18 +162,15 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
       >
         {right}
       </SplitPanel>
-      {canCreate && creating && accessScope.key && (
+      {canCreate && creating && (
         <CreateManifestDrawer
-          key={accessScope.key}
-          scope={accessScope.key}
-          current={accessScope.current}
           env={env}
-          existing={all}
+          existing={all.map((item) => item.serviceName)}
           onClose={() => setCreating(false)}
-          onCreated={(svc, revision) => {
+          onOpen={(svc) => {
             setCreating(false)
             setQ('')
-            open(svc, revision)
+            open(svc)
           }}
         />
       )}
@@ -204,8 +186,8 @@ function ManifestServiceDetail({
   canReadParams,
   namespace,
   failedTest,
-}: ManifestAccess & { summary: EnvK8sManifestSummary }) {
-  const revs = useK8sManifestRevisions(env, summary.serviceName)
+}: ManifestAccess & { summary: EnvServiceManifestSummary }) {
+  const revs = useManifestRevisions(env, summary.serviceName)
   const confirm = useConfirm()
   const activeContent = summary.activeRevision?.content ?? summary.latestPending?.content ?? ''
   const [editing, setEditing] = useState(false)
@@ -215,11 +197,8 @@ function ManifestServiceDetail({
   const [sp, setSp] = useSearchParams()
   const revId = sp.get('rev')
   const revisions = revs.data?.items ?? []
-  const selected = revisions.filter(
-    (r) => r.id === revId && r.envId === env && r.serviceName === summary.serviceName,
-  )
-  const viewing = selected.length === 1 ? selected[0] : undefined
-  const setViewing = (r: K8sManifestRevision | null) =>
+  const viewing = revisions.find((r) => r.id === revId)
+  const setViewing = (r: ManifestRevision | null) =>
     setSp(
       (p) => {
         if (r && r.id !== summary.activeRevision?.id) p.set('rev', r.id)
@@ -228,7 +207,7 @@ function ManifestServiceDetail({
       },
       { replace: true },
     )
-  const [compare, setCompare] = useState<K8sManifestRevision | null>(null)
+  const [compare, setCompare] = useState<ManifestRevision | null>(null)
 
   const dirty = editing && draft !== activeContent
   useUnsavedGuard(dirty)
@@ -240,7 +219,7 @@ function ManifestServiceDetail({
   const masked = containsMask(draft)
   const canSave = dirty && !masked && !!draft.trim()
 
-  const invalidate = [configKeys.manifests(env), configKeys.manifestRevs(env, summary.serviceName)]
+  const invalidate = [manifestKeys.list(env)]
   const save = useAction(
     () => k8sManifestApi.create(env, summary.serviceName, { content: draft }),
     {
@@ -272,7 +251,7 @@ function ManifestServiceDetail({
     },
   })
 
-  const confirmAdopt = (r: K8sManifestRevision) =>
+  const confirmAdopt = (r: ManifestRevision) =>
     void confirm({
       title: M.adoptTitle(r.revision),
       content: `${summary.serviceName} · ${M.revLabel(r.revision)} · ${M.adoptBody}`,
@@ -280,7 +259,7 @@ function ManifestServiceDetail({
       onOk: () => adopt.mutateAsync(r.id),
     })
 
-  const confirmIgnore = (r: K8sManifestRevision) =>
+  const confirmIgnore = (r: ManifestRevision) =>
     void confirm({
       title: M.ignoreTitle(r.revision),
       content: `${summary.serviceName} · ${M.revLabel(r.revision)} · ${M.ignoreBody}`,
@@ -291,12 +270,7 @@ function ManifestServiceDetail({
   const currentRev = viewing ?? summary.activeRevision ?? summary.latestPending ?? revisions[0]
   if (revs.error) return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
   if (revs.isLoading) return <BlockState title={M.revision} />
-  if (
-    !currentRev ||
-    currentRev.envId !== env ||
-    currentRev.serviceName !== summary.serviceName ||
-    (revId && !viewing)
-  )
+  if (!currentRev || (revId && !viewing))
     return (
       <BlockState
         title={M.noRevision}
@@ -308,7 +282,7 @@ function ManifestServiceDetail({
       />
     )
 
-  const revColumns: Column<K8sManifestRevision>[] = [
+  const revColumns: Column<ManifestRevision>[] = [
     {
       key: 'rev',
       title: F.revisions,
@@ -477,20 +451,46 @@ function ManifestServiceDetail({
       )}
       {tab === 'preview' &&
         (canReadCatalog && canReadParams ? (
-          <ManifestPreviewPane
-            key={currentRev.id}
-            env={env}
-            revision={currentRev}
-            revisions={revisions}
-            onSelect={setViewing}
-            namespace={namespace}
-            failedTest={failedTest}
-          />
+          applied(currentRev) ? (
+            <ManifestPreview
+              key={currentRev.id}
+              env={env}
+              service={summary.serviceName}
+              revisionId={currentRev.id}
+              sourceVersionId={currentRev.sourceVersionId}
+              defaultNamespace={namespace}
+              notice={failedTest && <Notice type="warning">{M.clusterFailed}</Notice>}
+              before={
+                <Field label={M.revision} required>
+                  <Select
+                    aria-label={M.revision}
+                    value={currentRev.id}
+                    options={revisions.filter(applied).map((r) => ({
+                      value: r.id,
+                      label: M.revLabel(r.revision) + msg.common.titleSep + M.status[r.status],
+                    }))}
+                    onChange={(id) => setViewing(revisions.find((r) => r.id === id) ?? null)}
+                  />
+                </Field>
+              }
+            />
+          ) : (
+            <BlockState
+              title={M.notAdopted}
+              action={
+                summary.activeRevision && (
+                  <Button variant="outline" onClick={() => setViewing(null)}>
+                    {F.backCurrent}
+                  </Button>
+                )
+              }
+            />
+          )
         ) : (
           <BlockState title={M.noPreview} />
         ))}
       {tab === 'history' && (
-        <DataTable<K8sManifestRevision>
+        <DataTable<ManifestRevision>
           variant="bare"
           noFoot
           columns={revColumns}
@@ -544,245 +544,8 @@ function ManifestServiceDetail({
   )
 }
 
-interface NewManifestInput {
-  serviceName: string
-  summary?: string
-  content: string
-}
-
-// Secret 由服务端投影为脱敏标记。前端阻止直接回写，完整 YAML 仍由保存接口校验。
-function containsMask(content: string) {
-  return content.trim() === M.mask || (content.includes('Secret') && content.includes(M.mask))
-}
-
 function manifestError(error: unknown) {
   return (
     (isApiError(error) && error.fieldErrors.map((f) => f.message).join(' · ')) || errorText(error)
-  )
-}
-
-interface CreateProps {
-  env: string
-  scope: string
-  current: () => boolean
-  existing: EnvK8sManifestSummary[]
-  onClose: () => void
-  onCreated: (svc: string, revision?: string) => void
-}
-
-function CreateManifestDrawer({ env, existing, onClose, onCreated, scope, current }: CreateProps) {
-  const [form] = Form.useForm<NewManifestInput>()
-  const [dirty, setDirty] = useState(false)
-  const [version, setVersion] = useState<Option>()
-  const catalog = useManifestServices(env, scope, version)
-  const services = !catalog.error && !catalog.isFetching ? (catalog.data ?? []) : []
-  const client = useQueryClient()
-  const request = useRef<AbortController | null>(null)
-  useLayoutEffect(() => () => request.current?.abort(), [])
-  const [saving, setSaving] = useState(false)
-  const editor = useRef<HTMLDivElement>(null)
-  const chosen = Form.useWatch('serviceName', form)
-  const duplicate = existing.some((item) => item.serviceName === chosen)
-  const goToExisting = useCloseGuard(dirty, () => onCreated(chosen))
-  const [formError, setFormError] = useState('')
-  const select = (next?: Option) => {
-    if (!current() || saving) return
-    setVersion(next)
-    form.resetFields(['serviceName'])
-    setFormError('')
-  }
-  function rejectFields(fields: { name: keyof NewManifestInput; errors: string[] }[]) {
-    form.setFields(fields)
-    const name = fields[0].name
-    requestAnimationFrame(() => {
-      if (!current()) return
-      form.scrollToField(name, { block: 'center', focus: true })
-      if (name === 'content')
-        editor.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus()
-    })
-  }
-  const submit = async (values: NewManifestInput) => {
-    if (request.current || !current()) return
-    const controller = new AbortController()
-    const active = () => !controller.signal.aborted && current()
-    request.current = controller
-    setSaving(true)
-    setFormError('')
-    let sent = false
-    try {
-      const service = values.serviceName
-      const names = await readServices(version, controller.signal)
-      if (!active()) return
-      if (!names.includes(service) || existing.some((row) => row.serviceName === service)) {
-        rejectFields([{ name: 'serviceName', errors: [M.invalidService] }])
-        void catalog.refetch()
-        return
-      }
-      sent = true
-      const saved = await k8sManifestApi.create(
-        env,
-        service,
-        {
-          content: values.content,
-          summary: values.summary?.trim(),
-        },
-        controller.signal,
-      )
-      if (!active()) return
-      if (
-        typeof saved?.id !== 'string' ||
-        !saved.id.trim() ||
-        saved.envId !== env ||
-        saved.serviceName !== service ||
-        saved.status !== 'active' ||
-        !Number.isSafeInteger(saved.revision) ||
-        saved.revision < 1
-      )
-        throw new Error(P.failed)
-      await client.invalidateQueries({ queryKey: configKeys.manifests(env) })
-      if (!active()) return
-      const savedList = client.getQueryData<{ items: EnvK8sManifestSummary[] }>(
-        configKeys.manifests(env),
-      )
-      const latest = savedList?.items?.find((row) => row.serviceName === service)?.activeRevision
-      onCreated(
-        service,
-        latest?.id === saved.id &&
-          latest.revision === saved.revision &&
-          latest.envId === env &&
-          latest.serviceName === service
-          ? undefined
-          : saved.id,
-      )
-    } catch (err) {
-      if (!active()) return
-      if (isApiError(err) && err.status === 422) {
-        const fields: { name: keyof NewManifestInput; errors: string[] }[] = []
-        for (const { field } of err.fieldErrors) {
-          const name = field === 'service' ? 'serviceName' : field
-          if (name === 'serviceName' || name === 'content' || name === 'summary') {
-            fields.push({
-              name,
-              errors: [
-                name === 'serviceName'
-                  ? M.invalidService
-                  : name === 'summary'
-                    ? P.description
-                    : P.content,
-              ],
-            })
-          }
-        }
-        if (fields.length) rejectFields(fields)
-        else setFormError(P.rejected)
-        if (fields.some((f) => f.name === 'serviceName')) void catalog.refetch()
-      } else if (isApiError(err) && [401, 403, 404].includes(err.status)) {
-        setFormError(P.expired)
-        setVersion(undefined)
-        form.resetFields(['serviceName'])
-      } else setFormError(sent ? P.failed : P.changed)
-    } finally {
-      if (active()) setSaving(false)
-      request.current = null
-    }
-  }
-  return (
-    <FormDrawer
-      open
-      title={M.create}
-      onClose={() => {
-        if (!saving) onClose()
-      }}
-      onSubmit={() => form.submit()}
-      submitting={saving}
-      submitText={msg.config.itemForm.create}
-      error={formError}
-      dirty={dirty}
-    >
-      <Form
-        form={form}
-        disabled={saving}
-        scrollToFirstError
-        initialValues={{ content: '' }}
-        onFinish={submit}
-        onValuesChange={() => {
-          setDirty(true)
-          setFormError('')
-        }}
-      >
-        <Form.Item extra={M.versionHint}>
-          <VersionChoice env={env} scope={scope} selected={version} change={select} />
-        </Form.Item>
-        {catalog.error ? (
-          <ErrorState error={new Error(P.changed)} onRetry={() => void catalog.refetch()} />
-        ) : !version ? (
-          <Notice>{P.choose}</Notice>
-        ) : (
-          !catalog.isFetching &&
-          !services.length && (
-            <Notice action={<Link to={envHref(env, 'delivery/service-catalog')}>{M.catalog}</Link>}>
-              {M.noService}
-            </Notice>
-          )
-        )}
-        <Form.Item
-          name="serviceName"
-          label={M.serviceName}
-          rules={[
-            { required: true, message: M.serviceRequired },
-            {
-              validator: (_, name) => {
-                if (name && !services.includes(name))
-                  return Promise.reject(new Error(M.invalidService))
-                if (existing.some((item) => item.serviceName === name))
-                  return Promise.reject(new Error(M.duplicate))
-                return Promise.resolve()
-              },
-            },
-          ]}
-          extra={
-            duplicate && (
-              <Button variant="link" onClick={() => void goToExisting()}>
-                {M.openExisting}
-              </Button>
-            )
-          }
-        >
-          <Select
-            aria-label={M.serviceName}
-            searchable
-            placeholder={M.servicePlaceholder}
-            loading={catalog.isFetching}
-            disabled={saving || !services.length}
-            options={services.map((name) => ({ label: name, value: name }))}
-          />
-        </Form.Item>
-        <Form.Item name="summary" label={M.summary}>
-          <Input aria-label={M.summary} placeholder={M.summaryPlaceholder} maxLength={256} />
-        </Form.Item>
-        <div ref={editor}>
-          <Form.Item
-            name="content"
-            label={F.content}
-            extra={M.contentHint}
-            rules={[
-              { required: true, whitespace: true, message: F.contentRequired },
-              {
-                validator: (_, v: string) =>
-                  containsMask(v ?? '') ? Promise.reject(new Error(M.reenter)) : Promise.resolve(),
-              },
-            ]}
-          >
-            <CodeEditor
-              value=""
-              language="yaml"
-              ariaLabel={F.content}
-              minHeight={320}
-              readOnly={saving}
-            />
-          </Form.Item>
-        </div>
-      </Form>
-    </FormDrawer>
   )
 }

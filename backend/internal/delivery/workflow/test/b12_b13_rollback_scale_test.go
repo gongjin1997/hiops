@@ -37,6 +37,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	sql100 := "CREATE TABLE IF NOT EXISTS b12_items (id int PRIMARY KEY, tag text NOT NULL);\nINSERT INTO b12_items(id, tag) VALUES(1, 'v100') ON CONFLICT DO NOTHING;\n"
 	rel100 := writeManifestFixture(t, h.KitRoot, "b12/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.0.0",
@@ -46,8 +47,8 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 			{"id": "a-sql", "type": "sql", "name": "init.sql", "service_name": "db-with-rb", "version": "1.0.0", "path": "/init.sql", "checksum_sha256": sha256Hex(sql100), "size": len(sql100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "connection": "db", "sqlVersion": "no-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql"}, "sqlFile": "/init.sql", "connection": "db", "sqlVersion": "with-rb-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
@@ -65,6 +66,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	sql110Rollback := "DELETE FROM b12_items WHERE id = 3;\n"
 	rel110 := writeManifestFixture(t, h.KitRoot, "b12/1.1.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b12-prod",
 		"name":          "回滚专项测试产品",
 		"version":       "1.1.0",
@@ -75,8 +77,8 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 			{"id": "a-sql-rb", "type": "sql", "name": "upg_rb.sql", "service_name": "db-with-rb", "version": "1.1.0", "path": "/upg_rb.sql", "checksum_sha256": sha256Hex(sql110WithRB), "size": len(sql110WithRB)},
 		},
 		"services": []map[string]any{
-			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-norb"}, "sqlFile": "/upg_norb.sql", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
-			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-rb"}, "sqlFile": "/upg_rb.sql", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-no-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-norb"}, "sqlFile": "/upg_norb.sql", "connection": "db", "sqlVersion": "no-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-with-rb", "app": "b12-prod", "tier": "M1", "deployMode": "template", "artifactRefs": []string{"a-sql-rb"}, "sqlFile": "/upg_rb.sql", "connection": "db", "sqlRollbackFile": "/rollback_rb.sql", "sqlVersion": "with-rb-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-stay", "app": "b12-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "svc-upg", "app": "b12-prod", "tier": "M3", "deployMode": "release", "artifactRefs": []string{"a-upg"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
@@ -513,6 +515,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 		t.Helper()
 		rel := writeManifestFixture(t, h.KitRoot, product+"/"+verStr, map[string]any{
 			"formatVersion": 2,
+			"connections":   sqlConnections,
 			"product":       product,
 			"name":          "B23 SQL 专项测试 " + product,
 			"version":       verStr,
@@ -522,7 +525,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 			}},
 			"services": []map[string]any{{
 				"name": svcName, "app": product, "tier": "M1", "deployMode": "template",
-				"artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "sqlVersion": sqlVer,
+				"artifactRefs": []string{"sql1"}, "sqlFile": "/mig.sql", "connection": "db", "sqlVersion": sqlVer,
 				"defaultReplicas": 1, "deployTimeoutSeconds": timeoutSec,
 			}},
 			"parameters": []map[string]any{
@@ -813,7 +816,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			ref := "art-" + svc + "-" + v
 			files[up] = fmt.Sprintf("CREATE TABLE IF NOT EXISTS changes(svc text,v text); INSERT INTO changes VALUES ('%s','%s');", svc, v)
 			arts = append(arts, map[string]any{"id": ref, "type": "sql", "name": up[1:], "service_name": svc, "version": v, "path": up, "checksum_sha256": sha256Hex(files[up]), "size": len(files[up])})
-			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "sqlFile": up, "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 120 + idx}
+			spec := map[string]any{"name": svc, "app": "b12-chain", "tier": "M1", "deployMode": "template", "artifactRefs": []string{ref}, "sqlFile": up, "connection": "db", "sqlVersion": svc + "-sql-" + v, "deployTimeoutSeconds": 120 + idx}
 			if !(svc == "db-current" && idx == 2 || svc == "db-middle" && idx == 1) {
 				spec["sqlRollbackFile"] = down
 				files[down] = fmt.Sprintf("INSERT INTO undo_log(v) VALUES ('%s-%s'); DELETE FROM changes WHERE svc='%s' AND v='%s';", svc, v, svc, v)
@@ -824,7 +827,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			specs = append(specs, spec)
 		}
 		rel := writeManifestFixture(t, h.KitRoot, "b12-chain/"+v, map[string]any{
-			"formatVersion": 2, "product": "b12-chain", "version": v, "name": "跨版本回退",
+			"formatVersion": 2, "product": "b12-chain", "version": v, "name": "跨版本回退", "connections": sqlConnections,
 			"services": specs, "artifactory": arts,
 		}, files)
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv[idx])

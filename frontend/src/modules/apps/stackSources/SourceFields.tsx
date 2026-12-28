@@ -1,9 +1,8 @@
+import type { ConfigLabelCandidateListResponse } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { safeLabel, type Label as Candidate } from '../configUpdates'
-import { inScope } from '../stackTemplates/requests'
-import { protectedData, type Label, type Mode } from './model'
+import type { Label, Mode } from './model'
 import type { useStackSources } from './useStackSources'
 import M from './messages.json'
 import { Field, Hint, Notice, Radio, RadioGroup, RemoteSelect } from '@/kit'
@@ -11,39 +10,22 @@ import { Field, Hint, Notice, Radio, RadioGroup, RemoteSelect } from '@/kit'
 type State = ReturnType<typeof useStackSources>
 type Props = {
   env: string
-  app?: string
   state: State
   clearError: () => void
   labelError?: string
 }
 
-// 只列本环境、本应用可读的标签；global 和受保护的数据不进候选。
-async function readLabels(
-  env: string,
-  app: string | undefined,
-  q: string,
-  cursor: string,
-  signal: AbortSignal,
-) {
-  const result = await api.get<{ items: Candidate[]; nextCursor?: string }>(
+// 全局配置是单独的来源，不和标签混在一起选。
+async function readLabels(env: string, q: string, cursor: string, signal: AbortSignal) {
+  const { items, nextCursor } = await api.get<ConfigLabelCandidateListResponse>(
     envApi(env, '/config-center/labels/candidates'),
     { query: { q, limit: 20, cursor }, signal },
   )
-  if (!Array.isArray(result?.items) || !inScope(result, env, app)) throw new Error(M.labelError)
-  const items = result.items
-    .filter(
-      (row) =>
-        safeLabel(row) &&
-        row.id.toLowerCase() !== 'global' &&
-        inScope(row, env, app) &&
-        !protectedData({ ...row }),
-    )
-    .map(({ id, name }): Label => ({ id, name }))
-  return { items, nextCursor: result.nextCursor }
+  return { items: items.filter((row) => row.id.toLowerCase() !== 'global'), nextCursor }
 }
 const deniedError = (e: unknown) => isApiError(e) && [401, 403, 404].includes(e.status)
 
-function Labels({ env, app, state, clearError, labelError }: Props) {
+function Labels({ env, state, clearError, labelError }: Props) {
   const { denyLabels } = state
   const selected = new Map(state.labels.map((l) => [l.id, l]))
   return (
@@ -52,8 +34,8 @@ function Labels({ env, app, state, clearError, labelError }: Props) {
         multiple
         aria-label={M.search}
         placeholder={M.placeholder}
-        queryKey={[env, 'apps', 'stack-labels', app]}
-        fetchPage={(q, cursor, signal) => readLabels(env, app, q, cursor, signal)}
+        queryKey={[env, 'apps', 'stack-labels']}
+        fetchPage={(q, cursor, signal) => readLabels(env, q, cursor, signal)}
         deniedText={(e) => (deniedError(e) ? M.denied : undefined)}
         texts={{ failed: M.labelError }}
         emptyHint={M.empty}

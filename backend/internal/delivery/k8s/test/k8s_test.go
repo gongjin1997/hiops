@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/version"
 	"hiops/internal/testkit/sampleproduct"
 
 	_ "github.com/lib/pq"
@@ -373,7 +374,7 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	jdbcURL, dbUser, dbPass, _ := h.PGTargetSchema()
 
 	stripHostServices := func(built *sampleproduct.BuiltVersion) {
-		var keepSvcs []sampleproduct.ServiceSpec
+		var keepSvcs []version.ServiceSpec
 		for _, sv := range built.ManifestV2.Services {
 			if sv.DeployMode == "container" || sv.SQLFile != "" {
 				sv.DependsOn = nil

@@ -1,9 +1,5 @@
 package contract
 
-import (
-	"strings"
-)
-
 func ValidCloudComputeID(id string) bool {
 	return len(id) <= 255 && GroupKey.MatchString(id)
 }
@@ -24,13 +20,4 @@ func ReadIACHosts(raw any) ([]string, error) {
 		out = append(out, host)
 	}
 	return out, nil
-}
-
-func FirstNonEmpty(values ...string) string {
-	for _, v := range values {
-		if strings.TrimSpace(v) != "" {
-			return v
-		}
-	}
-	return ""
 }

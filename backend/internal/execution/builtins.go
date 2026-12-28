@@ -1,10 +1,12 @@
 package execution
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,25 +20,10 @@ type TemplateStepAdapter struct {
 	Dispatch     func(ctx context.Context, stepType string, req DispatchRequest) (DispatchResult, error)
 	Query        func(ctx context.Context, stepType string, req QueryRequest) (QueryResult, error)
 	Cancel       func(ctx context.Context, stepType string, req CancelRequest) error
-	// Supports reports whether Dispatch implements a given stepType (W05 / G02).
-	// When nil, all non-control delegated types are considered implemented if Dispatch != nil.
-	Supports func(stepType string) bool
 }
 
-// BuiltinDescriptor describes one built-in template/platform step type.
-type BuiltinDescriptor struct {
-	Type         string
-	DisplayName  string
-	Category     string
-	Description  string
-	TargetsHosts bool
-	Deprecated   bool
-	InternalOnly bool
-}
-
-// BuiltinStepTypes enumerates every standard template and execution step type migrated
-// into the unified StepExecutor registry (方案 6.7 / P5-15 / 问题 32).
-var BuiltinStepTypes = []BuiltinDescriptor{
+// BuiltinStepTypes are the kinds of step that this service carries out itself.
+var BuiltinStepTypes = []ExecutorDescriptor{
 	{Type: "startStep", DisplayName: "流程起止控制", Category: "control", Description: "流程同步与起止检查点", TargetsHosts: false},
 	{Type: "sleepStep", DisplayName: "延时等待", Category: "control", Description: "按配置秒数延时等待", TargetsHosts: false},
 	{Type: "script", DisplayName: "执行脚本", Category: "host", Description: "由 hiops-agent 在目标主机执行已登记脚本", TargetsHosts: true},
@@ -44,11 +31,6 @@ var BuiltinStepTypes = []BuiltinDescriptor{
 	{Type: "updateConfig", DisplayName: "更新配置", Category: "config", Description: "以单个批次更新本环境普通配置项并记录修订", TargetsHosts: false},
 	{Type: "sendAPI", DisplayName: "平台接口调用", Category: "external", Description: "按出站与白名单策略调用上游 HTTP 接口", TargetsHosts: false},
 	{Type: "sqlTool", DisplayName: "数据库脚本", Category: "database", Description: "在目标 PostgreSQL 单事务幂等执行 SQL 脚本", TargetsHosts: false},
-	{Type: "createStack", DisplayName: "服务进程纳管", Category: "host", Description: "登记并纳管目标主机服务进程与堆栈运维项", TargetsHosts: true},
-	{Type: "installMinion", DisplayName: "安装 hiops-agent", Category: "host", Description: "在目标主机安装或更新 hiops-agent", TargetsHosts: true},
-	{Type: "common", DisplayName: "通用编排步骤", Category: "control", Description: "通用模板子步骤（已停用）", TargetsHosts: false, Deprecated: true},
-	{Type: "app", DisplayName: "嵌套子模板", Category: "control", Description: "引用并执行嵌套部署模板", TargetsHosts: false},
-	{Type: "releaseInstall", DisplayName: "软件包发布安装", Category: "release", Description: "流式拉取统一制品并安装到目标节点", TargetsHosts: true, InternalOnly: true},
 	{Type: "sendArtifact", DisplayName: "下发制品", Category: "delivery", Description: "流式下发产品版本制品至目标主机暂存目录并校验摘要", TargetsHosts: true, InternalOnly: true},
 	{Type: "serviceCheck", DisplayName: "服务健康检查", Category: "observe", Description: "执行平台侧或节点侧服务健康检查", TargetsHosts: false, InternalOnly: true},
 }
@@ -59,38 +41,26 @@ func init() {
 		if a.Type == "sedProfile" || a.Type == "uncompress" {
 			desc += "（节点受限 PATH=/usr/bin:/bin 需具备 /usr/bin/python3）"
 		}
-		BuiltinStepTypes = append(BuiltinStepTypes, BuiltinDescriptor{Type: a.Type, DisplayName: a.Name, Category: "host", Description: desc, TargetsHosts: true})
+		BuiltinStepTypes = append(BuiltinStepTypes, ExecutorDescriptor{Type: a.Type, DisplayName: a.Name, Category: "host", Description: desc, TargetsHosts: true})
 	}
 }
 
-// RegisterBuiltins registers all standard platform step types into reg.
-// Adapter callbacks may be nil (defaulting to deterministic no-op completion for control steps
-// and explicit unconfigured errors for external/host steps unless configured).
+// RegisterBuiltins registers the built-in kinds of step. Without an adapter a
+// kind that needs one stays unavailable.
 func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
-	if reg == nil {
-		return
-	}
 	for _, d := range BuiltinStepTypes {
-		implemented := false
 		switch d.Type {
-		case APICallType:
-			// Only a dedicated, scoped executor may replace this closed descriptor.
-			implemented = false
-		case "updateConfig":
-			implemented = adapter.UpdateConfig != nil
 		case "startStep", "sleepStep":
-			implemented = true
+			d.Implemented = true
+		case "updateConfig":
+			d.Implemented = adapter.UpdateConfig != nil
+		case APICallType:
+			// Only the executor of the controlled API calls may take this place.
 		default:
-			if adapter.Supports != nil {
-				implemented = adapter.Supports(d.Type)
-			} else if adapter.Dispatch != nil || d.Category == "control" {
-				implemented = true
-			}
+			d.Implemented = adapter.Dispatch != nil && (hoststep.Fields(d.Type) == nil || adapter.Query != nil)
 		}
-		if hoststep.Fields(d.Type) != nil {
-			implemented = implemented && adapter.Dispatch != nil && adapter.Query != nil
-		}
-		base := baseBuiltinExecutor{desc: d, implemented: implemented}
+		d.Available = d.Implemented
+		base := baseBuiltinExecutor{d}
 		switch d.Type {
 		case "updateConfig":
 			reg.MustRegister(configUpdateExecutor{delegatedStepExecutor{baseBuiltinExecutor: base, adapter: adapter}})
@@ -104,53 +74,22 @@ func RegisterBuiltins(reg *Registry, adapter TemplateStepAdapter) {
 	}
 }
 
-func extractHostsFromInput(raw json.RawMessage) []string {
-	if len(raw) == 0 {
+// stepTargets reads a list of names from a step input, each name once.
+func stepTargets(raw json.RawMessage, field string) []string {
+	var input map[string]json.RawMessage
+	var names, out []string
+	if json.Unmarshal(raw, &input) != nil || json.Unmarshal(input[field], &names) != nil {
 		return nil
 	}
-	var obj map[string]any
-	if err := json.Unmarshal(raw, &obj); err != nil {
-		return nil
-	}
-	var out []string
-	appendHost := func(v any) {
-		switch t := v.(type) {
-		case string:
-			for _, part := range strings.Split(t, ",") {
-				if s := strings.TrimSpace(part); s != "" {
-					out = append(out, s)
-				}
-			}
-		case map[string]any:
-			for _, k := range []string{"hostName", "hostname", "name", "nodeId", "ip", "address"} {
-				if s, ok := t[k].(string); ok && strings.TrimSpace(s) != "" {
-					out = append(out, strings.TrimSpace(s))
-					return
-				}
-			}
-		}
-	}
-	for _, key := range []string{"hosts", "targetHosts", "nodeIds", "targets"} {
-		if arr, ok := obj[key].([]any); ok {
-			for _, item := range arr {
-				appendHost(item)
-			}
-		}
-	}
-	if len(out) == 0 {
-		for _, key := range []string{"host", "target", "hostName"} {
-			if s, ok := obj[key].(string); ok && strings.TrimSpace(s) != "" {
-				appendHost(s)
-			}
+	for _, name := range names {
+		if name = strings.TrimSpace(name); name != "" && !slices.Contains(out, name) {
+			out = append(out, name)
 		}
 	}
 	return out
 }
 
-type baseBuiltinExecutor struct {
-	desc        BuiltinDescriptor
-	implemented bool
-}
+type baseBuiltinExecutor struct{ desc ExecutorDescriptor }
 
 func (b baseBuiltinExecutor) Type() string       { return b.desc.Type }
 func (b baseBuiltinExecutor) TargetsHosts() bool { return b.desc.TargetsHosts }
@@ -160,19 +99,7 @@ func (b baseBuiltinExecutor) IdempotencyKey(req DispatchRequest) string {
 	}
 	return DefaultIdempotencyKey(req)
 }
-func (b baseBuiltinExecutor) Descriptor() ExecutorDescriptor {
-	return ExecutorDescriptor{
-		Type:         b.desc.Type,
-		DisplayName:  b.desc.DisplayName,
-		Category:     b.desc.Category,
-		TargetsHosts: b.desc.TargetsHosts,
-		Description:  b.desc.Description,
-		Available:    b.implemented && !b.desc.Deprecated,
-		Deprecated:   b.desc.Deprecated,
-		Implemented:  b.implemented,
-		InternalOnly: b.desc.InternalOnly,
-	}
-}
+func (b baseBuiltinExecutor) Descriptor() ExecutorDescriptor { return b.desc }
 
 const OpsCollectType = "opsFileCollect"
 
@@ -184,16 +111,10 @@ func (e startStepExecutor) Validate(_ context.Context, _ json.RawMessage) error 
 func (e startStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
 	return []TargetSpec{{Kind: TargetExternal, Key: "control:" + req.StepKey, ServiceName: req.ServiceName}}, nil
 }
-func (e startStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
-	if legacyCollection(req.StepKey, req.StepInput) {
-		return DispatchResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}, nil
-	}
+func (e startStepExecutor) Dispatch(_ context.Context, _ DispatchRequest) (DispatchResult, error) {
 	return DispatchResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
 }
-func (e startStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResult, error) {
-	if legacyCollection(req.StepKey, req.StepInput) {
-		return QueryResult{Done: true, Status: StatusFailed, Message: "旧收集请求没有可核对的主机文件，请重新提交"}, nil
-	}
+func (e startStepExecutor) Query(_ context.Context, _ QueryRequest) (QueryResult, error) {
 	return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil
 }
 func (e startStepExecutor) Cancel(_ context.Context, _ CancelRequest) error { return nil }
@@ -207,14 +128,13 @@ func (e sleepStepExecutor) Validate(_ context.Context, raw json.RawMessage) erro
 		return nil
 	}
 	var in struct {
-		Seconds     int `json:"seconds"`
-		Millis      int `json:"millis"`
-		SleepSecond int `json:"sleepSecond"`
+		Seconds int `json:"seconds"`
+		Millis  int `json:"millis"`
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
 		return fmt.Errorf("sleepStep 输入格式无效: %w", err)
 	}
-	if in.Seconds < 0 || in.Millis < 0 || in.SleepSecond < 0 || in.Seconds > 86400 || in.SleepSecond > 86400 {
+	if in.Seconds < 0 || in.Millis < 0 || in.Seconds > 86400 {
 		return errors.New("sleepStep 延时范围无效（0..86400 秒）")
 	}
 	return nil
@@ -224,12 +144,11 @@ func (e sleepStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) (
 }
 func (e sleepStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (DispatchResult, error) {
 	var in struct {
-		Seconds     int `json:"seconds"`
-		Millis      int `json:"millis"`
-		SleepSecond int `json:"sleepSecond"`
+		Seconds int `json:"seconds"`
+		Millis  int `json:"millis"`
 	}
 	_ = json.Unmarshal(req.StepInput, &in)
-	dur := time.Duration(in.Seconds)*time.Second + time.Duration(in.SleepSecond)*time.Second + time.Duration(in.Millis)*time.Millisecond
+	dur := time.Duration(in.Seconds)*time.Second + time.Duration(in.Millis)*time.Millisecond
 	if dur <= 0 {
 		return DispatchResult{Done: true, Status: StatusSucceeded, Message: "无需等待，立即完成"}, nil
 	}
@@ -259,7 +178,7 @@ type delegatedStepExecutor struct {
 
 func (e delegatedStepExecutor) Validate(_ context.Context, raw json.RawMessage) error {
 	if hoststep.Fields(e.desc.Type) != nil {
-		if !e.implemented || e.adapter.Dispatch == nil || e.adapter.Query == nil {
+		if !e.desc.Implemented {
 			return hoststep.ErrPlan
 		}
 		_, err := hoststep.Read(raw, e.desc.Type)
@@ -289,57 +208,35 @@ func (e delegatedStepExecutor) ExpandTargets(_ context.Context, req ExpandReques
 		}
 		return out, nil
 	}
-	if e.desc.Type == "serviceCheck" {
-		targets := extractHostsFromInput(req.StepInput)
-		svcName := req.ServiceName
-		var obj map[string]any
-		if json.Unmarshal(req.StepInput, &obj) == nil {
-			if s, ok := obj["serviceName"].(string); ok && strings.TrimSpace(s) != "" {
-				svcName = strings.TrimSpace(s)
-			}
+	var out []TargetSpec
+	switch {
+	case e.desc.Type == "serviceCheck":
+		var in struct {
+			ServiceName string `json:"serviceName"`
 		}
-		if len(targets) > 0 {
-			out := make([]TargetSpec, 0, len(targets))
-			seen := make(map[string]struct{}, len(targets))
-			for _, t := range targets {
-				if _, ok := seen[t]; ok {
-					continue
-				}
-				seen[t] = struct{}{}
-				kind := TargetHost
-				if strings.HasPrefix(t, "container:") {
-					kind = TargetContainer
-				} else if strings.HasPrefix(t, "database:") || strings.HasPrefix(t, "none:") {
-					kind = TargetExternal
-				}
-				out = append(out, TargetSpec{Kind: kind, Key: t, ServiceName: svcName})
+		_ = json.Unmarshal(req.StepInput, &in)
+		service := cmp.Or(strings.TrimSpace(in.ServiceName), req.ServiceName)
+		for _, key := range stepTargets(req.StepInput, "targets") {
+			kind := TargetHost
+			if strings.HasPrefix(key, "container:") {
+				kind = TargetContainer
+			} else if strings.HasPrefix(key, "database:") || strings.HasPrefix(key, "none:") {
+				kind = TargetExternal
 			}
-			return out, nil
+			out = append(out, TargetSpec{Kind: kind, Key: key, ServiceName: service})
+		}
+	case e.desc.TargetsHosts:
+		for _, host := range stepTargets(req.StepInput, "hosts") {
+			out = append(out, TargetSpec{Kind: TargetHost, Key: host, ServiceName: req.ServiceName})
 		}
 	}
-	hosts := extractHostsFromInput(req.StepInput)
-	if len(hosts) == 0 {
-		hosts = extractHostsFromInput(req.RunInputs)
-	}
-	if e.desc.TargetsHosts && len(hosts) > 0 {
-		out := make([]TargetSpec, 0, len(hosts))
-		seen := make(map[string]struct{}, len(hosts))
-		for _, h := range hosts {
-			if _, ok := seen[h]; ok {
-				continue
-			}
-			seen[h] = struct{}{}
-			out = append(out, TargetSpec{Kind: TargetHost, Key: h, ServiceName: req.ServiceName})
-		}
+	if len(out) > 0 {
 		return out, nil
 	}
 	return []TargetSpec{{Kind: TargetExternal, Key: e.desc.Type + ":" + req.StepKey, ServiceName: req.ServiceName}}, nil
 }
 func (e delegatedStepExecutor) Dispatch(ctx context.Context, req DispatchRequest) (DispatchResult, error) {
 	if e.adapter.Dispatch == nil {
-		if e.desc.Category == "control" {
-			return DispatchResult{Done: true, Status: StatusSucceeded, Message: e.desc.DisplayName + "已完成"}, nil
-		}
 		return DispatchResult{}, fmt.Errorf("步骤执行器 %s 尚未挂载运行后端", e.desc.Type)
 	}
 	return e.adapter.Dispatch(ctx, e.desc.Type, req)
@@ -355,11 +252,4 @@ func (e delegatedStepExecutor) Cancel(ctx context.Context, req CancelRequest) er
 		return nil
 	}
 	return e.adapter.Cancel(ctx, e.desc.Type, req)
-}
-func legacyCollection(key string, input json.RawMessage) bool {
-	if key != "file-collect" {
-		return false
-	}
-	var fields map[string]json.RawMessage
-	return json.Unmarshal(input, &fields) == nil && fields["path"] != nil && fields["hosts"] != nil
 }

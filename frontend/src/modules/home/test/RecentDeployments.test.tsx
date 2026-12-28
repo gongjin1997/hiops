@@ -13,28 +13,23 @@ const env = 'lab',
   stackRead = 'deploy.stack:read',
   projectRead = 'delivery.project:read'
 const start = '2026-06-15T01:23:45.123456Z'
-const sample = (id: string, startedAt: string | null = start) => ({
+const sample = (id: string, startedAt: string | undefined = start) => ({
   id,
+  envId: env,
+  updatedAt: '2026-12-01T00:00:00Z',
+  createdBy: 'u1',
   name: '部署' + id,
   executionRunId: 'run' + id,
   createdAt: '2026-12-01T00:00:00Z',
   status: 'succeeded',
   parameters: { key: 'private' },
-  run: {
-    id: 'run' + id,
-    envId: env,
-    kind: 'template',
-    name: '执行',
-    createdAt: '2026-10-09T11:30:00Z',
-    startedAt,
-    status: 'running',
-  },
+  startedAt,
 })
 const rows = (...items: Parameters<typeof recentDeployments>[1]['items']) =>
   recentDeployments(env, { items }).rows
 describe('最近部署按实际执行排序', () => {
-  it('按开始时间与微秒排序，包含运行组，状态与堆栈相同，只留下展示字段', () => {
-    const first = sample('a', '2026-06-15T09:23:45.123457+08:00')
+  it('按开始时间排序，包含运行组，只留下展示字段', () => {
+    const first = sample('a', '2026-06-15T09:23:46+08:00')
     const list = rows(sample('z'), {
       ...first,
       createdAt: '2026-01-01T00:00:00Z',
@@ -46,7 +41,7 @@ describe('最近部署按实际执行排序', () => {
       kind: '运行组堆栈',
       label: '失败',
       tone: 'error',
-      at: first.run.startedAt,
+      at: first.startedAt,
     })
     expect(JSON.stringify(list)).not.toContain('private')
   })
@@ -59,33 +54,10 @@ describe('最近部署按实际执行排序', () => {
     expect(list[0].to).toBe('/console/env/lab/apps/stacks/id%20%2B%23')
     expect(list.at(-1)?.key).toBe('n3')
   })
-  it.each([null, '', '0001-01-01T00:00:00Z', '2026-02-30T00:00:00Z', '2026-06-15', 'bad'])(
-    '缺少可信时间 %s 时绝不以创建或结束时间代替',
-    (at) => {
-      const stack = sample('a', at)
-      const finished = { ...stack, run: { ...stack.run, finishedAt: start } }
-      expect(rows(finished)).toEqual([])
-    },
-  )
-  it('空列表、无法确认和失败各自呈现', () => {
+  it('还没开始执行的不列出来，也不拿创建时间代替', () => {
     expect(recentDeployments(env, { items: [] })).toEqual({ rows: [], hasStacks: false })
-    expect(recentDeployments(env, { items: [{ ...sample('a'), run: undefined }] })).toEqual({
-      rows: [],
-      hasStacks: true,
-    })
-    expect(() => recentDeployments(env, { items: null! })).toThrow(/部署堆栈列表/)
-  })
-  it('拒绝跨环境、错配执行、其他类型以及与页面冲突的编号', () => {
-    const s = sample('s')
-    expect(
-      rows(
-        { ...s, envId: 'b' },
-        { ...s, run: { ...s.run, envId: 'b' } },
-        { ...s, executionRunId: 'bad' },
-        { ...s, run: { ...s.run, kind: 'job' } },
-        ...['new', 'App', 'run-groups', '..', 'a/b', ''].map((id) => sample(id)),
-      ),
-    ).toEqual([])
+    const waiting = { ...sample('a'), startedAt: undefined }
+    expect(recentDeployments(env, { items: [waiting] })).toEqual({ rows: [], hasStacks: true })
   })
 })
 

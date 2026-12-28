@@ -54,7 +54,6 @@ type AvailabilityReport struct {
 
 var (
 	placeholderVarRegex   = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,127}$`)
-	outputKeyRegex        = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,63}$`)
 	paramKeyRegex         = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_.-]{0,127}$`)
 	refExprRegex          = regexp.MustCompile(`^\$\{[A-Za-z_][A-Za-z0-9_.-]{0,127}\}$`)
 	inlineSecretValRegex  = regexp.MustCompile(`(?i)(?:postgres|postgresql|mysql|mongodb|redis)://|-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:bearer|basic)\s+[a-z0-9._~+/=-]{8,}`)
@@ -601,7 +600,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields 
 
 	var norm NormalizedStepInput
 
-	// 0. Environment & app ownership context + fail-closed execution gate.
+	// Environment & app ownership context + fail-closed execution gate.
 	if ctx.EnvID != "" && !isValidStepPGText(ctx.EnvID) {
 		add("apiUrl", "当前环境标识无效")
 	}
@@ -610,36 +609,10 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields 
 		add("apiUrl", "当前环境未绑定有效应用，无法校验接口调用规则")
 	}
 	if ctx.RequireExecutionReady && !ctx.Capabilities.PlatformExecutorReady {
-		add("execMachine", "当前尚未启用受控 API 调用执行能力，步骤保持关闭")
+		add("", "当前尚未启用受控 API 调用执行能力，步骤保持关闭")
 	}
 
-	// 1. Execution side (local only; remote remains closed).
-	if !isValidStepPGText(in.ExecMachine) {
-		add("execMachine", "执行侧参数包含无效字符")
-	} else {
-		side := strings.ToLower(strings.TrimSpace(in.ExecMachine))
-		switch side {
-		case "", ExecMachineLocal:
-			norm.ExecMachine = ExecMachineLocal
-		case ExecMachineRemote:
-			add("execMachine", "当前仅支持平台侧受控调用（local），目标主机侧（remote）暂未开放安全执行能力")
-		default:
-			add("execMachine", "执行侧仅支持 local")
-		}
-	}
-
-	// 2. Legacy auth migration block (must never be cleared silently by rule match).
-	if !isValidStepPGText(in.AuthMigrationStatus) {
-		add("authMigrationStatus", "认证迁移状态包含无效字符")
-	} else if mig := strings.TrimSpace(in.AuthMigrationStatus); mig != "" {
-		if mig == SendAPIAuthMigrationRequired {
-			add("authMigrationStatus", "该接口调用步骤需重新配置认证，请前往「环境管理 › 接口调用」配置接口调用规则并更新模板")
-		} else {
-			add("authMigrationStatus", "不支持的认证迁移状态标记")
-		}
-	}
-
-	// 3. HTTP method (platform side supports GET/POST/PUT/DELETE only).
+	// HTTP method (platform side supports GET/POST/PUT/DELETE only).
 	if !isValidStepPGText(in.Method) {
 		add("apiType", "请求方法包含无效字符")
 	} else {
@@ -654,22 +627,22 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields 
 		}
 	}
 
-	// 4. Target URL syntax, placeholder safety, offline outbound policy, and environment rule match.
+	// Target URL syntax, placeholder safety, offline outbound policy, and environment rule match.
 	validateTargetURLAndRule(in, ctx, appID, &norm, add)
 
-	// 5. Request body format, single-source guard, structured bodyFields, and raw body.
+	// Request body format, single-source guard, structured bodyFields, and raw body.
 	validateRequestBody(in, norm.Method, &norm, add)
 
-	// 6. Request headers (case-insensitive dedup, anti-credential, Content-Type conflict).
+	// Request headers (case-insensitive dedup, anti-credential, Content-Type conflict).
 	validateRequestHeaders(in.Headers, &norm, add)
 
-	// 7. receiveParams (key/value limits, dedup, anti-credential).
+	// receiveParams (key/value limits, dedup, anti-credential).
 	validateReceiveParams(in.ReceiveParams, &norm, add)
 
-	// 8. TimeoutSeconds vs execution.MaxAPICallSeconds (300s) and PolicyTimeoutSeconds.
+	// TimeoutSeconds vs execution.MaxAPICallSeconds (300s) and PolicyTimeoutSeconds.
 	validateTimeout(in, ctx.PolicyTimeoutSeconds, &norm, add)
 
-	// 9. Response expectations: successCode, successTexts, outParam.
+	// Response expectations: successCode and successTexts.
 	validateResponseExpectations(in, &norm, add)
 
 	if len(target.List()) != before {
@@ -1215,95 +1188,4 @@ func validateResponseExpectations(in StepInput, norm *NormalizedStepInput, add f
 		}
 		norm.SuccessTexts = texts
 	}
-
-	// 3. outParam: comma/newline/semicolon separated "key" or "key::path" / "key:path".
-	if !isValidStepPGText(in.OutParam) {
-		add("outParam", "输出映射包含无效字符")
-		return
-	}
-	if len(in.OutParam) > MaxStepOutParamBytes {
-		add("outParam", "输出映射长度不能超过 4096 字节")
-		return
-	}
-	trimmedOut := strings.TrimSpace(in.OutParam)
-	if trimmedOut == "" {
-		return
-	}
-	mappings, ok := parseOutParamMappings(trimmedOut)
-	if !ok {
-		add("outParam", "输出映射格式无效，请使用合法变量名或「变量名::响应路径」（不可重复）")
-		return
-	}
-	norm.OutParam = trimmedOut
-	norm.Outputs = mappings
-}
-
-func parseOutParamMappings(raw string) ([]OutputMapping, bool) {
-	parts := strings.FieldsFunc(raw, func(r rune) bool { return r == ',' || r == '\n' || r == ';' })
-	if len(parts) == 0 || len(parts) > MaxStepOutputMappings {
-		return nil, false
-	}
-	// Reject explicit empty segments between adjacent separators like "a,,b" or "a;;b".
-	if strings.Contains(raw, ",,") || strings.Contains(raw, ";;") {
-		return nil, false
-	}
-	seen := map[string]bool{}
-	out := make([]OutputMapping, 0, len(parts))
-	for _, entry := range parts {
-		entry = strings.TrimSpace(entry)
-		if entry == "" {
-			return nil, false
-		}
-		var key, expr string
-		hasPath := false
-		if k, e, ok := strings.Cut(entry, "::"); ok {
-			key, expr, hasPath = strings.TrimSpace(k), strings.TrimSpace(e), true
-		} else if k, e, ok := strings.Cut(entry, ":"); ok {
-			key, expr, hasPath = strings.TrimSpace(k), strings.TrimSpace(e), true
-		} else {
-			key = entry
-		}
-		if !outputKeyRegex.MatchString(key) || seen[key] {
-			return nil, false
-		}
-		seen[key] = true
-		if hasPath {
-			if !validOutParamPath(expr) {
-				return nil, false
-			}
-		}
-		out = append(out, OutputMapping{Key: key, Path: expr, HasPath: hasPath})
-	}
-	return out, true
-}
-
-func validOutParamPath(expr string) bool {
-	expr = strings.TrimPrefix(strings.TrimSpace(expr), ".")
-	if expr == "" || strings.ContainsAny(expr, "\r\n\x00") {
-		return false
-	}
-	var segments []string
-	var cur strings.Builder
-	inQuote := false
-	for i := 0; i < len(expr); i++ {
-		ch := expr[i]
-		if ch == '\'' {
-			inQuote = !inQuote
-			continue
-		}
-		if ch == '.' && !inQuote {
-			if cur.Len() == 0 {
-				return false
-			}
-			segments = append(segments, cur.String())
-			cur.Reset()
-			continue
-		}
-		cur.WriteByte(ch)
-	}
-	if inQuote || cur.Len() == 0 {
-		return false
-	}
-	segments = append(segments, cur.String())
-	return len(segments) <= MaxStepOutputPathDepth
 }

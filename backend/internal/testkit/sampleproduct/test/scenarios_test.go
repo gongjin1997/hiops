@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/testkit/sampleproduct"
@@ -39,7 +40,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildVersion 1.0.0: %v", err)
 	}
-	v110, err := sampleproduct.BuildVersion(root, "1.1.0", sampleproduct.BuildOptions{
+	_, err = sampleproduct.BuildVersion(root, "1.1.0", sampleproduct.BuildOptions{
 		LargeArtifactBytes: 2 << 20,
 		SigningKey:         priv,
 		IncludeContainer:   true,
@@ -60,15 +61,7 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 		t.Fatalf("unexpected tier distribution: %+v", tierCounts)
 	}
 
-	// Verify 1.0.0 -> 1.1.0 diff: base services changed = auth-svc, order-api (+ gateway-k8s when container enabled).
-	changed := sampleproduct.DiffServiceChanges(v100.ManifestV2, v110.ManifestV2)
-	slices.Sort(changed)
-	wantChanged := []string{"auth-svc", "gateway-k8s", "order-api"}
-	if !slices.Equal(changed, wantChanged) {
-		t.Fatalf("DiffServiceChanges = %v, want %v", changed, wantChanged)
-	}
-
-	// Without container enabled, exactly 5 services and exact 2 changed services (auth-svc, order-api).
+	// Without container enabled, exactly 5 services.
 	rootBase := t.TempDir()
 	b100, err := sampleproduct.BuildVersion(rootBase, "1.0.0", sampleproduct.BuildOptions{})
 	if err != nil {
@@ -81,12 +74,6 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	if len(b100.ManifestV2.Services) != 5 {
 		t.Fatalf("expected 5 base services, got %d", len(b100.ManifestV2.Services))
 	}
-	baseChanged := sampleproduct.DiffServiceChanges(b100.ManifestV2, b110.ManifestV2)
-	slices.Sort(baseChanged)
-	if !slices.Equal(baseChanged, []string{"auth-svc", "order-api"}) {
-		t.Fatalf("base DiffServiceChanges = %v, want [auth-svc order-api]", baseChanged)
-	}
-
 	// Verify 1.1.0 changes exact 1 script (order-api-deploy) and adds exact 1 param (ORDER_RATE_LIMIT).
 	var changedScripts []string
 	for name, sc := range b110.Scripts {
@@ -103,12 +90,12 @@ func TestSampleProductFixtureAndManifestIntegrity(t *testing.T) {
 	}
 
 	// Verify Ed25519 signature and 1-byte tamper rejection.
-	if !sampleproduct.VerifyManifestV2Signature(v100.ManifestV2, pub) {
+	if !version.VerifyManifestSignature(v100.ManifestV2, pub) {
 		t.Fatal("expected valid Ed25519 signature on 1.0.0 manifest")
 	}
 	tampered := v100.ManifestV2
 	tampered.Description += "!"
-	if sampleproduct.VerifyManifestV2Signature(tampered, pub) {
+	if version.VerifyManifestSignature(tampered, pub) {
 		t.Fatal("expected tampered manifest signature verification to fail")
 	}
 }
@@ -303,7 +290,7 @@ func TestScenario6LargeArtifactStreamingMemoryPostgres(t *testing.T) {
 	}
 
 	// Stream-verify SHA-256 of the large binary from disk with a fixed 256 KiB buffer.
-	var largeArt sampleproduct.ArtifactEntry
+	var largeArt version.ArtifactEntry
 	for _, a := range built.ManifestV2.Artifactory {
 		if a.ID == "art-report-worker" {
 			largeArt = a

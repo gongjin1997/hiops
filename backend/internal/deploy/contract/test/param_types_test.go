@@ -86,13 +86,12 @@ func TestFormatHostParamValue(t *testing.T) {
 	if text, prov, ok := contract.FormatHostParamValue(" web-01 , web-02 "); text != "web-01,web-02" || !prov || !ok {
 		t.Fatalf("csv: got (%q, %v, %v)", text, prov, ok)
 	}
-	if text, prov, ok := contract.FormatHostParamValue([]contract.Document{{"hostName": "node-a"}, {"hostName": "node-b"}}); text != "node-a,node-b" || !prov || !ok {
-		t.Fatalf("docs: got (%q, %v, %v)", text, prov, ok)
+	for _, list := range []any{[]string{"node-a", " node-b "}, []any{"node-a", "node-b"}} {
+		if text, prov, ok := contract.FormatHostParamValue(list); text != "node-a,node-b" || !prov || !ok {
+			t.Fatalf("list: got (%q, %v, %v)", text, prov, ok)
+		}
 	}
-	if text, prov, ok := contract.FormatHostParamValue(`[{"hostName":"json-a"}]`); text != "json-a" || !prov || !ok {
-		t.Fatalf("json string: got (%q, %v, %v)", text, prov, ok)
-	}
-	for _, invalid := range []any{false, 123, "web-01,,web-02", []any{map[string]any{"hostName": ""}}} {
+	for _, invalid := range []any{false, 123, "web-01,,web-02", []any{"node-a", ""}, []any{map[string]any{"hostName": "node-a"}}} {
 		if _, _, ok := contract.FormatHostParamValue(invalid); ok {
 			t.Fatalf("expected invalid host value %#v to fail", invalid)
 		}

@@ -21,7 +21,7 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func scriptKit(t *testing.T, h *sampleproduct.ClusterHarness, ver string, change func([]sampleproduct.ScriptEntry)) string {
+func scriptKit(t *testing.T, h *sampleproduct.ClusterHarness, ver string, change func([]version.ScriptEntry)) string {
 	t.Helper()
 	built, err := sampleproduct.BuildVersion(h.KitRoot, ver, sampleproduct.BuildOptions{LargeArtifactBytes: 64 << 10})
 	if err != nil {
@@ -171,7 +171,7 @@ func TestVersionRegistrationNamesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	prefix := strings.Repeat("v", 25)
 	names := []string{prefix, prefix + "a", prefix + "b", strings.Repeat("版", 32)}
-	rel := scriptKit(t, h, "1.0.0", func(s []sampleproduct.ScriptEntry) {
+	rel := scriptKit(t, h, "1.0.0", func(s []version.ScriptEntry) {
 		for i := range s {
 			s[i].Name = names[i]
 		}
@@ -445,7 +445,7 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 
 func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	rel := scriptKit(t, h, "1.0.0", func(s []sampleproduct.ScriptEntry) {
+	rel := scriptKit(t, h, "1.0.0", func(s []version.ScriptEntry) {
 		for i := range s {
 			s[i].Name = strings.Repeat("长", 44) + s[i].Name
 		}
@@ -469,7 +469,7 @@ func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 func TestVersionRegistrationB01Postgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	first := scriptKit(t, h, "1.0.0", nil)
-	second := scriptKit(t, h, "1.1.0", func(s []sampleproduct.ScriptEntry) { s[0].Params = []string{"SERVICE_PORT_BASE"} })
+	second := scriptKit(t, h, "1.1.0", func(s []version.ScriptEntry) { s[0].Params = []string{"SERVICE_PORT_BASE"} })
 	var v1, v2 version.ProductVersion
 	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(first, h.EnvID, "sample-runner"), 201, &v1)
 	before := registrationSnapshot(t, h)
@@ -649,7 +649,7 @@ func TestVersionRegistrationManifestPostgres(t *testing.T) {
 
 func TestVersionRegistrationSameDigestDifferentRulesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	rel := scriptKit(t, h, "1.0.0", func(s []sampleproduct.ScriptEntry) {
+	rel := scriptKit(t, h, "1.0.0", func(s []version.ScriptEntry) {
 		s[3].Path = s[0].Path
 		s[3].SHA256 = s[0].SHA256
 		s[3].Params = []string{"SERVICE_PORT_BASE"}

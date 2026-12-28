@@ -89,7 +89,7 @@ it('资源分组按编码查找，未归入按实际关系算', async () => {
   fireEvent.click(item(H.unassigned))
   expect(await screen.findByText('host-two')).toBeTruthy()
   expect(screen.queryByText('host-one')).toBeNull()
-  await go('assets/topology/resource')
+  await go('assets/topology?tree=resource&treeEnv=lab')
   await waitFor(() => expect(selected(H.allHosts)).toBeTruthy())
   expect(await seen('内网')).toBeTruthy()
 })

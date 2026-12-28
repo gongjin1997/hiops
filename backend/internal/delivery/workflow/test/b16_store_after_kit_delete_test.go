@@ -40,6 +40,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 
 	rel100 := writeManifestFixture(t, h.KitRoot, "b16kf/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.0.0",
@@ -47,7 +48,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art100), "size": len(art100)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "sqlFile": "/init.sql", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "sqlFile": "/init.sql", "connection": "db", "sqlVersion": "kf-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
@@ -57,6 +58,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 
 	rel110 := writeManifestFixture(t, h.KitRoot, "b16kf/1.1.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b16-kitfree",
 		"name":          "删除齐套目录测试",
 		"version":       "1.1.0",
@@ -64,7 +66,7 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 			{"id": "a-app", "type": "package", "name": "app.conf", "service_name": "app-svc", "version": "1.1.0", "path": "/app.conf", "checksum_sha256": sha256Hex(art110), "size": len(art110)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "sqlFile": "/upg.sql", "sqlRollbackFile": "/rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-kitfree", "tier": "M1", "deployMode": "template", "sqlFile": "/upg.sql", "connection": "db", "sqlRollbackFile": "/rb.sql", "sqlVersion": "kf-1.1.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-kitfree", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-app"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 		"scripts": []map[string]any{
@@ -191,6 +193,7 @@ spec:
 	mkVer := func(ver, sqlBody, k8sBody string) string {
 		return writeManifestFixture(t, h.KitRoot, "b14/"+ver, map[string]any{
 			"formatVersion": 2,
+			"connections":   sqlConnections,
 			"product":       "b14-prod",
 			"name":          "内容摘要差异测试",
 			"version":       ver,
@@ -198,7 +201,7 @@ spec:
 				{"id": "a-stay", "type": "package", "name": "stay.conf", "service_name": "svc-stay", "version": "1.0.0", "path": "/stay.conf", "checksum_sha256": sha256Hex(art), "size": len(art)},
 			},
 			"services": []map[string]any{
-				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "deployMode": "template", "sqlFile": "/db/init.sql", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+				{"name": "db-svc", "app": "b14-prod", "tier": "M1", "deployMode": "template", "sqlFile": "/db/init.sql", "connection": "db", "sqlVersion": "same-v1", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 				{"name": "svc-stay", "app": "b14-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a-stay"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 				{"name": "web-k8s", "app": "b14-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			},
@@ -367,7 +370,7 @@ func snapshotVersion(t *testing.T, h *sampleproduct.ClusterHarness, productVersi
 	t.Helper()
 	var services, artifacts, scripts []map[string]any
 	files := map[string]string{}
-	for _, name := range []string{"web", "api", "legacy", "mixed", "invalid"} {
+	for _, name := range []string{"web", "api", "nested", "invalid"} {
 		doc, ok := docs[name]
 		if !ok {
 			continue
@@ -476,10 +479,9 @@ func snapshotReopen(t *testing.T, h *sampleproduct.ClusterHarness, path string, 
 func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	pv := snapshotVersion(t, h, "7.9.0", map[string]string{
-		"web":     `{"amVersion":"1.2.0","steps":[]}`,
-		"api":     `{"version":"2.1.0","amVersion":"2.1.0"}`,
-		"legacy":  `{"steps":[{"version":"nested"}]}`,
-		"mixed":   `{"version":"v1","amVersion":"v2"}`,
+		"web":     `{"version":"1.2.0","steps":[]}`,
+		"api":     `{"version":"2.1.0"}`,
+		"nested":  `{"steps":[{"version":"nested"}]}`,
 		"invalid": `{"version":123}`,
 	}, false)
 	path, plan := snapshotPlan(t, h, pv)
@@ -490,7 +492,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	digests := version.ComputeServiceComponentDigests(storedPV)
-	if len(plan.Items) != 5 {
+	if len(plan.Items) != 4 {
 		t.Fatal("incomplete plan")
 	}
 	for _, it := range plan.Items {
@@ -533,27 +535,21 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 		t.Fatal("replan changed successful history or lost fresh snapshot")
 	}
 	snapshotReopen(t, h, path, next)
-	t.Log("evidence 5 host rows from immutable templates, both GET paths, frozen 409, replan retained success and refreshed pending")
+	t.Log("evidence 4 host rows from immutable templates, both GET paths, frozen 409, replan retained success and refreshed pending")
 }
 
-func TestPlanSnapshotOldRowAndAccessPostgres(t *testing.T) {
+func TestPlanSnapshotAccessPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"version":"saved"}`}, false)
 	path, plan := snapshotPlan(t, h, pv)
 	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "saved" {
 		t.Fatal("expected explicit template version")
 	}
-	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET template_version='',artifact_digest='',render_digest='' WHERE project_id=$1`, plan.ProjectID)
 	member, uid := loginWorkflowUser(t, h, "snapshot-read")
 	role := "/api/v1/system/environments/" + h.EnvID + "/members/" + uid
 	h.API("PUT", role, map[string]string{"level": "read"}, 200, nil)
 	for _, suffix := range []string{"", "/plan"} {
-		raw := doWFRequest(t, member, "GET", path+suffix, nil, 200)
-		for _, key := range []string{"templateVersion", "artifactDigest", "renderDigest"} {
-			if bytes.Contains(raw, []byte(`"`+key+`":`)) {
-				t.Fatalf("historic record gained %s", key)
-			}
-		}
+		doWFRequest(t, member, "GET", path+suffix, nil, 200)
 		doWFRequest(t, h, "GET", strings.Replace(path, snapshotPath(h), "/api/v1/environments/main", 1)+suffix, nil, 404)
 	}
 	doWFRequest(t, member, "POST", path+"/plan", map[string]any{}, 403)
@@ -561,7 +557,7 @@ func TestPlanSnapshotOldRowAndAccessPostgres(t *testing.T) {
 	for _, suffix := range []string{"", "/plan"} {
 		doWFRequest(t, member, "GET", path+suffix, nil, 404)
 	}
-	t.Log("evidence old rows empty, no lookup fallback, read-only 200, write 403, cross-env and revoked 404")
+	t.Log("evidence read-only 200, write 403, cross-env and revoked 404")
 }
 
 func TestPlanSnapshotContainerPostgres(t *testing.T) {
@@ -579,7 +575,7 @@ func TestPlanSnapshotContainerPostgres(t *testing.T) {
 	base := snapshotPath(h)
 	h.API("PUT", base+"/integrations/k8s_cluster", map[string]any{"enabled": true, "config": map[string]any{"apiServer": cluster.URL, "namespace": "snap"}, "credentials": map[string]any{"bearerToken": "synthetic-fixture"}}, 200, nil)
 	h.API("POST", base+"/integrations/k8s_cluster/test", map[string]any{}, 200, nil)
-	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"v1"}`}, true)
+	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"version":"v1"}`}, true)
 	path, plan := snapshotPlan(t, h, pv)
 	it := findPlanItem(t, plan.Items, "worker", "container:worker")
 	if it.RenderDigest == "" || it.ArtifactDigest != it.RenderDigest || it.TemplateVersion != "" || it.ManifestRevisionID == "" {
@@ -616,8 +612,8 @@ func TestPlanSnapshotContracts(t *testing.T) {
 
 func TestPlanSnapshotPerItemVersionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	prev := snapshotVersion(t, h, "1.0.0", map[string]string{"web": `{"amVersion":"old-template"}`}, false)
-	target := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"new-template"}`}, false)
+	prev := snapshotVersion(t, h, "1.0.0", map[string]string{"web": `{"version":"old-template"}`}, false)
+	target := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"version":"new-template"}`}, false)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id,template_version)
  VALUES($1,'web','retired-host',$2,$3,$4,'unrelated-live-value')`, h.EnvID, prev.Product, prev.Version, prev.ID)
 	path, plan := snapshotPlan(t, h, target)

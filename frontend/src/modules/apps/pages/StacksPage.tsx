@@ -1,5 +1,5 @@
 // 部署堆栈列表（页面设计「部署堆栈」，列表模式）：应用堆栈与运行组堆栈在一张表里，按“类型”筛选（D51）；支持终止、重试失败步骤与再次部署。
-import { useEffect, useMemo, useState } from 'react'
+import type { StackRecord } from '@/api/schema'
 import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
@@ -7,13 +7,12 @@ import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
-import { useListState } from '@/lib/list'
+import { useCursorPager, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import { appsKeys, executeStackAction, useRunGroups, useStacks, type DeployStack } from '../api'
+import { appsKeys, executeStackAction, useStacks } from '../api'
 import { BindingSummary } from '../versions/Bindings'
 import { deployHref } from '../versions/requests'
-import L from '../versions/messages.json'
 import {
   Button,
   type Column,
@@ -40,20 +39,13 @@ export function StacksPage() {
   const canExec = perms.has('deploy.stack:execute')
   const list = useListState({ filterKeys: ['kind', 'status'] })
 
-  // P-16：搜索和类型交给服务端，覆盖全部堆栈；游标翻到更早的一页
-  const [cursors, setCursors] = useState<string[]>([])
-  const before = cursors[cursors.length - 1]
-  const search = list.q.trim()
-  const stacks = useStacks(env, { q: search, kind: list.filters.kind, before })
-  useEffect(() => setCursors([]), [search, list.filters.kind, env])
-  const canRead = !perms.error && perms.has('deploy.template:read')
-  const allStacks = useMemo(() => stacks.data?.items ?? [], [stacks.data])
-  const nextCursor = stacks.data?.nextCursor
-  const runGroups = useRunGroups(env, canRead && allStacks.some((x) => !!x.runGroupId))
-  const rgNameMap = useMemo(
-    () => new Map((runGroups.data ?? []).map((g) => [g.id, g.name])),
-    [runGroups.data],
-  )
+  const stacks = useStacks(env, {
+    q: list.q || undefined,
+    ...list.filters,
+    before: list.before || undefined,
+  })
+  const pager = useCursorPager(list, stacks.data?.nextCursor)
+  const canRead = perms.has('deploy.template:read')
 
   const act = useAction(
     ({
@@ -62,7 +54,7 @@ export function StacksPage() {
       confirmEnvironment,
     }: {
       id: string
-      action: 'cancel' | 'retry' | 'resume'
+      action: 'cancel' | 'retry'
       confirmEnvironment?: string
     }) => executeStackAction(env, id, action, { confirmEnvironment }),
     {
@@ -70,20 +62,13 @@ export function StacksPage() {
     },
   )
 
-  // 状态由内核运行算出，只能在本页过滤
-  const rows = useMemo(
-    () => allStacks.filter((r) => !list.filters.status || r.status === list.filters.status),
-    [allStacks, list.filters.status],
-  )
-
-  // 历史失败/取消且无 templateVersion 的行直显“选择版本后部署”与“重试失败步骤”（约 219px）；按权限收窄或隐藏操作列，1280 默认列宽 884px 无横向溢出（DESIGN.md「表格」）
-  const opsColumn: Column<DeployStack> = {
+  const opsColumn: Column<StackRecord> = {
     key: 'ops',
     title: S.cols.actions,
     width: canRead ? 244 : 132,
     render: (_, r) => (
       <RowActions
-        max={r.status === 'succeeded_with_warnings' && !r.templateVersion ? 1 : 2}
+        max={2}
         actions={[
           canExec && canRead && r.templateId && r.templateVersion
             ? {
@@ -91,19 +76,6 @@ export function StacksPage() {
                 label: S.deployAgain,
                 onClick: () =>
                   navigate(deployHref(env, r.templateId ?? '', r.templateVersion ?? '')),
-              }
-            : false,
-          canExec && canRead && r.templateId && !r.templateVersion
-            ? {
-                key: 'choose',
-                label: L.chooseNew,
-                onClick: () =>
-                  navigate(
-                    envHref(
-                      env,
-                      'apps/stacks/new?templateId=' + enc(r.templateId ?? '') + '&chooseVersion=1',
-                    ),
-                  ),
               }
             : false,
           canExec &&
@@ -153,7 +125,7 @@ export function StacksPage() {
     ),
   }
 
-  const cols: Column<DeployStack>[] = [
+  const cols: Column<StackRecord>[] = [
     {
       key: 'name',
       title: S.cols.name,
@@ -162,13 +134,7 @@ export function StacksPage() {
     {
       key: 'tpl',
       title: S.cols.template,
-      render: (_, r) => (
-        <BindingSummary
-          env={env}
-          stack={r}
-          groupName={r.runGroupId ? rgNameMap.get(r.runGroupId) : undefined}
-        />
-      ),
+      render: (_, r) => <BindingSummary env={env} stack={r} />,
     },
     {
       key: 'svc',
@@ -200,23 +166,15 @@ export function StacksPage() {
   ]
 
   return (
-    <DataTable<DeployStack>
+    <DataTable<StackRecord>
       id="apps.stacks"
       columns={cols}
-      data={rows}
+      data={stacks.data?.items}
       rowKey={(r) => r.id}
       query={stacks}
-      cursor={
-        cursors.length > 0 || nextCursor
-          ? {
-              hasPrev: cursors.length > 0 && !stacks.isFetching,
-              hasNext: !!nextCursor && !stacks.isFetching,
-              onPrev: () => setCursors((c) => c.slice(0, -1)),
-              onNext: () => nextCursor && setCursors((c) => [...c, nextCursor]),
-            }
-          : undefined
-      }
-      empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
+      cursor={pager}
+      noMatch={list.filtered && { title: S.noMatch, onClear: list.reset }}
+      empty={{ title: S.empty, description: S.emptyDesc }}
       toolbar={{
         // 类型代替原来的两个页签，要常驻工具栏：搜索框收窄到 220，1280 宽下两个筛选都不进“更多筛选”
         search: { value: list.q, onChange: list.setQ, placeholder: S.search, width: 220 },

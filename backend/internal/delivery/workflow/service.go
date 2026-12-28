@@ -1211,7 +1211,10 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
-		conn, _ := version.ResolveServiceConnection(pv, svcSpec)
+		conn, ok := version.ServiceConnection(pv, svcSpec)
+		if !ok {
+			return "", nil, fmt.Errorf("版本 %s 的服务 %s 没有声明数据库连接", pv.Version, it.ServiceName)
+		}
 		timeoutSec := svcSpec.DeployTimeoutSeconds
 		if timeoutSec <= 0 {
 			timeoutSec = 300
@@ -2142,7 +2145,7 @@ func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, 
 			}
 		}
 
-		conn, declaredConn := version.ResolveServiceConnection(pv, sv)
+		conn, declaredConn := version.ServiceConnection(pv, sv)
 		for ckIdx, ck := range sv.Checks {
 			stepKey := "verify:" + g.serviceName
 			if len(sv.Checks) > 1 {

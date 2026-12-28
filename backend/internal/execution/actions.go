@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"hiops/internal/httpx"
+	"slices"
 	"strings"
 	"time"
 
@@ -787,10 +788,5 @@ func (s *Service) AbandonTarget(ctx context.Context, envID, runID string, in Res
 }
 
 func isFileCollection(run Run) bool {
-	for _, s := range run.Steps {
-		if s.ExecutorType == OpsCollectType || s.StepKey == "file-collect" {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(run.Steps, func(s Step) bool { return s.ExecutorType == OpsCollectType })
 }

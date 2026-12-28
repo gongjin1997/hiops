@@ -1,11 +1,11 @@
+import type { TemplateParam } from '@/api/schema'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { msg } from '@/i18n'
 import { isApiError } from '@/lib/request/errors'
-import type { TemplateParam } from '../api'
-import { booleanValue, paramKind, previewParameters, withDefault } from '../parameters'
+import { booleanValue, previewParameters, withDefault } from '../parameters'
 import P from '../parameterMessages.json'
 import s from './parameters.module.css'
 import {
@@ -47,7 +47,7 @@ export function ParameterValue({
   onChange,
   error,
 }: ValueProps) {
-  const kind = paramKind(param)
+  const kind = param.type
   if (kind === 'bool') {
     const v = booleanValue(value)
     if (v == null)
@@ -113,7 +113,7 @@ export function ParameterValue({
         onChange={(hosts) => onChange(hosts.join(','))}
       />
     )
-  const Control = param.sensitive || kind === 'secret' ? PasswordInput : Input
+  const Control = param.sensitive ? PasswordInput : Input
   return (
     <Control
       aria-label={label}
@@ -135,7 +135,7 @@ export function ValueHint({
   override?: string
   missing: boolean
 }) {
-  if (missing && paramKind(param) === 'bool') return null
+  if (missing && param.type === 'bool') return null
   return (
     <Hint>
       {override === '' && param.defaultValue
@@ -309,7 +309,7 @@ export function ParameterFields({
   }, [error])
   const replace = (idx: number, row: TemplateParam) =>
     onChange(params.map((p, i) => (i === idx ? row : p)))
-  const changeType = async (p: TemplateParam, i: number, type: string) => {
+  const changeType = async (p: TemplateParam, i: number, type: TemplateParam['type']) => {
     const incompatible =
       p.defaultValue &&
       (type === 'host' || (type === 'bool' && booleanValue(p.defaultValue) == null))
@@ -357,7 +357,7 @@ export function ParameterFields({
           </div>
           {params.map((p, i) => {
             const tag = P.row + ' ' + (i + 1)
-            const kind = paramKind(p)
+            const kind = p.type
             const prefix = `parameters[${i}].`
             const fields = isApiError(error)
               ? error.fieldErrors.filter((f) => f.field.startsWith(prefix))
@@ -381,7 +381,7 @@ export function ParameterFields({
                   value={kind}
                   aria-invalid={status('type') === 'error'}
                   options={kinds.map((value) => ({ value, label: E.types[value] }))}
-                  onChange={(v) => void changeType(p, i, v)}
+                  onChange={(v) => void changeType(p, i, v as TemplateParam['type'])}
                 />
                 <div className="flex flex-wrap items-center gap-2">
                   <ParameterValue

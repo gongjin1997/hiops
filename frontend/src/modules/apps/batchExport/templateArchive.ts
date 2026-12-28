@@ -1,27 +1,10 @@
-import type { DeployTemplate } from '../api'
 import { saveFile } from '@/lib/download'
-import { envApi } from '@/lib/env'
-import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { hasRevision, validVersion } from '../versions/requests'
+import { readTemplateFile, type TemplateFileSource } from '../exportFile'
 
-export type ExportChoice = Pick<DeployTemplate, 'id' | 'name' | 'version'> & { revision: string }
 type ReadResult =
-  { state: 'verified'; bytes: Uint8Array } | { state: 'denied' | 'failed' | 'stale' | 'mismatch' }
+  { state: 'verified'; bytes: Uint8Array } | { state: 'denied' | 'failed' | 'stale' }
 export type ExportState = ReadResult['state'] | 'reading'
-
-export function exportable(row: DeployTemplate): row is DeployTemplate & ExportChoice {
-  return (
-    typeof row.id === 'string' &&
-    !!row.id.trim() &&
-    typeof row.name === 'string' &&
-    row.id !== '.' &&
-    row.id !== '..' &&
-    typeof row.version === 'string' &&
-    validVersion(row.version) &&
-    hasRevision(row.revision)
-  )
-}
 
 // 只保留单层文件名，序号同时避开同名、截短、大小写及规范化后的重名。
 function part(value: string) {
@@ -37,36 +20,18 @@ function part(value: string) {
   )
 }
 
-export function entryName(row: ExportChoice, index: number) {
+export function entryName(row: TemplateFileSource, index: number) {
   return [String(index + 1).padStart(3, '0'), part(row.name), part(row.version)].join('-') + '.json'
 }
 
-export async function readExport(
-  env: string,
-  { id, version, revision }: ExportChoice,
-): Promise<ReadResult> {
+export async function readExport(env: string, source: TemplateFileSource): Promise<ReadResult> {
   try {
-    // 单版导出原始字节直接入包。解析得到的数值不能重新写回文件（例如 64 位 stepId）。
-    const body = await api.get<Blob>(envApi(env, `/deploy/templates/${enc(id)}/export`), {
-      query: { version, revision },
-      responseType: 'blob',
-      expectedStatus: 200,
-    })
-    const bytes = new Uint8Array(await body.arrayBuffer())
-    const file = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes))
-    const row = file?.template
-    if (
-      file?.formatVersion !== 2 ||
-      row?.id !== id ||
-      row.version !== version ||
-      row.revision !== revision
-    )
-      return { state: 'mismatch' }
-    return { state: 'verified', bytes }
+    const file = await readTemplateFile(env, source)
+    return { state: 'verified', bytes: new Uint8Array(await file.arrayBuffer()) }
   } catch (error) {
     if (isApiError(error)) {
       if ([401, 403].includes(error.status)) return { state: 'denied' }
-      if ([404, 409, 412].includes(error.status)) return { state: 'stale' }
+      if (error.status === 404) return { state: 'stale' }
     }
     return { state: 'failed' }
   }

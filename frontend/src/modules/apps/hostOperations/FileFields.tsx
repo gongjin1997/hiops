@@ -1,5 +1,5 @@
+import type { StepInputField, TemplateParam } from '@/api/schema'
 import { useRef } from 'react'
-import type { StepInputField, TemplateParam } from '../api'
 import { changed, fieldError, text, type Config, type Issue } from '../stepInputs'
 import { firstRow, object } from './declarations'
 import { cellIssue, pathField, variable, variables } from './files'

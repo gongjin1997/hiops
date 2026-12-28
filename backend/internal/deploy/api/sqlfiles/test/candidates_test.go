@@ -118,7 +118,7 @@ func TestSQLObjectAuthorizationPostgres(t *testing.T) {
 		t.Helper()
 		request(t, who, "GET", base(h)+candidates, nil, 403, nil, nil)
 		request(t, who, "POST", base(h)+"/templates", template(sourcePrefix+sampleKey), 403, nil, nil)
-		request(t, who, "POST", base(h)+"/templates/import", document{"template": template(sourcePrefix + sampleKey)}, 403, nil, nil)
+		request(t, who, "POST", base(h)+"/templates/import", document{"formatVersion": 1, "template": template(sourcePrefix + sampleKey)}, 403, nil, nil)
 	}
 	deny(f.admin)
 	request(t, f.admin, "PUT", f.role, document{"level": "read"}, 200, nil, nil)

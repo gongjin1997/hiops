@@ -139,7 +139,7 @@ func TestStackSourcesPrecedencePostgres(t *testing.T) {
 	label(t, h, "L2", "二组")
 	item(t, h, "r1", "L1", "region", "string", "east")
 	item(t, h, "r2", "L2", "region", "string", "west")
-	item(t, h, "node", "L1", "nodes", "hosts", `["node1","node2"]`)
+	item(t, h, "node", "L1", "nodes", "hosts", `[{"hostName":"node1"},{"hostName":"node2"}]`)
 	item(t, h, "skip", "L1", "unrelated", "string", "private-marker")
 	global(t, h, "region", "global", "0")
 	global(t, h, "enabled", "false", "0")
@@ -228,14 +228,6 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	protected.ManualKeys = []string{"hidden"}
 	expect(t, read(t, h, protected), "hidden", "conflict", "")
 	t.Log("evidence sensitive and encrypted fields, ownership aliases, malformed globals and sensitive template defaults unavailable without substitution")
-}
-
-func TestStackSourcesLegacyProtection(t *testing.T) {
-	doc := obj{"stepParams": []any{obj{"name": "old", "sensitive": true}}, "declaredVars": []any{obj{"varName": "other", "encrypted": true}}, "parameters": []any{obj{"key": "safe", "sensitive": false}, obj{"key": "unknown", "sensitive": nil}}}
-	denied := stackparams.ProtectedKeys(doc)
-	if len(denied) != 3 || !denied["old"] || !denied["other"] || !denied["unknown"] {
-		t.Fatal("lost protection")
-	}
 }
 
 func TestStackSourcesSnapshotPostgres(t *testing.T) {

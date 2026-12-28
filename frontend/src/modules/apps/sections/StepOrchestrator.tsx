@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@/lib/router'
 import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { msg } from '@/i18n'
-import type { ComponentRecord } from '@/api/schema'
+import type { TemplateParam } from '@/api/schema'
 import { usePermissions } from '@/lib/auth'
 import { labelOf } from '@/lib/status'
 import type { FieldError } from '@/lib/request/errors'
@@ -17,21 +17,16 @@ import type { ApiStepState } from '../apiStep/useApiStep'
 import L from '../apiStep/messages.json'
 import { ConfigUpdateFields } from './ConfigUpdateFields'
 import Q from '../configMessages.json'
-import { CommonPanel } from '../commonStep/Panel'
-import { common } from '../commonStep/plan'
-import G from '../commonStep/messages.json'
-import { fixPath, hostAction, initialConfig, unique } from '../hostOperations/declarations'
+import { fixPath, hostAction, initialConfig, stepType } from '../hostOperations/declarations'
 import { HostActionNotice } from '../hostOperations/RegistrationGuidance'
 import { group } from '../hostOperations/validate'
 import O from '../hostOperations/messages.json'
 import { StepLibrary } from './StepLibrary'
-import { custom } from '../legacySteps/model'
-import W from '../legacySteps/messages.json'
 import { StepFields } from './StepFields'
-import { declaredFields, editableType, fieldError, fieldPath } from '../stepInputs'
+import { fieldError, fieldPath } from '../stepInputs'
 import M from '../stepMessages.json'
 import { ComponentPicker } from './ComponentPicker'
-import { useStepTypes, type TemplateParam, type TemplateStep } from '../api'
+import { useStepTypes, type TemplateStep } from '../api'
 import { moveItem } from '../util'
 import s from '../apps.module.css'
 import {
@@ -66,9 +61,7 @@ export interface StepOrchestratorProps {
   onChange: (next: TemplateStep[]) => void
   readOnly?: boolean
   allowInsertComponent?: boolean
-  onConvert?: (next: TemplateStep[]) => void
   errors?: FieldError[]
-  reserved?: string[]
 }
 
 export function StepOrchestrator({
@@ -81,9 +74,7 @@ export function StepOrchestrator({
   onChange,
   readOnly,
   allowInsertComponent = true,
-  onConvert,
   errors = [],
-  reserved = [],
 }: StepOrchestratorProps) {
   const [selectedIdx, setSelectedIdx] = useState<number>()
   const [compOpen, setCompOpen] = useState(false)
@@ -98,16 +89,10 @@ export function StepOrchestrator({
   const state = configState ?? fallback
   const apiReady = apiState && !apiState.problem
   const protectedStep = (st: TemplateStep) =>
-    custom(st) ||
-    common(st) ||
-    state.protectedStep(st) ||
-    (st.type === SEND && (!apiState || !!apiState.guard(st)))
+    state.protectedStep(st) || (st.type === SEND && (!apiState || !!apiState.guard(st)))
   const panel = useRef<HTMLDivElement>(null)
   const canInsert =
     allowInsertComponent && !readOnly && !perms.error && perms.has('deploy.template:write')
-  const guidePerms = perms.error
-    ? []
-    : ['ops.record:read', 'ops.script:write', 'node.agent:read'].filter((p) => perms.has(p))
 
   const typeLabelMap = useMemo(() => {
     const m = new Map<string, string>()
@@ -119,10 +104,10 @@ export function StepOrchestrator({
   const unmet = useMemo(() => {
     const m = new Map<string, { reason: string; fixPath?: string }>()
     for (const d of reliable ?? [])
-      if (!d.deprecated && d.available === false)
-        m.set(d.type, { reason: d.unavailableReason || S.unmetDefault, fixPath: fixPath(env, d) })
+      if (!d.available)
+        m.set(d.type, { reason: d.unavailableReason || S.unmetDefault, fixPath: fixPath(d) })
     return m
-  }, [reliable, env])
+  }, [reliable])
 
   const activeIdx = steps.length === 0 ? -1 : Math.min(selectedIdx ?? 0, steps.length - 1)
   const activeStep = activeIdx >= 0 ? steps[activeIdx] : undefined
@@ -134,10 +119,10 @@ export function StepOrchestrator({
   })
 
   const addStep = (type: string, displayName: string) => {
-    if (readOnly || type === 'common' || (hostAction(type) && !unique(registry, type))) return
+    if (readOnly) return
     let nextNum = steps.length + 1
     let key = `step-${nextNum}`
-    const used = new Set([...reserved, ...steps.map((x) => x.key)])
+    const used = new Set(steps.map((x) => x.key))
     while (used.has(key)) key = `step-${++nextNum}`
     const created: TemplateStep = {
       key,
@@ -154,9 +139,8 @@ export function StepOrchestrator({
     setSelectedIdx(position)
   }
 
-  const insertComponent = (comp: ComponentRecord, added: TemplateStep[]) => {
-    if (!canInsert || added.some((st) => common(st) || custom(st) || reserved.includes(st.key)))
-      return
+  const insertComponent = (comp: { name: string }, added: TemplateStep[]) => {
+    if (!canInsert) return
     onChange([...steps.slice(0, position), ...added, ...steps.slice(position)])
     setSelectedIdx(position + added.length - 1)
     setCompOpen(false)
@@ -165,7 +149,7 @@ export function StepOrchestrator({
 
   const keyReferenced = activeStep && steps.some((st) => st.dependsOn?.includes(activeStep.key))
   const updateActive = (patch: Partial<TemplateStep>) => {
-    if (activeIdx < 0 || readOnly || (activeStep && custom(activeStep))) return
+    if (activeIdx < 0 || readOnly) return
     const next = steps.map((st, i) => (i === activeIdx ? { ...st, ...patch } : st))
     onChange(next)
   }
@@ -193,10 +177,7 @@ export function StepOrchestrator({
     const term = search.trim().toLowerCase()
     const list = (reliable ?? []).filter(
       (d) =>
-        d.type !== 'common' &&
-        declaredFields(d) !== undefined &&
-        (!hostAction(d.type) ||
-          (unique(registry, d.type) && (allowInsertComponent || d.type !== 'addUser'))) &&
+        (allowInsertComponent || d.type !== 'addUser') &&
         (d.type !== UPDATE || state.enabled) &&
         (d.type !== SEND || apiReady) &&
         [d.displayName, d.type].some((v) => v?.toLowerCase().includes(term)),
@@ -214,16 +195,14 @@ export function StepOrchestrator({
     const reasonOf = (d: (typeof list)[number]) => d.unavailableReason || S.unmetDefault
     const tally = new Map<string, number>()
     for (const d of list)
-      if (d.available === false && d.type !== 'sqlTool')
+      if (!d.available && d.type !== 'sqlTool')
         tally.set(reasonOf(d), (tally.get(reasonOf(d)) ?? 0) + 1)
     const shared = new Set([...tally].filter(([, n]) => n > 1).map(([r]) => r))
     const notes = [...shared].map((reason) => ({
       reason,
       href: list
         .map((d) =>
-          d.available === false && d.type !== 'sqlTool' && reasonOf(d) === reason
-            ? fixPath(env, d)
-            : undefined,
+          !d.available && d.type !== 'sqlTool' && reasonOf(d) === reason ? fixPath(d) : undefined,
         )
         .find(Boolean),
     }))
@@ -242,8 +221,8 @@ export function StepOrchestrator({
         label: group(items[0].type) ?? labelOf(S.categories, cat, 'apps.stepCategory'),
         children: items.map((d) => {
           const name = d.displayName || d.type
-          const href = fixPath(env, d)
-          const available = d.available !== false
+          const href = fixPath(d)
+          const available = d.available
           return {
             key: d.type,
             onClick: () => {
@@ -301,19 +280,15 @@ export function StepOrchestrator({
     search,
     position,
     allowInsertComponent,
-    env,
     readOnly,
   ])
 
   const otherStepOpts = steps
     .slice(0, activeIdx)
-    .map((st, i) => ({ value: st.key || `step-${i + 1}`, label: `${st.name} (${st.key})` }))
+    .map((st) => ({ value: st.key, label: `${st.name} (${st.key})` }))
 
-  const descriptor = stepTypes.data?.find((d) => d.type === activeStep?.type)
-  const fields =
-    activeStep && hostAction(activeStep.type)
-      ? unique(registry, activeStep.type)?.inputFields
-      : declaredFields(descriptor)
+  const descriptor = activeStep && stepType(registry, activeStep.type)
+  const fields = descriptor && (descriptor.inputFields ?? [])
   const activeIssues = issues.filter((issue) => issue.index === activeIdx)
   const apiActive = activeStep?.type === SEND
   const configActive = activeStep?.type === UPDATE
@@ -490,31 +465,13 @@ export function StepOrchestrator({
                         {issues.find((issue) => issue.index === idx)?.message}
                       </div>
                     )}
-                    {custom(st) ? (
-                      <div className="text-13 text-destructive">
-                        {W.title} · {W.read}
-                      </div>
-                    ) : common(st) ? (
-                      <div className="text-13 text-destructive">
-                        {G.title} · {G.retired}
-                      </div>
-                    ) : (
-                      <div className="text-13 text-muted-foreground">
-                        {typeLabelMap.get(st.type) ?? st.type}
-                      </div>
+                    <div className="text-13 text-muted-foreground">
+                      {typeLabelMap.get(st.type) ?? st.type}
+                    </div>
+                    {registry && !stepType(registry, st.type) && (
+                      <div className="text-13 text-destructive">{O.missing}</div>
                     )}
-                    {!common(st) &&
-                    (!editableType(st.type) ||
-                      registry?.some((d) => d.type === st.type && d.deprecated)) ? (
-                      <div className="text-13 text-destructive">{O.retired}</div>
-                    ) : (
-                      hostAction(st.type) &&
-                      registry &&
-                      !unique(registry, st.type) && (
-                        <div className="text-13 text-destructive">{O.missing}</div>
-                      )
-                    )}
-                    {!custom(st) && unmet.has(st.type) && (
+                    {unmet.has(st.type) && (
                       <div className={s.stepWarn}>
                         <TriangleAlert size={12} aria-hidden />
                         <span>{unmet.get(st.type)?.reason}</span>
@@ -528,7 +485,7 @@ export function StepOrchestrator({
                       variant="ghost"
                       size="icon-xs"
                       aria-label={S.moveUp}
-                      disabled={idx === 0 || common(steps[idx - 1]) || custom(steps[idx - 1])}
+                      disabled={idx === 0}
                       onClick={(e) => {
                         e.stopPropagation()
                         onChange(moveItem(steps, idx, idx - 1))
@@ -541,9 +498,7 @@ export function StepOrchestrator({
                       variant="ghost"
                       size="icon-xs"
                       aria-label={S.moveDown}
-                      disabled={
-                        idx === steps.length - 1 || common(steps[idx + 1]) || custom(steps[idx + 1])
-                      }
+                      disabled={idx === steps.length - 1}
                       onClick={(e) => {
                         e.stopPropagation()
                         onChange(moveItem(steps, idx, idx + 1))
@@ -592,30 +547,6 @@ export function StepOrchestrator({
 
           {!activeStep ? (
             <EmptyState title={S.selectTip} />
-          ) : custom(activeStep) ? (
-            <div className={s.stepPanel}>
-              <SectionTitle>{activeStep.name}</SectionTitle>
-              <Notice type="warning" title={W.title}>
-                {W.warning}
-              </Notice>
-            </div>
-          ) : common(activeStep) ? (
-            <CommonPanel
-              key={JSON.stringify([env, activeIdx, !!onConvert, canInsert])}
-              steps={steps}
-              index={activeIdx}
-              params={params}
-              registry={stepTypes.isError ? undefined : stepTypes.data}
-              apply={
-                canInsert && onConvert
-                  ? (next) => {
-                      onConvert(next)
-                      setSelectedIdx(activeIdx)
-                      void toast.success(G.draft)
-                    }
-                  : undefined
-              }
-            />
           ) : (
             <div ref={panel} className={s.stepPanel}>
               <SectionTitle
@@ -626,9 +557,7 @@ export function StepOrchestrator({
               {hostActive &&
                 fields &&
                 (activeStep.type === 'sedProfile' || activeStep.type === 'uncompress') &&
-                descriptor?.description?.includes('/usr/bin/python3') && (
-                  <Hint>{descriptor.description.trim()}</Hint>
-                )}
+                descriptor?.description && <Hint>{descriptor.description}</Hint>}
               {unmet.has(activeStep.type) && (
                 <Notice
                   type="warning"
@@ -642,12 +571,11 @@ export function StepOrchestrator({
                   {activeStep.type === 'sqlTool' ? M.sqlSave : S.unmetBody}
                 </Notice>
               )}
-              {activeStep.type === 'sqlTool' &&
-                reliable &&
-                descriptor?.available === true &&
-                !descriptor.deprecated && <Hint>{M.sqlExisting}</Hint>}
+              {activeStep.type === 'sqlTool' && reliable && descriptor?.available && (
+                <Hint>{M.sqlExisting}</Hint>
+              )}
               {hostActive && fields && !unmet.has(activeStep.type) && (
-                <HostActionNotice env={env} permissions={guidePerms} body={O.agent} />
+                <HostActionNotice env={env} body={O.agent} />
               )}
               <Checkbox
                 checked={!!activeStep.disable}
@@ -718,14 +646,8 @@ export function StepOrchestrator({
                 >
                   {readOnly ? L.readonly : apiState?.guard(activeStep) || L.unsupported}
                 </Notice>
-              ) : configActive && !fields ? (
-                <Notice type="warning">{Q.unavailable}</Notice>
-              ) : !fields && hostAction(activeStep.type) ? (
-                <Notice type="warning">{O.missing}</Notice>
               ) : !fields ? (
-                <Notice type="warning">
-                  {descriptor || editableType(activeStep.type) ? M.missing : M.unsupported}
-                </Notice>
+                <Notice type="warning">{O.missing}</Notice>
               ) : (
                 fields.length > 0 && (
                   <>
@@ -760,6 +682,7 @@ export function StepOrchestrator({
                         ])}
                         env={env}
                         step={activeStep}
+                        component={!allowInsertComponent}
                         addHostParam={locked ? undefined : addHostParam}
                         params={params}
                         config={activeStep.config ?? {}}

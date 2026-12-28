@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"hiops/internal/httpx"
 )
@@ -143,23 +145,10 @@ type CheckValidationError struct {
 
 func (e *CheckValidationError) Error() string { return e.Message }
 
-// NormalizeAndValidateCheck applies defaults and validates a CheckDefinition.
-// If the check target is incomplete and allowPending is true (or status is explicitly
-// pending_config), Status is set to CheckStatusPendingConfig instead of failing.
-func NormalizeAndValidateCheck(def *CheckDefinition, allowPending bool) error {
-	if def == nil {
-		return &CheckValidationError{Message: "检查定义不能为空"}
-	}
-	fields := normalizeCheckFields(def, allowPending)
-	if fields.Any() {
-		return &CheckValidationError{Message: fields.List()[0].Message}
-	}
-	return nil
-}
-
-// Shared rules produce all field errors; non-HTTP callers retain the first
-// domain message and the same defaults used by definition writes.
-func normalizeCheckFields(def *CheckDefinition, allowPending bool) *httpx.FieldErrors {
+// ValidateCheck applies defaults and lists every problem. An incomplete target
+// is accepted with allowPending or status pending_config, and the status becomes
+// pending_config.
+func ValidateCheck(def *CheckDefinition, allowPending bool) *httpx.FieldErrors {
 	var fe httpx.FieldErrors
 	def.Name = strings.TrimSpace(def.Name)
 	if def.Name == "" || len([]rune(def.Name)) > 128 {
@@ -275,6 +264,7 @@ func pendingConfigReason(checkType string) string {
 }
 
 func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErrors) (missing []string) {
+	checkHeaders(cfg.Headers, fe)
 	switch checkType {
 	case CheckTypeHTTP:
 		cfg.Method = strings.ToUpper(strings.TrimSpace(cfg.Method))
@@ -285,6 +275,9 @@ func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErr
 		case http.MethodGet, http.MethodHead, http.MethodPost:
 		default:
 			fe.Add("config.method", "HTTP 检查方法仅支持 GET、HEAD、POST")
+		}
+		if cfg.Method == http.MethodHead && cfg.ExpectBodyContains != "" {
+			fe.Add("config.expectBodyContains", "HEAD 请求没有响应正文，请改用 GET 或清空这一项")
 		}
 		minSet, maxSet := cfg.ExpectStatusMin != 0, cfg.ExpectStatusMax != 0
 		if !minSet && !maxSet {
@@ -303,26 +296,28 @@ func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErr
 		if (maxSet && badMax) || reversed {
 			fe.Add("config.expectStatusMax", rangeMessage)
 		}
+		if len(cfg.ExpectBodyContains) > 1024 {
+			fe.Add("config.expectBodyContains", "正文匹配文本最多 1024 字节")
+		}
 		cfg.URL = strings.TrimSpace(cfg.URL)
 		if cfg.URL == "" {
 			return []string{"config.url"}
 		}
 		u, parseErr := url.Parse(cfg.URL)
-		if parseErr != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || strings.TrimSpace(u.Hostname()) == "" {
-			fe.Add("config.url", "HTTP 检查 URL 须为合法的 http 或 https 地址")
+		if parseErr != nil || (strings.ToLower(u.Scheme) != "http" && strings.ToLower(u.Scheme) != "https") || strings.TrimSpace(u.Hostname()) == "" || len(cfg.URL) > 2048 {
+			fe.Add("config.url", "HTTP 检查 URL 须为合法的 http 或 https 地址，最多 2048 字节")
 		}
 		return nil
 	case CheckTypeTCP:
 		cfg.Host = strings.TrimSpace(cfg.Host)
 		if cfg.Host == "" {
-			// A target without a host is incomplete, including migrated rules.
 			missing = append(missing, "config.host")
-		} else if strings.ContainsAny(cfg.Host, " \t\r\n/") {
+		} else if strings.ContainsAny(cfg.Host, " \t\r\n/") || len(cfg.Host) > 255 {
 			fe.Add("config.host", "TCP 检查主机地址格式不合法")
 		}
 		if cfg.Port == 0 {
 			missing = append(missing, "config.port")
-		} else if cfg.Host != "" && (cfg.Port < 1 || cfg.Port > 65535) {
+		} else if cfg.Port < 1 || cfg.Port > 65535 {
 			fe.Add("config.port", "TCP 端口须在 1 至 65535 之间")
 		}
 		return missing
@@ -335,6 +330,12 @@ func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErr
 		}
 		if cfg.MinInstances < 1 || cfg.MinInstances > 1000 {
 			fe.Add("config.minInstances", "最少进程实例数须在 1 至 1000 之间")
+		}
+		if len(cfg.ProcessName) > 256 {
+			fe.Add("config.processName", "进程名最多 256 字节")
+		}
+		if len(cfg.ProcessPattern) > 512 {
+			fe.Add("config.processPattern", "进程匹配规则最多 512 字节")
 		}
 		if cfg.ProcessName == "" && cfg.ProcessPattern == "" {
 			return []string{"config.processName", "config.processPattern"}
@@ -357,6 +358,8 @@ func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErr
 		if cfg.ExpectExitCode == nil {
 			zero := 0
 			cfg.ExpectExitCode = &zero
+		} else if *cfg.ExpectExitCode < 0 || *cfg.ExpectExitCode > 255 {
+			fe.Add("config.expectExitCode", "期望退出码须在 0 至 255 之间")
 		}
 		if cfg.ScriptID == "" && cfg.ScriptName == "" && cfg.ScriptDigest == "" {
 			return []string{"config.scriptId", "config.scriptName", "config.scriptDigest"}
@@ -364,6 +367,21 @@ func normalizeCheckConfig(checkType string, cfg *CheckConfig, fe *httpx.FieldErr
 		return nil
 	}
 	return nil
+}
+
+var headerName = regexp.MustCompile("^[!#$%&'*+.^_`|~a-zA-Z0-9-]+$")
+
+func checkHeaders(headers map[string]string, fe *httpx.FieldErrors) {
+	if len(headers) > 32 {
+		fe.Add("config.headers", "请求头最多 32 项")
+		return
+	}
+	for name, value := range headers {
+		if !headerName.MatchString(name) || strings.ContainsFunc(value, unicode.IsControl) {
+			fe.Add("config.headers", "请求头的名称无效，或值里有换行等控制字符")
+			return
+		}
+	}
 }
 
 // IsPendingConfig reports whether the check definition requires configuration before running.

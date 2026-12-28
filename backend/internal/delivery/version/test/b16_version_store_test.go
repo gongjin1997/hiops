@@ -47,6 +47,9 @@ func writeB16Fixture(t *testing.T, kitRoot, subDir string, manifest map[string]a
 	return filepath.ToSlash(filepath.Join(subDir, "manifest-v2.json"))
 }
 
+// sqlConnections is the database that the SQL services of the manifests here use.
+var sqlConnections = []version.ConnectionSpec{{Name: "db", Type: "postgres", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}}
+
 // TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres verifies B16:
 //  1. Duplicate import of an existing version fails BEFORE copying anything and never alters the first version's artifact SHA-256;
 //  2. Fault injection when copying the 2nd artifact cleans up both the 'importing' DB row and the .staging directory;
@@ -82,6 +85,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 
 	relV1 := writeB16Fixture(t, h.KitRoot, "b16/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b16-prod",
 		"name":          "原子引入测试产品",
 		"version":       "1.0.0",
@@ -90,7 +94,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			{"id": "a2", "type": "package", "name": "app2.conf", "service_name": "app-svc", "version": "1.0.0", "path": "/app2.conf", "checksum_sha256": sha256Hex(art2), "size": len(art2)},
 		},
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-prod", "tier": "M1", "deployMode": "template", "sqlFile": "/db/init.sql", "sqlRollbackFile": "/db/rollback.sql", "sqlVersion": "b16-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-prod", "tier": "M1", "deployMode": "template", "sqlFile": "/db/init.sql", "connection": "db", "sqlRollbackFile": "/db/rollback.sql", "sqlVersion": "b16-1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "app-svc", "app": "b16-prod", "tier": "M2", "deployMode": "release", "artifactRefs": []string{"a1", "a2"}, "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			{"name": "web-k8s", "app": "b16-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
@@ -246,11 +250,12 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	// 4. Missing SQL file path fails import!
 	relBadSQL := writeB16Fixture(t, h.KitRoot, "b16/bad-sql", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b16-badsql",
 		"name":          "缺失SQL测试",
 		"version":       "1.0.0",
 		"services": []map[string]any{
-			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "deployMode": "template", "sqlFile": "/does-not-exist.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
+			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "deployMode": "template", "sqlFile": "/does-not-exist.sql", "connection": "db", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 	}, map[string]string{})
 	badSQLResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relBadSQL}, nil)

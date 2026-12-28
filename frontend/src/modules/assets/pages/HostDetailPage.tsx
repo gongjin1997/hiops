@@ -23,7 +23,7 @@ import { normalizeEnvClass, envHref, useCurrentEnvironment, useRequiredEnvId } f
 import { usePageCrumbs } from '@/lib/page/meta'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { Navigate, useParams } from '@/lib/router'
+import { useParams } from '@/lib/router'
 import { useHost, useMasterData, useTopology } from '../api'
 import { useHostWriteAccess } from '../hostForms'
 import M from '../hostMessages.json'
@@ -77,8 +77,6 @@ function HostDetail({ env, id }: { env: string; id: string }) {
     [topology.data, host?.topologyNodeId],
   )
 
-  // 接入信息并进了概览，旧地址带过去
-  if (section === 'channels') return <Navigate to={`${base}/overview`} replace />
   if (!known) return <NotFound />
   if (query.isLoading)
     return (

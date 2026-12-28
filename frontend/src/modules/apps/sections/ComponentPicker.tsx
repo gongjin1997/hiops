@@ -1,6 +1,6 @@
+import type { ComponentRecord } from '@/api/schema'
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import type { ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
@@ -45,12 +45,7 @@ export function ComponentPicker(props: Props) {
   useLayoutEffect(() => () => pending.current?.abort(), [env])
 
   const choose = async (row: ComponentRecord) => {
-    if (
-      pending.current ||
-      stale ||
-      (inserting && (!row.insertable || row.disabled || row.readOnly))
-    )
-      return
+    if (pending.current || stale) return
     const controller = new AbortController()
     pending.current = controller
     setBusy(row.id)
@@ -63,32 +58,9 @@ export function ComponentPicker(props: Props) {
       }
       const { steps } = await expandComponent(env, row, controller.signal)
       if (controller.signal.aborted) return
-      // 整组接收本次展开分配的键，绝不取列表里的旧键作替代。
-      const part = new Set<string>()
-      const taken = new Set(props.steps.map((st, i) => st.key || `step-${i + 1}`))
-      if (
-        !steps.length ||
-        steps.length !== row.stepCount ||
-        !steps.every((st): st is TemplateStep => {
-          const source = st.sourceComponent
-          if (
-            !st.key ||
-            !st.type ||
-            part.has(st.key) ||
-            taken.has(st.key) ||
-            source?.id !== row.id ||
-            source.revision !== row.revision ||
-            source.name !== row.name ||
-            (source.code ?? '') !== (row.code ?? '') ||
-            st.dependsOn?.some((k) => !part.has(k))
-          )
-            return false
-          part.add(st.key)
-          return true
-        })
-      ) {
-        throw new Error(C.invalid)
-      }
+      // 服务端给每个步骤分配了键。和模板里已有的键重复时不能插入。
+      const taken = new Set(props.steps.map((st) => st.key))
+      if (!steps.length || steps.some((st) => taken.has(st.key))) throw new Error(C.invalid)
       props.insert(row, steps)
     } catch (err) {
       if (controller.signal.aborted) return
@@ -200,18 +172,14 @@ export function ComponentPicker(props: Props) {
                   {C.count(item.stepCount)}
                 </div>
                 <span className="text-13 text-muted-foreground">
-                  {item.disabledReason || item.steps.map((st) => st.name || st.type).join(' → ')}
+                  {item.steps.map((st) => st.name).join(' → ')}
                 </span>
               </div>
               <Button
                 variant="outline"
                 size="sm"
                 loading={busy === item.id}
-                disabled={
-                  !!busy ||
-                  stale ||
-                  (inserting && (!item.insertable || item.disabled || item.readOnly))
-                }
+                disabled={!!busy || stale}
                 onClick={() => void choose(item)}
               >
                 {inserting ? C.insert : msg.common.export}

@@ -145,6 +145,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	sqlBody := "SELECT pg_sleep(30);\n"
 	rel := writeManifestFixture(t, h.KitRoot, "b07/1.0.0", map[string]any{
 		"formatVersion": 2,
+		"connections":   sqlConnections,
 		"product":       "b07-prod",
 		"name":          "异步执行测试产品",
 		"version":       "1.0.0",
@@ -154,7 +155,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 		}},
 		"services": []map[string]any{{
 			"name": "db-sleep", "app": "b07-prod", "tier": "M1", "deployMode": "template",
-			"artifactRefs": []string{"sql1"}, "sqlFile": "/sleep.sql", "sqlVersion": "1.0.0",
+			"artifactRefs": []string{"sql1"}, "sqlFile": "/sleep.sql", "connection": "db", "sqlVersion": "1.0.0",
 			"defaultReplicas": 1, "deployTimeoutSeconds": 120,
 		}},
 	}, map[string]string{"/sleep.sql": sqlBody})

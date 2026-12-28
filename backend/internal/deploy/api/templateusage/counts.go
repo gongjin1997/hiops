@@ -1,77 +1,40 @@
-// Package templateusage projects stack bindings for the current template page.
+// Package templateusage answers who uses and who edited a deployment template.
 package templateusage
 
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
-	"errors"
-	"strings"
+
+	"github.com/lib/pq"
 )
 
-// Match the version page's templateScope.owns and templateDoc.matches at
-// both levels. Old documents may omit scope fields. Every supplied alias
-// must agree, including when a member itself has no scope fields.
-// JSONB comparisons distinguish a string ID/version from a JSON number.
-// The left join emits an explicit zero only for a known page entry.
-const stackCounts = `WITH bindings AS (
- SELECT s.id AS stack_id, b.doc->'templateId' AS template_id, b.doc->'templateVersion' AS version
- FROM deploy_stacks s
- CROSS JOIN LATERAL (
-   SELECT s.payload
-   UNION ALL
-   SELECT value FROM jsonb_array_elements(
-     CASE WHEN jsonb_typeof(s.payload->'members')='array' THEN s.payload->'members' ELSE '[]'::jsonb END)
- ) b(doc)
- WHERE s.family='dp_stack_v1'
- AND coalesce(s.payload->'id','null'::jsonb) IN ('null','""',to_jsonb(s.id))
- AND NOT EXISTS (
-   SELECT 1 FROM (VALUES ('appId',$2::text),('appid',$2),('envId',$3::text),
-                        ('environmentId',$3),('projectId',$3)) owner(k,expected)
-   WHERE coalesce(s.payload->k,'null'::jsonb) NOT IN ('null','""',to_jsonb(expected))
-      OR coalesce(b.doc->k,'null'::jsonb) NOT IN ('null','""',to_jsonb(expected))
- )
-)
-SELECT p.key,count(DISTINCT b.stack_id)
-FROM jsonb_each_text($1::jsonb) p LEFT JOIN bindings b
- ON b.template_id=to_jsonb(p.key) AND b.version=to_jsonb(p.value)
-GROUP BY p.key`
+// Version names one version of one template.
+type Version struct{ TemplateID, Version string }
 
-// StackCounts returns one count per template ID at its requested version.
-// Repeated member and root references to the same stack count only once.
-func StackCounts(ctx context.Context, tx *sql.Tx, env, app string, current map[string]string) (map[string]int64, error) {
-	counts := make(map[string]int64, len(current))
-	if len(current) == 0 {
+// StackCounts counts the stacks started from each version of the templates,
+// directly or as a member of a run group. A stack counts once per version.
+func StackCounts(ctx context.Context, tx *sql.Tx, ids []string) (map[Version]int64, error) {
+	counts := map[Version]int64{}
+	if len(ids) == 0 {
 		return counts, nil
 	}
-	if strings.TrimSpace(env) == "" || strings.TrimSpace(app) == "" {
-		return nil, errors.New("缺少模板范围")
-	}
-	pairs, err := json.Marshal(current)
-	if err != nil {
-		return nil, err
-	}
-	rows, err := tx.QueryContext(ctx, stackCounts, string(pairs), app, env)
+	rows, err := tx.QueryContext(ctx, `SELECT template_id,version,count(*) FROM (
+  SELECT id,template_id,template_version AS version FROM deploy_stacks WHERE template_id=ANY($1::text[])
+  UNION
+  SELECT s.id,m->>'templateId',m->>'templateVersion' FROM deploy_stacks s CROSS JOIN LATERAL jsonb_array_elements(s.members) m
+   WHERE m->>'templateId'=ANY($1::text[])
+ ) used GROUP BY template_id,version`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var id string
-		var count int64
-		if err := rows.Scan(&id, &count); err != nil {
+		var v Version
+		var n int64
+		if err := rows.Scan(&v.TemplateID, &v.Version, &n); err != nil {
 			return nil, err
 		}
-		if _, ok := current[id]; !ok || count < 0 {
-			return nil, errors.New("模板引用无效")
-		}
-		counts[id] = count
+		counts[v] = n
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(counts) != len(current) {
-		return nil, errors.New("模板引用信息不完整")
-	}
-	return counts, nil
+	return counts, rows.Err()
 }

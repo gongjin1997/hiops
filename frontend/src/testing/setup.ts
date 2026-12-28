@@ -24,6 +24,12 @@ if (typeof window !== 'undefined' && !window.matchMedia) {
     }) as unknown as MediaQueryList
 }
 
+// Response 是 Node 的，给出的 Blob 不是 jsdom 的那一种，页面认不出来；换成 jsdom 的
+Response.prototype.blob = async function (this: Response) {
+  const type = this.headers.get('Content-Type') ?? ''
+  return new Blob([new Uint8Array(await this.arrayBuffer())], { type })
+}
+
 // jsdom 没有的指针和滚动接口，Radix 的菜单、下拉、弹层要用
 if (typeof window !== 'undefined') {
   if (!('PointerEvent' in window)) {

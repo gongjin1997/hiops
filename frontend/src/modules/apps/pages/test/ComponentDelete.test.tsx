@@ -1,5 +1,5 @@
 // 删除组件（页面设计「组件模板」，决策 D61）：删除收在“更多”里；确认框写明已插入模板不受影响、组件记录保留；
-// 请求带列表读到的修订，失败原因留在确认框里，成功后提示并离开列表；只读成员和只读组件没有删除。
+// 请求带列表读到的修订，失败原因留在确认框里，成功后提示并离开列表；只读成员没有删除。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -13,16 +13,14 @@ import { ConfirmProvider } from '@/kit'
 import { Component } from '../../routes'
 
 const C = msg.apps.components
-const component = (id: string, name: string, code: string, revision: number, readOnly = false) => ({
+const component = (id: string, name: string, code: string, revision: number) => ({
   id,
   name,
   code,
   revision,
-  readOnly,
   stepCount: 2,
   category: 'local',
   disabled: false,
-  insertable: true,
   steps: [],
   updatedBy: 'tester',
   updatedAt: '2026-12-01T00:00:00Z',
@@ -32,7 +30,6 @@ function mount(opts: { write?: boolean; refuse?: { value: string } } = {}) {
   let items = [
     component('c1', '停止服务', 'stop-svc', 3),
     component('c2', '检查端口', 'check-port', 1),
-    component('c3', '旧组件', 'old', 1, true),
   ]
   const deletes: string[] = []
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
@@ -107,15 +104,10 @@ it('删除收在更多里：确认框写明记录保留，带修订删除；失�
   expect(deletes).toEqual(['/components/c1?revision=3', '/components/c1?revision=3'])
 })
 
-it('只读成员和只读组件都没有删除', async () => {
-  mount()
-  const old = await rowOf('旧组件')
-  expect(old.getByRole('button', { name: msg.common.export })).toBeTruthy()
-  expect(old.queryByRole('button', { name: new RegExp(msg.common.more) })).toBeNull()
-  expect(old.queryByRole('button', { name: C.remove })).toBeNull()
-  cleanup()
+it('只读成员能导出，没有编辑和删除', async () => {
   mount({ write: false })
   const row = await rowOf('停止服务')
-  expect(row.queryByRole('button', { name: C.remove })).toBeNull()
+  expect(row.getByRole('button', { name: msg.common.export })).toBeTruthy()
+  expect(row.queryByRole('button', { name: msg.common.edit })).toBeNull()
   expect(row.queryByRole('button', { name: new RegExp(msg.common.more) })).toBeNull()
 })

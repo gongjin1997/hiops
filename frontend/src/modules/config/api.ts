@@ -5,7 +5,12 @@ import { msg } from '@/i18n'
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
-import type { EnvironmentSettings, ManifestPreview, ManifestPreviewRequest } from '@/api/schema'
+import type {
+  EnvironmentSettings,
+  ManifestRevision,
+  SaveManifestRevisionRequest,
+} from '@/api/schema'
+import { manifestPath } from '@/domain/Manifests/requests'
 import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
@@ -66,9 +71,6 @@ export const configKeys = {
   history: (env: string, id: string) => [env, 'config', 'items', id, 'history'] as const,
   files: (env: string) => [env, 'config', 'files'] as const,
   fileHistory: (env: string, id: string) => [env, 'config', 'files', id, 'versions'] as const,
-  manifests: (env: string) => [env, 'config', 'k8s-manifests'] as const,
-  manifestRevs: (env: string, service: string) =>
-    [env, 'config', 'k8s-manifests', service] as const,
   settings: (env: string) => [env, 'config', 'settings'] as const,
   masterData: (env: string) => [env, 'config', 'master-data'] as const,
   dictionary: (env: string, ns: string) => [env, 'config', 'dictionaries', ns] as const,
@@ -154,86 +156,13 @@ export const fileApi = {
 
 // ---------- 容器清单修订（P5-20 第 4 项 / B24） ----------
 
-export interface K8sManifestRevision {
-  id: string
-  envId: string
-  serviceName: string
-  revision: number
-  status: 'active' | 'pending' | 'superseded' | 'ignored'
-  content: string
-  contentSha256: string
-  sourceKind: string
-  sourceVersionId?: string
-  sourceVersion?: string
-  summary?: string
-  createdBy?: string
-  decidedBy?: string
-  decidedAt?: string | null
-  createdAt: string
-}
-
-export interface EnvK8sManifestSummary {
-  serviceName: string
-  activeRevision?: K8sManifestRevision
-  pendingCount: number
-  latestPending?: K8sManifestRevision
-  totalRevisions: number
-  lastRenderDigest?: string
-}
-
-export function useK8sManifests(env: string, enabled = true) {
-  return useQuery({
-    queryKey: configKeys.manifests(env),
-    queryFn: () => api.get<Listed<EnvK8sManifestSummary>>(envApi(env, '/k8s/manifests')),
-    enabled: !!env && enabled,
-  })
-}
-
-export function useK8sManifestRevisions(env: string, service: string | undefined) {
-  return useQuery({
-    queryKey: configKeys.manifestRevs(env, service ?? ''),
-    queryFn: () =>
-      api.get<Listed<K8sManifestRevision>>(
-        envApi(env, `/k8s/manifests/${enc(service ?? '')}/revisions`),
-      ),
-    enabled: !!env && !!service,
-  })
-}
-
 export const k8sManifestApi = {
-  preview: (env: string, service: string, body: ManifestPreviewRequest, signal: AbortSignal) =>
-    api.post<ManifestPreview>(envApi(env, `/k8s/manifests/${enc(service)}/preview`), body, {
-      signal,
-    }),
-  create: (
-    env: string,
-    service: string,
-    body: { content: string; summary?: string },
-    signal?: AbortSignal,
-  ) =>
-    api.post<K8sManifestRevision>(
-      envApi(env, `/k8s/manifests/${enc(service)}/revisions`),
-      body,
-      signal
-        ? {
-            signal,
-            expectedStatus: 201,
-            get skipAuthRedirect() {
-              return signal.aborted
-            },
-          }
-        : undefined,
-    ),
+  create: (env: string, service: string, body: SaveManifestRevisionRequest) =>
+    api.post<ManifestRevision>(manifestPath(env, service) + '/revisions', body),
   adopt: (env: string, service: string, id: string) =>
-    api.post<K8sManifestRevision>(
-      envApi(env, `/k8s/manifests/${enc(service)}/revisions/${enc(id)}/adopt`),
-      {},
-    ),
+    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/adopt`, {}),
   ignore: (env: string, service: string, id: string) =>
-    api.post<K8sManifestRevision>(
-      envApi(env, `/k8s/manifests/${enc(service)}/revisions/${enc(id)}/ignore`),
-      {},
-    ),
+    api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/ignore`, {}),
 }
 
 // ---------- 基础数据 ----------

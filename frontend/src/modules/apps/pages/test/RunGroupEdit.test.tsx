@@ -165,10 +165,7 @@ const saved = (rest: Record<string, unknown>) => ({
   description: '两个成员',
   expectedRevision: 'r2',
   ...rest,
-  members: [
-    { key: 'one', templateId: 'a', templateVersion: 'v1', dependsOn: [] },
-    { key: 'two', templateId: 'b', templateVersion: 'v2', dependsOn: ['one'] },
-  ],
+  members,
 })
 
 beforeEach(() => {

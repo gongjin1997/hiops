@@ -749,33 +749,16 @@ func snapshotPlanTemplates(proj Project, items []PlanItem, versions map[string]v
 	}
 }
 
-// Imported templates use amVersion or version. A missing or ambiguous
-// document must never inherit a product version or a live template revision.
+// planTemplateVersion reads the version named in a bundled template. Without
+// one the plan shows none; it is never replaced by the product version.
 func planTemplateVersion(raw json.RawMessage) string {
-	var doc map[string]json.RawMessage
+	var doc struct {
+		Version string `json:"version"`
+	}
 	if json.Unmarshal(raw, &doc) != nil {
 		return ""
 	}
-	var result string
-	for _, field := range []string{"amVersion", "version"} {
-		v, ok := doc[field]
-		if !ok {
-			continue
-		}
-		var value string
-		if json.Unmarshal(v, &value) != nil {
-			return ""
-		}
-		value = strings.TrimSpace(value)
-		if value == "" {
-			continue
-		}
-		if result != "" && result != value {
-			return ""
-		}
-		result = value
-	}
-	return result
+	return strings.TrimSpace(doc.Version)
 }
 
 type plannedTarget struct {

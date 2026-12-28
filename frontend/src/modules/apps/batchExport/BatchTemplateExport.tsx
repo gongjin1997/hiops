@@ -1,17 +1,15 @@
 import { useLayoutEffect, useRef, useState, type Key } from 'react'
 
 import { msg } from '@/i18n'
-import { useNavigation } from '@/lib/auth'
-import type { DeployTemplate } from '../api'
+import type { TemplateListRow } from '../api'
+import type { TemplateFileSource } from '../exportFile'
 import V from '../versions/messages.json'
 import M from './batchExportMessages.json'
 import {
   entryName,
-  exportable,
   prepareArchive,
   readExport,
   requestDownload,
-  type ExportChoice,
   type ExportState,
 } from './templateArchive'
 import {
@@ -26,41 +24,32 @@ import {
   StatusDot,
 } from '@/kit'
 
-type TableProps = DataTableProps<DeployTemplate> & { env: string; allowed: boolean }
+type TableProps = DataTableProps<TemplateListRow> & { env: string }
 
-export function TemplateBatchTable({ env, allowed, ...props }: TableProps) {
-  const nav = useNavigation(env)
+export function TemplateBatchTable({ env, ...props }: TableProps) {
   const [ids, setIds] = useState<Key[]>([])
   const [open, setOpen] = useState(false)
-  const enabled = allowed && !props.query.error && nav.data?.environmentId === env
   const selected = (props.data ?? [])
-    .filter(exportable)
     .filter((row) => ids.includes(row.id))
     .map(({ id, name, version, revision }) => ({ id, name, version, revision }))
-  const enough = selected.length >= 2
   return (
     <>
       <DataTable
         {...props}
-        selection={
-          enabled
-            ? {
-                selected: selected.map((r) => r.id),
-                onChange: setIds,
-                disabled: (row) => !exportable(row),
-                actions: [
-                  {
-                    key: 'batchExport',
-                    label: M.batch,
-                    disabled: !enough || props.query.isFetching,
-                    onClick: () => setOpen(true),
-                  },
-                ],
-              }
-            : undefined
-        }
+        selection={{
+          selected: selected.map((r) => r.id),
+          onChange: setIds,
+          actions: [
+            {
+              key: 'batchExport',
+              label: M.batch,
+              disabled: selected.length < 2 || props.query.isFetching,
+              onClick: () => setOpen(true),
+            },
+          ],
+        }}
       />
-      {enabled && open && enough && (
+      {open && selected.length > 1 && (
         <BatchDialog
           key={JSON.stringify(selected)}
           env={env}
@@ -83,14 +72,14 @@ function BatchDialog({
   close,
 }: {
   env: string
-  rows: ExportChoice[]
+  rows: TemplateFileSource[]
   close: (clear: boolean) => void
 }) {
   const active = useRef(false)
   const [states, setStates] = useState<ExportState[]>([])
   const [result, setResult] = useState<Result>()
   const count = states.filter((v) => v === 'verified').length
-  // 关闭、切环境、撤权或列表修订变化后，不让在途响应继续请求或下载。
+  // 关闭后，在途的响应不再继续读取或下载。
   useLayoutEffect(
     () => () => {
       active.current = false
@@ -171,7 +160,7 @@ function BatchDialog({
           <Notice type="error">{M[result]}</Notice>
         )}
         <div className="max-h-[18rem] overflow-auto [overflow-wrap:anywhere]">
-          <DataTable<ExportChoice>
+          <DataTable<TemplateFileSource>
             variant="inset"
             noFoot
             ariaLabel={M.title}

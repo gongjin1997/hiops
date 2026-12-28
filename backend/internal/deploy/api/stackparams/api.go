@@ -3,9 +3,7 @@
 package stackparams
 
 import (
-	"bytes"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -49,64 +47,14 @@ type CreateInput struct {
 	ServiceName             string                     `json:"serviceName" label:"服务名称"`
 	Parameters              map[string]json.RawMessage `json:"parameters" label:"部署参数值"`
 	ConfirmEnvironment      string                     `json:"confirmEnvironment" label:"生产环境确认名称"`
-	TemplateRevision        string                     `json:"templateRevision" label:"模板修订"`
+	TemplateRevision        string                     `json:"templateRevision" label:"模板修订，填写时须与当前内容一致"`
 	ConfigLabelIDs          []string                   `json:"configLabelIds" label:"配置标签编号列表"`
 	ParameterSourceRevision string                     `json:"parameterSourceRevision" label:"参数来源修订"`
-	WithSources             bool                       `json:"-"`
 }
 
-var badJSON = errors.New("参数选择无效")
-
-// Require a single unambiguous spelling for all fields on opt-in requests.
-// Legacy stack bodies still use their original permissive decoder.
-func unique(raw []byte, allowed ...string) error {
-	d := json.NewDecoder(bytes.NewReader(raw))
-	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
-		return badJSON
-	}
-	seen := map[string]bool{}
-	for d.More() {
-		tok, err := d.Token()
-		k, ok := tok.(string)
-		if err != nil || !ok || seen[k] || len(allowed) > 0 && !slices.Contains(allowed, k) {
-			return badJSON
-		}
-		seen[k] = true
-		var v json.RawMessage
-		if d.Decode(&v) != nil {
-			return badJSON
-		}
-		if len(allowed) > 0 && k == "parameters" && unique(v) != nil {
-			return badJSON
-		}
-	}
-	return nil
-}
-
-func (in *StackParameterPreviewRequest) UnmarshalJSON(raw []byte) error {
-	if unique(raw, "templateId", "templateVersion", "templateRevision", "configLabelIds", "manualKeys") != nil {
-		return badJSON
-	}
-	type plain StackParameterPreviewRequest
-	return json.Unmarshal(raw, (*plain)(in))
-}
-func (in *CreateInput) UnmarshalJSON(raw []byte) error {
-	type plain CreateInput
-	if err := json.Unmarshal(raw, (*plain)(in)); err != nil {
-		return err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &fields); err != nil {
-		return err
-	}
-	for k := range fields {
-		switch strings.ToLower(k) {
-		case "configlabelids", "templaterevision", "parametersourcerevision":
-			in.WithSources = true
-			return unique(raw, "templateId", "templateVersion", "templateRevision", "configLabelIds", "parameterSourceRevision", "parameters", "name", "serviceName", "confirmEnvironment")
-		}
-	}
-	return nil
+// WithSources tells whether the server fills parameters from configuration.
+func (in CreateInput) WithSources() bool {
+	return in.ConfigLabelIDs != nil || in.ParameterSourceRevision != ""
 }
 
 func (in CreateInput) Selection() StackParameterPreviewRequest {

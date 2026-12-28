@@ -1,3 +1,4 @@
+import type { TemplateParam } from '@/api/schema'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -10,7 +11,7 @@ import { booleanValue, previewParameters, stackValues } from '../parameters'
 import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
 
-const origin = { id: 'c', name: '旧组件', revision: 3, code: 'c-1' }
+const origin = { id: 'c', name: '入口组件', revision: 3, code: 'c-1' }
 const step = {
   type: 'startStep',
   key: 'a',
@@ -18,7 +19,7 @@ const step = {
   config: { retained: false },
   sourceComponent: origin,
 }
-const params = [
+const params: TemplateParam[] = [
   {
     key: 'off',
     type: 'bool',
@@ -140,15 +141,10 @@ afterEach(() => {
 })
 
 it('布尔只接受严格表达，保留未提供与显式否', () => {
-  expect([false, true, 'false', 'true', ' false '].map(booleanValue)).toEqual([
-    'false',
-    'true',
-    'false',
-    'true',
-    'false',
-  ])
-  expect([null, undefined, '', ' '].map(booleanValue)).toEqual(Array(4).fill(undefined))
-  expect(['yes', 'TRUE', 0, 1, {}, '0'].map(booleanValue)).toEqual(Array(6).fill(null))
+  const read = (values: (string | undefined)[]) => values.map((value) => booleanValue(value))
+  expect(read(['false', 'true', ' false '])).toEqual(['false', 'true', 'false'])
+  expect(read([undefined, '', ' '])).toEqual([undefined, undefined, undefined])
+  expect(read(['yes', 'TRUE', '0', '1'])).toEqual([null, null, null, null])
 })
 
 it('仅提交同名同类型覆盖，保留文本和主机默认值，删除和改型不带旧值', () => {
@@ -252,16 +248,18 @@ it('版本模板只能以已存参数另存，另存错误保留字段路径', a
   expect(sent[0].body).not.toHaveProperty('parameters')
 })
 
-it('导入旧格式原样发送，保留后端字段路径', async () => {
+it('导入文件的内容不对时，写出服务端指出的字段', async () => {
   mount('templates', (path) =>
-    path.endsWith('/import') ? failure('stepParams[0].value') : undefined,
+    path.endsWith('/import') ? failure('parameters[0].defaultValue') : undefined,
   )
-  const old = { amName: '旧模板', stepParams: [{ name: 'flag', type: 'boolean', value: 'yes' }] }
-  const file = { text: async () => JSON.stringify(old) }
+  const data = {
+    formatVersion: 1,
+    template: { name: '模板', version: '1', parameters: [params[0]], steps: [{ key: 'a' }] },
+  }
+  const file = { text: async () => JSON.stringify(data) }
   fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [file] } })
-  await screen.findByText(/stepParams\[0\].value/)
-  expect(sent[0].body).toEqual({ template: old })
-  expect(screen.queryByText('所选文件不是有效的部署模板文件')).toBeNull()
+  await screen.findByText(/parameters\[0\].defaultValue/)
+  expect(sent[0].body).toEqual(data)
 })
 
 it('必填布尔不静默填否，显式 false 满足必填并覆盖 true', async () => {
@@ -310,7 +308,11 @@ it('切换模板不沿用相同参数名的手填值', async () => {
   await click('更换部署模板')
   const target = await screen.findByText('另一模板')
   fireEvent.click(within(target.closest('tr')!).getByRole('button', { name: '选择' }))
-  await screen.findByText('已核对版本与修订')
+  await waitFor(() =>
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '确认选择' }).disabled).toBe(
+      false,
+    ),
+  )
   await click('确认选择')
   const modal = within(await screen.findByRole('dialog'))
   fireEvent.click(modal.getByRole('button', { name: '更换模板' }))

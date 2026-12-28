@@ -5,42 +5,12 @@ import (
 	"database/sql"
 	"regexp"
 	"strings"
-	"unicode"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 )
-
-// CurrentUpdater uses only the selected, scope-checked version. The bridge
-// and the table can describe the same revision but disagree on the editor.
-// A conflicting or malformed claim cannot be repaired by a creator fallback.
-func CurrentUpdater(app string, current, original map[string]any) string {
-	if app == "" || (current["appId"] != app && current["appid"] != app) {
-		return ""
-	}
-	var id string
-	for _, doc := range []map[string]any{current, original} {
-		for _, key := range []string{"updatedBy", "lastUpdateBy", "lasteUpdateBy"} {
-			value, ok := doc[key]
-			if !ok || value == "" {
-				continue
-			}
-			candidate, ok := value.(string)
-			if !ok || strings.TrimSpace(candidate) != candidate || strings.IndexFunc(candidate, unicode.IsControl) >= 0 ||
-				id != "" && id != candidate {
-				return ""
-			}
-			id = candidate
-		}
-		// The table may corroborate the current snapshot, never supply a missing claim.
-		if id == "" {
-			return ""
-		}
-	}
-	return id
-}
 
 var internalName = regexp.MustCompile(`(?i)^[0-9]+$|[a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|\p{Cc}|\p{Cf}`)
 

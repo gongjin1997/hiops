@@ -5,7 +5,6 @@ package httpx
 const (
 	LegacySecretPrefix = "hiops:v1:"
 
-	LegacyComponentType        = "native"
 	LegacyUpgradeFieldUpdate   = "updatePlatform"
 	LegacyUpgradeFieldExternal = "updateExternal"
 	LegacyUpgradeFieldApps     = "platformApps"
@@ -18,6 +17,4 @@ const (
 	LegacyStoreScheme = "object://"
 
 	LegacyStorageTypeMountUpper = "MOUNT"
-
-	LegacyFnRandomDBPwd = "randomDatabasePwd"
 )

@@ -5,8 +5,6 @@ import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
 import {
   accessDenied,
-  eligible,
-  safeLabel,
   typeName,
   problem,
   sameTarget,
@@ -38,9 +36,7 @@ export function ConfigTarget({ env, scope, old, deny, onChoose, close }: Props) 
   const labels = useConfigOptions(scope, env, lq)
   const current = labels.isError
     ? undefined
-    : labels.data?.pages
-        .flatMap((p) => p.items)
-        .find((t) => t.id === label?.id && t.name === label?.name && safeLabel(t))
+    : labels.data?.pages.flatMap((p) => p.items).find((t) => t.id === label?.id)
   const items = useConfigOptions(scope, env, q, current?.id ?? '')
   const denied = accessDenied(labels.error)
     ? labels.error
@@ -59,8 +55,7 @@ export function ConfigTarget({ env, scope, old, deny, onChoose, close }: Props) 
     : (items.data?.pages
         .flatMap((p) => p.items)
         .find((t) => t.id === selected && 'labelId' in t) as Item | undefined)
-  const valid =
-    current && target && eligible(target, current.id) && target.labelName === current.name
+  const valid = current && target
   const changed = old && target && !sameTarget(old, target)
   const busy = labels.isFetching || (!!current && items.isFetching)
   const search = (value: string) => {
@@ -141,20 +136,15 @@ export function ConfigTarget({ env, scope, old, deny, onChoose, close }: Props) 
                 }}
                 options={[...choices.values()].map((entry) => {
                   const item = !isLabel && 'labelId' in entry ? (entry as Item) : undefined
-                  const disabled = isLabel
-                    ? !safeLabel(entry)
-                    : !item || !eligible(item, current?.id) || item.labelName !== current?.name
                   return {
                     value: entry.id,
                     title: entry.name || C.empty,
-                    disabled: disabled || busy,
-                    description: disabled
-                      ? M.invalidChoice
-                      : item && (
-                          <>
-                            {item.key} · {typeName(item.type)}
-                          </>
-                        ),
+                    disabled: busy,
+                    description: item && (
+                      <>
+                        {item.key} · {typeName(item.type)}
+                      </>
+                    ),
                   }
                 })}
               />

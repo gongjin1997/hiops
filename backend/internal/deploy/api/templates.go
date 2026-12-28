@@ -1,0 +1,459 @@
+package api
+
+import (
+	"database/sql"
+	"net/http"
+	"strings"
+	"time"
+
+	"hiops/internal/deploy/api/listpage"
+	"hiops/internal/deploy/api/templateusage"
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
+)
+
+func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, "viewer")
+	if !ok {
+		return
+	}
+	page, ok := listpage.Read(w, r)
+	if !ok {
+		return
+	}
+	ctx := r.Context()
+	tx, err := scope.snapshot(ctx)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	const match = `($1='' OR strpos(lower(v.name),lower($1))>0 OR strpos(lower(v.version),lower($1))>0)`
+	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(*) FILTER (WHERE `+match+`)`+currentVersion, page.Query).Scan(&page.TabTotal, &page.Total); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT `+templateColumns+`,v.updated_by`+currentVersion+`WHERE `+match+` ORDER BY t.seq DESC LIMIT $2 OFFSET $3`,
+		page.Query, page.PageSize, page.Offset())
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer rows.Close()
+	items := make([]DeployTemplateListItem, 0, page.PageSize)
+	var ids, editors []string
+	for rows.Next() {
+		var editor string
+		t, err := scanTemplate(rows, &editor)
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		items = append(items, DeployTemplateListItem{TemplateRecord: t})
+		ids, editors = append(ids, t.ID), append(editors, editor)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	counts, err := templateusage.StackCounts(ctx, tx, ids)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	names, err := templateusage.MemberNames(ctx, tx, scope.env, scope.actor.ID, editors)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	for i := range items {
+		items[i].UpdatedByName = names[editors[i]]
+		items[i].DeployCount = counts[templateusage.Version{TemplateID: items[i].ID, Version: items[i].Version}]
+	}
+	httpx.WriteJSON(w, http.StatusOK, DeployTemplateList{Items: items, Metadata: page.Metadata})
+}
+
+// template reads what the path and the query string select.
+func (s *Service) template(w http.ResponseWriter, r *http.Request) (TemplateRecord, bool) {
+	scope, ok := s.open(w, r, "viewer")
+	if !ok {
+		return TemplateRecord{}, false
+	}
+	t, err := requestedTemplate(r, scope.db)
+	if err != nil {
+		writeFailure(w, err)
+		return TemplateRecord{}, false
+	}
+	return t, true
+}
+
+func (s *Service) handleGetTemplate(w http.ResponseWriter, r *http.Request) {
+	if t, ok := s.template(w, r); ok {
+		httpx.WriteJSON(w, 200, t)
+	}
+}
+
+func (s *Service) handleExportTemplate(w http.ResponseWriter, r *http.Request) {
+	if t, ok := s.template(w, r); ok {
+		httpx.WriteJSON(w, 200, map[string]any{"formatVersion": exportFormat, "template": t})
+	}
+}
+
+func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, "operator")
+	if !ok {
+		return
+	}
+	var in DeployTemplateCreateRequest
+	if !readBody(w, r, &in, false) {
+		return
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		httpx.FailField(w, "name", "模板名称不能为空")
+		return
+	}
+	s.createTemplate(w, r, scope, TemplateRecord{
+		Name: in.Name, Version: in.Version, Description: in.Description, Parameters: in.Parameters, Steps: in.Steps,
+	}, "deploy.template.create", nil)
+}
+
+func (s *Service) handleImportTemplate(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, "operator")
+	if !ok {
+		return
+	}
+	var in DeployTemplateImportRequest
+	if !readBody(w, r, &in, false) {
+		return
+	}
+	if in.FormatVersion != exportFormat {
+		httpx.FailField(w, "formatVersion", wrongExportFile)
+		return
+	}
+	t := in.Template
+	if strings.TrimSpace(t.Name) == "" {
+		httpx.FailField(w, "template.name", "导入文件里没有模板名称")
+		return
+	}
+	s.createTemplate(w, r, scope, TemplateRecord{
+		Name: t.Name, Version: t.Version, Description: t.Description, Parameters: t.Parameters, Steps: t.Steps,
+	}, "deploy.template.import", nil)
+}
+
+func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, "operator")
+	if !ok {
+		return
+	}
+	source, err := requestedTemplate(r, scope.db)
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	var in DeployTemplateSaveAsRequest
+	if !readBody(w, r, &in, true) {
+		return
+	}
+	t := source
+	t.SourceVersionID = ""
+	t.Name = orDefault(in.Name, source.Name+"-本地副本")
+	t.Version = orDefault(in.Version, source.Version)
+	t.Description = orDefault(in.Description, source.Description)
+	s.createTemplate(w, r, scope, t, "deploy.template.save_as", &source)
+}
+
+func orDefault(v, fallback string) string {
+	if v = strings.TrimSpace(v); v == "" {
+		return fallback
+	}
+	return v
+}
+
+// createTemplate checks and stores a new environment template. The source of a
+// copy is read again under the lock and must not have changed.
+func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, scope envScope, t TemplateRecord, action string, source *TemplateRecord) {
+	t.ID, t.Version = store.UID(), orDefault(t.Version, "1.0.0")
+	if !validVersion(t.Version) {
+		httpx.FailField(w, "version", "版本号须为 1 至 64 个有效字符")
+		return
+	}
+	if !s.checkTemplate(w, r, scope, &t) {
+		return
+	}
+	tx := scope.begin(w, r, perm.PermDeployTemplateWrite, nil)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	var base TemplateRecord
+	if source != nil {
+		var err error
+		base, err = requestedTemplate(r, tx)
+		if err != nil || base.Revision != source.Revision {
+			writeFailure(w, errRevision)
+			return
+		}
+	}
+	s.saveTemplate(w, r, tx, scope, base, t, action, http.StatusCreated)
+}
+
+// saveTemplate stores checked content and answers with what was saved.
+func (s *Service) saveTemplate(w http.ResponseWriter, r *http.Request, tx *sql.Tx, scope envScope, base, req TemplateRecord, action string, status int) {
+	if !s.checkSQLFiles(w, r, tx, scope, base, req) || !scope.checkRepositoryFiles(w, r, tx, req.Steps) || !s.storeHostPasswords(w, r, tx, scope, base, req) {
+		return
+	}
+	saved, err := SaveTemplate(r.Context(), tx, scope.actor.ID, req)
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	detail := map[string]any{"name": saved.Name, "version": saved.Version, "revision": saved.Revision}
+	if base.ID != "" {
+		detail["sourceId"], detail["baseVersion"] = base.ID, base.Version
+	}
+	if scope.commit(w, r, tx, action, saved.ID, detail) {
+		httpx.WriteJSON(w, status, saved)
+	}
+}
+
+// checkTemplate normalizes the parameters and checks every step against them.
+func (s *Service) checkTemplate(w http.ResponseWriter, r *http.Request, scope envScope, t *TemplateRecord) bool {
+	params, fields := ValidateAndNormalizeTemplateParams(t.Parameters)
+	if len(fields) > 0 {
+		httpx.FailFields(w, fields)
+		return false
+	}
+	t.Parameters = params
+	return s.validateDeployment(w, r, scope.actor.ID, t.Steps, t.Parameters, false)
+}
+
+func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
+	branch := r.Method == http.MethodPost
+	scope, ok := s.open(w, r, "operator")
+	if !ok {
+		return
+	}
+	id := r.PathValue("id")
+	current, err := readTemplate(r.Context(), scope.db, id, "", "")
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	if current.ReadOnly {
+		writeFailure(w, errReadOnly)
+		return
+	}
+	var in DeployTemplateUpdateRequest
+	if !readBody(w, r, &in, false) {
+		return
+	}
+	if !branch {
+		if in.BaseVersion != "" && in.BaseVersion != current.Version {
+			writeFailure(w, errRevision)
+			return
+		}
+		if in.Version == "" {
+			in.Version = current.Version
+		}
+	}
+	if !validVersion(in.Version) {
+		httpx.FailField(w, "version", "版本号须为 1 至 64 个有效字符")
+		return
+	}
+	if in.ExpectedRevision != "" && in.ExpectedRevision != current.Revision {
+		writeFailure(w, errRevision)
+		return
+	}
+	base, err := readTemplate(r.Context(), scope.db, id, in.BaseVersion, "")
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	if in.BaseRevision != "" && in.BaseRevision != base.Revision {
+		writeFailure(w, errRevision)
+		return
+	}
+	next := base
+	next.Version = in.Version
+	if strings.TrimSpace(in.Name) != "" {
+		next.Name = in.Name
+	}
+	if in.Description != nil {
+		next.Description = *in.Description
+	}
+	if in.Parameters != nil {
+		next.Parameters = in.Parameters
+	}
+	if in.Steps != nil {
+		next.Steps = in.Steps
+		if in.BaseVersion == base.Version && in.ExpectedRevision == current.Revision {
+			preserveHostCredentials(next.Steps, base.Steps)
+		}
+	}
+	if !s.checkTemplate(w, r, scope, &next) {
+		return
+	}
+	tx := scope.begin(w, r, perm.PermDeployTemplateWrite, nil)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	// Nothing may have moved between the checks and the lock.
+	for _, seen := range []struct{ version, revision string }{{"", current.Revision}, {base.Version, base.Revision}} {
+		if now, err := readTemplate(r.Context(), tx, id, seen.version, ""); err != nil || now.Revision != seen.revision {
+			writeFailure(w, errRevision)
+			return
+		}
+	}
+	if branch || next.Version != current.Version {
+		var used bool
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM deploy_template_versions WHERE template_id=$1 AND version=$2 AND live)`, id, next.Version).Scan(&used); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if used {
+			httpx.Fail(w, 409, "该模板版本号已存在，请使用新版本号")
+			return
+		}
+	}
+	status, action := http.StatusOK, "deploy.template.update"
+	if branch {
+		status, action = http.StatusCreated, "deploy.template.version.create"
+	}
+	s.saveTemplate(w, r, tx, scope, base, next, action, status)
+}
+
+// TemplateVersionRow is one row of GET .../templates/{id}/versions.
+type TemplateVersionRow struct {
+	Version         string              `json:"version"`
+	Revision        string              `json:"revision"`
+	Description     string              `json:"description"`
+	StepCount       int                 `json:"stepCount"`
+	DeployCount     int64               `json:"deployCount"`
+	RunGroups       []RunGroupReference `json:"runGroups" required:"true"`
+	UpdatedBy       string              `json:"updatedBy"`
+	UpdatedAt       string              `json:"updatedAt"`
+	Current         bool                `json:"current"`
+	ReadOnly        bool                `json:"readOnly"`
+	SourceVersionID string              `json:"sourceVersionId,omitempty"`
+}
+
+type TemplateVersionList struct {
+	TemplateID     string               `json:"templateId"`
+	CurrentVersion string               `json:"currentVersion"`
+	Revision       string               `json:"revision"`
+	Items          []TemplateVersionRow `json:"items" required:"true"`
+}
+
+func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, "viewer")
+	if !ok {
+		return
+	}
+	ctx, id := r.Context(), r.PathValue("id")
+	tx, err := scope.snapshot(ctx)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	current, err := readTemplate(ctx, tx, id, "", "")
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	counts, err := templateusage.StackCounts(ctx, tx, []string{id})
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	groups, err := groupReferences(ctx, tx, id)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT version,revision,description,jsonb_array_length(steps),updated_by,updated_at,source_version_id
+ FROM deploy_template_versions WHERE template_id=$1 AND live ORDER BY created_at,seq`, id)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer rows.Close()
+	out := TemplateVersionList{TemplateID: id, CurrentVersion: current.Version, Revision: current.Revision, Items: []TemplateVersionRow{}}
+	for rows.Next() {
+		var v TemplateVersionRow
+		var updated time.Time
+		if err := rows.Scan(&v.Version, &v.Revision, &v.Description, &v.StepCount, &v.UpdatedBy, &updated, &v.SourceVersionID); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		v.UpdatedAt, v.Current, v.ReadOnly = wireTime(updated), v.Version == current.Version, v.SourceVersionID != ""
+		v.DeployCount = counts[templateusage.Version{TemplateID: id, Version: v.Version}]
+		v.RunGroups = append([]RunGroupReference{}, groups[v.Version]...)
+		out.Items = append(out.Items, v)
+	}
+	if err := rows.Err(); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, 200, out)
+}
+
+// handleDeleteTemplateVersion removes one saved version. The current version,
+// versions from a product and versions used by a run group stay. The content is
+// kept by revision for the stacks created from it; it cannot be deployed again.
+func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.open(w, r, "operator")
+	if !ok {
+		return
+	}
+	ctx, id, version := r.Context(), r.PathValue("id"), r.PathValue("version")
+	tx := scope.begin(w, r, perm.PermDeployTemplateWrite, nil)
+	if tx == nil {
+		return
+	}
+	defer tx.Rollback()
+	current, err := readTemplate(ctx, tx, id, "", "")
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	t, err := readTemplate(ctx, tx, id, version, "")
+	if err != nil {
+		writeFailure(w, err)
+		return
+	}
+	if revision := strings.TrimSpace(r.URL.Query().Get("revision")); revision != "" && revision != t.Revision {
+		writeFailure(w, errRevision)
+		return
+	}
+	if t.ReadOnly {
+		writeFailure(w, errReadOnly)
+		return
+	}
+	if version == current.Version {
+		httpx.Fail(w, 409, "当前版本不能删除。请先以其他版本为基础另存为新版本")
+		return
+	}
+	groups, err := groupReferences(ctx, tx, id)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if refs := groups[version]; len(refs) > 0 {
+		names := make([]string, 0, len(refs))
+		for _, g := range refs {
+			names = append(names, g.Name+" "+g.Version)
+		}
+		httpx.Fail(w, 409, "该版本被运行组引用，不能删除："+strings.Join(names, "、"))
+		return
+	}
+	if _, err := (exactWriter{tx}).ExecContext(ctx, `UPDATE deploy_template_versions SET live=false,updated_by=$3,updated_at=now() WHERE template_id=$1 AND revision=$2`, id, t.Revision, scope.actor.ID); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if scope.commit(w, r, tx, "deploy.template.version.delete", id, map[string]any{"name": t.Name, "version": version, "revision": t.Revision}) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "version": version})
+	}
+}

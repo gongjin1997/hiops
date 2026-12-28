@@ -466,6 +466,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 		AuditPlatformEvent:     s.auditPlatformEvent,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
+		SharedParamKeys:        deployapi.StackOpsParamKeys,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
 		RecordExternalChange:   root.SiteService().RecordExternalChangeIfTracked,
@@ -556,16 +557,10 @@ func (s *Server) ExecutionService() *execution.Service {
 		execution.RegisterBuiltins(reg, root.buildExecutionAdapter())
 		reg.MustRegister(&apicall.Platform{DB: root.DB, Key: root.options.Delivery.CredentialKey, MainEnv: root.LegacyProject(), MainApp: root.LegacyAppID(), Send: apicall.SendHTTPS})
 		reg.Register(&k8s.ContainerDeployExecutor{
-			DB:            root.DB,
-			CredentialKey: root.options.Delivery.CredentialKey,
-			SiteService:   siteSvc,
-			LoadParamSnapshot: func(ctx context.Context, snapshotID, serviceName string) (map[string]string, error) {
-				snap, err := workflow.LoadParamSnapshotByID(ctx, root.DB, root.options.Delivery.CredentialKey, snapshotID)
-				if err != nil {
-					return nil, err
-				}
-				return workflow.FlattenSnapshotParams(snap.Plain, serviceName), nil
-			},
+			DB:                root.DB,
+			CredentialKey:     root.options.Delivery.CredentialKey,
+			SiteService:       siteSvc,
+			LoadParamSnapshot: root.snapshotParams,
 		})
 		root.execSvc = execution.NewService(execution.Options{
 			DB:          root.DB,

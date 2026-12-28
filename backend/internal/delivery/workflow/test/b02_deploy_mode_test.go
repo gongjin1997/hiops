@@ -19,6 +19,9 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
+// sqlConnections is the database that the SQL services of the manifests here use.
+var sqlConnections = []version.ConnectionSpec{{Name: "db", Type: "postgres", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}}
+
 func writeManifestFixture(t *testing.T, rootDir, relDir string, manifest map[string]any, files map[string]string) string {
 	t.Helper()
 	base := filepath.Join(rootDir, filepath.FromSlash(relDir))
