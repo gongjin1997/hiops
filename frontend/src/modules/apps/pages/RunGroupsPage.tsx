@@ -35,7 +35,7 @@ import { useIntent } from '../versions/requests'
 import V from '../versions/messages.json'
 import L from '../groupText.json'
 import { EnvironmentGate } from './EnvironmentGate'
-import { useTemplateLists } from './templateLists'
+import { useTemplateList, useDeployPage } from './templateLists'
 import P from './templateListMessages.json'
 import {
   Button,
@@ -86,12 +86,9 @@ function EnvironmentRunGroups({ env }: { env: string }) {
   const execIntent = useIntent()
   const canWrite = !perms.error && perms.has('deploy.template:write')
   const canExec = !perms.error && perms.has('deploy.stack:execute')
-  const { templates, groups, list, search, pagination, limited } = useTemplateLists(
-    env,
-    current?.appId,
-    'run-groups',
-    canWrite,
-  )
+  const { active: groups, list, search, pagination } = useTemplateList(env, 'run-groups')
+  // 新成员只预选一个模板。打开选择器后再加载用户查看的页。
+  const templates = useDeployPage(env, 'templates', { page: 1, pageSize: 1 }, canWrite)
 
   const panel = useRef<HTMLDivElement>(null)
   const [detailId, setDetailId] = useState<string>()
@@ -235,20 +232,6 @@ function EnvironmentRunGroups({ env }: { env: string }) {
         navigate(envHref(env, `apps/stacks/${enc(stack.id)}`))
       },
     },
-  )
-
-  const rangeHint = limited && (
-    <Notice
-      action={
-        list.page > 1 && (
-          <Button variant="outline" size="sm" onClick={() => list.setPage(1)}>
-            {P.first}
-          </Button>
-        )
-      }
-    >
-      {list.filtered ? P.limitedSearch : P.limited}
-    </Notice>
   )
 
   const execErrors = isApiError(doExecGroup.error) ? doExecGroup.error.fieldErrors : []
@@ -448,7 +431,6 @@ function EnvironmentRunGroups({ env }: { env: string }) {
             </Button>
           ) : undefined,
         }}
-        notice={rangeHint}
         {...pagination}
         columns={cols}
         data={groups.data?.items}

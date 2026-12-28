@@ -144,7 +144,7 @@ INSERT INTO deploy_templates(id,app_id) SELECT 't'||n,$1 FROM generate_series(1,
 			DeployCount         int
 		}
 	}
-	if json.Unmarshal(read(t, viewer, path(h)+"?limit=200", 200), &result) != nil || len(result.Items) != 200 {
+	if json.Unmarshal(read(t, viewer, path(h)+"?pageSize=200", 200), &result) != nil || len(result.Items) != 200 {
 		t.Fatal("page")
 	}
 	for i, r := range result.Items {

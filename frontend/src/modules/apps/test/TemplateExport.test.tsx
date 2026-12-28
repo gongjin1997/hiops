@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -56,7 +57,7 @@ function mount(reply?: Reply, permissions = [read]) {
       if (url.pathname === path + '/versions') return Response.json(versions)
       if (url.pathname === path + '/export')
         return file(url.searchParams.get('version') === 'v1' ? previous : template)
-      if (url.pathname.endsWith('/templates')) return Response.json({ items: [template] })
+      if (url.pathname.endsWith('/templates')) return deployPage([template])
       return Response.json({ items: [] })
     }),
   )

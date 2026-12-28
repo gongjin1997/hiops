@@ -170,15 +170,15 @@ it('分页和刷新修订变化均清空批量选择', async () => {
   await waitFor(() => expect(screen.queryByText('批量导出')).toBeNull())
 })
 
-it('旧端保留可读行和本地搜索，不按数组长度冒充总数', async () => {
-  mount(path, (u) => Response.json({ items: isTemplate(u) ? [row(1), row(221)] : [] }))
-  await screen.findByText('模板1')
-  expect(screen.queryByText(/^共 .* 条$/)).toBeNull()
-  expect(screen.getByText(/无法确认总数/)).toBeTruthy()
-  search('tail%_+')
-  await screen.findByText(/仅在本次返回的记录中搜索/)
+it.each(
+  [[row(1)], { items: [row(1)] }, { items: [row(1)], page: 1, pageSize: 20 }].map((value) => ({
+    value,
+  })),
+)('缺少分页数据时不展示无法核对的行 %#', async ({ value }) => {
+  mount(path, () => Response.json(value))
+  await screen.findByText(/未能核对列表/)
   expect(screen.queryByText('模板1')).toBeNull()
-  expect(screen.getByText('模板221')).toBeTruthy()
+  expect(screen.queryByText('导出')).toBeNull()
 })
 
 it.each([
@@ -190,7 +190,8 @@ it.each([
   { total: '1', tabTotal: '1' },
 ])('总数无效或与内容冲突不显示假页码 %j', async (bad) => {
   mount(path, () => Response.json({ items: [row(1)], page: 1, pageSize: 20, ...bad }))
-  await screen.findByText('模板1')
+  await screen.findByText(/未能核对列表/)
+  expect(screen.queryByText('模板1')).toBeNull()
   expect(screen.queryByText(/^共 .* 条$/)).toBeNull()
 })
 

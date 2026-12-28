@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
@@ -41,7 +42,7 @@ function mount(list: (env: string) => Response | Promise<Response>, permissions 
       requests.push(input)
       const url = new URL(input, 'http://local')
       if (url.pathname.endsWith('/templates')) return list(url.pathname.split('/')[4])
-      return Response.json({ items: [] })
+      return deployPage([])
     }),
   )
   const router = createMemoryRouter(
@@ -79,14 +80,12 @@ afterEach(() => {
 
 it('只展示与当前行版本对应的值，重复绑定不在页面另算，历史计数不补缺', async () => {
   mount(() =>
-    Response.json({
-      items: [
-        row('A', 'v2', 5, { members: ['n', 'n'], versions: [{ version: 'v1', deployCount: 99 }] }),
-        row('B', 'v1', 0),
-        row('C', 'v3', undefined, { deployNum: 4, versions: [{ deployCount: 9 }] }),
-        row('D', 'v4', Number.MAX_SAFE_INTEGER),
-      ],
-    }),
+    deployPage([
+      row('A', 'v2', 5, { members: ['n', 'n'], versions: [{ version: 'v1', deployCount: 99 }] }),
+      row('B', 'v1', 0),
+      row('C', 'v3', undefined, { deployNum: 4, versions: [{ deployCount: 9 }] }),
+      row('D', 'v4', Number.MAX_SAFE_INTEGER),
+    ]),
   )
   await screen.findByText('模板A')
   expect(count('模板A')).toBe('5')
@@ -96,28 +95,25 @@ it('只展示与当前行版本对应的值，重复绑定不在页面另算，�
   expect(requests.sort()).toEqual([root + 'a/deploy/templates?page=1&pageSize=20'])
 })
 
-it('缺字段、非整数、越界、错误环境或非当前版不冒充零', async () => {
+it('缺字段、非整数、越界或非当前版不冒充零', async () => {
   const bad = [null, '0', true, -1, 1.5, Number.MAX_SAFE_INTEGER + 1, {}, []]
   const values = [
     ...bad.map((v, i) => row(String(i), 'v2', v)),
     row('blank', '', 2),
-    row('otherEnv', 'v2', 3, { envId: 'b' }),
     row('past', 'v2', 9, { current: false }),
     row('wrong', 'v2', 7, { currentVersion: 'v3' }),
   ]
-  mount(() => Response.json({ items: values }))
+  mount(() => deployPage(values))
   await screen.findByText(values[0].name)
   for (const value of values) expect(count(value.name)).toBe('未知')
 })
 it('刷新同一编号后读取对应新版，不保留历史值或按模板名合并', async () => {
   let version = 1
   mount(() =>
-    Response.json({
-      items: [
-        row('A', 'v' + version, version === 1 ? 15 : 0),
-        row('B', 'v1', 9, { name: '模板A' }),
-      ],
-    }),
+    deployPage([
+      row('A', 'v' + version, version === 1 ? 15 : 0),
+      row('B', 'v1', 9, { name: '模板A' }),
+    ]),
   )
   await screen.findByText('15')
   version = 2
@@ -130,9 +126,7 @@ it('刷新同一编号后读取对应新版，不保留历史值或按模板名�
 it('切环境后同一模板编号的旧响应不能覆盖新次数', async () => {
   let finish!: (response: Response) => void
   const deferred = new Promise<Response>((r) => (finish = r))
-  const { router } = mount((env) =>
-    env === 'a' ? deferred : Response.json({ items: [row('A', 'v2', 4)] }),
-  )
+  const { router } = mount((env) => (env === 'a' ? deferred : deployPage([row('A', 'v2', 4)])))
   await waitFor(() => expect(requests).toContain(root + 'a/deploy/templates?page=1&pageSize=20'))
   await act(async () => {
     await router.navigate('/console/env/b/apps/templates')
@@ -140,14 +134,14 @@ it('切环境后同一模板编号的旧响应不能覆盖新次数', async () =
   await screen.findByText('模板A')
   expect(count('模板A')).toBe('4')
   await act(async () => {
-    finish(Response.json({ items: [row('A', 'v1', 77)] }))
+    finish(deployPage([row('A', 'v1', 77)]))
     await deferred
   })
   expect(count('模板A')).toBe('4')
   expect(screen.queryByText('v1')).toBeNull()
 })
 it('无读取权限不加载列表', async () => {
-  mount(() => Response.json({ items: [] }), [])
+  mount(() => deployPage([]), [])
   await screen.findByRole('button', { name: '回到运维总览' })
   expect(requests).toHaveLength(0)
 })
@@ -156,7 +150,7 @@ it('刷新拒绝后移除已显示的计数与导出入口', async () => {
   mount(() =>
     denied
       ? Response.json({ error: { message: '禁止读取' } }, { status: 403 })
-      : Response.json({ items: [row('A', 'v1', 7)] }),
+      : deployPage([row('A', 'v1', 7)]),
   )
   await screen.findByText('模板A')
   denied = true
@@ -166,7 +160,7 @@ it('刷新拒绝后移除已显示的计数与导出入口', async () => {
   expect(screen.queryByText('导出')).toBeNull()
 })
 it('空列表沿用原空态', async () => {
-  mount(() => Response.json({ items: [] }))
+  mount(() => deployPage([]))
   await screen.findByText('还没有部署模板')
   expect(screen.queryByText('未知')).toBeNull()
 })

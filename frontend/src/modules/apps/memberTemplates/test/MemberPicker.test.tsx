@@ -25,7 +25,7 @@ const row = (n: number, version = n === 1 ? 'Build.Tail' : 'v2') => ({
 const all = Array.from({ length: 221 }, (_, i) => row(221 - i))
 const calls: URL[] = []
 const candidates = () =>
-  calls.filter((u) => u.pathname.endsWith('/templates') && !u.searchParams.has('limit'))
+  calls.filter((u) => u.pathname.endsWith('/templates') && u.searchParams.get('pageSize') !== '1')
 const reply = (u: URL) => {
   const page = Number(u.searchParams.get('page'))
   const pageSize = Number(u.searchParams.get('pageSize'))
@@ -165,7 +165,8 @@ it('第十二页可选，指定历史版经搜索和翻页仍核同一修订，�
   await screen.findByText('准备 1 v1')
   expect(router.state.location.pathname + router.state.location.search).toBe(root)
   expect(calls.filter((u) => u.pathname.endsWith('/run-groups'))).toHaveLength(1)
-  expect(calls.filter((u) => u.searchParams.has('limit'))).toHaveLength(1)
+  expect(calls.some((u) => u.searchParams.has('limit'))).toBe(false)
+  expect(calls.filter((u) => u.searchParams.get('pageSize') === '1')).toHaveLength(1)
 })
 
 it('搜索 Build.Tail 仅加载所选模板的版本与修订，取消不替换成员', async () => {
@@ -188,17 +189,15 @@ it('搜索 Build.Tail 仅加载所选模板的版本与修订，取消不替换�
   expect(screen.queryByText('准备 1 Build.Tail')).toBeNull()
 })
 
-it('旧端只在已返回的候选中查找，不显示伪总数和翻页', async () => {
+it('缺少分页信息时保留原成员并禁止选取', async () => {
   mount((u) =>
-    u.pathname.endsWith('/templates') && !u.searchParams.has('limit')
+    u.pathname.endsWith('/templates') && u.searchParams.get('pageSize') !== '1'
       ? Response.json({ items: all.slice(0, 2) })
       : undefined,
   )
   const modal = await open()
-  await modal.findByText(/无法确认总数/)
+  await modal.findByText(/未能核对列表/)
   expect(modal.queryByText(/^共 .* 条$/)).toBeNull()
-  search('Build.Tail')
-  await modal.findByText('未找到匹配的模板')
   expect(ok().disabled).toBe(true)
   expect(screen.getByText('准备 221 v2')).toBeTruthy()
 })
@@ -262,7 +261,7 @@ it('撤销写权后旧详情迟回不能复开选择器', async () => {
 
 it.each([{ envId: 'b' }, { appId: 'app-b' }])('拒绝错属候选 %j，原成员不变', async (other) => {
   mount((u) =>
-    u.pathname.endsWith('/templates') && !u.searchParams.has('limit')
+    u.pathname.endsWith('/templates') && u.searchParams.get('pageSize') !== '1'
       ? Response.json({
           items: [{ ...row(1), ...other }],
           page: 1,
@@ -273,7 +272,7 @@ it.each([{ envId: 'b' }, { appId: 'app-b' }])('拒绝错属候选 %j，原成员
       : undefined,
   )
   const modal = await open()
-  await modal.findByText('无法核对模板列表，请刷新后重试。')
+  await modal.findByText(/未能核对列表/)
   expect(ok().disabled).toBe(true)
   expect(modal.queryByText('应用1')).toBeNull()
   expect(screen.getByText('准备 221 v2')).toBeTruthy()

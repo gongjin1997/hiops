@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -102,7 +103,8 @@ function mount(
     if (request.method !== 'GET') return fail(500)
     if (path === '/step-types')
       return json({ items: [{ type: 'startStep', available: true, displayName: '启动' }] })
-    if (path === '/templates') return json({ items: [head] })
+    if (path === '/templates') return deployPage([head], Number(url.searchParams.get('pageSize')))
+    if (path === '/run-groups') return deployPage([])
     if (path === tpl + '/versions')
       return json({
         templateId: 't',
@@ -516,19 +518,17 @@ it('新组两成员可以是同一模板的不同版本，只保存版本号', a
 it('已存组区分固定号和旧成员的执行时取值，缺号不按名猜', async () => {
   mount('run-groups', (r) =>
     r.path === '/run-groups'
-      ? json({
-          items: [
-            {
-              id: 'g',
-              name: '旧运行组',
-              members: [
-                { key: 'a', templateId: 't', templateVersion: 'v1' },
-                { key: 'b', templateId: 't' },
-                { key: 'c', templateId: 't', templateVersion: 'gone', name: current.name },
-              ],
-            },
-          ],
-        })
+      ? deployPage([
+          {
+            id: 'g',
+            name: '旧运行组',
+            members: [
+              { key: 'a', templateId: 't', templateVersion: 'v1' },
+              { key: 'b', templateId: 't' },
+              { key: 'c', templateId: 't', templateVersion: 'gone', name: current.name },
+            ],
+          },
+        ])
       : undefined,
   )
   await click('旧运行组')
@@ -715,18 +715,16 @@ it('权限在确认前收回时不写入', async () => {
 it('历史版本详情失效不拿同模板其他版填充未固定的成员', async () => {
   mount('run-groups', (r) =>
     r.path === '/run-groups'
-      ? json({
-          items: [
-            {
-              id: 'g',
-              name: '引用组',
-              members: [
-                { key: 'a', templateId: 't', templateVersion: 'v1' },
-                { key: 'b', templateId: 't' },
-              ],
-            },
-          ],
-        })
+      ? deployPage([
+          {
+            id: 'g',
+            name: '引用组',
+            members: [
+              { key: 'a', templateId: 't', templateVersion: 'v1' },
+              { key: 'b', templateId: 't' },
+            ],
+          },
+        ])
       : r.path === tpl
         ? fail(404)
         : undefined,
@@ -762,15 +760,13 @@ it('运行组执行不提交实时预览的版本或修订，失败保留输入'
   mount('run-groups', (r) => {
     if (r.method === 'POST') return fail(409, '运行组已更改')
     if (r.path === '/run-groups')
-      return json({
-        items: [
-          {
-            name: '指定运行组',
-            id: 'g',
-            members: [{ key: 'one', templateId: 't', templateVersion: 'v1' }],
-          },
-        ],
-      })
+      return deployPage([
+        {
+          name: '指定运行组',
+          id: 'g',
+          members: [{ key: 'one', templateId: 't', templateVersion: 'v1' }],
+        },
+      ])
   })
   await click('启动执行')
   const d = within(await screen.findByRole('dialog'))
@@ -816,7 +812,7 @@ it('模板列表的部署带明确版号，切到历史版后摘要与参数使�
 })
 it('新成员以版本接口公布的当前号为准，显式选择后不被刷新重置', async () => {
   const { qc } = mount('run-groups', (r) =>
-    r.path === '/templates' ? json({ items: [original] }) : undefined,
+    r.path === '/templates' ? deployPage([original], 1) : undefined,
   )
   await waitFor(() => expect(read('/templates')).toHaveLength(1))
   await click('新建运行组')

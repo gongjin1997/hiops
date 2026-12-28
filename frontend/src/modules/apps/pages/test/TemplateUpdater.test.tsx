@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -25,7 +26,11 @@ const wire = (id: string, updatedByName?: unknown, other = {}) => ({
   ...other,
 })
 const calls: string[] = []
-function mount(source: (env: string) => Response | Promise<Response>, permissions = [read]) {
+function mount(
+  source: (env: string) => Response | Promise<Response>,
+  permissions = [read],
+  query = '',
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
@@ -40,14 +45,13 @@ function mount(source: (env: string) => Response | Promise<Response>, permission
     'fetch',
     vi.fn(async (input: string) => {
       calls.push(input)
-      if (input.endsWith('/run-groups?page=1&pageSize=20')) return Response.json({ items: [] })
       return source(input.split('/')[4])
     }),
   )
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/apps/*', element: <Component /> }],
     {
-      initialEntries: ['/console/env/a/apps/templates'],
+      initialEntries: ['/console/env/a/apps/templates' + query],
     },
   )
   render(
@@ -82,20 +86,16 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   expect(methods.every((m) => m === 'GET')).toBe(true)
-  expect(calls.every((u) => /\/deploy\/(templates|run-groups)\?page=1&pageSize=20$/.test(u))).toBe(
-    true,
-  )
+  expect(calls.every((u) => /\/deploy\/templates\?page=[12]&pageSize=(20|100)$/.test(u))).toBe(true)
 })
 
 it('只显示列表给出的当前版本姓名，重名不附账号，保留部署次数与更新时间', async () => {
   mount(() =>
-    Response.json({
-      items: [
-        wire('甲', ' 林小明 '),
-        wire('乙', '林小明', { deployCount: 0 }),
-        wire('丙', 'Alex Chen'),
-      ],
-    }),
+    deployPage([
+      wire('甲', ' 林小明 '),
+      wire('乙', '林小明', { deployCount: 0 }),
+      wire('丙', 'Alex Chen'),
+    ]),
   )
   await screen.findByText('模板甲')
   expect(screen.getAllByText('林小明')).toHaveLength(2)
@@ -108,7 +108,7 @@ it('只显示列表给出的当前版本姓名，重名不附账号，保留部�
   expect(cell('甲', '更新时间').querySelector('time')).toBeTruthy()
   expect(document.body.textContent).not.toMatch(/创建用户|原始编号|login-example|当前登录人/)
 })
-it('旧端、空值、类型异常与内部编号不进姓名或悬停提示', async () => {
+it('姓名缺失、类型异常与内部编号不进姓名或悬停提示', async () => {
   const missing = [
     undefined,
     null,
@@ -134,29 +134,28 @@ it('旧端、空值、类型异常与内部编号不进姓名或悬停提示', a
       versions: [{ updatedByName: '历史记录' }],
     }),
   )
-  mount(() => Response.json({ items }))
+  mount(() => deployPage(items))
   await screen.findByText('模板0')
   for (const row of items) expect(cell(row.id).textContent).toBe('未知')
   expect(document.body.innerHTML).not.toMatch(
     /旧创建人|历史账号|父记录|历史记录|创建用户|login-example|当前登录人|A7A7A7A7|12345678-/,
   )
 })
-it('环境或版本证据矛盾及无有效版本一律未知', async () => {
+it('版本矛盾或无有效版本时显示未知', async () => {
   const items = [
-    { envId: 'b' },
     { version: '' },
     { currentVersion: 'v1' },
     { current: false },
     { version: '..' },
   ].map((extra, i) => wire(String(i), '不应展示', extra))
-  mount(() => Response.json({ items }))
+  mount(() => deployPage(items))
   await screen.findByText('模板0')
   for (const row of items) expect(cell(row.id).textContent).toBe('未知')
   expect(screen.queryByText('不应展示')).toBeNull()
 })
 it('本模板版本切换时不沿用之前姓名，未请求历史与用户目录', async () => {
   let selection = wire('A', '当前姓名')
-  mount(() => Response.json({ items: [selection] }))
+  mount(() => deployPage([selection]))
   await screen.findByText('当前姓名')
   selection = wire('A', undefined, { version: 'v3', previous: { updatedByName: '旧姓名' } })
   fireEvent.click(screen.getByRole('button', { name: '刷新' }))
@@ -168,7 +167,7 @@ it('切环境时同编号的慢响应不能改写新环境，撤权后移除姓�
   let done!: (value: Response) => void
   const delayed = new Promise<Response>((resolve) => (done = resolve))
   const { client, router } = mount((env) =>
-    env === 'a' ? delayed : Response.json({ items: [wire('A', '乙区成员')] }),
+    env === 'a' ? delayed : deployPage([wire('A', '乙区成员')]),
   )
   await waitFor(() => expect(calls).toContain(list('a')))
   await act(async () => {
@@ -176,7 +175,7 @@ it('切环境时同编号的慢响应不能改写新环境，撤权后移除姓�
   })
   await screen.findByText('乙区成员')
   await act(async () => {
-    done(Response.json({ items: [wire('A', '甲区成员')] }))
+    done(deployPage([wire('A', '甲区成员')]))
     await delayed
   })
   expect(cell('A').textContent).toBe('乙区成员')
@@ -187,14 +186,22 @@ it('切环境时同编号的慢响应不能改写新环境，撤权后移除姓�
   expect(document.body.textContent).not.toMatch(/乙区成员|甲区成员/)
 })
 it('无模板读权限不发列表请求', async () => {
-  mount(() => Response.json({ items: [wire('A', '不可见')] }), [])
+  mount(() => deployPage([wire('A', '不可见')]), [])
   await screen.findByRole('button', { name: '回到运维总览' })
   expect(calls).toEqual([])
 })
-it('200 行不增加请求', async () => {
-  mount(() =>
-    Response.json({ items: Array.from({ length: 200 }, (_, i) => wire(String(i), '成员' + i)) }),
-  )
+it('200 行分两页，每页只读取一次列表', async () => {
+  const items = Array.from({ length: 200 }, (_, i) => wire(String(i), '成员' + i))
+  let page = 1
+  const { router } = mount(() => deployPage(items, 100, page), [read], '?pageSize=100')
+  await screen.findByText('成员99', {}, { timeout: 5000 })
+  page = 2
+  await act(async () => {
+    await router.navigate('/console/env/a/apps/templates?page=2&pageSize=100')
+  })
   await screen.findByText('成员199', {}, { timeout: 5000 })
-  expect(calls.sort()).toEqual([list('a')])
+
+  expect(calls).toEqual(
+    [1, 2].map((p) => '/api/v1/environments/a/deploy/templates?page=' + p + '&pageSize=100'),
+  )
 })

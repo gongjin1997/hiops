@@ -23,7 +23,7 @@ type editorRow struct {
 
 func editorList(t *testing.T, h *sampleproduct.ClusterHarness) []editorRow {
 	t.Helper()
-	raw := read(t, h, path(h)+"?limit=200", 200)
+	raw := read(t, h, path(h)+"?pageSize=200", 200)
 	for _, key := range []string{`"updatedBy"`, `"lastUpdateBy"`, `"lasteUpdateBy"`, `"username"`, "hidden-login", "unlisted-user", `"updatedByName":null`} {
 		if bytes.Contains(raw, []byte(key)) {
 			t.Fatal("unexpected identity data")

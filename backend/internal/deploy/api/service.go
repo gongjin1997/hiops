@@ -12,7 +12,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -392,11 +391,11 @@ type DeployTemplateListItem struct {
 
 type DeployRunGroupList struct {
 	Items []RunGroupRecord `json:"items" label:"运行组" required:"true"`
-	*listpage.Metadata
+	listpage.Metadata
 }
 
 type DeployTemplateList struct {
-	*listpage.Metadata
+	listpage.Metadata
 	Items []DeployTemplateListItem `json:"items" label:"当前版本模板" required:"true"`
 }
 
@@ -415,10 +414,6 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
 	ctx := r.Context()
 	tx, err := envDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -426,15 +421,15 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	rows, err := page.TemplateRows(ctx, tx, app, limit)
+	rows, err := page.TemplateRows(ctx, tx, app)
 	if err != nil {
 		versionFailure(w, err)
 		return
 	}
 	defer rows.Close()
-	items := make([]DeployTemplateListItem, 0, limit)
-	current := make(map[string]string, limit)
-	ids := make([]string, 0, limit)
+	items := make([]DeployTemplateListItem, 0, page.PageSize)
+	current := make(map[string]string, page.PageSize)
+	ids := make([]string, 0, page.PageSize)
 	for rows.Next() {
 		t, err := scanTemplate(rows)
 		if err != nil {
@@ -474,7 +469,7 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, DeployTemplateList{Items: items, Metadata: page.Metadata()})
+	httpx.WriteJSON(w, http.StatusOK, DeployTemplateList{Items: items, Metadata: page.Metadata})
 }
 
 func (s *Service) handleCreateTemplate(w http.ResponseWriter, r *http.Request) {

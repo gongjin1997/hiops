@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -74,7 +75,8 @@ function mount(
     ],
   })
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
-    const path = new URL(input, 'http://localhost').pathname
+    const url = new URL(input, 'http://localhost')
+    const path = url.pathname
     const method = init.method || 'GET'
     if (method !== 'GET') sent.push({ path, method, body: JSON.parse(String(init.body)) })
     if (path === detail + '/versions' || path === detail + '2/versions') {
@@ -92,7 +94,8 @@ function mount(
       return json({
         items: [{ type: 'startStep', displayName: '开始', available: true, inputFields: [] }],
       })
-    if (path === root + '/templates') return json({ items: [tpl, other] })
+    if (path === root + '/templates')
+      return deployPage([tpl, other], Number(url.searchParams.get('pageSize')))
     if (path === detail + '/versions/v1') return json(tpl)
     if (path === detail + '2/versions/v1') return json(other)
     if (path === detail)

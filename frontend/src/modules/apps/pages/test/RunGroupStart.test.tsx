@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -88,8 +89,8 @@ function mount(
     const handled = reply?.(request)
     if (handled) return handled
     if (request.method !== 'GET') return json({ error: { message: '未预期的写入' } }, 500)
-    if (path === '/run-groups') return json({ items: [group] })
-    if (path === '/templates') return json({ items: templates })
+    if (path === '/run-groups') return deployPage([group])
+    if (path === '/templates') return deployPage(templates, 1)
     const hit = templates.find((t) => path === `/templates/${t.id}/versions/${t.version}`)
     if (hit) return json(hit)
     return json({ items: [] })

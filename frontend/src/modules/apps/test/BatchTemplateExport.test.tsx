@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -63,8 +64,7 @@ function mount(
     vi.fn(async (input: string) => {
       const url = new URL(input, 'http://localhost')
       requests.push(url)
-      if (url.pathname.endsWith('/templates')) return Response.json({ items })
-      if (url.pathname.endsWith('/run-groups')) return Response.json({ items: [] })
+      if (url.pathname.endsWith('/templates')) return deployPage(items)
       const idx = items.findIndex((row) => requestPath(row.id) === url.pathname)
       if (idx < 0) return fail(404)
       return reply?.(idx) ?? new Response(raw(idx))

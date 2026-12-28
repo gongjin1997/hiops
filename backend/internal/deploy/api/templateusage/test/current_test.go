@@ -82,7 +82,7 @@ func TestTemplateListUsageBoundedPostgres(t *testing.T) {
  'members',jsonb_build_array(b||'{"key":"m1"}',b||'{"key":"m2"}')),'fixture','{"private":"private-marker"}'
  FROM (SELECT n,jsonb_build_object('templateId','t'||n,'templateVersion','live','templateRevision','r') b FROM generate_series(1,207)n) x
  CROSS JOIN generate_series(1,3)m`, h.EnvServer().LegacyAppID())
-	rows := list(t, h, path(h)+"?limit=200")
+	rows := list(t, h, path(h)+"?pageSize=200")
 	if len(rows) != 200 {
 		t.Fatal("page length", len(rows))
 	}
@@ -317,16 +317,13 @@ func TestTemplateListUsageLimitsPostgres(t *testing.T) {
 	fixture(t, db, `WITH t AS (INSERT INTO deploy_templates(id,app_id) SELECT 'row-'||n,$1 FROM generate_series(1,55)n ORDER BY n RETURNING id)
  INSERT INTO deploy_template_versions(template_id,version,name,steps,created_by,updated_by)
  SELECT id,'v',id,'[]','u','u' FROM t`, h.EnvServer().LegacyAppID())
-	for _, q := range []string{"", "?limit=0", "?limit=bad", "?limit=201"} {
-		rows := list(t, h, path(h)+q)
-		if len(rows) != 50 || rows[0].ID != "row-55" || rows[49].ID != "row-6" {
-			t.Fatal("default order or limit changed")
-		}
+	if rows := list(t, h, path(h)); len(rows) != 55 || rows[0].ID != "row-55" || rows[54].ID != "row-1" {
+		t.Fatal("默认页顺序或条数不对")
 	}
 	if err := testkit.SeedTemplate(t.Context(), db, "other", "invisible", []byte(`{"version":"live","name":"private-marker","steps":[]}`)); err != nil {
 		t.Fatal(err)
 	}
-	if rows := list(t, h, path(h)+"?limit=2"); len(rows) != 2 || rows[0].ID != "row-55" || rows[1].ID != "row-54" {
+	if rows := list(t, h, path(h)+"?pageSize=2"); len(rows) != 2 || rows[0].ID != "row-55" || rows[1].ID != "row-54" {
 		t.Fatal("其他应用的记录不应挤占分页")
 	}
 }

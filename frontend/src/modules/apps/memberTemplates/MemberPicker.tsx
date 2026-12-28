@@ -5,11 +5,11 @@ import { msg } from '@/i18n'
 import type { DeployTemplate } from '../api'
 import { VersionSelect } from '../versions/VersionControls'
 import { hasRevision, useDetail, useVersions, validVersion } from '../versions/requests'
-import { selectable, useCandidates } from './candidates'
+import { selectable, useDeployPage } from '../pages/templateLists'
 import type { DraftMember } from './draft'
 import M from './messages.json'
 import s from './memberTemplates.module.css'
-import { Button, type Column, DataTable, ErrorState, Modal, Mono, Notice, SearchInput } from '@/kit'
+import { Button, type Column, DataTable, ErrorState, Modal, Mono, SearchInput } from '@/kit'
 
 interface Props {
   env: string
@@ -25,8 +25,7 @@ export function MemberPicker({ env, member, cancel, confirm }: Props) {
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [choice, setChoice] = useState<Choice>()
-  const query = useCandidates(env, page, pageSize, q)
-  const data = query.isSuccess ? query.data : undefined
+  const { query, data } = useDeployPage(env, 'templates', { page, pageSize, q: q || undefined })
   const row = choice?.row
   const versions = useVersions(env, row?.id)
   const visible = data?.items.find((t) => t.id === row?.id)
@@ -114,19 +113,6 @@ export function MemberPicker({ env, member, cancel, confirm }: Props) {
             {msg.common.refresh}
           </Button>
         </div>
-        {data && data.total === undefined && (
-          <Notice
-            action={
-              page > 1 && (
-                <Button variant="outline" size="sm" onClick={() => reset(q)}>
-                  {M.first}
-                </Button>
-              )
-            }
-          >
-            {M.limited}
-          </Notice>
-        )}
         <div className={s.list}>
           <DataTable
             variant="inset"
@@ -138,7 +124,7 @@ export function MemberPicker({ env, member, cancel, confirm }: Props) {
             page={page}
             pageSize={pageSize}
             total={data?.total}
-            noFoot={data?.total === undefined}
+            noFoot={!data}
             density="compact"
             onPageChange={(p, size) => {
               setPage(p)

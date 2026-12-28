@@ -204,22 +204,24 @@ it('同一模板显式指定空版本时不能沿用上次已选版本', async (
   expect(writes).toEqual([])
 })
 
-it('旧端只保留返回范围，不冒充全量', async () => {
+it('缺少分页信息时不能确认选择', async () => {
   mount('', (u) => (u.pathname === list ? json({ items: [row(2)] }) : undefined))
   const drawer = await open()
-  await drawer.findByText(/总数未知/)
+  await drawer.findByText(/未能核对列表/)
   expect(drawer.queryByText(/^共 .* 条$/)).toBeNull()
-  search('Build.Tail')
-  await drawer.findByText('未找到匹配的模板')
   expect(button('确认选择').disabled).toBe(true)
 })
 
 it.each([{ envId: 'b' }, { appId: 'two' }, { environmentId: 'b' }])(
   '错属候选 %j 无法选择',
   async (extra) => {
-    mount('', (u) => (u.pathname === list ? json({ items: [{ ...row(1), ...extra }] }) : undefined))
+    mount('', (u) =>
+      u.pathname === list
+        ? json({ items: [{ ...row(1), ...extra }], page: 1, pageSize: 20, total: 1, tabTotal: 1 })
+        : undefined,
+    )
     const drawer = await open()
-    await drawer.findByText('无法核对模板，请刷新后重试。')
+    await drawer.findByText(/未能核对列表/)
     expect(button('确认选择').disabled).toBe(true)
     expect(requests.some((u) => u.pathname === target)).toBe(false)
   },

@@ -1,3 +1,4 @@
+import { deployPage } from '@/testing/deployPage'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -25,7 +26,11 @@ const row = (id: string, visibilityScope?: unknown, extra = {}) => ({
 const calls: string[] = []
 const list = (env: string) => '/api/v1/environments/' + env + '/deploy/templates?page=1&pageSize=20'
 
-function mount(source: (env: string) => Response | Promise<Response>, permissions = [read]) {
+function mount(
+  source: (env: string) => Response | Promise<Response>,
+  permissions = [read],
+  query = '',
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -40,15 +45,13 @@ function mount(source: (env: string) => Response | Promise<Response>, permission
     'fetch',
     vi.fn(async (input: string) => {
       calls.push(input)
-      return input.endsWith('/run-groups?page=1&pageSize=20')
-        ? Response.json({ items: [] })
-        : source(input.split('/')[4])
+      return source(input.split('/')[4])
     }),
   )
   const router = createMemoryRouter(
     [{ path: '/console/env/:env/apps/*', element: <Component /> }],
     {
-      initialEntries: ['/console/env/a/apps/templates'],
+      initialEntries: ['/console/env/a/apps/templates' + query],
     },
   )
   render(
@@ -85,9 +88,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   expect(methods.every((m) => m === 'GET')).toBe(true)
-  expect(calls.every((u) => /\/deploy\/(templates|run-groups)\?page=1&pageSize=20$/.test(u))).toBe(
-    true,
-  )
+  expect(calls.every((u) => /\/deploy\/templates\?page=[12]&pageSize=(20|100)$/.test(u))).toBe(true)
 })
 
 it('只显示当前行明确返回的本环境范围，保留来源、次数和更新人', async () => {
@@ -96,7 +97,7 @@ it('只显示当前行明确返回的本环境范围，保留来源、次数和�
     row('乙', scope, { share: 'Y', createdBy: 'me', deployCount: 0 }),
     row('丙', scope, { envId: 'a', appId: 'one' }),
   ]
-  mount(() => Response.json({ items }))
+  mount(() => deployPage(items))
   await screen.findByText('模板甲')
   for (const r of items) {
     expect(cell(r.id).textContent).toBe('本环境')
@@ -120,13 +121,24 @@ it('旧标志、来源、只读、创建人、历史或父项均不决定可见�
       versions: [{ visibilityScope: scope }],
     }),
   ]
-  mount(() => Response.json({ items }))
+  mount(() => deployPage(items))
   await screen.findByText('模板旧甲')
   for (const r of items) expect(cell(r.id).textContent).toBe('未知')
   expect(document.body.textContent).not.toMatch(/公开|私有|本环境/)
 })
 
-it('未知枚举、类型异常和环境、应用或版本矛盾均保留未知', async () => {
+it.each([{ envId: 'b' }, { environmentId: 'b' }, { appId: 'two' }])(
+  '列表混入其他环境或应用的行时不显示整页 %j',
+  async (other) => {
+    mount(() => deployPage([row('甲', scope), row('乙', scope, other)]))
+    await screen.findByText(/未能核对列表/)
+    expect(screen.queryByText('模板甲')).toBeNull()
+    expect(screen.queryByText('模板乙')).toBeNull()
+    expect(screen.queryByTitle(hint)).toBeNull()
+  },
+)
+
+it('未知枚举、类型异常或版本矛盾保留未知', async () => {
   const bad = [
     null,
     true,
@@ -144,22 +156,20 @@ it('未知枚举、类型异常和环境、应用或版本矛盾均保留未知'
   ]
   const items = [
     ...bad.map((v, i) => row(String(i), v)),
-    row('异环境', scope, { envId: 'b' }),
-    row('异应用', scope, { appId: 'two' }),
     row('历史', scope, { current: false }),
     row('冲突', scope, { currentVersion: 'v1' }),
   ]
-  mount(() => Response.json({ items }))
+  mount(() => deployPage(items))
   await screen.findByText('模板0')
   for (const r of items) expect(cell(r.id).textContent).toBe('未知')
   expect(screen.queryByTitle(hint)).toBeNull()
 })
 
 it('刷新同一编号时立即采用新回复，缺失不沿用，拒绝后移除列表', async () => {
-  let response = () => Response.json({ items: [row('甲', scope)] })
+  let response = () => deployPage([row('甲', scope)])
   mount(() => response())
   await screen.findByText('本环境')
-  response = () => Response.json({ items: [row('甲', undefined, { version: 'v3', share: 'Y' })] })
+  response = () => deployPage([row('甲', undefined, { version: 'v3', share: 'Y' })])
   fireEvent.click(screen.getByRole('button', { name: '刷新' }))
   await screen.findByText('v3')
   expect(cell('甲').textContent).toBe('未知')
@@ -172,9 +182,7 @@ it('刷新同一编号时立即采用新回复，缺失不沿用，拒绝后移�
 it('环境切换后同编号迟回不会改变新范围，撤权后清空', async () => {
   let finish!: (response: Response) => void
   const delayed = new Promise<Response>((resolve) => (finish = resolve))
-  const { client, router } = mount((env) =>
-    env === 'a' ? delayed : Response.json({ items: [row('甲')] }),
-  )
+  const { client, router } = mount((env) => (env === 'a' ? delayed : deployPage([row('甲')])))
   await waitFor(() => expect(calls).toContain(list('a')))
   await act(async () => {
     await router.navigate('/console/env/b/apps/templates')
@@ -182,7 +190,7 @@ it('环境切换后同编号迟回不会改变新范围，撤权后清空', asyn
   await screen.findByText('模板甲')
   expect(cell('甲').textContent).toBe('未知')
   await act(async () => {
-    finish(Response.json({ items: [row('甲', scope)] }))
+    finish(deployPage([row('甲', scope)]))
     await delayed
   })
   expect(cell('甲').textContent).toBe('未知')
@@ -194,17 +202,25 @@ it('环境切换后同编号迟回不会改变新范围，撤权后清空', asyn
 })
 
 it('无权不取列表', async () => {
-  mount(() => Response.json({ items: [row('甲', scope)] }), [])
+  mount(() => deployPage([row('甲', scope)]), [])
   await screen.findByRole('button', { name: '回到运维总览' })
   expect(calls).toEqual([])
 })
 
-it('200 行各自取值，仅请求模板和运行组原列表各一次', async () => {
+it('200 行分两页，每页只读取一次列表', async () => {
   const items = Array.from({ length: 200 }, (_, i) => row(String(i), i % 2 ? scope : undefined))
-  mount(() => Response.json({ items }))
+  let page = 1
+  const { router } = mount(() => deployPage(items, 100, page), [read], '?pageSize=100')
+  await screen.findByText('模板99', {}, { timeout: 5000 })
+  page = 2
+  await act(async () => {
+    await router.navigate('/console/env/a/apps/templates?page=2&pageSize=100')
+  })
   await screen.findByText('模板199', {}, { timeout: 5000 })
-  expect(screen.getAllByText('本环境')).toHaveLength(100)
+  expect(screen.getAllByText('本环境')).toHaveLength(50)
   expect(cell('198').textContent).toBe('未知')
   expect(cell('199').textContent).toBe('本环境')
-  expect(calls.sort()).toEqual([list('a')])
+  expect(calls).toEqual(
+    [1, 2].map((p) => '/api/v1/environments/a/deploy/templates?page=' + p + '&pageSize=100'),
+  )
 })

@@ -9,10 +9,9 @@ import D from './deployCountMessages.json'
 import U from './templateUpdaterMessages.json'
 import S from './templateVisibilityMessages.json'
 import { usePermissions } from '@/lib/auth'
-import { envHref, useCurrentEnvironment } from '@/lib/env'
+import { envHref } from '@/lib/env'
 import { EnvironmentGate } from './EnvironmentGate'
-import { useTemplateLists } from './templateLists'
-import P from './templateListMessages.json'
+import { useTemplateList } from './templateLists'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { appsKeys, importTemplate, saveAsTemplate, type DeployTemplate } from '../api'
@@ -52,20 +51,17 @@ import {
 
 const T = msg.apps.templates
 
-// 列表投影仅对应当前环境的当前版本。旧响应缺少的值不从历史版或其他行补齐。
+// 列表已统一核对应用和环境，表格只使用当前版本的数据。
 type TemplateListRow = DeployTemplate & {
   deployCount?: unknown
   updatedByName?: unknown
   visibilityScope?: unknown
-  appId?: string
-  envId?: string
   currentVersion?: string
   current?: boolean
 }
 
-function isCurrentVersion(env: string, row: TemplateListRow) {
+function isCurrentVersion(row: TemplateListRow) {
   return (
-    (row.envId === undefined || row.envId === env) &&
     (row.current === undefined || row.current === true) &&
     (row.currentVersion === undefined || row.currentVersion === row.version) &&
     typeof row.version === 'string' &&
@@ -73,13 +69,8 @@ function isCurrentVersion(env: string, row: TemplateListRow) {
   )
 }
 
-// 旧 share 和来源描述的是其他属性。只接受当前列表明确返回的可见范围。
-function visibility(env: string, app: string | undefined, row: TemplateListRow) {
-  if (
-    row.visibilityScope !== 'environment' ||
-    !isCurrentVersion(env, row) ||
-    (row.appId !== undefined && row.appId !== app)
-  ) {
+function visibility(row: TemplateListRow) {
+  if (row.visibilityScope !== 'environment' || !isCurrentVersion(row)) {
     return <span className="text-muted-foreground">{S.unknown}</span>
   }
   return (
@@ -90,11 +81,11 @@ function visibility(env: string, app: string | undefined, row: TemplateListRow) 
 }
 
 // 只接收服务端的显示姓名。Person 在缺姓名时会显示登录名，这里不传账号或创建人。
-function currentUpdater(env: string, row: TemplateListRow) {
+function currentUpdater(row: TemplateListRow) {
   const name = typeof row.updatedByName === 'string' ? row.updatedByName.trim() : ''
   const internalId = /[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}|^\d+$/i
   if (
-    !isCurrentVersion(env, row) ||
+    !isCurrentVersion(row) ||
     !/[^\p{White_Space}\p{Cf}]/u.test(name) ||
     /[\p{Cc}\p{Bidi_Control}]/u.test(name) ||
     internalId.test(name)
@@ -109,10 +100,10 @@ function currentUpdater(env: string, row: TemplateListRow) {
   )
 }
 
-function currentDeployCount(env: string, row: TemplateListRow) {
+function currentDeployCount(row: TemplateListRow) {
   const { deployCount } = row
   if (
-    !isCurrentVersion(env, row) ||
+    !isCurrentVersion(row) ||
     typeof deployCount !== 'number' ||
     !Number.isSafeInteger(deployCount) ||
     deployCount < 0
@@ -138,17 +129,11 @@ export function TemplatesPage() {
 function EnvironmentTemplates({ env }: { env: string }) {
   const navigate = useNavigate()
   const perms = usePermissions(env)
-  const current = useCurrentEnvironment().env
   const copyIntent = useIntent()
   const canExport = !perms.error && perms.has('deploy.template:read')
   const canWrite = !perms.error && perms.has('deploy.template:write')
   const canExec = !perms.error && perms.has('deploy.stack:execute')
-  const { templates, list, search, pagination, limited } = useTemplateLists(
-    env,
-    current?.appId,
-    'templates',
-    canWrite,
-  )
+  const { active: templates, list, search, pagination } = useTemplateList(env, 'templates')
   // 读文件期间切换环境、撤销写权限或离开页面，丢弃这次导入
   const importing = useRef(0)
   useLayoutEffect(
@@ -213,19 +198,6 @@ function EnvironmentTemplates({ env }: { env: string }) {
     }
   }
 
-  const rangeHint = limited && (
-    <Notice
-      action={
-        list.page > 1 && (
-          <Button variant="outline" size="sm" onClick={() => list.setPage(1)}>
-            {P.first}
-          </Button>
-        )
-      }
-    >
-      {list.filtered ? P.limitedSearch : P.limited}
-    </Notice>
-  )
   const tplCols: Column<DeployTemplate>[] = [
     {
       key: 'name',
@@ -251,7 +223,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
       ),
       width: 80,
       defaultHidden: true,
-      render: (_, row) => visibility(env, current?.appId, row),
+      render: (_, row) => visibility(row),
     },
     {
       key: 'src',
@@ -275,7 +247,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
       title: <span title={D.scope}>{V.count}</span>,
       align: 'right',
       width: 84,
-      render: (_, row) => currentDeployCount(env, row),
+      render: (_, row) => currentDeployCount(row),
     },
     {
       key: 'params',
@@ -290,7 +262,7 @@ function EnvironmentTemplates({ env }: { env: string }) {
       title: U.title,
       width: 96,
       defaultHidden: true,
-      render: (_, row) => currentUpdater(env, row),
+      render: (_, row) => currentUpdater(row),
     },
     {
       key: 'upd',
@@ -363,22 +335,17 @@ function EnvironmentTemplates({ env }: { env: string }) {
         }}
         id="apps.templates"
         notice={
-          (canWrite && !!doImport.error) || rangeHint ? (
-            <>
-              {canWrite && !!doImport.error && (
-                <Notice
-                  type="error"
-                  action={
-                    <Button variant="outline" size="sm" onClick={() => doImport.reset()}>
-                      {msg.common.close}
-                    </Button>
-                  }
-                >
-                  {parameterError(doImport.error)}
-                </Notice>
-              )}
-              {rangeHint}
-            </>
+          canWrite && doImport.error ? (
+            <Notice
+              type="error"
+              action={
+                <Button variant="outline" size="sm" onClick={() => doImport.reset()}>
+                  {msg.common.close}
+                </Button>
+              }
+            >
+              {parameterError(doImport.error)}
+            </Notice>
           ) : undefined
         }
         selectionKey={JSON.stringify([list.q, list.page, list.pageSize, canExport])}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -40,15 +41,6 @@ func pageRows(t *testing.T, h *sampleproduct.ClusterHarness, endpoint string, pa
 		t.Fatalf("got page=%d size=%d total=%d tab=%d rows=%d, want %d %d %d %d %d", *result.Page, *result.PageSize, *result.Total, *result.TabTotal, len(result.Items), page, size, total, tab, want)
 	}
 	return result.Items
-}
-
-func unpagedRows(t *testing.T, h *sampleproduct.ClusterHarness, endpoint string, want int) {
-	t.Helper()
-	raw := read(t, h, endpoint, 200)
-	var result map[string][]pageItem
-	if json.Unmarshal(raw, &result) != nil || len(result) != 1 || result["items"] == nil || len(result["items"]) != want {
-		t.Fatal("legacy envelope or limit changed")
-	}
 }
 
 func seedPage(t *testing.T, h *sampleproduct.ClusterHarness) {
@@ -109,20 +101,25 @@ func TestDeployPagingBoundedPostgres(t *testing.T) {
 	t.Log("按应用过滤 221 个模板和 113 个运行组后，末页各有 21 个模板和 13 个运行组")
 }
 
-func TestDeployUnpagedLimitsPostgres(t *testing.T) {
+func TestDeployPagingDefaultsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedPage(t, h)
-	for _, q := range []string{"", "?q=missing", "?limit=bad", "?limit=201", "?limit=0"} {
-		unpagedRows(t, h, path(h)+q, 50)
-		unpagedRows(t, h, runGroupPath(h)+q, 100)
-	}
-	unpagedRows(t, h, path(h)+"?limit=200", 200)
-	unpagedRows(t, h, path(h)+"?q=missing&limit=1", 1)
-	unpagedRows(t, h, runGroupPath(h)+"?limit=1", 100)
 	hideFirstPage(t, h)
-	unpagedRows(t, h, path(h)+"?limit=200", 200)
-	unpagedRows(t, h, runGroupPath(h), 100)
-	t.Log("按应用过滤后再限制模板和运行组行数")
+	for _, tc := range []struct {
+		path, needle, id string
+		total            int
+	}{
+		{path(h), "build.tail", "t-1", 221}, {runGroupPath(h), "end+%25_group", "g-1", 113},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			rows := pageRows(t, h, tc.path+"?q="+tc.needle, 1, 100, 1, tc.total, 1)
+			if rows[0].ID != tc.id {
+				t.Fatal("只传搜索词也要在全部可见记录中搜索")
+			}
+			pageRows(t, h, tc.path, 1, 100, tc.total, tc.total, 100)
+			pageRows(t, h, tc.path+"?q=missing", 1, 100, 0, tc.total, 0)
+		})
+	}
 }
 
 func TestDeployPagingSearchPostgres(t *testing.T) {
@@ -149,8 +146,6 @@ func TestDeployPagingSearchPostgres(t *testing.T) {
 	pageRows(t, h, groups+"?page=1&q=Build.Tail", 1, 100, 0, 113, 0)
 	pageRows(t, h, templates+"?page=100000&pageSize=200", 100000, 200, 221, 221, 0)
 	pageRows(t, h, groups+"?page=7&pageSize=20", 7, 20, 113, 113, 0)
-	pageRows(t, h, templates+"?page=1&limit=2", 1, 2, 221, 221, 2)
-	pageRows(t, h, templates+"?pageSize=200&limit=1", 1, 200, 221, 221, 200)
 	pageRows(t, h, groups+"?page=&pageSize=&q=++", 1, 100, 113, 113, 100)
 	pageRows(t, h, templates+"?page=2&pageSize=100&q=v2", 2, 100, 220, 221, 100)
 	t.Log("evidence literal %_ search with case and outer spaces, last template name/current version and group name, no historical or member match, empty matches, out-of-range, default size, explicit size over limit")
@@ -160,7 +155,7 @@ func TestDeployPagingParamsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	for _, endpoint := range []string{path(h), runGroupPath(h)} {
 		pageRows(t, h, endpoint+"?page=1", 1, 100, 0, 0, 0)
-		for _, q := range []string{"page=0", "page=-1", "page=100001", "page=bad", "pageSize=201", "pageSize=0", "pageSize=x", "q=%00&page=1"} {
+		for _, q := range []string{"page=0", "page=-1", "page=100001", "page=bad", "pageSize=201", "pageSize=0", "pageSize=x", "q=%00&page=1", "limit=2", "limit=1&pageSize=50", "q=a&q=b", "page=1&page=2", "pageSize=2&pageSize=4", "unknown=1"} {
 			var e httpx.ErrorEnvelope
 			raw := read(t, h, endpoint+"?"+q, 400)
 			if json.Unmarshal(raw, &e) != nil || e.Error.Code != httpx.ErrCodeBadRequest || e.Error.Details["field"] != strings.Split(q, "=")[0] {
@@ -345,17 +340,17 @@ func TestDeployPagingContractPostgres(t *testing.T) {
 				Properties map[string]struct{ Type string }
 				Required   []string
 			}
-			if json.Unmarshal(b, &out) != nil || len(out.Required) != 1 || out.Required[0] != "items" {
-				t.Fatal("legacy envelope no longer valid")
+			if json.Unmarshal(b, &out) != nil || len(out.Required) != 5 || !slices.Contains(out.Required, "items") {
+				t.Fatal("缺少必填列表或分页数据", out.Required)
 			}
 			for _, field := range []string{"total", "tabTotal", "page", "pageSize"} {
-				if out.Properties[field].Type != "integer" {
+				if out.Properties[field].Type != "integer" || !slices.Contains(out.Required, field) {
 					t.Fatal("missing numeric metadata", field)
 				}
 			}
 		}
 	}
-	t.Log("evidence runtime and offline contracts both keep template read permission and support items-only legacy envelopes")
+	t.Log("运行时与离线接口均要求列表权限及完整分页字段")
 }
 
 func TestDeployPagingTraversalPostgres(t *testing.T) {

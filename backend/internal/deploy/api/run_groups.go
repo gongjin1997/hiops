@@ -139,7 +139,7 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		versionFailure(w, errHistory)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, DeployRunGroupList{Items: items, Metadata: page.Metadata()})
+	httpx.WriteJSON(w, http.StatusOK, DeployRunGroupList{Items: items, Metadata: page.Metadata})
 }
 
 func (s *Service) handleGetRunGroup(w http.ResponseWriter, r *http.Request) {

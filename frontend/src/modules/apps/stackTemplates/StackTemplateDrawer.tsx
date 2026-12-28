@@ -5,7 +5,8 @@ import { msg } from '@/i18n'
 import type { DeployTemplate } from '../api'
 import { VersionSelect } from '../versions/VersionControls'
 import { hasRevision, useAppId, useDetail, useVersions, validVersion } from '../versions/requests'
-import { inScope, useStackTemplates, type StackChoice } from './requests'
+import { inScope, type StackChoice } from './requests'
+import { selectable, useDeployPage } from '../pages/templateLists'
 import M from './messages.json'
 import {
   Button,
@@ -14,7 +15,6 @@ import {
   ErrorState,
   FormDrawer,
   Mono,
-  Notice,
   RefreshButton,
   SearchInput,
   Time,
@@ -37,8 +37,7 @@ export function StackTemplateDrawer({ env, id, version, bound, close, apply }: P
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
   const [choice, setChoice] = useState<{ item: DeployTemplate; version: string }>()
-  const query = useStackTemplates(env, page, pageSize, q)
-  const data = query.isSuccess ? query.data : undefined
+  const { query, data } = useDeployPage(env, 'templates', { page, pageSize, q: q || undefined })
   const item = choice?.item
   const candidate = useVersions(env, item?.id === id ? undefined : item?.id)
   const versions = item?.id === id ? bound : candidate
@@ -51,7 +50,8 @@ export function StackTemplateDrawer({ env, id, version, bound, close, apply }: P
     versions.isSuccess &&
     inScope(versions.data, env, app) &&
     versions.data.currentVersion === item.version &&
-    (!hasRevision(item.revision) || versions.data.revision === item.revision) &&
+    hasRevision(item.revision) &&
+    versions.data.revision === item.revision &&
     entry &&
     typeof entry.version === 'string' &&
     validVersion(entry.version) &&
@@ -107,7 +107,7 @@ export function StackTemplateDrawer({ env, id, version, bound, close, apply }: P
           size="sm"
           aria-pressed={item === t}
           onClick={() => pick(t)}
-          disabled={query.isFetching || typeof t.version !== 'string' || !validVersion(t.version)}
+          disabled={query.isFetching || !selectable(t)}
         >
           {item === t ? M.selected : M.select}
         </Button>
@@ -141,19 +141,6 @@ export function StackTemplateDrawer({ env, id, version, bound, close, apply }: P
             }}
           />
         </div>
-        {data && data.total === undefined && (
-          <Notice
-            action={
-              page > 1 && (
-                <Button variant="outline" size="sm" onClick={() => search(q)}>
-                  {M.first}
-                </Button>
-              )
-            }
-          >
-            {M.scope}
-          </Notice>
-        )}
         <div className="flex min-h-[12rem] flex-auto flex-col">
           <DataTable
             variant="inset"
@@ -165,7 +152,7 @@ export function StackTemplateDrawer({ env, id, version, bound, close, apply }: P
             page={page}
             pageSize={pageSize}
             total={data?.total}
-            noFoot={data?.total === undefined}
+            noFoot={!data}
             onPageChange={(next, size) => {
               setChoice(undefined)
               setPage(next)
