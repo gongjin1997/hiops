@@ -642,7 +642,10 @@ users:
 		t.Fatalf("update site plan for scaleOut failed (%d): %s", resp.StatusCode, body)
 	}
 	runAndPassPrecheck(v100ID)
-	runContainerWorkflow("k8s-scaleout-4", "scaleOut", v100ID)
+	scaled := runContainerWorkflow("k8s-scaleout-4", "scaleOut", "")
+	if scaled["targetVersionId"] != v100ID {
+		t.Fatalf("扩容没有沿用在用的网关版本，得到 %v", scaled["targetVersionId"])
+	}
 
 	resp, body = doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/site/inventory/running-specs?product=sample-erp", envID), nil)
 	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"runningReplicas":4`) || !strings.Contains(string(body), `"cpu":"2"`) || !strings.Contains(string(body), `"memory":"2Gi"`) {
