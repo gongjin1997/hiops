@@ -106,7 +106,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	expectField("PUT", base+"/templates/"+saved.ID, tpl, ref)
 	expectField("POST", base+"/templates/"+saved.ID+"/save-as", map[string]any{}, ref)
 	expectField("POST", base+"/templates/import", map[string]any{"template": tpl}, ref)
-	expectField("POST", base+"/components", tpl, ref)
+	expectField("POST", base+"/components", map[string]any{"name": tpl.Name, "code": "database", "steps": tpl.Steps}, ref)
 	expectField("POST", base+"/stacks", map[string]string{"templateId": saved.ID}, ref)
 	expectField("POST", base+"/run-groups/"+g.ID+"/execute", nil, "members[0]."+ref)
 	// Dispatch a previously admitted step after the registration was renamed.

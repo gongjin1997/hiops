@@ -1,7 +1,6 @@
 // 应用部署分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/deploy/*）。
 import type {
   CandidateListResponse,
-  ComponentArchive,
   ComponentExpansion,
   ComponentInput,
   ComponentList,
@@ -403,11 +402,18 @@ export function saveComponent(env: string, body: ComponentInput, original?: Comp
   return api.put<ComponentRecord>(componentPath(env, original.id), update)
 }
 
-export const importComponent = (env: string, archive: ComponentArchive) =>
-  api.post<ComponentRecord>(envApi(env, '/deploy/components/import'), archive, { idempotent: true })
+// 原文件直传，保留超过 JavaScript 安全整数范围的步骤编号和重复字段。
+export const importComponent = (env: string, file: File) =>
+  api.post<ComponentRecord>(envApi(env, '/deploy/components/import'), file, {
+    headers: { 'Content-Type': 'application/json' },
+    idempotent: true,
+  })
 
-export const exportComponent = (env: string, id: string) =>
-  api.get<Blob>(componentPath(env, id) + '/export', { responseType: 'blob' })
+export const exportComponent = (env: string, row: ComponentSummary) =>
+  api.get<Blob>(componentPath(env, row.id) + '/export', {
+    query: { revision: row.revision },
+    responseType: 'blob',
+  })
 
 export const deleteComponent = (env: string, item: ComponentSummary) =>
   api.delete<unknown>(componentPath(env, item.id), { query: { revision: item.revision } })

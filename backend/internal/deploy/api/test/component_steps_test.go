@@ -113,7 +113,7 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 		t.Fatal("failed validation changed stored records")
 	}
 	var exported deployapi.ComponentArchive
-	resp := h.DoRaw("GET", path+"/export", nil, nil)
+	resp := h.DoRaw("GET", path+"/export?revision=1", nil, nil)
 	if resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment") || json.NewDecoder(resp.Body).Decode(&exported) != nil {
 		t.Fatal("archive response")
 	}
@@ -192,6 +192,18 @@ func TestComponentActiveCatalogAndArchivePostgres(t *testing.T) {
 		t.Fatalf("last page: %+v", page)
 	}
 	path := base + "/" + kept.ID
+	for _, query := range []string{"", "?revision=1&revision=1", "?revision=0"} {
+		componentIssue(t, h, "GET", path+"/export"+query, nil, 422, "revision")
+	}
+	componentIssue(t, h, "GET", path+"/export?revision=2", nil, 409, "revision")
+	doc := exampleComponent("保留长编号", "number")
+	doc["steps"].([]stepMap)[0]["stepId"] = json.Number("9007199254740993")
+	var imported deployapi.ComponentRecord
+	componentReply(t, h, "POST", base+"/import", stepMap{"formatVersion": 1, "component": doc}, 201, &imported)
+	archive := componentReply(t, h, "GET", base+"/"+imported.ID+"/export?revision=1", nil, 200, nil)
+	if !bytes.Contains(archive, []byte(`"stepId":9007199254740993`)) {
+		t.Fatalf("导入后步骤编号变化 %s", archive)
+	}
 	componentIssue(t, h, "DELETE", path, nil, 422, "revision")
 	componentIssue(t, h, "DELETE", path+"?revision=1&revision=1", nil, 422, "revision")
 	for _, field := range []string{"content", "originalPayload", "revision", "id", "updatedBy"} {
@@ -330,7 +342,7 @@ func TestD26ComponentPermissionsPostgres(t *testing.T) {
 	db := h.EnvDB()
 	before := componentSnapshot(t, db)
 	path := base + "/" + local.ID
-	for _, suffix := range []string{"", "/" + local.ID, "/" + local.ID + "/export"} {
+	for _, suffix := range []string{"", "/" + local.ID, "/" + local.ID + "/export?revision=1"} {
 		componentReply(t, &member, "GET", base+suffix, nil, 200, nil)
 	}
 	componentReply(t, &member, "GET", componentsPath("main")+"/"+other.ID+"/export", nil, 404, nil)

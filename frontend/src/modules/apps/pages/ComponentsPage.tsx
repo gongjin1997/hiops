@@ -1,9 +1,9 @@
 // 组件模板（页面设计「组件模板」）。维护组件与将它展开到模板是两项独立权限。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import { Plus } from 'lucide-react'
 import { saveFile } from '@/lib/download'
-import type { ComponentArchive, ComponentSummary } from '@/api/schema'
+import type { ComponentSummary } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
@@ -54,7 +54,7 @@ function Components({ env }: { env: string }) {
     errorToast: false,
   })
   const download = useAction(async (row: ComponentSummary) => {
-    saveFile(await exportComponent(env, row.id), `${row.code}-v${row.revision}.json`)
+    saveFile(await exportComponent(env, row), `${row.code}-v${row.revision}.json`)
   })
 
   useEffect(() => {
@@ -196,29 +196,10 @@ function Components({ env }: { env: string }) {
 
 function ImportDialog({ env, close }: { env: string; close: () => void }) {
   const [file, setFile] = useState<File>()
-  const active = useRef(false)
-  useEffect(() => {
-    active.current = true
-    return () => {
-      active.current = false
-    }
-  }, [])
   const upload = useAction(
-    async () => {
-      if (!file || file.size > 8 << 20) throw new Error(C.invalidFile)
-      let archive: ComponentArchive
-      try {
-        archive = JSON.parse(await file.text())
-      } catch {
-        throw new Error(C.invalidFile)
-      }
-      if (
-        !active.current ||
-        archive?.formatVersion !== 1 ||
-        !Array.isArray(archive.component?.steps)
-      )
-        throw new Error(C.invalidFile)
-      return importComponent(env, archive)
+    () => {
+      if (!file || !file.size || file.size > 8 << 20) throw new Error(C.invalidFile)
+      return importComponent(env, file)
     },
     {
       errorToast: false,

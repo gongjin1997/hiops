@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/lib/pq"
@@ -181,14 +180,8 @@ func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	raw := r.URL.Query()["revision"]
-	if len(raw) != 1 {
-		httpx.FailField(w, "revision", "请提供当前组件修订")
-		return
-	}
-	revision, err := strconv.ParseInt(raw[0], 10, 64)
-	if err != nil || revision < 1 {
-		httpx.FailField(w, "revision", "组件修订须为正整数")
+	revision, ok := componentQueryRevision(w, r)
+	if !ok {
 		return
 	}
 	tx, ok := scope.begin(w, r)
@@ -200,7 +193,7 @@ func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	id := r.PathValue("id")
-	if _, err = tx.ExecContext(r.Context(), `UPDATE deploy_components SET deleted_at=now(),deleted_by=$4 WHERE `+liveComponent+` AND id=$3`, scope.env, scope.app, id, scope.actor.ID); err != nil {
+	if _, err := tx.ExecContext(r.Context(), `UPDATE deploy_components SET deleted_at=now(),deleted_by=$4 WHERE `+liveComponent+` AND id=$3`, scope.env, scope.app, id, scope.actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

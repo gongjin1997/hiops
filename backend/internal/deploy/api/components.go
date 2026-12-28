@@ -85,6 +85,9 @@ type ComponentExpansion struct {
 }
 
 func init() {
+	revisionQuery := []map[string]any{
+		{"name": "revision", "in": "query", "required": true, "description": "页面所显示的组件修订号", "schema": map[string]any{"type": "integer", "minimum": 1}},
+	}
 	// Reflect the graph once: list, detail, archive and expansion all refer
 	// to the same TemplateStep and ComponentOrigin in generated clients.
 	schemas := map[string]any{}
@@ -101,7 +104,7 @@ func init() {
 		"POST " + componentBase:                  {SuccessStatus: "201", RequestSchema: "ComponentInput", ResponseSchema: "ComponentRecord"},
 		"POST " + componentBase + "/import":      {SuccessStatus: "201", RequestSchema: "ComponentArchive", ResponseSchema: "ComponentRecord"},
 		"GET " + componentBase + "/{id}":         {ResponseSchema: "ComponentRecord"},
-		"GET " + componentBase + "/{id}/export":  {ResponseSchema: "ComponentArchive"},
+		"GET " + componentBase + "/{id}/export":  {ResponseSchema: "ComponentArchive", QueryParameters: revisionQuery},
 		"PUT " + componentBase + "/{id}":         {RequestSchema: "ComponentUpdate", ResponseSchema: "ComponentRecord"},
 		"POST " + componentBase + "/{id}/expand": {RequestSchema: "ComponentVersion", ResponseSchema: "ComponentExpansion"},
 		"GET " + componentBase: {ResponseSchema: "ComponentList", QueryParameters: []map[string]any{
@@ -110,9 +113,7 @@ func init() {
 			{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 1}},
 			{"name": "pageSize", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 100, "maximum": httpx.MaxPageSize}},
 		}},
-		"DELETE " + componentBase + "/{id}": {QueryParameters: []map[string]any{
-			{"name": "revision", "in": "query", "required": true, "description": "页面所显示的组件修订号", "schema": map[string]any{"type": "integer", "minimum": 1}},
-		}},
+		"DELETE " + componentBase + "/{id}": {QueryParameters: revisionQuery},
 	}})
 }
 
@@ -191,6 +192,10 @@ func (s *Service) handleExportComponent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	revision, ok := componentQueryRevision(w, r)
+	if !ok || !componentRevision(w, revision, c.Revision) {
+		return
+	}
 	w.Header().Set("Content-Disposition", `attachment; filename="component.json"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	httpx.WriteJSON(w, 200, ComponentArchive{FormatVersion: 1, Component: c.ComponentInput})
@@ -220,6 +225,17 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
+}
+
+func componentQueryRevision(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	raw := r.URL.Query()["revision"]
+	if len(raw) == 1 {
+		if rev, err := strconv.ParseInt(raw[0], 10, 64); err == nil && rev > 0 {
+			return rev, true
+		}
+	}
+	httpx.FailField(w, "revision", "请提供唯一的组件修订正整数")
+	return 0, false
 }
 
 func componentRevision(w http.ResponseWriter, got, want int64) bool {

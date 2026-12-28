@@ -71,7 +71,11 @@ function mount(
   vi.stubGlobal('fetch', async (addr: string, init: RequestInit) => {
     const url = new URL(addr, 'http://localhost')
     const method = init.method ?? 'GET'
-    history.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined })
+    history.push({
+      url,
+      method,
+      body: typeof init.body === 'string' ? JSON.parse(init.body) : (init.body ?? undefined),
+    })
     const custom = serve?.(url, method)
     if (custom) return custom
     if (url.pathname === base)
@@ -151,6 +155,20 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('导入组件保留原文件，长编号不经过浏览器数字转换', async () => {
+  mount([maintain], (url) => (url.pathname === base + '/import' ? response(item) : undefined))
+  await screen.findByText('两步组件')
+  await click('导入')
+  const dialog = within(await screen.findByRole('dialog'))
+  const raw =
+    '{"formatVersion":1,"component":{"name":"长编号","code":"number","steps":[{"type":"startStep","name":"准备","stepId":9007199254740993}]}}'
+  const file = new File([raw], 'component.json', { type: 'application/json' })
+  fireEvent.change(dialog.getByLabelText('导入组件'), { target: { files: [file] } })
+  fireEvent.click(dialog.getByRole('button', { name: '导入' }))
+  await waitFor(() => expect(writes()).toHaveLength(1))
+  expect(writes()[0].body).toBe(file)
 })
 
 it('组件读者和仅有模板写入的用户均不能维护组件，搜索与分页走服务端', async () => {
