@@ -60,15 +60,15 @@ func TestD26TemplateParamValidationUnitAndJSONDistinction(t *testing.T) {
 		{"key":"hosts","type":"host","defaultValue":"web-01, web-02"},
 		{"key":"plain","type":"string","defaultValue":"hello"}
 	]`
-	var decoded []deployapi.TemplateParam
+	var decoded []contract.TemplateParam
 	if err := json.Unmarshal([]byte(rawJSON), &decoded); err != nil {
 		t.Fatalf("unmarshal valid params: %v", err)
 	}
-	norm, fieldErrs := deployapi.ValidateAndNormalizeTemplateParams(decoded)
+	norm, fieldErrs := contract.ValidateAndNormalizeTemplateParams(decoded)
 	if len(fieldErrs) != 0 {
 		t.Fatalf("unexpected validation errors: %+v", fieldErrs)
 	}
-	byKey := map[string]deployapi.TemplateParam{}
+	byKey := map[string]contract.TemplateParam{}
 	for _, p := range norm {
 		byKey[p.Key] = p
 	}
@@ -134,11 +134,11 @@ func TestD26TemplateParamValidationUnitAndJSONDistinction(t *testing.T) {
 		{"key":"dupKey","type":"bool"},
 		{"key":"","type":"string"}
 	]`
-	var bad []deployapi.TemplateParam
+	var bad []contract.TemplateParam
 	if err := json.Unmarshal([]byte(badJSON), &bad); err != nil {
 		t.Fatalf("unmarshal bad params should succeed so validation locates fields: %v", err)
 	}
-	_, badFields := deployapi.ValidateAndNormalizeTemplateParams(bad)
+	_, badFields := contract.ValidateAndNormalizeTemplateParams(bad)
 	for _, wantField := range []string{
 		"parameters[0].type",
 		"parameters[1].type",
@@ -248,7 +248,7 @@ func TestD26TemplateBoolParamsRoundTripAndStacksPostgres(t *testing.T) {
 	// Verify GET detail preserves explicit false vs omitted.
 	var fetched deployapi.TemplateRecord
 	h.API(http.MethodGet, base+"/templates/"+created.ID, nil, http.StatusOK, &fetched)
-	gotParams := map[string]deployapi.TemplateParam{}
+	gotParams := map[string]contract.TemplateParam{}
 	for _, p := range fetched.Parameters {
 		gotParams[p.Key] = p
 	}
@@ -286,7 +286,7 @@ func TestD26TemplateBoolParamsRoundTripAndStacksPostgres(t *testing.T) {
 	h.API(http.MethodGet, base+"/templates/"+created.ID+"/export", nil, http.StatusOK, &exported)
 	var imported deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates/import", exported, http.StatusCreated, &imported)
-	impByKey := map[string]deployapi.TemplateParam{}
+	impByKey := map[string]contract.TemplateParam{}
 	for _, p := range imported.Parameters {
 		impByKey[p.Key] = p
 	}

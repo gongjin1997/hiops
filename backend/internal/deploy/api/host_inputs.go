@@ -41,8 +41,8 @@ type stepContext struct {
 	confirm         string
 	sourceVersionID string
 	apiParams       map[string]bool
-	definitions     []TemplateParam
-	groupDefs       []TemplateParam
+	definitions     []contract.TemplateParam
+	groupDefs       []contract.TemplateParam
 	values          map[string]string
 	component       bool
 	run             bool
@@ -66,7 +66,7 @@ func (c stepContext) hosts(e stepErrors, raw any) []string {
 		var names []string
 		for _, token := range tokens {
 			key := token[1]
-			if !c.component && !slices.ContainsFunc(c.definitions, func(p TemplateParam) bool { return p.Key == key && p.Type == contract.ParamTypeHost }) {
+			if !c.component && !slices.ContainsFunc(c.definitions, func(p contract.TemplateParam) bool { return p.Key == key && p.Type == contract.ParamTypeHost }) {
 				e.config("hosts", "请引用本模板声明的主机类型参数")
 				return nil
 			}
@@ -163,7 +163,7 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 				return ""
 			}
 		}
-		var def *TemplateParam
+		var def *contract.TemplateParam
 		for i := range c.definitions {
 			if c.definitions[i].Key == refKey {
 				def = &c.definitions[i]
@@ -248,7 +248,7 @@ func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error)
 }
 
 func (c stepContext) script(e stepErrors) (map[string]any, error) {
-	var in scriptInput
+	var in contract.ScriptInput
 	if !e.decode(&in) {
 		return nil, nil
 	}
@@ -280,31 +280,10 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		e.config("scriptDigest", "脚本摘要须为 SHA-256 十六进制值")
 		return nil, nil
 	}
-	digest := strings.ToLower(in.Digest)
-	typ := agentproto.CanonicalScriptType(in.Type)
-	if typ != "" && typ != "shell" && typ != "python" {
-		e.config("scriptType", "只支持 Shell 或 Python 脚本")
-	}
-	if in.Content != "" {
-		if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, 0) {
-			e.config("scriptContent", "脚本内容不能为空或超过 64 KiB，且不能包含空字符")
-		}
-		sum := agentproto.ScriptContentDigest(in.Content)
-		if digest != "" && digest != sum {
-			e.config("scriptDigest", "脚本内容与摘要不一致")
-		}
-		digest = sum
-		if typ == "" {
-			typ = "shell"
-		}
-	}
+	typ, digest := in.Source(e.config)
 	keys := slices.Sorted(maps.Keys(in.Params))
 	concrete := make(map[string]bool, len(keys))
 	for _, key := range keys {
-		if !agentproto.ValidScriptParamName(key) {
-			e.config("params", "脚本参数名无效")
-			continue
-		}
 		value, ready, msg := c.resolveScriptParamValue(in.Params[key])
 		if msg != "" {
 			e.config("params", msg)
@@ -588,19 +567,7 @@ func (e stepErrors) checkHostFields() {
 		}
 	}
 	if e.st.Type == "script" {
-		if value, ok := e.st.Config["params"]; ok {
-			params, valid := value.(map[string]any)
-			if !valid || len(params) > 64 {
-				e.config("params", "脚本参数须为不超过 64 项的键值对象")
-				return
-			}
-			for _, v := range params {
-				if _, ok := v.(string); !ok {
-					e.config("params", "脚本参数值须为文本")
-					break
-				}
-			}
-		}
+		contract.CheckScriptParams(e.st.Config, e.config)
 		return
 	}
 	cfg := e.st.Config

@@ -146,9 +146,6 @@ func (s templateScope) snapshot(id string, d, parent templateDoc) (templateSnaps
 		tpl.SourceVersionID = parent.text("sourceVersionId")
 	}
 	tpl.ReadOnly = tpl.ReadOnly || tpl.SourceVersionID != "" || d.product() || parent.product()
-	if tpl.SourceVersionID != "" {
-		projectVersionTemplate(&tpl)
-	}
 	identity, err := json.Marshal([]any{s.env, s.app, id, tpl.Version, tpl.Name, tpl.Description, tpl.ReadOnly, tpl.SourceVersionID,
 		d["appId"], d["amType"], d["steps"], d["parameters"]})
 	if err != nil {
@@ -732,26 +729,26 @@ func validVersion(v string) bool {
 
 // DeployTemplateUpdateRequest is the request payload for PUT /environments/{environment}/deploy/templates/{id} (G01).
 type DeployTemplateUpdateRequest struct {
-	Name             string          `json:"name,omitempty" label:"模板名称"`
-	Version          string          `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"省略时沿用当前版本"`
-	BaseVersion      string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
-	ExpectedRevision string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
-	BaseRevision     string          `json:"baseRevision,omitempty" label:"基础版本修订"`
-	Description      *string         `json:"description,omitempty" label:"模板描述"`
-	Steps            []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
-	Parameters       []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
+	Name             string                   `json:"name,omitempty" label:"模板名称"`
+	Version          string                   `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"省略时沿用当前版本"`
+	BaseVersion      string                   `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
+	ExpectedRevision string                   `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
+	BaseRevision     string                   `json:"baseRevision,omitempty" label:"基础版本修订"`
+	Description      *string                  `json:"description,omitempty" label:"模板描述"`
+	Steps            []TemplateStep           `json:"steps,omitempty" label:"部署步骤列表"`
+	Parameters       []contract.TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
 }
 
 // DeployTemplateVersionCreateRequest is the request payload for POST /environments/{environment}/deploy/templates/{id}/versions (G01).
 type DeployTemplateVersionCreateRequest struct {
-	Name             string          `json:"name,omitempty" label:"模板名称"`
-	Version          string          `json:"version" label:"新模板版本号" required:"true" minLength:"1" maxLength:"64"`
-	BaseVersion      string          `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
-	ExpectedRevision string          `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
-	BaseRevision     string          `json:"baseRevision,omitempty" label:"基础版本修订"`
-	Description      *string         `json:"description,omitempty" label:"模板描述"`
-	Steps            []TemplateStep  `json:"steps,omitempty" label:"部署步骤列表"`
-	Parameters       []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
+	Name             string                   `json:"name,omitempty" label:"模板名称"`
+	Version          string                   `json:"version" label:"新模板版本号" required:"true" minLength:"1" maxLength:"64"`
+	BaseVersion      string                   `json:"baseVersion,omitempty" label:"基础版本号" maxLength:"64"`
+	ExpectedRevision string                   `json:"expectedRevision,omitempty" label:"期望当前修订" desc:"用于并发编辑乐观锁校验"`
+	BaseRevision     string                   `json:"baseRevision,omitempty" label:"基础版本修订"`
+	Description      *string                  `json:"description,omitempty" label:"模板描述"`
+	Steps            []TemplateStep           `json:"steps,omitempty" label:"部署步骤列表"`
+	Parameters       []contract.TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
 }
 
 func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bool) {
@@ -839,7 +836,7 @@ func (s *Service) editTemplate(w http.ResponseWriter, r *http.Request, branch bo
 	}
 	var fields []httpx.FieldError
 	if edit.Parameters != nil {
-		req.Parameters, fields = ValidateAndNormalizeTemplateParams(edit.Parameters)
+		req.Parameters, fields = contract.ValidateAndNormalizeTemplateParams(edit.Parameters)
 	} else {
 		req.Parameters, fields = storedParams(base.doc)
 	}

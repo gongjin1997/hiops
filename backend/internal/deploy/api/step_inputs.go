@@ -11,6 +11,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/deploy/apicall"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
@@ -19,17 +20,6 @@ import (
 
 // These types define the editor inputs. Registry metadata is reflected from
 // these exact declarations. SQL keeps the parser used by database dispatch.
-type scriptInput struct {
-	ID      string            `json:"scriptId" choice:"source"`
-	Content string            `json:"scriptContent" choice:"source"`
-	Type    string            `json:"scriptType"`
-	Digest  string            `json:"scriptDigest"`
-	Name    string            `json:"scriptName"`
-	User    string            `json:"execUser" required:"true"`
-	Hosts   any               `json:"hosts" required:"true" field:"hosts"`
-	Params  map[string]string `json:"params" field:"stringMap"`
-}
-
 type fileInput struct {
 	RepositoryFileID     string `json:"repositoryFileId" choice:"source" required:"true"`
 	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" required:"true"`
@@ -84,7 +74,7 @@ func stepFields(typ string) []inputField {
 	case execution.APICallType:
 		schema = reflect.TypeFor[apicall.StepInput]()
 	case "script":
-		schema = reflect.TypeFor[scriptInput]()
+		schema = reflect.TypeFor[contract.ScriptInput]()
 	case "sendFile":
 		schema = reflect.TypeFor[fileInput]()
 	case "sqlTool":
@@ -168,13 +158,6 @@ func (e stepErrors) common() {
 		e.checkHostFields()
 	} else if repositorySource(st.Config) {
 		e.config("repositoryFileId", "仓库文件只能用于文件分发步骤")
-	}
-	p := st.Policy
-	if p.TimeoutSeconds < 0 || p.TimeoutSeconds > 604800 {
-		e.add("policy.timeoutSeconds", "超时时间须为 1 至 604800 秒")
-	}
-	if p.OnFailure != "" && p.OnFailure != execution.OnFailureFail && p.OnFailure != execution.OnFailureContinue {
-		e.add("policy.onFailure", "失败策略须为 fail 或 continue")
 	}
 	if hoststep.Fields(st.Type) != nil || st.Type == "script" || st.Type == "sendFile" || st.Type == "sqlTool" {
 		if strings.TrimSpace(st.Name) == "" && strings.TrimSpace(st.Key) == "" {

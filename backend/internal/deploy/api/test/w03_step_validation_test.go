@@ -375,7 +375,7 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 	//    unadapted stacks & run-groups return 422 (never fake-succeed), readOnly product templates return 409 on PUT,
 	//    and adapted templates execute end-to-end against PG16 + two real hiops-agent subprocesses.
 	//    Register the adapted script first so "script" is available in step-types and unadapted sample
-	//    script templates exercise field-level admission validation (steps[0].hosts & steps[0].execUser).
+	//    script templates exercise field-level admission validation (steps[0].config.hosts & steps[0].config.execUser).
 	outDir := t.TempDir()
 	orderScript := fmt.Sprintf("#!/bin/sh\nset -eu\nprintf 'order-api-1.1.0 host=%%s limit=%%s\\n' \"$HIOPS_HOST\" \"$ORDER_RATE_LIMIT\" > %q/\"$HIOPS_HOST\".txt\n", outDir)
 	var regOrder struct {
@@ -437,7 +437,7 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 				t.Fatalf("%s/%s unexpected GET projection: %+v", built.Version, tplRef, got)
 			}
 			wantType := "script"
-			wantFields := []string{"steps[0].hosts", "steps[0].execUser"}
+			wantFields := []string{"steps[0].config.hosts", "steps[0].config.execUser"}
 			if tplRef == "tpl-db-init" {
 				wantType = "sqlTool"
 				wantFields = []string{"steps[0].config.connectionRef"}
@@ -564,12 +564,11 @@ func TestW03StepTypesAndSampleProductPostgres(t *testing.T) {
 // TestW03SampleProductFormalImportAndDirectDeployPostgres verifies Audit D #5 + D26/D27:
 //  1. Formal import of unmodified sample-erp 1.0.0 & 1.1.0 automatically materializes read-only bundled
 //     templates in /deploy/templates (and in newly created environments) without storing plaintext credentials;
-//  2. Importing without an explicit executeUser fails closed with 422 on steps[0].execUser (never guesses/fabricates);
+//  2. Importing without an explicit executeUser fails closed with 422 on steps[0].config.execUser (never guesses/fabricates);
 //  3. Missing/unregistered DB connection or hosts fail closed with 422 and zero execution rows;
 //  4. Direct deployment of formally imported sample-db-init, sample-cfg-core (1.0.0), and sample-order-api (1.1.0
 //     with ORDER_RATE_LIMIT) succeeds against real PG16 + 2 real hiops-agent subprocesses with verified side effects;
-//  5. Isolated-seeded raw read-only version templates with a genuine sourceVersionId deploy cleanly, while a fake
-//     sourceVersionId still fails closed with 422.
+//  5. An unresolvable product version must fail closed even for a valid saved template.
 func TestW03SampleProductFormalImportAndDirectDeployPostgres(t *testing.T) {
 	ctx := context.Background()
 
@@ -617,12 +616,12 @@ func TestW03SampleProductFormalImportAndDirectDeployPostgres(t *testing.T) {
 			}
 		}
 
-		// Even with valid TARGET_HOSTS, sample-cfg-core MUST fail closed on steps[0].execUser because
+		// Even with valid TARGET_HOSTS, sample-cfg-core MUST fail closed on steps[0].config.execUser because
 		// scripts were registered without executeUser (never fabricate an account).
 		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 			"templateId": byName["sample-cfg-core"].ID,
 			"parameters": stepMap{"TARGET_HOSTS": []string{h.Agents[0].Name, h.Agents[1].Name}},
-		}, "steps[0].execUser")
+		}, "steps[0].config.execUser")
 		badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 			"templateId": byName["sample-db-init"].ID,
 			"parameters": stepMap{"DB_CONNECTION_REF": "unregistered-db"},
@@ -752,7 +751,7 @@ WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::te
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 		"templateId": orderAPI110.ID,
 		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}, "ORDER_RATE_LIMIT": "not-int"},
-	}, "steps[0].params")
+	}, "steps[0].config.params")
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 		"templateId": dbInit100.ID,
 		"parameters": stepMap{},
@@ -760,7 +759,7 @@ WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::te
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 		"templateId": cfgCore100.ID,
 		"parameters": stepMap{},
-	}, "parameters.TARGET_HOSTS", "steps[0].hosts")
+	}, "parameters.TARGET_HOSTS", "steps[0].config.hosts")
 
 	stopSched := h.StartScheduler()
 	defer stopSched()
@@ -846,51 +845,26 @@ WHERE environment_id=$1 AND synced_digests @> jsonb_build_array($2::text, $3::te
 		}
 	}
 
-	// 4) Isolated-seeded raw read-only version templates (tpl-cfg-core & tpl-db-init) with real pv100.ID
-	//    MUST also deploy directly, while fake sourceVersionId MUST still fail closed with 422.
-	seedRaw := func(tplRef, srcVerID string) string {
+	// 4) Unknown source version never falls back to ordinary deployment.
+	missingSource := func(templateID string) string {
 		t.Helper()
-		rawMap := map[string]any{}
-		for k, v := range built100.Templates[tplRef] {
-			rawMap[k] = v
-		}
-		rawMap["appId"] = h.EnvServer().LegacyAppID()
-		rawMap["readOnly"] = true
-		rawMap["sourceVersionId"] = srcVerID
 		id := store.UID()
-		b, _ := json.Marshal(rawMap)
-		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2::jsonb)`, id, b)
+		writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload)
+		 SELECT family,$1,payload||'{"sourceVersionId":"fake-nonexistent-version"}'::jsonb
+		 FROM deploy_templates WHERE id=$2`, id, templateID)
 		return id
 	}
-	isoCfgID := seedRaw("tpl-cfg-core", pv100.ID)
-	isoDBID := seedRaw("tpl-db-init", pv100.ID)
-	fakeCfgID := seedRaw("tpl-cfg-core", "fake-nonexistent-version")
-	fakeDBID := seedRaw("tpl-db-init", "fake-nonexistent-version")
-
+	fakeCfgID := missingSource(cfgCore100.ID)
+	fakeDBID := missingSource(dbInit100.ID)
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 		"templateId": fakeCfgID, "parameters": stepMap{"TARGET_HOSTS": []string{node1}},
-	}, "steps[0].execUser")
+	}, "steps[0].config.execUser")
 	badStep(t, h, http.MethodPost, base+"/stacks", stepMap{
 		"templateId": fakeDBID, "parameters": stepMap{"DB_CONNECTION_REF": "w03-sample-pg"},
 	}, "steps[0].config.sqlFile")
 
-	var isoCfgStack, isoDBStack deployapi.StackRecord
-	h.API(http.MethodPost, base+"/stacks", stepMap{
-		"name": "isolated-ro-cfg-core", "templateId": isoCfgID,
-		"parameters": stepMap{"TARGET_HOSTS": []string{node1, node2}},
-	}, http.StatusAccepted, &isoCfgStack)
-	h.API(http.MethodPost, base+"/stacks", stepMap{
-		"name": "isolated-ro-db-init", "templateId": isoDBID,
-		"parameters": stepMap{"DB_CONNECTION_REF": "w03-sample-pg"},
-	}, http.StatusAccepted, &isoDBStack)
-	if fin := waitStack(isoCfgStack.ID); fin.Status != execution.StatusSucceeded {
-		t.Fatalf("isolated read-only tpl-cfg-core failed: %+v", fin.Run)
-	}
-	if fin := waitStack(isoDBStack.ID); fin.Status != execution.StatusSucceeded {
-		t.Fatalf("isolated read-only tpl-db-init failed: %+v", fin.Run)
-	}
-	t.Logf("W03 formal import & direct deploy evidence: pv100=%s pv110=%s dbRun=%s cfgRun=%s orderRun=%s isoCfgRun=%s isoDBRun=%s",
-		pv100.ID, pv110.ID, dbFin1.ExecutionRunID, cfgFin.ExecutionRunID, orderFin.ExecutionRunID, isoCfgStack.ExecutionRunID, isoDBStack.ExecutionRunID)
+	t.Logf("W03 formal import & direct deploy evidence: pv100=%s pv110=%s dbRun=%s cfgRun=%s orderRun=%s",
+		pv100.ID, pv110.ID, dbFin1.ExecutionRunID, cfgFin.ExecutionRunID, orderFin.ExecutionRunID)
 }
 
 // TestW03VersionSQLSourceFailClosedAndOrdinaryCompatPostgres verifies e4504 Finding 1:

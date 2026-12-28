@@ -27,7 +27,7 @@ import (
 	"github.com/lib/pq"
 )
 
-const maxVersionFileBytes = 8 << 20 // 8 MiB cap per SQL / rollback SQL / container manifest file (B16)
+const maxVersionFileBytes = 8 << 20 // 8 MiB cap per SQL / template / container manifest file (B16)
 
 // Options configures the Product Version service (P5-16).
 type Options struct {
@@ -331,28 +331,26 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		artByID[a.ID] = *a
 	}
 
-	// B16 #3: Load read-only version templates & validate every ${PARAM} reference.
-	// Missing template artifact for deployMode='template' with templateRef fails import (no silent skip!).
-	definedParams := make(map[string]bool, len(manifest.Parameters))
-	for _, p := range manifest.Parameters {
-		definedParams[p.Key] = true
-	}
+	// Prepare each verified template once. Only the resulting document is copied to environments.
 	for i := range manifest.Services {
 		svc := &manifest.Services[i]
-		if svc.DeployMode == "template" && strings.TrimSpace(svc.TemplateRef) != "" {
-			tplArtID := "art-" + svc.TemplateRef
-			art, ok := artByID[tplArtID]
-			if !ok || art.StorageLocation == "" {
-				return ProductVersion{}, fmt.Errorf("服务 %s 按模板部署但缺少模板制品 %s", svc.Name, tplArtID)
-			}
-			rawTpl, rerr := os.ReadFile(art.StorageLocation)
-			if rerr != nil {
-				return ProductVersion{}, fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, rerr)
-			}
-			if err := ValidateTemplateParamRefs(rawTpl, definedParams); err != nil {
-				return ProductVersion{}, fmt.Errorf("服务 %s %w", svc.Name, err)
-			}
-			svc.TemplateDoc = rawTpl
+		if svc.DeployMode != "template" || svc.TemplateRef == "" {
+			continue
+		}
+		art := artByID["art-"+svc.TemplateRef]
+		if art.StorageLocation == "" {
+			return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 缺少模板制品 art-%s", svc.Name, svc.TemplateRef))
+		}
+		if art.Size > maxVersionFileBytes {
+			return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 的模板超过 8 MiB", svc.Name))
+		}
+		raw, err := os.ReadFile(art.StorageLocation)
+		if err != nil {
+			return ProductVersion{}, fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, err)
+		}
+		svc.TemplateDoc, err = prepareBundle(raw, &manifest, svc)
+		if err != nil {
+			return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 的模板 %s 无效，%s", svc.Name, svc.TemplateRef, err))
 		}
 	}
 

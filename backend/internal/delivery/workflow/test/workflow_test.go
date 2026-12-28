@@ -1621,7 +1621,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	nodeName := h.Agents[0].Name
 
 	artBody := "p604-linkage-artifact-v1\n"
-	tplDoc := `{"amVersion":"tpl-v2.3","steps":[]}`
+	tplDoc := `{"version":"tpl-v2.3","steps":[{"type":"startStep"}]}`
 	scBody := "#!/bin/sh\nset -eu\necho p604-install-ok\n"
 	rel := writeManifestFixture(t, h.KitRoot, "p604-link/1.2.0", map[string]any{
 		"formatVersion": 2,

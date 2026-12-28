@@ -24,7 +24,7 @@ func (s *Service) apiPlatform() *apicall.Platform {
 	return p
 }
 
-func apiResolver(defs []TemplateParam, group []TemplateParam, values map[string]string, component bool, used map[string]bool) apicall.ResolveScalar {
+func apiResolver(defs []contract.TemplateParam, group []contract.TemplateParam, values map[string]string, component bool, used map[string]bool) apicall.ResolveScalar {
 	return func(name string) (any, bool) {
 		if component {
 			return "reference", true
@@ -62,7 +62,7 @@ func apiResolver(defs []TemplateParam, group []TemplateParam, values map[string]
 }
 
 // Used by every template/component write and by both deployment paths.
-func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs []TemplateParam, key string) (json.RawMessage, int) {
+func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs []contract.TemplateParam, key string) (json.RawMessage, int) {
 	st := e.st
 	if st.Policy.RetryCount != 0 {
 		e.add("policy.retryCount", "接口调用不能自动重发")

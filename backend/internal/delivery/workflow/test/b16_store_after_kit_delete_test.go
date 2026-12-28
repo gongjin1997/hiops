@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"hiops/internal/app"
 	"hiops/internal/openapi"
 	"net/http"
@@ -366,12 +367,13 @@ spec:
 }
 
 // P6-04. Per-item template version and digest snapshots in the persisted plan.
-func snapshotVersion(t *testing.T, h *sampleproduct.ClusterHarness, productVersion string, docs map[string]string, container bool) version.ProductVersion {
+func snapshotVersion(t *testing.T, h *sampleproduct.ClusterHarness, productVersion string, versions map[string]string, container bool) version.ProductVersion {
 	t.Helper()
 	var services, artifacts, scripts []map[string]any
 	files := map[string]string{}
-	for _, name := range []string{"web", "api", "legacy", "mixed", "invalid"} {
-		doc, ok := docs[name]
+	for _, name := range []string{"web", "api", "jobs"} {
+		v, ok := versions[name]
+		doc := fmt.Sprintf(`{"version":%q,"steps":[{"type":"startStep"}]}`, v)
 		if !ok {
 			continue
 		}
@@ -484,11 +486,7 @@ func snapshotReopen(t *testing.T, h *sampleproduct.ClusterHarness, path string, 
 func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	pv := snapshotVersion(t, h, "7.9.0", map[string]string{
-		"web":     `{"amVersion":"1.2.0","steps":[]}`,
-		"api":     `{"version":"2.1.0","amVersion":"2.1.0"}`,
-		"legacy":  `{"steps":[{"version":"nested"}]}`,
-		"mixed":   `{"version":"v1","amVersion":"v2"}`,
-		"invalid": `{"version":123}`,
+		"web": "1.2.0", "api": "2.1.0", "jobs": "",
 	}, false)
 	path, plan := snapshotPlan(t, h, pv)
 	// Compute with the same JSONB representation as the planner. The
@@ -498,7 +496,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	digests := version.ComputeServiceComponentDigests(storedPV)
-	if len(plan.Items) != 5 {
+	if len(plan.Items) != 3 {
 		t.Fatal("incomplete plan")
 	}
 	for _, it := range plan.Items {
@@ -544,12 +542,12 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 		t.Fatal("replan changed successful history or lost fresh snapshot")
 	}
 	snapshotReopen(t, h, path, next)
-	t.Log("evidence 5 host rows from immutable templates, both GET paths, frozen 409, replan retained success and refreshed pending")
+	t.Log("evidence 3 host rows from immutable templates, both GET paths, frozen 409, replan retained success and refreshed pending")
 }
 
 func TestPlanSnapshotOldRowAndAccessPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"version":"saved"}`}, false)
+	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": "saved"}, false)
 	path, plan := snapshotPlan(t, h, pv)
 	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "saved" {
 		t.Fatal("expected explicit template version")
@@ -601,7 +599,7 @@ func configureContainerCluster(t *testing.T, h *sampleproduct.ClusterHarness, se
 
 func TestPlanSnapshotContainerPostgres(t *testing.T) {
 	h, _ := containerPlanHarness(t)
-	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"v1"}`}, true)
+	pv := snapshotVersion(t, h, "2.0.0", map[string]string{"web": "v1"}, true)
 	path, plan := snapshotPlan(t, h, pv)
 	it := findPlanItem(t, plan.Items, "worker", "container:worker")
 	if it.RenderDigest == "" || it.ArtifactDigest != it.RenderDigest || it.TemplateVersion != "" || it.ManifestRevisionID == "" {
@@ -638,8 +636,8 @@ func TestPlanSnapshotContracts(t *testing.T) {
 
 func TestPlanSnapshotPerItemVersionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	prev := snapshotVersion(t, h, "1.0.0", map[string]string{"web": `{"amVersion":"old-template"}`}, false)
-	target := snapshotVersion(t, h, "2.0.0", map[string]string{"web": `{"amVersion":"new-template"}`}, false)
+	prev := snapshotVersion(t, h, "1.0.0", map[string]string{"web": "old-template"}, false)
+	target := snapshotVersion(t, h, "2.0.0", map[string]string{"web": "new-template"}, false)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,product,version,version_id,template_version)
  VALUES($1,'web','retired-host',$2,$3,$4,'unrelated-live-value')`, h.EnvID, prev.Product, prev.Version, prev.ID)
 	path, plan := snapshotPlan(t, h, target)
@@ -754,7 +752,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 
 func TestPlanHostInputProjectionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	pv := snapshotVersion(t, h, "3.2.1", map[string]string{"web": `{"amVersion":"current"}`}, false)
+	pv := snapshotVersion(t, h, "3.2.1", map[string]string{"web": "current"}, false)
 	path, _ := snapshotPlan(t, h, pv)
 	var p workflow.Project
 	h.API("GET", path, nil, 200, &p)

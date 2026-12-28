@@ -43,7 +43,7 @@ func (s *Service) deploymentLibrary(items []execution.ExecutorDescriptor) []any 
 	return out
 }
 
-func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) bool {
+func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) bool {
 	extra, err := s.configWriteFields(r, actor, steps, defs, component)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -61,7 +61,7 @@ func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, act
 	return false
 }
 
-func configResolver(defs []TemplateParam, component bool, run *stepContext) configupdate.Resolve {
+func configResolver(defs []contract.TemplateParam, component bool, run *stepContext) configupdate.Resolve {
 	return func(key string) (string, bool) {
 		if key == "" || strings.ContainsAny(key, "{}$") {
 			return "", false
@@ -110,7 +110,7 @@ func configPath(e stepErrors) string {
 	return e.path + "." + e.st.property("configs")
 }
 
-func (s *Service) configWriteFields(r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) ([]httpx.FieldError, error) {
+func (s *Service) configWriteFields(r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) ([]httpx.FieldError, error) {
 	var fields httpx.FieldErrors
 	var db *sql.DB
 	binding := configupdate.Binding{Env: r.PathValue("environment"), Actor: actor}

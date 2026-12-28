@@ -233,15 +233,9 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
   FROM generate_series(1,67) i;
   INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,template_ref,template_doc)
   SELECT id,id,'orders',CASE WHEN version='67' THEN 'none' ELSE 'template' END,'release',
-    '{"steps":[{"type":"script","name":"启动","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}'::jsonb
-  FROM delivery_product_versions WHERE product='orders';
-  INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,default_value,sensitive)
-  SELECT v.id||p.name,v.id,p.key,p.scope,p.svc,p.val,p.secret
-  FROM delivery_product_versions v CROSS JOIN (VALUES
-   ('default','ZONE','environment','','region',false),
-   ('override','ZONE','service','orders','service-region',false),
-   ('hidden','PRIVATE','service','orders','hidden-value',true)
-  ) p(name,key,scope,svc,val,secret) WHERE v.product='orders'`)
+    '{"name":"启动","steps":[{"type":"script","name":"启动","config":{"scriptContent":"echo $ZONE"}}],
+     "parameters":[{"key":"ZONE","type":"string","defaultValue":"service-region"}]}'::jsonb
+  FROM delivery_product_versions WHERE product='orders'`)
 	if err != nil {
 		t.Fatal(err)
 	}

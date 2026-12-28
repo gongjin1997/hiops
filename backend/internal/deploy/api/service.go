@@ -166,31 +166,15 @@ type TemplateStep struct {
 	extra       map[string]any
 }
 
-// TemplateParam represents one template input parameter (D26: string, host, bool).
-// DefaultValue is the single lossless wire representation: omitted when unset,
-// and "true" or "false" when explicitly set on a boolean parameter.
-type TemplateParam struct {
-	Key          string `json:"key" label:"参数名" required:"true" minLength:"1" maxLength:"128"`
-	Label        string `json:"label,omitempty" label:"显示名称" maxLength:"128"`
-	Type         string `json:"type,omitempty" label:"参数类型" required:"true" enum:"string,host,bool"`
-	DefaultValue string `json:"defaultValue,omitempty" label:"默认值" desc:"未设置默认值时省略；布尔参数显式默认值以 \"true\" 或 \"false\" 表示"`
-	Description  string `json:"description,omitempty" label:"说明" maxLength:"2000"`
-	Required     bool   `json:"required,omitempty" label:"是否必填"`
-	Sensitive    bool   `json:"sensitive,omitempty" label:"是否敏感"`
-
-	inputDefault any
-	invalid      []string
-}
-
 // DeployTemplateCreateRequest is the request payload for POST /environments/{environment}/deploy/templates (G01).
 type DeployTemplateCreateRequest struct {
-	Name            string          `json:"name" label:"模板名称" required:"true" minLength:"1"`
-	Version         string          `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"留空默认 1.0.0"`
-	Description     string          `json:"description,omitempty" label:"模板描述"`
-	ReadOnly        bool            `json:"readOnly,omitempty" label:"是否只读模板" desc:"产品版本来源模板标记为只读"`
-	SourceVersionID string          `json:"sourceVersionId,omitempty" label:"来源产品版本编号"`
-	Parameters      []TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
-	Steps           []TemplateStep  `json:"steps" label:"部署步骤列表" required:"true"`
+	Name            string                   `json:"name" label:"模板名称" required:"true" minLength:"1"`
+	Version         string                   `json:"version,omitempty" label:"模板版本号" maxLength:"64" desc:"留空默认 1.0.0"`
+	Description     string                   `json:"description,omitempty" label:"模板描述"`
+	ReadOnly        bool                     `json:"readOnly,omitempty" label:"是否只读模板" desc:"产品版本来源模板标记为只读"`
+	SourceVersionID string                   `json:"sourceVersionId,omitempty" label:"来源产品版本编号"`
+	Parameters      []contract.TemplateParam `json:"parameters,omitempty" label:"模板参数列表"`
+	Steps           []TemplateStep           `json:"steps" label:"部署步骤列表" required:"true"`
 }
 
 // DeployTemplateSaveAsRequest is the optional request payload for POST /environments/{environment}/deploy/templates/{id}/save-as (G01).
@@ -233,17 +217,17 @@ type DeployStackActionRequest struct {
 // TemplateRecord is the clean ISS-24-compliant /api/v1 deployment template object.
 type TemplateRecord struct {
 	storedApp       string
-	ID              string          `json:"id" label:"原模板编号"`
-	Revision        string          `json:"revision,omitempty" label:"原模板修订"`
-	Name            string          `json:"name" label:"模板名称" required:"true" minLength:"1"`
-	Version         string          `json:"version" label:"模板版本号" maxLength:"64"`
-	Description     string          `json:"description,omitempty" label:"模板描述"`
-	ReadOnly        bool            `json:"readOnly" label:"原只读标记"`
-	SourceVersionID string          `json:"sourceVersionId,omitempty" label:"原产品版本编号"`
-	Parameters      []TemplateParam `json:"parameters" label:"模板参数列表"`
-	Steps           []TemplateStep  `json:"steps" label:"部署步骤列表" required:"true"`
-	CreatedBy       string          `json:"createdBy,omitempty" label:"原创建人"`
-	UpdatedAt       string          `json:"updatedAt,omitempty" label:"原更新时间"`
+	ID              string                   `json:"id" label:"原模板编号"`
+	Revision        string                   `json:"revision,omitempty" label:"原模板修订"`
+	Name            string                   `json:"name" label:"模板名称" required:"true" minLength:"1"`
+	Version         string                   `json:"version" label:"模板版本号" maxLength:"64"`
+	Description     string                   `json:"description,omitempty" label:"模板描述"`
+	ReadOnly        bool                     `json:"readOnly" label:"原只读标记"`
+	SourceVersionID string                   `json:"sourceVersionId,omitempty" label:"原产品版本编号"`
+	Parameters      []contract.TemplateParam `json:"parameters" label:"模板参数列表"`
+	Steps           []TemplateStep           `json:"steps" label:"部署步骤列表" required:"true"`
+	CreatedBy       string                   `json:"createdBy,omitempty" label:"原创建人"`
+	UpdatedAt       string                   `json:"updatedAt,omitempty" label:"原更新时间"`
 }
 
 // RunGroupMember references one template inside a composite run group.
@@ -567,7 +551,7 @@ func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, actor h
 		Parameters:      in.Parameters,
 		Steps:           in.Steps,
 	}
-	normParams, paramFields := ValidateAndNormalizeTemplateParams(req.Parameters)
+	normParams, paramFields := contract.ValidateAndNormalizeTemplateParams(req.Parameters)
 	if len(paramFields) > 0 {
 		httpx.FailFields(w, paramFields)
 		return
@@ -917,7 +901,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	mergedParams := mergeRunGroupMemberParams(&fields, memberTemplates)
-	resolvedParams := ResolveStackParameters(&fields, mergedParams, in.Parameters)
+	resolvedParams := contract.ResolveStackParameters(&fields, mergedParams, in.Parameters)
 	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, values: resolvedParams, definitions: mergedParams}
 	for mi, mem := range rg.Members {
 		mk := RunGroupMemberKey(mem, mi)
@@ -1110,7 +1094,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	resolvedParams := ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
+	resolvedParams := contract.ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)
 	builder := stepContext{ctx: r.Context(), db: envDB, app: appID, actor: actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{}, definitions: tpl.Parameters, values: resolvedParams}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
@@ -1670,7 +1654,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 		tpl.Description, _ = m["descInfo"].(string)
 	}
 	if tpl.Parameters == nil {
-		tpl.Parameters = []TemplateParam{}
+		tpl.Parameters = []contract.TemplateParam{}
 	}
 	if tpl.Steps == nil {
 		tpl.Steps = []TemplateStep{}
@@ -1681,58 +1665,7 @@ func decodeTemplatePayload(id string, raw []byte) TemplateRecord {
 		protectLegacyConfig(&tpl.Steps[i])
 		protectLegacyAPI(&tpl.Steps[i])
 	}
-	if tpl.SourceVersionID != "" {
-		projectVersionTemplate(&tpl)
-	}
 	return tpl
-}
-
-func projectVersionTemplate(tpl *TemplateRecord) {
-	hasParam := func(key string) bool {
-		for _, p := range tpl.Parameters {
-			if p.Key == key {
-				return true
-			}
-		}
-		return false
-	}
-	ensureParam := func(p TemplateParam) {
-		if !hasParam(p.Key) {
-			tpl.Parameters = append(tpl.Parameters, p)
-		}
-	}
-	for i := range tpl.Steps {
-		st := &tpl.Steps[i]
-		if st.Config == nil {
-			st.Config = map[string]any{}
-		}
-		switch st.Type {
-		case "sqlTool":
-			delete(st.Config, "connectionUrl")
-			delete(st.Config, "username")
-			delete(st.Config, "password")
-			delete(st.Config, "paramSnapshotId")
-			if ref, _ := st.Config["connectionRef"].(string); strings.TrimSpace(ref) == "" {
-				st.Config["connectionRef"] = "${DB_CONNECTION_REF}"
-				ensureParam(TemplateParam{
-					Key:         "DB_CONNECTION_REF",
-					Type:        contract.ParamTypeString,
-					Required:    true,
-					Description: "本环境已登记数据库连接名称",
-				})
-			}
-		case "script":
-			if _, provided, _ := contract.FormatHostParamValue(st.Config["hosts"]); !provided {
-				st.Config["hosts"] = "${TARGET_HOSTS}"
-				ensureParam(TemplateParam{
-					Key:         "TARGET_HOSTS",
-					Type:        contract.ParamTypeHost,
-					Required:    true,
-					Description: "目标部署主机",
-				})
-			}
-		}
-	}
 }
 
 // StackMember identifies the exact content admitted for one group member.

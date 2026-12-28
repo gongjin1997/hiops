@@ -186,7 +186,9 @@ func (d Delay) Check(report func(string, string)) {
 		report("millis", "总延时不能超过 86400 秒")
 	}
 }
-func (e controlStepExecutor) duration(raw json.RawMessage) (time.Duration, error) {
+
+// ControlDuration checks control inputs before import, admission and execution.
+func ControlDuration(typ string, raw json.RawMessage) (time.Duration, error) {
 	if len(raw) == 0 {
 		return 0, nil
 	}
@@ -194,7 +196,7 @@ func (e controlStepExecutor) duration(raw json.RawMessage) (time.Duration, error
 	if json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return 0, errors.New("控制步骤需要有效的配置对象")
 	}
-	if e.Type() == "startStep" && len(fields) > 0 {
+	if typ == "startStep" && len(fields) > 0 {
 		return 0, errors.New("流程起止控制不接受配置字段")
 	}
 	in := Delay{}
@@ -219,7 +221,7 @@ func (e controlStepExecutor) duration(raw json.RawMessage) (time.Duration, error
 	return time.Duration(in.Seconds)*time.Second + time.Duration(in.Millis)*time.Millisecond, nil
 }
 func (e controlStepExecutor) Validate(_ context.Context, raw json.RawMessage) error {
-	_, err := e.duration(raw)
+	_, err := ControlDuration(e.Type(), raw)
 	return err
 }
 func (e controlStepExecutor) ExpandTargets(_ context.Context, req ExpandRequest) ([]TargetSpec, error) {
@@ -235,7 +237,7 @@ type delayReceipt struct {
 }
 
 func (e controlStepExecutor) start(req DispatchRequest, now time.Time) DispatchResult {
-	dur, err := e.duration(req.StepInput)
+	dur, err := ControlDuration(e.Type(), req.StepInput)
 	if err != nil {
 		return DispatchResult{Done: true, Status: StatusFailed, Message: err.Error()}
 	}
@@ -253,7 +255,7 @@ func (e controlStepExecutor) Dispatch(_ context.Context, req DispatchRequest) (D
 }
 func (e controlStepExecutor) Query(_ context.Context, req QueryRequest) (QueryResult, error) {
 	if e.Type() == "startStep" {
-		if _, err := e.duration(req.StepInput); err != nil {
+		if _, err := ControlDuration(e.Type(), req.StepInput); err != nil {
 			return QueryResult{Done: true, Status: StatusFailed, Message: err.Error()}, nil
 		}
 		return QueryResult{Done: true, Status: StatusSucceeded, Message: "控制步骤已完成"}, nil

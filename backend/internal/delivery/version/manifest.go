@@ -130,18 +130,7 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 		"HIOPS_HOST":         `[^\x00]*`,
 		"HIOPS_ARTIFACT_DIR": `[^\x00]*`,
 	}
-	// Index parameter definitions visible to sc.Service (service scope overrides env scope if same key).
-	visible := map[string]ParamDefinition{}
-	for _, p := range params {
-		if p.Scope != "service" {
-			visible[p.Key] = p
-		}
-	}
-	for _, p := range params {
-		if p.Scope == "service" && strings.TrimSpace(p.Service) == strings.TrimSpace(sc.Service) {
-			visible[p.Key] = p
-		}
-	}
+	visible := serviceParameters(params, sc.Service)
 
 	if len(sc.Params) > 0 {
 		for _, k := range sc.Params {
@@ -273,10 +262,15 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 
 	// Validate services and DAG dependencies (Decision D4).
 	svcNames := make(map[string]bool, len(m.Services))
+	templateRefs := make(map[string]bool)
 	for i := range m.Services {
 		s := &m.Services[i]
 		s.Name = strings.TrimSpace(s.Name)
 		s.Connection = strings.TrimSpace(s.Connection)
+		s.TemplateRef = strings.TrimSpace(s.TemplateRef)
+		if len(s.TemplateDoc) != 0 {
+			return ManifestV2{}, "", false, httpx.Rejection("模板内容必须使用 templateRef 引用模板制品")
+		}
 		if s.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
 		}
@@ -303,6 +297,12 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 		if s.DeployMode == "" {
 			s.DeployMode = "template"
+		}
+		if s.DeployMode == "template" && s.TemplateRef != "" {
+			if templateRefs[s.TemplateRef] {
+				return ManifestV2{}, "", false, httpx.Rejection("不同服务的模板参数作用域独立，请为各服务指定不同的 templateRef")
+			}
+			templateRefs[s.TemplateRef] = true
 		}
 		if s.DeployMode != "template" && s.DeployMode != "release" && s.DeployMode != "container" && s.DeployMode != "none" {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的部署方式 %q 无效", s.Name, s.DeployMode)
@@ -589,29 +589,6 @@ func validateServiceDAG(services []ServiceSpec) error {
 			}
 		}
 		return httpx.Rejection(fmt.Sprintf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、")))
-	}
-	return nil
-}
-
-// ValidateTemplateParamRefs verifies that every ${VAR} referenced inside a service's template
-// document is declared in manifest parameters (or is a built-in planning variable).
-func ValidateTemplateParamRefs(templateRaw []byte, definedParams map[string]bool) error {
-	if len(templateRaw) == 0 {
-		return nil
-	}
-	matches := templateVarRegex.FindAllSubmatch(templateRaw, -1)
-	var missing []string
-	seen := map[string]bool{}
-	for _, m := range matches {
-		name := string(m[1])
-		if seen[name] || BuiltinPlanningParams[name] || definedParams[name] {
-			continue
-		}
-		seen[name] = true
-		missing = append(missing, name)
-	}
-	if len(missing) > 0 {
-		return fmt.Errorf("模板引用了清单中未定义的参数: %s", strings.Join(missing, ", "))
 	}
 	return nil
 }

@@ -54,6 +54,12 @@ func ParseDatabaseScript(raw json.RawMessage, path, label string, fields *httpx.
 	if !dbconn.ValidName(c.ConnectionRef) {
 		add("connectionRef", "请选择本环境已登记的数据库连接")
 	}
+	c.CheckSource(add)
+	return c
+}
+
+// CheckSource validates a script independently of the deployment environment.
+func (c DatabaseScript) CheckSource(add func(string, string)) {
 	sources := 0
 	for _, v := range []string{c.SQLContent, c.SQLFile, c.KittingFile} {
 		if strings.TrimSpace(v) != "" {
@@ -101,7 +107,6 @@ func ParseDatabaseScript(raw json.RawMessage, path, label string, fields *httpx.
 		}
 		seen[r.Key] = true
 	}
-	return c
 }
 
 // ExecuteDatabaseScript uses the SQL kit reader and the SQL

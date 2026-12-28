@@ -200,52 +200,23 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 		scriptsMap[scriptDefs[i].Name] = scriptDefs[i]
 	}
 
-	// 5. Native template definitions
-	templates := map[string]map[string]any{
-		"tpl-db-init": {
-			"amName":    "sample-db-init",
-			"amVersion": "1.0.0",
-			"steps": []map[string]any{
-				{
-					"stepName":      "执行数据库初始化脚本",
-					"stepType":      "sqlTool",
-					"connectionUrl": "${DB_JDBC_URL}",
-					"username":      "${DB_USERNAME}",
-					"password":      "${DB_PASSWORD}",
-					"sqlFile":       "/db-init/1.0.0/001_init.sql",
-					"sqlVersion":    "1.0.0",
-				},
-			},
-		},
-		"tpl-cfg-core": {
-			"amName":    "sample-cfg-core",
-			"amVersion": "1.0.0",
-			"steps": []map[string]any{
-				{"stepName": "执行核心配置脚本", "stepType": "script", "scriptName": "cfg-core-deploy", "script": cfgScriptBody},
-			},
-		},
-		"tpl-auth-svc": {
-			"amName":    "sample-auth-svc",
-			"amVersion": authVer,
-			"steps": []map[string]any{
-				{"stepName": "执行认证服务脚本", "stepType": "script", "scriptName": "auth-svc-deploy", "script": authScriptBody},
-			},
-		},
-		"tpl-order-api": {
-			"amName":    "sample-order-api",
-			"amVersion": orderVer,
-			"steps": []map[string]any{
-				{"stepName": "执行订单接口脚本", "stepType": "script", "scriptName": "order-api-deploy", "script": orderScriptBody},
-			},
-		},
-		"tpl-report-worker": {
-			"amName":    "sample-report-worker",
-			"amVersion": "1.0.0",
-			"steps": []map[string]any{
-				{"stepName": "执行报表作业脚本", "stepType": "script", "scriptName": "report-worker-deploy", "script": reportScriptBody},
-			},
-		},
+	// 5. 与部署模板编辑器使用相同的步骤格式。
+	templates := map[string]map[string]any{}
+	addTemplate := func(service, v, title, kind string, cfg map[string]any) {
+		templates["tpl-"+service] = map[string]any{
+			"name": "sample-" + service, "version": v,
+			"steps": []map[string]any{{"name": title, "type": kind, "config": cfg}},
+		}
 	}
+	addTemplate("db-init", "1.0.0", "执行数据库初始化脚本", "sqlTool", map[string]any{"sqlFile": "/db-init/1.0.0/001_init.sql", "sqlVersion": "1.0.0"})
+	addScript := func(service, v, title string) {
+		script := scriptsMap[service+"-deploy"]
+		addTemplate(service, v, title, "script", map[string]any{"scriptName": script.Name, "scriptContent": script.Content})
+	}
+	addScript("cfg-core", "1.0.0", "执行核心配置脚本")
+	addScript("auth-svc", authVer, "执行认证服务脚本")
+	addScript("order-api", orderVer, "执行订单接口脚本")
+	addScript("report-worker", "1.0.0", "执行报表作业脚本")
 	for tplRef, doc := range templates {
 		raw, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {

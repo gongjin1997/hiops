@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -25,7 +24,7 @@ import (
 
 // checkStepWrites is shared by create, update, import, save-as and component
 // creation. Availability (e.g. live hosts) is still evaluated at deployment.
-func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []TemplateParam, component bool) bool {
+func (s *Service) checkStepWrites(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) bool {
 	fields, err := s.stepWriteFields(r, steps, stepContext{component: component, definitions: defs, actor: actor})
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -196,19 +195,13 @@ func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
 	return true
 }
 
-var versionParamRefRegex = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$`)
-
 func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (map[string]any, bool) {
 	cfg := maps.Clone(src)
 	if cfg == nil {
 		cfg = map[string]any{}
 	}
-	delete(cfg, "connectionUrl")
-	delete(cfg, "username")
-	delete(cfg, "password")
-	delete(cfg, "paramSnapshotId")
 	if rawRef, ok := cfg["connectionRef"].(string); ok {
-		if m := versionParamRefRegex.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
+		if m := contract.ParamReference.FindStringSubmatch(strings.TrimSpace(rawRef)); m != nil {
 			key := m[1]
 			for _, p := range c.groupDefs {
 				if p.Key == key && p.Sensitive {
@@ -216,7 +209,7 @@ func (c stepContext) resolveVersionSQLConfig(e stepErrors, src map[string]any) (
 					return nil, false
 				}
 			}
-			var def *TemplateParam
+			var def *contract.TemplateParam
 			for i := range c.definitions {
 				if c.definitions[i].Key == key {
 					def = &c.definitions[i]
@@ -339,18 +332,7 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(fields, st, member, i)
-		key := stepKey(*st, i)
-		if key != strings.TrimSpace(key) || seen[key] {
-			e.add("key", "步骤标识不能重复或含首尾空格")
-		}
-		deps := map[string]bool{}
-		for j, dep := range st.DependsOn {
-			if !seen[dep] || deps[dep] {
-				e.add(fmt.Sprintf("dependsOn[%d]", j), "请引用不重复的前序步骤")
-			}
-			deps[dep] = true
-		}
-		seen[key] = true
+		contract.CheckStep(seen, stepKey(*st, i), st.DependsOn, st.Policy, e.add)
 	}
 }
 
@@ -485,7 +467,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 
 // Resolve declared, non-sensitive values once. A host parameter in a path
 // must identify a single host. A sibling's sensitive declaration wins.
-func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.Document, []string) {
+func (c stepContext) actionInput(e stepErrors, group []contract.TemplateParam) (contract.Document, []string) {
 	st := e.st
 	resolve := func(key string) (string, bool) {
 		if c.component {
@@ -550,7 +532,7 @@ func (c stepContext) actionInput(e stepErrors, group []TemplateParam) (contract.
 	return point, hosts
 }
 
-func (c stepContext) prepareHost(e stepErrors, group []TemplateParam, tpl TemplateRecord, prefix, local string) (json.RawMessage, error) {
+func (c stepContext) prepareHost(e stepErrors, group []contract.TemplateParam, tpl TemplateRecord, prefix, local string) (json.RawMessage, error) {
 	st := e.st
 	if tpl.storedApp != c.app || tpl.ID == "" || tpl.Version == "" || tpl.Revision == "" {
 		e.add("type", "无法确认当前环境模板的固定版本")

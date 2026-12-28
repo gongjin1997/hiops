@@ -415,3 +415,50 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 		t.Fatalf("expected staleFinal3 removed, err=%v", err)
 	}
 }
+
+func TestBundledTemplateImportPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const script = "echo $ZONE $PRIVATE"
+	importDoc := func(doc string, status int) {
+		t.Helper()
+		path := writeB16Fixture(t, h.KitRoot, "bundle", map[string]any{
+			"formatVersion": 2, "product": "orders", "name": "订单", "version": "1.0",
+			"services":    []map[string]any{{"name": "api", "app": "orders", "tier": "M2", "deployMode": "template", "templateRef": "install", "artifactRefs": []string{"art-install"}}},
+			"artifactory": []map[string]any{{"id": "art-install", "name": "install.json", "type": "file", "service_name": "api", "version": "1", "path": "/install.json", "size": len(doc), "checksum_sha256": sha256Hex(doc)}},
+			"parameters": []map[string]any{
+				{"key": "ZONE", "scope": "environment", "type": "string", "defaultValue": "region"},
+				{"key": "ZONE", "scope": "service", "service": "api", "type": "string", "defaultValue": "service-region"},
+				{"key": "PRIVATE", "scope": "service", "service": "api", "type": "secret", "defaultValue": "hidden-value"},
+			},
+			"scripts": []map[string]any{{"name": "install", "service": "api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(script)}},
+		}, map[string]string{"/install.json": doc, "/install.sh": script})
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]string{"manifestRelPath": path}, status, nil)
+	}
+	for _, doc := range []string{
+		`{"steps":"bad"}`,
+		`{"steps":[]}`,
+		`{"steps":[{"stepType":"script","script":"echo hidden"}]}`,
+		`{"steps":[{"type":"serviceCheck"}]}`,
+		`{"steps":[{"type":"sqlTool","config":{"sqlFile":"/init.sql","password":"hidden"}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo ready","params":{"count":1}}}]}`,
+		`{"steps":[{"type":"sleepStep","config":{"seconds":-1}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo ready","params":{"count":null}}}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"echo ${MISSING}"}}]}`,
+		`{"steps":[{"key":"a","type":"startStep","dependsOn":["a"]}]}`,
+		`{"steps":[{"type":"script","config":{"scriptContent":"exit 0"}}],"parameters":[{"key":"TARGET_HOSTS","type":"bool"}]}`,
+		`{"steps":[{"type":"startStep"}],"parameters":[{"key":"p","type":"host"},{"key":"p","type":"string"}]}`,
+		`{"version":123,"steps":[{"type":"startStep"}]}`,
+	} {
+		importDoc(doc, http.StatusUnprocessableEntity)
+	}
+	importDoc(`{"name":"安装","version":"1.2","steps":[{"type":"script","config":{"scriptContent":"echo $ZONE $PRIVATE"}}]}`, http.StatusCreated)
+	var good bool
+	err := h.DB.QueryRow(`SELECT template_doc->'parameters' @> '[{"key":"ZONE","defaultValue":"service-region"},{"key":"TARGET_HOSTS","type":"host"}]'
+	AND template_doc#>>'{steps,0,config,params,ZONE}'='${ZONE}'
+	AND NOT (template_doc#>'{steps,0,config,params}' ? 'PRIVATE')
+	AND template_doc::text NOT LIKE '%hidden-value%'
+	FROM delivery_version_services WHERE template_ref='install'`).Scan(&good)
+	if err != nil || !good {
+		t.Fatalf("invalid prepared parameters, err=%v", err)
+	}
+}
