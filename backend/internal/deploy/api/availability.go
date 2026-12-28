@@ -32,7 +32,7 @@ func listedStep(d execution.ExecutorDescriptor) bool {
 	return d.Implemented && !d.InternalOnly
 }
 
-func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB, appID string) (*stepAvailability, error) {
+func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB) (*stepAvailability, error) {
 	if s.ControlDB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
 	}
@@ -44,7 +44,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 	if err != nil {
 		return nil, err
 	}
-	err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_status='approved')`, appID).Scan(&script)
+	err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_status='approved')`, envID).Scan(&script)
 	if err != nil {
 		return nil, err
 	}
@@ -53,8 +53,8 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts s
  JOIN ops_node_script_sync a ON a.environment_id=$1 AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
  JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.environment_id=a.environment_id
- WHERE s.appid=$2 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
- AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID, appID).Scan(&synced)
+ WHERE s.appid=$1 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID).Scan(&synced)
 		if err != nil {
 			return nil, err
 		}
@@ -79,7 +79,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		d.UnavailableReason, d.FixPath = "", ""
 		switch d.Type {
 		case execution.APICallType:
-			if !s.apiPlatform().Available(ctx, envID, appID) {
+			if !s.apiPlatform().Available(ctx, envID, envID) {
 				continue
 			}
 

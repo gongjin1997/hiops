@@ -289,11 +289,11 @@ func TestSQLObjectMissingBindingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	s := sqlfiles.Source{DB: db, App: h.EnvID, Env: h.EnvID, Actor: f.role[strings.LastIndex(f.role, "/")+1:]}
+	s := sqlfiles.Source{DB: db, Env: h.EnvID, Actor: f.role[strings.LastIndex(f.role, "/")+1:]}
 	if _, err := s.CheckWrites(t.Context(), tx, []string{sampleKey}); err != sqlfiles.ErrUnavailable {
 		t.Fatal("missing binding")
 	}
-	s.Native = func(string, *sql.DB, string) bool { return false }
+	s.Native = func(string, *sql.DB) bool { return false }
 	if _, err := s.CheckWrites(t.Context(), tx, []string{sampleKey}); err != sqlfiles.ErrUnavailable {
 		t.Fatal("binding mismatch")
 	}

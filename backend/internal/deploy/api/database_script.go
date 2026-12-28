@@ -58,7 +58,7 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	source := sqlfiles.Source{Env: scope.env, App: scope.app, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
+	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
 	source.List(w, r)
 }
 
@@ -95,7 +95,7 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 	if len(keys) == 0 {
 		return true
 	}
-	source := sqlfiles.Source{Env: scope.env, App: scope.app, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
+	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
 	index, err := source.CheckWrites(r.Context(), tx, keys)
 	if err != nil {
 		sqlfiles.Fail(w, err, fields[index])
@@ -152,7 +152,7 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 		invalid("relPath")
 		return
 	}
-	source := sqlfiles.Source{DB: scope.db, Env: scope.env, App: scope.app, Actor: scope.actor.ID}
+	source := sqlfiles.Source{DB: scope.db, Env: scope.env, Actor: scope.actor.ID}
 	err = source.VerifyKitting(r.Context(), &item, s.CheckKittingSQL)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

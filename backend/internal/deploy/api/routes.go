@@ -73,7 +73,7 @@ type Options struct {
 	Routes              *httpx.RouteRegistry
 
 	ProjectAuth     func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool)
-	OpenEnvDB       func(ctx context.Context, envID string) (*sql.DB, string, error)
+	OpenEnvDB       func(ctx context.Context, envID string) (*sql.DB, error)
 	NativeSQLFiles  sqlfiles.Native
 	CheckKittingSQL sqlfiles.KittingReader
 }
@@ -179,7 +179,7 @@ func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	availability, err := s.loadStepAvailability(r.Context(), scope.env, scope.db, scope.app)
+	availability, err := s.loadStepAvailability(r.Context(), scope.env, scope.db)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

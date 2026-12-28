@@ -74,10 +74,10 @@ func one(ctx context.Context, tx *sql.Tx, q string, args ...any) bool {
 // Dispatch only queues a signed digest. Never copy compiled text, a password
 // or the admission envelope into ops_jobs or a transport argument. The
 // credential stays encrypted on the original step until authenticated claim.
-func Dispatch(ctx context.Context, db *sql.DB, app, kind string, r execution.DispatchRequest) (execution.DispatchResult, error) {
+func Dispatch(ctx context.Context, db *sql.DB, env, kind string, r execution.DispatchRequest) (execution.DispatchResult, error) {
 	fail := execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: errQueue.Error()}
 	p, err := hoststep.Read(r.StepInput, kind)
-	if err != nil || p.Env != r.EnvID || p.App != app || p.Actor != r.Actor || p.Step != r.StepKey || r.TargetKind != execution.TargetHost || p.Nodes[r.TargetKey] == "" || r.IdempotencyKey == "" {
+	if err != nil || p.Env != r.EnvID || p.Env != env || p.Actor != r.Actor || p.Step != r.StepKey || r.TargetKind != execution.TargetHost || p.Nodes[r.TargetKey] == "" || r.IdempotencyKey == "" {
 		return fail, nil
 	}
 	tx, err := db.BeginTx(ctx, nil)
@@ -115,7 +115,7 @@ func Dispatch(ctx context.Context, db *sql.DB, app, kind string, r execution.Dis
 	params, _ := json.Marshal(agentproto.OperationWork{User: p.User, Timeout: p.Timeout, ScriptType: "shell", ScriptDigest: p.Digest})
 	if !one(ctx, tx, `INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,requester,request_key,fingerprint,deadline)
  VALUES($1,$2,$3,'runscript',$4,$5,'execution-kernel',$6,$7,clock_timestamp()+make_interval(secs=>$8))`,
-		b.Job, "kernel:"+kind, p.App, b.Run, string(params), Prefix+b.Attempt, fp, p.Timeout+30) ||
+		b.Job, "kernel:"+kind, p.Env, b.Run, string(params), Prefix+b.Attempt, fp, p.Timeout+30) ||
 		!one(ctx, tx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
 VALUES($1,$2,$3,$4,$5,$6,'queued')`, b.TransportID, b.Job, n.NodeID, b.Host, n.Address, n.CredentialHash) ||
 		!one(ctx, tx, `UPDATE exec_targets SET external_ref=$1 WHERE id=$2 AND external_ref=''`, fp, b.Target) ||
@@ -135,30 +135,30 @@ const boundJob = ` FROM ops_jobs j JOIN ops_job_targets b ON b.job=j.id
  JOIN exec_steps s ON s.run_id=r.id
  JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id AND t.external_ref=j.fingerprint
  JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=s.id AND a.run_id=r.id AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref
- WHERE j.app_id=$2 AND j.fingerprint=$3 AND j.requester='execution-kernel' AND j.kind='runscript'
+ WHERE j.app_id=$1 AND j.fingerprint=$2 AND j.requester='execution-kernel' AND j.kind='runscript'
  AND j.parameters->>'scriptDigest'=s.input_json->>'Digest' AND j.parameters->>'user'=s.input_json->>'User'
  AND j.parameters->>'scriptType'='shell' AND j.parameters->>'timeout'=s.input_json->>'Timeout'
- AND j.request_key=$4||a.idempotency_key AND b.node_name=t.target_key AND t.target_kind='host'
+ AND j.request_key=$3||a.idempotency_key AND b.node_name=t.target_key AND t.target_kind='host'
  AND NOT EXISTS(SELECT 1 FROM ops_job_targets x WHERE x.job=j.id AND x.id<>b.id)`
 
 // Claim is called only after BasicAgentTx has authenticated the exact node
 // and the queue has locked its pending job. Rebuild work from the kernel.
-func Claim(ctx context.Context, tx *sql.Tx, key, env, app, node, host, id, job, fp string) (agentproto.OperationWork, bool) {
+func Claim(ctx context.Context, tx *sql.Tx, key, env, node, host, id, job, fp string) (agentproto.OperationWork, bool) {
 	var b binding
 	var input, raw []byte
 	var kind, source, actor, step string
 	err := tx.QueryRowContext(ctx, `SELECT r.id,s.id,t.id,t.target_key,a.idempotency_key,j.id,b.id,
  r.source_ref,r.inputs_json,r.actor,s.step_key,s.executor_type,s.input_json`+boundJob+`
- AND b.id=$5 AND b.job=$6 AND b.node_id=$7 AND b.node_name=$8 AND b.status='queued'
+ AND b.id=$4 AND b.job=$5 AND b.node_id=$6 AND b.node_name=$7 AND b.status='queued'
  AND r.status='running' AND s.status='running' AND t.status='running' AND a.status='running'
  AND (r.deadline IS NULL OR r.deadline>clock_timestamp()) AND (t.deadline IS NULL OR t.deadline>clock_timestamp())
- AND j.deadline>clock_timestamp() FOR SHARE OF r,s,t,a NOWAIT`, env, app, fp, Prefix, id, job, node, host).Scan(&b.Run, &b.Step, &b.Target, &b.Host, &b.Attempt, &b.Job, &b.TransportID, &source, &input, &actor, &step, &kind, &raw)
+ AND j.deadline>clock_timestamp() FOR SHARE OF r,s,t,a NOWAIT`, env, fp, Prefix, id, job, node, host).Scan(&b.Run, &b.Step, &b.Target, &b.Host, &b.Attempt, &b.Job, &b.TransportID, &source, &input, &actor, &step, &kind, &raw)
 	var no agentproto.OperationWork
 	if err != nil {
 		return no, false
 	}
 	p, err := hoststep.Read(raw, kind)
-	if err != nil || p.Env != env || p.App != app || p.Actor != actor || p.Step != step || fp != b.fingerprint(p) || !matchesVersion(source, input, p) || authorize(ctx, tx, p) != nil {
+	if err != nil || p.Env != env || p.Actor != actor || p.Step != step || fp != b.fingerprint(p) || !matchesVersion(source, input, p) || authorize(ctx, tx, p) != nil {
 		return no, false
 	}
 	re, err := registration(ctx, tx, &p, false)
@@ -180,10 +180,10 @@ func Claim(ctx context.Context, tx *sql.Tx, key, env, app, node, host, id, job, 
 	return work, true
 }
 
-func Query(ctx context.Context, db *sql.DB, app, kind string, r execution.QueryRequest) (execution.QueryResult, error) {
+func Query(ctx context.Context, db *sql.DB, env, kind string, r execution.QueryRequest) (execution.QueryResult, error) {
 	fail := execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "无法核对原主机操作回执"}
 	p, err := hoststep.Read(r.StepInput, kind)
-	if err != nil || p.Env != r.EnvID || p.App != app || p.Actor != r.Actor || p.Step != r.StepKey || r.TargetKind != execution.TargetHost || !strings.HasPrefix(r.ExternalRef, Prefix) {
+	if err != nil || p.Env != r.EnvID || p.Env != env || p.Actor != r.Actor || p.Step != r.StepKey || r.TargetKind != execution.TargetHost || !strings.HasPrefix(r.ExternalRef, Prefix) {
 		return fail, nil
 	}
 	b := binding{Run: r.RunID, Step: r.StepID, Target: r.TargetID, Host: r.TargetKey}
@@ -191,8 +191,8 @@ func Query(ctx context.Context, db *sql.DB, app, kind string, r execution.QueryR
 	var input, receipt []byte
 	var finished bool
 	err = db.QueryRowContext(ctx, `SELECT a.idempotency_key,j.id,b.id,b.status,b.receipt,b.finished_at IS NOT NULL AND coalesce(b.lease_hash,'')<>'',r.source_ref,r.inputs_json,b.node_id,b.credential_hash,b.address`+boundJob+`
- AND r.id=$5 AND s.id=$6 AND t.id=$7 AND t.target_key=$8 AND s.executor_type=$9
- AND s.input_json=$10::jsonb AND r.actor=$11 AND s.step_key=$12`, p.Env, app, r.ExternalRef, Prefix, b.Run, b.Step, b.Target, b.Host, kind, string(r.StepInput), p.Actor, p.Step).Scan(&b.Attempt, &b.Job, &b.TransportID, &state, &receipt, &finished, &source, &input, &node, &tokenHash, &address)
+ AND r.id=$4 AND s.id=$5 AND t.id=$6 AND t.target_key=$7 AND s.executor_type=$8
+ AND s.input_json=$9::jsonb AND r.actor=$10 AND s.step_key=$11`, p.Env, r.ExternalRef, Prefix, b.Run, b.Step, b.Target, b.Host, kind, string(r.StepInput), p.Actor, p.Step).Scan(&b.Attempt, &b.Job, &b.TransportID, &state, &receipt, &finished, &source, &input, &node, &tokenHash, &address)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return execution.QueryResult{}, errQueue
 	}
@@ -220,15 +220,15 @@ func Query(ctx context.Context, db *sql.DB, app, kind string, r execution.QueryR
 	return fail, nil
 }
 
-func Cancel(ctx context.Context, db *sql.DB, app string, r execution.CancelRequest) error {
-	if !strings.HasPrefix(r.ExternalRef, Prefix) {
+func Cancel(ctx context.Context, db *sql.DB, env string, r execution.CancelRequest) error {
+	if env != r.EnvID || !strings.HasPrefix(r.ExternalRef, Prefix) {
 		return errQueue
 	}
 	_, err := db.ExecContext(ctx, `UPDATE ops_job_targets SET
  status=CASE WHEN status='queued' THEN 'canceled' ELSE status END,
  finished_at=CASE WHEN status='queued' THEN clock_timestamp() ELSE finished_at END,
  cancel_requested_at=coalesce(cancel_requested_at,clock_timestamp())
- WHERE status IN ('queued','running') AND id IN (SELECT b.id`+boundJob+` AND r.id=$5 AND s.id=$6 AND t.id=$7 AND t.target_key=$8)`, r.EnvID, app, r.ExternalRef, Prefix, r.RunID, r.StepID, r.TargetID, r.TargetKey)
+ WHERE status IN ('queued','running') AND id IN (SELECT b.id`+boundJob+` AND r.id=$4 AND s.id=$5 AND t.id=$6 AND t.target_key=$7)`, r.EnvID, r.ExternalRef, Prefix, r.RunID, r.StepID, r.TargetID, r.TargetKey)
 	if err != nil {
 		return errQueue
 	}

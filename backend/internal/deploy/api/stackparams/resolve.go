@@ -31,8 +31,8 @@ type Definition struct {
 }
 
 type Binding struct {
-	Env, App, Actor, Subject string
-	Request                  StackParameterPreviewRequest
+	Env, Actor, Subject string
+	Request             StackParameterPreviewRequest
 }
 
 var (
@@ -44,7 +44,7 @@ var (
 )
 
 func (b Binding) allow(ctx context.Context, tx *sql.Tx, grant string) error {
-	if b.Actor == "" || b.App == "" || b.Env == "" {
+	if b.Actor == "" || b.Env == "" {
 		return errPermission
 	}
 	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: b.Actor, EnvID: b.Env, Permission: grant, ScopeType: perm.ScopeEnvironment})
@@ -121,7 +121,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 			return s, err
 		}
 	}
-	s.Defaults, err = parameter.ReadStackDefaults(ctx, tx, b.App, keys)
+	s.Defaults, err = parameter.ReadStackDefaults(ctx, tx, b.Env, keys)
 	return s, err
 }
 

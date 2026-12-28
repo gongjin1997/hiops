@@ -120,7 +120,7 @@ func (s *Service) configWriteFields(r *http.Request, actor string, steps []Templ
 				continue
 			}
 			var err error
-			db, _, err = s.OpenEnvDB(r.Context(), binding.Env)
+			db, err = s.OpenEnvDB(r.Context(), binding.Env)
 			if err != nil {
 				return nil, err
 			}
@@ -219,7 +219,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	return specs, nil
 }
 
-func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, run execution.Run, selected map[string]bool) []httpx.FieldError {
+func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, run execution.Run, selected map[string]bool) []httpx.FieldError {
 	var fields httpx.FieldErrors
 	for _, st := range run.Steps {
 		if !selected[st.ID] || st.ExecutorType != configupdate.Type && hoststep.Fields(st.ExecutorType) == nil {
@@ -228,7 +228,7 @@ func (s *Service) validateConfigRetry(r *http.Request, db *sql.DB, app string, r
 		if hoststep.Fields(st.ExecutorType) != nil {
 			tx, err := db.BeginTx(r.Context(), nil)
 			if err == nil {
-				err = hostaction.Recheck(r.Context(), tx, r.PathValue("environment"), app, run.Actor, execution.StepSpec{Key: st.StepKey, ExecutorType: st.ExecutorType, Input: st.Input})
+				err = hostaction.Recheck(r.Context(), tx, r.PathValue("environment"), run.Actor, execution.StepSpec{Key: st.StepKey, ExecutorType: st.ExecutorType, Input: st.Input})
 				tx.Rollback()
 			}
 			if err != nil {

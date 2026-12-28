@@ -52,9 +52,9 @@ type referenceCursor struct {
 	Check        string `json:"c"`
 }
 type referenceQuery struct {
-	env, app, script, search, binding string
-	limit                             int
-	after                             referenceCursor
+	env, script, search, binding string
+	limit                        int
+	after                        referenceCursor
 }
 
 func (q referenceQuery) cursor(id, v, stamp string) string {
@@ -62,8 +62,8 @@ func (q referenceQuery) cursor(id, v, stamp string) string {
 	return httpx.EncodeCursor(referenceCursor{ID: id, Version: v, Registration: stamp, Check: store.TokenDigest(scope)})
 }
 
-func parseReferenceQuery(w http.ResponseWriter, r *http.Request, a httpx.Actor, app string) (referenceQuery, bool) {
-	q := referenceQuery{env: r.PathValue("environment"), app: app, script: r.PathValue("scriptId")}
+func parseReferenceQuery(w http.ResponseWriter, r *http.Request, a httpx.Actor) (referenceQuery, bool) {
+	q := referenceQuery{env: r.PathValue("environment"), script: r.PathValue("scriptId")}
 	bad := func(field string) (referenceQuery, bool) {
 		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "脚本引用查询参数无效", map[string]any{"field": field})
 		return q, false
@@ -92,7 +92,7 @@ func parseReferenceQuery(w http.ResponseWriter, r *http.Request, a httpx.Actor, 
 		return bad("q")
 	}
 	q.search, q.limit = strings.ToLower(pg.Query), pg.Limit
-	q.binding = store.TokenDigest(strings.Join([]string{referencesPath, a.SubjectType, a.ID, q.env, q.app, q.script, pg.Query}, "\x00"))
+	q.binding = store.TokenDigest(strings.Join([]string{referencesPath, a.SubjectType, a.ID, q.env, q.script, pg.Query}, "\x00"))
 	if raw := vals.Get("cursor"); raw != "" {
 		c := &q.after
 		if len(raw) > 32768 || httpx.DecodeCursor(raw, c) != nil || c.ID == "" || c.Version == "" || strings.ContainsRune(c.ID+c.Version, 0) ||
@@ -142,7 +142,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 	// status bind continuations without treating a digest as a reference.
 	var stamp string
 	err := tx.QueryRowContext(ctx, `SELECT encode(sha256(convert_to(jsonb_build_array(registry_revision,script_status,sha256)::text,'UTF8')),'hex')
-        FROM ops_scripts WHERE appid=$1 AND id=$2`, q.app, q.script).Scan(&stamp)
+        FROM ops_scripts WHERE appid=$1 AND id=$2`, q.env, q.script).Scan(&stamp)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "脚本不存在或尚未授权")
 		return
@@ -156,7 +156,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 		return
 	}
 	out := ScriptTemplateReferences{ScriptID: q.script, Items: []ScriptTemplateReference{}}
-	rows, err := tx.QueryContext(ctx, referenceRows, q.app, q.script, q.search, q.after.ID, q.after.Version, q.limit+1)
+	rows, err := tx.QueryContext(ctx, referenceRows, q.env, q.script, q.search, q.after.ID, q.after.Version, q.limit+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -184,7 +184,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 
 func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 	auth func(http.ResponseWriter, *http.Request, string) (httpx.Actor, bool),
-	open func(context.Context, string) (*sql.DB, string, error)) {
+	open func(context.Context, string) (*sql.DB, error)) {
 	spec := httpx.RouteSpec{Method: "GET", Pattern: referencesPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", OperationID: "listOpsScriptTemplateReferences", Summary: "查询直接引用脚本的普通模板版本", Response: ScriptTemplateReferences{}}
 	reg(spec, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -193,12 +193,12 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 			return
 		}
 		ctx := r.Context()
-		db, app, err := open(ctx, r.PathValue("environment"))
-		if err != nil || db == nil || strings.TrimSpace(app) == "" {
+		db, err := open(ctx, r.PathValue("environment"))
+		if err != nil || db == nil || strings.TrimSpace(r.PathValue("environment")) == "" {
 			httpx.InternalError(w, err)
 			return
 		}
-		q, ok := parseReferenceQuery(w, r, a, app)
+		q, ok := parseReferenceQuery(w, r, a)
 		if !ok {
 			return
 		}

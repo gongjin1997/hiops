@@ -110,13 +110,13 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			httpx.InternalError(w, readErr)
 			return
 		}
-		availability, checkErr := s.loadStepAvailability(ctx, scope.env, scope.db, scope.app)
+		availability, checkErr := s.loadStepAvailability(ctx, scope.env, scope.db)
 		if checkErr != nil {
 			httpx.InternalError(w, checkErr)
 			return
 		}
 		selected := execution.RetryStepIDs(current, in.StepID)
-		if fields := append(availability.retryFields(current, selected), s.validateConfigRetry(r, scope.db, scope.app, current, selected)...); len(fields) > 0 {
+		if fields := append(availability.retryFields(current, selected), s.validateConfigRetry(r, scope.db, current, selected)...); len(fields) > 0 {
 			httpx.FailFields(w, fields)
 			return
 		}

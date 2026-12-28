@@ -57,7 +57,7 @@ func (s Source) List(w http.ResponseWriter, r *http.Request) {
 		invalid("q")
 		return
 	}
-	binding := store.TokenDigest(strings.Join([]string{Route, s.Env, s.App, s.Actor, params.Query}, "\x00"))
+	binding := store.TokenDigest(strings.Join([]string{Route, s.Env, s.Actor, params.Query}, "\x00"))
 	var after cursor
 	if raw := strings.TrimSpace(values.Get("cursor")); raw != "" {
 		if len(raw) > 32768 || httpx.DecodeCursor(raw, &after) != nil || after.Scope != binding || !validKey(after.After) || httpx.EncodeCursor(after) != raw {
@@ -97,7 +97,7 @@ func (s Source) page(ctx context.Context, q, after string, limit int) (SQLFileCa
  AND lower(right(pathname,4))='.sql'
  AND ($5='' OR strpos(lower(substr(pathname,length($3)+1)),lower($5))>0)
  ORDER BY pathname COLLATE "C" OFFSET 0
- ) candidates WHERE `+eligible+` ORDER BY pathname COLLATE "C"`, s.App, maxBytes, root, root+after, q)
+ ) candidates WHERE `+eligible+` ORDER BY pathname COLLATE "C"`, s.Env, maxBytes, root, root+after, q)
 	if err != nil {
 		return page, err
 	}

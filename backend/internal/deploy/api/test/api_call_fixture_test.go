@@ -69,7 +69,7 @@ func (f *apiFixture) routes() (*http.ServeMux, *execution.Service) {
 	control := f.platform.DB
 	engine := execution.NewService(execution.Options{DB: control, Registry: reg, Routes: routes, ProjectAuth: auth})
 	srv := api.NewService(api.Options{ControlDB: control, ConfigCredentialKey: f.platform.Key, ExecutionService: engine, ProjectAuth: auth, Routes: routes,
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.db, apiEnv, nil }})
+		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return f.db, nil }})
 	mux := http.NewServeMux()
 	srv.RegisterRoutes(mux)
 	engine.RegisterRoutes(mux)

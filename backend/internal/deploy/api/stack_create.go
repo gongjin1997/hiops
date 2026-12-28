@@ -95,7 +95,7 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		}
 		defs = append(defs, d)
 	}
-	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Subject: scope.actor.SubjectType, Env: scope.env, App: scope.app, Request: req}, defs: defs, revision: expected}
+	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Subject: scope.actor.SubjectType, Env: scope.env, Request: req}, defs: defs, revision: expected}
 	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.ConfigCredentialKey, expected, false)
 	return
 }
@@ -154,12 +154,12 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "steps", "模板未包含任何步骤，不能创建部署堆栈")
 		return
 	}
-	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db, scope.app)
+	availability, err := s.loadStepAvailability(ctx, scope.env, scope.db)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	builder := stepContext{ctx: ctx, db: scope.db, app: scope.app, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
+	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, apiParams: map[string]bool{},
 		definitions: tpl.Parameters, values: contract.ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)}
 	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
 	if err != nil {
@@ -236,7 +236,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	}
 	for i, spec := range plan.steps {
 		if spec.PreparedHostAction {
-			if err := hostaction.Recheck(ctx, tx, scope.env, scope.app, scope.actor.ID, spec); err != nil {
+			if err := hostaction.Recheck(ctx, tx, scope.env, scope.actor.ID, spec); err != nil {
 				httpx.FailField(w, fmt.Sprintf("steps[%d].config.hosts", i), "主机、脚本登记或权限已变化，请重新核对")
 				return
 			}

@@ -40,6 +40,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	}
 	var fields httpx.FieldErrors
 	env := r.PathValue("environment")
+	c.env = env
 	var databases map[string]bool
 	for i := range steps {
 		st := &steps[i]
@@ -89,7 +90,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 				continue
 			}
 			if st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
-				c.db, c.app, err = s.OpenEnvDB(c.ctx, env)
+				c.db, err = s.OpenEnvDB(c.ctx, env)
 				if err != nil {
 					return nil, err
 				}
@@ -525,7 +526,7 @@ func (c stepContext) prepareHost(e stepErrors, group []contract.TemplateParam, t
 		e.add("type", "主机操作编译失败，请检查行数和总长度")
 		return nil, nil
 	}
-	p := hoststep.Plan{Env: c.env, App: c.app, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + st.Key, Kind: st.Type,
+	p := hoststep.Plan{Env: c.env, Actor: c.actor, TokenID: c.tokenID, Confirm: c.confirm, Step: prefix + st.Key, Kind: st.Type,
 		Template: tpl.ID, Version: tpl.Version, TemplateRevision: tpl.Revision, Member: strings.TrimSuffix(prefix, ":"),
 		User: point.String("execUser"), Timeout: st.Policy.TimeoutSeconds, Hosts: hosts}
 	if p.Timeout == 0 {

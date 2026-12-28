@@ -22,9 +22,9 @@ import (
 
 // envScope is one request on one environment: its database and who is asking.
 type envScope struct {
-	env, app string
-	db       *sql.DB
-	actor    httpx.Actor
+	env   string
+	db    *sql.DB
+	actor httpx.Actor
 }
 
 // reader is a connection or a transaction.
@@ -45,12 +45,12 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, level string) (en
 		return envScope{}, false
 	}
 	env := r.PathValue("environment")
-	db, app, err := s.OpenEnvDB(r.Context(), env)
+	db, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return envScope{}, false
 	}
-	return envScope{env: env, app: app, db: db, actor: actor}, true
+	return envScope{env: env, db: db, actor: actor}, true
 }
 
 // snapshot opens a read transaction in which every query sees the same data.

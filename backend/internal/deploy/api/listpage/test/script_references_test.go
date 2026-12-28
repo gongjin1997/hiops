@@ -22,9 +22,9 @@ const refPath = "/api/v1/environments/main/ops/scripts/script-demo/template-refe
 const namedPath = refPath + "?q=End%20%25_Template&limit=20"
 
 type refFixture struct {
-	db         *sql.DB
-	mux        *http.ServeMux
-	app, actor string
+	db    *sql.DB
+	mux   *http.ServeMux
+	actor string
 }
 
 func sqlSeed(t *testing.T, db *sql.DB, query string, args ...any) {
@@ -54,7 +54,7 @@ func refSeed(t *testing.T, db *sql.DB) {
 func refSetup(t *testing.T) *refFixture {
 	t.Helper()
 	platform := testkit.Platform(t)
-	f := &refFixture{db: testkit.AddEnvironment(t, platform, "main"), mux: http.NewServeMux(), app: "main", actor: "reader"}
+	f := &refFixture{db: testkit.AddEnvironment(t, platform, "main"), mux: http.NewServeMux(), actor: "reader"}
 	testkit.AddEnvironment(t, platform, "foreign")
 	f.db.SetMaxOpenConns(1)
 	sqlSeed(t, f.db, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES
@@ -72,7 +72,7 @@ func refSetup(t *testing.T) *refFixture {
 			}
 			return httpx.Actor{ID: f.actor, SubjectType: "user"}, true
 		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return f.db, f.app, nil },
+		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return f.db, nil },
 	}).RegisterRoutes(f.mux)
 	return f
 }
@@ -203,10 +203,6 @@ func TestScriptReferencesAccessPostgres(t *testing.T) {
 			getRef(t, f.mux, nil, strings.Replace(refPath, pair[0], pair[1], 1), 404, "")
 		}
 	}
-	f.app = "other"
-	getRef(t, f.mux, nil, next, 400, "cursor")
-	getRef(t, f.mux, nil, refPath, 404, "")
-	f.app = "main"
 	f.actor = "reader2"
 	getRef(t, f.mux, nil, next, 400, "cursor")
 	f.actor = "admin"

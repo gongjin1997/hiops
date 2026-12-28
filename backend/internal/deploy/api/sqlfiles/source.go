@@ -35,12 +35,12 @@ var (
 
 // Native is injected by the application which owns the open environment.
 // No storage object, client, endpoint or credentials cross this boundary.
-type Native func(env string, db *sql.DB, app string) bool
+type Native func(env string, db *sql.DB) bool
 
 type Source struct {
-	DB              *sql.DB
-	Env, App, Actor string
-	Native          Native
+	DB         *sql.DB
+	Env, Actor string
+	Native     Native
 }
 
 // ObjectReference recognizes the dispatcher's object forms, including the
@@ -80,7 +80,7 @@ func (s Source) authorize(ctx context.Context, tx *sql.Tx, write bool) error {
 // checkMember is shared by the two SQL file selectors. Each verifies
 // its own storage binding only after this membership and permission gate.
 func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
-	if s.Env == "" || s.App == "" || s.Actor == "" {
+	if s.Env == "" || s.Actor == "" {
 		return ErrDenied
 	}
 	for _, grant := range []string{perm.PermDeployTemplateWrite, perm.PermDeliveryProjectRead} {
@@ -112,7 +112,7 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 }
 
 func (s Source) available(ctx context.Context, tx *sql.Tx) error {
-	if s.Native == nil || !s.Native(s.Env, s.DB, s.App) {
+	if s.Native == nil || !s.Native(s.Env, s.DB) {
 		return ErrUnavailable
 	}
 	// Reject external overrides even if broken configuration would cause a
@@ -138,7 +138,7 @@ const eligible = `CASE WHEN octet_length(contents) BETWEEN 1 AND $2
  THEN sha256=sha256(contents) AND position(decode('00','hex') in contents)=0 ELSE false END`
 
 // CheckWrites is called inside the existing template transaction, after the
-// model lock. A missing object, wrong app and stale metadata are indistinguishable.
+// model lock. A missing object, wrong environment and stale metadata are indistinguishable.
 func (s Source) CheckWrites(ctx context.Context, tx *sql.Tx, keys []string) (int, error) {
 	if len(keys) == 0 {
 		return 0, nil
@@ -153,7 +153,7 @@ func (s Source) CheckWrites(ctx context.Context, tx *sql.Tx, keys []string) (int
 		}
 		paths[i] = root + key
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT pathname FROM software_transfer_files WHERE appid=$1 AND pathname=ANY($3::text[]) AND `+eligible+` ORDER BY pathname FOR SHARE`, s.App, maxBytes, pq.Array(paths))
+	rows, err := tx.QueryContext(ctx, `SELECT pathname FROM software_transfer_files WHERE appid=$1 AND pathname=ANY($3::text[]) AND `+eligible+` ORDER BY pathname FOR SHARE`, s.Env, maxBytes, pq.Array(paths))
 	if err != nil {
 		return 0, err
 	}

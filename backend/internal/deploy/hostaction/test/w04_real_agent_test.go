@@ -677,6 +677,11 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 			t.Fatalf("Suite B step %d (%s) readback mismatch: inputLen=%d targets=%+v", i, st.ExecutorType, len(st.Input), st.Targets)
 		}
 	}
+	var boundPlans int
+	if err := db.QueryRow(`SELECT count(*) FROM exec_steps
+ WHERE run_id=$1 AND input_json->>'Env'=$2 AND NOT (input_json ? 'App')`, fileStack.ExecutionRunID, h.EnvID).Scan(&boundPlans); err != nil || boundPlans != 5 {
+		t.Fatalf("expected 5 steps bound to the target environment, got %d err=%v", boundPlans, err)
+	}
 	// Verify 10 real leased agent executions in ops_job_targets (5 steps x 2 hosts, each tied to its parent run).
 	var realFileAgentCount int
 	if err := db.QueryRow(`SELECT count(*) FROM ops_jobs o JOIN ops_job_targets t ON t.job=o.id

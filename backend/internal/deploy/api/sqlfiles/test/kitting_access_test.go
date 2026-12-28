@@ -87,7 +87,7 @@ func TestKittingSQLParametersPostgres(t *testing.T) {
 func TestKittingSQLReadGatePostgres(t *testing.T) {
 	f := newFixture(t, "native")
 	h := f.member
-	db, appID := h.EnvDB(), h.EnvID
+	db := h.EnvDB()
 	actor := httpx.Actor{ID: f.role[strings.LastIndex(f.role, "/")+1:]}
 	calls := 0
 	svc := deployapi.NewService(deployapi.Options{
@@ -98,7 +98,7 @@ func TestKittingSQLReadGatePostgres(t *testing.T) {
 			}
 			return actor, true
 		},
-		OpenEnvDB: func(context.Context, string) (*sql.DB, string, error) { return db, appID, nil },
+		OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return db, nil },
 	})
 	mux := http.NewServeMux()
 	svc.RegisterRoutes(mux)
@@ -113,9 +113,9 @@ func TestKittingSQLReadGatePostgres(t *testing.T) {
 	}
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
 	check(409, 0)
-	svc.CheckKittingSQL = func(env string, source *sql.DB, app, rel string) (int64, string, error) {
+	svc.CheckKittingSQL = func(env string, source *sql.DB, rel string) (int64, string, error) {
 		calls++
-		if source != db || app != appID || env != h.EnvID || rel != kitPath {
+		if source != db || env != h.EnvID || rel != kitPath {
 			t.Fatal("wrong binding")
 		}
 		return int64(len(sampleBody)), digest(sampleBody), nil

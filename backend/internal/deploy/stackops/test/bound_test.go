@@ -100,7 +100,7 @@ INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,sta
 		}
 		return httpx.Actor{ID: f.actor, Role: role, SubjectType: "user"}, true
 	}
-	open := func(context.Context, string) (*sql.DB, string, error) { return f.db, "app-demo", nil }
+	open := func(context.Context, string) (*sql.DB, error) { return f.db, nil }
 	api.NewService(api.Options{Routes: routes, ControlDB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
 	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, EnvironmentID: "main",
 		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,

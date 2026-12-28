@@ -191,7 +191,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(fingerprint, hostaction.Prefix) {
 		var allowed bool
-		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.project, a.id, a.name, id, job, fingerprint)
+		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.id, a.name, id, job, fingerprint)
 		if !allowed {
 			out := hostaction.Project(agentproto.OperationResult{})
 			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, kind: kind}, out); err != nil || tx.Commit() != nil {

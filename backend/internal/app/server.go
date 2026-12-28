@@ -693,18 +693,13 @@ func (s *Server) OpenEnvironmentDB(ctx context.Context, envID string) (*sql.DB, 
 	return scope.DB, nil
 }
 
-func (s *Server) environmentAssets(ctx context.Context, id string) (*sql.DB, string, error) {
-	db, err := s.OpenEnvironmentDB(ctx, id)
-	return db, id, err
-}
-
 // 只读取已经打开并属于当前环境的服务，不因检查文件而创建新环境。
-func (s *Server) activeEnvironment(env string, db *sql.DB, app string) *Server {
+func (s *Server) activeEnvironment(env string, db *sql.DB) *Server {
 	root := s.platformServer()
 	root.scopeMu.Lock()
 	defer root.scopeMu.Unlock()
 	target := root.scopes[env]
-	if root.scopesClosed || target == nil || target.DB != db || target.EnvironmentID() != env || env != app {
+	if root.scopesClosed || target == nil || target.DB != db || target.EnvironmentID() != env {
 		return nil
 	}
 	return target
@@ -869,8 +864,8 @@ func (s *Server) buildHandler() http.Handler {
 		ProjectAuth:         iamSvc.Project,
 		// Inspect only the instance already opened for this request. An
 		// explicitly injected store or mount cannot prove a native binding.
-		NativeSQLFiles: func(env string, db *sql.DB, app string) bool {
-			target := s.activeEnvironment(env, db, app)
+		NativeSQLFiles: func(env string, db *sql.DB) bool {
+			target := s.activeEnvironment(env, db)
 			if target == nil {
 				return false
 			}
@@ -879,14 +874,14 @@ func (s *Server) buildHandler() http.Handler {
 				o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
 				o.VersionSourceDir == ""
 		},
-		CheckKittingSQL: func(env string, db *sql.DB, app, rel string) (int64, string, error) {
-			scope := s.activeEnvironment(env, db, app)
+		CheckKittingSQL: func(env string, db *sql.DB, rel string) (int64, string, error) {
+			scope := s.activeEnvironment(env, db)
 			if scope == nil {
 				return 0, "", nil
 			}
 			return deployapi.ReadKittingSQL(scope.options.Delivery.VersionSourceDir, rel)
 		},
-		OpenEnvDB: s.environmentAssets,
+		OpenEnvDB: s.OpenEnvironmentDB,
 	}).RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{
 		OpenEnvDB:        s.OpenEnvironmentDB,

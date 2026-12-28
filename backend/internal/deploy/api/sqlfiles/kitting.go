@@ -23,7 +23,7 @@ type KittingSQLFile struct {
 	SizeBytes int64  `json:"sizeBytes" label:"实读字节数" required:"true" minimum:"1" maximum:"4194304"`
 }
 
-type KittingReader func(env string, db *sql.DB, app, rel string) (int64, string, error)
+type KittingReader func(env string, db *sql.DB, rel string) (int64, string, error)
 
 func KittingOperation() openapi.OperationOverride {
 	param := func(name, label string, schema map[string]any) map[string]any {
@@ -65,7 +65,7 @@ func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read Ki
 	if !ok || read == nil || size != nil && (*size <= 0 || *size > maxBytes) {
 		return ErrUnavailable
 	}
-	n, digest, err := read(s.Env, s.DB, s.App, item.RelPath)
+	n, digest, err := read(s.Env, s.DB, item.RelPath)
 	if err != nil {
 		return err
 	}
