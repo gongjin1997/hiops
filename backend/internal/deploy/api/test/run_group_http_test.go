@@ -39,7 +39,7 @@ func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 		{"unavailable", []deployapi.RunGroupMember{{Key: "a", TemplateID: tpl.ID}, {Key: "b", TemplateID: store.UID()}}, "members[1].templateId"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			group := deployapi.RunGroupRecord{Name: tc.name, Members: tc.members}
+			group := deployapi.DeployRunGroupCreateRequest{Name: tc.name, Members: tc.members}
 			if tc.name != "unavailable" {
 				before := snapshot()
 				badStep(t, h, "POST", path, group, tc.field)
@@ -65,6 +65,30 @@ func TestRunGroupValidationRejectsWithoutSideEffectsPostgres(t *testing.T) {
 // TestRunGroupEditVersionsDeletePostgres covers P6-08: a run group can be
 // edited in place, saved as a new version, started at any saved version and
 // deleted, while stacks already started keep running from their snapshot.
+func TestRunGroupGraphAndWriteContractPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := "/api/v1/environments/" + h.EnvID + "/deploy"
+	var tpl deployapi.TemplateRecord
+	h.API("POST", base+"/templates", stepMap{"name": "初始化", "steps": []stepMap{{"type": "startStep", "key": "start", "name": "开始"}}}, 201, &tpl)
+	members := []stepMap{{"templateId": tpl.ID}, {"templateId": tpl.ID, "key": "api", "dependsOn": []string{"m1"}}}
+	var group deployapi.RunGroupRecord
+	h.API("POST", base+"/run-groups", stepMap{"name": "启动", "members": members}, 201, &group)
+	path := base + "/run-groups/" + group.ID
+	var graph struct {
+		Nodes []struct{ ID string }
+		Edges []struct{ From, To string }
+	}
+	h.API("GET", path+"/graph", nil, 200, &graph)
+	if len(graph.Nodes) != 2 || graph.Nodes[0].ID != "m1" || len(graph.Edges) != 1 || graph.Edges[0].From != graph.Nodes[0].ID || graph.Edges[0].To != graph.Nodes[1].ID {
+		t.Errorf("graph does not match execution keys: %+v", graph)
+	}
+	branch := stepMap{"expectedRevision": group.Revision, "version": "v2", "name": "新组", "members": members}
+	h.API("PUT", path, branch, 400, nil)
+	h.API("POST", base+"/run-groups", branch, 400, nil)
+	h.API("POST", path+"/execute", stepMap{"groupVersion": "v1"}, 400, nil)
+	h.API("POST", path+"/versions", branch, 201, nil)
+}
+
 func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()

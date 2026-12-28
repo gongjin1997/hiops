@@ -266,7 +266,7 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 		Name: "组合成员", Steps: steps,
 	}, http.StatusCreated, &b)
 	var group deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", deployapi.RunGroupRecord{
+	h.API(http.MethodPost, base+"/run-groups", deployapi.DeployRunGroupCreateRequest{
 		Name: "组合", Members: []deployapi.RunGroupMember{{TemplateID: a.ID}, {TemplateID: b.ID}},
 	}, http.StatusCreated, &group)
 	d := stepLibrary(t, h, h.EnvID, true, false, false)
@@ -415,7 +415,7 @@ func TestU02ExcludedTemplateTypesPostgres(t *testing.T) {
 
 	// Run groups must reject the same unavailable steps once each, too.
 	var group deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", deployapi.RunGroupRecord{
+	h.API(http.MethodPost, base+"/run-groups", deployapi.DeployRunGroupCreateRequest{
 		Name: "存量步骤组合", Members: []deployapi.RunGroupMember{{TemplateID: tpl.ID}},
 	}, http.StatusCreated, &group)
 	for i := range issues {
@@ -450,7 +450,7 @@ func TestU02ContainerEnvironmentPostgres(t *testing.T) {
 	mismatch := stepIssue{"steps[1].config.envId", 1, execution.ExecutorDescriptor{UnavailableReason: "当前环境"}}
 	rejectDeployment(t, h, db, base+"/stacks", body, mismatch)
 	var group deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", deployapi.RunGroupRecord{
+	h.API(http.MethodPost, base+"/run-groups", deployapi.DeployRunGroupCreateRequest{
 		Name: "组合", Members: []deployapi.RunGroupMember{{TemplateID: tpl.ID}},
 	}, http.StatusCreated, &group)
 	rejectDeployment(t, h, db, base+"/run-groups/"+group.ID+"/execute", nil,

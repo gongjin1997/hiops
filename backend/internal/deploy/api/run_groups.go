@@ -35,20 +35,15 @@ func init() {
 // DeployRunGroupUpdateRequest is the request payload for PUT /environments/{environment}/deploy/run-groups/{id}.
 // It overwrites the current version; the name belongs to the whole group.
 type DeployRunGroupUpdateRequest struct {
-	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
-	Name             string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
-	Description      string           `json:"description,omitempty" label:"版本说明"`
-	Members          []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
+	ExpectedRevision string `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
+	DeployRunGroupCreateRequest
 }
 
 // DeployRunGroupVersionCreateRequest is the request payload for POST /environments/{environment}/deploy/run-groups/{id}/versions.
 // The new version becomes current; earlier versions stay readable and startable.
 type DeployRunGroupVersionCreateRequest struct {
-	Version          string           `json:"version" label:"新版本号" required:"true" minLength:"1" maxLength:"64"`
-	ExpectedRevision string           `json:"expectedRevision" label:"期望当前修订" required:"true" minLength:"1" desc:"读取运行组时返回的修订"`
-	Name             string           `json:"name" label:"运行组名称" required:"true" minLength:"1"`
-	Description      string           `json:"description,omitempty" label:"版本说明"`
-	Members          []RunGroupMember `json:"members" label:"模板成员列表" required:"true"`
+	Version string `json:"version" label:"新版本号" required:"true" minLength:"1" maxLength:"64"`
+	DeployRunGroupUpdateRequest
 }
 
 // RunGroupVersionRow is one row of GET .../run-groups/{id}/versions.
@@ -210,7 +205,11 @@ func (s *Service) writeRunGroup(w http.ResponseWriter, r *http.Request, branch b
 		return
 	}
 	var in DeployRunGroupVersionCreateRequest
-	if !deploymentBody(w, r, &in, false) {
+	var body any = &in.DeployRunGroupUpdateRequest
+	if branch {
+		body = &in
+	}
+	if !deploymentBody(w, r, body, false) {
 		return
 	}
 	var fields httpx.FieldErrors
@@ -220,7 +219,8 @@ func (s *Service) writeRunGroup(w http.ResponseWriter, r *http.Request, branch b
 	if branch && !contract.ValidVersion(in.Version) {
 		fields.Add("version", "版本号须为 1 至 64 个有效字符")
 	}
-	req := RunGroupRecord{Name: strings.TrimSpace(in.Name), Description: strings.TrimSpace(in.Description), Members: in.Members}
+	req := in.DeployRunGroupCreateRequest
+	req.Name, req.Description = strings.TrimSpace(req.Name), strings.TrimSpace(req.Description)
 	ValidateRunGroupCreate(&fields, req)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
@@ -397,7 +397,7 @@ func RunGroupMemberKey(member RunGroupMember, index int) string {
 
 // ValidateRunGroupCreate validates a run-group creation payload (name and
 // members) into G05 field errors without mutating rg.
-func ValidateRunGroupCreate(fields *httpx.FieldErrors, rg RunGroupRecord) {
+func ValidateRunGroupCreate(fields *httpx.FieldErrors, rg DeployRunGroupCreateRequest) {
 	if fields == nil {
 		return
 	}

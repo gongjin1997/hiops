@@ -142,7 +142,7 @@ func TestRunGroupValidationUnit(t *testing.T) {
 		{ID: "tpl-base", Steps: []deployapi.TemplateStep{{Key: "db:init", Type: "startStep"}}},
 	}
 	var fe httpx.FieldErrors
-	deployapi.ValidateRunGroupCreate(&fe, deployapi.RunGroupRecord{Name: "合法菱形运行组", Members: validMembers})
+	deployapi.ValidateRunGroupCreate(&fe, deployapi.DeployRunGroupCreateRequest{Name: "合法菱形运行组", Members: validMembers})
 	deployapi.ValidateRunGroupMembers(&fe, validMembers)
 	deployapi.ValidateRunGroupCompositeStepKeys(&fe, validMembers, validTemplates)
 	if fe.Any() {
@@ -155,7 +155,7 @@ func TestRunGroupValidationUnit(t *testing.T) {
 	// 3. Create-level empty name / empty members / blank templateId.
 	t.Run("create-empty-name-and-members", func(t *testing.T) {
 		var fe httpx.FieldErrors
-		deployapi.ValidateRunGroupCreate(&fe, deployapi.RunGroupRecord{Name: "   ", Members: nil})
+		deployapi.ValidateRunGroupCreate(&fe, deployapi.DeployRunGroupCreateRequest{Name: "   ", Members: nil})
 		got := collectRunGroupFields(t, &fe)
 		if !slices.Equal(fieldPaths(got), []string{"name", "members"}) {
 			t.Fatalf("fields = %v, want [name members]", fieldPaths(got))
@@ -294,7 +294,7 @@ func TestRunGroupValidationUnit(t *testing.T) {
 			t.Fatalf("expected self-dep message on members[1].dependsOn[2], got %q", fieldMessageByPath(got, "members[1].dependsOn[2]"))
 		}
 		if !strings.Contains(fieldMessageByPath(got, "members[1].dependsOn[3]"), "不存在") {
-			t.Fatalf("expected missing message for graph-only member-1 alias, got %q", fieldMessageByPath(got, "members[1].dependsOn[3]"))
+			t.Fatalf("expected error for non-existent member-1, got %q", fieldMessageByPath(got, "members[1].dependsOn[3]"))
 		}
 	})
 
@@ -407,7 +407,7 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 
 	// 1. Valid empty-key m1 alias run group: passes validation, preserves empty key in PG16,
 	//    and executes with real cross-member dependency b:t1 -> m1:s2.
-	aliasGroupReq := deployapi.RunGroupRecord{
+	aliasGroupReq := deployapi.DeployRunGroupCreateRequest{
 		Name: "空键别名可执行运行组",
 		Members: []deployapi.RunGroupMember{
 			{Key: "", TemplateID: tplA.ID, Name: "前置空键"},
@@ -448,7 +448,7 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 	}
 
 	// 2. Valid diamond run group: passes validation and executes with both predecessor edges intact.
-	diamondReq := deployapi.RunGroupRecord{
+	diamondReq := deployapi.DeployRunGroupCreateRequest{
 		Name: "菱形可执行运行组",
 		Members: []deployapi.RunGroupMember{
 			{Key: "", TemplateID: tplA.ID},
@@ -493,7 +493,7 @@ func TestRunGroupValidationRealPostgresCompatAndDefectGuard(t *testing.T) {
 		{"key": "eb", "name": "末端乙", "type": "startStep", "dependsOn": []string{"e0"}},
 	})
 	var fanGroup deployapi.RunGroupRecord
-	h.API(http.MethodPost, base+"/run-groups", deployapi.RunGroupRecord{Name: "并行分支汇合", Members: []deployapi.RunGroupMember{
+	h.API(http.MethodPost, base+"/run-groups", deployapi.DeployRunGroupCreateRequest{Name: "并行分支汇合", Members: []deployapi.RunGroupMember{
 		{Key: "fan", TemplateID: tplFan.ID},
 		{Key: "ends", TemplateID: tplEnds.ID},
 		{Key: "after", TemplateID: tplTail.ID, DependsOn: []string{"ends"}},

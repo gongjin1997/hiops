@@ -690,7 +690,7 @@ func (s *Service) handleCreateRunGroup(w http.ResponseWriter, r *http.Request) {
 		Members:     in.Members,
 	}
 	var fields httpx.FieldErrors
-	ValidateRunGroupCreate(&fields, req)
+	ValidateRunGroupCreate(&fields, in)
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
 		return
@@ -755,10 +755,7 @@ func (s *Service) handleRunGroupGraph(w http.ResponseWriter, r *http.Request) {
 	nodes := make([]map[string]any, 0, len(rg.Members))
 	edges := make([]map[string]string, 0)
 	for i, mem := range rg.Members {
-		k := mem.Key
-		if k == "" {
-			k = fmt.Sprintf("member-%d", i+1)
-		}
+		k := RunGroupMemberKey(mem, i)
 		nodes = append(nodes, map[string]any{"id": k, "templateId": mem.TemplateID, "templateVersion": mem.TemplateVersion, "label": mem.Name})
 		for _, dep := range mem.DependsOn {
 			edges = append(edges, map[string]string{"from": dep, "to": k})
@@ -1562,12 +1559,7 @@ func deploymentBody(w http.ResponseWriter, r *http.Request, dst any, optional bo
 		httpx.FailField(w, field, "请明确填写唯一有效的版本或修订")
 		return false
 	}
-	body := json.NewDecoder(bytes.NewReader(raw))
-	switch dst.(type) {
-	case *DeployTemplateImportRequest, *DeployTemplateCreateRequest, *DeployTemplateUpdateRequest:
-		body.DisallowUnknownFields()
-	}
-	if err := body.Decode(dst); err != nil {
+	if err := httpx.StrictJSON(bytes.NewReader(raw), dst); err != nil {
 		httpx.Fail(w, 400, "请求体字段格式无效")
 		return false
 	}
@@ -1589,7 +1581,7 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 		}
 		lower := strings.ToLower(key)
 		switch lower {
-		case "templateversion", "baseversion", "baserevision", "expectedrevision", "version", "templateid", "members", "steps", "template", "formatversion", "parameters", "removedlegacystepkeys":
+		case "templateversion", "baseversion", "baserevision", "expectedrevision", "version", "templateid", "members", "steps", "template", "formatversion", "parameters":
 			if seen[lower] {
 				return path + key
 			}
