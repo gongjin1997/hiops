@@ -1169,10 +1169,8 @@ func CompareVersions(from, to ProductVersion) VersionDiff {
 	return diff
 }
 
-// RegisterArtifactsIntoEnv registers transferred package/release artifacts from versionID into
-// envID's unified software_artifacts table (storage_kind='local') so POST /environments/{environment}/releases
-// can deploy them directly to real hiops-agent nodes with O(1) RAM streaming (问题 28c / P5-16).
-func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID, actorID, actorName, actorType string) ([]map[string]any, error) {
+// RegisterArtifactsIntoEnv registers a version's scripts and packages atomically.
+func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID, actorID, actorName, actorType string) ([]RegisteredArtifact, error) {
 	actor := registrationActor{actorID, actorName, actorType}
 	target, err := s.registrationTarget(ctx, envID, actor, RegisterVersionScriptsRequest{})
 	if err != nil {
@@ -1194,8 +1192,8 @@ func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID
 		return nil, err
 	}
 
-	var registered []map[string]any
-	err = store.WithEnvironmentTables(ctx, tx, target.namespace, func() error {
+	var registered []RegisteredArtifact
+	err = store.WithEnvironmentScope(ctx, tx, target.namespace, func() error {
 		var err error
 		registered, err = registerArtifactsTx(ctx, tx, pv, envID, actorID)
 		return err
@@ -1214,58 +1212,45 @@ func (s *Service) RegisterArtifactsIntoEnv(ctx context.Context, envID, versionID
 	return registered, nil
 }
 
-func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, actorID string) ([]map[string]any, error) {
-	var registered []map[string]any
-	for _, a := range pv.Artifacts {
-		if a.Type != "package" && a.Type != "release" {
-			continue
-		}
-		if a.StorageLocation == "" {
-			continue
-		}
-		artID := store.UID()
-		name := a.ServiceName
-		if name == "" {
-			name = a.Name
-		}
-		ver := a.Version
-		if ver == "" {
-			ver = pv.Version
-		}
-		// Check if already registered for this (project_id, name, version, digest).
-		var existingID string
-		if tx.QueryRowContext(ctx, `SELECT id FROM software_artifacts WHERE environment_id=$1 AND name=$2 AND version=$3 AND lower(digest)=$4 LIMIT 1`,
-			envID, name, ver, strings.ToLower(a.ChecksumSHA256)).Scan(&existingID) == nil && existingID != "" {
-			registered = append(registered, map[string]any{
-				"artifactId": existingID,
-				"sourceId":   a.ID,
-				"name":       name,
-				"version":    ver,
-				"sha256":     a.ChecksumSHA256,
-				"sizeBytes":  a.Size,
-				"reused":     true,
-			})
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO software_artifacts(
- id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
- storage_kind,storage_location,created_by
- ) VALUES($1,$2,'kitting',$3,$4,$5,$6,$7,'local',$8,$9)`,
-			artID, envID, name, ver, filepath.Base(a.Path), strings.ToLower(a.ChecksumSHA256), a.Size, a.StorageLocation, actorID,
-		); err != nil {
+// Script registration holds the environment writer lock. Select one source
+// per package, reuse existing IDs, and return a receipt for every source.
+// A missing RETURNING row leaves a NULL id and aborts the transaction.
+func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, actorID string) ([]RegisteredArtifact, error) {
+	rows, err := tx.QueryContext(ctx, `WITH files AS (
+   SELECT artifact_id,service_name,coalesce(nullif(service_name,''),name) AS name,
+     coalesce(nullif(artifact_version,''),$2) AS version,lower(sha256) AS digest,
+     regexp_replace(rel_path,'^.*/','') AS filename,size_bytes,storage_location
+   FROM delivery_version_artifacts
+   WHERE version_id=$1 AND transferred AND storage_location<>'' AND artifact_type IN ('package','release')
+ ), chosen AS (
+   SELECT DISTINCT ON (f.name,f.version,f.digest) f.*, a.id AS existing
+   FROM files f LEFT JOIN software_artifacts a ON a.environment_id=$3
+     AND a.name=f.name AND a.version=f.version AND lower(a.digest)=f.digest
+   ORDER BY f.name,f.version,f.digest,f.service_name,f.artifact_id,a.artifact_type,a.id
+ ), created AS (
+   INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,created_by)
+   SELECT replace(gen_random_uuid()::text,'-',''),$3,'kitting',name,version,filename,digest,size_bytes,'local',storage_location,$4
+   FROM chosen WHERE existing IS NULL
+   RETURNING id,name,version,digest
+ )
+ SELECT coalesce(c.existing,i.id),f.artifact_id,f.name,f.version,f.digest,f.size_bytes,
+        c.existing IS NOT NULL OR f.artifact_id<>c.artifact_id
+ FROM files f JOIN chosen c USING(name,version,digest)
+ LEFT JOIN created i USING(name,version,digest)
+ ORDER BY f.service_name,f.artifact_id`, pv.ID, pv.Version, envID, actorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]RegisteredArtifact, 0, len(pv.Artifacts))
+	for rows.Next() {
+		var item RegisteredArtifact
+		if err := rows.Scan(&item.ArtifactID, &item.SourceID, &item.Name, &item.Version, &item.SHA256, &item.SizeBytes, &item.Reused); err != nil {
 			return nil, err
 		}
-		registered = append(registered, map[string]any{
-			"artifactId": artID,
-			"sourceId":   a.ID,
-			"name":       name,
-			"version":    ver,
-			"sha256":     a.ChecksumSHA256,
-			"sizeBytes":  a.Size,
-			"reused":     false,
-		})
+		out = append(out, item)
 	}
-	return registered, nil
+	return out, rows.Err()
 }
 
 func (s *Service) recordPlatformAudit(ctx context.Context, actorID, actorName, actorType, action, resID string, detail map[string]any) {

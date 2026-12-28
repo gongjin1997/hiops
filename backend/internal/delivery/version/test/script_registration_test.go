@@ -347,6 +347,62 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 	}
 }
 
+func TestVersionArtifactBatchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	rel := scriptKit(t, h, "1.0.0", nil)
+	var pv version.ProductVersion
+	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, h.EnvID, "sample-runner"), 201, &pv)
+	// Several manifest entries can refer to the same service package. One
+	// untransferred entry must stay out of the response and the repository.
+	registrationExec(t, h.DB, `INSERT INTO delivery_version_artifacts
+ (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location,transferred)
+ SELECT 'copy-'||i,version_id,'copy-'||i,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location,i>0
+ FROM (SELECT * FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_type IN ('package','release')
+       AND transferred ORDER BY artifact_id LIMIT 1) original CROSS JOIN generate_series(0,512) i`, pv.ID)
+	path := n06List(h.EnvID) + "/" + pv.ID + "/register-artifacts"
+	first := map[string]string{}
+	for pass := range 2 {
+		var got struct {
+			Items []version.RegisteredArtifact
+			Total int
+		}
+		registrationAPI(t, h, "POST", path, nil, 200, &got)
+		if got.Total != len(got.Items) || got.Total <= 512 {
+			t.Fatalf("incomplete receipts %d/%d", got.Total, len(got.Items))
+		}
+		ids := map[string]bool{}
+		created := 0
+		var copyID string
+		for _, item := range got.Items {
+			if item.SourceID == "copy-0" || item.ArtifactID == "" {
+				t.Fatal("invalid receipt")
+			}
+			if strings.HasPrefix(item.SourceID, "copy-") {
+				if copyID != "" && copyID != item.ArtifactID {
+					t.Fatal("duplicate package IDs")
+				}
+				copyID = item.ArtifactID
+			}
+			if pass == 0 {
+				first[item.SourceID] = item.ArtifactID
+			} else if first[item.SourceID] != item.ArtifactID {
+				t.Fatal("replay changed package ID")
+			}
+			if !item.Reused {
+				created++
+			}
+			ids[item.ArtifactID] = true
+		}
+		var n int
+		if err := h.EnvDB().QueryRow("SELECT count(*) FROM software_artifacts WHERE environment_id=$1 AND artifact_type='kitting'", h.EnvID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if n != len(ids) || copyID == "" || len(first) != got.Total || (pass == 0 && created != n) || (pass == 1 && created != 0) {
+			t.Fatalf("pass %d stored %d created %d ids %d", pass, n, created, len(ids))
+		}
+	}
+}
+
 // A failure on the second association occurs after native rows and revisions
 // have been written. Check the whole batch, including the first environment.
 func TestVersionRegistrationAtomicPostgres(t *testing.T) {
@@ -399,6 +455,16 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 			t.Fatal("artifact failure left script rows or success audit")
 		}
 		registrationExec(t, h.EnvDB(), `DROP TRIGGER fail_artifact ON software_artifacts`)
+	})
+	t.Run("skippedArtifact", func(t *testing.T) {
+		registrationExec(t, h.EnvDB(), `CREATE FUNCTION skip_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER skip_artifact BEFORE INSERT ON software_artifacts FOR EACH ROW EXECUTE FUNCTION skip_artifact()`)
+		registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 500, nil)
+		if registrationSnapshot(t, h) != before {
+			t.Fatal("missing write left registration or success audit")
+		}
+		registrationExec(t, h.EnvDB(), `DROP TRIGGER skip_artifact ON software_artifacts`)
 	})
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 200, nil)
 	assertRegistration(t, h, pv, "")

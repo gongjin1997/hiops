@@ -260,6 +260,17 @@ type RegisterArtifactsRequest struct {
 	Comment string `json:"comment,omitempty" label:"登记备注" maxLength:"256"`
 }
 
+// RegisteredArtifact maps a product version entry to the environment package.
+type RegisteredArtifact struct {
+	ArtifactID string `json:"artifactId" label:"制品编号"`
+	SourceID   string `json:"sourceId" label:"版本清单中的制品编号"`
+	Name       string `json:"name" label:"软件名称"`
+	Version    string `json:"version" label:"版本号"`
+	SHA256     string `json:"sha256" label:"SHA-256 摘要"`
+	SizeBytes  int64  `json:"sizeBytes" label:"文件大小"`
+	Reused     bool   `json:"reused" label:"复用已有制品"`
+}
+
 // VersionDiff compares two ProductVersions across services, artifacts, templates, scripts, and parameters.
 type VersionDiff struct {
 	FromVersionID string            `json:"fromVersionId"`

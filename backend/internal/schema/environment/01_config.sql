@@ -138,6 +138,7 @@ CREATE TABLE software_artifacts (
 );
 CREATE INDEX ON software_artifacts (environment_id, artifact_type, created_at DESC, id);
 CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version) WHERE artifact_type = 'release';
+CREATE INDEX ON software_artifacts (environment_id,name,version,lower(digest));
 
 -- 直接存在库里的文件内容。
 CREATE TABLE software_transfer_files (
