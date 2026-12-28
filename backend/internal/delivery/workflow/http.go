@@ -46,7 +46,7 @@ func init() {
 			"POST /environments/{environment}/delivery/projects/{id}/plan":             {Description: "可用 forceReinstallServices 指定强制重装服务，用 expectedProjectUpdatedAt 核对生成计划时的工程版本。"},
 			"POST /environments/{environment}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "生成或重做计划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。plan、replan 可传强制重装服务和工程更新时间。abandon 需填写原因，可传工程更新时间。start、retry 可指定运行参数，只有 retry 可选最新现场参数。verify、accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
 			"POST /environments/{environment}/delivery/projects":                       {SuccessStatus: "201"},
-			"GET " + projectsPath: {ResponseSchema: "DeliveryProjectPage", QueryParameters: []map[string]any{
+			"GET " + projectsPath: {QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
 				textParam("scenario", "交付场景"), textParam("status", "工程状态"),
 				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": projectDefaultLimit}},
@@ -54,45 +54,6 @@ func init() {
 			}},
 			"GET " + envLedgerPath:      {QueryParameters: ledgerParams},
 			"GET " + platformLedgerPath: {QueryParameters: append(ledgerParams, textParam("envId", "限定本实例内的环境"))},
-		},
-		Schemas: map[string]any{
-			"DeliveryProjectPage": map[string]any{"type": "object", "required": []string{"items"}, "properties": map[string]any{
-				"items":      map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/DeliveryProjectV2"}},
-				"nextCursor": map[string]any{"type": "string"},
-			}},
-			"DeliveryProjectV2": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":                 map[string]any{"type": "string"},
-					"envId":              map[string]any{"type": "string"},
-					"name":               map[string]any{"type": "string"},
-					"product":            map[string]any{"type": "string"},
-					"scenario":           map[string]any{"type": "string"},
-					"targetVersionId":    map[string]any{"type": "string"},
-					"targetVersion":      map[string]any{"type": "string"},
-					"status":             map[string]any{"type": "string"},
-					"currentStep":        map[string]any{"type": "string"},
-					"planDigest":         map[string]any{"type": "string"},
-					"planFrozen":         map[string]any{"type": "boolean"},
-					"executionRunId":     map[string]any{"type": "string"},
-					"acceptanceReportId": map[string]any{"type": "string"},
-					"readOnly":           map[string]any{"type": "boolean"},
-				},
-			},
-			"DeliveryAcceptanceReport": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":             map[string]any{"type": "string"},
-					"projectId":      map[string]any{"type": "string"},
-					"product":        map[string]any{"type": "string"},
-					"version":        map[string]any{"type": "string"},
-					"manifestDigest": map[string]any{"type": "string"},
-					"planDigest":     map[string]any{"type": "string"},
-					"reportDigest":   map[string]any{"type": "string"},
-					"acceptedBy":     map[string]any{"type": "string"},
-					"signedBy":       map[string]any{"type": "string"},
-				},
-			},
 		},
 	})
 }
@@ -116,7 +77,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 
 	// Track-2 delivery projects CRUD (status/stage NEVER writable by client!)
 	reg(httpx.RouteSpec{
-		Method: "GET", Pattern: projectsPath,
+		Method: "GET", Pattern: projectsPath, Response: DeliveryProjectPage{},
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryProjectsV2", Summary: "查询第 2 轨交付工程列表",
 	}, s.handleListProjects)
 	reg(httpx.RouteSpec{

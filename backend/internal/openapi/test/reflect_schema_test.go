@@ -111,11 +111,13 @@ func TestBuildReflectsSharedTypeOnce(t *testing.T) {
 }
 
 type f14View struct {
-	Seq    int64     `json:"seq,string"`
-	Name   string    `json:"name"`
-	Note   string    `json:"note,omitempty"`
-	Parent *f14Node  `json:"parent"`
-	Nodes  []f14Node `json:"nodes"`
+	Seq    int64             `json:"seq,string"`
+	Name   string            `json:"name"`
+	Note   string            `json:"note,omitempty"`
+	Parent *f14Node          `json:"parent"`
+	Nodes  []f14Node         `json:"nodes"`
+	Spec   map[string]string `json:"spec,omitempty"`
+	Meta   map[string]any    `json:"meta,omitempty"`
 }
 
 type f14Input struct {
@@ -130,7 +132,7 @@ func TestTypeScriptMarksAlwaysPresentResponseFields(t *testing.T) {
 		{Method: "GET", Pattern: "/f14/view", Scope: httpx.ScopePlatform, Response: f14View{}},
 		{Method: "POST", Pattern: "/f14/input", Scope: httpx.ScopePlatform, Request: f14Input{}, Response: f14Input{}},
 	}))
-	for _, want := range []string{"  seq: string;", "  name: string;", "  note?: string;", "  parent?: f14Node;", "  nodes?: f14Node[];"} {
+	for _, want := range []string{"  seq: string;", "  name: string;", "  note?: string;", "  parent?: f14Node;", "  nodes?: f14Node[];", "  spec?: Record<string, string>;", "  meta?: Record<string, unknown>;"} {
 		if !strings.Contains(ts, "export interface f14View {") || !strings.Contains(ts, want) {
 			t.Fatalf("f14View lacks %q:\n%s", want, ts)
 		}

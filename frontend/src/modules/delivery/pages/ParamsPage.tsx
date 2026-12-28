@@ -163,12 +163,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   const [bindingHosts, setBindingHosts] = useState<string[]>([])
   const [bindingForm] = Form.useForm<BindingFields>()
 
-  const [editParam, setEditParam] = useState<{
-    key: string
-    scope: string
-    service?: string
-    sensitive: boolean
-  } | null>(null)
+  const [editParam, setEditParam] = useState<ParameterRow | null>(null)
   const [paramForm] = Form.useForm<{ value: string }>()
 
   const [editSpec, setEditSpec] = useState<SpecDraft | null>(null)
@@ -405,12 +400,12 @@ function ParamsWorkspace({ env }: { env: string }) {
       const suggestion = val ? undefined : suggestMap.get(id)
       return {
         key: d.key,
-        scope: d.scope,
+        scope: targetScope,
         service: d.service ?? '',
         ...parameterDisplay(d, val, suggestion),
         generated: !!val?.generated,
         updatedAt: val?.updatedAt,
-      }
+      } as const
     })
     return rows.filter((r) => {
       if (targetScope === 'service' && svcFilter && r.service !== svcFilter) return false
@@ -441,7 +436,8 @@ function ParamsWorkspace({ env }: { env: string }) {
       ]
     : []
 
-  const paramCols: Column<ParamValueView>[] = [
+  type ParameterRow = (typeof mergedParams)[number]
+  const paramCols: Column<ParameterRow>[] = [
     { key: 'k', title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
     ...(tab === 'service'
       ? [{ key: 'svc', title: P.paramCols.service, width: 150, dataIndex: 'service' as const }]
@@ -492,12 +488,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                   label: P.edit,
                   onClick: () => {
                     paramForm.setFieldsValue({ value: r.sensitive ? '' : (r.value ?? '') })
-                    setEditParam({
-                      key: r.key,
-                      scope: r.scope,
-                      service: r.service,
-                      sensitive: r.sensitive,
-                    })
+                    setEditParam(r)
                   },
                 }
               : false,
@@ -1141,7 +1132,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             <Notice type="info">{P.twoStoresNote}</Notice>
           </PaneSection>
           <Panel height="auto" variant="plain" padding="none">
-            <DataTable<ParamValueView>
+            <DataTable<ParameterRow>
               variant="bare"
               columns={paramCols}
               data={mergedParams}
@@ -1172,7 +1163,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Panel>
         </>
       ) : activeVersionId ? (
-        <DataTable<ParamValueView>
+        <DataTable<ParameterRow>
           variant="bare"
           toolbar={sharedToolbar}
           notice={validationNotice}

@@ -72,8 +72,8 @@ func TestProductVersionServiceCountPostgres(t *testing.T) {
 				t.Fatalf("detail mismatch for %s", it.ID)
 			}
 		}
-		if len(ids) == 0 && !bytes.Contains(raw, []byte(`"items":null`)) {
-			t.Fatal("empty response changed")
+		if len(ids) == 0 && !bytes.Contains(raw, []byte(`"items":[]`)) {
+			t.Fatal("empty version lists must include an empty array")
 		}
 	}
 	all := []string{"platform", "other", "local", "empty", "another"}
@@ -197,10 +197,9 @@ func checkServiceCountContract(t *testing.T, doc openapi.Document) {
 	list := shapes["ProductVersionList"]
 	item := shapes["ProductVersionListItem"]
 	count := item.Properties["serviceCount"]
-	types, ok := list.Properties["items"].Type.([]any)
-	if !ok || !slices.Contains(types, any("array")) || !slices.Contains(types, any("null")) ||
+	if list.Properties["items"].Type != "array" ||
 		!slices.Contains(list.Required, "items") || !slices.Contains(list.Required, "total") {
-		t.Fatal("list contract must include total and the original nullable array")
+		t.Fatal("list must include total and an array of items")
 	}
 	if list.Properties["items"].Items.Ref != "#/components/schemas/ProductVersionListItem" || count.Type != "integer" || count.Minimum == nil || *count.Minimum != 0 || !slices.Contains(item.Required, "serviceCount") {
 		t.Fatal("missing required nonnegative integer in list item schema")
@@ -208,12 +207,8 @@ func checkServiceCountContract(t *testing.T, doc openapi.Document) {
 	if _, ok := item.Properties["services"]; ok {
 		t.Fatal("service details leaked into list schema")
 	}
-	for name, shape := range shapes {
-		if name == "ProductVersion" || name == "VersionProductVersion" {
-			if _, ok := shape.Properties["serviceCount"]; ok {
-				t.Fatal("detail or import schema changed")
-			}
-		}
+	if _, ok := shapes["ProductVersion"].Properties["serviceCount"]; ok {
+		t.Fatal("detail or import schema changed")
 	}
 }
 

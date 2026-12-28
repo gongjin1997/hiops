@@ -808,7 +808,7 @@ func queryVersions(ctx context.Context, db versionQueryer, envID, product string
 		return nil, err
 	}
 	defer rows.Close()
-	var out []ProductVersionListItem
+	out := make([]ProductVersionListItem, 0)
 	for rows.Next() {
 		var pv ProductVersionListItem
 		var deployed sql.NullInt64

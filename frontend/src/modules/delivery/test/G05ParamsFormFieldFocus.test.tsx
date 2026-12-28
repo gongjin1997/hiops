@@ -38,9 +38,10 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
       envPermissions: perms,
     })
     qc.setQueryData(envKeys.list, [{ id: env, name: '主环境' }])
-    qc.setQueryData(deliveryKeys.envVersions(env), [
-      { id: 'pv-1', product: 'demo-prod', version: '1.0.0' },
-    ])
+    qc.setQueryData(deliveryKeys.envVersions(env), {
+      items: [{ id: 'pv-1', product: 'demo-prod', version: '1.0.0' }],
+      total: 1,
+    })
     qc.setQueryData(deliveryKeys.version('pv-1'), {
       id: 'pv-1',
       product: 'demo-prod',

@@ -210,8 +210,8 @@ func schemaToTS(schema map[string]any) string {
 		}
 		return item + "[]"
 	case "object":
-		if extra, ok := schema["additionalProperties"].(map[string]any); ok && extra["$ref"] != nil {
-			return "{ [key: string]: " + schemaToTS(extra) + " }"
+		if extra, ok := schema["additionalProperties"].(map[string]any); ok {
+			return "Record<string, " + schemaToTS(extra) + ">"
 		}
 		return "Record<string, unknown>"
 	default:

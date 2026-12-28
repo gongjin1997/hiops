@@ -131,8 +131,8 @@ it('无读取权限不访问列表，也不提供引入入口', async () => {
   expect(requests).toEqual([])
 })
 
-it('空页 items 为 null 时仍是成功空态', async () => {
-  const { requests } = mount(() => Response.json({ items: null, total: 0 }))
+it('版本列表返回空数组时展示成功空态', async () => {
+  const { requests } = mount(() => result())
   await screen.findByText('版本库里还没有产品版本')
   expect(requests).toEqual([list('a')])
 })

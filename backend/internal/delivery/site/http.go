@@ -19,44 +19,6 @@ func init() {
 			"POST /environments/{environment}/site/prechecks":    {SuccessStatus: "201"},
 		},
 		Name: "delivery_site",
-		Schemas: map[string]any{
-			"SitePlanView": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"envId":   map[string]any{"type": "string"},
-					"product": map[string]any{"type": "string"},
-				},
-				"required": []string{"envId", "product"},
-			},
-			"PrecheckRun": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":            map[string]any{"type": "string"},
-					"envId":         map[string]any{"type": "string"},
-					"versionId":     map[string]any{"type": "string"},
-					"status":        map[string]any{"type": "string", "enum": []string{PrecheckPassed, PrecheckFailed, PrecheckWaived}},
-					"gateSatisfied": map[string]any{"type": "boolean"},
-					"passedCount":   map[string]any{"type": "integer"},
-					"failedCount":   map[string]any{"type": "integer"},
-					"waivedCount":   map[string]any{"type": "integer"},
-				},
-				"required": []string{"id", "envId", "status", "gateSatisfied"},
-			},
-			"LiveInventoryEntry": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"envId":           map[string]any{"type": "string"},
-					"serviceName":     map[string]any{"type": "string"},
-					"targetKey":       map[string]any{"type": "string"},
-					"targetKind":      map[string]any{"type": "string", "enum": []string{"host", "container"}},
-					"version":         map[string]any{"type": "string"},
-					"previousVersion": map[string]any{"type": "string"},
-					"runningReplicas": map[string]any{"type": "integer"},
-					"externalChanges": map[string]any{"type": "integer"},
-				},
-				"required": []string{"envId", "serviceName", "targetKey", "version"},
-			},
-		},
 	})
 }
 

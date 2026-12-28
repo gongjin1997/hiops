@@ -1,19 +1,51 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type {
+  GlobalParamInput,
+  ServiceParamInput,
+  UpsertCertificateRequest,
+  SavePlanRequest,
+  RevealParamResponse,
+  AcceptanceReport,
   AccountCandidateListResponse,
   ActionRequest,
+  ArtifactEntry,
+  CheckSpec,
+  DeliveryPlan,
+  GlobalParamView as GlobalParamItem,
   ImportRequest,
+  InventoryExternalEvent,
+  K8sDriftReport,
+  LedgerEntry,
+  LiveInventoryEntry,
   LiveWorkloadSpec,
   OverviewAttention,
-  PendingTransfer,
-  RegisterVersionScriptsRequest,
-  SignoffRequest,
   ParamDefinition,
-  ParamSuggestion,
+  ParamHistoryItem as ParamHistoryEntry,
+  ParamValueView,
+  PlanItem,
+  PlanItemAttempt,
+  PrecheckItem,
+  PrecheckRun,
+  ProductVersion,
+  ProductVersionList,
+  ProductVersionListItem,
+  Project as DeliveryProject,
   ProjectSummary,
+  RegisterVersionScriptsRequest,
+  ReportArtifact,
   RunningSpecItem,
-  ServiceRolloutSummary,
+  ScenarioDefinition as ScenarioDef,
+  ScriptEntry,
+  ServiceBinding,
+  ServiceParamView as ServiceParamItem,
+  ServiceSpec,
+  SignoffRequest,
+  SiteCertificate,
+  SitePlanView,
+  StepWaiver,
   UpdateProjectConfigRequest,
+  VersionDiff,
+  VersionFile,
   VersionScriptsView,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -35,7 +67,41 @@ import { isApiError } from '@/lib/request/errors'
 import { envApi } from '@/lib/env'
 import { groupListQuery } from '@/lib/query/hosts'
 import R from './registrationMessages.json'
-import type { RawStepNode } from './util'
+
+export type {
+  AcceptanceReport,
+  ArtifactEntry,
+  CheckSpec,
+  DeliveryPlan,
+  DeliveryProject,
+  GlobalParamItem,
+  InventoryExternalEvent,
+  K8sDriftReport,
+  LedgerEntry,
+  LiveInventoryEntry,
+  LiveWorkloadSpec,
+  ParamDefinition,
+  ParamHistoryEntry,
+  ParamValueView,
+  PlanItem,
+  PlanItemAttempt,
+  PrecheckItem,
+  PrecheckRun,
+  ProductVersion,
+  ProductVersionListItem,
+  ProjectSummary,
+  ReportArtifact,
+  ScenarioDef,
+  ScriptEntry,
+  ServiceBinding,
+  ServiceParamItem,
+  ServiceSpec,
+  SiteCertificate,
+  SitePlanView,
+  StepWaiver,
+  VersionDiff,
+  VersionFile,
+}
 
 export const deliveryKeys = {
   scenarios: (env: string) => [env, 'delivery', 'scenarios'] as const,
@@ -67,196 +133,6 @@ export const deliveryKeys = {
 }
 
 // ───────────── 场景与交付工程 ─────────────
-
-export interface ScenarioDef {
-  code: string
-  label: string
-  description: string
-  stageCount: number
-  /** 一级阶段；子步骤在 children 里 */
-  steps?: { key: string; label: string; children?: { key: string }[] }[]
-}
-
-export type { ProjectSummary }
-
-export interface PlanItemAttempt {
-  attemptNo: number
-  status: string
-  externalRef?: string
-  message?: string
-  startedAt: string
-  finishedAt?: string | null
-}
-
-export interface PlanItem {
-  id: string
-  projectId: string
-  envId: string
-  seq: number
-  serviceName: string
-  targetKey: string
-  targetKind: string
-  action: string
-  reinstall?: boolean
-  diffCategories?: string[]
-  fromVersion?: string
-  toVersion?: string
-  toVersionId?: string
-  tier: string
-  dependsOn?: string[]
-  deployMode: string
-  templateRef?: string
-  templateVersion?: string
-  renderDigest?: string
-  scriptName?: string
-  artifactRef?: string
-  artifactDigest?: string
-  replicas: number
-  spec?: Record<string, string>
-  executionStatus: string
-  checkStatus: string
-  /** D-11：这一行不能执行的原因；修好后重新规划或跳过这一行才能启动。 */
-  planIssue?: string
-  checkDetails?: unknown
-  executionId?: string
-  attemptCount: number
-  pendingTransfer?: PendingTransfer
-  waived: boolean
-  waiveReason?: string
-  waivedBy?: string
-  waivedAt?: string | null
-  lastError?: string
-  durationMs: number
-  startedAt?: string | null
-  finishedAt?: string | null
-  reason?: string
-  attempts?: PlanItemAttempt[]
-}
-
-export interface StepWaiver {
-  id: string
-  stepKey: string
-  planItemId?: string
-  reason: string
-  actorId: string
-  actorName?: string
-  createdAt: string
-}
-
-export interface DeliveryProject {
-  id: string
-  envId: string
-  name: string
-  product: string
-  scenario: string
-  scenarioLabel: string
-  stageCount: number
-  targetVersionId: string
-  targetVersion: string
-  status: string
-  currentStep: string
-  selectedServices?: string[]
-  forceReinstallServices?: string[]
-  planDigest?: string
-  executionRevision?: string
-  planFrozen: boolean
-  precheckRunId?: string
-  executionRunId?: string
-  verifyRunId?: string
-  paramSnapshotId?: string
-  description?: string
-  readOnly: boolean
-  createdBy: string
-  createdAt: string
-  updatedAt: string
-  finishedAt?: string | null
-  stepTree?: RawStepNode[]
-  planItems?: PlanItem[]
-  waivers?: StepWaiver[]
-  allowedActions?: string[]
-  acceptanceReportId?: string
-  suggestedTimeoutSeconds?: number
-  rolloutPolicies?: ServiceRolloutSummary[]
-  skippedRollbackDatabases?: string[]
-  reinstallItems?: string[]
-  affectedDownstreamServices?: string[]
-  warnings?: string[]
-  summary?: ProjectSummary
-}
-
-export interface DeliveryPlan {
-  projectId: string
-  envId: string
-  product: string
-  scenario: string
-  targetVersionId: string
-  targetVersion: string
-  planDigest: string
-  frozen: boolean
-  executableCount: number
-  skippedCount: number
-  suggestedTimeoutSeconds?: number
-  rolloutPolicies?: ServiceRolloutSummary[]
-  skippedRollbackDatabases?: string[]
-  reinstallItems?: string[]
-  warnings?: string[]
-  items: PlanItem[]
-}
-
-export interface ReportArtifact {
-  serviceName: string
-  name: string
-  version: string
-  sha256: string
-  size: number
-}
-
-export interface AcceptanceReport {
-  id: string
-  projectId: string
-  envId: string
-  product: string
-  scenario: string
-  versionId: string
-  version?: string
-  snapshot?: {
-    projectName?: string
-    scenarioLabel?: string
-    version?: string
-    manifestDigest?: string
-    planDigest?: string
-    items?: PlanItem[]
-    waivers?: StepWaiver[]
-    artifacts?: ReportArtifact[]
-    rollbackVersions?: { versionId: string; version: string }[]
-  }
-  manifestDigest: string
-  planDigest: string
-  reportDigest: string
-  executor: string
-  acceptedBy: string
-  acceptedAt: string
-  signedBy?: string
-  signedAt?: string | null
-  signoffNote?: string
-}
-
-export interface LedgerEntry {
-  id: string
-  envId: string
-  projectId: string
-  projectName: string
-  product: string
-  version: string
-  scenario: string
-  status: string
-  planDigest?: string
-  reportDigest?: string
-  acceptedBy?: string
-  acceptedAt?: string | null
-  signedBy?: string
-  signedAt?: string | null
-}
 
 export const useScenarios = (env: string) =>
   useQuery({
@@ -472,121 +348,12 @@ export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
 
 // ───────────── 产品版本库 ─────────────
 
-export type { ParamDefinition }
-
-export interface CheckSpec {
-  name: string
-  kind: string
-  execution: string
-  target: string
-  expectedCode?: number
-  expectedContent?: string
-  timeoutSeconds?: number
-  retries?: number
-  intervalSeconds?: number
-  startupWaitSeconds?: number
-}
-
-export interface ScriptEntry {
-  name: string
-  service: string
-  type: string
-  path: string
-  sha256: string
-}
-
-export interface ArtifactEntry {
-  id: string
-  type: string
-  name: string
-  service_name: string
-  version: string
-  path: string
-  checksum_sha256: string
-  size?: number
-  transferred?: boolean
-}
-
-export interface ServiceSpec {
-  name: string
-  app: string
-  tier: string
-  dependsOn?: string[]
-  deployMode: string
-  templateRef: string
-  artifactRefs?: string[]
-  defaultReplicas: number
-  defaultSpec?: Record<string, string>
-  deployTimeoutSeconds: number
-  failurePolicy?: { onFailure?: string; retryCount?: number }
-  checks?: CheckSpec[]
-}
-
-export interface VersionFile {
-  id: string
-  versionId?: string
-  serviceName: string
-  kind: 'sql' | 'sql_rollback' | 'container_manifest' | string
-  relPath: string
-  sha256: string
-  sizeBytes?: number
-}
-
-export interface ProductVersion {
-  id: string
-  product: string
-  name: string
-  version: string
-  description?: string
-  manifestSha256: string
-  upgradeFrom?: string[]
-  signedVerified: boolean
-  signatureAlgorithm?: string
-  createdBy: string
-  createdAt: string
-  /** 停用的版本不出现在新建交付工程里，已有工程不受影响。 */
-  disabledAt?: string
-  disabledBy?: string
-  services?: ServiceSpec[]
-  parameters?: ParamDefinition[]
-  scripts?: ScriptEntry[]
-  artifacts?: ArtifactEntry[]
-  files?: VersionFile[]
-  notice?: string
-}
-
-export interface ProductVersionListItem extends ProductVersion {
-  serviceCount: number
-}
-
-export interface VersionDiff {
-  fromVersionId: string
-  fromVersion: string
-  toVersionId: string
-  toVersion: string
-  services: {
-    serviceName: string
-    action: string
-    categories?: string[]
-    changes?: { category: string; fromDigest?: string; toDigest?: string; detail?: string }[]
-    reasons?: string[]
-    fromTemplateRef?: string
-    toTemplateRef?: string
-  }[]
-  artifacts: { key: string; service?: string; action: string; detail?: string }[]
-  scripts: { key: string; service?: string; action: string; detail?: string }[]
-  parameters: { key: string; service?: string; action: string; detail?: string }[]
-}
-
 export const useEnvVersions = (env: string) =>
   useQuery({
     queryKey: deliveryKeys.envVersions(env),
     queryFn: () =>
-      api.get<{ items: ProductVersionListItem[] | null; total: number }>(
-        envApi(env, '/product-versions'),
-        { query: { limit: 200 } },
-      ),
-    select: (d) => itemsOf(d),
+      api.get<ProductVersionList>(envApi(env, '/product-versions'), { query: { limit: 200 } }),
+    select: (d) => d.items,
   })
 
 export const useProductVersion = (id: string | undefined) =>
@@ -676,127 +443,6 @@ export const useVersionDiff = (fromId: string | undefined, toId: string | undefi
 
 // ───────────── 现场部署规划、工程参数、证书、预检、现网台账 ─────────────
 
-export interface ServiceBinding {
-  id?: string
-  envId?: string
-  product: string
-  serviceName: string
-  hosts: string[]
-  dynamicGroupId?: string
-  /** 动态分组现在匹配到的主机名，读取时算出来 */
-  groupHosts?: string[]
-  /** 选的动态分组已经被删除 */
-  groupMissing?: boolean
-  replicas: number
-  spec?: Record<string, string>
-  port?: number
-  workPath?: string
-  updatedAt?: string
-}
-
-export interface ParamValueView {
-  key: string
-  scope: string
-  service?: string
-  value?: string
-  sensitive: boolean
-  hasValue: boolean
-  generated?: boolean
-  // D-02: true when the value is only a prefill from the environment or
-  // service tab's own parameters and has not been saved to the plan.
-  suggested?: boolean
-  updatedAt?: string
-}
-
-export interface SiteCertificate {
-  id: string
-  name: string
-  serviceName?: string
-  subject?: string
-  expiresAt: string
-  daysRemaining: number
-  expiryStatus: string
-  updatedAt: string
-}
-
-export interface SitePlanView {
-  envId: string
-  product: string
-  versionId?: string
-  bindings: ServiceBinding[]
-  parameters: ParamValueView[]
-  certificates: SiteCertificate[]
-  validationErrors?: string[]
-  suggestions?: ParamSuggestion[]
-}
-
-export interface PrecheckItem {
-  id: string
-  runId: string
-  category: string
-  targetHost?: string
-  serviceName?: string
-  checkName: string
-  status: string
-  message: string
-  details?: Record<string, unknown> | null
-  waivedBy?: string
-  waiveReason?: string
-  checkedAt: string
-}
-
-export interface PrecheckRun {
-  id: string
-  envId: string
-  product: string
-  versionId: string
-  status: string
-  gateSatisfied: boolean
-  passedCount: number
-  warningCount: number
-  failedCount: number
-  waivedCount: number
-  actor: string
-  createdAt: string
-  items?: PrecheckItem[]
-}
-
-export interface InventoryExternalEvent {
-  id: string
-  envId: string
-  targetKey: string
-  sourceKind: string
-  runId?: string
-  summary?: string
-  actor?: string
-  at: string
-  acknowledgedBy?: string
-  acknowledgedAt?: string | null
-}
-
-export interface LiveInventoryEntry {
-  envId: string
-  serviceName: string
-  targetKey: string
-  targetKind: string
-  product: string
-  version: string
-  versionId?: string
-  previousVersion?: string
-  templateRef?: string
-  templateVersion?: string
-  artifactDigest?: string
-  paramSnapshotDigest?: string
-  runningReplicas: number
-  runningSpec?: Record<string, string>
-  lastExecutionId?: string
-  lastCheckStatus?: string
-  lastCheckAt?: string | null
-  updatedAt: string
-  externalChanges?: number
-  recentExternalEvents?: InventoryExternalEvent[]
-}
-
 export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.sitePlan(env, product, versionId),
@@ -805,21 +451,8 @@ export const useSitePlan = (env: string, product: string, versionId: string, ena
     enabled: enabled && !!env && (!!product || !!versionId),
   })
 
-export const saveSitePlan = (
-  env: string,
-  body: {
-    product: string
-    versionId?: string
-    bindings?: ServiceBinding[]
-    parameters?: {
-      key: string
-      scope: string
-      service?: string
-      value: string
-      sensitive?: boolean
-    }[]
-  },
-) => api.put<SitePlanView>(envApi(env, '/site/plan'), body, { idempotent: true })
+export const saveSitePlan = (env: string, body: SavePlanRequest) =>
+  api.put<SitePlanView>(envApi(env, '/site/plan'), body, { idempotent: true })
 
 export const useSiteCerts = (env: string, enabled = true) =>
   useQuery({
@@ -829,54 +462,10 @@ export const useSiteCerts = (env: string, enabled = true) =>
     enabled,
   })
 
-export const upsertSiteCert = (
-  env: string,
-  body: { id?: string; name: string; serviceName?: string; subject?: string; expiresAt: string },
-) => api.post<SiteCertificate>(envApi(env, '/site/certificates'), body, { idempotent: true })
+export const upsertSiteCert = (env: string, body: UpsertCertificateRequest) =>
+  api.post<SiteCertificate>(envApi(env, '/site/certificates'), body, { idempotent: true })
 
 // ───────────── 工程参数新接口与参数历史（G04 / K02） ─────────────
-
-export interface GlobalParamItem {
-  id: string
-  appid: string
-  key: string
-  value?: string
-  sensitive: boolean
-  hasValue: boolean
-  description?: string
-  updatedBy?: string
-  updatedAt: string
-}
-
-export interface ServiceParamItem {
-  id: string
-  appid: string
-  mapping: string
-  key: string
-  value?: string
-  sensitive: boolean
-  hasValue: boolean
-  description?: string
-  updatedBy?: string
-  updatedAt: string
-}
-
-export interface ParamHistoryEntry {
-  id: string
-  envId: string
-  category: string
-  scope: string
-  serviceName?: string
-  paramKey: string
-  action: string
-  oldValue?: string
-  newValue?: string
-  sensitive: boolean
-  description?: string
-  actorId?: string
-  actorName?: string
-  createdAt: string
-}
 
 // D-02 的未保存预填来自自定义参数，任一版本的现场规划都可能引用同名项。
 export const parameterChangeKeys = (env: string, kind: 'global' | 'service') =>
@@ -906,7 +495,7 @@ export const useDeliveryGlobalParams = (env: string, enabled = true) =>
 export const saveDeliveryGlobalParam = (
   env: string,
   id: string | undefined,
-  body: { appid: string; key: string; value: string; description?: string; sensitive?: boolean },
+  body: GlobalParamInput,
 ) =>
   id
     ? api.put<GlobalParamItem>(envApi(env, `/delivery/params/global/${enc(id)}`), body)
@@ -916,10 +505,9 @@ export const deleteDeliveryGlobalParam = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/delivery/params/global/${enc(id)}`))
 
 export const revealDeliveryGlobalParam = (env: string, id: string, reason = '') =>
-  api.post<{ id: string; key: string; value: string }>(
-    envApi(env, `/delivery/params/global/${enc(id)}/reveal`),
-    { reason },
-  )
+  api.post<RevealParamResponse>(envApi(env, `/delivery/params/global/${enc(id)}/reveal`), {
+    reason,
+  })
 
 export const useDeliveryServiceParams = (env: string, enabled = true) =>
   useQuery({
@@ -933,14 +521,7 @@ export const useDeliveryServiceParams = (env: string, enabled = true) =>
 export const saveDeliveryServiceParam = (
   env: string,
   id: string | undefined,
-  body: {
-    appid: string
-    mapping: string
-    key: string
-    value: string
-    description?: string
-    sensitive?: boolean
-  },
+  body: ServiceParamInput,
 ) =>
   id
     ? api.put<ServiceParamItem>(envApi(env, `/delivery/params/services/${enc(id)}`), body)
@@ -952,10 +533,9 @@ export const deleteDeliveryServiceParam = (env: string, id: string) =>
   api.delete<unknown>(envApi(env, `/delivery/params/services/${enc(id)}`))
 
 export const revealDeliveryServiceParam = (env: string, id: string, reason = '') =>
-  api.post<{ id: string; key: string; value: string }>(
-    envApi(env, `/delivery/params/services/${enc(id)}/reveal`),
-    { reason },
-  )
+  api.post<RevealParamResponse>(envApi(env, `/delivery/params/services/${enc(id)}/reveal`), {
+    reason,
+  })
 
 export const useResourceHistory = (
   env: string,
@@ -1059,30 +639,11 @@ export const acknowledgeInventoryExternalEvents = (env: string, targetKey: strin
     { idempotent: true },
   )
 
-export interface K8sDriftReport {
-  envId: string
-  checkedServices: number
-  checkedObjects: number
-  driftedCount: number
-  drifted: boolean
-  findings: {
-    serviceName: string
-    kind: string
-    namespace: string
-    name: string
-    driftType: string
-    fieldPath?: string
-    message: string
-  }[]
-  checkedAt: string
-}
-
 export const runK8sDriftCheck = (env: string, serviceName?: string) =>
   api.post<K8sDriftReport>(envApi(env, '/k8s/drift-check'), serviceName ? { serviceName } : {}, {
     idempotent: true,
   })
 
-export type { LiveWorkloadSpec }
 export type WorkloadKind = 'Deployment' | 'StatefulSet'
 /** 直接从环境登记的容器集群读一个工作负载的运行规格（P6-04）；命名空间留空用集群的默认命名空间。 */
 export const readLiveWorkload = (

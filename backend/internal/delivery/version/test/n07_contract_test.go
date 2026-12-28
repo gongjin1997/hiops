@@ -80,7 +80,7 @@ func assertN07ProductVersionOpenAPI(t *testing.T, doc openapi.Document) {
 		appJSON, _ := content["application/json"].(map[string]any)
 		schema, _ := appJSON["schema"].(map[string]any)
 		ref, _ := schema["$ref"].(string)
-		if ref != "#/components/schemas/VersionProductVersion" {
+		if ref != "#/components/schemas/ProductVersion" {
 			t.Errorf("POST %s: expected full version response on 201, got %+v", path, schema)
 		}
 		findOpenAPIParam(t, op, httpx.IdempotencyKeyHeader, "header")
@@ -93,7 +93,7 @@ func assertN07ProductVersionOpenAPI(t *testing.T, doc openapi.Document) {
 		m, _ := detail.(map[string]any)
 		detail = m[key]
 	}
-	if detail != "#/components/schemas/VersionProductVersion" {
+	if detail != "#/components/schemas/ProductVersion" {
 		t.Fatalf("unexpected version detail response schema: %v", detail)
 	}
 	var param struct {

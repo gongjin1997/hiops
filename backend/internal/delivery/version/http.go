@@ -36,37 +36,10 @@ func versionListQueryParams() []map[string]any {
 }
 
 func init() {
-	fragment := openapi.Fragment{
+	openapi.RegisterFragment(openapi.Fragment{
 		Name: "product_version",
-		Schemas: map[string]any{
-			"ProductVersion": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":             map[string]any{"type": "string"},
-					"product":        map[string]any{"type": "string"},
-					"name":           map[string]any{"type": "string"},
-					"version":        map[string]any{"type": "string"},
-					"manifestSha256": map[string]any{"type": "string"},
-					"signedVerified": map[string]any{"type": "boolean"},
-					"createdBy":      map[string]any{"type": "string"},
-					"createdAt":      map[string]any{"type": "string", "format": "date-time"},
-				},
-				"required": []string{"id", "product", "version", "manifestSha256", "createdAt"},
-			},
-			"VersionDiff": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"fromVersionId": map[string]any{"type": "string"},
-					"fromVersion":   map[string]any{"type": "string"},
-					"toVersionId":   map[string]any{"type": "string"},
-					"toVersion":     map[string]any{"type": "string"},
-				},
-				"required": []string{"fromVersionId", "toVersionId"},
-			},
-		},
 		Operations: map[string]openapi.OperationOverride{
 			"GET /system/product-versions": {
-				ResponseSchema:  "ProductVersionList",
 				QueryParameters: versionListQueryParams(),
 			},
 			"POST /system/product-versions/import": {
@@ -74,8 +47,7 @@ func init() {
 				SuccessStatus: "201",
 			},
 			"GET /system/product-versions/diff": {
-				Summary:        "对比两个产品版本的服务、制品、模板、脚本与参数差异",
-				ResponseSchema: "VersionDiff",
+				Summary: "对比两个产品版本的服务、制品、模板、脚本与参数差异",
 				QueryParameters: []map[string]any{
 					{
 						"name":        "from",
@@ -95,7 +67,6 @@ func init() {
 			},
 			"GET /environments/{environment}/product-versions": {
 				Description:     "仅按当前环境可见的现网台账和在途执行补充 deployment。没有确切证据时省略相应字段，不表示未部署。",
-				ResponseSchema:  "ProductVersionList",
 				QueryParameters: versionListQueryParams(),
 			},
 			"GET " + candidatePath: {
@@ -115,13 +86,7 @@ func init() {
 				},
 			},
 		},
-	}
-	// Both list routes use the same projection. The existing empty response
-	// encodes a nil slice as null, with total still equal to zero.
-	openapi.ReflectSchema(ProductVersionList{}, fragment.Schemas)
-	props := fragment.Schemas["ProductVersionList"].(map[string]any)["properties"].(map[string]any)
-	props["items"].(map[string]any)["type"] = []string{"array", "null"}
-	openapi.RegisterFragment(fragment)
+	})
 }
 
 // RegisterRoutes mounts platform-level (Decision D2) and environment-level Product Version routes.
@@ -150,7 +115,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method:  http.MethodGet,
 		Pattern: "/system/product-versions/diff",
 		Scope:   httpx.ScopeAuthenticated,
-		Summary: "对比两个产品版本的差异",
+		Summary: "对比两个产品版本的差异", Response: VersionDiff{},
 	}, s.handleDiffVersions)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{

@@ -251,8 +251,8 @@ type projectCursor struct {
 	At    time.Time `json:"at"`
 	Scope string    `json:"scope"`
 }
-type projectPage struct {
-	Items      []Project `json:"items"`
+type DeliveryProjectPage struct {
+	Items      []Project `json:"items" required:"true"`
 	NextCursor string    `json:"nextCursor,omitempty"`
 }
 
@@ -284,7 +284,7 @@ func (p Project) canAbandon() bool {
 	return p.AcceptanceReportID == "" && !p.hasUnsettledRun && commandAllowedStatuses["abandon"][p.Status]
 }
 
-func (s *Service) listProjects(ctx context.Context, q projectFilter, after projectCursor, limit int) (projectPage, error) {
+func (s *Service) listProjects(ctx context.Context, q projectFilter, after projectCursor, limit int) (DeliveryProjectPage, error) {
 	if limit <= 0 || limit > httpx.MaxPageSize {
 		limit = projectDefaultLimit
 	}
@@ -298,15 +298,15 @@ WHERE environment_id=$1
  AND ($5='' OR (created_at,id)<($6,$5))
 ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1)
 	if err != nil {
-		return projectPage{}, err
+		return DeliveryProjectPage{}, err
 	}
 	defer rows.Close()
-	page := projectPage{Items: make([]Project, 0, limit)}
+	page := DeliveryProjectPage{Items: make([]Project, 0, limit)}
 	for rows.Next() {
 		var report, deployment, verification string
 		p, err := scanProjectRow(rows, &report, &deployment, &verification)
 		if err != nil {
-			return projectPage{}, err
+			return DeliveryProjectPage{}, err
 		}
 		if len(page.Items) == limit {
 			last := page.Items[limit-1]
@@ -321,7 +321,7 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 		page.Items = append(page.Items, p)
 	}
 	if err := rows.Err(); err != nil {
-		return projectPage{}, err
+		return DeliveryProjectPage{}, err
 	}
 	return page, nil
 }

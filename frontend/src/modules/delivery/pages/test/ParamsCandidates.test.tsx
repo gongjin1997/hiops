@@ -47,10 +47,9 @@ function mount(
       platformPermissions: [],
       envPermissions: perms,
     })
-    qc.setQueryData(
-      deliveryKeys.envVersions(e),
-      options.withVersion === false ? [] : [{ id: 'pv-1', product: 'erp', version: '1.0.0' }],
-    )
+    const versions =
+      options.withVersion === false ? [] : [{ id: 'pv-1', product: 'erp', version: '1.0.0' }]
+    qc.setQueryData(deliveryKeys.envVersions(e), { items: versions, total: versions.length })
     qc.setQueryData(deliveryKeys.sitePlan(e, 'erp', 'pv-1'), {
       envId: e,
       product: 'erp',

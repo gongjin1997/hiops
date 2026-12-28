@@ -567,14 +567,14 @@ export interface CheckConfig {
   expectExitCode?: number;
   expectStatusMax?: number;
   expectStatusMin?: number;
-  headers?: Record<string, unknown>;
+  headers?: Record<string, string>;
   host?: string;
   method?: "GET" | "HEAD" | "POST";
   minInstances?: number;
   port?: number;
   processName?: string;
   processPattern?: string;
-  scriptArgs?: Record<string, unknown>;
+  scriptArgs?: Record<string, string>;
   scriptDigest?: string;
   scriptId?: string;
   scriptName?: string;
@@ -969,7 +969,7 @@ export interface CreateHostRequest {
   businessGroup?: string;
   description?: string;
   hostName: string;
-  labels?: Record<string, unknown>;
+  labels?: Record<string, string>;
   lifecycleStatus?: "planned" | "active" | "maintenance";
   regionId?: string;
   securityZoneId?: string;
@@ -1067,18 +1067,6 @@ export interface DeleteHostsResult {
   ids?: string[];
 }
 
-export interface DeliveryAcceptanceReport {
-  acceptedBy?: string;
-  id?: string;
-  manifestDigest?: string;
-  planDigest?: string;
-  product?: string;
-  projectId?: string;
-  reportDigest?: string;
-  signedBy?: string;
-  version?: string;
-}
-
 export interface DeliveryFileEntry {
   folder: boolean;
   key: string;
@@ -1112,25 +1100,8 @@ export interface DeliveryPlan {
 }
 
 export interface DeliveryProjectPage {
-  items: DeliveryProjectV2[];
+  items: Project[];
   nextCursor?: string;
-}
-
-export interface DeliveryProjectV2 {
-  acceptanceReportId?: string;
-  currentStep?: string;
-  envId?: string;
-  executionRunId?: string;
-  id?: string;
-  name?: string;
-  planDigest?: string;
-  planFrozen?: boolean;
-  product?: string;
-  readOnly?: boolean;
-  scenario?: string;
-  status?: string;
-  targetVersion?: string;
-  targetVersionId?: string;
 }
 
 export interface DeployLegacyDeclaredVar {
@@ -1166,7 +1137,7 @@ export interface DeployRunGroupCreateRequest {
 export interface DeployRunGroupExecuteRequest {
   confirmEnvironment?: string;
   name?: string;
-  parameters?: Record<string, unknown>;
+  parameters?: Record<string, Record<string, unknown>>;
   serviceName?: string;
   version?: string;
 }
@@ -1375,8 +1346,8 @@ export interface Document {
   components: Components;
   info: Info;
   openapi: string;
-  paths?: Record<string, unknown>;
-  security?: Record<string, unknown>[];
+  paths?: Record<string, Record<string, unknown>>;
+  security?: Record<string, string[]>[];
   servers?: Server[];
   tags?: Tag[];
 }
@@ -1757,7 +1728,7 @@ export interface FlowRunActionRequest {
 }
 
 export interface FlowRunStartRequest {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: Record<string, FlowScheduleBinding>;
   confirmEnvironment?: string;
   revision: number;
   template: string;
@@ -1770,7 +1741,7 @@ export interface FlowScheduleBinding {
 }
 
 export interface FlowScheduleCreateRequest {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: Record<string, FlowScheduleBinding>;
   kind: "once" | "daily" | "weekly";
   localStart: string;
   missedPolicy: "skip" | "latest";
@@ -1806,7 +1777,7 @@ export interface GateViolation {
   target?: string;
 }
 
-export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;
+export type GatewayInvokeJSON = Record<string, GatewayInvokeJSON> | GatewayInvokeJSON[] | string | number | boolean | null;
 
 export interface GlobalParamImportRequest {
   items: GlobalParamInput[];
@@ -1845,7 +1816,7 @@ export interface HistoryEntry {
   actorName: string;
   actorUsername: string;
   at: string;
-  changes?: { [key: string]: HistoryChange };
+  changes?: Record<string, HistoryChange>;
   reason: string;
   revision: number;
   seq: number;
@@ -1873,7 +1844,7 @@ export interface HostAssetView {
   hostName: string;
   id: string;
   interfaces?: HostInterface[];
-  labels?: Record<string, unknown>;
+  labels?: Record<string, string>;
   lifecycleStatus: string;
   memoryBytes?: number;
   nativeAssetId?: string;
@@ -2125,7 +2096,7 @@ export interface IntegrationState {
 
 export interface IntegrationStates {
   credentialKeyReady: boolean;
-  integrations?: { [key: string]: IntegrationState };
+  integrations?: Record<string, IntegrationState>;
 }
 
 export interface IntegrationTestResult {
@@ -2231,14 +2202,29 @@ export interface LedgerEntry {
 }
 
 export interface LiveInventoryEntry {
+  artifactDigest?: string;
   envId: string;
-  externalChanges?: number;
+  expectedProcess?: string;
+  externalChanges: number;
+  lastCheckAt?: string;
+  lastCheckStatus?: string;
+  lastExecutionId?: string;
+  managedFiles?: Record<string, string>;
+  paramSnapshotDigest?: string;
   previousVersion?: string;
-  runningReplicas?: number;
+  previousVersionId?: string;
+  product: string;
+  recentExternalEvents?: InventoryExternalEvent[];
+  runningReplicas: number;
+  runningSpec?: Record<string, string>;
   serviceName: string;
   targetKey: string;
-  targetKind?: "host" | "container";
+  targetKind: string;
+  templateRef?: string;
+  templateVersion?: string;
+  updatedAt: string;
   version: string;
+  versionId?: string;
 }
 
 export interface LiveWorkloadSpec {
@@ -2249,7 +2235,7 @@ export interface LiveWorkloadSpec {
   name: string;
   namespace: string;
   readyReplicas: number;
-  runningSpec?: Record<string, unknown>;
+  runningSpec?: Record<string, string>;
 }
 
 export interface LoginRequest {
@@ -2260,7 +2246,7 @@ export interface LoginRequest {
 }
 
 export interface ManifestPreview {
-  effectiveSpec: Record<string, unknown>;
+  effectiveSpec: Record<string, string>;
   objects: ManifestPreviewObject[];
   redactedContent: string;
   renderDigest: string;
@@ -2372,6 +2358,15 @@ export interface MeResponse {
   user: HttpxActor;
 }
 
+export interface NamedDiffItem {
+  action: string;
+  detail?: string;
+  fromDigest?: string;
+  key: string;
+  service?: string;
+  toDigest?: string;
+}
+
 export interface NativeAccount {
   credentialType: string;
   id: string;
@@ -2384,7 +2379,7 @@ export interface NativeAccount {
 export interface NativeRuleInput {
   appId?: string;
   appKey?: string;
-  authAppIds?: Record<string, unknown>[];
+  authAppIds?: Record<string, string>[];
   default?: boolean;
   description?: string;
   enabled?: boolean;
@@ -2571,7 +2566,7 @@ export interface OpsCommandParamsRequest {
   hosts: string[];
   name?: string;
   /** @writeOnly */
-  params: Record<string, unknown>;
+  params: Record<string, string>;
   policy?: OpsStepPolicy;
   scriptDigest: string;
   scriptId: string;
@@ -2623,7 +2618,7 @@ export interface OpsScriptMutationRequest {
   content: string;
   executeUser?: string;
   grade?: "ordinary" | "danger" | "update";
-  paramRules?: Record<string, unknown>;
+  paramRules?: Record<string, string>;
   scriptDesc?: string;
   scriptName: string;
   type: "shell" | "python";
@@ -2838,7 +2833,7 @@ export interface PlanItem {
   scriptName?: string;
   seq: number;
   serviceName: string;
-  spec?: Record<string, unknown>;
+  spec?: Record<string, string>;
   startedAt?: string;
   targetKey: string;
   targetKind: string;
@@ -2948,24 +2943,45 @@ export interface PrecheckItem {
 }
 
 export interface PrecheckRun {
+  actor: string;
+  createdAt: string;
   envId: string;
-  failedCount?: number;
+  failedCount: number;
   gateSatisfied: boolean;
   id: string;
-  passedCount?: number;
-  status: "passed" | "failed" | "waived";
-  versionId?: string;
-  waivedCount?: number;
+  inputDigest?: string;
+  items?: PrecheckItem[];
+  passedCount: number;
+  product: string;
+  projectId?: string;
+  services?: string[];
+  status: string;
+  versionId: string;
+  waivedCount: number;
+  warningCount: number;
 }
 
 export interface ProductVersion {
+  artifacts?: ArtifactEntry[];
+  connections?: ConnectionSpec[];
   createdAt: string;
-  createdBy?: string;
+  createdBy: string;
+  description?: string;
+  disabledAt?: string;
+  disabledBy?: string;
+  files?: VersionFile[];
   id: string;
   manifestSha256: string;
-  name?: string;
+  name: string;
+  notice?: string;
+  parameters?: ParamDefinition[];
   product: string;
-  signedVerified?: boolean;
+  scripts?: ScriptEntry[];
+  services?: ServiceSpec[];
+  signatureAlgorithm?: string;
+  signedVerified: boolean;
+  sourceDir?: string;
+  upgradeFrom?: string[];
   version: string;
 }
 
@@ -2982,7 +2998,7 @@ export interface ProductVersionCandidates {
 }
 
 export interface ProductVersionList {
-  items: unknown;
+  items: ProductVersionListItem[];
   total: number;
 }
 
@@ -3081,8 +3097,8 @@ export interface RecentDeployments {
 
 export interface ReclassifyHostDiff {
   address: string;
-  after?: Record<string, unknown>;
-  before?: Record<string, unknown>;
+  after?: Record<string, string>;
+  before?: Record<string, string>;
   changedFields?: string[];
   hostId: string;
   hostName: string;
@@ -3095,7 +3111,7 @@ export interface ReclassifyHostDiff {
 export interface ReclassifyReport {
   items?: ReclassifyHostDiff[];
   matchedHosts: number;
-  names?: Record<string, unknown>;
+  names?: Record<string, string>;
   preview: boolean;
   totalHosts: number;
   updatedHosts: number;
@@ -3118,7 +3134,7 @@ export interface RegionRule {
   enabled?: boolean;
   hostnamePatterns?: string[];
   id: string;
-  labels?: Record<string, unknown>;
+  labels?: Record<string, string>;
   name: string;
   priority: number;
   projectId: string;
@@ -3135,7 +3151,7 @@ export interface RegionRuleInput {
   enabled?: unknown;
   hostnamePatterns?: string[];
   id?: unknown;
-  labels?: Record<string, unknown>;
+  labels?: Record<string, string>;
   name: string;
   priority?: unknown;
   targetRegion?: string;
@@ -3311,7 +3327,7 @@ export interface RuleAuthInput {
 }
 
 export interface RuleAuthResult {
-  authAppIds?: Record<string, unknown>[];
+  authAppIds?: Record<string, string>[];
   id: string;
   needAuthorize: boolean;
 }
@@ -3430,7 +3446,7 @@ export interface RunPrecheckRequest {
 export interface RunningSpecItem {
   mixed: boolean;
   runningReplicas: number;
-  runningSpec?: Record<string, unknown>;
+  runningSpec?: Record<string, string>;
   runningVersion?: string;
   serviceName: string;
 }
@@ -3490,7 +3506,7 @@ export interface ScheduleDetailPage {
 }
 
 export interface ScheduleListItem {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: Record<string, FlowScheduleBinding>;
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -3531,7 +3547,7 @@ export interface SchedulePage {
 }
 
 export interface ScheduleRecord {
-  bindings?: { [key: string]: FlowScheduleBinding };
+  bindings?: Record<string, FlowScheduleBinding>;
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -3633,7 +3649,7 @@ export interface ScriptRecord {
   executeUser?: string;
   grade: string;
   id: string;
-  paramRules?: Record<string, unknown>;
+  paramRules?: Record<string, string>;
   revision: number;
   revokedAt?: string;
   revokedBy?: string;
@@ -3693,10 +3709,27 @@ export interface ServiceBinding {
   product?: string;
   replicas?: number;
   serviceName: string;
-  spec?: Record<string, unknown>;
+  spec?: Record<string, string>;
   updatedAt?: string;
   updatedBy?: string;
   workPath?: string;
+}
+
+export interface ServiceDiffItem {
+  action: string;
+  categories?: string[];
+  changes?: ServiceFieldDiff[];
+  fromTemplateRef?: string;
+  reasons?: string[];
+  serviceName: string;
+  toTemplateRef?: string;
+}
+
+export interface ServiceFieldDiff {
+  category: string;
+  detail?: string;
+  fromDigest?: string;
+  toDigest?: string;
 }
 
 export interface ServiceParamImportRequest {
@@ -3744,7 +3777,7 @@ export interface ServiceSpec {
   connection?: string;
   containerManifest?: string;
   defaultReplicas: number;
-  defaultSpec?: Record<string, unknown>;
+  defaultSpec?: Record<string, string>;
   dependsOn?: string[];
   deployMode: string;
   deployTimeoutSeconds: number;
@@ -3845,54 +3878,16 @@ export interface SiteCertificate {
   updatedBy?: string;
 }
 
-export interface SiteLiveInventoryEntry {
-  artifactDigest?: string;
-  envId: string;
-  expectedProcess?: string;
-  externalChanges: number;
-  lastCheckAt?: string;
-  lastCheckStatus?: string;
-  lastExecutionId?: string;
-  managedFiles?: Record<string, unknown>;
-  paramSnapshotDigest?: string;
-  previousVersion?: string;
-  previousVersionId?: string;
-  product: string;
-  recentExternalEvents?: InventoryExternalEvent[];
-  runningReplicas: number;
-  runningSpec?: Record<string, unknown>;
-  serviceName: string;
-  targetKey: string;
-  targetKind: string;
-  templateRef?: string;
-  templateVersion?: string;
-  updatedAt: string;
-  version: string;
-  versionId?: string;
-}
-
 export interface SitePlanView {
+  bindings?: ServiceBinding[];
+  certificates?: SiteCertificate[];
   envId: string;
+  generatedHostParams?: Record<string, unknown>;
+  parameters?: ParamValueView[];
   product: string;
-}
-
-export interface SitePrecheckRun {
-  actor: string;
-  createdAt: string;
-  envId: string;
-  failedCount: number;
-  gateSatisfied: boolean;
-  id: string;
-  inputDigest?: string;
-  items?: PrecheckItem[];
-  passedCount: number;
-  product: string;
-  projectId?: string;
-  services?: string[];
-  status: string;
-  versionId: string;
-  waivedCount: number;
-  warningCount: number;
+  suggestions?: ParamSuggestion[];
+  validationErrors?: string[];
+  versionId?: string;
 }
 
 export interface SiteSettingsInput {
@@ -3906,18 +3901,6 @@ export interface SiteSettingsView {
   timezone: string;
   updatedAt?: string;
   updatedBy?: string;
-}
-
-export interface SiteSitePlanView {
-  bindings?: ServiceBinding[];
-  certificates?: SiteCertificate[];
-  envId: string;
-  generatedHostParams?: Record<string, unknown>;
-  parameters?: ParamValueView[];
-  product: string;
-  suggestions?: ParamSuggestion[];
-  validationErrors?: string[];
-  versionId?: string;
 }
 
 export interface SoftwareFileCandidates {
@@ -3979,7 +3962,7 @@ export interface StackOpsCommand {
   commandName: string;
   execUser?: string;
   id?: string;
-  paramMappings?: Record<string, unknown>;
+  paramMappings?: Record<string, string>;
   scriptId: string;
   scriptName?: string;
   scriptStatus?: string;
@@ -4026,7 +4009,7 @@ export interface StackRecord {
   id: string;
   members?: StackMember[];
   name: string;
-  parameters?: Record<string, unknown>;
+  parameters?: Record<string, string>;
   run?: Run;
   runGroupId?: string;
   runGroupVersion?: string;
@@ -4310,7 +4293,7 @@ export interface UpdateHostRequest {
   address?: string;
   description?: string;
   hostName?: string;
-  labels?: Record<string, unknown>;
+  labels?: Record<string, string>;
   regionId?: string;
   revision: number;
   securityZoneId?: string;
@@ -4375,9 +4358,13 @@ export interface VersionDeployment {
 }
 
 export interface VersionDiff {
-  fromVersion?: string;
+  artifacts?: NamedDiffItem[];
+  fromVersion: string;
   fromVersionId: string;
-  toVersion?: string;
+  parameters?: NamedDiffItem[];
+  scripts?: NamedDiffItem[];
+  services?: ServiceDiffItem[];
+  toVersion: string;
   toVersionId: string;
 }
 
@@ -4421,47 +4408,6 @@ export interface VersionFileCandidates {
   nextCursor: string;
 }
 
-export interface VersionProductVersion {
-  artifacts?: ArtifactEntry[];
-  connections?: ConnectionSpec[];
-  createdAt: string;
-  createdBy: string;
-  description?: string;
-  disabledAt?: string;
-  disabledBy?: string;
-  files?: VersionFile[];
-  id: string;
-  manifestSha256: string;
-  name: string;
-  notice?: string;
-  parameters?: ParamDefinition[];
-  product: string;
-  scripts?: ScriptEntry[];
-  services?: ServiceSpec[];
-  signatureAlgorithm?: string;
-  signedVerified: boolean;
-  sourceDir?: string;
-  upgradeFrom?: string[];
-  version: string;
-}
-
-export interface VersionProductVersionListItem {
-  createdAt: string;
-  createdBy: string;
-  deployment?: VersionVersionDeployment;
-  description?: string;
-  disabledAt?: string;
-  id: string;
-  manifestSha256: string;
-  name: string;
-  product: string;
-  serviceCount: number;
-  signatureAlgorithm?: string;
-  signedVerified: boolean;
-  upgradeFrom?: string[];
-  version: string;
-}
-
 export interface VersionScriptStatus {
   approvalSource?: string;
   changedFromPrev: boolean;
@@ -4489,11 +4435,6 @@ export interface VersionScriptsView {
   reusedCount: number;
   version: string;
   versionId: string;
-}
-
-export interface VersionVersionDeployment {
-  deployedServiceCount?: number;
-  deploying?: boolean;
 }
 
 export interface WaivePrecheckRequest {
