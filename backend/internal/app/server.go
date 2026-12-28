@@ -774,28 +774,6 @@ func (s *Server) buildHandler() http.Handler {
 	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: iamSvc.Actor, ProjectAuth: iamSvc.Project}
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索平台审计日志", Method: "GET", Pattern: "/system/audit-logs", Permission: perm.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
 	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "检索环境审计日志", Method: "GET", Pattern: "/environments/{environment}/audit-logs", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment}, auditSearch.ListEnvAuditLogs)
-	dictSvc := configcenter.UnifiedDictionaryService{
-		ControlDB:   s.DB,
-		EnvDB:       s.OpenEnvironmentDB,
-		ProjectAuth: iamSvc.Project,
-	}
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/dictionaries", Response: struct {
-		Items []configcenter.UnifiedDictionaryItem `json:"items"`
-		Total int                                  `json:"total"`
-		Page  int                                  `json:"page"`
-	}{}, Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment}, dictSvc.List)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/dictionaries/export", Permission: perm.PermConfigItemRead, Scope: httpx.ScopeEnvironment}, dictSvc.Export)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "导入字典工作簿", Request: configcenter.DictionaryWorkbookUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: "/environments/{environment}/dictionaries/import", Response: struct {
-		Namespace string           `json:"namespace"`
-		Imported  int              `json:"imported"`
-		Items     []map[string]any `json:"items"`
-	}{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Import)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "新建数据字典项", Request: configcenter.ConfigDictionaryCreateRequest{}, Method: "POST", Pattern: "/environments/{environment}/dictionaries", Response: configcenter.UnifiedDictionaryItem{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Create)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Summary: "更新数据字典项", Request: configcenter.ConfigDictionaryUpdateRequest{}, Method: "PUT", Pattern: "/environments/{environment}/dictionaries/{id}", Response: configcenter.UnifiedDictionaryItem{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Update)
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/environments/{environment}/dictionaries/{id}", Response: struct {
-		Deleted bool   `json:"deleted"`
-		Id      string `json:"id"`
-	}{}, Permission: perm.PermConfigDictionaryWrite, Scope: httpx.ScopeEnvironment}, dictSvc.Delete)
 	relSvc := s.ReleaseService()
 	relSvc.RegisterCatalog(m)
 	nodeSvc := s.NodeService()
@@ -824,6 +802,7 @@ func (s *Server) buildHandler() http.Handler {
 	configs := assets
 	configs.Tag = "config"
 	configcenter.API{API: configs, CredentialKey: s.options.Delivery.CredentialKey}.Register(m)
+	configcenter.DictionaryAPI{API: configs}.Register(m)
 	nodes := assets
 	nodes.Tag = "node"
 	inspect.API{API: nodes, CheckFiles: ops.CheckNodeFiles}.Register(m)

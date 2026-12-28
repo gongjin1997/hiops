@@ -5,15 +5,16 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"hiops/internal/iam/perm"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
-	"hiops/internal/audit"
 	"hiops/internal/configcenter/dictionarybook"
+	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/iam/token"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
@@ -27,12 +28,16 @@ func init() {
 	openapi.ReflectSchema(ConfigDictionaryUpdateRequest{}, schemas)
 	const base = "/environments/{environment}/dictionaries"
 	workbook := []map[string]any{openapi.StringParameter("query", "namespace", "字典空间，platform 或 delivery", true)}
+	filters := append([]map[string]any{}, workbook...)
+	for _, field := range [][2]string{{"parentCode", "父项编码，0 表示根项"}, {"code", "精确匹配字典编码"}, {"q", "搜索编码、名称、取值或说明"}, {"page", "页码，从 1 开始"}, {"limit", "每页数量，最多 500"}} {
+		filters = append(filters, openapi.StringParameter("query", field[0], field[1], false))
+	}
 	openapi.RegisterFragment(openapi.Fragment{
 		Name:    "config_dictionaries_v1",
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
 			"GET /environments/{environment}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "绑定配置的应用标识", true), openapi.StringParameter("query", "file", "文件名", false)}},
-			"GET " + base:              {Tag: "config", Summary: "查询数据字典列表"},
+			"GET " + base:              {Tag: "config", Summary: "查询数据字典列表", QueryParameters: filters},
 			"GET " + base + "/export":  {Tag: "config", Summary: "导出数据字典工作簿", QueryParameters: workbook, SuccessMediaTypes: []string{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}},
 			"POST " + base + "/import": {Tag: "config", Summary: "导入数据字典工作簿", QueryParameters: workbook, SuccessStatus: "201"},
 			"POST " + base:             {Tag: "config", Summary: "新建数据字典项", RequestSchema: "ConfigDictionaryCreateRequest", SuccessStatus: "201"},
@@ -47,18 +52,11 @@ const (
 	DictionaryNamespaceDelivery = "delivery"
 )
 
-// NormalizeDeliveryDictionaryLabel replaces the retired "拨测标签" wording with "检查标签" (方案 6.4).
-func NormalizeDeliveryDictionaryLabel(s string) string {
-	return strings.ReplaceAll(s, "拨测标签", "检查标签")
-}
-
 // UnifiedDictionaryItem is the API representation of a row in config_dictionaries.
 type UnifiedDictionaryItem struct {
 	ID          string    `json:"id"`
 	Encrypted   bool      `json:"encrypted,omitempty"`
-	DicID       int64     `json:"dicId"`
-	Namespace   string    `json:"namespace"`
-	ParentID    string    `json:"parentId"`
+	Namespace   string    `json:"namespace" enum:"platform,delivery"`
 	ParentCode  string    `json:"parentCode"`
 	ItemType    string    `json:"type,omitempty"`
 	Code        string    `json:"code"`
@@ -77,16 +75,47 @@ type UnifiedDictionaryItem struct {
 	UpdatedAt   time.Time `json:"updatedAt"`
 }
 
-// UnifiedDictionaryService serves /api/v1/environments/{environment}/dictionaries* backed by config_dictionaries.
 // DictionaryWorkbookUpload describes the multipart field read by dictionarybook.Upload.
 type DictionaryWorkbookUpload struct {
 	File string `json:"file" label:"字典工作簿" format:"binary" required:"true" desc:"单个 .xlsx 文件，最大 16 MiB"`
 }
 
-type UnifiedDictionaryService struct {
-	ControlDB   *sql.DB
-	EnvDB       func(ctx context.Context, project string) (*sql.DB, error)
-	ProjectAuth httpx.ProjectAuth
+type DictionaryAPI struct{ envapi.API }
+
+type DictionaryPage struct {
+	EnvironmentID string                  `json:"environmentId"`
+	Namespace     string                  `json:"namespace" enum:"platform,delivery"`
+	Items         []UnifiedDictionaryItem `json:"items" required:"true"`
+	Total         int64                   `json:"total"`
+	Page          int                     `json:"page"`
+}
+
+type DictionaryImportItem struct {
+	Row  int    `json:"row"`
+	ID   string `json:"id"`
+	Code string `json:"code"`
+}
+
+type DictionaryImportResult struct {
+	EnvironmentID string                 `json:"environmentId"`
+	Namespace     string                 `json:"namespace" enum:"platform,delivery"`
+	Imported      int                    `json:"imported"`
+	Items         []DictionaryImportItem `json:"items" required:"true"`
+}
+
+func (s DictionaryAPI) Register(m *http.ServeMux) {
+	const base = "/dictionaries"
+	const read, write = perm.PermConfigItemRead, perm.PermConfigDictionaryWrite
+	s.Tag = "dictionary"
+	s.Handle(m, http.MethodGet, base, read, "查询数据字典列表", s.List, nil, DictionaryPage{})
+	s.Handle(m, http.MethodGet, base+"/export", read, "导出数据字典工作簿", s.Export, nil, nil)
+	s.Handle(m, http.MethodPost, base, write, "新建数据字典项", s.Create, ConfigDictionaryCreateRequest{}, UnifiedDictionaryItem{})
+	s.Handle(m, http.MethodPut, base+"/{id}", write, "更新数据字典项", s.Update, ConfigDictionaryUpdateRequest{}, UnifiedDictionaryItem{})
+	s.Handle(m, http.MethodDelete, base+"/{id}", write, "删除数据字典项", s.Delete, nil, struct {
+		Deleted bool   `json:"deleted"`
+		ID      string `json:"id"`
+	}{})
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "导入字典工作簿", Request: DictionaryWorkbookUpload{}, RequestMediaType: "multipart/form-data", Method: http.MethodPost, Pattern: "/environments/{environment}" + base + "/import", Response: DictionaryImportResult{}, Permission: write, Scope: httpx.ScopeEnvironment}, s.Import)
 }
 
 func validDictionaryNamespace(ns string) bool {
@@ -96,13 +125,10 @@ func validDictionaryNamespace(ns string) bool {
 func scanUnifiedDictionaryItem(scan func(dest ...any) error) (UnifiedDictionaryItem, error) {
 	var it UnifiedDictionaryItem
 	var order sql.NullInt64
-	var val, desc, e1, e2, e3, e4, remark, cb, ub sql.NullString
-	err := scan(
-		&it.ID, &it.DicID, &it.Namespace, &it.ParentID, &it.ParentCode, &it.ItemType,
-		&it.Code, &it.Name, &val, &order, &desc,
-		&e1, &e2, &e3, &e4, &remark,
-		&cb, &it.CreatedAt, &ub, &it.UpdatedAt,
-	)
+	err := scan(&it.ID, &it.Namespace, &it.ParentCode, &it.ItemType,
+		&it.Code, &it.Name, &it.Value, &order, &it.Description,
+		&it.ExtValue1, &it.ExtValue2, &it.ExtValue3, &it.ExtValue4, &it.Remark,
+		&it.CreatedBy, &it.CreatedAt, &it.UpdatedBy, &it.UpdatedAt)
 	if err != nil {
 		return it, err
 	}
@@ -110,15 +136,6 @@ func scanUnifiedDictionaryItem(scan func(dest ...any) error) (UnifiedDictionaryI
 		v := int(order.Int64)
 		it.OrderNum = &v
 	}
-	it.Value = val.String
-	it.Description = desc.String
-	it.ExtValue1 = e1.String
-	it.ExtValue2 = e2.String
-	it.ExtValue3 = e3.String
-	it.ExtValue4 = e4.String
-	it.Remark = remark.String
-	it.CreatedBy = cb.String
-	it.UpdatedBy = ub.String
 	it.Encrypted = dictionarybook.Protected(it.ItemType, it.Value, it.ExtValue1, it.ExtValue2, it.ExtValue3, it.ExtValue4, it.Description, it.Remark)
 	if it.Encrypted {
 		it.Value, it.ExtValue1, it.ExtValue2, it.ExtValue3, it.ExtValue4, it.Description, it.Remark = "", "", "", "", "", "", ""
@@ -126,19 +143,20 @@ func scanUnifiedDictionaryItem(scan func(dest ...any) error) (UnifiedDictionaryI
 	return it, nil
 }
 
-const unifiedDictSelectCols = `id, dic_id, namespace, parent_id, parent_code, item_type,
- code, name, value, order_num, description,
- ext_value1, ext_value2, ext_value3, ext_value4, remark,
- created_by, created_at, updated_by, updated_at`
+const unifiedDictSelectCols = `id, namespace, coalesce(parent_code,'0'), item_type,
+ code, name, coalesce(value,''), order_num, coalesce(description,''),
+ coalesce(ext_value1,''), coalesce(ext_value2,''), coalesce(ext_value3,''), coalesce(ext_value4,''), coalesce(remark,''),
+ coalesce(created_by,''), created_at, coalesce(updated_by,''), updated_at`
 
-func (s UnifiedDictionaryService) List(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
+const dictionaryOrder = ` ORDER BY order_num DESC NULLS LAST,created_at DESC,code`
+
+func (s DictionaryAPI) List(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.Read(w, r)
+	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	db, err := s.EnvDB(r.Context(), project)
-	if err != nil {
-		httpx.InternalError(w, err)
+	ns, ok := dictionaryScope(w, r)
+	if !ok {
 		return
 	}
 	limit, ok := httpx.ReadLimit(w, r, 100, 500)
@@ -147,114 +165,62 @@ func (s UnifiedDictionaryService) List(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	page := 1
+	for k, v := range q {
+		switch k {
+		case "namespace", "code", "parentCode", "q", "limit", "page":
+			if len(v) == 1 {
+				continue
+			}
+		}
+		httpx.Fail(w, http.StatusBadRequest, "字典筛选参数无效")
+		return
+	}
 	if q.Has("page") {
-		page, err = strconv.Atoi(q.Get("page"))
-		if err != nil || page < 1 || page > 2147483647 || len(q["page"]) != 1 {
+		n, err := strconv.Atoi(q.Get("page"))
+		if err != nil || n < 1 || n > 2147483647 {
 			httpx.FailField(w, "page", "页码无效")
 			return
 		}
+		page = n
 	}
-	w.Header().Set("Cache-Control", "private, no-store")
-	ns := strings.TrimSpace(q.Get("namespace"))
-	if ns != "" && !validDictionaryNamespace(ns) {
-		httpx.Fail(w, http.StatusBadRequest, "字典空间仅支持 platform 或 delivery")
-		return
-	}
-	parentCode := strings.TrimSpace(q.Get("parentCode"))
-	parentID := strings.TrimSpace(q.Get("parentId"))
-	code := strings.TrimSpace(q.Get("code"))
-	keyword := strings.TrimSpace(q.Get("q"))
-	if keyword == "" {
-		keyword = strings.TrimSpace(q.Get("keyword"))
-	}
-
-	conds := []string{"true"}
-	args := []any{}
-	add := func(expr string, val any) {
-		args = append(args, val)
-		conds = append(conds, strings.ReplaceAll(expr, "?", fmt.Sprintf("$%d", len(args))))
-	}
-	if ns != "" {
-		add("namespace = ?", ns)
-	}
-	if parentCode != "" {
-		add("parent_code = ?", parentCode)
-	}
-	if parentID != "" {
-		add("parent_id = ?", parentID)
-	}
-	if code != "" {
-		add("code = ?", code)
-	}
-	if keyword != "" {
-		add(`(strpos(lower(code),lower(?))>0 OR strpos(lower(name),lower(?))>0 OR (
- lower(trim(item_type)) NOT IN ('pwd','password','encrypted','secret')
+	const where = ` FROM config_dictionaries WHERE namespace=$1
+ AND ($2='' OR ($2='0' AND parent_code IS NULL) OR parent_code=$2)
+ AND ($3='' OR code=$3)
+ AND ($4='' OR strpos(lower(code),lower($4))>0 OR strpos(lower(name),lower($4))>0 OR (
+  lower(trim(item_type)) NOT IN ('pwd','password','encrypted','secret')
  AND concat_ws(' ',value,description,ext_value1,ext_value2,ext_value3,ext_value4,remark) !~ '(SM4GCM:|AESGCM:)'
- AND (strpos(lower(coalesce(description,'')),lower(?))>0 OR strpos(lower(coalesce(value,'')),lower(?))>0)))`, keyword)
-	}
-	where := strings.Join(conds, " AND ")
-
-	var total int64
-	if err := db.QueryRowContext(r.Context(), `SELECT count(*) FROM config_dictionaries WHERE `+where, args...).Scan(&total); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	args = append(args, limit, int64(page-1)*int64(limit))
-	rows, err := db.QueryContext(r.Context(),
-		fmt.Sprintf(`SELECT %s FROM config_dictionaries WHERE %s ORDER BY namespace ASC, order_num DESC NULLS LAST, created_at DESC, dic_id ASC LIMIT $%d OFFSET $%d`,
-			unifiedDictSelectCols, where, len(args)-1, len(args)), args...)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]UnifiedDictionaryItem, 0)
-	for rows.Next() {
-		it, err := scanUnifiedDictionaryItem(rows.Scan)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
+ AND (strpos(lower(coalesce(description,'')),lower($4))>0 OR strpos(lower(coalesce(value,'')),lower($4))>0)))`
+	args := []any{ns, strings.TrimSpace(q.Get("parentCode")), strings.TrimSpace(q.Get("code")), strings.TrimSpace(q.Get("q"))}
+	out := DictionaryPage{EnvironmentID: scope.Env, Namespace: ns, Page: page}
+	ctx := r.Context()
+	err := store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, "SELECT count(*)"+where, args...).Scan(&out.Total); err != nil {
+			return err
 		}
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
+		var err error
+		out.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, to *UnifiedDictionaryItem) error {
+			item, err := scanUnifiedDictionaryItem(row.Scan)
+			*to = item
+			return err
+		}, "SELECT "+unifiedDictSelectCols+where+dictionaryOrder+" LIMIT $5 OFFSET $6", append(args, limit, int64(page-1)*int64(limit))...)
+		return err
+	})
+	if err != nil {
+		httpx.ReadError(w, r, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{
-		"items": items,
-		"total": total,
-		"page":  page,
-	})
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// ConfigDictionaryCreateRequest is the request payload for POST
-// /environments/{environment}/dictionaries (P5-24 G01/G05).
 type ConfigDictionaryCreateRequest struct {
-	Namespace   string  `json:"namespace" label:"字典空间" desc:"所属字典空间，支持 platform 或 delivery" required:"true" enum:"platform,delivery"`
-	ParentID    string  `json:"parentId,omitempty" label:"父项编号" desc:"交付空间下可选的父字典项编号，留空默认为 0"`
-	ParentCode  string  `json:"parentCode,omitempty" label:"父项编码" desc:"平台空间下可选的父字典项编码，留空默认为 0"`
-	ItemType    string  `json:"type,omitempty" label:"字典项类型" desc:"字典项类型，交付空间留空默认为 text"`
-	Code        string  `json:"code" label:"字典编码" desc:"同一空间内唯一的字典编码，不可为 0" required:"true" minLength:"1" maxLength:"512"`
-	Name        string  `json:"name,omitempty" label:"字典名称" desc:"字典显示名称，留空时默认与编码相同" maxLength:"255"`
-	Value       *string `json:"value,omitempty" label:"字典值" desc:"字典项内容值"`
-	OrderNum    *int    `json:"orderNum,omitempty" label:"排序号" desc:"列表排序权重数值"`
-	Description *string `json:"description,omitempty" label:"说明" desc:"字典项说明"`
-	ExtValue1   *string `json:"extValue1,omitempty" label:"扩展字段 1" desc:"可选扩展值 1"`
-	ExtValue2   *string `json:"extValue2,omitempty" label:"扩展字段 2" desc:"可选扩展值 2"`
-	ExtValue3   *string `json:"extValue3,omitempty" label:"扩展字段 3" desc:"可选扩展值 3"`
-	ExtValue4   *string `json:"extValue4,omitempty" label:"扩展字段 4" desc:"可选扩展值 4"`
-	Remark      *string `json:"remark,omitempty" label:"备注" desc:"备注信息"`
+	Namespace string `json:"namespace" label:"字典空间" desc:"所属字典空间，支持 platform 或 delivery" required:"true" enum:"platform,delivery"`
+	Code      string `json:"code" label:"字典编码" desc:"同一空间内唯一的字典编码，不可为 0" required:"true" minLength:"1" maxLength:"512"`
+	ConfigDictionaryUpdateRequest
 }
 
-// ConfigDictionaryUpdateRequest is the request payload for PUT
-// /environments/{environment}/dictionaries/{id} (P5-24 G01/G05).
 type ConfigDictionaryUpdateRequest struct {
-	Namespace   string  `json:"namespace,omitempty" label:"字典空间" desc:"字典所属空间，若传入须与原记录一致" enum:"platform,delivery"`
-	ParentID    string  `json:"parentId,omitempty" label:"父项编号" desc:"交付空间下可选更新的父字典项编号"`
-	ParentCode  string  `json:"parentCode,omitempty" label:"父项编码" desc:"兼容字段，更新时不修改平台空间父项编码"`
+	ParentCode  string  `json:"parentCode,omitempty" label:"父项编码" desc:"同一空间内的父项编码。0 为根项。新建时留空为根项，更新时留空保留原父项"`
 	ItemType    string  `json:"type,omitempty" label:"字典项类型" desc:"字典项类型"`
-	Code        string  `json:"code,omitempty" label:"字典编码" desc:"兼容字段，更新时不修改字典编码" maxLength:"512"`
 	Name        string  `json:"name,omitempty" label:"字典名称" desc:"字典显示名称" maxLength:"255"`
 	Value       *string `json:"value,omitempty" label:"字典值" desc:"字典项内容值"`
 	OrderNum    *int    `json:"orderNum,omitempty" label:"排序号" desc:"列表排序权重数值"`
@@ -266,12 +232,64 @@ type ConfigDictionaryUpdateRequest struct {
 	Remark      *string `json:"remark,omitempty" label:"备注" desc:"备注信息"`
 }
 
-func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+// 同一环境的节点移动和整本导入串行检查父链。事务等待期间成员级别可能已改变。
+func writeDictionary(w http.ResponseWriter, r *http.Request, scope envapi.Scope, change func(*sql.Tx) error) bool {
+	ctx := r.Context()
+	return scope.Write(w, r, "字典项不存在", func(tx *sql.Tx) error {
+		if err := store.LockReleaseProject(ctx, tx, scope.Env); err != nil {
+			return err
+		}
+		if err := store.AuthorizeChange(ctx, tx, scope.Env, scope.Actor.ID, perm.LevelOperate, &httpx.ReleaseError{Status: http.StatusForbidden, Message: "无权修改数据字典"}); err != nil {
+			return err
+		}
+		if err := token.Recheck(r, tx, scope.Actor.ID); err != nil {
+			return err
+		}
+		return change(tx)
+	})
+}
+
+func (it UnifiedDictionaryItem) audit(ctx context.Context, tx *sql.Tx, scope envapi.Scope, action string) error {
+	return scope.Audit(ctx, tx, action, it.Namespace+":"+it.Code, map[string]any{"id": it.ID, "namespace": it.Namespace, "code": it.Code})
+}
+
+func validateDictionaryParent(ctx context.Context, tx *sql.Tx, ns, code, parent string) error {
+	if parent == "0" {
+		return nil
+	}
+	if parent == code {
+		return httpx.OneField("parentCode", "不能将自身设为父项")
+	}
+	var exists, cycle bool
+	err := tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(code,parent_code) AS (
+ SELECT code,parent_code FROM config_dictionaries WHERE namespace=$1 AND code=$2
+ UNION
+ SELECT d.code,d.parent_code FROM config_dictionaries d JOIN ancestors a ON d.code=a.parent_code WHERE d.namespace=$1
+ ) SELECT EXISTS(SELECT 1 FROM ancestors), EXISTS(SELECT 1 FROM ancestors WHERE code=$3)`, ns, parent, code).Scan(&exists, &cycle)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return httpx.OneField("parentCode", "当前空间中无此父项")
+	}
+	if cycle {
+		return httpx.OneField("parentCode", "父项不能循环引用")
+	}
+	return nil
+}
+
+func dictionaryType(ns, kind string) string {
+	if kind = strings.TrimSpace(kind); kind == "" && ns == DictionaryNamespaceDelivery {
+		return "text"
+	}
+	return kind
+}
+
+func (s DictionaryAPI) Create(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.Edit(w, r)
 	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
 	var in ConfigDictionaryCreateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
@@ -283,226 +301,90 @@ func (s UnifiedDictionaryService) Create(w http.ResponseWriter, r *http.Request)
 	if !validDictionaryNamespace(in.Namespace) {
 		fe.Add("namespace", "字典空间必须为 platform 或 delivery")
 	}
-	if in.Code == "" || len(in.Code) > 512 || in.Code == "0" {
+	if in.Code == "" || utf8.RuneCountInString(in.Code) > 512 || in.Code == "0" {
 		fe.Add("code", "字典编码无效")
+	}
+	if in.Name == "" {
+		in.Name = in.Code
+	}
+	if utf8.RuneCountInString(in.Name) > 255 {
+		fe.Add("name", "名称超过 255 个字符")
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	if in.Name == "" {
-		in.Name = in.Code
+	parent := strings.TrimSpace(in.ParentCode)
+	if parent == "" {
+		parent = "0"
 	}
-	if in.Namespace == DictionaryNamespaceDelivery {
-		in.Name = NormalizeDeliveryDictionaryLabel(in.Name)
-		if in.Description != nil {
-			norm := NormalizeDeliveryDictionaryLabel(*in.Description)
-			in.Description = &norm
+	ctx := r.Context()
+	var item UnifiedDictionaryItem
+	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
+		if err := validateDictionaryParent(ctx, tx, in.Namespace, in.Code, parent); err != nil {
+			return err
 		}
-		if in.Value != nil {
-			norm := NormalizeDeliveryDictionaryLabel(*in.Value)
-			in.Value = &norm
+		var err error
+		item, err = scanUnifiedDictionaryItem(tx.QueryRowContext(ctx, `
+ INSERT INTO config_dictionaries(id,namespace,parent_code,item_type,code,name,value,order_num,
+ description,ext_value1,ext_value2,ext_value3,ext_value4,remark,created_by,updated_by)
+ VALUES($1,$2,NULLIF($3,'0'),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$15)
+ RETURNING `+unifiedDictSelectCols,
+			"dict_"+store.UID(), in.Namespace, parent, dictionaryType(in.Namespace, in.ItemType), in.Code, in.Name,
+			in.Value, in.OrderNum, in.Description, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Remark, scope.Actor.ID).Scan)
+		var pgErr *pq.Error
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return envapi.Blocked{Gate: "dictionary", Code: "duplicate_key", Message: "同一空间内字典编码已存在"}
 		}
-		if strings.TrimSpace(in.ItemType) == "" {
-			in.ItemType = "text"
+		if err != nil {
+			return err
 		}
+		return item.audit(ctx, tx, scope, "config.dictionary.create")
+	}) {
+		httpx.WriteJSON(w, http.StatusCreated, item)
 	}
-	parentID := strings.TrimSpace(in.ParentID)
-	parentCode := strings.TrimSpace(in.ParentCode)
-	if parentID == "" {
-		parentID = "0"
-	}
-	if parentCode == "" {
-		parentCode = "0"
-	}
-	if in.Namespace == DictionaryNamespacePlatform && in.Value != nil && in.ExtValue1 == nil {
-		in.ExtValue1 = in.Value
-	}
-	if in.Namespace == DictionaryNamespacePlatform && in.ExtValue1 != nil && in.Value == nil {
-		in.Value = in.ExtValue1
-	}
-
-	db, err := s.EnvDB(r.Context(), project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(r.Context(), `SELECT pg_advisory_xact_lock(hashtextextended(current_schema()||':dictionary',0))`); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if in.Namespace == DictionaryNamespacePlatform && parentCode != "0" {
-		var parentExists bool
-		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='platform' AND code=$1)`, parentCode).Scan(&parentExists); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if !parentExists {
-			httpx.FailField(w, "parentCode", "父项不存在")
-			return
-		}
-	}
-	if in.Namespace == DictionaryNamespaceDelivery && parentID != "0" {
-		var parentExists bool
-		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='delivery' AND id=$1)`, parentID).Scan(&parentExists); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if !parentExists {
-			httpx.FailField(w, "parentId", "父项不存在")
-			return
-		}
-		parentCode = parentID
-	}
-
-	id := "dict_" + store.UID()
-	item, err := scanUnifiedDictionaryItem(tx.QueryRowContext(r.Context(), `
-INSERT INTO config_dictionaries(
- id, namespace, parent_id, parent_code, item_type, code, name, value, order_num,
- description, ext_value1, ext_value2, ext_value3, ext_value4, remark,
- created_by, created_at, updated_by, updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now(),$16,now())
-RETURNING `+unifiedDictSelectCols,
-		id, in.Namespace, parentID, parentCode, strings.TrimSpace(in.ItemType), in.Code, in.Name,
-		in.Value, in.OrderNum, in.Description, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Remark,
-		actor.ID).Scan)
-	var pgErr *pq.Error
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		httpx.Fail(w, http.StatusConflict, "同一空间内字典编码已存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	_ = audit.RecordEnv(r.Context(), s.ControlDB, audit.Event{
-		ProjectID:    project,
-		ActorID:      actor.ID,
-		ActorName:    actor.Name,
-		Action:       "config.dictionary.create",
-		ResourceType: "dictionary",
-		ResourceID:   item.Namespace + ":" + item.Code,
-		Outcome:      "success",
-		Detail:       map[string]any{"id": item.ID, "namespace": item.Namespace, "code": item.Code},
-	})
-	httpx.WriteJSON(w, http.StatusCreated, item)
 }
 
-func (s UnifiedDictionaryService) Update(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+func (s DictionaryAPI) Update(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.Edit(w, r)
 	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	idParam := strings.TrimSpace(r.PathValue("id"))
 	var in ConfigDictionaryUpdateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-
-	db, err := s.EnvDB(r.Context(), project)
-	if err != nil {
-		httpx.InternalError(w, err)
+	name := strings.TrimSpace(in.Name)
+	if utf8.RuneCountInString(name) > 255 {
+		httpx.FailField(w, "name", "名称超过 255 个字符")
 		return
 	}
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-
-	var curID, curNS, curCode string
-	err = tx.QueryRowContext(r.Context(), `SELECT id, namespace, code FROM config_dictionaries WHERE id=$1`, idParam).Scan(&curID, &curNS, &curCode)
-	if errors.Is(err, sql.ErrNoRows) {
-		if n, parseErr := strconv.ParseInt(idParam, 10, 64); parseErr == nil && n > 0 {
-			err = tx.QueryRowContext(r.Context(), `SELECT id, namespace, code FROM config_dictionaries WHERE dic_id=$1`, n).Scan(&curID, &curNS, &curCode)
+	ctx := r.Context()
+	var item UnifiedDictionaryItem
+	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
+		prior, err := scanUnifiedDictionaryItem(tx.QueryRowContext(ctx, "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE id=$1 FOR UPDATE", r.PathValue("id")).Scan)
+		if err != nil {
+			return err
 		}
-	}
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "字典项不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-
-	// Redacted fields must not be blanked by an editor round-trip.
-	prior, err := scanUnifiedDictionaryItem(tx.QueryRowContext(r.Context(), "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE id=$1 FOR UPDATE", curID).Scan)
-	if err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	if prior.Encrypted {
-		for _, field := range []*string{in.Value, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Description, in.Remark} {
-			if field != nil && *field != "" {
-				httpx.FailField(w, "value", "不支持覆盖受保护内容")
-				return
+		// 受保护的内容不会返回给表单。保存名称和排序时保留原值。
+		if prior.Encrypted {
+			for _, field := range []*string{in.Value, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Description, in.Remark} {
+				if field != nil && *field != "" {
+					return httpx.OneField("value", "不支持覆盖受保护内容")
+				}
+			}
+			in.ItemType = ""
+			in.Value, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Description, in.Remark = nil, nil, nil, nil, nil, nil, nil
+		}
+		parent := strings.TrimSpace(in.ParentCode)
+		if parent == "" {
+			parent = prior.ParentCode
+		} else if parent != prior.ParentCode {
+			if err := validateDictionaryParent(ctx, tx, prior.Namespace, prior.Code, parent); err != nil {
+				return err
 			}
 		}
-		in.ItemType = ""
-		in.Value, in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Description, in.Remark = nil, nil, nil, nil, nil, nil, nil
-	}
-	if in.Namespace != "" && in.Namespace != curNS {
-		httpx.FailField(w, "namespace", "不允许修改字典所属空间")
-		return
-	}
-	name := strings.TrimSpace(in.Name)
-	if curNS == DictionaryNamespaceDelivery {
-		name = NormalizeDeliveryDictionaryLabel(name)
-		if in.Description != nil {
-			norm := NormalizeDeliveryDictionaryLabel(*in.Description)
-			in.Description = &norm
-		}
-		if in.Value != nil {
-			norm := NormalizeDeliveryDictionaryLabel(*in.Value)
-			in.Value = &norm
-		}
-	}
-	if curNS == DictionaryNamespacePlatform && in.Value != nil && in.ExtValue1 == nil {
-		in.ExtValue1 = in.Value
-	}
-	if curNS == DictionaryNamespacePlatform && in.ExtValue1 != nil && in.Value == nil {
-		in.Value = in.ExtValue1
-	}
-
-	nextParentID := strings.TrimSpace(in.ParentID)
-	if curNS == DictionaryNamespaceDelivery && nextParentID != "" && nextParentID != "0" {
-		var parentExists bool
-		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM config_dictionaries WHERE namespace='delivery' AND id=$1)`, nextParentID).Scan(&parentExists); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if !parentExists {
-			httpx.FailField(w, "parentId", "父项不存在")
-			return
-		}
-		var cycle bool
-		if err := tx.QueryRowContext(r.Context(), `WITH RECURSIVE anc(id) AS (
- VALUES ($1::text) UNION SELECT d.parent_id FROM config_dictionaries d JOIN anc a ON d.id=a.id WHERE d.namespace='delivery' AND d.parent_id <> '' AND d.parent_id <> '0'
-) SELECT EXISTS(SELECT 1 FROM anc WHERE id=$2)`, nextParentID, curID).Scan(&cycle); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if cycle {
-			httpx.FailField(w, "parentId", "数据字典父级不能循环引用")
-			return
-		}
-	}
-
-	item, err := scanUnifiedDictionaryItem(tx.QueryRowContext(r.Context(), `
+		item, err = scanUnifiedDictionaryItem(tx.QueryRowContext(ctx, `
 UPDATE config_dictionaries SET
  name = CASE WHEN $2<>'' THEN $2 ELSE name END,
  value = COALESCE($3, value),
@@ -514,105 +396,46 @@ UPDATE config_dictionaries SET
  ext_value4 = COALESCE($9, ext_value4),
  remark = COALESCE($10, remark),
  item_type = CASE WHEN $11<>'' THEN $11 ELSE item_type END,
- parent_id = CASE WHEN $12<>'' THEN $12 ELSE parent_id END,
- parent_code = CASE WHEN $14 AND $12<>'' THEN $12 ELSE parent_code END,
+parent_code=NULLIF($12,'0'),
  updated_by = $13,
  updated_at = now()
 WHERE id=$1
 RETURNING `+unifiedDictSelectCols,
-		curID, name, in.Value, in.OrderNum, in.Description,
-		in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Remark,
-		strings.TrimSpace(in.ItemType), nextParentID, actor.ID, curNS == DictionaryNamespaceDelivery).Scan)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+			prior.ID, name, in.Value, in.OrderNum, in.Description,
+			in.ExtValue1, in.ExtValue2, in.ExtValue3, in.ExtValue4, in.Remark,
+			strings.TrimSpace(in.ItemType), parent, scope.Actor.ID).Scan)
+		if err != nil {
+			return err
+		}
+		return item.audit(ctx, tx, scope, "config.dictionary.update")
+	}) {
+		httpx.WriteJSON(w, http.StatusOK, item)
 	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	_ = audit.RecordEnv(r.Context(), s.ControlDB, audit.Event{
-		ProjectID:    project,
-		ActorID:      actor.ID,
-		ActorName:    actor.Name,
-		Action:       "config.dictionary.update",
-		ResourceType: "dictionary",
-		ResourceID:   curNS + ":" + curCode,
-		Outcome:      "success",
-		Detail:       map[string]any{"id": curID, "namespace": curNS, "code": curCode},
-	})
-	httpx.WriteJSON(w, http.StatusOK, item)
 }
 
-func (s UnifiedDictionaryService) Delete(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+func (s DictionaryAPI) Delete(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.Edit(w, r)
 	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	idParam := strings.TrimSpace(r.PathValue("id"))
-
-	db, err := s.EnvDB(r.Context(), project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-
-	var curID, curNS, curCode string
-	err = tx.QueryRowContext(r.Context(), `SELECT id, namespace, code FROM config_dictionaries WHERE id=$1`, idParam).Scan(&curID, &curNS, &curCode)
-	if errors.Is(err, sql.ErrNoRows) {
-		if n, parseErr := strconv.ParseInt(idParam, 10, 64); parseErr == nil && n > 0 {
-			err = tx.QueryRowContext(r.Context(), `SELECT id, namespace, code FROM config_dictionaries WHERE dic_id=$1`, n).Scan(&curID, &curNS, &curCode)
+	item := UnifiedDictionaryItem{ID: r.PathValue("id")}
+	ctx := r.Context()
+	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, "DELETE FROM config_dictionaries WHERE id=$1 RETURNING namespace,code", item.ID).Scan(&item.Namespace, &item.Code)
+		var pgErr *pq.Error
+		if errors.As(err, &pgErr) && pgErr.Code == "23503" {
+			return envapi.Blocked{Gate: "dictionary", Code: "in_use", Message: "还有下级字典项，请先逐项删除"}
 		}
+		if err != nil {
+			return err
+		}
+		return item.audit(ctx, tx, scope, "config.dictionary.delete")
+	}) {
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": item.ID})
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "字典项不存在")
-		return
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-
-	if curNS == DictionaryNamespacePlatform {
-		_, err = tx.ExecContext(r.Context(), `WITH RECURSIVE branch(code) AS (
- SELECT code FROM config_dictionaries WHERE namespace='platform' AND id=$1
- UNION SELECT d.code FROM config_dictionaries d JOIN branch b ON d.parent_code=b.code WHERE d.namespace='platform'
-) DELETE FROM config_dictionaries d USING branch WHERE d.namespace='platform' AND d.code=branch.code`, curID)
-	} else {
-		_, err = tx.ExecContext(r.Context(), `WITH RECURSIVE tree(id) AS (
- SELECT id FROM config_dictionaries WHERE namespace='delivery' AND id=$1
- UNION SELECT d.id FROM config_dictionaries d JOIN tree t ON d.parent_id=t.id WHERE d.namespace='delivery'
-) DELETE FROM config_dictionaries WHERE namespace='delivery' AND id IN (SELECT id FROM tree)`, curID)
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	_ = audit.RecordEnv(r.Context(), s.ControlDB, audit.Event{
-		ProjectID:    project,
-		ActorID:      actor.ID,
-		ActorName:    actor.Name,
-		Action:       "config.dictionary.delete",
-		ResourceType: "dictionary",
-		ResourceID:   curNS + ":" + curCode,
-		Outcome:      "success",
-		Detail:       map[string]any{"id": curID, "namespace": curNS, "code": curCode},
-	})
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": curID})
 }
 
-func workbookScope(w http.ResponseWriter, r *http.Request) (string, bool) {
+func dictionaryScope(w http.ResponseWriter, r *http.Request) (string, bool) {
 	q := r.URL.Query()
 	ns := q.Get("namespace")
 	if len(q["namespace"]) != 1 || !validDictionaryNamespace(ns) {
@@ -623,35 +446,22 @@ func workbookScope(w http.ResponseWriter, r *http.Request) (string, bool) {
 	return ns, true
 }
 
-func workbookFailure(w http.ResponseWriter, err error) {
-	if fe, ok := httpx.AsFieldErrors(err); ok {
-		httpx.FailFields(w, fe.List())
+func (s DictionaryAPI) Export(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.Read(w, r)
+	if !ok {
 		return
 	}
-	httpx.StoreError(w, err)
-}
-
-func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
-		return
-	}
-	ns, ok := workbookScope(w, r)
+	ns, ok := dictionaryScope(w, r)
 	if !ok {
 		return
 	}
 	ctx := r.Context()
-	db, err := s.EnvDB(ctx, r.PathValue("environment"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	rows, err := db.QueryContext(ctx, `SELECT `+unifiedDictSelectCols+` FROM config_dictionaries WHERE namespace=$1 ORDER BY order_num DESC NULLS LAST,created_at DESC,dic_id`, ns)
+	rows, err := scope.DB.QueryContext(ctx, "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE namespace=$1"+dictionaryOrder, ns)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
-	codes := map[string]string{"0": "0"}
 	var data []dictionarybook.Row
 	for rows.Next() {
 		x, err := scanUnifiedDictionaryItem(rows.Scan)
@@ -659,34 +469,16 @@ func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request)
 			httpx.InternalError(w, err)
 			return
 		}
-		codes[x.ID] = x.Code
-		parent := x.ParentCode
-		if ns == DictionaryNamespaceDelivery {
-			parent = x.ParentID
-		}
-		data = append(data, dictionarybook.Row{Namespace: ns, Code: x.Code, Name: x.Name, Parent: parent, Type: x.ItemType, Value: x.Value, Order: x.OrderNum, Description: x.Description,
+		data = append(data, dictionarybook.Row{Namespace: ns, Code: x.Code, Name: x.Name, Parent: x.ParentCode, Type: x.ItemType, Value: x.Value, Order: x.OrderNum, Description: x.Description,
 			Ext1: x.ExtValue1, Ext2: x.ExtValue2, Ext3: x.ExtValue3, Ext4: x.ExtValue4, Remark: x.Remark, Encrypted: x.Encrypted})
 	}
 	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if ns == DictionaryNamespaceDelivery {
-		for i := range data {
-			if data[i].Parent == "" {
-				continue
-			}
-			code, ok := codes[data[i].Parent]
-			if !ok {
-				httpx.FailField(w, fmt.Sprintf("rows[%d].parentCode", i+2), "父项不存在")
-				return
-			}
-			data[i].Parent = code
-		}
-	}
 	b, err := dictionarybook.Build(data)
 	if err != nil {
-		workbookFailure(w, err)
+		envapi.Fail(w, err, "字典项不存在")
 		return
 	}
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -694,99 +486,63 @@ func (s UnifiedDictionaryService) Export(w http.ResponseWriter, r *http.Request)
 	w.Write(b)
 }
 
-func (s UnifiedDictionaryService) Import(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+func (s DictionaryAPI) Import(w http.ResponseWriter, r *http.Request) {
+	scope, ok := s.Edit(w, r)
 	if !ok {
 		return
 	}
-	ns, ok := workbookScope(w, r)
+	ns, ok := dictionaryScope(w, r)
 	if !ok {
 		return
 	}
 	data, err := dictionarybook.Upload(w, r, ns)
 	if err != nil {
-		workbookFailure(w, err)
+		envapi.Fail(w, err, "字典项不存在")
 		return
 	}
-	ctx, project := r.Context(), r.PathValue("environment")
-	db, err := s.EnvDB(ctx, project)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+	ctx := r.Context()
+	var result DictionaryImportResult
+	if writeDictionary(w, r, scope, func(tx *sql.Tx) error {
+		items, err := importDictionaryRows(ctx, tx, scope.Actor.ID, ns, data)
+		if err != nil {
+			return err
+		}
+		result = DictionaryImportResult{EnvironmentID: scope.Env, Namespace: ns, Imported: len(items), Items: items}
+		return scope.Audit(ctx, tx, "config.dictionary.import", ns, map[string]any{"count": len(items)})
+	}) {
+		httpx.WriteJSON(w, http.StatusCreated, result)
 	}
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	if err = store.LockReleaseProject(ctx, tx, project); err == nil {
-		_, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(current_schema()||':dictionary',0))`)
-	}
-	if err == nil {
-		err = store.AuthorizeChange(ctx, tx, project, actor.ID, perm.LevelOperate, &httpx.ReleaseError{Status: 403, Message: "无权导入数据字典"})
-	}
-	if err == nil {
-		err = token.Recheck(r, tx, actor.ID)
-	}
-	if err != nil {
-		workbookFailure(w, err)
-		return
-	}
-	ids, err := importDictionaryRows(ctx, tx, actor.ID, ns, data)
-	if err == nil {
-		err = audit.RecordEnv(ctx, tx, audit.Event{ProjectID: project, ActorID: actor.ID, Action: "config.dictionary.import", ResourceType: "dictionary", ResourceID: ns, Detail: map[string]any{"count": len(ids)}})
-	}
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		workbookFailure(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 201, map[string]any{"namespace": ns, "imported": len(ids), "items": ids})
 }
 
-// New records can refer to any row in this file, including a later parent.
-// Resolve portable parent codes only within this namespace.
-func importDictionaryRows(ctx context.Context, tx *sql.Tx, actor, ns string, data []dictionarybook.Row) ([]map[string]any, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT code,id FROM config_dictionaries WHERE namespace=$1 FOR SHARE", ns)
+// 只查工作簿用到的编码。先检查整棵树，再批量写入，允许子项排在父项前面。
+func importDictionaryRows(ctx context.Context, tx *sql.Tx, actor, ns string, data []dictionarybook.Row) ([]DictionaryImportItem, error) {
+	codes := make([]string, 0, len(data)*2)
+	parents := make(map[string]string, len(data))
+	for _, x := range data {
+		codes = append(codes, x.Code, x.Parent)
+		parents[x.Code] = x.Parent
+	}
+	found, err := store.Rows(ctx, tx, func(row *sql.Rows, code *string) error { return row.Scan(code) },
+		"SELECT code FROM config_dictionaries WHERE namespace=$1 AND code=ANY($2)", ns, pq.Array(codes))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	ids := map[string]string{"0": "0"}
-	for rows.Next() {
-		var code, id string
-		if err = rows.Scan(&code, &id); err != nil {
-			return nil, err
-		}
-		ids[code] = id
-	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	var fe httpx.FieldErrors
-	parents := map[string]string{}
-	for _, x := range data {
-		if ids[x.Code] != "" {
-			fe.Add(fmt.Sprintf("rows[%d].code", x.Number), "当前空间已有此编码")
-			return nil, fe.Err()
-		}
-		ids[x.Code] = "dict_" + store.UID()
-		parents[x.Code] = x.Parent
+	existing := map[string]bool{"0": true}
+	for _, code := range found {
+		existing[code] = true
 	}
 	checked := map[string]bool{}
 	for _, x := range data {
-		if ids[x.Parent] == "" {
-			fe.Add(fmt.Sprintf("rows[%d].parentCode", x.Number), "当前空间和工作簿中均无此父项")
-			return nil, fe.Err()
+		if existing[x.Code] {
+			return nil, httpx.OneField(fmt.Sprintf("rows[%d].code", x.Number), "当前空间已有此编码")
+		}
+		if parents[x.Parent] == "" && !existing[x.Parent] {
+			return nil, httpx.OneField(fmt.Sprintf("rows[%d].parentCode", x.Number), "当前空间和工作簿中均无此父项")
 		}
 		path := map[string]bool{}
 		for p := x.Code; parents[p] != "" && !checked[p]; p = parents[p] {
 			if path[p] {
-				fe.Add(fmt.Sprintf("rows[%d].parentCode", x.Number), "父项不能循环引用")
-				return nil, fe.Err()
+				return nil, httpx.OneField(fmt.Sprintf("rows[%d].parentCode", x.Number), "父项不能循环引用")
 			}
 			path[p] = true
 		}
@@ -794,29 +550,25 @@ func importDictionaryRows(ctx context.Context, tx *sql.Tx, actor, ns string, dat
 			checked[p] = true
 		}
 	}
-	result := make([]map[string]any, 0, len(data))
+	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("config_dictionaries", "id", "namespace", "parent_code", "item_type", "code", "name", "value", "order_num", "description", "ext_value1", "ext_value2", "ext_value3", "ext_value4", "remark", "created_by", "updated_by"))
+	if err != nil {
+		return nil, err
+	}
+	defer stmt.Close()
+	result := make([]DictionaryImportItem, 0, len(data))
 	for _, x := range data {
-		pid, parent := "0", x.Parent
-		if ns == DictionaryNamespaceDelivery {
-			pid = ids[x.Parent]
-			parent = pid
-			if x.Type == "" {
-				x.Type = "text"
-			}
-			x.Name = NormalizeDeliveryDictionaryLabel(x.Name)
-			x.Description = NormalizeDeliveryDictionaryLabel(x.Description)
-			x.Value = NormalizeDeliveryDictionaryLabel(x.Value)
-		} else if x.Ext1 == "" {
-			x.Ext1 = x.Value
-		} else if x.Value == "" {
-			x.Value = x.Ext1
+		id := "dict_" + store.UID()
+		var parent any
+		if x.Parent != "0" {
+			parent = x.Parent
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO config_dictionaries(id,namespace,parent_id,parent_code,item_type,code,name,value,order_num,description,ext_value1,ext_value2,ext_value3,ext_value4,remark,created_by,updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16)`, ids[x.Code], ns, pid, parent, x.Type, x.Code, x.Name, x.Value, x.Order, x.Description, x.Ext1, x.Ext2, x.Ext3, x.Ext4, x.Remark, actor)
-		if err != nil {
+		if _, err = stmt.ExecContext(ctx, id, ns, parent, dictionaryType(ns, x.Type), x.Code, x.Name, x.Value, x.Order, x.Description, x.Ext1, x.Ext2, x.Ext3, x.Ext4, x.Remark, actor, actor); err != nil {
 			return nil, err
 		}
-		result = append(result, map[string]any{"row": x.Number, "id": ids[x.Code], "code": x.Code})
+		result = append(result, DictionaryImportItem{Row: x.Number, ID: id, Code: x.Code})
 	}
-	return result, nil
+	if _, err = stmt.ExecContext(ctx); err != nil {
+		return nil, err
+	}
+	return result, stmt.Close()
 }

@@ -1,19 +1,13 @@
+import type { DictionaryPage, DictionaryImportResult } from '@/api/schema'
 import { saveFile } from '@/lib/download'
 import { envApi } from '@/lib/env'
 import { api, type RequestOptions } from '@/lib/request/client'
-import type { DictItem, DictSpace } from '../api'
+import type { DictItem } from '../api'
 import { check, type Access } from './access'
-import { belongs, receipt, safeItem, type Receipt } from './model'
+import { receipt, safeItem } from './model'
 import L from './messages.json'
 
 const limit = 500
-type Page = {
-  items: DictItem[]
-  page: number
-  total: number
-  namespace?: DictSpace
-  projectId?: string
-}
 function root(s: Access) {
   return envApi(s.env, '/dictionaries')
 }
@@ -36,7 +30,7 @@ export async function readSpace(s: Access, signal: AbortSignal) {
   let total: number | undefined
   for (let page = 1; ; page++) {
     check(s, signal)
-    const result = await api.get<Page>(
+    const result = await api.get<DictionaryPage>(
       root(s),
       options(s, signal, {
         query: { namespace: s.space, page, limit },
@@ -46,8 +40,8 @@ export async function readSpace(s: Access, signal: AbortSignal) {
     )
     check(s, signal)
     if (
-      !belongs(s.env, result) ||
-      (result.namespace !== undefined && result.namespace !== s.space) ||
+      result?.environmentId !== s.env ||
+      result.namespace !== s.space ||
       result.page !== page ||
       !Number.isSafeInteger(result.total) ||
       result.total < 0 ||
@@ -58,7 +52,7 @@ export async function readSpace(s: Access, signal: AbortSignal) {
       throw new Error(L.invalid)
     total = result.total
     for (const raw of result.items) {
-      const row = safeItem(raw, s.env, s.space)
+      const row = safeItem(raw, s.space)
       if (ids.has(row.id) || codes.has(row.code)) throw new Error(L.invalid)
       ids.add(row.id)
       codes.add(row.code)
@@ -76,7 +70,7 @@ export async function importBook(s: Access, file: File, signal: AbortSignal) {
   if (!validFile(file)) throw new Error(L.select)
   const form = new FormData()
   form.append('file', file)
-  const response = await api.post<Receipt>(
+  const response = await api.post<DictionaryImportResult>(
     root(s) + '/import',
     form,
     options(s, signal, { expectedStatus: 201 }),

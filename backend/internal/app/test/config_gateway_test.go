@@ -245,7 +245,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 
 }
 
-func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
+func TestDictionaryNamespacesAndScriptRulesPostgres(t *testing.T) {
 	ctx := context.Background()
 	db := environmentTestDB(t)
 
@@ -264,19 +264,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	})
 	admin := loginProjectionUser(t, h, "admin")
 
-	// 1. Verify only ONE dictionary table (config_dictionaries) exists in PostgreSQL.
-	var hasUnified, hasOldPlat, hasOldDeliv bool
-	if err := envDB.QueryRow(`SELECT
- to_regclass('config_dictionaries') IS NOT NULL,
- to_regclass('sys_data_dictionary_t') IS NOT NULL,
- to_regclass('legacy_deploy_config') IS NOT NULL`).Scan(&hasUnified, &hasOldPlat, &hasOldDeliv); err != nil {
-		t.Fatal(err)
-	}
-	if !hasUnified || hasOldPlat || hasOldDeliv {
-		t.Fatalf("expected only config_dictionaries table: unified=%t oldPlat=%t oldDeliv=%t", hasUnified, hasOldPlat, hasOldDeliv)
-	}
-
-	// 2. Same code allowed across platform vs delivery namespaces, rejected within same namespace.
+	// A code is unique inside one namespace.
 	var platItem, delivItem configcenter.UnifiedDictionaryItem
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
 		"namespace": "platform",
@@ -292,8 +280,8 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 		"description": "发布前拨测标签集合",
 		"value":       "拨测标签:CORE",
 	}, admin, 201, &delivItem)
-	if delivItem.Name != "服务检查标签" || delivItem.Description != "发布前检查标签集合" || delivItem.Value != "检查标签:CORE" {
-		t.Fatalf("expected 拨测标签 renamed to 检查标签, got %+v", delivItem)
+	if delivItem.Name != "服务拨测标签" || delivItem.Description != "发布前拨测标签集合" || delivItem.Value != "拨测标签:CORE" {
+		t.Fatalf("delivery values were rewritten: %+v", delivItem)
 	}
 	// Duplicate code inside same namespace must fail with 409.
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
@@ -313,7 +301,7 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 		t.Fatalf("unexpected platform dictionary lookup: %+v", platList)
 	}
 	identityRequest(t, h, "GET", "/api/v1/environments/main/dictionaries?namespace=delivery&code=shared_code_key", nil, admin, 200, &delivList)
-	if len(delivList.Items) != 1 || delivList.Items[0].Value != "检查标签:CORE" || delivList.Items[0].Namespace != "delivery" {
+	if len(delivList.Items) != 1 || delivList.Items[0].Value != "拨测标签:CORE" || delivList.Items[0].Namespace != "delivery" {
 		t.Fatalf("unexpected delivery dictionary lookup: %+v", delivList)
 	}
 
@@ -322,9 +310,10 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 		"namespace": "platform", "code": "script_risk_patterns", "name": "脚本高危规则", "value": "true",
 	}, admin, 201, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
-		"namespace": "platform", "parentCode": "script_risk_patterns", "code": "deny_rm_rf", "name": "禁止强制删根", "value": `rm\s+-rf\s+/`,
+		"namespace": "platform", "parentCode": "script_risk_patterns", "code": "deny_rm_rf", "name": "禁止强制删根", "extValue1": "unrelated", "value": `rm\s+-rf\s+/`,
 	}, admin, 201, nil)
 	// Same parentCode inside delivery space must NOT affect platform script risk rules.
+	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{"namespace": "delivery", "code": "script_risk_patterns"}, admin, 201, nil)
 	identityRequest(t, h, "POST", "/api/v1/environments/main/dictionaries", map[string]any{
 		"namespace": "delivery", "parentCode": "script_risk_patterns", "code": "delivery_unrelated", "name": "交付无关项", "value": `echo\s+safe`,
 	}, admin, 201, nil)
@@ -350,8 +339,8 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 	identityRequest(t, h, "PUT", "/api/v1/environments/main/dictionaries/"+delivItem.ID, map[string]any{
 		"name": "更新后拨测标签",
 	}, admin, 200, &delivItem)
-	if delivItem.Name != "更新后检查标签" {
-		t.Fatalf("expected PUT update to normalize 拨测标签 -> 检查标签, got %q", delivItem.Name)
+	if delivItem.Name != "更新后拨测标签" {
+		t.Fatalf("delivery name was rewritten: %q", delivItem.Name)
 	}
 
 	viewer := grantProjectionUser(t, h, admin, "main", "dict-viewer-p406", "read")
@@ -372,6 +361,106 @@ func TestDictionaryConsolidationNamespacesAndMigration(t *testing.T) {
 		t.Fatalf("expected signed audit entry for dictionary delete, got %+v", auditResp.Items)
 	}
 
+}
+
+func TestDictionaryHierarchyByNamespacePostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	db := mainEnvDB(t, s)
+	admin := loginProjectionUser(t, h, "admin")
+	const path = "/api/v1/environments/main/dictionaries"
+	add := func(ns, code, parent string) configcenter.UnifiedDictionaryItem {
+		t.Helper()
+		var row configcenter.UnifiedDictionaryItem
+		res := identityRequest(t, h, "POST", path, map[string]string{"namespace": ns, "code": code, "parentCode": parent}, admin, 201, &row)
+		if row.ParentCode != parent || bytes.Contains(res.Body.Bytes(), []byte(`"parentId"`)) || bytes.Contains(res.Body.Bytes(), []byte(`"dicId"`)) {
+			t.Fatalf("unexpected row %s", res.Body)
+		}
+		return row
+	}
+	list := func(ns, q string) configcenter.DictionaryPage {
+		t.Helper()
+		var page configcenter.DictionaryPage
+		identityRequest(t, h, "GET", path+"?namespace="+ns+q, nil, admin, 200, &page)
+		if page.EnvironmentID != "main" || page.Namespace != ns || int64(len(page.Items)) != page.Total {
+			t.Fatal("inconsistent page", page)
+		}
+		return page
+	}
+	root := add("platform", "books", "0")
+	pages := add("platform", "pages", "books")
+	notes := add("platform", "notes", "pages")
+	identityRequest(t, h, "POST", path, map[string]string{"namespace": "delivery", "parentCode": "books", "code": "orphan"}, admin, 422, nil)
+	other := add("delivery", "books", "0")
+	otherPages := add("delivery", "pages", "books")
+	leaf := add("delivery", "notes", "pages")
+	for _, ns := range []string{"platform", "delivery"} {
+		p := list(ns, "&parentCode=0")
+		if p.Total != 1 || p.Items[0].Code != "books" {
+			t.Fatal("roots", p)
+		}
+		p = list(ns, "&parentCode=books")
+		if p.Total != 1 || p.Items[0].Code != "pages" {
+			t.Fatal("children", p)
+		}
+	}
+	identityRequest(t, h, "GET", path+"?namespace=platform&namespace=delivery", nil, admin, 422, nil)
+	for _, q := range []string{"parentId=x", "keyword=books"} {
+		identityRequest(t, h, "GET", path+"?namespace=platform&"+q, nil, admin, 400, nil)
+	}
+	for _, k := range []string{"parentId", "code", "namespace"} {
+		identityRequest(t, h, "PUT", path+"/"+root.ID, map[string]string{k: "ignored"}, admin, 400, nil)
+	}
+	identityRequest(t, h, "PUT", path+"/1", map[string]string{"name": "unexpected"}, admin, 404, nil)
+	identityRequest(t, h, "DELETE", path+"/1", nil, admin, 404, nil)
+	for _, r := range []configcenter.UnifiedDictionaryItem{root, other} {
+		for _, code := range []string{"notes", "books", "missing"} {
+			identityRequest(t, h, "PUT", path+"/"+r.ID, map[string]string{"parentCode": code}, admin, 422, nil)
+		}
+	}
+	for _, row := range []configcenter.UnifiedDictionaryItem{root, pages, other, otherPages} {
+		identityRequest(t, h, "DELETE", path+"/"+row.ID, nil, admin, 409, nil)
+	}
+	if p := list("delivery", ""); p.Total != 3 {
+		t.Fatal("blocked delete removed descendants", p)
+	}
+	identityRequest(t, h, "PUT", path+"/"+leaf.ID, map[string]string{"parentCode": "0"}, admin, 200, nil)
+	identityRequest(t, h, "DELETE", path+"/"+otherPages.ID, nil, admin, 200, nil)
+	identityRequest(t, h, "DELETE", path+"/"+other.ID, nil, admin, 200, nil)
+	if p := list("delivery", ""); p.Total != 1 || p.Items[0].ID != leaf.ID || p.Items[0].ParentCode != "0" {
+		t.Fatal("detached leaf", p)
+	}
+	if p := list("platform", ""); p.Total != 3 {
+		t.Fatal("deleted the wrong namespace", p)
+	}
+	if _, err := db.Exec("UPDATE config_dictionaries SET parent_code='books' WHERE id=$1", leaf.ID); err == nil {
+		t.Fatal("database accepted a cross-namespace parent")
+	}
+	identityRequest(t, h, "DELETE", path+"/"+notes.ID, nil, admin, 200, nil)
+	identityRequest(t, h, "DELETE", path+"/"+pages.ID, nil, admin, 200, nil)
+	identityRequest(t, h, "DELETE", path+"/"+root.ID, nil, admin, 200, nil)
+	if p := list("platform", ""); p.Total != 0 {
+		t.Fatal("descendants left behind", p)
+	}
+
+	a, b := add("platform", "a", "0"), add("platform", "b", "0")
+	start := make(chan struct{})
+	status := make(chan int, 2)
+	move := func(x, y configcenter.UnifiedDictionaryItem) {
+		req := httptest.NewRequest(http.MethodPut, "https://hiops.invalid"+path+"/"+x.ID, strings.NewReader(`{"parentCode":"`+y.Code+`"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(admin)
+		w := httptest.NewRecorder()
+		<-start
+		h.ServeHTTP(w, req)
+		status <- w.Code
+	}
+	go move(a, b)
+	go move(b, a)
+	close(start)
+	x, y := <-status, <-status
+	if !(x == 200 && y == 422 || x == 422 && y == 200) || list("platform", "&parentCode=0").Total != 1 {
+		t.Fatalf("opposite moves: %d %d", x, y)
+	}
 }
 
 func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
@@ -990,8 +1079,8 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 	const path = "/api/v1/environments/main/dictionaries"
 	db := mainEnvDB(t, s)
 	for _, ns := range []string{"platform", "delivery"} {
-		if _, err := db.Exec(`INSERT INTO config_dictionaries(id,namespace,parent_id,parent_code,code,name,value,ext_value1,order_num)
- SELECT $1||i,$1,'0','0','wb-'||i,'data',CASE WHEN i=501 THEN 'AESGCM:masked' ELSE 'plain' END,'copy',1000-i FROM generate_series(1,501)i`, ns); err != nil {
+		if _, err := db.Exec(`INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
+ SELECT $1||i,$1,NULL,'wb-'||i,'data',CASE WHEN i=501 THEN 'AESGCM:masked' ELSE 'plain' END,'copy',1000-i FROM generate_series(1,501)i`, ns); err != nil {
 			t.Fatal(err)
 		}
 		var tail struct {
@@ -1038,7 +1127,7 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 		send("top", 201)
 		send("top", 422)
 		var valid bool
-		if err := db.QueryRow(`SELECT CASE WHEN c.namespace='delivery' THEN c.parent_id=p.id ELSE c.parent_code=p.code END FROM config_dictionaries c JOIN config_dictionaries p ON p.namespace=c.namespace AND p.code='top' WHERE c.namespace=$1 AND c.code='child'`, ns).Scan(&valid); err != nil || !valid {
+		if err := db.QueryRow(`SELECT c.parent_code=p.code FROM config_dictionaries c JOIN config_dictionaries p ON p.namespace=c.namespace AND p.code='top' WHERE c.namespace=$1 AND c.code='child'`, ns).Scan(&valid); err != nil || !valid {
 			t.Fatal("parent resolution")
 		}
 	}

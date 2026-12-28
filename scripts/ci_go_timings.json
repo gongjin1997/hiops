@@ -90,7 +90,7 @@
       "TestDeliveryDomainFieldErrorsPostgres": 2.0,
       "TestDeliveryDomainOpenAPIContracts": 0.9,
       "TestDeliveryParamsG04AndK02Postgres": 2.0,
-      "TestDictionaryConsolidationNamespacesAndMigration": 1.9,
+      "TestDictionaryNamespacesAndScriptRulesPostgres": 1.9,
       "TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres": 2.1,
       "TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore": 1.9,
       "TestEnvironmentDeliveryFilesPostgres": 3.8,

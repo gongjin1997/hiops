@@ -270,7 +270,7 @@ func TestAccountRegistrationPostgres(t *testing.T) {
 		{`UPDATE ops_scripts SET param_rules='{}'`, `UPDATE ops_scripts SET param_rules='{"HIOPS_BUILTIN_SECRET_PASS":".+"}'`},
 		{`UPDATE ops_scripts SET content=content||E'\n# tampered'`, `UPDATE ops_scripts SET content=replace(content,E'\n# tampered','')`},
 		{`INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
- VALUES('risk-root','platform','0','script_risk_patterns','风险规则','true','true',1),
+ VALUES('risk-root','platform',NULL,'script_risk_patterns','风险规则','true','true',1),
        ('risk-1','platform','script_risk_patterns','deny_chpasswd','禁止改密','chpasswd','chpasswd',10)`,
 			`DELETE FROM config_dictionaries WHERE id IN ('risk-root','risk-1')`},
 		{`UPDATE ops_node_script_sync SET synced_digests='[]' WHERE node_name='node-b'`,

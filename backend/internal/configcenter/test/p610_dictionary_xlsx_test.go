@@ -84,12 +84,11 @@ func TestP610DualSpaceDictionaryXLSXDimensionRedactionAndParentUpdatePostgres(t 
 	for _, ns := range []string{"platform", "delivery"} {
 		t.Run(ns, func(t *testing.T) {
 			// Seed 505 rows (>500 page size) including 1 protected row and parent/child entries.
-			if _, err := envDB.Exec(`INSERT INTO config_dictionaries(id,namespace,parent_id,parent_code,item_type,code,name,value,order_num,description,ext_value1,remark)
+			if _, err := envDB.Exec(`INSERT INTO config_dictionaries(id,namespace,parent_code,item_type,code,name,value,order_num,description,ext_value1,remark)
 SELECT
   $1 || '-seed-' || i,
   $1,
-  '0',
-  '0',
+ NULL,
   CASE WHEN i = 505 THEN 'pwd' ELSE 'text' END,
   'p610-1221-' || $1 || '-' || lpad(i::text, 3, '0'),
   '字典项-' || i,
@@ -182,7 +181,7 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 			order1 := 1
 			order2 := 2
 			validBook, err := dictionarybook.Build([]dictionarybook.Row{
-				{Namespace: ns, Code: "p610-1221-" + ns + "-imp-child", Name: "导入子项", Parent: "p610-1221-" + ns + "-imp-parent", Type: "text", Value: "child-v", Order: &order2},
+				{Namespace: ns, Code: "p610-1221-" + ns + "-imp-child", Name: "导入子项", Parent: "p610-1221-" + ns + "-imp-parent", Type: "text", Value: "拨测标签:child", Ext1: "独立扩展值", Order: &order2},
 				{Namespace: ns, Code: "p610-1221-" + ns + "-imp-parent", Name: "导入父项", Parent: "0", Type: "text", Value: "parent-v", Order: &order1},
 			})
 			if err != nil {
@@ -218,17 +217,25 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 			upload(viewer, validBook, http.StatusForbidden)
 			// Operator imports -> 201 with exact row numbers.
 			impRaw := upload(operator, validBook, http.StatusCreated)
-			var impRes struct {
-				Namespace string `json:"namespace"`
-				Imported  int    `json:"imported"`
-				Items     []struct {
-					Row  int    `json:"row"`
-					ID   string `json:"id"`
-					Code string `json:"code"`
-				} `json:"items"`
-			}
-			if err := json.Unmarshal(impRaw, &impRes); err != nil || impRes.Imported != 2 || len(impRes.Items) != 2 {
+			var impRes configcenter.DictionaryImportResult
+			if err := json.Unmarshal(impRaw, &impRes); err != nil || impRes.EnvironmentID != envID || impRes.Namespace != ns || impRes.Imported != 2 || len(impRes.Items) != 2 {
 				t.Fatalf("%s unexpected import result: imported=%d", ns, impRes.Imported)
+			}
+
+			var got configcenter.DictionaryPage
+			h.API(http.MethodGet, base+"?namespace="+ns+"&code="+impRes.Items[0].Code, nil, http.StatusOK, &got)
+			if len(got.Items) != 1 || got.Items[0].ParentCode != impRes.Items[1].Code || got.Items[0].Value != "拨测标签:child" || got.Items[0].ExtValue1 != "独立扩展值" {
+				t.Fatalf("workbook values: %+v", got.Items)
+			}
+			cycle, err := dictionarybook.Build([]dictionarybook.Row{
+				{Namespace: ns, Code: "cycle1", Name: "甲", Parent: "cycle2"},
+				{Namespace: ns, Code: "cycle2", Name: "乙", Parent: "cycle1"},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if raw := upload(operator, cycle, http.StatusUnprocessableEntity); !bytes.Contains(raw, []byte("rows[2].parentCode")) {
+				t.Fatal("no cycle location")
 			}
 
 			// Invalid import (missing parent on row 2) -> 422 rows[2].parentCode, zero write.
@@ -265,7 +272,7 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 		})
 	}
 
-	// 5. Delivery PUT /dictionaries/{id} validates parentId existence and keeps parent_code synced so export stays valid.
+	// Moving a child keeps its parent code in the workbook.
 	var parentRec, childRec configcenter.UnifiedDictionaryItem
 	h.API(http.MethodPost, base, map[string]any{
 		"namespace": "delivery", "code": "p610-1221-deliv-p1", "name": "交付父1", "type": "text", "value": "p1",
@@ -275,22 +282,22 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 	}, http.StatusCreated, &childRec)
 
 	badParentRes := h.DoRaw(http.MethodPut, base+"/"+childRec.ID, map[string]any{
-		"name": "改无效父项", "parentId": "dict_nonexistent_parent",
+		"name": "改无效父项", "parentCode": "dict_nonexistent_parent",
 	}, nil)
 	badParentBody, _ := io.ReadAll(badParentRes.Body)
 	_ = badParentRes.Body.Close()
-	if badParentRes.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(badParentBody), `"parentId"`) {
-		t.Fatalf("delivery update nonexistent parentId: status=%d, want 422 on parentId", badParentRes.StatusCode)
+	if badParentRes.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(badParentBody), `"parentCode"`) {
+		t.Fatalf("delivery update nonexistent parentCode: status=%d, want 422 on parentCode", badParentRes.StatusCode)
 	}
 
 	var updatedChild configcenter.UnifiedDictionaryItem
 	h.API(http.MethodPut, base+"/"+childRec.ID, map[string]any{
-		"name": "改有效父项", "parentId": parentRec.ID,
+		"name": "改有效父项", "parentCode": parentRec.Code,
 	}, http.StatusOK, &updatedChild)
-	if updatedChild.ParentID != parentRec.ID || updatedChild.ParentCode != parentRec.ID {
-		t.Fatalf("delivery update parent sync failed: parentId=%q parentCode=%q want %q", updatedChild.ParentID, updatedChild.ParentCode, parentRec.ID)
+	if updatedChild.ParentCode != parentRec.Code {
+		t.Fatalf("delivery parent=%q, want %q", updatedChild.ParentCode, parentRec.Code)
 	}
-	// Export delivery after valid parent update succeeds with HTTP 200 and resolves parentCode to parentRec.Code.
+	// Export the moved child with the same parent code.
 	expRes := h.DoRaw(http.MethodGet, base+"/export?namespace=delivery", nil, nil)
 	expBytes, _ := io.ReadAll(expRes.Body)
 	_ = expRes.Body.Close()
@@ -310,7 +317,7 @@ FROM generate_series(1, 505) i`, ns, secretMarker); err != nil {
 		}
 	}
 	if !matchedParentCode {
-		t.Fatal("delivery export did not resolve updated parentId to parentCode")
+		t.Fatal("delivery export lost the parent code")
 	}
 
 	// 6. Revocation (失权): removing operator membership immediately blocks export and import with zero write.

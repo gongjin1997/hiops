@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
+import { stubPhone } from '@/testing/phone'
 import { NARROW_PANE, stubTableWidth } from '@/testing/table'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
@@ -27,25 +28,21 @@ describe('DEF-FE-06：数据字典右侧表格 1280 列宽收口', () => {
       'fetch',
       vi.fn(async () =>
         Response.json({
-          projectId: 'lab',
+          environmentId: 'lab',
           namespace: 'platform',
           page: 1,
           total: 2,
           items: [
             {
               id: 'cat-1',
-              projectId: 'lab',
               namespace: 'platform',
-              parentId: '0',
               parentCode: '0',
               code: 'filePermission',
               name: '文件权限编码',
             },
             {
               id: 'item-1',
-              projectId: 'lab',
               namespace: 'platform',
-              parentId: '0',
               parentCode: 'filePermission',
               code: '0644',
               name: '-rw-r--r--',
@@ -127,16 +124,28 @@ function directory(reply: (request: RequestInit) => Response) {
   )
 }
 
-const category = { id: 'parent', code: 'g', parentId: '0', name: '新分类', namespace: 'delivery' }
+const category = { id: 'parent', code: 'g', parentCode: '0', name: '新分类', namespace: 'delivery' }
 const child = {
   id: 'child',
   code: 'c',
-  parentId: 'parent',
+  parentCode: 'g',
   name: '新增字典项',
   namespace: 'delivery',
 }
 const response = (items: unknown[]) =>
-  Response.json({ namespace: 'delivery', page: 1, total: items.length, items })
+  Response.json({
+    environmentId: 'lab',
+    namespace: 'delivery',
+    page: 1,
+    total: items.length,
+    items,
+  })
+
+it('手机收起分类后仍可辨认当前字典空间', async () => {
+  stubPhone()
+  directory(() => response([category, child]))
+  expect(await screen.findByRole('button', { name: /交付空间.*新分类/ })).toBeTruthy()
+})
 
 it('空交付空间导入后回读失败保留回执，再次核对只读不重传并定位子项', async () => {
   let writes = 0
@@ -146,6 +155,7 @@ it('空交付空间导入后回读失败保留回执，再次核对只读不重�
       writes++
       return Response.json(
         {
+          environmentId: 'lab',
           namespace: 'delivery',
           imported: 2,
           items: [
@@ -181,6 +191,42 @@ it('空交付空间导入后回读失败保留回执，再次核对只读不重�
   expect([writes, reads]).toEqual([1, 3])
 })
 
+it('交付新建按父编码关联，分别保存取值和第一个扩展字段', async () => {
+  const writes: Record<string, unknown>[] = []
+  directory((request) => {
+    if (request.method === 'POST') {
+      const body = JSON.parse(String(request.body))
+      writes.push(body)
+      return Response.json({ ...body, id: 'reading-id' }, { status: 201 })
+    }
+    return response(
+      writes.length ? [category, child, { ...writes[0], id: 'reading-id' }] : [category, child],
+    )
+  })
+  await screen.findByText(child.name)
+  fireEvent.click(screen.getByRole('button', { name: '新建字典项' }))
+  const drawer = await screen.findByRole('dialog')
+  for (const [key, value] of Object.entries({
+    code: 'reading',
+    name: '交付记录',
+    value: '原始值',
+    extValue1: '扩展说明',
+  })) {
+    fireEvent.change(fieldEl(key, drawer)!, { target: { value } })
+  }
+  fireEvent.click(within(drawer).getByRole('button', { name: '保存' }))
+  await waitFor(() => expect(writes).toHaveLength(1))
+  expect(writes[0]).toMatchObject({
+    namespace: 'delivery',
+    parentCode: category.code,
+    code: 'reading',
+    value: '原始值',
+    extValue1: '扩展说明',
+  })
+  expect(writes[0]).not.toHaveProperty('parentId')
+  expect(await screen.findByText('交付记录')).toBeTruthy()
+})
+
 it('受保护的交付字典项仅更新名称与排序，编码不可改且不回填任何受保护字段', async () => {
   const locked = {
     ...child,
@@ -208,11 +254,6 @@ it('受保护的交付字典项仅更新名称与排序，编码不可改且不�
   await waitFor(() =>
     expect(updates).toEqual([
       {
-        namespace: 'delivery',
-        parentId: 'parent',
-        parentCode: 'parent',
-        type: 'pwd',
-        code: 'c',
         name: '改名',
       },
     ]),

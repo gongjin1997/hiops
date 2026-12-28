@@ -316,7 +316,9 @@ CREATE TRIGGER trg_fail_stackops_e03 BEFORE INSERT ON deploy_template_stack_comm
 
 	// runStackOpsCommand: DB error inside ops.CheckBasicScriptRules (corrupt config_dictionaries) MUST return 500, NOT leak DB error in 422!
 	// First verify script risk rule rejection returns 422 business error.
-	seed(t, f.db, `INSERT INTO config_dictionaries(id,dic_id,namespace,parent_code,code,name,value,ext_value1,order_num) VALUES ('risk',1,'platform','script_risk_patterns','synthetic','禁止样例脚本','^SYNTHETIC$','^SYNTHETIC$',1)`)
+	seed(t, f.db, `INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,order_num)
+VALUES ('risk-root','platform',NULL,'script_risk_patterns','脚本规则','true',1),
+       ('risk','platform','script_risk_patterns','synthetic','禁止样例脚本','^SYNTHETIC$',1)`)
 	run := func() string {
 		raw, _ := json.Marshal(map[string]any{"expectedBinding": f.read(t, newURL)["commandBinding"]})
 		return string(raw)
@@ -327,15 +329,15 @@ CREATE TRIGGER trg_fail_stackops_e03 BEFORE INSERT ON deploy_template_stack_comm
 		t.Fatalf("expected 422 script risk rule rejection, got %d %s", wRisk.Code, wRisk.Body.String())
 	}
 
-	// Now corrupt config_dictionaries schema (missing ext_value1 column) so exec.ReadScriptRules returns a real pq.Error!
+	// Make the dictionary query fail so the caller has to handle a database error.
 	// A database error must not be reported as a script-rule rejection.
 	logBuf.Reset()
-	seed(t, f.db, `ALTER TABLE config_dictionaries DROP COLUMN ext_value1`)
+	seed(t, f.db, `ALTER TABLE config_dictionaries RENAME COLUMN order_num TO broken_order`)
 	wRuleDBErr := send(http.MethodPost, runURL, run(), "pg-stackops-rule-dberr")
 	if wRuleDBErr.Code != http.StatusInternalServerError {
 		t.Fatalf("expected 500 when ReadScriptRules hits PG error, got %d %s", wRuleDBErr.Code, wRuleDBErr.Body.String())
 	}
-	if strings.Contains(wRuleDBErr.Body.String()+logBuf.String(), "ext_value1") || strings.Contains(wRuleDBErr.Body.String()+logBuf.String(), "pq:") {
+	if strings.Contains(wRuleDBErr.Body.String()+logBuf.String(), "order_num") || strings.Contains(wRuleDBErr.Body.String()+logBuf.String(), "pq:") {
 		t.Fatalf("PG error from ReadScriptRules leaked: body=%s log=%s", wRuleDBErr.Body.String(), logBuf.String())
 	}
 	if wRuleDBErr.Header().Get(httpx.RequestIDHeader) != "pg-stackops-rule-dberr" {

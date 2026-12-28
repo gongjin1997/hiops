@@ -11,11 +11,9 @@ const signal = new AbortController().signal
 const row = (i: number, ns: DictSpace = 'platform'): DictItem => ({
   namespace: ns,
   id: ns + i,
-  dicId: i,
   code: 'key' + i,
   name: 'label' + i,
-  parentId: ns === 'delivery' && i > 1 ? 'delivery1' : '0',
-  parentCode: i <= 1 ? '0' : ns === 'delivery' ? 'delivery1' : 'key1',
+  parentCode: i <= 1 ? '0' : 'key1',
 })
 const batch = (from: number, size: number) => Array.from({ length: size }, (_, i) => row(i + from))
 afterEach(() => vi.restoreAllMocks())
@@ -27,6 +25,8 @@ it.each([0, 1, 499, 500, 501, 1000, 1001])(
       const page = Number(opts!.query!.page)
       expect(opts!.query).toEqual({ namespace: s.space, page, limit: 500 })
       return {
+        environmentId: s.env,
+        namespace: s.space,
         items: batch((page - 1) * 500 + 1, Math.min(500, total - (page - 1) * 500)),
         total,
         page,
@@ -43,11 +43,17 @@ it.each([
   { total: 501, items: [], page: 2 },
   { total: 502, items: batch(501, 2), page: 2 },
   { total: 501, items: [row(501, 'delivery')], page: 2 },
-  { total: 501, items: [row(501)], page: 2, projectId: 'other' },
+  { total: 501, items: [row(501)], page: 2, environmentId: 'other' },
 ])('rejects inconsistent page %# without publishing partial rows', async (last) => {
   vi.spyOn(api, 'get')
-    .mockResolvedValueOnce({ items: batch(1, 500), page: 1, total: 501 })
-    .mockResolvedValueOnce(last)
+    .mockResolvedValueOnce({
+      environmentId: s.env,
+      namespace: s.space,
+      items: batch(1, 500),
+      page: 1,
+      total: 501,
+    })
+    .mockResolvedValueOnce({ environmentId: s.env, namespace: s.space, ...last })
   await expect(readSpace(s, signal)).rejects.toThrow()
 })
 it('stops after identity changes', async () => {
@@ -60,17 +66,21 @@ it('stops after identity changes', async () => {
   expect(read).toHaveBeenCalledTimes(1)
 })
 it.each(['platform', 'delivery'] as const)(
-  'distinguishes %s parent codes and ids in arbitrary order',
+  'links %s children to the parent code in arbitrary order',
   (ns) => {
     const parent = row(1, ns),
       child = row(2, ns),
-      sub = { ...row(3, ns), parentCode: child.code, parentId: child.id }
+      sub = { ...row(3, ns), parentCode: child.code }
     const h = hierarchy([sub, child, parent])
     expect(h.roots).toEqual([parent])
     expect(h.children(parent)).toEqual([child])
     expect(h.branch(sub)).toEqual([sub, child, parent])
   },
 )
+it('requires an explicit parent code for roots and children', () => {
+  expect(() => safeItem({ ...row(1), parentCode: '' }, s.space)).toThrow()
+  expect(() => safeItem({ ...row(1), code: '0' }, s.space)).toThrow()
+})
 it.each(['secret', ' password ', 'PWD', 'encrypted'])('redacts protected %s fields', (type) => {
   expect(
     safeItem(
@@ -83,7 +93,6 @@ it.each(['secret', ' password ', 'PWD', 'encrypted'])('redacts protected %s fiel
         remark: 'x',
         description: 'x',
       },
-      s.env,
       s.space,
     ),
   ).toEqual({ ...row(1), type, encrypted: true })
@@ -94,7 +103,6 @@ it.each(['value', 'extValue1', 'extValue2', 'extValue3', 'extValue4', 'descripti
     for (const prefix of ['AESGCM:', 'SM4GCM:']) {
       const result = safeItem(
         { ...row(2), value: 'x', description: 'x', [k]: 'example ' + prefix },
-        s.env,
         s.space,
       )
       expect(result).toEqual({ ...row(2), encrypted: true })
@@ -104,14 +112,15 @@ it.each(['value', 'extValue1', 'extValue2', 'extValue3', 'extValue4', 'descripti
 )
 it('skips hidden content even if the server returns an unknown property', () => {
   const raw = { ...row(3), encrypted: true, value: 'x', extra: 'x' }
-  expect(safeItem(raw, s.env, s.space)).toEqual({ ...row(3), encrypted: true })
+  expect(safeItem(raw, s.space)).toEqual({ ...row(3), encrypted: true })
 })
 it('requires the same row id and code for every imported item', () => {
   const items = batch(1, 2).map(({ id, code }, i) => ({ id, code, row: i + 2 }))
-  const result = { imported: 2, items, namespace: s.space }
+  const result = { imported: 2, items, environmentId: s.env, namespace: s.space }
   const checked = receipt(result, s.env, s.space)
   expect(() => confirmRows(checked, [row(2), row(1)])).not.toThrow()
   expect(() => confirmRows(checked, [row(1), { ...row(2), id: 'wrong' }])).toThrow()
+  expect(() => receipt(result, 'another', s.space)).toThrow()
   expect(() => receipt(result, s.env, 'delivery')).toThrow()
   expect(() => receipt({ ...result, imported: 1 }, s.env, s.space)).toThrow()
   expect(() => receipt({ ...result, items: [items[1], items[1]] }, s.env, s.space)).toThrow()

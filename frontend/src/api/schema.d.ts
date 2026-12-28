@@ -717,24 +717,20 @@ export interface ConfigDictionaryCreateRequest {
   namespace: "platform" | "delivery";
   orderNum?: number;
   parentCode?: string;
-  parentId?: string;
   remark?: string;
   type?: string;
   value?: string;
 }
 
 export interface ConfigDictionaryUpdateRequest {
-  code?: string;
   description?: string;
   extValue1?: string;
   extValue2?: string;
   extValue3?: string;
   extValue4?: string;
   name?: string;
-  namespace?: "platform" | "delivery";
   orderNum?: number;
   parentCode?: string;
-  parentId?: string;
   remark?: string;
   type?: string;
   value?: string;
@@ -1169,6 +1165,27 @@ export interface DeployTemplateVersionCreateRequest {
   parameters?: TemplateParam[];
   steps?: TemplateStep[];
   version: string;
+}
+
+export interface DictionaryImportItem {
+  code: string;
+  id: string;
+  row: number;
+}
+
+export interface DictionaryImportResult {
+  environmentId: string;
+  imported: number;
+  items: DictionaryImportItem[];
+  namespace: "platform" | "delivery";
+}
+
+export interface DictionaryPage {
+  environmentId: string;
+  items: UnifiedDictionaryItem[];
+  namespace: "platform" | "delivery";
+  page: number;
+  total: number;
 }
 
 export interface DictionaryWorkbookUpload {
@@ -4151,7 +4168,6 @@ export interface UnifiedDictionaryItem {
   createdAt: string;
   createdBy?: string;
   description?: string;
-  dicId: number;
   encrypted?: boolean;
   extValue1?: string;
   extValue2?: string;
@@ -4159,10 +4175,9 @@ export interface UnifiedDictionaryItem {
   extValue4?: string;
   id: string;
   name: string;
-  namespace: string;
+  namespace: "platform" | "delivery";
   orderNum?: number;
   parentCode: string;
-  parentId: string;
   remark?: string;
   type?: string;
   updatedAt: string;

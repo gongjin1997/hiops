@@ -181,7 +181,7 @@ func Parse(data []byte, ns string) ([]Row, error) {
 		if r.Namespace != ns {
 			return nil, field(n, "namespace", "空间与当前选择不符")
 		}
-		if r.Code == "" || r.Code == "0" || len(r.Code) > 512 {
+		if r.Code == "" || r.Code == "0" || utf8.RuneCountInString(r.Code) > 512 {
 			return nil, field(n, "code", "字典编码无效")
 		}
 		if r.Name == "" {

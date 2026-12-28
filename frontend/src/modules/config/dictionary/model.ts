@@ -1,30 +1,28 @@
+import type { DictionaryImportItem, DictionaryImportResult } from '@/api/schema'
 import { isApiError } from '@/lib/request/errors'
 import type { DictItem, DictSpace } from '../api'
 import L from './messages.json'
-
-type Scoped = { projectId?: string; environmentId?: string; envId?: string }
-export const belongs = (env: string, value: Scoped) =>
-  !!value &&
-  [value.environmentId, value.projectId, value.envId].every((id) => id === undefined || id === env)
 
 const protectedType = (type?: string) =>
   ['pwd', 'password', 'encrypted', 'secret'].includes(type?.trim().toLowerCase() ?? '')
 const opaque = (v?: string) => !!v && (v.includes('AESGCM:') || v.includes('SM4GCM:'))
 const isId = (v: string) => typeof v === 'string' && !!v.trim() && !opaque(v)
 
-// Redact before the query or mutation result is cached, including responses from a mixed-version server.
-export function safeItem(row: DictItem & Scoped, env: string, ns: DictSpace): DictItem {
+// 只缓存当前空间可显示的字段。
+export function safeItem(row: DictItem, ns: DictSpace): DictItem {
   if (
-    !belongs(env, row) ||
+    !row ||
     row.namespace !== ns ||
     !isId(row.id) ||
     !isId(row.code) ||
+    row.code === '0' ||
+    !isId(row.parentCode) ||
     typeof row.name !== 'string' ||
-    [row.name, row.parentId, row.parentCode, row.type].some(opaque)
+    [row.name, row.type].some(opaque)
   )
     throw new Error(L.invalid)
-  const { id, dicId, namespace, parentId, parentCode, type, code, name, orderNum } = row
-  const head = { id, dicId, namespace, parentId, parentCode, type, code, name, orderNum }
+  const { id, namespace, parentCode, type, code, name, orderNum } = row
+  const head = { id, namespace, parentCode, type, code, name, orderNum }
   const { value, description, extValue1, extValue2, extValue3, extValue4, remark } = row
   if (
     row.encrypted ||
@@ -35,24 +33,20 @@ export function safeItem(row: DictItem & Scoped, env: string, ns: DictSpace): Di
   return { ...head, value, description, extValue1, extValue2, extValue3, extValue4, remark }
 }
 
-export const parentKey = (item: DictItem) =>
-  item.namespace === 'platform' ? item.parentCode : item.parentId
-export const ownKey = (item: DictItem) => (item.namespace === 'platform' ? item.code : item.id)
-
 export function hierarchy(rows: DictItem[]) {
   const byKey = new Map<string, DictItem>()
   const groups = new Map<string, DictItem[]>()
   for (const item of rows) {
-    byKey.set(ownKey(item), item)
-    const key = parentKey(item)
-    if (key === ownKey(item) && key !== '0') continue
+    byKey.set(item.code, item)
+    const key = item.parentCode
+    if (key === item.code) continue
     const children = groups.get(key) ?? []
     children.push(item)
     groups.set(key, children)
   }
   const roots = (groups.get('0') ?? []).sort((a, b) => a.code.localeCompare(b.code))
-  const parent = (row: DictItem) => (parentKey(row) === '0' ? undefined : byKey.get(parentKey(row)))
-  const children = (row: DictItem) => (ownKey(row) === '0' ? [] : (groups.get(ownKey(row)) ?? []))
+  const parent = (row: DictItem) => byKey.get(row.parentCode)
+  const children = (row: DictItem) => groups.get(row.code) ?? []
   const branch = (item?: DictItem) => {
     const path = new Set<DictItem>()
     while (item && !path.has(item)) {
@@ -64,11 +58,10 @@ export function hierarchy(rows: DictItem[]) {
   return { roots, parent, children, branch }
 }
 
-export type Imported = { row: number; id: string; code: string }
-export type Receipt = Scoped & { namespace: DictSpace; imported: number; items: Imported[] }
-export function receipt(result: Receipt, env: string, ns: DictSpace) {
+export type Imported = DictionaryImportItem
+export function receipt(result: DictionaryImportResult, env: string, ns: DictSpace) {
   if (
-    !belongs(env, result) ||
+    result?.environmentId !== env ||
     result.namespace !== ns ||
     !Array.isArray(result.items) ||
     result.imported !== result.items.length ||

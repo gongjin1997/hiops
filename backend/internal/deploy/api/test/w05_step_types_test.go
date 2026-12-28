@@ -742,7 +742,7 @@ spec:
 	}, http.StatusCreated, &riskyTpl)
 
 	writeFixture(t, db, `INSERT INTO config_dictionaries(id,namespace,parent_code,code,name,value,ext_value1,order_num)
-		VALUES('w05-risk-root','platform','0','script_risk_patterns','脚本高危规则','true','true',1),
+		VALUES('w05-risk-root','platform',NULL,'script_risk_patterns','脚本高危规则','true','true',1),
 		      ('w05-risk-rule-1','platform','script_risk_patterns','w05_block_token','禁止高危标记','W05_FORBIDDEN_DANGER_TOKEN','W05_FORBIDDEN_DANGER_TOKEN',10),
 		      ('w05-risk-rule-2','platform','script_risk_patterns','w05_block_copy','禁止复制路径','/srv/w05-src','/srv/w05-src',9)`)
 	targetsBefore = w05CountTable(t, db, `SELECT count(*) FROM ops_job_targets`)

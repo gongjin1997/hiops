@@ -1,5 +1,5 @@
 // 数据字典（页面设计「数据字典」，主从模式）：左栏字典空间（平台、交付）和分类，右栏是选中分类的字典项。
-// 平台空间的分类是 parentCode 为 0 的项，子项用 parentCode 指向分类编码；交付空间的子项用 parentId 指向分类。
+// 平台和交付分别按本空间的父项编码组织，根项的 parentCode 是 0。
 // 高危脚本规则在平台空间的 script_risk_patterns 分类里维护，改动前提示影响范围。地址：config/dictionary?space=&category=
 import { useMemo, useState } from 'react'
 import { useSearchParams } from '@/lib/router'
@@ -8,7 +8,7 @@ import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useListState, localPage } from '@/lib/list'
 import { useAction, errorText } from '@/lib/query/action'
-import { configKeys, dictApi, useDictionary, type DictInput, type DictItem } from '../api'
+import { configKeys, dictApi, useDictionary, type DictItem } from '../api'
 import { useRequiredEnvId } from '@/lib/env'
 import { compact } from '@/lib/utils'
 import { useDeleteConfirm } from '../util'
@@ -182,7 +182,7 @@ function Directory({ scope }: { scope: Access }) {
       width: 160,
       defaultHidden: true,
       render: (_, r) => {
-        const ext = [r.extValue2, r.extValue3, r.extValue4].filter(Boolean)
+        const ext = [r.extValue1, r.extValue2, r.extValue3, r.extValue4].filter(Boolean)
         return ext.length ? <Mono>{ext.join(msg.common.listSep)}</Mono> : msg.common.empty
       },
     },
@@ -280,7 +280,7 @@ function Directory({ scope }: { scope: Access }) {
       <SplitPanel
         side={
           <SideList
-            label={D.categories}
+            label={D.spaces[space]}
             head={
               <Segmented
                 block
@@ -426,9 +426,6 @@ function CategoryModal({
       check(access, undefined, true)
       return dictApi.create(env, {
         namespace: space,
-        parentId: '0',
-        parentCode: '0',
-        type: space === 'delivery' ? 'text' : '',
         code: v.code.trim(),
         name: v.name.trim(),
         description: v.description?.trim() || undefined,
@@ -472,16 +469,18 @@ function CategoryModal({
   )
 }
 
-interface ItemValues {
-  code: string
-  name?: string
-  value?: string
-  description?: string
-  orderNum?: number
-  extValue2?: string
-  extValue3?: string
-  extValue4?: string
-}
+type ItemValues = Pick<
+  DictItem,
+  | 'code'
+  | 'name'
+  | 'value'
+  | 'description'
+  | 'orderNum'
+  | 'extValue1'
+  | 'extValue2'
+  | 'extValue3'
+  | 'extValue4'
+>
 
 function ItemDrawer({
   access,
@@ -504,23 +503,26 @@ function ItemDrawer({
   const save = useAction(
     (v: ItemValues) => {
       check(access, undefined, true)
-      const body: DictInput = {
-        namespace: space,
-        parentId: space === 'delivery' ? category.id : '0',
-        parentCode: space === 'delivery' ? category.id : category.code,
-        type: item?.type ?? (space === 'delivery' ? 'text' : ''),
-        code: item?.code ?? v.code.trim(),
+      const body = {
         name: (v.name ?? '').trim(),
         orderNum: v.orderNum ?? undefined,
         ...(!item?.encrypted && {
           value: v.value ?? '',
           description: v.description ?? '',
+          extValue1: v.extValue1 ?? '',
           extValue2: v.extValue2 ?? '',
           extValue3: v.extValue3 ?? '',
           extValue4: v.extValue4 ?? '',
         }),
       }
-      return item ? dictApi.update(env, item.id, body) : dictApi.create(env, body)
+      return item
+        ? dictApi.update(access, item.id, body)
+        : dictApi.create(env, {
+            ...body,
+            namespace: space,
+            parentCode: category.code,
+            code: v.code.trim(),
+          })
     },
     {
       form,
@@ -555,6 +557,7 @@ function ItemDrawer({
                 value: item.value,
                 description: item.description,
                 orderNum: item.orderNum,
+                extValue1: item.extValue1,
                 extValue2: item.extValue2,
                 extValue3: item.extValue3,
                 extValue4: item.extValue4,
@@ -575,7 +578,7 @@ function ItemDrawer({
           </div>
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Form.Item name="name" label={D.name}>
-              <Input maxLength={512} autoFocus={!!item} />
+              <Input maxLength={255} autoFocus={!!item} />
             </Form.Item>
           </div>
         </div>
@@ -598,7 +601,7 @@ function ItemDrawer({
             </Form.Item>
           </div>
           {!item?.encrypted &&
-            ([2, 3, 4] as const).map((n) => (
+            ([1, 2, 3, 4] as const).map((n) => (
               <div key={n} className="col-span-12 min-w-0 lg:col-span-6">
                 <Form.Item name={`extValue${n}`} label={D.ext(n)}>
                   <Input />

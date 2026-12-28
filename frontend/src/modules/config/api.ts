@@ -3,6 +3,9 @@ import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
+  ConfigDictionaryCreateRequest,
+  ConfigDictionaryUpdateRequest,
+  UnifiedDictionaryItem,
   ConfigItem,
   ConfigItemBatchRequest,
   ConfigItemBatchResult,
@@ -144,45 +147,11 @@ export const masterDataApi = {
 
 // ---------- 数据字典 ----------
 
-export type DictSpace = 'platform' | 'delivery'
-
-export interface DictItem {
-  encrypted?: boolean
-  id: string
-  dicId: number
-  namespace: DictSpace
-  parentId: string
-  parentCode: string
-  type?: string
-  code: string
-  name: string
-  value?: string
-  orderNum?: number
-  description?: string
-  extValue1?: string
-  extValue2?: string
-  extValue3?: string
-  extValue4?: string
-  remark?: string
-  updatedBy?: string
-  updatedAt?: string
-}
-
-export interface DictInput {
-  namespace?: DictSpace
-  parentId: string
-  parentCode: string
-  type: string
-  code: string
-  name: string
-  value?: string
-  orderNum?: number
-  description?: string
-  extValue1?: string
-  extValue2?: string
-  extValue3?: string
-  extValue4?: string
-}
+export type DictSpace = ConfigDictionaryCreateRequest['namespace']
+export type DictItem = Omit<
+  UnifiedDictionaryItem,
+  'createdAt' | 'createdBy' | 'updatedAt' | 'updatedBy'
+>
 
 export function useDictionary(s: Access) {
   return useQuery({
@@ -196,13 +165,13 @@ export function useDictionary(s: Access) {
 }
 
 export const dictApi = {
-  create: (env: string, body: DictInput) =>
+  create: (env: string, body: ConfigDictionaryCreateRequest) =>
     api
-      .post<DictItem>(envApi(env, '/dictionaries'), body)
-      .then((row) => safeItem(row, env, body.namespace ?? row.namespace)),
-  update: (env: string, id: string, body: DictInput) =>
+      .post<UnifiedDictionaryItem>(envApi(env, '/dictionaries'), body)
+      .then((row) => safeItem(row, body.namespace)),
+  update: ({ env, space }: Access, id: string, body: ConfigDictionaryUpdateRequest) =>
     api
-      .put<DictItem>(envApi(env, `/dictionaries/${enc(id)}`), body)
-      .then((row) => safeItem(row, env, body.namespace ?? row.namespace)),
+      .put<UnifiedDictionaryItem>(envApi(env, `/dictionaries/${enc(id)}`), body)
+      .then((row) => safeItem(row, space)),
   remove: (env: string, id: string) => api.delete<unknown>(envApi(env, `/dictionaries/${enc(id)}`)),
 }
