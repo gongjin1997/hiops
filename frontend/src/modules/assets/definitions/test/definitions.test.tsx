@@ -44,29 +44,37 @@ describe('动态分组', () => {
       { field: 'topologyNode', op: 'equals', value: 'l' },
       { field: 'label', op: 'notEquals', key: 'env', value: 'dev' },
     ],
-    matchedHostIds: ['one', 'two'],
+    matchedCount: 2,
   }
   const at = (perms: string[], routes = {}) =>
-    mount('groups', perms, { '/cmdb/dynamic-groups': list([group]), ...routes })
+    mount('groups', perms, {
+      '/cmdb/dynamic-groups': list([group]),
+      '/cmdb/dynamic-groups/g1/members': list(hosts.filter((h) => ['one', 'two'].includes(h.id))),
+      ...routes,
+    })
 
   it('条件写成一句话，节点写名称不写编号；点名称看命中的主机', async () => {
-    at(READ)
+    const { reads } = at(READ)
     const r = await row('核心库')
     expect(r.getByText(/业务节点 是 .*模块/)).toBeTruthy()
     expect(r.getByText('标签 env 不是 dev')).toBeTruthy()
     expect(r.getByText(G.matched(2))).toBeTruthy()
     expect(screen.queryByRole('button', { name: G.add })).toBeNull()
+    expect(reads('/hosts')).toBe(0)
+    expect(reads('/cmdb/dynamic-groups/g1/members')).toBe(0)
     fireEvent.click(r.getByRole('button', { name: '核心库' }))
     const drawer = await dialog(G.hostsTitle('核心库'))
     expect((await drawer.findByRole('link', { name: 'host-one' })).getAttribute('href')).toBe(
       '/console/env/lab/assets/hosts/one',
     )
     expect(drawer.queryByText('host-free')).toBeNull()
+    expect(reads('/cmdb/dynamic-groups/g1/members')).toBe(1)
+    expect(reads('/hosts')).toBe(0)
   })
 
   it('填条件时随时看到会圈定哪些主机；条件没填完不查也不能保存', async () => {
     const { writes } = at(WRITE, {
-      'POST /cmdb/dynamic-groups/preview': { hostIds: ['free'], total: 1 },
+      'POST /cmdb/dynamic-groups/preview': list(hosts.filter((h) => h.id === 'free')),
       'POST /cmdb/dynamic-groups': group,
     })
     await row('核心库')
@@ -95,7 +103,7 @@ describe('动态分组', () => {
   })
 
   it('换字段以后原来的值清掉，有固定取值的从列表里选', async () => {
-    at(WRITE, { 'POST /cmdb/dynamic-groups/preview': { hostIds: [], total: 0 } })
+    at(WRITE, { 'POST /cmdb/dynamic-groups/preview': list([]) })
     fireEvent.click((await row('核心库')).getByRole('button', { name: G.edit }))
     const form = await dialog(G.editTitle)
     const first = within(

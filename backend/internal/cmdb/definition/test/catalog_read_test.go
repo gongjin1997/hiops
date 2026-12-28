@@ -336,37 +336,16 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		t.Fatalf("expected 2 hosts in envB, got %d err=%v", envBHostCount, err)
 	}
 
-	readGroups := func(env string) map[string]map[string]any {
+	matchedOf := func(env, id string) []string {
 		t.Helper()
-		var resp struct {
-			Items []map[string]any `json:"items"`
+		var res definition.CMDBGroupMembers
+		h.API(http.MethodGet, definitionURL(env, "dynamic-groups")+"/"+id+"/members", nil, http.StatusOK, &res)
+		if res.Items == nil || res.Total != len(res.Items) {
+			t.Fatalf("group %s has an incomplete result", id)
 		}
-		h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", env), nil, http.StatusOK, &resp)
-		byID := map[string]map[string]any{}
-		for _, item := range resp.Items {
-			id, _ := item["id"].(string)
-			byID[id] = item
-		}
-		return byID
-	}
-
-	matchedOf := func(groups map[string]map[string]any, id string) []string {
-		t.Helper()
-		item := groups[id]
-		if item == nil {
-			t.Fatalf("dynamic group %s missing in response", id)
-		}
-		rawList, ok := item["matchedHosts"].([]any)
-		if !ok {
-			t.Fatalf("dynamic group %s matchedHosts is not an array: %#v", id, item["matchedHosts"])
-		}
-		out := make([]string, 0, len(rawList))
-		for _, v := range rawList {
-			s, ok := v.(string)
-			if !ok {
-				t.Fatalf("dynamic group %s matchedHosts contains non-string: %#v", id, v)
-			}
-			out = append(out, s)
+		out := make([]string, len(res.Items))
+		for i, m := range res.Items {
+			out[i] = m.HostName
 		}
 		return out
 	}
@@ -378,19 +357,18 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		}
 	}
 
-	groupsA := readGroups(envA)
-	groupsB := readGroups(envB)
+	h.API(http.MethodGet, definitionURL(envB, "dynamic-groups")+"/"+gWeb+"/members", nil, http.StatusNotFound, nil)
 
-	assertEqual("unenrolled active/planned/maintenance hosts (case-insensitive)", matchedOf(groupsA, gWeb), []string{"web82-auto", "web82-maint", "web82-one"})
-	assertEqual("offline+disabled ledger hosts only (no orphan node_agents)", matchedOf(groupsA, gPool), []string{"pool82-disabled", "pool82-offline"})
-	assertEqual("retired hosts excluded while active transition host still included", matchedOf(groupsA, gRet), []string{"ret82-transition"})
-	assertEqual("cross-env host excluded from envA", matchedOf(groupsA, gCross), []string{})
-	assertEqual("same-name host isolated to envA (count 1)", matchedOf(groupsA, gSharedA), []string{"dup82-shared"})
-	assertEqual("same-name host isolated to envB (count 1)", matchedOf(groupsB, gSharedB), []string{"dup82-shared"})
-	assertEqual("foreign appid host excluded in shared schema", matchedOf(groupsA, gForeign), []string{})
-	assertEqual("same-name retired+active keeps active only", matchedOf(groupsA, gSameRetAct), []string{"same82-ret-act"})
-	assertEqual("same-name two active ledger rows keep count parity", matchedOf(groupsA, gSameTwoAct), []string{"same82-two-active", "same82-two-active"})
-	assertEqual("address matches host_innerip", matchedOf(groupsA, gAddr), []string{"web82-one"})
+	assertEqual("unenrolled active/planned/maintenance hosts (case-insensitive)", matchedOf(envA, gWeb), []string{"web82-auto", "web82-maint", "web82-one"})
+	assertEqual("offline+disabled ledger hosts only (no orphan node_agents)", matchedOf(envA, gPool), []string{"pool82-disabled", "pool82-offline"})
+	assertEqual("retired hosts excluded while active transition host still included", matchedOf(envA, gRet), []string{"ret82-transition"})
+	assertEqual("cross-env host excluded from envA", matchedOf(envA, gCross), []string{})
+	assertEqual("same-name host isolated to envA (count 1)", matchedOf(envA, gSharedA), []string{"dup82-shared"})
+	assertEqual("same-name host isolated to envB (count 1)", matchedOf(envB, gSharedB), []string{"dup82-shared"})
+	assertEqual("foreign appid host excluded in shared schema", matchedOf(envA, gForeign), []string{})
+	assertEqual("same-name retired+active keeps active only", matchedOf(envA, gSameRetAct), []string{"same82-ret-act"})
+	assertEqual("same-name two active ledger rows keep count parity", matchedOf(envA, gSameTwoAct), []string{"same82-two-active", "same82-two-active"})
+	assertEqual("address matches host_innerip", matchedOf(envA, gAddr), []string{"web82-one"})
 
 	// Exact parity with GET /api/v1/environments/{envA}/hosts filtered by lifecycleStatus != "retired".
 	var hostList struct {
@@ -420,7 +398,7 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		}
 		return strings.Compare(a, b)
 	})
-	assertEqual("empty conditions match exact non-retired host ledger set from GET /hosts", matchedOf(groupsA, gAll), expectedActive)
+	assertEqual("empty conditions match exact non-retired host ledger set from GET /hosts", matchedOf(envA, gAll), expectedActive)
 
 	// Confirm unenrolled matched hosts are NOT enrolled in /nodes (execution eligibility untouched).
 	var nodeList struct {
@@ -447,19 +425,16 @@ func TestCMDBV1DynamicGroupsHostLedgerPostgres(t *testing.T) {
 		"reason": "跨环境B退役校验",
 	}, http.StatusOK, nil)
 
-	groupsAAfterB := readGroups(envA)
-	groupsBAfterB := readGroups(envB)
-	assertEqual("envA drops newly retired ret82-transition", matchedOf(groupsAAfterB, gRet), []string{})
-	assertEqual("envA retains its own dup82-shared after envB retires same name", matchedOf(groupsAAfterB, gSharedA), []string{"dup82-shared"})
-	assertEqual("envB drops its retired dup82-shared", matchedOf(groupsBAfterB, gSharedB), []string{})
+	assertEqual("envA drops newly retired ret82-transition", matchedOf(envA, gRet), []string{})
+	assertEqual("envA retains its own dup82-shared after envB retires same name", matchedOf(envA, gSharedA), []string{"dup82-shared"})
+	assertEqual("envB drops its retired dup82-shared", matchedOf(envB, gSharedB), []string{})
 
 	// (c) Retire dup82-shared in envA too -> envA now returns empty.
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/hosts/%s/lifecycle", envA, envASharedID), map[string]any{
 		"revision": 1, "status": "retired",
 		"reason": "跨环境A退役校验",
 	}, http.StatusOK, nil)
-	groupsAAfterA := readGroups(envA)
-	assertEqual("envA drops its retired dup82-shared", matchedOf(groupsAAfterA, gSharedA), []string{})
+	assertEqual("envA drops its retired dup82-shared", matchedOf(envA, gSharedA), []string{})
 }
 
 func TestCMDBV1DynamicGroupsLargeLedgerPostgres(t *testing.T) {
@@ -497,6 +472,11 @@ FROM generate_series(1, 10000) i ORDER BY i`, envID); err != nil {
 	gLatest := createGroup("最新边界行", "window-10000")
 	gOldest := createGroup("最旧截断行", "window-00001")
 	gPrefix := createGroup("全窗口前缀", "window-")
+	var preview definition.CMDBGroupMembers
+	h.API(http.MethodPost, prefix+"/cmdb/dynamic-groups/preview", definitionDoc{"conditions": []any{}}, 200, &preview)
+	if preview.Total != 10000 || len(preview.Items) != 20 || preview.Items[0].HostName != "window-00001" {
+		t.Fatalf("preview %d of %d", len(preview.Items), preview.Total)
+	}
 
 	assertWindowParity := func(label string, wantLatest, wantOldest int) {
 		t.Helper()
@@ -528,22 +508,21 @@ FROM generate_series(1, 10000) i ORDER BY i`, envID); err != nil {
 			t.Fatalf("%s: GET /hosts latest=%d (want %d), oldest=%d (want %d)", label, hostsLatest, wantLatest, hostsOldest, wantOldest)
 		}
 
-		var groupList struct {
-			Items []struct {
-				ID           string   `json:"id"`
-				MatchedHosts []string `json:"matchedHosts"`
-			} `json:"items"`
+		path := prefix + "/cmdb/dynamic-groups"
+		var groups definition.CMDBDynamicGroupList
+		h.API(http.MethodGet, path, nil, 200, &groups)
+		byID := map[string]int{}
+		for _, g := range groups.Items {
+			byID[g.ID] = g.MatchedCount
 		}
-		h.API(http.MethodGet, prefix+"/cmdb/dynamic-groups", nil, http.StatusOK, &groupList)
-		byID := map[string][]string{}
-		for _, g := range groupList.Items {
-			byID[g.ID] = g.MatchedHosts
+		if byID[gLatest] != wantLatest || byID[gOldest] != wantOldest || byID[gPrefix] != len(activeHosts) {
+			t.Fatalf("%s: incorrect group counts %v", label, byID)
 		}
-		if len(byID[gLatest]) != wantLatest {
-			t.Fatalf("%s: dynamic-groups latest matched=%v, want len %d (GET /hosts=%d)", label, byID[gLatest], wantLatest, hostsLatest)
-		}
-		if len(byID[gOldest]) != wantOldest {
-			t.Fatalf("%s: dynamic-groups oldest matched=%v, want len %d (GET /hosts=%d)", label, byID[gOldest], wantOldest, hostsOldest)
+		var members definition.CMDBGroupMembers
+		h.API(http.MethodGet, path+"/"+gPrefix+"/members", nil, 200, &members)
+		names := make([]string, len(members.Items))
+		for i, m := range members.Items {
+			names[i] = m.HostName
 		}
 		slices.SortFunc(activeHosts, func(a, b string) int {
 			if c := strings.Compare(strings.ToLower(a), strings.ToLower(b)); c != 0 {
@@ -551,8 +530,8 @@ FROM generate_series(1, 10000) i ORDER BY i`, envID); err != nil {
 			}
 			return strings.Compare(a, b)
 		})
-		if !slices.Equal(byID[gPrefix], activeHosts) {
-			t.Fatalf("%s: dynamic-groups prefix matched %d hosts != GET /hosts active %d hosts", label, len(byID[gPrefix]), len(activeHosts))
+		if !slices.Equal(names, activeHosts) || members.Total != len(names) {
+			t.Fatalf("%s: group has %d members, want %d", label, len(names), len(activeHosts))
 		}
 	}
 

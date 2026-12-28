@@ -121,7 +121,7 @@ func (a API) export(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	views, at, err := loadViews(r.Context(), scope.DB, scope, ids, true)
+	views, at, err := loadViews(r.Context(), scope.DB, scope, ids)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

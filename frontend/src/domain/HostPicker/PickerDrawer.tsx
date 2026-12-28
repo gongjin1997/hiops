@@ -1,7 +1,6 @@
 // 选择主机的抽屉（页面设计「主机资产」）：按名称、通道、业务节点、动态分组筛选，筛出来的可以一次全选；
 // 也可以粘贴一串 IP。选择跨页、跨筛选保留。已退役的主机不能选。
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import { ClipboardList } from 'lucide-react'
 import { msg } from '@/i18n'
 import {
@@ -16,8 +15,7 @@ import {
   SearchInput,
   Textarea,
 } from '@/kit'
-import { groupListQuery } from '@/lib/query/hosts'
-import { itemsOf } from '@/lib/request/client'
+import { useDynamicGroups, useGroupMembers } from '@/lib/query/hosts'
 import { ChannelTags } from './ChannelTags'
 import {
   hasAgent,
@@ -72,13 +70,14 @@ export function PickerDrawer({
     ambiguous: string[]
   }>()
   // 分组读不到不妨碍选主机，只是少一个筛选
-  const groups = useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d) })
+  const groups = useDynamicGroups(env)
   const nodes = useMemo(
     () => [...new Set(hosts.map((h) => h.topologyNodeName ?? '').filter(Boolean))].sort(),
     [hosts],
   )
 
   const { q, channel, group, node } = filters
+  const members = useGroupMembers(env, group)
   const narrowed = !!(q.trim() || channel || group || node)
   const filter = (next: Partial<Filters>) => {
     setFilters((cur) => ({ ...cur, ...next }))
@@ -106,7 +105,7 @@ export function PickerDrawer({
 
   const matched = useMemo(() => {
     const terms = splitHostList(q.toLowerCase())
-    const inGroup = group && new Set(groups.data?.find((g) => g.id === group)?.matchedHostIds)
+    const inGroup = group && new Set(members.data?.map((h) => h.id))
     return hosts.filter((h) => {
       if (channel && h.channelType !== channel) return false
       if (node && h.topologyNodeName !== node) return false
@@ -115,7 +114,7 @@ export function PickerDrawer({
       const name = h.hostName.toLowerCase()
       return terms.some((t) => name.includes(t) || h.address.includes(t))
     })
-  }, [hosts, q, channel, group, node, groups.data])
+  }, [hosts, q, channel, group, node, members.data])
 
   const picked = new Set(selected)
   const add = (keys: string[]) => setSelected((cur) => [...new Set([...cur, ...keys])])
@@ -318,7 +317,7 @@ export function PickerDrawer({
           columns={columns}
           rowKey={(h) => h.id}
           data={rows}
-          query={query}
+          query={group && (members.isLoading || members.error) ? members : query}
           total={matched.length}
           page={page}
           pageSize={pageSize}

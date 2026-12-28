@@ -100,7 +100,7 @@ func checkDefinitionContracts(t *testing.T, specs []httpx.RouteSpec, doc openapi
 				t.Fatal("host list contract")
 			}
 		} else {
-			if props["conditions"] == nil || result["conditions"] == nil || result["matchedHostIds"] == nil {
+			if props["conditions"] == nil || result["conditions"] == nil || result["matchedCount"] == nil || result["matchedHostIds"] != nil || result["matchedHosts"] != nil {
 				t.Fatal("match field contract")
 			}
 		}

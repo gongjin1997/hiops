@@ -1,6 +1,8 @@
 // 动态分组（页面设计「动态分组」，列表模式）：按条件圈定主机，成员每次现算。
 import { useMemo, useState } from 'react'
 import { Plus } from 'lucide-react'
+import type { HostTarget } from '@/api/schema'
+import { useDynamicGroups, useGroupMembers } from '@/lib/query/hosts'
 import { ChannelTags } from '@/domain/HostPicker/ChannelTags'
 import { msg } from '@/i18n'
 import {
@@ -29,9 +31,6 @@ import {
   assetKeys,
   deleteDynamicGroup,
   type DynamicGroup,
-  type Host,
-  useDynamicGroups,
-  useHosts,
   useMasterData,
   useTopology,
 } from '../api'
@@ -57,7 +56,6 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
   const [editing, setEditing] = useState<DynamicGroup | 'new'>()
   const [viewing, setViewing] = useState<DynamicGroup>()
   const query = useDynamicGroups(env)
-  const hosts = useHosts(env)
   const master = useMasterData(env)
   const topology = useTopology(env)
   const choices = useMemo(
@@ -113,7 +111,7 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
       title: G.cols.matched,
       width: 104,
       align: 'right',
-      render: (_, r) => G.matched(r.matchedHostIds.length),
+      render: (_, r) => G.matched(r.matchedCount),
     },
     {
       key: 'description',
@@ -190,7 +188,6 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
         <GroupEditor
           env={env}
           record={editing === 'new' ? undefined : editing}
-          hosts={hosts.data ?? []}
           choices={choices}
           onClose={() => setEditing(undefined)}
         />
@@ -209,14 +206,24 @@ function MatchedHosts({
   group: DynamicGroup
   onClose: () => void
 }) {
-  const hosts = useHosts(env)
-  const matched = new Set(group.matchedHostIds)
+  const hosts = useGroupMembers(env, group.id)
+  const [page, setPage] = useState(1)
+  const [pageSize, setPageSize] = useState(20)
+  const total = hosts.data?.length ?? 0
+  const current = Math.min(page, Math.max(1, Math.ceil(total / pageSize)))
   const C = msg.assets.hosts.cols
   return (
     <Drawer open size={720} title={G.hostsTitle(group.name)} onClose={onClose}>
-      <DataTable<Host>
+      <DataTable<HostTarget>
         variant="inset"
-        noFoot
+        total={total}
+        page={current}
+        pageSize={pageSize}
+        noFoot={total <= 20 && pageSize === 20}
+        onPageChange={(p, size) => {
+          setPage(p)
+          setPageSize(size)
+        }}
         rowKey={(r) => r.id}
         columns={[
           {
@@ -235,7 +242,7 @@ function MatchedHosts({
           },
           { key: 'ch', title: C.channel, width: 176, render: (_, r) => <ChannelTags host={r} /> },
         ]}
-        data={hosts.data?.filter((h) => matched.has(h.id))}
+        data={hosts.data?.slice((current - 1) * pageSize, current * pageSize)}
         query={hosts}
         empty={{ title: G.previewEmpty }}
       />

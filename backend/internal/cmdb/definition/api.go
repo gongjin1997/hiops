@@ -36,9 +36,10 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodDelete, "/cmdb/processes/{id}", asset, "删除进程定义", a.deleteProcess, nil, nil)
 	a.Exports(m, envapi.SheetRoutes{Path: "/cmdb/processes", Label: "进程", Read: read, Write: asset, Export: a.exportProcesses, Template: a.processTemplate, Import: a.importProcesses})
 
-	a.Handle(m, http.MethodGet, "/cmdb/dynamic-groups", read, "查询环境动态分组及匹配主机", a.listGroups, nil, CMDBDynamicGroupList{})
+	a.Handle(m, http.MethodGet, "/cmdb/dynamic-groups", read, "查询环境动态分组及命中台数", a.listGroups, nil, CMDBDynamicGroupList{})
+	a.Handle(m, http.MethodGet, "/cmdb/dynamic-groups/{id}/members", read, "查询指定动态分组当前命中的主机", a.groupTargets, nil, CMDBGroupMembers{})
 	a.Handle(m, http.MethodPost, "/cmdb/dynamic-groups", model, "新建环境动态分组", a.saveGroup, CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{})
-	a.Handle(m, http.MethodPost, "/cmdb/dynamic-groups/preview", read, "预览动态分组条件会匹配哪些主机", a.previewGroup, CMDBDynamicGroupPreviewRequest{}, CMDBDynamicGroupPreview{})
+	a.Handle(m, http.MethodPost, "/cmdb/dynamic-groups/preview", read, "预览动态分组命中总数和前 20 台主机", a.groupTargets, CMDBDynamicGroupPreviewRequest{}, CMDBGroupMembers{})
 	a.Handle(m, http.MethodPut, "/cmdb/dynamic-groups/{id}", model, "更新环境动态分组", a.saveGroup, CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{})
 	a.Handle(m, http.MethodDelete, "/cmdb/dynamic-groups/{id}", model, "删除环境动态分组", a.deleteGroup, nil, nil)
 }
@@ -46,7 +47,7 @@ func (a API) Register(m *http.ServeMux) {
 func init() {
 	c := envapi.NewContract("cmdb_definitions_v1", CMDBModelRequest{}, CMDBModelResult{}, CMDBModelList{},
 		CMDBProcessRequest{}, CMDBProcessResult{}, CMDBProcessList{},
-		CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{}, CMDBDynamicGroupList{}, CMDBDynamicGroupPreviewRequest{}, CMDBDynamicGroupPreview{})
+		CMDBDynamicGroupRequest{}, CMDBDynamicGroupResult{}, CMDBDynamicGroupList{}, CMDBDynamicGroupPreviewRequest{}, CMDBGroupMembers{})
 	for _, name := range []string{"CMDBModel", "CMDBProcess", "CMDBDynamicGroup"} {
 		request, _ := c.Schema(name + "Request")
 		request["additionalProperties"] = false

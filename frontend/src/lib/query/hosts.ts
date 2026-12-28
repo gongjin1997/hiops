@@ -1,8 +1,8 @@
-// 本环境的主机和动态分组各只有这一份查询：资产管理、主机选择器、部署参数共用同一个查询键和缓存，
-// 缓存里放的都是接口原样返回的结果。
-import type { CMDBDynamicGroupResult } from '@/api/schema'
+// 主机、动态分组和选中分组的成员各用一份缓存。
+import { useQuery } from '@tanstack/react-query'
+import type { CMDBDynamicGroupList, CMDBGroupMembers } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { api } from '@/lib/request/client'
+import { api, enc, itemsOf } from '@/lib/request/client'
 
 export const hostListKey = (env: string) => [env, 'assets', 'hosts'] as const
 
@@ -17,12 +17,25 @@ export function hostListQuery<T>(env: string) {
 
 export const groupListKey = (env: string) => [env, 'assets', 'dynamic-groups'] as const
 
-/** 每个分组带着现在命中的主机，主机一变就跟着变。 */
-export const groupListQuery = (env: string) => ({
-  queryKey: groupListKey(env),
-  queryFn: ({ signal }: { signal: AbortSignal }) =>
-    api.get<{ items: CMDBDynamicGroupResult[] | null }>(envApi(env, '/cmdb/dynamic-groups'), {
-      signal,
-    }),
-  staleTime: 15_000,
-})
+export const useDynamicGroups = (env: string) =>
+  useQuery({
+    queryKey: groupListKey(env),
+    queryFn: ({ signal }) =>
+      api.get<CMDBDynamicGroupList>(envApi(env, '/cmdb/dynamic-groups'), { signal }),
+    select: (d) => itemsOf(d),
+    staleTime: 15_000,
+    retry: false,
+  })
+
+/** 仅展开选中的分组，切换期间不复用上一组的主机。 */
+export const useGroupMembers = (env: string, id?: string) =>
+  useQuery({
+    queryKey: [...groupListKey(env), id, 'members'],
+    enabled: !!id,
+    queryFn: ({ signal }) =>
+      api.get<CMDBGroupMembers>(envApi(env, `/cmdb/dynamic-groups/${enc(id ?? '')}/members`), {
+        signal,
+      }),
+    select: (d) => d.items,
+    retry: false,
+  })

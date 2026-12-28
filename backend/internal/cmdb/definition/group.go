@@ -1,7 +1,6 @@
 package definition
 
 import (
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -38,13 +37,12 @@ type CMDBDynamicGroupRequest struct {
 	Description string               `json:"description" label:"说明"`
 }
 
-// CMDBDynamicGroupResult 是一个动态分组和它现在匹配到的主机。
+// CMDBDynamicGroupResult 只含分组定义和当前命中台数。
 type CMDBDynamicGroupResult struct {
-	Name           string               `json:"name" label:"分组名称"`
-	Conditions     []CMDBGroupCondition `json:"conditions" label:"条件" desc:"要同时满足，空数组表示全部有效主机"`
-	Description    string               `json:"description" label:"说明"`
-	MatchedHostIDs []string             `json:"matchedHostIds" label:"匹配到的主机编号" desc:"不含已退役的，按主机名排序"`
-	MatchedHosts   []string             `json:"matchedHosts" label:"匹配到的主机名" desc:"顺序和主机编号一致"`
+	Name         string               `json:"name" label:"分组名称"`
+	Conditions   []CMDBGroupCondition `json:"conditions" label:"条件" desc:"要同时满足，空数组表示全部有效主机"`
+	Description  string               `json:"description" label:"说明"`
+	MatchedCount int                  `json:"matchedCount" label:"命中台数" desc:"当前匹配且未退役的主机数"`
 	catalog.Meta
 }
 
@@ -59,10 +57,10 @@ type CMDBDynamicGroupPreviewRequest struct {
 	Conditions []CMDBGroupCondition `json:"conditions" label:"条件" desc:"最多 10 个，要同时满足" required:"true"`
 }
 
-// CMDBDynamicGroupPreview 是这些条件现在会匹配到的主机。
-type CMDBDynamicGroupPreview struct {
-	Total   int      `json:"total" label:"台数"`
-	HostIDs []string `json:"hostIds" label:"主机编号" desc:"不含已退役的，按主机名排序"`
+// CMDBGroupMembers 按主机名排序，预览只取前 20 台。
+type CMDBGroupMembers struct {
+	Total int               `json:"total" label:"命中总数" required:"true"`
+	Items []host.HostTarget `json:"items" label:"命中的主机" required:"true"`
 }
 
 type storedGroup struct {
@@ -70,52 +68,38 @@ type storedGroup struct {
 	catalog.Meta
 }
 
-// field 取出主机上用来比较的内容。texts 参加全部比较，refs 是编号，只参加相等比较：
-// 编号是随机的，按“包含”比会碰巧对上。
-type field func(h host.HostAssetView, key string) (texts, refs []string)
-
-var fields = map[string]field{
-	"hostName": func(h host.HostAssetView, _ string) (texts, refs []string) {
-		return []string{h.HostName}, []string{h.ID}
-	},
-	"address": func(h host.HostAssetView, _ string) (texts, refs []string) {
-		return []string{h.Address}, nil
-	},
-	"region": func(h host.HostAssetView, _ string) (texts, refs []string) {
-		return []string{h.RegionName, h.RegionCode}, []string{h.RegionID}
-	},
-	"securityZone": func(h host.HostAssetView, _ string) (texts, refs []string) {
-		return []string{h.SecurityZoneName}, []string{h.SecurityZoneID}
-	},
-	"lifecycleStatus": func(h host.HostAssetView, _ string) (texts, refs []string) {
-		return []string{h.LifecycleStatus}, nil
-	},
-	"channelType": func(h host.HostAssetView, _ string) (texts, refs []string) {
-		return []string{h.ChannelType}, nil
-	},
-	"label": func(h host.HostAssetView, key string) (texts, refs []string) {
-		if value, ok := h.Labels[key]; ok {
-			return []string{value}, nil
-		}
-		return nil, nil
-	},
+// 一个字段最多有两个可搜索的值。内部编号只参与精确匹配。
+var fields = map[string]func(*host.HostAssetView) (value, alias, id string){
+	"hostName":        func(h *host.HostAssetView) (string, string, string) { return h.HostName, "", h.ID },
+	"address":         func(h *host.HostAssetView) (string, string, string) { return h.Address, "", "" },
+	"region":          func(h *host.HostAssetView) (string, string, string) { return h.RegionName, h.RegionCode, h.RegionID },
+	"securityZone":    func(h *host.HostAssetView) (string, string, string) { return h.SecurityZoneName, "", h.SecurityZoneID },
+	"lifecycleStatus": func(h *host.HostAssetView) (string, string, string) { return h.LifecycleStatus, "", "" },
+	"channelType":     func(h *host.HostAssetView) (string, string, string) { return h.ChannelType, "", "" },
 }
 
-func (c CMDBGroupCondition) holds(h host.HostAssetView, nodes topology.Directory) bool {
+func (c CMDBGroupCondition) holds(h *host.HostAssetView, nodes topology.Directory) bool {
 	if c.Field == "topologyNode" {
 		in := nodes.InBranch(h.TopologyNodeID, c.Value)
 		return c.Op == "equals" && in || c.Op == "notEquals" && !in
 	}
-	read := fields[c.Field]
-	if read == nil {
+	var text, alias, id string
+	if c.Field == "label" {
+		var ok bool
+		text, ok = h.Labels[c.Key]
+		if !ok {
+			return c.Op == "notEquals"
+		}
+	} else if read := fields[c.Field]; read != nil {
+		text, alias, id = read(h)
+	} else {
 		return false
 	}
-	texts, refs := read(h, c.Key)
-	value := strings.ToLower(c.Value)
 	if c.Op == "contains" {
-		return slices.ContainsFunc(texts, func(text string) bool { return strings.Contains(strings.ToLower(text), value) })
+		value := strings.ToLower(c.Value)
+		return strings.Contains(strings.ToLower(text), value) || alias != "" && strings.Contains(strings.ToLower(alias), value)
 	}
-	equal := slices.Contains(refs, c.Value) && c.Value != "" || slices.ContainsFunc(texts, func(text string) bool { return strings.ToLower(text) == value })
+	equal := strings.EqualFold(text, c.Value) || alias != "" && strings.EqualFold(alias, c.Value) || id != "" && id == c.Value
 	return c.Op == "equals" && equal || c.Op == "notEquals" && !equal
 }
 
@@ -127,12 +111,6 @@ type members struct {
 
 func loadMembers(ctx context.Context, q catalog.Reader, scope envapi.Scope) (m members, err error) {
 	m.hosts, m.nodes, err = host.ForGroups(ctx, q, scope)
-	m.hosts = slices.DeleteFunc(m.hosts, func(h host.HostAssetView) bool {
-		return h.HostName == "" || h.LifecycleStatus == catalog.HostLifecycleRetired
-	})
-	slices.SortFunc(m.hosts, func(a, b host.HostAssetView) int {
-		return cmp.Or(strings.Compare(strings.ToLower(a.HostName), strings.ToLower(b.HostName)), strings.Compare(a.ID, b.ID))
-	})
 	return m, err
 }
 
@@ -152,19 +130,27 @@ func (m members) checkNodes(conditions []CMDBGroupCondition) (invalid httpx.Fiel
 	return invalid
 }
 
-func (m members) match(conditions []CMDBGroupCondition) (ids, names []string) {
-	ids, names = []string{}, []string{}
-	for _, h := range m.hosts {
-		if !slices.ContainsFunc(conditions, func(c CMDBGroupCondition) bool { return !c.holds(h, m.nodes) }) {
-			ids, names = append(ids, h.ID), append(names, h.HostName)
+// 只计数时不分配成员列表。展开部署规划时也只保留实际要用的主机名。
+func (m members) match(conditions []CMDBGroupCondition, visit func(host.HostTarget)) int {
+	if len(conditions) == 0 && visit == nil {
+		return len(m.hosts)
+	}
+	total := 0
+	for i := range m.hosts {
+		h := &m.hosts[i]
+		if slices.ContainsFunc(conditions, func(c CMDBGroupCondition) bool { return !c.holds(h, m.nodes) }) {
+			continue
+		}
+		total++
+		if visit != nil {
+			visit(h.HostTarget)
 		}
 	}
-	return ids, names
+	return total
 }
 
 func (g storedGroup) describe(m members) CMDBDynamicGroupResult {
-	ids, names := m.match(g.Conditions)
-	return CMDBDynamicGroupResult{Name: g.Name, Conditions: g.Conditions, Description: g.Description, MatchedHostIDs: ids, MatchedHosts: names, Meta: g.Meta}
+	return CMDBDynamicGroupResult{Name: g.Name, Conditions: g.Conditions, Description: g.Description, MatchedCount: m.match(g.Conditions, nil), Meta: g.Meta}
 }
 
 func readConditions(body *httpx.JSONObject) []CMDBGroupCondition {
@@ -210,7 +196,7 @@ func readCondition(body *httpx.JSONObject, at string, raw json.RawMessage) (c CM
 			*text = strings.TrimSpace(*text)
 		}
 	}
-	if fields[c.Field] == nil && c.Field != "topologyNode" {
+	if fields[c.Field] == nil && c.Field != "label" && c.Field != "topologyNode" {
 		reject(".field", "请选择主机字段")
 	}
 	if c.Field == "label" && c.Key == "" {
@@ -279,36 +265,58 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 
 func (a API) deleteGroup(w http.ResponseWriter, r *http.Request) { a.remove(w, r, groups) }
 
-func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
+// 条件预览和按编号查看成员用同一次快照，列表和部署规划也按同一套条件判断。
+func (a API) groupTargets(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Read(w, r)
 	if !ok {
 		return
 	}
-	body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
-	if !ok {
-		return
-	}
-	conditions := readConditions(body)
-	body.Only("conditions")
-	if !body.OK(w) {
-		return
+	preview := r.Method == http.MethodPost
+	var conditions []CMDBGroupCondition
+	if preview {
+		body, ok := httpx.ReadJSONObject(w, r, envapi.MaxBodyBytes, false)
+		if !ok {
+			return
+		}
+		conditions = readConditions(body)
+		body.Only("conditions")
+		if !body.OK(w) {
+			return
+		}
 	}
 	var m members
-	err := store.ReadSnapshot(r.Context(), scope.DB, func(tx *sql.Tx) error {
-		var err error
-		m, err = loadMembers(r.Context(), tx, scope)
-		return err
+	ctx := r.Context()
+	err := store.ReadSnapshot(ctx, scope.DB, func(tx *sql.Tx) error {
+		if preview {
+			var err error
+			m, err = loadMembers(ctx, tx, scope)
+			if err != nil {
+				return err
+			}
+			invalid := m.checkNodes(conditions)
+			return invalid.Err()
+		}
+		docs, targets, err := groupMembers(ctx, tx, scope, []string{r.PathValue("id")}, false)
+		if err != nil {
+			return err
+		}
+		if len(docs) == 0 {
+			return sql.ErrNoRows
+		}
+		m, conditions = targets, docs[0].Conditions
+		return nil
 	})
 	if err != nil {
-		httpx.InternalError(w, err)
+		envapi.Fail(w, err, groups.missing())
 		return
 	}
-	if fields := m.checkNodes(conditions); fields.Any() {
-		httpx.FailFields(w, fields.List())
-		return
-	}
-	ids, _ := m.match(conditions)
-	httpx.WriteJSON(w, http.StatusOK, CMDBDynamicGroupPreview{Total: len(ids), HostIDs: ids})
+	out := CMDBGroupMembers{Items: []host.HostTarget{}}
+	out.Total = m.match(conditions, func(h host.HostTarget) {
+		if !preview || len(out.Items) < 20 {
+			out.Items = append(out.Items, h)
+		}
+	})
+	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
 // GroupHosts 只计算规划引用的分组。多处引用同一分组时也只读一行。
@@ -322,7 +330,9 @@ func GroupHosts(ctx context.Context, tx *sql.Tx, scope envapi.Scope, ids []strin
 	}
 	hosts := make(map[string][]string, len(docs))
 	for _, doc := range docs {
-		_, hosts[doc.ID] = m.match(doc.Conditions)
+		names := []string{}
+		m.match(doc.Conditions, func(h host.HostTarget) { names = append(names, h.HostName) })
+		hosts[doc.ID] = names
 	}
 	return hosts, nil
 }

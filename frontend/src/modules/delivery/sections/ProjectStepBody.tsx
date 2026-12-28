@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
 import { useAction } from '@/lib/query/action'
+import { useDynamicGroups } from '@/lib/query/hosts'
 import { isApiError } from '@/lib/request/errors'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
@@ -34,7 +35,6 @@ import {
   useLiveInventory,
   useRemovalEligibility,
   useProductVersion,
-  useDynamicGroupOptions,
   useSitePlan,
   type DeliveryProject,
   type PlanItem,
@@ -519,7 +519,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
     project.targetVersionId,
     !!project.product || !!project.targetVersionId,
   )
-  const groups = useDynamicGroupOptions(env)
+  const groups = useDynamicGroups(env)
   const errors = plan.data?.validationErrors ?? []
 
   return (

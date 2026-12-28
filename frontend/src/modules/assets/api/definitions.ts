@@ -1,7 +1,7 @@
 // 进程、动态分组、资产模型（backend/internal/cmdb/definition）。
 import { useQuery } from '@tanstack/react-query'
 import type {
-  CMDBDynamicGroupPreview,
+  CMDBGroupMembers,
   CMDBDynamicGroupPreviewRequest,
   CMDBDynamicGroupRequest,
   CMDBDynamicGroupResult,
@@ -15,8 +15,7 @@ import type {
   CMDBProcessResult,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { groupListQuery } from '@/lib/query/hosts'
-import { api, enc, itemsOf, type Query } from '@/lib/request/client'
+import { api, enc, type Query } from '@/lib/request/client'
 import { assetKeys } from './keys'
 
 export type ProcessDef = CMDBProcessResult
@@ -42,9 +41,6 @@ export type DynamicGroup = CMDBDynamicGroupResult
 export type GroupCondition = CMDBGroupCondition
 export type DynamicGroupInput = Required<CMDBDynamicGroupRequest>
 
-export const useDynamicGroups = (env: string, enabled = true) =>
-  useQuery({ ...groupListQuery(env), select: (d) => itemsOf(d), enabled })
-
 export const saveDynamicGroup = (env: string, id: string | undefined, body: DynamicGroupInput) =>
   id
     ? api.put<DynamicGroup>(envApi(env, `/cmdb/dynamic-groups/${enc(id)}`), body)
@@ -59,13 +55,12 @@ export const useGroupPreview = (env: string, conditions: GroupCondition[] | null
     enabled: !!conditions,
     queryKey: [...assetKeys.all(env), 'group-preview', conditions],
     queryFn: ({ signal }) =>
-      api.post<CMDBDynamicGroupPreview>(
+      api.post<CMDBGroupMembers>(
         envApi(env, '/cmdb/dynamic-groups/preview'),
         { conditions: conditions ?? [] } satisfies CMDBDynamicGroupPreviewRequest,
         { signal },
       ),
     retry: false,
-    placeholderData: (previous) => previous,
   })
 
 export type AssetModel = CMDBModelItem

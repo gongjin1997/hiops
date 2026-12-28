@@ -17,6 +17,7 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/cmdb/catalog"
+	"hiops/internal/cmdb/definition"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/testkit/sampleproduct"
@@ -140,9 +141,10 @@ func TestTopologyRenameAssociationsPostgres(t *testing.T) {
 	var a, b struct{ ID string }
 	h.API("POST", base+"/hosts", topologyDoc{"hostName": "web-1", "address": "192.0.2.1", "topologyNodeId": id}, 201, &a)
 	h.API("POST", base+"/hosts", topologyDoc{"hostName": "web-2", "address": "192.0.2.2", "topologyNodeId": other}, 201, &b)
+	var group definition.CMDBDynamicGroupResult
 	h.API("POST", base+"/cmdb/dynamic-groups", topologyDoc{"name": "一组", "conditions": []topologyDoc{
 		{"field": "topologyNode", "op": "equals", "value": id},
-	}}, 201, nil)
+	}}, 201, &group)
 	h.API("POST", base+"/region-rules", topologyDoc{"name": "归类", "targetTopologyNode": id, "hostnamePatterns": []string{"web-*"}}, 201, nil)
 	topoCall(t, h, "PUT", renameURL(h, id), topologyDoc{"name": "网关一", "expectedName": "网关"}, 200)
 	var hosts struct {
@@ -158,12 +160,10 @@ func TestTopologyRenameAssociationsPostgres(t *testing.T) {
 			t.Fatal(host)
 		}
 	}
-	var groups struct {
-		Items []struct{ MatchedHostIDs []string }
-	}
-	h.API("GET", base+"/cmdb/dynamic-groups", nil, 200, &groups)
-	if len(groups.Items) != 1 || !slices.Equal(groups.Items[0].MatchedHostIDs, []string{a.ID}) {
-		t.Fatal(groups)
+	var members definition.CMDBGroupMembers
+	h.API("GET", base+"/cmdb/dynamic-groups/"+group.ID+"/members", nil, 200, &members)
+	if len(members.Items) != 1 || members.Items[0].ID != a.ID {
+		t.Fatal(members)
 	}
 	var ref string
 	if err := h.DB.QueryRow(`SELECT target_topology_node FROM cmdb_region_rules WHERE environment_id=$1`, h.EnvID).Scan(&ref); err != nil || ref != id {

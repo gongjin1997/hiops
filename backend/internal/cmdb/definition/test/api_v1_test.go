@@ -2,11 +2,10 @@ package definition_test
 
 import (
 	"fmt"
-	"io"
 	"net/http"
-	"strings"
 	"testing"
 
+	"hiops/internal/cmdb/definition"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -59,19 +58,17 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 	h.API(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/processes", envID), nil, http.StatusOK, nil)
 
 	// 4. Dynamic groups match this environment's active host ledger (not orphan node_agents).
-	var dg struct {
-		ID string `json:"id"`
-	}
+	var dg definition.CMDBDynamicGroupResult
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), map[string]any{
 		"name":       "样例节点分组",
 		"conditions": []map[string]string{{"field": "hostName", "op": "contains", "value": "sample-node"}, {"field": "topologyNode", "op": "equals", "value": topo.ID}},
 	}, http.StatusCreated, &dg)
 	// Before the node is registered in the host ledger, dynamic groups must not pull orphan node_agents.
-	respBefore := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), nil, nil)
-	rawBefore, _ := io.ReadAll(respBefore.Body)
-	_ = respBefore.Body.Close()
-	if respBefore.StatusCode != http.StatusOK || strings.Contains(string(rawBefore), h.Agents[0].Name) {
-		t.Fatalf("expected orphan node_agents %s not to match before host ledger registration (%d): %s", h.Agents[0].Name, respBefore.StatusCode, rawBefore)
+	members := definitionURL(envID, "dynamic-groups") + "/" + dg.ID + "/members"
+	var group definition.CMDBGroupMembers
+	h.API("GET", members, nil, 200, &group)
+	if dg.MatchedCount != 0 || group.Total != 0 || len(group.Items) != 0 {
+		t.Fatalf("unexpected orphan node: %v", group.Items)
 	}
 	// Register the host in this environment's host ledger and confirm dynamic group readback matches it.
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/hosts", envID), map[string]any{
@@ -79,11 +76,9 @@ func TestCMDBAssetsV1ModelsTopologyProcessesDynamicGroupsAndAccountsP507Postgres
 		"address":        h.Agents[0].Address,
 		"topologyNodeId": topo.ID,
 	}, http.StatusCreated, nil)
-	resp := h.DoRaw(http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/cmdb/dynamic-groups", envID), nil, nil)
-	rawDG, _ := io.ReadAll(resp.Body)
-	_ = resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !strings.Contains(string(rawDG), h.Agents[0].Name) {
-		t.Fatalf("expected dynamic group preview to match host ledger entry %s (%d): %s", h.Agents[0].Name, resp.StatusCode, rawDG)
+	h.API("GET", members, nil, 200, &group)
+	if group.Total != 1 || len(group.Items) != 1 || group.Items[0].HostName != h.Agents[0].Name {
+		t.Fatalf("group after registration: %v", group.Items)
 	}
 
 	// 5. 资产系统账号接口已删除（和“运维作业 › 执行账号”重复）：原地址不再提供。

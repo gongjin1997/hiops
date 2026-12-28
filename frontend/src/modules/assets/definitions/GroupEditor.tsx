@@ -23,7 +23,6 @@ import {
   type DynamicGroup,
   type DynamicGroupInput,
   type GroupCondition,
-  type Host,
   saveDynamicGroup,
   useGroupPreview,
 } from '../api'
@@ -31,7 +30,6 @@ import { type Choices, cleanCondition, conditionReady } from './conditions'
 
 const G = msg.assets.groups
 const MAX = 10
-const PREVIEW = 20
 const blank: GroupCondition = { field: 'hostName', op: 'contains', value: '' }
 
 const optionsOf = <V extends string>(labels: Record<V, string>) =>
@@ -40,13 +38,11 @@ const optionsOf = <V extends string>(labels: Record<V, string>) =>
 export function GroupEditor({
   env,
   record,
-  hosts,
   choices,
   onClose,
 }: {
   env: string
   record?: DynamicGroup
-  hosts: Host[]
   choices: Choices
   onClose: () => void
 }) {
@@ -125,7 +121,7 @@ export function GroupEditor({
           </div>
         )}
       </Form.List>
-      <Preview env={env} conditions={conditions} hosts={hosts} />
+      <Preview env={env} conditions={conditions} />
     </FormEditor>
   )
 }
@@ -208,20 +204,11 @@ function useSettled<T>(value: T, ms = 300): T {
   return useMemo(() => JSON.parse(settled) as T, [settled])
 }
 
-function Preview({
-  env,
-  conditions,
-  hosts,
-}: {
-  env: string
-  conditions: GroupCondition[]
-  hosts: Host[]
-}) {
+function Preview({ env, conditions }: { env: string; conditions: GroupCondition[] }) {
   const ready = conditions.every(conditionReady)
   const settled = useSettled(ready ? conditions.map(cleanCondition) : null)
   const preview = useGroupPreview(env, settled)
-  const names = useMemo(() => new Map(hosts.map((h) => [h.id, h.hostName])), [hosts])
-  const ids = preview.data?.hostIds ?? []
+  const items = preview.data?.items ?? []
   return (
     <section
       aria-label={G.preview}
@@ -238,14 +225,16 @@ function Preview({
         <Notice type="error">{errorContent(preview.error)}</Notice>
       ) : !preview.data ? (
         <Loading />
-      ) : ids.length === 0 ? (
+      ) : items.length === 0 ? (
         <Hint>{G.previewEmpty}</Hint>
       ) : (
         <div className="flex flex-wrap items-center gap-1.5">
-          {ids.slice(0, PREVIEW).map((id) => (
-            <Tag key={id}>{names.get(id) ?? id}</Tag>
+          {items.map((h) => (
+            <Tag key={h.id}>{h.hostName}</Tag>
           ))}
-          {ids.length > PREVIEW && <Hint>{G.previewMore(ids.length - PREVIEW)}</Hint>}
+          {preview.data.total > items.length && (
+            <Hint>{G.previewMore(preview.data.total - items.length)}</Hint>
+          )}
         </div>
       )}
     </section>

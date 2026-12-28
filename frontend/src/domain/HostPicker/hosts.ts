@@ -1,14 +1,6 @@
 // 选择主机时用到的字段和判断
-/** 选择器需要的主机字段（与主机资产接口一致的子集）。 */
-export interface PickerHost {
-  id: string
-  hostName: string
-  address: string
-  channelType: string
-  goNodeOnline: boolean
-  goNodeDisabled?: boolean
-  goNodeId?: string
-  lifecycleStatus: string
+import type { HostTarget } from '@/api/schema'
+export interface PickerHost extends HostTarget {
   topologyNodeName?: string
 }
 

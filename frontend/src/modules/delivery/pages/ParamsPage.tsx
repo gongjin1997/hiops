@@ -12,6 +12,7 @@ import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { usePermissions, useSiteTimezone } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useAction } from '@/lib/query/action'
+import { useDynamicGroups, useGroupMembers } from '@/lib/query/hosts'
 import {
   deleteDeliveryParam,
   deliveryKeys,
@@ -22,7 +23,6 @@ import {
   upsertSiteCert,
   useDeliveryParams,
   useDeliveryParamHistory,
-  useDynamicGroupOptions,
   useEnvVersions,
   useProductVersion,
   useRunningSpecs,
@@ -42,6 +42,7 @@ import { BindingHosts, groupHint } from '../sections/BindingHosts'
 import { SpecEditor, type SpecDraft } from '../sections/SpecEditor'
 import {
   Button,
+  errorContent,
   type Column,
   ComboInput,
   CopyText,
@@ -227,7 +228,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   const plan = useSitePlan(env, product, activeVersionId, !!activeVersionId)
   const certs = useSiteCerts(env, tab === 'certs')
   const runningSpecs = useRunningSpecs(env, product, tab === 'spec' && !!product)
-  const dynamicGroups = useDynamicGroupOptions(env)
+  const dynamicGroups = useDynamicGroups(env)
   const kind = tab === 'service' ? 'service' : 'global'
   const globalParams = useDeliveryParams(env, 'global', tab === 'environment')
   const serviceParams = useDeliveryParams(env, 'service', tab === 'service')
@@ -377,6 +378,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   )
 
   const pickedGroup = Form.useWatch('dynamicGroupId', bindingForm)
+  const groupMembers = useGroupMembers(env, editBinding ? pickedGroup : undefined)
 
   const services = useMemo(() => versionDetail.data?.services ?? [], [versionDetail.data])
   const serviceOptions = useMemo(() => {
@@ -1047,7 +1049,15 @@ function ParamsWorkspace({ env }: { env: string }) {
           <Form.Item
             name="dynamicGroupId"
             label={P.group}
-            extra={groupHint(groupById.get(pickedGroup ?? '')?.matchedHosts)}
+            extra={
+              groupMembers.error ? (
+                <Notice type="error">{errorContent(groupMembers.error)}</Notice>
+              ) : groupMembers.isLoading ? (
+                msg.common.loading
+              ) : (
+                groupHint(groupMembers.data?.map((h) => h.hostName))
+              )
+            }
           >
             <Select
               clearable

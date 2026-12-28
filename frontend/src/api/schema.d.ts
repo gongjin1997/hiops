@@ -299,11 +299,6 @@ export interface CMDBDynamicGroupList {
   total: number;
 }
 
-export interface CMDBDynamicGroupPreview {
-  hostIds?: string[];
-  total: number;
-}
-
 export interface CMDBDynamicGroupPreviewRequest {
   conditions: CMDBGroupCondition[];
 }
@@ -319,8 +314,7 @@ export interface CMDBDynamicGroupResult {
   conditions: CMDBGroupCondition[];
   description: string;
   id: string;
-  matchedHostIds: string[];
-  matchedHosts: string[];
+  matchedCount: number;
   name: string;
   updatedAt: string;
   updatedBy: string;
@@ -331,6 +325,11 @@ export interface CMDBGroupCondition {
   key?: string;
   op: "contains" | "equals" | "notEquals";
   value?: string;
+}
+
+export interface CMDBGroupMembers {
+  items: HostTarget[];
+  total: number;
 }
 
 export interface CMDBModelField {
@@ -1769,6 +1768,17 @@ export interface HostInterface {
 export interface HostListResult {
   items?: HostAssetView[];
   total: number;
+}
+
+export interface HostTarget {
+  address: string;
+  channelType: string;
+  goNodeDisabled?: boolean;
+  goNodeId?: string;
+  goNodeOnline: boolean;
+  hostName: string;
+  id: string;
+  lifecycleStatus: string;
 }
 
 export interface HostUsage {
@@ -4651,6 +4661,9 @@ export interface APIPaths {
   "/environments/{environment}/cmdb/dynamic-groups/{id}": {
     delete: { operationId: "deleteEnvironmentsEnvironmentCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentCmdbDynamicGroupsId"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/cmdb/dynamic-groups/{id}/members": {
+    get: { operationId: "getEnvironmentsEnvironmentCmdbDynamicGroupsIdMembers"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/cmdb/models": {
     get: { operationId: "getEnvironmentsEnvironmentCmdbModels"; scope: "environment"; error: ErrorEnvelope };

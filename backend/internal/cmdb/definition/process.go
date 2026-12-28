@@ -262,7 +262,7 @@ func (f processQuery) page(ctx context.Context, scope envapi.Scope) (out CMDBPro
 }
 
 // describe 把登记对到现在的主机上，并核对主机上有没有这个进程在跑。
-func (f processQuery) describe(ctx context.Context, q catalog.Reader, book map[string]host.HostAssetView, stored []storedProcess) (CMDBProcessList, error) {
+func (f processQuery) describe(ctx context.Context, q catalog.Reader, book map[string]host.HostTarget, stored []storedProcess) (CMDBProcessList, error) {
 	nodes := make([]string, 0, len(book))
 	for _, h := range book {
 		if h.GoNodeID != "" {

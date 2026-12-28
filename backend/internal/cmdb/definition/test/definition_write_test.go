@@ -362,8 +362,13 @@ func TestCMDBDynamicGroupConditionsPostgres(t *testing.T) {
 		{[]any{condition("hostName", "contains", "-1"), label("env", "equals", "test")}, texts(job)},
 		{[]any{condition("hostName", "contains", "web"), label("env", "equals", "test")}, texts()},
 	} {
-		got := definitionCall(t, h, "POST", definitionURL(h.EnvID, "dynamic-groups")+"/preview", definitionDoc{"conditions": tc.conditions}, 200)
-		if !reflect.DeepEqual(got["hostIds"], tc.want) || got["total"] != float64(len(tc.want)) {
+		var got definition.CMDBGroupMembers
+		h.API("POST", groups+"/preview", definitionDoc{"conditions": tc.conditions}, 200, &got)
+		ids := make([]any, len(got.Items))
+		for i, member := range got.Items {
+			ids[i] = member.ID
+		}
+		if !reflect.DeepEqual(ids, tc.want) || got.Total != len(tc.want) {
 			t.Fatalf("%v matched %v, want %v", tc.conditions, got, tc.want)
 		}
 	}
@@ -381,9 +386,15 @@ func TestCMDBDynamicGroupConditionsPostgres(t *testing.T) {
 		t.Fatal("错误条件写入了动态分组")
 	}
 	saved := definitionCall(t, h, "POST", groups, definitionDoc{"name": "交易主机", "conditions": []any{condition("topologyNode", "equals", business)}}, 201)
-	if !reflect.DeepEqual(saved["matchedHostIds"], texts(web)) || !reflect.DeepEqual(saved["matchedHosts"], texts("web-1")) || before == definitionState(t, h.EnvDB(), h.EnvID) {
+	if saved["matchedCount"] != float64(1) || saved["matchedHostIds"] != nil || saved["matchedHosts"] != nil || before == definitionState(t, h.EnvDB(), h.EnvID) {
 		t.Fatalf("saved group %v", saved)
 	}
+	var members definition.CMDBGroupMembers
+	h.API("GET", groups+"/"+saved["id"].(string)+"/members", nil, 200, &members)
+	if len(members.Items) != 1 || members.Items[0].ID != web || members.Items[0].HostName != "web-1" {
+		t.Fatalf("unexpected members: %+v", members)
+	}
+	h.API("GET", groups+"/missing/members", nil, 404, nil)
 	list := definitionCall(t, h, "GET", definitionURL(h.EnvID, "dynamic-groups"), nil, 200)
 	if !reflect.DeepEqual(list["items"], []any{any(saved)}) {
 		t.Fatalf("group list %v", list)

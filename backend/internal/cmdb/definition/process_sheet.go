@@ -139,7 +139,7 @@ type processImporter struct {
 	ctx     context.Context
 	tx      *sql.Tx
 	scope   envapi.Scope
-	book    map[string]host.HostAssetView
+	book    map[string]host.HostTarget
 	hostIDs map[string]string
 	byID    map[string]storedProcess
 	byName  map[string][]string

@@ -26,7 +26,7 @@ const hosts = [
   host('4', { topologyNodeName: '数据库', lifecycleStatus: 'retired' }),
   host('5', { channelType: 'none', goNodeId: undefined, goNodeOnline: false }),
 ]
-const groups = [{ id: 'g', name: '核心库', conditions: [], matchedHostIds: ['2', '3', '4'] }]
+const groups = [{ id: 'g', name: '核心库', conditions: [], matchedCount: 3 }]
 
 async function mount(
   props: { valueKey?: ValueKey; requireAgent?: boolean } = {},
@@ -43,7 +43,12 @@ async function mount(
     page: Page,
     at: 'assets',
     perms: ['cmdb.asset:read'],
-    routes: { '/hosts': list(hosts), '/cmdb/dynamic-groups': list(groups), ...routes },
+    routes: {
+      '/hosts': list(hosts),
+      '/cmdb/dynamic-groups': list(groups),
+      '/cmdb/dynamic-groups/g/members': list(hosts.slice(1, 4)),
+      ...routes,
+    },
   })
   return () => value
 }
@@ -67,7 +72,9 @@ it('选动态分组后只列命中的主机，一次全选，退役的不算', a
   const drawer = await open()
   expect(drawer.queryByRole('button', { name: /选中筛出/ })).toBeNull()
   await filter(T.group, '核心库')
+  await drawer.findByText('host-2')
   await waitFor(() => expect(drawer.queryByText('host-1')).toBeNull())
+  await drawer.findByText(T.retired)
   expect(box(drawer, '4').disabled).toBe(true)
   expect(drawer.getByText(T.retired)).toBeTruthy()
   expect(drawer.getByText(T.maintenance)).toBeTruthy()
