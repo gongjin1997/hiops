@@ -15,7 +15,7 @@ import (
 )
 
 type host struct {
-	Finding
+	NodeInspectionFinding
 	status string
 }
 
@@ -42,9 +42,9 @@ func (i inspection) candidates(ctx context.Context, out map[string]any) error {
 		out["nextCursor"] = i.cursor(hosts[limit-1].Asset)
 		hosts = hosts[:limit]
 	}
-	items := make([]Finding, len(hosts))
+	items := make([]NodeInspectionFinding, len(hosts))
 	for j, h := range hosts {
-		items[j] = h.Finding
+		items[j] = h.NodeInspectionFinding
 	}
 	out["items"], out["total"] = items, total
 	return nil
@@ -149,7 +149,7 @@ func (i inspection) nodesOf(ctx context.Context, hosts []*host) error {
 		if !exists {
 			h.status = "unregistered"
 		}
-		h.Binding = store.TokenDigest(i.key + "\x00" + httpx.EncodeCursor(h.Finding))
+		h.Binding = store.TokenDigest(i.key + "\x00" + httpx.EncodeCursor(h.NodeInspectionFinding))
 	}
 	return nil
 }
@@ -217,9 +217,9 @@ func (i inspection) check(r *http.Request, out map[string]any) error {
 			}
 		}
 	}
-	items := make([]Finding, len(hosts))
+	items := make([]NodeInspectionFinding, len(hosts))
 	for j, h := range hosts {
-		items[j] = h.Finding
+		items[j] = h.NodeInspectionFinding
 		items[j].Status, items[j].FileStatus = h.status, "unchecked"
 		if h.status == "ok" && asked[h.Node] {
 			answer, answered := answers[h.Node]

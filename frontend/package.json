@@ -6,7 +6,7 @@
   "description": "运维平台前端：基于 common-web 脚手架（React + TypeScript + Vite + Tailwind + Radix）",
   "scripts": {
     "dev": "vite",
-    "typecheck": "tsc -b",
+    "typecheck": "tsc -b && tsc --noEmit --module nodenext --types node src/api/schema.d.ts",
     "lint": "eslint . && npm run check:unused && node scripts/check-design.mjs && node scripts/check-rules.mjs && node scripts/check-contract.mjs && node scripts/audit-colors.mjs --check",
     "format": "prettier --write \"src/**/*.{ts,tsx,css}\"",
     "test": "vitest run",

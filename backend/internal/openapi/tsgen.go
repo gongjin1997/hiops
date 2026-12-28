@@ -211,6 +211,10 @@ func schemaToTS(schema map[string]any) string {
 		return item + "[]"
 	case "object":
 		if extra, ok := schema["additionalProperties"].(map[string]any); ok {
+			// 类型别名通过字典引用自身时，TypeScript 要求使用索引签名。
+			if extra["$ref"] != nil {
+				return "{ [key: string]: " + schemaToTS(extra) + " }"
+			}
 			return "Record<string, " + schemaToTS(extra) + ">"
 		}
 		return "Record<string, unknown>"

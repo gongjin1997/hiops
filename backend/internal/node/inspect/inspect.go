@@ -30,7 +30,7 @@ const (
 
 func init() {
 	fields := map[string]any{}
-	item := openapi.ReflectSchema(Finding{}, fields)
+	item := openapi.ReflectSchema(NodeInspectionFinding{}, fields)
 	integer := map[string]any{"type": "integer"}
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "node_inspection",
@@ -39,7 +39,7 @@ func init() {
 				Description: "空正文或空对象返回节点心跳的分页汇总。candidates 按资产编号续取可巡检的主机，check 按候选返回的编号和归属逐台检查。文件只在本次应答正常且归属没变的主机上核对。"},
 		},
 		Schemas: map[string]any{
-			"NodeInspectionFinding": fields["Finding"],
+			"NodeInspectionFinding": fields["NodeInspectionFinding"],
 			"NodeInspectionReport": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
@@ -103,8 +103,8 @@ type File struct {
 	Digest string `json:"sha256" label:"预期摘要" required:"true" desc:"sha256: 加 64 位十六进制"`
 }
 
-// Finding 是一台主机的巡检结果。Binding 是归属标记：主机、节点或权限变了，标记就对不上。
-type Finding struct {
+// NodeInspectionFinding 是一台主机的巡检结果。Binding 是归属标记：主机、节点或权限变了，标记就对不上。
+type NodeInspectionFinding struct {
 	Asset      string `json:"assetId" label:"资产编号" required:"true"`
 	Name       string `json:"hostName" label:"主机名" required:"true"`
 	IP         string `json:"hostIp" label:"主机地址" required:"true"`

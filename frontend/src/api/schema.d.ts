@@ -1741,7 +1741,7 @@ export interface FlowRunActionRequest {
 }
 
 export interface FlowRunStartRequest {
-  bindings?: Record<string, FlowScheduleBinding>;
+  bindings?: { [key: string]: FlowScheduleBinding };
   confirmEnvironment?: string;
   revision: number;
   template: string;
@@ -1754,7 +1754,7 @@ export interface FlowScheduleBinding {
 }
 
 export interface FlowScheduleCreateRequest {
-  bindings?: Record<string, FlowScheduleBinding>;
+  bindings?: { [key: string]: FlowScheduleBinding };
   kind: "once" | "daily" | "weekly";
   localStart: string;
   missedPolicy: "skip" | "latest";
@@ -1790,7 +1790,7 @@ export interface GateViolation {
   target?: string;
 }
 
-export type GatewayInvokeJSON = Record<string, GatewayInvokeJSON> | GatewayInvokeJSON[] | string | number | boolean | null;
+export type GatewayInvokeJSON = { [key: string]: GatewayInvokeJSON } | GatewayInvokeJSON[] | string | number | boolean | null;
 
 export interface GlobalParamImportRequest {
   items: GlobalParamInput[];
@@ -1817,7 +1817,7 @@ export interface HistoryEntry {
   actorName: string;
   actorUsername: string;
   at: string;
-  changes?: Record<string, HistoryChange>;
+  changes?: { [key: string]: HistoryChange };
   reason: string;
   revision: number;
   seq: number;
@@ -2095,7 +2095,7 @@ export interface IntegrationState {
 
 export interface IntegrationStates {
   credentialKeyReady: boolean;
-  integrations?: Record<string, IntegrationState>;
+  integrations?: { [key: string]: IntegrationState };
 }
 
 export interface IntegrationTestResult {
@@ -2478,7 +2478,7 @@ export interface NodeInspectionFinding {
 export interface NodeInspectionReport {
   envId?: string;
   inspectedAt?: string;
-  items?: Finding[];
+  items?: NodeInspectionFinding[];
   nextCursor?: string;
   nodeFindings?: Record<string, unknown>[];
   nodeTotal?: number;
@@ -3512,7 +3512,7 @@ export interface ScheduleDetailPage {
 }
 
 export interface ScheduleListItem {
-  bindings?: Record<string, FlowScheduleBinding>;
+  bindings?: { [key: string]: FlowScheduleBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
@@ -3553,7 +3553,7 @@ export interface SchedulePage {
 }
 
 export interface ScheduleRecord {
-  bindings?: Record<string, FlowScheduleBinding>;
+  bindings?: { [key: string]: FlowScheduleBinding };
   createdAt: string;
   id: string;
   kind: "once" | "daily" | "weekly";
