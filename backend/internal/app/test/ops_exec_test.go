@@ -80,6 +80,19 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	}
 
 	// 5. Before hiops-agent syncs, the precheck names the node without the script.
+	for _, old := range []map[string]any{
+		{"content": created.Content, "scriptType": "shell", "targetHosts": []string{hostName}},
+		{"scriptId": created.ID, "content": created.Content, "targetHosts": []string{hostName}},
+	} {
+		identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/precheck", old, admin, http.StatusBadRequest, nil)
+	}
+	for _, empty := range []map[string]any{
+		{"targetHosts": []string{hostName}},
+		{"scriptId": created.ID},
+		{"scriptId": created.ID, "targetHosts": []string{" "}},
+	} {
+		identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/precheck", empty, admin, http.StatusUnprocessableEntity, nil)
+	}
 	var preBefore ops.ScriptPrecheckResult
 	identityRequest(t, h, http.MethodPost, "/api/v1/environments/main/ops/scripts/precheck", map[string]any{
 		"scriptId":    created.ID,

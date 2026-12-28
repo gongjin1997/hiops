@@ -29,7 +29,7 @@ type Service struct {
 	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, error)
 
-	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, []exec.Target, agentproto.OperationWork) ([]exec.Receipt, error)
+	DispatchStackTargets func(context.Context, *sql.Tx, string, string, string, string, []exec.Target, agentproto.OperationWork) ([]exec.Receipt, error)
 	RunNodeServiceCheck  func(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error)
 	AuditPlatformEvent   func(ctx context.Context, project, actor, action, target string) error
 

@@ -59,7 +59,7 @@ func commandFixture(t *testing.T, timeout int) *fixture {
     UPDATE deploy_stacks SET parameters='{"nodes":"host-1,host-2","envTag":"staging-1","secretKey":"PRIVATE_MARK"}';
     UPDATE ops_scripts SET param_rules='{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb WHERE id='script-demo';`)
 
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if work.User != "runner" || work.Timeout != timeout || work.Parameters["zone"] != "staging-1" || work.Parameters["fixed"] != "steady" || work.Parameters["sid"] != "stack-new" {
 			return nil, fmt.Errorf("unexpected work: %+v", work)
 		}
@@ -420,8 +420,8 @@ func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	rb := commandFixture(t, 60)
 	rbBind := rb.read(t, newURL)["commandBinding"].(string)
 	prior := rb.svc.DispatchStackTargets
-	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
-		rows, err := prior(ctx, tx, env, app, job, servers, work)
+	rb.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		rows, err := prior(ctx, tx, env, app, job, scriptID, servers, work)
 		if err == nil && len(rows) == 2 {
 			rows[1].TargetID = "mismatched-target"
 		}
@@ -719,7 +719,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		user, zone, digest, scriptType string
 		timeout                        int
 	}
-	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, servers []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		if work.User != expWork.user || work.Timeout != expWork.timeout || work.ScriptDigest != expWork.digest ||
 			work.ScriptType != expWork.scriptType || work.Parameters["zone"] != expWork.zone ||
 			work.Parameters["fixed"] != "steady" || work.Parameters["sid"] != "stack-new" {

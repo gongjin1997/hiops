@@ -31,11 +31,11 @@ VALUES('job','test','app','runscript','{}','actor','test',now()+interval '3 min'
 		}
 		defer tx.Rollback()
 		for _, servers := range [][]exec.Target{nil, {{HostName: "host-1"}, {HostName: "unknown"}}} {
-			if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", servers, work); err == nil {
+			if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", "example", servers, work); err == nil {
 				t.Fatal("incomplete batch accepted")
 			}
 		}
-		if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", []exec.Target{{HostName: "host-1"}}, agentproto.OperationWork{}); err == nil {
+		if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", "example", []exec.Target{{HostName: "host-1"}}, agentproto.OperationWork{}); err == nil {
 			t.Fatal("missing script digest accepted")
 		}
 		var count int
@@ -50,14 +50,14 @@ VALUES('job','test','app','runscript','{}','actor','test',now()+interval '3 min'
 		}
 		defer tx.Rollback()
 		_, err = tx.Exec(`INSERT INTO ops_scripts(id,appid,script_name,script_status,approved_at,sha256,content,param_rules) VALUES('example','app','example','approved',now(),encode(sha256('example'::bytea),'hex'),'example','{}');
-INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_digests) SELECT n.id,CASE WHEN n.id='node-2' THEN 'other' ELSE n.environment_id END,
- CASE WHEN n.id='node-3' THEN 'renamed' ELSE n.name END,jsonb_build_array(s.sha256) FROM node_agents n CROSS JOIN ops_scripts s;`)
+INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests) SELECT n.id,CASE WHEN n.id='node-2' THEN 'other' ELSE n.environment_id END,
+ CASE WHEN n.id='node-3' THEN 'renamed' ELSE n.name END,1,jsonb_build_array(s.sha256) FROM node_agents n CROSS JOIN ops_scripts s;`)
 		if err != nil {
 			t.Fatal(err)
 		}
 		targets := []exec.Target{{HostName: "host-3"}, {HostName: "host-1"}, {HostName: "host-2"}}
 		dispatch := func() error {
-			_, e := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", targets, work)
+			_, e := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", "example", targets, work)
 			return e
 		}
 		var rejected *httpx.ReleaseError
@@ -67,13 +67,24 @@ INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_digests
 		if _, err = tx.Exec(`UPDATE ops_node_script_sync s SET environment_id=n.environment_id,node_name=n.name FROM node_agents n WHERE n.id=s.node_id`); err != nil {
 			t.Fatal(err)
 		}
+		if _, err = tx.Exec(`INSERT INTO ops_scripts(id,appid,script_name,script_status,sha256,content) SELECT 'other',appid,'same-content','revoked',sha256,content FROM ops_scripts WHERE id='example'`); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{"missing", "other"} {
+			if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", id, targets, work); err == nil {
+				t.Fatalf("accepted unregistered %s by content", id)
+			}
+		}
+		if _, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", "example", targets, agentproto.OperationWork{ScriptDigest: agentproto.ScriptContentDigest("different")}); err == nil {
+			t.Fatal("accepted stale digest")
+		}
 		if err := dispatch(); err != nil {
 			t.Fatal(err)
 		}
 	})
 	if _, err := db.Exec(`INSERT INTO ops_scripts(id,appid,script_name,script_status,approved_at,sha256,content,param_rules) VALUES('example','app','example','approved',now(),encode(sha256('example'::bytea),'hex'),'example','{}');
-INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_digests)
-SELECT n.id,n.environment_id,n.name,jsonb_build_array(s.sha256) FROM node_agents n CROSS JOIN ops_scripts s;`); err != nil {
+INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
+SELECT n.id,n.environment_id,n.name,1,jsonb_build_array(s.sha256) FROM node_agents n CROSS JOIN ops_scripts s;`); err != nil {
 		t.Fatal(err)
 	}
 	var targets []exec.Target
@@ -86,7 +97,7 @@ SELECT n.id,n.environment_id,n.name,jsonb_build_array(s.sha256) FROM node_agents
 			t.Fatal(err)
 		}
 		defer tx.Rollback()
-		receipts, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", targets, work)
+		receipts, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", "example", targets, work)
 		if err != nil || len(receipts) != len(targets) {
 			t.Fatalf("receipts %d: %v", len(receipts), err)
 		}
@@ -126,7 +137,7 @@ SELECT n.id,n.environment_id,n.name,jsonb_build_array(s.sha256) FROM node_agents
  CREATE TRIGGER skip_target BEFORE INSERT ON ops_job_targets FOR EACH ROW WHEN(NEW.node_id='node-2') EXECUTE FUNCTION pg_temp.skip_target()`); err != nil {
 			t.Fatal(err)
 		}
-		if got, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", targets, work); err == nil || len(got) != 0 {
+		if got, err := ops.DispatchScriptTargets(ctx, tx, "env", "app", "job", "example", targets, work); err == nil || len(got) != 0 {
 			t.Fatalf("partial insert: %v %v", got, err)
 		}
 	})

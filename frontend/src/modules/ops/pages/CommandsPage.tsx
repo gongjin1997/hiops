@@ -9,7 +9,7 @@ import { HostPicker, TargetHostList } from '@/domain/HostPicker/HostPicker'
 import { useMe, useNavigation } from '@/lib/auth'
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { errorText, useAction } from '@/lib/query/action'
-import { precheckOpsScript, type OpsScript, type ScriptPrecheckResult } from '../api'
+import { precheckOpsScript, type OpsScript } from '../api'
 import { useRegistry, type ScriptScope } from '../scriptParams/registry'
 import { declaration, identity } from '../commandParams/model'
 import { ParameterFields } from '../commandParams/ParameterFields'
@@ -197,18 +197,19 @@ function CommandsForm({
     return () => cancelAnimationFrame(frame)
   }, [issues, job.busy, scriptIssue, setHostIssue, showErrors])
 
-  // 预检结果写在摘要栏里；脚本或主机一变，旧结果作废
-  const [checked, setChecked] = useState<ScriptPrecheckResult | null>(null)
+  // Reset detaches the old mutation. A late reply must not confirm another host or revision.
   const precheck = useAction(() => precheckOpsScript(env, { scriptId, targetHosts: hosts }), {
     errorToast: false,
-    onSuccess: (res) => setChecked(res),
   })
-  const hostsKey = hosts.join(',')
-  useEffect(() => {
-    setChecked(null)
-    precheck.reset()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scriptId, hostsKey])
+  const { data: checked, reset: resetPrecheck } = precheck
+  useLayoutEffect(resetPrecheck, [
+    resetPrecheck,
+    env,
+    scriptId,
+    selectedScript?.revision,
+    selectedScript?.sha256,
+    hosts,
+  ])
   useLayoutEffect(() => {
     if (job.problem.denied) setDenied(true)
   }, [job.problem.denied, setDenied])
@@ -283,7 +284,14 @@ function CommandsForm({
               <Notice type="error">{errorText(precheck.error)}</Notice>
             ) : checked ? (
               checked.ready ? (
-                <Notice type="success">{M.precheckReady}</Notice>
+                checked.scriptId === scriptId &&
+                checked.sha256 === selectedScript?.sha256 &&
+                checked.nodes?.length === hosts.length &&
+                checked.nodes.every((node, i) => node.registered && node.hostName === hosts[i]) ? (
+                  <Notice type="success">{M.precheckReady}</Notice>
+                ) : (
+                  <Notice type="warning">{L.stale}</Notice>
+                )
               ) : (
                 <Notice type="warning" title={M.precheckNotReady(checked.reason || '')}>
                   {checked.actionHint}

@@ -11,11 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lib/pq"
-
 	"hiops/internal/agentproto"
-	"hiops/internal/exec"
 	"hiops/internal/httpx"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/store"
 )
 
@@ -446,227 +444,69 @@ func RecordNodeScriptSyncTx(ctx context.Context, tx *sql.Tx, envID, nodeID, node
 	return err
 }
 
-// PrecheckScriptTargetsTx checks script approval status and whether target hiops-agent nodes
-// have synced the approved script digest in their signed local registration cache.
-func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, envID, scriptID, scriptType, content string, targetHosts []string) (ScriptPrecheckResult, error) {
-	res := ScriptPrecheckResult{
-		Nodes:        []ScriptNodeSyncStatus{},
-		MissingNodes: []string{},
+// PrecheckScriptTargetsTx uses the registration selected by the operator.
+func PrecheckScriptTargetsTx(ctx context.Context, tx *sql.Tx, env, scriptID string, hosts []string) (ScriptPrecheckResult, error) {
+	return checkScriptTargets(ctx, tx, env, env, scriptID, hosts, false)
+}
+
+func checkScriptTargets(ctx context.Context, tx *sql.Tx, env, app, scriptID string, hosts []string, lock bool) (ScriptPrecheckResult, error) {
+	res := ScriptPrecheckResult{Nodes: []ScriptNodeSyncStatus{}, MissingNodes: []string{}}
+	scriptID = strings.TrimSpace(scriptID)
+	if scriptID == "" {
+		return res, BasicInvalid("请选择已登记的脚本")
 	}
-	var rec ScriptRecord
-	var found bool
-	if strings.TrimSpace(scriptID) != "" {
-		r, err := GetScriptTx(ctx, tx, envID, strings.TrimSpace(scriptID))
-		if err == nil {
-			rec = r
-			found = true
-		} else {
-			var re *httpx.ReleaseError
-			if !errors.As(err, &re) || re.Status != 404 {
-				return res, err
-			}
-		}
-	} else if content != "" {
-		st := agentproto.CanonicalScriptType(scriptType)
-		types := []string{st}
-		if st == "shell" {
-			types = []string{"shell", "sh"}
-		} else if st == "python" {
-			types = []string{"python", "python3"}
-		}
-		rows, err := tx.QueryContext(ctx, `SELECT `+scriptSelectColumns+`
- FROM ops_scripts WHERE appid=$1 AND content=$2 ORDER BY created_date DESC NULLS LAST, id`, envID, content)
-		if err != nil {
-			return res, err
-		}
-		for rows.Next() {
-			cand, scanErr := scanScriptRecord(rows.Scan)
-			if scanErr != nil {
-				rows.Close()
-				return res, scanErr
-			}
-			if slices.Contains(types, strings.ToLower(strings.TrimSpace(cand.Type))) {
-				rec = cand
-				found = true
-				break
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return res, err
-		}
-		rows.Close()
+	if len(hosts) == 0 {
+		return res, BasicInvalid("请选择目标主机")
 	}
-	if !found {
-		res.Ready = false
-		res.ScriptStatus = "missing"
-		res.Digest = agentproto.ScriptContentDigest(content)
+	names := make([]string, len(hosts))
+	for i, h := range hosts {
+		names[i] = strings.TrimSpace(h)
+		if names[i] == "" {
+			return res, BasicInvalid("目标主机名不能为空")
+		}
+	}
+	rec, err := scriptread.CheckTargets(ctx, tx, env, app, scriptID, names, lock)
+	if err != nil {
+		return res, err
+	}
+	res.ScriptStatus = rec.Status
+	if rec.Status == "missing" {
 		res.Reason = "脚本未在脚本仓库中登记"
 		res.ActionHint = "请前往「运维作业 › 脚本仓库」新建并保存登记该脚本后再试"
 		return res, nil
 	}
-	res.ScriptID = rec.ID
-	res.ScriptName = rec.Name
-	res.ScriptStatus = rec.Status
-	res.Digest = rec.Digest
-	if rec.Status != ScriptStatusApproved {
-		res.Ready = false
-		res.Reason = fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未登记为可执行", rec.Name, ScriptStatusLabel(rec.Status))
+	res.ScriptID, res.ScriptName, res.Digest = scriptID, rec.Name, rec.Digest
+	if !rec.Valid {
+		res.Reason = fmt.Sprintf("脚本「%s」内容或修订与登记时不一致，已禁止执行", rec.Name)
+		if rec.Status != ScriptStatusApproved {
+			res.Reason = fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未登记为可执行", rec.Name, ScriptStatusLabel(rec.Status))
+		}
 		res.ActionHint = "请前往「运维作业 › 脚本仓库」重新保存登记后再试"
 		return res, nil
 	}
-	if rec.DigestMismatch {
-		res.Ready = false
-		res.Reason = fmt.Sprintf("脚本「%s」内容与登记摘要不一致，已禁止执行", rec.Name)
-		res.ActionHint = "请前往「运维作业 › 脚本仓库」重新保存登记后再试"
-		return res, nil
-	}
-
-	for _, rawHost := range targetHosts {
-		host := strings.TrimSpace(rawHost)
-		if host == "" {
-			continue
+	for _, host := range names {
+		item, ok := rec.Nodes[host]
+		row := ScriptNodeSyncStatus{HostName: host, NodeID: item.NodeID, Registered: item.State == "included"}
+		switch {
+		case !ok:
+			row.Reason = "主机没有接入 hiops-agent"
+		case item.State == "stale":
+			row.Reason = "节点上的脚本登记已过期"
+		case item.State == "missing":
+			row.Reason = "节点本地签名缓存未包含当前脚本摘要"
+		case !row.Registered:
+			row.Reason = "节点尚未同步签名脚本登记缓存"
 		}
-		var nodeID string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND name=$2 AND disabled_at IS NULL AND retired_at IS NULL ORDER BY id LIMIT 1`, envID, host).Scan(&nodeID)
-		if err == nil {
-			synced := false
-			reason := ""
-			var rawDigests []byte
-			serr := tx.QueryRowContext(ctx, `SELECT synced_digests FROM ops_node_script_sync WHERE node_id=$1`, nodeID).Scan(&rawDigests)
-			if errors.Is(serr, sql.ErrNoRows) {
-				reason = "节点尚未同步签名脚本登记缓存"
-			} else if serr != nil {
-				return res, serr
-			} else {
-				var digests []string
-				_ = json.Unmarshal(rawDigests, &digests)
-				if slices.Contains(digests, rec.Digest) {
-					synced = true
-				} else {
-					reason = "节点本地签名缓存未包含当前脚本摘要"
-				}
-			}
-			res.Nodes = append(res.Nodes, ScriptNodeSyncStatus{
-				HostName:   host,
-				NodeID:     nodeID,
-				Registered: synced,
-				Reason:     reason,
-			})
-			if !synced {
-				res.MissingNodes = append(res.MissingNodes, host)
-			}
-			continue
+		res.Nodes = append(res.Nodes, row)
+		if !row.Registered {
+			res.MissingNodes = append(res.MissingNodes, host)
 		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return res, err
-		}
-		res.Nodes = append(res.Nodes, ScriptNodeSyncStatus{
-			HostName:   host,
-			Registered: false,
-			Reason:     "主机没有接入 hiops-agent",
-		})
-		res.MissingNodes = append(res.MissingNodes, host)
 	}
 	if len(res.MissingNodes) > 0 {
-		res.Ready = false
 		res.Reason = fmt.Sprintf("目标节点 [%s] 尚未同步已登记脚本「%s」的本地登记缓存", strings.Join(res.MissingNodes, ", "), rec.Name)
 		res.ActionHint = "请确认目标节点在线并完成脚本同步，或前往「运维作业 › 脚本仓库」核对脚本登记与下发状态"
 		return res, nil
 	}
 	res.Ready = true
 	return res, nil
-}
-
-// verifyAgentTargetsScriptSyncedTx enforces submit-time target-node pre-check for
-// hiops-agent targets executing registered scripts.
-func verifyAgentTargetsScriptSyncedTx(ctx context.Context, tx *sql.Tx, environmentID, app, digest string, targets []exec.Target) error {
-	if digest == "" {
-		return BasicInvalid("请选择已登记的脚本")
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT coalesce(script_name,''), coalesce(script_status,''), approved_at IS NOT NULL, coalesce(sha256,''), coalesce(content,'')
- FROM ops_scripts WHERE appid=$1`, app)
-	if err != nil {
-		return err
-	}
-	var (
-		found          bool
-		scriptName     string
-		scriptStatus   string
-		hasApproved    bool
-		digestMismatch bool
-	)
-	for rows.Next() {
-		var name, st, sha, body string
-		var approvedFlag bool
-		if err := rows.Scan(&name, &st, &approvedFlag, &sha, &body); err != nil {
-			rows.Close()
-			return err
-		}
-		actual := agentproto.ScriptContentDigest(body)
-		if actual == digest || strings.EqualFold(strings.TrimSpace(sha), digest) {
-			found = true
-			scriptName = name
-			scriptStatus = st
-			hasApproved = approvedFlag
-			digestMismatch = scriptStatus == ScriptStatusApproved && (!strings.EqualFold(strings.TrimSpace(sha), actual) || actual != digest)
-			break
-		}
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-	if !found {
-		return nil
-	}
-	if scriptStatus != ScriptStatusApproved {
-		return BasicInvalid(fmt.Sprintf("脚本「%s」当前状态为「%s」，尚未登记为可执行，请前往「运维作业 › 脚本仓库」保存登记后再试", scriptName, ScriptStatusLabel(scriptStatus)))
-	}
-	if digestMismatch {
-		return BasicInvalid(fmt.Sprintf("脚本「%s」内容与登记摘要不一致，已禁止执行，请前往「运维作业 › 脚本仓库」重新保存登记后再试", scriptName))
-	}
-	ids := make([]string, len(targets))
-	for i, tgt := range targets {
-		ids[i] = tgt.NodeID
-	}
-	// A sync acknowledgment belongs to the node in the named environment at
-	// that time. A previous name must not attest to the current registration.
-	syncRows, err := tx.QueryContext(ctx, `SELECT node_id,environment_id,node_name,coalesce(synced_digests @> jsonb_build_array($2::text), false)
- FROM ops_node_script_sync WHERE node_id=ANY($1) ORDER BY node_id FOR SHARE`, pq.Array(ids), digest)
-	if err != nil {
-		return err
-	}
-	defer syncRows.Close()
-	type receipt struct {
-		environmentID, name string
-		synced              bool
-	}
-	byID := make(map[string]receipt, len(ids))
-	for syncRows.Next() {
-		var id string
-		var rec receipt
-		if err := syncRows.Scan(&id, &rec.environmentID, &rec.name, &rec.synced); err != nil {
-			return err
-		}
-		byID[id] = rec
-	}
-	if err := syncRows.Err(); err != nil {
-		return err
-	}
-	var missing []string
-	for _, tgt := range targets {
-		rec, ok := byID[tgt.NodeID]
-		if !ok && !hasApproved {
-			continue
-		}
-		if !ok || rec.environmentID != environmentID || rec.name != tgt.HostName || !rec.synced {
-			missing = append(missing, tgt.HostName)
-		}
-	}
-	if len(missing) > 0 {
-		return BasicInvalid(fmt.Sprintf("目标节点 [%s] 尚未同步已登记脚本「%s」的本地登记缓存，请确认节点在线完成同步，或前往「运维作业 › 脚本仓库」核对脚本登记状态", strings.Join(missing, ", "), scriptName))
-	}
-	return nil
 }

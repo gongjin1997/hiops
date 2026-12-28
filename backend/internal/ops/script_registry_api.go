@@ -19,13 +19,9 @@ type OpsScriptRevokeRequest struct {
 	Comment string `json:"comment,omitempty" label:"撤销说明" desc:"撤销脚本登记的原因说明"`
 }
 
-// OpsScriptPrecheckRequest is the request payload for POST
-// /environments/{environment}/ops/scripts/precheck (P5-24 G01).
 type OpsScriptPrecheckRequest struct {
-	ScriptID    string   `json:"scriptId,omitempty" label:"脚本编号" desc:"按脚本仓库编号预检；与脚本内容二选一"`
-	ScriptType  string   `json:"scriptType,omitempty" label:"脚本类型" desc:"按脚本文本预检时的脚本类型" enum:"shell,python"`
-	Content     string   `json:"content,omitempty" label:"脚本内容" desc:"按脚本内容匹配已登记记录时传入"`
-	TargetHosts []string `json:"targetHosts" label:"目标主机列表" desc:"待核对签名缓存同步状态的目标主机名列表"`
+	ScriptID    string   `json:"scriptId" label:"脚本编号" required:"true"`
+	TargetHosts []string `json:"targetHosts" label:"目标主机列表" required:"true" desc:"按选择顺序核对节点的脚本登记状态"`
 }
 
 func init() {
@@ -207,7 +203,7 @@ func (a ScriptRegistryAPI) precheckOpsScript(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	defer tx.Rollback()
-	result, err := PrecheckScriptTargetsTx(r.Context(), tx, r.PathValue("environment"), body.ScriptID, body.ScriptType, body.Content, body.TargetHosts)
+	result, err := PrecheckScriptTargetsTx(r.Context(), tx, r.PathValue("environment"), body.ScriptID, body.TargetHosts)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

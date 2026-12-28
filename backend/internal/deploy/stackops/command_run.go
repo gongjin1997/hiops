@@ -28,6 +28,7 @@ type commandRequest struct {
 	CommandName string
 	Targets     []stack.CheckMember
 	ExecUser    string
+	ScriptID    string
 	ScriptType  string
 	Script      string
 	Digest      string
@@ -144,6 +145,7 @@ func (s *Service) runStackCommand(
 		CommandName: commandName,
 		Targets:     bound.Members,
 		ExecUser:    user,
+		ScriptID:    chosen.ScriptID,
 		ScriptType:  scriptType,
 		Script:      scriptContent,
 		Digest:      actualDigest,
@@ -308,7 +310,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req commandReq
 	if dispatch == nil {
 		dispatch = ops.DispatchScriptTargets
 	}
-	receipts, err := dispatch(ctx, tx, env, req.App, req.JobID, targets, work)
+	receipts, err := dispatch(ctx, tx, env, req.App, req.JobID, req.ScriptID, targets, work)
 	if err != nil {
 		var rejected *httpx.ReleaseError
 		if errors.As(err, &rejected) {

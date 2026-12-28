@@ -68,11 +68,8 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 			optional: true,
 		},
 		"POST /environments/{environment}/ops/scripts/precheck": {
-			schema: "OpsScriptPrecheckRequest",
-		},
-		"POST /environments/{environment}/ops/scripts/import-legacy": {
-			schema:   "OpsLegacyScriptImportRequest",
-			required: []string{"entries"},
+			schema:   "OpsScriptPrecheckRequest",
+			required: []string{"scriptId", "targetHosts"},
 		},
 	}
 
@@ -125,6 +122,12 @@ func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
 				t.Fatalf("%s %s schema $ref = %v, want %s", rt.method, rt.path, ref, want.schema)
 			}
 			def := doc.Components.Schemas[want.schema].(map[string]any)
+			if want.schema == "OpsScriptPrecheckRequest" {
+				props := def["properties"].(map[string]any)
+				if len(props) != 2 || props["scriptId"] == nil || props["targetHosts"] == nil {
+					t.Fatalf("unexpected script precheck fields: %+v", props)
+				}
+			}
 			gotReq := opsRequiredStrings(def["required"])
 			for _, field := range want.required {
 				if !slices.Contains(gotReq, field) {

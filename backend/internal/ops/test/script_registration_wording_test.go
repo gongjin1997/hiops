@@ -78,55 +78,10 @@ func TestScriptRegistrationWordingOffline(t *testing.T) {
 
 func TestOpsModelAndCheckScriptRegistrationWordingPostgres(t *testing.T) {
 	ctx := context.Background()
-	db := testkit.Postgres(t)
+	db := testkit.AddEnvironment(t, testkit.Platform(t), "main")
 	statusSQL(t, db, `
-CREATE TABLE IF NOT EXISTS env_storages (environment_id text PRIMARY KEY, namespace text NOT NULL);
-CREATE TABLE IF NOT EXISTS ops_scripts (
-	id text PRIMARY KEY,
-	appid text NOT NULL DEFAULT '',
-	script_name text NOT NULL DEFAULT '',
-	script_desc text NOT NULL DEFAULT '',
-	type text NOT NULL DEFAULT 'shell',
-	content text NOT NULL DEFAULT '',
-	sha256 text NOT NULL DEFAULT '',
-	execute_user text NOT NULL DEFAULT '',
-	param_rules jsonb NOT NULL DEFAULT '{}'::jsonb,
-	grade text NOT NULL DEFAULT 'ordinary',
-	script_status text NOT NULL DEFAULT '',
-	approved_by text NOT NULL DEFAULT '',
-	approved_at timestamptz,
-	revoked_by text NOT NULL DEFAULT '',
-	revoked_at timestamptz,
-	revoke_comment text NOT NULL DEFAULT '',
-	registry_revision bigint NOT NULL DEFAULT 0,
-	created_by text NOT NULL DEFAULT '',
-	created_date timestamptz NOT NULL DEFAULT now(),
-	last_updated_by text NOT NULL DEFAULT '',
-	last_updated_date timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS ops_script_registry_meta (
-	app_id text PRIMARY KEY,
-	revision bigint NOT NULL DEFAULT 0,
-	updated_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE TABLE IF NOT EXISTS ops_node_script_sync (
-	node_id text PRIMARY KEY,
-	environment_id text NOT NULL DEFAULT '',
-	node_name text NOT NULL DEFAULT '',
-	synced_revision bigint NOT NULL DEFAULT 0,
-	synced_digests jsonb NOT NULL DEFAULT '[]'::jsonb,
-	synced_at timestamptz
-);
-CREATE TABLE IF NOT EXISTS node_agents (
-	id text PRIMARY KEY,
-	environment_id text NOT NULL,
-	name text NOT NULL,
-	address text NOT NULL DEFAULT '192.0.2.10',
-	disabled_at timestamptz,
-	retired_at timestamptz
-);
-INSERT INTO env_storages(environment_id,namespace) VALUES('main',current_schema());
-INSERT INTO node_agents(id,environment_id,name) VALUES('node-1','main','host-unsynced');
+INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('node-1','main','host-unsynced','192.0.2.10','fixture');
+INSERT INTO ops_script_registry_meta(app_id,revision) VALUES('main',4);
 INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_at,registry_revision)
 VALUES
   ('scr-ok','main','ok-script','shell','echo ok',encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),
@@ -158,7 +113,7 @@ VALUES
 	}
 
 	// 2. ops.PrecheckScriptTargetsTx missing-node reason & hint use "登记" (no "批准").
-	pre, err := ops.PrecheckScriptTargetsTx(ctx, tx, "main", "scr-ok", "shell", "echo ok", []string{"host-unsynced"})
+	pre, err := ops.PrecheckScriptTargetsTx(ctx, tx, "main", "scr-ok", []string{"host-unsynced"})
 	if err != nil {
 		t.Fatal(err)
 	}

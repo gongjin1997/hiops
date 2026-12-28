@@ -13,7 +13,7 @@ import (
 )
 
 // DispatchScriptTargets locks the exact nodes and checks the registered digest before queuing any work.
-func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, app, job string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, app, job, scriptID string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 	if len(hosts) == 0 {
 		return nil, BasicInvalid("请选择目标主机")
 	}
@@ -26,8 +26,27 @@ func DispatchScriptTargets(ctx context.Context, tx *sql.Tx, env, app, job string
 	case err != nil:
 		return nil, err
 	}
-	if err := verifyAgentTargetsScriptSyncedTx(ctx, tx, env, app, work.ScriptDigest, targets); err != nil {
+	if work.ScriptDigest == "" {
+		return nil, BasicInvalid("请选择已登记的脚本")
+	}
+	names := make([]string, len(targets))
+	for i, t := range targets {
+		names[i] = t.HostName
+	}
+	check, err := checkScriptTargets(ctx, tx, env, app, scriptID, names, true)
+	if err != nil {
 		return nil, err
+	}
+	if !check.Ready {
+		return nil, BasicInvalid(check.Reason)
+	}
+	if check.Digest != work.ScriptDigest {
+		return nil, BasicInvalid("脚本登记已改变，请重新确认")
+	}
+	for i, t := range targets {
+		if check.Nodes[i].NodeID != t.NodeID {
+			return nil, BasicInvalid("目标主机登记已改变，请重新确认")
+		}
 	}
 	return insertBasicBatch(ctx, tx, job, targets)
 }

@@ -146,6 +146,34 @@ func TestScriptNodeStatesPostgres(t *testing.T) {
 	t.Log("evidence four states, registry and script revisions distinguished, namesake wrong id, wrong project and renamed nodes unknown")
 }
 
+func TestScriptPrecheckAcknowledgementsPostgres(t *testing.T) {
+	f := newStatusFixture(t)
+	statusSQL(t, f.db, `UPDATE node_agents SET script_signing_key_rotated_at=clock_timestamp() WHERE id='node-221';
+ UPDATE ops_node_script_sync SET node_name='renamed' WHERE node_id='node-002';`)
+	tx, err := f.db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	hosts := []string{"Set %_03", "Set %_01", "Set %_02", "End %_Node", "disabled", "retired", "unknown"}
+	got, err := ops.PrecheckScriptTargetsTx(t.Context(), tx, "main", "script-demo", hosts)
+	if err != nil || got.Ready || got.Digest != currentDigest || len(got.Nodes) != len(hosts) || len(got.MissingNodes) != len(hosts)-1 {
+		t.Fatalf("precheck: %+v %v", got, err)
+	}
+	for i, row := range got.Nodes {
+		if row.HostName != hosts[i] || row.Registered != (i == 1) || row.Registered != (row.Reason == "") {
+			t.Errorf("%d: %+v", i, row)
+		}
+	}
+	if strings.Join(got.MissingNodes, ",") != "Set %_03,Set %_02,End %_Node,disabled,retired,unknown" {
+		t.Fatal(got.MissingNodes)
+	}
+	got, err = ops.PrecheckScriptTargetsTx(t.Context(), tx, "main", "script-demo", hosts[1:2])
+	if err != nil || !got.Ready || got.Nodes[0].NodeID != "node-001" {
+		t.Fatalf("valid registration: %+v %v", got, err)
+	}
+}
+
 func TestScriptNodeInvalidReceiptsPostgres(t *testing.T) {
 	f := newStatusFixture(t)
 	for _, expr := range []string{"synced_digests=synced_digests||synced_digests", "synced_revision=0", "synced_revision=10", "synced_digests='{}'", "synced_digests='null'",

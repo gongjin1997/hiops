@@ -54,7 +54,10 @@ const click = (name: string) => fireEvent.click(screen.getByText(name))
 const run = () => click(msg.ops.commands.submit)
 const script = () => screen.getByRole('combobox', { name: msg.ops.commands.script })
 
-function mount(reply: () => Response | Promise<Response>) {
+function mount(
+  reply: () => Response | Promise<Response>,
+  check?: (body: unknown) => Response | Promise<Response>,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -63,6 +66,8 @@ function mount(reply: () => Response | Promise<Response>) {
   client.setQueryData(authKeys.me, { user: { id: 'member' } })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const url = new URL(path, 'http://local')
+    if (check && init.method === 'POST' && url.pathname === root + '/ops/scripts/precheck')
+      return check(JSON.parse(String(init.body)))
     if (init.method === 'POST' && url.pathname === root + '/ops/commands') {
       keys.push(new Headers(init.headers).get('Idempotency-Key') ?? '')
       posts.push(JSON.parse(String(init.body)))
@@ -95,13 +100,16 @@ function mount(reply: () => Response | Promise<Response>) {
   )
   return client
 }
-async function ready() {
+async function selectHost() {
   await screen.findByText('demo-a (shell)')
   fireEvent.change(screen.getByLabelText('作业名称'), { target: { value: '草稿' } })
   click('选择主机')
   fireEvent.click(await screen.findByRole('checkbox', { name: '选择 one' }))
   click('确定')
   await screen.findByText('更改')
+}
+async function ready() {
+  await selectHost()
   run()
 }
 
@@ -123,6 +131,49 @@ afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
+})
+
+it('预检只发登记编号和主机，换脚本后不显示原预检的迟到结果', async () => {
+  let finish!: (r: Response) => void
+  const pending = new Promise<Response>((resolve) => {
+    finish = resolve
+  })
+  const check = vi.fn(() => pending)
+  mount(accepted, check)
+  await selectHost()
+  click(msg.ops.commands.precheckRun)
+  await waitFor(() => expect(check).toHaveBeenCalledWith({ scriptId: 'a', targetHosts: ['one'] }))
+  fireEvent.mouseDown(script())
+  fireEvent.click(await screen.findByText('demo-b (shell)'))
+  await act(async () => {
+    finish(
+      Response.json({
+        ready: true,
+        scriptId: 'a',
+        sha256: scripts[0].sha256,
+        nodes: [{ hostName: 'one', registered: true }],
+      }),
+    )
+    await pending
+  })
+  expect(screen.queryByText(msg.ops.commands.precheckReady)).toBeNull()
+  expect(screen.getByText(msg.ops.commands.precheckIdle)).toBeTruthy()
+  expect(posts).toHaveLength(0)
+})
+
+it.each(['正常', '摘要变更', '目标变更'])('预检核对选中的版本和节点 %s', async (mode) => {
+  mount(accepted, () =>
+    Response.json({
+      ready: true,
+      scriptId: 'a',
+      sha256: mode === '摘要变更' ? scripts[1].sha256 : scripts[0].sha256,
+      nodes: [{ hostName: mode === '目标变更' ? 'two' : 'one', registered: true }],
+    }),
+  )
+  await selectHost()
+  click(msg.ops.commands.precheckRun)
+  await screen.findByText(mode === '正常' ? msg.ops.commands.precheckReady : L.stale)
+  expect(posts).toHaveLength(0)
 })
 
 it.each([['hosts'], ['scriptId'], ['scriptDigest'], ['unknown']])(

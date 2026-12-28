@@ -2444,10 +2444,8 @@ export interface OpsScriptMutationRequest {
 }
 
 export interface OpsScriptPrecheckRequest {
-  content?: string;
-  scriptId?: string;
-  scriptType?: "shell" | "python";
-  targetHosts?: string[];
+  scriptId: string;
+  targetHosts: string[];
 }
 
 export interface OpsScriptRevokeRequest {

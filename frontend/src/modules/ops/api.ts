@@ -6,6 +6,7 @@ import type {
   FileCollectRequest,
   FileDispatchRequest,
   OpsCommandRequest,
+  OpsScriptPrecheckRequest,
   ScriptRecord as OpsScript,
   ScriptPrecheckResult,
 } from '@/api/schema'
@@ -218,7 +219,7 @@ export const executeKernelAction = (
 
 // ───────────── 脚本仓库 ─────────────
 
-export type { OpsScript, ScriptPrecheckResult }
+export type { OpsScript }
 
 export interface OpsScriptInput {
   scriptName: string
@@ -233,7 +234,7 @@ export interface OpsScriptInput {
 export const revokeOpsScript = (env: string, id: string, comment = '') =>
   api.post<OpsScript>(envApi(env, `/ops/scripts/${enc(id)}/actions/revoke`), { comment })
 
-export const precheckOpsScript = (env: string, body: { scriptId: string; targetHosts: string[] }) =>
+export const precheckOpsScript = (env: string, body: OpsScriptPrecheckRequest) =>
   api.post<ScriptPrecheckResult>(envApi(env, '/ops/scripts/precheck'), body)
 
 // ───────────── 软件仓库 ─────────────

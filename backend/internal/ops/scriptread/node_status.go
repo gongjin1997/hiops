@@ -14,6 +14,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -143,6 +145,7 @@ func (q nodeQuery) authorize(w http.ResponseWriter, ctx context.Context, tx *sql
 }
 
 type registration struct {
+	name, status     string
 	digest           string
 	revision, latest int64
 	approved         sql.NullTime
@@ -156,11 +159,11 @@ func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, st
 	var kind string
 	// Check the content in the scoped database. Only the selected digest
 	// leaves PostgreSQL, never script contents or an acknowledgement array.
-	err := tx.QueryRowContext(ctx, `SELECT lower(coalesce(s.sha256,'')),s.registry_revision,coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,coalesce(s.type,'shell'),
+	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(coalesce(s.sha256,'')),s.registry_revision,coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,coalesce(s.type,'shell'),
         coalesce(s.script_status='approved' AND s.content ~ '[^[:space:]]' AND lower(s.sha256)=encode(sha256(convert_to(s.content,'UTF8')),'hex')
         AND (s.approved_at IS NULL OR isfinite(s.approved_at) AND s.approved_at<=now()),false)
         FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON m.app_id=s.appid WHERE s.appid=$1 AND s.id=$2`,
-		q.env, q.script).Scan(&s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
+		q.env, q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
 	if err != nil {
 		return s, "", err
 	}
@@ -175,25 +178,96 @@ func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, st
 	return s, stamp, nil
 }
 
-// Page only eligible nodes and bind the receipt by project, id AND
-// current name. Validate array shape before testing membership of a digest.
-const nodeStatusQuery = `WITH page AS MATERIALIZED (
+// Both the status page and command precheck verify the same node identity,
+// digest set, registry revision and signing key generation.
+const eligibleNodes = `WITH page AS MATERIALIZED (
  SELECT n.id,n.name,n.script_signing_key_rotated_at FROM node_agents n WHERE n.environment_id=$1
- AND n.disabled_at IS NULL AND n.retired_at IS NULL AND btrim(n.name)<>'' AND n.id COLLATE "C">$2
- AND ($3='' OR strpos(lower(n.id),lower($3))>0 OR strpos(lower(n.name),lower($3))>0)
- ORDER BY n.id COLLATE "C" LIMIT $4
-)
+ AND n.disabled_at IS NULL AND n.retired_at IS NULL AND btrim(n.name)<>''`
+
+const nodeConfirmation = `)
+
 SELECT p.id,p.name,
  CASE WHEN isfinite(s.synced_at) AND s.synced_at>timestamptz '0001-01-01 UTC' AND s.synced_at<=now() THEN s.synced_at END,
  coalesce(s.synced_revision,0),coalesce(s.synced_at<p.script_signing_key_rotated_at,false),
  CASE WHEN jsonb_typeof(s.synced_digests)='array' THEN
-   CASE WHEN jsonb_array_length(s.synced_digests)<=$6 THEN
+   CASE WHEN jsonb_array_length(s.synced_digests)<=$3 THEN
      (SELECT CASE WHEN count(*)=count(DISTINCT d) FILTER (
        WHERE jsonb_typeof(d)='string' AND (d#>>'{}') ~ '^[a-f0-9]{64}$'
-     ) THEN s.synced_digests ? $5 END FROM jsonb_array_elements(s.synced_digests) d) END
+     ) THEN s.synced_digests ? $2 END FROM jsonb_array_elements(s.synced_digests) d) END
  END
- FROM page p LEFT JOIN ops_node_script_sync s ON s.environment_id=$1 AND s.node_id=p.id AND s.node_name=p.name
- ORDER BY p.id COLLATE "C"`
+ FROM page p LEFT JOIN LATERAL (
+ SELECT synced_at,synced_revision,synced_digests FROM ops_node_script_sync s
+ WHERE s.environment_id=$1 AND s.node_id=p.id AND s.node_name=p.name`
+const nodeOrder = `) s ON true ORDER BY p.id COLLATE "C"`
+const nodeStatusQuery = eligibleNodes + `
+ AND n.id COLLATE "C">$4 AND ($5='' OR strpos(lower(n.id),lower($5))>0 OR strpos(lower(n.name),lower($5))>0)
+ ORDER BY n.id COLLATE "C" LIMIT $6` + nodeConfirmation + nodeOrder
+
+func (reg registration) scan(rows *sql.Rows) (ScriptNodeConfirmation, error) {
+	row := ScriptNodeConfirmation{State: "unknown"}
+	var at sql.NullTime
+	var rev int64
+	var has sql.NullBool
+	var outdated bool
+	if err := rows.Scan(&row.NodeID, &row.NodeName, &at, &rev, &outdated, &has); err != nil {
+		return row, err
+	}
+	if at.Valid && has.Valid && rev > 0 && rev <= reg.latest {
+		row.SyncedRevision = rev
+		row.SyncedAt = at.Time.UTC().Format(time.RFC3339Nano)
+		// The acknowledgement revision covers the application. Later
+		// unrelated scripts do not invalidate this script's confirmation.
+		switch {
+		case outdated || rev < reg.revision || reg.approved.Valid && at.Time.Before(reg.approved.Time):
+			row.State = "stale"
+		case has.Bool:
+			row.State = "included"
+		default:
+			row.State = "missing"
+		}
+	}
+	return row, nil
+}
+
+// TargetCheck holds the exact registration and each requested host's acknowledgement.
+type TargetCheck struct {
+	Name, Status, Digest string
+	Valid                bool
+	Nodes                map[string]ScriptNodeConfirmation
+}
+
+func CheckTargets(ctx context.Context, tx *sql.Tx, env, app, id string, hosts []string, lock bool) (TargetCheck, error) {
+	reg, _, err := (nodeQuery{env: app, script: id}).registered(ctx, tx)
+	out := TargetCheck{Name: reg.name, Status: reg.status, Digest: reg.digest}
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		out.Status = "missing"
+		return out, nil
+	case errors.Is(err, errChanged):
+		return out, nil
+	case err != nil:
+		return out, err
+	}
+	out.Valid = true
+	query := eligibleNodes + ` AND n.name=ANY($4) ORDER BY n.id COLLATE "C"` + nodeConfirmation
+	if lock {
+		query += " FOR SHARE"
+	}
+	rows, err := tx.QueryContext(ctx, query+nodeOrder, env, reg.digest, agentproto.MaxSignedScripts, pq.Array(hosts))
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	out.Nodes = make(map[string]ScriptNodeConfirmation, len(hosts))
+	for rows.Next() {
+		item, err := reg.scan(rows)
+		if err != nil {
+			return out, err
+		}
+		out.Nodes[item.NodeName] = item
+	}
+	return out, rows.Err()
+}
 
 func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, error) {
 	out := ScriptNodeStatusPage{ScriptID: q.script, Items: []ScriptNodeConfirmation{}}
@@ -202,7 +276,7 @@ func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, 
 		return out, err
 	}
 	out.Revision, out.SHA256 = reg.revision, reg.digest
-	rows, err := tx.QueryContext(ctx, nodeStatusQuery, q.env, q.after.ID, q.search, q.limit+1, reg.digest, agentproto.MaxSignedScripts)
+	rows, err := tx.QueryContext(ctx, nodeStatusQuery, q.env, reg.digest, agentproto.MaxSignedScripts, q.after.ID, q.search, q.limit+1)
 	if err != nil {
 		return out, err
 	}
@@ -212,27 +286,9 @@ func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, 
 			out.NextCursor = q.cursor(out.Items[q.limit-1].NodeID, stamp)
 			break
 		}
-		row := ScriptNodeConfirmation{State: "unknown"}
-		var at sql.NullTime
-		var rev int64
-		var has sql.NullBool
-		var outdated bool
-		if err = rows.Scan(&row.NodeID, &row.NodeName, &at, &rev, &outdated, &has); err != nil {
+		row, err := reg.scan(rows)
+		if err != nil {
 			return out, err
-		}
-		if at.Valid && has.Valid && rev > 0 && rev <= reg.latest {
-			row.SyncedRevision = rev
-			row.SyncedAt = at.Time.UTC().Format(time.RFC3339Nano)
-			// The acknowledgement revision covers the application. Later
-			// unrelated scripts do not invalidate this script's confirmation.
-			switch {
-			case outdated || rev < reg.revision || reg.approved.Valid && at.Time.Before(reg.approved.Time):
-				row.State = "stale"
-			case has.Bool:
-				row.State = "included"
-			default:
-				row.State = "missing"
-			}
 		}
 		out.Items = append(out.Items, row)
 	}
