@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/parameter"
-	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -45,7 +45,7 @@ func checkImportErrors(t *testing.T, raw []byte, want ...string) {
 	if json.Unmarshal(raw, &envelope) != nil || envelope.Error.Code != httpx.ErrCodeValidationFailed || envelope.Error.Message == "" {
 		t.Fatal("expected a validation envelope")
 	}
-	if bytes.Contains(raw, []byte(wire.ProtectedGlobalPrefix)) || bytes.Contains(raw, []byte("private-marker")) {
+	if bytes.Contains(raw, []byte(recordformat.ParameterPrefix)) || bytes.Contains(raw, []byte("private-marker")) {
 		t.Fatal("parameter value in error")
 	}
 	var got []string
@@ -93,7 +93,7 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 			}
 			for _, sensitive := range []bool{false, true} {
 				for _, suffix := range []string{"", "YWJjZA==", "!private-marker!"} {
-					reject([]importItem{paramRow(kind, "DEMO", wire.ProtectedGlobalPrefix+suffix, sensitive)}, "items[0].value")
+					reject([]importItem{paramRow(kind, "DEMO", recordformat.ParameterPrefix+suffix, sensitive)}, "items[0].value")
 				}
 			}
 			reject([]importItem{paramRow(kind, "LARGE", strings.Repeat("大", 8193), true)}, "items[0].value")
@@ -105,7 +105,7 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 				duplicate["mapping"] = " sample-api "
 			}
 			reject([]importItem{paramRow(kind, "DUP", "first", true), duplicate}, "items[1].key")
-			bad := paramRow(kind, "", wire.ProtectedGlobalPrefix+"private-marker", true)
+			bad := paramRow(kind, "", recordformat.ParameterPrefix+"private-marker", true)
 			bad["appid"] = "other"
 			want := []string{"items[0].appid"}
 			if kind == "services" {
@@ -113,7 +113,7 @@ func TestParamImportBeforeOpeningEnvironment(t *testing.T) {
 				want = append(want, "items[0].mapping")
 			}
 			want = append(want, "items[0].key", "items[0].value", "items[2].value")
-			reject([]importItem{bad, paramRow(kind, "GOOD", "ordinary", false), paramRow(kind, "OTHER", wire.ProtectedGlobalPrefix, false)}, want...)
+			reject([]importItem{bad, paramRow(kind, "GOOD", "ordinary", false), paramRow(kind, "OTHER", recordformat.ParameterPrefix, false)}, want...)
 		})
 	}
 }
@@ -144,7 +144,7 @@ func importBatch(t *testing.T, h *sampleproduct.ClusterHarness, kind, requestID 
 	if err != nil || res.StatusCode != status {
 		t.Fatalf("%s status %d, want %d", kind, res.StatusCode, status)
 	}
-	if bytes.Contains(raw, []byte("private-marker")) || bytes.Contains(raw, []byte(wire.ProtectedGlobalPrefix)) {
+	if bytes.Contains(raw, []byte("private-marker")) || bytes.Contains(raw, []byte(recordformat.ParameterPrefix)) {
 		t.Fatal("request value in response")
 	}
 	if status == 200 {
@@ -161,7 +161,7 @@ func TestParamImportReservedValuePostgres(t *testing.T) {
 	for _, kind := range []string{"global", "services"} {
 		t.Run(kind, func(t *testing.T) {
 			category := strings.TrimSuffix(kind, "s")
-			ordinary := []string{"v1.2.3", "release:v1:notes", "YWJjZA==", "x" + wire.ProtectedGlobalPrefix + "text", " " + wire.ProtectedGlobalPrefix + "text", ""}
+			ordinary := []string{"v1.2.3", "release:v1:notes", "YWJjZA==", "x" + recordformat.ParameterPrefix + "text", " " + recordformat.ParameterPrefix + "text", ""}
 			rows := []importItem{}
 			for i, value := range ordinary {
 				rows = append(rows, paramRow(kind, fmt.Sprintf("ORDINARY_%d", i), value, false))
@@ -186,7 +186,7 @@ func TestParamImportReservedValuePostgres(t *testing.T) {
 				}
 			}
 			sealed, sensitive := read("SEALED")
-			if !sensitive || !strings.HasPrefix(sealed, wire.ProtectedGlobalPrefix) || len(sealed) == len(wire.ProtectedGlobalPrefix) || strings.Contains(sealed, marker) {
+			if !sensitive || !strings.HasPrefix(sealed, recordformat.ParameterPrefix) || len(sealed) == len(recordformat.ParameterPrefix) || strings.Contains(sealed, marker) {
 				t.Fatal("sensitive input not sealed")
 			}
 			before := importState(t, h)
@@ -194,9 +194,9 @@ func TestParamImportReservedValuePostgres(t *testing.T) {
 				paramRow(kind, "ORDINARY_0", "private-marker-update", false),
 				paramRow(kind, "COPY", sealed, false),
 				paramRow(kind, "NEW", "private-marker-new", true),
-				paramRow(kind, "BAD", wire.ProtectedGlobalPrefix+"!private-marker!", true),
+				paramRow(kind, "BAD", recordformat.ParameterPrefix+"!private-marker!", true),
 				paramRow(kind, "SEALED", sealed, true),
-				paramRow(kind, "EMPTY_SUFFIX", wire.ProtectedGlobalPrefix, false),
+				paramRow(kind, "EMPTY_SUFFIX", recordformat.ParameterPrefix, false),
 			}
 			for attempt := 0; attempt < 2; attempt++ {
 				raw := importBatch(t, h, kind, kind+"-reject", mixed, 422)
@@ -291,7 +291,7 @@ func TestParamImportPermissionFirstPostgres(t *testing.T) {
 		t.Helper()
 		before := importState(t, h)
 		for _, kind := range []string{"global", "services"} {
-			rows := []importItem{paramRow(kind, "BLOCK", wire.ProtectedGlobalPrefix+"private-marker", false)}
+			rows := []importItem{paramRow(kind, "BLOCK", recordformat.ParameterPrefix+"private-marker", false)}
 			raw := importBatch(t, &user, kind, fmt.Sprintf("deny-%s-%d", kind, status), rows, status)
 			if bytes.Contains(raw, []byte(httpx.ErrCodeValidationFailed)) || bytes.Contains(raw, []byte("items[0].value")) {
 				t.Fatal("unauthorized caller received validation details")

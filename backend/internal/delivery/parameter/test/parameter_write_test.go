@@ -2,6 +2,7 @@ package parameter_test
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -10,7 +11,8 @@ import (
 	"time"
 
 	"hiops/internal/delivery/parameter"
-	"hiops/internal/delivery/wire"
+	"hiops/internal/keyring"
+	"hiops/internal/recordformat"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -38,7 +40,7 @@ func TestParameterProtectedEditPostgres(t *testing.T) {
 				if err != nil || res.StatusCode != status {
 					t.Fatalf("%s status=%d want %d", kind, res.StatusCode, status)
 				}
-				if bytes.Contains(raw, []byte("private-marker")) || bytes.Contains(raw, []byte(wire.ProtectedGlobalPrefix)) {
+				if bytes.Contains(raw, []byte("private-marker")) || bytes.Contains(raw, []byte(recordformat.ParameterPrefix)) {
 					t.Fatal("protected value in response")
 				}
 				if field != "" {
@@ -74,7 +76,7 @@ func TestParameterProtectedEditPostgres(t *testing.T) {
 			delete(omitted, "sensitive")
 			save(first.ID, omitted, "sensitive")
 			save(first.ID, paramRow(kind, "PROTECTED", "", false), "value")
-			save(first.ID, paramRow(kind, "PROTECTED", wire.ProtectedGlobalPrefix+"private-marker", false), "value")
+			save(first.ID, paramRow(kind, "PROTECTED", recordformat.ParameterPrefix+"private-marker", false), "value")
 			if kind == "global" {
 				edit["appid"] = "ALL"
 			} else {
@@ -105,6 +107,52 @@ func TestParameterProtectedEditPostgres(t *testing.T) {
 				t.Errorf("invalid history entries=%d err=%v", count, err)
 			}
 		})
+	}
+}
+
+// The list must mask protected input even with a stale flag. Reveal only
+// opens the current envelope with the correct key and parameter binding.
+func TestParameterRevealScopePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := strings.TrimSuffix(importPath(h.EnvID, "global"), "/import")
+	seal := func(key, name string) string {
+		t.Helper()
+		b, err := keyring.SealCredential(key, parameter.SecretOwner("global", h.EnvID, "", name), "private-marker")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return recordformat.ParameterPrefix + base64.RawStdEncoding.EncodeToString(b)
+	}
+	sealed := seal(sampleproduct.CredentialKey, "PORT")
+	for _, tc := range []struct {
+		value     string
+		sensitive bool
+		status    int
+		want      string
+	}{
+		{"8080", false, 200, "8080"},
+		{sealed, true, 200, "private-marker"},
+		{sealed, false, 200, "private-marker"},
+		{recordformat.V1().Envelope.Parameter + strings.TrimPrefix(sealed, recordformat.ParameterPrefix), false, 422, ""},
+		{seal(sampleproduct.CredentialKey, "OTHER"), true, 422, ""},
+		{seal(strings.Repeat("6b", 32), "PORT"), true, 422, ""},
+		{recordformat.ParameterPrefix + "***", true, 422, ""},
+		{"private-marker", true, 422, ""},
+	} {
+		if _, err := h.EnvDB().ExecContext(t.Context(), `INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid,sensitive)
+   VALUES('p','PORT',$1,'global',$2,$3) ON CONFLICT(id) DO UPDATE SET key_value=excluded.key_value,sensitive=excluded.sensitive`, tc.value, h.EnvID, tc.sensitive); err != nil {
+			t.Fatal(err)
+		}
+		var list parameter.DeliveryParamPage
+		h.API(http.MethodGet, base, nil, 200, &list)
+		if len(list.Items) != 1 || (tc.value != "8080" && (!list.Items[0].Sensitive || list.Items[0].Value != "")) {
+			t.Fatal("parameter list returned protected data")
+		}
+		var result parameter.RevealParamResponse
+		h.API(http.MethodPost, base+"/p/reveal", map[string]string{"reason": "范围校验"}, tc.status, &result)
+		if result.Value != tc.want {
+			t.Fatal("unexpected reveal result")
+		}
 	}
 }
 

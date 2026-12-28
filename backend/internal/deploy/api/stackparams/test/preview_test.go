@@ -210,7 +210,7 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 	p := read(t, h, in)
 	expect(t, p, "region", "conflict", "")
 	expect(t, p, "enabled", "conflict", "")
-	for _, prefix := range []string{httpx.LegacySecretPrefix, recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
+	for _, prefix := range []string{recordformat.ParameterPrefix, recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
 		global(t, h, "region", prefix+"private-marker", false)
 		expect(t, read(t, h, in), "region", "conflict", "")
 	}

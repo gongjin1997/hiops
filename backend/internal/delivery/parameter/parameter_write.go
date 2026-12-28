@@ -5,12 +5,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
-	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/recordformat"
+)
+
+var (
+	globalKey   = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+	serviceName = regexp.MustCompile(`^[一-龥A-Za-z0-9._-]{1,64}$`)
 )
 
 type parameterEdit struct {
@@ -90,16 +95,16 @@ func validateParameterEdits(project, kind string, batch bool, edits []parameterE
 		if kind == scopeService {
 			if p.mapping == "" {
 				add("mapping", "所属服务或资源栈不能为空")
-			} else if utf8.RuneCountInString(p.mapping) > 64 || !wire.CJKIdentifier.MatchString(p.mapping) {
+			} else if !serviceName.MatchString(p.mapping) {
 				add("mapping", "所属服务格式不正确")
 			}
 		}
 		switch {
 		case p.key == "":
 			add("key", "参数名不能为空")
-		case kind == scopeGlobal && !wire.RuleVariable.MatchString(p.key):
+		case kind == scopeGlobal && !globalKey.MatchString(p.key):
 			add("key", "参数名须为 1 到 64 位英文、数字、点、下划线或短横线")
-		case kind == scopeService && (utf8.RuneCountInString(p.key) > 64 || !wire.CJKIdentifier.MatchString(p.key)):
+		case kind == scopeService && !serviceName.MatchString(p.key):
 			add("key", "参数名格式不正确")
 		case batch:
 			owner := p.owner()

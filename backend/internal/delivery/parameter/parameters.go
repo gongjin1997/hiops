@@ -9,8 +9,8 @@ import (
 
 	"github.com/lib/pq"
 
-	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
+	"hiops/internal/recordformat"
 	"hiops/internal/store"
 )
 
@@ -85,7 +85,7 @@ FROM delivery_parameters WHERE parameter_type=$1
 		if err := rows.Scan(&p.ID, &p.AppID, &p.Mapping, &p.Key, &p.Value, &p.Sensitive); err != nil {
 			return nil, err
 		}
-		p.Sensitive = wire.ParameterValueSensitive(p.Value, p.Sensitive)
+		p.Sensitive = p.Sensitive || recordformat.Protected(p.Value)
 		found = append(found, p)
 	}
 	return found, rows.Err()

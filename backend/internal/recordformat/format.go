@@ -103,15 +103,6 @@ func ProtectedPattern() string { return protectedPattern }
 
 func Protected(value string) bool { return value != "" && versioned.MatchString(value) }
 
-// CutParameter accepts exactly the current and published envelopes.
-// The caller must still authenticate the ciphertext under its actual owner.
-func CutParameter(value string) (string, bool) {
-	if raw, ok := strings.CutPrefix(value, ParameterPrefix); ok {
-		return raw, true
-	}
-	return strings.CutPrefix(value, immutable.Envelope.Parameter)
-}
-
 // Compatible verifies the stored-data ABI independently of the embedded
 // descriptor. These vectors originate in release c3882d2234e0fa4a175d46cc8ff3dc79dc062223,
 // from the published v1 parameter/credential and receipt domains, reference

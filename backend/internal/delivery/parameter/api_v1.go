@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
+	"hiops/internal/recordformat"
 )
 
 const redactedSecretLabel = "已设置"
@@ -82,6 +82,7 @@ type DeliveryParamPage struct {
 
 func (it DeliveryParamView) redacted() DeliveryParamView {
 	it.HasValue = it.Value != ""
+	it.Sensitive = it.Sensitive || recordformat.Protected(it.Value)
 	if it.Sensitive {
 		it.Value = ""
 	}
@@ -210,15 +211,26 @@ func (a API) sealValue(owner, plain string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return wire.ProtectedGlobalPrefix + base64.RawStdEncoding.EncodeToString(raw), nil
+	return recordformat.ParameterPrefix + base64.RawStdEncoding.EncodeToString(raw), nil
 }
 
 func (a API) openValue(owner, stored string, sensitive bool) (string, error) {
-	clear, problem := wire.VisibleParameterValue(stored, sensitive, owner, a.CredentialKey)
-	if problem != "" {
-		return "", httpx.Rejection(problem)
+	if !sensitive {
+		return stored, nil
 	}
-	return clear, nil
+	payload, ok := strings.CutPrefix(stored, recordformat.ParameterPrefix)
+	if !ok {
+		return "", httpx.Rejection("参数密文格式无效")
+	}
+	raw, err := base64.RawStdEncoding.DecodeString(payload)
+	if err != nil {
+		return "", httpx.Rejection("参数密文格式无效")
+	}
+	plain, err := keyring.OpenCredential(a.CredentialKey, owner, raw)
+	if err != nil {
+		return "", httpx.Rejection("无法读取加密参数")
+	}
+	return plain, nil
 }
 
 func (a API) parameterList(kind string) http.HandlerFunc {
@@ -269,7 +281,6 @@ func (a API) parameterList(kind string) http.HandlerFunc {
 				httpx.InternalError(w, err)
 				return
 			}
-			it.Sensitive = wire.ParameterValueSensitive(it.Value, it.Sensitive)
 			items = append(items, it.redacted())
 		}
 		if err := rows.Err(); err != nil {
@@ -324,6 +335,7 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 			httpx.InternalError(w, err)
 			return
 		}
+		sensitive = sensitive || recordformat.Protected(p.value)
 		if reveal {
 			plain, err := a.openValue(SecretOwner(kind, p.appID, p.mapping, p.key), p.value, sensitive)
 			if err != nil {
@@ -336,7 +348,7 @@ func (a API) parameterByID(kind, label string) http.HandlerFunc {
 		}
 		a.recordEvent(r.Context(), project, actor, "delivery.param."+kind+".delete", p.owner(), map[string]any{"id": id}, ParamHistoryItem{
 			Category: kind, Scope: p.appID, ServiceName: p.mapping, ParamKey: p.key,
-			Action: "delete", OldValue: p.value, Sensitive: wire.ParameterValueSensitive(p.value, sensitive),
+			Action: "delete", OldValue: p.value, Sensitive: sensitive,
 		})
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
 	}
