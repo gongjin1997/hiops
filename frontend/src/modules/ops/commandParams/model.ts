@@ -31,21 +31,14 @@ const sensitive =
   /password|passwd|passphrase|secret|privatekey|accesskey|apikey|authorization|credential|token|kubeconfig|^pwd$/i
 const credentialText =
   /-----BEGIN [A-Z ]*PRIVATE KEY-----|^\s*Bearer\s+\S+|:\/\/[^\s/:]+:[^\s/@]+@/i
-type Registered = OpsScript & {
-  envId?: string
-  environmentId?: string
-  approvedSha256?: string
-  revision?: number
-}
 
-export function declaration(script: Registered, env: string, app: string): Declaration {
-  const rows = readRows(script, app)
+export function declaration(script: OpsScript, env: string): Declaration {
+  const rows = readRows(script, env)
   const invalid = { fields: [], error: L.invalid }
   if (
     !rows ||
     script.status !== 'approved' ||
     script.digestMismatch ||
-    ![script.envId, script.environmentId].every((id) => id === undefined || id === env) ||
     typeof script.sha256 !== 'string' ||
     !script.sha256.trim() ||
     (script.approvedSha256 !== undefined && script.approvedSha256 !== script.sha256)
@@ -65,14 +58,12 @@ export function declaration(script: Registered, env: string, app: string): Decla
   return { fields }
 }
 
-export function identity(s?: Registered) {
+export function identity(s?: OpsScript) {
   return (
     s &&
     JSON.stringify([
       s.id,
-      s.appId,
       s.envId,
-      s.environmentId,
       s.revision,
       s.updatedAt,
       s.sha256,

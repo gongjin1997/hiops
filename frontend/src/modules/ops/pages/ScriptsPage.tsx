@@ -13,7 +13,7 @@ import { enc } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
 import { opsKeys, revokeOpsScript, type OpsScript } from '../api'
 import { ScriptEditor } from '../scriptParams/ScriptEditor'
-import { useRegistry } from '../scriptParams/registry'
+import { useRegistry, type ScriptScope } from '../scriptParams/registry'
 import { useNodeStatus } from '../scriptStatus/NodeStatus'
 import { useTemplateReferences } from '../scriptReferences/TemplateReferences'
 import L from '../scriptParams/messages.json'
@@ -46,26 +46,23 @@ export function ScriptsPage() {
   const nav = useNavigation(env)
   const current = useCurrentEnvironment()
   const me = useQuery<Me>({ queryKey: authKeys.me, queryFn: skipToken })
-  const app = current.env?.appId
   const actor = me.data?.user.id
   if (nav.isLoading || current.loading) return <Notice>{msg.common.loading}</Notice>
   if (
     nav.error ||
     me.error ||
-    !app ||
+    current.env?.id !== env ||
     !actor ||
     nav.data?.environmentId !== env ||
     !nav.data.permissions.includes('ops.record:read')
   )
     return <Notice type="warning">{L.denied}</Notice>
   const canWrite = nav.data.permissions.includes('ops.script:write')
+  const scope = { env, actor, subject: me.data?.user.subjectType }
   return (
     <Registry
-      key={JSON.stringify([env, app, actor, canWrite])}
-      env={env}
-      app={app}
-      actor={actor}
-      subject={me.data?.user.subjectType}
+      key={JSON.stringify([scope, canWrite])}
+      scope={scope}
       canReadNodes={nav.data.permissions.includes('node.agent:read')}
       canReadTemplates={nav.data.permissions.includes('deploy.template:read')}
       canWrite={canWrite}
@@ -75,30 +72,25 @@ export function ScriptsPage() {
 }
 
 function Registry({
-  env,
-  app,
-  actor,
+  scope,
   canWrite,
   canExec,
-  subject,
   canReadNodes,
   canReadTemplates,
 }: {
-  subject?: string
+  scope: ScriptScope
   canReadNodes: boolean
   canReadTemplates: boolean
-  env: string
-  app: string
-  actor: string
   canWrite: boolean
   canExec: boolean
 }) {
   const navigate = useNavigate()
   const confirm = useConfirm()
   const list = useListState({ filterKeys: ['status'] })
-  const query = useRegistry(env, app, actor)
-  const nodes = useNodeStatus({ env, app, actor, subject }, canReadNodes, query)
-  const references = useTemplateReferences({ env, app, actor, subject }, canReadTemplates, query)
+  const { env } = scope
+  const query = useRegistry(scope)
+  const nodes = useNodeStatus(scope, canReadNodes, query)
+  const references = useTemplateReferences(scope, canReadTemplates, query)
   const [editing, setEditing] = useState<OpsScript | 'new' | null>(null)
 
   const revoke = useAction((id: string) => revokeOpsScript(env, id), {
@@ -227,7 +219,6 @@ function Registry({
         <ScriptEditor
           key={editing === 'new' ? 'new' : 'edit-' + editing.id}
           env={env}
-          app={app}
           initial={editing === 'new' ? undefined : editing}
           latest={query.isError ? undefined : query.data}
           close={() => setEditing(null)}

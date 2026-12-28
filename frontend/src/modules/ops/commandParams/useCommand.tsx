@@ -9,14 +9,15 @@ import { isApiError } from '@/lib/request/errors'
 import { AccountSelect, verifyAccount, type Choice } from '../JobAccount'
 import type { OpsScript } from '../api'
 import { parameters, type Declaration, type Problem } from './model'
-import { authorized, failure, submit, type Intent, type Scope } from './request'
+import { authorized, failure, submit, type Intent } from './request'
+import type { ScriptScope } from '../scriptParams/registry'
 import { Hint, Input, toast, useConfirm, useUnsavedGuard } from '@/kit'
 
 const M = msg.ops.commands
 const T = msg.ops.accountChoice
 
 export function useCommand(
-  scope: Scope,
+  scope: ScriptScope,
   script: OpsScript | undefined,
   rules: Declaration,
   name: string,

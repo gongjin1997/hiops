@@ -1,4 +1,5 @@
 // 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
+import type { SystemEnvironmentView as SystemEnvironment } from '@/api/schema'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type {
   Application,
@@ -28,24 +29,7 @@ export interface AuditPage {
   totalCapped?: boolean
 }
 
-/** 系统环境视图（backend/internal/environment/system_environments.go）。 */
-export interface SystemEnvironment {
-  /** 目标节点上制品的暂存根目录。 */
-  stageRoot: string
-  id: string
-  appId: string
-  name: string
-  role: string
-  class: 'production' | 'staging' | 'development' | 'custom' | string
-  selected: boolean
-  localDeploymentParameters: boolean
-  /** 维护期间只能查看，停止和核对正在跑的执行除外。 */
-  maintenanceReadOnly: boolean
-  description: string
-  revision: number
-  /** 安装时创建的环境，不能删除（P6-15）。 */
-  builtin: boolean
-}
+export type { SystemEnvironment }
 
 export interface SystemEnvironmentInput {
   /** 省略保留，显式空串恢复默认目录。 */

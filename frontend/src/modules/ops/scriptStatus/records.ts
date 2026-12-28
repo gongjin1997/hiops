@@ -28,19 +28,9 @@ const record = (r: unknown): r is Record<string, unknown> =>
   !!r && typeof r === 'object' && !Array.isArray(r)
 const keys = (r: object, allowed: string[]) => Object.keys(r).every((k) => allowed.includes(k))
 
-export function registration(
-  s: OpsScript & {
-    revision?: number
-    approvedAt?: string
-    envId?: string
-    approvedSha256?: string
-  },
-  env: string,
-  app: string,
-) {
+export function registration(s: OpsScript, env: string) {
   if (
-    s.appId !== app ||
-    (s.envId !== undefined && s.envId !== env) ||
+    s.envId !== env ||
     !text(s.id) ||
     /[\\/]/.test(s.id) ||
     s.id === '.' ||

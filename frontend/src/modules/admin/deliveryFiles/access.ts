@@ -28,7 +28,7 @@ function grants(id: string, me?: Me, envs?: Environment[], direct?: Navigation, 
     platform,
     write,
     name: member?.name,
-    key: JSON.stringify([id, member?.appId, user.subjectType, user.id, platform, write]),
+    key: JSON.stringify([id, !!member, user.subjectType, user.id, platform, write]),
   }
 }
 

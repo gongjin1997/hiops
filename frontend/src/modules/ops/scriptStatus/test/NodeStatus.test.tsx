@@ -13,13 +13,13 @@ import { ScriptsPage } from '../../pages/ScriptsPage'
 import { parsePage } from '../records'
 import L from '../messages.json'
 
+import registryMessages from '../../scriptParams/messages.json'
 const env = 'main'
 const rights = ['ops.record:read', 'node.agent:read']
-const app = 'app-a'
 const path = '/api/v1/environments/main/ops/scripts'
 const endpoint = path + '/id%20%2B%201/node-status'
 const script = { id: 'id + 1', sha256: 'a'.repeat(64), revision: 7, name: '同名脚本' }
-const row = { ...script, scriptName: script.name, appId: app, status: 'approved', type: 'shell' }
+const row = { ...script, scriptName: script.name, envId: env, status: 'approved', type: 'shell' }
 const cursor = 'opaque+/=%'
 const hit = {
   nodeId: 'n1',
@@ -52,10 +52,7 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [
-    { id: env, appId: app },
-    { id: 'other', appId: 'app-b' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: env }, { id: 'other' }])
   client.setQueryData(authKeys.me, { user: { id: 'member', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation(env), nav(permissions))
   client.setQueryData(authKeys.navigation('other'), { environmentId: 'other', permissions: [] })
@@ -147,7 +144,7 @@ it.each([
   { approvedSha256: 'b'.repeat(64) },
 ])('异常登记没有入口 %#', async (patch) => {
   mount(firstPage, rights, patch)
-  await screen.findByText(row.scriptName)
+  await screen.findByText('envId' in patch ? registryMessages.missing : row.scriptName)
   expect(screen.queryByText(L.action)).toBeNull()
   expect(pages()).toHaveLength(0)
 })
@@ -200,7 +197,7 @@ it.each(['撤权', '主体', '环境', '修订', '搜索', '关闭'])(
     if (change === '修订')
       act(() => {
         client.setQueryData(
-          [...opsKeys.scripts(env), 'registry', app, 'member'],
+          [...opsKeys.scripts(env), 'registry', 'member', 'user'],
           [{ ...row, revision: 8 }],
         )
       })

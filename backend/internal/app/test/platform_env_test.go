@@ -44,7 +44,10 @@ func TestSystemEnvironmentsSelectAndManage(t *testing.T) {
 	admin := login("admin")
 	var production systemEnvironmentView
 	input := map[string]any{"name": "东京生产", "class": "production", "description": "东京机房", "maintenanceReadOnly": true}
-	request("POST", testSystemEnvironments, input, admin, 201, &production)
+	created := identityRequest(t, handler, "POST", testSystemEnvironments, input, admin, 201, &production)
+	if strings.Contains(created.Body.String(), `"appId":`) || production.ID == "" {
+		t.Fatalf("environment must have a single identity: %s", created.Body.String())
+	}
 	request("POST", testSystemEnvironments, input, admin, 409, nil)
 	request("POST", testSystemEnvironments, map[string]any{"name": "错误设置", "settings": map[string]any{"readOnlyWindow": true}}, admin, 400, nil)
 	if production.Role != "admin" || production.Class != "production" || !production.MaintenanceReadOnly || production.Revision != 1 {

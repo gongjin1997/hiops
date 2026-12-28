@@ -70,10 +70,7 @@ function mount(stub: Stub = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [
-    { id: 'a', appId: 'one', class: 'test' },
-    { id: 'b', appId: 'two' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'a', class: 'test' }, { id: 'b' }])
   client.setQueryData(authKeys.me, { user: { id: 'reader' } })
   client.setQueryData(authKeys.navigation('a'), {
     environmentId: stub.env ?? 'a',

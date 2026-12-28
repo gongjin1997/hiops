@@ -25,9 +25,7 @@ function renderMonitor(path: string, element: React.ReactNode) {
   client.setQueryData(authKeys.me, {
     user: { id: 'u1', name: '平台管理员', isAdmin: true, subjectType: 'user' },
   })
-  client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'app-lab', name: '实施验证', class: 'staging' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
     permissions: [

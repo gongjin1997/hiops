@@ -1,6 +1,11 @@
 // 运维作业分组 API 与 React Query 封装（直连 /api/v1/environments/{env}/{ops/*,executions*,artifacts*}）。
 import { useQuery } from '@tanstack/react-query'
-import type { AccountCandidateListResponse, ExecutionAccountView } from '@/api/schema'
+import type {
+  AccountCandidateListResponse,
+  ExecutionAccountView,
+  ScriptRecord as OpsScript,
+  ScriptPrecheckResult,
+} from '@/api/schema'
 import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { ApiError, isApiError } from '@/lib/request/errors'
@@ -206,23 +211,7 @@ export const executeKernelAction = (
 
 // ───────────── 脚本仓库 ─────────────
 
-export interface OpsScript {
-  id: string
-  appId: string
-  paramRules: Record<string, string>
-  scriptName: string
-  scriptDesc: string
-  type: string
-  content: string
-  sha256: string
-  executeUser?: string
-  grade: string
-  status: string
-  statusLabel: string
-  digestMismatch?: boolean
-  warning?: string
-  updatedAt?: string
-}
+export type { OpsScript, ScriptPrecheckResult }
 
 export interface OpsScriptInput {
   scriptName: string
@@ -232,13 +221,6 @@ export interface OpsScriptInput {
   executeUser: string
   grade: string
   paramRules: Record<string, string>
-}
-
-export interface ScriptPrecheckResult {
-  ready: boolean
-  reason?: string
-  actionHint?: string
-  missingNodes?: string[]
 }
 
 export const revokeOpsScript = (env: string, id: string, comment = '') =>

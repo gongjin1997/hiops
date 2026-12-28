@@ -1363,7 +1363,6 @@ export interface EnvironmentSettings {
 }
 
 export interface EnvironmentView {
-  appId: string;
   class: string;
   id: string;
   maintenanceReadOnly: boolean;
@@ -3573,7 +3572,6 @@ export interface ScriptPrecheckResult {
 }
 
 export interface ScriptRecord {
-  appId: string;
   approvalComment?: string;
   approvedAt?: string;
   approvedBy?: string;
@@ -3582,6 +3580,7 @@ export interface ScriptRecord {
   createdAt?: string;
   createdBy?: string;
   digestMismatch?: boolean;
+  envId: string;
   executeUser?: string;
   grade: string;
   id: string;
@@ -4095,7 +4094,6 @@ export interface StepWaiver {
 }
 
 export interface SystemEnvironmentView {
-  appId: string;
   builtin: boolean;
   class: string;
   description: string;

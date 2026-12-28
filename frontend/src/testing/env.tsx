@@ -80,8 +80,8 @@ export function mountEnv({
     user: { id: 'u1', name: '运维', isAdmin: false, subjectType: 'user' },
   })
   client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'app-lab', name: env.name ?? '实施验证', class: env.class ?? 'staging' },
-    { id: 'next', appId: 'app-next', name: '另一个环境', class: 'staging' },
+    { id: 'lab', name: env.name ?? '实施验证', class: env.class ?? 'staging' },
+    { id: 'next', name: '另一个环境', class: 'staging' },
   ])
   grant(perms)
   grant(perms, perms, 'next')

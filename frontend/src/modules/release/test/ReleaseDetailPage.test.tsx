@@ -130,7 +130,6 @@ function mount(status: string) {
   client.setQueryData(envKeys.list, [
     {
       id: 'lab',
-      appId: 'app-lab',
       name: '实施验证',
       class: 'staging',
       role: 'admin',
@@ -433,7 +432,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     client.setQueryData(envKeys.list, [
       {
         id: 'lab',
-        appId: 'app-lab',
         name: '实施验证',
         class: 'staging',
         role: 'admin',
@@ -554,7 +552,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     client.setQueryData(envKeys.list, [
       {
         id: 'lab',
-        appId: 'app-lab',
         name: '实施验证',
         class: 'staging',
         role: 'admin',
@@ -717,7 +714,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     client.setQueryData(envKeys.list, [
       {
         id: 'lab',
-        appId: 'app-lab',
         name: '实施验证',
         class: 'staging',
         role: 'admin',
@@ -833,7 +829,6 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     client.setQueryData(envKeys.list, [
       {
         id: 'lab',
-        appId: 'app-lab',
         name: '实施验证',
         class: 'staging',
         role: 'admin',

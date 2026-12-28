@@ -23,15 +23,9 @@ const record = (x: unknown): x is Record<string, unknown> =>
 const only = (r: object, fields: string[]) => Object.keys(r).every((k) => fields.includes(k))
 
 // 只保留定位登记所需的信息。引用关系由服务端按编号查询，不根据同名或摘要补推。
-export function selection(
-  s: OpsScript & { revision?: number; envId?: string; environmentId?: string },
-  env: string,
-  app: string,
-) {
+export function selection(s: OpsScript, env: string) {
   if (
-    s.appId !== app ||
-    (s.envId !== undefined && s.envId !== env) ||
-    (s.environmentId !== undefined && s.environmentId !== env) ||
+    s.envId !== env ||
     !text(s.scriptName) ||
     !text(s.id) ||
     Array.from(s.id).length > 128 ||

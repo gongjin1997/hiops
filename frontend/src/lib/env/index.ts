@@ -1,4 +1,5 @@
 // 环境上下文（DESIGN.md「环境上下文」）：页面的环境只取自地址；所有业务请求显式带环境；切换后留在原处。
+import type { EnvironmentView as Environment } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@/lib/router'
 import { api, enc } from '@/lib/request/client'
@@ -7,17 +8,7 @@ import type { Tone } from '@/lib/status'
 
 export type EnvClass = 'production' | 'staging' | 'development' | 'custom'
 
-export interface Environment {
-  id: string
-  name: string
-  class: EnvClass | string
-  role: string
-  appId: string
-  /** 正在维护：只能查看，写操作会被拒绝。 */
-  maintenanceReadOnly: boolean
-  /** 会话的默认环境（列表第一项） */
-  selected: boolean
-}
+export type { Environment }
 
 export const envKeys = { list: ['environments'] as const }
 

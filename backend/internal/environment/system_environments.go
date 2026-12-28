@@ -19,7 +19,6 @@ import (
 )
 
 type EnvironmentView struct {
-	AppID               string `json:"appId"`
 	ID                  string `json:"id"`
 	Name                string `json:"name"`
 	Role                string `json:"role"`
@@ -131,7 +130,6 @@ func environmentSessionKey(r *http.Request) string {
 func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
 	var v EnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Role)
-	v.AppID = v.ID
 	return v, err
 }
 
@@ -141,7 +139,6 @@ func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (Sy
 	if strings.TrimSpace(v.StageRoot) == "" {
 		v.StageRoot = DefaultStageRoot
 	}
-	v.AppID = v.ID
 	v.Builtin = v.ID == store.InstalledEnvironment
 	return v, err
 }
@@ -377,7 +374,6 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	v.AppID = v.ID
 	ctx := r.Context()
 	tx, err := s.IAM.AccountTransaction(r, actor)
 	if err != nil {

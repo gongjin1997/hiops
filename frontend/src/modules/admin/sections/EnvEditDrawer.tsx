@@ -130,7 +130,7 @@ function permission(me?: Me, nav?: Navigation) {
 
 // POST 和 PATCH 返回系统环境完整投影。
 function complete(row: SystemEnvironment | undefined): row is SystemEnvironment {
-  if (!row || !validId(row.id) || !validId(row.appId) || !revision(row.revision)) return false
+  if (!row || !validId(row.id) || !revision(row.revision)) return false
   if (
     typeof row.name !== 'string' ||
     !trim(row.name) ||
@@ -166,7 +166,7 @@ function matches(
         : defaultRoot
       : body.stageRoot || defaultRoot
   return (
-    (!previous || (row.id === previous.id && row.appId === previous.appId)) &&
+    (!previous || row.id === previous.id) &&
     row.revision === (previous?.revision ?? 0) + 1 &&
     row.name === (body.name ?? previous?.name) &&
     row.class === (body.class ?? previous?.class) &&
@@ -244,7 +244,7 @@ function Editor({
   const [dirty, setDirty] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<Problem>()
-  const [receipt, setReceipt] = useState<{ id: string; appId: string }>()
+  const [receiptID, setReceiptID] = useState<string>()
   const [checked, setChecked] = useState<SystemEnvironment>()
   const mounted = useRef(false)
   const pending = useRef(false)
@@ -259,7 +259,7 @@ function Editor({
       !original.stageRoot ||
       !!rootError(original.stageRoot))
   const locked = malformed || !!problem?.mode
-  const target = original?.id ?? receipt?.id
+  const target = original?.id ?? receiptID
   const latestRevision = useRef(editing?.revision)
   useLayoutEffect(() => {
     latestRevision.current = editing?.revision
@@ -344,11 +344,7 @@ function Editor({
     try {
       const latest = await read(target, signal)
       if (!active()) return
-      if (
-        !complete(latest) ||
-        latest.id !== target ||
-        (original?.appId ?? receipt?.appId) !== latest.appId
-      ) {
+      if (!complete(latest) || latest.id !== target) {
         report({
           mode: conflict ? 'conflict' : 'uncertain',
           notice: M.uncertain,
@@ -444,14 +440,13 @@ function Editor({
         })
         return
       }
-      setReceipt({ id: result.id, appId: result.appId })
+      setReceiptID(result.id)
       reading = true
       const latest = await read(result.id, signal)
       if (!active()) return
       if (
         !matches(latest, original, body) ||
         (latestRevision.current ?? 0) > result.revision ||
-        latest.appId !== result.appId ||
         latest.id !== result.id ||
         latest.stageRoot !== result.stageRoot
       ) {

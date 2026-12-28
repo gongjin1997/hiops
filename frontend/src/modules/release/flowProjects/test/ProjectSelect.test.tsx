@@ -34,10 +34,7 @@ function mount(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'one' } })
-  client.setQueryData(envKeys.list, [
-    { id: env, appId: 'app' },
-    { id: 'lab', appId: 'lab' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: env }, { id: 'lab' }])
   for (const e of [env, 'lab']) client.setQueryData(authKeys.navigation(e), auth(e, permissions))
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const url = new URL(path, 'http://localhost')
@@ -82,7 +79,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it.each(['actor', 'role', 'app', 'env'])(
+it.each(['actor', 'role', 'membership', 'env'])(
   '复核工程时切换 %s 不能把旧号提交到新环境',
   async (kind) => {
     let resolve!: (v: Response) => void
@@ -102,7 +99,7 @@ it.each(['actor', 'role', 'app', 'env'])(
     await act(async () => {
       if (kind === 'actor') client.setQueryData(authKeys.me, { user: { id: 'other' } })
       if (kind === 'role') client.setQueryData(authKeys.navigation(env), auth(env, perms.slice(1)))
-      if (kind === 'app') client.setQueryData(envKeys.list, [{ id: env, appId: 'new' }])
+      if (kind === 'membership') client.setQueryData(envKeys.list, [{ id: 'other' }])
       if (kind === 'env') await router.navigate('/console/env/lab/release/workflows')
     })
     await waitFor(() => expect(active?.aborted).toBe(true))

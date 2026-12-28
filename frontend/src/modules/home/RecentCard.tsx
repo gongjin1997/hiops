@@ -65,7 +65,11 @@ function WithDeployments({ env, actor, canDelivery, children, all }: Props & { a
   const narrow = useMedia('(max-width: 1359px)')
   const active = !canDelivery || tab === 'deployments'
   const current = useCurrentEnvironment()
-  const query = useRecentDeployments(env, actor, current.env?.appId, active && !current.loading)
+  const query = useRecentDeployments(
+    env,
+    actor,
+    active && !current.loading && current.env?.id === env,
+  )
   const denied = isApiError(query.error) && [401, 403].includes(query.error.status)
   const extra = active
     ? !denied && (

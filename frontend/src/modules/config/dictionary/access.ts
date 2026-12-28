@@ -8,7 +8,7 @@ import L from './messages.json'
 function scope(env: string, space: DictSpace, user?: Me, nav?: Navigation, envs?: Environment[]) {
   const target = envs?.find((item) => item.id === env)
   if (
-    !target?.appId ||
+    !target ||
     !user?.user?.id ||
     nav?.environmentId !== env ||
     !nav.permissions.includes('config.item:read')
@@ -19,7 +19,6 @@ function scope(env: string, space: DictSpace, user?: Me, nav?: Navigation, envs?
     space,
     user.user.id,
     user.user.subjectType,
-    target.appId,
     target.class,
     target.name,
     [...nav.permissions].sort(),

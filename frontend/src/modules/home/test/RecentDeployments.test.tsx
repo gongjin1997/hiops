@@ -84,7 +84,7 @@ function mount(permissions: string[], reply = () => Response.json(response)) {
   })
   client.setQueryData(authKeys.me, { user: { id: 'u' } })
   client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions })
-  client.setQueryData(envKeys.list, [{ id: env, appId: 'app' }])
+  client.setQueryData(envKeys.list, [{ id: env }])
   client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
   vi.stubGlobal(
     'fetch',

@@ -26,9 +26,7 @@ function mountList(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u1', name: '平台管理员', isAdmin: true } })
-  client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'app-lab', name: '实施验证', class: 'staging' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
     permissions: ['gateway.rule:read', 'gateway.rule:write'],

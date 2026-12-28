@@ -7,7 +7,7 @@ function grant(env: string, me?: Me, nav?: Navigation, envs?: Environment[]) {
   const target = envs?.find((e) => e.id === env)
   const user = me?.user
   if (
-    !target?.appId ||
+    !target ||
     !user?.id ||
     nav?.environmentId !== env ||
     !nav.permissions.includes('release.release:read')
@@ -21,7 +21,6 @@ function grant(env: string, me?: Me, nav?: Navigation, envs?: Environment[]) {
     env,
     key: JSON.stringify([
       env,
-      target.appId,
       target.class,
       target.name,
       user.id,

@@ -56,10 +56,7 @@ function mount(
   client.setQueryData(authKeys.me, { user: { id: 'alice', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation('main'), nav(permissions))
   client.setQueryData(authKeys.navigation('lab'), nav(read, 'lab'))
-  client.setQueryData(envKeys.list, [
-    { id: 'main', appId: 'one' },
-    { id: 'lab', appId: 'two' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'main' }, { id: 'lab' }])
   vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
     const url = new URL(input, 'http://local')
     if (init.method !== 'GET') {
@@ -183,7 +180,7 @@ it.each([400, 403, 404, 500])('读取失败 %i 收起原行和写入口，恢复
   expect(calls[2].searchParams.has('q')).toBe(status !== 400)
 })
 
-it.each(['换搜索', '换人', '换环境', '撤写权', '撤读权', '换应用'])(
+it.each(['换搜索', '换人', '换环境', '撤写权', '撤读权', '移除环境'])(
   '%s 后取消旧页并丢弃迟回',
   async (kind) => {
     let resolve!: (value: Response) => void
@@ -210,17 +207,18 @@ it.each(['换搜索', '换人', '换环境', '撤写权', '撤读权', '换应�
       if (kind === '撤写权') client.setQueryData(authKeys.navigation('main'), nav(read))
       if (kind === '撤读权')
         client.setQueryData(authKeys.navigation('main'), nav(['ops.account:write']))
-      if (kind === '换应用') client.setQueryData(envKeys.list, [{ id: 'main', appId: 'other' }])
+      if (kind === '移除环境') client.setQueryData(envKeys.list, [{ id: 'other' }])
     })
     await waitFor(() => expect(first.aborted).toBe(true))
-    if (kind !== '撤读权') await view('边界_100%')
+const denied = kind === '撤读权' || kind === '移除环境'
+    if (!denied) await view('边界_100%')
     await act(async () => {
       resolve(page([row(2)]))
       await pending
     })
-    expect(ids()).toEqual(kind === '撤读权' ? [] : ['record-1'])
-    if (kind.includes('权')) expect(screen.queryByText('新建执行账号')).toBeNull()
-    expect(calls).toHaveLength(kind === '撤读权' ? 1 : 2)
+expect(ids()).toEqual(denied ? [] : ['record-1'])
+    if (denied || kind === '撤写权') expect(screen.queryByText('新建执行账号')).toBeNull()
+    expect(calls).toHaveLength(denied ? 1 : 2)
   },
 )
 

@@ -3,10 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { Search } from 'lucide-react'
 import { msg } from '@/i18n'
-import { authKeys, type Me, type Navigation } from '@/lib/auth'
-import { envKeys, type Environment } from '@/lib/env'
-import { opsKeys, type OpsScript } from '../api'
-import type { useRegistry } from '../scriptParams/registry'
+import type { OpsScript } from '../api'
+import { currentScript, type ScriptScope, type useRegistry } from '../scriptParams/registry'
 import { loadReferences, rowKey, selection, type Reference } from './references'
 import L from './messages.json'
 import {
@@ -49,45 +47,22 @@ const columns: Column<Reference>[] = [
   },
 ]
 
-type Scope = { env: string; app: string; actor: string; subject?: string }
 type Selected = NonNullable<ReturnType<typeof selection>> & { context: string }
 
 export function useTemplateReferences(
-  scope: Scope,
+  scope: ScriptScope,
   enabled: boolean,
   registry: ReturnType<typeof useRegistry>,
 ) {
-  const { env, app, actor, subject } = scope
+  const { env } = scope
   const client = useQueryClient()
   const [selected, setSelected] = useState<Selected>()
   const context = JSON.stringify(scope)
 
   function active(script: Selected) {
     if (!enabled || script.context !== context) return false
-    const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
-    const me = client.getQueryState<Me>(authKeys.me)
-    const envs = client.getQueryState<Environment[]>(envKeys.list)
-    const source = client.getQueryState<OpsScript[]>([
-      ...opsKeys.scripts(env),
-      'registry',
-      app,
-      actor,
-    ])
-    const row = source?.data?.find((s) => s.id === script.id)
-    return (
-      !nav?.error &&
-      nav?.data?.environmentId === env &&
-      nav.data.permissions.includes('ops.record:read') &&
-      nav.data.permissions.includes('deploy.template:read') &&
-      !me?.error &&
-      me?.data?.user?.id === actor &&
-      me.data.user.subjectType === subject &&
-      !envs?.error &&
-      envs?.data?.find((e) => e.id === env)?.appId === app &&
-      !source?.error &&
-      !!row &&
-      selection(row, env, app)?.stamp === script.stamp
-    )
+    const row = currentScript(client, scope, script.id, 'deploy.template:read')
+    return !!row && selection(row, env)?.stamp === script.stamp
   }
 
   const valid = selected && active(selected)
@@ -97,7 +72,7 @@ export function useTemplateReferences(
   const close = () => setSelected(undefined)
   return {
     action(row: OpsScript) {
-      const script = enabled && selection(row, env, app)
+      const script = enabled && selection(row, env)
       if (!script) return false
       return {
         key: 'references',

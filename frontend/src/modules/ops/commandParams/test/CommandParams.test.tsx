@@ -17,7 +17,8 @@ vi.mock('@/domain/Code/Code', () => ({ CodeViewer: () => null }))
 const grants = ['ops.command:execute', 'ops.record:read']
 const original: OpsScript = {
   id: 'script-300',
-  appId: 'app',
+  envId: 'main',
+  revision: 1,
   scriptName: 'demo-300',
   scriptDesc: '',
   type: 'shell',
@@ -70,7 +71,7 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(envKeys.list, [{ id: 'main', appId: 'app', class: 'staging', name: '区域' }])
+  client.setQueryData(envKeys.list, [{ id: 'main', class: 'staging', name: '区域' }])
   client.setQueryData(authKeys.navigation('main'), nav(rights))
   client.setQueryData(authKeys.me, { user: { id: 'member', subjectType: 'user' } })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -213,7 +214,7 @@ it.each([400, 401, 403, 404, 405, 409, 500, 200])(
   },
 )
 
-it.each(['换登记', '撤权', '换主体', '登记变化', '换应用'])(
+it.each(['换登记', '撤权', '换主体', '登记变化', '移除环境'])(
   '%s 丢弃在途回执与输入',
   async (kind) => {
     let finish!: (response: Response) => void
@@ -236,14 +237,14 @@ it.each(['换登记', '撤权', '换主体', '登记变化', '换应用'])(
       act(() => {
         client.setQueryData(authKeys.me, { user: { id: 'other' } })
       })
-    if (kind === '换应用')
+    if (kind === '移除环境')
       act(() => {
-        client.setQueryData(envKeys.list, [{ id: 'main', appId: 'new' }])
+        client.setQueryData(envKeys.list, [{ id: 'other' }])
       })
     if (kind === '登记变化')
       act(() => {
         client.setQueryData(
-          [...opsKeys.scripts('main'), 'registry', 'app', 'member'],
+          [...opsKeys.scripts('main'), 'registry', 'member', 'user'],
           [{ ...original, sha256: 'b'.repeat(64) }],
         )
       })
@@ -273,7 +274,7 @@ it('声明和字节边界、空串、原型名、0 与空白原样保留，页�
     ...Array.from({ length: 60 }, (_, n) => 'k' + n),
   ]
   const paramRules = Object.fromEntries(keys.map((name) => [name, '(?i)abc']))
-  const { fields } = declaration({ ...original, paramRules }, 'main', 'app')
+  const { fields } = declaration({ ...original, paramRules }, 'main')
   expect(fields).toHaveLength(64)
   const values = new Map([
     ['x', ' 0 '],
@@ -288,9 +289,9 @@ it('声明和字节边界、空串、原型名、0 与空白原样保留，页�
   expect(result.y).toBe('')
   expect(parameters(fields, new Map([['extra', '']]))).toBeUndefined()
   expect(parameters([...fields, fields[0]], values)).toBeUndefined()
-  expect(
-    declaration({ ...original, paramRules: { ...paramRules, more: '.' } }, 'main', 'app').error,
-  ).toBe(L.invalid)
+  expect(declaration({ ...original, paramRules: { ...paramRules, more: '.' } }, 'main').error).toBe(
+    L.invalid,
+  )
   expect(textIssue('字'.repeat(682) + 'ab')).toBeUndefined()
   expect(textIssue('字'.repeat(683))).toBe(L.limit)
   expect(textIssue('a\0')).toBe(L.text)
@@ -311,9 +312,9 @@ it.each([
   { executeUser: ' runner ' },
   { digestMismatch: true },
   { sha256: 'invalid' },
-  { appId: 'other' },
+  { envId: undefined },
   { status: 'revoked' },
   { envId: 'other' },
 ])('错误声明或错属一律不能转无参路径 %#', (patch) => {
-  expect(declaration({ ...original, ...patch } as OpsScript, 'main', 'app').error).toBeTruthy()
+  expect(declaration({ ...original, ...patch } as OpsScript, 'main').error).toBeTruthy()
 })

@@ -34,7 +34,7 @@ function mount(opts: { write?: boolean; refuse?: { value: string } } = {}) {
   const deletes: string[] = []
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   qc.setQueryData(authKeys.me, { user: { id: 'tester', subjectType: 'user' } })
-  qc.setQueryData(envKeys.list, [{ id: 'e', appId: 'svc', name: '测试区', class: 'staging' }])
+  qc.setQueryData(envKeys.list, [{ id: 'e', name: '测试区', class: 'staging' }])
   qc.setQueryData(authKeys.navigation('e'), {
     environmentId: 'e',
     permissions:

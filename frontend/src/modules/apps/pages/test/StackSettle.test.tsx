@@ -34,9 +34,7 @@ function mount(
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u1', name: '平台管理员', isAdmin: true } })
-  client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'app-lab', name: '实施验证', class: 'staging' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
     permissions: ['deploy.stack:read', 'deploy.stack:execute'],
@@ -200,9 +198,7 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u1', name: '平台管理员', isAdmin: true } })
-  client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'app-lab', name: '实施验证', class: 'staging' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
     permissions: ['deploy.stack:read'],
@@ -320,7 +316,7 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
             {
               id: 'm1:sed',
               key: 'm1:sed',
-              label: '替换应用配置',
+              label: '替移除环境配置',
               type: 'sedProfile',
               status: '',
               deps: [],
@@ -340,9 +336,7 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(authKeys.me, { user: { id: 'u1', name: '平台管理员', isAdmin: true } })
-  client.setQueryData(envKeys.list, [
-    { id: 'lab', appId: 'app-lab', name: '实施验证', class: 'staging' },
-  ])
+  client.setQueryData(envKeys.list, [{ id: 'lab', name: '实施验证', class: 'staging' }])
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
     permissions: ['deploy.stack:read'],

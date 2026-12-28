@@ -10,11 +10,10 @@ import { useMe, useNavigation } from '@/lib/auth'
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { errorText, useAction } from '@/lib/query/action'
 import { precheckOpsScript, type OpsScript, type ScriptPrecheckResult } from '../api'
-import { useRegistry } from '../scriptParams/registry'
+import { useRegistry, type ScriptScope } from '../scriptParams/registry'
 import { declaration, identity } from '../commandParams/model'
 import { ParameterFields } from '../commandParams/ParameterFields'
 import { useCommand } from '../commandParams/useCommand'
-import type { Scope } from '../commandParams/request'
 import L from '../commandParams/messages.json'
 import { scriptCodeLanguage } from '../util'
 import {
@@ -39,28 +38,26 @@ export function CommandsPage() {
   const user = me.data?.user
   const nav = useNavigation(env)
   const current = useCurrentEnvironment()
-  const app = current.env?.appId
   if (me.isLoading || nav.isLoading || current.loading) return <Notice>{msg.common.loading}</Notice>
   if (
     me.error ||
     nav.error ||
     !user?.id ||
-    !app?.trim() ||
+    current.env?.id !== env ||
     nav.data?.environmentId !== env ||
     !nav.data.permissions.includes('ops.record:read') ||
     !nav.data.permissions.includes('ops.command:execute')
   )
     return <Notice type="warning">{L.denied}</Notice>
-  const scope = { env, app, actor: user.id, subject: user.subjectType }
+  const scope = { env, actor: user.id, subject: user.subjectType }
   return (
     <Registry key={JSON.stringify([scope, current.env?.class, current.env?.name])} scope={scope} />
   )
 }
 
-function Registry({ scope }: { scope: Scope }) {
-  const { env, app, actor } = scope
+function Registry({ scope }: { scope: ScriptScope }) {
   const [sp, setSp] = useSearchParams()
-  const scriptsQuery = useRegistry(env, app, actor)
+  const scriptsQuery = useRegistry(scope)
   const [name, setName] = useState('')
   const [scriptId, setScriptId] = useState(() => sp.get('scriptId') ?? '')
   const [hosts, setHosts] = useState<string[]>([])
@@ -136,7 +133,7 @@ function CommandsForm({
   setDenied: (denied: boolean) => void
   hostIssue: boolean
   setHostIssue: (error: boolean) => void
-  scope: Scope
+  scope: ScriptScope
   scripts: OpsScript[]
   loading: boolean
   failed: boolean
@@ -151,8 +148,8 @@ function CommandsForm({
   setTimeoutVal: (n: number) => void
 }) {
   const navigate = useNavigate()
-  const { env, app } = scope
-  const rules = selectedScript ? declaration(selectedScript, env, app) : { fields: [] }
+  const { env } = scope
+  const rules = selectedScript ? declaration(selectedScript, env) : { fields: [] }
   const scriptId = selectedScript?.id ?? ''
   const job = useCommand(
     scope,

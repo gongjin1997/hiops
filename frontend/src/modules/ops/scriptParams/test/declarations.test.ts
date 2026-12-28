@@ -5,7 +5,8 @@ import L from '../messages.json'
 
 const record: OpsScript = {
   id: 's',
-  appId: 'a',
+  envId: 'a',
+  revision: 1,
   scriptName: 'sample',
   scriptDesc: '',
   type: 'shell',
@@ -63,7 +64,7 @@ it.each([
   { paramRules: { ' a ': 'x' } },
   { paramRules: { p: '' } },
   { paramRules: { p: 'a'.repeat(257) } },
-  { appId: 'b' },
+  { envId: 'b' },
   { type: 'other' },
   { content: '' },
 ])('保护不完整或错属旧稿 %#', (patch) => {

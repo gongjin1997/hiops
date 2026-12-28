@@ -57,17 +57,16 @@ type Field = keyof AccountFormValues
 
 function access(env: string, nav?: Navigation, me?: Me, envs?: Environment[]) {
   const user = me?.user
-  const app = envs?.find((e) => e.id === env)?.appId
   if (
     !user?.id ||
-    !app ||
+    !envs?.some((item) => item.id === env) ||
     !nav ||
     nav.environmentId !== env ||
     !nav.permissions?.includes('ops.record:read')
   )
     return
   const canWrite = nav.permissions.includes('ops.account:write')
-  return { canWrite, key: JSON.stringify([env, app, user.subjectType, user.id, canWrite]) }
+  return { canWrite, key: JSON.stringify([env, user.subjectType, user.id, canWrite]) }
 }
 
 // 只认表单里有的字段，响应原文和未知字段名不进 mutation 状态。

@@ -1,40 +1,16 @@
 import type { QueryClient } from '@tanstack/react-query'
-import { authKeys, type Me, type Navigation } from '@/lib/auth'
-import { envApi, envKeys, type Environment } from '@/lib/env'
+import { envApi } from '@/lib/env'
+import { currentScript, type ScriptScope } from '../scriptParams/registry'
 import { validRunId } from '@/lib/executions/links'
 import { api, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { executeOpsCommand, opsKeys, type KernelRun, type OpsScript } from '../api'
+import { executeOpsCommand, type KernelRun, type OpsScript } from '../api'
 import { identity, type Problem } from './model'
 import L from './messages.json'
 
-export type Scope = { env: string; app: string; actor: string; subject?: string }
-export function authorized(client: QueryClient, scope: Scope, script: OpsScript) {
-  const { env, app, actor, subject } = scope
-  const nav = client.getQueryState<Navigation>(authKeys.navigation(env))
-  const me = client.getQueryState<Me>(authKeys.me)
-  const envs = client.getQueryState<Environment[]>(envKeys.list)
-  const scripts = client.getQueryState<OpsScript[]>([
-    ...opsKeys.scripts(env),
-    'registry',
-    app,
-    actor,
-  ])
-  const current = scripts?.data?.find((s) => s.id === script.id)
-  return (
-    !nav?.error &&
-    nav?.data?.environmentId === env &&
-    nav.data.permissions.includes('ops.command:execute') &&
-    nav.data.permissions.includes('ops.record:read') &&
-    !me?.error &&
-    me?.data?.user?.id === actor &&
-    me.data.user.subjectType === subject &&
-    !envs?.error &&
-    envs?.data?.find((e) => e.id === env)?.appId === app &&
-    !scripts?.error &&
-    !!current &&
-    identity(current) === identity(script)
-  )
+export function authorized(client: QueryClient, scope: ScriptScope, script: OpsScript) {
+  const current = currentScript(client, scope, script.id, 'ops.command:execute')
+  return !!current && identity(current) === identity(script)
 }
 
 type Body = Parameters<typeof executeOpsCommand>[1]

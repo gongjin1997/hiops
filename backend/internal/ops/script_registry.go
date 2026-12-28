@@ -30,7 +30,7 @@ const (
 
 type ScriptRecord struct {
 	ID              string            `json:"id"`
-	AppID           string            `json:"appId"`
+	EnvID           string            `json:"envId"`
 	Name            string            `json:"scriptName"`
 	Description     string            `json:"scriptDesc"`
 	Type            string            `json:"type"`
@@ -231,7 +231,7 @@ func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 	var storedDigest string
 	var submittedAt, approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
 	if err := scan(
-		&rec.ID, &rec.AppID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
+		&rec.ID, &rec.EnvID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
 		&rec.ExecuteUser, &rec.Grade, &rawRules, &rawStatus,
 		&rec.SubmittedBy, &submittedAt, &rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
 		&rec.ApprovalComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,

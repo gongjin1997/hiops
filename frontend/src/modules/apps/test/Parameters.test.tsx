@@ -64,7 +64,7 @@ function mount(
   })
   client.setQueryData(authKeys.me, { user: { id: 'tester', subjectType: 'user' } })
   client.setQueryData(envKeys.list, [
-    { id: 'a', appId: 'app', name: '甲区', class: prod ? 'production' : 'staging' },
+    { id: 'a', name: '甲区', class: prod ? 'production' : 'staging' },
   ])
   client.setQueryData(authKeys.navigation('a'), {
     environmentId: 'a',

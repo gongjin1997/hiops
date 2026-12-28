@@ -18,17 +18,16 @@ import { Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
 const S = msg.ops.scripts
 type Props = {
   env: string
-  app: string
   initial?: OpsScript
   latest?: OpsScript[]
   close: () => void
 }
 
-export function ScriptEditor({ env, app, initial, latest, close }: Props) {
+export function ScriptEditor({ env, initial, latest, close }: Props) {
   const client = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
-  const [rows, setRows] = useState<Row[] | undefined>(() => (initial ? readRows(initial, app) : []))
+  const [rows, setRows] = useState<Row[] | undefined>(() => (initial ? readRows(initial, env) : []))
   const [name, setName] = useState(initial?.scriptName ?? '')
   const [desc, setDesc] = useState(initial?.scriptDesc ?? '')
   const [type, setType] = useState(initial?.type ?? 'shell')
@@ -98,7 +97,7 @@ export function ScriptEditor({ env, app, initial, latest, close }: Props) {
         signal,
       )
       if (signal.aborted || !allowed()) return
-      if (!result || (initial && result.id !== initial.id) || !readRows(result, app)) {
+      if (!result || (initial && result.id !== initial.id) || !readRows(result, env)) {
         setError(L.response)
         return
       }

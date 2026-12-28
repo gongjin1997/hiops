@@ -15,16 +15,7 @@ function identify(env: string, id: string, me?: Me, nav?: Navigation, list?: Env
     id,
     current,
     execute,
-    key: JSON.stringify([
-      env,
-      current.appId,
-      current.class,
-      current.name,
-      user.subjectType,
-      user.id,
-      id,
-      execute,
-    ]),
+    key: JSON.stringify([env, current.class, current.name, user.subjectType, user.id, id, execute]),
   }
 }
 

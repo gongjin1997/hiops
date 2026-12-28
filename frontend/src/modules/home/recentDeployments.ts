@@ -67,14 +67,9 @@ export function recentDeployments(env: string, data: RecentDeployments) {
   return { rows, hasStacks: data.hasStacks }
 }
 
-export function useRecentDeployments(
-  env: string,
-  actor: string,
-  appId: string | undefined,
-  enabled: boolean,
-) {
+export function useRecentDeployments(env: string, actor: string, enabled: boolean) {
   return useQuery<ReturnType<typeof recentDeployments>>({
-    queryKey: [env, 'home', 'deployments', actor, appId],
+    queryKey: [env, 'home', 'deployments', actor],
     enabled,
     gcTime: 0,
     staleTime: 0,
