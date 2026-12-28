@@ -22,7 +22,7 @@
 <rect width="1200" height="560" fill="#faf8f4"/>
 <rect class="core" x="32" y="40" width="560" height="400" rx="14"/>
 <text class="h" x="50" y="67">public</text>
-<text class="s" x="574" y="67" text-anchor="end">99 张表，全平台一份</text>
+<text class="s" x="574" y="67" text-anchor="end">105 张表，全平台一份</text>
 <rect class="box" x="50" y="84" width="257" height="100" rx="10"/>
 <text class="t" x="66" y="120.0">账号与权限</text>
 <text class="s" x="66" y="140.0">账号、级别、会话</text>
@@ -49,13 +49,13 @@
 <text class="s" x="333" y="385.0">按月分区、带签名</text>
 <rect class="grp" x="658" y="40" width="250" height="400" rx="14"/>
 <text class="h" x="676" y="67">环境甲</text>
-<text class="s" x="890" y="67" text-anchor="end">42 张表</text>
+<text class="s" x="890" y="67" text-anchor="end">37 张表</text>
 <rect class="box" x="674" y="84.0" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="115.5">资产</text>
 <text class="s" x="690" y="135.5">主机、模型、业务节点、动态分组</text>
 <rect class="box" x="674" y="168.5" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="200.0">部署</text>
-<text class="s" x="690" y="220.0">模板、堆栈、运行组</text>
+<text class="s" x="690" y="220.0">模板、组件、堆栈、运行组</text>
 <rect class="box" x="674" y="253.0" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="284.5">配置</text>
 <text class="s" x="690" y="304.5">基础数据、配置项、参数、字典</text>
@@ -64,13 +64,13 @@
 <text class="s" x="690" y="389.0">软件、脚本、网关规则</text>
 <rect class="grp" x="918" y="40" width="250" height="400" rx="14"/>
 <text class="h" x="936" y="67">环境乙</text>
-<text class="s" x="1150" y="67" text-anchor="end">42 张表</text>
+<text class="s" x="1150" y="67" text-anchor="end">37 张表</text>
 <rect class="box" x="934" y="84.0" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="115.5">资产</text>
 <text class="s" x="950" y="135.5">主机、模型、业务节点、动态分组</text>
 <rect class="box" x="934" y="168.5" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="200.0">部署</text>
-<text class="s" x="950" y="220.0">模板、堆栈、运行组</text>
+<text class="s" x="950" y="220.0">模板、组件、堆栈、运行组</text>
 <rect class="box" x="934" y="253.0" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="284.5">配置</text>
 <text class="s" x="950" y="304.5">基础数据、配置项、参数、字典</text>

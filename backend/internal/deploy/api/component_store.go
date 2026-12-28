@@ -1,8 +1,6 @@
 package api
 
 import (
-	"bytes"
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,8 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
-	"unicode/utf8"
+
+	"github.com/lib/pq"
 
 	"hiops/internal/audit"
 	"hiops/internal/deploy/contract"
@@ -19,95 +17,37 @@ import (
 	"hiops/internal/store"
 )
 
-// Old rows belong to their environment schema and may lack app and project
-// fields. Explicit bindings must agree with the authenticated scope.
-const componentScopeSQL = `family IN ('dp_component_t','ops_component_template_t')
- AND coalesce(payload->>'appId','') IN ('',$1)
- AND coalesce(payload->>'appid','') IN ('',$1)
- AND coalesce(payload->>'envId','') IN ('',$2)`
-
-func (c componentScope) list(r *http.Request, q string) (*sql.Rows, error) {
-	return c.db.QueryContext(r.Context(), `SELECT family,id,payload FROM deploy_templates WHERE `+componentScopeSQL+`
- AND (strpos(lower(coalesce(payload->>'name','')),lower($3))>0
-   OR strpos(lower(coalesce(payload->>'code','')),lower($3))>0)
- ORDER BY seq DESC,family,id`, c.app, c.env, q)
-}
-
-type componentReader interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-}
-
-func (c componentScope) find(r *http.Request, db componentReader, lock bool) (componentRow, error) {
-	row, ok := componentIdentity(r.PathValue("id"))
-	if !ok || !utf8.ValidString(row.id) {
-		return row, sql.ErrNoRows
-	}
-	query := "SELECT payload FROM deploy_templates WHERE " + componentScopeSQL + " AND family=$3 AND id=$4"
-	if lock {
-		query += " FOR UPDATE"
-	}
-	err := db.QueryRowContext(r.Context(), query, c.app, c.env, row.family, row.id).Scan(&row.raw)
-	return row, err
-}
-
-func (s *Service) mutableComponent(w http.ResponseWriter, r *http.Request, scope componentScope, tx *sql.Tx, revision int64, required bool) (componentRow, bool) {
-	row, err := scope.find(r, tx, true)
-	if !componentFound(w, err) {
-		return row, false
-	}
-	old, err := s.projectComponent(r, row)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return row, false
-	}
-	if old.ReadOnly {
-		componentConflict(w, "steps", old.DisabledReason)
-		return row, false
-	}
-	if required || revision != 0 {
-		if !componentRevision(w, revision, old.Revision) {
-			return row, false
-		}
-	}
-	return row, true
-}
-
-// componentBody never copies caller-provided read-only flags, attribution,
-// original content snapshots or IDs into persisted records.
+// 组件文件和写入接口共用步骤结构。编号、修订历史和操作人不接受文件覆盖。
 func componentBody(w http.ResponseWriter, r *http.Request, op string) (ComponentUpdate, bool) {
 	var in ComponentUpdate
-	var raw json.RawMessage
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<20))
-	if err := dec.Decode(&raw); err != nil || dec.Decode(new(any)) != io.EOF {
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+	if err != nil || !json.Valid(raw) {
 		httpx.Fail(w, 400, "组件文件格式无效")
 		return in, false
 	}
+	fields, dup, ok := httpx.JSONMembers(raw)
 	if op == "import" {
-		var wrapper struct {
-			FormatVersion int             `json:"formatVersion"`
-			Component     json.RawMessage `json:"component"`
-		}
-		if json.Unmarshal(raw, &wrapper) != nil || wrapper.FormatVersion != 1 || len(wrapper.Component) == 0 {
+		if !ok || len(dup) > 0 || len(fields) != 2 || string(fields["formatVersion"]) != "1" || fields["component"] == nil {
 			httpx.FailField(w, "component", "请选择第 1 版组件导出文件")
 			return in, false
 		}
-		raw = wrapper.Component
+		raw = fields["component"]
+		fields, dup, ok = httpx.JSONMembers(raw)
 	}
-	var keys map[string]json.RawMessage
-	if json.Unmarshal(raw, &keys) != nil || keys == nil {
-		httpx.FailField(w, "component", "组件须为对象")
+	if !ok || len(dup) > 0 {
+		httpx.FailField(w, "component", "组件须为对象，字段不能重复")
 		return in, false
 	}
-	if string(keys["disabled"]) == "null" {
-		httpx.FailField(w, "disabled", "停用状态须为布尔值")
-		return in, false
-	}
-	if _, exists := keys["content"]; exists {
-		httpx.FailField(w, "steps", "请通过步骤编排器提供完整步骤，不能直接覆盖旧内容")
-		return in, false
-	}
-	if op == "import" && bytes.Equal(keys["readOnly"], []byte("true")) {
-		componentConflict(w, "steps", "只读旧组件不能导入为可插入步骤")
+	for key := range fields {
+		switch key {
+		case "name", "code", "category", "description", "steps", "disabled":
+			continue
+		case "revision":
+			if op == "update" {
+				continue
+			}
+		}
+		httpx.FailField(w, "component", "组件中有不支持的字段")
 		return in, false
 	}
 	if err := json.Unmarshal(raw, &in); err != nil {
@@ -115,13 +55,19 @@ func componentBody(w http.ResponseWriter, r *http.Request, op string) (Component
 		field := "component"
 		if errors.As(err, &typeErr) {
 			if path := httpx.JSONTypeField(&in, typeErr); path != "" {
-				field = strings.TrimPrefix(strings.TrimPrefix(path, "ComponentInput."), "ComponentVersion.")
+				field = strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(path, "ComponentInput."), "ComponentFields."), "ComponentVersion.")
 			}
 		}
 		httpx.FailField(w, field, "请检查组件字段的类型")
 		return in, false
 	}
-	_, in.disabledSet = keys["disabled"]
+	if value, set := fields["disabled"]; set {
+		if httpx.JSONNull(value) {
+			httpx.FailField(w, "disabled", "停用状态须为布尔值")
+			return in, false
+		}
+		in.disabledSet = true
+	}
 	return in, true
 }
 
@@ -154,6 +100,14 @@ func (c componentScope) finish(w http.ResponseWriter, r *http.Request, tx *sql.T
 	return true
 }
 
+// lockVersion 在事务里复核修订，编辑和删除都不能越过当前版本。
+func (c componentScope) lockVersion(w http.ResponseWriter, r *http.Request, tx *sql.Tx, revision int64) (bool, bool) {
+	var disabled bool
+	var current int64
+	err := tx.QueryRowContext(r.Context(), `SELECT revision,disabled FROM deploy_components WHERE `+liveComponent+` AND id=$3 FOR UPDATE`, c.env, c.app, r.PathValue("id")).Scan(&current, &disabled)
+	return disabled, componentFound(w, err) && componentRevision(w, revision, current)
+}
+
 func (s *Service) saveComponent(w http.ResponseWriter, r *http.Request, op string) {
 	scope, ok := s.componentScope(w, r, "operator")
 	if !ok {
@@ -173,16 +127,20 @@ func (s *Service) saveComponent(w http.ResponseWriter, r *http.Request, op strin
 		return
 	}
 	defer tx.Rollback()
-	row := componentRow{family: componentFamily, id: store.UID()}
-	status := http.StatusCreated
-	revision := int64(1)
+	id, status := store.UID(), http.StatusCreated
+	statement := `INSERT INTO deploy_components(environment_id,app_id,id,name,code,category,description,disabled,steps,updated_by)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING revision,updated_at`
 	if op == "update" {
-		row, ok = s.mutableComponent(w, r, scope, tx, in.Revision, true)
+		disabled, ok := scope.lockVersion(w, r, tx, in.Revision)
 		if !ok {
 			return
 		}
-		status = http.StatusOK
-		revision = in.Revision + 1
+		if !in.disabledSet {
+			in.Disabled = disabled
+		}
+		id, status = r.PathValue("id"), http.StatusOK
+		statement = `UPDATE deploy_components SET name=$4,code=$5,category=$6,description=$7,disabled=$8,steps=$9,
+ updated_by=$10,updated_at=now(),revision=revision+1 WHERE ` + liveComponent + ` AND id=$3 RETURNING revision,updated_at`
 	}
 	if len(issues) > 0 {
 		httpx.FailFields(w, issues)
@@ -191,69 +149,29 @@ func (s *Service) saveComponent(w http.ResponseWriter, r *http.Request, op strin
 	if !(templateScope{scope.env, scope.app}).checkRepositoryFiles(w, r, tx, scope.actor, in.Steps) {
 		return
 	}
-	var duplicateCode, duplicateName bool
-	err = tx.QueryRowContext(r.Context(), `SELECT coalesce(bool_or(btrim(payload->>'code')=$5),false),
- coalesce(bool_or(btrim(payload->>'name')=$6),false) FROM deploy_templates
- WHERE `+componentScopeSQL+` AND (family,id)<>($3,$4)`, scope.app, scope.env, row.family, row.id, in.Code, in.Name).Scan(&duplicateCode, &duplicateName)
+	steps, err := json.Marshal(in.Steps)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if duplicateCode {
-		componentConflict(w, "code", "当前环境已存在相同组件编码")
-		return
-	}
-	if duplicateName {
-		componentConflict(w, "name", "当前环境已存在同名组件")
-		return
-	}
-	// Old contents are immutable evidence. Keep them server-side on the first
-	// explicit edit and preserve the real (family,id) even with colliding IDs.
-	payload := map[string]any{
-		"id": row.id, "name": in.Name, "code": in.Code, "revision": revision,
-		"category": in.Category, "description": in.Description, "disabled": in.Disabled,
-		"steps": storedDeploymentSteps(in.Steps), "envId": scope.env, "appId": scope.app,
-		"updatedAt": time.Now().UTC().Format(time.RFC3339Nano), "updatedBy": scope.actor.ID,
-	}
-	if row.raw != nil {
-		var old componentHeader
-		if err = json.Unmarshal(row.raw, &old); err != nil {
-			httpx.InternalError(w, err)
-			return
+	rec := ComponentRecord{ComponentInput: in.ComponentInput, ComponentMetadata: ComponentMetadata{ID: id, UpdatedBy: scope.actor.ID}}
+	err = tx.QueryRowContext(r.Context(), statement, scope.env, scope.app, id, in.Name, in.Code, in.Category, in.Description, in.Disabled, string(steps), scope.actor.ID).Scan(&rec.Revision, &rec.UpdatedAt)
+	if err != nil {
+		var duplicate *pq.Error
+		if errors.As(err, &duplicate) && duplicate.Code == "23505" {
+			switch duplicate.Constraint {
+			case "deploy_components_code":
+				componentConflict(w, "code", "当前环境已存在相同组件编码")
+				return
+			case "deploy_components_name":
+				componentConflict(w, "name", "当前环境已存在同名组件")
+				return
+			}
 		}
-		if !in.disabledSet {
-			payload["disabled"] = old.Disabled || old.Status == contract.ComponentStatusDisabled
-		}
-		if old.Content != nil {
-			payload["originalPayload"] = json.RawMessage(row.raw)
-		} else if len(old.Original) > 0 {
-			payload["originalPayload"] = old.Original
-		}
-	}
-	row.raw, err = json.Marshal(payload)
-	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	rec, err := s.projectComponent(r, row)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if rec.ReadOnly {
-		httpx.FailField(w, "steps", "无法完整保存所选步骤")
-		return
-	}
-	if op == "update" {
-		_, err = tx.ExecContext(r.Context(), `UPDATE deploy_templates SET payload=$3 WHERE family=$1 AND id=$2`, row.family, row.id, row.raw)
-	} else {
-		_, err = tx.ExecContext(r.Context(), `INSERT INTO deploy_templates(family,id,payload) VALUES($1,$2,$3)`, row.family, row.id, row.raw)
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if scope.finish(w, r, tx, op, rec.ID, rec.Revision) {
+	if scope.finish(w, r, tx, op, id, rec.Revision) {
 		httpx.WriteJSON(w, status, rec)
 	}
 }
@@ -263,46 +181,30 @@ func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	var version int64
-	if raw := strings.TrimSpace(r.URL.Query().Get("revision")); raw != "" {
-		n, err := strconv.ParseInt(raw, 10, 64)
-		if err != nil || n < 1 {
-			httpx.FailField(w, "revision", "组件修订须为正整数")
-			return
-		}
-		version = n
+	raw := r.URL.Query()["revision"]
+	if len(raw) != 1 {
+		httpx.FailField(w, "revision", "请提供当前组件修订")
+		return
+	}
+	revision, err := strconv.ParseInt(raw[0], 10, 64)
+	if err != nil || revision < 1 {
+		httpx.FailField(w, "revision", "组件修订须为正整数")
+		return
 	}
 	tx, ok := scope.begin(w, r)
 	if !ok {
 		return
 	}
 	defer tx.Rollback()
-	row, ok := s.mutableComponent(w, r, scope, tx, version, false)
-	if !ok {
+	if _, ok := scope.lockVersion(w, r, tx, revision); !ok {
 		return
 	}
-	// D61: the row stays; a deleted family hides it from lists, pickers and the
-	// code/name uniqueness check, and the payload says who removed it when.
-	mark, err := contract.DeletedMark(scope.actor.ID, time.Now())
-	if err != nil {
+	id := r.PathValue("id")
+	if _, err = tx.ExecContext(r.Context(), `UPDATE deploy_components SET deleted_at=now(),deleted_by=$4 WHERE `+liveComponent+` AND id=$3`, scope.env, scope.app, id, scope.actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	_, err = tx.ExecContext(r.Context(), `UPDATE deploy_templates SET family=$3, payload=payload||$4::jsonb WHERE family=$1 AND id=$2`,
-		row.family, row.id, contract.DeletedComponentFamilyOf(row.family), string(mark))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if version == 0 {
-		var old componentHeader
-		if err = json.Unmarshal(row.raw, &old); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		version = max(old.Revision, 1)
-	}
-	if scope.finish(w, r, tx, "delete", row.publicID(), version) {
+	if scope.finish(w, r, tx, "delete", id, revision) {
 		httpx.WriteJSON(w, 200, map[string]bool{"deleted": true})
 	}
 }

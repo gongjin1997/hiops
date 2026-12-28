@@ -5,8 +5,6 @@ package httpx
 const (
 	LegacySecretPrefix = "hiops:v1:"
 
-	LegacyComponentType = "native"
-
 	LegacyStoreTypeUpper = "OBJECT"
 
 	LegacyStoreScheme = "object://"

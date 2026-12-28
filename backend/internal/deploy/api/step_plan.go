@@ -105,7 +105,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		case execution.APICallType:
 			s.prepareAPI(r, e, c, c.definitions, "")
 		case "sqlTool":
-			if !c.inspect && databases == nil {
+			if databases == nil {
 				databases, err = databaseNames(c.ctx, s.ControlDB, env)
 				if err != nil {
 					return nil, err
@@ -117,17 +117,13 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 				if !st.flatErrors() {
 					prefix += ".config"
 				}
-				if c.inspect {
-					step.ParseDatabaseScript(raw, prefix, e.label, &fields)
-				} else {
-					checkDatabaseStep(&fields, prefix, e.label, raw, databases)
-				}
+				checkDatabaseStep(&fields, prefix, e.label, raw, databases)
 			}
 		case "script", "sendFile":
 			if st.Disable {
 				continue
 			}
-			if !c.inspect && st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
+			if st.Type == "script" && st.Config["scriptId"] != nil && c.db == nil {
 				c.db, c.app, err = s.OpenEnvDB(c.ctx, env)
 				if err != nil {
 					return nil, err

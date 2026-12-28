@@ -10,7 +10,7 @@ import { Component } from '../routes'
 import { ConfirmProvider } from '@/kit'
 
 const base = '/api/v1/environments/a/deploy/components'
-const origin = { id: '~old~x', code: 'pair', name: '两步组件', revision: 3 }
+const origin = { id: 'component-pair', code: 'pair', name: '两步组件', revision: 3 }
 const first = {
   key: 'a',
   name: '准备',
@@ -29,11 +29,9 @@ const second = {
 const item = {
   ...origin,
   disabled: false,
-  readOnly: false,
-  insertable: true,
-  stepCount: 2,
   steps: [first, second],
 }
+const summary = { ...origin, disabled: false, stepNames: [first.name, second.name] }
 const path = base + '/' + origin.id
 const tpl = '/api/v1/environments/a/deploy/templates/t'
 const read = 'deploy.template:read'
@@ -76,7 +74,8 @@ function mount(
     history.push({ url, method, body: init.body ? JSON.parse(String(init.body)) : undefined })
     const custom = serve?.(url, method)
     if (custom) return custom
-    if (url.pathname === base) return response({ items: [item], total: 1, page: 1, pageSize: 20 })
+    if (url.pathname === base)
+      return response({ items: [summary], total: 1, page: 1, pageSize: 20 })
     if (url.pathname === path) return response(item)
     if (url.pathname === tpl + '/versions')
       return response({
@@ -210,30 +209,6 @@ it('编辑仅改名，保留原步骤和修订。冲突后保留草稿且不覆�
   expect(screen.getByDisplayValue('本地草稿')).toBeTruthy()
   await click('保存组件')
   expect(writes()).toHaveLength(1)
-})
-
-it('停用旧件再有写权限也仅查看导出，原文隐藏标志优先', async () => {
-  const legacy = {
-    ...item,
-    steps: [],
-    disabled: true,
-    readOnly: true,
-    insertable: false,
-    stepCount: 0,
-  }
-  mount([maintain, write], (u) =>
-    u.pathname === base
-      ? response({ items: [legacy], total: 1 })
-      : u.pathname === path
-        ? response({ ...legacy, legacySource: { redacted: true, content: 'secret-marker' } })
-        : undefined,
-  )
-  await click('两步组件')
-  await screen.findByText('原始内容含敏感信息，已隐藏。')
-  expect(screen.queryByText('secret-marker')).toBeNull()
-  expect(screen.queryByText('编辑')).toBeNull()
-  expect(screen.queryByRole('button', { name: '更多' })).toBeNull()
-  expect(screen.getAllByText('导出').length).toBeGreaterThan(0)
 })
 
 it('组件维护权限不授权模板插入', async () => {
@@ -385,7 +360,7 @@ it('取消更换仓库文件后，原编号、摘要和参数顺序原样保留'
   })
 })
 
-it('旧组件里的内联正文换成仓库文件后保留目标、主机和账号', async () => {
+it('组件里的内联正文换成仓库文件后保留目标、主机和账号', async () => {
   const config = { path: '/app/file', content: 'inline', hosts: ['alpha'], execUser: 'app' }
   const file = { ...item, steps: [{ ...first, type: 'sendFile', config }] }
   mount(

@@ -87,7 +87,7 @@ type runGroupDoc struct {
 
 // groupDoc reads a run group with its versions. The revision is a digest of
 // the stored payload, so any write changes it.
-func (s templateScope) groupDoc(ctx context.Context, q componentReader, id string, lock bool) (runGroupDoc, []byte, error) {
+func (s templateScope) groupDoc(ctx context.Context, q templateReader, id string, lock bool) (runGroupDoc, []byte, error) {
 	_, raw, err := s.group(ctx, q, id, lock)
 	if err != nil {
 		return runGroupDoc{}, nil, err

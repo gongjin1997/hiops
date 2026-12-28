@@ -6,6 +6,7 @@ import type {
   ComponentInput,
   ComponentList,
   ComponentRecord,
+  ComponentSummary,
   ComponentUpdate,
   ComponentVersion,
   TemplateParam as WireParam,
@@ -408,10 +409,10 @@ export const importComponent = (env: string, archive: ComponentArchive) =>
 export const exportComponent = (env: string, id: string) =>
   api.get<Blob>(componentPath(env, id) + '/export', { responseType: 'blob' })
 
-export const deleteComponent = (env: string, item: ComponentRecord) =>
+export const deleteComponent = (env: string, item: ComponentSummary) =>
   api.delete<unknown>(componentPath(env, item.id), { query: { revision: item.revision } })
 
-export function expandComponent(env: string, item: ComponentRecord, signal: AbortSignal) {
+export function expandComponent(env: string, item: ComponentSummary, signal: AbortSignal) {
   const version: ComponentVersion = { revision: item.revision }
   return api.post<ComponentExpansion>(componentPath(env, item.id) + '/expand', version, { signal })
 }

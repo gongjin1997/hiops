@@ -227,12 +227,5 @@ func TestW03CatalogPostgres(t *testing.T) {
 	expectField(t, f.api("", "POST", "run-groups/"+group["id"].(string)+"/execute", doc{}, 422), "members[0].steps[0].type")
 	f.count("SELECT count(*) FROM exec_runs", 0)
 	f.count("SELECT count(*) FROM ops_basic_targets", 0)
-	// The legacy component fallback must not expose a hidden operation as raw source.
-	raw, _ := json.Marshal(doc{"name": "legacy-component", "appId": "main", "steps": []doc{{"stepType": "copyFile", "script": private}}})
-	f.sql("INSERT INTO deploy_templates(family,id,payload) VALUES('dp_component_t','legacy-component',$1)", string(raw))
-	comp := f.api("", "GET", "components/legacy-component", nil, 200)
-	if comp["readOnly"] != true || comp["insertable"] != false || comp["legacySource"].(map[string]any)["redacted"] != true {
-		t.Fatal("legacy component source")
-	}
 	t.Log("evidence all ten stored custom actions read only even when disabled, no run or transport target")
 }

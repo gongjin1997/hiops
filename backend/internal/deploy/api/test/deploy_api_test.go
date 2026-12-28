@@ -102,7 +102,7 @@ func TestDeployAPIV1TemplatesReadOnlySaveAsRunGroupAndStacksPostgres(t *testing.
 		"category": "control",
 		"steps":    []map[string]any{{"key": "c1", "name": "预热", "type": "startStep"}},
 	}, http.StatusCreated, &comp)
-	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/deploy/components/"+comp.ID, nil, http.StatusOK, nil)
+	h.API(http.MethodDelete, "/api/v1/environments/"+h.EnvID+"/deploy/components/"+comp.ID+"?revision=1", nil, http.StatusOK, nil)
 
 	// 3) Run group composite execution on P5-15 Execution Kernel!
 	var rg deployapi.RunGroupRecord

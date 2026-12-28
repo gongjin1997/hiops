@@ -210,6 +210,7 @@ func (e stepErrors) decode(out any) bool {
 var (
 	k8sNamespaceRegex     = regexp.MustCompile(`^[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?$`)
 	k8sQuantityRegex      = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)?(?:[numkMGTPE]|Ki|Mi|Gi|Ti|Pi|Ei)?$`)
+	startAssignmentRegex  = regexp.MustCompile(`(?i)(?:^|[^a-z0-9_])(?:password|passwd|passphrase|secret|access_?key|secret_?key|private_?key|token|authorization|connection_?url|dsn|sslkey|username)["']?\s*[:=]|-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:postgres|postgresql|mysql)://`)
 	startSecretValueRegex = regexp.MustCompile(`(?i)(?:postgres|postgresql|mysql|mongodb|redis)://|-----BEGIN [A-Z ]*PRIVATE KEY-----|\bbearer\s+[a-z0-9._~+/-]{8,}`)
 )
 
@@ -301,7 +302,7 @@ func hasDangerousStartSecretValue(v any, depth int) bool {
 			}
 		}
 	case string:
-		if componentSecret.MatchString(x) || startSecretValueRegex.MatchString(x) {
+		if startAssignmentRegex.MatchString(x) || startSecretValueRegex.MatchString(x) {
 			return true
 		}
 	}

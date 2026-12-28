@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import { Plus } from 'lucide-react'
 import { saveFile } from '@/lib/download'
-import type { ComponentArchive, ComponentRecord } from '@/api/schema'
+import type { ComponentArchive, ComponentSummary } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
@@ -48,13 +48,13 @@ function Components({ env }: { env: string }) {
   const [importing, setImporting] = useState(false)
   const [exporting, setExporting] = useState(false)
   const query = useComponents(env, { q: list.q, page: list.page, pageSize: list.pageSize })
-  const del = useAction((row: ComponentRecord) => deleteComponent(env, row), {
+  const del = useAction((row: ComponentSummary) => deleteComponent(env, row), {
     invalidate: [appsKeys.components(env)],
     success: C.removed,
     errorToast: false,
   })
-  const download = useAction(async (row: ComponentRecord) => {
-    saveFile(await exportComponent(env, row.id), `${row.code || row.name}-v${row.revision}.json`)
+  const download = useAction(async (row: ComponentSummary) => {
+    saveFile(await exportComponent(env, row.id), `${row.code}-v${row.revision}.json`)
   })
 
   useEffect(() => {
@@ -66,13 +66,13 @@ function Components({ env }: { env: string }) {
   if (editor && canWrite)
     return <ComponentEditor env={env} {...editor} close={() => setEditor(undefined)} />
 
-  const cols: Column<ComponentRecord>[] = [
+  const cols: Column<ComponentSummary>[] = [
     {
       key: 'name',
       title: C.name,
       render: (_, r) => <NameLink onClick={() => setView(r.id)}>{r.name}</NameLink>,
     },
-    { key: 'code', title: C.code, width: 144, render: (_, r) => <Mono>{r.code || T.empty}</Mono> },
+    { key: 'code', title: C.code, width: 144, render: (_, r) => <Mono>{r.code}</Mono> },
     {
       key: 'revision',
       title: msg.apps.editor.version,
@@ -80,17 +80,19 @@ function Components({ env }: { env: string }) {
       defaultHidden: true,
       render: (_, r) => C.revision(r.revision),
     },
-    { key: 'steps', title: C.cols.steps, width: 80, align: 'right', render: (_, r) => r.stepCount },
+    {
+      key: 'steps',
+      title: C.cols.steps,
+      width: 80,
+      align: 'right',
+      render: (_, r) => r.stepNames.length,
+    },
     { key: 'category', title: C.category, width: 108, render: (_, r) => r.category || T.empty },
     {
       key: 'state',
       title: C.state,
       width: 104,
-      render: (_, r) => (
-        <span title={r.disabledReason}>
-          <Tag>{r.disabled ? T.disabled : T.enabled}</Tag>
-        </span>
-      ),
+      render: (_, r) => <Tag>{r.disabled ? T.disabled : T.enabled}</Tag>,
     },
     {
       key: 'by',
@@ -109,41 +111,38 @@ function Components({ env }: { env: string }) {
       key: 'ops',
       title: C.cols.actions,
       width: canWrite ? 160 : 96,
-      render: (_, row) => {
-        const writable = canWrite && !row.readOnly
-        return (
-          <RowActions
-            actions={[
-              writable && { key: 'edit', label: T.edit, onClick: () => setEditor({ id: row.id }) },
-              writable && {
-                key: 'copy',
-                label: T.copy,
-                onClick: () => setEditor({ id: row.id, copy: true }),
-              },
-              { key: 'export', label: T.export, onClick: () => download.mutate(row) },
-              writable && {
-                key: 'delete',
-                label: C.remove,
-                danger: true,
-                onClick: () =>
-                  void confirm({
-                    title: C.removeTitle(row.name),
-                    content: C.removeBody,
-                    okText: C.remove,
-                    danger: true,
-                    onOk: () => del.mutateAsync(row),
-                  }),
-              },
-            ]}
-          />
-        )
-      },
+      render: (_, row) => (
+        <RowActions
+          actions={[
+            canWrite && { key: 'edit', label: T.edit, onClick: () => setEditor({ id: row.id }) },
+            canWrite && {
+              key: 'copy',
+              label: T.copy,
+              onClick: () => setEditor({ id: row.id, copy: true }),
+            },
+            { key: 'export', label: T.export, onClick: () => download.mutate(row) },
+            canWrite && {
+              key: 'delete',
+              label: C.remove,
+              danger: true,
+              onClick: () =>
+                void confirm({
+                  title: C.removeTitle(row.name),
+                  content: C.removeBody,
+                  okText: C.remove,
+                  danger: true,
+                  onOk: () => del.mutateAsync(row),
+                }),
+            },
+          ]}
+        />
+      ),
     },
   ]
 
   return (
     <>
-      <DataTable<ComponentRecord>
+      <DataTable<ComponentSummary>
         id="apps.components"
         columns={cols}
         data={query.error ? undefined : query.data?.items}

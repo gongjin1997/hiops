@@ -46,7 +46,6 @@ type stepContext struct {
 	groupDefs       []TemplateParam
 	values          map[string]string
 	component       bool
-	inspect         bool
 	run             bool
 }
 
@@ -403,7 +402,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	in.Params = resolvedParams
 	// A selector pins the registered digest. Re-read at admission, without
 	// exposing script source in a lookup response or trusting a client digest.
-	if !c.inspect && (in.ID != "" || (c.run && digest != "")) {
+	if in.ID != "" || (c.run && digest != "") {
 		var id, name, kind, user, registered string
 		var rules []byte
 		err := c.db.QueryRowContext(c.ctx, `SELECT id,script_name,coalesce(type,'shell'),coalesce(execute_user,''),lower(sha256),coalesce(param_rules,'{}'::jsonb)

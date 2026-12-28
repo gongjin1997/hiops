@@ -1294,7 +1294,7 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 // Older stacks may still contain values that are no longer persisted on
 // admission. Only project keys verified against every pinned member. Never
 // substitute the template's current version for a missing historical revision.
-func (s templateScope) filterStackParameters(ctx context.Context, q componentReader, st *StackRecord, histories map[string]*templateHistory) {
+func (s templateScope) filterStackParameters(ctx context.Context, q templateReader, st *StackRecord, histories map[string]*templateHistory) {
 	if len(st.Parameters) == 0 {
 		return
 	}
@@ -1964,7 +1964,7 @@ func (s templateScope) boundRecord(id string, raw []byte, dst any) bool {
 	return json.Unmarshal(raw, dst) == nil
 }
 
-func (s templateScope) group(ctx context.Context, q componentReader, id string, lock bool) (RunGroupRecord, []byte, error) {
+func (s templateScope) group(ctx context.Context, q templateReader, id string, lock bool) (RunGroupRecord, []byte, error) {
 	query := `SELECT payload FROM deploy_run_groups WHERE family='dp_appgroup_t' AND id=$1`
 	if lock {
 		query += " FOR UPDATE"
@@ -1980,7 +1980,7 @@ func (s templateScope) group(ctx context.Context, q componentReader, id string, 
 	return g, raw, nil
 }
 
-func (s templateScope) members(w http.ResponseWriter, r *http.Request, q componentReader, members []RunGroupMember, lock bool) ([]TemplateRecord, bool) {
+func (s templateScope) members(w http.ResponseWriter, r *http.Request, q templateReader, members []RunGroupMember, lock bool) ([]TemplateRecord, bool) {
 	cache := map[string]*templateHistory{}
 	var fields httpx.FieldErrors
 	templates := make([]TemplateRecord, len(members))

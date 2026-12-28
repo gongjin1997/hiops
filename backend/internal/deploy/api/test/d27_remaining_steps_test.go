@@ -11,7 +11,6 @@ import (
 
 	"hiops/internal/delivery/k8s"
 	deployapi "hiops/internal/deploy/api"
-	"hiops/internal/deploy/contract"
 	"hiops/internal/execution"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
@@ -460,7 +459,7 @@ func TestD27RemainingStepWriteGatesPostgres(t *testing.T) {
 // TestD27RemainingStepLegacyAndExecutionPostgres verifies real PG16 legacy round-trips
 // (GET -> PUT -> save-as -> export -> import -> stack -> run-group) and admission checks
 // for startStep, sleepStep (including legacy sleepSecond & signal-wait rejection),
-// containerDeploy, and legacy component protection.
+// containerDeploy.
 func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
@@ -675,34 +674,7 @@ func TestD27RemainingStepLegacyAndExecutionPostgres(t *testing.T) {
 		}
 	}
 
-	// 4) Legacy component inspection: valid sleepStep/containerDeploy become insertable; invalid ones are protected read-only.
-	seedComponent(t, db, contract.ComponentTemplateFamily, "valid-rem", stepMap{
-		"id": "valid-rem", "name": "有效剩余步骤组件", "code": "valid-rem", "type": "general", "contentType": "JSON",
-		"content": `{"steps":[{"type":"sleepStep","name":"等5秒","config":{"seconds":5}},{"type":"containerDeploy","name":"发容器","config":{"serviceName":"web-a","manifestRevisionId":"r1","replicas":2}}]}`,
-	})
-	seedComponent(t, db, contract.ComponentTemplateFamily, "bad-signal-sleep", stepMap{
-		"id": "bad-signal-sleep", "name": "旧信号等待组件", "code": "bad-signal-sleep", "type": "general", "contentType": "JSON",
-		"content": `{"steps":[{"stepType":"sleepStep","stepName":"await","startAmId":"src","startName":"ready","amName":"src"}]}`,
-	})
-	seedComponent(t, db, contract.ComponentTemplateFamily, "bad-inline-k8s", stepMap{
-		"id": "bad-inline-k8s", "name": "内联清单组件", "code": "bad-inline-k8s", "type": "general", "contentType": "JSON",
-		"content": `{"steps":[{"type":"containerDeploy","name":"inline","config":{"serviceName":"web-a","manifestYaml":"kind: ConfigMap"}}]}`,
-	})
-	var compList deployapi.ComponentList
-	h.API(http.MethodGet, base+"/components", nil, http.StatusOK, &compList)
-	byCode := map[string]deployapi.ComponentRecord{}
-	for _, it := range compList.Items {
-		byCode[it.Code] = it
-	}
-	if c := byCode["valid-rem"]; !c.Insertable || c.ReadOnly || c.StepCount != 2 {
-		t.Fatalf("valid-rem component should be insertable with 2 steps, got %+v", c)
-	}
-	for _, badCode := range []string{"bad-signal-sleep", "bad-inline-k8s"} {
-		if c := byCode[badCode]; c.Insertable || !c.ReadOnly || c.StepCount != 0 {
-			t.Fatalf("%s component must be protected read-only, got %+v", badCode, c)
-		}
-	}
-	t.Log("PG16 legacy round-trip, live control execution, stack/run-group admission projections, corrupt stored-row rejection, and legacy component protection all passed")
+	t.Log("PG16 control execution, stack and run group checks, malformed stored steps")
 }
 
 // TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres verifies that legacy startStep
@@ -742,7 +714,11 @@ func TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres(t *testing.T) {
 			"command":  "draft-ignored-when-disabled",
 		},
 	}
-	seedComponent(t, db, "dp_appmodel_t", id, stepMap{"amName": "起止扩展兼容验收", "amVersion": "1.0.0", "steps": orig})
+	templateRaw, err := json.Marshal(stepMap{"amName": "起止扩展兼容验收", "amVersion": "1.0.0", "steps": orig})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t',$1,$2)`, id, templateRaw)
 
 	assertKeptIntact := func(label string, steps []deployapi.TemplateStep) {
 		t.Helper()
@@ -832,7 +808,7 @@ func TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres(t *testing.T) {
 		h.API(http.MethodPost, base+"/stacks/"+stack.ID+"/actions/cancel", nil, http.StatusOK, nil)
 	}
 
-	// 5) Component CRUD + expand + legacy component inspection preserve kept/extension=false and protect dangerous startStep
+	// 5) Component creation and expansion preserve explicit false values.
 	var comp deployapi.ComponentRecord
 	h.API(http.MethodPost, base+"/components", stepMap{
 		"name": "起止扩展组件",
@@ -848,27 +824,6 @@ func TestD27StartStepLegacyExtensionsAndDangerousFieldsPostgres(t *testing.T) {
 	h.API(http.MethodPost, base+"/components/"+comp.ID+"/expand", stepMap{"revision": comp.Revision}, http.StatusOK, &expanded)
 	if len(expanded.Steps) != 1 || expanded.Steps[0].Config["kept"] != false || expanded.Steps[0].Config["extension"] != false {
 		t.Fatalf("component expand lost startStep extension false: %+v", expanded.Steps)
-	}
-
-	seedComponent(t, db, contract.ComponentTemplateFamily, "legacy-start-ext", stepMap{
-		"id": "legacy-start-ext", "name": "旧起止扩展组件", "code": "legacy-start-ext", "type": "general", "contentType": "JSON",
-		"content": `{"steps":[{"stepType":"startStep","stepName":"entry","kept":false,"extension":false}]}`,
-	})
-	seedComponent(t, db, contract.ComponentTemplateFamily, "legacy-start-cmd", stepMap{
-		"id": "legacy-start-cmd", "name": "旧起止危险命令组件", "code": "legacy-start-cmd", "type": "general", "contentType": "JSON",
-		"content": `{"steps":[{"stepType":"startStep","stepName":"bad","command":"rm -rf /"}]}`,
-	})
-	var compList deployapi.ComponentList
-	h.API(http.MethodGet, base+"/components", nil, http.StatusOK, &compList)
-	byCode := map[string]deployapi.ComponentRecord{}
-	for _, it := range compList.Items {
-		byCode[it.Code] = it
-	}
-	if c := byCode["legacy-start-ext"]; !c.Insertable || c.ReadOnly || c.StepCount != 1 || c.Steps[0].Config["kept"] != false {
-		t.Fatalf("legacy-start-ext should stay insertable with kept=false, got %+v", c)
-	}
-	if c := byCode["legacy-start-cmd"]; c.Insertable || !c.ReadOnly || c.StepCount != 0 {
-		t.Fatalf("legacy-start-cmd should be protected read-only, got %+v", c)
 	}
 
 	// 6) Corrupt pre-existing stored startStep templates with dangerous secret/inline/action fields

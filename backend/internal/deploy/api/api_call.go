@@ -79,9 +79,6 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 		e.add("type", "请选择当前环境的接口调用规则并填写请求")
 		return nil, 0
 	}
-	if c.inspect {
-		return nil, 0
-	}
 	p := s.apiPlatform()
 	if p == nil || !p.Descriptor().Available {
 		e.add("type", "当前接口调用能力未启用")

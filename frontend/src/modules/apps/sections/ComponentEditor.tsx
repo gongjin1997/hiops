@@ -55,7 +55,6 @@ export function ComponentDetails({
 }) {
   const detail = useComponent(env, id, true)
   const item = detail.data
-  const source = item?.legacySource
   return (
     <FormDrawer
       title={item ? C.viewTitle(item.name) : T.detail}
@@ -74,7 +73,7 @@ export function ComponentDetails({
           <DescriptionList
             columns={2}
             items={[
-              { label: C.code, value: <Mono>{item.code || T.empty}</Mono> },
+              { label: C.code, value: <Mono>{item.code}</Mono> },
               {
                 label: C.state,
                 value: [C.revision(item.revision), item.disabled ? T.disabled : T.enabled].join(
@@ -82,27 +81,12 @@ export function ComponentDetails({
                 ),
               },
               { label: C.category, value: item.category || T.empty },
-              { label: C.cols.steps, value: item.stepCount },
+              { label: C.cols.steps, value: item.steps.length },
               { label: C.updatedBy, value: <Person name={formatActorName(item.updatedBy)} /> },
               { label: C.cols.updatedAt, value: <Time value={item.updatedAt} /> },
               { label: C.description, value: item.description || T.empty, span: 'all' },
             ]}
           />
-          {item.disabledReason && <Notice type="warning">{item.disabledReason}</Notice>}
-          {source && (
-            <details>
-              <summary>
-                {C.oldContent} {source.contentType}
-              </summary>
-              {source.redacted ? (
-                <Notice>{C.hidden}</Notice>
-              ) : (
-                <pre className="whitespace-pre-wrap font-mono [overflow-wrap:anywhere]">
-                  {source.content}
-                </pre>
-              )}
-            </details>
-          )}
           {!!item.steps.length && (
             <StepOrchestrator
               env={env}
@@ -131,7 +115,7 @@ export function ComponentEditor(props: EditorProps) {
         ]
       : [{ label: C.addTitle }],
   )
-  if (props.id && (query.error || !query.data || query.data.readOnly)) {
+  if (props.id && (query.error || !query.data)) {
     return (
       <Panel
         footer={
@@ -144,8 +128,6 @@ export function ComponentEditor(props: EditorProps) {
       >
         {query.error ? (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-        ) : query.data ? (
-          <Notice type="warning">{query.data.disabledReason || C.readOnly}</Notice>
         ) : (
           <Loading />
         )}
@@ -279,7 +261,6 @@ function EditForm({ env, initial, copy, close }: EditorProps & { initial?: Compo
       <FormLock locked={save.isPending}>
         <div className="flex flex-col gap-4">
           {copy && <Notice>{C.copyHint}</Notice>}
-          {original && !original.code && <Notice>{C.legacyHint}</Notice>}
           <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-4">
               <Field label={C.name} required error={nameError}>

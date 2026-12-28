@@ -662,7 +662,7 @@ export interface CommandTarget {
 }
 
 export interface ComponentArchive {
-  component: ComponentRecord;
+  component: ComponentInput;
   formatVersion: number;
 }
 
@@ -680,7 +680,7 @@ export interface ComponentInput {
 }
 
 export interface ComponentList {
-  items: ComponentRecord[];
+  items: ComponentSummary[];
   page: number;
   pageSize: number;
   total: number;
@@ -695,26 +695,28 @@ export interface ComponentOrigin {
 
 export interface ComponentRecord {
   category?: string;
-  code?: string;
+  code: string;
   description?: string;
   disabled: boolean;
-  disabledReason?: string;
   id: string;
-  insertable: boolean;
-  legacySource?: ComponentSource;
   name: string;
-  readOnly: boolean;
   revision: number;
-  stepCount: number;
   steps: TemplateStep[];
-  updatedAt?: string;
-  updatedBy?: string;
+  updatedAt: string;
+  updatedBy: string;
 }
 
-export interface ComponentSource {
-  content?: string;
-  contentType?: string;
-  redacted?: boolean;
+export interface ComponentSummary {
+  category?: string;
+  code: string;
+  description?: string;
+  disabled: boolean;
+  id: string;
+  name: string;
+  revision: number;
+  stepNames: string[];
+  updatedAt: string;
+  updatedBy: string;
 }
 
 export interface ComponentUpdate {

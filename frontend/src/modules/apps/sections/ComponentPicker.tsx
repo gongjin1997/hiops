@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import type { ComponentRecord } from '@/api/schema'
+import type { ComponentSummary } from '@/api/schema'
 import { msg } from '@/i18n'
 import { errorText } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
@@ -25,11 +25,11 @@ const S = msg.apps.editor.steps
 const pageSize = 10
 
 type Props = { env: string; close: () => void } & (
-  | { download: (row: ComponentRecord) => Promise<void> }
+  | { download: (row: ComponentSummary) => Promise<void> }
   | {
       steps: TemplateStep[]
       position: number
-      insert: (item: ComponentRecord, steps: TemplateStep[]) => void
+      insert: (item: ComponentSummary, steps: TemplateStep[]) => void
     }
 )
 
@@ -45,13 +45,8 @@ export function ComponentPicker(props: Props) {
   const pending = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => pending.current?.abort(), [env])
 
-  const choose = async (row: ComponentRecord) => {
-    if (
-      pending.current ||
-      stale ||
-      (inserting && (!row.insertable || row.disabled || row.readOnly))
-    )
-      return
+  const choose = async (row: ComponentSummary) => {
+    if (pending.current || stale || (inserting && row.disabled)) return
     const controller = new AbortController()
     pending.current = controller
     setBusy(row.id)
@@ -69,7 +64,7 @@ export function ComponentPicker(props: Props) {
       const taken = new Set(props.steps.map(stepKeyAt))
       if (
         !steps.length ||
-        steps.length !== row.stepCount ||
+        steps.length !== row.stepNames.length ||
         !steps.every((st): st is TemplateStep => {
           const source = st.sourceComponent
           if (
@@ -80,7 +75,7 @@ export function ComponentPicker(props: Props) {
             source?.id !== row.id ||
             source.revision !== row.revision ||
             source.name !== row.name ||
-            (source.code ?? '') !== (row.code ?? '') ||
+            source.code !== row.code ||
             st.dependsOn?.some((k) => !part.has(k))
           )
             return false
@@ -197,22 +192,16 @@ export function ComponentPicker(props: Props) {
                   <span className="text-13 text-muted-foreground">{C.revision(item.revision)}</span>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Mono>{item.code || msg.common.empty}</Mono>
-                  {C.count(item.stepCount)}
+                  <Mono>{item.code}</Mono>
+                  {C.count(item.stepNames.length)}
                 </div>
-                <span className="text-13 text-muted-foreground">
-                  {item.disabledReason || item.steps.map((st) => st.name || st.type).join(' → ')}
-                </span>
+                <span className="text-13 text-muted-foreground">{item.stepNames.join(' → ')}</span>
               </div>
               <Button
                 variant="outline"
                 size="sm"
                 loading={busy === item.id}
-                disabled={
-                  !!busy ||
-                  stale ||
-                  (inserting && (!item.insertable || item.disabled || item.readOnly))
-                }
+                disabled={!!busy || stale || (inserting && item.disabled)}
                 onClick={() => void choose(item)}
               >
                 {inserting ? C.insert : msg.common.export}

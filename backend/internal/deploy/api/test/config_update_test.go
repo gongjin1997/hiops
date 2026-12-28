@@ -642,16 +642,15 @@ func TestUpdateConfigLegacyAndCancelPostgres(t *testing.T) {
 	db, base := h.EnvDB(), configURL(h)
 	old := stepMap{"stepType": "updateConfig", "stepName": "old", "configs": []stepMap{configRow("first", "private-fixture")}}
 	legacy, _ := json.Marshal(stepMap{"steps": []stepMap{old}, "name": "legacy"})
-	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','old',$1),('dp_component_t','old',$1)`, legacy)
-	for _, path := range []string{"/templates", "/templates/old", "/templates/old/export", "/components/old", "/components/old/export"} {
+	writeFixture(t, db, `INSERT INTO deploy_templates(family,id,payload) VALUES('dp_appmodel_t','old',$1)`, legacy)
+	for _, path := range []string{"/templates", "/templates/old", "/templates/old/export"} {
 		if raw := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil); bytes.Contains(raw, []byte("private-fixture")) {
 			t.Fatal("legacy value exposed")
 		}
 	}
 	badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": "old"}, "steps[0].config.configs")
-	configHTTP(t, h, "POST", base+"/components/old/expand", stepMap{"revision": 1}, 409, nil, nil)
 	var unchanged bool
-	if db.QueryRow(`SELECT count(*)=2 AND bool_and(payload=$1::jsonb) FROM deploy_templates WHERE id='old'`, legacy).Scan(&unchanged) != nil || !unchanged {
+	if db.QueryRow(`SELECT count(*)=1 AND bool_and(payload=$1::jsonb) FROM deploy_templates WHERE id='old'`, legacy).Scan(&unchanged) != nil || !unchanged {
 		t.Fatal("legacy payload changed")
 	}
 	id := configSave(t, h, configTemplate(600, configRow("first", "new")))

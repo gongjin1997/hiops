@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from '@/lib/router'
 import { ArrowDown, ArrowUp, Boxes, Plus, Trash2, TriangleAlert } from 'lucide-react'
 import { msg } from '@/i18n'
-import type { ComponentRecord } from '@/api/schema'
+import type { ComponentSummary } from '@/api/schema'
 import { usePermissions } from '@/lib/auth'
 import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { labelOf } from '@/lib/status'
@@ -152,7 +152,7 @@ export function StepOrchestrator({
     setSelectedIdx(position)
   }
 
-  const insertComponent = (comp: ComponentRecord, added: TemplateStep[]) => {
+  const insertComponent = (comp: ComponentSummary, added: TemplateStep[]) => {
     if (!canInsert || added.some((st) => oldType(st) || reserved.includes(st.key))) return
     onChange([...keyed.slice(0, position), ...added, ...keyed.slice(position)])
     setSelectedIdx(position + added.length - 1)

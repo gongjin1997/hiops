@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"hiops/internal/httpx"
@@ -26,13 +27,17 @@ type ComponentOrigin struct {
 	Revision int64  `json:"revision" label:"来源组件修订" required:"true"`
 }
 
+type ComponentFields struct {
+	Name        string `json:"name" label:"组件名称" required:"true" minLength:"1" maxLength:"64"`
+	Code        string `json:"code" label:"组件编码" required:"true" minLength:"1" maxLength:"64"`
+	Category    string `json:"category,omitempty" label:"分组" maxLength:"64"`
+	Description string `json:"description,omitempty" label:"描述" maxLength:"5000"`
+	Disabled    bool   `json:"disabled" label:"已停用"`
+}
+
 type ComponentInput struct {
-	Name        string         `json:"name" label:"组件名称" required:"true" minLength:"1" maxLength:"64"`
-	Code        string         `json:"code" label:"组件编码" required:"true" minLength:"1" maxLength:"64"`
-	Category    string         `json:"category,omitempty" label:"分组" maxLength:"64"`
-	Description string         `json:"description,omitempty" label:"描述" maxLength:"5000"`
-	Disabled    bool           `json:"disabled" label:"已停用"`
-	Steps       []TemplateStep `json:"steps" label:"组件步骤" required:"true"`
+	ComponentFields
+	Steps []TemplateStep `json:"steps" label:"组件步骤" required:"true"`
 }
 
 type ComponentVersion struct {
@@ -45,42 +50,34 @@ type ComponentUpdate struct {
 	disabledSet bool
 }
 
-// Keep the original record fields directly addressable in Go composite literals.
-// Old arrays can lack a code. New ComponentInput writes always require one.
-type ComponentRecord struct {
-	Name           string           `json:"name" label:"组件名称" required:"true"`
-	Code           string           `json:"code" label:"组件编码"`
-	Category       string           `json:"category,omitempty" label:"分组"`
-	Description    string           `json:"description,omitempty" label:"描述"`
-	Disabled       bool             `json:"disabled" label:"已停用" required:"true"`
-	Steps          []TemplateStep   `json:"steps" label:"组件步骤" required:"true"`
-	Revision       int64            `json:"revision" label:"组件修订" required:"true"`
-	ID             string           `json:"id" label:"组件编号" required:"true"`
-	StepCount      int              `json:"stepCount" label:"步骤数量" required:"true"`
-	UpdatedBy      string           `json:"updatedBy" label:"更新人"`
-	UpdatedAt      string           `json:"updatedAt" label:"更新时间"`
-	ReadOnly       bool             `json:"readOnly" label:"是否只读" required:"true"`
-	Insertable     bool             `json:"insertable" label:"是否可插入" required:"true"`
-	DisabledReason string           `json:"disabledReason" label:"停用或不可插入原因"`
-	LegacySource   *ComponentSource `json:"legacySource,omitempty" label:"旧组件原始内容"`
+type ComponentMetadata struct {
+	ComponentVersion
+	ID        string    `json:"id" required:"true" label:"组件编号"`
+	UpdatedBy string    `json:"updatedBy" label:"更新人"`
+	UpdatedAt time.Time `json:"updatedAt" label:"更新时间"`
 }
 
-type ComponentSource struct {
-	ContentType string `json:"contentType" label:"旧内容格式"`
-	Content     string `json:"content" label:"旧内容正文"`
-	Redacted    bool   `json:"redacted" label:"是否已脱敏隐藏"`
+type ComponentRecord struct {
+	ComponentMetadata
+	ComponentInput
+}
+
+type ComponentSummary struct {
+	ComponentMetadata
+	ComponentFields
+	StepNames []string `json:"stepNames" required:"true" label:"步骤名称"`
 }
 
 type ComponentList struct {
-	Items    []ComponentRecord `json:"items" label:"组件列表" required:"true"`
-	Total    int               `json:"total" label:"总数" required:"true"`
-	Page     int               `json:"page" label:"页码" required:"true"`
-	PageSize int               `json:"pageSize" label:"每页条数" required:"true"`
+	Items    []ComponentSummary `json:"items" label:"组件列表" required:"true"`
+	Total    int                `json:"total" label:"总数" required:"true"`
+	Page     int                `json:"page" label:"页码" required:"true"`
+	PageSize int                `json:"pageSize" label:"每页条数" required:"true"`
 }
 
 type ComponentArchive struct {
-	FormatVersion int             `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"1"`
-	Component     ComponentRecord `json:"component" label:"组件内容" required:"true"`
+	FormatVersion int            `json:"formatVersion" label:"导出格式版本" required:"true" minimum:"1"`
+	Component     ComponentInput `json:"component" label:"组件内容" required:"true"`
 }
 
 type ComponentExpansion struct {
@@ -93,6 +90,7 @@ func init() {
 	schemas := map[string]any{}
 	openapi.ReflectSchema(struct {
 		List      ComponentList
+		Record    ComponentRecord
 		Input     ComponentInput
 		Update    ComponentUpdate
 		Archive   ComponentArchive
@@ -113,7 +111,7 @@ func init() {
 			{"name": "pageSize", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 100, "maximum": httpx.MaxPageSize}},
 		}},
 		"DELETE " + componentBase + "/{id}": {QueryParameters: []map[string]any{
-			{"name": "revision", "in": "query", "description": "指定时拒绝删除已变更的组件", "schema": map[string]any{"type": "integer", "minimum": 1}},
+			{"name": "revision", "in": "query", "required": true, "description": "页面所显示的组件修订号", "schema": map[string]any{"type": "integer", "minimum": 1}},
 		}},
 	}})
 }
@@ -127,7 +125,7 @@ func (s *Service) registerComponentRoutes(register func(httpx.RouteSpec, http.Ha
 	}
 	const read, write = perm.PermDeployTemplateRead, perm.PermDeployComponentWrt
 	route("GET", "", read, "listDeployComponents", "查询组件模板列表", nil, ComponentList{}, s.handleListComponents)
-	route("GET", "/{id}", read, "getDeployComponent", "查看组件步骤及旧内容", nil, ComponentRecord{}, s.handleGetComponent)
+	route("GET", "/{id}", read, "getDeployComponent", "查看组件步骤", nil, ComponentRecord{}, s.handleGetComponent)
 	route("GET", "/{id}/export", read, "exportDeployComponent", "导出组件文件", nil, ComponentArchive{}, s.handleExportComponent)
 	route("POST", "", write, "createDeployComponent", "新建组件模板", ComponentInput{}, ComponentRecord{}, s.handleCreateComponent)
 	route("POST", "/import", write, "importDeployComponent", "导入组件文件", ComponentArchive{}, ComponentRecord{}, s.handleImportComponent)
@@ -178,16 +176,8 @@ func (s *Service) readComponent(w http.ResponseWriter, r *http.Request, role str
 	if !ok {
 		return ComponentRecord{}, false
 	}
-	row, err := scope.find(r, scope.db, false)
-	if !componentFound(w, err) {
-		return ComponentRecord{}, false
-	}
-	c, err := s.projectComponent(r, row)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return ComponentRecord{}, false
-	}
-	return c, true
+	c, err := scope.read(r)
+	return c, componentFound(w, err)
 }
 
 func (s *Service) handleGetComponent(w http.ResponseWriter, r *http.Request) {
@@ -203,7 +193,7 @@ func (s *Service) handleExportComponent(w http.ResponseWriter, r *http.Request) 
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="component.json"`)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	httpx.WriteJSON(w, 200, ComponentArchive{FormatVersion: 1, Component: c})
+	httpx.WriteJSON(w, 200, ComponentArchive{FormatVersion: 1, Component: c.ComponentInput})
 }
 
 func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
@@ -224,39 +214,8 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 		}
 		usable = v
 	}
-	rows, err := scope.list(r, pg.Query)
+	out, err := scope.list(r, pg, usable)
 	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	out := ComponentList{Items: []ComponentRecord{}, Page: pg.Page, PageSize: pg.PageSize}
-	for rows.Next() {
-		var row componentRow
-		if err = rows.Scan(&row.family, &row.id, &row.raw); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		// Counting an unfiltered page does not need to parse off-page YAML.
-		if !usable && (out.Total < pg.Offset() || len(out.Items) >= pg.PageSize) {
-			out.Total++
-			continue
-		}
-		c, err := s.projectComponent(r, row)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if usable && !c.Insertable {
-			continue
-		}
-		if out.Total >= pg.Offset() && len(out.Items) < pg.PageSize {
-			c.LegacySource = nil
-			out.Items = append(out.Items, c)
-		}
-		out.Total++
-	}
-	if err = rows.Err(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -280,8 +239,8 @@ func (s *Service) handleExpandComponent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	if !c.Insertable {
-		componentConflict(w, "steps", c.DisabledReason)
+	if c.Disabled {
+		componentConflict(w, "steps", "组件已停用")
 		return
 	}
 	var v ComponentVersion

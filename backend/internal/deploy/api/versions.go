@@ -65,6 +65,10 @@ func (d templateDoc) product() bool {
 
 type templateScope struct{ env, app string }
 
+type templateReader interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
 func (s templateScope) owns(d templateDoc) bool {
 	return d.matches(s.app, "appId", "appid") && d.matches(s.env, "envId", "environmentId", "projectId")
 }
@@ -158,7 +162,7 @@ func (s templateScope) snapshot(id string, d, parent templateDoc) (templateSnaps
 // The two reads share a PostgreSQL statement snapshot. The current bridge
 // wins for default reads, including pre-existing V1-only edits. A table-only
 // model must identify its latest version, never silently pick an arbitrary row.
-func (s templateScope) history(ctx context.Context, q componentReader, id string, lock bool) (*templateHistory, error) {
+func (s templateScope) history(ctx context.Context, q templateReader, id string, lock bool) (*templateHistory, error) {
 	suffix := ""
 	if lock {
 		suffix = " FOR UPDATE"

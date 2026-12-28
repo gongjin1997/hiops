@@ -12,6 +12,29 @@ CREATE INDEX ON deploy_templates (family, (payload->>'appId'), (payload->>'creat
 CREATE INDEX ON deploy_templates ((payload->>'appId'), (payload->>'amName'), (payload->>'amVersion')) WHERE family = 'dp_appmodel_t';
 CREATE INDEX ON deploy_templates ((payload->>'amType'), (payload->>'lasteUpadteDate') DESC, seq DESC) WHERE family = 'dp_appmodel_t';
 
+-- 组件以可插入的步骤数组保存。停用保留编码和名称，删除保留审计信息并释放名称。
+CREATE TABLE deploy_components (
+ id text PRIMARY KEY,
+ environment_id text NOT NULL,
+ app_id text NOT NULL,
+ name text NOT NULL CHECK (btrim(name) <> ''),
+ code text NOT NULL CHECK (btrim(code) <> ''),
+ category text NOT NULL DEFAULT '',
+ description text NOT NULL DEFAULT '',
+ disabled boolean NOT NULL DEFAULT false,
+ steps jsonb NOT NULL CHECK (jsonb_typeof(steps)='array' AND jsonb_array_length(steps)>0),
+ revision bigint NOT NULL DEFAULT 1 CHECK (revision>0),
+ updated_by text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now(),
+ deleted_by text,
+ deleted_at timestamptz,
+ seq bigint GENERATED ALWAYS AS IDENTITY,
+ CHECK ((deleted_at IS NULL)=(deleted_by IS NULL))
+);
+CREATE UNIQUE INDEX deploy_components_code ON deploy_components (environment_id,app_id,code) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX deploy_components_name ON deploy_components (environment_id,app_id,name) WHERE deleted_at IS NULL;
+CREATE INDEX ON deploy_components (environment_id,app_id,seq DESC) WHERE deleted_at IS NULL;
+
 -- 模板的版本。
 CREATE TABLE deploy_template_versions (
  id text PRIMARY KEY,
