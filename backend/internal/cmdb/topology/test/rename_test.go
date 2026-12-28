@@ -71,7 +71,7 @@ func TestTopologyRenameRoundTripPostgres(t *testing.T) {
 	child := addTopo(t, h, "child", id)
 	db := h.EnvDB()
 	topoExec(t, db, `UPDATE cmdb_topology_nodes SET description='保留' WHERE id=$1`, id)
-	topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','host',jsonb_build_object('id','host','appid',$1::text,'topology_node',$2::text))`, h.EnvServer().LegacyAppID(), id)
+	topoExec(t, db, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','host',jsonb_build_object('id','host','appid',$1::text,'topology_node',$2::text))`, h.EnvID, id)
 	stable := func() string {
 		var s string
 		if err := db.QueryRow(`SELECT jsonb_agg(jsonb_build_array(id,seq,parent_id,level,description,
@@ -87,7 +87,7 @@ func TestTopologyRenameRoundTripPostgres(t *testing.T) {
 	req, _ := json.Marshal(body)
 	status, raw := assettest.Raw(t, member, "PUT", renameURL(h, id), req, map[string]string{"X-Project-Id": "main", "X-User-Id": "forged"})
 	var got map[string]string
-	if status != 200 || json.Unmarshal(raw, &got) != nil || len(got) != 8 || got["name"] != "新名称" || got["appid"] != h.EnvServer().LegacyAppID() || got["updatedBy"] != uid || got["id"] != id {
+	if status != 200 || json.Unmarshal(raw, &got) != nil || len(got) != 8 || got["name"] != "新名称" || got["appid"] != h.EnvID || got["updatedBy"] != uid || got["id"] != id {
 		t.Fatalf("wrong rename response %d", status)
 	}
 	if _, err := time.Parse(time.RFC3339, got["updatedAt"]); err != nil {
@@ -232,7 +232,7 @@ func TestTopologyRenameConcurrencyPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer gate.Rollback()
-	if err = catalog.CatalogLock(ctx, gate, h.EnvServer().LegacyAppID()); err != nil {
+	if err = catalog.CatalogLock(ctx, gate, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	result := make(chan int, 2)
@@ -272,7 +272,7 @@ func TestTopologyRenameAfterWaitPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer gate.Rollback()
-			if err = catalog.CatalogLock(ctx, gate, h.EnvServer().LegacyAppID()); err != nil {
+			if err = catalog.CatalogLock(ctx, gate, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 			done := make(chan int, 1)

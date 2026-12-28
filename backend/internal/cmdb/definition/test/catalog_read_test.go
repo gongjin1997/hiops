@@ -137,7 +137,7 @@ func TestModelSearchAndOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
 	db.SetMaxOpenConns(1)
-	app := h.EnvServer().LegacyAppID()
+	app := h.EnvID
 	if _, err := db.Exec(`INSERT INTO cmdb_models(id,app_id,code,name,group_name,updated_by)
  SELECT 'm-'||n,$1,'node_'||n,'设备'||n,'设备','op' FROM generate_series(1,213)n;
  `, app); err != nil {
@@ -558,7 +558,7 @@ func TestCMDBModelInstanceCountsPostgres(t *testing.T) {
 	if before["m_tenant"] != 0 {
 		t.Fatal("unexpected seeded enterprise")
 	}
-	for _, app := range []string{h.EnvServer().LegacyAppID(), "outside"} {
+	for _, app := range []string{h.EnvID, "outside"} {
 		_, err := h.EnvDB().Exec(`WITH hosts AS (
  INSERT INTO cmdb_instances(kind,id,payload) SELECT 'cmdb_host_t',$1||n,jsonb_build_object('id',$1||n,'appid',$1::text)
  FROM generate_series(1,2) n

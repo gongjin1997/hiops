@@ -28,7 +28,7 @@ func TestNodeCheckInterruptedRunPostgres(t *testing.T) {
  VALUES('probe','env','periodic','probe','tcp','node')`); err != nil {
 				t.Fatal(err)
 			}
-			svc := &engineering.Service{DB: db, LegacyAppID: func() string { return "env" }}
+			svc := &engineering.Service{DB: db}
 			def := observe.CheckDefinition{
 				ID: "probe", ProjectID: "env", Name: "probe", CheckType: observe.CheckTypeTCP, Executor: observe.ExecutorNode,
 				Attempts: 2, IntervalSeconds: 60, TimeoutSeconds: 2,

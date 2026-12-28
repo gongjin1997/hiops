@@ -350,7 +350,7 @@ func TestServiceChecksReportHostsWithoutAgent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildServiceCheckWork failed: %v", err)
 	}
-	dispatched, immediate, err := mainSrv.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "main", "initial-admin", "run-mix-script", scriptDef, spec, targets, 1)
+	dispatched, immediate, err := mainSrv.EngineeringService().DispatchNodeServiceCheckTx(ctx, tx, "main", "initial-admin", "run-mix-script", scriptDef, spec, targets, 1)
 	if err != nil {
 		t.Fatalf("dispatchNodeServiceCheckTx failed: %v", err)
 	}

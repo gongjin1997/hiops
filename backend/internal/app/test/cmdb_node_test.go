@@ -546,8 +546,6 @@ func TestRegisteredNodeInventoryReachesHostPostgres(t *testing.T) {
 	db := freshIntegrationDB(t, dsn)
 	s, err := New(t.Context(), db, Options{
 		AdminPassword: testEnvironmentPassword,
-		LegacyProject: "asset-env",
-		LegacyAppID:   "asset-app",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -556,9 +554,12 @@ func TestRegisteredNodeInventoryReachesHostPostgres(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO env_environments(id,name) VALUES('asset-env','asset-env') ON CONFLICT DO NOTHING`); err != nil {
 		t.Fatal(err)
 	}
-	envDB := mainEnvDB(t, s)
+	envDB, err := s.OpenEnvironmentDB(t.Context(), "asset-env")
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := envDB.Exec(`INSERT INTO cmdb_instances(kind,id,payload)
- VALUES('cmdb_host_t','asset','{"id":"asset","appid":"asset-app","host_name":"asset-a","host_innerip":"192.0.2.32"}')`); err != nil {
+ VALUES('cmdb_host_t','asset','{"id":"asset","appid":"asset-env","host_name":"asset-a","host_innerip":"192.0.2.32"}')`); err != nil {
 		t.Fatal(err)
 	}
 	for _, node := range []struct {
@@ -602,7 +603,7 @@ func TestRegisteredNodeInventoryReachesHostPostgres(t *testing.T) {
 	report("registered-node", "fixture-node-secret", inventory, http.StatusOK)
 	var arch, memory, application string
 	if err := envDB.QueryRow("SELECT payload->>'uname',payload->>'memory_size',payload->>'appid' FROM cmdb_instances WHERE kind='cmdb_host_t' AND id='asset'").
-		Scan(&arch, &memory, &application); err != nil || arch != "arm64" || memory != "1048576" || application != "asset-app" {
+		Scan(&arch, &memory, &application); err != nil || arch != "arm64" || memory != "1048576" || application != "asset-env" {
 		t.Fatalf("scanned asset: architecture=%q memory=%q application=%q (%v)", arch, memory, application, err)
 	}
 	if _, err := db.Exec(`UPDATE node_agents SET name='asset-b',address='192.0.2.33' WHERE id='registered-node'`); err != nil {

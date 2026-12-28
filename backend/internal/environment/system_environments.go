@@ -132,9 +132,6 @@ func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (Environm
 	var v EnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Role)
 	v.AppID = v.ID
-	if v.ID == s.LegacyProject() {
-		v.AppID = s.LegacyAppID()
-	}
 	return v, err
 }
 
@@ -145,17 +142,14 @@ func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (Sy
 		v.StageRoot = DefaultStageRoot
 	}
 	v.AppID = v.ID
-	if v.ID == s.LegacyProject() {
-		v.AppID = s.LegacyAppID()
-		v.Builtin = true
-	}
+	v.Builtin = v.ID == store.InstalledEnvironment
 	return v, err
 }
 
 // activeEnvironment takes an already authenticated actor ID. Missing preference
 // and revoked membership both fall back to the caller's first authorized scope.
 func (s *Service) ActiveEnvironment(r *http.Request, actorID string) (EnvironmentView, error) {
-	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), s.LegacyProject())
+	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), store.InstalledEnvironment)
 	v, err := s.scanEnvironment(row)
 	v.Selected = err == nil
 	return v, err
@@ -166,7 +160,7 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), s.LegacyProject())
+	rows, err := s.DB.QueryContext(r.Context(), accessibleEnvironments, actor.ID, environmentSessionKey(r), store.InstalledEnvironment)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -384,9 +378,6 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	v.AppID = v.ID
-	if v.ID == s.LegacyProject() {
-		v.AppID = s.LegacyAppID()
-	}
 	ctx := r.Context()
 	tx, err := s.IAM.AccountTransaction(r, actor)
 	if err != nil {
@@ -533,7 +524,7 @@ func (s *Service) deleteSystemEnvironment(w http.ResponseWriter, r *http.Request
 		httpx.Fail(w, 409, "环境已更新，请刷新后重试")
 		return
 	}
-	if id == s.LegacyProject() {
+	if id == store.InstalledEnvironment {
 		httpx.Fail(w, 409, "安装时创建的环境不能删除")
 		return
 	}

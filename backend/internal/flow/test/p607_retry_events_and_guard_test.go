@@ -51,7 +51,7 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
  id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','p607-svc','1.0.0','p607-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 	var cfg struct {
@@ -308,7 +308,7 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
  id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','enc-svc','1.0.0','enc-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 
@@ -320,7 +320,7 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 		t.Fatal(err)
 	}
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,appid,environment_id,group_name,file_name,file_kind,current_version)
- VALUES($1,$2,$3,'staging','enc.conf','release',1)`, fileID, h.EnvServer().LegacyAppID(), h.EnvID); err != nil {
+ VALUES($1,$2,$3,'staging','enc.conf','release',1)`, fileID, h.EnvID, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
@@ -519,7 +519,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
  id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','sup-svc','1.0.0','sup-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 	var cfg struct {

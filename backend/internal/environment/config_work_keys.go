@@ -7,6 +7,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"hiops/internal/store"
 )
 
 var errConfigEnvironmentWorkKeys = errors.New("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE 必须为环境 ID 到 16、24 或 32 字节 AES 工作密钥的 JSON 对象")
@@ -54,16 +56,13 @@ func ValidConfigEnvironmentKey(key string) bool {
 }
 
 // BindInstalledConfigWorkKey validates per-environment config work keys and resolves the installed environment key.
-func BindInstalledConfigWorkKey(installed, defaultInstalled string, workKey *string, envKeys map[string]string) error {
-	if installed == "" {
-		installed = defaultInstalled
-	}
+func BindInstalledConfigWorkKey(workKey *string, envKeys map[string]string) error {
 	for id, key := range envKeys {
 		if !ValidConfigEnvironmentID(id) || !ValidConfigEnvironmentKey(key) {
 			return errConfigEnvironmentWorkKeys
 		}
 	}
-	if selected := envKeys[installed]; selected != "" {
+	if selected := envKeys[store.InstalledEnvironment]; selected != "" {
 		if workKey != nil {
 			if previous := *workKey; previous != "" && previous != selected {
 				return errors.New("安装环境的 HIOPS_SECURITY_CONFIG_WORK_KEY_FILE 与 HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE 登记冲突")
@@ -75,8 +74,8 @@ func BindInstalledConfigWorkKey(installed, defaultInstalled string, workKey *str
 }
 
 // ConfigWorkKeyForEnvironment returns the config work key bound strictly to id with no fallback.
-func ConfigWorkKeyForEnvironment(installed, id, installedKey string, envKeys map[string]string) string {
-	if id == installed {
+func ConfigWorkKeyForEnvironment(id, installedKey string, envKeys map[string]string) string {
+	if id == store.InstalledEnvironment {
 		return installedKey
 	}
 	return envKeys[id]

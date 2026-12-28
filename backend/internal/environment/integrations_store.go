@@ -239,7 +239,7 @@ func sealFileStore(ctx context.Context, scope string, cfg filestore.FileStoreCon
 }
 
 func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
-	api := filestore.API{DB: s.controlDB(), IAM: s.IAM, Key: s.credentialKey, Seal: sealFileStore}
+	api := filestore.API{DB: s.controlDB(), IAM: s.IAM, Key: s.CredentialKey, Seal: sealFileStore}
 	api.Register(func(spec httpx.RouteSpec, h http.HandlerFunc) { s.registerDeclared(m, spec, h) })
 
 	// Platform-level default integrations (系统管理 › 集成配置).
@@ -263,15 +263,6 @@ func (s *Service) registerIntegrationCRUD(m *http.ServeMux) {
 		Kind    string `json:"kind"`
 	}{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "删除当前环境指定类型的集成配置"}, s.deleteEnvIntegration)
 	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/integrations/{kind}/test", Response: IntegrationTestResult{}, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, Summary: "测试当前环境已保存的集成连接"}, s.testEnvIntegration)
-}
-
-func (s *Service) credentialKey() string {
-	if s.RootDeliveryOptions != nil {
-		if k := strings.TrimSpace(s.RootDeliveryOptions().CredentialKey); k != "" {
-			return k
-		}
-	}
-	return strings.TrimSpace(s.Delivery.CredentialKey)
 }
 
 // IntegrationQuerier is satisfied by both *sql.DB and *sql.Tx so live resolvers
@@ -576,7 +567,7 @@ func (s *Service) serveIntegrationPut(w http.ResponseWriter, r *http.Request, ac
 		enabled = *in.Enabled
 	}
 	ctx := r.Context()
-	credKey := s.credentialKey()
+	credKey := s.CredentialKey
 
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -1091,7 +1082,7 @@ func classifyOCIRegistryProbeError(err error) error {
 }
 
 func (s *Service) runIntegrationProbe(ctx context.Context, row integrationRow) error {
-	credKey := s.credentialKey()
+	credKey := s.CredentialKey
 	switch row.kind {
 	case IntegrationKindObjectStore:
 		st, err := objectStoreFromRow(row, credKey)

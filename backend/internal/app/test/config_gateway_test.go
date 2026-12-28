@@ -707,7 +707,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 		io.WriteString(w, `{"status":"ready"}`)
 	}))
 	defer upstream.Close()
-	s, h := projectionServer(t, Options{LegacyAppID: "installed-app"})
+	s, h := projectionServer(t, Options{})
 	db := s.DB
 	// First use must not need a second connection while the rule transaction holds the first.
 	db.SetMaxOpenConns(1)
@@ -735,7 +735,7 @@ func TestGatewayProjectionInAuthorizedEnvironment(t *testing.T) {
 	mainRule, blueRule, greenRule := saveRule("main"), saveRule(blue), saveRule(green)
 	mainSchema, blueSchema, greenSchema := projectionSchema(t, s, "main"), projectionSchema(t, s, blue), projectionSchema(t, s, green)
 	for _, test := range []struct{ app, id, table string }{
-		{"installed-app", mainRule.ID, mainSchema + ".gateway_rules"},
+		{"main", mainRule.ID, mainSchema + ".gateway_rules"},
 		{blue, blueRule.ID, blueSchema + ".gateway_rules"},
 		{green, greenRule.ID, greenSchema + ".gateway_rules"},
 	} {
@@ -1035,7 +1035,7 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 // 配置所属应用、登记的部署应用和平台认定的调用应用可以是三个不同的值。
 // 授权页必须能从平台读到实际调用应用，不能根据规则、名单或请求头猜测。
 func TestGatewayBoundCallerPostgres(t *testing.T) {
-	const bound, slug = "installed-app", "orders"
+	const bound, slug = "main", "orders"
 	const base = testNativeAPI + "/environments/main/gateway"
 	var hits atomic.Int32
 	upstream := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1049,7 +1049,7 @@ func TestGatewayBoundCallerPostgres(t *testing.T) {
 	defer upstream.Close()
 	pool := x509.NewCertPool()
 	pool.AddCert(upstream.Certificate())
-	_, h := projectionServer(t, Options{LegacyAppID: bound, GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
+	_, h := projectionServer(t, Options{GatewayUpstreamTLS: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}})
 	admin := loginProjectionUser(t, h, "admin")
 	other := createProjectionEnvironment(t, h, admin, "隔离区")
 	user := grantProjectionUser(t, h, admin, "main", "tester-706", "operator")

@@ -121,7 +121,7 @@ func TestOpsCollectProductionPostgres(t *testing.T) {
 	local.StartAgent(node)
 	local.WaitAgentsOnline(20 * time.Second)
 	local.UseCollectionStore()
-	path := filepath.Join(node.ExchangeDir, local.EnvServer().LegacyAppID(), "collect")
+	path := filepath.Join(node.ExchangeDir, local.EnvID, "collect")
 	payload := []byte("private-marker-verified")
 	if os.MkdirAll(path, 0700) != nil || os.WriteFile(filepath.Join(path, "report.txt"), payload, 0600) != nil {
 		t.Fatal("fixture unavailable")
@@ -198,7 +198,7 @@ func registerPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *c
 	if _, err := c.Claim(t.Context()); err != nil {
 		t.Fatal("test peer heartbeat failed")
 	}
-	p := &collectionPeer{client: c, username: sampleproduct.CurrentOSUser(t), host: name, app: h.EnvServer().LegacyAppID(), dir: filepath.Join(t.TempDir(), h.EnvServer().LegacyAppID(), "collect")}
+	p := &collectionPeer{client: c, username: sampleproduct.CurrentOSUser(t), host: name, app: h.EnvID, dir: filepath.Join(t.TempDir(), h.EnvID, "collect")}
 	return p
 }
 func newPeer(t *testing.T, h *sampleproduct.ClusterHarness, name string) *collectionPeer {
@@ -700,7 +700,7 @@ func TestOpsCollectRealAgentsPostgres(t *testing.T) {
 	expected := map[string][]byte{}
 	dirs := map[string]string{}
 	for _, node := range h.Agents {
-		dir := filepath.Join(node.ExchangeDir, h.EnvServer().LegacyAppID(), "collect")
+		dir := filepath.Join(node.ExchangeDir, h.EnvID, "collect")
 		dirs[node.Name] = dir
 		if err := os.MkdirAll(dir, 0700); err != nil {
 			t.Fatal("cannot prepare agent sample")

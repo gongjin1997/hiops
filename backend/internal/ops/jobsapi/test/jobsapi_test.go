@@ -113,7 +113,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 	if fileRun.Status != execution.StatusSucceeded {
 		t.Fatalf("expected real hiops-agent file dispatch via kernel to succeed, got %+v", fileRun)
 	}
-	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID(), "p509-dispatched.txt"))
+	landed, err := os.ReadFile(filepath.Join(h.Agents[0].ExchangeDir, h.EnvID, "p509-dispatched.txt"))
 	if err != nil || string(landed) != "hello-from-p509-kernel\n" {
 		t.Fatalf("expected dispatched file content on agent exchange dir, got %q err=%v", string(landed), err)
 	}
@@ -164,7 +164,7 @@ func TestOpsJobsKernelDispatchCommandFileAndEncryptedAccountsPostgres(t *testing
 // 真实节点程序：选了备份就先留原文件再覆盖；原来没有文件时说明没有备份；不选不留。
 func TestOpsFileDispatchBackupWithRealAgentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 1)
-	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID())
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvID)
 	file := filepath.Join(dir, "backup.conf")
 	backups := func() []string {
 		t.Helper()

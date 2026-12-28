@@ -76,7 +76,7 @@ func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) 
 
 // 关键流程 3：发布与回滚（通过 HTTP API 完成 v1 发布 -> v2 发布 -> 回滚到 v1 全流程）
 func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{LegacyAppID: "keyflow-release"})
+	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
 	nodeToken := strings.Repeat("c3", 24)
@@ -151,7 +151,7 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 
 // 关键流程 4：生产环境直发，只要求确认环境名称
 func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
-	s, h := projectionServer(t, Options{LegacyAppID: "keyflow-change"})
+	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
 
 	const prodEnvName = "变更关键流程生产环境"

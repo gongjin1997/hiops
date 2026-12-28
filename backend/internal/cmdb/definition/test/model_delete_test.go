@@ -69,7 +69,7 @@ func requireDeleteResponse(t *testing.T, id string, status int, raw []byte) {
 
 func TestModelDeleteOwnershipPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	app, env := h.EnvServer().LegacyAppID(), h.EnvID
+	app, env := h.EnvID, h.EnvID
 	db := h.EnvDB()
 	status, missing := assettest.JSON(t, h, "DELETE", modelDeletePath(env, "absent"), nil)
 	var envelope httpx.ErrorEnvelope
@@ -121,7 +121,7 @@ func TestModelDeletePermissionsAndRetryPG16(t *testing.T) {
 	other.EnvID = assettest.Environment(t, h, "delete-other")
 	const id = "same-id"
 	for _, env := range []*sampleproduct.ClusterHarness{h, &other} {
-		seedModel(t, env.EnvDB(), id, env.EnvServer().LegacyAppID(), "local_model")
+		seedModel(t, env.EnvDB(), id, env.EnvID, "local_model")
 		env.API("PUT", modelDeletePath(env.EnvID, id), map[string]string{"code": "local_model", "name": "同编号模型"}, 200, nil)
 	}
 	first, _, _ := modelDeleteState(t, h, id)
@@ -178,7 +178,7 @@ func TestModelDeleteContentionPG16(t *testing.T) {
 	for _, changeOwner := range []bool{true, false} {
 		t.Run(fmt.Sprintf("transfer=%t", changeOwner), func(t *testing.T) {
 			id := "contended_" + fmt.Sprint(changeOwner)
-			seedModel(t, db, id, h.EnvServer().LegacyAppID(), id)
+			seedModel(t, db, id, h.EnvID, id)
 			ctx, cancel := context.WithTimeout(t.Context(), 12*time.Second)
 			defer cancel()
 			tx, err := db.BeginTx(ctx, nil)

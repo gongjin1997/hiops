@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -41,7 +40,7 @@ func newEnvDirectoryCache(srv *Server, interval time.Duration) *envDirectoryCach
 	return &envDirectoryCache{
 		srv:      srv,
 		interval: interval,
-		ids:      []string{srv.LegacyProject()},
+		ids:      []string{srv.EnvironmentID()},
 	}
 }
 
@@ -52,18 +51,7 @@ func (c *envDirectoryCache) list(ctx context.Context) []string {
 	if !c.fetched.IsZero() && now.Sub(c.fetched) < c.interval {
 		return c.ids
 	}
-	if c.srv.options.EnvironmentDSN == "" {
-		c.ids = []string{c.srv.LegacyProject()}
-		c.fetched = now
-		return c.ids
-	}
-	timeout := c.interval
-	if timeout < time.Second {
-		timeout = time.Second
-	}
-	if timeout > 5*time.Second {
-		timeout = 5 * time.Second
-	}
+	timeout := min(max(c.interval, time.Second), 5*time.Second)
 	lookup, cancel := context.WithTimeout(ctx, timeout)
 	found, err := c.srv.initializedEnvironmentIDs(lookup)
 	cancel()
@@ -82,7 +70,7 @@ func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error
 		return nil, err
 	}
 	defer rows.Close()
-	ids := []string{s.LegacyProject()}
+	ids := []string{s.EnvironmentID()}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
@@ -93,16 +81,6 @@ func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error
 		}
 	}
 	return ids, rows.Err()
-}
-
-func (s *Server) targetEnvironment(ctx context.Context, envID string) (*Server, error) {
-	if envID == "" || envID == scheduler.PlatformEnv {
-		return s, nil
-	}
-	if envID == s.LegacyProject() && s.options.EnvironmentDSN == "" {
-		return s, nil
-	}
-	return s.OpenEnvironment(ctx, envID)
 }
 
 // RunSchedulers starts the unified database-backed scheduler (方案 3.8, P4-16)
@@ -123,13 +101,6 @@ func (s *Server) RunSchedulers(ctx context.Context) {
 func (s *Server) SchedulerRunner() *scheduler.Runner {
 	r := scheduler.NewRunner(s.DB)
 	dir := newEnvDirectoryCache(s, time.Second)
-	openEnvDB := func(ctx context.Context, envID string) (*sql.DB, error) {
-		target, err := s.targetEnvironment(ctx, envID)
-		if err != nil {
-			return nil, err
-		}
-		return target.DB, nil
-	}
 	logReg := func(domain string, err error) {
 		if err != nil {
 			log.Printf("scheduler register %s: %v", domain, err)
@@ -138,19 +109,19 @@ func (s *Server) SchedulerRunner() *scheduler.Runner {
 
 	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{
 		ListEnvs:  dir.list,
-		OpenEnvDB: openEnvDB,
+		OpenEnvDB: s.OpenEnvironmentDB,
 		Expire: func(ctx context.Context, envID string) (bool, error) {
-			target, err := s.targetEnvironment(ctx, envID)
+			target, err := s.OpenEnvironment(ctx, envID)
 			if err != nil {
 				return false, err
 			}
-			return target.ExpireBasicJobs(ctx)
+			return target.OpsService().ExpireBasicJob(ctx)
 		},
 	}))
 	logReg("observe", observe.RegisterScheduledTasks(r, observe.ScheduledTasksDeps{
 		ControlDB: s.DB,
 		ExecutePeriodicCheck: func(ctx context.Context, task *scheduler.Task) error {
-			target, err := s.targetEnvironment(ctx, task.Env)
+			target, err := s.OpenEnvironment(ctx, task.Env)
 			if err != nil {
 				return err
 			}
@@ -197,10 +168,7 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 		errs = append(errs, fmt.Errorf("审计分区预建: %w", err))
 	}
 	// 2. Enforce configurable data retention policies across control-plane and all environments (方案 3.6, P4-17).
-	envs := []string{s.LegacyProject()}
-	if dir != nil {
-		envs = dir.list(ctx)
-	}
+	envs := dir.list(ctx)
 	if _, err := s.runRetentionPurge(ctx, envs, now, retention.DefaultPurgeBatchSize); err != nil {
 		errs = append(errs, fmt.Errorf("数据保留清理: %w", err))
 	}
@@ -220,7 +188,7 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 func (s *Server) RunRetentionPurgeOnceForTest(ctx context.Context, now time.Time, batchSize int) (retention.PurgeReport, error) {
 	envs, err := s.initializedEnvironmentIDs(ctx)
 	if err != nil {
-		envs = []string{s.LegacyProject()}
+		envs = []string{s.EnvironmentID()}
 	}
 	return s.runRetentionPurge(ctx, envs, now, batchSize)
 }
@@ -243,7 +211,7 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 			errs = append(errs, ctx.Err())
 			break
 		}
-		target, err := s.targetEnvironment(ctx, envID)
+		target, err := s.OpenEnvironment(ctx, envID)
 		if err != nil {
 			errs = append(errs, err)
 			continue

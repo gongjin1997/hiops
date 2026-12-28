@@ -27,7 +27,7 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
  WHERE version_id=$1 AND param_key='DB_PASSWORD'`, pv.ID); err != nil {
 		t.Fatal(err)
 	}
-	app := h.EnvServer().LegacyAppID()
+	app := h.EnvID
 	for _, row := range []struct{ id, key, value, kind, appid, mapping, tag string }{
 		{"g-user", "DB_USERNAME", "env-user", "global", "ALL", "", ""},
 		{"g-port-all", "SERVICE_PORT_BASE", "1", "global", "ALL", "", ""},

@@ -67,12 +67,12 @@ func newFixture(t *testing.T, mode string) *fixture {
 	}
 	t.Cleanup(func() { db.Close() })
 	pass := "Example!6b" + store.UID()
-	opts := app.Options{AdminPassword: pass, EnvironmentDSN: dsn, LegacyAppID: "local-application", SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32)}}
+	opts := app.Options{AdminPassword: pass, EnvironmentDSN: dsn, SoftwareStageDir: t.TempDir(), Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32)}}
 	switch mode {
 	case "mount":
 		opts.Delivery.VersionSourceDir = t.TempDir()
 	case "injected":
-		opts.Delivery.Storage = objectstore.Native(db, "local-application")
+		opts.Delivery.Storage = objectstore.Native(db, store.InstalledEnvironment)
 	case "bucket":
 		opts.Delivery.VersionSourceBucket = "other"
 	case "native":
@@ -140,7 +140,7 @@ func registerName(t *testing.T, h *sampleproduct.ClusterHarness) {
 func file(t *testing.T, h *sampleproduct.ClusterHarness, key, value string) {
 	t.Helper()
 	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- VALUES($1,$2,$3::bytea,sha256($3::bytea),'fixture') ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256`, h.EnvServer().LegacyAppID(), "/delivery/"+key, []byte(value))
+ VALUES($1,$2,$3::bytea,sha256($3::bytea),'fixture') ON CONFLICT(appid,pathname) DO UPDATE SET contents=excluded.contents,sha256=excluded.sha256`, h.EnvID, "/delivery/"+key, []byte(value))
 }
 func base(h *sampleproduct.ClusterHarness) string {
 	return "/api/v1/environments/" + h.EnvID + "/deploy"
@@ -289,7 +289,7 @@ func TestSQLObjectMissingBindingPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	s := sqlfiles.Source{DB: db, App: h.EnvServer().LegacyAppID(), Env: h.EnvID, Actor: f.role[strings.LastIndex(f.role, "/")+1:]}
+	s := sqlfiles.Source{DB: db, App: h.EnvID, Env: h.EnvID, Actor: f.role[strings.LastIndex(f.role, "/")+1:]}
 	if _, err := s.CheckWrites(t.Context(), tx, []string{sampleKey}); err != sqlfiles.ErrUnavailable {
 		t.Fatal("missing binding")
 	}

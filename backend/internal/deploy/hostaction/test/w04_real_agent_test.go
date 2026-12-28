@@ -319,7 +319,7 @@ func TestW04DualHostRealAgentExecutionAndReadbackPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 2)
 	db := h.EnvDB()
-	appID := h.EnvServer().LegacyAppID()
+	appID := h.EnvID
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
 

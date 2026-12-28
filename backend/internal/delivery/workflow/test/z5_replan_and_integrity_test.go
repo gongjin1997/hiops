@@ -1078,7 +1078,7 @@ func (f planRegistryFixture) clearFixtureRegistrations(t *testing.T) {
 	t.Helper()
 	// Model a pre-fix plan saved without registrations in the current environment.
 	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_approvals WHERE environment_id=$1`, f.h.EnvID)
-	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts WHERE appid=$1`, f.h.EnvServer().LegacyAppID())
+	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts WHERE appid=$1`, f.h.EnvID)
 }
 
 func (f planRegistryFixture) failWrites(t *testing.T, table, action string) func() {
@@ -1607,7 +1607,7 @@ func (f planRegistryFixture) behindWriter(t *testing.T, client *sampleproduct.Cl
 	}
 	defer holder.Rollback()
 	var pid int
-	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+f.h.EnvServer().LegacyAppID()).Scan(&pid, new(any)); err != nil {
+	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+f.h.EnvID).Scan(&pid, new(any)); err != nil {
 		t.Fatal(err)
 	}
 	results := make(chan int, n)

@@ -70,7 +70,7 @@ func (a API) selectStore(w http.ResponseWriter, r *http.Request, tx *sql.Tx, act
 		if s.Revision != rev {
 			return nil, errConflict
 		}
-		if _, err = s.remote(a.Key()); err != nil {
+		if _, err = s.remote(a.Key); err != nil {
 			return nil, err
 		}
 	}

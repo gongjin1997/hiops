@@ -25,16 +25,16 @@ func TestConfigEnvironmentWorkKeys(t *testing.T) {
 	}
 
 	workKey := ""
-	if err := environment.BindInstalledConfigWorkKey("main", "main", &workKey, keys); err != nil {
+	if err := environment.BindInstalledConfigWorkKey(&workKey, keys); err != nil {
 		t.Fatalf("BindInstalledConfigWorkKey failed: %v", err)
 	}
 	if workKey != "1234567890123456" {
 		t.Fatalf("expected workKey bound from env map, got %q", workKey)
 	}
-	if got := environment.ConfigWorkKeyForEnvironment("main", "staging", workKey, keys); got != "abcdef0123456789" {
+	if got := environment.ConfigWorkKeyForEnvironment("staging", workKey, keys); got != "abcdef0123456789" {
 		t.Fatalf("expected staging work key, got %q", got)
 	}
-	if got := environment.ConfigWorkKeyForEnvironment("main", "other", workKey, keys); got != "" {
+	if got := environment.ConfigWorkKeyForEnvironment("other", workKey, keys); got != "" {
 		t.Fatalf("expected unregistered env to get empty work key (no fallback leak), got %q", got)
 	}
 

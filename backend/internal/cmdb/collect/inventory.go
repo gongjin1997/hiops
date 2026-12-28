@@ -100,15 +100,15 @@ WHERE kind=$1 AND id=$2`, NodeInventoryKind, id, nowStr)
 // the matching CMDB host, if the environment already contains that host.
 // Collected fields are merged by provenance so manual edits are never overwritten,
 // and enabled region rules are applied automatically.
-func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, scope, id, name, address string, snapshot agentproto.InventorySnapshot) error {
+func ProjectNodeInventory(ctx context.Context, tx *sql.Tx, project, id, name, address string, snapshot agentproto.InventorySnapshot) error {
 	// 采集允许并行。先读锁目录再锁主机，避免写入已经删除的规则目标。
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock_shared(hashtext($1))", catalog.CatalogLockKey(scope)); err != nil {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock_shared(hashtext($1))", catalog.CatalogLockKey(project)); err != nil {
 		return err
 	}
 	lockHosts := func(cond string, args ...any) ([]catalog.Doc, error) {
 		rows, err := tx.QueryContext(ctx, `SELECT payload FROM cmdb_instances
  WHERE kind=$1 AND payload->>'appid'=$2 AND `+cond+`
- ORDER BY id FOR UPDATE`, append([]any{catalog.HostKind, scope}, args...)...)
+ ORDER BY id FOR UPDATE`, append([]any{catalog.HostKind, project}, args...)...)
 		if err != nil {
 			return nil, err
 		}

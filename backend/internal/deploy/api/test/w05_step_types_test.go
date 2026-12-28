@@ -273,7 +273,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 	envBase := "/api/v1/environments/" + h.EnvID
 	base := envBase + "/deploy"
 	node1, node2 := h.Agents[0].Name, h.Agents[1].Name
-	appID := h.EnvServer().LegacyAppID()
+	appID := h.EnvID
 
 	// 1a. Register an approved shell script and wait for sync to both real hiops-agents.
 	var baseScript ops.ScriptRecord
@@ -499,7 +499,7 @@ spec:
 	bareDB := hBare.EnvDB()
 	bareEnvBase := "/api/v1/environments/" + hBare.EnvID
 	bareBase := bareEnvBase + "/deploy"
-	bareAppID := hBare.EnvServer().LegacyAppID()
+	bareAppID := hBare.EnvID
 
 	barePayload, _ := json.Marshal(stepMap{"id": "bare-asset-1", "appid": bareAppID, "host_name": "bare-node", "host_innerip": "192.0.2.51"})
 	writeFixture(t, bareDB, `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t','bare-asset-1',$1::jsonb)`, string(barePayload))

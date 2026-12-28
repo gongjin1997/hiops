@@ -66,7 +66,7 @@ func (p *Platform) Dispatch(ctx context.Context, r execution.DispatchRequest) (e
 		r.RunID == "" || r.StepID == "" || r.TargetID == "" || p.IdempotencyKey(r) != r.IdempotencyKey {
 		return denied, nil
 	}
-	scope := Scope{Env: r.EnvID, App: p.app(r.EnvID), Actor: r.Actor, Step: r.StepKey}
+	scope := Scope{Env: r.EnvID, App: r.EnvID, Actor: r.Actor, Step: r.StepKey}
 	pl, err := p.open(scope, r.StepInput)
 	if err != nil {
 		return denied, nil

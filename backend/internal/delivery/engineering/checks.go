@@ -149,7 +149,7 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, app str
 	return work, nil
 }
 
-func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, app, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
+func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, project, actor, runID string, def observe.CheckDefinition, spec *agentproto.ServiceCheckWork, targets []execpkg.Target, attempt int) ([]dispatchedNodeCheckJob, []observe.CheckResult, error) {
 	// ResolveTargetsTx takes FOR SHARE on node_agents. Node and release paths
 	// lock the project first, so take the same order here to avoid a deadlock.
 	if err := store.LockReleaseProject(ctx, tx, project); err != nil {
@@ -157,7 +157,7 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 	}
 	timeout := min(max(def.TimeoutSeconds+15, 20), 300)
 	jobID := "chkjob-" + store.UID()[:16]
-	job := ops.NodeJob{ID: jobID, Environment: project, App: app, Actor: actor,
+	job := ops.NodeJob{ID: jobID, Environment: project, App: project, Actor: actor,
 		Kind: "runscript", Name: "服务检查:" + def.Name, Message: "节点服务检查已登记",
 		Fingerprint: ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8],
 		Work:        agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}}
@@ -375,11 +375,11 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
 	if bound != nil {
-		if err = bound.PrepareDispatch(ctx, tx, project, s.LegacyAppID(), actor, triggerRef, def, targets); err != nil {
+		if err = bound.PrepareDispatch(ctx, tx, project, project, actor, triggerRef, def, targets); err != nil {
 			return observe.CheckRun{}, err
 		}
 	}
-	spec, err := s.BuildServiceCheckWork(ctx, tx, s.LegacyAppID(), def)
+	spec, err := s.BuildServiceCheckWork(ctx, tx, project, def)
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
@@ -442,7 +442,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 				return observe.CheckRun{}, err
 			}
 		}
-		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, s.LegacyAppID(), actor, run.ID, def, spec, targets, attempt)
+		dispatchedJobs, immediateResults, qErr := s.DispatchNodeServiceCheckTx(ctx, qTx, project, actor, run.ID, def, spec, targets, attempt)
 		if qErr != nil {
 			qTx.Rollback()
 			return observe.CheckRun{}, qErr

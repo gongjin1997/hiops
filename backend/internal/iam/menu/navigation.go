@@ -21,7 +21,7 @@ type NavService struct {
 	SessionCookieName    string
 	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	EffectivePermissions func(ctx context.Context, userID, envID string) ([]string, []string, error)
-	LegacyProject        func() string
+	EnvironmentID        string
 }
 
 // NavigationItemDef defines one canonical menu item from DESIGN.md「导航」.
@@ -446,7 +446,7 @@ ON CONFLICT(menu_key) DO UPDATE SET
 			return
 		}
 	}
-	if err := auditpkg.Record(r.Context(), tx, s.LegacyProject(), actor.ID, "system.menu.update", "iam_menu_settings"); err != nil {
+	if err := auditpkg.Record(r.Context(), tx, s.EnvironmentID, actor.ID, "system.menu.update", "iam_menu_settings"); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

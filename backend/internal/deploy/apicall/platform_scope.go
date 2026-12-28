@@ -21,9 +21,9 @@ import (
 // The server provides the only production sender. No URL, credential,
 // transport or application override is accepted from the execution API.
 type Platform struct {
-	DB                    *sql.DB
-	Key, MainEnv, MainApp string
-	Send                  func(*http.Request, time.Duration) (*http.Response, error)
+	DB   *sql.DB
+	Key  string
+	Send func(*http.Request, time.Duration) (*http.Response, error)
 }
 
 type Scope struct {
@@ -49,15 +49,9 @@ var unavailable = errors.New("接口调用的环境、授权、规则或能力�
 func (p *Platform) ready() bool {
 	return p != nil && p.DB != nil && p.Send != nil && keyring.ValidateRequiredCredentialKey(p.Key) == nil
 }
-func (p *Platform) app(env string) string {
-	if env == p.MainEnv {
-		return p.MainApp
-	}
-	return env
-}
 
 func (p *Platform) scope(ctx context.Context, tx *sql.Tx, s Scope, lock bool, fn func(ValidationContext) error) error {
-	if !p.ready() || s.Env == "" || s.App == "" || p.app(s.Env) != s.App {
+	if !p.ready() || s.Env == "" || s.Env != s.App {
 		return unavailable
 	}
 	var base, ns string
@@ -280,7 +274,7 @@ func (p *Platform) verify(ctx context.Context, tx *sql.Tx, s Scope, pl plan, loc
 }
 
 func (p *Platform) ValidateRetry(ctx context.Context, tx *sql.Tx, r execution.Run, step execution.Step) error {
-	s := Scope{Env: r.EnvID, App: p.app(r.EnvID), Actor: r.Actor, Step: step.StepKey}
+	s := Scope{Env: r.EnvID, App: r.EnvID, Actor: r.Actor, Step: step.StepKey}
 	pl, err := p.open(s, step.Input)
 	if err != nil || r.Kind != execution.KindTemplate {
 		return unavailable

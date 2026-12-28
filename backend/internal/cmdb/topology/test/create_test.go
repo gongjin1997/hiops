@@ -148,7 +148,7 @@ func TestTopologyCreateReadbackPostgres(t *testing.T) {
 				t.Fatal("missing server metadata")
 			}
 			want := topologyDoc{"id": id, "name": tc.name, "parentId": tc.parent, "level": tc.level, "description": tc.description,
-				"appid": h.EnvServer().LegacyAppID(), "updatedBy": uid, "updatedAt": at}
+				"appid": h.EnvID, "updatedBy": uid, "updatedAt": at}
 			if !reflect.DeepEqual(result, want) {
 				t.Fatal("create response fields or normalization differ")
 			}
@@ -250,7 +250,7 @@ func TestTopologyCreateQueuedPermissionAndAuditPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer gate.Rollback()
-	if err := catalog.CatalogLock(ctx, gate, h.EnvServer().LegacyAppID()); err != nil {
+	if err := catalog.CatalogLock(ctx, gate, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	before := topologyState(t, h)

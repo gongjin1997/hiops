@@ -107,7 +107,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 	if _, err := rand.Read(key); err != nil {
 		t.Fatal(err)
 	}
-	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvServer().LegacyAppID(), "synthetic", key, 1)
+	bundle, err := ops.BuildSignedScriptRegistryTx(t.Context(), tx, h.EnvID, h.EnvID, "synthetic", key, 1)
 	if err != nil || agentproto.VerifyScriptRegistry(&bundle, "synthetic", key, 1) != nil {
 		t.Fatal("offline registry signature failed")
 	}
@@ -118,7 +118,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 		}
 		var name, account, sha string
 		var raw []byte
-		if err := h.EnvDB().QueryRow(`SELECT script_name,execute_user,sha256,param_rules FROM ops_scripts WHERE id=$1 AND appid=$2 AND script_status='approved'`, item.OpsScriptID, h.EnvServer().LegacyAppID()).Scan(&name, &account, &sha, &raw); err != nil {
+		if err := h.EnvDB().QueryRow(`SELECT script_name,execute_user,sha256,param_rules FROM ops_scripts WHERE id=$1 AND appid=$2 AND script_status='approved'`, item.OpsScriptID, h.EnvID).Scan(&name, &account, &sha, &raw); err != nil {
 			t.Fatal(err)
 		}
 		if name == "" || name != item.OpsScriptName || utf8.RuneCountInString(name) > 32 || !utf8.ValidString(name) || seen[name] || account != user || sha != item.SHA256 {
@@ -462,7 +462,7 @@ func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 		t.Fatal("long original name not preserved")
 	}
 	registrationExec(t, h.EnvDB(), `INSERT INTO ops_scripts(id,appid,script_name,type,content,script_status)
-  VALUES('reserved',$1,$2,'shell','private-marker','draft')`, h.EnvServer().LegacyAppID(), view.Items[3].OpsScriptName)
+  VALUES('reserved',$1,$2,'shell','private-marker','draft')`, h.EnvID, view.Items[3].OpsScriptName)
 	before := registrationSnapshot(t, h)
 	registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 409, nil)
 	if registrationSnapshot(t, h) != before {
@@ -483,7 +483,7 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 	}
 	// A legacy registry can have a missing counter. The next revision must
 	// still win dispatch's ordering without editing the old records.
-	registrationExec(t, h.EnvDB(), `DELETE FROM ops_script_registry_meta WHERE app_id=$1`, h.EnvServer().LegacyAppID())
+	registrationExec(t, h.EnvDB(), `DELETE FROM ops_script_registry_meta WHERE app_id=$1`, h.EnvID)
 	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(second, h.EnvID, "sample-runner"), 201, &v2)
 	assertRegistration(t, h, v2, "sample-runner")
 	var oldID, newID string
@@ -558,7 +558,7 @@ func TestVersionRegistrationConcurrentPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='script.register.from_version' AND environment_id=$1 AND resource_id=$2`, h.EnvID, pv.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Fatal("expected one success audit", err)
 	}
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM ops_scripts WHERE appid=$1`, h.EnvServer().LegacyAppID()).Scan(&total); err != nil || total != 4 {
+	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM ops_scripts WHERE appid=$1`, h.EnvID).Scan(&total); err != nil || total != 4 {
 		t.Fatal("duplicate rows after concurrent registration")
 	}
 }
@@ -576,7 +576,7 @@ func TestVersionRegistrationPermissionsAfterWaitPostgres(t *testing.T) {
 	}
 	defer holder.Rollback()
 	var pid int
-	if err := holder.QueryRow(`SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+h.EnvServer().LegacyAppID()).Scan(&pid, new(any)); err != nil {
+	if err := holder.QueryRow(`SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+h.EnvID).Scan(&pid, new(any)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)

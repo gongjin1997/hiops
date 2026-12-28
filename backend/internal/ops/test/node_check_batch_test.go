@@ -64,7 +64,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	}
 	check, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	got, err := ops.CheckNodeFiles(check, env, "main", s.LegacyAppID(), ids, path, digest)
+	got, err := ops.CheckNodeFiles(check, env, "main", s.EnvironmentID(), ids, path, digest)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  AND b.parameters#>>'{serviceCheck,filePath}'=$2 AND b.parameters#>>'{serviceCheck,fileSha256}'=$3
  AND b.fingerprint LIKE $4 AND b.deadline>j.created_date AND b.requester=j.created_by
  AND n.name=h.host_name AND n.name=d.node_name AND n.address=d.address AND n.environment_id='main'
- AND d.credential_hash=n.token_hash AND d.ordinal=1`, s.LegacyAppID(), path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
+ AND d.credential_hash=n.token_hash AND d.ordinal=1`, s.EnvironmentID(), path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
 		t.Fatal(err)
 	}
 	if targets != 32 || jobs != 32 || origins != 32 {
@@ -108,7 +108,7 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
  VALUES('reject','main','reject','192.0.2.42','test-reject',now())`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ops.CheckNodeFiles(check, env, "main", s.LegacyAppID(), []string{"node-1", "reject"}, path, digest); err == nil || !strings.Contains(err.Error(), "reject file check") {
+	if _, err := ops.CheckNodeFiles(check, env, "main", s.EnvironmentID(), []string{"node-1", "reject"}, path, digest); err == nil || !strings.Contains(err.Error(), "reject file check") {
 		t.Fatalf("want rollback on rejected target, err=%v", err)
 	}
 	var remaining int

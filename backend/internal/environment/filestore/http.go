@@ -24,7 +24,7 @@ import (
 type API struct {
 	DB  *sql.DB
 	IAM *iam.Service
-	Key func() string
+	Key string
 	// Use the existing platform object store form validator and credential writer.
 	Seal func(context.Context, string, FileStoreConfig, FileStoreCredentials, string) ([]byte, []byte, error)
 }
@@ -226,7 +226,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 		return nil, err
 	}
 	s := FileStoreEntry{FileStoreSummary: FileStoreSummary{ID: r.PathValue("store"), Name: in.Name, Revision: in.Revision + 1}, Config: cfg, Env: in.Env, HasCredentials: true}
-	key := a.Key()
+	key := a.Key
 	var old row
 	var err error
 	if create {
@@ -320,7 +320,7 @@ func (a API) probe(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor htt
 	if s.Revision != in.Revision {
 		return nil, errConflict
 	}
-	client, err := s.remote(a.Key())
+	client, err := s.remote(a.Key)
 	if err != nil {
 		return nil, err
 	}

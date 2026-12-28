@@ -272,7 +272,7 @@ func newSyntheticEnvMux(t *testing.T, hooks ...func(context.Context, *sql.Tx, st
 	}
 	t.Cleanup(func() { _ = db.Close() })
 
-	iamSvc, err := iam.NewService(db, false, func() string { return "main" })
+	iamSvc, err := iam.NewService(db, false, "main")
 	if err != nil {
 		t.Fatalf("new iam service: %v", err)
 	}
@@ -281,9 +281,7 @@ func newSyntheticEnvMux(t *testing.T, hooks ...func(context.Context, *sql.Tx, st
 		RootDB:        db,
 		IAM:           iamSvc,
 		Routes:        httpx.NewRouteRegistry(nil),
-		LegacyProject: func() string { return "main" },
-		LegacyAppID:   func() string { return "app" },
-		Delivery:      wire.Options{CredentialKey: strings.Repeat("5a", 32)},
+		CredentialKey: strings.Repeat("5a", 32),
 		OnCreated:     hooks,
 	}
 	mux := http.NewServeMux()

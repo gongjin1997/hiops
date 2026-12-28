@@ -299,7 +299,7 @@ func TestCMDBModelsOpenAPIRuntimeContractsPG16(t *testing.T) {
 
 func assertModelPersistedAndAudited(t *testing.T, h *sampleproduct.ClusterHarness, res definition.CMDBModelResult, wantAudits int) {
 	t.Helper()
-	if res.ID == "" || res.AppID != h.EnvServer().LegacyAppID() || res.UpdatedBy == "" {
+	if res.ID == "" || res.AppID != h.EnvID || res.UpdatedBy == "" {
 		t.Fatalf("unexpected model write metadata: %+v", res)
 	}
 	if _, err := time.Parse(time.RFC3339, res.UpdatedAt); err != nil {
@@ -613,7 +613,7 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 	putBytes, _ := json.Marshal(map[string]any{"code": "mgr_model", "name": "管理员模型-更新"})
 	st, raw = assettest.Raw(t, envManager, http.MethodPut, pathA+"/"+mgrRes.ID, putBytes, forgedHeaders)
 	var mgrUpdated definition.CMDBModelResult
-	if st != http.StatusOK || json.Unmarshal(raw, &mgrUpdated) != nil || mgrUpdated.UpdatedBy != envManagerID || mgrUpdated.AppID != h.EnvServer().LegacyAppID() {
+	if st != http.StatusOK || json.Unmarshal(raw, &mgrUpdated) != nil || mgrUpdated.UpdatedBy != envManagerID || mgrUpdated.AppID != h.EnvID {
 		t.Fatalf("envManager PUT with forged headers failed: HTTP %d body=%s", st, string(raw))
 	}
 	assertModelPersistedAndAudited(t, h, mgrUpdated, 1)
@@ -625,7 +625,7 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 
 	// Same ID in envB is isolated from envA.
 	beforeA := cmdbModelsDBState(t, h, envA)
-	seedModel(t, otherH.EnvDB(), seeded.ID, otherH.EnvServer().LegacyAppID(), seeded.Code)
+	seedModel(t, otherH.EnvDB(), seeded.ID, otherH.EnvID, seeded.Code)
 	var envBRes definition.CMDBModelResult
 	h.API(http.MethodPut, pathB+"/"+seeded.ID, map[string]any{"code": seeded.Code, "name": "环境B同ID模型"}, http.StatusOK, &envBRes)
 	assertModelPersistedAndAudited(t, &otherH, envBRes, 1)
@@ -635,7 +635,7 @@ func TestCMDBModelsPermissionsIsolationOwnershipAndConcurrencyPG16(t *testing.T)
 
 	// Only canonical local models are editable.
 	envDB := h.EnvDB()
-	appID := h.EnvServer().LegacyAppID()
+	appID := h.EnvID
 	seedRows := []struct {
 		id, app  string
 		editable bool

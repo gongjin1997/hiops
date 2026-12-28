@@ -32,7 +32,7 @@ func TestSQLObjectBoundedPostgres(t *testing.T) {
 	f := newFixture(t, "native")
 	h := f.member
 	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- SELECT $1,'/delivery/script/'||lpad(i::text,3,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(1,430) i`, h.EnvServer().LegacyAppID())
+ SELECT $1,'/delivery/script/'||lpad(i::text,3,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(1,430) i`, h.EnvID)
 	page := list(t, h, "?limit=200")
 	if len(page.Items) != 200 || page.NextCursor == "" || page.Items[199].Path != "script/200.sql" {
 		t.Fatal("bounded page")
@@ -57,7 +57,7 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 	file(t, h, "bad.sql", sampleBody)
 	execFixture(t, h.EnvDB(), `UPDATE software_transfer_files SET sha256=sha256('bad'::bytea) WHERE pathname='/delivery/bad.sql'`)
 	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- VALUES('foreign','/delivery/foreign.sql','xx',sha256('xx'::bytea),'other'),($1,'/other/different.sql','xx',sha256('xx'::bytea),'other')`, h.EnvServer().LegacyAppID())
+ VALUES('foreign','/delivery/foreign.sql','xx',sha256('xx'::bytea),'other'),($1,'/other/different.sql','xx',sha256('xx'::bytea),'other')`, h.EnvID)
 	invalid := []string{".sql", "dir/.sql", "a.txt", "../file.sql", "a//file.sql", "a/./file.sql", "/file.sql", "a/ file.sql", "a:bad.sql", "a:S3File:bad.sql", "a\\bad.sql", "test\n.sql", "a%2fb.sql", "a?x.sql", "a@b.sql", "long/" + strings.Repeat("x", 510) + ".sql", "a\u202eb.sql"}
 	for _, key := range invalid {
 		file(t, h, key, sampleBody)
@@ -247,7 +247,7 @@ func TestSQLObjectTraversalPostgres(t *testing.T) {
 	f := newFixture(t, "native")
 	h := f.member
 	execFixture(t, h.EnvDB(), `INSERT INTO software_transfer_files(appid,pathname,contents,sha256,owner_id)
- SELECT $1,'/delivery/'||CASE WHEN i<1 THEN 'a//' ELSE 'b/' END||lpad(i::text,4,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(-224,221) i`, h.EnvServer().LegacyAppID())
+ SELECT $1,'/delivery/'||CASE WHEN i<1 THEN 'a//' ELSE 'b/' END||lpad(i::text,4,'0')||'.sql','-- test'::bytea,sha256('-- test'::bytea),'fixture' FROM generate_series(-224,221) i`, h.EnvID)
 	var cursor string
 	seen := 0
 	for _, limit := range []int{1, 200, 20} {

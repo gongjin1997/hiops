@@ -124,7 +124,7 @@ func newFixture(t *testing.T) *fixture {
 			if err != nil {
 				return nil, "", err
 			}
-			return srv.DB, srv.LegacyAppID(), nil
+			return srv.DB, srv.EnvironmentID(), nil
 		},
 		CheckFiles: f.files.check,
 	}).RegisterRoutes(mux)
@@ -306,7 +306,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 	if err := os.WriteFile(outside, []byte("cfg=1\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvServer().LegacyAppID())
+	dir := filepath.Join(h.Agents[0].ExchangeDir, h.EnvID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestInspectionWithRealAgentPostgres(t *testing.T) {
 	for _, a := range h.Agents {
 		if _, err := h.EnvServer().DB.ExecContext(t.Context(), `INSERT INTO cmdb_instances(kind,id,payload) VALUES('cmdb_host_t',$1,jsonb_build_object(
  'id',$1::text,'appid',$2::text,'host_name',$3::text,'host_innerip',$4::text,'go_node_id',$5::text))`,
-			"real-"+a.NodeID, h.EnvServer().LegacyAppID(), a.Name, a.Address, a.NodeID); err != nil {
+			"real-"+a.NodeID, h.EnvID, a.Name, a.Address, a.NodeID); err != nil {
 			t.Fatal(err)
 		}
 	}

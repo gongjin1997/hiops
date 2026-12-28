@@ -37,19 +37,16 @@ func nodeLifecycleRejection(err error) (int, string, bool) {
 	return 0, "", false
 }
 
-func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (string, bool, error) {
+func (s *Service) QueueNodeAction(ctx context.Context, project, actor, action, nodeID string) (string, bool, error) {
 	if !agentproto.ValidLifecycleAction(action) || nodeID == "" {
 		return "", false, nil
 	}
 	root := s.rootService()
-	ctx := r.Context()
-	project, app := r.PathValue("environment"), r.Header.Get("ops-appid")
-	actor := r.Header.Get("userid")
-	if project == "" || app == "" || actor == "" {
+	if project == "" || actor == "" {
 		return "", false, nil
 	}
-	if !release.ValidReleaseText(app, 128) {
-		return "", true, errors.New("本地服务应用标识无效")
+	if !release.ValidReleaseText(project, 128) {
+		return "", true, errors.New("本地服务环境标识无效")
 	}
 	tx, err := root.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -95,7 +92,7 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 	err = tx.QueryRowContext(ctx, `SELECT id,action,application,installed_task_id IS NOT NULL FROM node_service_operations
  WHERE node_id=$1 AND status IN ('queued','leased')`, target.id).Scan(&pending, &priorAction, &priorApp, &installed)
 	if err == nil {
-		if installed || priorAction != action || priorApp != app {
+		if installed || priorAction != action || priorApp != project {
 			return "", true, errNodeLifecycleBusy
 		}
 		return pending, true, tx.Commit()
@@ -106,7 +103,7 @@ func (s *Service) QueueNodeAction(r *http.Request, action, nodeID string) (strin
 	id := store.UID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_service_operations
  (id,environment_id,node_id,application,target_name,target_address,target_token_hash,actor,action,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, id, project, target.id, app, target.name, target.address, target.tokenHash, actor, action)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'queued')`, id, project, target.id, project, target.name, target.address, target.tokenHash, actor, action)
 	if err != nil {
 		return "", true, err
 	}
@@ -279,15 +276,7 @@ func (s *Service) submitNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "本地服务动作无效")
 		return
 	}
-	project := r.PathValue("environment")
-	application := project
-	if project == s.LegacyProject() {
-		application = s.LegacyAppID()
-	}
-	trusted := r.Clone(r.Context())
-	trusted.Header.Set("userid", member.ID)
-	trusted.Header.Set("ops-appid", application)
-	id, matched, err := s.QueueNodeAction(trusted, input.Action, input.NodeID)
+	id, matched, err := s.QueueNodeAction(r.Context(), r.PathValue("environment"), member.ID, input.Action, input.NodeID)
 	if status, message, known := nodeLifecycleRejection(err); known {
 		httpx.Fail(w, status, message)
 		return

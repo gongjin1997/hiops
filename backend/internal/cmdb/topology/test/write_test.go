@@ -57,7 +57,7 @@ func topoExec(t *testing.T, db *sql.DB, stmt string, args ...any) {
 func topoSeed(t *testing.T, h *sampleproduct.ClusterHarness, id, app string) {
 	t.Helper()
 	if app == "" {
-		app = h.EnvServer().LegacyAppID()
+		app = h.EnvID
 	}
 	topoExec(t, h.EnvDB(), `INSERT INTO cmdb_topology_nodes(app_id,id,name,updated_by) VALUES($1,$2,$2,'fixture')`, app, id)
 }
@@ -138,7 +138,7 @@ func TestTopologyWriteTreePostgres(t *testing.T) {
 
 func TestTopologyWriteReferencesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	app, db := h.EnvServer().LegacyAppID(), h.EnvDB()
+	app, db := h.EnvID, h.EnvDB()
 	// 子节点落在第二页以外，删除检查仍需覆盖整棵树。
 	root := addTopo(t, h, "parent", "")
 	topoExec(t, db, `INSERT INTO cmdb_topology_nodes(app_id,id,parent_id,name,updated_by)
@@ -180,7 +180,7 @@ func TestTopologyWriteScopePostgres(t *testing.T) {
 	}
 	for _, parent := range []string{"missing", "foreign", "self"} {
 		if _, err := h.EnvDB().ExecContext(t.Context(), `INSERT INTO cmdb_topology_nodes(app_id,id,parent_id,name,updated_by)
- VALUES($1,'self',$2,'测试','seed')`, h.EnvServer().LegacyAppID(), parent); err == nil {
+ VALUES($1,'self',$2,'测试','seed')`, h.EnvID, parent); err == nil {
 			t.Fatalf("不应接受上级 %s", parent)
 		}
 	}
@@ -248,7 +248,7 @@ func TestTopologyWritePermissionsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer gate.Rollback()
-	if err := catalog.CatalogLock(ctx, gate, h.EnvServer().LegacyAppID()); err != nil {
+	if err := catalog.CatalogLock(ctx, gate, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	before := topologyState(t, h)
@@ -293,7 +293,7 @@ func TestTopologyWriteConcurrencyPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer gate.Rollback()
-			if err := catalog.CatalogLock(ctx, gate, h.EnvServer().LegacyAppID()); err != nil {
+			if err := catalog.CatalogLock(ctx, gate, h.EnvID); err != nil {
 				t.Fatal(err)
 			}
 

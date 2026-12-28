@@ -143,10 +143,8 @@ func TestRecordReleaseAgentInventorySafeErrorsSynthetic(t *testing.T) {
 
 	var openScopedErr error
 	svc := &node.Service{
-		DB:            controlDB,
-		Release:       &release.Service{DB: controlDB},
-		LegacyProject: func() string { return "legacy" },
-		LegacyAppID:   func() string { return "legacy-app" },
+		DB:      controlDB,
+		Release: &release.Service{DB: controlDB},
 		OpenScopedDB: func(context.Context, string) (*sql.DB, error) {
 			if openScopedErr != nil {
 				return nil, openScopedErr

@@ -275,7 +275,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, req commandReq
 		}
 		return nil, err
 	}
-	env := s.LegacyProject()
+	env := s.EnvironmentID
 	timeout := req.TimeoutSec
 	if timeout <= 0 {
 		timeout = 300

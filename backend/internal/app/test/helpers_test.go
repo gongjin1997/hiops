@@ -90,7 +90,7 @@ func New(ctx context.Context, db *sql.DB, opts Options) (*Server, error) {
 
 func mainEnvDB(t *testing.T, s *Server) *sql.DB {
 	t.Helper()
-	db, err := s.OpenEnvironmentDB(t.Context(), s.LegacyProject())
+	db, err := s.OpenEnvironmentDB(t.Context(), s.EnvironmentID())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func mainEnvDB(t *testing.T, s *Server) *sql.DB {
 
 func mainEnvServer(t *testing.T, s *Server) *Server {
 	t.Helper()
-	envSrv, err := s.OpenEnvironment(t.Context(), s.LegacyProject())
+	envSrv, err := s.OpenEnvironment(t.Context(), s.EnvironmentID())
 	if err != nil {
 		t.Fatal(err)
 	}

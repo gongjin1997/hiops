@@ -26,7 +26,7 @@ type Service struct {
 	RootDB *sql.DB
 	Routes *httpx.RouteRegistry
 
-	LegacyProject func() string
+	EnvironmentID string
 	ProjectAuth   func(w http.ResponseWriter, r *http.Request, minRole string) (httpx.Actor, bool)
 	OpenEnvScope  func(ctx context.Context, project string) (EnvScope, error)
 

@@ -136,7 +136,7 @@ func TestCMDBDefinitionRejectedWritesPostgres(t *testing.T) {
 func assertDefinitionSaved(t *testing.T, h *sampleproduct.ClusterHarness, resource string, doc definitionDoc, expectedAudits int) {
 	t.Helper()
 	id := doc["id"].(string)
-	if id == "" || doc["appid"] != h.EnvServer().LegacyAppID() || doc["updatedBy"] == "" {
+	if id == "" || doc["appid"] != h.EnvID || doc["updatedBy"] == "" {
 		t.Fatal("server metadata")
 	}
 	if _, err := time.Parse(time.RFC3339, doc["updatedAt"].(string)); err != nil {
@@ -461,7 +461,7 @@ func TestCMDBDefinitionAuthorityAndScopePostgres(t *testing.T) {
 		doc := definitionCall(t, &user, "POST", url, definitionInput(resource, "本人登记"), 201)
 		id := doc["id"].(string)
 		// The same record key in a different authorized schema is independent.
-		if _, err := b.ExecContext(t.Context(), seedDefinition[resource], id, other.EnvServer().LegacyAppID()); err != nil {
+		if _, err := b.ExecContext(t.Context(), seedDefinition[resource], id, other.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		remote := definitionCall(t, &other, "PUT", definitionURL(other.EnvID, resource)+"/"+id, definitionInput(resource, "另一环境"), 200)
@@ -494,7 +494,7 @@ var seedDefinition = map[string]string{
 func TestCMDBDefinitionOwnershipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	db := h.EnvDB()
-	app := h.EnvServer().LegacyAppID()
+	app := h.EnvID
 	for resource, insert := range seedDefinition {
 		for _, bad := range []any{nil, "", "  "} {
 			_, err := db.ExecContext(t.Context(), insert, "invalid", bad)

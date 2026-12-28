@@ -174,7 +174,7 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 
 func (s *Service) runChecks(ctx context.Context, app, actor, stackID string, checks []contract.StackOpsCheck) ([]observe.CheckResult, error) {
 	b := stack.ActiveCheck(ctx)
-	if b == nil || b.ID != stackID || b.Actor != actor || b.Env != s.LegacyProject() || b.App != app || s.RunNodeServiceCheck == nil {
+	if b == nil || b.ID != stackID || b.Actor != actor || b.Env != s.EnvironmentID || b.App != app || s.RunNodeServiceCheck == nil {
 		return nil, stack.ErrCheckUnbound
 	}
 	results := []observe.CheckResult{}

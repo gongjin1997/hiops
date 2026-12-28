@@ -87,7 +87,7 @@ func TestKittingSQLParametersPostgres(t *testing.T) {
 func TestKittingSQLReadGatePostgres(t *testing.T) {
 	f := newFixture(t, "native")
 	h := f.member
-	db, appID := h.EnvDB(), h.EnvServer().LegacyAppID()
+	db, appID := h.EnvDB(), h.EnvID
 	actor := httpx.Actor{ID: f.role[strings.LastIndex(f.role, "/")+1:]}
 	calls := 0
 	svc := deployapi.NewService(deployapi.Options{

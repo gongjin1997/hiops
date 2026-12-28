@@ -13,7 +13,7 @@ import (
 func TestCanceledProfileReadsPostgres(t *testing.T) {
 	s, h := projectionServer(t, Options{})
 	admin := loginProjectionUser(t, h, "admin")
-	svc := s.IAMService().WithScope(s.DB, false, s.LegacyProject)
+	svc := s.IAMService().WithScope(s.DB, false, s.EnvironmentID())
 	mux := http.NewServeMux()
 	var entered bool
 	svc.Routes = httpx.NewRouteRegistry(func(spec httpx.RouteSpec, next http.HandlerFunc) http.HandlerFunc {

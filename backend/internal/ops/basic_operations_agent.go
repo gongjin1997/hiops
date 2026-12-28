@@ -68,7 +68,7 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 	if keyState.PendingDelivery {
 		w.Header().Set(agentproto.ScriptKeyPendingHeader, "1")
 	}
-	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.app, a.id, keyState.Key, keyState.KeyVersion)
+	bundle, err := BuildSignedScriptRegistryTx(r.Context(), tx, a.project, a.project, a.id, keyState.Key, keyState.KeyVersion)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -114,7 +114,7 @@ func (s *Service) ackSignedScriptRegistry(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
-type BasicNodeIdentity struct{ id, project, app, name, address, hash string }
+type BasicNodeIdentity struct{ id, project, name, address, hash string }
 
 func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, error) {
 	id, hash := release.AgentHeader(r)
@@ -132,14 +132,11 @@ func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, err
 		return nil, a, e
 	}
 	db := s.DB
-	a.app = s.LegacyAppID()
 	if s.OpenScopedEnv != nil {
-		scopedDB, scopedApp, e := s.OpenScopedEnv(ctx, a.project)
+		db, e = s.OpenScopedEnv(ctx, a.project)
 		if e != nil {
 			return nil, a, e
 		}
-		db = scopedDB
-		a.app = scopedApp
 	}
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -164,7 +161,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	ctx := r.Context()
-	collectUser := collect.Observe(a.project, a.app, a.id, a.hash, r)
+	collectUser := collect.Observe(a.project, a.project, a.id, a.hash, r)
 	var id, kind, job, task, digest string
 	var size int64
 	var encoded []byte
@@ -196,7 +193,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasPrefix(fingerprint, hostaction.Prefix) {
 		var allowed bool
-		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.app, a.id, a.name, id, job, fingerprint)
+		work, allowed = hostaction.Claim(ctx, tx, s.CredentialKey, a.project, a.project, a.id, a.name, id, job, fingerprint)
 		if !allowed {
 			out := hostaction.Project(agentproto.OperationResult{})
 			if err := completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, out); err != nil || tx.Commit() != nil {
@@ -208,7 +205,7 @@ func (s *Service) claimBasicOperation(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if strings.HasPrefix(fingerprint, collect.Prefix) {
-		options, err := collect.ClaimOptions(r, tx, a.project, a.app, id)
+		options, err := collect.ClaimOptions(r, tx, a.project, a.project, id)
 		if err != nil {
 			err = completeBasicTarget(ctx, tx, BasicClaim{id: id, job: job, task: task, kind: kind}, agentproto.OperationResult{Message: "文件收集授权已失效"})
 			if err == nil {
@@ -371,7 +368,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if c.status != "running" {
-		if !collect.AllowReplay(r, tx, s.CredentialKey, a.project, a.app, c.id, digest) {
+		if !collect.AllowReplay(r, tx, s.CredentialKey, a.project, a.project, c.id, digest) {
 			httpx.Fail(w, 409, "文件收集回执不可用")
 			return
 		}
@@ -389,7 +386,7 @@ func (s *Service) basicOperationFile(w http.ResponseWriter, r *http.Request) {
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, agentproto.CollectionMaxBytes)
 	var out agentproto.OperationResult
-	err := collect.Receive(r, tx, s.CredentialKey, a.project, a.app, c.id, digest, func(result agentproto.OperationResult) error {
+	err := collect.Receive(r, tx, s.CredentialKey, a.project, a.project, c.id, digest, func(result agentproto.OperationResult) error {
 		out = result
 		return completeBasicTarget(ctx, tx, c, result)
 	})
@@ -444,7 +441,7 @@ func (s *Service) heartbeatBasicOperation(w http.ResponseWriter, r *http.Request
 	}
 	reply := agentproto.OperationHeartbeatResponse{Status: effStatus}
 	if r.Header.Get(agentproto.CollectionHeader) != "" {
-		binding, stream, err := collect.VerifyRead(r, tx, a.project, a.app, targetID)
+		binding, stream, err := collect.VerifyRead(r, tx, a.project, a.project, targetID)
 		if err != nil || effStatus != "running" {
 			httpx.Fail(w, http.StatusForbidden, "文件收集授权或节点绑定已失效")
 			return
@@ -620,7 +617,7 @@ func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
 // receiveStream releases the claim transaction before reading the body.
 // The frozen locator remains durable even if the final receipt rolls back.
 func (s *Service) receiveStream(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim, digest string) {
-	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, a.app, c.id, digest)
+	transfer, err := collect.PrepareStream(r, tx, s.CredentialKey, a.project, a.project, c.id, digest)
 	if err != nil {
 		httpx.Fail(w, 422, "收集流未协商或文件大小不受支持")
 		return

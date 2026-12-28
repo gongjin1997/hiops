@@ -23,6 +23,14 @@ func (s *Server) platformServer() *Server {
 	return s
 }
 
+// EnvironmentID 返回当前服务所属环境。平台上的默认操作归属内置环境。
+func (s *Server) EnvironmentID() string {
+	if s.platform == nil {
+		return store.InstalledEnvironment
+	}
+	return s.environmentID
+}
+
 type environmentOpen struct {
 	done  chan struct{}
 	scope *Server
@@ -136,39 +144,26 @@ func (s *Server) openEnvironment(ctx context.Context, id string) (*Server, error
 		return nil, err
 	}
 	child := &Server{
-		DB:       db,
-		options:  s.environmentOptions(id),
-		platform: s,
+		DB:            db,
+		options:       s.environmentOptions(id),
+		environmentID: id,
+		platform:      s,
 	}
 	child.bindDeliveryLibrary()
 	return child, nil
 }
 
-// installedServer resolves the scoped *Server for the installed environment when
-// a per-environment operation is invoked directly on the root control-plane Server.
-func (s *Server) installedServer(ctx context.Context) (*Server, error) {
-	if s.platform != nil || s.options.EnvironmentDSN == "" {
-		return s, nil
-	}
-	return s.OpenEnvironment(ctx, s.LegacyProject())
-}
-
 // Bind external capabilities only to the environment that owns them.
 func (s *Server) environmentOptions(id string) Options {
-	if id == s.LegacyProject() {
-		opts := s.options
-		opts.LegacyProject = id
+	opts := s.options
+	if id == store.InstalledEnvironment {
 		if s.autoBoundDelivery {
 			opts.Delivery.Storage = objectstore.ObjectStore{}
 			opts.Delivery.VersionSourceBucket = ""
 		}
 		return opts
 	}
-	opts := s.options
-	opts.LegacyProject = id
-	opts.LegacyAppID = id
-	// Environment-local queue and app identity. Cross-environment integration credentials
-	// must be configured explicitly before they are used in another environment.
+	// 其他环境单独绑定凭据和存储，不能继承内置环境的配置。
 	opts.ConfigCenter = configcenter.Options{WorkKey: s.environmentConfigWorkKey(id)}
 	opts.ConfigEnvironmentWorkKeys = nil
 	credKey := s.options.Delivery.CredentialKey
@@ -219,9 +214,8 @@ func environmentRegistered(ctx context.Context, tx *sql.Tx, id, namespace string
 }
 
 func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project string, fn func() error) error {
-	root := s.platformServer()
 	if project == "" {
-		project = root.LegacyProject()
+		project = store.InstalledEnvironment
 	}
 	var namespace string
 	if err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace); err != nil {
@@ -231,9 +225,8 @@ func (s *Server) roleEnvironmentSQL(ctx context.Context, tx *sql.Tx, project str
 }
 
 func (s *Server) withEnvTablesTx(ctx context.Context, tx *sql.Tx, project string, createIfMissing bool, fn func() error) error {
-	root := s.platformServer()
 	if project == "" {
-		project = root.LegacyProject()
+		project = store.InstalledEnvironment
 	}
 	var namespace string
 	err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", project).Scan(&namespace)

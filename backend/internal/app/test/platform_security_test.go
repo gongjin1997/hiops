@@ -592,7 +592,7 @@ func TestSystemDeliveryImportAndDispatchPostgres(t *testing.T) {
 	h := &sampleproduct.ClusterHarness{T: t, DB: s.DB, Server: s, HTTP: server, AdminCookie: admin,
 		EnvID: env, AgentBinary: sampleproduct.BuildAgentBinary(t)}
 	h.API("POST", "/api/v1/session/environment", map[string]string{"environmentId": env}, 200, nil)
-	appID := h.EnvServer().LegacyAppID()
+	appID := h.EnvID
 	library := "/api/v1/system/environments/" + env + "/delivery-files/content?key="
 	business := "/api/v1/environments/" + env
 	file := func(key, raw, match string) ([]byte, string) {
@@ -891,7 +891,7 @@ func TestEnvironmentDeliveryFilesDoNotUseNativeForExternalStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	if err := objectstore.Native(mainEnvDB(t, s), s.LegacyAppID()).PutStream(t.Context(), "", "local.txt", strings.NewReader("local data"), 10); err != nil {
+	if err := objectstore.Native(mainEnvDB(t, s), s.EnvironmentID()).PutStream(t.Context(), "", "local.txt", strings.NewReader("local data"), 10); err != nil {
 		t.Fatal(err)
 	}
 	router := s.Handler(nil)

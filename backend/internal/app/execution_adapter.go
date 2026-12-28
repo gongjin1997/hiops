@@ -60,7 +60,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 				if err != nil {
 					return execution.DispatchResult{}, hoststep.ErrPlan
 				}
-				return hostaction.Dispatch(ctx, target.DB, target.LegacyAppID(), stepType, req)
+				return hostaction.Dispatch(ctx, target.DB, target.EnvironmentID(), stepType, req)
 			}
 			switch stepType {
 			case "sqlTool":
@@ -83,7 +83,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 				if err != nil {
 					return execution.QueryResult{}, hoststep.ErrPlan
 				}
-				return hostaction.Query(ctx, target.DB, target.LegacyAppID(), stepType, req)
+				return hostaction.Query(ctx, target.DB, target.EnvironmentID(), stepType, req)
 			}
 			if strings.HasPrefix(req.ExternalRef, "basic:") {
 				return root.queryKernelBasicTarget(ctx, req.ExternalRef)
@@ -96,7 +96,7 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 				if err != nil {
 					return hoststep.ErrPlan
 				}
-				return hostaction.Cancel(ctx, target.DB, target.LegacyAppID(), req)
+				return hostaction.Cancel(ctx, target.DB, target.EnvironmentID(), req)
 			}
 			if strings.HasPrefix(req.ExternalRef, "basic:") {
 				return root.cancelKernelBasicTarget(ctx, req.ExternalRef)
@@ -461,7 +461,7 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	appID := target.LegacyAppID()
+	appID := target.EnvironmentID()
 
 	tx, err := target.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -674,7 +674,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	fp, publicContent, message := fileDispatchProjection(req.StepKey, hex.EncodeToString(fpSum[:]), nodeName, in.Path, paramsJSON)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:sendfile", target.LegacyAppID(), publicContent, timeout, req.RunID); err != nil {
+		jobID, "kernel:sendfile", target.EnvironmentID(), publicContent, timeout, req.RunID); err != nil {
 		return execution.DispatchResult{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,request_key,fingerprint,deadline)
@@ -792,7 +792,7 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 	nodeID, nodeName, nodeAddr, tokenHash := agentTarget.nodeID, agentTarget.nodeName, agentTarget.nodeAddr, agentTarget.tokenHash
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_jobs(job_oid,job_name,appid,job_group,status,content,timeout,apply_type,four_name,created_by,last_updated_by,created_date,last_updated_date,start_time)
  VALUES($1,$2,$3,'sendfile','running',$4,$5,1,$6,'execution-kernel','execution-kernel',clock_timestamp(),clock_timestamp(),clock_timestamp())`,
-		jobID, "kernel:sendArtifact:"+filename, target.LegacyAppID(), string(paramsJSON), timeout, req.RunID); err != nil {
+		jobID, "kernel:sendArtifact:"+filename, target.EnvironmentID(), string(paramsJSON), timeout, req.RunID); err != nil {
 		return execution.DispatchResult{}, err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO ops_basic_jobs(job,kind,parameters,payload,size_bytes,digest,requester,request_key,fingerprint,deadline)
@@ -1186,11 +1186,11 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 		if wantDigest != "" {
 			qerr = envTarget.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
 FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$2
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.LegacyAppID(), wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.EnvironmentID(), wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
 		} else {
 			qerr = envTarget.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
 FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved' AND (script_name=$2 OR lower(coalesce(sha256,''))=lower($2))
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.LegacyAppID(), target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.EnvironmentID(), target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
 		}
 		if qerr != nil {
 			if errors.Is(qerr, sql.ErrNoRows) {
@@ -1256,7 +1256,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 	}
 	targetID, err := ops.QueueNodeCheckTx(ctx, tx, ops.NodeCheck{
-		App: envTarget.LegacyAppID(), Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
+		App: envTarget.EnvironmentID(), Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
 		NodeID: agentTarget.nodeID, HostName: agentTarget.nodeName, Address: agentTarget.nodeAddr, KeyHash: agentTarget.tokenHash,
 		Work: opWork, Deadline: time.Duration(opTimeout+30) * time.Second,

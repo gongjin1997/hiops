@@ -36,7 +36,7 @@ func newTwoNodeFlow(t *testing.T) (*sampleproduct.ClusterHarness, []string, []st
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
  id, environment_id, app_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
 ) VALUES($1,$2,$3,'release','r04-svc','1.0.0','r04-svc.bin','inline',$4,$5,$6,'admin')`,
-		artID, h.EnvID, h.EnvServer().LegacyAppID(), hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
+		artID, h.EnvID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
 		t.Fatal(err)
 	}
 	var cfg struct {

@@ -17,8 +17,6 @@ type Service struct {
 	Release *release.Service
 
 	EnrollmentAgentBinary string
-	LegacyProject         func() string
-	LegacyAppID           func() string
 }
 
 func (s *Service) controlDB() *sql.DB {

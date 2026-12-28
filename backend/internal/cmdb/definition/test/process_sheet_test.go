@@ -104,7 +104,7 @@ func TestProcessFilterAndExportPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	procs := definitionURL(h.EnvID, "processes")
 	id := addHost(t, h, "old-name", "192.0.2.71", nil)
-	app := h.EnvServer().LegacyAppID()
+	app := h.EnvID
 	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_processes(id,app_id,name,process_name,host_ids,updated_by)
  SELECT 'proc-'||n,CASE WHEN n=215 THEN 'other' ELSE $1 END,'任务 '||n,
  CASE WHEN n=1 THEN 'settle%_job' ELSE 'java' END,

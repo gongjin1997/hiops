@@ -25,7 +25,7 @@ type Service struct {
 	Routes *httpx.RouteRegistry
 
 	ActiveLocalAccount string
-	LegacyProject      func() string
+	EnvironmentID      string
 	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 }
 
@@ -156,9 +156,9 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 		_, _ = s.DB.ExecContext(ctx, `UPDATE iam_tokens SET last_used_at=clock_timestamp(), last_used_ip=$2 WHERE id=$1`, id, ip)
 	}
 	if !lastUsed.Valid {
-		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.LegacyProject(), actor.ID, "iam.token.first_use", id+"@"+ip)
+		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.EnvironmentID, actor.ID, "iam.token.first_use", id+"@"+ip)
 	} else if lastIP != "" && ip != "" && lastIP != ip {
-		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.LegacyProject(), actor.ID, "iam.token.source_change", id+":"+lastIP+"->"+ip)
+		_ = auditpkg.RecordEnvSimple(ctx, s.DB, s.EnvironmentID, actor.ID, "iam.token.source_change", id+":"+lastIP+"->"+ip)
 	}
 
 	return &bearerTokenIdentity{
@@ -322,7 +322,7 @@ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING created_at`,
 	if err != nil {
 		return TokenCreateResponse{}, err
 	}
-	if err := audit(ctx, tx, s.LegacyProject(), actorID, "iam.token.create", id+":"+ownerType+":"+ownerID); err != nil {
+	if err := audit(ctx, tx, s.EnvironmentID, actorID, "iam.token.create", id+":"+ownerType+":"+ownerID); err != nil {
 		return TokenCreateResponse{}, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -399,7 +399,7 @@ WHERE id=$1 AND revoked_at IS NULL AND ($3='' OR owner_type=$3) AND ($4='' OR ow
 		fail(w, http.StatusNotFound, "访问令牌不存在或已吊销")
 		return
 	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actorID, "iam.token.revoke", tokID); err != nil {
+	if err := audit(r.Context(), tx, s.EnvironmentID, actorID, "iam.token.revoke", tokID); err != nil {
 		internalError(w, err)
 		return
 	}

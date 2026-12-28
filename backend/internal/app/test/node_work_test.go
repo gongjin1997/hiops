@@ -88,7 +88,7 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	id := queueWork(t, tx, s.LegacyAppID())
+	id := queueWork(t, tx, s.EnvironmentID())
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestNodeWorkConcurrentDispatchPostgres(t *testing.T) {
 			if err = tx.QueryRow("SELECT pg_backend_pid()").Scan(&pid); err != nil {
 				t.Fatal(err)
 			}
-			queueWork(t, tx, s.LegacyAppID())
+			queueWork(t, tx, s.EnvironmentID())
 			req := httptest.NewRequest(http.MethodPost, workNode+"/offline", nil)
 			if action == "retire" {
 				req = httptest.NewRequest(http.MethodPut, workHosts+"/"+asset+"/lifecycle", strings.NewReader(`{"revision": 1, "status":"retired"}`))

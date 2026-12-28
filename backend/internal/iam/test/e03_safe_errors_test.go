@@ -348,7 +348,7 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 	ssoSvc := sso.Service{
 		DB:                   db,
 		Routes:               httpx.NewRouteRegistry(nil),
-		LegacyProject:        func() string { return "main" },
+		EnvironmentID:        "main",
 		AllowPasswordAttempt: func(*http.Request) bool { return true },
 		ActorAuth: func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) {
 			if _, err := r.Cookie(httpx.SessionCookieName); err != nil {

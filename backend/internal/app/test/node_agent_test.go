@@ -936,7 +936,7 @@ func enrollmentFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, strin
 	if err := os.WriteFile(file, []byte(program), 0700); err != nil {
 		t.Fatal(err)
 	}
-	s, h := projectionServer(t, Options{EnrollmentAgentBinary: file, LegacyAppID: "enrollment-installed-app"})
+	s, h := projectionServer(t, Options{EnrollmentAgentBinary: file})
 	return s, h, loginProjectionUser(t, h, "admin"), tokenDigest(program)
 }
 
@@ -1211,11 +1211,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 		return out
 	}
 	queueByID := func(action, node string) (string, bool, error) {
-		req := httptest.NewRequest(http.MethodPost, "/", nil)
-		req.SetPathValue("environment", "managed")
-		req.Header.Set("ops-appid", "fixture-application")
-		req.Header.Set("userid", "actor")
-		return s.NodeService().QueueNodeAction(req, action, node)
+		return s.NodeService().QueueNodeAction(t.Context(), "managed", "actor", action, node)
 	}
 	queue := func(action string) (string, bool, error) { return queueByID(action, "node-a") }
 	if _, matched, err := queueByID("status", "node-outside"); err != nil || matched {
@@ -1292,7 +1288,7 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	out := call("node-a", agentproto.LifecycleClaimPath, "", 200)
 	var task struct{ Work *agentproto.LifecycleWork }
 	if err := json.Unmarshal(out.Body.Bytes(), &task); err != nil || task.Work == nil || task.Work.ID != id ||
-		task.Work.Application != "fixture-application" || task.Work.Action != "start" {
+		task.Work.Application != "managed" || task.Work.Action != "start" {
 		t.Fatalf("queued lifecycle work: %s (%v)", out.Body, err)
 	}
 	finish := func(node, state string, want int) {
@@ -1513,7 +1509,7 @@ func TestEnrollmentServesEachArchitecturePostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, h := projectionServer(t, Options{EnrollmentAgentBinary: file, LegacyAppID: "enrollment-installed-app"})
+	_, h := projectionServer(t, Options{EnrollmentAgentBinary: file})
 	admin := loginProjectionUser(t, h, "admin")
 
 	var builds struct {

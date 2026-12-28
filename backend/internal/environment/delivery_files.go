@@ -33,9 +33,9 @@ const deliveryFileRoot = "/" + objectstore.NativeBucket + "/"
 const deliveryFilePageSize = 100
 
 type deliveryFileLocation struct {
-	env, app, mode, source string
-	db                     *sql.DB
-	store                  objectstore.ObjectStore
+	env, mode, source string
+	db                *sql.DB
+	store             objectstore.ObjectStore
 }
 
 type DeliveryFileEntry struct {
@@ -164,20 +164,12 @@ func (s *Service) deliveryFileLocation(w http.ResponseWriter, r *http.Request, a
 			return scope, false
 		}
 	}
-	options := s.Delivery
-	scope.db, scope.app = s.DB, s.LegacyAppID()
-	if s.EnvironmentDSN == "" {
-		if env != s.LegacyProject() {
-			return scope, true
-		}
-	} else {
-		scopedDB, scopedApp, scopedOpts, err := s.OpenScopedDelivery(ctx, env)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return scope, false
-		}
-		scope.db, scope.app, options = scopedDB, scopedApp, scopedOpts
+	db, options, err := s.OpenScopedDelivery(ctx, env)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return scope, false
 	}
+	scope.db = db
 	scope.store = options.Storage
 	if scope.store.IsNative() {
 		scope.mode, scope.source = "native", objectstore.NativeBucket
@@ -276,7 +268,7 @@ func (s *Service) listDeliveryFiles(w http.ResponseWriter, r *http.Request) {
 	}
 	start := min((page-1)*deliveryFilePageSize, len(items))
 	end := min(start+deliveryFilePageSize, len(items))
-	result, err := deliveryFileDetails(ctx, tx, library.app, items[start:end])
+	result, err := deliveryFileDetails(ctx, tx, library.env, items[start:end])
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -345,7 +337,7 @@ func (s *Service) downloadDeliveryFile(w http.ResponseWriter, r *http.Request) {
 	var digest string
 	var length int64
 	err = tx.QueryRowContext(ctx, `SELECT encode(sha256,'hex'),octet_length(contents)
- FROM software_transfer_files WHERE appid=$1 AND pathname=$2`, library.app, deliveryFileRoot+key).Scan(&digest, &length)
+ FROM software_transfer_files WHERE appid=$1 AND pathname=$2`, library.env, deliveryFileRoot+key).Scan(&digest, &length)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "文件不存在")
 		return
@@ -441,7 +433,7 @@ func (s *Service) writeDeliveryFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	filename := deliveryFileRoot + key
-	unchanged, err := lockDeliveryFileVersion(ctx, tx, library.app, actor.ID, filename, sha, create)
+	unchanged, err := lockDeliveryFileVersion(ctx, tx, library.env, actor.ID, filename, sha, create)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

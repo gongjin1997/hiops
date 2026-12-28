@@ -40,7 +40,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	}, http.StatusCreated, &group)
 	// Malformed, unrelated definitions must neither block this plan nor select every host.
 	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_dynamic_groups(id,app_id,name,conditions,updated_by)
- VALUES('unused',$1,'未使用的分组','[{"field":"topologyNode","op":"equals","value":"missing"}]','op')`, h.EnvServer().LegacyAppID()); err != nil {
+ VALUES('unused',$1,'未使用的分组','[{"field":"topologyNode","op":"equals","value":"missing"}]','op')`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
 

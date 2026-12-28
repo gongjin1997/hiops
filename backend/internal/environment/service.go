@@ -16,12 +16,8 @@ type Service struct {
 	IAM    *iam.Service
 	Routes *httpx.RouteRegistry
 
-	EnvironmentDSN      string
-	Delivery            wire.Options
-	LegacyProject       func() string
-	LegacyAppID         func() string
-	RootDeliveryOptions func() wire.Options
-	OpenScopedDelivery  func(ctx context.Context, env string) (db *sql.DB, appID string, opts wire.Options, err error)
+	CredentialKey      string
+	OpenScopedDelivery func(ctx context.Context, env string) (db *sql.DB, opts wire.Options, err error)
 	// OnCreated hooks run inside the createSystemEnvironment transaction right before commit (K01).
 	OnCreated []func(ctx context.Context, tx *sql.Tx, envID string) error
 }

@@ -44,7 +44,7 @@ type Service struct {
 
 	SecureCookie         bool
 	ExternalURL          func(context.Context) string
-	LegacyProject        func() string
+	EnvironmentID        string
 	ActorAuth            func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	AllowPasswordAttempt func(r *http.Request) bool
 	SealSecret           func(owner string, plain []byte) ([]byte, error)
@@ -295,7 +295,7 @@ RETURNING updated_at`,
 		internalError(w, err)
 		return
 	}
-	if err := audit(r.Context(), tx, s.LegacyProject(), actor.ID, "system.sso.update", fmt.Sprintf("%s:enabled=%t", kind, in.Enabled)); err != nil {
+	if err := audit(r.Context(), tx, s.EnvironmentID, actor.ID, "system.sso.update", fmt.Sprintf("%s:enabled=%t", kind, in.Enabled)); err != nil {
 		internalError(w, err)
 		return
 	}
@@ -969,7 +969,7 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 				return Actor{}, err
 			}
 			// A new account may read the installed environment.
-			defEnv := s.LegacyProject()
+			defEnv := s.EnvironmentID
 			if defEnv != "" {
 				var envExists bool
 				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, defEnv).Scan(&envExists); err != nil {

@@ -21,8 +21,6 @@ type Service struct {
 	Release *release.Service
 
 	EnrollmentAgentBinary string
-	LegacyProject         func() string
-	LegacyAppID           func() string
 	OpenScopedDB          func(ctx context.Context, env string) (*sql.DB, error)
 }
 
@@ -64,8 +62,6 @@ func (s *Service) enrollService() *enroll.Service {
 		Release: s.Release,
 
 		EnrollmentAgentBinary: s.EnrollmentAgentBinary,
-		LegacyProject:         s.LegacyProject,
-		LegacyAppID:           s.LegacyAppID,
 	}
 }
 

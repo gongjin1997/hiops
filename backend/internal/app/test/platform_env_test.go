@@ -689,6 +689,9 @@ func TestSharedEnvironmentSessionsDiscardDeadConnectionsAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if s.EnvironmentID() != store.InstalledEnvironment || firstScope.EnvironmentID() != probes[0].scope || firstScope.IAMService().EnvironmentID != probes[0].scope {
+		t.Fatal("platform and scoped services must keep their own environment identity")
+	}
 	for _, p := range probes {
 		db, err := firstScope.OpenEnvironmentDB(ctx, p.scope)
 		if err != nil || db != p.db {

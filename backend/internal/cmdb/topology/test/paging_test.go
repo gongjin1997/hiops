@@ -190,7 +190,7 @@ func TestTopologyPagingAndIsolationPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mainAppID := mainEnv.LegacyAppID()
+	mainAppID := mainEnv.EnvironmentID()
 	const base = "/api/v1/environments/main/cmdb/topology"
 	page := func(query string) topologyPageEnvelope {
 		t.Helper()

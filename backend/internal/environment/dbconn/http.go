@@ -23,7 +23,7 @@ import (
 type API struct {
 	DB  *sql.DB
 	IAM *iam.Service
-	Key func() string
+	Key string
 }
 
 type DatabaseConnectionInput struct {
@@ -65,7 +65,7 @@ func (s API) Detail(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, "admin"); !ok {
 		return
 	}
-	c, err := Lookup(r.Context(), s.DB, s.Key(), r.PathValue("environment"), r.PathValue("id"), "")
+	c, err := Lookup(r.Context(), s.DB, s.Key, r.PathValue("environment"), r.PathValue("id"), "")
 	if err != nil {
 		RespondError(w, err)
 		return
@@ -135,7 +135,7 @@ func (s API) Save(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, err)
 		return
 	}
-	key := s.Key()
+	key := s.Key
 	var previous *Connection
 	status, action := 201, "create"
 	if create {
@@ -221,7 +221,7 @@ func (s API) Test(w http.ResponseWriter, r *http.Request) {
 		RespondError(w, errDatabaseConflict)
 		return
 	}
-	c, err := Lookup(ctx, tx, s.Key(), env, id, "")
+	c, err := Lookup(ctx, tx, s.Key, env, id, "")
 	if err != nil {
 		RespondError(w, err)
 		return

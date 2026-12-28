@@ -50,10 +50,6 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 }
 
 func (s *Service) storeEnvironmentInventory(ctx context.Context, agent release.ReleaseAgentIdentity, name, address string, snapshot agentproto.InventorySnapshot) error {
-	app := agent.Project
-	if agent.Project == s.LegacyProject() {
-		app = s.LegacyAppID()
-	}
 	scopedDB, err := s.OpenScopedDB(ctx, agent.Project)
 	if err != nil {
 		return err
@@ -63,10 +59,10 @@ func (s *Service) storeEnvironmentInventory(ctx context.Context, agent release.R
 		return err
 	}
 	defer tx.Rollback()
-	if err := collect.RecordNodeInventory(ctx, tx, app, agent.ID, name, address, snapshot); err != nil {
+	if err := collect.RecordNodeInventory(ctx, tx, agent.Project, agent.ID, name, address, snapshot); err != nil {
 		return err
 	}
-	if err := collect.ProjectNodeInventory(ctx, tx, agent.Project, app, agent.ID, name, address, snapshot); err != nil {
+	if err := collect.ProjectNodeInventory(ctx, tx, agent.Project, agent.ID, name, address, snapshot); err != nil {
 		return err
 	}
 	return tx.Commit()

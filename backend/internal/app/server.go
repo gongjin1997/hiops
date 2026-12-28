@@ -69,8 +69,6 @@ type Options struct {
 	ConfigCenter              configcenter.Options
 	ConfigEnvironmentWorkKeys map[string]string
 	AuditSigner               *auditpkg.AuditSigner
-	LegacyProject             string
-	LegacyAppID               string
 	AdminPassword             string
 	SecureCookie              bool
 	StrictCSRF                bool
@@ -79,6 +77,7 @@ type Options struct {
 
 type Server struct {
 	platform               *Server
+	environmentID          string
 	autoBoundDelivery      bool
 	scopeMu                sync.Mutex
 	scopesClosed           bool
@@ -128,12 +127,12 @@ func (options *Options) ConfigureConfigEnvironmentWorkKeys(raw string) error {
 }
 
 func (options *Options) bindInstalledConfigWorkKey() error {
-	return environment.BindInstalledConfigWorkKey(options.LegacyProject, store.InstalledEnvironment, &options.ConfigCenter.WorkKey, options.ConfigEnvironmentWorkKeys)
+	return environment.BindInstalledConfigWorkKey(&options.ConfigCenter.WorkKey, options.ConfigEnvironmentWorkKeys)
 }
 
 func (s *Server) environmentConfigWorkKey(id string) string {
 	root := s.platformServer()
-	return environment.ConfigWorkKeyForEnvironment(root.LegacyProject(), id, root.options.ConfigCenter.WorkKey, root.options.ConfigEnvironmentWorkKeys)
+	return environment.ConfigWorkKeyForEnvironment(id, root.options.ConfigCenter.WorkKey, root.options.ConfigEnvironmentWorkKeys)
 }
 
 func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
@@ -151,7 +150,7 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		return environment.ReadOutboundPolicy(c, db)
 	})
 	s := &Server{DB: db, options: options}
-	iamSvc, err := iam.NewService(db, options.SecureCookie, s.LegacyProject)
+	iamSvc, err := iam.NewService(db, options.SecureCookie, s.EnvironmentID())
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +222,7 @@ func (s *Server) bindDeliveryLibrary() {
 		return
 	}
 	root := s.platformServer()
-	envID := s.LegacyProject()
+	envID := s.EnvironmentID()
 	credKey := root.options.Delivery.CredentialKey
 	if credKey == "" {
 		credKey = o.CredentialKey
@@ -239,7 +238,7 @@ func (s *Server) bindDeliveryLibrary() {
 		return
 	}
 	s.autoBoundDelivery = true
-	o.Storage = objectstore.Native(s.DB, s.LegacyAppID()).WithResolver(resolver)
+	o.Storage = objectstore.Native(s.DB, envID).WithResolver(resolver)
 	o.VersionSourceBucket = o.Storage.DefaultBucket
 }
 
@@ -274,8 +273,6 @@ func (s *Server) NodeService() *node.Service {
 		Routes:  s.routes,
 
 		EnrollmentAgentBinary: s.options.EnrollmentAgentBinary,
-		LegacyProject:         s.LegacyProject,
-		LegacyAppID:           s.LegacyAppID,
 		OpenScopedDB:          root.OpenEnvironmentDB,
 	}
 }
@@ -291,40 +288,25 @@ func (s *Server) OpsService() *ops.Service {
 		RootDB:        root.DB,
 		CredentialKey: credKey,
 
-		LegacyAppID:       s.LegacyAppID,
-		OpenScopedEnv:     root.environmentAssets,
+		OpenScopedEnv:     root.OpenEnvironmentDB,
 		SendStageArtifact: root.sendKernelStageArtifact,
 	}
-}
-
-func (s *Server) ExpireBasicJobs(ctx context.Context) (bool, error) {
-	target, err := s.installedServer(ctx)
-	if err != nil {
-		return false, err
-	}
-	return target.OpsService().ExpireBasicJob(ctx)
 }
 
 func (s *Server) EnvironmentService() *environment.Service {
 	root := s.platformServer()
 	return &environment.Service{
-		DB:             s.DB,
-		RootDB:         root.DB,
-		IAM:            s.IAMService(),
-		Routes:         s.routes,
-		EnvironmentDSN: s.options.EnvironmentDSN,
-		Delivery:       s.options.Delivery,
-		LegacyProject:  s.LegacyProject,
-		LegacyAppID:    s.LegacyAppID,
-		RootDeliveryOptions: func() wire.Options {
-			return root.options.Delivery
-		},
-		OpenScopedDelivery: func(ctx context.Context, env string) (*sql.DB, string, wire.Options, error) {
+		DB:            s.DB,
+		RootDB:        root.DB,
+		IAM:           s.IAMService(),
+		Routes:        s.routes,
+		CredentialKey: strings.TrimSpace(root.options.Delivery.CredentialKey),
+		OpenScopedDelivery: func(ctx context.Context, env string) (*sql.DB, wire.Options, error) {
 			scoped, err := root.OpenEnvironment(ctx, env)
 			if err != nil {
-				return nil, "", wire.Options{}, err
+				return nil, wire.Options{}, err
 			}
-			return scoped.DB, scoped.LegacyAppID(), scoped.options.Delivery, nil
+			return scoped.DB, scoped.options.Delivery, nil
 		},
 		OnCreated: []func(ctx context.Context, tx *sql.Tx, envID string) error{
 			func(ctx context.Context, tx *sql.Tx, envID string) error {
@@ -342,14 +324,14 @@ func (s *Server) IAMService() *iam.Service {
 		return s.iamSvc
 	}
 	if root := s.platformServer(); root != nil && root.iamSvc != nil {
-		return root.iamSvc.WithScope(s.DB, s.options.SecureCookie, s.LegacyProject)
+		return root.iamSvc.WithScope(s.DB, s.options.SecureCookie, s.EnvironmentID())
 	}
-	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, s.LegacyProject)
+	svc, _ := iam.NewService(s.DB, s.options.SecureCookie, s.EnvironmentID())
 	return svc
 }
 
 func (s *Server) EngineeringService() *engineering.Service {
-	return &engineering.Service{DB: s.DB, LegacyAppID: s.LegacyAppID, ObserveService: s.ObserveService}
+	return &engineering.Service{DB: s.DB, ObserveService: s.ObserveService}
 }
 
 func (s *Server) runNodeServiceCheck(ctx context.Context, project, actor string, def observe.CheckDefinition, targetHosts []string, triggerType, triggerRef string) (observe.CheckRun, error) {
@@ -370,7 +352,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 		DB:            s.DB,
 		RootDB:        root.DB,
 		Routes:        s.routes,
-		LegacyProject: s.LegacyProject,
+		EnvironmentID: s.EnvironmentID(),
 		ProjectAuth:   s.IAMService().Project,
 		OpenEnvScope: func(ctx context.Context, project string) (stackops.EnvScope, error) {
 			scoped, err := s.OpenEnvironment(ctx, project)
@@ -379,7 +361,7 @@ func (s *Server) StackOpsService() *stackops.Service {
 			}
 			return stackops.EnvScope{
 				DB:      scoped.DB,
-				AppID:   scoped.LegacyAppID(),
+				AppID:   scoped.EnvironmentID(),
 				Service: scoped.StackOpsService(),
 			}, nil
 		},
@@ -445,9 +427,8 @@ func (s *Server) GatewayService() *gateway.NativeService {
 		ProjectAuth: s.IAMService().Project,
 		WithEnvTx: func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error {
 			if environment == "" {
-				environment = root.LegacyProject()
+				environment = store.InstalledEnvironment
 			}
-			appID := root.environmentAppID(environment)
 			var namespace string
 			err := tx.QueryRowContext(ctx, "SELECT namespace FROM env_storages WHERE environment_id=$1", environment).Scan(&namespace)
 			if errors.Is(err, sql.ErrNoRows) {
@@ -461,7 +442,7 @@ func (s *Server) GatewayService() *gateway.NativeService {
 			} else if err != nil {
 				return err
 			}
-			return store.WithEnvironmentScope(ctx, tx, namespace, func() error { return fn(appID) })
+			return store.WithEnvironmentScope(ctx, tx, namespace, func() error { return fn(environment) })
 		},
 	}
 }
@@ -474,7 +455,7 @@ func (s *Server) ExecutionService() *execution.Service {
 	if root.execSvc == nil {
 		reg := execution.NewRegistry()
 		execution.RegisterBuiltins(reg, root.buildExecutionAdapter())
-		reg.MustRegister(&apicall.Platform{DB: root.DB, Key: root.options.Delivery.CredentialKey, MainEnv: root.LegacyProject(), MainApp: root.LegacyAppID(), Send: apicall.SendHTTPS})
+		reg.MustRegister(&apicall.Platform{DB: root.DB, Key: root.options.Delivery.CredentialKey, Send: apicall.SendHTTPS})
 		reg.Register(&k8s.ContainerDeployExecutor{
 			DB:            root.DB,
 			CredentialKey: root.options.Delivery.CredentialKey,
@@ -578,7 +559,7 @@ func (s *Server) SiteService() *site.Service {
 				var hosts map[string][]string
 				err := root.withEnvTablesTx(ctx, tx, envID, false, func() error {
 					var err error
-					hosts, err = definition.GroupHosts(ctx, tx, envapi.Scope{Env: envID, App: root.environmentAppID(envID)}, ids, protect)
+					hosts, err = definition.GroupHosts(ctx, tx, envapi.Scope{Env: envID, App: envID}, ids, protect)
 					return err
 				})
 				if err == nil && hosts == nil {
@@ -715,11 +696,8 @@ func (s *Server) OpenEnvironmentDB(ctx context.Context, envID string) (*sql.DB, 
 }
 
 func (s *Server) environmentAssets(ctx context.Context, id string) (*sql.DB, string, error) {
-	scope, err := s.OpenEnvironment(ctx, id)
-	if err != nil {
-		return nil, "", err
-	}
-	return scope.DB, scope.LegacyAppID(), nil
+	db, err := s.OpenEnvironmentDB(ctx, id)
+	return db, id, err
 }
 
 // 只读取已经打开并属于当前环境的服务，不因检查文件而创建新环境。
@@ -728,7 +706,7 @@ func (s *Server) activeEnvironment(env string, db *sql.DB, app string) *Server {
 	root.scopeMu.Lock()
 	defer root.scopeMu.Unlock()
 	target := root.scopes[env]
-	if root.scopesClosed || target == nil || target.DB != db || target.LegacyProject() != env || target.LegacyAppID() != app {
+	if root.scopesClosed || target == nil || target.DB != db || target.EnvironmentID() != env || env != app {
 		return nil
 	}
 	return target
@@ -948,7 +926,7 @@ func (s *Server) buildHandler() http.Handler {
 			}
 			return apicall.EnvScope{
 				DB:            scoped.DB,
-				AppID:         scoped.LegacyAppID(),
+				AppID:         scoped.EnvironmentID(),
 				CredentialKey: scoped.options.Delivery.CredentialKey,
 			}, nil
 		},
@@ -976,7 +954,7 @@ func (s *Server) buildHandler() http.Handler {
 			}
 			return configcenter.BearerFetchScope{
 				DB:            scoped.DB,
-				AppID:         scoped.LegacyAppID(),
+				AppID:         scoped.EnvironmentID(),
 				CredentialKey: scoped.options.Delivery.CredentialKey,
 			}, nil
 		},

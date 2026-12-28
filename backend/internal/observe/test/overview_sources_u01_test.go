@@ -52,7 +52,7 @@ func TestOverviewAgentDispatchU01Postgres(t *testing.T) {
 		t.Fatalf("dispatch status=%s finished=%t", run.Status, run.FinishedAt != nil)
 	}
 	agent := h.Agents[0]
-	data, err := os.ReadFile(filepath.Join(agent.ExchangeDir, h.EnvServer().LegacyAppID(), name))
+	data, err := os.ReadFile(filepath.Join(agent.ExchangeDir, h.EnvID, name))
 	if err != nil || string(data) != content {
 		t.Fatalf("agent content mismatch, err=%v", err)
 	}

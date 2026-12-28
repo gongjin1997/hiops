@@ -31,8 +31,8 @@ func versionFile(t *testing.T, h *sampleproduct.ClusterHarness, id, rel, kind, v
 }
 func kitRoot(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
-	db, app, opt, err := h.Server.EnvironmentService().OpenScopedDelivery(t.Context(), h.EnvID)
-	if err != nil || db != h.EnvDB() || app != h.EnvServer().LegacyAppID() || opt.VersionSourceDir == "" {
+	db, opt, err := h.Server.EnvironmentService().OpenScopedDelivery(t.Context(), h.EnvID)
+	if err != nil || db != h.EnvDB() || opt.VersionSourceDir == "" {
 		t.Fatal("missing fixture mount")
 	}
 	return opt.VersionSourceDir

@@ -406,7 +406,7 @@ func init() {
 }
 
 func (s *Service) registerDatabaseConnections(m *http.ServeMux) {
-	api := dbconn.API{DB: s.controlDB(), IAM: s.IAM, Key: s.credentialKey}
+	api := dbconn.API{DB: s.controlDB(), IAM: s.IAM, Key: s.CredentialKey}
 	reg := func(method, path, permission, id, summary string, in, out any, h http.HandlerFunc) {
 		s.registerDeclared(m, httpx.RouteSpec{Method: method, Pattern: databasePath + path, Permission: permission, Scope: httpx.ScopeEnvironment, Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out}, h)
 	}

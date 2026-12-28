@@ -48,7 +48,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 	status, _ := computeIntegrationStatus(notify, notify, tested)
 	states["notify"] = IntegrationState{Status: status}
-	httpx.WriteJSON(w, http.StatusOK, IntegrationStates{Integrations: states, CredentialKeyReady: s.credentialKey() != ""})
+	httpx.WriteJSON(w, http.StatusOK, IntegrationStates{Integrations: states, CredentialKeyReady: s.CredentialKey != ""})
 }
 
 // Query the three platform settings together. Empty and disabled settings
