@@ -1,5 +1,7 @@
 // 修改计划会建立新的任务，触发记录仍归原来的计划。
 import { useLayoutEffect, useEffect, useRef, useState } from 'react'
+import type { WorkflowRevisionOption } from '@/api/schema'
+import { useRevisionOptions, useWorkflowRevision } from '../revisions'
 import { Link } from '@/lib/router'
 import type { Dayjs } from 'dayjs'
 import { Plus } from 'lucide-react'
@@ -20,7 +22,6 @@ import {
   resumeSchedule,
   runScheduleNow,
   useSchedules,
-  useWorkflows,
   type ScheduleOccurrence,
   type ScheduleRecord,
 } from '../api'
@@ -38,6 +39,7 @@ import {
   parseLocalStart,
   ruleText,
   scheduleInput,
+  templateRef,
   zoneName,
   zoneOptions,
   type ScheduleFormValues,
@@ -73,6 +75,7 @@ import {
   ReasonModal,
   RowActions,
   Segmented,
+  RemoteSelect,
   Select,
   Status,
   TIME_WIDTH,
@@ -123,11 +126,12 @@ function EnvironmentSchedules({
   const page = useDisplayedPage(scope, confirmed, query.isFetching && !query.error)
   const rows = page?.items ?? []
   const stale = !confirmed
+  const { page: pageNo, pageSize, setPage } = list
   useEffect(() => {
     if (!confirmed) return
-    const last = Math.max(1, Math.ceil(confirmed.total / list.pageSize))
-    if (list.page > last) list.setPage(last)
-  }, [confirmed, list.page, list.pageSize, list.setPage])
+    const last = Math.max(1, Math.ceil(confirmed.total / pageSize))
+    if (pageNo > last) setPage(last)
+  }, [confirmed, pageNo, pageSize, setPage])
   const notifications = useNotificationBinding(
     env,
     'task',
@@ -491,7 +495,7 @@ function ScheduleDrawer({
   /** 修改已有计划（R-08）：表单带出原设置，保存时替换原计划。 */
   editing?: ScheduleRecord
 }) {
-  const workflows = useWorkflows(env, session.key)
+  const options = useRevisionOptions(session)
   const client = useQueryClient()
   const [bindings, setBindings] = useState<Bindings>(() => editing?.bindings ?? {})
   const active = useRef<AbortController | null>(null)
@@ -528,15 +532,25 @@ function ScheduleDrawer({
   }, [form, site, editing])
 
   const templateKey = Form.useWatch('templateKey', form)
-  const templates = workflows.error ? [] : (workflows.data?.templates ?? [])
-  const find = (key: string) => templates.find((t) => t.id + ':' + t.revision === key)
-  const selected = find(templateKey)
+  const target = templateKey ? templateRef(templateKey) : undefined
+  const revision = useWorkflowRevision(session, target?.templateId, target?.revision)
+  const selected = revision.error ? undefined : revision.data
+  const unavailable = !!templateKey && (!selected || !schedulable(selected) || revision.isFetching)
+  const labels = editing
+    ? {
+        [editing.templateId + ':' + editing.revision]: S.fixedRevision(
+          editing.templateName,
+          editing.revision,
+        ),
+      }
+    : undefined
 
   const create = useAction(
     async (v: ScheduleFormValues) => {
-      const original = find(v.templateKey)
-      if (!original || !schedulable(original) || workflows.isFetching)
-        throw new Error(D.unsupported)
+      const original = selected
+      if (!original || v.templateKey !== original.id + ':' + original.revision)
+        throw new Error(msg.release.workflows.revisionFailed)
+      if (!schedulable(original)) throw new Error(D.unsupported)
       const ctrl = new AbortController()
       active.current = ctrl
       const valid = () => !ctrl.signal.aborted && session.schedule && sameActor(client, session)
@@ -545,15 +559,12 @@ function ScheduleDrawer({
       const rows = effective(original, bindings)
       if (rows.length) {
         if (!session.deploy) throw new Error(D.denied)
-        const latest = await workflows.refetch()
-        const exact = latest.data?.templates.filter(
-          (t) => t.id === body.templateId && t.revision === body.revision,
-        )
+        const latest = await revision.refetch()
         if (
           !valid() ||
           latest.error ||
-          exact?.length !== 1 ||
-          !sameSteps(original.spec.steps, exact[0].spec?.steps)
+          !latest.data ||
+          !sameSteps(original.spec.steps, latest.data.spec.steps)
         )
           throw new Error(D.conflict)
         const why = await recheck(env, rows, ctrl.signal)
@@ -652,18 +663,20 @@ function ScheduleDrawer({
   }
 
   const dayOptions = [1, 2, 3, 4, 5, 6, 0].map((value) => ({ value, label: S.weekdays[value] }))
-  const templateHelp = workflows.error ? (
+  const templateHelp = revision.isFetching ? (
+    S.readingTemplate
+  ) : revision.error ? (
     <>
-      {errorText(workflows.error)}{' '}
-      <Button variant="link" onClick={() => void workflows.refetch()}>
+      {errorText(revision.error)}{' '}
+      <Button variant="link" onClick={() => void revision.refetch()}>
         {msg.common.retry}
       </Button>
     </>
-  ) : !workflows.isPending && !templates.length ? (
-    <>
-      {S.templateMissing}
-      <Link to={envHref(env, 'release/workflows')}>{S.goTemplates}</Link>
-    </>
+  ) : selected && !unavailable ? (
+    S.templateSteps(
+      selected.spec.steps.length,
+      selected.spec.steps.filter((step) => step.kind === 'deploy').length,
+    )
   ) : undefined
 
   return (
@@ -673,6 +686,7 @@ function ScheduleDrawer({
       size={720}
       title={editing ? S.editTitle(editing.name) : S.createTitle}
       submitting={create.isPending}
+      submitDisabled={unavailable}
       error={create.error ? errorText(create.error) : undefined}
       onClose={() => {
         if (!submitting.current) onClose()
@@ -703,7 +717,7 @@ function ScheduleDrawer({
           scrollToFirstError={{ focus: true }}
           onValuesChange={changed}
           onFinish={(v) => {
-            if (submitting.current) return
+            if (submitting.current || unavailable) return
             submitting.current = true
             create.mutate(v, {
               onSettled: () => {
@@ -732,15 +746,19 @@ function ScheduleDrawer({
             extra={templateHelp}
             rules={[{ required: true, message: S.templateRequired }]}
           >
-            <Select
-              searchable
-              loading={workflows.isPending}
-              placeholder={S.templateRequired}
-              options={templates.map((t) => ({
-                value: t.id + ':' + t.revision,
-                label: S.fixedRevision(t.name, t.revision),
-                title: schedulable(t) ? undefined : D.unsupported,
-              }))}
+            <RemoteSelect<WorkflowRevisionOption>
+              {...options}
+              loading={revision.isFetching}
+              labels={labels}
+              placeholder={msg.release.workflows.searchRevision}
+              itemLabel={(t) => S.fixedRevision(t.name, t.revision)}
+              itemDisabled={(t) => (t.hasDeliveryPlan ? S.noDeliveryPlans : undefined)}
+              emptyHint={
+                <>
+                  {S.templateMissing}
+                  <Link to={envHref(env, 'release/workflows')}>{S.goTemplates}</Link>
+                </>
+              }
             />
           </Form.Item>
           <div className="grid grid-cols-12 gap-x-6">

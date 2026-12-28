@@ -306,6 +306,8 @@ interface OverlayFormProps {
   onClose: () => void
   onSubmit: () => void
   submitting?: boolean
+  /** 等候表单的必需数据时仅禁用保存，仍可退出或修改选择。 */
+  submitDisabled?: boolean
   submitText?: React.ReactNode
   cancelText?: React.ReactNode
   error?: React.ReactNode
@@ -322,6 +324,7 @@ function FormButtons({
   onClose,
   onSubmit,
   submitting,
+  submitDisabled,
   submitText,
   cancelText,
   danger,
@@ -329,7 +332,14 @@ function FormButtons({
   extraFooter,
 }: Pick<
   OverlayFormProps,
-  'onSubmit' | 'submitting' | 'submitText' | 'cancelText' | 'danger' | 'readOnly' | 'extraFooter'
+  | 'onSubmit'
+  | 'submitting'
+  | 'submitDisabled'
+  | 'submitText'
+  | 'cancelText'
+  | 'danger'
+  | 'readOnly'
+  | 'extraFooter'
 > & { onClose: () => void }) {
   return (
     <>
@@ -341,6 +351,7 @@ function FormButtons({
         <Button
           variant={danger ? 'destructive' : 'default'}
           loading={submitting}
+          disabled={submitDisabled}
           onClick={onSubmit}
         >
           {submitText ?? msg.common.save}

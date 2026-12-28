@@ -47,7 +47,6 @@ import {
   Time,
   toast,
   useConfirm,
-  useDraftChanges,
 } from '@/kit'
 import { useMe } from '@/lib/auth'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -122,13 +121,19 @@ function Overlays() {
   const [open, setOpen] = useState<'modal' | 'drawer' | 'table'>()
   const [older, setOlder] = useState(false)
   const O = T.overlay
-  const draft = useDraftChanges(open === 'drawer')
+  const [draft, setDraft] = useState('')
   return (
     <Line>
       <Button variant="outline" onClick={() => setOpen('modal')}>
         {O.modal}
       </Button>
-      <Button variant="outline" onClick={() => setOpen('drawer')}>
+      <Button
+        variant="outline"
+        onClick={() => {
+          setDraft('')
+          setOpen('drawer')
+        }}
+      >
         {O.drawer}
       </Button>
       <Button
@@ -197,15 +202,20 @@ function Overlays() {
         open={open === 'drawer'}
         title={O.drawer}
         size={480}
-        dirty={draft.dirty}
+        dirty={!!draft}
+        submitDisabled={!draft.trim()}
         onClose={() => setOpen(undefined)}
         onSubmit={() => {
           setOpen(undefined)
           toast.success(O.saved)
         }}
       >
-        <Field label={T.fields.name} help={O.draftHelp}>
-          <Input aria-label={T.fields.name} onChange={draft.markDirty} />
+        <Field required label={T.fields.name} help={O.draftHelp}>
+          <Input
+            aria-label={T.fields.name}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+          />
         </Field>
       </FormDrawer>
     </Line>

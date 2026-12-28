@@ -5,7 +5,8 @@ import { useMe, useNavigation } from '@/lib/auth'
 import { useEnvironments } from '@/lib/env'
 import type { FieldError } from '@/lib/request/errors'
 import { context, current, type Session } from '../flowProjects/lookup'
-import { useWorkflows, type FlowTemplateRow, type ScheduleRecord } from '../api'
+import type { FlowTemplateRow, ScheduleRecord } from '../api'
+import { useWorkflowRevision } from '../revisions'
 import { DeployFields, EffectiveBindings } from './Fields'
 import { schedulable, type Bindings } from './model'
 import L from './messages.json'
@@ -101,18 +102,14 @@ export function SchedulePreview({
   session: Session
 }) {
   const client = useQueryClient()
-  const workflows = useWorkflows(session.env, session.key)
-  if (!current(client, session) || workflows.isFetching)
-    return <Notice>{msg.common.loading}</Notice>
-  const matches = workflows.data?.templates.filter(
-    (t) => t.id === row.templateId && t.revision === row.revision,
-  )
-  if (workflows.error || matches?.length !== 1)
+  const revision = useWorkflowRevision(session, row.templateId, row.revision)
+  if (!current(client, session) || revision.isFetching) return <Notice>{msg.common.loading}</Notice>
+  if (revision.error || !revision.data)
     return (
       <Notice
         type="warning"
         action={
-          <Button variant="outline" size="sm" onClick={() => void workflows.refetch()}>
+          <Button variant="outline" size="sm" onClick={() => void revision.refetch()}>
             {msg.common.retry}
           </Button>
         }
@@ -120,5 +117,5 @@ export function SchedulePreview({
         {L.unreadable}
       </Notice>
     )
-  return <EffectiveBindings row={row} detail={detail} template={matches[0]} />
+  return <EffectiveBindings row={row} detail={detail} template={revision.data} />
 }

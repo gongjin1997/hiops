@@ -4492,6 +4492,28 @@ export interface WaivePrecheckRequest {
   reason?: string;
 }
 
+export interface WorkflowRevision {
+  createdAt: string;
+  id: string;
+  name: string;
+  revision: number;
+  spec: FlowTemplateSpec;
+}
+
+export interface WorkflowRevisionOption {
+  hasDeliveryPlan: boolean;
+  id: string;
+  name: string;
+  revision: number;
+  stepCount: number;
+  template: string;
+}
+
+export interface WorkflowRevisionOptions {
+  items?: WorkflowRevisionOption[];
+  nextCursor?: string;
+}
+
 export interface WorkflowRunDetail {
   events?: Record<string, unknown>[];
   run: Record<string, unknown>;
@@ -5396,8 +5418,14 @@ export interface APIPaths {
   "/environments/{environment}/workflows/runs/{run}/actions/{action}": {
     post: { operationId: "actOnWorkflowRun"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/workflows/template-options": {
+    get: { operationId: "getEnvironmentsEnvironmentWorkflowsTemplateOptions"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/workflows/templates": {
     post: { operationId: "postEnvironmentsEnvironmentWorkflowsTemplates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/workflows/templates/{template}/revisions/{revision}": {
+    get: { operationId: "getEnvironmentsEnvironmentWorkflowsTemplatesTemplateRevisionsRevision"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/workflows/templates/{template}/runs": {
     get: { operationId: "getEnvironmentsEnvironmentWorkflowsTemplatesTemplateRuns"; scope: "environment"; error: ErrorEnvelope };

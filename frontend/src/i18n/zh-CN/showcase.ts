@@ -94,7 +94,7 @@ export const showcase = {
     modal: '对话框',
     drawer: '抽屉',
     tableDrawer: '分页表格抽屉',
-    draftHelp: '修改名称后，取消、按 Esc 或后退时都可以选择继续编辑。',
+    draftHelp: '填写名称后才能保存。修改名称后，取消、按 Esc 或后退时都可以选择继续编辑。',
     confirm: '确认框',
     toast: '提示条',
     confirmTitle: '删除这个工程？',

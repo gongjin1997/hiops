@@ -81,6 +81,7 @@ function mount({
   page,
   detail,
   templates = [template],
+  readRevision,
 }: {
   permissions?: string[]
   site?: string | Promise<Response>
@@ -97,6 +98,7 @@ function mount({
   page?: (params: URLSearchParams) => Response | Promise<Response>
   detail?: (schedule: ScheduleRecord, params: URLSearchParams) => Response | Promise<Response>
   templates?: (typeof template)[]
+  readRevision?: (row: typeof template) => Response | Promise<Response>
 } = {}) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -110,8 +112,29 @@ function mount({
     vi.fn(async (url: string, init: RequestInit) => {
       if (url === '/api/v1/bootstrap')
         return typeof site === 'string' ? Response.json({ site: { timezone: site } }) : site
-      if (url === '/api/v1/environments/lab/workflows')
-        return Response.json({ templates, latestRuns: [] })
+      const request = new URL(url, 'http://localhost')
+      if (request.pathname.endsWith('/workflows/template-options')) {
+        const q = request.searchParams.get('q') ?? ''
+        return Response.json({
+          items: templates
+            .filter((row) => row.name.includes(q) || String(row.revision) === q)
+            .map((row) => ({
+              id: row.id + ':' + row.revision,
+              template: row.id,
+              name: row.name,
+              revision: row.revision,
+              stepCount: row.spec.steps.length,
+              hasDeliveryPlan: row.spec.steps.some((s) => s.kind === 'delivery_plan'),
+            })),
+        })
+      }
+      if (request.pathname.includes('/workflows/templates/')) {
+        const exact = templates.find((row) =>
+          request.pathname.endsWith('/templates/' + row.id + '/revisions/' + row.revision),
+        )
+        if (!exact) return new Response('', { status: 404 })
+        return readRevision ? readRevision(exact) : Response.json(exact)
+      }
       const cancelled =
         init.method === 'POST' &&
         url.match(/^\/api\/v1\/environments\/lab\/schedules\/([^/]+)\/cancel$/)
@@ -238,6 +261,7 @@ async function fillWeekly() {
   const dialog = await openForm()
   fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: '新建周检' } })
   await select(dialog, '编排模板', '节点检查 · 修订 5')
+  await dialog.findByText('共 1 步（人工确认）')
   fireEvent.click(dialog.getByText('每周执行'))
   await dialog.findByText(/每周一 00:35/)
   return dialog
@@ -378,7 +402,8 @@ it('只读成员在任务配置与触发记录间切换，不串修订、时间�
 it('无模板时指明创建入口，缺必填项给出反馈，未提交', async () => {
   mount({ templates: [] })
   const dialog = await openForm()
-  expect((await dialog.findByText('前往编排流程')).getAttribute('href')).toBe(
+  fireEvent.mouseDown(dialog.getByRole('combobox', { name: /编排模板/ }))
+  expect((await screen.findByText('前往编排流程')).getAttribute('href')).toBe(
     '/console/env/lab/release/workflows',
   )
   save(dialog)
@@ -519,6 +544,7 @@ it('修改定时任务带出原设置，保存发出修改请求（R-08）', asy
   fireEvent.click(await screen.findByRole('menuitem', { name: '修改' }))
   const dialog = within(await screen.findByRole('dialog'))
   expect(await dialog.findByText('修改定时任务“周一核对”')).toBeTruthy()
+  await dialog.findByText('共 1 步（人工确认）')
   const name = dialog.getByLabelText(/任务名称/) as HTMLInputElement
   expect(name.value).toBe(weekly.name)
   expect(dialog.queryByText(/保存后仍保持暂停/)).toBeNull()
@@ -751,6 +777,7 @@ it('现场时区晚到前点星期产生的时区提示在异步到达后清除�
   vi.setSystemTime(new Date('2027-01-03T10:36:00Z'))
   fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: '过期后切星期' } })
   await select(dialog, '编排模板', '节点检查 · 修订 5')
+  await dialog.findByText('共 1 步（人工确认）')
   save(dialog)
   expect(await dialog.findByText('首次执行时间须晚于所选时区的当前时间。')).toBeTruthy()
   fireEvent.click(dialog.getByText('周日'))
@@ -1050,4 +1077,72 @@ it('历史计划读取失败或延迟返回也能回到当前计划，只读用�
   expect(panel.queryByText('每日 06:49')).toBeNull()
   expect(panel.queryByText('历史计划')).toBeNull()
   expect(panel.queryByRole('button', { name: '重放' })).toBeNull()
+})
+
+it('选择修订时只取所选版本，先选的详情迟到也不能覆盖新选择', async () => {
+  const late = pendingResponse()
+  const newer = { ...template, revision: 6 }
+  const read = vi.fn((row: typeof template) =>
+    row.revision === 6 ? late.promise : Response.json(row),
+  )
+  mount({ templates: [newer, template], readRevision: read })
+  const dialog = await openForm()
+  fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: '固定较早的修订' } })
+  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/workflows'))).toBe(
+    false,
+  )
+  await select(dialog, '编排模板', '节点检查 · 修订 6')
+  await dialog.findByText('正在读取所选修订…')
+  expect((dialog.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
+  expect(read.mock.calls.map(([t]) => t.revision)).toEqual([6])
+  await select(dialog, '编排模板', '节点检查 · 修订 5')
+  await dialog.findByText('共 1 步（人工确认）')
+  await act(async () => late.resolve(Response.json(newer)))
+  save(dialog)
+  await screen.findByText('定时任务已创建')
+  expect(writes.map((w) => w.body.revision)).toEqual([5])
+  expect(read.mock.calls.map(([t]) => t.revision)).toEqual([6, 5])
+  expect(
+    vi.mocked(fetch).mock.calls.some(([url]) => String(url).split('?')[0].endsWith('/workflows')),
+  ).toBe(false)
+})
+
+it('详情回错版本时保留草稿，必须重读同一修订才能提交', async () => {
+  const read = vi
+    .fn()
+    .mockImplementationOnce(() => Response.json({ ...template, revision: 6 }))
+    .mockImplementation(() => Response.json(template))
+  mount({ readRevision: read })
+  const dialog = await openForm()
+  fireEvent.change(dialog.getByLabelText(/任务名称/), { target: { value: '修订检查' } })
+  await select(dialog, '编排模板', '节点检查 · 修订 5')
+  await dialog.findByText('无法核对所选模板修订，请重新读取')
+  save(dialog)
+  expect(writes).toHaveLength(0)
+  fireEvent.click(dialog.getByRole('button', { name: '重试' }))
+  await dialog.findByText('共 1 步（人工确认）')
+  save(dialog)
+  await screen.findByText('定时任务已创建')
+  expect(writes[0].body).toMatchObject({ name: '修订检查', revision: 5 })
+  expect(read).toHaveBeenCalledTimes(2)
+})
+
+it('含交付工程计划的修订在候选里说明限制并禁止选择', async () => {
+  const read = vi.fn()
+  mount({
+    templates: [
+      {
+        ...template,
+        spec: { ...template.spec, steps: [{ key: 'plan', kind: 'delivery_plan', after: [] }] },
+      },
+    ],
+    readRevision: read,
+  })
+  const dialog = await openForm()
+  fireEvent.mouseDown(dialog.getByRole('combobox', { name: /编排模板/ }))
+  const row = await screen.findByText('节点检查 · 修订 5')
+  await screen.findByText(/含交付工程计划，无法定时执行/)
+  fireEvent.click(row)
+  expect(read).not.toHaveBeenCalled()
+  expect(writes).toHaveLength(0)
 })

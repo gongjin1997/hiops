@@ -11,7 +11,7 @@ const prior = '/console/env/lab/home'
 const edit = '/console/env/lab/edit'
 const other = '/console/env/b/edit'
 
-function mount(kind: 'drawer' | 'modal' = 'drawer', pageDraft = false) {
+function mount(kind: 'drawer' | 'modal' = 'drawer', pageDraft = false, submitDisabled = false) {
   const cancelRequest = vi.fn()
   const Form = kind === 'drawer' ? FormDrawer : FormModal
   function Editor() {
@@ -24,6 +24,7 @@ function mount(kind: 'drawer' | 'modal' = 'drawer', pageDraft = false) {
         open={open}
         title="编辑"
         dirty={!!value}
+        submitDisabled={submitDisabled}
         onClose={() => setOpen(false)}
         onSubmit={() => {
           setOpen(false)
@@ -74,6 +75,18 @@ function blockedOnReload() {
 }
 
 afterEach(cleanup)
+
+it.each(['drawer', 'modal'] as const)('%s 禁用保存时仍能改输入、取消并保护草稿', async (kind) => {
+  const { type } = mount(kind, false, true)
+  const button = screen.getByRole('button', { name: C.save }) as HTMLButtonElement
+  expect(button.disabled).toBe(true)
+  fireEvent.click(button)
+  type()
+  expect(screen.getByDisplayValue('草稿')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: C.cancel }))
+  fireEvent.click(await screen.findByRole('button', { name: C.leave }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
 
 it.each(['drawer', 'modal'] as const)('%s 编辑时保护后退和刷新，同页换视图不询问', async (kind) => {
   const { router, go, type } = mount(kind)

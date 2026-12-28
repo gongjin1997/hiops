@@ -43,6 +43,7 @@ func init() {
 				{"name": "page", "in": "query", "description": "页码", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 100000, "default": 1}},
 				{"name": "pageSize", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 20}},
 			}},
+			"GET /environments/{environment}/workflows/template-options":          {QueryParameters: revisionParams()},
 			"GET /environments/{environment}/workflows/templates/{template}/runs": {QueryParameters: historyParams()},
 			"POST /environments/{environment}/schedules/{schedule}/runs":          {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
 			"POST /environments/{environment}/workflows/templates": {
@@ -272,6 +273,8 @@ func (s *Service) RegisterFlows(m *http.ServeMux) {
 		Revision int    `json:"revision"`
 	}{}, Permission: perm.PermFlowWorkflowWrite, Scope: httpx.ScopeEnvironment, Summary: "保存编排模板及新修订", Request: FlowTemplateSaveRequest{}}, s.saveFlow)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/runs", Response: WorkflowRunID{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, Summary: "启动编排运行", Request: FlowRunStartRequest{}}, s.startFlow)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/template-options", Response: WorkflowRevisionOptions{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "搜索编排模板修订候选"}, s.revisionOptions)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/templates/{template}/revisions/{revision}", Response: WorkflowRevision{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "读取编排模板的指定修订"}, s.readRevision)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/templates/{template}/runs", Response: WorkflowRunPage{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "按模板分页查询历史运行"}, s.listWorkflowRuns)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/runs/{run}", Response: WorkflowRunDetail{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "获取编排运行详情"}, s.readFlow)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{

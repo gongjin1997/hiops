@@ -154,6 +154,9 @@ export const release = {
     saved: '编排模板已保存',
     started: '编排运行已启动',
     selectRevision: '模板修订',
+    searchRevision: '搜索模板名称或修订号',
+    optionsFailed: '无法读取模板修订列表，请重试',
+    revisionFailed: '无法核对所选模板修订，请重新读取',
     revisionOption: (rev: number, steps: number, latest: boolean) =>
       latest ? `v${rev}（最新）· ${steps} 步` : `v${rev} · ${steps} 步`,
     startChooseTitle: (name: string) => `启动编排“${name}”`,
@@ -249,6 +252,10 @@ export const release = {
     nameRequired: '请输入任务名称',
     templateRequired: '请选择编排模板',
     templateMissing: '需要先创建编排模板。',
+    readingTemplate: '正在读取所选修订…',
+    noDeliveryPlans: '含交付工程计划，无法定时执行',
+    templateSteps: (steps: number, releases: number) =>
+      releases ? `共 ${steps} 步，其中应用发布 ${releases} 步` : `共 ${steps} 步（人工确认）`,
     goTemplates: '前往编排流程',
     missingReceipt: '未收到有效的创建回执，请刷新列表核对任务。',
     zonePlaceholder: '选择时区',

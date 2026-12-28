@@ -83,15 +83,18 @@ export function zoneOptions(site: string, selected?: string) {
     .map((value) => ({ value, label: S.zoneOption(zoneName(value), value) }))
 }
 
+export function templateRef(key: string) {
+  const separator = key.lastIndexOf(':')
+  return { templateId: key.slice(0, separator), revision: Number(key.slice(separator + 1)) }
+}
+
 export function scheduleInput(
   v: ScheduleFormValues,
   bindings: ScheduleInput['bindings'] = {},
 ): ScheduleInput {
-  const separator = v.templateKey.lastIndexOf(':')
   return {
     name: v.name.trim(),
-    templateId: v.templateKey.slice(0, separator),
-    revision: Number(v.templateKey.slice(separator + 1)),
+    ...templateRef(v.templateKey),
     kind: v.kind,
     timezone: v.timezone,
     localStart: v.localStart.format(localFormat),

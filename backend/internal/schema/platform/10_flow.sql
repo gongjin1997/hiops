@@ -16,6 +16,10 @@ CREATE TABLE flow_versions (
  template text,
  revision integer,
  spec jsonb NOT NULL,
+ -- 选择修订和查看列表只读摘要，避免为每个候选解压整份部署输入。
+ step_count integer GENERATED ALWAYS AS (jsonb_array_length(spec->'steps')) STORED,
+ has_deploy boolean GENERATED ALWAYS AS (spec @> '{"steps":[{"kind":"deploy"}]}'::jsonb) STORED,
+ has_delivery_plan boolean GENERATED ALWAYS AS (spec @> '{"steps":[{"kind":"delivery_plan"}]}'::jsonb) STORED,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (environment_id, template, revision),
  FOREIGN KEY (environment_id, template) REFERENCES flow_templates

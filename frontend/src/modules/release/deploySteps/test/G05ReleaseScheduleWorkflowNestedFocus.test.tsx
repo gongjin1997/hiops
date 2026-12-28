@@ -112,6 +112,21 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
       }
       if (url.pathname === '/api/v1/bootstrap')
         return Response.json({ site: { timezone: 'Asia/Shanghai' } })
+      if (url.pathname.endsWith('/workflows/template-options'))
+        return Response.json({
+          items: [
+            {
+              id: 'tpl-deploy:1',
+              template: DEPLOY_TPL.id,
+              name: DEPLOY_TPL.name,
+              revision: 1,
+              stepCount: 1,
+              hasDeliveryPlan: false,
+            },
+          ],
+        })
+      if (url.pathname.endsWith('/workflows/templates/tpl-deploy/revisions/1'))
+        return Response.json(DEPLOY_TPL)
       if (url.pathname.endsWith('/workflows'))
         return Response.json({ templates: [DEPLOY_TPL], latestRuns: [] })
       if (url.pathname.endsWith('/schedules')) return Response.json({ items: [], total: 0 })
