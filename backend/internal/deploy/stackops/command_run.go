@@ -54,17 +54,13 @@ func (s *Service) runStackCommand(
 		httpx.Fail(w, 409, msg)
 		return
 	}
-	if bound.CommandBinding == "" || body.ExpectedBinding != bound.CommandBinding {
+	if body.ExpectedBinding != bound.CommandBinding {
 		httpx.Fail(w, 409, "堆栈成员或命令绑定已变更，请刷新后重试")
 		return
 	}
 	chosen := stackCommand(bound, commandName)
 	if chosen == nil {
 		httpx.Fail(w, http.StatusNotFound, "模板堆栈运维配置中不存在命令: "+commandName)
-		return
-	}
-	if err := stack.LockStackCommand(ctx, tx, project, *chosen); err != nil {
-		statusError(w, err)
 		return
 	}
 	active, err := hasActiveCommandJobTx(ctx, tx, project, stackID, commandName)
@@ -125,11 +121,6 @@ func (s *Service) runStackCommand(
 		httpx.Fail(w, http.StatusUnprocessableEntity, paramErrMsg)
 		return
 	}
-	if err := lockCommandNodesTx(ctx, tx, bound); err != nil {
-		statusError(w, err)
-		return
-	}
-
 	jobID := store.UID()
 	timeout := chosen.TimeoutSeconds
 	if timeout <= 0 {
@@ -231,26 +222,6 @@ func resolveCommandParams(stackID string, mappings, shared map[string]string, ru
 	return resolved, ""
 }
 
-func lockCommandNodesTx(ctx context.Context, tx *sql.Tx, bound *stack.OpsBinding) error {
-	for _, m := range bound.Members {
-		if m.MemberID == "" || m.NodeID == "" || m.HostName == "" || m.Address == "" {
-			return stack.ErrCheckChanged
-		}
-		var id string
-		err := tx.QueryRowContext(ctx, `SELECT id FROM node_agents
-			WHERE environment_id=$1 AND id=$2 AND name=$3 AND address=$4
-			  AND disabled_at IS NULL AND retired_at IS NULL
-			FOR SHARE`, bound.Env, m.NodeID, m.HostName, m.Address).Scan(&id)
-		if err != nil {
-			if errors.Is(err, sql.ErrNoRows) {
-				return stack.ErrCheckChanged
-			}
-			return err
-		}
-	}
-	return nil
-}
-
 func hasActiveCommandJobTx(ctx context.Context, tx *sql.Tx, env, stackID, commandName string) (bool, error) {
 	var active bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
@@ -298,6 +269,7 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, env string, re
 		req.JobID, "堆栈运维:"+req.CommandName, env, string(wire), []byte(req.Script), len(req.Script), req.Digest, req.Actor, fp, timeout); err != nil {
 		return nil, err
 	}
+	// DispatchScriptTargets 通过 ResolveTargetsTx 批量锁定并核对每个指定的 NodeID。
 	targets := make([]exec.Target, len(req.Targets))
 	for i, m := range req.Targets {
 		targets[i] = exec.Target{HostName: m.HostName, Address: m.Address, NodeID: m.NodeID}
@@ -434,7 +406,7 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 
 	stamp, err := json.Marshal([]any{
 		b.Env, b.ID, b.Run, b.Revision, b.CommandBinding,
-		cmd.ID, cmd.CommandName, cmd.TemplateID, cmd.TemplateVersion, cmd.ScriptID, cmd.TimeoutSeconds, cmd.ExecUser,
+		cmd.ID, cmd.CommandName, b.Config.TemplateID, b.Config.TemplateVersion, cmd.ScriptID, cmd.TimeoutSeconds, cmd.ExecUser,
 		cmd.ParamMappings, resolvedParams, job, targetProofs,
 	})
 	if err != nil {

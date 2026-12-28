@@ -146,6 +146,7 @@ func TestBoundStackDriftPostgres(t *testing.T) {
 	}{
 		{"access", `UPDATE iam_memberships SET level='read'`, 403},
 		{"target", `UPDATE node_agents SET address='192.0.2.31' WHERE id='node-1'`, 409},
+		{"replaced-agent", `UPDATE node_agents SET token_hash='new-agent' WHERE id='node-2'`, 409},
 		{"registration", `UPDATE ops_scripts SET registry_revision=8`, 409},
 		{"config", `UPDATE deploy_template_stack_checks SET name='new' WHERE id='tcp'`, 409},
 	} {

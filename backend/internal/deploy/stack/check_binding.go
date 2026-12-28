@@ -99,16 +99,8 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, lock bool) (*OpsBindin
 		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.Env); err != nil {
 			return nil, err
 		}
-		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_checks
-               WHERE environment_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.Env, template, version); err != nil {
-			return nil, err
-		}
-		if _, err = tx.ExecContext(ctx, `SELECT id FROM deploy_template_stack_commands
-               WHERE environment_id=$1 AND template_id=$2 AND template_version=$3 ORDER BY id FOR SHARE`, s.Env, template, version); err != nil {
-			return nil, err
-		}
 	}
-	b.Config, err = GetTemplateStackOpsTx(ctx, tx, s.Env, template, version)
+	b.Config, err = readTemplateStackOps(ctx, tx, s.Env, template, version, lock)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +212,7 @@ func (b *OpsBinding) runMembers(ctx context.Context, tx *sql.Tx, tpl, v, creator
 			return nil, nil
 		}
 		for i, m := range found {
-			if m.HostName != names[i] || m.HostName == "" || i > 0 && names[i] == names[i-1] || m.NodeID == "" || m.Address == "" ||
+			if m.MemberID == "" || m.HostName != names[i] || m.HostName == "" || i > 0 && names[i] == names[i-1] || m.NodeID == "" || m.Address == "" ||
 				members != nil && (m.NodeID != members[i].NodeID || m.HostName != members[i].HostName) {
 				return nil, nil
 			}

@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
@@ -710,6 +712,30 @@ VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8')
 	var parsed agentproto.OperationResult
 	if err := json.Unmarshal(storedReceipt, &parsed); err != nil || !parsed.Success || parsed.ExitCode == nil || *parsed.ExitCode != 0 {
 		t.Fatalf("expected confirmed success: %s", storedReceipt)
+	}
+}
+
+func TestStackCommandLocksSelectionPostgres(t *testing.T) {
+	f := commandFixture(t, 60)
+	dispatch := f.svc.DispatchStackTargets
+	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, job, script string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
+		for _, query := range []string{
+			"SELECT id FROM deploy_template_stack_commands WHERE id='cmd-1' FOR UPDATE NOWAIT",
+			"SELECT id FROM ops_scripts WHERE id='script-demo' FOR UPDATE NOWAIT",
+		} {
+			var id string
+			err := f.db.QueryRowContext(ctx, query).Scan(&id)
+			var pg *pq.Error
+			if !errors.As(err, &pg) || pg.Code != "55P03" {
+				t.Fatalf("expected locked row during handoff, got %q %v", id, err)
+			}
+		}
+		return dispatch(ctx, tx, env, job, script, hosts, work)
+	}
+	binding := f.read(t, newURL)["commandBinding"]
+	f.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, binding), 200)
+	if f.calls.Load() != 1 {
+		t.Fatal("missing handoff")
 	}
 }
 

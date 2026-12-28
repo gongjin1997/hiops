@@ -157,7 +157,7 @@ func (b *OpsBinding) prepare(ctx context.Context, tx *sql.Tx) (string, error) {
 }
 
 func checkDefinition(chk contract.StackOpsCheck) observe.CheckDefinition {
-	return observe.CheckDefinition{ID: chk.ID, ScopeType: observe.ScopeStack, ScopeID: chk.TemplateID, Name: chk.Name, CheckType: chk.CheckType,
+	return observe.CheckDefinition{ID: chk.ID, ScopeType: observe.ScopeStack, Name: chk.Name, CheckType: chk.CheckType,
 		Executor: observe.ExecutorNode, Config: chk.Config, TimeoutSeconds: chk.TimeoutSeconds, Attempts: 1, IntervalSeconds: 1, PassThresholdPercent: 100, Status: observe.CheckStatusActive}
 }
 
@@ -171,9 +171,9 @@ func ActiveCheck(ctx context.Context) *OpsBinding {
 	return b
 }
 
-// ValidateDispatch runs under the dispatch transaction's project lock,
+// validateDispatch runs under the dispatch transaction's project lock,
 // before any node work. Verify resolved identities, never just host labels.
-func (b *OpsBinding) ValidateDispatch(ctx context.Context, tx *sql.Tx, project, actor, stackID string, targets []exec.Target) error {
+func (b *OpsBinding) validateDispatch(ctx context.Context, tx *sql.Tx, project, actor, stackID string, targets []exec.Target) error {
 	if b.Env != project || b.Actor != actor || b.ID != stackID || len(targets) != len(b.Members) {
 		return ErrCheckUnbound
 	}
@@ -199,11 +199,6 @@ func (b *OpsBinding) ValidateDispatch(ctx context.Context, tx *sql.Tx, project, 
 		if t.HostID != m.NodeID || t.HostName != m.HostName || t.Address != m.Address {
 			return ErrCheckUnbound
 		}
-		var id string
-		if err = tx.QueryRowContext(ctx, `SELECT id FROM node_agents WHERE environment_id=$1 AND id=$2 AND name=$3 AND address=$4
-          AND disabled_at IS NULL AND retired_at IS NULL FOR SHARE`, b.Env, m.NodeID, m.HostName, m.Address).Scan(&id); err != nil {
-			return ErrCheckUnbound
-		}
 	}
 	return nil
 }
@@ -214,7 +209,7 @@ func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, a
 	if def.ScopeType != observe.ScopeStack || def.EnvID != project || def.ScopeID != stackID || def.Attempts != 1 {
 		return ErrCheckChanged
 	}
-	if err := b.ValidateDispatch(ctx, tx, project, actor, stackID, targets); err != nil {
+	if err := b.validateDispatch(ctx, tx, project, actor, stackID, targets); err != nil {
 		return err
 	}
 	matched := false
@@ -230,8 +225,7 @@ func (b *OpsBinding) PrepareDispatch(ctx context.Context, tx *sql.Tx, project, a
 	if !matched {
 		return ErrCheckChanged
 	}
-	// Pin the agent of every proven node. Losing it cannot silently change the
-	// target to a different node.
+	// ResolveTargetsTx 一次锁定全部节点，再逐一核对部署回执中的节点编号。
 	resolved, err := exec.ResolveTargetsTx(ctx, tx, project, targets)
 	if err != nil || len(resolved) != len(b.Members) {
 		return ErrCheckUnbound
