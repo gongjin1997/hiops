@@ -1466,16 +1466,13 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		for _, st := range run.Steps {
 			stepIDBySvc[st.Name] = st.ID
 		}
-		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
- VALUES($1,$2,$1,'d4-prod','deploy','running',$3)`, projID, envID, run.ID); err != nil {
-			t.Fatal(err)
-		}
+		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
+ VALUES($1,$2,$1,'d4-prod','deploy','running',$3)`, projID, envID, run.ID)
+		bindReceiptSnapshot(t, h.DB, projID)
 		for _, it := range items {
-			if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
+			planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')`,
-				it.ID, projID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Tier, run.ID, stepIDBySvc[it.ServiceName]); err != nil {
-				t.Fatal(err)
-			}
+				it.ID, projID, envID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Tier, run.ID, stepIDBySvc[it.ServiceName])
 		}
 		for pass := 1; pass <= 20; pass++ {
 			probe.mu.Lock()
