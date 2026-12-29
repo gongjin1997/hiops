@@ -94,6 +94,8 @@ export function resolveColumns<T>(
   prefs: TablePrefs,
   /** 表格宽度；0 是量不到（测试环境），按够宽处理 */
   width = 0,
+  /** 勾选、展开和首末列留白占去的宽度，flex 是没写宽度的列至少多宽 */
+  { extra = 0, flex = 0 } = {},
 ): ResolvedColumns<T> {
   const first = columns[0]
   const pinned = new Set<string>()
@@ -120,10 +122,26 @@ export function resolveColumns<T>(
     ...order.map((k) => byKey.get(k) as Column<T>),
     ...columns.filter(isActionColumn),
   ]
-  const isVisible = (key: string) => {
-    if (!adjustable(key)) return true
-    const c = columns.find((x) => x.key === key)
-    return prefs.columns?.[key] ?? (!c?.defaultHidden && !(width && width < (c?.showFrom ?? 0)))
+  const hidden = new Set(
+    columns
+      .filter((c) => c.defaultHidden || (width && width < (c.showFrom ?? 0)))
+      .map((c) => c.key),
+  )
+  const isVisible = (key: string) => !adjustable(key) || (prefs.columns?.[key] ?? !hidden.has(key))
+  // 到了 showFrom 还是放不下时，要求最宽的先收起，表格不为几像素横着滚；用户自己打开的列不动
+  if (width) {
+    let total = columns.reduce(
+      (sum, c) => (isVisible(c.key) ? sum + (c.width ?? flex) : sum),
+      extra,
+    )
+    const spare = columns
+      .filter((c) => c.showFrom && isVisible(c.key) && prefs.columns?.[c.key] === undefined)
+      .sort((a, b) => (b.showFrom ?? 0) - (a.showFrom ?? 0))
+    for (const c of spare) {
+      if (total <= width) break
+      hidden.add(c.key)
+      total -= c.width ?? flex
+    }
   }
   return { ordered, visible: ordered.filter((c) => isVisible(c.key)), adjustable, isVisible }
 }

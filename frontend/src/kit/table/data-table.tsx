@@ -197,10 +197,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const density = prefs.density ?? defaultDensity
   const wrap = React.useRef<HTMLDivElement>(null)
   const width = useElementWidth(wrap)
-  const resolved = React.useMemo(
-    () => resolveColumns(columns, prefs, width),
-    [columns, prefs, width],
-  )
   const phone = usePhone()
   const parentHeight = usePanelHeight()
   const inset = variant === 'inset'
@@ -217,6 +213,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const { flat, open, toggle } = useExpansion(rows, rowKey, expansion)
   const selectable = !!selection && !firstLoad
   const detail = !!expansion?.render
+  const extraWidth = (selectable ? SELECT_WIDTH + (inset ? 0 : 8) : 0) + (detail ? EXPAND_WIDTH : 0)
+  const resolved = React.useMemo(
+    () =>
+      resolveColumns(columns, prefs, width, {
+        extra: extraWidth + (inset ? 0 : extraWidth ? 8 : 16),
+        flex: flexMinWidth,
+      }),
+    [columns, prefs, width, extraWidth, inset, flexMinWidth],
+  )
   const visible = resolved.visible
   const edges = useScrollEdges(wrap)
 
@@ -242,7 +247,6 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     : []
   const allOn = free.length > 0 && free.every((k) => selected.includes(k))
   const pad = inset ? 'px-3' : 'px-3 first:pl-5 last:pr-5'
-  const extraWidth = (selectable ? SELECT_WIDTH + (inset ? 0 : 8) : 0) + (detail ? EXPAND_WIDTH : 0)
   // 首末列外侧多留 8，先算进列宽再分余量，加起来才不会超过表格
   const widths = columnWidths(
     visible.map((c, i) => {
