@@ -329,6 +329,7 @@ export const delivery = {
       node_maintenance: '主机维护',
       port_check: '端口',
       connectivity_db: '数据库连通',
+      database_registration: '数据库登记',
       connectivity_store: '对象存储连通',
       params_valid: '参数',
       certificate_expiry: '证书',
