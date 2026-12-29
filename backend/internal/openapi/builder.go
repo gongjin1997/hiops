@@ -20,7 +20,6 @@ type Document struct {
 	Paths      map[string]map[string]any `json:"paths"`
 	Components Components                `json:"components"`
 	Security   []map[string][]string     `json:"security,omitempty"`
-	Extensions map[string]any            `json:"-"`
 
 	// Retain declarations supplied only by Build fragments so validation
 	// can detect a missing operation or body. Never serialize this index.
@@ -64,10 +63,6 @@ type OperationOverride struct {
 	AdditionalSuccess []string
 	ResponseHeaders   map[string]any
 	ErrorStatuses     map[string]string
-
-	// RequestBodyOptional allows omission of a declared body. It neither
-	// creates a request schema nor changes required properties within it.
-	RequestBodyOptional bool
 }
 
 // Fragment contributes domain-level component schemas and route operation overrides
@@ -328,7 +323,7 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			op["security"] = []map[string][]string{}
 		}
 		if !spec.NoRequestBody && usesRequestBody(methodLower, spec.Request != nil || strings.TrimSpace(ov.RequestSchema) != "") {
-			body := bodySpec{op: op, request: spec.Request, override: ov.RequestSchema, optional: spec.RequestOptional || ov.RequestBodyOptional, media: requestMedia(spec), additional: spec.AdditionalMediaTypes}
+			body := bodySpec{op: op, request: spec.Request, override: ov.RequestSchema, optional: spec.RequestOptional, media: requestMedia(spec), additional: spec.AdditionalMediaTypes}
 			if methodLower == "delete" {
 				// A DELETE may sort before an existing POST that uses the same
 				// request. Resolve these last to keep existing component names stable.

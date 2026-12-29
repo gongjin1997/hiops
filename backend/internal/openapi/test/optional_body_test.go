@@ -23,12 +23,12 @@ func TestExplicitOptionalRequestBody(t *testing.T) {
 	// if an optional payload is provided, its field constraints still apply.
 	specs := []httpx.RouteSpec{
 		{Method: "POST", Pattern: "/sample/default", Summary: "默认正文", Request: omitBodyFields{}},
-		{Method: "PUT", Pattern: "/sample/update", Summary: "可选正文", Request: requiredBodyFields{}},
-		{Method: "PATCH", Pattern: "/sample/patch", Summary: "显式覆盖", Request: omitBodyFields{}},
+		{Method: "PUT", Pattern: "/sample/update", RequestOptional: true, Summary: "可选正文", Request: requiredBodyFields{}},
+		{Method: "PATCH", Pattern: "/sample/patch", RequestOptional: true, Summary: "显式覆盖", Request: omitBodyFields{}},
 		{Method: "DELETE", Pattern: "/sample/remove", Summary: "删除记录", Request: requiredBodyFields{}},
-		{Method: "DELETE", Pattern: "/sample/by-ref", Summary: "撤销登记"},
-		{Method: "DELETE", Pattern: "/sample/no-body"},
-		{Method: "GET", Pattern: "/sample/read"},
+		{Method: "DELETE", Pattern: "/sample/by-ref", RequestOptional: true, Summary: "撤销登记"},
+		{Method: "DELETE", Pattern: "/sample/no-body", RequestOptional: true},
+		{Method: "GET", Pattern: "/sample/read", RequestOptional: true},
 	}
 	fragment := openapi.Fragment{
 		Schemas: map[string]any{"CustomInput": map[string]any{
@@ -36,11 +36,8 @@ func TestExplicitOptionalRequestBody(t *testing.T) {
 			"properties": map[string]any{"revision": map[string]any{"type": "integer", "title": "当前修订号"}},
 		}},
 		Operations: map[string]openapi.OperationOverride{
-			"PUT /sample/update":     {RequestBodyOptional: true},
-			"PATCH /sample/patch":    {RequestBodyOptional: true, RequestSchema: "CustomInput"},
-			"DELETE /sample/by-ref":  {RequestBodyOptional: true, RequestSchema: "CustomInput"},
-			"DELETE /sample/no-body": {RequestBodyOptional: true},
-			"GET /sample/read":       {RequestBodyOptional: true},
+			"PATCH /sample/patch":   {RequestSchema: "CustomInput"},
+			"DELETE /sample/by-ref": {RequestSchema: "CustomInput"},
 		},
 	}
 	doc := openapi.Build(specs, fragment)
@@ -80,10 +77,10 @@ func TestExplicitOptionalRequestBody(t *testing.T) {
 }
 
 func TestOptionalRequestBodyStillValidatesFields(t *testing.T) {
-	specs := []httpx.RouteSpec{{Method: "POST", Pattern: "/sample/optional", Summary: "可选说明", Request: struct {
+	specs := []httpx.RouteSpec{{Method: "POST", Pattern: "/sample/optional", RequestOptional: true, Summary: "可选说明", Request: struct {
 		Reason string `json:"reason,omitempty"`
 	}{}}}
-	doc := openapi.Build(specs, openapi.Fragment{Operations: map[string]openapi.OperationOverride{"POST /sample/optional": {RequestBodyOptional: true}}})
+	doc := openapi.Build(specs)
 	op := doc.Paths[specs[0].Pattern]["post"].(map[string]any)
 	if op["requestBody"].(map[string]any)["required"] != false {
 		t.Fatal("body not optional")

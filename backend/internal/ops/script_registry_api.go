@@ -25,17 +25,10 @@ type OpsScriptPrecheckRequest struct {
 }
 
 func init() {
-	schemas := map[string]any{}
-	openapi.ReflectSchema(OpsScriptMutationRequest{}, schemas)
-	openapi.ReflectSchema(OpsScriptRevokeRequest{}, schemas)
-	const base = "/environments/{environment}/ops/scripts"
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "ops_script_registry_v1",
-		Schemas: schemas,
+		Name: "ops_script_registry_v1",
 		Operations: map[string]openapi.OperationOverride{
-			"POST " + base:                                {RequestSchema: "OpsScriptMutationRequest", SuccessStatus: "201"},
-			"PUT " + base + "/{scriptId}":                 {RequestSchema: "OpsScriptMutationRequest"},
-			"POST " + base + "/{scriptId}/actions/revoke": {RequestSchema: "OpsScriptRevokeRequest", RequestBodyOptional: true},
+			"POST /environments/{environment}/ops/scripts": {SuccessStatus: "201"},
 		},
 	})
 }
@@ -62,7 +55,7 @@ func (a ScriptRegistryAPI) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "新建并登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "查询脚本详情"}, a.getOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/ops/scripts/{scriptId}", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "更新并重新登记脚本", Request: OpsScriptMutationRequest{}}, a.saveOpsScript)
-	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}}, a.revokeOpsScript)
+	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke", Response: ScriptRecord{}, Permission: perm.PermOpsScriptWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "撤销已登记脚本", Request: OpsScriptRevokeRequest{}, RequestOptional: true}, a.revokeOpsScript)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/precheck", Response: ScriptPrecheckResult{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "预检目标主机脚本同步状态", Request: OpsScriptPrecheckRequest{}}, a.precheckOpsScript)
 	reg(httpx.RouteSpec{NoRequestBody: true, Method: http.MethodPost, Pattern: "/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key", Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "ops", Summary: "轮换节点脚本签名密钥"}, a.rotateNodeScriptSigningKey)
 }
