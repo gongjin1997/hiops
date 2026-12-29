@@ -7,6 +7,8 @@ package workflow
 import (
 	"encoding/json"
 	"time"
+
+	"hiops/internal/delivery/site"
 )
 
 const (
@@ -287,24 +289,24 @@ type ProjectEvent struct {
 
 // AcceptanceSnapshot is the immutable JSON content sealed inside delivery_acceptance_reports.
 type AcceptanceSnapshot struct {
-	ProjectID        string               `json:"projectId" label:"工程编号"`
-	ProjectName      string               `json:"projectName" label:"工程名称"`
-	EnvID            string               `json:"envId" label:"环境编号"`
-	Product          string               `json:"product" label:"产品名称"`
-	Scenario         string               `json:"scenario" label:"交付场景"`
-	ScenarioLabel    string               `json:"scenarioLabel" label:"场景名称"`
-	VersionID        string               `json:"versionId" label:"版本编号"`
-	Version          string               `json:"version" label:"版本号"`
-	ManifestDigest   string               `json:"manifestDigest" label:"清单摘要"`
-	PlanDigest       string               `json:"planDigest" label:"计划摘要"`
-	Items            []PlanItem           `json:"items" label:"计划项列表"`
-	Waivers          []StepWaiver         `json:"waivers" label:"豁免记录"`
-	RedactedParams   []RedactedParamEntry `json:"redactedParams" label:"脱敏参数列表"`
-	Artifacts        []ReportArtifact     `json:"artifacts" label:"制品摘要列表"`
-	RollbackVersions []RollbackVersion    `json:"rollbackVersions,omitempty" label:"实际回滚版本"`
-	Executor         string               `json:"executor" label:"执行人"`
-	AcceptedBy       string               `json:"acceptedBy" label:"验收人"`
-	AcceptedAt       time.Time            `json:"acceptedAt" label:"验收时间"`
+	ProjectID        string                    `json:"projectId" label:"工程编号"`
+	ProjectName      string                    `json:"projectName" label:"工程名称"`
+	EnvID            string                    `json:"envId" label:"环境编号"`
+	Product          string                    `json:"product" label:"产品名称"`
+	Scenario         string                    `json:"scenario" label:"交付场景"`
+	ScenarioLabel    string                    `json:"scenarioLabel" label:"场景名称"`
+	VersionID        string                    `json:"versionId" label:"版本编号"`
+	Version          string                    `json:"version" label:"版本号"`
+	ManifestDigest   string                    `json:"manifestDigest" label:"清单摘要"`
+	PlanDigest       string                    `json:"planDigest" label:"计划摘要"`
+	Items            []PlanItem                `json:"items" label:"计划项列表"`
+	Waivers          []StepWaiver              `json:"waivers" label:"豁免记录"`
+	RedactedParams   []site.RedactedParamEntry `json:"redactedParams" label:"脱敏参数列表"`
+	Artifacts        []ReportArtifact          `json:"artifacts" label:"制品摘要列表"`
+	RollbackVersions []RollbackVersion         `json:"rollbackVersions,omitempty" label:"实际回滚版本"`
+	Executor         string                    `json:"executor" label:"执行人"`
+	AcceptedBy       string                    `json:"acceptedBy" label:"验收人"`
+	AcceptedAt       time.Time                 `json:"acceptedAt" label:"验收时间"`
 }
 
 // RollbackVersion links a delivered version to successful instances in snapshot.items.
@@ -319,16 +321,6 @@ type RollbackVersion struct {
 type RollbackArtifact struct {
 	ArtifactID string `json:"artifactId"`
 	ReportArtifact
-}
-
-// RedactedParamEntry captures a parameter snapshot entry with secrets redacted as "已设置".
-type RedactedParamEntry struct {
-	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的默认值所属版本编号"`
-	Scope       string `json:"scope" label:"作用域"`
-	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
-	Key         string `json:"key" label:"参数名"`
-	Value       string `json:"value" label:"参数值"`
-	Sensitive   bool   `json:"sensitive" label:"是否敏感"`
 }
 
 // ReportArtifact records one delivered artifact digest in the immutable acceptance report.

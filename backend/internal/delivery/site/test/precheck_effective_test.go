@@ -34,7 +34,7 @@ func TestPrecheckEffectiveParameterDigestPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frozen, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, "fallback", []string{"v1", "v2"}, nil)
+	frozen, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, "fallback", []string{"v1", "v2"})
 	source := frozen.SourceDigest
 	tx.Rollback()
 	if err != nil || source == "" {

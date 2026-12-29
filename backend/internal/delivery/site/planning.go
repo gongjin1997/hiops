@@ -253,14 +253,14 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	return view, nil
 }
 
-// ParamSnapshotEntry describes one redacted parameter entry captured in a delivery parameter snapshot (B05).
-type ParamSnapshotEntry struct {
-	VersionID   string `json:"versionId,omitempty"`
-	Scope       string `json:"scope"`
-	ServiceName string `json:"serviceName,omitempty"`
-	Key         string `json:"key"`
-	Value       string `json:"value"`
-	Sensitive   bool   `json:"sensitive"`
+// RedactedParamEntry captures a parameter snapshot entry with secrets redacted as "已设置".
+type RedactedParamEntry struct {
+	VersionID   string `json:"versionId,omitempty" label:"仅该版本生效的默认值所属版本编号"`
+	Scope       string `json:"scope" label:"作用域"`
+	ServiceName string `json:"serviceName,omitempty" label:"服务名称"`
+	Key         string `json:"key" label:"参数名"`
+	Value       string `json:"value" label:"参数值"`
+	Sensitive   bool   `json:"sensitive" label:"是否敏感"`
 }
 
 // 规划页可以提示重填。下发、快照和预检必须拒绝读取失败的参数。
@@ -289,7 +289,7 @@ func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, produ
 	return rows.Err()
 }
 
-func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, display *[]ParamSnapshotEntry) (map[string]string, error) {
+func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, display *[]RedactedParamEntry) (map[string]string, error) {
 	values := map[string]string{}
 	err := s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
 		if problem != nil {
@@ -300,7 +300,7 @@ func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, pr
 			if p.Sensitive {
 				value = "已设置"
 			}
-			*display = append(*display, ParamSnapshotEntry{Scope: p.Scope, ServiceName: p.Service, Key: p.Key, Value: value, Sensitive: p.Sensitive})
+			*display = append(*display, RedactedParamEntry{Scope: p.Scope, ServiceName: p.Service, Key: p.Key, Value: value, Sensitive: p.Sensitive})
 		}
 		return nil
 	})

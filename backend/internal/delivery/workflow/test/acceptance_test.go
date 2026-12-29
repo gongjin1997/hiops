@@ -217,9 +217,9 @@ func TestDeliveryAcceptanceParametersPostgres(t *testing.T) {
 	}
 }
 
-func TestDeliveryAcceptanceLegacyProtectionPostgres(t *testing.T) {
+func TestDeliveryAcceptanceVersionProtectionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	id, path := readyAcceptance(t, h, "旧快照字段分类")
+	id, path := readyAcceptance(t, h, "验收参数按计划版本编号脱敏")
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status) VALUES
  ('target','sample','2.0',repeat('2',64),'ready'),
  ('alternate','sample','1.0',repeat('1',64),'ready'),
@@ -238,12 +238,15 @@ func TestDeliveryAcceptanceLegacyProtectionPostgres(t *testing.T) {
  {"scope":"service","serviceName":"web","key":"LOCAL","value":"prior"},
  {"scope":"environment","key":"LOCAL","value":"env"},
  {"scope":"environment","key":"VISIBLE","value":"visible"}]')`, id)
+	// 仅有标签无法准确选择保护规则。补齐计划项编号后再验收。
+	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, http.StatusUnprocessableEntity, nil)
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET to_version_id='alternate' WHERE id=$1`, id)
 	var report workflow.AcceptanceReport
 	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)
 	got := report.Snapshot.RedactedParams
 	if len(got) != 4 || !got[0].Sensitive || got[0].Value != "已设置" || !got[1].Sensitive || got[1].Value != "已设置" ||
 		got[2].Sensitive || got[2].Value != "env" || got[3].Sensitive || got[3].Value != "visible" {
-		t.Error("acceptance must use the target ID and planned version labels within the same product")
+		t.Error("acceptance must use the target and planned version IDs within the same product")
 	}
 }
 

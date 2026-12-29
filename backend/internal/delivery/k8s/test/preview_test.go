@@ -330,7 +330,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	}
 	// The same name can have two defaults in a rollback. Only the
 	// selected version may be used. A missing display entry stays masked.
-	entries := []site.ParamSnapshotEntry{
+	entries := []site.RedactedParamEntry{
 		{VersionID: "v1", Scope: "service", ServiceName: "local", Key: "BANNER", Value: "service-value"},
 		{VersionID: "v2", Scope: "service", ServiceName: "local", Key: "BANNER", Value: "other-default"},
 	}
@@ -372,10 +372,10 @@ func TestManifestPreviewPostgres(t *testing.T) {
  (id,version_id,scope,service_name,param_key,param_type) VALUES ('protected','v1','service','local','BANNER','secret')`); err != nil {
 		t.Fatal(err)
 	}
-	saved := site.ParamSnapshotEntry{Scope: "service", ServiceName: "local", Key: "BANNER", Value: "service-value"}
-	saveSnapshot("old-preview", map[string]string{saved.SnapshotKey(): saved.Value}, []site.ParamSnapshotEntry{saved})
+	saved := site.RedactedParamEntry{Scope: "service", ServiceName: "local", Key: "BANNER", Value: "service-value"}
+	saveSnapshot("old-preview", map[string]string{saved.SnapshotKey(): saved.Value}, []site.RedactedParamEntry{saved})
 	// Today's defaults must not silently supply keys absent from an older run.
-	saveSnapshot("old-empty", nil, []site.ParamSnapshotEntry{})
+	saveSnapshot("old-empty", nil, []site.RedactedParamEntry{})
 	for _, cause := range []string{"empty-digest", "wrong-digest", "unsealed", "missing-metadata"} {
 		ref := "unavailable-" + cause
 		saveSnapshot(ref, values, entries)

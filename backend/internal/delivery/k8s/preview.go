@@ -261,13 +261,13 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 // the owning project, mirroring the B05 keyring owner and scope precedence.
 func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, versionID, ref string) (map[string]string, map[string]string, error) {
 	var values map[string]string
-	var entries []site.ParamSnapshotEntry
+	var entries []site.RedactedParamEntry
 	if ref == "" || ref == "current" {
 		if a.SiteService == nil {
 			return nil, nil, errors.New("现场参数服务不可用")
 		}
 		// previewInputs already checked the product and ready version in this transaction.
-		frozen, err := a.SiteService.FreezeParametersTx(ctx, tx, env, product, []string{versionID}, nil)
+		frozen, err := a.SiteService.FreezeParametersTx(ctx, tx, env, product, []string{versionID})
 		if err != nil {
 			return nil, nil, err
 		}
@@ -288,11 +288,11 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		if err != nil || json.Unmarshal(redacted, &entries) != nil || entries == nil {
 			return nil, nil, previewError("paramsRef", "参数快照不可用，请重新选择")
 		}
-		if err := site.MaskSnapshotParamsTx(ctx, tx, product, []string{versionID}, nil, entries); err != nil {
+		if err := site.MaskSnapshotParamsTx(ctx, tx, product, []string{versionID}, entries); err != nil {
 			return nil, nil, err
 		}
 	}
-	// Treat missing sensitivity metadata in historical snapshots as sensitive.
+	// Only a matching public entry can be shown in a preview.
 	masked := make(map[string]string, len(values))
 	for key := range values {
 		masked[key] = secretMask

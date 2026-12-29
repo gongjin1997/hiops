@@ -8,10 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"slices"
 	"strings"
-
-	"hiops/internal/delivery/version"
 )
 
 // 参数的作用域和值都允许包含业务文本。使用快照自身的 JSON，
@@ -71,7 +68,7 @@ func OpenSnapshotValues(credKey, id, encoded, digest string) (map[string]string,
 // before persistence. Only Entries belongs in reports.
 type FrozenParameters struct {
 	Plain        map[string]string `json:"-"`
-	Entries      []ParamSnapshotEntry
+	Entries      []RedactedParamEntry
 	SourceDigest string
 }
 
@@ -84,7 +81,7 @@ func versionPrefix(id string) string {
 	return "version|" + base64.RawURLEncoding.EncodeToString([]byte(id)) + "|"
 }
 
-func (p ParamSnapshotEntry) SnapshotKey() string {
+func (p RedactedParamEntry) SnapshotKey() string {
 	return versionPrefix(p.VersionID) + paramLookupKey(p.Scope, p.ServiceName, p.Key)
 }
 
@@ -115,45 +112,15 @@ func ParamsForService(plain map[string]string, versionID, service string) map[st
 
 // Resolve new runs and previews from the same site values and version
 // defaults. Never consult current defaults when opening a previous run.
-func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids, labels []string) (FrozenParameters, error) {
-	entries := []ParamSnapshotEntry{}
+func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids []string) (FrozenParameters, error) {
+	entries := []RedactedParamEntry{}
 	plain, err := s.loadPlainParamMapTx(ctx, tx, envID, product, &entries)
 	if err != nil {
 		return FrozenParameters{}, err
 	}
-	defs, err := snapshotDefinitionsTx(ctx, tx, product, ids, labels, true)
-	if err != nil {
+	frozen := FrozenParameters{Plain: plain, Entries: entries, SourceDigest: computeParamDigest(plain)}
+	if err := frozen.applyDefinitions(ctx, tx, product, ids); err != nil {
 		return FrozenParameters{}, err
 	}
-	source := computeParamDigest(plain)
-	if len(ids) == 1 && len(labels) == 0 {
-		plain, entries = ResolveParamSnapshot(plain, entries, defs[ids[0]])
-	} else {
-		entries = freezeVersionDefaults(plain, entries, defs)
-	}
-	return FrozenParameters{Plain: plain, Entries: entries, SourceDigest: source}, nil
-}
-
-func freezeVersionDefaults(plain map[string]string, entries []ParamSnapshotEntry, defs map[string][]version.ParamDefinition) []ParamSnapshotEntry {
-	ids := make([]string, 0, len(defs))
-	for id := range defs {
-		ids = append(ids, id)
-	}
-	slices.Sort(ids)
-	for _, id := range ids {
-		prefix := versionPrefix(id)
-		for _, d := range defs[id] {
-			key := paramLookupKey(d.Scope, d.Service, d.Key)
-			value, used := parameterValue(plain[key], d)
-			if !used {
-				continue
-			}
-			plain[prefix+key] = value
-			entries = append(entries, ParamSnapshotEntry{
-				VersionID: id, Scope: d.Scope, ServiceName: d.Service, Key: d.Key, Value: value,
-			})
-		}
-	}
-	maskSnapshotEntries(entries, defs)
-	return entries
+	return frozen, nil
 }

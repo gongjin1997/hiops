@@ -145,12 +145,12 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	if err := h.DB.QueryRowContext(t.Context(), "SELECT redacted_json FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2", queued.ParamSnapshotID, p.ID).Scan(&metadata); err != nil {
 		t.Fatal(err)
 	}
-	var entries []workflow.RedactedParamEntry
+	var entries []site.RedactedParamEntry
 	if json.Unmarshal(metadata, &entries) != nil || len(entries) != 2 {
 		t.Fatal("wrong frozen entry count")
 	}
 	for _, e := range entries {
-		if !e.Sensitive || e.Value != "已设置" {
+		if e.VersionID != p.TargetVersionID || !e.Sensitive || e.Value != "已设置" {
 			t.Error("a secret default was exposed")
 		}
 	}

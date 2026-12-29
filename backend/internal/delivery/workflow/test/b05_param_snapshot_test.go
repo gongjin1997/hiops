@@ -441,7 +441,8 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	}
 
 	frozen, err := workflow.LoadParamSnapshotByID(ctx, h.DB, h.Server.Workflows.CredentialKey, oldSnapID)
-	if err != nil || frozen.Plain["environment||SITE_TITLE"] != "frozen-site-title" || frozen.Plain["service|auth-svc|PROTECTED_LABEL"] != "frozen-hidden-label" {
+	original := site.ParamsForService(frozen.Plain, v100.ID, "auth-svc")
+	if err != nil || original["SITE_TITLE"] != "frozen-site-title" || original["PROTECTED_LABEL"] != "frozen-hidden-label" {
 		t.Fatal("retry changed original defaults")
 	}
 	if raw, err := json.Marshal(frozen); err != nil || strings.Contains(string(raw), "frozen-hidden-label") {
@@ -475,6 +476,27 @@ func TestSnapshotMultiVersionDefaultsPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
  VALUES('common',$1,$2,'environment','','EXPLICIT','shared')`, h.EnvID, f.project.Product)
+
+	// 单版本快照也只能给对应版本补默认值。现场保存的值由所有版本共用。
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	one, err := h.Server.Sites.FreezeParametersTx(ctx, tx, h.EnvID, f.project.Product, []string{f.versions[0].ID})
+	tx.Rollback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := site.ParamsForService(one.Plain, f.versions[0].ID, "lab")
+	other := site.ParamsForService(one.Plain, f.versions[1].ID, "lab")
+	if own["TITLE"] != "private-"+f.versions[0].Version || other["TITLE"] != "" || other["EXPLICIT"] != "shared" {
+		t.Error("a single-version snapshot must not lend its defaults to another version")
+	}
+	for _, entry := range one.Entries {
+		if entry.Key == "TITLE" && (entry.VersionID != f.versions[0].ID || entry.ServiceName == "lab" && (!entry.Sensitive || entry.Value != "已设置")) {
+			t.Error("default display must identify its version and respect sensitivity")
+		}
+	}
 	f.plan(t, "/plan")
 	f.stageAdmission(t)
 	var started workflow.Project

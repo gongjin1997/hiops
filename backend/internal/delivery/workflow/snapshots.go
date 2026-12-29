@@ -26,16 +26,6 @@ type ParamSnapshot struct {
 	Plain        map[string]string `json:"-"`
 }
 
-func (s *Service) effectiveCredentialKey() string {
-	if strings.TrimSpace(s.CredentialKey) != "" {
-		return strings.TrimSpace(s.CredentialKey)
-	}
-	if s.SiteService != nil && strings.TrimSpace(s.SiteService.CredentialKey) != "" {
-		return strings.TrimSpace(s.SiteService.CredentialKey)
-	}
-	return ""
-}
-
 func paramsUnavailableError(err error) error {
 	// Never echo raw storage, codec or keyring errors into a gate response.
 	msg := "无法加载执行参数或处理参数快照，请检查参数配置和凭据密钥"
@@ -61,7 +51,7 @@ func (s *Service) readFrozenParamsTx(ctx context.Context, tx *sql.Tx, proj Proje
 		proj.ParamSnapshotID, proj.ID).Scan(&enc, &digest); err != nil {
 		return nil, paramsUnavailableError(err)
 	}
-	plain, err := site.OpenSnapshotValues(s.effectiveCredentialKey(), proj.ParamSnapshotID, enc, digest)
+	plain, err := site.OpenSnapshotValues(s.CredentialKey, proj.ParamSnapshotID, enc, digest)
 	if err != nil {
 		return nil, paramsUnavailableError(err)
 	}
@@ -92,61 +82,38 @@ func LoadParamSnapshotByID(ctx context.Context, db *sql.DB, credKey, snapshotID 
 	return snap, nil
 }
 
-func projectParameterVersions(proj Project, items []PlanItem) ([]string, []string) {
-	ids, labels := map[string]bool{}, map[string]bool{}
-	add := func(id, label string) {
-		if id != "" {
-			ids[id] = true
-		} else if label != "" {
-			labels[label] = true
-		}
-	}
-	add(proj.TargetVersionID, proj.TargetVersion)
+// A label alone cannot identify a version's defaults or its masking rules.
+func projectParameterVersions(proj Project, items []PlanItem) ([]string, error) {
+	ids := map[string]bool{proj.TargetVersionID: true}
 	for _, it := range items {
-		add(it.ToVersionID, it.ToVersion)
-	}
-	return slices.Sorted(maps.Keys(ids)), slices.Sorted(maps.Keys(labels))
-}
-
-func projectDisplayParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem, entries []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
-	ids, labels := projectParameterVersions(proj, items)
-	if err := site.MaskSnapshotParamsTx(ctx, tx, proj.Product, ids, labels, entries); err != nil {
-		return nil, paramsUnavailableError(err)
-	}
-	return displayParameters(entries)
-}
-
-func displayParameters(entries []site.ParamSnapshotEntry) ([]RedactedParamEntry, error) {
-	out := make([]RedactedParamEntry, len(entries))
-	for i, entry := range entries {
-		if strings.TrimSpace(entry.Key) == "" {
-			return nil, paramsUnavailableError(errors.New("缺少参数名"))
+		if it.ToVersionID == "" && it.ToVersion != "" && it.Action != ActionSkip {
+			return nil, paramsUnavailableError(errors.New("计划项缺少目标版本编号"))
 		}
-		out[i] = RedactedParamEntry(entry)
+		ids[it.ToVersionID] = true
 	}
-	return out, nil
+	delete(ids, "")
+	return slices.Sorted(maps.Keys(ids)), nil
 }
 
 func (s *Service) createParamSnapshotTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) (ParamSnapshot, error) {
 	if s.SiteService == nil {
 		return ParamSnapshot{}, paramsUnavailableError(errors.New("未挂载现场参数服务"))
 	}
-	ids, labels := projectParameterVersions(proj, items)
-	frozen, err := s.SiteService.FreezeParametersTx(ctx, tx, proj.EnvID, proj.Product, ids, labels)
-	if err != nil {
-		return ParamSnapshot{}, paramsUnavailableError(err)
-	}
-	redacted, err := displayParameters(frozen.Entries)
+	ids, err := projectParameterVersions(proj, items)
 	if err != nil {
 		return ParamSnapshot{}, err
 	}
-	snapID := store.UID()
-	now := time.Now().UTC()
-	valuesEnc, digest, err := site.SealSnapshotValues(s.effectiveCredentialKey(), snapID, frozen.Plain)
+	frozen, err := s.SiteService.FreezeParametersTx(ctx, tx, proj.EnvID, proj.Product, ids)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
-	redJSON, err := json.Marshal(redacted)
+	snapID := store.UID()
+	now := time.Now().UTC()
+	valuesEnc, digest, err := site.SealSnapshotValues(s.CredentialKey, snapID, frozen.Plain)
+	if err != nil {
+		return ParamSnapshot{}, paramsUnavailableError(err)
+	}
+	redJSON, err := json.Marshal(frozen.Entries)
 	if err != nil {
 		return ParamSnapshot{}, paramsUnavailableError(err)
 	}
@@ -172,7 +139,7 @@ func missingExecutionSnapshot(proj Project, items []PlanItem) bool {
 
 // Only the bound snapshot can describe the parameters used for execution.
 // An unexecuted plan (for example, all skipped) has no parameters to report.
-func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) ([]RedactedParamEntry, error) {
+func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) ([]site.RedactedParamEntry, error) {
 	if proj.ParamSnapshotID == "" {
 		if proj.Scenario == ScenarioRollback {
 			return nil, rollbackEvidenceError()
@@ -180,17 +147,24 @@ func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanI
 		if missingExecutionSnapshot(proj, items) {
 			return nil, paramsUnavailableError(sql.ErrNoRows)
 		}
-		return []RedactedParamEntry{}, nil
+		return []site.RedactedParamEntry{}, nil
 	}
 	var raw []byte
 	err := tx.QueryRowContext(ctx, `SELECT redacted_json FROM delivery_v2_param_snapshots
  WHERE id=$1 AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&raw)
-	var params []site.ParamSnapshotEntry
+	var params []site.RedactedParamEntry
 	if err == nil {
 		err = json.Unmarshal(raw, &params)
 	}
 	if err == nil && params != nil {
-		return projectDisplayParamsTx(ctx, tx, proj, items, params)
+		ids, err := projectParameterVersions(proj, items)
+		if err != nil {
+			return nil, err
+		}
+		if err := site.MaskSnapshotParamsTx(ctx, tx, proj.Product, ids, params); err != nil {
+			return nil, paramsUnavailableError(err)
+		}
+		return params, nil
 	}
 	if proj.Scenario == ScenarioRollback {
 		return nil, rollbackEvidenceError()

@@ -3,74 +3,76 @@ package site
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"slices"
+	"strings"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/delivery/version"
 )
 
-// MaskSnapshotParamsTx applies the union of the plan's version declarations
-// to the display copy only. Saved values and older snapshots can predate a
-// change of classification. Some historical plans only have version labels.
-func MaskSnapshotParamsTx(ctx context.Context, tx *sql.Tx, product string, ids, labels []string, entries []ParamSnapshotEntry) error {
+// MaskSnapshotParamsTx updates only display metadata. A version that is
+// no longer ready still protects its own parameters.
+func MaskSnapshotParamsTx(ctx context.Context, tx *sql.Tx, product string, ids []string, entries []RedactedParamEntry) error {
 	if len(entries) == 0 {
 		return nil
 	}
-	defs, err := snapshotDefinitionsTx(ctx, tx, product, ids, labels, false)
+	display := FrozenParameters{Entries: entries}
+	return display.applyDefinitions(ctx, tx, product, ids)
+}
+
+// Only a new snapshot loads defaults, and each default belongs to one
+// version even when the current plan happens to have a single target.
+func (f *FrozenParameters) applyDefinitions(ctx context.Context, tx *sql.Tx, product string, ids []string) error {
+	protected := map[string]bool{}
+	for _, e := range f.Entries {
+		if strings.TrimSpace(e.Key) == "" {
+			return errors.New("缺少参数名")
+		}
+		if e.Sensitive {
+			protected[paramLookupKey(e.Scope, e.ServiceName, e.Key)] = true
+		}
+	}
+	replaced := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT p.version_id,p.scope,p.service_name,p.param_key,p.param_type,p.sensitive,
+ CASE WHEN $3 AND v.status='ready' THEN p.default_value ELSE '' END
+ FROM delivery_version_params p JOIN delivery_product_versions v ON v.id=p.version_id
+ WHERE v.product=$1 AND v.id=ANY($2::text[])
+ ORDER BY p.version_id,p.scope,p.service_name,p.param_key`, product, pq.Array(ids), f.Plain != nil)
 	if err != nil {
 		return err
 	}
-	maskSnapshotEntries(entries, defs)
-	return nil
-}
-
-func snapshotDefinitionsTx(ctx context.Context, tx *sql.Tx, product string, ids, labels []string, includeDefaults bool) (map[string][]version.ParamDefinition, error) {
-	if len(ids) == 0 && len(labels) == 0 {
-		return nil, nil
-	}
-	// Historical declarations still protect the display even when a
-	// version is no longer ready. Read values only when freezing a new run.
-	rows, err := tx.QueryContext(ctx, `SELECT p.version_id,p.scope,p.service_name,p.param_key,p.param_type,p.sensitive,
- CASE WHEN $4 AND v.status='ready' THEN p.default_value ELSE '' END
- FROM delivery_version_params p JOIN delivery_product_versions v ON v.id=p.version_id
- WHERE v.product=$1
- AND (v.id=ANY($2::text[]) OR v.version=ANY($3::text[]))
- ORDER BY p.version_id,p.scope,p.service_name,p.param_key`, product, pq.Array(ids), pq.Array(labels), includeDefaults)
-	if err != nil {
-		return nil, err
-	}
 	defer rows.Close()
-	defs := make(map[string][]version.ParamDefinition)
 	for rows.Next() {
 		var id string
 		var d version.ParamDefinition
 		if err := rows.Scan(&id, &d.Scope, &d.Service, &d.Key, &d.Type, &d.Sensitive, &d.DefaultValue); err != nil {
-			return nil, err
+			return err
 		}
-		defs[id] = append(defs[id], d)
-	}
-	return defs, rows.Err()
-}
-
-func maskSnapshotEntries(entries []ParamSnapshotEntry, defs map[string][]version.ParamDefinition) {
-	protected := make(map[string]bool)
-	for _, params := range defs {
-		for _, d := range params {
-			if d.IsSensitive() {
-				protected[paramLookupKey(d.Scope, d.Service, d.Key)] = true
-			}
+		key := paramLookupKey(d.Scope, d.Service, d.Key)
+		if d.IsSensitive() {
+			protected[key] = true
+		}
+		if value, used := parameterValue(f.Plain[key], d); used {
+			entry := RedactedParamEntry{VersionID: id, Scope: d.Scope, ServiceName: d.Service, Key: d.Key, Value: value}
+			f.Plain[entry.SnapshotKey()] = value
+			f.Entries = append(f.Entries, entry)
+			replaced[key] = true
 		}
 	}
-	for _, p := range entries {
-		if p.Sensitive {
-			protected[paramLookupKey(p.Scope, p.ServiceName, p.Key)] = true
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	f.Entries = slices.DeleteFunc(f.Entries, func(e RedactedParamEntry) bool {
+		return e.VersionID == "" && replaced[e.SnapshotKey()]
+	})
+	for i := range f.Entries {
+		e := &f.Entries[i]
+		if protected[paramLookupKey(e.Scope, e.ServiceName, e.Key)] {
+			e.Sensitive = true
+			e.Value = "已设置"
 		}
 	}
-	for i := range entries {
-		p := &entries[i]
-		if protected[paramLookupKey(p.Scope, p.ServiceName, p.Key)] {
-			p.Sensitive = true
-			p.Value = "已设置"
-		}
-	}
+	return nil
 }
