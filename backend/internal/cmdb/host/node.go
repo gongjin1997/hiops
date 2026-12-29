@@ -16,6 +16,11 @@ import (
 	"hiops/internal/cmdb/region"
 )
 
+const linkAgents = `UPDATE node_agents n SET host_asset_id=h.id FROM cmdb_hosts h
+ WHERE n.environment_id=$1 AND n.host_asset_id='' AND n.retired_at IS NULL AND n.token_hash<>'' AND ($2='' OR n.id=$2) AND ($3::text[] IS NULL OR h.id=ANY($3))
+ AND h.name=n.name AND h.address=n.address AND h.lifecycle<>'retired' AND h.deleted_at IS NULL
+ AND NOT EXISTS(SELECT 1 FROM node_agents o WHERE o.environment_id=$1 AND o.host_asset_id=h.id AND o.retired_at IS NULL)`
+
 // Link 把还没对上主机的节点连到名称和地址都一样的在用主机，一台主机只连一个，之后只认
 // node_agents.host_asset_id。主机登记、改名、恢复，节点接入、上报时调用；node、host 留空是不限。
 // 还没领到凭据的节点不连：它还没有接入。
@@ -23,10 +28,7 @@ func Link(ctx context.Context, tx *sql.Tx, env, node string, hosts ...string) er
 	if node == "" && len(hosts) == 0 {
 		return nil
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE node_agents n SET host_asset_id=h.id FROM cmdb_hosts h
- WHERE n.environment_id=$1 AND n.host_asset_id='' AND n.retired_at IS NULL AND n.token_hash<>'' AND ($2='' OR n.id=$2) AND ($3::text[] IS NULL OR h.id=ANY($3))
- AND h.name=n.name AND h.address=n.address AND h.lifecycle<>'retired' AND h.deleted_at IS NULL
- AND NOT EXISTS(SELECT 1 FROM node_agents o WHERE o.environment_id=$1 AND o.host_asset_id=h.id AND o.retired_at IS NULL)`, env, node, pq.Array(hosts))
+	_, err := tx.ExecContext(ctx, linkAgents, env, node, pq.Array(hosts))
 	return err
 }
 
@@ -64,37 +66,44 @@ func Report(ctx context.Context, tx *sql.Tx, env, node string, in agentproto.Inv
 	}
 	sum := sha256.Sum256(raw)
 	digest := hex.EncodeToString(sum[:])
-	var before string
-	if err = tx.QueryRowContext(ctx, `SELECT host_asset_id FROM node_agents WHERE id=$1`, node).Scan(&before); err != nil {
-		return err
-	}
-	if err = Link(ctx, tx, env, node); err != nil {
-		return err
-	}
+	// 节点行已由上报事务锁住。已关联且摘要相同时，一次查询只更新采集时间。
 	var host string
-	if err = tx.QueryRowContext(ctx, `SELECT host_asset_id FROM node_agents WHERE id=$1`, node).Scan(&host); err != nil {
-		return err
-	}
-	same, err := tx.ExecContext(ctx, `UPDATE node_reports SET observed_at=clock_timestamp() WHERE node_id=$1 AND digest=$2`, node, digest)
+	var same bool
+	err = tx.QueryRowContext(ctx, `WITH agent AS (
+ SELECT id,host_asset_id FROM node_agents WHERE id=$1 AND environment_id=$2
+ ), refreshed AS (
+ UPDATE node_reports r SET observed_at=clock_timestamp() FROM agent a
+ WHERE r.node_id=a.id AND r.digest=$3 RETURNING 1
+ )
+ SELECT host_asset_id, EXISTS(SELECT 1 FROM refreshed) FROM agent`, node, env, digest).Scan(&host, &same)
 	if err != nil {
 		return err
 	}
-	if n, err := same.RowsAffected(); err != nil || n > 0 && host == before {
-		return err
-	}
-	list := func(v any) string {
-		raw, _ := json.Marshal(v)
-		if string(raw) == "null" {
-			return "[]"
+	if host == "" {
+		err = tx.QueryRowContext(ctx, linkAgents+` RETURNING n.host_asset_id`, env, node, nil).Scan(&host)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
 		}
-		return string(raw)
+	} else if same {
+		return nil
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO node_reports(node_id,observed_at,digest,os,arch,cpu_count,memory_bytes,disk_bytes,disks,interfaces,processes,managed_files)
- VALUES($1,clock_timestamp(),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) ON CONFLICT (node_id) DO UPDATE SET observed_at=excluded.observed_at,digest=excluded.digest,
+	if !same {
+		// 直接用计算摘要时的 JSON 读取数组。未上报的列表存为空数组。
+		result, err := tx.ExecContext(ctx, `INSERT INTO node_reports(node_id,observed_at,digest,os,arch,cpu_count,memory_bytes,disk_bytes,disks,interfaces,processes,managed_files)
+ SELECT $1,clock_timestamp(),$2,$3,$4,$5,$6,$7,coalesce(doc->'disks','[]'),coalesce(doc->'interfaces','[]'),
+ coalesce(doc->'processes','[]'),coalesce(doc->'managedFiles','[]') FROM (SELECT $8::jsonb AS doc) snapshot
+ ON CONFLICT (node_id) DO UPDATE SET observed_at=excluded.observed_at,digest=excluded.digest,
  os=excluded.os,arch=excluded.arch,cpu_count=excluded.cpu_count,memory_bytes=excluded.memory_bytes,disk_bytes=excluded.disk_bytes,
  disks=excluded.disks,interfaces=excluded.interfaces,processes=excluded.processes,managed_files=excluded.managed_files`,
-		node, digest, in.OS, in.Arch, in.CPUCount, in.MemoryBytes, in.DiskBytes, list(in.Disks), list(in.Interfaces), list(in.Processes), list(in.ManagedFiles)); err != nil {
-		return err
+			node, digest, in.OS, in.Arch, in.CPUCount, in.MemoryBytes, in.DiskBytes, raw)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return errors.New("节点采集结果未写入")
+		}
 	}
 	if host == "" {
 		return nil

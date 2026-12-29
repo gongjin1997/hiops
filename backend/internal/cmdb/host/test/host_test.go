@@ -271,6 +271,34 @@ func TestHostBatchPostgres(t *testing.T) {
 	}
 }
 
+// 先上报再匹配到主机时，快照没有变化也需要按采集到的网卡归类，但不能重写采集内容。
+func TestReportLinksUnchangedInventoryPostgres(t *testing.T) {
+	s := newSetup(t)
+	id, token := assettest.Node(t, s.ClusterHarness, "orders", "192.0.2.1")
+	report := agentproto.InventorySnapshot{OS: "linux", Arch: "arm64", CPUCount: 2, Interfaces: []agentproto.HostInterface{{Name: "eth0", Addresses: []string{"10.2.0.8"}}}}
+	assettest.Report(t, s.ClusterHarness, id, token, report, http.StatusOK)
+	var node struct{ ID string }
+	s.API(http.MethodPost, s.env+"/cmdb/topology", map[string]any{"name": "订单", "level": "business"}, http.StatusCreated, &node)
+	s.API(http.MethodPost, s.env+"/region-rules", map[string]any{"name": "内网", "enabled": true, "priority": 1, "cidrs": []string{"10.2.0.0/16"}, "topologyNodeId": node.ID}, http.StatusCreated, nil)
+	if _, err := s.EnvDB().Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES ('pending','orders','192.0.2.1','active');
+ CREATE FUNCTION unchanged_report() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'rewritten'; END $$;
+ CREATE TRIGGER unchanged_report BEFORE UPDATE OF digest ON node_reports FOR EACH ROW WHEN (NEW.digest=OLD.digest) EXECUTE FUNCTION unchanged_report()`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		assettest.Report(t, s.ClusterHarness, id, token, report, http.StatusOK)
+	}
+	if v := s.get("pending"); v.NodeID != id || v.TopologyNodeID != node.ID || v.TopologyManual || v.Revision != 2 {
+		t.Fatalf("匹配后未归类或又增加修订：%+v", v)
+	}
+	report.CPUCount = 8
+	report.Interfaces = nil
+	assettest.Report(t, s.ClusterHarness, id, token, report, http.StatusOK)
+	if v := s.get("pending"); v.CPU != 8 || len(v.Interfaces) != 0 || v.Revision != 2 {
+		t.Fatalf("新采集结果没有生效：%+v", v)
+	}
+}
+
 // 主机和节点：同名同地址自动连上，一起退役、一起恢复；名称让给新机器以后不能再恢复；删掉的主机别处都看不到。
 func TestHostNodePostgres(t *testing.T) {
 	s := newSetup(t)
