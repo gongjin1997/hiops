@@ -70,6 +70,7 @@ function mount(n: number, stepKey = 'verify', changes: Partial<PlanItem>[] = [])
     const scope = useProjectScope(project.envId, project.id)
     return (
       <ProjectStepBody
+        prechecks={{ targets: [], missing: [] }}
         scope={scope}
         env={project.envId}
         project={project}

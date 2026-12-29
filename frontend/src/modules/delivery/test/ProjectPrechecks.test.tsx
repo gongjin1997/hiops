@@ -714,7 +714,8 @@ describe('工程命令拒绝与服务端状态', () => {
 
   it('一版预检过期重查遇到 422，不影响另一版，保留服务端门控原因', async () => {
     const data = project()
-    data.stepTree![1].gateReason = '回滚版本 1.1（release-b）：预检结果已超过有效期，请重新预检'
+    data.precheckPassed = { [versionA]: true, [versionB]: false }
+    data.stepTree![1].gateReason = '预检结果已超过有效期，请重新预检'
     const rejected = error(422, '检查未完成', 'VALIDATION_FAILED', {
       violations: [{ message: '本版部署规划已变化' }],
     })

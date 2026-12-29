@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1577,6 +1578,17 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	reject := func(code string, versions ...version.ProductVersion) {
 		t.Helper()
 		step := checkStartGate(t, h, plan.ProjectID, false)
+		var status struct {
+			PrecheckPassed map[string]bool `json:"precheckPassed"`
+		}
+		h.API(http.MethodGet, base+"/delivery/projects/"+plan.ProjectID, nil, http.StatusOK, &status)
+		want := map[string]bool{pv[0].ID: true, pv[1].ID: true}
+		for _, v := range versions {
+			want[v.ID] = false
+		}
+		if !maps.Equal(status.PrecheckPassed, want) {
+			t.Errorf("%s project prechecks=%v want=%v", code, status.PrecheckPassed, want)
+		}
 		var result workflowGateResponse
 		h.API(http.MethodPost, path, map[string]any{}, http.StatusUnprocessableEntity, &result)
 		checkNoStart(t, h, plan.ProjectID)

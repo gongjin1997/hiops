@@ -445,7 +445,7 @@ function ProjectWorkspace({
               env={env}
               project={project}
               stepKey={activeKey}
-              precheckGate={tree.byKey.get('precheck') ?? tree.byKey.get('prepare')}
+              prechecks={checks}
               requestedItem={activeKey === 'deploy_run' ? item : undefined}
               canWrite={canWrite}
               canExec={canExec}

@@ -1,7 +1,7 @@
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { SignoffRequest, StepNode } from '@/api/schema'
+import type { SignoffRequest } from '@/api/schema'
 import { hueOf } from '@/lib/kind'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
@@ -46,7 +46,7 @@ import {
   acceptanceVersion,
   awaitingManualRemoval,
   projectAllows,
-  projectPrechecks,
+  type projectPrechecks,
   projectReadOnly,
   planProgress,
   planRows,
@@ -99,7 +99,7 @@ interface StepBodyProps {
   env: string
   project: DeliveryProject
   stepKey: string
-  precheckGate?: StepNode
+  prechecks: ReturnType<typeof projectPrechecks>
   requestedItem?: string
   canWrite: boolean
   canExec: boolean
@@ -113,7 +113,7 @@ export function ProjectStepBody({
   env,
   project,
   stepKey,
-  precheckGate,
+  prechecks,
   requestedItem,
   canWrite,
   canExec,
@@ -149,7 +149,7 @@ export function ProjectStepBody({
   if (stepKey === 'precheck' || stepKey === 'prepare') {
     return (
       <PrecheckStep
-        precheckGate={precheckGate}
+        prechecks={prechecks}
         scope={scope}
         env={env}
         project={project}
@@ -699,21 +699,19 @@ const rolloutKey = (row: Pick<PlanRow, 'serviceName' | 'action' | 'toVersionId'>
   JSON.stringify([row.serviceName, row.action, row.toVersionId])
 
 function PrecheckStep({
-  precheckGate: gate,
+  prechecks: { targets, missing },
   env,
   project,
   canWrite,
   canExec,
   scope,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'canExec' | 'scope' | 'precheckGate'>) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'canExec' | 'scope' | 'prechecks'>) {
   const readOnly = projectReadOnly(project)
   // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
   const canCheck =
     !scope.blocked &&
     canExec &&
     ['plan', 'replan', 'start', 'retry'].some((action) => projectAllows(project, action))
-  const { targets, missing } = projectPrechecks(project)
-  // latest 只能说明上次的检查情况。有效期和输入变化由工程门控判定，不在浏览器里计算。
   const rows = useMemo(() => planRows(project), [project])
   const unchanged = rows.filter((r) => r.status === 'unchanged').length
   const skipped = rows.filter((r) => r.status === 'skipped').length
@@ -858,12 +856,7 @@ function PrecheckStep({
             projectId={project.id}
             versionId={target.versionId}
             label={D.precheck.versionResults(target.version, index + 1, targets.length)}
-            blocked={
-              !!gate?.gateReason &&
-              !gate.gateSatisfied &&
-              (targets.length === 1 ||
-                gate.gateReason.includes(msg.common.withNote('', target.versionId)))
-            }
+            blocked={project.precheckPassed?.[target.versionId] === false}
             canExec={canCheck && !missing.length}
           />
         ))}

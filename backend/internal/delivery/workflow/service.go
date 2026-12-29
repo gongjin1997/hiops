@@ -380,6 +380,11 @@ func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReaso
 	gate := projectGate{paramsValid: true}
 	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
 		gate = s.projectPrechecks(ctx, nil, proj, proj.PlanItems, true)
+		if proj.Scenario == ScenarioRollback {
+			proj.PrecheckPassed = gate.passed
+		} else if proj.Scenario != ScenarioDialingTest && proj.TargetVersionID != "" {
+			proj.PrecheckPassed = map[string]bool{proj.TargetVersionID: len(gate.issues) == 0}
+		}
 	}
 	var reasons []string
 	for _, v := range gate.issues {

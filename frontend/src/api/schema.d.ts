@@ -2916,6 +2916,7 @@ export interface Project {
   planDigest?: string;
   planFrozen: boolean;
   planItems?: PlanItem[];
+  precheckPassed?: Record<string, boolean>;
   precheckRunId?: string;
   product: string;
   readOnly: boolean;

@@ -118,6 +118,7 @@ type Project struct {
 	StepTree                   []StepNode              `json:"stepTree,omitempty"`
 	PlanItems                  []PlanItem              `json:"planItems,omitempty"`
 	Waivers                    []StepWaiver            `json:"waivers,omitempty"`
+	PrecheckPassed             map[string]bool         `json:"precheckPassed,omitempty" label:"各目标版本当前是否满足部署前检查"`
 	AllowedActions             []string                `json:"allowedActions,omitempty"`
 	AcceptanceReportID         string                  `json:"acceptanceReportId,omitempty"`
 	SuggestedTimeoutSeconds    int                     `json:"suggestedTimeoutSeconds,omitempty"`

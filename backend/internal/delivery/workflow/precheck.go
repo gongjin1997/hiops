@@ -40,6 +40,7 @@ func precheckReadError() []httpx.GateViolation {
 }
 
 type projectGate struct {
+	passed      map[string]bool
 	digest      string
 	issues      []httpx.GateViolation
 	paramsValid bool
@@ -131,7 +132,7 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 	}
 	// The query orders items by sequence. Check the first occurrence of each
 	// pending rollback ID, even if two distinct IDs have the same display name.
-	seen := make(map[string]bool)
+	result.passed = make(map[string]bool, len(scopes))
 	for _, it := range items {
 		if !needsExecution(it) {
 			continue
@@ -143,10 +144,9 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 				Target: it.TargetKey, Message: it.ServiceName + " 缺少有效的回滚目标版本编号，请重新规划"})
 			continue
 		}
-		if seen[id] {
+		if _, checked := result.passed[id]; checked {
 			continue
 		}
-		seen[id] = true
 		prior := len(result.issues)
 		var exists bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM delivery_product_versions WHERE product=$1 AND id=$2 AND version=$3 AND status='ready')`, p.Product, id, it.ToVersion).Scan(&exists); err != nil || !exists {
@@ -155,7 +155,8 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 		} else {
 			check(id, it.ToVersion)
 		}
-		if isolate && len(result.issues) != prior {
+		result.passed[id] = len(result.issues) == prior
+		if isolate && !result.passed[id] {
 			if _, err := tx.ExecContext(ctx, "ROLLBACK TO SAVEPOINT rollback_prechecks"); err != nil {
 				return projectGate{issues: result.issues}
 			}
