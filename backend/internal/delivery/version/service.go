@@ -272,77 +272,9 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 
-	for pos, svc := range manifest.Services {
-		specJSON, _ := json.Marshal(svc.DefaultSpec)
-		if len(svc.DefaultSpec) == 0 {
-			specJSON = []byte("{}")
-		}
-		polJSON, _ := json.Marshal(svc.FailurePolicy)
-		checksJSON, _ := json.Marshal(svc.Checks)
-		if len(svc.Checks) == 0 {
-			checksJSON = []byte("[]")
-		}
-		tplDoc := svc.TemplateDoc
-		if len(tplDoc) == 0 {
-			tplDoc = json.RawMessage("{}")
-		}
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
- id, version_id, service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
- artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
- connection_name, sql_file, sql_rollback_file, sql_version, container_manifest, position
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
-			store.UID(), verID, svc.Name, svc.App, svc.Tier, store.TextList(svc.DependsOn), svc.DeployMode, svc.TemplateRef, tplDoc,
-			store.TextList(svc.ArtifactRefs), svc.DefaultReplicas, specJSON, svc.DeployTimeoutSeconds, polJSON, checksJSON,
-			svc.Connection, svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
-		)); err != nil {
-			return ProductVersion{}, err
-		}
+	if err := manifest.insertRows(ctx, tx, verID, finalDir, versionFiles); err != nil {
+		return ProductVersion{}, err
 	}
-
-	for _, p := range manifest.Parameters {
-		scope := p.Scope
-		if scope != "service" {
-			scope = "environment"
-		}
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_params(
- id, version_id, param_key, scope, service_name, param_type, required, default_value, sensitive, description
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			store.UID(), verID, p.Key, scope, p.Service, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description,
-		)); err != nil {
-			return ProductVersion{}, err
-		}
-	}
-
-	for _, sc := range manifest.Scripts {
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
- id, version_id, script_name, service_name, action, script_type, script_path, content, sha256, params
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			store.UID(), verID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params),
-		)); err != nil {
-			return ProductVersion{}, err
-		}
-	}
-
-	for i, a := range manifest.Artifactory {
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts(
- id, version_id, artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-			store.UID(), verID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, filepath.Join(finalDir, artifactFile(i)), a.Transferred,
-		)); err != nil {
-			return ProductVersion{}, err
-		}
-	}
-
-	for _, vf := range versionFiles {
-		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_files(
- id, version_id, service_name, kind, rel_path, sha256, content
-) VALUES($1,$2,$3,$4,$5,$6,$7)`,
-			vf.ID, verID, vf.ServiceName, vf.Kind, vf.RelPath, vf.SHA256, vf.Content,
-		)); err != nil {
-			return ProductVersion{}, err
-		}
-	}
-
 	if err := tx.QueryRowContext(ctx, `UPDATE delivery_product_versions SET status='ready'
 WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != nil {
 		return ProductVersion{}, err
@@ -407,6 +339,62 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 		}
 	}
 	return imported, nil
+}
+
+// Each non-empty manifest section is one COPY on the publishing transaction.
+// Text and JSON travel as text, so the driver never encodes them as bytea.
+func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir string, files []VersionFile) error {
+	if err := store.CopyRows(ctx, tx, "delivery_version_services", []string{
+		"id", "version_id", "service_name", "app", "tier", "depends_on", "deploy_mode", "template_ref", "template_doc",
+		"artifact_refs", "default_replicas", "default_spec", "deploy_timeout_seconds", "failure_policy", "checks",
+		"connection_name", "sql_file", "sql_rollback_file", "sql_version", "container_manifest", "position",
+	}, m.Services, func(pos int, svc ServiceSpec) []any {
+		if svc.DefaultSpec == nil {
+			svc.DefaultSpec = map[string]string{}
+		}
+		if svc.Checks == nil {
+			svc.Checks = []CheckSpec{}
+		}
+		spec, _ := json.Marshal(svc.DefaultSpec)
+		policy, _ := json.Marshal(svc.FailurePolicy)
+		checks, _ := json.Marshal(svc.Checks)
+		return []any{
+			store.UID(), versionID, svc.Name, svc.App, svc.Tier, store.TextList(svc.DependsOn), svc.DeployMode, svc.TemplateRef, cmp.Or(string(svc.TemplateDoc), "{}"),
+			store.TextList(svc.ArtifactRefs), svc.DefaultReplicas, string(spec), svc.DeployTimeoutSeconds, string(policy), string(checks),
+			svc.Connection, svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
+		}
+	}); err != nil {
+		return err
+	}
+	if err := store.CopyRows(ctx, tx, "delivery_version_params", []string{
+		"id", "version_id", "param_key", "scope", "service_name", "param_type", "required", "default_value", "sensitive", "description",
+	}, m.Parameters, func(_ int, p ParamDefinition) []any {
+		if p.Scope != "service" {
+			p.Scope = "environment"
+		}
+		return []any{store.UID(), versionID, p.Key, p.Scope, p.Service, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description}
+	}); err != nil {
+		return err
+	}
+	if err := store.CopyRows(ctx, tx, "delivery_version_scripts", []string{
+		"id", "version_id", "script_name", "service_name", "action", "script_type", "script_path", "content", "sha256", "params",
+	}, m.Scripts, func(_ int, sc ScriptEntry) []any {
+		return []any{store.UID(), versionID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params)}
+	}); err != nil {
+		return err
+	}
+	if err := store.CopyRows(ctx, tx, "delivery_version_artifacts", []string{
+		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "pathname", "tag_info", "sha256", "size_bytes", "storage_location", "transferred",
+	}, m.Artifactory, func(i int, a ArtifactEntry) []any {
+		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, filepath.Join(dir, artifactFile(i)), a.Transferred}
+	}); err != nil {
+		return err
+	}
+	return store.CopyRows(ctx, tx, "delivery_version_files", []string{
+		"id", "version_id", "service_name", "kind", "rel_path", "sha256", "content",
+	}, files, func(_ int, f VersionFile) []any {
+		return []any{f.ID, versionID, f.ServiceName, f.Kind, f.RelPath, f.SHA256, f.Content}
+	})
 }
 
 // 暂存和入库均按版本内序号定位文件，制品名称和标识只作业务元数据。

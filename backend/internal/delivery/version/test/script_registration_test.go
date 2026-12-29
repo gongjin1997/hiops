@@ -176,17 +176,23 @@ func registrationSnapshot(t *testing.T, h *sampleproduct.ClusterHarness) string 
 
 func TestVersionRegistrationBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	registrationExec(t, h.DB, `CREATE TABLE link_batches (size int);
- CREATE FUNCTION count_version_links() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN INSERT INTO link_batches SELECT count(*) FROM inserted; RETURN NULL; END $$;
- CREATE TRIGGER count_version_links AFTER INSERT ON delivery_version_script_links
- REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION count_version_links()`)
+	tables := []string{"delivery_version_services", "delivery_version_params", "delivery_version_scripts", "delivery_version_artifacts", "delivery_version_files", "delivery_version_script_links"}
+	registrationExec(t, h.DB, `CREATE TABLE import_batches (name text,size int);
+ CREATE FUNCTION count_version_rows() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO import_batches SELECT TG_TABLE_NAME,count(*) FROM inserted; RETURN NULL; END $$`)
+	for _, table := range tables {
+		registrationExec(t, h.DB, `CREATE TRIGGER count_version_rows AFTER INSERT ON `+table+`
+ REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION count_version_rows()`)
+	}
 	var pv version.ProductVersion
 	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(scriptKit(t, h, "1.0.0", nil), h.EnvID, "sample-runner"), 201, &pv)
 	assertRegistration(t, h, pv, "sample-runner")
-	var batches, size int
-	if err := h.DB.QueryRow(`SELECT count(*),coalesce(sum(size),0) FROM link_batches`).Scan(&batches, &size); err != nil || batches != 1 || size != 4 {
-		t.Fatalf("script links used %d statements for %d rows: %v", batches, size, err)
+	var size int
+	for _, table := range tables {
+		var batches int
+		if err := h.DB.QueryRow(`SELECT count(*), coalesce(sum(size),0) FROM import_batches WHERE name=$1`, table).Scan(&batches, &size); err != nil || batches != 1 || size == 0 || table == "delivery_version_script_links" && size != 4 {
+			t.Errorf("%s used %d statements for %d rows: %v", table, batches, size, err)
+		}
 	}
 	registrationExec(t, h.DB, `DELETE FROM delivery_version_scripts WHERE version_id=$1`, pv.ID)
 	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_links WHERE version_id=$1`, pv.ID).Scan(&size); err != nil || size != 0 {
