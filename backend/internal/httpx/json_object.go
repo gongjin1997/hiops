@@ -63,7 +63,7 @@ func ReadJSONObject(w http.ResponseWriter, r *http.Request, limit int64, optiona
 	return &JSONObject{raw: members, dup: dup, bad: map[string]bool{}}, true
 }
 
-// JSONMembers 拆开一个 JSON 对象，并指出写了不止一次的键。标准解码会悄悄用最后一个值。
+// JSONMembers 只接受单个 JSON 对象。保留每个键的第一个值，并指出重复的键。
 func JSONMembers(raw []byte) (members map[string]json.RawMessage, duplicate map[string]bool, ok bool) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if start, err := dec.Token(); err != nil || start != json.Delim('{') {
@@ -86,7 +86,7 @@ func JSONMembers(raw []byte) (members map[string]json.RawMessage, duplicate map[
 		}
 		members[key] = bytes.TrimSpace(value)
 	}
-	if _, err := dec.Token(); err != nil {
+	if end, err := dec.Token(); err != nil || end != json.Delim('}') || len(bytes.Trim(raw[dec.InputOffset():], " \t\r\n")) != 0 {
 		return nil, nil, false
 	}
 	return members, duplicate, true

@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"io"
-	"math"
+	"maps"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -31,7 +29,7 @@ const (
 	SuccessCodeModeHTTP2xx    = "http_2xx"
 	SuccessCodeModeHTTPStatus = "http_status"
 
-	// Platform sendAPI limits aligned with internal/deploy/step/sendapi.go.
+	// 接口调用步骤的大小和数量限制。
 	MaxStepURLBytes              = 4096
 	MaxStepBodyBytes             = 64 << 10
 	MaxStepResponseBytes         = 256 << 10
@@ -49,14 +47,8 @@ const (
 	DefaultRequestTimeoutSeconds = 30
 )
 
-// StepHeader represents one user-configured HTTP request header row.
-type StepHeader struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
-// StepParam represents one receiveParams variable mapping row.
-type StepParam struct {
+// StepPair 用于请求头和参数映射。两者的名称、值和数量限制单独校验。
+type StepPair struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
 }
@@ -69,17 +61,14 @@ type StepBodyField struct {
 	Type  string `json:"type"`
 }
 
-// StepInput defines the canonical, credential-free template input contract for
-// a sendAPI deployment step (D/P6-08, #127/#159). Struct tags match the
-// reflection metadata conventions of internal/deploy/api/step_inputs.go so Home
-// can register the contract directly when execution capability is enabled.
+// StepInput 定义接口调用步骤的表单字段。认证规则由环境提供。
 type StepInput struct {
 	APIURL         string          `json:"apiUrl" required:"true"`
 	Method         string          `json:"apiType" required:"true"`
 	RuleID         string          `json:"ruleId,omitempty"`
 	AuthType       string          `json:"authType,omitempty"`
-	Headers        []StepHeader    `json:"header,omitempty" field:"headers"`
-	ReceiveParams  []StepParam     `json:"receiveParams,omitempty" field:"params"`
+	Headers        []StepPair      `json:"header,omitempty" field:"headers"`
+	ReceiveParams  []StepPair      `json:"receiveParams,omitempty" field:"params"`
 	BodyFormat     string          `json:"bodyFormat,omitempty"`
 	BodyFields     []StepBodyField `json:"bodyFields,omitempty" field:"bodyFields"`
 	Body           string          `json:"body,omitempty"`
@@ -92,15 +81,14 @@ type StepInput struct {
 	explicitTimeout bool
 }
 
-// NormalizedStepInput is the validated, normalized, credential-free output
-// produced by ValidateStepInput / ParseAndValidateStepInput.
+// NormalizedStepInput 是 ValidateStepInput 校验后的请求与响应约束。
 type NormalizedStepInput struct {
 	APIURL             string          `json:"apiUrl"`
 	IsTemplateURL      bool            `json:"isTemplateUrl"`
 	Method             string          `json:"apiType"`
 	Rule               APICallRule     `json:"rule"`
-	Headers            []StepHeader    `json:"header,omitempty"`
-	ReceiveParams      []StepParam     `json:"receiveParams,omitempty"`
+	Headers            []StepPair      `json:"header,omitempty"`
+	ReceiveParams      []StepPair      `json:"receiveParams,omitempty"`
 	BodyFormat         string          `json:"bodyFormat"`
 	BodyFields         []StepBodyField `json:"bodyFields,omitempty"`
 	Body               string          `json:"body,omitempty"`
@@ -129,11 +117,16 @@ func joinFieldPath(prefix, field string) string {
 	return prefix + "." + field
 }
 
-func addStepField(fields *httpx.FieldErrors, prefix, field, msg string) {
-	if fields == nil {
-		return
-	}
-	fields.Add(joinFieldPath(prefix, field), msg)
+// 每一步只看本次校验发现的问题。共用错误列表或不收集错误时都要返回正确的结果。
+type stepCheck struct {
+	path   string
+	fields *httpx.FieldErrors
+	failed bool
+}
+
+func (c *stepCheck) add(field, msg string) {
+	c.failed = true
+	c.fields.Add(joinFieldPath(c.path, field), msg)
 }
 
 func isValidStepPGText(s string) bool {
@@ -198,470 +191,159 @@ func isCredentialFieldName(k string) bool {
 	return false
 }
 
-func isKnownStepInputKey(k string) bool {
-	switch k {
-	case "apiUrl", "apiType", "ruleId", "authType",
-		"header", "receiveParams", "bodyFormat", "bodyFields", "body",
-		"timeoutSeconds", "successCode", "successTexts":
-		return true
-	}
-	return false
+// stepReport 只接收固定字段名和数组下标。未知键和输入值不能出现在错误路径中。
+type stepReport func(field, message string)
+
+func (add stepReport) child(path string) stepReport {
+	return func(key, msg string) { add(joinFieldPath(path, key), msg) }
 }
 
-type strictJSONObject struct {
-	keys []string
-	vals map[string]json.RawMessage
-	dups []string
+// members 保留原始数字。重复字段和未知字段的错误按键排序，便于表单定位。
+func (add stepReport) members(raw json.RawMessage, label string, allowed ...string) map[string]json.RawMessage {
+	obj, dup, ok := httpx.JSONMembers(raw)
+	if !ok {
+		return nil
+	}
+	unknownDup := false
+	for _, key := range slices.Sorted(maps.Keys(dup)) {
+		if slices.Contains(allowed, key) {
+			add(key, "JSON 字段重复")
+		} else if !unknownDup {
+			add("", "JSON 对象包含重复字段")
+			unknownDup = true
+		}
+	}
+	var unknown []string
+	for key := range obj {
+		if !slices.Contains(allowed, key) {
+			unknown = append(unknown, key)
+		}
+	}
+	slices.Sort(unknown)
+	for _, key := range unknown {
+		sensitive := isCredentialFieldName(key)
+		switch {
+		case label == "" && sensitive:
+			add("", "步骤输入不允许包含认证凭据或敏感密钥，请在「环境管理 › 接口调用」规则中配置")
+		case label == "":
+			add("", "包含不支持的 API 调用步骤字段")
+		case sensitive:
+			add("", label+"项不允许包含认证凭据或敏感字段")
+		case slices.Contains(allowed, "type"):
+			add("", label+"项仅支持 key、value 和 type")
+		default:
+			add("", label+"项仅支持 key 和 value")
+		}
+	}
+	return obj
 }
 
-func decodeStrictJSONObject(raw []byte) (strictJSONObject, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	tok, err := dec.Token()
-	if err != nil {
-		return strictJSONObject{}, err
-	}
-	delim, ok := tok.(json.Delim)
-	if !ok || delim != '{' {
-		return strictJSONObject{}, fmt.Errorf("应为 JSON 对象")
-	}
-	out := strictJSONObject{vals: map[string]json.RawMessage{}}
-	seen := map[string]bool{}
-	for dec.More() {
-		kt, err := dec.Token()
-		if err != nil {
-			return strictJSONObject{}, err
-		}
-		key, ok := kt.(string)
-		if !ok {
-			return strictJSONObject{}, fmt.Errorf("键必须为字符串")
-		}
-		var val json.RawMessage
-		if err := dec.Decode(&val); err != nil {
-			return strictJSONObject{}, err
-		}
-		if seen[key] {
-			out.dups = append(out.dups, key)
-			continue
-		}
-		seen[key] = true
-		out.keys = append(out.keys, key)
-		out.vals[key] = val
-	}
-	endTok, err := dec.Token()
-	if err != nil {
-		return strictJSONObject{}, err
-	}
-	if endDelim, ok := endTok.(json.Delim); !ok || endDelim != '}' {
-		return strictJSONObject{}, fmt.Errorf("缺少右花括号")
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return strictJSONObject{}, fmt.Errorf("JSON 末尾存在多余内容")
-	}
-	return out, nil
-}
-
-func decodeStrictJSONArray(raw []byte) ([]json.RawMessage, error) {
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	tok, err := dec.Token()
-	if err != nil {
-		return nil, err
-	}
-	delim, ok := tok.(json.Delim)
-	if !ok || delim != '[' {
-		return nil, fmt.Errorf("应为 JSON 数组")
-	}
-	var items []json.RawMessage
-	for dec.More() {
-		var elem json.RawMessage
-		if err := dec.Decode(&elem); err != nil {
-			return nil, err
-		}
-		items = append(items, elem)
-	}
-	endTok, err := dec.Token()
-	if err != nil {
-		return nil, err
-	}
-	if endDelim, ok := endTok.(json.Delim); !ok || endDelim != ']' {
-		return nil, fmt.Errorf("缺少右方括号")
-	}
-	var trailing any
-	if err := dec.Decode(&trailing); err != io.EOF {
-		return nil, fmt.Errorf("JSON 末尾存在多余内容")
-	}
-	return items, nil
-}
-
-func decodeStrictString(raw json.RawMessage) (string, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '"' {
-		return "", false
-	}
+func (add stepReport) text(obj map[string]json.RawMessage, key, msg string) string {
 	var s string
-	if err := json.Unmarshal(trimmed, &s); err != nil {
-		return "", false
+	if raw, ok := obj[key]; ok && (httpx.JSONNull(raw) || json.Unmarshal(raw, &s) != nil) {
+		add(key, msg)
 	}
-	return s, true
+	return s
 }
 
-func decodeStrictInt(raw json.RawMessage) (int, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return 0, false
+func (add stepReport) array(raw json.RawMessage, field, msg string) []json.RawMessage {
+	var rows []json.RawMessage
+	if json.Unmarshal(raw, &rows) != nil || rows == nil {
+		add(field, msg)
+		return nil
 	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	var n json.Number
-	if err := dec.Decode(&n); err != nil {
-		return 0, false
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return 0, false
-	}
-	s := n.String()
-	if strings.ContainsAny(s, ".eE") {
-		return 0, false
-	}
-	v, err := strconv.Atoi(s)
-	if err != nil {
-		return 0, false
-	}
-	return v, true
+	return rows
 }
 
-func decodeStrictNumberOrPrimitive(raw json.RawMessage) (any, bool) {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return nil, false
-	}
-	dec := json.NewDecoder(bytes.NewReader(trimmed))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, false
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return nil, false
-	}
-	if num, ok := v.(json.Number); ok {
-		f, err := strconv.ParseFloat(num.String(), 64)
-		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
-			return nil, false
-		}
-	}
-	return v, true
-}
-
-// ParseStepInput strictly decodes raw JSON into a StepInput, recording G05
-// field-level errors into fields without echoing any sensitive user values.
-// Unknown fields, duplicate JSON keys, credential/secret keys and type mismatches are all rejected with exact field paths.
+// ParseStepInput 只读取接口调用步骤约定的字段。任一字段解析失败都丢弃整个输入。
 func ParseStepInput(raw json.RawMessage, path string, fields *httpx.FieldErrors) (StepInput, bool) {
-	var fe httpx.FieldErrors
-	target := fields
-	if target == nil {
-		target = &fe
-	}
-	before := len(target.List())
-	add := func(field, msg string) {
-		addStepField(target, path, field, msg)
-	}
-
+	check := stepCheck{path: path, fields: fields}
+	add := stepReport(check.add)
 	if !utf8.Valid(raw) {
 		add("apiUrl", "API 调用步骤配置包含无效字符编码")
 		return StepInput{}, false
 	}
-	obj, err := decodeStrictJSONObject(raw)
-	if err != nil {
+	obj := add.members(raw, "", "apiUrl", "apiType", "ruleId", "authType", "header", "receiveParams",
+		"bodyFormat", "bodyFields", "body", "timeoutSeconds", "successCode", "successTexts")
+	if obj == nil {
 		add("apiUrl", "API 调用步骤配置须为有效的 JSON 对象")
 		return StepInput{}, false
 	}
-	reportedUnknownDup := false
-	for _, dup := range obj.dups {
-		if isKnownStepInputKey(dup) {
-			add(dup, "JSON 字段重复")
-		} else if !reportedUnknownDup {
-			add("", "JSON 对象包含重复字段")
-			reportedUnknownDup = true
+	text := func(key string) string { return add.text(obj, key, "请检查字段类型，预期为 string") }
+	out := StepInput{
+		APIURL: text("apiUrl"), Method: text("apiType"), RuleID: text("ruleId"), AuthType: text("authType"),
+		BodyFormat: text("bodyFormat"), Body: text("body"), SuccessCode: text("successCode"),
+	}
+	if value, ok := obj["timeoutSeconds"]; ok {
+		out.explicitTimeout = true
+		if httpx.JSONNull(value) || json.Unmarshal(value, &out.TimeoutSeconds) != nil {
+			add("timeoutSeconds", "请检查字段类型，预期为 integer")
 		}
 	}
-
-	var out StepInput
-	sortedKeys := append([]string(nil), obj.keys...)
-	slices.Sort(sortedKeys)
-
-	for _, k := range sortedKeys {
-		rawVal := obj.vals[k]
-		switch k {
-		case "apiUrl":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("apiUrl", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.APIURL = s
-		case "apiType":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("apiType", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.Method = s
-		case "ruleId":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("ruleId", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.RuleID = s
-		case "authType":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("authType", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.AuthType = s
-		case "bodyFormat":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("bodyFormat", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.BodyFormat = s
-		case "body":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("body", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.Body = s
-		case "timeoutSeconds":
-			v, ok := decodeStrictInt(rawVal)
-			if !ok {
-				add("timeoutSeconds", "请检查字段类型，预期为 integer")
-				continue
-			}
-			out.TimeoutSeconds = v
-			out.explicitTimeout = true
-		case "successCode":
-			s, ok := decodeStrictString(rawVal)
-			if !ok {
-				add("successCode", "请检查字段类型，预期为 string")
-				continue
-			}
-			out.SuccessCode = s
-		case "header":
-			out.Headers = parseStepHeaderArray(rawVal, "header", add)
-		case "receiveParams":
-			out.ReceiveParams = parseStepParamArray(rawVal, "receiveParams", add)
-		case "bodyFields":
-			out.BodyFields = parseStepBodyFieldArray(rawVal, "bodyFields", add)
-		case "successTexts":
-			out.SuccessTexts = parseStepStringArray(rawVal, "successTexts", add)
-		default:
-			switch {
-			case isCredentialFieldName(k):
-				add("", "步骤输入不允许包含认证凭据或敏感密钥，请在「环境管理 › 接口调用」规则中配置")
-			default:
-				add("", "包含不支持的 API 调用步骤字段")
+	if value, ok := obj["header"]; ok {
+		out.Headers = add.pairs(value, "header", "请求头", "请求头")
+	}
+	if value, ok := obj["receiveParams"]; ok {
+		out.ReceiveParams = add.pairs(value, "receiveParams", "参数映射", "参数")
+	}
+	if value, ok := obj["bodyFields"]; ok {
+		out.BodyFields = add.bodyFields(value)
+	}
+	if value, ok := obj["successTexts"]; ok {
+		rows := add.array(value, "successTexts", "预期响应文本须为字符串数组")
+		out.SuccessTexts = make([]string, len(rows))
+		for i, row := range rows {
+			if httpx.JSONNull(row) || json.Unmarshal(row, &out.SuccessTexts[i]) != nil {
+				add(fmt.Sprintf("successTexts[%d]", i), "预期响应文本项须为字符串")
 			}
 		}
 	}
-
-	if len(target.List()) != before {
+	if check.failed {
 		return StepInput{}, false
 	}
 	return out, true
 }
 
-func parseStepHeaderArray(raw json.RawMessage, fieldName string, add func(string, string)) []StepHeader {
-	elems, err := decodeStrictJSONArray(raw)
-	if err != nil {
-		add(fieldName, "请求头须为键值对象数组")
-		return nil
-	}
-	out := make([]StepHeader, 0, len(elems))
-	for i, elem := range elems {
-		rowPath := fmt.Sprintf("%s[%d]", fieldName, i)
-		obj, err := decodeStrictJSONObject(elem)
-		if err != nil {
-			add(rowPath, "请求头项须为 JSON 对象")
+func (add stepReport) pairs(raw json.RawMessage, field, label, name string) []StepPair {
+	rows := add.array(raw, field, label+"须为键值对象数组")
+	out := make([]StepPair, len(rows))
+	for i, row := range rows {
+		report := add.child(fmt.Sprintf("%s[%d]", field, i))
+		obj := report.members(row, label, "key", "value")
+		if obj == nil {
+			report("", label+"项须为 JSON 对象")
 			continue
 		}
-		reportedUnknownDup := false
-		for _, dup := range obj.dups {
-			if dup == "key" || dup == "value" {
-				add(rowPath+"."+dup, "JSON 字段重复")
-			} else if !reportedUnknownDup {
-				add(rowPath, "JSON 对象包含重复字段")
-				reportedUnknownDup = true
-			}
-		}
-		var item StepHeader
-		keys := append([]string(nil), obj.keys...)
-		slices.Sort(keys)
-		for _, k := range keys {
-			switch k {
-			case "key":
-				s, ok := decodeStrictString(obj.vals[k])
-				if !ok {
-					add(rowPath+".key", "请求头名称须为文本")
-					continue
-				}
-				item.Key = s
-			case "value":
-				s, ok := decodeStrictString(obj.vals[k])
-				if !ok {
-					add(rowPath+".value", "请求头值须为文本")
-					continue
-				}
-				item.Value = s
-			default:
-				if isCredentialFieldName(k) {
-					add(rowPath, "请求头项不允许包含认证凭据或敏感字段")
-				} else {
-					add(rowPath, "请求头项仅支持 key 和 value")
-				}
-			}
-		}
-		out = append(out, item)
+		out[i] = StepPair{Key: report.text(obj, "key", name+"名称须为文本"), Value: report.text(obj, "value", name+"值须为文本")}
 	}
 	return out
 }
 
-func parseStepParamArray(raw json.RawMessage, fieldName string, add func(string, string)) []StepParam {
-	elems, err := decodeStrictJSONArray(raw)
-	if err != nil {
-		add(fieldName, "参数映射须为键值对象数组")
-		return nil
-	}
-	out := make([]StepParam, 0, len(elems))
-	for i, elem := range elems {
-		rowPath := fmt.Sprintf("%s[%d]", fieldName, i)
-		obj, err := decodeStrictJSONObject(elem)
-		if err != nil {
-			add(rowPath, "参数映射项须为 JSON 对象")
+func (add stepReport) bodyFields(raw json.RawMessage) []StepBodyField {
+	rows := add.array(raw, "bodyFields", "键值请求体须为对象数组")
+	out := make([]StepBodyField, len(rows))
+	for i, row := range rows {
+		report := add.child(fmt.Sprintf("bodyFields[%d]", i))
+		obj := report.members(row, "请求体字段", "key", "type", "value")
+		if obj == nil {
+			report("", "请求体字段项须为 JSON 对象")
 			continue
 		}
-		reportedUnknownDup := false
-		for _, dup := range obj.dups {
-			if dup == "key" || dup == "value" {
-				add(rowPath+"."+dup, "JSON 字段重复")
-			} else if !reportedUnknownDup {
-				add(rowPath, "JSON 对象包含重复字段")
-				reportedUnknownDup = true
+		out[i].Key = report.text(obj, "key", "字段键须为文本")
+		out[i].Type = report.text(obj, "type", "字段类型须为文本")
+		if raw, ok := obj["value"]; ok {
+			dec := json.NewDecoder(bytes.NewReader(raw))
+			dec.UseNumber()
+			if err := dec.Decode(&out[i].Value); err != nil {
+				report("value", "字段值格式无效")
+				continue
 			}
-		}
-		var item StepParam
-		keys := append([]string(nil), obj.keys...)
-		slices.Sort(keys)
-		for _, k := range keys {
-			switch k {
-			case "key":
-				s, ok := decodeStrictString(obj.vals[k])
-				if !ok {
-					add(rowPath+".key", "参数名称须为文本")
-					continue
-				}
-				item.Key = s
-			case "value":
-				s, ok := decodeStrictString(obj.vals[k])
-				if !ok {
-					add(rowPath+".value", "参数值须为文本")
-					continue
-				}
-				item.Value = s
-			default:
-				if isCredentialFieldName(k) {
-					add(rowPath, "参数映射项不允许包含认证凭据或敏感字段")
-				} else {
-					add(rowPath, "参数映射项仅支持 key 和 value")
+			if num, ok := out[i].Value.(json.Number); ok {
+				if _, err := num.Float64(); err != nil {
+					report("value", "字段值格式无效")
 				}
 			}
 		}
-		out = append(out, item)
-	}
-	return out
-}
-
-func parseStepBodyFieldArray(raw json.RawMessage, fieldName string, add func(string, string)) []StepBodyField {
-	elems, err := decodeStrictJSONArray(raw)
-	if err != nil {
-		add(fieldName, "键值请求体须为对象数组")
-		return nil
-	}
-	out := make([]StepBodyField, 0, len(elems))
-	for i, elem := range elems {
-		rowPath := fmt.Sprintf("%s[%d]", fieldName, i)
-		obj, err := decodeStrictJSONObject(elem)
-		if err != nil {
-			add(rowPath, "请求体字段项须为 JSON 对象")
-			continue
-		}
-		reportedUnknownDup := false
-		for _, dup := range obj.dups {
-			if dup == "key" || dup == "type" || dup == "value" {
-				add(rowPath+"."+dup, "JSON 字段重复")
-			} else if !reportedUnknownDup {
-				add(rowPath, "JSON 对象包含重复字段")
-				reportedUnknownDup = true
-			}
-		}
-		var item StepBodyField
-		keys := append([]string(nil), obj.keys...)
-		slices.Sort(keys)
-		for _, k := range keys {
-			switch k {
-			case "key":
-				s, ok := decodeStrictString(obj.vals[k])
-				if !ok {
-					add(rowPath+".key", "字段键须为文本")
-					continue
-				}
-				item.Key = s
-			case "type":
-				s, ok := decodeStrictString(obj.vals[k])
-				if !ok {
-					add(rowPath+".type", "字段类型须为文本")
-					continue
-				}
-				item.Type = s
-			case "value":
-				v, ok := decodeStrictNumberOrPrimitive(obj.vals[k])
-				if !ok {
-					add(rowPath+".value", "字段值格式无效")
-					continue
-				}
-				item.Value = v
-			default:
-				if isCredentialFieldName(k) {
-					add(rowPath, "请求体字段项不允许包含认证凭据或敏感字段")
-				} else {
-					add(rowPath, "请求体字段项仅支持 key、value 和 type")
-				}
-			}
-		}
-		out = append(out, item)
-	}
-	return out
-}
-
-func parseStepStringArray(raw json.RawMessage, fieldName string, add func(string, string)) []string {
-	elems, err := decodeStrictJSONArray(raw)
-	if err != nil {
-		add(fieldName, "预期响应文本须为字符串数组")
-		return nil
-	}
-	out := make([]string, 0, len(elems))
-	for i, elem := range elems {
-		s, ok := decodeStrictString(elem)
-		if !ok {
-			add(fmt.Sprintf("%s[%d]", fieldName, i), "预期响应文本项须为字符串")
-			continue
-		}
-		out = append(out, s)
 	}
 	return out
 }

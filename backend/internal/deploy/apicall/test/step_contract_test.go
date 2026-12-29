@@ -595,3 +595,40 @@ func TestSendAPIRuleChoiceIsScopedAndStable(t *testing.T) {
 		}
 	}
 }
+
+func TestSendAPIStepFieldTypes(t *testing.T) {
+	if _, ok := apicall.ParseStepInput(json.RawMessage(`{"timeoutSeconds":"3"}`), "", nil); ok {
+		t.Fatal("没有收集错误时仍须拒绝错误类型")
+	}
+	if _, ok := apicall.ValidateStepInput(apicall.StepInput{}, apicall.ValidationContext{}, "", nil); ok {
+		t.Fatal("没有收集错误时仍须校验必填字段")
+	}
+	const prefix = "steps[1].config"
+	for _, tc := range []struct{ raw, field string }{
+		{`{"timeoutSeconds":"12"}`, "timeoutSeconds"},
+		{`{"timeoutSeconds":1e2}`, "timeoutSeconds"},
+		{`{"timeoutSeconds":null}`, "timeoutSeconds"},
+		{`{"apiType":null}`, "apiType"},
+		{`{"header":[{"key":0,"value":""}]}`, "header[0].key"},
+		{`{"header":[{"key":"k","value":"a","value":"b"}]}`, "header[0].value"},
+		{`{"receiveParams":[{"key":"k","value":null}]}`, "receiveParams[0].value"},
+		{`{"receiveParams":[{"key":"x","key":"y"}]}`, "receiveParams[0].key"},
+		{`{"bodyFields":[{"type":"number","value":1e999}]}`, "bodyFields[0].value"},
+		{`{"bodyFields":[{"type":true}]}`, "bodyFields[0].type"},
+		{`{"successTexts":[null]}`, "successTexts[0]"},
+		{`{"bodyFields":null}`, "bodyFields"},
+		{`{} {}`, "apiUrl"},
+	} {
+		var fields httpx.FieldErrors
+		got, ok := apicall.ParseStepInput(json.RawMessage(tc.raw), prefix, &fields)
+		if ok || !reflect.DeepEqual(got, apicall.StepInput{}) || !hasFieldError(&fields, prefix+"."+tc.field) {
+			t.Errorf("%s: ok=%v, fields=%+v", tc.field, ok, fields.List())
+		}
+	}
+	var fields httpx.FieldErrors
+	fields.Add("other", "未填写")
+	got, ok := apicall.ParseStepInput(json.RawMessage(`{"header":[],"receiveParams":[],"successTexts":[],"bodyFields":[{"key":"k","type":"number","value":9007199254740993}]}`), prefix, &fields)
+	if !ok || got.Headers == nil || got.ReceiveParams == nil || got.SuccessTexts == nil || len(got.BodyFields) != 1 || got.BodyFields[0].Value != json.Number("9007199254740993") || len(fields.List()) != 1 {
+		t.Fatalf("有效字段: %+v %+v", got, fields.List())
+	}
+}

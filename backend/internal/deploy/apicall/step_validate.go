@@ -487,16 +487,8 @@ func matchRule(ctx ValidationContext, apiURL string, hasTemplate bool, selected 
 
 // ValidateStepInput validates a decoded step against the environment rule snapshot.
 func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields *httpx.FieldErrors) (NormalizedStepInput, bool) {
-	var fe httpx.FieldErrors
-	target := fields
-	if target == nil {
-		target = &fe
-	}
-	before := len(target.List())
-	add := func(field, msg string) {
-		addStepField(target, path, field, msg)
-	}
-
+	check := stepCheck{path: path, fields: fields}
+	add := check.add
 	var norm NormalizedStepInput
 
 	// HTTP method (platform side supports GET/POST/PUT/DELETE only).
@@ -532,7 +524,7 @@ func ValidateStepInput(in StepInput, ctx ValidationContext, path string, fields 
 	// Response expectations: successCode and successTexts.
 	validateResponseExpectations(in, &norm, add)
 
-	if len(target.List()) != before {
+	if check.failed {
 		return NormalizedStepInput{}, false
 	}
 	return norm, true
@@ -891,13 +883,13 @@ func normalizeBodyNumber(v any) (any, string, bool) {
 	}
 }
 
-func validateRequestHeaders(headers []StepHeader, norm *NormalizedStepInput, add func(string, string)) {
+func validateRequestHeaders(headers []StepPair, norm *NormalizedStepInput, add func(string, string)) {
 	if len(headers) > MaxStepHeaders {
 		add("header", fmt.Sprintf("请求头最多支持 %d 项", MaxStepHeaders))
 		return
 	}
 	seen := map[string]bool{}
-	out := make([]StepHeader, 0, len(headers))
+	out := make([]StepPair, 0, len(headers))
 	for i, h := range headers {
 		rowPath := fmt.Sprintf("header[%d]", i)
 		if !isValidStepPGText(h.Key) {
@@ -946,18 +938,18 @@ func validateRequestHeaders(headers []StepHeader, norm *NormalizedStepInput, add
 				norm.ContentType = strings.TrimSpace(h.Value)
 			}
 		}
-		out = append(out, StepHeader{Key: key, Value: h.Value})
+		out = append(out, StepPair{Key: key, Value: h.Value})
 	}
 	norm.Headers = out
 }
 
-func validateReceiveParams(params []StepParam, norm *NormalizedStepInput, add func(string, string)) {
+func validateReceiveParams(params []StepPair, norm *NormalizedStepInput, add func(string, string)) {
 	if len(params) > MaxStepReceiveParams {
 		add("receiveParams", fmt.Sprintf("接收参数最多支持 %d 项", MaxStepReceiveParams))
 		return
 	}
 	seen := map[string]bool{}
-	out := make([]StepParam, 0, len(params))
+	out := make([]StepPair, 0, len(params))
 	for i, p := range params {
 		rowPath := fmt.Sprintf("receiveParams[%d]", i)
 		if !isValidStepPGText(p.Key) {
@@ -986,7 +978,7 @@ func validateReceiveParams(params []StepParam, norm *NormalizedStepInput, add fu
 			add(rowPath+".value", "参数值不能包含明文认证凭据或私钥内容")
 			continue
 		}
-		out = append(out, StepParam{Key: key, Value: p.Value})
+		out = append(out, StepPair{Key: key, Value: p.Value})
 	}
 	norm.ReceiveParams = out
 }

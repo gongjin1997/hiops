@@ -86,8 +86,8 @@ func resolveInput(raw []byte, v ValidationContext, path string, fields *httpx.Fi
 	if !ok {
 		return empty, zero, false
 	}
-	before := len(fields.List())
-	add := func(k, msg string) { fields.Add(path+"."+k, msg) }
+	check := stepCheck{path: path, fields: fields}
+	add := check.add
 	if norm.BodyFormat == BodyFormatRaw {
 		add("bodyFormat", "请使用可核验的 JSON 或表单")
 	}
@@ -184,7 +184,7 @@ func resolveInput(raw []byte, v ValidationContext, path string, fields *httpx.Fi
 			add(field, "动态值请使用引用类型")
 		}
 	}
-	if before != len(fields.List()) {
+	if check.failed {
 		return empty, zero, false
 	}
 	if !final {

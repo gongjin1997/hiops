@@ -130,3 +130,15 @@ func TestReleaseFields(t *testing.T) {
 		t.Fatalf("release validation changed HTTP response: %s vs %s", r.Body.String(), want.Body.String())
 	}
 }
+
+func TestJSONMembersRequiresSingleObject(t *testing.T) {
+	for _, raw := range []string{`{}{}`, `{}null`, `{"a":1}x`, "{}\u00a0", `[]`, `null`, `{"a":1`} {
+		if _, _, ok := httpx.JSONMembers([]byte(raw)); ok {
+			t.Errorf("应拒绝 %q", raw)
+		}
+	}
+	raw, dup, ok := httpx.JSONMembers([]byte(" \n" + `{"first":1,"first":2,"first":3,"other":null}` + "\t\r\n"))
+	if !ok || len(raw) != 2 || len(dup) != 1 || !dup["first"] || string(raw["first"]) != "1" || !httpx.JSONNull(raw["other"]) {
+		t.Fatalf("成员或重复键错误: %s %v", raw, dup)
+	}
+}
