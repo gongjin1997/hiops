@@ -6,7 +6,6 @@ import { statusOf } from '@/lib/status'
 import {
   flowEventsToLogLines,
   formatLocalStartDisplay,
-  hasWorkflowCycle,
   isValidSlug,
   releaseEventsToLogLines,
 } from '../util'
@@ -17,24 +16,6 @@ describe('release/util', () => {
     expect(isValidSlug('0app')).toBe(true)
     expect(isValidSlug('-bad')).toBe(false)
     expect(isValidSlug('has space')).toBe(false)
-  })
-
-  it('detects DAG dependency cycles in workflow steps', () => {
-    expect(
-      hasWorkflowCycle([
-        { key: 'a', after: [] },
-        { key: 'b', after: ['a'] },
-        { key: 'c', after: ['a', 'b'] },
-      ]),
-    ).toBe(false)
-
-    expect(
-      hasWorkflowCycle([
-        { key: 'a', after: ['c'] },
-        { key: 'b', after: ['a'] },
-        { key: 'c', after: ['b'] },
-      ]),
-    ).toBe(true)
   })
 
   it('maps status tones and release/workflow events to log lines', () => {

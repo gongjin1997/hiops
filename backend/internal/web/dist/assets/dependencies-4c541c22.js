@@ -1,0 +1,1 @@
+function a(r,c){const t=new Map(r.map(e=>[e.key,c(e)??[]])),o=new Map;for(const e of t.values())for(const s of e)o.set(s,(o.get(s)??0)+1);const n=Array.from(t.keys()).filter(e=>!o.has(e));for(const e of n)for(const s of t.get(e)){const f=o.get(s)-1;o.set(s,f),!f&&t.has(s)&&n.push(s)}return n.length!==t.size}export{a as h};

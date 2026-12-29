@@ -1,6 +1,6 @@
 import type { StackMember, Step } from '@/api/schema'
 import type { DeployTemplate, RunGroupMember } from './api'
-import { hasDependencyCycle } from './util'
+import { hasDependencyCycle } from '@/lib/executions/dependencies'
 import L from './groupText.json'
 
 export interface GraphStep {
@@ -56,7 +56,7 @@ export function groupPreview(
     if (!key.trim() || key.includes(':') || key !== key.trim() || keys.has(key)) duplicate.add(key)
     keys.add(key)
   }
-  const cycle = duplicate.size === 0 && hasDependencyCycle(members)
+  const cycle = duplicate.size === 0 && hasDependencyCycle(members, (m) => m.dependsOn)
   const ends = new Map<string, string[]>()
   return members.map((member, index) => {
     const { key, templateId, template: tpl, dependsOn = [] } = member

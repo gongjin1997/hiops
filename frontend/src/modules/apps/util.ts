@@ -1,4 +1,4 @@
-// 应用部署纯辅助函数：堆栈名生成、批量参数解析、DAG 环检测、事件转日志行（零 UI 依赖）。
+// 应用部署纯辅助函数：堆栈名生成、步骤排序、事件转日志行（零 UI 依赖）。
 import { msg } from '@/i18n'
 import { labelOf, statusOf } from '@/lib/status'
 import type { Target } from '@/api/schema'
@@ -19,28 +19,6 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   if (item === undefined) return list
   copy.splice(to, 0, item)
   return copy
-}
-
-/** 检测有向依赖图是否存在循环依赖（用于步骤编排器和运行组成员校验）。 */
-export function hasDependencyCycle(nodes: { key: string; dependsOn?: string[] }[]): boolean {
-  const map = new Map<string, string[]>()
-  for (const n of nodes) map.set(n.key, n.dependsOn ?? [])
-  const state = new Map<string, 0 | 1 | 2>()
-  const dfs = (k: string): boolean => {
-    state.set(k, 1)
-    for (const dep of map.get(k) ?? []) {
-      if (!map.has(dep)) continue
-      const st = state.get(dep) ?? 0
-      if (st === 1) return true
-      if (st === 0 && dfs(dep)) return true
-    }
-    state.set(k, 2)
-    return false
-  }
-  for (const n of nodes) {
-    if ((state.get(n.key) ?? 0) === 0 && dfs(n.key)) return true
-  }
-  return false
 }
 
 export interface RawRunEvent {

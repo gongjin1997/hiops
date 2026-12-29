@@ -2,13 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
-import {
-  eventsToLogLines,
-  generateStackName,
-  hasDependencyCycle,
-  moveItem,
-  readTargetReadback,
-} from '../util'
+import { eventsToLogLines, generateStackName, moveItem, readTargetReadback } from '../util'
 
 describe('apps/util', () => {
   it('脚本退出码必须同时符合目标终态、回执结果和执行类型', () => {
@@ -36,24 +30,9 @@ describe('apps/util', () => {
     expect(generateStackName(dt)).toBe('job-20261212-090503')
   })
 
-  it('moves step items safely and detects dependency cycles', () => {
+  it('moves step items safely', () => {
     expect(moveItem(['a', 'b', 'c'], 2, 0)).toEqual(['c', 'a', 'b'])
     expect(moveItem(['a', 'b'], 0, 5)).toEqual(['a', 'b'])
-
-    expect(
-      hasDependencyCycle([
-        { key: 's1', dependsOn: [] },
-        { key: 's2', dependsOn: ['s1'] },
-        { key: 's3', dependsOn: ['s2'] },
-      ]),
-    ).toBe(false)
-
-    expect(
-      hasDependencyCycle([
-        { key: 's1', dependsOn: ['s2'] },
-        { key: 's2', dependsOn: ['s1'] },
-      ]),
-    ).toBe(true)
   })
 
   it('maps run events to log lines', () => {

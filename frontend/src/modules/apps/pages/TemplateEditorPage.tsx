@@ -23,7 +23,7 @@ import { OpsEditor } from '../stackOps/OpsEditor'
 import { useOpsDraft } from '../stackOps/useOpsDraft'
 import O from '../stackOps/messages.json'
 import { StepOrchestrator } from '../sections/StepOrchestrator'
-import { hasDependencyCycle } from '../util'
+import { hasDependencyCycle } from '@/lib/executions/dependencies'
 import { ParameterFields } from '../sections/ParameterFields'
 import { parameterError } from '../parameters'
 import P from '../parameterMessages.json'
@@ -248,31 +248,29 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
     if (save.isError) save.reset()
   }
 
-  const draftIssues = () => [...apiState.validate(params), ...issues()]
-  const showIssues = (errors: FieldError[]) => {
-    if (save.isError) save.reset()
-    setStepErrors(errors)
-    setTab('steps')
-  }
-  const handleSave = () => {
-    if (readOnly || busy) return
+  const validateDraft = () => {
     setStepErrors([])
     if (!name.trim()) {
       setBasicError(E.required(E.name))
       setBasicFocusTick((n) => n + 1)
       setTab('basic')
-      return
+      return false
     }
-    if (hasDependencyCycle(steps)) {
+    if (hasDependencyCycle(steps, (step) => step.dependsOn)) {
       void toast.error(E.cycleError)
       setTab('steps')
-      return
+      return false
     }
-    const errors = draftIssues()
-    if (errors.length) {
-      showIssues(errors)
-      return
-    }
+    // 历史版本只核对主机操作，步骤内容由服务端校验。
+    const errors = readOnly ? issues() : [...apiState.validate(params), ...issues()]
+    if (!errors.length) return true
+    if (save.isError) save.reset()
+    setStepErrors(errors)
+    setTab('steps')
+    return false
+  }
+  const handleSave = () => {
+    if (readOnly || busy || !validateDraft()) return
     if (!id) {
       save.mutate(undefined, { onError: reject })
       return
@@ -300,23 +298,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       void toast.error(O.unsaved)
       return
     }
-    if (!name.trim()) {
-      setTab('basic')
-      setBasicError(E.required(E.name))
-      setBasicFocusTick((n) => n + 1)
-      return
-    }
-    if (hasDependencyCycle(steps)) {
-      setTab('steps')
-      void toast.error(E.cycleError)
-      return
-    }
-    // 历史版本的步骤在这里不能改，只核对主机操作；其余由服务端核对。
-    const errors = readOnly ? issues() : draftIssues()
-    if (errors.length) {
-      showIssues(errors)
-      return
-    }
+    if (!validateDraft()) return
     setBranchError(undefined)
     branch.reset()
     setBranchOpen(true)

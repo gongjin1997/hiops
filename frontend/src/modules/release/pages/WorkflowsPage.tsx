@@ -42,7 +42,8 @@ import {
   type FlowRunRow,
   type FlowTemplateRow,
 } from '../api'
-import { hasWorkflowCycle, isValidSlug } from '../util'
+import { hasDependencyCycle } from '@/lib/executions/dependencies'
+import { isValidSlug } from '../util'
 import {
   Button,
   type Column,
@@ -414,7 +415,7 @@ function Workspace({ session }: { session: Session }) {
     }
     void startRun.mutateAsync(run).catch(() => undefined)
   }
-  const hasCycle = useMemo(() => hasWorkflowCycle(steps), [steps])
+  const hasCycle = useMemo(() => hasDependencyCycle(steps, (s) => s.after), [steps])
 
   const clearValidation = () => {
     setIssue(undefined)

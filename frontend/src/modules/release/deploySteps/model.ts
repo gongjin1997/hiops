@@ -1,7 +1,8 @@
 import type { FlowNode, FlowTemplateRow, ReleaseInput, ScheduleInput, ScheduleRecord } from '../api'
 import { utf8Bytes } from '@/lib/utf8'
 import { msg } from '@/i18n'
-import { hasWorkflowCycle, isValidSlug, validReleaseName } from '../util'
+import { hasDependencyCycle } from '@/lib/executions/dependencies'
+import { isValidSlug, validReleaseName } from '../util'
 import { validId } from '../catalog/data'
 import { message, sources, validRelease } from './catalog'
 import L from './messages.json'
@@ -84,7 +85,7 @@ export function graphOK(steps: FlowNode[]) {
         new Set(s.after).size === s.after.length &&
         s.after.every((key) => keys.has(key) && key !== s.key),
     ) &&
-    !hasWorkflowCycle(steps)
+    !hasDependencyCycle(steps, (s) => s.after)
   )
 }
 

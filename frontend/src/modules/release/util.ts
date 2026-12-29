@@ -17,28 +17,6 @@ export function isValidSlug(raw: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(raw.trim())
 }
 
-/** 客户端有向无环图循环依赖检测（ISS-03）。 */
-export function hasWorkflowCycle(steps: { key: string; after?: string[] }[]): boolean {
-  const deps = new Map<string, string[]>()
-  for (const s of steps) deps.set(s.key, s.after ?? [])
-  const mark = new Map<string, 0 | 1 | 2>()
-  const dfs = (k: string): boolean => {
-    mark.set(k, 1)
-    for (const prev of deps.get(k) ?? []) {
-      if (!deps.has(prev)) continue
-      const m = mark.get(prev) ?? 0
-      if (m === 1) return true
-      if (m === 0 && dfs(prev)) return true
-    }
-    mark.set(k, 2)
-    return false
-  }
-  for (const s of steps) {
-    if ((mark.get(s.key) ?? 0) === 0 && dfs(s.key)) return true
-  }
-  return false
-}
-
 /** 界面展示本地计划时间：去掉 ISO 的 T 分隔符（R5）。 */
 export function formatLocalStartDisplay(raw: string): string {
   return (raw ?? '').trim().replace('T', ' ')
