@@ -149,7 +149,7 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 	if pErr != nil {
 		errs = append(errs, pErr)
 	}
-	if err := collect.PurgeExpired(ctx, s.DB, s.options.Delivery.CredentialKey, now, batchSize); err != nil {
+	if err := collect.PurgeExpired(ctx, s.DB, s.options.Delivery.CredentialKey, report.ExecutedAt, batchSize); err != nil {
 		errs = append(errs, err)
 	}
 	for _, envID := range envs {
@@ -157,12 +157,7 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 			errs = append(errs, ctx.Err())
 			break
 		}
-		envDB, err := s.Envs.Open(ctx, envID)
-		if err != nil {
-			errs = append(errs, err)
-			continue
-		}
-		recs, envErr := retention.PurgeEnvironment(ctx, s.DB, envDB, envID, policy, now, batchSize)
+		recs, envErr := retention.PurgeEnvironment(ctx, s.DB, envID, policy, report.ExecutedAt, batchSize)
 		report.Records = append(report.Records, recs...)
 		if envErr != nil {
 			errs = append(errs, envErr)

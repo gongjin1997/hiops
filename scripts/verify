@@ -320,7 +320,7 @@ for table in ['env_environments','env_apps','iam_memberships','env_storages','en
  q='select count(*) from '+table
  assert read(src,q)==read(dst,q), table
 # The restored-version check logs in/out against restored, appending auth.login/auth.logout platform audit rows.
-q_non_auth="SELECT count(*) FROM audit_platform_logs WHERE action NOT IN ('auth.login','auth.logout','retention.purge','retention.purge.start')"
+q_non_auth="SELECT count(*) FROM audit_platform_logs WHERE action NOT IN ('auth.login','auth.logout','retention.purge')"
 assert read(src,q_non_auth)==read(dst,q_non_auth), 'audit_platform_logs(non-auth)'
 assert int(read(dst,'SELECT count(*) FROM audit_platform_logs'))>=int(read(src,'SELECT count(*) FROM audit_platform_logs'))>0, 'audit_platform_logs(total)'
 enroll=" FROM node_enrollments e JOIN node_agents n ON (n.environment_id,n.id)=(e.environment_id,e.node_id) WHERE e.node_name='restore-enrollment-fixture' AND n.token_hash=''"
