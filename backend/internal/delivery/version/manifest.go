@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 
 	"hiops/internal/environment/dbconn"
@@ -330,12 +331,13 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 
 	// Validate scripts have valid SHA-256, unique names, valid action, and max 1 script per (service, action) (B03).
 	scriptNames := make(map[string]bool, len(m.Scripts))
-	svcActionSeen := make(map[string]string, len(m.Scripts))
+	type serviceAction struct{ service, action string }
+	svcActionSeen := make(map[serviceAction]string, len(m.Scripts))
 	for i := range m.Scripts {
 		sc := &m.Scripts[i]
 		sc.Name = strings.TrimSpace(sc.Name)
 		sc.Service = strings.TrimSpace(sc.Service)
-		sc.Action = NormalizeScriptAction(sc.Action)
+		sc.Action = manifestScriptAction(sc.Action)
 		sc.SHA256 = strings.ToLower(strings.TrimSpace(sc.SHA256))
 		if sc.Name == "" || scriptNames[sc.Name] {
 			return ManifestV2{}, "", false, fmt.Errorf("脚本名称为空或重复: %q", sc.Name)
@@ -345,7 +347,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 		scriptNames[sc.Name] = true
 		if sc.Service != "" {
-			pairKey := sc.Service + "|" + sc.Action
+			pairKey := serviceAction{sc.Service, sc.Action}
 			if prevName, dup := svcActionSeen[pairKey]; dup {
 				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 存在多个 %s 动作脚本（%s 与 %s），同一服务同一动作最多一个脚本", sc.Service, sc.Action, prevName, sc.Name)
 			}
@@ -393,7 +395,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.
 	var undeployable []string
 	for _, svc := range m.Services {
-		if err := ValidateServiceDeployability(svc, m.Scripts); err != nil {
+		if err := svc.CheckDeployment(svcActionSeen[serviceAction{svc.Name, "install"}] != ""); err != nil {
 			undeployable = append(undeployable, err.Error())
 		}
 	}
@@ -405,60 +407,54 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	return m, hex.EncodeToString(sum[:]), signedVerified, nil
 }
 
-// NormalizeScriptAction normalizes a Manifest v2 script action (B03).
-// Empty defaults to "install"; unknown values return "".
-func NormalizeScriptAction(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "install":
+func manifestScriptAction(raw string) string {
+	switch a := strings.ToLower(strings.TrimSpace(raw)); a {
+	case "":
 		return "install"
-	case "upgrade", "rollback", "uninstall":
-		return strings.ToLower(strings.TrimSpace(raw))
+	case "install", "upgrade", "rollback", "uninstall":
+		return a
 	default:
 		return ""
 	}
 }
 
-// SelectScriptForAction selects the matching script for a service and delivery plan action (B03):
-//   - install / scale_out -> install
-//   - upgrade -> upgrade, fallback to install
-//   - rollback -> rollback, fallback to install
-//   - remove / uninstall -> uninstall (no fallback)
-func SelectScriptForAction(scripts []ScriptEntry, serviceName, planAction string) *ScriptEntry {
-	svc := strings.TrimSpace(serviceName)
-	var byAction = map[string]*ScriptEntry{}
-	for i := range scripts {
-		if strings.TrimSpace(scripts[i].Service) != svc {
-			continue
-		}
-		act := NormalizeScriptAction(scripts[i].Action)
-		if act != "" {
-			if _, exists := byAction[act]; !exists {
-				byAction[act] = &scripts[i]
-			}
-		}
-	}
-	switch strings.ToLower(strings.TrimSpace(planAction)) {
-	case "upgrade":
-		if sc := byAction["upgrade"]; sc != nil {
-			return sc
-		}
-		return byAction["install"]
-	case "rollback":
-		if sc := byAction["rollback"]; sc != nil {
-			return sc
-		}
-		return byAction["install"]
-	case "remove", "uninstall":
-		return byAction["uninstall"]
-	default: // install, scale_out
-		return byAction["install"]
+// PlanScriptAction 是脚本收到的业务动作。升级和回滚借用安装脚本时仍传原动作。
+func PlanScriptAction(action string) string {
+	switch action {
+	case "scale_out":
+		return "install"
+	case "remove":
+		return "uninstall"
+	case "install", "upgrade", "rollback":
+		return action
+	default:
+		return ""
 	}
 }
 
-// ValidateServiceDeployability verifies that a service in a product version has a real
-// executable deployment mechanism (script, SQL file, container manifest, or explicit deployMode="none").
-// Prevents silent no-op success (B02 第 1 步).
-func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error {
+// ScriptForPlan 只读已就绪版本。versionBatch.scripts 按服务名字节序加载，
+// 定位到服务后最多核对四种动作。只有升级和回滚允许借用安装脚本。
+func (pv ProductVersion) ScriptForPlan(service, action string) *ScriptEntry {
+	want := PlanScriptAction(action)
+	if want == "" || service == "" {
+		return nil
+	}
+	scripts := pv.Scripts
+	start := sort.Search(len(scripts), func(i int) bool { return scripts[i].Service >= service })
+	var install *ScriptEntry
+	for i := start; i < len(scripts) && scripts[i].Service == service; i++ {
+		sc := &scripts[i]
+		if sc.Action == want {
+			return sc
+		}
+		if sc.Action == "install" && (want == "upgrade" || want == "rollback") {
+			install = sc
+		}
+	}
+	return install
+}
+
+func (svc ServiceSpec) CheckDeployment(hasInstall bool) error {
 	mode := strings.TrimSpace(svc.DeployMode)
 	if mode == "none" {
 		return nil
@@ -472,7 +468,7 @@ func ValidateServiceDeployability(svc ServiceSpec, scripts []ScriptEntry) error 
 	if strings.TrimSpace(svc.SQLFile) != "" {
 		return nil
 	}
-	if SelectScriptForAction(scripts, svc.Name, "install") != nil {
+	if hasInstall {
 		return nil
 	}
 	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)

@@ -1002,7 +1002,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}, nil
 	}
 	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).
-	matchedScript := version.SelectScriptForAction(pv.Scripts, it.ServiceName, it.Action)
+	matchedScript := pv.ScriptForPlan(it.ServiceName, it.Action)
 	if matchedScript != nil {
 		timeoutSec := svcSpec.DeployTimeoutSeconds
 		if timeoutSec <= 0 {
@@ -1014,7 +1014,7 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			"versionId":       pv.ID,
 			"version":         it.ToVersion,
 			"fromVersion":     it.FromVersion,
-			"action":          scriptAction(it.Action),
+			"action":          version.PlanScriptAction(it.Action),
 			"scriptName":      matchedScript.Name,
 			"scriptType":      matchedScript.Type,
 			"scriptDigest":    matchedScript.SHA256,

@@ -96,7 +96,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	deployModeFailed := 0
 	for _, sv := range in.services {
-		if derr := version.ValidateServiceDeployability(sv, pv.Scripts); derr != nil {
+		if derr := sv.CheckDeployment(pv.ScriptForPlan(sv.Name, "install") != nil); derr != nil {
 			deployModeFailed++
 			addItem("deploy_mode", "", sv.Name, "部署方式检查", PrecheckFailed, derr.Error(), map[string]any{
 				"deployMode": sv.DeployMode,

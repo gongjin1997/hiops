@@ -316,14 +316,10 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	for _, sc := range manifest.Scripts {
-		scAction := NormalizeScriptAction(sc.Action)
-		if scAction == "" {
-			scAction = "install"
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
  id, version_id, script_name, service_name, action, script_type, script_path, content, sha256, params
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			store.UID(), verID, sc.Name, sc.Service, scAction, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params),
+			store.UID(), verID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params),
 		); err != nil {
 			return ProductVersion{}, err
 		}

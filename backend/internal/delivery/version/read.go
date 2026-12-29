@@ -217,7 +217,7 @@ func (b versionBatch) scripts(ctx context.Context, tx *sql.Tx) error {
 		body = "''"
 	}
 	return b.read(ctx, tx, `SELECT version_id,script_name,service_name,action,script_type,script_path,`+body+`,sha256,params
- FROM delivery_version_scripts WHERE version_id=ANY($1) ORDER BY version_id,service_name,script_name`, func(r *sql.Rows) error {
+ FROM delivery_version_scripts WHERE version_id=ANY($1) ORDER BY version_id,service_name COLLATE "C",script_name`, func(r *sql.Rows) error {
 		var id string
 		var s ScriptEntry
 		if err := r.Scan(&id, &s.Name, &s.Service, &s.Action, &s.Type, &s.Path, &s.Content, &s.SHA256, pq.Array(&s.Params)); err != nil {

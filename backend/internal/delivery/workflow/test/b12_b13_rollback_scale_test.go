@@ -1186,6 +1186,17 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 	return h, versions, allow
 }
 
+func removalScript(t *testing.T, v version.ProductVersion) version.ScriptEntry {
+	t.Helper()
+	for _, sc := range v.Scripts {
+		if sc.Name == "remove-"+v.Version && sc.Service == "web" && sc.Action == "uninstall" {
+			return sc
+		}
+	}
+	t.Fatalf("%s 缺少 web 的卸载脚本", v.Version)
+	return version.ScriptEntry{}
+}
+
 func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string, expected map[string]version.ProductVersion) {
 	t.Helper()
 	r, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, id)
@@ -1220,7 +1231,7 @@ func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string
 				t.Errorf("%s wrong artifact %s/%s", host, in.Version, in.ArtifactID)
 			}
 		case "script":
-			sc := version.SelectScriptForAction(v.Scripts, "web", workflow.ActionRemove)
+			sc := removalScript(t, v)
 			if in.ScriptName != sc.Name || in.ScriptDigest != sc.SHA256 || in.Action != "uninstall" || in.Version != v.Version || in.FromVersion != v.Version || !strings.HasSuffix(in.ArtifactDir, "/b13-up/"+v.Version+"/web") {
 				t.Errorf("%s wrong uninstall %s version %s", host, in.ScriptName, in.Version)
 			}
@@ -1248,7 +1259,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	checkRegistration := func(v version.ProductVersion) {
 		t.Helper()
 		var n int
-		sc := version.SelectScriptForAction(v.Scripts, "web", workflow.ActionRemove)
+		sc := removalScript(t, v)
 		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2 AND status='approved' AND script_name=$3 AND sha256=$4`, h.EnvID, v.ID, sc.Name, sc.SHA256).Scan(&n); err != nil || n != 1 {
 			t.Errorf("unregistered uninstall for %s: %d %v", v.Version, n, err)
 		}

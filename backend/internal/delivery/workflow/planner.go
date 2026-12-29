@@ -526,7 +526,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			issues[it.ServiceName] = fmt.Sprintf("服务 %s 不在所选目标版本中", it.ServiceName)
 			continue
 		}
-		if derr := version.ValidateServiceDeployability(*svcSpec, itemPV.Scripts); derr != nil {
+		if derr := svcSpec.CheckDeployment(itemPV.ScriptForPlan(it.ServiceName, "install") != nil); derr != nil {
 			issues[it.ServiceName] = derr.Error()
 			continue
 		}
@@ -535,7 +535,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			continue
 		}
 		if it.TargetKind != "database" && strings.TrimSpace(svcSpec.SQLFile) == "" {
-			if sc := version.SelectScriptForAction(itemPV.Scripts, it.ServiceName, it.Action); sc != nil {
+			if sc := itemPV.ScriptForPlan(it.ServiceName, it.Action); sc != nil {
 				it.ScriptName = sc.Name
 			}
 		}

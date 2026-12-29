@@ -45,7 +45,7 @@ func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductV
 	}
 	it.ScriptName = ""
 	it.Reason = "规划中已移除该主机：现网版本未提供卸载脚本，需人工处理后确认已下线"
-	if sc := version.SelectScriptForAction(pv.Scripts, it.ServiceName, ActionRemove); sc != nil {
+	if sc := pv.ScriptForPlan(it.ServiceName, ActionRemove); sc != nil {
 		digest := sha256.Sum256([]byte(sc.Content))
 		if strings.TrimSpace(sc.Content) == "" || !strings.EqualFold(hex.EncodeToString(digest[:]), sc.SHA256) {
 			return staleSource(*it, "现网卸载脚本为空或摘要不符")
@@ -259,7 +259,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			return planChanged()
 		}
 		if it.TargetKind == "host" {
-			sc := version.SelectScriptForAction(pv.Scripts, it.ServiceName, it.Action)
+			sc := pv.ScriptForPlan(it.ServiceName, it.Action)
 			if sc == nil || sc.Name != it.ScriptName {
 				return planChanged()
 			}
@@ -373,7 +373,7 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 		return staleSource(it, "下线制品或脚本已变更")
 	}
 	if req.StepID == it.ExecutionStepID {
-		sc := version.SelectScriptForAction(pv.Scripts, in.ServiceName, ActionRemove)
+		sc := pv.ScriptForPlan(in.ServiceName, ActionRemove)
 		source, ok := in.VersionForHost(req.TargetKey)
 		if !ok || sc == nil || in.VersionID != live.VersionID || in.ScriptName != sc.Name || !strings.EqualFold(in.ScriptDigest, sc.SHA256) || source != live.Version || in.ParamSnapshotID != snapshotID {
 			return staleSource(it, "卸载脚本与现网版本不符")
@@ -442,16 +442,5 @@ func bindScriptSources(input map[string]any, items []PlanItem) {
 		delete(input, "fromVersion")
 		input["fromVersionByHost"] = sources
 		return
-	}
-}
-
-func scriptAction(action string) string {
-	switch action {
-	case ActionScaleOut:
-		return "install"
-	case ActionRemove:
-		return "uninstall"
-	default:
-		return action
 	}
 }

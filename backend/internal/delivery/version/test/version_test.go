@@ -305,21 +305,61 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 		{Name: "s-install", Service: "auth-svc", Action: "install"},
 		{Name: "s-upgrade", Service: "auth-svc", Action: "upgrade"},
 	}
-	if got := version.SelectScriptForAction(scripts, "auth-svc", "install"); got == nil || got.Name != "s-install" {
-		t.Fatalf("install -> %+v", got)
+	pv := version.ProductVersion{Scripts: scripts}
+	for _, tc := range []struct{ action, name string }{
+		{"install", "s-install"}, {"scale_out", "s-install"}, {"upgrade", "s-upgrade"}, {"rollback", "s-install"},
+		{"remove", ""}, {"skip", ""}, {"check", ""}, {"", ""}, {"unknown", ""},
+	} {
+		got := pv.ScriptForPlan("auth-svc", tc.action)
+		if tc.name == "" && got != nil || tc.name != "" && (got == nil || got.Name != tc.name) {
+			t.Errorf("动作 %q 匹配到 %+v，应为 %q", tc.action, got, tc.name)
+		}
 	}
-	if got := version.SelectScriptForAction(scripts, "auth-svc", "scale_out"); got == nil || got.Name != "s-install" {
-		t.Fatalf("scale_out -> %+v", got)
+	entries := append(scripts, version.ScriptEntry{Name: "s-remove", Service: "auth-svc", Action: "uninstall"},
+		version.ScriptEntry{Name: "s-rollback", Service: "auth-svc", Action: "rollback"},
+		version.ScriptEntry{Name: "other", Service: "other", Action: "install"})
+	full := version.ProductVersion{Scripts: entries}
+	if full.ScriptForPlan("auth-svc", "remove") != &entries[2] || full.ScriptForPlan("auth-svc", "rollback") != &entries[3] ||
+		full.ScriptForPlan("other", "upgrade") != &entries[4] || full.ScriptForPlan("unknown", "install") != nil {
+		t.Fatal("不同服务、动作或版本的脚本不能混用")
 	}
-	if got := version.SelectScriptForAction(scripts, "auth-svc", "upgrade"); got == nil || got.Name != "s-upgrade" {
-		t.Fatalf("upgrade -> %+v", got)
+	if version.PlanScriptAction("rollback") != "rollback" || version.PlanScriptAction("remove") != "uninstall" {
+		t.Fatal("执行时业务动作不能被脚本选取规则覆盖")
 	}
-	// Rollback falls back to install when rollback script is absent.
-	if got := version.SelectScriptForAction(scripts, "auth-svc", "rollback"); got == nil || got.Name != "s-install" {
-		t.Fatalf("rollback fallback -> %+v", got)
+}
+
+func TestScriptForPlanOrderPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, sha256) VALUES
+ ('z1','local','install-z','z','install',repeat('a',64)),
+ ('h1','local','install-h','主机','install',repeat('b',64)),
+ ('a1','local','install-a','a','install',repeat('c',64)),
+ ('x1','local','install-X','X','install',repeat('d',64)),
+ ('h2','local','remove-h','主机','uninstall',repeat('e',64)),
+ ('x2','local','upgrade-X','X','upgrade',repeat('f',64)),
+ ('a2','other','remove-a','a','uninstall',repeat('0',64)),
+ ('g1','local','general','','install',repeat('1',64))`)
+	all, err := h.Server.Versions.RequireReadyVersions(t.Context(), "local", "other")
+	if err != nil {
+		t.Fatal(err)
 	}
-	// Remove/uninstall does NOT fall back to install.
-	if got := version.SelectScriptForAction(scripts, "auth-svc", "remove"); got != nil {
-		t.Fatalf("remove without uninstall script must be nil, got %+v", got)
+	pv := all["local"]
+	for i, sc := range pv.Scripts {
+		if i > 0 && pv.Scripts[i-1].Service > sc.Service {
+			t.Fatal("服务没有按字节序读取")
+		}
+	}
+	for _, tc := range []struct{ service, action, want string }{
+		{"X", "upgrade", "upgrade-X"}, {"X", "install", "install-X"},
+		{"a", "upgrade", "install-a"}, {"z", "scale_out", "install-z"},
+		{"主机", "rollback", "install-h"}, {"主机", "remove", "remove-h"},
+	} {
+		if got := pv.ScriptForPlan(tc.service, tc.action); got == nil || got.Name != tc.want {
+			t.Errorf("%s %s 应选 %s，得到 %+v", tc.service, tc.action, tc.want, got)
+		}
+	}
+	if pv.ScriptForPlan("a", "remove") != nil || pv.ScriptForPlan("", "install") != nil || all["other"].ScriptForPlan("a", "rollback") != nil {
+		t.Error("不得借用其他版本、未绑定服务或卸载脚本")
 	}
 }

@@ -155,7 +155,7 @@ type scriptBinding struct {
 }
 
 func (b *scriptBinding) read(step *execution.Step, p Project, it *PlanItem, pv version.ProductVersion) bool {
-	sc := version.SelectScriptForAction(pv.Scripts, it.ServiceName, it.Action)
+	sc := pv.ScriptForPlan(it.ServiceName, it.Action)
 	return sc != nil && step.ExecutorType == "script" && json.Unmarshal(step.Input, b) == nil &&
 		b.ScriptName == sc.Name && b.ScriptType == sc.Type && b.ScriptDigest == sc.SHA256 &&
 		b.EnvID == p.EnvID && b.Snapshot == p.ParamSnapshotID && b.User == "" &&
@@ -164,6 +164,6 @@ func (b *scriptBinding) read(step *execution.Step, p Project, it *PlanItem, pv v
 
 func (b scriptBinding) matches(it *PlanItem) bool {
 	from, ok := b.VersionForHost(it.TargetKey)
-	return ok && from == it.FromVersion && b.ServiceName == it.ServiceName && b.Action == scriptAction(it.Action) &&
+	return ok && from == it.FromVersion && b.ServiceName == it.ServiceName && b.Action == version.PlanScriptAction(it.Action) &&
 		b.VersionID == it.ToVersionID && b.Version == it.ToVersion
 }

@@ -10,7 +10,7 @@ import (
 func scriptDefinition(sc ScriptEntry) string {
 	params := slices.Clone(sc.Params)
 	slices.Sort(params)
-	return strings.Join([]string{sc.Name, NormalizeScriptAction(sc.Action), scriptKind(sc.Type), strings.ToLower(strings.TrimSpace(sc.SHA256)), strings.Join(slices.Compact(params), ",")}, "\x00")
+	return strings.Join([]string{sc.Name, manifestScriptAction(sc.Action), scriptKind(sc.Type), strings.ToLower(strings.TrimSpace(sc.SHA256)), strings.Join(slices.Compact(params), ",")}, "\x00")
 }
 
 // ChangesFrom 是版本对比和升级规划共用的服务变更规则。只在对比页补充文件名等说明。
