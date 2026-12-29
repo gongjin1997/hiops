@@ -750,124 +750,83 @@ func EffectiveBatchSize(scenario string, instanceCount, manifestBatchSize, overr
 	return 0
 }
 
-// ServiceStepGroup represents one merged execution kernel step grouping all plan items
-// sharing the same (serviceName, action, toVersionID) (B11).
-type ServiceStepGroup struct {
-	StepKey     string
-	ServiceName string
-	Tier        string
-	Action      string
-	ToVersionID string
-	DependsOn   []string
-	Items       []PlanItem
+type serviceAction struct {
+	version.ServiceKey
+	action string
+}
+
+func (it *PlanItem) groupKey() serviceAction {
+	return serviceAction{version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}, it.Action}
 }
 
 func (it *PlanItem) executionStepKey() string {
 	return "svc:" + it.ServiceName + ":" + it.Action + ":" + it.ToVersionID
 }
 
-// GroupPlanItemsForExecution merges executable plan items sharing (serviceName, action, toVersionID)
-// into a single kernel step per service group, preserving deterministic first-appearance order (B11).
-func GroupPlanItemsForExecution(items []PlanItem) []ServiceStepGroup {
-	order := make([]string, 0, len(items))
-	byKey := make(map[string]*ServiceStepGroup, len(items))
-	for _, it := range items {
-		stepKey := it.executionStepKey()
-		g, ok := byKey[stepKey]
-		if !ok {
-			g = &ServiceStepGroup{
-				StepKey:     stepKey,
-				ServiceName: it.ServiceName,
-				Tier:        normalizeTier(it.Tier),
-				Action:      it.Action,
-				ToVersionID: it.ToVersionID,
-				DependsOn:   append([]string(nil), it.DependsOn...),
-			}
-			byKey[stepKey] = g
-			order = append(order, stepKey)
-		}
-		g.Items = append(g.Items, it)
-	}
-	out := make([]ServiceStepGroup, 0, len(order))
-	for _, k := range order {
-		out = append(out, *byKey[k])
-	}
-	return out
+type ServiceStepGroup struct {
+	StepKey, ServiceName, Tier string
+	Items                      []*PlanItem
+	DependsOn                  []string
 }
 
-// BuildMergedStepDAGDeps enforces Decision D4 (strict outer tier barriers M1->M2->M3 forward
-// and M3->M2->M1 rollback, sequential M1/M2, parallel M3 with intra-tier dependency edges only)
-// across B11 merged service steps.
-func BuildMergedStepDAGDeps(groups []ServiceStepGroup, reverse bool) map[string][]string {
-	tierOrder := []string{"M1", "M2", "M3"}
+// GroupPlanItemsForExecution 按服务、动作和版本合并，保留首次出现的顺序。
+// 只引用原计划的条目，不为每台主机复制整份计划输入和历史。
+func GroupPlanItemsForExecution(items []PlanItem, reverse bool) []ServiceStepGroup {
+	indices := make(map[serviceAction]int)
+	var groups []ServiceStepGroup
+	for i := range items {
+		it := &items[i]
+		key := it.groupKey()
+		j, ok := indices[key]
+		if !ok {
+			j = len(groups)
+			indices[key] = j
+			groups = append(groups, ServiceStepGroup{StepKey: it.executionStepKey(), ServiceName: it.ServiceName, Tier: normalizeTier(it.Tier)})
+		}
+		groups[j].Items = append(groups[j].Items, it)
+	}
+	// M1、M2 层内串行，M3 层内只等待明确的前置服务。回滚时逐条反转同一组依赖边。
+	tiers := []string{"M1", "M2", "M3"}
 	if reverse {
-		tierOrder = []string{"M3", "M2", "M1"}
+		slices.Reverse(tiers)
 	}
-	byTier := map[string][]ServiceStepGroup{}
-	for _, g := range groups {
-		t := normalizeTier(g.Tier)
-		byTier[t] = append(byTier[t], g)
+	m3 := make(map[string][]*ServiceStepGroup)
+	previous := make([]string, 0, len(groups))
+	for _, tier := range tiers {
+		start := len(previous)
+		for i := range groups {
+			g := &groups[i]
+			if g.Tier != tier {
+				continue
+			}
+			g.DependsOn = slices.Clone(previous[:start])
+			if tier == "M3" {
+				m3[g.ServiceName] = append(m3[g.ServiceName], g)
+			} else if len(previous) > start {
+				g.DependsOn = append(g.DependsOn, previous[len(previous)-1])
+			}
+			previous = append(previous, g.StepKey)
+		}
 	}
-	stepDeps := make(map[string][]string, len(groups))
-	var prevTierKeys []string
-
-	for _, tier := range tierOrder {
-		tierGroups := byTier[tier]
-		if len(tierGroups) == 0 {
+	for i := range groups {
+		g := &groups[i]
+		if g.Tier != "M3" {
 			continue
 		}
-		keysBySvc := map[string][]string{}
-		for _, g := range tierGroups {
-			keysBySvc[g.ServiceName] = append(keysBySvc[g.ServiceName], g.StepKey)
-		}
-		revIntraDeps := map[string][]string{}
-		if reverse && tier == "M3" {
-			for _, g := range tierGroups {
-				for _, dep := range g.DependsOn {
-					if _, inTier := keysBySvc[dep]; inTier && dep != g.ServiceName {
-						revIntraDeps[dep] = append(revIntraDeps[dep], g.ServiceName)
-					}
+		seen := map[string]bool{}
+		for _, name := range g.Items[0].DependsOn {
+			if name == g.ServiceName || seen[name] {
+				continue
+			}
+			seen[name] = true
+			for _, parent := range m3[name] {
+				to, from := g, parent
+				if reverse {
+					to, from = parent, g
 				}
+				to.DependsOn = append(to.DependsOn, from.StepKey)
 			}
 		}
-
-		thisTierKeys := make([]string, 0, len(tierGroups))
-		for idx, g := range tierGroups {
-			thisTierKeys = append(thisTierKeys, g.StepKey)
-			var deps []string
-			seen := map[string]bool{}
-			addDep := func(k string) {
-				if k == "" || k == g.StepKey || seen[k] {
-					return
-				}
-				seen[k] = true
-				deps = append(deps, k)
-			}
-			for _, pk := range prevTierKeys {
-				addDep(pk)
-			}
-			if tier == "M1" || tier == "M2" {
-				if idx > 0 {
-					addDep(tierGroups[idx-1].StepKey)
-				}
-			} else {
-				if !reverse {
-					for _, depSvc := range g.DependsOn {
-						for _, dk := range keysBySvc[depSvc] {
-							addDep(dk)
-						}
-					}
-				} else {
-					for _, dependentSvc := range revIntraDeps[g.ServiceName] {
-						for _, dk := range keysBySvc[dependentSvc] {
-							addDep(dk)
-						}
-					}
-				}
-			}
-			stepDeps[g.StepKey] = deps
-		}
-		prevTierKeys = append(prevTierKeys, thisTierKeys...)
 	}
-	return stepDeps
+	return groups
 }

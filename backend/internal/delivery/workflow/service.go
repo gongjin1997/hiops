@@ -671,12 +671,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	if s.ExecutionService == nil {
 		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
 	}
-	// B11: Group executable items sharing (serviceName, action, toVersionID) into ONE kernel step
-	// so failurePolicy (batchSize / maxConcurrency / failureTolerancePercent) governs rolling batches!
-	groups := GroupPlanItemsForExecution(execItems)
-	// Decision D4 (P5-20): strict outer tier barriers (M1->M2->M3 forward, M3->M2->M1 rollback),
-	// sequential M1/M2 fail-fast, parallel M3 with intra-tier dependency skipping only.
-	d4StepDeps := BuildMergedStepDAGDeps(groups, proj.Scenario == ScenarioRollback)
+	groups := GroupPlanItemsForExecution(execItems, proj.Scenario == ScenarioRollback)
 
 	stageRoot := "/var/lib/hiops/stage"
 	var envStageRoot string
@@ -688,11 +683,11 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	steps := make([]execution.StepSpec, 0, len(groups)*2)
 
 	for _, g := range groups {
-		first := g.Items[0]
+		first := *g.Items[0]
 
 		// resolvePlanScripts already read and locked all executable versions.
 		// Do not borrow another connection while holding the project lock.
-		pv, ok := pvCache[g.ToVersionID]
+		pv, ok := pvCache[first.ToVersionID]
 		if !ok {
 			return execution.Run{}, 0, planChanged()
 		}
@@ -704,7 +699,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			}
 		}
 
-		deps := d4StepDeps[g.StepKey]
+		deps := g.DependsOn
 
 		chain := chains[first.ID]
 		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, chain, paramSnapshotID)
@@ -823,9 +818,9 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			CancelOthersOnFailure:   &cancelOthers,
 			TimeoutSeconds:          stepTimeout,
 		}
-		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, g.Action)
+		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, first.Action)
 		if len(groupHosts) > 1 {
-			stepTitle = fmt.Sprintf("%s（%d 台，%s）", g.ServiceName, len(groupHosts), g.Action)
+			stepTitle = fmt.Sprintf("%s（%d 台，%s）", g.ServiceName, len(groupHosts), first.Action)
 		}
 		steps = append(steps, execution.StepSpec{
 			Key:          g.StepKey,

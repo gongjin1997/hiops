@@ -427,7 +427,7 @@ func (s ScriptSourceVersions) VersionForHost(host string) (string, bool) {
 	return *s.FromVersion, true
 }
 
-func bindScriptSources(input map[string]any, items []PlanItem) {
+func bindScriptSources(input map[string]any, items []*PlanItem) {
 	for i := 1; i < len(items); i++ {
 		if items[i].FromVersion == items[0].FromVersion {
 			continue
