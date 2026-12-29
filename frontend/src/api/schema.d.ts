@@ -184,7 +184,6 @@ export interface ArtifactEntry {
   pathname?: string;
   service_name: string;
   size?: number;
-  storageLocation?: string;
   tag_info?: string;
   transferred?: boolean;
   type: string;
@@ -2877,7 +2876,6 @@ export interface ProductVersion {
   services?: ServiceSpec[];
   signatureAlgorithm?: string;
   signedVerified: boolean;
-  sourceDir?: string;
   upgradeFrom?: string[];
   version: string;
 }
@@ -3505,7 +3503,6 @@ export interface ScriptCandidateListResponse {
 
 export interface ScriptEntry {
   action?: string;
-  content?: string;
   name: string;
   params?: string[];
   path: string;
@@ -3683,7 +3680,6 @@ export interface ServiceSpec {
   sqlFile?: string;
   sqlRollbackFile?: string;
   sqlVersion?: string;
-  templateDoc?: Record<string, unknown>;
   templateRef: string;
   tier: string;
 }

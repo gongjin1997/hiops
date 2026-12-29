@@ -432,7 +432,35 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 			},
 			"scripts": []map[string]any{{"name": "install", "service": "api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(script)}},
 		}, map[string]string{"/install.json": doc, "/install.sh": script})
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]string{"manifestRelPath": path}, status, nil)
+		var raw json.RawMessage
+		h.API(http.MethodPost, n06System+"/import", registrationImport(path, "", ""), status, &raw)
+		if status != http.StatusCreated {
+			return
+		}
+		var id string
+		for _, endpoint := range []string{"import", "detail"} {
+			if endpoint == "detail" {
+				h.API(http.MethodGet, n06Detail(id), nil, http.StatusOK, &raw)
+			}
+			var pv version.ProductVersion
+			if err := json.Unmarshal(raw, &pv); err != nil || pv.ID == "" ||
+				len(pv.Services) != 1 || pv.Services[0].TemplateRef != "install" ||
+				len(pv.Scripts) != 1 || pv.Scripts[0].SHA256 != sha256Hex(script) ||
+				len(pv.Artifacts) != 1 || !pv.Artifacts[0].Transferred {
+				t.Fatalf("%s lost version metadata: %v", endpoint, err)
+			}
+			id = pv.ID
+			for _, marker := range []string{`"content":`, `"templateDoc":`, `"storageLocation":`, `"sourceDir":`, script, h.KitRoot} {
+				if strings.Contains(string(raw), marker) {
+					t.Errorf("%s includes %q", endpoint, marker)
+				}
+			}
+		}
+		internal, err := h.Server.Versions.GetReadyVersion(t.Context(), id)
+		if err != nil || len(internal.Scripts) != 1 || internal.Scripts[0].Content != script ||
+			len(internal.Services) != 1 || len(internal.Services[0].TemplateDoc) == 0 {
+			t.Fatalf("missing internal script or template: %v", err)
+		}
 	}
 	for _, doc := range []string{
 		`{"steps":"bad"}`,

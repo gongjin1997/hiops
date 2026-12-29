@@ -61,9 +61,7 @@ func TestManifestFormatDocument(t *testing.T) {
 		seen[typ] = true
 		for i := range typ.NumField() {
 			name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
-			switch typ.Name() + "." + name {
-			// Filled in by the import, not read from the file.
-			case "ArtifactEntry.size", "ArtifactEntry.storageLocation", "ArtifactEntry.transferred", "ServiceSpec.templateDoc", "ScriptEntry.content":
+			if name == "-" || (typ.Name() == "ArtifactEntry" && (name == "size" || name == "transferred")) {
 				continue
 			}
 			if !strings.Contains(rules, "`"+name+"`") {

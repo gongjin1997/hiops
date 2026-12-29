@@ -285,7 +285,7 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
  FROM delivery_product_versions WHERE id=$1 AND `+readyVersion, versionID).Scan(&pv.ID, &pv.Product, &pv.Version, pq.Array(&pv.UpgradeFrom)); err != nil {
 		return VersionScriptsView{}, err
 	}
-	batch := versionBatch{versionID: &pv}
+	batch := singleVersion(versionID, &pv)
 	if err := batch.scripts(ctx, tx); err != nil {
 		return VersionScriptsView{}, err
 	}

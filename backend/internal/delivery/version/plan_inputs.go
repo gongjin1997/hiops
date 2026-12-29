@@ -31,7 +31,7 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 		return SitePlanVersion{}, err
 	}
 	var pv ProductVersion
-	if err := (versionBatch{id: &pv}).parameters(ctx, tx); err != nil {
+	if err := singleVersion(id, &pv).parameters(ctx, tx); err != nil {
 		return SitePlanVersion{}, err
 	}
 	plan.Parameters = pv.Parameters

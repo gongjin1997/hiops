@@ -18,7 +18,6 @@ CREATE TABLE delivery_product_versions (
  signature text NOT NULL DEFAULT '',
  signature_alg text NOT NULL DEFAULT '',
  signed_verified boolean NOT NULL DEFAULT false,
- source_dir text NOT NULL DEFAULT '',
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now(),
  status text NOT NULL DEFAULT 'ready' CHECK (status IN ('importing','ready')),

@@ -679,7 +679,7 @@ func TestVersionRegistrationPermissionsAfterWaitPostgres(t *testing.T) {
 	}
 }
 
-// A manifest is shared across environments and cannot set a platform identity.
+// 清单引用交付包内的文件，正文、存放位置和执行身份由平台确定。
 func TestVersionRegistrationManifestPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
@@ -692,17 +692,21 @@ func TestVersionRegistrationManifestPostgres(t *testing.T) {
 	if err := json.Unmarshal(b, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	for _, sc := range manifest["scripts"].([]any) {
-		sc.(map[string]any)["executeUser"] = "private-marker"
+	for _, tc := range []struct{ group, key string }{
+		{"scripts", "executeUser"}, {"scripts", "content"}, {"services", "templateDoc"}, {"artifactory", "storageLocation"},
+	} {
+		obj := manifest[tc.group].([]any)[0].(map[string]any)
+		obj[tc.key] = "private-marker"
+		invalid, err := json.Marshal(manifest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, invalid, 0600); err != nil {
+			t.Fatal(err)
+		}
+		registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 422, nil)
+		delete(obj, tc.key)
 	}
-	invalid, err := json.Marshal(manifest)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(file, invalid, 0600); err != nil {
-		t.Fatal(err)
-	}
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 422, nil)
 	if err := os.WriteFile(file, b, 0600); err != nil {
 		t.Fatal(err)
 	}

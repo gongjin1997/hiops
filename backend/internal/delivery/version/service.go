@@ -237,10 +237,10 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	defer tx1.Rollback()
 	if _, err := tx1.ExecContext(ctx, `INSERT INTO delivery_product_versions(
  id, product, name, version, status, description,
- manifest_sha256, manifest_json, upgrade_from, connections, signature, signature_alg, signed_verified, source_dir, created_by
-) VALUES($1,$2,$3,$4,'importing',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+ manifest_sha256, manifest_json, upgrade_from, connections, signature, signature_alg, signed_verified, created_by
+) VALUES($1,$2,$3,$4,'importing',$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		verID, manifest.Product, manifest.Name, manifest.Version, manifest.Description,
-		manifestDigest, rawManifest, store.TextList(manifest.UpgradeFrom), connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
+		manifestDigest, rawManifest, store.TextList(manifest.UpgradeFrom), connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, actorID,
 	); err != nil {
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
@@ -284,10 +284,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	defer tx.Rollback()
 	if err := lock.publish(ctx, tx, verID); err != nil {
 		return ProductVersion{}, err
-	}
-	for i := range manifest.Artifactory {
-		a := &manifest.Artifactory[i]
-		a.StorageLocation = filepath.Join(finalDir, a.StorageLocation)
 	}
 
 	for pos, svc := range manifest.Services {
@@ -345,11 +341,11 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}
 	}
 
-	for _, a := range manifest.Artifactory {
+	for i, a := range manifest.Artifactory {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts(
  id, version_id, artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
-			store.UID(), verID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, a.StorageLocation, a.Transferred,
+			store.UID(), verID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, filepath.Join(finalDir, artifactFile(i)), a.Transferred,
 		); err != nil {
 			return ProductVersion{}, err
 		}
@@ -424,6 +420,9 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	return imported, nil
 }
 
+// 暂存和入库均按版本内序号定位文件，制品名称和标识只作业务元数据。
+func artifactFile(i int) string { return fmt.Sprintf("artifact-%d", i) }
+
 func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *importLock, id string, manifest *ManifestV2) error {
 	stage, err := lock.root.OpenRoot(filepath.Join(".staging", id))
 	if err != nil {
@@ -435,7 +434,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 	if len(manifest.Artifactory) > 0 {
 		buf = make([]byte, 256<<10)
 	}
-	artByID := make(map[string]*ArtifactEntry, len(manifest.Artifactory))
+	artByID := make(map[string]int, len(manifest.Artifactory))
 	for i := range manifest.Artifactory {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -446,12 +445,10 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 				return err
 			}
 		}
-		// Positions are unique within this immutable version. Source names and IDs
-		// are independent metadata and must never form storage paths.
-		if err := a.copyVerified(src, stage, fmt.Sprintf("artifact-%d", i), maxBytes, buf); err != nil {
+		if err := a.copyVerified(src, stage, artifactFile(i), maxBytes, buf); err != nil {
 			return err
 		}
-		artByID[a.ID] = a
+		artByID[a.ID] = i
 	}
 	// Prepare each verified template once. Only the resulting document is copied to environments.
 	for i := range manifest.Services {
@@ -459,14 +456,14 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 		if svc.DeployMode != "template" || svc.TemplateRef == "" {
 			continue
 		}
-		art := artByID["art-"+svc.TemplateRef]
-		if art == nil {
+		idx, ok := artByID["art-"+svc.TemplateRef]
+		if !ok {
 			return httpx.Rejection(fmt.Sprintf("服务 %s 缺少模板制品 art-%s", svc.Name, svc.TemplateRef))
 		}
-		if art.Size > maxVersionFileBytes {
+		if manifest.Artifactory[idx].Size > maxVersionFileBytes {
 			return httpx.Rejection(fmt.Sprintf("服务 %s 的模板超过 8 MiB", svc.Name))
 		}
-		raw, err := stage.ReadFile(art.StorageLocation)
+		raw, err := stage.ReadFile(artifactFile(idx))
 		if err != nil {
 			return fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, err)
 		}

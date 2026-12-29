@@ -266,9 +266,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		s.Name = strings.TrimSpace(s.Name)
 		s.Connection = strings.TrimSpace(s.Connection)
 		s.TemplateRef = strings.TrimSpace(s.TemplateRef)
-		if len(s.TemplateDoc) != 0 {
-			return ManifestV2{}, "", false, httpx.Rejection("模板内容必须使用 templateRef 引用模板制品")
-		}
 		if s.Name == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("services[%d] 缺少服务名", i)
 		}
@@ -626,6 +623,6 @@ func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, limit int
 	if got := hex.EncodeToString(hash.Sum(nil)); got != a.ChecksumSHA256 {
 		return fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", a.Path, a.ChecksumSHA256, got)
 	}
-	a.Size, a.StorageLocation, a.Transferred = n, name, true
+	a.Size, a.Transferred = n, true
 	return nil
 }

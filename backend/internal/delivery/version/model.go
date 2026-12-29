@@ -59,25 +59,25 @@ type ScriptEntry struct {
 	Action  string   `json:"action,omitempty"` // "install" (default), "upgrade", "rollback", "uninstall"
 	Type    string   `json:"type"`             // "shell", "sh", "python", "sql"
 	Path    string   `json:"path"`
-	Content string   `json:"content,omitempty"`
+	Content string   `json:"-"`
 	SHA256  string   `json:"sha256"`
 	Params  []string `json:"params,omitempty"`
 }
 
 // ArtifactEntry describes one artifact in the product manifest.
 type ArtifactEntry struct {
-	ID              string `json:"id"`
-	Type            string `json:"type"`
-	Name            string `json:"name"`
-	ServiceName     string `json:"service_name"`
-	Version         string `json:"version"`
-	Path            string `json:"path"`
-	Pathname        string `json:"pathname,omitempty"`
-	TagInfo         string `json:"tag_info,omitempty"`
-	ChecksumSHA256  string `json:"checksum_sha256"`
-	Size            int64  `json:"size,omitempty"`
-	StorageLocation string `json:"storageLocation,omitempty"`
-	Transferred     bool   `json:"transferred,omitempty"`
+	ID             string `json:"id"`
+	Type           string `json:"type"`
+	Name           string `json:"name"`
+	ServiceName    string `json:"service_name"`
+	Version        string `json:"version"`
+	Path           string `json:"path"`
+	Pathname       string `json:"pathname,omitempty"`
+	TagInfo        string `json:"tag_info,omitempty"`
+	ChecksumSHA256 string `json:"checksum_sha256"`
+	Size           int64  `json:"size,omitempty"`
+
+	Transferred bool `json:"transferred,omitempty"`
 }
 
 // ConnectionSpec declares a named external/database connection in Manifest v2 (B15).
@@ -99,7 +99,7 @@ type ServiceSpec struct {
 	DependsOn            []string          `json:"dependsOn,omitempty"`
 	DeployMode           string            `json:"deployMode"` // "template", "release", "container", "none"
 	TemplateRef          string            `json:"templateRef"`
-	TemplateDoc          json.RawMessage   `json:"templateDoc,omitempty"`
+	TemplateDoc          json.RawMessage   `json:"-"`
 	ArtifactRefs         []string          `json:"artifactRefs,omitempty"`
 	DefaultReplicas      int               `json:"defaultReplicas"`
 	DefaultSpec          map[string]string `json:"defaultSpec,omitempty"`
@@ -179,27 +179,27 @@ type ProductVersionList struct {
 
 // ProductVersion represents one immutable imported product version record.
 type ProductVersion struct {
-	ID             string            `json:"id"`
-	Product        string            `json:"product"`
-	Name           string            `json:"name"`
-	Version        string            `json:"version"`
-	Description    string            `json:"description,omitempty"`
-	ManifestSHA256 string            `json:"manifestSha256"`
-	UpgradeFrom    []string          `json:"upgradeFrom,omitempty"`
-	SignedVerified bool              `json:"signedVerified"`
-	SignatureAlg   string            `json:"signatureAlgorithm,omitempty"`
-	SourceDir      string            `json:"sourceDir,omitempty"`
-	CreatedBy      string            `json:"createdBy"`
-	CreatedAt      time.Time         `json:"createdAt"`
-	DisabledAt     *time.Time        `json:"disabledAt,omitempty"`
-	DisabledBy     string            `json:"disabledBy,omitempty"`
-	Connections    []ConnectionSpec  `json:"connections,omitempty"`
-	Services       []ServiceSpec     `json:"services,omitempty"`
-	Parameters     []ParamDefinition `json:"parameters,omitempty"`
-	Scripts        []ScriptEntry     `json:"scripts,omitempty"`
-	Artifacts      []ArtifactEntry   `json:"artifacts,omitempty"`
-	Files          []VersionFile     `json:"files,omitempty"`
-	Notice         string            `json:"notice,omitempty"`
+	ID             string   `json:"id"`
+	Product        string   `json:"product"`
+	Name           string   `json:"name"`
+	Version        string   `json:"version"`
+	Description    string   `json:"description,omitempty"`
+	ManifestSHA256 string   `json:"manifestSha256"`
+	UpgradeFrom    []string `json:"upgradeFrom,omitempty"`
+	SignedVerified bool     `json:"signedVerified"`
+	SignatureAlg   string   `json:"signatureAlgorithm,omitempty"`
+
+	CreatedBy   string            `json:"createdBy"`
+	CreatedAt   time.Time         `json:"createdAt"`
+	DisabledAt  *time.Time        `json:"disabledAt,omitempty"`
+	DisabledBy  string            `json:"disabledBy,omitempty"`
+	Connections []ConnectionSpec  `json:"connections,omitempty"`
+	Services    []ServiceSpec     `json:"services,omitempty"`
+	Parameters  []ParamDefinition `json:"parameters,omitempty"`
+	Scripts     []ScriptEntry     `json:"scripts,omitempty"`
+	Artifacts   []ArtifactEntry   `json:"artifacts,omitempty"`
+	Files       []VersionFile     `json:"files,omitempty"`
+	Notice      string            `json:"notice,omitempty"`
 }
 
 // ImportScriptRegistration binds first registration to one authorized environment.

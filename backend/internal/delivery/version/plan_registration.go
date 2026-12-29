@@ -81,7 +81,7 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	if err := checkReady(ctx, p.tx, keys, true); err != nil {
 		return nil, planRegistryError(err)
 	}
-	versions, err := loadVersions(ctx, p.tx, keys)
+	versions, err := loadVersions(ctx, p.tx, keys, readRequired)
 	if err != nil {
 		return nil, planRegistryError(err)
 	}

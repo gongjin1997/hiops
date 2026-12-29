@@ -273,7 +273,8 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ActorAuth(w, r); !ok {
 		return
 	}
-	pv, err := s.GetReadyVersion(r.Context(), r.PathValue("id"))
+	id := r.PathValue("id")
+	versions, err := s.readVersions(r.Context(), []string{id}, readDetail)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return
@@ -282,7 +283,7 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, publicVersion(pv))
+	httpx.WriteJSON(w, http.StatusOK, publicVersion(versions[id]))
 }
 
 func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Request) {

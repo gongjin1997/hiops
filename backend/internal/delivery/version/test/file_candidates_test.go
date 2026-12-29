@@ -74,7 +74,7 @@ func filePage(t *testing.T, h *sampleproduct.ClusterHarness, endpoint string, wa
 
 func seedVisibleVersions(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,source_dir)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,description)
  VALUES ('platform','sample','v2','ready','sample','private-fixture'),
  ('local','sample','v1','ready','sample','private-fixture'),
  ('other','sample','v0','ready','sample','private-fixture'),

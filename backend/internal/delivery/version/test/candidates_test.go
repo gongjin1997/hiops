@@ -26,12 +26,12 @@ func pickerURL(env string) string { return n06List(env) + "/candidates" }
 func seedPicker(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions
- (id,product,version,name,status,created_at,manifest_sha256,source_dir,description,signature)
+ (id,product,version,name,status,created_at,manifest_sha256,description,signature)
  SELECT 'v-'||lpad(n::text,3,'0'),'sample',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'release-'||n END,
  CASE WHEN n=1 THEN 'End %_Note' WHEN n=2 THEN 'End XXXNote' WHEN n=3 THEN '测试版本' ELSE '' END,
  'ready',
  '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond',
- 'private-fixture','private-fixture','private-fixture','private-fixture'
+ 'private-fixture','private-fixture','private-fixture'
  FROM generate_series(1,221) n`)
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,created_at,manifest_sha256)
  SELECT 'busy-'||n,'sample','invisible-'||n,'private-fixture','importing','2026-05-01','x' FROM generate_series(1,225) n;

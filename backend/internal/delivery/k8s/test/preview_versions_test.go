@@ -54,11 +54,11 @@ func catalogFixture(t *testing.T) (*sampleproduct.ClusterHarness, *sampleproduct
 	viewer.API("POST", "/api/v1/me/password", map[string]string{"current": account.TemporaryPassword, "new": next}, 200, nil)
 	login(next)
 	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions
- (id,product,version,name,status,created_at,manifest_sha256,source_dir,description)
+ (id,product,version,name,status,created_at,manifest_sha256,description)
  SELECT 'v-'||lpad(n::text,3,'0'),'sample',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'release-'||n END,
  CASE WHEN n=1 THEN 'End %_Note' WHEN n=2 THEN 'End XXXNote' WHEN n=3 THEN '本环境预览' ELSE '' END,
  'ready',
- '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond','private-fixture','private-fixture','private-fixture'
+ '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond','private-fixture','private-fixture'
  FROM generate_series(1,221) n`)
 	catalogExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,manifest_sha256)
  SELECT 'busy-'||n,'sample','busy-'||n,'private-fixture','importing','x' FROM generate_series(1,225) n;
@@ -91,7 +91,7 @@ func catalogGET(t *testing.T, h *sampleproduct.ClusterHarness, path string, stat
 	if res.StatusCode != status {
 		t.Fatalf("catalog HTTP %d want %d", res.StatusCode, status)
 	}
-	for _, bad := range []string{"private-fixture", "content_sha256", "source_dir", "values_enc", "redacted_json", "default_spec", "delivery_product_versions", "delivery_v2_", "delivery_k8s_", "cluster", "pq:"} {
+	for _, bad := range []string{"private-fixture", "content_sha256", "manifest_sha256", "values_enc", "redacted_json", "default_spec", "delivery_product_versions", "delivery_v2_", "delivery_k8s_", "cluster", "pq:"} {
 		if bytes.Contains(raw, []byte(bad)) {
 			t.Fatal("unexpected internal data")
 		}
