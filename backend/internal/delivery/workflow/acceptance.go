@@ -16,10 +16,11 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
-func rollbackEvidenceError() error {
-	return &GateError{Status: http.StatusUnprocessableEntity, Message: "回滚计划、执行记录或交付版本证据缺失或不一致，不能验收"}
+func reportEvidenceError() error {
+	return &GateError{Status: http.StatusUnprocessableEntity, Message: "验收所需的计划、执行记录、版本清单或制品信息缺失或不一致，请核对后重试"}
 }
 
 // Call with the project locked. A kernel writer can hold its run while
@@ -39,7 +40,7 @@ func lockTerminalProjectRuns(ctx context.Context, tx *sql.Tx, p Project, accepti
 			ref.id, p.EnvID, p.ID, ref.kind).Scan(&status)
 		if errors.Is(err, sql.ErrNoRows) {
 			if accepting && p.Scenario == ScenarioRollback {
-				return rollbackEvidenceError()
+				return reportEvidenceError()
 			}
 			return &GateError{Status: http.StatusConflict, Message: "工程关联的执行或调测记录缺失或不一致，请核对后再操作"}
 		}
@@ -81,31 +82,22 @@ func sealReportVersion(ctx context.Context, tx *sql.Tx, p Project, snapshot *Acc
 	if p.TargetVersionID == "" {
 		return nil
 	}
-	v, err := version.LockProjectVersion(ctx, tx, p.TargetVersionID)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return planWriteError()
-	}
-	if err != nil || v.Product != p.Product || v.Version != p.TargetVersion || !validSHA256(v.ManifestSHA256) {
-		return &GateError{Status: http.StatusUnprocessableEntity, Message: "目标产品版本、清单摘要与工程记录缺失或不一致，不能验收"}
-	}
-	snapshot.ManifestDigest = v.ManifestSHA256
-	rows, err := tx.QueryContext(ctx, `SELECT service_name, name, artifact_version, sha256, size_bytes
- FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY service_name, artifact_id FOR SHARE`, p.TargetVersionID)
+	manifests, err := lockReportManifests(ctx, tx, p.Product, pq.StringArray{p.TargetVersionID})
 	if err != nil {
-		return planWriteError()
+		return err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var artifact ReportArtifact
-		if err := rows.Scan(&artifact.ServiceName, &artifact.Name, &artifact.Version, &artifact.SHA256, &artifact.Size); err != nil {
-			return planWriteError()
-		}
-		snapshot.Artifacts = append(snapshot.Artifacts, artifact)
+	v := manifests[p.TargetVersionID]
+	if v.version != p.TargetVersion {
+		return reportEvidenceError()
 	}
-	if err := rows.Err(); err != nil {
-		return planWriteError()
+	snapshot.ManifestDigest = v.digest
+	err = readReportArtifacts(ctx, tx, manifests, func(_ string, a RollbackArtifact) {
+		snapshot.Artifacts = append(snapshot.Artifacts, a.ReportArtifact)
+	}, `version_id=$1 ORDER BY service_name,artifact_id`, p.TargetVersionID)
+	if err == nil && len(snapshot.Artifacts) != len(v.files) {
+		return reportEvidenceError()
 	}
-	return nil
+	return err
 }
 
 // A receipt must belong to the same run, step, service, instance and delivered
@@ -155,84 +147,79 @@ func lockRollbackReceipts(ctx context.Context, tx *sql.Tx, p Project, targets []
 		return executionLockError(err)
 	}
 	if matched != len(targets) {
-		return rollbackEvidenceError()
+		return reportEvidenceError()
 	}
 	return nil
 }
 
 // A shared version can serve many services and hosts. Decode its manifest
 // once and retain only the bindings used by the report.
-type rollbackManifest struct {
+type reportManifest struct {
 	version, digest string
 	refs            map[string][]string
-	checksums       map[string]string
+	files           map[string]ReportArtifact
 }
 
-func lockRollbackManifests(ctx context.Context, tx *sql.Tx, product string, ids pq.StringArray) (map[string]rollbackManifest, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,version,manifest_sha256,manifest_json
- FROM delivery_product_versions WHERE product=$1 AND status='ready' AND id=ANY($2::text[])
- ORDER BY id FOR SHARE`, product, ids)
-	if err != nil {
-		return nil, planWriteError()
+func readEvidence(ctx context.Context, tx *sql.Tx, read func(*sql.Rows) error, query string, args ...any) error {
+	err := store.EachRow(ctx, tx, read, query, args...)
+	if _, ok := errors.AsType[*GateError](err); err != nil && !ok {
+		return planWriteError()
 	}
-	defer rows.Close()
-	out := make(map[string]rollbackManifest, len(ids))
-	for rows.Next() {
+	return err
+}
+
+func lockReportManifests(ctx context.Context, tx *sql.Tx, product string, ids pq.StringArray) (map[string]reportManifest, error) {
+	out := make(map[string]reportManifest, len(ids))
+	err := readEvidence(ctx, tx, func(rows *sql.Rows) error {
 		var id string
-		var v rollbackManifest
+		var v reportManifest
 		var raw []byte
 		if err := rows.Scan(&id, &v.version, &v.digest, &raw); err != nil {
-			return nil, planWriteError()
+			return err
 		}
 		var m version.ManifestV2
-		if v.version == "" || !validSHA256(v.digest) || json.Unmarshal(raw, &m) != nil ||
+		if v.version == "" || !validSHA256(v.digest) || json.Unmarshal(raw, &m) != nil || m.FormatVersion != 2 ||
 			strings.TrimSpace(m.Product) != product || strings.TrimSpace(m.Version) != v.version {
-			return nil, rollbackEvidenceError()
+			return reportEvidenceError()
 		}
 		v.refs = make(map[string][]string, len(m.Services))
 		for _, svc := range m.Services {
 			name := strings.TrimSpace(svc.Name)
 			if _, exists := v.refs[name]; exists {
-				return nil, rollbackEvidenceError()
+				return reportEvidenceError()
 			}
 			v.refs[name] = svc.ArtifactRefs
 		}
-		v.checksums = make(map[string]string, len(m.Artifactory))
+		v.files = make(map[string]ReportArtifact, len(m.Artifactory))
 		for _, a := range m.Artifactory {
 			key := strings.TrimSpace(a.ID)
-			if _, exists := v.checksums[key]; exists {
-				return nil, rollbackEvidenceError()
+			if _, exists := v.files[key]; key == "" || exists {
+				return reportEvidenceError()
 			}
-			v.checksums[key] = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
+			v.files[key] = ReportArtifact{ServiceName: strings.TrimSpace(a.ServiceName), Name: a.Name, Version: a.Version, SHA256: strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))}
 		}
 		out[id] = v
-	}
-	if rows.Err() != nil {
-		return nil, planWriteError()
+		return nil
+	}, `SELECT id,version,manifest_sha256,manifest_json FROM delivery_product_versions
+ WHERE product=$1 AND status='ready' AND id=ANY($2::text[]) ORDER BY id FOR SHARE`, product, ids)
+	if err != nil {
+		return nil, err
 	}
 	if len(out) != len(ids) {
-		return nil, rollbackEvidenceError()
+		return nil, reportEvidenceError()
 	}
 	return out, nil
 }
 
 // Lock only the (version, service) pairs that actually ran. A service in
 // another version may have a completely different ordered list of files.
-func lockRollbackServices(ctx context.Context, tx *sql.Tx, keys []version.ServiceKey, manifests map[string]rollbackManifest) error {
+func lockRollbackServices(ctx context.Context, tx *sql.Tx, keys []version.ServiceKey, manifests map[string]reportManifest) error {
 	ids, names := make(pq.StringArray, len(keys)), make(pq.StringArray, len(keys))
 	for i, key := range keys {
 		ids[i], names[i] = key.VersionID, key.Name
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT version_id,service_name,artifact_refs
- FROM delivery_version_services
- WHERE (version_id,service_name) IN (SELECT * FROM unnest($1::text[],$2::text[]))
- ORDER BY version_id,service_name FOR SHARE`, ids, names)
-	if err != nil {
-		return planWriteError()
-	}
-	defer rows.Close()
 	matched := 0
-	for rows.Next() {
+	err := readEvidence(ctx, tx, func(rows *sql.Rows) error {
 		var id, name string
 		var refs pq.StringArray
 		if err := rows.Scan(&id, &name, &refs); err != nil {
@@ -240,22 +227,44 @@ func lockRollbackServices(ctx context.Context, tx *sql.Tx, keys []version.Servic
 		}
 		expected, ok := manifests[id].refs[name]
 		if !ok || !slices.Equal([]string(refs), expected) {
-			return rollbackEvidenceError()
+			return reportEvidenceError()
 		}
 		matched++
-	}
-	if rows.Err() != nil {
-		return planWriteError()
+		return nil
+	}, `SELECT version_id,service_name,artifact_refs FROM delivery_version_services
+ WHERE (version_id,service_name) IN (SELECT * FROM unnest($1::text[],$2::text[]))
+ ORDER BY version_id,service_name FOR SHARE`, ids, names)
+	if err != nil {
+		return err
 	}
 	if matched != len(keys) {
-		return rollbackEvidenceError()
+		return reportEvidenceError()
 	}
 	return nil
 }
 
+// 普通验收读取整个目标版本，回滚只读取实际交付的文件。大小取导入时的实测值。
+func readReportArtifacts(ctx context.Context, tx *sql.Tx, manifests map[string]reportManifest, collect func(string, RollbackArtifact), filter string, args ...any) error {
+	return readEvidence(ctx, tx, func(rows *sql.Rows) error {
+		var id string
+		var a RollbackArtifact
+		if err := rows.Scan(&id, &a.ArtifactID, &a.ServiceName, &a.Name, &a.Version, &a.SHA256, &a.Size); err != nil {
+			return err
+		}
+		want, ok := manifests[id].files[a.ArtifactID]
+		want.Size = a.Size
+		if !ok || a.Size < 0 || !validSHA256(a.SHA256) || want != a.ReportArtifact {
+			return reportEvidenceError()
+		}
+		collect(id, a)
+		return nil
+	}, `SELECT version_id,artifact_id,service_name,name,artifact_version,sha256,size_bytes
+ FROM delivery_version_artifacts WHERE `+filter+` FOR SHARE`, args...)
+}
+
 type rollbackArtifactKey struct{ versionID, ref string }
 
-func lockRollbackArtifacts(ctx context.Context, tx *sql.Tx, keys []version.ServiceKey, manifests map[string]rollbackManifest) (map[rollbackArtifactKey]RollbackArtifact, error) {
+func lockRollbackArtifacts(ctx context.Context, tx *sql.Tx, keys []version.ServiceKey, manifests map[string]reportManifest) (map[rollbackArtifactKey]RollbackArtifact, error) {
 	var ids, refs pq.StringArray
 	files := make(map[rollbackArtifactKey]RollbackArtifact)
 	for _, key := range keys {
@@ -272,32 +281,17 @@ func lockRollbackArtifacts(ctx context.Context, tx *sql.Tx, keys []version.Servi
 	if len(files) == 0 {
 		return files, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT version_id,artifact_id,name,artifact_version,sha256,size_bytes
- FROM delivery_version_artifacts
- WHERE (version_id,artifact_id) IN (SELECT * FROM unnest($1::text[],$2::text[]))
- ORDER BY version_id,artifact_id FOR SHARE`, ids, refs)
-	if err != nil {
-		return nil, planWriteError()
-	}
-	defer rows.Close()
 	matched := 0
-	for rows.Next() {
-		var id string
-		var a RollbackArtifact
-		if err := rows.Scan(&id, &a.ArtifactID, &a.Name, &a.Version, &a.SHA256, &a.Size); err != nil {
-			return nil, planWriteError()
-		}
-		if !validSHA256(a.SHA256) || a.SHA256 != manifests[id].checksums[a.ArtifactID] {
-			return nil, rollbackEvidenceError()
-		}
+	err := readReportArtifacts(ctx, tx, manifests, func(id string, a RollbackArtifact) {
 		files[rollbackArtifactKey{id, a.ArtifactID}] = a
 		matched++
-	}
-	if rows.Err() != nil {
-		return nil, planWriteError()
+	}, `(version_id,artifact_id) IN (SELECT * FROM unnest($1::text[],$2::text[]))
+ ORDER BY version_id,artifact_id`, ids, refs)
+	if err != nil {
+		return nil, err
 	}
 	if matched != len(files) {
-		return nil, rollbackEvidenceError()
+		return nil, reportEvidenceError()
 	}
 	return files, nil
 }
@@ -306,7 +300,7 @@ func lockRollbackArtifacts(ctx context.Context, tx *sql.Tx, keys []version.Servi
 // Multiple instances can share files while retaining distinct item IDs.
 func sealRollbackVersions(ctx context.Context, tx *sql.Tx, p Project, snapshot *AcceptanceSnapshot) error {
 	if !p.PlanFrozen || ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, snapshot.Items) != p.PlanDigest {
-		return rollbackEvidenceError()
+		return reportEvidenceError()
 	}
 	targets := make([]*PlanItem, 0, len(snapshot.Items))
 	var ids pq.StringArray
@@ -320,7 +314,7 @@ func sealRollbackVersions(ctx context.Context, tx *sql.Tx, p Project, snapshot *
 		}
 		if it.Action != ActionRollback || !execution.IsSuccessLikeStatus(it.ExecutionStatus) || it.ToVersionID == "" ||
 			p.TargetVersionID != "" && p.TargetVersionID != it.ToVersionID {
-			return rollbackEvidenceError()
+			return reportEvidenceError()
 		}
 		targets = append(targets, it)
 		id := it.ToVersionID
@@ -341,7 +335,7 @@ func sealRollbackVersions(ctx context.Context, tx *sql.Tx, p Project, snapshot *
 	if err := lockRollbackReceipts(ctx, tx, p, targets); err != nil {
 		return err
 	}
-	manifests, err := lockRollbackManifests(ctx, tx, p.Product, ids)
+	manifests, err := lockReportManifests(ctx, tx, p.Product, ids)
 	if err != nil {
 		return err
 	}
@@ -363,7 +357,7 @@ func sealRollbackVersions(ctx context.Context, tx *sql.Tx, p Project, snapshot *
 	for _, it := range targets {
 		v := &versions[index[it.ToVersionID]]
 		if v.Version != it.ToVersion {
-			return rollbackEvidenceError()
+			return reportEvidenceError()
 		}
 		v.PlanItemIDs = append(v.PlanItemIDs, it.ID)
 	}
