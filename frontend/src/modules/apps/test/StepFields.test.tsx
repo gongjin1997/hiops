@@ -2,7 +2,9 @@
 import type { DeployStepType, StepInputField } from '@/api/schema'
 import { useState } from 'react'
 import { cleanup, fireEvent, screen } from '@testing-library/react'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
+
+import * as sizing from '@/lib/compat/useElementWidth'
 
 import { mountEnv } from '@/testing/env'
 import type { TemplateStep } from '../api'
@@ -52,16 +54,21 @@ const step = (config: Config, type = 'sqlTool'): TemplateStep => ({
   type,
   config,
 })
-function mount(initial: TemplateStep, library: DeployStepType[], readOnly = false) {
-  let result = initial
+function mount(
+  initial: TemplateStep,
+  library: DeployStepType[],
+  readOnly = false,
+  following: TemplateStep[] = [],
+) {
+  let result = [initial, ...following]
   function Editor() {
-    const [current, setCurrent] = useState(initial)
+    const [current, setCurrent] = useState(result)
     return (
       <StepOrchestrator
         env="lab"
-        steps={[current]}
+        steps={current}
         readOnly={readOnly}
-        onChange={([next]) => {
+        onChange={(next) => {
           result = next
           setCurrent(next)
         }}
@@ -74,7 +81,7 @@ function mount(initial: TemplateStep, library: DeployStepType[], readOnly = fals
     perms: ['deploy.template:read'],
     routes: { '/deploy/step-types': { items: library } },
   })
-  return { ...page, step: () => result }
+  return { ...page, step: (index = 0) => result[index] }
 }
 const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
 const change = (name: string, value: string) =>
@@ -261,4 +268,103 @@ it('P-12：主机步骤可设每批主机数、最大并发、容忍比例和取
   mount(step({ seconds: 1 }, 'sleepStep'), [descriptor('sleepStep', [field('seconds', 'integer')])])
   await screen.findByLabelText('等待秒数')
   expect(screen.queryByLabelText('每批主机数')).toBeNull()
+})
+
+const sleepStep = (key: string, name: string, dependsOn?: string[]): TemplateStep => ({
+  ...step({ seconds: 1 }, 'sleepStep'),
+  key,
+  name,
+  dependsOn,
+})
+const sleepTypes = [descriptor('sleepStep', [field('seconds', 'integer')])]
+const rowButtons = (name: string) => screen.getAllByRole<HTMLButtonElement>('button', { name })
+
+it('步骤编辑区以 768 像素为界，换排保留当前步骤和草稿', async () => {
+  const width = vi.spyOn(sizing, 'useElementWidth').mockReturnValue(767)
+  try {
+    mount(sleepStep('a', '第一步'), sleepTypes, false, [sleepStep('b', '第二步')])
+    const select = await screen.findByRole('button', { name: /第二步/ })
+    expect(select.closest('[data-stacked]')).toBeTruthy()
+    fireEvent.click(select)
+    width.mockReturnValue(768)
+    change('步骤名称', '第二步草稿')
+    expect(select.closest('[data-stacked]')).toBeNull()
+    expect(select.getAttribute('aria-pressed')).toBe('true')
+    expect(screen.getByLabelText<HTMLInputElement>('步骤名称').value).toBe('第二步草稿')
+    width.mockReturnValue(350)
+    change('步骤名称', '继续编辑')
+    expect(select.closest('[data-stacked]')).toBeTruthy()
+    expect(select.getAttribute('aria-pressed')).toBe('true')
+  } finally {
+    width.mockRestore()
+  }
+})
+
+it('移除前面一行后，保留当前编辑对象和草稿', async () => {
+  mount(sleepStep('a', '第一步'), sleepTypes, false, [
+    sleepStep('b', '第二步'),
+    sleepStep('c', '第三步'),
+  ])
+  fireEvent.click(await screen.findByRole('button', { name: /第二步/ }))
+  change('步骤名称', '第二步草稿')
+  const remove = rowButtons('移除')[0]
+  expect(remove.parentElement?.closest('[role=button],button')).toBeNull()
+  fireEvent.click(remove)
+  expect(screen.getByLabelText<HTMLInputElement>('步骤名称').value).toBe('第二步草稿')
+  expect(screen.getByRole('button', { name: /第二步草稿/ }).getAttribute('aria-pressed')).toBe(
+    'true',
+  )
+})
+
+it('被引用的步骤不能移除，交换相邻步骤不会颠倒前置依赖', async () => {
+  mount(sleepStep('a', '准备'), sleepTypes, false, [
+    sleepStep('b', '部署', ['a']),
+    sleepStep('c', '检查'),
+  ])
+  await screen.findByRole('button', { name: /准备/ })
+  expect(rowButtons('移除')[0].disabled).toBe(true)
+  expect(rowButtons('上移')[1].disabled).toBe(true)
+  expect(rowButtons('下移')[0].disabled).toBe(true)
+  expect(rowButtons('下移')[1].disabled).toBe(false)
+  fireEvent.click(rowButtons('下移')[1])
+  expect(rowButtons('移除')[0].disabled).toBe(true)
+  expect(rowButtons('下移')[0].disabled).toBe(false)
+  fireEvent.click(rowButtons('移除')[2])
+  expect(rowButtons('移除')[0].disabled).toBe(false)
+})
+
+it('调整步骤顺序时固定原位置标识，依赖不会改指另一条命令', async () => {
+  const create = sleepStep('', '建表')
+  const read = sleepStep('', '读配置')
+  const { step: get } = mount(create, sleepTypes, false, [
+    read,
+    sleepStep('last', '写数据', ['step-1']),
+  ])
+  await screen.findByText('写数据')
+  expect(rowButtons('移除')[0].disabled).toBe(true)
+  fireEvent.click(rowButtons('下移')[0])
+  expect(get()).toMatchObject({ key: 'step-2', name: '读配置' })
+  expect(get(1)).toMatchObject({ key: 'step-1', name: '建表' })
+  expect(get(2).dependsOn).toEqual(['step-1'])
+  expect(rowButtons('移除')[1].disabled).toBe(true)
+  expect(rowButtons('下移')[1].disabled).toBe(true)
+  expect(create.key).toBe('')
+  expect(read.key).toBe('')
+  fireEvent.click(rowButtons('移除')[0])
+  expect(get()).toMatchObject({ key: 'step-1', name: '建表' })
+  expect(get(1).dependsOn).toEqual(['step-1'])
+})
+
+it('在中间插入步骤时保持原依赖，并避开已占用的标识', async () => {
+  const { step: get } = mount(sleepStep('step-4', '检查连接'), sleepTypes, false, [
+    sleepStep('', '建表'),
+    sleepStep('', '写入', ['step-2']),
+  ])
+  fireEvent.click(await screen.findByRole('button', { name: /检查连接/ }))
+  fireEvent.click(await screen.findByRole('button', { name: /添加步骤/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /sleepStep/ }))
+  expect(get(1).key).toBe('step-5')
+  expect(get(2)).toMatchObject({ name: '建表', key: 'step-2' })
+  expect(get(3)).toMatchObject({ name: '写入', key: 'step-3', dependsOn: ['step-2'] })
+  expect(rowButtons('移除')[2].disabled).toBe(true)
 })

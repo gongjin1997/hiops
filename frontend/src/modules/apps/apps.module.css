@@ -4,7 +4,7 @@
    列表项和侧栏列表一样：悬停浅底，选中用选中底色。 */
 .orchGrid {
   display: grid;
-  grid-template-columns: minmax(18rem, 24rem) minmax(0, 1fr);
+  grid-template-columns: clamp(18rem, 35%, 24rem) minmax(0, 1fr);
   align-items: start;
 }
 .stepList {
@@ -20,7 +20,6 @@
   gap: 0.5rem;
   padding: 0.5rem 0.75rem;
   border-radius: calc(var(--radius) - 2px);
-  cursor: pointer;
   text-align: left;
   width: 100%;
 }
@@ -35,7 +34,6 @@
   flex-direction: column;
   gap: 1rem;
 }
-/* 通用步骤拆出的子步骤：一行一个，行间一条分隔线，不画框 */
 /* 步骤库里本环境暂不满足条件的类型：可以加，名称下面用警示色写缺什么 */
 .stepWarn {
   display: flex;
@@ -71,14 +69,16 @@
 .choice > button {
   flex: none;
 }
-/* 只读预览（组件详情抽屉）放不下两栏：上下排，分隔线改到上方 */
-.preview .orchGrid {
+/* 编辑区和抽屉按实际可用宽度换排，列表不能悬浮在表单上。 */
+.orchGrid[data-stacked] {
   grid-template-columns: minmax(0, 1fr);
 }
-.preview .stepList {
+.orchGrid[data-stacked] .stepList {
+  position: static;
+  max-height: 36vh;
   padding-right: 0;
 }
-.preview .stepPanel {
+.orchGrid[data-stacked] .stepPanel {
   border-left: 0;
   padding-left: 0;
   border-top: 1px solid hsl(var(--border));
