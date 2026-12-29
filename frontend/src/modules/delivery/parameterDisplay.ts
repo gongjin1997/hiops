@@ -84,7 +84,7 @@ export function parameterRows(
           hasValue: !!value,
           source: P.generated,
         })
-      if (hosts.length || b.dynamicGroupId) add('hosts', P.hosts, hosts.join('、'))
+      if (hosts.length || b.dynamicGroupId) add('hosts', P.hosts, hosts.join(msg.common.listSep))
       if (b.port) add('port', P.port, String(b.port))
     }
   }
