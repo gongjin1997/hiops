@@ -129,8 +129,8 @@ func TestDeliveryReceiptBatchPostgres(t *testing.T) {
 	if err := tx.QueryRowContext(limit, `SELECT (SELECT count(*) FROM receipt_writes),(SELECT coalesce(sum(n),0) FROM receipt_writes),
  (SELECT count(*) FROM delivery_v2_plan_items WHERE seq<=95 AND duration_ms=1234 AND execution_status<>'pending'),
  (SELECT count(*) FROM delivery_live_inventory WHERE version='v2' AND version_id='two' AND previous_version='v1' AND previous_version_id='one'
- AND running_spec='{"key":"value"}' AND template_ref='script' AND template_version='2' AND managed_files='{"a":"b"}'
- AND expected_process='svc' AND param_snapshot_digest='frozen' AND last_execution_id=$1),
+ AND running_spec='{"key":"value"}' AND template_ref='script' AND template_version='2'
+ AND param_snapshot_digest='frozen' AND last_execution_id=$1),
  (SELECT count(*) FROM delivery_v2_events WHERE payload->>'error'='错误，"重试"' AND status='failed'),
  (SELECT array_agg(payload->>'targetKey' ORDER BY seq) FROM delivery_v2_events WHERE project_id=$1 AND event_type='item.updated')`, run.ID).Scan(&statements, &writes, &plans, &inventory, &failures, &events); err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestDeliveryReceiptSinglePostgres(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT
  (SELECT count(*)=1 FROM delivery_v2_plan_items WHERE execution_status='succeeded' AND duration_ms=1234 AND execution_id=$1)
  AND (SELECT count(*)=1 FROM delivery_live_inventory WHERE last_execution_id=$1 AND param_snapshot_digest='frozen'
-   AND previous_version_id='one' AND version_id='two' AND running_spec='{"key":"value"}' AND expected_process='svc')
+   AND previous_version_id='one' AND version_id='two' AND running_spec='{"key":"value"}')
  AND (SELECT count(*)=1 AND bool_and(status='succeeded' AND payload->>'targetKey'='node-1'
    AND payload->>'planItemId'=$1||'-1' AND payload->>'status'=status) FROM delivery_v2_events WHERE project_id=$1)`, run.ID).Scan(&matched); err != nil || !matched {
 		t.Fatalf("receipt, replay or rollback mismatch: matched=%t err=%v", matched, err)

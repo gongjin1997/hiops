@@ -5,8 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -220,12 +218,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 	}
 
 	// Live inventory ledger + running specs
-	cfgFile := filepath.Join(h.Agents[0].RootDir, "cfg-core.conf")
-	origContent := []byte("CFG_CORE_VERSION=1.0.0\n")
-	if err := os.WriteFile(cfgFile, origContent, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	origSum := sha256.Sum256(origContent)
+	origSum := sha256.Sum256([]byte("CFG_CORE_VERSION=1.0.0\n"))
 	origDigest := hex.EncodeToString(origSum[:])
 
 	if err := h.Server.Sites.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
@@ -240,7 +233,6 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 		ArtifactDigest:  origDigest,
 		RunningReplicas: 1,
 		RunningSpec:     map[string]string{"cpu": "1", "memory": "1Gi"},
-		ManagedFiles:    map[string]string{cfgFile: origDigest},
 		LastExecutionID: "exec-1",
 	}); err != nil {
 		t.Fatal(err)

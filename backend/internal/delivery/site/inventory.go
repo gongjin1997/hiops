@@ -18,7 +18,7 @@ import (
 const inventoryInsert = `INSERT INTO delivery_live_inventory(
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
- param_snapshot_digest, running_replicas, running_spec, managed_files, expected_process,
+ param_snapshot_digest, running_replicas, running_spec,
  last_execution_id, last_check_status, last_check_at, updated_at
 ) `
 
@@ -51,8 +51,6 @@ ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  param_snapshot_digest=EXCLUDED.param_snapshot_digest,
  running_replicas=EXCLUDED.running_replicas,
  running_spec=EXCLUDED.running_spec,
- managed_files=CASE WHEN EXCLUDED.managed_files<>'{}'::jsonb THEN EXCLUDED.managed_files ELSE delivery_live_inventory.managed_files END,
- expected_process=CASE WHEN EXCLUDED.expected_process<>'' THEN EXCLUDED.expected_process ELSE delivery_live_inventory.expected_process END,
  last_execution_id=EXCLUDED.last_execution_id,
  last_check_status=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_status ELSE delivery_live_inventory.last_check_status END,
  last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_at ELSE delivery_live_inventory.last_check_at END,
@@ -77,13 +75,13 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 	if err := prepareInventoryEntry(&entry); err != nil {
 		return err
 	}
-	// Avoid encoding 20 one-element PostgreSQL arrays for a single receipt.
+	// Avoid encoding one-element PostgreSQL arrays for a single receipt.
 	result, err := tx.ExecContext(ctx, inventoryInsert+`VALUES (
- $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16::jsonb,$17,$18,$19,$20,now())`+inventoryConflict,
+ $1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15::jsonb,$16,$17,$18,now())`+inventoryConflict,
 		entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind, entry.Product, entry.Version, entry.VersionID,
 		entry.PreviousVersion, entry.PreviousVersionID, entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
-		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles),
-		entry.ExpectedProcess, entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt)
+		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec),
+		entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt)
 	return store.RequireOne(result, err)
 }
 
@@ -101,8 +99,8 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 	envs, services, keys, kinds := column(), column(), column(), column()
 	products, versions, versionIDs := column(), column(), column()
 	previous, previousIDs, templates, templateVersions := column(), column(), column(), column()
-	artifacts, params, specs, files := column(), column(), column(), column()
-	processes, runs, checks := column(), column(), column()
+	artifacts, params, specs := column(), column(), column()
+	runs, checks := column(), column()
 	replicas := make(pq.Int64Array, len(entries))
 	checkTimes := make([]*time.Time, len(entries))
 	for i, entry := range entries {
@@ -115,19 +113,18 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 		templates[i], templateVersions[i] = entry.TemplateRef, entry.TemplateVersion
 		artifacts[i], params[i] = entry.ArtifactDigest, entry.ParamSnapshotDigest
 		replicas[i] = int64(entry.RunningReplicas)
-		specs[i], files[i] = inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles)
-		processes[i], runs[i] = entry.ExpectedProcess, entry.LastExecutionID
+		specs[i], runs[i] = inventoryMapJSON(entry.RunningSpec), entry.LastExecutionID
 		checks[i], checkTimes[i] = entry.LastCheckStatus, entry.LastCheckAt
 	}
 
 	result, err := tx.ExecContext(ctx, inventoryInsert+`SELECT row_data.*, now() FROM unnest(
  $1::text[],$2::text[],$3::text[],$4::text[],$5::text[],$6::text[],$7::text[],
  $8::text[],$9::text[],$10::text[],$11::text[],$12::text[],$13::text[],$14::int[],
- $15::jsonb[],$16::jsonb[],$17::text[],$18::text[],$19::text[],$20::timestamptz[]
+ $15::jsonb[],$16::text[],$17::text[],$18::timestamptz[]
 ) AS row_data ORDER BY 1,2,3`+inventoryConflict,
 		envs, services, keys, kinds, products, versions, versionIDs,
 		previous, previousIDs, templates, templateVersions, artifacts, params, replicas,
-		specs, files, processes, runs, checks, pq.Array(checkTimes))
+		specs, runs, checks, pq.Array(checkTimes))
 	return store.RequireRows(result, err, len(entries))
 }
 
@@ -154,32 +151,26 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 
 // listInventoryInstances reads deployment state without fetching unrelated
 // event history. Planning and running-spec summaries need only these rows.
-func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string, withFiles bool) ([]LiveInventoryEntry, error) {
+func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
 	return store.Rows(ctx, q, func(rows *sql.Rows, e *LiveInventoryEntry) error {
-		var specRaw, filesRaw []byte
+		var specRaw []byte
 		if err := rows.Scan(
 			&e.EnvID, &e.ServiceName, &e.TargetKey, &e.TargetKind, &e.Product, &e.Version, &e.VersionID,
 			&e.PreviousVersion, &e.PreviousVersionID, &e.TemplateRef, &e.TemplateVersion, &e.ArtifactDigest,
-			&e.ParamSnapshotDigest, &e.RunningReplicas, &specRaw, &filesRaw, &e.ExpectedProcess,
+			&e.ParamSnapshotDigest, &e.RunningReplicas, &specRaw,
 			&e.LastExecutionID, &e.LastCheckStatus, &e.LastCheckAt, &e.UpdatedAt,
 		); err != nil {
 			return err
 		}
-		if err := json.Unmarshal(specRaw, &e.RunningSpec); err != nil {
-			return err
-		}
-		if withFiles {
-			return json.Unmarshal(filesRaw, &e.ManagedFiles)
-		}
-		return nil
+		return json.Unmarshal(specRaw, &e.RunningSpec)
 	}, `SELECT
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
- param_snapshot_digest, running_replicas, running_spec, CASE WHEN $4 THEN managed_files END, expected_process,
+ param_snapshot_digest, running_replicas, running_spec,
  last_execution_id, last_check_status, last_check_at, updated_at
 FROM delivery_live_inventory
 WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
-ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName), withFiles)
+ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName))
 }
 
 // 实例、未确认变更数与最近三条变更取同一个快照。每个目标只读一次历史。
@@ -187,7 +178,7 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
 	var items []LiveInventoryEntry
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		var err error
-		items, err = listInventoryInstances(ctx, tx, envID, product, serviceName, true)
+		items, err = listInventoryInstances(ctx, tx, envID, product, serviceName)
 		if err != nil || len(items) == 0 {
 			return err
 		}
@@ -202,11 +193,12 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
 		}
 		err = store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 			var total int
-			ev := InventoryExternalEvent{EnvID: envID}
-			if err := rows.Scan(&total, &ev.ID, &ev.TargetKey, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
+			var key string
+			var ev InventoryExternalEvent
+			if err := rows.Scan(&total, &ev.ID, &key, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
 				return err
 			}
-			item := byTarget[ev.TargetKey]
+			item := byTarget[key]
 			item.ExternalChanges = total
 			item.RecentExternalEvents = append(item.RecentExternalEvents, ev)
 			return nil

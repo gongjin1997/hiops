@@ -140,19 +140,14 @@ type AcknowledgeExternalEventsRequest struct {
 	TargetKey string `json:"targetKey" label:"目标主机" required:"true"`
 }
 
-// InventoryExternalEvent records one out-of-band change (release, deploy_stack, ops_job, stack_ops)
-// executed against a host tracked in delivery_live_inventory (B09).
+// InventoryExternalEvent 是所属实例最近的待确认变更。
 type InventoryExternalEvent struct {
-	ID             string     `json:"id"`
-	EnvID          string     `json:"envId"`
-	TargetKey      string     `json:"targetKey"`
-	SourceKind     string     `json:"sourceKind"` // release, deploy_stack, ops_job, stack_ops
-	RunID          string     `json:"runId,omitempty"`
-	Summary        string     `json:"summary,omitempty"`
-	Actor          string     `json:"actor,omitempty"`
-	At             time.Time  `json:"at"`
-	AcknowledgedBy string     `json:"acknowledgedBy,omitempty"`
-	AcknowledgedAt *time.Time `json:"acknowledgedAt,omitempty"`
+	ID         string    `json:"id"`
+	SourceKind string    `json:"sourceKind"` // release, deploy_stack, ops_job, stack_ops
+	RunID      string    `json:"runId,omitempty"`
+	Summary    string    `json:"summary,omitempty"`
+	Actor      string    `json:"actor,omitempty"`
+	At         time.Time `json:"at"`
 }
 
 // PrecheckItem represents one host-level or environment-level precheck result.
@@ -210,8 +205,6 @@ type LiveInventoryEntry struct {
 	ParamSnapshotDigest  string                   `json:"paramSnapshotDigest,omitempty"`
 	RunningReplicas      int                      `json:"runningReplicas"`
 	RunningSpec          map[string]string        `json:"runningSpec,omitempty"`
-	ManagedFiles         map[string]string        `json:"managedFiles,omitempty"` // path -> expected sha256
-	ExpectedProcess      string                   `json:"expectedProcess,omitempty"`
 	LastExecutionID      string                   `json:"lastExecutionId,omitempty"`
 	LastCheckStatus      string                   `json:"lastCheckStatus,omitempty"`
 	LastCheckAt          *time.Time               `json:"lastCheckAt,omitempty"`

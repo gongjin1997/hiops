@@ -369,8 +369,6 @@ CREATE TABLE delivery_live_inventory (
  param_snapshot_digest text NOT NULL DEFAULT '',
  running_replicas integer NOT NULL DEFAULT 1,
  running_spec jsonb NOT NULL DEFAULT '{}',
- managed_files jsonb NOT NULL DEFAULT '{}',
- expected_process text NOT NULL DEFAULT '',
  last_execution_id text NOT NULL DEFAULT '',
  last_check_status text NOT NULL DEFAULT '',
  last_check_at timestamptz,

@@ -2204,16 +2204,12 @@ export interface IntegrationView {
 }
 
 export interface InventoryExternalEvent {
-  acknowledgedAt?: string;
-  acknowledgedBy?: string;
   actor?: string;
   at: string;
-  envId: string;
   id: string;
   runId?: string;
   sourceKind: string;
   summary?: string;
-  targetKey: string;
 }
 
 export interface K8sDriftCheckRequest {
@@ -2282,12 +2278,10 @@ export interface LedgerEntry {
 export interface LiveInventoryEntry {
   artifactDigest?: string;
   envId: string;
-  expectedProcess?: string;
   externalChanges: number;
   lastCheckAt?: string;
   lastCheckStatus?: string;
   lastExecutionId?: string;
-  managedFiles?: Record<string, string>;
   paramSnapshotDigest?: string;
   previousVersion?: string;
   previousVersionId?: string;

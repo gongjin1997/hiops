@@ -333,7 +333,7 @@ func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string
 	var bindings []ServiceBinding
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		var err error
-		live, err = listInventoryInstances(ctx, tx, envID, product, "", false)
+		live, err = listInventoryInstances(ctx, tx, envID, product, "")
 		if err != nil {
 			return err
 		}

@@ -1,6 +1,7 @@
 package site_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 
@@ -30,6 +31,22 @@ func inventoryWithHistory(t testing.TB, entries int) *site.Service {
 		t.Fatal(err)
 	}
 	return site.NewService(site.Options{DB: db})
+}
+
+func TestInventoryEventScopePostgres(t *testing.T) {
+	s := inventoryWithHistory(t, 2)
+	entries, err := s.ListLiveInventory(t.Context(), "env", "sample", "db")
+	if err != nil || len(entries) != 1 || entries[0].EnvID != "env" || entries[0].TargetKey != "host-1" || len(entries[0].RecentExternalEvents) == 0 {
+		t.Fatalf("missing parent scope or events: %v", err)
+	}
+	raw, err := json.Marshal(entries[0].RecentExternalEvents[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event map[string]any
+	if err := json.Unmarshal(raw, &event); err != nil || event["id"] == nil || event["sourceKind"] == nil || event["at"] == nil || event["envId"] != nil || event["targetKey"] != nil {
+		t.Fatalf("unexpected event %s: %v", raw, err)
+	}
 }
 
 func TestInventoryRecentChangesPostgres(t *testing.T) {
@@ -146,16 +163,11 @@ func TestInventoryProductScopePostgres(t *testing.T) {
 }
 
 func TestInventoryInvalidFieldsPostgres(t *testing.T) {
-	for _, column := range []string{"running_spec", "managed_files"} {
-		t.Run(column, func(t *testing.T) {
-			s := inventoryWithHistory(t, 1)
-			if _, err := s.DB.ExecContext(t.Context(), `UPDATE delivery_live_inventory SET `+column+`='{"field":3}' WHERE service_name='db'`); err != nil {
-				t.Fatal(err)
-			}
-			items, err := s.ListLiveInventory(t.Context(), "env", "sample", "")
-			if err == nil || items != nil {
-				t.Fatalf("%s: expected no partial inventory, got %d rows, err=%v", column, len(items), err)
-			}
-		})
+	s := inventoryWithHistory(t, 1)
+	if _, err := s.DB.ExecContext(t.Context(), `UPDATE delivery_live_inventory SET running_spec='{"field":3}' WHERE service_name='db'`); err != nil {
+		t.Fatal(err)
+	}
+	if items, err := s.ListLiveInventory(t.Context(), "env", "sample", ""); err == nil || items != nil {
+		t.Fatalf("expected no partial inventory, got %d rows, err=%v", len(items), err)
 	}
 }

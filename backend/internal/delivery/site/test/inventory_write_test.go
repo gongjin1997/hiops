@@ -122,7 +122,7 @@ func TestInventorySingleBatchParityPostgres(t *testing.T) {
 			EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "order,1", Product: "checkout", Version: "v1", VersionID: "first",
 			PreviousVersion: "v0", PreviousVersionID: "base", TemplateRef: "order", TemplateVersion: "2.0",
 			ArtifactDigest: "digest", ParamSnapshotDigest: "frozen", RunningReplicas: -1,
-			ManagedFiles: map[string]string{"a,b": "one"}, ExpectedProcess: "ledger", LastExecutionID: "r1",
+			RunningSpec: map[string]string{"a,b": "one"}, LastExecutionID: "r1",
 			LastCheckStatus: "passed", LastCheckAt: &checked,
 		},
 		{EnvID: h.EnvID, ServiceName: "ledger", TargetKey: "container:two", TargetKind: "container",
