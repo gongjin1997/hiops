@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"hiops/internal/agentproto"
@@ -73,9 +75,10 @@ func (err *ResponseError) Temporary() bool {
 }
 
 type Client struct {
-	Base string
-	Opts Options
-	HTTP *http.Client
+	Base     string
+	Opts     Options
+	HTTP     *http.Client
+	lastPoll atomic.Pointer[time.Time]
 }
 
 func NewClient(opts Options) (*Client, error) {
@@ -168,7 +171,43 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	return res.Body.Close()
 }
 
+// KeepHeartbeat 从最近一次轮询算起，忙时每个间隔只发一次心跳。
+// 记录轮询开始时刻，以免长时间等待领取响应时也中断心跳。
+func (c *Client) KeepHeartbeat(ctx context.Context) {
+	interval := c.Opts.HeartbeatInterval
+	if interval <= 0 {
+		interval = 30 * time.Second
+	}
+	timer := time.NewTimer(interval)
+	defer timer.Stop()
+	failing := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		if last := c.lastPoll.Load(); last != nil {
+			if remaining := interval - time.Since(*last); remaining > 0 {
+				timer.Reset(remaining)
+				continue
+			}
+		}
+		timer.Reset(interval)
+		if err := c.Heartbeat(ctx); err != nil && ctx.Err() == nil {
+			if !failing {
+				log.Printf("hiops-agent: 心跳失败: %v", err)
+			}
+			failing = true
+		} else {
+			failing = false
+		}
+	}
+}
+
 func (c *Client) Claim(ctx context.Context, headers http.Header) (agentproto.ClaimReply[Work], error) {
+	now := time.Now()
+	c.lastPoll.Store(&now)
 	var result agentproto.ClaimReply[Work]
 	call, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()

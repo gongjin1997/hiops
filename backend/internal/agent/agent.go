@@ -11,7 +11,6 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -81,14 +80,10 @@ func Run(ctx context.Context, opts Options) error {
 	cleanup := time.NewTimer(time.Duration(rand.Float64() * float64(a.Opts.PollInterval)))
 	defer cleanup.Stop()
 	failures := 0
-	// N-02: one operation (an install, a large file, a script) can keep the loop below from
-	// polling for many minutes. A separate goroutine sends a heartbeat whenever the loop has
-	// not polled for a heartbeat interval, so the node stays online meanwhile.
-	var lastPoll atomic.Int64
-	lastPoll.Store(time.Now().UnixNano())
+	// 领取任务被阻塞时，独立的心跳仍会更新在线状态。
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	defer stopHeartbeat()
-	go a.keepHeartbeat(heartbeatCtx, &lastPoll)
+	go a.KeepHeartbeat(heartbeatCtx)
 	reportInventory := true
 	if opts.ReportInventory != nil {
 		reportInventory = *opts.ReportInventory
@@ -125,7 +120,6 @@ func Run(ctx context.Context, opts Options) error {
 				log.Printf("hiops-agent: 资产上报失败: %v", err)
 			}
 		}
-		lastPoll.Store(time.Now().UnixNano())
 		reply, err := a.Claim(ctx, operation.CollectionHeaders())
 		if err != nil {
 			if ctx.Err() != nil {
@@ -175,34 +169,6 @@ func Run(ctx context.Context, opts Options) error {
 		}
 		delay := PollDelay(a.Opts.PollInterval, failures, rand.Float64())
 		cleanup.Reset(delay)
-	}
-}
-
-func (a *agent) keepHeartbeat(ctx context.Context, lastPoll *atomic.Int64) {
-	interval := a.Opts.HeartbeatInterval
-	if interval <= 0 {
-		interval = 30 * time.Second
-	}
-	ticker := time.NewTicker(interval / 2)
-	defer ticker.Stop()
-	failing := false
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
-		if time.Since(time.Unix(0, lastPoll.Load())) < interval {
-			continue
-		}
-		if err := a.Heartbeat(ctx); err != nil && ctx.Err() == nil {
-			if !failing {
-				log.Printf("hiops-agent: 心跳失败: %v", err)
-			}
-			failing = true
-		} else {
-			failing = false
-		}
 	}
 }
 

@@ -3,13 +3,14 @@ package agent_test
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"hiops/internal/agent/transport"
@@ -28,14 +29,56 @@ func TestHeartbeatRequiresRegisteredRoute(t *testing.T) {
 	}
 }
 
-// TestAgentHeartbeatWhileBusy checks N-02: while one call keeps the node from polling, the
-// agent sends heartbeats, and it sends none while it polls normally.
+type heartbeatTrace struct{ sent []time.Time }
+
+func (tr *heartbeatTrace) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == agentproto.HeartbeatPath {
+		tr.sent = append(tr.sent, time.Now())
+	}
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"work":null,"pending":[]}`))}, nil
+}
+
+func TestAgentHeartbeatCadence(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		trace := &heartbeatTrace{}
+		c, err := transport.NewClient(transport.Options{ServerURL: "http://127.0.0.1", NodeID: "test", Token: "sample", Root: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.HTTP.Transport = trace
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		go c.KeepHeartbeat(ctx)
+		poll := func() {
+			for range 25 {
+				if _, err := c.Claim(ctx, nil); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(3 * time.Second)
+			}
+		}
+		poll()
+		last := time.Now().Add(-3 * time.Second)
+		time.Sleep(3 * 30 * time.Second)
+		poll()
+		cancel()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if len(trace.sent) != 3 {
+			t.Fatalf("busy: got %d heartbeats, want 3", len(trace.sent))
+		}
+		for i, at := range trace.sent {
+			if at.Sub(last) != time.Duration(i+1)*30*time.Second {
+				t.Errorf("heartbeat %d after %s", i+1, at.Sub(last))
+			}
+		}
+	})
+}
+
+// 用实际 HTTP 请求确认领取阻塞后，心跳不依赖原请求完成。
 func TestAgentHeartbeatWhileBusy(t *testing.T) {
 	credential := strings.Repeat("d", 64)
 	const interval = 200 * time.Millisecond
-	// Count from the first actual poll, not from process startup. Leave a
-	// claim in flight until the independent heartbeat has reached the server.
-	firstClaim := sync.OnceValue(time.Now)
 	var blocked, received atomic.Bool
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -46,21 +89,20 @@ func TestAgentHeartbeatWhileBusy(t *testing.T) {
 				t.Error("heartbeat omitted the node identity")
 			}
 			if !blocked.Load() {
-				t.Error("agent sent a heartbeat while polling normally")
+				w.WriteHeader(http.StatusNoContent)
+				return
 			}
 			received.Store(true)
 			w.WriteHeader(http.StatusNoContent)
 			cancel()
 			return
-		case "/agent/v1/claim":
-			if time.Since(firstClaim()) >= 2*interval {
-				blocked.Store(true)
-				select {
-				case <-r.Context().Done():
-				case <-ctx.Done():
-				}
-				return
+		case agentproto.ReleaseClaimPath:
+			blocked.Store(true)
+			select {
+			case <-r.Context().Done():
+			case <-ctx.Done():
 			}
+			return
 		}
 		_, _ = fmt.Fprint(w, `{"work":null,"pending":[]}`)
 	}))
