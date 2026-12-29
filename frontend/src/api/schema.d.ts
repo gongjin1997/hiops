@@ -1191,6 +1191,7 @@ export interface DeployStackOpsCommandRunResponse {
 
 export interface DeployStackOpsSaveRequest {
   commands: StackOpsCommand[];
+  expectedRevision: string;
   statusChecks: StackOpsCheck[];
 }
 
@@ -4065,6 +4066,7 @@ export interface StackOpsCommand {
 export interface StackOpsConfig {
   commands: StackOpsCommand[];
   hasNewerOpsConfig?: boolean;
+  revision: string;
   statusChecks: StackOpsCheck[];
   templateId: string;
   templateVersion: string;

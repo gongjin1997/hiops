@@ -406,7 +406,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
             {E.back}
           </Button>
           {opsFooter
-            ? !opsLocked &&
+            ? (!opsLocked || ops.dirty) &&
               ops.query.isSuccess && (
                 <>
                   {ops.dirty && (
@@ -428,7 +428,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
                     </Button>
                   )}
                   <Button
-                    disabled={!ops.dirty || (busy && !ops.pending)}
+                    disabled={opsLocked || ops.conflict || !ops.dirty || (busy && !ops.pending)}
                     loading={ops.pending}
                     onClick={ops.save}
                   >
@@ -772,7 +772,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
               env={env}
               ops={ops}
               params={query.data?.parameters ?? []}
-              locked={opsLocked}
+              locked={opsLocked || ops.conflict}
             />
           ))}
       </div>

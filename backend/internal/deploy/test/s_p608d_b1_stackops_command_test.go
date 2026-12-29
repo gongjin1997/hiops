@@ -411,9 +411,13 @@ esac
 				"paramMappings":  map[string]string{"OPS_TAG": "${OPS_TAG}", "STACK_REF": "${stackId}"},
 			})
 		}
-		h.API(http.MethodPut, envBase+"/templates/"+tpl.ID+"/stack-ops?version="+tpl.Version, b1Map{
-			"commands":     commands,
-			"statusChecks": checks,
+		opsPath := envBase + "/templates/" + tpl.ID + "/stack-ops?version=" + tpl.Version
+		var before contract.StackOpsConfig
+		h.API(http.MethodGet, opsPath, nil, 200, &before)
+		h.API(http.MethodPut, opsPath, b1Map{
+			"expectedRevision": before.Revision,
+			"commands":         commands,
+			"statusChecks":     checks,
 		}, http.StatusOK, nil)
 		for name, ref := range map[string]string{"bad-secret": "${DB_SECRET}", "bad-perhost": "${hostName}"} {
 			b1ExecSQL(t, h.EnvDB(), `UPDATE deploy_template_stack_commands SET param_mappings=jsonb_set(param_mappings,'{OPS_TAG}',to_jsonb($2::text)) WHERE command_name=$1 AND template_id=$3 AND template_version=$4`, name, ref, tpl.ID, tpl.Version)
@@ -654,9 +658,13 @@ func TestSP608DB1AdversarialGuardsUnknownExitAndPartialAtomicityPostgres(t *test
 			{"id": cmdShortID, "commandName": "cmd-short", "scriptId": cmdMainRec.ID, "execUser": "runner", "timeoutSeconds": 1},
 		}
 		var saved contract.StackOpsConfig
-		h.API(http.MethodPut, envBase+"/templates/"+tpl.ID+"/stack-ops?version="+tpl.Version, b1Map{
-			"commands":     cmds,
-			"statusChecks": checks,
+		opsPath := envBase + "/templates/" + tpl.ID + "/stack-ops?version=" + tpl.Version
+		var before contract.StackOpsConfig
+		h.API(http.MethodGet, opsPath, nil, 200, &before)
+		h.API(http.MethodPut, opsPath, b1Map{
+			"expectedRevision": before.Revision,
+			"commands":         cmds,
+			"statusChecks":     checks,
 		}, http.StatusOK, &saved)
 		for _, c := range saved.Commands {
 			switch c.CommandName {

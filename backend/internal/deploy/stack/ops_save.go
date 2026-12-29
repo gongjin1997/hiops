@@ -30,8 +30,12 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg c
 		return cfg, err
 	}
 	var raw []byte
-	if err := tx.QueryRowContext(ctx, "SELECT parameters"+editableTemplateSQL, cfg.TemplateID, cfg.TemplateVersion).Scan(&raw); err != nil {
+	var revision string
+	if err := tx.QueryRowContext(ctx, "SELECT revision,parameters"+editableTemplateSQL, cfg.TemplateID, cfg.TemplateVersion).Scan(&revision, &raw); err != nil {
 		return cfg, err
+	}
+	if strings.TrimSpace(cfg.Revision) == "" {
+		return cfg, httpx.Reject(422, "缺少运维配置修订号，请重新读取后保存")
 	}
 	var params []contract.TemplateParam
 	if json.Unmarshal(raw, &params) != nil {
@@ -39,6 +43,13 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg c
 	}
 	if err := store.LockScripts(ctx, tx, true); err != nil {
 		return cfg, err
+	}
+	current, err := editableStackOps(ctx, tx, cfg.TemplateID, cfg.TemplateVersion, revision)
+	if err != nil {
+		return cfg, err
+	}
+	if current.Revision != cfg.Revision {
+		return cfg, httpx.ReleaseConflict("模板或运维配置已更新，请重新读取后保存")
 	}
 	scripts, err := scriptRegistry(ctx, tx, cfg, false)
 	if err != nil {
@@ -73,7 +84,7 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg c
 			return cfg, err
 		}
 	}
-	return readTemplateStackOps(ctx, tx, cfg.TemplateID, cfg.TemplateVersion, OpsOverview)
+	return editableStackOps(ctx, tx, cfg.TemplateID, cfg.TemplateVersion, revision)
 }
 
 // opsDraft fills in and checks the rows being saved. Every problem is reported

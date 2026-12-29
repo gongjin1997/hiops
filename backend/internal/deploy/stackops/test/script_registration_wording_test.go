@@ -38,7 +38,11 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			_, err = stack.SaveTemplateStackOpsTx(ctx, tx, "operator", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
+			current, err := stack.GetTemplateStackOpsTx(ctx, tx, "tpl-demo", "v1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = stack.SaveTemplateStackOpsTx(ctx, tx, "operator", contract.StackOpsConfig{Revision: current.Revision, TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 				CommandName: "restart",
 				ScriptID:    tc.scriptID,
 			}}})

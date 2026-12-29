@@ -37,14 +37,18 @@ export function OpsEditor({
   return (
     <FormLock locked={pending}>
       <div ref={box} className="flex flex-col gap-6">
-        <Notice>{L.separate}</Notice>
+        {ops.conflict ? (
+          <Notice type="warning">{L.conflict}</Notice>
+        ) : (
+          <Notice>{L.separate}</Notice>
+        )}
         {issues.length > 0 && (
           <Notice type="error">
             {issues.find((e) => !e.field.includes('['))?.message ??
               L.invalid.replace('{n}', String(issues.length))}
           </Notice>
         )}
-        {!!ops.error && <Notice type="error">{errorText(ops.error)}</Notice>}
+        {!ops.conflict && !!ops.error && <Notice type="error">{errorText(ops.error)}</Notice>}
         <SectionTitle>{L.commands}</SectionTitle>
         {!ops.commands.length && <Hint>{L.noCommands}</Hint>}
         {ops.commands.map((command, i) => (

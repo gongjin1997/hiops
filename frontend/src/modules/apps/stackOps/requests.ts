@@ -64,6 +64,8 @@ export async function templateOps(
   if (
     data?.templateId !== id ||
     data.templateVersion !== version ||
+    typeof data.revision !== 'string' ||
+    !data.revision.trim() ||
     !matchesRows(data.commands, body?.commands, (c) => [c.commandName, c.scriptId]) ||
     !matchesRows(data.statusChecks, body?.statusChecks, (c) => [c.name, c.checkType]) ||
     !data.statusChecks.every(

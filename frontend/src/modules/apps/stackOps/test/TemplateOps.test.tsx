@@ -34,7 +34,13 @@ const script = (id: string, paramRules: Record<string, string> = {}, more: objec
   ...more,
 })
 const path = '/deploy/templates/t/stack-ops'
-const config = { templateId: 't', templateVersion: 'v1', commands: [], statusChecks: [] }
+const config = {
+  revision: 'ops-1',
+  templateId: 't',
+  templateVersion: 'v1',
+  commands: [],
+  statusChecks: [],
+}
 const mount = (
   ops: object = {},
   put?: unknown,
@@ -96,6 +102,7 @@ it('命令参数只列固定值、堆栈编号和可共享的参数，提交所�
       method: 'PUT',
       path: '/deploy/templates/t/stack-ops',
       body: {
+        expectedRevision: 'ops-1',
         commands: [
           {
             commandName: '重启',
@@ -187,6 +194,7 @@ it('没有写权限时只能看', async () => {
 })
 
 it.each([
+  { revision: '' },
   { templateId: 'other' },
   { templateVersion: 'v2' },
   { commands: null },
@@ -263,5 +271,39 @@ it.each([true, false])(
     expect(!!screen.queryByRole('button', { name: '另存为' })).toBe(write)
     expect(reads(path)).toBe(0)
     expect(screen.queryByText(L.addCommand) ?? screen.queryByText(L.save)).toBeNull()
+  },
+)
+
+it.each([true, false])(
+  '后台刷新或保存冲突时保留原稿且不能覆盖另一人的修改（刷新 %s）',
+  async (refresh) => {
+    const { answer, client, writes } = mount({}, refuse(409, '配置已更新'))
+    await screen.findByText(L.addCommand)
+    click(L.addCommand)
+    type(L.commandName, '我的草稿')
+    await choose(L.script, 'restart (shell)')
+    answer(path, {
+      ...config,
+      revision: 'ops-2',
+      commands: [{ commandName: '他人保存', scriptId: 'restart' }],
+    })
+    if (refresh) {
+      await act(async () => {
+        await client.invalidateQueries({ queryKey: opsKeys.template('lab', 't', 'v1') })
+      })
+    } else {
+      click(L.save)
+    }
+    await screen.findByText(
+      '运维配置已更新。已保留你的草稿，请先复制需要的内容，再放弃运维修改以查看最新配置。',
+    )
+    expect(screen.getByDisplayValue('我的草稿')).toBeTruthy()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: L.save }).disabled).toBe(true)
+    expect(writes().map((w) => w.body.expectedRevision)).toEqual(refresh ? [] : ['ops-1'])
+    click(L.discard)
+    const ask = within(await screen.findByRole('dialog'))
+    fireEvent.click(ask.getByRole('button', { name: L.discard }))
+    await screen.findByDisplayValue('他人保存')
+    expect(screen.queryByDisplayValue('我的草稿')).toBeNull()
   },
 )

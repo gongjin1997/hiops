@@ -233,3 +233,39 @@ func TestStackOpsSaveBatchPostgres(t *testing.T) {
 		t.Fatal("clear left rows")
 	}
 }
+
+func TestStackOpsEditConflictPostgres(t *testing.T) {
+	f := setup(t)
+	const clear = `{"commands":[],"statusChecks":[]}`
+	original := f.read(t, cfgURL)["revision"].(string)
+	if got := f.request("PUT", cfgURL, clear).Code; got != 422 {
+		t.Errorf("missing revision: %d", got)
+	}
+	// 两份草稿同时从空配置开始。只允许先获得模型锁的一份写入。
+	done := make(chan int, 2)
+	for _, name := range []string{"first", "second"} {
+		go func() {
+			body := strings.Replace(four, "A TCP", name, 1)
+			done <- f.request("PUT", cfgURL, withRevision(original, body)).Code
+		}()
+	}
+	got := []int{<-done, <-done}
+	slices.Sort(got)
+	if !slices.Equal(got, []int{200, 409}) {
+		t.Fatalf("concurrent saves: %v", got)
+	}
+	if got := f.request("PUT", cfgURL, withRevision(original, clear)).Code; got != 409 {
+		t.Errorf("stale clear: HTTP %d", got)
+	}
+	current := f.read(t, cfgURL)
+	if n := len(current["statusChecks"].([]any)); n != 4 || current["revision"] == original {
+		t.Fatalf("lost checks: %d", n)
+	}
+	var audits int
+	if err := f.db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='deploy.template.stack_ops.save'`).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("save audits: %d %v", audits, err)
+	}
+	if got := f.request("PUT", cfgURL, withRevision(current["revision"].(string), clear)).Code; got != 200 {
+		t.Fatalf("fresh clear: %d", got)
+	}
+}

@@ -21,8 +21,9 @@ const stackCommandFingerprintPrefix = "stack-cmd/"
 
 // DeployStackOpsSaveRequest is the request payload for PUT /environments/{environment}/deploy/templates/{templateId}/stack-ops (G01).
 type DeployStackOpsSaveRequest struct {
-	Commands     []deploy.StackOpsCommand `json:"commands" label:"运维命令列表" required:"true"`
-	StatusChecks []deploy.StackOpsCheck   `json:"statusChecks" label:"状态检查列表" required:"true"`
+	ExpectedRevision string                   `json:"expectedRevision" label:"读取时的运维配置修订号" required:"true" desc:"取自同一模板版本的 revision，已变化时返回 409"`
+	Commands         []deploy.StackOpsCommand `json:"commands" label:"运维命令列表" required:"true"`
+	StatusChecks     []deploy.StackOpsCheck   `json:"statusChecks" label:"状态检查列表" required:"true"`
 }
 
 // DeployStackOpsCommandRunRequest is the request payload for POST /environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run (G01).
@@ -180,7 +181,7 @@ func (s *Service) templateStackOps(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var cfg deploy.StackOpsConfig
 	if save {
-		cfg, err = s.SaveTemplateStackOpsTx(ctx, tx, actor.ID, deploy.StackOpsConfig{TemplateID: id, TemplateVersion: version, Commands: body.Commands, StatusChecks: body.StatusChecks})
+		cfg, err = s.SaveTemplateStackOpsTx(ctx, tx, actor.ID, deploy.StackOpsConfig{TemplateID: id, TemplateVersion: version, Revision: body.ExpectedRevision, Commands: body.Commands, StatusChecks: body.StatusChecks})
 	} else {
 		cfg, err = s.GetTemplateStackOpsTx(ctx, tx, id, version)
 	}

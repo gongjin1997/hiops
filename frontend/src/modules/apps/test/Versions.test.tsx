@@ -126,6 +126,7 @@ function mount(
     if (path === tpl + '/stack-ops')
       return json({
         templateId: 't',
+        revision: 'ops-1',
         templateVersion: url.searchParams.get('version'),
         commands: [],
         statusChecks: [],

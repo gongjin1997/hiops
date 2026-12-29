@@ -65,6 +65,7 @@ function mount(o: { perms?: string[]; record?: object; post?: () => unknown } = 
       [base + '/versions/v2']: () => (created ? saved : refuse(404)),
       [base + '/stack-ops']: ({ query }: Call) => ({
         templateId: 't',
+        revision: 'ops-1',
         templateVersion: query.get('version'),
         commands: [],
         statusChecks: [],

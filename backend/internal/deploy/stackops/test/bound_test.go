@@ -150,6 +150,21 @@ func (f *fixture) intercept(ctx context.Context, env, actor string, def observe.
 }
 
 func (f *fixture) send(method, path, raw string) *httptest.ResponseRecorder {
+	if method == "PUT" && strings.Contains(path, "/stack-ops") && strings.HasPrefix(raw, "{") {
+		var cfg struct{ Revision string }
+		res := f.request("GET", path, "")
+		if res.Code == 200 && json.Unmarshal(res.Body.Bytes(), &cfg) == nil && cfg.Revision != "" && raw != "{}" {
+			raw = withRevision(cfg.Revision, raw)
+		}
+	}
+	return f.request(method, path, raw)
+}
+
+func withRevision(revision, raw string) string {
+	return fmt.Sprintf(`{"expectedRevision":%q,%s`, revision, strings.TrimPrefix(raw, "{"))
+}
+
+func (f *fixture) request(method, path, raw string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(raw))
 	w := httptest.NewRecorder()
 	f.mux.ServeHTTP(w, req)

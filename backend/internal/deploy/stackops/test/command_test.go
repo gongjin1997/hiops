@@ -526,7 +526,11 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	}
 
 	// Save fixed-version stack ops commands (ok + fail42).
-	h.API(http.MethodPut, base+"/deploy/templates/"+tpl.ID+"/stack-ops?version="+tpl.Version, map[string]any{
+	opsPath := base + "/deploy/templates/" + tpl.ID + "/stack-ops?version=" + tpl.Version
+	var before struct{ Revision string }
+	h.API(http.MethodGet, opsPath, nil, 200, &before)
+	h.API(http.MethodPut, opsPath, map[string]any{
+		"expectedRevision": before.Revision,
 		"commands": []map[string]any{
 			{
 				"commandName": "start", "scriptId": okScriptID, "execUser": execUser, "timeoutSeconds": 60,
@@ -1026,11 +1030,12 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		t.Fatal("timed out waiting for POST /run to block on advisory lock")
 	}
 
+	revision := f.read(t, cfgURL)["revision"].(string)
 	tx1, err := f.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "admin", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "admin", contract.StackOpsConfig{Revision: revision, TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 		CommandName:    "restart",
 		ScriptID:       "script-alt",
 		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},

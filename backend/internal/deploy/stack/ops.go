@@ -16,11 +16,25 @@ const editableTemplateSQL = ` FROM deploy_template_versions WHERE template_id=$1
 // GetTemplateStackOpsTx reads the "堆栈运维" commands and status checks for a
 // deployment template version, annotating each command with its script status.
 func GetTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, templateID, templateVersion string) (contract.StackOpsConfig, error) {
-	var exists int
-	if err := tx.QueryRowContext(ctx, "SELECT 1"+editableTemplateSQL, templateID, templateVersion).Scan(&exists); err != nil {
+	var revision string
+	if err := tx.QueryRowContext(ctx, "SELECT revision"+editableTemplateSQL, templateID, templateVersion).Scan(&revision); err != nil {
 		return contract.StackOpsConfig{}, err
 	}
-	return readTemplateStackOps(ctx, tx, templateID, templateVersion, OpsOverview)
+	return editableStackOps(ctx, tx, templateID, templateVersion, revision)
+}
+
+// 版本号不变时模板内容和运维配置仍可能变化。修订号来自同一快照中按名称排序的两张列表和模板修订。
+func editableStackOps(ctx context.Context, tx *sql.Tx, id, version, revision string) (contract.StackOpsConfig, error) {
+	cfg, err := readTemplateStackOps(ctx, tx, id, version, OpsOverview)
+	if err != nil {
+		return cfg, err
+	}
+	raw, err := json.Marshal([]any{revision, cfg})
+	if err != nil {
+		return cfg, err
+	}
+	cfg.Revision = store.TokenDigest(string(raw))
+	return cfg, nil
 }
 
 // 下发前在读取原始配置的同一条语句中锁行。脚本按登记编号另行加锁。

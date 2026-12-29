@@ -16,7 +16,9 @@ export function useOpsDraft(env: string, id: string, version: string, enabled: b
   const [draft, setDraft] = useState<DeployStackOpsSaveRequest>()
   const [issues, setIssues] = useState<FieldError[]>([])
   const { commands = [], statusChecks = [] } = draft ?? query.data ?? {}
-  const value = { commands, statusChecks }
+  // 草稿始终沿用第一次修改时的修订号，后台刷新不能让旧草稿覆盖他人的更新。
+  const expectedRevision = draft?.expectedRevision ?? query.data?.revision ?? ''
+  const value = { commands, statusChecks, expectedRevision }
   const save = useAction(() => templateOps(env, id, version, value), {
     errorToast: false,
     success: L.saved,
@@ -37,6 +39,8 @@ export function useOpsDraft(env: string, id: string, version: string, enabled: b
     ...value,
     count: enabled && query.isSuccess ? commands.length + statusChecks.length : undefined,
     dirty: !!draft,
+    conflict:
+      !!draft && !save.isPending && query.isSuccess && query.data.revision !== expectedRevision,
     pending: save.isPending,
     /** 不属于某个输入框的错误 */
     error: issues.length ? undefined : save.error,
