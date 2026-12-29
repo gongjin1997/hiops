@@ -867,11 +867,11 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 // a receipt, inventory change or event for a state we did not persist.
 func writePlanRows(ctx context.Context, tx *sql.Tx, expected int, query string, args ...any) error {
 	result, err := tx.ExecContext(ctx, query, args...)
-	return checkPlanRows(result, err, expected)
+	return planRowError(store.RequireRows(result, err, expected))
 }
 
-func checkPlanRows(result sql.Result, err error, expected int) error {
-	if err = store.RequireRows(result, err, expected); errors.Is(err, store.ErrWriteCount) {
+func planRowError(err error) error {
+	if errors.Is(err, store.ErrWriteCount) {
 		return planWriteError()
 	}
 	return err

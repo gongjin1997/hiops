@@ -245,23 +245,12 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	return run, nil
 }
 
-// Stream the complete observation in one COPY. The final result includes
-// the number persisted, even if a trigger suppressed just one host.
 func insertPrecheckItems(ctx context.Context, tx *sql.Tx, run PrecheckRun) error {
-	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("delivery_precheck_items",
-		"id", "run_id", "category", "target_host", "service_name", "check_name", "status", "message", "details", "checked_at"))
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for _, it := range run.Items {
-		if _, err := stmt.ExecContext(ctx, it.ID, run.ID, it.Category, it.TargetHost, it.ServiceName, it.CheckName,
-			it.Status, it.Message, string(it.Details), it.CheckedAt); err != nil {
-			return err
-		}
-	}
-	result, err := stmt.ExecContext(ctx)
-	return store.RequireRows(result, err, len(run.Items))
+	return store.CopyRows(ctx, tx, "delivery_precheck_items", []string{
+		"id", "run_id", "category", "target_host", "service_name", "check_name", "status", "message", "details", "checked_at",
+	}, run.Items, func(_ int, it PrecheckItem) []any {
+		return []any{it.ID, run.ID, it.Category, it.TargetHost, it.ServiceName, it.CheckName, it.Status, it.Message, string(it.Details), it.CheckedAt}
+	})
 }
 
 func recomputePrecheckRun(run *PrecheckRun) {

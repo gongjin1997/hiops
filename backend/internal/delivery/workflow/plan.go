@@ -13,8 +13,6 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
-
-	"github.com/lib/pq"
 )
 
 // The plan digest deliberately survives a replan with equivalent inputs.
@@ -227,33 +225,22 @@ func retainPlanHistory(kept, fresh []PlanItem) []PlanItem {
 	return kept
 }
 
-// COPY buffers rows in the driver. Only the final flush confirms how many
-// rows PostgreSQL actually accepted, including any skipped by a trigger.
 func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanItem) error {
-	if len(items) == 0 {
-		return nil
-	}
-	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("delivery_v2_plan_items",
+	err := store.CopyRows(ctx, tx, "delivery_v2_plan_items", []string{
 		"id", "project_id", "environment_id", "seq", "service_name", "target_key", "target_kind", "action", "reinstall", "diff_categories",
 		"from_version", "to_version", "to_version_id", "tier", "depends_on", "deploy_mode", "template_ref", "script_name",
 		"manifest_revision_id", "render_digest", "artifact_ref", "artifact_digest", "replicas", "spec", "execution_status",
-		"check_status", "reason", "template_version", "plan_issue", "rollback_timeout_seconds"))
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	for _, it := range items {
+		"check_status", "reason", "template_version", "plan_issue", "rollback_timeout_seconds",
+	}, items, func(_ int, it PlanItem) []any {
 		spec, _ := json.Marshal(nonNilMap(it.Spec))
-		if _, err := stmt.ExecContext(ctx,
+		return []any{
 			it.ID, p.ID, p.EnvID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, store.TextList(it.DiffCategories),
 			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, store.TextList(it.DependsOn), it.DeployMode, it.TemplateRef, it.ScriptName,
 			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, string(spec), it.ExecutionStatus,
-			it.CheckStatus, it.Reason, it.TemplateVersion, it.PlanIssue, it.rollbackTimeoutSeconds); err != nil {
-			return err
+			it.CheckStatus, it.Reason, it.TemplateVersion, it.PlanIssue, it.rollbackTimeoutSeconds,
 		}
-	}
-	result, err := stmt.ExecContext(ctx)
-	return checkPlanRows(result, err, len(items))
+	})
+	return planRowError(err)
 }
 
 func (s *Service) planView(ctx context.Context, p Project, items []PlanItem, cache map[string]version.ProductVersion) DeliveryPlan {
