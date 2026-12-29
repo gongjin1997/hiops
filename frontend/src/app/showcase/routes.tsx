@@ -682,7 +682,7 @@ export function Component() {
               name: T.charts.errors,
               color: 'destructive',
               lower: true,
-              data: wave(1).map((n) => Math.max(0, Math.round((n - 40) / 6))),
+              data: HOURS.map(() => 0),
             },
           ]}
         />

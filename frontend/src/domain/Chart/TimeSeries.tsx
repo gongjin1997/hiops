@@ -1,7 +1,6 @@
 // 时间序列图（DESIGN.md「图表」）：每张图有等价的数据表视图；没有数据时显示空态，不画空坐标轴。
 import { lazy, Suspense } from 'react'
 import { msg } from '@/i18n'
-import { cn } from '@/lib/utils'
 import type { Series } from './TimeSeriesImpl'
 import s from './chart.module.css'
 import { EmptyState } from '@/kit'
@@ -16,7 +15,7 @@ export function TimeSeries({
   unit,
   ariaLabel,
   asTable,
-  height = 240,
+  height,
 }: {
   x: string[]
   series: Series[]
@@ -27,8 +26,8 @@ export function TimeSeries({
   height?: number
 }) {
   const split = series.some((sr) => sr.lower)
-  const empty = !x.length || series.every((sr) => sr.data.every((v) => v === null || v === 0))
-  if (empty) return <EmptyState title={msg.common.chartEmpty} />
+  if (!x.length || !series.some((sr) => sr.data.some(Number.isFinite)))
+    return <EmptyState compact title={msg.common.chartEmpty} />
   if (asTable) {
     return (
       <table className={s.table} aria-label={ariaLabel}>
@@ -54,10 +53,7 @@ export function TimeSeries({
     )
   }
   return (
-    <div
-      className={cn('h-full w-full', split ? 'min-h-[256px]' : 'min-h-[200px]')}
-      style={{ height }}
-    >
+    <div className="w-full" style={{ height: height ?? (split ? 256 : 240) }}>
       <Suspense fallback={null}>
         <Impl x={x} series={series} kind={kind} unit={unit} ariaLabel={ariaLabel} />
       </Suspense>

@@ -101,6 +101,12 @@ function zoneOffsetMs(at: number, zone: string): number {
   return Date.parse(wall.replace(' ', 'T') + 'Z') - at
 }
 
+export function utcOffset(at: number, zone: string) {
+  const minutes = Math.round(zoneOffsetMs(at, zone) / 60000)
+  const pad = (v: number) => String(Math.abs(v)).padStart(2, '0')
+  return `UTC${minutes < 0 ? '-' : '+'}${pad(Math.trunc(minutes / 60))}:${pad(minutes % 60)}`
+}
+
 // 将现场时区的日历日期（YYYY-MM-DD）或墙钟时刻（YYYY-MM-DD HH:mm:ss）换算为 UTC RFC 3339 边界。
 // 已带偏移的时间戳原样保留；非法字符串原样透传交由服务端拒绝。
 export function siteBoundary(

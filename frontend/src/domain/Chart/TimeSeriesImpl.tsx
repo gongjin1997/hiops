@@ -31,8 +31,8 @@ export function lonePoints(data: (number | null)[]): boolean[] {
 /** 横轴只写“月-日 时:分”或“月-日”，放得下更多刻度；完整时间在提示框里。 */
 export function axisTime(x: string): string {
   return x.replace(
-    /^\d{4}-(\d{2}-\d{2})(?: (\d{2}:\d{2})(?::\d{2})?)?$/,
-    (_, day: string, time?: string) => (time ? `${day} ${time}` : day),
+    /^\d{4}-(\d{2}-\d{2})(?: (\d{2}:\d{2})(?::\d{2})?)?( UTC[+-]\d{2}:\d{2})?$/,
+    (_, day: string, time?: string, offset = '') => (time ? `${day} ${time}${offset}` : day),
   )
 }
 
@@ -69,6 +69,9 @@ export default function TimeSeriesImpl({
     const yAxis = {
       type: 'value' as const,
       splitNumber: split ? 2 : 3,
+      minInterval: shown.every((sr) => sr.data.every((v) => v === null || Number.isInteger(v)))
+        ? 1
+        : undefined,
       splitLine: { lineStyle: { color: color('border') } },
       axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : '{value}' },
     }

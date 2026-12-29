@@ -42,6 +42,8 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
         const url = new URL(input, 'http://localhost')
         if (url.pathname.endsWith('/telemetry')) {
           return Response.json({
+            hours: 24,
+            nodeTimeline: [],
             timeline: [],
             routes: [
               {

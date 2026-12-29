@@ -100,9 +100,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
   }
 
   const tm =
-    canObserve && !telemetry.error && (!telemetry.data?.hours || telemetry.data.hours === hours)
-      ? telemetry.data
-      : undefined
+    canObserve && !telemetry.error && telemetry.data?.hours === hours ? telemetry.data : undefined
   const totals = tm?.routes?.reduce(
     (acc, row) => ({
       calls: acc.calls + row.calls,
@@ -122,8 +120,6 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         ? T.latency
         : T.throughput
   const alertKind = showChecks ? 'service_check' : chart === 'online' ? 'node' : 'api'
-  const apiChartEmpty =
-    !apiChart.x.length || apiChart.series.every((sr) => sr.data.every((v) => v === null || v === 0))
 
   const routeCols: Column<TelemetryRoute>[] = [
     {
@@ -317,11 +313,12 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         <PanelColumn>
           <Panel
             height="fit"
+            padding="none"
             title={T.hourly}
             extra={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1">
                 <Select
-                  className="w-32"
+                  className="w-28"
                   aria-label={T.hourly}
                   value={chart}
                   onChange={setChart}
@@ -361,8 +358,6 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                   error={chartQuery.error}
                   onRetry={() => void chartQuery.refetch()}
                 />
-              ) : apiChartEmpty ? (
-                <EmptyState compact title={msg.common.chartEmpty} />
               ) : (
                 <TimeSeries
                   x={apiChart.x}
@@ -411,9 +406,10 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         <PanelColumn>
           <Panel
             height="fit"
+            padding="none"
             title={jobs ? T.daily : K.chartReleaseTitle}
             extra={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1">
                 {jobs && (
                   <Select
                     className="w-32"
@@ -438,7 +434,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
               </div>
             }
           >
-            <div className={view === 'table' ? s.tableBody : undefined}>
+            <div className={view === 'table' ? s.tableBody : s.chartBody}>
               {overview.isLoading ? (
                 <Loading rows={2} title={false} />
               ) : overview.error ? (

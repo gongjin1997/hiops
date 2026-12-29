@@ -80,10 +80,13 @@ it('节点目标按顺序去重，允许清空，切回平台时移除本次选�
   expect(checkRequest({ ...values, targetHosts: [' '] }).body).toBeUndefined()
 })
 
-it('逐日仅算作业，空日无比率，全失败为零，旧版和不可信计数不猜测', () => {
+it('逐日仅算作业，空日无比率，全失败为零，缺项和矛盾计数不猜测', () => {
   const first = { day: '2026-12-20', total: 10, done: 6, failed: 3 }
   expect(jobTrend([first])).toBeUndefined()
   expect(jobTrend([{ ...first, jobTotal: 2, jobDone: 2, jobFailed: 1 }])).toBeUndefined()
+  expect(jobTrend([{ ...first, jobTotal: 7, jobDone: 7, jobFailed: 0 }])).toBeUndefined()
+  expect(jobTrend([{ ...first, jobTotal: 4, jobDone: 0, jobFailed: 4 }])).toBeUndefined()
+  expect(jobTrend([{ ...first, jobTotal: 2, jobDone: 0, jobFailed: 0 }])).toBeUndefined()
   const trend = jobTrend([
     { ...first, jobTotal: 3, jobDone: 1, jobFailed: 2 },
     { ...first, day: '2026-12-21', jobTotal: 1, jobDone: 0, jobFailed: 1 },
@@ -113,6 +116,11 @@ it('小时按现场时区，区分两类错误和耗时，零在线不同于无�
       { hour, onlineRate: 0, samples: 0 },
     ],
   }
+  const fall = ['05', '06'].map((h) => ({ ...report.timeline[0], hour: `2026-11-01T${h}:00:00Z` }))
+  expect(hourly({ ...report, timeline: fall }, 'traffic', 'America/New_York').x).toEqual([
+    '2026-11-01 01:00:00 UTC-04:00',
+    '2026-11-01 01:00:00 UTC-05:00',
+  ])
   const traffic = hourly(report, 'traffic', 'Asia/Shanghai')
   expect(traffic.x).toEqual(['2026-12-21 00:00:00'])
   expect(traffic.series.map((s) => s.data)).toEqual([[11], [2], [3]])

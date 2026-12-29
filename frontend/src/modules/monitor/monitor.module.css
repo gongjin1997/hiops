@@ -5,8 +5,9 @@
   position: relative;
   height: 12rem;
 }
-.chartBody > div {
-  min-height: 0;
+.chartBody,
+.tableBody {
+  padding-inline: 1rem;
 }
 .tableBody {
   max-height: 12rem;

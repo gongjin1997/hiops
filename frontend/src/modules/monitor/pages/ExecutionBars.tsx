@@ -17,7 +17,7 @@ echarts.use([BarChart, GridComponent, LegendComponent, TooltipComponent, SVGRend
 const grid = { top: 28, left: 48, right: 12, bottom: 24 }
 const K = msg.monitor.metrics
 
-/** 当天既没成功也没失败的：还在执行、已取消，或旧数据没有分开记 */
+/** 当天既没成功也没失败的：还在执行或已取消 */
 const others = (d: OverviewDay) => Math.max(0, d.total - (d.done ?? 0) - (d.failed ?? 0))
 
 const tip = (d: OverviewDay, rates: boolean) =>
