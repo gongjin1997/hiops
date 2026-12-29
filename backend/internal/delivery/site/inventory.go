@@ -84,7 +84,7 @@ func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entr
 		entry.PreviousVersion, entry.PreviousVersionID, entry.TemplateRef, entry.TemplateVersion, entry.ArtifactDigest,
 		entry.ParamSnapshotDigest, entry.RunningReplicas, inventoryMapJSON(entry.RunningSpec), inventoryMapJSON(entry.ManagedFiles),
 		entry.ExpectedProcess, entry.LastExecutionID, entry.LastCheckStatus, entry.LastCheckAt)
-	return requireSiteWrite(result, err)
+	return store.RequireOne(result, err)
 }
 
 // RecordExecutionSuccessBatchTx stores one transition per service instance.
@@ -128,7 +128,7 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 		envs, services, keys, kinds, products, versions, versionIDs,
 		previous, previousIDs, templates, templateVersions, artifacts, params, replicas,
 		specs, files, processes, runs, checks, pq.Array(checkTimes))
-	return requireSiteWrites(result, err, len(entries))
+	return store.RequireRows(result, err, len(entries))
 }
 
 func inventoryMapJSON(m map[string]string) string {
@@ -326,13 +326,13 @@ FROM delivery_live_inventory WHERE environment_id=$1 AND service_name=$2 AND tar
 	if who == "" {
 		who = "system"
 	}
-	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
+	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
  id, environment_id, target_key, source_kind, run_id, summary, actor, at, acknowledged_by, acknowledged_at
 ) VALUES($1,$2,$3,'delivery_remove',$4,$5,$6,now(),$6,now())`,
 		store.UID(), envID, targetKey, strings.TrimSpace(runID), msg, who)); err != nil {
 		return err
 	}
-	return requireSiteWrite(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND service_name=$2 AND target_key=$3`,
+	return store.RequireOne(tx.ExecContext(ctx, `DELETE FROM delivery_live_inventory WHERE environment_id=$1 AND service_name=$2 AND target_key=$3`,
 		envID, serviceName, targetKey))
 }
 

@@ -216,7 +216,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		return PrecheckRun{}, err
 	}
 	scopeJSON, _ := json.Marshal(store.TextList(run.Services))
-	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
+	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
  id, environment_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
@@ -261,7 +261,7 @@ func insertPrecheckItems(ctx context.Context, tx *sql.Tx, run PrecheckRun) error
 		}
 	}
 	result, err := stmt.ExecContext(ctx)
-	return requireSiteWrites(result, err, len(run.Items))
+	return store.RequireRows(result, err, len(run.Items))
 }
 
 func recomputePrecheckRun(run *PrecheckRun) {
@@ -329,7 +329,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	item.Status, item.Waivable = PrecheckWaived, false
 	item.WaivedBy, item.WaiveReason = actorID, reason
 	recomputePrecheckRun(&run)
-	if err := requireSiteWrite(tx.ExecContext(ctx, `UPDATE delivery_precheck_runs
+	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE delivery_precheck_runs
  SET status=$2, gate_satisfied=$3, passed_count=$4, warning_count=$5, failed_count=$6, waived_count=$7
  WHERE id=$1`, run.ID, run.Status, run.GateSatisfied, run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount)); err != nil {
 		return PrecheckRun{}, err

@@ -190,5 +190,5 @@ func (w *planWrite) execBatch(ctx context.Context, tx *sql.Tx, query string, row
 		return err
 	}
 	result, err := tx.ExecContext(ctx, query, string(data), w.envID, w.product, w.actorID)
-	return requireSiteWrites(result, err, n)
+	return store.RequireRows(result, err, n)
 }

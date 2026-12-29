@@ -2,12 +2,37 @@ package store_test
 
 import (
 	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"strconv"
 	"testing"
 
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
+
+func TestRequireRows(t *testing.T) {
+	for _, n := range []int{0, 1, 3} {
+		if err := store.RequireRows(driver.RowsAffected(n), nil, n); err != nil {
+			t.Fatalf("%d writes: %v", n, err)
+		}
+	}
+	for _, n := range []int{0, 2} {
+		if err := store.RequireOne(driver.RowsAffected(n), nil); !errors.Is(err, store.ErrWriteCount) {
+			t.Fatalf("expected one write, got %d: %v", n, err)
+		}
+	}
+	if err := store.RequireRows(driver.RowsAffected(1), nil, 2); !errors.Is(err, store.ErrWriteCount) {
+		t.Fatalf("short batch: %v", err)
+	}
+	cause := errors.New("insert failed")
+	if err := store.RequireRows(nil, cause, 2); err != cause {
+		t.Fatalf("execution error: %v", err)
+	}
+	if err := store.RequireOne(driver.ResultNoRows, nil); err == nil || errors.Is(err, store.ErrWriteCount) {
+		t.Fatalf("unavailable row count: %v", err)
+	}
+}
 
 func TestRowsPostgres(t *testing.T) {
 	db, _ := testkit.PlatformDSN(t)

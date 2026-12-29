@@ -4,14 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"log"
 	"strings"
 	"time"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-	hiopsstore "hiops/internal/store"
+	"hiops/internal/store"
 )
 
 // The environment database has already committed. Bound post-commit calls
@@ -63,7 +62,7 @@ func InsertHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) 
 	for i := range items {
 		item := &items[i]
 		if item.ID == "" {
-			item.ID = hiopsstore.UID()
+			item.ID = store.UID()
 		}
 		item.redact()
 	}
@@ -77,17 +76,7 @@ func InsertHistoryTx(ctx context.Context, tx *sql.Tx, items []ParamHistoryItem) 
  coalesce("newValue",''),sensitive,coalesce(description,''),coalesce("actorId",''),coalesce("actorName",''),clock_timestamp()
  FROM jsonb_to_recordset($1::jsonb) AS p(id text,"envId" text,category text,scope text,"serviceName" text,"paramKey" text,
  action text,"oldValue" text,"newValue" text,sensitive boolean,description text,"actorId" text,"actorName" text)`, string(data))
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != int64(len(items)) {
-		return errors.New("参数历史写入条数与请求不符")
-	}
-	return nil
+	return store.RequireRows(result, err, len(items))
 }
 
 // Record the audit event even if the separate history transaction failed.

@@ -21,8 +21,16 @@ type Queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
+// ErrWriteCount 表示写入成功返回，但实际行数与已核定的目标不一致。
+var ErrWriteCount = errors.New("数据库写入条数与预期不符")
+
 // RequireOne 检查单行写入的执行结果。调用者已确认目标，应写入一条；少写时必须回滚整个事务。
 func RequireOne(result sql.Result, err error) error {
+	return RequireRows(result, err, 1)
+}
+
+// RequireRows 在同一事务提交、记录审计前检查已确认的单条或批量写入。
+func RequireRows(result sql.Result, err error, expected int) error {
 	if err != nil {
 		return err
 	}
@@ -30,8 +38,8 @@ func RequireOne(result sql.Result, err error) error {
 	if err != nil {
 		return err
 	}
-	if n != 1 {
-		return errors.New("数据库未按预期写入一条记录")
+	if n != int64(expected) {
+		return ErrWriteCount
 	}
 	return nil
 }

@@ -253,10 +253,7 @@ func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanIte
 		}
 	}
 	result, err := stmt.ExecContext(ctx)
-	if err != nil {
-		return err
-	}
-	return checkPlanRows(result, len(items))
+	return checkPlanRows(result, err, len(items))
 }
 
 func (s *Service) planView(ctx context.Context, p Project, items []PlanItem, cache map[string]version.ProductVersion) DeliveryPlan {

@@ -109,11 +109,8 @@ func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service stri
 	if len(ids) > 0 {
 		result, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,source_kind,run_id,summary,actor)
  SELECT id,$1,target,'k8s_drift','k8s-drift-check',summary,$2 FROM unnest($3::text[],$4::text[],$5::text[]) AS event(id,target,summary)`, envID, actor.ID, ids, targets, summaries)
-		if err != nil {
+		if err := store.RequireRows(result, err, len(ids)); err != nil {
 			return K8sDriftReport{}, err
-		}
-		if n, err := result.RowsAffected(); err != nil || n != int64(len(ids)) {
-			return K8sDriftReport{}, errors.New("容器漂移记录未完整写入")
 		}
 	}
 	ev := manifestAudit(envID, actor, "k8s.drift_check", envID, map[string]any{"serviceName": service, "checkedObjects": report.CheckedObjects, "driftedCount": report.DriftedCount})

@@ -875,17 +875,7 @@ ON CONFLICT(environment_id, service_name) DO UPDATE SET
  applied_run_id=excluded.applied_run_id,
  updated_at=now()`,
 		snap.EnvID, snap.ServiceName, snap.RevisionID, snap.RenderDigest, snap.Namespace, string(rawDocs), snap.AppliedRunID)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
-		return errors.New("容器应用快照未写入")
-	}
-	return nil
+	return store.RequireOne(result, err)
 }
 
 // 漂移检查与回滚读取同一份已应用快照。空对象、缺失标识或错误类型不能视作没有变更。
