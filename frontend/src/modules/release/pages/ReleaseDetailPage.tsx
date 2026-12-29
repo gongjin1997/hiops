@@ -12,7 +12,7 @@ import { useReleaseActions } from '../records/Actions'
 import { releaseEventsToLogLines } from '../util'
 import { useAccess, type Access } from '../catalog/access'
 import { useDetail, useProgressRefresh } from '../records/read'
-import { latestSeq, merge, useEarlierEvents, useProgress } from '../records/events'
+import { eventBounds, merge, useEarlierEvents, useProgress } from '../records/events'
 import L from '../catalog/messages.json'
 import { NodeProgress, TaskFacts } from '../nodeSelection/Progress'
 import { eventsFor, nodeName, taskProgress } from '../nodeSelection/tasks'
@@ -67,10 +67,10 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const rel = query.data
   const live = query.isSuccess && !!rel && !isTerminal('release', rel.status)
   const snapshotEvents = useMemo(() => rel?.events ?? [], [rel?.events])
-  const snapshotAfter = useMemo(() => latestSeq(snapshotEvents), [snapshotEvents])
-  const earlier = useEarlierEvents(access, id, snapshotEvents)
+  const bounds = useMemo(() => eventBounds(snapshotEvents), [snapshotEvents])
+  const earlier = useEarlierEvents(access, id, bounds)
   const denied = earlier.error === 'denied'
-  const stream = useProgress(access, id, live && !denied, snapshotAfter)
+  const stream = useProgress(access, id, live && !denied, bounds.last)
   const blocked = denied || stream.status === L.denied || stream.status === L.streamError
   useEffect(
     () => setPausePolling(blocked || (live && stream.status === L.live)),
@@ -99,13 +99,15 @@ function Detail({ access, id }: { access: Access; id: string }) {
   const progress = useMemo(() => taskProgress(nodes), [nodes])
   const node = selectedNode ?? (rel?.status === 'failed' ? (progress.initialNode ?? '') : '')
   const active = nodes.find((row) => row.id === node)
-  const logLines = useMemo(() => {
-    const events = merge(earlier.items, snapshotEvents, stream.items)
-    return releaseEventsToLogLines(
-      active ? eventsFor(events, active) : node ? [] : events,
-      nodeNameMap,
-    )
-  }, [earlier.items, snapshotEvents, stream.items, node, active, nodeNameMap])
+  const events = useMemo(
+    () => merge(earlier.items, snapshotEvents, stream.items),
+    [earlier.items, snapshotEvents, stream.items],
+  )
+  const logLines = useMemo(
+    () =>
+      releaseEventsToLogLines(active ? eventsFor(events, active) : node ? [] : events, nodeNameMap),
+    [events, node, active, nodeNameMap],
+  )
 
   if (query.isLoading) {
     return (
@@ -134,7 +136,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
           void query.refetch().then((result) => {
             if (result.isSuccess) {
               earlier.clear()
-              stream.retry(latestSeq(result.data?.events ?? []))
+              stream.retry(eventBounds(result.data?.events ?? []).last)
             }
           })
         }}

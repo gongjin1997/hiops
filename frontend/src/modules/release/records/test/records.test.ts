@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest'
 import type { ReleaseListItem } from '../../api'
 import type { Access } from '../../catalog/access'
-import { earliestSeq, latestSeq, merge, parseEventBatch, progress } from '../events'
+import { eventBounds, merge, parseEventBatch, progress } from '../events'
 import { readPage } from '../read'
 
 const item = {
@@ -55,10 +55,17 @@ it('merges history and reconnect without losing 64-bit precision', () => {
       (r) => r.seq,
     ),
   ).toEqual(seq)
-  expect(latestSeq(seq.map(event))).toBe('9007199254740993')
-  expect(latestSeq([])).toBe('0')
-  expect(earliestSeq(seq.map(event))).toBe('2')
-  expect(earliestSeq([])).toBe('0')
+  expect(eventBounds([...seq].reverse().map(event))).toEqual({
+    first: '2',
+    last: '9007199254740993',
+    truncated: false,
+  })
+  expect(eventBounds([])).toEqual({ first: '0', last: '0', truncated: false })
+  expect(eventBounds(Array.from({ length: 500 }, (_, i) => event(String(i + 1))))).toEqual({
+    first: '1',
+    last: '500',
+    truncated: true,
+  })
 })
 it('validates bounded non-stream event batches and rejects cycling or out-of-order cursors', () => {
   const validBatch = { items: [event('1'), event('2')], next: '2', latest: '10', hasMore: true }
@@ -100,3 +107,25 @@ it.each([
 })
 it('accepts a matching event', () =>
   expect(progress(event('2'), '2', 'e', 'a')).toEqual(event('2')))
+
+it('rejects inconsistent release batch boundaries and unrepresentable cursors', () => {
+  const page = { items: [event('2')], next: '2', latest: '3', hasMore: true }
+  for (const patch of [
+    { latest: undefined },
+    { latest: '1' },
+    { latest: '2' },
+    { hasMore: false },
+    { latest: 3 },
+    { latest: '9223372036854775808' },
+  ]) {
+    expect(() => parseEventBatch({ ...page, ...patch }, '0', 'e', 'a')).toThrow()
+  }
+  const tooMany = Array.from({ length: 101 }, (_, i) => event(String(i + 1)))
+  expect(() =>
+    parseEventBatch({ items: tooMany, next: '101', latest: '101', hasMore: false }, '0', 'e', 'a'),
+  ).toThrow()
+  expect(() => progress(event('9223372036854775808'), '9223372036854775808', 'e', 'a')).toThrow()
+  expect(progress(event('9223372036854775807'), '9223372036854775807', 'e', 'a').seq).toBe(
+    '9223372036854775807',
+  )
+})

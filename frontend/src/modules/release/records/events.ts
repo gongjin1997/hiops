@@ -9,13 +9,16 @@ import { belongs } from '../catalog/data'
 import L from '../catalog/messages.json'
 
 /** 服务端 GET /releases/{id} 的 loadReleaseEvents 快照上限（backend/internal/release/releases.go）。 */
-export const SNAPSHOT_EVENT_LIMIT = 500
+const SNAPSHOT_EVENT_LIMIT = 500
 
-const sequence = (seq: string) => typeof seq === 'string' && /^[1-9]\d{0,18}$/.test(seq)
+const sequence = (seq: unknown): seq is string =>
+  typeof seq === 'string' &&
+  /^[1-9]\d{0,18}$/.test(seq) &&
+  (seq.length < 19 || seq <= '9223372036854775807')
 const compare = (a: string, b: string) => a.length - b.length || (a === b ? 0 : a < b ? -1 : 1)
 
 export function progress(data: unknown, seq: string, env: string, id: string) {
-  const item = data as ReleaseEvent & { projectId?: string; releaseId?: string }
+  const item = data as ReleaseEvent & { releaseId?: string }
   if (
     !belongs(item, env) ||
     (item.releaseId !== undefined && item.releaseId !== id) ||
@@ -29,20 +32,15 @@ export function progress(data: unknown, seq: string, env: string, id: string) {
   return item
 }
 
-export function latestSeq(events: ReleaseEvent[]): string {
-  let max = '0'
-  for (const event of events) {
-    if (sequence(event.seq) && compare(event.seq, max) > 0) max = event.seq
+export function eventBounds(events: ReleaseEvent[]) {
+  let first = '0'
+  let last = '0'
+  for (const { seq } of events) {
+    if (!sequence(seq)) continue
+    if (first === '0' || compare(seq, first) < 0) first = seq
+    if (compare(seq, last) > 0) last = seq
   }
-  return max
-}
-
-export function earliestSeq(events: ReleaseEvent[]): string {
-  let min = ''
-  for (const event of events) {
-    if (sequence(event.seq) && (!min || compare(event.seq, min) < 0)) min = event.seq
-  }
-  return min || '0'
+  return { first, last, truncated: events.length >= SNAPSHOT_EVENT_LIMIT && first !== '0' }
 }
 
 export function merge(...groups: ReleaseEvent[][]) {
@@ -63,38 +61,42 @@ interface EventBatchResponse {
 export function parseEventBatch(data: unknown, after: string, env: string, id: string) {
   const raw = data as EventBatchResponse | null | undefined
   if (
-    !raw ||
-    typeof raw !== 'object' ||
-    !Array.isArray(raw.items) ||
-    typeof raw.hasMore !== 'boolean'
+    !Array.isArray(raw?.items) ||
+    raw.items.length > 100 ||
+    (raw.latest !== '0' && !sequence(raw.latest)) ||
+    (after !== '0' && !sequence(after))
   ) {
-    throw new Error(L.streamError)
-  }
-  if (raw.next !== '0' && (typeof raw.next !== 'string' || !sequence(raw.next))) {
     throw new Error(L.streamError)
   }
   const items: ReleaseEvent[] = []
   let prev = after
   for (const entry of raw.items) {
-    const candidate = entry as { seq?: unknown }
-    const seq = typeof candidate?.seq === 'string' ? candidate.seq : ''
-    const item = progress(entry, seq, env, id)
+    const item = progress(entry, entry?.seq, env, id)
     if (prev !== '0' && compare(item.seq, prev) <= 0) throw new Error(L.streamError)
     prev = item.seq
     items.push(item)
   }
-  const expectedNext = items.length > 0 ? items[items.length - 1]!.seq : after
-  if (raw.next !== expectedNext || (items.length === 0 && raw.hasMore)) {
+  const remaining = compare(prev, raw.latest)
+  if (
+    raw.next !== prev ||
+    remaining > 0 ||
+    raw.hasMore !== remaining < 0 ||
+    (!items.length && raw.hasMore)
+  ) {
     throw new Error(L.streamError)
   }
-  return { items, next: raw.next, hasMore: raw.hasMore }
+  return { items, next: prev, hasMore: remaining < 0 }
 }
 
 /**
  * 按需有界回看早期发布事件：复用原非流式 GET /releases/{id}/events?after= 接口（每次最多 100 条），
  * 仅在快照命中 500 条上限且尚未与快照最早 seq 衔接时由用户显式触发，不做无界自动回拉。
  */
-export function useEarlierEvents(s: Access, id: string, snapshotEvents: ReleaseEvent[]) {
+export function useEarlierEvents(
+  s: Access,
+  id: string,
+  { first, truncated: maybeTruncated }: ReturnType<typeof eventBounds>,
+) {
   const [items, setItems] = useState<ReleaseEvent[]>([])
   const [cursor, setCursor] = useState('0')
   const [exhausted, setExhausted] = useState(false)
@@ -102,11 +104,7 @@ export function useEarlierEvents(s: Access, id: string, snapshotEvents: ReleaseE
   const [error, setError] = useState<'' | 'denied' | 'error'>('')
   const ctrlRef = useRef<AbortController | null>(null)
   const cursorRef = useRef('0')
-  const loadingRef = useRef(false)
-
-  const earliest = earliestSeq(snapshotEvents)
-  const maybeTruncated = snapshotEvents.length >= SNAPSHOT_EVENT_LIMIT && sequence(earliest)
-  const bridged = sequence(cursor) && sequence(earliest) && compare(cursor, earliest) >= 0
+  const bridged = maybeTruncated && cursor !== '0' && compare(cursor, first) >= 0
   const canLoad = maybeTruncated && !exhausted && !bridged
   const complete = maybeTruncated && (exhausted || bridged)
 
@@ -114,14 +112,12 @@ export function useEarlierEvents(s: Access, id: string, snapshotEvents: ReleaseE
     return () => {
       ctrlRef.current?.abort()
       ctrlRef.current = null
-      loadingRef.current = false
     }
   }, [s, id])
 
   const clear = useCallback(() => {
     ctrlRef.current?.abort()
     ctrlRef.current = null
-    loadingRef.current = false
     cursorRef.current = '0'
     setItems([])
     setCursor('0')
@@ -131,17 +127,14 @@ export function useEarlierEvents(s: Access, id: string, snapshotEvents: ReleaseE
   }, [])
 
   const load = useCallback(async () => {
-    if (loadingRef.current || !canLoad) return
+    if (ctrlRef.current || !canLoad) return
     if (!s.current()) {
-      ctrlRef.current?.abort()
       setItems([])
       setError('denied')
       return
     }
-    ctrlRef.current?.abort()
     const ctrl = new AbortController()
     ctrlRef.current = ctrl
-    loadingRef.current = true
     setLoading(true)
     setError('')
     const after = cursorRef.current
@@ -163,8 +156,9 @@ export function useEarlierEvents(s: Access, id: string, snapshotEvents: ReleaseE
       const batch = parseEventBatch(res, after, s.env, id)
       cursorRef.current = batch.next
       setCursor(batch.next)
-      if (batch.items.length > 0) setItems((prev) => merge(prev, batch.items))
-      if (!batch.hasMore || batch.items.length === 0) setExhausted(true)
+      // 每批严格晚于上一页游标。不必重新排序已经校验过的历史。
+      if (batch.items.length) setItems((prev) => prev.concat(batch.items))
+      if (!batch.hasMore) setExhausted(true)
     } catch (err) {
       if (ctrl.signal.aborted) return
       if (!s.current() || (isApiError(err) && [401, 403, 404].includes(err.status))) {
@@ -176,7 +170,6 @@ export function useEarlierEvents(s: Access, id: string, snapshotEvents: ReleaseE
     } finally {
       if (ctrlRef.current === ctrl) {
         ctrlRef.current = null
-        loadingRef.current = false
         setLoading(false)
       }
     }

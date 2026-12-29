@@ -103,16 +103,7 @@ function detailReads() {
     ).length
 }
 
-function mount(status: string) {
-  let current = releaseData(status)
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(async (input: string) => {
-      const url = new URL(input, 'http://localhost')
-      if (url.pathname.endsWith('/releases/rel-1')) return Response.json(current)
-      return Response.json({ items: [] })
-    }),
-  )
+function renderDetail() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(authKeys.me, {
     user: { id: 'u1', name: '管理员', username: 'admin', isAdmin: true, subjectType: 'user' },
@@ -150,14 +141,27 @@ function mount(status: string) {
       initialEntries: ['/console/env/lab/release/releases/rel-1'],
     },
   )
-  const rendered = render(
+  const { container } = render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
     </QueryClientProvider>,
   )
+  return { client, container }
+}
+
+function mount(status: string) {
+  let current = releaseData(status)
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string) => {
+      const url = new URL(input, 'http://localhost')
+      if (url.pathname.endsWith('/releases/rel-1')) return Response.json(current)
+      return Response.json({ items: [] })
+    }),
+  )
+  const { client, container } = renderDetail()
   return {
-    ...rendered,
-    client,
+    container,
     setStatus: (nextStatus: string, extraEvents: object[] = []) => {
       current = releaseData(nextStatus, extraEvents)
       return client.invalidateQueries({ queryKey: releaseKeys.release('lab', 'rel-1') })
@@ -415,48 +419,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     )
     const openSpy = vi.spyOn(streamMod, 'openStream').mockImplementation(() => () => {})
 
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(authKeys.me, {
-      user: { id: 'u1', name: '管理员', username: 'admin', isAdmin: true, subjectType: 'user' },
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      security: {
-        mustChangePassword: false,
-        passwordExpired: false,
-        passwordExpiringSoon: false,
-        passwordExpiresInDays: 90,
-        mfaEnabled: false,
-        mfaEnrollmentRequired: false,
-      },
-    })
-    client.setQueryData(envKeys.list, [
-      {
-        id: 'lab',
-        name: '实施验证',
-        class: 'staging',
-        level: 'manage',
-        defaultTarget: 'east',
-        selected: true,
-      },
-    ])
-    client.setQueryData(authKeys.navigation('lab'), {
-      environmentId: 'lab',
-      items: [],
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      permissions: PERMS,
-    })
-    const router = createMemoryRouter(
-      [{ path: '/console/env/:env/release/releases/:id', element: <ReleaseDetailPage /> }],
-      {
-        initialEntries: ['/console/env/lab/release/releases/rel-1'],
-      },
-    )
-    render(
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    )
+    renderDetail()
 
     expect(await screen.findByText('订单服务回滚')).toBeTruthy()
     // 终态不连 SSE，也不自动回拉 /events
@@ -535,48 +498,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
       return () => {}
     })
 
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(authKeys.me, {
-      user: { id: 'u1', name: '管理员', username: 'admin', isAdmin: true, subjectType: 'user' },
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      security: {
-        mustChangePassword: false,
-        passwordExpired: false,
-        passwordExpiringSoon: false,
-        passwordExpiresInDays: 90,
-        mfaEnabled: false,
-        mfaEnrollmentRequired: false,
-      },
-    })
-    client.setQueryData(envKeys.list, [
-      {
-        id: 'lab',
-        name: '实施验证',
-        class: 'staging',
-        level: 'manage',
-        defaultTarget: 'east',
-        selected: true,
-      },
-    ])
-    client.setQueryData(authKeys.navigation('lab'), {
-      environmentId: 'lab',
-      items: [],
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      permissions: PERMS,
-    })
-    const router = createMemoryRouter(
-      [{ path: '/console/env/:env/release/releases/:id', element: <ReleaseDetailPage /> }],
-      {
-        initialEntries: ['/console/env/lab/release/releases/rel-1'],
-      },
-    )
-    render(
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    )
+    renderDetail()
 
     expect(await screen.findByText('订单服务回滚')).toBeTruthy()
     await waitFor(() => expect(openCalls).toHaveLength(1))
@@ -697,46 +619,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     )
     vi.spyOn(streamMod, 'openStream').mockImplementation(() => () => {})
 
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(authKeys.me, {
-      user: { id: 'u1', name: '管理员', username: 'admin', isAdmin: true, subjectType: 'user' },
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      security: {
-        mustChangePassword: false,
-        passwordExpired: false,
-        passwordExpiringSoon: false,
-        passwordExpiresInDays: 90,
-        mfaEnabled: false,
-        mfaEnrollmentRequired: false,
-      },
-    })
-    client.setQueryData(envKeys.list, [
-      {
-        id: 'lab',
-        name: '实施验证',
-        class: 'staging',
-        level: 'manage',
-        defaultTarget: 'east',
-        selected: true,
-      },
-    ])
-    client.setQueryData(authKeys.navigation('lab'), {
-      environmentId: 'lab',
-      items: [],
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      permissions: PERMS,
-    })
-    const router = createMemoryRouter(
-      [{ path: '/console/env/:env/release/releases/:id', element: <ReleaseDetailPage /> }],
-      { initialEntries: ['/console/env/lab/release/releases/rel-1'] },
-    )
-    render(
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    )
+    renderDetail()
 
     expect(await screen.findByText('订单局部失败发布')).toBeTruthy()
     // 默认定位到失败节点；发布级跳过事件在切回“全部节点”后出现。
@@ -812,48 +695,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
       }),
     )
     vi.spyOn(streamMod, 'openStream').mockImplementation(() => () => {})
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(authKeys.me, {
-      user: { id: 'u1', name: '管理员', username: 'admin', isAdmin: true, subjectType: 'user' },
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      security: {
-        mustChangePassword: false,
-        passwordExpired: false,
-        passwordExpiringSoon: false,
-        passwordExpiresInDays: 90,
-        mfaEnabled: false,
-        mfaEnrollmentRequired: false,
-      },
-    })
-    client.setQueryData(envKeys.list, [
-      {
-        id: 'lab',
-        name: '实施验证',
-        class: 'staging',
-        level: 'manage',
-        defaultTarget: 'east',
-        selected: true,
-      },
-    ])
-    client.setQueryData(authKeys.navigation('lab'), {
-      environmentId: 'lab',
-      items: [],
-      platformPermissions: PERMS,
-      envPermissions: PERMS,
-      permissions: PERMS,
-    })
-    const router = createMemoryRouter(
-      [{ path: '/console/env/:env/release/releases/:id', element: <ReleaseDetailPage /> }],
-      {
-        initialEntries: ['/console/env/lab/release/releases/rel-1'],
-      },
-    )
-    render(
-      <QueryClientProvider client={client}>
-        <RouterProvider router={router} />
-      </QueryClientProvider>,
-    )
+    renderDetail()
     expect(await screen.findByText('全部失败发布单')).toBeTruthy()
     expect(screen.getByRole('button', { name: '重试' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '回滚' })).toBeNull()
