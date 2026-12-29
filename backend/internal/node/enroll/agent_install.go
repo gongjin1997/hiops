@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/agentproto"
 	auditpkg "hiops/internal/audit"
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -64,86 +65,76 @@ func (s *Service) submitNodeProvision(w http.ResponseWriter, r *http.Request) {
 		httpx.FailFields(w, fe.List())
 		return
 	}
-	id, err := s.queueNodeProvision(r, r.PathValue("environment"), actor.ID, nodeID, input.Action, input.Version)
+	result, err := s.queueNodeProvision(r, r.PathValue("environment"), actor.ID, nodeID, input)
 	if err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 202, httpx.PortalInput{"id": id, "status": "queued"})
+	httpx.WriteJSON(w, http.StatusAccepted, result)
 }
 
-func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, action, version string) (string, error) {
-	if !agentproto.ValidProvisionAction(action) || (action == "uninstall" && version != "") ||
-		(action != "uninstall" && version != "" && !agentproto.ValidProvisionVersion(version)) || !release.ValidReleaseText(node, 128) {
-		return "", &httpx.ReleaseError{Status: 422, Message: "节点安装动作或版本无效"}
-	}
+func (s *Service) queueNodeProvision(r *http.Request, project, actor, node string, input NodeProvisionRequest) (httpx.PortalInput, error) {
 	ctx := r.Context()
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer tx.Rollback()
 	if err = iam.LockProjectSession(r, tx, actor, project, perm.LevelManage); err != nil {
-		return "", err
+		return nil, err
 	}
 	if err = store.LockReleaseProject(ctx, tx, project); err != nil {
-		return "", err
+		return nil, err
 	}
-	id, err := s.QueueProvisionTx(ctx, tx, project, actor, node, action, version)
-	if err != nil {
-		return "", err
-	}
-	return id, tx.Commit()
-}
-
-func (s *Service) QueueProvisionTx(ctx context.Context, tx *sql.Tx, project, actor, node, action, version string) (string, error) {
 	var name, address, token string
-	err := tx.QueryRowContext(ctx, `SELECT name,coalesce(address,''),token_hash FROM node_agents
+	err = tx.QueryRowContext(ctx, `SELECT name,coalesce(address,''),token_hash FROM node_agents
  WHERE id=$1 AND environment_id=$2 AND disabled_at IS NULL FOR NO KEY UPDATE`, node, project).Scan(&name, &address, &token)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", &httpx.ReleaseError{Status: 404, Message: "当前环境未登记此节点"}
+		return nil, &httpx.ReleaseError{Status: 404, Message: "当前环境未登记此节点"}
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var spec agentproto.ProvisionCandidate
-	if action != "uninstall" {
+	if input.Action != "uninstall" {
 		err = tx.QueryRowContext(ctx, `SELECT version,digest FROM node_agent_candidates WHERE node_id=$1 AND environment_id=$2
- AND token_hash=$3 AND ($4='' OR version=$4) ORDER BY received_at DESC,version DESC LIMIT 1`, node, project, token, version).
+ AND token_hash=$3 AND ($4='' OR version=$4) ORDER BY received_at DESC,version DESC LIMIT 1`, node, project, token, input.Version).
 			Scan(&spec.Version, &spec.Digest)
 		if errors.Is(err, sql.ErrNoRows) {
-			return "", &httpx.ReleaseError{Status: 422, Message: "节点没有验证过的候选发行"}
+			return nil, &httpx.ReleaseError{Status: 422, Message: "节点没有验证过的候选发行"}
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	if err = s.expireNodeProvision(ctx, tx, project, node); err != nil {
-		return "", err
+	if err = expireNodeProvision(ctx, tx, project, node); err != nil {
+		return nil, err
 	}
-	var previous, existingAction, existingDigest string
-	err = tx.QueryRowContext(ctx, `SELECT id,action,coalesce(digest,'') FROM node_agent_installs WHERE node_id=$1
- AND status IN('queued','leased')`, node).Scan(&previous, &existingAction, &existingDigest)
+	var id, status, action string
+	var current agentproto.ProvisionCandidate
+	err = tx.QueryRowContext(ctx, `SELECT id,status,action,coalesce(version,''),coalesce(digest,'')
+ FROM node_agent_installs WHERE environment_id=$1 AND node_id=$2 AND status IN('queued','leased')`, project, node).
+		Scan(&id, &status, &action, &current.Version, &current.Digest)
 	if err == nil {
-		if existingAction != action || existingDigest != spec.Digest {
-			return "", &httpx.ReleaseError{Status: 409, Message: "节点已有待完成的安装维护"}
+		if action != input.Action || current != spec {
+			return nil, &httpx.ReleaseError{Status: 409, Message: "节点已有待完成的安装维护"}
 		}
-		return previous, nil
+		return httpx.PortalInput{"id": id, "status": status}, tx.Commit()
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
-		return "", err
+		return nil, err
 	}
-	id := store.UID()
+	id = store.UID()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_agent_installs(id,node_id,environment_id,actor,node_name,node_address,
  node_token_hash,action,version,digest,status)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),'queued')`, id, node, project, actor, name, address, token, action, spec.Version, spec.Digest)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,nullif($9,''),nullif($10,''),'queued')`, id, node, project, actor, name, address, token, input.Action, spec.Version, spec.Digest)
 	if err == nil {
-		err = auditpkg.Record(ctx, tx, project, actor, "node.provision."+action, node)
+		err = auditpkg.Record(ctx, tx, project, actor, "node.provision."+input.Action, node)
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return id, nil
+	return httpx.PortalInput{"id": id, "status": "queued"}, tx.Commit()
 }
 
 func (s *Service) readNodeProvision(w http.ResponseWriter, r *http.Request) {
@@ -152,9 +143,8 @@ func (s *Service) readNodeProvision(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, id, project, node := r.Context(), r.PathValue("id"), r.PathValue("environment"), r.PathValue("node")
 	var action, state, version, digest, observed string
-	err := s.DB.QueryRowContext(ctx, `SELECT action,CASE WHEN status='leased' AND lease_until<clock_timestamp()
- THEN 'expired' ELSE status END,coalesce(version,''),coalesce(digest,''),coalesce(observed_digest,'')
- FROM node_agent_installs
+	err := s.DB.QueryRowContext(ctx, `SELECT action,`+provisionStatus+`,coalesce(version,''),coalesce(digest,''),coalesce(observed_digest,'')
+ FROM node_agent_installs i
  WHERE id=$1 AND environment_id=$2 AND node_id=$3`, id, project, node).
 		Scan(&action, &state, &version, &digest, &observed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -226,11 +216,11 @@ func ProvisionInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, erro
 	return active, err
 }
 
-func (s *Service) expireNodeProvision(ctx context.Context, tx *sql.Tx, project, node string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE node_agent_installs SET status='expired',finished_at=clock_timestamp()
- WHERE environment_id=$1 AND node_id=$2
- AND ((status='queued' AND created_at<clock_timestamp()-interval '15 minutes')
- OR (status='leased' AND lease_until<clock_timestamp()))`, project, node)
+const provisionStatus = `CASE WHEN ` + hostref.ProvisionOverdue + ` THEN 'expired' ELSE i.status END`
+
+func expireNodeProvision(ctx context.Context, tx *sql.Tx, project, node string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE node_agent_installs i SET status='expired',finished_at=`+hostref.ProvisionDeadline+`
+ WHERE i.environment_id=$1 AND i.node_id=$2 AND `+hostref.ProvisionOverdue, project, node)
 	return err
 }
 
@@ -242,7 +232,7 @@ func (s *Service) claimNodeProvision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if err = s.expireNodeProvision(ctx, tx, agent.Project, agent.ID); err != nil {
+	if err = expireNodeProvision(ctx, tx, agent.Project, agent.ID); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}

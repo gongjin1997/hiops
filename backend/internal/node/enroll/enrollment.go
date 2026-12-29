@@ -247,26 +247,22 @@ func readEnrollmentAuthority(ctx context.Context, tx *sql.Tx, binding *enrollmen
 }
 
 func matchingEnrollmentNodes(ctx context.Context, tx *sql.Tx, project, name, address string) ([]enrollmentNode, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,coalesce(address,''),xmin::text,token_hash,
- n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,n.last_seen IS NOT NULL FROM node_agents n
- WHERE n.environment_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
- ORDER BY id FOR NO KEY UPDATE`, project, name, address)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	var nodes []enrollmentNode
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var node enrollmentNode
 		if err := rows.Scan(&node.id, &node.name, &node.address, &node.version,
 			&node.credential, &node.disabled, &node.retired, &node.seen); err != nil {
-			return nil, err
+			return err
 		}
 		if strings.EqualFold(node.name, name) || sameEnrollmentIP(node.address, address) {
 			nodes = append(nodes, node)
 		}
-	}
-	return nodes, rows.Err()
+		return nil
+	}, `SELECT id,name,coalesce(address,''),xmin::text,token_hash,
+ n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,n.last_seen IS NOT NULL FROM node_agents n
+ WHERE n.environment_id=$1 AND (lower(n.name)=lower($2) OR n.address=$3 OR strpos(n.address,':')>0)
+ ORDER BY id FOR NO KEY UPDATE`, project, name, address)
+	return nodes, err
 }
 
 // releaseRetiredNames 把退役节点占着的名称和地址让给新机器：退役节点改名、清掉地址并停用，

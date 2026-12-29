@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"time"
 
+	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 // NodeAgentCandidateView is one agent release the host supervisor has
@@ -80,48 +82,21 @@ func (s *Service) listNodeMaintenance(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-// Only releases reported with the current credential count, the same rule
-// QueueProvisionTx applies when it picks one.
+// 只显示当前节点凭据上报的发行版本，与提交维护任务时的选择条件一致。
 func nodeCandidates(ctx context.Context, db *sql.DB, project, node string) ([]NodeAgentCandidateView, error) {
-	rows, err := db.QueryContext(ctx, `SELECT c.version,c.digest,c.received_at FROM node_agent_candidates c
+	return store.Rows(ctx, db, func(row *sql.Rows, v *NodeAgentCandidateView) error {
+		return row.Scan(&v.Version, &v.SHA256, &v.ReceivedAt)
+	}, `SELECT c.version,c.digest,c.received_at FROM node_agent_candidates c
  JOIN node_agents n ON n.id=c.node_id AND n.environment_id=c.environment_id AND n.token_hash=c.token_hash AND n.disabled_at IS NULL
  WHERE c.environment_id=$1 AND c.node_id=$2 ORDER BY c.received_at DESC,c.version DESC LIMIT 50`, project, node)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []NodeAgentCandidateView{}
-	for rows.Next() {
-		var v NodeAgentCandidateView
-		if err = rows.Scan(&v.Version, &v.SHA256, &v.ReceivedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
 }
 
-// A lease that ran out and a request nobody claimed within 15 minutes both
-// read as expired, the rule expireNodeProvision later writes.
 func nodeMaintenance(ctx context.Context, db *sql.DB, project, node string) ([]NodeAgentMaintenanceView, error) {
-	rows, err := db.QueryContext(ctx, `SELECT i.id,i.action,coalesce(i.version,''),
- CASE WHEN i.status='leased' AND i.lease_until<clock_timestamp() THEN 'expired'
-      WHEN i.status='queued' AND i.created_at<clock_timestamp()-interval '15 minutes' THEN 'expired'
-      ELSE i.status END,
- coalesce(nullif(u.name,''),u.username,i.actor),i.created_at,i.finished_at
+	return store.Rows(ctx, db, func(row *sql.Rows, v *NodeAgentMaintenanceView) error {
+		return row.Scan(&v.ID, &v.Action, &v.Version, &v.Status, &v.Actor, &v.CreatedAt, &v.FinishedAt)
+	}, `SELECT i.id,i.action,coalesce(i.version,''),`+provisionStatus+`,
+ coalesce(nullif(u.name,''),u.username,i.actor),i.created_at,
+ CASE WHEN `+hostref.ProvisionOverdue+` THEN `+hostref.ProvisionDeadline+` ELSE i.finished_at END
  FROM node_agent_installs i LEFT JOIN iam_users u ON u.id=i.actor
  WHERE i.environment_id=$1 AND i.node_id=$2 ORDER BY i.created_at DESC,i.id LIMIT 20`, project, node)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []NodeAgentMaintenanceView{}
-	for rows.Next() {
-		var v NodeAgentMaintenanceView
-		if err = rows.Scan(&v.ID, &v.Action, &v.Version, &v.Status, &v.Actor, &v.CreatedAt, &v.FinishedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	return out, rows.Err()
 }
