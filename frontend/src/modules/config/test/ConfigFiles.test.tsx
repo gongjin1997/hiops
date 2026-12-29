@@ -68,7 +68,10 @@ function mount(
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url, 'http://fixture.invalid').pathname
     if (init.method === 'GET') {
-      if (path === root + '/configs') return Response.json({ items: [versions[0]] })
+      if (path === root + '/configs') {
+        const { id, name, application, version, versionId } = versions[0]
+        return Response.json({ items: [{ id, name, application, version, versionId }] })
+      }
       if (path === root + '/settings') return Response.json(settings)
       if (path.startsWith(root + '/configs/')) return Response.json({ items: versions })
       return Response.json({}, { status: 404 })

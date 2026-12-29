@@ -3,9 +3,10 @@ import { useQuery } from '@tanstack/react-query'
 import { msg } from '@/i18n'
 import type { FlowTemplateRow, ReleaseInput, ScheduleRecord } from '../api'
 import type { Session } from '../flowProjects/lookup'
-import { inputs, message, sources, validRelease } from './catalog'
+import { fresh } from '../catalog/data'
+import { message, sources, validRelease } from './catalog'
 import { effective, fields, formats, receipt, type Binding } from './model'
-import { ownerLabel } from '../catalog/ownership'
+import { eligible, ownerLabel } from '../catalog/ownership'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
 import { maintenanceNames, MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
 import { validReleaseName } from '../util'
@@ -13,7 +14,6 @@ import L from './messages.json'
 import { Button, Checkbox, Field, Hint, Input, Notice, NumberInput, Select } from '@/kit'
 
 const labels = [L.binary, 'Elasticsearch', L.generic]
-const fresh = { staleTime: 0, gcTime: 0, retry: false, refetchOnWindowFocus: false }
 const R = msg.release.releases
 
 type Props = {
@@ -47,17 +47,12 @@ export function DeployFields({
     queryFn: ({ signal }) => sources(env, signal),
   })
   const app = value.application
-  const known = !base.error && base.data?.apps.some((a) => a.id === app)
-  const catalog = useQuery({
-    ...fresh,
-    queryKey: [env, 'release', 'fixed', key, app],
-    enabled: deploy && !!known,
-    queryFn: ({ signal }) => inputs(env, signal, app),
-  })
   if (!deploy) return <Notice type="warning">{L.denied}</Notice>
   const baseData = !base.error && !base.isFetching ? base.data : undefined
-  const items = known && !catalog.error && !catalog.isFetching ? catalog.data : undefined
-  const err = base.error || (known && catalog.error)
+  const known = baseData?.apps.some((a) => a.id === app)
+  const items = known ? baseData : undefined
+  const history = items?.history.filter((v) => eligible(v, app)) ?? []
+  const err = base.error
   const update = (patch: Partial<ReleaseInput>) => change({ ...value, ...patch })
   const mutate = (patch: Binding) =>
     override ? override.set({ ...override.binding, ...patch }) : update(patch)
@@ -90,7 +85,7 @@ export function DeployFields({
       L[field]
     )
   const blocked = busy || !baseData
-  const selected = items?.history.find((r) => r.versionId === release.configVersionId)
+  const selected = history.find((r) => r.versionId === release.configVersionId)
   const fe = (name: string) => fieldErrors?.[name]
   const nameError = validReleaseName(value.name) ? fe('name') : msg.release.releases.nameInvalid
   return (
@@ -101,10 +96,9 @@ export function DeployFields({
         <Hint>{override ? value.application + ' · ' + value.name : L.chooseApp}</Hint>
         <Button
           variant="outline"
-          disabled={busy || base.isFetching || catalog.isFetching}
+          disabled={busy || base.isFetching}
           onClick={() => {
             void base.refetch()
-            if (known) void catalog.refetch()
           }}
         >
           {msg.common.refresh}
@@ -132,9 +126,7 @@ export function DeployFields({
                   searchable
                   aria-invalid={!!fe('application')}
                   onChange={(application) => {
-                    const previous = items?.history.find(
-                      (r) => r.versionId === value.configVersionId,
-                    )
+                    const previous = history.find((r) => r.versionId === value.configVersionId)
                     update({
                       application,
                       configVersionId: previous && !previous.application ? previous.versionId : '',
@@ -182,8 +174,8 @@ export function DeployFields({
               disabled={blocked || !items || inherited('configVersionId')}
               searchable
               aria-invalid={!!fe('configVersionId')}
-              loading={catalog.isFetching}
-              options={(items?.history ?? []).map((c) => ({
+              loading={base.isFetching}
+              options={history.map((c) => ({
                 value: c.versionId,
                 label: [c.name, 'v' + c.version, c.versionId, ownerLabel(c)].join(' · '),
               }))}
@@ -213,13 +205,13 @@ export function DeployFields({
               n.maintenance ? { ...n, name: msg.release.releases.maintenanceLabel(n.name) } : n,
             ),
           )}
-          loading={catalog.isFetching}
+          loading={base.isFetching}
           value={release.nodeIds}
           onChange={(ids) => mutate({ nodeIds: ids.map(String) })}
         />
       </Field>
       <MaintenanceNotice names={maintenanceNames(items?.nodes, release.nodeIds)} />
-      {items && (!items.history.length || !items.nodes.length) ? (
+      {items && (!items.artifacts.length || !items.nodes.length) ? (
         <Notice type="warning">{L.empty}</Notice>
       ) : baseData &&
         app &&
@@ -227,7 +219,7 @@ export function DeployFields({
           (items &&
             release.artifactId &&
             release.nodeIds.length > 0 &&
-            !validRelease(release, baseData, items))) ? (
+            !validRelease(release, baseData))) ? (
         <Notice type="warning">{L.invalid}</Notice>
       ) : null}
       {!override && (

@@ -1,12 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import type { CatalogArtifact as Artifact } from '@/api/schema'
+import type {
+  CatalogArtifact as Artifact,
+  CatalogConfigRevision as Revision,
+  CatalogNode,
+} from '@/api/schema'
 import { releasePackages } from '@/domain/RepositoryFiles/catalog'
 import { envApi } from '@/lib/env'
-import { api, enc } from '@/lib/request/client'
+import { api } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import type { NodeOpt, ReleaseInput } from '../api'
+import type { ReleaseInput } from '../api'
 import type { Access } from './access'
-import { applicationOf, eligible, sameOwner, type Ownership } from './ownership'
+import { applicationOf, eligible, sameOwner } from './ownership'
 import {
   readInstallation,
   stableNodes,
@@ -17,22 +21,26 @@ import T from '../nodeSelection/text.json'
 import L from './messages.json'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
 
-export type { Artifact }
-export type Revision = Ownership & { id: string; name: string; version: number; versionId: string }
-export type Configuration = Revision & { content: string }
+export type { Artifact, Revision }
+type Scope = Pick<Access, 'env' | 'current'>
+type Config = Pick<Revision, 'id' | 'name' | 'application'> & { versions: Revision[] }
 type Scoped = { projectId?: string; environmentId?: string; envId?: string }
-export const belongs = (r: Scoped, env: string) =>
-  !!r && [r.projectId, r.environmentId, r.envId].every((v) => v === undefined || v === env)
-export const valid = (v: unknown): v is string =>
-  typeof v === 'string' &&
-  !!v.trim() &&
-  v.trim() === v &&
-  v !== '.' &&
-  v !== '..' &&
-  !/[\\/\p{Cc}]/u.test(v)
+export function belongs(row: unknown, env: string) {
+  if (!row || typeof row !== 'object') return false
+  const r = row as Scoped
+  return [r.projectId, r.environmentId, r.envId].every((v) => v === undefined || v === env)
+}
+export const validId = (value: unknown): value is string =>
+  typeof value === 'string' &&
+  !!value &&
+  value === value.trim() &&
+  !/[\p{Cc}\p{Cs}]/u.test(value) &&
+  value !== '.' &&
+  value !== '..'
+export const valid = (v: unknown): v is string => validId(v) && !/[\\/]/u.test(v)
 export const fresh = { gcTime: 0, staleTime: 0, retry: false, refetchOnWindowFocus: false }
 const base = (s: Access) => [s.env, 'release', 'catalog', s.key] as const
-export function check(s: Access, signal: AbortSignal) {
+export function check(s: Scope, signal: AbortSignal) {
   if (!s.current() || signal.aborted) throw new Error(L.denied)
 }
 export function report(error: unknown, submitted = false) {
@@ -48,11 +56,16 @@ export function report(error: unknown, submitted = false) {
   return isApiError(error) && error.status >= 400 && error.status < 500 ? L.failed : L.unconfirmed
 }
 
-export async function list<T>(s: Access, path: string, signal: AbortSignal, application?: string) {
+export async function list<T>(
+  s: Scope,
+  path: string,
+  signal: AbortSignal,
+  query?: Record<string, string | undefined>,
+) {
   check(s, signal)
   const value = await api.get<Scoped & { items: (T & Scoped)[] }>(envApi(s.env, path), {
     signal,
-    query: { application },
+    query,
     headers: { 'Cache-Control': 'no-store' },
     expectedStatus: 200,
     get skipAuthRedirect() {
@@ -66,8 +79,8 @@ export async function list<T>(s: Access, path: string, signal: AbortSignal, appl
   return rows
 }
 export function unique<T>(rows: T[], key: (r: T) => string) {
-  if (new Set(rows.map(key)).size !== rows.length || rows.some((r) => !valid(key(r))))
-    throw new Error(L.invalid)
+  const ids = rows.map(key)
+  if (new Set(ids).size !== rows.length || !ids.every(valid)) throw new Error(L.invalid)
   return rows
 }
 export function artifactOK(a: Artifact) {
@@ -121,56 +134,62 @@ export function revision(c: Revision): Revision {
     throw new Error(L.invalid)
   return { id, name, version, versionId, application: applicationOf(c) }
 }
-export async function configs(s: Access, signal: AbortSignal) {
-  if (!s.config) throw new Error(L.denied)
-  return unique((await list<Revision>(s, '/configs', signal)).map(revision), (c) => c.id)
-}
-export async function history(s: Access, file: Revision, signal: AbortSignal) {
-  if (!s.config || !valid(file.id)) throw new Error(L.denied)
-  const items = await list<Configuration>(s, '/configs/' + enc(file.id) + '/versions', signal)
-  if (!items.length || new Set(items.map((v) => v.version)).size !== items.length)
-    throw new Error(L.invalid)
-  return unique(
-    items.map((item) => {
+// 元数据按文件名和修订号降序排列，配置正文仅由配置编辑页读取。
+export async function configs(s: Scope, signal: AbortSignal) {
+  const rows = await list<Revision>(s, '/configs', signal, { revisions: 'all' })
+  const files = new Map<string, Config>()
+  for (const row of unique(rows.map(revision), (r) => r.versionId)) {
+    const file = files.get(row.id)
+    if (!file)
+      files.set(row.id, {
+        id: row.id,
+        name: row.name,
+        application: row.application,
+        versions: [row],
+      })
+    else {
       if (
-        item.id !== file.id ||
-        !sameOwner(item, file) ||
-        item.name !== file.name ||
-        typeof item.content !== 'string'
+        row.name !== file.name ||
+        !sameOwner(row, file) ||
+        row.version >= file.versions[file.versions.length - 1].version
       )
         throw new Error(L.invalid)
-      return { ...revision(item), content: item.content }
-    }),
-    (r) => r.versionId,
-  ).sort((a, b) => b.version - a.version)
+      file.versions.push(row)
+    }
+  }
+  return Array.from(files.values())
 }
-export async function nodes(s: Access, signal: AbortSignal, application?: string) {
-  if (!s.create) throw new Error(L.denied)
-  const rows = await list<NodeOpt & { retiredAt?: string; installation?: Installation }>(
+export async function availableNodes(s: Scope, signal: AbortSignal, application?: string) {
+  const rows = await list<CatalogNode & { retiredAt?: string; installation?: Installation }>(
     s,
     '/nodes',
     signal,
-    application,
+    { application },
   )
   return unique(
-    rows
-      .filter(
-        (n) =>
-          n.projectId === s.env &&
-          !n.disabledAt &&
-          !n.retiredAt &&
-          !n.releaseBlockedReason &&
-          !['retired', 'disabled'].includes(n.status),
-      )
-      .map(({ id, name, address, installation, maintenance }) => ({
-        ...(maintenance ? { maintenance: true } : {}),
-        id,
-        name,
-        address,
-        installation: readInstallation(installation, application),
-      })),
+    rows.filter(
+      (n) =>
+        n.projectId === s.env &&
+        !n.disabledAt &&
+        !n.retiredAt &&
+        !n.releaseBlockedReason &&
+        !['retired', 'disabled'].includes(n.status),
+    ),
     (n) => n.id,
-  ).filter((n) => n.installation?.state !== 'unavailable')
+  )
+}
+export async function nodes(s: Access, signal: AbortSignal, application?: string) {
+  if (!s.create) throw new Error(L.denied)
+  const rows = await availableNodes(s, signal, application)
+  return rows
+    .map(({ id, name, address, installation, maintenance }) => ({
+      ...(maintenance ? { maintenance: true } : {}),
+      id,
+      name,
+      address,
+      installation: readInstallation(installation, application),
+    }))
+    .filter((n) => n.installation?.state !== 'unavailable')
 }
 export function useCatalog(s: Access, open: boolean, application?: string, id?: string) {
   const a = useQuery({
@@ -190,23 +209,16 @@ export function useCatalog(s: Access, open: boolean, application?: string, id?: 
       ? (c.data?.filter((row) => eligible(row, application)) ?? [])
       : []
   const chosen = visible.find((row) => row.id === id)
-  const v = useQuery({
-    ...fresh,
-    queryKey: [...base(s), 'versions', application, chosen?.id, chosen?.versionId],
-    enabled: open && !!chosen,
-    queryFn: async ({ signal }) => (await history(s, chosen!, signal)).map(revision),
-  })
   const n = useQuery({
     ...fresh,
     queryKey: [...base(s), 'nodes', application],
     enabled: open && s.create && !!application,
     queryFn: ({ signal }) => nodes(s, signal, application),
   })
-  const queries = [a, c, n, v].filter((r) => r.fetchStatus !== 'idle' || r.isError)
+  const queries = [a, c, n].filter((r) => r.fetchStatus !== 'idle' || r.isError)
   return {
     a,
     c,
-    v,
     n,
     chosen,
     visible,
@@ -218,7 +230,7 @@ export function useCatalog(s: Access, open: boolean, application?: string, id?: 
 export async function verifyRelease(
   s: Access,
   body: ReleaseInput,
-  file: Revision | undefined,
+  file: Pick<Config, 'id' | 'name' | 'application'> | undefined,
   selected: Artifact | undefined,
   signal: AbortSignal,
   previous?: Option[],
@@ -235,15 +247,20 @@ export async function verifyRelease(
     new Set(body.nodeIds).size !== body.nodeIds.length
   )
     throw new Error(L.invalid)
-  const [options, versions, currentNodes, currentFiles] = await Promise.all([
+  const [options, currentNodes, currentFiles] = await Promise.all([
     artifacts(s, signal),
-    config ? history(s, config, signal) : Promise.resolve([]),
     nodes(s, signal, body.application),
     config ? configs(s, signal) : Promise.resolve([]),
   ])
   if (
     config &&
-    !currentFiles.some((r) => r.id === config.id && r.name === config.name && sameOwner(config, r))
+    !currentFiles.some(
+      (r) =>
+        r.id === config.id &&
+        r.name === config.name &&
+        sameOwner(config, r) &&
+        r.versions.some((v) => v.versionId === body.configVersionId),
+    )
   )
     throw new Error(L.invalid)
   if (previous && !stableNodes(body.nodeIds, previous, currentNodes, selected.id))
@@ -254,7 +271,6 @@ export async function verifyRelease(
     artifact.packageFormat !== selected.packageFormat ||
     artifact.sha256 !== selected.sha256 ||
     artifact.size !== selected.size ||
-    (config && !versions.some((v) => v.versionId === body.configVersionId)) ||
     body.nodeIds.some((id) => !currentNodes.some((n) => n.id === id))
   )
     throw new Error(L.invalid)

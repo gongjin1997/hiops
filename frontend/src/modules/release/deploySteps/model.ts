@@ -2,7 +2,8 @@ import type { FlowNode, FlowTemplateRow, ReleaseInput, ScheduleInput, ScheduleRe
 import { utf8Bytes } from '@/lib/utf8'
 import { msg } from '@/i18n'
 import { hasWorkflowCycle, isValidSlug, validReleaseName } from '../util'
-import { inputs, message, sources, validId, validRelease, type Inputs } from './catalog'
+import { validId } from '../catalog/data'
+import { message, sources, validRelease } from './catalog'
 import L from './messages.json'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
 
@@ -161,15 +162,9 @@ export function receipt(env: string, input: ScheduleInput, record: ScheduleRecor
 
 export async function recheck(env: string, rows: { release: ReleaseInput }[], signal: AbortSignal) {
   if (!rows.length) return
-  const known = new Map<string, Inputs>()
   try {
-    const base = await sources(env, signal)
-    for (const { release: r } of rows) {
-      if (signal.aborted || !base.apps.some((a) => a.id === r.application)) return L.invalid
-      if (!known.has(r.application))
-        known.set(r.application, await inputs(env, signal, r.application))
-      if (!validRelease(r, base, known.get(r.application)!)) return L.invalid
-    }
+    const data = await sources(env, signal)
+    if (signal.aborted || rows.some(({ release }) => !validRelease(release, data))) return L.invalid
   } catch (e) {
     return message(e)
   }

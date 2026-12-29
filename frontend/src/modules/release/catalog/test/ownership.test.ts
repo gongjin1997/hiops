@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/request/client'
 import type { Access } from '../access'
-import { history, revision } from '../data'
+import { configs, revision } from '../data'
 import { applicationOf, eligible, sameOwner } from '../ownership'
 import { recheck } from '../../deploySteps/model'
 
@@ -26,7 +26,7 @@ const file = {
   content: '',
 }
 const other = { ...file, id: 'g', application: 'billing', versionId: 'v2' }
-const legacy = { ...file, id: 'h', application: undefined, versionId: 'v3' }
+const shared = { ...file, id: 'h', application: undefined, versionId: 'v3' }
 afterEach(() => vi.restoreAllMocks())
 it.each([null, 0, {}, '', ' ', 'x ', 'x\t', false])(
   'does not reinterpret invalid ownership as unassigned %#',
@@ -34,7 +34,7 @@ it.each([null, 0, {}, '', ' ', 'x ', 'x\t', false])(
     expect(() => applicationOf({ application: application as string })).toThrow()
   },
 )
-it.each([file, other, legacy])('reads the returned owner only %#', (row) => {
+it.each([file, other, shared])('reads the returned owner only %#', (row) => {
   const input = { ...row }
   const value = revision(input)
   expect(value.application).toEqual(row.application)
@@ -42,12 +42,12 @@ it.each([file, other, legacy])('reads the returned owner only %#', (row) => {
   expect(eligible(value, file.application)).toBe(row !== other)
   expect(eligible(value, '')).toBe(false)
 })
-it.each([other, legacy])('rejects reassignment in any history row %#', (row) => {
+it.each([other, shared])('rejects reassignment in any history row %#', (row) => {
   expect(sameOwner(file, row)).toBe(false)
   vi.spyOn(api, 'get').mockResolvedValue({
-    items: [file, { ...row, id: file.id, version: 2, versionId: 'next' }],
+    items: [{ ...row, id: file.id, version: 2, versionId: 'next' }, file],
   })
-  return expect(history(s, file, signal)).rejects.toThrow()
+  return expect(configs(s, signal)).rejects.toThrow()
 })
 it.each([
   ['orders', 'v1', 'billing', 'v2', true],
@@ -65,8 +65,8 @@ it.each([
       name: 'test',
     },
   })
-  const rows = [file, other, legacy]
-  vi.spyOn(api, 'get').mockImplementation(async (path) => {
+  const rows = [file, other, shared]
+  const get = vi.spyOn(api, 'get').mockImplementation(async (path) => {
     const last = path.split('/').pop()!
     const data: Record<string, unknown[]> = {
       applications: [
@@ -76,10 +76,15 @@ it.each([
       artifacts: [{ id: 'pkg', name: 'a', version: '1' }],
       nodes: [{ id: 'node', name: 'n', projectId: 'main' }],
       configs: rows,
-      versions: rows.filter((r) => path.endsWith('/' + r.id + '/versions')),
     }
     return { items: data[last] }
   })
   const result = await recheck('main', [test(a, va), test(b, vb)], signal)
   expect(!result).toBe(ok)
+  if (ok) {
+    const reads = get.mock.calls.map(([path]) => path.split('/').pop())
+    expect(reads.sort()).toEqual(['applications', 'artifacts', 'configs', 'nodes'])
+    const req = get.mock.calls.find(([path]) => path.endsWith('/configs'))
+    expect(req?.[1]?.query).toEqual({ revisions: 'all' })
+  }
 })

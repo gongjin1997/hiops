@@ -1,8 +1,12 @@
 // 配置管理分组的接口：配置中心（backend/internal/configcenter）、基础数据（cmdb/masterdata）、配置文件和容器清单（release、delivery/k8s）、数据字典。
+import { msg } from '@/i18n'
 import type { Access } from './dictionary/access'
 import { safeItem } from './dictionary/model'
 import { readSpace } from './dictionary/service'
 import type {
+  CatalogConfig as ConfigFile,
+  CatalogConfigList,
+  CatalogConfigHistory,
   ConfigDictionaryCreateRequest,
   ConfigDictionaryUpdateRequest,
   UnifiedDictionaryItem,
@@ -27,11 +31,6 @@ import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { configCenterKey } from '@/lib/query/config'
-
-interface Listed<T> {
-  items: T[]
-  total?: number
-}
 
 export const configKeys = {
   files: (env: string) => [env, 'config', 'files'] as const,
@@ -82,28 +81,45 @@ export const configApi = {
 
 // ---------- 配置文件 ----------
 
-export interface ConfigFile {
-  id: string
-  name: string
-  version: number
-  versionId: string
-  content: string
-  /** 绑定的应用标识；为空时环境里的应用都能用。创建后不能更改。 */
-  application?: string
-}
+export type { ConfigFile }
+export type ConfigSummary = CatalogConfigList['items'][number]
 
 export function useConfigFiles(env: string) {
   return useQuery({
     queryKey: configKeys.files(env),
-    queryFn: () => api.get<Listed<ConfigFile>>(envApi(env, '/configs')),
+    queryFn: () => api.get<CatalogConfigList>(envApi(env, '/configs')),
   })
 }
 
-export function useConfigFileVersions(env: string, id: string | undefined) {
+export function useConfigFileVersions(env: string, file?: ConfigSummary) {
+  const id = file?.id ?? ''
   return useQuery({
-    queryKey: configKeys.fileHistory(env, id ?? ''),
-    queryFn: () => api.get<Listed<ConfigFile>>(envApi(env, `/configs/${enc(id ?? '')}/versions`)),
+    queryKey: configKeys.fileHistory(env, id),
     enabled: !!id,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      const { items } = await api.get<CatalogConfigHistory>(
+        envApi(env, `/configs/${enc(id)}/versions`),
+        { signal },
+      )
+      if (
+        !Array.isArray(items) ||
+        !items.length ||
+        items.some(
+          (item, i) =>
+            item.id !== id ||
+            item.name !== file?.name ||
+            item.application !== file?.application ||
+            typeof item.content !== 'string' ||
+            !item.versionId ||
+            !Number.isSafeInteger(item.version) ||
+            item.version < 1 ||
+            (i > 0 && items[i - 1].version <= item.version),
+        )
+      )
+        throw new Error(msg.config.files.invalidHistory)
+      return { items }
+    },
   })
 }
 

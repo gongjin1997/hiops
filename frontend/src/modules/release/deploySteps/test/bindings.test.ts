@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import type { FlowTemplateRow, ScheduleInput, ScheduleRecord } from '../../api'
 import { effective, graphOK, issue, receipt, sameSteps, schedulable, type Binding } from '../model'
-import { inputs, sources, validRelease } from '../catalog'
+import { sources, validRelease } from '../catalog'
 
 const release = {
   name: '发布示例',
@@ -172,18 +172,17 @@ it.each(['ok', 'foreign', 'wrongVersion', 'disabled', 'lost'])(
         ],
         configs: [
           { ...config, version: 2, versionId: 'cfg-2' },
-          { ...config, application: 'other', id: 'prod' },
+          { ...config, versionId: mode === 'wrongVersion' ? 'wrong' : 'cfg-1' },
+          { ...config, application: 'other', id: 'prod', versionId: 'foreign-config' },
         ],
-        versions: [{ ...config, versionId: mode === 'wrongVersion' ? 'wrong' : 'cfg-1' }],
         artifacts: [{ id: 'pkg', name: 'package', version: '1' }],
       }[path]
       return Response.json({ items })
     })
     const signal = new AbortController().signal
-    const data = await sources('env', signal)
-    if (mode === 'foreign') return expect(inputs('env', signal)).rejects.toThrow()
-    const selected = await inputs('env', signal)
+    if (mode === 'foreign') return expect(sources('env', signal)).rejects.toThrow()
+    const selected = await sources('env', signal)
     expect(JSON.stringify(selected)).not.toContain('private-marker')
-    expect(validRelease(release, data, selected)).toBe(mode === 'ok')
+    expect(validRelease(release, selected)).toBe(mode === 'ok')
   },
 )

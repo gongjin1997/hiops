@@ -135,7 +135,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   const [chooser, setChooser] = useState(false)
   const [upload, setUpload] = useState(false)
   const catalog = useCatalog(s, createOpen, pickedApplication?.id, pickedConfigId)
-  const { a: artifacts, n: nodes, v: configVersions } = catalog
+  const { a: artifacts, n: nodes } = catalog
   const targetArtifact = !artifacts.error && artifacts.data?.find((a) => a.id === pickedArtifact)
   const [outdated, setOutdated] = useState(false)
   const canPick =
@@ -162,7 +162,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         v.configId !== catalog.chosen?.id ||
         (!!v.configId && !v.configVersionId) ||
         (!!v.configVersionId &&
-          !configVersions.data?.some((r) => r.versionId === v.configVersionId))
+          !catalog.chosen?.versions.some((r) => r.versionId === v.configVersionId))
       )
         throw new Error(L.invalid)
       check(s, signal)
@@ -498,8 +498,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
             {catalog.busy && <Notice>{L.busy}</Notice>}
             {!catalog.busy &&
               !catalog.failed &&
-              (!artifacts.data?.length ||
-                (pickedApplication && (!catalog.visible.length || !nodes.data?.length))) && (
+              (!artifacts.data?.length || (pickedApplication && !nodes.data?.length)) && (
                 <Notice type="warning">{L.missing}</Notice>
               )}
           </div>
@@ -580,13 +579,8 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
                 rules={[({ getFieldValue }) => ({ required: !!getFieldValue('configId') })]}
               >
                 <Select
-                  disabled={
-                    !catalog.chosen ||
-                    configVersions.isFetching ||
-                    configVersions.isError ||
-                    submitRelease.isPending
-                  }
-                  options={(configVersions.data ?? []).map((cv) => ({
+                  disabled={!catalog.chosen || submitRelease.isPending}
+                  options={(catalog.chosen?.versions ?? []).map((cv) => ({
                     value: cv.versionId,
                     label: `v${cv.version}`,
                   }))}

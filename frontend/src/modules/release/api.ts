@@ -45,37 +45,6 @@ export const releaseKeys = {
   deliveryProjects: (env: string) => [env, 'release', 'delivery-projects'] as const,
 }
 
-// ───────────── 共享选项读取 ─────────────
-
-export interface NodeOpt {
-  id: string
-  name: string
-  address: string
-  status: string
-  disabledAt?: string | null
-  maintenance?: boolean
-  releaseBlockedReason?: string
-}
-
-export interface ArtifactOpt {
-  id: string
-  name: string
-  version: string
-  filename?: string
-}
-
-export interface ConfigOpt {
-  id: string
-  name: string
-}
-
-export interface ConfigVersionOpt {
-  id: string
-  version: number
-  sha256?: string
-  createdAt?: string
-}
-
 // ───────────── 发布记录 ─────────────
 
 export const releaseAction = (

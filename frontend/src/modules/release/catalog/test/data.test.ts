@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { api } from '@/lib/request/client'
 import type { Access } from '../access'
-import { artifacts, configs, history, metadata, nodes, revision, verifyRelease } from '../data'
+import { artifacts, configs, metadata, nodes, revision, verifyRelease } from '../data'
 import { acceptable, matches } from '../transfers'
 
 const s: Access = {
@@ -53,26 +53,50 @@ it.each(['id', 'version', 'size', 'name', 'filename', 'sha256'])('receipt mismat
   expect(matches(artifact, { ...artifact, [key]: 'mismatch' })).toBe(false)
 })
 it('does not expose configuration content in options', async () => {
-  vi.spyOn(api, 'get').mockResolvedValue({ items: [newer] })
-  expect(await configs(s, signal)).toEqual([revision(newer)])
-  expect(revision(file)).not.toHaveProperty('content')
+  const get = vi.spyOn(api, 'get').mockResolvedValue({ items: [newer, file] })
+  const result = await configs(s, signal)
+  expect(result).toEqual([
+    { id: file.id, name: file.name, versions: [revision(newer), revision(file)] },
+  ])
+  expect(JSON.stringify(result)).not.toContain('content')
+  expect(get).toHaveBeenCalledTimes(1)
+  expect(get).toHaveBeenCalledWith(
+    '/environments/e/configs',
+    expect.objectContaining({ query: { revisions: 'all' } }),
+  )
 })
-it.each([{ id: 'other' }, { projectId: 'foreign' }, { name: 'changed' }, { versionId: '' }])(
-  'rejects crossed history %o',
-  (change) => {
-    vi.spyOn(api, 'get').mockResolvedValue({ items: [{ ...newer, ...change }] })
-    return expect(history(s, file, signal)).rejects.toThrow()
+it.each([
+  { projectId: 'foreign' },
+  { name: 'changed' },
+  { versionId: '' },
+  { versionId: newer.versionId },
+  { version: 2 },
+  { version: 0 },
+  { version: 1.5 },
+])('rejects malformed history %o', (change) => {
+  vi.spyOn(api, 'get').mockResolvedValue({ items: [newer, { ...file, ...change }] })
+  return expect(configs(s, signal)).rejects.toThrow()
+})
+it.each([{ id: 'other' }, { name: 'changed' }, { application: 'another' }])(
+  'rejects reassigned revision %o',
+  async (change) => {
+    vi.spyOn(api, 'get').mockImplementation(async (path) => ({
+      items: path.endsWith('/nodes')
+        ? [node]
+        : path.endsWith('/configs')
+          ? [{ ...file, ...change }]
+          : [artifact],
+    }))
+    await expect(verifyRelease(s, payload, file, artifact, signal)).rejects.toThrow()
   },
 )
 it('does not send a file id as a revision id', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (path) => ({
     items: path.endsWith('/nodes')
       ? [node]
-      : path.endsWith('/versions')
-        ? [file, newer]
-        : path.endsWith('/configs')
-          ? [newer]
-          : [artifact],
+      : path.endsWith('/configs')
+        ? [newer, file]
+        : [artifact],
   }))
   await verifyRelease(s, payload, file, artifact, signal)
   await expect(

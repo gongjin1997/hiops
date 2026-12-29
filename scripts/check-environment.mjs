@@ -159,8 +159,7 @@ assert.equal((await reader(host)).lifecycleStatus, "retired");
 assert.deepEqual((await reader(host + "/history")).items.map((x) => x.action),
   ["cmdb.host.retire", "cmdb.host.usage.return", "cmdb.host.usage.register", "cmdb.host.create"]);
 const retired = await owner(releases, "POST", { ...input, name: "退役节点复用" }, randomUUID(), 422);
-assert.match(retired.error.message, /已退服/);
-assert.ok(retired.error.message.includes(nodes[0].id));
+assert.ok(retired.error.message.includes(nodes[0].name + "（已退役）"));
 assert.equal((await reader(releases)).items.length, jobs.length);
 console.log("PASS hosts: concurrent registrations 201/409, returned, retired", found.id);
 const wf = p + "/workflows";
@@ -307,7 +306,9 @@ await owner(p + "/configs/" + service.id, "PUT", { expectedVersion: 1, content: 
 const history = (await reader(p + "/configs/" + service.id + "/versions")).items;
 assert.deepEqual(history.map((v) => v.version).sort(), [1, 2]);
 const configs = (await reader(p + "/configs")).items;
-assert.equal(configs.find((v) => v.versionId === revised.versionId).content, "port=9091\n");
+assert.equal(history.find((v) => v.versionId === revised.versionId).content, "port=9091\n");
+assert.equal(configs.find((v) => v.versionId === revised.versionId).id, service.id);
+assert.ok(configs.every((v) => !Object.hasOwn(v, "content")));
 const target = await manager(p + "/nodes", "POST", { name: "node-c", address: "192.0.2.13" }, null, 201);
 const confirmedInput = {
   name: "生产确认校验",

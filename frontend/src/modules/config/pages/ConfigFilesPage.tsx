@@ -21,6 +21,7 @@ import {
   useConfigFiles,
   useConfigFileVersions,
   type ConfigFile,
+  type ConfigSummary,
 } from '../api'
 import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { ContainerManifestsPane } from '../sections/ContainerManifestsPane'
@@ -167,13 +168,14 @@ function ConfigFileList({
     [files.data, files.isError],
   )
   const selected = all.find((f) => f.id === id)
+  const versions = useConfigFileVersions(env, selected)
   usePageCrumbs([selected && { label: selected.name }])
 
   const appName = (slug?: string) =>
     slug ? apps.data?.find((a) => a.slug === slug)?.name || slug : F.shared
   const groups = useMemo(() => {
     const kw = q.trim().toLowerCase()
-    const m = new Map<string, ConfigFile[]>()
+    const m = new Map<string, ConfigSummary[]>()
     for (const f of all) {
       if (kw && !f.name.toLowerCase().includes(kw)) continue
       const app = f.application ?? ''
@@ -184,7 +186,8 @@ function ConfigFileList({
     return [...m.entries()].sort(([a], [b]) => a.localeCompare(b))
   }, [all, q])
 
-  const open = (f: ConfigFile) => navigate(envHref(env, `config/files/${encodeURIComponent(f.id)}`))
+  const open = (f: ConfigSummary) =>
+    navigate(envHref(env, `config/files/${encodeURIComponent(f.id)}`))
   // 没选文件时打开左栏的第一个，右栏不留一块“请选择”的空白
   const first = !q ? groups[0]?.[1][0] : undefined
   if (!id && first)
@@ -218,13 +221,20 @@ function ConfigFileList({
     ) : (
       <BlockState icon={<FileText size={40} strokeWidth={1.2} aria-hidden />} title={F.pick} />
     )
+  } else if (!versions.data) {
+    right = versions.error ? (
+      <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
+    ) : (
+      <PageLoading />
+    )
   } else {
     right = (
       <ConfirmProvider key={`${env}:${selected.id}:${canWrite ? 1 : 0}`}>
         <FileDetail
           key={selected.id}
           env={env}
-          file={selected}
+          file={versions.data.items[0]}
+          versions={versions}
           appName={appName(selected.application)}
           canWrite={canWrite}
         />
@@ -285,6 +295,7 @@ interface EditBase {
 }
 
 function FileDetail({
+  versions,
   env,
   file,
   appName,
@@ -292,12 +303,12 @@ function FileDetail({
 }: {
   env: string
   file: ConfigFile
+  versions: ReturnType<typeof useConfigFileVersions>
   appName: string
   canWrite: boolean
 }) {
   const [sp, setSp] = useSearchParams()
   const client = useQueryClient()
-  const versions = useConfigFileVersions(env, file.id)
   const confirm = useConfirm()
   const [editBase, setEditBase] = useState<EditBase | null>(null)
   const editing = editBase !== null
@@ -387,8 +398,7 @@ function FileDetail({
   }
 
   const cancelEdit = useCloseGuard(dirty, exitEdit)
-  const canOpenReview = dirty && !conflict && !remoteAdvanced && !save.isPending
-  const lookingUp = hasRevParam && revParam !== file.version && versions.isLoading
+  const canOpenReview = dirty && !conflict && !remoteAdvanced && !save.isPending && !versions.error
   // 修订 0 是合法的旧修订，不能当空值处理
   const setRev = (v?: number) =>
     setSp(
@@ -532,10 +542,7 @@ function FileDetail({
                   </Button>
                 </div>
               ) : (
-                <Button
-                  variant="outline"
-                  onClick={() => void client.invalidateQueries({ queryKey: configKeys.files(env) })}
-                >
+                <Button variant="outline" onClick={() => void versions.refetch()}>
                   {F.retryLatest}
                 </Button>
               )
@@ -548,9 +555,7 @@ function FileDetail({
         )}
       </PaneSection>
       <PaneFill>
-        {lookingUp ? (
-          <PageLoading />
-        ) : hasRevParam && versions.error ? null : editing ? (
+        {editing ? (
           <CodeEditor
             value={draft}
             onChange={setDraft}

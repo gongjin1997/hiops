@@ -460,8 +460,20 @@ export interface CatalogConfig {
   versionId: string;
 }
 
+export interface CatalogConfigHistory {
+  items: CatalogConfig[];
+}
+
 export interface CatalogConfigList {
-  items?: CatalogConfig[];
+  items: CatalogConfigRevision[];
+}
+
+export interface CatalogConfigRevision {
+  application?: string;
+  id: string;
+  name: string;
+  version: number;
+  versionId: string;
 }
 
 export interface CatalogNode {

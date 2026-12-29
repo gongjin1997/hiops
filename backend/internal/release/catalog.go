@@ -55,13 +55,17 @@ type CatalogNodeCredential struct {
 	Token string `json:"token" readOnly:"true"`
 }
 
-type CatalogConfig struct {
+type CatalogConfigRevision struct {
 	Application string `json:"application,omitempty"`
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Version     int    `json:"version"`
 	VersionID   string `json:"versionId"`
-	Content     string `json:"content"`
+}
+
+type CatalogConfig struct {
+	CatalogConfigRevision
+	Content string `json:"content"`
 }
 
 type CatalogArtifact struct {
@@ -84,7 +88,13 @@ type CatalogItems[T any] struct {
 type CatalogNodeList struct {
 	Items []CatalogNode `json:"items" required:"true"`
 }
-type CatalogConfigList CatalogItems[CatalogConfig]
+type CatalogConfigList struct {
+	Items []CatalogConfigRevision `json:"items" present:"true"`
+}
+
+type CatalogConfigHistory struct {
+	Items []CatalogConfig `json:"items" present:"true"`
+}
 type CatalogArtifactList struct {
 	Items []CatalogArtifact `json:"items" required:"true"`
 }
@@ -128,10 +138,10 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 			Items       []fetchedFile `json:"items"`
 		}{},
 	}, s.fetchConfigFiles)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件列表"}, s.catalogListConfigs)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询配置文件修订，列表不含正文"}, s.catalogListConfigs)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: base + "/configs", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "新建发布配置文件", Request: ReleaseConfigCreateRequest{}}, s.catalogCreateConfig)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: base + "/configs/{config}", Response: CatalogConfig{}, Permission: perm.PermConfigFileWrite, Scope: httpx.ScopeEnvironment, Summary: "更新发布配置文件并生成新修订", Request: ReleaseConfigUpdateRequest{}}, s.catalogUpdateConfig)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigList{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件修订历史"}, s.catalogListConfigs)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/configs/{config}/versions", Response: CatalogConfigHistory{}, Permission: perm.PermConfigFileRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布配置文件修订历史"}, s.catalogListConfigs)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts", Response: CatalogArtifactList{}, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "查询发布制品列表"}, s.catalogListArtifacts)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: ReleaseArtifactUpload{}, RequestMediaType: "multipart/form-data", Method: "POST", Pattern: base + "/artifacts", Response: CatalogArtifact{}, Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传发布软件制品"}, s.catalogUploadArtifact)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: base + "/artifacts/{artifact}/download", Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment, Summary: "下载发布软件制品"}, s.catalogDownloadArtifact)
@@ -381,70 +391,62 @@ type fetchedFile struct {
 	Content string `json:"content"`
 }
 
-// 文件列表、修订历史和令牌拉取都按当前环境查同一份文件，只有历史接口返回全部修订。
-func (s *Service) readConfigs(ctx context.Context, env, id, app, file string) ([]CatalogConfig, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	items := make([]CatalogConfig, 0)
-	err = store.InEnvironment(ctx, tx, env, func() error {
-		const query = `SELECT f.id,f.file_name,f.application,r.revision,r.version_id,r.contents,r.content_encoding
- FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id
- WHERE `
-		var rows *sql.Rows
-		var err error
-		if id != "" {
-			rows, err = tx.QueryContext(ctx, query+`f.id=$1 ORDER BY r.revision DESC`, id)
-		} else {
-			rows, err = tx.QueryContext(ctx, query+`r.revision=f.current_version
- AND ($1='' OR f.application=$1) AND ($2='' OR f.file_name=$2) ORDER BY f.file_name`, app, file)
-		}
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var c CatalogConfig
-			var raw []byte
-			var enc string
-			if err := rows.Scan(&c.ID, &c.Name, &c.Application, &c.Version, &c.VersionID, &raw, &enc); err != nil {
-				return err
-			}
-			c.Content, err = configcenter.DecodeConfigRevisionContent(c.ID, enc, raw, s.CredentialKey)
-			if err != nil {
-				return err
-			}
-			items = append(items, c)
-		}
-		return rows.Err()
-	})
-	return items, err
-}
+const configRevisions = ` FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id `
 
+// 配置目录和发布候选只读修订标识。仅在查看具体文件或按应用拉取时读取正文。
 func (s *Service) catalogListConfigs(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	id := r.PathValue("config")
-	q := r.URL.Query()
+	ctx, id, q := r.Context(), r.PathValue("config"), r.URL.Query()
 	app := strings.TrimSpace(q.Get("application"))
-	if len(q["application"]) > 1 || app != "" && !ApplicationSlug.MatchString(app) {
+	revisions := q.Get("revisions")
+	if len(q["application"]) > 1 || app != "" && !ApplicationSlug.MatchString(app) || len(q["revisions"]) > 1 || revisions != "" && (revisions != "all" || id != "") {
 		httpx.Fail(w, http.StatusBadRequest, "配置筛选无效")
 		return
 	}
-	items, err := s.readConfigs(r.Context(), r.PathValue("environment"), id, app, "")
+	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
 	if err != nil {
-		httpx.Fail(w, http.StatusInternalServerError, "配置列表暂不可用")
-		return
-	}
-	if id != "" && len(items) == 0 {
-		httpx.Fail(w, http.StatusNotFound, "配置不存在")
+		httpx.InternalError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, CatalogConfigList{Items: items})
+	const fields = `SELECT f.id,f.file_name,f.application,r.revision,r.version_id`
+	if id == "" {
+		items, err := store.Rows(ctx, db, func(row *sql.Rows, v *CatalogConfigRevision) error {
+			return row.Scan(&v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
+		}, fields+configRevisions+`WHERE ($1='' OR f.application=$1) AND ($2 OR r.revision=f.current_version)
+ ORDER BY f.file_name,r.revision DESC`, app, revisions == "all")
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, CatalogConfigList{Items: items})
+		return
+	}
+	items, err := store.Rows(ctx, db, func(row *sql.Rows, v *CatalogConfig) error {
+		return s.scanConfig(row, &v.Content, &v.ID, &v.Name, &v.Application, &v.Version, &v.VersionID)
+	}, fields+`,r.contents,r.content_encoding`+configRevisions+`WHERE f.id=$1 AND ($2='' OR f.application=$2) ORDER BY r.revision DESC`, id, app)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	if len(items) == 0 {
+		httpx.Fail(w, http.StatusNotFound, "配置不存在")
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, CatalogConfigHistory{Items: items})
+}
+
+func (s *Service) scanConfig(row *sql.Rows, content, id *string, columns ...any) error {
+	var data []byte
+	var encoding string
+	if err := row.Scan(append(append([]any{id}, columns...), &data, &encoding)...); err != nil {
+		return err
+	}
+	text, err := configcenter.DecodeConfigRevisionContent(*id, encoding, data, s.CredentialKey)
+	*content = text
+	return err
 }
 
 func (s *Service) fetchConfigFiles(w http.ResponseWriter, r *http.Request) {
@@ -457,14 +459,17 @@ func (s *Service) fetchConfigFiles(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "请提供一个有效的应用标识作为配置分组")
 		return
 	}
-	configs, err := s.readConfigs(r.Context(), env, "", group, strings.TrimSpace(q.Get("file")))
+	db, err := s.OpenEnvDB(r.Context(), env)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	items := make([]fetchedFile, len(configs))
-	for i, c := range configs {
-		items[i] = fetchedFile{ID: c.ID, Name: c.Name, Version: c.Version, Content: c.Content}
+	items, err := store.Rows(r.Context(), db, func(row *sql.Rows, v *fetchedFile) error {
+		return s.scanConfig(row, &v.Content, &v.ID, &v.Name, &v.Version)
+	}, `SELECT f.id,f.file_name,r.revision,r.contents,r.content_encoding`+configRevisions+`WHERE r.revision=f.current_version AND f.application=$1 AND ($2='' OR f.file_name=$2) ORDER BY f.file_name`, group, strings.TrimSpace(q.Get("file")))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"environment": env, "group": group, "items": items})
@@ -523,8 +528,7 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Version: 1,
-		VersionID: store.UID(), Content: *input.Content}
+	config := CatalogConfig{CatalogConfigRevision: CatalogConfigRevision{ID: store.UID(), Application: input.Application, Name: input.Name, Version: 1, VersionID: store.UID()}, Content: *input.Content}
 	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		_, err := tx.ExecContext(ctx, `WITH file AS (
  INSERT INTO config_files (id,file_name,current_version,created_by,updated_by,application)
@@ -576,7 +580,7 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	config := CatalogConfig{ID: id, VersionID: store.UID(), Content: *input.Content}
+	config := CatalogConfig{CatalogConfigRevision: CatalogConfigRevision{ID: id, VersionID: store.UID()}, Content: *input.Content}
 	statusCode := 0
 	statusMsg := ""
 	unchanged := false

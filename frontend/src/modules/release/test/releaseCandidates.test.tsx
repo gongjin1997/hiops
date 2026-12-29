@@ -108,15 +108,6 @@ beforeEach(() => {
           },
         ],
         configs: [{ id: 'file', name: '订单配置', version: 2, versionId: 'revision' }],
-        versions: [
-          {
-            id: 'file',
-            name: '订单配置',
-            content: '',
-            versionId: 'revision',
-            version: 2,
-          },
-        ],
       }
       return Response.json({ items: lists[key] ?? [] })
     }),
@@ -151,6 +142,21 @@ it('发布名称按字节校验，超限先提示并保持草稿，修正后才�
   fireEvent.click(screen.getByText('发起发布'))
   expect(await screen.findByLabelText(/输入环境名称/)).toBeTruthy()
   expect(posts).toHaveLength(0)
+})
+
+it('没有配置修订时仍可选择制品和节点，沿用已发布配置', async () => {
+  const original = fetch
+  vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    const u = new URL(path, 'http://test')
+    if (u.pathname.endsWith('/configs')) return Response.json({ items: [] })
+    return original(path, init)
+  })
+  mount()
+  fireEvent.click(screen.getByText('新建发布'))
+  await choose('application', '订单应用')
+  await choose('artifactId', '订单制品 · 1.0')
+  await choose('nodeIds', '样例节点 (192.0.2.9)')
+  expect(screen.queryByText(/没有可用选项/)).toBeNull()
 })
 
 it('生产确认后重新核验应用，提交原标识、配置修订与幂等键', async () => {

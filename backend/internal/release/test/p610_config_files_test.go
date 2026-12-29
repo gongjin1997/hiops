@@ -157,6 +157,36 @@ func TestP610ConfigFileNoChangeRestoreConflictAndRevocationPostgres(t *testing.T
 		t.Fatalf("want three revisions, got %d", len(items))
 	}
 
+	t.Run("catalogMetadata", func(t *testing.T) {
+		index := func(query string, ids ...string) {
+			t.Helper()
+			rows := callAs(adminSession, http.MethodGet, "configs"+query, nil, http.StatusOK)["items"].([]any)
+			if len(rows) != len(ids) {
+				t.Fatalf("metadata %q: got %d, want %d", query, len(rows), len(ids))
+			}
+			for i, raw := range rows {
+				item := raw.(obj)
+				if _, ok := item["content"]; ok {
+					t.Fatal("configuration list included file contents")
+				}
+				if item["id"] != cfgID || item["versionId"] != ids[i] || item["version"] != float64(3-i) || item["application"] != "p610-1221-app" || item["name"] != "p610-1221-app.yaml" {
+					t.Fatalf("incorrect revision %d: %v", i, item)
+				}
+			}
+		}
+		index("", v3["versionId"].(string))
+		index("?revisions=all&application=p610-1221-app", v3["versionId"].(string), v2["versionId"].(string), v1VersionID)
+		index("?revisions=all&application=other")
+		for _, q := range []string{"?revisions=latest", "?revisions=all&revisions=all", "?application=a&application=b"} {
+			callAs(adminSession, http.MethodGet, "configs"+q, nil, http.StatusBadRequest)
+		}
+		got := callAs(adminSession, http.MethodGet, "configs/"+cfgID+"/versions", nil, http.StatusOK)["items"].([]any)
+		if len(got) != 3 || got[0].(obj)["content"] != v1Content || got[1].(obj)["content"] != v2Content {
+			t.Fatal("file history missing contents")
+		}
+		callAs(adminSession, http.MethodGet, "configs/missing/versions", nil, http.StatusNotFound)
+	})
+
 	// 7. Permission & revocation (失权): viewer 403, revoked operator blocked with zero write.
 	var viewerID, operID string
 	if err := db.QueryRow(`INSERT INTO iam_users(id,username,name,password_hash,account_status) VALUES('u-cf-viewer','cf-viewer','只读','x','active') RETURNING id`).Scan(&viewerID); err != nil {

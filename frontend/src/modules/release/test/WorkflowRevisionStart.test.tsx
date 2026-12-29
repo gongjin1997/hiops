@@ -168,8 +168,6 @@ function mountWorkflows(
       if (history && url.pathname.endsWith('/runs')) return history(url)
       if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })
       if (url.pathname.endsWith('/configs')) return Response.json({ items: [CFG] })
-      if (url.pathname.endsWith(`/configs/${CFG.id}/versions`))
-        return Response.json({ items: [CFG] })
       if (url.pathname.endsWith('/nodes')) return Response.json({ items: [NODE] })
       return Response.json({ items: [] })
     }),

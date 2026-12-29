@@ -1,4 +1,4 @@
-import type { NodeOpt } from '../api'
+import type { CatalogNode } from '@/api/schema'
 import T from './text.json'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
 
@@ -16,7 +16,7 @@ type Known = {
 }
 export type Installation =
   Known | { state: 'unknown' | 'unregistered' | 'unavailable'; application: string }
-export type Option = Pick<NodeOpt, 'id' | 'name' | 'address' | 'maintenance'> & {
+export type Option = Pick<CatalogNode, 'id' | 'name' | 'address' | 'maintenance'> & {
   installation?: Installation
 }
 export type VersionState = keyof typeof T.versions

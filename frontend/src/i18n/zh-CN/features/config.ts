@@ -130,6 +130,7 @@ export const config = {
     compareLatestTitle: (latest: number) => `最新修订 V${latest} 与当前草稿的差异`,
     rebaseLatest: (latest: number) => `基于 V${latest} 继续编辑`,
     restoreSameContent: '与当前修订内容一致，无需重复选回',
+    invalidHistory: '配置修订与所选文件不一致，请重新读取。',
     revMissing: '未找到指定的历史修订，已展示当前修订。',
     viewing: (n: number) => `正在查看 V${n}`,
     backCurrent: '回到当前修订',
