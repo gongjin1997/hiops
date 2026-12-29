@@ -3,12 +3,16 @@ package execution
 import (
 	"context"
 	"database/sql"
+
+	"hiops/internal/store"
 )
+
+const scopedRunSQL = `SELECT ` + runColumns + ` FROM exec_runs WHERE id=$1 AND environment_id=$2`
 
 // GetRunHeader reads only the scoped execution row for callers that need
 // its origin and inputs, without materializing steps, targets or attempts.
 func (s *Service) GetRunHeader(ctx context.Context, envID, runID string) (Run, error) {
-	return scanRun(s.DB.QueryRowContext(ctx, `SELECT `+runColumns+` FROM exec_runs WHERE id=$1 AND environment_id=$2`, runID, envID))
+	return scanRun(s.DB.QueryRowContext(ctx, scopedRunSQL, runID, envID))
 }
 
 // GetRun loads a complete execution run with steps, targets, and attempts.
@@ -23,15 +27,12 @@ func (s *Service) GetRunProgress(ctx context.Context, envID, runID string) (Run,
 	return s.readRun(ctx, envID, runID, runWithTargets)
 }
 
-func (s *Service) readRun(ctx context.Context, envID, runID string, depth runReadDepth) (Run, error) {
-	// The header, steps, targets and attempts are separate queries. A
-	// concurrent transition must be visible to all of them or none of them.
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return Run{}, err
-	}
-	defer tx.Rollback()
-	return s.readScopedRunTx(ctx, tx, envID, runID, depth)
+func (s *Service) readRun(ctx context.Context, envID, runID string, depth runReadDepth) (run Run, err error) {
+	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		run, err = s.readScopedRunTx(ctx, tx, envID, runID, depth)
+		return err
+	})
+	return run, err
 }
 
 // GetRunTx loads a complete execution run using an existing transaction so callers
@@ -48,12 +49,9 @@ func (s *Service) GetRunProgressTx(ctx context.Context, tx *sql.Tx, envID, runID
 }
 
 func (s *Service) readScopedRunTx(ctx context.Context, tx *sql.Tx, envID, runID string, depth runReadDepth) (Run, error) {
-	run, err := s.loadRunTx(ctx, tx, runID, runHeader)
+	run, err := scanRun(tx.QueryRowContext(ctx, scopedRunSQL, runID, envID))
 	if err != nil {
 		return Run{}, err
-	}
-	if envID != "" && run.EnvID != envID {
-		return Run{}, sql.ErrNoRows
 	}
 	if run.Status == StatusUnconfirmed {
 		depth = runWithHistory
@@ -116,36 +114,23 @@ FROM exec_targets WHERE run_id=$1 ORDER BY batch_index ASC, ordinal ASC, id ASC`
 
 	// Attempts are indexed by target, not by run. Use the run's indexed
 	// targets to avoid scanning unrelated history on every detail read.
-	attRows, err := tx.QueryContext(ctx, `SELECT
+	err = store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var att Attempt
+		if err := row.Scan(
+			&att.ID, &att.RunID, &att.StepID, &att.TargetID, &att.AttemptNo, &att.IdempotencyKey,
+			&att.Status, &att.ExternalRef, &att.Message, &att.Output, &att.StartedAt, &att.FinishedAt,
+		); err != nil {
+			return err
+		}
+		if pos, ok := targetStepIdx[att.TargetID]; ok && steps[pos[0]].RunID == att.RunID && steps[pos[0]].ID == att.StepID {
+			target := &steps[pos[0]].Targets[pos[1]]
+			target.Attempts = append(target.Attempts, att)
+		}
+		return nil
+	}, `SELECT
  id, run_id, step_id, target_id, attempt_no, idempotency_key, status, external_ref, message, output_json, started_at, finished_at
 FROM exec_attempts WHERE run_id=$1
  AND target_id IN (SELECT id FROM exec_targets WHERE run_id=$1 AND attempt_count>0)
 ORDER BY attempt_no ASC`, runID)
-	if err != nil {
-		return nil, err
-	}
-	for attRows.Next() {
-		var att Attempt
-		var outRaw []byte
-		var fAt sql.NullTime
-		if err := attRows.Scan(
-			&att.ID, &att.RunID, &att.StepID, &att.TargetID, &att.AttemptNo, &att.IdempotencyKey,
-			&att.Status, &att.ExternalRef, &att.Message, &outRaw, &att.StartedAt, &fAt,
-		); err != nil {
-			attRows.Close()
-			return nil, err
-		}
-		att.Output = outRaw
-		if fAt.Valid {
-			t := fAt.Time
-			att.FinishedAt = &t
-		}
-		if pos, ok := targetStepIdx[att.TargetID]; ok && steps[pos[0]].RunID == att.RunID && steps[pos[0]].ID == att.StepID {
-			steps[pos[0]].Targets[pos[1]].Attempts = append(steps[pos[0]].Targets[pos[1]].Attempts, att)
-		}
-	}
-	if err := attRows.Close(); err != nil {
-		return nil, err
-	}
-	return steps, attRows.Err()
+	return steps, err
 }
