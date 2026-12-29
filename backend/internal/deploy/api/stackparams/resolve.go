@@ -31,8 +31,8 @@ type Definition struct {
 }
 
 type Binding struct {
-	Env, Actor, Subject string
-	Request             StackParameterPreviewRequest
+	Env, Actor string
+	Request    StackParameterPreviewRequest
 }
 
 var (

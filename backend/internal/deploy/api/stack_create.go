@@ -95,7 +95,7 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		}
 		defs = append(defs, d)
 	}
-	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Subject: scope.actor.SubjectType, Env: scope.env, Request: req}, defs: defs, revision: expected}
+	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Env: scope.env, Request: req}, defs: defs, revision: expected}
 	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.CredentialKey, expected, false)
 	return
 }
