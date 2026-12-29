@@ -95,10 +95,6 @@ func (s *Service) ssoService() sso.Service {
 	}
 }
 
-func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, spec, h)
-}
-
 func (s *Service) RegisterTokens(m *http.ServeMux) {
 	s.tokenService().RegisterTokens(m)
 }

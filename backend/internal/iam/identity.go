@@ -89,7 +89,7 @@ func ValidPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
 func validLabel(v string) bool    { return strings.TrimSpace(v) != "" && len(v) <= 150 }
 
 func (s *Service) RegisterIdentity(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Response: BootstrapResponse{}, Scope: httpx.ScopePublic, Summary: "获取平台引导信息、当前会话与现场配置"}, func(w http.ResponseWriter, r *http.Request) {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Response: BootstrapResponse{}, Scope: httpx.ScopePublic, Summary: "获取平台引导信息、当前会话与现场配置"}, func(w http.ResponseWriter, r *http.Request) {
 		var current *httpx.Actor
 		a, err := s.SessionActor(r)
 		if err == nil {
@@ -115,9 +115,9 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 		}
 		httpx.WriteJSON(w, 200, resp)
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/members", Response: []EnvironmentMember{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境成员列表"}, s.listMembers)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/members", Response: []EnvironmentMember{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
 func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {

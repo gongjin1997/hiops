@@ -37,33 +37,33 @@ type NavigationResponse struct {
 
 func (s *Service) RegisterRBAC(m *http.ServeMux) {
 	// Self endpoints (authenticated)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "GET", Pattern: "/me", Response: MeResponse{}, Scope: httpx.ScopeAuthenticated,
 		Summary: "查询当前登录用户信息、权限与安全状态",
 	}, s.handleMeProfile)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "GET", Pattern: "/me/navigation", Response: NavigationResponse{}, Scope: httpx.ScopeAuthenticated,
 		Summary: "查询当前用户可见导航菜单与有效权限",
 	}, s.navService().HandleMeNavigation)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "GET", Pattern: "/me/permissions", Response: PermissionResponse{}, Scope: httpx.ScopeAuthenticated,
 		Tag: "iam", Summary: "查询当前主体在指定环境及平台作用域的有效权限项集合",
 	}, s.handleMePermissions)
 
 	// Permission catalog
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/permissions", Permission: perm.PermSystemRoleRead, Scope: httpx.ScopePlatform,
 		Summary: "查询平台全部内置权限项目录（每项带最低成员级别）", OperationID: "getSystemPermissions",
 		Response: PermissionCatalog{},
 	}, s.handleListPermissions)
 	// Menu presentation management (order / enabled / displayName ONLY, no visibility, ISS-18)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "GET", Pattern: "/system/menus", Response: struct {
 			Items []menu.SystemMenuSettingView `json:"items"`
 		}{}, Permission: perm.PermSystemMenuWrite, AnyOf: []string{perm.PermSystemEnvironmentRead}, Scope: httpx.ScopePlatform,
 		Summary: "查询平台菜单展示配置列表",
 	}, s.navService().HandleListSystemMenus)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: "PUT", Pattern: "/system/menus", Response: struct {
 			Items []menu.SystemMenuSettingView `json:"items"`
 		}{}, Permission: perm.PermSystemMenuWrite, Scope: httpx.ScopePlatform,

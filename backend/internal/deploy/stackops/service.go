@@ -3,7 +3,6 @@ package stackops
 import (
 	"context"
 	"database/sql"
-	"net/http"
 
 	"hiops/internal/agentproto"
 	deploy "hiops/internal/deploy/contract"
@@ -28,8 +27,4 @@ type Service struct {
 	GetTemplateStackOpsTx  func(ctx context.Context, tx *sql.Tx, templateID, version string) (deploy.StackOpsConfig, error)
 	SaveTemplateStackOpsTx func(ctx context.Context, tx *sql.Tx, actor string, cfg deploy.StackOpsConfig, params []string) (deploy.StackOpsConfig, error)
 	RecordExternalChange   func(ctx context.Context, envID, targetKey, sourceKind, runID, summary, actor string) error
-}
-
-func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, spec, h)
 }

@@ -11,7 +11,7 @@ import (
 )
 
 func (s *Service) registerSystemIntegrations(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Response: IntegrationStates{}, Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "查询集成配置各分区的状态"}, s.readSystemIntegrationsStatus)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/integrations/status", Response: IntegrationStates{}, Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "查询集成配置各分区的状态"}, s.readSystemIntegrationsStatus)
 	s.registerIntegrationCRUD(m)
 	s.registerSystemSettings(m)
 }

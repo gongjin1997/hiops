@@ -71,7 +71,7 @@ func init() {
 func (s *Service) registerDeliveryFiles(mux *http.ServeMux) {
 	files := deliveryFiles{envapi.API{ProjectAuth: s.IAM.Project, OpenEnvDB: s.OpenEnvDB}}
 	reg := func(method, path, permission, summary string, request any, media string, response any, h http.HandlerFunc) {
-		s.registerDeclared(mux, httpx.RouteSpec{Method: method, Pattern: path, Request: request, RequestMediaType: media, Response: response,
+		httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: method, Pattern: path, Request: request, RequestMediaType: media, Response: response,
 			Permission: permission, Scope: httpx.ScopeEnvironment, Summary: summary}, h)
 	}
 	reg("GET", deliveryFilesPath, perm.PermDeliveryProjectRead, "查询指定环境内置交付文件目录列表", nil, "", DeliveryFilePage{}, files.list)

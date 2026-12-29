@@ -73,9 +73,9 @@ func init() {
 
 func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	s.registerDatabaseConnections(m)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/settings", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境登记的应用", Response: EnvironmentSettings{}}, s.settingsRead)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{environment}/applications/{slug}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, Summary: "新增或修改当前环境的应用", Request: ApplicationSaveRequest{}, Response: Application{}}, s.saveApplicationHTTP)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/settings", Permission: perm.PermEnvSettingsRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境登记的应用", Response: EnvironmentSettings{}}, s.settingsRead)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: "/environments/{environment}/applications/{slug}", Permission: perm.PermEnvSettingsWrite, Scope: httpx.ScopeEnvironment, Summary: "新增或修改当前环境的应用", Request: ApplicationSaveRequest{}, Response: Application{}}, s.saveApplicationHTTP)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{environment}/applications",
 		Permission: perm.PermEnvSettingsRead,
@@ -294,7 +294,7 @@ func init() {
 func (s *Service) registerDatabaseConnections(m *http.ServeMux) {
 	api := dbconn.API{DB: s.DB, IAM: s.IAM, Key: s.CredentialKey}
 	reg := func(method, path, permission, id, summary string, in, out any, h http.HandlerFunc) {
-		s.registerDeclared(m, httpx.RouteSpec{Method: method, Pattern: databasePath + path, Permission: permission, Scope: httpx.ScopeEnvironment, Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out}, h)
+		httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: method, Pattern: databasePath + path, Permission: permission, Scope: httpx.ScopeEnvironment, Tag: "environment", OperationID: id, Summary: summary, Request: in, Response: out}, h)
 	}
 	const write = perm.PermEnvSettingsWrite
 	reg("GET", "", perm.PermEnvSettingsRead, "listDatabaseConnections", "查询本环境数据库连接摘要", nil, dbconn.DatabaseConnectionList{}, s.databaseList(false))

@@ -50,14 +50,14 @@ type enrollmentBinding struct {
 }
 
 func (s *Service) RegisterEnrollment(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: EnrollmentPath, Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "签发节点首次接入票据", Request: NodeEnrollmentRequest{}}, s.createNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath, Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: EnrollmentPath, Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "签发节点首次接入票据", Request: NodeEnrollmentRequest{}}, s.createNodeEnrollment)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath, Response: struct {
 		Items []agentproto.EnrollRecord `json:"items"`
 	}{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "查询节点首次接入票据列表"}, s.listNodeEnrollments)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/{id}", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: EnrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/{id}", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "查询节点首次接入票据详情"}, s.getNodeEnrollment)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: EnrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
 	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
 }

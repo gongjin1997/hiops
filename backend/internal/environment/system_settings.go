@@ -57,13 +57,13 @@ type EnvRetentionSettingsInput struct {
 }
 
 func (s *Service) registerSystemSettings(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台全部系统设置"}, s.readAllSystemSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台安全设置"}, s.readSecuritySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台安全设置", Request: SecuritySettingsInput{}}, s.updateSecuritySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台运行参数设置"}, s.readRuntimeSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台运行参数设置", Request: RuntimeSettingsInput{}}, s.updateRuntimeSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台数据保留策略设置"}, s.readRetentionSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台数据保留策略设置", Request: EnvRetentionSettingsInput{}}, s.updateRetentionSettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台全部系统设置"}, s.readAllSystemSettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台安全设置"}, s.readSecuritySettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/security", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台安全设置", Request: SecuritySettingsInput{}}, s.updateSecuritySettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台运行参数设置"}, s.readRuntimeSettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/runtime", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台运行参数设置", Request: RuntimeSettingsInput{}}, s.updateRuntimeSettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationRead, Scope: httpx.ScopePlatform, Summary: "获取平台数据保留策略设置"}, s.readRetentionSettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: "/system/settings/retention", Permission: perm.PermSystemIntegrationWrite, Scope: httpx.ScopePlatform, Summary: "保存平台数据保留策略设置", Request: EnvRetentionSettingsInput{}}, s.updateRetentionSettings)
 	s.registerSiteSettingsRoutes(m)
 }
 

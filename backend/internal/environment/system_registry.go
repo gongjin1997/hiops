@@ -87,8 +87,8 @@ func (s *Service) inheritedRegistry(ctx context.Context, env string) RegistrySet
 
 func (s *Service) registerRegistrySettings(m *http.ServeMux) {
 	const endpoint = "/system/environments/{environment}/registry"
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "查询指定环境的镜像仓库配置"}, s.readRegistrySettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "保存指定环境的镜像仓库配置", Request: EnvRegistrySettingsRequest{}}, s.writeRegistrySettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "查询指定环境的镜像仓库配置"}, s.readRegistrySettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: endpoint, Permission: perm.PermEnvSettingsWrite, PlatformPermission: perm.PermSystemEnvironmentWrite, Scope: httpx.ScopeEnvironment, DenyStatus: 404, Summary: "保存指定环境的镜像仓库配置", Request: EnvRegistrySettingsRequest{}}, s.writeRegistrySettings)
 }
 
 func (s *Service) readRegistrySettings(w http.ResponseWriter, r *http.Request) {

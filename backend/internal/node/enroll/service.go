@@ -18,10 +18,6 @@ type Service struct {
 	EnrollmentAgentBinary string
 }
 
-func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, spec, h)
-}
-
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
 	httpx.HandleAgentRoute(m, method, path, h)
 }
