@@ -19,6 +19,7 @@ import (
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/sheet"
+	"hiops/internal/store"
 )
 
 // 表格里写中文，存的时候换成编码。
@@ -190,20 +191,19 @@ func SheetHosts(ctx context.Context, tx *sql.Tx, names, addresses []string) (map
 	if len(names) == 0 && len(addresses) == 0 {
 		return byName, taken, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,name,address FROM cmdb_hosts h WHERE `+hostref.InUse("h")+`
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
+		var id, name, address string
+		if err := row.Scan(&id, &name, &address); err != nil {
+			return err
+		}
+		byName[name], taken[address] = id, true
+		return nil
+	}, `SELECT id,name,address FROM cmdb_hosts h WHERE `+hostref.InUse("h")+`
  AND (name=ANY($1) OR address=ANY($2)) ORDER BY id FOR SHARE`, pq.Array(names), pq.Array(addresses))
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, name, address string
-		if err := rows.Scan(&id, &name, &address); err != nil {
-			return nil, nil, err
-		}
-		byName[name], taken[address] = id, true
-	}
-	return byName, taken, rows.Err()
+	return byName, taken, nil
 }
 
 // importer 处理一份主机表格。
