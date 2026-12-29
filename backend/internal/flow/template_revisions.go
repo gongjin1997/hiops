@@ -3,11 +3,9 @@ package flow
 import (
 	"hiops/internal/iam/perm"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
@@ -66,29 +64,11 @@ func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
 	invalid := func(field string) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "模板修订查询条件无效", map[string]any{"field": field})
 	}
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		invalid("q")
-		return
-	}
-	for key := range q {
-		switch key {
-		case "q", "template", "deploy", "limit", "cursor":
-		default:
-			invalid("query")
-			return
-		}
-		v := q.Get(key)
-		if len(q[key]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			invalid(key)
-			return
-		}
-	}
-	p, ok := httpx.ReadCursorParams(w, r, 20, 100)
+	p, ok := httpx.ReadCursorParams(w, r, "cursor", 20, 100, "q", "template", "deploy")
 	if !ok {
 		return
 	}
-	filter := revisionFilter{Environment: r.PathValue("environment"), Actor: a.ID, Search: p.Query, Template: q.Get("template"), Deploy: q.Get("deploy") == "1"}
+	filter := revisionFilter{Environment: r.PathValue("environment"), Actor: a.ID, Search: p.Query, Template: p.Filters["template"], Deploy: p.Filters["deploy"] == "1"}
 	if len(filter.Search) > 512 {
 		invalid("q")
 		return
@@ -97,12 +77,12 @@ func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
 		invalid("template")
 		return
 	}
-	if q.Get("deploy") != "" && !filter.Deploy {
+	if p.Filters["deploy"] != "" && !filter.Deploy {
 		invalid("deploy")
 		return
 	}
 	cursor := revisionCursor{Filter: filter}
-	if token := q.Get("cursor"); token != "" {
+	if token := p.Cursor; token != "" {
 		if len(token) > 8192 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Filter != filter ||
 			!httpx.ValidLabel(cursor.Name) || strings.ContainsRune(cursor.Name, 0) || cursor.Revision < 1 || cursor.Revision > 2147483647 || httpx.EncodeCursor(cursor) != token {
 			invalid("cursor")

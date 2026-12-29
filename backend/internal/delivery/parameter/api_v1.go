@@ -359,12 +359,11 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("environment")
-	pg, ok := httpx.ReadCursorParams(w, r, 50, 200)
+	pg, ok := httpx.ReadCursorParams(w, r, "before", 50, 200, "q", "category", "key", "serviceName")
 	if !ok {
 		return
 	}
-	filters := r.URL.Query()
-	category, key, svc := strings.TrimSpace(filters.Get("category")), strings.TrimSpace(filters.Get("key")), strings.TrimSpace(filters.Get("serviceName"))
+	category, key, svc := strings.TrimSpace(pg.Filters["category"]), strings.TrimSpace(pg.Filters["key"]), strings.TrimSpace(pg.Filters["serviceName"])
 	type histCursor struct {
 		At    time.Time `json:"at"`
 		ID    string    `json:"id"`
@@ -389,9 +388,9 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "%"+pg.Query+"%")
 		where += fmt.Sprintf(" AND (param_key ILIKE $%[1]d OR service_name ILIKE $%[1]d OR actor_name ILIKE $%[1]d)", len(args))
 	}
-	if pg.Before != "" {
+	if pg.Cursor != "" {
 		var cur histCursor
-		if len(pg.Before) > 32768 || httpx.DecodeCursor(pg.Before, &cur) != nil || cur.At.IsZero() || cur.ID == "" || strings.ContainsRune(cur.ID, 0) || cur.Scope != scope || httpx.EncodeCursor(cur) != pg.Before {
+		if httpx.DecodeCursor(pg.Cursor, &cur) != nil || cur.At.IsZero() || cur.ID == "" || strings.ContainsRune(cur.ID, 0) || cur.Scope != scope || httpx.EncodeCursor(cur) != pg.Cursor {
 			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "参数历史翻页游标无效，请重新查询", map[string]any{"field": "before"})
 			return
 		}

@@ -59,6 +59,8 @@ func TestKittingSQLParametersPostgres(t *testing.T) {
 			t.Fatal("wrong field", field)
 		}
 	}
+	invalid(good+"&other=x", "query")
+	invalid(good+"&versionId=%zz", "versionId")
 	for _, field := range []string{"versionId", "relPath", "sha256"} {
 		invalid(good+"&"+field+"=x", field)
 	}

@@ -90,17 +90,17 @@ func TestPaginationAndCursorParsing(t *testing.T) {
 	token := httpx.EncodeCursor(map[string]any{"seq": 42, "id": "ev-42"})
 	curReq := httptest.NewRequest("GET", "/api/v1/events?limit=100&before="+token, nil)
 	curRec := httptest.NewRecorder()
-	c, ok := httpx.ReadCursorParams(curRec, curReq, 20, 200)
-	if !ok || c.Limit != 100 || c.Before != token {
+	c, ok := httpx.ReadCursorParams(curRec, curReq, "before", 20, 200)
+	if !ok || c.Limit != 100 || c.Cursor != token {
 		t.Fatalf("unexpected cursor params: %+v ok=%v", c, ok)
 	}
 	var decoded map[string]any
-	if err := httpx.DecodeCursor(c.Before, &decoded); err != nil || decoded["id"] != "ev-42" {
+	if err := httpx.DecodeCursor(c.Cursor, &decoded); err != nil || decoded["id"] != "ev-42" {
 		t.Fatalf("decode cursor failed: %v %+v", err, decoded)
 	}
 
 	badCurRec := httptest.NewRecorder()
-	if _, ok := httpx.ReadCursorParams(badCurRec, httptest.NewRequest("GET", "/api/v1/events?limit=500", nil), 20, 200); ok || badCurRec.Code != http.StatusBadRequest {
+	if _, ok := httpx.ReadCursorParams(badCurRec, httptest.NewRequest("GET", "/api/v1/events?limit=500", nil), "before", 20, 200); ok || badCurRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected limit=500 rejected with 400, got ok=%v code=%d", ok, badCurRec.Code)
 	}
 }
@@ -260,7 +260,16 @@ func TestCandidateParams(t *testing.T) {
 		t.Fatalf("业务筛选项或默认条数错误 %+v", p)
 	}
 	rec = httptest.NewRecorder()
-	if _, ok := httpx.ReadCursorParams(rec, httptest.NewRequest("GET", "/history?pageSize=20", nil), 10, 100); ok || rec.Code != 400 {
+	if _, ok := httpx.ReadCursorParams(rec, httptest.NewRequest("GET", "/history?pageSize=20", nil), "before", 10, 100); ok || rec.Code != 400 {
 		t.Fatal("游标列表不应接受页码列表的条数参数")
+	}
+}
+
+func TestHistoryQueryRejectsAmbiguousPaging(t *testing.T) {
+	for _, query := range []string{"cursor=x", "before=first&before=second", "limit=1&limit=2", "q=%zz", "q=%ff", "q=%00", "limit=2&page=3"} {
+		rec := httptest.NewRecorder()
+		if _, ok := httpx.ReadCursorParams(rec, httptest.NewRequest("GET", "/history?"+query, nil), "before", 20, 100); ok || rec.Code != http.StatusBadRequest {
+			t.Errorf("accepted history query %s", query)
+		}
 	}
 }

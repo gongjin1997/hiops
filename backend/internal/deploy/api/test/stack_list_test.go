@@ -89,7 +89,7 @@ func TestStackStatusBeforePaginationPostgres(t *testing.T) {
 	listStackPage(t, mux, "limit=2", "s125", "s124")
 	writeFixture(t, env, `UPDATE exec_runs SET status='failed' WHERE id='r124'`)
 	listStackPage(t, mux, "limit=2&status=failed", "s124", "s5")
-	for _, bad := range []string{"status=bogus", "kind=invalid", "limit=0", "limit=bad", "limit=201", "before=-4", "before=bad", "status=failed&status=succeeded", "q=%00", "q=%FF"} {
+	for _, bad := range []string{"before=1&before=2", "kind=%ff", "cursor=invalid", "status=bogus", "kind=invalid", "limit=0", "limit=bad", "limit=201", "before=-4", "before=bad", "status=failed&status=succeeded", "q=%00", "q=%FF"} {
 		invokeAPI(t, mux, http.MethodGet, "deploy/stacks?"+bad, nil, 400)
 	}
 	writeFixture(t, env, `UPDATE exec_runs SET inputs_json='{"runGroupId":""}' WHERE id='r4'`)

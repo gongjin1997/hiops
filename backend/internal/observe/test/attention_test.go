@@ -240,7 +240,7 @@ func TestOverviewAttentionPagingPostgres(t *testing.T) {
 		t.Fatal("stale page should retain counts, not rows")
 	}
 	route := "/api/v1/environments/" + env + attentionSuffix
-	for _, q := range []string{"?limit=201", "?limit=0", "?limit=x", "?cursor=invalid", "?cursor=" + httpx.EncodeCursor(map[string]string{"kind": "other"})} {
+	for _, q := range []string{"?cursor=a&cursor=b", "?cursor=&cursor=invalid", "?before=wrong", "?q=ignored", "?limit=1&limit=2", "?cursor=%zz", "?cursor=+" + url.QueryEscape(head.NextCursor), "?limit=201", "?limit=0", "?limit=x", "?cursor=invalid", "?cursor=" + httpx.EncodeCursor(map[string]string{"kind": "other"})} {
 		h.API("GET", route+q, nil, 400, nil)
 	}
 	h.API("GET", "/api/v1/environments/main"+attentionSuffix+"?cursor="+url.QueryEscape(head.NextCursor), nil, 400, nil)
@@ -302,6 +302,7 @@ func TestOverviewAttentionAccessPostgres(t *testing.T) {
 	if len(page.Items) != 1 || page.NextCursor == "" {
 		t.Fatal("operator expected a second page")
 	}
+	h.API("GET", base+attentionSuffix+"?cursor="+url.QueryEscape(page.NextCursor), nil, 400, nil)
 	member.API("GET", base+"/k8s/manifests/"+url.PathEscape(rev.ServiceName)+"/revisions", nil, 200, nil)
 	member.API("GET", base+"/delivery/projects/plan", nil, 200, nil)
 	setLevel("read")

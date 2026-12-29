@@ -33,14 +33,6 @@ func (p PageParams) Offset() int {
 	return (p.Page - 1) * p.PageSize
 }
 
-// CursorParams represents normalized cursor-paginated query parameters per 方案 3.4:
-// ?q=&limit=&before=
-type CursorParams struct {
-	Query  string
-	Limit  int
-	Before string
-}
-
 // ReadPageParams parses and validates standard page/pageSize/q/filter[...] query parameters.
 // maxSize is clamped to MaxPageSize (200) if <= 0 or > MaxPageSize.
 func ReadPageParams(w http.ResponseWriter, r *http.Request, defaultSize, maxSize int) (PageParams, bool) {
@@ -110,20 +102,6 @@ func cursorLimit(w http.ResponseWriter, raw string, defaultLimit, maxLimit int) 
 	return v, true
 }
 
-// ReadCursorParams 用于带 before 或其他业务筛选项的历史列表。
-func ReadCursorParams(w http.ResponseWriter, r *http.Request, defaultLimit, maxLimit int) (CursorParams, bool) {
-	q := r.URL.Query()
-	if q.Has("pageSize") {
-		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "此列表使用 limit 指定条数", map[string]any{"field": "query"})
-		return CursorParams{}, false
-	}
-	limit, ok := cursorLimit(w, q.Get("limit"), defaultLimit, maxLimit)
-	if !ok {
-		return CursorParams{}, false
-	}
-	return CursorParams{Query: strings.TrimSpace(q.Get("q")), Limit: limit, Before: strings.TrimSpace(q.Get("before"))}, true
-}
-
 // ReadSingleQuery 只接受接口声明的单值条件，解析失败时不能把原本有筛选的请求变成全量查询。
 func ReadSingleQuery(w http.ResponseWriter, r *http.Request, keys ...string) (url.Values, bool) {
 	bad := func(field string) (url.Values, bool) {
@@ -152,33 +130,39 @@ func ReadSingleQuery(w http.ResponseWriter, r *http.Request, keys ...string) (ur
 	return q, true
 }
 
-type CandidateParams struct {
+type CursorParams struct {
 	Query, Cursor string
 	Limit         int
 	Filters       map[string]string
 }
 
-// ReadCandidateParams 读取 q、limit、cursor 和接口明确声明的单值筛选项。筛选项保持原值，由业务接口校验。
-func ReadCandidateParams(w http.ResponseWriter, r *http.Request, defaultLimit int, filters ...string) (CandidateParams, bool) {
-	values, ok := ReadSingleQuery(w, r, append([]string{"q", "limit", "cursor"}, filters...)...)
+// ReadCandidateParams 读取可搜索的候选列表，保留业务筛选项原值。
+func ReadCandidateParams(w http.ResponseWriter, r *http.Request, defaultLimit int, filters ...string) (CursorParams, bool) {
+	return ReadCursorParams(w, r, "cursor", defaultLimit, MaxPageSize, append([]string{"q"}, filters...)...)
+}
+
+// ReadCursorParams 每个接口只声明一种游标和实际支持的筛选项。
+func ReadCursorParams(w http.ResponseWriter, r *http.Request, key string, defaultLimit, maxLimit int, filters ...string) (CursorParams, bool) {
+	values, ok := ReadSingleQuery(w, r, append([]string{key, "limit"}, filters...)...)
 	if !ok {
-		return CandidateParams{}, false
+		return CursorParams{}, false
 	}
-	limit, ok := cursorLimit(w, values.Get("limit"), defaultLimit, MaxPageSize)
+	limit, ok := cursorLimit(w, values.Get("limit"), defaultLimit, maxLimit)
 	if !ok {
-		return CandidateParams{}, false
+		return CursorParams{}, false
 	}
-	out := CandidateParams{Query: strings.TrimSpace(values.Get("q")), Limit: limit, Cursor: values.Get("cursor")}
-	if len(out.Cursor) > 32768 {
-		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "游标无效", map[string]any{"field": "cursor"})
-		return CandidateParams{}, false
+	token := values.Get(key)
+	if len(token) > 32768 || token != strings.TrimSpace(token) {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "游标无效", map[string]any{"field": key})
+		return CursorParams{}, false
 	}
-	if len(filters) > 0 {
-		out.Filters = make(map[string]string, len(filters))
-		for _, key := range filters {
-			if values.Has(key) {
-				out.Filters[key] = values.Get(key)
+	out := CursorParams{Query: strings.TrimSpace(values.Get("q")), Limit: limit, Cursor: token}
+	for _, k := range filters {
+		if k != "q" && values.Has(k) {
+			if out.Filters == nil {
+				out.Filters = make(map[string]string)
 			}
+			out.Filters[k] = values.Get(k)
 		}
 	}
 	return out, true

@@ -8,10 +8,8 @@ import (
 	"fmt"
 	"hiops/internal/iam/perm"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/step"
@@ -106,31 +104,26 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 	invalid := func(field string) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "请选择有效的齐套 SQL 文件", map[string]any{"field": field})
 	}
-	v, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		invalid("relPath")
+	v, ok := httpx.ReadSingleQuery(w, r, "versionId", "relPath", "sha256")
+	if !ok {
 		return
 	}
 	item := sqlfiles.KittingSQLFile{VersionID: v.Get("versionId"), RelPath: v.Get("relPath"), SHA256: v.Get("sha256")}
 	id := item.VersionID
-	if len(v["versionId"]) != 1 || id == "" || !utf8.ValidString(id) || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
+	if id == "" || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
 		invalid("versionId")
 		return
 	}
-	if len(v["relPath"]) != 1 || !sqlfiles.ValidKittingPath(item.RelPath) {
+	if !sqlfiles.ValidKittingPath(item.RelPath) {
 		invalid("relPath")
 		return
 	}
-	if len(v["sha256"]) != 1 || !validDigest(item.SHA256) || strings.ToLower(item.SHA256) != item.SHA256 {
+	if !validDigest(item.SHA256) || strings.ToLower(item.SHA256) != item.SHA256 {
 		invalid("sha256")
 		return
 	}
-	if len(v) != 3 {
-		invalid("relPath")
-		return
-	}
 	source := sqlfiles.Source{DB: scope.db, Env: scope.env, Actor: scope.actor.ID}
-	err = source.VerifyKitting(r.Context(), &item, s.KitRoot)
+	err := source.VerifyKitting(r.Context(), &item, s.KitRoot)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, 404, "当前环境没有该可用版本或已登记的 SQL 文件")

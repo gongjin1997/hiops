@@ -86,7 +86,7 @@ func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	}, s.listApplicationCandidates)
 }
 
-func readCandidatePagination(w http.ResponseWriter, r *http.Request, kind, env string, actor httpx.Actor) (httpx.CandidateParams, candidateCursor, bool) {
+func readCandidatePagination(w http.ResponseWriter, r *http.Request, kind, env string, actor httpx.Actor) (httpx.CursorParams, candidateCursor, bool) {
 	pg, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize)
 	var cur candidateCursor
 	if !ok {
