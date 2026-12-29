@@ -1,45 +1,35 @@
 import { useQueries } from '@tanstack/react-query'
 
-import type { RunGroupMember } from '../api'
+import type { DeployTemplate, RunGroupMember } from '../api'
 import { groupPreview } from '../groupGraph'
 import { GroupDiagram } from '../sections/GroupDiagram'
-import { runnable, templateOptions } from './requests'
+import { templateOptions } from './requests'
 import L from './messages.json'
 import { Hint, Loading } from '@/kit'
 
-const pair = (id: string, version?: string) => JSON.stringify([id, version])
-
-/** 各成员固定的模板版本，相同的只读一次。 */
-export function useMemberTemplates(env: string, members: RunGroupMember[]) {
-  const pairs = Array.from(
-    new Map(
-      members
-        .filter((m) => m.templateId && m.templateVersion)
-        .map((m) => [pair(m.templateId, m.templateVersion), m]),
-    ).values(),
-  )
-  const details = useQueries({
-    queries: pairs.map((m) => templateOptions(env, m.templateId, { version: m.templateVersion })),
-  })
-  return {
-    records: details.flatMap((item) => (item.data && !item.error ? [item.data] : [])),
-    loading: details.some((item) => item.isFetching),
-    missing: details.some((item) => !item.data || !!item.error),
-  }
-}
-
+/** 每个模板版本只读一次，预览、参数和启动条件共用同一份成员绑定。 */
 export function useGroupPreview(env: string, members: RunGroupMember[]) {
-  const { records, loading, missing } = useMemberTemplates(env, members)
+  const pair = (id: string, version?: string) => JSON.stringify([id, version])
+  const queries = new Map<string, ReturnType<typeof templateOptions>>()
+  for (const { templateId: id, templateVersion: version } of members) {
+    if (id && version) queries.set(pair(id, version), templateOptions(env, id, { version }))
+  }
+  const details = useQueries({ queries: Array.from(queries.values()) })
+  const byVersion = new Map<string, DeployTemplate>()
+  for (const { data, error } of details) {
+    if (data && !error) byVersion.set(pair(data.id, data.version), data)
+  }
+  const bound = members.map((m) => ({
+    ...m,
+    template: byVersion.get(pair(m.templateId, m.templateVersion)),
+  }))
+  const columns = groupPreview(bound)
   return {
-    columns: groupPreview(members, records),
-    loading,
-    missing,
-    runnable: members.length > 0 && !missing && records.every((t) => runnable(t.steps)),
-    // 每个成员对应读到的模板（与编排图同一份），运行组启动时据此合并参数。
-    members: members.map((m) => ({
-      key: m.key,
-      template: records.find((t) => t.id === m.templateId && t.version === m.templateVersion),
-    })),
+    members: bound,
+    columns,
+    loading: details.some((item) => item.isFetching),
+    missing: bound.some((m) => !m.template),
+    runnable: columns.length > 0 && columns.every((col) => !col.error),
   }
 }
 

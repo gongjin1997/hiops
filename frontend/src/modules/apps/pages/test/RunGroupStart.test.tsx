@@ -259,3 +259,36 @@ it('成员模板对同名参数声明了不同类型时标出冲突，不能启�
   expect(await screen.findByText('有参数在成员模板里类型不一致，不能启动')).toBeTruthy()
   expect(writes()).toHaveLength(0)
 })
+
+it('同一模板版本只加载一次，并给每个实际使用它的成员绑定参数', async () => {
+  mount(undefined, (r) =>
+    r.path === '/run-groups/g'
+      ? json({
+          ...group,
+          members: [group.members[0], { ...group.members[0], key: 'again', dependsOn: ['one'] }],
+        })
+      : undefined,
+  )
+  const d = await openStart()
+  expect(row(d, 'port').getByText('来自 one、again')).toBeTruthy()
+  expect(calls.filter((r) => r.path.startsWith('/templates/')).map((r) => r.path)).toEqual([
+    '/templates/a/versions/v1',
+  ])
+})
+
+it.each([
+  { ...group.members[1], templateVersion: '' },
+  { ...group.members[1], dependsOn: ['gone'] },
+])('运行组有缺失版本或无效依赖时禁止启动 %#', async (member) => {
+  mount(undefined, (r) =>
+    r.path === '/run-groups/g'
+      ? json({ ...group, members: [group.members[0], member] })
+      : undefined,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: '启动执行' }))
+  const notice = await screen.findByText(/不能启动/)
+  const d = within(notice.closest<HTMLElement>('[role=dialog]')!)
+  expect(d.queryByText('运行参数')).toBeNull()
+  expect(d.queryByRole('button', { name: '启动执行' })).toBeNull()
+  expect(writes()).toEqual([])
+})

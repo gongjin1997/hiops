@@ -45,13 +45,11 @@ export function nextMemberKey(members: RunGroupMember[]) {
   return 'm' + i
 }
 
-// Match stepContext.specs: a member starts after the last enabled step of its
-// predecessors. A disabled step forwards its dependencies, never a fake node.
+// Match stepContext.specs and OpenEnds: implicit dependencies join all open
+// branches. Disabled steps forward dependencies without consuming a branch.
 export function groupPreview(
-  members: RunGroupMember[],
-  templates: DeployTemplate[],
+  members: (RunGroupMember & { template?: DeployTemplate })[],
 ): GraphColumn[] {
-  const sources = new Map(templates.map((t) => [JSON.stringify([t.id, t.version]), t]))
   const keys = new Set<string>()
   const duplicate = new Set<string>()
   for (const { key } of members) {
@@ -59,10 +57,9 @@ export function groupPreview(
     keys.add(key)
   }
   const cycle = duplicate.size === 0 && hasDependencyCycle(members)
-  const last = new Map<string, string>()
+  const ends = new Map<string, string[]>()
   return members.map((member, index) => {
-    const { key, templateId, dependsOn = [] } = member
-    const tpl = sources.get(JSON.stringify([templateId, member.templateVersion]))
+    const { key, templateId, template: tpl, dependsOn = [] } = member
     const label = tpl?.name
     const col: GraphColumn = {
       key,
@@ -74,13 +71,13 @@ export function groupPreview(
     else if (cycle) col.error = L.cyclic
     else if (
       new Set(dependsOn).size !== dependsOn.length ||
-      dependsOn.some((dep) => !last.has(dep))
+      dependsOn.some((dep) => !ends.has(dep))
     )
       col.error = L.invalid
     if (!tpl) return { ...col, error: col.error ?? (templateId ? L.missing : L.choose) }
     const refs = new Map<string, string[]>()
     const starts = new Set<string>()
-    let previous = dependsOn.flatMap((dep) => last.get(dep) ?? [])
+    const tails = new Set(dependsOn.flatMap((dep) => ends.get(dep) ?? []))
     for (const step of tpl.steps) {
       const local = step.key
       const explicit = step.dependsOn ?? []
@@ -93,7 +90,7 @@ export function groupPreview(
       }
       const deps = explicit.length
         ? [...new Set(explicit.flatMap((dep) => refs.get(dep) ?? []))]
-        : previous
+        : Array.from(tails)
       if (step.disable) {
         refs.set(local, deps)
         continue
@@ -104,11 +101,11 @@ export function groupPreview(
       }
       const id = key + ':' + local
       col.steps.push({ id, key: id, label: step.name || local, type: step.type, status: '', deps })
-      previous = [id]
-      refs.set(local, previous)
+      for (const dep of deps) tails.delete(dep)
+      tails.add(id)
+      refs.set(local, [id])
     }
-    const tail = col.steps.at(-1)
-    if (tail) last.set(key, tail.key)
+    if (col.steps.length) ends.set(key, Array.from(tails))
     else col.error ??= L.empty
     return col
   })
@@ -123,11 +120,12 @@ export function executionGraph(
   bindings: StackMember[] = [],
 ): GraphColumn[] {
   const columns = new Map<string, GraphColumn>()
+  const byMember = new Map(bindings.map((binding) => [binding.key, binding]))
   for (const step of [...steps].sort((a, b) => a.position - b.position)) {
     const split = step.stepKey.indexOf(':')
     const member = split < 1 ? '' : step.stepKey.slice(0, split)
     if (!columns.has(member)) {
-      const match = bindings.find((item) => item.key === member)
+      const match = byMember.get(member)
       const source =
         match &&
         [match.templateName, match.templateVersion, match.templateRevision.slice(0, 8)].join(' · ')
