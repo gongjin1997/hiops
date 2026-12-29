@@ -216,8 +216,9 @@ func TestValidateCreate(t *testing.T) {
 		if n.SMTP.From != "Ops-Alert@example.org" || len(n.SMTP.To) != 2 || n.SMTP.Username != "mailer" || n.Credential != "smtp-secret-value" {
 			t.Fatalf("unexpected normalized smtp addresses/auth: %+v", n.SMTP)
 		}
-		if got := channelinput.MaskTarget(channelinput.KindSMTP, n.URL); got != "smtp.example.org:587" {
-			t.Fatalf("unexpected masked smtp target: %q", got)
+		decoded, valid := channelinput.DecodeSMTPTarget(n.URL)
+		if !valid || channelinput.MaskSMTPTarget(decoded) != "smtp.example.org:587" {
+			t.Fatal("unexpected masked smtp target")
 		}
 		draft, err := channelinput.ValidateCreate(channelinput.CreateChannelRequest{
 			Name:    "草稿邮件",

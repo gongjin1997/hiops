@@ -35,29 +35,18 @@ func lockChannel(ctx context.Context, tx *sql.Tx, id string) (storedChannel, err
 	err := tx.QueryRowContext(ctx, `SELECT id,revision,kind,enabled,purposes,url_enc,signing_enc
  FROM notification_channels WHERE id=$1 FOR UPDATE`, id).Scan(&c.ID, &c.Revision, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &c.signingEnc)
 	c.HasURL = len(c.urlEnc) > 0
-	c.HasSigningSecret = c.Kind != channelinput.KindSMTP && len(c.signingEnc) > 0
-	c.HasSMTPPassword = c.Kind == channelinput.KindSMTP && len(c.signingEnc) > 0
 	return c, err
 }
 
-func populateChannelView(c *storedChannel, rawTarget string) {
+func (c *storedChannel) populateView(rawTarget string, smtp *channelinput.SMTPConfig, hasCredential bool) {
 	c.HasURL = len(c.urlEnc) > 0
-	c.URLHost = channelinput.MaskTarget(c.Kind, rawTarget)
-	if c.Kind == channelinput.KindSMTP {
-		c.HasSigningSecret = false
-		c.HasSMTPPassword = len(c.signingEnc) > 0
-		if cfg, ok := channelinput.DecodeSMTPTarget(rawTarget); ok {
-			c.SMTPHost = cfg.Host
-			c.SMTPPort = cfg.Port
-			c.SMTPTLSMode = cfg.TLSMode
-			c.SMTPFrom = cfg.From
-			c.SMTPTo = append([]string(nil), cfg.To...)
-			c.SMTPUsername = cfg.Username
-		}
-		return
+	c.HasSigningSecret = c.Kind != channelinput.KindSMTP && hasCredential
+	c.HasSMTPPassword = c.Kind == channelinput.KindSMTP && hasCredential
+	c.URLHost, smtp = channelinput.DescribeTarget(c.Kind, rawTarget, smtp)
+	if smtp != nil {
+		c.SMTPHost, c.SMTPPort, c.SMTPTLSMode = smtp.Host, smtp.Port, smtp.TLSMode
+		c.SMTPFrom, c.SMTPTo, c.SMTPUsername = smtp.From, smtp.To, smtp.Username
 	}
-	c.HasSigningSecret = len(c.signingEnc) > 0
-	c.HasSMTPPassword = false
 }
 
 // URLOwner binds the address of a channel to the channel.
@@ -148,7 +137,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 		n.Purposes = []string{}
 	}
 	c.Name, c.Kind, c.Enabled, c.Purposes = n.Name, n.Kind, n.Enabled, n.Purposes
-	populateChannelView(&c, n.URL)
+	c.populateView(n.URL, n.SMTP, len(c.signingEnc) > 0)
 	// The unique index arbitrates two simultaneous creates or renames.
 	// A typed nil []byte can be encoded as an empty bytea. Pass SQL NULL
 	// for absent credentials so a robot without signing cannot advertise one.
@@ -191,7 +180,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	list := ChannelList{Items: []Channel{}, Capabilities: Capabilities{Kinds: []string{channelinput.KindWebhook, channelinput.KindWeCom, channelinput.KindDingTalk, channelinput.KindFeishu, channelinput.KindSMTP}, Purposes: []string{}}}
+	list := ChannelList{Capabilities: Capabilities{Kinds: []string{channelinput.KindWebhook, channelinput.KindWeCom, channelinput.KindDingTalk, channelinput.KindFeishu, channelinput.KindSMTP}, Purposes: []string{}}}
 	if s.CheckSource != nil {
 		list.Capabilities.Purposes = append(list.Capabilities.Purposes, channelinput.PurposeAlert)
 	}
@@ -210,40 +199,30 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) {
 		respondError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT c.id,c.revision,c.name,c.kind,c.enabled,c.purposes,c.url_enc,coalesce(octet_length(c.signing_enc),0)>0,c.updated_at,
- coalesce(t.id,''),coalesce(t.status,''),coalesce(t.message,''),coalesce(t.request_id,''),t.created_at,t.finished_at
- FROM notification_channels c`+currentTest+where+" ORDER BY c.updated_at DESC,c.id LIMIT $3 OFFSET $4", q, filter, params.PageSize, params.Offset())
-	if err != nil {
-		respondError(w, r, err)
-		return
-	}
-	defer rows.Close()
-	for rows.Next() {
+	list.Items, err = store.Rows(ctx, tx, func(rows *sql.Rows, item *Channel) error {
 		var c storedChannel
 		var t TestResult
 		var created *time.Time
 		var hasSecret bool
-		if err = rows.Scan(&c.ID, &c.Revision, &c.Name, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &hasSecret, &c.UpdatedAt,
+		if err := rows.Scan(&c.ID, &c.Revision, &c.Name, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &hasSecret, &c.UpdatedAt,
 			&t.TestID, &t.Status, &t.Message, &t.RequestID, &created, &t.FinishedAt); err != nil {
-			respondError(w, r, err)
-			return
-		}
-		if hasSecret {
-			c.signingEnc = []byte{1}
+			return err
 		}
 		raw, err := s.openURL(c)
 		if err != nil {
-			respondError(w, r, err)
-			return
+			return err
 		}
-		populateChannelView(&c, raw)
+		c.populateView(raw, nil, hasSecret)
 		if created != nil {
 			t.CreatedAt, t.ChannelID, t.Revision = *created, c.ID, c.Revision
 			c.LastTest = &t
 		}
-		list.Items = append(list.Items, c.Channel)
-	}
-	if err = rows.Err(); err != nil {
+		*item = c.Channel
+		return nil
+	}, `SELECT c.id,c.revision,c.name,c.kind,c.enabled,c.purposes,c.url_enc,coalesce(octet_length(c.signing_enc),0)>0,c.updated_at,
+ coalesce(t.id,''),coalesce(t.status,''),coalesce(t.message,''),coalesce(t.request_id,''),t.created_at,t.finished_at
+ FROM notification_channels c`+currentTest+where+" ORDER BY c.updated_at DESC,c.id LIMIT $3 OFFSET $4", q, filter, params.PageSize, params.Offset())
+	if err != nil {
 		respondError(w, r, err)
 		return
 	}

@@ -114,16 +114,20 @@ func MaskSMTPTarget(cfg SMTPConfig) string {
 	return net.JoinHostPort(host, strconv.Itoa(cfg.Port))
 }
 
-// MaskTarget returns the sanitized display host for any channel kind.
-func MaskTarget(kind, raw string) string {
-	if strings.EqualFold(strings.TrimSpace(kind), KindSMTP) {
+// DescribeTarget returns the display host and uses an already parsed mail
+// configuration when available. Lists read the sealed target only once.
+func DescribeTarget(kind, raw string, smtp *SMTPConfig) (string, *SMTPConfig) {
+	if !strings.EqualFold(strings.TrimSpace(kind), KindSMTP) {
+		return MaskWebhookURL(raw), nil
+	}
+	if smtp == nil {
 		cfg, ok := DecodeSMTPTarget(raw)
 		if !ok {
-			return ""
+			return "", nil
 		}
-		return MaskSMTPTarget(cfg)
+		smtp = &cfg
 	}
-	return MaskWebhookURL(raw)
+	return MaskSMTPTarget(*smtp), smtp
 }
 
 // CreateChannelRequest is the flat JSON payload for POST /api/v1/system/notification-channels.
@@ -240,10 +244,7 @@ func (e Existing) String() string {
 
 // LogValue emits structured slog attributes without exposing raw targets or addresses.
 func (e Existing) LogValue() slog.Value {
-	masked := MaskTarget(e.Kind, e.URL)
-	if masked == "" && e.SMTP != nil {
-		masked = MaskSMTPTarget(*e.SMTP)
-	}
+	masked, _ := DescribeTarget(e.Kind, e.URL, e.SMTP)
 	return slog.GroupValue(
 		slog.String("kind", strings.TrimSpace(e.Kind)),
 		slog.Int64("revision", e.Revision),
@@ -281,13 +282,10 @@ func (n Normalized) String() string {
 
 // LogValue emits structured slog attributes without exposing raw targets, emails, or secrets.
 func (n Normalized) LogValue() slog.Value {
-	var masked string
+	masked, smtp := DescribeTarget(n.Kind, n.URL, n.SMTP)
 	recipients := 0
-	if n.SMTP != nil {
-		masked = MaskSMTPTarget(*n.SMTP)
-		recipients = len(n.SMTP.To)
-	} else {
-		masked = MaskTarget(n.Kind, n.URL)
+	if smtp != nil {
+		recipients = len(smtp.To)
 	}
 	return slog.GroupValue(
 		slog.String("name", n.Name),
