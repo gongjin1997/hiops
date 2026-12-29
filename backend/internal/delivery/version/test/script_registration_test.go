@@ -773,3 +773,65 @@ func TestVersionRegistrationSyncOnlyPostgres(t *testing.T) {
 		t.Fatal("retry modified approval, script, registry revision or registration audit")
 	}
 }
+
+func TestPlanScriptBatchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	ctx := t.Context()
+	for i, v := range []string{"platform", "local", "other"} {
+		content := "echo sample"
+		if i == 2 {
+			content = "echo next"
+		}
+		registrationExec(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,content,sha256)
+  VALUES($1,$1,'install',$2,$3)`, v, content, agentproto.ScriptContentDigest(content))
+	}
+	run := func(verify bool) error {
+		t.Helper()
+		batch, err := h.Server.Versions.PreparePlanRegistration(ctx, h.EnvID, "initial-admin", "tester", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := h.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := batch.LockTx(ctx, tx, true); err != nil {
+			t.Fatal(err)
+		}
+		versions, err := batch.Resolve(ctx, "sample", []string{"platform", "empty", "local", "other", "platform"}, verify)
+		if err != nil {
+			return err
+		}
+		if len(versions) != 4 {
+			t.Fatalf("got %d versions", len(versions))
+		}
+		return tx.Commit()
+	}
+	if err := run(false); err != nil {
+		t.Fatal(err)
+	}
+	var count, distinct int
+	var reused string
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT ops_script_id),string_agg(version_id,',') FILTER(WHERE reused_existing)
+ FROM delivery_version_script_approvals WHERE environment_id=$1 AND script_name='install'`, h.EnvID).Scan(&count, &distinct, &reused); err != nil {
+		t.Fatal(err)
+	}
+	if count != 3 || distinct != 2 || reused != "local" {
+		t.Fatalf("wrong links: %d distinct %d reused %q", count, distinct, reused)
+	}
+	before := registrationSnapshot(t, h)
+	for _, verify := range []bool{true, false} {
+		if err := run(verify); err != nil {
+			t.Fatal(err)
+		}
+		if before != registrationSnapshot(t, h) {
+			t.Fatal("unchanged script registration made writes")
+		}
+	}
+	registrationExec(t, h.DB, `UPDATE delivery_version_script_approvals SET status='rejected' WHERE version_id='local' AND environment_id=$1`, h.EnvID)
+	if err := run(true); err == nil {
+		t.Fatal("approved namesake hid rejected version")
+	}
+}

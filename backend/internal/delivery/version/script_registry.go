@@ -17,6 +17,8 @@ import (
 	"github.com/lib/pq"
 )
 
+type scriptKey struct{ version, name string }
+
 type scriptLink struct {
 	id, digest, status, source string
 	reused                     bool
@@ -38,32 +40,38 @@ func scriptKind(kind string) string {
 // Dispatch selects the most recent approved row by digest. The
 // signed registry deduplicates by digest, type AND account. Check both:
 // two identities cannot safely be resolved by picking the newest one.
-func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, pv ProductVersion, write bool) (map[string]scriptLink, map[string]registryScript, error) {
-	links := make(map[string]scriptLink)
-	scripts := make(map[string]registryScript)
-	if len(pv.Scripts) == 0 {
-		return links, scripts, nil
+func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions []ProductVersion, write bool) (map[scriptKey]scriptLink, map[string]registryScript, error) {
+	var ids, digests pq.StringArray
+	for _, pv := range versions {
+		if len(pv.Scripts) == 0 {
+			continue
+		}
+		ids = append(ids, pv.ID)
+		for _, sc := range pv.Scripts {
+			digests = append(digests, strings.ToLower(sc.SHA256))
+		}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT script_name,ops_script_id,lower(sha256),status,approval_source,reused_existing
- FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2`, t.env, pv.ID)
+	if len(ids) == 0 {
+		return nil, nil, nil
+	}
+	links := make(map[scriptKey]scriptLink)
+	scripts := make(map[string]registryScript)
+	rows, err := tx.QueryContext(ctx, `SELECT version_id,script_name,ops_script_id,lower(sha256),status,approval_source,reused_existing
+ FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=ANY($2)`, t.env, ids)
 	if err != nil {
 		return nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var name string
+		var key scriptKey
 		var link scriptLink
-		if err := rows.Scan(&name, &link.id, &link.digest, &link.status, &link.source, &link.reused); err != nil {
+		if err := rows.Scan(&key.version, &key.name, &link.id, &link.digest, &link.status, &link.source, &link.reused); err != nil {
 			return nil, nil, err
 		}
-		links[name] = link
+		links[key] = link
 	}
 	if err := rows.Err(); err != nil {
 		return nil, nil, err
-	}
-	digests := make([]string, 0, len(pv.Scripts))
-	for _, sc := range pv.Scripts {
-		digests = append(digests, strings.ToLower(sc.SHA256))
 	}
 	err = store.InEnvironment(ctx, tx, t.env, func() error {
 		query := `SELECT id,coalesce(script_name,''),lower(sha256),coalesce(type,'shell'),coalesce(execute_user,''),
@@ -73,7 +81,7 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, pv Product
 		if write {
 			query += " FOR SHARE"
 		}
-		rows, err := tx.QueryContext(ctx, query, pq.Array(digests))
+		rows, err := tx.QueryContext(ctx, query, digests)
 		if err != nil {
 			return err
 		}
@@ -154,90 +162,91 @@ func (t registrationTarget) register(ctx context.Context, tx *sql.Tx, pv Product
 	if err := t.lock(ctx, tx, actor, importing); err != nil {
 		return err
 	}
-	return t.registerLocked(ctx, tx, pv, actor, nil)
+	return t.registerLocked(ctx, tx, []ProductVersion{pv}, actor, nil)
 }
 
-func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, pv ProductVersion, actor registrationActor, identities map[string]string) error {
-	if len(pv.Scripts) == 0 {
-		return nil
-	}
-	links, scripts, err := t.snapshot(ctx, tx, pv, true)
-	if err != nil {
+func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, versions []ProductVersion, actor registrationActor, identities map[string]string) error {
+	links, scripts, err := t.snapshot(ctx, tx, versions, true)
+	if err != nil || links == nil {
 		return err
 	}
-	var added []string
-	registered := 0
-	err = store.InEnvironment(ctx, tx, t.env, func() error {
-		seen := map[string]bool{}
-		for _, sc := range pv.Scripts {
-			digest := strings.ToLower(sc.SHA256)
-			if agentproto.ScriptContentDigest(sc.Content) != digest {
-				return errInvalidScript
-			}
-			rules := ComputeScriptParamRules(sc, pv.Parameters)
-			row, found := scripts[digest]
-			user := t.request.ExecuteUser
-			if found {
-				if row.invalid || row.kind != scriptKind(sc.Type) || (user != "" && user != row.user) {
-					return errRegistrationConflict
+	return store.InEnvironment(ctx, tx, t.env, func() error {
+		for _, pv := range versions {
+			var added []string
+			registered := 0
+			seen := map[string]bool{}
+			for _, sc := range pv.Scripts {
+				digest := strings.ToLower(sc.SHA256)
+				if agentproto.ScriptContentDigest(sc.Content) != digest {
+					return errInvalidScript
 				}
-				user = row.user
-			}
-			if identities != nil {
-				if previous, ok := identities[digest]; ok && previous != user {
-					return errRegistrationConflict
+				rules := ComputeScriptParamRules(sc, pv.Parameters)
+				row, found := scripts[digest]
+				user := t.request.ExecuteUser
+				if found {
+					if row.invalid || row.kind != scriptKind(sc.Type) || (user != "" && user != row.user) {
+						return errRegistrationConflict
+					}
+					user = row.user
 				}
-				identities[digest] = user
-			}
-			reuse := row.matches(sc, rules)
-			if link, ok := links[sc.Name]; ok {
-				// A stale approval must never silently recreate a deleted/revoked row.
-				if !reuse || !link.matches(sc, row) {
-					return errRegistrationConflict
+				if identities != nil {
+					if previous, ok := identities[digest]; ok && previous != user {
+						return errRegistrationConflict
+					}
+					identities[digest] = user
+				}
+				reuse := row.matches(sc, rules)
+				if link, ok := links[scriptKey{pv.ID, sc.Name}]; ok {
+					// A stale approval must never silently recreate a deleted/revoked row.
+					if !reuse || !link.matches(sc, row) {
+						return errRegistrationConflict
+					}
+					seen[digest] = true
+					continue
+				}
+				source := "reused_sha256"
+				if !reuse {
+					// A new version can add a B01 parameter revision under the same
+					// identity. Two rules for one digest in this batch are ambiguous.
+					if seen[digest] {
+						return errRegistrationConflict
+					}
+					created, err := t.create(ctx, tx, pv, sc, rules, user, actor.id)
+					if err != nil {
+						return err
+					}
+					row = created
+					scripts[digest] = row
+					registered++
+					source = "version_register:" + pv.Product + "@" + pv.Version
 				}
 				seen[digest] = true
+				links[scriptKey{pv.ID, sc.Name}] = scriptLink{id: row.id, digest: digest, source: source, reused: reuse}
+				added = append(added, sc.Name)
+			}
+			if len(added) == 0 {
 				continue
 			}
-			source := "reused_sha256"
-			if !reuse {
-				// A new version can add a B01 parameter revision under the same
-				// identity. Two rules for one digest in this batch are ambiguous.
-				if seen[digest] {
-					return errRegistrationConflict
-				}
-				created, err := t.create(ctx, tx, pv, sc, rules, user, actor.id)
-				if err != nil {
-					return err
-				}
-				row = created
-				scripts[digest] = row
-				registered++
-				source = "version_register:" + pv.Product + "@" + pv.Version
+			comment := strings.TrimSpace(t.request.Comment)
+			if comment == "" {
+				comment = "产品版本自动登记 " + pv.Product + "@" + pv.Version
 			}
-			seen[digest] = true
-			links[sc.Name] = scriptLink{id: row.id, digest: digest, source: source, reused: reuse}
-			added = append(added, sc.Name)
-		}
-		return nil
-	})
-	if err != nil || len(added) == 0 {
-		return err
-	}
-	comment := strings.TrimSpace(t.request.Comment)
-	if comment == "" {
-		comment = "产品版本自动登记 " + pv.Product + "@" + pv.Version
-	}
-	for _, name := range added {
-		link := links[name]
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals
+			for _, name := range added {
+				link := links[scriptKey{pv.ID, name}]
+				if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals
   (environment_id,version_id,script_name,sha256,status,reused_existing,ops_script_id,approval_source,decided_by,comment,updated_at)
   VALUES($1,$2,$3,$4,'approved',$5,$6,$7,$8,$9,now())`, t.env, pv.ID, name, link.digest, link.reused, link.id, link.source, actor.id, comment); err != nil {
-			return err
+					return err
+				}
+			}
+			if err := recordEnvAudit(ctx, tx, t.env, actor.id, actor.name, actor.kind, "script.register.from_version", pv.ID, map[string]any{
+				"product": pv.Product, "version": pv.Version, "registeredCount": registered,
+				"reusedCount": len(added) - registered, "totalScripts": len(pv.Scripts), "comment": comment,
+			}); err != nil {
+				return err
+			}
 		}
-	}
-	return recordEnvAudit(ctx, tx, t.env, actor.id, actor.name, actor.kind, "script.register.from_version", pv.ID, map[string]any{
-		"product": pv.Product, "version": pv.Version, "registeredCount": registered,
-		"reusedCount": len(added) - registered, "totalScripts": len(pv.Scripts), "comment": comment,
+		return nil
 	})
 }
 
@@ -293,7 +302,7 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 }
 
 func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVersion) (VersionScriptsView, error) {
-	links, scripts, err := t.snapshot(ctx, tx, pv, false)
+	links, scripts, err := t.snapshot(ctx, tx, []ProductVersion{pv}, false)
 	if err != nil {
 		return VersionScriptsView{}, err
 	}
@@ -341,7 +350,7 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		}
 
 		row := scripts[strings.ToLower(sc.SHA256)]
-		link, linked := links[sc.Name]
+		link, linked := links[scriptKey{pv.ID, sc.Name}]
 		if row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) && (!linked || link.matches(sc, row)) {
 			item.Status = ops.ScriptStatusApproved
 			item.OpsScriptID = row.id

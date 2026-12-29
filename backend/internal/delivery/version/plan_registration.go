@@ -83,37 +83,38 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	if err != nil {
 		return nil, planRegistryError(err)
 	}
+	var scripted []ProductVersion
 	for _, id := range keys {
-		if product == "" || versions[id].Product != product {
+		pv := versions[id]
+		if product == "" || pv.Product != product {
 			return nil, planRegistryError(sql.ErrNoRows)
 		}
+		if len(pv.Scripts) > 0 {
+			scripted = append(scripted, pv)
+		}
+	}
+	if len(scripted) == 0 {
+		return versions, nil
 	}
 	identities := map[string]string{}
 	if !verifyOnly {
-		for _, id := range keys {
-			if err := p.target.registerLocked(ctx, p.tx, versions[id], p.actor, identities); err != nil {
-				return nil, planRegistryError(err)
-			}
-		}
-	}
-	// The last version can supersede a prior B01 revision for the same
-	// digest. A successful per-version pass is not a usable final batch.
-	for _, id := range keys {
-		pv := versions[id]
-		if len(pv.Scripts) == 0 {
-			continue
-		}
-		links, rows, err := p.target.snapshot(ctx, p.tx, pv, true)
-		if err != nil {
+		if err := p.target.registerLocked(ctx, p.tx, scripted, p.actor, identities); err != nil {
 			return nil, planRegistryError(err)
 		}
+	}
+	// 后登记的版本可能改变同一摘要的脚本参数或执行账号。按最终状态复核整批。
+	links, rows, err := p.target.snapshot(ctx, p.tx, scripted, true)
+	if err != nil {
+		return nil, planRegistryError(err)
+	}
+	for _, pv := range scripted {
 		for _, sc := range pv.Scripts {
 			digest := strings.ToLower(sc.SHA256)
 			row := rows[digest]
 			if !verifyOnly && identities[digest] != row.user {
 				return nil, planRegistryError(errRegistrationConflict)
 			}
-			if !links[sc.Name].matches(sc, row) || !row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) {
+			if !links[scriptKey{pv.ID, sc.Name}].matches(sc, row) || !row.matches(sc, ComputeScriptParamRules(sc, pv.Parameters)) {
 				return nil, planRegistryError(errRegistrationConflict)
 			}
 		}
