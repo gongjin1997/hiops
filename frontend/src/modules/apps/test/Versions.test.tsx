@@ -254,7 +254,7 @@ it('同号覆盖使用首次读取的摘要，刷新不推进并发凭据，成�
   await waitFor(() => expect(writes()).toHaveLength(2))
   expect(writes()[1].body.expectedRevision).toBe('rev-saved')
 })
-it('历史另存使用当前摘要和历史来源，成功跳新号，不产生覆盖', async () => {
+it('历史另存同时核对当前修订和历史来源修订，成功跳新号，不产生覆盖', async () => {
   const next = data('v3', 'rev-new', original.name)
   const { router } = mount(history, (r) => {
     if (r.method === 'POST' && r.path === tpl + '/versions') return json(next, 201)
@@ -270,6 +270,7 @@ it('历史另存使用当前摘要和历史来源，成功跳新号，不产生�
     body: {
       version: 'v3',
       baseVersion: 'v1',
+      baseRevision: original.revision,
       expectedRevision: current.revision,
       description: original.description,
       steps: original.steps,

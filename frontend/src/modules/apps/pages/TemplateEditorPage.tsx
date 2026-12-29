@@ -170,6 +170,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         steps,
         parameters: params,
         baseVersion: query.data.version,
+        baseRevision: query.data.revision,
         expectedRevision: query.expectedRevision,
       }
       return createVersion(env, id, forWrite(edit), intent.key(env, id, edit, changes(steps)))
