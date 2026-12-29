@@ -26,9 +26,7 @@ type preparedTarget struct {
 	ordinal int
 }
 
-// validateDAG trims keys and ignores empty or repeated edges. Persist and
-// schedule the same edges, including runs admitted before this normalization.
-// Do not mutate a slice supplied by the caller.
+// 与受理校验一致，写入时一次性整理依赖，不修改调用方的切片。
 func dependencyKeys(in []string) []string {
 	if len(in) == 0 {
 		return []string{}

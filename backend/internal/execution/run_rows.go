@@ -61,7 +61,6 @@ func scanSteps(rows *sql.Rows) ([]Step, error) {
 		if err := json.Unmarshal(depsRaw, &st.DependsOn); err != nil {
 			return nil, err
 		}
-		st.DependsOn = dependencyKeys(st.DependsOn)
 		if err := decodePolicy(polRaw, &st.Policy); err != nil {
 			return nil, err
 		}

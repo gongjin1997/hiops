@@ -112,88 +112,78 @@ func (s *Service) notifyLoadedTargetsTx(ctx context.Context, tx *sql.Tx, run Run
 }
 
 func validateDAG(steps []StepSpec) error {
+	return checkDAG(len(steps), func(i int) (string, []string) {
+		return strings.TrimSpace(steps[i].Key), steps[i].DependsOn
+	})
+}
+
+// 依赖和后继只记录步骤下标，保留输入顺序和错误字段位置。
+func checkDAG(n int, at func(int) (string, []string)) error {
 	var fields httpx.FieldErrors
-	if len(steps) == 0 {
+	if n == 0 {
 		fields.Add("steps", "执行步骤不能为空")
 		return &fields
 	}
-	seen := make(map[string]int, len(steps))
-	for i, s := range steps {
-		k := strings.TrimSpace(s.Key)
-		if k == "" {
+	index := make(map[string]int, n)
+	for i := range n {
+		key, _ := at(i)
+		if key == "" {
 			fields.Add(fmt.Sprintf("steps[%d].stepKey", i), "请填写步骤键")
-			continue
-		}
-		if _, dup := seen[k]; dup {
+		} else if _, dup := index[key]; dup {
 			fields.Add(fmt.Sprintf("steps[%d].stepKey", i), "步骤键重复")
-			continue
+		} else {
+			index[key] = i
 		}
-		seen[k] = i
 	}
 	if fields.Any() {
 		return &fields
 	}
-	// Kahn's algorithm for deterministic cycle detection and dependency validation.
-	inDeg := make(map[string]int, len(steps))
-	adj := make(map[string][]string, len(steps))
-	for i, s := range steps {
-		k := strings.TrimSpace(s.Key)
-		if _, ok := inDeg[k]; !ok {
-			inDeg[k] = 0
-		}
-		depSeen := make(map[string]struct{}, len(s.DependsOn))
-		for j, dep := range s.DependsOn {
-			dep = strings.TrimSpace(dep)
+	pending := make([]int, n)
+	children := make([][]int, n)
+	ready := make([]int, 0, n)
+	for i := range n {
+		_, deps := at(i)
+		for j, raw := range deps {
+			dep := strings.TrimSpace(raw)
 			if dep == "" {
 				continue
 			}
-			if dep == k {
-				fields.Add(fmt.Sprintf("steps[%d].dependsOn[%d]", i, j), "步骤不能依赖自身")
-				continue
-			}
-			if _, exists := seen[dep]; !exists {
+			parent, ok := index[dep]
+			switch {
+			case !ok:
 				fields.Add(fmt.Sprintf("steps[%d].dependsOn[%d]", i, j), "依赖的步骤不存在")
-				continue
+			case parent == i:
+				fields.Add(fmt.Sprintf("steps[%d].dependsOn[%d]", i, j), "步骤不能依赖自身")
+			default:
+				// 同一个步骤的边连续加入，末项相同就已登记过。
+				list := children[parent]
+				if len(list) == 0 || list[len(list)-1] != i {
+					children[parent] = append(list, i)
+					pending[i]++
+				}
 			}
-			if _, dup := depSeen[dep]; dup {
-				continue
-			}
-			depSeen[dep] = struct{}{}
-			adj[dep] = append(adj[dep], k)
-			inDeg[k]++
+		}
+		if pending[i] == 0 {
+			ready = append(ready, i)
 		}
 	}
 	if fields.Any() {
 		return &fields
 	}
-	queue := make([]string, 0, len(steps))
-	for _, s := range steps {
-		k := strings.TrimSpace(s.Key)
-		if inDeg[k] == 0 {
-			queue = append(queue, k)
-		}
-	}
-	visited := 0
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		visited++
-		for _, nxt := range adj[cur] {
-			inDeg[nxt]--
-			if inDeg[nxt] == 0 {
-				queue = append(queue, nxt)
+	for i := 0; i < len(ready); i++ {
+		for _, child := range children[ready[i]] {
+			pending[child]--
+			if pending[child] == 0 {
+				ready = append(ready, child)
 			}
 		}
 	}
-	if visited != len(steps) {
-		for i, s := range steps {
-			if inDeg[strings.TrimSpace(s.Key)] > 0 {
-				fields.Add(fmt.Sprintf("steps[%d].dependsOn", i), "执行步骤依赖图存在环，请核对依赖")
-			}
+	for i, remaining := range pending {
+		if remaining > 0 {
+			fields.Add(fmt.Sprintf("steps[%d].dependsOn", i), "执行步骤依赖图存在环，请核对依赖")
 		}
-		return &fields
 	}
-	return nil
+	return fields.Err()
 }
 
 func defaultJSON(raw json.RawMessage, fallback string) []byte {
