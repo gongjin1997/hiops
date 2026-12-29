@@ -215,7 +215,6 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 // executable plan items select versions (including live removal sources).
 func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []PlanItem, verifyOnly bool, cache map[string]version.ProductVersion) error {
 	var ids []string
-	seen := map[string]bool{}
 	var rollback []*PlanItem
 	for i := range items {
 		it := &items[i]
@@ -237,10 +236,7 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			}
 			continue
 		}
-		if !seen[it.ToVersionID] {
-			seen[it.ToVersionID] = true
-			ids = append(ids, it.ToVersionID)
-		}
+		ids = append(ids, it.ToVersionID)
 		if it.Action == ActionRollback && !isDatabaseRollback(*it) {
 			rollback = append(rollback, it)
 		}

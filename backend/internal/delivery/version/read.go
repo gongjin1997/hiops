@@ -37,35 +37,60 @@ func (s *Service) ReadyVersions(ctx context.Context, ids []string) (map[string]P
 	return s.readVersions(ctx, ids, false)
 }
 
-func (s *Service) readVersions(ctx context.Context, ids []string, required bool) (map[string]ProductVersion, error) {
-	unique := make(map[string]bool, len(ids))
+// 保留首次出现的顺序。脚本登记顺序与执行计划一致，数据库行锁另按版本编号排序。
+func versionKeys(ids []string, required bool) (pq.StringArray, error) {
+	keys := make(pq.StringArray, 0, len(ids))
+	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if validVersionID(id) {
-			unique[id] = true
-		} else if required {
-			return nil, sql.ErrNoRows
+		if !validVersionID(id) {
+			if required {
+				return nil, sql.ErrNoRows
+			}
+			continue
+		}
+		if !seen[id] {
+			keys = append(keys, id)
+			seen[id] = true
 		}
 	}
-	if len(unique) == 0 {
+	return keys, nil
+}
+
+func (s *Service) readVersions(ctx context.Context, ids []string, required bool) (map[string]ProductVersion, error) {
+	keys, err := versionKeys(ids, required)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
 		return map[string]ProductVersion{}, nil
 	}
 	var result map[string]ProductVersion
-	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
-		keys := pq.StringArray(slices.Collect(maps.Keys(unique)))
+	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		if required {
-			var n int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id=ANY($1) AND `+readyVersion, keys).Scan(&n); err != nil {
+			if err := checkReady(ctx, tx, keys, false); err != nil {
 				return err
 			}
-			if n != len(keys) {
-				return sql.ErrNoRows
-			}
 		}
-		versions, err := loadVersions(ctx, tx, keys)
-		result = versions
+		var err error
+		result, err = loadVersions(ctx, tx, keys)
 		return err
 	})
 	return result, err
+}
+
+func checkReady(ctx context.Context, tx *sql.Tx, keys pq.StringArray, lock bool) error {
+	q := `SELECT id FROM delivery_product_versions WHERE id=ANY($1) AND ` + readyVersion
+	if lock {
+		q += " ORDER BY id FOR SHARE"
+	}
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM ("+q+") AS selected", keys).Scan(&count); err != nil {
+		return err
+	}
+	if count != len(keys) {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // 仅在调用方已经锁定版本或刚完成引入的事务中使用。

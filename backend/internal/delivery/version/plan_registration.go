@@ -69,29 +69,40 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	if p.tx == nil {
 		return nil, planRegistryError(errRegistrationConflict)
 	}
-	identities := map[string]string{}
-	versions := make(map[string]ProductVersion, len(ids))
-	for _, id := range ids {
-		if _, ok := versions[id]; ok {
-			continue
-		}
-		pv, err := p.target.visibleVersion(ctx, p.tx, id)
-		if err != nil {
-			return nil, planRegistryError(err)
-		}
-		if product == "" || product != pv.Product {
+	keys, err := versionKeys(ids, true)
+	if err != nil {
+		return nil, planRegistryError(err)
+	}
+	if len(keys) == 0 {
+		return map[string]ProductVersion{}, nil
+	}
+	if err := checkReady(ctx, p.tx, keys, true); err != nil {
+		return nil, planRegistryError(err)
+	}
+	versions, err := loadVersions(ctx, p.tx, keys)
+	if err != nil {
+		return nil, planRegistryError(err)
+	}
+	for _, id := range keys {
+		if product == "" || versions[id].Product != product {
 			return nil, planRegistryError(sql.ErrNoRows)
 		}
-		versions[id] = pv
-		if !verifyOnly {
-			if err := p.target.registerLocked(ctx, p.tx, pv, p.actor, identities); err != nil {
+	}
+	identities := map[string]string{}
+	if !verifyOnly {
+		for _, id := range keys {
+			if err := p.target.registerLocked(ctx, p.tx, versions[id], p.actor, identities); err != nil {
 				return nil, planRegistryError(err)
 			}
 		}
 	}
 	// The last version can supersede a prior B01 revision for the same
 	// digest. A successful per-version pass is not a usable final batch.
-	for _, pv := range versions {
+	for _, id := range keys {
+		pv := versions[id]
+		if len(pv.Scripts) == 0 {
+			continue
+		}
 		links, rows, err := p.target.snapshot(ctx, p.tx, pv, true)
 		if err != nil {
 			return nil, planRegistryError(err)

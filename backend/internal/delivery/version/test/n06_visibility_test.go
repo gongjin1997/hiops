@@ -20,6 +20,8 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
+
+	"github.com/lib/pq"
 )
 
 const n06System = "/api/v1/system/product-versions"
@@ -294,4 +296,62 @@ func TestVersionManifestShapePostgres(t *testing.T) {
 	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET upgrade_from='{}' WHERE id='other'`)
 	admin.get(t, n06System, 500, nil)
 	admin.get(t, n06List(h.EnvID), 500, nil)
+}
+
+func TestPlanVersionBatchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,checks)
+ VALUES ('a','platform','api','[]'), ('b','other','worker','{}')`)
+	ctx := t.Context()
+	resolve := func(product string, ids ...string) (map[string]version.ProductVersion, error) {
+		batch, err := h.Server.Versions.PreparePlanRegistration(ctx, h.EnvID, "initial-admin", "tester", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := h.DB.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := batch.LockTx(ctx, tx, false); err != nil {
+			t.Fatal(err)
+		}
+		versions, err := batch.Resolve(ctx, product, ids, false)
+		if err == nil {
+			for _, id := range []string{"platform", "local", "empty"} {
+				_, lockErr := h.DB.ExecContext(ctx, "SELECT id FROM delivery_product_versions WHERE id=$1 FOR UPDATE NOWAIT", id)
+				var pgErr *pq.Error
+				if _, read := versions[id]; read {
+					if !errors.As(lockErr, &pgErr) || pgErr.Code != "55P03" {
+						t.Errorf("version %q was not locked: %v", id, lockErr)
+					}
+				} else if lockErr != nil {
+					t.Errorf("unrelated version %q locked: %v", id, lockErr)
+				}
+			}
+		}
+		return versions, err
+	}
+	got, err := resolve("sample", "platform", "local", "platform")
+	if err != nil || len(got) != 2 || len(got["platform"].Services) != 1 || len(got["local"].Services) != 0 {
+		t.Fatalf("batch: n=%d err=%v", len(got), err)
+	}
+	for _, tc := range []struct {
+		product string
+		ids     []string
+		status  int
+	}{
+		{"sample", []string{"other"}, 500},
+		{"sample", []string{"other", "busy"}, 404},
+		{"sample", []string{"platform", "absent"}, 404},
+		{"sample", []string{"platform", "\x00"}, 404},
+		{"different", []string{"platform"}, 404},
+	} {
+		got, err := resolve(tc.product, tc.ids...)
+		var e *httpx.ReleaseError
+		if got != nil || !errors.As(err, &e) || e.Status != tc.status {
+			t.Errorf("ids=%q want %d got %v", tc.ids, tc.status, err)
+		}
+	}
 }

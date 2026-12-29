@@ -158,6 +158,9 @@ func (t registrationTarget) register(ctx context.Context, tx *sql.Tx, pv Product
 }
 
 func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, pv ProductVersion, actor registrationActor, identities map[string]string) error {
+	if len(pv.Scripts) == 0 {
+		return nil
+	}
 	links, scripts, err := t.snapshot(ctx, tx, pv, true)
 	if err != nil {
 		return err

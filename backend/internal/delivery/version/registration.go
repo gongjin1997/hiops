@@ -123,8 +123,7 @@ func (t registrationTarget) visibleVersion(ctx context.Context, tx *sql.Tx, id s
 	if !validVersionID(id) {
 		return ProductVersion{}, sql.ErrNoRows
 	}
-	var ready bool
-	if err := tx.QueryRowContext(ctx, `SELECT true FROM delivery_product_versions WHERE id=$1 AND `+readyVersion+` FOR SHARE`, id).Scan(&ready); err != nil {
+	if err := checkReady(ctx, tx, []string{id}, true); err != nil {
 		return ProductVersion{}, err
 	}
 	return loadVersion(ctx, tx, id)
