@@ -435,13 +435,8 @@ func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, fe, skip, ok := decodeIncidentActionRequest(w, r)
+	in, next, ok := decodeIncidentActionRequest(w, r)
 	if !ok {
-		return
-	}
-	next := validateIncidentActionRequest(&fe, &in, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
 		return
 	}
 	id, e := strconv.ParseInt(r.PathValue("incident"), 10, 64)

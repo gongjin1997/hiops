@@ -593,6 +593,13 @@ func TestIncidentActionsG05StateTransitionsHistoryAndAuditPG16(t *testing.T) {
 	st, raw = doIncidentRaw(t, h, http.MethodPost, incCURL, &unknownKeys, true)
 	assertIncidentValidationFields(t, "unknown-keys", st, raw, []string{"extraSafe", "body"}, secretVal, unsafeKey)
 
+	invalid := `{"action":"ack","\u0061ction":"close","revision":null,"revision":1,"reason":[],"extra":1}`
+	st, raw = doIncidentRaw(t, h, http.MethodPost, incCURL, &invalid, true)
+	fields := assertIncidentValidationFields(t, "duplicate-and-type", st, raw, []string{"action", "revision", "reason", "extra"})
+	if len(fields) != 4 {
+		t.Fatalf("want one error per field, got %v", fields)
+	}
+
 	// 4g. Non-object JSON -> 422 body; empty/malformed/trailing -> 400.
 	for _, nonObj := range []string{`[]`, `null`, `"text"`, `123`, `true`} {
 		s := nonObj
