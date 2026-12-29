@@ -20,17 +20,15 @@ import {
   Terminal,
 } from 'lucide-react'
 import { msg } from '@/i18n'
+import { useElementWidth } from '@/lib/compat/useElementWidth'
 import { labelOf, statusOf } from '@/lib/status'
 import type { GraphColumn, GraphStep } from '../groupGraph'
 import L from '../groupText.json'
 import s from './groupDiagram.module.css'
 import { Button, DataTable, Drawer, IconButton, LOADED, NameLink, Tooltip } from '@/kit'
 
-const width = 168,
-  height = 40,
-  pitch = 216,
+const height = 40,
   line = 56,
-  gutter = 24,
   top = 120
 const startY = (line - height) / 2,
   headerY = line + 10
@@ -55,7 +53,7 @@ const text = (step: GraphStep) =>
 const typeName = (step: GraphStep) => labelOf(L.types, step.type, 'apps.groupStepType')
 
 type Position = { x: number; y: number; col: number; step: GraphStep }
-function path(from: Position, to: Position) {
+function path(from: Position, to: Position, width: number, gutter: number) {
   const x = from.x + width / 2,
     y = from.y + height
   const dest = to.x + width / 2
@@ -81,6 +79,14 @@ export function GroupDiagram({ columns, selected, onSelect, live }: Props) {
   const viewport = useRef<HTMLDivElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const drag = useRef<{ x: number; y: number } | null>(null)
+  const available = useElementWidth(root)
+  // 窄抽屉优先排两列，给边框和竖滚动条留空间。列再多时允许横向滚动。
+  const pitch =
+    columns.length > 1 && available
+      ? Math.min(216, Math.max(144, Math.floor((available - 18) / 2)))
+      : 216
+  const gutter = Math.round(pitch / 9)
+  const width = pitch - 2 * gutter
   const w = Math.max(1, columns.length) * pitch
   const h = top + Math.max(1, ...columns.map((c) => c.steps.length)) * line + 8
   const points = columns.flatMap((c, col) =>
@@ -287,7 +293,7 @@ export function GroupDiagram({ columns, selected, onSelect, live }: Props) {
                         <path
                           key={i + '-' + dep}
                           className={cls}
-                          d={path(source, p)}
+                          d={path(source, p, width, gutter)}
                           markerEnd={'url(#' + marker + ')'}
                         >
                           <title>{source.step.key + ' → ' + p.step.key}</title>

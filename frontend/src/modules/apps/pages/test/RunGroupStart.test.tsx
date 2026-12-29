@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
+import * as sizing from '@/lib/compat/useElementWidth'
 import { TestShell } from '@/testing/shell'
 import { createMemoryRouter, RouterProvider } from '@/lib/router'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -291,4 +292,19 @@ it.each([
   expect(d.queryByText('运行参数')).toBeNull()
   expect(d.queryByRole('button', { name: '启动执行' })).toBeNull()
   expect(writes()).toEqual([])
+})
+
+it('窄抽屉默认并排显示两个运行组成员，手动放大仍可用', async () => {
+  vi.spyOn(sizing, 'useElementWidth').mockReturnValue(340)
+  mount()
+  const d = await openStart()
+  const graph = d.getByRole('img', { name: /运行组编排图/ })
+  const size = () => parseFloat(graph.style.width)
+  expect(size()).toBeLessThanOrEqual(338)
+  expect(size()).toBeGreaterThanOrEqual(288)
+  expect(d.getByText('100%')).toBeTruthy()
+  const before = size()
+  fireEvent.click(d.getByRole('button', { name: '放大' }))
+  expect(size()).toBeGreaterThan(before)
+  expect(d.getByText('110%')).toBeTruthy()
 })
