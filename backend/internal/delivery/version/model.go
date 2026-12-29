@@ -113,6 +113,13 @@ type ServiceSpec struct {
 	ContainerManifest    string            `json:"containerManifest,omitempty"`
 }
 
+type fileRef struct{ kind, path string }
+
+// 引入文件和核对入库声明共用清单中的三个位置。
+func (s *ServiceSpec) files() [3]fileRef {
+	return [3]fileRef{{"sql", s.SQLFile}, {"sql_rollback", s.SQLRollbackFile}, {"container_manifest", s.ContainerManifest}}
+}
+
 // ManifestV2 is the version-2 delivery manifest format (方案 5.8, P5-16).
 type ManifestV2 struct {
 	FormatVersion int               `json:"formatVersion"`

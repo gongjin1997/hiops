@@ -32,7 +32,8 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 			source := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: " + name + "}\ndata: {value: " + id + "}\n"
 			digest := shaHex(source)
 			if name == "corrupt" {
-				digest = "missing"
+				// 元数据格式正常，只有读取正文时才能发现内容不符。
+				digest = shaHex(source + "# changed\n")
 			}
 			exec(`INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest)
  VALUES($1,$2,$3,'container','manifest.yaml')`, id+"-"+name, id, name)
@@ -85,6 +86,11 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	check("corrupt", "", 0)
 	// The latest API proposal coexists with the first version.
 	check("api", "latest", 2)
+	// 格式本身损坏时，读取版本即应拒绝。
+	exec(`UPDATE delivery_version_files SET sha256='missing' WHERE version_id='latest' AND service_name='corrupt'`)
+	if _, err := h.Server.Versions.GetReadyVersion(ctx, "latest"); err == nil {
+		t.Error("malformed manifest digest accepted")
+	}
 }
 
 func TestManifestProposalRecoveryPostgres(t *testing.T) {

@@ -528,3 +528,57 @@ func TestArtifactNamesDistinctPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionComponentIdentity(t *testing.T) {
+	v := version.ProductVersion{Services: []version.ServiceSpec{{Name: "api", SQLVersion: "1", SQLFile: "db.sql", SQLRollbackFile: "undo.sql", ContainerManifest: "api.yaml"}}}
+	service := &v.Services[0]
+	digest := func() version.ServiceComponentDigests { return version.ComputeServiceComponentDigests(v)["api"] }
+	if d := digest(); d.SQLDigest != "" || d.SQLRollbackDigest != "" || d.ContainerManifestDigest != "" {
+		t.Error("a file name is not a content digest")
+	}
+	v.Files = []version.VersionFile{{ServiceName: "api", Kind: "sql", RelPath: "db.sql", SHA256: sha256Hex("SELECT 1")}}
+	before := digest()
+	service.SQLVersion = "2"
+	if next := digest(); next.SQLDigest != before.SQLDigest || next.Combined == before.Combined || len(next.ChangesFrom(before)) != 1 {
+		t.Error("changing only SQL version must be visible in both plan identity and diff")
+	}
+	service.DefaultSpec = map[string]string{"cpu": "2\nmemory=4"}
+	before = digest()
+	service.DefaultSpec = map[string]string{"cpu": "2", "memory": "4"}
+	if digest().Combined == before.Combined {
+		t.Error("distinct service specifications were treated as one")
+	}
+}
+
+func TestVersionFileDeclarationsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	run := func(q string, args ...any) { t.Helper(); execFilesFixture(t, h.DB, q, args...) }
+	run(`INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES('v','erp','1','sample');
+ INSERT INTO delivery_version_services(id,version_id,service_name,sql_file,sql_rollback_file,container_manifest) VALUES
+ ('db','v','db','init.sql','undo.sql',''),('web','v','web','','','web.yaml')`)
+	files := []struct{ kind, name, path string }{{"sql", "db", "init.sql"}, {"sql_rollback", "db", "undo.sql"}, {"container_manifest", "web", "web.yaml"}}
+	for _, f := range files {
+		run(`INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
+ VALUES($1,'v',$2,$1,$3,$4,'test')`, f.kind, f.name, f.path, sha256Hex("test"))
+	}
+	load := func() error { _, err := h.Server.Versions.GetReadyVersion(t.Context(), "v"); return err }
+	if err := load(); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		run(`UPDATE delivery_version_files SET rel_path='wrong' WHERE kind=$1`, f.kind)
+		if load() == nil {
+			t.Errorf("mismatched %s path accepted", f.kind)
+		}
+		run(`UPDATE delivery_version_files SET rel_path=$2,sha256='' WHERE kind=$1`, f.kind, f.path)
+		if load() == nil {
+			t.Errorf("empty %s digest accepted", f.kind)
+		}
+		run(`UPDATE delivery_version_files SET sha256=$2 WHERE kind=$1`, f.kind, sha256Hex("test"))
+	}
+	run(`DELETE FROM delivery_version_files WHERE kind='sql_rollback'`)
+	if load() == nil {
+		t.Error("missing rollback file accepted")
+	}
+	h.API("GET", n06Diff("v", "v"), nil, 500, nil)
+}

@@ -18,6 +18,9 @@ func seedContainerProject(t *testing.T, h *sampleproduct.ClusterHarness, count i
  VALUES('container-v','container-product','1.0','sample')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,deploy_mode,container_manifest)
  SELECT 'svc-'||n,'container-v','svc-'||n,n,'container','/config.yaml' FROM generate_series(1,$1::int) n`, count)
+	planExec(t, h.DB, `INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
+ SELECT id,version_id,service_name,'container_manifest',container_manifest,encode(sha256('kind: ConfigMap'::bytea),'hex'),'kind: ConfigMap'
+ FROM delivery_version_services WHERE version_id='container-v'`)
 	planExec(t, h.DB, `INSERT INTO delivery_k8s_manifest_revisions(id,environment_id,service_name,revision,status,content,content_sha256)
  SELECT 'active-'||n,$1,'svc-'||n,1,'active',
  'apiVersion: v1

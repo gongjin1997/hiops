@@ -242,13 +242,36 @@ func (b versionBatch) artifacts(ctx context.Context, tx *sql.Tx) error {
 }
 
 func (b versionBatch) files(ctx context.Context, tx *sql.Tx) error {
-	return b.read(ctx, tx, `SELECT id,version_id,service_name,kind,rel_path,sha256,octet_length(content)
+	paths := map[[3]string]string{}
+	for id, pv := range b.byID {
+		for i := range pv.Services {
+			svc := &pv.Services[i]
+			for _, ref := range svc.files() {
+				if ref.path != "" {
+					paths[[3]string{id, svc.Name, ref.kind}] = ref.path
+				}
+			}
+		}
+	}
+	err := b.read(ctx, tx, `SELECT id,version_id,service_name,kind,rel_path,sha256,octet_length(content)
  FROM delivery_version_files WHERE version_id=ANY($1) ORDER BY version_id,service_name,kind`, func(r *sql.Rows) error {
 		var f VersionFile
 		if err := r.Scan(&f.ID, &f.VersionID, &f.ServiceName, &f.Kind, &f.RelPath, &f.SHA256, &f.SizeBytes); err != nil {
 			return err
 		}
+		key := [3]string{f.VersionID, f.ServiceName, f.Kind}
+		if path, ok := paths[key]; !ok || path != f.RelPath || !sha256HexPattern.MatchString(f.SHA256) {
+			return fmt.Errorf("版本 %s 的服务 %s 的 %s 文件与清单不符", f.VersionID, f.ServiceName, f.Kind)
+		}
+		delete(paths, key)
 		b.byID[f.VersionID].Files = append(b.byID[f.VersionID].Files, f)
 		return nil
 	})
+	if err != nil {
+		return err
+	}
+	for key := range paths {
+		return fmt.Errorf("版本 %s 的服务 %s 缺少 %s 文件", key[0], key[1], key[2])
+	}
+	return nil
 }

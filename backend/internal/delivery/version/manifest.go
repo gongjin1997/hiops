@@ -266,6 +266,9 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	for i := range m.Services {
 		s := &m.Services[i]
 		s.Name = strings.TrimSpace(s.Name)
+		s.SQLFile = strings.TrimSpace(s.SQLFile)
+		s.SQLRollbackFile = strings.TrimSpace(s.SQLRollbackFile)
+		s.ContainerManifest = strings.TrimSpace(s.ContainerManifest)
 		s.Connection = strings.TrimSpace(s.Connection)
 		s.TemplateRef = strings.TrimSpace(s.TemplateRef)
 		if s.Name == "" {

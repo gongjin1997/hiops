@@ -11,12 +11,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -179,25 +177,15 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		}, nil
 	}
 	var versionFiles []VersionFile
-	for _, svc := range manifest.Services {
-		if strings.TrimSpace(svc.SQLFile) != "" {
-			vf, ferr := readVersionFile(svc.Name, "sql", svc.SQLFile)
-			if ferr != nil {
-				return ProductVersion{}, ferr
+	for i := range manifest.Services {
+		svc := &manifest.Services[i]
+		for _, ref := range svc.files() {
+			if ref.path == "" {
+				continue
 			}
-			versionFiles = append(versionFiles, vf)
-		}
-		if strings.TrimSpace(svc.SQLRollbackFile) != "" {
-			vf, ferr := readVersionFile(svc.Name, "sql_rollback", svc.SQLRollbackFile)
-			if ferr != nil {
-				return ProductVersion{}, ferr
-			}
-			versionFiles = append(versionFiles, vf)
-		}
-		if strings.TrimSpace(svc.ContainerManifest) != "" {
-			vf, ferr := readVersionFile(svc.Name, "container_manifest", svc.ContainerManifest)
-			if ferr != nil {
-				return ProductVersion{}, ferr
+			vf, err := readVersionFile(svc.Name, ref.kind, ref.path)
+			if err != nil {
+				return ProductVersion{}, err
 			}
 			versionFiles = append(versionFiles, vf)
 		}
@@ -581,111 +569,63 @@ func queryVersions(ctx context.Context, db store.Queryer, q versionQuery, invent
  ORDER BY p.created_at DESC, p.id COLLATE "C" DESC`, args...)
 }
 
-// ComputeServiceComponentDigests computes content-based SHA-256 component digests for every
-// service in pv (scripts per action, SQL content, rollback SQL content, container manifest content,
-// artifacts, checks, default spec, deploy mode, and template) so both DiffVersions and
-// patch-upgrade planning detect any real content change even when file paths & versions stay identical (B14).
+// 文件摘要来自已核对的版本库记录。版本号独立参与比较，不能代替文件内容。
 func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceComponentDigests {
-	artByID := make(map[string]ArtifactEntry, len(pv.Artifacts))
+	artifacts := make(map[string]string, len(pv.Artifacts))
 	for _, a := range pv.Artifacts {
-		artByID[a.ID] = a
+		artifacts[a.ID] = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
 	}
-	fileByKey := make(map[string]VersionFile, len(pv.Files))
-	for _, vf := range pv.Files {
-		fileByKey[vf.ServiceName+"|"+vf.Kind] = vf
+	files := make(map[[2]string]string, len(pv.Files))
+	for _, f := range pv.Files {
+		files[[2]string{f.ServiceName, f.Kind}] = f.SHA256
 	}
-	scriptsBySvc := make(map[string][]string)
+	scripts := make(map[string][]string)
 	for _, sc := range pv.Scripts {
-		scriptsBySvc[sc.Service] = append(scriptsBySvc[sc.Service], scriptDefinition(sc))
-	}
-	hashStr := func(s string) string {
-		sum := sha256.Sum256([]byte(s))
-		return hex.EncodeToString(sum[:])
+		scripts[sc.Service] = append(scripts[sc.Service], scriptDefinition(sc))
 	}
 
+	// 所有输入都由字符串、整数、布尔值、数组与字符串映射组成。
+	// JSON 保留字段边界并按键排序，规格值中的换行也属于值本身。
+	digest := func(v any) string {
+		data, _ := json.Marshal(v)
+		sum := sha256.Sum256(data)
+		return hex.EncodeToString(sum[:])
+	}
 	out := make(map[string]ServiceComponentDigests, len(pv.Services))
 	for _, sv := range pv.Services {
 		d := ServiceComponentDigests{
 			DeployMode: strings.TrimSpace(sv.DeployMode), SQLVersion: sv.SQLVersion,
+			SQLDigest:               files[[2]string{sv.Name, "sql"}],
+			SQLRollbackDigest:       files[[2]string{sv.Name, "sql_rollback"}],
+			ContainerManifestDigest: files[[2]string{sv.Name, "container_manifest"}],
 		}
-		// Template digest (templateRef + templateDoc)
-		tplDoc := strings.TrimSpace(string(sv.TemplateDoc))
-		if tplDoc == "{}" || tplDoc == "null" {
-			tplDoc = ""
+		ref, doc := strings.TrimSpace(sv.TemplateRef), strings.TrimSpace(string(sv.TemplateDoc))
+		if doc == "{}" || doc == "null" {
+			doc = ""
 		}
-		if strings.TrimSpace(sv.TemplateRef) != "" || tplDoc != "" {
-			d.TemplateDigest = hashStr(strings.TrimSpace(sv.TemplateRef) + "|" + tplDoc)
+		if ref != "" || doc != "" {
+			d.TemplateDigest = digest([2]string{ref, doc})
 		}
-		// SQL content digest (from delivery_version_files; fallback only when file row absent)
-		if vf, ok := fileByKey[sv.Name+"|sql"]; ok && strings.TrimSpace(vf.SHA256) != "" {
-			d.SQLDigest = strings.ToLower(strings.TrimSpace(vf.SHA256))
-		} else if strings.TrimSpace(sv.SQLFile) != "" || strings.TrimSpace(sv.SQLVersion) != "" {
-			d.SQLDigest = hashStr(strings.TrimSpace(sv.SQLFile) + "|" + strings.TrimSpace(sv.SQLVersion))
-		}
-		// SQL rollback content digest
-		if vf, ok := fileByKey[sv.Name+"|sql_rollback"]; ok && strings.TrimSpace(vf.SHA256) != "" {
-			d.SQLRollbackDigest = strings.ToLower(strings.TrimSpace(vf.SHA256))
-		} else if strings.TrimSpace(sv.SQLRollbackFile) != "" {
-			d.SQLRollbackDigest = hashStr(strings.TrimSpace(sv.SQLRollbackFile))
-		}
-		// Container manifest content digest
-		if vf, ok := fileByKey[sv.Name+"|container_manifest"]; ok && strings.TrimSpace(vf.SHA256) != "" {
-			d.ContainerManifestDigest = strings.ToLower(strings.TrimSpace(vf.SHA256))
-		} else if cm := strings.TrimSpace(sv.ContainerManifest); cm != "" {
-			d.ContainerManifestDigest = hashStr(cm)
-		}
-		// Artifacts digest
 		if len(sv.ArtifactRefs) > 0 {
-			refs := append([]string(nil), sv.ArtifactRefs...)
-			sort.Strings(refs)
-			var b strings.Builder
-			for _, ref := range refs {
-				a := artByID[ref]
-				b.WriteString(ref)
-				b.WriteByte(':')
-				b.WriteString(strings.ToLower(strings.TrimSpace(a.ChecksumSHA256)))
-				b.WriteByte('\n')
+			refs := slices.Clone(sv.ArtifactRefs)
+			slices.Sort(refs)
+			pairs := make([][2]string, len(refs))
+			for i, id := range refs {
+				pairs[i] = [2]string{id, artifacts[id]}
 			}
-			d.ArtifactsDigest = hashStr(b.String())
+			d.ArtifactsDigest = digest(pairs)
 		}
-		// Scripts digest (per action)
-		if scs := scriptsBySvc[sv.Name]; len(scs) > 0 {
-			slices.Sort(scs)
-			d.ScriptsDigest = hashStr(strings.Join(scs, "\n"))
+		if defs := scripts[sv.Name]; len(defs) > 0 {
+			slices.Sort(defs)
+			d.ScriptsDigest = digest(defs)
 		}
-		// Checks digest
 		if len(sv.Checks) > 0 {
-			if raw, err := json.Marshal(sv.Checks); err == nil {
-				d.ChecksDigest = hashStr(string(raw))
-			}
+			d.ChecksDigest = digest(sv.Checks)
 		}
-		// DefaultSpec digest
 		if len(sv.DefaultSpec) > 0 {
-			var b strings.Builder
-			for _, k := range slices.Sorted(maps.Keys(sv.DefaultSpec)) {
-				b.WriteString(k)
-				b.WriteByte('=')
-				b.WriteString(sv.DefaultSpec[k])
-				b.WriteByte('\n')
-			}
-			d.DefaultSpecDigest = hashStr(b.String())
+			d.DefaultSpecDigest = digest(sv.DefaultSpec)
 		}
-		// Combined deterministic service digest covering all components
-		h := sha256.New()
-		for _, part := range []string{
-			"mode:" + d.DeployMode,
-			"tpl:" + d.TemplateDigest,
-			"sql:" + d.SQLDigest,
-			"sqlrb:" + d.SQLRollbackDigest,
-			"k8s:" + d.ContainerManifestDigest,
-			"art:" + d.ArtifactsDigest,
-			"script:" + d.ScriptsDigest,
-			"checks:" + d.ChecksDigest,
-			"spec:" + d.DefaultSpecDigest,
-		} {
-			_, _ = h.Write([]byte(part + "\n"))
-		}
-		d.Combined = hex.EncodeToString(h.Sum(nil))
+		d.Combined = digest(d)
 		out[sv.Name] = d
 	}
 	return out
