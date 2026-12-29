@@ -87,8 +87,9 @@ func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	type series struct {
-		Calls, ClientErrors, ServerErrors, Errors int
-		AverageMs, MaxMs                          float64
+		Calls, ClientErrors, ServerErrors int
+		Errors                            *int
+		AverageMs, MaxMs                  float64
 	}
 	var result struct {
 		Routes, Timeline []series
@@ -103,8 +104,8 @@ func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
 			t.Fatalf("inconsistent aggregates %+v", v)
 		}
 	}
-	if result.Timeline[0].Errors != 2 {
-		t.Fatal("legacy server errors changed")
+	if result.Timeline[0].Errors != nil || result.Routes[0].Errors != nil {
+		t.Fatal("服务端错误只由 serverErrors 表示")
 	}
 }
 
@@ -130,6 +131,9 @@ func TestNodeOnlineSamplePostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*) FROM observe_node_minute_stats WHERE environment_id=$1 AND
  (online<>1 OR nodes<>3 OR minute<now()-interval '2 minutes')`, env).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("sample mismatch %d %v", n, err)
+	}
+	if _, err := h.DB.Exec("INSERT INTO observe_node_minute_stats VALUES($1,now()-interval '3 hours',0,0)", env); err != nil {
+		t.Fatal(err)
 	}
 	var out struct {
 		NodeTimeline []struct {

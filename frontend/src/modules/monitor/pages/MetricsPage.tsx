@@ -11,13 +11,8 @@ import { useMe, useNavigation, usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
 import { labelOf } from '@/lib/status'
-import {
-  useBusinessMetrics,
-  useCheckMetrics,
-  useTelemetry,
-  type TelemetryRoute,
-  type VersionDistributionItem,
-} from '../api'
+import { useBusinessMetrics, useCheckMetrics, useTelemetry } from '../api'
+import type { TelemetryRoute, VersionDistributionItem } from '@/api/schema'
 import { CheckMetrics } from './CheckMetrics'
 import { checkSeries, hourly, jobRates, jobTrend } from '../series'
 import { formatMetricRoute } from '@/lib/format/routeName'

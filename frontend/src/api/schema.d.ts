@@ -596,6 +596,70 @@ export interface CheckMember {
   memberId: string;
 }
 
+export interface CheckMetricPoint {
+  failed: number;
+  hour: string;
+  passed: number;
+  runs: number;
+  timedOut: number;
+}
+
+export interface CheckMetricSummary {
+  averageMs: number;
+  checkId: string;
+  checkName: string;
+  failed: number;
+  maxDurationMs: number;
+  passRate: number;
+  passed: number;
+  runs: number;
+  timedOut: number;
+}
+
+export interface CheckMetricsReport {
+  checks: CheckMetricSummary[];
+  hours: number;
+  timeline: CheckMetricPoint[];
+}
+
+export interface CheckResult {
+  attempt: number;
+  checkId?: string;
+  checkName: string;
+  checkType: string;
+  checkedAt: string;
+  detail?: Record<string, unknown>;
+  durationMs: number;
+  executor: string;
+  id?: number;
+  message: string;
+  runId?: string;
+  statusCode?: number;
+  targetHost?: string;
+  verdict: string;
+}
+
+export interface CheckRun {
+  checkId?: string;
+  envId: string;
+  finishedAt?: string;
+  id: string;
+  passRate: number;
+  passedItems: number;
+  results?: CheckResult[];
+  startedAt: string;
+  startedBy?: string;
+  status: string;
+  summary: string;
+  totalItems: number;
+  triggerRef?: string;
+  triggerType: string;
+}
+
+export interface CheckRunList {
+  items: CheckRun[];
+}
+
 export interface CheckSpec {
   execution: string;
   expectedCode?: number;
@@ -1964,10 +2028,23 @@ export interface IncidentActionView {
   state: "acknowledged" | "closed";
 }
 
+export interface IncidentDetail {
+  history: IncidentHistoryItem[];
+  incident: IncidentSummary;
+}
+
+export interface IncidentHistoryItem {
+  action: string;
+  actor: string;
+  at: string;
+  reason: string;
+  revision: number;
+}
+
 export interface IncidentSummary {
   firstSeen: string;
   handler?: string | null;
-  id: string;
+  id: number;
   kind: string;
   lastSeen: string;
   name: string;
@@ -2474,6 +2551,12 @@ export interface NodeManagedFileView {
   artifactBytes?: number;
   configurationBytes?: number;
   status: "present" | "absent" | "unavailable";
+}
+
+export interface NodeOnlinePoint {
+  hour: string;
+  onlineRate: number;
+  samples: number;
 }
 
 export interface NodeProvisionRequest {
@@ -4161,6 +4244,31 @@ export interface Target {
   targetKey: string;
   targetKind: string;
   updatedAt: string;
+}
+
+export interface TelemetryPoint {
+  averageMs: number;
+  calls: number;
+  clientErrors: number;
+  hour: string;
+  maxMs: number;
+  serverErrors: number;
+}
+
+export interface TelemetryReport {
+  hours: number;
+  nodeTimeline: NodeOnlinePoint[];
+  routes: TelemetryRoute[];
+  timeline: TelemetryPoint[];
+}
+
+export interface TelemetryRoute {
+  averageMs: number;
+  calls: number;
+  clientErrors: number;
+  maxMs: number;
+  route: string;
+  serverErrors: number;
 }
 
 export interface TemplateParam {

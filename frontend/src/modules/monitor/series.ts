@@ -1,7 +1,7 @@
 import { executionTrend, type OverviewDay } from '@/lib/executions/overview'
 import { formatTime } from '@/lib/format'
 import { msg } from '@/i18n'
-import type { CheckReport, TelemetryReport } from './api'
+import type { CheckMetricsReport, TelemetryReport } from '@/api/schema'
 import T from './incidentMessages.json'
 
 const K = msg.monitor.metrics
@@ -57,8 +57,8 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
     series:
       chart === 'latency'
         ? [
-            { name: T.average, data: pts.map((p) => p.averageMs ?? null) },
-            { name: T.peak, data: pts.map((p) => p.maxMs ?? null) },
+            { name: T.average, data: pts.map((p) => p.averageMs) },
+            { name: T.peak, data: pts.map((p) => p.maxMs) },
           ]
         : [
             { name: K.chartCalls, data: pts.map((p) => p.calls) },
@@ -67,19 +67,19 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
               name: K.routeCols.clientErrors,
               color: 'warning-dot',
               lower: true,
-              data: pts.map((p) => p.clientErrors ?? null),
+              data: pts.map((p) => p.clientErrors),
             },
             {
               name: K.routeCols.serverErrors,
               color: 'destructive',
               lower: true,
-              data: pts.map((p) => p.serverErrors ?? p.errors),
+              data: pts.map((p) => p.serverErrors),
             },
           ],
   }
 }
 
-export function checkSeries(report: CheckReport | undefined, zone: string) {
+export function checkSeries(report: CheckMetricsReport | undefined, zone: string) {
   const points = report?.timeline ?? []
   return {
     x: points.map((p) => formatTime(p.hour, zone)),

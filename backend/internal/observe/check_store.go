@@ -150,30 +150,17 @@ func scanCheckDefinition(scanner interface{ Scan(...any) error }) (CheckDefiniti
 	return def, err
 }
 
-// RunPlatformCheck executes one stored platform-side check definition, persists the run and
-// per-attempt results, updates consecutive failure count, and opens/resolves ops_incidents.
-func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, actor string) (CheckRun, error) {
-	def, err := s.GetCheck(ctx, project, checkID)
-	if err != nil {
-		return CheckRun{}, err
+// 手动和周期检查使用选定的同一份定义，避免执行前重新读取到另一种执行器。
+func (s *Service) platformRun(ctx context.Context, def CheckDefinition, actor, trigger, ref string) CheckRun {
+	runner := s.runner()
+	started := runner.now()
+	eval, results := runner.Execute(ctx, def)
+	finished := runner.now()
+	return CheckRun{
+		EnvID: def.EnvID, CheckID: def.ID, TriggerType: trigger, TriggerRef: ref,
+		Status: eval.Verdict, TotalItems: eval.TotalItems, PassedItems: eval.PassedItems, PassRate: eval.PassRate,
+		Summary: eval.Summary, StartedBy: actor, StartedAt: started, FinishedAt: &finished, Results: results,
 	}
-	started := s.runner().now()
-	eval, results := s.runner().Execute(ctx, def)
-	finished := s.runner().now()
-	return s.RecordCheckRun(ctx, CheckRun{
-		EnvID:       project,
-		CheckID:     def.ID,
-		TriggerType: TriggerManual,
-		Status:      eval.Verdict,
-		TotalItems:  eval.TotalItems,
-		PassedItems: eval.PassedItems,
-		PassRate:    eval.PassRate,
-		Summary:     eval.Summary,
-		StartedBy:   actor,
-		StartedAt:   started,
-		FinishedAt:  &finished,
-		Results:     results,
-	}, def)
 }
 
 // RecordCheckRun persists a completed check run and its item results, updating
@@ -288,10 +275,10 @@ func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 		Request: CheckDefinition{}, Response: CheckDefinition{},
 	}, s.handleSaveCheck)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "删除服务检查"}, s.handleDeleteCheck)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "手动执行服务检查", Request: ObserveCheckRunRequest{}}, s.handleRunCheck)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录列表"}, s.handleListCheckRuns)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录详情"}, s.handleGetCheckRun)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行指标汇总"}, s.handleReadCheckMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "手动执行服务检查", Request: ObserveCheckRunRequest{}, Response: CheckRun{}}, s.handleRunCheck)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录列表", Response: CheckRunList{}}, s.handleListCheckRuns)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录详情", Response: CheckRun{}}, s.handleGetCheckRun)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行指标汇总", Response: CheckMetricsReport{}}, s.handleReadCheckMetrics)
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
@@ -457,7 +444,7 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, run)
 		return
 	}
-	run, err := s.RunPlatformCheck(r.Context(), project, checkID, actor.ID)
+	run, err := s.RecordCheckRun(r.Context(), s.platformRun(r.Context(), def, actor.ID, TriggerManual, ""), def)
 	if err != nil {
 		writeCheckErr(w, err)
 		return
@@ -486,7 +473,7 @@ func (s *Service) handleListCheckRuns(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": runs})
+	httpx.WriteJSON(w, 200, CheckRunList{Items: runs})
 }
 
 func (s *Service) handleGetCheckRun(w http.ResponseWriter, r *http.Request) {

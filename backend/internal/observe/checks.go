@@ -98,7 +98,11 @@ type CheckDefinition struct {
 	UpdatedAt            time.Time   `json:"updatedAt" label:"更新时间"`
 }
 
-// CheckRun records one execution of a single check or a multi-check batch.
+type CheckRunList struct {
+	Items []CheckRun `json:"items" required:"true"`
+}
+
+// CheckRun 记录一次服务检查。明细按目标和尝试保留回执。
 type CheckRun struct {
 	ID          string        `json:"id"`
 	EnvID       string        `json:"envId"`

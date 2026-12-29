@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import type { CheckDefinition, Incident, TelemetryReport } from '../api'
+import type { CheckDefinition, Incident } from '../api'
+import type { TelemetryReport } from '@/api/schema'
 import { checkRequest, initialCheck } from '../checks/definition'
 import { episodeDuration, incidentHref } from '../incidentSource'
 import { incidentName } from '@/lib/overview/incidentName'
@@ -101,7 +102,6 @@ it('小时按现场时区，区分两类错误和耗时，零在线不同于无�
       {
         hour,
         calls: 11,
-        errors: 3,
         clientErrors: 2,
         serverErrors: 3,
         averageMs: 4,

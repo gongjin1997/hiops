@@ -37,8 +37,8 @@ type CheckMetricPoint struct {
 // CheckMetricsReport is returned by GET /api/v1/environments/{environment}/check-metrics.
 type CheckMetricsReport struct {
 	Hours    int                  `json:"hours"`
-	Checks   []CheckMetricSummary `json:"checks"`
-	Timeline []CheckMetricPoint   `json:"timeline"`
+	Checks   []CheckMetricSummary `json:"checks" required:"true"`
+	Timeline []CheckMetricPoint   `json:"timeline" required:"true"`
 }
 
 // 每次运行只计一次最终判定。保留各次尝试的总耗时和最长耗时。
