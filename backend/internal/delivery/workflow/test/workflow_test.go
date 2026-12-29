@@ -1468,7 +1468,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		}
 		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  VALUES($1,$2,$1,'d4-prod','deploy','running',$3)`, projID, envID, run.ID)
-		bindReceiptSnapshot(t, h.DB, projID)
+		h.BindReceiptSnapshot(projID)
 		for _, it := range items {
 			planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,target_kind,action,tier,execution_id,execution_step_id,execution_status)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'pending')`,

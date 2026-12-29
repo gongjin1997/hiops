@@ -220,7 +220,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('stage','r','artsvc:svc:svc:install:two:bundle','sendArtifact','failed');
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t3','r','stage','host','host:other','failed')`)
 	check("running", 0)
-	bindReceiptSnapshot(t, h.DB, "p")
+	h.BindReceiptSnapshot("p")
 	planExec(t, h.DB, `UPDATE exec_targets SET status='succeeded' WHERE id='t2'`)
 	check("succeeded", 1)
 	// A poll that beats the callback must retain the SQL summary and
