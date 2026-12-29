@@ -74,6 +74,9 @@ func TestVersionLibraryPagesPostgres(t *testing.T) {
 	env := n06List(h.EnvID)
 	execFilesFixture(t, h.DB, "UPDATE delivery_product_versions SET disabled_at=now() WHERE id='v-001'")
 	for _, base := range []string{env, n06System} {
+		for _, query := range []string{"pageSize=1", "before=other", "limit=0", "limit=201", "limit=abc", "product=p&product=p"} {
+			c.get(t, base+"?"+query, 400, nil)
+		}
 		var first, tail, search version.ProductVersionList
 		path := base + "?limit=200&product=sample"
 		c.get(t, path, 200, &first)
@@ -217,6 +220,7 @@ func TestVersionCandidatesQueryPostgres(t *testing.T) {
 	}
 	raw["id"] = "other"
 	for _, tc := range []struct{ query, field string }{
+		{"before=old", "query"}, {"pageSize=1", "query"}, {"product=other", "query"},
 		{"limit=201", "limit"}, {"limit=-1", "limit"}, {"limit=0", "limit"}, {"limit=1&limit=2", "limit"}, {"limit=x", "limit"},
 		{"cursor=!!!", "cursor"}, {"cursor=" + cursor + "&cursor=a", "cursor"}, {"cursor=" + httpx.EncodeCursor(raw), "cursor"},
 		{"q=a&q=b", "q"}, {"q=%00", "q"}, {"q=%FF", "q"}, {"q=%zz", "q"},

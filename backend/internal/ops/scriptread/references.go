@@ -29,11 +29,7 @@ type ScriptTemplateReferences struct {
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "script_template_references", Operations: map[string]openapi.OperationOverride{
 		"GET " + referencesPath: {Description: "逐页核验运维记录和部署模板读权。只列按脚本编号的直接引用。",
-			QueryParameters: []map[string]any{
-				{"name": "q", "in": "query", "description": "按模板编号或该版名称字面检索", "schema": map[string]any{"type": "string"}},
-				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-				{"name": "cursor", "in": "query", "description": "同一主体、环境、脚本和查询的续页游标", "schema": map[string]any{"type": "string"}},
-			}},
+			QueryParameters: openapi.CandidateParameters("按模板编号或该版名称字面检索", httpx.DefaultPageSize)},
 	}})
 }
 

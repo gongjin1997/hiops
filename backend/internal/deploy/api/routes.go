@@ -50,9 +50,12 @@ func init() {
 			"POST /environments/{environment}/deploy/stacks":                       {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
 			"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {RequestSchema: "DeployStackActionRequest", RequestBodyOptional: true},
 			"GET " + sqlfiles.KittingRoute:                                         sqlfiles.KittingOperation(),
-			"GET " + sqlfiles.Route:                                                sqlFileOperation(),
-			"GET /environments/{environment}/deploy/templates":                     listpage.Operation("按模板名或当前版本搜索"),
-			"GET /environments/{environment}/deploy/run-groups":                    listpage.Operation("按运行组名搜索"),
+			"GET " + sqlfiles.Route: {
+				Description:     "需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列原生交付库的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。",
+				QueryParameters: openapi.CandidateParameters("按相对路径搜索，字面匹配", httpx.DefaultPageSize),
+			},
+			"GET /environments/{environment}/deploy/templates":  listpage.Operation("按模板名或当前版本搜索"),
+			"GET /environments/{environment}/deploy/run-groups": listpage.Operation("按运行组名搜索"),
 			"GET /environments/{environment}/deploy/stacks": {Description: "按创建倒序分页，status 是执行状态。", QueryParameters: []map[string]any{
 				{"name": "q", "in": "query", "description": "按名称或服务查找，按字面匹配", "schema": map[string]any{"type": "string"}},
 				{"name": "kind", "in": "query", "description": "来源", "schema": map[string]any{"type": "string", "enum": []string{"run-group", "template"}}},

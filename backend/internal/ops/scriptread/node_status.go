@@ -35,11 +35,7 @@ type ScriptNodeStatusPage struct {
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "script_node_status", Operations: map[string]openapi.OperationOverride{
 		"GET " + nodeStatusPath: {Description: "需同时具备运维记录与节点读权。只表示节点最后一次确认是否包含当前摘要，不代表在线、可执行或已主动同步。",
-			QueryParameters: []map[string]any{
-				{"name": "q", "in": "query", "description": "按节点编号或名称字面检索", "schema": map[string]any{"type": "string"}},
-				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-				{"name": "cursor", "in": "query", "description": "同一主体、环境、应用、脚本和检索条件的续页游标", "schema": map[string]any{"type": "string"}},
-			}},
+			QueryParameters: openapi.CandidateParameters("按节点编号或名称字面检索", httpx.DefaultPageSize)},
 	}})
 }
 

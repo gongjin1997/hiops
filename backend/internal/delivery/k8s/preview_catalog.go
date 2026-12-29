@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 	"unicode"
@@ -23,12 +22,9 @@ const previewRoot = "/environments/{environment}/k8s/manifests/{service}/preview
 func previewCatalogOperation(search string) openapi.OperationOverride {
 	return openapi.OperationOverride{
 		Description: "仅允许本环境实际成员，另需 delivery.project:read 和 delivery.param:read。每页按已存修订重新核验，仅返回选择元数据。",
-		QueryParameters: []map[string]any{
+		QueryParameters: append([]map[string]any{
 			{"name": "revisionId", "in": "query", "required": true, "description": "当前服务已保存且已采用或已被替代的修订编号", "schema": map[string]any{"type": "string", "minLength": 1}},
-			{"name": "q", "in": "query", "description": search, "schema": map[string]any{"type": "string"}},
-			{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-			{"name": "cursor", "in": "query", "description": "相同身份和查询条件下上一页的游标", "schema": map[string]any{"type": "string"}},
-		},
+		}, openapi.CandidateParameters(search, httpx.DefaultPageSize)...),
 	}
 }
 
@@ -66,42 +62,24 @@ func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor
 		previewBadQuery(w, "service")
 		return q, false
 	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		previewBadQuery(w, "q")
-		return q, false
-	}
+	filters := []string{"revisionId"}
 	if route == previewSnapshotsPath {
-		q.version = values.Get("versionId")
-		if len(values["versionId"]) != 1 || !catalogText(q.version) || q.version == "." || q.version == ".." || strings.Contains(q.version, "/") {
-			previewBadQuery(w, "versionId")
-			return q, false
-		}
-		delete(values, "versionId")
+		filters = append(filters, "versionId")
 	}
-	for field, v := range values {
-		switch field {
-		case "revisionId", "q", "limit", "cursor":
-			if len(v) != 1 {
-				previewBadQuery(w, field)
-				return q, false
-			}
-		default:
-			previewBadQuery(w, "query")
-			return q, false
-		}
-	}
-	q.revision = values.Get("revisionId")
-	if !catalogText(q.revision) {
-		previewBadQuery(w, "revisionId")
-		return q, false
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	pg, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize, filters...)
 	if !ok {
 		return q, false
 	}
-	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
-		previewBadQuery(w, "q")
+	if route == previewSnapshotsPath {
+		q.version = pg.Filters["versionId"]
+		if !catalogText(q.version) || q.version == "." || q.version == ".." || strings.Contains(q.version, "/") {
+			previewBadQuery(w, "versionId")
+			return q, false
+		}
+	}
+	q.revision = pg.Filters["revisionId"]
+	if !catalogText(q.revision) {
+		previewBadQuery(w, "revisionId")
 		return q, false
 	}
 	q.search, q.limit = pg.Query, pg.Limit
@@ -110,9 +88,9 @@ func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor
 		scope = append(scope, q.version)
 	}
 	q.binding = store.TokenDigest(strings.Join(scope, "\x00"))
-	if raw := values.Get("cursor"); raw != "" {
+	if raw := pg.Cursor; raw != "" {
 		var c previewCursor
-		if len(raw) > 32768 || httpx.DecodeCursor(raw, &c) != nil || !catalogText(c.ID) || q.cursor(c.At, c.ID) != raw {
+		if httpx.DecodeCursor(raw, &c) != nil || !catalogText(c.ID) || q.cursor(c.At, c.ID) != raw {
 			previewBadQuery(w, "cursor")
 			return q, false
 		}

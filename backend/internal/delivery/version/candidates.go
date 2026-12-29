@@ -5,11 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -64,41 +61,22 @@ func (s *Service) handleVersionCandidates(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) writeVersionPage(w http.ResponseWriter, r *http.Request, actor httpx.Actor, candidates bool) {
-	bad := func(field string) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "产品版本查询参数无效", map[string]any{"field": field})
+	size := httpx.DefaultPageSize
+	var filters []string
+	if !candidates {
+		size, filters = versionPageSize, []string{"product"}
 	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		bad("q")
+	pg, ok := httpx.ReadCandidateParams(w, r, size, filters...)
+	if !ok {
 		return
 	}
-	for _, k := range []string{"q", "product", "cursor", "limit"} {
-		v := values.Get(k)
-		if len(values[k]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			bad(k)
-			return
-		}
-	}
-	q := versionQuery{env: r.PathValue("environment"), actor: actor.ID, text: strings.TrimSpace(values.Get("q")), candidates: candidates}
-	if candidates {
-		params, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-		if !ok {
-			return
-		}
-		q.limit = params.Limit
-	} else {
-		q.product = strings.TrimSpace(values.Get("product"))
-		q.limit, err = strconv.Atoi(strings.TrimSpace(values.Get("limit")))
-		if err != nil || q.limit <= 0 {
-			q.limit = 50
-		}
-		q.limit = min(q.limit, httpx.MaxPageSize)
-	}
+	q := versionQuery{env: r.PathValue("environment"), actor: actor.ID, product: strings.TrimSpace(pg.Filters["product"]),
+		text: pg.Query, candidates: candidates, limit: pg.Limit}
 	// Bind the seek position to this view. It never grants access to inventory.
 	q.scope = strings.Join([]string{r.URL.Path, actor.SubjectType, q.actor, q.env, q.product, q.text}, "\x00")
-	if raw := values.Get("cursor"); raw != "" {
-		if len(raw) > 32768 || httpx.DecodeCursor(raw, &q.after) != nil || q.after.At == nil || !validVersionID(q.after.ID) || q.cursor(q.after.ID, *q.after.At) != raw {
-			bad("cursor")
+	if raw := pg.Cursor; raw != "" {
+		if httpx.DecodeCursor(raw, &q.after) != nil || q.after.At == nil || !validVersionID(q.after.ID) || q.cursor(q.after.ID, *q.after.At) != raw {
+			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "产品版本翻页游标无效", map[string]any{"field": "cursor"})
 			return
 		}
 	}

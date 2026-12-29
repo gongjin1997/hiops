@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -50,28 +49,12 @@ func readQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor, path s
 		strings.ContainsAny(q.script, "/\\") || strings.IndexFunc(q.script, unicode.IsControl) >= 0 || utf8.RuneCountInString(q.script) > 128) {
 		return bad("scriptId", "脚本编号无效")
 	}
-	const invalidQuery = "脚本查询参数无效"
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return bad("q", invalidQuery)
-	}
-	for k, v := range values {
-		if k != "q" && k != "limit" && k != "cursor" {
-			if path == scriptCandidatesPath {
-				return bad("q", invalidQuery)
-			}
-			return bad("query", invalidQuery)
-		}
-		if len(v) != 1 || !utf8.ValidString(v[0]) || strings.ContainsRune(v[0], 0) {
-			return bad(k, invalidQuery)
-		}
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	pg, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize)
 	if !ok {
 		return q, false
 	}
 	q.search, q.limit = pg.Query, pg.Limit
-	raw := values.Get("cursor")
+	raw := pg.Cursor
 	if path == scriptCandidatesPath {
 		if utf8.RuneCountInString(q.search) > maxScriptQueryRunes {
 			return bad("q", "搜索关键词过长")
@@ -84,7 +67,7 @@ func readQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor, path s
 	q.binding = store.TokenDigest(strings.Join([]string{path, actor.SubjectType, actor.ID, q.env, q.script, q.search}, "\x00"))
 	if raw != "" {
 		c := &q.after
-		if len(raw) > 32768 || httpx.DecodeCursor(raw, c) != nil || strings.TrimSpace(c.ID) == "" || strings.ContainsRune(c.ID+c.Version, 0) ||
+		if httpx.DecodeCursor(raw, c) != nil || strings.TrimSpace(c.ID) == "" || strings.ContainsRune(c.ID+c.Version, 0) ||
 			(c.Version != "") != (path == referencesPath) || len(c.Registration) != 64 || q.cursor(c.ID, c.Version, c.Registration) != raw {
 			return bad("cursor", "翻页游标无效")
 		}

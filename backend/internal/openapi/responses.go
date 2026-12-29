@@ -78,11 +78,11 @@ func RequestKey(required bool) map[string]any {
 }
 
 // CandidateParameters 与 httpx.ReadCandidateParams 共用分页范围。
-func CandidateParameters(search string) []map[string]any {
+func CandidateParameters(search string, defaultLimit int) []map[string]any {
 	return []map[string]any{
 		StringParameter("query", "q", search, false),
-		{"name": "limit", "in": "query", "required": false, "description": "单页条数（默认 20，最大 200）",
-			"schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-		StringParameter("query", "cursor", "上一页返回的稳定翻页游标", false),
+		{"name": "limit", "in": "query", "required": false, "description": "单页条数",
+			"schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": defaultLimit}},
+		StringParameter("query", "cursor", "相同身份和查询条件下上一页返回的游标", false),
 	}
 }

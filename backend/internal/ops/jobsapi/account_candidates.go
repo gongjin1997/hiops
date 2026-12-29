@@ -56,7 +56,7 @@ func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Req
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	envID := r.PathValue("environment")
-	pg, ok := httpx.ReadCandidateParams(w, r)
+	pg, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize)
 	if !ok {
 		return
 	}

@@ -17,7 +17,6 @@ import (
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
-	"hiops/internal/openapi"
 )
 
 // Read only names. Both the deployment group and stack use one environment
@@ -44,12 +43,6 @@ func checkDatabaseStep(fields *httpx.FieldErrors, path, label string, raw json.R
 	if dbconn.ValidName(script.ConnectionRef) && !names[script.ConnectionRef] {
 		fields.Add(path+".connectionRef", fmt.Sprintf("%s 的数据库连接「%s」未在本环境登记，请前往环境管理登记或重新选择", label, script.ConnectionRef))
 	}
-}
-
-func sqlFileOperation() openapi.OperationOverride {
-	op := fileCandidateOperation("需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列原生交付库的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。")
-	op.QueryParameters[0]["description"] = "按相对路径搜索，字面匹配"
-	return op
 }
 
 func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request) {

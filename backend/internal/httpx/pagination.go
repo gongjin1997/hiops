@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -126,10 +127,11 @@ func ReadCursorParams(w http.ResponseWriter, r *http.Request, defaultLimit, maxL
 type CandidateParams struct {
 	Query, Cursor string
 	Limit         int
+	Filters       map[string]string
 }
 
-// ReadCandidateParams 只接受 q、limit 和 cursor。业务接口自行核对游标的范围和排序位置。
-func ReadCandidateParams(w http.ResponseWriter, r *http.Request) (CandidateParams, bool) {
+// ReadCandidateParams 读取 q、limit、cursor 和接口明确声明的单值筛选项。筛选项保持原值，由业务接口校验。
+func ReadCandidateParams(w http.ResponseWriter, r *http.Request, defaultLimit int, filters ...string) (CandidateParams, bool) {
 	bad := func(field string) (CandidateParams, bool) {
 		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "候选查询参数无效", map[string]any{"field": field})
 		return CandidateParams{}, false
@@ -138,15 +140,23 @@ func ReadCandidateParams(w http.ResponseWriter, r *http.Request) (CandidateParam
 	if err != nil {
 		return bad("q")
 	}
+	var out CandidateParams
+	if len(filters) > 0 {
+		out.Filters = make(map[string]string, len(filters))
+	}
 	for key, v := range values {
-		if key != "q" && key != "limit" && key != "cursor" {
+		extra := slices.Contains(filters, key)
+		if !extra && key != "q" && key != "limit" && key != "cursor" {
 			return bad("query")
 		}
 		if len(v) != 1 || !utf8.ValidString(v[0]) || strings.ContainsRune(v[0], 0) {
 			return bad(key)
 		}
+		if extra {
+			out.Filters[key] = v[0]
+		}
 	}
-	limit, ok := cursorLimit(w, values.Get("limit"), DefaultPageSize, MaxPageSize)
+	limit, ok := cursorLimit(w, values.Get("limit"), defaultLimit, MaxPageSize)
 	if !ok {
 		return CandidateParams{}, false
 	}
@@ -154,7 +164,8 @@ func ReadCandidateParams(w http.ResponseWriter, r *http.Request) (CandidateParam
 	if len(cur) > 32768 {
 		return bad("cursor")
 	}
-	return CandidateParams{Query: strings.TrimSpace(values.Get("q")), Limit: limit, Cursor: cur}, true
+	out.Query, out.Limit, out.Cursor = strings.TrimSpace(values.Get("q")), limit, cur
+	return out, true
 }
 
 // EncodeCursor serializes an arbitrary structured cursor payload into an opaque URL-safe token.

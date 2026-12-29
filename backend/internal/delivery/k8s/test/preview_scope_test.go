@@ -75,7 +75,8 @@ func TestPreviewVersionsValidationPostgres(t *testing.T) {
 		{"revisionId=rev-old&q=%FF", "q"}, {"revisionId=rev-old&q=%00", "q"}, {"revisionId=rev-old&q=x&q=y", "q"},
 		{"revisionId=rev-old&cursor=bad", "cursor"}, {"revisionId=rev-now&cursor=" + c, "cursor"}, {"revisionId=rev-old&q=query&cursor=" + c, "cursor"},
 		{"revisionId=rev-old&cursor=" + c + "&cursor=" + c, "cursor"}, {"revisionId=rev-old&cursor=" + httpx.EncodeCursor(forged), "cursor"},
-		{"revisionId=rev-old&product=other", "query"},
+		{"revisionId=rev-old&product=other", "query"}, {"revisionId=rev-old&versionId=wrong", "query"},
+		{"revisionId=rev-old&before=old", "query"}, {"revisionId=rev-old&pageSize=20", "query"},
 	} {
 		got := catalogGET(t, h, base+"?"+tc.query, 400, nil)
 		if !bytes.Contains(got, []byte(`"field":"`+tc.field+`"`)) {

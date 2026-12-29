@@ -16,28 +16,19 @@ import (
 	"hiops/internal/store"
 )
 
-func versionListQueryParams(candidates bool) []map[string]any {
-	size := 50
-	if candidates {
-		size = httpx.DefaultPageSize
-	}
-	params := []map[string]any{
-		{"name": "q", "in": "query", "description": "产品编码、版本号或名称的字面子串，忽略大小写", "schema": map[string]any{"type": "string"}},
-		{"name": "limit", "in": "query", "description": "每页版本数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": size}},
-		{"name": "cursor", "in": "query", "description": "同主体、环境及查询条件的上一页游标", "schema": map[string]any{"type": "string"}},
-	}
-	if !candidates {
-		params = append(params, map[string]any{"name": "product", "in": "query", "description": "按产品编码精确筛选", "schema": map[string]any{"type": "string"}})
-	}
-	return params
-}
+const (
+	versionPageSize = 50
+	versionSearch   = "产品编码、版本号或名称的字面子串，忽略大小写"
+)
 
 func init() {
+	library := append(openapi.CandidateParameters(versionSearch, versionPageSize),
+		openapi.StringParameter("query", "product", "按产品编码精确筛选", false))
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "product_version",
 		Operations: map[string]openapi.OperationOverride{
 			"GET /system/product-versions": {
-				QueryParameters: versionListQueryParams(false),
+				QueryParameters: library,
 			},
 			"POST /system/product-versions/import": {
 				Summary:       "引入平台级产品版本（清单第 2 版：校验摘要/签名/依赖与流式搬运）",
@@ -64,19 +55,15 @@ func init() {
 			},
 			"GET /environments/{environment}/product-versions": {
 				Description:     "仅按当前环境可见的现网台账和在途执行补充 deployment。没有确切证据时省略相应字段，不表示未部署。",
-				QueryParameters: versionListQueryParams(false),
+				QueryParameters: library,
 			},
 			"GET " + candidatePath: {
 				Description:     "按产品编码、版本号或名称检索本环境可见的就绪版本。按创建时间和编号降序，末页省略 nextCursor。",
-				QueryParameters: versionListQueryParams(true),
+				QueryParameters: openapi.CandidateParameters(versionSearch, httpx.DefaultPageSize),
 			},
 			"GET " + versionFilesPath: {
-				Description: "仅列本环境可见的已就绪版本登记的齐套文件。按相对路径去重、升序翻页，只返回元数据。",
-				QueryParameters: []map[string]any{
-					{"name": "q", "in": "query", "description": "按相对路径搜索，忽略大小写，按普通字符匹配", "schema": map[string]any{"type": "string"}},
-					{"name": "limit", "in": "query", "description": "单页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-					{"name": "cursor", "in": "query", "description": "同一账号、环境、版本和搜索条件下上一页的游标", "schema": map[string]any{"type": "string"}},
-				},
+				Description:     "仅列本环境可见的已就绪版本登记的齐套文件。按相对路径去重、升序翻页，只返回元数据。",
+				QueryParameters: openapi.CandidateParameters("按相对路径搜索，忽略大小写，按普通字符匹配", httpx.DefaultPageSize),
 			},
 		},
 	})

@@ -79,6 +79,7 @@ func TestSQLObjectCandidatesPostgres(t *testing.T) {
 		t.Fatal("literal search")
 	}
 	for _, tc := range []struct{ query, field string }{
+		{"before=old", "query"}, {"pageSize=1", "query"}, {"page=2", "query"}, {"cursor=+", "cursor"},
 		{"limit=0", "limit"}, {"q=a&q=b", "q"}, {"q=%00", "q"}, {"limit=201", "limit"}, {"q=%FF", "q"}, {"cursor=x", "cursor"}, {"cursor=x&cursor=y", "cursor"}, {"q=other&cursor=" + first.NextCursor, "cursor"},
 	} {
 		data := request(t, h, "GET", base(h)+candidates+"?"+tc.query, nil, 400, nil, nil)

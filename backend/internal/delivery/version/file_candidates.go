@@ -52,7 +52,7 @@ func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request)
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有该可用产品版本")
 		return
 	}
-	pg, ok := httpx.ReadCandidateParams(w, r)
+	pg, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize)
 	if !ok {
 		return
 	}

@@ -65,7 +65,7 @@ func init() {
 			"POST /system/environments":                             {SuccessStatus: "201"},
 			"GET /environments/{environment}/applications": {
 				Summary:         "查询本环境应用候选列表",
-				QueryParameters: openapi.CandidateParameters("按标识、名称或说明关键字筛选（不区分大小写）"),
+				QueryParameters: openapi.CandidateParameters("按标识、名称或说明关键字筛选（不区分大小写）", httpx.DefaultPageSize),
 			},
 		},
 	})
@@ -87,7 +87,7 @@ func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 }
 
 func readCandidatePagination(w http.ResponseWriter, r *http.Request, kind, env string, actor httpx.Actor) (httpx.CandidateParams, candidateCursor, bool) {
-	pg, ok := httpx.ReadCandidateParams(w, r)
+	pg, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize)
 	var cur candidateCursor
 	if !ok {
 		return pg, cur, false
@@ -283,7 +283,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 const databasePath = "/environments/{environment}/database-connections"
 
 func init() {
-	params := openapi.CandidateParameters("按连接名称搜索，忽略大小写")
+	params := openapi.CandidateParameters("按连接名称搜索，忽略大小写", httpx.DefaultPageSize)
 	openapi.RegisterFragment(openapi.Fragment{Name: "environment_database_connections", Operations: map[string]openapi.OperationOverride{
 		"GET " + databasePath:                 {QueryParameters: params},
 		"GET " + databasePath + "/candidates": {QueryParameters: params, Description: "候选 id 和 name 均为登记名称，数据库脚本用 config.connectionRef 引用。"},

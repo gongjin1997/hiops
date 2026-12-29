@@ -36,34 +36,14 @@ type ScriptCandidateListResponse struct {
 }
 
 func init() {
+	params := openapi.CandidateParameters("按登记脚本的名称或说明关键字筛选（不区分大小写）", httpx.DefaultPageSize)
+	params[0]["schema"].(map[string]any)["maxLength"] = maxScriptQueryRunes
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "ops_script_candidates_g03",
 		Operations: map[string]openapi.OperationOverride{
 			"GET " + scriptCandidatesPath: {
-				Description: "按服务检查实际解析规则校验本环境检查脚本可选性，仅返回轻量标识、名称、说明与不可选原因，不返回正文与参数规则。",
-				QueryParameters: []map[string]any{
-					{
-						"name":        "q",
-						"in":          "query",
-						"required":    false,
-						"description": "按登记脚本的名称或说明关键字筛选（不区分大小写）",
-						"schema":      map[string]any{"type": "string", "maxLength": maxScriptQueryRunes},
-					},
-					{
-						"name":        "limit",
-						"in":          "query",
-						"required":    false,
-						"description": "单页条数（默认 20，最大 200）",
-						"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize},
-					},
-					{
-						"name":        "cursor",
-						"in":          "query",
-						"required":    false,
-						"description": "上一页返回的稳定翻页游标（绑定环境、主体及检索条件）",
-						"schema":      map[string]any{"type": "string"},
-					},
-				},
+				Description:     "按服务检查实际解析规则校验本环境检查脚本可选性，仅返回轻量标识、名称、说明与不可选原因，不返回正文与参数规则。",
+				QueryParameters: params,
 			},
 		},
 	})
@@ -85,7 +65,7 @@ func scriptCandidateScope(envID string, actor httpx.Actor, q string, disabled bo
 
 func (q *scriptQuery) readCandidateCursor(raw string, actor httpx.Actor) bool {
 	c := &q.candidate
-	return len(raw) <= 32768 && httpx.DecodeCursor(raw, c) == nil && c.Kind == scriptCandidateKind &&
+	return httpx.DecodeCursor(raw, c) == nil && c.Kind == scriptCandidateKind &&
 		c.ID != "" && c.Name != "" && !strings.ContainsRune(c.Name+c.ID, 0) && utf8.ValidString(c.Name) &&
 		c.Scope == scriptCandidateScope(q.env, actor, q.search, c.Disabled, c.Name, c.ID) && httpx.EncodeCursor(c) == raw
 }

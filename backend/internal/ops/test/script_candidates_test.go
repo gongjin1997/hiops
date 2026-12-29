@@ -426,8 +426,8 @@ VALUES ($1,$2,$3,$4,$5,$6,'opsuser','{"token":"SECRET_PARAM_MARKER_9922"}'::json
 		{"limit=0", "limit"},
 		{"limit=201", "limit"},
 		{"q=" + strings.Repeat("x", 513), "q"},
-		{"before=" + url.QueryEscape(p1.NextCursor), "q"},
-		{"pageSize=1", "q"},
+		{"before=" + url.QueryEscape(p1.NextCursor), "query"},
+		{"pageSize=1", "query"},
 		{"cursor=" + url.QueryEscape(p1.NextCursor) + "!", "cursor"},
 		{"cursor=" + url.QueryEscape(pEnvB.NextCursor), "cursor"},      // cross-env
 		{"q=check&cursor=" + url.QueryEscape(p1.NextCursor), "cursor"}, // cross-query

@@ -6,10 +6,8 @@ import (
 	"errors"
 	"hiops/internal/delivery/library"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -36,33 +34,15 @@ type cursor struct {
 
 func (s Source) List(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
-	invalid := func(k string) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "文件查询参数无效", map[string]any{"field": k})
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		invalid("q")
-		return
-	}
-	for _, k := range []string{"q", "limit", "cursor"} {
-		if len(values[k]) > 1 {
-			invalid(k)
-			return
-		}
-	}
-	params, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	params, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize)
 	if !ok {
-		return
-	}
-	if !utf8.ValidString(params.Query) || strings.ContainsRune(params.Query, 0) {
-		invalid("q")
 		return
 	}
 	binding := store.TokenDigest(strings.Join([]string{Route, s.Env, s.Actor, params.Query}, "\x00"))
 	var after cursor
-	if raw := strings.TrimSpace(values.Get("cursor")); raw != "" {
-		if len(raw) > 32768 || httpx.DecodeCursor(raw, &after) != nil || after.Scope != binding || !validKey(after.After) || httpx.EncodeCursor(after) != raw {
-			invalid("cursor")
+	if raw := params.Cursor; raw != "" {
+		if httpx.DecodeCursor(raw, &after) != nil || after.Scope != binding || !validKey(after.After) || httpx.EncodeCursor(after) != raw {
+			httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "文件翻页游标无效", map[string]any{"field": "cursor"})
 			return
 		}
 	}
