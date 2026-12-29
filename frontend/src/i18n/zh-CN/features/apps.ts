@@ -107,8 +107,7 @@ export const apps = {
 
   editor: {
     newTitle: '新建部署模板',
-    readonlyNotice:
-      '该模板归属产品版本，只读不可直接修改；点右侧“另存为”可生成可编辑的环境本地副本。',
+    readonlyNotice: '产品模板只读。点击“另存为”可在当前环境创建可编辑的副本。',
     tabs: { basic: '基础信息', steps: '部署步骤', params: '模板参数', ops: '堆栈运维' },
     name: '模板名称',
     version: '版本号',

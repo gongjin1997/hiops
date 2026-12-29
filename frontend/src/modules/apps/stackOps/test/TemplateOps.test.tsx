@@ -192,6 +192,9 @@ it.each([
   { commands: null },
   { statusChecks: {} },
   { commands: [null] },
+  { commands: [{ commandName: 1, scriptId: 'restart' }] },
+  { statusChecks: [{ name: '检查', checkType: 'other' }] },
+  { statusChecks: [{ name: '检查', checkType: 'http', config: null }] },
 ])('读取的配置不完整或不属于这个版本时禁止编辑 %o', async (bad) => {
   const { answer, writes } = mount(bad)
   await screen.findByText('堆栈运维配置与当前模板版本不符或内容不完整，请重新读取。')
@@ -225,25 +228,40 @@ it('刷新失败时收起运维保存，重新读取后仍保留当前版本的�
   expect(writes()).toEqual([])
 })
 
-it('保存响应丢失配置时不丢弃草稿', async () => {
-  const { writes } = mount({}, config)
-  await screen.findByText(L.addCommand)
-  click(L.addCommand)
-  type(L.commandName, '待核对')
-  click(L.save)
-  await screen.findByText('未能核对保存结果，请重新读取堆栈运维配置。')
-  expect(screen.queryByText(L.saved)).toBeNull()
-  expect(screen.getByDisplayValue('待核对')).toBeTruthy()
-  expect(writes()).toHaveLength(1)
-})
+it.each([{ commands: [] }, { commands: [{ commandName: '别的命令', scriptId: 'restart' }] }])(
+  '保存响应与提交的命令不一致时不丢弃草稿 %o',
+  async ({ commands }) => {
+    const { writes } = mount({}, { ...config, commands })
+    await screen.findByText(L.addCommand)
+    click(L.addCommand)
+    type(L.commandName, '待核对')
+    await choose(L.script, 'restart (shell)')
+    click(L.save)
+    await screen.findByText('未能核对保存结果，请重新读取堆栈运维配置。')
+    expect(screen.queryByText(L.saved)).toBeNull()
+    expect(screen.getByDisplayValue('待核对')).toBeTruthy()
+    expect(writes()).toHaveLength(1)
+  },
+)
 
-it('产品模板没有独立运维配置，不请求或显示本地配置', async () => {
-  const { reads } = mount({}, undefined, ['deploy.template:write'], {
-    ...template,
-    sourceVersionId: 'product-version',
-    readOnly: true,
-  })
-  await screen.findByText('产品模板不单独配置堆栈运维。如需修改，请先另存为本地模板。')
-  expect(reads(path)).toBe(0)
-  expect(screen.queryByText(L.addCommand) ?? screen.queryByText(L.save)).toBeNull()
-})
+it.each([true, false])(
+  '产品模板不请求本地配置，只在可以写入时提示另存为（写权限 %s）',
+  async (write) => {
+    const { reads } = mount({}, undefined, write ? ['deploy.template:write'] : [], {
+      ...template,
+      sourceVersionId: 'product-version',
+      readOnly: true,
+    })
+    await screen.findByText(
+      write
+        ? '产品模板不单独配置堆栈运维。如需修改，请先另存为本地模板。'
+        : '产品模板不单独配置堆栈运维。',
+    )
+    expect(
+      screen.queryByText(E.readonlyNotice) ?? screen.queryByText('当前模板仅可查看。'),
+    ).toBeNull()
+    expect(!!screen.queryByRole('button', { name: '另存为' })).toBe(write)
+    expect(reads(path)).toBe(0)
+    expect(screen.queryByText(L.addCommand) ?? screen.queryByText(L.save)).toBeNull()
+  },
+)

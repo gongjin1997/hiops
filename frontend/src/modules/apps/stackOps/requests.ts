@@ -23,6 +23,32 @@ const stackPath = (env: string, id: string) => envApi(env, `/deploy/stacks/${enc
 const commandPath = (env: string, id: string, name: string) =>
   stackPath(env, id) + '/commands/' + enc(name)
 
+// 保存后服务端会按名称重新排序。按名称核对命令的脚本或检查项的类型。
+function matchesRows<T>(rows: T[], sent: T[] | undefined, identity: (row: T) => [string, string]) {
+  if (!Array.isArray(rows) || (sent && rows.length !== sent.length)) return false
+  const saved = new Map<string, string>()
+  for (const row of rows) {
+    if (!row) return false
+    const [name, value] = identity(row)
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      typeof value !== 'string' ||
+      !value.trim() ||
+      saved.has(name.trim())
+    )
+      return false
+    saved.set(name.trim(), value)
+  }
+  return (
+    !sent ||
+    sent.every((row) => {
+      const [name, value] = identity(row)
+      return saved.get(name.trim()) === value && saved.delete(name.trim())
+    })
+  )
+}
+
 // 两个列表按版本一起替换。缺少任何一个列表时不能把响应当成空配置。
 export async function templateOps(
   env: string,
@@ -38,13 +64,14 @@ export async function templateOps(
   if (
     data?.templateId !== id ||
     data.templateVersion !== version ||
-    !Array.isArray(data.commands) ||
-    !data.commands.every((c) => c?.commandName && c.scriptId) ||
-    !Array.isArray(data.statusChecks) ||
-    !data.statusChecks.every((c) => c?.name && c.checkType) ||
-    (body &&
-      (data.commands.length !== body.commands.length ||
-        data.statusChecks.length !== body.statusChecks.length))
+    !matchesRows(data.commands, body?.commands, (c) => [c.commandName, c.scriptId]) ||
+    !matchesRows(data.statusChecks, body?.statusChecks, (c) => [c.name, c.checkType]) ||
+    !data.statusChecks.every(
+      ({ checkType, config }) =>
+        Object.keys(L.types).includes(checkType) &&
+        (config === undefined ||
+          (!!config && typeof config === 'object' && !Array.isArray(config))),
+    )
   ) {
     throw new Error(body ? L.resultUnknown : L.incomplete)
   }

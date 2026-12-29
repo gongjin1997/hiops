@@ -445,7 +445,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       }
     >
       <div className="flex flex-col gap-4">
-        {readOnly && query.data && (
+        {readOnly && query.data && !(opsFooter && query.product) && (
           <Notice type="info">
             {canWrite ? (query.readonlyNotice ?? E.readonlyNotice) : P.readonly}
           </Notice>
@@ -764,7 +764,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           (isNew ? (
             <Notice>{O.saveFirst}</Notice>
           ) : query.product ? (
-            <Notice>{O.product}</Notice>
+            <Notice>{canWrite ? O.product : O.productView}</Notice>
           ) : query.frozen ? (
             <Notice>{O.separate}</Notice>
           ) : (
