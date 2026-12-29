@@ -249,7 +249,6 @@ type VersionScriptStatus struct {
 	ChangedFromPrev   bool   `json:"changedFromPrev"`
 	PreviousSHA256    string `json:"previousSha256,omitempty"`
 	OpsScriptID       string `json:"opsScriptId,omitempty"`
-	ApprovalSource    string `json:"approvalSource,omitempty"`
 	ContentPreview    string `json:"contentPreview,omitempty"`
 	PrevContentSample string `json:"prevContentSample,omitempty"`
 }

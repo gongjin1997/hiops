@@ -21,8 +21,8 @@ import (
 type scriptKey struct{ version, name string }
 
 type scriptLink struct {
-	id, digest, status, source string
-	reused                     bool
+	id, digest string
+	reused     bool
 }
 
 type registryScript struct {
@@ -60,13 +60,13 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var key scriptKey
 		var link scriptLink
-		if err := rows.Scan(&key.version, &key.name, &link.id, &link.digest, &link.status, &link.source, &link.reused); err != nil {
+		if err := rows.Scan(&key.version, &key.name, &link.id, &link.digest, &link.reused); err != nil {
 			return err
 		}
 		links[key] = link
 		return nil
-	}, `SELECT version_id,script_name,ops_script_id,lower(sha256),status,approval_source,reused_existing
- FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=ANY($2)`, t.env, ids)
+	}, `SELECT version_id,script_name,ops_script_id,lower(sha256),reused_existing
+ FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=ANY($2)`, t.env, ids)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -110,7 +110,7 @@ func (r registryScript) matches(sc ScriptEntry, rules map[string]string) bool {
 }
 
 func (l scriptLink) matches(sc ScriptEntry, r registryScript) bool {
-	return l.status == ops.ScriptStatusApproved && l.id == r.id && strings.EqualFold(l.digest, sc.SHA256)
+	return l.id == r.id && strings.EqualFold(l.digest, sc.SHA256)
 }
 
 var invalidNameChar = regexp.MustCompile(`[^一-龥a-zA-Z0-9_.-]`)
@@ -164,7 +164,8 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 	}
 	return store.InEnvironment(ctx, tx, t.env, func() error {
 		for _, pv := range versions {
-			var added []string
+			var added, digests, ids pq.StringArray
+			var reused pq.BoolArray
 			registered := 0
 			seen := map[string]bool{}
 			for _, sc := range pv.Scripts {
@@ -189,14 +190,13 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 				}
 				reuse := row.matches(sc, rules)
 				if link, ok := links[scriptKey{pv.ID, sc.Name}]; ok {
-					// A stale approval must never silently recreate a deleted/revoked row.
+					// A stale link must never silently recreate a deleted/revoked row.
 					if !reuse || !link.matches(sc, row) {
 						return errRegistrationConflict
 					}
 					seen[digest] = true
 					continue
 				}
-				source := "reused_sha256"
 				if !reuse {
 					// A new version can add a B01 parameter revision under the same
 					// identity. Two rules for one digest in this batch are ambiguous.
@@ -210,10 +210,11 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 					row = created
 					scripts[digest] = row
 					registered++
-					source = "version_register:" + pv.Product + "@" + pv.Version
 				}
 				seen[digest] = true
-				links[scriptKey{pv.ID, sc.Name}] = scriptLink{id: row.id, digest: digest, source: source, reused: reuse}
+				digests = append(digests, digest)
+				ids = append(ids, row.id)
+				reused = append(reused, reuse)
 				added = append(added, sc.Name)
 			}
 			if len(added) == 0 {
@@ -223,13 +224,11 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 			if comment == "" {
 				comment = "产品版本自动登记 " + pv.Product + "@" + pv.Version
 			}
-			for _, name := range added {
-				link := links[scriptKey{pv.ID, name}]
-				if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals
-  (environment_id,version_id,script_name,sha256,status,reused_existing,ops_script_id,approval_source,decided_by,comment,updated_at)
-  VALUES($1,$2,$3,$4,'approved',$5,$6,$7,$8,$9,now())`, t.env, pv.ID, name, link.digest, link.reused, link.id, link.source, actor.id, comment)); err != nil {
-					return err
-				}
+			result, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_links
+ (environment_id,version_id,script_name,sha256,ops_script_id,reused_existing)
+ SELECT $1,$2,* FROM unnest($3::text[], $4::text[], $5::text[], $6::boolean[])`, t.env, pv.ID, added, digests, ids, reused)
+			if err := store.RequireRows(result, err, len(added)); err != nil {
+				return err
 			}
 			event := actor.event(t.env, "script.register.from_version", pv.ID, map[string]any{
 				"product": pv.Product, "version": pv.Version, "registeredCount": registered,
@@ -261,7 +260,7 @@ func scriptPreview(s string) string {
 }
 
 // GetVersionScriptsForEnv reads the authorized version, links and registry
-// from one snapshot. No historical approval can substitute for a live match.
+// from one snapshot. A version link cannot substitute for a live match.
 func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID string) (VersionScriptsView, error) {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -343,12 +342,7 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 			if row.user == "" {
 				item.ExecuteUserSource = "agent_process"
 			}
-			item.ApprovalSource = "reused_sha256"
-			item.ReusedExisting = true
-			if linked {
-				item.ApprovalSource = link.source
-				item.ReusedExisting = link.reused
-			}
+			item.ReusedExisting = !linked || link.reused
 			view.ApprovedCount++
 			if item.ReusedExisting {
 				view.ReusedCount++

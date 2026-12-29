@@ -4657,7 +4657,6 @@ export interface VersionFileCandidates {
 }
 
 export interface VersionScriptStatus {
-  approvalSource?: string;
   changedFromPrev: boolean;
   contentPreview?: string;
   executeUser: string;

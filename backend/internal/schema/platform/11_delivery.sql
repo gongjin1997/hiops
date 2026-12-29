@@ -118,20 +118,16 @@ CREATE TABLE delivery_version_files (
 );
 CREATE INDEX ON delivery_version_files (version_id, service_name);
 
--- 版本脚本在每个环境的审批。
-CREATE TABLE delivery_version_script_approvals (
- environment_id text,
- version_id text REFERENCES delivery_product_versions ON DELETE CASCADE,
- script_name text,
+-- 版本脚本在环境里的登记关联。可用状态以该环境的脚本库为准。
+CREATE TABLE delivery_version_script_links (
+ environment_id text NOT NULL,
+ version_id text NOT NULL,
+ script_name text NOT NULL,
  sha256 text NOT NULL,
- status text NOT NULL CHECK (status IN ('pending_approval','approved','rejected')),
- reused_existing boolean NOT NULL DEFAULT false,
- ops_script_id text NOT NULL DEFAULT '',
- approval_source text NOT NULL DEFAULT '',
- decided_by text NOT NULL DEFAULT '',
- comment text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (environment_id, version_id, script_name)
+ ops_script_id text NOT NULL CHECK (ops_script_id <> ''),
+ reused_existing boolean NOT NULL,
+ PRIMARY KEY (environment_id, version_id, script_name),
+ FOREIGN KEY (version_id, script_name) REFERENCES delivery_version_scripts (version_id, script_name) ON DELETE CASCADE
 );
 
 -- 现场每个服务装在哪、装几份。

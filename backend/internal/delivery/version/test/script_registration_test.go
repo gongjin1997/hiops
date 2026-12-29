@@ -145,7 +145,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 			t.Fatal("ambiguous or unsigned registry digest")
 		}
 		var matches int
-		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_scripts s JOIN delivery_version_script_approvals a USING (version_id,script_name,sha256)
+		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_scripts s JOIN delivery_version_script_links a USING (version_id,script_name,sha256)
    WHERE a.environment_id=$1 AND a.version_id=$2 AND s.script_name=$3 AND a.ops_script_id=$4 AND s.sha256=$5`, h.EnvID, pv.ID, item.ScriptName, item.OpsScriptID, sha).Scan(&matches); err != nil || matches != 1 {
 			t.Fatal("lost version link")
 		}
@@ -156,7 +156,7 @@ func registrationSnapshot(t *testing.T, h *sampleproduct.ClusterHarness) string 
 	t.Helper()
 	var snap strings.Builder
 	for _, db := range []*sql.DB{h.DB, h.EnvDB()} {
-		queries := []string{"delivery_product_versions", "delivery_version_scripts", "delivery_version_script_approvals", "delivery_version_artifacts",
+		queries := []string{"delivery_product_versions", "delivery_version_scripts", "delivery_version_script_links", "delivery_version_artifacts",
 			"delivery_version_services", "delivery_version_params", "delivery_version_files",
 			"audit_env_events WHERE action IN ('script.register.from_version','product_version.register_artifacts') AND outcome='success'",
 			"audit_platform_logs WHERE action='product_version.import' AND outcome='success'", "exec_runs"}
@@ -172,6 +172,26 @@ func registrationSnapshot(t *testing.T, h *sampleproduct.ClusterHarness) string 
 		}
 	}
 	return snap.String()
+}
+
+func TestVersionRegistrationBatchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	registrationExec(t, h.DB, `CREATE TABLE link_batches (size int);
+ CREATE FUNCTION count_version_links() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN INSERT INTO link_batches SELECT count(*) FROM inserted; RETURN NULL; END $$;
+ CREATE TRIGGER count_version_links AFTER INSERT ON delivery_version_script_links
+ REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION count_version_links()`)
+	var pv version.ProductVersion
+	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(scriptKit(t, h, "1.0.0", nil), h.EnvID, "sample-runner"), 201, &pv)
+	assertRegistration(t, h, pv, "sample-runner")
+	var batches, size int
+	if err := h.DB.QueryRow(`SELECT count(*),coalesce(sum(size),0) FROM link_batches`).Scan(&batches, &size); err != nil || batches != 1 || size != 4 {
+		t.Fatalf("script links used %d statements for %d rows: %v", batches, size, err)
+	}
+	registrationExec(t, h.DB, `DELETE FROM delivery_version_scripts WHERE version_id=$1`, pv.ID)
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_links WHERE version_id=$1`, pv.ID).Scan(&size); err != nil || size != 0 {
+		t.Fatalf("orphaned script links: %d %v", size, err)
+	}
 }
 
 func TestVersionRegistrationNamesPostgres(t *testing.T) {
@@ -413,7 +433,7 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 // A failure on the second association occurs after native rows and revisions
 // have been written. Check the whole batch, including the first environment.
 func TestVersionImportSkippedWritesPostgres(t *testing.T) {
-	for _, table := range []string{"delivery_product_versions", "delivery_version_services", "delivery_version_params", "delivery_version_scripts", "delivery_version_artifacts", "delivery_version_files", "delivery_version_script_approvals"} {
+	for _, table := range []string{"delivery_product_versions", "delivery_version_services", "delivery_version_params", "delivery_version_scripts", "delivery_version_artifacts", "delivery_version_files", "delivery_version_script_links"} {
 		t.Run(table, func(t *testing.T) {
 			h := sampleproduct.NewClusterHarness(t, 0)
 			req := registrationImport(scriptKit(t, h, "1.0.0", nil), h.EnvID, "sample-runner")
@@ -446,10 +466,10 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 	registrationExec(t, h.DB, `CREATE FUNCTION fail_late_registration() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
  IF NEW.environment_id=(SELECT max(id) FROM env_environments)
-    AND EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
+    AND EXISTS(SELECT 1 FROM delivery_version_script_links WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
  THEN RAISE EXCEPTION 'private-marker'; END IF;
  RETURN NEW; END $$;
- CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_approvals FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
+ CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
 	t.Run("defaultImportMultipleEnvironments", func(t *testing.T) {
 		registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 500, nil)
 		if registrationSnapshot(t, h) != before || registrationSnapshot(t, &other) != otherBefore {
@@ -460,14 +480,14 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 			t.Fatal("failed import published a directory")
 		}
 	})
-	registrationExec(t, h.DB, `DROP TRIGGER fail_late ON delivery_version_script_approvals`)
+	registrationExec(t, h.DB, `DROP TRIGGER fail_late ON delivery_version_script_links`)
 	var pv version.ProductVersion
 	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "sample-runner"), 201, &pv)
 	before = registrationSnapshot(t, h)
-	registrationExec(t, h.DB, `CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_approvals FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
+	registrationExec(t, h.DB, `CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
 	// Target a known environment irrespective of generated ID sort order.
 	registrationExec(t, h.DB, `CREATE OR REPLACE FUNCTION fail_late_registration() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
+ BEGIN IF EXISTS(SELECT 1 FROM delivery_version_script_links WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
  THEN RAISE EXCEPTION 'private-marker'; END IF; RETURN NEW; END $$`)
 	for _, suffix := range []string{"/scripts/register", "/register-artifacts"} {
 		t.Run(strings.TrimPrefix(suffix, "/"), func(t *testing.T) {
@@ -477,7 +497,7 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 			}
 		})
 	}
-	registrationExec(t, h.DB, `DROP TRIGGER fail_late ON delivery_version_script_approvals`)
+	registrationExec(t, h.DB, `DROP TRIGGER fail_late ON delivery_version_script_links`)
 	t.Run("artifactFailureAfterRegistration", func(t *testing.T) {
 		registrationExec(t, h.EnvDB(), `CREATE FUNCTION fail_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'private-marker'; END $$;
@@ -584,7 +604,7 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 	var oldID, newID string
 	for _, v := range []version.ProductVersion{v1, v2} {
 		var id string
-		if err := h.DB.QueryRow(`SELECT ops_script_id FROM delivery_version_script_approvals WHERE version_id=$1 AND environment_id=$2 AND script_name='cfg-core-deploy'`, v.ID, h.EnvID).Scan(&id); err != nil {
+		if err := h.DB.QueryRow(`SELECT ops_script_id FROM delivery_version_script_links WHERE version_id=$1 AND environment_id=$2 AND script_name='cfg-core-deploy'`, v.ID, h.EnvID).Scan(&id); err != nil {
 			t.Fatal(err)
 		}
 		if v.ID == v1.ID {
@@ -790,7 +810,7 @@ func TestVersionRegistrationSyncOnlyPostgres(t *testing.T) {
 	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	// A matching live script is reusable even before an explicit version link
 	// exists. Retrying template/manifest sync must not recreate this link.
-	if _, err := h.DB.ExecContext(t.Context(), `DELETE FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
+	if _, err := h.DB.ExecContext(t.Context(), `DELETE FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {
 		t.Fatal(err)
 	}
 	before = registrationSnapshot(t, h)
@@ -847,7 +867,7 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 	var count, distinct int
 	var reused string
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT ops_script_id),string_agg(version_id,',') FILTER(WHERE reused_existing)
- FROM delivery_version_script_approvals WHERE environment_id=$1 AND script_name='install'`, h.EnvID).Scan(&count, &distinct, &reused); err != nil {
+ FROM delivery_version_script_links WHERE environment_id=$1 AND script_name='install'`, h.EnvID).Scan(&count, &distinct, &reused); err != nil {
 		t.Fatal(err)
 	}
 	if count != 3 || distinct != 2 || reused != "local" {
@@ -862,9 +882,14 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 			t.Fatal("unchanged script registration made writes")
 		}
 	}
-	registrationExec(t, h.DB, `UPDATE delivery_version_script_approvals SET status='rejected' WHERE version_id='local' AND environment_id=$1`, h.EnvID)
-	if err := run(true); err == nil {
-		t.Fatal("approved namesake hid rejected version")
+	registrationExec(t, h.DB, `UPDATE delivery_version_script_links SET ops_script_id=(
+ SELECT ops_script_id FROM delivery_version_script_links WHERE version_id='other' AND environment_id=$1)
+ WHERE version_id='local' AND environment_id=$1`, h.EnvID)
+	before = registrationSnapshot(t, h)
+	for _, verify := range []bool{true, false} {
+		if err := run(verify); err == nil || before != registrationSnapshot(t, h) {
+			t.Fatalf("incorrect registration accepted or rewritten, verify=%t", verify)
+		}
 	}
 }
 

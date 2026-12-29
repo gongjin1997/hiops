@@ -1252,7 +1252,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	hosts := h.AgentNames()
 	clearRegistration := func(v version.ProductVersion) {
 		t.Helper()
-		if _, err := h.DB.Exec(`DELETE FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2`, h.EnvID, v.ID); err != nil {
+		if _, err := h.DB.Exec(`DELETE FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=$2`, h.EnvID, v.ID); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1260,7 +1260,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 		t.Helper()
 		var n int
 		sc := removalScript(t, v)
-		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=$2 AND status='approved' AND script_name=$3 AND sha256=$4`, h.EnvID, v.ID, sc.Name, sc.SHA256).Scan(&n); err != nil || n != 1 {
+		if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_links WHERE environment_id=$1 AND version_id=$2 AND script_name=$3 AND sha256=$4`, h.EnvID, v.ID, sc.Name, sc.SHA256).Scan(&n); err != nil || n != 1 {
 			t.Errorf("unregistered uninstall for %s: %d %v", v.Version, n, err)
 		}
 	}

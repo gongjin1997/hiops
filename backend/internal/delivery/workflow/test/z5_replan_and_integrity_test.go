@@ -832,7 +832,7 @@ func planState(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	for _, db := range []*sql.DB{h.DB, h.EnvDB(), other.EnvDB()} {
 		tables := []string{"ops_scripts", "ops_script_registry_meta"}
 		if db == h.DB {
-			tables = []string{"delivery_v2_projects", "delivery_v2_plan_items", "delivery_v2_events", "delivery_v2_param_snapshots", "delivery_live_inventory", "delivery_version_script_approvals", "delivery_product_versions", "exec_runs", "exec_steps", "exec_targets", "exec_events", "exec_attempts", "exec_target_locks",
+			tables = []string{"delivery_v2_projects", "delivery_v2_plan_items", "delivery_v2_events", "delivery_v2_param_snapshots", "delivery_live_inventory", "delivery_version_script_links", "delivery_product_versions", "exec_runs", "exec_steps", "exec_targets", "exec_events", "exec_attempts", "exec_target_locks",
 				"audit_env_events WHERE outcome='success' AND (action='script.register.from_version' OR action LIKE 'delivery.plan.%' OR action LIKE 'delivery.project.%')"}
 		}
 		for _, table := range tables {
@@ -853,13 +853,13 @@ func (f planRegistryFixture) injectSecond(t *testing.T) {
 	planExec(t, f.h.DB, `CREATE SEQUENCE second_version_hits;
  CREATE FUNCTION fail_second_plan_version() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN
- IF EXISTS(SELECT 1 FROM delivery_version_script_approvals WHERE environment_id=NEW.environment_id AND version_id<>NEW.version_id)
+ IF EXISTS(SELECT 1 FROM delivery_version_script_links WHERE environment_id=NEW.environment_id AND version_id<>NEW.version_id)
  THEN
  PERFORM nextval('second_version_hits');
  RAISE EXCEPTION 'private-marker';
  END IF;
  RETURN NEW; END $$;
- CREATE TRIGGER reject_second BEFORE INSERT ON delivery_version_script_approvals FOR EACH ROW EXECUTE FUNCTION fail_second_plan_version()`)
+ CREATE TRIGGER reject_second BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_second_plan_version()`)
 }
 
 func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
@@ -877,7 +877,7 @@ func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
 	identical := before == planState(t, f.h)
 	if res.StatusCode != status || !identical || current.PlanDigest != old.PlanDigest || len(current.Items) != len(old.Items) {
 		var n int
-		if err := f.h.DB.QueryRow(`SELECT count(DISTINCT version_id) FROM delivery_version_script_approvals WHERE environment_id=$1`, f.h.EnvID).Scan(&n); err != nil {
+		if err := f.h.DB.QueryRow(`SELECT count(DISTINCT version_id) FROM delivery_version_script_links WHERE environment_id=$1`, f.h.EnvID).Scan(&n); err != nil {
 			t.Fatal(err)
 		}
 		t.Fatalf("expected HTTP %d with no changes, got %d, identical=%t, plan rows %d -> %d, registered versions=%d", status, res.StatusCode, identical, len(old.Items), len(current.Items), n)
@@ -894,7 +894,7 @@ func (f planRegistryFixture) rejected(t *testing.T, action string, status int) {
 	if status == http.StatusInternalServerError {
 		var hits, links int
 		if err := f.h.DB.QueryRowContext(t.Context(), `SELECT CASE WHEN is_called THEN last_value ELSE 0 END,
- (SELECT count(*) FROM delivery_version_script_approvals WHERE environment_id=$1)
+ (SELECT count(*) FROM delivery_version_script_links WHERE environment_id=$1)
  FROM second_version_hits`, f.h.EnvID).Scan(&hits, &links); err != nil || hits != 1 || links != 0 {
 			t.Fatalf("expected exactly one second-version fault and no remaining links, hits=%d links=%d err=%v", hits, links, err)
 		}
@@ -964,7 +964,7 @@ func TestPlanRegistrationAtomicPostgres(t *testing.T) {
 			}
 			f.injectSecond(t)
 			f.rejected(t, action, 500)
-			planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_approvals`)
+			planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 			f.plan(t, action)
 			if countProjectAudit(t, f.h.DB, f.h.EnvID, "script.register.from_version") != 2 {
 				t.Fatal("expected two registration audits")
@@ -1035,7 +1035,7 @@ func (f planRegistryFixture) stageAdmission(t *testing.T) {
 func (f planRegistryFixture) clearFixtureRegistrations(t *testing.T) {
 	t.Helper()
 	// Model a pre-fix plan saved without registrations in the current environment.
-	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_approvals WHERE environment_id=$1`, f.h.EnvID)
+	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_links WHERE environment_id=$1`, f.h.EnvID)
 	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts`)
 }
 
@@ -1105,7 +1105,7 @@ func TestPlanRegistrationStartPostgres(t *testing.T) {
 	f.clearFixtureRegistrations(t)
 	f.injectSecond(t)
 	f.rejected(t, "/actions/start", 500)
-	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_approvals`)
+	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "execution.started"}, {"audit_env_events", "delivery.project.start"}} {
 		t.Run(tc.action, func(t *testing.T) {
 			restore := f.failWrites(t, tc.table, tc.action)
@@ -1163,7 +1163,7 @@ func TestPlanRegistrationNewRetryPostgres(t *testing.T) {
 	planExec(t, f.h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
 	f.injectSecond(t)
 	f.rejected(t, "/actions/retry", 500)
-	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_approvals`)
+	planExec(t, f.h.DB, `DROP TRIGGER reject_second ON delivery_version_script_links`)
 	req := map[string]any{"useLatestParams": true}
 	for _, tc := range []struct{ table, action string }{{"delivery_v2_events", "execution.retried"}, {"audit_env_events", "delivery.project.retry"}} {
 		t.Run(tc.action, func(t *testing.T) {
