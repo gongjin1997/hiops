@@ -58,6 +58,10 @@ func init() {
 					openapi.StringParameter("query", "after", "上次接收的事件编号", false),
 				},
 			},
+			"GET /environments/{environment}/nodes": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "nodeId", "只查指定节点及其关联主机，与应用筛选互斥", false),
+				openapi.StringParameter("query", "application", "附带该应用的安装状态，与节点筛选互斥", false),
+			}},
 			"POST /environments/{environment}/nodes": {
 				RequestSchema: "ReleaseNodeCreateRequest",
 				SuccessStatus: "201",

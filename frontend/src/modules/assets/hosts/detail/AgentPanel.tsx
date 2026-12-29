@@ -29,7 +29,7 @@ export function AgentPanel({ env, host }: { env: string; host: Host }) {
   const confirm = useConfirm()
   const canRead = can.has('node.agent:read')
   const canWrite = canRead && can.has('node.agent:write')
-  const nodes = useAgentNodes(env, canRead)
+  const nodes = useAgentNodes(env, host.nodeId, canRead && !!host.nodeId)
   const [enrolling, setEnrolling] = useState(false)
   const [rotated, setRotated] = useState<{ name: string; token: string }>()
 

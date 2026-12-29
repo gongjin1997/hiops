@@ -88,8 +88,7 @@ var selectHosts = `SELECT h.id,h.name,h.address,h.lifecycle,h.retired_at,h.retir
  CASE WHEN $3 THEN p.disks END,CASE WHEN $3 THEN p.interfaces END,
  coalesce(u.id,''),coalesce(u.user_id,''),coalesce(nullif(iu.name,''),iu.username,u.user_id,''),coalesce(u.purpose,''),u.started_at
  FROM cmdb_hosts h
- LEFT JOIN LATERAL (SELECT * FROM node_agents WHERE environment_id=$1 AND host_asset_id=h.id AND token_hash<>'' AND (retired_at IS NULL OR h.lifecycle='retired')
-  ORDER BY retired_at DESC NULLS FIRST,id LIMIT 1) n ON true
+ LEFT JOIN LATERAL (` + hostref.NodeForHost + `) n ON true
  LEFT JOIN node_reports p ON p.node_id=n.id
  LEFT JOIN config_master_data r ON r.id=h.region_id LEFT JOIN config_master_data z ON z.id=h.zone_id
  LEFT JOIN cmdb_topology_nodes t ON t.id=h.topology_node_id LEFT JOIN cmdb_region_rules l ON l.id=h.rule_id

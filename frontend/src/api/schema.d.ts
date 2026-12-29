@@ -468,6 +468,8 @@ export interface CatalogNode {
   address: string;
   agentVersion?: string;
   disabledAt?: string;
+  hostId?: string;
+  hostName?: string;
   id: string;
   installation?: nodeInstallation;
   lastSeen?: string;
@@ -482,6 +484,8 @@ export interface CatalogNodeCredential {
   address: string;
   agentVersion?: string;
   disabledAt?: string;
+  hostId?: string;
+  hostName?: string;
   id: string;
   installation?: nodeInstallation;
   lastSeen?: string;
@@ -494,7 +498,7 @@ export interface CatalogNodeCredential {
 }
 
 export interface CatalogNodeList {
-  items?: CatalogNode[];
+  items: CatalogNode[];
 }
 
 export interface Channel {

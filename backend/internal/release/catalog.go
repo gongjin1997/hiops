@@ -21,6 +21,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"strconv"
@@ -33,6 +34,8 @@ const maxArtifactBytes = 128 << 20
 const MaxConfigurationBytes = 1 << 20
 
 type CatalogNode struct {
+	HostID     string     `json:"hostId,omitempty" desc:"按节点编号查询时返回已关联的主机编号"`
+	HostName   string     `json:"hostName,omitempty" desc:"按节点编号查询时返回主机台账中的名称"`
 	ID         string     `json:"id"`
 	ProjectID  string     `json:"projectId"`
 	Name       string     `json:"name"`
@@ -78,7 +81,9 @@ type CatalogItems[T any] struct {
 	Items []T `json:"items"`
 }
 
-type CatalogNodeList CatalogItems[CatalogNode]
+type CatalogNodeList struct {
+	Items []CatalogNode `json:"items" required:"true"`
+}
 type CatalogConfigList CatalogItems[CatalogConfig]
 type CatalogArtifactList struct {
 	Items []CatalogArtifact `json:"items" required:"true"`
@@ -134,10 +139,10 @@ func (s *Service) RegisterCatalog(mux *http.ServeMux) {
 
 var catalogNodeColumns = "id, environment_id, name, address, last_seen, disabled_at, coalesce(reported_version,'')," + hostref.AgentResponding("node_agents")
 
-func scanCatalogNode(row CatalogScanner, extra ...any) (CatalogNode, error) {
-	var n CatalogNode
+func (n *CatalogNode) scan(row CatalogScanner, extra ...any) error {
 	var responding bool
-	cols := []any{&n.ID, &n.ProjectID, &n.Name, &n.Address, &n.LastSeen, &n.DisabledAt, &n.AgentVersion, &responding}
+	cols := make([]any, 0, 8+len(extra))
+	cols = append(cols, &n.ID, &n.ProjectID, &n.Name, &n.Address, &n.LastSeen, &n.DisabledAt, &n.AgentVersion, &responding)
 	err := row.Scan(append(cols, extra...)...)
 	switch {
 	case n.DisabledAt != nil:
@@ -149,7 +154,7 @@ func scanCatalogNode(row CatalogScanner, extra ...any) (CatalogNode, error) {
 	default:
 		n.Status = "registered"
 	}
-	return n, err
+	return err
 }
 
 func catalogToken() (string, string, error) {
@@ -179,33 +184,45 @@ func catalogFinish(ctx context.Context, tx *sql.Tx, projectID, actorID, action, 
 	return tx.Commit()
 }
 
+// NodeFilter 解析节点和已安装软件共用的节点筛选项。传了空值不扩大到全环境。
+func NodeFilter(w http.ResponseWriter, q url.Values) (string, bool) {
+	id := q.Get("nodeId")
+	if q.Has("nodeId") && (len(q["nodeId"]) != 1 || !ValidReleaseText(id, 128)) {
+		httpx.Fail(w, http.StatusBadRequest, "请提供有效的节点编号")
+		return "", false
+	}
+	return id, true
+}
+
 func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	q := r.URL.Query()
+	nodeID, ok := NodeFilter(w, q)
+	if !ok {
+		return
+	}
 	application := strings.TrimSpace(q.Get("application"))
-	if q.Has("application") && (!ApplicationSlug.MatchString(application) || len(q["application"]) != 1) {
+	if q.Has("application") && (nodeID != "" || !ApplicationSlug.MatchString(application) || len(q["application"]) != 1) {
 		httpx.Fail(w, http.StatusBadRequest, "应用筛选无效")
 		return
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	ctx := r.Context()
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	ctx, env := r.Context(), r.PathValue("environment")
+	var items []CatalogNode
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		return store.InEnvironment(ctx, tx, env, func() error {
+			var err error
+			items, err = readCatalogNodes(ctx, tx, env, application, nodeID)
+			return err
+		})
+	})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	defer tx.Rollback()
-	items, err := readCatalogNodes(ctx, tx, r.PathValue("environment"), application)
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, CatalogItems[CatalogNode]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, CatalogNodeList{Items: items})
 }
 
 func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
@@ -246,7 +263,8 @@ func (s *Service) catalogCreateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `INSERT INTO node_agents
+	var node CatalogNode
+	err = node.scan(tx.QueryRowContext(ctx, `INSERT INTO node_agents
 		(id,environment_id,name,address,token_hash)
 		VALUES ($1,$2,$3,$4,$5) RETURNING `+catalogNodeColumns, store.UID(), projectID, input.Name, input.Address, hash))
 	if CatalogConflict(err) {
@@ -304,7 +322,8 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusConflict, "节点仍有在途"+kind+"，请先处理任务再停用")
 		return
 	}
-	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents
+	var node CatalogNode
+	err = node.scan(tx.QueryRowContext(ctx, `UPDATE node_agents
 		SET disabled_at=COALESCE(disabled_at,now())
 		WHERE environment_id=$1 AND id=$2 RETURNING `+catalogNodeColumns, projectID, id))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -339,7 +358,8 @@ func (s *Service) catalogRotateNode(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	node, err := scanCatalogNode(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL,
+	var node CatalogNode
+	err = node.scan(tx.QueryRowContext(ctx, `UPDATE node_agents SET token_hash=$3,disabled_at=NULL,last_seen=NULL,
  reported_version=NULL,reported_revision=NULL,poll_observed_at=NULL
 		WHERE environment_id=$1 AND id=$2 RETURNING `+catalogNodeColumns, projectID, id, hash))
 	if errors.Is(err, sql.ErrNoRows) {

@@ -67,6 +67,14 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 		if a.NodeOnline != (a.NodeID == "n1") || (a.LifecycleStatus == "retired") != retired[a.NodeID] {
 			t.Errorf("主机资产 %s 在线=%t 状态=%s", a.NodeID, a.NodeOnline, a.LifecycleStatus)
 		}
+		if a.NodeID == "" {
+			continue
+		}
+		var selected release.CatalogNodeList
+		identityRequest(t, h, "GET", base+"/nodes?nodeId="+a.NodeID, nil, admin, 200, &selected)
+		if len(selected.Items) != 1 || selected.Items[0].HostID != a.ID || selected.Items[0].HostName != a.HostName {
+			t.Fatalf("主机 %s 和节点 %s 的关联不一致：%v", a.ID, a.NodeID, selected.Items)
+		}
 	}
 	var report inspect.Inspection
 	identityRequest(t, h, "POST", base+"/nodes/inspect", inspect.InspectRequest{HostIDs: ids}, admin, 200, &report)

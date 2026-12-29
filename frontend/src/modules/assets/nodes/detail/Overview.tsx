@@ -18,13 +18,7 @@ import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { formatTime } from '@/lib/format'
 import { enc } from '@/lib/request/client'
-import {
-  type AgentNode,
-  agentStatus,
-  useHosts,
-  useManagedNodeFiles,
-  useNodeRuntime,
-} from '../../api'
+import { type AgentNode, agentStatus, useManagedNodeFiles, useNodeRuntime } from '../../api'
 
 const A = msg.assets.nodes.agents
 const D = msg.assets.nodes.detail
@@ -40,8 +34,6 @@ function StateNote({ node }: { node: AgentNode }) {
 
 export function Overview({ env, node }: { env: string; node: AgentNode }) {
   const canReadHosts = usePermissions(env).has('cmdb.asset:read')
-  const hosts = useHosts(env, canReadHosts)
-  const host = hosts.data?.find((h) => h.nodeId === node.id)
   const runtime = useNodeRuntime(env, node.id)
   // 运行信息只认最近几分钟的上报，停了一阵的节点用列表里记下的最后一次版本
   const version = runtime.data?.version || node.agentVersion
@@ -54,13 +46,14 @@ export function Overview({ env, node }: { env: string; node: AgentNode }) {
         items={[
           canReadHosts && {
             label: D.host,
-            value: host ? (
-              <KindName kind="host" to={envHref(env, `assets/hosts/${enc(host.id)}`)}>
-                {host.hostName}
-              </KindName>
-            ) : (
-              hosts.isSuccess && <Hint>{D.noHost}</Hint>
-            ),
+            value:
+              node.hostId && node.hostName ? (
+                <KindName kind="host" to={envHref(env, `assets/hosts/${enc(node.hostId)}`)}>
+                  {node.hostName}
+                </KindName>
+              ) : (
+                <Hint>{D.noHost}</Hint>
+              ),
           },
           {
             label: A.cols.version,

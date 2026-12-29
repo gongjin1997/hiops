@@ -24,7 +24,15 @@ const mount = (at: string, perms = READ, routes = {}) =>
     routes: {
       '/hosts/h1': host,
       '/nodes': list([
-        { id: 'n1', name: 'api_01', state: 'online', lastSeen: new Date().toISOString() },
+        { id: 'n1', projectId: 'other', name: '外部节点', address: '192.0.2.12', status: 'online' },
+        {
+          id: 'n1',
+          projectId: 'lab',
+          name: 'api_01',
+          address: '192.0.2.11',
+          status: 'online',
+          lastSeen: new Date().toISOString(),
+        },
       ]),
       ...routes,
     },
@@ -116,8 +124,10 @@ it('没有节点权限时，停用状态优先于最后一次心跳', async () =
 })
 
 it('节点名称点进节点详情；能管理节点时可以轮换凭据', async () => {
-  const { at } = mount('overview', [...READ, 'node.agent:read', 'node.agent:write'])
+  const { at, lastQuery } = mount('overview', [...READ, 'node.agent:read', 'node.agent:write'])
   expect(await screen.findByRole('button', { name: P.rotate })).toBeTruthy()
+  expect(lastQuery('/nodes')).toEqual({ nodeId: 'n1' })
+  expect(screen.queryByText('外部节点')).toBeNull()
   fireEvent.click(await screen.findByRole('link', { name: 'api_01' }))
   await waitFor(() => expect(at()).toBe('assets/nodes/agents/n1'))
 })
@@ -125,8 +135,9 @@ it('节点名称点进节点详情；能管理节点时可以轮换凭据', asyn
 it('没接入的主机写明并给接入入口；退役的不给', async () => {
   const bare = { ...host, nodeId: undefined, nodeOnline: false }
   const perms = [...READ, 'node.agent:read', 'node.agent:write']
-  mount('overview', perms, { '/hosts/h1': bare })
+  const { reads } = mount('overview', perms, { '/hosts/h1': bare })
   expect(await screen.findByRole('button', { name: P.enroll })).toBeTruthy()
+  expect(reads('/nodes')).toBe(0)
   expect(screen.getAllByText(msg.assets.access.none)).toHaveLength(2)
   cleanup()
   mount('overview', perms, { '/hosts/h1': { ...bare, lifecycleStatus: 'retired' } })

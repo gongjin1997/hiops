@@ -31,7 +31,6 @@ import { useAgentActions } from '../nodes/useAgentActions'
 
 const N = msg.assets.nodes
 const SECTIONS = ['overview', 'maintenance', 'service', 'peers'] as const
-type Section = (typeof SECTIONS)[number]
 
 export function NodePage() {
   const env = useRequiredEnvId()
@@ -41,19 +40,18 @@ export function NodePage() {
 
 function NodeDetail({ env, id }: { env: string; id: string }) {
   const { section = 'overview' } = useParams()
-  const list = useAgentNodes(env)
+  const current = SECTIONS.find((k) => k === section)
+  const list = useAgentNodes(env, current === 'peers' ? undefined : id, !!current && !!id)
   const actions = useAgentActions(env)
-  const nodes = (list.data ?? []).filter((n) => n.projectId === env)
+  const nodes = list.data ?? []
   const node = nodes.find((n) => n.id === id)
-  const known = SECTIONS.includes(section as Section)
-  const current = section as Section
   const base = envHref(env, `assets/nodes/agents/${enc(id)}`)
   usePageCrumbs([
     node && { label: node.name, to: `${base}/overview` },
-    known && { label: N.detail.sections[current] },
+    current && { label: N.detail.sections[current] },
   ])
 
-  if (!known) return <NotFound />
+  if (!current) return <NotFound />
   if (list.isLoading)
     return (
       <Panel padding="none">

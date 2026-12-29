@@ -97,10 +97,8 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	query := r.URL.Query()
-	node := query.Get("nodeId")
-	if query.Has("nodeId") && (len(query["nodeId"]) != 1 || !release.ValidReleaseText(node, 128)) {
-		httpx.Fail(w, http.StatusBadRequest, "请提供有效的节点编号")
+	node, ok := release.NodeFilter(w, r.URL.Query())
+	if !ok {
 		return
 	}
 	// 安装与回执必须来自同一快照。按节点、应用读取最后一次操作，包括安装切换时被拒绝的操作。

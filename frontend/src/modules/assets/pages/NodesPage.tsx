@@ -49,20 +49,17 @@ function NodeList({ env }: { env: string }) {
   const actions = useAgentActions(env)
   const [enroll, setEnroll] = useState(false)
 
-  const all = useMemo(
-    () => (nodes.data ?? []).filter((n) => n.projectId === env),
-    [env, nodes.data],
-  )
+  const hasHex = (nodes.data?.length ?? 0) >= HEX_FROM
   const rows = useMemo(() => {
     const q = list.q.toLowerCase()
     const { status } = list.filters
-    return all.filter(
+    return (nodes.data ?? []).filter(
       (n) =>
         (!status || agentStatus(n) === status) &&
         (!q || n.name.toLowerCase().includes(q) || n.address.includes(q)),
     )
-  }, [all, list.q, list.filters])
-  const hex = all.length >= HEX_FROM && params.get('view') === 'hex' && !nodes.error
+  }, [nodes.data, list.q, list.filters])
+  const hex = hasHex && params.get('view') === 'hex' && !nodes.error
   const href = (id: string) => envHref(env, `assets/nodes/agents/${enc(id)}`)
 
   const columns: Column<AgentNode>[] = [
@@ -129,7 +126,7 @@ function NodeList({ env }: { env: string }) {
     updatedAt: nodes.dataUpdatedAt || undefined,
     onRefresh: () => void nodes.refetch(),
     refreshing: nodes.isFetching,
-    tools: all.length >= HEX_FROM && (
+    tools: hasHex && (
       <Segmented
         size="sm"
         aria-label={msg.assets.hosts.view}

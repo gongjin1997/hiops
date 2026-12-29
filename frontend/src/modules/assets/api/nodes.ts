@@ -5,6 +5,7 @@ import type {
   AgentBuildList,
   AgentRuntimeReport,
   CatalogNode,
+  CatalogNodeList,
   CatalogNodeCredential,
   NodeAgentMaintenance,
   NodeLifecycleOperationList,
@@ -23,11 +24,12 @@ import { assetKeys } from './keys'
 /** 执行节点。status 只有在线、离线、已登记未上报三种，停用看 disabledAt。 */
 export type AgentNode = CatalogNode
 
-export const useAgentNodes = (env: string, enabled = true) =>
+export const useAgentNodes = (env: string, nodeId?: string, enabled = true) =>
   useQuery({
-    queryKey: assetKeys.nodes(env),
-    queryFn: () => api.get<{ items: AgentNode[] }>(envApi(env, '/nodes')),
-    select: (d) => itemsOf(d),
+    queryKey: [...assetKeys.nodes(env), nodeId],
+    queryFn: ({ signal }) =>
+      api.get<CatalogNodeList>(envApi(env, '/nodes'), { signal, query: { nodeId } }),
+    select: (d) => d.items.filter((n) => n.projectId === env),
     enabled,
     retry: false,
   })

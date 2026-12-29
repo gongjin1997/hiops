@@ -44,8 +44,8 @@ const ask = async (title: string) => within(await screen.findByRole('dialog', { 
 describe('概览', () => {
   const D = N.detail
   it('写明对应的主机、版本和平台装的应用', async () => {
-    await mount('src', [...READ, 'cmdb.asset:read'], {
-      '/hosts': list([{ id: 'h1', hostName: 'web-01', address: '10.0.0.1', nodeId: 'src' }]),
+    const app = await mount('src', [...READ, 'cmdb.asset:read'], {
+      '/nodes': list([node('src', '源节点', { hostId: 'h1', hostName: 'web-01' })]),
       '/nodes/src/runtime': { version: '1.0.1', revision: 'abc1234' },
       '/nodes/src/managed-files': {
         nodeId: 'src',
@@ -61,6 +61,8 @@ describe('概览', () => {
       },
     })
     const host = await screen.findByRole('link', { name: 'web-01' })
+    expect(app.reads('/hosts')).toBe(0)
+    expect(app.lastQuery('/nodes')).toEqual({ nodeId: 'src' })
     expect(host.getAttribute('href')).toBe('/console/env/lab/assets/hosts/h1')
     expect(await main().findByText('1.0.1')).toBeTruthy()
     expect(await main().findByText('erp')).toBeTruthy()

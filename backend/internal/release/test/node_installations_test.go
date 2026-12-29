@@ -70,7 +70,7 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := env.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES
- ('m','restored','192.0.2.1','maintenance')`); err != nil {
+ ('m','台账名称','192.0.2.1','maintenance'),('other','missing','192.0.2.2','active')`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,retired_at)
@@ -79,7 +79,7 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	type node struct {
-		ID                   string
+		ID, HostID, HostName string
 		Maintenance          bool
 		ReleaseBlockedReason string
 		Installation         *struct{ State, Application, ArtifactID, ArtifactVersion, ReleaseID, TaskID, PreviousArtifactID string }
@@ -98,8 +98,8 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	}
 	for _, n := range out.Items {
 		checkEligibility(n)
-		if n.Installation != nil {
-			t.Fatal("node list without application included installation history")
+		if n.Installation != nil || n.HostID != "" || n.HostName != "" {
+			t.Fatal("node list without a selection included installation or host details")
 		}
 	}
 	out.Items = nil
@@ -127,5 +127,24 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	}
 	var failure map[string]any
 	get("nodes?application=app&application=other", 400, &failure)
-
+	selected := func(id, hostID, name string) {
+		t.Helper()
+		out.Items = nil
+		get("nodes?nodeId="+id, 200, &out)
+		if len(out.Items) != 1 || out.Items[0].ID != id || out.Items[0].HostID != hostID || out.Items[0].HostName != name {
+			t.Fatalf("节点 %s 应只返回主机 %q %q，实际 %v", id, hostID, name, out.Items)
+		}
+		checkEligibility(out.Items[0])
+	}
+	selected("restored", "m", "台账名称")
+	selected("missing", "", "") // 同名、同地址不能代替编号关联
+	selected("disabled", "", "")
+	out.Items = nil
+	get("nodes?nodeId=unknown", 200, &out)
+	if out.Items == nil || len(out.Items) != 0 {
+		t.Fatal(out.Items)
+	}
+	for _, q := range []string{"nodeId=", "nodeId=a&nodeId=b", "application=app&nodeId=restored"} {
+		get("nodes?"+q, 400, &failure)
+	}
 }
