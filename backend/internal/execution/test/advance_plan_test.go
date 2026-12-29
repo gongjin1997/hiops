@@ -9,11 +9,9 @@ import (
 	"hiops/internal/execution"
 )
 
-// The scheduler can see runs created before an upgrade or by a service
-// with a different executor registry. A failure preparing the second
-// ready step must not commit an unsent attempt for the first one.
+// A malformed plan must not reserve any target before validation finishes.
 func TestAdvancePlanIsolationPostgres(t *testing.T) {
-	for _, mode := range []string{"missing executor", "missing dependency", "cycle", "self dependency"} {
+	for _, mode := range []string{"missing executor", "missing dependency", "cycle", "self dependency", "padded dependency", "blank dependency", "padded key", "null dependencies"} {
 		t.Run(mode, func(t *testing.T) {
 			s := admissionService(t)
 			ctx := t.Context()
@@ -32,6 +30,14 @@ func TestAdvancePlanIsolationPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			switch mode {
+			case "null dependencies":
+				retrySQL(t, s, `UPDATE exec_steps SET depends_on='null' WHERE id=$1`, run.Steps[1].ID)
+			case "padded dependency":
+				retrySQL(t, s, `UPDATE exec_steps SET depends_on='[" apply "]' WHERE id=$1`, run.Steps[1].ID)
+			case "blank dependency":
+				retrySQL(t, s, `UPDATE exec_steps SET depends_on='[""]' WHERE id=$1`, run.Steps[1].ID)
+			case "padded key":
+				retrySQL(t, s, `UPDATE exec_steps SET step_key=' other ' WHERE id=$1`, run.Steps[1].ID)
 			case "missing executor":
 				retrySQL(t, s, "UPDATE exec_steps SET executor_type='retired' WHERE id=$1", run.Steps[1].ID)
 			case "missing dependency":

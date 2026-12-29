@@ -11,6 +11,7 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -31,7 +32,7 @@ spec:
 
 func rolloutInput(t *testing.T, h *sampleproduct.ClusterHarness, content string) json.RawMessage {
 	t.Helper()
-	rev, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "web-a", content, "", "tester")
+	rev, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "web-a", content, "", httpx.Actor{ID: "tester"})
 	if err != nil {
 		t.Fatal(err)
 	}

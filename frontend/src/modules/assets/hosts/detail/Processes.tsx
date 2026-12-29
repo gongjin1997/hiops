@@ -14,7 +14,7 @@ export function Processes({ env, host }: { env: string; host: Host }) {
     pageSize: list.pageSize,
   })
   useLastPage(list, processes.data?.total)
-  const rows = (processes.data?.items ?? []).flatMap((p) => {
+  const rows = processes.data?.items.flatMap((p) => {
     const here = p.hosts?.find((h) => h.id === host.id)
     return here ? [{ ...p, here }] : []
   })

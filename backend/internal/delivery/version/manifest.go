@@ -10,12 +10,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 )
@@ -208,7 +211,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 
 	// Validate mandatory SHA-256 on every artifact and unique artifact IDs.
-	artByID := make(map[string]ArtifactEntry, len(m.Artifactory))
 	for i := range m.Artifactory {
 		a := &m.Artifactory[i]
 		a.ID = strings.TrimSpace(a.ID)
@@ -222,16 +224,12 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if strings.ContainsAny(a.ID, "/\\\x00") {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
 		}
-		if _, dup := artByID[a.ID]; dup {
-			return ManifestV2{}, "", false, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
-		}
 		if a.Path == "" || strings.Contains(a.Path, "..") || strings.ContainsAny(a.Path, "\x00\\") {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
 		}
 		if !sha256HexPattern.MatchString(a.ChecksumSHA256) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
 		}
-		artByID[a.ID] = *a
 	}
 
 	// B15: Validate manifest-declared connections (unique names, valid type & urlParam).
@@ -262,7 +260,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 
 	// Validate services and DAG dependencies (Decision D4).
-	svcNames := make(map[string]bool, len(m.Services))
 	templateRefs := make(map[string]bool)
 	for i := range m.Services {
 		s := &m.Services[i]
@@ -280,10 +277,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if err := resourceErrors.Err(); err != nil {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的默认规格无效，%w", s.Name, err)
 		}
-		if svcNames[s.Name] {
-			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
-		}
-		svcNames[s.Name] = true
+		s.DependsOn = dependencyNames(s.DependsOn)
 		if s.Connection != "" && !connByName[s.Connection] {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
 		}
@@ -292,9 +286,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 		if s.Tier == "" {
 			s.Tier = "M3"
-		}
-		if s.Tier != "M1" && s.Tier != "M2" && s.Tier != "M3" {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的层级 %q 无效（仅支持 M1/M2/M3）", s.Name, s.Tier)
 		}
 		if s.DeployMode == "" {
 			s.DeployMode = "template"
@@ -316,16 +307,14 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.DefaultReplicas <= 0 {
 			s.DefaultReplicas = 1
 		}
-		if s.DeployTimeoutSeconds <= 0 {
+		if s.DeployTimeoutSeconds == 0 {
 			s.DeployTimeoutSeconds = 600
 		}
-		for _, ref := range s.ArtifactRefs {
-			if _, ok := artByID[ref]; !ok {
-				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了不存在的制品 %s", s.Name, ref)
-			}
-		}
 	}
-	if err := validateServiceDAG(m.Services); err != nil {
+	if _, err := IndexDeployment(m.Services, m.Artifactory); err != nil {
+		return ManifestV2{}, "", false, err
+	}
+	if _, err := serviceOrder(m.Services, false, true); err != nil {
 		return ManifestV2{}, "", false, err
 	}
 
@@ -407,6 +396,48 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	return m, hex.EncodeToString(sum[:]), signedVerified, nil
 }
 
+// 每个版本只建立一次索引。同一主机服务的制品平铺到一个目录，保留文件名而不保留上层路径。
+type DeploymentIndex struct {
+	Services  map[string]*ServiceSpec
+	Filenames map[string]string
+}
+
+func IndexDeployment(services []ServiceSpec, artifacts []ArtifactEntry) (DeploymentIndex, error) {
+	files := make(map[string]string, len(artifacts))
+	for i := range artifacts {
+		a := &artifacts[i]
+		if _, dup := files[a.ID]; dup {
+			return DeploymentIndex{}, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
+		}
+		files[a.ID] = path.Base(a.Path)
+	}
+	byService := make(map[string]*ServiceSpec, len(services))
+	for i := range services {
+		svc := &services[i]
+		byService[svc.Name] = svc
+		stages := svc.DeployMode != "none" && svc.DeployMode != "container" && svc.SQLFile == "" && svc.ContainerManifest == ""
+		seen := make(map[string]bool, len(svc.ArtifactRefs))
+		for _, ref := range svc.ArtifactRefs {
+			filename, ok := files[ref]
+			if !ok || ref == "" {
+				return DeploymentIndex{}, fmt.Errorf("服务 %s 引用了不存在的制品 %s", svc.Name, ref)
+			}
+			key := ref
+			if stages {
+				if filename == "." || filename == "/" || filename != strings.TrimSpace(filename) {
+					return DeploymentIndex{}, fmt.Errorf("服务 %s 的制品 %s 文件名无效", svc.Name, ref)
+				}
+				key = filename
+			}
+			if seen[key] {
+				return DeploymentIndex{}, fmt.Errorf("服务 %s 的制品重复引用或下发文件名冲突：%s", svc.Name, key)
+			}
+			seen[key] = true
+		}
+	}
+	return DeploymentIndex{byService, files}, nil
+}
+
 func manifestScriptAction(raw string) string {
 	switch a := strings.ToLower(strings.TrimSpace(raw)); a {
 	case "":
@@ -455,6 +486,15 @@ func (pv ProductVersion) ScriptForPlan(service, action string) *ScriptEntry {
 }
 
 func (svc ServiceSpec) CheckDeployment(hasInstall bool) error {
+	if svc.DeployTimeoutSeconds < 0 || int64(svc.DeployTimeoutSeconds) > math.MaxInt32 {
+		return fmt.Errorf("服务 %s 的 deployTimeoutSeconds 超出范围", svc.Name)
+	}
+	var fields httpx.FieldErrors
+	svc.FailurePolicy.StepPolicy().CheckFields(fields.Add)
+	if fields.Any() {
+		f := fields.List()[0]
+		return fmt.Errorf("服务 %s 的 failurePolicy.%s 无效，%s", svc.Name, strings.TrimPrefix(f.Field, "policy."), f.Message)
+	}
 	mode := strings.TrimSpace(svc.DeployMode)
 	if mode == "none" {
 		return nil
@@ -466,9 +506,15 @@ func (svc ServiceSpec) CheckDeployment(hasInstall bool) error {
 		return nil
 	}
 	if strings.TrimSpace(svc.SQLFile) != "" {
+		if svc.DeployTimeoutSeconds > 86400 {
+			return fmt.Errorf("服务 %s 的数据库脚本超时不能超过 86400 秒", svc.Name)
+		}
 		return nil
 	}
 	if hasInstall {
+		if svc.DeployTimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
+			return fmt.Errorf("服务 %s 的节点作业超时不能超过 %d 秒", svc.Name, agentproto.MaxOperationTimeoutSeconds)
+		}
 		return nil
 	}
 	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
@@ -513,81 +559,9 @@ func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
 	return ed25519.Verify(pub, payload, sig)
 }
 
-func tierRankForDAG(tier string) int {
-	switch strings.ToUpper(strings.TrimSpace(tier)) {
-	case "1", "M1":
-		return 1
-	case "2", "M2":
-		return 2
-	default:
-		return 3
-	}
-}
-
-func validateServiceDAG(services []ServiceSpec) error {
-	inDeg := make(map[string]int, len(services))
-	adj := make(map[string][]string, len(services))
-	tierByName := make(map[string]string, len(services))
-	for _, s := range services {
-		inDeg[s.Name] = 0
-		tierByName[s.Name] = s.Tier
-	}
-	for _, s := range services {
-		seen := map[string]bool{}
-		for _, dep := range s.DependsOn {
-			dep = strings.TrimSpace(dep)
-			if dep == "" || seen[dep] {
-				continue
-			}
-			if dep == s.Name {
-				return httpx.Rejection(fmt.Sprintf("服务 %s 不能依赖自身", s.Name))
-			}
-			depTier, ok := tierByName[dep]
-			if !ok {
-				return httpx.Rejection(fmt.Sprintf("服务 %s 依赖不存在的服务 %s", s.Name, dep))
-			}
-			// Decision D4: tier is the outer barrier (M1 -> M2 -> M3); dependsOn may NOT point to a later tier.
-			if tierRankForDAG(depTier) > tierRankForDAG(s.Tier) {
-				return httpx.Rejection(fmt.Sprintf("服务 %s（%s）不能依赖更晚层级的服务 %s（%s）", s.Name, s.Tier, dep, depTier))
-			}
-			seen[dep] = true
-			adj[dep] = append(adj[dep], s.Name)
-			inDeg[s.Name]++
-		}
-	}
-	queue := make([]string, 0, len(services))
-	for _, s := range services {
-		if inDeg[s.Name] == 0 {
-			queue = append(queue, s.Name)
-		}
-	}
-	visited := 0
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		visited++
-		for _, nxt := range adj[cur] {
-			inDeg[nxt]--
-			if inDeg[nxt] == 0 {
-				queue = append(queue, nxt)
-			}
-		}
-	}
-	if visited != len(services) {
-		var cyclic []string
-		for _, s := range services {
-			if inDeg[s.Name] > 0 {
-				cyclic = append(cyclic, s.Name)
-			}
-		}
-		return httpx.Rejection(fmt.Sprintf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、")))
-	}
-	return nil
-}
-
 // Only the owning import can publish this directory. On failure the owner
 // removes the entire stage, including any interrupted file.
-func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, limit int64, buf []byte) error {
+func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byte) error {
 	rel := filepath.FromSlash(strings.TrimPrefix(a.Path, "/"))
 	f, err := src.Open(rel)
 	if err != nil {
@@ -601,8 +575,8 @@ func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, limit int
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("源制品 %s 不是常规文件", a.Path)
 	}
-	if limit > 0 && info.Size() > limit {
-		return fmt.Errorf("制品 %s 大小（%d 字节）超过配置的搬运上限（%d 字节）", a.Path, info.Size(), limit)
+	if info.Size() > 10<<30 {
+		return httpx.Rejection(fmt.Sprintf("制品 %s 大小超过单个制品的 10 GiB 上限", a.ID))
 	}
 
 	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

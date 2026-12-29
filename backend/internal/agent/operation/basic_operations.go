@@ -41,7 +41,7 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	if e != nil || w == nil {
 		return e
 	}
-	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || w.Timeout > 9999 {
+	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || w.Timeout > agentproto.MaxOperationTimeoutSeconds {
 		return errors.New("节点作业格式无效")
 	}
 	run, stop := context.WithTimeout(ctx, time.Duration(w.Timeout)*time.Second)
@@ -392,7 +392,7 @@ func fileOwnership(account, group string) (int, int, error) {
 }
 
 // receiveStageArtifact handles B02 Step 2 delivery artifact staging:
-// - Validates relative destination inside StageRoot (default /var/lib/hiops/stage);
+// - Validates relative destination inside StageRoot;
 // - Skips HTTP download completely if target file already exists with matching SHA-256 (idempotent);
 // - Otherwise streams from GET /operations/{id}/file in O(1) RAM, verifies SHA-256, and atomically renames.
 func (a *Runner) receiveStageArtifact(ctx context.Context, w *agentproto.OperationWork) agentproto.OperationResult {
@@ -401,11 +401,8 @@ func (a *Runner) receiveStageArtifact(ctx context.Context, w *agentproto.Operati
 		out.Message = "制品下发元数据无效"
 		return out
 	}
-	stageRoot := strings.TrimSpace(w.StageArtifact.StageRoot)
-	if stageRoot == "" {
-		stageRoot = "/var/lib/hiops/stage"
-	}
-	if !filepath.IsAbs(stageRoot) || strings.Contains(stageRoot, "..") || strings.ContainsAny(stageRoot, "\x00") {
+	stageRoot := w.StageArtifact.StageRoot
+	if !agentproto.ValidStageRoot(stageRoot) {
 		out.Message = "制品暂存根目录无效"
 		return out
 	}

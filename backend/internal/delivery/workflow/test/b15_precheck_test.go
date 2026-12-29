@@ -324,10 +324,7 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 	}
 
 	// 2. Digest calculation error MUST fail closed (NOT pass)!
-	brokenSite := &site.Service{
-		DB:             h.DB,
-		VersionService: nil, // causes PrecheckInputDigestForTest to return error
-	}
+	brokenSite := site.NewService(site.Options{DB: h.DB})
 	if ok, viols := brokenSite.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil); ok {
 		t.Fatalf("B15 audit: expected CheckServicesPrecheckGate to fail closed when PrecheckInputDigestForTest errors, got ok=true")
 	} else if len(viols) == 0 || viols[0].Code != "PRECHECK_DIGEST_ERROR" {

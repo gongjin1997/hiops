@@ -1,6 +1,7 @@
 package version
 
 import (
+	"cmp"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -18,7 +19,7 @@ import (
 	"strings"
 	"time"
 
-	auditpkg "hiops/internal/audit"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
@@ -366,16 +367,7 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	if err := lock.verifyDirectory(filepath.Join(manifest.Product, manifest.Version), verID); err != nil {
 		return ProductVersion{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return ProductVersion{}, err
-	}
-	// A completed directory is never eligible for crash recovery, even if a
-	// stale database snapshot is restored against the same store.
-	if err := lock.root.Remove(filepath.Join(manifest.Product, manifest.Version, lock.marker(verID))); err != nil {
-		slog.Warn("版本已引入，移除暂存标记失败", "id", verID, "error", err)
-	}
-	lock.close() // Return the connection before audit, hooks or reads from the pool.
-	s.recordPlatformAudit(ctx, actorID, actorName, actorType, "product_version.import", verID, map[string]any{
+	event := actor.event("", "product_version.import", verID, map[string]any{
 		"product":        manifest.Product,
 		"version":        manifest.Version,
 		"manifestSha256": manifestDigest,
@@ -384,6 +376,18 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 		"artifacts":      len(manifest.Artifactory),
 		"scripts":        len(manifest.Scripts),
 	})
+	if err := audit.RecordPlatform(ctx, tx, event); err != nil {
+		return ProductVersion{}, fmt.Errorf("未能登记版本引入审计: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return ProductVersion{}, err
+	}
+	// A completed directory is never eligible for crash recovery, even if a
+	// stale database snapshot is restored against the same store.
+	if err := lock.root.Remove(filepath.Join(manifest.Product, manifest.Version, lock.marker(verID))); err != nil {
+		slog.Warn("版本已引入，移除暂存标记失败", "id", verID, "error", err)
+	}
+	lock.close() // Return the connection before hooks or reads from the pool.
 	if cleanedStale {
 		imported.Notice = "上次引入未完成，已清理"
 	}
@@ -393,11 +397,15 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	if s.OnVersionImported != nil {
 		if hookErr := s.OnVersionImported(ctx, imported, actorID); hookErr != nil {
 			slog.Warn("产品版本已引入，但后续模板或清单同步未全部完成", "id", verID, "product", imported.Product, "version", imported.Version, "error", hookErr)
-			s.recordPlatformAudit(ctx, actorID, actorName, actorType, "product_version.post_import_sync_failed", verID, map[string]any{
+			failed := actor.event("", "product_version.post_import_sync_failed", verID, map[string]any{
 				"product": imported.Product,
 				"version": imported.Version,
 				"stage":   "post_import_sync",
 			})
+			failed.Outcome = "failure"
+			if err := audit.RecordPlatform(ctx, s.DB, failed); err != nil {
+				slog.Warn("未能登记版本同步失败审计", "id", verID, "error", err)
+			}
 			imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，但部分环境自带模板或清单同步失败，请在目标环境的版本详情中重试同步")
 		}
 	}
@@ -413,7 +421,6 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 		return err
 	}
 	defer stage.Close()
-	maxBytes := maxArtifactBytes.Load()
 	var buf []byte
 	if len(manifest.Artifactory) > 0 {
 		buf = make([]byte, 256<<10)
@@ -429,7 +436,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 				return err
 			}
 		}
-		if err := a.copyVerified(src, stage, artifactFile(i), maxBytes, buf); err != nil {
+		if err := a.copyVerified(src, stage, artifactFile(i), buf); err != nil {
 			return err
 		}
 		artByID[a.ID] = i
@@ -666,9 +673,10 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 	if err != nil {
 		return nil, err
 	}
-	if err := recordEnvAudit(ctx, tx, envID, actor.id, actor.name, actor.kind, "product_version.register_artifacts", versionID, map[string]any{
+	event := actor.event(envID, "product_version.register_artifacts", versionID, map[string]any{
 		"product": pv.Product, "version": pv.Version, "count": len(registered), "comment": comment,
-	}); err != nil {
+	})
+	if err := audit.RecordEnv(ctx, tx, event); err != nil {
 		return nil, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -681,7 +689,9 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 // per package, reuse existing IDs, and return a receipt for every source.
 // A missing RETURNING row leaves a NULL id and aborts the transaction.
 func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, actorID string) ([]RegisteredArtifact, error) {
-	rows, err := tx.QueryContext(ctx, `WITH files AS (
+	return store.Rows(ctx, tx, func(rows *sql.Rows, item *RegisteredArtifact) error {
+		return rows.Scan(&item.ArtifactID, &item.SourceID, &item.Name, &item.Version, &item.SHA256, &item.SizeBytes, &item.Reused)
+	}, `WITH files AS (
    SELECT artifact_id,service_name,coalesce(nullif(service_name,''),nullif(name,''),artifact_id) AS name,
      coalesce(nullif(artifact_version,''),$2) AS version,lower(sha256) AS digest,
      regexp_replace(rel_path,'^.*/','') AS filename,size_bytes,storage_location
@@ -703,67 +713,13 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
  FROM files f JOIN chosen c USING(name,version,digest)
  LEFT JOIN created i USING(name,version,digest)
  ORDER BY f.service_name,f.artifact_id`, pv.ID, pv.Version, envID, actorID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]RegisteredArtifact, 0, len(pv.Artifacts))
-	for rows.Next() {
-		var item RegisteredArtifact
-		if err := rows.Scan(&item.ArtifactID, &item.SourceID, &item.Name, &item.Version, &item.SHA256, &item.SizeBytes, &item.Reused); err != nil {
-			return nil, err
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
 }
 
-func (s *Service) recordPlatformAudit(ctx context.Context, actorID, actorName, actorType, action, resID string, detail map[string]any) {
-	if s.DB == nil {
-		return
+func (a registrationActor) event(envID, action, versionID string, detail map[string]any) audit.Event {
+	return audit.Event{
+		ProjectID: envID, ActorID: a.id, ActorName: a.name, ActorType: cmp.Or(a.kind, "user"),
+		Action: action, ResourceType: "product_version", ResourceID: versionID, Detail: detail,
 	}
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		if actorType == store.SubjectTypePersonalToken {
-			if detail == nil {
-				detail = map[string]any{}
-			}
-			detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
-		actorType = "user"
-	}
-	_ = auditpkg.RecordPlatform(ctx, s.DB, auditpkg.Event{
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "product_version",
-		ResourceID:   resID,
-		Outcome:      "success",
-		Detail:       detail,
-	})
-}
-
-func recordEnvAudit(ctx context.Context, db auditpkg.DBExec, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) error {
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		if actorType == store.SubjectTypePersonalToken {
-			if detail == nil {
-				detail = map[string]any{}
-			}
-			detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
-		actorType = "user"
-	}
-	return auditpkg.RecordEnv(ctx, db, auditpkg.Event{
-		ProjectID:    envID,
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "product_version",
-		ResourceID:   resID,
-		Outcome:      "success",
-		Detail:       detail,
-	})
 }
 
 // SetVersionDisabled takes a version out of the picker for new delivery

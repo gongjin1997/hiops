@@ -157,6 +157,29 @@ it('没有采集到配置时说明怎么会有，不写成 0', async () => {
   expect(await screen.findByText(D.overview.unmeasured)).toBeTruthy()
 })
 
+it('执行记录首次返回旧列表时显示读取失败，重试成功后才显示空记录', async () => {
+  const { answer } = mount('runs', [...READ, 'ops.record:read'], { '/executions': () => [] })
+  expect(await screen.findByText(msg.common.invalidList)).toBeTruthy()
+  expect(screen.queryByText(msg.common.staleRows)).toBeNull()
+  expect(screen.queryByText(D.runs.empty)).toBeNull()
+  answer('/executions', list([]))
+  fireEvent.click(screen.getByRole('button', { name: msg.common.retry }))
+  expect(await screen.findByText(D.runs.empty)).toBeTruthy()
+  expect(screen.queryByText(msg.common.invalidList)).toBeNull()
+})
+
+it('进程首次读取失败时不误报为空', async () => {
+  mount('processes', READ, { '/cmdb/processes': () => refuse(503) })
+  expect(await screen.findByText(msg.common.errors.readFailed)).toBeTruthy()
+  expect(screen.queryByText(D.processes.empty)).toBeNull()
+})
+it('软件列表首次失败不显示没有安装服务', async () => {
+  mount('services', [...READ, 'node.agent:read'], { [software]: () => refuse(503) })
+  expect(await screen.findByText(msg.common.errors.readFailed)).toBeTruthy()
+  expect(screen.queryByText(msg.common.staleRows)).toBeNull()
+  expect(screen.queryByText(D.services.empty)).toBeNull()
+})
+
 it('执行记录按这台主机查；没有时写明', async () => {
   const { calls } = mount('runs', [...READ, 'ops.record:read'])
   expect(await screen.findByText(D.runs.empty)).toBeTruthy()

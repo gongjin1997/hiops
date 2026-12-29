@@ -226,7 +226,6 @@ func NewClusterHarness(t testing.TB, agentCount int) *ClusterHarness {
 
 	t.Cleanup(func() {
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
 	h := &ClusterHarness{

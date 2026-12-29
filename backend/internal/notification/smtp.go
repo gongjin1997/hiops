@@ -33,20 +33,10 @@ type preparedSMTP struct {
 func (s *Service) checkedSMTPPolicy(ctx context.Context, tx *sql.Tx, cfg channelinput.SMTPConfig) (*outbound.Cache, error) {
 	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	if s.Policy == nil {
-		return nil, errors.New("出站策略不可用")
-	}
-	live, err := s.Policy(checkCtx, tx)
+	cache, err := s.recipientCache(checkCtx, tx, "")
 	if err != nil {
-		return nil, errors.New("读取出站策略失败")
+		return nil, err
 	}
-	allow, err := outbound.ParseAllowlist(live.Allowlist)
-	if err != nil {
-		return nil, errors.New("出站策略配置无效")
-	}
-	cache := outbound.NewCache(func(context.Context) (outbound.Policy, error) {
-		return outbound.Policy{Strict: true, Allowlist: allow}, nil
-	}, time.Minute)
 	target := channelinput.MaskSMTPTarget(cfg)
 	if target == "" || outbound.CheckPurposeURL(checkCtx, cache, purpose, "https://"+target) != nil {
 		return nil, invalid("smtpHost", "无法解析邮件服务器地址或出站策略不允许访问，请检查主机与安全设置")

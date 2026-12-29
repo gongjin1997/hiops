@@ -24,13 +24,32 @@ import (
 const maxOps = 64
 
 // SaveTemplateStackOpsTx checks and replaces the commands and status checks of
-// one template version. params are the template parameters a command may use.
-func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg contract.StackOpsConfig, params []string) (contract.StackOpsConfig, error) {
+// one template version. Read eligible parameters only after locking the template.
+func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg contract.StackOpsConfig) (contract.StackOpsConfig, error) {
 	if err := contract.LockModelWrites(ctx, tx); err != nil {
 		return cfg, err
 	}
+	var raw []byte
+	var revision string
+	if err := tx.QueryRowContext(ctx, "SELECT revision,parameters"+editableTemplateSQL, cfg.TemplateID, cfg.TemplateVersion).Scan(&revision, &raw); err != nil {
+		return cfg, err
+	}
+	if strings.TrimSpace(cfg.Revision) == "" {
+		return cfg, httpx.Reject(422, "缺少运维配置修订号，请重新读取后保存")
+	}
+	var params []contract.TemplateParam
+	if json.Unmarshal(raw, &params) != nil {
+		return cfg, ErrCheckConfig
+	}
 	if err := store.LockScripts(ctx, tx, true); err != nil {
 		return cfg, err
+	}
+	current, err := editableStackOps(ctx, tx, cfg.TemplateID, cfg.TemplateVersion, revision)
+	if err != nil {
+		return cfg, err
+	}
+	if current.Revision != cfg.Revision {
+		return cfg, httpx.ReleaseConflict("模板或运维配置已更新，请重新读取后保存")
 	}
 	scripts, err := scriptRegistry(ctx, tx, cfg, false)
 	if err != nil {
@@ -65,14 +84,14 @@ func SaveTemplateStackOpsTx(ctx context.Context, tx *sql.Tx, actor string, cfg c
 			return cfg, err
 		}
 	}
-	return GetTemplateStackOpsTx(ctx, tx, cfg.TemplateID, cfg.TemplateVersion)
+	return editableStackOps(ctx, tx, cfg.TemplateID, cfg.TemplateVersion, revision)
 }
 
 // opsDraft fills in and checks the rows being saved. Every problem is reported
 // on the field it belongs to.
 type opsDraft struct {
 	scripts map[string]registeredScript
-	params  []string
+	params  []contract.TemplateParam
 	fe      httpx.FieldErrors
 }
 
@@ -105,8 +124,10 @@ func (d *opsDraft) commands(rows []contract.StackOpsCommand) {
 		return
 	}
 	values := map[string]string{"stackId": ""}
-	for _, key := range d.params {
-		values[key] = ""
+	for _, p := range d.params {
+		if p.StackShared() {
+			values[p.Key] = ""
+		}
 	}
 	seen := map[string]bool{}
 	for i := range rows {

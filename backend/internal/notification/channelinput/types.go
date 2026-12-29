@@ -114,16 +114,20 @@ func MaskSMTPTarget(cfg SMTPConfig) string {
 	return net.JoinHostPort(host, strconv.Itoa(cfg.Port))
 }
 
-// MaskTarget returns the sanitized display host for any channel kind.
-func MaskTarget(kind, raw string) string {
-	if strings.EqualFold(strings.TrimSpace(kind), KindSMTP) {
+// DescribeTarget returns the display host and uses an already parsed mail
+// configuration when available. Lists read the sealed target only once.
+func DescribeTarget(kind, raw string, smtp *SMTPConfig) (string, *SMTPConfig) {
+	if !strings.EqualFold(strings.TrimSpace(kind), KindSMTP) {
+		return MaskWebhookURL(raw), nil
+	}
+	if smtp == nil {
 		cfg, ok := DecodeSMTPTarget(raw)
 		if !ok {
-			return ""
+			return "", nil
 		}
-		return MaskSMTPTarget(cfg)
+		smtp = &cfg
 	}
-	return MaskWebhookURL(raw)
+	return MaskSMTPTarget(*smtp), smtp
 }
 
 // CreateChannelRequest is the flat JSON payload for POST /api/v1/system/notification-channels.
@@ -146,20 +150,7 @@ type CreateChannelRequest struct {
 // String formats a redacted summary without exposing raw URLs, signing secrets,
 // email addresses, usernames, or SMTP passwords.
 func (r CreateChannelRequest) String() string {
-	return formatChannelSummary(
-		strings.TrimSpace(r.Name),
-		strings.TrimSpace(r.Kind),
-		r.Enabled,
-		r.Purposes,
-		requestMaskedTarget(r.Kind, r.URL, r.SMTPHost, r.SMTPPort),
-		requestHasTarget(r.Kind, r.URL, r.SMTPHost, r.SMTPPort),
-		strings.TrimSpace(r.SigningSecret) != "",
-		strings.TrimSpace(r.SMTPPassword) != "",
-		len(r.SMTPTo),
-		0,
-		false,
-		false,
-	)
+	return formatChannelSummary("ChannelInput", r.LogValue())
 }
 
 // LogValue emits structured slog attributes without exposing secrets or addresses.
@@ -200,20 +191,7 @@ type UpdateChannelRequest struct {
 // String formats a redacted summary without exposing raw URLs, signing secrets,
 // email addresses, usernames, or SMTP passwords.
 func (r UpdateChannelRequest) String() string {
-	return formatChannelSummary(
-		strings.TrimSpace(r.Name),
-		strings.TrimSpace(r.Kind),
-		r.Enabled,
-		r.Purposes,
-		requestMaskedTarget(r.Kind, r.URL, r.SMTPHost, r.SMTPPort),
-		requestHasTarget(r.Kind, r.URL, r.SMTPHost, r.SMTPPort),
-		strings.TrimSpace(r.SigningSecret) != "",
-		strings.TrimSpace(r.SMTPPassword) != "",
-		len(r.SMTPTo),
-		r.Revision,
-		r.ClearSigningSecret || r.ClearSMTPPassword,
-		false,
-	)
+	return formatChannelSummary("ChannelInput", r.LogValue())
 }
 
 // LogValue emits structured slog attributes without exposing secrets or addresses.
@@ -252,41 +230,28 @@ func (r TestChannelRequest) LogValue() slog.Value {
 // Existing carries the current persisted channel snapshot passed in memory by
 // the service layer during update validation.
 type Existing struct {
-	Kind             string
-	URL              string
-	SMTP             *SMTPConfig
-	HasSigningSecret bool
-	Revision         int64
+	Kind          string
+	URL           string
+	SMTP          *SMTPConfig
+	HasCredential bool
+	Revision      int64
 }
 
 // String formats a redacted summary without exposing raw targets or addresses.
 func (e Existing) String() string {
-	masked := MaskTarget(e.Kind, e.URL)
-	if masked == "" && e.SMTP != nil {
-		masked = MaskSMTPTarget(*e.SMTP)
-	}
-	return fmt.Sprintf(
-		"Existing{kind=%q revision=%d hasUrl=%t maskedTarget=%q hasSigningSecret=%t}",
-		strings.TrimSpace(e.Kind),
-		e.Revision,
-		strings.TrimSpace(e.URL) != "" || e.SMTP != nil,
-		masked,
-		e.HasSigningSecret,
-	)
+	return formatChannelSummary("Existing", e.LogValue())
 }
 
 // LogValue emits structured slog attributes without exposing raw targets or addresses.
 func (e Existing) LogValue() slog.Value {
-	masked := MaskTarget(e.Kind, e.URL)
-	if masked == "" && e.SMTP != nil {
-		masked = MaskSMTPTarget(*e.SMTP)
-	}
+	masked, _ := DescribeTarget(e.Kind, e.URL, e.SMTP)
 	return slog.GroupValue(
 		slog.String("kind", strings.TrimSpace(e.Kind)),
 		slog.Int64("revision", e.Revision),
 		slog.Bool("hasUrl", strings.TrimSpace(e.URL) != "" || e.SMTP != nil),
 		slog.String("maskedTarget", masked),
-		slog.Bool("hasSigningSecret", e.HasSigningSecret),
+		slog.Bool("hasSigningSecret", e.Kind != KindSMTP && e.HasCredential),
+		slog.Bool("hasSmtpPassword", e.Kind == KindSMTP && e.HasCredential),
 	)
 }
 
@@ -294,53 +259,33 @@ func (e Existing) LogValue() slog.Value {
 // ValidateCreate and ValidateUpdate.
 //
 // URL holds the effective sealed target payload (canonical HTTPS URL for HTTP
-// channels or canonical JSON SMTPConfig for SMTP channels). SigningSecret holds
-// only newly submitted secret input (signing secret or SMTP password); when
-// empty and ClearSigningSecret is false, the caller preserves existing ciphertext.
+// channels or canonical JSON SMTPConfig for SMTP channels). Credential holds
+// a new signing secret or SMTP password. If it is empty and ClearCredential
+// is false, the caller preserves existing ciphertext.
 type Normalized struct {
-	Name               string
-	NameKey            string
-	Kind               string
-	URL                string
-	SMTP               *SMTPConfig
-	SigningSecret      string
-	Enabled            bool
-	Purposes           []string
-	ClearSigningSecret bool
-	ConnectionChanged  bool
+	Name              string
+	NameKey           string
+	Kind              string
+	URL               string
+	SMTP              *SMTPConfig
+	Credential        string
+	Enabled           bool
+	Purposes          []string
+	ClearCredential   bool
+	ConnectionChanged bool
 }
 
 // String formats a redacted summary without exposing raw targets, emails, or secrets.
 func (n Normalized) String() string {
-	masked := MaskTarget(n.Kind, n.URL)
-	recipients := 0
-	if n.SMTP != nil {
-		masked = MaskSMTPTarget(*n.SMTP)
-		recipients = len(n.SMTP.To)
-	}
-	return formatChannelSummary(
-		n.Name,
-		n.Kind,
-		n.Enabled,
-		n.Purposes,
-		masked,
-		n.URL != "",
-		n.Kind != KindSMTP && n.SigningSecret != "",
-		n.Kind == KindSMTP && n.SigningSecret != "",
-		recipients,
-		0,
-		n.ClearSigningSecret,
-		n.ConnectionChanged,
-	)
+	return formatChannelSummary("ChannelInput", n.LogValue())
 }
 
 // LogValue emits structured slog attributes without exposing raw targets, emails, or secrets.
 func (n Normalized) LogValue() slog.Value {
-	masked := MaskTarget(n.Kind, n.URL)
+	masked, smtp := DescribeTarget(n.Kind, n.URL, n.SMTP)
 	recipients := 0
-	if n.SMTP != nil {
-		masked = MaskSMTPTarget(*n.SMTP)
-		recipients = len(n.SMTP.To)
+	if smtp != nil {
+		recipients = len(smtp.To)
 	}
 	return slog.GroupValue(
 		slog.String("name", n.Name),
@@ -350,10 +295,11 @@ func (n Normalized) LogValue() slog.Value {
 		slog.Any("purposes", append([]string(nil), n.Purposes...)),
 		slog.Bool("hasUrl", n.URL != ""),
 		slog.String("maskedTarget", masked),
-		slog.Bool("hasSigningSecret", n.Kind != KindSMTP && n.SigningSecret != ""),
-		slog.Bool("hasSmtpPassword", n.Kind == KindSMTP && n.SigningSecret != ""),
+		slog.Bool("hasSigningSecret", n.Kind != KindSMTP && n.Credential != ""),
+		slog.Bool("hasSmtpPassword", n.Kind == KindSMTP && n.Credential != ""),
 		slog.Int("recipientCount", recipients),
-		slog.Bool("clearSigningSecret", n.ClearSigningSecret),
+		slog.Bool("clearSigningSecret", n.Kind != KindSMTP && n.ClearCredential),
+		slog.Bool("clearSmtpPassword", n.Kind == KindSMTP && n.ClearCredential),
 		slog.Bool("connectionChanged", n.ConnectionChanged),
 	)
 }
@@ -388,44 +334,23 @@ func requestHasTarget(kind, rawURL, smtpHost string, smtpPort int) bool {
 	return strings.TrimSpace(rawURL) != ""
 }
 
-func formatChannelSummary(
-	name, kind string,
-	enabled bool,
-	purposes []string,
-	maskedTarget string,
-	hasTarget bool,
-	hasSecret bool,
-	hasSMTPPassword bool,
-	recipientCount int,
-	revision int64,
-	clearSecret bool,
-	connChanged bool,
-) string {
+// Use the same redacted fields for text and structured logs.
+func formatChannelSummary(label string, fields slog.Value) string {
 	var b strings.Builder
-	b.WriteString("ChannelInput{")
-	if revision != 0 {
-		fmt.Fprintf(&b, "revision=%d ", revision)
-	}
-	fmt.Fprintf(&b, "name=%q kind=%q enabled=%t purposes=%v hasUrl=%t maskedTarget=%q hasSigningSecret=%t",
-		name,
-		kind,
-		enabled,
-		purposes,
-		hasTarget,
-		maskedTarget,
-		hasSecret,
-	)
-	if hasSMTPPassword {
-		b.WriteString(" hasSmtpPassword=true")
-	}
-	if recipientCount > 0 {
-		fmt.Fprintf(&b, " recipientCount=%d", recipientCount)
-	}
-	if clearSecret {
-		b.WriteString(" clearSigningSecret=true")
-	}
-	if connChanged {
-		b.WriteString(" connectionChanged=true")
+	b.WriteString(label)
+	b.WriteByte('{')
+	for i, attr := range fields.Group() {
+		if i > 0 {
+			b.WriteByte(' ')
+		}
+		b.WriteString(attr.Key)
+		b.WriteByte('=')
+		switch attr.Value.Kind() {
+		case slog.KindString, slog.KindAny:
+			fmt.Fprintf(&b, "%q", attr.Value.Any())
+		default:
+			b.WriteString(attr.Value.String())
+		}
 	}
 	b.WriteByte('}')
 	return b.String()

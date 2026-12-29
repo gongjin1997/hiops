@@ -16,8 +16,8 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-const one = `{"statusChecks":[{"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}]}`
-const commandOnly = `{"commands":[{"id":"cmd","commandName":"Demo","scriptId":"script-demo","paramMappings":{"zone":"PRIVATE_MARK"}}]}`
+const one = `{"statusChecks":[{"id":"tcp","name":"A TCP","checkType":"tcp","timeoutSeconds":5,"config":{"host":"localhost","port":8123}}],"commands":[]}`
+const commandOnly = `{"commands":[{"id":"cmd","commandName":"Demo","scriptId":"script-demo","paramMappings":{"zone":"PRIVATE_MARK"}}],"statusChecks":[]}`
 
 func TestBoundStackScopePostgres(t *testing.T) {
 	for _, tc := range []struct {
@@ -384,7 +384,7 @@ func TestBoundStackBatchScriptChecksPostgres(t *testing.T) {
 	f.expect(t, "PUT", cfgURL, `{"statusChecks":[
  {"name":"A","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"a"}}},
  {"name":"B","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"b"}}},
- {"name":"C","checkType":"script","config":{"scriptId":"other","scriptArgs":{"zone":"c"}}}]}`, 200)
+ {"name":"C","checkType":"script","config":{"scriptId":"other","scriptArgs":{"zone":"c"}}}],"commands":[]}`, 200)
 	// 同一个登记的第二处引用也必须逐项校验。
 	seed(t, f.db, `UPDATE ops_scripts SET param_rules='{"zone":"a"}' WHERE id='script-demo'`)
 	f.expect(t, "POST", newURL+checkSuffix, "{}", 422)

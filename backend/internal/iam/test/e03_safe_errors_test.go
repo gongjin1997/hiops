@@ -327,7 +327,6 @@ func TestIAME03SSOAndLDAPSafeErrors(t *testing.T) {
 		e03SSODBGlobal.data = e03SSODBData{}
 		e03SSODBGlobal.mu.Unlock()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		outbound.SetOutboundLookupHostForTest(nil)
 		sso.ResetJWKSCacheForTest()
@@ -606,7 +605,6 @@ func TestIAME03SSOAndLDAPEndToEndPostgres(t *testing.T) {
 	t.Cleanup(func() {
 		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		sso.ResetJWKSCacheForTest()
 	})

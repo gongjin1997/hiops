@@ -3,6 +3,7 @@ package execution
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
 
 // Use the same database projections for freshly inserted rows and later
@@ -19,33 +20,37 @@ const (
  error_message, next_retry_at, deadline, started_at, finished_at, updated_at`
 )
 
+// policy_json 是非空 JSONB 对象。读取部分失败时不能用零值继续执行。
+func decodePolicy(raw []byte, dest interface{ CheckFields(func(string, string)) }) error {
+	// 每条记录都扫描到新的零值，空策略无需再反序列化。
+	if string(raw) == "{}" {
+		return nil
+	}
+	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, dest) != nil {
+		return errors.New("执行策略格式有误")
+	}
+	invalid := false
+	dest.CheckFields(func(string, string) { invalid = true })
+	if invalid {
+		return errors.New("执行策略超出有效范围")
+	}
+	return nil
+}
+
 func scanRun(row interface{ Scan(...any) error }) (Run, error) {
 	var run Run
-	var policyRaw, inputsRaw, summaryRaw []byte
-	var deadline, startedAt, finishedAt sql.NullTime
+	var policyRaw []byte
 	err := row.Scan(
 		&run.ID, &run.EnvID, &run.Kind, &run.Name, &run.ServiceName, &run.SourceRef, &run.ParentRunID,
-		&run.Actor, &run.ActorType, &run.Status, &policyRaw, &inputsRaw, &summaryRaw,
+		&run.Actor, &run.ActorType, &run.Status, &policyRaw, &run.Inputs, &run.Summary,
 		&run.ErrorMessage, &run.ErrorCount, &run.ManualReason, &run.IdempotencyKey,
-		&deadline, &run.CreatedAt, &startedAt, &finishedAt, &run.UpdatedAt,
+		&run.Deadline, &run.CreatedAt, &run.StartedAt, &run.FinishedAt, &run.UpdatedAt,
 	)
 	if err != nil {
 		return Run{}, err
 	}
-	_ = json.Unmarshal(policyRaw, &run.Policy)
-	run.Inputs = inputsRaw
-	run.Summary = summaryRaw
-	if deadline.Valid {
-		t := deadline.Time
-		run.Deadline = &t
-	}
-	if startedAt.Valid {
-		t := startedAt.Time
-		run.StartedAt = &t
-	}
-	if finishedAt.Valid {
-		t := finishedAt.Time
-		run.FinishedAt = &t
+	if err := decodePolicy(policyRaw, &run.Policy); err != nil {
+		return Run{}, err
 	}
 	return run, nil
 }
@@ -55,28 +60,18 @@ func scanSteps(rows *sql.Rows) ([]Step, error) {
 	var steps []Step
 	for rows.Next() {
 		var st Step
-		var depsRaw, inRaw, polRaw, sumRaw []byte
-		var sAt, fAt sql.NullTime
+		var depsRaw, polRaw []byte
 		if err := rows.Scan(
-			&st.ID, &st.RunID, &st.StepKey, &st.Name, &st.ExecutorType, &st.Position, &depsRaw, &inRaw, &polRaw,
-			&st.Status, &sumRaw, &st.ErrorMessage, &sAt, &fAt, &st.UpdatedAt,
+			&st.ID, &st.RunID, &st.StepKey, &st.Name, &st.ExecutorType, &st.Position, &depsRaw, &st.Input, &polRaw,
+			&st.Status, &st.Summary, &st.ErrorMessage, &st.StartedAt, &st.FinishedAt, &st.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(depsRaw, &st.DependsOn); err != nil {
 			return nil, err
 		}
-		st.DependsOn = dependencyKeys(st.DependsOn)
-		st.Input = inRaw
-		_ = json.Unmarshal(polRaw, &st.Policy)
-		st.Summary = sumRaw
-		if sAt.Valid {
-			t := sAt.Time
-			st.StartedAt = &t
-		}
-		if fAt.Valid {
-			t := fAt.Time
-			st.FinishedAt = &t
+		if err := decodePolicy(polRaw, &st.Policy); err != nil {
+			return nil, err
 		}
 		steps = append(steps, st)
 	}
@@ -93,32 +88,12 @@ func scanTargets(rows *sql.Rows, steps []Step, attemptIndex map[string][2]int) e
 	}
 	for rows.Next() {
 		var tgt Target
-		var recRaw, outRaw []byte
-		var nr, dl, sAt, fAt sql.NullTime
 		if err := rows.Scan(
 			&tgt.ID, &tgt.RunID, &tgt.StepID, &tgt.TargetKind, &tgt.TargetKey, &tgt.ServiceName, &tgt.BatchIndex, &tgt.Ordinal,
-			&tgt.Status, &tgt.AttemptCount, &tgt.MaxAttempts, &tgt.ExternalRef, &recRaw, &outRaw,
-			&tgt.ErrorMessage, &nr, &dl, &sAt, &fAt, &tgt.UpdatedAt,
+			&tgt.Status, &tgt.AttemptCount, &tgt.MaxAttempts, &tgt.ExternalRef, &tgt.Receipt, &tgt.Output,
+			&tgt.ErrorMessage, &tgt.NextRetryAt, &tgt.Deadline, &tgt.StartedAt, &tgt.FinishedAt, &tgt.UpdatedAt,
 		); err != nil {
 			return err
-		}
-		tgt.Receipt = recRaw
-		tgt.Output = outRaw
-		if nr.Valid {
-			t := nr.Time
-			tgt.NextRetryAt = &t
-		}
-		if dl.Valid {
-			t := dl.Time
-			tgt.Deadline = &t
-		}
-		if sAt.Valid {
-			t := sAt.Time
-			tgt.StartedAt = &t
-		}
-		if fAt.Valid {
-			t := fAt.Time
-			tgt.FinishedAt = &t
 		}
 		if sIdx, ok := stepIndex[tgt.StepID]; ok && steps[sIdx].RunID == tgt.RunID {
 			tIdx := len(steps[sIdx].Targets)

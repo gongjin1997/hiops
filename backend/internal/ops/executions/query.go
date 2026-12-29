@@ -40,10 +40,11 @@ const checkRows = `SELECT r.id,'ops_job','service_check','/check-runs/',
  FROM observe_check_runs r LEFT JOIN observe_checks c ON c.environment_id=r.environment_id AND c.id=r.check_id
  WHERE r.environment_id=$1 AND r.trigger_type IN ('manual','periodic','stack')`
 
-const workflowRows = `SELECT r.id,'workflow_run','','/executions/workflow_run/',r.state,
- r.created_at,r.ended_at,COALESCE(t.name,r.template)||' #r'||r.revision,r.template,r.owner_id,'编排版本 r'||r.revision
- FROM flow_runs r LEFT JOIN flow_templates t ON t.environment_id=r.environment_id AND t.id=r.template
+const flowName = `COALESCE(t.name,r.template)||' #r'||r.revision`
+const flowFrom = `FROM flow_runs r LEFT JOIN flow_templates t ON t.environment_id=r.environment_id AND t.id=r.template
  WHERE r.environment_id=$1`
+const workflowRows = `SELECT r.id,'workflow_run','','/executions/workflow_run/',r.state,
+ r.created_at,r.ended_at,` + flowName + `,r.template,r.owner_id,'编排版本 r'||r.revision ` + flowFrom
 
 const releaseRows = `SELECT id,'release','','/releases/',
  CASE WHEN status IN ('queued','running') AND id IN

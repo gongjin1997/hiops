@@ -70,7 +70,7 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 		return queueCommandFixture(ctx, tx, env, job, servers)
 	}
 
-	const tplCmd = `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}]}`
+	const tplCmd = `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[]}`
 	f.expect(t, "PUT", cfgURL, tplCmd, 200)
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET timeout_seconds=$1", timeout)
 	return f
@@ -526,7 +526,11 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	}
 
 	// Save fixed-version stack ops commands (ok + fail42).
-	h.API(http.MethodPut, base+"/deploy/templates/"+tpl.ID+"/stack-ops?version="+tpl.Version, map[string]any{
+	opsPath := base + "/deploy/templates/" + tpl.ID + "/stack-ops?version=" + tpl.Version
+	var before struct{ Revision string }
+	h.API(http.MethodGet, opsPath, nil, 200, &before)
+	h.API(http.MethodPut, opsPath, map[string]any{
+		"expectedRevision": before.Revision,
 		"commands": []map[string]any{
 			{
 				"commandName": "start", "scriptId": okScriptID, "execUser": execUser, "timeoutSeconds": 60,
@@ -1026,16 +1030,17 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		t.Fatal("timed out waiting for POST /run to block on advisory lock")
 	}
 
+	revision := f.read(t, cfgURL)["revision"].(string)
 	tx1, err := f.db.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "admin", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "admin", contract.StackOpsConfig{Revision: revision, TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 		CommandName:    "restart",
 		ScriptID:       "script-alt",
 		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},
 		TimeoutSeconds: 60,
-	}}}, []string{"envTag"}); err != nil {
+	}}}); err != nil {
 		_ = tx1.Rollback()
 		t.Fatal(err)
 	}
@@ -1107,7 +1112,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 
 func TestStackCommandMappingContractPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	const good = `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}]}`
+	const good = `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}],"statusChecks":[]}`
 	f.expect(t, "PUT", cfgURL, good, 200)
 	seed(t, f.db, `UPDATE ops_scripts SET script_name='renamed' WHERE id='script-demo'`)
 	for _, invalid := range []string{`${hostName}`, `${hostIp}`, `${nodes}`, `${secretKey}`, `${unknown}`, `prefix-${envTag}`, `${envTag}${stackId}`, `${}`, `${envTag`} {

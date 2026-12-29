@@ -55,51 +55,20 @@ type OutboundPolicy struct {
 	Allowlist []string `json:"allowlist"`
 }
 
-var (
-	outboundPolicyMu       sync.RWMutex
-	outboundPolicyProvider func(context.Context) OutboundPolicy
-)
-
-// SetOutboundPolicyProvider installs a live provider (typically backed by DB system_settings)
-// consulted on every outbound URL check and dial-time address check.
-func SetOutboundPolicyProvider(fn func(context.Context) OutboundPolicy) {
-	outboundPolicyMu.Lock()
-	outboundPolicyProvider = fn
-	outboundPolicyMu.Unlock()
+// Compile builds the address policy. A list containing only registered robot
+// hosts still enables strict mode, without granting access to any address.
+func (p OutboundPolicy) Compile() (Policy, error) {
+	allow, err := ParseAllowlist(p.Allowlist)
+	if err != nil {
+		return StrictDefault, err
+	}
+	return Policy{Strict: p.Strict || len(p.Allowlist) > 0, Allowlist: allow}, nil
 }
 
-// SetStaticOutboundPolicyForTest sets a fixed in-memory outbound policy (useful for tests).
-func SetStaticOutboundPolicyForTest(policy OutboundPolicy) {
-	cp := OutboundPolicy{
-		Strict:    policy.Strict,
-		Allowlist: append([]string(nil), policy.Allowlist...),
-	}
-	SetOutboundPolicyProvider(func(context.Context) OutboundPolicy {
-		return OutboundPolicy{
-			Strict:    cp.Strict,
-			Allowlist: append([]string(nil), cp.Allowlist...),
-		}
-	})
-}
-
-// CurrentOutboundPolicyForTest returns the currently active outbound SSRF policy.
-// Defaults to non-strict (metadata & unspecified always blocked) when unconfigured.
-func CurrentOutboundPolicyForTest(ctx context.Context) OutboundPolicy {
-	outboundPolicyMu.RLock()
-	fn := outboundPolicyProvider
-	outboundPolicyMu.RUnlock()
-	if fn == nil {
-		return OutboundPolicy{}
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	p := fn(ctx)
-	if len(p.Allowlist) > 0 {
-		// An explicit allowlist always implies strict enforcement against non-whitelisted internal IPs.
-		p.Strict = true
-	}
-	return p
+// SetStaticOutboundPolicyForTest replaces the active cache with a fixed policy.
+func SetStaticOutboundPolicyForTest(raw OutboundPolicy) {
+	p, err := raw.Compile()
+	SetDefaultCache(NewCache(func(context.Context) (Policy, error) { return p, err }, 0))
 }
 
 // ValidateOutboundAllowlistEntry accepts IPs, CIDRs and the three fixed

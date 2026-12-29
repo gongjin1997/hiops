@@ -106,15 +106,14 @@ func ValidateCreate(req CreateChannelRequest) (Normalized, error) {
 	}
 
 	return Normalized{
-		Name:               name,
-		NameKey:            NormalizeNameKey(name),
-		Kind:               kind,
-		URL:                normalizedURL,
-		SigningSecret:      secret,
-		Enabled:            req.Enabled,
-		Purposes:           purposes,
-		ClearSigningSecret: false,
-		ConnectionChanged:  false,
+		Name:              name,
+		NameKey:           NormalizeNameKey(name),
+		Kind:              kind,
+		URL:               normalizedURL,
+		Credential:        secret,
+		Enabled:           req.Enabled,
+		Purposes:          purposes,
+		ConnectionChanged: false,
 	}, nil
 }
 
@@ -172,7 +171,7 @@ func ValidateUpdate(req UpdateChannelRequest, old Existing) (Normalized, error) 
 		if req.ClearSigningSecret {
 			fe.Add("clearSigningSecret", "仅接收地址未变更时允许清除签名密钥")
 		}
-		if old.HasSigningSecret && !hasNewSecret {
+		if old.HasCredential && !hasNewSecret {
 			fe.Add("signingSecret", "接收地址已变更，请重新填写签名密钥")
 		}
 	}
@@ -184,15 +183,15 @@ func ValidateUpdate(req UpdateChannelRequest, old Existing) (Normalized, error) 
 	connChanged := urlChanged || hasNewSecret || req.ClearSigningSecret
 
 	return Normalized{
-		Name:               name,
-		NameKey:            NormalizeNameKey(name),
-		Kind:               kind,
-		URL:                effectiveURL,
-		SigningSecret:      secret,
-		Enabled:            req.Enabled,
-		Purposes:           purposes,
-		ClearSigningSecret: req.ClearSigningSecret,
-		ConnectionChanged:  connChanged,
+		Name:              name,
+		NameKey:           NormalizeNameKey(name),
+		Kind:              kind,
+		URL:               effectiveURL,
+		Credential:        secret,
+		Enabled:           req.Enabled,
+		Purposes:          purposes,
+		ClearCredential:   req.ClearSigningSecret,
+		ConnectionChanged: connChanged,
 	}, nil
 }
 
@@ -283,7 +282,7 @@ func validateSMTPCreate(req CreateChannelRequest, name string, purposes []string
 		Kind:              KindSMTP,
 		URL:               encoded,
 		SMTP:              &cfg,
-		SigningSecret:     password,
+		Credential:        password,
 		Enabled:           req.Enabled,
 		Purposes:          purposes,
 		ConnectionChanged: false,
@@ -391,14 +390,14 @@ func validateSMTPUpdate(req UpdateChannelRequest, old Existing, name string, pur
 	if hostPortChanged && req.ClearSMTPPassword {
 		fe.Add("clearSmtpPassword", "仅邮件服务器主机和端口未变更时允许清除认证密码")
 	}
-	if endpointChanged && old.HasSigningSecret && newPassword == "" && username != "" {
+	if endpointChanged && old.HasCredential && newPassword == "" && username != "" {
 		fe.Add("smtpPassword", "邮件服务器或认证账号已变更，请重新填写认证密码")
 	}
 
 	if newPassword != "" && username == "" {
 		fe.Add("smtpUsername", "填写认证密码时请同时填写认证账号")
 	}
-	hasEffectivePassword := newPassword != "" || (old.HasSigningSecret && !endpointChanged && !req.ClearSMTPPassword)
+	hasEffectivePassword := newPassword != "" || (old.HasCredential && !endpointChanged && !req.ClearSMTPPassword)
 	if username != "" && !hasEffectivePassword && !endpointChanged {
 		fe.Add("smtpPassword", "填写认证账号时请同时填写认证密码")
 	}
@@ -431,16 +430,16 @@ func validateSMTPUpdate(req UpdateChannelRequest, old Existing, name string, pur
 	connChanged := targetChanged || newPassword != "" || req.ClearSMTPPassword
 
 	return Normalized{
-		Name:               name,
-		NameKey:            NormalizeNameKey(name),
-		Kind:               KindSMTP,
-		URL:                encoded,
-		SMTP:               &next,
-		SigningSecret:      newPassword,
-		Enabled:            req.Enabled,
-		Purposes:           purposes,
-		ClearSigningSecret: req.ClearSMTPPassword,
-		ConnectionChanged:  connChanged,
+		Name:              name,
+		NameKey:           NormalizeNameKey(name),
+		Kind:              KindSMTP,
+		URL:               encoded,
+		SMTP:              &next,
+		Credential:        newPassword,
+		Enabled:           req.Enabled,
+		Purposes:          purposes,
+		ClearCredential:   req.ClearSMTPPassword,
+		ConnectionChanged: connChanged,
 	}, nil
 }
 

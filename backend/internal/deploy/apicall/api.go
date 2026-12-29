@@ -107,6 +107,6 @@ func strictPolicy(ctx context.Context, tx *sql.Tx) (outbound.Policy, error) {
 	if err != nil {
 		return outbound.StrictDefault, err
 	}
-	allow, err := outbound.ParseAllowlist(settings.Allowlist)
-	return outbound.Policy{Strict: true, Allowlist: allow}, err
+	settings.Strict = true
+	return settings.Compile()
 }

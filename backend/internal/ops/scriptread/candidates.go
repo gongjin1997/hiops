@@ -80,13 +80,8 @@ WITH ws AS (
 candidates AS MATERIALIZED (
 SELECT id,script_name,coalesce(script_desc,'') AS description,
  CASE WHEN script_name <> btrim(script_name, ws.chars) THEN '脚本名称含首尾空白，请前往脚本仓库规范名称后再选'
-      WHEN script_status = 'revoked' THEN '脚本已撤销，无法用于服务检查'
-      WHEN script_status <> 'approved' THEN '脚本尚未登记为可执行，请前往脚本仓库保存登记后再选'
-      WHEN coalesce(content,'')='' OR lower(sha256) <> encode(sha256(convert_to(content,'UTF8')),'hex')
-           THEN '脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选'
-      WHEN lower(coalesce(type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
-      ELSE '' END AS reason
-FROM ops_scripts CROSS JOIN ws
+      ELSE ` + registrationIssue + ` END AS reason
+FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true CROSS JOIN ws
 WHERE btrim(script_name,ws.chars)<>''
  AND ($1='' OR strpos(lower(script_name),lower($1))>0 OR strpos(lower(script_desc),lower($1))>0)
 )
@@ -96,39 +91,20 @@ ORDER BY (reason<>''), script_name COLLATE "C",id COLLATE "C"
 LIMIT $6`
 
 func (q scriptQuery) candidates(ctx context.Context, tx *sql.Tx, actor httpx.Actor) (ScriptCandidateListResponse, error) {
-	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL, q.search, q.candidate.ID != "", q.candidate.Disabled, q.candidate.Name, q.candidate.ID, q.limit+1)
-	if err != nil {
-		return ScriptCandidateListResponse{}, err
-	}
-	defer rows.Close()
-
-	items := make([]ScriptCandidateItem, 0, q.limit+1)
-	for rows.Next() {
-		var item ScriptCandidateItem
+	var out ScriptCandidateListResponse
+	var err error
+	out.Items, out.NextCursor, err = store.CursorPage(ctx, tx, q.limit, func(rows *sql.Rows, item *ScriptCandidateItem) error {
 		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.DisabledReason); err != nil {
-			return ScriptCandidateListResponse{}, err
+			return err
 		}
 		item.Description = strings.TrimSpace(item.Description)
 		item.Disabled = item.DisabledReason != ""
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return ScriptCandidateListResponse{}, err
-	}
-
-	nextCursor := ""
-	if len(items) > q.limit {
-		items = items[:q.limit]
-		last := items[q.limit-1]
-		nextCursor = httpx.EncodeCursor(scriptCandidateCursor{
-			Kind:     scriptCandidateKind,
-			Disabled: last.Disabled,
-			Name:     last.Name, ID: last.ID,
+		return nil
+	}, func(last *ScriptCandidateItem) string {
+		return httpx.EncodeCursor(scriptCandidateCursor{
+			Kind: scriptCandidateKind, Disabled: last.Disabled, Name: last.Name, ID: last.ID,
 			Scope: scriptCandidateScope(q.env, actor, q.search, last.Disabled, last.Name, last.ID),
 		})
-	}
-	return ScriptCandidateListResponse{
-		Items:      items,
-		NextCursor: nextCursor,
-	}, nil
+	}, scriptCandidatesSQL, q.search, q.candidate.ID != "", q.candidate.Disabled, q.candidate.Name, q.candidate.ID, q.limit+1)
+	return out, err
 }

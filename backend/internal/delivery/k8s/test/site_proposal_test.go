@@ -9,6 +9,7 @@ import (
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -70,7 +71,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	check("corrupt", "", 0)
 	save("shared", "api")
 	check("api", "shared", 1)
-	if _, err := k8s.IgnoreProposal(ctx, h.DB, h.EnvID, "web", web, "admin"); err != nil {
+	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "web", web, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	save("shared", "web")
@@ -129,7 +130,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		t.Errorf("missing safe partial sync notice: %q", pv.Notice)
 	}
 	var audits int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action='product_version.post_import_sync_failed'`, pv.ID).Scan(&audits); err != nil || audits != 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action='product_version.post_import_sync_failed' AND outcome='failure' AND detail->>'stage'='post_import_sync'`, pv.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Errorf("partial sync audits=%d err=%v", audits, err)
 	}
 	check := func(env, name string, pending, total int) string {
@@ -147,7 +148,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 	}
 	check(h.EnvID, "web", 0, 0)
 	cache := check(h.EnvID, "cache", 1, 1)
-	if _, err := k8s.IgnoreProposal(ctx, h.DB, h.EnvID, "cache", cache, "admin"); err != nil {
+	if _, err := k8s.DecideRevision(ctx, h.DB, h.EnvID, "cache", cache, k8s.RevisionStatusIgnored, httpx.Actor{ID: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	exec("DROP TRIGGER suppress_web_proposal ON delivery_k8s_manifest_revisions")

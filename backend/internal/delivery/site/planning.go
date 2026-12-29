@@ -40,32 +40,12 @@ type Options struct {
 
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
 type Service struct {
-	DB             *sql.DB
-	CredentialKey  string
-	VersionService *version.Service
-	PrecheckMaxAge time.Duration
-	Routes         *httpx.RouteRegistry
-
-	ProjectAuth               httpx.ProjectAuth
-	OpenEnvDB                 func(ctx context.Context, envID string) (*sql.DB, error)
-	GroupHosts                groupResolver
-	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
-	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
+	Options
+	OnSitePlanSaved func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
 
 // NewService creates a Site Service instance.
-func NewService(opts Options) *Service {
-	return &Service{
-		DB:             opts.DB,
-		CredentialKey:  opts.CredentialKey,
-		VersionService: opts.VersionService,
-		PrecheckMaxAge: opts.PrecheckMaxAge,
-		Routes:         opts.Routes,
-		ProjectAuth:    opts.ProjectAuth,
-		OpenEnvDB:      opts.OpenEnvDB,
-		GroupHosts:     opts.GroupHosts,
-	}
-}
+func NewService(opts Options) *Service { return &Service{Options: opts} }
 
 // Plans are edited one field at a time. Reject invalid submitted values as a
 // batch and report other problems for the operator and the deployment gate.
@@ -265,13 +245,7 @@ type RedactedParamEntry struct {
 
 // 规划页可以提示重填。下发、快照和预检必须拒绝读取失败的参数。
 func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, visit func(ParamValueView, string, string, error) error) error {
-	rows, err := tx.QueryContext(ctx, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
- FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var p ParamValueView
 		var value string
 		if err := rows.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt); err != nil {
@@ -282,11 +256,9 @@ func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, produ
 		if p.Sensitive && p.HasValue {
 			value, problem = openParameter(s.CredentialKey, ParamSecretOwner(envID, product, p.Scope, p.Service, p.Key), value)
 		}
-		if err := visit(p, paramLookupKey(p.Scope, p.Service, p.Key), value, problem); err != nil {
-			return err
-		}
-	}
-	return rows.Err()
+		return visit(p, paramLookupKey(p.Scope, p.Service, p.Key), value, problem)
+	}, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
+ FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
 }
 
 func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, display *[]RedactedParamEntry) (map[string]string, error) {
@@ -565,31 +537,27 @@ func (s *Service) environmentParamSuggestions(ctx context.Context, envID string,
 		return nil
 	}
 	// Pick the environment override before suppressing protected and blank values.
-	rows, err := envDB.QueryContext(ctx, `SELECT DISTINCT ON (mapping,key_name) mapping,key_name,key_value,sensitive
- FROM delivery_parameters
- WHERE appid IN ($1,'ALL') AND (mapping,key_name) IN (SELECT * FROM unnest($2::text[],$3::text[]))
- ORDER BY mapping,key_name,(appid=$1) DESC`, envID, pq.Array(services), pq.Array(keys))
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
 	var out []ParamSuggestion
-	for rows.Next() {
+	err = store.EachRow(ctx, envDB, func(rows *sql.Rows) error {
 		var service, key, value string
 		var sensitive bool
 		if err := rows.Scan(&service, &key, &value, &sensitive); err != nil {
-			return nil
+			return err
 		}
 		if value == "" || sensitive || recordformat.Protected(value) {
-			continue
+			return nil
 		}
 		scope := "environment"
 		if service != "" {
 			scope = "service"
 		}
 		out = append(out, ParamSuggestion{Key: key, Scope: scope, Service: service, Value: value, Source: scope})
-	}
-	if rows.Err() != nil {
+		return nil
+	}, `SELECT DISTINCT ON (mapping,key_name) mapping,key_name,key_value,sensitive
+ FROM delivery_parameters
+ WHERE appid IN ($1,'ALL') AND (mapping,key_name) IN (SELECT * FROM unnest($2::text[],$3::text[]))
+ ORDER BY mapping,key_name,(appid=$1) DESC`, envID, pq.Array(services), pq.Array(keys))
+	if err != nil {
 		return nil
 	}
 	return out

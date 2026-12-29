@@ -4,17 +4,21 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"hiops/internal/iam/perm"
 	"net/http"
+	"strings"
 
 	"hiops/internal/deploy/stack"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/observe"
+	"hiops/internal/store"
 )
 
 func statusError(w http.ResponseWriter, err error) {
 	var re *httpx.ReleaseError
 	switch {
+	case errors.Is(err, errCommandJobMissing):
+		httpx.Fail(w, 404, errCommandJobMissing.Error())
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, 404, "运维堆栈不存在或不可访问")
 	case errors.Is(err, stack.ErrCheckDenied):
@@ -37,35 +41,51 @@ func (s *Service) scope(r *http.Request, actor, confirm string) stack.CheckScope
 		Confirm: confirm, Request: r, Select: s.SelectMemberSteps}
 }
 
-func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
+// 视图与回执在同一快照内核对访问范围、堆栈绑定和成员，再释放连接并输出结果。
+func (s *Service) readStackOps(mode stack.OpsRead) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
+		if !ok {
+			return
+		}
+		job, name := r.PathValue("jobId"), r.PathValue("commandName")
+		if mode == stack.CommandReceipt && (len(job) != 32 || name == "" || name != strings.TrimSpace(name) || strings.Trim(job, "0123456789abcdef") != "") {
+			httpx.Fail(w, 400, "命令名称或作业编号无效")
+			return
+		}
+		ctx := r.Context()
+		scope := s.scope(r, actor.ID, "")
+		db, err := s.OpenEnvDB(ctx, scope.Env)
+		if err != nil {
+			statusError(w, err)
+			return
+		}
+		var view any
+		err = store.ReadSnapshot(ctx, db, func(tx *sql.Tx) error {
+			if err := scope.Authorize(ctx, tx, mode); err != nil {
+				return err
+			}
+			b, err := scope.Read(ctx, tx, mode)
+			if err != nil {
+				return err
+			}
+			if mode == stack.CommandReceipt {
+				view, err = s.readCommandJob(ctx, tx, b, name, job)
+				if errors.Is(err, sql.ErrNoRows) {
+					return errCommandJobMissing
+				}
+			} else {
+				view = statusView(b)
+			}
+			return err
+		})
+		if err != nil {
+			statusError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, 200, view)
 	}
-	ctx := r.Context()
-	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	scope := s.scope(r, actor.ID, "")
-	if err = scope.Authorize(ctx, tx, false); err != nil {
-		statusError(w, err)
-		return
-	}
-	b, err := scope.Read(ctx, tx, stack.OpsOverview)
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, statusView(b))
 }
 
 // StackOpsView is what the operations tab of one stack shows: its commands, its

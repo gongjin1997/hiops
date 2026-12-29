@@ -104,7 +104,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	t.Cleanup(func() {
 		_ = srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
 
@@ -588,7 +587,16 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	}
 
 	// Configure StackOps for template version 1.0.0 (2 commands + 3 real hiops-agent checks: tcp, http, script).
+	expectedOps := func(version string) string {
+		resp, raw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops?version="+version, nil, nil)
+		var current struct{ Revision string }
+		if resp.StatusCode != 200 || json.Unmarshal(raw, &current) != nil || current.Revision == "" {
+			t.Fatalf("missing stack ops revision for %s", version)
+		}
+		return current.Revision
+	}
 	opsSaveV1Resp, _ := doJSON(adminClient, http.MethodPut, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops?version=1.0.0", map[string]any{
+		"expectedRevision": expectedOps("1.0.0"),
 		"commands": []map[string]any{
 			{
 				"commandName":    "reload",
@@ -835,6 +843,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatalf("GET /deploy/templates/%s/versions failed: status=%d", tplV1.ID, versionsResp.StatusCode)
 	}
 	if r, _ := doJSON(adminClient, http.MethodPut, "/api/v1/environments/main/deploy/templates/"+tplV1.ID+"/stack-ops?version=2.0.0", map[string]any{
+		"expectedRevision": expectedOps("2.0.0"),
 		"commands": []map[string]any{{
 			"commandName": "v2-only-cmd", "scriptId": reloadScript.ID, "execUser": currentUser.Username,
 			"paramMappings": map[string]string{"ZONE": "${envTag}", "STACK_ID": "${stackId}"}, "timeoutSeconds": 60,

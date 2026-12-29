@@ -5,6 +5,9 @@ import {
   Button,
   type Column,
   DataTable,
+  ErrorState,
+  LOADED,
+  Loading,
   Hint,
   Mono,
   Notice,
@@ -19,6 +22,7 @@ import {
 } from '@/kit'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
+import { isApiError } from '@/lib/request/errors'
 import { labelOf } from '@/lib/status'
 import {
   type AgentNode,
@@ -44,10 +48,8 @@ function changes(node: AgentNode, items: NodeAgentMaintenanceView[]): Change[] {
 
 export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
   const confirm = useConfirm()
-  const canWrite = usePermissions(env).has('node.agent:write') && !node.disabledAt
   const list = useNodeMaintenance(env, node.id)
-  const items = list.data?.items ?? []
-  const busy = items.some((i) => nodeWorkPending(i.status))
+  const canWrite = usePermissions(env).has('node.agent:write') && !node.disabledAt && !list.error
   const run = useAction(
     ({ action, version }: { action: NodeMaintenanceAction; version?: string }) =>
       maintainNode(env, node.id, version ? { action, version } : { action }),
@@ -57,6 +59,11 @@ export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
       invalidate: [assetKeys.nodeMaintenance(env, node.id), assetKeys.nodes(env)],
     },
   )
+  if (list.isLoading) return <Loading />
+  if (!list.data || (isApiError(list.error) && list.error.status === 403))
+    return <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+  const { items, candidates: versions } = list.data
+  const busy = items.some((i) => nodeWorkPending(i.status))
   const change = (action: Change, version: string) =>
     void confirm({
       title:
@@ -180,7 +187,7 @@ export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
         noFoot
         rowKey={(r) => r.version}
         columns={candidates}
-        data={list.data?.candidates ?? []}
+        data={versions}
         query={list}
         empty={{ title: M.noCandidates, description: M.noCandidatesDesc }}
       />
@@ -191,7 +198,7 @@ export function Maintenance({ env, node }: { env: string; node: AgentNode }) {
         rowKey={(r) => r.id}
         columns={history}
         data={items}
-        query={list}
+        query={LOADED}
         empty={{ title: M.noHistory }}
       />
     </PaneSection>

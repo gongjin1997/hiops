@@ -32,10 +32,11 @@ const ACTIONS: NodeServiceAction[] = ['status', 'start', 'reload', 'stop']
 export function LocalService({ env, node }: { env: string; node: AgentNode }) {
   const confirm = useConfirm()
   const perms = usePermissions(env)
-  const canControl = perms.has('node.agent:write') && perms.has('node.service:control')
   const list = useNodeLifecycle(env, node.id)
-  const items = list.data?.items ?? []
-  const busy = items.some((o) => nodeWorkPending(o.status))
+  const items = list.data?.items
+  const canControl =
+    !!items && !list.error && perms.has('node.agent:write') && perms.has('node.service:control')
+  const busy = items?.some((o) => nodeWorkPending(o.status))
   const run = useAction((action: NodeServiceAction) => submitNodeLifecycle(env, node.id, action), {
     success: SV.submitted,
     invalidate: [assetKeys.nodeLifecycle(env, node.id)],

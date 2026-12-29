@@ -45,11 +45,15 @@ const responseHeaders = {
 }
 
 function run(status = 'succeeded', output: unknown = file): KernelRun {
+  const updatedAt = new Date().toISOString()
   return {
     id: 'r',
     envId: 'lab',
     name: '样例',
-    createdAt: new Date().toISOString(),
+    createdAt: updatedAt,
+    updatedAt,
+    errorCount: 0,
+    policy: {},
     kind: 'ops_job',
     actor: 'owner',
     actorType: 'user',
@@ -57,6 +61,9 @@ function run(status = 'succeeded', output: unknown = file): KernelRun {
     steps: [
       {
         id: 's',
+        position: 0,
+        policy: {},
+        updatedAt,
         stepKey: 'file-collect',
         executorType: 'opsFileCollect',
         runId: 'r',
@@ -66,6 +73,9 @@ function run(status = 'succeeded', output: unknown = file): KernelRun {
         targets: [
           {
             id: 't',
+            batchIndex: 0,
+            ordinal: 0,
+            updatedAt,
             runId: 'r',
             stepId: 's',
             status,
@@ -73,7 +83,7 @@ function run(status = 'succeeded', output: unknown = file): KernelRun {
             targetKey: 'demo',
             attemptCount: 1,
             maxAttempts: 1,
-            output,
+            output: output as Record<string, unknown>,
           },
         ],
       },

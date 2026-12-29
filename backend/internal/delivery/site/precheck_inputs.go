@@ -17,6 +17,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -79,17 +80,20 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	defer tx.Rollback()
 
 	var in precheckInputs
+	if projectID != "" {
+		in.scope, err = projectPrecheckServices(ctx, tx, envID, projectID, pv.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return precheckInputs{}, httpx.Rejection("工程与预检版本不匹配，请核对工程目标或回滚计划")
+		}
+		if err != nil {
+			return precheckInputs{}, err
+		}
+	}
 	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.Product, nil)
 	if err != nil {
 		return precheckInputs{}, err
 	}
 	in.plan.params = ResolveParamDefaults(in.plan.params, pv.Parameters)
-	if projectID != "" {
-		in.scope, err = projectPrecheckServices(ctx, tx, envID, projectID, pv.ID)
-		if err != nil {
-			return precheckInputs{}, err
-		}
-	}
 	in.services = pv.Services
 	if len(in.scope) > 0 {
 		in.services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool {
@@ -255,23 +259,13 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 		return "", nil, err
 	}
 
-	// Container manifest revisions (active / pending proposals) affect precheck validity (P5-20 #4)
-	mRows, err := q.QueryContext(ctx, `SELECT service_name, revision, status, content_sha256
-FROM delivery_k8s_manifest_revisions
-WHERE environment_id=$1 AND service_name=ANY($2) AND status IN ('active','pending')
-ORDER BY service_name, revision`, envID, pq.Array(plan.containers))
-	if err != nil {
-		return "", nil, err
-	}
-	defer mRows.Close()
-	// Report the revisions read by the digest itself. A second round of
-	// lookups can observe a different adoption and costs two queries per service.
+	// 报告和摘要用同一批清单修订，避免采用新版本后两者不一致。
 	manifests := make(map[string]manifestCheck)
-	for mRows.Next() {
+	err = store.EachRow(ctx, q, func(rows *sql.Rows) error {
 		var svcName, st, sha string
 		var rev int
-		if err := mRows.Scan(&svcName, &rev, &st, &sha); err != nil {
-			return "", nil, err
+		if err := rows.Scan(&svcName, &rev, &st, &sha); err != nil {
+			return err
 		}
 		check := manifests[svcName]
 		if st == "active" {
@@ -281,8 +275,12 @@ ORDER BY service_name, revision`, envID, pq.Array(plan.containers))
 		}
 		manifests[svcName] = check
 		_, _ = fmt.Fprintf(h, "k8s_manifest:%s|rev=%d|st=%s|sha=%s\n", svcName, rev, st, sha)
-	}
-	if err := mRows.Err(); err != nil {
+		return nil
+	}, `SELECT service_name, revision, status, content_sha256
+FROM delivery_k8s_manifest_revisions
+WHERE environment_id=$1 AND service_name=ANY($2) AND status IN ('active','pending')
+ORDER BY service_name, revision`, envID, pq.Array(plan.containers))
+	if err != nil {
 		return "", nil, err
 	}
 
@@ -309,20 +307,16 @@ func databaseRevisions(ctx context.Context, tx *sql.Tx, envID string, names []st
 	if lock {
 		query += " ORDER BY id FOR SHARE"
 	}
-	rows, err := tx.QueryContext(ctx, query, envID, pq.Array(names))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	refs := make(map[string]dbconn.Connection, len(names))
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var c dbconn.Connection
 		if err := rows.Scan(&c.Name, &c.ID, &c.Revision); err != nil {
-			return nil, err
+			return err
 		}
 		refs[c.Name] = c
-	}
-	return refs, rows.Err()
+		return nil
+	}, query, envID, pq.Array(names))
+	return refs, err
 }
 
 func lockPrecheckConnections(ctx context.Context, tx *sql.Tx, envID string, connections []version.ConnectionSpec, checked map[string]dbconn.Connection) error {

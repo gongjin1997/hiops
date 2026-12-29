@@ -35,7 +35,7 @@ export function PairRows({
             return (
               <div className="flex flex-col gap-1" key={k} data-field={cell}>
                 <Input
-                  disabled={readOnly}
+                  readOnly={readOnly}
                   aria-label={label + ' ' + (i + 1) + ' ' + M[k]}
                   placeholder={M[k]}
                   value={text(row[k])}

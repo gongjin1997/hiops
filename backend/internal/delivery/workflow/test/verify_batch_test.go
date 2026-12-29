@@ -201,7 +201,7 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	svc, ctx := h.Server.Workflows, t.Context()
-	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong environment", "wrong version", "wrong version label", "skip", "remove", "out of bounds", "running", "missing input", "product label", "no service", "no environment", "no project", "no version", "no index", "null index", "no total", "zero total", "negative index", "no target service", "matching", "database", "container", "external"} {
+	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong environment", "wrong version", "wrong version label", "plan without version", "plan without id", "plan without label", "skip", "remove", "out of bounds", "running", "missing input", "product label", "no service", "no environment", "no project", "no version", "no index", "null index", "no total", "zero total", "negative index", "no target service", "matching", "database", "container", "external"} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -245,6 +245,13 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 				modify("projectId", "other")
 			case "wrong environment":
 				modify("envId", "other")
+			case "plan without version":
+				setup = `UPDATE delivery_v2_projects SET target_version_id='one',target_version='v1' WHERE id='p';
+ UPDATE delivery_v2_plan_items SET to_version_id='',to_version='' WHERE id='i'`
+			case "plan without id":
+				setup = `UPDATE delivery_v2_plan_items SET to_version_id='' WHERE id='i'`
+			case "plan without label":
+				setup = `UPDATE delivery_v2_plan_items SET to_version='' WHERE id='i'`
 			case "wrong version":
 				modify("versionId", "other")
 			case "wrong version label":

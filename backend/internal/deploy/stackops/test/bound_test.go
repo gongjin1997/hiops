@@ -103,7 +103,7 @@ INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,sta
 	open := func(context.Context, string) (*sql.DB, error) { return f.db, nil }
 	api.NewService(api.Options{Routes: routes, DB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
 	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, OpenEnvDB: open,
-		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
+		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		RunNodeServiceCheck: f.intercept}
 	f.svc.RegisterRoutes(f.mux)
 	rev := sampleproduct.SaveTemplate(t, f.db, demoTemplate("v1")).Revision
@@ -150,6 +150,21 @@ func (f *fixture) intercept(ctx context.Context, env, actor string, def observe.
 }
 
 func (f *fixture) send(method, path, raw string) *httptest.ResponseRecorder {
+	if method == "PUT" && strings.Contains(path, "/stack-ops") && strings.HasPrefix(raw, "{") {
+		var cfg struct{ Revision string }
+		res := f.request("GET", path, "")
+		if res.Code == 200 && json.Unmarshal(res.Body.Bytes(), &cfg) == nil && cfg.Revision != "" && raw != "{}" {
+			raw = withRevision(cfg.Revision, raw)
+		}
+	}
+	return f.request(method, path, raw)
+}
+
+func withRevision(revision, raw string) string {
+	return fmt.Sprintf(`{"expectedRevision":%q,%s`, revision, strings.TrimPrefix(raw, "{"))
+}
+
+func (f *fixture) request(method, path, raw string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(raw))
 	w := httptest.NewRecorder()
 	f.mux.ServeHTTP(w, req)

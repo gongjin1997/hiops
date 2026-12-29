@@ -53,6 +53,16 @@ describe('动态分组', () => {
       ...routes,
     })
 
+  it('首次读取动态分组失败时保留重试入口', async () => {
+    at(READ, { '/cmdb/dynamic-groups': () => refuse(503) })
+    expect(await screen.findByText(msg.common.errors.readFailed)).toBeTruthy()
+    expect(screen.queryByText(msg.common.staleRows)).toBeNull()
+  })
+  it('动态分组删到只剩一页后仍能从旧页码打开最后一页', async () => {
+    mount('groups?page=3', READ, { '/cmdb/dynamic-groups': list([group]) })
+    expect(await screen.findByText('核心库')).toBeTruthy()
+  })
+
   it('条件写成一句话，节点写名称不写编号；点名称看命中的主机', async () => {
     const { reads } = at(READ)
     const r = await row('核心库')

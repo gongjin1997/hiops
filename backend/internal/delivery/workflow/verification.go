@@ -14,6 +14,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 type verificationChanges struct {
@@ -82,25 +83,21 @@ func (s ProjectSummary) verificationResult() (string, map[string]any) {
 // Read a bounded number of groups instead of loading full items and check
 // details in a terminal callback. Use the same rules as project detail.
 func verificationSummaryTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (ProjectSummary, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT action,execution_status,check_status,waived,count(*)
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2
- GROUP BY action,execution_status,check_status,waived`, envID, projectID)
-	if err != nil {
-		return ProjectSummary{}, err
-	}
-	defer rows.Close()
 	var sum ProjectSummary
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var action, status, check string
 		var waived bool
 		var n int
 		if err := rows.Scan(&action, &status, &check, &waived, &n); err != nil {
-			return ProjectSummary{}, err
+			return err
 		}
 		sum.TotalItems += n
 		sum.countChecks(action, status, check, waived, n)
-	}
-	return sum, rows.Err()
+		return nil
+	}, `SELECT action,execution_status,check_status,waived,count(*)
+ FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2
+ GROUP BY action,execution_status,check_status,waived`, envID, projectID)
+	return sum, err
 }
 
 // A dialing test has a single execution step. Other scenarios place
@@ -117,16 +114,11 @@ const missingVerificationSnapshot = "未找到执行时的参数快照，不能�
 // VerifyProject executes configured service health checks asynchronously on the unified execution
 // kernel (kind=delivery_verify), enforcing execution preconditions and per-check retry/startup policies (B17).
 func (s *Service) VerifyProject(ctx context.Context, envID, projectID, actorID, actorName, actorType string) (Project, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if err := ValidateProjectCommandState("verify", proj.Status, proj.PlanFrozen); err != nil {
 		return Project{}, err
 	}

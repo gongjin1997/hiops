@@ -106,6 +106,8 @@ func TestDeclaredServiceConnections(t *testing.T) {
 	}{
 		{"single without connection", "", "", false},
 		{"specified", `"name":"db"`, `"name":"db","connection":"orders"`, true},
+		{"timeout boundary", `"name":"db"`, `"name":"db","connection":"orders","deployTimeoutSeconds":86400`, true},
+		{"timeout exceeds SQL executor", `"name":"db"`, `"name":"db","connection":"orders","deployTimeoutSeconds":86401`, false},
 		{"unknown", `"name":"db"`, `"name":"db","connection":"other"`, false},
 		{"ambiguous", `"connections":[`, `"connections":[{"name":"second","urlParam":"SECOND"},`, false},
 		{"not declared", `{"name":"orders","urlParam":"DSN"}`, ``, false},
@@ -122,6 +124,64 @@ func TestDeclaredServiceConnections(t *testing.T) {
 	for _, name := range []string{"", "other"} {
 		if c, ok := version.ResolveServiceConnection(pv, version.ServiceSpec{Connection: name}); ok || c != (version.ConnectionSpec{}) {
 			t.Fatalf("unexpected substitution for %q", name)
+		}
+	}
+}
+
+func TestManifestExecutionLimits(t *testing.T) {
+	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	parse := func(fields string) (version.ManifestV2, error) {
+		raw := `{"formatVersion":2,"product":"erp","version":"1","artifactory":[{"id":"app","path":"app.zip","checksum_sha256":"` + sha + `"}],
+ "scripts":[{"name":"install","service":"orders","path":"install.sh","sha256":"` + sha + `"}],
+ "services":[{"name":"orders","artifactRefs":["app"],` + fields + `}]}`
+		m, _, _, err := version.ParseAndValidateManifestV2([]byte(raw), nil, false)
+		return m, err
+	}
+	for _, field := range []string{
+		`"deployTimeoutSeconds":-1`,
+		`"deployTimeoutSeconds":10000`,
+		`"deployMode":"container","containerManifest":"app.yaml","deployTimeoutSeconds":2147483648`,
+		`"failurePolicy":{"onFailure":"skip"}`,
+		`"failurePolicy":{"maxConcurrency":-1}`,
+		`"failurePolicy":{"retryIntervalSeconds":-1}`,
+		`"failurePolicy":{"retryCount":2147483647}`,
+		`"failurePolicy":{"batchSize":-1}`,
+		`"failurePolicy":{"failureTolerancePercent":101}`,
+	} {
+		if _, err := parse(field); err == nil || !strings.Contains(err.Error(), "orders") {
+			t.Errorf("%s: %v", field, err)
+		}
+	}
+	for _, field := range []string{
+		`"failurePolicy":{"onFailure":"continue","retryCount":1,"failureTolerancePercent":100,"cancelOthersOnFailure":false}`,
+		`"deployTimeoutSeconds":9999`,
+		`"deployMode":"container","containerManifest":"app.yaml","deployTimeoutSeconds":10000`,
+	} {
+		if _, err := parse(field); err != nil {
+			t.Errorf("valid %s: %v", field, err)
+		}
+	}
+}
+
+func TestManifestStagedArtifactNames(t *testing.T) {
+	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const base = `{"formatVersion":2,"product":"erp","version":"1","artifactory":[
+ {"id":"a","path":"first/app.zip","checksum_sha256":"` + sha + `"},
+ {"id":"b","path":"second/app.zip","checksum_sha256":"` + sha + `"}],
+ "scripts":[{"name":"orders-install","service":"orders","path":"install.sh","sha256":"` + sha + `"},{"name":"jobs-install","service":"jobs","path":"jobs.sh","sha256":"` + sha + `"}],
+ "services":[`
+	for _, tc := range []struct {
+		services string
+		valid    bool
+	}{
+		{`{"name":"orders","artifactRefs":["a","a"]}`, false},
+		{`{"name":"orders","artifactRefs":["a","b"]}`, false},
+		{`{"name":"orders","artifactRefs":["a"]},{"name":"jobs","artifactRefs":["b"]}`, true},
+		{`{"name":"orders","artifactRefs":["a"]},{"name":"jobs","artifactRefs":["a"]}`, true},
+	} {
+		_, _, _, err := version.ParseAndValidateManifestV2([]byte(base+tc.services+`]}`), nil, false)
+		if tc.valid != (err == nil) || err != nil && !strings.Contains(err.Error(), "orders") {
+			t.Errorf("%s: %v", tc.services, err)
 		}
 	}
 }

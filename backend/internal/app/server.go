@@ -74,9 +74,6 @@ func New(ctx context.Context, db *sql.DB, options Options) (*Server, error) {
 		software.SetStagingDirectory(options.SoftwareStageDir)
 	}
 	outbound.SetDefaultCache(environment.DBOutboundCache(db))
-	outbound.SetOutboundPolicyProvider(func(c context.Context) outbound.OutboundPolicy {
-		return environment.ReadOutboundPolicy(c, db)
-	})
 	outbound.SetPlatformRegisteredProvider(func(c context.Context, purpose string) []string {
 		return environment.PlatformRegisteredEndpoints(c, db, purpose)
 	})

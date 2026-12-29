@@ -92,20 +92,9 @@ func (s *Service) importTargets(ctx context.Context, actor registrationActor, bi
 		}
 		return []registrationTarget{target}, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
+	ids, err := store.Rows(ctx, s.DB, func(rows *sql.Rows, id *string) error { return rows.Scan(id) },
+		`SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	targets := make([]registrationTarget, 0, len(ids))

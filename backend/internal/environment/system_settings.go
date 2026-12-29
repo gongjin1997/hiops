@@ -67,84 +67,7 @@ func (s *Service) registerSystemSettings(m *http.ServeMux) {
 	s.registerSiteSettingsRoutes(m)
 }
 
-// OutboundPolicyCache caches the last successfully read DB outbound SSRF policy with a
-// short TTL (5s) and immediate invalidation on settings update. On any DB read failure,
-// it NEVER relaxes strictness: it retains the last successfully loaded policy, or fails
-// closed (strict mode, empty allowlist) if no policy has ever been loaded (Audit Issue 9).
-type OutboundPolicyCache struct {
-	load func(context.Context) (outbound.OutboundPolicy, error)
-	ttl  time.Duration
-	now  func() time.Time
-
-	mu      sync.Mutex
-	policy  outbound.OutboundPolicy
-	loaded  bool
-	checked time.Time
-	stale   bool
-}
-
-const defaultOutboundPolicyCacheTTL = 5 * time.Second
-
-var (
-	outboundPolicyCaches sync.Map // map[*sql.DB]*OutboundPolicyCache
-	outboundClientCaches sync.Map // map[*sql.DB]*outbound.Cache
-)
-
-// NewOutboundPolicyCache constructs a fail-closed outbound policy cache backed by loader.
-func NewOutboundPolicyCache(load func(context.Context) (outbound.OutboundPolicy, error), ttl time.Duration) *OutboundPolicyCache {
-	if ttl <= 0 {
-		ttl = defaultOutboundPolicyCacheTTL
-	}
-	return &OutboundPolicyCache{
-		load:  load,
-		ttl:   ttl,
-		now:   time.Now,
-		stale: true,
-	}
-}
-
-// Policy returns the active outbound SSRF policy. A failed DB read never relaxes the policy:
-// it reuses the last successfully read policy, or returns strict mode if none was ever read.
-func (c *OutboundPolicyCache) Policy(ctx context.Context) outbound.OutboundPolicy {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := c.now()
-	if c.stale || now.Sub(c.checked) >= c.ttl {
-		c.checked = now
-		c.stale = false
-		if c.load != nil {
-			if p, err := c.load(ctx); err == nil {
-				c.policy = p
-				c.loaded = true
-			}
-		}
-	}
-	if !c.loaded {
-		return outbound.OutboundPolicy{Strict: true}
-	}
-	return outbound.OutboundPolicy{
-		Strict:    c.policy.Strict,
-		Allowlist: append([]string(nil), c.policy.Allowlist...),
-	}
-}
-
-// Invalidate forces the next Policy call to reload from the database immediately.
-func (c *OutboundPolicyCache) Invalidate() {
-	c.mu.Lock()
-	c.stale = true
-	c.mu.Unlock()
-}
-
-func outboundPolicyCacheForDB(db *sql.DB) *OutboundPolicyCache {
-	if v, ok := outboundPolicyCaches.Load(db); ok {
-		return v.(*OutboundPolicyCache)
-	}
-	c := NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
-		return ReadOutboundPolicyStrict(ctx, db)
-	}, defaultOutboundPolicyCacheTTL)
-	actual, _ := outboundPolicyCaches.LoadOrStore(db, c)
-	return actual.(*OutboundPolicyCache)
-}
+var outboundClientCaches sync.Map // map[*sql.DB]*outbound.Cache
 
 // DBOutboundCache returns the fail-closed outbound.Cache backed by db's system_settings.
 func DBOutboundCache(db *sql.DB) *outbound.Cache {
@@ -156,15 +79,8 @@ func DBOutboundCache(db *sql.DB) *outbound.Cache {
 		if err != nil {
 			return outbound.StrictDefault, err
 		}
-		allow, err := outbound.ParseAllowlist(raw.Allowlist)
-		if err != nil {
-			return outbound.StrictDefault, err
-		}
-		return outbound.Policy{
-			Strict:    raw.Strict || len(allow) > 0,
-			Allowlist: allow,
-		}, nil
-	}, defaultOutboundPolicyCacheTTL)
+		return raw.Compile()
+	}, 5*time.Second)
 	actual, _ := outboundClientCaches.LoadOrStore(db, c)
 	return actual.(*outbound.Cache)
 }
@@ -174,9 +90,6 @@ func DBOutboundCache(db *sql.DB) *outbound.Cache {
 func InvalidateOutboundPolicyCache(db *sql.DB) {
 	if db == nil {
 		return
-	}
-	if v, ok := outboundPolicyCaches.Load(db); ok {
-		v.(*OutboundPolicyCache).Invalidate()
 	}
 	if v, ok := outboundClientCaches.Load(db); ok {
 		v.(*outbound.Cache).Invalidate()
@@ -238,15 +151,6 @@ func readOutboundPolicyStrict(ctx context.Context, db interface {
 		policy.Strict = true
 	}
 	return policy, nil
-}
-
-// ReadOutboundPolicy loads the live outbound SSRF protection settings through a short-TTL
-// fail-closed cache backed by system_settings (Audit Issue 9).
-func ReadOutboundPolicy(ctx context.Context, db *sql.DB) outbound.OutboundPolicy {
-	if db == nil {
-		return outbound.OutboundPolicy{Strict: true}
-	}
-	return outboundPolicyCacheForDB(db).Policy(ctx)
 }
 
 func (s *Service) loadSecuritySettingsView(ctx context.Context) (SecuritySettingsView, error) {

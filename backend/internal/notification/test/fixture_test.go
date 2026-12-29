@@ -70,7 +70,6 @@ func newFixture(t *testing.T) *fixture {
 		s.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 	})
 	f := &fixture{t: t, s: s, h: s.Handler(nil)}
 	testkit.AddEnvironment(t, db, "other")

@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/store"
 )
 
 type verifyStepInputMeta struct {
@@ -200,30 +201,11 @@ func verificationInputs(proj Project, run *execution.Run, items []execution.Term
 }
 
 func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[instanceKey]*verifyItem) error {
-	const base = `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details
- FROM delivery_v2_plan_items i WHERE i.environment_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
- AND i.check_status NOT IN ('waived','skipped') AND `
-	const single = base + `i.service_name=$3 AND i.target_key=$4 FOR UPDATE`
-	const batch = base + `(i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[])) ORDER BY i.id FOR UPDATE`
-	var rows *sql.Rows
-	var err error
-	if len(plans) == 1 {
-		for key := range plans {
-			rows, err = tx.QueryContext(ctx, single, proj.EnvID, proj.ID, key.service, key.target)
-		}
-	} else {
-		services, targets := make(pq.StringArray, 0, len(plans)), make(pq.StringArray, 0, len(plans))
-		for key := range plans {
-			services = append(services, key.service)
-			targets = append(targets, key.target)
-		}
-		rows, err = tx.QueryContext(ctx, batch, proj.EnvID, proj.ID, services, targets)
+	services, targets := make(pq.StringArray, 0, len(plans)), make(pq.StringArray, 0, len(plans))
+	for key := range plans {
+		services, targets = append(services, key.service), append(targets, key.target)
 	}
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var v verifyItem
 		var raw []byte
 		if err := rows.Scan(&v.service, &v.target, &v.id, &v.kind, &v.versionID, &v.version, &raw); err != nil {
@@ -233,23 +215,23 @@ func lockVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, plans map[
 			return planWriteError()
 		}
 		if !v.details.prepare() {
-			continue
+			return nil
 		}
 		if v.kind == "database" {
 			v.kind = execution.TargetExternal
 		}
-		if v.versionID == "" && v.version == "" {
-			v.versionID, v.version = proj.TargetVersionID, proj.TargetVersion
-		}
 		*plans[v.instanceKey] = v
-	}
-	return rows.Err()
+		return nil
+	}, `SELECT i.service_name,i.target_key,i.id,i.target_kind,i.to_version_id,i.to_version,i.check_details
+ FROM delivery_v2_plan_items i WHERE i.environment_id=$1 AND i.project_id=$2 AND i.action NOT IN ('skip','remove')
+ AND i.check_status NOT IN ('waived','skipped')
+ AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[])) ORDER BY i.id FOR UPDATE`,
+		proj.EnvID, proj.ID, services, targets)
 }
 
 func (v *verifyItem) matches(meta *verifyStepInputMeta, tgt *execution.Target) bool {
 	return v.id != "" && v.kind == tgt.TargetKind && v.details.TotalChecks == meta.TotalChecks &&
-		(v.versionID != "" || v.version != "") && (v.versionID == "" || v.versionID == meta.VersionID) &&
-		(v.version == "" || v.version == meta.Version)
+		v.versionID == meta.VersionID && v.version == meta.Version
 }
 
 func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run execution.Run, items []execution.TerminalTarget) error {
@@ -301,14 +283,22 @@ func verifyTargetResultsTx(ctx context.Context, tx *sql.Tx, proj Project, run ex
 // trigger suppresses any expected change, the kernel must also roll back.
 func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*verifyItem) error {
 	// 发起和回执时间都取数据库时钟。重复回执未进入 changed，不重置已记录的时间。
-	const start = `WITH changed AS (
+	n := len(items)
+	ids, states, details := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
+	for i, v := range items {
+		raw, err := json.Marshal(v.details)
+		if err != nil {
+			return planWriteError()
+		}
+		ids[i], states[i], details[i] = v.id, v.status, string(raw)
+	}
+	row := tx.QueryRowContext(ctx, `WITH changed AS (
  UPDATE delivery_v2_plan_items i
  SET check_status=q.state, check_details=q.details || jsonb_build_object('checkedAt',statement_timestamp())
- FROM `
-	const finish = ` AS q(id,state,details,version_id,version)
+ FROM unnest($4::text[],$5::text[],$6::jsonb[]) AS q(id,state,details)
  WHERE i.environment_id=$1 AND i.project_id=$2 AND i.id=q.id
- RETURNING i.environment_id,i.service_name,i.target_key,i.execution_id,i.check_status,q.version_id,q.version,
- -- Keep the two inventory kinds used by site.prepareInventoryEntryTx.
+ RETURNING i.environment_id,i.service_name,i.target_key,i.execution_id,i.check_status,i.to_version_id AS version_id,i.to_version AS version,
+ -- Keep the two inventory kinds used by site.prepareInventoryEntry.
  CASE WHEN i.target_kind='container' THEN 'container' ELSE 'host' END AS target_kind
  ), tracked AS MATERIALIZED (
  SELECT l.environment_id,l.service_name,l.target_key,c.check_status FROM changed c
@@ -321,30 +311,7 @@ func writeVerifyItemsTx(ctx context.Context, tx *sql.Tx, proj Project, items []*
  UPDATE delivery_live_inventory l SET last_check_status=t.check_status,last_check_at=now(),updated_at=now()
  FROM tracked t WHERE l.environment_id=t.environment_id AND l.service_name=t.service_name AND l.target_key=t.target_key
  RETURNING 1)
- SELECT (SELECT count(*) FROM changed), (SELECT count(*) FROM tracked)=(SELECT count(*) FROM stamped)`
-	const single = start + `(VALUES ($4::text,$5::text,$6::jsonb,$7::text,$8::text))` + finish
-	const batch = start + `unnest($4::text[],$5::text[],$6::jsonb[],$7::text[],$8::text[])` + finish
-	n := len(items)
-	var row *sql.Row
-	if n == 1 {
-		v := items[0]
-		raw, err := json.Marshal(v.details)
-		if err != nil {
-			return planWriteError()
-		}
-		row = tx.QueryRowContext(ctx, single, proj.EnvID, proj.ID, proj.Product, v.id, v.status, raw, v.versionID, v.version)
-	} else {
-		ids, states, details := make(pq.StringArray, n), make(pq.StringArray, n), make(pq.StringArray, n)
-		versionIDs, versions := make(pq.StringArray, n), make(pq.StringArray, n)
-		for i, v := range items {
-			raw, err := json.Marshal(v.details)
-			if err != nil {
-				return planWriteError()
-			}
-			ids[i], states[i], details[i], versionIDs[i], versions[i] = v.id, v.status, string(raw), v.versionID, v.version
-		}
-		row = tx.QueryRowContext(ctx, batch, proj.EnvID, proj.ID, proj.Product, ids, states, details, versionIDs, versions)
-	}
+ SELECT (SELECT count(*) FROM changed), (SELECT count(*) FROM tracked)=(SELECT count(*) FROM stamped)`, proj.EnvID, proj.ID, proj.Product, ids, states, details)
 	var count int
 	var complete bool
 	if err := row.Scan(&count, &complete); err != nil {

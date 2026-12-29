@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 const referencesPath = "/environments/{environment}/ops/scripts/{scriptId}/template-references"
@@ -35,7 +36,7 @@ func init() {
 
 // 停用的脚本仍可查引用，续页时核对该登记的修订和状态。
 func (q scriptQuery) references(ctx context.Context, tx *sql.Tx) (ScriptTemplateReferences, error) {
-	out := ScriptTemplateReferences{ScriptID: q.script, Items: []ScriptTemplateReference{}}
+	out := ScriptTemplateReferences{ScriptID: q.script}
 	var stamp string
 	err := tx.QueryRowContext(ctx, `SELECT encode(sha256(convert_to(jsonb_build_array(registry_revision,script_status,sha256)::text,'UTF8')),'hex')
         FROM ops_scripts WHERE id=$1`, q.script).Scan(&stamp)
@@ -45,24 +46,12 @@ func (q scriptQuery) references(ctx context.Context, tx *sql.Tx) (ScriptTemplate
 	if q.after.ID != "" && q.after.Registration != stamp {
 		return out, errChanged
 	}
-	rows, err := tx.QueryContext(ctx, referenceRows, q.script, strings.ToLower(q.search), q.after.ID, q.after.Version, q.limit+1)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		if len(out.Items) == q.limit {
-			last := out.Items[q.limit-1]
-			out.NextCursor = q.cursor(last.TemplateID, last.TemplateVersion, stamp)
-			break
-		}
-		var row ScriptTemplateReference
-		if err := rows.Scan(&row.TemplateID, &row.TemplateName, &row.TemplateVersion, pq.Array(&row.Kinds)); err != nil {
-			return out, err
-		}
-		out.Items = append(out.Items, row)
-	}
-	return out, rows.Err()
+	out.Items, out.NextCursor, err = store.CursorPage(ctx, tx, q.limit, func(rows *sql.Rows, row *ScriptTemplateReference) error {
+		return rows.Scan(&row.TemplateID, &row.TemplateName, &row.TemplateVersion, pq.Array(&row.Kinds))
+	}, func(last *ScriptTemplateReference) string {
+		return q.cursor(last.TemplateID, last.TemplateVersion, stamp)
+	}, referenceRows, q.script, strings.ToLower(q.search), q.after.ID, q.after.Version, q.limit+1)
+	return out, err
 }
 
 // referenceRows lists the saved template versions that name the script in a

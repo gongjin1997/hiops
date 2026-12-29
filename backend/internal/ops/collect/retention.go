@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"hiops/internal/audit"
+	"hiops/internal/store"
 )
 
 var errCleanup = errors.New("收集文件清理未完成，已保留定位待重试")
@@ -18,23 +19,12 @@ func PurgeExpired(ctx context.Context, db *sql.DB, key string, now time.Time, li
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := db.QueryContext(ctx, `SELECT environment_id,job FROM ops_collection_objects
+	type candidate struct{ env, job string }
+	items, err := store.Rows(ctx, db, func(row *sql.Rows, c *candidate) error {
+		return row.Scan(&c.env, &c.job)
+	}, `SELECT environment_id,job FROM ops_collection_objects
  WHERE expires_at<=$1 ORDER BY last_failure_at NULLS FIRST,expires_at,environment_id,job LIMIT $2`, now, limit)
 	if err != nil {
-		return err
-	}
-	type candidate struct{ env, job string }
-	var items []candidate
-	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.env, &c.job); err != nil {
-			rows.Close()
-			return err
-		}
-		items = append(items, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	var failure error
@@ -78,10 +68,11 @@ func deleteExpired(ctx context.Context, db *sql.DB, key, env, job string, now ti
 	if err != nil {
 		return err
 	}
-	if err = client.Delete(ctx, l.Object); err != nil {
+	// 先确认能移除已锁定的定位记录。对象删除或审计失败时事务回滚，下一次仍能重试。
+	if err = tx.QueryRowContext(ctx, `DELETE FROM ops_collection_objects WHERE environment_id=$1 AND job=$2 RETURNING target_id`, env, job).Scan(&target); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM ops_collection_objects WHERE environment_id=$1 AND job=$2`, env, job); err != nil {
+	if err = client.Delete(ctx, l.Object); err != nil {
 		return err
 	}
 	if err = audit.RecordEnv(ctx, tx, audit.Event{ProjectID: env, ActorType: "system", ActorID: "system", Action: "ops.file_collect.expire", ResourceType: "ops", ResourceID: target, Outcome: "success", Detail: map[string]any{"storeId": l.ID, "revision": l.Revision}}); err != nil {

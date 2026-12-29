@@ -520,6 +520,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	for _, name := range []string{"actor", "envId", "actorType"} {
 		call("server-"+name, run, `{"`+name+`":"PRIVATE_FORM_SENTINEL","kind":"template","steps":[{"stepKey":"x","executorType":"startStep"}]}`, "", admin, 400)
 	}
+	call("runPolicy", run, `{"kind":"template","policy":{"overallTimeoutSeconds":-1,"maxErrorCount":-1},"steps":[{"stepKey":"x","executorType":"startStep","policy":{"retryCount":2147483647}}]}`, "", admin, 422, "policy.overallTimeoutSeconds", "policy.maxErrorCount", "steps[0].policy.retryCount")
 	call("stepPolicy", run, `{"kind":"template","steps":[{"stepKey":"x","executorType":"startStep","policy":{"retryCount":-1,"timeoutSeconds":-2,"onFailure":"skip"}}]}`, "", admin, 422, "steps[0].policy.retryCount", "steps[0].policy.timeoutSeconds", "steps[0].policy.onFailure")
 	call("jobPolicy", command, `{"scriptId":"script","scriptName":"fixture","scriptType":"shell","scriptDigest":"digest","hosts":["node"],"policy":{"batchSize":-1,"failureTolerancePercent":101}}`, "invalid-job", admin, 422, "policy.batchSize", "policy.failureTolerancePercent")
 	call("dispatchPolicy", "ops/file-dispatch", `{"content":"ok","path":"/tmp/demo","hosts":["node"],"policy":{"maxConcurrency":-1,"retryIntervalSeconds":-1,"startAfterSeconds":-1}}`, "dispatch-policy", admin, 422, "policy.retryIntervalSeconds", "policy.startAfterSeconds", "policy.maxConcurrency")
@@ -528,6 +529,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	call("project", "delivery/projects", "{}", "", admin, 422, "name", "scenario")
 	call("signoff", "delivery/projects/p/acceptance-report/signoff", "{}", "", admin, 422, "signedBy")
 	call("execution", run, "{}", "", admin, 422, "kind", "steps")
+	call("missingKindAndDependency", run, `{"steps":[{"stepKey":"a","executorType":"startStep","dependsOn":["missing"]}]}`, "", admin, 422, "kind", "steps[0].dependsOn[0]")
 	call("steps", run, `{"kind":"template","steps":[]}`, "", admin, 422, "steps")
 	call("keys", run, `{"kind":"template","steps":[{},{"stepKey":"x"},{"stepKey":"x"}]}`, "", admin, 422, "steps[0].stepKey", "steps[2].stepKey")
 	call("depends", run, `{"kind":"template","steps":[{"stepKey":"x","dependsOn":["x","PRIVATE_FORM_SENTINEL"]}]}`, "", admin, 422, "steps[0].dependsOn[0]", "steps[0].dependsOn[1]")

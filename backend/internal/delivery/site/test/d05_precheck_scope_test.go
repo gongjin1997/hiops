@@ -2,6 +2,8 @@ package site_test
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"net/http"
 	"reflect"
 	"slices"
@@ -357,5 +359,65 @@ func TestPrecheckGateProjectionPostgres(t *testing.T) {
 	}
 	if _, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user"); err == nil {
 		t.Error("new precheck accepted an unfinished import")
+	}
+}
+
+func TestPrecheckProjectIdentityPostgres(t *testing.T) {
+	h, pv, _ := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	root := "/api/v1/environments/" + h.EnvID + "/site/prechecks"
+	var whole site.PrecheckRun
+	h.API(http.MethodPost, root, map[string]string{"versionId": pv.ID}, http.StatusCreated, &whole)
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,target_version_id,status)
+ VALUES ('other-env','another','另一个环境',$2,'deploy',$3,'planned'),('other-version',$1,'其他版本',$2,'deploy','other','planned'),
+ ('other-product',$1,'其他产品','another','deploy',$3,'draft'),('auto',$1,'回滚',$2,'rollback','','planned'),
+ ('draft',$1,'待规划',$2,'deploy',$3,'draft')`, h.EnvID, pv.Product, pv.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"missing", "other-env", "other-version", "other-product", "auto"} {
+		t.Run(id, func(t *testing.T) {
+			if run, err := h.Server.Sites.GetLatestProjectPrecheck(ctx, h.EnvID, pv.ID, id); !errors.Is(err, sql.ErrNoRows) || run.ID != "" {
+				t.Errorf("unrelated project read run %q (whole %q) err=%v", run.ID, whole.ID, err)
+			}
+			if run, err := h.Server.Sites.RunProjectPrecheck(ctx, h.EnvID, pv.ID, id, "actor", "operator", "user"); err == nil || run.ID != "" {
+				t.Errorf("unrelated project created run %q", run.ID)
+			}
+		})
+	}
+	var count int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_precheck_runs WHERE environment_id=$1`, h.EnvID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("runs=%d err=%v", count, err)
+	}
+	h.API(http.MethodPost, root, map[string]string{"versionId": pv.ID, "projectId": "missing"}, http.StatusUnprocessableEntity, nil)
+	h.API(http.MethodGet, root+"/latest?versionId="+pv.ID+"&projectId=missing", nil, http.StatusNotFound, nil)
+	// The selected target still covers a valid draft before planning.
+	for _, suffix := range []string{"", "?versionId=" + pv.ID, "?versionId=" + pv.ID + "&projectId=draft"} {
+		var latest site.PrecheckRun
+		h.API(http.MethodGet, root+"/latest"+suffix, nil, http.StatusOK, &latest)
+		if latest.ID != whole.ID {
+			t.Fatalf("%s latest=%q", suffix, latest.ID)
+		}
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,to_version_id)
+ VALUES('undo','auto',$1,0,'cfg-core','node','rollback',$2)`, h.EnvID, pv.ID); err != nil {
+		t.Fatal(err)
+	}
+	var undo site.PrecheckRun
+	h.API(http.MethodPost, root, map[string]string{"versionId": pv.ID, "projectId": "auto"}, http.StatusCreated, &undo)
+	if !slices.Equal(undo.Services, []string{"cfg-core"}) {
+		t.Errorf("rollback checked %v", undo.Services)
+	}
+}
+
+func TestPrecheckQueryScopePostgres(t *testing.T) {
+	h, pv, _ := scopedPrecheckPlan(t)
+	root := "/api/v1/environments/" + h.EnvID + "/site/"
+	for _, q := range []string{"versionId=" + pv.ID + "&versionId=other", "versionId=%FF", "unknown=bad", "versionId=x%00y"} {
+		for _, route := range []string{"plan", "prechecks/latest"} {
+			h.API(http.MethodGet, root+route+"?"+q, nil, http.StatusBadRequest, nil)
+		}
+	}
+	for _, q := range []string{"projectId=d05-proj", "projectId=d05-proj&versionId=%20", "versionId=" + pv.ID + "&projectId=d05-proj&projectId=missing"} {
+		h.API(http.MethodGet, root+"prechecks/latest?"+q, nil, http.StatusBadRequest, nil)
 	}
 }

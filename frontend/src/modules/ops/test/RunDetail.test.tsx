@@ -16,11 +16,15 @@ import { ConfirmProvider } from '@/kit'
 const base = '/api/v1/environments/lab'
 
 function run(status: string, targetStatus = status): KernelRun {
+  const updatedAt = new Date().toISOString()
   return {
     id: 'r',
     envId: 'lab',
     name: '分发配置',
-    createdAt: new Date().toISOString(),
+    createdAt: updatedAt,
+    updatedAt,
+    errorCount: 0,
+    policy: {},
     kind: 'ops_job',
     actor: 'owner',
     actorType: 'user',
@@ -28,6 +32,9 @@ function run(status: string, targetStatus = status): KernelRun {
     steps: [
       {
         id: 's',
+        position: 0,
+        policy: {},
+        updatedAt,
         stepKey: 'dispatch',
         executorType: 'sendFile',
         runId: 'r',
@@ -37,6 +44,9 @@ function run(status: string, targetStatus = status): KernelRun {
         targets: [
           {
             id: 't',
+            batchIndex: 0,
+            ordinal: 0,
+            updatedAt,
             runId: 'r',
             stepId: 's',
             status: targetStatus,

@@ -48,22 +48,28 @@ type registration struct {
 
 var errChanged = errors.New("脚本登记信息已变更")
 
+// 候选和节点确认共用同一条判断。只在数据库中核对正文，空串表示登记有效。
+const registrationIssue = `CASE
+ WHEN s.script_status <> 'approved' THEN '脚本已撤销，无法用于服务检查'
+ WHEN s.registry_revision NOT BETWEEN 1 AND coalesce(m.revision,1)
+      OR s.approved_at IS NOT NULL AND (NOT isfinite(s.approved_at) OR s.approved_at>now())
+      THEN '脚本登记版本或时间无效，请前往脚本仓库重新登记'
+ WHEN lower(coalesce(s.type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
+ WHEN coalesce(s.content,'') !~ '[^[:space:]]' OR lower(s.sha256) <> encode(sha256(convert_to(s.content,'UTF8')),'hex')
+      THEN '脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选'
+ ELSE '' END`
+
 func (q scriptQuery) registered(ctx context.Context, tx *sql.Tx) (registration, string, error) {
 	var s registration
 	var valid bool
-	var kind string
-	// Check the content in the scoped database. Only the selected digest
-	// leaves PostgreSQL, never script contents or an acknowledgement array.
-	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(coalesce(s.sha256,'')),s.registry_revision,coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,coalesce(s.type,'shell'),
-        coalesce(s.script_status='approved' AND s.content ~ '[^[:space:]]' AND lower(s.sha256)=encode(sha256(convert_to(s.content,'UTF8')),'hex')
-        AND (s.approved_at IS NULL OR isfinite(s.approved_at) AND s.approved_at<=now()),false)
-        FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true WHERE s.id=$1`,
-		q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
+	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(s.sha256),s.registry_revision,
+		coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,`+registrationIssue+`=''
+		FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true WHERE s.id=$1`,
+		q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &valid)
 	if err != nil {
 		return s, "", err
 	}
-	typ := agentproto.CanonicalScriptType(kind)
-	if !valid || s.revision < 1 || s.latest < s.revision || (typ != "shell" && typ != "python") {
+	if !valid {
 		return s, "", errChanged
 	}
 	stamp := store.TokenDigest(s.digest + "\x00" + strconv.FormatInt(s.revision, 10) + "\x00" + s.approved.Time.UTC().Format(time.RFC3339Nano))
@@ -98,14 +104,14 @@ const nodeStatusQuery = eligibleNodes + `
  AND n.id COLLATE "C">$4 AND ($5='' OR strpos(lower(n.id),lower($5))>0 OR strpos(lower(n.name),lower($5))>0)
  ORDER BY n.id COLLATE "C" LIMIT $6` + nodeConfirmation + nodeOrder
 
-func (reg registration) scan(rows *sql.Rows) (ScriptNodeConfirmation, error) {
-	row := ScriptNodeConfirmation{State: "unknown"}
+func (reg registration) scan(rows *sql.Rows, row *ScriptNodeConfirmation) error {
+	row.State = "unknown"
 	var at sql.NullTime
 	var rev int64
 	var has sql.NullBool
 	var outdated bool
 	if err := rows.Scan(&row.NodeID, &row.NodeName, &at, &rev, &outdated, &has); err != nil {
-		return row, err
+		return err
 	}
 	if at.Valid && has.Valid && rev > 0 && rev <= reg.latest {
 		row.SyncedRevision = rev
@@ -121,7 +127,7 @@ func (reg registration) scan(rows *sql.Rows) (ScriptNodeConfirmation, error) {
 			row.State = "missing"
 		}
 	}
-	return row, nil
+	return nil
 }
 
 // TargetCheck holds the exact registration and each requested host's acknowledgement.
@@ -148,44 +154,27 @@ func CheckTargets(ctx context.Context, tx *sql.Tx, env, id string, hosts []strin
 	if lock {
 		query += " FOR SHARE"
 	}
-	rows, err := tx.QueryContext(ctx, query+nodeOrder, env, reg.digest, agentproto.MaxSignedScripts, pq.Array(hosts))
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
 	out.Nodes = make(map[string]ScriptNodeConfirmation, len(hosts))
-	for rows.Next() {
-		item, err := reg.scan(rows)
-		if err != nil {
-			return out, err
+	err = store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var item ScriptNodeConfirmation
+		if err := reg.scan(rows, &item); err != nil {
+			return err
 		}
 		out.Nodes[item.NodeName] = item
-	}
-	return out, rows.Err()
+		return nil
+	}, query+nodeOrder, env, reg.digest, agentproto.MaxSignedScripts, pq.Array(hosts))
+	return out, err
 }
 
 func (q scriptQuery) nodes(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, error) {
-	out := ScriptNodeStatusPage{ScriptID: q.script, Items: []ScriptNodeConfirmation{}}
+	out := ScriptNodeStatusPage{ScriptID: q.script}
 	reg, stamp, err := q.registered(ctx, tx)
 	if err != nil {
 		return out, err
 	}
 	out.Revision, out.SHA256 = reg.revision, reg.digest
-	rows, err := tx.QueryContext(ctx, nodeStatusQuery, q.env, reg.digest, agentproto.MaxSignedScripts, q.after.ID, q.search, q.limit+1)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		if len(out.Items) == q.limit {
-			out.NextCursor = q.cursor(out.Items[q.limit-1].NodeID, "", stamp)
-			break
-		}
-		row, err := reg.scan(rows)
-		if err != nil {
-			return out, err
-		}
-		out.Items = append(out.Items, row)
-	}
-	return out, rows.Err()
+	out.Items, out.NextCursor, err = store.CursorPage(ctx, tx, q.limit, reg.scan, func(last *ScriptNodeConfirmation) string {
+		return q.cursor(last.NodeID, "", stamp)
+	}, nodeStatusQuery, q.env, reg.digest, agentproto.MaxSignedScripts, q.after.ID, q.search, q.limit+1)
+	return out, err
 }

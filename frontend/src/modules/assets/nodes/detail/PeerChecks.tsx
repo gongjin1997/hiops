@@ -112,8 +112,8 @@ export function PeerChecks({
 }) {
   const client = useQueryClient()
   const confirm = useConfirm()
-  const canWrite = usePermissions(env).has('node.agent:write')
   const list = usePeerPermits(env, node.id)
+  const canWrite = usePermissions(env).has('node.agent:write') && !!list.data && !list.error
   const [granting, setGranting] = useState(false)
   // 本次打开后发起的检查：许可键 → 探测编号
   const [running, setRunning] = useState<Record<string, string>>({})
@@ -226,11 +226,11 @@ export function PeerChecks({
         noFoot
         rowKey={permitKey}
         columns={columns}
-        data={list.data?.items ?? []}
+        data={list.data?.items}
         query={list}
         empty={{ title: PR.empty, description: PR.emptyDesc }}
       />
-      {granting && (
+      {canWrite && granting && (
         <GrantModal env={env} node={node} nodes={nodes} onClose={() => setGranting(false)} />
       )}
     </PaneSection>

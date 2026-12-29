@@ -58,12 +58,7 @@ ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_at ELSE delivery_live_inventory.last_check_at END,
  updated_at=now()`
 
-func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry *LiveInventoryEntry) error {
-	if s.OnBeforeRecordInventoryTx != nil {
-		if err := s.OnBeforeRecordInventoryTx(ctx, tx, *entry); err != nil {
-			return err
-		}
-	}
+func prepareInventoryEntry(entry *LiveInventoryEntry) error {
 	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
 		return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
 	}
@@ -79,7 +74,7 @@ func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry
 // RecordExecutionSuccessTx records a successful execution or confirmed
 // reconciliation, preserving the previous version and its ID for rollback.
 func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error {
-	if err := s.prepareInventoryEntryTx(ctx, tx, &entry); err != nil {
+	if err := prepareInventoryEntry(&entry); err != nil {
 		return err
 	}
 	// Avoid encoding 20 one-element PostgreSQL arrays for a single receipt.
@@ -111,7 +106,7 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 	replicas := make(pq.Int64Array, len(entries))
 	checkTimes := make([]*time.Time, len(entries))
 	for i, entry := range entries {
-		if err := s.prepareInventoryEntryTx(ctx, tx, &entry); err != nil {
+		if err := prepareInventoryEntry(&entry); err != nil {
 			return err
 		}
 		envs[i], services[i], keys[i], kinds[i] = entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind
@@ -160,7 +155,24 @@ func (s *Service) RecordExecutionSuccess(ctx context.Context, entry LiveInventor
 // listInventoryInstances reads deployment state without fetching unrelated
 // event history. Planning and running-spec summaries need only these rows.
 func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, serviceName string, withFiles bool) ([]LiveInventoryEntry, error) {
-	rows, err := q.QueryContext(ctx, `SELECT
+	return store.Rows(ctx, q, func(rows *sql.Rows, e *LiveInventoryEntry) error {
+		var specRaw, filesRaw []byte
+		if err := rows.Scan(
+			&e.EnvID, &e.ServiceName, &e.TargetKey, &e.TargetKind, &e.Product, &e.Version, &e.VersionID,
+			&e.PreviousVersion, &e.PreviousVersionID, &e.TemplateRef, &e.TemplateVersion, &e.ArtifactDigest,
+			&e.ParamSnapshotDigest, &e.RunningReplicas, &specRaw, &filesRaw, &e.ExpectedProcess,
+			&e.LastExecutionID, &e.LastCheckStatus, &e.LastCheckAt, &e.UpdatedAt,
+		); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(specRaw, &e.RunningSpec); err != nil {
+			return err
+		}
+		if withFiles {
+			return json.Unmarshal(filesRaw, &e.ManagedFiles)
+		}
+		return nil
+	}, `SELECT
  environment_id, service_name, target_key, target_kind, product, version, version_id,
  previous_version, previous_version_id, template_ref, template_version, artifact_digest,
  param_snapshot_digest, running_replicas, running_spec, CASE WHEN $4 THEN managed_files END, expected_process,
@@ -168,60 +180,37 @@ func listInventoryInstances(ctx context.Context, q siteQueryer, envID, product, 
 FROM delivery_live_inventory
 WHERE environment_id=$1 AND ($2='' OR product=$2) AND ($3='' OR service_name=$3)
 ORDER BY service_name ASC, target_key ASC`, envID, strings.TrimSpace(product), strings.TrimSpace(serviceName), withFiles)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []LiveInventoryEntry{}
-	for rows.Next() {
-		var e LiveInventoryEntry
-		var specRaw, filesRaw []byte
-		var chkAt sql.NullTime
-		if err := rows.Scan(
-			&e.EnvID, &e.ServiceName, &e.TargetKey, &e.TargetKind, &e.Product, &e.Version, &e.VersionID,
-			&e.PreviousVersion, &e.PreviousVersionID, &e.TemplateRef, &e.TemplateVersion, &e.ArtifactDigest,
-			&e.ParamSnapshotDigest, &e.RunningReplicas, &specRaw, &filesRaw, &e.ExpectedProcess,
-			&e.LastExecutionID, &e.LastCheckStatus, &chkAt, &e.UpdatedAt,
-		); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(specRaw, &e.RunningSpec)
-		if withFiles {
-			_ = json.Unmarshal(filesRaw, &e.ManagedFiles)
-		}
-		if chkAt.Valid {
-			t := chkAt.Time
-			e.LastCheckAt = &t
-		}
-		out = append(out, e)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
-// ListLiveInventory reports every unacknowledged change in the count, but
-// only needs to transfer three events per distinct target to the API.
+// 实例、未确认变更数与最近三条变更取同一个快照。每个目标只读一次历史。
 func (s *Service) ListLiveInventory(ctx context.Context, envID, product, serviceName string) ([]LiveInventoryEntry, error) {
-	items, err := listInventoryInstances(ctx, s.DB, envID, product, serviceName, true)
-	if err != nil || len(items) == 0 {
-		return items, err
-	}
-	targets := make([]string, 0, len(items))
-	type history struct {
-		count  int
-		recent []InventoryExternalEvent
-	}
-	byTarget := make(map[string]*history, len(items))
-	for i := range items {
-		key := items[i].TargetKey
-		if _, ok := byTarget[key]; !ok {
-			targets = append(targets, key)
-			byTarget[key] = &history{}
+	var items []LiveInventoryEntry
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var err error
+		items, err = listInventoryInstances(ctx, tx, envID, product, serviceName, true)
+		if err != nil || len(items) == 0 {
+			return err
 		}
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT counts.total,ev.id,ev.target_key,ev.source_kind,ev.run_id,ev.summary,ev.actor,ev.at
+		targets := make([]string, 0, len(items))
+		byTarget := make(map[string]*LiveInventoryEntry)
+		for i := range items {
+			key := items[i].TargetKey
+			if byTarget[key] == nil {
+				targets = append(targets, key)
+				byTarget[key] = &items[i]
+			}
+		}
+		err = store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+			var total int
+			ev := InventoryExternalEvent{EnvID: envID}
+			if err := rows.Scan(&total, &ev.ID, &ev.TargetKey, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
+				return err
+			}
+			item := byTarget[ev.TargetKey]
+			item.ExternalChanges = total
+			item.RecentExternalEvents = append(item.RecentExternalEvents, ev)
+			return nil
+		}, `SELECT counts.total,ev.id,ev.target_key,ev.source_kind,ev.run_id,ev.summary,ev.actor,ev.at
  FROM (
     SELECT target_key,count(*) AS total FROM delivery_live_inventory_events
     WHERE environment_id=$1 AND acknowledged_at IS NULL AND target_key=ANY($2::text[])
@@ -233,28 +222,17 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
     ORDER BY at DESC,id DESC LIMIT 3
  ) ev
  ORDER BY ev.target_key,ev.at DESC,ev.id DESC`, envID, pq.StringArray(targets))
+		if err == nil && len(targets) < len(items) {
+			for i := range items {
+				src := byTarget[items[i].TargetKey]
+				items[i].ExternalChanges = src.ExternalChanges
+				items[i].RecentExternalEvents = src.RecentExternalEvents
+			}
+		}
+		return err
+	})
 	if err != nil {
 		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var ev InventoryExternalEvent
-		var total int
-		if err := rows.Scan(&total, &ev.ID, &ev.TargetKey, &ev.SourceKind, &ev.RunID, &ev.Summary, &ev.Actor, &ev.At); err != nil {
-			return nil, err
-		}
-		ev.EnvID = envID
-		h := byTarget[ev.TargetKey]
-		h.count = total
-		h.recent = append(h.recent, ev)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	for i := range items {
-		h := byTarget[items[i].TargetKey]
-		items[i].ExternalChanges = h.count
-		items[i].RecentExternalEvents = h.recent
 	}
 	return items, nil
 }
@@ -427,27 +405,14 @@ type RunningSpecItem struct {
 // GetRunningSpecs reads only service totals and distinct quantities. A rolling
 // release may have several versions or resource configurations for one service.
 func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([]RunningSpecItem, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT service_name,
- CASE WHEN min(version)=max(version) THEN min(version) ELSE '' END,
- sum(CASE WHEN target_kind='container' THEN running_replicas ELSE 1 END),
- jsonb_agg(DISTINCT (running_spec - 'image'))
- FROM delivery_live_inventory
- WHERE environment_id=$1 AND ($2='' OR product=$2)
- GROUP BY service_name ORDER BY service_name`, envID, strings.TrimSpace(product))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []RunningSpecItem{}
-	for rows.Next() {
-		var item RunningSpecItem
+	return store.Rows(ctx, s.DB, func(rows *sql.Rows, item *RunningSpecItem) error {
 		var raw []byte
 		if err := rows.Scan(&item.ServiceName, &item.RunningVersion, &item.RunningReplicas, &raw); err != nil {
-			return nil, err
+			return err
 		}
 		var specs []map[string]string
 		if err := json.Unmarshal(raw, &specs); err != nil {
-			return nil, err
+			return err
 		}
 		item.RunningSpec = specs[0]
 		for _, spec := range specs[1:] {
@@ -457,7 +422,12 @@ func (s *Service) GetRunningSpecs(ctx context.Context, envID, product string) ([
 				break
 			}
 		}
-		items = append(items, item)
-	}
-	return items, rows.Err()
+		return nil
+	}, `SELECT service_name,
+ CASE WHEN min(version)=max(version) THEN min(version) ELSE '' END,
+ sum(CASE WHEN target_kind='container' THEN running_replicas ELSE 1 END),
+ jsonb_agg(DISTINCT (running_spec - 'image'))
+ FROM delivery_live_inventory
+ WHERE environment_id=$1 AND product=$2
+ GROUP BY service_name ORDER BY service_name`, envID, strings.TrimSpace(product))
 }

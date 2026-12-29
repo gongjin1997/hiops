@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -46,7 +47,7 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	content := "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: web}\ndata: {mode: original}\n"
-	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web", content, "original", "actor"); err != nil {
+	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web", content, "original", httpx.Actor{ID: "actor"}); err != nil {
 		t.Fatal(err)
 	}
 	proposal, created, err := k8s.CreateVersionProposal(ctx, h.DB, h.EnvID, "web", "v", "1", content+"# next\n", "actor")
@@ -116,11 +117,11 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		return err
 	}, 1, 1)
 	check(func(ctx context.Context) error {
-		_, err := k8s.AdoptRevision(ctx, s.DB, h.EnvID, "web", proposal.ID, "actor")
+		_, err := k8s.DecideRevision(ctx, s.DB, h.EnvID, "web", proposal.ID, k8s.RevisionStatusActive, httpx.Actor{ID: "actor"})
 		return err
 	}, 1, 1)
 	check(nil, 2, 0)
-	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "unrelated", content, "not in v", "actor"); err != nil {
+	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "unrelated", content, "not in v", httpx.Actor{ID: "actor"}); err != nil {
 		t.Fatal(err)
 	}
 	if ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"}); !ok || len(issues) > 0 {

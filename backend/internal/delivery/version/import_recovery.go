@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/store"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -26,24 +27,13 @@ func (s *Service) CleanupStaleImports(ctx context.Context) (int, error) {
 		return 0, nil
 	}
 	base := strings.TrimSpace(s.ArtifactStoreRoot)
-	rows, err := s.DB.QueryContext(ctx, `SELECT id, product, version FROM delivery_product_versions
+	type candidate struct{ id, product, version string }
+	all, err := store.Rows(ctx, s.DB, func(rows *sql.Rows, c *candidate) error {
+		return rows.Scan(&c.id, &c.product, &c.version)
+	}, `SELECT id, product, version FROM delivery_product_versions
 WHERE status='importing'
 ORDER BY created_at, id`)
 	if err != nil {
-		return 0, err
-	}
-	type candidate struct{ id, product, version string }
-	var all []candidate
-	for rows.Next() {
-		var c candidate
-		if err := rows.Scan(&c.id, &c.product, &c.version); err != nil {
-			rows.Close()
-			return 0, err
-		}
-		all = append(all, c)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 

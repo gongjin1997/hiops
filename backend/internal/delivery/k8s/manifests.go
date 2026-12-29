@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/audit"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -106,25 +108,35 @@ func ValidateManifestYAML(raw []byte) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateManifestDocuments(docs); err != nil {
+		return nil, err
+	}
+	return docs, nil
+}
+
+func validateManifestDocuments(docs []map[string]any) error {
+	if len(docs) == 0 {
+		return errors.New("容器应用快照缺少渲染对象")
+	}
 	for idx, doc := range docs {
 		kind, _ := doc["kind"].(string)
 		kind = strings.TrimSpace(kind)
 		if kind == "" {
-			return nil, fmt.Errorf("容器清单第 %d 个对象缺少 kind", idx+1)
+			return fmt.Errorf("容器清单第 %d 个对象缺少 kind", idx+1)
 		}
 		if _, ok := AllowedResourceKinds[kind]; !ok {
-			return nil, fmt.Errorf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
+			return fmt.Errorf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
 		}
 		meta, _ := doc["metadata"].(map[string]any)
 		if meta == nil {
-			return nil, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
+			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
 		}
 		name, _ := meta["name"].(string)
 		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
+			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
 		}
 	}
-	return docs, nil
+	return nil
 }
 
 // RenderOptions controls platform-side container manifest rendering (P5-20 #4 / B24).
@@ -427,14 +439,15 @@ func sha256String(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevision, error) {
+func scanManifestRevision(scanner interface{ Scan(...any) error }, extra ...any) (ManifestRevision, error) {
 	var r ManifestRevision
 	var decidedAt sql.NullTime
-	if err := scanner.Scan(
+	fields := []any{
 		&r.ID, &r.EnvID, &r.ServiceName, &r.Revision, &r.Status,
 		&r.Content, &r.ContentSHA256, &r.SourceKind, &r.SourceVersionID, &r.SourceVersion,
 		&r.Summary, &r.CreatedBy, &r.DecidedBy, &decidedAt, &r.CreatedAt,
-	); err != nil {
+	}
+	if err := scanner.Scan(append(fields, extra...)...); err != nil {
 		return ManifestRevision{}, err
 	}
 	if decidedAt.Valid {
@@ -448,112 +461,77 @@ func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevi
 const manifestRevisionCols = `id, environment_id, service_name, revision, status, content, content_sha256,
  source_kind, source_version_id, source_version, summary, created_by, decided_by, decided_at, created_at`
 
-// ListEnvManifests returns per-service summaries of active & pending container manifests in envID.
+// 清单摘要和最近应用记录必须来自同一快照。按服务统计全部修订，
+// 只取生效和最新待确认两行。若只剩历史修订，保留服务和总数。
 func ListEnvManifests(ctx context.Context, db *sql.DB, envID string) ([]EnvServiceManifestSummary, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
-FROM delivery_k8s_manifest_revisions
-WHERE environment_id=$1
-ORDER BY service_name ASC, revision DESC`, envID)
+	out := []EnvServiceManifestSummary{}
+	err := store.EachRow(ctx, db, func(rows *sql.Rows) error {
+		var item EnvServiceManifestSummary
+		rev, err := scanManifestRevision(rows, &item.TotalRevisions, &item.PendingCount, &item.LastRenderDigest)
+		if err != nil {
+			return err
+		}
+		if len(out) == 0 || out[len(out)-1].ServiceName != rev.ServiceName {
+			item.ServiceName = rev.ServiceName
+			out = append(out, item)
+		}
+		sum := &out[len(out)-1]
+		switch rev.Status {
+		case RevisionStatusActive:
+			sum.ActiveRevision = &rev
+		case RevisionStatusPending:
+			sum.LatestPending = &rev
+		}
+		return nil
+	}, `WITH stats AS (
+ SELECT environment_id,service_name,count(*) AS total,count(*) FILTER (WHERE status='pending') AS pending,
+    max(revision) FILTER (WHERE status='active') AS active_rev,
+    max(revision) FILTER (WHERE status='pending') AS pending_rev,
+    max(revision) AS recent_rev
+ FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 GROUP BY environment_id,service_name
+)
+SELECT `+manifestRevisionCols+`,total,pending,coalesce(render_digest,'')
+ FROM stats JOIN delivery_k8s_manifest_revisions USING(environment_id,service_name)
+ LEFT JOIN delivery_k8s_applied_snapshots USING(environment_id,service_name)
+ WHERE revision IN (coalesce(active_rev,pending_rev,recent_rev),pending_rev)
+ ORDER BY service_name,revision DESC`, envID)
 	if err != nil {
 		return nil, err
-	}
-	defer rows.Close()
-
-	bySvc := map[string]*EnvServiceManifestSummary{}
-	var order []string
-	for rows.Next() {
-		rev, serr := scanManifestRevision(rows)
-		if serr != nil {
-			return nil, serr
-		}
-		sum, ok := bySvc[rev.ServiceName]
-		if !ok {
-			sum = &EnvServiceManifestSummary{ServiceName: rev.ServiceName}
-			bySvc[rev.ServiceName] = sum
-			order = append(order, rev.ServiceName)
-		}
-		sum.TotalRevisions++
-		if rev.Status == RevisionStatusActive && sum.ActiveRevision == nil {
-			cp := rev
-			sum.ActiveRevision = &cp
-		}
-		if rev.Status == RevisionStatusPending {
-			sum.PendingCount++
-			if sum.LatestPending == nil {
-				cp := rev
-				sum.LatestPending = &cp
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	snapRows, err := db.QueryContext(ctx, `SELECT service_name, render_digest FROM delivery_k8s_applied_snapshots WHERE environment_id=$1`, envID)
-	if err == nil {
-		defer snapRows.Close()
-		for snapRows.Next() {
-			var svc, dig string
-			if snapRows.Scan(&svc, &dig) == nil {
-				if sum, ok := bySvc[svc]; ok {
-					sum.LastRenderDigest = dig
-				}
-			}
-		}
-		_ = snapRows.Err()
-	}
-
-	out := make([]EnvServiceManifestSummary, 0, len(order))
-	for _, svc := range order {
-		out = append(out, *bySvc[svc])
 	}
 	return out, nil
 }
 
 // ListServiceRevisions returns all manifest revisions for (envID, serviceName), newest first.
 func ListServiceRevisions(ctx context.Context, db *sql.DB, envID, serviceName string) ([]ManifestRevision, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
+	return store.Rows(ctx, db, func(rows *sql.Rows, item *ManifestRevision) error {
+		var err error
+		*item, err = scanManifestRevision(rows)
+		return err
+	}, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
 WHERE environment_id=$1 AND service_name=$2
 ORDER BY revision DESC`, envID, serviceName)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ManifestRevision{}
-	for rows.Next() {
-		rev, serr := scanManifestRevision(rows)
-		if serr != nil {
-			return nil, serr
-		}
-		out = append(out, rev)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // LockActiveRevisionsTx pins the adopted revisions while a workflow
 // binds its execution. A pending proposal never replaces the active one.
 func LockActiveRevisionsTx(ctx context.Context, tx *sql.Tx, envID string, services []string) (map[string]ManifestRevision, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
+	active := make(map[string]ManifestRevision, len(services))
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		revision, err := scanManifestRevision(rows)
+		if err != nil {
+			return err
+		}
+		active[revision.ServiceName] = revision
+		return nil
+	}, `SELECT `+manifestRevisionCols+`
  FROM delivery_k8s_manifest_revisions
  WHERE environment_id=$1 AND service_name=ANY($2) AND status='active'
  ORDER BY service_name FOR SHARE`, envID, pq.Array(services))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	active := make(map[string]ManifestRevision, len(services))
-	for rows.Next() {
-		revision, err := scanManifestRevision(rows)
-		if err != nil {
-			return nil, err
-		}
-		active[revision.ServiceName] = revision
-	}
-	return active, rows.Err()
+	return active, nil
 }
 
 // GetRevisionByID loads one manifest revision by ID ensuring it belongs to envID (and optional serviceName).
@@ -573,9 +551,48 @@ func GetRevisionByID(ctx context.Context, db interface {
 	return rev, err
 }
 
+func beginRevisionWrite(ctx context.Context, db *sql.DB, envID, service string) (*sql.Tx, error) {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "k8s_manifest:"+envID+":"+service); err != nil {
+		tx.Rollback()
+		return nil, err
+	}
+	return tx, nil
+}
+
+func nextRevision(ctx context.Context, tx *sql.Tx, envID, service string) (int, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision),0)+1 FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, envID, service).Scan(&n)
+	return n, err
+}
+
+func manifestAudit(envID string, actor httpx.Actor, action, target string, detail map[string]any) audit.Event {
+	return audit.Event{ProjectID: envID, ActorType: "user", ActorID: actor.ID, ActorName: cmp.Or(strings.TrimSpace(actor.Name), actor.Username),
+		Action: action, ResourceType: "k8s_manifest", ResourceID: target, Detail: detail}
+}
+
+func commitRevision(ctx context.Context, tx *sql.Tx, rev ManifestRevision, actor httpx.Actor, action string) (ManifestRevision, error) {
+	detail := map[string]any{"serviceName": rev.ServiceName, "revision": rev.Revision}
+	if action == "k8s.manifest.save" {
+		detail["sha256"] = rev.ContentSHA256
+	} else {
+		detail["sourceVersion"] = rev.SourceVersion
+	}
+	if err := audit.RecordEnv(ctx, tx, manifestAudit(rev.EnvID, actor, action, rev.ID, detail)); err != nil {
+		return ManifestRevision{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return ManifestRevision{}, err
+	}
+	return rev, nil
+}
+
 // CreateManualRevision validates content against the 12-kind namespace-scoped whitelist and
 // persists a new active manifest revision, superseding the previous active revision.
-func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, content, summary, actorID string) (ManifestRevision, error) {
+func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, content, summary string, actor httpx.Actor) (ManifestRevision, error) {
 	envID = strings.TrimSpace(envID)
 	serviceName = strings.TrimSpace(serviceName)
 	if envID == "" || serviceName == "" {
@@ -586,15 +603,12 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 		return ManifestRevision{}, errManifestContent
 	}
 	digest := sha256String(content)
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := beginRevisionWrite(ctx, db, envID, serviceName)
 	if err != nil {
 		return ManifestRevision{}, err
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "k8s_manifest:"+envID+":"+serviceName); err != nil {
-		return ManifestRevision{}, err
-	}
 	// Lock the selected catalog rows until the new revision commits. A
 	// concurrent service removal must not orphan an accepted save.
 	var present int
@@ -606,8 +620,8 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 	if err != nil {
 		return ManifestRevision{}, err
 	}
-	var maxRev int
-	if err = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
+	nextRev, err := nextRevision(ctx, tx, envID, serviceName)
+	if err != nil {
 		return ManifestRevision{}, err
 	}
 
@@ -617,7 +631,6 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 	}
 
 	id := store.UID()
-	nextRev := maxRev + 1
 	if strings.TrimSpace(summary) == "" {
 		summary = fmt.Sprintf("手工保存容器清单修订 R%d", nextRev)
 	}
@@ -625,14 +638,11 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
  id, environment_id, service_name, revision, status, content, content_sha256, source_kind, summary, created_by, decided_by, decided_at
 ) VALUES($1,$2,$3,$4,'active',$5,$6,'manual',$7,$8,$8,now())
 RETURNING `+manifestRevisionCols,
-		id, envID, serviceName, nextRev, content, digest, strings.TrimSpace(summary), actorID))
+		id, envID, serviceName, nextRev, content, digest, strings.TrimSpace(summary), actor.ID))
 	if err != nil {
 		return ManifestRevision{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return ManifestRevision{}, err
-	}
-	return rev, nil
+	return commitRevision(ctx, tx, rev, actor, "k8s.manifest.save")
 }
 
 // ProposeInitialManifests runs after a successful site save. A site edit
@@ -667,15 +677,12 @@ func createVersionProposal(ctx context.Context, db *sql.DB, envID, serviceName, 
 		return ManifestRevision{}, false, err
 	}
 	digest := sha256String(content)
-	tx, err := db.BeginTx(ctx, nil)
+	tx, err := beginRevisionWrite(ctx, db, envID, serviceName)
 	if err != nil {
 		return ManifestRevision{}, false, err
 	}
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "k8s_manifest:"+envID+":"+serviceName); err != nil {
-		return ManifestRevision{}, false, err
-	}
 	// The first-save check belongs under the same service lock as insertion.
 	// A retry of the same version also respects prior ignore/supersede
 	// decisions. A new version can still propose previously ignored content.
@@ -691,11 +698,10 @@ ORDER BY revision DESC LIMIT 1`, envID, serviceName, digest, initial, versionID)
 		return ManifestRevision{}, false, err
 	}
 
-	var maxRev int
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, envID, serviceName).Scan(&maxRev); err != nil {
+	nextRev, err := nextRevision(ctx, tx, envID, serviceName)
+	if err != nil {
 		return ManifestRevision{}, false, err
 	}
-	nextRev := maxRev + 1
 	id := store.UID()
 	summary := fmt.Sprintf("产品版本 %s 基线容器清单提议（待环境确认）", versionStr)
 	rev, err := scanManifestRevision(tx.QueryRowContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(
@@ -773,7 +779,15 @@ func syncVersionProposals(ctx context.Context, db *sql.DB, envID string, pv vers
 }
 
 func proposalTargets(ctx context.Context, db *sql.DB, envID, product string, services []string) (map[string][]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT service_name,environment_id FROM (
+	targets := make(map[string][]string)
+	err := store.EachRow(ctx, db, func(rows *sql.Rows) error {
+		var service, target string
+		if err := rows.Scan(&service, &target); err != nil {
+			return err
+		}
+		targets[service] = append(targets[service], target)
+		return nil
+	}, `SELECT service_name,environment_id FROM (
  SELECT service_name,environment_id FROM delivery_site_service_bindings WHERE product=$1 AND service_name=ANY($2::text[])
  UNION
  SELECT r.service_name,r.environment_id FROM delivery_k8s_manifest_revisions r
@@ -783,94 +797,57 @@ func proposalTargets(ctx context.Context, db *sql.DB, envID, product string, ser
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	targets := make(map[string][]string)
-	for rows.Next() {
-		var service, target string
-		if err := rows.Scan(&service, &target); err != nil {
-			return nil, err
+	return targets, nil
+}
+
+var (
+	errRevisionMissing    = errors.New("容器清单修订不存在")
+	errRevisionNotPending = errors.New("只能忽略处于待确认状态的容器清单提议")
+)
+
+// DecideRevision 在同一把服务锁内决定修订状态并记录审计。采用历史修订也要重新校验内容。
+func DecideRevision(ctx context.Context, db *sql.DB, envID, serviceName, revisionID, status string, actor httpx.Actor) (ManifestRevision, error) {
+	tx, err := beginRevisionWrite(ctx, db, envID, serviceName)
+	if err != nil {
+		return ManifestRevision{}, err
+	}
+	defer tx.Rollback()
+	target, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
+ FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND service_name=$3 FOR UPDATE`, revisionID, envID, serviceName))
+	if errors.Is(err, sql.ErrNoRows) {
+		return ManifestRevision{}, errRevisionMissing
+	}
+	if err != nil {
+		return ManifestRevision{}, err
+	}
+	var action string
+	switch status {
+	case RevisionStatusActive:
+		if _, err := ValidateManifestYAML([]byte(target.Content)); err != nil {
+			return ManifestRevision{}, errManifestContent
 		}
-		targets[service] = append(targets[service], target)
-	}
-	return targets, rows.Err()
-}
-
-// AdoptRevision activates a pending or historical container manifest revision for (envID, serviceName),
-// superseding any previous active revision.
-func AdoptRevision(ctx context.Context, db *sql.DB, envID, serviceName, revisionID, actorID string) (ManifestRevision, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return ManifestRevision{}, err
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "k8s_manifest:"+envID+":"+serviceName); err != nil {
-		return ManifestRevision{}, err
-	}
-	target, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
-FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND service_name=$3 FOR UPDATE`,
-		revisionID, envID, serviceName))
-	if err != nil {
-		return ManifestRevision{}, err
-	}
-	if _, err := ValidateManifestYAML([]byte(target.Content)); err != nil {
-		return ManifestRevision{}, err
-	}
-	if target.Status == RevisionStatusActive {
-		_ = tx.Commit()
-		return target, nil
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions
- SET status='superseded' WHERE environment_id=$1 AND service_name=$2 AND status='active' AND id<>$3`,
-		envID, serviceName, revisionID); err != nil {
-		return ManifestRevision{}, err
+		action = "k8s.manifest.adopt"
+		if target.Status == RevisionStatusActive {
+			return commitRevision(ctx, tx, target, actor, action)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions SET status='superseded'
+ WHERE environment_id=$1 AND service_name=$2 AND status='active'`, envID, serviceName); err != nil {
+			return ManifestRevision{}, err
+		}
+	case RevisionStatusIgnored:
+		if target.Status != RevisionStatusPending {
+			return ManifestRevision{}, errRevisionNotPending
+		}
+		action = "k8s.manifest.ignore"
+	default:
+		return ManifestRevision{}, errors.New("不支持的清单操作")
 	}
 	updated, err := scanManifestRevision(tx.QueryRowContext(ctx, `UPDATE delivery_k8s_manifest_revisions
- SET status='active', decided_by=$4, decided_at=now()
- WHERE id=$1 AND environment_id=$2 AND service_name=$3
- RETURNING `+manifestRevisionCols,
-		revisionID, envID, serviceName, actorID))
+ SET status=$2,decided_by=$3,decided_at=now() WHERE id=$1 RETURNING `+manifestRevisionCols, target.ID, status, actor.ID))
 	if err != nil {
 		return ManifestRevision{}, err
 	}
-	if err := tx.Commit(); err != nil {
-		return ManifestRevision{}, err
-	}
-	return updated, nil
-}
-
-// IgnoreProposal marks a 'pending' container manifest proposal as 'ignored' without changing the active revision.
-func IgnoreProposal(ctx context.Context, db *sql.DB, envID, serviceName, revisionID, actorID string) (ManifestRevision, error) {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return ManifestRevision{}, err
-	}
-	defer tx.Rollback()
-
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "k8s_manifest:"+envID+":"+serviceName); err != nil {
-		return ManifestRevision{}, err
-	}
-	target, err := scanManifestRevision(tx.QueryRowContext(ctx, `SELECT `+manifestRevisionCols+`
-FROM delivery_k8s_manifest_revisions WHERE id=$1 AND environment_id=$2 AND service_name=$3 FOR UPDATE`,
-		revisionID, envID, serviceName))
-	if err != nil {
-		return ManifestRevision{}, err
-	}
-	if target.Status != RevisionStatusPending {
-		return ManifestRevision{}, httpx.Rejection("只能忽略处于待确认状态的容器清单提议")
-	}
-	updated, err := scanManifestRevision(tx.QueryRowContext(ctx, `UPDATE delivery_k8s_manifest_revisions
- SET status='`+RevisionStatusIgnored+`', decided_by=$4, decided_at=now()
- WHERE id=$1 AND environment_id=$2 AND service_name=$3
- RETURNING `+manifestRevisionCols,
-		revisionID, envID, serviceName, actorID))
-	if err != nil {
-		return ManifestRevision{}, err
-	}
-	if err := tx.Commit(); err != nil {
-		return ManifestRevision{}, err
-	}
-	return updated, nil
+	return commitRevision(ctx, tx, updated, actor, action)
 }
 
 // SaveAppliedSnapshot persists the last-known-good rendered Kubernetes objects for (envID, serviceName).
@@ -879,6 +856,9 @@ func SaveAppliedSnapshot(ctx context.Context, db interface {
 }, snap AppliedSnapshot) error {
 	if db == nil || strings.TrimSpace(snap.EnvID) == "" || strings.TrimSpace(snap.ServiceName) == "" {
 		return errors.New("容器应用快照缺少数据库、环境或服务")
+	}
+	if err := validateManifestDocuments(snap.RenderedDocs); err != nil {
+		return err
 	}
 	rawDocs, err := json.Marshal(snap.RenderedDocs)
 	if err != nil {
@@ -908,29 +888,30 @@ ON CONFLICT(environment_id, service_name) DO UPDATE SET
 	return nil
 }
 
+// 漂移检查与回滚读取同一份已应用快照。空对象、缺失标识或错误类型不能视作没有变更。
+func appliedSnapshots(ctx context.Context, db *sql.DB, envID, service string) ([]AppliedSnapshot, error) {
+	return store.Rows(ctx, db, func(rows *sql.Rows, snap *AppliedSnapshot) error {
+		var raw []byte
+		if err := rows.Scan(&snap.EnvID, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &raw, &snap.AppliedRunID, &snap.UpdatedAt); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &snap.RenderedDocs); err != nil {
+			return fmt.Errorf("解析容器应用快照失败: %w", err)
+		}
+		snap.UpdatedAt = snap.UpdatedAt.UTC()
+		return validateManifestDocuments(snap.RenderedDocs)
+	}, `SELECT environment_id,service_name,revision_id,render_digest,namespace,rendered_docs,applied_run_id,updated_at
+ FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND ($2='' OR service_name=$2) ORDER BY service_name`, envID, service)
+}
+
 // LoadAppliedSnapshot loads the last-known-good rendered Kubernetes objects for (envID, serviceName).
 func LoadAppliedSnapshot(ctx context.Context, db *sql.DB, envID, serviceName string) (AppliedSnapshot, bool, error) {
-	if db == nil {
+	if db == nil || serviceName == "" {
 		return AppliedSnapshot{}, false, nil
 	}
-	var snap AppliedSnapshot
-	var rawDocs []byte
-	err := db.QueryRowContext(ctx, `SELECT environment_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
-FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND service_name=$2`, envID, serviceName).Scan(
-		&snap.EnvID, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &rawDocs, &snap.AppliedRunID, &snap.UpdatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AppliedSnapshot{}, false, nil
-	}
-	if err != nil {
+	items, err := appliedSnapshots(ctx, db, envID, serviceName)
+	if err != nil || len(items) == 0 {
 		return AppliedSnapshot{}, false, err
 	}
-	if err := json.Unmarshal(rawDocs, &snap.RenderedDocs); err != nil {
-		return AppliedSnapshot{}, false, fmt.Errorf("解析容器应用快照失败: %w", err)
-	}
-	if len(snap.RenderedDocs) == 0 {
-		return AppliedSnapshot{}, false, errors.New("容器应用快照缺少渲染对象")
-	}
-	snap.UpdatedAt = snap.UpdatedAt.UTC()
-	return snap, true, nil
+	return items[0], true, nil
 }

@@ -102,6 +102,7 @@ export const ops = {
   },
 
   runs: {
+    mismatch: '返回的执行记录与当前记录不符，请重新读取。',
     search: '搜索执行名称、对象或操作人',
     type: '类型',
     status: '状态',

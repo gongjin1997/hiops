@@ -350,7 +350,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
           density="compact"
           rowKey={(r) => r.id}
           columns={cols}
-          data={enrollments.data ?? []}
+          data={enrollments.data}
           query={enrollments}
           empty={{ title: E.emptyRecords }}
         />

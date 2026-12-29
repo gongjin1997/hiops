@@ -54,7 +54,7 @@ func rolloutItem(it *PlanItem) bool {
 	return it.Action != ActionSkip && it.Action != ActionCheck && !(it.Action == ActionRemove && it.ScriptName == "")
 }
 
-func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, ov ExecutionOverrides, databaseRollback bool) version.FailurePolicySpec {
+func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, ov ExecutionOverrides, databaseRollback bool) execution.StepPolicy {
 	override := 0
 	if ov.BatchSize != nil {
 		override = *ov.BatchSize
@@ -70,7 +70,7 @@ func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, o
 		fp.OnFailure = execution.OnFailureFail
 		fp.FailureTolerancePercent = 0
 	}
-	return fp
+	return fp.StepPolicy()
 }
 
 // B10 budgets each tier by the longest kernel step in that tier.
@@ -104,11 +104,7 @@ const missingRollout = "无法读取计划中部分版本的分批策略，暂�
 // ComputeRollout mirrors the kernel groups without copying the full plan.
 // A missing version must not silently borrow a sibling version's settings.
 func ComputeRollout(scenario string, items []PlanItem, inputs map[version.ServiceKey]version.RolloutInput, ov ExecutionOverrides) (int, []ServiceRolloutSummary) {
-	type groupKey struct {
-		version.ServiceKey
-		action string
-	}
-	indexes := make(map[groupKey]int)
+	indexes := make(map[serviceAction]int)
 	type group struct {
 		first *PlanItem
 		count int
@@ -119,7 +115,7 @@ func ComputeRollout(scenario string, items []PlanItem, inputs map[version.Servic
 		if !rolloutItem(it) {
 			continue
 		}
-		key := groupKey{version.ServiceKey{VersionID: it.ToVersionID, Name: it.ServiceName}, it.Action}
+		key := it.groupKey()
 		idx, ok := indexes[key]
 		if !ok {
 			idx = len(groups)

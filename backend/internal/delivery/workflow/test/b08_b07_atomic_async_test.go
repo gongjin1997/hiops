@@ -3,7 +3,6 @@ package workflow_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
@@ -22,7 +20,7 @@ import (
 )
 
 // TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres verifies B08:
-// - Injecting an error into SiteService.RecordExecutionSuccessTx rolls back the kernel target commit;
+// - A database error on the first inventory write rolls back the kernel target commit;
 // - A concurrent reader goroutine NEVER observes plan_item='succeeded' without a matching live inventory row;
 // - The subsequent advance succeeds and commits both plan_item and live inventory atomically.
 func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.T) {
@@ -66,18 +64,18 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 	}, http.StatusCreated, &proj)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
 
-	// Inject a one-shot error inside RecordExecutionSuccessTx!
-	var failOnce atomic.Int32
-	h.Server.Sites.OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
-		if entry.ServiceName == "svc-atom" && failOnce.Add(1) == 1 {
-			return errors.New("模拟现网台账写入故障（应触发内核事务回滚）")
-		}
-		return nil
-	}
-	defer func() { h.Server.Sites.OnBeforeRecordInventoryTx = nil }()
+	// 序列不随事务回滚，第一次写入触发数据库异常，后续重试可以提交。
+	planExec(t, h.DB, `CREATE SEQUENCE inventory_writes;
+ CREATE FUNCTION fail_first_inventory() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN
+ IF nextval('inventory_writes')=1 THEN RAISE EXCEPTION 'first inventory write'; END IF;
+ RETURN NEW; END $$;
+ CREATE TRIGGER fail_first_inventory BEFORE INSERT ON delivery_live_inventory
+ FOR EACH ROW WHEN (NEW.service_name='svc-atom') EXECUTE FUNCTION fail_first_inventory()`)
 
 	// Concurrent reader continuously asserts atomicity: NEVER plan_item=succeeded without live inventory row!
-	stopReader := make(chan struct{})
+	reader, stopReader := context.WithCancel(t.Context())
+	defer stopReader()
 	var inconsistent atomic.Int64
 	var reads atomic.Int64
 	readerDone := make(chan struct{})
@@ -85,7 +83,7 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 		defer close(readerDone)
 		for {
 			select {
-			case <-stopReader:
+			case <-reader.Done():
 				return
 			default:
 			}
@@ -108,11 +106,12 @@ WHERE pi.project_id=$1 AND pi.execution_status='succeeded'
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	settled := waitProjectSettled(t, h, proj.ID, 45*time.Second)
 
-	close(stopReader)
+	stopReader()
 	<-readerDone
 
-	if failOnce.Load() < 2 {
-		t.Fatalf("expected inventory callback to fail once and succeed on retry, calls=%d", failOnce.Load())
+	var attempts int
+	if err := h.DB.QueryRowContext(ctx, "SELECT last_value FROM inventory_writes").Scan(&attempts); err != nil || attempts < 2 || reads.Load() == 0 {
+		t.Fatalf("inventory attempts=%d reads=%d err=%v", attempts, reads.Load(), err)
 	}
 	if inconsistent.Load() != 0 {
 		t.Fatalf("observed %d inconsistent snapshots (plan_item=succeeded without live inventory) across %d reads", inconsistent.Load(), reads.Load())
@@ -394,28 +393,15 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		t.Fatal(err)
 	}
 
-	// Pause the kernel's terminal commit inside ApplyTargetResultsTx right before commit,
-	// so SyncExecution deterministically races against the uncommitted terminal transition.
-	kernelEntered := make(chan struct{})
-	releaseKernel := make(chan struct{})
-	var barrierOnce sync.Once
-	h.Server.Sites.OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
-		if entry.ServiceName == "report-worker" {
-			barrierOnce.Do(func() {
-				close(kernelEntered)
-				<-releaseKernel
-			})
-		}
-		return nil
+	// 允许台账查询，阻塞写入，直到同步事务也等在工程行锁上。
+	lock, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	defer func() {
-		h.Server.Sites.OnBeforeRecordInventoryTx = nil
-		select {
-		case <-releaseKernel:
-		default:
-			close(releaseKernel)
-		}
-	}()
+	defer lock.Rollback()
+	if _, err := lock.ExecContext(t.Context(), "LOCK TABLE delivery_live_inventory IN SHARE MODE"); err != nil {
+		t.Fatal(err)
+	}
 
 	var retried workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/retry", map[string]any{}, http.StatusAccepted, &retried)
@@ -423,27 +409,18 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 		t.Fatalf("expected same-run retry reusing run %s, got %s", origRunID, retried.ExecutionRunID)
 	}
 
-	// Drive the kernel in the background until report-worker reaches ApplyTargetResultsTx.
+	drive, stop := context.WithTimeout(t.Context(), 30*time.Second)
+	defer stop()
 	advanceDone := make(chan struct{})
 	go func() {
 		defer close(advanceDone)
-		deadline := time.Now().Add(30 * time.Second)
-		for time.Now().Before(deadline) {
-			select {
-			case <-kernelEntered:
-				return
-			default:
-			}
+		for drive.Err() == nil {
 			_, _ = h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID)
 			time.Sleep(25 * time.Millisecond)
 		}
 	}()
-
-	select {
-	case <-kernelEntered:
-	case <-time.After(30 * time.Second):
-		t.Fatal("timed out waiting for retried report-worker to enter ApplyTargetResultsTx")
-	}
+	waitForLockWaiterOnTable(t, h.DB, "delivery_live_inventory", 30*time.Second)
+	stop()
 
 	// Now start a concurrent SyncExecution while kernel tx is uncommitted. D-08: reading
 	// details no longer waits on the lock, so the race goes through the waiting sync the
@@ -462,7 +439,9 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	waitForLockWaiter(t, h.DB, 10*time.Second)
 
 	// Release kernel terminal commit; SyncExecution unblocks immediately after kernel commits.
-	close(releaseKernel)
+	if err := lock.Rollback(); err != nil {
+		t.Fatal(err)
+	}
 	<-advanceDone
 	<-syncDone
 

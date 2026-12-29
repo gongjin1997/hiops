@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/store"
 	"log/slog"
 
 	"github.com/lib/pq"
@@ -123,7 +124,21 @@ func SitePlanManifests(ctx context.Context, db *sql.DB, product, versionID strin
 	if product == "" || len(services) == 0 {
 		return nil, nil
 	}
-	rows, err := db.QueryContext(ctx, `WITH selected AS (
+	var files []ManifestBaseline
+	err := store.EachRow(ctx, db, func(rows *sql.Rows) error {
+		var file ManifestBaseline
+		var path, digest string
+		if err := rows.Scan(&file.VersionID, &file.Version, &file.ServiceName, &path, &file.Content, &digest); err != nil {
+			return err
+		}
+		if _, err := checkVersionFileDigest(path, "container_manifest", file.Content, digest); err != nil {
+			// A damaged file must not suppress another service's valid proposal.
+			slog.WarnContext(ctx, "ignoring inconsistent container baseline", "versionId", file.VersionID, "service", file.ServiceName)
+			return nil
+		}
+		files = append(files, file)
+		return nil
+	}, `WITH selected AS (
  SELECT id,version FROM delivery_product_versions
  WHERE `+readyVersion+` AND product=$1 AND ($2='' OR id=$2)
  ORDER BY created_at DESC,id DESC LIMIT 1
@@ -136,22 +151,7 @@ func SitePlanManifests(ctx context.Context, db *sql.DB, product, versionID strin
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	var files []ManifestBaseline
-	for rows.Next() {
-		var file ManifestBaseline
-		var path, digest string
-		if err := rows.Scan(&file.VersionID, &file.Version, &file.ServiceName, &path, &file.Content, &digest); err != nil {
-			return nil, err
-		}
-		if _, err := checkVersionFileDigest(path, "container_manifest", file.Content, digest); err != nil {
-			// A damaged file must not suppress another service's valid proposal.
-			slog.WarnContext(ctx, "ignoring inconsistent container baseline", "versionId", file.VersionID, "service", file.ServiceName)
-			continue
-		}
-		files = append(files, file)
-	}
-	return files, rows.Err()
+	return files, nil
 }
 
 // ServiceKey identifies a service in an imported version. One project
@@ -176,7 +176,15 @@ func (s *Service) RolloutInputs(ctx context.Context, product string, keys []Serv
 	for i, k := range keys {
 		ids[i], names[i] = k.VersionID, k.Name
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT s.version_id,s.service_name,s.deploy_timeout_seconds,s.failure_policy
+	err := store.EachRow(ctx, s.DB, func(rows *sql.Rows) error {
+		var k ServiceKey
+		var settings RolloutInput
+		if err := rows.Scan(&k.VersionID, &k.Name, &settings.DeployTimeoutSeconds, jsonField{&settings.FailurePolicy}); err != nil {
+			return err
+		}
+		inputs[k] = settings
+		return nil
+	}, `SELECT s.version_id,s.service_name,s.deploy_timeout_seconds,s.failure_policy
  FROM unnest($1::text[], $2::text[]) AS wanted(version_id,service_name)
  JOIN delivery_version_services s USING (version_id,service_name)
  JOIN delivery_product_versions v ON v.id=s.version_id
@@ -184,18 +192,5 @@ func (s *Service) RolloutInputs(ctx context.Context, product string, keys []Serv
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var k ServiceKey
-		var settings RolloutInput
-		var policy []byte
-		if err := rows.Scan(&k.VersionID, &k.Name, &settings.DeployTimeoutSeconds, &policy); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(policy, &settings.FailurePolicy); err != nil {
-			return nil, err
-		}
-		inputs[k] = settings
-	}
-	return inputs, rows.Err()
+	return inputs, nil
 }

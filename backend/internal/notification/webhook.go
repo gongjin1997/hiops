@@ -24,35 +24,39 @@ import (
 
 var purpose = outbound.Purpose{Name: "通知渠道", UserSupplied: true}
 
-func (s *Service) checkedPolicy(ctx context.Context, tx *sql.Tx, kind, raw string) (*outbound.Cache, error) {
-	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-	defer cancel()
+// Each save or send reads current settings. Recipients always use strict
+// address checks, even when the platform allows general outbound traffic.
+func (s *Service) recipientCache(ctx context.Context, tx *sql.Tx, robotHost string) (*outbound.Cache, error) {
 	if s.Policy == nil {
 		return nil, errors.New("出站策略不可用")
 	}
-	live, err := s.Policy(checkCtx, tx)
+	live, err := s.Policy(ctx, tx)
 	if err != nil {
 		return nil, errors.New("读取出站策略失败")
 	}
-	host := channelinput.RobotHost(kind)
-	if host != "" {
-		if channelinput.MaskWebhookURL(raw) != host {
-			return nil, invalid("url", "机器人接收地址与渠道不匹配")
-		}
-		if (live.Strict || len(live.Allowlist) > 0) && !slices.Contains(live.Allowlist, host) {
-			return nil, invalid("url", policyHint(host))
-		}
+	if robotHost != "" && (live.Strict || len(live.Allowlist) > 0) && !slices.Contains(live.Allowlist, robotHost) {
+		return nil, invalid("url", policyHint(robotHost))
 	}
-	allow, err := outbound.ParseAllowlist(live.Allowlist)
+	live.Strict = true
+	policy, err := live.Compile()
 	if err != nil {
 		return nil, errors.New("出站策略配置无效")
 	}
-	// Read the policy afresh for each operation. Never mark the saved recipient
-	// as registered infrastructure. The dialer checks the actual IP again.
-	cache := outbound.NewCache(func(context.Context) (outbound.Policy, error) {
-		return outbound.Policy{Strict: true, Allowlist: allow}, nil
-	}, time.Minute)
-	if channelinput.MaskWebhookURL(raw) == "" || outbound.CheckPurposeURL(checkCtx, cache, purpose, raw) != nil {
+	return outbound.NewCache(func(context.Context) (outbound.Policy, error) { return policy, nil }, time.Minute), nil
+}
+
+func (s *Service) checkedPolicy(ctx context.Context, tx *sql.Tx, kind, raw string) (*outbound.Cache, error) {
+	checkCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	host, masked := channelinput.RobotHost(kind), channelinput.MaskWebhookURL(raw)
+	if host != "" && masked != host {
+		return nil, invalid("url", "机器人接收地址与渠道不匹配")
+	}
+	cache, err := s.recipientCache(checkCtx, tx, host)
+	if err != nil {
+		return nil, err
+	}
+	if masked == "" || outbound.CheckPurposeURL(checkCtx, cache, purpose, raw) != nil {
 		if host != "" {
 			return nil, invalid("url", policyHint(host))
 		}

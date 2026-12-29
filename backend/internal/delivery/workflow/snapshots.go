@@ -142,7 +142,7 @@ func missingExecutionSnapshot(proj Project, items []PlanItem) bool {
 func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanItem) ([]site.RedactedParamEntry, error) {
 	if proj.ParamSnapshotID == "" {
 		if proj.Scenario == ScenarioRollback {
-			return nil, rollbackEvidenceError()
+			return nil, reportEvidenceError()
 		}
 		if missingExecutionSnapshot(proj, items) {
 			return nil, paramsUnavailableError(sql.ErrNoRows)
@@ -167,7 +167,7 @@ func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanI
 		return params, nil
 	}
 	if proj.Scenario == ScenarioRollback {
-		return nil, rollbackEvidenceError()
+		return nil, reportEvidenceError()
 	}
 	return nil, paramsUnavailableError(err)
 }

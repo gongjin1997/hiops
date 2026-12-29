@@ -65,12 +65,11 @@ func CheckStep(seen map[string]bool, key string, dependsOn []string, p execution
 		deps[dep] = true
 	}
 	seen[key] = true
-	if p.TimeoutSeconds < 0 || p.TimeoutSeconds > 604800 {
-		report("policy.timeoutSeconds", "超时时间须为 1 至 604800 秒")
+	if p.TimeoutSeconds > 604800 {
+		report("policy.timeoutSeconds", "超时时间不能超过 604800 秒")
+		p.TimeoutSeconds = 0 // 已报告模板的更严格上限。
 	}
-	if p.OnFailure != "" && p.OnFailure != execution.OnFailureFail && p.OnFailure != execution.OnFailureContinue {
-		report("policy.onFailure", "失败策略须为 fail 或 continue")
-	}
+	p.CheckFields(report)
 }
 
 var ParamReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$`)

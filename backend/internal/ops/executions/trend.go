@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+
+	"hiops/internal/store"
 )
 
 type TrendService struct {
@@ -53,12 +55,7 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
   count(*) FILTER(WHERE typ='ops_job'), count(*) FILTER(WHERE typ='ops_job' AND status IN ('succeeded','succeeded_with_warnings')),
   count(*) FILTER(WHERE typ='ops_job' AND status='failed')
   FROM matching GROUP BY 1`
-		rows, err := tx.QueryContext(ctx, sqlDays, append(args, pq.Array(bounds))...)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
+		return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 			var i int
 			var day Day
 			if err := rows.Scan(&i, &day.Total, &day.Done, &day.Failed, &day.JobTotal, &day.JobDone, &day.JobFailed); err != nil {
@@ -66,8 +63,8 @@ func (s TrendService) OverviewTx(ctx context.Context, tx *sql.Tx, envID string, 
 			}
 			day.Day = out.Days[i].Day
 			out.Days[i] = day
-		}
-		return rows.Err()
+			return nil
+		}, sqlDays, append(args, pq.Array(bounds))...)
 	})
 	if err != nil {
 		return Overview{}, err

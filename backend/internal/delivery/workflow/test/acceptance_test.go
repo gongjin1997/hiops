@@ -228,7 +228,8 @@ func TestDeliveryAcceptanceVersionProtectionPostgres(t *testing.T) {
  ('target','sample','2.0',repeat('2',64),'ready'),
  ('alternate','sample','1.0',repeat('1',64),'ready'),
  ('other','sample','9.0',repeat('3',64),'ready'),
- ('catalog','catalog','1.0',repeat('4',64),'ready')`)
+ ('catalog','catalog','1.0',repeat('4',64),'ready');
+ UPDATE delivery_product_versions SET manifest_json=jsonb_build_object('product',product,'version',version,'formatVersion',2) WHERE id='target'`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,scope,service_name,param_type,sensitive) VALUES
  ('a','target','ENV','environment','','string',true),
  ('b','alternate','LOCAL','service','web',' Secret ',false),
@@ -267,6 +268,9 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='disabled';
  INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes)
  SELECT id,id,'component','订单组件','web',version,'component.zip',repeat('a',64),100 FROM delivery_product_versions
+ WHERE id IN ('ready','disabled','alternate','other','different');
+ UPDATE delivery_product_versions SET manifest_json=jsonb_build_object('product',product,'version',version,'formatVersion',2,
+ 'artifactory',jsonb_build_array(jsonb_build_object('id','component','name','订单组件','service_name','web','version',version,'checksum_sha256',repeat('a',64))))
  WHERE id IN ('ready','disabled','alternate','other','different')`)
 	for _, tc := range []struct {
 		id, ver  string
@@ -299,6 +303,40 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 			checkProjectClosure(t, h, id, workflow.StatusAccepted)
 		})
 	}
+}
+
+func TestReportArtifactEvidencePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	id, path := readyAcceptance(t, h, "核验制品后验收")
+	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,manifest_json)
+ VALUES('target','sample','1.0',repeat('2',64),'ready',jsonb_build_object('product','sample','version','1.0','formatVersion',2,
+ 'artifactory',jsonb_build_array(jsonb_build_object('id','file','name','文件','service_name',' web ','version','1.0','checksum_sha256',repeat('A',64)))))`)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='target',target_version='1.0' WHERE id=$1`, id)
+	expectRefusal := func() {
+		t.Helper()
+		resp := h.DoRaw(http.MethodPost, path+"/actions/accept", map[string]any{}, nil)
+		resp.Body.Close()
+		if resp.StatusCode != 422 {
+			t.Fatalf("status=%d, want 422", resp.StatusCode)
+		}
+		checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
+	}
+	expectRefusal() // 尚无制品
+	planExec(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes)
+ SELECT x,'target',x,'文件','web','1.0','file',repeat('a',64),100 FROM unnest(ARRAY['file','extra']) x`)
+	expectRefusal() // 不在清单中的额外记录
+	planExec(t, h.DB, `DELETE FROM delivery_version_artifacts WHERE id='extra'`)
+	for _, change := range []string{"sha256=repeat('b',64)", "name='其他'", "size_bytes=-1", "service_name='api'", "artifact_version='2.0'", "artifact_id='other'"} {
+		planExec(t, h.DB, "UPDATE delivery_version_artifacts SET "+change+" WHERE id='file'")
+		expectRefusal()
+		planExec(t, h.DB, `UPDATE delivery_version_artifacts SET artifact_id='file',name='文件',service_name='web',artifact_version='1.0',sha256=repeat('a',64),size_bytes=100 WHERE id='file'`)
+	}
+	var report workflow.AcceptanceReport
+	h.API(http.MethodPost, path+"/actions/accept", map[string]any{}, 200, &report)
+	if len(report.Snapshot.Artifacts) != 1 || report.Snapshot.Artifacts[0].Size != 100 {
+		t.Fatal("missing verified artifact")
+	}
+	checkProjectClosure(t, h, id, workflow.StatusAccepted)
 }
 
 func TestDeliveryReportFormatPostgres(t *testing.T) {

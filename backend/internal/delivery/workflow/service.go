@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -17,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
@@ -206,15 +208,11 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID string, req UpdateProjectConfigRequest, actorID, actorName, actorType string) (Project, error) {
 	// Merge an omitted field with the latest committed project. Check the
 	// editable state under the same lock as start, freeze and abandonment.
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return Project{}, planWriteError()
-	}
-	defer tx.Rollback()
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
+	defer tx.Rollback()
 	if err := proj.checkUpdatedAt(req.ExpectedProjectUpdatedAt); err != nil {
 		return Project{}, err
 	}
@@ -675,43 +673,40 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	if s.ExecutionService == nil {
 		return execution.Run{}, 0, errors.New("未挂载统一执行内核服务")
 	}
-	// B11: Group executable items sharing (serviceName, action, toVersionID) into ONE kernel step
-	// so failurePolicy (batchSize / maxConcurrency / failureTolerancePercent) governs rolling batches!
-	groups := GroupPlanItemsForExecution(execItems)
-	// Decision D4 (P5-20): strict outer tier barriers (M1->M2->M3 forward, M3->M2->M1 rollback),
-	// sequential M1/M2 fail-fast, parallel M3 with intra-tier dependency skipping only.
-	d4StepDeps := BuildMergedStepDAGDeps(groups, proj.Scenario == ScenarioRollback)
+	groups := GroupPlanItemsForExecution(execItems, proj.Scenario == ScenarioRollback)
 
-	stageRoot := "/var/lib/hiops/stage"
-	var envStageRoot string
-	if tx.QueryRowContext(ctx, `SELECT coalesce(nullif(stage_root,''),'') FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&envStageRoot) == nil && strings.TrimSpace(envStageRoot) != "" {
-		stageRoot = strings.TrimRight(strings.TrimSpace(envStageRoot), "/")
-	}
-
+	var stageRoot string
 	budget := rolloutBudget{}
 	steps := make([]execution.StepSpec, 0, len(groups)*2)
+	indexes := make(map[string]version.DeploymentIndex, len(pvCache))
 
 	for _, g := range groups {
-		first := g.Items[0]
+		first := *g.Items[0]
 
 		// resolvePlanScripts already read and locked all executable versions.
 		// Do not borrow another connection while holding the project lock.
-		pv, ok := pvCache[g.ToVersionID]
+		pv, ok := pvCache[first.ToVersionID]
 		if !ok {
 			return execution.Run{}, 0, planChanged()
 		}
-		var svcSpec version.ServiceSpec
-		for _, sv := range pv.Services {
-			if sv.Name == g.ServiceName {
-				svcSpec = sv
-				break
+		idx, ok := indexes[pv.ID]
+		if !ok {
+			var err error
+			idx, err = version.IndexDeployment(pv.Services, pv.Artifacts)
+			if err != nil {
+				return execution.Run{}, 0, planChanged()
 			}
+			indexes[pv.ID] = idx
+		}
+		svcSpec := idx.Services[g.ServiceName]
+		if svcSpec == nil || svcSpec.DeployTimeoutSeconds <= 0 {
+			return execution.Run{}, 0, planChanged()
 		}
 
-		deps := d4StepDeps[g.StepKey]
+		deps := g.DependsOn
 
 		chain := chains[first.ID]
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, chain, paramSnapshotID)
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, *svcSpec, chain, paramSnapshotID)
 		if stepErr != nil {
 			return execution.Run{}, 0, &GateError{
 				Status:  http.StatusUnprocessableEntity,
@@ -726,10 +721,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		}
 
 		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 300
-		}
-
 		if len(chain) > 0 {
 			timeoutSec = rollbackTimeout(chain)
 		}
@@ -748,41 +739,34 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		// in ONE merged parallel sendArtifact step (BatchSize=0), then run the merged rolling script step.
 		stepDeps := deps
 		if stepType == "script" {
+			if stageRoot == "" {
+				if err := tx.QueryRowContext(ctx, `SELECT stage_root FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&stageRoot); err != nil {
+					return execution.Run{}, 0, planWriteError()
+				}
+				if !agentproto.ValidStageRoot(stageRoot) {
+					return execution.Run{}, 0, &GateError{Status: http.StatusConflict, Message: "请先核对环境的制品暂存根目录"}
+				}
+			}
 			inputObj["hosts"] = groupHosts
 			bindScriptSources(inputObj, g.Items)
 			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, g.ServiceName)
 			inputObj["artifactDir"] = artifactDir
 
-			artByID := make(map[string]version.ArtifactEntry, len(pv.Artifacts))
-			for _, a := range pv.Artifacts {
-				artByID[a.ID] = a
-			}
 			var artStepKeys []string
 			for _, artRef := range svcSpec.ArtifactRefs {
-				art, ok := artByID[artRef]
-				if !ok || strings.TrimSpace(art.ID) == "" {
-					continue
-				}
-				artStepKey := "artsvc:" + g.StepKey + ":" + art.ID
-				filename := path.Base(strings.TrimSpace(art.Path))
-				if filename == "" || filename == "." || filename == "/" {
-					filename = strings.TrimSpace(art.Name)
-				}
-				artFields := map[string]any{
-					"versionId":   pv.ID,
-					"artifactId":  art.ID,
-					"filename":    filename,
-					"product":     proj.Product,
-					"version":     pv.Version,
-					"serviceName": g.ServiceName,
-					"stageRoot":   stageRoot,
-					"hosts":       groupHosts,
-					"timeout":     timeoutSec,
+				artStepKey := "artsvc:" + g.StepKey + ":" + artRef
+				filename := idx.Filenames[artRef]
+				in := ArtifactInput{
+					VersionID: pv.ID, ArtifactID: artRef, Filename: filename, Product: proj.Product,
+					Version: pv.Version, ServiceName: g.ServiceName, StageRoot: stageRoot, Timeout: timeoutSec,
 				}
 				if first.Action == ActionRemove {
-					artFields["action"] = "uninstall"
+					in.Action = "uninstall"
 				}
-				artInput, _ := json.Marshal(artFields)
+				artInput, _ := json.Marshal(struct {
+					ArtifactInput
+					Hosts []string `json:"hosts"`
+				}{in, groupHosts})
 				artCancel := true
 				steps = append(steps, execution.StepSpec{
 					Key:          artStepKey,
@@ -806,30 +790,15 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		}
 
 		rawInput, _ := json.Marshal(inputObj)
-		stepTimeout := timeoutSec
+		pol := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov, len(chain) > 0)
+		budget.add(g.Tier, timeoutSec, len(groupHosts), pol.BatchSize)
+		pol.TimeoutSeconds = timeoutSec
 		if stepType == "script" {
-			stepTimeout = timeoutSec + 60
+			pol.TimeoutSeconds += 60
 		}
-		fp := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov, len(chain) > 0)
-		budget.add(g.Tier, timeoutSec, len(groupHosts), fp.BatchSize)
-		// Within a single merged step, exceeding failure tolerance stops subsequent batches by default (B11).
-		cancelOthers := true
-		if svcSpec.FailurePolicy.CancelOthersOnFailure != nil {
-			cancelOthers = *svcSpec.FailurePolicy.CancelOthersOnFailure
-		}
-		pol := execution.StepPolicy{
-			RetryCount:              svcSpec.FailurePolicy.RetryCount,
-			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,
-			OnFailure:               fp.OnFailure,
-			BatchSize:               fp.BatchSize,
-			MaxConcurrency:          fp.MaxConcurrency,
-			FailureTolerancePercent: fp.FailureTolerancePercent,
-			CancelOthersOnFailure:   &cancelOthers,
-			TimeoutSeconds:          stepTimeout,
-		}
-		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, g.Action)
+		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, first.Action)
 		if len(groupHosts) > 1 {
-			stepTitle = fmt.Sprintf("%s（%d 台，%s）", g.ServiceName, len(groupHosts), g.Action)
+			stepTitle = fmt.Sprintf("%s（%d 台，%s）", g.ServiceName, len(groupHosts), first.Action)
 		}
 		steps = append(steps, execution.StepSpec{
 			Key:          g.StepKey,
@@ -916,13 +885,10 @@ func checkPlanRows(result sql.Result, expected int) error {
 }
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {
+	timeoutSec := svcSpec.DeployTimeoutSeconds
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
 		if strings.TrimSpace(it.ManifestRevisionID) == "" {
 			return "", nil, fmt.Errorf("容器服务 %s 缺少已绑定的环境容器清单修订（manifestRevisionId）", it.ServiceName)
-		}
-		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 180
 		}
 		return "containerDeploy", map[string]any{
 			"product":               proj.Product,
@@ -939,10 +905,6 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
-		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 300
-		}
 		if it.Action == ActionRollback {
 			if len(chain) == 0 {
 				return "", nil, fmt.Errorf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)
@@ -971,10 +933,6 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).
 	matchedScript := pv.ScriptForPlan(it.ServiceName, it.Action)
 	if matchedScript != nil {
-		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 300
-		}
 		return "script", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,
@@ -1019,8 +977,7 @@ func (s *Service) syncExecution(ctx context.Context, envID, projectID string, wa
 	if !wait {
 		lock = "FOR UPDATE SKIP LOCKED"
 	}
-	proj, err := scanProjectRow(tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
-FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 `+lock, envID, projectID))
+	proj, err := scanProjectRow(tx.QueryRowContext(ctx, selectProject+" "+lock, envID, projectID))
 	if !wait && errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -1499,16 +1456,11 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	if planItemID == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能确认下线"}
 	}
@@ -1604,15 +1556,11 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expecte
 	if err != nil {
 		return Project{}, err
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, current, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	current, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if err := loadProjectDetails(ctx, tx, &current); err != nil {
 		return Project{}, planWriteError()
 	}
@@ -1653,16 +1601,11 @@ func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, r
 		return Project{}, planWriteError()
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
@@ -1721,16 +1664,11 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		return AcceptanceReport{}, err
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return AcceptanceReport{}, err
-	}
 	if proj.Status == StatusAccepted {
 		_ = tx.Rollback()
 		return s.GetAcceptanceReport(ctx, envID, projectID)
@@ -1980,16 +1918,28 @@ const projectColumns = projectListColumns + `, selected_services, force_reinstal
  plan_digest, plan_frozen, precheck_run_id, execution_run_id, verify_run_id, param_snapshot_id,
  description, finished_at`
 
+const selectProject = `SELECT ` + projectColumns + ` FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`
+
+// 用户操作先锁定工程。锁定失败立即归还连接，成功后由调用方结束事务。
+func (s *Service) beginProjectWrite(ctx context.Context, envID, projectID string) (*sql.Tx, Project, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, Project{}, planWriteError()
+	}
+	p, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, Project{}, err
+	}
+	return tx, p, nil
+}
+
 func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
-	row := tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
-FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 FOR UPDATE`, envID, projectID)
-	return scanProjectRow(row)
+	return scanProjectRow(tx.QueryRowContext(ctx, selectProject+" FOR UPDATE", envID, projectID))
 }
 
 func readProjectRow(ctx context.Context, q queryRunner, envID, projectID string) (Project, error) {
-	row := q.QueryRowContext(ctx, `SELECT `+projectColumns+`
-FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`, envID, projectID)
-	return scanProjectRow(row)
+	return scanProjectRow(q.QueryRowContext(ctx, selectProject, envID, projectID))
 }
 
 type rowScanner interface {
@@ -2091,25 +2041,9 @@ func planWriteError() error {
 	return &GateError{Status: http.StatusInternalServerError, Message: "交付工程状态未能确认，请重新读取工程记录"}
 }
 func recordPlanAudit(ctx context.Context, db audit.DBExec, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) error {
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		if actorType == store.SubjectTypePersonalToken {
-			if detail == nil {
-				detail = map[string]any{}
-			}
-			detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
-		actorType = "user"
-	}
 	return audit.RecordEnv(ctx, db, audit.Event{
-		ProjectID:    envID,
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "delivery_project",
-		ResourceID:   resourceID,
-		Outcome:      "success",
-		Detail:       detail,
+		ProjectID: envID, ActorID: actorID, ActorName: actorName, ActorType: cmp.Or(actorType, "user"),
+		Action: action, ResourceType: "delivery_project", ResourceID: resourceID, Detail: detail,
 	})
 }
 

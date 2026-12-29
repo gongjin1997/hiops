@@ -97,7 +97,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
 
   const [paramsDirty, setParamsDirty] = useState(false)
 
-  const opsReadable = !!id && !query.frozen && perms.has('deploy.template:read')
+  const opsReadable = !!id && !query.product && !query.frozen && perms.has('deploy.template:read')
   const ops = useOpsDraft(env, id ?? '', query.data?.version ?? '', opsReadable && !!query.data)
   const [branchOpen, setBranchOpen] = useState(false)
   const intent = useIntent()
@@ -358,7 +358,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
       ? save.error.fieldErrors.find((f) => f.field === key)?.message
       : undefined
   // 堆栈运维是单独保存的配置：在这个页签里页脚的主操作换成“保存运维配置”，一个视图只有一个主按钮（DESIGN.md「按钮」，D45）
-  const opsFooter = tab === 'ops' && !!ops.query.data && !opsLocked
+  const opsFooter = tab === 'ops' && !isNew
   return (
     <Panel
       status={dirty ? msg.common.unsavedChanges : undefined}
@@ -405,46 +405,47 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
           <Button variant="outline" onClick={() => navigate(envHref(env, 'apps/templates'))}>
             {E.back}
           </Button>
-          {opsFooter ? (
-            <>
-              {ops.dirty && (
-                <Button
-                  variant="outline"
-                  disabled={busy}
-                  onClick={() =>
-                    void confirm({
-                      title: O.discard,
-                      content: msg.common.leaveBody,
-                      okText: O.discard,
-                      warning: true,
-                    }).then((ok) => {
-                      if (ok) ops.discard()
-                    })
-                  }
-                >
-                  {O.discard}
+          {opsFooter
+            ? (!opsLocked || ops.dirty) &&
+              ops.query.isSuccess && (
+                <>
+                  {ops.dirty && (
+                    <Button
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() =>
+                        void confirm({
+                          title: O.discard,
+                          content: msg.common.leaveBody,
+                          okText: O.discard,
+                          warning: true,
+                        }).then((ok) => {
+                          if (ok) ops.discard()
+                        })
+                      }
+                    >
+                      {O.discard}
+                    </Button>
+                  )}
+                  <Button
+                    disabled={opsLocked || ops.conflict || !ops.dirty || (busy && !ops.pending)}
+                    loading={ops.pending}
+                    onClick={ops.save}
+                  >
+                    {O.save}
+                  </Button>
+                </>
+              )
+            : !readOnly && (
+                <Button disabled={!!apiState.warning} loading={save.isPending} onClick={handleSave}>
+                  {E.save}
                 </Button>
               )}
-              <Button
-                disabled={!ops.dirty || (busy && !ops.pending)}
-                loading={ops.pending}
-                onClick={ops.save}
-              >
-                {O.save}
-              </Button>
-            </>
-          ) : (
-            !readOnly && (
-              <Button disabled={!!apiState.warning} loading={save.isPending} onClick={handleSave}>
-                {E.save}
-              </Button>
-            )
-          )}
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        {readOnly && query.data && (
+        {readOnly && query.data && !(opsFooter && query.product) && (
           <Notice type="info">
             {canWrite ? (query.readonlyNotice ?? E.readonlyNotice) : P.readonly}
           </Notice>
@@ -784,6 +785,8 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
         {tab === 'ops' &&
           (isNew ? (
             <Notice>{O.saveFirst}</Notice>
+          ) : query.product ? (
+            <Notice>{canWrite ? O.product : O.productView}</Notice>
           ) : query.frozen ? (
             <Notice>{O.separate}</Notice>
           ) : (
@@ -791,7 +794,7 @@ function TemplateEditor({ env, id }: { env: string; id?: string }) {
               env={env}
               ops={ops}
               params={query.data?.parameters ?? []}
-              locked={opsLocked}
+              locked={opsLocked || ops.conflict}
             />
           ))}
       </div>

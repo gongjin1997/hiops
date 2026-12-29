@@ -12,6 +12,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 // Service provides unified execution record listing and detail views across every execution engine (方案 6.7).
@@ -128,12 +129,7 @@ func (s Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.listUnifiedExecutions)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodGet,
-		Pattern: "/environments/{environment}/executions/{type}/{id}", Response: struct {
-			Type   string         `json:"type"`
-			Id     string         `json:"id"`
-			Status string         `json:"status"`
-			Detail map[string]any `json:"detail"`
-		}{},
+		Pattern: "/environments/{environment}/executions/{type}/{id}", Response: ExecutionRecordDetail{},
 		Permission: perm.PermOpsRecordRead,
 		Scope:      httpx.ScopeEnvironment,
 		Tag:        "ops",
@@ -216,23 +212,17 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	if toTime != nil {
 		selection.until = toTime.Truncate(time.Microsecond).Add(time.Microsecond)
 	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	defer tx.Rollback()
-
-	page, err := s.Trends.page(ctx, tx, selection, limit, offset)
+	var page ExecutionRecordPage
+	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var err error
+		page, err = s.Trends.page(ctx, tx, selection, limit, offset)
+		return err
+	})
 	if host != "" && errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "主机不存在或已被删除")
 		return
 	}
 	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
@@ -262,22 +252,16 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		httpx.ReadError(w, r, err)
+	if _, ok := httpx.ReadSingleQuery(w, r); !ok {
 		return
 	}
-	defer tx.Rollback()
-	var detail recordDetail
-	if execType == ExecTypeWorkflowRun {
-		detail, err = readFlow(ctx, tx, project, id)
-	} else {
-		err = s.Trends.InEnvironment(ctx, tx, project, func() error {
-			var readErr error
-			detail, readErr = readJob(ctx, tx, id)
-			return readErr
-		})
-	}
+	detail := ExecutionRecordDetail{ID: id, Type: execType}
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		if execType == ExecTypeWorkflowRun {
+			return detail.readFlow(ctx, tx, project)
+		}
+		return s.Trends.InEnvironment(ctx, tx, project, func() error { return detail.readJob(ctx, tx) })
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		msg := map[string]string{ExecTypeWorkflowRun: "编排运行记录不存在", ExecTypeOpsJob: "运维作业记录不存在"}
 		httpx.Fail(w, http.StatusNotFound, msg[execType])
@@ -287,17 +271,13 @@ func (s Service) getUnifiedExecutionDetail(w http.ResponseWriter, r *http.Reques
 		httpx.ReadError(w, r, err)
 		return
 	}
-	if err := tx.Commit(); err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"type": execType, "id": id, "status": detail.Status, "detail": detail.Fields})
+	httpx.WriteJSON(w, http.StatusOK, detail)
 }
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "execution_records", Operations: map[string]openapi.OperationOverride{
 		"GET /environments/{environment}/executions/{type}/{id}": {
-			Description:       "按类型和编号查询记录。订阅时改用 /executions/{运行编号}/events，返回事件流。",
+			Description:       "按类型和编号查询记录，不带查询参数。订阅时改用 /executions/{运行编号}/events，返回事件流。",
 			SuccessMediaTypes: []string{"application/json", "text/event-stream"},
 			QueryParameters: []map[string]any{
 				openapi.StringParameter("header", "Last-Event-ID", "事件流续读编号", false),

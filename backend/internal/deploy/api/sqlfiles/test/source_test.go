@@ -76,7 +76,6 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() {
 		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
 	ts := httptest.NewServer(srv.Handler(nil))

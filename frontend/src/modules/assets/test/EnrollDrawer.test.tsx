@@ -41,6 +41,7 @@ afterEach(() => {
 
 type Props = { env: string; open: boolean; prefill: typeof host }
 type Options = {
+  invalidHistory?: boolean
   ttl?: number
   denyCopy?: boolean
   delay?: Promise<void>
@@ -103,6 +104,7 @@ function mount(options: Options = {}) {
         })),
       })
     if (init.method === 'GET' && path.endsWith('/node-enrollments')) {
+      if (options.invalidHistory) return Response.json([])
       return Response.json({ items: row.expiresAt && path.includes('/lab/') ? [row] : [] })
     }
     if (init.method === 'POST' && path === '/api/v1/environments/lab/node-enrollments') {
@@ -164,6 +166,12 @@ function mount(options: Options = {}) {
     })
   return { result, change, unmount, clean, shown, refresh }
 }
+
+it('首次读取接入记录的响应缺少列表时不显示空记录', async () => {
+  mount({ invalidHistory: true })
+  expect(await screen.findByText('列表数据不完整，请重新读取。')).toBeTruthy()
+  expect(screen.queryByText('还没有接入记录')).toBeNull()
+})
 
 it('只回填主机时可以直接关闭，用户修改后需确认且保留输入', async () => {
   const fixture = mount()

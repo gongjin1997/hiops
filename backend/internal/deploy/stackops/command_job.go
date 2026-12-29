@@ -4,16 +4,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net/http"
 	"strings"
 	"time"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
-	"hiops/internal/httpx"
-	"hiops/internal/iam"
-	"hiops/internal/iam/perm"
 )
 
 // StackCommandJobTarget is a safe per-member execution projection of a stack
@@ -44,72 +40,7 @@ type StackCommandJob struct {
 	Targets         []StackCommandJobTarget `json:"targets" label:"逐机执行结果" required:"true"`
 }
 
-func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
-	}
-	ctx := r.Context()
-	job, name := r.PathValue("jobId"), r.PathValue("commandName")
-	if len(job) != 32 || name == "" || name != strings.TrimSpace(name) || strings.Trim(job, "0123456789abcdef") != "" {
-		httpx.Fail(w, 400, "命令名称或作业编号无效")
-		return
-	}
-	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	scope := s.scope(r, actor.ID, "")
-	if err = scope.Authorize(ctx, tx, false); err != nil {
-		statusError(w, err)
-		return
-	}
-	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: actor.ID, EnvID: scope.Env, ScopeType: perm.ScopeEnvironment, Permission: perm.PermOpsRecordRead})
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	if !d.Allowed {
-		statusError(w, stack.ErrCheckDenied)
-		return
-	}
-	b, err := scope.Read(ctx, tx, stack.CommandReceipt)
-	if err != nil {
-		statusError(w, err)
-		return
-	}
-	cmd := stackCommand(b, name)
-	if cmd == nil {
-		commandReadError(w, sql.ErrNoRows)
-		return
-	}
-	jobView, fp, expected, err := s.readCommandJob(ctx, tx, b, *cmd, job)
-	if err != nil {
-		commandReadError(w, err)
-		return
-	}
-	if fp != expected {
-		commandReadError(w, sql.ErrNoRows)
-		return
-	}
-	httpx.WriteJSON(w, 200, jobView)
-}
-
-func commandReadError(w http.ResponseWriter, err error) {
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, 404, "堆栈命令作业不存在或不可访问")
-		return
-	}
-	httpx.InternalError(w, err)
-}
+var errCommandJobMissing = errors.New("堆栈命令作业不存在或不可访问")
 
 func stackCommand(b *stack.OpsBinding, name string) *contract.StackOpsCommand {
 	for i := range b.Config.Commands {

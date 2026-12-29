@@ -305,8 +305,12 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	if ev.RequestID == "" {
 		ev.RequestID = meta.RequestID
 	}
-	ctxSubjectType := store.SubjectTypeFromContext(ctx)
-	if ev.ActorType == "" && ctxSubjectType != "" {
+	subjectType := store.SubjectTypeFromContext(ctx)
+	// Background work can carry the original subject on the event without an HTTP context.
+	if ev.ActorType == store.SubjectTypePersonalToken {
+		subjectType = ev.ActorType
+		ev.ActorType = "user"
+	} else if ev.ActorType == "" && subjectType != "" {
 		ev.ActorType = "user"
 	}
 	ev.ActorType = normalizeActorType(ev.ActorType, ev.ActorID)
@@ -333,10 +337,8 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 			ev.Detail = m
 		}
 	}
-	if ctxSubjectType == store.SubjectTypePersonalToken {
-		if _, exists := ev.Detail["authSubjectType"]; !exists {
-			ev.Detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
+	if subjectType == store.SubjectTypePersonalToken {
+		ev.Detail["authSubjectType"] = store.SubjectTypePersonalToken
 	}
 	detailRaw, err := json.Marshal(ev.Detail)
 	if err != nil || len(detailRaw) == 0 {

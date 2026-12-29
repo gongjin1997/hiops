@@ -215,8 +215,32 @@ func TestFileStorePendingCleanupPostgres(t *testing.T) {
 FROM ops_collection_objects o JOIN ops_jobs j ON j.id=o.job WHERE o.environment_id=$1`, h.EnvID).Scan(&correct); err != nil || !correct {
 		t.Fatal("pending expiry mismatch", err)
 	}
-	if err := collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(10*time.Minute), 10); err != nil {
+	// 数据库没有删除定位记录时，不能先删除对象或写成功审计。
+	if _, err := h.DB.Exec(`CREATE FUNCTION hold_collection() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN RETURN NULL; END $$;
+	CREATE TRIGGER hold_collection BEFORE DELETE ON ops_collection_objects FOR EACH ROW EXECUTE FUNCTION hold_collection()`); err != nil {
 		t.Fatal(err)
+	}
+	purge := func() error {
+		return collect.PurgeExpired(t.Context(), h.DB, h.Server.OpsService().CredentialKey, time.Now().Add(10*time.Minute), 10)
+	}
+	if err := purge(); err == nil || !archived(t, h, w.ID) || s.Read(k) == nil || s.Calls("DELETE") != 0 {
+		t.Errorf("expected retry with intact object and locator, got %v", err)
+	}
+	var pending, events int
+	if err := h.DB.QueryRow(`SELECT count(*) FILTER(WHERE last_failure_at IS NOT NULL),
+	(SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='ops.file_collect.expire')
+	FROM ops_collection_objects WHERE environment_id=$1`, h.EnvID).Scan(&pending, &events); err != nil || pending != 2 || events != 0 {
+		t.Errorf("pending %d events %d err %v", pending, events, err)
+	}
+	if _, err := h.DB.Exec("DROP TRIGGER hold_collection ON ops_collection_objects"); err != nil {
+		t.Fatal(err)
+	}
+	if err := purge(); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='ops.file_collect.expire'`, h.EnvID).Scan(&events); err != nil || events != 2 {
+		t.Errorf("cleanup audit count %d: %v", events, err)
 	}
 	for _, target := range run.Steps[0].Targets {
 		if archived(t, h, target.ID) {

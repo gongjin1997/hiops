@@ -16,9 +16,8 @@ import (
 // A self-hosted Harbor answers /v2/ with a bearer challenge, checks the robot
 // account at its own token service and uses a certificate signed inside the company.
 func TestProbeSelfHostedHarbor(t *testing.T) {
-	outbound.SetDefaultCache(nil)
 	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Allowlist: []string{"127.0.0.1"}})
-	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+	t.Cleanup(func() { outbound.SetDefaultCache(nil) })
 	const user, password, token = "robot$hiops+pusher", "HarborRobotSecret#2026", "harbor-bearer-token-2026"
 	var exchanges atomic.Int32
 	realm := ""

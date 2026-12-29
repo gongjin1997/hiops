@@ -17,33 +17,34 @@ type readyStep struct {
 	blocker  *Step
 }
 
-// Creation validates the graph, but a stored run can outlive an upgrade.
-// The normal step order itself proves acyclicity if each dependency has
-// already appeared. For any other order, use the admission validator,
-// which also accepts a valid DAG stored in reverse order.
+// 顺序计划用一次扫描确认依赖。前置步骤排在后面的合法计划仍需检查环。
 func indexRunSteps(steps []Step) (map[string]*Step, error) {
 	byKey := make(map[string]*Step, len(steps))
 	ordered := len(steps) > 0
 	for i := range steps {
 		st := &steps[i]
-		key := strings.TrimSpace(st.StepKey)
-		if key == "" || byKey[key] != nil {
-			ordered = false
+		key := st.StepKey
+		if key == "" || key != strings.TrimSpace(key) || byKey[key] != nil {
+			return nil, fmt.Errorf("执行计划第 %d 步的步骤键无效或重复", i+1)
+		}
+		if st.DependsOn == nil {
+			return nil, fmt.Errorf("执行计划第 %d 步缺少依赖列表", i+1)
 		}
 		for _, dep := range st.DependsOn {
 			if byKey[dep] == nil {
+				if dep == "" || dep != strings.TrimSpace(dep) {
+					return nil, fmt.Errorf("执行计划第 %d 步的依赖名称无效", i+1)
+				}
 				ordered = false
 			}
 		}
 		byKey[key] = st
 	}
 	if !ordered {
-		specs := make([]StepSpec, len(steps))
-		for i, st := range steps {
-			specs[i] = StepSpec{Key: st.StepKey, DependsOn: st.DependsOn}
-		}
-		if err := validateDAG(specs); err != nil {
-			return nil, err
+		if fields := checkDAG(len(steps), func(i int) (string, []string) {
+			return steps[i].StepKey, steps[i].DependsOn
+		}); fields.Any() {
+			return nil, &fields
 		}
 	}
 	return byKey, nil

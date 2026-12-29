@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -37,7 +38,32 @@ func LockVerificationChecks(ctx context.Context, tx *sql.Tx, product string, ref
 			return nil, ErrCheckSource
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `WITH available AS MATERIALIZED (
+	defs := make(map[CheckRef]CheckDefinition, len(refs))
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var pos int
+		var def CheckDefinition
+		var connections, checks []byte
+		var svc ServiceSpec
+		if err := rows.Scan(&pos, &connections, &checks, &svc.Connection); err != nil {
+			return err
+		}
+		if json.Unmarshal(checks, &def.Checks) != nil || def.Checks == nil {
+			return ErrCheckSource
+		}
+		if len(connections) > 0 {
+			var pv ProductVersion
+			if json.Unmarshal(connections, &pv.Connections) != nil {
+				return ErrCheckSource
+			}
+			conn, ok := ResolveServiceConnection(pv, svc)
+			if !ok {
+				return ErrCheckSource
+			}
+			def.Connection = conn
+		}
+		defs[refs[pos-1]] = def
+		return nil
+	}, `WITH available AS MATERIALIZED (
  SELECT id,version,coalesce(connections,'[]'::jsonb) AS connections
  FROM delivery_product_versions WHERE `+readyVersion+` AND product=$1
  AND id=ANY($2::text[]) ORDER BY id FOR SHARE
@@ -49,35 +75,6 @@ SELECT q.ord,CASE WHEN coalesce(s.connection_name,'')<>'' OR coalesce(s.sql_file
  JOIN delivery_version_services s ON s.version_id=v.id AND s.service_name=q.svc
  ORDER BY s.version_id,s.service_name FOR SHARE OF s`, product, ids, labels, names)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	defs := make(map[CheckRef]CheckDefinition, len(refs))
-	for rows.Next() {
-		var pos int
-		var def CheckDefinition
-		var connections, checks []byte
-		var svc ServiceSpec
-		if err := rows.Scan(&pos, &connections, &checks, &svc.Connection); err != nil {
-			return nil, err
-		}
-		if json.Unmarshal(checks, &def.Checks) != nil || def.Checks == nil {
-			return nil, ErrCheckSource
-		}
-		if len(connections) > 0 {
-			var pv ProductVersion
-			if json.Unmarshal(connections, &pv.Connections) != nil {
-				return nil, ErrCheckSource
-			}
-			conn, ok := ResolveServiceConnection(pv, svc)
-			if !ok {
-				return nil, ErrCheckSource
-			}
-			def.Connection = conn
-		}
-		defs[refs[pos-1]] = def
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	for _, ref := range refs {

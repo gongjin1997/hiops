@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
 
@@ -39,7 +40,7 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 	}
 	events := []audit.Event{
 		{ProjectID: "main", ActorID: "operator", Action: "cmdb.host.create", ResourceID: "h1", RequestID: "sheet-1", Detail: map[string]any{"name": "华东\tA\nB\\C", "password": "not-for-storage"}},
-		{ProjectID: "main", ActorID: "operator", Action: "cmdb.host.create", ResourceID: "h2", RequestID: "sheet-1", Detail: map[string]any{"name": "华北", "items": []string{"a", "b"}}},
+		{ProjectID: "main", ActorID: "operator", Action: "cmdb.host.create", ResourceID: "h2", ActorType: store.SubjectTypePersonalToken, RequestID: "sheet-1", Detail: map[string]any{"name": "华北", "items": []string{"a", "b"}}},
 	}
 	if err := write(events, false); err != nil {
 		t.Fatal(err)
@@ -62,6 +63,9 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 	for _, entry := range page.Items {
 		if !entry.Verified || entry.RequestID != "sheet-1" || entry.SignKeyID != signer.ActiveKeyID() || entry.ActorID != "operator" || entry.Action != "cmdb.host.create" {
 			t.Errorf("unexpected audit metadata: %s verified=%t", entry.ResourceID, entry.Verified)
+		}
+		if entry.ResourceID == "h2" && (entry.ActorType != "user" || entry.Detail["authSubjectType"] != store.SubjectTypePersonalToken) {
+			t.Error("personal token attribution lost")
 		}
 		if entry.ResourceID == "h1" && entry.Detail["name"] != "华东\tA\nB\\C" {
 			t.Error("escaped text changed")

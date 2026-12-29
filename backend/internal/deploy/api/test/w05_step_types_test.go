@@ -410,7 +410,7 @@ spec:
         - name: w05-web
           image: w05-web:1.0.0
 `
-	manifestRev, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "w05-web", w05Manifest, "", "w05-test")
+	manifestRev, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "w05-web", w05Manifest, "", httpx.Actor{ID: "w05-test"})
 	if err != nil {
 		t.Fatalf("CreateManualRevision: %v", err)
 	}

@@ -460,7 +460,7 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	var old, current k8s.ManifestRevision
 	h.API("POST", route+"/revisions", map[string]string{"content": manifestV1}, 201, &old)
 	h.API("POST", route+"/revisions", map[string]string{"content": strings.Replace(manifestV1, "ver: v1", "ver: v2", 1)}, 201, &current)
-	other, err := k8s.CreateManualRevision(ctx, h.DB, "main", "local", manifestV1, "", "test")
+	other, err := k8s.CreateManualRevision(ctx, h.DB, "main", "local", manifestV1, "", httpx.Actor{ID: "test"})
 	if err != nil {
 		t.Fatal(err)
 	}

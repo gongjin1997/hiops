@@ -645,36 +645,30 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 
 // dispatchKernelSendArtifact queues a streaming stage-artifact download work order on hiops-agent (B02 Step 2).
 func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
-	var in struct {
-		Action      string `json:"action"`
-		VersionID   string `json:"versionId"`
-		ArtifactID  string `json:"artifactId"`
-		Filename    string `json:"filename"`
-		Product     string `json:"product"`
-		Version     string `json:"version"`
-		ServiceName string `json:"serviceName"`
-		StageRoot   string `json:"stageRoot"`
-		Timeout     int    `json:"timeout"`
-	}
+	var in workflow.ArtifactInput
 	if err := json.Unmarshal(req.StepInput, &in); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("sendArtifact 输入解析失败: %w", err)
 	}
 	host := strings.TrimSpace(req.TargetKey)
-	if host == "" || strings.TrimSpace(in.VersionID) == "" || strings.TrimSpace(in.ArtifactID) == "" {
-		return execution.DispatchResult{}, errors.New("sendArtifact 步骤缺少目标主机、版本编号或制品编号")
+	if host == "" || in.VersionID == "" || in.ArtifactID == "" || in.Filename == "" || !agentproto.ValidStageRoot(in.StageRoot) || in.Timeout <= 0 || in.Timeout > agentproto.MaxOperationTimeoutSeconds {
+		return execution.DispatchResult{}, errors.New("制品下发缺少有效的目标、版本、文件、暂存目录或超时设置")
 	}
 	if in.Action == "uninstall" {
 		if err := s.Workflows.CheckRemovalDispatch(ctx, req); err != nil {
 			return execution.DispatchResult{}, err
 		}
 	}
-	var storageLoc, artSHA, artPath, artName string
+	var storageLoc, artSHA, artPath string
 	var artSize int64
-	if err := s.DB.QueryRowContext(ctx, `SELECT coalesce(storage_location,''), lower(coalesce(sha256,'')), coalesce(size_bytes,0), coalesce(rel_path,''), coalesce(name,'')
-FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`, in.VersionID, in.ArtifactID).Scan(
-		&storageLoc, &artSHA, &artSize, &artPath, &artName,
-	); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("版本制品 %s 不存在: %w", in.ArtifactID, err)
+	if err := s.DB.QueryRowContext(ctx, `SELECT a.storage_location,a.sha256,a.size_bytes,a.rel_path
+ FROM delivery_version_artifacts a JOIN delivery_product_versions v ON v.id=a.version_id
+ JOIN delivery_version_services s ON s.version_id=v.id AND s.service_name=$5
+ WHERE a.version_id=$1 AND a.artifact_id=$2 AND v.product=$3 AND v.version=$4 AND a.artifact_id=ANY(s.artifact_refs)`,
+		in.VersionID, in.ArtifactID, in.Product, in.Version, in.ServiceName).Scan(&storageLoc, &artSHA, &artSize, &artPath); err != nil {
+		return execution.DispatchResult{}, fmt.Errorf("找不到当前服务的版本制品 %s: %w", in.ArtifactID, err)
+	}
+	if in.Filename != path.Base(artPath) {
+		return execution.DispatchResult{}, errors.New("下发文件名与版本制品不一致")
 	}
 	if strings.TrimSpace(storageLoc) == "" || len(artSHA) != 64 {
 		return execution.DispatchResult{}, fmt.Errorf("制品 %s 缺少有效存储位置或 SHA-256 摘要", in.ArtifactID)
@@ -688,26 +682,11 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 		return execution.DispatchResult{}, err
 	}
 
-	stageRoot := strings.TrimSpace(in.StageRoot)
-	if stageRoot == "" {
-		stageRoot = environment.DefaultStageRoot
-	}
-	filename := strings.TrimSpace(in.Filename)
-	if filename == "" {
-		filename = filepath.Base(filepath.FromSlash(artPath))
-	}
-	if filename == "" || filename == "." || filename == "/" {
-		filename = artName
-	}
-	relPath := path.Join(strings.TrimSpace(in.Product), strings.TrimSpace(in.Version), strings.TrimSpace(in.ServiceName), filename)
-	timeout := in.Timeout
-	if timeout <= 0 {
-		timeout = 600
-	}
+	relPath := path.Join(in.Product, in.Version, in.ServiceName, in.Filename)
 	work := agentproto.OperationWork{
-		Timeout: timeout,
+		Timeout: in.Timeout,
 		StageArtifact: &agentproto.StageArtifactWork{
-			StageRoot:  stageRoot,
+			StageRoot:  in.StageRoot,
 			RelPath:    relPath,
 			VersionID:  in.VersionID,
 			ArtifactID: in.ArtifactID,
@@ -726,9 +705,9 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 		return execution.DispatchResult{}, err
 	}
 	return commitKernelJob(ctx, tx, req, agentTarget, kernelJob{
-		kind: "sendfile", name: "kernel:sendArtifact:" + filename, work: work,
+		kind: "sendfile", name: "kernel:sendArtifact:" + in.Filename, work: work,
 		size: artSize, digest: artSHA, fingerprint: fp,
-		message: fmt.Sprintf("已下发制品 %s 到 %s:%s/%s", filename, agentTarget.HostName, stageRoot, relPath),
+		message: fmt.Sprintf("已下发制品 %s 到 %s:%s/%s", in.Filename, agentTarget.HostName, in.StageRoot, relPath),
 	})
 }
 
@@ -743,8 +722,7 @@ func (s *Server) sendKernelStageArtifact(w http.ResponseWriter, r *http.Request,
 		return false
 	}
 	var storageLoc string
-	if err := s.DB.QueryRowContext(r.Context(), `SELECT coalesce(storage_location,'')
-FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
+	if err := s.DB.QueryRowContext(r.Context(), `SELECT storage_location FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2`,
 		work.StageArtifact.VersionID, work.StageArtifact.ArtifactID).Scan(&storageLoc); err != nil || strings.TrimSpace(storageLoc) == "" {
 		http.Error(w, "版本制品存储路径不存在", http.StatusNotFound)
 		return true

@@ -57,30 +57,26 @@ type waiverItem struct {
 // Only a skip affects dependent services. A waiver needs just one row.
 // Lock the skip set in plan order and retain the target by index.
 func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID string, skip bool) ([]waiverItem, *waiverItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,service_name,action,execution_status,check_status,reason,waived,attempt_count,depends_on,
- CASE WHEN id=$4 AND target_kind='host' THEN execution_step_id ELSE '' END, target_key
- FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND ($3 OR id=$4)
- ORDER BY seq,id FOR UPDATE`, envID, projectID, skip, itemID)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
 	var all []waiverItem
 	target := -1
 	var scriptID, host string
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var it waiverItem
 		var step, key string
 		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &it.reason, &it.waived, &it.attemptCount, pq.Array(&it.dependsOn), &step, &key); err != nil {
-			return nil, nil, err
+			return err
 		}
 		if it.id == itemID {
 			target = len(all)
 			scriptID, host = step, key
 		}
 		all = append(all, it)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT id,service_name,action,execution_status,check_status,reason,waived,attempt_count,depends_on,
+ CASE WHEN id=$4 AND target_kind='host' THEN execution_step_id ELSE '' END, target_key
+ FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 AND ($3 OR id=$4)
+ ORDER BY seq,id FOR UPDATE`, envID, projectID, skip, itemID)
+	if err != nil {
 		return nil, nil, err
 	}
 	if target < 0 {
@@ -159,16 +155,11 @@ func (s *Service) SkipOrWaiveItem(ctx context.Context, envID, projectID, mode st
 	if planItemID == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if err := req.checkProjectSnapshot(proj); err != nil {
 		return Project{}, err
 	}

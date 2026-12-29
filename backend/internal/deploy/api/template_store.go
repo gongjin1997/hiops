@@ -224,30 +224,10 @@ func StackOpsSharedParams(ctx context.Context, tx *sql.Tx, stackID, id, version,
 		return nil, fmt.Errorf("读取部署堆栈 %s 的参数: %w", strconv.Quote(stackID), err)
 	}
 	out := map[string]string{}
-	for _, key := range sharedParamKeys(t) {
-		if v, ok := stored[key]; ok {
-			out[key] = v
+	for _, p := range t.Parameters {
+		if v, ok := stored[p.Key]; ok && p.StackShared() {
+			out[p.Key] = v
 		}
 	}
 	return out, nil
-}
-
-// StackOpsParamKeys names the parameters a stack command of this template
-// version may use. Product templates have no stack operations.
-func StackOpsParamKeys(ctx context.Context, tx *sql.Tx, id, version string) ([]string, error) {
-	t, err := readTemplate(ctx, tx, id, version, "")
-	if err == nil && t.ReadOnly {
-		err = sql.ErrNoRows
-	}
-	return sharedParamKeys(t), err
-}
-
-func sharedParamKeys(t TemplateRecord) []string {
-	var keys []string
-	for _, p := range t.Parameters {
-		if p.StackShared() {
-			keys = append(keys, p.Key)
-		}
-	}
-	return keys
 }

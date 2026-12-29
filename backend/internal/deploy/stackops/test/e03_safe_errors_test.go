@@ -191,8 +191,7 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.getErr
 				},
-				SharedParamKeys: func(context.Context, *sql.Tx, string, string) ([]string, error) { return nil, nil },
-				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, contract.StackOpsConfig, []string) (contract.StackOpsConfig, error) {
+				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, contract.StackOpsConfig) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.saveErr
 				},
 			}
@@ -268,7 +267,10 @@ func TestStackOpsSaveReadAndCommandErrorsPostgres(t *testing.T) {
 
 	// Normal save + read.
 	savePayload := `{"commands":[{"commandName":"restart","scriptId":"script-demo","timeoutSeconds":60,"execUser":"runner","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}],"statusChecks":[{"name":"tcp-1","checkType":"tcp","timeoutSeconds":5,"config":{"host":"127.0.0.1","port":8080}}]}`
-	wSave := send(http.MethodPut, cfgURL, savePayload, "pg-stackops-save")
+	put := func(raw, reqID string) *httptest.ResponseRecorder {
+		return send(http.MethodPut, cfgURL, withRevision(f.read(t, cfgURL)["revision"].(string), raw), reqID)
+	}
+	wSave := put(savePayload, "pg-stackops-save")
 	if wSave.Code != http.StatusOK || !strings.Contains(wSave.Body.String(), `"commandName":"restart"`) {
 		t.Fatalf("save stack-ops failed: %d %s", wSave.Code, wSave.Body.String())
 	}
@@ -279,7 +281,7 @@ func TestStackOpsSaveReadAndCommandErrorsPostgres(t *testing.T) {
 
 	// Business rejection: 422 details.fields for invalid status check config.
 	badCfg := `{"commands":[],"statusChecks":[{"name":"bad-http","checkType":"http","timeoutSeconds":5,"config":{"method":"TRACE","url":"ftp://bad.invalid"}}]}`
-	wBad := send(http.MethodPut, cfgURL, badCfg, "pg-stackops-badcfg")
+	wBad := put(badCfg, "pg-stackops-badcfg")
 	if wBad.Code != http.StatusUnprocessableEntity || !strings.Contains(wBad.Body.String(), `"field":"statusChecks[0].config.`) {
 		t.Fatalf("expected 422 details.fields for bad check config, got %d %s", wBad.Code, wBad.Body.String())
 	}
@@ -299,7 +301,7 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 CREATE TRIGGER trg_fail_stackops_e03 BEFORE INSERT ON deploy_template_stack_commands FOR EACH ROW EXECUTE FUNCTION fail_stackops_e03();`)
-	wTrig := send(http.MethodPut, cfgURL, savePayload, "pg-stackops-trig")
+	wTrig := put(savePayload, "pg-stackops-trig")
 	if wTrig.Code != http.StatusUnprocessableEntity || !strings.Contains(wTrig.Body.String(), "保存堆栈运维配置失败") {
 		t.Fatalf("expected safe 422 on trigger fault, got %d %s", wTrig.Code, wTrig.Body.String())
 	}

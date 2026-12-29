@@ -20,7 +20,7 @@ import (
 // TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres verifies P5-16:
 //   - Importing sample-erp 1.0.0 & 1.1.0 with Ed25519 signatures (Decision D3)
 //   - 1-byte artifact tamper rejected immediately
-//   - Configurable transfer size cap enforced (问题 28d)
+//   - Enforce the 10 GiB single-artifact limit before copying data
 //   - Version diff identifies exact 2 changed services, 1 changed script, 1 added param
 //   - Import succeeds even when scripts are unapproved; upgrading 1.0.0 -> 1.1.0 reuses 3 unchanged
 //     scripts automatically and only requires approving the 1 changed script (问题 36)
@@ -47,18 +47,23 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatal(err)
 	}
 
-	// 1. A file larger than the limit is refused.
-	restoreLimit := version.SetMaxArtifactBytesForTest(64 << 10)
-	t.Cleanup(restoreLimit)
+	// 扩为稀疏文件。校验实际文件长度，不改清单声明或其他请求的上限。
+	large := filepath.Join(h.KitRoot, "1.0.0", sampleproduct.ProductCode, "report-worker", "1.0.0", "report-worker.bin")
+	if err := os.Truncate(large, (10<<30)+1); err != nil {
+		t.Fatal(err)
+	}
 	overCapResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64": pubB64,
 	}, map[string]string{httpx.IdempotencyKeyHeader: "pv-overcap-1"})
+	message, err := io.ReadAll(overCapResp.Body)
 	_ = overCapResp.Body.Close()
-	if overCapResp.StatusCode == http.StatusCreated {
-		t.Fatal("expected import exceeding configurable transfer size cap to be rejected")
+	if err != nil || overCapResp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(message), "10 GiB") {
+		t.Fatalf("expected 10 GiB limit message, status=%d err=%v", overCapResp.StatusCode, err)
 	}
-	restoreLimit()
+	if err := os.Truncate(large, 512<<10); err != nil {
+		t.Fatal(err)
+	}
 
 	// 2. Import 1.0.0 with Ed25519 signature -> succeeds EVEN BEFORE any script is approved!
 	var v100 version.ProductVersion
@@ -243,6 +248,12 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 		}`)
 	}
 
+	for _, deps := range []string{"missing", "db"} {
+		raw := mkManifest(`[{"name":"db","dependsOn":["` + deps + `"],"deployMode":"none"}]`)
+		if _, _, _, err := version.ParseAndValidateManifestV2(raw, nil, false); err == nil || !strings.Contains(err.Error(), deps) {
+			t.Fatalf("unresolved dependency %q: %v", deps, err)
+		}
+	}
 	// 1. M1 depending on M2 must be rejected and name both services.
 	raw1 := mkManifest(`[
 		{"name":"db","tier":"M1","dependsOn":["auth"],"deployMode":"none"},
@@ -275,10 +286,12 @@ func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {
 		{"name":"db","tier":"M1","deployMode":"none"},
 		{"name":"auth","tier":"M2","dependsOn":["db"],"deployMode":"none"},
 		{"name":"order","tier":"M3","dependsOn":["auth"],"deployMode":"none"},
-		{"name":"gateway","tier":"M3","dependsOn":["order"],"deployMode":"none"}
+		{"name":"gateway","tier":"M3","dependsOn":[" order ","","order"],"deployMode":"none"}
 	]`)
-	if _, _, _, err := version.ParseAndValidateManifestV2(raw4, nil, false); err != nil {
+	if m, _, _, err := version.ParseAndValidateManifestV2(raw4, nil, false); err != nil {
 		t.Fatalf("expected valid D4 manifest to pass, got err=%v", err)
+	} else if got := m.Services[3].DependsOn; !slices.Equal(got, []string{"order"}) {
+		t.Fatalf("validation and execution must see the same dependencies, got %q", got)
 	}
 }
 
@@ -361,5 +374,26 @@ func TestScriptForPlanOrderPostgres(t *testing.T) {
 	}
 	if pv.ScriptForPlan("a", "remove") != nil || pv.ScriptForPlan("", "install") != nil || all["other"].ScriptForPlan("a", "rollback") != nil {
 		t.Error("不得借用其他版本、未绑定服务或卸载脚本")
+	}
+}
+
+func TestServiceOrderMergedVersions(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		for _, invalid := range [][]version.ServiceSpec{
+			{{Name: "a", Tier: "M3", DependsOn: []string{"b"}}, {Name: "b", Tier: "M3", DependsOn: []string{"a"}}},
+			{{Name: "a", Tier: "M2"}, {Name: "a", Tier: "M1"}},
+			{{Name: "a", Tier: "1"}},
+			{{Name: "a", Tier: "M1", DependsOn: []string{"b"}}, {Name: "b", Tier: "M2"}},
+		} {
+			if got, err := version.OrderServices(invalid, reverse); err == nil || len(got) > 0 {
+				t.Errorf("invalid merged plan, reverse=%v: returned %d services: %v", reverse, len(got), err)
+			}
+		}
+		// 现场调测可以只涉及清单中的一部分服务。
+		partial := []version.ServiceSpec{{Name: "job", Tier: "M3", DependsOn: []string{"outside"}}, {Name: "api", Tier: "M3"}}
+		got, err := version.OrderServices(partial, reverse)
+		if err != nil || len(got) != 2 || got[0].Name != "api" || partial[0].Name != "job" {
+			t.Errorf("order of independent services (reverse=%v): %v", reverse, err)
+		}
 	}
 }

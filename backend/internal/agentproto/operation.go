@@ -11,6 +11,9 @@ import (
 	"unicode/utf8"
 )
 
+// MaxOperationTimeoutSeconds 是节点领取单个作业允许的最长执行时间。
+const MaxOperationTimeoutSeconds = 9999
+
 const OperationPrefix = APIPrefix + "/operations/"
 
 const ServiceCheckHeader = "X-HiOPS-Service-Check"
@@ -158,6 +161,11 @@ func (r *ServiceCheckResult) ValidFor(w *ServiceCheckWork, success bool) bool {
 	default:
 		return false
 	}
+}
+
+// 暂存根目录只在保存环境时填默认值，派发和领取都使用计划中的目录。
+func ValidStageRoot(root string) bool {
+	return len(root) <= 256 && ValidOperationPath(root) && !strings.Contains(root, "..") && root == strings.TrimSpace(root)
 }
 
 type StageArtifactWork struct {

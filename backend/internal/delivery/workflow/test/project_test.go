@@ -81,6 +81,22 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 	}
 }
 
+func TestDeliveryProjectWriteConnectionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	svc := h.Server.Workflows
+	h.DB.SetMaxOpenConns(1)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	for _, env := range []string{h.EnvID, "different"} {
+		if _, err := svc.VerifyProject(ctx, env, "missing", "operator", "operator", "user"); !errors.Is(err, sql.ErrNoRows) {
+			t.Fatalf("missing project: %v", err)
+		}
+		if err := h.DB.PingContext(ctx); err != nil {
+			t.Fatalf("connection retained after failed lock: %v", err)
+		}
+	}
+}
+
 func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc := h.Server.Workflows

@@ -722,12 +722,21 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		if det["id"] != probe.id || det["type"] != probe.typ {
 			t.Fatalf("unexpected detail for %s/%s: %+v", probe.typ, probe.id, det)
 		}
-		if probe.typ == executions.ExecTypeOpsJob && (strings.Contains(fmt.Sprint(det), "job-private-parameter") || !strings.Contains(fmt.Sprint(det), "巡检脚本作业")) {
-			t.Fatalf("job detail must expose its title and omit execution parameters: %+v", det)
+		if det["actor"] != "initial-admin" || det["startedAt"] == nil || det["detail"] != nil || strings.Contains(fmt.Sprint(det), "job-private-parameter") {
+			t.Errorf("missing shared fields or unfiltered detail for %s: %+v", probe.id, det)
+		}
+		if probe.typ == executions.ExecTypeOpsJob {
+			if det["name"] != "巡检脚本作业" || det["status"] != "succeeded" || det["endedAt"] != tOld.Format(time.RFC3339) || det["runningLog"] != `[{"taskType":"done","message":"ok"}]` {
+				t.Errorf("job metadata and log: %+v", det)
+			}
+		} else if det["name"] != "夜间编排 #r1" || det["endedAt"] != nil || det["revision"] != float64(1) {
+			t.Errorf("workflow without a recorded end: %+v", det)
 		}
 	}
 
-	identityRequest(t, h, "GET", "/api/v1/environments/main/executions/release/exec-rel-1", nil, viewerCookie, 400, nil)
+	for _, path := range []string{"/release/exec-rel-1", "/ops_job/exec-ops-1?follow=false", "/workflow_run/exec-flow-1?after=1", "/ops_job/exec-ops-1?bad=%ZZ"} {
+		identityRequest(t, h, "GET", executionsPath+path, nil, viewerCookie, 400, nil)
+	}
 
 	for _, id := range []string{"exec-stack-1", "exec-eng-1"} {
 		var run struct{ ID, Status string }
@@ -747,11 +756,9 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		('main','exec-waiting','exec-flow-tpl',1,'initial-admin','running','ik-exec-3','fp-exec-3')`)
 	execSQL(`INSERT INTO flow_steps(environment_id,run_id,key,kind,state) VALUES
 		('main','exec-waiting','approve','checkpoint','waiting')`)
-	var workflow struct {
-		Detail struct{ Steps []struct{ Status string } }
-	}
+	var workflow executions.ExecutionRecordDetail
 	identityRequest(t, h, "GET", executionsPath+"/workflow_run/exec-waiting", nil, viewerCookie, 200, &workflow)
-	if steps := workflow.Detail.Steps; len(steps) != 1 || steps[0].Status != "waiting" {
+	if steps := workflow.Steps; len(steps) != 1 || steps[0].Status != "waiting" {
 		t.Errorf("waiting checkpoint lost its status: %+v", steps)
 	}
 	for status, want := range map[string]string{

@@ -808,7 +808,10 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 	}
 
 	// 1. Forward ordering: strict M1 -> M2 -> M3, respecting intra-tier dependsOn.
-	fwd := workflow.OrderServicesByTierAndDAG(services, false)
+	fwd, err := version.OrderServices(services, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var fwdNames []string
 	for _, s := range fwd {
 		fwdNames = append(fwdNames, s.Name)
@@ -819,7 +822,10 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 	}
 
 	// 2. Rollback ordering: strict M3 -> M2 -> M1, reversed intra-tier dependsOn.
-	rev := workflow.OrderServicesByTierAndDAG(services, true)
+	rev, err := version.OrderServices(services, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var revNames []string
 	for _, s := range rev {
 		revNames = append(revNames, s.Name)
@@ -1368,7 +1374,7 @@ func (e *d4RecordingExecutor) Cancel(_ context.Context, _ execution.CancelReques
 // TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres verifies P5-20 #1 (Decision D4)
 // end-to-end against real PostgreSQL and the execution kernel:
 //   - HTTP product version import rejects M1->M2, M2->M3, M1->M3 and cyclic dependsOn naming offending services;
-//   - BuildMergedStepDAGDeps preserves M1->M2->M3 barriers even when dependsOn is declared;
+//   - GroupPlanItemsForExecution preserves M1->M2->M3 barriers even when dependsOn is declared;
 //   - M1 and M2 run sequentially and fail-fast;
 //   - M3 runs in parallel after M2; failing one M3 service cancels ONLY its dependent M3 service
 //     (recording predecessor name & failure reason on delivery_v2_plan_items) while unrelated M3 siblings SUCCEED;
@@ -1379,7 +1385,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 	envID := h.EnvID
 
 	// 1. HTTP product-version import rejects later-tier dependencies & cycles naming services.
-	writeBadManifest := func(relDir, servicesJSON string) string {
+	writeManifest := func(relDir, servicesJSON string) string {
 		dir := filepath.Join(h.KitRoot, filepath.FromSlash(relDir))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -1403,7 +1409,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{"d4-bad-m1-m3", `[{"name":"db","tier":"M1","dependsOn":["api"],"deployMode":"none"},{"name":"api","tier":"M3","deployMode":"none"}]`, "db", "api"},
 		{"d4-bad-cycle", `[{"name":"svc-x","tier":"M3","dependsOn":["svc-y"],"deployMode":"none"},{"name":"svc-y","tier":"M3","dependsOn":["svc-x"],"deployMode":"none"}]`, "svc-x", "svc-y"},
 	} {
-		rel := writeBadManifest(tc.dir, tc.services)
+		rel := writeManifest(tc.dir, tc.services)
 		resp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
@@ -1412,9 +1418,9 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		}
 	}
 
-	// 2. Real PostgreSQL + execution kernel runs driven by OrderServicesByTierAndDAG + BuildMergedStepDAGDeps.
+	// 2. Real PostgreSQL + execution kernel runs driven by version.OrderServices + GroupPlanItemsForExecution.
 	services := []version.ServiceSpec{
-		{Name: "m3-dep", Tier: "M3", DependsOn: []string{"m3-core"}},
+		{Name: "m3-dep", Tier: "M3", DependsOn: []string{" m3-core "}},
 		{Name: "m3-core", Tier: "M3", DependsOn: []string{"m2-auth"}},
 		{Name: "m3-indep", Tier: "M3"},
 		{Name: "m2-token", Tier: "M2", DependsOn: []string{"m2-auth"}},
@@ -1423,13 +1429,34 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{Name: "m1-db", Tier: "M1"},
 	}
 
+	for i := range services {
+		services[i].DeployMode = "none"
+	}
+	raw, err := json.Marshal(services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeManifest("d4-names", string(raw))
+	data, err := os.ReadFile(filepath.Join(h.KitRoot, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, _, err := version.ParseAndValidateManifestV2(data, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	services = m.Services
+
 	runScenario := func(projID string, reverse bool, failSvcs map[string]bool) (*d4RecordingExecutor, map[string]string, map[string]string) {
 		t.Helper()
 		probe := &d4RecordingExecutor{failSvcs: failSvcs, waves: map[string]int{}}
 		execSvc := h.Server.Execution
 		execSvc.Registry.MustRegister(probe)
 
-		ordered := workflow.OrderServicesByTierAndDAG(services, reverse)
+		ordered, err := version.OrderServices(services, reverse)
+		if err != nil {
+			t.Fatal(err)
+		}
 		items := make([]workflow.PlanItem, 0, len(ordered))
 		for i, sv := range ordered {
 			items = append(items, workflow.PlanItem{
@@ -1448,14 +1475,13 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 				EnvID:     envID,
 			})
 		}
-		groups := workflow.GroupPlanItemsForExecution(items)
-		depsMap := workflow.BuildMergedStepDAGDeps(groups, reverse)
+		groups := workflow.GroupPlanItemsForExecution(items, reverse)
 		steps := make([]execution.StepSpec, 0, len(groups))
 		for _, g := range groups {
 			rawIn, _ := json.Marshal(map[string]any{"serviceName": g.ServiceName})
 			steps = append(steps, execution.StepSpec{
 				Key: g.StepKey, Name: g.ServiceName, ExecutorType: "d4Probe",
-				DependsOn: depsMap[g.StepKey], Input: rawIn,
+				DependsOn: g.DependsOn, Input: rawIn,
 			})
 		}
 		run, err := execSvc.CreateRun(ctx, execution.CreateRunRequest{
@@ -1969,4 +1995,51 @@ func pdfHex(s string) string {
 		fmt.Fprintf(&b, "%04X", c)
 	}
 	return b.String()
+}
+
+// 同一个服务不同版本的前置条件可能不同。反向边必须恰好对应正向的依赖项。
+func TestDeliveryGroupDependencies(t *testing.T) {
+	item := func(svc, version, name string, deps ...string) workflow.PlanItem {
+		return workflow.PlanItem{PlanInput: workflow.PlanInput{ServiceName: svc, Tier: "M3", TargetKey: name, Action: workflow.ActionInstall, ToVersionID: version, DependsOn: deps}}
+	}
+	items := []workflow.PlanItem{item("web", "v1", "node-1", "db"), item("web", "v2", "node-2", "queue"), item("db", "v1", "db-1"), item("queue", "v1", "queue-1"), item("web", "v1", "node-3", "db")}
+	for _, reverse := range []bool{false, true} {
+		groups := workflow.GroupPlanItemsForExecution(items, reverse)
+		if len(groups) != 4 || len(groups[0].Items) != 2 || groups[0].Items[1].TargetKey != "node-3" {
+			t.Fatal("unexpected grouping or target order")
+		}
+		for i, g := range groups {
+			var want []string
+			if reverse && i >= 2 {
+				want = []string{groups[i-2].StepKey}
+			}
+			if !reverse && i < 2 {
+				want = []string{groups[i+2].StepKey}
+			}
+			if got := g.DependsOn; !slices.Equal(got, want) {
+				t.Errorf("reverse=%t step=%s depends on %q, want %q", reverse, g.StepKey, got, want)
+			}
+		}
+	}
+}
+
+func BenchmarkDeliveryExecutionGroups(b *testing.B) {
+	for _, n := range []int{1, 100, 1000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			items := make([]workflow.PlanItem, n)
+			for i := range items {
+				items[i].ServiceName = fmt.Sprintf("service-%d", i%10)
+				items[i].TargetKey = fmt.Sprintf("host-%d", i)
+				items[i].ToVersionID = "v1"
+				items[i].Tier = "M3"
+				items[i].Action = workflow.ActionInstall
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				if groups := workflow.GroupPlanItemsForExecution(items, false); len(groups) != min(n, 10) {
+					b.Fatal("group count")
+				}
+			}
+		})
+	}
 }

@@ -118,3 +118,35 @@ func TestGetRunDetailSnapshotPostgres(t *testing.T) {
 		t.Fatalf("lost caller's snapshot: %v", err)
 	}
 }
+
+func TestRunReadScopeAndPolicyPostgres(t *testing.T) {
+	s, counter := countedExecution(t)
+	ctx := t.Context()
+	retrySQL(t, s, `INSERT INTO exec_runs(id,environment_id,kind) VALUES ('r','main','template');
+ INSERT INTO exec_steps(id,run_id,step_key,executor_type) VALUES ('s','r','step','probe')`)
+	for _, read := range []func(context.Context, string, string) (execution.Run, error){s.GetRunHeader, s.GetRunProgress, s.GetRun} {
+		for _, env := range []string{"", "other"} {
+			counter.calls.Store(0)
+			if run, err := read(ctx, env, "r"); err != sql.ErrNoRows || run.ID != "" || counter.calls.Load() > 1 {
+				t.Errorf("env %q returned run=%q err=%v queries=%d", env, run.ID, err, counter.calls.Load())
+			}
+		}
+	}
+	// 错误的限额或执行策略不能悄悄变成零值，再按默认策略执行。
+	for _, tc := range []struct{ table, policy string }{
+		{"exec_runs", `{"maxErrorCount":"not-a-number"}`},
+		{"exec_steps", `{"batchSize":"not-a-number"}`},
+		{"exec_runs", "null"}, {"exec_steps", "null"},
+		{"exec_runs", `{"overallTimeoutSeconds":-1}`},
+		{"exec_runs", `{"maxErrorCount":-1}`},
+		{"exec_steps", `{"retryCount":2147483647}`},
+		{"exec_steps", `{"onFailure":"skip"}`},
+		{"exec_steps", `{"failureTolerancePercent":101}`},
+	} {
+		retrySQL(t, s, "UPDATE "+tc.table+" SET policy_json=$1", tc.policy)
+		if run, err := s.GetRunProgress(ctx, "main", "r"); err == nil || run.ID != "" {
+			t.Errorf("accepted %s %s as a valid policy", tc.table, tc.policy)
+		}
+		retrySQL(t, s, "UPDATE "+tc.table+" SET policy_json='{}'")
+	}
+}

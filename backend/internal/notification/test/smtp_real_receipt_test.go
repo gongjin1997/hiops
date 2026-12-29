@@ -403,6 +403,21 @@ func TestNotificationU03OwnershipBindingAndLocalRealReceiptsPostgres(t *testing.
 	}
 	f.status("configured_untested")
 
+	var channelsPage notification.ChannelList
+	resp := f.call("GET", channels, admin, "", nil, 200, &channelsPage)
+	if strings.Contains(resp.Body.String(), smtpFixturePass) {
+		t.Fatal("smtp password in channel list")
+	}
+	found := false
+	for _, row := range channelsPage.Items {
+		if row.ID == smtpChannel.ID {
+			found = row.HasSMTPPassword && !row.HasSigningSecret && row.URLHost == wantSMTPTarget && len(row.SMTPTo) == 2
+		}
+	}
+	if !found {
+		t.Error("channel list lost SMTP configuration")
+	}
+
 	// 4. Environment candidate projection hides all host, email, username, and password details.
 	for _, p := range []string{"alert", "task"} {
 		optResp := f.call("GET", options+p, "readuser", "", nil, 200, nil)

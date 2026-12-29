@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/audit"
 	"hiops/internal/retention"
 	"hiops/internal/testkit"
 )
@@ -76,56 +77,84 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 	_ = time.Now()
 }
 
-func TestSplitDBEnvPurgeWritesStartAuditBeforeEnvCommit(t *testing.T) {
-	controlDB := testkit.Platform(t)
-	envDB := testkit.Postgres(t)
-	ctx := t.Context()
-
-	if _, err := envDB.ExecContext(ctx, `
-CREATE TABLE ops_job_logs (id text PRIMARY KEY, created_date timestamp);
-CREATE TABLE gateway_calls (id text PRIMARY KEY, created_at timestamptz NOT NULL);
-INSERT INTO gateway_calls(id, created_at) VALUES
- ('old-call-1', '2026-01-01T00:00:00Z'),
- ('fresh-call-1', '2026-12-10T00:00:00Z');
-`); err != nil {
-		t.Fatal(err)
-	}
-
-	now := time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
+func TestRetentionBatchAtomicPostgres(t *testing.T) {
+	db := testkit.Platform(t)
+	env := testkit.AddEnvironment(t, db, "east")
+	other := testkit.AddEnvironment(t, db, "west")
+	now := time.Now().UTC().Truncate(time.Second)
 	policy := retention.DefaultPolicy()
+	cutoff := now.AddDate(0, 0, -policy.GatewayCallDays)
+	if _, err := env.Exec(`INSERT INTO gateway_calls(id,created_at)
+		SELECT n::text,$1::timestamptz-make_interval(secs=>n) FROM generate_series(0,3) n`, cutoff); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Exec(`INSERT INTO gateway_calls(id,created_at) VALUES('west',$1)`, cutoff.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	// 第二批写成功审计时报错。该批删除必须回滚，已提交的第一批仍然要出现在报告中。
+	if _, err := db.Exec(`CREATE FUNCTION reject_second_batch() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+	 IF NEW.action='retention.purge' AND NEW.detail->>'batchNo'='2' THEN RAISE EXCEPTION 'second batch'; END IF;
+	 RETURN NEW;
+	END $$;
+	CREATE TRIGGER reject_second BEFORE INSERT ON audit_platform_logs FOR EACH ROW EXECUTE FUNCTION reject_second_batch()`); err != nil {
+		t.Fatal(err)
+	}
+	purge := func(want int64, fail bool) {
+		t.Helper()
+		recs, err := retention.PurgeEnvironment(t.Context(), db, "east", policy, now, 2)
+		if (err != nil) != fail || len(recs) != 1 || recs[0].Scope != "environment" || recs[0].Env != "east" || recs[0].Table != "gateway_calls" || recs[0].Rows != want || recs[0].Batches != 1 || len(recs[0].Digest) != 64 {
+			t.Errorf("committed batches: %+v, error %v", recs, err)
+		}
+	}
+	for _, id := range []string{"", "missing"} {
+		if _, err := retention.PurgeEnvironment(t.Context(), db, id, policy, now, 2); err == nil {
+			t.Fatalf("accepted unbound environment %q", id)
+		}
+	}
+	purge(2, true)
+	var ids string
+	if err := env.QueryRow(`SELECT string_agg(id,',' ORDER BY id) FROM gateway_calls`).Scan(&ids); err != nil || ids != "0,1" {
+		t.Fatalf("failed batch deleted records: %q %v", ids, err)
+	}
+	purge(1, false)
+	var n, rows int
+	if err := db.QueryRow(`SELECT count(*),sum((detail->>'rows')::int) FROM audit_platform_logs WHERE resource_id='east:gateway_calls'`).Scan(&n, &rows); err != nil || n != 2 || rows != 3 {
+		t.Errorf("audit: %d %d %v", n, rows, err)
+	}
+	if err := other.QueryRow("SELECT count(*) FROM gateway_calls").Scan(&n); err != nil || n != 1 {
+		t.Errorf("other environment: %d %v", n, err)
+	}
+	if err := env.QueryRow("SELECT id FROM gateway_calls").Scan(&ids); err != nil || ids != "0" {
+		t.Errorf("cutoff: %q %v", ids, err)
+	}
+}
 
-	// 1. Happy path across separate controlDB & envDB: records both retention.purge.start and retention.purge.
-	res, err := retention.PurgeEnvironment(ctx, controlDB, envDB, "env-split", policy, now, 100)
-	if err != nil {
+func TestRetentionPartitionReportPostgres(t *testing.T) {
+	db := testkit.Platform(t)
+	ctx := t.Context()
+	for _, month := range []time.Month{time.January, time.February} {
+		if err := audit.EnsureAuditMonthPartition(ctx, db, "audit_platform_logs", time.Date(2001, month, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.Exec(`CREATE FUNCTION reject_second_partition() RETURNS trigger LANGUAGE plpgsql AS $$
+	BEGIN
+	 IF NEW.action='audit.partition.purge' AND NEW.resource_id='audit_platform_logs_y2001m02' THEN RAISE EXCEPTION 'second partition'; END IF;
+	 RETURN NEW;
+	END $$;
+	CREATE TRIGGER reject_partition BEFORE INSERT ON audit_platform_logs FOR EACH ROW EXECUTE FUNCTION reject_second_partition()`); err != nil {
 		t.Fatal(err)
 	}
-	var totalRows int64
-	for _, r := range res {
-		totalRows += r.Rows
+	report, err := retention.PurgePlatform(ctx, db, retention.DefaultPolicy(), time.Now(), 100)
+	if err == nil || len(report.Records) != 1 || report.Records[0].Partition != "audit_platform_logs_y2001m01" {
+		t.Fatalf("incomplete partition report: %+v, %v", report.Records, err)
 	}
-	if totalRows != 1 {
-		t.Fatalf("expected 1 purged row, got %+v", res)
-	}
-	var startCount, doneCount int
-	if err := controlDB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='retention.purge.start' AND resource_id='env-split:gateway_calls'`).Scan(&startCount); err != nil || startCount != 1 {
-		t.Fatalf("expected 1 retention.purge.start audit row, got %d err=%v", startCount, err)
-	}
-	if err := controlDB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='retention.purge' AND resource_id='env-split:gateway_calls'`).Scan(&doneCount); err != nil || doneCount != 1 {
-		t.Fatalf("expected 1 retention.purge audit row, got %d err=%v", doneCount, err)
-	}
-
-	// 2. Fail-closed path: if controlDB audit write fails, envDB deletion MUST roll back (zero unaudited deletions).
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO gateway_calls(id, created_at) VALUES ('old-call-2', '2026-01-02T00:00:00Z')`); err != nil {
+	if _, err := db.Exec("DROP TRIGGER reject_partition ON audit_platform_logs"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := controlDB.ExecContext(ctx, `DROP TABLE audit_platform_logs`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := retention.PurgeEnvironment(ctx, controlDB, envDB, "env-split", policy, now, 100); err == nil {
-		t.Fatal("expected PurgeEnvironment to fail when controlDB start-audit fails")
-	}
-	var stillThere int
-	if err := envDB.QueryRowContext(ctx, `SELECT count(*) FROM gateway_calls WHERE id='old-call-2'`).Scan(&stillThere); err != nil || stillThere != 1 {
-		t.Fatalf("expected envDB deletion to roll back when start-audit failed, stillThere=%d err=%v", stillThere, err)
+	report, err = retention.PurgePlatform(ctx, db, retention.DefaultPolicy(), time.Now(), 100)
+	if err != nil || len(report.Records) != 1 || report.Records[0].Partition != "audit_platform_logs_y2001m02" {
+		t.Fatalf("resumed partition report: %+v, %v", report.Records, err)
 	}
 }

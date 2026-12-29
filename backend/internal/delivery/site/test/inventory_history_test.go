@@ -1,10 +1,12 @@
 package site_test
 
 import (
+	"net/http"
 	"testing"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 func inventoryWithHistory(t testing.TB, entries int) *site.Service {
@@ -101,5 +103,59 @@ func TestRunningSpecsMixedPostgres(t *testing.T) {
 	}
 	if db.ServiceName != "db" || db.RunningReplicas != 1 || db.RunningVersion != "1.2" || db.RunningSpec["cpu"] != "500m" {
 		t.Fatalf("db: %+v", db)
+	}
+}
+
+func TestInventoryProductScopePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,target_kind,running_replicas,version)
+ VALUES($1,'alpha','app','deploy-a','container',3,'1.0'),($1,'beta','app','deploy-b','container',5,'2.0')`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	base := "/api/v1/environments/" + h.EnvID + "/site/inventory"
+	for _, tc := range []struct {
+		product, version string
+		n                int
+	}{{"alpha", "1.0", 3}, {"beta", "2.0", 5}} {
+		var result struct {
+			Items []site.RunningSpecItem
+			Total int
+		}
+		h.API(http.MethodGet, base+"/running-specs?product="+tc.product, nil, 200, &result)
+		if result.Total != 1 || len(result.Items) != 1 || result.Items[0].RunningReplicas != tc.n || result.Items[0].RunningVersion != tc.version {
+			t.Fatalf("%s: %+v", tc.product, result)
+		}
+	}
+	var all struct {
+		Items []site.LiveInventoryEntry
+		Total int
+	}
+	h.API(http.MethodGet, base+"?serviceName=app", nil, 200, &all)
+	if all.Total != 2 || len(all.Items) != 2 {
+		t.Fatalf("ledger: %+v", all)
+	}
+	for _, extra := range []string{"/running-specs", "/running-specs?product=", "/running-specs?product=%20", "/running-specs?product=alpha&product=beta", "/running-specs?product=alpha&serviceName=app", "/running-specs?product=%ZZ", "?product=alpha&product=beta", "?serviceName=app&serviceName=db", "?serviceName=%ZZ", "?service=app"} {
+		t.Run(extra, func(t *testing.T) {
+			resp := h.DoRaw(http.MethodGet, base+extra, nil, nil)
+			defer resp.Body.Close()
+			if resp.StatusCode != 400 {
+				t.Fatalf("GET %s got %d, want 400", extra, resp.StatusCode)
+			}
+		})
+	}
+}
+
+func TestInventoryInvalidFieldsPostgres(t *testing.T) {
+	for _, column := range []string{"running_spec", "managed_files"} {
+		t.Run(column, func(t *testing.T) {
+			s := inventoryWithHistory(t, 1)
+			if _, err := s.DB.ExecContext(t.Context(), `UPDATE delivery_live_inventory SET `+column+`='{"field":3}' WHERE service_name='db'`); err != nil {
+				t.Fatal(err)
+			}
+			items, err := s.ListLiveInventory(t.Context(), "env", "sample", "")
+			if err == nil || items != nil {
+				t.Fatalf("%s: expected no partial inventory, got %d rows, err=%v", column, len(items), err)
+			}
+		})
 	}
 }

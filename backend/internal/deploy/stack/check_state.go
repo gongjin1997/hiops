@@ -69,7 +69,7 @@ func (s CheckScope) Start(ctx context.Context, db *sql.DB, expected string, expe
 	if err != nil {
 		return nil, err
 	}
-	if err = s.Authorize(ctx, tx, true); err != nil {
+	if err = s.Authorize(ctx, tx, runChecks); err != nil {
 		return nil, err
 	}
 	if expected != "" && expected != b.Binding || expectedSequence != nil && *expectedSequence != b.State.Sequence {
@@ -163,7 +163,7 @@ func (b *OpsBinding) Finish(ctx context.Context, db *sql.DB, results []observe.C
 	if time.Now().After(b.State.Deadline) {
 		runErr = ErrCheckChanged
 	}
-	if err = b.Authorize(ctx, tx, true); err == nil {
+	if err = b.Authorize(ctx, tx, runChecks); err == nil {
 		var stamp string
 		stamp, err = cur.prepare(ctx, tx)
 		if err == nil && stamp != b.State.Stamp {

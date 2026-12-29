@@ -89,7 +89,7 @@ export function CheckFields({
         <Row>
           <Field label={L.checkName} required error={errorOf(path + 'name')}>
             <Input
-              disabled={locked}
+              readOnly={locked}
               value={check.name}
               onChange={(e) => onChange({ name: e.target.value })}
             />
@@ -153,7 +153,7 @@ const Text = ({
   <Field label={field.label} required={field.required} help={field.help} error={errorOf(name)}>
     <Input
       autoComplete="off"
-      disabled={locked}
+      readOnly={locked}
       value={config[name] ?? ''}
       onChange={(e) => update({ [name]: e.target.value || undefined })}
     />

@@ -36,6 +36,13 @@ const menu = async (name: string, label: string) => {
 }
 const ask = async (title: string) => within(await screen.findByRole('dialog', { name: title }))
 
+it('首次读取节点失败不显示空记录和旧内容', async () => {
+  mount('assets/nodes', [], READ, { '/nodes': () => refuse(503) })
+  expect(await screen.findByText(msg.common.errors.readFailed)).toBeTruthy()
+  expect(screen.queryByText(A.empty)).toBeNull()
+  expect(screen.queryByText(msg.common.staleRows)).toBeNull()
+})
+
 it('列出本环境的节点，名称进详情，显示版本；只读成员没有操作列', async () => {
   const { at } = mount('assets/nodes', [node('web-1'), node('old', { agentVersion: undefined })])
   const row = await rowOf('web-1')

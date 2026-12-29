@@ -57,3 +57,14 @@ func TestOperationReportRequiresEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestStageRoot(t *testing.T) {
+	if !agentproto.ValidStageRoot("/var/lib/hiops/stage") {
+		t.Fatal("default stage root refused")
+	}
+	for _, root := range []string{"", "/", "stage", "/stage/", " /stage", "/stage ", "/stage\nreplace", "/bad//name"} {
+		if agentproto.ValidStageRoot(root) {
+			t.Errorf("accepted %q", root)
+		}
+	}
+}

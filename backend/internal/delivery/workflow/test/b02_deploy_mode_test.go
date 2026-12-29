@@ -321,7 +321,26 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		"targetVersionId": ver.ID,
 	}, http.StatusCreated, &projTamper)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
+	// 规划后的版本引用丢失时，不能省掉下发步骤继续运行部署脚本。
+	const refs = `UPDATE delivery_version_services SET artifact_refs=ARRAY[$2::text] WHERE version_id=$1 AND service_name='report-worker'`
+	planExec(t, h.DB, refs, ver.ID, "lost-artifact")
+	start := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + projTamper.ID + "/actions/start"
+	h.API(http.MethodPost, start, map[string]any{}, http.StatusConflict, nil)
+	var count int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM exec_runs WHERE environment_id=$1 AND source_ref=$2`, h.EnvID, projTamper.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("incomplete version started %d executions: %v", count, err)
+	}
+	planExec(t, h.DB, refs, ver.ID, "art-rw-tar")
+	const changeRoot = `UPDATE env_environments SET stage_root=$2 WHERE id=$1`
+	var root string
+	if err := h.DB.QueryRowContext(ctx, `SELECT stage_root FROM env_environments WHERE id=$1`, h.EnvID).Scan(&root); err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, changeRoot, h.EnvID, "")
+	h.API(http.MethodPost, start, map[string]any{}, http.StatusConflict, nil)
+	planExec(t, h.DB, changeRoot, h.EnvID, root)
+
+	h.API(http.MethodPost, start, map[string]any{}, http.StatusAccepted, nil)
 	finalTamper := waitProjectSettled(t, h, projTamper.ID, 45*time.Second)
 	if finalTamper.Status != workflow.StatusFailed || len(finalTamper.PlanItems) != 1 || !strings.Contains(finalTamper.PlanItems[0].LastError, "摘要不符") {
 		t.Fatalf("expected tampered artifact failure containing '摘要不符', got status=%s items=%+v", finalTamper.Status, finalTamper.PlanItems)

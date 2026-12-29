@@ -24,6 +24,7 @@ type StackOpsCheck struct {
 }
 
 type StackOpsConfig struct {
+	Revision          string            `json:"revision" label:"运维配置修订号" required:"true"`
 	TemplateID        string            `json:"templateId" label:"模板编号" required:"true"`
 	TemplateVersion   string            `json:"templateVersion" label:"模板版本" required:"true"`
 	Commands          []StackOpsCommand `json:"commands" label:"运维命令列表" required:"true"`

@@ -195,7 +195,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 
 	t.Run("HTTP user-supplied target blocks loopback even in lax global mode", func(t *testing.T) {
 		outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: false, Allowlist: nil})
-		t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+		t.Cleanup(func() { outbound.SetDefaultCache(nil) })
 		evalBlocked, resBlocked := runner.Execute(context.Background(), observe.CheckDefinition{
 			Name:           "未放行本机拦截",
 			CheckType:      observe.CheckTypeHTTP,
@@ -210,7 +210,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 
 	// Explicitly allowlist 127.0.0.1 for local test fixture assertions below.
 	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
-	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+	t.Cleanup(func() { outbound.SetDefaultCache(nil) })
 
 	t.Run("HTTP pass with header and body match", func(t *testing.T) {
 		eval, results := runner.Execute(context.Background(), observe.CheckDefinition{
@@ -343,7 +343,7 @@ func TestPlatformRunnerLocalHTTPAndTCP(t *testing.T) {
 	})
 
 	t.Run("TCP outbound SSRF strict mode blocks loopback and private unless allowlisted", func(t *testing.T) {
-		t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+		t.Cleanup(func() { outbound.SetDefaultCache(nil) })
 		outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true})
 		evalBlocked, resBlocked := runner.Execute(context.Background(), observe.CheckDefinition{
 			Name:           "严格模式拦截回环 TCP",
@@ -440,7 +440,7 @@ func TestServiceCheckPostgresAndIncidentIntegration(t *testing.T) {
 	tcpPort, _ := strconv.Atoi(tcpPortStr)
 
 	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Strict: true, Allowlist: []string{"127.0.0.1"}})
-	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+	t.Cleanup(func() { outbound.SetDefaultCache(nil) })
 
 	runner := observe.DefaultPlatformRunner()
 	runner.Sleep = func(context.Context, time.Duration) error { return nil }

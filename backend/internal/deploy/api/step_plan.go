@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/agentproto"
 	"maps"
 	"net/http"
 	"regexp"
@@ -43,9 +44,11 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	env := r.PathValue("environment")
 	c.env = env
 	var databases map[string]bool
+	seenKeys := make(map[string]bool, len(steps))
 	for i := range steps {
 		st := &steps[i]
 		e := atStep(&fields, st, 0, i)
+		contract.CheckStep(seenKeys, st.Key, st.DependsOn, st.Policy, e.add)
 		e.common()
 		if c.component && st.SourceComponent != nil {
 			e.add("sourceComponent", "组件不能嵌套其他组件，请先移除来源引用")
@@ -108,7 +111,6 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			containerStepInput(e)
 		}
 	}
-	checkStepKeys(&fields, steps, 0)
 	return fields.List(), nil
 }
 
@@ -299,25 +301,6 @@ func OpenEnds(specs []execution.StepSpec) []string {
 	return out
 }
 
-func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) {
-	seen := map[string]bool{}
-	for i := range steps {
-		st := &steps[i]
-		e := atStep(fields, st, member, i)
-		if st.Key != strings.TrimSpace(st.Key) || seen[st.Key] {
-			e.add("key", "步骤标识不能重复或含首尾空格")
-		}
-		deps := map[string]bool{}
-		for j, dep := range st.DependsOn {
-			if !seen[dep] || deps[dep] {
-				e.add(fmt.Sprintf("dependsOn[%d]", j), "请引用不重复的前序步骤")
-			}
-			deps[dep] = true
-		}
-		seen[st.Key] = true
-	}
-}
-
 // specs projects both stack and group members into the same execution input.
 // Disabled steps stay in the template. Explicit dependents inherit their
 // predecessors; a step without explicit dependencies waits for every open end
@@ -325,7 +308,7 @@ func checkStepKeys(fields *httpx.FieldErrors, steps []TemplateStep, member int) 
 // plain chain that is simply the previous enabled step.
 func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
 	// Templates that came with a product version are not checked when they are saved.
-	checkStepKeys(fields, tpl.Steps, member)
+	seenKeys := make(map[string]bool, len(tpl.Steps))
 	group := c.definitions
 	c.groupDefs = group
 	c.definitions = tpl.Parameters
@@ -339,6 +322,7 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		e := atStep(fields, st, member, i)
+		contract.CheckStep(seenKeys, st.Key, st.DependsOn, st.Policy, e.add)
 		// A disabled, supported draft can be skipped. A retired, unknown
 		// or unrepresentable step cannot silently disappear from a run.
 		if !a.supported[st.Type] {
@@ -482,8 +466,8 @@ func (c stepContext) actionInput(e stepErrors, group []contract.TemplateParam) (
 	if _, marker := st.Config["passwordSet"]; marker {
 		e.config("password", "请重新设置口令，保留原口令须同一模板、来源版本、当前修订、步骤、账号及主机")
 	}
-	if st.Policy.TimeoutSeconds > 9999 {
-		e.add("policy.timeoutSeconds", "签名脚本执行超时不能超过 9999 秒")
+	if st.Policy.TimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
+		e.add("policy.timeoutSeconds", fmt.Sprintf("签名脚本执行超时不能超过 %d 秒", agentproto.MaxOperationTimeoutSeconds))
 	}
 	if st.Policy.RetryCount != 0 {
 		e.add("policy.retryCount", "主机文件或账号操作不能自动重发")

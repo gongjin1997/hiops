@@ -53,7 +53,6 @@ import (
 
 func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 	t.Cleanup(func() {
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
@@ -152,7 +151,6 @@ func TestOutboundSecuritySettingsLiveToggleWithoutRestart(t *testing.T) {
 //     and rebinds to 127.0.0.1 at dial time is blocked by SafeOutboundClient with 0 hits.
 func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testing.T) {
 	t.Cleanup(func() {
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundLookupHostForTest(nil)
 	})
@@ -160,11 +158,11 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	// 1. Fresh cache whose DB load fails immediately MUST fail closed (strict=true, empty allowlist).
 	var dbBroken atomic.Bool
 	dbBroken.Store(true)
-	freshCache := environment.NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
+	freshCache := outbound.NewCache(func(ctx context.Context) (outbound.Policy, error) {
 		if dbBroken.Load() {
-			return outbound.OutboundPolicy{}, errors.New("simulated db outage")
+			return outbound.Policy{}, errors.New("simulated db outage")
 		}
-		return outbound.OutboundPolicy{Strict: true}, nil
+		return outbound.StrictDefault, nil
 	}, 5*time.Millisecond)
 	if p := freshCache.Policy(t.Context()); !p.Strict || len(p.Allowlist) != 0 {
 		t.Fatalf("expected unloaded cache on DB failure to fail closed (strict=true), got %+v", p)
@@ -187,16 +185,22 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 		"outboundStrict":    true,
 		"outboundAllowlist": []string{},
 	}, admin, 200, nil)
-	if !outbound.CurrentOutboundPolicyForTest(t.Context()).Strict {
+	if !outbound.DefaultPolicy(t.Context()).Strict {
 		t.Fatal("expected strict mode enabled after PUT /system/settings/security")
 	}
 
-	// Now simulate DB read outage on the outbound policy provider (keeping last-known strict policy).
-	cache := environment.NewOutboundPolicyCache(func(ctx context.Context) (outbound.OutboundPolicy, error) {
+	// The active cache must reload after invalidation and retain the last strict policy on error.
+	var reloads atomic.Int32
+	cache := outbound.NewCache(func(ctx context.Context) (outbound.Policy, error) {
 		if dbBroken.Load() {
-			return outbound.OutboundPolicy{}, errors.New("simulated pool exhaustion")
+			reloads.Add(1)
+			return outbound.Policy{}, errors.New("simulated pool exhaustion")
 		}
-		return environment.ReadOutboundPolicyStrict(ctx, s.DB)
+		raw, err := environment.ReadOutboundPolicyStrict(ctx, s.DB)
+		if err != nil {
+			return outbound.StrictDefault, err
+		}
+		return raw.Compile()
 	}, time.Millisecond)
 	dbBroken.Store(false)
 	if p := cache.Policy(t.Context()); !p.Strict {
@@ -204,7 +208,10 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	}
 	dbBroken.Store(true)
 	cache.Invalidate()
-	outbound.SetOutboundPolicyProvider(cache.Policy)
+	outbound.SetDefaultCache(cache)
+	if p := outbound.DefaultPolicy(t.Context()); !p.Strict || reloads.Load() != 1 {
+		t.Fatalf("unexpected policy after reload failure: %+v, retries=%d", p, reloads.Load())
+	}
 
 	// Platform-side HTTP check to 127.0.0.1 MUST still be rejected despite DB read error!
 	runner := observe.DefaultPlatformRunner()
@@ -928,7 +935,6 @@ func TestInstalledBinaryHistoryPostgres(t *testing.T) {
 
 func TestSystemSettingsAllMovedKeysLiveEffectAndSingleSourceStatusPostgres(t *testing.T) {
 	t.Cleanup(func() {
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
 		httpx.SetSensitiveLogWords(nil)
 	})
@@ -1019,7 +1025,6 @@ FROM audit_platform_logs`).Scan(&secAud, &rtAud); err != nil {
 
 func TestP413IntegrationsCRUDTestKeyringRotateAndSingleSourceStatusPostgres(t *testing.T) {
 	t.Cleanup(func() {
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
@@ -1180,7 +1185,6 @@ func fileStoreForm(endpoint, bucket, access, secret string) map[string]any {
 
 func TestIssue24PlatformOnlyRegisteredOutboundAndCredentialReentryPostgres(t *testing.T) {
 	t.Cleanup(func() {
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetDefaultCache(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
