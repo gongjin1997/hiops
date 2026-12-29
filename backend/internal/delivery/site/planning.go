@@ -41,8 +41,7 @@ type Options struct {
 // Service owns environment deployment planning, prechecks, certificates, and live inventory ledger.
 type Service struct {
 	Options
-	OnBeforeRecordInventoryTx func(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error
-	OnSitePlanSaved           func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
+	OnSitePlanSaved func(ctx context.Context, envID, product, versionID string, bindings []ServiceBinding, actorID string)
 }
 
 // NewService creates a Site Service instance.

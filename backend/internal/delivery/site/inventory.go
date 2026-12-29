@@ -58,12 +58,7 @@ ON CONFLICT(environment_id, service_name, target_key) DO UPDATE SET
  last_check_at=CASE WHEN ` + replaceInventoryCheck + ` THEN EXCLUDED.last_check_at ELSE delivery_live_inventory.last_check_at END,
  updated_at=now()`
 
-func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry *LiveInventoryEntry) error {
-	if s.OnBeforeRecordInventoryTx != nil {
-		if err := s.OnBeforeRecordInventoryTx(ctx, tx, *entry); err != nil {
-			return err
-		}
-	}
+func prepareInventoryEntry(entry *LiveInventoryEntry) error {
 	if strings.TrimSpace(entry.EnvID) == "" || strings.TrimSpace(entry.ServiceName) == "" || strings.TrimSpace(entry.TargetKey) == "" {
 		return errors.New("现网台账记录缺少 envId / serviceName / targetKey")
 	}
@@ -79,7 +74,7 @@ func (s *Service) prepareInventoryEntryTx(ctx context.Context, tx *sql.Tx, entry
 // RecordExecutionSuccessTx records a successful execution or confirmed
 // reconciliation, preserving the previous version and its ID for rollback.
 func (s *Service) RecordExecutionSuccessTx(ctx context.Context, tx *sql.Tx, entry LiveInventoryEntry) error {
-	if err := s.prepareInventoryEntryTx(ctx, tx, &entry); err != nil {
+	if err := prepareInventoryEntry(&entry); err != nil {
 		return err
 	}
 	// Avoid encoding 20 one-element PostgreSQL arrays for a single receipt.
@@ -111,7 +106,7 @@ func (s *Service) RecordExecutionSuccessBatchTx(ctx context.Context, tx *sql.Tx,
 	replicas := make(pq.Int64Array, len(entries))
 	checkTimes := make([]*time.Time, len(entries))
 	for i, entry := range entries {
-		if err := s.prepareInventoryEntryTx(ctx, tx, &entry); err != nil {
+		if err := prepareInventoryEntry(&entry); err != nil {
 			return err
 		}
 		envs[i], services[i], keys[i], kinds[i] = entry.EnvID, entry.ServiceName, entry.TargetKey, entry.TargetKind

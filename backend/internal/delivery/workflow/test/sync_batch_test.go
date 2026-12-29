@@ -2,13 +2,13 @@ package workflow_test
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"testing"
 	"time"
 
-	"hiops/internal/delivery/site"
+	"github.com/lib/pq"
+
 	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -175,19 +175,12 @@ func TestDeliverySyncInventoryBatchPostgres(t *testing.T) {
 		t.Fatal("suppressed inventory update accepted")
 	}
 	planExec(t, h.DB, "DROP TRIGGER omit_ledger ON delivery_live_inventory")
-	stopped := errors.New("inventory hook stopped the transaction")
-	ledger := h.Server.Sites
-	ledger.OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
-		if entry.TargetKey == "node-49" {
-			return stopped
-		}
-		return nil
+	planExec(t, h.DB, `ALTER TABLE delivery_live_inventory ADD CONSTRAINT reject_node CHECK (target_key<>'node-49' OR version<>'v2')`)
+	var pgErr *pq.Error
+	if err := sync(); !errors.As(err, &pgErr) || pgErr.Constraint != "reject_node" {
+		t.Fatalf("expected node-49 constraint failure: %v", err)
 	}
-	err := sync()
-	ledger.OnBeforeRecordInventoryTx = nil
-	if !errors.Is(err, stopped) {
-		t.Fatalf("hook not invoked: %v", err)
-	}
+	planExec(t, h.DB, "ALTER TABLE delivery_live_inventory DROP CONSTRAINT reject_node")
 	var changed int
 	if err := h.DB.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM inventory_batches) +
  (SELECT count(*) FROM delivery_v2_plan_items WHERE execution_status<>'pending')+
