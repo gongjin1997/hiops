@@ -297,7 +297,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 	expectConflict(report(agent, b, "succeeded", 100))
 	requireReport(recovered, "succeeded", 100)
 
-	back, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", second, "initial-admin", "rollback", "k-back")
+	back, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", second, "initial-admin", "rollback", "k-back", release.ReleaseActionConfirmRequest{})
 	if err != nil || !fresh {
 		t.Fatalf("rollback failed: %s %v", back, err)
 	}
@@ -306,7 +306,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		t.Fatalf("rollback did not restore previous artifact: %+v", rb)
 	}
 	requireReport(rb, "failed", 90)
-	retry, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", back, "initial-admin", "retry", "k-retry")
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", back, "initial-admin", "retry", "k-retry", release.ReleaseActionConfirmRequest{})
 	if err != nil || !fresh {
 		t.Fatalf("retry failed: %s %v", retry, err)
 	}
@@ -417,7 +417,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	// node one is taken out of service.
 	run(`UPDATE node_agents SET disabled_at=now() WHERE id=$1`, n1.ID)
 
-	retry, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "d-retry")
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "d-retry", release.ReleaseActionConfirmRequest{})
 	if err != nil || !fresh {
 		t.Fatalf("retry should skip the disabled node and keep node two: %s %v", retry, err)
 	}
@@ -434,7 +434,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 	}
 
 	// The queued retry is now a newer release for node two, so a second retry has nothing left.
-	_, _, err = s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "d-retry-2")
+	_, _, err = s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "d-retry-2", release.ReleaseActionConfirmRequest{})
 	var conflict *releaseError
 	if !errors.As(err, &conflict) || conflict.Status != 409 || !strings.Contains(conflict.Message, "node two（节点已有更新的同应用发布）") {
 		t.Fatalf("expected a conflict that names the blocked nodes, got %v", err)
@@ -722,11 +722,11 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 	}
 
 	// R-11: a node outside the release is rejected; a picked node limits the retry.
-	_, _, err = s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "o-retry-bad", "o-missing")
+	_, _, err = s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "o-retry-bad", release.ReleaseActionConfirmRequest{NodeIDs: []string{"o-missing"}})
 	if !errors.As(err, &rejected) || rejected.Status != 422 {
 		t.Fatalf("retry with a node outside the release should be rejected, got %v", err)
 	}
-	retry, fresh, err := s.ReleaseService().DeriveReleaseTransactionForTest(ctx, "main", first, "initial-admin", "retry", "o-retry", n2.ID)
+	retry, fresh, err := s.ReleaseService().DeriveReleaseTransaction(ctx, "main", first, "initial-admin", "retry", "o-retry", release.ReleaseActionConfirmRequest{NodeIDs: []string{n2.ID}})
 	if err != nil || !fresh {
 		t.Fatalf("retry of node two failed: %s %v", retry, err)
 	}

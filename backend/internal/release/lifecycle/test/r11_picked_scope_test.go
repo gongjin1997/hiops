@@ -259,6 +259,12 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 		raw      []byte
 		wantCode int
 	}{
+		{"omitted", nil, http.StatusBadRequest},
+		{"whitespace", []byte("  "), http.StatusBadRequest},
+		{"nonobject", []byte("null"), http.StatusBadRequest},
+		{"duplicate", []byte(`{"nodeIds":["first"],"nodeIds":["second"]}`), http.StatusBadRequest},
+		{"incorrectCase", []byte(`{"NodeIds":[]}`), http.StatusBadRequest},
+		{"duplicateEnvironment", []byte(`{"confirmEnvironment":"a","confirmEnvironment":"b"}`), http.StatusBadRequest},
 		{"malformedJSON", []byte(`{"nodeIds":["` + nodes[1].ID + `"`), http.StatusBadRequest},
 		{"unknownField", []byte(`{"nodeIds":["` + nodes[1].ID + `"],"extra":1}`), http.StatusBadRequest},
 		{"wrongType", []byte(`{"nodeIds":"` + nodes[1].ID + `"}`), http.StatusBadRequest},
@@ -280,7 +286,7 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 	}
 	// Direct Go DeriveReleaseTransaction with whitespace must ALSO reject with 422 and zero writes.
 	beforeGo := snapshotCounts(t)
-	_, _, goErr := srv.ReleaseService().DeriveReleaseTransactionForTest(t.Context(), "main", relMixed.ID, "initial-admin", "retry", "idem-go-blank", "  ")
+	_, _, goErr := srv.ReleaseService().DeriveReleaseTransaction(t.Context(), "main", relMixed.ID, "initial-admin", "retry", "idem-go-blank", release.ReleaseActionConfirmRequest{NodeIDs: []string{"  "}})
 	var relErr *httpx.ReleaseError
 	if !errors.As(goErr, &relErr) || relErr.Status != http.StatusUnprocessableEntity {
 		t.Fatalf("direct Go blank nodeIds err=%v want 422", goErr)
@@ -314,20 +320,19 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 		t.Fatalf("expected release.targets_skipped naming node-1, got events=%+v", mixRetried.Events)
 	}
 
-	// 1e. Legacy empty-body retry (no JSON body at all!) still works and acts on remaining eligible node-3 only
-	// (skipping node-2 which now has a newer queued retry).
-	legacyResp, legacyRaw := doRaw(http.MethodPost, "/api/v1/environments/main/releases/"+relMixed.ID+"/retry", nil,
-		map[string]string{"Idempotency-Key": "idem-legacy-empty-body"})
-	if legacyResp.StatusCode != http.StatusCreated {
-		t.Fatalf("legacy empty-body retry status=%d want 201: %s", legacyResp.StatusCode, string(legacyRaw))
+	// Only node-3 is eligible after the queued retry on node-2.
+	remainingResp, remainingRaw := doJSON(http.MethodPost, "/api/v1/environments/main/releases/"+relMixed.ID+"/retry", map[string]any{},
+		map[string]string{"Idempotency-Key": "idem-retry-remaining"})
+	if remainingResp.StatusCode != http.StatusCreated {
+		t.Fatalf("remaining retry status=%d want 201: %s", remainingResp.StatusCode, string(remainingRaw))
 	}
-	var legacyRetried release.ReleaseRecord
-	_ = json.Unmarshal(legacyRaw, &legacyRetried)
-	if got := taskNodeIDs(legacyRetried); !slices.Equal(got, []string{nodes[2].ID}) {
-		t.Fatalf("legacy empty-body retry targeted %v, want [%s]", got, nodes[2].ID)
+	var remaining release.ReleaseRecord
+	_ = json.Unmarshal(remainingRaw, &remaining)
+	if got := taskNodeIDs(remaining); !slices.Equal(got, []string{nodes[2].ID}) {
+		t.Fatalf("remaining retry targeted %v, want [%s]", got, nodes[2].ID)
 	}
 	// Cancel queued retries so nodes are idle for rollback tests.
-	for _, rid := range []string{mixRetried.ID, legacyRetried.ID} {
+	for _, rid := range []string{mixRetried.ID, remaining.ID} {
 		doJSON(http.MethodPost, "/api/v1/environments/main/releases/"+rid+"/cancel", nil, nil)
 	}
 
@@ -387,16 +392,21 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 		t.Fatalf("middle node rollback targeted %v, want [%s]", got, nodes[1].ID)
 	}
 
-	// 2c. Legacy omitted-body rollback (whitespace body "   ") rolls back remaining eligible node-4 only.
-	rbRemResp, rbRemRaw := doRaw(http.MethodPost, "/api/v1/environments/main/releases/"+relV2.ID+"/rollback", []byte("   "),
-		map[string]string{"Idempotency-Key": "idem-rb-rem"})
+	// A blank request must not roll back every eligible node or spend the request key.
+	rbPath := "/api/v1/environments/main/releases/" + relV2.ID + "/rollback"
+	headers := map[string]string{"Idempotency-Key": "idem-rb-rem"}
+	beforeBlank := snapshotCounts(t)
+	if resp, _ := doRaw(http.MethodPost, rbPath, []byte("   "), headers); resp.StatusCode != 400 || snapshotCounts(t) != beforeBlank {
+		t.Fatalf("blank rollback status=%d or unexpected write", resp.StatusCode)
+	}
+	rbRemResp, rbRemRaw := doJSON(http.MethodPost, rbPath, map[string]any{}, headers)
 	if rbRemResp.StatusCode != http.StatusCreated {
-		t.Fatalf("legacy whitespace-body rollback status=%d want 201: %s", rbRemResp.StatusCode, string(rbRemRaw))
+		t.Fatalf("remaining rollback status=%d want 201: %s", rbRemResp.StatusCode, string(rbRemRaw))
 	}
 	var rbRem release.ReleaseRecord
 	_ = json.Unmarshal(rbRemRaw, &rbRem)
 	if got := taskNodeIDs(rbRem); !slices.Equal(got, []string{nodes[3].ID}) {
-		t.Fatalf("legacy remaining rollback targeted %v, want [%s]", got, nodes[3].ID)
+		t.Fatalf("remaining rollback targeted %v, want [%s]", got, nodes[3].ID)
 	}
 	for _, rid := range []string{rbNC.ID, rbMid.ID, rbRem.ID} {
 		doJSON(http.MethodPost, "/api/v1/environments/main/releases/"+rid+"/cancel", nil, nil)

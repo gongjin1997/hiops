@@ -63,8 +63,8 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		required bool
 	}{
 		"POST /environments/{environment}/releases":                    {schema: "ReleaseInput", required: true},
-		"POST /environments/{environment}/releases/{release}/retry":    {schema: "ReleaseActionConfirmRequest", required: false},
-		"POST /environments/{environment}/releases/{release}/rollback": {schema: "ReleaseActionConfirmRequest", required: false},
+		"POST /environments/{environment}/releases/{release}/retry":    {schema: "ReleaseActionConfirmRequest", required: true},
+		"POST /environments/{environment}/releases/{release}/rollback": {schema: "ReleaseActionConfirmRequest", required: true},
 		"POST /environments/{environment}/nodes":                       {schema: "ReleaseNodeCreateRequest", required: true},
 		"POST /environments/{environment}/configs":                     {schema: "ReleaseConfigCreateRequest", required: true},
 		"PUT /environments/{environment}/configs/{config}":             {schema: "ReleaseConfigUpdateRequest", required: true},

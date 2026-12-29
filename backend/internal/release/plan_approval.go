@@ -36,12 +36,12 @@ func init() {
 				SuccessStatus: "201",
 			},
 			"POST /environments/{environment}/releases/{release}/retry": {
-				RequestSchema:       "ReleaseActionConfirmRequest",
-				RequestBodyOptional: true, SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
+				RequestSchema: "ReleaseActionConfirmRequest",
+				SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
 			},
 			"POST /environments/{environment}/releases/{release}/rollback": {
-				RequestSchema:       "ReleaseActionConfirmRequest",
-				RequestBodyOptional: true, SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
+				RequestSchema: "ReleaseActionConfirmRequest",
+				SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
 			},
 			"GET /environments/{environment}/releases/{release}/events": {
 				Summary:           "获取软件发布事件列表或事件流",
