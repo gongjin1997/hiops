@@ -162,3 +162,26 @@ func TestManifestExecutionLimits(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestStagedArtifactNames(t *testing.T) {
+	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	const base = `{"formatVersion":2,"product":"erp","version":"1","artifactory":[
+ {"id":"a","path":"first/app.zip","checksum_sha256":"` + sha + `"},
+ {"id":"b","path":"second/app.zip","checksum_sha256":"` + sha + `"}],
+ "scripts":[{"name":"orders-install","service":"orders","path":"install.sh","sha256":"` + sha + `"},{"name":"jobs-install","service":"jobs","path":"jobs.sh","sha256":"` + sha + `"}],
+ "services":[`
+	for _, tc := range []struct {
+		services string
+		valid    bool
+	}{
+		{`{"name":"orders","artifactRefs":["a","a"]}`, false},
+		{`{"name":"orders","artifactRefs":["a","b"]}`, false},
+		{`{"name":"orders","artifactRefs":["a"]},{"name":"jobs","artifactRefs":["b"]}`, true},
+		{`{"name":"orders","artifactRefs":["a"]},{"name":"jobs","artifactRefs":["a"]}`, true},
+	} {
+		_, _, _, err := version.ParseAndValidateManifestV2([]byte(base+tc.services+`]}`), nil, false)
+		if tc.valid != (err == nil) || err != nil && !strings.Contains(err.Error(), "orders") {
+			t.Errorf("%s: %v", tc.services, err)
+		}
+	}
+}

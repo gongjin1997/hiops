@@ -681,6 +681,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 
 	budget := rolloutBudget{}
 	steps := make([]execution.StepSpec, 0, len(groups)*2)
+	indexes := make(map[string]version.DeploymentIndex, len(pvCache))
 
 	for _, g := range groups {
 		first := *g.Items[0]
@@ -691,15 +692,24 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if !ok {
 			return execution.Run{}, 0, planChanged()
 		}
-		svcSpec, ok := serviceSpec(pv, g.ServiceName)
-		if !ok || svcSpec.DeployTimeoutSeconds <= 0 {
+		idx, ok := indexes[pv.ID]
+		if !ok {
+			var err error
+			idx, err = version.IndexDeployment(pv.Services, pv.Artifacts)
+			if err != nil {
+				return execution.Run{}, 0, planChanged()
+			}
+			indexes[pv.ID] = idx
+		}
+		svcSpec := idx.Services[g.ServiceName]
+		if svcSpec == nil || svcSpec.DeployTimeoutSeconds <= 0 {
 			return execution.Run{}, 0, planChanged()
 		}
 
 		deps := g.DependsOn
 
 		chain := chains[first.ID]
-		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, svcSpec, chain, paramSnapshotID)
+		stepType, inputObj, stepErr := buildStepSpecForItem(proj, first, pv, *svcSpec, chain, paramSnapshotID)
 		if stepErr != nil {
 			return execution.Run{}, 0, &GateError{
 				Status:  http.StatusUnprocessableEntity,
@@ -737,24 +747,13 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, g.ServiceName)
 			inputObj["artifactDir"] = artifactDir
 
-			artByID := make(map[string]version.ArtifactEntry, len(pv.Artifacts))
-			for _, a := range pv.Artifacts {
-				artByID[a.ID] = a
-			}
 			var artStepKeys []string
 			for _, artRef := range svcSpec.ArtifactRefs {
-				art, ok := artByID[artRef]
-				if !ok || strings.TrimSpace(art.ID) == "" {
-					continue
-				}
-				artStepKey := "artsvc:" + g.StepKey + ":" + art.ID
-				filename := path.Base(strings.TrimSpace(art.Path))
-				if filename == "" || filename == "." || filename == "/" {
-					filename = strings.TrimSpace(art.Name)
-				}
+				artStepKey := "artsvc:" + g.StepKey + ":" + artRef
+				filename := idx.Filenames[artRef]
 				artFields := map[string]any{
 					"versionId":   pv.ID,
-					"artifactId":  art.ID,
+					"artifactId":  artRef,
 					"filename":    filename,
 					"product":     proj.Product,
 					"version":     pv.Version,

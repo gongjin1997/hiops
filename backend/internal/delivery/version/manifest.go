@@ -12,6 +12,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -210,7 +211,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 
 	// Validate mandatory SHA-256 on every artifact and unique artifact IDs.
-	artByID := make(map[string]ArtifactEntry, len(m.Artifactory))
 	for i := range m.Artifactory {
 		a := &m.Artifactory[i]
 		a.ID = strings.TrimSpace(a.ID)
@@ -224,16 +224,12 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if strings.ContainsAny(a.ID, "/\\\x00") {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
 		}
-		if _, dup := artByID[a.ID]; dup {
-			return ManifestV2{}, "", false, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
-		}
 		if a.Path == "" || strings.Contains(a.Path, "..") || strings.ContainsAny(a.Path, "\x00\\") {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 路径无效: %q", a.ID, a.Path)
 		}
 		if !sha256HexPattern.MatchString(a.ChecksumSHA256) {
 			return ManifestV2{}, "", false, fmt.Errorf("制品 %s 缺少有效的 SHA-256 摘要（清单第 2 版必填）", a.ID)
 		}
-		artByID[a.ID] = *a
 	}
 
 	// B15: Validate manifest-declared connections (unique names, valid type & urlParam).
@@ -314,11 +310,9 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.DeployTimeoutSeconds == 0 {
 			s.DeployTimeoutSeconds = 600
 		}
-		for _, ref := range s.ArtifactRefs {
-			if _, ok := artByID[ref]; !ok {
-				return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了不存在的制品 %s", s.Name, ref)
-			}
-		}
+	}
+	if _, err := IndexDeployment(m.Services, m.Artifactory); err != nil {
+		return ManifestV2{}, "", false, err
 	}
 	if _, err := serviceOrder(m.Services, false, true); err != nil {
 		return ManifestV2{}, "", false, err
@@ -400,6 +394,48 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 
 	sum := sha256.Sum256(raw)
 	return m, hex.EncodeToString(sum[:]), signedVerified, nil
+}
+
+// 每个版本只建立一次索引。同一主机服务的制品平铺到一个目录，保留文件名而不保留上层路径。
+type DeploymentIndex struct {
+	Services  map[string]*ServiceSpec
+	Filenames map[string]string
+}
+
+func IndexDeployment(services []ServiceSpec, artifacts []ArtifactEntry) (DeploymentIndex, error) {
+	files := make(map[string]string, len(artifacts))
+	for i := range artifacts {
+		a := &artifacts[i]
+		if _, dup := files[a.ID]; dup {
+			return DeploymentIndex{}, fmt.Errorf("artifactory 存在重复 id: %s", a.ID)
+		}
+		files[a.ID] = path.Base(a.Path)
+	}
+	byService := make(map[string]*ServiceSpec, len(services))
+	for i := range services {
+		svc := &services[i]
+		byService[svc.Name] = svc
+		stages := svc.DeployMode != "none" && svc.DeployMode != "container" && svc.SQLFile == "" && svc.ContainerManifest == ""
+		seen := make(map[string]bool, len(svc.ArtifactRefs))
+		for _, ref := range svc.ArtifactRefs {
+			filename, ok := files[ref]
+			if !ok || ref == "" {
+				return DeploymentIndex{}, fmt.Errorf("服务 %s 引用了不存在的制品 %s", svc.Name, ref)
+			}
+			key := ref
+			if stages {
+				if filename == "." || filename == "/" || filename != strings.TrimSpace(filename) {
+					return DeploymentIndex{}, fmt.Errorf("服务 %s 的制品 %s 文件名无效", svc.Name, ref)
+				}
+				key = filename
+			}
+			if seen[key] {
+				return DeploymentIndex{}, fmt.Errorf("服务 %s 的制品重复引用或下发文件名冲突：%s", svc.Name, key)
+			}
+			seen[key] = true
+		}
+	}
+	return DeploymentIndex{byService, files}, nil
 }
 
 func manifestScriptAction(raw string) string {
