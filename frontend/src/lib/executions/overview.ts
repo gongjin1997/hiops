@@ -8,31 +8,19 @@ import { envApi, envHref } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import { formatNumber } from '@/lib/format'
 
-export interface OverviewDay {
-  day: string
-  total: number
-  done: number
-  failed?: number
-}
+import type { Day, EnvironmentOverview } from '@/api/schema'
 
-export interface EnvOverview {
-  nodes: number
-  online: number
-  artifacts: number
-  configs: number
-  days?: OverviewDay[]
-  timezone?: string
-}
+export type OverviewDay = Pick<Day, 'day' | 'total' | 'done'> & Partial<Pick<Day, 'failed'>>
 
-export function useExecutionOverview(env: string, enabled: boolean) {
+export function useExecutionOverview(env: string, enabled: boolean, scope: string) {
   const bootstrap = useBootstrapInfo(enabled)
   const zone = siteTimezone(bootstrap.data?.site?.timezone)
   const ready = enabled && !!bootstrap.data && !bootstrap.error && !bootstrap.isFetching
   const query = useQuery({
-    queryKey: [env, 'overview', 14, zone],
+    queryKey: [env, 'overview', 14, zone, scope],
     gcTime: 0,
     queryFn: async ({ signal }) => {
-      const data = await api.get<EnvOverview>(envApi(env, '/overview'), {
+      const data = await api.get<EnvironmentOverview>(envApi(env, '/overview'), {
         query: { days: 14 },
         signal,
         get skipAuthRedirect() {
@@ -44,6 +32,8 @@ export function useExecutionOverview(env: string, enabled: boolean) {
         await bootstrap.refetch()
         throw new Error(msg.common.siteTimeChanged)
       }
+      if (data.business?.envId !== env || !Array.isArray(data.days))
+        throw new Error(msg.common.invalidOverview)
       return data
     },
     enabled: ready,
@@ -52,6 +42,7 @@ export function useExecutionOverview(env: string, enabled: boolean) {
   return {
     data: ready ? query.data : undefined,
     error: bootstrap.error ?? query.error,
+    isError: bootstrap.isError || query.isError,
     isLoading: bootstrap.isLoading || bootstrap.isFetching || query.isLoading,
     isFetching: bootstrap.isFetching || query.isFetching,
     dataUpdatedAt: query.dataUpdatedAt,

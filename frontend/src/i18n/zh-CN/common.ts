@@ -203,6 +203,7 @@ export const common = {
   pageOf: (page: number) => `第 ${page} 页`,
   prevPage: '上一页',
   nextPage: '下一页',
+  invalidOverview: '总览数据不完整或与当前环境不符，请重新读取。',
   siteTimeChanged: '现场时区已变化，请刷新后重新核对日期。',
   localTime: (value: string, zone: string) => `本机时间 ${value}（${zone}）`,
   justNow: '刚刚',

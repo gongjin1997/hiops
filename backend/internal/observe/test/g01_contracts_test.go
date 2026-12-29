@@ -123,6 +123,7 @@ func TestMonitorResponseSchemas(t *testing.T) {
 	doc, _ := app.CollectOpenAPIWithSpecs()
 	for _, tc := range []struct{ method, path, model string }{
 		{"get", "/metrics/business", "BusinessMetricsReport"},
+		{"get", "/overview", "EnvironmentOverview"},
 		{"get", "/telemetry", "TelemetryReport"},
 		{"get", "/incidents/{incident}", "IncidentDetail"},
 		{"post", "/checks/{checkId}/run", "CheckRun"},
@@ -145,10 +146,12 @@ func TestMonitorResponseSchemas(t *testing.T) {
 		return fields
 	}
 	for model, fields := range map[string][]string{
-		"TelemetryPoint": {"hour", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
-		"TelemetryRoute": {"route", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
-		"IncidentDetail": {"incident", "history"},
-		"CheckRun":       {"passRate", "passedItems", "totalItems", "results"},
+		"TelemetryPoint":      {"hour", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
+		"TelemetryRoute":      {"route", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
+		"IncidentDetail":      {"incident", "history"},
+		"EnvironmentOverview": {"total", "active", "online", "nodes", "configs", "artifacts", "days", "timezone", "business", "recentDeliveries"},
+		"Day":                 {"day", "total", "done", "failed", "jobTotal", "jobDone", "jobFailed"},
+		"CheckRun":            {"passRate", "passedItems", "totalItems", "results"},
 	} {
 		p := props(model)
 		for _, k := range fields {

@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
+	"reflect"
 	"testing"
 
 	"hiops/internal/observe"
@@ -130,8 +130,16 @@ VALUES('proj-ov-1',$1,'首页交付记录','sample-erp','deploy','1.1.0','runnin
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("overview failed (%d): %s", resp.StatusCode, raw)
 	}
-	if !strings.Contains(string(raw), `"business"`) || !strings.Contains(string(raw), `"首页交付记录"`) || !strings.Contains(string(raw), `"versionDistribution"`) {
-		t.Fatalf("overview missing expected business/recentDeliveries sections: %s", raw)
+	var summary observe.EnvironmentOverview
+	if err := json.Unmarshal(raw, &summary); err != nil {
+		t.Fatal(err)
+	}
+	if summary.Business.EnvID != envID || summary.Business.PendingExecutions != envRep.PendingExecutions || summary.Business.ManualInterventionCount != envRep.ManualInterventionCount ||
+		!reflect.DeepEqual(summary.Business.FailedPrechecks, envRep.FailedPrechecks) || !reflect.DeepEqual(summary.Business.VersionDistribution, envRep.VersionDistribution) {
+		t.Fatal("总览中的预检、等待处理和服务分布与业务指标不一致")
+	}
+	if len(summary.RecentDeliveries) != 1 || summary.RecentDeliveries[0].Name != "首页交付记录" || summary.RecentDeliveries[0].TargetVersion != "1.1.0" || summary.RecentDeliveries[0].UpdatedAt.IsZero() {
+		t.Errorf("交付记录不完整: %+v", summary.RecentDeliveries)
 	}
 	// 首页“近 7 天失败作业”按天读 failed，每天都要带上这个字段（没有失败也写 0）。
 	var ov struct {

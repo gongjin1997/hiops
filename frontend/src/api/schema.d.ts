@@ -1032,6 +1032,16 @@ export interface DatabaseConnectionTestInput {
   revision: number;
 }
 
+export interface Day {
+  day: string;
+  done: number;
+  failed: number;
+  jobDone: number;
+  jobFailed: number;
+  jobTotal: number;
+  total: number;
+}
+
 export interface DeliveryFileEntry {
   folder: boolean;
   key: string;
@@ -1450,6 +1460,19 @@ export interface EnvironmentMember {
   name: string;
   status?: string;
   username: string;
+}
+
+export interface EnvironmentOverview {
+  active: number;
+  artifacts: number;
+  business: BusinessMetricsReport;
+  configs: number;
+  days: Day[];
+  nodes: number;
+  online: number;
+  recentDeliveries: OverviewDelivery[];
+  timezone: string;
+  total: number;
 }
 
 export interface EnvironmentSettings {
@@ -2636,6 +2659,16 @@ export interface OverviewAttention {
   items: AttentionItem[];
   nextCursor: string;
   total: number;
+}
+
+export interface OverviewDelivery {
+  id: string;
+  name: string;
+  product: string;
+  scenario: string;
+  status: string;
+  targetVersion: string;
+  updatedAt: string;
 }
 
 export interface ParamDefinition {

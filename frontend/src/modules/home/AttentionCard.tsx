@@ -4,16 +4,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ClipboardCheck, ShieldAlert } from 'lucide-react'
 import { msg } from '@/i18n'
 import { authApi, authKeys, type usePermissions } from '@/lib/auth'
+import type { useExecutionOverview } from '@/lib/executions/overview'
 import { envHref } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
 import { isApiError } from '@/lib/request/errors'
-import {
-  pendingRevision,
-  useHomeAttentionExecutions,
-  useHomeBusiness,
-  useHomeIncidents,
-  useHomeTasks,
-} from './api'
+import { pendingRevision, useHomeAttentionExecutions, useHomeIncidents, useHomeTasks } from './api'
 import { mergeAttention, taskAccess, type AttentionRow } from './attention'
 import { taskKinds, type RecordView } from './taskTypes'
 import { locate } from './destinations'
@@ -39,7 +34,12 @@ const LEAD: Record<AttentionRow['tone'], string> = {
 }
 const H = msg.home.attention
 
-export function useAttention(env: string, actor: string, perms: ReturnType<typeof usePermissions>) {
+export function useAttention(
+  env: string,
+  actor: string,
+  perms: ReturnType<typeof usePermissions>,
+  overview: ReturnType<typeof useExecutionOverview>,
+) {
   const client = useQueryClient()
   const observe = perms.has('observe.metric:read')
   const ops = perms.has('ops.record:read')
@@ -48,11 +48,10 @@ export function useAttention(env: string, actor: string, perms: ReturnType<typeo
   const mine =
     taskKinds.some((kind) => access[kind]) ||
     perms.any('delivery.project:write', 'cmdb.asset:write', 'observe.alert:handle')
-  const checks = useHomeBusiness(env, observe, actor)
   const tasks = useHomeTasks(env, observe, scope)
   const runs = useHomeAttentionExecutions(env, ops, actor)
   const incidents = useHomeIncidents(env, observe, actor)
-  const sources = [...(observe ? [checks, tasks, incidents] : []), ...(ops ? [runs] : [])]
+  const sources = [...(observe ? [overview, tasks, incidents] : []), ...(ops ? [runs] : [])]
   // 分页期间数量改变时，旧页与新页不能拼成同一份结果。
   const first = tasks.data?.pages[0]
   const changed =
@@ -73,16 +72,18 @@ export function useAttention(env: string, actor: string, perms: ReturnType<typeo
   const values = mergeAttention(env, perms.has, {
     tasks: tasks.error ? [] : (tasks.data?.pages ?? []),
     executions: runs.error ? [] : (runs.data?.pages ?? []),
-    prechecks: checks.error ? [] : (checks.data?.failedPrechecks ?? []),
+    prechecks: overview.error ? [] : (overview.data?.business.failedPrechecks ?? []),
     incidents: incidents.error ? [] : (incidents.data ?? []),
   })
   const refresh = async () => {
     await client.invalidateQueries({ queryKey: authKeys.navigation(env) })
-    await client.resetQueries({
-      queryKey: [env, 'home'],
-      predicate: (q) =>
-        ['business', 'attention', 'executions', 'incidents'].includes(String(q.queryKey[2])),
-    })
+    await Promise.all([
+      client.resetQueries({
+        queryKey: [env, 'home'],
+        predicate: (q) => ['attention', 'executions', 'incidents'].includes(String(q.queryKey[2])),
+      }),
+      overview.refetch(),
+    ])
   }
   const more = () => {
     if (tasks.hasNextPage) void tasks.fetchNextPage()

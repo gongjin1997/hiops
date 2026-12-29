@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import type {
-  BusinessMetricsReport,
   CheckConfig as WireConfig,
   CheckMetricsReport,
   CheckRun,
@@ -54,7 +53,6 @@ export const monitorKeys = {
   incidents: (env: string) => [env, 'monitor', 'incidents'] as const,
   incident: (env: string, id: number) => [env, 'monitor', 'incidents', id] as const,
   telemetry: (env: string, hours: number) => [env, 'monitor', 'telemetry', hours] as const,
-  business: (env: string) => [env, 'monitor', 'business'] as const,
   checks: (env: string) => [env, 'monitor', 'checks'] as const,
   checkRuns: (env: string, checkId: string) => [env, 'monitor', 'check-runs', checkId] as const,
 }
@@ -105,21 +103,6 @@ export function useTelemetry(env: string, hours: number, enabled = true, actor =
     queryFn: ({ signal }) =>
       api.get<TelemetryReport>(envApi(env, '/telemetry'), {
         query: { hours },
-        signal,
-        get skipAuthRedirect() {
-          return signal.aborted
-        },
-      }),
-    enabled,
-    gcTime: 0,
-  })
-}
-
-export function useBusinessMetrics(env: string, enabled = true, actor = '') {
-  return useQuery({
-    queryKey: [...monitorKeys.business(env), actor],
-    queryFn: ({ signal }) =>
-      api.get<BusinessMetricsReport>(envApi(env, '/metrics/business'), {
         signal,
         get skipAuthRedirect() {
           return signal.aborted

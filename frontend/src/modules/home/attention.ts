@@ -1,4 +1,4 @@
-import type { AttentionItem, OverviewAttention } from '@/api/schema'
+import type { AttentionItem, FailedPrecheckSummary, OverviewAttention } from '@/api/schema'
 import type { Check } from './taskTypes'
 import L from './taskMessages.json'
 import { msg } from '@/i18n'
@@ -7,7 +7,7 @@ import { executionHref } from '@/lib/executions/links'
 import { enc } from '@/lib/request/client'
 import { incidentName } from '@/lib/overview/incidentName'
 import { labelOf } from '@/lib/status'
-import type { ExecutionPage, FailedPrecheckItem, HomeIncident } from './api'
+import type { ExecutionPage, HomeIncident } from './api'
 
 const H = msg.home.attention
 const INTERNAL_ID =
@@ -80,7 +80,7 @@ export function taskHref(env: string, item: AttentionItem) {
 interface Sources {
   tasks: OverviewAttention[]
   executions: ExecutionPage[]
-  prechecks: FailedPrecheckItem[]
+  prechecks: FailedPrecheckSummary[]
   incidents: HomeIncident[]
 }
 

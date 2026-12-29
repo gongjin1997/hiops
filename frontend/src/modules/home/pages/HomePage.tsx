@@ -73,10 +73,10 @@ export function HomePage() {
     return <ForbiddenState />
   const actor = me.data.user.id
   const scope = JSON.stringify([env, actor, me.data.user.subjectType, nav.data.permissions])
-  return <Summary key={scope} env={env} actor={actor} />
+  return <Summary key={scope} env={env} actor={actor} scope={scope} />
 }
 
-function Summary({ env, actor }: { env: string; actor: string }) {
+function Summary({ env, actor, scope }: { env: string; actor: string; scope: string }) {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const narrowProjects = useMedia('(max-width: 1359px)')
@@ -88,7 +88,7 @@ function Summary({ env, actor }: { env: string; actor: string }) {
   const canHosts = perms.has('cmdb.asset:read')
   const canHostsWrite = perms.has('cmdb.asset:write')
   const canExecRead = perms.has('ops.record:read')
-  const overview = useExecutionOverview(env, canObserve)
+  const overview = useExecutionOverview(env, canObserve, scope)
   const projects = useProjectIndex(env, [env, 'delivery', 'projects'])
   const scenarios = useScenarios(env, canDelivery)
   const hosts = useHosts(env, canHosts)
@@ -101,7 +101,7 @@ function Summary({ env, actor }: { env: string; actor: string }) {
     [canHosts, hosts.error, hosts.data],
   )
   const health = useHealth(env, list)
-  const attention = useAttention(env, actor, perms)
+  const attention = useAttention(env, actor, perms, overview)
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined)
   const rows = canDelivery && !projects.error ? projects.data : undefined
   const recentRows = rows ? recentProjects(rows, 8) : undefined

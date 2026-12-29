@@ -47,7 +47,9 @@ function mount(page: string, data: OverviewDay[], allow = true) {
     'fetch',
     vi.fn(async (url: string) =>
       Response.json(
-        url.includes('/overview') ? { days: data, total: 500, active: 99 } : { items: [] },
+        url.includes('/overview')
+          ? { days: data, total: 500, active: 99, business: { envId: 'lab' } }
+          : { items: [] },
       ),
     ),
   )
@@ -187,6 +189,7 @@ function drill(page: string, control = { zone: 'America/New_York' }) {
         const start = control.zone === 'America/New_York' ? 1 : 2
         return Response.json({
           timezone: control.zone,
+          business: { envId: 'lab' },
           nodes: 0,
           online: 0,
           days: Array.from({ length: 14 }, (_, i) => ({
@@ -280,8 +283,12 @@ it('总览先检测到现场变化时刷新配置，旧时区查询不会取得�
   const { client, overview } = drill('home', { zone: 'Asia/Shanghai' })
   await screen.findByText('共 14 次，成功 0 次')
   expect(overview).toHaveLength(2)
-  expect(client.getQueryData(['lab', 'overview', 14, 'America/New_York'])).toBeUndefined()
-  expect(client.getQueryData(['lab', 'overview', 14, 'Asia/Shanghai'])).toBeDefined()
+  expect(
+    client.getQueriesData({ queryKey: ['lab', 'overview', 14, 'America/New_York'] }),
+  ).toHaveLength(0)
+  expect(
+    client.getQueriesData({ queryKey: ['lab', 'overview', 14, 'Asia/Shanghai'] }),
+  ).toHaveLength(1)
 })
 
 it('切换环境时撤销前一环境未完成的总览请求，响应不能串用', async () => {
@@ -301,25 +308,32 @@ it('切换环境时撤销前一环境未完成的总览请求，响应不能串�
         })
       }
       if (path.endsWith('/next/overview?days=14'))
-        return Response.json({ timezone: 'Asia/Shanghai', days: days.slice(-7) })
+        return Response.json({
+          timezone: 'Asia/Shanghai',
+          days: days.slice(-7),
+          business: { envId: 'next' },
+        })
       throw new Error(path)
     }),
   )
-  const { result, rerender } = renderHook((env: string) => useExecutionOverview(env, true), {
-    initialProps: 'lab',
-    wrapper: ({ children }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    ),
-  })
+  const { result, rerender } = renderHook(
+    (env: string) => useExecutionOverview(env, true, 'reader'),
+    {
+      initialProps: 'lab',
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  )
   await waitFor(() => expect(resolveOld).toBeDefined())
   rerender('next')
   await waitFor(() => expect(result.current.data?.days).toHaveLength(7))
   expect(aborted).toBe(true)
   await act(async () => {
-    resolveOld(Response.json({ days }))
+    resolveOld(Response.json({ days, business: { envId: 'lab' } }))
   })
   expect(result.current.data?.days).toEqual(days.slice(-7))
-  expect(client.getQueryData(['lab', 'overview', 14, 'Asia/Shanghai'])).toBeUndefined()
+  expect(client.getQueryData(['lab', 'overview', 14, 'Asia/Shanghai', 'reader'])).toBeUndefined()
 })
 
 it('后端仍返回旧时区且刷新现场设置未变化时禁止错误跳转', async () => {
@@ -335,12 +349,43 @@ it('后端仍返回旧时区且刷新现场设置未变化时禁止错误跳转'
       ),
     ),
   )
-  const { result } = renderHook(() => useExecutionOverview('lab', true), {
+  const { result } = renderHook(() => useExecutionOverview('lab', true, 'reader'), {
     wrapper: ({ children }) => (
       <QueryClientProvider client={client}>{children}</QueryClientProvider>
     ),
   })
   await waitFor(() => expect(result.current.error?.message).toBe(msg.common.siteTimeChanged))
+  expect(result.current.data).toBeUndefined()
+  expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('切换同号主体时重读总览，跨环境的业务统计不能写入当前缓存', async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockImplementationOnce(async () =>
+        Response.json({ days, business: { envId: 'lab', openIncidentsCount: 6 } }),
+      )
+      .mockImplementationOnce(async () =>
+        Response.json({ days, business: { envId: 'other', openIncidentsCount: 42 } }),
+      ),
+  )
+  const { result, rerender } = renderHook(
+    (actor: string) => useExecutionOverview('lab', true, actor),
+    {
+      initialProps: 'user:1',
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      ),
+    },
+  )
+  await waitFor(() => expect(result.current.data?.business.openIncidentsCount).toBe(6))
+  rerender('token:1')
+  expect(result.current.data).toBeUndefined()
+  await waitFor(() => expect(result.current.error?.message).toBe(msg.common.invalidOverview))
   expect(result.current.data).toBeUndefined()
   expect(fetch).toHaveBeenCalledTimes(2)
 })

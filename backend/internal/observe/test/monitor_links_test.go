@@ -312,6 +312,7 @@ func TestMonitorReadFiltersPostgres(t *testing.T) {
 		"/telemetry?hours=7&hours=8", "/telemetry?hours=0", "/telemetry?hours=169", "/telemetry?period=1",
 		"/check-metrics?hours=2&hours=3", "/check-metrics?checkId=a&checkId=b", "/check-metrics?checkId=%00", "/check-metrics?hours=bad",
 		"/incidents?checkId=%FF", "/incidents?page=2",
+		"/overview?days=14&days=7", "/overview?timezone=UTC&timezone=Asia%2FShanghai", "/overview?day=14", "/overview?timezone=%FF",
 	} {
 		h.API("GET", path+suffix, nil, 400, nil)
 	}

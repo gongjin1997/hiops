@@ -211,6 +211,8 @@ it('运维总览直接是统计卡和两列卡片：没有视图页签，平台�
     'fetch',
     vi.fn(async (url: string) => {
       requests.push(url)
+      if (url.includes('/overview?days=14'))
+        return Response.json({ days: [], business: { envId: 'a' } })
       return Response.json(
         url.includes('/hosts')
           ? { items: [], total: 0 }
@@ -235,7 +237,10 @@ it('运维总览直接是统计卡和两列卡片：没有视图页签，平台�
   for (const name of ['运行概况', '本环境版本分布', '跨环境版本分布'])
     expect(screen.queryByRole('tab', { name })).toBeNull()
   await waitFor(() => expect(requests.length).toBeGreaterThan(0))
-  expect(requests.some((url) => url.includes('/system/metrics/business'))).toBe(false)
+  await waitFor(() =>
+    expect(requests.filter((url) => url.includes('/overview?days=14'))).toHaveLength(1),
+  )
+  expect(requests.some((url) => url.includes('/metrics/business'))).toBe(false)
   // 健康状态和待处理的数都只要没有恢复的，不和历史告警抢 300 条的名额
   const feeds = () =>
     requests.filter((url) => url.includes('/incidents')).map((u) => u.split('?')[1])

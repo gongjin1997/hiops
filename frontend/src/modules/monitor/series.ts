@@ -1,13 +1,13 @@
 import { executionTrend, type OverviewDay } from '@/lib/executions/overview'
 import { formatTime } from '@/lib/format'
 import { msg } from '@/i18n'
-import type { CheckMetricsReport, TelemetryReport } from '@/api/schema'
+import type { CheckMetricsReport, Day, TelemetryReport } from '@/api/schema'
 import T from './incidentMessages.json'
 
 const K = msg.monitor.metrics
-type JobDay = OverviewDay & { jobTotal?: number; jobDone?: number; jobFailed?: number }
+type JobDay = OverviewDay & Partial<Pick<Day, 'jobTotal' | 'jobDone' | 'jobFailed'>>
 
-// Older servers only expose totals for all executions. Never label these as jobs.
+// 作业只是全部执行中的一部分，缺项或计数矛盾时不展示作业统计。
 export function jobTrend(days: JobDay[]) {
   if (
     !days.length ||

@@ -103,7 +103,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:     "查询可处理的容器清单修订和缩容下线待办",
 		Response:    OverviewAttention{},
 	}, s.overviewAttention)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Response: EnvironmentOverview{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", OperationID: "getEnvBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Response: TelemetryReport{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
@@ -377,6 +377,10 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "observe_filters",
 		Operations: map[string]openapi.OperationOverride{
+			read + "overview": {QueryParameters: []map[string]any{
+				{"name": "days", "in": "query", "description": "按自然日统计的天数", "schema": map[string]any{"type": "integer", "enum": []int{7, 14}, "default": 7}},
+				query("timezone", "时区，留空使用现场设置", nil),
+			}},
 			read + "checks": {QueryParameters: []map[string]any{
 				query("scopeType", "检查范围", checkScopes), query("scopeId", "范围编号", nil), query("stage", "执行阶段", nil),
 			}},

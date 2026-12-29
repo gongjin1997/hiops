@@ -3,29 +3,9 @@ import type { AttentionItem, OverviewAttention } from '@/api/schema'
 import { taskKinds } from './taskTypes'
 export { useHomeIncidents, type HomeIncident } from '@/lib/overview/health'
 import { msg } from '@/i18n'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery } from '@tanstack/react-query'
 import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
-
-export interface FailedPrecheckItem {
-  projectId?: string
-  id: string
-  envId: string
-  product: string
-  versionId: string
-  failedCount: number
-  createdAt: string
-}
-
-export interface EnvBusinessMetrics {
-  pendingExecutions: number
-  runningExecutions: number
-  unconfirmedCount: number
-  manualInterventionCount: number
-  failedPrecheckCount: number
-  openIncidentsCount: number
-  failedPrechecks?: FailedPrecheckItem[]
-}
 
 export interface HomeExecution {
   detailPath: string
@@ -39,19 +19,7 @@ export interface HomeExecution {
 }
 
 export const homeKeys = {
-  business: (env: string) => [env, 'home', 'business'] as const,
   executions: (env: string) => [env, 'home', 'executions'] as const,
-}
-
-export function useHomeBusiness(env: string, enabled: boolean, actor: string) {
-  return useQuery({
-    queryKey: [...homeKeys.business(env), actor],
-    gcTime: 0,
-    queryFn: ({ signal }) =>
-      api.get<EnvBusinessMetrics>(envApi(env, '/metrics/business'), { signal }),
-    enabled,
-    staleTime: 20_000,
-  })
 }
 
 export interface ExecutionPage {
