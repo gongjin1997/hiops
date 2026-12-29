@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from 'react'
-import type { DeployStackActionRequest, StackRecord } from '@/api/schema'
+import type { ResolutionInput, StackRecord } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useConfirm } from '@/kit'
 import { productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
@@ -8,7 +8,7 @@ import { appsKeys, executeStackAction, type StackAction } from '../api'
 
 const S = msg.apps.stacks
 type Row = Pick<StackRecord, 'id' | 'executionRunId' | 'name' | 'status' | 'canRetry'>
-type Request = { id: string; action: StackAction; body?: DeployStackActionRequest }
+type Request = { id: string; action: StackAction; body?: ResolutionInput }
 
 export const retryLabel = (row: Row) =>
   row.status === 'succeeded_with_warnings' ? S.retryWarned : S.retry

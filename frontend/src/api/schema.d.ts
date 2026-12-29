@@ -1164,13 +1164,6 @@ export interface DeployRunGroupVersionCreateRequest {
   version: string;
 }
 
-export interface DeployStackActionRequest {
-  confirmEnvironment?: string;
-  rationale?: string;
-  stepId?: string;
-  targetId?: string;
-}
-
 export interface DeployStackCreateRequest {
   configLabelIds?: string[];
   confirmEnvironment?: string;

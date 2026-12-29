@@ -30,7 +30,6 @@ func init() {
 		RunGroupUpdate  DeployRunGroupUpdateRequest
 		RunGroupBranch  DeployRunGroupVersionCreateRequest
 		RunGroupExecute DeployRunGroupExecuteRequest
-		StackAction     DeployStackActionRequest
 	}{})
 	schemas["DeployStackCreateRequest"] = stackparams.CreateSchema()
 	openapi.RegisterFragment(openapi.Fragment{
@@ -44,13 +43,13 @@ func init() {
 			"DELETE /environments/{environment}/deploy/templates/{id}/versions/{version}": {QueryParameters: []map[string]any{
 				{"name": "revision", "in": "query", "description": "版本列表里这一行的修订，指定时拒绝删除已变更的版本", "schema": map[string]any{"type": "string"}},
 			}},
-			"POST /environments/{environment}/deploy/templates/{id}/save-as":       {RequestSchema: "DeployTemplateSaveAsRequest", SuccessStatus: "201", RequestBodyOptional: true},
-			"POST /environments/{environment}/deploy/templates/import":             {RequestSchema: "DeployTemplateImportRequest", SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/run-groups":                   {RequestSchema: "DeployRunGroupCreateRequest", SuccessStatus: "201"},
-			"POST /environments/{environment}/deploy/run-groups/{id}/execute":      {RequestSchema: "DeployRunGroupExecuteRequest", SuccessStatus: "202", RequestBodyOptional: true},
-			"POST /environments/{environment}/deploy/stacks":                       {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
-			"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {RequestSchema: "DeployStackActionRequest", RequestBodyOptional: true},
-			"GET " + sqlfiles.KittingRoute:                                         sqlfiles.KittingOperation(),
+			"POST /environments/{environment}/deploy/templates/{id}/save-as":  {RequestSchema: "DeployTemplateSaveAsRequest", SuccessStatus: "201", RequestBodyOptional: true},
+			"POST /environments/{environment}/deploy/templates/import":        {RequestSchema: "DeployTemplateImportRequest", SuccessStatus: "201"},
+			"POST /environments/{environment}/deploy/run-groups":              {RequestSchema: "DeployRunGroupCreateRequest", SuccessStatus: "201"},
+			"POST /environments/{environment}/deploy/run-groups/{id}/execute": {RequestSchema: "DeployRunGroupExecuteRequest", SuccessStatus: "202", RequestBodyOptional: true},
+			"POST /environments/{environment}/deploy/stacks":                  {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
+
+			"GET " + sqlfiles.KittingRoute: sqlfiles.KittingOperation(),
 			"GET " + sqlfiles.Route: {
 				Description:     "需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列原生交付库的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。",
 				QueryParameters: openapi.CandidateParameters("按相对路径搜索，字面匹配", httpx.DefaultPageSize),
@@ -176,7 +175,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		ExecutionRunId string            `json:"executionRunId"`
 		Events         []execution.Event `json:"events"`
 	}{}, Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployStackLogs", Summary: "查询部署堆栈事件与步骤日志"}, s.handleGetStackLogs)
-	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", DuringMaintenance: []string{"cancel", "reconcile", "confirm-succeeded", "abandon"}, Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: DeployStackActionRequest{}}, s.handleStackAction)
+	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/stacks/{id}/actions/{action}", DuringMaintenance: []string{"cancel", "reconcile", "confirm-succeeded", "abandon"}, Response: StackRecord{}, Permission: perm.PermDeployStackExecute, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "executeDeployStackAction", Summary: "执行部署堆栈命令（终止 cancel、重试失败或带警告步骤 retry、核对 reconcile、确认成功 confirm-succeeded、确认失败 abandon）", Request: execution.ResolutionInput{}, RequestOptional: true}, s.handleStackAction)
 }
 
 func (s *Service) handleStepTypes(w http.ResponseWriter, r *http.Request) {

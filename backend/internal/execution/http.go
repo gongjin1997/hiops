@@ -201,12 +201,9 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, run)
 }
 
-// ReadActionInput decodes both execution and stack commands. Only an
-// omitted selector may mean "all". A null, duplicate or misspelled
-// selector must never expand the scope of a command. Direct execution
-// actions take an environment name only for retry. Stack commands keep
-// their existing request shape for older clients.
-func ReadActionInput(w http.ResponseWriter, r *http.Request, action string, stack bool) (ResolutionInput, bool) {
+// ReadActionInput 为执行和堆栈读取同一份命令。只有省略选择条件才表示全部。
+// 只有重试才接受生产环境名称，避免把错误参数当作已确认的操作。
+func ReadActionInput(w http.ResponseWriter, r *http.Request, action string) (ResolutionInput, bool) {
 	obj, ok := httpx.ReadJSONObject(w, r, 64<<10, true)
 	if !ok {
 		return ResolutionInput{}, false
@@ -222,7 +219,7 @@ func ReadActionInput(w http.ResponseWriter, r *http.Request, action string, stac
 		allowed = append(allowed, "stepId")
 		in.StepID = obj.Label("stepId", "步骤编号", obj.Has("stepId"))
 	}
-	if stack || action == "retry" {
+	if action == "retry" {
 		allowed = append(allowed, "confirmEnvironment")
 		in.ConfirmEnvironment = obj.Label("confirmEnvironment", "生产环境确认名称", false)
 	}
@@ -240,7 +237,7 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	action := strings.ToLower(strings.TrimSpace(r.PathValue("action")))
 
-	in, ok := ReadActionInput(w, r, action, false)
+	in, ok := ReadActionInput(w, r, action)
 	if !ok {
 		return
 	}

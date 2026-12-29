@@ -62,14 +62,6 @@ type DeployRunGroupExecuteRequest struct {
 	ConfirmEnvironment string                     `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行含主机或接口调用步骤时须填写当前环境名称"`
 }
 
-// DeployStackActionRequest is the optional request payload for POST /environments/{environment}/deploy/stacks/{id}/actions/{action} (G01).
-type DeployStackActionRequest struct {
-	StepID             string `json:"stepId,omitempty" label:"目标步骤标识" desc:"重试时可选指定单个失败步骤"`
-	TargetID           string `json:"targetId,omitempty" label:"目标编号" desc:"核对、确认成功、确认失败时可选指定单个待核对目标"`
-	Rationale          string `json:"rationale,omitempty" label:"操作原因"`
-	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境重试时须填写当前环境名称"`
-}
-
 // TemplateRecord is one version of a deployment template.
 type TemplateRecord struct {
 	ID              string                   `json:"id"`
