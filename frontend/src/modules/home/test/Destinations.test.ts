@@ -3,7 +3,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { authKeys } from '@/lib/auth'
 import { mergeAttention, taskHref } from '../attention'
 import { locate, matching, sameCheck, sealed, validCheckpoint } from '../destinations'
-import type { AttentionItem, OverviewAttention } from '../taskTypes'
+import type { AttentionItem, OverviewAttention } from '@/api/schema'
 
 afterEach(() => {
   vi.restoreAllMocks()

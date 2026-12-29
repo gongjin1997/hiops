@@ -15,7 +15,7 @@ import {
   useHomeTasks,
 } from './api'
 import { mergeAttention, taskAccess, type AttentionRow } from './attention'
-import { counts, type RecordView } from './taskTypes'
+import { taskKinds, type RecordView } from './taskTypes'
 import { locate } from './destinations'
 import { PrecheckRecord } from './PrecheckRecord'
 import L from './taskMessages.json'
@@ -46,10 +46,7 @@ export function useAttention(env: string, actor: string, perms: ReturnType<typeo
   const access = taskAccess(perms.has)
   const scope = JSON.stringify([env, actor, access, ops, observe])
   const mine =
-    access.workflow_checkpoint ||
-    access.precheck_expired ||
-    access.manifest_revision ||
-    access.manual_removal ||
+    taskKinds.some((kind) => access[kind]) ||
     perms.any('delivery.project:write', 'cmdb.asset:write', 'observe.alert:handle')
   const checks = useHomeBusiness(env, observe, actor)
   const tasks = useHomeTasks(env, observe, scope)
@@ -60,7 +57,9 @@ export function useAttention(env: string, actor: string, perms: ReturnType<typeo
   const first = tasks.data?.pages[0]
   const changed =
     tasks.data?.pages.some(
-      (page) => page.total !== first?.total || counts(page).some((n, i) => n !== counts(first)[i]),
+      (page) =>
+        page.total !== first?.total ||
+        taskKinds.some((key) => page.countsByType[key] !== first.countsByType[key]),
     ) || runs.data?.pages.some((page) => page.total !== runs.data.pages[0]?.total)
   useEffect(() => {
     if (changed)

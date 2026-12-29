@@ -1,5 +1,6 @@
 // 运维总览分组接口（只调用 /api/v1；按有效权限按需拉取，不产生意外 403）。
-import { counts, type AttentionItem, type OverviewAttention } from './taskTypes'
+import type { AttentionItem, OverviewAttention } from '@/api/schema'
+import { taskKinds } from './taskTypes'
 export { useHomeIncidents, type HomeIncident } from '@/lib/overview/health'
 import { msg } from '@/i18n'
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
@@ -102,12 +103,16 @@ export async function readTasks(env: string, cursor: string, limit: number, sign
       return signal.aborted
     },
   })
+  const counts = taskKinds.map((key) => page?.countsByType?.[key])
   if (
     page?.envId !== env ||
-    !page.countsByType ||
     !Array.isArray(page.items) ||
-    counts(page).some((n) => !Number.isSafeInteger(n) || n < 0) ||
-    page.total !== counts(page).reduce((sum, n) => sum + n, 0) ||
+    !Number.isSafeInteger(page.total) ||
+    counts.some((n) => !Number.isSafeInteger(n) || n < 0) ||
+    page.total !== counts.reduce((sum, n) => sum + n, 0) ||
+    page.items.length > Math.min(limit, page.total) ||
+    page.items.some((item) => !taskKinds.includes(item?.type)) ||
+    typeof page.nextCursor !== 'string' ||
     (page.nextCursor && (!page.items.length || page.nextCursor === cursor))
   )
     throw new Error(msg.home.attention.invalid)
@@ -127,7 +132,7 @@ export function useHomeTasks(env: string, enabled: boolean, actor: string) {
 
 // 从首页跳到清单时复核已存提议。只取身份和状态，不把修订正文放进首页缓存。
 export async function pendingRevision(env: string, item: AttentionItem, signal: AbortSignal) {
-  const path = `/k8s/manifests/${enc(item.serviceName ?? '')}/revisions`
+  const path = `/k8s/manifests/${enc(item.serviceName)}/revisions`
   const data = await api.get<{
     items: { id: string; envId: string; serviceName: string; status: string }[]
   }>(envApi(env, path), { signal })

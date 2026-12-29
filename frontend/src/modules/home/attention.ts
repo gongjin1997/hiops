@@ -1,4 +1,5 @@
-import type { AttentionItem, OverviewAttention, Check } from './taskTypes'
+import type { AttentionItem, OverviewAttention } from '@/api/schema'
+import type { Check } from './taskTypes'
 import L from './taskMessages.json'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
@@ -31,7 +32,7 @@ export interface AttentionRow {
   check?: Check
 }
 
-export function taskAccess(has: Has) {
+export function taskAccess(has: Has): Record<AttentionItem['type'], boolean> {
   const observe = has('observe.metric:read')
   return {
     manifest_revision: observe && has('config.file:read') && has('config.file:write'),

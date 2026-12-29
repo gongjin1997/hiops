@@ -4,12 +4,12 @@ import { MemoryRouter, Route, Routes, useLocation } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { AttentionItem, OverviewAttention } from '../taskTypes'
+import type { AttentionItem, OverviewAttention } from '@/api/schema'
 import { authKeys, usePermissions } from '@/lib/auth'
 import { api } from '@/lib/request/client'
 import { ApiError } from '@/lib/request/errors'
 import { AttentionCard, AttentionTile, useAttention } from '../AttentionCard'
-import { type HomeExecution } from '../api'
+import { readTasks, type HomeExecution } from '../api'
 import { mergeAttention, taskHref } from '../attention'
 
 const env = 'lab'
@@ -52,7 +52,12 @@ function page(
     envId: env,
     items,
     total: manifests + removals,
-    countsByType: { manifest_revision: manifests, manual_removal: removals },
+    countsByType: {
+      manifest_revision: manifests,
+      manual_removal: removals,
+      workflow_checkpoint: 0,
+      precheck_expired: 0,
+    },
     nextCursor,
   }
 }
@@ -281,6 +286,18 @@ describe('关注项卡片和查看全部', () => {
     fireEvent.click(screen.getAllByText('去处理')[0]!)
     await waitFor(() => expect(screen.getByRole('status').textContent).toContain('rev=abc'))
     expect(post).not.toHaveBeenCalled()
+  })
+  it('缺少待办分类、列表与总数矛盾或游标缺失时不能展示成空态', async () => {
+    const empty = page([], 0, 0)
+    const get = vi.spyOn(api, 'get')
+    for (const partial of [
+      { countsByType: { manifest_revision: 0, manual_removal: 0 } },
+      { items: [manifest('stale')] },
+      { nextCursor: null },
+    ]) {
+      get.mockResolvedValueOnce({ ...empty, ...partial })
+      await expect(readTasks(env, '', 5, new AbortController().signal)).rejects.toThrow()
+    }
   })
   it('失败不冒充空态，重试后取回正确计数', async () => {
     const feed = vi

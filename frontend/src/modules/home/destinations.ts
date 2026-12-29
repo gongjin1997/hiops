@@ -6,7 +6,8 @@ import { isApiError } from '@/lib/request/errors'
 import { readProjects } from '@/lib/overview/projects'
 import { readTasks } from './api'
 import { taskAccess, type AttentionRow } from './attention'
-import type { AttentionItem, Check, RecordView, Target } from './taskTypes'
+import type { AttentionItem } from '@/api/schema'
+import type { Check, RecordView, Target } from './taskTypes'
 import L from './taskMessages.json'
 
 interface Latest {
