@@ -228,6 +228,36 @@ describe('工程参数的部署规划与服务候选', () => {
     },
   )
 
+  it.each(['version', 'plan'])(
+    '规划依赖读取失败时隐藏修改入口，重试成功后恢复 %s',
+    async (kind) => {
+      const { qc } = mount({ tab: 'plan' })
+      const key =
+        kind === 'plan' ? deliveryKeys.sitePlan('lab', 'erp', 'pv-1') : deliveryKeys.version('pv-1')
+      const data = qc.getQueryData(key)
+      expect(
+        (await screen.findAllByRole('button', { name: P.editBinding })).length,
+      ).toBeGreaterThan(0)
+      await act(async () => {
+        await qc
+          .fetchQuery({
+            queryKey: key,
+            staleTime: 0,
+            queryFn: async () => {
+              throw new Error('read failed')
+            },
+          })
+          .catch(() => {})
+      })
+      const retry = await screen.findByRole('button', { name: msg.common.retry })
+      expect(screen.queryByRole('button', { name: P.editBinding })).toBeNull()
+      vi.mocked(fetch).mockResolvedValueOnce(Response.json(data))
+      fireEvent.click(retry)
+      await screen.findByText('order-api')
+      expect(screen.getAllByRole('button', { name: P.editBinding }).length).toBeGreaterThan(0)
+    },
+  )
+
   it('没有资产读取权限的会话不查询动态组', async () => {
     const { qc } = mount({ tab: 'plan', grants: ['delivery.param:read'] })
     await screen.findByRole('tab', { name: new RegExp(P.tabs.plan) })
@@ -518,6 +548,54 @@ describe('工程参数的部署规划与服务候选', () => {
     },
   )
 
+  it('服务参数按当前版本的规划展示去重主机和端口，普通同名参数仍可改', async () => {
+    const { qc } = mount({ tab: 'service', withCustomParams: false })
+    await act(async () => {
+      qc.setQueryData(deliveryKeys.version('pv-1'), {
+        id: 'pv-1',
+        product: 'erp',
+        version: '1.0.0',
+        services: [{ name: 'auth-svc' }],
+        parameters: [
+          {
+            scope: 'service',
+            service: 'auth-svc',
+            key: 'PORT',
+            type: 'string',
+            defaultValue: '5000',
+          },
+        ],
+      })
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        envId: 'lab',
+        product: 'erp',
+        versionId: 'pv-1',
+        bindings: [
+          {
+            serviceName: 'auth-svc',
+            hosts: ['node-a', 'node-b'],
+            groupHosts: ['node-b', 'node-c'],
+            port: 8080,
+          },
+          { serviceName: 'other', hosts: ['hidden-node'], port: 7070 },
+        ],
+        parameters: [
+          { key: 'PORT', service: 'auth-svc', scope: 'service', value: '  ', hasValue: true },
+        ],
+      })
+    })
+    const rows = await screen.findAllByText(P.generated)
+    expect(rows).toHaveLength(2)
+    for (const tag of rows)
+      expect(within(tag.closest('tr')!).queryByRole('button', { name: P.edit })).toBeNull()
+    expect(screen.getByText('node-a、node-b、node-c')).toBeTruthy()
+    expect(screen.getByText('8080')).toBeTruthy()
+    expect(screen.queryByText(/hidden-node|7070/)).toBeNull()
+    const port = within(screen.getByText('PORT').closest('tr')!)
+    expect(port.getByText('5000')).toBeTruthy()
+    expect(port.getByRole('button', { name: P.edit })).toBeTruthy()
+  })
+
   it('密文不预填同名建议值和旧默认值，留空仍按敏感参数提交', async () => {
     const { qc, writes } = mount({ tab: 'environment', withCustomParams: false })
     const row = { key: 'PRIVATE_VALUE', scope: 'environment' }
@@ -542,7 +620,7 @@ describe('工程参数的部署规划与服务候选', () => {
     const entry = (await screen.findByText(row.key)).closest('tr')!
     expect(screen.queryByText(/old-value|other-value/)).toBeNull()
     expect(screen.queryByText(P.suggested)).toBeNull()
-    expect(within(entry).getByText(P.sensitive)).toBeTruthy()
+    expect(within(entry).getByText(P.notSet)).toBeTruthy()
     expect(
       within(screen.getByText('PRIVATE_DEFAULT').closest('tr')!).getByText(P.sensitive),
     ).toBeTruthy()

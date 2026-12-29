@@ -2611,7 +2611,6 @@ export interface ParamValueInput {
 }
 
 export interface ParamValueView {
-  generated?: boolean;
   hasValue: boolean;
   key: string;
   scope: string;
@@ -3823,7 +3822,6 @@ export interface SiteCertificate {
 export interface SitePlanView {
   bindings?: ServiceBinding[];
   envId: string;
-  generatedHostParams?: Record<string, string[]>;
   parameters?: ParamValueView[];
   product: string;
   suggestions?: ParamSuggestion[];

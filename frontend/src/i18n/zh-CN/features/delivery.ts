@@ -624,6 +624,7 @@ export const delivery = {
       actions: '操作',
     },
     generated: '来自部署规划',
+    versionDefault: '版本默认',
     suggested: '预填，未保存',
     twoStoresNote:
       '上面是交付工程用的版本参数，下面是部署模板和堆栈用的自定义参数。未填写的普通版本参数可用同名普通参数预填，保存后生效。',

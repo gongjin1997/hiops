@@ -24,7 +24,7 @@ func TestSitePlanHostListPostgres(t *testing.T) {
 	hosts := []string{" app-01 ", "app-02", "app-01"}
 	v, err := save(hosts...)
 	want := []string{"app-01", "app-02"}
-	if err != nil || len(v.Bindings) != 1 || v.Bindings[0].Replicas != 2 || !slices.Equal(v.Bindings[0].Hosts, want) || !slices.Equal(v.GeneratedHostParam["API_HOSTS"], want) || hosts[0] != " app-01 " {
+	if err != nil || len(v.Bindings) != 1 || v.Bindings[0].Replicas != 2 || !slices.Equal(v.Bindings[0].Hosts, want) || !slices.Equal(v.Bindings[0].TargetHosts(), want) || hosts[0] != " app-01 " {
 		t.Errorf("persisted hosts, generated hosts, replica count or original input changed unexpectedly: %v", err)
 	}
 	for _, bad := range []string{"  ", "bad\x00name"} {

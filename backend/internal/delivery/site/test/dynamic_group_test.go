@@ -53,18 +53,19 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 			{"key": "DB_PASSWORD", "scope": "environment", "value": "secret-pass", "sensitive": true},
 		},
 	}, http.StatusOK, nil)
-	plan := func() (site.ServiceBinding, []string) {
+	plan := func() site.ServiceBinding {
 		t.Helper()
 		var view site.SitePlanView
 		h.API(http.MethodGet, env+"/site/plan?product="+sampleproduct.ProductCode, nil, http.StatusOK, &view)
-		return view.Bindings[0], view.GeneratedHostParam["AUTH_SVC_HOSTS"]
+		return view.Bindings[0]
 	}
-	binding, generated := plan()
+	binding := plan()
+	generated := binding.TargetHosts()
 	if !slices.Equal(binding.Hosts, []string{"other-1", "auth-1"}) || !slices.Equal(binding.GroupHosts, []string{"auth-1", "auth-2"}) || !slices.Equal(generated, []string{"other-1", "auth-1", "auth-2"}) {
 		t.Fatalf("plan %+v generated %v", binding, generated)
 	}
 	h.API(http.MethodPost, env+"/hosts/batch-lifecycle", map[string]any{"hosts": []host.HostRevision{{ID: second, Revision: 1}}, "status": "retired"}, http.StatusOK, nil)
-	if _, generated = plan(); !slices.Equal(generated, []string{"other-1", "auth-1"}) {
+	if generated = plan().TargetHosts(); !slices.Equal(generated, []string{"other-1", "auth-1"}) {
 		t.Fatalf("a retired host stays in the plan: %v", generated)
 	}
 
@@ -77,7 +78,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	if _, err := h.EnvDB().Exec(`DELETE FROM cmdb_dynamic_groups WHERE id=$1`, group.ID); err != nil {
 		t.Fatal(err)
 	}
-	if binding, _ = plan(); !binding.GroupMissing {
+	if binding = plan(); !binding.GroupMissing {
 		t.Fatalf("missing group not reported: %+v", binding)
 	}
 	var run site.PrecheckRun
@@ -88,7 +89,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	if fields["bindings[0].dynamicGroupId"] == "" {
 		t.Fatalf("missing group error: %v", fields)
 	}
-	if binding, _ = plan(); binding.ServiceName != "auth-svc" {
+	if binding = plan(); binding.ServiceName != "auth-svc" {
 		t.Fatalf("invalid save changed bindings: %v", binding)
 	}
 	if saved, err := readSavedValues(t, h, req.Product); err != nil || saved["PORT"] != "" {

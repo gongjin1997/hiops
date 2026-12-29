@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -17,12 +18,12 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres verifies P5-17 planning:
+// TestSitePlanningValidationTargetsAndCertificatesPostgres verifies P5-17 planning:
 //   - Required params & type checks (int, jdbc) reject invalid input
 //   - Secret params encrypted at rest and writeOnly on GET (hasValue=true, value="")
 //   - Host-class parameters auto-generated from service host bindings
 //   - Certificate expiry alerts (expiring_soon / expired)
-func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.T) {
+func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
 		t.Fatal(err)
@@ -60,7 +61,7 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 		t.Fatalf("expected 422 for type mismatch, got HTTP %d", badTypeResp.StatusCode)
 	}
 
-	// 3. Valid plan with host bindings & secret param -> saved, secret redacted on GET, host params auto-generated!
+	// 3. Valid plan with host bindings & secret param -> saved, secret redacted on GET, targets and port retained.
 	var saved site.SitePlanView
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
@@ -78,8 +79,10 @@ func TestSitePlanningValidationAutoHostParamsAndCertificatesPostgres(t *testing.
 	if len(saved.ValidationErrors) != 0 {
 		t.Fatalf("expected zero validation errors, got %v", saved.ValidationErrors)
 	}
-	if _, ok := saved.GeneratedHostParam["ORDER_API_HOSTS"]; !ok {
-		t.Fatalf("expected auto-generated ORDER_API_HOSTS from service bindings, got %+v", saved.GeneratedHostParam)
+	if !slices.ContainsFunc(saved.Bindings, func(b site.ServiceBinding) bool {
+		return b.ServiceName == "order-api" && b.Port == 18080 && slices.Equal(b.TargetHosts(), []string{"node-a", "node-b"})
+	}) {
+		t.Fatal("planning lost service targets or port")
 	}
 	foundSecret := false
 	for _, p := range saved.Parameters {

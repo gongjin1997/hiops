@@ -66,7 +66,6 @@ type ParamValueView struct {
 	Value     string    `json:"value,omitempty"` // omitted when Sensitive=true
 	Sensitive bool      `json:"sensitive"`
 	HasValue  bool      `json:"hasValue"`
-	Generated bool      `json:"generated,omitempty"` // true for host params auto-generated from planning
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
@@ -86,13 +85,12 @@ type SiteCertificate struct {
 
 // SitePlanView 只返回所选产品的服务规划和参数。
 type SitePlanView struct {
-	EnvID              string              `json:"envId"`
-	Product            string              `json:"product"`
-	VersionID          string              `json:"versionId,omitempty"`
-	Bindings           []ServiceBinding    `json:"bindings"`
-	Parameters         []ParamValueView    `json:"parameters"`
-	GeneratedHostParam map[string][]string `json:"generatedHostParams"`
-	ValidationErrors   []string            `json:"validationErrors,omitempty"`
+	EnvID            string           `json:"envId"`
+	Product          string           `json:"product"`
+	VersionID        string           `json:"versionId,omitempty"`
+	Bindings         []ServiceBinding `json:"bindings"`
+	Parameters       []ParamValueView `json:"parameters"`
+	ValidationErrors []string         `json:"validationErrors,omitempty"`
 	// Suggestions are values from the parameter page's environment and
 	// service tabs for planned parameters with no saved value (D-02). They
 	// only prefill the form.

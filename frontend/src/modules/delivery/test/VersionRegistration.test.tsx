@@ -126,7 +126,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-it('敏感默认值只显示状态，兼容只有类型或敏感标记的旧详情', () => {
+it('密文默认值只认服务端设置状态，错误返回的内容不展示也不作已设置', () => {
   const common = { scope: 'environment', required: false, type: 'string' }
   mount({
     parameters: [
@@ -140,7 +140,7 @@ it('敏感默认值只显示状态，兼容只有类型或敏感标记的旧详�
   for (const key of ['A_KEY', 'B_KEY', 'C_KEY', 'D_KEY']) {
     const row = screen.getByText(key).closest('tr')!
     const p = msg.delivery.params
-    expect(within(row).getByText(key === 'D_KEY' ? p.notSet : p.sensitive)).toBeTruthy()
+    expect(within(row).getByText(key === 'C_KEY' ? p.sensitive : p.notSet)).toBeTruthy()
   }
   expect(screen.queryByText(/old-(type|flag)-value/)).toBeNull()
   const table = screen.getByText('密文').closest('table')!

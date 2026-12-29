@@ -429,12 +429,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, Bindings: bindings, GeneratedHostParam: make(map[string][]string, len(bindings))}
-	for _, b := range view.Bindings {
-		// Auto-generate structured host parameters from planning (方案 6.14 / P5-17).
-		paramName := strings.ToUpper(strings.ReplaceAll(b.ServiceName, "-", "_")) + "_HOSTS"
-		view.GeneratedHostParam[paramName] = b.TargetHosts()
-	}
+	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, Bindings: bindings}
 
 	plainForVal := map[string]string{}
 	sensitiveByKey := sensitiveSiteKeys(pv)

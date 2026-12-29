@@ -31,11 +31,10 @@ import {
   useSitePlan,
   type DeliveryParamView,
   type ParamHistoryEntry,
-  type ParamValueView,
   type ServiceBinding,
   type SiteCertificate,
 } from '../api'
-import { parameterDisplay } from '../parameterDisplay'
+import { parameterRows, type ParameterRow } from '../parameterDisplay'
 import L from '../paramImport/messages.json'
 import { ParamImport } from '../paramImport/ParamImport'
 import { labelOf } from '@/lib/status'
@@ -55,7 +54,6 @@ import {
   FormDrawer,
   useDraftChanges,
   Input,
-  Loading,
   Modal,
   Mono,
   Notice,
@@ -227,14 +225,20 @@ function ParamsWorkspace({ env }: { env: string }) {
   const needsPlan = tab !== 'history' && (tab !== 'certs' || (certOpen && canWrite))
   const versions = useEnvVersions(env, needsPlan)
   const [selectedVersionId, setSelectedVersionId] = useState<string>('')
-  const activeVersionId = needsPlan ? selectedVersionId || versions.data?.[0]?.id || '' : ''
+  const selected = needsPlan
+    ? (versions.data?.find((v) => v.id === selectedVersionId) ?? versions.data?.[0])
+    : undefined
+  const activeVersionId = selected?.id ?? ''
+  const product = selected?.product ?? ''
   const versionDetail = useProductVersion(activeVersionId || undefined)
-  const product =
-    versionDetail.data?.product ??
-    versions.data?.find((v) => v.id === activeVersionId)?.product ??
-    ''
-
   const plan = useSitePlan(env, product, activeVersionId, !!activeVersionId)
+  const planQuery =
+    versions.error || !versions.data
+      ? versions
+      : versionDetail.error || !versionDetail.data
+        ? versionDetail
+        : plan
+  const planReady = !!versionDetail.data && !!plan.data && !planQuery.error
   const certs = useSiteCerts(env, tab === 'certs')
   const runningSpecs = useRunningSpecs(env, product, tab === 'spec' && !!product)
   const showGroups =
@@ -436,40 +440,14 @@ function ParamsWorkspace({ env }: { env: string }) {
   }
 
   const mergedParams = useMemo(() => {
-    const targetScope = tab === 'environment' ? 'environment' : 'service'
+    if (!custom || !versionDetail.data || !plan.data) return
     const kw = search.trim().toLowerCase()
-    const valueMap = new Map<string, ParamValueView>()
-    for (const p of plan.data?.parameters ?? []) {
-      valueMap.set(`${p.scope}:${p.service ?? ''}:${p.key}`, p)
-    }
-    const suggestMap = new Map(
-      (plan.data?.suggestions ?? []).map((s) => [
-        `${s.scope}:${s.service ?? ''}:${s.key}`,
-        s.value,
-      ]),
+    return parameterRows(tab, versionDetail.data, plan.data).filter(
+      (r) =>
+        (tab !== 'service' || !svcFilter || r.service === svcFilter) &&
+        (!kw || r.key.toLowerCase().includes(kw) || r.service.toLowerCase().includes(kw)),
     )
-    const defs = (versionDetail.data?.parameters ?? []).filter((d) => d.scope === targetScope)
-    const rows = defs.map((d) => {
-      const id = `${d.scope}:${d.service ?? ''}:${d.key}`
-      const val = valueMap.get(id)
-      // D-02: an unsaved planned parameter is prefilled from this tab's own
-      // parameters (the ones deploy templates use) when one has the same name.
-      const suggestion = val ? undefined : suggestMap.get(id)
-      return {
-        key: d.key,
-        scope: targetScope,
-        service: d.service ?? '',
-        ...parameterDisplay(d, val, suggestion),
-        generated: !!val?.generated,
-        updatedAt: val?.updatedAt,
-      } as const
-    })
-    return rows.filter((r) => {
-      if (targetScope === 'service' && svcFilter && r.service !== svcFilter) return false
-      if (!kw) return true
-      return r.key.toLowerCase().includes(kw) || r.service.toLowerCase().includes(kw)
-    })
-  }, [tab, plan.data, versionDetail.data, search, svcFilter])
+  }, [custom, tab, plan.data, versionDetail.data, search, svcFilter])
 
   const base = envHref(env, 'delivery/params')
 
@@ -493,7 +471,6 @@ function ParamsWorkspace({ env }: { env: string }) {
       ]
     : []
 
-  type ParameterRow = (typeof mergedParams)[number]
   const paramCols: Column<ParameterRow>[] = [
     { key: 'k', title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
     ...(tab === 'service'
@@ -517,14 +494,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       key: 'src',
       title: P.paramCols.source,
       width: 132,
-      render: (_, r) =>
-        r.generated ? (
-          <Tag>{P.generated}</Tag>
-        ) : r.suggested ? (
-          <Tag>{P.suggested}</Tag>
-        ) : (
-          msg.common.empty
-        ),
+      render: (_, r) => (r.source ? <Tag>{r.source}</Tag> : msg.common.empty),
     },
     {
       key: 'upd',
@@ -740,11 +710,22 @@ function ParamsWorkspace({ env }: { env: string }) {
         : []),
     ],
     updatedAt: Math.max(plan.dataUpdatedAt, customParams?.dataUpdatedAt ?? 0),
+
     onRefresh: () => {
-      if (activeVersionId) void plan.refetch()
+      void versions.refetch()
+      if (activeVersionId) {
+        void versionDetail.refetch()
+        void plan.refetch()
+        if (tab === 'spec') void runningSpecs.refetch()
+      }
       void customParams?.refetch()
     },
-    refreshing: plan.isFetching || !!customParams?.isFetching,
+    refreshing:
+      versions.isFetching ||
+      versionDetail.isFetching ||
+      plan.isFetching ||
+      !!customParams?.isFetching ||
+      runningSpecs.isFetching,
     actions:
       canWrite && customParams ? (
         <>
@@ -768,8 +749,21 @@ function ParamsWorkspace({ env }: { env: string }) {
       ) : undefined,
   }
 
+  const showPlanned = !!activeVersionId || versions.isLoading || !!versions.error
   const showDualTables =
-    !!activeVersionId && ((customParams?.data?.items.length ?? 0) > 0 || !!customParams?.error)
+    showPlanned && ((customParams?.data?.items.length ?? 0) > 0 || !!customParams?.error)
+  const plannedTable = showPlanned && customParams && (
+    <DataTable<ParameterRow>
+      variant="bare"
+      toolbar={showDualTables ? undefined : sharedToolbar}
+      notice={showDualTables ? undefined : validationNotice}
+      columns={paramCols}
+      data={planReady ? mergedParams : undefined}
+      rowKey={(r) => r.id}
+      query={planQuery}
+      empty={{ title: P.empty }}
+    />
+  )
   const customTable = customParams && (
     <DataTable<DeliveryParamView>
       variant="bare"
@@ -817,28 +811,22 @@ function ParamsWorkspace({ env }: { env: string }) {
             }}
             variant="bare"
             columns={certCols}
-            data={certs.data ?? []}
+            data={certs.data}
             rowKey={(r) => r.id}
             query={certs}
             empty={{ title: msg.common.empty }}
           />
         </>
-      ) : !activeVersionId && !customParams ? (
-        versions.isLoading ? (
-          <PaneSection>
-            <Loading rows={6} />
-          </PaneSection>
-        ) : (
-          <EmptyState
-            title={P.noVersionTitle}
-            description={P.noVersionDesc}
-            action={
-              <Button onClick={() => navigate(envHref(env, 'delivery/versions'))}>
-                {P.goVersions}
-              </Button>
-            }
-          />
-        )
+      ) : !showPlanned && !customParams ? (
+        <EmptyState
+          title={P.noVersionTitle}
+          description={P.noVersionDesc}
+          action={
+            <Button onClick={() => navigate(envHref(env, 'delivery/versions'))}>
+              {P.goVersions}
+            </Button>
+          }
+        />
       ) : tab === 'plan' ? (
         <DataTable
           variant="bare"
@@ -904,9 +892,9 @@ function ParamsWorkspace({ env }: { env: string }) {
               ),
             },
           ]}
-          data={services}
+          data={planReady ? services : undefined}
           rowKey={(r) => r.name}
-          query={plan}
+          query={planQuery}
           empty={{ title: msg.delivery.scene.noServices }}
         />
       ) : tab === 'spec' ? (
@@ -987,9 +975,9 @@ function ParamsWorkspace({ env }: { env: string }) {
               ),
             },
           ]}
-          data={services}
+          data={planReady ? services : undefined}
           rowKey={(r) => r.name}
-          query={plan}
+          query={planQuery}
           empty={{ title: msg.delivery.scene.noServices }}
         />
       ) : showDualTables ? (
@@ -1000,30 +988,12 @@ function ParamsWorkspace({ env }: { env: string }) {
             <Notice type="info">{P.twoStoresNote}</Notice>
           </PaneSection>
           <Panel height="auto" variant="plain" padding="none">
-            <DataTable<ParameterRow>
-              variant="bare"
-              columns={paramCols}
-              data={mergedParams}
-              rowKey={(r) => `${r.scope}:${r.service ?? ''}:${r.key}`}
-              query={plan}
-              empty={{ title: P.empty }}
-            />
+            {plannedTable}
             {(filteredParams.length > 0 || !!customParams?.error) && customTable}
           </Panel>
         </>
-      ) : activeVersionId ? (
-        <DataTable<ParameterRow>
-          variant="bare"
-          toolbar={sharedToolbar}
-          notice={validationNotice}
-          columns={paramCols}
-          data={mergedParams}
-          rowKey={(r) => `${r.scope}:${r.service ?? ''}:${r.key}`}
-          query={plan}
-          empty={{ title: P.empty }}
-        />
       ) : (
-        customTable
+        plannedTable || customTable
       )}
       <FormDrawer
         open={editBinding !== null && canWrite && tab === 'plan'}
