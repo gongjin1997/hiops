@@ -138,6 +138,21 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	}
 }
 
+// The real completion hook runs only after the version and its services commit.
+func storeTemplateSource(t *testing.T, h *sampleproduct.ClusterHarness, pv version.ProductVersion) {
+	t.Helper()
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES($1,$2,$3,repeat('a',64))`, pv.ID, pv.Product, pv.Version); err != nil {
+		t.Fatal(err)
+	}
+	for _, svc := range pv.Services {
+		if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,template_ref,template_doc)
+ VALUES($1,$2,$3,$4,$5,$6)`, store.UID(), pv.ID, svc.Name, svc.DeployMode, svc.TemplateRef, string(svc.TemplateDoc)); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // An environment has already read its initial template set. Finish a product
 // import before the new environment commits and check both become visible.
 func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
@@ -166,6 +181,7 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 	pv := version.ProductVersion{ID: store.UID(), Product: "sample", Version: "1", Services: []version.ServiceSpec{
 		{Name: "orders", DeployMode: "template", TemplateRef: "orders", TemplateDoc: json.RawMessage(`{"name":"同步模板","steps":[{"key":"start","type":"startStep","name":"开始"}]}`)},
 	}}
+	storeTemplateSource(t, h, pv)
 	sync := h.Server.Versions.OnVersionImported
 	done := make(chan error, 1)
 	go func() { done <- sync(ctx, pv, "system") }()
@@ -227,6 +243,17 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// A delayed retry must use committed rows, even if the caller's copy is stale.
+	for _, id := range []string{"batch-1", "batch-66", "batch-67"} {
+		pv := version.ProductVersion{ID: id, Version: "stale", Services: []version.ServiceSpec{{DeployMode: "template", TemplateRef: "release", TemplateDoc: json.RawMessage(`{"name":"过期副本","steps":[]}`)}}}
+		if err := h.Server.SyncVersionTemplatesForEnv(t.Context(), h.EnvID, pv, "operator"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var names string
+	if err := h.EnvDB().QueryRowContext(t.Context(), `SELECT coalesce(string_agg(name||':'||version||':'||created_by,','),'') FROM deploy_template_versions WHERE source_version_id LIKE 'batch-%'`).Scan(&names); err != nil || names != "启动:1:operator" {
+		t.Fatalf("targeted sync used unexpected source: %q %v", names, err)
+	}
 	var env struct{ ID string }
 	h.API(http.MethodPost, "/api/v1/system/environments", stepMap{"name": "多页同步", "class": "staging", "stageRoot": filepath.Join(t.TempDir(), "stage")}, http.StatusCreated, &env)
 	dst, err := h.Server.Envs.Open(t.Context(), env.ID)
@@ -255,6 +282,7 @@ func syncProductTemplate(t *testing.T, h *sampleproduct.ClusterHarness, name str
 	pv := version.ProductVersion{ID: store.UID(), Product: "sample", Version: "1.0.0", Services: []version.ServiceSpec{
 		{Name: "sample", DeployMode: "template", TemplateRef: "sample", TemplateDoc: doc},
 	}}
+	storeTemplateSource(t, h, pv)
 	if err := h.Server.SyncVersionTemplatesForEnv(t.Context(), h.EnvID, pv, "system"); err != nil {
 		t.Fatal(err)
 	}
