@@ -115,6 +115,23 @@ it('显式打开才读取节点，原样续传游标，切检索回首页', asyn
   ).toBe(true)
 })
 
+it('节点搜索输入期间先撤旧结果，选词后回车只查最终值', async () => {
+  mount()
+  await click(L.action)
+  await screen.findByText(hit.nodeId)
+  const field = screen.getByLabelText(L.search)
+  fireEvent.compositionStart(field)
+  search('jie')
+  fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+  expect(screen.queryByText(hit.nodeId)).toBeNull()
+  expect(pages()).toHaveLength(1)
+  search('节点')
+  fireEvent.compositionEnd(field)
+  fireEvent.keyDown(field, { key: 'Enter', code: 'Enter', keyCode: 13 })
+  await screen.findByText(hit.nodeId)
+  expect(pages().map((c) => c.url.searchParams.get('q'))).toEqual([null, '节点'])
+})
+
 it('同名异编号各自展示四态，缺回执不借用其他行', async () => {
   mount(() =>
     Response.json({

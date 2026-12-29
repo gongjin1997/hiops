@@ -16,8 +16,9 @@ import { opsKeys, revokeOpsScript, type OpsScript } from '../api'
 import { ScriptDetail } from '../scriptParams/ScriptDetail'
 import { ScriptEditor } from '../scriptParams/ScriptEditor'
 import { useRegistry, type ScriptScope } from '../scriptParams/registry'
-import { useNodeStatus } from '../scriptStatus/NodeStatus'
-import { useTemplateReferences } from '../scriptReferences/TemplateReferences'
+import { useScriptDetail } from '../scriptDetails/Details'
+import { nodeStatus } from '../scriptStatus/NodeStatus'
+import { templateReferences } from '../scriptReferences/TemplateReferences'
 import L from '../scriptParams/messages.json'
 import {
   Button,
@@ -86,8 +87,8 @@ function Registry({
   const list = useListState({ filterKeys: ['status'] })
   const { env } = scope
   const query = useRegistry(scope)
-  const nodes = useNodeStatus(scope, canReadNodes, query)
-  const references = useTemplateReferences(scope, canReadTemplates, query)
+  const nodes = useScriptDetail(scope, canReadNodes, query, nodeStatus)
+  const references = useScriptDetail(scope, canReadTemplates, query, templateReferences)
   const [editing, setEditing] = useState<OpsScript | 'new' | null>(null)
   const [viewing, setViewing] = useState<string>()
   const viewed = query.isError ? undefined : query.data?.find((r) => r.id === viewing)

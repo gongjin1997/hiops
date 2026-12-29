@@ -1,24 +1,9 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-
-import { Search } from 'lucide-react'
+import { CopyText, type Column, Hint, Tag } from '@/kit'
 import { msg } from '@/i18n'
-import type { OpsScript } from '../api'
-import { currentScript, type ScriptScope, type useRegistry } from '../scriptParams/registry'
-import { loadReferences, rowKey, selection, type Reference } from './references'
+import type { ScriptDetail } from '../scriptDetails/Details'
+import { identity } from '../scriptDetails/page'
+import { rowKey, parsePage, type Reference } from './references'
 import L from './messages.json'
-import {
-  Button,
-  type Column,
-  CopyText,
-  DataTable,
-  FormDrawer,
-  Hint,
-  Input,
-  LOADED,
-  Notice,
-  Tag,
-} from '@/kit'
 
 const C = msg.common
 const columns: Column<Reference>[] = [
@@ -47,203 +32,21 @@ const columns: Column<Reference>[] = [
   },
 ]
 
-type Selected = NonNullable<ReturnType<typeof selection>> & { context: string }
-
-export function useTemplateReferences(
-  scope: ScriptScope,
-  enabled: boolean,
-  registry: ReturnType<typeof useRegistry>,
-) {
-  const { env } = scope
-  const client = useQueryClient()
-  const [selected, setSelected] = useState<Selected>()
-  const context = JSON.stringify(scope)
-
-  function active(script: Selected) {
-    if (!enabled || script.context !== context) return false
-    const row = currentScript(client, scope, script.id, 'deploy.template:read')
-    return !!row && selection(row, env)?.stamp === script.stamp
-  }
-
-  const valid = selected && active(selected)
-  useLayoutEffect(() => {
-    if (selected && !valid) setSelected(undefined)
-  }, [selected, valid])
-  const close = () => setSelected(undefined)
-  return {
-    action(row: OpsScript) {
-      const script = enabled && selection(row, env)
-      if (!script) return false
-      return {
-        key: 'references',
-        label: L.action,
-        onClick: () => {
-          const next = { ...script, context }
-          if (active(next)) setSelected(next)
-        },
-      }
-    },
-    drawer: selected && valid && (
-      <TemplateReferences
-        key={selected.stamp}
-        env={env}
-        script={selected}
-        allowed={() => active(selected)}
-        close={close}
-        reload={() => {
-          close()
-          void registry.refetch()
-        }}
-      />
-    ),
-  }
-}
-
-function TemplateReferences({
-  env,
-  script,
-  allowed,
-  close,
-  reload,
-}: {
-  env: string
-  script: Selected
-  allowed: () => boolean
-  close: () => void
-  reload: () => void
-}) {
-  const [term, setTerm] = useState('')
-  const [history, setHistory] = useState<string[]>([])
-  const [q, setQ] = useState('')
-  const [composing, setComposing] = useState(false)
-  // 输入一变就退出原查询。等输入法选词完成，再按回车或停输提交检索。
-  const pending = composing || term.trim() !== q
-  useEffect(() => {
-    if (composing || !pending) return
-    const timer = window.setTimeout(() => setQ(term.trim()), 300)
-    return () => window.clearTimeout(timer)
-  }, [term, composing, pending])
-  const query = useQuery({
-    queryKey: [
-      env,
-      'ops',
-      'script-template-references',
-      script.context,
-      script.stamp,
-      pending ? null : q,
-      history.at(-1),
-    ],
-    enabled: !pending,
-    queryFn: ({ signal }) => loadReferences(env, script.id, q, history, signal, allowed),
-    retry: false,
-    gcTime: 0,
-    staleTime: 0,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-  })
-  const error = query.isPaused ? L.failed : query.error?.message
-  const page = query.isSuccess && query.fetchStatus === 'idle' ? query.data : undefined
-  const next = page?.nextCursor
-  function retry() {
-    if (error === L.changed) reload()
-    else if (error === L.cursor && history.length) setHistory([])
-    else void query.refetch()
-  }
-
-  return (
-    <FormDrawer
-      open
-      readOnly
-      title={L.title}
-      onClose={close}
-      onSubmit={close}
-      extraFooter={
-        page &&
-        (!!history.length || next) && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              disabled={!history.length}
-              onClick={() => setHistory(history.slice(0, -1))}
-            >
-              {C.prevPage}
-            </Button>
-            <Hint>{C.pageOf(history.length + 1)}</Hint>
-            <Button
-              variant="outline"
-              disabled={!next}
-              onClick={() => next && setHistory([...history, next])}
-            >
-              {C.nextPage}
-            </Button>
-          </div>
-        )
-      }
-    >
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <strong>{script.name}</strong>
-          <div className="flex flex-wrap items-center gap-1">
-            <Hint>{L.scriptId}</Hint>
-            <CopyText value={script.id} />
-          </div>
-        </div>
-        <Notice>{L.hint}</Notice>
-        <div className="flex items-center gap-2">
-          <Input
-            leading={<Search aria-hidden />}
-            aria-label={L.search}
-            placeholder={L.search}
-            clearable
-            value={term}
-            disabled={error === L.denied || error === L.changed}
-            onCompositionStart={() => setComposing(true)}
-            onCompositionEnd={() => setComposing(false)}
-            onEnter={(event) => {
-              if (!composing && !event.nativeEvent.isComposing) setQ(term.trim())
-            }}
-            onChange={(event) => {
-              const value = event.target.value
-              setTerm(value)
-              setHistory([])
-              if (!value) setQ('')
-            }}
-          />
-          {!error && (
-            <Button variant="outline" disabled={pending || query.isFetching} onClick={retry}>
-              {C.refresh}
-            </Button>
-          )}
-        </div>
-        {pending || query.isFetching ? (
-          <Hint>{C.loading}</Hint>
-        ) : error ? (
-          <Notice
-            type="error"
-            action={
-              error !== L.denied &&
-              error !== L.query && (
-                <Button variant="outline" size="sm" onClick={retry}>
-                  {error === L.changed ? L.reload : error === L.cursor ? L.restart : C.retry}
-                </Button>
-              )
-            }
-          >
-            <span>{error}</span>
-          </Notice>
-        ) : (
-          <DataTable<Reference>
-            variant="inset"
-            noFoot
-            ariaLabel={L.title}
-            rowKey={rowKey}
-            columns={columns}
-            data={page?.items}
-            query={LOADED}
-            empty={{ title: q ? L.noMatch : L.empty }}
-          />
-        )}
+export const templateReferences = {
+  path: 'template-references',
+  permission: 'deploy.template:read',
+  labels: L,
+  columns,
+  rowKey,
+  select: identity,
+  parse: (raw, script, history) => parsePage(raw, script.id, history),
+  heading: (script) => (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <strong>{script.name}</strong>
+      <div className="flex flex-wrap items-center gap-1">
+        <Hint>{L.scriptId}</Hint>
+        <CopyText value={script.id} />
       </div>
-    </FormDrawer>
-  )
-}
+    </div>
+  ),
+} satisfies ScriptDetail<NonNullable<ReturnType<typeof identity>>, Reference>

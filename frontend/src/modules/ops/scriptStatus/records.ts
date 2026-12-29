@@ -1,6 +1,4 @@
-import { envApi } from '@/lib/env'
-import { api, enc } from '@/lib/request/client'
-import { isApiError } from '@/lib/request/errors'
+import { identity, only, pageRows, record, text } from '../scriptDetails/page'
 import type { OpsScript } from '../api'
 import L from './messages.json'
 
@@ -19,23 +17,12 @@ export type RecordRow = {
   syncedAt?: string
   syncedRevision?: number
 }
-type Page = { items: RecordRow[]; nextCursor?: string }
-const text = (s: unknown): s is string =>
-  typeof s === 'string' && !!s && s.trim() === s && !/[\p{Cc}\p{Cs}]/u.test(s)
 const revision = (n: unknown): n is number =>
   typeof n === 'number' && Number.isSafeInteger(n) && n > 0
-const record = (r: unknown): r is Record<string, unknown> =>
-  !!r && typeof r === 'object' && !Array.isArray(r)
-const keys = (r: object, allowed: string[]) => Object.keys(r).every((k) => allowed.includes(k))
-
 export function registration(s: OpsScript, env: string) {
+  const key = identity(s, env)
   if (
-    s.envId !== env ||
-    !text(s.id) ||
-    /[\\/]/.test(s.id) ||
-    s.id === '.' ||
-    s.id === '..' ||
-    !text(s.scriptName) ||
+    !key ||
     s.status !== 'approved' ||
     s.digestMismatch ||
     typeof s.sha256 !== 'string' ||
@@ -45,8 +32,7 @@ export function registration(s: OpsScript, env: string) {
   )
     return
   return {
-    id: s.id,
-    name: s.scriptName,
+    ...key,
     sha256: s.sha256,
     revision: s.revision,
     approvedAt: s.approvedAt,
@@ -56,7 +42,7 @@ export function registration(s: OpsScript, env: string) {
 function node(r: unknown, script: Registration): RecordRow {
   if (
     !record(r) ||
-    !keys(r, ['nodeId', 'nodeName', 'state', 'syncedAt', 'syncedRevision']) ||
+    !only(r, ['nodeId', 'nodeName', 'state', 'syncedAt', 'syncedRevision']) ||
     !text(r.nodeId) ||
     !text(r.nodeName)
   )
@@ -78,7 +64,7 @@ function node(r: unknown, script: Registration): RecordRow {
   return { nodeId, nodeName, state: stale ? 'stale' : state, syncedAt, syncedRevision }
 }
 
-export function parsePage(raw: unknown, script: Registration, used: string[]): Page {
+export function parsePage(raw: unknown, script: Registration, used: string[]) {
   if (
     !record(raw) ||
     raw.scriptId !== script.id ||
@@ -86,50 +72,12 @@ export function parsePage(raw: unknown, script: Registration, used: string[]): P
     raw.revision !== script.revision
   )
     throw new Error(L.changed)
-  if (
-    !keys(raw, ['scriptId', 'sha256', 'revision', 'items', 'nextCursor']) ||
-    !Array.isArray(raw.items) ||
-    raw.items.length > 20
+  return pageRows(
+    raw,
+    ['sha256', 'revision'],
+    used,
+    (item) => node(item, script),
+    (item) => item.nodeId,
+    L,
   )
-    throw new Error(L.invalid)
-  const items = raw.items.map((r) => node(r, script))
-  if (new Set(items.map((item) => item.nodeId)).size !== items.length) throw new Error(L.invalid)
-  const nextCursor = raw.nextCursor
-  if (nextCursor !== undefined && (!items.length || !text(nextCursor) || used.includes(nextCursor)))
-    throw new Error(L.cursor)
-  return { items, nextCursor }
-}
-
-export async function loadNodes(
-  env: string,
-  script: Registration,
-  q: string,
-  history: string[],
-  signal: AbortSignal,
-  allowed: () => boolean,
-) {
-  const current = () => !signal.aborted && allowed()
-  if (!current()) throw new Error(L.denied)
-  const raw = await api
-    .get<unknown>(envApi(env, '/ops/scripts/' + enc(script.id) + '/node-status'), {
-      signal,
-      expectedStatus: 200,
-      query: { q, limit: 20, cursor: history.at(-1) },
-      headers: { 'Cache-Control': 'no-store' },
-      get skipAuthRedirect() {
-        return !current()
-      },
-    })
-    .catch((e) => {
-      if (isApiError(e)) {
-        if ([401, 403, 404].includes(e.status)) throw new Error(L.denied)
-        if (e.status === 409 || (e.status === 400 && e.details.field === 'scriptId'))
-          throw new Error(L.changed)
-        if (e.status === 400 && e.details.field === 'cursor') throw new Error(L.cursor)
-        if (e.status === 400 && e.details.field === 'q') throw new Error(L.query)
-      }
-      throw new Error(L.failed)
-    })
-  if (!current()) throw new Error(L.denied)
-  return parsePage(raw, script, history)
 }
