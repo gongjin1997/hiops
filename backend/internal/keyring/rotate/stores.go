@@ -93,8 +93,8 @@ var sealedColumns = []sealedColumn{
 	},
 	{
 		name: "delivery_site_param_values.value_text", table: "delivery_site_param_values", id: []string{"id"}, value: "value_text",
-		where: "sensitive AND value_text LIKE 'sealed:%'", extra: []string{"environment_id", "product", "param_key"}, text: sealedText,
-		owner: func(_ string, c []string) string { return site.ParamSecretOwner(c[1], c[2], c[3]) },
+		where: "sensitive", extra: []string{"environment_id", "product", "scope", "service_name", "param_key"}, text: sealedText,
+		owner: func(_ string, c []string) string { return site.ParamSecretOwner(c[1], c[2], c[3], c[4], c[5]) },
 	},
 	{
 		name: "delivery_v2_param_snapshots.values_enc", table: "delivery_v2_param_snapshots", id: []string{"id"}, value: "values_enc", text: sealedText,

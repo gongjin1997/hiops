@@ -162,7 +162,7 @@ func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Servic
 			p.Value = old.Value
 		}
 		if p.Sensitive && p.Value != "" {
-			p.Value, err = s.encryptSecret(ParamSecretOwner(w.envID, w.product, p.Key), p.Value)
+			p.Value, err = sealParameter(s.CredentialKey, ParamSecretOwner(w.envID, w.product, p.Scope, p.Service, p.Key), p.Value)
 			if err != nil {
 				return fmt.Errorf("加密密文参数 %s 失败: %w", p.Key, err)
 			}

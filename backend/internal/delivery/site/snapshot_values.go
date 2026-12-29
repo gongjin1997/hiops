@@ -12,7 +12,6 @@ import (
 	"strings"
 
 	"hiops/internal/delivery/version"
-	"hiops/internal/keyring"
 )
 
 // 参数的作用域和值都允许包含业务文本。使用快照自身的 JSON，
@@ -25,8 +24,6 @@ func computeParamDigest(values map[string]string) string {
 	raw, _ := json.Marshal(values)
 	return parameterDigest(raw)
 }
-
-const sealedSnapshotPrefix = "sealed:"
 
 // SnapshotSecretOwner identifies the snapshot for storage, reads and key rotation.
 func SnapshotSecretOwner(id string) string { return "delivery_param_snapshot:" + id }
@@ -44,25 +41,20 @@ func SealSnapshotValues(credKey, id string, plain map[string]string) (string, st
 	if err != nil {
 		return "", "", err
 	}
-	sealed, err := keyring.SealCredential(credKey, SnapshotSecretOwner(id), string(raw))
+	sealed, err := sealParameter(credKey, SnapshotSecretOwner(id), string(raw))
 	if err != nil {
 		return "", "", errors.New("无法加密参数快照")
 	}
-	return sealedSnapshotPrefix + base64.StdEncoding.EncodeToString(sealed), parameterDigest(raw), nil
+	return sealed, parameterDigest(raw), nil
 }
 
 // OpenSnapshotValues is shared by dispatch, retries, checks and previews.
 // Do not use an empty, unsealed or unrelated payload as execution input.
 func OpenSnapshotValues(credKey, id, encoded, digest string) (map[string]string, error) {
-	body, ok := strings.CutPrefix(encoded, sealedSnapshotPrefix)
-	if !ok || body == "" || id == "" || digest == "" || strings.TrimSpace(credKey) == "" {
+	if id == "" || digest == "" {
 		return nil, errors.New("参数快照信息不完整")
 	}
-	data, err := base64.StdEncoding.DecodeString(body)
-	if err != nil {
-		return nil, errors.New("参数快照格式无效")
-	}
-	raw, err := keyring.OpenCredential(credKey, SnapshotSecretOwner(id), data)
+	raw, err := openParameter(credKey, SnapshotSecretOwner(id), encoded)
 	if err != nil {
 		return nil, errors.New("无法解密参数快照")
 	}
@@ -121,10 +113,11 @@ func ParamsForService(plain map[string]string, versionID, service string) map[st
 	return out
 }
 
-// FreezeParametersTx is only used when a new snapshot is explicitly
-// requested. Never consult current defaults when opening a previous run.
+// Resolve new runs and previews from the same site values and version
+// defaults. Never consult current defaults when opening a previous run.
 func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids, labels []string) (FrozenParameters, error) {
-	plain, entries, source, err := s.LoadParamSnapshotDataTx(ctx, tx, envID, product)
+	entries := []ParamSnapshotEntry{}
+	plain, err := s.loadPlainParamMapTx(ctx, tx, envID, product, &entries)
 	if err != nil {
 		return FrozenParameters{}, err
 	}
@@ -132,6 +125,7 @@ func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, pro
 	if err != nil {
 		return FrozenParameters{}, err
 	}
+	source := computeParamDigest(plain)
 	if len(ids) == 1 && len(labels) == 0 {
 		plain, entries = ResolveParamSnapshot(plain, entries, defs[ids[0]])
 	} else {

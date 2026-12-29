@@ -408,3 +408,36 @@ func TestSitePlanSensitiveStoragePostgres(t *testing.T) {
 		t.Errorf("writes after failed save=%d err=%v", n, err)
 	}
 }
+
+// 读取页面允许操作者重填无效值。下发、快照和预检只能使用有效的受保护参数。
+func TestSitePlanProtectedInputPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx, svc := t.Context(), h.Server.Sites
+	const product = "example"
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,param_key,sensitive,value_text)
+ VALUES('p',$1,'example','environment','LOGIN',true,'unsealed-input')`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := svc.GetSitePlan(ctx, h.EnvID, product, "")
+	if err != nil || len(view.Parameters) != 1 || view.Parameters[0].Value != "" || !view.Parameters[0].Sensitive || len(view.ValidationErrors) != 1 {
+		t.Errorf("invalid protected value must be masked with a repair notice (err=%v)", err)
+	}
+	if values, err := readSavedValues(t, h, product); err == nil || values != nil {
+		t.Error("unprotected value was admitted as a secret")
+	}
+	tx, err := h.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, product, nil, nil); err == nil {
+		t.Error("snapshot accepted an invalid protected value")
+	}
+	req := site.SavePlanRequest{Product: product, Parameters: []site.ParamValueInput{{Key: "LOGIN", Value: "fresh-input"}}}
+	if _, err = svc.SaveSitePlan(ctx, h.EnvID, req, "actor", "operator", "user"); err != nil {
+		t.Fatal(err)
+	}
+	if values, err := readSavedValues(t, h, product); err != nil || values["environment||LOGIN"] != "fresh-input" {
+		t.Error("replacing an invalid value did not restore normal reads")
+	}
+}

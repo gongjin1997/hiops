@@ -145,34 +145,33 @@ func (e *paramReadError) Error() string {
 
 func (e *paramReadError) Unwrap() error { return e.cause }
 
-// ParamSecretOwner binds a sensitive site parameter to its environment, product and key.
-func ParamSecretOwner(env, product, key string) string {
-	return env + ":" + product + ":" + key
+// ParamSecretOwner distinguishes environment and service values with the same key.
+func ParamSecretOwner(env, product, scope, service, key string) string {
+	b, _ := json.Marshal([]string{"site-parameter", env, product, scope, service, key})
+	return string(b)
 }
 
-func (s *Service) encryptSecret(owner, plain string) (string, error) {
-	if strings.TrimSpace(s.CredentialKey) == "" {
+func sealParameter(credKey, owner, plain string) (string, error) {
+	if strings.TrimSpace(credKey) == "" {
 		return "", httpx.Rejection("保存敏感参数需要配置凭据密钥")
 	}
-	sealed, err := keyring.SealCredential(s.CredentialKey, owner, plain)
+	sealed, err := keyring.SealCredential(credKey, owner, plain)
 	if err != nil {
 		return "", err
 	}
 	return sealedParamPrefix + base64.StdEncoding.EncodeToString(sealed), nil
 }
 
-func (s *Service) decryptSecret(owner, raw string) (string, error) {
-	if raw == "" || !strings.HasPrefix(raw, sealedParamPrefix) {
-		return raw, nil
+func openParameter(credKey, owner, encoded string) (string, error) {
+	body, ok := strings.CutPrefix(encoded, sealedParamPrefix)
+	if !ok || body == "" || strings.TrimSpace(credKey) == "" {
+		return "", errors.New("参数密文或凭据密钥无效")
 	}
-	if strings.TrimSpace(s.CredentialKey) == "" {
-		return "", errors.New("未配置凭据密钥，无法解密敏感参数")
-	}
-	decoded, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(raw, sealedParamPrefix))
+	data, err := base64.StdEncoding.DecodeString(body)
 	if err != nil {
-		return "", err
+		return "", errors.New("参数密文格式无效")
 	}
-	return keyring.OpenCredential(s.CredentialKey, owner, decoded)
+	return keyring.OpenCredential(credKey, owner, data)
 }
 
 func resourceRevision(replicas int, spec map[string]string) string {
@@ -264,68 +263,55 @@ type ParamSnapshotEntry struct {
 	Sensitive   bool   `json:"sensitive"`
 }
 
-func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, includeEntries bool) (map[string]string, []ParamSnapshotEntry, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT scope, service_name, param_key, value_text, sensitive
-FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope, service_name, param_key`, envID, product)
+// 规划页可以提示重填。下发、快照和预检必须拒绝读取失败的参数。
+func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, visit func(ParamValueView, string, string, error) error) error {
+	rows, err := tx.QueryContext(ctx, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
+ FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
 	defer rows.Close()
-	out := map[string]string{}
-	redacted := make([]ParamSnapshotEntry, 0)
 	for rows.Next() {
-		var sc, svc, key, val string
-		var sens bool
-		if err := rows.Scan(&sc, &svc, &key, &val, &sens); err != nil {
-			return nil, nil, err
+		var p ParamValueView
+		var value string
+		if err := rows.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt); err != nil {
+			return err
 		}
-		plainVal := val
-		if sens && val != "" {
-			dec, derr := s.decryptSecret(ParamSecretOwner(envID, product, key), val)
-			if derr != nil {
-				return nil, nil, fmt.Errorf("解密敏感参数 %s 失败: %w", key, derr)
-			}
-			plainVal = dec
+		p.HasValue = value != ""
+		var problem error
+		if p.Sensitive && p.HasValue {
+			value, problem = openParameter(s.CredentialKey, ParamSecretOwner(envID, product, p.Scope, p.Service, p.Key), value)
 		}
-		out[paramLookupKey(sc, svc, key)] = plainVal
-		if !includeEntries {
-			continue
+		if err := visit(p, paramLookupKey(p.Scope, p.Service, p.Key), value, problem); err != nil {
+			return err
 		}
-		redVal := plainVal
-		if sens {
-			redVal = "已设置"
-		}
-		redacted = append(redacted, ParamSnapshotEntry{
-			Scope:       sc,
-			ServiceName: svc,
-			Key:         key,
-			Value:       redVal,
-			Sensitive:   sens,
-		})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, nil, err
-	}
-	return out, redacted, nil
+	return rows.Err()
 }
 
-// LoadPlainParamValuesTx reads values for planning and prechecks only.
-// Neither path needs display entries or a separate saved-value digest.
-func (s *Service) LoadPlainParamValuesTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, error) {
-	vals, _, err := s.loadPlainParamMapTx(ctx, tx, envID, product, false)
+func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, display *[]ParamSnapshotEntry) (map[string]string, error) {
+	values := map[string]string{}
+	err := s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
+		if problem != nil {
+			return problem
+		}
+		values[key] = value
+		if display != nil {
+			if p.Sensitive {
+				value = "已设置"
+			}
+			*display = append(*display, ParamSnapshotEntry{Scope: p.Scope, ServiceName: p.Service, Key: p.Key, Value: value, Sensitive: p.Sensitive})
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, &paramReadError{err}
 	}
-	return vals, nil
+	return values, nil
 }
 
-// LoadParamSnapshotDataTx runs inside an existing transaction (e.g., B06 StartExecution tx).
-func (s *Service) LoadParamSnapshotDataTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, []ParamSnapshotEntry, string, error) {
-	vals, redacted, err := s.loadPlainParamMapTx(ctx, tx, envID, product, true)
-	if err != nil {
-		return nil, nil, "", err
-	}
-	return vals, redacted, computeParamDigest(vals), nil
+func (s *Service) LoadPlainParamValuesTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, error) {
+	return s.loadPlainParamMapTx(ctx, tx, envID, product, nil)
 }
 
 // expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
@@ -453,36 +439,23 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 	plainForVal := map[string]string{}
 	sensitiveByKey := sensitiveSiteKeys(pv)
 	var decryptErrs []string
-	view.Parameters, err = store.Rows(ctx, tx, func(row *sql.Rows, p *ParamValueView) error {
-		var value string
-		if err := row.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt); err != nil {
-			return err
+	view.Parameters = []ParamValueView{}
+	err = s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
+		p.Sensitive = p.Sensitive || sensitiveByKey[key]
+		if problem != nil {
+			if submitted.parameters != nil && pv != nil {
+				return problem
+			}
+			decryptErrs = append(decryptErrs, fmt.Sprintf("敏感参数 %s 无法解密，请检查凭据密钥或重新填写", p.Key))
+		} else if pv != nil {
+			plainForVal[key] = value
 		}
-		lookup := paramLookupKey(p.Scope, p.Service, p.Key)
-		p.HasValue = value != ""
 		if !p.Sensitive {
-			p.Sensitive = sensitiveByKey[lookup]
-			if !p.Sensitive {
-				p.Value = value
-			}
-			if pv != nil {
-				plainForVal[lookup] = value
-			}
-		} else if p.HasValue {
-			v, err := s.decryptSecret(ParamSecretOwner(envID, product, p.Key), value)
-			if err == nil {
-				if pv != nil {
-					plainForVal[lookup] = v
-				}
-			} else if submitted.parameters != nil && pv != nil {
-				return err
-			} else {
-				decryptErrs = append(decryptErrs, fmt.Sprintf("敏感参数 %s 无法解密，请检查凭据密钥或重新填写", p.Key))
-			}
+			p.Value = value
 		}
+		view.Parameters = append(view.Parameters, p)
 		return nil
-	}, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
- FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
+	})
 	if err != nil {
 		return SitePlanView{}, &paramReadError{err}
 	}

@@ -409,15 +409,20 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	}
 	// A sensitive parameter must also be masked outside a Secret. A parser
 	// error after substitution cannot include the offending input in the response.
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='private-72',sensitive=true WHERE id='svc'`); err != nil {
-		t.Fatal(err)
+	saveSensitive := func(value string) {
+		t.Helper()
+		_, err := h.Server.Sites.SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{Product: "preview-product", Parameters: []site.ParamValueInput{
+			{Scope: "service", Service: "local", Key: "BANNER", Value: value, Sensitive: true},
+		}}, "actor", "operator", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
+	saveSensitive("private-72")
 	if protected := preview(in); !strings.Contains(protected.RedactedContent, "中文 已脱敏 已脱敏") || protected.RenderDigest == second.RenderDigest {
 		t.Fatal("sensitive parameter masking changed the canonical digest or leaked the display value")
 	}
-	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='bad" private-72' WHERE id='svc'`); err != nil {
-		t.Fatal(err)
-	}
+	saveSensitive(`bad" private-72`)
 	ensureSafe(requirePreviewField(t, h, path, in, "revisionId"))
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='' WHERE id='svc'`); err != nil {
 		t.Fatal(err)

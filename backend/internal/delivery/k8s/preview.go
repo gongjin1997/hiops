@@ -11,7 +11,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/delivery/site"
-	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
@@ -170,9 +169,13 @@ func previewError(field, message string) error {
 func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPreviewRequest) (ManifestRevision, RenderOptions, map[string]string, error) {
 	var rev ManifestRevision
 	opts := RenderOptions{EnvID: env, ServiceName: svc, RevisionID: in.RevisionID, Namespace: in.Namespace}
-	// ResolveK8sCluster only reads the registered integration and registry.
-	// Resolve before acquiring the transaction's connection, even for a one-slot pool.
-	cluster, registered, err := environment.ResolveK8sCluster(ctx, a.DB, a.CredentialKey, env)
+	// 一次预览只使用同一份集群、版本、参数和清单快照。
+	tx, err := a.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return rev, opts, nil, err
+	}
+	defer tx.Rollback()
+	cluster, registered, err := environment.ResolveK8sCluster(ctx, tx, a.CredentialKey, env)
 	if err != nil {
 		return rev, opts, nil, err
 	}
@@ -184,11 +187,6 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 	}
 	opts.RegistryHost = cluster.ImageRegistryHost
 
-	tx, err := a.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return rev, opts, nil, err
-	}
-	defer tx.Rollback()
 	rev, err = GetRevisionByID(ctx, tx, env, svc, in.RevisionID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return rev, opts, nil, previewError("revisionId", "请选择本环境当前服务的清单修订")
@@ -268,19 +266,12 @@ func (a API) previewParams(ctx context.Context, tx *sql.Tx, env, product, svc, v
 		if a.SiteService == nil {
 			return nil, nil, errors.New("现场参数服务不可用")
 		}
-		var err error
-		values, entries, _, err = a.SiteService.LoadParamSnapshotDataTx(ctx, tx, env, product)
+		// previewInputs already checked the product and ready version in this transaction.
+		frozen, err := a.SiteService.FreezeParametersTx(ctx, tx, env, product, []string{versionID}, nil)
 		if err != nil {
 			return nil, nil, err
 		}
-		plan, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
-		if errors.Is(err, sql.ErrNoRows) || (err == nil && plan.Product != product) {
-			return nil, nil, previewError("versionId", "请选择本环境当前产品的版本")
-		}
-		if err != nil {
-			return nil, nil, err
-		}
-		values, entries = site.ResolveParamSnapshot(values, entries, plan.Parameters)
+		values, entries = frozen.Plain, frozen.Entries
 	} else {
 		var sealed, digest string
 		var redacted []byte

@@ -83,7 +83,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,url_enc) VALUES('c1','c1','c1','webhook',false,'{task}',$1)`},
 		"notification_channels.signing_enc": {notification.SigningOwner("c2"), bytea,
 			`INSERT INTO notification_channels(id,name,name_key,kind,enabled,purposes,signing_enc) VALUES('c2','c2','c2','webhook',false,'{task}',$1)`},
-		"delivery_site_param_values.value_text": {site.ParamSecretOwner("east", "prod", "DB_PASSWORD"), marked,
+		"delivery_site_param_values.value_text": {site.ParamSecretOwner("east", "prod", "environment", "", "DB_PASSWORD"), marked,
 			`INSERT INTO delivery_site_param_values(id,environment_id,product,param_key,value_text,sensitive) VALUES('p1','east','prod','DB_PASSWORD',$1,true)`},
 		"delivery_v2_param_snapshots.values_enc": {site.SnapshotSecretOwner("s1"), marked,
 			`INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES('s1','proj','d',$1)`},
@@ -154,6 +154,13 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 	if r, err := rotate.RotateAll(ctx, db, both, 1); err != nil || r.TotalRotated != 0 {
 		t.Fatalf("second rotation: err=%v rotated=%d", err, r.TotalRotated)
 	}
+	// 遗漏标记的非空敏感参数也必须报错，不能被轮换检查漏掉。
+	if _, err := db.ExecContext(ctx, `UPDATE delivery_site_param_values SET value_text='unsealed' WHERE id='p1'`); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := rotate.VerifyAll(ctx, db, fresh); err != nil || v.Failed != 1 || v.OK() {
+		t.Errorf("malformed parameter not reported: err=%v failed=%d", err, v.Failed)
+	}
 	var raw []byte
 	if err := env.QueryRowContext(ctx, `SELECT secret FROM config_items WHERE id='i1'`).Scan(&raw); err != nil {
 		t.Fatal(err)
@@ -167,7 +174,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 // place that seals values has to be added to one of the two lists.
 func TestEverySealingFileIsKnown(t *testing.T) {
 	rotated := []string{
-		"configcenter/items.go", "delivery/parameter/api_v1.go", "delivery/site/planning.go", "delivery/site/snapshot_values.go",
+		"configcenter/items.go", "delivery/parameter/api_v1.go", "delivery/site/planning.go",
 		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/filestore/http.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}
