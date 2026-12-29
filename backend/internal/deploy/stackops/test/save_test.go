@@ -6,6 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"hiops/internal/deploy/contract"
 )
 
 // Saving reports every problem at once, each on the field it belongs to, and
@@ -75,6 +78,79 @@ func TestStackOpsSaveValidationPostgres(t *testing.T) {
 	f.expect(t, "PUT", "/api/v1/environments/main/deploy/templates/tpl-demo/stack-ops", `{"commands":[],"statusChecks":[]}`, 422)
 	f.expect(t, "PUT", "/api/v1/environments/main/deploy/templates/tpl-demo/stack-ops?version=v9", `{"commands":[],"statusChecks":[]}`, 404)
 	f.expect(t, "PUT", cfgURL, `{"commands":[],"checks":[]}`, 400)
+}
+
+func TestStackOpsTemplateScopePostgres(t *testing.T) {
+	f := setup(t)
+	f.expect(t, "PUT", cfgURL, four, 200)
+	path, _, _ := strings.Cut(cfgURL, "?")
+	for _, method := range []string{"GET", "PUT"} {
+		for _, tc := range []struct {
+			q    string
+			code int
+		}{
+			{"", 422}, {"?version=%20", 422}, {"?version=v9", 404},
+			{"?version=v1&version=v2", 400}, {"?version=v1&version=v1", 400},
+			{"?version=v1&revision=other", 400}, {"?version=v1&version=%ZZ", 400},
+		} {
+			raw := ""
+			if method == "PUT" {
+				raw = `{"commands":[],"statusChecks":[]}`
+			}
+			if got := f.send(method, path+tc.q, raw).Code; got != tc.code {
+				t.Errorf("%s %s = %d, want %d", method, tc.q, got, tc.code)
+			}
+		}
+	}
+	if checks := f.read(t, cfgURL)["statusChecks"].([]any); len(checks) != 4 {
+		t.Errorf("invalid update replaced %d checks", 4-len(checks))
+	}
+	f.expect(t, "PUT", cfgURL, four, 200)
+	seed(t, f.db, `UPDATE deploy_template_stack_checks SET config='null'::jsonb WHERE id='tcp'`)
+	f.expect(t, "GET", cfgURL, "", 422)
+}
+
+func TestStackOpsTemplateLockPostgres(t *testing.T) {
+	f := setup(t)
+	f.expect(t, "PUT", cfgURL, four, 200)
+	tx, err := f.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = contract.LockModelWrites(t.Context(), tx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(`UPDATE deploy_template_versions SET live=false WHERE template_id='tpl-demo' AND version='v1'`); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan int, 1)
+	go func() { done <- f.send("PUT", cfgURL, `{"commands":[],"statusChecks":[]}`).Code }()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pg_locks WHERE locktype='advisory' AND NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("save did not wait for the template lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-done; got != 404 {
+		t.Errorf("saved after template version was removed: %d", got)
+	}
+	var count int
+	if err := f.db.QueryRow(`SELECT count(*) FROM deploy_template_stack_checks WHERE template_id='tpl-demo' AND template_version='v1'`).Scan(&count); err != nil || count != 4 {
+		t.Fatalf("still expected four checks: count=%d err=%v", count, err)
+	}
 }
 
 func TestStackOpsSaveBatchPostgres(t *testing.T) {

@@ -1035,7 +1035,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 		ScriptID:       "script-alt",
 		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},
 		TimeoutSeconds: 60,
-	}}}, []string{"envTag"}); err != nil {
+	}}}); err != nil {
 		_ = tx1.Rollback()
 		t.Fatal(err)
 	}

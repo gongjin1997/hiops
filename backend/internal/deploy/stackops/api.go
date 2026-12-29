@@ -3,11 +3,11 @@ package stackops
 import (
 	"database/sql"
 	"errors"
-	"hiops/internal/audit"
 	"log"
 	"net/http"
 	"strings"
 
+	"hiops/internal/audit"
 	deploy "hiops/internal/deploy/contract"
 	"hiops/internal/deploy/stack"
 	"hiops/internal/httpx"
@@ -82,8 +82,8 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/jobs/{jobId}",
 		Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getStackCommandJob",
 		Summary: "按堆栈版本和作业编号读取堆栈命令状态", Response: StackCommandJob{}}, s.getStackCommandJob)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "读取模板堆栈运维配置", Response: deploy.StackOpsConfig{}}, s.getTemplateStackOps)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "保存模板堆栈运维配置", Request: DeployStackOpsSaveRequest{}, Response: deploy.StackOpsConfig{}}, s.saveTemplateStackOps)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "读取模板堆栈运维配置", Response: deploy.StackOpsConfig{}}, s.templateStackOps)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodPut, Pattern: "/environments/{environment}/deploy/templates/{templateId}/stack-ops", Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "保存模板堆栈运维配置", Request: DeployStackOpsSaveRequest{}, Response: deploy.StackOpsConfig{}}, s.templateStackOps)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodGet, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops", Permission: perm.PermDeployStackRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "获取部署堆栈运维视图", Response: StackOpsView{}}, s.getStackOpsView)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run", Permission: perm.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "执行部署堆栈运维命令", Request: DeployStackOpsCommandRunRequest{}, Response: DeployStackOpsCommandRunResponse{}}, s.runStackOpsCommand)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: http.MethodPost, Pattern: "/environments/{environment}/deploy/stacks/{stackId}/ops/status/check", Permission: perm.PermDeployStackOpsExec, Scope: httpx.ScopeEnvironment, Tag: "deploy", Summary: "触发部署堆栈状态检查", Request: DeployStackOpsStatusCheckRequest{}, Response: StackCheckRun{}}, s.triggerStackOpsStatusCheck)
@@ -110,8 +110,7 @@ func writeTemplateStackOpsError(w http.ResponseWriter, r *http.Request, op, fall
 		httpx.RespondReleaseError(w, re)
 		return
 	}
-	switch {
-	case errors.Is(err, stack.ErrCheckConfig):
+	if errors.Is(err, stack.ErrCheckConfig) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, stack.ErrCheckConfig.Error())
 		return
 	}
@@ -125,87 +124,76 @@ func writeTemplateStackOpsError(w http.ResponseWriter, r *http.Request, op, fall
 	httpx.Fail(w, http.StatusUnprocessableEntity, fallback)
 }
 
-func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
-		return
+func (s *Service) templateStackOps(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	save := r.Method == http.MethodPut
+	level := perm.LevelRead
+	if save {
+		level = perm.LevelOperate
 	}
-	project := r.PathValue("environment")
-	templateID := strings.TrimSpace(r.PathValue("templateId"))
-	version := strings.TrimSpace(r.URL.Query().Get("version"))
-	if templateID == "" {
-		httpx.Fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
-		return
-	}
-	db, err := s.OpenEnvDB(r.Context(), project)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, templateID, version)
-	if err != nil {
-		writeTemplateStackOpsError(w, r, "get template stack ops", "读取堆栈运维配置失败，请稍后重试或联系管理员", err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, cfg)
-}
-
-func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+	actor, ok := s.ProjectAuth(w, r, level)
 	if !ok {
 		return
 	}
-	project := r.PathValue("environment")
-	templateID := strings.TrimSpace(r.PathValue("templateId"))
-	version := strings.TrimSpace(r.URL.Query().Get("version"))
-	if templateID == "" || version == "" {
+	query, ok := httpx.ReadSingleQuery(w, r, "version")
+	if !ok {
+		return
+	}
+	env := r.PathValue("environment")
+	id, version := strings.TrimSpace(r.PathValue("templateId")), strings.TrimSpace(query.Get("version"))
+	if id == "" || version == "" {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "缺少部署模板或版本")
 		return
 	}
 	var body DeployStackOpsSaveRequest
-	if !httpx.DecodeLimit(w, r, &body, 2<<20) {
+	if save && !httpx.DecodeLimit(w, r, &body, 2<<20) {
 		return
 	}
-	db, err := s.OpenEnvDB(r.Context(), project)
+	ctx := r.Context()
+	db, err := s.OpenEnvDB(ctx, env)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	tx, err := db.BeginTx(r.Context(), nil)
+	options := &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
+	if save {
+		options = nil
+	}
+	tx, err := db.BeginTx(ctx, options)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	params, err := s.SharedParamKeys(r.Context(), tx, templateID, version)
+	var cfg deploy.StackOpsConfig
+	if save {
+		cfg, err = s.SaveTemplateStackOpsTx(ctx, tx, actor.ID, deploy.StackOpsConfig{TemplateID: id, TemplateVersion: version, Commands: body.Commands, StatusChecks: body.StatusChecks})
+	} else {
+		cfg, err = s.GetTemplateStackOpsTx(ctx, tx, id, version)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "找不到可以配置运维的部署模板版本")
 		return
 	}
 	if err != nil {
-		httpx.InternalError(w, err)
+		if save {
+			writeTemplateStackOpsError(w, r, "save template stack ops", "保存堆栈运维配置失败，请稍后重试或联系管理员", err)
+		} else {
+			writeTemplateStackOpsError(w, r, "get template stack ops", "读取堆栈运维配置失败，请稍后重试或联系管理员", err)
+		}
 		return
 	}
-	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, actor.ID,
-		deploy.StackOpsConfig{TemplateID: templateID, TemplateVersion: version, Commands: body.Commands, StatusChecks: body.StatusChecks}, params)
-	if err != nil {
-		writeTemplateStackOpsError(w, r, "save template stack ops", "保存堆栈运维配置失败，请稍后重试或联系管理员", err)
-		return
+	if save {
+		if err := audit.Record(ctx, tx, env, actor.ID, "deploy.template.stack_ops.save", id); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
 	}
-	if err := audit.Record(r.Context(), tx, project, actor.ID, "deploy.template.stack_ops.save", templateID); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if err := tx.Commit(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, saved)
+	httpx.WriteJSON(w, http.StatusOK, cfg)
 }
 
 func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {

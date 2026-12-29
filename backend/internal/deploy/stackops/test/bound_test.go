@@ -103,7 +103,7 @@ INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,sta
 	open := func(context.Context, string) (*sql.DB, error) { return f.db, nil }
 	api.NewService(api.Options{Routes: routes, DB: f.db, ProjectAuth: auth, OpenEnvDB: open}).RegisterRoutes(f.mux)
 	f.svc = &stackops.Service{DB: f.db, Routes: routes, ProjectAuth: auth, OpenEnvDB: open,
-		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, SharedParamKeys: api.StackOpsParamKeys, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
+		SelectMemberSteps: api.StackOpsMemberSteps, ReadStackSharedParams: api.StackOpsSharedParams, GetTemplateStackOpsTx: stack.GetTemplateStackOpsTx, SaveTemplateStackOpsTx: stack.SaveTemplateStackOpsTx,
 		RunNodeServiceCheck: f.intercept}
 	f.svc.RegisterRoutes(f.mux)
 	rev := sampleproduct.SaveTemplate(t, f.db, demoTemplate("v1")).Revision

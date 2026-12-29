@@ -191,8 +191,7 @@ func TestStackOpsSafeErrorsOffline(t *testing.T) {
 				GetTemplateStackOpsTx: func(context.Context, *sql.Tx, string, string) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.getErr
 				},
-				SharedParamKeys: func(context.Context, *sql.Tx, string, string) ([]string, error) { return nil, nil },
-				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, contract.StackOpsConfig, []string) (contract.StackOpsConfig, error) {
+				SaveTemplateStackOpsTx: func(context.Context, *sql.Tx, string, contract.StackOpsConfig) (contract.StackOpsConfig, error) {
 					return contract.StackOpsConfig{}, tc.saveErr
 				},
 			}

@@ -41,7 +41,7 @@ func TestStackAndStackOpsScriptRegistrationWordingPostgres(t *testing.T) {
 			_, err = stack.SaveTemplateStackOpsTx(ctx, tx, "operator", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 				CommandName: "restart",
 				ScriptID:    tc.scriptID,
-			}}}, nil)
+			}}})
 			if err == nil {
 				t.Fatalf("expected error for %s", tc.name)
 			}

@@ -78,7 +78,6 @@ func (s *Server) StackOpsService() *stackops.Service {
 		RunNodeServiceCheck:    s.EngineeringService().RunNodeServiceCheck,
 		SelectMemberSteps:      deployapi.StackOpsMemberSteps,
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
-		SharedParamKeys:        deployapi.StackOpsParamKeys,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
 		RecordExternalChange:   s.Sites.RecordExternalChangeIfTracked,
