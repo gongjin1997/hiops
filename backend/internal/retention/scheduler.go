@@ -2,7 +2,6 @@ package retention
 
 import (
 	"context"
-	"database/sql"
 	"time"
 
 	"hiops/internal/scheduler"
@@ -11,35 +10,10 @@ import (
 // KindSystemMaintenance is the unified scheduler kind for platform maintenance and retention sweeps.
 const KindSystemMaintenance = "system.maintenance"
 
-// ScheduledTasksDeps injects control-plane DB and the maintenance sweep callback.
-type ScheduledTasksDeps struct {
-	DB       *sql.DB
-	RunSweep func(ctx context.Context) error
-}
-
-// RegisterScheduledTasks registers the platform maintenance and data retention sweep worker.
-func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error {
-	return r.Register(scheduler.Registration{
-		Kind: scheduler.Kind{
-			Name:         KindSystemMaintenance,
-			PollInterval: time.Minute,
-			Lease:        120 * time.Second,
-			PerEnv:       1,
-			Workers:      1,
-		},
-		Produce: func(ctx context.Context, db *sql.DB) error {
-			_, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-				Kind:      KindSystemMaintenance,
-				Env:       scheduler.PlatformEnv,
-				DedupeKey: "maintenance-tick",
-			})
-			return err
-		},
-		Handle: func(ctx context.Context, task *scheduler.Task) error {
-			if err := deps.RunSweep(ctx); err != nil {
-				return err
-			}
-			return task.CompletePoll(ctx, deps.DB)
-		},
+// RegisterScheduledTasks 定期清理超过保留期限的数据。
+func RegisterScheduledTasks(r *scheduler.Runner, run func(context.Context) error) error {
+	return r.RegisterSweep(scheduler.Sweep{
+		Name: KindSystemMaintenance, DedupeKey: "maintenance-tick",
+		PollInterval: time.Minute, Lease: 2 * time.Minute, Run: run,
 	})
 }

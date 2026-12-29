@@ -29,6 +29,8 @@ type Kind struct {
 	PerEnv       int
 	Workers      int
 	MaxAttempts  int
+	// 本机或平台清扫只领取自己负责的队列。其余类别可处理所有环境。
+	onlyEnv string
 }
 
 func (k Kind) normalized() (Kind, error) {
@@ -219,9 +221,9 @@ SET state='failed',
     last_error=CASE WHEN last_error='' THEN '达到最大重试次数（需人工处理）' ELSE last_error END,
     updated_at=clock_timestamp()
 WHERE kind=$1
-  AND attempts >= $2
+  AND attempts >= $2 AND ($3::text='' OR environment_id=$3)
   AND (state='queued' OR (state='running' AND lease_until < clock_timestamp()))`,
-			k.Name, k.MaxAttempts)
+			k.Name, k.MaxAttempts, k.onlyEnv)
 		if err != nil {
 			return nil, err
 		}
@@ -238,7 +240,7 @@ SET state='running',
     updated_at=clock_timestamp()
 WHERE t.id = (
   SELECT c.id FROM scheduler_tasks c
-  WHERE c.kind=$1
+  WHERE c.kind=$1 AND ($6::text='' OR c.environment_id=$6)
     AND c.run_after <= clock_timestamp()
     AND (c.state='queued' OR (c.state='running' AND c.lease_until < clock_timestamp()))
     AND ($5::int <= 0 OR c.attempts < $5)
@@ -249,7 +251,7 @@ WHERE t.id = (
   FOR UPDATE SKIP LOCKED
 )
 RETURNING t.id, t.environment_id, t.dedupe_key, t.payload, t.attempts, COALESCE(t.external_ref, '')`,
-		k.Name, owner, millis(k.Lease), k.PerEnv, k.MaxAttempts).Scan(
+		k.Name, owner, millis(k.Lease), k.PerEnv, k.MaxAttempts, k.onlyEnv).Scan(
 		&t.ID, &t.Env, &dedupe, &t.Payload, &t.Attempt, &t.ExternalRef)
 	if errors.Is(err, sql.ErrNoRows) {
 		if failedExhausted > 0 {

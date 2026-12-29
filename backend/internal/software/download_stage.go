@@ -25,11 +25,6 @@ const (
 	sweepPeriod = 15 * time.Minute
 )
 
-func NewStageForTest(base string) (string, func(), error) { return newStage(base) }
-func SweepStageDir(ctx context.Context, base string, cutoff time.Time) (int, error) {
-	return sweep(ctx, base, cutoff)
-}
-
 var (
 	stageDirMu     sync.RWMutex
 	configuredRoot string
@@ -57,10 +52,11 @@ func StagingDirectory() string {
 // NewDownloadStage creates a workspace held by an exclusive operating-system lock until
 // release is called or the process exits. Call release after closing its files.
 func NewDownloadStage() (directory string, release func(), err error) {
-	return newStage(StagingDirectory())
+	return NewDownloadStageAt(StagingDirectory())
 }
 
-func newStage(base string) (string, func(), error) {
+// NewDownloadStageAt 在指定目录下建立并锁定本次传输的暂存目录。
+func NewDownloadStageAt(base string) (string, func(), error) {
 	root, err := openPrivateRoot(base, true)
 	if err != nil {
 		return "", nil, err
@@ -195,7 +191,8 @@ func sweepStage(root *os.Root, directory string, cutoff time.Time) (bool, error)
 	return err == nil, err
 }
 
-func sweep(ctx context.Context, base string, cutoff time.Time) (int, error) {
+// SweepStageDir 仅清理本服务创建、超过期限且没有传输占用的目录。
+func SweepStageDir(ctx context.Context, base string, cutoff time.Time) (int, error) {
 	root, err := openPrivateRoot(base, false)
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
@@ -237,17 +234,13 @@ func sweep(ctx context.Context, base string, cutoff time.Time) (int, error) {
 	}
 }
 
-// RunDownloadStageReaper starts cleanup at startup and repeats on this host. Multiple hiops
-// processes can share one staging directory without deleting active transfers.
+// RunDownloadStageReaper 供不启用数据库调度器的 api 进程在本机清理暂存目录。
 func RunDownloadStageReaper(ctx context.Context) {
-	run(ctx, StagingDirectory(), sweepPeriod)
-}
-
-func run(ctx context.Context, directory string, period time.Duration) {
-	ticker := time.NewTicker(period)
+	directory := StagingDirectory()
+	ticker := time.NewTicker(sweepPeriod)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
-		count, err := sweep(ctx, directory, time.Now().Add(-Retention))
+		count, err := SweepStageDir(ctx, directory, time.Now().Add(-Retention))
 		if count > 0 {
 			log.Printf("回收 %d 个过期下载暂存目录", count)
 		}

@@ -34,5 +34,4 @@ forwarder backend/internal/node/peerprobe 1
 forwarder backend/internal/observe 1
 forwarder backend/internal/ops 1
 forwarder backend/internal/release 5
-forwarder backend/internal/software 2
 forwarder backend/internal/store 1

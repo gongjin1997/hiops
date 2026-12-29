@@ -14,7 +14,6 @@ import (
 	"hiops/internal/flow"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/observe"
 	"hiops/internal/ops"
 	"hiops/internal/ops/collect"
 	"hiops/internal/release"
@@ -81,15 +80,7 @@ func (s *Server) SchedulerRunner() *scheduler.Runner {
 	}
 
 	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{ListEnvs: envs.get, OpenEnvDB: s.Envs.Open}))
-	logReg("observe", observe.RegisterScheduledTasks(r, observe.ScheduledTasksDeps{
-		DB: s.DB,
-		ExecutePeriodicCheck: func(ctx context.Context, task *scheduler.Task) error {
-			return s.ObserveService().ExecutePeriodicCheckTask(ctx, task)
-		},
-		SweepIncidents: func(ctx context.Context) error {
-			return s.ObserveService().SweepIncidents(ctx)
-		},
-	}))
+	logReg("observe", s.ObserveService().RegisterScheduledTasks(r))
 	logReg("flow", flow.RegisterScheduledTasks(r, flow.ScheduledTasksDeps{
 		DB: s.DB,
 		ExecuteDueSchedule: func(ctx context.Context, project, id string, at time.Time) error {
@@ -106,13 +97,10 @@ func (s *Server) SchedulerRunner() *scheduler.Runner {
 		},
 	}))
 	logReg("notification", s.NotificationService().RegisterScheduledTasks(r))
-	logReg("retention", retention.RegisterScheduledTasks(r, retention.ScheduledTasksDeps{
-		DB: s.DB,
-		RunSweep: func(ctx context.Context) error {
-			return s.runMaintenanceSweep(ctx, envs.get(ctx))
-		},
+	logReg("retention", retention.RegisterScheduledTasks(r, func(ctx context.Context) error {
+		return s.runMaintenanceSweep(ctx, envs.get(ctx))
 	}))
-	logReg("software", software.RegisterScheduledTasks(r, s.DB))
+	logReg("software", software.RegisterScheduledTasks(r))
 	logReg("execution", s.Execution.RegisterScheduledTasks(r))
 	logReg("delivery", s.Workflows.RegisterScheduledTasks(r))
 

@@ -149,3 +149,37 @@ func QueryExists(ctx context.Context, db *sql.DB, q string, args ...any) bool {
 	var ok bool
 	return db.QueryRowContext(ctx, "SELECT EXISTS("+q+")", args...).Scan(&ok) == nil && ok
 }
+
+// Sweep 在一个固定范围里定期执行一次清理。空环境表示平台，主机目录使用各自的主机标识。
+type Sweep struct {
+	Name         string
+	Env          string
+	DedupeKey    string
+	PollInterval time.Duration
+	Lease        time.Duration
+	Run          func(context.Context) error
+}
+
+// RegisterSweep 将领取范围限制到入队范围，避免其他主机领取后直接完成。
+func (r *Runner) RegisterSweep(s Sweep) error {
+	if s.Run == nil || strings.TrimSpace(s.DedupeKey) == "" {
+		return errors.New("清理任务须提供处理函数和去重键")
+	}
+	env := strings.TrimSpace(s.Env)
+	if env == "" {
+		env = PlatformEnv
+	}
+	return r.Register(Registration{
+		Kind: Kind{Name: s.Name, PollInterval: s.PollInterval, Lease: s.Lease, PerEnv: 1, Workers: 1, onlyEnv: env},
+		Produce: func(ctx context.Context, db *sql.DB) error {
+			_, _, err := Enqueue(ctx, db, EnqueueInput{Kind: s.Name, Env: env, DedupeKey: s.DedupeKey})
+			return err
+		},
+		Handle: func(ctx context.Context, t *Task) error {
+			if err := s.Run(ctx); err != nil {
+				return err
+			}
+			return t.CompletePoll(ctx, r.db)
+		},
+	})
+}
