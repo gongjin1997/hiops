@@ -4,6 +4,8 @@ import type {
   AccountCandidateListResponse,
   CatalogArtifact as SoftwareArtifact,
   CatalogArtifactList,
+  CheckRun,
+  ExecutionAccountPage,
   ExecutionAccountView,
   ExecutionRecordDetail,
   ExecutionRecordPage,
@@ -11,8 +13,11 @@ import type {
   FileDispatchRequest,
   OpsCommandRequest,
   OpsScriptPrecheckRequest,
-  ScriptRecord as OpsScript,
+  Run as KernelRun,
   ScriptPrecheckResult,
+  ScriptRecord as OpsScript,
+  Step as KernelRunStep,
+  Target as KernelRunTarget,
 } from '@/api/schema'
 import { warehousePackages } from '@/domain/RepositoryFiles/catalog'
 import { api, apiUrl, enc, newIdempotencyKey } from '@/lib/request/client'
@@ -31,47 +36,7 @@ export const opsKeys = {
 
 // ───────────── 运维作业发起（文件分发 / 文件收集 / 命令执行） ─────────────
 
-export interface KernelRunTarget {
-  id: string
-  runId?: string
-  stepId?: string
-  output?: unknown
-  targetKind: string
-  targetKey: string
-  serviceName?: string
-  status: string
-  attemptCount: number
-  maxAttempts: number
-  errorMessage?: string
-}
-
-export interface KernelRunStep {
-  id: string
-  runId?: string
-  input?: { hosts?: unknown; collection?: unknown }
-  stepKey: string
-  name: string
-  executorType: string
-  status: string
-  errorMessage?: string
-  targets?: KernelRunTarget[]
-}
-
-export interface KernelRun {
-  id: string
-  envId: string
-  kind: string
-  name: string
-  status: string
-  actor: string
-  actorType?: string
-  errorMessage?: string
-  manualReason?: string
-  createdAt: string
-  startedAt?: string | null
-  finishedAt?: string | null
-  steps?: KernelRunStep[]
-}
+export type { KernelRun, KernelRunStep, KernelRunTarget }
 
 export type JobIntent = { input: string; key: string }
 
@@ -139,22 +104,24 @@ export const useUnifiedExecutions = (env: string, query: ExecutionQuery, zone: s
     refetchInterval: (q) => (q.state.error ? false : listInterval(q.state.data?.items)),
   })
 
-interface CheckDetail {
-  triggerType: string
-  status: string
-  passRate: number
-  summary: string
-  startedBy?: string
-  startedAt: string
-  finishedAt?: string
-  results?: { id?: number; checkName: string; verdict: string; attempt: number; message: string }[]
+type RunResources = { 'check-runs': CheckRun; executions: KernelRun }
+
+async function readRun<K extends keyof RunResources>(
+  env: string,
+  resource: K,
+  id: string,
+  signal: AbortSignal,
+) {
+  const run = await api.get<RunResources[K]>(envApi(env, `/${resource}/${enc(id)}`), { signal })
+  if (run?.id !== id || run.envId !== env) throw new Error(msg.ops.runs.mismatch)
+  return run
 }
 
 export function useCheckDetail(env: string, id: string) {
   return useQuery({
     queryKey: [env, 'ops', 'check', id],
     staleTime: 0,
-    queryFn: () => api.get<CheckDetail>(envApi(env, `/check-runs/${enc(id)}`)),
+    queryFn: ({ signal }) => readRun(env, 'check-runs', id, signal),
   })
 }
 
@@ -176,8 +143,7 @@ export function useRecordDetail(env: string, type: RecordType, id: string) {
 export const useExecutionRun = (env: string, id: string | undefined) =>
   useQuery({
     queryKey: opsKeys.execution(env, id ?? ''),
-    queryFn: ({ signal }) =>
-      api.get<KernelRun>(envApi(env, `/executions/${enc(id ?? '')}`), { signal }),
+    queryFn: ({ signal }) => readRun(env, 'executions', id ?? '', signal),
     enabled: !!id,
     refetchInterval: (q) => (q.state.error ? false : detailInterval(q.state.data?.status)),
   })
@@ -310,8 +276,6 @@ export function useExecutionAccount(env: string, scope: string, id: string) {
   })
 }
 
-type AccountPage = { items: ExecutionAccount[]; total: number; page: number; pageSize: number }
-
 // 管理记录按账号编号分页。同名账号不能像作业候选那样按用户名合并。
 export function useExecutionAccountPage(
   env: string,
@@ -326,10 +290,10 @@ export function useExecutionAccountPage(
     gcTime: 0,
     staleTime: 0,
     retry: false,
-    queryFn: async ({ signal }): Promise<AccountPage> => {
+    queryFn: async ({ signal }) => {
       const fail = msg.ops.accountChoice.failed
       const data = await api
-        .get<AccountPage>(envApi(env, '/ops/accounts'), {
+        .get<ExecutionAccountPage>(envApi(env, '/ops/accounts'), {
           query,
           signal,
           expectedStatus: 200,

@@ -35,6 +35,7 @@ function mount(
   permissions = [read, observe, 'ops.command:execute', 'deploy.stack:execute'],
   zone = '',
   pending?: Promise<void>,
+  detail: { id?: string; envId?: string } = {},
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -60,6 +61,8 @@ function mount(
       if (url.pathname === check.detailPath) {
         return Response.json({
           id: 'r1',
+          envId: 'lab',
+          ...detail,
           status: 'failed',
           summary: '探测未通过',
           results: [{ checkName: '检查一', verdict: 'failed' }],
@@ -89,6 +92,8 @@ function mount(
       }
       return Response.json({
         id: 'k1',
+        envId: 'lab',
+        ...detail,
         name: '原执行',
         status: 'failed',
         steps: [
@@ -169,6 +174,17 @@ it('独立作业使用统一的执行人和时间，未结束时不显示零时�
   await screen.findByText('batch-runner')
   expect(screen.queryByText(/0001-/)).toBeNull()
   expect(calls.at(-1)?.pathname).toBe(base + '/executions/ops_job/r1')
+})
+
+it.each([
+  ['/r1?source=check', { envId: 'other' }],
+  ['/r1?source=check', { id: 'r2' }],
+  ['/k1', { envId: 'other' }],
+  ['/k1', { id: 'k2' }],
+] as const)('详情 %s 拒绝其他环境或编号的回执 %o', async (path, detail) => {
+  mount(path, [], [read, observe, 'deploy.stack:execute'], '', undefined, detail)
+  await screen.findByText('返回的执行记录与当前记录不符，请重新读取。')
+  expect(screen.queryByText(/原执行|探测未通过|检查一|重试失败项/)).toBeNull()
 })
 
 it('拒绝其他类型或编号的执行详情', async () => {
