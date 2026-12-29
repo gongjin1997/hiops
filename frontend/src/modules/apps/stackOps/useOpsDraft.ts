@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useAction } from '@/lib/query/action'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { differing, untouched } from '../issues'
-import { opsKeys, saveTemplateOps, useTemplateOps } from './requests'
+import { opsKeys, templateOps, useTemplateOps } from './requests'
 import L from './messages.json'
 
 /**
@@ -17,7 +17,7 @@ export function useOpsDraft(env: string, id: string, version: string, enabled: b
   const [issues, setIssues] = useState<FieldError[]>([])
   const { commands = [], statusChecks = [] } = draft ?? query.data ?? {}
   const value = { commands, statusChecks }
-  const save = useAction(() => saveTemplateOps(env, id, version, value), {
+  const save = useAction(() => templateOps(env, id, version, value), {
     errorToast: false,
     success: L.saved,
     invalidate: [opsKeys.template(env, id, version), opsKeys.stacks(env)],
@@ -35,7 +35,7 @@ export function useOpsDraft(env: string, id: string, version: string, enabled: b
   return {
     query,
     ...value,
-    count: query.data || draft ? commands.length + statusChecks.length : undefined,
+    count: enabled && query.isSuccess ? commands.length + statusChecks.length : undefined,
     dirty: !!draft,
     pending: save.isPending,
     /** 不属于某个输入框的错误 */

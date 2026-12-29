@@ -2,7 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { expect, it } from 'vitest'
 
 import { msg } from '@/i18n'
-import { mountEnv, refuse } from '@/testing/env'
+import { type Call, mountEnv, refuse } from '@/testing/env'
 import { Component } from '../../../routes'
 import T from '../../../exportFileMessages.json'
 import V from '../../messages.json'
@@ -63,7 +63,12 @@ function mount(o: { perms?: string[]; record?: object; post?: () => unknown } = 
       }),
       [base + '/versions/v1']: original,
       [base + '/versions/v2']: () => (created ? saved : refuse(404)),
-      [base + '/stack-ops']: { templateId: 't', commands: [], statusChecks: [] },
+      [base + '/stack-ops']: ({ query }: Call) => ({
+        templateId: 't',
+        templateVersion: query.get('version'),
+        commands: [],
+        statusChecks: [],
+      }),
       ['POST ' + base + '/versions']: () => {
         const answer = o.post?.()
         if (answer) return answer
