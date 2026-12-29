@@ -60,8 +60,9 @@ it.each([
   { at: 'apps/run-groups', path: '/deploy/run-groups', name: '运行组', none: T.groupNoMatch },
 ])('$name 列表：搜索分页在服务端，搜索时光标不丢，页码超出时回到最后一页', async (o) => {
   const { at, lastQuery } = mount(o.at + '?page=9')
+  await waitFor(() => expect(at()).toBe(o.at + '?page=3'))
   await screen.findByText(o.name + count)
-  expect(at()).toBe(o.at + '?page=3')
+  expect(lastQuery(o.path)).toMatchObject({ page: '3' })
   const box = screen.getByRole<HTMLInputElement>('searchbox')
   box.focus()
   fireEvent.change(box, { target: { value: '没有这个' } })

@@ -509,29 +509,11 @@ it('所有人取消任务要先确认，保留不发请求；失败原因留在�
   expect(writes).toHaveLength(0)
 })
 
-it('只读成员和非所有人看不到取消；已完成的一次任务也能取消', async () => {
-  const client = mount()
-  const menu = async (name: string) => {
-    fireEvent.click(
-      within(screen.getByText(name).closest('tr')!).getByRole('button', { name: /更多/ }),
-    )
-    return screen.findAllByRole('menuitem')
-  }
-  await screen.findByText(once.name)
-  expect((await menu(once.name)).map((item) => item.textContent)).toContain('取消任务')
-  act(() => {
-    client.setQueryData(authKeys.me, { user: { id: 'other' } })
-  })
-  await waitFor(() =>
-    expect(
-      within(screen.getByText(once.name).closest('tr')!).queryByRole('button', { name: /更多/ }),
-    ).toBeNull(),
-  )
-  expect(screen.queryByText('取消任务')).toBeNull()
-  cleanup()
+it('任务所有人只有读取和执行权限时不显示取消操作', async () => {
   mount({ permissions: ['flow.workflow:read', 'flow.workflow:execute'] })
-  await screen.findByText(once.name)
-  expect(screen.queryByText('取消任务')).toBeNull()
+  const row = within((await screen.findByText(once.name)).closest('tr')!)
+  expect(row.queryByRole('button', { name: /更多/ })).toBeNull()
+  expect(row.queryByText('取消任务')).toBeNull()
   expect(cancels).toEqual([])
 })
 
@@ -895,23 +877,29 @@ it('任务读取权限撤回时卸载触发抽屉，忽略尚未返回的记录'
   expect(writes).toHaveLength(0)
 })
 
-it('切换登录账号时，旧任务在新请求完成前立即清空', async () => {
+it('切换账号立即关闭已完成任务的取消菜单，新账号不能操作他人的任务', async () => {
   const reply = pendingResponse()
   let called = 0
   const client = mount({
-    page: () => (++called === 1 ? Response.json({ items: [weekly], total: 1 }) : reply.promise),
+    page: () => (++called === 1 ? Response.json({ items: [once], total: 1 }) : reply.promise),
   })
-  await screen.findByText(weekly.name)
+  const first = within((await screen.findByText(once.name)).closest('tr')!)
+  fireEvent.click(first.getByRole('button', { name: /更多/ }))
+  expect(await screen.findByRole('menuitem', { name: '取消任务' })).toBeTruthy()
   await act(async () => {
     client.setQueryData(authKeys.me, { user: { id: 'reader' } })
   })
   await waitFor(() => expect(called).toBe(2))
-  expect(screen.queryByText(weekly.name)).toBeNull()
+  expect(screen.queryByText(once.name)).toBeNull()
+  expect(screen.queryByText('取消任务')).toBeNull()
   await act(async () => {
     reply.resolve(Response.json({ items: [daily], total: 1 }))
   })
-  await screen.findByText(daily.name)
-  expect(screen.queryByText(weekly.name)).toBeNull()
+  const next = within((await screen.findByText(daily.name)).closest('tr')!)
+  expect(screen.queryByText(once.name)).toBeNull()
+  expect(next.queryByRole('button', { name: /更多/ })).toBeNull()
+  expect(screen.queryByText('取消任务')).toBeNull()
+  expect(cancels).toEqual([])
 })
 
 it('定时任务翻页时旧行禁用，返回末页后显示正确的任务', async () => {
