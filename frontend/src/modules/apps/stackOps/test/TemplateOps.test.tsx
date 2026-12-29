@@ -185,9 +185,41 @@ it('脚本作废或少了参数时写明，多出来的旧参数能移除', asyn
   await screen.findByText(S.undeclared)
 })
 
-it('没有写权限时只能看', async () => {
-  mount({ commands: [{ commandName: '停止', scriptId: 'restart' }] }, undefined, [])
-  expect((await screen.findByDisplayValue<HTMLInputElement>('停止')).disabled).toBe(true)
+function expectSelectable(field: HTMLElement) {
+  expect(field).toHaveProperty('readOnly', true)
+  field.focus()
+  expect(document.activeElement).toBe(field)
+}
+
+it('没有写权限时能聚焦复制文字，不能新增、移除或保存', async () => {
+  mount(
+    {
+      commands: [{ commandName: '停止', scriptId: 'restart', paramMappings: { PORT: '8910' } }],
+      statusChecks: [
+        {
+          name: '进程检查',
+          checkType: 'http',
+          timeoutSeconds: 15,
+          config: { url: 'https://orders.invalid/ready', headers: { Accept: 'text/plain' } },
+        },
+      ],
+    },
+    undefined,
+    [],
+  )
+  for (const value of [
+    '停止',
+    '8910',
+    '进程检查',
+    'https://orders.invalid/ready',
+    'Accept',
+    'text/plain',
+  ]) {
+    expectSelectable(await screen.findByDisplayValue(value))
+  }
+  for (const label of [L.addCheck, L.removeCommand, L.removeCheck]) {
+    expect(screen.queryByRole('button', { name: label })).toBeNull()
+  }
   expect(screen.queryByRole('button', { name: L.addCommand })).toBeNull()
   expect(screen.queryByRole('button', { name: L.save })).toBeNull()
   expect(screen.getByRole('tab', { name: new RegExp(E.tabs.ops) })).toBeTruthy()
@@ -297,7 +329,7 @@ it.each([true, false])(
     await screen.findByText(
       '运维配置已更新。已保留你的草稿，请先复制需要的内容，再放弃运维修改以查看最新配置。',
     )
-    expect(screen.getByDisplayValue('我的草稿')).toBeTruthy()
+    expectSelectable(screen.getByDisplayValue('我的草稿'))
     expect(screen.getByRole<HTMLButtonElement>('button', { name: L.save }).disabled).toBe(true)
     expect(writes().map((w) => w.body.expectedRevision)).toEqual(refresh ? [] : ['ops-1'])
     click(L.discard)

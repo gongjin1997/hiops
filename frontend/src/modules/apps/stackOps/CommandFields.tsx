@@ -61,7 +61,7 @@ export function CommandFields({
           <div className="col-span-12 min-w-0 lg:col-span-4">
             <Field label={L.commandName} required error={errorOf(path + 'commandName')}>
               <Input
-                disabled={locked}
+                readOnly={locked}
                 value={command.commandName}
                 onChange={(e) => onChange({ commandName: e.target.value })}
               />

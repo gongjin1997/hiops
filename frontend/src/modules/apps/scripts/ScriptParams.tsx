@@ -62,7 +62,7 @@ export function ScriptParams({
                   aria-label={key}
                   aria-invalid={!!error}
                   autoResize={{ minRows: 1, maxRows: 4 }}
-                  disabled={disabled || !rules}
+                  readOnly={disabled || !rules}
                   value={value}
                   onChange={(e) => update(e.target.value)}
                 />
