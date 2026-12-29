@@ -39,12 +39,12 @@ it('在节点下新建：层级自动往下走一层，保存后选中它', asyn
   })
   await menu('Alpha业务', B.addChild)
   const form = await dialog(B.addChildTitle('Alpha业务'))
-  fireEvent.click(form.getByRole('button', { name: B.add }))
+  fireEvent.click(form.getByRole('button', { name: msg.common.create }))
   expect(await form.findByText(B.required)).toBeTruthy()
   expect(writes()).toEqual([])
   type('name', ' 支付 ')
   type('description', '收单')
-  fireEvent.click(form.getByRole('button', { name: B.add }))
+  fireEvent.click(form.getByRole('button', { name: msg.common.create }))
   await waitFor(() => expect(at()).toContain('node=new'))
   expect(writes()).toEqual([
     {
@@ -58,7 +58,7 @@ it('在节点下新建：层级自动往下走一层，保存后选中它', asyn
 it('从根节点新建时换上级按新位置推荐层级，手工选择的层级不被覆盖', async () => {
   const { writes } = mountAssets('topology', WRITE, { 'POST /cmdb/topology': { id: 'new' } })
   await seen('Alpha业务')
-  fireEvent.click(main().getByRole('button', { name: B.add }))
+  fireEvent.click(screen.getByRole('button', { name: B.add }))
   const form = await dialog(B.add)
   const select = async (label: string, choice: string) => {
     fireEvent.mouseDown(form.getByRole('combobox', { name: label }))
@@ -71,7 +71,7 @@ it('从根节点新建时换上级按新位置推荐层级，手工选择的层�
   await select(B.level, B.levels.business)
   await select(B.facts.parent, 'Beta业务')
   type('name', '手工选择层级')
-  fireEvent.click(form.getByRole('button', { name: B.add }))
+  fireEvent.click(form.getByRole('button', { name: msg.common.create }))
   await waitFor(() => expect(writes()[0]?.body).toMatchObject({ parentId: 'b', level: 'business' }))
 })
 

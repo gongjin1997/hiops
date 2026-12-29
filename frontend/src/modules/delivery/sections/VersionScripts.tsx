@@ -5,6 +5,7 @@ import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
 import { labelOf, statusOf } from '@/lib/status'
+import { StepActions } from './StepActions'
 import {
   deliveryKeys,
   registerVersionScripts,
@@ -167,9 +168,8 @@ const columns: Column<Row>[] = [
   {
     key: 'name',
     title: D.cols.name,
-    width: 136,
     render: (_, row) => (
-      <span title={row.path ? `${row.name} ${row.path}` : row.name}>
+      <span title={[row.name, row.path, row.sha256].filter(Boolean).join('\n')}>
         {row.name}
         {row.path && (
           <>
@@ -180,21 +180,34 @@ const columns: Column<Row>[] = [
       </span>
     ),
   },
-  { key: 'svc', title: D.cols.service, width: 96, dataIndex: 'service' },
+  { key: 'svc', title: D.cols.service, width: 128, maxWidth: 200, dataIndex: 'service' },
   {
     key: 'type',
     title: D.cols.type,
-    width: 72,
+    width: 64,
     render: (_, row) => labelOf(D.type, row.type, 'delivery.scriptType'),
   },
   {
     key: 'sha',
     title: D.cols.digest,
-    width: 116,
+    width: 136,
+    showFrom: 860,
     render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} />,
   },
-  { key: 'st', title: D.cols.status, width: 120, render: (_, row) => status(row.registration) },
-  { key: 'account', title: R.account, width: 144, render: (_, row) => identity(row.registration) },
+  {
+    key: 'st',
+    title: D.cols.status,
+    width: 128,
+    maxWidth: 240,
+    render: (_, row) => status(row.registration),
+  },
+  {
+    key: 'account',
+    title: R.account,
+    width: 136,
+    maxWidth: 220,
+    render: (_, row) => identity(row.registration),
+  },
 ]
 
 export function VersionScripts({
@@ -269,7 +282,7 @@ export function VersionScripts({
         </Notice>
       )}
       {view && (artifacts || (writable && pending) || canSync) && (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <StepActions>
           {artifacts}
           {canSync && (
             <SyncButton key={JSON.stringify([env, versionId])} env={env} versionId={versionId} />
@@ -283,7 +296,7 @@ export function VersionScripts({
               primary={primary}
             />
           )}
-        </div>
+        </StepActions>
       )}
       <DataTable<Row>
         variant="inset"

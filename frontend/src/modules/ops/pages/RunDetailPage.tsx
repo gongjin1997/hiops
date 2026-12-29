@@ -387,7 +387,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
       </SplitPanel>
       <ReasonModal
         open={modalValid}
-        title={modal ? D.rationaleTitle(modal.label) : ''}
+        title={modal ? D.rationaleTitle(modal.label, run.name) : ''}
         label={D.rationaleLabel}
         submitText={modal?.label ?? msg.common.ok}
         danger={modal?.action === 'cancel' || modal?.action === 'abandon'}
@@ -529,6 +529,7 @@ function TargetList({
                 data={st.targets ?? []}
                 query={LOADED}
                 rowKey={(r) => r.id}
+                current={(r) => r.id === active}
                 empty={{ title: msg.common.empty }}
                 onRow={(r) => ({
                   onClick: (e) => {
@@ -543,22 +544,24 @@ function TargetList({
   )
 }
 
-/** 所选目标的状态、退出码、尝试和说明；目标名在左栏高亮、在输出的工具条里写着，这里不重复。 */
+/** 所选目标的状态、退出码、尝试和说明，排成一行，把高度留给下面的输出；目标名在左栏高亮、在输出的工具条里写着，这里不重复。 */
 function TargetFacts({ target, step }: { target: KernelRunTarget; step?: KernelRunStep }) {
   const { exitCode } = outputOf(target)
+  const kind = target.targetKind
   return (
     <DescriptionList
-      columns={3}
+      layout="inline"
       items={[
-        {
-          label: D.targetCols.kind,
-          value: labelOf(D.targetKinds, target.targetKind, 'ops.targetKind'),
-        },
         { label: D.targetCols.status, value: <Status domain="execution" value={target.status} /> },
-        { label: D.targetCols.exitCode, value: exitCode ?? msg.common.empty },
+        exitCode !== undefined && { label: D.targetCols.exitCode, value: exitCode },
         { label: D.targetCols.attempts, value: `${target.attemptCount}/${target.maxAttempts}` },
-        ...(step ? [{ label: D.targetCols.step, value: step.name }] : []),
-        { label: D.targetCols.message, value: target.errorMessage || msg.common.empty },
+        kind !== 'host' && {
+          label: D.targetCols.kind,
+          value: labelOf(D.targetKinds, kind, 'ops.targetKind'),
+        },
+        !!step && { label: D.targetCols.step, value: step.name },
+        // 上面的失败提示一行放不下时省略，完整的原因在这里
+        !!target.errorMessage && { label: D.targetCols.message, value: target.errorMessage },
       ]}
     />
   )

@@ -40,7 +40,7 @@ const click = async (name: string) => fireEvent.click(await screen.findByRole('b
 const field = (name: string) => screen.getByLabelText<HTMLInputElement>(name)
 const fill = (name: string, v: string) => fireEvent.change(field(name), { target: { value: v } })
 const save = () =>
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: msg.common.save }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^(创建|保存)$/ }))
 function mount(patch: object = {}, permissions = rights, reject?: () => Promise<Response>) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },

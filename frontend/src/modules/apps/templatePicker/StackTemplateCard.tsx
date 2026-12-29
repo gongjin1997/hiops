@@ -63,7 +63,7 @@ export function StackTemplateCard({
       {open && !busy && (
         <TemplatePicker
           env={env}
-          selected={{ id, version }}
+          selected={{ id }}
           close={() => setOpen(false)}
           apply={(choice) => {
             setOpen(false)

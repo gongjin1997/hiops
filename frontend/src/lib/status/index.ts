@@ -185,7 +185,7 @@ const tones: { [D in StatusDomain]: Record<keyof Labels[D], Tone> } = {
   gatewayCall: { success: S, fail: E, error: E, denied: E, rate_limited: W },
   script: {
     approved: S,
-    revoked: E,
+    revoked: N,
     unregistered: W,
   },
   diffAction: { added: S, changed: W, removed: E, unchanged: N },

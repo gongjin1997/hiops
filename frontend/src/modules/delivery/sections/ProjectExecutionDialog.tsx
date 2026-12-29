@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { ActionRequest } from '@/api/schema'
 import { msg } from '@/i18n'
-import { Checkbox, Form, FormModal, Notice, NumberInput, useConfirm } from '@/kit'
+import { Checkbox, Disclosure, Form, FormModal, Notice, NumberInput, useConfirm } from '@/kit'
 import type { productionConfirmMeta } from '@/lib/env'
 import { formatDuration } from '@/lib/format'
 import type { DeliveryProject } from '../api'
-import { retryConfirmMessage, startConfirmMessage } from '../util'
+import { nothingToRun, retryConfirmMessage, startConfirmMessage } from '../util'
 
 const DT = msg.delivery.detail
 
@@ -49,6 +49,8 @@ export function ProjectExecutionDialog({
   })
   const [retryUseLatest, setRetryUseLatest] = useState(false)
   const starting = choice.action === 'start'
+  // 没有要执行的计划项时，批次、并发这些都用不上
+  const idle = starting && nothingToRun(project)
   const title = starting ? DT.startTitle(project.name) : DT.retryTitle
   const submitText = DT.actions[choice.action]
   const body = starting ? startConfirmMessage(project) : retryConfirmMessage(project)
@@ -107,31 +109,50 @@ export function ProjectExecutionDialog({
               </Notice>
             )}
             <Form>
-              <Form.Item
-                label={DT.overallTimeoutLabel}
-                extra={
-                  suggested
-                    ? DT.overallTimeoutHelp(suggested, formatDuration(suggested))
-                    : DT.batchTimeoutHelp
-                }
-              >
-                <NumberInput
-                  min={60}
-                  max={86400}
-                  step={300}
-                  placeholder={suggested ? String(suggested) : DT.autoTimeout}
-                  {...startInput('overallTimeoutSeconds')}
-                />
-              </Form.Item>
-              <Form.Item label={DT.batchSizeLabel}>
-                <NumberInput min={1} max={1000} {...startInput('batchSize')} />
-              </Form.Item>
-              <Form.Item label={DT.maxConcurrencyLabel}>
-                <NumberInput min={1} max={1000} {...startInput('maxConcurrency')} />
-              </Form.Item>
-              <Form.Item label={DT.failureToleranceLabel}>
-                <NumberInput min={0} max={100} {...startInput('failureTolerancePercent')} />
-              </Form.Item>
+              {!idle && (
+                <Disclosure label={DT.strategy}>
+                  <Form.Item label={DT.batchSizeLabel}>
+                    <NumberInput
+                      min={1}
+                      max={1000}
+                      placeholder={DT.byService}
+                      {...startInput('batchSize')}
+                    />
+                  </Form.Item>
+                  <Form.Item label={DT.maxConcurrencyLabel}>
+                    <NumberInput
+                      min={1}
+                      max={1000}
+                      placeholder={DT.byService}
+                      {...startInput('maxConcurrency')}
+                    />
+                  </Form.Item>
+                  <Form.Item label={DT.failureToleranceLabel}>
+                    <NumberInput
+                      min={0}
+                      max={100}
+                      placeholder={DT.byService}
+                      {...startInput('failureTolerancePercent')}
+                    />
+                  </Form.Item>
+                  <Form.Item
+                    label={DT.overallTimeoutLabel}
+                    extra={
+                      suggested
+                        ? DT.overallTimeoutHelp(suggested, formatDuration(suggested))
+                        : DT.batchTimeoutHelp
+                    }
+                  >
+                    <NumberInput
+                      min={60}
+                      max={86400}
+                      step={300}
+                      placeholder={suggested ? String(suggested) : DT.autoTimeout}
+                      {...startInput('overallTimeoutSeconds')}
+                    />
+                  </Form.Item>
+                </Disclosure>
+              )}
             </Form>
           </>
         ) : (

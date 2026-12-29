@@ -56,7 +56,9 @@ import {
   Input,
   Modal,
   Mono,
+  Hint,
   Notice,
+  SectionTitle,
   NumberInput,
   Panel,
   PaneSection,
@@ -120,7 +122,7 @@ function ParamHistory({ env }: { env: string }) {
     {
       key: 'cat',
       title: P.historyCols.category,
-      width: 88,
+      width: 104,
       render: (_, r) => (
         <Tag hue={hueOf('param', r.category)}>
           {labelOf(P.historyCategory, r.category, 'delivery.paramCategory')}
@@ -130,7 +132,8 @@ function ParamHistory({ env }: { env: string }) {
     {
       key: 'sc',
       title: P.historyCols.scope,
-      width: 120,
+      width: 116,
+      maxWidth: 200,
       render: (_, r) =>
         r.serviceName ||
         (r.scope === 'ALL'
@@ -153,14 +156,16 @@ function ParamHistory({ env }: { env: string }) {
     {
       key: 'old',
       title: P.historyCols.oldValue,
-      width: 128,
+      width: 120,
+      maxWidth: 300,
       ellipsis: true,
       render: (_, r) => historyValue(r, r.oldValue),
     },
     {
       key: 'new',
       title: P.historyCols.newValue,
-      width: 128,
+      width: 120,
+      maxWidth: 300,
       ellipsis: true,
       render: (_, r) => historyValue(r, r.newValue),
     },
@@ -472,7 +477,13 @@ function ParamsWorkspace({ env }: { env: string }) {
     : []
 
   const paramCols: Column<ParameterRow>[] = [
-    { key: 'k', title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+    {
+      key: 'k',
+      title: P.paramCols.key,
+      width: tab === 'service' ? 156 : 200,
+      maxWidth: 280,
+      render: (_, r) => <Mono>{r.key}</Mono>,
+    },
     ...(tab === 'service'
       ? [{ key: 'svc', title: P.paramCols.service, width: 150, dataIndex: 'service' as const }]
       : []),
@@ -567,7 +578,8 @@ function ParamsWorkspace({ env }: { env: string }) {
     {
       key: 'val',
       title: P.paramCols.value,
-      width: 120,
+      width: 168,
+      maxWidth: 360,
       render: (_, r) =>
         r.sensitive ? (
           r.hasValue ? (
@@ -585,6 +597,9 @@ function ParamsWorkspace({ env }: { env: string }) {
       key: 'desc',
       title: P.paramDesc,
       width: 120,
+      maxWidth: 280,
+      // 服务参数多一列所属服务，窄屏先收起说明
+      showFrom: kind === 'service' ? 1100 : undefined,
       ellipsis: true,
       render: (_, r) => r.description || msg.common.empty,
     },
@@ -635,7 +650,8 @@ function ParamsWorkspace({ env }: { env: string }) {
       key: 'svc',
       title: P.certCols.service,
       ellipsis: true,
-      width: 120,
+      width: 152,
+      maxWidth: 220,
       render: (_, r) => r.serviceName || msg.common.empty,
     },
     {
@@ -693,6 +709,27 @@ function ParamsWorkspace({ env }: { env: string }) {
     <Notice type="warning">{warnings.join(' ')}</Notice>
   ) : undefined
 
+  const customActions = canWrite && customParams && (
+    <>
+      <ParamImport
+        key={tab}
+        env={env}
+        kind={kind}
+        existing={customParams.data?.items}
+        truncated={customParams.data?.truncated}
+        unavailable={!!customParams.error}
+        onImported={() => {
+          setSearch('')
+          setSvcFilter(undefined)
+        }}
+      />
+      <Button onClick={() => openCustomParam()}>
+        <Plus />
+        {P.addParam}
+      </Button>
+    </>
+  )
+
   const sharedToolbar: ToolbarProps = {
     search: custom ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
     filters: [
@@ -726,27 +763,7 @@ function ParamsWorkspace({ env }: { env: string }) {
       plan.isFetching ||
       !!customParams?.isFetching ||
       runningSpecs.isFetching,
-    actions:
-      canWrite && customParams ? (
-        <>
-          <ParamImport
-            key={tab}
-            env={env}
-            kind={kind}
-            existing={customParams.data?.items}
-            truncated={customParams.data?.truncated}
-            unavailable={!!customParams.error}
-            onImported={() => {
-              setSearch('')
-              setSvcFilter(undefined)
-            }}
-          />
-          <Button onClick={() => openCustomParam()}>
-            <Plus />
-            {P.addParam}
-          </Button>
-        </>
-      ) : undefined,
+    actions: customActions || undefined,
   }
 
   const showPlanned = !!activeVersionId || versions.isLoading || !!versions.error
@@ -774,6 +791,15 @@ function ParamsWorkspace({ env }: { env: string }) {
       rowKey={(row) => row.id}
       query={customParams}
       empty={{ title: L.emptyList }}
+      noMatch={
+        (!!search || !!svcFilter) && {
+          title: P.noMatch,
+          onClear: () => {
+            setSearch('')
+            setSvcFilter(undefined)
+          },
+        }
+      }
     />
   )
 
@@ -982,14 +1008,23 @@ function ParamsWorkspace({ env }: { env: string }) {
         />
       ) : showDualTables ? (
         <>
-          <Toolbar {...sharedToolbar} />
-          {validationNotice && <PaneSection>{validationNotice}</PaneSection>}
-          <PaneSection>
-            <Notice type="info">{P.twoStoresNote}</Notice>
-          </PaneSection>
+          <Toolbar {...sharedToolbar} actions={undefined} />
           <Panel height="auto" variant="plain" padding="none">
+            <PaneSection>
+              <div className="flex flex-col gap-1">
+                <SectionTitle>{P.versionParams}</SectionTitle>
+                <Hint>{P.versionParamsNote}</Hint>
+              </div>
+              {validationNotice}
+            </PaneSection>
             {plannedTable}
-            {(filteredParams.length > 0 || !!customParams?.error) && customTable}
+            <PaneSection>
+              <div className="flex flex-col gap-1 pt-4">
+                <SectionTitle extra={customActions}>{P.customParams}</SectionTitle>
+                <Hint>{P.customParamsNote}</Hint>
+              </div>
+            </PaneSection>
+            {customTable}
           </Panel>
         </>
       ) : (
@@ -1121,6 +1156,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                 : P.addServiceTitle
             : ''
         }
+        submitText={editCustom?.id ? msg.common.save : msg.common.create}
         size={480}
         submitting={saveCustom.isPending}
         onClose={() => setEditCustom(null)}
@@ -1212,6 +1248,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         open={certOpen && canWrite && tab === 'certs'}
         dirty={certDraft.dirty}
         title={editingCert ? R.editCert : P.addCert}
+        submitText={editingCert ? msg.common.save : msg.common.register}
         size={480}
         submitting={saveCert.isPending}
         onClose={() => setCertOpen(false)}
@@ -1253,7 +1290,9 @@ function ParamsWorkspace({ env }: { env: string }) {
             })
           }}
         >
-          <Notice>{R.certNote}</Notice>
+          <div className="mb-5">
+            <Hint>{R.certNote}</Hint>
+          </div>
           <Form.Item name="name" label={P.certName} rules={[{ required: true, whitespace: true }]}>
             <Input disabled={!!editingCert} />
           </Form.Item>

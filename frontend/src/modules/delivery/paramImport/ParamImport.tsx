@@ -15,6 +15,7 @@ import {
   Button,
   Bytes,
   DataTable,
+  DescriptionList,
   FileButton,
   Hint,
   LOADED,
@@ -284,10 +285,6 @@ export function ParamImport({ env, kind, existing, truncated, unavailable, onImp
         busy={pending}
       >
         <div className={cn('flex flex-col gap-3', s.content)}>
-          <div className="flex flex-wrap items-center gap-2">
-            <strong>{L.source}</strong>
-            <Tag>{env}</Tag>
-          </div>
           <div className="flex flex-col gap-1">
             <div className="flex flex-wrap items-center gap-2">
               <FileButton
@@ -317,17 +314,34 @@ export function ParamImport({ env, kind, existing, truncated, unavailable, onImp
             </div>
             <Hint>{L.formats}</Hint>
           </div>
-          <div className="flex flex-col gap-1">
-            <span>{L.columns}</span>
-            <span>
-              {L.fields}
-              {kind === 'service' && L.mapping}
-            </span>
-            <span>
-              {L.sensitive}
-              {kind === 'global' && L.alias}
-            </span>
-          </div>
+          {/* 选好文件以后看的是预览，格式说明收起来 */}
+          {!draft && (
+            <DescriptionList
+              columns={1}
+              layout="horizontal"
+              items={[
+                { label: L.columnsLabel, value: L.columns },
+                {
+                  label: L.fieldsLabel,
+                  value: (
+                    <>
+                      {L.fields}
+                      {kind === 'service' && L.mapping}
+                    </>
+                  ),
+                },
+                {
+                  label: L.sensitiveLabel,
+                  value: (
+                    <>
+                      {L.sensitive}
+                      {kind === 'global' && L.alias}
+                    </>
+                  ),
+                },
+              ]}
+            />
+          )}
           {unavailable ? (
             <Notice type="error">{L.listUnavailable}</Notice>
           ) : !existing ? (

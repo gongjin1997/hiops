@@ -79,16 +79,12 @@ export function FilePicker({
   return (
     <FormDrawer
       open
-      readOnly
+      dirty={false}
       title={L.title}
       onClose={close}
       onSubmit={confirm}
-      cancelText={C.cancel}
-      extraFooter={
-        <Button disabled={!selected} onClick={confirm}>
-          {L.apply}
-        </Button>
-      }
+      submitText={L.apply}
+      submitDisabled={!selected}
     >
       <div className="flex flex-col gap-3">
         <Hint>{L.hint}</Hint>

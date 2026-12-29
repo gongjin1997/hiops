@@ -117,7 +117,7 @@ function mount(serve?: (call: Call) => Response | Promise<Response> | undefined,
 }
 
 const pick = async (action = L.approve) => {
-  const row = (await screen.findByText('second')).closest('tr')!
+  const row = await screen.findByRole('group', { name: '等人确认：second' })
   fireEvent.click(within(row).getByRole('button', { name: action }))
   await screen.findByRole('dialog')
 }
@@ -178,7 +178,7 @@ it('手机直接显示关联发布、操作依据和时间，查看和审批无�
   expect(deployment.getByText('开始时间')).toBeTruthy()
   expect(deployment.getByText('7 秒')).toBeTruthy()
   expect(deployment.queryByRole('button', { name: /另有/ })).toBeNull()
-  const checkpoint = within(screen.getByText('first').closest('li')!)
+  const checkpoint = within(screen.getByRole('group', { name: '等人确认：first' }))
   expect(checkpoint.getByRole('button', { name: L.approve })).toBeTruthy()
   expect(checkpoint.getByRole('button', { name: L.reject })).toBeTruthy()
 })
@@ -422,7 +422,7 @@ it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按
   expect(relLink.getAttribute('href')).toBe(`/console/env/a/release/releases/${fullReleaseId}`)
   expect(document.body.textContent).not.toContain('workflow/submit')
   expect(document.body.textContent).toContain('[编排 · 提交运行]')
-  // 含等待检查点操作列时总列宽不超 1280 右栏 722px，且操作列宽足够容纳“通过”“拒绝”两按钮不裁切
+  // 总列宽不超 1280 右栏 722px；“通过”“拒绝”在顶部提示里，表格不再为它们留列
   const cols = Array.from(document.querySelectorAll('colgroup col')).map((el) =>
     Number.parseInt((el as HTMLElement).style.width || '0', 10),
   )
@@ -431,7 +431,6 @@ it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按
   expect(screen.getByText('deploy-a').closest('[title]')?.getAttribute('title')).toContain(
     '应用发布',
   )
-  expect(cols.at(-1)).toBeGreaterThanOrEqual(112)
   expect(cols.reduce((sum, w) => sum + (w || 160), 0)).toBeLessThanOrEqual(722)
 
   cleanup()

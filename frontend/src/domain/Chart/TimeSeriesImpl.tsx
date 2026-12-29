@@ -73,7 +73,12 @@ export default function TimeSeriesImpl({
         ? 1
         : undefined,
       splitLine: { lineStyle: { color: color('border') } },
-      axisLabel: { ...axisText, formatter: unit ? `{value} ${unit}` : '{value}' },
+      // 图矮的时候刻度会挤在一起，放不下的不画
+      axisLabel: {
+        ...axisText,
+        formatter: unit ? `{value} ${unit}` : '{value}',
+        hideOverlap: true,
+      },
     }
     chart.setOption({
       animation: false,
@@ -112,7 +117,7 @@ export default function TimeSeriesImpl({
             { ...xAxis, gridIndex: 1 },
           ]
         : xAxis,
-      yAxis: split ? [yAxis, { ...yAxis, gridIndex: 1, minInterval: 1 }] : yAxis,
+      yAxis: split ? [yAxis, { ...yAxis, gridIndex: 1, minInterval: 1, splitNumber: 1 }] : yAxis,
       series: shown.map((sr) => {
         const alone = shown.filter((other) => !!other.lower === !!sr.lower).length === 1
         const lone = kind === 'line' ? lonePoints(sr.data) : []

@@ -155,6 +155,14 @@ afterEach(() => {
 const row = (name: RegExp) => screen.getByRole('row', { name })
 const confirmButton = () => screen.queryByRole('button', { name: '确认已下线' })
 
+/** 最先要做的一项直接在行里，其余在“更多”里 */
+async function pickRow(target: HTMLElement, label: string) {
+  const shown = within(target).queryByRole('button', { name: label })
+  if (shown) return fireEvent.click(shown)
+  fireEvent.click(within(target).getByRole('button', { name: '更多' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: label }))
+}
+
 describe('交付工程现场规划', () => {
   const key = 'site_plan_params'
   const label = msg.delivery.sitePlan
@@ -479,7 +487,7 @@ describe('交付工程计划项', () => {
     expect(screen.getByRole('gridcell', { name: /unchanged.*，不变/ })).toBeTruthy()
     expect(screen.getByRole('gridcell', { name: /stopped.*，已取消/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /已跳过\s*2/ })).toBeTruthy()
-    fireEvent.click(screen.getByText('M2'))
+    fireEvent.click(screen.getByText('M2 核心'))
     expect(screen.getAllByRole('gridcell')).toHaveLength(4)
     expect(screen.getByRole('img', { name: /已跳过 2/ }).getAttribute('aria-label')).toBe(
       '已跳过 2、不变 1、已取消 1',
@@ -660,8 +668,7 @@ describe('交付工程计划项', () => {
     const data = project([target], { status: 'failed', executionRunId: 'run-2' })
     vi.mocked(fetch).mockImplementation(async () => Response.json(data))
     renderProject(data)
-    fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '更多' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: label }))
+    await pickRow(row(/node-api/), label)
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.click(dialog.getByRole('button', { name: label }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -705,8 +712,7 @@ describe('交付工程计划项', () => {
       )
     const client = renderProject(snapshot('first', 1))
     const open = async () => {
-      fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '更多' }))
-      fireEvent.click(await screen.findByRole('menuitem', { name: label }))
+      await pickRow(row(/node-api/), label)
       return within(await screen.findByRole('dialog'))
     }
     for (const [to, attempt] of [
@@ -926,7 +932,7 @@ describe('交付工程调测豁免', () => {
     renderProject(data, 'execute')
     expect(row(/node-api/).textContent).toContain('不通过')
     expect(descValue('通过率')).toBe('50%')
-    fireEvent.click(screen.getByText('M3'))
+    fireEvent.click(screen.getByText('M3 外围'))
     expect(screen.queryByText('node-api')).toBeNull()
     expect(row(/node-worker/).textContent).toContain('通过')
     expect(descValue('通过率')).toBe('50%')

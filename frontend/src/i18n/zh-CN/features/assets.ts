@@ -481,7 +481,10 @@ export const assets = {
     inspection: {
       title: '巡检',
       intro: '逐台看主机有没有接入、hiops-agent 在不在线，还可以让主机核对自己的一个文件。',
-      empty: '还没有巡检结果',
+      guide: '查出问题怎么办',
+      unregistered: '未接入',
+      disabled: '已停用',
+      keep: '结果只留在这个页面，离开就没有了，需要留底就导出。',
       start: '开始巡检',
       again: '重新巡检',
       stop: '停止后面的批次',

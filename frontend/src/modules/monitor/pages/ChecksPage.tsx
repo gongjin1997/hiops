@@ -10,7 +10,7 @@ import { useNavigation } from '@/lib/auth'
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
-import { labelOf, statusOptions } from '@/lib/status'
+import { labelOf, statusOf, statusOptions } from '@/lib/status'
 import { monitorApi, monitorKeys, useChecks, type CheckDefinition } from '../api'
 import { CatalogChecks } from '../checks/CatalogChecks'
 import { CheckDetail } from '../checks/CheckDetail'
@@ -45,6 +45,10 @@ import {
 const M = msg.monitor
 const C = M.checks
 const CHECK_SWITCH_OPTIONS = statusOptions('switch')
+/** 按结果筛选只分三种：失败、异常、超时都算不通过 */
+const CHECK_VERDICT_OPTIONS = Object.entries(C.verdicts).map(([value, label]) => ({ value, label }))
+const verdictGroup = (d: CheckDefinition) =>
+  statusOf('checkVerdict', d.lastVerdict || 'pending').tone
 
 function targetSummary(d: CheckDefinition, scriptNames?: Record<string, string>): string {
   const c = d.config ?? {}
@@ -97,7 +101,7 @@ function EnvironmentChecks({
   const { env: envObj } = useCurrentEnvironment()
   const isProd = normalizeEnvClass(envObj?.class) === 'production'
   const confirm = useConfirm()
-  const list = useListState({ filterKeys: ['checkType', 'executor', 'status'] })
+  const list = useListState({ filterKeys: ['verdict', 'checkType', 'executor', 'status'] })
   const checks = useChecks(env)
   const scriptNames =
     canReadOps && !checks.error && !checks.isPlaceholderData ? checks.data?.scriptNames : undefined
@@ -124,7 +128,11 @@ function EnvironmentChecks({
     const ct = list.filters.checkType
     const ex = list.filters.executor
     const st = list.filters.status
-    return definitions.filter((d) => {
+    const vd = list.filters.verdict
+    // 正在失败的在最前：打开这一页先要知道哪几项不通过
+    const failing = (d: CheckDefinition) => d.status === 'active' && verdictGroup(d) === 'error'
+    const matched = definitions.filter((d) => {
+      if (vd && verdictGroup(d) !== vd) return false
       if (ct && d.checkType !== ct) return false
       if (ex && d.executor !== ex) return false
       if (st && d.status !== st) return false
@@ -133,9 +141,11 @@ function EnvironmentChecks({
         d.name.toLowerCase().includes(q) || targetSummary(d, scriptNames).toLowerCase().includes(q)
       )
     })
+    return matched.sort((a, b) => Number(failing(b)) - Number(failing(a)))
   }, [
     definitions,
     list.q,
+    list.filters.verdict,
     list.filters.checkType,
     list.filters.executor,
     list.filters.status,
@@ -211,7 +221,7 @@ function EnvironmentChecks({
     {
       key: 'failures',
       title: C.cols.failures,
-      width: 112,
+      width: 128,
       showFrom: 1120,
       render: (_, r) => <Mono>{C.failurePair(r.consecutiveFailures, r.alertAfterFailures)}</Mono>,
     },
@@ -219,6 +229,7 @@ function EnvironmentChecks({
       key: 'lastRun',
       title: C.cols.lastRun,
       width: TIME_WIDTH,
+      showFrom: 1080,
       render: (_, r) => <Time value={r.lastRunAt} />,
     },
     ...(editable || notifications.available
@@ -273,6 +284,13 @@ function EnvironmentChecks({
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: C.search },
           filters: [
+            {
+              key: 'verdict',
+              label: C.cols.verdict,
+              value: list.filters.verdict,
+              onChange: (v) => list.setFilter('verdict', v),
+              options: CHECK_VERDICT_OPTIONS,
+            },
             {
               key: 'checkType',
               label: C.type,

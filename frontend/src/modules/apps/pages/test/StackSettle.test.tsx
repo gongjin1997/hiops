@@ -292,12 +292,15 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
     </TestShell>,
   )
 
+  // 有失败步骤时默认停在它上面
+  expect(await screen.findByText('调用接口')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: /分发配置文件/ }))
   expect(await screen.findByText('文件分发')).toBeTruthy()
   expect(screen.getAllByText('主机')).toHaveLength(2)
   expect(screen.queryByText('sendFile')).toBeNull()
   expect(screen.queryByText('host')).toBeNull()
 
-  fireEvent.click(screen.getByRole('button', { name: /受控HTTPS回调通知/ }))
+  fireEvent.click(screen.getAllByRole('button', { name: /受控HTTPS回调通知/ }).at(-1)!)
   expect(await screen.findByText('调用接口')).toBeTruthy()
   expect(screen.getByText('外部')).toBeTruthy()
   expect(screen.getByText('接口响应与预期不符，请先核对上游结果')).toBeTruthy()
@@ -489,6 +492,7 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
   )
 
   // 1. sendFile：显示截断摘要与路径，展开显示完整路径与可复制 SHA-256，不接受无效摘要与多余敏感字段
+  fireEvent.click(await screen.findByRole('button', { name: /分发配置文件/ }))
   expect(
     await screen.findByText(
       /摘要 90a083ab7f78…1e3099 · \/opt\/hiops\/files\/p608\/app-config\.conf/,
@@ -510,12 +514,12 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
   expect(screen.queryByText(/UNPROVEN_EXIT/)).toBeNull()
 
   // 3. sendAPI 成功：显示 HTTP 200 且不泄露上游正文
-  fireEvent.click(screen.getByRole('button', { name: /受控HTTPS回调通知/ }))
+  fireEvent.click(screen.getAllByRole('button', { name: /受控HTTPS回调通知/ }).at(-1)!)
   expect(await screen.findByText('HTTP 200')).toBeTruthy()
   expect(screen.queryByText(/LEAKED_UPSTREAM_BODY/)).toBeNull()
 
   // 4. sendAPI 响应不匹配：同时呈现 HTTP 200 与业务失败说明且不泄露上游正文
-  fireEvent.click(screen.getByRole('button', { name: /受控接口响应不匹配检查/ }))
+  fireEvent.click(screen.getAllByRole('button', { name: /受控接口响应不匹配检查/ }).at(-1)!)
   expect(await screen.findByText('HTTP 200 · 接口响应与预期不符，请先核对上游结果')).toBeTruthy()
   expect(screen.queryByText(/LEAKED_UPSTREAM_BODY/)).toBeNull()
 })

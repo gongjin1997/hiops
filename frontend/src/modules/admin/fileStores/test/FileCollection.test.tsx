@@ -74,7 +74,7 @@ it('登记存储：缺什么先在表单里说，服务端说的错误标在对�
   await screen.findByText('归档存储')
   await press(L.add)
   await screen.findByRole('dialog')
-  await press(msg.common.save)
+  await press(msg.common.register)
   await screen.findByText(msg.common.fieldRequired(L.accessKey))
   expect(page.writes()).toEqual([])
 
@@ -85,13 +85,13 @@ it('登记存储：缺什么先在表单里说，服务端说的错误标在对�
   fill('accessKey', 'reader')
   fill('secretKey', 'top-secret')
   page.answer(`POST ${STORES}`, refuse(422, '', { 'config.endpoint': '这个地址不允许平台访问' }))
-  await press(msg.common.save)
+  await press(msg.common.register)
   await screen.findByText('这个地址不允许平台访问')
   await expectFieldFocus('endpoint')
 
   page.answer(`POST ${STORES}`, store())
   fill('endpoint', 'https://logs.test')
-  await press(msg.common.save)
+  await press(msg.common.register)
   await closed()
   expect(page.writes().at(-1)).toEqual({
     method: 'POST',

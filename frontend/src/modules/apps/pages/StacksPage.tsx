@@ -107,13 +107,14 @@ export function StacksPage() {
       key: 'svc',
       title: S.cols.service,
       width: 140,
+      maxWidth: 220,
       showFrom: 1360,
       render: (_, r) => r.serviceName || msg.common.empty,
     },
     {
       key: 'status',
       title: S.cols.status,
-      width: 120,
+      width: 136,
       render: (_, r) => <Status domain="execution" value={r.status} />,
     },
     {

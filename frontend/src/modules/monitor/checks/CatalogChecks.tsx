@@ -105,7 +105,7 @@ function CatalogTable({ env }: { env: string }) {
         />
       </Field>
       {!current ? (
-        <EmptyState compact title={T.pickVersion} />
+        <EmptyState title={T.pickVersion} />
       ) : detail.isFetching ? (
         <Loading />
       ) : detail.error ? (

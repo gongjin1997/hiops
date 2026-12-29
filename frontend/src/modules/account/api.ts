@@ -84,31 +84,3 @@ export function tokenState(
   if (exp - now <= 7 * 86_400_000) return 'expiring'
   return 'active'
 }
-
-/** 从浏览器标识里取一个可读的设备名：浏览器 + 系统。 */
-export function deviceName(ua: string): string {
-  if (!ua) return ''
-  const browser = /Edg\//.test(ua)
-    ? 'Edge'
-    : /Chrome\//.test(ua)
-      ? 'Chrome'
-      : /Firefox\//.test(ua)
-        ? 'Firefox'
-        : /Safari\//.test(ua)
-          ? 'Safari'
-          : /curl\//.test(ua)
-            ? 'curl'
-            : ''
-  const os = /Windows/.test(ua)
-    ? 'Windows'
-    : /Mac OS X/.test(ua)
-      ? 'macOS'
-      : /Android/.test(ua)
-        ? 'Android'
-        : /iPhone|iPad/.test(ua)
-          ? 'iOS'
-          : /Linux/.test(ua)
-            ? 'Linux'
-            : ''
-  return [browser, os].filter(Boolean).join(' · ') || ua.slice(0, 40)
-}

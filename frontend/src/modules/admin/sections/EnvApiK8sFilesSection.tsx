@@ -11,6 +11,7 @@ import type {
 import type { ClusterAccess, useClusterQuery } from '../cluster/access'
 import { denied, useClusterAction } from '../cluster/action'
 import { cluster as KC } from '../integrationMessages.json'
+import { saveUrl } from '@/lib/download'
 import { usePermissions } from '@/lib/auth'
 import { errorText, useAction } from '@/lib/query/action'
 import { labelOf, statusOf } from '@/lib/status'
@@ -35,6 +36,7 @@ import Files from '../deliveryFiles/messages.json'
 import {
   Button,
   type Column,
+  CopyText,
   ConfirmProvider,
   DataTable,
   DescriptionList,
@@ -266,7 +268,7 @@ function ApiCallRuleDrawer({
       dirty={draft.dirty}
       size={480}
       title={editing ? A.editTitle(editing.name) : A.add}
-      submitText={C.save}
+      submitText={editing ? C.save : C.create}
       submitting={save.isPending}
       onClose={onClose}
       onSubmit={() => form.submit()}
@@ -758,7 +760,7 @@ function DirectoryTable({
     {
       key: 'size',
       title: F.cols.size,
-      width: 112,
+      width: 96,
       align: 'right',
       render: (_, r) => (r.folder ? msg.common.empty : formatBytes(r.size)),
     },
@@ -771,28 +773,33 @@ function DirectoryTable({
     {
       key: 'sha',
       title: F.cols.sha,
-      width: 120,
-      render: (_, r) => (r.sha256 ? <Mono>{r.sha256.slice(0, 12)}</Mono> : msg.common.empty),
+      width: 148,
+      showFrom: 860,
+      render: (_, r) =>
+        r.sha256 ? <CopyText value={r.sha256} head={8} tail={4} /> : msg.common.empty,
     },
     {
       key: 'ops',
       title: F.cols.actions,
-      width: 176,
+      width: 148,
       render: (_, r) =>
         r.folder ? null : (
-          <div className="flex flex-wrap items-center gap-2">
-            <a href={deliveryFileDownloadUrl(access.id, r.key)} download>
-              <Button variant="link">{F.download}</Button>
-            </a>
-            {write && (
-              <RowActions
-                actions={[
-                  { key: 'replace', label: F.replace, onClick: () => change.replace(r) },
-                  { key: 'del', label: C.delete, danger: true, onClick: () => change.remove(r) },
-                ]}
-              />
-            )}
-          </div>
+          <RowActions
+            actions={[
+              {
+                key: 'download',
+                label: F.download,
+                onClick: () => saveUrl(deliveryFileDownloadUrl(access.id, r.key)),
+              },
+              write && { key: 'replace', label: F.replace, onClick: () => change.replace(r) },
+              write && {
+                key: 'del',
+                label: C.delete,
+                danger: true,
+                onClick: () => change.remove(r),
+              },
+            ]}
+          />
         ),
     },
   ]

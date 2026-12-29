@@ -80,7 +80,7 @@ describe('管理列表页默认列精简与统一状态字典（DEF-FE-B2-08 / W
     }
   })
 
-  it('访问令牌页默认隐藏创建与到期时间避免 1280 横溢，支持按列设置恢复', async () => {
+  it('访问令牌页 1280 下显示到期时间、隐藏创建时间，支持按列设置恢复', async () => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     })
@@ -131,15 +131,15 @@ describe('管理列表页默认列精简与统一状态字典（DEF-FE-B2-08 / W
     expect(await screen.findByText('平台只读令牌')).toBeTruthy()
     expect(screen.getByText(msg.status.tokenHealth.active)).toBeTruthy()
     expect(screen.queryByRole('columnheader', { name: msg.admin.tokens.cols.createdAt })).toBeNull()
-    expect(screen.queryByRole('columnheader', { name: msg.admin.tokens.cols.expiresAt })).toBeNull()
+    expect(screen.getByRole('columnheader', { name: msg.admin.tokens.cols.expiresAt })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
     const colList = await screen.findByRole('list', { name: msg.common.columnSettings })
     fireEvent.click(
-      within(colList).getByRole('checkbox', { name: msg.admin.tokens.cols.expiresAt }),
+      within(colList).getByRole('checkbox', { name: msg.admin.tokens.cols.createdAt }),
     )
     expect(
-      await screen.findByRole('columnheader', { name: msg.admin.tokens.cols.expiresAt }),
+      await screen.findByRole('columnheader', { name: msg.admin.tokens.cols.createdAt }),
     ).toBeTruthy()
   })
 })

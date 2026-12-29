@@ -178,7 +178,7 @@ it.each([{ selectedServices: undefined }, { selectedServices: [] }])(
   '未指定和历史空列表默认全选，解释范围且不主动写入 %j',
   ({ selectedServices }) => {
     mount({ selectedServices })
-    expect(screen.getByText(L.defaultScope)).toBeTruthy()
+    expect(document.body.textContent).toContain(L.defaultScope)
     expect(services.every((s) => check(s.name).checked)).toBe(true)
     expect(btn('生成计划').disabled).toBe(false)
     expect(writes).toHaveLength(0)

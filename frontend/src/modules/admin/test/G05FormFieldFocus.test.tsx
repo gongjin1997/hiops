@@ -77,7 +77,9 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     const allowlist = fieldEl('allowlistText') as HTMLTextAreaElement
     expect(allowlist).not.toBeNull()
     fireEvent.change(allowlist, { target: { value: 'http://bad-entry.invalid' } })
-    const saveBtns = screen.getAllByRole('button', { name: '保存' })
+    const saveBtns = screen.getAllByRole('button', {
+      name: msg.admin.integrations.security.outboundSave,
+    })
     fireEvent.click(saveBtns[0])
 
     await waitFor(() => expect(saveSec).toHaveBeenCalledTimes(1))
@@ -121,7 +123,7 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     const nameInput = fieldEl('name') as HTMLInputElement
     fireEvent.change(slugInput, { target: { value: 'Bad_Slug!' } })
     fireEvent.change(nameInput, { target: { value: '测试应用' } })
-    fireEvent.click(screen.getByRole('button', { name: '保存' }))
+    fireEvent.click(screen.getByRole('button', { name: '创建' }))
 
     await waitFor(() => expect(cmd).toHaveBeenCalledTimes(1))
     await waitFor(() => {

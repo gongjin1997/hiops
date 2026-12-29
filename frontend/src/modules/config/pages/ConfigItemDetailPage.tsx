@@ -86,7 +86,7 @@ function Detail({ id }: { id: string }) {
     {
       key: 'rev',
       title: D.revisionCol,
-      width: 112,
+      width: 104,
       render: (_, r) => (
         <div className="flex items-center gap-2">
           <span className="font-mono font-medium">{D.revision(r.revision)}</span>
@@ -94,14 +94,27 @@ function Detail({ id }: { id: string }) {
         </div>
       ),
     },
-    { key: 'key', title: T.items.cols.key, width: 200, ellipsis: true, render: (_, r) => r.key },
-    {
-      key: 'label',
-      title: T.items.cols.group,
-      width: 150,
-      ellipsis: true,
-      render: (_, r) => r.labelName,
-    },
+    // 键和标签很少改，每行都一样时不重复写；真改过的才列出来
+    ...((history.data?.items ?? []).some((r) => r.key !== item.key)
+      ? [
+          {
+            key: 'key',
+            title: T.items.cols.key,
+            width: 160,
+            render: (_: unknown, r: ConfigItemRevision) => r.key,
+          },
+        ]
+      : []),
+    ...((history.data?.items ?? []).some((r) => r.labelName !== item.labelName)
+      ? [
+          {
+            key: 'label',
+            title: T.items.cols.group,
+            width: 120,
+            render: (_: unknown, r: ConfigItemRevision) => r.labelName,
+          },
+        ]
+      : []),
     {
       key: 'value',
       title: T.items.cols.value,
@@ -117,7 +130,8 @@ function Detail({ id }: { id: string }) {
     {
       key: 'actor',
       title: T.items.cols.updatedBy,
-      width: 140,
+      width: 104,
+      maxWidth: 160,
       render: (_, r) => <Person name={formatActorName(r.updatedBy)} />,
     },
     {

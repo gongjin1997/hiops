@@ -16,13 +16,13 @@ import {
 } from '../api'
 import { commandError, rejectedCommand } from '../projectActions'
 import { labelOf } from '@/lib/status'
+import { ServiceTarget } from './ServiceTarget'
 import {
   Button,
   DataTable,
   EmptyState,
   ErrorState,
   Loading,
-  Mono,
   Notice,
   ReasonModal,
   RowActions,
@@ -42,6 +42,9 @@ function countHexStates(groups: HexGroup[]): Record<string, number> {
   }
   return counts
 }
+
+const resultOrder = (item: PrecheckItem) =>
+  item.status === 'failed' ? 0 : item.status === 'warning' ? 1 : 2
 
 interface VersionPrecheckProps {
   env: string
@@ -118,7 +121,16 @@ export function VersionPrecheck({
     if (!canExec || busy || client.isMutating({ mutationKey: key })) return
     operation.mutate(op)
   }
-  const items = useMemo(() => run?.items ?? [], [run])
+  // 不通过、警告在前，通过的在后；同一种结果保持检查的先后
+  const items = useMemo(
+    () => [...(run?.items ?? [])].sort((a, b) => resultOrder(a) - resultOrder(b)),
+    [run],
+  )
+  const issues = useMemo(() => items.filter((it) => resultOrder(it) < 2), [items])
+  const [everything, setEverything] = useState(false)
+  // 有要处理的时候先只列要处理的，几十条“通过”不盖住两条“不通过”
+  const partial = issues.length > 0 && issues.length < items.length
+  const shown = partial && !everything ? issues : items
   const maintenance = useMemo(
     () => [
       ...new Set(
@@ -237,6 +249,19 @@ export function VersionPrecheck({
               run.waivedCount,
             )}
           </span>
+          {partial && view === 'table' && (
+            <span className="ml-auto">
+              <Segmented
+                size="sm"
+                value={everything ? 'all' : 'issues'}
+                onChange={(v) => setEverything(v === 'all')}
+                options={[
+                  { value: 'issues', label: D.precheck.onlyIssues(issues.length) },
+                  { value: 'all', label: D.precheck.allChecks(items.length) },
+                ]}
+              />
+            </span>
+          )}
         </div>
       )}
       {!precheck.error && <MaintenanceNotice names={maintenance} />}
@@ -277,25 +302,13 @@ export function VersionPrecheck({
       ) : (
         <DataTable<PrecheckItem>
           columns={[
-            // 步骤里的结果表没有列设置：默认列在 1280 宽的右栏里放得下，单元格单行；检查时间写在上方的“上次检查”里
-            {
-              key: 'host',
-              title: D.precheck.cols.host,
-              width: 128,
-              render: (_, r) =>
-                r.targetHost ? (
-                  <span title={r.targetHost}>
-                    <Mono>{r.targetHost}</Mono>
-                  </span>
-                ) : (
-                  msg.common.empty
-                ),
-            },
+            // 步骤里的结果表没有列设置：主机和服务合成一列，“说明”是要照着处理的原因，放不下就换行，不截断；
+            // 检查时间写在上方的“上次检查”里
             {
               key: 'svc',
-              title: D.precheck.cols.service,
-              width: 104,
-              render: (_, r) => r.serviceName || msg.common.empty,
+              title: D.run.cols.serviceTarget,
+              width: 176,
+              render: (_, r) => <ServiceTarget service={r.serviceName} target={r.targetHost} />,
             },
             {
               key: 'cat',
@@ -314,7 +327,13 @@ export function VersionPrecheck({
               key: 'msg',
               title: D.precheck.cols.message,
               render: (_, r) =>
-                r.message ? <span title={r.message}>{r.message}</span> : msg.common.empty,
+                r.message ? (
+                  <span className="block whitespace-normal py-1.5 [overflow-wrap:anywhere]">
+                    {r.message}
+                  </span>
+                ) : (
+                  msg.common.empty
+                ),
             },
             {
               key: 'ops',
@@ -343,7 +362,7 @@ export function VersionPrecheck({
                 ),
             },
           ]}
-          data={items}
+          data={shown}
           rowKey={(r) => r.id}
           query={precheck}
           ariaLabel={label}

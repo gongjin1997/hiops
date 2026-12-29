@@ -313,18 +313,6 @@ function CollectForm({
         </>
       }
     >
-      <Field label={C.name} error={errors.name}>
-        <Input
-          aria-label={C.name}
-          disabled={disabled}
-          value={name}
-          aria-invalid={!!errors.name}
-          onChange={(e) => {
-            setName(e.target.value)
-            clear('name')
-          }}
-        />
-      </Field>
       <Field required label={C.hosts} error={errors.hosts}>
         <HostPicker
           env={env}
@@ -455,6 +443,18 @@ function CollectForm({
           )}
         </div>
       </div>
+      <Field label={C.name} error={errors.name}>
+        <Input
+          aria-label={C.name}
+          disabled={disabled}
+          value={name}
+          aria-invalid={!!errors.name}
+          onChange={(e) => {
+            setName(e.target.value)
+            clear('name')
+          }}
+        />
+      </Field>
     </FormPage>
   )
 }

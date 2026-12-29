@@ -173,6 +173,7 @@ function Directory({ scope }: { scope: Access }) {
       key: 'description',
       title: D.cols.description,
       width: 160,
+      maxWidth: 360,
       showFrom: 900,
       render: (_, r) => r.description || msg.common.empty,
     },
@@ -538,6 +539,7 @@ function ItemDrawer({
     <FormDrawer
       open
       title={item ? D.formEdit(item.code) : D.formItem}
+      submitText={item ? msg.common.save : msg.common.create}
       onClose={onClose}
       onSubmit={() => form.submit()}
       submitting={save.isPending}

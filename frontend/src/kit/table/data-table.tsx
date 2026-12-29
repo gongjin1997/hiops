@@ -14,7 +14,14 @@ import { Notice } from '../feedback/notice'
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from '../feedback/states'
 import { Panel, usePanelHeight, type PanelProps } from '../layout/panel'
 import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from '../toolbar/toolbar'
-import { cellOf, FALLBACK_WIDTH, isActionColumn, resolveColumns, type Column } from './columns'
+import {
+  cellOf,
+  columnWidths,
+  FALLBACK_WIDTH,
+  isActionColumn,
+  resolveColumns,
+  type Column,
+} from './columns'
 import { ExpandButton, type Expansion } from './expansion'
 import { Pagination } from './pagination'
 import { PhoneCards } from './phone-cards'
@@ -97,6 +104,8 @@ export interface DataTableProps<T> {
   /** 合计后面的补充（图例、说明） */
   footExtra?: React.ReactNode
   rowClassName?: (row: T) => string
+  /** 正在看的那一行：右边显示的就是它，底色和勾选的行一样 */
+  current?: (row: T) => boolean
   onRow?: (row: T, index: number) => React.HTMLAttributes<HTMLElement> & Record<string, unknown>
   ariaLabel?: string
 }
@@ -181,16 +190,13 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     footExtra,
     rowClassName,
     onRow,
+    current,
     ariaLabel,
   } = props
   const { prefs, update, resetColumns } = useTablePrefs(id)
   const density = prefs.density ?? defaultDensity
   const wrap = React.useRef<HTMLDivElement>(null)
   const width = useElementWidth(wrap)
-  const resolved = React.useMemo(
-    () => resolveColumns(columns, prefs, width),
-    [columns, prefs, width],
-  )
   const phone = usePhone()
   const parentHeight = usePanelHeight()
   const inset = variant === 'inset'
@@ -207,6 +213,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const { flat, open, toggle } = useExpansion(rows, rowKey, expansion)
   const selectable = !!selection && !firstLoad
   const detail = !!expansion?.render
+  const extraWidth = (selectable ? SELECT_WIDTH + (inset ? 0 : 8) : 0) + (detail ? EXPAND_WIDTH : 0)
+  const resolved = React.useMemo(
+    () =>
+      resolveColumns(columns, prefs, width, {
+        extra: extraWidth + (inset ? 0 : extraWidth ? 8 : 16),
+        flex: flexMinWidth,
+      }),
+    [columns, prefs, width, extraWidth, inset, flexMinWidth],
+  )
   const visible = resolved.visible
   const edges = useScrollEdges(wrap)
 
@@ -232,12 +247,17 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     : []
   const allOn = free.length > 0 && free.every((k) => selected.includes(k))
   const pad = inset ? 'px-3' : 'px-3 first:pl-5 last:pr-5'
-  const extraWidth = (selectable ? SELECT_WIDTH + (inset ? 0 : 8) : 0) + (detail ? EXPAND_WIDTH : 0)
-  const widths = visible.map((c, i) => {
-    if (typeof c.width !== 'number') return undefined
-    const outer = !inset && ((i === 0 && !extraWidth) || i === visible.length - 1)
-    return c.width + (outer ? 8 : 0)
-  })
+  // 首末列外侧多留 8，先算进列宽再分余量，加起来才不会超过表格
+  const widths = columnWidths(
+    visible.map((c, i) => {
+      const outer = !inset && ((i === 0 && !extraWidth) || i === visible.length - 1) ? 8 : 0
+      return {
+        width: c.width === undefined ? undefined : c.width + outer,
+        maxWidth: c.maxWidth && c.maxWidth + outer,
+      }
+    }),
+    width - extraWidth,
+  )
   // 所有列都写了宽度时，给第一列让出伸缩的余地，免得每列被等比拉宽
   const scrollWidth = widths.reduce<number>((sum, w) => sum + (w ?? flexMinWidth), extraWidth)
   const flexible = widths.some((w) => w === undefined)
@@ -335,13 +355,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
         const expanded = open.includes(key)
         const canDetail = detail && (expansion.can?.(row) ?? true)
         const attrs = onRow?.(row, index) ?? {}
+        const viewing = !!current?.(row)
         return (
           <React.Fragment key={key}>
             <tr
+              aria-current={viewing || undefined}
               {...attrs}
               data-row-key={key}
               aria-selected={selectable ? on : undefined}
-              data-selected={on ? '' : undefined}
+              data-selected={on || viewing ? '' : undefined}
               className={cn(
                 'group/row outline-none',
                 attrs.onClick && 'cursor-pointer',

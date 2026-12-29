@@ -87,7 +87,7 @@ it('接口规则空表单保存先定位必填项，修改后取消可继续编�
   await screen.findByText('订单回调')
   fireEvent.click(screen.getByRole('button', { name: A.add }))
   const dialog = within(await screen.findByRole('dialog'))
-  fireEvent.click(dialog.getByRole('button', { name: msg.admin.common.save }))
+  fireEvent.click(dialog.getByRole('button', { name: msg.admin.common.create }))
   await dialog.findByText(A.nameRequired)
   const name = fieldEl('name') as HTMLInputElement
   await waitFor(() => expect(document.activeElement).toBe(name))

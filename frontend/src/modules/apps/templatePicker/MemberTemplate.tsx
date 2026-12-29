@@ -61,7 +61,7 @@ export function MemberTemplate({
       {open && (
         <TemplatePicker
           env={env}
-          selected={{ id: templateId, version: templateVersion }}
+          selected={{ id: templateId }}
           close={() => setOpen(false)}
           apply={({ id, version }) => {
             onChange({ templateId: id, templateVersion: version })

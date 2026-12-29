@@ -55,6 +55,7 @@ export function GroupEditor({
   return (
     <FormEditor
       title={record ? G.editTitle : G.add}
+      submitText={record ? msg.common.save : msg.common.create}
       size={720}
       form={form}
       initial={initial}

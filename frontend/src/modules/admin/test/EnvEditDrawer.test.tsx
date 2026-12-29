@@ -134,7 +134,7 @@ it.each(['/' + '界'.repeat(85), '/' + 'x'.repeat(255), '/tmp/路径 a', '/a//b'
 )
 for (const method of ['POST', 'PATCH'] as const) {
   const create = method === 'POST'
-  const submit = create ? '新建' : '保存'
+  const submit = create ? '创建' : '保存'
   function prepare(stageRoot: string) {
     const row = create
       ? { name: '环境', class: 'custom', description: '', revision: 1, stageRoot }
@@ -255,7 +255,7 @@ it.each(['', ' /opt/stage// '])('新建路径 %s 按 POST 201 和详情 GET 200 
   const { calls, onClose } = mount([ok(r, 201), ok(r)], null)
   change('name', '环境')
   if (text) root(text)
-  click('新建')
+  click('创建')
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   expect(calls[0]).toEqual({
     method: 'POST',
@@ -470,7 +470,7 @@ it('新建回执缺目录时不能以返回的编号自动读取或重试', asyn
   )
   change('name', '新环境')
   root('/srv/unit')
-  click('新建')
+  click('创建')
   await screen.findByText(M.uncertain)
   expect(screen.queryByText(M.inspect)).toBeNull()
   expect(calls.map((c) => c.method)).toEqual(['POST'])

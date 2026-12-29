@@ -229,3 +229,44 @@ describe('DEF-FE-06：审计与操作日志格式化与表格列宽收口', () =
     },
   )
 })
+
+describe('后端按类别拼出来的动作', () => {
+  // 这些动作在后端是“前缀 + 变量”，搜不到整串，漏了就会把英文键名直接显示给人看
+  const composed: [string, string[]][] = [
+    ['incident', ['ack', 'close']],
+    ['schedule.manual', ['started', 'skipped', 'blocked']],
+    ['schedule.scheduled', ['started', 'skipped', 'blocked']],
+    ['delivery.item', ['skip', 'waive', 'reconcile', 'confirm_succeeded', 'confirm_removed']],
+    ['delivery.param.global', ['create', 'update', 'delete', 'import']],
+    ['deploy.stack', ['cancel', 'retry', 'reconcile', 'confirm-succeeded', 'abandon']],
+    ['deploy.rungroup', ['create', 'update', 'delete', 'version', 'execute']],
+    ['deploy.component', ['create', 'update']],
+    ['environment.database_connection', ['create', 'update', 'delete']],
+    ['environment.database_connection.test', ['success', 'failed']],
+    ['gateway.rule.batch', ['grant']],
+    ['gateway.upstream', ['create', 'update', 'delete']],
+    ['k8s.manifest', ['save', 'adopt', 'ignore']],
+    ['ops.file_collect.directory', ['grant', 'revoke']],
+    ['release', ['deploy', 'retry', 'rollback', 'cancel']],
+    ['sso.login', ['oidc', 'ldap']],
+    ['sso.auto_provision', ['oidc', 'ldap']],
+    ['system.integration.store', ['create', 'update', 'delete', 'test']],
+  ]
+
+  it.each(composed)('%s 的每一种都有中文名，而且互不相同', (prefix, kinds) => {
+    const labels = kinds.map((kind) => formatAuditAction(`${prefix}.${kind}`))
+    for (const label of labels) {
+      expect(label).toMatch(/\p{Script=Han}/u)
+      expect(label).not.toContain(prefix)
+    }
+    expect(new Set(labels).size).toBe(kinds.length)
+  })
+
+  it('计划项的处理不叫成“配置项”', () => {
+    expect(formatAuditAction('delivery.item.reconcile')).toBe('核对计划项')
+  })
+
+  it.each(['incident', 'k8s', 'site', 'sso', 'menu'])('对象类型 %s 有中文名', (type) => {
+    expect(formatAuditResourceType(type)).toMatch(/\p{Script=Han}/u)
+  })
+})

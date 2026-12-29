@@ -51,22 +51,16 @@ const mount = (at: string, routes: Record<string, unknown> = {}) =>
       ...routes,
     },
   })
-/** 在打开的选择框里选一个模板，可以换版本 */
-async function pick(name: string, version?: string) {
-  const box = within((await screen.findByText(M.hint)).closest<HTMLElement>('[role=dialog]')!)
-  const ok = box.getByRole<HTMLButtonElement>('button', { name: M.confirm })
-  expect(ok.disabled).toBe(true)
-  const row = within((await box.findByText(name)).closest('tr')!)
-  fireEvent.click(row.getByRole('button', { name: M.select }))
-  await waitFor(() => expect(ok.disabled).toBe(false))
-  if (version) {
-    fireEvent.mouseDown(box.getByRole('combobox', { name: M.version }))
-    fireEvent.click(await screen.findByRole('option', { name: version }))
-  }
-  fireEvent.click(ok)
+/** 在打开的选择框里点一个模板的“选择”，就用它的当前版本 */
+async function pick(name: string) {
+  const box = within(
+    (await screen.findByPlaceholderText(M.search)).closest<HTMLElement>('[role=dialog]')!,
+  )
+  await box.findByText(name)
+  fireEvent.click(box.getByRole('button', { name: M.select + ' ' + name }))
 }
 
-it('建堆栈：搜索后选模板，确认才替换，地址带上模板和版本', async () => {
+it('建堆栈：搜索后点“选择”就用当前版本，地址带上模板和版本', async () => {
   const { at, lastQuery } = mount('apps/stacks/new')
   fireEvent.click(await screen.findByRole('button', { name: M.choose }))
   await screen.findByText('支付')
@@ -86,14 +80,18 @@ it('运行组：两个成员可以用同一个模板的不同版本，只保存�
   const drawer = within(await screen.findByRole('dialog'))
   fireEvent.change(drawer.getAllByRole('textbox')[0], { target: { value: '两版' } })
   fireEvent.click(drawer.getByRole('button', { name: M.choose }))
-  await pick('支付', 'v1')
+  await pick('支付')
+  await drawer.findByText('a-v2')
+  // 换版本在成员自己的版本下拉里
+  fireEvent.mouseDown(drawer.getByRole('combobox', { name: V.member + ' m1' }))
+  fireEvent.click(await screen.findByRole('option', { name: 'v1' }))
   await drawer.findByText('a-v1')
   fireEvent.click(drawer.getByRole('button', { name: T.groupAddMember }))
   fireEvent.click(await drawer.findByRole('button', { name: M.choose }))
   await pick('支付')
   await drawer.findByText('a-v2')
   expect(drawer.getAllByRole('combobox', { name: new RegExp(V.member) })).toHaveLength(2)
-  fireEvent.click(drawer.getByRole('button', { name: msg.common.save }))
+  fireEvent.click(drawer.getByRole('button', { name: msg.common.create }))
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0].body.members).toEqual([
     { key: 'm1', templateId: 'a', templateVersion: 'v1', dependsOn: [] },

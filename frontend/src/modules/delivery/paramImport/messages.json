@@ -5,7 +5,6 @@
   "choose": "选择文件",
   "file": "本地参数文件",
   "sample": "下载 CSV 示例",
-  "source": "当前环境",
   "formats": "请选择 UTF-8 编码的 CSV 或 JSON 文件，最大 4 MiB。确认后一次提交，转换后的请求不能超过 2 MiB。",
   "columns": "CSV 第一行为列名。JSON 支持对象数组或含 items 数组的对象。",
   "fields": "key 和 value 必填，description 可省略。appid 填当前环境编号或 ALL，留空表示本环境。",
@@ -65,5 +64,8 @@
   "field": "服务端校验未通过，请修正后重新选择文件。",
   "unknownResult": "未取得有效的导入数量，请先核对列表与历史。可重试本批请求。",
   "uncertain": "未能确认导入结果，请先核对列表与历史。重试本批会沿用原请求编号。",
-  "failed": "请求未获接受，请核对当前环境和文件后重新选择。"
+  "failed": "请求未获接受，请核对当前环境和文件后重新选择。",
+  "columnsLabel": "文件格式",
+  "fieldsLabel": "列",
+  "sensitiveLabel": "加密参数"
 }

@@ -42,7 +42,7 @@
   "errorRate": "接口错误率",
   "average": "平均耗时",
   "peak": "最大耗时",
-  "hourly": "按小时统计",
+  "hourly": "按小时",
   "seeAll": "查看全部路由",
   "ms": "毫秒",
   "scheduler": "定时调度",

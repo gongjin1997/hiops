@@ -6,13 +6,10 @@
   "empty": "选择要部署的模板",
   "selected": "已选",
   "select": "选择",
-  "version": "使用版本",
   "current": "当前版本",
   "search": "搜索模板名称或当前版本",
-  "confirm": "确认选择",
   "steps": "个步骤",
   "updated": "更新于",
   "loading": "正在读取模板",
-  "unavailable": "没有读到这个模板版本，请重新选择。",
-  "hint": "选择模板后可切换版本，确认后才会替换表单中的模板。"
+  "unavailable": "没有读到这个模板版本，请重新选择。"
 }
