@@ -119,16 +119,6 @@ func previewManifest(content string, opts RenderOptions, masked map[string]strin
 	if err != nil {
 		return ManifestPreview{}, err
 	}
-	// A service fallback in the executor can rewrite an image without an
-	// exact name match. Warn for that image while showing the actual rewrite.
-	named := map[string]bool{}
-	for _, a := range opts.VersionArtifacts {
-		if strings.EqualFold(strings.TrimSpace(a.Type), "image") {
-			if name := imageArtifactName(a); name != "" {
-				named[strings.ToLower(name)] = true
-			}
-		}
-	}
 	for i, doc := range bundle.Docs {
 		kind, ns, name := docIdentity(doc, bundle.Namespace)
 		obj := ManifestPreviewObject{Kind: kind, Name: name, Namespace: ns, Images: []string{}}
@@ -149,7 +139,7 @@ func previewManifest(content string, opts RenderOptions, masked map[string]strin
 					if strings.TrimSpace(image) == "" {
 						continue
 					}
-					if !named[strings.ToLower(imageBaseName(image))] {
+					if _, found := bundle.images[imageName(imageRepository(image))]; !found {
 						result.Warnings = append(result.Warnings, ManifestPreviewWarning{
 							Code: "IMAGE_ARTIFACT_UNMATCHED", Message: "当前产品版本没有与此镜像同名的制品，请核对渲染结果",
 							ObjectIndex: i, ImageIndex: len(obj.Images),

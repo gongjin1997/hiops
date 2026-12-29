@@ -8,13 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/httpx"
 	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -146,6 +146,7 @@ type RenderedBundle struct {
 	Docs            []map[string]any `json:"docs"`
 	RenderDigest    string           `json:"renderDigest"`
 	RewrittenImages []string         `json:"rewrittenImages"`
+	images          map[string]versionImage
 }
 
 // RenderManifests renders a container manifest revision on the platform:
@@ -179,6 +180,7 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 		ns = "default"
 	}
 
+	images := indexImages(opts)
 	var rewrittenImages []string
 	for idx, doc := range docs {
 		kind, _ := doc["kind"].(string)
@@ -216,14 +218,11 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 		}
 
 		switch kind {
-		case "Deployment", "StatefulSet":
-			rw := patchWorkloadContainers(doc, opts.Replicas, opts.Spec, opts.RegistryHost, opts.VersionArtifacts, opts.ServiceName, false)
-			rewrittenImages = append(rewrittenImages, rw...)
-		case "DaemonSet", "Job":
-			rw := patchWorkloadContainers(doc, 0, opts.Spec, opts.RegistryHost, opts.VersionArtifacts, opts.ServiceName, false)
-			rewrittenImages = append(rewrittenImages, rw...)
-		case "CronJob":
-			rw := patchWorkloadContainers(doc, 0, opts.Spec, opts.RegistryHost, opts.VersionArtifacts, opts.ServiceName, true)
+		case "Deployment", "StatefulSet", "DaemonSet", "Job", "CronJob":
+			rw, err := patchWorkloadContainers(doc, kind, opts, images)
+			if err != nil {
+				return RenderedBundle{}, err
+			}
 			rewrittenImages = append(rewrittenImages, rw...)
 		}
 	}
@@ -238,22 +237,20 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 		Docs:            docs,
 		RenderDigest:    hex.EncodeToString(sum[:]),
 		RewrittenImages: rewrittenImages,
+		images:          images,
 	}, nil
 }
 
-func patchWorkloadContainers(doc map[string]any, replicas int, planSpec map[string]string, registryHost string, versionArts []version.ArtifactEntry, serviceName string, isCronJob bool) []string {
+func patchWorkloadContainers(doc map[string]any, kind string, opts RenderOptions, images map[string]versionImage) ([]string, error) {
 	spec, _ := doc["spec"].(map[string]any)
 	if spec == nil {
 		spec = map[string]any{}
 		doc["spec"] = spec
 	}
-	if replicas > 0 {
-		spec["replicas"] = replicas
+	if opts.Replicas > 0 && (kind == "Deployment" || kind == "StatefulSet") {
+		spec["replicas"] = opts.Replicas
 	}
-	podSpec := workloadPodSpec(spec, isCronJob)
-	if podSpec == nil {
-		return nil
-	}
+	podSpec := workloadPodSpec(spec, kind == "CronJob")
 	var rewritten []string
 	for _, field := range []string{"initContainers", "containers"} {
 		containers, _ := podSpec[field].([]any)
@@ -263,17 +260,24 @@ func patchWorkloadContainers(doc map[string]any, replicas int, planSpec map[stri
 				continue
 			}
 			if img, ok := c["image"].(string); ok && strings.TrimSpace(img) != "" {
-				resolvedImg := applyVersionImageArtifact(img, serviceName, versionArts)
-				nextImg := RewriteImageRegistry(resolvedImg, registryHost)
+				repo := imageRepository(img)
+				name := imageName(repo)
+				if a, ok := images[name]; ok {
+					if a.conflict {
+						return nil, fmt.Errorf("镜像 %s 有多个冲突的制品，请核对所属服务和版本", name)
+					}
+					img = repo + a.suffix
+				}
+				nextImg := RewriteImageRegistry(img, opts.RegistryHost)
 				c["image"] = nextImg
 				rewritten = append(rewritten, nextImg)
 			}
-			if field == "containers" && len(planSpec) > 0 {
-				injectContainerResources(c, planSpec)
+			if field == "containers" && len(opts.Spec) > 0 {
+				injectContainerResources(c, opts.Spec)
 			}
 		}
 	}
-	return rewritten
+	return rewritten, nil
 }
 
 func workloadPodSpec(spec map[string]any, cron bool) map[string]any {
@@ -286,77 +290,57 @@ func workloadPodSpec(spec map[string]any, cron bool) map[string]any {
 	return pod
 }
 
-func imageArtifactName(a version.ArtifactEntry) string {
-	name := imageBaseName(a.Name)
-	if name == "" {
-		name = imageBaseName(a.Path)
-	}
-	return name
+type versionImage struct {
+	suffix          string
+	local, conflict bool
 }
 
-func applyVersionImageArtifact(image, serviceName string, versionArts []version.ArtifactEntry) string {
-	if len(versionArts) == 0 {
-		return image
-	}
-	baseName := imageBaseName(image)
-	var matched *version.ArtifactEntry
-	for i := range versionArts {
-		a := &versionArts[i]
-		if !strings.EqualFold(strings.TrimSpace(a.Type), "image") {
+// 本服务的同名制品优先于共享制品。同一范围有冲突时，只有引用该镜像才报错。
+func indexImages(opts RenderOptions) map[string]versionImage {
+	images := make(map[string]versionImage)
+	for _, a := range opts.VersionArtifacts {
+		service := a.ServiceName
+		if a.Type != "image" || service != "" && service != opts.ServiceName {
 			continue
 		}
-		artBase := imageArtifactName(*a)
-		if (artBase != "" && strings.EqualFold(artBase, baseName)) ||
-			(serviceName != "" && strings.EqualFold(strings.TrimSpace(a.ServiceName), serviceName) && (artBase == "" || strings.EqualFold(artBase, serviceName))) {
-			matched = a
-			break
+		name := imageName(imageRepository(a.Name))
+		if name == "" {
+			name = imageName(imageRepository(a.Path))
 		}
+		old, found := images[name]
+		local := service != ""
+		if name == "" || old.local && !local {
+			continue
+		}
+		suffix := ""
+		if tag := strings.TrimSpace(a.Version); tag != "" {
+			suffix = ":" + tag
+		}
+		digest := strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
+		if len(digest) == sha256.Size*2 {
+			if _, err := hex.DecodeString(digest); err == nil {
+				suffix += "@sha256:" + digest
+			}
+		}
+		if suffix == "" {
+			continue
+		}
+		conflict := found && local == old.local && (old.conflict || old.suffix != suffix)
+		images[name] = versionImage{suffix: suffix, local: local, conflict: conflict}
 	}
-	if matched == nil {
-		return image
-	}
-	// Strip existing tag or @sha256 digest from image repo.
-	repo := image
-	if idx := strings.Index(repo, "@"); idx > 0 {
-		repo = repo[:idx]
-	}
-	lastSlash := strings.LastIndex(repo, "/")
-	if colon := strings.LastIndex(repo, ":"); colon > lastSlash {
+	return images
+}
+
+func imageRepository(ref string) string {
+	repo, _, _ := strings.Cut(strings.TrimSpace(ref), "@")
+	if colon := strings.LastIndexByte(repo, ':'); colon > strings.LastIndexByte(repo, '/') {
 		repo = repo[:colon]
-	}
-	ver := strings.TrimSpace(matched.Version)
-	if ver != "" {
-		repo = repo + ":" + ver
-	}
-	digest := strings.ToLower(strings.TrimSpace(matched.ChecksumSHA256))
-	if len(digest) == 64 && isHexString(digest) {
-		repo = repo + "@sha256:" + digest
 	}
 	return repo
 }
 
-func imageBaseName(ref string) string {
-	ref = strings.TrimSpace(ref)
-	if idx := strings.Index(ref, "@"); idx > 0 {
-		ref = ref[:idx]
-	}
-	if slash := strings.LastIndex(ref, "/"); slash >= 0 {
-		ref = ref[slash+1:]
-	}
-	if colon := strings.Index(ref, ":"); colon > 0 {
-		ref = ref[:colon]
-	}
-	return strings.TrimSpace(ref)
-}
-
-func isHexString(s string) bool {
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return false
-		}
-	}
-	return len(s) > 0
+func imageName(repo string) string {
+	return strings.ToLower(repo[strings.LastIndexByte(repo, '/')+1:])
 }
 
 func injectContainerResources(c map[string]any, planSpec map[string]string) {

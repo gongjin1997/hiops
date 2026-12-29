@@ -16,6 +16,7 @@ import (
 	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // ContainerDeployExecutor implements execution.StepExecutor for platform-controlled
@@ -156,7 +157,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 	// Load target version's image artifacts (if versionId specified) for versioned image rewrite.
 	var versionArts []version.ArtifactEntry
 	if strings.TrimSpace(in.VersionID) != "" && e.DB != nil {
-		arts, aerr := loadVersionArtifacts(ctx, e.DB, strings.TrimSpace(in.VersionID))
+		arts, aerr := loadImageArtifacts(ctx, e.DB, strings.TrimSpace(in.VersionID), in.ServiceName)
 		if aerr != nil {
 			return execution.DispatchResult{}, fmt.Errorf("读取版本制品清单失败: %w", aerr)
 		}
@@ -474,27 +475,12 @@ func (e *ContainerDeployExecutor) Cancel(ctx context.Context, req execution.Canc
 	return err
 }
 
-func loadVersionArtifacts(ctx context.Context, db interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}, versionID string) ([]version.ArtifactEntry, error) {
-	rows, err := db.QueryContext(ctx, `SELECT artifact_id, artifact_type, name, service_name, artifact_version, rel_path, sha256, size_bytes
-FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY artifact_id ASC`, versionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []version.ArtifactEntry
-	for rows.Next() {
-		var a version.ArtifactEntry
-		if err := rows.Scan(&a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.ChecksumSHA256, &a.Size); err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+func loadImageArtifacts(ctx context.Context, db store.Queryer, versionID, service string) ([]version.ArtifactEntry, error) {
+	return store.Rows(ctx, db, func(r *sql.Rows, a *version.ArtifactEntry) error {
+		return r.Scan(&a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.ChecksumSHA256)
+	}, `SELECT artifact_type,name,service_name,artifact_version,rel_path,sha256
+ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_type='image'
+ AND service_name IN ('',$2)`, versionID, service)
 }
 
 func safeReady(l *LiveWorkloadSpec) int {

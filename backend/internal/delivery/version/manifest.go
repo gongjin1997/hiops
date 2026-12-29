@@ -211,6 +211,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	for i := range m.Artifactory {
 		a := &m.Artifactory[i]
 		a.ID = strings.TrimSpace(a.ID)
+		a.Type = strings.ToLower(strings.TrimSpace(a.Type))
+		a.ServiceName = strings.TrimSpace(a.ServiceName)
 		a.Path = strings.TrimSpace(a.Path)
 		a.ChecksumSHA256 = strings.ToLower(strings.TrimSpace(a.ChecksumSHA256))
 		if a.ID == "" {

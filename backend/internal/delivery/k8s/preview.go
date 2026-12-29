@@ -250,7 +250,7 @@ func (a API) previewInputs(ctx context.Context, env, svc string, in ManifestPrev
 	if opts.Spec == nil {
 		opts.Spec = map[string]string{}
 	}
-	opts.VersionArtifacts, err = loadVersionArtifacts(ctx, tx, in.VersionID)
+	opts.VersionArtifacts, err = loadImageArtifacts(ctx, tx, in.VersionID, svc)
 	if err != nil {
 		return rev, opts, nil, err
 	}

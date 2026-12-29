@@ -30,6 +30,17 @@ func TestManifestFormatDocument(t *testing.T) {
 	if len(manifest.Services) != 2 || len(manifest.Scripts) != 1 || len(manifest.Connections) != 1 {
 		t.Fatalf("the example lost content: %+v", manifest)
 	}
+	sample := manifest
+	sample.Artifactory = append([]version.ArtifactEntry(nil), manifest.Artifactory...)
+	sample.Artifactory[0].Type, sample.Artifactory[0].ServiceName = " IMAGE\t", "\torder-api "
+	encoded, err := json.Marshal(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	normalized, _, _, err := version.ParseAndValidateManifestV2(encoded, nil, false)
+	if err != nil || normalized.Artifactory[0].Type != "image" || normalized.Artifactory[0].ServiceName != "order-api" {
+		t.Fatalf("artifact scope is not canonical: %v", err)
+	}
 	for _, tc := range []struct {
 		key, value string
 		ok         bool

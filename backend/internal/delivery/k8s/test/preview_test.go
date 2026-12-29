@@ -13,6 +13,7 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -162,7 +163,9 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_artifacts
  (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256)
- VALUES('image','v1','image','image','local','local','1.2','local',repeat('a',64))`); err != nil {
+ VALUES('image','v1','image','image','local','local','1.2','local',repeat('a',64)),
+ ('other-image','v1','aaa','image','local','other','8.0','local',repeat('b',64)),
+ ('other-setup','v1','bbb','image','setup','other','9.0','setup',repeat('c',64))`); err != nil {
 		t.Fatal(err)
 	}
 	base := "/api/v1/environments/" + h.EnvID
@@ -303,7 +306,8 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	if len(first.Objects) != 4 || first.Objects[0].Replicas == nil || *first.Objects[0].Replicas != 3 || first.Objects[0].Namespace != "planned" ||
 		first.Objects[1].Replicas != nil || first.Objects[1].Images == nil || first.EffectiveSpec["cpu"] != "100m" ||
 		!strings.Contains(first.RedactedContent, "service-value") || !strings.Contains(first.RedactedContent, "已脱敏") ||
-		len(first.Objects[0].Images) != 2 || first.Objects[0].Images[1] != "registry.invalid/team/local:1.2@sha256:"+strings.Repeat("a", 64) ||
+		!reflect.DeepEqual(first.Objects[0].Images, []string{"registry.invalid/team/setup:2", "registry.invalid/team/local:1.2@sha256:" + strings.Repeat("a", 64)}) ||
+		!reflect.DeepEqual(first.Objects[3].Images, []string{"registry.invalid/team/cron:3"}) ||
 		len(first.Warnings) != 2 || first.Warnings[0].Code != "IMAGE_ARTIFACT_UNMATCHED" || first.Warnings[0].ObjectIndex != 0 || first.Warnings[0].ImageIndex != 0 || first.Warnings[1].ObjectIndex != 3 {
 		t.Fatal("object types, replica fallback, images, scope override, warning or redaction mismatch")
 	}
@@ -510,4 +514,44 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 		t.Fatal("preview changed state")
 	}
 	t.Log("anonymous 401, viewer read 200, write 403, nonmember 404, foreign revision 422, active, superseded and pending previewed with zero cluster calls")
+}
+
+// 规划使用内存中的制品，预览和执行从库中读取。镜像匹配不能依赖数据库顺序。
+func TestServiceImageArtifacts(t *testing.T) {
+	const source = `apiVersion: apps/v1
+kind: Deployment
+metadata: {name: orders}
+spec:
+  template:
+    spec:
+      initContainers: [{name: setup, image: vendor/setup:2}]
+      containers:
+        - {name: api, image: "local:5000/apps/api:old@sha256:old"}
+        - {name: sidecar, image: "tools/metrics:4"}
+`
+	image := func(service, name, tag string) version.ArtifactEntry {
+		return version.ArtifactEntry{Type: "image", ServiceName: service, Name: name, Version: tag, ChecksumSHA256: strings.Repeat("a", 64)}
+	}
+	render := func(arts ...version.ArtifactEntry) (k8s.RenderedBundle, error) {
+		return k8s.RenderManifests([]byte(source), k8s.RenderOptions{ServiceName: "api", VersionArtifacts: arts})
+	}
+	local := image("api", "api", "3")
+	shared := image("", "api", "2")
+	foreign := image("worker", "api", "7")
+	setup := image("worker", "setup", "6")
+	want := []string{"vendor/setup:2", "local:5000/apps/api:3@sha256:" + local.ChecksumSHA256, "tools/metrics:4"}
+	var digest string
+	for _, arts := range [][]version.ArtifactEntry{{local, shared, foreign, setup}, {setup, foreign, shared, local}, {shared, local, local}} {
+		b, err := render(arts...)
+		if err != nil || !reflect.DeepEqual(b.RewrittenImages, want) || digest != "" && b.RenderDigest != digest {
+			t.Errorf("unexpected service images %q error=%v", b.RewrittenImages, err)
+		}
+		digest = b.RenderDigest
+	}
+	if _, err := render(local, image("api", "api", "4")); err == nil {
+		t.Error("ambiguous service image was silently selected")
+	}
+	if b, err := render(foreign, shared); err != nil || len(b.RewrittenImages) != 3 || b.RewrittenImages[1] != "local:5000/apps/api:2@sha256:"+shared.ChecksumSHA256 {
+		t.Errorf("shared image did not apply: %q %v", b.RewrittenImages, err)
+	}
 }
