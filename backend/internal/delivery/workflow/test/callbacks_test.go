@@ -541,6 +541,31 @@ func seedPendingTransfers(t *testing.T) *sampleproduct.ClusterHarness {
 	return h
 }
 
+func TestDeliveryReceiptRunIsolationPostgres(t *testing.T) {
+	h := seedPendingTransfers(t)
+	// 重试前的绑定仍指向同一主机和步骤，不能盖掉当前批次的待核对制品和尝试记录。
+	planExec(t, h.DB, `INSERT INTO exec_attempts(id,run_id,step_id,target_id,attempt_no,status,message)
+ VALUES('script-attempt','stage-1','deploy','script',1,'failed','first attempt');
+ INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,execution_status,execution_id,execution_step_id)
+ SELECT 'stale',project_id,environment_id,seq+1,'other',target_key,action,execution_status,'previous',execution_step_id FROM delivery_v2_plan_items WHERE id='stage-1'`)
+	for _, seq := range []int{100, -100} {
+		planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET seq=$1 WHERE id='stale'`, seq)
+		p, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, "stage-1")
+		if err != nil || len(p.PlanItems) != 2 {
+			t.Fatalf("read plan: items=%d err=%v", len(p.PlanItems), err)
+		}
+		for _, it := range p.PlanItems {
+			if it.ID == "stage-1" {
+				if it.PendingTransfer == nil || it.PendingTransfer.Count != 2 || it.PendingTransfer.ArtifactID != "one" || len(it.Attempts) != 1 || it.Attempts[0].Message != "first attempt" {
+					t.Errorf("lost current run with stale seq=%d: transfer=%v attempts=%d", seq, it.PendingTransfer, len(it.Attempts))
+				}
+			} else if it.PendingTransfer != nil || len(it.Attempts) != 0 {
+				t.Fatal("stale run inherited a receipt")
+			}
+		}
+	}
+}
+
 func TestDeliveryTransferBlocksWaiverPostgres(t *testing.T) {
 	h := seedPendingTransfers(t)
 	for _, mode := range []string{"skip", "waive"} {

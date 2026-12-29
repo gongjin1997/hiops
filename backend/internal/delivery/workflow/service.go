@@ -1451,45 +1451,43 @@ func checkUnconfirmedItems(items []PlanItem) error {
 	}
 }
 
-func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
-	seen := make(map[string]bool)
-	var steps pq.StringArray
-	byTarget := make(map[receiptKey]*PlanItem, len(items))
+// 同一工程内，一次重试可能沿用主机和步骤。先按完整绑定索引，避免陈旧计划项覆盖当前回执。
+type planBinding struct{ run, step, kind, key string }
+
+func indexPlanItems(items []PlanItem, include func(*PlanItem) bool) (pq.StringArray, map[planBinding]*PlanItem) {
+	steps := make(map[string]bool)
+	targets := make(map[planBinding]*PlanItem)
 	for i := range items {
 		it := &items[i]
-		if it.ExecutionStepID == "" || it.ExecutionID == "" {
+		if it.ExecutionID == "" || it.ExecutionStepID == "" || include != nil && !include(it) {
 			continue
 		}
-		if !seen[it.ExecutionStepID] {
-			seen[it.ExecutionStepID] = true
-			steps = append(steps, it.ExecutionStepID)
-		}
-		byTarget[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}] = it
+		steps[it.ExecutionStepID] = true
+		targets[planBinding{it.ExecutionID, it.ExecutionStepID, it.TargetKind, it.TargetKey}] = it
 	}
+	return slices.Collect(maps.Keys(steps)), targets
+}
+
+func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
+	steps, targets := indexPlanItems(items, nil)
 	if len(steps) == 0 {
 		return nil
 	}
-	rows, err := q.QueryContext(ctx, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`)
+	return store.EachRow(ctx, q, func(row *sql.Rows) error {
+		var key planBinding
+		var att PlanItemAttempt
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+			return err
+		}
+		if it := targets[key]; it != nil {
+			it.Attempts = append(it.Attempts, att)
+		}
+		return nil
+	}, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`)
  SELECT t.run_id,t.step_id,t.target_kind,t.target_key,
         a.attempt_no,a.status,a.external_ref,a.message,a.started_at,a.finished_at
  FROM targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
  ORDER BY a.attempt_no,a.started_at`, steps, envID, projectID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key receiptKey
-		var run string
-		var att PlanItemAttempt
-		if err := rows.Scan(&run, &key.owner, &key.kind, &key.key, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
-			return err
-		}
-		if it := byTarget[key]; it != nil && it.ExecutionID == run {
-			it.Attempts = append(it.Attempts, att)
-		}
-	}
-	return rows.Err()
 }
 
 // ConfirmItemRemoved completes a manual scale-in removal item (pending_manual_confirm),
