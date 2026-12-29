@@ -282,7 +282,11 @@ func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Reques
 	if !httpx.DecodeLimit(w, r, &req, 1<<10) {
 		return
 	}
-	item, err := s.SetVersionDisabled(r.Context(), r.PathValue("id"), req.Disabled, actor.Name)
+	if req.Disabled == nil {
+		httpx.FailField(w, "disabled", "请指定是否停用")
+		return
+	}
+	item, err := s.setVersionDisabled(r.Context(), r.PathValue("id"), *req.Disabled, actor.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return

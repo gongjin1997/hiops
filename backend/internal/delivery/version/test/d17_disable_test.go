@@ -3,6 +3,7 @@ package version_test
 import (
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -15,7 +16,9 @@ import (
 func TestD17VersionDisablePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,manifest_sha256)
- VALUES('d17-old','sample','0.1.0','old','ready','x'),('d17-new','sample','0.2.0','new','ready','x')`)
+ VALUES('d17-old','sample','0.1.0','old','ready','x'),('d17-new','sample','0.2.0','new','ready','x');
+ INSERT INTO delivery_version_services(id,version_id,service_name,position,template_ref)
+ VALUES('d17-service','d17-old','api',1,'tpl')`)
 	inPicker := func(id string) bool {
 		var p version.ProductVersionCandidates
 		h.API(http.MethodGet, pickerURL(h.EnvID), nil, http.StatusOK, &p)
@@ -43,6 +46,9 @@ func TestD17VersionDisablePostgres(t *testing.T) {
 	for _, it := range list.Items {
 		if it.ID == "d17-old" {
 			seen = it.DisabledAt != nil
+			if !reflect.DeepEqual(item, it) || item.ServiceCount != 1 {
+				t.Errorf("disabled response does not match list: got %+v want %+v", item, it)
+			}
 		}
 	}
 	if !seen {
@@ -56,9 +62,18 @@ func TestD17VersionDisablePostgres(t *testing.T) {
 	if res.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(raw), "已停用") {
 		t.Fatalf("new project on a disabled version: %d %s", res.StatusCode, raw)
 	}
+	const path = "/api/v1/system/product-versions/d17-old/disabled"
+	for _, body := range []map[string]any{{}, {"disabled": nil}} {
+		h.API(http.MethodPut, path, body, http.StatusUnprocessableEntity, nil)
+	}
+	var again version.ProductVersionListItem
+	h.API(http.MethodPut, path, map[string]any{"disabled": true}, http.StatusOK, &again)
+	if !reflect.DeepEqual(item, again) || inPicker(item.ID) {
+		t.Fatalf("repeated disable changed metadata: %+v -> %+v", item, again)
+	}
 	item = version.ProductVersionListItem{}
 	h.API(http.MethodPut, "/api/v1/system/product-versions/d17-old/disabled", map[string]any{"disabled": false}, http.StatusOK, &item)
-	if item.DisabledAt != nil || !inPicker("d17-old") {
+	if item.DisabledAt != nil || !inPicker("d17-old") || item.ManifestSHA256 != "x" || item.ServiceCount != 1 || item.CreatedAt.IsZero() {
 		t.Fatal("enabling puts the version back")
 	}
 	h.API(http.MethodPut, "/api/v1/system/product-versions/missing/disabled", map[string]any{"disabled": true}, http.StatusNotFound, nil)

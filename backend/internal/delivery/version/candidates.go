@@ -96,7 +96,8 @@ func (s *Service) writeVersionPage(w http.ResponseWriter, r *http.Request, actor
 // A platform request only needs metadata and never touches environment tables.
 func (s *Service) versionPage(ctx context.Context, q versionQuery) (any, error) {
 	var db store.Queryer = s.DB
-	var inventory, runs bool
+	var inventoryEnv string
+	var runs bool
 	if q.env != "" && q.actor != "" {
 		tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 		if err != nil {
@@ -108,7 +109,7 @@ func (s *Service) versionPage(ctx context.Context, q versionQuery) (any, error) 
 			d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: q.actor, EnvID: q.env, ScopeType: perm.ScopeEnvironment, Permission: permission})
 			return d.Allowed, err
 		}
-		inventory, err = allowed(perm.PermDeliveryProjectRead)
+		inventory, err := allowed(perm.PermDeliveryProjectRead)
 		if err != nil {
 			return nil, err
 		}
@@ -119,13 +120,15 @@ func (s *Service) versionPage(ctx context.Context, q versionQuery) (any, error) 
 			return versionCandidates(ctx, db, q)
 		}
 		if inventory {
+			inventoryEnv = q.env
 			runs, err = allowed(perm.PermOpsRecordRead)
 			if err != nil {
 				return nil, err
 			}
 		}
 	}
-	items, err := queryVersions(ctx, db, q, inventory, runs)
+	const selectPage = `SELECT ` + versionFields + ` FROM delivery_product_versions WHERE ` + readyVersion + versionWindow
+	items, err := queryVersions(ctx, db, selectPage, q.args(), inventoryEnv, runs)
 	if err != nil {
 		return nil, err
 	}

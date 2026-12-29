@@ -353,5 +353,5 @@ type NamedDiffItem struct {
 
 // VersionDisableRequest switches a version's availability for new projects.
 type VersionDisableRequest struct {
-	Disabled bool `json:"disabled" label:"是否停用" required:"true"`
+	Disabled *bool `json:"disabled" label:"是否停用" required:"true"`
 }

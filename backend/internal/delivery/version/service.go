@@ -503,15 +503,12 @@ func checkVersionFileDigest(relPath, kind, content, digest string) (string, erro
 	return got, nil
 }
 
-func queryVersions(ctx context.Context, db store.Queryer, q versionQuery, inventory, runs bool) ([]ProductVersionListItem, error) {
-	args := q.args()
-	// Limit visible versions first. Count the same service rows as loadVersions
-	// in this statement's snapshot, without fetching service definitions.
-	query := `WITH page AS (
- SELECT id,product,name,version,description,
-        manifest_sha256,upgrade_from,signed_verified,signature_alg,created_by,created_at,disabled_at
- FROM delivery_product_versions WHERE ` + readyVersion + versionWindow + `
- ), counts AS (
+const versionFields = `id,product,name,version,description,
+ manifest_sha256,upgrade_from,signed_verified,signature_alg,created_by,created_at,disabled_at`
+
+// 列表与停用回执使用同一组字段，在同一条语句里汇总本页服务数。
+func queryVersions(ctx context.Context, db store.Queryer, page string, args []any, inventoryEnv string, runs bool) ([]ProductVersionListItem, error) {
+	query := `WITH page AS (` + page + `), counts AS (
  SELECT s.version_id, count(*) AS service_count
  FROM delivery_version_services s JOIN page p ON p.id=s.version_id
  GROUP BY s.version_id
@@ -519,8 +516,8 @@ func queryVersions(ctx context.Context, db store.Queryer, q versionQuery, invent
 	// No join to a restricted source when the corresponding permission is
 	// absent. The platform query has no dependency on environment tables.
 	columns, joins, upgrade := "NULL::bigint, NULL::boolean", "", "NULL::boolean"
-	if inventory {
-		args = append(args, q.env)
+	if inventoryEnv != "" {
+		args = append(args, inventoryEnv)
 		query += `, live AS (
  SELECT p.id, count(DISTINCT l.service_name) AS deployed
  FROM page p JOIN delivery_live_inventory l
@@ -722,26 +719,18 @@ func (a registrationActor) event(envID, action, versionID string, detail map[str
 	}
 }
 
-// SetVersionDisabled takes a version out of the picker for new delivery
-// projects, or puts it back. Projects that already use it are not touched.
-func (s *Service) SetVersionDisabled(ctx context.Context, versionID string, disabled bool, actorName string) (ProductVersionListItem, error) {
-	var item ProductVersionListItem
-	var res sql.Result
-	var err error
-	if disabled {
-		res, err = s.DB.ExecContext(ctx, `UPDATE delivery_product_versions
- SET disabled_at=coalesce(disabled_at, now()), disabled_by=CASE WHEN disabled_at IS NULL THEN $2 ELSE disabled_by END
- WHERE id=$1`, versionID, actorName)
-	} else {
-		res, err = s.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET disabled_at=NULL, disabled_by='' WHERE id=$1`, versionID)
-	}
+// 仅改变新工程可选范围。重复停用保留第一次的时间和操作人。
+func (s *Service) setVersionDisabled(ctx context.Context, versionID string, disabled bool, actorName string) (ProductVersionListItem, error) {
+	const update = `UPDATE delivery_product_versions
+ SET disabled_at=CASE WHEN $2 THEN coalesce(disabled_at,now()) END,
+     disabled_by=CASE WHEN NOT $2 THEN '' WHEN disabled_at IS NULL THEN $3 ELSE disabled_by END
+ WHERE id=$1 RETURNING ` + versionFields
+	items, err := queryVersions(ctx, s.DB, update, []any{versionID, disabled, actorName}, "", false)
 	if err != nil {
-		return item, err
+		return ProductVersionListItem{}, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return item, sql.ErrNoRows
+	if len(items) == 0 {
+		return ProductVersionListItem{}, sql.ErrNoRows
 	}
-	err = s.DB.QueryRowContext(ctx, `SELECT id, product, name, version, disabled_at FROM delivery_product_versions WHERE id=$1`, versionID).
-		Scan(&item.ID, &item.Product, &item.Name, &item.Version, &item.DisabledAt)
-	return item, err
+	return items[0], nil
 }
