@@ -72,14 +72,14 @@
   "tests": {
     "hiops/internal/app/test": {
       "TestApprovalCenterAllFourTypesSoDPoliciesAndNotifications": 2.3,
-      "TestAuthArgon2idRehashAndPasswordPolicy": 3.6,
+      "TestAuthLocalPasswordPolicyPostgres": 3.6,
       "TestAuthFailureLockoutAndUnlock": 2.5,
       "TestAuthLDAPSSOWithLocalMockServer": 1.9,
       "TestAuthOIDCSSOWithLocalMockIdP": 1.8,
       "TestAuthSessionPolicyAndStrictCSRF": 2.6,
       "TestAuthTOTPMFAAndAdminEnforcement": 2.6,
       "TestBuiltInSeedDataIntegrity": 1.8,
-      "TestCanonicalRoutePrefixesAndLegacyAgentCompatibility": 1.9,
+      "TestCanonicalRoutePrefixesAndAgentEndpoints": 1.9,
       "TestCatalogCredentialResponse": 0.0,
       "TestCatalogPostgresConstraints": 0.0,
       "TestCatalogRouteRegistration": 0.0,

@@ -16,7 +16,6 @@ import (
 	"hiops/internal/keyring"
 
 	_ "github.com/lib/pq"
-	"golang.org/x/crypto/bcrypt"
 
 	"io"
 	"math/big"
@@ -50,7 +49,7 @@ import (
 	"hiops/internal/iam/totp"
 )
 
-func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
+func TestAuthLocalPasswordPolicyPostgres(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{AdminPassword: "AuthAdmin-Pass!2026"})
 	if err != nil {
@@ -58,24 +57,24 @@ func TestAuthArgon2idRehashAndPasswordPolicy(t *testing.T) {
 	}
 	h := s.Handler(nil)
 
-	// 1. Seed a legacy bcrypt hash on initial-admin and verify login upgrades it transparently to Argon2id.
-	bcryptRaw, err := bcrypt.GenerateFromPassword([]byte("AuthAdmin-Pass!2026"), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
+	stored := func() string {
+		t.Helper()
+		var hash string
+		if err := db.QueryRow(`SELECT password_hash FROM iam_users WHERE id='initial-admin' `).Scan(&hash); err != nil {
+			t.Fatal(err)
+		}
+		return hash
 	}
-	if _, err := db.Exec(`UPDATE iam_users SET password_hash=$1 WHERE id='initial-admin'`, string(bcryptRaw)); err != nil {
-		t.Fatal(err)
+	created := stored()
+	if !strings.HasPrefix(created, "$argon2id$v=19$") {
+		t.Fatal("initial password did not use Argon2id")
 	}
 	loginRec := identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "admin", "password": "AuthAdmin-Pass!2026",
 	}, nil, 200, nil)
 	adminCookie := identityCookie(loginRec)
-	var upgradedHash string
-	if err := db.QueryRow(`SELECT password_hash FROM iam_users WHERE id='initial-admin'`).Scan(&upgradedHash); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(upgradedHash, "$argon2id$v=19$") {
-		t.Fatalf("expected transparent rehash to argon2id on login, got %q", upgradedHash)
+	if stored() != created {
+		t.Fatal("login rewrote password")
 	}
 
 	// 2. First login with a platform-issued temporary password (页面设计「首次改密」「用户管理」; P5-20 item 2):

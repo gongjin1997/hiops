@@ -81,11 +81,6 @@ func (s *spaSite) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
-	case p == "/activate" || p == "/activate/":
-		// 激活页已删除（页面设计「登录」）：旧链接打开登录页；不带原查询串，旧的激活码不再往下传
-		w.Header().Set("Cache-Control", "no-store")
-		http.Redirect(w, r, "/login", http.StatusSeeOther)
-		return
 	}
 
 	http.NotFound(w, r)

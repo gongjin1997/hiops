@@ -1,31 +1,25 @@
 package password
 
 import (
-	"crypto/pbkdf2"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"math/big"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/crypto/argon2"
-	"golang.org/x/crypto/bcrypt"
 )
 
 const (
-	Argon2Prefix       = "$argon2id$v=19$"
-	argon2MemoryKiB    = 19456 // 19 MiB (OWASP recommended minimum for Argon2id)
-	argon2Iterations   = 2
-	argon2Parallelism  = 1
-	argon2SaltLen      = 16
-	argon2KeyLen       = 32
-	LegacyPBKDF2Prefix = "$pbkdf2-sha256$600000$"
+	argon2MemoryKiB   = 19456 // 19 MiB (OWASP recommended minimum for Argon2id)
+	argon2Iterations  = 2
+	argon2Parallelism = 1
+	argon2SaltLen     = 16
+	argon2KeyLen      = 32
 )
 
 // ValidPolicy enforces 方案 7.2: at least 12 characters (up to 128),
@@ -112,92 +106,38 @@ func Generate(length int) (string, error) {
 	return string(buf), nil
 }
 
-// Hash hashes password using Argon2id.
+// Local credentials and password history use the same Argon2id profile.
+var header = fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$", argon2.Version, argon2MemoryKiB, argon2Iterations, argon2Parallelism)
+
+func encode(password string, salt []byte) string {
+	key := argon2.IDKey([]byte(password), salt, argon2Iterations, argon2MemoryKiB, argon2Parallelism, argon2KeyLen)
+	enc := base64.RawStdEncoding
+	return header + enc.EncodeToString(salt) + "$" + enc.EncodeToString(key)
+}
+
 func Hash(password string) (string, error) {
 	var salt [argon2SaltLen]byte
 	if _, err := rand.Read(salt[:]); err != nil {
 		return "", err
 	}
-	key := argon2.IDKey([]byte(password), salt[:], argon2Iterations, argon2MemoryKiB, argon2Parallelism, argon2KeyLen)
-	enc := base64.RawStdEncoding
-	return fmt.Sprintf("%sm=%d,t=%d,p=%d$%s$%s",
-		Argon2Prefix, argon2MemoryKiB, argon2Iterations, argon2Parallelism,
-		enc.EncodeToString(salt[:]), enc.EncodeToString(key)), nil
+	return encode(password, salt[:]), nil
 }
 
-// NeedsRehash reports whether hash uses a legacy format rather than Argon2id.
-func NeedsRehash(hash string) bool {
-	return !strings.HasPrefix(hash, Argon2Prefix)
-}
-
-// Matches verifies password against Argon2id, legacy PBKDF2-SHA256, or bcrypt hashes.
+// Matches verifies the exact format Hash writes. Work factors come from the
+// local profile, never from the stored value.
 func Matches(hash, password string) bool {
-	if len(password) > 512 {
+	enc := base64.RawStdEncoding
+	rest, ok := strings.CutPrefix(hash, header)
+	if !ok || len(password) > 512 || len(rest) != enc.EncodedLen(argon2SaltLen)+1+enc.EncodedLen(argon2KeyLen) {
 		return false
 	}
-	if strings.HasPrefix(hash, Argon2Prefix) {
-		return matchesArgon2id(hash, password)
-	}
-	if strings.HasPrefix(hash, LegacyPBKDF2Prefix) {
-		s, k, ok := strings.Cut(strings.TrimPrefix(hash, LegacyPBKDF2Prefix), "$")
-		if !ok {
-			return false
-		}
-		salt, e := base64.RawStdEncoding.DecodeString(s)
-		if e != nil || len(salt) != 16 {
-			return false
-		}
-		stored, e := base64.RawStdEncoding.DecodeString(k)
-		if e != nil || len(stored) != 32 {
-			return false
-		}
-		computed, e := pbkdf2.Key(sha256.New, password, salt, 600000, 32)
-		return e == nil && subtle.ConstantTimeCompare(stored, computed) == 1
-	}
-	return len(password) <= 72 && bcrypt.CompareHashAndPassword([]byte(hash), []byte(password)) == nil
-}
-
-func matchesArgon2id(hash, password string) bool {
-	rest := strings.TrimPrefix(hash, Argon2Prefix)
-	parts := strings.Split(rest, "$")
-	if len(parts) != 3 {
+	raw, _, ok := strings.Cut(rest, "$")
+	if !ok || len(raw) != enc.EncodedLen(argon2SaltLen) {
 		return false
 	}
-	var mem uint32
-	var iter uint32
-	var threads uint8
-	for _, kv := range strings.Split(parts[0], ",") {
-		k, v, ok := strings.Cut(kv, "=")
-		if !ok {
-			return false
-		}
-		n, err := strconv.ParseUint(v, 10, 32)
-		if err != nil {
-			return false
-		}
-		switch k {
-		case "m":
-			mem = uint32(n)
-		case "t":
-			iter = uint32(n)
-		case "p":
-			if n == 0 || n > 255 {
-				return false
-			}
-			threads = uint8(n)
-		}
-	}
-	if mem == 0 || iter == 0 || threads == 0 {
+	salt, err := enc.Strict().DecodeString(raw)
+	if err != nil || len(salt) != argon2SaltLen {
 		return false
 	}
-	salt, err := base64.RawStdEncoding.DecodeString(parts[1])
-	if err != nil || len(salt) < 8 {
-		return false
-	}
-	stored, err := base64.RawStdEncoding.DecodeString(parts[2])
-	if err != nil || len(stored) < 16 {
-		return false
-	}
-	computed := argon2.IDKey([]byte(password), salt, iter, mem, threads, uint32(len(stored)))
-	return subtle.ConstantTimeCompare(stored, computed) == 1
+	return subtle.ConstantTimeCompare([]byte(hash), []byte(encode(password, salt))) == 1
 }

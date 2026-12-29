@@ -601,8 +601,7 @@ async function checkAccount(page, userPage, users) {
   assert.equal(activation.status(), 404, "activation endpoint must be gone");
   assert.equal((await userPage.request.post(activate, { data })).status(), 404, "public activation must be gone");
 
-  await userPage.goto(`${base}/activate`);
-  await userPage.waitForURL((u) => u.pathname === "/login");
+  await userPage.goto(`${base}/login`);
   await login(userPage, username, temporary, true);
   await named(userPage, "heading", "设置新密码").waitFor();
   assert.ok(await field(userPage, "临时密码", "current-password").inputValue() === temporary, "prefill temporary password");

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/pbkdf2"
 	"crypto/sha256"
 	"encoding/base32"
 	"encoding/base64"
@@ -14,8 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"golang.org/x/crypto/bcrypt"
-
 	"hiops/internal/iam/ldap"
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/sso"
@@ -23,52 +20,27 @@ import (
 	"hiops/internal/store"
 )
 
-func TestPasswordHashingArgon2idAndLegacyCompat(t *testing.T) {
+func TestPasswordHashingArgon2id(t *testing.T) {
 	const pass = "HiOPS-StrongPass!2026"
+	const header = "$argon2id$v=19$m=19456,t=2,p=1$"
 	h, err := password.Hash(pass)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(h, password.Argon2Prefix) {
-		t.Fatalf("expected argon2id hash prefix, got %q", h)
+	other, err := password.Hash(pass)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if password.NeedsRehash(h) {
-		t.Fatal("fresh argon2id hash must not request rehash")
-	}
-	if !password.Matches(h, pass) {
-		t.Fatal("argon2id hash failed to match original password")
+	if h == other || !strings.HasPrefix(h, header) || !password.Matches(h, pass) || !password.Matches(other, pass) {
+		t.Fatal("expected independent Argon2id hashes")
 	}
 	if password.Matches(h, pass+"x") {
-		t.Fatal("argon2id hash matched wrong password")
+		t.Fatal("wrong password accepted")
 	}
-
-	// Legacy bcrypt compatibility + rehash detection
-	bcryptHash, err := bcrypt.GenerateFromPassword([]byte(pass), bcrypt.MinCost)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !password.Matches(string(bcryptHash), pass) {
-		t.Fatal("legacy bcrypt hash failed verification")
-	}
-	if password.Matches(string(bcryptHash), "wrong-password") {
-		t.Fatal("legacy bcrypt hash matched wrong password")
-	}
-	if !password.NeedsRehash(string(bcryptHash)) {
-		t.Fatal("legacy bcrypt hash must trigger rehash")
-	}
-
-	// Legacy PBKDF2-SHA256 compatibility + rehash detection
-	salt := []byte("0123456789abcdef")
-	key, err := pbkdf2.Key(sha256.New, pass, salt, 600000, 32)
-	if err != nil {
-		t.Fatal(err)
-	}
-	pbkdf2Hash := password.LegacyPBKDF2Prefix + base64.RawStdEncoding.EncodeToString(salt) + "$" + base64.RawStdEncoding.EncodeToString(key)
-	if !password.Matches(pbkdf2Hash, pass) {
-		t.Fatal("legacy pbkdf2 hash failed verification")
-	}
-	if !password.NeedsRehash(pbkdf2Hash) {
-		t.Fatal("legacy pbkdf2 hash must trigger rehash")
+	for _, invalid := range []string{"", "sso-managed", strings.TrimPrefix(h, header), h[:len(h)-1], h + "$", header + "?$?", strings.Replace(h, "m=19456", "m=19456,extra=1", 1)} {
+		if password.Matches(invalid, pass) {
+			t.Fatal("unsupported stored password format accepted")
+		}
 	}
 }
 

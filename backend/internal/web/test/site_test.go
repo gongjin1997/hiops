@@ -13,7 +13,7 @@ import (
 	"hiops/internal/web"
 )
 
-func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
+func TestNewSPAServesRoutesAndAssets(t *testing.T) {
 	h := web.Handler()
 
 	// 1. Root redirects to /console
@@ -60,19 +60,11 @@ func TestNewSPAServesCanonicalRoutesAssetsAndLegacyRedirects(t *testing.T) {
 		}
 	}
 
-	// 4. Legacy portal URL redirects (迁移对照第 7 节)
-	cases := []struct {
-		from       string
-		wantPrefix string
-	}{
-		{"/activate", "/login"},
-		{"/activate/?code=abc", "/login"},
-	}
-	for _, tc := range cases {
+	for _, p := range []string{"/activate", "/activate/?code=abc"} {
 		rec = httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tc.from, nil))
-		if rec.Code != http.StatusSeeOther || !strings.HasPrefix(rec.Header().Get("Location"), tc.wantPrefix) {
-			t.Fatalf("GET %s = %d loc=%q, want 303 prefix %q", tc.from, rec.Code, rec.Header().Get("Location"), tc.wantPrefix)
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, p, nil))
+		if rec.Code != http.StatusNotFound || rec.Header().Get("Location") != "" {
+			t.Fatalf("retired page %s: %d", p, rec.Code)
 		}
 	}
 

@@ -480,14 +480,6 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Transparently upgrade legacy bcrypt/PBKDF2 hashes to Argon2id on successful login.
-	if iampassword.NeedsRehash(hash) {
-		if upgraded, hErr := iampassword.Hash(in.Password); hErr == nil {
-			if _, uErr := s.DB.ExecContext(r.Context(), `UPDATE iam_users SET password_hash=$2 WHERE id=$1 AND password_hash=$3`, id, upgraded, hash); uErr == nil {
-				hash = upgraded
-			}
-		}
-	}
 	if rErr := s.recordLoginAttempt(r.Context(), normUser, ip, true); rErr != nil {
 		httpx.InternalError(w, rErr)
 		return

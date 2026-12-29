@@ -262,7 +262,7 @@ func TestOutboundPolicyFailClosedOnDBReadFailureAndAPICallDNSRebinding(t *testin
 	}
 }
 
-func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
+func TestCanonicalRoutePrefixesAndAgentEndpoints(t *testing.T) {
 	dsn := os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set HIOPS_TEST_DATABASE_URL to run PostgreSQL integration")
@@ -286,12 +286,6 @@ func TestCanonicalRoutePrefixesAndLegacyAgentCompatibility(t *testing.T) {
 		if p == "/console" {
 			consoleHTML = rec.Body.String()
 		}
-	}
-	// The activation page is gone (页面设计「登录」): old links land on the login page.
-	activate := httptest.NewRecorder()
-	h.ServeHTTP(activate, httptest.NewRequest(http.MethodGet, "/activate?code=old", nil))
-	if activate.Code != http.StatusSeeOther || activate.Header().Get("Location") != "/login" {
-		t.Fatalf("GET /activate: status=%d location=%q, want 303 /login", activate.Code, activate.Header().Get("Location"))
 	}
 	assetPath := regexp.MustCompile(`/assets/[A-Za-z0-9._-]+`).FindString(consoleHTML)
 	if assetPath == "" {
