@@ -8,13 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"hiops/internal/agentproto"
-	"hiops/internal/audit"
-	"hiops/internal/cmdb/hostref"
-	"hiops/internal/configcenter"
-	"hiops/internal/httpx"
-
-	"hiops/internal/store"
 	"net/http"
 	"regexp"
 	"slices"
@@ -25,7 +18,12 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"hiops/internal/agentproto"
+	"hiops/internal/audit"
+	"hiops/internal/configcenter"
+	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -44,7 +42,6 @@ type Service struct {
 	// tracked in the delivery inventory, through the delivery inventory's
 	// single entry point.
 	RecordInventoryChangeTx inventoryRecorder
-	RequireHosts            func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error
 
 	downloads downloadConcurrencyTracker
 }
@@ -286,48 +283,6 @@ func ValidReleaseText(text string, size int) bool {
 	return utf8.ValidString(text) && len(text) > 0 && len(text) <= size && strings.IndexFunc(text, unicode.IsControl) == -1
 }
 
-func releaseFieldsError(fe httpx.FieldErrors) error {
-	fields := fe.List()
-	if len(fields) == 0 {
-		return &httpx.ReleaseError{
-			Status:  http.StatusUnprocessableEntity,
-			Code:    httpx.ErrCodeValidationFailed,
-			Message: "请求参数校验未通过",
-		}
-	}
-	summary := fields[0].Message
-	if len(fields) > 1 {
-		summary = fields[0].Message + "（共 " + strconv.Itoa(len(fields)) + " 项校验失败）"
-	}
-	return &httpx.ReleaseError{
-		Status:  http.StatusUnprocessableEntity,
-		Code:    httpx.ErrCodeValidationFailed,
-		Message: summary,
-		Details: map[string]any{"fields": fields},
-	}
-}
-
-func releaseFieldError(field, message string) error {
-	var fe httpx.FieldErrors
-	fe.Add(field, message)
-	return releaseFieldsError(fe)
-}
-
-func appendReleaseErrorFields(dst *httpx.FieldErrors, err error) bool {
-	var re *httpx.ReleaseError
-	if !errors.As(err, &re) || re.Status != http.StatusUnprocessableEntity || re.Details == nil {
-		return false
-	}
-	list, ok := re.Details["fields"].([]httpx.FieldError)
-	if !ok || len(list) == 0 {
-		return false
-	}
-	for _, f := range list {
-		dst.Add(f.Field, f.Message)
-	}
-	return true
-}
-
 func NormalizeReleaseInput(input *ReleaseInput) error {
 	var fe httpx.FieldErrors
 	if input.PackageFormat != "" && input.PackageFormat != "executable" && input.PackageFormat != "elasticsearch-tar" && input.PackageFormat != "generic-tar" {
@@ -375,10 +330,7 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 			}
 		}
 	}
-	if fe.Any() {
-		return releaseFieldsError(fe)
-	}
-	return nil
+	return fe.ReleaseError()
 }
 
 func ReleaseHash(data []byte) string {
@@ -486,10 +438,7 @@ WHERE r.version_id=$1 AND (f.application='' OR f.application=$2)`, input.ConfigV
 			}
 		}
 	}
-	if fe.Any() {
-		return x, releaseFieldsError(fe)
-	}
-	return x, nil
+	return x, fe.ReleaseError()
 }
 
 type releaseNodeState struct {
@@ -516,39 +465,31 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 	if len(ids) == 0 {
 		return found, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.disabled_at IS NOT NULL,
- `+hostref.NodeRetired("n")+`,n.token_hash=''
- FROM node_agents n WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id string
-		var st releaseNodeState
-		if err := rows.Scan(&id, &st.name, &st.disabled, &st.retired, &st.pending); err != nil {
-			return nil, err
+	err := store.InEnvironment(ctx, tx, project, func() error {
+		rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.disabled_at IS NOT NULL,`+nodeAvailability+nodeMaintenanceFrom+`
+   WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
+		if err != nil {
+			return err
 		}
-		found[id] = st
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	maintenance, err := hostref.MaintenanceNodes(ctx, tx, project, ids)
-	if err != nil {
-		return nil, err
-	}
-	for _, id := range maintenance {
-		if st, ok := found[id]; ok {
-			st.maintenance = true
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			var st releaseNodeState
+			if err := rows.Scan(&id, &st.name, &st.disabled, &st.retired, &st.pending, &st.maintenance); err != nil {
+				return err
+			}
 			found[id] = st
 		}
-	}
-	return found, nil
+		return rows.Err()
+	})
+	return found, err
 }
 
 // ReadReleaseTargets rejects the whole selection and names the unavailable nodes.
 func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project string, ids []string) ([]ReleaseTarget, error) {
+	if len(ids) == 0 || len(ids) > MaxReleaseNodes {
+		return nil, httpx.ReleaseField("nodeIds", "请选择 1 至 "+strconv.Itoa(MaxReleaseNodes)+" 个节点")
+	}
 	found, err := releaseNodeStates(ctx, tx, project, ids)
 	if err != nil {
 		return nil, err
@@ -572,9 +513,23 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project string, ids []s
 		if len(problems) > shown {
 			problems = append(problems[:shown], "等 "+strconv.Itoa(len(problems))+" 个节点")
 		}
-		return nil, releaseFieldError("nodeIds", "以下节点不能参与本次发布："+strings.Join(problems, "、"))
+		return nil, httpx.ReleaseField("nodeIds", "以下节点不能参与本次发布："+strings.Join(problems, "、"))
 	}
 	return targets, nil
+}
+
+// ResolveRelease 为直接发布和编排校验同一组输入。nodeIds 只按当前环境的节点编号核对。
+func ResolveRelease(ctx context.Context, tx *sql.Tx, project string, input ReleaseInput, credentialKey string) (ReleasePayload, []ReleaseTarget, error) {
+	var fields httpx.FieldErrors
+	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, credentialKey)
+	if err = fields.CollectRelease("", err); err != nil {
+		return ReleasePayload{}, nil, err
+	}
+	targets, err := ReadReleaseTargets(ctx, tx, project, input.NodeIDs)
+	if err = fields.CollectRelease("", err); err != nil {
+		return ReleasePayload{}, nil, err
+	}
+	return payload, targets, fields.ReleaseError()
 }
 
 func (s *Service) InsertRelease(ctx context.Context, tx *sql.Tx, project, actor, key, fingerprint, operation, source string, input ReleaseInput, payload ReleasePayload, targets []ReleaseTarget) (string, error) {
@@ -699,35 +654,9 @@ func (s *Service) reserveRelease(ctx context.Context, tx *sql.Tx, project, actor
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
-	if len(input.NodeIDs) == 0 {
-		return "", false, releaseFieldError("nodeIds", "请选择至少一台属于当前环境的主机")
-	}
-	var fe httpx.FieldErrors
-	payload, err := ReadReleasePayloadWithKey(ctx, tx, project, input, s.CredentialKey)
-	if err != nil && !appendReleaseErrorFields(&fe, err) {
+	payload, targets, err := ResolveRelease(ctx, tx, project, input, s.CredentialKey)
+	if err != nil {
 		return "", false, err
-	}
-	var targets []ReleaseTarget
-	hostErrRecorded := false
-	if s.RequireHosts != nil {
-		if err := s.RequireHosts(ctx, tx, project, input.NodeIDs); err != nil {
-			var re *httpx.ReleaseError
-			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
-				fe.Add("nodeIds", re.Message)
-				hostErrRecorded = true
-			} else {
-				return "", false, err
-			}
-		}
-	}
-	if !hostErrRecorded {
-		targets, err = ReadReleaseTargets(ctx, tx, project, input.NodeIDs)
-		if err != nil && !appendReleaseErrorFields(&fe, err) {
-			return "", false, err
-		}
-	}
-	if fe.Any() {
-		return "", false, releaseFieldsError(fe)
 	}
 	id, err := s.InsertRelease(ctx, tx, project, actor, key, fingerprint, "deploy", "", input, payload, targets)
 	if err != nil {

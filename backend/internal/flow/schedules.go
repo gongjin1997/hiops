@@ -5,18 +5,18 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/audit"
-	"hiops/internal/httpx"
-
-	"hiops/internal/iam/perm"
-	"hiops/internal/release"
-	"hiops/internal/store"
 	"net/http"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
+
+	"hiops/internal/audit"
+	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/release"
+	"hiops/internal/store"
 )
 
 // FlowScheduleCreateRequest is the request payload for POST /environments/{environment}/schedules (G01).
@@ -187,33 +187,6 @@ func listScheduleOccurrences(ctx context.Context, tx *sql.Tx, env, id string, p 
 	return occurrences, rows.Err()
 }
 
-func scheduleFieldsError(fe httpx.FieldErrors) error {
-	fields := fe.List()
-	if len(fields) == 0 {
-		return &httpx.ReleaseError{
-			Status:  http.StatusUnprocessableEntity,
-			Code:    httpx.ErrCodeValidationFailed,
-			Message: "请求参数校验未通过",
-		}
-	}
-	summary := fields[0].Message
-	if len(fields) > 1 {
-		summary = fields[0].Message + "（共 " + strconv.Itoa(len(fields)) + " 项校验失败）"
-	}
-	return &httpx.ReleaseError{
-		Status:  http.StatusUnprocessableEntity,
-		Code:    httpx.ErrCodeValidationFailed,
-		Message: summary,
-		Details: map[string]any{"fields": fields},
-	}
-}
-
-func scheduleFieldError(field, message string) error {
-	var fe httpx.FieldErrors
-	fe.Add(field, message)
-	return scheduleFieldsError(fe)
-}
-
 func normalizeSchedule(in *FlowScheduleCreateRequest) (ScheduleCalendar, error) {
 	in.Name = strings.TrimSpace(in.Name)
 	var fe httpx.FieldErrors
@@ -235,7 +208,7 @@ func normalizeSchedule(in *FlowScheduleCreateRequest) (ScheduleCalendar, error) 
 	normalizeBindings(&fe, in.Bindings)
 	cal := parseScheduleCalendar(in.Kind, in.Timezone, in.LocalStart, &fe)
 	if fe.Any() {
-		return ScheduleCalendar{}, scheduleFieldsError(fe)
+		return ScheduleCalendar{}, fe.ReleaseError()
 	}
 	return cal, nil
 }
@@ -390,7 +363,7 @@ func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, act
 	if err != nil {
 		return empty, err
 	}
-	if err := s.validateBoundTargets(ctx, tx, project, spec, "templateId"); err != nil {
+	if err := s.validateDeploySteps(ctx, tx, project, spec, true); err != nil {
 		return empty, err
 	}
 	next := calendar.nextAfter(time.Time{})
@@ -403,7 +376,7 @@ func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, act
 		next = calendar.nextAfter(now)
 	}
 	if next.IsZero() || !next.After(now) {
-		return empty, scheduleFieldError("localStart", "首次执行时间应晚于当前时间")
+		return empty, httpx.ReleaseField("localStart", "首次执行时间应晚于当前时间")
 	}
 	binding, _ := json.Marshal(in.Bindings)
 	frozen, _ := json.Marshal(spec)

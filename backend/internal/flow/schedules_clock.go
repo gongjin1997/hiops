@@ -53,7 +53,7 @@ func NewScheduleCalendar(kind, timezone, localStart string) (ScheduleCalendar, e
 	var fe httpx.FieldErrors
 	c := parseScheduleCalendar(kind, timezone, localStart, &fe)
 	if fe.Any() {
-		return ScheduleCalendar{}, scheduleFieldsError(fe)
+		return ScheduleCalendar{}, fe.ReleaseError()
 	}
 	return c, nil
 }

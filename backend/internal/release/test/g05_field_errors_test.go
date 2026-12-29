@@ -256,18 +256,27 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 	}
 
 	// 2. POST /releases with missing artifactId, configVersionId, and nodeIds -> 422 collecting ALL THREE!
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at)
+ VALUES('g05-inactive','main','主机甲','192.0.2.1','fixture',now()),('g05-new','main','主机乙','192.0.2.2','',NULL)`); err != nil {
+		t.Fatal(err)
+	}
 	rec = doReq(http.MethodPost, "/api/v1/environments/main/releases", map[string]any{
 		"name":            "rel-missing-refs",
 		"application":     "demo",
 		"artifactId":      "missing-artifact",
 		"configVersionId": "missing-cfg-ver",
-		"nodeIds":         []string{"missing-node-1"},
+		"nodeIds":         []string{"missing-node-1", "g05-inactive", "g05-new"},
 	}, admin)
 	code, fields = decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
 	if code != httpx.ErrCodeValidationFailed || fields["artifactId"] == "" || fields["configVersionId"] == "" || fields["nodeIds"] == "" {
 		t.Fatalf("POST /releases missing refs: code=%q fields=%v body=%s", code, fields, rec.Body.String())
 	}
 
+	for _, target := range []string{"missing-node-1（节点不存在）", "主机甲（已停用）", "主机乙（未接入）"} {
+		if !strings.Contains(fields["nodeIds"], target) {
+			t.Errorf("missing %s in %v", target, fields)
+		}
+	}
 	// 3. POST /artifacts invalid name + invalid version + empty file -> 422 VALIDATION_FAILED collecting all three fields and writing 0 rows.
 	var mpBuf bytes.Buffer
 	mw := multipart.NewWriter(&mpBuf)

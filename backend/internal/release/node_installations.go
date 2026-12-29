@@ -22,9 +22,11 @@ type nodeInstallation struct {
 	PreviousArtifactVersion string `json:"previousArtifactVersion,omitempty"`
 }
 
-var nodeListColumns = `SELECT n.id,n.environment_id,n.name,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
- ` + hostref.AgentResponding("n") + `,` + hostref.NodeRetired("n") + `,n.token_hash='',
+var nodeAvailability = hostref.NodeRetired("n") + `,n.token_hash='',
  coalesce(n.retired_at IS NULL AND h.lifecycle='maintenance',false)`
+
+var nodeListColumns = `SELECT n.id,n.environment_id,n.name,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
+ ` + hostref.AgentResponding("n") + `,` + nodeAvailability
 
 const nodeListFrom = ` FROM node_agents n LEFT JOIN cmdb_hosts h ON h.id=n.host_asset_id AND h.deleted_at IS NULL`
 

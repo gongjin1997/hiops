@@ -153,6 +153,39 @@ func (f *FieldErrors) Error() string {
 	return fmt.Sprintf("%s（共 %d 项校验失败）", f.items[0].Message, len(f.items))
 }
 
+// ReleaseError 保留字段明细，供编排和定时任务在事务内汇总，或在入口返回 422。
+func (f *FieldErrors) ReleaseError() error {
+	if !f.Any() {
+		return nil
+	}
+	return &ReleaseError{Status: http.StatusUnprocessableEntity, Code: ErrCodeValidationFailed, Message: f.Error(), Details: map[string]any{"fields": f.List()}}
+}
+
+func ReleaseField(field, message string) error {
+	var f FieldErrors
+	f.Add(field, message)
+	return f.ReleaseError()
+}
+
+// CollectRelease 只合并字段校验失败，权限、冲突和存储错误交给调用方处理。
+func (f *FieldErrors) CollectRelease(prefix string, err error) error {
+	if err == nil {
+		return nil
+	}
+	e, ok := errors.AsType[*ReleaseError](err)
+	if !ok || e.Status != http.StatusUnprocessableEntity || e.Code != ErrCodeValidationFailed {
+		return err
+	}
+	fields, _ := e.Details["fields"].([]FieldError)
+	if len(fields) == 0 {
+		return err
+	}
+	for _, item := range fields {
+		f.Add(prefix+item.Field, item.Message)
+	}
+	return nil
+}
+
 // AsFieldErrors unwraps err into *FieldErrors when present.
 func AsFieldErrors(err error) (*FieldErrors, bool) {
 	var fe *FieldErrors
@@ -234,28 +267,15 @@ func FailCode(w http.ResponseWriter, status int, code, message string, details m
 
 // FailFields writes a 422 VALIDATION_FAILED response with structured details.fields (P5-24 G05).
 func FailFields(w http.ResponseWriter, fields []FieldError) {
-	clean := make([]FieldError, 0, len(fields))
-	for _, f := range fields {
-		msg := strings.TrimSpace(f.Message)
-		if msg == "" {
-			continue
-		}
-		clean = append(clean, FieldError{
-			Field:   strings.TrimSpace(f.Field),
-			Message: msg,
-		})
+	clean := FieldErrors{items: make([]FieldError, 0, len(fields))}
+	for _, row := range fields {
+		clean.Add(row.Field, row.Message)
 	}
-	if len(clean) == 0 {
+	if !clean.Any() {
 		FailCode(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, "请求参数校验未通过", nil)
 		return
 	}
-	summary := clean[0].Message
-	if len(clean) > 1 {
-		summary = fmt.Sprintf("%s（共 %d 项校验失败）", clean[0].Message, len(clean))
-	}
-	FailCode(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, summary, map[string]any{
-		"fields": clean,
-	})
+	FailCode(w, http.StatusUnprocessableEntity, ErrCodeValidationFailed, clean.Error(), map[string]any{"fields": clean.items})
 }
 
 // FailField writes a 422 VALIDATION_FAILED response targeting a single field path.

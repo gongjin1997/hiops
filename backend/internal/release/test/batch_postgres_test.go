@@ -11,7 +11,6 @@ import (
 
 	"hiops/internal/app"
 	"hiops/internal/exec"
-	"hiops/internal/node"
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -71,9 +70,6 @@ func TestReleaseBatchQueueOrderPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if err = node.RequireHostsInEnvironment(ctx, tx, "main", batch.ids); err != nil {
-		t.Fatal(err)
-	}
 	targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids)
 	if err != nil {
 		t.Fatal(err)
@@ -127,9 +123,6 @@ func BenchmarkHostBatchPostgres(b *testing.B) {
 		}
 		measure("release", batch.db, func(tx *sql.Tx) error {
 			if err := store.LockReleaseProject(ctx, tx, "main"); err != nil {
-				return err
-			}
-			if err := node.RequireHostsInEnvironment(ctx, tx, "main", batch.ids[:size]); err != nil {
 				return err
 			}
 			targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids[:size])

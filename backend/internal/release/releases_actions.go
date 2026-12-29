@@ -132,20 +132,20 @@ func normalizeDeriveNodes(nodes []string) ([]string, error) {
 		return nil, nil
 	}
 	if len(nodes) == 0 {
-		return nil, releaseFieldError("nodeIds", "请至少选择一个节点")
+		return nil, httpx.ReleaseField("nodeIds", "请至少选择一个节点")
 	}
 	picked := make([]string, 0, len(nodes))
 	for _, raw := range nodes {
 		id := strings.TrimSpace(raw)
 		if !ValidReleaseText(id, 128) {
-			return nil, releaseFieldError("nodeIds", "所选节点编号无效")
+			return nil, httpx.ReleaseField("nodeIds", "所选节点编号无效")
 		}
 		picked = append(picked, id)
 	}
 	sort.Strings(picked)
 	picked = slices.Compact(picked)
 	if len(picked) > MaxReleaseNodes {
-		return nil, releaseFieldError("nodeIds", "最多选择 "+strconv.Itoa(MaxReleaseNodes)+" 个节点")
+		return nil, httpx.ReleaseField("nodeIds", "最多选择 "+strconv.Itoa(MaxReleaseNodes)+" 个节点")
 	}
 	return picked, nil
 }
@@ -179,7 +179,7 @@ func (s *Service) deriveRelease(w http.ResponseWriter, r *http.Request, operatio
 
 func (s *Service) DeriveReleaseTransaction(ctx context.Context, project, source, actor, operation, key string, body ReleaseActionConfirmRequest) (string, bool, error) {
 	if operation != "retry" && operation != "rollback" {
-		return "", false, releaseFieldError("operation", "不支持的发布操作")
+		return "", false, httpx.ReleaseField("operation", "不支持的发布操作")
 	}
 	nodes, err := normalizeDeriveNodes(body.NodeIDs)
 	if err != nil {
@@ -319,7 +319,7 @@ WHERE t.release_id=$1 ORDER BY t.queue_seq`, source.ID, source.Application, sour
 		return nil, "", nil, err
 	}
 	if len(missing) > 0 {
-		return nil, "", nil, releaseFieldError("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
+		return nil, "", nil, httpx.ReleaseField("nodeIds", "有 "+strconv.Itoa(len(missing))+" 个所选节点不在这次发布里")
 	}
 	states, err := releaseNodeStates(ctx, tx, source.ProjectID, ids)
 	if err != nil {

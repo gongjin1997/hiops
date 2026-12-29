@@ -76,3 +76,27 @@ func TestStrictJSONRejectsUnknownFieldsAndTrailingContent(t *testing.T) {
 		t.Fatalf("trailing space: %v", err)
 	}
 }
+
+func TestReleaseFields(t *testing.T) {
+	var f httpx.FieldErrors
+	if f.ReleaseError() != nil || f.CollectRelease("spec.", nil) != nil {
+		t.Fatal("empty validation returned error")
+	}
+	for _, err := range []error{httpx.ReleaseConflict("状态有变化"), errors.New("db"), &httpx.ReleaseError{Status: 422, Code: httpx.ErrCodeProductionConfirmRequired, Message: "需要确认"}, &httpx.ReleaseError{Status: 422, Code: httpx.ErrCodeValidationFailed, Message: "未指定字段"}} {
+		if got := f.CollectRelease("spec.", err); got != err || f.Any() {
+			t.Fatalf("unexpected conversion: %v", got)
+		}
+	}
+	for _, key := range []string{"configVersionId", "nodeIds"} {
+		if err := f.CollectRelease("spec.steps[0].release.", httpx.ReleaseField(key, "  必填  ")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := httptest.NewRecorder()
+	httpx.RespondReleaseError(r, f.ReleaseError())
+	want := httptest.NewRecorder()
+	httpx.FailFields(want, []httpx.FieldError{{Field: "spec.steps[0].release.configVersionId", Message: "必填"}, {Field: "spec.steps[0].release.nodeIds", Message: "必填"}})
+	if r.Code != 422 || r.Body.String() != want.Body.String() {
+		t.Fatalf("release validation changed HTTP response: %s vs %s", r.Body.String(), want.Body.String())
+	}
+}

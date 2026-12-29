@@ -66,7 +66,7 @@ func TestPlanStartsWithoutApprovalPostgres(t *testing.T) {
 	_ = planA
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
-	// Z4: Plan B targeting a disabled host in the environment MUST be rejected with 422 (node.RequireHostsInEnvironment)!
+	// Z4: Plan B targeting a disabled host in the environment MUST be rejected with 422.
 	if _, err := h.DB.Exec(`UPDATE node_agents SET disabled_at=now() WHERE environment_id=$1 AND name=$2`, h.EnvID, h.Agents[1].Name); err != nil {
 		t.Fatal(err)
 	}

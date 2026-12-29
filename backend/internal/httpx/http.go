@@ -155,13 +155,8 @@ func ChangeReason(s string) bool {
 	return len(s) <= 2400 && strings.IndexByte(s, 0) < 0
 }
 
-// RespondReleaseError writes a standardized HTTP error for ReleaseError, sql.ErrNoRows, or production change gate errors.
+// RespondReleaseError 将发布与编排的业务错误写入响应。
 func RespondReleaseError(w http.ResponseWriter, err error) {
-	var gate *pq.Error
-	if errors.As(err, &gate) && (gate.Constraint == "hiops_production_change" || gate.Constraint == "relay_production_change") {
-		Fail(w, http.StatusConflict, "生产环境需要先申请变更并由其他管理员批准")
-		return
-	}
 	var decision *ReleaseError
 	switch {
 	case errors.As(err, &decision):

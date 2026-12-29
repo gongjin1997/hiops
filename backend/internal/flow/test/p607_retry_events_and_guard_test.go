@@ -359,7 +359,7 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 		t.Fatalf("encrypted config deploy step did not materialize plaintext into release: state=%s hasPlain=%v", stepState, strings.Contains(configContent, "MODE=encrypted-ok"))
 	}
 
-	// Also verify schedule creation & binding validation decrypt the same sealed config via validateBoundTargets.
+	// Also verify schedule creation & binding validation decrypt the same sealed config via validateDeploySteps.
 	var sched flow.ScheduleRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/schedules", map[string]any{
 		"name":         "enc-cfg-schedule",

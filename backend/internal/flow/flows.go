@@ -18,7 +18,6 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/iam/token"
-	"hiops/internal/node"
 	"hiops/internal/openapi"
 	"hiops/internal/release"
 	"hiops/internal/store"
@@ -193,7 +192,7 @@ func (f *FlowTemplateSpec) normalize() error {
 	}
 	if len(f.Steps) < 1 || len(f.Steps) > 100 {
 		fe.Add("spec.steps", "编排模板需要 1 至 100 个步骤")
-		return scheduleFieldsError(fe)
+		return fe.ReleaseError()
 	}
 	nodes := map[string]bool{}
 	incoming := map[string]int{}
@@ -222,20 +221,8 @@ func (f *FlowTemplateSpec) normalize() error {
 		case "deploy":
 			if n.Release == nil {
 				fe.Add(stepPrefix+".release", "部署步骤缺少固定输入")
-			} else if err := release.NormalizeReleaseInput(n.Release); err != nil {
-				var re *httpx.ReleaseError
-				if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
-					if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
-						prefix := stepPrefix + ".release."
-						for _, item := range list {
-							fe.Add(prefix+item.Field, item.Message)
-						}
-					} else {
-						fe.Add(stepPrefix+".release", re.Message)
-					}
-				} else {
-					return err
-				}
+			} else if err := fe.CollectRelease(stepPrefix+".release.", release.NormalizeReleaseInput(n.Release)); err != nil {
+				return err
 			}
 		case "delivery_plan":
 			if n.DeliveryProjectID == "" || strings.ContainsRune(n.DeliveryProjectID, 0) {
@@ -292,10 +279,7 @@ func (f *FlowTemplateSpec) normalize() error {
 			fe.Add("spec.steps", "模板中存在循环依赖")
 		}
 	}
-	if fe.Any() {
-		return scheduleFieldsError(fe)
-	}
-	return nil
+	return fe.ReleaseError()
 }
 func (s *Service) RegisterFlows(m *http.ServeMux) {
 	p := "/environments/{environment}/workflows"
@@ -380,58 +364,8 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	var stepDBFe httpx.FieldErrors
-	for i, n := range in.Spec.Steps {
-		if n.Release == nil {
-			continue
-		}
-		prefix := fmt.Sprintf("spec.steps[%d].release.", i)
-		hasEnvErr := false
-		if _, err := release.ReadReleasePayloadWithKey(ctx, tx, p, *n.Release, s.credentialKey()); err != nil {
-			var re *httpx.ReleaseError
-			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
-				if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
-					for _, f := range list {
-						if f.Field == "environment" {
-							hasEnvErr = true
-						}
-						stepDBFe.Add(prefix+f.Field, f.Message)
-					}
-				} else {
-					stepDBFe.Add(fmt.Sprintf("spec.steps[%d].release", i), re.Message)
-				}
-			} else {
-				httpx.StoreError(w, err)
-				return
-			}
-		}
-		if !hasEnvErr {
-			hostErrRecorded := false
-			if er := node.RequireHostsInEnvironment(ctx, tx, p, n.Release.NodeIDs); er != nil {
-				var re *httpx.ReleaseError
-				if errors.As(er, &re) && re.Status == http.StatusUnprocessableEntity {
-					stepDBFe.Add(prefix+"nodeIds", re.Message)
-					hostErrRecorded = true
-				} else {
-					httpx.StoreError(w, er)
-					return
-				}
-			}
-			if !hostErrRecorded {
-				if _, err := release.ReadReleaseTargets(ctx, tx, p, n.Release.NodeIDs); err != nil {
-					var re *httpx.ReleaseError
-					if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
-						stepDBFe.Add(prefix+"nodeIds", re.Message)
-					} else {
-						httpx.StoreError(w, err)
-						return
-					}
-				}
-			}
-		}
-	}
-	if stepDBFe.Any() {
-		httpx.FailFields(w, stepDBFe.List())
+	if e = s.validateDeploySteps(ctx, tx, p, in.Spec, false); e != nil {
+		httpx.StoreError(w, e)
 		return
 	}
 	rev := 1
@@ -629,7 +563,7 @@ func (s *Service) startFlow(w http.ResponseWriter, r *http.Request) {
 	}
 	var executionSpec []byte
 	if len(in.Bindings) > 0 {
-		if e = s.validateBoundTargets(ctx, tx, p, spec, "template"); e != nil {
+		if e = s.validateDeploySteps(ctx, tx, p, spec, true); e != nil {
 			httpx.ChangeHTTP(w, e)
 			return
 		}
@@ -1172,17 +1106,6 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			continue
 		}
 		input := *n.Release
-		if err := node.RequireHostsInEnvironment(ctx, tx, p, input.NodeIDs); err != nil {
-			var business *httpx.ReleaseError
-			if !errors.As(err, &business) {
-				return err
-			}
-			failed = true
-			if e = set(n.Key, "failed", "", business.Message); e != nil {
-				return e
-			}
-			continue
-		}
 		if e = release.AuthorizeChange(ctx, tx, p, owner, perm.LevelOperate); e != nil {
 			var r *httpx.ReleaseError
 			if errors.Is(e, sql.ErrNoRows) || errors.As(e, &r) {
@@ -1194,11 +1117,7 @@ func (s *Service) AdvanceFlow(ctx context.Context, p, id string) error {
 			}
 			return e
 		}
-		payload, err := release.ReadReleasePayloadWithKey(ctx, tx, p, input, s.credentialKey())
-		var targets []release.ReleaseTarget
-		if err == nil {
-			targets, err = release.ReadReleaseTargets(ctx, tx, p, input.NodeIDs)
-		}
+		payload, targets, err := release.ResolveRelease(ctx, tx, p, input, s.credentialKey())
 		if err != nil {
 			var business *httpx.ReleaseError
 			if !errors.As(err, &business) {

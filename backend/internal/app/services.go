@@ -105,9 +105,6 @@ func (s *Server) ReleaseService() *release.Service {
 			}
 			return enroll.ProvisionInFlight(ctx, tx, nodeID)
 		},
-		RequireHosts: func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error {
-			return node.RequireHostsInEnvironment(ctx, tx, envID, hosts)
-		},
 		RecordInventoryChangeTx: s.Sites.RecordExternalChangeIfTrackedTx,
 	}
 }

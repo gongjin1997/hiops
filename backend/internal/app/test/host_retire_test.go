@@ -51,7 +51,7 @@ VALUES('job','check','runscript','{}','initial-admin','fp',now()+interval '5 min
 	retire(200, `"changed":2`)
 
 	refused := identityRequest(t, h, "POST", env+"/releases", map[string]any{"name": "r2", "application": "pay", "artifactId": "art", "configVersionId": "cfgv", "nodeIds": []string{"node-1"}}, admin, 422, nil).Body.String()
-	if !strings.Contains(refused, "node-1（已退服）") {
+	if !strings.Contains(refused, "app-01（已退役）") {
 		t.Fatalf("发布没有说明主机已退役：%s", refused)
 	}
 	script := ops.ScriptRecord{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}

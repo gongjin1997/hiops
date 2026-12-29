@@ -221,6 +221,9 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
+		if strings.HasSuffix(path, "/workflows/runs") {
+			req.Header.Set(httpx.IdempotencyKeyHeader, "validate-missing-refs")
+		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec
@@ -372,6 +375,36 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 		t.Fatalf("expected template count unchanged (%d -> %d)", tplCountBefore, tplCountAfter)
 	}
 
+	if _, err := db.ExecContext(ctx, `INSERT INTO env_apps(environment_id,slug,name,archived) VALUES('main','g05-closed','已归档',true);
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES ('g05-new','main','待接入节点','192.0.2.2','');
+ INSERT INTO flow_templates(environment_id,id,name,revision) VALUES('main','g05-refs','g05-refs',1);
+ INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES('main','g05-refs',1,'{"name":"g05-refs","steps":[{"key":"ship","kind":"deploy","after":[],"release":{"application":"demo","artifactId":"lost","configVersionId":"gone","nodeIds":["missing"]}}]}')`); err != nil {
+		t.Fatal(err)
+	}
+	// 同一发布在模板、手动覆盖和定时任务中都应指出全部错误。
+	ids := []string{"g05-new", "missing"}
+	bindings := map[string]any{"ship": map[string]any{"nodeIds": ids}}
+	deploy := map[string]any{"application": "demo", "artifactId": "lost", "configVersionId": "gone", "nodeIds": ids}
+	tpl := map[string]any{"spec": map[string]any{"name": "g05-targets", "steps": []any{map[string]any{"key": "ship", "kind": "deploy", "release": deploy}}}}
+	for _, tc := range []struct {
+		route, prefix string
+		body          map[string]any
+	}{
+		{"workflows/templates", "spec.steps[0].release.", tpl},
+		{"workflows/runs", "bindings.ship.", map[string]any{"template": "g05-refs", "revision": 1, "bindings": bindings}},
+		{"schedules", "bindings.ship.", map[string]any{"name": "bad-refs", "templateId": "g05-refs", "revision": 1, "kind": "once", "timezone": "UTC", "localStart": future, "missedPolicy": "skip", "bindings": bindings}},
+	} {
+		rec = doReq(http.MethodPost, "/api/v1/environments/main/"+tc.route, tc.body, admin)
+		code, fields = decodeFlowG05(t, rec, http.StatusUnprocessableEntity)
+		nodes := fields[tc.prefix+"nodeIds"]
+		if code != httpx.ErrCodeValidationFailed || fields[tc.prefix+"artifactId"] == "" || fields[tc.prefix+"configVersionId"] == "" || !strings.Contains(nodes, "待接入节点（未接入）") || !strings.Contains(nodes, "missing（节点不存在）") {
+			t.Errorf("%s: code=%s fields=%v", tc.route, code, fields)
+		}
+	}
+	deploy["application"] = "g05-closed"
+	if rec = doReq(http.MethodPost, "/api/v1/environments/main/workflows/templates", tpl, admin); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "已归档") {
+		t.Errorf("archived application: %d %s", rec.Code, rec.Body.String())
+	}
 	// 5. Verify zero schedules persisted after all rejected writes.
 	var count int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM flow_schedules`).Scan(&count); err != nil {

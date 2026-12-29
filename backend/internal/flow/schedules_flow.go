@@ -5,15 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/iam/perm"
-	"net/http"
+	"fmt"
 	"sort"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
-	nodepkg "hiops/internal/node"
+	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // insertFlowRun requires the caller to hold the project's write lock and authorize
@@ -63,7 +64,7 @@ func bindScheduledTemplate(raw []byte, bindings map[string]FlowScheduleBinding) 
 	// Schedules can only change the selected template, not its declared step kinds.
 	for _, step := range spec.Steps {
 		if step.Kind != "deploy" && step.Kind != "checkpoint" {
-			return spec, scheduleFieldError("templateId", "定时任务只支持部署步骤和人工确认点")
+			return spec, httpx.ReleaseField("templateId", "定时任务只支持部署步骤和人工确认点")
 		}
 	}
 	return spec, err
@@ -110,75 +111,45 @@ func bindFlowTemplate(raw []byte, bindings map[string]FlowScheduleBinding) (Flow
 				fe.Add("bindings", "参数只能绑定到模板声明的部署步骤")
 			}
 		}
-		return spec, scheduleFieldsError(fe)
+		return spec, fe.ReleaseError()
 	}
 	err := spec.normalize()
 	return spec, err
 }
 
-func (s *Service) validateBoundTargets(ctx context.Context, tx *sql.Tx, project string, spec FlowTemplateSpec, templateField string) error {
-	var fe httpx.FieldErrors
-	for _, node := range spec.Steps {
-		if node.Kind != "deploy" {
+// 模板按步骤序号定位错误。手动运行和定时任务按覆盖参数的步骤标识定位。
+func (s *Service) validateDeploySteps(ctx context.Context, tx *sql.Tx, project string, spec FlowTemplateSpec, bound bool) error {
+	var apps []string
+	for _, step := range spec.Steps {
+		if step.Release != nil {
+			apps = append(apps, step.Release.Application)
+		}
+	}
+	if len(apps) == 0 {
+		return nil
+	}
+	var archived bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM env_apps WHERE environment_id=$1 AND archived AND slug=ANY($2))`, project, pq.Array(apps)).Scan(&archived); err != nil {
+		return err
+	}
+	if archived {
+		return httpx.ReleaseConflict("目标应用已归档")
+	}
+	var fields httpx.FieldErrors
+	for i, step := range spec.Steps {
+		if step.Release == nil {
 			continue
 		}
-		input := *node.Release
-		var archived bool
-		err := tx.QueryRowContext(ctx, `SELECT archived FROM env_apps WHERE environment_id=$1 AND slug=$2`, project, input.Application).Scan(&archived)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		prefix := "bindings." + step.Key + "."
+		if !bound {
+			prefix = fmt.Sprintf("spec.steps[%d].release.", i)
+		}
+		_, _, err := release.ResolveRelease(ctx, tx, project, *step.Release, s.credentialKey())
+		if err = fields.CollectRelease(prefix, err); err != nil {
 			return err
 		}
-		if archived {
-			return httpx.ReleaseConflict("目标应用已归档")
-		}
-		prefix := "bindings." + node.Key + "."
-		hasEnvErr := false
-		if _, err := release.ReadReleasePayloadWithKey(ctx, tx, project, input, s.credentialKey()); err != nil {
-			var re *httpx.ReleaseError
-			if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity && re.Details != nil {
-				if list, ok := re.Details["fields"].([]httpx.FieldError); ok && len(list) > 0 {
-					for _, f := range list {
-						if f.Field == "environment" {
-							hasEnvErr = true
-							fe.Add(templateField, f.Message)
-						} else {
-							fe.Add(prefix+f.Field, f.Message)
-						}
-					}
-				} else {
-					return err
-				}
-			} else {
-				return err
-			}
-		}
-		if !hasEnvErr {
-			hostErrRecorded := false
-			if err := nodepkg.RequireHostsInEnvironment(ctx, tx, project, input.NodeIDs); err != nil {
-				var re *httpx.ReleaseError
-				if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
-					fe.Add(prefix+"nodeIds", re.Message)
-					hostErrRecorded = true
-				} else {
-					return err
-				}
-			}
-			if !hostErrRecorded {
-				if _, err := release.ReadReleaseTargets(ctx, tx, project, input.NodeIDs); err != nil {
-					var re *httpx.ReleaseError
-					if errors.As(err, &re) && re.Status == http.StatusUnprocessableEntity {
-						fe.Add(prefix+"nodeIds", re.Message)
-					} else {
-						return err
-					}
-				}
-			}
-		}
 	}
-	if fe.Any() {
-		return scheduleFieldsError(fe)
-	}
-	return nil
+	return fields.ReleaseError()
 }
 
 func checkScheduleOwner(ctx context.Context, tx *sql.Tx, schedule ScheduleRecord) error {
@@ -199,7 +170,7 @@ func (s *Service) startScheduledTemplate(ctx context.Context, tx *sql.Tx, schedu
 	if err != nil {
 		return "", err
 	}
-	if err := s.validateBoundTargets(ctx, tx, schedule.ProjectID, spec, "templateId"); err != nil {
+	if err := s.validateDeploySteps(ctx, tx, schedule.ProjectID, spec, true); err != nil {
 		return "", err
 	}
 	return insertFlowRun(ctx, tx, schedule.ProjectID, schedule.OwnerID, schedule.TemplateID, schedule.Revision,
