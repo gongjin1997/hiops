@@ -1,7 +1,9 @@
 package workflow_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -9,6 +11,8 @@ import (
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
+
+	"github.com/xuri/excelize/v2"
 )
 
 func readyAcceptance(t *testing.T, h *sampleproduct.ClusterHarness, name string) (string, string) {
@@ -294,5 +298,65 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
 			}
 			checkProjectClosure(t, h, id, workflow.StatusAccepted)
 		})
+	}
+}
+
+func TestDeliveryReportFormatPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	id, path := readyAcceptance(t, h, "验收报告格式")
+	var report workflow.AcceptanceReport
+	h.API("POST", path+"/actions/accept", map[string]any{}, 200, &report)
+	for _, suffix := range []string{"", "?format=json"} {
+		var got workflow.AcceptanceReport
+		h.API("GET", path+"/acceptance-report"+suffix, nil, 200, &got)
+		if got.ID == "" || got.ID != report.ID || got.ProjectID != id {
+			t.Fatal("wrong report")
+		}
+	}
+	for _, query := range []string{"format=excel", "format=bad", "format=PDF", "format=%20json", "format=", "format=xlsx&format=pdf", "format=json&other=1", "format=%ZZ"} {
+		t.Run(query, func(t *testing.T) {
+			resp := h.DoRaw("GET", path+"/acceptance-report?"+query, nil, nil)
+			defer resp.Body.Close()
+			if resp.StatusCode != 400 || resp.Header.Get("Content-Disposition") != "" {
+				t.Fatalf("invalid export status %d", resp.StatusCode)
+			}
+		})
+	}
+	id, path = readyAcceptance(t, h, "超长验收凭据")
+	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET waive_reason=repeat('🟢',16384) WHERE project_id=$1`, id)
+	h.API("POST", path+"/actions/accept", map[string]any{}, 200, nil)
+	resp := h.DoRaw("GET", path+"/acceptance-report?format=xlsx", nil, nil)
+	defer resp.Body.Close()
+	var failure struct{ Error struct{ Message string } }
+	if resp.StatusCode != 422 || resp.Header.Get("Content-Disposition") != "" || json.NewDecoder(resp.Body).Decode(&failure) != nil || !strings.Contains(failure.Error.Message, "JSON") {
+		t.Fatalf("truncated receipt: status=%d", resp.StatusCode)
+	}
+	h.API("GET", path+"/acceptance-report?format=json", nil, 200, &report)
+	if report.ProjectID != id || report.Snapshot.Items[0].WaiveReason != strings.Repeat("🟢", 16384) {
+		t.Fatal("JSON lost the original evidence")
+	}
+}
+
+func TestReportWorkbookCellLimit(t *testing.T) {
+	for _, prefix := range []string{strings.Repeat("项", 32766), strings.Repeat("🟢", 16383)} {
+		var r workflow.AcceptanceReport
+		r.Snapshot.ProjectName = prefix + "尾"
+		data, err := workflow.RenderReportXLSX(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := excelize.OpenReader(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, err := f.GetCellValue("交付总览", "B3")
+		f.Close()
+		if err != nil || name != r.Snapshot.ProjectName {
+			t.Fatal("exact cell limit did not round trip")
+		}
+		r.Snapshot.ProjectName += "超"
+		if data, err = workflow.RenderReportXLSX(r); !errors.Is(err, excelize.ErrCellCharsLength) || data != nil {
+			t.Errorf("overlong value returned %d bytes, err=%v", len(data), err)
+		}
 	}
 }

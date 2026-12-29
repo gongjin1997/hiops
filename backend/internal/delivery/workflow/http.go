@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/sheet"
 	"hiops/internal/store"
+
+	"github.com/xuri/excelize/v2"
 )
 
 const (
@@ -21,6 +25,8 @@ const (
 	envLedgerPath      = "/environments/{environment}/delivery/ledger"
 	platformLedgerPath = "/system/delivery/ledger"
 )
+
+var reportFormats = []string{"json", "xlsx", "pdf"}
 
 func init() {
 	textParam := func(name, description string) map[string]any {
@@ -38,7 +44,7 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_workflow",
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{environment}/delivery/projects/{id}/acceptance-report": {SuccessMediaTypes: []string{"application/json", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/pdf"}, QueryParameters: []map[string]any{textParam("format", "默认 json，工作簿用 xlsx 或 excel，另可选 pdf")}},
+			"GET /environments/{environment}/delivery/projects/{id}/acceptance-report": {SuccessMediaTypes: []string{"application/json", sheet.MediaType, "application/pdf"}, QueryParameters: []map[string]any{{"name": "format", "in": "query", "schema": map[string]any{"type": "string", "default": "json", "enum": reportFormats}}}},
 			"GET /environments/{environment}/delivery/projects/{id}/events": {QueryParameters: []map[string]any{
 				textParam("after", "上次收到的事件编号，Last-Event-ID 优先"), textParam("once", "传 1 读取一批后关闭连接"),
 			}},
@@ -490,31 +496,44 @@ func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Reque
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
+	query, ok := httpx.ReadSingleQuery(w, r, "format")
+	if !ok {
+		return
+	}
+	format := query.Get("format")
+	if !query.Has("format") {
+		format = "json"
+	} else if !slices.Contains(reportFormats, format) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "报告格式仅支持 json、xlsx 和 pdf", map[string]any{"field": "format"})
+		return
+	}
 	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
 		writeProjectAccessError(w, err)
 		return
 	}
-	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
-	case "xlsx", "excel":
-		data, err := RenderReportXLSX(report)
+	var data []byte
+	switch format {
+	case "xlsx":
+		data, err = RenderReportXLSX(report)
+		if errors.Is(err, excelize.ErrCellCharsLength) {
+			httpx.FailCode(w, 422, httpx.ErrCodeValidationFailed, "验收报告内容超过工作表单元格上限，请下载 JSON 查看完整记录", nil)
+			return
+		}
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-		w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+`.xlsx"`)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
+		w.Header().Set("Content-Type", sheet.MediaType)
 	case "pdf":
-		data := RenderReportPDF(report)
+		data = RenderReportPDF(report)
 		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+`.pdf"`)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
 	default:
 		httpx.WriteJSON(w, http.StatusOK, report)
+		return
 	}
+	w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+"."+format+`"`)
+	_, _ = w.Write(data)
 }
 
 func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.Request) {

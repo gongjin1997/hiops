@@ -132,3 +132,29 @@ func TestRejectedFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestExportTextBoundaries(t *testing.T) {
+	prefix := strings.Repeat("🟢", 16383)
+	for _, in := range []string{prefix + "内", prefix + "超过", prefix + "🟢"} {
+		book, err := table.Export([]sheet.Values{{"name": in}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f, err := excelize.OpenReader(bytes.NewReader(book))
+		if err != nil {
+			t.Fatal(err)
+		}
+		name, err := f.GetCellValue(table.Name, "A2")
+		f.Close()
+		if err != nil || !sheet.FitsCell(name) {
+			t.Fatal("bad cell", err)
+		}
+		if in == prefix+"内" {
+			if name != in {
+				t.Fatal("exact limit must survive")
+			}
+		} else if !strings.HasSuffix(name, "…（内容太长，已截断）") || !strings.HasPrefix(name, strings.Repeat("🟢", 16370)) || strings.ContainsRune(name, '�') {
+			t.Fatal("missing truncation mark or incomplete character")
+		}
+	}
+}

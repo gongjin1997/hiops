@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"hiops/internal/httpx"
+	"hiops/internal/sheet"
 	"hiops/internal/store"
 
 	"github.com/xuri/excelize/v2"
@@ -112,93 +114,100 @@ func (r AcceptanceReport) signoffTime() string {
 // RenderReportXLSX builds an Excel (.xlsx) workbook from an immutable AcceptanceReport.
 func RenderReportXLSX(r AcceptanceReport) ([]byte, error) {
 	f := excelize.NewFile()
-	defer func() { _ = f.Close() }()
-
-	// Sheet 1: 交付总览
-	s1 := "交付总览"
-	_ = f.SetSheetName("Sheet1", s1)
-	overviewRows := [][]any{
-		{"字段", "值"},
-		{"报告编号", r.ID},
-		{"工程名称", r.Snapshot.ProjectName},
-		{"环境", r.EnvID},
-		{"产品", r.Product},
-		{"交付场景", r.Snapshot.ScenarioLabel},
-		{"交付版本", r.Version},
-		{"清单摘要(SHA-256)", r.ManifestDigest},
-		{"计划摘要(SHA-256)", r.PlanDigest},
-		{"报告快照摘要(SHA-256)", r.ReportDigest},
-		{"执行人", r.Executor},
-		{"验收人", r.AcceptedBy},
-		{"验收时间", r.AcceptedAt.UTC().Format(time.RFC3339)},
-		{"客户签收人", r.SignedBy},
-		{"签收备注", r.SignoffNote},
-		{"签收时间", r.signoffTime()},
+	defer f.Close()
+	var out *excelize.StreamWriter
+	var err error
+	row := 0
+	// 每张表写完后才切换。任一步失败都停止写入，整份报告不再输出。
+	start := func(name string, widths ...float64) {
+		if err != nil {
+			return
+		}
+		if out == nil {
+			err = f.SetSheetName("Sheet1", name)
+		} else if err = out.Flush(); err == nil {
+			_, err = f.NewSheet(name)
+		}
+		if err != nil {
+			return
+		}
+		out, err = f.NewStreamWriter(name)
+		row = 0
+		for i, width := range widths {
+			if err != nil {
+				return
+			}
+			err = out.SetColWidth(i+1, i+1, width)
+		}
 	}
-	for i, row := range overviewRows {
-		cell, _ := excelize.CoordinatesToCellName(1, i+1)
-		_ = f.SetSheetRow(s1, cell, &row)
+	add := func(values ...any) {
+		if err != nil {
+			return
+		}
+		for _, v := range values {
+			if text, ok := v.(string); ok && !sheet.FitsCell(text) {
+				err = excelize.ErrCellCharsLength
+				return
+			}
+		}
+		row++
+		err = out.SetRow("A"+strconv.Itoa(row), values)
 	}
+	start("交付总览")
+	add("字段", "值")
+	add("报告编号", r.ID)
+	add("工程名称", r.Snapshot.ProjectName)
+	add("环境", r.EnvID)
+	add("产品", r.Product)
+	add("交付场景", r.Snapshot.ScenarioLabel)
+	add("交付版本", r.Version)
+	add("清单摘要(SHA-256)", r.ManifestDigest)
+	add("计划摘要(SHA-256)", r.PlanDigest)
+	add("报告快照摘要(SHA-256)", r.ReportDigest)
+	add("执行人", r.Executor)
+	add("验收人", r.AcceptedBy)
+	add("验收时间", r.AcceptedAt.UTC().Format(time.RFC3339))
+	add("客户签收人", r.SignedBy)
+	add("签收备注", r.SignoffNote)
+	add("签收时间", r.signoffTime())
 
-	// Sheet 2: 服务明细
-	s2 := "服务部署与检查明细"
-	_, _ = f.NewSheet(s2)
-	header2 := []any{"序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号", "渲染摘要"}
-	_ = f.SetSheetRow(s2, "A1", &header2)
-	for i, it := range r.Snapshot.Items {
-		row := []any{it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, it.ArtifactDigest, it.ExecutionID, it.RenderDigest}
-		cell, _ := excelize.CoordinatesToCellName(1, i+2)
-		_ = f.SetSheetRow(s2, cell, &row)
+	start("服务部署与检查明细")
+	add("序号", "服务名", "目标", "类型", "动作", "原版本", "目标版本", "执行状态", "检查状态", "耗时(ms)", "豁免", "豁免理由", "模板版本", "制品摘要", "执行编号", "渲染摘要")
+	for _, it := range r.Snapshot.Items {
+		add(it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.FromVersion, it.ToVersion, it.ExecutionStatus, it.CheckStatus, it.DurationMS, it.Waived, it.WaiveReason, it.TemplateVersion, it.ArtifactDigest, it.ExecutionID, it.RenderDigest)
 	}
-
-	// Sheet 3: 参数与制品快照
-	s3 := "参数与制品快照"
-	_, _ = f.NewSheet(s3)
-	header3 := []any{"类别", "作用域/服务", "名称/键", "值/版本", "密文/摘要"}
-	_ = f.SetSheetRow(s3, "A1", &header3)
-	rowIdx := 2
+	start("参数与制品快照")
+	add("类别", "作用域/服务", "名称/键", "值/版本", "密文/摘要")
 	for _, p := range r.Snapshot.RedactedParams {
 		scope := p.Scope
 		if p.ServiceName != "" {
 			scope += ":" + p.ServiceName
 		}
-		row := []any{"参数", scope, p.Key, p.Value, fmt.Sprintf("sensitive=%v", p.Sensitive)}
-		cell, _ := excelize.CoordinatesToCellName(1, rowIdx)
-		_ = f.SetSheetRow(s3, cell, &row)
-		rowIdx++
+		add("参数", scope, p.Key, p.Value, "sensitive="+strconv.FormatBool(p.Sensitive))
 	}
 	for _, a := range r.Snapshot.Artifacts {
-		row := []any{"制品", a.ServiceName, a.Name, a.Version, a.SHA256}
-		cell, _ := excelize.CoordinatesToCellName(1, rowIdx)
-		_ = f.SetSheetRow(s3, cell, &row)
-		rowIdx++
+		add("制品", a.ServiceName, a.Name, a.Version, a.SHA256)
 	}
 	if len(r.Snapshot.RollbackVersions) > 0 {
-		const sheet = "实际回滚版本"
-		_, _ = f.NewSheet(sheet)
-		header := []any{"目标版本", "版本编号", "清单摘要", "成功计划项编号", "服务名", "制品编号", "制品名称", "制品摘要"}
-		_ = f.SetSheetRow(sheet, "A1", &header)
-		row := 2
+		start("实际回滚版本", 32, 32, 70, 32, 32, 32, 32, 70)
+		add("目标版本", "版本编号", "清单摘要", "成功计划项编号", "服务名", "制品编号", "制品名称", "制品摘要")
 		for _, v := range r.Snapshot.RollbackVersions {
-			values := []any{v.Version, v.VersionID, v.ManifestDigest}
 			for _, id := range v.PlanItemIDs {
-				entry := append(slices.Clone(values), id)
-				_ = f.SetSheetRow(sheet, fmt.Sprintf("A%d", row), &entry)
-				row++
+				add(v.Version, v.VersionID, v.ManifestDigest, id)
 			}
 			for _, a := range v.Artifacts {
-				entry := append(slices.Clone(values), "", a.ServiceName, a.ArtifactID, a.Name, a.SHA256)
-				_ = f.SetSheetRow(sheet, fmt.Sprintf("A%d", row), &entry)
-				row++
+				add(v.Version, v.VersionID, v.ManifestDigest, "", a.ServiceName, a.ArtifactID, a.Name, a.SHA256)
 			}
 		}
-		_ = f.SetColWidth(sheet, "A", "H", 32)
-		_ = f.SetColWidth(sheet, "C", "C", 70)
-		_ = f.SetColWidth(sheet, "H", "H", 70)
 	}
-
-	var buf bytes.Buffer
-	if err := f.Write(&buf); err != nil {
+	if err == nil {
+		err = out.Flush()
+	}
+	if err != nil {
+		return nil, err
+	}
+	buf, err := f.WriteToBuffer()
+	if err != nil {
 		return nil, err
 	}
 	return buf.Bytes(), nil
