@@ -67,6 +67,18 @@ func TestMasterDataTreePostgres(t *testing.T) {
 	status(http.MethodPut, base+"/"+west.ID, map[string]any{"name": "华西", "parentId": ""}, http.StatusBadRequest)
 	status(http.MethodPut, base+"/none", map[string]any{"name": "x"}, http.StatusNotFound)
 
+	for _, op := range []struct{ event, method, path string }{
+		{"INSERT", http.MethodPost, base},
+		{"UPDATE", http.MethodPut, base + "/" + west.ID},
+	} {
+		resume := assettest.SkipWrite(t, h.EnvDB(), op.event, "config_master_data")
+		got, _ := assettest.JSON(t, h, op.method, op.path, map[string]any{"name": "未完成写入"})
+		resume()
+		if got != http.StatusInternalServerError {
+			t.Errorf("skipped %s: HTTP %d", op.event, got)
+		}
+	}
+
 	// 主机归到安全域，区域跟着走；改名后主机上看到新名称。
 	var host struct {
 		ID, RegionID, RegionName, SecurityZoneID, SecurityZoneName string

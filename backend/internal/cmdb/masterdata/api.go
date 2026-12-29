@@ -54,8 +54,8 @@ type MasterDataCreateRequest struct {
 func (a API) Register(m *http.ServeMux) {
 	const base = "/master-data"
 	a.Handle(m, http.MethodGet, base, perm.PermConfigItemRead, "查询基础数据（企业、区域、安全域）", a.list, nil, MasterDataList{})
-	a.Handle(m, http.MethodPost, base, perm.PermConfigMasterdataWrite, "新建基础数据", a.create, MasterDataCreateRequest{}, MasterDataItem{})
-	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermConfigMasterdataWrite, "修改基础数据", a.update, MasterDataInput{}, MasterDataItem{})
+	a.Handle(m, http.MethodPost, base, perm.PermConfigMasterdataWrite, "新建基础数据", a.save, MasterDataCreateRequest{}, MasterDataItem{})
+	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermConfigMasterdataWrite, "修改基础数据", a.save, MasterDataInput{}, MasterDataItem{})
 	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermConfigMasterdataWrite, "删除基础数据",
 		a.DeleteNamed(missing, "cmdb.master_data.delete", `DELETE FROM config_master_data WHERE id=$1 RETURNING name`, checkDelete), nil, nil)
 }
@@ -114,31 +114,58 @@ func taken(err error) error {
 	return err
 }
 
-func (a API) create(w http.ResponseWriter, r *http.Request) {
+func (a API) save(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
 		return
 	}
 	var in MasterDataCreateRequest
-	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
+	var body any = &in.MasterDataInput
+	item := MasterDataItem{ID: r.PathValue("id")}
+	action, status := "cmdb.master_data.update", http.StatusOK
+	create := r.Method == http.MethodPost
+	if create {
+		body, item.ID = &in, store.UID()
+		action, status = "cmdb.master_data.create", http.StatusCreated
+	}
+	if !httpx.DecodeLimit(w, r, body, envapi.MaxBodyBytes) {
 		return
 	}
-	item := MasterDataItem{ID: store.UID()}
+	ctx := r.Context()
 	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
 		if err := in.check(); err != nil {
 			return err
 		}
-		level, err := levelUnder(r.Context(), tx, strings.TrimSpace(in.ParentID))
-		if err != nil {
-			return err
+		var result sql.Result
+		var err error
+		if create {
+			parent := strings.TrimSpace(in.ParentID)
+			level, levelErr := levelUnder(ctx, tx, parent)
+			if levelErr != nil {
+				return levelErr
+			}
+			result, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(id,parent_id,level,name,code,description,updated_by)
+ VALUES($1,nullif($2,''),$3,$4,$5,$6,$7)`, item.ID, parent, level, in.Name, in.Code, in.Description, scope.Actor.ID)
+		} else {
+			result, err = tx.ExecContext(ctx, `UPDATE config_master_data SET name=$2,code=$3,description=$4,updated_by=$5,updated_at=now() WHERE id=$1`,
+				item.ID, in.Name, in.Code, in.Description, scope.Actor.ID)
 		}
-		if _, err = tx.ExecContext(r.Context(), `INSERT INTO config_master_data(id,parent_id,level,name,code,description,updated_by) VALUES($1,nullif($2,''),$3,$4,$5,$6,$7)`,
-			item.ID, strings.TrimSpace(in.ParentID), level, in.Name, in.Code, in.Description, scope.Actor.ID); err != nil {
+		if err != nil {
 			return taken(err)
 		}
-		return saved(r.Context(), tx, scope, &item, "cmdb.master_data.create")
+		// 更新不存在的记录仍返回 404。能读回旧值不能证明本次写入成功。
+		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, item.ID)); err != nil {
+			if create && errors.Is(err, sql.ErrNoRows) {
+				return errors.New("未能写入基础数据")
+			}
+			return err
+		}
+		if err := store.RequireOne(result, nil); err != nil {
+			return err
+		}
+		return scope.Audit(ctx, tx, action, item.ID, map[string]any{"name": item.Name, "level": item.Level})
 	}) {
-		httpx.WriteJSON(w, http.StatusCreated, item)
+		httpx.WriteJSON(w, status, item)
 	}
 }
 
@@ -160,38 +187,6 @@ func levelUnder(ctx context.Context, tx *sql.Tx, parent string) (string, error) 
 		return Zone, nil
 	}
 	return "", httpx.OneField("parentId", "安全域下面不能再建")
-}
-
-func (a API) update(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	var in MasterDataInput
-	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
-		return
-	}
-	item := MasterDataItem{ID: r.PathValue("id")}
-	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
-		if err := in.check(); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(r.Context(), `UPDATE config_master_data SET name=$2,code=$3,description=$4,updated_by=$5,updated_at=now() WHERE id=$1`,
-			item.ID, in.Name, in.Code, in.Description, scope.Actor.ID); err != nil {
-			return taken(err)
-		}
-		return saved(r.Context(), tx, scope, &item, "cmdb.master_data.update")
-	}) {
-		httpx.WriteJSON(w, http.StatusOK, item)
-	}
-}
-
-// saved 读回刚写的节点并记审计。节点不存在时返回 sql.ErrNoRows。
-func saved(ctx context.Context, tx *sql.Tx, scope envapi.Scope, item *MasterDataItem, action string) error {
-	if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, item.ID)); err != nil {
-		return err
-	}
-	return scope.Audit(ctx, tx, action, item.ID, map[string]any{"name": item.Name, "level": item.Level})
 }
 
 func checkDelete(ctx context.Context, tx *sql.Tx, _, id string, detail map[string]any) error {
