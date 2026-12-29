@@ -80,13 +80,8 @@ WITH ws AS (
 candidates AS MATERIALIZED (
 SELECT id,script_name,coalesce(script_desc,'') AS description,
  CASE WHEN script_name <> btrim(script_name, ws.chars) THEN '脚本名称含首尾空白，请前往脚本仓库规范名称后再选'
-      WHEN script_status = 'revoked' THEN '脚本已撤销，无法用于服务检查'
-      WHEN script_status <> 'approved' THEN '脚本尚未登记为可执行，请前往脚本仓库保存登记后再选'
-      WHEN coalesce(content,'')='' OR lower(sha256) <> encode(sha256(convert_to(content,'UTF8')),'hex')
-           THEN '脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选'
-      WHEN lower(coalesce(type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
-      ELSE '' END AS reason
-FROM ops_scripts CROSS JOIN ws
+      ELSE ` + registrationIssue + ` END AS reason
+FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true CROSS JOIN ws
 WHERE btrim(script_name,ws.chars)<>''
  AND ($1='' OR strpos(lower(script_name),lower($1))>0 OR strpos(lower(script_desc),lower($1))>0)
 )

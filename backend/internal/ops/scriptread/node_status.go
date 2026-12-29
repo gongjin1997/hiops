@@ -48,22 +48,28 @@ type registration struct {
 
 var errChanged = errors.New("脚本登记信息已变更")
 
+// 候选和节点确认共用同一条判断。只在数据库中核对正文，空串表示登记有效。
+const registrationIssue = `CASE
+ WHEN s.script_status <> 'approved' THEN '脚本已撤销，无法用于服务检查'
+ WHEN s.registry_revision NOT BETWEEN 1 AND coalesce(m.revision,1)
+      OR s.approved_at IS NOT NULL AND (NOT isfinite(s.approved_at) OR s.approved_at>now())
+      THEN '脚本登记版本或时间无效，请前往脚本仓库重新登记'
+ WHEN lower(coalesce(s.type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
+ WHEN coalesce(s.content,'') !~ '[^[:space:]]' OR lower(s.sha256) <> encode(sha256(convert_to(s.content,'UTF8')),'hex')
+      THEN '脚本内容与登记摘要不一致，请前往脚本仓库重新保存登记后再选'
+ ELSE '' END`
+
 func (q scriptQuery) registered(ctx context.Context, tx *sql.Tx) (registration, string, error) {
 	var s registration
 	var valid bool
-	var kind string
-	// Check the content in the scoped database. Only the selected digest
-	// leaves PostgreSQL, never script contents or an acknowledgement array.
-	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(coalesce(s.sha256,'')),s.registry_revision,coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,coalesce(s.type,'shell'),
-        coalesce(s.script_status='approved' AND s.content ~ '[^[:space:]]' AND lower(s.sha256)=encode(sha256(convert_to(s.content,'UTF8')),'hex')
-        AND (s.approved_at IS NULL OR isfinite(s.approved_at) AND s.approved_at<=now()),false)
-        FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true WHERE s.id=$1`,
-		q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
+	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(s.sha256),s.registry_revision,
+		coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,`+registrationIssue+`=''
+		FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true WHERE s.id=$1`,
+		q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &valid)
 	if err != nil {
 		return s, "", err
 	}
-	typ := agentproto.CanonicalScriptType(kind)
-	if !valid || s.revision < 1 || s.latest < s.revision || (typ != "shell" && typ != "python") {
+	if !valid {
 		return s, "", errChanged
 	}
 	stamp := store.TokenDigest(s.digest + "\x00" + strconv.FormatInt(s.revision, 10) + "\x00" + s.approved.Time.UTC().Format(time.RFC3339Nano))

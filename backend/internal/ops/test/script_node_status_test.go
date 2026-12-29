@@ -252,6 +252,44 @@ func TestScriptNodeCursorAndRevocationPostgres(t *testing.T) {
 	t.Log("evidence cursor bound to script environment query and user, script changed 409, inactive and removed users denied")
 }
 
+func TestScriptCandidateRegistrationPostgres(t *testing.T) {
+	f := newStatusFixture(t)
+	const list = "/api/v1/environments/main/ops/scripts/candidates?limit=1"
+	for _, tc := range []struct {
+		name, update string
+		valid        bool
+	}{
+		{"approved", "approved_at=NULL", true},
+		{"no_revision", "registry_revision=0", false},
+		{"ahead", "registry_revision=10", false},
+		{"future", "approved_at=now()+interval '1 day'", false},
+		{"infinite", "approved_at='infinity'", false},
+		{"spaces", "content='   ',sha256=encode(sha256('   '::bytea),'hex')", false},
+		{"no_type", "type=NULL", false},
+		{"padded_type", "type=' shell '", false},
+		{"registered", "type='Python3',registry_revision=9", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			statusSQL(t, f.db, `UPDATE ops_scripts SET type='shell',content='registry-demo',
+				sha256=encode(sha256('registry-demo'::bytea),'hex'),approved_at=now(),registry_revision=7`)
+			statusSQL(t, f.db, "UPDATE ops_scripts SET "+tc.update)
+			var page scriptread.ScriptCandidateListResponse
+			raw := statusRead(t, f.mux, nil, list, 200, "")
+			if err := json.Unmarshal([]byte(raw), &page); err != nil || len(page.Items) != 1 || page.Items[0].ID != "script-demo" {
+				t.Fatalf("candidate: %+v %v", page, err)
+			}
+			if item := page.Items[0]; item.Disabled == tc.valid || (item.DisabledReason == "") != tc.valid {
+				t.Errorf("candidate inconsistent with registration: %+v", item)
+			}
+			code := 409
+			if tc.valid {
+				code = 200
+			}
+			statusRead(t, f.mux, nil, statusPath+"?limit=1", code, "")
+		})
+	}
+}
+
 func TestScriptNodeInvalidRegistrationPostgres(t *testing.T) {
 	f := newStatusFixture(t)
 	for _, expr := range []string{"content='PRIVATE_MARK'", "script_status='revoked'", "type='unknown'", "registry_revision=0", "registry_revision=10"} {
