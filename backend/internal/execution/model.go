@@ -157,7 +157,7 @@ type RunPolicy struct {
 	MaxErrorCount         int `json:"maxErrorCount,omitempty" label:"内部错误次数上限" minimum:"0" maximum:"2147483647" desc:"默认 5 次后转人工处理"`     // default 5 before manual_intervention
 }
 
-func (p RunPolicy) checkFields(add func(string, string)) {
+func (p RunPolicy) CheckFields(add func(string, string)) {
 	checkLimit(add, "overallTimeoutSeconds", p.OverallTimeoutSeconds, maxPolicySeconds)
 	checkLimit(add, "maxErrorCount", p.MaxErrorCount, math.MaxInt32)
 }

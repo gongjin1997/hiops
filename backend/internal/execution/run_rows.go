@@ -21,9 +21,18 @@ const (
 )
 
 // policy_json 是非空 JSONB 对象。读取部分失败时不能用零值继续执行。
-func decodePolicy(raw []byte, dest any) error {
+func decodePolicy(raw []byte, dest interface{ CheckFields(func(string, string)) }) error {
+	// 每条记录都扫描到新的零值，空策略无需再反序列化。
+	if string(raw) == "{}" {
+		return nil
+	}
 	if len(raw) == 0 || raw[0] != '{' || json.Unmarshal(raw, dest) != nil {
 		return errors.New("执行策略格式有误")
+	}
+	invalid := false
+	dest.CheckFields(func(string, string) { invalid = true })
+	if invalid {
+		return errors.New("执行策略超出有效范围")
 	}
 	return nil
 }

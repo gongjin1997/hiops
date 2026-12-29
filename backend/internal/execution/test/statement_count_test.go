@@ -137,6 +137,11 @@ func TestRunReadScopeAndPolicyPostgres(t *testing.T) {
 		{"exec_runs", `{"maxErrorCount":"not-a-number"}`},
 		{"exec_steps", `{"batchSize":"not-a-number"}`},
 		{"exec_runs", "null"}, {"exec_steps", "null"},
+		{"exec_runs", `{"overallTimeoutSeconds":-1}`},
+		{"exec_runs", `{"maxErrorCount":-1}`},
+		{"exec_steps", `{"retryCount":2147483647}`},
+		{"exec_steps", `{"onFailure":"skip"}`},
+		{"exec_steps", `{"failureTolerancePercent":101}`},
 	} {
 		retrySQL(t, s, "UPDATE "+tc.table+" SET policy_json=$1", tc.policy)
 		if run, err := s.GetRunProgress(ctx, "main", "r"); err == nil || run.ID != "" {

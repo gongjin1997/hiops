@@ -41,10 +41,10 @@ func indexRunSteps(steps []Step) (map[string]*Step, error) {
 		byKey[key] = st
 	}
 	if !ordered {
-		if err := checkDAG(len(steps), func(i int) (string, []string) {
+		if fields := checkDAG(len(steps), func(i int) (string, []string) {
 			return steps[i].StepKey, steps[i].DependsOn
-		}); err != nil {
-			return nil, err
+		}); fields.Any() {
+			return nil, &fields
 		}
 	}
 	return byKey, nil

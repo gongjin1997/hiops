@@ -111,18 +111,18 @@ func (s *Service) notifyLoadedTargetsTx(ctx context.Context, tx *sql.Tx, run Run
 	return s.OnTargetsTerminal(ctx, tx, run, items)
 }
 
-func validateDAG(steps []StepSpec) error {
-	return checkDAG(len(steps), func(i int) (string, []string) {
-		return strings.TrimSpace(steps[i].Key), steps[i].DependsOn
+func (r *CreateRunRequest) graphFields() httpx.FieldErrors {
+	return checkDAG(len(r.Steps), func(i int) (string, []string) {
+		return strings.TrimSpace(r.Steps[i].Key), r.Steps[i].DependsOn
 	})
 }
 
 // 依赖和后继只记录步骤下标，保留输入顺序和错误字段位置。
-func checkDAG(n int, at func(int) (string, []string)) error {
+func checkDAG(n int, at func(int) (string, []string)) httpx.FieldErrors {
 	var fields httpx.FieldErrors
 	if n == 0 {
 		fields.Add("steps", "执行步骤不能为空")
-		return &fields
+		return fields
 	}
 	index := make(map[string]int, n)
 	for i := range n {
@@ -136,7 +136,7 @@ func checkDAG(n int, at func(int) (string, []string)) error {
 		}
 	}
 	if fields.Any() {
-		return &fields
+		return fields
 	}
 	pending := make([]int, n)
 	children := make([][]int, n)
@@ -168,7 +168,7 @@ func checkDAG(n int, at func(int) (string, []string)) error {
 		}
 	}
 	if fields.Any() {
-		return &fields
+		return fields
 	}
 	for i := 0; i < len(ready); i++ {
 		for _, child := range children[ready[i]] {
@@ -183,7 +183,7 @@ func checkDAG(n int, at func(int) (string, []string)) error {
 			fields.Add(fmt.Sprintf("steps[%d].dependsOn", i), "执行步骤依赖图存在环，请核对依赖")
 		}
 	}
-	return fields.Err()
+	return fields
 }
 
 func defaultJSON(raw json.RawMessage, fallback string) []byte {
@@ -222,15 +222,8 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		return Run{}, runRejection{errors.New("缺少环境标识 envId")}
 	}
 	if req.Kind == "" {
-		var fields httpx.FieldErrors
+		fields := req.graphFields()
 		fields.Add("kind", "缺少执行类型 kind")
-		if err := validateDAG(req.Steps); err != nil {
-			if dag, ok := httpx.AsFieldErrors(err); ok {
-				for _, f := range dag.List() {
-					fields.Add(f.Field, f.Message)
-				}
-			}
-		}
 		return Run{}, runRejection{&fields}
 	}
 	if req.ActorType == "" {
@@ -267,17 +260,16 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		}
 	}
 
-	if err := validateDAG(req.Steps); err != nil {
-		return Run{}, runRejection{err}
+	fields := req.graphFields()
+	if fields.Any() {
+		return Run{}, runRejection{&fields}
 	}
-
 	runID := store.UID()
 	// Validate every step and expand concrete targets before inserting anything.
 	prepared := make([]preparedStep, 0, len(req.Steps))
 	var lockKeys []TargetLockKey
 
-	var fields httpx.FieldErrors
-	req.Policy.checkFields(fields.Add)
+	req.Policy.CheckFields(fields.Add)
 	for index, st := range req.Steps {
 		field := func(name, msg string) { fields.Add(fmt.Sprintf("steps[%d].%s", index, name), msg) }
 		st.Key = strings.TrimSpace(st.Key)
