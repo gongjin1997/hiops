@@ -16,90 +16,46 @@ const (
 	MaxPageSize     = 200
 )
 
-// PageParams represents normalized offset/page query parameters per 方案 3.4:
-// ?q=&filter[field]=&page=&pageSize=
+// PageParams 保留校验过的单值条件，页码列表只用 page 和 pageSize。
 type PageParams struct {
-	Query    string
-	Filters  map[string]string
-	Page     int
-	PageSize int
+	Query          string
+	Values         url.Values
+	Page, PageSize int
 }
 
-// Offset returns the SQL OFFSET corresponding to Page and PageSize.
-func (p PageParams) Offset() int {
-	if p.Page <= 1 {
-		return 0
+func (p PageParams) Offset() int { return (p.Page - 1) * p.PageSize }
+
+func ReadPageParams(w http.ResponseWriter, r *http.Request, defaultSize int, fields ...string) (PageParams, bool) {
+	q, ok := ReadSingleQuery(w, r, append([]string{"page", "pageSize"}, fields...)...)
+	if !ok {
+		return PageParams{}, false
 	}
-	return (p.Page - 1) * p.PageSize
+	page, ok := pageValue(w, q, "page", 1, 100000)
+	if !ok {
+		return PageParams{}, false
+	}
+	size, ok := pageValue(w, q, "pageSize", defaultSize, MaxPageSize)
+	if !ok {
+		return PageParams{}, false
+	}
+	return PageParams{Page: page, PageSize: size, Query: strings.TrimSpace(q.Get("q")), Values: q}, true
 }
 
-// ReadPageParams parses and validates standard page/pageSize/q/filter[...] query parameters.
-// maxSize is clamped to MaxPageSize (200) if <= 0 or > MaxPageSize.
-func ReadPageParams(w http.ResponseWriter, r *http.Request, defaultSize, maxSize int) (PageParams, bool) {
-	if defaultSize <= 0 {
-		defaultSize = DefaultPageSize
+func pageValue(w http.ResponseWriter, q url.Values, key string, fallback, maximum int) (int, bool) {
+	raw := strings.TrimSpace(q.Get(key))
+	if raw == "" {
+		return fallback, true
 	}
-	if maxSize <= 0 || maxSize > MaxPageSize {
-		maxSize = MaxPageSize
-	}
-	if defaultSize > maxSize {
-		defaultSize = maxSize
-	}
-	q := r.URL.Query()
-	out := PageParams{
-		Query:    strings.TrimSpace(q.Get("q")),
-		Page:     1,
-		PageSize: defaultSize,
-		Filters:  map[string]string{},
-	}
-	if raw := strings.TrimSpace(q.Get("page")); raw != "" {
-		v, err := strconv.Atoi(raw)
-		if err != nil || v < 1 || v > 100000 {
-			FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "页码参数无效", map[string]any{"field": "page"})
-			return PageParams{}, false
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maximum {
+		name := "单页条数"
+		if key == "page" {
+			name = "页码"
 		}
-		out.Page = v
-	}
-	rawSize := strings.TrimSpace(q.Get("pageSize"))
-	if rawSize == "" {
-		rawSize = strings.TrimSpace(q.Get("limit"))
-	}
-	if rawSize != "" {
-		v, err := strconv.Atoi(rawSize)
-		if err != nil || v < 1 || v > maxSize {
-			FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "分页大小须在 1 至 "+strconv.Itoa(maxSize)+" 之间", map[string]any{"field": "pageSize", "max": maxSize})
-			return PageParams{}, false
-		}
-		out.PageSize = v
-	}
-	for key, vals := range q {
-		if strings.HasPrefix(key, "filter[") && strings.HasSuffix(key, "]") && len(vals) > 0 {
-			field := strings.TrimSpace(key[len("filter[") : len(key)-1])
-			if field != "" {
-				out.Filters[field] = strings.TrimSpace(vals[0])
-			}
-		}
-	}
-	return out, true
-}
-
-// cursorLimit 只读 limit。pageSize 属于按页码翻页的列表。
-func cursorLimit(w http.ResponseWriter, raw string, defaultLimit, maxLimit int) (int, bool) {
-	if maxLimit <= 0 || maxLimit > MaxPageSize {
-		maxLimit = MaxPageSize
-	}
-	if raw = strings.TrimSpace(raw); raw == "" {
-		if defaultLimit <= 0 {
-			defaultLimit = DefaultPageSize
-		}
-		return min(defaultLimit, maxLimit), true
-	}
-	v, err := strconv.Atoi(raw)
-	if err != nil || v < 1 || v > maxLimit {
-		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "单页条数须在 1 至 "+strconv.Itoa(maxLimit)+" 之间", map[string]any{"field": "limit", "max": maxLimit})
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, name+"须在 1 至 "+strconv.Itoa(maximum)+" 之间", map[string]any{"field": key, "max": maximum})
 		return 0, false
 	}
-	return v, true
+	return n, true
 }
 
 // ReadSingleQuery 只接受接口声明的单值条件，解析失败时不能把原本有筛选的请求变成全量查询。
@@ -133,7 +89,7 @@ func ReadSingleQuery(w http.ResponseWriter, r *http.Request, keys ...string) (ur
 type CursorParams struct {
 	Query, Cursor string
 	Limit         int
-	Filters       map[string]string
+	Values        url.Values
 }
 
 // ReadCandidateParams 读取可搜索的候选列表，保留业务筛选项原值。
@@ -147,7 +103,7 @@ func ReadCursorParams(w http.ResponseWriter, r *http.Request, key string, defaul
 	if !ok {
 		return CursorParams{}, false
 	}
-	limit, ok := cursorLimit(w, values.Get("limit"), defaultLimit, maxLimit)
+	limit, ok := pageValue(w, values, "limit", defaultLimit, maxLimit)
 	if !ok {
 		return CursorParams{}, false
 	}
@@ -156,16 +112,7 @@ func ReadCursorParams(w http.ResponseWriter, r *http.Request, key string, defaul
 		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "游标无效", map[string]any{"field": key})
 		return CursorParams{}, false
 	}
-	out := CursorParams{Query: strings.TrimSpace(values.Get("q")), Limit: limit, Cursor: token}
-	for _, k := range filters {
-		if k != "q" && values.Has(k) {
-			if out.Filters == nil {
-				out.Filters = make(map[string]string)
-			}
-			out.Filters[k] = values.Get(k)
-		}
-	}
-	return out, true
+	return CursorParams{Query: strings.TrimSpace(values.Get("q")), Limit: limit, Cursor: token, Values: values}, true
 }
 
 // EncodeCursor serializes an arbitrary structured cursor payload into an opaque URL-safe token.

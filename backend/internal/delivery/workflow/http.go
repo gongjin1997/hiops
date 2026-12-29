@@ -183,7 +183,7 @@ func readDeliveryList(w http.ResponseWriter, r *http.Request, actor httpx.Actor,
 	if !ok {
 		return deliveryList{}, false
 	}
-	field := func(name string) string { return strings.TrimSpace(p.Filters[name]) }
+	field := func(name string) string { return strings.TrimSpace(p.Values.Get(name)) }
 	q := deliveryList{route: route, subject: actor.SubjectType, actor: actor.ID, env: r.PathValue("environment"),
 		search: p.Query, product: field("product"), version: field("version"), scenario: field("scenario"), status: field("status"), limit: p.Limit}
 	if route == platformLedgerPath {

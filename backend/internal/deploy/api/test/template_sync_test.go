@@ -230,6 +230,11 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 
 func TestReadyTemplatePagesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
+	for _, resource := range []string{"templates", "run-groups"} {
+		for _, q := range []string{"limit=10", "q=x&q=y", "pageSize=20&pageSize=30", "q=%zz"} {
+			h.API("GET", "/api/v1/environments/"+h.EnvID+"/deploy/"+resource+"?"+q, nil, 400, nil)
+		}
+	}
 	// One timestamp for every version exercises the id tiebreaker across pages.
 	_, err := h.DB.ExecContext(t.Context(), `
   INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,created_at,status)

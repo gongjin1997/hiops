@@ -90,7 +90,7 @@ func readStackFilter(w http.ResponseWriter, r *http.Request) (stackFilter, bool)
 	if !ok {
 		return stackFilter{}, false
 	}
-	f := stackFilter{needle: strings.ToLower(pg.Query), limit: pg.Limit, kind: pg.Filters["kind"], status: pg.Filters["status"]}
+	f := stackFilter{needle: strings.ToLower(pg.Query), limit: pg.Limit, kind: pg.Values.Get("kind"), status: pg.Values.Get("status")}
 	if pg.Cursor != "" {
 		var err error
 		f.before, err = strconv.ParseInt(pg.Cursor, 10, 64)

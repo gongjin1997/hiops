@@ -41,6 +41,9 @@ func TestSchedulePagesPostgres(t *testing.T) {
 		}
 		return p
 	}
+	for _, q := range []string{"page=1&page=2", "q=t&q=ignored", "q=%zz", "limit=1", "before=other"} {
+		f.request("invalid list", "GET", base+"?"+q, nil, 400)
+	}
 	first := read("pageSize=3")
 	if first.Total != 307 || len(first.Items) != 3 || first.Items[0].ID != "sch-307" {
 		t.Fatalf("first: %+v", first)

@@ -242,7 +242,9 @@ func TestProcessesPostgres(t *testing.T) {
 		t.Fatal("不能裁掉同一进程的其他主机")
 	}
 	page("filter[hostId]="+a+"&filter[state]=missing", 1, 1)
-	s.API(http.MethodGet, base+"?filter[state]=wrong", nil, http.StatusBadRequest, nil)
+	for _, q := range []string{"filter[state]=wrong", "filter[state]=running&filter[state]=missing", "filter[hostId]=%zz", "filter[missing]=wrong", "limit=5"} {
+		s.API(http.MethodGet, base+"?"+q, nil, http.StatusBadRequest, nil)
+	}
 	assettest.CheckSelection(t, s.ClusterHarness, base, java.ID, java.Name)
 	status, book := assettest.Raw(t, s.ClusterHarness, http.MethodPost, base+"/export?filter[state]=running&page=3&pageSize=1", []byte("{}"), nil)
 	if status != 200 {

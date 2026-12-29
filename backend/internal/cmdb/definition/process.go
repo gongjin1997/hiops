@@ -79,12 +79,12 @@ type processQuery struct {
 }
 
 func processFilters(w http.ResponseWriter, r *http.Request) (processQuery, bool) {
-	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "filter[hostId]", "filter[state]")
 	if !ok {
 		return processQuery{}, false
 	}
-	f := processQuery{text: page.Query, host: page.Filters["hostId"], state: page.Filters["state"], size: page.PageSize, offset: page.Offset()}
-	if strings.ContainsRune(f.text+f.host, 0) || !slices.Contains([]string{"", "running", "missing", "unknown"}, f.state) {
+	f := processQuery{text: page.Query, host: strings.TrimSpace(page.Values.Get("filter[hostId]")), state: strings.TrimSpace(page.Values.Get("filter[state]")), size: page.PageSize, offset: page.Offset()}
+	if !slices.Contains([]string{"", "running", "missing", "unknown"}, f.state) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "进程筛选条件无效", nil)
 		return processQuery{}, false
 	}

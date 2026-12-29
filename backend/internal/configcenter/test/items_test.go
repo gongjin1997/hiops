@@ -79,6 +79,9 @@ func (c center) audits(action string) (n int) {
 
 func TestItemsPagePastTwoHundredPostgres(t *testing.T) {
 	c := newCenter(t)
+	for _, q := range []string{"labelId=default&labelId=other", "sensitive=true&sensitive=false", "q=%zz", "limit=9", "filter[labelId]=default"} {
+		c.status(http.MethodGet, "/items?"+q, nil, http.StatusBadRequest)
+	}
 	label := c.label("支付")
 	if _, err := c.h.EnvDB().Exec(`INSERT INTO config_items(id,label_id,key,value) SELECT 'n'||g,CASE WHEN g%2=0 THEN $1 END,'KEY_'||lpad(g::text,4,'0'),'v'||g FROM generate_series(1,450) g`, label.ID); err != nil {
 		t.Fatal(err)

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"hiops/internal/iam/perm"
 	"net/http"
-	"strings"
 	"time"
 
 	"hiops/internal/httpx"
@@ -33,11 +32,11 @@ func (s *Service) listSchedules(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	p, ok := httpx.ReadPageParams(w, r, 20, 200)
+	p, ok := httpx.ReadPageParams(w, r, 20, "q")
 	if !ok {
 		return
 	}
-	if len(p.Query) > 512 || strings.IndexByte(p.Query, 0) >= 0 {
+	if len(p.Query) > 512 {
 		httpx.Fail(w, http.StatusBadRequest, "搜索内容无效")
 		return
 	}

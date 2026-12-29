@@ -363,7 +363,7 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	category, key, svc := strings.TrimSpace(pg.Filters["category"]), strings.TrimSpace(pg.Filters["key"]), strings.TrimSpace(pg.Filters["serviceName"])
+	category, key, svc := strings.TrimSpace(pg.Values.Get("category")), strings.TrimSpace(pg.Values.Get("key")), strings.TrimSpace(pg.Values.Get("serviceName"))
 	type histCursor struct {
 		At    time.Time `json:"at"`
 		ID    string    `json:"id"`

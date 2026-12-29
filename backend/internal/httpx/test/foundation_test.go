@@ -70,20 +70,20 @@ func TestPaginationAndCursorParsing(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/v1/items?q=prod&page=3&pageSize=50&filter[status]=active&filter[env]=main", nil)
 	rec := httptest.NewRecorder()
-	p, ok := httpx.ReadPageParams(rec, req, 20, 200)
+	p, ok := httpx.ReadPageParams(rec, req, 20, "q", "filter[status]", "filter[env]")
 	if !ok {
 		t.Fatalf("expected valid page params, got %d %s", rec.Code, rec.Body.String())
 	}
 	if p.Query != "prod" || p.Page != 3 || p.PageSize != 50 || p.Offset() != 100 {
 		t.Fatalf("unexpected page params: %+v", p)
 	}
-	if p.Filters["status"] != "active" || p.Filters["env"] != "main" {
-		t.Fatalf("unexpected filters: %+v", p.Filters)
+	if p.Values.Get("filter[status]") != "active" || p.Values.Get("filter[env]") != "main" {
+		t.Fatalf("unexpected filters: %+v", p.Values)
 	}
 
 	badRec := httptest.NewRecorder()
 	badReq := httptest.NewRequest("GET", "/api/v1/items?pageSize=201", nil)
-	if _, ok := httpx.ReadPageParams(badRec, badReq, 20, 200); ok || badRec.Code != http.StatusBadRequest {
+	if _, ok := httpx.ReadPageParams(badRec, badReq, 20); ok || badRec.Code != http.StatusBadRequest {
 		t.Fatalf("expected pageSize=201 rejected with 400, got ok=%v code=%d", ok, badRec.Code)
 	}
 
@@ -256,7 +256,7 @@ func TestCandidateParams(t *testing.T) {
 	}
 	rec = httptest.NewRecorder()
 	p, ok = httpx.ReadCandidateParams(rec, httptest.NewRequest("GET", "/items?product=+P+", nil), 50, "product")
-	if !ok || p.Limit != 50 || p.Filters["product"] != " P " {
+	if !ok || p.Limit != 50 || p.Values.Get("product") != " P " {
 		t.Fatalf("业务筛选项或默认条数错误 %+v", p)
 	}
 	rec = httptest.NewRecorder()
@@ -270,6 +270,15 @@ func TestHistoryQueryRejectsAmbiguousPaging(t *testing.T) {
 		rec := httptest.NewRecorder()
 		if _, ok := httpx.ReadCursorParams(rec, httptest.NewRequest("GET", "/history?"+query, nil), "before", 20, 100); ok || rec.Code != http.StatusBadRequest {
 			t.Errorf("accepted history query %s", query)
+		}
+	}
+}
+
+func TestNumberedPageQuery(t *testing.T) {
+	for _, q := range []string{"limit=3", "pageSize=3&limit=4", "cursor=after", "before=older", "page=1&page=2", "pageSize=1&pageSize=1", "q=ok&q=other", "q=%zz", "q=%ff", "q=%00", "unknown=v", "filter[unused]=x"} {
+		rec := httptest.NewRecorder()
+		if _, ok := httpx.ReadPageParams(rec, httptest.NewRequest("GET", "/items?"+q, nil), 20, "q"); ok || rec.Code != 400 {
+			t.Errorf("accepted query %s", q)
 		}
 	}
 }

@@ -70,7 +70,7 @@ func (s *Service) writeVersionPage(w http.ResponseWriter, r *http.Request, actor
 	if !ok {
 		return
 	}
-	q := versionQuery{env: r.PathValue("environment"), actor: actor.ID, product: strings.TrimSpace(pg.Filters["product"]),
+	q := versionQuery{env: r.PathValue("environment"), actor: actor.ID, product: strings.TrimSpace(pg.Values.Get("product")),
 		text: pg.Query, candidates: candidates, limit: pg.Limit}
 	// Bind the seek position to this view. It never grants access to inventory.
 	q.scope = strings.Join([]string{r.URL.Path, actor.SubjectType, q.actor, q.env, q.product, q.text}, "\x00")

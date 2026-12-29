@@ -68,7 +68,7 @@ func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	filter := revisionFilter{Environment: r.PathValue("environment"), Actor: a.ID, Search: p.Query, Template: p.Filters["template"], Deploy: p.Filters["deploy"] == "1"}
+	filter := revisionFilter{Environment: r.PathValue("environment"), Actor: a.ID, Search: p.Query, Template: p.Values.Get("template"), Deploy: p.Values.Get("deploy") == "1"}
 	if len(filter.Search) > 512 {
 		invalid("q")
 		return
@@ -77,7 +77,7 @@ func (s *Service) revisionOptions(w http.ResponseWriter, r *http.Request) {
 		invalid("template")
 		return
 	}
-	if p.Filters["deploy"] != "" && !filter.Deploy {
+	if p.Values.Get("deploy") != "" && !filter.Deploy {
 		invalid("deploy")
 		return
 	}

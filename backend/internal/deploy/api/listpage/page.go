@@ -3,8 +3,6 @@ package listpage
 
 import (
 	"net/http"
-	"strings"
-	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
@@ -40,12 +38,8 @@ func Operation(search string) openapi.OperationOverride {
 
 // Read parses the query string, or answers the request with an error.
 func Read(w http.ResponseWriter, r *http.Request) (Page, bool) {
-	pg, ok := httpx.ReadPageParams(w, r, 100, httpx.MaxPageSize)
+	pg, ok := httpx.ReadPageParams(w, r, 100, "q")
 	if !ok {
-		return Page{}, false
-	}
-	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "搜索内容无效", map[string]any{"field": "q"})
 		return Page{}, false
 	}
 	return Page{Metadata: Metadata{Page: pg.Page, PageSize: pg.PageSize}, Query: pg.Query}, true
