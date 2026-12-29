@@ -16,17 +16,11 @@ const (
 
 func init() {
 	const canonicalPath = "/environments/{environment}/incidents/{incident}/actions"
-	schemas := map[string]any{}
-	openapi.ReflectSchema(IncidentActionRequest{}, schemas)
-	openapi.ReflectSchema(IncidentActionView{}, schemas)
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "observe_incident_actions_v1",
-		Schemas: schemas,
+		Name: "observe_incident_actions_v1",
 		Operations: map[string]openapi.OperationOverride{
 			"POST " + canonicalPath: {
-				RequestSchema:  "IncidentActionRequest",
-				ResponseSchema: "IncidentActionView",
-				Description:    "对当前环境的告警执行确认接手（ack，open → acknowledged）或关闭（close，open/acknowledged → closed），按 revision 乐观锁防并发覆盖，并在同一事务写入告警历史与审计记录。",
+				Description: "对当前环境的告警执行确认接手（ack，open → acknowledged）或关闭（close，open/acknowledged → closed），按 revision 乐观锁防并发覆盖，并在同一事务写入告警历史与审计记录。",
 			},
 		},
 	})
