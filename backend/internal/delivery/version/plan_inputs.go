@@ -44,11 +44,12 @@ type PrecheckVersion struct {
 	Product     string
 	Connections []ConnectionSpec
 	Defaults    []ParamDefinition
+	Containers  []string
 }
 
-// PrecheckInputsTx reads just the declared connections and nonempty
-// defaults in one query. It never loads script bodies or artifacts.
-func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string) (PrecheckVersion, error) {
+// Read referenced connections, defaults and in-scope container names in
+// one query. Never load script bodies, artifacts or manifest contents.
+func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string, scope []string) (PrecheckVersion, error) {
 	if !validVersionID(id) {
 		return PrecheckVersion{}, sql.ErrNoRows
 	}
@@ -57,8 +58,11 @@ func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string) (PrecheckVersi
 	err := tx.QueryRowContext(ctx, `SELECT product,coalesce(connections,'[]'::jsonb),
  coalesce((SELECT jsonb_agg(jsonb_build_object('scope',p.scope,'service',p.service_name,
   'key',p.param_key,'defaultValue',p.default_value))
- FROM delivery_version_params p WHERE p.version_id=v.id AND p.default_value<>''),'[]'::jsonb)
- FROM delivery_product_versions v WHERE id=$1 AND `+readyVersion, id).Scan(&v.Product, &connections, &defaults)
+ FROM delivery_version_params p WHERE p.version_id=v.id AND p.default_value<>''),'[]'::jsonb),
+ ARRAY(SELECT s.service_name FROM delivery_version_services s WHERE s.version_id=v.id
+  AND s.deploy_mode<>'none' AND (s.deploy_mode='container' OR s.container_manifest<>'')
+  AND (coalesce(cardinality($2::text[]),0)=0 OR s.service_name=ANY($2)))
+ FROM delivery_product_versions v WHERE id=$1 AND `+readyVersion, id, pq.Array(scope)).Scan(&v.Product, &connections, &defaults, pq.Array(&v.Containers))
 	if err != nil {
 		return PrecheckVersion{}, err
 	}

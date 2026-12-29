@@ -2,15 +2,12 @@ package site
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -310,19 +307,6 @@ FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY 
 		return nil, nil, err
 	}
 	return out, redacted, nil
-}
-
-func computeParamDigest(vals map[string]string) string {
-	keys := make([]string, 0, len(vals))
-	for k := range vals {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	h := sha256.New()
-	for _, k := range keys {
-		_, _ = h.Write([]byte(k + "=" + vals[k] + "\n"))
-	}
-	return hex.EncodeToString(h.Sum(nil))
 }
 
 // LoadPlainParamValuesTx reads values for planning and prechecks only.

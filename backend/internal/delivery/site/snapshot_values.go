@@ -2,8 +2,10 @@ package site
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -12,6 +14,17 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/keyring"
 )
+
+// 参数的作用域和值都允许包含业务文本。使用快照自身的 JSON，
+// 不再拼接等号和换行符，也不用在封存和读取时再次对键排序。
+func parameterDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+func computeParamDigest(values map[string]string) string {
+	raw, _ := json.Marshal(values)
+	return parameterDigest(raw)
+}
 
 const sealedSnapshotPrefix = "sealed:"
 
@@ -35,7 +48,7 @@ func SealSnapshotValues(credKey, id string, plain map[string]string) (string, st
 	if err != nil {
 		return "", "", errors.New("无法加密参数快照")
 	}
-	return sealedSnapshotPrefix + base64.StdEncoding.EncodeToString(sealed), computeParamDigest(plain), nil
+	return sealedSnapshotPrefix + base64.StdEncoding.EncodeToString(sealed), parameterDigest(raw), nil
 }
 
 // OpenSnapshotValues is shared by dispatch, retries, checks and previews.
@@ -54,7 +67,8 @@ func OpenSnapshotValues(credKey, id, encoded, digest string) (map[string]string,
 		return nil, errors.New("无法解密参数快照")
 	}
 	var values map[string]string
-	if json.Unmarshal([]byte(raw), &values) != nil || values == nil || computeParamDigest(values) != digest {
+	payload := []byte(raw)
+	if parameterDigest(payload) != digest || json.Unmarshal(payload, &values) != nil || values == nil {
 		return nil, errors.New("参数快照内容无效或与摘要不符")
 	}
 	return values, nil

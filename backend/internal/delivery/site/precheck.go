@@ -109,7 +109,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host,
 	// plus verify platform-controlled K8s cluster integration when container services are present (P5-19).
-	if in.hasContainers {
+	if len(plan.containers) > 0 {
 		cluster, ok, kerr := in.cluster, in.configured, in.clusterErr
 		if kerr != nil {
 			addItem("k8s_cluster", "", "", "Kubernetes 集群集成检查", PrecheckFailed, "读取 Kubernetes 集群配置失败: "+kerr.Error(), nil)
@@ -122,27 +122,24 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 
 		// P5-20 #4: Every container service MUST have an active environment manifest revision (non-waivable).
-		for _, sv := range in.services {
-			if !containerService(sv) {
-				continue
-			}
-			check := in.manifests[sv.Name]
+		for _, name := range plan.containers {
+			check := in.manifests[name]
 			activeRev, pendingCnt := check.active, check.pending
 			// D-12: a pending proposal is a warning while an adopted revision exists.
 			if activeRev == 0 {
-				msg := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", sv.Name)
+				msg := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", name)
 				if pendingCnt > 0 {
 					msg += fmt.Sprintf("，请先在配置文件中采用 %d 条待确认提议中的一条", pendingCnt)
 				}
-				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckFailed, msg,
+				addItem("k8s_manifest", "", name, "容器清单修订检查", PrecheckFailed, msg,
 					map[string]any{"pendingCount": pendingCnt})
 			} else if pendingCnt > 0 {
-				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckWarning,
-					fmt.Sprintf("容器服务 %s 已采用容器清单修订 R%d，另有 %d 条待确认的修订提议，部署仍按已采用的修订", sv.Name, activeRev, pendingCnt),
+				addItem("k8s_manifest", "", name, "容器清单修订检查", PrecheckWarning,
+					fmt.Sprintf("容器服务 %s 已采用容器清单修订 R%d，另有 %d 条待确认的修订提议，部署仍按已采用的修订", name, activeRev, pendingCnt),
 					map[string]any{"activeRevision": activeRev, "pendingCount": pendingCnt})
 			} else {
-				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckPassed,
-					fmt.Sprintf("容器服务 %s 已采用容器清单修订 R%d", sv.Name, activeRev),
+				addItem("k8s_manifest", "", name, "容器清单修订检查", PrecheckPassed,
+					fmt.Sprintf("容器服务 %s 已采用容器清单修订 R%d", name, activeRev),
 					map[string]any{"activeRevision": activeRev})
 			}
 		}

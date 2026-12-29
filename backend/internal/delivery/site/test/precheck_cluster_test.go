@@ -38,9 +38,9 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		"credentials": map[string]any{"bearerToken": "fixture"},
 	}, http.StatusOK, nil)
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256)
- VALUES('v','shop','1','ready',repeat('a',64));
+ VALUES('v','shop','1','ready',repeat('a',64)),('v2','another','1','ready',repeat('b',64));
  INSERT INTO delivery_version_services(id,version_id,service_name,deploy_mode,container_manifest)
- VALUES('web-1','v','web','container','web.yaml');
+ VALUES('web-1','v','web','container','web.yaml'),('other-1','v2','unrelated','container','other.yaml');
  INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
  VALUES('f','v','web','container_manifest','web.yaml',encode(sha256('kind: ConfigMap'::bytea),'hex'),'kind: ConfigMap')`); err != nil {
 		t.Fatal(err)
@@ -120,4 +120,28 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 		return err
 	}, 1, 1)
 	check(nil, 2, 0)
+	if _, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "unrelated", content, "not in v", "actor"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"}); !ok || len(issues) > 0 {
+		t.Errorf("unrelated manifest invalidated container precheck: %v", issues)
+	}
+	// 集群连接按当前环境编号读取。另一个环境的变动不应让本次预检失效。
+	other := "env:" + h.EnvID
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES ($1,'another')`, other); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES ($1,'k8s_cluster',true,'{}')`, other); err != nil {
+		t.Fatal(err)
+	}
+	if ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"}); !ok || len(issues) > 0 {
+		t.Errorf("another environment changed local precheck: %v", issues)
+	}
+	// 容器项目必须能读到修订。查询失败时不能沿用上一次通过的结果。
+	if _, err := h.DB.ExecContext(ctx, `ALTER TABLE delivery_k8s_manifest_revisions RENAME TO failed_manifest_read`); err != nil {
+		t.Fatal(err)
+	}
+	if ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, "v", []string{"web"}); ok || len(issues) != 1 || issues[0].Code != "PRECHECK_DIGEST_ERROR" {
+		t.Errorf("manifest read error admitted: ok=%t issues=%v", ok, issues)
+	}
 }

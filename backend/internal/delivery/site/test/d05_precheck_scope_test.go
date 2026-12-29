@@ -138,6 +138,11 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		h.API(http.MethodPost, api+"certificates", map[string]any{"name": "tls-" + service, "serviceName": service, "subject": "CN=sample.invalid", "expiresAt": time.Now().UTC().Add(age)}, http.StatusCreated, &cert)
 		return cert
 	}
+	// 只安装主机服务的项目不使用集群或其他服务的清单。
+	if _, err := h.DB.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,enabled,config) VALUES ($1,'k8s_cluster',true,'{}')`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	checkStale(false, "host-only project, cluster configured")
 	saveCert(other, -time.Hour)
 	checkStale(false, "unrelated service certificate")
 	cert := saveCert("cfg-core", 30*24*time.Hour+12*time.Hour)

@@ -1,6 +1,9 @@
 package site_test
 
 import (
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -17,6 +20,15 @@ func TestSnapshotValues(t *testing.T) {
 		encoded, digest, err := site.SealSnapshotValues(key, "run-a", want)
 		if err != nil || digest == "" || !strings.HasPrefix(encoded, "sealed:") {
 			t.Fatal("missing frozen values or digest", err)
+		}
+		// 快照按交付任务读取的 JSON 内容记录，空集合与多行字符串都要保留。
+		expected := want
+		if expected == nil {
+			expected = map[string]string{}
+		}
+		raw, err := json.Marshal(expected)
+		if err != nil || digest != fmt.Sprintf("%x", sha256.Sum256(raw)) {
+			t.Error("snapshot digest must identify the stored JSON")
 		}
 		got, err := site.OpenSnapshotValues(key, "run-a", encoded, digest)
 		if err != nil || got == nil || !maps.Equal(got, want) {

@@ -1666,9 +1666,13 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	h.Server.Sites.CredentialKey = strings.Repeat("ff", 32)
 	reject("params_unavailable", pv[0], pv[1])
 	h.Server.Sites.CredentialKey = key
+	// 这次回滚只含主机服务。容器清单不参与门禁，证书状态属于本次预检输入。
 	update(`ALTER TABLE delivery_k8s_manifest_revisions RENAME TO b12_missing_revisions`)
-	reject("PRECHECK_DIGEST_ERROR", pv[0], pv[1])
+	checkStartGate(t, h, plan.ProjectID, true)
 	update(`ALTER TABLE b12_missing_revisions RENAME TO delivery_k8s_manifest_revisions`)
+	update(`ALTER TABLE delivery_site_certificates RENAME TO b12_missing_certificates`)
+	reject("PRECHECK_DIGEST_ERROR", pv[0], pv[1])
+	update(`ALTER TABLE b12_missing_certificates RENAME TO delivery_site_certificates`)
 	update(`ALTER TABLE delivery_precheck_runs RENAME TO b12_broken_prechecks`)
 	reject("PRECHECK_ERROR", pv[0], pv[1])
 	update(`ALTER TABLE b12_broken_prechecks RENAME TO delivery_precheck_runs`)
