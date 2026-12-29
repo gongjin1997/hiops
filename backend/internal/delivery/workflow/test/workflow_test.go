@@ -808,7 +808,10 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 	}
 
 	// 1. Forward ordering: strict M1 -> M2 -> M3, respecting intra-tier dependsOn.
-	fwd := workflow.OrderServicesByTierAndDAG(services, false)
+	fwd, err := version.OrderServices(services, false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var fwdNames []string
 	for _, s := range fwd {
 		fwdNames = append(fwdNames, s.Name)
@@ -819,7 +822,10 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 	}
 
 	// 2. Rollback ordering: strict M3 -> M2 -> M1, reversed intra-tier dependsOn.
-	rev := workflow.OrderServicesByTierAndDAG(services, true)
+	rev, err := version.OrderServices(services, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var revNames []string
 	for _, s := range rev {
 		revNames = append(revNames, s.Name)
@@ -1379,7 +1385,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 	envID := h.EnvID
 
 	// 1. HTTP product-version import rejects later-tier dependencies & cycles naming services.
-	writeBadManifest := func(relDir, servicesJSON string) string {
+	writeManifest := func(relDir, servicesJSON string) string {
 		dir := filepath.Join(h.KitRoot, filepath.FromSlash(relDir))
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -1403,7 +1409,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{"d4-bad-m1-m3", `[{"name":"db","tier":"M1","dependsOn":["api"],"deployMode":"none"},{"name":"api","tier":"M3","deployMode":"none"}]`, "db", "api"},
 		{"d4-bad-cycle", `[{"name":"svc-x","tier":"M3","dependsOn":["svc-y"],"deployMode":"none"},{"name":"svc-y","tier":"M3","dependsOn":["svc-x"],"deployMode":"none"}]`, "svc-x", "svc-y"},
 	} {
-		rel := writeBadManifest(tc.dir, tc.services)
+		rel := writeManifest(tc.dir, tc.services)
 		resp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
@@ -1412,9 +1418,9 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		}
 	}
 
-	// 2. Real PostgreSQL + execution kernel runs driven by OrderServicesByTierAndDAG + BuildMergedStepDAGDeps.
+	// 2. Real PostgreSQL + execution kernel runs driven by version.OrderServices + BuildMergedStepDAGDeps.
 	services := []version.ServiceSpec{
-		{Name: "m3-dep", Tier: "M3", DependsOn: []string{"m3-core"}},
+		{Name: "m3-dep", Tier: "M3", DependsOn: []string{" m3-core "}},
 		{Name: "m3-core", Tier: "M3", DependsOn: []string{"m2-auth"}},
 		{Name: "m3-indep", Tier: "M3"},
 		{Name: "m2-token", Tier: "M2", DependsOn: []string{"m2-auth"}},
@@ -1423,13 +1429,34 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{Name: "m1-db", Tier: "M1"},
 	}
 
+	for i := range services {
+		services[i].DeployMode = "none"
+	}
+	raw, err := json.Marshal(services)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := writeManifest("d4-names", string(raw))
+	data, err := os.ReadFile(filepath.Join(h.KitRoot, path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _, _, err := version.ParseAndValidateManifestV2(data, nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	services = m.Services
+
 	runScenario := func(projID string, reverse bool, failSvcs map[string]bool) (*d4RecordingExecutor, map[string]string, map[string]string) {
 		t.Helper()
 		probe := &d4RecordingExecutor{failSvcs: failSvcs, waves: map[string]int{}}
 		execSvc := h.Server.Execution
 		execSvc.Registry.MustRegister(probe)
 
-		ordered := workflow.OrderServicesByTierAndDAG(services, reverse)
+		ordered, err := version.OrderServices(services, reverse)
+		if err != nil {
+			t.Fatal(err)
+		}
 		items := make([]workflow.PlanItem, 0, len(ordered))
 		for i, sv := range ordered {
 			items = append(items, workflow.PlanItem{

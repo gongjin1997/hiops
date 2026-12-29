@@ -225,7 +225,10 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		candidateServices = targetPV.Services
 	}
 
-	orderedServices := OrderServicesByTierAndDAG(candidateServices, proj.Scenario == ScenarioRollback)
+	orderedServices, err := version.OrderServices(candidateServices, proj.Scenario == ScenarioRollback)
+	if err != nil {
+		return nil, targetPV, err
+	}
 	digests := versionDigests{}
 	target := digests.of(targetPV)
 	// 只计算会影响升级的服务差异，所有实例和来源版本复用目标摘要。
@@ -640,112 +643,7 @@ func (d versionDigests) of(pv version.ProductVersion) map[string]version.Service
 	return d[pv.ID]
 }
 
-// OrderServicesByTierAndDAG implements Decision D4 (P5-20):
-// - Tier is always the outer barrier: M1 -> M2 -> M3 (or M3 -> M2 -> M1 when reverse=true for rollback).
-// - Service dependsOn orders ONLY within the same tier (reversed during rollback so dependents roll back first).
-func OrderServicesByTierAndDAG(services []version.ServiceSpec, reverse bool) []version.ServiceSpec {
-	if len(services) <= 1 {
-		return append([]version.ServiceSpec(nil), services...)
-	}
-	buckets := map[string][]version.ServiceSpec{
-		"M1": {},
-		"M2": {},
-		"M3": {},
-	}
-	for _, s := range services {
-		t := normalizeTier(s.Tier)
-		buckets[t] = append(buckets[t], s)
-	}
-	tierOrder := []string{"M1", "M2", "M3"}
-	if reverse {
-		tierOrder = []string{"M3", "M2", "M1"}
-	}
-	out := make([]version.ServiceSpec, 0, len(services))
-	for _, t := range tierOrder {
-		out = append(out, topoSortWithinTier(buckets[t], reverse)...)
-	}
-	return out
-}
-
-func topoSortWithinTier(services []version.ServiceSpec, reverse bool) []version.ServiceSpec {
-	if len(services) <= 1 {
-		return append([]version.ServiceSpec(nil), services...)
-	}
-	byName := make(map[string]version.ServiceSpec, len(services))
-	inDeg := make(map[string]int, len(services))
-	adj := make(map[string][]string, len(services))
-	for _, s := range services {
-		byName[s.Name] = s
-		inDeg[s.Name] = 0
-	}
-	for _, s := range services {
-		seen := map[string]bool{}
-		for _, dep := range s.DependsOn {
-			dep = strings.TrimSpace(dep)
-			if dep == "" || dep == s.Name || seen[dep] {
-				continue
-			}
-			if _, inSameTier := byName[dep]; !inSameTier {
-				continue
-			}
-			seen[dep] = true
-			if !reverse {
-				// Forward: dep must run before s.
-				adj[dep] = append(adj[dep], s.Name)
-				inDeg[s.Name]++
-			} else {
-				// Rollback: dependent s rolls back before dep.
-				adj[s.Name] = append(adj[s.Name], dep)
-				inDeg[dep]++
-			}
-		}
-	}
-	var ready []string
-	for name, deg := range inDeg {
-		if deg == 0 {
-			ready = append(ready, name)
-		}
-	}
-	var out []version.ServiceSpec
-	for len(ready) > 0 {
-		slices.Sort(ready)
-		cur := ready[0]
-		ready = ready[1:]
-		out = append(out, byName[cur])
-		for _, nxt := range adj[cur] {
-			inDeg[nxt]--
-			if inDeg[nxt] == 0 {
-				ready = append(ready, nxt)
-			}
-		}
-	}
-	if len(out) < len(services) {
-		placed := map[string]bool{}
-		for _, s := range out {
-			placed[s.Name] = true
-		}
-		var rem []version.ServiceSpec
-		for _, s := range services {
-			if !placed[s.Name] {
-				rem = append(rem, s)
-			}
-		}
-		slices.SortFunc(rem, func(a, b version.ServiceSpec) int { return strings.Compare(a.Name, b.Name) })
-		out = append(out, rem...)
-	}
-	return out
-}
-
-func normalizeTier(t string) string {
-	switch strings.ToUpper(strings.TrimSpace(t)) {
-	case "1", "M1":
-		return "M1"
-	case "2", "M2":
-		return "M2"
-	default:
-		return "M3"
-	}
-}
+func normalizeTier(t string) string { return cmp.Or(t, "M3") }
 
 func toStringSet(in []string) map[string]bool {
 	out := make(map[string]bool, len(in))

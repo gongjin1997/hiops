@@ -262,7 +262,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 	}
 
 	// Validate services and DAG dependencies (Decision D4).
-	svcNames := make(map[string]bool, len(m.Services))
 	templateRefs := make(map[string]bool)
 	for i := range m.Services {
 		s := &m.Services[i]
@@ -280,10 +279,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if err := resourceErrors.Err(); err != nil {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的默认规格无效，%w", s.Name, err)
 		}
-		if svcNames[s.Name] {
-			return ManifestV2{}, "", false, fmt.Errorf("服务名重复: %s", s.Name)
-		}
-		svcNames[s.Name] = true
+		s.DependsOn = dependencyNames(s.DependsOn)
 		if s.Connection != "" && !connByName[s.Connection] {
 			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 引用了未在 connections 中声明的连接 %q", s.Name, s.Connection)
 		}
@@ -292,9 +288,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 		if s.Tier == "" {
 			s.Tier = "M3"
-		}
-		if s.Tier != "M1" && s.Tier != "M2" && s.Tier != "M3" {
-			return ManifestV2{}, "", false, fmt.Errorf("服务 %s 的层级 %q 无效（仅支持 M1/M2/M3）", s.Name, s.Tier)
 		}
 		if s.DeployMode == "" {
 			s.DeployMode = "template"
@@ -325,7 +318,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			}
 		}
 	}
-	if err := validateServiceDAG(m.Services); err != nil {
+	if _, err := serviceOrder(m.Services, false, true); err != nil {
 		return ManifestV2{}, "", false, err
 	}
 
@@ -511,78 +504,6 @@ func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
 		return false
 	}
 	return ed25519.Verify(pub, payload, sig)
-}
-
-func tierRankForDAG(tier string) int {
-	switch strings.ToUpper(strings.TrimSpace(tier)) {
-	case "1", "M1":
-		return 1
-	case "2", "M2":
-		return 2
-	default:
-		return 3
-	}
-}
-
-func validateServiceDAG(services []ServiceSpec) error {
-	inDeg := make(map[string]int, len(services))
-	adj := make(map[string][]string, len(services))
-	tierByName := make(map[string]string, len(services))
-	for _, s := range services {
-		inDeg[s.Name] = 0
-		tierByName[s.Name] = s.Tier
-	}
-	for _, s := range services {
-		seen := map[string]bool{}
-		for _, dep := range s.DependsOn {
-			dep = strings.TrimSpace(dep)
-			if dep == "" || seen[dep] {
-				continue
-			}
-			if dep == s.Name {
-				return httpx.Rejection(fmt.Sprintf("服务 %s 不能依赖自身", s.Name))
-			}
-			depTier, ok := tierByName[dep]
-			if !ok {
-				return httpx.Rejection(fmt.Sprintf("服务 %s 依赖不存在的服务 %s", s.Name, dep))
-			}
-			// Decision D4: tier is the outer barrier (M1 -> M2 -> M3); dependsOn may NOT point to a later tier.
-			if tierRankForDAG(depTier) > tierRankForDAG(s.Tier) {
-				return httpx.Rejection(fmt.Sprintf("服务 %s（%s）不能依赖更晚层级的服务 %s（%s）", s.Name, s.Tier, dep, depTier))
-			}
-			seen[dep] = true
-			adj[dep] = append(adj[dep], s.Name)
-			inDeg[s.Name]++
-		}
-	}
-	queue := make([]string, 0, len(services))
-	for _, s := range services {
-		if inDeg[s.Name] == 0 {
-			queue = append(queue, s.Name)
-		}
-	}
-	visited := 0
-	for len(queue) > 0 {
-		cur := queue[0]
-		queue = queue[1:]
-		visited++
-		for _, nxt := range adj[cur] {
-			inDeg[nxt]--
-			if inDeg[nxt] == 0 {
-				queue = append(queue, nxt)
-			}
-		}
-	}
-	if visited != len(services) {
-		var cyclic []string
-		for _, s := range services {
-			if inDeg[s.Name] > 0 {
-				cyclic = append(cyclic, s.Name)
-			}
-		}
-		return httpx.Rejection(fmt.Sprintf("清单中服务依赖关系（dependsOn）存在循环依赖：%s", strings.Join(cyclic, "、")))
-	}
-	return nil
 }
 
 // Only the owning import can publish this directory. On failure the owner
