@@ -199,7 +199,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 			break
 		}
 	}
-	if deployModeItem == nil {
+	if deployModeItem == nil || deployModeItem.Waivable {
 		t.Fatalf("expected failed deploy_mode precheck item, got %+v", legPre.Items)
 	}
 	waiveResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+legPre.ID+"/items/"+deployModeItem.ID+"/waive", map[string]any{

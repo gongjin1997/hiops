@@ -3,6 +3,7 @@ package site_test
 import (
 	"database/sql"
 	"reflect"
+	"strings"
 	"testing"
 
 	"hiops/internal/delivery/site"
@@ -65,13 +66,16 @@ func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		saved, err := svc.GetLatestPrecheck(ctx, h.EnvID, pv.ID)
+		saved, err := svc.GetLatestProjectPrecheck(ctx, h.EnvID, pv.ID, "")
 		want := [3]int{before[0] + 1, before[1] + len(r.Items), before[2] + 1}
 		if err != nil || saved.ID != r.ID || saved.GateSatisfied || len(saved.Items) != len(r.Items) || counts() != want {
 			t.Fatalf("saved precheck: err=%v items=%d want=%v got=%v", err, len(saved.Items), want, counts())
 		}
 		for _, it := range saved.Items {
 			if it.Category == "node_online" && it.Status == site.PrecheckFailed {
+				if !it.Waivable {
+					t.Fatal("saved failed offline node must be waivable")
+				}
 				return saved, it.ID
 			}
 		}
@@ -91,16 +95,30 @@ func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 			before := counts()
 			suppressSiteWrite(t, h.DB, part.event, part.table, part.condition)
 			got, err := waive(r.ID, id)
-			saved, readErr := svc.GetLatestPrecheck(ctx, h.EnvID, pv.ID)
+			saved, readErr := svc.GetLatestProjectPrecheck(ctx, h.EnvID, pv.ID, "")
 			if err == nil || got.ID != "" || readErr != nil || !reflect.DeepEqual(saved, r) || counts() != before {
 				t.Fatalf("partial waiver: err=%v read=%v before=%v after=%v", err, readErr, before, counts())
 			}
 		})
 	}
 	r, id := newFailure()
+	before := counts()
+	for _, reason := range []string{"检\x00查", strings.Repeat("检", 501)} {
+		if _, err := svc.WaivePrecheckItem(ctx, h.EnvID, r.ID, id, reason, "tester", "tester", store.SubjectTypePersonalToken); err == nil || counts() != before {
+			t.Fatal("invalid reason must not change the run or create an audit")
+		}
+	}
 	updated, err := waive(r.ID, id)
 	if err != nil || updated.WaivedCount != 1 || updated.FailedCount != r.FailedCount-1 {
 		t.Fatalf("waive: err=%v waived=%d", err, updated.WaivedCount)
+	}
+	for _, it := range updated.Items {
+		if it.ID == id && (it.Waivable || it.WaivedAt == nil || it.Status != site.PrecheckWaived) {
+			t.Fatalf("waived item: %+v", it)
+		}
+	}
+	if _, err := waive(r.ID, id); err == nil {
+		t.Fatal("second waiver must be rejected")
 	}
 	var audits int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events

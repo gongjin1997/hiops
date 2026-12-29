@@ -5,7 +5,6 @@ import {
   findDownstreamServices,
   flattenStepTree,
   formatSpecQuantity,
-  isPrecheckWaivable,
   leafStepKeys,
   neighborSteps,
   specParts,
@@ -145,17 +144,7 @@ describe('delivery/util', () => {
     expect(formatSpecQuantity(0, 'Gi')).toBe('')
   })
 
-  it('enforces non-waivable precheck rules, displays backend item remarks verbatim, and derives verify pass rate from backend summary', () => {
-    expect(isPrecheckWaivable({ category: 'deploy_mode' })).toBe(false)
-    expect(isPrecheckWaivable({ category: 'node_online' })).toBe(true)
-    expect(isPrecheckWaivable({ category: 'params_valid' })).toBe(false)
-    expect(isPrecheckWaivable({ category: 'planning_hosts' })).toBe(false)
-    expect(isPrecheckWaivable({ category: 'k8s_cluster' })).toBe(false)
-    expect(isPrecheckWaivable({ category: 'port_check', details: { waivable: false } })).toBe(false)
-    expect(isPrecheckWaivable({ category: 'port_check', details: { waivable: true } })).toBe(true)
-    expect(isPrecheckWaivable({ category: 'connectivity_db' })).toBe(true)
-    expect(isPrecheckWaivable({ category: 'certificate_expiry' })).toBe(true)
-
+  it('displays backend item remarks and derives verify pass rate from backend summary', () => {
     expect(planItemRemark({ lastError: '缺少参数 DB_PASSWORD', reason: '版本声明无需部署' })).toBe(
       '缺少参数 DB_PASSWORD',
     )

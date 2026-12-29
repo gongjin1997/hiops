@@ -167,6 +167,7 @@ type PrecheckItem struct {
 	ServiceName string          `json:"serviceName,omitempty"`
 	CheckName   string          `json:"checkName"`
 	Status      string          `json:"status"` // passed, warning, failed, waived
+	Waivable    bool            `json:"waivable" label:"允许豁免" desc:"当前检查失败且属于可豁免的类别"`
 	Message     string          `json:"message"`
 	Details     json.RawMessage `json:"details,omitempty"`
 	WaivedBy    string          `json:"waivedBy,omitempty"`

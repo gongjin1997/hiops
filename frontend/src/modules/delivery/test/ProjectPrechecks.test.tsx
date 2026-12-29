@@ -134,6 +134,7 @@ function failure(category: string, options: Partial<PrecheckItem> = {}): Prechec
     category,
     checkName: '检查' + category,
     status: 'failed',
+    waivable: true,
     checkedAt: '2026-12-12T12:00:00Z',
     message: '异常' + category,
     ...options,
@@ -463,6 +464,7 @@ describe('预检的独立状态和豁免', () => {
   it('维护提醒只出现在对应版本，显示目标主机并保留重新检查入口，不要求豁免', async () => {
     const data = project()
     const warning = failure('node_maintenance', {
+      waivable: false,
       targetHost: 'erp-02',
       serviceName: 'cfg-core',
       status: 'warning',
@@ -488,7 +490,7 @@ describe('预检的独立状态和豁免', () => {
       failure('certificate_expiry'),
       failure('connectivity_db'),
       failure('node_online'),
-      failure('port_check', { id: 'blocked', details: { waivable: false } }),
+      failure('port_check', { id: 'blocked', waivable: false }),
       failure('port_check', { id: 'stale', runId: 'other-run' }),
       failure('port_check', { id: 'ok', status: 'passed' }),
     ]

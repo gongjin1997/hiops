@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/environment"
@@ -20,11 +21,11 @@ import (
 
 const defaultPrecheckMaxAge = 24 * time.Hour
 
-// IsWaivablePrecheckCategory reports whether a failed precheck category is allowed to be waived (B15 #4).
-// certificate_expiry, connectivity_db, port_check and node_online may be waived (D-05: one
-// offline node must not hold a whole delivery); all other categories return 422.
-func IsWaivablePrecheckCategory(category string) bool {
-	switch strings.TrimSpace(category) {
+func canWaivePrecheck(category, status string) bool {
+	if status != PrecheckFailed {
+		return false
+	}
+	switch category {
 	case "certificate_expiry", "connectivity_db", "port_check", "node_online":
 		return true
 	default:
@@ -78,6 +79,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			ServiceName: svc,
 			CheckName:   name,
 			Status:      status,
+			Waivable:    canWaivePrecheck(cat, status),
 			Message:     msg,
 			Details:     raw,
 			CheckedAt:   now,
@@ -92,15 +94,12 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckPassed, "全部必填参数已填写且类型符合版本定义", nil)
 	}
 
-	// 2. Deploy mode check (B02 第 1 步, non-waivable; Z5 removed legacy version script approval check):
-	// every service must have a concrete deploy mechanism or deployMode="none".
 	deployModeFailed := 0
 	for _, sv := range in.services {
 		if derr := version.ValidateServiceDeployability(sv, pv.Scripts); derr != nil {
 			deployModeFailed++
 			addItem("deploy_mode", "", sv.Name, "部署方式检查", PrecheckFailed, derr.Error(), map[string]any{
 				"deployMode": sv.DeployMode,
-				"waivable":   false,
 			})
 		}
 	}
@@ -136,7 +135,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 					msg += fmt.Sprintf("，请先在配置文件中采用 %d 条待确认提议中的一条", pendingCnt)
 				}
 				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckFailed, msg,
-					map[string]any{"pendingCount": pendingCnt, "waivable": false})
+					map[string]any{"pendingCount": pendingCnt})
 			} else if pendingCnt > 0 {
 				addItem("k8s_manifest", "", sv.Name, "容器清单修订检查", PrecheckWarning,
 					fmt.Sprintf("容器服务 %s 已采用容器清单修订 R%d，另有 %d 条待确认的修订提议，部署仍按已采用的修订", sv.Name, activeRev, pendingCnt),
@@ -298,9 +297,12 @@ func recomputePrecheckRun(run *PrecheckRun) {
 
 // WaivePrecheckItem waives one failed precheck item with an optional rationale and recomputes the gate.
 func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, reason, actorID, actorName, actorType string) (PrecheckRun, error) {
-	// The reason is optional, like every other waive: an empty one is recorded as the default.
-	if reason = strings.TrimSpace(reason); reason == "" {
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
 		reason = "操作员豁免"
+	}
+	if strings.ContainsRune(reason, 0) || utf8.RuneCountInString(reason) > 500 {
+		return PrecheckRun{}, httpx.Rejection("豁免理由不能包含空字符或超过 500 个字符")
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -308,39 +310,29 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	}
 	defer tx.Rollback()
 
-	var ownerEnv string
-	if err := tx.QueryRowContext(ctx, `SELECT environment_id FROM delivery_precheck_runs WHERE id=$1 FOR UPDATE`, runID).Scan(&ownerEnv); err != nil {
-		return PrecheckRun{}, err
-	}
-	if ownerEnv != envID {
-		return PrecheckRun{}, sql.ErrNoRows
-	}
-	var itemCategory string
-	if err := tx.QueryRowContext(ctx, `SELECT category FROM delivery_precheck_items WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID).Scan(&itemCategory); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return PrecheckRun{}, httpx.Rejection("未找到可豁免的失败预检项")
-		}
-		return PrecheckRun{}, err
-	}
-	if !IsWaivablePrecheckCategory(itemCategory) {
-		return PrecheckRun{}, httpx.Rejection("该项不能豁免")
-	}
-	res, err := tx.ExecContext(ctx, `UPDATE delivery_precheck_items SET status='waived', waived_by=$3, waive_reason=$4, waived_at=now()
- WHERE id=$1 AND run_id=$2 AND status='failed'`, itemID, runID, actorID, reason)
+	row := tx.QueryRowContext(ctx, precheckSelect+" WHERE id=$1 AND environment_id=$2 FOR UPDATE", runID, envID)
+	run, err := readPrecheckRun(ctx, tx, row, false)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return PrecheckRun{}, err
-	}
-	if n != 1 {
+	idx := slices.IndexFunc(run.Items, func(it PrecheckItem) bool { return it.ID == itemID })
+	if idx < 0 || run.Items[idx].Status != PrecheckFailed {
 		return PrecheckRun{}, httpx.Rejection("未找到可豁免的失败预检项")
 	}
-	run, err := readPrecheckRun(ctx, tx, tx.QueryRowContext(ctx, precheckSelect+" WHERE id=$1", runID), false)
+	item := &run.Items[idx]
+	if !item.Waivable {
+		return PrecheckRun{}, httpx.Rejection("该项不能豁免")
+	}
+	err = tx.QueryRowContext(ctx, `UPDATE delivery_precheck_items SET status='waived',waived_by=$3,waive_reason=$4,waived_at=clock_timestamp()
+ WHERE id=$1 AND run_id=$2 AND status='failed' RETURNING waived_at`, itemID, runID, actorID, reason).Scan(&item.WaivedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return PrecheckRun{}, httpx.Rejection("未找到可豁免的失败预检项")
+	}
 	if err != nil {
 		return PrecheckRun{}, err
 	}
+	item.Status, item.Waivable = PrecheckWaived, false
+	item.WaivedBy, item.WaiveReason = actorID, reason
 	recomputePrecheckRun(&run)
 	if err := requireSiteWrite(tx.ExecContext(ctx, `UPDATE delivery_precheck_runs
  SET status=$2, gate_satisfied=$3, passed_count=$4, warning_count=$5, failed_count=$6, waived_count=$7
@@ -357,18 +349,6 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 		return PrecheckRun{}, err
 	}
 	return run, nil
-}
-
-// GetLatestPrecheck returns the most recent PrecheckRun for (envID, versionID).
-func (s *Service) GetLatestPrecheck(ctx context.Context, envID, versionID string) (PrecheckRun, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return PrecheckRun{}, err
-	}
-	defer tx.Rollback()
-	row := tx.QueryRowContext(ctx, precheckSelect+`
- WHERE environment_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
-	return readPrecheckRun(ctx, tx, row, false)
 }
 
 // projectPrecheckServices lists the services that projectID deploys from
@@ -399,19 +379,20 @@ func scopeOrEmpty(scope []string) []string {
 	return scope
 }
 
-// GetLatestProjectPrecheck returns the newest run for (envID, versionID) that
-// covers the services projectID deploys: a run for this project or for the
-// whole version. Without a project it behaves like GetLatestPrecheck.
+// A project needs the latest precheck covering all of its deployed services.
+// The overview can also select the latest run independently of a project.
 func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID, projectID string) (PrecheckRun, error) {
 	projectID = strings.TrimSpace(projectID)
-	if projectID == "" {
-		return s.GetLatestPrecheck(ctx, envID, versionID)
-	}
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return PrecheckRun{}, err
 	}
 	defer tx.Rollback()
+	if projectID == "" {
+		row := tx.QueryRowContext(ctx, precheckSelect+`
+ WHERE environment_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
+		return readPrecheckRun(ctx, tx, row, false)
+	}
 	need, err := projectPrecheckServices(ctx, tx, envID, projectID, versionID)
 	if err != nil {
 		return PrecheckRun{}, err
@@ -518,7 +499,7 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 		for _, it := range run.Items {
 			if it.Status == PrecheckFailed {
 				message := it.Message
-				// Older prechecks may contain raw parameter or driver diagnostics.
+				// Keep driver and parameter diagnostics out of gate messages.
 				if it.Category == "params_valid" || it.Category == "connectivity_db" {
 					message = it.CheckName + "未通过，请检查现场参数"
 				}
@@ -564,23 +545,17 @@ func readPrecheckRun(ctx context.Context, tx *sql.Tx, row *sql.Row, gate bool) (
 		return run, nil
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, run_id, category, target_host, service_name, check_name, status, message, details, waived_by, waive_reason, waived_at, checked_at
-FROM delivery_precheck_items WHERE run_id=$1 ORDER BY checked_at ASC, id ASC`, run.ID)
+FROM delivery_precheck_items WHERE run_id=$1 AND (NOT $2 OR status='failed') ORDER BY checked_at,id`, run.ID, gate)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var it PrecheckItem
-		var raw []byte
-		var wAt sql.NullTime
-		if err := rows.Scan(&it.ID, &it.RunID, &it.Category, &it.TargetHost, &it.ServiceName, &it.CheckName, &it.Status, &it.Message, &raw, &it.WaivedBy, &it.WaiveReason, &wAt, &it.CheckedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.RunID, &it.Category, &it.TargetHost, &it.ServiceName, &it.CheckName, &it.Status, &it.Message, &it.Details, &it.WaivedBy, &it.WaiveReason, &it.WaivedAt, &it.CheckedAt); err != nil {
 			return PrecheckRun{}, err
 		}
-		it.Details = raw
-		if wAt.Valid {
-			t := wAt.Time
-			it.WaivedAt = &t
-		}
+		it.Waivable = canWaivePrecheck(it.Category, it.Status)
 		run.Items = append(run.Items, it)
 	}
 	return run, rows.Err()

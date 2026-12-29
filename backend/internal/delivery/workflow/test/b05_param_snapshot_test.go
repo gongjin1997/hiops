@@ -84,7 +84,7 @@ func checkB05Rejection(t *testing.T, h *sampleproduct.ClusterHarness, id, action
 		wantCode, gate = code, "params"
 	}
 	v := result.Error.Details.Violations
-	if result.Error.Code != wantCode || len(v) != 1 || v[0].Gate != gate || v[0].Code != code || v[0].Message == "" || site.IsWaivablePrecheckCategory(v[0].Gate) {
+	if result.Error.Code != wantCode || len(v) != 1 || v[0].Gate != gate || v[0].Code != code || v[0].Message == "" {
 		t.Fatalf("%s: expected 422 %s with %s/%s, got %s", action, wantCode, gate, code, result.Error.Code)
 	}
 }

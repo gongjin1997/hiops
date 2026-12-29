@@ -321,24 +321,6 @@ export function projectPrechecks(project: DeliveryProject) {
   return { targets: [...targets.values()], missing }
 }
 
-/** 判定预检失败项是否允许豁免（B15、D-05）：证书、数据库连通、端口和节点在线四类可豁免。 */
-export function isPrecheckWaivable(item: { category?: string; details?: unknown }): boolean {
-  const cat = (item.category ?? '').trim()
-  if (
-    cat !== 'certificate_expiry' &&
-    cat !== 'connectivity_db' &&
-    cat !== 'port_check' &&
-    cat !== 'node_online'
-  ) {
-    return false
-  }
-  if (item.details && typeof item.details === 'object') {
-    const rec = item.details as Record<string, unknown>
-    if (rec.waivable === false) return false
-  }
-  return true
-}
-
 /** 人工下线的确认理由记在 waiveReason。旧计划的 reason 在确认后可能仍要求点击确认。 */
 export function planItemRemark(item: Partial<PlanItem>): string {
   const transfer = item.pendingTransfer

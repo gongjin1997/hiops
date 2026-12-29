@@ -16,7 +16,6 @@ import {
 } from '../api'
 import { commandError, rejectedCommand } from '../projectActions'
 import { labelOf } from '@/lib/status'
-import { isPrecheckWaivable } from '../util'
 import {
   Button,
   DataTable,
@@ -142,7 +141,7 @@ export function VersionPrecheck({
     !!item.id &&
     !precheck.error &&
     item.status === 'failed' &&
-    isPrecheckWaivable(item)
+    item.waivable
   // 原记录被其他人重查或豁免时，旧弹窗不能沿用到新记录。
   const waiveItem =
     requested &&
@@ -322,7 +321,7 @@ export function VersionPrecheck({
               title: D.precheck.cols.actions,
               width: 88,
               render: (_, r) =>
-                r.status === 'failed' && !isPrecheckWaivable(r) ? (
+                r.status === 'failed' && !r.waivable ? (
                   <span className="text-muted-foreground">{D.precheck.nonWaivable}</span>
                 ) : (
                   <RowActions

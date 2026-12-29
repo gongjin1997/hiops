@@ -158,6 +158,9 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 			t.Fatalf("B15/Z5: precheck must not include removed category %q: %+v", it.Category, it)
 		}
 		if it.Status == site.PrecheckFailed && it.Category == "node_online" {
+			if !it.Waivable {
+				t.Fatal("failed offline node must be waivable")
+			}
 			wResp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+failedRun.ID+"/items/"+it.ID+"/waive",
 				map[string]any{"reason": "尝试豁免离线节点"}, nil)
 			_ = wResp.Body.Close()
@@ -167,7 +170,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 		}
 	}
 
-	// Verify waivable category (port_check) CAN be waived with rationale (empty reason rejected!).
+	// 空理由使用默认值，豁免后不能重复操作。
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   sampleproduct.ProductCode,
 		"versionId": pv.ID,
@@ -186,7 +189,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 			h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks/"+portConflictRun.ID+"/items/"+it.ID+"/waive",
 				map[string]any{"reason": ""}, http.StatusOK, &updated)
 			for _, w := range updated.Items {
-				if w.ID == it.ID && (w.Status != site.PrecheckWaived || w.WaiveReason != "操作员豁免") {
+				if w.ID == it.ID && (w.Status != site.PrecheckWaived || w.Waivable || w.WaivedAt == nil || w.WaiveReason != "操作员豁免") {
 					t.Fatalf("waive without a reason was not recorded with the default: %+v", w)
 				}
 			}

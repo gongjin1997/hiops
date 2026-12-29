@@ -2802,6 +2802,7 @@ export interface PrecheckItem {
   serviceName?: string;
   status: string;
   targetHost?: string;
+  waivable: boolean;
   waiveReason?: string;
   waivedAt?: string;
   waivedBy?: string;
