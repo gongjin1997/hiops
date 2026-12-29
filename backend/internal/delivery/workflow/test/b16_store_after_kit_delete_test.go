@@ -691,12 +691,12 @@ func TestDeliveryContainerSingleConnectionPostgres(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
 			svc := h.Server.WorkflowService()
-			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, p.CreatedBy, "admin", "user")
+			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
 			if err != nil || got.Status != workflow.StatusRunning || got.ExecutionRunID == "" || len(got.PlanItems) != 1 {
 				t.Fatalf("start with one connection: status=%q err=%v context=%v", got.Status, err, ctx.Err())
 			}
 			failRollingAttempt(t, h, got)
-			retry, err := svc.RetryFailed(ctx, h.EnvID, p.ID, latest, p.CreatedBy, "admin", "user")
+			retry, err := svc.RetryFailed(ctx, h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
 			if err != nil || retry.ExecutionRunID == "" || (retry.ExecutionRunID != got.ExecutionRunID) != latest ||
 				(retry.ParamSnapshotID != got.ParamSnapshotID) != latest || retry.Status != workflow.StatusRunning || len(retry.PlanItems) != 1 ||
 				retry.PlanItems[0].AttemptCount != 2 || retry.PlanItems[0].ManifestRevisionID != p.PlanItems[0].ManifestRevisionID {

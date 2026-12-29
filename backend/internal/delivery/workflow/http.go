@@ -332,13 +332,11 @@ func (s *Service) projectAction(w http.ResponseWriter, r *http.Request, action s
 			httpx.RespondReleaseError(w, err)
 			return
 		}
-		var proj Project
-		var err error
-		if action == "start" {
-			proj, err = s.StartExecution(r.Context(), envID, projectID, actor.ID, actor.Username, actor.SubjectType, req.overrides())
-		} else {
-			proj, err = s.RetryFailed(r.Context(), envID, projectID, req.UseLatestParams, actor.ID, actor.Username, actor.SubjectType, req.overrides())
+		dispatch := s.StartExecution
+		if action == "retry" {
+			dispatch = s.RetryFailed
 		}
+		proj, err := dispatch(r.Context(), envID, projectID, actor, req.ExecutionOverrides)
 		if err != nil {
 			writeWorkflowErr(w, err)
 			return

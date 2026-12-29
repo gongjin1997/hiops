@@ -124,24 +124,10 @@ func (req ActionRequest) checkItemAttempt(attempt int) error {
 	return nil
 }
 
-func (req ActionRequest) overrides() ExecutionOverrides {
-	return ExecutionOverrides{
-		ExpectedExecutionRevision: req.ExpectedExecutionRevision,
-		OverallTimeoutSeconds:     req.OverallTimeoutSeconds,
-		BatchSize:                 req.BatchSize,
-		MaxConcurrency:            req.MaxConcurrency,
-		FailureTolerancePercent:   req.FailureTolerancePercent,
-	}
-}
-
 // Start and retry both resolve overrides before accessing the project. Zero
 // uses the default timeout. An explicit zero tolerance must remain distinct
 // from an omitted override.
-func executionOverrides(opts []ExecutionOverrides) (ExecutionOverrides, error) {
-	if len(opts) == 0 {
-		return ExecutionOverrides{}, nil
-	}
-	ov := opts[0]
+func (ov ExecutionOverrides) validate() error {
 	var fe httpx.FieldErrors
 	if ov.OverallTimeoutSeconds != 0 && (ov.OverallTimeoutSeconds < 60 || ov.OverallTimeoutSeconds > MaxOverallTimeoutSeconds) {
 		fe.Add("overallTimeoutSeconds", "整体超时秒数必须在 60 到 86400 之间")
@@ -155,5 +141,5 @@ func executionOverrides(opts []ExecutionOverrides) (ExecutionOverrides, error) {
 	if ov.FailureTolerancePercent != nil && (*ov.FailureTolerancePercent < 0 || *ov.FailureTolerancePercent > 100) {
 		fe.Add("failureTolerancePercent", "失败容错百分比必须在 0 到 100 之间")
 	}
-	return ov, fe.Err()
+	return fe.Err()
 }

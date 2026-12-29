@@ -501,6 +501,28 @@ func failRollingAttempt(t *testing.T, h *sampleproduct.ClusterHarness, out workf
 	}
 }
 
+func TestDeliveryRetryMissingSnapshotPostgres(t *testing.T) {
+	f, original := failedRollingGroup(t)
+	if original.ParamSnapshotID == "" {
+		t.Fatal("start must freeze the parameters")
+	}
+	planExec(t, f.h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id='' WHERE id=$1", original.ID)
+	// A previous execution must still match, even when new parameters are requested.
+	f.expectRollback(t, "/actions/retry", map[string]any{"useLatestParams": true}, http.StatusConflict)
+	// Exercise a new run without previous bindings. A change in batch size
+	// does not opt in to a new parameter snapshot.
+	planExec(t, f.h.DB, "UPDATE delivery_v2_projects SET execution_run_id='' WHERE id=$1", original.ID)
+	planExec(t, f.h.DB, "UPDATE delivery_v2_plan_items SET execution_id='',execution_step_id='' WHERE project_id=$1", original.ID)
+	for _, req := range []map[string]any{{"batchSize": 2}, {}} {
+		f.expectRollback(t, "/actions/retry", req, http.StatusUnprocessableEntity)
+	}
+	var retry workflow.Project
+	f.h.API(http.MethodPost, f.path+"/actions/retry", map[string]any{"useLatestParams": true}, http.StatusAccepted, &retry)
+	if retry.ParamSnapshotID == "" || retry.ParamSnapshotID == original.ParamSnapshotID || retry.ExecutionRunID == "" || retry.ExecutionRunID == original.ExecutionRunID {
+		t.Fatal("explicit refresh requires a new snapshot and run")
+	}
+}
+
 func TestDeliveryRetryScopePostgres(t *testing.T) {
 	for _, mode := range []string{"waive", "skip", "warnings", "full"} {
 		t.Run(mode, func(t *testing.T) {
@@ -630,7 +652,7 @@ func TestDeliveryRetrySingleConnectionPostgres(t *testing.T) {
 			defer h.DB.SetMaxOpenConns(before)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			got, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, latest, first.CreatedBy, "admin", "user")
+			got, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
 			if err != nil || got.Status != workflow.StatusRunning || len(got.PlanItems) != 2 {
 				t.Fatalf("retry with one connection: %v (context=%v) status=%q items=%d", err, ctx.Err(), got.Status, len(got.PlanItems))
 			}
@@ -810,7 +832,7 @@ func TestDeliveryRetryRunChangePostgres(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, false, first.CreatedBy, "admin", "user")
+		_, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{})
 		done <- err
 	}()
 	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 8*time.Second)

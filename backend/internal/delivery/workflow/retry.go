@@ -8,39 +8,62 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 )
 
-func (s *Service) preparePreviousRetry(ctx context.Context, p Project, items []PlanItem, versions map[string]version.ProductVersion, chains map[string][]SQLRollbackStep, actorID, actorName, actorType string) (*execution.PreparedRetry, error) {
+type dispatchInputs struct {
+	versions map[string]version.ProductVersion
+	chains   map[string][]SQLRollbackStep
+	previous *execution.PreparedRetry
+}
+
+// Resolve the same host, version and prior-attempt bindings for start and retry.
+// External checks finish before beginPlanChange takes project and registry locks.
+func (s *Service) prepareDispatch(ctx context.Context, p Project, items []PlanItem, actor httpx.Actor) (dispatchInputs, error) {
+	var input dispatchInputs
+	if err := s.validateExecutionHosts(ctx, p, items); err != nil {
+		return input, err
+	}
+	var err error
+	input.versions, err = s.loadPlanVersions(ctx, p, items)
+	if err != nil {
+		return input, err
+	}
+	input.chains, err = s.prepareSources(ctx, p, items, input.versions)
+	if err != nil {
+		return input, err
+	}
 	hasBindings := false
 	for _, it := range items {
 		if it.ExecutionID == "" {
 			continue
 		}
 		if it.ExecutionID != p.ExecutionRunID || s.ExecutionService == nil {
-			return nil, retryUncertain(it.ExecutionID)
+			return input, retryUncertain(it.ExecutionID)
 		}
 		hasBindings = true
 	}
 	if !hasBindings {
-		return nil, nil
+		return input, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	run, err := s.ExecutionService.GetRunProgress(ctx, p.EnvID, p.ExecutionRunID)
 	if err != nil || run.Kind != execution.KindDeliveryPlan || run.SourceRef != p.ID || !execution.IsTerminalStatus(run.Status) {
-		return nil, retryUncertain(p.ExecutionRunID)
+		return input, retryUncertain(p.ExecutionRunID)
 	}
-	targets, err := retryTargets(&run, p, items, versions, chains)
+	targets, err := retryTargets(&run, p, items, input.versions, input.chains)
 	if err != nil {
-		return nil, err
+		return input, err
 	}
 	retry, err := s.ExecutionService.PrepareRetry(ctx, run, execution.ResolutionInput{
-		ActorID: actorID, ActorName: actorName, ActorType: actorType,
+		ActorID: actor.ID, ActorName: actor.Username, ActorType: actor.SubjectType,
 	}, targets)
 	if err != nil {
-		return nil, retryUncertain(p.ExecutionRunID)
+		return input, retryUncertain(p.ExecutionRunID)
 	}
-	return retry, nil
+	input.previous = retry
+	return input, nil
 }
 
 // Match the exact script, SQL or rollout target and the staging targets of

@@ -1054,7 +1054,7 @@ func TestDeliveryRetrySnapshotPostgres(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() {
-				_, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, latest, first.CreatedBy, "admin", "user")
+				_, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
 				done <- err
 			}()
 			waitForLockWaiterOnTable(t, h.DB, "delivery_acceptance_reports", 8*time.Second)

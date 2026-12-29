@@ -129,7 +129,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	// frozen snapshot renders exactly the defaults shown during planning.
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='  ',sensitive=false WHERE id='title'`)
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
-	queued, err := h.Server.WorkflowService().StartExecution(t.Context(), h.EnvID, p.ID, p.CreatedBy, "admin", "user")
+	queued, err := h.Server.WorkflowService().StartExecution(t.Context(), h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
 	if err != nil || queued.ParamSnapshotID == "" || queued.Status != workflow.StatusRunning {
 		t.Fatalf("could not reproduce the planned rendering at admission: %v", err)
 	}

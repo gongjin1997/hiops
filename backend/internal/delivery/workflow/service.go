@@ -483,9 +483,8 @@ func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInp
 // host-in-environment check, B05 parameter snapshot), auto-registers version scripts into ops_scripts,
 // atomically freezes plan_digest & plan_frozen=true, and creates the P5-15 Execution Kernel run
 // inside the SAME transaction (B06 / Z5).
-func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
-	ov, err := executionOverrides(opts)
-	if err != nil {
+func (s *Service) StartExecution(ctx context.Context, envID, projectID string, actor httpx.Actor, ov ExecutionOverrides) (Project, error) {
+	if err := ov.validate(); err != nil {
 		return Project{}, err
 	}
 	// Pre-load read-only context (immutable product versions & gate checks) outside FOR UPDATE tx
@@ -531,24 +530,13 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 			execItems = append(execItems, it)
 		}
 	}
-	if err := s.validateExecutionHosts(ctx, preProj, execItems); err != nil {
-		return Project{}, err
-	}
-	pvCache, err := s.loadPlanVersions(ctx, preProj, execItems)
-	if err != nil {
-		return Project{}, err
-	}
-	chains, err := s.prepareSources(ctx, preProj, execItems, pvCache)
-	if err != nil {
-		return Project{}, err
-	}
-	prior, err := s.preparePreviousRetry(ctx, preProj, execItems, pvCache, chains, actorID, actorName, actorType)
+	inputs, err := s.prepareDispatch(ctx, preProj, execItems, actor)
 	if err != nil {
 		return Project{}, err
 	}
 
 	// All preloaded inputs are compared again under the registry and project locks.
-	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "start", actorID, actorName, actorType)
+	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "start", actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		return Project{}, err
 	}
@@ -556,8 +544,8 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 	if err := lockTerminalProjectRuns(ctx, tx, preProj, false); err != nil {
 		return Project{}, err
 	}
-	if prior != nil {
-		if _, err := prior.RecheckTx(ctx, tx); err != nil {
+	if inputs.previous != nil {
+		if _, err := inputs.previous.RecheckTx(ctx, tx); err != nil {
 			return Project{}, retryUncertain(preProj.ExecutionRunID)
 		}
 	}
@@ -572,7 +560,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		// Starting a check-only project must freeze the plan and admit
 		// the verification together. A rejected check leaves it editable.
 		proj.PlanFrozen = true
-		return s.verifyProjectTx(ctx, tx, proj, items, actorID, actorName, actorType)
+		return s.verifyProjectTx(ctx, tx, proj, items, actor.ID, actor.Username, actor.SubjectType)
 	}
 
 	snap, err := s.createParamSnapshotTx(ctx, tx, proj, items)
@@ -590,13 +578,13 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "启动执行前门控校验未通过", Violations: issues}
 	}
 
-	if err := resolvePlanScripts(ctx, tx, batch, proj, execItems, false, pvCache); err != nil {
+	if err := resolvePlanScripts(ctx, tx, batch, proj, execItems, false, inputs.versions); err != nil {
 		return Project{}, err
 	}
-	if err := lockPlanSourcesTx(ctx, tx, proj, execItems, chains); err != nil {
+	if err := lockPlanSourcesTx(ctx, tx, proj, execItems, inputs.chains); err != nil {
 		return Project{}, err
 	}
-	if err := s.validateContainersTx(ctx, tx, proj, execItems, pvCache, snap.Plain); err != nil {
+	if err := s.validateContainersTx(ctx, tx, proj, execItems, inputs.versions, snap.Plain); err != nil {
 		return Project{}, err
 	}
 	var kernelItems []PlanItem
@@ -632,7 +620,7 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 			return Project{}, planWriteError()
 		}
 	} else {
-		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, pvCache, chains, snap.ID, actorID, ov)
+		run, overallTimeout, err = s.dispatchKernelRunTx(ctx, tx, proj, kernelItems, inputs.versions, inputs.chains, snap.ID, actor.ID, ov)
 		if err != nil {
 			return Project{}, err
 		}
@@ -674,17 +662,17 @@ func (s *Service) StartExecution(ctx context.Context, envID, projectID, actorID,
 			message += "，" + manual
 		}
 	}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, event, step, status, message, actorID, startPayload); err != nil {
+	if err := s.appendEventTx(ctx, tx, projectID, envID, event, step, status, message, actor.ID, startPayload); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.start", projectID, map[string]any{
+	if err := recordPlanAudit(ctx, tx, envID, actor.ID, actor.Username, actor.SubjectType, "delivery.project.start", projectID, map[string]any{
 		"itemCount":             len(execItems),
 		"planDigest":            proj.PlanDigest,
 		"overallTimeoutSeconds": overallTimeout,
 	}); err != nil {
 		return Project{}, planWriteError()
 	}
-	return s.commitDispatchTx(ctx, tx, proj, pvCache)
+	return s.commitDispatchTx(ctx, tx, proj, inputs.versions)
 }
 
 // Start and both retry paths have checked the inputs of this dispatch.
@@ -1281,12 +1269,9 @@ func retryableItem(it PlanItem) bool {
 	return it.Action != ActionCheck && canSkipItem(it.Action, it.ExecutionStatus, it.CheckStatus, it.Waived)
 }
 
-// RetryFailed re-dispatches failed, cancelled and pending items,
-// preferring the original kernel run to preserve attempt history,
-// and falling back to a new kernel run when latest params or overrides are requested (B05/B06/B19).
-func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useLatestParams bool, actorID, actorName, actorType string, opts ...ExecutionOverrides) (Project, error) {
-	ov, err := executionOverrides(opts)
-	if err != nil {
+// RetryFailed preserves the frozen parameters unless the operator requests a new snapshot.
+func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, actor httpx.Actor, ov ExecutionOverrides) (Project, error) {
+	if err := ov.validate(); err != nil {
 		return Project{}, err
 	}
 	before, err := readProjectRow(ctx, s.DB, envID, projectID)
@@ -1338,34 +1323,21 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if _, err := checkedPlanDigest(preProj, preItems); err != nil {
 		return Project{}, err
 	}
-	if err := s.validateExecutionHosts(ctx, preProj, preToRetry); err != nil {
-		return Project{}, err
-	}
-	pvCache, err := s.loadPlanVersions(ctx, preProj, preToRetry)
+	inputs, err := s.prepareDispatch(ctx, preProj, preToRetry, actor)
 	if err != nil {
 		return Project{}, err
 	}
-	chains, err := s.prepareSources(ctx, preProj, preToRetry, pvCache)
-	if err != nil {
-		return Project{}, err
-	}
-	// No project, registry or run lock may be held during external queries.
-	// The kernel verifies the observed attempts again before resetting them.
-	prior, err := s.preparePreviousRetry(ctx, preProj, preToRetry, pvCache, chains, actorID, actorName, actorType)
-	if err != nil {
-		return Project{}, err
-	}
-	canReuseRun := prior != nil && !useLatestParams && !hasOverrides && !slices.ContainsFunc(preToRetry, func(it PlanItem) bool { return it.ExecutionID == "" })
-	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "retry", actorID, actorName, actorType)
+	canReuseRun := inputs.previous != nil && !ov.UseLatestParams && !hasOverrides && !slices.ContainsFunc(preToRetry, func(it PlanItem) bool { return it.ExecutionID == "" })
+	tx, batch, err := s.beginPlanChange(ctx, preProj, preItems, "retry", actor.ID, actor.Username, actor.SubjectType)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
 	proj, toRetry := preProj, preToRetry
-	if err := lockPlanSourcesTx(ctx, tx, proj, toRetry, chains); err != nil {
+	if err := lockPlanSourcesTx(ctx, tx, proj, toRetry, inputs.chains); err != nil {
 		return Project{}, err
 	}
-	if err := resolvePlanScripts(ctx, tx, batch, proj, toRetry, canReuseRun, pvCache); err != nil {
+	if err := resolvePlanScripts(ctx, tx, batch, proj, toRetry, canReuseRun, inputs.versions); err != nil {
 		return Project{}, err
 	}
 	if proj.ExecutionRunID != "" || proj.VerifyRunID != "" {
@@ -1378,7 +1350,7 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	snapID := proj.ParamSnapshotID
 	var oldSnapID, oldDigest, newDigest, sourceDigest string
 	var plain map[string]string
-	if useLatestParams || snapID == "" && !canReuseRun {
+	if ov.UseLatestParams {
 		oldSnapID = proj.ParamSnapshotID
 		if oldSnapID != "" {
 			err := tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots WHERE id=$1 AND project_id=$2`, oldSnapID, proj.ID).Scan(&oldDigest)
@@ -1403,11 +1375,11 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 	if issues := s.admissionPrechecksTx(ctx, tx, proj, toRetry, sourceDigest); len(issues) != 0 {
 		return Project{}, &GateError{Status: http.StatusUnprocessableEntity, Message: "重试前门控校验未通过", Violations: issues}
 	}
-	if err := s.validateContainersTx(ctx, tx, proj, toRetry, pvCache, plain); err != nil {
+	if err := s.validateContainersTx(ctx, tx, proj, toRetry, inputs.versions, plain); err != nil {
 		return Project{}, err
 	}
-	if canReuseRun && !prior.RequiresNewRun() {
-		run, err := prior.ApplyTx(ctx, tx)
+	if canReuseRun && !inputs.previous.RequiresNewRun() {
+		run, err := inputs.previous.ApplyTx(ctx, tx)
 		if err != nil || run.ID != proj.ExecutionRunID {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
@@ -1431,32 +1403,32 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 		detail := map[string]any{"retryCount": len(toRetry), "reusedRun": true, "runId": run.ID}
 		if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
-			fmt.Sprintf("已在原内核执行 %s 上重试 %d 个失败/已取消项", run.ID, len(toRetry)), actorID, detail); err != nil {
+			fmt.Sprintf("已在原内核执行 %s 上重试 %d 个失败/已取消项", run.ID, len(toRetry)), actor.ID, detail); err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
-		if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, detail); err != nil {
+		if err := recordPlanAudit(ctx, tx, envID, actor.ID, actor.Username, actor.SubjectType, "delivery.project.retry", projectID, detail); err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
-		retried, err := s.commitDispatchTx(ctx, tx, proj, pvCache)
+		retried, err := s.commitDispatchTx(ctx, tx, proj, inputs.versions)
 		if err != nil {
 			return Project{}, retryUncertain(run.ID)
 		}
 		return retried, nil
 	}
-	if prior != nil {
+	if inputs.previous != nil {
 		// A new run must also use the same attempts that passed the live
 		// probe. Leave the original results and attempt history intact.
-		if _, err := prior.RecheckTx(ctx, tx); err != nil {
+		if _, err := inputs.previous.RecheckTx(ctx, tx); err != nil {
 			return Project{}, retryUncertain(proj.ExecutionRunID)
 		}
 	}
-	newRun, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, pvCache, chains, snapID, actorID, ov)
+	newRun, overallTimeout, err := s.dispatchKernelRunTx(ctx, tx, proj, toRetry, inputs.versions, inputs.chains, snapID, actor.ID, ov)
 	if err != nil {
 		return Project{}, err
 	}
-	if useLatestParams && newDigest != "" {
+	if ov.UseLatestParams {
 		if err := s.appendEventTx(ctx, tx, projectID, envID, "params.snapshot_refreshed", "deploy_run", StatusRunning,
-			fmt.Sprintf("重试已切换为最新参数快照（旧摘要 %s → 新摘要 %s）", shortDigest(oldDigest), shortDigest(newDigest)), actorID,
+			fmt.Sprintf("重试已切换为最新参数快照（旧摘要 %s → 新摘要 %s）", shortDigest(oldDigest), shortDigest(newDigest)), actor.ID,
 			map[string]any{
 				"oldSnapshotId": oldSnapID,
 				"oldDigest":     oldDigest,
@@ -1467,18 +1439,18 @@ func (s *Service) RetryFailed(ctx context.Context, envID, projectID string, useL
 		}
 	}
 	detail := map[string]any{
-		"retryCount": len(toRetry), "useLatestParams": useLatestParams, "paramSnapshotId": snapID,
+		"retryCount": len(toRetry), "useLatestParams": ov.UseLatestParams, "paramSnapshotId": snapID,
 		"overallTimeoutSeconds": overallTimeout, "runId": newRun.ID, "previousRunId": proj.ExecutionRunID,
-		"reusedRun": false, "scopeChanged": prior != nil && prior.RequiresNewRun(),
+		"reusedRun": false, "scopeChanged": inputs.previous != nil && inputs.previous.RequiresNewRun(),
 	}
 	if err := s.appendEventTx(ctx, tx, projectID, envID, "execution.retried", "deploy_run", StatusRunning,
-		fmt.Sprintf("已对 %d 个失败/未完成项发起重试（整体超时 %d 秒）", len(toRetry), overallTimeout), actorID, detail); err != nil {
+		fmt.Sprintf("已对 %d 个失败/未完成项发起重试（整体超时 %d 秒）", len(toRetry), overallTimeout), actor.ID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
-	if err := recordPlanAudit(ctx, tx, envID, actorID, actorName, actorType, "delivery.project.retry", projectID, detail); err != nil {
+	if err := recordPlanAudit(ctx, tx, envID, actor.ID, actor.Username, actor.SubjectType, "delivery.project.retry", projectID, detail); err != nil {
 		return Project{}, planWriteError()
 	}
-	return s.commitDispatchTx(ctx, tx, proj, pvCache)
+	return s.commitDispatchTx(ctx, tx, proj, inputs.versions)
 }
 
 func retryUncertain(runID string) error {
