@@ -9,6 +9,8 @@ package execution
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"time"
 )
 
@@ -81,31 +83,35 @@ func ValidStatus(st string) bool {
 // tolerance, and per-step timeouts (问题 31). Zero values preserve existing strict
 // fail-fast defaults.
 type StepPolicy struct {
-	RetryCount              int    `json:"retryCount,omitempty" label:"失败重试次数" minimum:"0"`
-	RetryIntervalSeconds    int    `json:"retryIntervalSeconds,omitempty" label:"重试间隔（秒）" minimum:"0"`
-	StartAfterSeconds       int    `json:"startAfterSeconds,omitempty" label:"延迟派发时间（秒）" minimum:"0"`                               // B17: delay dispatch after step becomes runnable
+	RetryCount              int    `json:"retryCount,omitempty" label:"失败重试次数" minimum:"0" maximum:"2147483646"`
+	RetryIntervalSeconds    int    `json:"retryIntervalSeconds,omitempty" label:"重试间隔（秒）" minimum:"0" maximum:"9223372036"`
+	StartAfterSeconds       int    `json:"startAfterSeconds,omitempty" label:"延迟派发时间（秒）" minimum:"0" maximum:"9223372036"`          // B17: delay dispatch after step becomes runnable
 	OnFailure               string `json:"onFailure,omitempty" label:"失败处理策略" desc:"默认 fail，continue 表示失败后继续" enum:"fail,continue"` // "fail" (default) or "continue"
-	TimeoutSeconds          int    `json:"timeoutSeconds,omitempty" label:"单步超时时间（秒）" minimum:"0"`
+	TimeoutSeconds          int    `json:"timeoutSeconds,omitempty" label:"单步超时时间（秒）" minimum:"0" maximum:"9223372036"`
 	BatchSize               int    `json:"batchSize,omitempty" label:"分批主机数量" minimum:"0"`
 	MaxConcurrency          int    `json:"maxConcurrency,omitempty" label:"最大并发主机数" minimum:"0"`
 	FailureTolerancePercent int    `json:"failureTolerancePercent,omitempty" label:"失败容忍比例（%）" minimum:"0" maximum:"100"` // 0..100; default 0
 	CancelOthersOnFailure   *bool  `json:"cancelOthersOnFailure,omitempty" label:"超容忍后取消其余目标" desc:"留空默认 true"`           // nil -> default true
 }
 
-// CheckFields validates the same policy for direct executions and operations.
-func (p StepPolicy) CheckFields(add func(string, string)) {
-	for _, limit := range []struct {
-		key   string
-		value int
-	}{
-		{"retryCount", p.RetryCount}, {"retryIntervalSeconds", p.RetryIntervalSeconds},
-		{"startAfterSeconds", p.StartAfterSeconds}, {"timeoutSeconds", p.TimeoutSeconds},
-		{"batchSize", p.BatchSize}, {"maxConcurrency", p.MaxConcurrency},
-	} {
-		if limit.value < 0 {
-			add("policy."+limit.key, "执行策略中的数量和时长不能为负")
-		}
+// 时长会换算为纳秒；目标的总尝试次数和内部错误计数写入 PostgreSQL integer。
+const maxPolicySeconds = math.MaxInt64 / int64(time.Second)
+
+func checkLimit(add func(string, string), key string, value int, upper int64) {
+	if value < 0 {
+		add("policy."+key, "执行策略中的数量和时长不能为负")
+	} else if int64(value) > upper {
+		add("policy."+key, fmt.Sprintf("执行策略中的值不能超过 %d", upper))
 	}
+}
+
+func (p StepPolicy) CheckFields(add func(string, string)) {
+	checkLimit(add, "retryCount", p.RetryCount, math.MaxInt32-1)
+	checkLimit(add, "retryIntervalSeconds", p.RetryIntervalSeconds, maxPolicySeconds)
+	checkLimit(add, "startAfterSeconds", p.StartAfterSeconds, maxPolicySeconds)
+	checkLimit(add, "timeoutSeconds", p.TimeoutSeconds, maxPolicySeconds)
+	checkLimit(add, "batchSize", p.BatchSize, math.MaxInt)
+	checkLimit(add, "maxConcurrency", p.MaxConcurrency, math.MaxInt)
 	if p.FailureTolerancePercent < 0 || p.FailureTolerancePercent > 100 {
 		add("policy.failureTolerancePercent", "步骤的容错比例须在 0..100 之间")
 	}
@@ -147,8 +153,13 @@ func (p StepPolicy) EffectiveRetryInterval() time.Duration {
 
 // RunPolicy configures run-level execution limits and error isolation thresholds.
 type RunPolicy struct {
-	OverallTimeoutSeconds int `json:"overallTimeoutSeconds,omitempty" label:"运行超时秒数" minimum:"0" desc:"0 表示不设置总期限"` // 0 = no overall deadline
-	MaxErrorCount         int `json:"maxErrorCount,omitempty" label:"内部错误次数上限" minimum:"0" desc:"默认 5 次后转人工处理"`     // default 5 before manual_intervention
+	OverallTimeoutSeconds int `json:"overallTimeoutSeconds,omitempty" label:"运行超时秒数" minimum:"0" maximum:"9223372036" desc:"0 表示不设置总期限"` // 0 = no overall deadline
+	MaxErrorCount         int `json:"maxErrorCount,omitempty" label:"内部错误次数上限" minimum:"0" maximum:"2147483647" desc:"默认 5 次后转人工处理"`     // default 5 before manual_intervention
+}
+
+func (p RunPolicy) checkFields(add func(string, string)) {
+	checkLimit(add, "overallTimeoutSeconds", p.OverallTimeoutSeconds, maxPolicySeconds)
+	checkLimit(add, "maxErrorCount", p.MaxErrorCount, math.MaxInt32)
 }
 
 // EffectiveMaxErrors returns the consecutive internal error threshold before isolating to manual_intervention.

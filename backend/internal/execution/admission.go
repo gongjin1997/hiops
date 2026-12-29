@@ -174,7 +174,7 @@ func insertTargetsTx(ctx context.Context, tx *sql.Tx, runID string, steps []prep
 	i := 0
 	for _, step := range steps {
 		batchSize := step.spec.Policy.BatchSize
-		maxAttempts := max(1, 1+step.spec.Policy.RetryCount)
+		maxAttempts := 1 + step.spec.Policy.RetryCount
 		for _, target := range step.targets {
 			ids[i], stepIDs[i] = store.UID(), step.id
 			kinds[i], keys[i], services[i] = target.Kind, target.Key, target.ServiceName

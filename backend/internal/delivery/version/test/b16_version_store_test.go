@@ -470,6 +470,8 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 		`{"steps":[{"type":"sqlTool","config":{"sqlFile":"/init.sql","password":"hidden"}}]}`,
 		`{"steps":[{"type":"script","config":{"scriptContent":"echo ready","params":{"count":1}}}]}`,
 		`{"steps":[{"type":"sleepStep","config":{"seconds":-1}}]}`,
+		`{"steps":[{"type":"startStep","policy":{"retryIntervalSeconds":-1}}]}`,
+		`{"steps":[{"type":"startStep","policy":{"batchSize":-1}}]}`,
 		`{"steps":[{"type":"script","config":{"scriptContent":"echo ready","params":{"count":null}}}]}`,
 		`{"steps":[{"type":"script","config":{"scriptContent":"echo ${MISSING}"}}]}`,
 		`{"steps":[{"key":"a","type":"startStep","dependsOn":["a"]}]}`,

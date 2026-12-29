@@ -194,6 +194,9 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		{stepMap{"type": "startStep", "dependsOn": []string{"missing"}}, "dependsOn[0]"},
 		{stepMap{"type": "startStep", "policy": stepMap{"timeoutSeconds": "0"}}, "policy.timeoutSeconds"},
 		{stepMap{"type": "startStep", "policy": stepMap{"onFailure": "unknown"}}, "policy.onFailure"},
+		{stepMap{"type": "startStep", "policy": stepMap{"timeoutSeconds": 604801}}, "policy.timeoutSeconds"},
+		{stepMap{"type": "startStep", "policy": stepMap{"retryCount": -1}}, "policy.retryCount"},
+		{stepMap{"type": "startStep", "disable": true, "policy": stepMap{"failureTolerancePercent": 101}}, "policy.failureTolerancePercent"},
 		{stepMap{"type": "sqlTool", "password": "private-fixture", "config": stepMap{"connectionRef": "n", "sqlContent": "SELECT 1"}}, "password"},
 	} {
 		badStep(t, h, "POST", base+"/templates", stepMap{"name": "invalid", "steps": []stepMap{tc.row}}, "steps[0]."+tc.key)

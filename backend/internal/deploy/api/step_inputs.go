@@ -176,13 +176,6 @@ func (e stepErrors) common() {
 	for _, f := range st.inputErrors {
 		e.add(f.Field, f.Message)
 	}
-	p := st.Policy
-	if p.TimeoutSeconds < 0 || p.TimeoutSeconds > 604800 {
-		e.add("policy.timeoutSeconds", "超时时间须为 1 至 604800 秒")
-	}
-	if p.OnFailure != "" && p.OnFailure != execution.OnFailureFail && p.OnFailure != execution.OnFailureContinue {
-		e.add("policy.onFailure", "失败策略须为 fail 或 continue")
-	}
 	if hoststep.Fields(st.Type) != nil || st.Type == "script" || st.Type == "sendFile" || st.Type == "sqlTool" {
 		if strings.TrimSpace(st.Name) == "" && strings.TrimSpace(st.Key) == "" {
 			e.add("name", "请填写步骤显示名")

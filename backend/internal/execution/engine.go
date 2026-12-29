@@ -277,6 +277,7 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 	var lockKeys []TargetLockKey
 
 	var fields httpx.FieldErrors
+	req.Policy.checkFields(fields.Add)
 	for index, st := range req.Steps {
 		field := func(name, msg string) { fields.Add(fmt.Sprintf("steps[%d].%s", index, name), msg) }
 		st.Key = strings.TrimSpace(st.Key)

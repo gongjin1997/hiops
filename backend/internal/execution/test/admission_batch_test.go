@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit"
 )
 
@@ -44,6 +46,53 @@ func admissionRequest(t testing.TB, hosts []string) execution.CreateRunRequest {
 			Key: "apply", Name: "写入", ExecutorType: "admissionProbe", Input: raw,
 			Policy: execution.StepPolicy{BatchSize: 10, RetryCount: 2},
 		}},
+	}
+}
+
+func TestExecutionPolicyBoundsPostgres(t *testing.T) {
+	s := admissionService(t)
+	check := func(run execution.RunPolicy, step execution.StepPolicy, want ...string) {
+		t.Helper()
+		req := admissionRequest(t, []string{"one"})
+		req.Policy, req.Steps[0].Policy = run, step
+		tx, err := s.DB.BeginTx(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		_, err = s.CreateRunTx(t.Context(), tx, req)
+		if len(want) == 0 {
+			if err != nil {
+				t.Errorf("valid boundary: %v", err)
+			}
+			return
+		}
+		fields, ok := httpx.AsFieldErrors(err)
+		if !ok {
+			t.Errorf("want %v, got %v", want, err)
+			return
+		}
+		var got []string
+		for _, field := range fields.List() {
+			got = append(got, field.Field)
+		}
+		slices.Sort(got)
+		slices.Sort(want)
+		if !slices.Equal(got, want) {
+			t.Errorf("fields %v, want %v", got, want)
+		}
+	}
+	check(execution.RunPolicy{OverallTimeoutSeconds: -1, MaxErrorCount: -1}, execution.StepPolicy{}, "policy.overallTimeoutSeconds", "policy.maxErrorCount")
+	check(execution.RunPolicy{}, execution.StepPolicy{RetryCount: math.MaxInt32}, "steps[0].policy.retryCount")
+	seconds := int64(math.MaxInt64) / int64(time.Second)
+	if int64(math.MaxInt) > seconds {
+		maxTime := int(seconds)
+		check(execution.RunPolicy{OverallTimeoutSeconds: maxTime, MaxErrorCount: math.MaxInt32}, execution.StepPolicy{
+			StartAfterSeconds: maxTime, TimeoutSeconds: maxTime, RetryIntervalSeconds: maxTime, RetryCount: math.MaxInt32 - 1,
+		})
+		check(execution.RunPolicy{OverallTimeoutSeconds: maxTime + 1, MaxErrorCount: math.MaxInt}, execution.StepPolicy{
+			StartAfterSeconds: maxTime + 1, TimeoutSeconds: maxTime + 1, RetryIntervalSeconds: maxTime + 1,
+		}, "policy.overallTimeoutSeconds", "policy.maxErrorCount", "steps[0].policy.startAfterSeconds", "steps[0].policy.timeoutSeconds", "steps[0].policy.retryIntervalSeconds")
 	}
 }
 
