@@ -99,6 +99,14 @@ export function acceptanceVersion(report: AcceptanceReport): string {
   )
 }
 
+// 计时和详情按同一组有效回执计算。空占位不能结束本轮计时。
+export function checkEntries(item?: PlanItem) {
+  const checks = item?.checkDetails?.checks
+  return Array.isArray(checks)
+    ? checks.filter((c) => typeof c?.name === 'string' && typeof c.passed === 'boolean')
+    : []
+}
+
 function scopedItems(project: DeliveryProject) {
   return (project.planItems ?? []).filter(
     (it) => it.envId === project.envId && it.projectId === project.id,

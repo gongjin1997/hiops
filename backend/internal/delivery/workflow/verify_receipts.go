@@ -78,23 +78,27 @@ func (meta *verifyStepInputMeta) outcome(target *execution.Target) CheckOutcome 
 	return out
 }
 
-type recordedCheck struct {
+// RecordedCheck keeps the manifest position even when check names repeat.
+type RecordedCheck struct {
 	CheckOutcome
 	CheckIndex *int `json:"checkIndex"`
 	Attempt    int  `json:"attempt,omitempty"`
 }
 
-type verificationDetails struct {
+// VerificationDetails is shared by the receipt writer and project detail.
+type VerificationDetails struct {
 	// All entries in this batch start waiting for their checks in the same SQL statement.
 	StartedAt   *time.Time      `json:"startedAt,omitempty"`
-	TotalChecks int             `json:"totalChecks"`
-	Checks      []recordedCheck `json:"checks"`
+	CheckedAt   *time.Time      `json:"checkedAt,omitempty"`
+	Message     string          `json:"message,omitempty"`
+	TotalChecks int             `json:"totalChecks,omitempty"`
+	Checks      []RecordedCheck `json:"checks"`
 	failed      int
 }
 
 // Only a complete set of distinct, ordered positions can satisfy a check.
 // Never infer a position from a display name or an endpoint.
-func (d *verificationDetails) prepare() bool {
+func (d *VerificationDetails) prepare() bool {
 	if d.TotalChecks <= 0 || d.Checks == nil {
 		return false
 	}
@@ -112,11 +116,11 @@ func (d *verificationDetails) prepare() bool {
 	return true
 }
 
-func (d *verificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome, attempt int) bool {
-	idx, found := slices.BinarySearchFunc(d.Checks, *meta.CheckIndex, func(c recordedCheck, position int) int {
+func (d *VerificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome, attempt int) bool {
+	idx, found := slices.BinarySearchFunc(d.Checks, *meta.CheckIndex, func(c RecordedCheck, position int) int {
 		return *c.CheckIndex - position
 	})
-	record := recordedCheck{CheckOutcome: out, CheckIndex: meta.CheckIndex, Attempt: attempt}
+	record := RecordedCheck{CheckOutcome: out, CheckIndex: meta.CheckIndex, Attempt: attempt}
 	if found {
 		old := d.Checks[idx]
 		if old.Attempt > attempt || old.Attempt == attempt && old.CheckOutcome == out {
@@ -135,7 +139,7 @@ func (d *verificationDetails) record(meta *verifyStepInputMeta, out CheckOutcome
 	return true
 }
 
-func (d verificationDetails) status() string {
+func (d VerificationDetails) status() string {
 	if d.failed > 0 {
 		return "failed"
 	}
@@ -148,7 +152,7 @@ func (d verificationDetails) status() string {
 type verifyItem struct {
 	instanceKey
 	id, kind, versionID, version, status string
-	details                              verificationDetails
+	details                              VerificationDetails
 }
 
 type verifyRecord struct {

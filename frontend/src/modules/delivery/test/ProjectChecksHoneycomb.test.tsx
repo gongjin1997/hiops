@@ -141,12 +141,16 @@ it.each(['verify', 'execute'])('%s 的调测条目按服务聚合，保留原目
     checkDetails: {
       checks: [
         {
+          checkIndex: 0,
+          execution: 'agent',
+          kind: 'process',
           name: '进程样例',
           passed: false,
           latencyMs: 12,
           target: 'not-for-display',
           message: 'not-for-display',
         },
+        // @ts-expect-error 模拟接口返回缺失的检查项。
         null,
       ],
     },

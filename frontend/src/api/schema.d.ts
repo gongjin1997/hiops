@@ -2850,7 +2850,7 @@ export interface PlanItem {
   artifactRef?: string;
   attemptCount: number;
   attempts?: PlanItemAttempt[];
-  checkDetails?: Record<string, unknown>;
+  checkDetails?: VerificationDetails;
   checkStatus: string;
   dependsOn?: string[];
   deployMode: string;
@@ -3158,6 +3158,18 @@ export interface ReclassifyReport {
 
 export interface ReclassifyRequest {
   previewId: string;
+}
+
+export interface RecordedCheck {
+  attempt?: number;
+  checkIndex?: number;
+  execution: string;
+  kind: string;
+  latencyMs: number;
+  message: string;
+  name: string;
+  passed: boolean;
+  target: string;
 }
 
 export interface RedactedParamEntry {
@@ -4581,6 +4593,14 @@ export interface UpstreamUpdateInput {
   healthCheckPath?: string;
   name?: string;
   timeoutMs?: number;
+}
+
+export interface VerificationDetails {
+  checkedAt?: string;
+  checks?: RecordedCheck[];
+  message?: string;
+  startedAt?: string;
+  totalChecks?: number;
 }
 
 export interface VersionDeployment {

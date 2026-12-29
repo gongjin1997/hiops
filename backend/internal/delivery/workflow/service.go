@@ -1979,17 +1979,24 @@ func loadPlanItemsForUpdate(ctx context.Context, tx *sql.Tx, envID, projectID st
 }
 func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock string) ([]PlanItem, error) {
 	out, err := store.Rows(ctx, q, func(rows *sql.Rows, it *PlanItem) error {
-		var specRaw []byte
+		var specRaw, checks []byte
 		if err := rows.Scan(
 			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall, pq.Array(&it.DiffCategories),
 			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, pq.Array(&it.DependsOn), &it.DeployMode, &it.TemplateRef, &it.TemplateVersion, &it.ScriptName,
 			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
-			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
+			&checks, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
 			&it.Waived, &it.WaiveReason, &it.WaivedBy, &it.WaivedAt, &it.LastError, &it.DurationMS, &it.Reason, &it.StartedAt, &it.FinishedAt, &it.PlanIssue, &it.rollbackTimeoutSeconds,
 		); err != nil {
 			return err
 		}
 
+		if string(checks) != "{}" {
+			details := &VerificationDetails{Checks: []RecordedCheck{}}
+			if err := json.Unmarshal(checks, details); err != nil {
+				return err
+			}
+			it.CheckDetails = details
+		}
 		return json.Unmarshal(specRaw, &it.Spec)
 	}, `SELECT id, project_id, environment_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
  from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, template_version, script_name,

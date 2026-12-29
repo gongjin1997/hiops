@@ -13,6 +13,13 @@ import { ProjectDetailPage } from '../pages/ProjectDetailPage'
 import { descValue } from '@/testing/descriptions'
 
 const url = '/api/v1/environments/lab/delivery/projects/p1'
+const outcome = {
+  execution: 'agent',
+  kind: 'tcp',
+  target: 'not-for-display',
+  message: 'not-for-display',
+  latencyMs: 12,
+}
 const noRollback = '数据库不自动回退：版本未提供回退脚本'
 const missing = '新版本已不包含：legacy，需人工下线'
 const prompt = '版本未提供卸载脚本，请在主机手工处理后点击“确认已下线”'
@@ -295,13 +302,23 @@ describe('交付工程计划项', () => {
       startedAt: '2026-05-04T04:01:05Z',
       checkedAt: '2026-05-04T04:01:20Z',
       totalChecks: 2,
-      checks: [{ name: 'a', passed: false }],
+      checks: [{ ...outcome, checkIndex: 0, name: 'a', passed: false }],
     }
-    refresh({ checkStatus: 'failed', checkDetails: partial })
+    refresh({
+      checkStatus: 'failed',
+      checkDetails: {
+        ...partial,
+        // @ts-expect-error 模拟运行中收到不完整的第二条回执。
+        checks: [...partial.checks, null],
+      },
+    })
     await waitFor(() => expect(within(row(/svc-probe/)).getByText('1 分')).toBeTruthy())
     refresh({
       checkStatus: 'failed',
-      checkDetails: { ...partial, checks: [...partial.checks, { name: 'b', passed: true }] },
+      checkDetails: {
+        ...partial,
+        checks: [...partial.checks, { ...outcome, checkIndex: 1, name: 'b', passed: true }],
+      },
     })
     await waitFor(() => expect(within(row(/svc-probe/)).getByText('15 秒')).toBeTruthy())
     refresh({ checkDetails: { startedAt: '2026-05-04T04:02:00Z', checks: [] } })
@@ -761,9 +778,8 @@ describe('交付工程调测豁免', () => {
     waiveReason: '上次仅豁免执行',
     checkDetails: {
       checks: [
-        null,
-        { name: '端口', passed: true },
-        { name: '订单进程', passed: false, message: 'not-for-display' },
+        { ...outcome, checkIndex: 0, name: '端口', passed: true },
+        { ...outcome, checkIndex: 1, name: '订单进程', passed: false },
       ],
     },
   })

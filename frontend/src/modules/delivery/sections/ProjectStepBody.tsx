@@ -48,6 +48,7 @@ import {
   awaitingManualRemoval,
   projectAllows,
   type projectPrechecks,
+  checkEntries,
   planProgress,
   planRows,
   tierOrder,
@@ -1229,25 +1230,6 @@ function checkState(row: PlanRow) {
   }
 }
 
-type CheckEntry = { name: string; passed: boolean; latencyMs?: unknown }
-
-function checkEntries(item?: PlanRow) {
-  const value = item?.checkDetails
-  const checks: unknown[] =
-    value && typeof value === 'object' && 'checks' in value && Array.isArray(value.checks)
-      ? value.checks
-      : []
-  return checks.filter(
-    (c): c is CheckEntry =>
-      !!c &&
-      typeof c === 'object' &&
-      'name' in c &&
-      typeof c.name === 'string' &&
-      'passed' in c &&
-      typeof c.passed === 'boolean',
-  )
-}
-
 // 只显示结构化的检查名称与结论，不展示执行端的原始消息或地址。
 function checkRemark(item: PlanRow) {
   if (item.action === 'skip' || item.action === 'remove') return remarkText(item)
@@ -1289,13 +1271,7 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
           {item.action !== 'skip' &&
             item.action !== 'remove' &&
             checks.map((c, index) => {
-              const ms =
-                'latencyMs' in c &&
-                typeof c.latencyMs === 'number' &&
-                Number.isFinite(c.latencyMs) &&
-                c.latencyMs >= 0
-                  ? c.latencyMs
-                  : null
+              const ms = Number.isFinite(c.latencyMs) && c.latencyMs >= 0 ? c.latencyMs : null
               return (
                 <DescriptionList
                   key={index}

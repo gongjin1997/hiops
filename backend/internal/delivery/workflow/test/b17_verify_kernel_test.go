@@ -2,7 +2,6 @@ package workflow_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -141,10 +140,17 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	if vProcRes.Status != workflow.StatusVerifyFailed || vProcRes.VerifyRunID == "" {
 		t.Fatalf("B17 Case 2: expected verify_failed with verifyRunId, got status=%s run=%q items=%+v", vProcRes.Status, vProcRes.VerifyRunID, vProcRes.PlanItems)
 	}
-	if len(vProcRes.PlanItems) != 1 || vProcRes.PlanItems[0].CheckStatus != "failed" || !strings.Contains(string(vProcRes.PlanItems[0].CheckDetails), "进程实例数不足") {
-		t.Fatalf("B17 Case 2: expected real Agent failure message '进程实例数不足', got status=%s details=%s",
-			vProcRes.PlanItems[0].CheckStatus, string(vProcRes.PlanItems[0].CheckDetails))
+	failedCheck := func(project workflow.Project, message string) {
+		t.Helper()
+		if len(project.PlanItems) != 1 || project.PlanItems[0].CheckStatus != "failed" {
+			t.Fatalf("expected one failed check for %s", project.ID)
+		}
+		d := project.PlanItems[0].CheckDetails
+		if d == nil || len(d.Checks) != 1 || d.Checks[0].Passed || !strings.Contains(d.Checks[0].Message, message) {
+			t.Fatalf("expected failed check %q, got %+v", message, d)
+		}
 	}
+	failedCheck(vProcRes, "进程实例数不足")
 	// Verify kernel run was KindDeliveryVerify!
 	var verifyKind string
 	if err := h.DB.QueryRowContext(ctx, `SELECT kind FROM exec_runs WHERE id=$1`, vProcRes.VerifyRunID).Scan(&verifyKind); err != nil || verifyKind != execution.KindDeliveryVerify {
@@ -181,11 +187,10 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	}, http.StatusCreated, &pK8s)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pK8s.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
 	vK8sRes := verifyAndWaitSettled(t, h, pK8s.ID, 20*time.Second)
-	if vK8sRes.Status != workflow.StatusVerifyFailed || len(vK8sRes.PlanItems) != 1 ||
-		!strings.Contains(string(vK8sRes.PlanItems[0].CheckDetails), "不支持该检查种类") {
-		t.Fatalf("B17 Case 3: expected container process check to fail with '不支持该检查种类', got status=%s details=%s",
-			vK8sRes.Status, string(vK8sRes.PlanItems[0].CheckDetails))
+	if vK8sRes.Status != workflow.StatusVerifyFailed {
+		t.Fatalf("container verify status=%s", vK8sRes.Status)
 	}
+	failedCheck(vK8sRes, "不支持该检查种类")
 
 	// ---- Cases 4 & 5: Service-scope ${ORDER_PORT} overrides env-scope AND delayed service passes on 3rd retry after StartAfterSeconds ----
 	relRetry := writeManifestFixture(t, h.KitRoot, "b17/retry-1.0.0", map[string]any{
@@ -249,9 +254,9 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	verifyStart := time.Now()
 	vRetryRes := verifyAndWaitSettled(t, h, pRetry.ID, 30*time.Second)
 	elapsed := time.Since(verifyStart)
-	if vRetryRes.Status != workflow.StatusPendingAcceptance {
-		t.Fatalf("B17 Cases 4/5: expected verify to pass after retries with service-scope ORDER_PORT=%s, got status=%s details=%s",
-			orderPortStr, vRetryRes.Status, string(vRetryRes.PlanItems[0].CheckDetails))
+	if vRetryRes.Status != workflow.StatusPendingAcceptance || len(vRetryRes.PlanItems) != 1 {
+		t.Fatalf("B17 Cases 4/5: expected verify to pass after retries with service-scope ORDER_PORT=%s, got status=%s items=%d",
+			orderPortStr, vRetryRes.Status, len(vRetryRes.PlanItems))
 	}
 	if hits.Load() != 3 {
 		t.Fatalf("B17 Case 4: expected exactly 3 HTTP attempts (2 failed + 1 succeeded), got %d", hits.Load())
@@ -259,11 +264,13 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	if elapsed < 3*time.Second {
 		t.Fatalf("B17 Case 4: expected StartAfterSeconds(2s) + retry intervals (>=3s total), got %s", elapsed)
 	}
-	var parsedDetails struct {
-		Checks []workflow.CheckOutcome `json:"checks"`
+	details := vRetryRes.PlanItems[0].CheckDetails
+	if details == nil || details.StartedAt == nil || details.CheckedAt == nil || details.CheckedAt.Before(*details.StartedAt) ||
+		details.TotalChecks != 1 || len(details.Checks) != 1 {
+		t.Fatalf("incomplete check timing or counts: %+v", details)
 	}
-	_ = json.Unmarshal(vRetryRes.PlanItems[0].CheckDetails, &parsedDetails)
-	if len(parsedDetails.Checks) != 1 || !parsedDetails.Checks[0].Passed || !strings.Contains(parsedDetails.Checks[0].Target, fmt.Sprintf(":%s/healthz", orderPortStr)) {
-		t.Fatalf("B17 Case 5: expected resolved target with service-scope port %s, got %+v", orderPortStr, parsedDetails.Checks)
+	check := details.Checks[0]
+	if check.CheckIndex == nil || *check.CheckIndex != 0 || !check.Passed || !strings.Contains(check.Target, fmt.Sprintf(":%s/healthz", orderPortStr)) {
+		t.Fatalf("B17 Case 5: expected resolved check with port %s, got %+v", orderPortStr, check)
 	}
 }
