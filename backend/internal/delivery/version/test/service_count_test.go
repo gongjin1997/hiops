@@ -124,10 +124,18 @@ func TestProductVersionServiceCountLimitAndErrorPostgres(t *testing.T) {
 	}
 	paths := []string{n06System, n06List("sample")}
 	for _, path := range paths {
+		for _, raw := range []string{"0", "bad", "201"} {
+			w := get(path + "?product=same&limit=" + raw)
+			var body httpx.ErrorEnvelope
+			if w.Code != http.StatusBadRequest || json.Unmarshal(w.Body.Bytes(), &body) != nil ||
+				body.Error.Code != httpx.ErrCodeBadRequest || body.Error.Details["field"] != "limit" || strings.Contains(w.Body.String(), `"items"`) {
+				t.Fatalf("limit=%q 应明确提示参数错误，实际状态 %d", raw, w.Code)
+			}
+		}
 		for _, tc := range []struct {
 			q    string
 			want int
-		}{{"", 50}, {"0", 50}, {"bad", 50}, {"1", 1}, {"200", 200}, {"201", 200}} {
+		}{{"", 50}, {"1", 1}, {"50", 50}, {"200", 200}} {
 			w := get(path + "?product=same&limit=" + tc.q)
 			var list struct {
 				Items []struct {

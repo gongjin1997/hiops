@@ -166,13 +166,14 @@ func TestVersionDeploymentPageAndErrorsPostgres(t *testing.T) {
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,version,version_id,service_name,target_key)
  SELECT $1,product,version,id,'web','private-target-'||id FROM delivery_product_versions WHERE product='many'`, h.EnvID)
 	admin := versionClient{h: h}
-	for _, limit := range []int{1, 50, 200, 201} {
+	admin.get(t, n06List(h.EnvID)+"?product=many&limit=201", 400, nil)
+	for _, limit := range []int{1, 50, 200} {
 		var result struct {
 			Items []listEvidence
 			Total int
 		}
 		admin.get(t, fmt.Sprintf("%s?product=many&limit=%d", n06List(h.EnvID), limit), 200, &result)
-		if result.Total != min(limit, 200) || result.Total != len(result.Items) {
+		if result.Total != limit || result.Total != len(result.Items) {
 			t.Fatal("page size changed")
 		}
 		for i, it := range result.Items {
