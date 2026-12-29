@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
@@ -18,7 +16,6 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 const (
@@ -26,81 +23,27 @@ const (
 	repositoryFilesPath = dispatchBase + "/repository-files"
 )
 
-type OpsRepositoryFilePage struct {
-	Items      []software.DistributionFile `json:"items" label:"可分发文本文件" required:"true"`
-	NextCursor string                      `json:"nextCursor,omitempty" label:"下一页游标"`
-}
-
 func init() {
-	schemas := map[string]any{}
-	openapi.ReflectSchema(OpsRepositoryFilePage{}, schemas)
-	// The template picker already publishes this same software projection.
-	delete(schemas, "DistributionFile")
-	openapi.RegisterFragment(openapi.Fragment{Name: "ops_repository_dispatch", Schemas: schemas, Operations: map[string]openapi.OperationOverride{
-		"GET " + repositoryFilesPath: {ResponseSchema: "OpsRepositoryFilePage", Description: "只返回本环境软件仓库里的文本制品，不返回内容，需同时具备作业记录读取和分发权限。",
-			QueryParameters: []map[string]any{
-				{"name": "q", "in": "query", "description": "按文件名、软件名称、版本或编号检索，按字面匹配", "schema": map[string]any{"type": "string"}},
-				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "default": httpx.DefaultPageSize, "minimum": 1, "maximum": httpx.MaxPageSize}},
-				{"name": "cursor", "in": "query", "description": "同主体、环境、应用和查询的上一页游标", "schema": map[string]any{"type": "string"}},
-			}},
+	openapi.RegisterFragment(openapi.Fragment{Name: "ops_repository_dispatch", Operations: map[string]openapi.OperationOverride{
+		"GET " + repositoryFilesPath: {
+			Description:     "只返回本环境软件仓库里的文本制品，不返回内容，需同时具备作业记录读取和分发权限。",
+			QueryParameters: openapi.CandidateParameters("按文件名、软件名称、版本或编号检索，按字面匹配", httpx.DefaultPageSize),
+		},
 		"POST " + dispatchBase: {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(), Description: "提交文本 content，或同时提交仓库文件编号和 SHA-256 摘要。两种来源只能选择一种。"},
 	}})
 }
 
 func (s *Service) repositoryRoutes(reg func(httpx.RouteSpec, http.HandlerFunc)) {
 	reg(httpx.RouteSpec{Method: http.MethodGet, Pattern: repositoryFilesPath, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", OperationID: "listOpsRepositoryFiles", Summary: "检索可分发的仓库文本文件",
-		Response: OpsRepositoryFilePage{}}, s.listRepositoryFiles)
+		Response: software.SoftwareFileCandidates{}}, s.listRepositoryFiles)
 	reg(httpx.RouteSpec{Method: http.MethodPost, Pattern: dispatchBase, Scope: httpx.ScopeEnvironment, Permission: perm.PermOpsDispatchExecute, Tag: "ops", AsyncAccepted: true, OperationID: "dispatchOpsFile",
 		Summary: "核对文本或仓库文件并受理分发", Request: FileDispatchRequest{}}, s.sourceJob(perm.PermOpsDispatchExecute, s.admitFile))
-}
-
-type repositoryCursor struct {
-	ID    string `json:"id"`
-	Check string `json:"check"`
-}
-
-func (src jobSource) fileCursor(q, id string) string {
-	scope := strings.Join([]string{repositoryFilesPath, src.env, src.actor.SubjectType, src.actor.ID, q, id}, "\x00")
-	return httpx.EncodeCursor(repositoryCursor{ID: id, Check: store.TokenDigest(scope)})
 }
 
 func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 	src, ok := s.openJobSource(w, r, perm.PermOpsDispatchExecute)
 	if !ok {
 		return
-	}
-	invalid := func(k string) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "仓库文件查询参数无效", map[string]any{"field": k})
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		invalid("q")
-		return
-	}
-	for k, v := range values {
-		if k != "q" && k != "limit" && k != "cursor" {
-			invalid("query")
-			return
-		}
-		if len(v) != 1 {
-			invalid(k)
-			return
-		}
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-	if !ok {
-		return
-	}
-	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
-		invalid("q")
-		return
-	}
-	var c repositoryCursor
-	if raw := values.Get("cursor"); raw != "" {
-		if len(raw) > 1024 || httpx.DecodeCursor(raw, &c) != nil || !software.ValidDistributionID(c.ID) || raw != src.fileCursor(pg.Query, c.ID) {
-			invalid("cursor")
-			return
-		}
 	}
 	ctx := r.Context()
 	tx, err := src.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
@@ -112,17 +55,7 @@ func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 	if !src.allowed(w, r, tx) {
 		return
 	}
-	items, err := software.ListDistributionFiles(ctx, tx, src.env, pg.Query, c.ID, pg.Limit+1, contract.MaxArchive)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	page := OpsRepositoryFilePage{Items: items}
-	if len(items) > pg.Limit {
-		page.Items = items[:pg.Limit]
-		page.NextCursor = src.fileCursor(pg.Query, page.Items[pg.Limit-1].ID)
-	}
-	httpx.WriteJSON(w, 200, page)
+	software.WriteDistributionPage(w, r, tx, src.actor, contract.MaxArchive)
 }
 
 func (req FileDispatchRequest) valid(w http.ResponseWriter) bool {

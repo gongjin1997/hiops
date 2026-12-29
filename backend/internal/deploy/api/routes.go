@@ -14,6 +14,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/software"
 )
 
 func init() {
@@ -63,7 +64,10 @@ func init() {
 				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": 100}},
 				{"name": "before", "in": "query", "description": "上一页返回的 nextCursor", "schema": map[string]any{"type": "integer", "minimum": 1}},
 			}},
-			"GET " + repositoryCandidatesPath: fileCandidateOperation("须同时具有 deploy.template:write 与 ops.record:read。模板和组件的 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。"),
+			"GET " + repositoryCandidatesPath: {
+				Description:     "须同时具有 deploy.template:write 与 ops.record:read。模板和组件的 sendFile.config 成对保存 repositoryFileId 与 repositoryFileSha256，准备时重新核验文件和仓库读权。",
+				QueryParameters: openapi.CandidateParameters("按文件名、软件名称、版本或编号检索，按字面匹配", httpx.DefaultPageSize),
+			},
 		},
 	})
 }
@@ -107,7 +111,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Method: http.MethodGet, Pattern: repositoryCandidatesPath, Permission: perm.PermDeployTemplateWrite,
 		Scope: httpx.ScopeEnvironment, Tag: "deploy",
 		OperationID: "listDeploySoftwareFileCandidates", Summary: "分页查询可分发的软件仓库文本文件",
-		Response: SoftwareFileCandidates{},
+		Response: software.SoftwareFileCandidates{},
 	}, s.handleRepositoryCandidates)
 
 	reg(httpx.RouteSpec{

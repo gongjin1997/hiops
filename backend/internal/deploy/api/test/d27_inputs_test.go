@@ -20,6 +20,7 @@ import (
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
+	"hiops/internal/software"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
@@ -453,7 +454,7 @@ func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id string
 	return testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: id, Env: h.EnvID, Filename: id + ".txt", Content: body, Dir: dir})
 }
 
-func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) deployapi.SoftwareFileCandidates {
+func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) software.SoftwareFileCandidates {
 	t.Helper()
 	r := h.DoRaw("GET", path, nil, nil)
 	defer r.Body.Close()
@@ -466,7 +467,7 @@ func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) d
 			t.Fatal("unexpected file data", marker)
 		}
 	}
-	var out deployapi.SoftwareFileCandidates
+	var out software.SoftwareFileCandidates
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(&out) != nil || out.Items == nil {
@@ -525,7 +526,15 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	if len(candidatePage(t, h, path+"?q=%25").Items) != 0 {
 		t.Fatal("wildcard search")
 	}
-	for _, bad := range []string{"?q=other&cursor=" + cursor, "?limit=201", "?q=%00", "?cursor=bad"} {
+	dispatch := "/api/v1/environments/" + h.EnvID + "/ops/file-dispatch/repository-files"
+	var ops software.SoftwareFileCandidates
+	configHTTP(t, h, "GET", dispatch+"?limit=1", nil, 200, &ops, nil)
+	if len(ops.Items) != 1 || ops.Items[0] != first.Items[0] || ops.NextCursor == "" || ops.NextCursor == first.NextCursor {
+		t.Fatal("两个入口应返回相同文件，游标按入口隔离")
+	}
+	configHTTP(t, h, "GET", dispatch+"?cursor="+cursor, nil, 400, nil, nil)
+	for _, bad := range []string{"?q=other&cursor=" + cursor, "?limit=201", "?q=%00", "?cursor=bad",
+		"?cursor=" + url.QueryEscape(ops.NextCursor), "?before=" + cursor, "?cursor=+", "?pageSize=1", "?page=2", "?unknown=1"} {
 		var e httpx.ErrorEnvelope
 		configHTTP(t, h, "GET", path+bad, nil, 400, &e, nil)
 		if e.Error.Code != httpx.ErrCodeBadRequest || e.Error.Details["field"] == nil {

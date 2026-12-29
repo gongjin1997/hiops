@@ -24,7 +24,7 @@ import (
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/ops"
-	"hiops/internal/ops/jobsapi"
+	"hiops/internal/software"
 )
 
 const repoFiles = jobBase + "/ops/file-dispatch/repository-files"
@@ -53,10 +53,10 @@ func repoFixture(t *testing.T) *jobFixture {
 	return f
 }
 
-func repoPage(t *testing.T, f *jobFixture, url string) jobsapi.OpsRepositoryFilePage {
+func repoPage(t *testing.T, f *jobFixture, url string) software.SoftwareFileCandidates {
 	t.Helper()
 	w := f.expect(t, url, "", "", 200, "")
-	var page jobsapi.OpsRepositoryFilePage
+	var page software.SoftwareFileCandidates
 	if json.Unmarshal(w.Body.Bytes(), &page) != nil || page.Items == nil {
 		t.Fatal("invalid page")
 	}
@@ -128,7 +128,8 @@ func TestOpsRepositoryCursorPostgres(t *testing.T) {
 	p := repoPage(t, f, repoFiles+"?limit=1")
 	next := repoFiles + "?cursor=" + p.NextCursor
 	for raw, field := range map[string]string{"?q=a&q=b": "q", "?q=%00": "q", "?q=%ff": "q", "?limit=0": "limit", "?limit=201": "limit",
-		"?cursor=bad": "cursor", "?cursor=" + p.NextCursor + "&q=other": "cursor", "?cursor=" + p.NextCursor + "x": "cursor", "?appId=foreign": "query"} {
+		"?cursor=bad": "cursor", "?cursor=" + p.NextCursor + "&q=other": "cursor", "?cursor=" + p.NextCursor + "x": "cursor", "?appId=foreign": "query",
+		"?pageSize=20": "query", "?before=" + p.NextCursor: "query", "?page=2": "query"} {
 		f.expect(t, repoFiles+raw, "", "", 400, field)
 	}
 	f.actor = "bob"
@@ -388,6 +389,10 @@ func TestOpsRepositoryContract(t *testing.T) {
 		if op["x-hiops-permissions"].([]string)[0] != perm.PermOpsDispatchExecute {
 			t.Fatal("permission")
 		}
+	}
+	get, _ := json.Marshal(doc.Paths[base+"/repository-files"]["get"])
+	if !bytes.Contains(get, []byte("#/components/schemas/SoftwareFileCandidates")) || doc.Components.Schemas["OpsRepositoryFilePage"] != nil {
+		t.Fatal("模板和运维分发应使用相同的仓库候选结构")
 	}
 	props := doc.Components.Schemas["FileDispatchRequest"].(map[string]any)["properties"].(map[string]any)
 	for _, k := range []string{"content", "path"} {

@@ -334,48 +334,62 @@ it('没有设置权限的人看不到登记入口', async () => {
   expect(screen.queryByRole('link')).toBeNull()
 })
 
+const repoRoute = '/deploy/software-files/candidates'
+const repoFile = {
+  id: 'f1',
+  name: 'app.conf',
+  software: '门户',
+  version: '1',
+  sizeBytes: 9,
+  sha256: 'f'.repeat(64),
+}
+const repoFields = [field('repositoryFileId'), field('repositoryFileSha256'), field('targetPath')]
+
 it('仓库文件：步骤里只存编号和摘要，分发目标等字段不动', async () => {
-  const fields = [field('repositoryFileId'), field('repositoryFileSha256'), field('targetPath')]
   const { config } = mount(
     'sendFile',
-    fields,
+    repoFields,
     { targetPath: '/srv/a' },
     {
-      routes: {
-        '/deploy/software-files/candidates': {
-          items: [
-            {
-              id: 'f1',
-              name: 'app.conf',
-              software: '门户',
-              version: '1',
-              sizeBytes: 9,
-              sha256: 'f'.repeat(64),
-            },
-            {
-              id: 'f2',
-              name: 'big.bin',
-              sizeBytes: 9,
-              sha256: '',
-              disabled: true,
-              disabledReason: '不是文本文件',
-            },
-          ],
-        },
-      },
+      routes: { [repoRoute]: { items: [repoFile] } },
     },
   )
-  // 两个字段共用一个选择框
   expect(screen.getAllByLabelText(L.file)).toHaveLength(1)
   await open(L.file)
-  expect(within(await findOption('big.bin')).getByText('不是文本文件')).toBeTruthy()
-  fireEvent.click(await findOption('app.conf'))
+  const option = await findOption(repoFile.name)
+  expect(option.textContent).toContain(repoFile.sha256)
+  fireEvent.click(option)
   expect(config()).toEqual({
     targetPath: '/srv/a',
-    repositoryFileId: 'f1',
-    repositoryFileSha256: 'f'.repeat(64),
+    repositoryFileId: repoFile.id,
+    repositoryFileSha256: repoFile.sha256,
   })
-  expect(screen.getByText(L.sha + ' ' + 'f'.repeat(64))).toBeTruthy()
+  expect(screen.getByText(L.sha + ' ' + repoFile.sha256)).toBeTruthy()
+})
+
+it.each([
+  { items: [{ ...repoFile, sha256: '' }] },
+  { items: [{ ...repoFile, content: 'private-marker' }] },
+  { items: [repoFile, repoFile] },
+  { items: [], nextCursor: 'orphan' },
+])('仓库文件：异常候选不允许写入模板，重试后能重新选取 %#', async (page) => {
+  const { answer, config } = mount(
+    'sendFile',
+    repoFields,
+    { targetPath: '/srv/a' },
+    {
+      routes: { [repoRoute]: page },
+    },
+  )
+  await open(L.file)
+  await screen.findByText(msg.common.select.failed)
+  expect(queryOption(repoFile.name)).toBeNull()
+  expect(document.body.innerHTML).not.toContain('private-marker')
+  expect(config()).toEqual({ targetPath: '/srv/a' })
+  answer(repoRoute, { items: [repoFile] })
+  await click(msg.common.retry)
+  fireEvent.click(await findOption(repoFile.name))
+  expect(config().repositoryFileSha256).toBe(repoFile.sha256)
 })
 
 const manifestFields = ['serviceName', 'manifestRevisionId', 'namespace'].map((key) => field(key))

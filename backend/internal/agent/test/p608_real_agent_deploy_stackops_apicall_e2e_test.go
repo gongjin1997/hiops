@@ -35,6 +35,7 @@ import (
 	"hiops/internal/execution"
 	"hiops/internal/ops"
 	"hiops/internal/outbound"
+	"hiops/internal/software"
 	"hiops/internal/testkit"
 )
 
@@ -418,7 +419,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	configBody := []byte("service=p608-demo\nmode=dual-agent-verified\nversion=1.0.0\n")
 	configID := uploadArtifact(t, ts, adminClient, "main", "p608-app-config", "1.0.0", "app-config.conf", configBody)
 	candResp, candRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/software-files/candidates?q=app-config", nil, nil)
-	var candidates deployapi.SoftwareFileCandidates
+	var candidates software.SoftwareFileCandidates
 	if err := json.Unmarshal(candRaw, &candidates); err != nil || candResp.StatusCode != http.StatusOK || len(candidates.Items) != 1 || candidates.Items[0].ID != configID {
 		t.Fatalf("uploaded file is not offered: status=%d %+v", candResp.StatusCode, candidates)
 	}

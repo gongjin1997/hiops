@@ -2528,11 +2528,6 @@ export interface OpsExecutionAccount {
   username?: string;
 }
 
-export interface OpsRepositoryFilePage {
-  items: DistributionFile[];
-  nextCursor?: string;
-}
-
 export interface OpsScriptMutationRequest {
   content: string;
   executeUser?: string;

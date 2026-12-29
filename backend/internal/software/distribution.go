@@ -8,11 +8,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // DistributionFile 是软件仓库里能当文本分发的制品。
@@ -130,9 +134,47 @@ func (x *distributionRow) selectable(ctx context.Context) bool {
 	return false
 }
 
-// ListDistributionFiles 按编号顺序列出 after 之后最多 count 个能分发的文件。
-func ListDistributionFiles(ctx context.Context, tx *sql.Tx, env, q, after string, count, maxBytes int) ([]DistributionFile, error) {
-	if strings.TrimSpace(env) == "" || count <= 0 || count > 201 {
+type SoftwareFileCandidates struct {
+	Items      []DistributionFile `json:"items" label:"可分发的仓库文本文件" required:"true"`
+	NextCursor string             `json:"nextCursor,omitempty" label:"下一页游标"`
+}
+
+type distributionCursor struct {
+	ID    string `json:"id"`
+	Check string `json:"check"`
+}
+
+// WriteDistributionPage 在调用方已经核对权限的只读快照中列出文件。游标仅用于同一入口、用户、环境和搜索条件。
+func WriteDistributionPage(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor, maxBytes int) {
+	pg, ok := httpx.ReadCandidateParams(w, r, httpx.DefaultPageSize)
+	if !ok {
+		return
+	}
+	env := r.PathValue("environment")
+	cursor := func(id string) string {
+		scope := strings.Join([]string{r.URL.Path, env, actor.SubjectType, actor.ID, pg.Query, id}, "\x00")
+		return httpx.EncodeCursor(distributionCursor{ID: id, Check: store.TokenDigest(scope)})
+	}
+	var after distributionCursor
+	if raw := pg.Cursor; raw != "" && (len(raw) > 1024 || httpx.DecodeCursor(raw, &after) != nil || !ValidDistributionID(after.ID) || raw != cursor(after.ID)) {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "仓库文件翻页游标无效", map[string]any{"field": "cursor"})
+		return
+	}
+	items, err := listDistributionFiles(r.Context(), tx, env, pg.Query, after.ID, pg.Limit+1, maxBytes)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	page := SoftwareFileCandidates{Items: items}
+	if len(items) > pg.Limit {
+		page.Items = items[:pg.Limit]
+		page.NextCursor = cursor(items[pg.Limit-1].ID)
+	}
+	httpx.WriteJSON(w, http.StatusOK, page)
+}
+
+func listDistributionFiles(ctx context.Context, tx *sql.Tx, env, q, after string, count, maxBytes int) ([]DistributionFile, error) {
+	if strings.TrimSpace(env) == "" || count <= 0 || count > httpx.MaxPageSize+1 {
 		return nil, errors.New("仓库查询条件无效")
 	}
 	out := make([]DistributionFile, 0, count)

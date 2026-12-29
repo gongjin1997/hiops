@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -21,9 +20,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/openapi"
 	"hiops/internal/software"
-	"hiops/internal/store"
 )
 
 // The same projection runs at save time and at admission. Only the latter
@@ -444,74 +441,25 @@ func (c stepContext) file(e stepErrors) (map[string]any, error) {
 		"user": in.User, "group": in.Group, "mode": in.Mode, "timeout": e.st.Policy.TimeoutSeconds}, nil
 }
 
-type repositoryCursor struct {
-	Scope string `json:"scope"`
-	After string `json:"after"`
-}
+const repositoryCandidatesPath = "/environments/{environment}/deploy/software-files/candidates"
 
 func (s *Service) handleRepositoryCandidates(w http.ResponseWriter, r *http.Request) {
 	scope, ok := s.open(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
-	invalid := func(field string) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "文件查询参数无效", map[string]any{"field": field})
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
+	ctx := r.Context()
+	tx, err := scope.snapshot(ctx)
 	if err != nil {
-		invalid("q")
+		httpx.InternalError(w, err)
 		return
 	}
-	for _, key := range []string{"q", "limit", "cursor"} {
-		if len(values[key]) > 1 {
-			invalid(key)
-			return
-		}
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-	if !ok {
-		return
-	}
-	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
-		invalid("q")
-		return
-	}
-	binding := store.TokenDigest(strings.Join([]string{"deploy-software-files", scope.env, scope.actor.SubjectType, scope.actor.ID, pg.Query}, "\x00"))
-	var cursor repositoryCursor
-	if token := strings.TrimSpace(values.Get("cursor")); token != "" {
-		if len(token) > 32768 || httpx.DecodeCursor(token, &cursor) != nil || cursor.Scope != binding || !software.ValidDistributionID(cursor.After) || httpx.EncodeCursor(cursor) != token {
-			invalid("cursor")
-			return
-		}
-	}
-	page, err := scope.repositoryPage(r.Context(), pg.Query, cursor.After, pg.Limit)
-	if err != nil {
+	defer tx.Rollback()
+	if err = repositoryAccess(ctx, tx, scope.env, scope.actor.ID, true); err != nil {
 		repositoryStepError(w, err)
 		return
 	}
-	if len(page.Items) > pg.Limit {
-		page.Items = page.Items[:pg.Limit]
-		page.NextCursor = httpx.EncodeCursor(repositoryCursor{Scope: binding, After: page.Items[pg.Limit-1].ID})
-	}
-	httpx.WriteJSON(w, http.StatusOK, page)
-}
-
-const repositoryCandidatesPath = "/environments/{environment}/deploy/software-files/candidates"
-
-type SoftwareFileCandidates struct {
-	Items      []software.DistributionFile `json:"items" label:"可分发的仓库文件" required:"true"`
-	NextCursor string                      `json:"nextCursor,omitempty" label:"下一页游标"`
-}
-
-func fileCandidateOperation(description string) openapi.OperationOverride {
-	return openapi.OperationOverride{
-		Description: description,
-		QueryParameters: []map[string]any{
-			{"name": "q", "in": "query", "description": "按文件名、软件名称或编号搜索，按字面匹配", "schema": map[string]any{"type": "string"}},
-			{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-			{"name": "cursor", "in": "query", "description": "同一来源、用户、环境、应用和搜索条件的上一页游标", "schema": map[string]any{"type": "string"}},
-		},
-	}
+	software.WriteDistributionPage(w, r, tx, scope.actor, contract.MaxArchive)
 }
 
 var errRepositoryAccess = errors.New("没有仓库访问权限")
@@ -548,20 +496,6 @@ func repositoryAccess(ctx context.Context, tx *sql.Tx, env, actor string, mainta
 		}
 	}
 	return nil
-}
-
-func (s envScope) repositoryPage(ctx context.Context, q, after string, limit int) (SoftwareFileCandidates, error) {
-	var page SoftwareFileCandidates
-	tx, err := s.snapshot(ctx)
-	if err != nil {
-		return page, err
-	}
-	defer tx.Rollback()
-	if err = repositoryAccess(ctx, tx, s.env, s.actor.ID, true); err != nil {
-		return page, err
-	}
-	page.Items, err = software.ListDistributionFiles(ctx, tx, s.env, q, after, limit+1, contract.MaxArchive)
-	return page, err
 }
 
 func validRepositoryPair(e stepErrors) bool {

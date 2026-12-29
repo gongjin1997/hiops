@@ -1,5 +1,6 @@
 import type { DistributionFile, SoftwareFileCandidates } from '@/api/schema'
 
+import { filePage, filePageSize } from '@/domain/RepositoryFiles/candidates'
 import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { formatBytes } from '@/lib/format'
@@ -30,15 +31,23 @@ export function RepositoryFile({ env, config, issues, readOnly, update }: Source
         disabled={readOnly}
         queryKey={[env, 'apps', 'software-files']}
         fetchPage={async (q, cursor, signal) => {
-          const page = await api.get<SoftwareFileCandidates>(
+          const data = await api.get<SoftwareFileCandidates>(
             envApi(env, '/deploy/software-files/candidates'),
-            { query: { q, limit: 20, cursor }, signal },
+            { query: { q, limit: filePageSize, cursor }, signal },
           )
+          const page = filePage(data, cursor)
+          if (!page) throw new Error(msg.common.select.failed)
           return {
             ...page,
             items: page.items.map((file) => ({
               ...file,
-              description: [file.software, file.version, formatBytes(file.sizeBytes), file.id]
+              description: [
+                file.software,
+                file.version,
+                formatBytes(file.sizeBytes),
+                file.id,
+                file.sha256,
+              ]
                 .filter(Boolean)
                 .join(msg.common.titleSep),
             })),

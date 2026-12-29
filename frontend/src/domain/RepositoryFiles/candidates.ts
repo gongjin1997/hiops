@@ -1,41 +1,33 @@
-import type { DistributionFile, OpsRepositoryFilePage, SoftwareFileCandidates } from '@/api/schema'
+import type { DistributionFile, SoftwareFileCandidates } from '@/api/schema'
 
-export type RepositoryChoice = Pick<DistributionFile, 'id' | 'sha256'>
 export const filePageSize = 20
 
-export function validChoice(item: RepositoryChoice | undefined): item is RepositoryChoice {
-  return (
-    typeof item?.id === 'string' &&
-    /^[A-Za-z0-9._-]{1,128}$/.test(item.id) &&
-    item.id !== '.' &&
-    item.id !== '..' &&
-    typeof item.sha256 === 'string' &&
-    /^[a-f0-9]{64}$/.test(item.sha256)
-  )
-}
-
+// 模板和直接分发都只接受可分发文件的元数据，不能将正文或存储位置放入候选缓存。
 export function validFile(item: DistributionFile) {
+  if (!item) return false
+  const { id, name, software, version, sizeBytes, sha256, ...extra } = item
   return (
-    validChoice(item) &&
-    typeof item.name === 'string' &&
-    !!item.name.trim() &&
-    item.name !== '.' &&
-    item.name !== '..' &&
-    !/[\\/:?#\p{Cc}]/u.test(item.name) &&
-    typeof item.software === 'string' &&
-    typeof item.version === 'string' &&
-    Number.isSafeInteger(item.sizeBytes) &&
-    item.sizeBytes >= 1 &&
-    item.sizeBytes <= 32 * 1024 * 1024
+    !Object.keys(extra).length &&
+    typeof id === 'string' &&
+    /^[A-Za-z0-9._-]{1,128}$/.test(id) &&
+    id !== '.' &&
+    id !== '..' &&
+    typeof name === 'string' &&
+    !!name.trim() &&
+    name !== '.' &&
+    name !== '..' &&
+    !/[\\/:?#\p{Cc}]/u.test(name) &&
+    typeof software === 'string' &&
+    typeof version === 'string' &&
+    typeof sha256 === 'string' &&
+    /^[a-f0-9]{64}$/.test(sha256) &&
+    Number.isSafeInteger(sizeBytes) &&
+    sizeBytes >= 1 &&
+    sizeBytes <= 32 * 1024 * 1024
   )
 }
 
-// 模板仅取展示字段。直接分发还要求候选响应严格匹配，两个入口都不缓存正文和存储位置。
-export function filePage(
-  page: OpsRepositoryFilePage | SoftwareFileCandidates,
-  cursor: string,
-  source: 'template' | 'dispatch',
-) {
+export function filePage(page: SoftwareFileCandidates, cursor: string) {
   if (
     !Array.isArray(page?.items) ||
     page.items.length > filePageSize ||
@@ -49,10 +41,5 @@ export function filePage(
         page.nextCursor === cursor))
   )
     return
-  const items = []
-  for (const { id, name, software, version, sha256, sizeBytes, ...extra } of page.items) {
-    if (source === 'dispatch' && Object.keys(extra).length) return
-    items.push({ id, name, software, version, sha256, sizeBytes })
-  }
-  return { items, nextCursor: page.nextCursor }
+  return page
 }

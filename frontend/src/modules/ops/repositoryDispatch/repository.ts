@@ -1,5 +1,5 @@
 import { skipToken, useQuery, type QueryClient } from '@tanstack/react-query'
-import type { OpsRepositoryFilePage } from '@/api/schema'
+import type { SoftwareFileCandidates } from '@/api/schema'
 import { filePage, filePageSize } from '@/domain/RepositoryFiles/candidates'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import { envApi, envKeys, type Environment } from '@/lib/env'
@@ -57,7 +57,7 @@ export async function candidates(
   const current = () => !signal.aborted && currentScope(client, env) === access
   if (!current()) throw new Error(L.denied)
   const page = await api
-    .get<OpsRepositoryFilePage>(envApi(env, '/ops/file-dispatch/repository-files'), {
+    .get<SoftwareFileCandidates>(envApi(env, '/ops/file-dispatch/repository-files'), {
       signal,
       query: { q, limit: filePageSize, cursor },
       headers: { 'Cache-Control': 'no-store' },
@@ -75,7 +75,7 @@ export async function candidates(
       throw new Error(L.unavailable)
     })
   if (!current()) throw new Error(L.denied)
-  const result = filePage(page, cursor, 'dispatch')
+  const result = filePage(page, cursor)
   if (!result) throw new Error(L.invalid)
   return result
 }
