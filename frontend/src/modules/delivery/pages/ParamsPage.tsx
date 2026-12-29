@@ -223,9 +223,11 @@ function ParamsWorkspace({ env }: { env: string }) {
   const canReveal = !perms.error && perms.has('delivery.param:reveal')
   const confirm = useConfirm()
 
-  const versions = useEnvVersions(env)
+  const [certOpen, setCertOpen] = useState(false)
+  const needsPlan = tab !== 'history' && (tab !== 'certs' || (certOpen && canWrite))
+  const versions = useEnvVersions(env, needsPlan)
   const [selectedVersionId, setSelectedVersionId] = useState<string>('')
-  const activeVersionId = selectedVersionId || versions.data?.[0]?.id || ''
+  const activeVersionId = needsPlan ? selectedVersionId || versions.data?.[0]?.id || '' : ''
   const versionDetail = useProductVersion(activeVersionId || undefined)
   const product =
     versionDetail.data?.product ??
@@ -235,13 +237,13 @@ function ParamsWorkspace({ env }: { env: string }) {
   const plan = useSitePlan(env, product, activeVersionId, !!activeVersionId)
   const certs = useSiteCerts(env, tab === 'certs')
   const runningSpecs = useRunningSpecs(env, product, tab === 'spec' && !!product)
-  const dynamicGroups = useDynamicGroups(env)
-  const kind = tab === 'service' ? 'service' : 'global'
-  const globalParams = useDeliveryParams(env, 'global', tab === 'environment')
-  const serviceParams = useDeliveryParams(env, 'service', tab === 'service')
-  const customParams =
-    tab === 'environment' ? globalParams : tab === 'service' ? serviceParams : undefined
-
+  const showGroups =
+    tab === 'plan' && !!activeVersionId && !perms.error && perms.has('cmdb.asset:read')
+  const dynamicGroups = useDynamicGroups(env, showGroups)
+  const kind = tab === 'environment' ? 'global' : 'service'
+  const custom = tab === 'environment' || tab === 'service'
+  const params = useDeliveryParams(env, kind, custom)
+  const customParams = custom ? params : undefined
   const [search, setSearch] = useState('')
   const [svcFilter, setSvcFilter] = useState<string | undefined>(undefined)
 
@@ -271,7 +273,6 @@ function ParamsWorkspace({ env }: { env: string }) {
 
   const [editSpec, setEditSpec] = useState<SpecDraft | null>(null)
   const zone = useSiteTimezone()
-  const [certOpen, setCertOpen] = useState(false)
   const [editingCert, setEditingCert] = useState<SiteCertificate>()
   const [certForm] = Form.useForm<{
     name: string
@@ -385,7 +386,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   )
 
   const pickedGroup = Form.useWatch('dynamicGroupId', bindingForm)
-  const groupMembers = useGroupMembers(env, editBinding ? pickedGroup : undefined)
+  const groupMembers = useGroupMembers(env, showGroups && editBinding ? pickedGroup : undefined)
 
   const services = useMemo(() => versionDetail.data?.services ?? [], [versionDetail.data])
   const serviceOptions = useMemo(() => {
@@ -396,10 +397,10 @@ function ParamsWorkspace({ env }: { env: string }) {
     }
     for (const sv of services) add(sv.name)
     for (const b of plan.data?.bindings ?? []) add(b.serviceName)
-    for (const item of serviceParams.data?.items ?? []) add(item.mapping)
+    if (kind === 'service') for (const item of params.data?.items ?? []) add(item.mapping)
     for (const cert of certs.data ?? []) add(cert.serviceName)
     return [...seen].map((name) => ({ value: name, label: name }))
-  }, [services, plan.data?.bindings, serviceParams.data, certs.data])
+  }, [services, plan.data?.bindings, kind, params.data, certs.data])
 
   const openBindingEditor = (serviceName: string, defaultReplicas: number) => {
     const cur = bindingBySvc.get(serviceName)
@@ -723,10 +724,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   ) : undefined
 
   const sharedToolbar: ToolbarProps = {
-    search:
-      tab === 'environment' || tab === 'service'
-        ? { value: search, onChange: setSearch, placeholder: P.search }
-        : undefined,
+    search: custom ? { value: search, onChange: setSearch, placeholder: P.search } : undefined,
     filters: [
       ...versionFilter,
       ...(tab === 'service'
@@ -1069,6 +1067,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             <Select
               clearable
               searchable
+              disabled={!showGroups}
               options={(dynamicGroups.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
             />
           </Form.Item>

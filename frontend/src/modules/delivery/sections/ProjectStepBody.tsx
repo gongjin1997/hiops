@@ -525,7 +525,8 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
     project.targetVersionId,
     !!project.product || !!project.targetVersionId,
   )
-  const groups = useDynamicGroups(env)
+  const perms = usePermissions(env)
+  const groups = useDynamicGroups(env, !perms.error && perms.has('cmdb.asset:read'))
   const errors = plan.data?.validationErrors ?? []
 
   return (

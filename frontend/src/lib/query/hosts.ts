@@ -32,11 +32,13 @@ export const useHosts = (env: string, enabled = true) =>
 export const groupListKey = (env: string) => [...assetKey(env), 'dynamic-groups'] as const
 
 /** 列表只取分组和数量。 */
-export const useDynamicGroups = (env: string) =>
+export const useDynamicGroups = (env: string, enabled = true) =>
   useQuery({
     queryKey: groupListKey(env),
+    enabled,
     queryFn: async ({ signal }) =>
       (await api.get<CMDBDynamicGroupList>(envApi(env, '/cmdb/dynamic-groups'), { signal })).items,
+    select: (groups) => (enabled ? groups : []),
     staleTime: 15_000,
   })
 

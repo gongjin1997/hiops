@@ -204,6 +204,42 @@ afterEach(() => {
 })
 
 describe('工程参数的部署规划与服务候选', () => {
+  it.each(['history', 'certs', 'service', 'environment', 'spec', 'plan'] as const)(
+    '%s 只订阅本页需要的版本、规划和分组',
+    async (tab) => {
+      const { qc } = mount({ tab })
+      await screen.findByRole('tab', { name: new RegExp(P.tabs[tab]) })
+      const active = (queryKey: readonly string[]) =>
+        !!qc.getQueryCache().find({ queryKey, exact: true })?.isActive()
+      const showPlan = tab !== 'certs' && tab !== 'history'
+      const plans = () =>
+        [
+          deliveryKeys.envVersions('lab'),
+          deliveryKeys.version('pv-1'),
+          deliveryKeys.sitePlan('lab', 'erp', 'pv-1'),
+        ].map(active)
+      expect(plans()).toEqual(Array(3).fill(showPlan))
+      expect(active(groupListKey('lab'))).toBe(tab === 'plan')
+      if (tab === 'certs') {
+        fireEvent.click(screen.getByRole('button', { name: P.addCert }))
+        await screen.findByRole('dialog')
+        expect(plans()).toEqual([true, true, true])
+        expect(active(groupListKey('lab'))).toBe(false)
+      }
+    },
+  )
+
+  it('没有资产读取权限的会话不查询动态组', async () => {
+    const { qc } = mount({ tab: 'plan', grants: ['delivery.param:read'] })
+    await screen.findByRole('tab', { name: new RegExp(P.tabs.plan) })
+    expect(
+      qc
+        .getQueryCache()
+        .find({ queryKey: groupListKey('lab') })
+        ?.isActive(),
+    ).toBe(false)
+  })
+
   it('参数历史按时间翻页，切换筛选时重置游标', async () => {
     const { router, reads } = mount({ tab: 'history' })
     fireEvent.click(await screen.findByRole('button', { name: msg.common.nextPage }))

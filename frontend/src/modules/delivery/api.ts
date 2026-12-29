@@ -335,15 +335,19 @@ export const useEnvVersions = (env: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.envVersions(env),
     enabled,
-    queryFn: () =>
-      api.get<ProductVersionList>(envApi(env, '/product-versions'), { query: { limit: 200 } }),
+    queryFn: ({ signal }) =>
+      api.get<ProductVersionList>(envApi(env, '/product-versions'), {
+        query: { limit: 200 },
+        signal,
+      }),
     select: (d) => d.items,
   })
 
 export const useProductVersion = (id: string | undefined) =>
   useQuery({
     queryKey: deliveryKeys.version(id ?? ''),
-    queryFn: () => api.get<ProductVersion>(`/system/product-versions/${enc(id ?? '')}`),
+    queryFn: ({ signal }) =>
+      api.get<ProductVersion>(`/system/product-versions/${enc(id ?? '')}`, { signal }),
     enabled: !!id,
   })
 
@@ -430,8 +434,8 @@ export const useVersionDiff = (fromId: string | undefined, toId: string | undefi
 export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.sitePlan(env, product, versionId),
-    queryFn: () =>
-      api.get<SitePlanView>(envApi(env, '/site/plan'), { query: { product, versionId } }),
+    queryFn: ({ signal }) =>
+      api.get<SitePlanView>(envApi(env, '/site/plan'), { query: { product, versionId }, signal }),
     enabled: enabled && !!env && (!!product || !!versionId),
   })
 
@@ -469,7 +473,7 @@ export const parameterChangeKeys = (env: string, kind: ParamKind) =>
 export const useDeliveryParams = (env: string, kind: ParamKind, enabled: boolean) =>
   useQuery({
     queryKey: parameterKey(env, kind),
-    queryFn: () => api.get<DeliveryParamPage>(parameterPath(env, kind)),
+    queryFn: ({ signal }) => api.get<DeliveryParamPage>(parameterPath(env, kind), { signal }),
     enabled: enabled && !!env,
   })
 
