@@ -1,8 +1,10 @@
 package definition_test
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
 
 	"hiops/internal/cmdb/definition"
@@ -92,4 +94,65 @@ func TestProcessSheetReferencesPostgres(t *testing.T) {
  INSERT INTO cmdb_processes(id,name,process_name) VALUES('replacement','网关','nginx');
  INSERT INTO cmdb_process_hosts(process_id,host_id) VALUES('replacement','b')`)
 	assettest.Import(t, h, path, edit, preview.PreviewID, 409)
+}
+
+// 主机顺序变化不算更新。混合导入只写变化行，整表校验失败时不写任何一行。
+func TestProcessSheetBatchPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	db := h.EnvDB()
+	path := "/api/v1/environments/" + h.EnvID + "/cmdb/processes/import"
+	if _, err := db.Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES('a','web-a','192.0.2.1','active'),('b','web-b','192.0.2.2','maintenance');
+ INSERT INTO cmdb_processes(id,name,port) VALUES('p','existing',10),('u','same',20),('d','duplicate',1),('e','duplicate',2);
+ INSERT INTO cmdb_process_hosts VALUES('p','b'),('u','b'),('u','a');
+ CREATE SEQUENCE sheet_write_count;
+ CREATE FUNCTION note_process_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN PERFORM nextval('sheet_write_count');RETURN NULL;END $$;
+ CREATE TRIGGER note_process_change AFTER INSERT OR UPDATE OR DELETE ON cmdb_processes FOR EACH STATEMENT EXECUTE FUNCTION note_process_write();
+ CREATE TRIGGER note_binding_change AFTER INSERT OR UPDATE OR DELETE ON cmdb_process_hosts FOR EACH STATEMENT EXECUTE FUNCTION note_process_write()`); err != nil {
+		t.Fatal(err)
+	}
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := db.QueryRow(`SELECT CASE WHEN is_called THEN last_value ELSE 0 END FROM sheet_write_count`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	const header = "进程编号,进程名称,端口,主机\n"
+	rejected := assettest.Import(t, h, path, header+",new,1,web-a\n,duplicate,80,web-a\n,existing,80000,web-b\n", "", 200)
+	if rejected.Failed != 2 || rejected.Created != 1 || count() != 0 {
+		t.Errorf("invalid batch wrote %d statements: %+v", count(), rejected)
+	}
+	var f strings.Builder
+	f.WriteString(header + "p,renamed,11,web-a\n,same,20,web-b、web-a、web-b\ne,duplicate,3,-\n")
+	for i := range 80 {
+		fmt.Fprintf(&f, ",service-%d,9000,web-b、web-a\n", i)
+	}
+	before := count()
+	preview := assettest.Import(t, h, path, f.String(), "", 200)
+	if preview.Created != 80 || preview.Updated != 2 || preview.Unchanged != 1 || preview.Failed != 0 || count()-before > 4 {
+		t.Errorf("preview created=%d updated=%d unchanged=%d failed=%d writes=%d", preview.Created, preview.Updated, preview.Unchanged, preview.Failed, count()-before)
+	}
+	if assettest.Audits(t, h, "cmdb.process.%") != 0 {
+		t.Fatal("preview committed audit")
+	}
+	before = count()
+	applied := assettest.Import(t, h, path, f.String(), preview.PreviewID, 200)
+	if !applied.Applied || count()-before > 4 || assettest.Audits(t, h, "cmdb.process.create") != 80 || assettest.Audits(t, h, "cmdb.process.update") != 2 {
+		t.Fatalf("batch wrote %d statements or incorrect audit totals", count()-before)
+	}
+	var ok bool
+	if err := db.QueryRow(`SELECT (SELECT count(*) FROM cmdb_processes)=84 AND (SELECT count(*) FROM cmdb_process_hosts)=163
+ AND EXISTS(SELECT 1 FROM cmdb_process_hosts x JOIN cmdb_processes p ON p.id=x.process_id WHERE p.id='p' AND p.name='renamed' AND x.host_id='a')
+ AND (SELECT port FROM cmdb_processes WHERE id='e')=3`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("process or host bindings incorrect: %v", err)
+	}
+	// 即使进程行保存成功，少写关联也必须整批撤销。
+	if _, err := db.Exec(`CREATE FUNCTION skip_process_binding() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL;END $$;
+ CREATE TRIGGER omit_binding BEFORE INSERT OR DELETE ON cmdb_process_hosts FOR EACH ROW EXECUTE FUNCTION skip_process_binding()`); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"p,renamed,15,web-b", "p,renamed,15,-", "e,duplicate,4,web-a"} {
+		assettest.Import(t, h, path, header+line+"\n", "", 409)
+	}
 }

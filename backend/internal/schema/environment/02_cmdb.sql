@@ -85,6 +85,7 @@ CREATE TABLE cmdb_processes (
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT now()
 );
+CREATE INDEX ON cmdb_processes (name,id);
 CREATE TABLE cmdb_process_hosts (
  process_id text REFERENCES cmdb_processes ON DELETE CASCADE,
  host_id text REFERENCES cmdb_hosts,

@@ -3,6 +3,7 @@ package definition
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/audit"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -155,47 +157,74 @@ func (in *CMDBProcessInput) check(fields *httpx.FieldErrors) {
 	in.HostIDs = slices.Compact(in.HostIDs)
 }
 
-// save 写入一条进程登记和它的主机，返回写完的样子。
-func (in CMDBProcessInput) save(ctx context.Context, tx *sql.Tx, scope envapi.Scope, id, statement, action string) (CMDBProcess, error) {
-	var saved string
-	if err := tx.QueryRowContext(ctx, statement, id, in.Name, in.ProcessName, in.Port, in.WorkDir, scope.Actor.ID).Scan(&saved); err != nil {
-		return CMDBProcess{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_process_hosts WHERE process_id=$1 AND host_id<>ALL($2)`, id, pq.Array(in.HostIDs)); err != nil {
-		return CMDBProcess{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO cmdb_process_hosts(process_id,host_id) SELECT $1,id FROM cmdb_hosts WHERE id=ANY($2) AND deleted_at IS NULL
- ON CONFLICT DO NOTHING`, id, pq.Array(in.HostIDs)); err != nil {
-		return CMDBProcess{}, err
-	}
-	page, err := (processQuery{ids: []string{id}}).read(ctx, tx, scope.Env)
-	items := page.Items
-	if err != nil {
-		return CMDBProcess{}, err
-	}
-	if len(items) == 0 {
-		return CMDBProcess{}, sql.ErrNoRows
-	}
-	if missing := len(in.HostIDs) - len(items[0].Hosts); missing > 0 {
-		return items[0], httpx.OneField("hostIds", fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重新选择", missing))
-	}
-	return items[0], scope.Audit(ctx, tx, action, id, map[string]any{"name": in.Name})
+type processWrite struct {
+	CMDBProcessInput
+	ID       string `json:"id"`
+	Creating bool   `json:"creating"`
 }
 
-const (
-	insertProcess = `INSERT INTO cmdb_processes(id,name,process_name,port,work_dir,updated_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id`
-	updateProcess = `UPDATE cmdb_processes SET name=$2,process_name=$3,port=$4,work_dir=$5,updated_by=$6,updated_at=now() WHERE id=$1 RETURNING id`
-)
+// 单条编辑和表格导入共用写入逻辑。新增不能覆盖已有记录，修改也不能重建已删除的进程。
+func writeProcesses(ctx context.Context, tx *sql.Tx, scope envapi.Scope, changes []processWrite) error {
+	if len(changes) == 0 {
+		return nil
+	}
+	data, err := json.Marshal(changes)
+	if err != nil {
+		return err
+	}
+	var written, missing int
+	var complete bool
+	err = tx.QueryRowContext(ctx, `WITH inputs AS (
+ SELECT * FROM jsonb_to_recordset($1) AS s(id text,creating boolean,name text,"processName" text,port integer,"workDir" text,"hostIds" text[])
+ ), created AS (
+ INSERT INTO cmdb_processes(id,name,process_name,port,work_dir,updated_by)
+ SELECT id,name,"processName",port,"workDir",$2 FROM inputs WHERE creating RETURNING id
+ ), edited AS (
+ UPDATE cmdb_processes p SET name=s.name,process_name=s."processName",port=s.port,work_dir=s."workDir",updated_by=$2,updated_at=now()
+ FROM inputs s WHERE NOT s.creating AND s.id=p.id RETURNING p.id
+ ), saved AS (SELECT id FROM created UNION ALL SELECT id FROM edited),
+ wanted AS (SELECT id,unnest("hostIds") AS host_id FROM inputs JOIN saved USING(id)),
+ valid AS (SELECT w.* FROM wanted w JOIN cmdb_hosts h ON h.id=w.host_id AND h.deleted_at IS NULL FOR SHARE OF h),
+ prior AS (SELECT x.process_id,x.host_id,x.host_id=ANY(s."hostIds") AS keep
+ FROM cmdb_process_hosts x JOIN inputs s ON x.process_id=s.id),
+ removed AS (DELETE FROM cmdb_process_hosts x USING prior p
+ WHERE NOT p.keep AND x.process_id=p.process_id AND x.host_id=p.host_id RETURNING 1),
+ added AS (INSERT INTO cmdb_process_hosts(process_id,host_id) SELECT id,host_id FROM valid ON CONFLICT DO NOTHING RETURNING 1)
+ SELECT (SELECT count(*) FROM saved),(SELECT count(*) FROM wanted)-(SELECT count(*) FROM valid),
+ (SELECT count(*) FROM prior WHERE NOT keep)=(SELECT count(*) FROM removed)
+ AND (SELECT count(*) FROM prior WHERE keep)+(SELECT count(*) FROM added)=(SELECT count(*) FROM valid)`, data, scope.Actor.ID).Scan(&written, &missing, &complete)
+	if err != nil {
+		return err
+	}
+	if written != len(changes) {
+		return sql.ErrNoRows
+	}
+	if missing > 0 {
+		return httpx.OneField("hostIds", fmt.Sprintf("有 %d 台主机不存在或已删除，请刷新后重新选择", missing))
+	}
+	if !complete {
+		return httpx.ReleaseConflict("进程关联的主机没有完整保存，请刷新后重试")
+	}
+	events := make([]audit.Event, len(changes))
+	for i, c := range changes {
+		action := "cmdb.process.update"
+		if c.Creating {
+			action = "cmdb.process.create"
+		}
+		events[i] = scope.AuditEvent(action, c.ID, map[string]any{"name": c.Name})
+	}
+	return audit.RecordEnvBatch(ctx, tx, events)
+}
 
 func (a API) createProcess(w http.ResponseWriter, r *http.Request) {
-	a.saveProcess(w, r, http.StatusCreated, store.UID(), insertProcess, "cmdb.process.create")
+	a.saveProcess(w, r, http.StatusCreated, store.UID())
 }
 
 func (a API) updateProcess(w http.ResponseWriter, r *http.Request) {
-	a.saveProcess(w, r, http.StatusOK, r.PathValue("id"), updateProcess, "cmdb.process.update")
+	a.saveProcess(w, r, http.StatusOK, r.PathValue("id"))
 }
 
-func (a API) saveProcess(w http.ResponseWriter, r *http.Request, status int, id, statement, action string) {
+func (a API) saveProcess(w http.ResponseWriter, r *http.Request, status int, id string) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
 		return
@@ -204,16 +233,27 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request, status int, id,
 	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
 		return
 	}
-	var process CMDBProcess
-	if scope.Write(w, r, processMissing, func(tx *sql.Tx) (err error) {
+	var saved CMDBProcess
+	if scope.Write(w, r, processMissing, func(tx *sql.Tx) error {
 		var fields httpx.FieldErrors
 		if in.check(&fields); fields.Any() {
 			return &fields
 		}
-		process, err = in.save(r.Context(), tx, scope, id, statement, action)
-		return err
+		ctx := r.Context()
+		if err := writeProcesses(ctx, tx, scope, []processWrite{{CMDBProcessInput: in, ID: id, Creating: status == http.StatusCreated}}); err != nil {
+			return err
+		}
+		page, err := (processQuery{ids: []string{id}}).read(ctx, tx, scope.Env)
+		if err != nil {
+			return err
+		}
+		if len(page.Items) == 0 {
+			return sql.ErrNoRows
+		}
+		saved = page.Items[0]
+		return nil
 	}) {
-		httpx.WriteJSON(w, status, process)
+		httpx.WriteJSON(w, status, saved)
 	}
 }
 

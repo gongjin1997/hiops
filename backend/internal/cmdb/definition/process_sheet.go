@@ -2,15 +2,14 @@ package definition
 
 import (
 	"cmp"
-	"context"
 	"database/sql"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
 	"hiops/internal/cmdb/host"
-	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/sheet"
 	"hiops/internal/store"
@@ -34,11 +33,16 @@ func hostNames(p CMDBProcess) string {
 	return strings.Join(names, "、")
 }
 
-func processCells(p CMDBProcess) sheet.Values {
-	out := sheet.Values{"id": p.ID, "name": p.Name, "processName": p.ProcessName, "workDir": p.WorkDir, "hostNames": hostNames(p)}
+func (p CMDBProcessBase) cells(id, hosts string) sheet.Values {
+	out := sheet.Values{"id": id, "name": p.Name, "processName": p.ProcessName, "workDir": p.WorkDir, "hostNames": hosts}
 	if p.Port > 0 {
 		out["port"] = strconv.Itoa(p.Port)
 	}
+	return out
+}
+
+func processCells(p CMDBProcess) sheet.Values {
+	out := p.cells(p.ID, hostNames(p))
 	states := map[string]int{}
 	for _, h := range p.Hosts {
 		states[h.State]++
@@ -104,7 +108,7 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 		if _, err := tx.ExecContext(r.Context(), `LOCK TABLE cmdb_processes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return sheet.Writer{}, err
 		}
-		in := processImporter{ctx: r.Context(), tx: tx, scope: scope, byID: map[string]CMDBProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
+		in := processImporter{byID: map[string]CMDBProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
 		f := processQuery{ids: make([]string, 0, len(input))}
 		var hosts []string
 		for _, row := range input {
@@ -117,27 +121,27 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 			hosts = append(hosts, processHostNames(text)...)
 		}
 		var err error
-		in.hosts, _, err = host.SheetHosts(in.ctx, tx, hosts, nil)
+		in.hosts, _, err = host.SheetHosts(r.Context(), tx, hosts, nil)
 		if err != nil {
 			return sheet.Writer{}, err
 		}
-		page, err := f.read(in.ctx, tx, scope.Env)
+		page, err := f.read(r.Context(), tx, scope.Env)
 		for _, p := range page.Items {
 			in.byID[p.ID] = p
 			in.byName[p.Name] = append(in.byName[p.Name], p.ID)
 		}
-		return sheet.Writer{Save: in.row}, err
+		return sheet.Writer{Save: in.row, Flush: func([]sheet.Outcome) error {
+			return writeProcesses(r.Context(), tx, scope, in.pending)
+		}}, err
 	})
 }
 
 type processImporter struct {
-	ctx    context.Context
-	tx     *sql.Tx
-	scope  envapi.Scope
-	hosts  map[string]string // 在用主机的主机名到编号
-	byID   map[string]CMDBProcess
-	byName map[string][]string
-	rows   map[string]int // 已经处理过的编号到行号
+	pending []processWrite
+	hosts   map[string]string // 在用主机的主机名到编号
+	byID    map[string]CMDBProcess
+	byName  map[string][]string
+	rows    map[string]int // 已经处理过的编号到行号
 }
 
 func (in *processImporter) row(row sheet.Row) (out sheet.Outcome, err error) {
@@ -148,45 +152,14 @@ func (in *processImporter) row(row sheet.Row) (out sheet.Outcome, err error) {
 	} else if id == "" && len(named) > 1 {
 		return out, httpx.OneField("id", fmt.Sprintf("有 %d 条进程叫这个名称，请填上进程编号", len(named)))
 	}
+	if earlier := in.rows[id]; earlier > 0 {
+		return out, httpx.Reject(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一条进程，请只留一行", earlier))
+	}
 	old, exists := in.byID[id]
 	if id != "" && !exists {
 		return out, httpx.OneField("id", "没有这条进程。新增时这一格要空着")
 	}
-	if earlier := in.rows[id]; earlier > 0 {
-		return out, httpx.Reject(http.StatusConflict, fmt.Sprintf("和第 %d 行是同一条进程，请只留一行", earlier))
-	}
-	if exists {
-		out.Before = processCells(old)
-	}
-	next, changed, err := in.read(row, old)
-	if err != nil {
-		return out, err
-	}
-	switch {
-	case !exists:
-		id = store.UID()
-		old, err = next.save(in.ctx, in.tx, in.scope, id, insertProcess, "cmdb.process.create")
-		in.byName[name] = append(in.byName[name], id)
-		in.byID[id] = old
-	case changed:
-		old, err = next.save(in.ctx, in.tx, in.scope, id, updateProcess, "cmdb.process.update")
-	}
-	in.rows[id] = row.Number
-	out.After = processCells(old)
-	out.References = next.HostIDs
-	return out, err
-}
-
-func processHostNames(text string) []string {
-	return strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("、,，;；\n ", r) })
-}
-
-// read 用一行的内容盖住现在的值，空着的格子不动。
-func (in *processImporter) read(row sheet.Row, old CMDBProcess) (next CMDBProcessInput, changed bool, err error) {
-	next.CMDBProcessBase = old.CMDBProcessBase
-	for _, h := range old.Hosts {
-		next.HostIDs = append(next.HostIDs, h.ID)
-	}
+	next := CMDBProcessInput{CMDBProcessBase: old.CMDBProcessBase}
 	var fields httpx.FieldErrors
 	for key, to := range map[string]*string{"name": &next.Name, "processName": &next.ProcessName, "workDir": &next.WorkDir} {
 		if text, written := row.Text(key); written {
@@ -198,21 +171,51 @@ func (in *processImporter) read(row sheet.Row, old CMDBProcess) (next CMDBProces
 			fields.Add("port", "端口须为整数")
 		}
 	}
-	changed = next.CMDBProcessBase != old.CMDBProcessBase
-	if text, written := row.Text("hostNames"); written && text != hostNames(old) {
-		changed, next.HostIDs = true, nil
+	previous := hostNames(old)
+	current := previous
+	var names []string
+	if text, written := row.Text("hostNames"); written {
+		names = processHostNames(text)
+		current = strings.Join(names, "、")
+	}
+	if current == previous {
+		for _, h := range old.Hosts {
+			next.HostIDs = append(next.HostIDs, h.ID)
+		}
+	} else {
 		var missing []string
-		for _, name := range processHostNames(text) {
-			if id := in.hosts[name]; id != "" {
-				next.HostIDs = append(next.HostIDs, id)
+		for _, hostName := range names {
+			if hostID := in.hosts[hostName]; hostID != "" {
+				next.HostIDs = append(next.HostIDs, hostID)
 			} else {
-				missing = append(missing, name)
+				missing = append(missing, hostName)
 			}
 		}
 		if len(missing) > 0 {
 			fields.Add("hostNames", "在用的主机里没有 "+strings.Join(missing, "、"))
 		}
 	}
-	next.check(&fields)
-	return next, changed, fields.Err()
+	if next.check(&fields); fields.Any() {
+		return out, &fields
+	}
+
+	if exists {
+		out.Before = old.cells(id, previous)
+	} else {
+		id = store.UID()
+		in.byName[name] = []string{id}
+	}
+	if !exists || next.CMDBProcessBase != old.CMDBProcessBase || current != previous {
+		in.pending = append(in.pending, processWrite{CMDBProcessInput: next, ID: id, Creating: !exists})
+	}
+	in.rows[id] = row.Number
+	out.After = next.cells(id, current)
+	out.References = next.HostIDs
+	return out, nil
+}
+
+func processHostNames(text string) []string {
+	names := strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("、,，;；\n ", r) })
+	slices.Sort(names)
+	return slices.Compact(names)
 }
