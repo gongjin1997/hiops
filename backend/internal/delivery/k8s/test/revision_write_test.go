@@ -45,8 +45,12 @@ func TestManifestDecisionAuditPostgres(t *testing.T) {
 	check := func(size, pending int, active string) {
 		t.Helper()
 		items, err := k8s.ListEnvManifests(ctx, h.DB, h.EnvID)
-		if err != nil || len(items) != 1 || items[0].ActiveRevision == nil || items[0].ActiveRevision.ID != active || items[0].PendingCount != pending || items[0].TotalRevisions != size {
+		if err != nil || len(items) != 1 || items[0].ActiveID != active || items[0].PendingCount != pending {
 			t.Fatalf("unexpected state after decision: services=%d err=%v", len(items), err)
+		}
+		history, err := k8s.ListServiceRevisions(ctx, h.DB, h.EnvID, items[0].ServiceName)
+		if err != nil || len(history) != size {
+			t.Fatalf("history=%d want %d err=%v", len(history), size, err)
 		}
 	}
 	check(3, 2, first.ID)

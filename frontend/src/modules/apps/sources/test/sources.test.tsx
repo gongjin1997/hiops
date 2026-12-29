@@ -409,7 +409,7 @@ it('容器清单：换服务时用它当前生效的修订，待确认和忽略�
       routes: {
         '/k8s/manifests': {
           items: [
-            { serviceName: 'web', activeRevision: revision(2, 'active') },
+            { serviceName: 'web', activeId: 'r2', activeNumber: 2, pendingCount: 1 },
             { serviceName: 'job' },
           ],
         },

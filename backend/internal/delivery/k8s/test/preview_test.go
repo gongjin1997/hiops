@@ -186,12 +186,15 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal("masked save response", r.StatusCode)
 	}
 	requirePreviewField(t, h, route+"/revisions", map[string]string{"content": rev.Content}, "content")
-	for _, listPath := range []string{route + "/revisions", base + "/k8s/manifests"} {
-		r, b := doJSON(t, h, "GET", listPath, nil)
-		ensureSafe(b)
-		if r.StatusCode != 200 || !bytes.Contains(b, []byte("已脱敏")) {
-			t.Fatal("mask on read", listPath)
-		}
+	r, body = doJSON(t, h, "GET", route+"/revisions", nil)
+	ensureSafe(body)
+	if r.StatusCode != 200 || !bytes.Contains(body, []byte("已脱敏")) {
+		t.Fatal("mask on revision history")
+	}
+	r, body = doJSON(t, h, "GET", base+"/k8s/manifests", nil)
+	ensureSafe(body)
+	if r.StatusCode != 200 || bytes.Contains(body, []byte(`"content"`)) || !bytes.Contains(body, []byte(rev.ID)) {
+		t.Fatal("service directory must identify the active revision without its content")
 	}
 	in := k8s.ManifestPreviewRequest{RevisionID: rev.ID, VersionID: "v1", ParamsRef: "current"}
 	requirePreviewField(t, h, path, in, "cluster")

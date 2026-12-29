@@ -216,10 +216,6 @@ func (a API) handleListManifests(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	for i := range items {
-		maskRevision(items[i].ActiveRevision)
-		maskRevision(items[i].LatestPending)
-	}
 	httpx.WriteJSON(w, http.StatusOK, ManifestServiceList{Items: items})
 }
 

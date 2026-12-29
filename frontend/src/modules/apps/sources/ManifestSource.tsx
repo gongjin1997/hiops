@@ -44,11 +44,7 @@ export function ManifestSource({ env, config, issues, readOnly, update }: Source
               if (name === service) return
               const active = services.data?.items.find((s) => s.serviceName === name)
               update(
-                changed(
-                  { ...config, serviceName: name },
-                  'manifestRevisionId',
-                  active?.activeRevision?.id,
-                ),
+                changed({ ...config, serviceName: name }, 'manifestRevisionId', active?.activeId),
               )
             }}
           />

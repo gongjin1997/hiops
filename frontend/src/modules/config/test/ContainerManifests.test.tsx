@@ -53,12 +53,8 @@ const active = rev(2, 'active', 'kind: Deployment\n')
 const pending = rev(3, 'pending', 'kind: Deployment # 2.4.0\n')
 const old = rev(1, 'superseded', 'kind: Deployment # old\n')
 const summaries = [
-  { serviceName: 'billing', activeRevision: active, latestPending: pending, pendingCount: 1 },
-  {
-    serviceName: 'orders',
-    activeRevision: { ...active, id: 'o1', serviceName: 'orders' },
-    pendingCount: 0,
-  },
+  { serviceName: 'billing', activeId: active.id, activeNumber: 2, pendingCount: 1 },
+  { serviceName: 'orders', activeId: 'o1', activeNumber: 1, pendingCount: 0 },
 ]
 
 /** 表头吸顶时组件库把表头单独画成一张表：取最后一张（表体）里有单元格的行 */
@@ -75,7 +71,10 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(initial = '/console/env/main/config/files/manifests') {
+function mount(
+  initial = '/console/env/main/config/files/manifests',
+  history = [pending, active, old],
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -105,8 +104,7 @@ function mount(initial = '/console/env/main/config/files/manifests') {
         config: { namespace: 'demo' },
       })
     if (path === root + '/k8s/manifests') return Response.json({ items: summaries })
-    if (path === root + '/k8s/manifests/billing/revisions')
-      return Response.json({ items: [pending, active, old] })
+    if (path === root + '/k8s/manifests/billing/revisions') return Response.json({ items: history })
     return Response.json({}, { status: 404 })
   })
   const router = createMemoryRouter(
@@ -185,4 +183,17 @@ it('从修订历史查看旧修订：回到内容页签，提示正在看的修�
   fireEvent.click(screen.getByRole('button', { name: F.backCurrent }))
   await waitFor(() => expect(router.state.location.search).toBe(''))
   expect(screen.getByRole('button', { name: F.edit })).toBeTruthy()
+})
+
+it('目录加载后修订状态已变化，正文和修订号都以本次读取的历史为准', async () => {
+  const fresh = rev(4, 'active', 'kind: Service\n')
+  mount(undefined, [fresh, pending, old])
+  const content = await screen.findByLabelText('billing', { selector: 'pre' })
+  expect(content.textContent).toBe(fresh.content)
+  expect(screen.getByText(M.revLabel(4) + ' · ' + M.status.active)).toBeTruthy()
+})
+it('没有生效修订时优先查看最新待确认提议', async () => {
+  mount(undefined, [rev(4, 'ignored', '已忽略'), pending, old])
+  const content = await screen.findByLabelText('billing', { selector: 'pre' })
+  expect(content.textContent).toBe(pending.content)
 })

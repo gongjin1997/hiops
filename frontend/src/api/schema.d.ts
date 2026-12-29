@@ -1385,12 +1385,10 @@ export interface EnvRetentionSettingsInput {
 }
 
 export interface EnvServiceManifestSummary {
-  activeRevision?: ManifestRevision;
-  lastRenderDigest?: string;
-  latestPending?: ManifestRevision;
+  activeId?: string;
+  activeNumber?: number;
   pendingCount: number;
   serviceName: string;
-  totalRevisions: number;
 }
 
 export interface EnvSessionSelectRequest {

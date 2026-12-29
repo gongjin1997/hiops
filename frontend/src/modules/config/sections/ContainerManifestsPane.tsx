@@ -13,7 +13,7 @@ import { errorText, useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import { ManifestPreview } from '@/domain/Manifests/ManifestPreview'
 import { manifestKeys, useManifestRevisions, useManifests } from '@/domain/Manifests/requests'
-import type { EnvServiceManifestSummary, ManifestRevision } from '@/api/schema'
+import type { ManifestRevision } from '@/api/schema'
 import { k8sManifestApi } from '../api'
 import { isApiError } from '@/lib/request/errors'
 import { containsMask } from '../util'
@@ -121,7 +121,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
   } else {
     right = (
       <ConfirmProvider key={active.serviceName}>
-        <ManifestServiceDetail {...access} summary={active} />
+        <ManifestServiceDetail {...access} service={active.serviceName} />
       </ConfirmProvider>
     )
   }
@@ -144,8 +144,8 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
                         count:
                           item.pendingCount > 0
                             ? M.pendingBadge(item.pendingCount)
-                            : item.activeRevision
-                              ? M.revLabel(item.activeRevision.revision)
+                            : item.activeNumber
+                              ? M.revLabel(item.activeNumber)
                               : undefined,
                         title: item.serviceName,
                       })),
@@ -180,28 +180,39 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
 
 function ManifestServiceDetail({
   env,
-  summary,
+  service,
   canWrite,
   canReadCatalog,
   canReadParams,
   namespace,
   failedTest,
-}: ManifestAccess & { summary: EnvServiceManifestSummary }) {
-  const revs = useManifestRevisions(env, summary.serviceName)
+}: ManifestAccess & { service: string }) {
+  const revs = useManifestRevisions(env, service)
   const confirm = useConfirm()
-  const activeContent = summary.activeRevision?.content ?? summary.latestPending?.content ?? ''
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [reviewing, setReviewing] = useState(false)
   const [tab, setTab] = useState('content')
   const [sp, setSp] = useSearchParams()
   const revId = sp.get('rev')
-  const revisions = revs.data?.items ?? []
+  // 详情只使用同一批修订。目录读取后可能已有提议被采用或忽略。
+  const { revisions, active, base, pendingCount } = useMemo(() => {
+    const revisions = revs.data?.items ?? []
+    const active = revisions.find((r) => r.status === 'active')
+    const pending = revisions.filter((r) => r.status === 'pending')
+    return {
+      revisions,
+      active,
+      base: active ?? pending[0] ?? revisions[0],
+      pendingCount: pending.length,
+    }
+  }, [revs.data])
+  const activeContent = base?.content ?? ''
   const viewing = revisions.find((r) => r.id === revId)
   const setViewing = (r: ManifestRevision | null) =>
     setSp(
       (p) => {
-        if (r && r.id !== summary.activeRevision?.id) p.set('rev', r.id)
+        if (r && r.id !== active?.id) p.set('rev', r.id)
         else p.delete('rev')
         return p
       },
@@ -220,21 +231,18 @@ function ManifestServiceDetail({
   const canSave = dirty && !masked && !!draft.trim()
 
   const invalidate = [manifestKeys.list(env)]
-  const save = useAction(
-    () => k8sManifestApi.create(env, summary.serviceName, { content: draft }),
-    {
-      invalidate,
-      errorToast: false,
-      onSuccess: (r) => {
-        void toast.success(M.saved(r.revision))
-        setEditing(false)
-        setDraft('')
-        setReviewing(false)
-        setViewing(null)
-      },
+  const save = useAction(() => k8sManifestApi.create(env, service, { content: draft }), {
+    invalidate,
+    errorToast: false,
+    onSuccess: (r) => {
+      void toast.success(M.saved(r.revision))
+      setEditing(false)
+      setDraft('')
+      setReviewing(false)
+      setViewing(null)
     },
-  )
-  const adopt = useAction((id: string) => k8sManifestApi.adopt(env, summary.serviceName, id), {
+  })
+  const adopt = useAction((id: string) => k8sManifestApi.adopt(env, service, id), {
     invalidate,
     success: M.adopted,
     onSuccess: () => {
@@ -242,7 +250,7 @@ function ManifestServiceDetail({
       setTab('content')
     },
   })
-  const ignore = useAction((id: string) => k8sManifestApi.ignore(env, summary.serviceName, id), {
+  const ignore = useAction((id: string) => k8sManifestApi.ignore(env, service, id), {
     invalidate,
     success: M.ignored,
     onSuccess: () => {
@@ -254,7 +262,7 @@ function ManifestServiceDetail({
   const confirmAdopt = (r: ManifestRevision) =>
     void confirm({
       title: M.adoptTitle(r.revision),
-      content: `${summary.serviceName} · ${M.revLabel(r.revision)} · ${M.adoptBody}`,
+      content: `${service} · ${M.revLabel(r.revision)} · ${M.adoptBody}`,
       okText: M.adopt,
       onOk: () => adopt.mutateAsync(r.id),
     })
@@ -262,12 +270,12 @@ function ManifestServiceDetail({
   const confirmIgnore = (r: ManifestRevision) =>
     void confirm({
       title: M.ignoreTitle(r.revision),
-      content: `${summary.serviceName} · ${M.revLabel(r.revision)} · ${M.ignoreBody}`,
+      content: `${service} · ${M.revLabel(r.revision)} · ${M.ignoreBody}`,
       okText: M.ignore,
       onOk: () => ignore.mutateAsync(r.id),
     })
 
-  const currentRev = viewing ?? summary.activeRevision ?? summary.latestPending ?? revisions[0]
+  const currentRev = viewing ?? base
   if (revs.error) return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
   if (revs.isLoading) return <BlockState title={M.revision} />
   if (!currentRev || (revId && !viewing))
@@ -329,7 +337,7 @@ function ManifestServiceDetail({
                   setTab('content')
                 },
               },
-              !!summary.activeRevision && {
+              !!active && {
                 key: 'compare',
                 label: F.compare,
                 onClick: () => setCompare(r),
@@ -356,7 +364,7 @@ function ManifestServiceDetail({
     <>
       {!editing && (
         <SubTabs
-          aria-label={summary.serviceName}
+          aria-label={service}
           active={tab}
           onChange={setTab}
           items={[
@@ -402,19 +410,17 @@ function ManifestServiceDetail({
               }
             >
               <span className="flex flex-wrap items-center gap-2">
-                {summary.serviceName}
+                {service}
                 <Tag>
                   {M.revLabel(currentRev.revision)} · {M.status[currentRev.status]}
                 </Tag>
-                {summary.pendingCount > 0 && (
-                  <StatusDot tone="warning">{M.pendingBadge(summary.pendingCount)}</StatusDot>
+                {pendingCount > 0 && (
+                  <StatusDot tone="warning">{M.pendingBadge(pendingCount)}</StatusDot>
                 )}
               </span>
             </SectionTitle>
             {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
-            {summary.pendingCount > 0 && (
-              <Notice type="warning">{M.pendingNotice(summary.pendingCount)}</Notice>
-            )}
+            {pendingCount > 0 && <Notice type="warning">{M.pendingNotice(pendingCount)}</Notice>}
             {viewing && (
               <Notice
                 type="info"
@@ -434,17 +440,12 @@ function ManifestServiceDetail({
                 value={draft}
                 onChange={setDraft}
                 language="yaml"
-                ariaLabel={summary.serviceName}
+                ariaLabel={service}
                 fill
                 onSave={() => canSave && setReviewing(true)}
               />
             ) : (
-              <CodeViewer
-                value={currentRev?.content ?? ''}
-                language="yaml"
-                ariaLabel={summary.serviceName}
-                fill
-              />
+              <CodeViewer value={currentRev.content} language="yaml" ariaLabel={service} fill />
             )}
           </PaneFill>
         </>
@@ -455,7 +456,7 @@ function ManifestServiceDetail({
             <ManifestPreview
               key={currentRev.id}
               env={env}
-              service={summary.serviceName}
+              service={service}
               revisionId={currentRev.id}
               sourceVersionId={currentRev.sourceVersionId}
               defaultNamespace={namespace}
@@ -478,7 +479,7 @@ function ManifestServiceDetail({
             <BlockState
               title={M.notAdopted}
               action={
-                summary.activeRevision && (
+                active && (
                   <Button variant="outline" onClick={() => setViewing(null)}>
                     {F.backCurrent}
                   </Button>
@@ -523,8 +524,8 @@ function ManifestServiceDetail({
       <FormModal
         open={!!compare}
         title={
-          compare && summary.activeRevision
-            ? `${M.revLabel(summary.activeRevision.revision)} · ${M.revLabel(compare.revision)}`
+          compare && active
+            ? `${M.revLabel(active.revision)} · ${M.revLabel(compare.revision)}`
             : ''
         }
         width={800}
@@ -532,12 +533,8 @@ function ManifestServiceDetail({
         onSubmit={() => setCompare(null)}
         readOnly
       >
-        {compare && summary.activeRevision && (
-          <DiffViewer
-            before={summary.activeRevision.content}
-            after={compare.content}
-            language="yaml"
-          />
+        {compare && active && (
+          <DiffViewer before={active.content} after={compare.content} language="yaml" />
         )}
       </FormModal>
     </>

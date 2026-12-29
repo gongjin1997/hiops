@@ -21,14 +21,16 @@ export const manifestPath = (env: string, service: string) =>
 export const useManifests = (env: string, enabled = true) =>
   useQuery({
     queryKey: manifestKeys.list(env),
-    queryFn: () => api.get<ManifestServiceList>(envApi(env, '/k8s/manifests')),
+    queryFn: ({ signal }) =>
+      api.get<ManifestServiceList>(envApi(env, '/k8s/manifests'), { signal }),
     enabled,
   })
 
 export const useManifestRevisions = (env: string, service: string | undefined) =>
   useQuery({
     queryKey: manifestKeys.revisions(env, service ?? ''),
-    queryFn: () => api.get<ManifestRevisionList>(manifestPath(env, service ?? '') + '/revisions'),
+    queryFn: ({ signal }) =>
+      api.get<ManifestRevisionList>(manifestPath(env, service ?? '') + '/revisions', { signal }),
     enabled: !!service,
   })
 

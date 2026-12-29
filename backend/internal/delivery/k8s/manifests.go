@@ -404,14 +404,12 @@ type ManifestRevision struct {
 	CreatedAt       time.Time  `json:"createdAt" label:"创建时间"`
 }
 
-// EnvServiceManifestSummary summarizes one service's active and pending container manifest state.
+// 服务目录只提供选服务时需要的信息。正文随选中服务的修订历史读取。
 type EnvServiceManifestSummary struct {
-	ServiceName      string            `json:"serviceName" label:"服务名称"`
-	ActiveRevision   *ManifestRevision `json:"activeRevision,omitempty" label:"当前采用修订"`
-	PendingCount     int               `json:"pendingCount" label:"待确认提议数"`
-	LatestPending    *ManifestRevision `json:"latestPending,omitempty" label:"最新待确认提议"`
-	TotalRevisions   int               `json:"totalRevisions" label:"历史修订总数"`
-	LastRenderDigest string            `json:"lastRenderDigest,omitempty" label:"最近应用渲染摘要"`
+	ServiceName  string `json:"serviceName" label:"服务名称" required:"true"`
+	ActiveID     string `json:"activeId,omitempty" label:"生效修订编号"`
+	ActiveNumber int    `json:"activeNumber,omitempty" label:"生效修订序号"`
+	PendingCount int    `json:"pendingCount" label:"待确认提议数" required:"true"`
 }
 
 type ManifestServiceList struct {
@@ -439,15 +437,14 @@ func sha256String(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func scanManifestRevision(scanner interface{ Scan(...any) error }, extra ...any) (ManifestRevision, error) {
+func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevision, error) {
 	var r ManifestRevision
 	var decidedAt sql.NullTime
-	fields := []any{
+	if err := scanner.Scan(
 		&r.ID, &r.EnvID, &r.ServiceName, &r.Revision, &r.Status,
 		&r.Content, &r.ContentSHA256, &r.SourceKind, &r.SourceVersionID, &r.SourceVersion,
 		&r.Summary, &r.CreatedBy, &r.DecidedBy, &decidedAt, &r.CreatedAt,
-	}
-	if err := scanner.Scan(append(fields, extra...)...); err != nil {
+	); err != nil {
 		return ManifestRevision{}, err
 	}
 	if decidedAt.Valid {
@@ -461,44 +458,16 @@ func scanManifestRevision(scanner interface{ Scan(...any) error }, extra ...any)
 const manifestRevisionCols = `id, environment_id, service_name, revision, status, content, content_sha256,
  source_kind, source_version_id, source_version, summary, created_by, decided_by, decided_at, created_at`
 
-// 清单摘要和最近应用记录必须来自同一快照。按服务统计全部修订，
-// 只取生效和最新待确认两行。若只剩历史修订，保留服务和总数。
+// 同一环境、服务最多一份生效修订（唯一索引）。仅剩历史修订的服务也可进入详情。
 func ListEnvManifests(ctx context.Context, db *sql.DB, envID string) ([]EnvServiceManifestSummary, error) {
-	out := []EnvServiceManifestSummary{}
-	err := store.EachRow(ctx, db, func(rows *sql.Rows) error {
-		var item EnvServiceManifestSummary
-		rev, err := scanManifestRevision(rows, &item.TotalRevisions, &item.PendingCount, &item.LastRenderDigest)
-		if err != nil {
-			return err
-		}
-		if len(out) == 0 || out[len(out)-1].ServiceName != rev.ServiceName {
-			item.ServiceName = rev.ServiceName
-			out = append(out, item)
-		}
-		sum := &out[len(out)-1]
-		switch rev.Status {
-		case RevisionStatusActive:
-			sum.ActiveRevision = &rev
-		case RevisionStatusPending:
-			sum.LatestPending = &rev
-		}
-		return nil
-	}, `WITH stats AS (
- SELECT environment_id,service_name,count(*) AS total,count(*) FILTER (WHERE status='pending') AS pending,
-    max(revision) FILTER (WHERE status='active') AS active_rev,
-    max(revision) FILTER (WHERE status='pending') AS pending_rev,
-    max(revision) AS recent_rev
- FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 GROUP BY environment_id,service_name
-)
-SELECT `+manifestRevisionCols+`,total,pending,coalesce(render_digest,'')
- FROM stats JOIN delivery_k8s_manifest_revisions USING(environment_id,service_name)
- LEFT JOIN delivery_k8s_applied_snapshots USING(environment_id,service_name)
- WHERE revision IN (coalesce(active_rev,pending_rev,recent_rev),pending_rev)
- ORDER BY service_name,revision DESC`, envID)
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
+	return store.Rows(ctx, db, func(row *sql.Rows, item *EnvServiceManifestSummary) error {
+		return row.Scan(&item.ServiceName, &item.ActiveID, &item.ActiveNumber, &item.PendingCount)
+	}, `SELECT service_name,
+       COALESCE(max(id) FILTER (WHERE status='active'),''),
+       COALESCE(max(revision) FILTER (WHERE status='active'),0),
+       count(*) FILTER (WHERE status='pending')
+    FROM delivery_k8s_manifest_revisions WHERE environment_id=$1
+    GROUP BY service_name ORDER BY service_name`, envID)
 }
 
 // ListServiceRevisions returns all manifest revisions for (envID, serviceName), newest first.
