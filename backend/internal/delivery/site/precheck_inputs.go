@@ -79,17 +79,20 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	defer tx.Rollback()
 
 	var in precheckInputs
+	if projectID != "" {
+		in.scope, err = projectPrecheckServices(ctx, tx, envID, projectID, pv.ID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return precheckInputs{}, httpx.Rejection("工程与预检版本不匹配，请核对工程目标或回滚计划")
+		}
+		if err != nil {
+			return precheckInputs{}, err
+		}
+	}
 	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.Product, nil)
 	if err != nil {
 		return precheckInputs{}, err
 	}
 	in.plan.params = ResolveParamDefaults(in.plan.params, pv.Parameters)
-	if projectID != "" {
-		in.scope, err = projectPrecheckServices(ctx, tx, envID, projectID, pv.ID)
-		if err != nil {
-			return precheckInputs{}, err
-		}
-	}
 	in.services = pv.Services
 	if len(in.scope) > 0 {
 		in.services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool {

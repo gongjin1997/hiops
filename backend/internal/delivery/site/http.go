@@ -157,9 +157,8 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	if len(q["product"]) > 1 || len(q["versionId"]) > 1 {
-		httpx.Fail(w, http.StatusBadRequest, "产品标识和版本编号各只能指定一次")
+	q, ok := httpx.ReadSingleQuery(w, r, "product", "versionId")
+	if !ok {
 		return
 	}
 	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), q.Get("product"), q.Get("versionId"))
@@ -274,7 +273,16 @@ func (s *Service) handleGetLatestPrecheck(w http.ResponseWriter, r *http.Request
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	run, err := s.GetLatestProjectPrecheck(r.Context(), r.PathValue("environment"), r.URL.Query().Get("versionId"), r.URL.Query().Get("projectId"))
+	q, ok := httpx.ReadSingleQuery(w, r, "versionId", "projectId")
+	if !ok {
+		return
+	}
+	versionID, projectID := strings.TrimSpace(q.Get("versionId")), strings.TrimSpace(q.Get("projectId"))
+	if projectID != "" && versionID == "" {
+		httpx.Fail(w, http.StatusBadRequest, "查询工程预检时请指定产品版本")
+		return
+	}
+	run, err := s.GetLatestProjectPrecheck(r.Context(), r.PathValue("environment"), versionID, projectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "尚未执行部署前预检", nil)
 		return

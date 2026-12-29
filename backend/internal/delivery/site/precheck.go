@@ -41,9 +41,7 @@ func (s *Service) EffectivePrecheckMaxAge() time.Duration {
 	return defaultPrecheckMaxAge
 }
 
-// RunProjectPrecheck checks only the services that projectID deploys from
-// versionID (D-05). Without a project, or when the project deploys nothing
-// from this version, the whole version is checked as before.
+// 只预检工程从指定版本部署的服务。整版请求及目标已选、尚无部署项的工程按整版检查。
 func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, projectID, actorID, actorName, actorType string) (PrecheckRun, error) {
 	if s.VersionService == nil {
 		return PrecheckRun{}, httpx.Rejection("未挂载产品版本服务")
@@ -217,7 +215,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if err := lockPrecheckConnections(ctx, tx, envID, pv.Connections, plan.databases); err != nil {
 		return PrecheckRun{}, err
 	}
-	scopeJSON, _ := json.Marshal(scopeOrEmpty(run.Services))
+	scopeJSON, _ := json.Marshal(store.TextList(run.Services))
 	if err := requireSiteWrite(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
  id, environment_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
@@ -234,7 +232,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if err := recordSiteAudit(ctx, tx, envID, actorID, actorName, actorType, "site.precheck.run", run.ID, map[string]any{
 		"versionId":     versionID,
 		"projectId":     projectID,
-		"services":      scopeOrEmpty(scope),
+		"services":      store.TextList(scope),
 		"status":        run.Status,
 		"gateSatisfied": run.GateSatisfied,
 		"failedCount":   run.FailedCount,
@@ -348,32 +346,22 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	return run, nil
 }
 
-// projectPrecheckServices lists the services that projectID deploys from
-// versionID, sorted (D-05). Skipped and check-only items need no precheck.
+// 先匹配工程和版本，再取服务范围。没有匹配行与合法的空范围（整版）含义不同。
+// 自动回滚没有固定目标，只能选计划中实际回滚到的版本。
 func projectPrecheckServices(ctx context.Context, q siteQueryer, envID, projectID, versionID string) ([]string, error) {
-	rows, err := q.QueryContext(ctx, `SELECT DISTINCT service_name FROM delivery_v2_plan_items
- WHERE environment_id=$1 AND project_id=$2 AND to_version_id=$3 AND action NOT IN ('skip','check') ORDER BY service_name`,
-		envID, projectID, versionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			return nil, err
-		}
-		out = append(out, name)
-	}
-	return out, rows.Err()
-}
-
-func scopeOrEmpty(scope []string) []string {
-	if scope == nil {
-		return []string{}
-	}
-	return scope
+	var services pq.StringArray
+	err := q.QueryRowContext(ctx, `SELECT ARRAY(
+  SELECT DISTINCT service_name FROM delivery_v2_plan_items
+  WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action NOT IN ('skip','check')
+  ORDER BY service_name
+ )
+ FROM delivery_v2_projects p JOIN delivery_product_versions v ON v.id=$3 AND v.product=p.product
+ WHERE p.environment_id=$1 AND p.id=$2 AND (p.target_version_id=$3 OR
+  (p.scenario='rollback' AND p.target_version_id='' AND EXISTS (
+    SELECT FROM delivery_v2_plan_items
+    WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action='rollback'
+  )))`, envID, projectID, versionID).Scan(&services)
+	return services, err
 }
 
 // A project needs the latest precheck covering all of its deployed services.
@@ -400,7 +388,7 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 // [] covers the whole version. It is the only acceptable scope for a
 // whole-version check. A narrower, unrelated run does not supersede it.
 func coveringPrecheckTx(ctx context.Context, tx *sql.Tx, envID, versionID string, need []string, gate bool) (PrecheckRun, error) {
-	scope, _ := json.Marshal(scopeOrEmpty(need))
+	scope, _ := json.Marshal(store.TextList(need))
 	row := tx.QueryRowContext(ctx, precheckSelect+`
  WHERE environment_id=$1 AND version_id=$2
  AND (services='[]'::jsonb OR ($3::jsonb<>'[]'::jsonb AND services @> $3::jsonb))
@@ -541,19 +529,16 @@ func readPrecheckRun(ctx context.Context, tx *sql.Tx, row *sql.Row, gate bool) (
 	if gate && run.GateSatisfied {
 		return run, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id, run_id, category, target_host, service_name, check_name, status, message, details, waived_by, waive_reason, waived_at, checked_at
+	run.Items, err = store.Rows(ctx, tx, func(rows *sql.Rows, it *PrecheckItem) error {
+		if err := rows.Scan(&it.ID, &it.RunID, &it.Category, &it.TargetHost, &it.ServiceName, &it.CheckName, &it.Status, &it.Message, &it.Details, &it.WaivedBy, &it.WaiveReason, &it.WaivedAt, &it.CheckedAt); err != nil {
+			return err
+		}
+		it.Waivable = canWaivePrecheck(it.Category, it.Status)
+		return nil
+	}, `SELECT id, run_id, category, target_host, service_name, check_name, status, message, details, waived_by, waive_reason, waived_at, checked_at
 FROM delivery_precheck_items WHERE run_id=$1 AND (NOT $2 OR status='failed') ORDER BY checked_at,id`, run.ID, gate)
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var it PrecheckItem
-		if err := rows.Scan(&it.ID, &it.RunID, &it.Category, &it.TargetHost, &it.ServiceName, &it.CheckName, &it.Status, &it.Message, &it.Details, &it.WaivedBy, &it.WaiveReason, &it.WaivedAt, &it.CheckedAt); err != nil {
-			return PrecheckRun{}, err
-		}
-		it.Waivable = canWaivePrecheck(it.Category, it.Status)
-		run.Items = append(run.Items, it)
-	}
-	return run, rows.Err()
+	return run, nil
 }
