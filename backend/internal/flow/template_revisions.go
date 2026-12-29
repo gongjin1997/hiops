@@ -151,9 +151,6 @@ ORDER BY t.name,v.revision DESC LIMIT $8`,
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
-const revisionSQL = `SELECT t.id,t.name,v.revision,v.spec,v.created_at FROM flow_versions v
- JOIN flow_templates t ON (t.environment_id,t.id)=(v.environment_id,v.template)`
-
 func (s *Service) readRevision(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
@@ -165,7 +162,9 @@ func (s *Service) readRevision(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var item WorkflowRevision
-	err = s.DB.QueryRowContext(r.Context(), revisionSQL+` WHERE v.environment_id=$1 AND v.template=$2 AND v.revision=$3`, r.PathValue("environment"), r.PathValue("template"), revision).
+	err = s.DB.QueryRowContext(r.Context(), `SELECT t.id,t.name,v.revision,v.spec,v.created_at FROM flow_versions v
+ JOIN flow_templates t ON (t.environment_id,t.id)=(v.environment_id,v.template)
+ WHERE v.environment_id=$1 AND v.template=$2 AND v.revision=$3`, r.PathValue("environment"), r.PathValue("template"), revision).
 		Scan(&item.ID, &item.Name, &item.Revision, &item.Spec, &item.CreatedAt)
 	if err != nil {
 		httpx.StoreError(w, err)

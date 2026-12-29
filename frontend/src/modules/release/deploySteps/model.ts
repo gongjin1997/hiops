@@ -181,7 +181,7 @@ export function sameSteps(a: FlowNode[], b: FlowNode[]) {
         s.key === b[i]?.key &&
         s.kind === b[i]?.kind &&
         equalSet(s.after ?? [], b[i].after ?? []) &&
-        (!s.release || same(s.release, b[i].release)) &&
+        (s.release ? same(s.release, b[i].release) : !b[i].release) &&
         s.deliveryProjectId === b[i].deliveryProjectId,
     )
   )

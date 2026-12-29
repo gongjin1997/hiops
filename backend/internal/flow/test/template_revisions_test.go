@@ -20,6 +20,25 @@ func TestWorkflowRevisionOptionsPostgres(t *testing.T) {
             CASE WHEN n%50=0 THEN 'deploy' WHEN n=12 THEN 'delivery_plan' ELSE 'checkpoint' END)))
         FROM flow_templates CROSS JOIN LATERAL generate_series(1,revision) n
         WHERE id IN ('sample','other')`)
+	raw := f.request("summary", "GET", flowRoot, nil, 200)
+	var list struct {
+		Templates []struct {
+			ID                                  string
+			Revision, StepCount, DeployRevision int
+		}
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	if len(list.Templates) != 2 || bytes.Contains(raw, []byte(`"spec"`)) {
+		t.Fatalf("want 2 summaries without revision bodies, got %d rows (%d bytes)", len(list.Templates), len(raw))
+	}
+	for _, row := range list.Templates {
+		if row.StepCount != 1 || row.ID == "sample" && (row.Revision != 205 || row.DeployRevision != 200) || row.ID == "other" && (row.Revision != 1 || row.DeployRevision != 0) {
+			t.Errorf("bad summary %+v", row)
+		}
+	}
+	t.Logf("overview: 206 revisions, %d rows, %d bytes", len(list.Templates), len(raw))
 	const options = flowRoot + "/template-options?"
 	read := func(query string) flow.WorkflowRevisionOptions {
 		t.Helper()

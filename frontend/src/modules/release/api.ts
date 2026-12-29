@@ -34,6 +34,7 @@ export type ReleaseNodeTask = ReleaseNode
 export const releaseKeys = {
   releases: (env: string) => [env, 'release', 'releases'] as const,
   release: (env: string, id: string) => [env, 'release', 'release', id] as const,
+  workflowRevisions: (env: string) => [env, 'release', 'workflowRevisions'] as const,
   workflows: (env: string) => [env, 'release', 'workflows'] as const,
   workflowRun: (env: string, id: string) => [env, 'release', 'workflow-run', id] as const,
   schedules: (env: string) => [env, 'release', 'schedules'] as const,
@@ -102,10 +103,12 @@ export const releaseAction = (
 
 // ───────────── 编排流程 ─────────────
 
-export const useWorkflows = (env: string, session?: string) =>
+export const useWorkflows = (env: string, session: string) =>
   useQuery({
-    queryKey: session ? [...releaseKeys.workflows(env), session] : releaseKeys.workflows(env),
-    ...(session && { gcTime: 0, staleTime: 0, refetchOnMount: 'always' as const }),
+    queryKey: [...releaseKeys.workflows(env), session],
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnMount: 'always',
     queryFn: ({ signal }) =>
       api.get<WorkflowOverview>(envApi(env, '/workflows'), {
         signal,

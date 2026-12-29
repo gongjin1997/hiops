@@ -112,6 +112,11 @@ const previousRun = {
 function mountWorkflows(
   onStart: (body: unknown) => void,
   history?: (url: URL) => Response | Promise<Response>,
+  revisions: {
+    requests?: URL[]
+    read?: (id: number) => Response | Promise<Response>
+    deployRevision?: number
+  } = {},
 ) {
   vi.stubGlobal(
     'fetch',
@@ -125,9 +130,41 @@ function mountWorkflows(
       }
       if (url.pathname.endsWith('/workflows'))
         return Response.json({
-          templates: [TPL_V2, TPL_V1],
+          templates: [
+            {
+              id: TPL_V2.id,
+              name: TPL_V2.name,
+              revision: 2,
+              stepCount: 2,
+              createdAt: TPL_V2.createdAt,
+              deployRevision: revisions.deployRevision ?? 2,
+            },
+          ],
           latestRuns: history ? [previousRun] : [],
         })
+      if (url.pathname.endsWith('/workflows/template-options')) {
+        revisions.requests?.push(url)
+        return Response.json({
+          items: [TPL_V2, TPL_V1]
+            .filter(
+              (t) =>
+                !url.searchParams.has('deploy') || t.revision <= (revisions.deployRevision ?? 2),
+            )
+            .map((t) => ({
+              id: t.id + ':' + t.revision,
+              template: t.id,
+              name: t.name,
+              revision: t.revision,
+              stepCount: t.spec.steps.length,
+              hasDeliveryPlan: false,
+            })),
+        })
+      }
+      if (url.pathname.includes('/workflows/templates/tpl-multi/revisions/')) {
+        revisions.requests?.push(url)
+        const id = Number(url.pathname.split('/').pop())
+        return revisions.read?.(id) ?? Response.json(id === 1 ? TPL_V1 : TPL_V2)
+      }
       if (history && url.pathname.endsWith('/runs')) return history(url)
       if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })
       if (url.pathname.endsWith('/configs')) return Response.json({ items: [CFG] })
@@ -265,7 +302,8 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
 
   it('DEF-P703-02：启动运行时可选历史修订 v1 并按选定修订提交运行', async () => {
     const submitted: unknown[] = []
-    mountWorkflows((b) => submitted.push(b))
+    const requests: URL[] = []
+    mountWorkflows((b) => submitted.push(b), undefined, { requests })
     expect(await screen.findByText('多修订演练编排')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '启动运行' }))
@@ -273,6 +311,13 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
     const revCombo = dialog.getByRole('combobox', { name: '模板修订' })
     fireEvent.mouseDown(revCombo)
     const v1Opt = await screen.findByText('v1 · 1 步')
+    expect(
+      requests.map((r) => [
+        r.searchParams.get('template'),
+        r.searchParams.get('limit'),
+        r.searchParams.get('deploy'),
+      ]),
+    ).toEqual([['tpl-multi', '20', null]])
     fireEvent.click(v1Opt)
     fireEvent.click(dialog.getByRole('button', { name: '启动运行' }))
 
@@ -282,7 +327,8 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
 
   it('DEF-P703-02：带参数启动抽屉可切换至历史修订 v1 并按所选修订提交', async () => {
     const submitted: unknown[] = []
-    mountWorkflows((b) => submitted.push(b))
+    const requests: URL[] = []
+    mountWorkflows((b) => submitted.push(b), undefined, { requests })
     expect(await screen.findByText('多修订演练编排')).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '带参数启动' }))
@@ -293,12 +339,63 @@ describe('P7-01 第 3 条：编排选版启动与审计动作语义', () => {
     fireEvent.mouseDown(revCombo)
     fireEvent.click(await screen.findByText('v1 · 1 步'))
     await waitFor(() => expect(dialog.getByText(/\(v1\)/)).toBeTruthy())
+    await waitFor(() =>
+      expect(dialog.getByRole('button', { name: '启动运行' }).hasAttribute('disabled')).toBe(false),
+    )
+    const options = requests.find((r) => r.pathname.endsWith('/template-options'))
+    expect(options?.searchParams.get('deploy')).toBe('1')
+    expect(options?.searchParams.get('template')).toBe('tpl-multi')
+    expect(
+      requests
+        .filter((r) => r.pathname.includes('/revisions/'))
+        .map((r) => r.pathname.split('/').pop()),
+    ).toEqual(['2', '1'])
 
     fireEvent.click(dialog.getByRole('button', { name: '启动运行' }))
     await waitFor(() => expect(submitted).toHaveLength(1))
     expect(submitted[0]).toEqual({ template: 'tpl-multi', revision: 1 })
   })
 
+  it('最新修订没有发布时，带参数启动仅读取含发布的最后一个修订', async () => {
+    const requests: URL[] = []
+    const start = vi.fn()
+    mountWorkflows(start, undefined, { requests, deployRevision: 1 })
+    const open = await screen.findByRole('button', { name: '带参数启动' })
+    expect(requests).toEqual([])
+    fireEvent.click(open)
+    const drawer = within(await screen.findByRole('dialog'))
+    expect(drawer.getByText(/\(v1\)/)).toBeTruthy()
+    expect(drawer.queryByRole('combobox', { name: '模板修订' })).toBeNull()
+    const button = drawer.getByRole('button', { name: '启动运行' })
+    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
+    expect(requests.map((r) => r.pathname)).toEqual([
+      '/api/v1/environments/lab/workflows/templates/tpl-multi/revisions/1',
+    ])
+    fireEvent.click(button)
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ template: 'tpl-multi', revision: 1 }))
+  })
+  it('带参数启动切换后拒绝错版定义，重新读取成功方可提交', async () => {
+    const start = vi.fn()
+    let n = 0
+    mountWorkflows(start, undefined, {
+      read: (id) => Response.json(id === 2 || !n++ ? TPL_V2 : TPL_V1),
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '带参数启动' }))
+    const drawer = within(await screen.findByRole('dialog'))
+    const button = drawer.getByRole('button', { name: '启动运行' })
+    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
+    fireEvent.mouseDown(drawer.getByRole('combobox', { name: '模板修订' }))
+    fireEvent.click(await screen.findByText('v1 · 1 步'))
+    const retry = await drawer.findByRole('button', { name: '重试' })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    fireEvent.click(button)
+    expect(start).not.toHaveBeenCalled()
+    fireEvent.click(retry)
+    await waitFor(() => expect(button.hasAttribute('disabled')).toBe(false))
+    fireEvent.click(button)
+    await waitFor(() => expect(start).toHaveBeenCalledWith({ template: 'tpl-multi', revision: 1 }))
+    expect(n).toBe(2)
+  })
   it('DEF-P703-03：环境审计动作字典区分全部编排生命周期与检查点决定', () => {
     expect(formatAuditAction('workflow.version')).toBe('保存编排修订')
     expect(formatAuditAction('workflow.run')).toBe('启动编排运行')

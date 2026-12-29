@@ -4464,7 +4464,7 @@ export interface WorkflowEvent {
 
 export interface WorkflowOverview {
   latestRuns: WorkflowRunItem[];
-  templates: WorkflowRevision[];
+  templates: WorkflowTemplateSummary[];
 }
 
 export interface WorkflowRevision {
@@ -4533,6 +4533,15 @@ export interface WorkflowStep {
   releaseId?: string;
   startedAt?: string;
   state: string;
+}
+
+export interface WorkflowTemplateSummary {
+  createdAt: string;
+  deployRevision?: number;
+  id: string;
+  name: string;
+  revision: number;
+  stepCount: number;
 }
 
 export interface accountListView {

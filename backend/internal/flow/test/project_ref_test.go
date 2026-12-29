@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"hiops/internal/app"
+	"hiops/internal/flow"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
@@ -173,7 +174,8 @@ func TestWorkflowDeliveryProjectSavePostgres(t *testing.T) {
 	if json.Unmarshal(f.save("created", refBody(name, "", 0, " project-001 "), 201), &saved) != nil || saved.ID == "" || saved.Revision != 1 {
 		t.Fatal("creation")
 	}
-	initial := f.request("original", "GET", flowRoot, nil, 200)
+	revisionPath := flowRoot + "/templates/" + saved.ID + "/revisions/"
+	initial := f.request("original", "GET", revisionPath+"1", nil, 200)
 	if !bytes.Contains(initial, []byte(`"deliveryProjectId":"project-001"`)) {
 		t.Fatal("readback")
 	}
@@ -184,7 +186,7 @@ func TestWorkflowDeliveryProjectSavePostgres(t *testing.T) {
 	f.save("removed", refBody(name, saved.ID, 1, "stale"), 422, 1)
 	f.save("foreignEdit", refBody(name, saved.ID, 1, "PRIVATE_SENTINEL"), 422, 1)
 	f.save("conflict", refBody(name, saved.ID, 0, "current"), 409)
-	if !bytes.Equal(initial, f.request("afterRejections", "GET", flowRoot, nil, 200)) {
+	if !bytes.Equal(initial, f.request("afterRejections", "GET", revisionPath+"1", nil, 200)) {
 		t.Fatal("edited draft changed")
 	}
 	raw := f.save("edited", refBody(name, saved.ID, 1, "current", "project-001", "current"), 201)
@@ -195,19 +197,11 @@ func TestWorkflowDeliveryProjectSavePostgres(t *testing.T) {
 	if json.Unmarshal(raw, &next) != nil || next.ID != saved.ID || next.Revision != 2 {
 		t.Fatal("revision")
 	}
-	var result struct {
-		Templates []struct {
-			ID       string
-			Revision int
-			Spec     struct {
-				Steps []struct{ DeliveryProjectID string }
-			}
+	for j := range 2 {
+		var revision flow.WorkflowRevision
+		if err := json.Unmarshal(f.request("reopen", "GET", revisionPath+fmt.Sprint(2-j), nil, 200), &revision); err != nil {
+			t.Fatal(err)
 		}
-	}
-	if json.Unmarshal(f.request("reopen", "GET", flowRoot, nil, 200), &result) != nil || len(result.Templates) != 2 {
-		t.Fatal("reopen")
-	}
-	for j, revision := range result.Templates {
 		if revision.ID != saved.ID || revision.Revision != 2-j {
 			t.Fatal("identity")
 		}

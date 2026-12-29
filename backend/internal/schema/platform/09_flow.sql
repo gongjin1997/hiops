@@ -25,6 +25,9 @@ CREATE TABLE flow_versions (
  FOREIGN KEY (environment_id, template) REFERENCES flow_templates
 );
 
+-- 最新修订未必含发布步骤，带参数启动只查有发布步骤的修订。
+CREATE INDEX flow_versions_deploy ON flow_versions(environment_id,template,revision DESC) WHERE has_deploy;
+
 -- 流程的一次运行。
 CREATE TABLE flow_runs (
  environment_id text,

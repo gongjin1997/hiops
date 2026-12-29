@@ -126,7 +126,19 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
       if (url.pathname.endsWith('/workflows/templates/tpl-deploy/revisions/1'))
         return Response.json(DEPLOY_TPL)
       if (url.pathname.endsWith('/workflows'))
-        return Response.json({ templates: [DEPLOY_TPL], latestRuns: [] })
+        return Response.json({
+          templates: [
+            {
+              id: DEPLOY_TPL.id,
+              name: DEPLOY_TPL.name,
+              revision: 1,
+              stepCount: DEPLOY_TPL.spec.steps.length,
+              deployRevision: 1,
+              createdAt: DEPLOY_TPL.createdAt,
+            },
+          ],
+          latestRuns: [],
+        })
       if (url.pathname.endsWith('/schedules')) return Response.json({ items: [], total: 0 })
       if (url.pathname.endsWith('/releases')) return Response.json({ items: [], hasMore: false })
       if (url.pathname.endsWith('/applications'))

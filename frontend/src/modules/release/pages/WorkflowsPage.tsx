@@ -2,6 +2,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from '@/lib/router'
 
+import type { WorkflowTemplateSummary, WorkflowRevisionOption } from '@/api/schema'
+import { readWorkflowRevision, useRevisionOptions, useWorkflowRevision } from '../revisions'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
@@ -10,14 +12,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useMe, useNavigation, usePermissions } from '@/lib/auth'
 import { isApiError, type FieldError } from '@/lib/request/errors'
 import { useEnvironments } from '@/lib/env'
-import {
-  context,
-  current,
-  matches,
-  reason,
-  resolveProject,
-  type Session,
-} from '../flowProjects/lookup'
+import { context, current, reason, resolveProject, type Session } from '../flowProjects/lookup'
 import { ProjectSelect } from '../flowProjects/ProjectSelect'
 import M from '../flowProjects/messages.json'
 import D from '../deploySteps/messages.json'
@@ -64,6 +59,7 @@ import {
   Notice,
   Person,
   RowActions,
+  RemoteSelect,
   Select,
   Status,
   Time,
@@ -74,38 +70,57 @@ import {
 
 const W = msg.release.workflows
 
-/** 多修订编排启动前选择目标修订（默认最新，允许回选历史不可变修订）。 */
 function RevisionPick({
-  revisions,
-  defaultRevision,
+  session,
+  row,
+  deploy,
+  disabled,
   onChange,
 }: {
-  revisions: FlowTemplateRow[]
-  defaultRevision: number
+  session: Session
+  row: WorkflowTemplateSummary
+  deploy?: boolean
+  disabled?: boolean
   onChange: (revision: number) => void
 }) {
-  const [value, setValue] = useState(defaultRevision)
-  const latest = revisions[0]?.revision ?? defaultRevision
+  const options = useRevisionOptions(session, { template: row.id, deploy })
+  const [value, setValue] = useState(deploy ? row.deployRevision! : row.revision)
+  const key = row.id + ':' + value
   return (
-    <div className="flex flex-col gap-1.5">
-      <span className="font-medium">{W.selectRevision}</span>
-      <Select
+    <Field label={W.selectRevision}>
+      <RemoteSelect<WorkflowRevisionOption>
+        {...options}
         aria-label={W.selectRevision}
-        value={value}
-        onChange={(next) => {
-          setValue(next)
-          onChange(next)
+        placeholder={W.searchRevision}
+        disabled={disabled}
+        value={key}
+        labels={{
+          [key]:
+            value === row.revision ? W.revisionOption(value, row.stepCount, true) : 'v' + value,
         }}
-        options={revisions.map((item) => ({
-          value: item.revision,
-          label: W.revisionOption(
-            item.revision,
-            item.spec?.steps?.length ?? 0,
-            item.revision === latest,
-          ),
-        }))}
+        itemLabel={(item) =>
+          W.revisionOption(item.revision, item.stepCount, item.revision === row.revision)
+        }
+        onChange={(_, item) => {
+          if (!item || item.template !== row.id || value === item.revision) return
+          setValue(item.revision)
+          onChange(item.revision)
+        }}
       />
-    </div>
+    </Field>
+  )
+}
+
+function RevisionNotice({ query }: { query: ReturnType<typeof useWorkflowRevision> }) {
+  return query.isFetching ? (
+    <Hint>{msg.common.loading}</Hint>
+  ) : (
+    <Notice type="error">
+      {W.revisionFailed}{' '}
+      <Button variant="link" onClick={() => void query.refetch()}>
+        {msg.common.retry}
+      </Button>
+    </Notice>
   )
 }
 
@@ -210,6 +225,7 @@ function Workspace({ session }: { session: Session }) {
   const query = useWorkflows(env, session.key)
   const [issue, setIssue] = useState<{ index?: number; text: string }>()
   const [serverErrors, setServerErrors] = useState<FieldError[]>([])
+  const [opening, setOpening] = useState(false)
   const [busy, setBusy] = useState(false)
   const request = useRef<AbortController | null>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -327,36 +343,28 @@ function Workspace({ session }: { session: Session }) {
     },
   )
 
-  // 按模板归集全部不可变修订（新修订在前），列表行展示最新修订，启动时允许选择指定修订。
-  const revisionsByTemplate = useMemo(() => {
-    const map = new Map<string, FlowTemplateRow[]>()
-    for (const row of query.data?.templates ?? []) {
-      const existing = map.get(row.id)
-      if (existing) existing.push(row)
-      else map.set(row.id, [row])
-    }
-    for (const rows of map.values()) rows.sort((a, b) => b.revision - a.revision)
-    return map
-  }, [query.data])
-
-  const latestTemplates = useMemo(
-    () => [...revisionsByTemplate.values()].map((rows) => rows[0]!),
-    [revisionsByTemplate],
-  )
-  const pickedRevision = useRef(1)
-
   const filteredTemplates = useMemo(() => {
     const kw = list.q.trim().toLowerCase()
-    return latestTemplates.filter((t) => !kw || t.name.toLowerCase().includes(kw))
-  }, [latestTemplates, list.q])
+    return (query.data?.templates ?? []).filter((t) => !kw || t.name.toLowerCase().includes(kw))
+  }, [query.data, list.q])
 
   const lastRuns = useMemo(
     () => new Map(query.data?.latestRuns.map((run) => [run.template, run] as const)),
     [query.data],
   )
-  const [runsOf, setRunsOf] = useState<FlowTemplateRow | null>(null)
+  const [runsOf, setRunsOf] = useState<WorkflowTemplateSummary | null>(null)
+  const historyRevision = useWorkflowRevision(session, runsOf?.id, runsOf?.revision)
   // R-08：带参数启动，覆盖部署步骤的制品、配置版本或节点，只对这一次运行生效。
-  const [boundOf, setBoundOf] = useState<FlowTemplateRow | null>(null)
+  const [boundOf, setBoundOf] = useState<{ row: WorkflowTemplateSummary; revision: number } | null>(
+    null,
+  )
+  const revision = useWorkflowRevision(session, boundOf?.row.id, boundOf?.revision)
+  const selected =
+    !revision.error &&
+    !revision.isFetching &&
+    revision.data?.spec.steps.some((step) => step.kind === 'deploy')
+      ? revision.data
+      : undefined
   const [bound, setBound] = useState<Bindings>({})
   useEffect(() => {
     if (!boundOf || startRun.isPending || !isApiError(startRun.error) || !boundBox.current) return
@@ -384,11 +392,19 @@ function Workspace({ session }: { session: Session }) {
     control?.focus({ preventScroll: true })
   }, [boundOf, startRun.error, startRun.isPending])
   const submitBound = () => {
-    if (!boundOf) return
-    const run = { template: boundOf.id, revision: boundOf.revision, bindings: bound }
+    if (
+      !boundOf ||
+      !selected ||
+      selected.id !== boundOf.row.id ||
+      selected.revision !== boundOf.revision ||
+      startRun.isPending ||
+      !current(client, session)
+    )
+      return
+    const run = { template: selected.id, revision: selected.revision, bindings: bound }
     if (prod.isProd) {
       void confirm({
-        title: W.startTitle(boundOf.name, boundOf.revision),
+        title: W.startTitle(boundOf.row.name, boundOf.revision),
         content: W.prodStartBody,
         okText: W.startConfirm,
         ...prod.confirmProps,
@@ -405,10 +421,31 @@ function Workspace({ session }: { session: Session }) {
     setServerErrors([])
   }
 
-  const openTemplate = (tpl?: FlowTemplateRow) => {
+  const openTemplate = async (row?: WorkflowTemplateSummary) => {
+    if (request.current || !canWrite || !current(client, session)) return
+    let tpl: FlowTemplateRow | undefined
+    if (row) {
+      const c = new AbortController()
+      request.current = c
+      setOpening(true)
+      try {
+        tpl = await readWorkflowRevision(env, row.id, row.revision, c.signal)
+        if (c.signal.aborted || !current(client, session)) return
+        if (tpl.name !== row.name || tpl.spec.steps.length !== row.stepCount)
+          throw new Error(W.revisionFailed)
+      } catch {
+        if (!c.signal.aborted && current(client, session)) void toast.error(W.revisionFailed)
+        return
+      } finally {
+        if (request.current === c) {
+          request.current = null
+          setOpening(false)
+        }
+      }
+    }
     setTplName(tpl?.name ?? '')
     const nextSteps: FlowNode[] = tpl
-      ? (tpl.spec?.steps ?? []).map((st) => ({ ...st, after: [...(st.after ?? [])] }))
+      ? tpl.spec.steps
       : [{ key: 'step-1', kind: 'checkpoint', after: [] }]
     setSteps(nextSteps)
     setStepUids(nextSteps.map(() => nextStepUid.current++))
@@ -537,17 +574,17 @@ function Workspace({ session }: { session: Session }) {
       await client.invalidateQueries({ queryKey: releaseKeys.workflows(env), refetchType: 'none' })
       const refreshed = await query.refetch()
       if (!valid()) return
-      const rows = refreshed.data?.templates?.filter(
-        (row) => row.id === receipt.id && row.revision === receipt.revision,
-      )
+      const latest = refreshed.data?.templates.find((row) => row.id === receipt.id)
       if (
         refreshed.error ||
-        rows?.length !== 1 ||
-        rows[0].name !== name ||
-        !matches(rows[0], steps) ||
-        !sameSteps(steps, rows[0].spec.steps)
+        latest?.revision !== receipt.revision ||
+        latest.name !== name ||
+        latest.stepCount !== steps.length
       )
         throw new Error(M.discard)
+      const saved = await readWorkflowRevision(env, receipt.id, receipt.revision, c.signal)
+      if (!valid()) return
+      if (saved.name !== name || !sameSteps(steps, saved.spec.steps)) throw new Error(M.discard)
       setDrawer(null)
       void toast.success(W.saved)
     } catch (e) {
@@ -588,7 +625,7 @@ function Workspace({ session }: { session: Session }) {
     }
   }
 
-  const tplCols = compact<Column<FlowTemplateRow>>([
+  const tplCols = compact<Column<WorkflowTemplateSummary>>([
     {
       key: 'name',
       title: W.tplCols.name,
@@ -605,7 +642,7 @@ function Workspace({ session }: { session: Session }) {
       title: W.tplCols.steps,
       width: 80,
       align: 'right',
-      render: (_, r) => String(r.spec?.steps?.length ?? 0),
+      render: (_, r) => String(r.stepCount),
     },
     {
       key: 'last',
@@ -636,10 +673,6 @@ function Workspace({ session }: { session: Session }) {
       title: W.tplCols.actions,
       width: 224,
       render: (_, r) => {
-        const revs = revisionsByTemplate.get(r.id) ?? [r]
-        const deployRevs = revs.filter((item) =>
-          item.spec?.steps?.some((st) => st.kind === 'deploy'),
-        )
         return (
           <RowActions
             actions={[
@@ -648,16 +681,16 @@ function Workspace({ session }: { session: Session }) {
                     key: 'run',
                     label: W.startRun,
                     onClick: () => {
-                      pickedRevision.current = r.revision
+                      let pickedRevision = r.revision
                       const content =
-                        revs.length > 1 ? (
+                        r.revision > 1 ? (
                           <div className="flex flex-col gap-3">
                             {prod.isProd && <div>{W.prodStartBody}</div>}
                             <RevisionPick
-                              revisions={revs}
-                              defaultRevision={r.revision}
+                              session={session}
+                              row={r}
                               onChange={(rev) => {
-                                pickedRevision.current = rev
+                                pickedRevision = rev
                               }}
                             />
                           </div>
@@ -666,7 +699,7 @@ function Workspace({ session }: { session: Session }) {
                         ) : undefined
                       void confirm({
                         title:
-                          revs.length > 1
+                          r.revision > 1
                             ? W.startChooseTitle(r.name)
                             : W.startTitle(r.name, r.revision),
                         content,
@@ -675,26 +708,26 @@ function Workspace({ session }: { session: Session }) {
                         onOk: () =>
                           startRun.mutateAsync({
                             template: r.id,
-                            revision: pickedRevision.current,
+                            revision: pickedRevision,
                             confirmEnvironment: prod.confirmEnvironment,
                           }),
                       })
                     },
                   }
                 : false,
-              canExec && session.deploy && deployRevs.length > 0
+              canExec && session.deploy && r.deployRevision
                 ? {
                     key: 'bound',
                     label: W.startBound,
                     onClick: () => {
                       setBound({})
                       startRun.reset()
-                      setBoundOf(deployRevs[0]!)
+                      setBoundOf({ row: r, revision: r.deployRevision! })
                     },
                   }
                 : false,
               canWrite
-                ? { key: 'rev', label: W.editTemplate, onClick: () => openTemplate(r) }
+                ? { key: 'rev', label: W.editTemplate, onClick: () => void openTemplate(r) }
                 : false,
             ]}
           />
@@ -735,9 +768,10 @@ function Workspace({ session }: { session: Session }) {
         open={boundOf !== null}
         dirty={Object.keys(bound).length > 0}
         size={720}
-        title={boundOf ? W.startBoundTitle(boundOf.name, boundOf.revision) : ''}
+        title={boundOf ? W.startBoundTitle(boundOf.row.name, boundOf.revision) : ''}
         submitText={W.startConfirm}
         submitting={startRun.isPending}
+        submitDisabled={!selected}
         error={
           startRun.error && !(isApiError(startRun.error) && startRun.error.fieldErrors.length)
             ? errorText(startRun.error)
@@ -749,46 +783,26 @@ function Workspace({ session }: { session: Session }) {
         onSubmit={submitBound}
       >
         <div className="flex flex-col gap-4" ref={boundBox}>
-          {boundOf &&
-            (() => {
-              const deployRevs = (revisionsByTemplate.get(boundOf.id) ?? [boundOf]).filter((item) =>
-                item.spec?.steps?.some((st) => st.kind === 'deploy'),
-              )
-              const latestRev =
-                (revisionsByTemplate.get(boundOf.id) ?? [boundOf])[0]?.revision ?? boundOf.revision
-              if (deployRevs.length <= 1) return null
-              return (
-                <Field label={W.selectRevision}>
-                  <Select
-                    aria-label={W.selectRevision}
-                    value={boundOf.revision}
-                    disabled={startRun.isPending}
-                    onChange={(rev) => {
-                      const next = deployRevs.find((item) => item.revision === rev)
-                      if (next) {
-                        setBound({})
-                        startRun.reset()
-                        setBoundOf(next)
-                      }
-                    }}
-                    options={deployRevs.map((item) => ({
-                      value: item.revision,
-                      label: W.revisionOption(
-                        item.revision,
-                        item.spec?.steps?.length ?? 0,
-                        item.revision === latestRev,
-                      ),
-                    }))}
-                  />
-                </Field>
-              )
-            })()}
+          {boundOf && boundOf.row.deployRevision! > 1 && (
+            <RevisionPick
+              session={session}
+              row={boundOf.row}
+              deploy
+              disabled={startRun.isPending}
+              onChange={(revision) => {
+                setBound({})
+                startRun.reset()
+                setBoundOf({ row: boundOf.row, revision })
+              }}
+            />
+          )}
           <Hint>{W.startBoundHint}</Hint>
-          {boundOf && (
+          {boundOf && !selected && <RevisionNotice query={revision} />}
+          {selected && (
             <ScheduleBindings
               anyTemplate
               session={session}
-              template={boundOf}
+              template={selected}
               busy={startRun.isPending}
               errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
               value={bound}
@@ -800,7 +814,7 @@ function Workspace({ session }: { session: Session }) {
           )}
         </div>
       </FormDrawer>
-      <DataTable<FlowTemplateRow>
+      <DataTable<WorkflowTemplateSummary>
         id="release.workflows"
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: W.search },
@@ -810,7 +824,7 @@ function Workspace({ session }: { session: Session }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite ? (
-            <Button onClick={() => openTemplate()}>
+            <Button onClick={() => void openTemplate()}>
               <Plus />
               {W.createTemplate}
             </Button>
@@ -835,196 +849,209 @@ function Workspace({ session }: { session: Session }) {
       >
         {runsOf && (
           <>
-            <WorkflowSteps steps={runsOf.spec.steps} />
+            {historyRevision.data && !historyRevision.error ? (
+              <WorkflowSteps steps={historyRevision.data.spec.steps} />
+            ) : (
+              <RevisionNotice query={historyRevision} />
+            )}
             <WorkflowHistory key={runsOf.id} session={session} template={runsOf.id} />
           </>
         )}
       </Drawer>
       <FormDrawer
-        open={drawer !== null}
+        open={opening || drawer !== null}
+        submitDisabled={opening}
         dirty={!!drawer && ((!drawer.id && !!tplName) || steps !== drawer.initialSteps)}
-        title={drawer?.id ? W.editTemplate : W.createTemplate}
+        title={opening || drawer?.id ? W.editTemplate : W.createTemplate}
         size={720}
         submitting={busy}
         onClose={() => {
-          if (!request.current) setDrawer(null)
+          if (opening) {
+            request.current?.abort()
+            request.current = null
+            setOpening(false)
+          } else if (!request.current) setDrawer(null)
         }}
         onSubmit={() => void submitTemplate()}
       >
-        <div className="flex flex-col gap-6" ref={panel} onChange={() => clearValidation()}>
-          {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
-          {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
-          <Field data-field="spec.name" label={W.name} required error={nameError}>
-            <Input
-              aria-label={W.name}
-              disabled={!!drawer?.id}
-              value={tplName}
-              aria-invalid={!!nameError}
-              onChange={(e) => {
-                clearValidation()
-                setTplName(e.target.value)
-              }}
-            />
-          </Field>
-          {steps.map((st, idx) => (
-            <FormGroup
-              key={idx < stepUids.length ? stepUids[idx] : idx}
-              title={W.stepTitle(idx + 1, st.key)}
-              extra={
-                steps.length > 1 && (
-                  <IconButton
-                    danger
-                    label={W.removeStep(idx + 1, st.key)}
-                    icon={<Trash2 />}
-                    onClick={() => {
-                      clearValidation()
-                      setSteps((prev) => prev.filter((_, i) => i !== idx))
-                      setStepUids((prev) => prev.filter((_, i) => i !== idx))
-                    }}
-                  />
-                )
-              }
-            >
-              <div className="grid grid-cols-12 gap-x-6 gap-y-5">
-                <div className="col-span-12 min-w-0 lg:col-span-6">
-                  <Field
-                    data-step={String(idx)}
-                    data-field="key"
-                    label={W.stepKey}
-                    required
-                    error={stepFieldError(idx, 'key')}
-                  >
-                    <Input
-                      aria-label={W.stepKey}
-                      value={st.key}
-                      aria-invalid={!!stepFieldError(idx, 'key')}
-                      onChange={(e) => {
+        {opening ? (
+          <Hint>{msg.common.loading}</Hint>
+        ) : (
+          <div className="flex flex-col gap-6" ref={panel} onChange={() => clearValidation()}>
+            {issue && issue.index === undefined && <Notice type="error">{issue.text}</Notice>}
+            {hasCycle && <Notice type="error">{W.cycleError}</Notice>}
+            <Field data-field="spec.name" label={W.name} required error={nameError}>
+              <Input
+                aria-label={W.name}
+                disabled={!!drawer?.id}
+                value={tplName}
+                aria-invalid={!!nameError}
+                onChange={(e) => {
+                  clearValidation()
+                  setTplName(e.target.value)
+                }}
+              />
+            </Field>
+            {steps.map((st, idx) => (
+              <FormGroup
+                key={idx < stepUids.length ? stepUids[idx] : idx}
+                title={W.stepTitle(idx + 1, st.key)}
+                extra={
+                  steps.length > 1 && (
+                    <IconButton
+                      danger
+                      label={W.removeStep(idx + 1, st.key)}
+                      icon={<Trash2 />}
+                      onClick={() => {
                         clearValidation()
-                        setSteps((prev) =>
-                          prev.map((x, i) =>
-                            i === idx ? { ...x, key: e.target.value.trim() } : x,
-                          ),
-                        )
+                        setSteps((prev) => prev.filter((_, i) => i !== idx))
+                        setStepUids((prev) => prev.filter((_, i) => i !== idx))
                       }}
                     />
-                  </Field>
-                </div>
-                <div className="col-span-12 min-w-0 lg:col-span-6">
-                  <Field
-                    data-step={String(idx)}
-                    data-field="kind"
-                    label={W.stepKind}
-                    required
-                    error={stepFieldError(idx, 'kind')}
-                  >
-                    <Select
-                      aria-label={W.stepKind}
-                      value={st.kind}
-                      aria-invalid={!!stepFieldError(idx, 'kind')}
-                      onChange={(kind) => {
-                        clearValidation()
-                        setSteps((prev) =>
-                          prev.map((x, i) =>
-                            i === idx
-                              ? {
-                                  ...x,
-                                  kind,
-                                  release: kind === 'deploy' ? blank() : undefined,
-                                  deliveryProjectId: undefined,
-                                }
-                              : x,
-                          ),
-                        )
-                      }}
-                      options={(['checkpoint', 'delivery_plan', 'deploy'] as const).map((k) => ({
-                        value: k,
-                        label: W.stepKinds[k],
-                        disabled:
-                          (k === 'delivery_plan' && !session.read) ||
-                          (k === 'deploy' && !session.deploy),
-                        title:
-                          k === 'delivery_plan' && !session.read
-                            ? M.denied
-                            : k === 'deploy' && !session.deploy
-                              ? D.denied
-                              : undefined,
-                      }))}
-                    />
-                  </Field>
-                </div>
-              </div>
-              {drawer && st.kind === 'deploy' && (
-                <div className="flex flex-col gap-4" data-deploy={idx}>
-                  {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
-                  <DeployFields
-                    session={session}
-                    busy={busy}
-                    value={st.release ?? blank()}
-                    groupError={stepFieldError(idx, 'release')}
-                    fieldErrors={deployStepFieldErrors(idx)}
-                    change={(release) => {
-                      clearValidation()
-                      setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, release } : x)))
-                    }}
-                  />
-                </div>
-              )}
-              {drawer && st.kind === 'delivery_plan' && (
-                <ProjectSelect
-                  session={session}
-                  id={st.deliveryProjectId}
-                  index={idx}
-                  error={
-                    stepFieldError(idx, 'deliveryProjectId') ??
-                    (issue?.index === idx ? issue.text : undefined)
-                  }
-                  change={(id) => {
-                    clearValidation()
-                    setSteps((prev) =>
-                      prev.map((x, i) => (i === idx ? { ...x, deliveryProjectId: id } : x)),
-                    )
-                  }}
-                />
-              )}
-              <Field
-                data-step={String(idx)}
-                data-field="after"
-                label={W.stepAfter}
-                error={stepFieldError(idx, 'after')}
+                  )
+                }
               >
-                <Select
-                  multiple
-                  aria-label={W.stepAfter}
-                  aria-invalid={!!stepFieldError(idx, 'after')}
-                  value={st.after ?? []}
-                  onChange={(keys) => {
-                    const after = keys.map(String)
-                    clearValidation()
-                    setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x)))
-                  }}
-                  options={steps
-                    .filter((_, i) => i !== idx)
-                    .map((x) => ({ value: x.key, label: x.key }))}
-                />
-              </Field>
-            </FormGroup>
-          ))}
-          <Button
-            variant="dashed"
-            className="w-full"
-            onClick={() => {
-              clearValidation()
-              setSteps((prev) => [
-                ...prev,
-                { key: `step-${prev.length + 1}`, kind: 'checkpoint', after: [] },
-              ])
-              setStepUids((prev) => [...prev, nextStepUid.current++])
-            }}
-          >
-            <Plus />
-            {W.addStep}
-          </Button>
-        </div>
+                <div className="grid grid-cols-12 gap-x-6 gap-y-5">
+                  <div className="col-span-12 min-w-0 lg:col-span-6">
+                    <Field
+                      data-step={String(idx)}
+                      data-field="key"
+                      label={W.stepKey}
+                      required
+                      error={stepFieldError(idx, 'key')}
+                    >
+                      <Input
+                        aria-label={W.stepKey}
+                        value={st.key}
+                        aria-invalid={!!stepFieldError(idx, 'key')}
+                        onChange={(e) => {
+                          clearValidation()
+                          setSteps((prev) =>
+                            prev.map((x, i) =>
+                              i === idx ? { ...x, key: e.target.value.trim() } : x,
+                            ),
+                          )
+                        }}
+                      />
+                    </Field>
+                  </div>
+                  <div className="col-span-12 min-w-0 lg:col-span-6">
+                    <Field
+                      data-step={String(idx)}
+                      data-field="kind"
+                      label={W.stepKind}
+                      required
+                      error={stepFieldError(idx, 'kind')}
+                    >
+                      <Select
+                        aria-label={W.stepKind}
+                        value={st.kind}
+                        aria-invalid={!!stepFieldError(idx, 'kind')}
+                        onChange={(kind) => {
+                          clearValidation()
+                          setSteps((prev) =>
+                            prev.map((x, i) =>
+                              i === idx
+                                ? {
+                                    ...x,
+                                    kind,
+                                    release: kind === 'deploy' ? blank() : undefined,
+                                    deliveryProjectId: undefined,
+                                  }
+                                : x,
+                            ),
+                          )
+                        }}
+                        options={(['checkpoint', 'delivery_plan', 'deploy'] as const).map((k) => ({
+                          value: k,
+                          label: W.stepKinds[k],
+                          disabled:
+                            (k === 'delivery_plan' && !session.read) ||
+                            (k === 'deploy' && !session.deploy),
+                          title:
+                            k === 'delivery_plan' && !session.read
+                              ? M.denied
+                              : k === 'deploy' && !session.deploy
+                                ? D.denied
+                                : undefined,
+                        }))}
+                      />
+                    </Field>
+                  </div>
+                </div>
+                {drawer && st.kind === 'deploy' && (
+                  <div className="flex flex-col gap-4" data-deploy={idx}>
+                    {issue?.index === idx && <Notice type="error">{issue.text}</Notice>}
+                    <DeployFields
+                      session={session}
+                      busy={busy}
+                      value={st.release ?? blank()}
+                      groupError={stepFieldError(idx, 'release')}
+                      fieldErrors={deployStepFieldErrors(idx)}
+                      change={(release) => {
+                        clearValidation()
+                        setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, release } : x)))
+                      }}
+                    />
+                  </div>
+                )}
+                {drawer && st.kind === 'delivery_plan' && (
+                  <ProjectSelect
+                    session={session}
+                    id={st.deliveryProjectId}
+                    index={idx}
+                    error={
+                      stepFieldError(idx, 'deliveryProjectId') ??
+                      (issue?.index === idx ? issue.text : undefined)
+                    }
+                    change={(id) => {
+                      clearValidation()
+                      setSteps((prev) =>
+                        prev.map((x, i) => (i === idx ? { ...x, deliveryProjectId: id } : x)),
+                      )
+                    }}
+                  />
+                )}
+                <Field
+                  data-step={String(idx)}
+                  data-field="after"
+                  label={W.stepAfter}
+                  error={stepFieldError(idx, 'after')}
+                >
+                  <Select
+                    multiple
+                    aria-label={W.stepAfter}
+                    aria-invalid={!!stepFieldError(idx, 'after')}
+                    value={st.after ?? []}
+                    onChange={(keys) => {
+                      const after = keys.map(String)
+                      clearValidation()
+                      setSteps((prev) => prev.map((x, i) => (i === idx ? { ...x, after } : x)))
+                    }}
+                    options={steps
+                      .filter((_, i) => i !== idx)
+                      .map((x) => ({ value: x.key, label: x.key }))}
+                  />
+                </Field>
+              </FormGroup>
+            ))}
+            <Button
+              variant="dashed"
+              className="w-full"
+              onClick={() => {
+                clearValidation()
+                setSteps((prev) => [
+                  ...prev,
+                  { key: `step-${prev.length + 1}`, kind: 'checkpoint', after: [] },
+                ])
+                setStepUids((prev) => [...prev, nextStepUid.current++])
+              }}
+            >
+              <Plus />
+              {W.addStep}
+            </Button>
+          </div>
+        )}
       </FormDrawer>
     </>
   )

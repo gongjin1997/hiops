@@ -114,9 +114,18 @@ type WorkflowRunID struct {
 	ID string `json:"id"`
 }
 
+type WorkflowTemplateSummary struct {
+	ID             string    `json:"id" label:"模板编号"`
+	Name           string    `json:"name" label:"模板名称"`
+	Revision       int       `json:"revision" label:"最新修订号"`
+	StepCount      int       `json:"stepCount" label:"最新修订的步骤数"`
+	DeployRevision int       `json:"deployRevision,omitempty" label:"含应用发布步骤的最新修订号"`
+	CreatedAt      time.Time `json:"createdAt" label:"最新修订的创建时间"`
+}
+
 type WorkflowOverview struct {
-	Templates  []WorkflowRevision `json:"templates" required:"true"`
-	LatestRuns []WorkflowRunItem  `json:"latestRuns" required:"true"`
+	Templates  []WorkflowTemplateSummary `json:"templates" required:"true"`
+	LatestRuns []WorkflowRunItem         `json:"latestRuns" required:"true"`
 }
 
 type WorkflowRunDetail struct {
@@ -315,9 +324,15 @@ func (s *Service) listFlows(w http.ResponseWriter, r *http.Request) {
 	var result WorkflowOverview
 	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
 		var err error
-		result.Templates, err = store.Rows(ctx, tx, func(row *sql.Rows, item *WorkflowRevision) error {
-			return row.Scan(&item.ID, &item.Name, &item.Revision, &item.Spec, &item.CreatedAt)
-		}, revisionSQL+` WHERE t.environment_id=$1 ORDER BY t.name,t.id,v.revision DESC`, env)
+		// 列表不取 spec。带参数启动默认选择最近一个有发布步骤的修订。
+		result.Templates, err = store.Rows(ctx, tx, func(row *sql.Rows, t *WorkflowTemplateSummary) error {
+			return row.Scan(&t.ID, &t.Name, &t.Revision, &t.StepCount, &t.DeployRevision, &t.CreatedAt)
+		}, `SELECT t.id,t.name,t.revision,v.step_count,
+ CASE WHEN v.has_deploy THEN t.revision ELSE coalesce((
+  SELECT revision FROM flow_versions d WHERE d.environment_id=t.environment_id AND d.template=t.id AND d.has_deploy
+  ORDER BY revision DESC LIMIT 1),0) END,v.created_at
+ FROM flow_templates t JOIN flow_versions v ON (v.environment_id,v.template,v.revision)=(t.environment_id,t.id,t.revision)
+ WHERE t.environment_id=$1 ORDER BY t.name,t.id`, env)
 		if err != nil {
 			return err
 		}

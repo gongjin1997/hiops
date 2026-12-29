@@ -115,6 +115,8 @@ it.each([
 })
 it('相同修订的依赖和固定值都须读回一致', () => {
   expect(sameSteps(steps, steps)).toBe(true)
+  const gate = { key: 'gate', kind: 'checkpoint' as const, after: [] }
+  expect(sameSteps([gate], [{ ...gate, release }])).toBe(false)
   for (const patch of [
     { after: ['other'] },
     { release: { ...release, nodeIds: ['n2'] } },

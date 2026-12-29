@@ -118,7 +118,7 @@ export function useWorkflowRevision(session: Session, template?: string, revisio
   const client = useQueryClient()
   return useQuery({
     enabled: !!template && !!revision,
-    queryKey: [...releaseKeys.workflows(session.env), session.key, 'revision', template, revision],
+    queryKey: [...releaseKeys.workflowRevisions(session.env), session.key, template, revision],
     queryFn: async ({ signal }) => {
       if (!template || !revision || !current(client, session)) throw new Error(D.denied)
       const row = await readWorkflowRevision(session.env, template, revision, signal)

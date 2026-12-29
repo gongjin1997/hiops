@@ -2,12 +2,7 @@ import type { QueryClient } from '@tanstack/react-query'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import { envKeys, type Environment } from '@/lib/env'
 import { isApiError } from '@/lib/request/errors'
-import {
-  readWorkflowProjects,
-  type FlowNode,
-  type FlowTemplateRow,
-  type WorkflowProject,
-} from '../api'
+import { readWorkflowProjects, type WorkflowProject } from '../api'
 import M from './messages.json'
 
 export function context(env: string, nav?: Navigation, me?: Me, envs?: Environment[]) {
@@ -100,18 +95,4 @@ export function reason(e: unknown) {
   }
   if (e instanceof Error && [M.missing, M.expired].includes(e.message)) return e.message
   return M.failure
-}
-
-export function matches(saved: FlowTemplateRow, steps: FlowNode[]) {
-  return (
-    saved.spec?.steps?.length === steps.length &&
-    steps.every((step, i) => {
-      const item = saved.spec.steps[i]
-      return (
-        item?.key === step.key &&
-        item.kind === step.kind &&
-        (step.kind !== 'delivery_plan' || item.deliveryProjectId === step.deliveryProjectId)
-      )
-    })
-  )
 }

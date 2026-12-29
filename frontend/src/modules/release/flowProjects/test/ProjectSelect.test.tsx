@@ -7,7 +7,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { WorkflowsPage } from '../../pages/WorkflowsPage'
-import { matches, page, resolveProject } from '../lookup'
+import { sameSteps } from '../../deploySteps/model'
+import { page, resolveProject } from '../lookup'
 import { ConfirmProvider } from '@/kit'
 
 const perms = ['delivery.project:read', 'flow.workflow:read', 'flow.workflow:write']
@@ -44,7 +45,13 @@ function mount(
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const url = new URL(path, 'http://localhost')
     if (url.pathname.endsWith('/workflows'))
-      return Response.json({ templates: [template], latestRuns: [] })
+      return Response.json({
+        templates: [
+          { id: template.id, name: template.name, revision: 2, stepCount: 1, createdAt: '' },
+        ],
+        latestRuns: [],
+      })
+    if (url.pathname.endsWith('/workflows/templates/f/revisions/2')) return Response.json(template)
     if (url.pathname.endsWith('/workflows/templates')) {
       writes.push(JSON.parse(String(init.body)))
       return Response.json({ error: { message: 'stale' } }, { status: 409 })
@@ -153,8 +160,8 @@ it('首尾页相同游标不循环，模糊结果不能代替编号', async () =
   expect(read).toHaveBeenCalledTimes(2)
 })
 it('按原步骤键及类型比对修订，错号和缺行均拒绝', () => {
-  expect(matches(template, [step])).toBe(true)
-  expect(matches(template, [{ ...step, key: 'other' }])).toBe(false)
-  expect(matches(template, [{ ...step, deliveryProjectId: 'p-2' }])).toBe(false)
-  expect(matches(template, [])).toBe(false)
+  expect(sameSteps(template.spec.steps, [step])).toBe(true)
+  expect(sameSteps(template.spec.steps, [{ ...step, key: 'other' }])).toBe(false)
+  expect(sameSteps(template.spec.steps, [{ ...step, deliveryProjectId: 'p-2' }])).toBe(false)
+  expect(sameSteps(template.spec.steps, [])).toBe(false)
 })
