@@ -529,6 +529,7 @@ func TestSubmissionFieldsPostgres(t *testing.T) {
 	call("project", "delivery/projects", "{}", "", admin, 422, "name", "scenario")
 	call("signoff", "delivery/projects/p/acceptance-report/signoff", "{}", "", admin, 422, "signedBy")
 	call("execution", run, "{}", "", admin, 422, "kind", "steps")
+	call("missingKindAndDependency", run, `{"steps":[{"stepKey":"a","executorType":"startStep","dependsOn":["missing"]}]}`, "", admin, 422, "kind", "steps[0].dependsOn[0]")
 	call("steps", run, `{"kind":"template","steps":[]}`, "", admin, 422, "steps")
 	call("keys", run, `{"kind":"template","steps":[{},{"stepKey":"x"},{"stepKey":"x"}]}`, "", admin, 422, "steps[0].stepKey", "steps[2].stepKey")
 	call("depends", run, `{"kind":"template","steps":[{"stepKey":"x","dependsOn":["x","PRIVATE_FORM_SENTINEL"]}]}`, "", admin, 422, "steps[0].dependsOn[0]", "steps[0].dependsOn[1]")
