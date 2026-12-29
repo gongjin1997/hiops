@@ -24,7 +24,7 @@ import (
 func serviceParameters(params []ParamDefinition, service string) map[string]ParamDefinition {
 	visible := map[string]ParamDefinition{}
 	for _, p := range params {
-		if p.Scope != "service" {
+		if p.Scope == "environment" {
 			visible[p.Key] = p
 		}
 	}
@@ -202,7 +202,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 
 func bundledTemplateParamType(manifestType string) string {
 	switch strings.ToLower(strings.TrimSpace(manifestType)) {
-	case "bool", "boolean":
+	case "bool":
 		return "bool"
 	case "host_list":
 		return "host"

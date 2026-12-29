@@ -61,9 +61,9 @@ func ValidScriptParamKey(key string) bool {
 func ParamRuleRegex(paramType string, required bool) string {
 	var base string
 	switch strings.ToLower(strings.TrimSpace(paramType)) {
-	case "int", "integer":
+	case "int":
 		base = `-?[0-9]{1,18}`
-	case "bool", "boolean":
+	case "bool":
 		base = `true|false`
 	case "port":
 		base = `[0-9]{1,5}`
@@ -311,7 +311,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 			s.DeployTimeoutSeconds = 600
 		}
 	}
-	if _, err := IndexDeployment(m.Services, m.Artifactory); err != nil {
+	index, err := IndexDeployment(m.Services, m.Artifactory)
+	if err != nil {
 		return ManifestV2{}, "", false, err
 	}
 	if _, err := serviceOrder(m.Services, false, true); err != nil {
@@ -350,35 +351,8 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		}
 	}
 
-	// B01: Validate parameter keys (both manifest parameters and script.params) are legal non-reserved env vars.
-	var badParamKeys []string
-	seenBadKey := map[string]bool{}
-	recordBadKey := func(k string) {
-		// Only echo an environment identifier, never arbitrary manifest text.
-		if !envParamKeyRegex.MatchString(k) {
-			k = "格式无效的参数键"
-		}
-		if !seenBadKey[k] {
-			seenBadKey[k] = true
-			badParamKeys = append(badParamKeys, k)
-		}
-	}
-	for i := range m.Parameters {
-		m.Parameters[i].Key = strings.TrimSpace(m.Parameters[i].Key)
-		if !ValidScriptParamKey(m.Parameters[i].Key) {
-			recordBadKey(m.Parameters[i].Key)
-		}
-	}
-	for i := range m.Scripts {
-		for j := range m.Scripts[i].Params {
-			m.Scripts[i].Params[j] = strings.TrimSpace(m.Scripts[i].Params[j])
-			if !ValidScriptParamKey(m.Scripts[i].Params[j]) {
-				recordBadKey(m.Scripts[i].Params[j])
-			}
-		}
-	}
-	if len(badParamKeys) > 0 {
-		return ManifestV2{}, "", false, httpx.Rejection("清单参数键不能作为环境变量名或属于保留键：" + strings.Join(badParamKeys, "、"))
+	if err := m.validateParameters(index.Services); err != nil {
+		return ManifestV2{}, "", false, err
 	}
 
 	// B02 第 1 步: Host services with deployMode template/release must ship an executable deployment script.
@@ -394,6 +368,69 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 
 	sum := sha256.Sum256(raw)
 	return m, hex.EncodeToString(sum[:]), signedVerified, nil
+}
+
+func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error {
+	var badParamKeys []string
+	seenBadKey := map[string]bool{}
+	recordBadKey := func(k string) {
+		// Only echo an environment identifier, never arbitrary manifest text.
+		if !envParamKeyRegex.MatchString(k) {
+			k = "格式无效的参数键"
+		}
+		if !seenBadKey[k] {
+			seenBadKey[k] = true
+			badParamKeys = append(badParamKeys, k)
+		}
+	}
+	// 环境和不同服务可各自定义同名参数。先核对归属，再用于模板和脚本。
+	type paramKey struct{ service, key string }
+	defined := make(map[paramKey]bool, len(m.Parameters))
+	for i := range m.Parameters {
+		p := &m.Parameters[i]
+		p.Key = strings.TrimSpace(p.Key)
+		if !ValidScriptParamKey(p.Key) {
+			recordBadKey(p.Key)
+			continue
+		}
+		p.Scope = strings.TrimSpace(p.Scope)
+		p.Service = strings.TrimSpace(p.Service)
+		p.Type = strings.ToLower(strings.TrimSpace(p.Type))
+		switch p.Scope {
+		case "environment":
+			if p.Service != "" {
+				return httpx.Rejection("环境参数 " + p.Key + " 不能指定服务")
+			}
+		case "service":
+			if services[p.Service] == nil {
+				return httpx.Rejection("参数 " + p.Key + " 需要指定清单中的服务")
+			}
+		default:
+			return httpx.Rejection("参数 " + p.Key + " 的 scope 只能是 environment 或 service")
+		}
+		switch p.Type {
+		case "string", "int", "bool", "port", "host_list", "secret", "jdbc":
+		default:
+			return httpx.Rejection("参数 " + p.Key + " 的类型不在清单允许的范围内")
+		}
+		id := paramKey{p.Service, p.Key}
+		if defined[id] {
+			return httpx.Rejection("参数 " + p.Key + " 在同一范围内重复定义")
+		}
+		defined[id] = true
+	}
+	for i := range m.Scripts {
+		for j := range m.Scripts[i].Params {
+			m.Scripts[i].Params[j] = strings.TrimSpace(m.Scripts[i].Params[j])
+			if !ValidScriptParamKey(m.Scripts[i].Params[j]) {
+				recordBadKey(m.Scripts[i].Params[j])
+			}
+		}
+	}
+	if len(badParamKeys) > 0 {
+		return httpx.Rejection("清单参数键不能作为环境变量名或属于保留键：" + strings.Join(badParamKeys, "、"))
+	}
+	return nil
 }
 
 // 每个版本只建立一次索引。同一主机服务的制品平铺到一个目录，保留文件名而不保留上层路径。

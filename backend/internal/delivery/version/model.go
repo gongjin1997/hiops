@@ -16,7 +16,7 @@ type ParamDefinition struct {
 	Key          string `json:"key"`
 	Scope        string `json:"scope"` // "environment" or "service"
 	Service      string `json:"service,omitempty"`
-	Type         string `json:"type"` // "string", "int", "bool", "host_list", "secret", "jdbc"
+	Type         string `json:"type"` // "string", "int", "bool", "port", "host_list", "secret", "jdbc"
 	Required     bool   `json:"required"`
 	DefaultValue string `json:"defaultValue,omitempty"`
 	HasDefault   bool   `json:"hasDefault,omitempty" label:"敏感参数已设置默认值"`
@@ -24,7 +24,7 @@ type ParamDefinition struct {
 	Description  string `json:"description,omitempty"`
 }
 
-// IsSensitive also covers older manifests that only specified the secret type.
+// IsSensitive 始终保护 secret 类型的默认值。
 func (p ParamDefinition) IsSensitive() bool {
 	return p.Sensitive || strings.EqualFold(strings.TrimSpace(p.Type), "secret")
 }

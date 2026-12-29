@@ -185,3 +185,41 @@ func TestManifestStagedArtifactNames(t *testing.T) {
 		}
 	}
 }
+
+func TestManifestParameterScope(t *testing.T) {
+	parse := func(params ...version.ParamDefinition) (version.ManifestV2, error) {
+		m := version.ManifestV2{FormatVersion: 2, Product: "orders", Version: "v1",
+			Artifactory: []version.ArtifactEntry{{ID: "zip", Path: "app.zip", ChecksumSHA256: strings.Repeat("a", 64)}},
+			Services:    []version.ServiceSpec{{Name: "api", DeployMode: "none"}}, Parameters: params}
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, _, _, err = version.ParseAndValidateManifestV2(b, nil, false)
+		return m, err
+	}
+	env := version.ParamDefinition{Key: "ZONE", Scope: "environment", Type: "string"}
+	local := version.ParamDefinition{Key: " ZONE ", Scope: "service", Service: " api ", Type: " secret ", DefaultValue: "private-default"}
+	m, err := parse(env, local)
+	if err != nil || len(m.Parameters) != 2 || m.Parameters[1].Service != "api" || m.Parameters[1].Type != "secret" || !m.Parameters[1].IsSensitive() {
+		t.Errorf("same key in different scopes: %v", err)
+	}
+	for name, p := range map[string]version.ParamDefinition{
+		"missingScope":       {Key: "OTHER", Type: "string"},
+		"scopeTypo":          {Key: "OTHER", Scope: "servcie", Service: "api", Type: "string"},
+		"wrongOwner":         {Key: "OTHER", Scope: "environment", Service: "api", Type: "string"},
+		"missingOwner":       {Key: "OTHER", Scope: "service", Type: "string"},
+		"unknownOwner":       {Key: "OTHER", Scope: "service", Service: "typo", Type: "int"},
+		"duplicate":          {Key: " ZONE ", Scope: "environment", Type: "bool"},
+		"missingType":        {Key: "OTHER", Scope: "environment"},
+		"unsupportedInteger": {Key: "OTHER", Scope: "environment", Type: "integer"},
+		"unsupportedBoolean": {Key: "OTHER", Scope: "environment", Type: "boolean"},
+		"duplicateLocal":     {Key: "ZONE", Scope: "service", Service: "api", Type: "port"},
+		"unknownType":        {Key: "OTHER", Scope: "environment", Type: "secrt"},
+	} {
+		p.DefaultValue = "private-default"
+		if _, err := parse(env, local, p); err == nil || strings.Contains(err.Error(), p.DefaultValue) {
+			t.Errorf("%s should reject without quoting the value", name)
+		}
+	}
+}
