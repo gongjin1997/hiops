@@ -1,5 +1,10 @@
-// 平台通知只在管理、发送、回执和业务候选路由都已注册时读取。
-// 旧版的 integrations.notify 由审批汇总产生，不能用来判断是否开放。
+import type {
+  Capabilities,
+  Channel as ApiChannel,
+  ChannelList as ApiChannelList,
+  TestResult as ApiTestResult,
+  UpdateChannelRequest,
+} from '@/api/schema'
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError, validRequestId } from '@/lib/request/errors'
 import { msg } from '@/i18n'
@@ -13,8 +18,8 @@ const uses = ['alert', 'task'] as const
 export type Purpose = (typeof uses)[number]
 
 const methods = ['webhook', 'wecom', 'dingtalk', 'feishu', 'smtp'] as const
-export type ChannelKind = (typeof methods)[number]
-export type SmtpTlsMode = 'starttls' | 'tls' | 'none'
+export type ChannelKind = ApiChannel['kind']
+export type SmtpTlsMode = NonNullable<ApiChannel['smtpTlsMode']>
 const tlsModes: readonly SmtpTlsMode[] = ['starttls', 'tls', 'none']
 export const robotHosts = {
   wecom: 'qyapi.weixin.qq.com',
@@ -22,95 +27,42 @@ export const robotHosts = {
   feishu: 'open.feishu.cn',
 }
 
-export interface TestResult {
+export interface TestResult extends Omit<ApiTestResult, 'message' | 'finishedAt'> {
   deniedByPolicy?: boolean
   retry?: 'scheduled' | 'exhausted'
   httpStatus?: string
   smtpCode?: string
   providerCode?: string
-  testId: string
-  channelId: string
-  revision: number
-  status: 'pending' | 'succeeded' | 'failed' | 'unknown'
-  requestId: string
-  createdAt: string
   finishedAt?: string | null
 }
 
-export interface Channel {
-  id: string
-  revision: number
-  name: string
-  kind: ChannelKind
-  enabled: boolean
+export interface Channel extends Omit<ApiChannel, 'lastTest'> {
   purposes: Purpose[]
-  urlHost: string
-  hasUrl: boolean
-  hasSigningSecret: boolean
-  smtpHost?: string
-  smtpPort?: number
-  smtpTlsMode?: SmtpTlsMode
-  smtpFrom?: string
-  smtpTo?: string[]
-  smtpUsername?: string
-  hasSmtpPassword?: boolean
   lastTest: TestResult | null
-  updatedAt: string
 }
 
 export interface ChannelList {
-  kinds?: ChannelKind[]
+  kinds: ChannelKind[]
   purposes: Purpose[]
   items: Channel[]
 }
 
-interface ChannelResponse {
-  capabilities?: { kinds?: string[]; purposes?: string[] }
-  items: Channel[]
-  total: number
-}
-
-export interface Draft {
-  kind?: ChannelKind
-  name: string
+interface ChannelBody extends Omit<UpdateChannelRequest, 'revision'> {
+  revision?: number
+  kind: ChannelKind
   enabled: boolean
   purposes: Purpose[]
-  url?: string
-  signingSecret?: string
-  clearSigningSecret?: boolean
-  smtpHost?: string
-  smtpPort?: number
-  smtpTlsMode?: SmtpTlsMode
-  smtpFrom?: string
+}
+
+export interface Draft extends Omit<ChannelBody, 'revision' | 'kind' | 'smtpTo'> {
+  kind?: ChannelKind
   smtpToText?: string
-  smtpUsername?: string
-  smtpPassword?: string
-  clearSmtpPassword?: boolean
 }
-
-type Paths = Record<string, Record<string, unknown>>
-export function registered(paths?: Paths) {
-  if (!paths) return false
-  const routes = new Map(
-    Object.entries(paths).map(([path, ops]) => [path.replace(/\{[^/{}]+\}/g, '{}'), ops]),
-  )
-  return !!(
-    routes.get(channels)?.get &&
-    routes.get(channels)?.post &&
-    routes.get(channels + '/{}')?.put &&
-    routes.get(channels + '/{}/test')?.post &&
-    routes.get(tests + '/{}')?.get &&
-    routes.get('/environments/{}/notification-options')?.get
-  )
-}
-
-// 原通用列表可没有 kinds。新服务以本次 capabilities.kinds 为准，不从渠道名称或主机猜类型。
-export const availableKinds = (list: ChannelList): ChannelKind[] => list.kinds ?? ['webhook']
 
 // 不缓存接口的自由文本 message，也不把服务端可能附带的连接参数传给界面。
 export function receipt(
-  result: (TestResult & { message?: unknown }) | null,
-  channel: Channel,
+  result: (TestResult & { message?: unknown }) | null | undefined,
+  channel: Pick<Channel, 'id' | 'kind' | 'revision'>,
   testId?: string,
 ): TestResult | null {
   if (
@@ -227,11 +179,15 @@ export function parseSmtpRecipients(raw?: string) {
   return out
 }
 
-export function readChannels(response: ChannelResponse): ChannelList | null {
+export function readChannels(response: {
+  capabilities?: Capabilities
+  items: (ApiChannel | Channel)[]
+  total: number
+}): ChannelList | null {
   const caps = response?.capabilities
   const purposes = uses.filter((p) => Array.isArray(caps?.purposes) && caps.purposes.includes(p))
   if (!Array.isArray(caps?.kinds) || !purposes.length) return null
-  const kinds = methods.filter((k) => caps.kinds?.includes(k))
+  const kinds = methods.filter((k) => caps.kinds.includes(k))
   if (!kinds.length) return null
   if (!Array.isArray(response.items)) throw new Error(N.unavailable)
   const items = response.items
@@ -282,7 +238,7 @@ export function readChannels(response: ChannelResponse): ChannelList | null {
         lastTest: enabled ? receipt(item.lastTest, item) : null,
       }
     })
-  return { purposes, items, ...((kinds.length > 1 || kinds[0] !== 'webhook') && { kinds }) }
+  return { purposes, kinds, items }
 }
 
 export function validAddress(value: string, kind: ChannelKind = 'webhook') {
@@ -321,11 +277,8 @@ function smtpInputProvided(draft: Draft) {
 
 export function draftErrors(draft: Draft, list: ChannelList, original?: Channel) {
   const errors: Partial<Record<keyof Draft, string>> = {}
-  const kind = original?.kind ?? draft.kind ?? availableKinds(list)[0]
-  if (
-    !availableKinds(list).includes(kind) ||
-    (original && draft.kind && draft.kind !== original.kind)
-  )
+  const kind = original?.kind ?? draft.kind ?? list.kinds[0]
+  if (!list.kinds.includes(kind) || (original && draft.kind && draft.kind !== original.kind))
     errors.kind = F.choose
   if (!draft.enabled && original?.enabled) return errors
   const name = draft.name.trim()
@@ -387,28 +340,9 @@ export function draftErrors(draft: Draft, list: ChannelList, original?: Channel)
   return errors
 }
 
-export interface ChannelBody {
-  name: string
-  kind: ChannelKind
-  enabled: boolean
-  purposes: Purpose[]
-  revision?: number
-  url?: string
-  signingSecret?: string
-  clearSigningSecret?: boolean
-  smtpHost?: string
-  smtpPort?: number
-  smtpTlsMode?: SmtpTlsMode
-  smtpFrom?: string
-  smtpTo?: string[]
-  smtpUsername?: string
-  smtpPassword?: string
-  clearSmtpPassword?: boolean
-}
-
 export function channelBody(draft: Draft, list: ChannelList, original?: Channel): ChannelBody {
-  const kind = original?.kind ?? draft.kind ?? availableKinds(list)[0]
-  if (!availableKinds(list).includes(kind) || (original && draft.kind && draft.kind !== kind))
+  const kind = original?.kind ?? draft.kind ?? list.kinds[0]
+  if (!list.kinds.includes(kind) || (original && draft.kind && draft.kind !== kind))
     throw new Error(F.choose)
   const disable = original?.enabled && !draft.enabled
   const base = {
@@ -486,27 +420,44 @@ export function createSaveIntent() {
 // 默认按更新时间降序，单页上限 200。取齐脱敏数据后再判重、核对回执与汇总。
 async function listChannels(signal: AbortSignal) {
   const pageSize = 200
-  const getPage = (page: number) =>
-    api.get<ChannelResponse>(channels, { signal, query: { page, pageSize } })
-  const first = await getPage(1)
-  const list = readChannels(first)
-  if (!list) return null
-  const byId = new Map(list.items.map((c) => [c.id, c]))
-  for (let page = 2; page <= Math.ceil(first.total / pageSize); page++) {
-    const more = readChannels(await getPage(page))
+  const ids = new Set<string>()
+  let list: ChannelList | null = null
+  let total = 0
+  for (let page = 1; ; page++) {
+    const data = await api.get<ApiChannelList>(channels, { signal, query: { page, pageSize } })
+    if (page === 1) total = data?.total
     if (
-      !more ||
-      availableKinds(more).join() !== availableKinds(list).join() ||
-      more.purposes.join() !== list.purposes.join()
+      signal.aborted ||
+      !Number.isSafeInteger(total) ||
+      total < 0 ||
+      data?.total !== total ||
+      !Array.isArray(data.items) ||
+      data.items.length !== Math.min(pageSize, total - ids.size)
     )
-      return null
-    for (const item of more.items) byId.set(item.id, item)
+      throw new Error(N.unavailable)
+    for (const item of data.items) {
+      if (typeof item?.id !== 'string' || !item.id.trim() || ids.has(item.id))
+        throw new Error(N.unavailable)
+      ids.add(item.id)
+    }
+    const next = readChannels(data)
+    if (!list) {
+      if (!next) return null
+      list = next
+    } else {
+      if (
+        !next ||
+        next.kinds.join() !== list.kinds.join() ||
+        next.purposes.join() !== list.purposes.join()
+      )
+        throw new Error(N.unavailable)
+      list.items.push(...next.items)
+    }
+    if (ids.size === total) return list
   }
-  return { ...list, items: Array.from(byId.values()) }
 }
 
 export const notifications = {
-  routes: async () => registered((await api.get<{ paths?: Paths }>('/openapi.json'))?.paths),
   // 只取有无对外地址，缓存中不保留地址及其余运行参数。
   linkState: async (signal: AbortSignal) => {
     try {
@@ -522,8 +473,8 @@ export const notifications = {
   list: listChannels,
   save: (id: string | undefined, body: ReturnType<typeof channelBody>, idempotencyKey: string) =>
     id
-      ? api.put<Channel>(`${channels}/${enc(id)}`, body, { idempotencyKey })
-      : api.post<Channel>(channels, body, { idempotencyKey }),
+      ? api.put<ApiChannel>(`${channels}/${enc(id)}`, body, { idempotencyKey })
+      : api.post<ApiChannel>(channels, body, { idempotencyKey }),
   send: (item: Channel, idempotencyKey: string, signal: AbortSignal) =>
     api.post<{ testId: string }>(
       `${channels}/${enc(item.id)}/test`,
@@ -531,5 +482,5 @@ export const notifications = {
       { idempotencyKey, signal },
     ),
   result: (testId: string, signal: AbortSignal) =>
-    api.get<TestResult>(`${tests}/${enc(testId)}`, { signal }),
+    api.get<ApiTestResult>(`${tests}/${enc(testId)}`, { signal }),
 }

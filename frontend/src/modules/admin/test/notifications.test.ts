@@ -8,7 +8,6 @@ import {
   draftErrors,
   readChannels,
   receipt,
-  registered,
   summaryStatus,
   validAddress,
   type Channel,
@@ -37,25 +36,12 @@ const result: TestResult = {
   createdAt: '',
   requestId: 'f1b303',
 }
-const list = { purposes: item.purposes, items: [item] }
+const list = { kinds: [item.kind], purposes: item.purposes, items: [item] }
 const draft: Draft = { name: ' Daily ', enabled: true, purposes: ['alert'] }
 const endpoint = (scheme: string) => [scheme, '', item.urlHost].join('/')
 const address = endpoint('https:')
 
 describe('通知分区开放条件', () => {
-  const paths = {
-    '/system/notification-channels': { get: {}, post: {} },
-    '/system/notification-channels/{id}': { put: {} },
-    '/system/notification-channels/{id}/test': { post: {} },
-    '/system/notification-tests/{testId}': { get: {} },
-    '/environments/{project}/notification-options': { get: {} },
-  }
-  it('按实际路由开放，不用旧 notify 或单个接口代替功能', () => {
-    expect(registered()).toBe(false)
-    expect(registered(paths)).toBe(true)
-    for (const path of Object.keys(paths)) expect(registered({ ...paths, [path]: {} })).toBe(false)
-    expect(registered({ ...paths, '/system/notification-channels': { get: {} } })).toBe(false)
-  })
   it('缺少能力、未开放方式或未知用途时不显示', () => {
     const empty = { items: [], total: 0 }
     expect(readChannels(empty)).toBeNull()
@@ -70,7 +56,7 @@ describe('通知分区开放条件', () => {
     ).toBeNull()
     expect(
       readChannels({ ...empty, capabilities: { kinds: ['webhook'], purposes: ['task'] } }),
-    ).toEqual({ purposes: ['task'], items: [] })
+    ).toEqual({ kinds: ['webhook'], purposes: ['task'], items: [] })
   })
   it('跨过服务端 200 条的上限读取下一页，保留完整统计', async () => {
     const capabilities = { kinds: ['webhook'], purposes: ['alert'] }
@@ -82,6 +68,38 @@ describe('通知分区开放条件', () => {
     try {
       expect((await notifications.list(new AbortController().signal))?.items).toHaveLength(201)
       expect(get.mock.calls[1]?.[1]?.query).toEqual({ page: 2, pageSize: 200 })
+    } finally {
+      get.mockRestore()
+    }
+  })
+  it.each([undefined, '1', -1, 0, 2, 0.5, Number.MAX_SAFE_INTEGER + 1])(
+    '总数 %s 无效或与实际条目不符时，不交付部分渠道',
+    async (total) => {
+      const get = vi
+        .spyOn(api, 'get')
+        .mockResolvedValueOnce({ items: [item], total, capabilities: list })
+      try {
+        await expect(notifications.list(new AbortController().signal)).rejects.toThrow()
+        expect(get).toHaveBeenCalledTimes(1)
+      } finally {
+        get.mockRestore()
+      }
+    },
+  )
+  it.each([
+    { total: 202 },
+    { items: [{ ...item, id: '3' }] },
+    { items: [] },
+    { capabilities: { kinds: ['smtp'], purposes: ['alert'] } },
+  ])('后续页条数、渠道或能力改变时整次读取失败 %o', async (diff) => {
+    const items = Array.from({ length: 200 }, (_, i) => ({ ...item, id: String(i) }))
+    const first = { items, total: 201, capabilities: list }
+    const get = vi
+      .spyOn(api, 'get')
+      .mockResolvedValueOnce(first)
+      .mockResolvedValueOnce({ ...first, items: [item], ...diff })
+    try {
+      await expect(notifications.list(new AbortController().signal)).rejects.toThrow()
     } finally {
       get.mockRestore()
     }
