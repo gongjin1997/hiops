@@ -31,7 +31,7 @@ func staleSource(it PlanItem, reason string) error {
 // For removal the item's version denotes the version being uninstalled.
 // The project retains its upgrade target. This also keeps B11 groups, script
 // registration, artifact staging and retries partitioned by live version ID.
-func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductVersion) error {
+func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductVersion, digests versionDigests) error {
 	sv, ok := serviceSpec(pv, it.ServiceName)
 	if !ok || pv.ID == "" || pv.ID != live.VersionID || pv.Version != live.Version || pv.Product != live.Product ||
 		sv.DeployMode == "container" || sv.DeployMode == "none" || sv.ContainerManifest != "" || sv.SQLFile != "" {
@@ -39,7 +39,7 @@ func bindRemoval(it *PlanItem, live site.LiveInventoryEntry, pv version.ProductV
 	}
 	it.Tier, it.DeployMode, it.TemplateRef = normalizeTier(sv.Tier), sv.DeployMode, sv.TemplateRef
 	it.ArtifactRef = firstArtifact(sv)
-	it.ArtifactDigest = computeVersionServiceDigests(pv)[it.ServiceName]
+	it.ArtifactDigest = digests.of(pv)[it.ServiceName].Combined
 	if live.ArtifactDigest != "" && live.ArtifactDigest != it.ArtifactDigest {
 		return staleSource(*it, "现网制品与版本不符")
 	}
@@ -79,6 +79,7 @@ func (s *Service) readLiveSource(ctx context.Context, proj Project, it PlanItem)
 // Re-resolve the full immutable input on admission and on either retry path.
 // Do the version/file reads before locking the project (B06).
 func (s *Service) prepareSources(ctx context.Context, proj Project, items []PlanItem, cache map[string]version.ProductVersion) (map[string][]SQLRollbackStep, error) {
+	digests := versionDigests{}
 	chains := map[string][]SQLRollbackStep{}
 	for _, it := range items {
 		if (it.Action != ActionRemove && !isDatabaseRollback(it)) || it.Waived || execution.IsSuccessLikeStatus(it.ExecutionStatus) {
@@ -101,7 +102,7 @@ func (s *Service) prepareSources(ctx context.Context, proj Project, items []Plan
 			continue
 		}
 		expected := it
-		if err := bindRemoval(&expected, live, cache[it.ToVersionID]); err != nil {
+		if err := bindRemoval(&expected, live, cache[it.ToVersionID], digests); err != nil {
 			return nil, err
 		}
 		if live.TargetKind != "host" || it.ToVersion != live.Version || it.ToVersionID != live.VersionID ||
@@ -376,7 +377,7 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 		return err
 	}
 	expected := it
-	if err := bindRemoval(&expected, live, pv); err != nil {
+	if err := bindRemoval(&expected, live, pv, versionDigests{}); err != nil {
 		return err
 	}
 	if expected.ArtifactDigest != it.ArtifactDigest || expected.ScriptName != it.ScriptName {

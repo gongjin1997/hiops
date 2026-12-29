@@ -300,6 +300,7 @@ type ServiceFieldDiff struct {
 type ServiceComponentDigests struct {
 	DeployMode              string
 	TemplateDigest          string
+	SQLVersion              string
 	SQLDigest               string
 	SQLRollbackDigest       string
 	ContainerManifestDigest string

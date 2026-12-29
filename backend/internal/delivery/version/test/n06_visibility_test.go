@@ -291,4 +291,7 @@ func TestVersionManifestShapePostgres(t *testing.T) {
 		admin.get(t, n06Diff("other", id), 500, nil)
 	}
 	admin.get(t, n06Detail("other"), 200, nil)
+	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET upgrade_from='{}' WHERE id='other'`)
+	admin.get(t, n06System, 500, nil)
+	admin.get(t, n06List(h.EnvID), 500, nil)
 }

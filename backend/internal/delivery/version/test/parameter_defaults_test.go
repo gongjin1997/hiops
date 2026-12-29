@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"hiops/internal/delivery/version"
@@ -98,5 +99,37 @@ func TestVersionParameterClassificationDiff(t *testing.T) {
 	from.Parameters[0].Type, to.Parameters[0].Type = "secret", "secret"
 	if got := version.CompareVersions(from, to).Parameters; len(got) != 1 || got[0].Action != "unchanged" {
 		t.Error("explicit protection does not change an already protected type")
+	}
+}
+
+func TestVersionScriptComparison(t *testing.T) {
+	base := version.ScriptEntry{Name: "run", Service: "api", Type: "shell", Action: "install", SHA256: "a", Params: []string{"A", "B"}}
+	from := version.ProductVersion{Scripts: []version.ScriptEntry{base}, Services: []version.ServiceSpec{{Name: "api"}, {Name: "worker"}}}
+	for _, tc := range []struct {
+		name    string
+		edit    func(*version.ScriptEntry)
+		changed bool
+	}{
+		{"action", func(s *version.ScriptEntry) { s.Action = "upgrade" }, true},
+		{"interpreter", func(s *version.ScriptEntry) { s.Type = "python" }, true},
+		{"keys", func(s *version.ScriptEntry) { s.Params = []string{"A"} }, true},
+		{"moved", func(s *version.ScriptEntry) { s.Service = "worker" }, true},
+		{"same", func(s *version.ScriptEntry) { s.Params = []string{"B", "A", "B"}; s.Action = "" }, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			to := from
+			to.Scripts = []version.ScriptEntry{base}
+			tc.edit(&to.Scripts[0])
+			diff := version.CompareVersions(from, to)
+			if len(diff.Scripts) != 1 || (diff.Scripts[0].Action == "changed") != tc.changed {
+				t.Errorf("script: %+v", diff.Scripts)
+			}
+			for _, svc := range diff.Services {
+				want := tc.changed && (svc.ServiceName == "api" || tc.name == "moved")
+				if (svc.Action == "changed") != want || want && (len(svc.Changes) != 1 || svc.Changes[0].Category != "脚本" || !strings.Contains(svc.Changes[0].Detail, "run")) {
+					t.Errorf("service %s: %s %v", svc.ServiceName, svc.Action, svc.Categories)
+				}
+			}
+		})
 	}
 }

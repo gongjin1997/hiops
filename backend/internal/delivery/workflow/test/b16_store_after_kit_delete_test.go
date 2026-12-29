@@ -191,7 +191,7 @@ spec:
 `
 	k8sV2 := strings.Replace(k8sV1, `banner: "old"`, `banner: "new"`, 1)
 
-	mkVer := func(ver, sqlBody, k8sBody string) string {
+	mkVer := func(ver, sqlBody, k8sBody string, params ...string) string {
 		return writeManifestFixture(t, h.KitRoot, "b14/"+ver, map[string]any{
 			"formatVersion": 2,
 			"connections":   sqlFixtureConnections(),
@@ -207,7 +207,7 @@ spec:
 				{"name": "web-k8s", "app": "b14-prod", "tier": "M3", "deployMode": "container", "containerManifest": "/k8s/web.yaml", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 			},
 			"scripts": []map[string]any{
-				{"name": "b14-stay-inst", "service": "svc-stay", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
+				{"name": "b14-stay-inst", "params": params, "service": "svc-stay", "action": "install", "type": "shell", "path": "/run.sh", "sha256": sha256Hex(sc)},
 			},
 		}, map[string]string{
 			"/stay.conf":    art,
@@ -217,6 +217,9 @@ spec:
 		})
 	}
 
+	// Register the older script rules before importing the two newer versions.
+	var source version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("0.9.9", sqlV1, k8sV1, "CI_FLAG")}, http.StatusCreated, &source)
 	var v1, v2 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("1.0.0", sqlV1, k8sV1)}, http.StatusCreated, &v1)
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("1.0.1", sqlV2, k8sV2)}, http.StatusCreated, &v2)
@@ -363,6 +366,16 @@ spec:
 	}
 	if stayIt := itemBySvc["svc-stay"]; stayIt.Action != workflow.ActionSkip || len(stayIt.DiffCategories) != 0 {
 		t.Fatalf("B14: expected svc-stay action=skip, got %s", stayIt.Action)
+	}
+	// Changing the script's declared inputs alone must invalidate the skip.
+	planExec(t, h.DB, `UPDATE delivery_live_inventory SET version_id=$2,version=$3,artifact_digest=$4
+ WHERE environment_id=$1 AND product='b14-prod' AND service_name='svc-stay'`, h.EnvID, source.ID, source.Version, version.ComputeServiceComponentDigests(source)["svc-stay"].Combined)
+	var updated workflow.DeliveryPlan
+	h.API(http.MethodPost, planPath, map[string]any{}, http.StatusOK, &updated)
+	if !slices.ContainsFunc(updated.Items, func(it workflow.PlanItem) bool {
+		return it.ServiceName == "svc-stay" && it.Action == workflow.ActionUpgrade && slices.Equal(it.DiffCategories, []string{"脚本"})
+	}) {
+		t.Fatal("parameter-only script change did not schedule an upgrade")
 	}
 }
 

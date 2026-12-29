@@ -265,31 +265,28 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		candidateServices = targetPV.Services
 	}
 
-	// Index artifacts & scripts of target version by service for digest calculation.
-	serviceArtifactDigest := computeVersionServiceDigests(targetPV)
-	digests := map[string]map[string]string{targetPV.ID: serviceArtifactDigest}
 	orderedServices := OrderServicesByTierAndDAG(candidateServices, proj.Scenario == ScenarioRollback)
-
-	// Precompute version diff sets & diff categories for upgrade scenario (from liveVersionID -> changed services, B14).
-	changedBySourceVer := map[string]map[string]bool{}
-	diffCatsBySourceVer := map[string]map[string][]string{}
+	digests := versionDigests{}
+	target := digests.of(targetPV)
+	// 只计算会影响升级的服务差异，所有实例和来源版本复用目标摘要。
+	changes := map[string]map[string][]string{}
 	if proj.Scenario == ScenarioUpgrade && targetPV.ID != "" {
-		for srcID, source := range versions {
-			if srcID != targetPV.ID && source.Product == proj.Product {
-				diff := version.CompareVersions(source, targetPV)
-				ch := map[string]bool{}
-				cats := map[string][]string{}
-				for _, sc := range diff.Services {
-					if sc.Action != "unchanged" {
-						ch[sc.ServiceName] = true
-						if len(sc.Categories) > 0 {
-							cats[sc.ServiceName] = append([]string(nil), sc.Categories...)
-						}
-					}
-				}
-				changedBySourceVer[srcID] = ch
-				diffCatsBySourceVer[srcID] = cats
+		for id, pv := range versions {
+			if id == targetPV.ID || pv.Product != proj.Product {
+				continue
 			}
+			source := digests.of(pv)
+			cats := map[string][]string{}
+			for name, next := range target {
+				if prev, ok := source[name]; ok {
+					for _, field := range next.ChangesFrom(prev) {
+						cats[name] = append(cats[name], field.Category)
+					}
+				} else {
+					cats[name] = []string{"新增服务"}
+				}
+			}
+			changes[id] = cats
 		}
 	}
 
@@ -318,7 +315,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		}
 		binding := bindingBySvc[svc.Name]
 		targets := resolvePlannedTargets(svc, binding, liveBySvc[svc.Name], proj.Scenario)
-		svcDigest := serviceArtifactDigest[svc.Name]
+		svcDigest := target[svc.Name].Combined
 		replicas := binding.Replicas
 		if replicas <= 0 {
 			replicas = svc.DefaultReplicas
@@ -387,12 +384,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				item.ToVersion = targetPV.Version
 				item.ToVersionID = targetPV.ID
 				changed := false
-				var cats []string
-				if live.VersionID != "" {
-					if cm, ok := diffCatsBySourceVer[live.VersionID]; ok {
-						cats = append([]string(nil), cm[svc.Name]...)
-					}
-				}
+				byService, known := changes[live.VersionID]
+				cats := byService[svc.Name]
 				switch {
 				case !hasLive:
 					item.Action = ActionInstall
@@ -404,8 +397,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				case live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
 					changed = false
 				default:
-					if changes, known := changedBySourceVer[live.VersionID]; known {
-						changed = changes[svc.Name]
+					if known {
+						changed = len(cats) != 0
 					} else {
 						changed = live.VersionID != targetPV.ID || live.Version != targetPV.Version || live.ArtifactDigest != svcDigest
 					}
@@ -513,15 +506,10 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					break
 				}
 
-				prevDigests := digests[rbTargetPV.ID]
-				if prevDigests == nil {
-					prevDigests = computeVersionServiceDigests(rbTargetPV)
-					digests[rbTargetPV.ID] = prevDigests
-				}
 				item.Action = ActionRollback
 				item.ToVersion = rbTargetPV.Version
 				item.ToVersionID = rbTargetPV.ID
-				item.ArtifactDigest = prevDigests[svc.Name]
+				item.ArtifactDigest = digests.of(rbTargetPV)[svc.Name].Combined
 				if ps := specFor(rbTargetPV.ID, svc.Name); ps != nil {
 					item.TemplateRef = ps.TemplateRef
 					item.ArtifactRef = firstArtifact(*ps)
@@ -633,7 +621,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	for _, n := range removals {
 		it := &items[n]
 		live := liveByKey[instanceKey{it.ServiceName, it.TargetKey}]
-		if err := bindRemoval(it, live, versions[it.ToVersionID]); err != nil {
+		if err := bindRemoval(it, live, versions[it.ToVersionID], digests); err != nil {
 			return nil, targetPV, err
 		}
 	}
@@ -761,13 +749,13 @@ func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding,
 	return out
 }
 
-func computeVersionServiceDigests(pv version.ProductVersion) map[string]string {
-	comp := version.ComputeServiceComponentDigests(pv)
-	out := make(map[string]string, len(comp))
-	for name, d := range comp {
-		out[name] = d.Combined
+type versionDigests map[string]map[string]version.ServiceComponentDigests
+
+func (d versionDigests) of(pv version.ProductVersion) map[string]version.ServiceComponentDigests {
+	if d[pv.ID] == nil {
+		d[pv.ID] = version.ComputeServiceComponentDigests(pv)
 	}
-	return out
+	return d[pv.ID]
 }
 
 // OrderServicesByTierAndDAG implements Decision D4 (P5-20):

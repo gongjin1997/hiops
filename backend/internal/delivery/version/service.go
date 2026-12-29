@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -606,31 +608,22 @@ func queryVersions(ctx context.Context, db store.Queryer, envID, product string,
 		columns = "live.deployed, active.id IS NOT NULL"
 		joins += " LEFT JOIN active ON active.id=p.id"
 	}
-	rows, err := db.QueryContext(ctx, query+`
- SELECT p.*, coalesce(c.service_count,0), `+columns+`, `+upgrade+`
- FROM page p LEFT JOIN counts c ON c.version_id=p.id`+joins+`
- ORDER BY p.created_at DESC, p.id DESC`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]ProductVersionListItem, 0)
-	for rows.Next() {
-		var pv ProductVersionListItem
+	return store.Rows(ctx, db, func(row *sql.Rows, pv *ProductVersionListItem) error {
 		var deployed sql.NullInt64
 		var deploying sql.NullBool
-		var upRaw []byte
-		if err := rows.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.Description,
-			&pv.ManifestSHA256, &upRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy, &pv.CreatedAt, &pv.DisabledAt, &pv.ServiceCount, &deployed, &deploying, &pv.UpgradeAllowed); err != nil {
-			return nil, err
+		if err := row.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.Description,
+			&pv.ManifestSHA256, jsonField{&pv.UpgradeFrom}, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy,
+			&pv.CreatedAt, &pv.DisabledAt, &pv.ServiceCount, &deployed, &deploying, &pv.UpgradeAllowed); err != nil {
+			return err
 		}
-		_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
 		if deployed.Int64 > 0 || deploying.Bool {
 			pv.Deployment = &VersionDeployment{DeployedServiceCount: deployed.Int64, Deploying: deploying.Bool}
 		}
-		out = append(out, pv)
-	}
-	return out, rows.Err()
+		return nil
+	}, query+`
+ SELECT p.*, coalesce(c.service_count,0), `+columns+`, `+upgrade+`
+ FROM page p LEFT JOIN counts c ON c.version_id=p.id`+joins+`
+ ORDER BY p.created_at DESC, p.id DESC`, args...)
 }
 
 // ComputeServiceComponentDigests computes content-based SHA-256 component digests for every
@@ -648,11 +641,7 @@ func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceCompone
 	}
 	scriptsBySvc := make(map[string][]string)
 	for _, sc := range pv.Scripts {
-		act := NormalizeScriptAction(sc.Action)
-		if act == "" {
-			act = "install"
-		}
-		scriptsBySvc[sc.Service] = append(scriptsBySvc[sc.Service], act+":"+sc.Name+":"+strings.ToLower(strings.TrimSpace(sc.SHA256)))
+		scriptsBySvc[sc.Service] = append(scriptsBySvc[sc.Service], scriptDefinition(sc))
 	}
 	hashStr := func(s string) string {
 		sum := sha256.Sum256([]byte(s))
@@ -662,7 +651,7 @@ func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceCompone
 	out := make(map[string]ServiceComponentDigests, len(pv.Services))
 	for _, sv := range pv.Services {
 		d := ServiceComponentDigests{
-			DeployMode: strings.TrimSpace(sv.DeployMode),
+			DeployMode: strings.TrimSpace(sv.DeployMode), SQLVersion: sv.SQLVersion,
 		}
 		// Template digest (templateRef + templateDoc)
 		tplDoc := strings.TrimSpace(string(sv.TemplateDoc))
@@ -706,9 +695,8 @@ func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceCompone
 		}
 		// Scripts digest (per action)
 		if scs := scriptsBySvc[sv.Name]; len(scs) > 0 {
-			cp := append([]string(nil), scs...)
-			sort.Strings(cp)
-			d.ScriptsDigest = hashStr(strings.Join(cp, "\n"))
+			slices.Sort(scs)
+			d.ScriptsDigest = hashStr(strings.Join(scs, "\n"))
 		}
 		// Checks digest
 		if len(sv.Checks) > 0 {
@@ -718,13 +706,8 @@ func ComputeServiceComponentDigests(pv ProductVersion) map[string]ServiceCompone
 		}
 		// DefaultSpec digest
 		if len(sv.DefaultSpec) > 0 {
-			keys := make([]string, 0, len(sv.DefaultSpec))
-			for k := range sv.DefaultSpec {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
 			var b strings.Builder
-			for _, k := range keys {
+			for _, k := range slices.Sorted(maps.Keys(sv.DefaultSpec)) {
 				b.WriteString(k)
 				b.WriteByte('=')
 				b.WriteString(sv.DefaultSpec[k])
@@ -759,221 +742,6 @@ func shortDigest(d string) string {
 		return d[:12]
 	}
 	return d
-}
-
-// CompareVersions compares two versions already read in the current environment.
-func CompareVersions(from, to ProductVersion) VersionDiff {
-	diff := VersionDiff{
-		FromVersionID: from.ID,
-		FromVersion:   from.Version,
-		ToVersionID:   to.ID,
-		ToVersion:     to.Version,
-	}
-
-	// Artifacts diff
-	fromArts := map[string]ArtifactEntry{}
-	for _, a := range from.Artifacts {
-		fromArts[a.ID] = a
-	}
-	toArts := map[string]ArtifactEntry{}
-	for _, a := range to.Artifacts {
-		toArts[a.ID] = a
-		prev, ok := fromArts[a.ID]
-		action := "unchanged"
-		if !ok {
-			action = "added"
-		} else if prev.ChecksumSHA256 != a.ChecksumSHA256 {
-			action = "changed"
-		}
-		diff.Artifacts = append(diff.Artifacts, NamedDiffItem{
-			Key: a.ID, Service: a.ServiceName, Action: action, FromDigest: prev.ChecksumSHA256, ToDigest: a.ChecksumSHA256,
-		})
-	}
-	for id, prev := range fromArts {
-		if _, ok := toArts[id]; !ok {
-			diff.Artifacts = append(diff.Artifacts, NamedDiffItem{Key: id, Service: prev.ServiceName, Action: "removed", FromDigest: prev.ChecksumSHA256})
-		}
-	}
-
-	// Scripts diff
-	fromScripts := map[string]ScriptEntry{}
-	for _, sc := range from.Scripts {
-		fromScripts[sc.Name] = sc
-	}
-	toScripts := map[string]ScriptEntry{}
-	for _, sc := range to.Scripts {
-		toScripts[sc.Name] = sc
-		prev, ok := fromScripts[sc.Name]
-		action := "unchanged"
-		if !ok {
-			action = "added"
-		} else if prev.SHA256 != sc.SHA256 {
-			action = "changed"
-		}
-		diff.Scripts = append(diff.Scripts, NamedDiffItem{
-			Key: sc.Name, Service: sc.Service, Action: action, FromDigest: prev.SHA256, ToDigest: sc.SHA256,
-		})
-	}
-	for name, prev := range fromScripts {
-		if _, ok := toScripts[name]; !ok {
-			diff.Scripts = append(diff.Scripts, NamedDiffItem{Key: name, Service: prev.Service, Action: "removed", FromDigest: prev.SHA256})
-		}
-	}
-
-	// Parameters diff
-	fromParams := map[string]ParamDefinition{}
-	for _, p := range from.Parameters {
-		fromParams[p.Scope+":"+p.Service+":"+p.Key] = p
-	}
-	toParams := map[string]ParamDefinition{}
-	for _, p := range to.Parameters {
-		k := p.Scope + ":" + p.Service + ":" + p.Key
-		toParams[k] = p
-		prev, ok := fromParams[k]
-		action := "unchanged"
-		if !ok {
-			action = "added"
-		} else if prev.Type != p.Type || prev.Required != p.Required || prev.DefaultValue != p.DefaultValue || prev.IsSensitive() != p.IsSensitive() {
-			action = "changed"
-		}
-		diff.Parameters = append(diff.Parameters, NamedDiffItem{Key: p.Key, Service: p.Service, Action: action, Detail: p.Type})
-	}
-	for k, prev := range fromParams {
-		if _, ok := toParams[k]; !ok {
-			diff.Parameters = append(diff.Parameters, NamedDiffItem{Key: prev.Key, Service: prev.Service, Action: "removed", Detail: prev.Type})
-		}
-	}
-
-	// Services diff using content-based component digests (B14)
-	fromDigests := ComputeServiceComponentDigests(from)
-	toDigests := ComputeServiceComponentDigests(to)
-	fromSvcs := map[string]ServiceSpec{}
-	for _, sv := range from.Services {
-		fromSvcs[sv.Name] = sv
-	}
-	toSvcs := map[string]ServiceSpec{}
-	for _, sv := range to.Services {
-		toSvcs[sv.Name] = sv
-		prev, ok := fromSvcs[sv.Name]
-		if !ok {
-			diff.Services = append(diff.Services, ServiceDiffItem{
-				ServiceName:   sv.Name,
-				Action:        "added",
-				Categories:    []string{"新增服务"},
-				ToTemplateRef: sv.TemplateRef,
-				Reasons:       []string{"新增服务"},
-			})
-			continue
-		}
-		fd := fromDigests[sv.Name]
-		td := toDigests[sv.Name]
-		var categories []string
-		var changes []ServiceFieldDiff
-		var reasons []string
-		addChange := func(cat, oldD, newD, detail string) {
-			categories = append(categories, cat)
-			changes = append(changes, ServiceFieldDiff{
-				Category:   cat,
-				FromDigest: oldD,
-				ToDigest:   newD,
-				Detail:     detail,
-			})
-			if detail != "" {
-				reasons = append(reasons, fmt.Sprintf("%s（%s）", cat, detail))
-			} else if oldD != "" || newD != "" {
-				reasons = append(reasons, fmt.Sprintf("%s（%s → %s）", cat, shortDigest(oldD), shortDigest(newD)))
-			} else {
-				reasons = append(reasons, cat)
-			}
-		}
-
-		if fd.DeployMode != td.DeployMode {
-			addChange("部署方式", fd.DeployMode, td.DeployMode, fmt.Sprintf("%s → %s", fd.DeployMode, td.DeployMode))
-		}
-		if fd.TemplateDigest != td.TemplateDigest {
-			addChange("模板", fd.TemplateDigest, td.TemplateDigest, "")
-		}
-		if fd.SQLDigest != td.SQLDigest || prev.SQLVersion != sv.SQLVersion {
-			detail := ""
-			if prev.SQLVersion != sv.SQLVersion {
-				detail = fmt.Sprintf("版本 %s → %s", prev.SQLVersion, sv.SQLVersion)
-			}
-			addChange("SQL 内容", fd.SQLDigest, td.SQLDigest, detail)
-		}
-		if fd.SQLRollbackDigest != td.SQLRollbackDigest {
-			addChange("SQL 回退脚本", fd.SQLRollbackDigest, td.SQLRollbackDigest, "")
-		}
-		if fd.ContainerManifestDigest != td.ContainerManifestDigest {
-			addChange("容器清单", fd.ContainerManifestDigest, td.ContainerManifestDigest, "")
-		}
-		if fd.ArtifactsDigest != td.ArtifactsDigest {
-			var changedRefs []string
-			seenRef := map[string]bool{}
-			for _, ref := range sv.ArtifactRefs {
-				seenRef[ref] = true
-				if fromArts[ref].ChecksumSHA256 != toArts[ref].ChecksumSHA256 {
-					changedRefs = append(changedRefs, ref)
-				}
-			}
-			for _, ref := range prev.ArtifactRefs {
-				if !seenRef[ref] {
-					changedRefs = append(changedRefs, "-"+ref)
-				}
-			}
-			sort.Strings(changedRefs)
-			addChange("制品", fd.ArtifactsDigest, td.ArtifactsDigest, strings.Join(changedRefs, ", "))
-		}
-		if fd.ScriptsDigest != td.ScriptsDigest {
-			var changedSc []string
-			for _, sc := range to.Scripts {
-				if sc.Service == sv.Name && fromScripts[sc.Name].SHA256 != sc.SHA256 {
-					changedSc = append(changedSc, sc.Name)
-				}
-			}
-			for _, sc := range from.Scripts {
-				if sc.Service == sv.Name {
-					if _, exists := toScripts[sc.Name]; !exists {
-						changedSc = append(changedSc, "-"+sc.Name)
-					}
-				}
-			}
-			sort.Strings(changedSc)
-			addChange("脚本", fd.ScriptsDigest, td.ScriptsDigest, strings.Join(changedSc, ", "))
-		}
-		if fd.ChecksDigest != td.ChecksDigest {
-			addChange("检查项", fd.ChecksDigest, td.ChecksDigest, "")
-		}
-		if fd.DefaultSpecDigest != td.DefaultSpecDigest {
-			addChange("默认规格", fd.DefaultSpecDigest, td.DefaultSpecDigest, "")
-		}
-
-		action := "unchanged"
-		if len(changes) > 0 {
-			action = "changed"
-		}
-		diff.Services = append(diff.Services, ServiceDiffItem{
-			ServiceName:     sv.Name,
-			Action:          action,
-			Categories:      categories,
-			Changes:         changes,
-			Reasons:         reasons,
-			FromTemplateRef: prev.TemplateRef,
-			ToTemplateRef:   sv.TemplateRef,
-		})
-	}
-	for name, prev := range fromSvcs {
-		if _, ok := toSvcs[name]; !ok {
-			diff.Services = append(diff.Services, ServiceDiffItem{
-				ServiceName:     name,
-				Action:          "removed",
-				Categories:      []string{"移除服务"},
-				Reasons:         []string{"移除服务"},
-				FromTemplateRef: prev.TemplateRef,
-			})
-		}
-	}
-	sort.Slice(diff.Services, func(i, j int) bool { return diff.Services[i].ServiceName < diff.Services[j].ServiceName })
-	return diff
 }
 
 // registerArtifacts registers a version's scripts and packages atomically.

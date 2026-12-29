@@ -130,7 +130,7 @@ func (s *Service) databaseVersion(ctx context.Context, product, service string, 
 	}
 	// Match the normalized text hashed by dispatchKernelSQLTool on installation.
 	sum := sha256.Sum256([]byte(strings.TrimSpace(content)))
-	return databaseVersion{pv: pv, svc: sv, sqlVersion: sqlVer, forwardDigest: hex.EncodeToString(sum[:]), digest: computeVersionServiceDigests(pv)[service]}, nil
+	return databaseVersion{pv: pv, svc: sv, sqlVersion: sqlVer, forwardDigest: hex.EncodeToString(sum[:]), digest: version.ComputeServiceComponentDigests(pv)[service].Combined}, nil
 }
 
 func (s *Service) rollbackChain(ctx context.Context, live site.LiveInventoryEntry, targetID string) ([]SQLRollbackStep, error) {
