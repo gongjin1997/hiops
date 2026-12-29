@@ -31,7 +31,6 @@ export function Services({ env, host }: { env: string; host: Host }) {
   const perms = usePermissions(env)
   const confirm = useConfirm()
   const canRead = perms.has('node.agent:read')
-  const canOperate = perms.has('node.service:control')
   const services = useHostServices(env, canRead ? host.nodeId : undefined)
 
   const run = useAction(
@@ -99,7 +98,7 @@ export function Services({ env, host }: { env: string; host: Host }) {
         ),
     },
   ]
-  if (canOperate)
+  if (perms.has('node.service:control') && !services.error)
     columns.push({
       key: 'ops',
       title: SV.cols.actions,
@@ -117,7 +116,7 @@ export function Services({ env, host }: { env: string; host: Host }) {
       noFoot
       rowKey={(r) => `${r.nodeId}:${r.application}:${r.releaseId}`}
       columns={columns}
-      data={services.data ?? []}
+      data={services.data}
       query={services}
       empty={{ title: host.nodeId ? SV.empty : SV.emptyNoAgent }}
     />

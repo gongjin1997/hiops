@@ -53,7 +53,7 @@ function NodeList({ env }: { env: string }) {
   const rows = useMemo(() => {
     const q = list.q.toLowerCase()
     const { status } = list.filters
-    return (nodes.data ?? []).filter(
+    return nodes.data?.filter(
       (n) =>
         (!status || agentStatus(n) === status) &&
         (!q || n.name.toLowerCase().includes(q) || n.address.includes(q)),
@@ -176,7 +176,7 @@ function NodeList({ env }: { env: string }) {
       {hex ? (
         <Panel padding="none">
           <Toolbar {...toolbar} />
-          {rows.length ? (
+          {rows?.length ? (
             <NodeHexView nodes={rows} onOpen={(id) => navigate(href(id))} />
           ) : (
             <EmptyState title={A.noMatch} />

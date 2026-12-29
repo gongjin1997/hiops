@@ -156,6 +156,17 @@ describe('Agent 维护', () => {
     })),
     items,
   })
+  it('维护资料首次读取失败只提示一次，重试成功后才显示操作', async () => {
+    const { answer } = await mount('src/maintenance', ADMIN, { [path]: () => refuse(503) })
+    expect(await main().findByText(msg.common.errors.readFailed)).toBeTruthy()
+    expect(main().queryByText(M.noCandidates)).toBeNull()
+    expect(main().queryByText(M.noHistory)).toBeNull()
+    expect(main().queryByRole('button', { name: M.uninstall })).toBeNull()
+    answer(path, state())
+    fireEvent.click(main().getByRole('button', { name: msg.common.retry }))
+    expect(await main().findByRole('button', { name: M.uninstall })).toBeTruthy()
+  })
+
   const row = async (version: string) => {
     const cells = await main().findAllByText(version)
     return within(cells[0]!.closest('tr')!)
@@ -221,6 +232,13 @@ describe('Agent 维护', () => {
 describe('本地服务', () => {
   const S = N.service
   const path = '/nodes/src/lifecycle'
+  it('本地服务首次读取失败时不显示空提示或控制按钮', async () => {
+    await mount('src/service', ADMIN, { [path]: () => refuse(503) })
+    expect(await main().findByText(msg.common.errors.readFailed)).toBeTruthy()
+    expect(main().queryByText(S.empty)).toBeNull()
+    for (const name of Object.values(S.actions))
+      expect(main().queryByRole('button', { name })).toBeNull()
+  })
   const op = (id: string, action: string, status: string, state?: string) => ({
     id,
     nodeId: 'src',
@@ -285,6 +303,13 @@ describe('本地服务', () => {
 describe('节点间连通', () => {
   const P = N.peer
   const path = '/nodes/src/peer-permits'
+  it('许可列表没有读到时不把错误当成空列表', async () => {
+    await mount('src/peers', ADMIN, { [path]: () => refuse(503) })
+    expect(await main().findByText(msg.common.errors.readFailed)).toBeTruthy()
+    expect(main().queryByText(P.empty)).toBeNull()
+    expect(main().queryByRole('button', { name: P.grant })).toBeNull()
+  })
+
   const permit = (target: string, name: string, address: string, port: number, extra = {}) => ({
     targetNode: target,
     targetName: name,

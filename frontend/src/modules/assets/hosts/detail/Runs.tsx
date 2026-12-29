@@ -75,7 +75,7 @@ export function Runs({ env, host }: { env: string; host: Host }) {
       variant="bare"
       rowKey={(r) => r.detailPath || r.id}
       columns={columns}
-      data={runs.data ?? []}
+      data={runs.data}
       query={runs}
       footExtra={<Hint>{R.note}</Hint>}
       empty={{ title: R.empty }}
