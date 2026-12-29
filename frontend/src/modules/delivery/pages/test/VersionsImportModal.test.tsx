@@ -25,7 +25,7 @@ function mount(write?: (body: Record<string, unknown>) => Response | Promise<Res
   })
   client.setQueryData(envKeys.list, [{ id: 'a', name: '甲区' }])
   client.setQueryData(authKeys.navigation('a'), { permissions })
-  client.setQueryData(deliveryKeys.envVersions('a'), { items: [], total: 0 })
+  client.setQueryData(deliveryKeys.versionPage('a'), { items: [], total: 0 })
   vi.stubGlobal('fetch', async (path: string, init?: RequestInit) => {
     const u = new URL(path, 'http://localhost')
     if (init?.method === 'POST' && u.pathname === '/api/v1/system/product-versions/import') {

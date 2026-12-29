@@ -33,6 +33,7 @@ const reply = (patch: object) =>
 function mount(
   respond: () => Response | Promise<Response>,
   permissions = ['delivery.project:read'],
+  page?: (first: boolean) => Response,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -43,7 +44,8 @@ function mount(
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const call = init.method + ' ' + url
     calls.push(call)
-    if (call === list) return Response.json({ items, total: items.length })
+    if (call === list) return page?.(true) ?? Response.json({ items, total: items.length })
+    if (page && call === list + '&cursor=tail') return page(false)
     if (call === 'GET ' + path + 'two') return Response.json(items[1])
     return respond()
   })
@@ -177,4 +179,41 @@ it('切换来源后旧响应不覆盖当前结果', async () => {
   expect(screen.getByText(L.empty)).toBeTruthy()
   expect(screen.queryByText('stale')).toBeNull()
   expect(calls.slice(2)).toEqual([request(), request('three')])
+})
+
+it('比较可选第 201 个版本，按需读取版本差异', async () => {
+  const firstPage = Array.from({ length: 200 }, (_, i) => ({
+    ...items[1],
+    id: 'v-' + i,
+    version: 'v-' + i,
+  }))
+  const calls = mount(
+    () => reply({}),
+    undefined,
+    (first) =>
+      Response.json(
+        first
+          ? { items: firstPage, total: 200, nextCursor: 'tail' }
+          : { items: [items[0]], total: 1 },
+      ),
+  )
+  const picker = await screen.findByRole('combobox', { name: V.diffWith })
+  await waitFor(() => expect(picker.getAttribute('aria-autocomplete')).toBe('list'))
+  fireEvent.change(picker, { target: { value: 'one' } })
+  fireEvent.click(await screen.findByText('demo · one'))
+  await waitFor(() => expect(calls).toContain(request()))
+  expect(calls).toEqual(['GET ' + path + 'two', list, list + '&cursor=tail', request()])
+})
+
+it('第二页失败不把第一页当作完整候选', async () => {
+  const calls = mount(
+    () => reply({}),
+    undefined,
+    (first) =>
+      first
+        ? Response.json({ items, total: items.length, nextCursor: 'tail' })
+        : Response.json({ error: { code: 'INTERNAL_ERROR' } }, { status: 500 }),
+  )
+  await screen.findByText('读取失败')
+  expect(calls).toEqual(['GET ' + path + 'two', list, list + '&cursor=tail'])
 })

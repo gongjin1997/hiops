@@ -66,6 +66,50 @@ func pickerPage(t *testing.T, c versionClient, path string) version.ProductVersi
 	}
 	return p
 }
+
+func TestVersionLibraryPagesPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedPicker(t, h)
+	c := versionClient{h: h}
+	env := n06List(h.EnvID)
+	execFilesFixture(t, h.DB, "UPDATE delivery_product_versions SET disabled_at=now() WHERE id='v-001'")
+	for _, base := range []string{env, n06System} {
+		var first, tail, search version.ProductVersionList
+		path := base + "?limit=200&product=sample"
+		c.get(t, path, 200, &first)
+		if first.Total != 200 || len(first.Items) != 200 || first.Items[199].ID != "v-022" || first.NextCursor == "" {
+			t.Fatalf("%s first page total=%d, cursor=%t", base, first.Total, first.NextCursor != "")
+		}
+		token := url.QueryEscape(first.NextCursor)
+		c.get(t, path+"&cursor="+token, 200, &tail)
+		if tail.Total != 21 || len(tail.Items) != 21 || tail.NextCursor != "" || tail.Items[20].DisabledAt == nil {
+			t.Fatalf("%s last page total=%d", base, tail.Total)
+		}
+		for i, v := range append(first.Items, tail.Items...) {
+			if v.ID != fmt.Sprintf("v-%03d", 221-i) {
+				t.Fatalf("unexpected row %d %s", i, v.ID)
+			}
+		}
+		c.get(t, path+"&q=%20EnD%20%25_Note%20", 200, &search)
+		if search.Total != 1 || len(search.Items) != 1 || search.Items[0].ID != "v-001" || search.NextCursor != "" {
+			t.Fatal("literal name filter must run before limit")
+		}
+		for _, prefix := range []string{base + "?product=other&", path + "&q=build&", pickerURL(h.EnvID) + "?"} {
+			c.get(t, prefix+"cursor="+token, 400, nil)
+		}
+	}
+	var at version.ProductVersionList
+	c.get(t, env+"?limit=1", 200, &at)
+	execFilesFixture(t, h.DB, "DELETE FROM delivery_product_versions WHERE id='v-221'")
+	var next version.ProductVersionList
+	c.get(t, env+"?limit=1&cursor="+url.QueryEscape(at.NextCursor), 200, &next)
+	if len(next.Items) != 1 || next.Items[0].ID != "v-220" {
+		t.Fatal("cursor relied on a deleted row")
+	}
+	c.get(t, n06System+"?cursor="+url.QueryEscape(at.NextCursor), 400, nil)
+	c.get(t, env+"?cursor=oops", 400, nil)
+}
+
 func TestVersionCandidatesLimitPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedPicker(t, h)
@@ -91,14 +135,6 @@ func TestVersionCandidatesSearchPostgres(t *testing.T) {
 	seedPicker(t, h)
 	c := versionClient{h: h}
 	path := pickerURL(h.EnvID)
-	var legacy struct {
-		Items []struct{ ID string }
-		Total int
-	}
-	c.get(t, n06List(h.EnvID)+"?limit=200", 200, &legacy)
-	if legacy.Total != 200 || len(legacy.Items) != 200 || legacy.Items[199].ID != "v-022" {
-		t.Fatal("old list changed")
-	}
 	next := ""
 	for i := 0; i < 12; i++ {
 		p := pickerPage(t, c, path+"?q=%20SamPLe%20&cursor="+url.QueryEscape(next))
@@ -133,7 +169,7 @@ func TestVersionCandidatesSearchPostgres(t *testing.T) {
 		t.Fatal("file selection")
 	}
 	filePage(t, h, filesURL("absent", "v-001"), 404)
-	t.Log("evidence 12 default pages in stable order, old limit 200, row 221 selected by product, literal name or version, authorized files 200, unknown environment 404")
+	t.Log("evidence 12 default pages in stable order, row 221 selected by product, literal name or version, authorized files 200, unknown environment 404")
 }
 
 func TestVersionCandidatesScopePostgres(t *testing.T) {

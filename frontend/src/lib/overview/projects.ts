@@ -3,6 +3,7 @@ import type { DeliveryProjectItem, DeliveryProjectPage, ScenarioDefinition } fro
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
+import { readAllPages } from '@/lib/request/pages'
 import L from './summary.json'
 
 export const inProgress = (status: string) => status === 'running' || status === 'verifying'
@@ -67,40 +68,13 @@ export function readProjectPage(
   })
 }
 
-export async function readProjects(env: string, signal: AbortSignal, current: () => boolean) {
-  const rows = new Map<string, DeliveryProjectItem>()
-  const seen = new Set<string>()
-  let cursor: string | undefined
-  do {
-    if (signal.aborted || !current()) throw new Error(L.invalid)
-    const page: DeliveryProjectPage = await readProjectPage(
-      env,
-      { limit: 200, cursor },
-      signal,
-      current,
-    )
-    if (signal.aborted || !current() || !Array.isArray(page?.items) || page.items.length > 200)
-      throw new Error(L.invalid)
-    for (const row of page.items) {
-      if (
-        row?.envId !== env ||
-        typeof row.id !== 'string' ||
-        !row.id.trim() ||
-        rows.has(row.id) ||
-        typeof row.status !== 'string' ||
-        !row.status
-      )
-        throw new Error(L.invalid)
-      rows.set(row.id, row)
-    }
-    cursor = page.nextCursor
-    if (cursor !== undefined) {
-      if (typeof cursor !== 'string' || !cursor.trim() || !page.items.length || seen.has(cursor))
-        throw new Error(L.invalid)
-      seen.add(cursor)
-    }
-  } while (cursor)
-  return Array.from(rows.values())
+export function readProjects(env: string, signal: AbortSignal, current: () => boolean) {
+  return readAllPages<DeliveryProjectItem>(
+    (query) => readProjectPage(env, query, signal, current),
+    () => !signal.aborted && current(),
+    (row) => row.envId === env && typeof row.status === 'string' && !!row.status,
+    L.invalid,
+  )
 }
 
 function scope(env: string, me?: Me, nav?: Navigation) {

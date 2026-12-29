@@ -63,6 +63,7 @@ import M from './ledger/messages.json'
 import { msg } from '@/i18n'
 import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
+import { readAllPages } from '@/lib/request/pages'
 import { envApi } from '@/lib/env'
 import R from './registrationMessages.json'
 import type { ParamKind } from './paramImport/validate'
@@ -113,6 +114,8 @@ export const deliveryKeys = {
   envLedger: (env: string) => [env, 'delivery', 'ledger'] as const,
   platformLedger: () => ['platform', 'delivery', 'ledger'] as const,
   envVersions: (env: string) => [env, 'delivery', 'versions'] as const,
+  versionPage: (env: string, q = '', cursor = '') =>
+    [...deliveryKeys.envVersions(env), q, cursor] as const,
   version: (id: string) => ['platform', 'delivery', 'version', id] as const,
   versionScripts: (env: string, id: string) => [env, 'delivery', 'version-scripts', id] as const,
   versionDiff: (fromId: string, toId: string) =>
@@ -331,16 +334,42 @@ export function useLedgerSystemEnvironments(session: Access, enabled: boolean) {
 
 // ───────────── 产品版本库 ─────────────
 
+function readVersionPage(
+  env: string,
+  query: { limit: number; cursor?: string; q?: string },
+  signal: AbortSignal,
+) {
+  return api.get<ProductVersionList>(envApi(env, '/product-versions'), {
+    query,
+    signal,
+    expectedStatus: 200,
+  })
+}
+
+export const useVersionPage = (env: string, q: string, cursor: string) =>
+  useQuery({
+    queryKey: deliveryKeys.versionPage(env, q, cursor),
+    queryFn: ({ signal }) => readVersionPage(env, { limit: 20, cursor, q }, signal),
+  })
+
 export const useEnvVersions = (env: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.envVersions(env),
     enabled,
-    queryFn: ({ signal }) =>
-      api.get<ProductVersionList>(envApi(env, '/product-versions'), {
-        query: { limit: 200 },
-        signal,
-      }),
-    select: (d) => d.items,
+    queryFn: async ({ signal }) => {
+      const items = await readAllPages<ProductVersionListItem>(
+        (query) => readVersionPage(env, query, signal),
+        () => !signal.aborted,
+        (row) =>
+          typeof row.product === 'string' &&
+          !!row.product &&
+          typeof row.version === 'string' &&
+          !!row.version,
+        msg.common.errors.readFailed,
+      )
+      return { items, total: items.length }
+    },
+    select: (page) => page.items,
   })
 
 export const useProductVersion = (id: string | undefined) =>

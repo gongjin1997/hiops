@@ -10,7 +10,7 @@ import L from '../versionDeployment.json'
 import { Component } from '../routes'
 
 const page = (env: string) => `/console/env/${env}/delivery/versions`
-const list = (env: string) => `GET /api/v1/environments/${env}/product-versions?limit=200`
+const list = (env: string) => `GET /api/v1/environments/${env}/product-versions?limit=20`
 const read = 'delivery.project:read'
 const item = (id: string, fields: object = {}) => ({
   id,
@@ -131,19 +131,22 @@ it('无证据、越界和其他台账都不推断部署情况', async () => {
   expect(requests).toEqual([list('a')])
 })
 
-it('本地筛选不补读，刷新时同版缺字段不会残留原值', async () => {
+it('搜索和刷新按当前条件读取，缺字段时不残留原部署数', async () => {
+  const search = list('a') + '&q=demo-a'
   let times = 0
-  const { requests, router } = mount(() =>
-    result(version('demo-a', ++times === 1 ? live(1) : undefined), version('demo-b', live(2))),
+  const { requests, router } = mount((req) =>
+    req === search
+      ? result(version('demo-a', ++times === 1 ? live(1) : undefined))
+      : result(version('demo-b', live(2))),
   )
-  await screen.findByText('demo-a')
+  await screen.findByText('demo-b')
   await act(() => router.navigate(page('a') + '?q=demo-a'))
+  await screen.findByText('demo-a')
   expect(deployment('demo-a')).toBe('1 / 3 个服务')
   expect(screen.queryByText('demo-b')).toBeNull()
-  expect(requests).toEqual([list('a')])
   fireEvent.click(screen.getByRole('button', { name: '刷新' }))
   await waitFor(() => expect(deployment('demo-a')).toBe(L.unknown))
-  expect(requests).toEqual([list('a'), list('a')])
+  expect(requests).toEqual([list('a'), search, search])
 })
 
 it('同编号跨环境切换，旧环境迟回和失权不显示当前环境部署数', async () => {

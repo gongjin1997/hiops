@@ -81,11 +81,10 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
       disabled: code === 'upgrade' && !v.upgradeAllowed,
       meta: v,
     }))
-  const pickedId = Form.useWatch('targetVersionId', form)
+  const versionById = new Map(versionOptions.map((option) => [option.value, option]))
+  const selected = versionById.get(Form.useWatch('targetVersionId', form) ?? '')
   const picked = useProductVersion(
-    needsVersion && versionOptions.some((o) => o.value === pickedId && !o.disabled)
-      ? pickedId
-      : undefined,
+    needsVersion && !versions.error && !selected?.disabled ? selected?.value : undefined,
   )
   const tierCounts = useMemo(() => {
     const m = new Map<string, number>()
@@ -101,7 +100,7 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
 
   const submit = (values: CreateFormValues) => {
     if (!scenario || failed || loading || create.isPending) return
-    const choice = versionOptions.find((item) => item.value === values.targetVersionId)
+    const choice = versionById.get(values.targetVersionId ?? '')
     if (needsVersion && (!choice || choice.disabled)) {
       form.setFields([
         {
@@ -256,7 +255,7 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
               emptyText={C.noVersions}
               options={versionOptions}
               renderOption={(opt) => {
-                const item = versionOptions.find((x) => x.value === opt.value)
+                const item = versionById.get(opt.value)
                 if (!item) return opt.label
                 return (
                   <div>

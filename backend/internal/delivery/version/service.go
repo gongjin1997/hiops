@@ -22,7 +22,6 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 
@@ -503,52 +502,14 @@ func checkVersionFileDigest(relPath, kind, content, digest string) (string, erro
 	return got, nil
 }
 
-// ListVersions returns ready product versions without any deployment evidence.
-func (s *Service) ListVersions(ctx context.Context, product string, limit int) ([]ProductVersionListItem, error) {
-	return queryVersions(ctx, s.DB, "", product, limit, false, false)
-}
-
-// Recheck inventory and execution visibility in the same snapshot as the
-// page. Callers without a principal get the original metadata projection.
-func (s *Service) listEnvVersions(ctx context.Context, actorID, envID, product string, limit int) ([]ProductVersionListItem, error) {
-	if actorID == "" || envID == "" {
-		return s.ListVersions(ctx, product, limit)
-	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	allowed := func(permission string) (bool, error) {
-		decision, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{
-			SubjectID: actorID, ScopeType: perm.ScopeEnvironment, EnvID: envID, Permission: permission,
-		})
-		return decision.Allowed, err
-	}
-	inventory, err := allowed(perm.PermDeliveryProjectRead)
-	if err != nil {
-		return nil, err
-	}
-	runs, err := allowed(perm.PermOpsRecordRead)
-	if err != nil {
-		return nil, err
-	}
-	return queryVersions(ctx, tx, envID, product, limit, inventory, inventory && runs)
-}
-
-func queryVersions(ctx context.Context, db store.Queryer, envID, product string, limit int, inventory, runs bool) ([]ProductVersionListItem, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	product = strings.TrimSpace(product)
-	args := []any{product, limit}
+func queryVersions(ctx context.Context, db store.Queryer, q versionQuery, inventory, runs bool) ([]ProductVersionListItem, error) {
+	args := q.args()
 	// Limit visible versions first. Count the same service rows as loadVersions
 	// in this statement's snapshot, without fetching service definitions.
 	query := `WITH page AS (
  SELECT id,product,name,version,description,
         manifest_sha256,upgrade_from,signed_verified,signature_alg,created_by,created_at,disabled_at
- FROM delivery_product_versions WHERE ` + readyVersion + ` AND ($1='' OR product=$1)
- ORDER BY created_at DESC, id DESC LIMIT $2
+ FROM delivery_product_versions WHERE ` + readyVersion + versionWindow + `
  ), counts AS (
  SELECT s.version_id, count(*) AS service_count
  FROM delivery_version_services s JOIN page p ON p.id=s.version_id
@@ -558,17 +519,17 @@ func queryVersions(ctx context.Context, db store.Queryer, envID, product string,
 	// absent. The platform query has no dependency on environment tables.
 	columns, joins, upgrade := "NULL::bigint, NULL::boolean", "", "NULL::boolean"
 	if inventory {
-		args = append(args, envID)
+		args = append(args, q.env)
 		query += `, live AS (
  SELECT p.id, count(DISTINCT l.service_name) AS deployed
  FROM page p JOIN delivery_live_inventory l
-   ON l.environment_id=$3 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
+   ON l.environment_id=$6 AND l.product=p.product AND l.version_id=p.id AND l.version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=l.service_name
  WHERE l.running_replicas>0
    AND btrim(l.target_key)<>'' AND btrim(l.service_name)<>''
  GROUP BY p.id
  )`
-		upgrade = upgradeAllowedSQL("$3")
+		upgrade = upgradeAllowedSQL("$6")
 		columns = "live.deployed, NULL::boolean"
 		joins = " LEFT JOIN live ON live.id=p.id"
 	}
@@ -577,7 +538,7 @@ func queryVersions(ctx context.Context, db store.Queryer, envID, product string,
 		// rollbacks. A draft, verify run or manual removal is not a deploy.
 		query += `, active AS (
  SELECT DISTINCT p.id
- FROM page p JOIN delivery_v2_plan_items i ON i.environment_id=$3 AND i.to_version_id=p.id AND i.to_version=p.version
+ FROM page p JOIN delivery_v2_plan_items i ON i.environment_id=$6 AND i.to_version_id=p.id AND i.to_version=p.version
  JOIN delivery_version_services s ON s.version_id=p.id AND s.service_name=i.service_name
  JOIN delivery_v2_projects j ON j.id=i.project_id AND j.environment_id=i.environment_id AND j.product=p.product
  JOIN exec_runs r ON r.id=j.execution_run_id AND r.id=i.execution_id AND r.environment_id=j.environment_id AND r.source_ref=j.id
@@ -607,7 +568,7 @@ func queryVersions(ctx context.Context, db store.Queryer, envID, product string,
 	}, query+`
  SELECT p.*, coalesce(c.service_count,0), `+columns+`, `+upgrade+`
  FROM page p LEFT JOIN counts c ON c.version_id=p.id`+joins+`
- ORDER BY p.created_at DESC, p.id DESC`, args...)
+ ORDER BY p.created_at DESC, p.id COLLATE "C" DESC`, args...)
 }
 
 // ComputeServiceComponentDigests computes content-based SHA-256 component digests for every

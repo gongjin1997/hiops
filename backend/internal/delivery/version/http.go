@@ -7,7 +7,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -17,23 +16,20 @@ import (
 	"hiops/internal/store"
 )
 
-func versionListQueryParams() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        "product",
-			"in":          "query",
-			"required":    false,
-			"description": "按产品编码精确筛选",
-			"schema":      map[string]any{"type": "string"},
-		},
-		{
-			"name":        "limit",
-			"in":          "query",
-			"required":    false,
-			"description": "返回条数上限（默认 50，最大 200）",
-			"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 50},
-		},
+func versionListQueryParams(candidates bool) []map[string]any {
+	size := 50
+	if candidates {
+		size = httpx.DefaultPageSize
 	}
+	params := []map[string]any{
+		{"name": "q", "in": "query", "description": "产品编码、版本号或名称的字面子串，忽略大小写", "schema": map[string]any{"type": "string"}},
+		{"name": "limit", "in": "query", "description": "每页版本数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": size}},
+		{"name": "cursor", "in": "query", "description": "同主体、环境及查询条件的上一页游标", "schema": map[string]any{"type": "string"}},
+	}
+	if !candidates {
+		params = append(params, map[string]any{"name": "product", "in": "query", "description": "按产品编码精确筛选", "schema": map[string]any{"type": "string"}})
+	}
+	return params
 }
 
 func init() {
@@ -41,7 +37,7 @@ func init() {
 		Name: "product_version",
 		Operations: map[string]openapi.OperationOverride{
 			"GET /system/product-versions": {
-				QueryParameters: versionListQueryParams(),
+				QueryParameters: versionListQueryParams(false),
 			},
 			"POST /system/product-versions/import": {
 				Summary:       "引入平台级产品版本（清单第 2 版：校验摘要/签名/依赖与流式搬运）",
@@ -68,15 +64,11 @@ func init() {
 			},
 			"GET /environments/{environment}/product-versions": {
 				Description:     "仅按当前环境可见的现网台账和在途执行补充 deployment。没有确切证据时省略相应字段，不表示未部署。",
-				QueryParameters: versionListQueryParams(),
+				QueryParameters: versionListQueryParams(false),
 			},
 			"GET " + candidatePath: {
-				Description: "按产品编码、版本号或名称检索本环境可见的就绪版本。按创建时间和编号降序，末页省略 nextCursor。",
-				QueryParameters: []map[string]any{
-					{"name": "q", "in": "query", "description": "字面子串，忽略大小写", "schema": map[string]any{"type": "string"}},
-					{"name": "limit", "in": "query", "description": "每页版本数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-					{"name": "cursor", "in": "query", "description": "同主体、环境及查询条件的上一页游标", "schema": map[string]any{"type": "string"}},
-				},
+				Description:     "按产品编码、版本号或名称检索本环境可见的就绪版本。按创建时间和编号降序，末页省略 nextCursor。",
+				QueryParameters: versionListQueryParams(true),
 			},
 			"GET " + versionFilesPath: {
 				Description: "仅列本环境可见的已就绪版本登记的齐套文件。按相对路径去重、升序翻页，只返回元数据。",
@@ -203,32 +195,11 @@ func actorSubjectType(r *http.Request) string {
 	return "user"
 }
 
-func parseLimitParam(r *http.Request, def int) int {
-	raw := strings.TrimSpace(r.URL.Query().Get("limit"))
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return def
-	}
-	if n > 200 {
-		return 200
-	}
-	return n
-}
-
 func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, ok := s.ActorAuth(w, r); !ok {
-		return
+	if actor, ok := s.ActorAuth(w, r); ok {
+		s.writeVersionPage(w, r, actor, false)
 	}
-	items, err := s.ListVersions(r.Context(), r.URL.Query().Get("product"), parseLimitParam(r, 50))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, ProductVersionList{Items: items, Total: len(items)})
 }
 
 // Keep internal defaults for validation and comparison. Import receipts and
@@ -337,17 +308,9 @@ func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Reques
 
 func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
+	if actor, ok := s.ProjectAuth(w, r, perm.LevelRead); ok {
+		s.writeVersionPage(w, r, actor, false)
 	}
-	envID := r.PathValue("environment")
-	items, err := s.listEnvVersions(r.Context(), actor.ID, envID, r.URL.Query().Get("product"), parseLimitParam(r, 50))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, ProductVersionList{Items: items, Total: len(items)})
 }
 
 func (s *Service) handleGetEnvVersionScripts(w http.ResponseWriter, r *http.Request) {

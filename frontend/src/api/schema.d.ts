@@ -2896,6 +2896,7 @@ export interface ProductVersionCandidates {
 
 export interface ProductVersionList {
   items: ProductVersionListItem[];
+  nextCursor?: string;
   total: number;
 }
 

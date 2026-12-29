@@ -57,7 +57,7 @@ function mount(
     client.setQueryData(authKeys.navigation(id), {
       permissions: options.permissions ?? permissions,
     })
-    client.setQueryData(deliveryKeys.envVersions(id), { items: [] })
+    client.setQueryData(deliveryKeys.versionPage(id), { items: [] })
   }
   if (options.stale)
     client.setQueryData(deliveryKeys.versionScripts('a', 'v'), { ...pending, items: [bound] })

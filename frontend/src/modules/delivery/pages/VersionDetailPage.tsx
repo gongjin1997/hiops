@@ -56,9 +56,12 @@ export function VersionDetailPage() {
   const [selectedId, setCompareId] = useState<string | undefined>(undefined)
 
   const ver = useProductVersion(id)
-  const allVersions = useEnvVersions(env)
+  const allVersions = useEnvVersions(env, tab === 'diff')
   const compareId =
-    !allVersions.error && selectedId !== id && allVersions.data?.some((v) => v.id === selectedId)
+    tab === 'diff' &&
+    !allVersions.error &&
+    selectedId !== id &&
+    allVersions.data?.some((v) => v.id === selectedId)
       ? selectedId
       : undefined
   const diff = useVersionDiff(compareId, id)
@@ -229,7 +232,7 @@ export function VersionDetailPage() {
     },
   ]
 
-  const otherVersions = (allVersions.data ?? []).filter((x) => x.id !== pv.id)
+  const otherVersions = allVersions.isSuccess ? allVersions.data.filter((x) => x.id !== pv.id) : []
 
   return (
     <SplitPanel

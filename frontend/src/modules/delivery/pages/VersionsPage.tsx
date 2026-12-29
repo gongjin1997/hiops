@@ -1,19 +1,19 @@
 // 产品版本（页面设计「产品版本」，列表模式）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { Plus } from 'lucide-react'
 import type { ImportRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
-import { useListState, localPage } from '@/lib/list'
+import { useListState, useCursorPager } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
   deliveryKeys,
   importPlatformVersion,
   setVersionDisabled,
-  useEnvVersions,
+  useVersionPage,
   versionSyncKeys,
   type ProductVersionListItem,
 } from '../api'
@@ -86,18 +86,8 @@ function VersionList({
   const list = useListState()
   const [importOpen, setImportOpen] = useState(false)
   const [importSession, setImportSession] = useState(0)
-  const query = useEnvVersions(env)
-
-  const rows = useMemo(() => {
-    const kw = list.q.trim().toLowerCase()
-    return query.data?.filter(
-      (r) =>
-        !kw ||
-        r.version.toLowerCase().includes(kw) ||
-        r.product.toLowerCase().includes(kw) ||
-        (r.name ?? '').toLowerCase().includes(kw),
-    )
-  }, [query.data, list.q])
+  const query = useVersionPage(env, list.q, list.before)
+  const pager = useCursorPager(list, query.data?.nextCursor)
 
   const confirm = useConfirm()
   const toggle = useAction(
@@ -221,7 +211,8 @@ function VersionList({
       <DataTable<ProductVersionListItem>
         id="delivery.versions"
         columns={cols}
-        {...localPage(list, query.isError ? undefined : rows)}
+        data={query.isError ? undefined : query.data?.items}
+        cursor={pager}
         noFoot={!query.isSuccess}
         rowKey={(r) => r.id}
         query={query}

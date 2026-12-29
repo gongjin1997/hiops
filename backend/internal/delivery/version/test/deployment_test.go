@@ -90,14 +90,15 @@ func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 	reader.get(t, n06List("main"), 404, nil)
 	h.API("DELETE", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, nil, 200, nil)
 	reader.get(t, n06List(h.EnvID), 404, nil)
-	// Without an actor there is no deployment evidence.
-	out, err := h.Server.Versions.ListVersions(t.Context(), "sample", 50)
-	if err != nil || len(out) != 4 {
+	// The system list has no environment from which to derive deployment evidence.
+	var list version.ProductVersionList
+	admin.get(t, n06System+"?product=sample", 200, &list)
+	if len(list.Items) != 4 {
 		t.Fatal("metadata lookup failed")
 	}
-	for _, item := range out {
+	for _, item := range list.Items {
 		if item.Deployment != nil {
-			t.Fatal("actorless deployment data")
+			t.Fatal("platform deployment data")
 		}
 	}
 	t.Log("evidence 2/4 vs 1/4 across environments, zero replicas, unknown services and unfinished versions ignored, revoked 404")

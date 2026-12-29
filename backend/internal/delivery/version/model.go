@@ -172,8 +172,9 @@ type VersionDeployment struct {
 }
 
 type ProductVersionList struct {
-	Items []ProductVersionListItem `json:"items" label:"产品版本" required:"true"`
-	Total int                      `json:"total" label:"本次返回条数" required:"true" minimum:"0"`
+	NextCursor string                   `json:"nextCursor,omitempty" label:"下一页游标"`
+	Items      []ProductVersionListItem `json:"items" label:"产品版本" required:"true"`
+	Total      int                      `json:"total" label:"本次返回条数" required:"true" minimum:"0"`
 }
 
 // ProductVersion represents one immutable imported product version record.

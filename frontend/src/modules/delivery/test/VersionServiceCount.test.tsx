@@ -9,7 +9,7 @@ import { envKeys } from '@/lib/env'
 import { Component } from '../routes'
 
 const page = (env: string) => `/console/env/${env}/delivery/versions`
-const list = (env: string) => `GET /api/v1/environments/${env}/product-versions?limit=200`
+const list = (env: string) => `GET /api/v1/environments/${env}/product-versions?limit=20`
 const detail = 'GET /api/v1/system/product-versions/two'
 const read = 'delivery.project:read'
 const item = (id: string, fields: object = {}) => ({
@@ -69,22 +69,45 @@ afterEach(() => {
 })
 
 it('使用列表服务数，过滤和清除不读取详情', async () => {
-  const { requests, router } = mount(() =>
-    result(
-      item('two', { serviceCount: 2 }),
-      item('zero', { serviceCount: 0, services }),
-      item('many', { serviceCount: 1234, services: [], name: '例子' }),
-    ),
+  const found = item('many', { serviceCount: 1234, services: [], name: '例子' })
+  const search = list('a') + '&q=' + encodeURIComponent('例子')
+  const { requests, router } = mount((req) =>
+    req === search
+      ? result(found)
+      : result(
+          item('two', { serviceCount: 2 }),
+          item('zero', { serviceCount: 0, services }),
+          found,
+        ),
   )
   await screen.findByText('two')
   expect([count('two'), count('zero'), count('many')]).toEqual(['2', '0', '1,234'])
   expect(screen.queryByText('引入版本')).toBeNull()
   await act(() => router.navigate(page('a') + '?q=例子'))
+  await screen.findByText('many')
   expect(count('many')).toBe('1,234')
   expect(screen.queryByText('two')).toBeNull()
   await act(() => router.navigate(page('a')))
   expect(count('two')).toBe('2')
-  expect(requests).toEqual([list('a')])
+  expect(requests).toEqual([list('a'), search])
+})
+
+it('按游标读取下一页，换搜索词清除旧游标，跨页检索早期版本', async () => {
+  const first = list('a')
+  const { requests, router } = mount((req) => {
+    if (req === first) return Response.json({ items: [item('head')], total: 1, nextCursor: 'next' })
+    if (req === first + '&cursor=next') return result(item('older'))
+    if (req === first + '&q=build.tail') return result(item('Build.Tail', { serviceCount: 12 }))
+    throw new Error(req)
+  })
+  await screen.findByText('head')
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await screen.findByText('older')
+  expect(router.state.location.search).toContain('before=next')
+  await act(() => router.navigate(page('a') + '?q=build.tail'))
+  await screen.findByText('Build.Tail')
+  expect(count('Build.Tail')).toBe('12')
+  expect(requests).toEqual([first, first + '&cursor=next', first + '&q=build.tail'])
 })
 
 it('只在点击版本后读取该详情，服务行数与列表一致', async () => {
