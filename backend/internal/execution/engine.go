@@ -222,8 +222,12 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		return Run{}, runRejection{errors.New("缺少环境标识 envId")}
 	}
 	if req.Kind == "" {
-		fields := req.graphFields()
+		var fields httpx.FieldErrors
 		fields.Add("kind", "缺少执行类型 kind")
+		dag := req.graphFields()
+		for _, f := range dag.List() {
+			fields.Add(f.Field, f.Message)
+		}
 		return Run{}, runRejection{&fields}
 	}
 	if req.ActorType == "" {
