@@ -1,28 +1,9 @@
 // 主机详情（页面设计「主机资产」，对象详情模式）：左栏是这台主机的摘要、操作和分区导航，右栏是所选分区。
-import { ChevronDown, Pencil } from 'lucide-react'
-import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
-import {
-  ActionMenu,
-  Button,
-  CopyText,
-  ErrorState,
-  Loading,
-  NotFound,
-  Notice,
-  ObjectGone,
-  ObjectSummary,
-  Panel,
-  PaneSection,
-  SectionNav,
-  SplitPanel,
-  Status,
-} from '@/kit'
-import { envHref, useRequiredEnvId } from '@/lib/env'
-import { usePageCrumbs } from '@/lib/page/meta'
-import { enc } from '@/lib/request/client'
-import { isApiError } from '@/lib/request/errors'
+import { NotFound } from '@/kit'
+import { useRequiredEnvId } from '@/lib/env'
 import { useParams } from '@/lib/router'
+import { AssetDetail } from '../sections/AssetDetail'
 import { useHost, useTopology } from '../api'
 import { History } from '../hosts/detail/History'
 import { Overview } from '../hosts/detail/Overview'
@@ -51,105 +32,31 @@ function HostDetail({ env, id, current }: { env: string; id: string; current: Se
   const topology = useTopology(env)
   const actions = useHostActions(env)
   const host = query.data
-  const base = envHref(env, `assets/hosts/${enc(id)}`)
-
-  usePageCrumbs([
-    host && { label: host.hostName, to: `${base}/overview` },
-    { label: D.tabs[current] },
-  ])
   const level = topology.data?.find((n) => n.id === host?.topologyNodeId)?.level
-
-  if (query.isLoading)
-    return (
-      <Panel padding="none">
-        <PaneSection>
-          <Loading />
-        </PaneSection>
-      </Panel>
-    )
-  // 重读时网络或服务端出错，已经读到的内容和没提交的表单都留着
-  const failed = query.error
-  const keep = !!host && isApiError(failed) && (failed.status === 0 || failed.status >= 500)
-  if (isApiError(failed) && failed.status === 404)
-    return <ObjectGone what={D.what} listLabel={D.list} listTo={envHref(env, 'assets/hosts')} />
-  if (failed && !keep)
-    return (
-      <Panel padding="none">
-        <ErrorState error={failed} onRetry={() => void query.refetch()} />
-      </Panel>
-    )
-  if (!host) return null
-
-  const [first, ...more] = actions.of(host)
-
   return (
-    <SplitPanel
-      side={
-        <>
-          <ObjectSummary
-            kind="host"
-            name={host.hostName}
-            meta={<CopyText value={host.address} />}
-            facts={[
-              {
-                label: D.overview.lifecycle,
-                value: <Status domain="hostLifecycle" value={host.lifecycleStatus} />,
-              },
-              { label: msg.assets.hosts.cols.access, value: <AgentState host={host} /> },
-              ...(host.activeUse ? [{ label: D.usage.user, value: host.activeUse.userName }] : []),
-            ]}
-            actions={
-              first && (
-                <>
-                  <Button size="sm" variant="outline" onClick={first.onClick}>
-                    {first.key === 'edit' && <Pencil aria-hidden />}
-                    {first.label}
-                  </Button>
-                  {more.length > 0 && (
-                    <ActionMenu align="start" items={more}>
-                      <Button size="sm" variant="outline">
-                        {msg.common.more}
-                        <ChevronDown aria-hidden />
-                      </Button>
-                    </ActionMenu>
-                  )}
-                </>
-              )
-            }
-          />
-          <SectionNav
-            label={host.hostName}
-            active={current}
-            groups={[
-              { items: SECTIONS.map((k) => ({ key: k, label: D.tabs[k], to: `${base}/${k}` })) },
-            ]}
-          />
-        </>
-      }
+    <AssetDetail
+      kind="host"
+      env={env}
+      query={query}
+      item={host}
+      current={current}
+      sections={SECTIONS}
+      labels={D.tabs}
+      actions={host && actions.of(host)}
     >
-      {failed && (
-        <div className="shrink-0 px-5 pt-5 max-md:px-4">
-          <Notice
-            type="error"
-            action={
-              <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
-                {msg.common.retry}
-              </Button>
-            }
-          >
-            {D.readError}
-          </Notice>
-        </div>
+      {host && (
+        <>
+          {current === 'overview' && (
+            <Overview env={env} host={host} nodeKind={level ? nodeKinds[level] : 'module'} />
+          )}
+          {current === 'services' && <Services env={env} host={host} />}
+          {current === 'processes' && <Processes env={env} host={host} />}
+          {current === 'runs' && <Runs env={env} host={host} />}
+          {current === 'usage' && <Usage env={env} host={host} />}
+          {current === 'history' && <History env={env} id={host.id} />}
+          {actions.dialog}
+        </>
       )}
-      {current === 'overview' && (
-        <Overview env={env} host={host} nodeKind={level ? nodeKinds[level] : 'module'} />
-      )}
-      {current === 'services' && <Services env={env} host={host} />}
-      {current === 'processes' && <Processes env={env} host={host} />}
-      {current === 'runs' && <Runs env={env} host={host} />}
-      {current === 'usage' && <Usage env={env} host={host} />}
-      {current === 'history' && <History env={env} id={host.id} />}
-      {actions.dialog}
-    </SplitPanel>
+    </AssetDetail>
   )
 }

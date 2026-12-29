@@ -1,9 +1,10 @@
 // 节点详情（页面设计「执行节点」）：概览、Agent 维护、本地服务、节点间连通
 import { describe, expect, it } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { msg } from '@/i18n'
 import { accepted, list, mountEnv, refuse } from '@/testing/env'
 import { fieldEl } from '@/testing/field'
+import { assetKeys } from '../../api'
 import { Component } from '../../routes'
 
 const N = msg.assets.nodes
@@ -78,6 +79,46 @@ describe('概览', () => {
     expect(await main().findByText(D.filesStale)).toBeTruthy()
     expect(main().getByText('1.0.0')).toBeTruthy()
     expect(screen.queryByText(D.host)).toBeNull()
+  })
+
+  it.each([403, 404])('重新读取返回 %d 时收起上一份节点和写操作', async (status) => {
+    let failed = false
+    const { client } = await mount('src', ADMIN, {
+      '/nodes': () => (failed ? refuse(status, '节点无法访问') : list(nodes)),
+      '/nodes/src/runtime': { version: '1.0.0' },
+    })
+    expect(await screen.findByRole('button', { name: N.agents.rotate })).toBeTruthy()
+    failed = true
+    await act(() =>
+      client.refetchQueries({ queryKey: [...assetKeys.nodes('lab'), 'src'], exact: true }),
+    )
+    await waitFor(() => expect(screen.queryByText('源节点')).toBeNull())
+    expect(screen.queryByRole('button', { name: N.agents.rotate })).toBeNull()
+    if (status === 404)
+      expect(screen.getByRole('button', { name: new RegExp(D.list) })).toBeTruthy()
+    else expect(screen.getByText('节点无法访问')).toBeTruthy()
+  })
+
+  it('刷新失败时说明读到的是上次内容，重试后显示最新节点', async () => {
+    let state = 'ready'
+    const { client } = await mount('src', READ, {
+      '/nodes': () =>
+        state === 'error'
+          ? refuse(503)
+          : list([node('src', state === 'ready' ? '源节点' : '新节点')]),
+      '/nodes/src/runtime': { version: '1.0.0' },
+    })
+    expect(await screen.findByText('源节点')).toBeTruthy()
+    state = 'error'
+    await act(() =>
+      client.refetchQueries({ queryKey: [...assetKeys.nodes('lab'), 'src'], exact: true }),
+    )
+    expect(await screen.findByText(msg.common.staleRows)).toBeTruthy()
+    expect(screen.getByText('源节点')).toBeTruthy()
+    state = 'fresh'
+    fireEvent.click(screen.getByRole('button', { name: msg.common.retry }))
+    expect(await screen.findByText('新节点')).toBeTruthy()
+    expect(screen.queryByText(msg.common.staleRows)).toBeNull()
   })
 
   it('停用、离线、不存在和写错的分区各有说明', async () => {

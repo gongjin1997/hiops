@@ -177,7 +177,6 @@ export const assets = {
     },
     what: '主机',
     list: '主机列表',
-    readError: '刷新失败，下面是上次读到的内容。',
     overview: {
       os: '系统',
       cpu: 'CPU',
