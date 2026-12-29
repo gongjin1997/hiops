@@ -79,25 +79,10 @@ type ComponentExpansion struct {
 }
 
 func init() {
-	// Reflect the graph once: list, detail, archive and expansion all refer
-	// to the same TemplateStep and ComponentOrigin in generated clients.
-	schemas := map[string]any{}
-	openapi.ReflectSchema(struct {
-		List      ComponentList
-		Input     ComponentInput
-		Update    ComponentUpdate
-		Archive   ComponentArchive
-		Expansion ComponentExpansion
-		Version   ComponentVersion
-	}{}, schemas)
-	openapi.RegisterFragment(openapi.Fragment{Name: "deploy_components", Schemas: schemas, Operations: map[string]openapi.OperationOverride{
-		"POST " + componentBase:                  {SuccessStatus: "201", RequestSchema: "ComponentInput", ResponseSchema: "ComponentRecord"},
-		"POST " + componentBase + "/import":      {SuccessStatus: "201", RequestSchema: "ComponentArchive", ResponseSchema: "ComponentRecord"},
-		"GET " + componentBase + "/{id}":         {ResponseSchema: "ComponentRecord"},
-		"GET " + componentBase + "/{id}/export":  {ResponseSchema: "ComponentArchive"},
-		"PUT " + componentBase + "/{id}":         {RequestSchema: "ComponentUpdate", ResponseSchema: "ComponentRecord"},
-		"POST " + componentBase + "/{id}/expand": {RequestSchema: "ComponentVersion", ResponseSchema: "ComponentExpansion"},
-		"GET " + componentBase: {ResponseSchema: "ComponentList", QueryParameters: []map[string]any{
+	openapi.RegisterFragment(openapi.Fragment{Name: "deploy_components", Operations: map[string]openapi.OperationOverride{
+		"POST " + componentBase:             {SuccessStatus: "201"},
+		"POST " + componentBase + "/import": {SuccessStatus: "201"},
+		"GET " + componentBase: {QueryParameters: []map[string]any{
 			{"name": "q", "in": "query", "description": "组件名称或编码", "schema": map[string]any{"type": "string"}},
 			{"name": "usableOnly", "in": "query", "description": "只列没有停用的组件", "schema": map[string]any{"type": "boolean"}},
 			{"name": "page", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "default": 1}},

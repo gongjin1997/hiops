@@ -26,11 +26,10 @@ func init() {
 		"GET " + runGroupBase: {QueryParameters: []map[string]any{
 			{"name": "version", "in": "query", "description": "运行组版本，省略时读当前版本", "schema": map[string]any{"type": "string", "maxLength": 64}},
 		}},
-		"PUT " + runGroupBase: {RequestSchema: "DeployRunGroupUpdateRequest"},
 		"DELETE " + runGroupBase: {QueryParameters: []map[string]any{
 			{"name": "revision", "in": "query", "description": "指定时拒绝删除已变更的运行组", "schema": map[string]any{"type": "string"}},
 		}},
-		"POST " + runGroupBase + "/versions": {RequestSchema: "DeployRunGroupVersionCreateRequest", SuccessStatus: "201"},
+		"POST " + runGroupBase + "/versions": {SuccessStatus: "201"},
 	}})
 }
 
