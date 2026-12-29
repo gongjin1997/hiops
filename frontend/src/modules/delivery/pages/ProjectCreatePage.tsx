@@ -147,7 +147,7 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
             <NumberedSteps
               items={(scenario?.steps ?? []).map((stage) => ({
                 key: stage.key,
-                title: stage.stage,
+                title: stage.label,
                 detail:
                   stage.children?.map((item) => item.label).join(msg.common.listSep) ||
                   stage.description,

@@ -1954,7 +1954,7 @@ func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 func decorateProjectMeta(p *Project) {
 	if def, ok := GetScenarioDefinition(p.Scenario); ok {
 		p.ScenarioLabel = def.Label
-		p.StageCount = def.StageCount
+		p.StageCount = len(def.Steps)
 	}
 	p.ReadOnly = p.Status == StatusAccepted || p.Status == StatusAbandoned
 }

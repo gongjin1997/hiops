@@ -98,10 +98,7 @@ function project(options: Partial<DeliveryProject> = {}): DeliveryProject {
     stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
       key,
       label: key,
-      stage: '',
       description: '',
-      dataSource: '',
-      actionHint: '',
       status: 'active',
       gateSatisfied: false,
     })),

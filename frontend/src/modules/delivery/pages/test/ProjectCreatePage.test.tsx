@@ -19,7 +19,7 @@ function mount(empty = false) {
     code,
     label: code,
     requiresVersion: code !== 'rollback',
-    steps: [{ key: 'stage', stage: '流程-' + code, description: '现场确认' }],
+    steps: [{ key: 'stage', label: '流程-' + code, description: '现场确认' }],
   }))
   client.setQueryData(scenarioKey('lab'), { items: empty ? [] : items })
   const version = {

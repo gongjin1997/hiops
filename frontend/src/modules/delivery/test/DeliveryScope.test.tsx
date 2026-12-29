@@ -76,10 +76,7 @@ function mount(
     stepTree: ['scene_confirm', 'prepare'].map((key) => ({
       key,
       label: key,
-      actionHint: '',
       description: '',
-      stage: '',
-      dataSource: '',
       status: 'active',
       gateSatisfied: true,
     })),

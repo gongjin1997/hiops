@@ -3594,7 +3594,6 @@ export interface ScenarioDefinition {
   description: string;
   label: string;
   requiresVersion: boolean;
-  stageCount: number;
   steps: StepTemplate[];
 }
 
@@ -4209,15 +4208,12 @@ export interface StepInputField {
 }
 
 export interface StepNode {
-  actionHint: string;
   children?: StepNode[];
-  dataSource: string;
   description: string;
   gateReason?: string;
   gateSatisfied: boolean;
   key: string;
   label: string;
-  stage: string;
   status: string;
 }
 
@@ -4234,13 +4230,10 @@ export interface StepPolicy {
 }
 
 export interface StepTemplate {
-  actionHint: string;
   children?: StepTemplate[];
-  dataSource: string;
   description: string;
   key: string;
   label: string;
-  stage: string;
 }
 
 export interface StepWaiver {

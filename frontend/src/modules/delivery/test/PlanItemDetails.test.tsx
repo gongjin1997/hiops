@@ -64,10 +64,7 @@ function preview(planItems: DeliveryPlan['items'], permissions = ['delivery.proj
       {
         key: 'precheck',
         label: '升级前检查',
-        stage: '',
         description: '',
-        dataSource: '',
-        actionHint: '',
         status: 'done',
         gateSatisfied: true,
       },

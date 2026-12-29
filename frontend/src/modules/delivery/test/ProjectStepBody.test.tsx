@@ -91,10 +91,7 @@ function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}
     stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify'].map((key) => ({
       key,
       label: key,
-      stage: '',
       description: '',
-      dataSource: '',
-      actionHint: '',
       status: 'active',
       gateSatisfied: true,
     })),
@@ -1225,10 +1222,7 @@ describe('验收步骤报告同版本关联回读', () => {
       stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
         key,
         label: key,
-        stage: '',
         description: '',
-        dataSource: '',
-        actionHint: '',
         status: 'done',
         gateSatisfied: true,
       })),

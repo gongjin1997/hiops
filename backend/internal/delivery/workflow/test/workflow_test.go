@@ -60,6 +60,27 @@ func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, project
 	return waitProjectSettled(t, h, projectID, timeout)
 }
 
+// 场景和工程详情共用步骤标签。进度条需要的阶段数只在工程里返回。
+func TestDeliveryStepContract(t *testing.T) {
+	schemas := app.CollectOpenAPIDocument().Components.Schemas
+	for name, fields := range map[string][]string{
+		"ScenarioDefinition": {"code", "requiresVersion", "label", "description", "steps"},
+		"StepTemplate":       {"key", "label", "description", "children"},
+		"StepNode":           {"key", "label", "description", "children", "status", "gateSatisfied", "gateReason"},
+	} {
+		schema, _ := schemas[name].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		if len(props) != len(fields) {
+			t.Errorf("%s has %d properties, want %v", name, len(props), fields)
+		}
+		for _, field := range fields {
+			if props[field] == nil {
+				t.Errorf("%s missing %q", name, field)
+			}
+		}
+	}
+}
+
 func TestD29ProjectOpenAPI(t *testing.T) {
 	doc := app.CollectOpenAPIDocument()
 	const base = "/environments/{environment}/delivery/projects"

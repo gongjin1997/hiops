@@ -59,7 +59,6 @@ type ScenarioDefinition struct {
 	RequiresVersion bool           `json:"requiresVersion" label:"须选择目标产品版本"`
 	Label           string         `json:"label"`
 	Description     string         `json:"description"`
-	StageCount      int            `json:"stageCount"`
 	Steps           []StepTemplate `json:"steps" required:"true"`
 }
 
@@ -67,10 +66,7 @@ type ScenarioDefinition struct {
 type StepTemplate struct {
 	Key         string         `json:"key"`
 	Label       string         `json:"label"`
-	Stage       string         `json:"stage"`
 	Description string         `json:"description"`
-	DataSource  string         `json:"dataSource"`
-	ActionHint  string         `json:"actionHint"`
 	Children    []StepTemplate `json:"children,omitempty"`
 }
 
@@ -78,10 +74,7 @@ type StepTemplate struct {
 type StepNode struct {
 	Key           string     `json:"key"`
 	Label         string     `json:"label"`
-	Stage         string     `json:"stage"`
 	Description   string     `json:"description"`
-	DataSource    string     `json:"dataSource"`
-	ActionHint    string     `json:"actionHint"`
 	Status        string     `json:"status"`
 	GateSatisfied bool       `json:"gateSatisfied"`
 	GateReason    string     `json:"gateReason,omitempty"`
