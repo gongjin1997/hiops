@@ -306,7 +306,7 @@ func TestMonitorReadFiltersPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	path := "/api/v1/environments/" + h.EnvID
 	for _, suffix := range []string{
-		"/check-runs?limit=201", "/check-runs?limit=bad", "/check-runs?limit=0", "/check-runs?limit=2&limit=1",
+		"/check-runs?limit=%zz", "/check-runs?checkId=%zz&limit=10", "/check-runs?limit=201", "/check-runs?limit=bad", "/check-runs?limit=0", "/check-runs?limit=2&limit=1",
 		"/check-runs?pageSize=30", "/check-runs?checkId=a&checkId=b", "/check-runs?triggerType=other", "/check-runs?triggerType=delivery_start", "/check-runs?triggerType=delivery_test", "/check-runs?triggerRef=%FF",
 		"/checks?scopeId=a&scopeId=b", "/checks?stage=%00", "/checks?scopeType=other",
 		"/telemetry?hours=7&hours=8", "/telemetry?hours=0", "/telemetry?hours=169", "/telemetry?period=1",

@@ -421,8 +421,8 @@ func TestDictionaryHierarchyByNamespacePostgres(t *testing.T) {
 			t.Fatal("children", p)
 		}
 	}
-	identityRequest(t, h, "GET", path+"?namespace=platform&namespace=delivery", nil, admin, 422, nil)
-	for _, q := range []string{"parentId=x", "keyword=books"} {
+	identityRequest(t, h, "GET", path+"?namespace=unknown", nil, admin, 422, nil)
+	for _, q := range []string{"parentId=x", "keyword=books", "namespace=delivery"} {
 		identityRequest(t, h, "GET", path+"?namespace=platform&"+q, nil, admin, 400, nil)
 	}
 	for _, k := range []string{"parentId", "code", "namespace"} {

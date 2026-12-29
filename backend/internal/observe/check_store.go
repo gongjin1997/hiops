@@ -464,7 +464,7 @@ func (s *Service) handleListCheckRuns(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "检查来源无效")
 		return
 	}
-	limit, ok := httpx.ReadLimit(w, r, 50, 200)
+	limit, ok := httpx.ReadLimit(w, q, 50, 200)
 	if !ok {
 		return
 	}

@@ -73,21 +73,11 @@ func parseAuditTime(raw string) (*time.Time, error) {
 }
 
 func parseAuditFilter(w http.ResponseWriter, r *http.Request, project string, actor httpx.Actor) (auditFilter, bool) {
-	limit, ok := httpx.ReadLimit(w, r, 50, 300)
+	page, ok := httpx.ReadCursorParams(w, r, "before", 50, 300, "actor", "actorType", "resourceType", "resourceId", "object", "action", "outcome", "q", "from", "to")
 	if !ok {
 		return auditFilter{}, false
 	}
-	q := r.URL.Query()
-	for field, values := range q {
-		switch field {
-		case "actor", "actorType", "resourceType", "resourceId", "object", "action", "outcome", "q", "limit", "from", "to", "before":
-			if len(values) == 1 {
-				continue
-			}
-		}
-		httpx.Fail(w, 400, "审计筛选参数无效")
-		return auditFilter{}, false
-	}
+	q := page.Values
 	f := auditFilter{
 		Actor:        strings.TrimSpace(q.Get("actor")),
 		ActorType:    strings.TrimSpace(q.Get("actorType")),
@@ -96,8 +86,8 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request, project string, ac
 		Object:       strings.TrimSpace(q.Get("object")),
 		Action:       strings.TrimSpace(q.Get("action")),
 		Outcome:      strings.TrimSpace(q.Get("outcome")),
-		Query:        strings.TrimSpace(q.Get("q")),
-		Limit:        limit,
+		Query:        page.Query,
+		Limit:        page.Limit,
 	}
 	if len(f.Actor) > 256 || len(f.ActorType) > 128 || len(f.Outcome) > 128 || len(f.ResourceType) > 128 || len(f.ResourceID) > 256 ||
 		len(f.Object) > 256 || len(f.Action) > 256 || len(f.Query) > 256 {
@@ -117,7 +107,7 @@ func parseAuditFilter(w http.ResponseWriter, r *http.Request, project string, ac
 		httpx.Fail(w, 400, "开始时间不能晚于结束时间")
 		return auditFilter{}, false
 	}
-	if raw := strings.TrimSpace(q.Get("before")); raw != "" {
+	if raw := page.Cursor; raw != "" {
 		var c auditCursor
 		if len(raw) > 1024 || httpx.DecodeCursor(raw, &c) != nil || !c.valid() {
 			httpx.Fail(w, 400, "审计游标无效")

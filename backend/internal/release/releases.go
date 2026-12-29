@@ -223,20 +223,14 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	for _, key := range []string{"application", "status", "q", "before", "limit"} {
-		if len(q[key]) > 1 {
-			httpx.Fail(w, http.StatusBadRequest, "发布列表查询参数不能重复")
-			return
-		}
-	}
-	limit, ok := httpx.ReadLimit(w, r, 200, 200)
+	params, ok := httpx.ReadCursorParams(w, r, "before", 200, 200, "q", "application", "status")
 	if !ok {
 		return
 	}
+	q := params.Values
 	var before releaseCursor
 	var err error
-	if raw := q.Get("before"); raw != "" {
+	if raw := params.Cursor; raw != "" {
 		before, err = parseReleaseCursor(raw)
 		if err != nil {
 			httpx.ChangeHTTP(w, err)
@@ -260,7 +254,7 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 400, "搜索文本过长")
 		return
 	}
-	page, err := loadReleasePage(r.Context(), s.DB, r.PathValue("environment"), limit, before, status, term, application)
+	page, err := loadReleasePage(r.Context(), s.DB, r.PathValue("environment"), params.Limit, before, status, term, application)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

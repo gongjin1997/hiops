@@ -108,6 +108,9 @@ VALUES ('2025-01-02','test'), ('2025-01-03','test'), ('2025-01-02','test'), ('20
 	get("two", start, 400)
 	get("one", next+"&action=other", 400)
 	get("one", next+"&before=3", 400)
+	for _, q := range []string{"actor=%zz", "resourceId=%ff", "q=%00", "before=+" + url.QueryEscape(first.Next)} {
+		get("one", q, 400)
+	}
 	get("one", next+"!", 400)
 	get("two", next, 400)
 	// The platform list has no environment, but must use the same display order.

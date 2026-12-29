@@ -790,7 +790,7 @@ func TestReleaseListFiltersPostgres(t *testing.T) {
 	if detail.NodeCount != 2 || len(detail.Nodes) != 2 || detail.Nodes[0].ID != "list-t1" || detail.Nodes[1].ID != "list-t2" || detail.Events == nil || detail.ArtifactID != "item" {
 		t.Fatalf("release detail: %+v", detail)
 	}
-	for _, bad := range []string{"?application=a&application=b", "?application=bad%2Fvalue", "?status=failed&status=queued", "?q=x&q=y", "?before=&before=x", "?limit=1&limit=2", "?before=bad", "?limit=201"} {
+	for _, bad := range []string{"?q=%zz", "?q=%ff", "?q=%00", "?state=failed", "?pageSize=2", "?cursor=last", "?application=a&application=b", "?application=bad%2Fvalue", "?status=failed&status=queued", "?q=x&q=y", "?before=&before=x", "?limit=1&limit=2", "?before=bad", "?limit=201"} {
 		identityRequest(t, h, "GET", base+bad, nil, c, 400, nil)
 	}
 }

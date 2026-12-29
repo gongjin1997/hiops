@@ -41,6 +41,11 @@ func ReadPageParams(w http.ResponseWriter, r *http.Request, defaultSize int, fie
 	return PageParams{Page: page, PageSize: size, Query: strings.TrimSpace(q.Get("q")), Values: q}, true
 }
 
+// ReadLimit 使用已验证的查询参数，不再从原始地址重读条件。
+func ReadLimit(w http.ResponseWriter, q url.Values, fallback, maximum int) (int, bool) {
+	return pageValue(w, q, "limit", fallback, maximum)
+}
+
 func pageValue(w http.ResponseWriter, q url.Values, key string, fallback, maximum int) (int, bool) {
 	raw := strings.TrimSpace(q.Get(key))
 	if raw == "" {
@@ -103,7 +108,7 @@ func ReadCursorParams(w http.ResponseWriter, r *http.Request, key string, defaul
 	if !ok {
 		return CursorParams{}, false
 	}
-	limit, ok := pageValue(w, values, "limit", defaultLimit, maxLimit)
+	limit, ok := ReadLimit(w, values, defaultLimit, maxLimit)
 	if !ok {
 		return CursorParams{}, false
 	}

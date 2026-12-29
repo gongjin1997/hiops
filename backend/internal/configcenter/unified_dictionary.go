@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -155,26 +156,16 @@ func (s DictionaryAPI) List(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ns, ok := dictionaryScope(w, r)
+	q, ok := dictionaryScope(w, r, "code", "parentCode", "q", "limit", "page")
 	if !ok {
 		return
 	}
-	limit, ok := httpx.ReadLimit(w, r, 100, 500)
+	ns := q.Get("namespace")
+	limit, ok := httpx.ReadLimit(w, q, 100, 500)
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
 	page := 1
-	for k, v := range q {
-		switch k {
-		case "namespace", "code", "parentCode", "q", "limit", "page":
-			if len(v) == 1 {
-				continue
-			}
-		}
-		httpx.Fail(w, http.StatusBadRequest, "字典筛选参数无效")
-		return
-	}
 	if q.Has("page") {
 		n, err := strconv.Atoi(q.Get("page"))
 		if err != nil || n < 1 || n > 2147483647 {
@@ -435,15 +426,17 @@ func (s DictionaryAPI) Delete(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func dictionaryScope(w http.ResponseWriter, r *http.Request) (string, bool) {
-	q := r.URL.Query()
-	ns := q.Get("namespace")
-	if len(q["namespace"]) != 1 || !validDictionaryNamespace(ns) {
+func dictionaryScope(w http.ResponseWriter, r *http.Request, fields ...string) (url.Values, bool) {
+	q, ok := httpx.ReadSingleQuery(w, r, append([]string{"namespace"}, fields...)...)
+	if !ok {
+		return nil, false
+	}
+	if !validDictionaryNamespace(q.Get("namespace")) {
 		httpx.FailField(w, "namespace", "请选择平台或交付空间")
-		return "", false
+		return nil, false
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	return ns, true
+	return q, true
 }
 
 func (s DictionaryAPI) Export(w http.ResponseWriter, r *http.Request) {
@@ -451,10 +444,11 @@ func (s DictionaryAPI) Export(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ns, ok := dictionaryScope(w, r)
+	q, ok := dictionaryScope(w, r)
 	if !ok {
 		return
 	}
+	ns := q.Get("namespace")
 	ctx := r.Context()
 	rows, err := scope.DB.QueryContext(ctx, "SELECT "+unifiedDictSelectCols+" FROM config_dictionaries WHERE namespace=$1"+dictionaryOrder, ns)
 	if err != nil {
@@ -491,10 +485,11 @@ func (s DictionaryAPI) Import(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	ns, ok := dictionaryScope(w, r)
+	q, ok := dictionaryScope(w, r)
 	if !ok {
 		return
 	}
+	ns := q.Get("namespace")
 	data, err := dictionarybook.Upload(w, r, ns)
 	if err != nil {
 		envapi.Fail(w, err, "字典项不存在")
