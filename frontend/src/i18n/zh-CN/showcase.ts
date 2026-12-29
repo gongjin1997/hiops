@@ -141,6 +141,7 @@ export const showcase = {
     condition: '匹配条件',
     schedule: '时间',
     scenario: '交付场景',
+    arrowKeys: '按方向键切换，选中项跟随焦点。',
     search: '搜索主机名或 IP',
     state: '状态',
     owner: '负责人',

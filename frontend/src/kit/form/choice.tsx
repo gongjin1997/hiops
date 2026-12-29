@@ -1,5 +1,6 @@
 import * as RadioPrimitive from '@radix-ui/react-radio-group'
 import * as React from 'react'
+import { RadioGroupRoot } from '@/components/ui/radio-group'
 import { cn } from '@/lib/utils'
 import type { Topic } from '@/lib/kind'
 import { useDisabled } from '../controls/disabled'
@@ -31,7 +32,7 @@ export function OptionCards({
   const disabled = useDisabled(undefined)
   const base = React.useId()
   return (
-    <RadioPrimitive.Root
+    <RadioGroupRoot
       value={value ?? ''}
       onValueChange={onChange}
       aria-label={label}
@@ -73,6 +74,6 @@ export function OptionCards({
           {o.topic && <TopicIcon topic={o.topic} />}
         </RadioPrimitive.Item>
       ))}
-    </RadioPrimitive.Root>
+    </RadioGroupRoot>
   )
 }

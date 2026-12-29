@@ -35,7 +35,7 @@ afterEach(() => {
 })
 
 describe('组件总览', () => {
-  it('构建产物里非管理员看到无权访问，管理员照常看到', () => {
+  it('构建产物里非管理员看到无权访问，管理员照常看到', async () => {
     vi.stubEnv('DEV', false)
     mount(false)
     expect(screen.getByText(msg.shell.states.forbiddenBlockTitle)).toBeTruthy()
@@ -43,6 +43,7 @@ describe('组件总览', () => {
     cleanup()
     mount(true)
     expect(screen.getByText(T.states.pageGuard)).toBeTruthy()
+    expect(await screen.findByText(T.objects.arrowKeys)).toBeTruthy()
     expect(screen.getByText(msg.shell.states.forbiddenPageTitle)).toBeTruthy()
     expect(screen.getByText(T.intro)).toBeTruthy()
     expect(screen.getByText(msg.common.errors.requestFailed('146c2f8a'))).toBeTruthy()

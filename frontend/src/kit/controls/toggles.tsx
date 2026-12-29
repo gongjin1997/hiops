@@ -1,7 +1,7 @@
 import * as RadioPrimitive from '@radix-ui/react-radio-group'
 import * as React from 'react'
 import { Checkbox as Box } from '@/components/ui/checkbox'
-import { RadioGroupItem } from '@/components/ui/radio-group'
+import { RadioGroupItem, RadioGroupRoot } from '@/components/ui/radio-group'
 import { Switch as BaseSwitch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
 import { DisabledContext, useDisabled } from './disabled'
@@ -130,7 +130,7 @@ export function RadioGroup<V extends string | number | boolean = string>({
   const register = React.useCallback((v: unknown) => known.current.set(String(v), v), [])
   return (
     <RadioRegistry.Provider value={register}>
-      <RadioPrimitive.Root
+      <RadioGroupRoot
         {...rest}
         value={value === undefined || value === null ? '' : String(value)}
         onValueChange={(v) => onChange?.((known.current.get(v) ?? v) as V)}
@@ -145,7 +145,7 @@ export function RadioGroup<V extends string | number | boolean = string>({
           ))}
           {children}
         </DisabledContext.Provider>
-      </RadioPrimitive.Root>
+      </RadioGroupRoot>
     </RadioRegistry.Provider>
   )
 }
@@ -242,7 +242,7 @@ export function Segmented<V extends string | number = string>({
     typeof o === 'object' ? o : { value: o, label: String(o), icon: undefined, disabled: false },
   )
   return (
-    <RadioPrimitive.Root
+    <RadioGroupRoot
       {...rest}
       value={value === undefined ? '' : String(value)}
       disabled={disabled}
@@ -272,7 +272,7 @@ export function Segmented<V extends string | number = string>({
           {o.label}
         </RadioPrimitive.Item>
       ))}
-    </RadioPrimitive.Root>
+    </RadioGroupRoot>
   )
 }
 

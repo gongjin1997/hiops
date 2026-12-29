@@ -102,6 +102,7 @@ export function TopicSamples() {
         <FormSection topic="condition">{O.condition}</FormSection>
         <FormSection topic="schedule">{O.schedule}</FormSection>
       </div>
+      <p className="text-13 text-muted-foreground">{O.arrowKeys}</p>
       <OptionCards
         label={O.scenario}
         value={picked}
