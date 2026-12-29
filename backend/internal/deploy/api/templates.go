@@ -363,43 +363,46 @@ func (s *Service) handleTemplateVersions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	defer tx.Rollback()
-	current, err := readTemplate(ctx, tx, id, "", "")
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
 	counts, err := templateusage.StackCounts(ctx, tx, []string{id})
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	groups, err := groupReferences(ctx, tx, id)
+	groups, err := groupReferences(ctx, tx, id, "")
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT version,revision,description,jsonb_array_length(steps),updated_by,updated_at,source_version_id
- FROM deploy_template_versions WHERE template_id=$1 AND live ORDER BY created_at,seq`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT v.version,v.revision,v.description,jsonb_array_length(v.steps),
+ v.updated_by,v.updated_at,v.source_version_id,v.version=t.current_version`+templateSource+`
+ WHERE t.id=$1 AND v.live ORDER BY v.created_at,v.seq`, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
 	defer rows.Close()
-	out := TemplateVersionList{TemplateID: id, CurrentVersion: current.Version, Revision: current.Revision, Items: []TemplateVersionRow{}}
+	out := TemplateVersionList{TemplateID: id, Items: []TemplateVersionRow{}}
 	for rows.Next() {
 		var v TemplateVersionRow
 		var updated time.Time
-		if err := rows.Scan(&v.Version, &v.Revision, &v.Description, &v.StepCount, &v.UpdatedBy, &updated, &v.SourceVersionID); err != nil {
+		if err := rows.Scan(&v.Version, &v.Revision, &v.Description, &v.StepCount, &v.UpdatedBy, &updated, &v.SourceVersionID, &v.Current); err != nil {
 			httpx.ReadError(w, r, err)
 			return
 		}
-		v.UpdatedAt, v.Current, v.ReadOnly = wireTime(updated), v.Version == current.Version, v.SourceVersionID != ""
+		v.UpdatedAt, v.ReadOnly = wireTime(updated), v.SourceVersionID != ""
+		if v.Current {
+			out.CurrentVersion, out.Revision = v.Version, v.Revision
+		}
 		v.DeployCount = counts[templateusage.Version{TemplateID: id, Version: v.Version}]
 		v.RunGroups = append([]RunGroupReference{}, groups[v.Version]...)
 		out.Items = append(out.Items, v)
 	}
 	if err := rows.Err(); err != nil {
 		httpx.ReadError(w, r, err)
+		return
+	}
+	if out.CurrentVersion == "" {
+		writeFailure(w, r, sql.ErrNoRows)
 		return
 	}
 	httpx.WriteJSON(w, 200, out)
@@ -413,35 +416,42 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
+	q, ok := httpx.ReadSingleQuery(w, r, "revision")
+	if !ok {
+		return
+	}
+	revision := q.Get("revision")
+	if q.Has("revision") && (revision == "" || strings.TrimSpace(revision) != revision) {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "模板修订号不能为空或带首尾空格", map[string]any{"field": "revision"})
+		return
+	}
 	ctx, id, version := r.Context(), r.PathValue("id"), r.PathValue("version")
 	tx := scope.begin(w, r, perm.PermDeployTemplateWrite, nil)
 	if tx == nil {
 		return
 	}
 	defer tx.Rollback()
-	current, err := readTemplate(ctx, tx, id, "", "")
+	var name, savedRevision string
+	var readOnly, current bool
+	err := tx.QueryRowContext(ctx, `SELECT v.name,v.revision,v.source_version_id<>'',v.version=t.current_version`+templateSource+`
+ WHERE t.id=$1 AND v.version=$2 AND v.live`, id, version).Scan(&name, &savedRevision, &readOnly, &current)
 	if err != nil {
 		writeFailure(w, r, err)
 		return
 	}
-	t, err := readTemplate(ctx, tx, id, version, "")
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	if revision := strings.TrimSpace(r.URL.Query().Get("revision")); revision != "" && revision != t.Revision {
+	if revision != "" && revision != savedRevision {
 		writeFailure(w, r, errRevision)
 		return
 	}
-	if t.ReadOnly {
+	if readOnly {
 		writeFailure(w, r, errReadOnly)
 		return
 	}
-	if version == current.Version {
+	if current {
 		httpx.Fail(w, 409, "当前版本不能删除。请先以其他版本为基础另存为新版本")
 		return
 	}
-	groups, err := groupReferences(ctx, tx, id)
+	groups, err := groupReferences(ctx, tx, id, version)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -454,11 +464,11 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 		httpx.Fail(w, 409, "该版本被运行组引用，不能删除："+strings.Join(names, "、"))
 		return
 	}
-	if _, err := (exactWriter{tx}).ExecContext(ctx, `UPDATE deploy_template_versions SET live=false,updated_by=$3,updated_at=now() WHERE template_id=$1 AND revision=$2`, id, t.Revision, scope.actor.ID); err != nil {
+	if _, err := (exactWriter{tx}).ExecContext(ctx, `UPDATE deploy_template_versions SET live=false,updated_by=$3,updated_at=now() WHERE template_id=$1 AND revision=$2`, id, savedRevision, scope.actor.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if scope.commit(w, r, tx, "deploy.template.version.delete", id, map[string]any{"name": t.Name, "version": version, "revision": t.Revision}) {
+	if scope.commit(w, r, tx, "deploy.template.version.delete", id, map[string]any{"name": name, "version": version, "revision": savedRevision}) {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": true, "version": version})
 	}
 }

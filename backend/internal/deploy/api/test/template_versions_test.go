@@ -645,6 +645,10 @@ func TestTemplateVersionDeletePostgres(t *testing.T) {
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "钉住二", "members": []stepMap{{"key": "a", "templateId": one.ID, "templateVersion": "two"}}}, 201, &group, nil)
 
 	before := versionState(t, h)
+	configHTTP(t, h, "GET", base+"/templates/missing/versions", nil, 404, nil, nil)
+	for _, q := range []string{"revision=" + one.Revision + "&revision=" + two.Revision, "revision=", "revision=%20", "revision=%zz", "revision=%00", "version=two"} {
+		configHTTP(t, h, "DELETE", path+"/versions/one?"+q, nil, 400, nil, nil)
+	}
 	configHTTP(t, h, "DELETE", path+"/versions/three", nil, 409, nil, nil)
 	raw := configHTTP(t, h, "DELETE", path+"/versions/two", nil, 409, nil, nil)
 	if !bytes.Contains(raw, []byte("钉住二")) {

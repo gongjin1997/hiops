@@ -126,11 +126,11 @@ type RunGroupReference struct {
 
 // groupReferences lists, for each version of a template, the run group
 // versions that use it. Every saved run group version can still be started.
-func groupReferences(ctx context.Context, q reader, id string) (map[string][]RunGroupReference, error) {
+func groupReferences(ctx context.Context, q reader, id, version string) (map[string][]RunGroupReference, error) {
 	rows, err := q.QueryContext(ctx, `SELECT m->>'templateVersion',g.id,g.name,gv.version
  FROM deploy_run_groups g JOIN deploy_run_group_versions gv ON gv.group_id=g.id CROSS JOIN LATERAL jsonb_array_elements(gv.members) m
- WHERE g.deleted_at IS NULL AND m->>'templateId'=$1
- GROUP BY 1,g.id,gv.version,gv.seq ORDER BY g.seq,gv.seq`, id)
+ WHERE g.deleted_at IS NULL AND m->>'templateId'=$1 AND ($2='' OR m->>'templateVersion'=$2)
+ GROUP BY 1,g.id,gv.version,gv.seq ORDER BY g.seq,gv.seq`, id, version)
 	if err != nil {
 		return nil, err
 	}
