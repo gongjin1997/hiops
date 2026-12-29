@@ -120,6 +120,42 @@ describe('动态分组', () => {
     ])
   })
 
+  it('条件改变立即清空旧命中，等待预览时只显示当前条件的结果', async () => {
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    let calls = 0
+    at(WRITE, {
+      'POST /cmdb/dynamic-groups/preview': async () => {
+        if (++calls === 1) return list(hosts.filter((h) => h.id === 'free'))
+        await pending
+        return list(hosts.filter((h) => h.id === 'one'))
+      },
+    })
+    await row('核心库')
+    fireEvent.click(screen.getByRole('button', { name: G.add }))
+    const form = await dialog(G.add)
+    const change = (value: string) =>
+      fireEvent.change(form.getByRole('textbox', { name: G.pattern }), { target: { value } })
+    change('free')
+    expect(await form.findByText('host-free')).toBeTruthy()
+    try {
+      change('o')
+      // Form.useWatch 合并到下一轮通知。名单要在下一次网络请求前消失。
+      await waitFor(() => expect(form.queryByText('host-free')).toBeNull())
+      expect(calls).toBe(1)
+      expect(form.queryByText(G.matched(1))).toBeNull()
+      change('one')
+      await waitFor(() => expect(calls).toBe(2))
+      expect(form.queryByText('host-free')).toBeNull()
+    } finally {
+      finish()
+    }
+    expect(await form.findByText('host-one')).toBeTruthy()
+    expect(calls).toBe(2)
+  })
+
   it('换字段以后原来的值清掉，有固定取值的从列表里选', async () => {
     at(WRITE, { 'POST /cmdb/dynamic-groups/preview': list([]) })
     fireEvent.click((await row('核心库')).getByRole('button', { name: msg.common.edit }))

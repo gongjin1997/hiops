@@ -1,5 +1,5 @@
 // 进程、动态分组、资产模型（backend/internal/cmdb/definition）。动态分组的列表在 lib/query/hosts。
-import { useQuery } from '@tanstack/react-query'
+import { skipToken, useQuery } from '@tanstack/react-query'
 import type {
   CMDBDynamicGroupInput,
   CMDBGroupMembers,
@@ -51,18 +51,20 @@ export const deleteDynamicGroup = (env: string, id: string) =>
 /** 还没保存的条件命中哪些主机。由服务端算，和保存以后的结果是同一套规则。 */
 export const useGroupPreview = (env: string, conditions: GroupCondition[] | null) =>
   useQuery({
-    enabled: !!conditions,
     queryKey: [...assetKeys.all(env), 'group-preview', conditions],
-    queryFn: async ({ signal }) =>
-      (
-        await api.post<CMDBGroupMembers>(
-          envApi(env, '/cmdb/dynamic-groups/preview'),
-          { conditions: conditions ?? [] } satisfies CMDBDynamicGroupPreviewRequest,
-          { signal },
-        )
-      ).items,
+    queryFn:
+      conditions === null
+        ? skipToken
+        : async ({ signal }) =>
+            (
+              await api.post<CMDBGroupMembers>(
+                envApi(env, '/cmdb/dynamic-groups/preview'),
+                { conditions } satisfies CMDBDynamicGroupPreviewRequest,
+                { signal },
+              )
+            ).items,
     retry: false,
-    placeholderData: (previous) => previous,
+    gcTime: 0,
   })
 
 export type AssetModel = CMDBModel

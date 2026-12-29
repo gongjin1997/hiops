@@ -1,5 +1,5 @@
 // 动态分组的编辑：几个条件同时满足，旁边随时看到现在会圈定哪些主机。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import {
@@ -192,21 +192,17 @@ function ConditionRow({
   )
 }
 
-/** 停下输入再查，不逐字请求。 */
-function useSettled<T>(value: T, ms = 300): T {
-  const text = JSON.stringify(value)
-  const [settled, setSettled] = useState(text)
-  useEffect(() => {
-    const timer = setTimeout(() => setSettled(text), ms)
-    return () => clearTimeout(timer)
-  }, [text, ms])
-  return useMemo(() => JSON.parse(settled) as T, [settled])
-}
-
 function Preview({ env, conditions }: { env: string; conditions: GroupCondition[] }) {
-  const ready = conditions.every(conditionReady)
-  const settled = useSettled(ready ? conditions.map(cleanCondition) : null)
-  const preview = useGroupPreview(env, settled)
+  // 输入时先撤下上一组命中结果，条件不再变化后再查询。
+  const valid = conditions.every(conditionReady) ? conditions.map(cleanCondition) : null
+  const key = JSON.stringify(valid)
+  const [settled, setSettled] = useState(key)
+  useEffect(() => {
+    if (key === settled) return
+    const timer = window.setTimeout(() => setSettled(key), 300)
+    return () => window.clearTimeout(timer)
+  }, [key, settled])
+  const preview = useGroupPreview(env, settled === key ? valid : null)
   const items = preview.data ?? []
   return (
     <section
@@ -216,9 +212,9 @@ function Preview({ env, conditions }: { env: string; conditions: GroupCondition[
     >
       <div className="flex items-baseline gap-2">
         <h4 className="text-15 font-semibold">{G.preview}</h4>
-        {ready && preview.data && <Hint>{G.matched(items.length)}</Hint>}
+        {preview.data && <Hint>{G.matched(items.length)}</Hint>}
       </div>
-      {!ready ? (
+      {!valid ? (
         <Hint>{G.previewWait}</Hint>
       ) : preview.error ? (
         <Notice type="error">{errorContent(preview.error)}</Notice>
