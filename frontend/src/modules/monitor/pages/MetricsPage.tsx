@@ -14,7 +14,7 @@ import { labelOf } from '@/lib/status'
 import { useCheckMetrics, useTelemetry } from '../api'
 import type { TelemetryRoute, VersionDistributionItem } from '@/api/schema'
 import { CheckMetrics } from './CheckMetrics'
-import { checkSeries, hourly, jobRates, jobTrend } from '../series'
+import { checkSeries, hourly, jobRate, jobTrend } from '../series'
 import { formatMetricRoute } from '@/lib/format/routeName'
 import s from '../monitor.module.css'
 import {
@@ -80,7 +80,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
   const overview = useExecutionOverview(env, canObserve, scope)
   const ov = canObserve && !overview.error ? overview.data : undefined
   const all = executionTrend(ov?.days)
-  const jobs = jobTrend(all.days)
+  const jobs = useMemo(() => jobTrend(all.days), [all.days])
   const rates = daily === 'jobs' && !!jobs
   const trend = rates ? jobs : all
   const failed = failedTile(env, jobs ?? all, canRead)
@@ -451,7 +451,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                 <TimeSeries
                   x={trend.days.map((d) => d.day)}
                   series={[
-                    ...(rates ? [{ name: T.jobsPercent, data: jobRates(trend.days) }] : []),
+                    ...(rates ? [{ name: T.jobsPercent, data: trend.days.map(jobRate) }] : []),
                     { name: K.chartTotal, data: trend.days.map((d) => d.total) },
                     { name: K.chartDone, data: trend.days.map((d) => d.done ?? null) },
                     { name: K.chartFailed, data: trend.days.map((d) => d.failed ?? null) },

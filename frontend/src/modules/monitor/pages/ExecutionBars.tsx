@@ -9,7 +9,7 @@ import { FONT, useColors } from '@/lib/palette'
 import { Link } from '@/lib/router'
 import { dayLink, type OverviewDay } from '@/lib/executions/overview'
 import { msg } from '@/i18n'
-import { jobRates } from '../series'
+import { jobRate, jobBar } from '../series'
 import T from '../incidentMessages.json'
 import s from '../monitor.module.css'
 
@@ -23,7 +23,7 @@ const others = (d: OverviewDay) => Math.max(0, d.total - (d.done ?? 0) - (d.fail
 const tip = (d: OverviewDay, rates: boolean) =>
   [
     d.day,
-    rates && `${T.jobsPercent} ${jobRates([d])[0] ?? msg.common.empty}`,
+    rates && `${T.jobsPercent} ${jobRate(d) ?? msg.common.empty}`,
     `${K.chartTotal} ${formatNumber(d.total)}`,
     `${K.chartFailed} ${formatNumber(d.failed)}`,
     `${K.chartDone} ${formatNumber(d.done)}`,
@@ -91,7 +91,7 @@ export default function ExecutionBars({
         splitLine: { lineStyle: { color: color('border') } },
       },
       series: (rates
-        ? [{ name: T.jobsPercent, hue: 'chart-1', data: jobRates(days) }]
+        ? [{ name: T.jobsPercent, hue: 'chart-1', data: days.map(jobBar), label: axisLabel }]
         : [
             { name: K.chartFailed, hue: 'destructive', data: days.map((d) => d.failed ?? null) },
             { name: K.chartDone, hue: 'success-dot', data: days.map((d) => d.done ?? null) },

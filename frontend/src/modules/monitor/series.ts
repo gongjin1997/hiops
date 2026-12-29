@@ -31,8 +31,14 @@ export function jobTrend(days: JobDay[]) {
   if (jobs.length) return executionTrend(jobs)
 }
 
-export function jobRates(days: OverviewDay[]) {
-  return days.map(({ total, done }) => (total ? Math.round((done * 10000) / total) / 100 : null))
+export function jobRate({ total, done }: OverviewDay) {
+  return total ? Math.round((done * 10000) / total) / 100 : null
+}
+
+// 零高度的柱子不画出来，只在有作业的那一天标出 0%。
+export function jobBar(day: OverviewDay) {
+  const value = jobRate(day)
+  return value === 0 ? { value, label: { show: true, position: 'top', formatter: '{c}%' } } : value
 }
 
 // 夏令时回拨会产生相同的现场时刻。只为这些标签标明偏移。
