@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/keyring"
 	"hiops/internal/recordformat"
+	"hiops/internal/store"
 )
 
 // StackDefault is a read-only projection for stack admission. A NULL
@@ -30,18 +31,7 @@ func ReadStackDefaults(ctx context.Context, tx *sql.Tx, app string, keys []strin
  FROM delivery_parameters
  WHERE parameter_type='global' AND appid=$1 AND translate(key_name,'.-','__') COLLATE "C"=ANY($2::text[])
  ORDER BY translate(key_name,'.-','__') COLLATE "C",key_name COLLATE "C"`
-	rows, err := tx.QueryContext(ctx, query, app, pq.Array(keys), recordformat.ProtectedPattern(), keyring.AESValuePrefix, keyring.SM4ValuePrefix)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []StackDefault
-	for rows.Next() {
-		var item StackDefault
-		if err = rows.Scan(&item.Key, &item.Value); err != nil {
-			return nil, err
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
+	return store.Rows(ctx, tx, func(row *sql.Rows, item *StackDefault) error {
+		return row.Scan(&item.Key, &item.Value)
+	}, query, app, pq.Array(keys), recordformat.ProtectedPattern(), keyring.AESValuePrefix, keyring.SM4ValuePrefix)
 }
