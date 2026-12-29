@@ -274,16 +274,15 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
  FROM delivery_product_versions WHERE id=$1 AND `+readyVersion, versionID).Scan(&pv.ID, &pv.Product, &pv.Version, &upgradeFrom); err != nil {
 		return VersionScriptsView{}, err
 	}
-	pv.Scripts, err = loadVersionScripts(ctx, tx, versionID)
-	if err != nil {
+	batch := versionBatch{versionID: &pv}
+	if err := batch.scripts(ctx, tx); err != nil {
 		return VersionScriptsView{}, err
 	}
 	if len(pv.Scripts) > 0 {
 		if err := json.Unmarshal(upgradeFrom, &pv.UpgradeFrom); err != nil {
 			return VersionScriptsView{}, err
 		}
-		pv.Parameters, err = loadParamDefinitions(ctx, tx, versionID)
-		if err != nil {
+		if err := batch.parameters(ctx, tx); err != nil {
 			return VersionScriptsView{}, err
 		}
 	}

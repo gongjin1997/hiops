@@ -397,28 +397,28 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	return nil
 }
 
+func versionReadError() error {
+	return &GateError{Status: http.StatusInternalServerError, Message: "无法读取交付产品版本，请核对版本内容后重试"}
+}
+
 func (s *Service) loadPlanVersions(ctx context.Context, proj Project, items []PlanItem) (map[string]version.ProductVersion, error) {
-	cache := map[string]version.ProductVersion{}
 	if s.VersionService == nil {
-		return cache, nil
+		return map[string]version.ProductVersion{}, nil
 	}
-	ids := map[string]bool{proj.TargetVersionID: true}
+	var ids []string
+	if proj.TargetVersionID != "" {
+		ids = append(ids, proj.TargetVersionID)
+	}
 	for _, it := range items {
-		if it.Action != ActionSkip && it.Action != ActionCheck {
-			ids[it.ToVersionID] = true
+		if it.Action != ActionSkip && it.Action != ActionCheck && it.ToVersionID != "" {
+			ids = append(ids, it.ToVersionID)
 		}
 	}
-	for id := range ids {
-		if id == "" {
-			continue
-		}
-		pv, err := s.VersionService.GetReadyVersion(ctx, id)
-		if err != nil {
-			return nil, err
-		}
-		cache[id] = pv
+	versions, err := s.VersionService.RequireReadyVersions(ctx, ids...)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, versionReadError()
 	}
-	return cache, nil
+	return versions, err
 }
 
 // ScriptSourceVersions is part of the frozen script input. Uniform groups

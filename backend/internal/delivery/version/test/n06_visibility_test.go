@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -255,4 +257,38 @@ func TestVersionCheckedBeforeExpansionPostgres(t *testing.T) {
 			t.Errorf("response status %d, expected sanitized %d", w.Code, tc.status)
 		}
 	}
+}
+
+func TestReadyVersionsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,position,checks)
+ VALUES('a','platform','api',2,'[]'),('b','platform','worker',1,'[]'),('c','local','api',1,'[]'),('d','busy','broken',1,'{}');
+ UPDATE delivery_product_versions SET disabled_at=now() WHERE id='local'`)
+	ids := []string{"busy", "platform", "local", "platform", "absent", "", "\x00"}
+	got, err := h.Server.Versions.ReadyVersions(t.Context(), ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := got["platform"], got["local"]
+	if len(got) != 2 || len(a.Services) != 2 || a.Services[0].Name != "worker" || a.Services[1].Name != "api" || b.DisabledAt == nil || len(b.Services) != 1 || b.Services[0].Name != "api" {
+		t.Fatal("versions not isolated or services out of order")
+	}
+	if _, err := h.Server.Versions.RequireReadyVersions(t.Context(), "platform", "busy"); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("incomplete version set: %v", err)
+	}
+}
+
+func TestVersionManifestShapePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	admin := versionClient{h: h}
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name,checks)
+ VALUES('svc','platform','api','{}');
+ UPDATE delivery_product_versions SET connections='{}' WHERE id='local'`)
+	for _, id := range []string{"platform", "local"} {
+		admin.get(t, n06Detail(id), 500, nil)
+		admin.get(t, n06Diff("other", id), 500, nil)
+	}
+	admin.get(t, n06Detail("other"), 200, nil)
 }

@@ -481,166 +481,6 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	return imported, nil
 }
 
-// GetVersion loads an immutable version for internal import and execution
-// callers. User-facing lookups go through readVersions, which hides unfinished imports.
-func (s *Service) GetVersion(ctx context.Context, versionID string) (ProductVersion, error) {
-	if !validVersionID(versionID) {
-		return ProductVersion{}, sql.ErrNoRows
-	}
-	return loadVersion(ctx, s.DB, versionID)
-}
-
-type versionQueryer interface {
-	QueryRowContext(context.Context, string, ...any) *sql.Row
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func loadParamDefinitions(ctx context.Context, db versionQueryer, versionID string) ([]ParamDefinition, error) {
-	var params []ParamDefinition
-	pRows, err := db.QueryContext(ctx, `SELECT param_key, scope, service_name, param_type, required, default_value, sensitive, description
-FROM delivery_version_params WHERE version_id=$1 ORDER BY scope, service_name, param_key`, versionID)
-	if err != nil {
-		return nil, err
-	}
-	for pRows.Next() {
-		var p ParamDefinition
-		if err := pRows.Scan(&p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
-			pRows.Close()
-			return nil, err
-		}
-		p.Sensitive = p.IsSensitive()
-		params = append(params, p)
-	}
-	if err := pRows.Close(); err != nil {
-		return nil, err
-	}
-	if err := pRows.Err(); err != nil {
-		return nil, err
-	}
-	return params, nil
-}
-
-func loadVersionScripts(ctx context.Context, db versionQueryer, versionID string) ([]ScriptEntry, error) {
-	scRows, err := db.QueryContext(ctx, `SELECT script_name, service_name, coalesce(action,'install'), script_type, script_path, content, sha256, coalesce(params,'[]'::jsonb)
-FROM delivery_version_scripts WHERE version_id=$1 ORDER BY service_name, script_name`, versionID)
-	if err != nil {
-		return nil, err
-	}
-	defer scRows.Close()
-	var scripts []ScriptEntry
-	for scRows.Next() {
-		var sc ScriptEntry
-		var paramsRaw []byte
-		if err := scRows.Scan(&sc.Name, &sc.Service, &sc.Action, &sc.Type, &sc.Path, &sc.Content, &sc.SHA256, &paramsRaw); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal(paramsRaw, &sc.Params); err != nil {
-			return nil, err
-		}
-		scripts = append(scripts, sc)
-	}
-	return scripts, scRows.Err()
-}
-
-func loadVersion(ctx context.Context, db versionQueryer, versionID string) (ProductVersion, error) {
-	var pv ProductVersion
-	var upRaw, connRaw []byte
-	err := db.QueryRowContext(ctx, `SELECT
- id, product, name, version, description,
- manifest_sha256, upgrade_from, coalesce(connections,'[]'::jsonb), signed_verified, signature_alg, source_dir, created_by, created_at,
- disabled_at, disabled_by
-FROM delivery_product_versions WHERE id=$1`, versionID).Scan(
-		&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.Description,
-		&pv.ManifestSHA256, &upRaw, &connRaw, &pv.SignedVerified, &pv.SignatureAlg, &pv.SourceDir, &pv.CreatedBy, &pv.CreatedAt,
-		&pv.DisabledAt, &pv.DisabledBy,
-	)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	_ = json.Unmarshal(upRaw, &pv.UpgradeFrom)
-	_ = json.Unmarshal(connRaw, &pv.Connections)
-
-	sRows, err := db.QueryContext(ctx, `SELECT
- service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
- artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
- coalesce(connection_name,''), sql_file, sql_rollback_file, sql_version, container_manifest
-FROM delivery_version_services WHERE version_id=$1 ORDER BY position ASC, service_name ASC`, versionID)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	for sRows.Next() {
-		var sv ServiceSpec
-		var depsRaw, tplRaw, artRaw, specRaw, polRaw, chkRaw []byte
-		if err := sRows.Scan(&sv.Name, &sv.App, &sv.Tier, &depsRaw, &sv.DeployMode, &sv.TemplateRef, &tplRaw,
-			&artRaw, &sv.DefaultReplicas, &specRaw, &sv.DeployTimeoutSeconds, &polRaw, &chkRaw,
-			&sv.Connection, &sv.SQLFile, &sv.SQLRollbackFile, &sv.SQLVersion, &sv.ContainerManifest); err != nil {
-			sRows.Close()
-			return ProductVersion{}, err
-		}
-		_ = json.Unmarshal(depsRaw, &sv.DependsOn)
-		sv.TemplateDoc = tplRaw
-		_ = json.Unmarshal(artRaw, &sv.ArtifactRefs)
-		_ = json.Unmarshal(specRaw, &sv.DefaultSpec)
-		_ = json.Unmarshal(polRaw, &sv.FailurePolicy)
-		_ = json.Unmarshal(chkRaw, &sv.Checks)
-		pv.Services = append(pv.Services, sv)
-	}
-	if err := sRows.Close(); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := sRows.Err(); err != nil {
-		return ProductVersion{}, err
-	}
-
-	pv.Parameters, err = loadParamDefinitions(ctx, db, versionID)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-
-	pv.Scripts, err = loadVersionScripts(ctx, db, versionID)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-
-	aRows, err := db.QueryContext(ctx, `SELECT artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
-FROM delivery_version_artifacts WHERE version_id=$1 ORDER BY service_name, artifact_id`, versionID)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	for aRows.Next() {
-		var a ArtifactEntry
-		if err := aRows.Scan(&a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.Pathname, &a.TagInfo, &a.ChecksumSHA256, &a.Size, &a.StorageLocation, &a.Transferred); err != nil {
-			aRows.Close()
-			return ProductVersion{}, err
-		}
-		pv.Artifacts = append(pv.Artifacts, a)
-	}
-	if err := aRows.Close(); err != nil {
-		return ProductVersion{}, err
-	}
-	if err := aRows.Err(); err != nil {
-		return ProductVersion{}, err
-	}
-
-	fRows, err := db.QueryContext(ctx, `SELECT id, version_id, service_name, kind, rel_path, sha256, octet_length(content)
-FROM delivery_version_files WHERE version_id=$1 ORDER BY service_name, kind`, versionID)
-	if err != nil {
-		return ProductVersion{}, err
-	}
-	for fRows.Next() {
-		var vf VersionFile
-		if err := fRows.Scan(&vf.ID, &vf.VersionID, &vf.ServiceName, &vf.Kind, &vf.RelPath, &vf.SHA256, &vf.SizeBytes); err != nil {
-			fRows.Close()
-			return ProductVersion{}, err
-		}
-		pv.Files = append(pv.Files, vf)
-	}
-	if err := fRows.Close(); err != nil {
-		return ProductVersion{}, err
-	}
-	return pv, fRows.Err()
-}
-
 // LoadVersionFileContent reads one immutable file (sql / sql_rollback / container_manifest)
 // from delivery_version_files and re-verifies its SHA-256 integrity (B16 #5).
 func LoadVersionFileContent(ctx context.Context, db *sql.DB, versionID, serviceName, kind string) (relPath, content, digest string, err error) {
@@ -710,13 +550,13 @@ func (s *Service) listEnvVersions(ctx context.Context, actorID, envID, product s
 	return queryVersions(ctx, tx, envID, product, limit, inventory, inventory && runs)
 }
 
-func queryVersions(ctx context.Context, db versionQueryer, envID, product string, limit int, inventory, runs bool) ([]ProductVersionListItem, error) {
+func queryVersions(ctx context.Context, db store.Queryer, envID, product string, limit int, inventory, runs bool) ([]ProductVersionListItem, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
 	product = strings.TrimSpace(product)
 	args := []any{product, limit}
-	// Limit visible versions first. Count the same service rows as loadVersion
+	// Limit visible versions first. Count the same service rows as loadVersions
 	// in this statement's snapshot, without fetching service definitions.
 	query := `WITH page AS (
  SELECT id,product,name,version,description,

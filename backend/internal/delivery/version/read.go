@@ -3,8 +3,16 @@ package version
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 // 产品版本全平台共用，引入完成（ready）后谁都能看。环境权限由各接口自己判断。
@@ -14,38 +22,184 @@ func validVersionID(id string) bool {
 	return id != "" && utf8.ValidString(id) && !strings.ContainsRune(id, 0)
 }
 
-func requireReadyVersion(ctx context.Context, tx *sql.Tx, id string) error {
-	if !validVersionID(id) {
-		return sql.ErrNoRows
-	}
-	var ready bool
-	return tx.QueryRowContext(ctx, `SELECT true FROM delivery_product_versions WHERE id=$1 AND `+readyVersion, id).Scan(&ready)
+func (s *Service) GetReadyVersion(ctx context.Context, id string) (ProductVersion, error) {
+	versions, err := s.RequireReadyVersions(ctx, id)
+	return versions[id], err
 }
 
-// readVersions 在同一个快照里读几个版本，缺一个就整体当作不存在。
-func (s *Service) readVersions(ctx context.Context, ids ...string) ([]ProductVersion, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+// RequireReadyVersions 在展开详情前核对全部编号，详情、对比和执行不能缺少任何版本。
+func (s *Service) RequireReadyVersions(ctx context.Context, ids ...string) (map[string]ProductVersion, error) {
+	return s.readVersions(ctx, ids, true)
+}
+
+// ReadyVersions 用于核对现网台账。只省略缺失或未就绪的版本，读取错误必须中止规划。
+func (s *Service) ReadyVersions(ctx context.Context, ids []string) (map[string]ProductVersion, error) {
+	return s.readVersions(ctx, ids, false)
+}
+
+func (s *Service) readVersions(ctx context.Context, ids []string, required bool) (map[string]ProductVersion, error) {
+	unique := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if validVersionID(id) {
+			unique[id] = true
+		} else if required {
+			return nil, sql.ErrNoRows
+		}
+	}
+	if len(unique) == 0 {
+		return map[string]ProductVersion{}, nil
+	}
+	var result map[string]ProductVersion
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		keys := pq.StringArray(slices.Collect(maps.Keys(unique)))
+		if required {
+			var n int
+			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id=ANY($1) AND `+readyVersion, keys).Scan(&n); err != nil {
+				return err
+			}
+			if n != len(keys) {
+				return sql.ErrNoRows
+			}
+		}
+		versions, err := loadVersions(ctx, tx, keys)
+		result = versions
+		return err
+	})
+	return result, err
+}
+
+// 仅在调用方已经锁定版本或刚完成引入的事务中使用。
+func loadVersion(ctx context.Context, tx *sql.Tx, id string) (ProductVersion, error) {
+	versions, err := loadVersions(ctx, tx, pq.StringArray{id})
+	pv, ok := versions[id]
+	if err == nil && !ok {
+		return ProductVersion{}, sql.ErrNoRows
+	}
+	return pv, err
+}
+
+type jsonField struct{ dest any }
+
+func (f jsonField) Scan(src any) error {
+	raw, ok := src.([]byte)
+	if !ok {
+		return fmt.Errorf("产品版本字段格式错误 %T", src)
+	}
+	return json.Unmarshal(raw, f.dest)
+}
+
+func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray) (map[string]ProductVersion, error) {
+	heads, err := store.Rows(ctx, tx, func(r *sql.Rows, p *ProductVersion) error {
+		return r.Scan(&p.ID, &p.Product, &p.Name, &p.Version, &p.Description, &p.ManifestSHA256,
+			jsonField{&p.UpgradeFrom}, jsonField{&p.Connections}, &p.SignedVerified, &p.SignatureAlg, &p.SourceDir,
+			&p.CreatedBy, &p.CreatedAt, &p.DisabledAt, &p.DisabledBy)
+	}, `SELECT id,product,name,version,description,manifest_sha256,upgrade_from,connections,
+ signed_verified,signature_alg,source_dir,created_by,created_at,disabled_at,disabled_by
+ FROM delivery_product_versions WHERE id=ANY($1) AND `+readyVersion, ids)
 	if err != nil {
 		return nil, err
 	}
-	defer tx.Rollback()
-	result := make([]ProductVersion, len(ids))
-	for i, id := range ids {
-		if err := requireReadyVersion(ctx, tx, id); err != nil {
-			return nil, err
-		}
-		if result[i], err = loadVersion(ctx, tx, id); err != nil {
+	out := make(map[string]ProductVersion, len(heads))
+	if len(heads) == 0 {
+		return out, nil
+	}
+	batch := make(versionBatch, len(heads))
+	for i := range heads {
+		batch[heads[i].ID] = &heads[i]
+	}
+	for _, read := range []func(context.Context, *sql.Tx) error{batch.services, batch.parameters, batch.scripts, batch.artifacts, batch.files} {
+		if err := read(ctx, tx); err != nil {
 			return nil, err
 		}
 	}
-	return result, tx.Commit()
+	for _, p := range heads {
+		out[p.ID] = p
+	}
+	return out, nil
 }
 
-// GetReadyVersion 给交付计划用：只认已经引入完成的版本。
-func (s *Service) GetReadyVersion(ctx context.Context, id string) (ProductVersion, error) {
-	versions, err := s.readVersions(ctx, id)
+// 每张明细表只查一次，且只读本次已确认可见的版本。
+type versionBatch map[string]*ProductVersion
+
+func (b versionBatch) read(ctx context.Context, tx *sql.Tx, query string, scan func(*sql.Rows) error) error {
+	rows, err := tx.QueryContext(ctx, query, pq.StringArray(slices.Collect(maps.Keys(b))))
 	if err != nil {
-		return ProductVersion{}, err
+		return err
 	}
-	return versions[0], nil
+	defer rows.Close()
+	for rows.Next() {
+		if err := scan(rows); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (b versionBatch) services(ctx context.Context, tx *sql.Tx) error {
+	return b.read(ctx, tx, `SELECT version_id,service_name,app,tier,depends_on,deploy_mode,template_ref,template_doc,
+ artifact_refs,default_replicas,default_spec,deploy_timeout_seconds,failure_policy,checks,
+ connection_name,sql_file,sql_rollback_file,sql_version,container_manifest
+ FROM delivery_version_services WHERE version_id=ANY($1) ORDER BY version_id,position,service_name`, func(r *sql.Rows) error {
+		var id string
+		var v ServiceSpec
+		if err := r.Scan(&id, &v.Name, &v.App, &v.Tier, jsonField{&v.DependsOn}, &v.DeployMode, &v.TemplateRef, &v.TemplateDoc,
+			jsonField{&v.ArtifactRefs}, &v.DefaultReplicas, jsonField{&v.DefaultSpec}, &v.DeployTimeoutSeconds,
+			jsonField{&v.FailurePolicy}, jsonField{&v.Checks}, &v.Connection, &v.SQLFile, &v.SQLRollbackFile, &v.SQLVersion, &v.ContainerManifest); err != nil {
+			return err
+		}
+		b[id].Services = append(b[id].Services, v)
+		return nil
+	})
+}
+
+func (b versionBatch) parameters(ctx context.Context, tx *sql.Tx) error {
+	return b.read(ctx, tx, `SELECT version_id,param_key,scope,service_name,param_type,required,default_value,sensitive,description
+ FROM delivery_version_params WHERE version_id=ANY($1) ORDER BY version_id,scope,service_name,param_key`, func(r *sql.Rows) error {
+		var id string
+		var p ParamDefinition
+		if err := r.Scan(&id, &p.Key, &p.Scope, &p.Service, &p.Type, &p.Required, &p.DefaultValue, &p.Sensitive, &p.Description); err != nil {
+			return err
+		}
+		p.Sensitive = p.IsSensitive()
+		b[id].Parameters = append(b[id].Parameters, p)
+		return nil
+	})
+}
+
+func (b versionBatch) scripts(ctx context.Context, tx *sql.Tx) error {
+	return b.read(ctx, tx, `SELECT version_id,script_name,service_name,action,script_type,script_path,content,sha256,params
+ FROM delivery_version_scripts WHERE version_id=ANY($1) ORDER BY version_id,service_name,script_name`, func(r *sql.Rows) error {
+		var id string
+		var s ScriptEntry
+		if err := r.Scan(&id, &s.Name, &s.Service, &s.Action, &s.Type, &s.Path, &s.Content, &s.SHA256, jsonField{&s.Params}); err != nil {
+			return err
+		}
+		b[id].Scripts = append(b[id].Scripts, s)
+		return nil
+	})
+}
+
+func (b versionBatch) artifacts(ctx context.Context, tx *sql.Tx) error {
+	return b.read(ctx, tx, `SELECT version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,pathname,tag_info,sha256,size_bytes,storage_location,transferred
+ FROM delivery_version_artifacts WHERE version_id=ANY($1) ORDER BY version_id,service_name,artifact_id`, func(r *sql.Rows) error {
+		var id string
+		var a ArtifactEntry
+		if err := r.Scan(&id, &a.ID, &a.Type, &a.Name, &a.ServiceName, &a.Version, &a.Path, &a.Pathname, &a.TagInfo, &a.ChecksumSHA256, &a.Size, &a.StorageLocation, &a.Transferred); err != nil {
+			return err
+		}
+		b[id].Artifacts = append(b[id].Artifacts, a)
+		return nil
+	})
+}
+
+func (b versionBatch) files(ctx context.Context, tx *sql.Tx) error {
+	return b.read(ctx, tx, `SELECT id,version_id,service_name,kind,rel_path,sha256,octet_length(content)
+ FROM delivery_version_files WHERE version_id=ANY($1) ORDER BY version_id,service_name,kind`, func(r *sql.Rows) error {
+		var f VersionFile
+		if err := r.Scan(&f.ID, &f.VersionID, &f.ServiceName, &f.Kind, &f.RelPath, &f.SHA256, &f.SizeBytes); err != nil {
+			return err
+		}
+		b[f.VersionID].Files = append(b[f.VersionID].Files, f)
+		return nil
+	})
 }

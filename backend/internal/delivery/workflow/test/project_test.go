@@ -744,6 +744,14 @@ func TestDeliveryPlanSpecDigest(t *testing.T) {
 	}
 }
 
+// A broken live manifest must not silently turn into a generic host service.
+func TestPlanVersionReadFailurePostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	f.plan(t, "/plan")
+	planExec(t, f.h.DB, "UPDATE delivery_version_scripts SET params='{}' WHERE version_id=$1", f.versions[2].ID)
+	f.expectRollback(t, "/actions/replan", nil, 500)
+}
+
 func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h

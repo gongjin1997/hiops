@@ -121,7 +121,7 @@ func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request)
 
 // Version visibility and the page use a single snapshot. Joining from visible
 // distinguishes an empty file list from an inaccessible version. Never call
-// GetVersion here: it loads script bodies and calculates lengths from content.
+// GetReadyVersion here: it loads script bodies and calculates lengths from content.
 //
 // The delivery format allows a single leading slash relative to the manifest.
 // Reject unsafe paths instead of cleaning them into different selectable files.

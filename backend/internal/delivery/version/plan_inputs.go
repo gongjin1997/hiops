@@ -30,11 +30,11 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product); err != nil {
 		return SitePlanVersion{}, err
 	}
-	params, err := loadParamDefinitions(ctx, tx, id)
-	if err != nil {
+	var pv ProductVersion
+	if err := (versionBatch{id: &pv}).parameters(ctx, tx); err != nil {
 		return SitePlanVersion{}, err
 	}
-	plan.Parameters = params
+	plan.Parameters = pv.Parameters
 	return plan, nil
 }
 

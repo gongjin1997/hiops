@@ -285,7 +285,7 @@ func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "必须提供 from 与 to 版本编号", nil)
 		return
 	}
-	versions, err := s.readVersions(r.Context(), fromID, toID)
+	versions, err := s.RequireReadyVersions(r.Context(), fromID, toID)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "指定的产品版本不存在", nil)
 		return
@@ -294,7 +294,7 @@ func (s *Service) handleDiffVersions(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, CompareVersions(versions[0], versions[1]))
+	httpx.WriteJSON(w, http.StatusOK, CompareVersions(versions[fromID], versions[toID]))
 }
 
 func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
@@ -302,7 +302,7 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ActorAuth(w, r); !ok {
 		return
 	}
-	versions, err := s.readVersions(r.Context(), r.PathValue("id"))
+	pv, err := s.GetReadyVersion(r.Context(), r.PathValue("id"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
 		return
@@ -311,7 +311,7 @@ func (s *Service) handleGetVersion(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, http.StatusOK, publicVersion(versions[0]))
+	httpx.WriteJSON(w, http.StatusOK, publicVersion(pv))
 }
 
 func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Request) {
