@@ -1844,30 +1844,11 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	return report, nil
 }
 
-// ListEventsAfter loads append-only project events after afterSeq for SSE resume.
-func (s *Service) ListEventsAfter(ctx context.Context, envID, projectID string, afterSeq int64, limit int) ([]ProjectEvent, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT seq, project_id, environment_id, event_type, step_key, status, message, payload, actor_id, created_at
-FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`,
-		envID, projectID, afterSeq, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]ProjectEvent, 0)
-	for rows.Next() {
-		var ev ProjectEvent
-		if err := rows.Scan(&ev.Seq, &ev.ProjectID, &ev.EnvID, &ev.EventType, &ev.StepKey, &ev.Status, &ev.Message, &ev.Payload, &ev.ActorID, &ev.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, ev)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+func (s *Service) projectEvents(ctx context.Context, envID, projectID string, after int64) ([]ProjectEvent, error) {
+	return store.Rows(ctx, s.DB, func(row *sql.Rows, ev *ProjectEvent) error {
+		return row.Scan(&ev.Seq, &ev.ProjectID, &ev.EnvID, &ev.EventType, &ev.StepKey, &ev.Status, &ev.Message, &ev.Payload, &ev.ActorID, &ev.CreatedAt)
+	}, `SELECT seq,project_id,environment_id,event_type,step_key,status,message,payload,actor_id,created_at
+FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, envID, projectID, after)
 }
 
 func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {

@@ -1,6 +1,6 @@
 // 事件流（DESIGN.md「刷新与实时数据」「数据层」）：执行类对象的 …/events。
 // 服务端会定期主动断开，浏览器带 Last-Event-ID 自动重连；页面不可见时断开，回来时带着最后一个事件编号
-// （?lastEventId=）重新打开，不丢、不重。调用方在对象到达终态后调用返回的 close。
+// （?after=）重新打开，不丢、不重。调用方在对象到达终态后调用返回的 close。
 import { apiUrl, type Query } from './client'
 
 export interface StreamEvent {
@@ -35,10 +35,11 @@ export function openStream(path: string, opts: StreamOptions): () => void {
   const connect = () => {
     if (closed || source) return
     const query: Query = { ...opts.query }
-    if (lastId) query.lastEventId = lastId
+    if (lastId) query.after = lastId
     const es = new EventSource(apiUrl(path, query), { withCredentials: false })
     source = es
     const handler = (type: string) => (e: MessageEvent) => {
+      if (source !== es) return
       if (e.lastEventId) lastId = e.lastEventId
       opts.onEvent({ type, id: e.lastEventId, data: parse(String(e.data)) })
     }
@@ -46,13 +47,18 @@ export function openStream(path: string, opts: StreamOptions): () => void {
     for (const name of opts.events ?? []) {
       if (name !== 'message') es.addEventListener(name, handler(name) as EventListener)
     }
-    es.onerror = () => opts.onError?.()
-    es.onopen = () => opts.onOpen?.()
+    es.onerror = () => {
+      if (source === es) opts.onError?.()
+    }
+    es.onopen = () => {
+      if (source === es) opts.onOpen?.()
+    }
   }
 
   const disconnect = () => {
-    source?.close()
+    const prior = source
     source = null
+    prior?.close()
   }
 
   const onVisibility = () => {

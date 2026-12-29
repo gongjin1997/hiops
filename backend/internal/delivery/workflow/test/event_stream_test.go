@@ -22,6 +22,14 @@ func TestDeliveryEventCatchupPostgres(t *testing.T) {
 	h.API("POST", base, map[string]any{"name": "events", "scenario": workflow.ScenarioDialingTest, "product": "sample"}, 201, &p)
 	path := base + "/" + p.ID + "/events"
 	h.HTTP.Client().Timeout = 12 * time.Second
+	for _, query := range []string{"after=-1", "after=bad", "after=1&after=2", "after=9223372036854775808", "lastEventId=1", "after=%xx", "after="} {
+		res := h.DoRaw(http.MethodGet, path+"?once=1&"+query, nil, nil)
+		res.Body.Close()
+		if res.StatusCode != 400 || strings.HasPrefix(res.Header.Get("Content-Type"), "text/event-stream") {
+			t.Errorf("无效续读条件 %q 仍进入订阅，状态 %d", query, res.StatusCode)
+		}
+	}
+
 	var initial int64
 	if err := h.DB.QueryRowContext(t.Context(), "SELECT max(seq) FROM delivery_v2_events WHERE project_id=$1", p.ID).Scan(&initial); err != nil {
 		t.Fatal(err)
@@ -36,10 +44,10 @@ func TestDeliveryEventCatchupPostgres(t *testing.T) {
 		seen, want                int
 	}{
 		{"one page", "draft", "?once=1&after=" + at(0), "", 0, 100},
-		{"terminal page", "accepted", "?once=1&lastEventId=" + at(100), "", 100, 100},
+		{"terminal page", "accepted", "?once=1&after=" + at(100), "", 100, 100},
 		{"accepted", "accepted", "?after=" + at(0), "", 0, 205},
-		{"query precedence", "accepted", "?lastEventId=" + at(5) + "&after=" + at(3), "", 5, 200},
-		{"header precedence", "abandoned", "?lastEventId=" + at(1) + "&after=" + at(4), at(100), 100, 105},
+		{"query", "accepted", "?after=" + at(5), "", 5, 200},
+		{"header precedence", "abandoned", "?after=" + at(4), at(100), 100, 105},
 		{"current", "abandoned", "", at(205), 205, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

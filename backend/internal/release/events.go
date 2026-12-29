@@ -224,18 +224,9 @@ func (s *Service) ReleaseEvents(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, credErr)
 		return
 	}
-	after := int64(0)
-	raw := r.Header.Get("Last-Event-ID")
-	if raw == "" {
-		raw = r.URL.Query().Get("after")
-	}
-	if raw != "" {
-		var e error
-		after, e = strconv.ParseInt(raw, 10, 64)
-		if e != nil || after < 0 {
-			httpx.Fail(w, 400, "事件游标无效")
-			return
-		}
+	after, stream, ok := httpx.ReadEventQuery(w, r, "stream")
+	if !ok {
+		return
 	}
 	project, id := r.PathValue("environment"), r.PathValue("release")
 	batch, latest, e := s.releaseFeed(r.Context(), project, id, cred, after)
@@ -243,7 +234,7 @@ func (s *Service) ReleaseEvents(w http.ResponseWriter, r *http.Request) {
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	if r.URL.Query().Get("stream") != "1" {
+	if !stream {
 		next := after
 		if len(batch) > 0 {
 			next = batch[len(batch)-1].Seq

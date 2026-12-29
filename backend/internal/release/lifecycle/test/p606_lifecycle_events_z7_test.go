@@ -669,7 +669,14 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 		Latest  string `json:"latest"`
 		HasMore bool   `json:"hasMore"`
 	}
-	allResp, allRaw := doJSON(http.MethodGet, "/api/v1/environments/main/releases/"+rel1.ID+"/events?after=0", nil, nil)
+	path := "/api/v1/environments/main/releases/" + rel1.ID + "/events"
+	for _, query := range []string{"after=", "after=-1", "after=1&after=2", "after=%xx", "lastEventId=1", "stream=maybe"} {
+		res, _ := doJSON(http.MethodGet, path+"?"+query, nil, nil)
+		if res.StatusCode != 400 {
+			t.Errorf("错误的发布续读条件 %s 返回 %d", query, res.StatusCode)
+		}
+	}
+	allResp, allRaw := doJSON(http.MethodGet, path+"?after=0", nil, nil)
 	if allResp.StatusCode != http.StatusOK {
 		t.Fatalf("get all events failed: %d %s", allResp.StatusCode, string(allRaw))
 	}

@@ -43,25 +43,41 @@ func NewSSEWriter(w http.ResponseWriter) (*SSEWriter, error) {
 	return &SSEWriter{w: w, flusher: flusher}, nil
 }
 
-// LastEventID returns the Last-Event-ID header (falling back to ?lastEventId= query param).
-func LastEventID(r *http.Request) string {
-	if v := strings.TrimSpace(r.Header.Get("Last-Event-ID")); v != "" {
-		return v
+// ReadEventQuery 在写出事件流响应头前校验续读位置和订阅选项。
+// 浏览器自动重连会沿用原网址，Last-Event-ID 即使是 0 也优先于网址中的 after。
+func ReadEventQuery(w http.ResponseWriter, r *http.Request, option string) (after int64, enabled, ok bool) {
+	q, ok := ReadSingleQuery(w, r, "after", option)
+	if !ok {
+		return 0, false, false
 	}
-	return strings.TrimSpace(r.URL.Query().Get("lastEventId"))
-}
-
-// LastEventSeq parses LastEventID(r) as a non-negative integer sequence cursor (0 if empty).
-func LastEventSeq(r *http.Request) (int64, error) {
-	raw := LastEventID(r)
-	if raw == "" {
-		return 0, nil
+	on, off := "1", "0"
+	if option == "follow" {
+		on, off, enabled = "true", "false", true
 	}
-	seq, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || seq < 0 {
-		return 0, errors.New("Last-Event-ID 参数无效")
+	if q.Has(option) {
+		switch q.Get(option) {
+		case on:
+			enabled = true
+		case off:
+			enabled = false
+		default:
+			FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "事件订阅选项无效", map[string]any{"field": option})
+			return 0, false, false
+		}
 	}
-	return seq, nil
+	ids := r.Header.Values("Last-Event-ID")
+	if len(ids) == 0 {
+		ids = q["after"]
+	}
+	if len(ids) == 0 {
+		return 0, enabled, true
+	}
+	seq, err := strconv.ParseUint(ids[0], 10, 63)
+	if len(ids) != 1 || err != nil {
+		Fail(w, http.StatusBadRequest, "事件游标无效")
+		return 0, false, false
+	}
+	return int64(seq), enabled, true
 }
 
 // SendEvent writes one SSE frame with optional id and event name, JSON-encoding data

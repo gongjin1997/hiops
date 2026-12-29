@@ -307,7 +307,7 @@ func init() {
 			SuccessMediaTypes: []string{"application/json", "text/event-stream"},
 			QueryParameters: []map[string]any{
 				openapi.StringParameter("header", "Last-Event-ID", "事件流续读编号", false),
-				openapi.StringParameter("query", "afterSeq", "事件流续读序号", false),
+				openapi.StringParameter("query", "after", "上次收到的事件编号，Last-Event-ID 优先", false),
 				openapi.StringParameter("query", "follow", "为 false 时读取现有事件后关闭连接", false),
 			},
 		},
