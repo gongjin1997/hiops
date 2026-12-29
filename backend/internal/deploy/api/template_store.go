@@ -96,11 +96,8 @@ func SaveTemplate(ctx context.Context, tx *sql.Tx, actor string, t TemplateRecor
 	}
 	now := time.Now().UTC()
 	createdBy, createdAt := actor, now
-	err = tx.QueryRowContext(ctx, `SELECT created_by,created_at FROM deploy_template_versions WHERE template_id=$1 AND version=$2 AND live`, t.ID, t.Version).Scan(&createdBy, &createdAt)
+	err = tx.QueryRowContext(ctx, `UPDATE deploy_template_versions SET live=false WHERE template_id=$1 AND version=$2 AND live RETURNING created_by,created_at`, t.ID, t.Version).Scan(&createdBy, &createdAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return t, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE deploy_template_versions SET live=false WHERE template_id=$1 AND version=$2 AND live`, t.ID, t.Version); err != nil {
 		return t, err
 	}
 	write := exactWriter{tx}

@@ -105,6 +105,7 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 	}
 	configHTTP(t, h, "PUT", path, stepMap{"expectedRevision": a.Revision, "description": "stale"}, 409, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "two"}, 409, nil, nil)
+	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "three", "baseVersion": "one", "baseRevision": b.Revision, "expectedRevision": b.Revision}, 409, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "three", "baseVersion": "missing"}, 404, nil, nil)
 	configHTTP(t, h, "PUT", path, stepMap{"version": "one"}, 409, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "bad", "steps": []stepMap{{"type": "bogus"}}}, 422, nil, nil)
@@ -169,7 +170,7 @@ func TestTemplateVersionsBindingPostgres(t *testing.T) {
 		t.Fatal("wrong export")
 	}
 	var next versionView
-	configHTTP(t, h, "POST", path+"/versions", stepMap{"baseVersion": "one", "version": "three", "expectedRevision": c.Revision, "description": "copy"}, 201, &next, nil)
+	configHTTP(t, h, "POST", path+"/versions", stepMap{"baseVersion": "one", "baseRevision": a.Revision, "version": "three", "expectedRevision": c.Revision, "description": "copy"}, 201, &next, nil)
 	if next.Description != "copy" || next.Steps[0].Key != "first" {
 		t.Fatal("base version ignored")
 	}
@@ -275,7 +276,7 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 	user, member := configUser(t, h)
 	var g versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "waiting", "members": []stepMap{{"templateId": id}}}, 201, &g, nil)
-	for _, scenario := range []string{"same_number", "edit", "revoke", "stale_stack", "old_put", "group", "pinned"} {
+	for _, scenario := range []string{"same_number", "edit", "revoke", "stale_stack", "old_put", "group", "pinned", "old_branch"} {
 		t.Run(scenario, func(t *testing.T) {
 			v := "two"
 			if scenario == "same_number" {
@@ -301,6 +302,9 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 				n = 1
 				url = base + "/run-groups/" + g.ID + "/execute"
 				body = stepMap{}
+			case "old_branch":
+				n = 1
+				body = stepMap{"version": "three", "baseVersion": "one", "baseRevision": current["one"].Revision, "expectedRevision": current["two"].Revision}
 			case "old_put":
 				n = 1
 				method, url, body = "PUT", path, stepMap{"description": "loser"}
@@ -334,8 +338,11 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 			if scenario == "revoke" {
 				configHTTP(t, h, "PUT", member, stepMap{"level": "read"}, 200, nil, nil)
 			}
-			if scenario == "stale_stack" || scenario == "old_put" {
-				if _, err := tx.Exec(`UPDATE deploy_template_versions v SET description=$2,revision=rpad($2,64,'0') FROM deploy_templates t WHERE t.id=$1 AND v.template_id=t.id AND v.version=t.current_version AND v.live`, id, scenario); err != nil {
+			if scenario == "stale_stack" || scenario == "old_put" || scenario == "old_branch" {
+				if scenario == "old_branch" {
+					v = "one"
+				}
+				if _, err := tx.Exec(`UPDATE deploy_template_versions SET description=$2,revision=rpad($2,64,'0') WHERE template_id=$1 AND version=$3 AND live`, id, scenario, v); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -369,9 +376,9 @@ func TestTemplateVersionsConcurrentPostgres(t *testing.T) {
 			if scenario == "revoke" {
 				unchangedVersions(t, h, before)
 			}
-			if scenario == "stale_stack" || scenario == "old_put" {
+			if scenario == "stale_stack" || scenario == "old_put" || scenario == "old_branch" {
 				var ok bool
-				if err := db.QueryRow(`SELECT EXISTS(SELECT FROM deploy_template_versions WHERE template_id=$1 AND live AND description=$2) AND NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs)`, id, scenario).Scan(&ok); err != nil || !ok {
+				if err := db.QueryRow(`SELECT EXISTS(SELECT FROM deploy_template_versions WHERE template_id=$1 AND live AND description=$2) AND NOT EXISTS(SELECT FROM deploy_template_versions WHERE template_id=$1 AND version='three') AND NOT EXISTS(SELECT FROM deploy_stacks) AND NOT EXISTS(SELECT FROM exec_runs)`, id, scenario).Scan(&ok); err != nil || !ok {
 					t.Fatal("stale write committed")
 				}
 			}

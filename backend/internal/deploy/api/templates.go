@@ -266,10 +266,13 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, r, errRevision)
 		return
 	}
-	base, err := readTemplate(r.Context(), scope.db, id, in.BaseVersion, "")
-	if err != nil {
-		writeFailure(w, r, err)
-		return
+	base := current
+	if in.BaseVersion != "" && in.BaseVersion != current.Version {
+		base, err = readTemplate(r.Context(), scope.db, id, in.BaseVersion, "")
+		if err != nil {
+			writeFailure(w, r, err)
+			return
+		}
 	}
 	if in.BaseRevision != "" && in.BaseRevision != base.Revision {
 		writeFailure(w, r, errRevision)
@@ -300,23 +303,24 @@ func (s *Service) handleUpdateTemplate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	// Nothing may have moved between the checks and the lock.
-	for _, seen := range []struct{ version, revision string }{{"", current.Revision}, {base.Version, base.Revision}} {
-		if now, err := readTemplate(r.Context(), tx, id, seen.version, ""); err != nil || now.Revision != seen.revision {
-			writeFailure(w, r, errRevision)
-			return
-		}
+	// Once the model is locked, check both revisions without loading the documents again.
+	var unchanged, used bool
+	err = tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1`+currentVersion+`
+ JOIN deploy_template_versions b ON b.template_id=t.id AND b.live AND b.version=$3
+ WHERE t.id=$1 AND v.revision=$2 AND b.revision=$4),
+ EXISTS(SELECT 1 FROM deploy_template_versions WHERE template_id=$1 AND version=$5 AND live)`,
+		id, current.Revision, base.Version, base.Revision, next.Version).Scan(&unchanged, &used)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
 	}
-	if branch || next.Version != current.Version {
-		var used bool
-		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM deploy_template_versions WHERE template_id=$1 AND version=$2 AND live)`, id, next.Version).Scan(&used); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if used {
-			httpx.Fail(w, 409, "该模板版本号已存在，请使用新版本号")
-			return
-		}
+	if !unchanged {
+		writeFailure(w, r, errRevision)
+		return
+	}
+	if used && (branch || next.Version != current.Version) {
+		httpx.Fail(w, 409, "该模板版本号已存在，请使用新版本号")
+		return
 	}
 	status, action := http.StatusOK, "deploy.template.update"
 	if branch {
