@@ -10,23 +10,27 @@ import (
 	"hiops/internal/store"
 )
 
-// place 是一台主机的归属。
-type place struct{ regionID, zoneID, topologyNodeID string }
+// Placement 是主机的归属。人工选定的区域和业务节点不受归类规则影响。
+type Placement struct {
+	RegionID       string `json:"regionId,omitempty" label:"区域编号"`
+	SecurityZoneID string `json:"securityZoneId,omitempty" label:"安全域编号"`
+	LocationManual bool   `json:"locationManual" label:"区域是人工定的" desc:"人工定的区域和安全域，区域规则不再改"`
+	TopologyNodeID string `json:"topologyNodeId,omitempty" label:"业务节点编号"`
+	TopologyManual bool   `json:"topologyManual" label:"业务节点是人工定的" desc:"人工定的业务节点，区域规则不再改"`
+}
 
-// member 是要归类的一台主机。人工定过的归属规则不改。
 type member struct {
-	id, address                    string
-	subject                        subject
-	at                             place
-	locationManual, topologyManual bool
-	ruleID                         string
+	id, address string
+	subject     subject
+	at          Placement
+	ruleID      string
 }
 
 // moved 是规则让一台主机换了归属。
 type moved struct {
 	member
 	rule *RegionRule
-	to   place
+	to   Placement
 }
 
 type outcome struct {
@@ -34,22 +38,25 @@ type outcome struct {
 	moved          []moved
 }
 
-// target 是按规则算出来的新归属。区域不变时，规则没写安全域就保留原来的。
-func (r *RegionRule) target(m member) place {
-	to := m.at
-	if r.RegionID != "" && !m.locationManual {
-		if to.regionID != r.RegionID {
-			to.zoneID = ""
+// Resolve 用同一套匹配顺序计算单台主机的归属。区域不变时，规则未指定安全域就保留原值。
+func (p Placement) Resolve(rules []RegionRule, name string, addresses []string, labels map[string]string) (Placement, *RegionRule) {
+	r := match(rules, subject{name: name, addresses: addresses, labels: labels})
+	if r == nil {
+		return p, nil
+	}
+	if r.RegionID != "" && !p.LocationManual {
+		if p.RegionID != r.RegionID {
+			p.SecurityZoneID = ""
 		}
-		to.regionID = r.RegionID
+		p.RegionID = r.RegionID
 		if r.SecurityZoneID != "" {
-			to.zoneID = r.SecurityZoneID
+			p.SecurityZoneID = r.SecurityZoneID
 		}
 	}
-	if r.TopologyNodeID != "" && !m.topologyManual {
-		to.topologyNodeID = r.TopologyNodeID
+	if r.TopologyNodeID != "" && !p.TopologyManual {
+		p.TopologyNodeID = r.TopologyNodeID
 	}
-	return to
+	return p, r
 }
 
 // Apply 按规则给主机归类并保存：登记主机、改名、改标签、清空归属、节点上报了新内容以后调用。
@@ -73,8 +80,8 @@ func classify(ctx context.Context, tx *sql.Tx, env string, hosts []string) (out 
 	}
 	members, err := store.Rows(ctx, tx, func(row *sql.Rows, m *member) error {
 		var labels, seen []byte
-		if err := row.Scan(&m.id, &m.subject.name, &m.address, &labels, &seen, &m.at.regionID, &m.at.zoneID, &m.locationManual,
-			&m.at.topologyNodeID, &m.topologyManual, &m.ruleID); err != nil {
+		if err := row.Scan(&m.id, &m.subject.name, &m.address, &labels, &seen, &m.at.RegionID, &m.at.SecurityZoneID, &m.at.LocationManual,
+			&m.at.TopologyNodeID, &m.at.TopologyManual, &m.ruleID); err != nil {
 			return err
 		}
 		if err := json.Unmarshal(seen, &m.subject.addresses); err != nil {
@@ -91,12 +98,11 @@ func classify(ctx context.Context, tx *sql.Tx, env string, hosts []string) (out 
 	}
 	out.total = len(members)
 	for _, m := range members {
-		rule := match(rules, m.subject)
+		to, rule := m.at.Resolve(rules, m.subject.name, m.subject.addresses, m.subject.labels)
 		if rule == nil {
 			continue
 		}
 		out.matched++
-		to := rule.target(m)
 		if to != m.at || hosts != nil && rule.ID != m.ruleID {
 			out.moved = append(out.moved, moved{m, rule, to})
 		}
@@ -110,7 +116,7 @@ func (out outcome) apply(ctx context.Context, tx *sql.Tx) error {
 	}
 	rows := make([][5]string, len(out.moved))
 	for i, m := range out.moved {
-		rows[i] = [5]string{m.id, m.to.regionID, m.to.zoneID, m.to.topologyNodeID, m.rule.ID}
+		rows[i] = [5]string{m.id, m.to.RegionID, m.to.SecurityZoneID, m.to.TopologyNodeID, m.rule.ID}
 	}
 	data, err := json.Marshal(rows)
 	if err != nil {

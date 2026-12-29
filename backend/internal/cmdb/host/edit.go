@@ -6,11 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"strings"
 
 	"github.com/lib/pq"
-	"hiops/internal/iam/perm"
 
 	"hiops/internal/audit"
 	"hiops/internal/cmdb/masterdata"
@@ -18,6 +18,7 @@ import (
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
 )
@@ -210,7 +211,7 @@ func (e *editor) insert(hosts []HostAssetView) ([]HostAssetView, error) {
 }
 
 // apply 改一台主机，返回改完的样子。
-func (e *editor) apply(p patch, before HostAssetView, action string) (HostAssetView, error) {
+func (e *editor) apply(p patch, before HostAssetView) (HostAssetView, error) {
 	if before.LifecycleStatus == Retired {
 		return before, httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
 	}
@@ -225,7 +226,7 @@ func (e *editor) apply(p patch, before HostAssetView, action string) (HostAssetV
 	if err != nil {
 		return v, err
 	}
-	return v, e.audit(action, v, map[string]any{"name": v.HostName, "changes": differences(before, v)})
+	return v, e.audit("cmdb.host.update", v, e.changes(before, v))
 }
 
 // settle 保存主机，连上节点、按规则归类，再读出最新的样子。
@@ -246,20 +247,38 @@ func (e *editor) audit(action string, v HostAssetView, detail map[string]any) er
 	return e.scope.Audit(e.ctx, e.tx, action, v.ID, detail)
 }
 
-// differences 是审计里写明的前后变化。
-func differences(before, after HostAssetView) map[string]HistoryChange {
+// 同名节点可能属于不同路径，选中规则已匹配的区域也会改变以后是否自动归类。
+func (e *editor) changes(before, after HostAssetView) map[string]any {
 	out := map[string]HistoryChange{}
-	for label, text := range map[string]func(HostAssetView) string{
-		"主机名": func(v HostAssetView) string { return v.HostName }, "IP 地址": func(v HostAssetView) string { return v.Address },
-		"区域": func(v HostAssetView) string { return v.RegionName }, "安全域": func(v HostAssetView) string { return v.SecurityZoneName },
-		"业务节点": func(v HostAssetView) string { return v.TopologyNodeName }, "说明": func(v HostAssetView) string { return v.Description },
-		"标签": func(v HostAssetView) string { return labelText(v.Labels) },
-	} {
-		if from, to := text(before), text(after); from != to {
-			out[label] = HistoryChange{From: from, To: to}
+	add := func(field, from, to string) {
+		if from != to {
+			out[field] = HistoryChange{From: from, To: to}
 		}
 	}
-	return out
+	add("主机名", before.HostName, after.HostName)
+	add("IP 地址", before.Address, after.Address)
+	add("说明", before.Description, after.Description)
+	if !maps.Equal(before.Labels, after.Labels) {
+		add("标签", labelText(before.Labels), labelText(after.Labels))
+	}
+	if before.Placement != after.Placement {
+		a, b := before.Names(e.master, e.tree), after.Names(e.master, e.tree)
+		add("区域", a.Region, b.Region)
+		add("安全域", a.SecurityZone, b.SecurityZone)
+		add("业务节点", a.TopologyNode, b.TopologyNode)
+		source := func(id string, manual bool) string {
+			if id == "" {
+				return "未指定"
+			}
+			if manual {
+				return "人工指定"
+			}
+			return "规则匹配"
+		}
+		add("区域来源", source(before.RegionID, before.LocationManual), source(after.RegionID, after.LocationManual))
+		add("业务节点来源", source(before.TopologyNodeID, before.TopologyManual), source(after.TopologyNodeID, after.TopologyManual))
+	}
+	return map[string]any{"name": after.HostName, "changes": out}
 }
 
 // rename 检查能不能改主机名和 IP。写进部署规划的主机不能改名，规划里记的是主机名。
@@ -388,7 +407,7 @@ func (a API) update(w http.ResponseWriter, r *http.Request) {
 		if hosts[0].Revision != in.Revision {
 			return httpx.ReleaseConflict("主机修订已变化，请刷新后重试")
 		}
-		host, err = e.apply(p, hosts[0], "cmdb.host.update")
+		host, err = e.apply(p, hosts[0])
 		return err
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, host)
@@ -407,12 +426,73 @@ func (a API) assign(w http.ResponseWriter, r *http.Request) {
 			fields.Add("body", "请至少选择一项要调整的归属")
 		}
 	}, func(e *editor) (err error) {
-		result, err = e.each(in.Hosts, "都没有调整", func(host HostAssetView) (bool, error) {
-			after, err := e.apply(p, host, "cmdb.host.assign")
-			return len(differences(host, after)) > 0, err
-		})
+		result, err = e.assign(in.Hosts, p)
 		return err
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, result)
 	}
+}
+
+// 批量调整只改归属。主机和节点已在同一批锁下读出，清空人工选择时先算出最终位置，
+// 这样恢复成原规则的主机不会因为中间步骤写两次，也不会凭空增加修订和历史。
+func (e *editor) assign(targets []HostRevision, p patch) (HostBatchResult, error) {
+	rules, err := region.Rules(e.ctx, e.tx, true)
+	if err != nil {
+		return HostBatchResult{}, err
+	}
+	type assignment struct {
+		region.Placement
+		ID     string `json:"id"`
+		RuleID string `json:"ruleId"`
+	}
+	var rows []assignment
+	var events []audit.Event
+	result, err := e.each(targets, "都没有调整", func(before HostAssetView) (bool, error) {
+		if before.LifecycleStatus == Retired {
+			return false, httpx.ReleaseConflict("已退役主机不能修改，请先恢复")
+		}
+		v := before
+		if err := e.put(p, &v); err != nil {
+			return false, err
+		}
+		addresses := []string{v.Address}
+		for _, iface := range v.Interfaces {
+			addresses = append(addresses, iface.Addresses...)
+		}
+		to, rule := v.Resolve(rules, v.HostName, addresses, v.Labels)
+		if to == before.Placement {
+			return false, nil
+		}
+		row := assignment{Placement: to, ID: v.ID}
+		if rule != nil {
+			row.RuleID = rule.ID
+		}
+		v.Placement = to
+		rows = append(rows, row)
+		events = append(events, e.scope.AuditEvent("cmdb.host.assign", v.ID, e.changes(before, v)))
+		return true, nil
+	})
+	if err != nil || len(rows) == 0 {
+		return result, err
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return result, err
+	}
+	written, err := e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts h SET
+ region_id=v."regionId", zone_id=v."securityZoneId", location_manual=v."locationManual",
+ topology_node_id=v."topologyNodeId", topology_manual=v."topologyManual",rule_id=coalesce(nullif(v."ruleId",''),h.rule_id),
+ revision=h.revision+1,updated_at=now()
+ FROM jsonb_to_recordset($1) AS v(id text,"regionId" text,"securityZoneId" text,"locationManual" boolean,
+ "topologyNodeId" text,"topologyManual" boolean,"ruleId" text)
+ WHERE h.id=v.id`, data)
+	if err != nil {
+		return result, err
+	}
+	if n, err := written.RowsAffected(); err != nil {
+		return result, err
+	} else if n != int64(result.Changed) {
+		return result, httpx.ReleaseConflict("主机归属未全部写入，请刷新后重试")
+	}
+	return result, audit.RecordEnvBatch(e.ctx, e.tx, events)
 }

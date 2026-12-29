@@ -193,7 +193,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, save bool) {
 		// 除了展示的名称，核对归属和规则编号，不能把同名重建的对象当成原对象。
 		refs := make([][7]string, len(out.moved))
 		for i, m := range out.moved {
-			refs[i] = [7]string{m.rule.ID, m.at.regionID, m.at.zoneID, m.at.topologyNodeID, m.to.regionID, m.to.zoneID, m.to.topologyNodeID}
+			refs[i] = [7]string{m.rule.ID, m.at.RegionID, m.at.SecurityZoneID, m.at.TopologyNodeID, m.to.RegionID, m.to.SecurityZoneID, m.to.TopologyNodeID}
 		}
 		data, err := json.Marshal([]any{scope.Env, scope.Actor.ID, report, refs})
 		if err != nil {
@@ -223,18 +223,20 @@ func describe(ctx context.Context, tx *sql.Tx, out outcome) (ReclassifyReport, e
 		return report, err
 	}
 	tree, err := topology.Load(ctx, tx)
-	names := func(p place) PlaceNames {
-		out := PlaceNames{TopologyNode: tree.Label(p.topologyNodeID)}
-		if region := master.Find(masterdata.Region, p.regionID); region != nil {
-			out.Region = region.Name
-		}
-		if zone := master.Find(masterdata.Zone, p.zoneID); zone != nil {
-			out.SecurityZone = zone.Name
-		}
-		return out
-	}
 	for i, m := range out.moved {
-		report.Items[i] = ReclassifyItem{HostID: m.id, HostName: m.subject.name, Address: m.address, RuleName: m.rule.Name, Before: names(m.at), After: names(m.to)}
+		report.Items[i] = ReclassifyItem{HostID: m.id, HostName: m.subject.name, Address: m.address, RuleName: m.rule.Name, Before: m.at.Names(master, tree), After: m.to.Names(master, tree)}
 	}
 	return report, err
+}
+
+// Names 把归属编号换成区域、安全域和业务节点的完整名称，供预览和审计共用。
+func (p Placement) Names(master masterdata.Data, tree topology.Directory) PlaceNames {
+	out := PlaceNames{TopologyNode: tree.Label(p.TopologyNodeID)}
+	if region := master.Find(masterdata.Region, p.RegionID); region != nil {
+		out.Region = region.Name
+	}
+	if zone := master.Find(masterdata.Zone, p.SecurityZoneID); zone != nil {
+		out.SecurityZone = zone.Name
+	}
+	return out
 }

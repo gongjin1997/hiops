@@ -10,6 +10,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/cmdb/hostref"
+	"hiops/internal/cmdb/region"
 	"hiops/internal/envapi"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -37,17 +38,13 @@ type HostTarget struct {
 // HostAssetView 是一台主机：登记的内容、归属、接入的节点和最近一次采集到的配置。
 type HostAssetView struct {
 	HostTarget
+	region.Placement
 	RetiredAt        *time.Time        `json:"retiredAt,omitempty" label:"退役时间"`
 	RetireReason     string            `json:"retireReason,omitempty" label:"退役原因"`
 	Revision         int               `json:"revision" label:"修订号" desc:"修改时要带上，过期返回冲突"`
-	RegionID         string            `json:"regionId,omitempty" label:"区域编号"`
 	RegionName       string            `json:"regionName,omitempty" label:"区域"`
-	SecurityZoneID   string            `json:"securityZoneId,omitempty" label:"安全域编号"`
 	SecurityZoneName string            `json:"securityZoneName,omitempty" label:"安全域"`
-	LocationManual   bool              `json:"locationManual" label:"区域是人工定的" desc:"人工定的区域和安全域，区域规则不再改"`
-	TopologyNodeID   string            `json:"topologyNodeId,omitempty" label:"业务节点编号"`
 	TopologyNodeName string            `json:"topologyNodeName,omitempty" label:"业务节点"`
-	TopologyManual   bool              `json:"topologyManual" label:"业务节点是人工定的" desc:"人工定的业务节点，区域规则不再改"`
 	RuleName         string            `json:"ruleName,omitempty" label:"命中的区域规则"`
 	Description      string            `json:"description,omitempty" label:"说明"`
 	Labels           map[string]string `json:"labels" label:"标签" required:"true"`

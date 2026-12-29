@@ -49,6 +49,44 @@ func (s setup) targets(ids ...string) []host.HostRevision {
 	return out
 }
 
+func TestHostAssignmentSourcePostgres(t *testing.T) {
+	s := newSetup(t)
+	var org, region, app struct{ ID string }
+	s.API(http.MethodPost, s.env+"/master-data", map[string]any{"name": "集团"}, http.StatusCreated, &org)
+	s.API(http.MethodPost, s.env+"/master-data", map[string]any{"name": "华东", "parentId": org.ID}, http.StatusCreated, &region)
+	s.API(http.MethodPost, s.env+"/cmdb/topology", map[string]any{"level": "business", "name": "订单"}, http.StatusCreated, &app)
+	s.API(http.MethodPost, s.env+"/region-rules", map[string]any{"name": "订单归属", "enabled": true, "priority": 1, "regionId": region.ID, "topologyNodeId": app.ID, "cidrs": []string{"192.0.2.0/24"}}, http.StatusCreated, nil)
+	a, b := s.add("first", "192.0.2.1"), s.add("second", "192.0.2.2")
+	if a.RegionID != region.ID || a.TopologyNodeID != app.ID || a.LocationManual || a.TopologyManual {
+		t.Fatalf("分类错误: %+v", a)
+	}
+	assign := func(regionID, nodeID string, want int, ids ...string) {
+		t.Helper()
+		n := s.batch("assign", map[string]any{"hosts": s.targets(ids...), "regionId": regionID, "topologyNodeId": nodeID})
+		if n != want {
+			t.Errorf("调整 %d 台，预期 %d 台", n, want)
+		}
+	}
+	assign(region.ID, app.ID, 1, a.ID)
+	assign(region.ID, app.ID, 1, b.ID, a.ID)
+	if v := s.get(a.ID); v.Revision != a.Revision+1 || !v.LocationManual || !v.TopologyManual {
+		t.Errorf("重复指定手工归属后主机变化: %+v", v)
+	}
+	assign("", "", 2, a.ID, b.ID)
+	assign("", "", 0, b.ID, a.ID)
+	for _, orig := range []host.HostAssetView{a, b} {
+		v := s.get(orig.ID)
+		if v.Revision != orig.Revision+2 || v.LocationManual || v.TopologyManual || v.RegionID != region.ID || v.TopologyNodeID != app.ID {
+			t.Errorf("恢复规则后: %+v", v)
+		}
+		var history host.HistoryList
+		s.API(http.MethodGet, s.env+"/hosts/"+orig.ID+"/history", nil, http.StatusOK, &history)
+		if len(history.Items) != 3 || history.Items[0].Changes["区域来源"] != (host.HistoryChange{From: "人工指定", To: "规则匹配"}) || history.Items[1].Changes["业务节点来源"] != (host.HistoryChange{From: "规则匹配", To: "人工指定"}) {
+			t.Errorf("归属来源变更记录: %+v", history.Items)
+		}
+	}
+}
+
 func TestHostBatchRevisionPostgres(t *testing.T) {
 	s := newSetup(t)
 	a, b := s.add("app-1", "192.0.2.10"), s.add("app-2", "192.0.2.11")

@@ -298,7 +298,7 @@ func (in *importer) update(row sheet.Row, host HostAssetView) (HostAssetView, er
 	if p.empty() {
 		return host, nil
 	}
-	return in.apply(p, host, "cmdb.host.update")
+	return in.apply(p, host)
 }
 
 // read 读出一行里和主机现在不一样的格子。没改的格子不算人工填写，归属之后规则还能更新。
