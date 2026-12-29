@@ -110,12 +110,11 @@ func TestSSEWriterAndLastEventID(t *testing.T) {
 
 	req := httptest.NewRequest("GET", "/api/v1/runs/1/events", nil)
 	req.Header.Set("Last-Event-ID", "17")
-	seq, err := httpx.LastEventSeq(req)
-	if err != nil || seq != 17 {
-		t.Fatalf("expected seq=17, got %d err=%v", seq, err)
-	}
-
 	rec := httptest.NewRecorder()
+	seq, follow, ok := httpx.ReadEventQuery(rec, req, "follow")
+	if !ok || !follow || seq != 17 {
+		t.Fatalf("序号 %d，跟随 %t，有效 %t", seq, follow, ok)
+	}
 	sse, err := httpx.NewSSEWriter(rec)
 	if err != nil {
 		t.Fatalf("NewSSEWriter: %v", err)
@@ -279,6 +278,35 @@ func TestNumberedPageQuery(t *testing.T) {
 		rec := httptest.NewRecorder()
 		if _, ok := httpx.ReadPageParams(rec, httptest.NewRequest("GET", "/items?"+q, nil), 20, "q"); ok || rec.Code != 400 {
 			t.Errorf("accepted query %s", q)
+		}
+	}
+}
+
+func TestEventQuery(t *testing.T) {
+	for _, tc := range []struct {
+		q      string
+		ids    []string
+		want   int64
+		on, ok bool
+	}{
+		{"", nil, 0, false, true},
+		{"?after=8&once=1", []string{"0"}, 0, true, true},
+		{"?after=9223372036854775807&once=0", nil, 9223372036854775807, false, true},
+		{"?after=9", []string{"4", "4"}, 0, false, false},
+		{"?after=9", []string{"bad"}, 0, false, false},
+		{"?after=%zz", nil, 0, false, false},
+		{"?after=9223372036854775808", nil, 0, false, false},
+		{"?once=0&once=1", nil, 0, false, false},
+		{"?once=2", nil, 0, false, false},
+	} {
+		req := httptest.NewRequest("GET", "/events"+tc.q, nil)
+		for _, id := range tc.ids {
+			req.Header.Add("Last-Event-ID", id)
+		}
+		w := httptest.NewRecorder()
+		got, on, ok := httpx.ReadEventQuery(w, req, "once")
+		if got != tc.want || on != tc.on || ok != tc.ok || (!ok && w.Code != 400) || w.Flushed {
+			t.Errorf("%+v 得到 %d %t %t HTTP %d", tc, got, on, ok, w.Code)
 		}
 	}
 }

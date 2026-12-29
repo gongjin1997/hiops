@@ -322,9 +322,12 @@ export const api = {
   delete: <T>(path: string, opts?: RequestOptions) => request<T>('DELETE', path, opts),
 }
 
-/** 有的接口直接返回数组，有的返回 { items }：统一成数组。 */
-export function itemsOf<T>(data: T[] | { items?: T[] | null } | null | undefined): T[] {
-  if (!data) return []
-  if (Array.isArray(data)) return data
-  return data.items ?? []
+/** 列表缺少 items 时提示重读，不能当成空列表。 */
+export async function getItems<T>(
+  path: string,
+  opts?: Pick<RequestOptions, 'signal' | 'query'>,
+): Promise<T[]> {
+  const data = await api.get<{ items: T[] }>(path, opts)
+  if (!Array.isArray(data?.items)) throw new Error(msg.common.invalidList)
+  return data.items
 }

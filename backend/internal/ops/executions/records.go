@@ -147,7 +147,10 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	project := r.PathValue("environment")
-	q := r.URL.Query()
+	q, ok := httpx.ReadSingleQuery(w, r, "type", "status", "from", "to", "timezone", "object", "q", "host", "limit", "offset")
+	if !ok {
+		return
+	}
 
 	selectedTypes, ok := executionFilter(q.Get("type"), validExecutionTypes)
 	if !ok {
@@ -164,7 +167,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	rawTo := strings.TrimSpace(q.Get("to"))
 	var dateLoc *time.Location
 	if q.Get("timezone") != "" || isBareDate(rawFrom) || isBareDate(rawTo) {
-		dateLoc, ok = environment.QuerySiteLocation(w, r, s.DB)
+		dateLoc, ok = environment.QuerySiteLocation(w, r, s.DB, q.Get("timezone"))
 		if !ok {
 			return
 		}
@@ -185,15 +188,13 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	host := strings.TrimSpace(q.Get("host"))
-
-	limit := 50
-	if rawLimit := strings.TrimSpace(q.Get("limit")); rawLimit != "" {
-		n, err := strconv.Atoi(rawLimit)
-		if err != nil || n < 1 || n > 200 {
-			httpx.Fail(w, http.StatusBadRequest, "limit 须在 1 到 200 之间")
-			return
-		}
-		limit = n
+	if q.Has("host") && host == "" {
+		httpx.Fail(w, http.StatusBadRequest, "主机资产编号不能为空")
+		return
+	}
+	limit, ok := httpx.ReadLimit(w, q, 50, 200)
+	if !ok {
+		return
 	}
 	offset := 0
 	if rawOffset := strings.TrimSpace(q.Get("offset")); rawOffset != "" {
@@ -206,7 +207,7 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 数据库时间精确到微秒，将两端都包含的查询区间转成左闭右开。
-	selection := recordQuery{env: project, types: selectedTypes, statuses: selectedStatuses,
+	selection := recordQuery{env: project, host: host, types: selectedTypes, statuses: selectedStatuses,
 		object: strings.TrimSpace(q.Get("object")), keyword: strings.TrimSpace(q.Get("q")),
 		until: time.Date(10000, 1, 1, 0, 0, 0, 0, time.UTC)}
 	if fromTime != nil {
@@ -222,18 +223,11 @@ func (s Service) listUnifiedExecutions(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 
-	if host != "" {
-		var found bool
-		if selection.host, found, err = s.Trends.hostRuns(ctx, tx, project, host); err != nil {
-			httpx.ReadError(w, r, err)
-			return
-		} else if !found {
-			httpx.Fail(w, http.StatusNotFound, "主机不存在或已被删除")
-			return
-		}
-	}
-
 	page, err := s.Trends.page(ctx, tx, selection, limit, offset)
+	if host != "" && errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "主机不存在或已被删除")
+		return
+	}
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
@@ -307,7 +301,7 @@ func init() {
 			SuccessMediaTypes: []string{"application/json", "text/event-stream"},
 			QueryParameters: []map[string]any{
 				openapi.StringParameter("header", "Last-Event-ID", "事件流续读编号", false),
-				openapi.StringParameter("query", "afterSeq", "事件流续读序号", false),
+				openapi.StringParameter("query", "after", "上次收到的事件编号，Last-Event-ID 优先", false),
 				openapi.StringParameter("query", "follow", "为 false 时读取现有事件后关闭连接", false),
 			},
 		},

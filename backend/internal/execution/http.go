@@ -315,9 +315,13 @@ func (s *Service) runEventPosition(ctx context.Context, envID, runID string) (st
 }
 
 // ServeEventsSSE streams append-only execution events over text/event-stream,
-// supporting Last-Event-ID (or ?afterSeq=) resume after disconnect (P5-01 / P5-15).
+// supporting Last-Event-ID (or ?after=) resume after disconnect (P5-01 / P5-15).
 func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project, runID string) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
+		return
+	}
+	lastSeq, follow, ok := httpx.ReadEventQuery(w, r, "follow")
+	if !ok {
 		return
 	}
 	ctx := r.Context()
@@ -336,20 +340,12 @@ func (s *Service) ServeEventsSSE(w http.ResponseWriter, r *http.Request, project
 		httpx.InternalError(w, err)
 		return
 	}
-	lastSeq, _ := httpx.LastEventSeq(r)
-	if raw := strings.TrimSpace(r.URL.Query().Get("afterSeq")); raw != "" && lastSeq == 0 {
-		if parsed, perr := strconv.ParseInt(raw, 10, 64); perr == nil && parsed > 0 {
-			lastSeq = parsed
-		}
-	}
-
 	pages := httpx.EventPages[Event]{
 		Read: func(ctx context.Context, after int64) ([]Event, error) {
 			return s.ListEventsAfter(ctx, project, runID, after, 200)
 		},
 		Fields: func(ev *Event) (int64, string) { return ev.Seq, ev.EventType },
 	}
-	follow := r.URL.Query().Get("follow") != "false"
 	pollTicker := time.NewTicker(250 * time.Millisecond)
 	defer pollTicker.Stop()
 	hbTicker := time.NewTicker(15 * time.Second)

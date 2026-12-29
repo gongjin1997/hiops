@@ -38,23 +38,13 @@ func (s *Service) listNodeEnrollments(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT `+enrollmentRecordColumns+` FROM node_enrollments
+	records, err := store.Rows(r.Context(), s.DB, func(row *sql.Rows, to *agentproto.EnrollRecord) error {
+		record, err := scanEnrollmentRecord(row)
+		*to = record
+		return err
+	}, `SELECT `+enrollmentRecordColumns+` FROM node_enrollments
  WHERE environment_id=$1 ORDER BY created_at DESC,id LIMIT 200`, r.PathValue("environment"))
 	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	defer rows.Close()
-	records := make([]agentproto.EnrollRecord, 0)
-	for rows.Next() {
-		record, err := scanEnrollmentRecord(rows)
-		if err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		records = append(records, record)
-	}
-	if err = rows.Err(); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}

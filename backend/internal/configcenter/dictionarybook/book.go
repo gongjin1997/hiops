@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/keyring"
+	"hiops/internal/sheet"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -49,17 +50,17 @@ func Protected(kind string, values ...string) bool {
 func Build(rows []Row) ([]byte, error) {
 	f := excelize.NewFile()
 	defer f.Close()
-	sheet := f.GetSheetName(0)
+	name := f.GetSheetName(0)
 	put := func(n int, cells []string) error {
 		for j, v := range cells {
-			if utf8.RuneCountInString(v) > 32767 {
+			if !sheet.FitsCell(v) {
 				return field(n, fields[j], "内容超过工作表单元格长度上限")
 			}
 			cell, err := excelize.CoordinatesToCellName(j+1, n)
 			if err != nil {
 				return err
 			}
-			if err = f.SetCellStr(sheet, cell, v); err != nil {
+			if err = f.SetCellStr(name, cell, v); err != nil {
 				return err
 			}
 		}
@@ -91,7 +92,7 @@ func Build(rows []Row) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := f.SetSheetDimension(sheet, "A1:"+endCell); err != nil {
+	if err := f.SetSheetDimension(name, "A1:"+endCell); err != nil {
 		return nil, err
 	}
 	b, err := f.WriteToBuffer()

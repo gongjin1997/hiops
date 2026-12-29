@@ -36,9 +36,10 @@ func TestExecutionEventCatchupPostgres(t *testing.T) {
 		appendOnFlush             bool
 	}{
 		{"terminal", "", "", "succeeded", 0, 605, 605, false},
-		{"header wins", "?afterSeq=2", "410", "failed", 205, 605, 605, false},
-		{"query", "?afterSeq=1208", "", "succeeded", 604, 605, 605, false},
-		{"current", "?afterSeq=1210", "", "cancelled", 605, 605, 605, false},
+		{"header wins", "?after=2", "410", "failed", 205, 605, 605, false},
+		{"header zero", "?after=100", "0", "succeeded", 0, 2, 2, false},
+		{"query", "?after=1208", "", "succeeded", 604, 605, 605, false},
+		{"current", "?after=1210", "", "cancelled", 605, 605, 605, false},
 		{"snapshot", "?follow=false", "", "running", 0, 401, 401, true},
 		{"transition", "", "", "succeeded", 0, 0, 605, true},
 	} {
@@ -175,6 +176,27 @@ func TestKernelProductionConfirmPostgres(t *testing.T) {
 				}
 				post(want)
 			})
+		}
+	}
+}
+
+func TestExecutionEventQueryPostgres(t *testing.T) {
+	s, _ := countedExecution(t)
+	s.ProjectAuth = func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
+		return httpx.Actor{ID: "viewer"}, true
+	}
+	retrySQL(t, s, "INSERT INTO exec_runs(id,environment_id,kind,status) VALUES('r','test','template','succeeded')")
+	for _, tc := range []struct{ query, last string }{
+		{"?after=-1", ""}, {"?afterSeq=1", ""}, {"?after=2&after=3", ""}, {"?after=1", "bad"}, {"?after=0", "-1"}, {"?follow=oops", ""},
+	} {
+		req := httptest.NewRequest("GET", "/events"+tc.query, nil)
+		if tc.last != "" {
+			req.Header.Set("Last-Event-ID", tc.last)
+		}
+		w := httptest.NewRecorder()
+		s.ServeEventsSSE(w, req, "test", "r")
+		if w.Code != 400 || w.Flushed || strings.HasPrefix(w.Header().Get("Content-Type"), "text/event-stream") {
+			t.Errorf("无效续读条件 %v 未在写事件流前返回 400，状态 %d", tc, w.Code)
 		}
 	}
 }

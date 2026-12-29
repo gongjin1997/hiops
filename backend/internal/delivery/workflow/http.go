@@ -6,14 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 	"time"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/sheet"
 	"hiops/internal/store"
+
+	"github.com/xuri/excelize/v2"
 )
 
 const (
@@ -22,6 +25,8 @@ const (
 	envLedgerPath      = "/environments/{environment}/delivery/ledger"
 	platformLedgerPath = "/system/delivery/ledger"
 )
+
+var reportFormats = []string{"json", "xlsx", "pdf"}
 
 func init() {
 	textParam := func(name, description string) map[string]any {
@@ -39,9 +44,9 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "delivery_workflow",
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{environment}/delivery/projects/{id}/acceptance-report": {SuccessMediaTypes: []string{"application/json", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/pdf"}, QueryParameters: []map[string]any{textParam("format", "默认 json，工作簿用 xlsx 或 excel，另可选 pdf")}},
+			"GET /environments/{environment}/delivery/projects/{id}/acceptance-report": {SuccessMediaTypes: []string{"application/json", sheet.MediaType, "application/pdf"}, QueryParameters: []map[string]any{{"name": "format", "in": "query", "schema": map[string]any{"type": "string", "default": "json", "enum": reportFormats}}}},
 			"GET /environments/{environment}/delivery/projects/{id}/events": {QueryParameters: []map[string]any{
-				textParam("after", "上次收到的事件编号"), textParam("lastEventId", "续读编号，优先于 after"), textParam("once", "传 1 读取一批后关闭连接"),
+				textParam("after", "上次收到的事件编号，Last-Event-ID 优先"), textParam("once", "传 1 读取一批后关闭连接"),
 			}},
 			"POST /environments/{environment}/delivery/projects/{id}/plan":             {Description: "可用 forceReinstallServices 指定强制重装服务，用 expectedProjectUpdatedAt 核对生成计划时的工程版本。"},
 			"POST /environments/{environment}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "生成或重做计划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。plan、replan 可传强制重装服务和工程更新时间。abandon 需填写原因，可传工程更新时间。start、retry 可指定运行参数，只有 retry 可选最新现场参数。verify、accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
@@ -441,6 +446,10 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
+	lastSeq, once, ok := httpx.ReadEventQuery(w, r, "once")
+	if !ok {
+		return
+	}
 	envID, projectID := r.PathValue("environment"), r.PathValue("id")
 	ctx := r.Context()
 	status, through, err := s.projectEventPosition(ctx, envID, projectID)
@@ -457,23 +466,12 @@ func (s *Service) handleStreamEvents(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	var lastSeq int64
-	if hdr := strings.TrimSpace(r.Header.Get("Last-Event-ID")); hdr != "" {
-		lastSeq, _ = strconv.ParseInt(hdr, 10, 64)
-	}
-	if q := strings.TrimSpace(r.URL.Query().Get("lastEventId")); q != "" && lastSeq == 0 {
-		lastSeq, _ = strconv.ParseInt(q, 10, 64)
-	}
-	if q := strings.TrimSpace(r.URL.Query().Get("after")); q != "" && lastSeq == 0 {
-		lastSeq, _ = strconv.ParseInt(q, 10, 64)
-	}
-	lastSeq = max(lastSeq, 0)
 	pages := httpx.EventPages[ProjectEvent]{
 		Read: func(ctx context.Context, after int64) ([]ProjectEvent, error) {
-			return s.ListEventsAfter(ctx, envID, projectID, after, 100)
+			return s.projectEvents(ctx, envID, projectID, after)
 		},
 		Fields:     func(ev *ProjectEvent) (int64, string) { return ev.Seq, ev.EventType },
-		SinglePage: r.URL.Query().Get("once") == "1",
+		SinglePage: once,
 	}
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
@@ -498,31 +496,44 @@ func (s *Service) handleGetAcceptanceReport(w http.ResponseWriter, r *http.Reque
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
+	query, ok := httpx.ReadSingleQuery(w, r, "format")
+	if !ok {
+		return
+	}
+	format := query.Get("format")
+	if !query.Has("format") {
+		format = "json"
+	} else if !slices.Contains(reportFormats, format) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "报告格式仅支持 json、xlsx 和 pdf", map[string]any{"field": "format"})
+		return
+	}
 	report, err := s.GetAcceptanceReport(r.Context(), r.PathValue("environment"), r.PathValue("id"))
 	if err != nil {
 		writeProjectAccessError(w, err)
 		return
 	}
-	switch strings.ToLower(strings.TrimSpace(r.URL.Query().Get("format"))) {
-	case "xlsx", "excel":
-		data, err := RenderReportXLSX(report)
+	var data []byte
+	switch format {
+	case "xlsx":
+		data, err = RenderReportXLSX(report)
+		if errors.Is(err, excelize.ErrCellCharsLength) {
+			httpx.FailCode(w, 422, httpx.ErrCodeValidationFailed, "验收报告内容超过工作表单元格上限，请下载 JSON 查看完整记录", nil)
+			return
+		}
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-		w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+`.xlsx"`)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
+		w.Header().Set("Content-Type", sheet.MediaType)
 	case "pdf":
-		data := RenderReportPDF(report)
+		data = RenderReportPDF(report)
 		w.Header().Set("Content-Type", "application/pdf")
-		w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+`.pdf"`)
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(data)
 	default:
 		httpx.WriteJSON(w, http.StatusOK, report)
+		return
 	}
+	w.Header().Set("Content-Disposition", `attachment; filename="acceptance-report-`+report.ID+"."+format+`"`)
+	_, _ = w.Write(data)
 }
 
 func (s *Service) handleSignoffAcceptanceReport(w http.ResponseWriter, r *http.Request) {

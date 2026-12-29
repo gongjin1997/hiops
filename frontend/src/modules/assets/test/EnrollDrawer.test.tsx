@@ -160,7 +160,7 @@ function mount(options: Options = {}) {
   }
   const refresh = (status: string) =>
     act(() => {
-      client.setQueryData(assetKeys.enrollments('lab'), { items: [{ ...row, status }] })
+      client.setQueryData(assetKeys.enrollments('lab'), [{ ...row, status }])
     })
   return { result, change, unmount, clean, shown, refresh }
 }

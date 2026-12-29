@@ -1,3 +1,4 @@
+import type { EnrollRecord } from '@/api/schema'
 // 主机接入抽屉（DESIGN.md「一次性凭证」、页面设计「主机接入」）：签发一次性接入凭证、按 CPU 架构提供 hiops-agent 下载和目标机命令，并列出接入记录。
 import { useLayoutEffect, useState } from 'react'
 
@@ -13,7 +14,6 @@ import {
   useAgentBuilds,
   useEnrollments,
   type AgentArch,
-  type Enrollment,
 } from '../api'
 import {
   buildEnrollCommand,
@@ -211,7 +211,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
     onClose()
   }
 
-  const cols: Column<Enrollment>[] = [
+  const cols: Column<EnrollRecord>[] = [
     {
       key: 'name',
       title: E.cols.host,
@@ -344,7 +344,7 @@ function EnvironmentEnrollment({ env, open, prefill, onClose }: EnrollProps) {
         )}
 
         <SectionTitle>{E.records}</SectionTitle>
-        <DataTable<Enrollment>
+        <DataTable<EnrollRecord>
           variant="inset"
           noFoot
           density="compact"

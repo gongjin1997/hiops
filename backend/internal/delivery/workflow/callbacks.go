@@ -10,12 +10,13 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/execution"
+	"hiops/internal/store"
 )
 
 // ApplyTargetResultsTx shares the kernel's commit (B08). Keep lock order
 // consistent with reconciliation and stop/retry: project, items, inventory.
 func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run execution.Run, items []execution.TerminalTarget) error {
-	if len(items) == 0 || strings.TrimSpace(run.SourceRef) == "" {
+	if len(items) == 0 || run.SourceRef == "" {
 		return nil
 	}
 	if run.Kind != execution.KindDeliveryVerify && run.Kind != execution.KindDeliveryPlan {
@@ -30,7 +31,7 @@ func (s *Service) ApplyTargetResultsTx(ctx context.Context, tx *sql.Tx, run exec
 			return s.applyOneReceiptTx(ctx, tx, run, planReceipt{it.Step, it.Target})
 		}
 	}
-	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, strings.TrimSpace(run.SourceRef))
+	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, run.SourceRef)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -108,7 +109,7 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
  THEN (SELECT digest FROM delivery_v2_param_snapshots ps WHERE ps.id=m.param_snapshot_id
  AND ps.project_id=m.project_id AND btrim(ps.digest)<>'' FOR SHARE) END
  FROM matched m`
-	proj := Project{DeliveryProjectItem: DeliveryProjectItem{ID: strings.TrimSpace(run.SourceRef), EnvID: run.EnvID}, ExecutionRunID: run.ID}
+	proj := Project{DeliveryProjectItem: DeliveryProjectItem{ID: run.SourceRef, EnvID: run.EnvID}, ExecutionRunID: run.ID}
 	var matches int
 	var digest sql.NullString
 	wantsDigest := r.target.Status == execution.StatusSucceeded || r.target.Status == execution.StatusSucceededWithWarnings
@@ -212,29 +213,23 @@ func (b receiptBatch) changesTx(ctx context.Context, tx *sql.Tx, proj Project) (
 	const selection = `SELECT ` + receiptItemColumns + ` FROM delivery_v2_plan_items i `
 	const bind = ` WHERE i.environment_id=$1 AND i.project_id=$2 AND i.execution_id=$3
    AND i.execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')`
-	rows, err := tx.QueryContext(ctx, selection+`
- JOIN unnest($4::text[],$5::text[],$6::text[]) WITH ORDINALITY AS t(step,kind,ref,ord)
-   ON i.execution_step_id=t.step AND i.target_kind=t.kind AND i.target_key=t.ref`+bind+`
- ORDER BY t.ord,i.id FOR UPDATE OF i`, proj.EnvID, proj.ID, proj.ExecutionRunID, b.steps, b.kinds, b.keys)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var changes []planChange
-	for rows.Next() {
-		it, err := scanReceiptItem(rows)
+	return store.Rows(ctx, tx, func(row *sql.Rows, change *planChange) error {
+		it, err := scanReceiptItem(row)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		k := receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}
 		r, ok := b.byKey[k]
 		if !ok {
-			return nil, planWriteError()
+			return planWriteError()
 		}
 		delete(b.byKey, k)
-		changes = append(changes, r.change(&it, r.target.Status, r.target.ErrorMessage))
-	}
-	return changes, rows.Err()
+		*change = r.change(&it, r.target.Status, r.target.ErrorMessage)
+		return nil
+	}, selection+`
+ JOIN unnest($4::text[],$5::text[],$6::text[]) WITH ORDINALITY AS t(step,kind,ref,ord)
+   ON i.execution_step_id=t.step AND i.target_kind=t.kind AND i.target_key=t.ref`+bind+`
+ ORDER BY t.ord,i.id FOR UPDATE OF i`, proj.EnvID, proj.ID, proj.ExecutionRunID, b.steps, b.kinds, b.keys)
 }
 
 func (s *Service) applyReceiptBatchTx(ctx context.Context, tx *sql.Tx, proj Project, b receiptBatch) error {

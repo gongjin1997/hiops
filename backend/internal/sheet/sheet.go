@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/xuri/excelize/v2"
@@ -21,8 +22,7 @@ const MediaType = "application/vnd.openxmlformats-officedocument.spreadsheetml.s
 const (
 	helpSheet     = "填写说明"
 	optionSheet   = "可选值"
-	cellLimit     = 32767 // Excel 一个单元格最多这么多字
-	templateRows  = 2000  // 模板里带下拉的行数
+	templateRows  = 2000 // 模板里带下拉的行数
 	truncatedMark = "…（内容太长，已截断）"
 )
 
@@ -151,11 +151,29 @@ func Pick[T any](items []T, ids []string, id func(T) string, cells func(T) Value
 	return rows
 }
 
+// Excel 按 UTF-16 码元计数，截断时不能拆开代理对。
+func cellPrefix(text string, limit int) string {
+	if len(text) > limit {
+		for i, r := range text {
+			limit -= utf16.RuneLen(r)
+			if limit < 0 {
+				return text[:i]
+			}
+		}
+	}
+	return text
+}
+
+// FitsCell 检查原文是否能完整写入一个单元格。
+func FitsCell(text string) bool {
+	return len(cellPrefix(text, excelize.TotalCellChars)) == len(text)
+}
+
 func clip(text string) string {
-	if utf8.RuneCountInString(text) <= cellLimit {
+	if FitsCell(text) {
 		return text
 	}
-	return string([]rune(text)[:cellLimit-utf8.RuneCountInString(truncatedMark)]) + truncatedMark
+	return cellPrefix(text, excelize.TotalCellChars-utf8.RuneCountInString(truncatedMark)) + truncatedMark
 }
 
 type styles struct{ header, must, view, text int }

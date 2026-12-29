@@ -1033,16 +1033,17 @@ FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 `+lock, envID, proje
 	if proj.ExecutionRunID == "" || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return nil
 	}
-	items, err := openReceiptItemsTx(ctx, tx, proj)
-	if err != nil {
-		return err
-	}
 	run, err := s.ExecutionService.GetRunProgressTx(ctx, tx, envID, proj.ExecutionRunID)
 	if err != nil {
 		return err
 	}
-	if run.Kind != execution.KindDeliveryPlan || (strings.TrimSpace(run.SourceRef) != "" && run.SourceRef != projectID) {
+	// 只有计划执行和工程双向匹配才读取、锁定和推进计划项。
+	if run.Kind != execution.KindDeliveryPlan || run.SourceRef != projectID {
 		return nil
+	}
+	items, err := openReceiptItemsTx(ctx, tx, proj)
+	if err != nil {
+		return err
 	}
 
 	itemsChanged, err := s.syncPlanReceipts(ctx, tx, proj, &run, items, false)
@@ -1097,10 +1098,10 @@ FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 `+lock, envID, proje
 // ApplyRunTerminalTx atomically updates the owning delivery project's status when its
 // kernel run reaches a terminal status (B08) and emits an SSE terminal event (B07).
 func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
-	if run.Kind == execution.KindDeliveryVerify && strings.TrimSpace(run.SourceRef) != "" {
+	if run.Kind == execution.KindDeliveryVerify && run.SourceRef != "" {
 		return s.applyVerifyRunTerminalTx(ctx, tx, run)
 	}
-	if run.Kind != execution.KindDeliveryPlan || strings.TrimSpace(run.SourceRef) == "" {
+	if run.Kind != execution.KindDeliveryPlan || run.SourceRef == "" {
 		return nil
 	}
 	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, run.SourceRef)
@@ -1149,7 +1150,7 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 }
 
 func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
-	projectID := strings.TrimSpace(run.SourceRef)
+	projectID := run.SourceRef
 	if projectID == "" || run.EnvID == "" || run.ID == "" ||
 		(!execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention) {
 		return nil
@@ -1450,45 +1451,43 @@ func checkUnconfirmedItems(items []PlanItem) error {
 	}
 }
 
-func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
-	seen := make(map[string]bool)
-	var steps pq.StringArray
-	byTarget := make(map[receiptKey]*PlanItem, len(items))
+// 同一工程内，一次重试可能沿用主机和步骤。先按完整绑定索引，避免陈旧计划项覆盖当前回执。
+type planBinding struct{ run, step, kind, key string }
+
+func indexPlanItems(items []PlanItem, include func(*PlanItem) bool) (pq.StringArray, map[planBinding]*PlanItem) {
+	steps := make(map[string]bool)
+	targets := make(map[planBinding]*PlanItem)
 	for i := range items {
 		it := &items[i]
-		if it.ExecutionStepID == "" || it.ExecutionID == "" {
+		if it.ExecutionID == "" || it.ExecutionStepID == "" || include != nil && !include(it) {
 			continue
 		}
-		if !seen[it.ExecutionStepID] {
-			seen[it.ExecutionStepID] = true
-			steps = append(steps, it.ExecutionStepID)
-		}
-		byTarget[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}] = it
+		steps[it.ExecutionStepID] = true
+		targets[planBinding{it.ExecutionID, it.ExecutionStepID, it.TargetKind, it.TargetKey}] = it
 	}
+	return slices.Collect(maps.Keys(steps)), targets
+}
+
+func populatePlanItemAttempts(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
+	steps, targets := indexPlanItems(items, nil)
 	if len(steps) == 0 {
 		return nil
 	}
-	rows, err := q.QueryContext(ctx, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`)
+	return store.EachRow(ctx, q, func(row *sql.Rows) error {
+		var key planBinding
+		var att PlanItemAttempt
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
+			return err
+		}
+		if it := targets[key]; it != nil {
+			it.Attempts = append(it.Attempts, att)
+		}
+		return nil
+	}, `WITH targets AS MATERIALIZED (`+planReceiptTargets+`)
  SELECT t.run_id,t.step_id,t.target_kind,t.target_key,
         a.attempt_no,a.status,a.external_ref,a.message,a.started_at,a.finished_at
  FROM targets t JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=t.step_id AND a.run_id=t.run_id
  ORDER BY a.attempt_no,a.started_at`, steps, envID, projectID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key receiptKey
-		var run string
-		var att PlanItemAttempt
-		if err := rows.Scan(&run, &key.owner, &key.kind, &key.key, &att.AttemptNo, &att.Status, &att.ExternalRef, &att.Message, &att.StartedAt, &att.FinishedAt); err != nil {
-			return err
-		}
-		if it := byTarget[key]; it != nil && it.ExecutionID == run {
-			it.Attempts = append(it.Attempts, att)
-		}
-	}
-	return rows.Err()
 }
 
 // ConfirmItemRemoved completes a manual scale-in removal item (pending_manual_confirm),
@@ -1844,30 +1843,11 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 	return report, nil
 }
 
-// ListEventsAfter loads append-only project events after afterSeq for SSE resume.
-func (s *Service) ListEventsAfter(ctx context.Context, envID, projectID string, afterSeq int64, limit int) ([]ProjectEvent, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 100
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT seq, project_id, environment_id, event_type, step_key, status, message, payload, actor_id, created_at
-FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq ASC LIMIT $4`,
-		envID, projectID, afterSeq, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]ProjectEvent, 0)
-	for rows.Next() {
-		var ev ProjectEvent
-		if err := rows.Scan(&ev.Seq, &ev.ProjectID, &ev.EnvID, &ev.EventType, &ev.StepKey, &ev.Status, &ev.Message, &ev.Payload, &ev.ActorID, &ev.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, ev)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
+func (s *Service) projectEvents(ctx context.Context, envID, projectID string, after int64) ([]ProjectEvent, error) {
+	return store.Rows(ctx, s.DB, func(row *sql.Rows, ev *ProjectEvent) error {
+		return row.Scan(&ev.Seq, &ev.ProjectID, &ev.EnvID, &ev.EventType, &ev.StepKey, &ev.Status, &ev.Message, &ev.Payload, &ev.ActorID, &ev.CreatedAt)
+	}, `SELECT seq,project_id,environment_id,event_type,step_key,status,message,payload,actor_id,created_at
+FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND seq>$3 ORDER BY seq LIMIT 100`, envID, projectID, after)
 }
 
 func computeProjectSummary(proj Project, items []PlanItem) ProjectSummary {

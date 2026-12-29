@@ -56,8 +56,11 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
 	exec(`UPDATE delivery_v2_projects SET updated_at='2024-01-01' WHERE id='project-001'; TRUNCATE sync_probe`)
 	// Project 65 is ready for a transition even while the first page is
 	// waiting on other writers. Releasing the lock must not be necessary.
-	insert(2, 65)
-	exec(`UPDATE exec_runs SET status='succeeded' WHERE id='run-65'`)
+	insert(2, 67)
+	// 工程保存了执行编号并不能证明归属，执行也必须指回这个工程。
+	exec(`UPDATE exec_runs SET status='succeeded',source_ref=CASE id
+  WHEN 'run-66' THEN '' WHEN 'run-67' THEN 'project-065' ELSE source_ref END
+  WHERE id IN ('run-65','run-66','run-67')`)
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -68,8 +71,12 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
 	}
 	limited, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if _, err := svc.SyncActiveProjects(limited, h.EnvID); err != nil {
+	if err := svc.SyncActiveProjects(limited, h.EnvID); err != nil {
 		t.Fatalf("blocked project stalled poll: %v", err)
+	}
+	var unrelated int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_projects WHERE id IN ('project-066','project-067') AND status='running'`).Scan(&unrelated); err != nil || unrelated != 2 {
+		t.Fatalf("来源未填写或不属于本工程的执行改变了工程状态，仍在运行 %d 条，错误 %v", unrelated, err)
 	}
 	var status string
 	if err := h.DB.QueryRowContext(ctx, `SELECT status,(SELECT count(*) FROM sync_probe) FROM delivery_v2_projects WHERE id='project-065'`).Scan(&status, &writes); err != nil || status != workflow.StatusPendingAcceptance || writes != 1 {

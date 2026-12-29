@@ -233,7 +233,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	if len(settled.PlanItems) != 1 || settled.PlanItems[0].ExecutionStatus != "succeeded" {
 		t.Fatalf("B07: expected succeeded plan item, got %+v", settled.PlanItems)
 	}
-	// Verify SSE events (item.updated + execution.terminal) were recorded and streamed via ?lastEventId=0&once=1.
+	// 核对计划项和执行结束事件均已落库。
 	var evCount int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_v2_events WHERE project_id=$1 AND event_type IN ('item.updated','execution.terminal')`, proj.ID).Scan(&evCount); err != nil || evCount < 2 {
 		t.Fatalf("B07: expected item.updated & execution.terminal SSE events in DB, got count=%d err=%v", evCount, err)

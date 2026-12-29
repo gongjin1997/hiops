@@ -2,11 +2,13 @@ package workflow
 
 import (
 	"context"
+	"database/sql"
 	"net/http"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/execution"
+	"hiops/internal/store"
 )
 
 // PendingTransfer identifies one decision. Resolve other files on the same
@@ -54,47 +56,32 @@ func requireResolvedTransfers(ctx context.Context, q queryRunner, envID, project
 }
 
 func populatePendingTransfers(ctx context.Context, q queryRunner, envID, projectID string, items []PlanItem) error {
-	var steps pq.StringArray
-	seen := make(map[string]bool)
-	byTarget := make(map[receiptKey]*PlanItem)
-	for i := range items {
-		it := &items[i]
-		if it.TargetKind != "host" || it.ExecutionStepID == "" || it.ExecutionID == "" || it.Waived {
-			continue
+	steps, targets := indexPlanItems(items, func(it *PlanItem) bool {
+		if it.TargetKind != execution.TargetHost || it.Waived {
+			return false
 		}
+		// 某个前置制品先失败或取消时，其余制品仍可能在等待核对。
 		switch it.ExecutionStatus {
 		case execution.StatusUnconfirmed, execution.StatusManualIntervention, execution.StatusFailed, execution.StatusCancelled:
-			// Another prerequisite can have failed or cancelled the dependent
-			// script while an earlier host operation still has no receipt.
-		default:
-			continue
+			return true
 		}
-		if !seen[it.ExecutionStepID] {
-			seen[it.ExecutionStepID] = true
-			steps = append(steps, it.ExecutionStepID)
-		}
-		byTarget[receiptKey{it.ExecutionStepID, it.TargetKind, it.TargetKey}] = it
-	}
+		return false
+	})
 	if len(steps) == 0 {
 		return nil
 	}
-	rows, err := q.QueryContext(ctx, `WITH pending AS (`+pendingTransferTargets+`)
- SELECT script_id, run_id,target_kind,target_key,id,attempt_count,artifact_id,filename,total,status,message FROM pending`, steps, envID, projectID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key receiptKey
-		var run, status, message string
+	return store.EachRow(ctx, q, func(row *sql.Rows) error {
+		var key planBinding
+		var status, message string
 		var pending PendingTransfer
-		if err := rows.Scan(&key.owner, &run, &key.kind, &key.key, &pending.TargetID, &pending.AttemptCount, &pending.ArtifactID, &pending.Filename, &pending.Count, &status, &message); err != nil {
+		if err := row.Scan(&key.run, &key.step, &key.kind, &key.key, &pending.TargetID, &pending.AttemptCount, &pending.ArtifactID, &pending.Filename, &pending.Count, &status, &message); err != nil {
 			return err
 		}
-		if it := byTarget[key]; it != nil && it.ExecutionID == run {
+		if it := targets[key]; it != nil {
 			it.PendingTransfer = &pending
 			it.ExecutionStatus, it.LastError = status, message
 		}
-	}
-	return rows.Err()
+		return nil
+	}, `WITH pending AS (`+pendingTransferTargets+`)
+ SELECT run_id,script_id,target_kind,target_key,id,attempt_count,artifact_id,filename,total,status,message FROM pending`, steps, envID, projectID)
 }

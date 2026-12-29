@@ -4,70 +4,59 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http"
+	"strings"
+	"time"
+
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
 	"hiops/internal/store"
-	"net/http"
-	"strings"
-	"time"
 )
 
-func (s *Service) pauseSchedule(w http.ResponseWriter, r *http.Request) {
-	s.scheduleStateAction(w, r, "paused", "schedule.pause")
-}
-
-func (s *Service) resumeSchedule(w http.ResponseWriter, r *http.Request) {
-	s.scheduleStateAction(w, r, "active", "schedule.resume")
-}
-
-func (s *Service) scheduleStateAction(w http.ResponseWriter, r *http.Request, state, action string) {
-	actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
-	if !ok {
-		return
+func (s *Service) scheduleAction(state, action string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := s.ProjectAuth(w, r, perm.LevelOperate)
+		if !ok {
+			return
+		}
+		result, err := s.changeScheduleState(r.Context(), r.PathValue("environment"), r.PathValue("schedule"), actor.ID, state, action)
+		if err != nil {
+			httpx.StoreError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, result)
 	}
-	ctx, project, id := r.Context(), r.PathValue("environment"), r.PathValue("schedule")
-	result, err := s.ChangeScheduleState(ctx, project, id, actor.ID, state, action)
-	if err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, result)
 }
 
-func (s *Service) ChangeScheduleState(ctx context.Context, project, id, actor, state, action string) (ScheduleRecord, error) {
+func (s *Service) changeScheduleState(ctx context.Context, project, id, actor, state, action string) (ScheduleRecord, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return ScheduleRecord{}, err
 	}
 	defer tx.Rollback()
-	if err := lockScheduleProject(ctx, tx, project); err != nil {
-		return ScheduleRecord{}, err
-	}
-	schedule, err := lockSchedule(ctx, tx, project, id)
+	schedule, err := lockManagedSchedule(ctx, tx, project, id, actor)
 	if err != nil {
 		return schedule, err
 	}
-	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
-		return schedule, err
-	}
-	if schedule.State == "cancelled" {
-		return schedule, scheduleCancelled()
-	}
-	if schedule.State == "completed" {
-		return schedule, httpx.ReleaseConflict("一次计划已处理，其手动执行与历史仍可使用")
-	}
 	if schedule.State == state {
 		return schedule, tx.Commit()
+	}
+	// 已完成的一次计划仍可取消。取消只移除后续触发，不改变已启动的运行。
+	if state != "cancelled" {
+		if err := schedule.allowChange(); err != nil {
+			return schedule, err
+		}
 	}
 	if state == "active" {
 		if err := checkScheduleOwner(ctx, tx, schedule); err != nil {
 			return schedule, err
 		}
 	}
-	err = tx.QueryRowContext(ctx, `UPDATE flow_schedules SET state=$3,updated_at=clock_timestamp()
-WHERE environment_id=$1 AND id=$2 RETURNING updated_at`, project, id, state).Scan(&schedule.UpdatedAt)
+	err = tx.QueryRowContext(ctx, `UPDATE flow_schedules SET state=$3,
+ next_run_at=CASE WHEN $3='cancelled' THEN NULL ELSE next_run_at END,updated_at=clock_timestamp()
+ WHERE environment_id=$1 AND id=$2 RETURNING next_run_at,updated_at`, project, id, state).Scan(&schedule.NextRunAt, &schedule.UpdatedAt)
 	if err != nil {
 		return schedule, err
 	}
@@ -137,14 +126,8 @@ func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, r
 		return empty, false, err
 	}
 	defer tx.Rollback()
-	if err := lockScheduleProject(ctx, tx, project); err != nil {
-		return empty, false, err
-	}
-	schedule, err := lockSchedule(ctx, tx, project, id)
+	schedule, err := lockManagedSchedule(ctx, tx, project, id, actor)
 	if err != nil {
-		return empty, false, err
-	}
-	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return empty, false, err
 	}
 	prior, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences
@@ -196,14 +179,8 @@ func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occ
 		return empty, err
 	}
 	defer tx.Rollback()
-	if err := lockScheduleProject(ctx, tx, project); err != nil {
-		return empty, err
-	}
-	schedule, err := lockSchedule(ctx, tx, project, id)
+	schedule, err := lockManagedSchedule(ctx, tx, project, id, actor)
 	if err != nil {
-		return empty, err
-	}
-	if err := authorizeScheduleManager(ctx, tx, schedule, actor); err != nil {
 		return empty, err
 	}
 	if schedule.State == "cancelled" {

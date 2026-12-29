@@ -6,6 +6,7 @@ import (
 	"io"
 	"regexp"
 	"slices"
+	"strings"
 	"testing"
 
 	"hiops/internal/configcenter/dictionarybook"
@@ -264,4 +265,11 @@ func TestParseReadsStaleA1DimensionAndReportsExactFieldErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertFieldErr("formulaCell", buf.Bytes(), "platform", "rows[2].value")
+}
+
+func TestBuildRejectsPartialText(t *testing.T) {
+	data, err := dictionarybook.Build([]dictionarybook.Row{{Namespace: "delivery", Code: "test", Name: "测试", Value: strings.Repeat("🟢", 16384)}})
+	if err == nil || data != nil || !strings.Contains(err.Error(), "上限") {
+		t.Fatal("partial dictionary export", err)
+	}
 }

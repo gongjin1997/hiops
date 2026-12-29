@@ -61,7 +61,7 @@ import {
 } from './ledger/model'
 import M from './ledger/messages.json'
 import { msg } from '@/i18n'
-import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
+import { api, apiUrl, enc, getItems } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { readAllPages } from '@/lib/request/pages'
 import { envApi } from '@/lib/env'
@@ -474,8 +474,8 @@ export const saveSitePlan = (env: string, body: SavePlanRequest) =>
 export const useSiteCerts = (env: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.certs(env),
-    queryFn: () => api.get<{ items: SiteCertificate[] }>(envApi(env, '/site/certificates')),
-    select: (d) => itemsOf(d),
+    queryFn: ({ signal }) =>
+      getItems<SiteCertificate>(envApi(env, '/site/certificates'), { signal }),
     enabled,
   })
 
@@ -591,11 +591,10 @@ export const useRunningSpecs = (env: string, product: string, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.runningSpecs(env, product),
     queryFn: ({ signal }) =>
-      api.get<{ items: RunningSpecItem[] }>(envApi(env, '/site/inventory/running-specs'), {
+      getItems<RunningSpecItem>(envApi(env, '/site/inventory/running-specs'), {
         signal,
         query: { product },
       }),
-    select: (d) => itemsOf(d),
     enabled: enabled && !!product,
   })
 

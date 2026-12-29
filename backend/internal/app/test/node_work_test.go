@@ -11,6 +11,7 @@ import (
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/host"
 	"hiops/internal/exec"
+	"hiops/internal/node/enroll"
 	"hiops/internal/ops"
 )
 
@@ -47,6 +48,82 @@ func queueWork(t *testing.T, tx *sql.Tx) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+func TestNodeProvisionDeadlinePostgres(t *testing.T) {
+	s, h, admin, _ := nodeWorkFixture(t)
+	const path = workNode + "/provision"
+	submit := func(status string) string {
+		t.Helper()
+		var out struct{ ID, Status string }
+		identityRequest(t, h, "POST", path, map[string]string{"action": "uninstall"}, admin, 202, &out)
+		if out.ID == "" || out.Status != status {
+			t.Errorf("submit got %v want status %s", out, status)
+		}
+		return out.ID
+	}
+	check := func(id, status string, end *time.Time) {
+		t.Helper()
+		var detail struct{ Status string }
+		identityRequest(t, h, "GET", path+"/"+id, nil, admin, 200, &detail)
+		if detail.Status != status {
+			t.Errorf("detail status=%q want %q", detail.Status, status)
+		}
+		var history enroll.NodeAgentMaintenance
+		identityRequest(t, h, "GET", path, nil, admin, 200, &history)
+		if history.Candidates == nil {
+			t.Fatal("missing candidate list")
+		}
+		for _, v := range history.Items {
+			if v.ID == id {
+				if v.Status != status || (end == nil) != (v.FinishedAt == nil) || (end != nil && !end.Equal(*v.FinishedAt)) {
+					t.Fatalf("history status=%s finished=%v want %s %v", v.Status, v.FinishedAt, status, end)
+				}
+				return
+			}
+		}
+		t.Fatal("missing maintenance history")
+	}
+	id := submit("queued")
+	check(id, "queued", nil)
+	for _, stmt := range []string{
+		`UPDATE node_agent_installs SET created_at=now()-interval '16 minutes' WHERE id=$1 RETURNING created_at+interval '15 minutes'`,
+		`UPDATE node_agent_installs SET status='leased',lease_until=now()-interval '30 seconds' WHERE id=$1 RETURNING lease_until`,
+	} {
+		var end time.Time
+		if err := s.DB.QueryRow(stmt, id).Scan(&end); err != nil {
+			t.Fatal(err)
+		}
+		check(id, "expired", &end)
+		next := submit("queued")
+		if next == id {
+			t.Fatal("an expired request was reused")
+		}
+		check(id, "expired", &end)
+		check(next, "queued", nil)
+		id = next
+		if _, err := s.DB.Exec(`UPDATE node_agent_installs SET status='leased',lease_until=now()+interval '1 minute' WHERE id=$1`, id); err != nil {
+			t.Fatal(err)
+		}
+		check(id, "leased", nil)
+		if submit("leased") != id {
+			t.Fatal("repeated request lost the active lease")
+		}
+	}
+}
+
+func TestNodeProvisionConflictingVersionsPostgres(t *testing.T) {
+	s, h, admin, _ := nodeWorkFixture(t)
+	if _, err := s.DB.Exec(`INSERT INTO node_agent_candidates(node_id,environment_id,token_hash,version,digest)
+ SELECT 'work-node','main','work-hash',v,repeat('a',64) FROM unnest(ARRAY['1.0','2.0']) v`); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		version string
+		want    int
+	}{{"1.0", 202}, {"1.0", 202}, {"2.0", 409}} {
+		identityRequest(t, h, "POST", workNode+"/provision", map[string]string{"action": "upgrade", "version": tc.version}, admin, tc.want, nil)
+	}
 }
 
 func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {

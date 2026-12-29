@@ -177,7 +177,6 @@ export const assets = {
     },
     what: '主机',
     list: '主机列表',
-    readError: '刷新失败，下面是上次读到的内容。',
     overview: {
       os: '系统',
       cpu: 'CPU',
@@ -242,7 +241,7 @@ export const assets = {
     runs: {
       cols: { type: '类型', name: '名称', status: '状态', actor: '发起人', time: '开始时间' },
       empty: '最近没有涉及这台主机的执行',
-      note: '最近 20 条。同名旧机器的记录也会列出来。',
+      note: '最近 20 条。同名机器的记录按主机和节点编号区分。',
     },
     usage: {
       user: '使用人',
