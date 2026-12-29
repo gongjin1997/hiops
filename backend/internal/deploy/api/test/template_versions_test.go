@@ -504,7 +504,38 @@ func TestTemplateVersionsControlledAPI(t *testing.T) {
 	}
 }
 
-// Exercise the two persisted key formats without the middleware cache.
+// A cache miss must preserve the actor and environment scope of a deployment key.
+func TestDeploymentReplayAcrossEntryPoints(t *testing.T) {
+	f := newAPIFixture(t)
+	mux, _ := f.routes()
+	id := saveAPI(t, mux, versionInput("local"))
+	var group versionStack
+	raw := invokeAPI(t, mux, "POST", "deploy/run-groups", stepMap{"name": "pinned", "members": []stepMap{{"templateId": id}}}, 201)
+	if json.Unmarshal(raw, &group) != nil || group.ID == "" {
+		t.Fatal("missing group")
+	}
+	post := func(path, key string, body stepMap, want int) {
+		t.Helper()
+		data, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/environments/"+apiEnv+"/deploy/"+path, bytes.NewReader(data))
+		req.Header.Set(httpx.IdempotencyKeyHeader, key)
+		res := httptest.NewRecorder()
+		mux.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s returned %d, want %d", path, res.Code, want)
+		}
+	}
+	post("stacks", "intent-1", stepMap{"templateId": id}, 202)
+	post("run-groups/"+group.ID+"/execute", "intent-1", stepMap{}, 409)
+	if f.runs() != 1 || f.count(`SELECT count(*) FROM deploy_stacks`) != 1 {
+		t.Fatal("duplicate deployment after cache loss")
+	}
+	post("run-groups/"+group.ID+"/execute", "intent-2", stepMap{}, 202)
+	if f.runs() != 2 || f.count(`SELECT count(*) FROM deploy_stacks`) != 2 {
+		t.Fatal("distinct intent rejected")
+	}
+}
+
 // A group pins a number, but a same-number edit may change its step types.
 func TestTemplateVersionsReplayAfterStepChange(t *testing.T) {
 	for _, group := range []bool{false, true} {
@@ -554,12 +585,8 @@ func TestTemplateVersionsReplayAfterStepChange(t *testing.T) {
 					t.Fatal("initial stack not admitted")
 				}
 				original := f.run(engine)
-				expected := "stack-run:" + store.TokenDigest(apiActor+"\x00"+route+"\x00"+key)
-				if firstAPI {
-					expected = "api-run:" + store.TokenDigest(apiActor+"\x00"+key)
-				}
-				if original.IdempotencyKey != expected {
-					t.Fatal("changed persisted key format")
+				if original.IdempotencyKey != "deploy-run:"+store.TokenDigest(apiActor+"\x00"+key) {
+					t.Fatal("deployment key depends on path or resolved step types")
 				}
 				sends := f.sends.Load()
 				invokeAPI(t, mux, "PUT", "deploy/templates/"+id, stepMap{"steps": second["steps"]}, 200)

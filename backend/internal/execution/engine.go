@@ -210,6 +210,19 @@ func (s *Service) CreateRun(ctx context.Context, req CreateRunRequest) (Run, err
 	return run, nil
 }
 
+const deploymentKeyPrefix = "deploy-run:"
+
+var ErrDeploymentAccepted = errors.New("部署已受理，请核对原执行记录")
+
+// DeploymentKey stays the same across stack and group entry points even
+// if a same-number template edit changes which steps would run.
+func DeploymentKey(actor, key string) string {
+	if key = strings.TrimSpace(key); key == "" {
+		return ""
+	}
+	return deploymentKeyPrefix + store.TokenDigest(actor+"\x00"+key)
+}
+
 // CreateRunTx validates the DAG and step inputs, expands targets, acquires Level-2
 // service-instance target locks inside the admission transaction, and persists the run.
 func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequest) (Run, error) {
@@ -251,11 +264,9 @@ func (s *Service) CreateRunTx(ctx context.Context, tx *sql.Tx, req CreateRunRequ
 		var existingID string
 		err := tx.QueryRowContext(ctx, `SELECT id FROM exec_runs WHERE environment_id=$1 AND idempotency_key=$2`, req.EnvID, req.IdempotencyKey).Scan(&existingID)
 		if err == nil && existingID != "" {
-			// Normal replays are handled by the actor-scoped HTTP cache.
-			// A cache miss after a committed API operation must not start
-			// the same action or associate a new stack with an old run.
-			if strings.HasPrefix(req.IdempotencyKey, "api-run:") {
-				return Run{}, runRejection{errors.New("接口部署已受理，请先核对原执行记录")}
+			// A deployment cannot attach a second stack to a committed run.
+			if strings.HasPrefix(req.IdempotencyKey, deploymentKeyPrefix) {
+				return Run{}, runRejection{ErrDeploymentAccepted}
 			}
 			return s.loadRunTx(ctx, tx, existingID, runWithHistory)
 		}

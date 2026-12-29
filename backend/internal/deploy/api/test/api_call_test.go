@@ -567,7 +567,7 @@ func TestPlatformAPIDurableAdmissionKey(t *testing.T) {
 			t.Fatalf("durable admission HTTP %d", rec.Code)
 		}
 	}
-	if f.sends.Load() != 1 || !strings.HasPrefix(f.run(engine).IdempotencyKey, "api-run:") {
+	if f.sends.Load() != 1 || f.run(engine).IdempotencyKey != execution.DeploymentKey(apiActor, "opaque-admission-marker") {
 		t.Fatal("a cache loss repeated the send")
 	}
 }

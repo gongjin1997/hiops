@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -241,20 +242,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 			}
 		}
 	}
-	// The actor-scoped HTTP response cache handles normal replay. If it
-	// disappears, a committed deployment must not create a second stack.
-	key, alternate := stackRunKeys(r, scope.actor.ID, plan.steps)
-	if key != "" {
-		var accepted bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM exec_runs WHERE environment_id=$1 AND idempotency_key IN ($2,$3))`, scope.env, key, alternate).Scan(&accepted); err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		if accepted {
-			httpx.Fail(w, 409, "部署已受理，请核对原执行记录")
-			return
-		}
-	}
+	key := execution.DeploymentKey(scope.actor.ID, r.Header.Get(httpx.IdempotencyKeyHeader))
 	inputs, err := json.Marshal(binding)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -265,6 +253,10 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 		Actor: scope.actor.ID, ActorType: scope.actor.SubjectType, Inputs: inputs, Steps: plan.steps, IdempotencyKey: key,
 	})
 	if err != nil {
+		if errors.Is(err, execution.ErrDeploymentAccepted) {
+			httpx.Fail(w, http.StatusConflict, execution.ErrDeploymentAccepted.Error())
+			return
+		}
 		log.Printf("request failed id=%s: deploy stack admit run (type=%T)", requestID(w, r), err)
 		httpx.Fail(w, 409, "部署执行未受理，请核对依赖、执行状态与重复请求")
 		return
