@@ -96,8 +96,9 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 	}
 
 	// 4. Certificates expiry countdown & status.
+	certs := "/api/v1/environments/" + h.EnvID + "/site/certificates"
 	var expSoon site.SiteCertificate
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/certificates", map[string]any{
+	h.API(http.MethodPost, certs, map[string]any{
 		"name":        "api-tls",
 		"serviceName": "order-api",
 		"subject":     "CN=order-api.internal",
@@ -106,6 +107,15 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 	if expSoon.ExpiryStatus != "expiring_soon" {
 		t.Fatalf("expected expiring_soon for 10d cert, got %+v", expSoon)
 	}
+	var list struct {
+		Items []site.SiteCertificate
+		Total int
+	}
+	h.API(http.MethodGet, certs, nil, http.StatusOK, &list)
+	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != expSoon.ID {
+		t.Fatalf("证书清单未包含刚登记的证书 %+v", list)
+	}
+	h.API(http.MethodGet, certs+"?versionId=unrelated", nil, http.StatusBadRequest, nil)
 }
 
 // TestPrecheckGateWaiverAndLiveInventoryPostgres exercises P5-17 with 3 real
