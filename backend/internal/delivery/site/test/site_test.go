@@ -116,6 +116,27 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 		t.Fatalf("证书清单未包含刚登记的证书 %+v", list)
 	}
 	h.API(http.MethodGet, certs+"?versionId=unrelated", nil, http.StatusBadRequest, nil)
+	edit := map[string]any{"name": expSoon.Name, "subject": "最新登记", "expiresAt": expSoon.ExpiresAt}
+	h.API(http.MethodPost, certs, edit, http.StatusConflict, nil)
+	edit["id"] = expSoon.ID
+	h.API(http.MethodPost, certs, edit, http.StatusUnprocessableEntity, nil)
+	edit["updatedAt"] = expSoon.UpdatedAt
+	var current site.SiteCertificate
+	h.API(http.MethodPost, certs, edit, http.StatusCreated, &current)
+	if current.ID != expSoon.ID || !current.UpdatedAt.After(expSoon.UpdatedAt) {
+		t.Fatalf("证书编号或更新时间有误 %+v", current)
+	}
+	edit["subject"] = "未刷新窗口"
+	h.API(http.MethodPost, certs, edit, http.StatusConflict, nil)
+	edit["updatedAt"] = current.UpdatedAt
+	edit["id"] = "other"
+	h.API(http.MethodPost, certs, edit, http.StatusConflict, nil)
+	edit["id"], edit["name"] = current.ID, "other"
+	h.API(http.MethodPost, certs, edit, http.StatusConflict, nil)
+	h.API(http.MethodGet, certs, nil, http.StatusOK, &list)
+	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].Subject != "最新登记" {
+		t.Fatalf("冲突覆盖了其他窗口的修改 %+v", list)
+	}
 }
 
 // TestPrecheckGateWaiverAndLiveInventoryPostgres exercises P5-17 with 3 real

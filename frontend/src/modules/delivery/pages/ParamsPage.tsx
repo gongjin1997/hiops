@@ -337,7 +337,7 @@ function ParamsWorkspace({ env }: { env: string }) {
   )
 
   const saveCert = useAction((v: Parameters<typeof upsertSiteCert>[1]) => upsertSiteCert(env, v), {
-    invalidate: [deliveryKeys.certs(env), [env, 'delivery', 'site-plan']],
+    invalidate: [deliveryKeys.certs(env), [env, 'delivery', 'precheck']],
     success: P.certSaved,
     form: certForm,
     onSuccess: () => {
@@ -1223,17 +1223,6 @@ function ParamsWorkspace({ env }: { env: string }) {
           scrollToFirstError
           onFinish={(v) => {
             if (!canWrite || tab !== 'certs' || saveCert.isPending) return
-            const existing = certs.data?.find((c) => c.name === v.name.trim())
-            if (
-              editingCert
-                ? existing?.id !== editingCert.id || existing.updatedAt !== editingCert.updatedAt
-                : existing
-            ) {
-              certForm.setFields([
-                { name: 'name', errors: [editingCert ? R.certConflict : R.duplicateCert] },
-              ])
-              return
-            }
             const wall = v.expiresAt
             const expiresAt = siteBoundary(wall, zone, false)
             if (
@@ -1246,6 +1235,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             }
             saveCert.mutate({
               id: editingCert?.id,
+              updatedAt: editingCert?.updatedAt,
               name: v.name.trim(),
               serviceName: v.serviceName?.trim(),
               subject: v.subject?.trim(),

@@ -117,7 +117,8 @@ type SavePlanRequest struct {
 
 // UpsertCertificateRequest registers or updates one TLS/service certificate expiration record.
 type UpsertCertificateRequest struct {
-	ID          string    `json:"id,omitempty" label:"证书编号"`
+	ID          string    `json:"id,omitempty" label:"证书编号" desc:"新建不填，编辑时与原更新时间一并提交"`
+	UpdatedAt   time.Time `json:"updatedAt,omitempty" label:"原更新时间" desc:"编辑时原样提交列表中的更新时间"`
 	Name        string    `json:"name" label:"证书名称" required:"true" minLength:"1" maxLength:"128"`
 	ServiceName string    `json:"serviceName,omitempty" label:"关联服务" maxLength:"128"`
 	Subject     string    `json:"subject,omitempty" label:"证书主题" maxLength:"256"`

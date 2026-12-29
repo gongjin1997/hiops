@@ -177,26 +177,9 @@ func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request, act
 }
 
 func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request, actor httpx.Actor, in UpsertCertificateRequest) {
-	var fe httpx.FieldErrors
-	if strings.TrimSpace(in.Name) == "" {
-		fe.Add("name", "证书名称不能为空")
-	}
-	if in.ExpiresAt.IsZero() {
-		fe.Add("expiresAt", "证书过期时间不能为空")
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("environment"), SiteCertificate{
-		ID:          in.ID,
-		Name:        in.Name,
-		ServiceName: in.ServiceName,
-		Subject:     in.Subject,
-		ExpiresAt:   in.ExpiresAt,
-	}, actor.ID, actor.Name, actorSubj(r))
+	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("environment"), in, actor.ID, actor.Name, actorSubj(r))
 	if err != nil {
-		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "证书登记失败，请检查名称与有效期"), nil)
+		httpx.RespondReleaseError(w, err)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusCreated, cert)

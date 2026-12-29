@@ -134,10 +134,10 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 			t.Errorf("%s: stale=%t want %t", step, got, want)
 		}
 	}
-	saveCert := func(service string, age time.Duration) site.SiteCertificate {
+	saveCert := func(service string, age time.Duration, prev site.SiteCertificate) site.SiteCertificate {
 		t.Helper()
 		var cert site.SiteCertificate
-		h.API(http.MethodPost, api+"certificates", map[string]any{"name": "tls-" + service, "serviceName": service, "subject": "CN=sample.invalid", "expiresAt": time.Now().UTC().Add(age)}, http.StatusCreated, &cert)
+		h.API(http.MethodPost, api+"certificates", map[string]any{"id": prev.ID, "updatedAt": prev.UpdatedAt, "name": "tls-" + service, "serviceName": service, "subject": "CN=sample.invalid", "expiresAt": time.Now().UTC().Add(age)}, http.StatusCreated, &cert)
 		return cert
 	}
 	// 只安装主机服务的项目不使用集群或其他服务的清单。
@@ -145,9 +145,9 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkStale(false, "host-only project, cluster configured")
-	saveCert(other, -time.Hour)
+	saveCert(other, -time.Hour, site.SiteCertificate{})
 	checkStale(false, "unrelated service certificate")
-	cert := saveCert("cfg-core", 30*24*time.Hour+12*time.Hour)
+	cert := saveCert("cfg-core", 30*24*time.Hour+12*time.Hour, site.SiteCertificate{})
 	if cert.ExpiryStatus != "ok" || cert.DaysRemaining != 31 {
 		t.Errorf("over 30 days: %s %d", cert.ExpiryStatus, cert.DaysRemaining)
 	}
@@ -157,7 +157,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		checkStale(false, "after recheck")
 	}
 	recheck()
-	if updated := saveCert("cfg-core", -time.Hour); updated.ID != cert.ID || updated.ExpiryStatus != "expired" {
+	if updated := saveCert("cfg-core", -time.Hour, cert); updated.ID != cert.ID || updated.ExpiryStatus != "expired" {
 		t.Fatal("certificate change lost identity or expiry")
 	}
 	checkStale(true, "expired replacement")

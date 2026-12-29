@@ -438,21 +438,45 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 }
 
 // UpsertCertificate saves a site certificate and computes its expiry status.
-func (s *Service) UpsertCertificate(ctx context.Context, envID string, in SiteCertificate, actorID, actorName, actorType string) (SiteCertificate, error) {
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || in.ExpiresAt.IsZero() {
-		return SiteCertificate{}, httpx.Rejection("证书名称与到期时间（expiresAt）必填")
+func (s *Service) UpsertCertificate(ctx context.Context, envID string, in UpsertCertificateRequest, actorID, actorName, actorType string) (SiteCertificate, error) {
+	var fe httpx.FieldErrors
+	in.Name = fe.Name("name", "证书名称", in.Name, 128)
+	in.Subject = fe.Line("subject", "证书主题", in.Subject, 256)
+	in.ServiceName = fe.Line("serviceName", "关联服务", in.ServiceName, 128)
+	if in.ExpiresAt.IsZero() {
+		fe.Add("expiresAt", "证书过期时间不能为空")
+	}
+	if (in.ID == "") != in.UpdatedAt.IsZero() {
+		fe.Add("updatedAt", "编辑证书时需要原编号和更新时间")
+	}
+	if fe.Any() {
+		return SiteCertificate{}, fe.ReleaseError()
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return SiteCertificate{}, err
 	}
 	defer tx.Rollback()
-	saved, err := scanCertificate(tx.QueryRowContext(ctx, `INSERT INTO delivery_site_certificates(id, environment_id, name, service_name, subject, expires_at, updated_by, updated_at)
-VALUES($1,$2,$3,$4,$5,$6,$7,now())
-ON CONFLICT(environment_id, name) DO UPDATE SET
- service_name=EXCLUDED.service_name, subject=EXCLUDED.subject, expires_at=EXCLUDED.expires_at, updated_by=EXCLUDED.updated_by, updated_at=now()
-RETURNING `+certificateColumns, store.UID(), envID, in.Name, strings.TrimSpace(in.ServiceName), strings.TrimSpace(in.Subject), in.ExpiresAt.UTC(), actorID), time.Now().UTC())
+
+	var row *sql.Row
+	if in.ID == "" {
+		row = tx.QueryRowContext(ctx, `INSERT INTO delivery_site_certificates(id,environment_id,name,service_name,subject,expires_at,updated_by)
+            VALUES($1,$2,$3,$4,$5,$6,$7)
+            ON CONFLICT(environment_id,name) DO NOTHING RETURNING `+certificateColumns,
+			store.UID(), envID, in.Name, in.ServiceName, in.Subject, in.ExpiresAt.UTC(), actorID)
+	} else {
+		row = tx.QueryRowContext(ctx, `UPDATE delivery_site_certificates SET service_name=$4,subject=$5,expires_at=$6,updated_by=$7,
+            updated_at=GREATEST(clock_timestamp(),updated_at+interval '1 microsecond')
+            WHERE id=$1 AND environment_id=$2 AND name=$3 AND updated_at=$8 RETURNING `+certificateColumns,
+			in.ID, envID, in.Name, in.ServiceName, in.Subject, in.ExpiresAt.UTC(), actorID, in.UpdatedAt)
+	}
+	saved, err := scanCertificate(row, time.Now().UTC())
+	if errors.Is(err, sql.ErrNoRows) {
+		if in.ID == "" {
+			return SiteCertificate{}, httpx.ReleaseConflict("已有同名证书，请从列表编辑。")
+		}
+		return SiteCertificate{}, httpx.ReleaseConflict("证书登记信息已变化，请重新打开后编辑。")
+	}
 	if err != nil {
 		return SiteCertificate{}, err
 	}

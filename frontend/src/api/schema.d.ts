@@ -4466,6 +4466,7 @@ export interface UpsertCertificateRequest {
   name: string;
   serviceName?: string;
   subject?: string;
+  updatedAt?: string;
 }
 
 export interface Upstream {

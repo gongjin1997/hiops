@@ -40,9 +40,7 @@
   "certNote": "仅登记证书名称、服务、主题与到期时间。请勿填写私钥或证书正文。",
   "timeZone": "现场时区",
   "badTime": "请选择有效的现场时间。",
-  "duplicateCert": "已有同名证书，请从列表编辑。",
   "snapshot": "计划规格",
   "snapshotReplicas": "计划实例数",
-  "productVersion": "产品版本",
-  "certConflict": "登记信息已变化，请刷新后重新编辑。"
+  "productVersion": "产品版本"
 }

@@ -119,15 +119,15 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 func TestSitePlanCertificateWritePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx, svc := t.Context(), h.Server.Sites
-	save := func(c site.SiteCertificate) (site.SiteCertificate, error) {
+	save := func(c site.UpsertCertificateRequest) (site.SiteCertificate, error) {
 		return svc.UpsertCertificate(ctx, h.EnvID, c, "actor", "actor", "user")
 	}
-	input := site.SiteCertificate{Name: "service-tls", Subject: "app", ExpiresAt: time.Now().UTC().Add(20 * 24 * time.Hour).Truncate(time.Second)}
+	input := site.UpsertCertificateRequest{Name: "service-tls", Subject: "app", ExpiresAt: time.Now().UTC().Add(20 * 24 * time.Hour).Truncate(time.Second)}
 	initial, err := save(input)
 	if err != nil || initial.ID == "" || initial.EnvID != h.EnvID || initial.ExpiryStatus != "expiring_soon" || initial.DaysRemaining != 20 {
 		t.Fatalf("create: id=%q expiry=%q err=%v", initial.ID, initial.ExpiryStatus, err)
 	}
-	input.ID = initial.ID
+	input.ID, input.UpdatedAt = initial.ID, initial.UpdatedAt
 	input.Subject = "new"
 	input.ExpiresAt = input.ExpiresAt.Add(60 * 24 * time.Hour)
 	for _, part := range []struct{ event, table, condition string }{

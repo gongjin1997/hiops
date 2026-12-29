@@ -341,7 +341,7 @@ describe('工程参数的部署规划与服务候选', () => {
       expiresAt: '2030-02-01T01:02:03Z',
       daysRemaining: 90,
       expiryStatus: 'ok',
-      updatedAt: '2026-09-10T01:02:03Z',
+      updatedAt: '2026-09-10T01:02:03.123456Z',
     }
     const { qc, writes } = mount({ tab: 'certs' })
     act(() => {
@@ -356,6 +356,7 @@ describe('工程参数的部署规划与服务候选', () => {
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0].body).toMatchObject({
       id: cert.id,
+      updatedAt: cert.updatedAt,
       name: cert.name,
       expiresAt: '2030-02-01T01:02:03.000Z',
     })
