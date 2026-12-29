@@ -7,6 +7,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -60,8 +61,8 @@ func (p Placement) Resolve(rules []RegionRule, name string, addresses []string, 
 }
 
 // Apply 按规则给主机归类并保存：登记主机、改名、改标签、清空归属、节点上报了新内容以后调用。
-// 没有命中规则的主机不动。
-func Apply(ctx context.Context, tx *sql.Tx, env string, hosts ...string) error {
+// 没有命中规则的主机不动。主机登记或编辑已写入修订，独立采集导致归属更新时才需要另加修订。
+func Apply(ctx context.Context, tx *sql.Tx, env string, revise bool, hosts ...string) error {
 	if len(hosts) == 0 {
 		return nil
 	}
@@ -69,7 +70,7 @@ func Apply(ctx context.Context, tx *sql.Tx, env string, hosts ...string) error {
 	if err != nil {
 		return err
 	}
-	return out.apply(ctx, tx)
+	return out.apply(ctx, tx, revise)
 }
 
 // classify 只计算并锁住主机，确认预览后才能按同一批结果写入。hosts 为 nil 表示手工重新归类全部主机。
@@ -110,20 +111,44 @@ func classify(ctx context.Context, tx *sql.Tx, env string, hosts []string) (out 
 	return out, nil
 }
 
-func (out outcome) apply(ctx context.Context, tx *sql.Tx) error {
-	if len(out.moved) == 0 {
-		return nil
-	}
-	rows := make([][5]string, len(out.moved))
+func (out outcome) apply(ctx context.Context, tx *sql.Tx, revise bool) error {
+	rows := make([]Assignment, len(out.moved))
 	for i, m := range out.moved {
-		rows[i] = [5]string{m.id, m.to.RegionID, m.to.SecurityZoneID, m.to.TopologyNodeID, m.rule.ID}
+		rows[i] = Assignment{ID: m.id, Placement: m.to, RuleID: m.rule.ID}
+	}
+	return WriteAssignments(ctx, tx, rows, revise)
+}
+
+// Assignment 保存一台主机的最终归属及其命中的规则。
+type Assignment struct {
+	Placement
+	ID     string `json:"id"`
+	RuleID string `json:"ruleId"`
+}
+
+// WriteAssignments 在调用方持有的主机行锁内整批更新。任何主机未写入都不能记录成功。
+func WriteAssignments(ctx context.Context, tx *sql.Tx, rows []Assignment, revise bool) error {
+	if len(rows) == 0 {
+		return nil
 	}
 	data, err := json.Marshal(rows)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE cmdb_hosts AS h
- SET region_id=nullif(v->>1,''), zone_id=nullif(v->>2,''), topology_node_id=nullif(v->>3,''), rule_id=v->>4
- FROM jsonb_array_elements($1) AS v WHERE h.id=v->>0`, data)
-	return err
+	written, err := tx.ExecContext(ctx, `UPDATE cmdb_hosts h SET
+ region_id=v."regionId", zone_id=v."securityZoneId", location_manual=v."locationManual",
+ topology_node_id=v."topologyNodeId", topology_manual=v."topologyManual",rule_id=coalesce(nullif(v."ruleId",''),h.rule_id),
+ revision=h.revision+CASE WHEN $2 THEN 1 ELSE 0 END, updated_at=CASE WHEN $2 THEN now() ELSE h.updated_at END
+ FROM jsonb_to_recordset($1) AS v(id text,"regionId" text,"securityZoneId" text,"locationManual" boolean,
+ "topologyNodeId" text,"topologyManual" boolean,"ruleId" text)
+ WHERE h.id=v.id`, data, revise)
+	if err != nil {
+		return err
+	}
+	if n, err := written.RowsAffected(); err != nil {
+		return err
+	} else if n != int64(len(rows)) {
+		return httpx.ReleaseConflict("主机归属未全部写入，请刷新后重试")
+	}
+	return nil
 }

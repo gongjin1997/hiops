@@ -171,12 +171,25 @@ func TestReclassifyPostgres(t *testing.T) {
 	if s.get(early.ID).RegionID != "" || assettest.Audits(t, h, "cmdb.region_rule.reclassify") != 0 {
 		t.Fatal("预览失效不能改主机或记成功审计")
 	}
+	// 模拟一行归属未写入。其他主机和整批审计都要回滚，原预览仍可使用。
+	db := h.EnvDB()
+	if _, err := db.Exec(`CREATE FUNCTION reject_placement() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+	CREATE TRIGGER reject_placement BEFORE UPDATE ON cmdb_hosts FOR EACH ROW WHEN (OLD.name='gw-0') EXECUTE FUNCTION reject_placement()`); err != nil {
+		t.Fatal(err)
+	}
+	assettest.Refuse(t, h, http.MethodPost, apply, map[string]string{"previewId": preview.PreviewID}, 409, "未全部写入")
+	if v := s.get(manual.ID); v.TopologyNodeID != "" || v.Revision != manual.Revision || assettest.Audits(t, h, "cmdb.region_rule.reclassify") != 0 {
+		t.Fatalf("归类未整批回滚：%+v", v)
+	}
+	if _, err := db.Exec("DROP TRIGGER reject_placement ON cmdb_hosts"); err != nil {
+		t.Fatal(err)
+	}
 	h.API(http.MethodPost, apply, map[string]string{"previewId": preview.PreviewID}, http.StatusOK, &applied)
 	if len(applied.Items) != 2 || s.get(early.ID).SecurityZoneID != core {
 		t.Fatalf("没有应用：%+v", applied)
 	}
-	if v := s.get(manual.ID); v.RegionID != west || !v.LocationManual || v.TopologyNodeID != biz.ID || v.Revision != manual.Revision {
-		t.Fatalf("人工定的区域被改了：%+v", v)
+	if v := s.get(manual.ID); v.RegionID != west || !v.LocationManual || v.TopologyNodeID != biz.ID || v.Revision != manual.Revision+1 {
+		t.Errorf("重新归类应保留人工区域、修改业务节点并更新修订：%+v", v)
 	}
 	assettest.Refuse(t, h, http.MethodPost, apply, map[string]string{"previewId": preview.PreviewID}, 409, "重新预览")
 	h.API(http.MethodPost, s.env+"/region-rules/reclassify/preview", nil, http.StatusOK, &preview)
@@ -185,18 +198,27 @@ func TestReclassifyPostgres(t *testing.T) {
 		t.Fatalf("重复归类又改了一次：%+v", applied)
 	}
 
-	// 清空人工定的区域，又归规则管。
-	h.API(http.MethodPut, s.env+"/hosts/"+manual.ID, map[string]any{"revision": manual.Revision, "regionId": ""}, http.StatusOK, nil)
-	if v := s.get(manual.ID); v.RegionID != east || v.LocationManual {
+	// 预览不增加修订，但实际变更归属后必须拒绝先前选中的主机和已打开的表单。
+	if v := s.get(early.ID); v.Revision != early.Revision+1 {
+		t.Errorf("重复归类不应增加修订：%+v", v)
+	}
+	assettest.Refuse(t, h, http.MethodPost, s.env+"/hosts/batch-lifecycle", map[string]any{"hosts": []host.HostRevision{{ID: manual.ID, Revision: manual.Revision}}, "status": "maintenance"}, http.StatusConflict, "修订已变化")
+	assettest.Refuse(t, h, http.MethodPut, s.env+"/hosts/"+manual.ID, map[string]any{"revision": manual.Revision, "regionId": ""}, http.StatusConflict, "修订已变化")
+	// 清空人工定的区域，又归规则管。同一次编辑中重新归类只增加一次修订。
+	h.API(http.MethodPut, s.env+"/hosts/"+manual.ID, map[string]any{"revision": manual.Revision + 1, "regionId": ""}, http.StatusOK, nil)
+	if v := s.get(manual.ID); v.RegionID != east || v.LocationManual || v.Revision != manual.Revision+2 {
 		t.Fatalf("清空后没有重新归类：%+v", v)
 	}
 
 	// 登记的地址对不上，采集到的网卡地址对上了也算。
 	out := s.host("nat", "192.0.2.2", nil)
 	id, token := assettest.Node(t, h, "nat", "192.0.2.2")
-	assettest.Report(t, h, id, token, agentproto.InventorySnapshot{OS: "linux", Arch: "amd64", CPUCount: 2,
-		Interfaces: []agentproto.HostInterface{{Name: "eth0", Addresses: []string{"fe80::1", "10.9.0.1"}}}}, http.StatusOK)
-	if v := s.get(out.ID); v.RegionID != west || v.NodeID != id || v.CPU != 2 {
+	report := agentproto.InventorySnapshot{OS: "linux", Arch: "amd64", CPUCount: 2,
+		Interfaces: []agentproto.HostInterface{{Name: "eth0", Addresses: []string{"fe80::1", "10.9.0.1"}}}}
+	assettest.Report(t, h, id, token, report, http.StatusOK)
+	report.CPUCount = 4
+	assettest.Report(t, h, id, token, report, http.StatusOK)
+	if v := s.get(out.ID); v.RegionID != west || v.NodeID != id || v.CPU != 4 || v.Revision != out.Revision+1 {
 		t.Fatalf("采集以后没有归类：%+v", v)
 	}
 }

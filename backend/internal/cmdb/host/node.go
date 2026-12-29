@@ -99,7 +99,7 @@ func Report(ctx context.Context, tx *sql.Tx, env, node string, in agentproto.Inv
 	if host == "" {
 		return nil
 	}
-	return region.Apply(ctx, tx, env, host)
+	return region.Apply(ctx, tx, env, true, host)
 }
 
 func validReport(in agentproto.InventorySnapshot) bool {

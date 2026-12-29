@@ -201,7 +201,7 @@ func (e *editor) insert(hosts []HostAssetView) ([]HostAssetView, error) {
 	if err = Link(e.ctx, e.tx, e.scope.Env, "", ids...); err != nil {
 		return nil, err
 	}
-	if err = region.Apply(e.ctx, e.tx, e.scope.Env, ids...); err != nil {
+	if err = region.Apply(e.ctx, e.tx, e.scope.Env, false, ids...); err != nil {
 		return nil, err
 	}
 	if err = audit.RecordEnvBatch(e.ctx, e.tx, events); err != nil {
@@ -237,7 +237,7 @@ func (e *editor) settle(v HostAssetView) (HostAssetView, error) {
 	if err := Link(e.ctx, e.tx, e.scope.Env, "", v.ID); err != nil {
 		return v, err
 	}
-	if err := region.Apply(e.ctx, e.tx, e.scope.Env, v.ID); err != nil {
+	if err := region.Apply(e.ctx, e.tx, e.scope.Env, false, v.ID); err != nil {
 		return v, err
 	}
 	return one(e.ctx, e.tx, e.scope.Env, v.ID)
@@ -440,12 +440,7 @@ func (e *editor) assign(targets []HostRevision, p patch) (HostBatchResult, error
 	if err != nil {
 		return HostBatchResult{}, err
 	}
-	type assignment struct {
-		region.Placement
-		ID     string `json:"id"`
-		RuleID string `json:"ruleId"`
-	}
-	var rows []assignment
+	var rows []region.Assignment
 	var events []audit.Event
 	result, err := e.each(targets, "都没有调整", func(before HostAssetView) (bool, error) {
 		if before.LifecycleStatus == Retired {
@@ -463,7 +458,7 @@ func (e *editor) assign(targets []HostRevision, p patch) (HostBatchResult, error
 		if to == before.Placement {
 			return false, nil
 		}
-		row := assignment{Placement: to, ID: v.ID}
+		row := region.Assignment{Placement: to, ID: v.ID}
 		if rule != nil {
 			row.RuleID = rule.ID
 		}
@@ -475,24 +470,8 @@ func (e *editor) assign(targets []HostRevision, p patch) (HostBatchResult, error
 	if err != nil || len(rows) == 0 {
 		return result, err
 	}
-	data, err := json.Marshal(rows)
-	if err != nil {
+	if err := region.WriteAssignments(e.ctx, e.tx, rows, true); err != nil {
 		return result, err
-	}
-	written, err := e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts h SET
- region_id=v."regionId", zone_id=v."securityZoneId", location_manual=v."locationManual",
- topology_node_id=v."topologyNodeId", topology_manual=v."topologyManual",rule_id=coalesce(nullif(v."ruleId",''),h.rule_id),
- revision=h.revision+1,updated_at=now()
- FROM jsonb_to_recordset($1) AS v(id text,"regionId" text,"securityZoneId" text,"locationManual" boolean,
- "topologyNodeId" text,"topologyManual" boolean,"ruleId" text)
- WHERE h.id=v.id`, data)
-	if err != nil {
-		return result, err
-	}
-	if n, err := written.RowsAffected(); err != nil {
-		return result, err
-	} else if n != int64(result.Changed) {
-		return result, httpx.ReleaseConflict("主机归属未全部写入，请刷新后重试")
 	}
 	return result, audit.RecordEnvBatch(e.ctx, e.tx, events)
 }

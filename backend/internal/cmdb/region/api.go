@@ -207,7 +207,7 @@ func (a API) reclassify(w http.ResponseWriter, r *http.Request, save bool) {
 		if in.PreviewID != id {
 			return httpx.ReleaseConflict("归类结果已改变，请重新预览")
 		}
-		if err = out.apply(ctx, tx); err != nil {
+		if err = out.apply(ctx, tx, true); err != nil {
 			return err
 		}
 		return scope.Audit(ctx, tx, "cmdb.region_rule.reclassify", "", map[string]any{"updated": len(out.moved)})
