@@ -311,8 +311,6 @@ export const delivery = {
     summary: (p: number, w: number, f: number, v: number) =>
       `通过 ${p}、警告 ${w}、不通过 ${f}、已豁免 ${v}`,
     cols: {
-      host: '主机',
-      service: '服务',
       category: '检查项',
       status: '结果',
       message: '说明',
@@ -327,7 +325,7 @@ export const delivery = {
     category: {
       node_online: '节点在线',
       node_maintenance: '主机维护',
-      port_check: '端口',
+      port_check: '端口冲突',
       connectivity_db: '数据库连通',
       database_registration: '数据库登记',
       connectivity_store: '对象存储连通',

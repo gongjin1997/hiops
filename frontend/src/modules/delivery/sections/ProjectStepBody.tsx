@@ -28,6 +28,7 @@ import {
 import { BindingHosts } from './BindingHosts'
 import { VersionScripts } from './VersionScripts'
 import { planItemExpansion } from './PlanItemDetails'
+import { ServiceTarget } from './ServiceTarget'
 import { StepActions } from './StepActions'
 import { VersionPrecheck } from './VersionPrecheck'
 import { enc } from '@/lib/request/client'
@@ -618,7 +619,7 @@ function checkFacts(summary: DeliveryProject['summary'], compact = false) {
   return [
     { label: labels.checksPassed, value: summary?.checksPassed ?? 0 },
     (!compact || failed > 0) && { label: labels.checksFailed, value: failed },
-    (!compact || unconfigured > 0) && { label: labels.checksUnconfigured, value: unconfigured },
+    unconfigured > 0 && { label: labels.checksUnconfigured, value: unconfigured },
     pending > 0 && { label: labels.checksPending, value: pending },
     skipped > 0 && { label: labels.checksSkipped, value: skipped },
     waived > 0 && { label: labels.checksWaived, value: waived },
@@ -654,26 +655,12 @@ const targetColumn: Column<PlanRow> = {
   render: (_, r) => <OneLine mono value={r.target} />,
 }
 
-// 服务和目标合在一列：目标用辅助色跟在服务名后面（DESIGN.md「表格」），给“说明”留出宽度
 const planColumns: Column<PlanRow>[] = [
   {
     key: 'svc',
     title: D.run.cols.serviceTarget,
     label: D.run.cols.serviceTarget,
-    render: (_, r) => (
-      <span
-        className="flex min-w-0 items-baseline gap-1"
-        title={r.target ? `${r.serviceName} ${r.target}` : r.serviceName}
-      >
-        <span className="truncate">{r.serviceName}</span>
-        {r.target && (
-          // 同服务往往只在节点末几位有区别，超长时保留后缀。文本本身仍从左向右读。
-          <Hint className="max-w-[60%] shrink-0 truncate [direction:rtl]">
-            <bdi dir="ltr">{r.target}</bdi>
-          </Hint>
-        )}
-      </span>
-    ),
+    render: (_, r) => <ServiceTarget service={r.serviceName} target={r.target} />,
   },
   {
     key: 'planAction',
@@ -1542,12 +1529,14 @@ function VerifyStep({
         onSelect={checks.open}
       />
       <DescriptionList
-        columns={4}
+        layout="inline"
         items={[
           { label: D.verify.passRate, value: rate },
           ...checkFacts(project.summary),
-          dialing && { label: D.run.facts.digest, value: <CopyText value={project.planDigest} /> },
-          dialing && { label: D.run.facts.items, value: items.length },
+          dialing && {
+            label: D.run.facts.digest,
+            value: <CopyText value={project.planDigest} head={8} tail={4} />,
+          },
           dialing && {
             label: D.run.facts.attempts,
             value: items.reduce((a, i) => a + (i.attemptCount ?? 0), 0),

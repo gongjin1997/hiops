@@ -48,6 +48,8 @@ export function ObjectStores() {
     {
       key: 'name',
       title: L.name,
+      width: 116,
+      maxWidth: 240,
       render: (_, r) =>
         write ? (
           <NameLink onClick={() => setEditing({ record: r })}>{r.name}</NameLink>
@@ -58,15 +60,21 @@ export function ObjectStores() {
     {
       key: 'env',
       title: L.env,
-      width: 120,
+      width: 96,
       maxWidth: 200,
       render: (_, r) => envs.data?.find((env) => env.id === r.envId)?.name ?? r.envId,
     },
-    { key: 'endpoint', title: L.endpoint, render: (_, r) => <Mono>{r.config.endpoint}</Mono> },
+    {
+      key: 'endpoint',
+      title: L.endpoint,
+      width: 220,
+      maxWidth: 360,
+      render: (_, r) => <Mono>{r.config.endpoint}</Mono>,
+    },
     {
       key: 'bucket',
       title: L.bucket,
-      width: 128,
+      width: 108,
       maxWidth: 220,
       render: (_, r) => r.config.bucket,
     },

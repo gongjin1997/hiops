@@ -16,13 +16,13 @@ import {
 } from '../api'
 import { commandError, rejectedCommand } from '../projectActions'
 import { labelOf } from '@/lib/status'
+import { ServiceTarget } from './ServiceTarget'
 import {
   Button,
   DataTable,
   EmptyState,
   ErrorState,
   Loading,
-  Mono,
   Notice,
   ReasonModal,
   RowActions,
@@ -302,25 +302,13 @@ export function VersionPrecheck({
       ) : (
         <DataTable<PrecheckItem>
           columns={[
-            // 步骤里的结果表没有列设置：默认列在 1280 宽的右栏里放得下，单元格单行；检查时间写在上方的“上次检查”里
-            {
-              key: 'host',
-              title: D.precheck.cols.host,
-              width: 128,
-              render: (_, r) =>
-                r.targetHost ? (
-                  <span title={r.targetHost}>
-                    <Mono>{r.targetHost}</Mono>
-                  </span>
-                ) : (
-                  msg.common.empty
-                ),
-            },
+            // 步骤里的结果表没有列设置：主机和服务合成一列，“说明”是要照着处理的原因，放不下就换行，不截断；
+            // 检查时间写在上方的“上次检查”里
             {
               key: 'svc',
-              title: D.precheck.cols.service,
-              width: 104,
-              render: (_, r) => r.serviceName || msg.common.empty,
+              title: D.run.cols.serviceTarget,
+              width: 176,
+              render: (_, r) => <ServiceTarget service={r.serviceName} target={r.targetHost} />,
             },
             {
               key: 'cat',
@@ -339,7 +327,13 @@ export function VersionPrecheck({
               key: 'msg',
               title: D.precheck.cols.message,
               render: (_, r) =>
-                r.message ? <span title={r.message}>{r.message}</span> : msg.common.empty,
+                r.message ? (
+                  <span className="block whitespace-normal py-1.5 [overflow-wrap:anywhere]">
+                    {r.message}
+                  </span>
+                ) : (
+                  msg.common.empty
+                ),
             },
             {
               key: 'ops',
