@@ -105,30 +105,27 @@ func (s *Service) handleV1UpgradeList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	runningVersion := s.evidencedRunningVersion()
-	runningDigest := s.evidencedRunningDigest()
-
 	result := PlatformUpgradeStatus{
 		SchemaVersion: schemaVer, CurrentVersionSource: VersionSourceUnrecorded,
 		CandidateMessage: "未检测到离线升级包",
 	}
-	latestInstall, hasInstall, err := loadLatestPlatformInstall(ctx, tx, schemaVer, runningVersion, runningDigest)
-	if err != nil {
+	latestInstall, err := s.scanHistory(tx.QueryRowContext(ctx, installHistory+" ORDER BY i.seq DESC LIMIT 1"))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if hasInstall {
+	if err == nil {
 		result.CurrentVersion = latestInstall.ProductVersion
 		result.CurrentVersionRecorded = latestInstall.VersionRecorded
 		result.CurrentVersionSource = latestInstall.VersionSource
 		result.CurrentBuild = latestInstall.BuildVersion
 		result.CurrentDigest = latestInstall.BinaryDigest
-	} else if runningVersion != "" {
+	} else if runningVersion := s.evidencedRunningVersion(); runningVersion != "" {
 		result.CurrentVersion = runningVersion
 		result.CurrentVersionRecorded = true
 		result.CurrentVersionSource = VersionSourceRuntime
 	}
-	records, err := queryUnifiedHistory(ctx, tx, schemaVer, runningVersion, runningDigest)
+	records, err := s.queryUnifiedHistory(ctx, tx)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -174,24 +171,10 @@ func (s *Service) handleV1UpgradeDetail(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	detail, err := platformUpgradeDetail(tx, r, id)
+	detail, err := s.platformUpgradeDetail(tx, r, id)
 	if errors.Is(err, sql.ErrNoRows) {
-		schemaVer, schemaErr := currentSchemaVersionTx(ctx, tx)
-		if schemaErr != nil {
-			httpx.InternalError(w, schemaErr)
-			return
-		}
-		rec, installErr := loadVisibleInstallByID(ctx, tx, id, schemaVer, s.evidencedRunningVersion(), s.evidencedRunningDigest())
-		if errors.Is(installErr, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "平台升级记录不存在")
-			return
-		}
-		if installErr != nil {
-			httpx.InternalError(w, installErr)
-			return
-		}
-		detail = rec.installationDetail()
-		err = nil
+		httpx.Fail(w, http.StatusNotFound, "平台升级记录不存在")
+		return
 	}
 	if err != nil {
 		httpx.InternalError(w, err)

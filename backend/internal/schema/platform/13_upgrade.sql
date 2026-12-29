@@ -4,12 +4,13 @@
 CREATE TABLE upgrade_platform_installs (
  seq bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  id text NOT NULL UNIQUE,
- digest text NOT NULL CHECK (length(digest) = 64),
- schema_version integer NOT NULL,
- build_version text NOT NULL,
+ digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+ schema_version integer NOT NULL CHECK (schema_version>0),
+ product_version text NOT NULL DEFAULT '',
  registered timestamptz NOT NULL DEFAULT clock_timestamp(),
  hidden boolean NOT NULL DEFAULT false
 );
+CREATE INDEX ON upgrade_platform_installs (digest,schema_version,seq DESC);
 
 -- 一次升级。
 CREATE TABLE upgrade_records (
@@ -25,7 +26,7 @@ CREATE TABLE upgrade_records (
  status text NOT NULL CHECK (status IN ('waiting','queued','running','success','fail','canceled')),
  stage text NOT NULL CHECK (stage IN ('manualConfirm','install','end')),
  message text NOT NULL,
- installation_id text REFERENCES upgrade_platform_installs(id),
+ installation_id text UNIQUE REFERENCES upgrade_platform_installs(id),
  run_started_at timestamptz,
  run_token text,
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),

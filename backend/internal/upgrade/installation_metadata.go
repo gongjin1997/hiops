@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -40,9 +39,7 @@ const (
 )
 
 var (
-	syntheticBuildPattern = regexp.MustCompile(`^Go [0-9]+\+[0-9a-fA-F]{12}$`)
 	productVersionPattern = regexp.MustCompile(`^v?(0|[1-9][0-9]{0,4})(\.(0|[1-9][0-9]{0,4})){1,3}(-[A-Za-z0-9.-]{1,32})?$`)
-	persistedBuildPattern = regexp.MustCompile(`^([^\s()]{1,64}) \((Go [0-9]+\+[0-9a-fA-F]{12})\)$`)
 
 	exeDigestOnce  sync.Once
 	exeDigestValue string
@@ -56,16 +53,6 @@ func NormalizeProductVersion(raw string) string {
 		return ""
 	}
 	v := strings.TrimSpace(raw)
-	if v == "" {
-		return ""
-	}
-	switch strings.ToLower(v) {
-	case "dev", "devel", "(devel)", "unknown", "none", "unrecorded":
-		return ""
-	}
-	if v == VersionUnrecordedLabel || syntheticBuildPattern.MatchString(v) {
-		return ""
-	}
 	if !productVersionPattern.MatchString(v) {
 		return ""
 	}
@@ -79,26 +66,6 @@ func FormatBuildIdentifier(schemaVersion int, digest string) string {
 		return ""
 	}
 	return fmt.Sprintf("Go %d+%s", schemaVersion, d[:12])
-}
-
-func parseInstallBuildColumn(rawBuild string, schemaVersion int, digest string) (productVersion, buildVersion string) {
-	raw := strings.TrimSpace(rawBuild)
-	if m := persistedBuildPattern.FindStringSubmatch(raw); len(m) == 3 {
-		if pv := NormalizeProductVersion(m[1]); pv != "" {
-			return pv, m[2]
-		}
-		return "", m[2]
-	}
-	if syntheticBuildPattern.MatchString(raw) {
-		return "", raw
-	}
-	if pv := NormalizeProductVersion(raw); pv != "" {
-		return pv, FormatBuildIdentifier(schemaVersion, digest)
-	}
-	if raw != "" {
-		return "", raw
-	}
-	return "", FormatBuildIdentifier(schemaVersion, digest)
 }
 
 func hashExecutableFile() (string, error) {
@@ -155,16 +122,12 @@ type rawHistoryRow struct {
 	UpdateTime            time.Time
 	SchemaVersion         int
 	BinaryDigest          string
-	RawBuildVersion       string
 	RawVersion            string
 	RawStatus             string
 	RawStage              string
 	RawMessage            string
 	UserID                string
-	InstallationID        string
-	InstallBuildVersion   string
-	InstallDigest         string
-	InstallSchemaVersion  int
+	IsCurrent             bool
 	IsFirst               bool
 	IsRollback            bool
 	LinkedVersion         string
@@ -235,33 +198,23 @@ type resolvedHistoryRecord struct {
 	InstallLogText string
 }
 
-func resolveHistoryRow(raw rawHistoryRow, currentSchema int, runningVersion, runningDigest string) resolvedHistoryRecord {
-	if raw.RowKind == RecordKindUpgrade {
-		return resolveUpgradeRow(raw)
-	}
-	return resolveInstallRow(raw, currentSchema, runningVersion, runningDigest)
-}
-
-func resolveInstallRow(raw rawHistoryRow, currentSchema int, runningVersion, runningDigest string) resolvedHistoryRecord {
-	persistedVer, buildVer := parseInstallBuildColumn(raw.RawBuildVersion, raw.SchemaVersion, raw.BinaryDigest)
-	if buildVer == "" {
-		buildVer = FormatBuildIdentifier(raw.SchemaVersion, raw.BinaryDigest)
-	}
-
+func (s *Service) resolveInstallRow(raw rawHistoryRow) resolvedHistoryRecord {
+	buildVer := FormatBuildIdentifier(raw.SchemaVersion, raw.BinaryDigest)
 	productVer := ""
 	versionSource := VersionSourceUnrecorded
 	if v := NormalizeProductVersion(raw.LinkedVersion); v != "" {
 		productVer = v
 		versionSource = VersionSourceRelease
-	} else if persistedVer != "" {
-		productVer = persistedVer
+	} else if raw.RawVersion != "" {
+		productVer = raw.RawVersion
 		versionSource = VersionSourceInstallation
 	} else if v := NormalizeProductVersion(raw.MatchedReleaseVersion); v != "" {
 		productVer = v
 		versionSource = VersionSourceRelease
-	} else if runningVersion != "" && runningDigest != "" && raw.BinaryDigest == runningDigest && raw.SchemaVersion == currentSchema {
-		productVer = runningVersion
-		versionSource = VersionSourceRuntime
+	} else if raw.IsCurrent && raw.BinaryDigest == s.evidencedRunningDigest() {
+		if productVer = s.evidencedRunningVersion(); productVer != "" {
+			versionSource = VersionSourceRuntime
+		}
 	}
 
 	recorded := productVer != ""
@@ -333,11 +286,8 @@ func resolveUpgradeRow(raw rawHistoryRow) resolvedHistoryRecord {
 	}
 
 	buildVer := ""
-	if strings.TrimSpace(raw.InstallationID) != "" {
-		_, buildVer = parseInstallBuildColumn(raw.InstallBuildVersion, raw.InstallSchemaVersion, raw.InstallDigest)
-		if buildVer == "" {
-			buildVer = FormatBuildIdentifier(raw.SchemaVersion, raw.BinaryDigest)
-		}
+	if raw.RawStatus == "success" {
+		buildVer = FormatBuildIdentifier(raw.SchemaVersion, raw.BinaryDigest)
 	}
 
 	confirm := raw.RawStage == "manualConfirm" && raw.RawStatus == "waiting"
@@ -376,219 +326,65 @@ func (rec resolvedHistoryRecord) installationDetail() PlatformUpgradeDetail {
 	}
 }
 
-const unifiedHistoryUnionSQL = ` FROM (
- SELECT
-  'installation' AS row_kind,
-  i.id,
-  i.seq AS sort,
-  i.registered AS begin_time,
-  i.registered AS end_time,
-  i.registered AS update_time,
-  i.schema_version,
-  i.digest AS binary_digest,
-  '' AS attempted_bundle,
-  i.build_version AS raw_build_version,
-  '' AS raw_version,
-  'success' AS raw_status,
-  'end' AS raw_stage,
-  '' AS raw_message,
-  'system' AS userid,
-  '' AS installation_id,
-  '' AS install_build_version,
-  '' AS install_digest,
-  0 AS install_schema_version,
-  (i.seq = (SELECT MIN(seq) FROM upgrade_platform_installs)) AS is_first,
-  EXISTS(
-   SELECT 1 FROM upgrade_platform_installs prev
-   WHERE prev.seq < i.seq AND prev.digest = i.digest AND prev.schema_version = i.schema_version
-  ) AS is_rollback,
-  '' AS linked_version,
-  COALESCE(
-   (SELECT u2.version FROM upgrade_records u2
-    WHERE u2.status = 'success' AND u2.binary_digest = i.digest AND u2.schema_version = i.schema_version
-    ORDER BY u2.seq DESC LIMIT 1),
-   ''
-  ) AS matched_release_version
- FROM upgrade_platform_installs i
- WHERE NOT i.hidden
-  AND NOT EXISTS(SELECT 1 FROM upgrade_records u WHERE u.installation_id = i.id)
- UNION ALL
- SELECT
-  'upgrade' AS row_kind,
-  u.id,
-  u.seq AS sort,
-  u.created_at AS begin_time,
-  u.finished_at AS end_time,
-  u.updated_at AS update_time,
-  u.schema_version,
-  COALESCE(u.binary_digest, '') AS binary_digest,
-  CASE WHEN u.run_started_at IS NOT NULL THEN u.bundle_digest ELSE '' END AS attempted_bundle,
-  '' AS raw_build_version,
-  u.version AS raw_version,
-  u.status AS raw_status,
-  u.stage AS raw_stage,
-  COALESCE(u.message, '') AS raw_message,
-  u.requested_by AS userid,
-  COALESCE(u.installation_id, '') AS installation_id,
-  COALESCE(inst.build_version, '') AS install_build_version,
-  COALESCE(inst.digest, '') AS install_digest,
-  COALESCE(inst.schema_version, 0) AS install_schema_version,
-  false AS is_first,
-  false AS is_rollback,
-  '' AS linked_version,
-  '' AS matched_release_version
- FROM upgrade_records u
- LEFT JOIN upgrade_platform_installs inst ON inst.id = u.installation_id
- WHERE ` + visibleUpgrade + `
-) history`
+// Current, list and detail read the same evidence. An earlier successful
+// installation can identify a rollback, never the other way around.
+const installHistory = `SELECT 'installation' AS kind, i.id, i.seq, i.registered AS started,
+ i.registered AS finished,i.registered AS updated,i.schema_version,i.digest,i.product_version,
+ 'success' AS status,'end' AS stage,'' AS message,'system' AS actor,
+ i.seq=(SELECT min(seq) FROM upgrade_platform_installs) AS first_install,
+ EXISTS(SELECT 1 FROM upgrade_platform_installs p WHERE p.seq<i.seq
+        AND p.digest=i.digest AND p.schema_version=i.schema_version) AS rollback,
+ i.seq=(SELECT max(seq) FROM upgrade_platform_installs)
+    AND i.schema_version=(SELECT version FROM schema_version) AS current_install,
+ coalesce(link.version,'') AS linked_version,
+ CASE WHEN i.product_version='' AND link.id IS NULL THEN coalesce((
+    SELECT u.version FROM upgrade_platform_installs p JOIN upgrade_records u ON u.installation_id=p.id
+    WHERE p.digest=i.digest AND p.schema_version=i.schema_version AND p.seq<i.seq
+    ORDER BY p.seq DESC LIMIT 1),'') ELSE '' END AS matched_version,
+ '' AS attempted_bundle
+ FROM upgrade_platform_installs i LEFT JOIN upgrade_records link ON link.installation_id=i.id`
 
-func queryUnifiedHistory(ctx context.Context, tx *sql.Tx, currentSchema int, runningVersion, runningDigest string) ([]resolvedHistoryRecord, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT
- row_kind, id, sort, begin_time, end_time, update_time, schema_version, binary_digest,
- raw_build_version, raw_version, raw_status, raw_stage, raw_message, userid,
- installation_id, install_build_version, install_digest, install_schema_version,
- is_first, is_rollback, linked_version, matched_release_version, attempted_bundle`+unifiedHistoryUnionSQL+`
- ORDER BY begin_time DESC, sort DESC, id LIMIT 100`)
+const visibleHistory = `SELECT * FROM (` + installHistory + `
+ WHERE NOT i.hidden AND link.id IS NULL
+ UNION ALL
+ SELECT 'upgrade',u.id,u.seq,u.created_at,u.finished_at,u.updated_at,u.schema_version,u.binary_digest,
+ u.version,u.status,u.stage,u.message,u.requested_by,false,false,false,'','',
+ CASE WHEN u.run_started_at IS NOT NULL THEN u.bundle_digest ELSE '' END
+ FROM upgrade_records u WHERE ` + visibleUpgrade + `) h`
+
+func (s *Service) scanHistory(row interface{ Scan(...any) error }) (resolvedHistoryRecord, error) {
+	var raw rawHistoryRow
+	var bundle string
+	if err := row.Scan(&raw.RowKind, &raw.ID, &raw.Sort, &raw.BeginTime, &raw.EndTime, &raw.UpdateTime,
+		&raw.SchemaVersion, &raw.BinaryDigest, &raw.RawVersion, &raw.RawStatus, &raw.RawStage, &raw.RawMessage, &raw.UserID,
+		&raw.IsFirst, &raw.IsRollback, &raw.IsCurrent, &raw.LinkedVersion, &raw.MatchedReleaseVersion, &bundle); err != nil {
+		return resolvedHistoryRecord{}, err
+	}
+	if raw.RowKind == RecordKindInstallation {
+		return s.resolveInstallRow(raw), nil
+	}
+	rec := resolveUpgradeRow(raw)
+	if bundle != "" {
+		rec.Attempt = Release{Version: raw.RawVersion, SchemaVersion: raw.SchemaVersion, BundleDigest: bundle, BinaryDigest: raw.BinaryDigest}
+	}
+	return rec, nil
+}
+
+func (s *Service) queryUnifiedHistory(ctx context.Context, tx *sql.Tx) ([]resolvedHistoryRecord, error) {
+	rows, err := tx.QueryContext(ctx, visibleHistory+` ORDER BY started DESC,seq DESC,id LIMIT 100`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []resolvedHistoryRecord{}
+	var out []resolvedHistoryRecord
 	for rows.Next() {
-		var raw rawHistoryRow
-		var bundle string
-		if err := rows.Scan(
-			&raw.RowKind, &raw.ID, &raw.Sort, &raw.BeginTime, &raw.EndTime, &raw.UpdateTime,
-			&raw.SchemaVersion, &raw.BinaryDigest, &raw.RawBuildVersion, &raw.RawVersion,
-			&raw.RawStatus, &raw.RawStage, &raw.RawMessage, &raw.UserID,
-			&raw.InstallationID, &raw.InstallBuildVersion, &raw.InstallDigest, &raw.InstallSchemaVersion,
-			&raw.IsFirst, &raw.IsRollback, &raw.LinkedVersion, &raw.MatchedReleaseVersion, &bundle,
-		); err != nil {
+		rec, err := s.scanHistory(rows)
+		if err != nil {
 			return nil, err
-		}
-		rec := resolveHistoryRow(raw, currentSchema, runningVersion, runningDigest)
-		if bundle != "" {
-			rec.Attempt = Release{Version: raw.RawVersion, SchemaVersion: raw.SchemaVersion, BundleDigest: bundle, BinaryDigest: raw.BinaryDigest}
 		}
 		out = append(out, rec)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func loadLatestPlatformInstall(ctx context.Context, tx *sql.Tx, currentSchema int, runningVersion, runningDigest string) (resolvedHistoryRecord, bool, error) {
-	var raw rawHistoryRow
-	raw.RowKind = RecordKindInstallation
-	err := tx.QueryRowContext(ctx, `SELECT
- i.id,
- i.seq,
- i.registered,
- i.schema_version,
- i.digest,
- i.build_version,
- (i.seq = (SELECT MIN(seq) FROM upgrade_platform_installs)) AS is_first,
- EXISTS(
-  SELECT 1 FROM upgrade_platform_installs prev
-  WHERE prev.seq < i.seq AND prev.digest = i.digest AND prev.schema_version = i.schema_version
- ) AS is_rollback,
- COALESCE(
-  (SELECT u.version FROM upgrade_records u
-   WHERE u.installation_id = i.id AND u.status = 'success'
-   ORDER BY u.seq DESC LIMIT 1),
-  ''
- ) AS linked_version,
- COALESCE(
-  (SELECT u.version FROM upgrade_records u
-   WHERE u.status = 'success' AND u.binary_digest = i.digest AND u.schema_version = i.schema_version
-   ORDER BY u.seq DESC LIMIT 1),
-  ''
- ) AS matched_release_version
-FROM upgrade_platform_installs i
-ORDER BY i.seq DESC LIMIT 1`).Scan(
-		&raw.ID, &raw.Sort, &raw.BeginTime, &raw.SchemaVersion, &raw.BinaryDigest,
-		&raw.RawBuildVersion, &raw.IsFirst, &raw.IsRollback, &raw.LinkedVersion, &raw.MatchedReleaseVersion,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return resolvedHistoryRecord{}, false, nil
-	}
-	if err != nil {
-		return resolvedHistoryRecord{}, false, err
-	}
-	return resolveInstallRow(raw, currentSchema, runningVersion, runningDigest), true, nil
-}
-
-func loadVisibleInstallByID(ctx context.Context, tx *sql.Tx, id string, currentSchema int, runningVersion, runningDigest string) (resolvedHistoryRecord, error) {
-	var raw rawHistoryRow
-	raw.RowKind = RecordKindInstallation
-	err := tx.QueryRowContext(ctx, `SELECT
- i.id,
- i.seq,
- i.registered,
- i.schema_version,
- i.digest,
- i.build_version,
- (i.seq = (SELECT MIN(seq) FROM upgrade_platform_installs)) AS is_first,
- EXISTS(
-  SELECT 1 FROM upgrade_platform_installs prev
-  WHERE prev.seq < i.seq AND prev.digest = i.digest AND prev.schema_version = i.schema_version
- ) AS is_rollback,
- COALESCE(
-  (SELECT u.version FROM upgrade_records u
-   WHERE u.installation_id = i.id AND u.status = 'success'
-   ORDER BY u.seq DESC LIMIT 1),
-  ''
- ) AS linked_version,
- COALESCE(
-  (SELECT u.version FROM upgrade_records u
-   WHERE u.status = 'success' AND u.binary_digest = i.digest AND u.schema_version = i.schema_version
-   ORDER BY u.seq DESC LIMIT 1),
-  ''
- ) AS matched_release_version
-FROM upgrade_platform_installs i
-WHERE i.id = $1 AND NOT i.hidden AND NOT EXISTS(SELECT 1 FROM upgrade_records u WHERE u.installation_id = i.id)`, id).Scan(
-		&raw.ID, &raw.Sort, &raw.BeginTime, &raw.SchemaVersion, &raw.BinaryDigest,
-		&raw.RawBuildVersion, &raw.IsFirst, &raw.IsRollback, &raw.LinkedVersion, &raw.MatchedReleaseVersion,
-	)
-	if err != nil {
-		return resolvedHistoryRecord{}, err
-	}
-	return resolveInstallRow(raw, currentSchema, runningVersion, runningDigest), nil
-}
-
-func loadVisibleUpgradeByID(ctx context.Context, tx *sql.Tx, id string) (resolvedHistoryRecord, error) {
-	var raw rawHistoryRow
-	raw.RowKind = RecordKindUpgrade
-	err := tx.QueryRowContext(ctx, `SELECT
- u.id,
- u.seq,
- u.created_at,
- u.finished_at,
- u.updated_at,
- u.schema_version,
- COALESCE(u.binary_digest, '') AS binary_digest,
- u.version,
- u.status,
- u.stage,
- COALESCE(u.message, '') AS message,
- u.requested_by,
- COALESCE(u.installation_id, '') AS installation_id,
- COALESCE(inst.build_version, '') AS install_build_version,
- COALESCE(inst.digest, '') AS install_digest,
- COALESCE(inst.schema_version, 0) AS install_schema_version
-FROM upgrade_records u
-LEFT JOIN upgrade_platform_installs inst ON inst.id = u.installation_id
-WHERE u.id = $1 AND `+visibleUpgrade, id).Scan(
-		&raw.ID, &raw.Sort, &raw.BeginTime, &raw.EndTime, &raw.UpdateTime,
-		&raw.SchemaVersion, &raw.BinaryDigest, &raw.RawVersion, &raw.RawStatus,
-		&raw.RawStage, &raw.RawMessage, &raw.UserID, &raw.InstallationID,
-		&raw.InstallBuildVersion, &raw.InstallDigest, &raw.InstallSchemaVersion,
-	)
-	if err != nil {
-		return resolvedHistoryRecord{}, err
-	}
-	return resolveUpgradeRow(raw), nil
+	return out, rows.Err()
 }
 
 func loadUpgradeEventLogs(ctx context.Context, tx *sql.Tx, rec resolvedHistoryRecord) ([]PlatformUpgradeEvent, error) {

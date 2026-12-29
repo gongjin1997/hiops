@@ -50,6 +50,7 @@ func (s *Service) RecordInstallDigestForTest(ctx context.Context, digest string)
 // deduplicated idempotently; returning to an earlier image after a different release
 // records a distinct event.
 func (s *Service) RecordInstallDigestWithVersion(ctx context.Context, digest, productVersion string) error {
+	digest = strings.ToLower(strings.TrimSpace(digest))
 	pv := NormalizeProductVersion(productVersion)
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -61,10 +62,8 @@ func (s *Service) RecordInstallDigestWithVersion(ctx context.Context, digest, pr
 	}
 	_, err = tx.ExecContext(ctx, `WITH schema_head AS (SELECT version FROM schema_version),
  last_install AS (SELECT digest,schema_version FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1)
- INSERT INTO upgrade_platform_installs(id,digest,schema_version,build_version)
- SELECT replace(gen_random_uuid()::text,'-',''),$1,version,
-  CASE WHEN $2 <> '' THEN format('%s (Go %s+%s)',$2,version,left($1,12))
-       ELSE format('Go %s+%s',version,left($1,12)) END
+ INSERT INTO upgrade_platform_installs(id,digest,schema_version,product_version)
+ SELECT replace(gen_random_uuid()::text,'-',''),$1,version,$2
  FROM schema_head
  WHERE NOT EXISTS(SELECT 1 FROM last_install WHERE digest=$1 AND schema_version=version)`, digest, pv)
 	if err != nil {

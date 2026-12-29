@@ -591,12 +591,12 @@ func TestE06HistoricalUnrecoverableRowsNeverBackfilledPostgres(t *testing.T) {
 	dCur := "c0ffee123456" + strings.Repeat("9", 52)
 
 	baseTime := time.Date(2026, 10, 1, 8, 0, 0, 0, time.UTC)
-	if _, err := db.ExecContext(ctx, `INSERT INTO upgrade_platform_installs(id, digest, schema_version, build_version, registered)
-VALUES ($1, $2, 152, 'Go 152+a0b9b3413eec', $3)`, "hist-old-1", dOld1, baseTime); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO upgrade_platform_installs(id, digest, schema_version, registered)
+VALUES ($1, $2, 152, $3)`, "hist-old-1", dOld1, baseTime); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO upgrade_platform_installs(id, digest, schema_version, build_version, registered)
-VALUES ($1, $2, $3, $4, $5)`, "hist-old-2", dOld2, schemaHead, upgrade.FormatBuildIdentifier(schemaHead, dOld2), baseTime.Add(time.Hour)); err != nil {
+	if _, err := db.ExecContext(ctx, `INSERT INTO upgrade_platform_installs(id, digest, schema_version, registered)
+VALUES ($1, $2, $3, $4)`, "hist-old-2", dOld2, schemaHead, baseTime.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	// Failed upgrade attempt sharing the exact (dOld2, schemaHead) must NEVER be treated as evidenced release version.
@@ -615,12 +615,11 @@ VALUES ('failed-same-digest', '9.8.7.6', $1, $2, $3, $4, 'fail', 'end', '本地�
 		t.Fatalf("latest unrecoverable row must NOT be backfilled by running 4.5.6, candidate 9.8.7.6, or failed attempt: %+v", beforeCur)
 	}
 
-	// Now insert a pre-E06 format row matching the CURRENT running binary (dCur, schemaHead) with raw 'Go <schema>+<dCur12>'.
-	if _, err := db.ExecContext(ctx, `INSERT INTO upgrade_platform_installs(id, digest, schema_version, build_version, registered)
-VALUES ('hist-cur-runtime', $1, $2, $3, $4)`, dCur, schemaHead, upgrade.FormatBuildIdentifier(schemaHead, dCur), baseTime.Add(2*time.Hour)); err != nil {
+	// This unstamped installation matches both the running digest and schema.
+	if _, err := db.ExecContext(ctx, `INSERT INTO upgrade_platform_installs(id, digest, schema_version, registered)
+VALUES ('hist-cur-runtime', $1, $2, $3)`, dCur, schemaHead, baseTime.Add(2*time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	_ = svc
 
 	list := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades", nil, adminCookies, http.StatusOK)
 	if list["currentVersion"] != "4.5.6" || list["currentVersionRecorded"] != true || list["currentVersionSource"] != upgrade.VersionSourceRuntime {
@@ -670,6 +669,30 @@ VALUES ('hist-cur-runtime', $1, $2, $3, $4)`, dCur, schemaHead, upgrade.FormatBu
 		cur["message"] != "升级到 4.5.6" {
 		t.Fatalf("current running binary row unexpected: %+v", cur)
 	}
+	// Later evidence for the same binary belongs to the new installation only.
+	if err := svc.RecordInstallDigestWithVersion(ctx, dOld2, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, `INSERT INTO upgrade_records(id,version,schema_version,bundle_digest,binary_digest,requested_by,status,stage,message,installation_id,finished_at)
+    SELECT 'later-success','9.8.7.6',schema_version,$1,digest,$2,'success','end','完成',id,registered
+    FROM upgrade_platform_installs ORDER BY seq DESC LIMIT 1`, candRel.BundleDigest, adminID); err != nil {
+		t.Fatal(err)
+	}
+	later := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades", nil, adminCookies, http.StatusOK)
+	if later["currentVersion"] != "9.8.7.6" || later["currentVersionSource"] != upgrade.VersionSourceRelease {
+		t.Fatal("latest installation lost its release evidence")
+	}
+	previous := e06DoJSON(t, h, http.MethodGet, "/api/v1/system/upgrades/hist-old-2", nil, adminCookies, http.StatusOK)["info"].(map[string]any)
+	if previous["versionSource"] != upgrade.VersionSourceUnrecorded || previous["productVersion"] != "" {
+		t.Fatalf("later release changed the earlier record: %+v", previous)
+	}
+	for _, entry := range later["history"].([]any) {
+		row := entry.(map[string]any)
+		if row["id"] == "hist-old-2" && row["versionSource"] != previous["versionSource"] {
+			t.Fatal("list and detail disagree about historical evidence")
+		}
+	}
+
 }
 
 func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {

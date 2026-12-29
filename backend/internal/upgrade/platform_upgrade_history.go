@@ -7,10 +7,13 @@ import (
 
 const visibleUpgrade = `NOT EXISTS(SELECT 1 FROM upgrade_events e WHERE e.upgrade_id=u.id AND e.status='hidden')`
 
-func platformUpgradeDetail(tx *sql.Tx, r *http.Request, id string) (PlatformUpgradeDetail, error) {
-	rec, err := loadVisibleUpgradeByID(r.Context(), tx, id)
+func (s *Service) platformUpgradeDetail(tx *sql.Tx, r *http.Request, id string) (PlatformUpgradeDetail, error) {
+	rec, err := s.scanHistory(tx.QueryRowContext(r.Context(), visibleHistory+" WHERE id=$1 ORDER BY kind DESC LIMIT 1", id))
 	if err != nil {
 		return PlatformUpgradeDetail{}, err
+	}
+	if rec.RecordKind == RecordKindInstallation {
+		return rec.installationDetail(), nil
 	}
 	logs, err := loadUpgradeEventLogs(r.Context(), tx, rec)
 	if err != nil {
