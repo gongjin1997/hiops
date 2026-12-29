@@ -20,12 +20,9 @@ import (
 )
 
 func init() {
-	schemas := map[string]any{}
-	openapi.ReflectSchema(IAMPasswordChangeRequest{}, schemas)
 	env := []map[string]any{openapi.StringParameter("query", "environment", "环境编号，用于计算当前用户在该环境的权限", false)}
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "iam_shared_requests",
-		Schemas: schemas,
+		Name: "iam_shared_requests",
 		Operations: map[string]openapi.OperationOverride{
 			"GET /sso/oidc/callback": {AdditionalSuccess: []string{"302", "303"}, Description: "浏览器默认跳转，失败时可回到登录页。指定 format=json 或 Accept: application/json 返回 JSON。", QueryParameters: []map[string]any{openapi.StringParameter("query", "format", "设为 json 获取 JSON 响应", false)}},
 			"GET /sso/oidc/start":    {AdditionalSuccess: []string{"302", "303"}, Description: "浏览器默认跳转，失败时可回到登录页。指定 format=json 返回 JSON。", QueryParameters: []map[string]any{openapi.StringParameter("query", "format", "设为 json 获取 JSON 响应", false)}},
@@ -38,7 +35,6 @@ func init() {
 				"401": "登录未完成，MFA_REQUIRED 表示需要双因素验证码或恢复码",
 				"423": "账号暂时锁定", "429": "登录尝试过于频繁",
 			}},
-			"POST /me/password": {RequestSchema: "IAMPasswordChangeRequest"},
 		},
 	})
 }

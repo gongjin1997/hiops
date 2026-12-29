@@ -24,22 +24,8 @@ import (
 	"hiops/internal/environment/ociregistry"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
-	"hiops/internal/openapi"
 	"hiops/internal/outbound"
 )
-
-func init() {
-	schemas := map[string]any{}
-	openapi.ReflectSchema(EnvIntegrationWriteRequest{}, schemas)
-	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "environment_integration_requests",
-		Schemas: schemas,
-		Operations: map[string]openapi.OperationOverride{
-			"PUT /system/integrations/{kind}":                     {RequestSchema: "EnvIntegrationWriteRequest"},
-			"PUT /environments/{environment}/integrations/{kind}": {RequestSchema: "EnvIntegrationWriteRequest"},
-		},
-	})
-}
 
 const (
 	IntegrationScopePlatform = "platform"

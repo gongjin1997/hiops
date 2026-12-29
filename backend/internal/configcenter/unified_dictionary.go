@@ -24,9 +24,6 @@ import (
 )
 
 func init() {
-	schemas := map[string]any{}
-	openapi.ReflectSchema(ConfigDictionaryCreateRequest{}, schemas)
-	openapi.ReflectSchema(ConfigDictionaryUpdateRequest{}, schemas)
 	const base = "/environments/{environment}/dictionaries"
 	workbook := []map[string]any{openapi.StringParameter("query", "namespace", "字典空间，platform 或 delivery", true)}
 	filters := append([]map[string]any{}, workbook...)
@@ -34,16 +31,15 @@ func init() {
 		filters = append(filters, openapi.StringParameter("query", field[0], field[1], false))
 	}
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "config_dictionaries_v1",
-		Schemas: schemas,
+		Name: "config_dictionaries_v1",
 		Operations: map[string]openapi.OperationOverride{
 			"GET /environments/{environment}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "绑定配置的应用标识", true), openapi.StringParameter("query", "file", "文件名", false)}},
-			"GET " + base:              {Tag: "config", Summary: "查询数据字典列表", QueryParameters: filters},
-			"GET " + base + "/export":  {Tag: "config", Summary: "导出数据字典工作簿", QueryParameters: workbook, SuccessMediaTypes: []string{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}},
-			"POST " + base + "/import": {Tag: "config", Summary: "导入数据字典工作簿", QueryParameters: workbook, SuccessStatus: "201"},
-			"POST " + base:             {Tag: "config", Summary: "新建数据字典项", RequestSchema: "ConfigDictionaryCreateRequest", SuccessStatus: "201"},
-			"PUT " + base + "/{id}":    {Tag: "config", Summary: "更新数据字典项", RequestSchema: "ConfigDictionaryUpdateRequest"},
-			"DELETE " + base + "/{id}": {Tag: "config", Summary: "删除数据字典项"},
+			"GET " + base:              {Tag: "config", QueryParameters: filters},
+			"GET " + base + "/export":  {Tag: "config", QueryParameters: workbook, SuccessMediaTypes: []string{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}},
+			"POST " + base + "/import": {Tag: "config", QueryParameters: workbook, SuccessStatus: "201"},
+			"POST " + base:             {Tag: "config", SuccessStatus: "201"},
+			"PUT " + base + "/{id}":    {Tag: "config"},
+			"DELETE " + base + "/{id}": {Tag: "config"},
 		},
 	})
 }
@@ -116,7 +112,7 @@ func (s DictionaryAPI) Register(m *http.ServeMux) {
 		Deleted bool   `json:"deleted"`
 		ID      string `json:"id"`
 	}{})
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "导入字典工作簿", Request: DictionaryWorkbookUpload{}, RequestMediaType: "multipart/form-data", Method: http.MethodPost, Pattern: "/environments/{environment}" + base + "/import", Response: DictionaryImportResult{}, Permission: write, Scope: httpx.ScopeEnvironment}, s.Import)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "导入数据字典工作簿", Request: DictionaryWorkbookUpload{}, RequestMediaType: "multipart/form-data", Method: http.MethodPost, Pattern: "/environments/{environment}" + base + "/import", Response: DictionaryImportResult{}, Permission: write, Scope: httpx.ScopeEnvironment}, s.Import)
 }
 
 func validDictionaryNamespace(ns string) bool {
