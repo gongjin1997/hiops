@@ -29,10 +29,25 @@ export function FormLock({ locked, children }: { locked: boolean; children: Reac
   return <DisabledContext.Provider value={!!outer || locked}>{children}</DisabledContext.Provider>
 }
 
-/** 卡片里内联表单的操作行：靠右，主操作在最右。表单比一屏长时停在底边，“保存”一直看得到。 */
-export function FormActions({ children }: { children: React.ReactNode }) {
+/**
+ * 卡片里内联表单的操作行：靠右，主操作在最右。表单比一屏长时停在底边，“保存”一直看得到。
+ * 一张卡片里有几段各自保存的设置时写 section：操作行留在自己那一段的末尾，不停在底边，
+ * 免得贴在底边的是下一段的“保存”。按钮的文字也要写明存的是哪一段。
+ */
+export function FormActions({
+  section,
+  children,
+}: {
+  section?: boolean
+  children: React.ReactNode
+}) {
   return (
-    <div className="sticky bottom-0 z-[1] col-span-full mt-6 flex flex-wrap items-center justify-end gap-2 border-t bg-card py-3">
+    <div
+      className={cn(
+        'col-span-full flex flex-wrap items-center justify-end gap-2',
+        !section && 'sticky bottom-0 z-[1] mt-6 border-t bg-card py-3',
+      )}
+    >
       {children}
     </div>
   )

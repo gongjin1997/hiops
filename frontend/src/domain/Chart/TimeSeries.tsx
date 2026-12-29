@@ -24,7 +24,7 @@ export function TimeSeries({
   unit?: string
   ariaLabel: string
   asTable?: boolean
-  height?: number
+  height?: number | string
 }) {
   const split = series.some((sr) => sr.lower)
   const empty = !x.length || series.every((sr) => sr.data.every((v) => v === null || v === 0))

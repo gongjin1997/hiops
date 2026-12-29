@@ -191,6 +191,23 @@ it('只有 ops、actions 是操作列；叫 action、op 的数据列照常排序
   expect(isActionColumn({ key: 'action' })).toBe(false)
 })
 
+it('current 标出右边正在看的那一行，不算勾选', () => {
+  const { container } = render(
+    <DataTable<Host>
+      columns={COLUMNS}
+      rowKey={(r) => r.id}
+      data={HOSTS}
+      query={LOADED}
+      current={(r) => r.id === HOSTS[1].id}
+      empty={{ title: '没有主机' }}
+    />,
+  )
+  const marked = container.querySelectorAll('tr[data-selected]')
+  expect(marked).toHaveLength(1)
+  expect(marked[0].getAttribute('aria-current')).toBe('true')
+  expect(marked[0].getAttribute('data-row-key')).toBe(HOSTS[1].id)
+})
+
 it('height=auto 卡片内的 panel 与 bare 表格按内容展开不加 fill 塌陷类，默认 fill 表格保持填充', () => {
   const { container } = render(
     <>

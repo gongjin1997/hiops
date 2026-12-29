@@ -41,7 +41,8 @@
 }
 .bar .search {
   width: auto;
-  flex: 1 1 140px;
+  flex: 1 1 96px;
+  min-width: 96px;
   max-width: 240px;
 }
 /* 铺满一栏的日志：工具条左右与上面的内容对齐 20 */

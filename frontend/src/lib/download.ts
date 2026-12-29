@@ -14,6 +14,14 @@ export function saveFile(content: Blob | string | ArrayBuffer, name: string, typ
   }
 }
 
+/** 直接下载服务端的文件地址；文件名由服务端给 */
+export function saveUrl(href: string) {
+  const link = document.createElement('a')
+  link.href = href
+  link.download = ''
+  link.click()
+}
+
 type Cell = string | number | null | undefined
 
 /** 以 = + - @（含全角）开头的内容会被表格软件当成公式，前面加单引号；带逗号、引号和换行的加引号。 */

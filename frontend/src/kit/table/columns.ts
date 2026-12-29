@@ -16,6 +16,8 @@ export interface Column<T> {
   render?: (value: any, row: T, index: number) => React.ReactNode
   /** 宽度（像素）；没写的列平分剩下的宽度 */
   width?: number
+  /** 内容长短不一的列（应用、制品、规则、地址）：表格有余量时从 width 放宽到这么宽，不让名称列独占 */
+  maxWidth?: number
   align?: 'left' | 'center' | 'right'
   /** 单行显示、放不下用省略号；默认是，操作列除外 */
   ellipsis?: boolean
@@ -35,6 +37,29 @@ export const isActionColumn = (c: { key: string }) => ACTION_KEYS.has(c.key)
 export const TIME_WIDTH = 188
 /** 没写宽度的列按这个宽度计入横向滚动的总宽 */
 export const FALLBACK_WIDTH = 160
+
+/** 没写宽度的列先留到这么宽，再把多出来的分给写了 maxWidth 的列 */
+export const COMFORT_WIDTH = 300
+
+/**
+ * 宽屏多出来的宽度怎么分：没写宽度的列先留够 COMFORT_WIDTH，剩下的按差额分给写了 maxWidth 的列。
+ * 只按表格宽度算，不看单元格内容，翻页和刷新时列宽不变。room 是勾选、展开以外的宽度；0 是量不到。
+ */
+export function columnWidths(
+  columns: { width?: number; maxWidth?: number }[],
+  room: number,
+): (number | undefined)[] {
+  const base = columns.map((c) => c.width)
+  const used = base.reduce<number>((sum, w) => sum + (w ?? COMFORT_WIDTH), 0)
+  const want = columns.map((c) =>
+    c.width !== undefined && c.maxWidth ? Math.max(0, c.maxWidth - c.width) : 0,
+  )
+  const need = want.reduce((a, b) => a + b, 0)
+  const spare = room - used
+  if (!need || spare <= 0) return base
+  const ratio = Math.min(1, spare / need)
+  return base.map((w, i) => (w === undefined ? w : w + Math.floor(want[i] * ratio)))
+}
 
 export const columnLabel = (c: { key: string; title: React.ReactNode; label?: string }) =>
   c.label ?? (typeof c.title === 'string' || typeof c.title === 'number' ? String(c.title) : c.key)

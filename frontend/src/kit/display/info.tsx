@@ -29,8 +29,8 @@ export interface DescriptionListProps {
   items: (DescItem | false | null | undefined)[]
   /** 固定列数；不写则按宽度 1 到 4 列。手机上一律一列、名称在左 */
   columns?: number
-  /** vertical：名称在值上方（默认）；horizontal：名称在左（侧栏的概要） */
-  layout?: 'vertical' | 'horizontal'
+  /** vertical：名称在值上方（默认）；horizontal：名称在左（侧栏的概要）；inline：几个短值排成一行，放不下才折（日志上面） */
+  layout?: 'vertical' | 'horizontal' | 'inline'
 }
 
 const COLUMNS: Record<number, string> = {
@@ -43,6 +43,17 @@ const COLUMNS: Record<number, string> = {
 export function DescriptionList({ items, columns, layout = 'vertical' }: DescriptionListProps) {
   const phone = usePhone()
   const list = items.filter(Boolean) as DescItem[]
+  if (layout === 'inline')
+    return (
+      <dl className="flex flex-wrap items-baseline gap-x-6 gap-y-1.5 text-sm">
+        {list.map((it, i) => (
+          <div key={it.key ?? i} className="flex min-w-0 items-baseline gap-2">
+            <dt className="shrink-0 text-13 text-muted-foreground">{it.label}</dt>
+            <dd className="min-w-0 break-words">{val(it.value)}</dd>
+          </div>
+        ))}
+      </dl>
+    )
   const beside = phone || layout === 'horizontal'
   const grid = phone
     ? 'grid-cols-1'
@@ -319,6 +330,8 @@ export interface SegmentPart {
   tone: Tone
   label: string
   count: number
+  /** 图例可以点选时用它认是哪一段；不写用 label */
+  key?: string
 }
 
 const seg: Record<Tone, string> = {
@@ -375,15 +388,22 @@ export function UsageBar({
   )
 }
 
-/** 一批服务或主机的执行情况：按数量分段，等待的留底色，下面是图例。 */
+/**
+ * 一批服务或主机的执行情况：按数量分段，等待的留底色，下面是图例。
+ * 写了 onSelect 时图例是筛选：点“失败 1”下面的表只看失败的，再点一次看全部。
+ */
 export function SegmentBar({
   parts,
   total,
   legend = true,
+  selected,
+  onSelect,
 }: {
   parts: SegmentPart[]
   total?: number
   legend?: boolean
+  selected?: string
+  onSelect?: (key: string | undefined) => void
 }) {
   const sum = total ?? parts.reduce((a, p) => a + p.count, 0)
   const summary = parts.map((p) => `${p.label} ${p.count}`).join(msg.common.listSep)
@@ -406,12 +426,27 @@ export function SegmentBar({
       </div>
       {legend && (
         <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1.5 text-13">
-          {parts.map((p) => (
-            <StatusDot key={p.label} tone={p.tone}>
-              {p.label}
-              <b className="ml-1 font-semibold tabular-nums">{p.count}</b>
-            </StatusDot>
-          ))}
+          {parts.map((p) => {
+            const key = p.key ?? p.label
+            const dot = (
+              <StatusDot key={key} tone={p.tone}>
+                {p.label}
+                <b className="ml-1 font-semibold tabular-nums">{p.count}</b>
+              </StatusDot>
+            )
+            if (!onSelect) return dot
+            return (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={selected === key}
+                onClick={() => onSelect(selected === key ? undefined : key)}
+                className="-mx-2 -my-1 rounded-md px-2 py-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-pressed:bg-selected"
+              >
+                {dot}
+              </button>
+            )
+          })}
         </div>
       )}
     </div>

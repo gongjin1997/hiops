@@ -11,7 +11,7 @@ import {
   FilterSelect,
   FormDrawer,
   Mono,
-  Notice,
+  Hint,
   SearchInput,
   Textarea,
 } from '@/kit'
@@ -189,7 +189,7 @@ export function PickerDrawer({
     {
       key: 'node',
       title: T.cols.node,
-      width: 96,
+      width: 144,
       ellipsis: true,
       render: (_, h) => h.topologyNodeName || msg.common.empty,
     },
@@ -199,7 +199,10 @@ export function PickerDrawer({
       width: 108,
       render: (_, h) => <AgentState host={h} />,
     },
-    { key: 'note', title: T.cols.note, width: 88, render: (_, h) => note(h) },
+    // 这一页都能选时，说明一列全是“—”，不占地方
+    ...(rows.some((h) => note(h) !== msg.common.empty)
+      ? [{ key: 'note', title: T.cols.note, width: 88, render: (_: unknown, h: Host) => note(h) }]
+      : []),
   ]
 
   return (
@@ -230,7 +233,7 @@ export function PickerDrawer({
             value={q}
             onChange={(v) => filter({ q: v })}
             placeholder={T.search}
-            width={240}
+            width={200}
           />
           {!!groups.data?.length && (
             <FilterSelect
@@ -273,6 +276,7 @@ export function PickerDrawer({
               {T.clearAll}
             </Button>
           )}
+          {requireAgent && <Hint>{T.agentOnlyNote}</Hint>}
         </div>
         {pasteOpen && (
           <div className="flex flex-col gap-2 rounded-md bg-well p-3">
@@ -308,7 +312,6 @@ export function PickerDrawer({
             </div>
           </div>
         )}
-        {requireAgent && <Notice type="info">{T.agentOnlyNote}</Notice>}
         <DataTable<Host>
           columns={columns}
           rowKey={(h) => h.id}
