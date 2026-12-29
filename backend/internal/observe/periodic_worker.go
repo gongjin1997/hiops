@@ -17,50 +17,12 @@ type periodicCheckPayload struct {
 	CheckID string `json:"checkId"`
 }
 
-// ProduceDuePeriodicChecks scans active periodic service checks whose period has
-// elapsed and enqueues one deduplicated scheduler task per due check.
+// ProduceDuePeriodicChecks 把到期检查一次入队，首次运行的检查排在最前。
 func ProduceDuePeriodicChecks(ctx context.Context, db *sql.DB) error {
-	rows, err := db.QueryContext(ctx, `SELECT environment_id, id
-FROM observe_checks
-WHERE scope_type = 'periodic'
-  AND status = 'active'
-  AND period_seconds > 0
-  AND (last_run_at IS NULL OR last_run_at + make_interval(secs => period_seconds) <= clock_timestamp())
-ORDER BY last_run_at ASC NULLS FIRST, id ASC
-LIMIT 200`)
-	if err != nil {
-		return err
-	}
-	type dueRow struct {
-		project string
-		checkID string
-	}
-	var due []dueRow
-	for rows.Next() {
-		var r dueRow
-		if err := rows.Scan(&r.project, &r.checkID); err != nil {
-			rows.Close()
-			return err
-		}
-		due = append(due, r)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return err
-	}
-	rows.Close()
-
-	for _, r := range due {
-		if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-			Kind:      KindPeriodicCheck,
-			Env:       r.project,
-			DedupeKey: "check:" + r.checkID,
-			Payload:   periodicCheckPayload{CheckID: r.checkID},
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return scheduler.EnqueueReady(ctx, db, KindPeriodicCheck, `SELECT environment_id,'check:'||id,jsonb_build_object('checkId',id),last_run_at
+ FROM observe_checks
+ WHERE scope_type='periodic' AND status='active' AND period_seconds>0
+   AND (last_run_at IS NULL OR last_run_at + make_interval(secs => period_seconds)<=statement_timestamp())`)
 }
 
 // ExecutePeriodicCheckTask executes one claimed periodic service check task.
