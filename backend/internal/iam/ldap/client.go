@@ -30,8 +30,6 @@ type Identity struct {
 	EmailVerified    bool
 }
 
-type releaseError = httpx.ReleaseError
-
 // LDAPConfig holds connection and directory search settings for optional LDAP SSO (方案 7.2).
 type LDAPConfig struct {
 	URL            string
@@ -73,7 +71,7 @@ func (e *FilterValidationError) Error() string { return e.Message }
 func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password string) (Identity, error) {
 	username = strings.TrimSpace(username)
 	if username == "" || password == "" {
-		return Identity{}, &releaseError{Status: http.StatusUnprocessableEntity, Message: "账号或密码不能为空"}
+		return Identity{}, &httpx.ReleaseError{Status: http.StatusUnprocessableEntity, Message: "账号或密码不能为空"}
 	}
 	conn, err := dialLDAP(ctx, cfg.URL, cfg.InsecureTLS)
 	if err != nil {
@@ -121,7 +119,7 @@ func AuthenticateLDAP(ctx context.Context, cfg LDAPConfig, username, password st
 
 	// Authenticate the end-user by binding as their resolved DN with submitted password.
 	if err := ldapSimpleBind(conn, msgID, userDN, password); err != nil {
-		return Identity{}, &releaseError{Status: http.StatusUnauthorized, Message: "LDAP 账号或密码有误"}
+		return Identity{}, &httpx.ReleaseError{Status: http.StatusUnauthorized, Message: "LDAP 账号或密码有误"}
 	}
 
 	firstAttr := func(name, fallback string) string {
@@ -722,7 +720,7 @@ func ldapSearchFilter(conn net.Conn, msgID int, baseDN string, filter []byte) (s
 				return "", nil, errors.New("LDAP 查询失败")
 			}
 			if foundDN == "" {
-				return "", nil, &releaseError{Status: http.StatusUnauthorized, Message: "LDAP 账号或密码有误"}
+				return "", nil, &httpx.ReleaseError{Status: http.StatusUnauthorized, Message: "LDAP 账号或密码有误"}
 			}
 			return foundDN, foundAttrs, nil
 		default:

@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -18,8 +17,6 @@ import (
 	"hiops/internal/store"
 )
 
-type Actor = httpx.Actor
-
 type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
@@ -28,26 +25,7 @@ type Service struct {
 	ActorAuth          func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 }
 
-func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
-	return s.ActorAuth(w, r)
-}
-func uid() string                                      { return store.UID() }
-func tokenDigest(raw string) string                    { return store.TokenDigest(raw) }
-func writeJSON(w http.ResponseWriter, code int, v any) { httpx.WriteJSON(w, code, v) }
-func fail(w http.ResponseWriter, code int, msg string) { httpx.Fail(w, code, msg) }
-func internalError(w http.ResponseWriter, err error)   { httpx.InternalError(w, err) }
-func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
-	return httpx.DecodeLimit(w, r, v, limit)
-}
 func validLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
-	}
-	return strings.TrimSpace(r.RemoteAddr)
-}
-
 func ParseTokenExpiryForTest(in IAMTokenCreateRequest, now time.Time) (time.Time, string) {
 	return parseTokenExpiry(in, now)
 }
@@ -84,7 +62,7 @@ type TokenCreateResponse struct {
 
 type bearerTokenIdentity struct {
 	OwnerType string
-	Actor     Actor
+	Actor     httpx.Actor
 }
 
 // IsIAMBearerToken reports whether the raw Authorization header carries a platform access token.
@@ -128,7 +106,7 @@ func generateOpaqueToken(prefix string) (raw string, shownPrefix string, digest 
 	}
 	raw = prefix + hex.EncodeToString(b[:])
 	shownPrefix = raw[:len(prefix)+8]
-	digest = tokenDigest(raw)
+	digest = store.TokenDigest(raw)
 	return raw, shownPrefix, digest, nil
 }
 
@@ -143,7 +121,7 @@ func (s Service) AuthenticateBearerToken(r *http.Request) (*bearerTokenIdentity,
 	err := s.DB.QueryRowContext(ctx, `
 SELECT id, owner_type, owner_id, last_used_at, last_used_ip
 FROM iam_tokens
-WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, tokenDigest(raw)).
+WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, store.TokenDigest(raw)).
 		Scan(&id, &ownerType, &ownerID, &lastUsed, &lastIP)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, sql.ErrNoRows
@@ -152,7 +130,7 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 		return nil, err
 	}
 
-	var actor Actor
+	var actor httpx.Actor
 	switch ownerType {
 	case perm.SubjectUser:
 		err = s.DB.QueryRowContext(ctx, `SELECT u.id, u.name, u.username, u.is_admin FROM iam_users u WHERE u.id=$1 AND `+s.ActiveLocalAccount, ownerID).
@@ -165,7 +143,7 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 	}
 
 	// Track last_used_at / last_used_ip and audit first use & anomalous IP change (方案 7.4/7.6).
-	ip := clientIP(r)
+	ip := httpx.ClientIPKey(r)
 	if !lastUsed.Valid || lastIP != ip || time.Since(lastUsed.Time) >= time.Minute {
 		_, _ = s.DB.ExecContext(ctx, `UPDATE iam_tokens SET last_used_at=clock_timestamp(), last_used_ip=$2 WHERE id=$1`, id, ip)
 	}
@@ -235,32 +213,32 @@ func parseTokenExpiry(in IAMTokenCreateRequest, now time.Time) (time.Time, strin
 }
 
 func (s Service) handleListMyTokens(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
 	if strings.HasPrefix(actor.Username, "sa:") {
-		fail(w, http.StatusForbidden, "服务账号不能访问个人令牌接口")
+		httpx.Fail(w, http.StatusForbidden, "服务账号不能访问个人令牌接口")
 		return
 	}
 	s.writeTokenList(w, r, perm.SubjectUser, actor.ID)
 }
 
 func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
 	if actor.SubjectType == store.SubjectTypePersonalToken {
-		fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
+		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
 		return
 	}
 	if strings.HasPrefix(actor.Username, "sa:") {
-		fail(w, http.StatusForbidden, "服务账号不能创建个人访问令牌")
+		httpx.Fail(w, http.StatusForbidden, "服务账号不能创建个人访问令牌")
 		return
 	}
 	var in IAMTokenCreateRequest
-	if !decodeLimit(w, r, &in, 32<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 32<<10) {
 		return
 	}
 	in.Name = strings.TrimSpace(in.Name)
@@ -283,19 +261,19 @@ func (s Service) handleCreateMyToken(w http.ResponseWriter, r *http.Request) {
 	// 任务书 2.2 / Z3：个人令牌继承本人权限，不再单独收窄环境或权限范围。
 	resp, err := s.insertToken(r.Context(), actor.ID, perm.SubjectUser, actor.ID, PATTokenPrefix, in.Name, []string{}, []string{}, expiresAt)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusCreated, resp)
+	httpx.WriteJSON(w, http.StatusCreated, resp)
 }
 
 func (s Service) handleRevokeMyToken(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
 	if actor.SubjectType == store.SubjectTypePersonalToken {
-		fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
+		httpx.Fail(w, http.StatusForbidden, "个人访问令牌不能创建或吊销访问令牌，请使用浏览器登录会话操作")
 		return
 	}
 	tokID := strings.TrimSpace(r.PathValue("token"))
@@ -307,7 +285,7 @@ func (s Service) handleListAllTokens(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s Service) handleAdminRevokeToken(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
@@ -322,7 +300,7 @@ func (s Service) insertToken(ctx context.Context, actorID, ownerType, ownerID, p
 	}
 	envsJSON, _ := json.Marshal(envs)
 	permsJSON, _ := json.Marshal(perms)
-	id := "tok-" + uid()[:16]
+	id := "tok-" + store.UID()[:16]
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return TokenCreateResponse{}, err
@@ -359,7 +337,7 @@ FROM iam_tokens
 WHERE ($1='' OR owner_type=$1) AND ($2='' OR owner_id=$2)
 ORDER BY created_at DESC, id`, ownerType, ownerID)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
@@ -370,7 +348,7 @@ ORDER BY created_at DESC, id`, ownerType, ownerID)
 		var lastUsed, revokedAt sql.NullTime
 		if err := rows.Scan(&v.ID, &v.Name, &v.OwnerType, &v.OwnerID, &v.TokenPrefix,
 			&envsRaw, &permsRaw, &v.ExpiresAt, &lastUsed, &v.LastUsedIP, &revokedAt, &v.RevokedBy, &v.CreatedBy, &v.CreatedAt); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		v.ScopeEnvs = []string{}
@@ -388,16 +366,16 @@ ORDER BY created_at DESC, id`, ownerType, ownerID)
 		out = append(out, v)
 	}
 	if err := rows.Err(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
 func (s Service) revokeToken(w http.ResponseWriter, r *http.Request, actorID, tokID, ownerType, ownerID string) {
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -406,20 +384,20 @@ UPDATE iam_tokens SET revoked_at=clock_timestamp(), revoked_by=$2
 WHERE id=$1 AND revoked_at IS NULL AND ($3='' OR owner_type=$3) AND ($4='' OR owner_id=$4)`,
 		tokID, actorID, ownerType, ownerID)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
-		fail(w, http.StatusNotFound, "访问令牌不存在或已吊销")
+		httpx.Fail(w, http.StatusNotFound, "访问令牌不存在或已吊销")
 		return
 	}
 	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actorID, tokID, "iam.token.revoke"); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+	httpx.WriteJSON(w, http.StatusOK, map[string]bool{"revoked": true})
 }

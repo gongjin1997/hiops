@@ -372,7 +372,7 @@ func (s *Service) issueSessionWithPasswordStatus(w http.ResponseWriter, r *http.
 	}
 	if _, err = tx.ExecContext(ctx, `
 INSERT INTO iam_sessions(token_hash,user_id,expires_at,id,created_at,last_seen_at,ip_address,user_agent,csrf_token)
-VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`, store.TokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, clientIP(r), ua, csrf); err != nil {
+VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`, store.TokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, httpx.ClientIPKey(r), ua, csrf); err != nil {
 		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	// Enforce max concurrent sessions per user (方案 7.2: default 5), evicting oldest sessions.
@@ -402,7 +402,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	normUser := strings.ToLower(strings.TrimSpace(in.Username))
-	ip := clientIP(r)
+	ip := httpx.ClientIPKey(r)
 	id, hash, err := s.verifyAccountPassword(r.Context(), normUser, in.Password)
 	if err != nil {
 		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
@@ -564,7 +564,7 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 			ResourceType: "auth",
 			ResourceID:   actor.ID,
 			Outcome:      "success",
-			SourceIP:     clientIP(r),
+			SourceIP:     httpx.ClientIPKey(r),
 		})
 	}
 	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})

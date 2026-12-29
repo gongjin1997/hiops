@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -139,14 +138,6 @@ func (s *Service) openSecret(owner string, ciphertext []byte) ([]byte, error) {
 		return nil, err
 	}
 	return keyring.OpenBytes(s.CredentialKey, owner, ciphertext)
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
-	}
-	return strings.TrimSpace(r.RemoteAddr)
 }
 
 func checkPasswordHistoryTx(ctx context.Context, tx *sql.Tx, userID, currentHash, candidate string) error {
@@ -565,7 +556,7 @@ func (s *Service) handleUnlockAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if err := AccountEvent(r.Context(), tx, actor.ID, userID, "auth.account.unlock"); err != nil {
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, userID, "auth.account.unlock"); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

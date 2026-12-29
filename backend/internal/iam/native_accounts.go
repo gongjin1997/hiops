@@ -133,9 +133,6 @@ func (s *Service) AccountTransaction(r *http.Request, actor httpx.Actor) (*sql.T
 	}
 	return tx, nil
 }
-func AccountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
-	return auditpkg.RecordAccountEvent(ctx, tx, actor, subject, action)
-}
 
 // createNativeAccount creates a local user with a platform-generated temporary password
 // (shown once, valid 24 hours, must be changed at first login; 页面设计「用户管理」, 决策 D22).
@@ -201,7 +198,7 @@ VALUES ($1,$2,$3,'pending-reset',$4,'active',true) ON CONFLICT(username) DO NOTH
 	}
 	issued, err := issueTemporaryPassword(ctx, tx, actor, a)
 	if err == nil {
-		err = AccountEvent(ctx, tx, actor, a.ID, "account.create")
+		err = auditpkg.RecordAccountEvent(ctx, tx, actor, a.ID, "account.create")
 	}
 	return issued, err
 }
@@ -263,7 +260,7 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 		result = a
 	}
 	if err == nil {
-		err = AccountEvent(ctx, tx, actor.ID, a.ID, action)
+		err = auditpkg.RecordAccountEvent(ctx, tx, actor.ID, a.ID, action)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -391,7 +388,7 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", actor.ID)
 	}
 	if err == nil {
-		err = AccountEvent(ctx, tx, actor.ID, actor.ID, "credential.change")
+		err = auditpkg.RecordAccountEvent(ctx, tx, actor.ID, actor.ID, "credential.change")
 	}
 	if err == nil {
 		err = tx.Commit()

@@ -16,6 +16,19 @@ import (
 	"hiops/internal/testkit"
 )
 
+func TestClientIPKey(t *testing.T) {
+	t.Parallel()
+	for addr, want := range map[string]string{
+		" 192.0.2.5:4200 ": "192.0.2.5", "[2001:db8::5]:8443": "2001:db8::5",
+		" 2001:db8::5 ": "2001:db8::5", " 192.0.2.5 ": "192.0.2.5",
+		" :9090 ": ":9090", "": "",
+	} {
+		if got := httpx.ClientIPKey(&http.Request{RemoteAddr: addr}); got != want {
+			t.Errorf("RemoteAddr %q: got %q, want %q", addr, got, want)
+		}
+	}
+}
+
 func TestUnifiedErrorEnvelopeAndFailGate(t *testing.T) {
 	t.Parallel()
 

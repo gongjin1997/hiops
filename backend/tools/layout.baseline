@@ -9,9 +9,6 @@ alias backend/internal/agent 3
 alias backend/internal/agent/software 1
 alias backend/internal/deploy/apicall 2
 alias backend/internal/flow 1
-alias backend/internal/iam/ldap 1
-alias backend/internal/iam/sso 3
-alias backend/internal/iam/token 1
 alias backend/internal/store 1
 forwarder backend/cmd/hiops/cli 1
 forwarder backend/internal/agent 1
@@ -21,10 +18,10 @@ forwarder backend/internal/audit 2
 forwarder backend/internal/deploy/apicall 1
 forwarder backend/internal/flow 3
 forwarder backend/internal/httpx 1
-forwarder backend/internal/iam 2
+forwarder backend/internal/iam 1
 forwarder backend/internal/iam/ldap 5
-forwarder backend/internal/iam/sso 11
-forwarder backend/internal/iam/token 9
+forwarder backend/internal/iam/sso 1
+forwarder backend/internal/iam/token 2
 forwarder backend/internal/iam/totp 2
 forwarder backend/internal/node 4
 forwarder backend/internal/node/enroll 1
