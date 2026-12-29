@@ -85,10 +85,10 @@ func p611CreateMember(t *testing.T, h http.Handler, admin *http.Cookie, adminCSR
 
 // TestP611AccountManagementAndCandidateAdversarialPostgres independently verifies P6-11 / G03 / G05
 // deltas beyond backend's suite on isolated PG16:
-//   - legacy pre-58cfd0cd unscoped cursor ({"k":"ops-accounts","u":"..."}) rejected with 400 (field=cursor)
+//   - unscoped cursor ({"k":"ops-accounts","u":"..."}) rejected with 400 (field=cursor)
 //   - non-canonical cursors (extra JSON field, base64 "=" padding, >32768B oversize, invalid UTF-8 %FF) rejected 400
 //   - query drift (case change q=alpha->ALPHA, clear q=alpha->"", non-empty q=""->alpha), env drift, subject/SubjectType drift rejected 400
-//   - legacy "before" param works cleanly with valid scoped cursor and rejects legacy/drifted cursors
+//   - candidate pages use cursor and limit only
 //   - same-username distinct-ID records: management list distinguishes by ID (does not match description),
 //     candidate list deduplicates deterministically by COLLATE "C" while description search surfaces matching alias,
 //     and mid-pagination insert/delete of duplicate-username rows keeps cursor traversal duplicate-free
@@ -251,15 +251,15 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 		t.Fatalf("expected deduplicated AA-共享甲 at index 3, got %+v", p1.Items)
 	}
 	dupC := createAcc(mainBase, map[string]any{"name": "00-共享丙", "username": "dup-user", "description": "mid-page-dup"})
-	// "before" alias works with valid scoped cursor and returns ONLY zulu-09 (never re-emitting dup-user!).
-	_, p2Raw := doReq("cand-p2-before-alias", http.MethodGet, mainBase+"/candidates?limit=4&before="+url.QueryEscape(p1.NextCursor), "", mgrCookie, "", nil, http.StatusOK)
+	// Continue with the scoped cursor. The second page only contains zulu-09.
+	_, p2Raw := doReq("cand-p2-cursor", http.MethodGet, mainBase+"/candidates?limit=4&cursor="+url.QueryEscape(p1.NextCursor), "", mgrCookie, "", nil, http.StatusOK)
 	var p2 jobsapi.AccountCandidateListResponse
 	if err := json.Unmarshal(p2Raw, &p2); err != nil || len(p2.Items) != 1 || p2.Items[0].ID != "zulu-09" || p2.NextCursor != "" {
 		t.Fatalf("mid-pagination page 2 must return only zulu-09 without duplicating dup-user: %s", string(p2Raw))
 	}
 	_ = dupC
 
-	// 3. Old (pre-58cfd0cd) cursor, non-canonical cursor, invalid UTF-8, query case/clear drift, env/subject drift -> ALL 400!
+	// 3. Unscoped cursor, non-canonical cursor, invalid UTF-8, query case/clear drift, env/subject drift -> ALL 400!
 	assert400 := func(label, uri string, cookie *http.Cookie, extra map[string]string, wantField string) {
 		t.Helper()
 		_, raw := doReq(label, http.MethodGet, uri, "", cookie, "", extra, http.StatusBadRequest)
@@ -276,10 +276,10 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 		t.Fatalf("expected nextCursor for q=alpha: %s", string(qP1Raw))
 	}
 
-	// Old pre-58cfd0cd cursor {"k":"ops-accounts","u":"Alpha-01"} (missing "s" scope) -> MUST reject 400 on both cursor and before!
-	legacyCursor := httpx.EncodeCursor(map[string]any{"k": "ops-accounts", "u": "Alpha-01"})
-	assert400("legacy-unscoped-cursor", mainBase+"/candidates?cursor="+url.QueryEscape(legacyCursor), mgrCookie, nil, "cursor")
-	assert400("legacy-unscoped-before", mainBase+"/candidates?before="+url.QueryEscape(legacyCursor), mgrCookie, nil, "cursor")
+	// A cursor must be scoped to this view.
+	unscopedCursor := httpx.EncodeCursor(map[string]any{"k": "ops-accounts", "u": "Alpha-01"})
+	assert400("unscoped-cursor", mainBase+"/candidates?cursor="+url.QueryEscape(unscopedCursor), mgrCookie, nil, "cursor")
+	assert400("before", mainBase+"/candidates?before="+url.QueryEscape(p1.NextCursor), mgrCookie, nil, "query")
 
 	// Decode valid cursor JSON and forge non-canonical variants: extra JSON key & standard base64 "=" padding.
 	decodedValid, err := base64.RawURLEncoding.DecodeString(qP1.NextCursor)
@@ -305,14 +305,14 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	assert400("cand-invalid-utf8-cursor", mainBase+"/candidates?cursor=%FF", mgrCookie, nil, "cursor")
 	assert400("cand-limit-zero", mainBase+"/candidates?limit=0", mgrCookie, nil, "limit")
 	assert400("cand-limit-201", mainBase+"/candidates?limit=201", mgrCookie, nil, "limit")
-	assert400("cand-pagesize-abc", mainBase+"/candidates?pageSize=abc", mgrCookie, nil, "limit")
+	assert400("cand-pagesize", mainBase+"/candidates?pageSize=4", mgrCookie, nil, "query")
 	assert400("mgmt-invalid-utf8-q", mainBase+"?page=1&q=%FF", mgrCookie, nil, "q")
 
 	// Query drift: case change (alpha -> ALPHA), clearing q (alpha -> ""), changing q ("" -> alpha), cross-actor, cross-env.
 	assert400("query-case-drift", mainBase+"/candidates?q=ALPHA&cursor="+url.QueryEscape(qP1.NextCursor), mgrCookie, nil, "cursor")
 	assert400("query-clear-drift", mainBase+"/candidates?cursor="+url.QueryEscape(qP1.NextCursor), mgrCookie, nil, "cursor")
 	assert400("query-add-drift", mainBase+"/candidates?q=alpha&cursor="+url.QueryEscape(p1.NextCursor), mgrCookie, nil, "cursor")
-	assert400("before-query-drift", mainBase+"/candidates?q=ALPHA&before="+url.QueryEscape(qP1.NextCursor), mgrCookie, nil, "cursor")
+	assert400("extra-filter", mainBase+"/candidates?q=ALPHA&other=1", mgrCookie, nil, "query")
 	assert400("cross-actor-cursor", mainBase+"/candidates?q=alpha&cursor="+url.QueryEscape(qP1.NextCursor), rdCookie, nil, "cursor")
 
 	// Admin cross-env cursor replay (main -> envB) -> 400.

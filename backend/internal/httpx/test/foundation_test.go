@@ -228,3 +228,21 @@ func TestIdempotencyMigrationThreeWayAndMiddlewarePostgres(t *testing.T) {
 		t.Fatalf("expected 1 purged idempotency key, got %d err=%v", purged, err)
 	}
 }
+
+func TestCandidateParams(t *testing.T) {
+	for _, query := range []string{"before=next", "pageSize=1", "page=2", "other=1", "q=a&q=b", "q=%FF", "q=%ZZ", "cursor=%00", "cursor=one&cursor=two", "limit=201", "limit=0", "limit=20&limit=20", "cursor=" + strings.Repeat("a", 32769)} {
+		rec := httptest.NewRecorder()
+		if _, ok := httpx.ReadCandidateParams(rec, httptest.NewRequest("GET", "/items?"+query, nil)); ok || rec.Code != 400 {
+			t.Errorf("未拒绝错误参数 %q", query[:min(len(query), 28)])
+		}
+	}
+	rec := httptest.NewRecorder()
+	p, ok := httpx.ReadCandidateParams(rec, httptest.NewRequest("GET", "/items?q=+查询+&limit=200&cursor=next", nil))
+	if !ok || p.Query != "查询" || p.Cursor != "next" || p.Limit != 200 {
+		t.Fatalf("分页信息 %+v", p)
+	}
+	rec = httptest.NewRecorder()
+	if _, ok := httpx.ReadCursorParams(rec, httptest.NewRequest("GET", "/history?pageSize=20", nil), 10, 100); ok || rec.Code != 400 {
+		t.Fatal("游标列表不应接受页码列表的条数参数")
+	}
+}

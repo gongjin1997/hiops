@@ -259,6 +259,9 @@ func TestD26VersionFilesSearchAndCursorPostgres(t *testing.T) {
 		filePage(t, h, endpoint+"?"+query, 400)
 	}
 	filePage(t, h, endpoint+"?cursor="+url.QueryEscape(first.NextCursor)+"&before="+url.QueryEscape(first.NextCursor), 400)
+	filePage(t, h, endpoint+"?before="+url.QueryEscape(first.NextCursor), 400)
+	filePage(t, h, endpoint+"?pageSize=1", 400)
+	filePage(t, h, endpoint+"?unknown=bad", 400)
 	filePage(t, h, endpoint+"?cursor="+url.QueryEscape(first.NextCursor)+"=", 400)
 	filePage(t, h, filesURL("main", "platform")+filter+next, 400)
 	filePage(t, h, filesURL(h.EnvID, "local")+filter+next, 400)

@@ -266,7 +266,10 @@ func TestEnvironmentCandidatesG03HardeningCursorScopeAndRevocationPostgres(t *te
 			{"?limit=201", "limit"},
 			{"?limit=abc", "limit"},
 			{"?cursor=a&cursor=b", "cursor"},
-			{"?cursor=" + url.QueryEscape(page1.NextCursor) + "&before=" + url.QueryEscape(page1.NextCursor), "cursor"},
+			{"?cursor=" + url.QueryEscape(page1.NextCursor) + "&before=" + url.QueryEscape(page1.NextCursor), "query"},
+			{"?before=" + url.QueryEscape(page1.NextCursor), "query"},
+			{"?pageSize=1", "query"},
+			{"?page=1", "query"},
 			{"?cursor=" + url.QueryEscape(page1.NextCursor) + "=", "cursor"},
 			{"?cursor=" + strings.Repeat("a", 32769), "cursor"},
 		}

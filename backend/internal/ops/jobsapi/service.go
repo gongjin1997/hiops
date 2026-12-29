@@ -52,7 +52,7 @@ func init() {
 				}},
 			"GET /environments/{environment}/ops/accounts/candidates": {
 				Summary:         "查询本环境执行账号候选列表",
-				QueryParameters: accountCandidateQueryParams(),
+				QueryParameters: openapi.CandidateParameters("按账号名称、执行用户名或说明关键字筛选（不区分大小写）"),
 			},
 		},
 	})

@@ -1,10 +1,9 @@
 package jobsapi
 
 import (
-	"fmt"
+	"cmp"
 	"hiops/internal/iam/perm"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 
@@ -50,90 +49,6 @@ func accountCandidateScope(envID string, actor httpx.Actor, q, username string) 
 	}, "\x00"))
 }
 
-func accountCandidateQueryParams() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        "q",
-			"in":          "query",
-			"required":    false,
-			"description": "按账号名称、执行用户名或说明关键字筛选（不区分大小写）",
-			"schema":      map[string]any{"type": "string"},
-		},
-		{
-			"name":        "limit",
-			"in":          "query",
-			"required":    false,
-			"description": "单页条数（默认 20，最大 200）",
-			"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": httpx.DefaultPageSize},
-		},
-		{
-			"name":        "cursor",
-			"in":          "query",
-			"required":    false,
-			"description": "上一页返回的稳定翻页游标",
-			"schema":      map[string]any{"type": "string"},
-		},
-	}
-}
-
-func escapeAccountLikePattern(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + r.Replace(s) + "%"
-}
-
-func readAccountCandidatePagination(w http.ResponseWriter, r *http.Request, envID string, actor httpx.Actor) (q string, limit int, cur accountCandidateCursor, hasCur bool, ok bool) {
-	bad := func(field, msg string) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, msg, map[string]any{"field": field})
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		bad("q", "账号候选查询参数无效")
-		return "", 0, accountCandidateCursor{}, false, false
-	}
-	for _, key := range []string{"q", "limit", "pageSize", "cursor", "before"} {
-		v := values.Get(key)
-		if len(values[key]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			bad(key, "账号候选查询参数无效")
-			return "", 0, accountCandidateCursor{}, false, false
-		}
-	}
-	pg, valid := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-	if !valid {
-		return "", 0, accountCandidateCursor{}, false, false
-	}
-	rawCursor := values.Get("cursor")
-	rawBefore := values.Get("before")
-	if rawCursor != "" && rawBefore != "" {
-		bad("cursor", "翻页游标无效")
-		return "", 0, accountCandidateCursor{}, false, false
-	}
-	if rawCursor == "" {
-		rawCursor = rawBefore
-	}
-	if rawCursor != "" {
-		if len(rawCursor) > 32768 ||
-			httpx.DecodeCursor(rawCursor, &cur) != nil ||
-			cur.Kind != accountCandidateKind ||
-			strings.TrimSpace(cur.Username) == "" ||
-			!utf8.ValidString(cur.Username) ||
-			strings.ContainsRune(cur.Username, 0) ||
-			cur.Scope != accountCandidateScope(envID, actor, pg.Query, cur.Username) ||
-			httpx.EncodeCursor(cur) != rawCursor {
-			bad("cursor", "翻页游标无效")
-			return "", 0, accountCandidateCursor{}, false, false
-		}
-		hasCur = true
-	}
-	return pg.Query, pg.Limit, cur, hasCur, true
-}
-
-func accountCandidateDisplayName(name, username string) string {
-	if trimmed := strings.TrimSpace(name); trimmed != "" {
-		return trimmed
-	}
-	return username
-}
-
 func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
@@ -141,29 +56,23 @@ func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Req
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	envID := r.PathValue("environment")
-	q, limit, cur, hasCur, ok := readAccountCandidatePagination(w, r, envID, actor)
+	pg, ok := httpx.ReadCandidateParams(w, r)
 	if !ok {
 		return
 	}
-
-	where := "WHERE environment_id=$1 AND deleted_at IS NULL"
-	args := []any{envID}
-	if q != "" {
-		args = append(args, escapeAccountLikePattern(q))
-		n := len(args)
-		where += fmt.Sprintf(` AND (name ILIKE $%d ESCAPE '\' OR username ILIKE $%d ESCAPE '\' OR description ILIKE $%d ESCAPE '\')`, n, n, n)
+	var cur accountCandidateCursor
+	if raw := pg.Cursor; raw != "" && (httpx.DecodeCursor(raw, &cur) != nil || cur.Kind != accountCandidateKind ||
+		strings.TrimSpace(cur.Username) == "" || !utf8.ValidString(cur.Username) || strings.ContainsRune(cur.Username, 0) ||
+		cur.Scope != accountCandidateScope(envID, actor, pg.Query, cur.Username) || httpx.EncodeCursor(cur) != raw) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "翻页游标无效", map[string]any{"field": "cursor"})
+		return
 	}
-	if hasCur {
-		args = append(args, cur.Username)
-		where += fmt.Sprintf(` AND username COLLATE "C" > $%d COLLATE "C"`, len(args))
-	}
-	args = append(args, limit+1)
-
-	query := `SELECT DISTINCT ON (username COLLATE "C") username, name, description FROM ops_execution_accounts ` +
-		where +
-		fmt.Sprintf(` ORDER BY username COLLATE "C" ASC, name COLLATE "C" ASC, id COLLATE "C" ASC LIMIT $%d`, len(args))
-
-	rows, err := s.ControlDB.QueryContext(r.Context(), query, args...)
+	q, limit := pg.Query, pg.Limit
+	rows, err := s.ControlDB.QueryContext(r.Context(), `SELECT DISTINCT ON (username COLLATE "C") username,name,description
+ FROM ops_execution_accounts WHERE environment_id=$1 AND deleted_at IS NULL
+ AND ($2='' OR strpos(lower(name),lower($2))>0 OR strpos(lower(username),lower($2))>0 OR strpos(lower(description),lower($2))>0)
+ AND ($3='' OR username COLLATE "C">$3 COLLATE "C")
+ ORDER BY username COLLATE "C",name COLLATE "C",id COLLATE "C" LIMIT $4`, envID, q, cur.Username, limit+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -179,7 +88,7 @@ func (s *Service) handleListAccountCandidates(w http.ResponseWriter, r *http.Req
 		}
 		items = append(items, AccountCandidateItem{
 			ID:          username,
-			Name:        accountCandidateDisplayName(name, username),
+			Name:        cmp.Or(strings.TrimSpace(name), username),
 			Description: strings.TrimSpace(desc),
 			Disabled:    false,
 		})

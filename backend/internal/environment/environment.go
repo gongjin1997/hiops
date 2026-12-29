@@ -1,11 +1,11 @@
 package environment
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
@@ -15,7 +15,6 @@ import (
 	"hiops/internal/release"
 	"hiops/internal/store"
 	"net/http"
-	"net/url"
 	"strings"
 	"unicode/utf8"
 )
@@ -57,32 +56,6 @@ func candidateCursorScope(kind, env string, actor httpx.Actor, q, slug string, a
 	}, "\x00"))
 }
 
-func candidateQueryParams() []map[string]any {
-	return []map[string]any{
-		{
-			"name":        "q",
-			"in":          "query",
-			"required":    false,
-			"description": "按标识、名称或说明关键字筛选（不区分大小写）",
-			"schema":      map[string]any{"type": "string"},
-		},
-		{
-			"name":        "limit",
-			"in":          "query",
-			"required":    false,
-			"description": "单页条数（默认 20，最大 200）",
-			"schema":      map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": httpx.DefaultPageSize},
-		},
-		{
-			"name":        "cursor",
-			"in":          "query",
-			"required":    false,
-			"description": "上一页返回的稳定翻页游标",
-			"schema":      map[string]any{"type": "string"},
-		},
-	}
-}
-
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "environment_candidates",
@@ -92,7 +65,7 @@ func init() {
 			"POST /system/environments":                             {SuccessStatus: "201"},
 			"GET /environments/{environment}/applications": {
 				Summary:         "查询本环境应用候选列表",
-				QueryParameters: candidateQueryParams(),
+				QueryParameters: openapi.CandidateParameters("按标识、名称或说明关键字筛选（不区分大小写）"),
 			},
 		},
 	})
@@ -113,70 +86,23 @@ func (s *Service) RegisterEnvironment(m *http.ServeMux) {
 	}, s.listApplicationCandidates)
 }
 
-func escapeLikePattern(s string) string {
-	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
-	return "%" + r.Replace(s) + "%"
-}
-
-func readCandidatePagination(w http.ResponseWriter, r *http.Request, kind, env string, actor httpx.Actor) (q string, limit int, cur candidateCursor, hasCur bool, ok bool) {
-	bad := func(field, msg string) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, msg, map[string]any{"field": field})
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		bad("q", "候选查询参数无效")
-		return "", 0, candidateCursor{}, false, false
-	}
-	for _, key := range []string{"q", "limit", "pageSize", "cursor", "before"} {
-		if len(values[key]) > 1 {
-			bad(key, "候选查询参数不能重复")
-			return "", 0, candidateCursor{}, false, false
-		}
-		v := values.Get(key)
-		if !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			bad(key, "候选查询参数无效")
-			return "", 0, candidateCursor{}, false, false
-		}
-	}
-	pg, valid := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-	if !valid {
-		return "", 0, candidateCursor{}, false, false
+func readCandidatePagination(w http.ResponseWriter, r *http.Request, kind, env string, actor httpx.Actor) (httpx.CandidateParams, candidateCursor, bool) {
+	pg, ok := httpx.ReadCandidateParams(w, r)
+	var cur candidateCursor
+	if !ok {
+		return pg, cur, false
 	}
 	if utf8.RuneCountInString(pg.Query) > 512 {
-		bad("q", "搜索词不能超过 512 个字符")
-		return "", 0, candidateCursor{}, false, false
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "搜索词不能超过 512 个字符", map[string]any{"field": "q"})
+		return pg, cur, false
 	}
-	rawCursor := strings.TrimSpace(values.Get("cursor"))
-	rawBefore := strings.TrimSpace(values.Get("before"))
-	if rawCursor != "" && rawBefore != "" {
-		bad("cursor", "翻页游标无效")
-		return "", 0, candidateCursor{}, false, false
+	if raw := pg.Cursor; raw != "" && (httpx.DecodeCursor(raw, &cur) != nil || cur.Kind != kind ||
+		strings.TrimSpace(cur.Slug) == "" || !utf8.ValidString(cur.Slug) || strings.ContainsRune(cur.Slug, 0) ||
+		cur.Scope != candidateCursorScope(kind, env, actor, pg.Query, cur.Slug, cur.Archived) || httpx.EncodeCursor(cur) != raw) {
+		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "翻页游标无效", map[string]any{"field": "cursor"})
+		return pg, candidateCursor{}, false
 	}
-	if rawCursor == "" {
-		rawCursor = rawBefore
-	}
-	if rawCursor != "" {
-		if len(rawCursor) > 32768 ||
-			httpx.DecodeCursor(rawCursor, &cur) != nil ||
-			cur.Kind != kind ||
-			strings.TrimSpace(cur.Slug) == "" ||
-			!utf8.ValidString(cur.Slug) ||
-			strings.ContainsRune(cur.Slug, 0) ||
-			cur.Scope != candidateCursorScope(kind, env, actor, pg.Query, cur.Slug, cur.Archived) ||
-			httpx.EncodeCursor(cur) != rawCursor {
-			bad("cursor", "翻页游标无效")
-			return "", 0, candidateCursor{}, false, false
-		}
-		hasCur = true
-	}
-	return pg.Query, pg.Limit, cur, hasCur, true
-}
-
-func candidateDisplayName(name, slug string) string {
-	if trimmed := strings.TrimSpace(name); trimmed != "" {
-		return trimmed
-	}
-	return slug
+	return pg, cur, true
 }
 
 func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Request) {
@@ -185,86 +111,47 @@ func (s *Service) listApplicationCandidates(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("environment")
-	q, limit, cur, hasCur, ok := readCandidatePagination(w, r, candidateKindApplications, p, actor)
+	env := r.PathValue("environment")
+	pg, cur, ok := readCandidatePagination(w, r, candidateKindApplications, env, actor)
 	if !ok {
 		return
 	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer tx.Rollback()
-
-	where := "WHERE environment_id=$1"
-	args := []any{p}
-	if q != "" {
-		args = append(args, escapeLikePattern(q))
-		n := len(args)
-		where += fmt.Sprintf(` AND (slug ILIKE $%d ESCAPE '\' OR name ILIKE $%d ESCAPE '\' OR description ILIKE $%d ESCAPE '\')`, n, n, n)
-	}
-	if hasCur {
-		args = append(args, cur.Archived, cur.Slug)
-		where += fmt.Sprintf(` AND (archived, slug COLLATE "C") > ($%d, $%d COLLATE "C")`, len(args)-1, len(args))
-	}
-	args = append(args, limit+1)
-	rows, err := tx.QueryContext(ctx,
-		`SELECT slug, name, description, archived FROM env_apps `+where+fmt.Sprintf(` ORDER BY archived ASC, slug COLLATE "C" ASC LIMIT $%d`, len(args)),
-		args...,
-	)
+	rows, err := s.DB.QueryContext(r.Context(), `SELECT slug,name,description,archived FROM env_apps
+ WHERE environment_id=$1 AND ($2='' OR strpos(lower(slug),lower($2))>0 OR strpos(lower(name),lower($2))>0 OR strpos(lower(description),lower($2))>0)
+ AND ($3='' OR (archived,slug COLLATE "C")>($4,$3 COLLATE "C"))
+ ORDER BY archived,slug COLLATE "C" LIMIT $5`, env, pg.Query, cur.Slug, cur.Archived, pg.Limit+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer rows.Close()
-
-	type appRow struct {
-		item     CandidateItem
-		archived bool
-	}
-	fetched := make([]appRow, 0, limit+1)
+	page := CandidateListResponse{Items: make([]CandidateItem, 0, pg.Limit)}
 	for rows.Next() {
-		var slug, name, desc string
-		var archived bool
-		if err := rows.Scan(&slug, &name, &desc, &archived); err != nil {
+		if len(page.Items) == pg.Limit {
+			last := page.Items[pg.Limit-1]
+			page.NextCursor = httpx.EncodeCursor(candidateCursor{
+				Kind: candidateKindApplications, Archived: last.Disabled, Slug: last.ID,
+				Scope: candidateCursorScope(candidateKindApplications, env, actor, pg.Query, last.ID, last.Disabled),
+			})
+			break
+		}
+		var item CandidateItem
+		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.Disabled); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
-		item := CandidateItem{
-			ID:          slug,
-			Name:        candidateDisplayName(name, slug),
-			Description: strings.TrimSpace(desc),
-			Disabled:    archived,
-		}
-		if archived {
+		item.Name = cmp.Or(strings.TrimSpace(item.Name), item.ID)
+		item.Description = strings.TrimSpace(item.Description)
+		if item.Disabled {
 			item.DisabledReason = archivedAppDisabledReason
 		}
-		fetched = append(fetched, appRow{item: item, archived: archived})
+		page.Items = append(page.Items, item)
 	}
 	if err := rows.Err(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	nextCursor := ""
-	if len(fetched) > limit {
-		fetched = fetched[:limit]
-		last := fetched[limit-1]
-		nextCursor = httpx.EncodeCursor(candidateCursor{
-			Kind:     candidateKindApplications,
-			Archived: last.archived,
-			Slug:     last.item.ID,
-			Scope:    candidateCursorScope(candidateKindApplications, p, actor, q, last.item.ID, last.archived),
-		})
-	}
-	items := make([]CandidateItem, len(fetched))
-	for i, row := range fetched {
-		items[i] = row.item
-	}
-	httpx.WriteJSON(w, http.StatusOK, CandidateListResponse{
-		Items:      items,
-		NextCursor: nextCursor,
-	})
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
 func (s *Service) settingsRead(w http.ResponseWriter, r *http.Request) {
@@ -396,8 +283,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 const databasePath = "/environments/{environment}/database-connections"
 
 func init() {
-	params := candidateQueryParams()
-	params[0]["description"] = "按连接名称搜索，忽略大小写"
+	params := openapi.CandidateParameters("按连接名称搜索，忽略大小写")
 	openapi.RegisterFragment(openapi.Fragment{Name: "environment_database_connections", Operations: map[string]openapi.OperationOverride{
 		"GET " + databasePath:                 {QueryParameters: params},
 		"GET " + databasePath + "/candidates": {QueryParameters: params, Description: "候选 id 和 name 均为登记名称，数据库脚本用 config.connectionRef 引用。"},
@@ -431,10 +317,11 @@ func (s *Service) databaseList(candidates bool) http.HandlerFunc {
 		if candidates {
 			kind = "database-options"
 		}
-		q, limit, cur, _, ok := readCandidatePagination(w, r, kind, env, actor)
+		pg, cur, ok := readCandidatePagination(w, r, kind, env, actor)
 		if !ok {
 			return
 		}
+		q, limit := pg.Query, pg.Limit
 		rows, err := s.DB.QueryContext(r.Context(), `SELECT name,id,dbname,revision,last_test FROM env_database_connections
  WHERE environment_id=$1 AND strpos(lower(name),lower($2))>0 AND ($3='' OR lower(name) COLLATE "C">lower($3) COLLATE "C")
  ORDER BY lower(name) COLLATE "C" LIMIT $4`, env, q, cur.Slug, limit+1)

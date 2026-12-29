@@ -4,8 +4,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -88,37 +90,71 @@ func ReadPageParams(w http.ResponseWriter, r *http.Request, defaultSize, maxSize
 	return out, true
 }
 
-// ReadCursorParams parses and validates cursor pagination parameters (?limit=&before=&q=).
-// maxLimit is clamped to MaxPageSize (200) if <= 0 or > MaxPageSize.
-func ReadCursorParams(w http.ResponseWriter, r *http.Request, defaultLimit, maxLimit int) (CursorParams, bool) {
-	if defaultLimit <= 0 {
-		defaultLimit = DefaultPageSize
-	}
+// cursorLimit 只读 limit。pageSize 属于按页码翻页的列表。
+func cursorLimit(w http.ResponseWriter, raw string, defaultLimit, maxLimit int) (int, bool) {
 	if maxLimit <= 0 || maxLimit > MaxPageSize {
 		maxLimit = MaxPageSize
 	}
-	if defaultLimit > maxLimit {
-		defaultLimit = maxLimit
-	}
-	q := r.URL.Query()
-	out := CursorParams{
-		Query:  strings.TrimSpace(q.Get("q")),
-		Limit:  defaultLimit,
-		Before: strings.TrimSpace(q.Get("before")),
-	}
-	rawLimit := strings.TrimSpace(q.Get("limit"))
-	if rawLimit == "" {
-		rawLimit = strings.TrimSpace(q.Get("pageSize"))
-	}
-	if rawLimit != "" {
-		v, err := strconv.Atoi(rawLimit)
-		if err != nil || v < 1 || v > maxLimit {
-			FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "单页条数须在 1 至 "+strconv.Itoa(maxLimit)+" 之间", map[string]any{"field": "limit", "max": maxLimit})
-			return CursorParams{}, false
+	if raw = strings.TrimSpace(raw); raw == "" {
+		if defaultLimit <= 0 {
+			defaultLimit = DefaultPageSize
 		}
-		out.Limit = v
+		return min(defaultLimit, maxLimit), true
 	}
-	return out, true
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < 1 || v > maxLimit {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "单页条数须在 1 至 "+strconv.Itoa(maxLimit)+" 之间", map[string]any{"field": "limit", "max": maxLimit})
+		return 0, false
+	}
+	return v, true
+}
+
+// ReadCursorParams 用于带 before 或其他业务筛选项的历史列表。
+func ReadCursorParams(w http.ResponseWriter, r *http.Request, defaultLimit, maxLimit int) (CursorParams, bool) {
+	q := r.URL.Query()
+	if q.Has("pageSize") {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "此列表使用 limit 指定条数", map[string]any{"field": "query"})
+		return CursorParams{}, false
+	}
+	limit, ok := cursorLimit(w, q.Get("limit"), defaultLimit, maxLimit)
+	if !ok {
+		return CursorParams{}, false
+	}
+	return CursorParams{Query: strings.TrimSpace(q.Get("q")), Limit: limit, Before: strings.TrimSpace(q.Get("before"))}, true
+}
+
+type CandidateParams struct {
+	Query, Cursor string
+	Limit         int
+}
+
+// ReadCandidateParams 只接受 q、limit 和 cursor。业务接口自行核对游标的范围和排序位置。
+func ReadCandidateParams(w http.ResponseWriter, r *http.Request) (CandidateParams, bool) {
+	bad := func(field string) (CandidateParams, bool) {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "候选查询参数无效", map[string]any{"field": field})
+		return CandidateParams{}, false
+	}
+	values, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return bad("q")
+	}
+	for key, v := range values {
+		if key != "q" && key != "limit" && key != "cursor" {
+			return bad("query")
+		}
+		if len(v) != 1 || !utf8.ValidString(v[0]) || strings.ContainsRune(v[0], 0) {
+			return bad(key)
+		}
+	}
+	limit, ok := cursorLimit(w, values.Get("limit"), DefaultPageSize, MaxPageSize)
+	if !ok {
+		return CandidateParams{}, false
+	}
+	cur := values.Get("cursor")
+	if len(cur) > 32768 {
+		return bad("cursor")
+	}
+	return CandidateParams{Query: strings.TrimSpace(values.Get("q")), Limit: limit, Cursor: cur}, true
 }
 
 // EncodeCursor serializes an arbitrary structured cursor payload into an opaque URL-safe token.
