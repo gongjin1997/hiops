@@ -71,7 +71,7 @@ func TestB16SharedStorePostgres(t *testing.T) {
 	if err := child.cmd.Wait(); err != nil {
 		t.Fatalf("original import: %v %s", err, output)
 	}
-	ready := filepath.Join(root, "versions", recoveryProduct, "shared", "first-one")
+	ready := filepath.Join(root, "versions", recoveryProduct, "shared", "artifact-0")
 	checkFile(t, ready, "one")
 	if n, err := svc.CleanupStaleImports(ctx); err == nil || n != 0 {
 		t.Fatalf("expected refusal to clean foreign target: %d %v", n, err)
@@ -122,7 +122,7 @@ func TestB16ImportHTTPRecoveryPostgres(t *testing.T) {
 	if rejected.Error.Code != "VALIDATION_FAILED" || !strings.Contains(rejected.Error.Message, "禁止覆盖") {
 		t.Fatalf("ready version response: %+v", rejected)
 	}
-	checkFile(t, filepath.Join(root, "versions", recoveryProduct, "http", "first-one"), "one")
+	checkFile(t, filepath.Join(root, "versions", recoveryProduct, "http", "artifact-0"), "one")
 }
 
 // The old importer left files and an importing row, but no ownership marker.
@@ -153,7 +153,7 @@ func TestB16N01ImportErrorsPostgres(t *testing.T) {
 		if tc.ver == "old-target" {
 			dir = filepath.Join(root, recoveryProduct, tc.ver)
 		}
-		first, partial := filepath.Join(dir, "first-one"), filepath.Join(dir, "second-two.part")
+		first, partial := filepath.Join(dir, "artifact-0"), filepath.Join(dir, "artifact-1")
 		makeStoredFile(t, first)
 		makeStoredFile(t, partial)
 		if n, err := svc.CleanupStaleImports(t.Context()); n != 0 || err == nil || !strings.Contains(err.Error(), tc.want) {
@@ -305,7 +305,7 @@ func TestB16CleanupRacePostgres(t *testing.T) {
 			if n, err := svc.CleanupStaleImports(ctx); err != nil || n != 0 {
 				t.Fatalf("recovery repeated: %d %v", n, err)
 			}
-			checkFile(t, filepath.Join(dir, "first-one"), "one")
+			checkFile(t, filepath.Join(dir, "artifact-0"), "one")
 		})
 	}
 }

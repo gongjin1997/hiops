@@ -468,3 +468,35 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 		t.Fatalf("invalid prepared parameters, err=%v", err)
 	}
 }
+
+func TestArtifactNamesDistinctPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	// One pair shares a joined name. A second pair collides with the temporary suffix.
+	cases := []struct{ id, file, content string }{
+		{"app", "linux-run", "first"},
+		{"app-linux", "run", "second"},
+		{"kit", "item-file.part", "third"},
+		{"kit-item", "file", "fourth"},
+	}
+	var artifacts []map[string]string
+	files := map[string]string{}
+	for _, c := range cases {
+		artifacts = append(artifacts, map[string]string{"id": c.id, "type": "package", "path": c.file, "checksum_sha256": sha256Hex(c.content)})
+		files[c.file] = c.content
+	}
+	rel := writeB16Fixture(t, h.KitRoot, "distinct", map[string]any{
+		"formatVersion": 2, "product": "example", "version": "1.0.0", "name": "独立存储", "artifactory": artifacts,
+		"services": []map[string]any{{"name": "catalog", "deployMode": "none"}},
+	}, files)
+	var v version.ProductVersion
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", version.ImportRequest{ManifestRelPath: rel}, http.StatusCreated, &v)
+	for _, c := range cases {
+		var loc string
+		if err := h.DB.QueryRowContext(t.Context(), `SELECT storage_location FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2`, v.ID, c.id).Scan(&loc); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(loc); err != nil || string(b) != c.content {
+			t.Errorf("%s: got %q, want %q, err=%v", c.id, b, c.content, err)
+		}
+	}
+}

@@ -216,7 +216,6 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if a.ID == "" {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 缺少 id", i)
 		}
-		// IDs become file name prefixes inside the private staging directory.
 		if strings.ContainsAny(a.ID, "/\\\x00") {
 			return ManifestV2{}, "", false, fmt.Errorf("artifactory[%d] 的 id 不能包含路径分隔符或空字符", i)
 		}
@@ -588,141 +587,45 @@ func validateServiceDAG(services []ServiceSpec) error {
 	return nil
 }
 
-// StreamVerifyAndCopyFile streams srcPath to dstPath using a fixed 256 KiB buffer (O(1) RAM),
-// verifies size <= maxBytes and exact SHA-256 == expectedSHA256, and skips copy when dstPath
-// already exists with identical size & SHA-256 (resumable transfer!).
-func StreamVerifyAndCopyFile(srcRoot *os.Root, relSrc, dstPath, expectedSHA256 string, maxBytes int64) (int64, error) {
-	expectedSHA256 = strings.ToLower(strings.TrimSpace(expectedSHA256))
-	cleanRel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relSrc)), "/")
-	if cleanRel == "" || strings.Contains(cleanRel, "..") {
-		return 0, fmt.Errorf("非法制品相对路径: %q", relSrc)
-	}
-
-	// Resumable shortcut: if destination file already exists with matching SHA-256, verify and reuse.
-	if dstPath != "" {
-		if st, err := os.Stat(dstPath); err == nil && st.Mode().IsRegular() && st.Size() <= maxBytes {
-			if existingSum, sz, err := streamFileSHA256(dstPath, maxBytes); err == nil && existingSum == expectedSHA256 {
-				// Still verify source exists & matches expected SHA-256 so tampering in source is always caught!
-				srcSum, srcSz, sErr := streamRootFileSHA256(srcRoot, cleanRel, maxBytes)
-				if sErr != nil {
-					return 0, sErr
-				}
-				if srcSum != expectedSHA256 || srcSz != sz {
-					return 0, fmt.Errorf("制品 %s 摘要校验失败（源内容已被篡改：期望 %s，实际 %s）", cleanRel, expectedSHA256, srcSum)
-				}
-				return sz, nil
-			}
-		}
-	}
-
-	f, err := srcRoot.Open(filepath.FromSlash(cleanRel))
+// Only the owning import can publish this directory. On failure the owner
+// removes the entire stage, including any interrupted file.
+func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, limit int64, buf []byte) error {
+	rel := filepath.FromSlash(strings.TrimPrefix(a.Path, "/"))
+	f, err := src.Open(rel)
 	if err != nil {
-		return 0, fmt.Errorf("读取源制品 %s 失败: %w", cleanRel, err)
+		return fmt.Errorf("读取源制品 %s 失败: %w", a.Path, err)
 	}
 	defer f.Close()
 	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return 0, fmt.Errorf("源制品 %s 不是常规文件", cleanRel)
+	if err != nil {
+		return err
 	}
-	if maxBytes > 0 && info.Size() > maxBytes {
-		return 0, fmt.Errorf("制品 %s 大小（%d 字节）超过配置的搬运上限（%d 字节）", cleanRel, info.Size(), maxBytes)
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("源制品 %s 不是常规文件", a.Path)
+	}
+	if limit > 0 && info.Size() > limit {
+		return fmt.Errorf("制品 %s 大小（%d 字节）超过配置的搬运上限（%d 字节）", a.Path, info.Size(), limit)
 	}
 
+	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
 	hash := sha256.New()
-	buf := make([]byte, 256<<10) // 256 KiB reusable buffer -> O(1) RAM
-	var dstFile *os.File
-	var tmpPath string
-	var writer io.Writer = hash
-	if dstPath != "" {
-		if err := os.MkdirAll(filepath.Dir(dstPath), 0o700); err != nil {
-			return 0, err
-		}
-		tmpPath = dstPath + ".part"
-		dstFile, err = os.OpenFile(tmpPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
-		if err != nil {
-			return 0, err
-		}
-		writer = io.MultiWriter(dstFile, hash)
-	}
-
-	limit := info.Size() + 1
-	if maxBytes > 0 && maxBytes+1 < limit {
-		limit = maxBytes + 1
-	}
-	n, copyErr := io.CopyBuffer(writer, io.LimitReader(f, limit), buf)
-	if dstFile != nil {
-		if cerr := dstFile.Close(); cerr != nil && copyErr == nil {
-			copyErr = cerr
-		}
-	}
+	n, copyErr := io.CopyBuffer(io.MultiWriter(out, hash), io.LimitReader(f, info.Size()+1), buf)
+	closeErr := out.Close()
 	if copyErr != nil {
-		if tmpPath != "" {
-			_ = os.Remove(tmpPath)
-		}
-		return 0, copyErr
+		return copyErr
 	}
-	if maxBytes > 0 && n > maxBytes {
-		if tmpPath != "" {
-			_ = os.Remove(tmpPath)
-		}
-		return 0, fmt.Errorf("制品 %s 超出配置的搬运上限（%d 字节）", cleanRel, maxBytes)
+	if closeErr != nil {
+		return closeErr
 	}
-	gotSHA := hex.EncodeToString(hash.Sum(nil))
-	if gotSHA != expectedSHA256 {
-		if tmpPath != "" {
-			_ = os.Remove(tmpPath)
-		}
-		return 0, fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", cleanRel, expectedSHA256, gotSHA)
+	if n != info.Size() {
+		return fmt.Errorf("制品 %s 搬运时大小发生变化", a.Path)
 	}
-	if tmpPath != "" {
-		if err := os.Rename(tmpPath, dstPath); err != nil {
-			_ = os.Remove(tmpPath)
-			return 0, err
-		}
+	if got := hex.EncodeToString(hash.Sum(nil)); got != a.ChecksumSHA256 {
+		return fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", a.Path, a.ChecksumSHA256, got)
 	}
-	return n, nil
-}
-
-func streamFileSHA256(path string, maxBytes int64) (string, int64, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	buf := make([]byte, 256<<10)
-	var r io.Reader = f
-	if maxBytes > 0 {
-		r = io.LimitReader(f, maxBytes+1)
-	}
-	n, err := io.CopyBuffer(h, r, buf)
-	if err != nil {
-		return "", 0, err
-	}
-	if maxBytes > 0 && n > maxBytes {
-		return "", 0, httpx.Rejection("文件超出配置的大小上限")
-	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
-}
-
-func streamRootFileSHA256(root *os.Root, rel string, maxBytes int64) (string, int64, error) {
-	f, err := root.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return "", 0, err
-	}
-	defer f.Close()
-	h := sha256.New()
-	buf := make([]byte, 256<<10)
-	var r io.Reader = f
-	if maxBytes > 0 {
-		r = io.LimitReader(f, maxBytes+1)
-	}
-	n, err := io.CopyBuffer(h, r, buf)
-	if err != nil {
-		return "", 0, err
-	}
-	if maxBytes > 0 && n > maxBytes {
-		return "", 0, httpx.Rejection("文件超出配置的大小上限")
-	}
-	return hex.EncodeToString(h.Sum(nil)), n, nil
+	a.Size, a.StorageLocation, a.Transferred = n, name, true
+	return nil
 }

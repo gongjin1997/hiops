@@ -125,8 +125,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 
 	// Open product directory strictly confined inside KitRoot.
 	prodRelDir := filepath.ToSlash(filepath.Dir(relManifest))
-	prodFullDir := filepath.Join(s.KitRoot, filepath.FromSlash(prodRelDir))
-	prodRoot, err := os.OpenRoot(prodFullDir)
+	prodRoot, err := kitRoot.OpenRoot(filepath.FromSlash(prodRelDir))
 	if err != nil {
 		return ProductVersion{}, fmt.Errorf("无法打开产品版本目录: %w", err)
 	}
@@ -259,7 +258,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 
-	stagingDir := filepath.Join(storeBase, "versions", ".staging", verID)
 	finalDir := filepath.Join(storeBase, "versions", manifest.Product, manifest.Version)
 	defer func() {
 		if lock.conn != nil {
@@ -274,48 +272,8 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 
-	// B16 #1.2: Stream-verify & copy all artifacts into stagingDir (O(1) RAM, rejects 1-byte tamper!).
-	maxBytes := maxArtifactBytes.Load()
-	artByID := make(map[string]ArtifactEntry, len(manifest.Artifactory))
-	for i := range manifest.Artifactory {
-		a := &manifest.Artifactory[i]
-		if s.OnBeforeCopyArtifact != nil {
-			if hookErr := s.OnBeforeCopyArtifact(i, *a); hookErr != nil {
-				return ProductVersion{}, hookErr
-			}
-		}
-		stagedPath := filepath.Join(stagingDir, a.ID+"-"+filepath.Base(a.Path))
-		sz, verr := StreamVerifyAndCopyFile(prodRoot, a.Path, stagedPath, a.ChecksumSHA256, maxBytes)
-		if verr != nil {
-			return ProductVersion{}, verr
-		}
-		a.Size = sz
-		a.StorageLocation = stagedPath
-		a.Transferred = true
-		artByID[a.ID] = *a
-	}
-
-	// Prepare each verified template once. Only the resulting document is copied to environments.
-	for i := range manifest.Services {
-		svc := &manifest.Services[i]
-		if svc.DeployMode != "template" || svc.TemplateRef == "" {
-			continue
-		}
-		art := artByID["art-"+svc.TemplateRef]
-		if art.StorageLocation == "" {
-			return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 缺少模板制品 art-%s", svc.Name, svc.TemplateRef))
-		}
-		if art.Size > maxVersionFileBytes {
-			return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 的模板超过 8 MiB", svc.Name))
-		}
-		raw, err := os.ReadFile(art.StorageLocation)
-		if err != nil {
-			return ProductVersion{}, fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, err)
-		}
-		svc.TemplateDoc, err = prepareBundle(raw, &manifest, svc)
-		if err != nil {
-			return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 的模板 %s 无效，%s", svc.Name, svc.TemplateRef, err))
-		}
+	if err := s.stageArtifacts(ctx, prodRoot, lock, verID, &manifest); err != nil {
+		return ProductVersion{}, err
 	}
 
 	// Begin phase two on the owning session before touching the shared target.
@@ -329,7 +287,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 	for i := range manifest.Artifactory {
 		a := &manifest.Artifactory[i]
-		a.StorageLocation = filepath.Join(finalDir, a.ID+"-"+filepath.Base(a.Path))
+		a.StorageLocation = filepath.Join(finalDir, a.StorageLocation)
 	}
 
 	for pos, svc := range manifest.Services {
@@ -464,6 +422,61 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 		}
 	}
 	return imported, nil
+}
+
+func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *importLock, id string, manifest *ManifestV2) error {
+	stage, err := lock.root.OpenRoot(filepath.Join(".staging", id))
+	if err != nil {
+		return err
+	}
+	defer stage.Close()
+	maxBytes := maxArtifactBytes.Load()
+	var buf []byte
+	if len(manifest.Artifactory) > 0 {
+		buf = make([]byte, 256<<10)
+	}
+	artByID := make(map[string]*ArtifactEntry, len(manifest.Artifactory))
+	for i := range manifest.Artifactory {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		a := &manifest.Artifactory[i]
+		if s.OnBeforeCopyArtifact != nil {
+			if err := s.OnBeforeCopyArtifact(i, *a); err != nil {
+				return err
+			}
+		}
+		// Positions are unique within this immutable version. Source names and IDs
+		// are independent metadata and must never form storage paths.
+		if err := a.copyVerified(src, stage, fmt.Sprintf("artifact-%d", i), maxBytes, buf); err != nil {
+			return err
+		}
+		artByID[a.ID] = a
+	}
+	// Prepare each verified template once. Only the resulting document is copied to environments.
+	for i := range manifest.Services {
+		svc := &manifest.Services[i]
+		if svc.DeployMode != "template" || svc.TemplateRef == "" {
+			continue
+		}
+		art := artByID["art-"+svc.TemplateRef]
+		if art == nil {
+			return httpx.Rejection(fmt.Sprintf("服务 %s 缺少模板制品 art-%s", svc.Name, svc.TemplateRef))
+		}
+		if art.Size > maxVersionFileBytes {
+			return httpx.Rejection(fmt.Sprintf("服务 %s 的模板超过 8 MiB", svc.Name))
+		}
+		raw, err := stage.ReadFile(art.StorageLocation)
+		if err != nil {
+			return fmt.Errorf("读取服务 %s 模板 %s 失败: %w", svc.Name, svc.TemplateRef, err)
+		}
+		svc.TemplateDoc, err = prepareBundle(raw, manifest, svc)
+		if err != nil {
+			return httpx.Rejection(fmt.Sprintf("服务 %s 的模板 %s 无效，%s", svc.Name, svc.TemplateRef, err))
+		}
+	}
+
+	return nil
 }
 
 // LoadVersionFileContent reads one immutable file (sql / sql_rollback / container_manifest)

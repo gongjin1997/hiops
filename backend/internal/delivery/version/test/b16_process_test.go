@@ -196,7 +196,7 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 			}
 			stage := filepath.Join(root, "versions", ".staging", id)
 			target := filepath.Join(root, "versions", recoveryProduct, tc.ver)
-			checkFile(t, filepath.Join(stage, "first-one"), "one")
+			checkFile(t, filepath.Join(stage, "artifact-0"), "one")
 			svc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: root})
 			retry := func() (version.ProductVersion, error) { return svc.ImportManifestV2(ctx, req, "test", "test", "user") }
 			switch tc.name {
@@ -218,7 +218,7 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 				if _, err := retry(); err == nil || !strings.Contains(err.Error(), "正在引入") {
 					t.Fatalf("concurrent retry: %v", err)
 				}
-				checkFile(t, filepath.Join(stage, "first-one"), "one")
+				checkFile(t, filepath.Join(stage, "artifact-0"), "one")
 				child.resume(t)
 				output, _ := io.ReadAll(child.output)
 				var exit *exec.ExitError
@@ -245,7 +245,7 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 				if _, err := other.ImportManifestV2(ctx, req, "test", "test", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
 					t.Fatalf("different root: %v", err)
 				}
-				checkFile(t, filepath.Join(stage, "first-one"), "one")
+				checkFile(t, filepath.Join(stage, "artifact-0"), "one")
 				child.resume(t)
 				output, _ := io.ReadAll(child.output)
 				if err := child.cmd.Wait(); err != nil {
@@ -263,7 +263,7 @@ func TestB16ProcessRecoveryPostgres(t *testing.T) {
 				}
 				child.resume(t)
 				for {
-					if _, err = os.Stat(filepath.Join(target, "second-two")); err == nil {
+					if _, err = os.Stat(filepath.Join(target, "artifact-1")); err == nil {
 						break
 					}
 					select {
@@ -358,8 +358,8 @@ FOR EACH ROW EXECUTE FUNCTION interrupt_cleanup()`); err != nil {
                 WHERE v.id=$1 AND status='ready'`, id).Scan(&count); err != nil || count != 2 {
 				t.Fatalf("ready artifacts: count=%d err=%v", count, err)
 			}
-			checkFile(t, filepath.Join(target, "first-one"), "one")
-			checkFile(t, filepath.Join(target, "second-two"), "two")
+			checkFile(t, filepath.Join(target, "artifact-0"), "one")
+			checkFile(t, filepath.Join(target, "artifact-1"), "two")
 		})
 	}
 }
