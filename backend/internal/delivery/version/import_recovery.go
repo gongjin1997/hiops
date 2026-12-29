@@ -10,14 +10,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"hiops/internal/httpx"
 )
 
 const (
-	errUnknownStage  = httpx.Rejection("无法确认版本暂存目录的归属，已保留现场，请管理员核实后再试。")
-	errUnknownTarget = httpx.Rejection("无法确认版本目标目录的归属，已保留现场，请管理员核实后再试。")
+	errUnknownReservation = httpx.Rejection("无法确认版本引入记录的归属，已保留记录，请核对制品库后再试。")
+	errUnknownStage       = httpx.Rejection("无法确认版本暂存目录的归属，已保留现场，请管理员核实后再试。")
+	errUnknownTarget      = httpx.Rejection("无法确认版本目标目录的归属，已保留现场，请管理员核实后再试。")
 )
 
 // CleanupStaleImports is also called on startup. The scan only finds
@@ -46,13 +46,13 @@ ORDER BY created_at, id`)
 		lock, err := s.lockImport(ctx, base, c.product, c.version)
 		if err == nil {
 			var removed bool
-			removed, err = lock.recoverImport(ctx, c.id, staleImportingTTL)
+			removed, err = lock.recoverImport(ctx, c.id)
 			lock.close()
 			if removed {
 				cleaned++
 			}
 		}
-		if err != nil && !errors.Is(err, errImportBusy) {
+		if err != nil && !errors.Is(err, errImportBusy) && !errors.Is(err, errUnknownReservation) {
 			failures = append(failures, fmt.Errorf("%s@%s: %w", c.product, c.version, err))
 		}
 	}
@@ -61,19 +61,18 @@ ORDER BY created_at, id`)
 
 // Re-read under both locks and a row lock, including for failed imports where
 // the ready COMMIT may have succeeded but its acknowledgement was lost.
-func (l *importLock) recoverImport(ctx context.Context, expectedID string, ttl time.Duration) (bool, error) {
+func (l *importLock) recoverImport(ctx context.Context, expectedID string) (bool, error) {
 	tx, err := l.conn.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
 	var id string
-	var expired bool
-	err = tx.QueryRowContext(ctx, `SELECT id, created_at <= now() - $4 * interval '1 second'
+	err = tx.QueryRowContext(ctx, `SELECT id
 FROM delivery_product_versions
 WHERE status='importing'
   AND product=$1 AND version=$2 AND ($3='' OR id=$3) FOR UPDATE`,
-		l.product, l.version, expectedID, ttl.Seconds()).Scan(&id, &expired)
+		l.product, l.version, expectedID).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -87,23 +86,23 @@ WHERE status='importing'
 	if err != nil {
 		return false, err
 	}
-	// A missing/replaced lock file loses its generation. A matching
-	// directory marker also proves which import created the files.
+	// 同一数据库可以连接不同制品库。即使没有文件，也不能回收别的制品库的预留行。
+	// 锁文件被替换时，仍可凭暂存或目标目录的标记重新认领。
 	if !owned {
 		stage, target := filepath.Join(".staging", id), filepath.Join(l.product, l.version)
 		stageErr := l.verifyDirectory(stage, id)
 		targetErr := l.verifyDirectory(target, id)
-		if stageErr == nil || targetErr == nil {
+		switch {
+		case stageErr == nil || targetErr == nil:
 			if err = l.claim(id); err != nil {
 				return false, err
 			}
-		} else if !expired {
-			// Older binaries do not take either lock. Keep their grace period.
-			return false, fmt.Errorf("产品版本 %s@%s %w", l.product, l.version, errImportBusy)
-		} else if errors.Is(stageErr, errUnknownStage) && errors.Is(targetErr, os.ErrNotExist) {
-			// This reservation never established ownership. A missing owner
-			// on a pre-upgrade staging directory is not a lost lock.
+		case !errors.Is(targetErr, os.ErrNotExist):
+			return false, targetErr
+		case !errors.Is(stageErr, os.ErrNotExist):
 			return false, stageErr
+		default:
+			return false, errUnknownReservation
 		}
 	}
 	if err = l.removeInterrupted(id); err != nil {

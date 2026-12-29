@@ -299,11 +299,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	}
 }
 
-// TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres verifies the B16 audit fix:
-//  1. A stale status='importing' row (>1h old) plus leftover staging/target dirs is cleaned up on
-//     re-import of the same (product, version), allowing import to succeed with notice "上次引入未完成，已清理";
-//  2. A fresh status='importing' row (<1h old) still rejects concurrent re-import;
-//  3. CleanupStaleImports (invoked on startup) removes >1h stale importing rows and their dirs while keeping fresh ones.
+// 取得两把锁并核实目录后，重试和启动都能回收中断的引入。
 func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -375,7 +371,7 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 		t.Fatalf("B16 audit: expected stale target file to be cleaned up before re-import")
 	}
 
-	// 2. Fresh status='importing' row (<1h) MUST still reject re-import (do not clobber active import!).
+	// 锁文件能证明预留行属于当前制品库时，不必等超时就能重试。
 	rel2 := writeB16Fixture(t, h.KitRoot, "b16-recover/2.0.0", map[string]any{
 		"formatVersion": 2,
 		"product":       "b16-recover-prod",
@@ -394,11 +390,13 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 ) VALUES($1,'b16-recover-prod','正在引入测试','2.0.0','importing','feedbeef','{}','u1', now() - interval '5 minutes')`, freshID); err != nil {
 		t.Fatalf("seed fresh importing row: %v", err)
 	}
-	if _, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
-		t.Fatalf("B16 audit: expected fresh (<1h) importing row to reject concurrent re-import, got %v", err)
+	if err := os.WriteFile(filepath.Join(storeRoot, "versions", ".locks", "b16-recover-prod@2.0.0"), []byte(importMarker(t, h.DB, freshID)), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if recovered, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "initial-admin", "admin", "user"); err != nil || recovered.ID == "" || recovered.ID == freshID || recovered.Notice != "上次引入未完成，已清理" {
+		t.Fatalf("unlocked reservation should be retryable immediately: id=%s notice=%q err=%v", recovered.ID, recovered.Notice, err)
 	}
 
-	// 3. Startup cleanup (CleanupStaleImports) deletes >1h importing row + dirs and leaves fresh (<1h) row intact.
 	staleID3 := "stale-importing-row-3"
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(
  id, product, name, version, status, manifest_sha256, manifest_json, created_by, created_at
@@ -423,11 +421,9 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	if cleaned != 1 {
 		t.Fatalf("expected CleanupStaleImports to clean 1 stale row, got %d", cleaned)
 	}
-	var cntStale, cntFresh int
-	_ = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id=$1`, staleID3).Scan(&cntStale)
-	_ = h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id=$1`, freshID).Scan(&cntFresh)
-	if cntStale != 0 || cntFresh != 1 {
-		t.Fatalf("expected stale=0 fresh=1 after startup cleanup, got stale=%d fresh=%d", cntStale, cntFresh)
+	var remaining int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id IN ($1,$2)`, staleID3, freshID).Scan(&remaining); err != nil || remaining != 0 {
+		t.Fatalf("unclaimed imports remaining=%d, err=%v", remaining, err)
 	}
 	if _, err := os.Stat(staleStage3); !os.IsNotExist(err) {
 		t.Fatalf("expected staleStage3 removed, err=%v", err)

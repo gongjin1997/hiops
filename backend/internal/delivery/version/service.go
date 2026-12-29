@@ -55,9 +55,6 @@ type Service struct{ Options }
 
 func NewService(opts Options) *Service { return &Service{opts} }
 
-// staleImportingTTL applies only to reservations without a known owner.
-const staleImportingTTL = 60 * time.Minute
-
 func cleanManifestRelPath(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
@@ -207,7 +204,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 	defer lock.close()
-	cleanedStale, err := lock.recoverImport(ctx, "", staleImportingTTL)
+	cleanedStale, err := lock.recoverImport(ctx, "")
 	if err != nil {
 		return ProductVersion{}, err
 	}
@@ -252,7 +249,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if lock.conn != nil {
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
-			if _, e := lock.recoverImport(cleanup, verID, staleImportingTTL); e != nil {
+			if _, e := lock.recoverImport(cleanup, verID); e != nil {
 				slog.Warn("版本引入失败，保留现场供启动或重试时恢复", "id", verID, "error", e)
 			}
 		}

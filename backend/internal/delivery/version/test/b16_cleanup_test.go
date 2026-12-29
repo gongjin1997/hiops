@@ -16,17 +16,22 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func markInterrupted(t *testing.T, db *sql.DB, dir, id string) {
+func importMarker(t *testing.T, db *sql.DB, id string) string {
 	t.Helper()
 	var scope string
 	if err := db.QueryRowContext(t.Context(), `SELECT oid::text || '_' || 'delivery_product_versions'::regclass::oid::text
 FROM pg_database WHERE datname=current_database()`).Scan(&scope); err != nil {
 		t.Fatal(err)
 	}
+	return ".hiops_import_" + scope + "_" + id
+}
+
+func markInterrupted(t *testing.T, db *sql.DB, dir, id string) {
+	t.Helper()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, ".hiops_import_"+scope+"_"+id), nil, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, importMarker(t, db, id)), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -34,8 +39,8 @@ FROM pg_database WHERE datname=current_database()`).Scan(&scope); err != nil {
 func seedImport(t *testing.T, db *sql.DB, id, ver string) {
 	t.Helper()
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO delivery_product_versions
-        (id,product,version,manifest_sha256,status,created_at)
-        VALUES ($1,$2,$3,'placeholder','importing',now()-interval '2 hours')`, id, recoveryProduct, ver); err != nil {
+        (id,product,version,manifest_sha256,status)
+        VALUES ($1,$2,$3,'placeholder','importing')`, id, recoveryProduct, ver); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -125,8 +130,7 @@ func TestB16ImportHTTPRecoveryPostgres(t *testing.T) {
 	checkFile(t, filepath.Join(root, "versions", recoveryProduct, "http", "artifact-0"), "one")
 }
 
-// The old importer left files and an importing row, but no ownership marker.
-// A new lock with no recorded owner is distinct from losing a lock mid-copy.
+// 无法证明目录归属时，保留文件并立即报告实际冲突。
 func TestB16N01ImportErrorsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc := h.Server.Versions
@@ -199,7 +203,11 @@ func TestB16CleanupScopePostgres(t *testing.T) {
 	seedImport(t, h.DB, "foreign-stage", "unknown")
 	seedImport(t, h.DB, "symlink", "link")
 	seedImport(t, h.DB, "platform-only", "platform")
-	seedImport(t, h.DB, "old-reservation", "unused")
+	if _, err := h.DB.Exec(`UPDATE delivery_product_versions SET created_at=now()-interval '3 hours' WHERE id='platform-only'`); err != nil {
+		t.Fatal(err)
+	}
+	seedImport(t, h.DB, "owned-reservation", "unused")
+	markInterrupted(t, h.DB, stage("owned-reservation"), "owned-reservation")
 	outside := t.TempDir()
 	for _, path := range []string{target("unmarked"), stage("foreign-stage"), outside} {
 		makeStoredFile(t, filepath.Join(path, "evidence"))
@@ -207,15 +215,18 @@ func TestB16CleanupScopePostgres(t *testing.T) {
 	if err := os.Symlink(outside, target("link")); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := svc.CleanupStaleImports(ctx); err == nil || n != 2 {
-		t.Fatalf("expected two old reservations cleared and directory conflicts reported, got %d %v", n, err)
+	if n, err := svc.CleanupStaleImports(ctx); err == nil || n != 1 {
+		t.Fatalf("expected one owned reservation cleared and directory conflicts reported, got %d %v", n, err)
 	}
 	for _, path := range []string{target("unmarked"), stage("foreign-stage"), target("link")} {
 		checkFile(t, filepath.Join(path, "evidence"), "keep")
 	}
+	if _, err := svc.ImportManifestV2(ctx, recoveryManifest(t, h.KitRoot, "platform"), "test", "test", "user"); err == nil || !strings.Contains(err.Error(), "无法确认版本引入记录的归属") {
+		t.Fatalf("unclaimed reservation: %v", err)
+	}
 	var count int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE id IN
-        ('foreign-target','foreign-stage','symlink') AND status='importing'`).Scan(&count); err != nil || count != 3 {
+        ('foreign-target','foreign-stage','symlink','platform-only') AND status='importing'`).Scan(&count); err != nil || count != 4 {
 		t.Fatalf("unresolved rows=%d err=%v", count, err)
 	}
 }
