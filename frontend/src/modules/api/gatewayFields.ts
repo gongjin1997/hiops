@@ -60,12 +60,7 @@ function globalError(error: unknown) {
 
 // 只向已挂载的控件写错误，不用响应中的键拼装 NamePath、选择器或提示。
 // 消息可能含地址、请求头或参数原值，只显示契约中的固定提示和本地文案。
-export function gatewayErrors(
-  form: FormInstance,
-  error: unknown,
-  submitted: object,
-  lockedAlias = false,
-) {
+export function gatewayErrors(form: FormInstance, error: unknown, submitted: object) {
   const fields = new Map<string, Field>()
   if (
     !isApiError(error) ||
@@ -126,9 +121,6 @@ export function gatewayErrors(
     ) {
       target = controls.get('enabled')
       text = M.defaultDisabled
-    } else if (field === 'alias' && lockedAlias) {
-      notice = M.lockedAlias
-      continue
     } else if (/^[a-zA-Z]+$/.test(field)) {
       target = controls.get(field)
     }

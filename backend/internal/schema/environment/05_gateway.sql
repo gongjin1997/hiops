@@ -3,9 +3,8 @@
 -- 上游服务。
 CREATE TABLE gateway_upstreams (
  id text PRIMARY KEY,
- environment_id text NOT NULL DEFAULT '',
- alias text NOT NULL UNIQUE,
- name text NOT NULL DEFAULT '',
+ alias text NOT NULL UNIQUE CHECK (alias ~ '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$'),
+ name text NOT NULL CHECK (length(name) > 0),
  base_url text NOT NULL,
  timeout_ms integer NOT NULL DEFAULT 15000 CHECK (timeout_ms BETWEEN 100 AND 300000),
  health_check_path text NOT NULL DEFAULT '',
@@ -16,7 +15,6 @@ CREATE TABLE gateway_upstreams (
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX ON gateway_upstreams (enabled, alias);
 
 -- 接口规则和路由规则。
 CREATE TABLE gateway_rules (

@@ -14,13 +14,13 @@ import (
 	"net/url"
 	"regexp"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"hiops/internal/audit"
+	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
@@ -48,16 +48,8 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 			return
 		}
 	}
-	if errors.Is(e, ErrUpstreamInUse) {
-		httpx.Fail(w, 409, "上游服务仍被接口规则引用，无法删除或修改别名")
-		return
-	}
 	if fe, ok := httpx.AsFieldErrors(e); ok {
 		httpx.FailFields(w, fe.List())
-		return
-	}
-	if errors.Is(e, ErrUpstreamInvalid) {
-		httpx.FailField(w, "body", "上游服务别名、地址、超时或健康检查路径无效")
 		return
 	}
 	httpx.ChangeHTTP(w, e)
@@ -66,21 +58,13 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 // NativeService owns the unified /api/v1 gateway APIs (rules, routers, upstreams,
 // external API authorization, rate limiting, proxying, and call logs).
 type NativeService struct {
-	DB     *sql.DB
-	Routes *httpx.RouteRegistry
-
+	DB               *sql.DB
+	Routes           *httpx.RouteRegistry
 	DefaultUpstreams func(ctx context.Context, envID string) map[string]*url.URL
 	TLSConfig        *tls.Config
 	Client           *http.Client
 	ProjectAuth      httpx.ProjectAuth
 	WithEnvTx        func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error
-}
-
-func (s *NativeService) fallbackUpstreams(ctx context.Context, envID string) map[string]*url.URL {
-	if s.DefaultUpstreams == nil {
-		return nil
-	}
-	return s.DefaultUpstreams(ctx, envID)
 }
 
 func validGatewayLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
@@ -239,10 +223,10 @@ func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	p := "/environments/{environment}/gateway"
 
 	// Upstreams CRUD
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查询环境上游服务列表"}, s.listUpstreams)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/upstreams", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "新建环境上游服务", Request: UpstreamInput{}, Response: Upstream{}}, s.createUpstream)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "更新环境上游服务", Request: UpstreamUpdateInput{}, Response: Upstream{}}, s.updateUpstream)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "删除环境上游服务"}, s.deleteUpstream)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/upstreams", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查询环境上游服务列表", Response: GatewayUpstreamList{}}, s.listUpstreams)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/upstreams", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "新建环境上游服务", Request: UpstreamInput{}, Response: Upstream{}}, s.writeUpstreamAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "更新环境上游服务", Request: UpstreamUpdateInput{}, Response: Upstream{}}, s.writeUpstreamAPI)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/upstreams/{id}", Permission: perm.PermGatewayUpstreamWrite, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "删除环境上游服务"}, s.writeUpstreamAPI)
 
 	// Unified rules & external API authorization
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/rules", Permission: perm.PermGatewayRuleRead, Scope: httpx.ScopeEnvironment, Tag: "gateway", Summary: "查询环境接口规则列表", Response: GatewayRuleList{}}, s.listRules)
@@ -332,168 +316,94 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
-	fallback := s.fallbackUpstreams(ctx, p)
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
 	defer tx.Rollback()
-	items := []Upstream{}
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
-		var err error
-		items, err = WithTx(tx).ListUpstreams(ctx, fallback)
-		return err
-	})
-	if errors.Is(e, ErrEnvNotInitialized) {
-		aliases := make([]string, 0, len(fallback))
-		for k, u := range fallback {
-			if u != nil {
-				aliases = append(aliases, k)
-			}
+	list := GatewayUpstreamList{Items: []Upstream{}}
+	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error { return list.load(ctx, tx) })
+	if e != nil && !errors.Is(e, ErrEnvNotInitialized) {
+		httpx.InternalError(w, e)
+		return
+	}
+	defaults, err := environment.ResolveUpstreamDefaults(ctx, tx, p)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	list.includeDefaults(defaults)
+	httpx.WriteJSON(w, 200, list)
+}
+
+func (s *NativeService) writeUpstreamAPI(w http.ResponseWriter, r *http.Request) {
+	const minimum = perm.LevelManage
+	actor, ok := s.ProjectAuth(w, r, minimum)
+	if !ok {
+		return
+	}
+	ctx, env, id := r.Context(), r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
+	creating, deleting := r.Method == http.MethodPost, r.Method == http.MethodDelete
+	if !creating && !validGatewayPathID(id) {
+		httpx.FailField(w, "id", "上游服务编号无效")
+		return
+	}
+	var in upstreamChange
+	if !deleting {
+		in, ok = decodeUpstreamChange(w, r, creating)
+		if !ok {
+			return
 		}
-		sort.Strings(aliases)
-		for _, k := range aliases {
-			items = append(items, Upstream{
-				ID: "platform:" + k, Alias: k, Name: k, BaseURL: fallback[k].String(),
-				TimeoutMs: defaultUpstreamTimeoutMs, Enabled: true, Source: "platform",
-			})
+	}
+
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	defer tx.Rollback()
+	if err = store.AuthorizeChange(ctx, tx, env, actor.ID, minimum, &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); err != nil {
+		httpx.ChangeHTTP(w, err)
+		return
+	}
+
+	var saved Upstream
+	err = s.runEnvTx(ctx, tx, env, creating, func(_ string) error {
+		if deleting {
+			return deleteUpstream(ctx, tx, id)
 		}
-		e = nil
-	}
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": items, "total": len(items)})
-}
-
-func (s *NativeService) createUpstream(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
-	}
-	in, fe, skip, ok := decodeUpstreamCreateInput(w, r)
-	if !ok {
-		return
-	}
-	validateUpstreamInputFields(r.Context(), &fe, in, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return
-	}
-	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	var created Upstream
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
-		var err error
-		created, err = WithTx(tx).CreateUpstream(ctx, p, a.ID, in)
-		return err
+		return saveUpstream(ctx, tx, id, actor.ID, in, &saved)
 	})
-	if e != nil {
-		gatewayDBError(w, e)
+	if errors.Is(err, ErrEnvNotInitialized) || errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, 404, "上游服务不存在")
 		return
 	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.upstream.create", created.Alias); e != nil {
-		httpx.InternalError(w, e)
+	if err != nil {
+		gatewayDBError(w, err)
 		return
 	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 201, created)
-}
 
-func (s *NativeService) updateUpstream(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
+	action, target, status := "update", saved.Alias, http.StatusOK
+	if creating {
+		action, status = "create", http.StatusCreated
+	}
+	if deleting {
+		action, target = "delete", id
+	}
+	if err = audit.Record(ctx, tx, env, actor.ID, "gateway.upstream."+action, target); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	in, fe, skip, ok := decodeUpstreamUpdateInput(w, r)
-	if !ok {
+	if err = tx.Commit(); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
-	validateUpstreamPartialFields(r.Context(), id, &fe, in, skip)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
+	if deleting {
+		httpx.WriteJSON(w, status, map[string]any{"deleted": true, "id": id})
 		return
 	}
-	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权维护上游服务"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	var updated Upstream
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
-		var err error
-		updated, err = WithTx(tx).UpdateUpstream(ctx, id, a.ID, in.toUpstreamInput())
-		return err
-	})
-	if e != nil {
-		gatewayDBError(w, e)
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.upstream.update", updated.Alias); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, updated)
-}
-
-func (s *NativeService) deleteUpstream(w http.ResponseWriter, r *http.Request) {
-	a, ok := s.ProjectAuth(w, r, perm.LevelRead)
-	if !ok {
-		return
-	}
-	id := strings.TrimSpace(r.PathValue("id"))
-	ctx, p := r.Context(), r.PathValue("environment")
-	tx, e := s.DB.BeginTx(ctx, nil)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	if e = store.AuthorizeChange(ctx, tx, p, a.ID, perm.LevelRead, &httpx.ReleaseError{Status: 403, Message: "无权删除上游服务"}); e != nil {
-		httpx.ChangeHTTP(w, e)
-		return
-	}
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
-		return WithTx(tx).DeleteUpstream(ctx, id)
-	})
-	if e != nil {
-		gatewayDBError(w, e)
-		return
-	}
-	if e = audit.Record(ctx, tx, p, a.ID, "gateway.upstream.delete", id); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]any{"deleted": true, "id": id})
+	httpx.WriteJSON(w, status, saved)
 }
 
 func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
@@ -649,7 +559,6 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	paramsJSON, _ := json.Marshal(in.Parameters)
 
 	ctx, p := r.Context(), r.PathValue("environment")
-	fallback := s.fallbackUpstreams(ctx, p)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -664,11 +573,18 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	var refFields httpx.FieldErrors
 	e = s.runEnvTx(ctx, tx, p, true, func(appID string) error {
 		if in.Service != "" {
-			resolved, err := resolveUpstreams(ctx, tx, fallback, in.Service)
-			if err != nil {
+			var enabled bool
+			err := tx.QueryRowContext(ctx, "SELECT enabled FROM gateway_upstreams WHERE alias=$1 FOR SHARE", in.Service).Scan(&enabled)
+			if errors.Is(err, sql.ErrNoRows) {
+				defaults, err := environment.ResolveUpstreamDefaults(ctx, tx, p)
+				if err != nil {
+					return err
+				}
+				_, enabled = defaults[in.Service]
+			} else if err != nil {
 				return err
 			}
-			if resolved[in.Service] == nil {
+			if !enabled {
 				refFields.Add("service", "上游服务未登记或已停用")
 			}
 		}
@@ -1079,7 +995,6 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	fallback := s.fallbackUpstreams(ctx, p)
 	tx, e := s.DB.BeginTx(ctx, nil)
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -1129,7 +1044,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 			httpErr = &httpx.ReleaseError{Status: 405, Message: "方法与已登记规则不符"}
 			return nil
 		}
-		dest, timeout, err = resolveTargetURL(ctx, tx, fallback, rule, r.Header)
+		dest, timeout, err = resolveTargetURL(ctx, tx, p, rule, r.Header)
 		if err != nil {
 			var de dispatchError
 			if errors.As(err, &de) {

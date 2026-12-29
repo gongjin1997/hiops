@@ -7,10 +7,12 @@ import (
 
 func TestGatewayBatchAndInvokeFieldsPostgres(t *testing.T) {
 	h := newGatewayFixture(t)
-	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path,strict_query_keys)
+	if _, err := h.db.Exec(`INSERT INTO gateway_upstreams(id,alias,name,base_url)
+ VALUES ('demo','demo68','演示服务','https://fixture.invalid');
+ INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path,strict_query_keys)
  VALUES ('sample','main','api','查询样例','demo68','GET','/orders',true);
  INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path,parameters)
- VALUES ('bad-map','main','api','旧参数样例','demo68','GET','/orders','[{"type":"private-marker"}]')`); err != nil {
+ VALUES ('bad-map','main','api','无效参数样例','demo68','GET','/orders','[{"type":"private-marker"}]')`); err != nil {
 		t.Fatal(err)
 	}
 	const root = "/api/v1/environments/main/gateway/"

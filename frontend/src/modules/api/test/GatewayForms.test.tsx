@@ -22,6 +22,7 @@ const route = {
 }
 const service = {
   id: 's1',
+  source: 'environment',
   name: '示例上游',
   alias: 'orders',
   baseUrl: 'https://orders.example.test',
@@ -194,6 +195,7 @@ it('新增上游，拒绝原值回显，未知或畸形字段用一条提示，�
   expect(writes[0]).toMatchObject({
     method: 'POST',
     path: '/api/v1/environments/a/gateway/upstreams',
+    body: { alias: 'inventory' },
   })
   click('取消')
   fireEvent.click(await screen.findByText('离开'))
@@ -204,10 +206,24 @@ it('新增上游，拒绝原值回显，未知或畸形字段用一条提示，�
   expect(document.querySelector('[aria-invalid="true"]')).toBeNull()
 })
 
-it('上游编辑必经确认，取消不写，确认后跳过锁定别名并聚焦数字控件', async () => {
-  mount('upstreams', [
-    invalid(['alias', '服务别名不能为空白'], ['timeoutMs', '请求超时需在 100 至 300000 毫秒之间']),
-  ])
+it.each([true, false])('集成配置显示来源且没有编辑和删除入口（管理权限 %s）', async (write) => {
+  const { client } = mount('upstreams', [], write)
+  await screen.findByText(service.name)
+  await act(async () => {
+    client.setQueryData(gatewayKeys.upstreams('a'), {
+      items: [{ ...service, id: 'integration:orders', source: 'integration' }],
+      total: 1,
+    })
+  })
+  await screen.findByText('集成配置')
+  expect(screen.getByText(service.name)).toBeTruthy()
+  expect(screen.queryByText('编辑')).toBeNull()
+  expect(screen.queryByText('删除')).toBeNull()
+  expect(!!screen.queryByText('登记上游')).toBe(write)
+})
+
+it('上游编辑必经确认，取消不写，确认后不提交别名并聚焦出错的数字控件', async () => {
+  mount('upstreams', [invalid(['timeoutMs', '请求超时需在 100 至 300000 毫秒之间'])])
   await open()
   click('保存')
   const dialog = (await screen.findByText(/确认修改上游/)).closest<HTMLElement>('[role="dialog"]')!
@@ -217,8 +233,9 @@ it('上游编辑必经确认，取消不写，确认后跳过锁定别名并聚�
   fireEvent.click(within(screen.getByRole('dialog')).getByText('保存'))
   await approve()
   await focused('timeoutMs')
-  expect(screen.getByText(M.lockedAlias)).toBeTruthy()
+  expect(writes[0].body).not.toHaveProperty('alias')
   expect(field('alias').disabled).toBe(true)
+  expect(screen.getByText(/登记后不能修改/)).toBeTruthy()
   expect(writes[0]).toMatchObject({
     method: 'PUT',
     path: '/api/v1/environments/a/gateway/upstreams/s1',

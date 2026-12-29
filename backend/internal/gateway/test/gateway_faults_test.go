@@ -5,13 +5,12 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 
 	"hiops/internal/gateway"
@@ -28,12 +27,16 @@ type gatewayFixture struct {
 	mux      *http.ServeMux
 	fault    error
 	attempts int
+	timeout  time.Duration
 }
 
 const gatewayPrivateFault = "pq: SELECT private_marker FROM /private/fixture.sql"
 
-func (f *gatewayFixture) RoundTrip(*http.Request) (*http.Response, error) {
+func (f *gatewayFixture) RoundTrip(r *http.Request) (*http.Response, error) {
 	f.attempts++
+	if end, ok := r.Context().Deadline(); ok {
+		f.timeout = time.Until(end)
+	}
 	return nil, errors.New(gatewayPrivateFault)
 }
 
@@ -43,9 +46,6 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 	testkit.AddAdmin(t, f.db, "admin")
 	svc := gateway.NativeService{
 		DB: f.db, Client: &http.Client{Transport: f},
-		DefaultUpstreams: func(context.Context, string) map[string]*url.URL {
-			return map[string]*url.URL{"demo68": {Scheme: "https", Host: "fixture.invalid"}}
-		},
 		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin", IsAdmin: true}, true
 		},
@@ -66,6 +66,52 @@ func (f *gatewayFixture) send(method, path, body string) *httptest.ResponseRecor
 	w := httptest.NewRecorder()
 	f.mux.ServeHTTP(w, r)
 	return w
+}
+
+func TestGatewayUpstreamDefaultsPG16(t *testing.T) {
+	h := newGatewayFixture(t)
+	const root = "/api/v1/environments/main/gateway/"
+	exec := func(query string) {
+		t.Helper()
+		if _, err := h.db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO env_integrations(scope,kind,config) VALUES
+('platform','upstream_defaults','{"items":[
+ {"alias":"orders","name":"订单总台","baseUrl":"https://orders.invalid","enabled":true,"timeoutMs":5000},
+ {"alias":"hidden","name":"目录","baseUrl":"https://catalog.invalid","enabled":true,"timeoutMs":1500}]}'),
+('main','upstream_defaults','{"items":[
+ {"alias":"orders","name":"分店订单","baseUrl":"https://shop.invalid","enabled":true,"timeoutMs":3000,"healthCheckPath":"/ready","description":"环境集成"},
+ {"alias":"hidden","enabled":false}]}')`)
+	list := func() gateway.Upstream {
+		t.Helper()
+		w := h.send("GET", root+"upstreams", "")
+		var page gateway.GatewayUpstreamList
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.Total != 1 || len(page.Items) != 1 {
+			t.Fatalf("expected one visible upstream, status=%d rows=%d", w.Code, len(page.Items))
+		}
+		return page.Items[0]
+	}
+	h.fault = gateway.ErrEnvNotInitialized
+	inherited := list()
+	if inherited.Source != "integration" || inherited.Name != "分店订单" || inherited.BaseURL != "https://shop.invalid" || inherited.TimeoutMs != 3000 || inherited.Description != "环境集成" || inherited.HealthCheckPath != "/ready" || !inherited.Enabled || inherited.ID == "" {
+		t.Fatalf("wrong inherited configuration: %+v", inherited)
+	}
+	h.fault = nil
+	if list() != inherited {
+		t.Fatal("initializing the environment changed the inherited service")
+	}
+	exec(`INSERT INTO gateway_upstreams(id,alias,name,base_url,enabled)
+ VALUES('local','orders','门店订单','https://local.invalid',false)`)
+	if got := list(); got.Source != "environment" || got.Enabled || got.ID != "local" {
+		t.Fatalf("environment override: %+v", got)
+	}
+	exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path)
+ VALUES('orders','main','api','查询订单','orders','GET','/orders')`)
+	if w := h.send("GET", root+"invoke/orders", ""); w.Code != 503 || h.attempts != 0 {
+		t.Fatalf("disabled override status=%d calls=%d", w.Code, h.attempts)
+	}
 }
 
 func TestGatewaySafeErrorsPostgres(t *testing.T) {
@@ -99,8 +145,6 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 		err  error
 		code int
 	}{
-		{fmt.Errorf("%s: %w", gatewayPrivateFault, gateway.ErrUpstreamInUse), 409},
-		{fmt.Errorf("%s: %w", gatewayPrivateFault, gateway.ErrUpstreamInvalid), 422},
 		{&pq.Error{Code: "23505", Message: gatewayPrivateFault}, 409},
 		{&pq.Error{Code: "23503", Message: gatewayPrivateFault}, 422},
 		{&pq.Error{Code: "23514", Message: gatewayPrivateFault}, 422},
@@ -111,11 +155,17 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 	}
 	check("GET", "rules/not-present/monitor", "", 500)
 	h.fault = nil
+	if _, err := h.db.Exec(`INSERT INTO env_integrations(scope,kind,config) VALUES('platform','upstream_defaults','{"items":[{"alias":"demo68","name":"测试","baseUrl":"https://fixture.invalid","timeoutMs":5000,"enabled":true}]}')`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := h.db.Exec(`INSERT INTO gateway_rules(id,environment_id,rule_kind,name,upstream_alias,method,fixed_path)
  VALUES('fault','main','api','故障样例','demo68','GET','/sample')`); err != nil {
 		t.Fatal(err)
 	}
 	check("GET", "invoke/fault", "", 502)
+	if h.timeout <= 0 || h.timeout > 5*time.Second {
+		t.Fatalf("configured upstream timeout 5s, got %v", h.timeout)
+	}
 	if h.attempts != 1 {
 		t.Fatal("expected only synthetic transport")
 	}

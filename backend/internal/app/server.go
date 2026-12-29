@@ -413,12 +413,9 @@ func (s *Server) FlowService() *flow.Service {
 func (s *Server) GatewayService() *gateway.NativeService {
 	root := s.platformServer()
 	return &gateway.NativeService{
-		DB:        s.DB,
-		Routes:    s.routes,
-		TLSConfig: root.options.GatewayUpstreamTLS,
-		DefaultUpstreams: func(ctx context.Context, envID string) map[string]*url.URL {
-			return environment.ResolveUpstreamDefaults(ctx, root.DB, envID)
-		},
+		DB:          s.DB,
+		Routes:      s.routes,
+		TLSConfig:   root.options.GatewayUpstreamTLS,
 		ProjectAuth: s.IAMService().Project,
 		WithEnvTx: func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error {
 			if environment == "" {

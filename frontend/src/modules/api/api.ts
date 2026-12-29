@@ -14,6 +14,10 @@ import type {
   GatewayCallPage,
   UnifiedCallView,
   GatewayRuleDetail,
+  GatewayUpstreamList,
+  Upstream,
+  UpstreamInput,
+  UpstreamUpdateInput,
 } from '@/api/schema'
 import { api, enc, requestRaw, type Query } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
@@ -33,38 +37,7 @@ export type GatewayRuleInput = NativeRuleInput
 export type GatewayRouter = UnifiedRouterView
 export type GatewayRouterInput = RouterInput
 
-export interface GatewayUpstream {
-  id: string
-  projectId?: string
-  alias: string
-  name: string
-  baseUrl: string
-  timeoutMs: number
-  healthCheckPath?: string
-  description?: string
-  enabled: boolean
-  source?: string
-  updatedBy?: string
-  createdAt: string
-  updatedAt: string
-}
-
-export interface GatewayUpstreamInput {
-  alias: string
-  name: string
-  baseUrl: string
-  timeoutMs: number
-  healthCheckPath: string
-  description: string
-  enabled: boolean
-}
-
 export type GatewayCall = UnifiedCallView
-
-interface Listed<T> {
-  items: T[]
-  total: number
-}
 
 export const gatewayKeys = {
   rules: (env: string) => [env, 'gateway', 'rules'] as const,
@@ -152,7 +125,7 @@ export function useGatewayUpstreams(env: string) {
   return useQuery({
     queryKey: gatewayKeys.upstreams(env),
     queryFn: ({ signal }) =>
-      api.get<Listed<GatewayUpstream>>(envApi(env, '/gateway/upstreams'), { signal }),
+      api.get<GatewayUpstreamList>(envApi(env, '/gateway/upstreams'), { signal }),
     gcTime: 0,
     staleTime: 0,
     retry: false,
@@ -256,10 +229,10 @@ export const gatewayApi = {
     api.put<GatewayRouter>(envApi(env, `/gateway/routers/${enc(id)}`), body),
   deleteRouter: (env: string, id: string) =>
     api.delete<unknown>(envApi(env, `/gateway/routers/${enc(id)}`)),
-  createUpstream: (env: string, body: GatewayUpstreamInput) =>
-    api.post<GatewayUpstream>(envApi(env, '/gateway/upstreams'), body),
-  updateUpstream: (env: string, id: string, body: GatewayUpstreamInput) =>
-    api.put<GatewayUpstream>(envApi(env, `/gateway/upstreams/${enc(id)}`), body),
+  createUpstream: (env: string, body: UpstreamInput) =>
+    api.post<Upstream>(envApi(env, '/gateway/upstreams'), body),
+  updateUpstream: (env: string, id: string, body: UpstreamUpdateInput) =>
+    api.put<Upstream>(envApi(env, `/gateway/upstreams/${enc(id)}`), body),
   deleteUpstream: (env: string, id: string) =>
     api.delete<unknown>(envApi(env, `/gateway/upstreams/${enc(id)}`)),
 }

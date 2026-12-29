@@ -20,10 +20,6 @@ type database interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
-type Store struct{ db database }
-
-// WithTx lets callers commit unified gateway mutations inside an existing transaction.
-func WithTx(tx *sql.Tx) *Store { return &Store{db: tx} }
 
 // Admission and the call record share the transaction. A rejection rolls back
 // every counter. Report the last reset when more than one window is exhausted.

@@ -1,6 +1,7 @@
 // 上游服务（页面设计「上游服务」，列表模式）：接口只能转发到这里登记的地址；写操作要 gateway.upstream:write，修改和删除走普通确认。
 import { useMemo, useState } from 'react'
 
+import type { Upstream, UpstreamInput } from '@/api/schema'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { normalizeEnvClass, useCurrentEnvironment } from '@/lib/env'
@@ -8,13 +9,7 @@ import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { GatewayScope } from '../GatewayScope'
 import { useGatewaySave } from '../useGatewaySave'
-import {
-  gatewayApi,
-  gatewayKeys,
-  useGatewayUpstreams,
-  type GatewayUpstream,
-  type GatewayUpstreamInput,
-} from '../api'
+import { gatewayApi, gatewayKeys, useGatewayUpstreams } from '../api'
 import {
   Button,
   type Column,
@@ -26,6 +21,7 @@ import {
   NumberInput,
   RowActions,
   Status,
+  Tag,
   Switch,
   Textarea,
   useConfirm,
@@ -48,7 +44,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
   const confirm = useConfirm()
   const list = useListState()
   const upstreams = useGatewayUpstreams(env)
-  const [drawer, setDrawer] = useState<{ item?: GatewayUpstream } | null>(null)
+  const [drawer, setDrawer] = useState<{ item?: Upstream } | null>(null)
 
   const rows = useMemo(() => {
     const q = list.q.toLowerCase()
@@ -67,12 +63,19 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
     errorToast: false,
   })
 
-  const columns: Column<GatewayUpstream>[] = [
+  const columns: Column<Upstream>[] = [
     {
       key: 'name',
       title: RT.upstreams.cols.name,
-      width: 168,
-      render: (_, r) => <span className="font-medium">{r.name}</span>,
+      width: 196,
+      render: (_, r) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium" title={r.name}>
+            {r.name}
+          </span>
+          {r.source === 'integration' && <Tag>{msg.shell.nav['admin.integrations']}</Tag>}
+        </span>
+      ),
     },
     {
       key: 'alias',
@@ -110,27 +113,30 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
             key: 'ops',
             title: RT.upstreams.cols.actions,
             width: 120,
-            render: (_: unknown, r: GatewayUpstream) => (
-              <RowActions
-                actions={[
-                  { key: 'edit', label: A.common.edit, onClick: () => setDrawer({ item: r }) },
-                  {
-                    key: 'delete',
-                    label: A.common.delete,
-                    danger: true,
-                    onClick: () =>
-                      void confirm({
-                        title: RT.upstreams.deleteTitle(r.name),
-                        content: RT.upstreams.deleteBody,
-                        okText: A.common.delete,
-                        danger: true,
-                        typeToConfirm: isProd ? r.name : undefined,
-                        onOk: () => remove.mutateAsync(r.id),
-                      }),
-                  },
-                ]}
-              />
-            ),
+            render: (_: unknown, r: Upstream) =>
+              r.source === 'environment' ? (
+                <RowActions
+                  actions={[
+                    { key: 'edit', label: A.common.edit, onClick: () => setDrawer({ item: r }) },
+                    {
+                      key: 'delete',
+                      label: A.common.delete,
+                      danger: true,
+                      onClick: () =>
+                        void confirm({
+                          title: RT.upstreams.deleteTitle(r.name),
+                          content: RT.upstreams.deleteBody,
+                          okText: A.common.delete,
+                          danger: true,
+                          typeToConfirm: isProd ? r.name : undefined,
+                          onOk: () => remove.mutateAsync(r.id),
+                        }),
+                    },
+                  ]}
+                />
+              ) : (
+                msg.common.empty
+              ),
           },
         ]
       : []),
@@ -138,7 +144,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
 
   return (
     <>
-      <DataTable<GatewayUpstream>
+      <DataTable<Upstream>
         id="api.upstreams"
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: RT.upstreams.search },
@@ -186,31 +192,29 @@ function UpstreamDrawer({
   onClose,
 }: {
   env: string
-  item?: GatewayUpstream
+  item?: Upstream
   onClose: () => void
 }) {
-  const [form] = Form.useForm<GatewayUpstreamInput>()
+  const [form] = Form.useForm<UpstreamInput>()
   const save = useGatewaySave(
     form,
-    (v: GatewayUpstreamInput) => {
-      const body: GatewayUpstreamInput = {
-        alias: v.alias.trim(),
-        name: v.name.trim(),
+    (v: UpstreamInput) => {
+      const body = {
+        name: v.name?.trim(),
         baseUrl: v.baseUrl.trim(),
-        timeoutMs: v.timeoutMs || 15000,
+        timeoutMs: v.timeoutMs,
         healthCheckPath: (v.healthCheckPath ?? '').trim(),
         description: (v.description ?? '').trim(),
         enabled: v.enabled,
       }
       return item
         ? gatewayApi.updateUpstream(env, item.id, body)
-        : gatewayApi.createUpstream(env, body)
+        : gatewayApi.createUpstream(env, { ...body, alias: v.alias.trim() })
     },
     {
       success: item ? RT.upstreams.saved : RT.upstreams.created,
       invalidate: [gatewayKeys.upstreams(env)],
       onClose,
-      lockedAlias: !!item,
       confirm: item
         ? {
             title: RT.upstreams.updateConfirmTitle(item.name),

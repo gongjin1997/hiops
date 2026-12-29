@@ -204,7 +204,7 @@ type objectStoreIntegrationSecret struct {
 	SecretKey string `json:"secretKey"`
 }
 
-type upstreamDefaultItem struct {
+type UpstreamDefault struct {
 	Alias           string `json:"alias"`
 	Name            string `json:"name,omitempty"`
 	BaseURL         string `json:"baseUrl"`
@@ -215,7 +215,7 @@ type upstreamDefaultItem struct {
 }
 
 type upstreamDefaultsIntegrationConfig struct {
-	Items []upstreamDefaultItem `json:"items"`
+	Items []UpstreamDefault `json:"items"`
 }
 
 func computeIntegrationStatus(configured, enabled bool, lastTestStatus string) (string, string) {
@@ -1002,7 +1002,7 @@ func validateUpstreamDefaultsIntegration(ctx context.Context, scope string, rawC
 		return nil, nil, newEnvValidationError("config.items", "默认上游服务模板数量不能超过 200 条")
 	}
 	seen := map[string]bool{}
-	cleaned := make([]upstreamDefaultItem, 0, len(cfg.Items))
+	cleaned := make([]UpstreamDefault, 0, len(cfg.Items))
 	for _, it := range cfg.Items {
 		it.Alias = strings.TrimSpace(it.Alias)
 		it.Name = strings.TrimSpace(it.Name)
@@ -1231,38 +1231,36 @@ func ResolveOCIRegistry(ctx context.Context, db IntegrationQuerier, envID string
 	}, true
 }
 
-// ResolveUpstreamDefaults reads live platform/environment default upstreams from env_integrations.
-// Per-environment rows in gateway_upstreams always take precedence over these defaults.
-func ResolveUpstreamDefaults(ctx context.Context, db IntegrationQuerier, envID string) map[string]*url.URL {
-	if isNilIntegrationQuerier(db) {
-		return nil
+// ResolveUpstreamDefaults applies environment settings after platform settings.
+// Load both configurations in one snapshot. A disabled item masks its parent.
+func ResolveUpstreamDefaults(ctx context.Context, tx *sql.Tx, envID string) (map[string]UpstreamDefault, error) {
+	rows, err := tx.QueryContext(ctx, `
+SELECT config FROM env_integrations
+ WHERE enabled AND kind=$1 AND scope IN ($2,$3)
+ ORDER BY (scope=$2) DESC`, IntegrationKindUpstreamDefaults, IntegrationScopePlatform, envID)
+	if err != nil {
+		return nil, err
 	}
-	out := map[string]*url.URL{}
-	apply := func(scope string) {
-		row, ok, err := loadIntegrationRow(ctx, db, scope, IntegrationKindUpstreamDefaults)
-		if err != nil || !ok || !row.enabled {
-			return
+	defer rows.Close()
+	out := make(map[string]UpstreamDefault)
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, err
 		}
 		var cfg upstreamDefaultsIntegrationConfig
-		if json.Unmarshal(row.configRaw, &cfg) != nil {
-			return
+		if err := json.Unmarshal(raw, &cfg); err != nil {
+			return nil, err
 		}
 		for _, item := range cfg.Items {
 			if !item.Enabled {
 				delete(out, item.Alias)
 				continue
 			}
-			u, err := url.Parse(strings.TrimSpace(item.BaseURL))
-			if err == nil && u.Hostname() != "" {
-				out[item.Alias] = u
-			}
+			out[item.Alias] = item
 		}
 	}
-	apply(IntegrationScopePlatform)
-	if envID != "" && envID != IntegrationScopePlatform {
-		apply(envID)
-	}
-	return out
+	return out, rows.Err()
 }
 
 // PlatformRegisteredEndpoints returns ONLY platform-level registered infrastructure endpoints

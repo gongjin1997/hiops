@@ -7,7 +7,6 @@ import { type ConfirmOptions, type FormInstance, Notice, useConfirm } from '@/ki
 type Options<V, R> = Pick<ActionOptions<V, R>, 'invalidate'> & {
   success: string
   onClose?: () => void
-  lockedAlias?: boolean
   confirm?: Pick<ConfirmOptions, 'title' | 'content' | 'okText'>
 }
 
@@ -112,7 +111,7 @@ export function useGatewaySave<V extends object, R>(
       options.onClose?.()
     } catch (error) {
       if (!active.current) return
-      const result = gatewayErrors(form as FormInstance, error, values, options.lockedAlias)
+      const result = gatewayErrors(form as FormInstance, error, values)
       form.setFields(result.fields as Parameters<typeof form.setFields>[0])
       setFailure(result)
     } finally {

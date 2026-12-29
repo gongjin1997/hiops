@@ -542,7 +542,7 @@ func TestGatewayConsolidationUpstreamsMigrationAndExternalAuth(t *testing.T) {
 		"alias": "orders", "name": "订单上游", "baseUrl": upstreamA.URL,
 		"timeoutMs": 5000, "healthCheckPath": "/healthz", "description": "主订单服务",
 	}, admin, 201, &createdUp)
-	if createdUp.ID == "" || createdUp.Alias != "orders" || createdUp.Source != "database" || !createdUp.Enabled {
+	if createdUp.ID == "" || createdUp.Alias != "orders" || createdUp.Source != "environment" || !createdUp.Enabled {
 		t.Fatalf("unexpected created upstream: %+v", createdUp)
 	}
 

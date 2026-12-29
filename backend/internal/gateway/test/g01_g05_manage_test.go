@@ -3,7 +3,6 @@ package gateway_test
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -275,7 +274,11 @@ func assertGatewayManageDocContracts(t *testing.T, label string, doc openapi.Doc
 	if upCreateProps["alias"].(map[string]any)["pattern"] == "" {
 		t.Fatalf("%s: UpstreamInput.alias missing pattern", label)
 	}
-	checkSchema("UpstreamUpdateInput", []string{"alias", "name", "baseUrl", "timeoutMs", "healthCheckPath", "description", "enabled"}, nil)
+	props := checkSchema("UpstreamUpdateInput", []string{"name", "baseUrl", "timeoutMs", "healthCheckPath", "description", "enabled"}, nil)
+	if _, ok := props["alias"]; ok {
+		t.Fatalf("%s: alias is immutable", label)
+	}
+	checkSchema("GatewayUpstreamList", []string{"items", "total"}, nil)
 	checkSchema("Upstream", []string{"id", "alias", "name", "baseUrl", "timeoutMs", "healthCheckPath", "description", "enabled", "source", "createdAt", "updatedAt"}, nil)
 	for _, dup := range []string{"GatewayRouterInput", "GatewayUnifiedRouterView", "GatewayUpstream", "GatewayUpstreamInput", "GatewayUpstreamUpdateInput"} {
 		if _, exists := doc.Components.Schemas[dup]; exists {
@@ -531,10 +534,7 @@ func TestGatewayRoutersManagementPG16(t *testing.T) {
 	}
 }
 
-// TestGatewayUpstreamsManageG05AndCompatPG16 verifies upstream create/update G05 field validation,
-// partial-update compatibility, multi-field/nested/missing/outbound-policy/non-echo cases,
-// zero DB writes on rejection, 409/404 compat, Store ErrUpstreamInvalid compat, and GET read-back.
-func TestGatewayUpstreamsManageG05AndCompatPG16(t *testing.T) {
+func TestGatewayUpstreamsManagementPG16(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	upstreamSrv, _ := newLoopbackHTTPSUpstream(t)
 	db := h.EnvDB()
@@ -622,7 +622,7 @@ func TestGatewayUpstreamsManageG05AndCompatPG16(t *testing.T) {
 	if err := json.Unmarshal(raw, &up1); err != nil {
 		t.Fatalf("decode created upstream: %v", err)
 	}
-	if up1.ID == "" || up1.Alias != "orders-svc" || up1.Name != "orders-svc" || up1.BaseURL != upstreamSrv.URL || up1.TimeoutMs != 15000 || !up1.Enabled || up1.Source != "database" {
+	if up1.ID == "" || up1.Alias != "orders-svc" || up1.Name != "orders-svc" || up1.BaseURL != upstreamSrv.URL || up1.TimeoutMs != 15000 || !up1.Enabled || up1.Source != "environment" {
 		t.Fatalf("unexpected minimal upstream: %+v", up1)
 	}
 
@@ -659,16 +659,13 @@ func TestGatewayUpstreamsManageG05AndCompatPG16(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("GET upstreams HTTP %d: %s", status, string(raw))
 	}
-	var listResp struct {
-		Items []gateway.Upstream `json:"items"`
-		Total int                `json:"total"`
-	}
+	var listResp gateway.GatewayUpstreamList
 	if err := json.Unmarshal(raw, &listResp); err != nil {
 		t.Fatalf("decode GET upstreams: %v", err)
 	}
 	foundByAlias := map[string]gateway.Upstream{}
 	for _, it := range listResp.Items {
-		if it.Source == "database" {
+		if it.Source == "environment" {
 			foundByAlias[it.Alias] = it
 		}
 	}
@@ -720,21 +717,31 @@ func TestGatewayUpstreamsManageG05AndCompatPG16(t *testing.T) {
 		t.Fatalf("rejected PUT mutated upstream DB row: (%q,%q,%d,%q,%v)", dbName, dbBaseURL, dbTimeout, dbHealth, dbEnabled)
 	}
 
-	// 5. 404 on nonexistent upstream id; 409 on duplicate alias; 409 on renaming in-use alias.
+	// A missing registration cannot be patched, and no alias may be renamed.
 	status, _ = doHarnessJSON(t, h, http.MethodPut, upstreamsPath+"/no-such-upstream-id", map[string]any{
 		"name": "不存在的上游",
 	})
 	if status != http.StatusNotFound {
 		t.Fatalf("PUT missing upstream HTTP %d, want 404", status)
 	}
-	status, _ = doHarnessJSON(t, h, http.MethodPut, upstreamsPath+"/"+up1.ID, map[string]any{
-		"alias": "billing-svc",
-	})
-	if status != http.StatusConflict {
-		t.Fatalf("PUT duplicate upstream alias HTTP %d, want 409", status)
+	for _, alias := range []string{"billing-svc", "other-svc", "orders-svc"} {
+		status, raw = doHarnessJSON(t, h, http.MethodPut, upstreamsPath+"/"+up1.ID, map[string]any{"alias": alias})
+		assertG05Fields(t, status, raw, nil, "alias")
+	}
+	status, raw = doHarnessJSON(t, h, http.MethodPut, upstreamsPath+"/"+up1.ID, map[string]any{"timeoutMs": 0})
+	assertG05Fields(t, status, raw, nil, "timeoutMs")
+
+	var changed gateway.Upstream
+	h.API(http.MethodPut, upstreamsPath+"/"+up1.ID, map[string]any{"enabled": false}, http.StatusOK, &changed)
+	if changed.Enabled || changed.HealthCheckPath != "/readyz" || changed.Description != "已更新说明" || changed.Alias != "orders-svc" {
+		t.Fatalf("toggle replaced omitted fields: %+v", changed)
+	}
+	changed = gateway.Upstream{}
+	h.API(http.MethodPut, upstreamsPath+"/"+up1.ID, map[string]any{"enabled": true, "healthCheckPath": "", "description": ""}, http.StatusOK, &changed)
+	if !changed.Enabled || changed.HealthCheckPath != "" || changed.Description != "" || changed.Name != "订单服务-新名称" {
+		t.Fatalf("explicit clear: %+v", changed)
 	}
 
-	// Bind a gateway rule to orders-svc, then verify alias rename returns 409 Conflict.
 	status, raw = doHarnessJSON(t, h, http.MethodPost, rulesPath, map[string]any{
 		"name":      "引用订单上游规则",
 		"service":   "orders-svc",
@@ -747,30 +754,10 @@ func TestGatewayUpstreamsManageG05AndCompatPG16(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("create rule bound to upstream HTTP %d: %s", status, string(raw))
 	}
-	status, _ = doHarnessJSON(t, h, http.MethodPut, upstreamsPath+"/"+up1.ID, map[string]any{
-		"alias": "orders-svc-renamed",
-	})
-	if status != http.StatusConflict {
-		t.Fatalf("PUT rename in-use upstream alias HTTP %d, want 409", status)
-	}
-
-	// 6. Direct Store API compatibility: errors.Is(err, ErrUpstreamInvalid) && httpx.AsFieldErrors(err).
-	tx, err := db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	_, storeErr := gateway.WithTx(tx).CreateUpstream(t.Context(), h.EnvID, "admin", gateway.UpstreamInput{
-		Alias:     "bad slug!",
-		BaseURL:   "http://insecure.invalid",
-		TimeoutMs: 10,
-	})
-	if !errors.Is(storeErr, gateway.ErrUpstreamInvalid) {
-		t.Fatalf("Store.CreateUpstream error must match ErrUpstreamInvalid, got %v", storeErr)
-	}
-	fe, ok := httpx.AsFieldErrors(storeErr)
-	if !ok || len(fe.List()) < 3 {
-		t.Fatalf("Store.CreateUpstream error must unwrap to >=3 FieldErrors, got ok=%v err=%v", ok, storeErr)
+	h.API(http.MethodDelete, upstreamsPath+"/"+up1.ID, nil, http.StatusConflict, nil)
+	h.API(http.MethodDelete, upstreamsPath+"/"+up2.ID, nil, http.StatusOK, nil)
+	if countUpstreams() != 1 {
+		t.Fatal("expected only the referenced upstream to remain")
 	}
 }
 
@@ -866,7 +853,7 @@ func TestGatewayManagePermissionsAndEnvIsolationPG16(t *testing.T) {
 	}
 	h.API(http.MethodGet, upstreamsB, nil, http.StatusOK, &listUpstreamsB)
 	for _, it := range listUpstreamsB.Items {
-		if it.ID == seededUpstream.ID || (it.Source == "database" && it.Alias == "main-svc") {
+		if it.ID == seededUpstream.ID || (it.Source == "environment" && it.Alias == "main-svc") {
 			t.Fatalf("envB leaked envA upstream: %+v", it)
 		}
 	}

@@ -1670,6 +1670,11 @@ export interface GatewayRuleList {
   total: number;
 }
 
+export interface GatewayUpstreamList {
+  items?: Upstream[];
+  total: number;
+}
+
 export interface GlobalParamImportRequest {
   items: GlobalParamInput[];
 }
@@ -4315,17 +4320,16 @@ export interface UpsertCertificateRequest {
 export interface Upstream {
   alias: string;
   baseUrl: string;
-  createdAt: string;
+  createdAt?: string;
   createdBy?: string;
   description?: string;
   enabled: boolean;
   healthCheckPath?: string;
   id: string;
   name: string;
-  projectId?: string;
-  source?: string;
+  source: "environment" | "integration";
   timeoutMs: number;
-  updatedAt: string;
+  updatedAt?: string;
   updatedBy?: string;
 }
 
@@ -4340,7 +4344,6 @@ export interface UpstreamInput {
 }
 
 export interface UpstreamUpdateInput {
-  alias?: string;
   baseUrl?: string;
   description?: string;
   enabled?: boolean;

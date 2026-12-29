@@ -120,7 +120,7 @@ func dispatchHeader(h http.Header, name, value string) error {
 // The default router is followed at call time, pinned routers use their ID.
 const routerSelector = "rule_kind='router' AND enabled AND (($1='default' AND is_default) OR ($1<>'default' AND id=$1))"
 
-func resolveTargetURL(ctx context.Context, db database, defaults map[string]*url.URL, rule UnifiedRuleView, headers http.Header) (*url.URL, time.Duration, error) {
+func resolveTargetURL(ctx context.Context, db *sql.Tx, env string, rule UnifiedRuleView, headers http.Header) (*url.URL, time.Duration, error) {
 	for _, token := range rulePathToken.FindAllString(rule.Path, -1) {
 		name := token[1 : len(token)-1]
 		value := headers.Get(name)
@@ -132,7 +132,7 @@ func resolveTargetURL(ctx context.Context, db database, defaults map[string]*url
 	if !validFixedPath(rule.Path) {
 		return nil, 0, dispatchError{400, "路径格式无效"}
 	}
-	origins, err := resolveUpstreams(ctx, db, defaults, rule.Service)
+	origins, err := resolveUpstreams(ctx, db, env, rule.Service)
 	if err != nil {
 		return nil, 0, err
 	}
