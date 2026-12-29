@@ -1,13 +1,11 @@
 package gateway_test
 
 import (
-	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -44,9 +42,6 @@ func newGatewayFixture(t *testing.T) *gatewayFixture {
 	testkit.AddAdmin(t, f.db, "admin")
 	svc := gateway.NativeService{
 		DB: f.db, Client: &http.Client{Transport: f},
-		DefaultUpstreams: func(context.Context, string) map[string]*url.URL {
-			return map[string]*url.URL{"demo68": {Scheme: "https", Host: "fixture.invalid"}}
-		},
 		ProjectAuth: func(http.ResponseWriter, *http.Request, perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "admin", IsAdmin: true}, true
 		},

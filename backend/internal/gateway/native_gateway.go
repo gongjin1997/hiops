@@ -55,12 +55,11 @@ func gatewayDBError(w http.ResponseWriter, e error) {
 // NativeService owns the unified /api/v1 gateway APIs (rules, routers, upstreams,
 // external API authorization, rate limiting, proxying, and call logs).
 type NativeService struct {
-	DB               *sql.DB
-	Routes           *httpx.RouteRegistry
-	DefaultUpstreams func(ctx context.Context, envID string) map[string]*url.URL
-	TLSConfig        *tls.Config
-	Client           *http.Client
-	ProjectAuth      httpx.ProjectAuth
+	DB          *sql.DB
+	Routes      *httpx.RouteRegistry
+	TLSConfig   *tls.Config
+	Client      *http.Client
+	ProjectAuth httpx.ProjectAuth
 }
 
 func validGatewayLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
