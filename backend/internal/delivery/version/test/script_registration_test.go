@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,6 +19,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -868,13 +871,17 @@ func TestPlanSourceVersionLocksPostgres(t *testing.T) {
 	}
 	refs.Add("platform", "v0")
 	refs.Add("platform", "v2")
-	if batch.CheckSources(ctx, "sample", refs) == nil {
-		t.Error("conflicting version numbers were accepted")
+	check := func(product string, labels version.Labels, status int) {
+		t.Helper()
+		err := batch.CheckSources(ctx, product, labels)
+		var re *httpx.ReleaseError
+		if !errors.As(err, &re) || re.Status != status {
+			t.Errorf("product=%s labels=%v want %d, got %+v", product, labels, status, re)
+		}
 	}
-	if batch.CheckSources(ctx, "sample", version.Labels{"busy": "v3"}) == nil {
-		t.Error("unfinished version accepted")
-	}
-	if batch.CheckSources(ctx, "wrong-product", version.Labels{"local": "v1"}) == nil {
-		t.Error("cross-product source accepted")
-	}
+	check("sample", refs, http.StatusConflict)
+	check("sample", version.Labels{"": "v2", "local": "v1"}, http.StatusConflict)
+	check("sample", version.Labels{"local": ""}, http.StatusConflict)
+	check("sample", version.Labels{"busy": "v3"}, http.StatusNotFound)
+	check("wrong-product", version.Labels{"local": "v1"}, http.StatusNotFound)
 }

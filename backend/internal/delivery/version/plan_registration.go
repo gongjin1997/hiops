@@ -138,10 +138,16 @@ func (v Labels) Add(id, label string) {
 func (v Labels) Match(ctx context.Context, tx *sql.Tx, product string, lock bool) (map[string]bool, error) {
 	var ids, labels pq.StringArray
 	for id, label := range v {
-		if id != "" && label != "" {
-			ids = append(ids, id)
-			labels = append(labels, label)
+		if id == "" || label == "" {
+			// A precheck still reports valid targets. A locked plan cannot
+			// proceed with an incomplete or contradictory source identity.
+			if lock {
+				return nil, errRegistrationConflict
+			}
+			continue
 		}
+		ids = append(ids, id)
+		labels = append(labels, label)
 	}
 	if len(ids) == 0 {
 		return nil, nil
