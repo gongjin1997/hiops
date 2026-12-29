@@ -780,7 +780,14 @@ func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live [
 	if len(services) == 0 {
 		return known, nil
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT i.service_name, i.target_key
+	err := store.EachRow(ctx, s.DB, func(rows *sql.Rows) error {
+		var key instanceKey
+		if err := rows.Scan(&key.service, &key.target); err != nil {
+			return err
+		}
+		known[key] = true
+		return nil
+	}, `SELECT DISTINCT i.service_name, i.target_key
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  WHERE i.environment_id=$1 AND p.product=$2
    AND (i.service_name,i.target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
@@ -789,18 +796,7 @@ func (s *Service) deployedRollbackTargets(ctx context.Context, p Project, live [
    AND i.execution_status IN ('succeeded','succeeded_with_warnings')
    AND i.to_version_id=$5 AND i.to_version=$6`,
 		p.EnvID, p.Product, services, targets, p.TargetVersionID, p.TargetVersion)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var key instanceKey
-		if err := rows.Scan(&key.service, &key.target); err != nil {
-			return nil, err
-		}
-		known[key] = true
-	}
-	return known, rows.Err()
+	return known, err
 }
 
 // SummarizePlanNotices extracts UI-visible plan warnings, reinstall targets, and databases skipped during rollback (B12/B13).

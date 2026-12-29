@@ -16,6 +16,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -287,28 +288,24 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 	for i, it := range items {
 		services[i], targets[i] = it.ServiceName, it.TargetKey
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version
- FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
- AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
- ORDER BY service_name,target_key FOR SHARE`, p.EnvID, p.Product, services, targets)
-	if err != nil {
-		return planWriteError()
-	}
-	defer rows.Close()
 	type source struct {
 		kind              string
 		current, previous planVersionRef
 	}
 	locked := make(map[instanceKey]source, len(items))
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var k instanceKey
 		var v source
 		if err := rows.Scan(&k.service, &k.target, &v.kind, &v.current.id, &v.current.label, &v.previous.id, &v.previous.label); err != nil {
-			return planWriteError()
+			return err
 		}
 		locked[k] = v
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT service_name,target_key,target_kind,version_id,version,previous_version_id,previous_version
+ FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2
+ AND (service_name,target_key) IN (SELECT * FROM unnest($3::text[], $4::text[]))
+ ORDER BY service_name,target_key FOR SHARE`, p.EnvID, p.Product, services, targets)
+	if err != nil {
 		return planWriteError()
 	}
 	sources := version.Labels{}

@@ -3,6 +3,7 @@ package workflow
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
+	"hiops/internal/store"
 )
 
 const (
@@ -65,7 +67,27 @@ func firstArtifact(sv version.ServiceSpec) string {
 // Import order, version strings and upgradeFrom (allowed paths) cannot prove
 // which versions ran. A rollback itself is not a new forward migration.
 func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEntry) (map[string]map[planVersionRef]bool, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT i.to_version_id,coalesce(src.id,''),i.from_version,i.action
+	prev := map[string]map[planVersionRef]bool{}
+	err := store.EachRow(ctx, s.DB, func(rows *sql.Rows) error {
+		var id, action string
+		var from planVersionRef
+		if err := rows.Scan(&id, &from.id, &from.label, &action); err != nil {
+			return err
+		}
+		if action == ActionRollback {
+			// The ledger copies the old current version on any change, including
+			// a rollback. That version has just been undone, not installed.
+			if live.PreviousVersion == from.label {
+				return errors.New("台账中的上一版本已被回退，不能作为回退目标")
+			}
+			return nil
+		}
+		if prev[id] == nil {
+			prev[id] = map[planVersionRef]bool{}
+		}
+		prev[id][from] = true
+		return nil
+	}, `SELECT DISTINCT i.to_version_id,coalesce(src.id,''),i.from_version,i.action
  FROM delivery_v2_plan_items i JOIN delivery_v2_projects p ON p.id=i.project_id AND p.environment_id=i.environment_id
  LEFT JOIN delivery_product_versions src ON src.product=p.product AND src.version=i.from_version AND src.status='ready'
  JOIN delivery_product_versions v ON v.id=i.to_version_id AND v.product=p.product AND v.version=i.to_version
@@ -75,31 +97,7 @@ func (s *Service) rollbackHistory(ctx context.Context, live site.LiveInventoryEn
  AND ((i.action IN ('install','upgrade','scale_out') AND i.from_version<>'' AND i.from_version<>i.to_version)
  OR (i.action='rollback' AND $5<>'' AND i.execution_id=$5))`,
 		live.EnvID, live.Product, live.ServiceName, live.TargetKey, live.LastExecutionID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	prev := map[string]map[planVersionRef]bool{}
-	for rows.Next() {
-		var id, action string
-		var from planVersionRef
-		if err := rows.Scan(&id, &from.id, &from.label, &action); err != nil {
-			return nil, err
-		}
-		if action == ActionRollback {
-			// The ledger copies the old current version on any change, including
-			// a rollback. That version has just been undone, not installed.
-			if live.PreviousVersion == from.label {
-				return nil, errors.New("台账中的上一版本已被回退，不能作为回退目标")
-			}
-			continue
-		}
-		if prev[id] == nil {
-			prev[id] = map[planVersionRef]bool{}
-		}
-		prev[id][from] = true
-	}
-	return prev, rows.Err()
+	return prev, err
 }
 
 type databaseVersion struct {
