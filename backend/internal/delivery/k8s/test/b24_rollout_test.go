@@ -78,11 +78,12 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	if !ok {
 		t.Fatal("missing containerDeploy")
 	}
-	first, err := executor.Dispatch(ctx, execution.DispatchRequest{RunID: "previous", EnvID: h.EnvID, StepInput: rolloutInput(t, h, manifestV1)})
+	first, q, err := dispatchRollout(t, executor, h.EnvID, "previous", rolloutInput(t, h, manifestV1))
 	if err != nil || first.Done {
 		t.Fatalf("first dispatch: done=%v err=%v", first.Done, err)
 	}
-	ready, err := executor.Query(ctx, execution.QueryRequest{EnvID: h.EnvID, RunID: "previous", Receipt: first.Receipt})
+	checkOtherRollout(t, executor, q)
+	ready, err := executor.Query(ctx, q)
 	if err != nil || ready.Status != execution.StatusSucceeded {
 		t.Fatalf("first rollout: %s err=%v", ready.Status, err)
 	}
@@ -203,26 +204,42 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 func TestB24P520GuardPendingRollout(t *testing.T) {
 	now := time.Now()
 	receipt := json.RawMessage(`{"envId":"env","serviceName":"svc","runId":"run","managedByWorkflow":true,
+        "targetId":"t","attemptNo":1,"revisionId":"rv","renderDigest":"digest","appliedResources":["Deployment/svc"],
         "deadlineUnixMilli":1,"workloads":[{"kind":"Deployment","name":"svc","namespace":"ns"}],
         "renderedDocs":[{"kind":"Deployment","metadata":{"name":"svc","namespace":"ns"}}]}`)
 	makeRun := func() execution.Run {
 		target := execution.Target{
-			Status: execution.StatusUnconfirmed, TargetKind: execution.TargetContainer, ServiceName: "svc",
+			ID: "t", TargetKey: "container:svc", Status: execution.StatusUnconfirmed, TargetKind: execution.TargetContainer, ServiceName: "svc",
 			ExternalRef: "k8s:env:svc:digest", Receipt: receipt, AttemptCount: 1,
 			Attempts: []execution.Attempt{{AttemptNo: 1, ExternalRef: "k8s:env:svc:digest", Status: execution.StatusRunning}},
 		}
-		step := execution.Step{ExecutorType: "containerDeploy", Status: execution.StatusUnconfirmed, Targets: []execution.Target{target}}
+		step := execution.Step{ExecutorType: "containerDeploy", Status: execution.StatusUnconfirmed, Targets: []execution.Target{target},
+			Input: json.RawMessage(`{"serviceName":"svc","manifestRevisionId":"rv","managedByWorkflow":true}`)}
 		return execution.Run{ID: "run", EnvID: "env", Status: execution.StatusUnconfirmed, Steps: []execution.Step{step}}
 	}
 	if !k8s.HasPendingRollout(makeRun()) {
 		t.Fatal("expired receipt still needs a terminal Query")
 	}
-	legacy := makeRun()
-	legacy.Steps[0].Targets[0].Attempts[0].Status = execution.StatusUnconfirmed
-	if !k8s.HasPendingRollout(legacy) {
+	waiting := makeRun()
+	waiting.Steps[0].Targets[0].Attempts[0].Status = execution.StatusUnconfirmed
+	if !k8s.HasPendingRollout(waiting) {
 		t.Fatal("open attempt with intact rollout receipt must survive a kernel restart")
 	}
 	for name, change := range map[string]func(*execution.Run){
+		"another target": func(r *execution.Run) { r.Steps[0].Targets[0].ID = "old" },
+		"old receipt": func(r *execution.Run) {
+			target := &r.Steps[0].Targets[0]
+			target.AttemptCount++
+			target.Attempts[0].AttemptNo++
+		},
+		"other revision": func(r *execution.Run) {
+			r.Steps[0].Input = json.RawMessage(`{"serviceName":"svc","manifestRevisionId":"other","managedByWorkflow":true}`)
+		},
+		"other reference": func(r *execution.Run) {
+			target := &r.Steps[0].Targets[0]
+			target.ExternalRef = "old"
+			target.Attempts[0].ExternalRef = "old"
+		},
 		"terminal attempt": func(r *execution.Run) { r.Steps[0].Targets[0].Attempts[0].Status = execution.StatusFailed },
 		"different job":    func(r *execution.Run) { r.Steps[0].Targets[0].Attempts[0].ExternalRef = "other" },
 		"not a workload":   func(r *execution.Run) { r.Steps[0].Targets[0].TargetKind = execution.TargetHost },
@@ -258,7 +275,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			h := newRolloutHarness(t, fake.srv.URL)
 			svc := h.Server.Execution
 			cfg, _, _ := strings.Cut(manifestV1, "---")
-			patches := func() int { fake.mu.Lock(); defer fake.mu.Unlock(); return fake.patchHits }
+			patches := fake.patches
 			managed := kind == execution.KindDeliveryPlan
 			var in map[string]any
 			if err := json.Unmarshal(rolloutInput(t, h, cfg), &in); err != nil {
@@ -326,25 +343,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			reg.MustRegister(executor)
 			wf := h.Server.Workflows
 			svc = execution.NewService(execution.Options{DB: h.DB, Registry: reg, OnTargetsTerminal: wf.ApplyTargetResultsTx, OnRunTerminal: wf.ApplyRunTerminalTx})
-			for _, field := range []string{"environment", "run", "service", "reference", "revision"} {
-				q := execution.QueryRequest{EnvID: h.EnvID, RunID: run.ID, StepInput: input, ExternalRef: tgt.ExternalRef, TargetKind: tgt.TargetKind, TargetKey: tgt.TargetKey, Receipt: tgt.Receipt}
-				switch field {
-				case "environment":
-					q.EnvID = "other"
-				case "run":
-					q.RunID = "other"
-				case "service":
-					q.TargetKey = "container:other"
-				case "reference":
-					q.ExternalRef = "other"
-				case "revision":
-					q.StepInput = json.RawMessage(`{"serviceName":"web-a","manifestRevisionId":"other"}`)
-				}
-				res, err := executor.Query(ctx, q)
-				if err != nil || res.Done || res.Status != execution.StatusUnconfirmed {
-					t.Fatalf("mismatched %s settled: %s err=%v", field, res.Status, err)
-				}
-			}
+			checkOtherRollout(t, executor, waiting.QueryRequest(&waiting.Steps[0], &tgt))
 			if _, found, err := k8s.LoadAppliedSnapshot(ctx, h.DB, h.EnvID, "web-a"); err != nil || found {
 				t.Fatalf("unexpected snapshot before recovery: %t %v", found, err)
 			}
@@ -365,5 +364,38 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 				t.Fatalf("status=%s attempts=%d patches=%d", after.Status, tgt.AttemptCount, patches()-before)
 			}
 		})
+	}
+}
+
+func dispatchRollout(t *testing.T, e execution.StepExecutor, env, id string, input json.RawMessage) (execution.DispatchResult, execution.QueryRequest, error) {
+	t.Helper()
+	targets, err := e.ExpandTargets(t.Context(), execution.ExpandRequest{EnvID: env, StepInput: input})
+	if err != nil || len(targets) != 1 {
+		t.Fatalf("rollout target: %v", err)
+	}
+	req := execution.DispatchRequest{EnvID: env, RunID: id, StepInput: input, TargetID: "t-" + id, TargetKind: targets[0].Kind, TargetKey: targets[0].Key, AttemptNo: 1}
+	res, err := e.Dispatch(t.Context(), req)
+	return res, execution.QueryRequest{EnvID: env, RunID: id, StepInput: input, TargetID: req.TargetID, TargetKind: req.TargetKind,
+		TargetKey: req.TargetKey, AttemptNo: 1, ExternalRef: res.ExternalRef, Receipt: res.Receipt}, err
+}
+
+func checkOtherRollout(t *testing.T, e execution.StepExecutor, req execution.QueryRequest) {
+	t.Helper()
+	for field, change := range map[string]func(*execution.QueryRequest){
+		"environment": func(q *execution.QueryRequest) { q.EnvID = "other" },
+		"run":         func(q *execution.QueryRequest) { q.RunID = "other" },
+		"target":      func(q *execution.QueryRequest) { q.TargetID = "other" },
+		"attempt":     func(q *execution.QueryRequest) { q.AttemptNo++ },
+		"service":     func(q *execution.QueryRequest) { q.TargetKey = "container:other" },
+		"reference":   func(q *execution.QueryRequest) { q.ExternalRef = "other" },
+		"revision": func(q *execution.QueryRequest) {
+			q.StepInput = json.RawMessage(`{"serviceName":"web-a","manifestRevisionId":"other"}`)
+		},
+	} {
+		q := req
+		change(&q)
+		if res, err := e.Query(t.Context(), q); err != nil || res.Done || res.Status != execution.StatusUnconfirmed {
+			t.Errorf("mismatched %s settled: %s err=%v", field, res.Status, err)
+		}
 	}
 }

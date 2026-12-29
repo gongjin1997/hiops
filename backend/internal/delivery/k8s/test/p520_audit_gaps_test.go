@@ -456,15 +456,11 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 		"manifestRevisionId":   revTamper.ID,
 		"expectedRenderDigest": strings.Repeat("0", 64),
 	})
-	fake.mu.Lock()
-	patchBefore := fake.patchHits
-	fake.mu.Unlock()
+	patchBefore := fake.patches()
 	if _, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "tamper-run", StepInput: tamperIn}); err == nil || !strings.Contains(err.Error(), "不一致") {
 		t.Fatalf("P5-20 #4c: expected Dispatch to reject mismatched expectedRenderDigest, got err=%v", err)
 	}
-	fake.mu.Lock()
-	patchAfter := fake.patchHits
-	fake.mu.Unlock()
+	patchAfter := fake.patches()
 	if patchAfter != patchBefore {
 		t.Fatalf("P5-20 #4c: Dispatch must not apply any K8s object on renderDigest mismatch (patches %d->%d)", patchBefore, patchAfter)
 	}
@@ -480,11 +476,11 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 		t.Fatalf("P5-20 #4e: initial install failure must preserve submitted ConfigMap for inspection/retry")
 	}
 	rejectDeploy.Store(false)
-	resRetry, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "first-retry", StepInput: inV1})
+	resRetry, q, err := dispatchRollout(t, exec, h.EnvID, "first-retry", inV1)
 	if err != nil || resRetry.Done {
 		t.Fatalf("P5-20 #4e: retry dispatch failed: done=%v err=%v", resRetry.Done, err)
 	}
-	resReady, err := exec.Query(ctx, execution.QueryRequest{EnvID: h.EnvID, RunID: "first-retry", Receipt: resRetry.Receipt})
+	resReady, err := exec.Query(ctx, q)
 	if err != nil || resReady.Status != execution.StatusSucceeded {
 		t.Fatalf("P5-20 #4e: retry rollout did not succeed: status=%s err=%v", resReady.Status, err)
 	}

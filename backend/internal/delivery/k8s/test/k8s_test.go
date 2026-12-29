@@ -46,6 +46,12 @@ func newFakeK8sServer(token string) *fakeK8sServer {
 
 func (f *fakeK8sServer) close() { f.srv.Close() }
 
+func (f *fakeK8sServer) patches() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.patchHits
+}
+
 func (f *fakeK8sServer) setStall(v bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

@@ -158,8 +158,28 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	if res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "old", StepInput: previous}); err != nil || res.Status != execution.StatusSucceeded {
 		t.Fatalf("seed previous snapshot: %v", err)
 	}
-	canceled := finish(start(), true)
+	active, err := svc.GetRun(ctx, h.EnvID, start().ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := &active.Steps[0]
+	stale := execution.CancelRequest(active.QueryRequest(st, &st.Targets[0]))
+	stale.RunID = "other"
+	if err := exec.Cancel(ctx, stale); err != nil {
+		t.Fatal(err)
+	}
 	cm, _ := fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
+	if cm["data"].(map[string]any)["ver"] != "v1" {
+		t.Error("unrelated cancellation rolled back the current service")
+	}
+	canceled := finish(active, true)
+	// 旧消息与最初的运行、尝试和目标均一致，但该目标已经完成。
+	stale.RunID = active.ID
+	patches := fake.patches()
+	if err := exec.Cancel(ctx, stale); err != nil || fake.patches() != patches {
+		t.Fatalf("repeated cancellation applied another rollback: %v", err)
+	}
+	cm, _ = fake.currentObject("ConfigMap", "b24-ns", "web-a-cfg")
 	var restored k8s.ApplyResult
 	if canceled.Status != execution.StatusCancelled || json.Unmarshal(canceled.Output, &restored) != nil || !restored.RolledBack || cm["data"].(map[string]any)["ver"] != "old" {
 		t.Fatal("stop did not settle as cancelled with the previous ConfigMap")
@@ -189,14 +209,14 @@ func TestB24P520FailureSnapshotAndCancelPostgres(t *testing.T) {
 	}
 	// Reject snapshot persistence after readiness. It cannot be reported as success.
 	fake.setStall(false)
-	res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "no-write", StepInput: input})
+	res, q, err := dispatchRollout(t, exec, h.EnvID, "no-write", input)
 	if err != nil || res.Done {
 		t.Fatalf("dispatch: %v", err)
 	}
 	if _, err := h.DB.Exec(`ALTER TABLE delivery_k8s_applied_snapshots ADD CONSTRAINT test_write_error CHECK (false)`); err != nil {
 		t.Fatal(err)
 	}
-	ready, err := exec.Query(ctx, execution.QueryRequest{EnvID: h.EnvID, RunID: "no-write", Receipt: res.Receipt})
+	ready, err := exec.Query(ctx, q)
 	if err == nil || !strings.Contains(err.Error(), "test_write_error") || ready.Status == execution.StatusSucceeded {
 		t.Errorf("snapshot write failure ignored: %s err=%v", ready.Status, err)
 	}
@@ -234,14 +254,14 @@ func TestContainerAppliedInventoryPostgres(t *testing.T) {
 	async := input(strings.Replace(manifestV1, "ver: v1", "ver: v3", 1), "v3", false)
 	run := func(t *testing.T, id string, in json.RawMessage, isAsync bool) (string, error) {
 		t.Helper()
-		dispatch, err := executor.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: id, StepInput: in})
+		dispatch, q, err := dispatchRollout(t, executor, h.EnvID, id, in)
 		if !isAsync {
 			return dispatch.Status, err
 		}
 		if err != nil || dispatch.Done {
 			t.Fatalf("dispatch status=%s err=%v", dispatch.Status, err)
 		}
-		result, err := executor.Query(ctx, execution.QueryRequest{EnvID: h.EnvID, RunID: id, Receipt: dispatch.Receipt, StepInput: in})
+		result, err := executor.Query(ctx, q)
 		return result.Status, err
 	}
 	read := func(t *testing.T, snapshot, ledger, version string) {
