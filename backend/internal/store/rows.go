@@ -21,6 +21,21 @@ type Queryer interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
+// RequireOne 检查单行写入的执行结果。调用者已确认目标，应写入一条；少写时必须回滚整个事务。
+func RequireOne(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return errors.New("数据库未按预期写入一条记录")
+	}
+	return nil
+}
+
 // EachRow 逐行读取，查询、扫描或迭代失败都返回错误。失败时调用方应丢弃已收集的内容。
 func EachRow(ctx context.Context, q Queryer, read func(*sql.Rows) error, query string, args ...any) error {
 	rows, err := q.QueryContext(ctx, query, args...)

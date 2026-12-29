@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // move 把主机改成 status，返回有没有变。已退役改成别的状态就是恢复，节点和主机一起退役、一起恢复。
@@ -22,7 +23,7 @@ func (e *editor) move(v HostAssetView, status, reason string) (bool, error) {
 	v.LifecycleStatus, v.RetiredAt, v.RetireReason = status, nil, ""
 	switch {
 	case status == Retired:
-		if err := e.idle(v); err != nil {
+		if err := e.retireNode(v); err != nil {
 			return false, err
 		}
 		now := time.Now()
@@ -38,21 +39,16 @@ func (e *editor) move(v HostAssetView, status, reason string) (bool, error) {
 	if err := e.save(v); err != nil {
 		return false, err
 	}
-	var err error
-	switch {
-	case status == Retired:
-		err = retireNode(e.ctx, e.tx, e.scope.Env, v.ID)
-	case from == Retired:
-		err = reviveNode(e.ctx, e.tx, e.scope.Env, v)
-	}
-	if err != nil {
-		return false, err
+	if from == Retired {
+		if err := reviveNode(e.ctx, e.tx, e.scope.Env, v); err != nil {
+			return false, err
+		}
 	}
 	return true, e.audit(action, v, map[string]any{"name": v.HostName, "reason": reason, "from": from, "to": status})
 }
 
-// idle 检查主机现在能退役或删除。
-func (e *editor) idle(v HostAssetView) error {
+// retireNode 在主机退役或删除前锁定关联节点，检查使用登记和在途任务。
+func (e *editor) retireNode(v HostAssetView) error {
 	if v.ActiveUse != nil {
 		return httpx.ReleaseConflict("还有没归还的使用登记")
 	}
@@ -67,10 +63,14 @@ func (e *editor) idle(v HostAssetView) error {
 		return err
 	}
 	kind, err := hostref.PendingWork(e.ctx, e.tx, e.scope.Env, node)
-	if err == nil && kind != "" {
+	if err != nil {
+		return err
+	}
+	if kind != "" {
 		return httpx.ReleaseConflict("还有没跑完的" + kind)
 	}
-	return err
+	return store.RequireOne(e.tx.ExecContext(e.ctx, `UPDATE node_agents SET retired_at=now()
+ WHERE environment_id=$1 AND host_asset_id=$2 AND id=$3 AND retired_at IS NULL`, e.scope.Env, v.ID, node))
 }
 
 func (a API) lifecycle(w http.ResponseWriter, r *http.Request) {
@@ -98,13 +98,10 @@ func (a API) remove(w http.ResponseWriter, r *http.Request) {
 	var result HostBatchResult
 	if a.edit(w, r, &in, func(fields *httpx.FieldErrors) { in.check(fields, "删除") }, func(e *editor) (err error) {
 		result, err = e.each(in.Hosts, "都没有删除", func(host HostAssetView) (bool, error) {
-			if err := e.idle(host); err != nil {
+			if err := e.retireNode(host); err != nil {
 				return false, err
 			}
-			if err := retireNode(e.ctx, e.tx, e.scope.Env, host.ID); err != nil {
-				return false, err
-			}
-			if _, err := e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET deleted_at=now() WHERE id=$1`, host.ID); err != nil {
+			if err := store.RequireOne(e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET deleted_at=now() WHERE id=$1`, host.ID)); err != nil {
 				return false, err
 			}
 			return true, e.audit("cmdb.host.delete", host, map[string]any{"name": host.HostName, "address": host.Address})

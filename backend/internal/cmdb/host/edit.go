@@ -105,12 +105,11 @@ func (e *editor) save(v HostAssetView) error {
 	if err != nil {
 		return err
 	}
-	_, err = e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET name=$2,address=$3,lifecycle=$4,retired_at=$5,retire_reason=$6,
+	return store.RequireOne(e.tx.ExecContext(e.ctx, `UPDATE cmdb_hosts SET name=$2,address=$3,lifecycle=$4,retired_at=$5,retire_reason=$6,
  region_id=nullif($7,''),zone_id=nullif($8,''),location_manual=$9,topology_node_id=nullif($10,''),topology_manual=$11,
  description=$12,labels=$13,revision=revision+1,updated_at=now() WHERE id=$1`,
 		v.ID, v.HostName, v.Address, v.LifecycleStatus, v.RetiredAt, v.RetireReason,
-		v.RegionID, v.SecurityZoneID, v.LocationManual, v.TopologyNodeID, v.TopologyManual, v.Description, labels)
-	return err
+		v.RegionID, v.SecurityZoneID, v.LocationManual, v.TopologyNodeID, v.TopologyManual, v.Description, labels))
 }
 
 // put 把改动写到主机上，还没有保存。区域和安全域要对得上：只写了安全域时区域跟着走，换了区域时

@@ -1,6 +1,7 @@
 package host_test
 
 import (
+	"fmt"
 	"net/http"
 	"testing"
 
@@ -372,5 +373,52 @@ func TestHostNodePostgres(t *testing.T) {
 	}
 	if again := s.add("a", "192.0.2.1"); again.ID == a.ID || again.NodeID != "" {
 		t.Fatalf("重新登记 %+v", again)
+	}
+}
+
+func TestHostWriteAtomicPostgres(t *testing.T) {
+	s := newSetup(t)
+	for i, test := range []struct{ action, table string }{
+		{"edit", "cmdb_hosts"}, {"retire", "cmdb_hosts"}, {"delete", "cmdb_hosts"},
+		{"retire", "node_agents"}, {"delete", "node_agents"}, {"restore", "node_agents"},
+	} {
+		t.Run(test.action+"/"+test.table, func(t *testing.T) {
+			name, addr := fmt.Sprintf("orders-%d", i), fmt.Sprintf("192.0.2.%d", 10+i)
+			node, _ := assettest.Node(t, s.ClusterHarness, name, addr)
+			before := s.add(name, addr)
+			if before.NodeID != node {
+				t.Fatal("node not linked")
+			}
+			if test.action == "restore" {
+				s.batch("lifecycle", map[string]any{"hosts": s.targets(before.ID), "status": "retired"})
+				before = s.get(before.ID)
+			}
+			count := assettest.Audits(t, s.ClusterHarness, "cmdb.host.%")
+			method, path, body := http.MethodPost, "/batch-lifecycle", map[string]any{"hosts": s.targets(before.ID)}
+			switch test.action {
+			case "edit":
+				method, path, body = http.MethodPut, "/"+before.ID, map[string]any{"description": "changed", "revision": before.Revision}
+			case "delete":
+				path = "/batch-delete"
+			case "restore":
+				body["status"] = "active"
+			case "retire":
+				body["status"] = "retired"
+			}
+			db := s.EnvDB()
+			if test.table == "node_agents" {
+				db = s.DB
+			}
+			resume := assettest.SkipWrite(t, db, "UPDATE", test.table)
+			status, _ := assettest.JSON(t, s.ClusterHarness, method, s.env+"/hosts"+path, body)
+			resume()
+			if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.host.%") != count {
+				t.Fatalf("incomplete %s on %s: HTTP %d or success audit", test.action, test.table, status)
+			}
+			if got := s.get(before.ID); got.Revision != before.Revision || got.LifecycleStatus != before.LifecycleStatus ||
+				got.Description != before.Description || got.NodeID != node || s.nodeRetired(node) != (test.action == "restore") {
+				t.Fatalf("partial host or node change after %s", test.action)
+			}
+		})
 	}
 }

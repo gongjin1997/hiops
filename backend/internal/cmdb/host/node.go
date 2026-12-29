@@ -14,6 +14,7 @@ import (
 
 	"hiops/internal/agentproto"
 	"hiops/internal/cmdb/region"
+	"hiops/internal/store"
 )
 
 const linkAgents = `UPDATE node_agents n SET host_asset_id=h.id FROM cmdb_hosts h
@@ -32,23 +33,16 @@ func Link(ctx context.Context, tx *sql.Tx, env, node string, hosts ...string) er
 	return err
 }
 
-// retireNode 让主机的节点跟着退役，发布、执行和接入马上认。
-func retireNode(ctx context.Context, tx *sql.Tx, env, host string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE node_agents SET retired_at=now() WHERE environment_id=$1 AND host_asset_id=$2 AND retired_at IS NULL`, env, host)
-	return err
-}
-
-// reviveNode 恢复主机最后退役的那个节点。它的名称可能让给过新机器（见接入时的 releaseRetiredNames），
-// 现在没人用就还给它。
+// reviveNode 恢复主机锁定时读到的节点。没有已接入的节点时，再按名称、地址匹配。
 func reviveNode(ctx context.Context, tx *sql.Tx, env string, host HostAssetView) error {
-	_, err := tx.ExecContext(ctx, `UPDATE node_agents SET retired_at=NULL,name=CASE WHEN x.free THEN $3 ELSE name END,address=CASE WHEN x.free THEN $4 ELSE address END
- FROM (SELECT NOT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND name=$3) AS free) x
- WHERE id=(SELECT id FROM node_agents WHERE environment_id=$1 AND host_asset_id=$2 AND retired_at IS NOT NULL ORDER BY retired_at DESC,id LIMIT 1)`,
-		env, host.ID, host.HostName, host.Address)
-	if err != nil {
-		return err
+	if host.NodeID == "" {
+		return Link(ctx, tx, env, "", host.ID)
 	}
-	return Link(ctx, tx, env, "", host.ID)
+	return store.RequireOne(tx.ExecContext(ctx, `UPDATE node_agents SET retired_at=NULL,
+ name=CASE WHEN x.free THEN $3 ELSE name END,address=CASE WHEN x.free THEN $4 ELSE address END
+ FROM (SELECT NOT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND name=$3) AS free) x
+ WHERE environment_id=$1 AND host_asset_id=$2 AND id=$5 AND retired_at IS NOT NULL AND token_hash<>''`,
+		env, host.ID, host.HostName, host.Address, host.NodeID))
 }
 
 // ErrInvalidReport 是节点上报的内容不对。
@@ -89,20 +83,14 @@ func Report(ctx context.Context, tx *sql.Tx, env, node string, in agentproto.Inv
 	}
 	if !same {
 		// 直接用计算摘要时的 JSON 读取数组。未上报的列表存为空数组。
-		result, err := tx.ExecContext(ctx, `INSERT INTO node_reports(node_id,observed_at,digest,os,arch,cpu_count,memory_bytes,disk_bytes,disks,interfaces,processes,managed_files)
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO node_reports(node_id,observed_at,digest,os,arch,cpu_count,memory_bytes,disk_bytes,disks,interfaces,processes,managed_files)
  SELECT $1,clock_timestamp(),$2,$3,$4,$5,$6,$7,coalesce(doc->'disks','[]'),coalesce(doc->'interfaces','[]'),
  coalesce(doc->'processes','[]'),coalesce(doc->'managedFiles','[]') FROM (SELECT $8::jsonb AS doc) snapshot
  ON CONFLICT (node_id) DO UPDATE SET observed_at=excluded.observed_at,digest=excluded.digest,
  os=excluded.os,arch=excluded.arch,cpu_count=excluded.cpu_count,memory_bytes=excluded.memory_bytes,disk_bytes=excluded.disk_bytes,
  disks=excluded.disks,interfaces=excluded.interfaces,processes=excluded.processes,managed_files=excluded.managed_files`,
-			node, digest, in.OS, in.Arch, in.CPUCount, in.MemoryBytes, in.DiskBytes, raw)
-		if err != nil {
+			node, digest, in.OS, in.Arch, in.CPUCount, in.MemoryBytes, in.DiskBytes, raw)); err != nil {
 			return err
-		}
-		if n, err := result.RowsAffected(); err != nil {
-			return err
-		} else if n != 1 {
-			return errors.New("节点采集结果未写入")
 		}
 	}
 	if host == "" {
