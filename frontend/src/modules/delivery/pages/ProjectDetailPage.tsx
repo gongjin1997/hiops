@@ -28,10 +28,7 @@ import L from '../planMessages.json'
 import { ProjectStepBody } from '../sections/ProjectStepBody'
 import {
   awaitingManualRemoval,
-  findStepNode,
-  flattenStepTree,
-  leafStepKeys,
-  neighborSteps,
+  projectSteps,
   planRows,
   projectAllows,
   projectPrechecks,
@@ -170,25 +167,23 @@ function ProjectWorkspace({
     },
   )
 
-  const treeNodes = useMemo(() => project?.stepTree ?? [], [project?.stepTree])
-  const leaves = useMemo(() => leafStepKeys(treeNodes), [treeNodes])
+  const tree = useMemo(
+    () =>
+      projectSteps(project?.stepTree ?? [], (k) =>
+        envHref(env, `delivery/projects/${enc(id)}/${enc(k)}`),
+      ),
+    [project?.stepTree, env, id],
+  )
   const [search] = useSearchParams()
   const requested = step === 'precheck' && search.has('precheckId')
   const version = requested ? search.get('versionId') : undefined
-  const activeKey = useMemo(() => {
-    if (step && findStepNode(treeNodes, step)) return step
-    if (requested && findStepNode(treeNodes, 'prepare')) return 'prepare'
-    if (project?.currentStep && findStepNode(treeNodes, project.currentStep))
-      return project.currentStep
-    return leaves[0] ?? 'scene_confirm'
-  }, [step, requested, treeNodes, project?.currentStep, leaves])
-
-  const activeNode = useMemo(() => findStepNode(treeNodes, activeKey), [treeNodes, activeKey])
-  const neighbors = useMemo(() => neighborSteps(treeNodes, activeKey), [treeNodes, activeKey])
-  const treeItems = useMemo(
-    () => flattenStepTree(treeNodes, (k) => envHref(env, `delivery/projects/${enc(id)}/${enc(k)}`)),
-    [treeNodes, env, id],
-  )
+  const activeNode =
+    tree.byKey.get(step ?? '') ??
+    (requested ? tree.byKey.get('prepare') : undefined) ??
+    tree.byKey.get(project?.currentStep ?? '') ??
+    tree.byKey.get(tree.leaves[0] ?? '')
+  const activeKey = activeNode?.key ?? 'scene_confirm'
+  const neighbors = tree.neighbors(activeKey)
   const checks = useMemo(() => (project ? projectPrechecks(project) : null), [project])
   // 服务目录已移除的提示行不是前置服务。多个目标只算同一服务一次。
   const rows = useMemo(
@@ -360,7 +355,7 @@ function ProjectWorkspace({
               ]}
             />
             <div className={s.scroll}>
-              <StepTree items={treeItems} active={activeKey} label={DT.stepsLabel} />
+              <StepTree items={tree.items} active={activeKey} label={DT.stepsLabel} />
             </div>
           </>
         }
@@ -450,6 +445,7 @@ function ProjectWorkspace({
               env={env}
               project={project}
               stepKey={activeKey}
+              precheckGate={tree.byKey.get('precheck') ?? tree.byKey.get('prepare')}
               requestedItem={activeKey === 'deploy_run' ? item : undefined}
               canWrite={canWrite}
               canExec={canExec}

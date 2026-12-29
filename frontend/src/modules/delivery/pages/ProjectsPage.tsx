@@ -19,10 +19,15 @@ import {
   useProjects,
   type DeliveryProject,
 } from '../api'
-import { inProgress, projectStageLabel, useScenarios } from '@/lib/overview/projects'
+import {
+  inProgress,
+  projectStageLabel,
+  projectStageProgress,
+  useScenarios,
+} from '@/lib/overview/projects'
 import summary from '@/lib/overview/summary.json'
 import { labelOf, statusOptions } from '@/lib/status'
-import { projectAllows, projectStageProgress } from '../util'
+import { projectAllows } from '../util'
 import {
   Button,
   type Column,
@@ -156,7 +161,7 @@ export function ProjectsPage() {
       title: L.cols.stage,
       width: 168,
       render: (_, r) => {
-        const prog = projectStageProgress(r.stageCount, r.status, r.currentStep, r.stepTree)
+        const prog = projectStageProgress(r)
         const steps = scenarios.data?.find((sc) => sc.code === r.scenario)?.steps
         return (
           <StageBar

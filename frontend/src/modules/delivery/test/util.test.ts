@@ -3,19 +3,17 @@ import { describe, expect, it } from 'vitest'
 import { ApiError, applyFormFieldErrors } from '@/lib/request/errors'
 import {
   findDownstreamServices,
-  flattenStepTree,
+  projectSteps,
   formatSpecQuantity,
-  leafStepKeys,
-  neighborSteps,
   specParts,
   planItemRemark,
-  projectStageProgress,
   tierOrder,
   verifyPassRate,
-  type RawStepNode,
 } from '../util'
+import type { StepNode } from '@/api/schema'
+import { projectStageProgress } from '@/lib/overview/projectStage'
 
-const SAMPLE_TREE: RawStepNode[] = [
+const SAMPLE_TREE: StepNode[] = [
   {
     key: 'scene_confirm',
     label: '场景确认',
@@ -73,56 +71,64 @@ const SAMPLE_TREE: RawStepNode[] = [
 
 describe('delivery/util', () => {
   it('flattens step tree with progress meta and computes leaf neighbors', () => {
-    const flat = flattenStepTree(SAMPLE_TREE, (k) => `/step/${k}`)
-    expect(flat.map((x) => [x.key, x.level, x.meta])).toEqual([
+    const tree = projectSteps(SAMPLE_TREE, (k) => `/step/${k}`)
+    expect(tree.items.map((x) => [x.key, x.level, x.meta])).toEqual([
       ['scene_confirm', 1, undefined],
       ['prepare', 1, '1 / 2'],
       ['version_scripts', 2, undefined],
       ['precheck', 2, undefined],
       ['accept', 1, undefined],
     ])
-    expect(leafStepKeys(SAMPLE_TREE)).toEqual([
-      'scene_confirm',
-      'version_scripts',
-      'precheck',
-      'accept',
-    ])
-    expect(neighborSteps(SAMPLE_TREE, 'precheck')).toEqual({
+    expect(tree.leaves).toEqual(['scene_confirm', 'version_scripts', 'precheck', 'accept'])
+    expect(tree.byKey.get('precheck')?.status).toBe('active')
+    expect(tree.neighbors('prepare')).toEqual({})
+    expect(tree.neighbors('absent')).toEqual({})
+    expect(tree.neighbors('precheck')).toEqual({
       prev: 'version_scripts',
       next: 'accept',
     })
-    expect(neighborSteps(SAMPLE_TREE, 'scene_confirm')).toEqual({
+    expect(tree.neighbors('scene_confirm')).toEqual({
       prev: undefined,
       next: 'version_scripts',
     })
   })
 
   it('computes stage progress and sorts tiers M1 < M2 < M3', () => {
-    expect(projectStageProgress(3, 'verify_failed', 'verify')).toEqual({
+    expect(
+      projectStageProgress({ stageCount: 3, status: 'verify_failed', currentStep: 'verify' }),
+    ).toEqual({
       total: 3,
       done: 1,
       failed: true,
       allOk: false,
     })
-    expect(projectStageProgress(4, 'stopped', 'deploy_run')).toEqual({
+    expect(
+      projectStageProgress({ stageCount: 4, status: 'stopped', currentStep: 'deploy_run' }),
+    ).toEqual({
       total: 4,
       done: 2,
       failed: false,
       allOk: false,
     })
-    expect(projectStageProgress(4, 'verify_failed', 'verify')).toEqual({
+    expect(
+      projectStageProgress({ stageCount: 4, status: 'verify_failed', currentStep: 'verify' }),
+    ).toEqual({
       total: 4,
       done: 2,
       failed: true,
       allOk: false,
     })
-    expect(projectStageProgress(4, 'accepted', 'accept')).toEqual({
+    expect(
+      projectStageProgress({ stageCount: 4, status: 'accepted', currentStep: 'accept' }),
+    ).toEqual({
       total: 4,
       done: 4,
       failed: false,
       allOk: true,
     })
-    expect(projectStageProgress(3, 'running', 'precheck', SAMPLE_TREE)).toEqual({
+    expect(
+      projectStageProgress({ stageCount: 3, status: 'running', currentStep: 'precheck' }),
+    ).toEqual({
       total: 3,
       done: 1,
       failed: false,

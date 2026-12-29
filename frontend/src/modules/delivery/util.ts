@@ -1,127 +1,57 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from '@/domain/StepTree/StepTree'
 import { msg } from '@/i18n'
-import { projectStageProgress as stageFromSummary } from '@/lib/overview/projectStage'
+import type { StepNode } from '@/api/schema'
 import { labelOf, statusOf, type Tone } from '@/lib/status'
 import type { AcceptanceReport, DeliveryProject, PlanItem } from './api'
 
-export interface RawStepNode {
-  key: string
-  label: string
-  stage: string
-  description: string
-  dataSource: string
-  actionHint: string
-  status: string
-  gateSatisfied: boolean
-  gateReason?: string
-  children?: RawStepNode[]
-}
-
-export function mapStepState(status: string): StepState {
-  switch (status) {
-    case 'done':
-      return 'done'
-    case 'skipped':
-      return 'available'
-    case 'active':
-      return 'running'
-    case 'failed':
-      return 'failed'
-    case 'blocked':
-      return 'todo'
-    default:
-      return 'todo'
+// 一次遍历同时得到导航项、步骤状态和可前后切换的叶子顺序。
+export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) {
+  const items: StepTreeItem[] = []
+  const byKey = new Map<string, StepNode>()
+  const leaves: string[] = []
+  const states: Record<string, StepState> = {
+    done: 'done',
+    skipped: 'available',
+    active: 'running',
+    failed: 'failed',
   }
-}
-
-/** 把后端返回的嵌套步骤树展平为 StepTree 渲染项（保持 1/2/3 级结构）。 */
-export function flattenStepTree(
-  nodes: RawStepNode[],
-  toFor: (key: string) => string,
-): StepTreeItem[] {
-  const out: StepTreeItem[] = []
-  const walk = (list: RawStepNode[], level: 1 | 2 | 3) => {
-    for (const n of list) {
-      const children = n.children ?? []
-      let meta: string | undefined
-      if (children.length > 0) {
-        const done = children.filter((c) => c.status === 'done' || c.status === 'skipped').length
-        meta = `${done} / ${children.length}`
-      }
-      if (n.status === 'skipped') meta = msg.status.execution.skipped
-      const state = mapStepState(n.status)
-      out.push({
-        key: n.key,
-        label: n.label,
+  function visit(list: StepNode[], level: 1 | 2 | 3) {
+    for (const node of list) {
+      const { key, label, status, gateReason, children = [] } = node
+      byKey.set(key, node)
+      const done = children.filter(
+        (child) => child.status === 'done' || child.status === 'skipped',
+      ).length
+      const meta =
+        status === 'skipped'
+          ? msg.status.execution.skipped
+          : children.length
+            ? `${done} / ${children.length}`
+            : undefined
+      items.push({
+        key,
+        label,
         level,
-        state,
+        state: states[status] ?? 'todo',
         meta,
-        to: toFor(n.key),
-        reason: n.gateReason || undefined,
+        to: toFor(key),
+        reason: gateReason || undefined,
       })
-      if (children.length > 0) {
-        walk(children, level === 1 ? 2 : 3)
-      }
+      if (children.length) visit(children, level === 1 ? 2 : 3)
+      else leaves.push(key)
     }
   }
-  walk(nodes, 1)
-  return out
-}
-
-/** 收集步骤树中所有可点击的叶子步骤键（无子项时取自身）。 */
-export function leafStepKeys(nodes: RawStepNode[]): string[] {
-  const out: string[] = []
-  const walk = (list: RawStepNode[]) => {
-    for (const n of list) {
-      if (n.children && n.children.length > 0) walk(n.children)
-      else out.push(n.key)
-    }
-  }
-  walk(nodes)
-  return out
-}
-
-export function findStepNode(nodes: RawStepNode[], key: string): RawStepNode | undefined {
-  for (const n of nodes) {
-    if (n.key === key) return n
-    if (n.children?.length) {
-      const hit = findStepNode(n.children, key)
-      if (hit) return hit
-    }
-  }
-  return undefined
-}
-
-export function neighborSteps(
-  nodes: RawStepNode[],
-  activeKey: string,
-): { prev?: string; next?: string } {
-  const leaves = leafStepKeys(nodes)
-  const idx = leaves.indexOf(activeKey)
-  if (idx < 0) return {}
+  visit(nodes, 1)
   return {
-    prev: idx > 0 ? leaves[idx - 1] : undefined,
-    next: idx + 1 < leaves.length ? leaves[idx + 1] : undefined,
+    items,
+    byKey,
+    leaves,
+    neighbors(key: string) {
+      const index = leaves.indexOf(key)
+      return index < 0 ? {} : { prev: leaves[index - 1], next: leaves[index + 1] }
+    },
   }
-}
-
-/** 计算工程列表阶段条的完成段数、失败状态与标签。 */
-export function projectStageProgress(
-  stageCount: number,
-  status: string,
-  currentStep: string,
-  stepTree?: RawStepNode[],
-): { total: number; done: number; failed: boolean; allOk: boolean } {
-  const summary = stageFromSummary({
-    stageCount: stageCount || stepTree?.length,
-    status,
-    currentStep,
-  })
-  if (!stepTree?.length || summary.allOk) return summary
-  const done = stepTree.filter((n) => n.status === 'done' || n.status === 'skipped').length
-  const failed = summary.failed || stepTree.some((n) => n.status === 'failed')
-  return { total: stepTree.length, done, failed, allOk: false }
 }
 
 export function tierOrder(tier?: string): number {

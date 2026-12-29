@@ -1,7 +1,7 @@
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import type { SignoffRequest } from '@/api/schema'
+import type { SignoffRequest, StepNode } from '@/api/schema'
 import { hueOf } from '@/lib/kind'
 import { useAction } from '@/lib/query/action'
 import { useDynamicGroups } from '@/lib/query/hosts'
@@ -45,7 +45,6 @@ import {
 import {
   acceptanceVersion,
   awaitingManualRemoval,
-  findStepNode,
   projectAllows,
   projectPrechecks,
   projectReadOnly,
@@ -100,6 +99,7 @@ interface StepBodyProps {
   env: string
   project: DeliveryProject
   stepKey: string
+  precheckGate?: StepNode
   requestedItem?: string
   canWrite: boolean
   canExec: boolean
@@ -113,6 +113,7 @@ export function ProjectStepBody({
   env,
   project,
   stepKey,
+  precheckGate,
   requestedItem,
   canWrite,
   canExec,
@@ -148,6 +149,7 @@ export function ProjectStepBody({
   if (stepKey === 'precheck' || stepKey === 'prepare') {
     return (
       <PrecheckStep
+        precheckGate={precheckGate}
         scope={scope}
         env={env}
         project={project}
@@ -697,12 +699,13 @@ const rolloutKey = (row: Pick<PlanRow, 'serviceName' | 'action' | 'toVersionId'>
   JSON.stringify([row.serviceName, row.action, row.toVersionId])
 
 function PrecheckStep({
+  precheckGate: gate,
   env,
   project,
   canWrite,
   canExec,
   scope,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'canExec' | 'scope'>) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'canExec' | 'scope' | 'precheckGate'>) {
   const readOnly = projectReadOnly(project)
   // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
   const canCheck =
@@ -711,9 +714,6 @@ function PrecheckStep({
     ['plan', 'replan', 'start', 'retry'].some((action) => projectAllows(project, action))
   const { targets, missing } = projectPrechecks(project)
   // latest 只能说明上次的检查情况。有效期和输入变化由工程门控判定，不在浏览器里计算。
-  const gate =
-    findStepNode(project.stepTree ?? [], 'precheck') ??
-    findStepNode(project.stepTree ?? [], 'prepare')
   const rows = useMemo(() => planRows(project), [project])
   const unchanged = rows.filter((r) => r.status === 'unchanged').length
   const skipped = rows.filter((r) => r.status === 'skipped').length
