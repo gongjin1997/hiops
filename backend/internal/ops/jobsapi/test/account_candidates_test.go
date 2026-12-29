@@ -550,7 +550,7 @@ func TestExecutionAccountPagesPostgres(t *testing.T) {
 	if len(candidates.Items) != 1 || candidates.Items[0].ID != "shared" {
 		t.Fatal("candidate contract changed")
 	}
-	for j, q := range []string{"page=0", "page=100001", "pageSize=0", "pageSize=201", "q=%00", "q=x&q=y", "page=1&page=2"} {
+	for j, q := range []string{"page=0", "page=100001", "pageSize=0", "pageSize=201", "q=%00", "q=x&q=y", "page=1&page=2", "limit=2", "pageSize=20&limit=2", "cursor=old", "other=value"} {
 		var body httpx.ErrorEnvelope
 		if json.Unmarshal(read(fmt.Sprintf("invalid%d", j), path+"?"+q, viewer, 400), &body) != nil || body.Error.Code != "BAD_REQUEST" || body.Error.Details["field"] == nil {
 			t.Fatal("invalid query")

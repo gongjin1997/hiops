@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/execution"
+	"hiops/internal/observe"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -86,8 +87,9 @@ func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	type series struct {
-		Calls, ClientErrors, ServerErrors, Errors int
-		AverageMs, MaxMs                          float64
+		Calls, ClientErrors, ServerErrors int
+		Errors                            *int
+		AverageMs, MaxMs                  float64
 	}
 	var result struct {
 		Routes, Timeline []series
@@ -102,8 +104,8 @@ func TestTelemetryPeriodTotalsPostgres(t *testing.T) {
 			t.Fatalf("inconsistent aggregates %+v", v)
 		}
 	}
-	if result.Timeline[0].Errors != 2 {
-		t.Fatal("legacy server errors changed")
+	if result.Timeline[0].Errors != nil || result.Routes[0].Errors != nil {
+		t.Fatal("服务端错误只由 serverErrors 表示")
 	}
 }
 
@@ -129,6 +131,9 @@ func TestNodeOnlineSamplePostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*) FROM observe_node_minute_stats WHERE environment_id=$1 AND
  (online<>1 OR nodes<>3 OR minute<now()-interval '2 minutes')`, env).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("sample mismatch %d %v", n, err)
+	}
+	if _, err := h.DB.Exec("INSERT INTO observe_node_minute_stats VALUES($1,now()-interval '3 hours',0,0)", env); err != nil {
+		t.Fatal(err)
 	}
 	var out struct {
 		NodeTimeline []struct {
@@ -270,5 +275,50 @@ func TestMonitorRefreshKeepsLastCheckOccurrencePostgres(t *testing.T) {
 	h.API("GET", path+"?state=active", nil, 200, &rows)
 	if len(rows) != 1 || rows[0].ID != before.ID || !rows[0].LastSeen.Equal(before.LastSeen) {
 		t.Error("refresh changed last occurrence")
+	}
+}
+
+func TestMonitorCheckWindowPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID
+	if _, err := h.DB.Exec(`INSERT INTO observe_check_minute_stats
+ (environment_id,minute,check_id,check_name,runs,passed,failed,total_duration_ms,max_duration_ms)
+ VALUES ($1,date_trunc('minute',now()),'a','核心服务',2,1,1,35,25),
+ ($1,date_trunc('minute',now())-interval '5 hours','a','核心服务',1,1,0,10,10),
+ ($1,date_trunc('minute',now())-interval '6 hours','a','核心服务',11,0,11,11,11),
+ ($1,date_trunc('minute',now())+interval '1 hour','a','核心服务',10,0,10,10,10),
+ ($1,now(),'b','其他服务',1,0,1,500,500)`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	var metrics observe.CheckMetricsReport
+	h.API("GET", path+"/check-metrics?hours=6&checkId=a", nil, 200, &metrics)
+	if metrics.Hours != 6 || len(metrics.Checks) != 1 || len(metrics.Timeline) != 2 {
+		t.Fatalf("统计窗口包含其他检查、窗口左端或未来样本 %+v", metrics)
+	}
+	a := metrics.Checks[0]
+	if a.CheckID != "a" || a.Runs != 3 || a.Passed != 2 || a.Failed != 1 || a.PassRate != 66.67 || a.AverageMs != 15 || a.MaxDurationMs != 25 ||
+		metrics.Timeline[0].Runs != 1 || metrics.Timeline[1].Runs != 2 {
+		t.Fatalf("汇总和时间线不一致 %+v", metrics)
+	}
+}
+
+func TestMonitorReadFiltersPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID
+	for _, suffix := range []string{
+		"/check-runs?limit=%zz", "/check-runs?checkId=%zz&limit=10", "/check-runs?limit=201", "/check-runs?limit=bad", "/check-runs?limit=0", "/check-runs?limit=2&limit=1",
+		"/check-runs?pageSize=30", "/check-runs?checkId=a&checkId=b", "/check-runs?triggerType=other", "/check-runs?triggerType=delivery_start", "/check-runs?triggerType=delivery_test", "/check-runs?triggerRef=%FF",
+		"/checks?scopeId=a&scopeId=b", "/checks?stage=%00", "/checks?scopeType=other",
+		"/telemetry?hours=7&hours=8", "/telemetry?hours=0", "/telemetry?hours=169", "/telemetry?period=1",
+		"/check-metrics?hours=2&hours=3", "/check-metrics?checkId=a&checkId=b", "/check-metrics?checkId=%00", "/check-metrics?hours=bad",
+		"/incidents?checkId=%FF", "/incidents?page=2",
+		"/overview?days=14&days=7", "/overview?timezone=UTC&timezone=Asia%2FShanghai", "/overview?day=14", "/overview?timezone=%FF",
+	} {
+		h.API("GET", path+suffix, nil, 400, nil)
+	}
+	for _, suffix := range []string{
+		"/checks?scopeType=periodic", "/check-runs?triggerType=manual&limit=200", "/check-runs?triggerType=stack&triggerRef=abc&limit=1", "/telemetry?hours=168", "/check-metrics?hours=1",
+	} {
+		h.API("GET", path+suffix, nil, 200, nil)
 	}
 }

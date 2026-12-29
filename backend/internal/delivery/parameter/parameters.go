@@ -53,6 +53,14 @@ func (p parameterRow) display() string {
 	return p.Value
 }
 
+// 列表筛选、排序和导入查重按同一列判断参数归属。
+func ownerColumn(kind string) string {
+	if kind == scopeService {
+		return "mapping"
+	}
+	return "appid"
+}
+
 // Read the exact import identities and (for an edit by ID) its former row.
 // Serialize edits within this environment, including inserts that have no row to lock.
 func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, edits []ServiceParamInput) ([]parameterRow, error) {
@@ -60,30 +68,18 @@ func existingParameters(ctx context.Context, tx *sql.Tx, kind, target string, ed
 		return nil, err
 	}
 	owners, keys := make(pq.StringArray, len(edits)), make(pq.StringArray, len(edits))
-	column := "appid"
-	if kind == scopeService {
-		column = "mapping"
-	}
 	for i, p := range edits {
 		owners[i], keys[i] = cmp.Or(p.Mapping, p.AppID), p.Key
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,appid,mapping,key_name,key_value,sensitive
-FROM delivery_parameters WHERE parameter_type=$1
- AND (($2<>'' AND id=$2) OR (`+column+`,key_name) IN (SELECT * FROM unnest($3::text[],$4::text[])))`, kind, target, owners, keys)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var found []parameterRow
-	for rows.Next() {
-		var p parameterRow
-		if err := rows.Scan(&p.ID, &p.AppID, &p.Mapping, &p.Key, &p.Value, &p.Sensitive); err != nil {
-			return nil, err
+	return store.Rows(ctx, tx, func(row *sql.Rows, p *parameterRow) error {
+		if err := row.Scan(&p.ID, &p.AppID, &p.Mapping, &p.Key, &p.Value, &p.Sensitive); err != nil {
+			return err
 		}
 		p.Sensitive = p.Sensitive || recordformat.Protected(p.Value)
-		found = append(found, p)
-	}
-	return found, rows.Err()
+		return nil
+	}, `SELECT id,appid,mapping,key_name,key_value,sensitive
+FROM delivery_parameters WHERE parameter_type=$1
+ AND (($2<>'' AND id=$2) OR (`+ownerColumn(kind)+`,key_name) IN (SELECT * FROM unnest($3::text[],$4::text[])))`, kind, target, owners, keys)
 }
 
 func (a API) writeParametersTx(ctx context.Context, tx *sql.Tx, kind, target string, edits []ServiceParamInput, batch bool, actor string) ([]parameterRow, error) {

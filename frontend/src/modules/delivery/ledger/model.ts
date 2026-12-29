@@ -1,6 +1,7 @@
 import type { Me, Navigation } from '@/lib/auth'
 import { msg } from '@/i18n'
-import type { AcceptanceReport, LedgerEntry } from '../api'
+import type { AcceptanceReport, DeliveryLedgerPage, LedgerEntry } from '@/api/schema'
+import { isInstant } from '@/lib/format'
 import M from './messages.json'
 
 const platformRead = 'system.environment:read'
@@ -33,7 +34,6 @@ export function access(env: string, me?: Me, nav?: Navigation) {
 }
 export type Access = NonNullable<ReturnType<typeof access>>
 export type Filters = { all: boolean; q: string; scenario: string }
-export type Page = { items: LedgerEntry[]; nextCursor?: string }
 
 const identifier = (v: unknown) =>
   typeof v === 'string' &&
@@ -43,13 +43,19 @@ const identifier = (v: unknown) =>
   v !== '..' &&
   !/[\\/?#\p{Cc}]/u.test(v)
 
-export function checkedPage(page: Page, env: string, all: boolean, cursors: string[]) {
+export function checkedPage(
+  page: DeliveryLedgerPage,
+  env: string,
+  all: boolean,
+  cursors: string[],
+) {
   const seen = new Set<string>()
   if (!Array.isArray(page?.items) || page.items.length > 200) throw new Error(M.failed)
   for (const row of page.items) {
     if (
       !row ||
       ![row.envId, row.projectId, row.id].every(identifier) ||
+      !isInstant(row.acceptedAt) ||
       (!all && row.envId !== env) ||
       ![row.product, row.projectName, row.version, row.scenario].every(
         (v) => typeof v === 'string',
@@ -74,6 +80,7 @@ export function checkedReport(row: LedgerEntry, report: AcceptanceReport) {
     report?.id !== row.id ||
     report.envId !== row.envId ||
     report.projectId !== row.projectId ||
+    report.acceptedAt !== row.acceptedAt ||
     (row.reportDigest && report.reportDigest !== row.reportDigest) ||
     (row.planDigest && report.planDigest !== row.planDigest)
   ) {

@@ -3,7 +3,8 @@ import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
 import { enc } from '@/lib/request/client'
-import type { CheckMetric, CheckReport, useCheckMetrics } from '../api'
+import type { CheckMetricSummary, CheckMetricsReport } from '@/api/schema'
+import type { useCheckMetrics } from '../api'
 import T from '../incidentMessages.json'
 
 export function CheckMetrics({
@@ -14,12 +15,12 @@ export function CheckMetrics({
 }: {
   env: string
   hours: number
-  report?: CheckReport
+  report?: CheckMetricsReport
   query: ReturnType<typeof useCheckMetrics>
 }) {
   const K = msg.monitor.metrics
   const C = msg.monitor.checks
-  const columns: Column<CheckMetric>[] = [
+  const columns: Column<CheckMetricSummary>[] = [
     {
       key: 'name',
       title: C.cols.name,
@@ -76,7 +77,7 @@ export function CheckMetrics({
     },
   ]
   return (
-    <DataTable<CheckMetric>
+    <DataTable<CheckMetricSummary>
       id="monitor.metrics.checks"
       panel={{ title: T.checkStats, subtitle: K.hoursOptions[String(hours)] }}
       rowKey={(r) => r.checkId}

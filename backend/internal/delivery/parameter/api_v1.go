@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/recordformat"
+	"hiops/internal/store"
 )
 
 const redactedSecretLabel = "已设置"
@@ -201,8 +200,6 @@ func (a API) openEnv(w http.ResponseWriter, r *http.Request, project string) (*s
 // Fetch one extra row so the UI can report a truncated list.
 const paramListMax = 5000
 
-var paramListFetch = strconv.Itoa(paramListMax + 1)
-
 func (a API) sealValue(owner, plain string) (string, error) {
 	if strings.TrimSpace(a.CredentialKey) == "" {
 		return "", httpx.Rejection("加密参数需要本地凭据密钥")
@@ -234,8 +231,13 @@ func (a API) openValue(owner, stored string, sensitive bool) (string, error) {
 }
 
 func (a API) parameterList(kind string) http.HandlerFunc {
+	owner := ownerColumn(kind)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, ok := a.ProjectAuth(w, r, perm.LevelRead); !ok {
+			return
+		}
+		query, ok := httpx.ReadSingleQuery(w, r, "q", owner)
+		if !ok {
 			return
 		}
 		project := r.PathValue("environment")
@@ -243,47 +245,22 @@ func (a API) parameterList(kind string) http.HandlerFunc {
 		if !ok {
 			return
 		}
-
-		query := r.URL.Query()
-		owner := "appid"
-		if kind == scopeService {
-			owner = "mapping"
+		filter := strings.TrimSpace(query.Get(owner))
+		if kind == scopeGlobal && strings.EqualFold(filter, "ALL") {
+			filter = "ALL"
 		}
-		args := []any{project, kind}
-		where := " WHERE appid IN ($1,'ALL') AND parameter_type=$2"
-		if filter := strings.TrimSpace(query.Get(owner)); filter != "" {
-			if kind == scopeGlobal && strings.EqualFold(filter, "ALL") {
-				filter = "ALL"
+		items, err := store.Rows(r.Context(), db, func(row *sql.Rows, it *DeliveryParamView) error {
+			if err := row.Scan(&it.ID, &it.AppID, &it.Mapping, &it.Key, &it.Value, &it.Sensitive, &it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
+				return err
 			}
-			where += " AND " + owner + "=$3"
-			args = append(args, filter)
-		}
-		if q := strings.TrimSpace(query.Get("q")); q != "" {
-			args = append(args, "%"+q+"%")
-			match := fmt.Sprintf(" ILIKE $%d", len(args))
-			where += " AND (key_name" + match + " OR description" + match
-			if kind == scopeService {
-				where += " OR mapping" + match
-			}
-			where += ")"
-		}
-		rows, err := db.QueryContext(r.Context(), `SELECT id,appid,mapping,key_name,key_value,sensitive,description,updated_by,updated_at
- FROM delivery_parameters`+where+" ORDER BY "+owner+", key_name, id LIMIT "+paramListFetch, args...)
+			*it = it.redacted()
+			return nil
+		}, `SELECT id,appid,mapping,key_name,key_value,sensitive,description,updated_by,updated_at
+ FROM delivery_parameters WHERE appid IN ($1,'ALL') AND parameter_type=$2 AND ($3='' OR `+owner+`=$3)
+ AND ($4='' OR strpos(lower(key_name),lower($4))>0 OR strpos(lower(description),lower($4))>0
+ OR ($2='service' AND strpos(lower(mapping),lower($4))>0))
+ ORDER BY `+owner+`,key_name,id LIMIT $5`, project, kind, filter, strings.TrimSpace(query.Get("q")), paramListMax+1)
 		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		defer rows.Close()
-		items := make([]DeliveryParamView, 0)
-		for rows.Next() {
-			var it DeliveryParamView
-			if err := rows.Scan(&it.ID, &it.AppID, &it.Mapping, &it.Key, &it.Value, &it.Sensitive, &it.Description, &it.UpdatedBy, &it.UpdatedAt); err != nil {
-				httpx.InternalError(w, err)
-				return
-			}
-			items = append(items, it.redacted())
-		}
-		if err := rows.Err(); err != nil {
 			httpx.InternalError(w, err)
 			return
 		}
@@ -359,66 +336,42 @@ func (a API) handleListHistory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	project := r.PathValue("environment")
-	pg, ok := httpx.ReadCursorParams(w, r, 50, 200)
+	pg, ok := httpx.ReadCursorParams(w, r, "before", 50, 200, "q", "category", "key", "serviceName")
 	if !ok {
 		return
 	}
-	filters := r.URL.Query()
-	category, key, svc := strings.TrimSpace(filters.Get("category")), strings.TrimSpace(filters.Get("key")), strings.TrimSpace(filters.Get("serviceName"))
+	category, key, svc := strings.TrimSpace(pg.Values.Get("category")), strings.TrimSpace(pg.Values.Get("key")), strings.TrimSpace(pg.Values.Get("serviceName"))
 	type histCursor struct {
 		At    time.Time `json:"at"`
 		ID    string    `json:"id"`
 		Scope [5]string `json:"scope"`
 	}
 	scope := [5]string{project, category, key, svc, pg.Query}
-	where := "WHERE environment_id=$1"
-	args := []any{project}
-	if category != "" {
-		args = append(args, category)
-		where += fmt.Sprintf(" AND category=$%d", len(args))
-	}
-	if key != "" {
-		args = append(args, key)
-		where += fmt.Sprintf(" AND param_key=$%d", len(args))
-	}
-	if svc != "" {
-		args = append(args, svc)
-		where += fmt.Sprintf(" AND service_name=$%d", len(args))
-	}
-	if pg.Query != "" {
-		args = append(args, "%"+pg.Query+"%")
-		where += fmt.Sprintf(" AND (param_key ILIKE $%[1]d OR service_name ILIKE $%[1]d OR actor_name ILIKE $%[1]d)", len(args))
-	}
-	if pg.Before != "" {
+	args := []any{project, category, key, svc, pg.Query, pg.Limit + 1}
+	before := ""
+	if pg.Cursor != "" {
 		var cur histCursor
-		if len(pg.Before) > 32768 || httpx.DecodeCursor(pg.Before, &cur) != nil || cur.At.IsZero() || cur.ID == "" || strings.ContainsRune(cur.ID, 0) || cur.Scope != scope || httpx.EncodeCursor(cur) != pg.Before {
+		if httpx.DecodeCursor(pg.Cursor, &cur) != nil || cur.At.IsZero() || cur.ID == "" || strings.ContainsRune(cur.ID, 0) || cur.Scope != scope || httpx.EncodeCursor(cur) != pg.Cursor {
 			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "参数历史翻页游标无效，请重新查询", map[string]any{"field": "before"})
 			return
 		}
 		args = append(args, cur.At, cur.ID)
-		where += fmt.Sprintf(" AND (created_at, id) < ($%d, $%d)", len(args)-1, len(args))
+		before = " AND (created_at,id)<($7,$8)"
 	}
-	args = append(args, pg.Limit+1)
-	rows, err := a.ControlDB.QueryContext(r.Context(), `SELECT id, environment_id, category, scope, service_name, param_key, action,
- old_value, new_value, sensitive, description, actor_id, actor_name, created_at
- FROM delivery_param_history `+where+` ORDER BY created_at DESC, id DESC LIMIT $`+fmt.Sprintf("%d", len(args)), args...)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := make([]ParamHistoryItem, 0)
-	for rows.Next() {
-		var it ParamHistoryItem
-		if err := rows.Scan(&it.ID, &it.EnvID, &it.Category, &it.Scope, &it.ServiceName, &it.ParamKey, &it.Action,
+	items, err := store.Rows(r.Context(), a.ControlDB, func(row *sql.Rows, it *ParamHistoryItem) error {
+		if err := row.Scan(&it.ID, &it.EnvID, &it.Category, &it.Scope, &it.ServiceName, &it.ParamKey, &it.Action,
 			&it.OldValue, &it.NewValue, &it.Sensitive, &it.Description, &it.ActorID, &it.ActorName, &it.CreatedAt); err != nil {
-			httpx.InternalError(w, err)
-			return
+			return err
 		}
 		it.redact()
-		items = append(items, it)
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT id,environment_id,category,scope,service_name,param_key,action,
+ old_value,new_value,sensitive,description,actor_id,actor_name,created_at
+ FROM delivery_param_history WHERE environment_id=$1 AND ($2='' OR category=$2)
+ AND ($3='' OR param_key=$3) AND ($4='' OR service_name=$4)
+ AND ($5='' OR strpos(lower(param_key),lower($5))>0 OR strpos(lower(service_name),lower($5))>0
+ OR strpos(lower(actor_name),lower($5))>0)`+before+` ORDER BY created_at DESC,id DESC LIMIT $6`, args...)
+	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -139,14 +138,6 @@ func (s *Service) openSecret(owner string, ciphertext []byte) ([]byte, error) {
 		return nil, err
 	}
 	return keyring.OpenBytes(s.CredentialKey, owner, ciphertext)
-}
-
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(strings.TrimSpace(r.RemoteAddr))
-	if err == nil && host != "" {
-		return host
-	}
-	return strings.TrimSpace(r.RemoteAddr)
 }
 
 func checkPasswordHistoryTx(ctx context.Context, tx *sql.Tx, userID, currentHash, candidate string) error {
@@ -375,50 +366,50 @@ func isCSRFExemptPath(p string) bool {
 // /system/auth/settings, and /system/sso* + /sso/*.
 func (s *Service) RegisterAuthSecurity(m *http.ServeMux) {
 	// Self password & sessions
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/password", Response: AccountResult{}, Scope: httpx.ScopeAuthenticated, Summary: "修改当前用户登录密码", Request: IAMPasswordChangeRequest{}}, s.changePassword)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/sessions", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/me/password", Response: AccountResult{}, Scope: httpx.ScopeAuthenticated, Summary: "修改当前用户登录密码", Request: IAMPasswordChangeRequest{}}, s.changePassword)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/me/sessions", Response: struct {
 		Items []SessionView `json:"items"`
 	}{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户的活跃登录会话列表"}, s.handleListMySessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/sessions/{session}", Response: RevocationResult{}, Scope: httpx.ScopeAuthenticated, Summary: "注销当前用户的指定登录会话"}, s.handleRevokeMySession)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/me/sessions/{session}", Response: RevocationResult{}, Scope: httpx.ScopeAuthenticated, Summary: "注销当前用户的指定登录会话"}, s.handleRevokeMySession)
 
 	// Self TOTP MFA
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Response: struct {
 		Enabled           bool      `json:"enabled"`
 		Required          bool      `json:"required"`
 		RecoveryRemaining int       `json:"recoveryRemaining"`
 		VerifiedAt        time.Time `json:"verifiedAt,omitempty"`
 	}{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户双因素认证状态"}, s.totpService().HandleGetMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/me/mfa/setup", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/me/mfa/setup", Response: struct {
 		Secret     string `json:"secret" readOnly:"true"`
 		OtpauthUri string `json:"otpauthUri"`
 		Digits     int    `json:"digits"`
 		Period     int    `json:"period"`
 	}{}, Scope: httpx.ScopeAuthenticated, Summary: "生成当前用户双因素认证初始密钥"}, s.totpService().HandleSetupMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/enable", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/enable", Response: struct {
 		Enabled       bool     `json:"enabled"`
 		RecoveryCodes []string `json:"recoveryCodes" readOnly:"true"`
 	}{}, Scope: httpx.ScopeAuthenticated, Summary: "验证并启用当前用户双因素认证", Request: totp.IAMMFAEnableRequest{}}, s.totpService().HandleEnableMyMFA)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/disable", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/me/mfa/disable", Response: struct {
 		Enabled bool `json:"enabled"`
 	}{}, Scope: httpx.ScopeAuthenticated, Summary: "停用当前用户双因素认证", Request: totp.IAMMFADisableRequest{}}, s.totpService().HandleDisableMyMFA)
 
 	// Admin account unlock, session management, MFA reset
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/unlock", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/unlock", Response: struct {
 		Unlocked  bool   `json:"unlocked"`
 		AccountId string `json:"accountId"`
 	}{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "解除指定本地用户账号登录锁定"}, s.handleUnlockAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/accounts/{account}/sessions", Response: struct {
 		Items []SessionView `json:"items"`
 	}{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询指定用户的活跃登录会话列表"}, s.handleAdminListSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Response: RevocationResult{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的全部登录会话"}, s.handleAdminRevokeAllSessions)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Response: RevocationResult{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的单个登录会话"}, s.handleAdminRevokeSession)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions", Response: RevocationResult{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的全部登录会话"}, s.handleAdminRevokeAllSessions)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: "/accounts/{account}/sessions/{session}", Response: RevocationResult{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "强制注销指定用户的单个登录会话"}, s.handleAdminRevokeSession)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/mfa/reset", Response: struct {
 		Reset bool `json:"reset"`
 	}{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "管理员重置指定用户双因素认证并注销其会话"}, s.totpService().HandleAdminResetMFA)
 
 	// Platform authentication policy settings
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/auth/settings", Response: AuthSettings{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台认证与会话安全策略"}, s.handleGetAuthSettings)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/auth/settings", Response: AuthSettings{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台认证与会话安全策略", Request: IAMAuthSettingsUpdateRequest{}}, s.handleUpdateAuthSettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/auth/settings", Response: AuthSettings{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台认证与会话安全策略"}, s.handleGetAuthSettings)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: "/system/auth/settings", Response: AuthSettings{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台认证与会话安全策略", Request: IAMAuthSettingsUpdateRequest{}}, s.handleUpdateAuthSettings)
 
 	// Optional SSO (OIDC & LDAP)
 	s.ssoService().RegisterRoutes(m)
@@ -565,7 +556,7 @@ func (s *Service) handleUnlockAccount(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	if err := AccountEvent(r.Context(), tx, actor.ID, userID, "auth.account.unlock"); err != nil {
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, userID, "auth.account.unlock"); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

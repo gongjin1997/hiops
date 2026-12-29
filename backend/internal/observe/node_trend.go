@@ -3,7 +3,7 @@ package observe
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
+	"time"
 
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/store"
@@ -24,11 +24,16 @@ func (s *Service) sampleOnlineNodes(ctx context.Context) error {
 	return err
 }
 
-// Rates are weighted by the number of observed nodes, never inferred from
-// today's last_seen. Missing samples are not counted as downtime.
-func nodeTimeline(ctx context.Context, tx *sql.Tx, project string, hours int) ([]json.RawMessage, error) {
-	return store.ProjectRows(ctx, tx, `SELECT date_trunc('hour', minute, 'UTC') AS hour,
- round(100.0*sum(online)/NULLIF(sum(nodes),0),2) AS "onlineRate",count(*) AS samples
- FROM observe_node_minute_stats WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer*interval '1 hour')
- AND minute<=now() GROUP BY 1 ORDER BY 1`, project, hours)
+type NodeOnlinePoint struct {
+	Hour       time.Time `json:"hour"`
+	OnlineRate float64   `json:"onlineRate"`
+	Samples    int64     `json:"samples"`
+}
+
+// 以实际采样的节点数加权。缺少可采样节点的时段不能按全离线处理。
+func nodeTimeline(ctx context.Context, tx *sql.Tx, project string, hours int) ([]NodeOnlinePoint, error) {
+	return store.Rows(ctx, tx, func(r *sql.Rows, p *NodeOnlinePoint) error {
+		return r.Scan(&p.Hour, &p.OnlineRate, &p.Samples)
+	}, `SELECT date_trunc('hour',minute,'UTC'),round(100.0*sum(online)/sum(nodes),2),count(*)
+ FROM observe_node_minute_stats `+metricWindow+` AND nodes>0 GROUP BY 1 ORDER BY 1`, project, hours)
 }

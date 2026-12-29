@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/lib/pq"
@@ -150,46 +150,29 @@ func scanCheckDefinition(scanner interface{ Scan(...any) error }) (CheckDefiniti
 	return def, err
 }
 
-// RunPlatformCheck executes one stored platform-side check definition, persists the run and
-// per-attempt results, updates consecutive failure count, and opens/resolves ops_incidents.
-func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, actor string) (CheckRun, error) {
-	def, err := s.GetCheck(ctx, project, checkID)
-	if err != nil {
-		return CheckRun{}, err
+// 手动和周期检查使用选定的同一份定义，避免执行前重新读取到另一种执行器。
+func (s *Service) platformRun(ctx context.Context, def CheckDefinition, actor, trigger, ref string) CheckRun {
+	runner := s.runner()
+	started := runner.now()
+	eval, results := runner.Execute(ctx, def)
+	finished := runner.now()
+	return CheckRun{
+		EnvID: def.EnvID, CheckID: def.ID, TriggerType: trigger, TriggerRef: ref,
+		Status: eval.Verdict, TotalItems: eval.TotalItems, PassedItems: eval.PassedItems, PassRate: eval.PassRate,
+		Summary: eval.Summary, StartedBy: actor, StartedAt: started, FinishedAt: &finished, Results: results,
 	}
-	started := s.runner().now()
-	eval, results := s.runner().Execute(ctx, def)
-	finished := s.runner().now()
-	return s.RecordCheckRun(ctx, CheckRun{
-		EnvID:       project,
-		CheckID:     def.ID,
-		TriggerType: TriggerManual,
-		Status:      eval.Verdict,
-		TotalItems:  eval.TotalItems,
-		PassedItems: eval.PassedItems,
-		PassRate:    eval.PassRate,
-		Summary:     eval.Summary,
-		StartedBy:   actor,
-		StartedAt:   started,
-		FinishedAt:  &finished,
-		Results:     results,
-	}, &def)
 }
 
-// RecordCheckRun persists a completed check run and its item results, optionally updating
+// RecordCheckRun persists a completed check run and its item results, updating
 // the parent check's consecutive failure counter, metrics, and incident state.
-func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, checkDef *CheckDefinition) (CheckRun, error) {
+func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, def CheckDefinition) (CheckRun, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return CheckRun{}, err
 	}
 	defer tx.Rollback()
 
-	var defs []CheckDefinition
-	if checkDef != nil && checkDef.ID != "" {
-		defs = []CheckDefinition{*checkDef}
-	}
-	saved, err := RecordCheckRunTx(ctx, tx, run, defs)
+	saved, err := recordCheckRunTx(ctx, tx, run, def)
 	if err != nil {
 		return CheckRun{}, err
 	}
@@ -220,73 +203,48 @@ func syncCheckIncident(ctx context.Context, tx *sql.Tx, def CheckDefinition, ver
 	return nil
 }
 
-// ListCheckRuns returns recent check runs within project filtered by optional checkID or triggerRef.
-func (s *Service) ListCheckRuns(ctx context.Context, project, checkID, triggerType, triggerRef string, limit int) ([]CheckRun, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
- total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
- FROM observe_check_runs
- WHERE environment_id=$1 AND ($2='' OR check_id=$2) AND ($3='' OR trigger_type=$3) AND ($4='' OR trigger_ref=$4)
- ORDER BY started_at DESC, id DESC LIMIT $5`, project, checkID, triggerType, triggerRef, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []CheckRun{}
-	for rows.Next() {
-		var run CheckRun
-		var finished sql.NullTime
-		if err = rows.Scan(&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
-			&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished); err != nil {
-			return nil, err
-		}
-		if finished.Valid {
-			t := finished.Time
-			run.FinishedAt = &t
-		}
-		out = append(out, run)
-	}
-	return out, rows.Err()
+const checkRunColumns = `id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
+ total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at`
+
+func scanRun(row interface{ Scan(...any) error }, run *CheckRun) error {
+	return row.Scan(&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
+		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &run.FinishedAt)
 }
 
-// GetCheckRun returns one check run along with all its per-item results.
-func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (CheckRun, error) {
-	var run CheckRun
-	var finished sql.NullTime
-	err := s.DB.QueryRowContext(ctx, `SELECT id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
- total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
- FROM observe_check_runs WHERE environment_id=$1 AND id=$2`, project, runID).Scan(
-		&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
-		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished)
-	if err != nil {
-		return CheckRun{}, err
+func (s *Service) ListCheckRuns(ctx context.Context, project, checkID, triggerType, triggerRef string, limit int) ([]CheckRun, error) {
+	return store.Rows(ctx, s.DB, func(rows *sql.Rows, run *CheckRun) error { return scanRun(rows, run) },
+		`SELECT `+checkRunColumns+` FROM observe_check_runs
+ WHERE environment_id=$1 AND ($2='' OR check_id=$2) AND ($3='' OR trigger_type=$3) AND ($4='' OR trigger_ref=$4)
+ ORDER BY started_at DESC, id DESC LIMIT $5`, project, checkID, triggerType, triggerRef, limit)
+}
+
+// 详情在同一快照里读头和明细。结算复用相同投影并锁定这次运行。
+func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (run CheckRun, err error) {
+	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		return readCheckRun(ctx, tx, project, runID, false, &run)
+	})
+	return run, err
+}
+
+func readCheckRun(ctx context.Context, tx *sql.Tx, project, runID string, lock bool, run *CheckRun) error {
+	q := `SELECT ` + checkRunColumns + ` FROM observe_check_runs WHERE environment_id=$1 AND id=$2`
+	if lock {
+		q += " FOR UPDATE"
 	}
-	if finished.Valid {
-		t := finished.Time
-		run.FinishedAt = &t
+	if err := scanRun(tx.QueryRowContext(ctx, q, project, runID), run); err != nil {
+		return err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at
+	results, err := store.Rows(ctx, tx, func(row *sql.Rows, res *CheckResult) error {
+		var detail []byte
+		if err := row.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor, &res.TargetHost,
+			&res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message, &detail, &res.CheckedAt); err != nil {
+			return err
+		}
+		return json.Unmarshal(detail, &res.Detail)
+	}, `SELECT id,run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at
  FROM observe_check_results WHERE run_id=$1 ORDER BY id ASC`, run.ID)
-	if err != nil {
-		return CheckRun{}, err
-	}
-	defer rows.Close()
-	run.Results = []CheckResult{}
-	for rows.Next() {
-		var res CheckResult
-		var detailRaw []byte
-		if err = rows.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor, &res.TargetHost,
-			&res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message, &detailRaw, &res.CheckedAt); err != nil {
-			return CheckRun{}, err
-		}
-		if len(detailRaw) > 0 {
-			_ = json.Unmarshal(detailRaw, &res.Detail)
-		}
-		run.Results = append(run.Results, res)
-	}
-	return run, rows.Err()
+	run.Results = results
+	return err
 }
 
 // ObserveCheckRunRequest is the optional request payload for POST
@@ -299,6 +257,9 @@ type CheckList struct {
 	Items       []CheckDefinition `json:"items" label:"服务检查" required:"true"`
 	ScriptNames map[string]string `json:"scriptNames,omitempty" label:"登记编号对应的脚本名称"`
 }
+
+var checkScopes = []string{ScopePeriodic, ScopeService, ScopeStack}
+var checkTriggers = []string{TriggerManual, TriggerPeriodic, TriggerStack}
 
 func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	p := "/environments/{environment}"
@@ -314,10 +275,10 @@ func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 		Request: CheckDefinition{}, Response: CheckDefinition{},
 	}, s.handleSaveCheck)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "DELETE", Pattern: p + "/checks/{checkId}", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "删除服务检查"}, s.handleDeleteCheck)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "手动执行服务检查", Request: ObserveCheckRunRequest{}}, s.handleRunCheck)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录列表"}, s.handleListCheckRuns)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录详情"}, s.handleGetCheckRun)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行指标汇总"}, s.handleReadCheckMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: p + "/checks/{checkId}/run", Permission: perm.PermObserveCheckWrite, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "手动执行服务检查", Request: ObserveCheckRunRequest{}, Response: CheckRun{}}, s.handleRunCheck)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录列表", Response: CheckRunList{}}, s.handleListCheckRuns)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-runs/{runId}", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行记录详情", Response: CheckRun{}}, s.handleGetCheckRun)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/check-metrics", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查运行指标汇总", Response: CheckMetricsReport{}}, s.handleReadCheckMetrics)
 }
 
 func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
@@ -325,7 +286,14 @@ func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
+	q, ok := httpx.ReadSingleQuery(w, r, "scopeType", "scopeId", "stage")
+	if !ok {
+		return
+	}
+	if scope := q.Get("scopeType"); scope != "" && !slices.Contains(checkScopes, scope) {
+		httpx.Fail(w, http.StatusBadRequest, "检查范围无效")
+		return
+	}
 	items, err := s.ListChecks(r.Context(), r.PathValue("environment"), q.Get("scopeType"), q.Get("scopeId"), q.Get("stage"))
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -476,7 +444,7 @@ func (s *Service) handleRunCheck(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteJSON(w, 200, run)
 		return
 	}
-	run, err := s.RunPlatformCheck(r.Context(), project, checkID, actor.ID)
+	run, err := s.RecordCheckRun(r.Context(), s.platformRun(r.Context(), def, actor.ID, TriggerManual, ""), def)
 	if err != nil {
 		writeCheckErr(w, err)
 		return
@@ -488,14 +456,24 @@ func (s *Service) handleListCheckRuns(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+	q, ok := httpx.ReadSingleQuery(w, r, "checkId", "triggerType", "triggerRef", "limit")
+	if !ok {
+		return
+	}
+	if trigger := q.Get("triggerType"); trigger != "" && !slices.Contains(checkTriggers, trigger) {
+		httpx.Fail(w, http.StatusBadRequest, "检查来源无效")
+		return
+	}
+	limit, ok := httpx.ReadLimit(w, q, 50, 200)
+	if !ok {
+		return
+	}
 	runs, err := s.ListCheckRuns(r.Context(), r.PathValue("environment"), q.Get("checkId"), q.Get("triggerType"), q.Get("triggerRef"), limit)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"items": runs})
+	httpx.WriteJSON(w, 200, CheckRunList{Items: runs})
 }
 
 func (s *Service) handleGetCheckRun(w http.ResponseWriter, r *http.Request) {

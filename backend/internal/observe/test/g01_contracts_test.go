@@ -118,3 +118,52 @@ func TestObserveDomainG01ContractsAndTitlesOffline(t *testing.T) {
 		t.Fatal("unexpected status key")
 	}
 }
+
+func TestMonitorResponseSchemas(t *testing.T) {
+	doc, _ := app.CollectOpenAPIWithSpecs()
+	for _, tc := range []struct{ method, path, model string }{
+		{"get", "/metrics/business", "BusinessMetricsReport"},
+		{"get", "/overview", "EnvironmentOverview"},
+		{"get", "/telemetry", "TelemetryReport"},
+		{"get", "/incidents/{incident}", "IncidentDetail"},
+		{"post", "/checks/{checkId}/run", "CheckRun"},
+		{"get", "/check-runs", "CheckRunList"},
+		{"get", "/check-runs/{runId}", "CheckRun"},
+		{"get", "/check-metrics", "CheckMetricsReport"},
+	} {
+		path := "/environments/{environment}" + tc.path
+		raw, err := json.Marshal(doc.Paths[path][tc.method])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "#/components/schemas/"+tc.model+`"`) {
+			t.Errorf("%s %s 缺少 %s", tc.method, path, tc.model)
+		}
+	}
+	props := func(model string) map[string]any {
+		schema, _ := doc.Components.Schemas[model].(map[string]any)
+		fields, _ := schema["properties"].(map[string]any)
+		return fields
+	}
+	for model, fields := range map[string][]string{
+		"TelemetryPoint":      {"hour", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
+		"TelemetryRoute":      {"route", "calls", "clientErrors", "serverErrors", "averageMs", "maxMs"},
+		"IncidentDetail":      {"incident", "history"},
+		"EnvironmentOverview": {"total", "active", "online", "nodes", "configs", "artifacts", "days", "timezone", "business", "recentDeliveries"},
+		"Day":                 {"day", "total", "done", "failed", "jobTotal", "jobDone", "jobFailed"},
+		"CheckRun":            {"passRate", "passedItems", "totalItems", "results"},
+	} {
+		p := props(model)
+		for _, k := range fields {
+			if p[k] == nil {
+				t.Errorf("%s 缺少 %s", model, k)
+			}
+		}
+	}
+	for _, name := range []string{"IncidentSummary", "IncidentActionView"} {
+		id, _ := props(name)["id"].(map[string]any)
+		if id["type"] != "integer" {
+			t.Errorf("%s 的告警编号应为整数: %v", name, id)
+		}
+	}
+}

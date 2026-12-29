@@ -60,10 +60,10 @@ func readAccount(row interface{ Scan(...any) error }) (v NativeAccount, err erro
 	return
 }
 func (s *Service) RegisterNativeAccounts(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/accounts", Response: []accountListView{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台本地用户账号列表"}, s.listNativeAccounts)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Response: AccountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "创建平台本地用户账号并签发临时密码", Request: IAMAccountCreateRequest{}}, s.createNativeAccount)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Response: NativeAccount{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台本地用户账号信息或启停状态", Request: IAMAccountUpdateRequest{}}, s.patchNativeAccount)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/credential", Response: AccountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "重设平台本地用户临时密码"}, s.resetNativeAccount)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/accounts", Response: []accountListView{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台本地用户账号列表"}, s.listNativeAccounts)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/accounts", Response: AccountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "创建平台本地用户账号并签发临时密码", Request: IAMAccountCreateRequest{}}, s.createNativeAccount)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PATCH", Pattern: "/accounts/{account}", Response: NativeAccount{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "更新平台本地用户账号信息或启停状态", Request: IAMAccountUpdateRequest{}}, s.patchNativeAccount)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/accounts/{account}/credential", Response: AccountCredential{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "重设平台本地用户临时密码"}, s.resetNativeAccount)
 }
 func (s *Service) AccountAdmin(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool) {
 	if ac, ok := authorizedFromContext(r.Context()); ok && ac.decision.Allowed && ac.scope == httpx.ScopePlatform {
@@ -133,9 +133,6 @@ func (s *Service) AccountTransaction(r *http.Request, actor httpx.Actor) (*sql.T
 	}
 	return tx, nil
 }
-func AccountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
-	return auditpkg.RecordAccountEvent(ctx, tx, actor, subject, action)
-}
 
 // createNativeAccount creates a local user with a platform-generated temporary password
 // (shown once, valid 24 hours, must be changed at first login; 页面设计「用户管理」, 决策 D22).
@@ -201,7 +198,7 @@ VALUES ($1,$2,$3,'pending-reset',$4,'active',true) ON CONFLICT(username) DO NOTH
 	}
 	issued, err := issueTemporaryPassword(ctx, tx, actor, a)
 	if err == nil {
-		err = AccountEvent(ctx, tx, actor, a.ID, "account.create")
+		err = auditpkg.RecordAccountEvent(ctx, tx, actor, a.ID, "account.create")
 	}
 	return issued, err
 }
@@ -263,7 +260,7 @@ func (s *Service) modifyNativeAccount(w http.ResponseWriter, r *http.Request, up
 		result = a
 	}
 	if err == nil {
-		err = AccountEvent(ctx, tx, actor.ID, a.ID, action)
+		err = auditpkg.RecordAccountEvent(ctx, tx, actor.ID, a.ID, action)
 	}
 	if err == nil {
 		err = tx.Commit()
@@ -391,7 +388,7 @@ func (s *Service) changePassword(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(ctx, "DELETE FROM iam_sessions WHERE user_id=$1", actor.ID)
 	}
 	if err == nil {
-		err = AccountEvent(ctx, tx, actor.ID, actor.ID, "credential.change")
+		err = auditpkg.RecordAccountEvent(ctx, tx, actor.ID, actor.ID, "credential.change")
 	}
 	if err == nil {
 		err = tx.Commit()

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"net/http"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/node/enroll"
@@ -20,42 +21,13 @@ type Service struct {
 	EnrollmentAgentBinary string
 }
 
-func (s *Service) peerProbeService() *peerprobe.Service {
-	return &peerprobe.Service{
-		DB:      s.DB,
-		IAM:     s.IAM,
-		Routes:  s.Routes,
-		Release: s.Release,
-	}
+// 登记与维护共用同一组服务。资产上报直接交给节点模块。
+func (s *Service) RegisterRoutes(m *http.ServeMux) {
+	registration := enroll.Service{DB: s.DB, IAM: s.IAM, Routes: s.Routes, Release: s.Release, EnrollmentAgentBinary: s.EnrollmentAgentBinary}
+	registration.RegisterEnrollment(m)
+	httpx.HandleAgentRoute(m, "POST", agentproto.InventoryPath, s.recordInventory)
+	s.registerNodeLifecycle(m)
+	probes := peerprobe.Service{DB: s.DB, IAM: s.IAM, Routes: s.Routes, Release: s.Release}
+	probes.RegisterAPI(m)
+	registration.RegisterProvision(m)
 }
-
-func (s *Service) enrollService() *enroll.Service {
-	return &enroll.Service{
-		DB:      s.DB,
-		IAM:     s.IAM,
-		Routes:  s.Routes,
-		Release: s.Release,
-
-		EnrollmentAgentBinary: s.EnrollmentAgentBinary,
-	}
-}
-
-func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {
-	httpx.HandleAgentRoute(m, method, path, h)
-}
-
-func (s *Service) registerEnvironmentAlias(m *http.ServeMux, method, suffix, perm, summary string, req any, h http.HandlerFunc) {
-	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     method,
-		Pattern:    suffix,
-		Permission: perm,
-		Scope:      httpx.ScopeEnvironment,
-		Tag:        "node",
-		Summary:    summary,
-		Request:    req,
-	}, h)
-}
-
-func (s *Service) RegisterNodeEnrollment(m *http.ServeMux) { s.enrollService().RegisterEnrollment(m) }
-func (s *Service) RegisterNodeProvision(m *http.ServeMux)  { s.enrollService().RegisterProvision(m) }
-func (s *Service) RegisterPeerProbeAPI(m *http.ServeMux)   { s.peerProbeService().RegisterAPI(m) }

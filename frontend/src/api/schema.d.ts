@@ -596,6 +596,70 @@ export interface CheckMember {
   memberId: string;
 }
 
+export interface CheckMetricPoint {
+  failed: number;
+  hour: string;
+  passed: number;
+  runs: number;
+  timedOut: number;
+}
+
+export interface CheckMetricSummary {
+  averageMs: number;
+  checkId: string;
+  checkName: string;
+  failed: number;
+  maxDurationMs: number;
+  passRate: number;
+  passed: number;
+  runs: number;
+  timedOut: number;
+}
+
+export interface CheckMetricsReport {
+  checks: CheckMetricSummary[];
+  hours: number;
+  timeline: CheckMetricPoint[];
+}
+
+export interface CheckResult {
+  attempt: number;
+  checkId?: string;
+  checkName: string;
+  checkType: string;
+  checkedAt: string;
+  detail?: Record<string, unknown>;
+  durationMs: number;
+  executor: string;
+  id?: number;
+  message: string;
+  runId?: string;
+  statusCode?: number;
+  targetHost?: string;
+  verdict: string;
+}
+
+export interface CheckRun {
+  checkId?: string;
+  envId: string;
+  finishedAt?: string;
+  id: string;
+  passRate: number;
+  passedItems: number;
+  results?: CheckResult[];
+  startedAt: string;
+  startedBy?: string;
+  status: string;
+  summary: string;
+  totalItems: number;
+  triggerRef?: string;
+  triggerType: string;
+}
+
+export interface CheckRunList {
+  items: CheckRun[];
+}
+
 export interface CheckSpec {
   execution: string;
   expectedCode?: number;
@@ -968,6 +1032,16 @@ export interface DatabaseConnectionTestInput {
   revision: number;
 }
 
+export interface Day {
+  day: string;
+  done: number;
+  failed: number;
+  jobDone: number;
+  jobFailed: number;
+  jobTotal: number;
+  total: number;
+}
+
 export interface DeliveryFileEntry {
   folder: boolean;
   key: string;
@@ -1088,13 +1162,6 @@ export interface DeployRunGroupVersionCreateRequest {
   members: RunGroupMember[];
   name: string;
   version: string;
-}
-
-export interface DeployStackActionRequest {
-  confirmEnvironment?: string;
-  rationale?: string;
-  stepId?: string;
-  targetId?: string;
 }
 
 export interface DeployStackCreateRequest {
@@ -1386,6 +1453,19 @@ export interface EnvironmentMember {
   name: string;
   status?: string;
   username: string;
+}
+
+export interface EnvironmentOverview {
+  active: number;
+  artifacts: number;
+  business: BusinessMetricsReport;
+  configs: number;
+  days: Day[];
+  nodes: number;
+  online: number;
+  recentDeliveries: OverviewDelivery[];
+  timezone: string;
+  total: number;
 }
 
 export interface EnvironmentSettings {
@@ -1964,10 +2044,23 @@ export interface IncidentActionView {
   state: "acknowledged" | "closed";
 }
 
+export interface IncidentDetail {
+  history: IncidentHistoryItem[];
+  incident: IncidentSummary;
+}
+
+export interface IncidentHistoryItem {
+  action: string;
+  actor: string;
+  at: string;
+  reason: string;
+  revision: number;
+}
+
 export interface IncidentSummary {
   firstSeen: string;
   handler?: string | null;
-  id: string;
+  id: number;
   kind: string;
   lastSeen: string;
   name: string;
@@ -2144,7 +2237,7 @@ export interface KittingSQLFile {
 }
 
 export interface LedgerEntry {
-  acceptedAt?: string;
+  acceptedAt: string;
   acceptedBy?: string;
   envId: string;
   id: string;
@@ -2476,6 +2569,12 @@ export interface NodeManagedFileView {
   status: "present" | "absent" | "unavailable";
 }
 
+export interface NodeOnlinePoint {
+  hour: string;
+  onlineRate: number;
+  samples: number;
+}
+
 export interface NodeProvisionRequest {
   action: "install" | "upgrade" | "uninstall";
   version?: string;
@@ -2553,6 +2652,16 @@ export interface OverviewAttention {
   items: AttentionItem[];
   nextCursor: string;
   total: number;
+}
+
+export interface OverviewDelivery {
+  id: string;
+  name: string;
+  product: string;
+  scenario: string;
+  status: string;
+  targetVersion: string;
+  updatedAt: string;
 }
 
 export interface ParamDefinition {
@@ -4161,6 +4270,31 @@ export interface Target {
   targetKey: string;
   targetKind: string;
   updatedAt: string;
+}
+
+export interface TelemetryPoint {
+  averageMs: number;
+  calls: number;
+  clientErrors: number;
+  hour: string;
+  maxMs: number;
+  serverErrors: number;
+}
+
+export interface TelemetryReport {
+  hours: number;
+  nodeTimeline: NodeOnlinePoint[];
+  routes: TelemetryRoute[];
+  timeline: TelemetryPoint[];
+}
+
+export interface TelemetryRoute {
+  averageMs: number;
+  calls: number;
+  clientErrors: number;
+  maxMs: number;
+  route: string;
+  serverErrors: number;
 }
 
 export interface TemplateParam {

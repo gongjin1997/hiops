@@ -5,10 +5,18 @@ import M from './messages.json'
 export type Mode = 'template' | 'global' | 'labels'
 export type Preview = { revision: string; items: Map<string, StackParameterItem> }
 
-export const readPreview = (raw: StackParameterPreview): Preview => ({
-  revision: raw.parameterSourceRevision,
-  items: new Map(raw.items.map((item) => [item.key, item])),
-})
+export function readPreview(raw: StackParameterPreview, templateRevision: string): Preview {
+  if (
+    !templateRevision ||
+    raw.templateRevision !== templateRevision ||
+    !raw.parameterSourceRevision?.trim()
+  )
+    throw new Error(M.failed)
+  return {
+    revision: raw.parameterSourceRevision,
+    items: new Map(raw.items.map((item) => [item.key, item])),
+  }
+}
 
 export function sourceName(item?: StackParameterItem) {
   if (!item || (item.issue && item.source !== 'conflict')) return M.unknown

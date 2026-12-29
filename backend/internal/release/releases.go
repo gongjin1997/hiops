@@ -30,14 +30,13 @@ import (
 
 // Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
-	DB                   *sql.DB
-	Routes               *httpx.RouteRegistry
-	OpenEnvDB            func(context.Context, string) (*sql.DB, error)
-	SoftwarePackageRoot  string
-	CredentialKey        string
-	ProjectAuth          httpx.ProjectAuth
-	RecordAgentInventory func(http.ResponseWriter, *http.Request)
-	NodeBusyCheck        func(context.Context, *sql.Tx, string) (bool, error)
+	DB                  *sql.DB
+	Routes              *httpx.RouteRegistry
+	OpenEnvDB           func(context.Context, string) (*sql.DB, error)
+	SoftwarePackageRoot string
+	CredentialKey       string
+	ProjectAuth         httpx.ProjectAuth
+	NodeBusyCheck       func(context.Context, *sql.Tx, string) (bool, error)
 	// RecordInventoryChangeTx records a finished release task against a host
 	// tracked in the delivery inventory, through the delivery inventory's
 	// single entry point.
@@ -156,7 +155,6 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/rollback", Permission: perm.PermReleaseRollback, Scope: httpx.ScopeEnvironment, Summary: "回滚软件发布到上一安装版本", Request: ReleaseActionConfirmRequest{}}, s.rollbackRelease)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.ReleaseClaimPath, s.claimReleaseTask)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.HeartbeatPath, s.heartbeatReleaseAgent)
-	httpx.HandleAgentRoute(mux, "POST", agentproto.InventoryPath, s.RecordAgentInventory)
 	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskArtifact, s.downloadReleaseArtifact)
 	httpx.HandleAgentRoute(mux, "POST", agentproto.TaskPattern+agentproto.TaskReport, s.reportReleaseTask)
 }
@@ -223,20 +221,14 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	for _, key := range []string{"application", "status", "q", "before", "limit"} {
-		if len(q[key]) > 1 {
-			httpx.Fail(w, http.StatusBadRequest, "发布列表查询参数不能重复")
-			return
-		}
-	}
-	limit, ok := httpx.ReadLimit(w, r, 200, 200)
+	params, ok := httpx.ReadCursorParams(w, r, "before", 200, 200, "q", "application", "status")
 	if !ok {
 		return
 	}
+	q := params.Values
 	var before releaseCursor
 	var err error
-	if raw := q.Get("before"); raw != "" {
+	if raw := params.Cursor; raw != "" {
 		before, err = parseReleaseCursor(raw)
 		if err != nil {
 			httpx.ChangeHTTP(w, err)
@@ -260,7 +252,7 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 400, "搜索文本过长")
 		return
 	}
-	page, err := loadReleasePage(r.Context(), s.DB, r.PathValue("environment"), limit, before, status, term, application)
+	page, err := loadReleasePage(r.Context(), s.DB, r.PathValue("environment"), params.Limit, before, status, term, application)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return

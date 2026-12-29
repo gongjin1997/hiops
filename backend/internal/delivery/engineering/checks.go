@@ -331,7 +331,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			StartedAt:   now,
 			FinishedAt:  &now,
 			Results:     []observe.CheckResult{res},
-		}, &def)
+		}, def)
 	}
 	if def.StartupDelaySeconds > 0 {
 		t := time.NewTimer(time.Duration(def.StartupDelaySeconds) * time.Second)
@@ -374,7 +374,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
-	run, err := observe.CreateRunningCheckRunTx(ctx, tx, observe.CheckRun{
+	run, err := observe.CreateCheckRunTx(ctx, tx, observe.CheckRun{
 		EnvID:       project,
 		CheckID:     def.ID,
 		TriggerType: triggerType,
@@ -473,7 +473,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		return observe.CheckRun{}, err
 	}
 	defer fTx.Rollback()
-	finalRun, err := observe.FinalizeCheckRunTx(ctx, fTx, project, run.ID, []observe.CheckDefinition{def})
+	finalRun, err := observe.FinalizeCheckRunTx(ctx, fTx, project, run.ID, def)
 	if err != nil {
 		return observe.CheckRun{}, err
 	}

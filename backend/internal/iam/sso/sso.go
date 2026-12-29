@@ -32,12 +32,6 @@ import (
 	"hiops/internal/store"
 )
 
-type (
-	Actor        = httpx.Actor
-	releaseError = httpx.ReleaseError
-	ssoIdentity  = ldap.Identity
-)
-
 type Service struct {
 	DB     *sql.DB
 	Routes *httpx.RouteRegistry
@@ -52,34 +46,13 @@ type Service struct {
 	SetUserEnvLevelTx    func(ctx context.Context, tx *sql.Tx, envID, userID string, level perm.Level) error
 }
 
-func (s Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {
-	httpx.RegisterAPI(m, s.Routes, spec, h)
-}
-func (s Service) actor(w http.ResponseWriter, r *http.Request) (Actor, bool) {
-	return s.ActorAuth(w, r)
-}
-
 // SecretOwner binds the client secret of a sign-in source to its kind.
 func SecretOwner(kind string) string {
 	return "iam-sso-provider:" + kind
 }
-func (s Service) RegisterRoutes(m *http.ServeMux) { s.registerSSORoutes(m) }
 
 func VerifyOIDCIDTokenForTest(ctx context.Context, client *http.Client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg string) (map[string]any, error) {
 	return verifyOIDCIDToken(ctx, client, rawToken, issuer, clientID, expectedNonce, jwksURI, clientSecret, expectedAlg)
-}
-
-func uid() string                                      { return store.UID() }
-func tokenDigest(raw string) string                    { return store.TokenDigest(raw) }
-func writeJSON(w http.ResponseWriter, code int, v any) { httpx.WriteJSON(w, code, v) }
-func fail(w http.ResponseWriter, code int, msg string) { httpx.Fail(w, code, msg) }
-func internalError(w http.ResponseWriter, err error)   { httpx.InternalError(w, err) }
-func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
-	return httpx.DecodeLimit(w, r, v, limit)
-}
-func changeHTTP(w http.ResponseWriter, err error) { httpx.ChangeHTTP(w, err) }
-func accountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
-	return auditpkg.RecordAccountEvent(ctx, tx, actor, subject, action)
 }
 
 const ssoBindCookieName = "hiops_sso_bind"
@@ -122,23 +95,23 @@ type IAMLDAPLoginRequest struct {
 	Password string `json:"password" label:"密码" required:"true" writeOnly:"true"`
 }
 
-func (s Service) registerSSORoutes(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Response: struct {
+func (s Service) RegisterRoutes(m *http.ServeMux) {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/sso", Response: struct {
 		Items []SSOProviderView `json:"items"`
 	}{}, Permission: perm.PermSystemUserRead, Scope: httpx.ScopePlatform, Summary: "查询平台单点登录提供商配置列表"}, s.handleListSSOProviders)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Response: SSOProviderView{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "保存平台单点登录提供商配置", Request: IAMSSOProviderUpsertRequest{}}, s.handleUpsertSSOProvider)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/providers", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: "/system/sso/{kind}", Response: SSOProviderView{}, Permission: perm.PermSystemUserWrite, Scope: httpx.ScopePlatform, Summary: "保存平台单点登录提供商配置", Request: IAMSSOProviderUpsertRequest{}}, s.handleUpsertSSOProvider)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/sso/providers", Response: struct {
 		Enabled  bool   `json:"enabled"`
 		Kind     string `json:"kind"`
 		Name     string `json:"name"`
 		LoginUrl string `json:"loginUrl,omitempty"`
 	}{}, Scope: httpx.ScopePublic, Summary: "查询当前已启用的单点登录入口"}, s.handlePublicSSOProviders)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/start", Response: struct {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/start", Response: struct {
 		AuthorizeUrl string `json:"authorizeUrl"`
 		State        string `json:"state"`
 	}{}, Scope: httpx.ScopePublic, Summary: "发起 OIDC 单点登录认证跳转"}, s.handleOIDCStart)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/callback", Response: httpx.Actor{}, Scope: httpx.ScopePublic, Summary: "处理 OIDC 单点登录认证回调"}, s.handleOIDCCallback)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/sso/ldap/login", Response: httpx.Actor{}, Scope: httpx.ScopePublic, Summary: "使用 LDAP 账号登录平台", Request: IAMLDAPLoginRequest{}}, s.handleLDAPLogin)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/sso/oidc/callback", Response: httpx.Actor{}, Scope: httpx.ScopePublic, Summary: "处理 OIDC 单点登录认证回调"}, s.handleOIDCCallback)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/sso/ldap/login", Response: httpx.Actor{}, Scope: httpx.ScopePublic, Summary: "使用 LDAP 账号登录平台", Request: IAMLDAPLoginRequest{}}, s.handleLDAPLogin)
 }
 
 func (s Service) loadSSOProvider(ctx context.Context, kind string) (*ssoProviderRecord, error) {
@@ -171,7 +144,7 @@ func (s Service) handleListSSOProviders(w http.ResponseWriter, r *http.Request) 
 	for _, kind := range []string{"oidc", "ldap"} {
 		rec, err := s.loadSSOProvider(r.Context(), kind)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if rec == nil {
@@ -188,21 +161,21 @@ func (s Service) handleListSSOProviders(w http.ResponseWriter, r *http.Request) 
 			UpdatedAt: &ts,
 		})
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": out})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": out})
 }
 
 func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request) {
-	actor, ok := s.actor(w, r)
+	actor, ok := s.ActorAuth(w, r)
 	if !ok {
 		return
 	}
 	kind := strings.ToLower(strings.TrimSpace(r.PathValue("kind")))
 	if kind != "oidc" && kind != "ldap" {
-		fail(w, http.StatusUnprocessableEntity, "仅支持配置 oidc 或 ldap 单点登录")
+		httpx.Fail(w, http.StatusUnprocessableEntity, "仅支持配置 oidc 或 ldap 单点登录")
 		return
 	}
 	var in IAMSSOProviderUpsertRequest
-	if !decodeLimit(w, r, &in, 64<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 64<<10) {
 		return
 	}
 	if in.Config == nil {
@@ -247,7 +220,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 		} else {
 			sealed, err := s.SealSecret(SecretOwner(kind), []byte(*in.Secret))
 			if err != nil {
-				internalError(w, err)
+				httpx.InternalError(w, err)
 				return
 			}
 			secretCipher = sealed
@@ -257,7 +230,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 
 	tx, err := s.DB.BeginTx(r.Context(), nil)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
@@ -268,7 +241,7 @@ func (s Service) handleUpsertSSOProvider(w http.ResponseWriter, r *http.Request)
 			other = "oidc"
 		}
 		if _, err := tx.ExecContext(r.Context(), `UPDATE iam_sso_providers SET enabled=false, updated_by=$2, updated_at=now() WHERE kind=$1`, other, actor.ID); err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 	}
@@ -288,18 +261,18 @@ ON CONFLICT(kind) DO UPDATE SET
 RETURNING updated_at`,
 		id, kind, name, in.Enabled, in.AutoProvision, cfgJSON, secretCipher, actor.ID).Scan(&updatedAt)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, fmt.Sprintf("%s:enabled=%t", kind, in.Enabled), "system.sso.update"); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, SSOProviderView{
+	httpx.WriteJSON(w, http.StatusOK, SSOProviderView{
 		ID: id, Kind: kind, Name: name, Enabled: in.Enabled,
 		AutoProvision: in.AutoProvision, Config: in.Config, HasSecret: len(secretCipher) > 0,
 		UpdatedAt: &updatedAt,
@@ -385,7 +358,7 @@ func (s Service) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request
 	for _, kind := range []string{"oidc", "ldap"} {
 		rec, err := s.loadSSOProvider(r.Context(), kind)
 		if err != nil {
-			internalError(w, err)
+			httpx.InternalError(w, err)
 			return
 		}
 		if rec != nil && rec.Enabled {
@@ -393,7 +366,7 @@ func (s Service) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request
 			if kind == "ldap" {
 				loginURL = "/api/v1/sso/ldap/login"
 			}
-			writeJSON(w, http.StatusOK, map[string]any{
+			httpx.WriteJSON(w, http.StatusOK, map[string]any{
 				"enabled":  true,
 				"kind":     rec.Kind,
 				"name":     rec.Name,
@@ -402,7 +375,7 @@ func (s Service) handlePublicSSOProviders(w http.ResponseWriter, r *http.Request
 			return
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"enabled": false, "kind": "", "name": ""})
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": false, "kind": "", "name": ""})
 }
 
 func cfgString(m map[string]any, key, def string) string {
@@ -589,7 +562,7 @@ func (s Service) failOIDCBrowserOrJSON(w http.ResponseWriter, r *http.Request, s
 		http.Redirect(w, r, target, http.StatusSeeOther)
 		return
 	}
-	fail(w, status, msg)
+	httpx.Fail(w, status, msg)
 }
 
 func randomURLSafe(n int) (string, error) {
@@ -604,7 +577,7 @@ func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	safeReturnTo := sanitizeOIDCReturnTo(r.URL.Query().Get("returnTo"))
 	rec, err := s.loadSSOProvider(r.Context(), "oidc")
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if rec == nil || !rec.Enabled {
@@ -627,30 +600,30 @@ func (s Service) handleOIDCStart(w http.ResponseWriter, r *http.Request) {
 	}
 	state, err := randomURLSafe(24)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	nonce, err := randomURLSafe(24)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	verifier, err := randomURLSafe(32)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	browserSecret, err := randomURLSafe(24)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	bindValue := encodeSSOBindCookie(browserSecret, safeReturnTo)
 	_, _ = s.DB.ExecContext(r.Context(), `DELETE FROM iam_oidc_states WHERE expires_at <= now()`)
 	if _, err := s.DB.ExecContext(r.Context(), `
 INSERT INTO iam_oidc_states(state_hash, nonce, verifier, browser_hash, expires_at)
-VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state), nonce, verifier, tokenDigest(bindValue)); err != nil {
-		internalError(w, err)
+VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, store.TokenDigest(state), nonce, verifier, store.TokenDigest(bindValue)); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 
@@ -663,7 +636,7 @@ VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state),
 	challenge := base64.RawURLEncoding.EncodeToString(challengeSum[:])
 	authURL, err := url.Parse(disc.AuthorizationEndpoint)
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	q := authURL.Query()
@@ -678,7 +651,7 @@ VALUES($1,$2,$3,$4,clock_timestamp()+interval '5 minutes')`, tokenDigest(state),
 	authURL.RawQuery = q.Encode()
 
 	if r.URL.Query().Get("format") == "json" {
-		writeJSON(w, http.StatusOK, map[string]any{"authorizeUrl": authURL.String(), "state": state})
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"authorizeUrl": authURL.String(), "state": state})
 		return
 	}
 	http.Redirect(w, r, authURL.String(), http.StatusFound)
@@ -691,7 +664,7 @@ func (s Service) consumeBoundOIDCState(ctx context.Context, state, bindCookieVal
 	var browserHash string
 	err := s.DB.QueryRowContext(ctx, `
 DELETE FROM iam_oidc_states WHERE state_hash=$1 AND browser_hash=$2 AND expires_at>clock_timestamp()
-RETURNING browser_hash`, tokenDigest(state), tokenDigest(bindCookieVal)).Scan(&browserHash)
+RETURNING browser_hash`, store.TokenDigest(state), store.TokenDigest(bindCookieVal)).Scan(&browserHash)
 	if err != nil {
 		return ""
 	}
@@ -706,7 +679,7 @@ func (s Service) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	rec, err := s.loadSSOProvider(r.Context(), "oidc")
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if rec == nil || !rec.Enabled {
@@ -752,16 +725,16 @@ func (s Service) handleOIDCCallback(w http.ResponseWriter, r *http.Request) {
 	var nonce, verifier, browserHash string
 	err = s.DB.QueryRowContext(r.Context(), `
 DELETE FROM iam_oidc_states WHERE state_hash=$1 AND expires_at>clock_timestamp()
-RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &verifier, &browserHash)
+RETURNING nonce, verifier, browser_hash`, store.TokenDigest(state)).Scan(&nonce, &verifier, &browserHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		s.failOIDCBrowserOrJSON(w, r, http.StatusForbidden, oidcErrorInvalidState, "OIDC 登录状态无效或已过期", "", false)
 		return
 	}
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
-	if subtle.ConstantTimeCompare([]byte(browserHash), []byte(tokenDigest(bindVal))) != 1 {
+	if subtle.ConstantTimeCompare([]byte(browserHash), []byte(store.TokenDigest(bindVal))) != 1 {
 		s.failOIDCBrowserOrJSON(w, r, http.StatusForbidden, oidcErrorInvalidState, "OIDC 浏览器绑定校验失败", "", false)
 		return
 	}
@@ -792,7 +765,7 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	}
 	tokenReq, err := http.NewRequestWithContext(r.Context(), http.MethodPost, disc.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -848,7 +821,7 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 		displayName = username
 	}
 
-	actor, err := s.completeSSOLogin(w, r, rec, ssoIdentity{
+	actor, err := s.completeSSOLogin(w, r, rec, ldap.Identity{
 		Subject:          subject,
 		Username:         username,
 		ExplicitUsername: explicitUsername,
@@ -857,7 +830,7 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 		EmailVerified:    emailVerified,
 	})
 	if err != nil {
-		var re *releaseError
+		var re *httpx.ReleaseError
 		if errors.As(err, &re) {
 			errCode := re.Code
 			if errCode == "" {
@@ -866,11 +839,11 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 			s.failOIDCBrowserOrJSON(w, r, re.Status, errCode, re.Message, verifiedReturnTo, false)
 			return
 		}
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
 	if r.URL.Query().Get("format") == "json" || strings.Contains(r.Header.Get("Accept"), "application/json") {
-		writeJSON(w, http.StatusOK, actor)
+		httpx.WriteJSON(w, http.StatusOK, actor)
 		return
 	}
 	target := "/"
@@ -880,17 +853,17 @@ RETURNING nonce, verifier, browser_hash`, tokenDigest(state)).Scan(&nonce, &veri
 	http.Redirect(w, r, target, http.StatusFound)
 }
 
-func (s Service) completeSSOLogin(w http.ResponseWriter, r *http.Request, rec *ssoProviderRecord, ext ssoIdentity) (Actor, error) {
+func (s Service) completeSSOLogin(w http.ResponseWriter, r *http.Request, rec *ssoProviderRecord, ext ldap.Identity) (httpx.Actor, error) {
 	ctx := r.Context()
 	ext.Subject = strings.TrimSpace(ext.Subject)
 	ext.Username = strings.ToLower(strings.TrimSpace(ext.Username))
 	ext.Email = strings.TrimSpace(ext.Email)
 	if ext.Subject == "" || ext.Username == "" {
-		return Actor{}, &releaseError{Status: http.StatusUnauthorized, Code: oidcErrorAuthFailed, Message: "外部身份缺少唯一标识"}
+		return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusUnauthorized, Code: oidcErrorAuthFailed, Message: "外部身份缺少唯一标识"}
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
-		return Actor{}, err
+		return httpx.Actor{}, err
 	}
 	defer tx.Rollback()
 
@@ -918,40 +891,40 @@ ORDER BY id ASC
 LIMIT 2
 FOR UPDATE`, ext.ExplicitUsername, ext.Username, ext.EmailVerified, ext.Email)
 		if qErr != nil {
-			return Actor{}, qErr
+			return httpx.Actor{}, qErr
 		}
 		var candidates []ssoCandidate
 		for rows.Next() {
 			var c ssoCandidate
 			if sErr := rows.Scan(&c.id, &c.status, &c.passHash, &c.mustChange); sErr != nil {
 				rows.Close()
-				return Actor{}, sErr
+				return httpx.Actor{}, sErr
 			}
 			candidates = append(candidates, c)
 		}
 		if rErr := rows.Err(); rErr != nil {
 			rows.Close()
-			return Actor{}, rErr
+			return httpx.Actor{}, rErr
 		}
 		rows.Close()
 
 		if len(candidates) > 1 {
-			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "外部身份命中多个本地账号，请联系平台管理员核对"}
+			return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "外部身份命中多个本地账号，请联系平台管理员核对"}
 		}
 		if len(candidates) == 0 {
 			if !rec.AutoProvision {
-				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorNotProvisioned, Message: "账号尚未由管理员预开通，请联系平台管理员"}
+				return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorNotProvisioned, Message: "账号尚未由管理员预开通，请联系平台管理员"}
 			}
 			// Auto-provision local account with default read-only role in default environment (方案 7.2).
-			userID = "u-sso-" + uid()
+			userID = "u-sso-" + store.UID()
 			username := sanitizeSSOUsername(ext.Username)
 			// Avoid username collision
 			var collision bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM iam_users WHERE lower(username)=lower($1))`, username).Scan(&collision); err != nil {
-				return Actor{}, err
+				return httpx.Actor{}, err
 			}
 			if collision {
-				username = username + "-" + uid()[:6]
+				username = username + "-" + store.UID()[:6]
 			}
 			displayName := strings.TrimSpace(ext.Name)
 			if displayName == "" {
@@ -962,14 +935,14 @@ FOR UPDATE`, ext.ExplicitUsername, ext.Username, ext.EmailVerified, ext.Email)
 			if _, err := tx.ExecContext(ctx, `
 INSERT INTO iam_users(id,username,name,email,password_hash,is_admin,account_status)
 VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email, passHash); err != nil {
-				return Actor{}, err
+				return httpx.Actor{}, err
 			}
 			// A new account may read the installed environment.
 			if err := s.SetUserEnvLevelTx(ctx, tx, store.InstalledEnvironment, userID, perm.LevelRead); err != nil {
-				return Actor{}, err
+				return httpx.Actor{}, err
 			}
-			if err := accountEvent(ctx, tx, userID, userID, "sso.auto_provision."+rec.Kind); err != nil {
-				return Actor{}, err
+			if err := auditpkg.RecordAccountEvent(ctx, tx, userID, userID, "sso.auto_provision."+rec.Kind); err != nil {
+				return httpx.Actor{}, err
 			}
 		} else {
 			cand := candidates[0]
@@ -978,38 +951,38 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 			var existingSub string
 			bErr := tx.QueryRowContext(ctx, `SELECT external_subject FROM iam_user_identities WHERE provider_id=$1 AND user_id=$2`, rec.ID, userID).Scan(&existingSub)
 			if bErr == nil && existingSub != ext.Subject {
-				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "该账号已绑定其他外部身份，请联系平台管理员"}
+				return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "该账号已绑定其他外部身份，请联系平台管理员"}
 			}
 			if bErr != nil && !errors.Is(bErr, sql.ErrNoRows) {
-				return Actor{}, bErr
+				return httpx.Actor{}, bErr
 			}
 			if status == "disabled" {
-				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号已被停用"}
+				return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号已被停用"}
 			}
 			switch passHash {
 			case "external-only", "sso-managed":
 				// Explicit external/SSO pre-provisioned account: activate pending/external-only
 				// without ever reviving a disabled account or clearing local forced-change state.
 				if cand.mustChange {
-					return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "账号状态受限，请联系平台管理员核对"}
+					return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "账号状态受限，请联系平台管理员核对"}
 				}
 				if status == "pending" || passHash == "external-only" {
 					passHash = "sso-managed"
 					if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET account_status='active', password_hash=$2 WHERE id=$1 AND account_status<>'disabled'`, userID, passHash); err != nil {
-						return Actor{}, err
+						return httpx.Actor{}, err
 					}
 					status = "active"
 				}
 			case "pending-activation", "pending-reset", "disabled":
 				// Never rewrite local unactivated/reset accounts into SSO-managed accounts.
-				return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "该本地账号尚未完成初始化，不能直接转为单点登录"}
+				return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "该本地账号尚未完成初始化，不能直接转为单点登录"}
 			default:
 				// Existing local password account: NEVER clear must_change_password or overwrite password_hash.
 				if status != "active" {
-					return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
+					return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
 				}
 				if cand.mustChange {
-					return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "该本地账号须先完成首次改密，不能直接转为单点登录"}
+					return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAuthFailed, Message: "该本地账号须先完成首次改密，不能直接转为单点登录"}
 				}
 			}
 		}
@@ -1017,46 +990,46 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 INSERT INTO iam_user_identities(provider_id,external_subject,user_id,external_username)
 VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
 			rec.ID, ext.Subject, userID, ext.Username); err != nil {
-			return Actor{}, err
+			return httpx.Actor{}, err
 		}
 		var boundUserID string
 		if err := tx.QueryRowContext(ctx, `SELECT user_id FROM iam_user_identities WHERE provider_id=$1 AND external_subject=$2`, rec.ID, ext.Subject).Scan(&boundUserID); err != nil || boundUserID != userID {
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return Actor{}, err
+				return httpx.Actor{}, err
 			}
-			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "该账号已绑定其他外部身份，请联系平台管理员"}
+			return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorIdentityConflict, Message: "该账号已绑定其他外部身份，请联系平台管理员"}
 		}
 	} else if err != nil {
-		return Actor{}, err
+		return httpx.Actor{}, err
 	} else {
 		if status == "disabled" {
-			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号已被停用"}
+			return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号已被停用"}
 		}
 		if status == "pending" && (passHash == "external-only" || passHash == "sso-managed") {
 			passHash = "sso-managed"
 			if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET account_status='active', password_hash=$2 WHERE id=$1 AND account_status<>'disabled'`, userID, passHash); err != nil {
-				return Actor{}, err
+				return httpx.Actor{}, err
 			}
 			status = "active"
 		} else if status == "active" && passHash == "external-only" {
 			passHash = "sso-managed"
 			if _, err := tx.ExecContext(ctx, `UPDATE iam_users SET password_hash=$2 WHERE id=$1 AND account_status='active'`, userID, passHash); err != nil {
-				return Actor{}, err
+				return httpx.Actor{}, err
 			}
 		}
 		if passHash == "pending-activation" || passHash == "pending-reset" || passHash == "disabled" {
-			return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
+			return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
 		}
 	}
 	if status != "active" {
-		return Actor{}, &releaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
+		return httpx.Actor{}, &httpx.ReleaseError{Status: http.StatusForbidden, Code: oidcErrorAccountDisabled, Message: "账号当前不可用"}
 	}
 
-	if err := accountEvent(ctx, tx, userID, userID, "sso.login."+rec.Kind); err != nil {
-		return Actor{}, err
+	if err := auditpkg.RecordAccountEvent(ctx, tx, userID, userID, "sso.login."+rec.Kind); err != nil {
+		return httpx.Actor{}, err
 	}
 	if err := tx.Commit(); err != nil {
-		return Actor{}, err
+		return httpx.Actor{}, err
 	}
 	return s.IssueSession(w, r, userID, passHash)
 }
@@ -1070,7 +1043,7 @@ func sanitizeSSOUsername(raw string) string {
 	}
 	s := strings.TrimLeft(b.String(), "_.-")
 	if len(s) < 2 {
-		return "sso-" + uid()[:8]
+		return "sso-" + store.UID()[:8]
 	}
 	if len(s) > 40 {
 		s = s[:40]
@@ -1309,20 +1282,20 @@ func VerifyJWKS(ctx context.Context, client *http.Client, jwksURI, alg, kid stri
 
 func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.AllowPasswordAttempt(r) {
-		fail(w, http.StatusTooManyRequests, "登录次数过多，请稍后再试")
+		httpx.Fail(w, http.StatusTooManyRequests, "登录次数过多，请稍后再试")
 		return
 	}
 	rec, err := s.loadSSOProvider(r.Context(), "ldap")
 	if err != nil {
-		internalError(w, err)
+		httpx.InternalError(w, err)
 		return
 	}
 	if rec == nil || !rec.Enabled {
-		fail(w, http.StatusNotFound, "LDAP 单点登录未启用")
+		httpx.Fail(w, http.StatusNotFound, "LDAP 单点登录未启用")
 		return
 	}
 	var in IAMLDAPLoginRequest
-	if !decodeLimit(w, r, &in, 16<<10) {
+	if !httpx.DecodeLimit(w, r, &in, 16<<10) {
 		return
 	}
 	var fe httpx.FieldErrors
@@ -1351,24 +1324,24 @@ func (s Service) handleLDAPLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	ext, err := ldap.AuthenticateLDAP(r.Context(), cfg, in.Username, in.Password)
 	if err != nil {
-		var re *releaseError
+		var re *httpx.ReleaseError
 		if errors.As(err, &re) {
-			changeHTTP(w, re)
+			httpx.ChangeHTTP(w, re)
 			return
 		}
 		reqID := httpx.SetRequestID(w.Header(), w.Header())
 		log.Printf("sso ldap authenticate failed id=%s type=%T", reqID, err)
 		if errors.Is(err, outbound.ErrDenied) {
-			fail(w, http.StatusBadGateway, "LDAP 认证连接被出站安全策略拒绝，请联系管理员核对平台配置")
+			httpx.Fail(w, http.StatusBadGateway, "LDAP 认证连接被出站安全策略拒绝，请联系管理员核对平台配置")
 			return
 		}
-		fail(w, http.StatusBadGateway, "LDAP 认证服务不可用，请稍后重试或联系管理员")
+		httpx.Fail(w, http.StatusBadGateway, "LDAP 认证服务不可用，请稍后重试或联系管理员")
 		return
 	}
 	actor, err := s.completeSSOLogin(w, r, rec, ext)
 	if err != nil {
-		changeHTTP(w, err)
+		httpx.ChangeHTTP(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, actor)
+	httpx.WriteJSON(w, http.StatusOK, actor)
 }

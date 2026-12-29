@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { hostAction } from '../hostOperations/declarations'
 import { changes, forWrite } from '../hostOperations/accounts'
-import { useParams, useSearchParams } from '@/lib/router'
+import { useParams } from '@/lib/router'
 import { usePermissions } from '@/lib/auth'
 import { saveAsTemplate as copy, createTemplate, updateTemplate, type DeployTemplate } from '../api'
 import { product, useDetail, useIntent, useVersions, validVersion, type Draft } from './requests'
@@ -14,21 +14,9 @@ type Snapshot = {
   protectedSource: boolean
 }
 
-export function useSelection() {
-  const params = useParams()
-  const [search] = useSearchParams()
-  const value = (name: string) => {
-    const query = search.getAll(name)
-    if (!query.length) return params[name]
-    if (query.length > 1 || (params[name] !== undefined && query[0] !== params[name])) return ''
-    return query[0]
-  }
-  return { version: value('version'), revision: value('revision') }
-}
-
 // 编辑器按环境、模板、版本和修订重新挂载。只在初次读取或自身写入成功后接纳并发凭据。
 export function useTemplate(env: string, id?: string) {
-  const { version, revision } = useSelection()
+  const { version, revision } = useParams()
   const list = useVersions(env, id)
   const detail = useDetail(env, id, { version, revision })
   const [snapshot, setSnapshot] = useState<Snapshot>()

@@ -11,15 +11,10 @@ import { useMe, useNavigation, usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatNumber } from '@/lib/format'
 import { labelOf } from '@/lib/status'
-import {
-  useBusinessMetrics,
-  useCheckMetrics,
-  useTelemetry,
-  type TelemetryRoute,
-  type VersionDistributionItem,
-} from '../api'
+import { useCheckMetrics, useTelemetry } from '../api'
+import type { TelemetryRoute, VersionDistributionItem } from '@/api/schema'
 import { CheckMetrics } from './CheckMetrics'
-import { checkSeries, hourly, jobRates, jobTrend } from '../series'
+import { checkSeries, hourly, jobRate, jobTrend } from '../series'
 import { formatMetricRoute } from '@/lib/format/routeName'
 import s from '../monitor.module.css'
 import {
@@ -82,14 +77,14 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
   const perms = usePermissions(env)
   const canRead = perms.has('ops.record:read')
   const canObserve = perms.has('observe.metric:read')
-  const overview = useExecutionOverview(env, canObserve)
-  const all = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined)
-  const jobs = jobTrend(all.days)
+  const overview = useExecutionOverview(env, canObserve, scope)
+  const ov = canObserve && !overview.error ? overview.data : undefined
+  const all = executionTrend(ov?.days)
+  const jobs = useMemo(() => jobTrend(all.days), [all.days])
   const rates = daily === 'jobs' && !!jobs
   const trend = rates ? jobs : all
   const failed = failedTile(env, jobs ?? all, canRead)
   const delta = (jobs ?? all).delta
-  const business = useBusinessMetrics(env, canObserve, scope)
   const telemetry = useTelemetry(env, hours, canObserve, scope)
 
   const showChecks = chart === 'checks'
@@ -97,19 +92,15 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
   const report =
     showChecks && !checks.error && checks.data?.hours === hours ? checks.data : undefined
   const chartQuery = showChecks ? checks : telemetry
-  const refreshing =
-    overview.isFetching || business.isFetching || telemetry.isFetching || checks.isFetching
+  const refreshing = overview.isFetching || telemetry.isFetching || checks.isFetching
   const refreshAll = () => {
     void overview.refetch()
-    void business.refetch()
     void telemetry.refetch()
     if (showChecks) void checks.refetch()
   }
 
   const tm =
-    canObserve && !telemetry.error && (!telemetry.data?.hours || telemetry.data.hours === hours)
-      ? telemetry.data
-      : undefined
+    canObserve && !telemetry.error && telemetry.data?.hours === hours ? telemetry.data : undefined
   const totals = tm?.routes?.reduce(
     (acc, row) => ({
       calls: acc.calls + row.calls,
@@ -129,8 +120,6 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         ? T.latency
         : T.throughput
   const alertKind = showChecks ? 'service_check' : chart === 'online' ? 'node' : 'api'
-  const apiChartEmpty =
-    !apiChart.x.length || apiChart.series.every((sr) => sr.data.every((v) => v === null || v === 0))
 
   const routeCols: Column<TelemetryRoute>[] = [
     {
@@ -220,14 +209,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
     },
   ]
 
-  const ov = canObserve && !overview.error ? overview.data : undefined
-  const bm =
-    canObserve &&
-    !business.error &&
-    business.data &&
-    (!business.data.envId || business.data.envId === env)
-      ? business.data
-      : undefined
+  const bm = ov?.business
   const attentionTotal =
     (bm?.unconfirmedCount ?? 0) +
     (bm?.manualInterventionCount ?? 0) +
@@ -333,12 +315,13 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         <PanelColumn>
           <Panel
             height="fit"
+            padding="none"
             title={T.hourly}
             extra={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1">
                 <Select
                   size="sm"
-                  className="w-32"
+                  className="w-28"
                   aria-label={T.hourly}
                   value={chart}
                   onChange={setChart}
@@ -379,8 +362,6 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                   error={chartQuery.error}
                   onRetry={() => void chartQuery.refetch()}
                 />
-              ) : apiChartEmpty ? (
-                <EmptyState compact title={msg.common.chartEmpty} />
               ) : (
                 <TimeSeries
                   x={apiChart.x}
@@ -429,9 +410,10 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
         <PanelColumn>
           <Panel
             height="fit"
+            padding="none"
             title={jobs ? T.daily : K.chartReleaseTitle}
             extra={
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-1">
                 {jobs && (
                   <Select
                     size="sm"
@@ -457,7 +439,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
               </div>
             }
           >
-            <div className={view === 'table' ? s.tableBody : undefined}>
+            <div className={view === 'table' ? s.tableBody : s.chartBody}>
               {overview.isLoading ? (
                 <Loading rows={2} title={false} />
               ) : overview.error ? (
@@ -474,7 +456,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                 <TimeSeries
                   x={trend.days.map((d) => d.day)}
                   series={[
-                    ...(rates ? [{ name: T.jobsPercent, data: jobRates(trend.days) }] : []),
+                    ...(rates ? [{ name: T.jobsPercent, data: trend.days.map(jobRate) }] : []),
                     { name: K.chartTotal, data: trend.days.map((d) => d.total) },
                     { name: K.chartDone, data: trend.days.map((d) => d.done ?? null) },
                     { name: K.chartFailed, data: trend.days.map((d) => d.failed ?? null) },
@@ -502,7 +484,7 @@ function MetricsContent({ env, scope }: { env: string; scope: string }) {
                 ? (bm.versionDistribution ?? []).filter((r) => !r.envId || r.envId === env)
                 : undefined
             }
-            query={business}
+            query={overview}
             empty={{ title: K.emptyVersions }}
           />
         </PanelColumn>

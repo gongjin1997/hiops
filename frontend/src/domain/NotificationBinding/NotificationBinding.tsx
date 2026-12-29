@@ -5,7 +5,7 @@ import type { NotificationBinding as Binding, NotificationOptions } from '@/api/
 import { msg } from '@/i18n'
 import { envApi } from '@/lib/env'
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
-import { isApiError } from '@/lib/request/errors'
+import { isApiError, errorRequestId } from '@/lib/request/errors'
 import N from './messages.json'
 import {
   Button,
@@ -104,7 +104,7 @@ function binding(value: Binding, events: { value: string }[]) {
 
 function problem(error: unknown, retry?: () => void, text = N.readError) {
   const code = status(error)
-  const id = isApiError(error) ? (error.details.requestId ?? error.body.requestId) : undefined
+  const id = errorRequestId(error)
   const reason = code === 403 ? N.denied : code === 404 ? N.missing : text
   return (
     <Notice
@@ -120,7 +120,7 @@ function problem(error: unknown, retry?: () => void, text = N.readError) {
       }
     >
       {reason}
-      {typeof id === 'string' && /^[\w-]{1,80}$/.test(id) && (
+      {id && (
         <>
           {' '}
           {N.number} <CopyText value={id} />

@@ -12,7 +12,6 @@ import { envKeys } from '@/lib/env'
 import { notify as N } from '../integrationMessages.json'
 import F from '../notificationMessages.json'
 import {
-  availableKinds,
   canTest,
   channelBody,
   createSaveIntent,
@@ -72,7 +71,7 @@ describe('渠道能力、主机与凭据', () => {
       })),
       total: 4,
     })
-    expect(availableKinds(first!)).toEqual(['webhook', 'wecom'])
+    expect(first?.kinds).toEqual(['webhook', 'wecom'])
     expect(first?.items.map((c) => c.kind)).toEqual(['webhook', 'wecom'])
     expect(first?.items[1].hasSigningSecret).toBe(false)
     expect(JSON.stringify(first)).not.toContain('private-')
@@ -86,10 +85,9 @@ describe('渠道能力、主机与凭据', () => {
   })
 
   it('仅通用能力时，不能把机器人保存为通用渠道', () => {
-    const legacy = { purposes: list.purposes, items: [] }
-    expect(availableKinds(legacy)).toEqual(['webhook'])
-    expect(draftErrors({ ...draft, kind: 'wecom' }, legacy).kind).toBe(F.choose)
-    expect(() => channelBody({ ...draft, kind: 'wecom' }, legacy)).toThrow(F.choose)
+    const webhook: ChannelList = { purposes: list.purposes, kinds: ['webhook'], items: [] }
+    expect(draftErrors({ ...draft, kind: 'wecom' }, webhook).kind).toBe(F.choose)
+    expect(() => channelBody({ ...draft, kind: 'wecom' }, webhook)).toThrow(F.choose)
   })
 
   it.each(robots)('%s 校验精确主机与 HTTPS 默认端口', (kind) => {
@@ -225,15 +223,6 @@ describe('只显示安全的测试结果', () => {
 
 const channelPath = '/api/v1/system/notification-channels'
 const runtime = '/api/v1/system/settings/runtime'
-const doc = {
-  paths: {
-    '/system/notification-channels': { get: {}, post: {} },
-    '/system/notification-channels/{id}': { put: {} },
-    '/system/notification-channels/{id}/test': { post: {} },
-    '/system/notification-tests/{id}': { get: {} },
-    '/environments/{env}/notification-options': { get: {} },
-  },
-}
 const permission = (write: boolean) => {
   const permissions = ['system.integration:read', ...(write ? ['system.integration:write'] : [])]
   return { permissions, platformPermissions: permissions }
@@ -282,7 +271,6 @@ function mount(
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     if (init.method === 'GET') {
       gets.push(url)
-      if (url === '/api/v1/openapi.json') return Response.json(doc)
       if (url === '/api/v1/system/integrations/status') return Response.json({ integrations: {} })
       if (url === runtime && settings.length) return settings.shift()
       if (url === channelPath + '?page=1&pageSize=200') {

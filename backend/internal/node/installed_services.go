@@ -64,10 +64,10 @@ type NodeInstalledServiceOperationRequest struct {
 }
 
 func (s *Service) registerInstalledServices(mux *http.ServeMux) {
-	s.registerEnvironmentAlias(mux, "GET", "/host-services", perm.PermNodeAgentRead, "查询环境已安装主机服务列表", nil, s.listInstalledServices)
-	s.registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", perm.PermNodeAgentRead, "查询节点已安装服务操作记录", nil, s.listInstalledServiceOperations)
-	s.registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", perm.PermNodeServiceControl, "提交已安装主机服务操作", NodeInstalledServiceOperationRequest{}, s.submitInstalledServiceOperation)
-	s.handleAgentRoute(mux, "POST", agentproto.InstalledServicesClaimPath, s.claimInstalledServiceOperation)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/host-services", Permission: perm.PermNodeAgentRead, Tag: "node", Summary: "查询环境已安装主机服务列表"}, s.listInstalledServices)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/host-services/{node}/operations", Permission: perm.PermNodeAgentRead, Tag: "node", Summary: "查询节点已安装服务操作记录"}, s.listInstalledServiceOperations)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/host-services/{node}/operations", Permission: perm.PermNodeServiceControl, Tag: "node", Summary: "提交已安装主机服务操作", Request: NodeInstalledServiceOperationRequest{}}, s.submitInstalledServiceOperation)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.InstalledServicesClaimPath, s.claimInstalledServiceOperation)
 }
 
 // A release becomes a service target only after its successful node task
@@ -82,22 +82,17 @@ const installedServiceSources = `
    AND r.package_format IN ('executable','elasticsearch-tar')
 `
 
-// 节点没按时领取或回报的操作，不等后台整理，读的时候就按过期、待核对显示。
-const serviceOperationFields = `id,node_id AS "nodeId",application,installed_release_id AS "releaseId",installed_task_id AS "taskId",action,
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown'
-      WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN 'expired'
-      ELSE status END AS status,coalesce(observed_state,'') AS state,
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown' ELSE coalesce(observed_health,'') END AS health,
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'action-unconfirmed' ELSE coalesce(result_reason,'') END AS reason,
- created_at AS "createdAt",CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN lease_until
-     WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN created_at+interval '5 minutes'
-     ELSE finished_at END AS "finishedAt"`
+const serviceOperationFields = `d.id,d.node_id AS "nodeId",d.application,d.installed_release_id AS "releaseId",d.installed_task_id AS "taskId",d.action,
+ ` + operationStatus + ` AS status,coalesce(d.observed_state,'') AS state,
+ CASE WHEN ` + leaseOver + ` THEN 'unknown' ELSE coalesce(d.observed_health,'') END AS health,
+ CASE WHEN ` + leaseOver + ` THEN 'action-unconfirmed' ELSE coalesce(d.result_reason,'') END AS reason,
+ d.created_at AS "createdAt",` + operationEnd + ` AS "finishedAt"`
 
 func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	node, ok := release.NodeFilter(w, r.URL.Query())
+	q, ok := release.NodeFilter(w, r)
 	if !ok {
 		return
 	}
@@ -113,9 +108,9 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 		return nil
 	}, `SELECT n.id,n.name,i.application,i.release_id,i.task_id,r.package_format,r.artifact_version,
  (SELECT row_to_json(op) FROM (SELECT `+serviceOperationFields+`
- FROM node_service_operations o WHERE o.environment_id=$1 AND o.node_id=n.id AND o.application=i.application
- AND o.installed_task_id IS NOT NULL ORDER BY o.created_at DESC,o.id DESC LIMIT 1) op)`+
-		installedServiceSources+` AND n.environment_id=$1 AND ($2='' OR n.id=$2) ORDER BY n.name,n.id,i.application`, r.PathValue("environment"), node)
+ FROM node_service_operations d WHERE d.environment_id=$1 AND d.node_id=n.id AND d.application=i.application
+ AND d.installed_task_id IS NOT NULL ORDER BY d.created_at DESC,d.id DESC LIMIT 1) op)`+
+		installedServiceSources+` AND n.environment_id=$1 AND ($2='' OR n.id=$2) ORDER BY n.name,n.id,i.application`, r.PathValue("environment"), q.Get("nodeId"))
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -128,33 +123,24 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	ctx := r.Context()
-	project, node, app := r.PathValue("environment"), r.PathValue("node"), r.URL.Query().Get("application")
+	q, ok := httpx.ReadSingleQuery(w, r, "application")
+	if !ok {
+		return
+	}
+	node, app := r.PathValue("node"), q.Get("application")
 	if !release.ValidReleaseText(node, 128) || !release.ApplicationSlug.MatchString(app) {
 		httpx.Fail(w, http.StatusBadRequest, "请提供有效的登记节点和应用")
 		return
 	}
-	var exists bool
-	if err := s.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND id=$2)", project, node).Scan(&exists); err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if !exists {
-		httpx.Fail(w, http.StatusNotFound, "当前环境没有此登记节点")
-		return
-	}
-	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, o *InstalledServiceOperation) error {
+	items, ok := nodeHistory(s, w, r, func(row *sql.Rows, o *InstalledServiceOperation) error {
 		return row.Scan(&o.ID, &o.NodeID, &o.Application, &o.ReleaseID, &o.TaskID, &o.Action, &o.Status, &o.State, &o.Health, &o.Reason, &o.CreatedAt, &o.FinishedAt)
 	}, `SELECT `+serviceOperationFields+`
- FROM node_service_operations
+ FROM node_service_operations d
  WHERE environment_id=$1 AND node_id=$2 AND application=$3 AND installed_task_id IS NOT NULL
- ORDER BY created_at DESC,id DESC`, project, node, app)
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
+ ORDER BY created_at DESC,id DESC`, app)
+	if ok {
+		httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[InstalledServiceOperation]{Items: items})
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[InstalledServiceOperation]{Items: items})
 }
 
 func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {

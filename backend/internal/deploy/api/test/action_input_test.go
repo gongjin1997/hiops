@@ -14,6 +14,11 @@ func TestStackActionInputScope(t *testing.T) {
 	f.seedStack("stack", "run")
 	for _, path := range []string{"deploy/stacks/stack/actions/", "executions/run/actions/"} {
 		for _, tc := range []struct{ action, raw, field string }{
+			{"cancel", `{"confirmEnvironment":"生产"}`, "confirmEnvironment"},
+			{"reconcile", `{"confirmEnvironment":"生产"}`, "confirmEnvironment"},
+			{"confirm-succeeded", `{"confirmEnvironment":"生产"}`, "confirmEnvironment"},
+			{"abandon", `{"confirmEnvironment":"生产"}`, "confirmEnvironment"},
+			{"retry", `{"confirmEnvironment":"a","confirmEnvironment":"b"}`, "confirmEnvironment"},
 			{"retry", `{"stepId":null}`, "stepId"},
 			{"retry", `{"stepId":""}`, "stepId"},
 			{"retry", `{"stepId":" "}`, "stepId"},
@@ -42,7 +47,6 @@ func TestStackActionInputScope(t *testing.T) {
 			})
 		}
 	}
-	invokeAPI(t, mux, "POST", "deploy/stacks/stack/actions/retry", `{"confirmEnvironment":"a","confirmEnvironment":"b"}`, 422)
 	invokeAPI(t, mux, "POST", "deploy/stacks/stack/actions/resume", `{}`, 400)
 	if f.count(`SELECT count(*) FROM exec_runs WHERE status='failed'`) != 1 || f.sends.Load() != 0 || f.reserved() != 0 {
 		t.Fatal("invalid scope had side effects")

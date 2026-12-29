@@ -69,6 +69,9 @@ func componentSnapshot(t *testing.T, db *sql.DB) string {
 func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := componentsPath(h.EnvID)
+	for _, q := range []string{"usableOnly=true&usableOnly=false", "q=%ff", "limit=5", "page=1&page=2"} {
+		h.API("GET", base+"?"+q, nil, 400, nil)
+	}
 	db := h.EnvDB()
 	candidate := exampleComponent("  双步  ", "  A_100%  ")
 	key := map[string]string{httpx.IdempotencyKeyHeader: store.UID()}

@@ -58,9 +58,8 @@ type OperationOverride struct {
 	ResponseSchema    string // Component schema name (e.g. "MeResponse")
 	SuccessStatus     string // Defaults to "200" (or "202" if spec.AsyncAccepted)
 	QueryParameters   []map[string]any
-	AdditionalErrors  map[string]any // HTTP status to another JSON shape besides ErrorEnvelope
-	PassThrough       bool           // Upstream status and payload may replace a platform response.
-	ResponseTypes     []any          // Alternative JSON results, e.g. a bare list or a page
+	PassThrough       bool  // Upstream status and payload may replace a platform response.
+	ResponseTypes     []any // Alternative JSON results, e.g. a bare list or a page
 	SuccessMediaTypes []string
 	AdditionalSuccess []string
 	ResponseHeaders   map[string]any
@@ -296,13 +295,6 @@ func Build(specs []httpx.RouteSpec, extraFragments ...Fragment) Document {
 			responses[code] = map[string]any{"description": description, "content": errRef}
 		}
 
-		for code, alt := range ov.AdditionalErrors {
-			choices := []any{map[string]any{"$ref": "#/components/schemas/ErrorEnvelope"}, reflector.Schema(alt)}
-			responses[code] = map[string]any{
-				"description": "平台错误或额外的认证要求",
-				"content":     map[string]any{"application/json": map[string]any{"schema": map[string]any{"anyOf": choices}}},
-			}
-		}
 		if ov.PassThrough {
 			responses["default"] = map[string]any{"description": "上游原始状态与正文，平台拒绝时返回 ErrorEnvelope", "content": successResp["content"]}
 			for code, response := range responses {

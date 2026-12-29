@@ -33,17 +33,17 @@ type historyWindow struct {
 }
 
 func readHistoryWindow(w http.ResponseWriter, r *http.Request) (historyWindow, bool) {
-	p, ok := httpx.ReadCursorParams(w, r, historyPageSize, maxHistoryPageSize)
+	p, ok := httpx.ReadCursorParams(w, r, "before", historyPageSize, maxHistoryPageSize)
 	if !ok {
 		return historyWindow{}, false
 	}
 	scope := historyCursor{Environment: r.PathValue("environment"), Template: r.PathValue("template"), Schedule: r.PathValue("schedule")}
-	if p.Before == "" {
+	if p.Cursor == "" {
 		return historyWindow{limit: p.Limit, before: scope}, true
 	}
 	var cursor historyCursor
-	if len(p.Before) > 1024 || httpx.DecodeCursor(p.Before, &cursor) != nil ||
-		cursor.Environment != scope.Environment || cursor.Template != scope.Template || cursor.Schedule != scope.Schedule ||
+	if len(p.Cursor) > 1024 || httpx.DecodeCursor(p.Cursor, &cursor) != nil ||
+		httpx.EncodeCursor(cursor) != p.Cursor || cursor.Environment != scope.Environment || cursor.Template != scope.Template || cursor.Schedule != scope.Schedule ||
 		cursor.CreatedAt.IsZero() || len(cursor.ID) > 128 || strings.TrimSpace(cursor.ID) == "" || strings.IndexByte(cursor.ID, 0) >= 0 {
 		httpx.Fail(w, http.StatusBadRequest, "历史记录游标无效")
 		return historyWindow{}, false

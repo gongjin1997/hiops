@@ -366,7 +366,7 @@ type LedgerEntry struct {
 	PlanDigest   string     `json:"planDigest,omitempty"`
 	ReportDigest string     `json:"reportDigest,omitempty"`
 	AcceptedBy   string     `json:"acceptedBy,omitempty"`
-	AcceptedAt   *time.Time `json:"acceptedAt,omitempty"`
+	AcceptedAt   time.Time  `json:"acceptedAt"`
 	SignedBy     string     `json:"signedBy,omitempty"`
 	SignedAt     *time.Time `json:"signedAt,omitempty"`
 }

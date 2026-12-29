@@ -195,12 +195,12 @@ func (s *Service) handleListComponents(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pg, ok := httpx.ReadPageParams(w, r, 100, httpx.MaxPageSize)
+	pg, ok := httpx.ReadPageParams(w, r, 100, "q", "usableOnly")
 	if !ok {
 		return
 	}
 	usable := false
-	if raw := r.URL.Query().Get("usableOnly"); raw != "" {
+	if raw := pg.Values.Get("usableOnly"); raw != "" {
 		v, err := strconv.ParseBool(raw)
 		if err != nil {
 			httpx.Fail(w, 400, "usableOnly 须为布尔值")

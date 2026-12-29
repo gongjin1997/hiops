@@ -766,11 +766,13 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	if selected := list(testInstalledServices+"?nodeId=missing", viewer, 200); selected == nil || len(selected) != 0 {
 		t.Fatalf("不存在的节点 %v", selected)
 	}
-	for _, q := range []string{"?nodeId=", "?nodeId=a&nodeId=b", "?nodeId=%00"} {
+	for _, q := range []string{"?nodeId=", "?nodeId=a&nodeId=b", "?nodeId=%00", "?nodeId=%zz", "?nodeId=+++", "?application=search", "?node=other"} {
 		identityRequest(t, h, "GET", testInstalledServices+q, nil, viewer, 400, nil)
 	}
 	identityRequest(t, h, "GET", testInstalledServices, nil, nil, 401, nil)
-	identityRequest(t, h, "GET", servicePath, nil, viewer, 400, nil)
+	for _, qs := range []string{"", "?application=search&application=elf", "?application=search&nodeId=ignored", "?application=%zz"} {
+		identityRequest(t, h, "GET", servicePath+qs, nil, viewer, 400, nil)
+	}
 	identityRequest(t, h, "GET", servicePath+"?application=search", nil, nil, 401, nil)
 	foreignPath := testNativeAPI + "/environments/" + foreign + "/host-services"
 	if got := list(foreignPath+"?nodeId="+host, admin, 200); len(got) != 0 {
@@ -1200,8 +1202,12 @@ func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	s.ReleaseService().RegisterRoutes(mux)
-	s.NodeService().RegisterNodeLifecycle(mux)
+	services := s.NodeService()
+	services.RegisterRoutes(mux)
+	if _, pattern := mux.Handler(httptest.NewRequest(http.MethodPost, agentproto.InventoryPath, nil)); pattern == "" {
+		t.Fatal("资产上报未随节点路由注册")
+	}
+	services.Release.RegisterRoutes(mux)
 	call := func(node, path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))

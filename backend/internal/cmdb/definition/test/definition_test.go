@@ -242,7 +242,9 @@ func TestProcessesPostgres(t *testing.T) {
 		t.Fatal("不能裁掉同一进程的其他主机")
 	}
 	page("filter[hostId]="+a+"&filter[state]=missing", 1, 1)
-	s.API(http.MethodGet, base+"?filter[state]=wrong", nil, http.StatusBadRequest, nil)
+	for _, q := range []string{"filter[state]=wrong", "filter[state]=running&filter[state]=missing", "filter[hostId]=%zz", "filter[missing]=wrong", "limit=5"} {
+		s.API(http.MethodGet, base+"?"+q, nil, http.StatusBadRequest, nil)
+	}
 	assettest.CheckSelection(t, s.ClusterHarness, base, java.ID, java.Name)
 	status, book := assettest.Raw(t, s.ClusterHarness, http.MethodPost, base+"/export?filter[state]=running&page=3&pageSize=1", []byte("{}"), nil)
 	if status != 200 {
@@ -282,25 +284,31 @@ func TestProcessesPostgres(t *testing.T) {
 // 资产模型只读：八类资产，字段名称取自接口，数量按当前环境数。
 func TestModelsPostgres(t *testing.T) {
 	s := newSetup(t)
-	s.host("a", "192.0.2.1", nil)
-	s.post("/cmdb/topology", map[string]any{"level": "business", "name": "电商"})
+	id := s.host("a", "192.0.2.1", nil)
+	s.post("/cmdb/processes", map[string]any{"name": "网关", "processName": "nginx", "hostIds": []string{id}})
+	biz := s.post("/cmdb/topology", map[string]any{"level": "business", "name": "电商"}).ID
+	cluster := s.post("/cmdb/topology", map[string]any{"level": "cluster", "parentId": biz, "name": "东区"}).ID
+	s.post("/cmdb/topology", map[string]any{"level": "module", "parentId": cluster, "name": "订单"})
 	corp := s.post("/master-data", map[string]any{"name": "集团"}).ID
-	s.post("/master-data", map[string]any{"name": "华东", "parentId": corp})
+	region := s.post("/master-data", map[string]any{"name": "华东", "parentId": corp}).ID
+	s.post("/master-data", map[string]any{"name": "内网", "parentId": region})
+	s.post("/master-data", map[string]any{"name": "外网", "parentId": region})
 	var list definition.CMDBModelList
 	s.API(http.MethodGet, s.env+"/cmdb/models", nil, http.StatusOK, &list)
-	counts, codes := map[string]int{}, map[string]bool{}
+	counts := map[string]int{}
 	for _, m := range list.Items {
-		counts[m.Code], codes[m.Code] = m.Count, true
+		counts[m.Code] = m.Count
 	}
-	if len(list.Items) != 8 || counts["host"] != 1 || counts["business"] != 1 || counts["enterprise"] != 1 || counts["region"] != 1 || counts["zone"] != 0 {
-		t.Fatalf("模型 %v", counts)
+	want := map[string]int{"host": 1, "process": 1, "business": 1, "cluster": 1, "module": 1, "enterprise": 1, "region": 1, "zone": 2}
+	if len(list.Items) != len(want) || !reflect.DeepEqual(counts, want) {
+		t.Fatalf("资产统计 %v，应为 %v", counts, want)
 	}
 	for _, m := range list.Items {
 		if len(m.Fields) == 0 || m.Fields[0].Name == "" {
 			t.Errorf("%s 没有字段", m.Name)
 		}
 		for _, r := range m.Relations {
-			if !codes[r.Model] {
+			if _, ok := counts[r.Model]; !ok {
 				t.Errorf("%s 的关系指向不存在的 %s", m.Name, r.Model)
 			}
 		}

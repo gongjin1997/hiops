@@ -34,10 +34,10 @@ func init() {
 			"GET /me/navigation":     {QueryParameters: env},
 			"GET /me/permissions":    {QueryParameters: env},
 			"GET /me":                {QueryParameters: env},
-			"POST /login": {AdditionalErrors: map[string]any{"401": struct {
-				Error       string `json:"error"`
-				MfaRequired bool   `json:"mfaRequired"`
-			}{}}, ErrorStatuses: map[string]string{"423": "账号暂时锁定", "429": "登录尝试过于频繁"}},
+			"POST /login": {ErrorStatuses: map[string]string{
+				"401": "登录未完成，MFA_REQUIRED 表示需要双因素验证码或恢复码",
+				"423": "账号暂时锁定", "429": "登录尝试过于频繁",
+			}},
 			"POST /me/password": {RequestSchema: "IAMPasswordChangeRequest"},
 		},
 	})
@@ -89,7 +89,7 @@ func ValidPassword(v string) bool { return len(v) >= 12 && len(v) <= 72 }
 func validLabel(v string) bool    { return strings.TrimSpace(v) != "" && len(v) <= 150 }
 
 func (s *Service) RegisterIdentity(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Response: BootstrapResponse{}, Scope: httpx.ScopePublic, Summary: "获取平台引导信息、当前会话与现场配置"}, func(w http.ResponseWriter, r *http.Request) {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/bootstrap", Response: BootstrapResponse{}, Scope: httpx.ScopePublic, Summary: "获取平台引导信息、当前会话与现场配置"}, func(w http.ResponseWriter, r *http.Request) {
 		var current *httpx.Actor
 		a, err := s.SessionActor(r)
 		if err == nil {
@@ -115,9 +115,9 @@ func (s *Service) RegisterIdentity(m *http.ServeMux) {
 		}
 		httpx.WriteJSON(w, 200, resp)
 	})
-	s.registerDeclared(m, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
-	s.registerDeclared(m, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
-	s.registerDeclared(m, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/members", Response: []EnvironmentMember{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境成员列表"}, s.listMembers)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/login", Response: SessionResponse{}, Scope: httpx.ScopePublic, Summary: "本地账号密码登录", Request: IAMLoginRequest{}}, s.login)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: "/logout", Response: AccountResult{}, Scope: httpx.ScopePublic, Summary: "退出当前登录会话"}, s.logout)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/members", Response: []EnvironmentMember{}, Permission: perm.PermEnvMemberRead, Scope: httpx.ScopeEnvironment, Summary: "查询当前环境成员列表"}, s.listMembers)
 }
 
 func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
@@ -372,7 +372,7 @@ func (s *Service) issueSessionWithPasswordStatus(w http.ResponseWriter, r *http.
 	}
 	if _, err = tx.ExecContext(ctx, `
 INSERT INTO iam_sessions(token_hash,user_id,expires_at,id,created_at,last_seen_at,ip_address,user_agent,csrf_token)
-VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`, store.TokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, clientIP(r), ua, csrf); err != nil {
+VALUES ($1,$2,clock_timestamp()+($3 * interval '1 hour'),$4,clock_timestamp(),clock_timestamp(),$5,$6,$7)`, store.TokenDigest(tok), actor.ID, cfg.AbsoluteTimeoutHours, sid, httpx.ClientIPKey(r), ua, csrf); err != nil {
 		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	// Enforce max concurrent sessions per user (方案 7.2: default 5), evicting oldest sessions.
@@ -402,7 +402,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	normUser := strings.ToLower(strings.TrimSpace(in.Username))
-	ip := clientIP(r)
+	ip := httpx.ClientIPKey(r)
 	id, hash, err := s.verifyAccountPassword(r.Context(), normUser, in.Password)
 	if err != nil {
 		_ = auditpkg.RecordPlatform(r.Context(), s.DB, auditpkg.Event{
@@ -474,10 +474,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]any{
-			"error":       "请输入有效的双因素动态验证码或恢复码",
-			"mfaRequired": true,
-		})
+		httpx.FailCode(w, http.StatusUnauthorized, "MFA_REQUIRED", "请输入有效的双因素动态验证码或恢复码", nil)
 		return
 	}
 	if rErr := s.recordLoginAttempt(r.Context(), normUser, ip, true); rErr != nil {
@@ -564,7 +561,7 @@ func (s *Service) logout(w http.ResponseWriter, r *http.Request) {
 			ResourceType: "auth",
 			ResourceID:   actor.ID,
 			Outcome:      "success",
-			SourceIP:     clientIP(r),
+			SourceIP:     httpx.ClientIPKey(r),
 		})
 	}
 	httpx.WriteJSON(w, 200, map[string]bool{"ok": true})

@@ -7,11 +7,9 @@ import (
 	"errors"
 	"hiops/internal/iam/perm"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"hiops/internal/deploy/stack"
 	"hiops/internal/execution"
@@ -88,30 +86,14 @@ func readStackFilter(w http.ResponseWriter, r *http.Request) (stackFilter, bool)
 		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "堆栈查询参数无效", map[string]any{"field": field})
 		return stackFilter{}, false
 	}
-	q, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return fail("query")
-	}
-	for k, v := range q {
-		switch k {
-		case "kind", "status", "q", "before", "limit":
-		default:
-			return fail("query")
-		}
-		if len(v) != 1 {
-			return fail(k)
-		}
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, 100, httpx.MaxPageSize)
+	pg, ok := httpx.ReadCursorParams(w, r, "before", 100, httpx.MaxPageSize, "q", "kind", "status")
 	if !ok {
 		return stackFilter{}, false
 	}
-	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
-		return fail("q")
-	}
-	f := stackFilter{needle: strings.ToLower(pg.Query), limit: pg.Limit, kind: q.Get("kind"), status: q.Get("status")}
-	if pg.Before != "" {
-		f.before, err = strconv.ParseInt(pg.Before, 10, 64)
+	f := stackFilter{needle: strings.ToLower(pg.Query), limit: pg.Limit, kind: pg.Values.Get("kind"), status: pg.Values.Get("status")}
+	if pg.Cursor != "" {
+		var err error
+		f.before, err = strconv.ParseInt(pg.Cursor, 10, 64)
 		if err != nil || f.before < 1 {
 			return fail("before")
 		}

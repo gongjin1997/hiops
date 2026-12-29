@@ -14,14 +14,13 @@
   min-width: 0;
 }
 .frame {
-  aspect-ratio: 9 / 8;
   width: 100%;
 }
-/* 按高度取景：画面左右各放宽一半，台面和阴影铺到左栏边上，不在取景框处切出竖边。近景的下边缘淡出。 */
+/* SVG 的 viewBox 向左右各扩半幅，按固有比例缩放，台面和阴影延伸到左栏边缘。 */
 .frame > svg {
   display: block;
   width: 200%;
-  height: 100%;
+  height: auto;
   margin-left: -50%;
   -webkit-mask-image: linear-gradient(black 98%, transparent);
   mask-image: linear-gradient(black 98%, transparent);

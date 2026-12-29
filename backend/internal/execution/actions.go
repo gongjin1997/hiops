@@ -15,9 +15,9 @@ import (
 // ResolutionInput carries actor identity and optional target selector and rationale
 // for audited manual intervention actions (方案 6.7 / P5-15).
 type ResolutionInput struct {
-	ConfirmEnvironment string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境重试执行时须填写当前环境名称"`
-	TargetID           string        `json:"targetId,omitempty" label:"目标编号"`
-	StepID             string        `json:"stepId,omitempty" label:"步骤编号"`
+	ConfirmEnvironment string        `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"仅重试时可传，生产环境重试须填写当前环境名称"`
+	TargetID           string        `json:"targetId,omitempty" label:"目标编号" desc:"核对、确认成功或确认失败时可指定待处理的目标"`
+	StepID             string        `json:"stepId,omitempty" label:"步骤编号" desc:"重试、核对、确认成功或确认失败时可指定步骤"`
 	Rationale          string        `json:"rationale,omitempty" label:"处理依据"`
 	ActorID            string        `json:"-"`
 	ActorName          string        `json:"-"`

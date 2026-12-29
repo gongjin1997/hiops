@@ -7,6 +7,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { AttentionItem, OverviewAttention } from '@/api/schema'
 import { authKeys, usePermissions } from '@/lib/auth'
 import { api } from '@/lib/request/client'
+import { useExecutionOverview } from '@/lib/executions/overview'
 import { ApiError } from '@/lib/request/errors'
 import { AttentionCard, AttentionTile, useAttention } from '../AttentionCard'
 import { readTasks, type HomeExecution } from '../api'
@@ -153,7 +154,8 @@ describe('同环境待办合并', () => {
 
 function Tasks() {
   const perms = usePermissions(env)
-  const model = useAttention(env, 'reader', perms)
+  const overview = useExecutionOverview(env, perms.has('observe.metric:read'), 'reader')
+  const model = useAttention(env, 'reader', perms, overview)
   return (
     <>
       <AttentionTile model={model} />
@@ -175,11 +177,20 @@ function mount(
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
   client.setQueryData(authKeys.navigation(env), { environmentId: env, permissions })
   const get = vi.spyOn(api, 'get').mockImplementation(async (url, opts) => {
     if (url.endsWith('/overview/attention')) return feed(String(opts?.query?.cursor ?? ''))
-    if (url.endsWith('/metrics/business'))
-      return { failedPrechecks: [], openIncidentsCount: 88, manualInterventionCount: 99 }
+    if (url.endsWith('/overview'))
+      return {
+        days: [],
+        business: {
+          envId: env,
+          failedPrechecks: [],
+          openIncidentsCount: 88,
+          manualInterventionCount: 99,
+        },
+      }
     if (url.endsWith('/incidents')) return [inc]
     if (url.endsWith('/executions')) return { items: [], total: 0 }
     if (url.endsWith('/navigation'))

@@ -181,11 +181,11 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 }
 
 func (s *Service) list(w http.ResponseWriter, r *http.Request) {
-	params, ok := httpx.ReadPageParams(w, r, 200, 200)
+	params, ok := httpx.ReadPageParams(w, r, 200, "q", "filter[enabled]")
 	if !ok {
 		return
 	}
-	filter := params.Filters["enabled"]
+	filter := strings.TrimSpace(params.Values.Get("filter[enabled]"))
 	if filter != "" && filter != "true" && filter != "false" {
 		httpx.FailField(w, "filter[enabled]", "请选择启用或停用")
 		return

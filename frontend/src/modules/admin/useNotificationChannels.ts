@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMe, useNavigation } from '@/lib/auth'
 import { newIdempotencyKey } from '@/lib/request/client'
-import { ApiError, isApiError } from '@/lib/request/errors'
+import { ApiError, isApiError, errorRequestId } from '@/lib/request/errors'
 import { adminKeys } from './api'
 import {
   canTest,
-  errorNumber,
   notifications,
   receipt,
   type Channel,
@@ -36,7 +35,7 @@ export function useNotificationChannels(statusDenied = false) {
     !!me.data?.user.id &&
     permissions.includes('system.integration:read') &&
     !nav.error
-  const write =
+  const canWrite =
     read && permissions.includes('system.integration:write') && me.data?.user.isAdmin === true
   const queryKey = ['platform', 'notification-channels', me.data?.user.id] as const
   const query = useQuery<Access>({
@@ -45,23 +44,19 @@ export function useNotificationChannels(statusDenied = false) {
     retry: false,
     queryFn: async ({ signal }) => {
       try {
-        const ready = await client.fetchQuery({
-          queryKey: ['platform', 'notification-routes'],
-          queryFn: notifications.routes,
-          staleTime: 300_000,
-          retry: false,
-        })
-        return ready ? await notifications.list(signal) : null
+        return await notifications.list(signal)
       } catch (error) {
         if (isApiError(error) && error.status === 403) return 'denied'
         if (isApiError(error) && error.status === 404) return null
         throw new ApiError(isApiError(error) ? error.status : 0, N.unavailable, '', {
-          requestId: errorNumber(error),
+          requestId: errorRequestId(error),
         })
       }
     },
   })
 
+  // 刷新失败时保留上次确认的列表和未决测试的幂等键，复读成功后再开放写入。
+  const write = canWrite && !query.error
   const denied =
     statusDenied ||
     (!me.isLoading && !nav.isLoading && !nav.error && !read) ||
@@ -94,11 +89,11 @@ export function useNotificationChannels(statusDenied = false) {
       client.removeQueries({ queryKey: ['platform', 'notification-channels'] })
   }, [client, query.data, read])
   useEffect(() => {
-    if (!list || !write) {
+    if (!list || !canWrite) {
       running.current?.abort()
       setAttempt(undefined)
     }
-  }, [list, write])
+  }, [list, canWrite])
 
   const revoke = async () => {
     await client.cancelQueries({ queryKey })
@@ -159,7 +154,7 @@ export function useNotificationChannels(statusDenied = false) {
         return
       }
       next.message = isApiError(error) && error.status === 409 ? N.testConflict : N.unknown
-      next.requestId = errorNumber(error)
+      next.requestId = errorRequestId(error)
     } finally {
       if (!controller.signal.aborted) {
         const updated = await refresh()

@@ -27,7 +27,7 @@ func TestNodeStatusAcrossViewsPostgres(t *testing.T) {
 	}
 	const base = "/api/v1/environments/main"
 	retired := map[string]bool{"n3": true, "n4": true, "n8": true}
-	for _, path := range []string{"/nodes", "/nodes?application=example&environment=staging"} {
+	for _, path := range []string{"/nodes", "/nodes?application=example"} {
 		var catalog release.CatalogNodeList
 		identityRequest(t, h, "GET", base+path, nil, admin, 200, &catalog)
 		if len(catalog.Items) != 10 {

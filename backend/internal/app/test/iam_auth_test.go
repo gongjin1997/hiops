@@ -378,14 +378,14 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		t.Fatalf("unexpected mfa enable response: %+v", enabled)
 	}
 
-	// 2. Login without TOTP fails (401 + mfaRequired:true), valid TOTP succeeds once,
+	// 2. Login without TOTP fails (401 + MFA_REQUIRED), valid TOTP succeeds once,
 	// replaying same or older TOTP step is rejected, strictly newer step succeeds, and recovery code works once.
-	var mfaPrompt map[string]any
+	var mfaPrompt httpx.ErrorEnvelope
 	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
 		"username": "mfa-user", "password": "MFAUserPass!2026",
 	}, nil, 401, &mfaPrompt)
-	if mfaPrompt["mfaRequired"] != true {
-		t.Fatalf("expected mfaRequired=true, got %v", mfaPrompt)
+	if mfaPrompt.Error.Code != "MFA_REQUIRED" || mfaPrompt.Error.Message == "" {
+		t.Fatal("expected structured MFA challenge")
 	}
 	// Replaying the T-1 code already used to enable MFA must fail!
 	identityRequest(t, h, "POST", "/api/v1/login", map[string]string{

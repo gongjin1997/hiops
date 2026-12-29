@@ -42,6 +42,7 @@ import {
   AsideSection,
   Button,
   Checkbox,
+  ConfirmProvider,
   DescriptionList,
   ErrorState,
   Field,
@@ -86,35 +87,64 @@ function connectionParams(steps: TemplateStep[]) {
   )
 }
 
-function StackForm({ env, permissions }: { env: string; permissions: string[] }) {
+type StackProps = { env: string; permissions: string[] }
+
+function useStackChoice(env: string) {
+  // 模板和版本写在地址里；只带模板时用打开那一刻的当前版本，之后不随版本表变化。
+  const [sp, setSp] = useSearchParams()
+  const [templateId = '', otherId] = sp.getAll('templateId')
+  const versions = sp.getAll('templateVersion')
+  const version = otherId !== undefined || versions.length > 1 ? '' : versions[0]
+  const list = useVersions(env, templateId)
+  const currentVersion = list.data?.currentVersion
+  const select = (choice: TemplateChoice) =>
+    setSp({ templateId: choice.id, templateVersion: choice.version }, { replace: true })
+  useEffect(() => {
+    if (version === undefined && currentVersion)
+      setSp({ templateId, templateVersion: currentVersion }, { replace: true })
+  }, [version, templateId, currentVersion, setSp])
+
+  const name = useState(() => generateStackName())
+  const service = useState('')
+  return { templateId, version, list, select, name, service }
+}
+
+// 名称属于本次建栈。参数、标签、预览和确认框只属于当前模板版本。
+function StackForm(props: StackProps) {
+  const choice = useStackChoice(props.env)
+  return (
+    <ConfirmProvider key={JSON.stringify([choice.templateId, choice.version])}>
+      <StackRequest {...props} choice={choice} />
+    </ConfirmProvider>
+  )
+}
+
+function StackRequest({
+  env,
+  permissions,
+  choice,
+}: StackProps & { choice: ReturnType<typeof useStackChoice> }) {
+  const {
+    templateId,
+    version,
+    list,
+    select,
+    name: [name, setName],
+    service: [serviceName, setServiceName],
+  } = choice
   const prod = productionConfirmMeta(useCurrentEnvironment().env, env)
   const navigate = useNavigate()
   const confirm = useConfirm()
   const intent = useIntent()
   const fields = useRef<HTMLDivElement>(null)
 
-  // 模板和版本写在地址里；只带模板时用打开那一刻的当前版本，之后不随版本表变化。
-  const [sp, setSp] = useSearchParams()
-  const templateId = sp.get('templateId') ?? ''
-  const version = sp.get('templateVersion') ?? undefined
-  const list = useVersions(env, templateId)
-  const currentVersion = list.data?.currentVersion
-  const select = (choice: TemplateChoice) =>
-    setSp({ templateId: choice.id, templateVersion: choice.version }, { replace: true })
-  useEffect(() => {
-    if (!version && currentVersion)
-      setSp({ templateId, templateVersion: currentVersion }, { replace: true })
-  }, [version, templateId, currentVersion, setSp])
-
-  const [name, setName] = useState(() => generateStackName())
-  const [serviceName, setServiceName] = useState('')
   const [overrides, setOverrides] = useState(new Map<string, Override>())
   const [onlyMissing, setOnlyMissing] = useState(false)
   const [editingKey, setEditingKey] = useState<string>()
   const [dropped, setDropped] = useState(false)
   const [tried, setTried] = useState(false)
 
-  const detail = useDetail(env, version ? templateId : undefined, { version })
+  const detail = useDetail(env, version === undefined ? undefined : templateId, { version })
   const template = detail.error ? undefined : detail.data
   const stepTypes = useStepTypes(env)
   const registry = stepTypes.data
@@ -179,11 +209,8 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
     },
   )
 
-  useUnsavedGuard(
-    (overrides.size > 0 || sources.labels.length > 0) &&
-      !submitMutation.isPending &&
-      !submitMutation.isSuccess,
-  )
+  const dirty = overrides.size > 0 || sources.labels.length > 0
+  useUnsavedGuard(dirty && !submitMutation.isPending && !submitMutation.isSuccess)
   // 等提交成功状态解除草稿离开保护后再进入回执页。
   const savedId = submitMutation.data?.id
   useEffect(() => {
@@ -193,7 +220,7 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
   const changeTemplate = async (choice: TemplateChoice) => {
     if (templateId === choice.id && version === choice.version) return
     if (
-      overrides.size &&
+      dirty &&
       !(await confirm({
         title: P.switchTemplate,
         content: P.replace,
@@ -202,12 +229,6 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
       }))
     )
       return
-    setOverrides(new Map())
-    setEditingKey(undefined)
-    setTried(false)
-    setOnlyMissing(false)
-    setDropped(false)
-    submitMutation.reset()
     select(choice)
   }
   const refresh = () => {
@@ -216,7 +237,7 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
     setDropped(false)
     void list.refetch()
     void stepTypes.refetch()
-    if (version) void detail.refetch()
+    if (version !== undefined) void detail.refetch()
   }
 
   const errors = isApiError(submitMutation.error) ? submitMutation.error.fieldErrors : []

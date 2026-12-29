@@ -8,13 +8,13 @@ import type {
   ComponentVersion,
   DeployRunGroupExecuteRequest,
   DeployRunGroupList,
-  DeployStackActionRequest,
   DeployStackCreateRequest,
   DeployStepTypeList,
   DeployTemplateImportRequest,
   DeployTemplateList,
   DeployTemplateListItem,
   DeployTemplateSaveAsRequest,
+  ResolutionInput,
   RunGroupMember as WireMember,
   RunGroupRecord,
   ScriptList,
@@ -247,7 +247,7 @@ export const executeStackAction = (
   env: string,
   id: string,
   action: StackAction,
-  body: DeployStackActionRequest = {},
+  body: ResolutionInput = {},
 ) =>
   api.post<StackRecord>(envApi(env, `/deploy/stacks/${enc(id)}/actions/${action}`), body, {
     idempotent: true,

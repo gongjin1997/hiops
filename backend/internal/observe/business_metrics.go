@@ -3,12 +3,13 @@ package observe
 import (
 	"context"
 	"database/sql"
-	"hiops/internal/iam/perm"
 	"net/http"
 	"sort"
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
 
 // VersionDistributionItem reports live version distribution per (env, product, service, version)
@@ -67,18 +68,13 @@ type BusinessMetricsReport struct {
 
 // QueryBusinessMetrics computes real-time business dimensions for one environment (envID != "")
 // or aggregated across all environments on the platform (envID == "").
-func (s *Service) QueryBusinessMetrics(ctx context.Context, envID string) (BusinessMetricsReport, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+func (s *Service) QueryBusinessMetrics(ctx context.Context, envID string) (report BusinessMetricsReport, err error) {
+	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var readErr error
+		report, readErr = queryBusinessMetricsTx(ctx, tx, envID)
+		return readErr
+	})
 	if err != nil {
-		return BusinessMetricsReport{}, err
-	}
-	defer tx.Rollback()
-
-	report, err := queryBusinessMetricsTx(ctx, tx, envID)
-	if err != nil {
-		return BusinessMetricsReport{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return BusinessMetricsReport{}, err
 	}
 	return report, nil

@@ -1,6 +1,7 @@
 package definition
 
 import (
+	"database/sql"
 	"net/http"
 
 	"hiops/internal/cmdb/host"
@@ -8,6 +9,7 @@ import (
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 // CMDBModel 是系统记录的一类资产。
@@ -92,22 +94,17 @@ func (a API) listModels(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rows, err := scope.DB.QueryContext(r.Context(), countModels)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	defer rows.Close()
-	counts := map[string]int{}
-	for rows.Next() {
+	counts := make(map[string]int, len(models))
+	err := store.EachRow(r.Context(), scope.DB, func(row *sql.Rows) error {
 		var code string
 		var n int
-		if err = rows.Scan(&code, &n); err != nil {
-			break
+		if err := row.Scan(&code, &n); err != nil {
+			return err
 		}
 		counts[code] = n
-	}
-	if err = rows.Err(); err != nil {
+		return nil
+	}, countModels)
+	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

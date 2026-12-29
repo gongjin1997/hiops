@@ -10,7 +10,6 @@ import { adminKeys } from '../api'
 import F from '../notificationMessages.json'
 import { notify as N } from '../integrationMessages.json'
 import {
-  availableKinds,
   canTest,
   notifications,
   testSummary,
@@ -71,7 +70,7 @@ export function NotificationSection(props: Props) {
 
 function ChannelSection({ model, list, statusError, userId }: Props & { userId: string }) {
   const { write, attempt, refreshing } = model
-  const kinds = availableKinds(list)
+  const { kinds } = list
   const address = useQuery({
     queryKey: [...adminKeys.settingsAll, 'notification-links', userId],
     queryFn: ({ signal }) => notifications.linkState(signal),
@@ -311,10 +310,10 @@ function ChannelSection({ model, list, statusError, userId }: Props & { userId: 
             list={list}
             model={model}
             onClose={() => setEditor(undefined)}
-            onSaved={(item, confirmed) => {
+            onSaved={(id, confirmed) => {
               setEditor(undefined)
               if (confirmed) {
-                setSaved(item.id)
+                setSaved(id)
                 void toast.success(N.saved)
               } else void toast.warning(N.saveRefresh)
             }}

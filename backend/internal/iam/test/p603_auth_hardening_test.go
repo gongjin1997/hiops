@@ -212,8 +212,9 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 		rec := doReq("mfa-step1-prompt", "198.51.100.20", "POST", "/api/v1/login", map[string]string{
 			"username": "p603-legacy-gate", "password": u1Pass,
 		}, nil, "", http.StatusUnauthorized)
-		if !strings.Contains(rec.Body.String(), `"mfaRequired":true`) {
-			t.Fatalf("stage=mfa-step1-prompt attempt=%d status=%d mfaRequiredMatched=false", i, rec.Code)
+		var challenge httpx.ErrorEnvelope
+		if err := json.Unmarshal(rec.Body.Bytes(), &challenge); err != nil || challenge.Error.Code != "MFA_REQUIRED" || challenge.Error.Message == "" {
+			t.Fatalf("stage=mfa-step1-prompt attempt=%d status=%d invalid challenge", i, rec.Code)
 		}
 	}
 	var mfaFailAudits int

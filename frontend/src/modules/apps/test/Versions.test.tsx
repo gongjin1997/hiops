@@ -9,6 +9,7 @@ import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../routes'
 import { appsKeys } from '../api'
+import L from '../versions/messages.json'
 import { FormNavigation } from '@/kit'
 
 const root = '/console/env/a/apps/'
@@ -425,6 +426,50 @@ it('建栈按所选版本读取参数，防连点，网络不明时同意图复�
     parameters: { mode: '覆盖值' },
   })
 })
+it.each([
+  'templateVersion=',
+  'templateVersion=v1&templateVersion=v2',
+  'templateId=t&templateVersion=v1',
+])('建栈版本选择有歧义时拒绝自动套用 %s', async (search) => {
+  const { router } = mount('stacks/new?templateId=t&' + search)
+  await screen.findByText(L.unavailable)
+  expect((await button('开始部署')).hasAttribute('disabled')).toBe(true)
+  expect(
+    read(tpl).length + read(tpl + '/versions/v1').length + read(tpl + '/versions/v2').length,
+  ).toBe(0)
+  expect(router.state.location.search).toBe('?templateId=t&' + search)
+  expect(writes()).toHaveLength(0)
+})
+it('建栈仅未指定版本时选当前版本，随后锁定地址', async () => {
+  const { router } = mount('stacks/new?templateId=t')
+  await field('v2')
+  expect(router.state.location.search).toBe('?templateId=t&templateVersion=v2')
+  expect(read(tpl)).toHaveLength(0)
+})
+it.each([
+  ['stacks/new?templateId=t&templateVersion=v1', { ...original, id: 'wrong' }],
+  ['stacks/new?templateId=t&templateVersion=v1', current],
+  ['templates/t/versions/v1/revisions/rev-old', original],
+] as const)('详情与请求不一致时不能操作 %s', async (entry, response) => {
+  mount(entry, (r) => (r.path === tpl + '/versions/v1' ? json(response) : undefined))
+  await screen.findByText(L.unavailable)
+  expect(screen.queryByRole('link', { name: '编辑模板' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '保存模板' })).toBeNull()
+  expect(screen.queryByText(response.name + '启动')).toBeNull()
+  expect(writes()).toHaveLength(0)
+})
+it('建栈按地址切换版本保留名称并清除旧版覆盖', async () => {
+  const { router } = mount('stacks/new?templateId=t&templateVersion=v1')
+  change(await field('v1'), '临时选项')
+  change(screen.getByLabelText('堆栈名称'), '门户-演练')
+  await act(async () => {
+    await router.navigate(root + 'stacks/new?templateId=t&templateVersion=v2')
+  })
+  await field('v2')
+  expect(screen.queryByDisplayValue('临时选项')).toBeNull()
+  expect(screen.getByDisplayValue('门户-演练')).toBeTruthy()
+  expect(writes()).toHaveLength(0)
+})
 it('建栈显式未知版本禁止提交', async () => {
   mount('stacks/new?templateId=t&templateVersion=gone')
   await screen.findByText('无法读取指定版本')
@@ -547,11 +592,14 @@ it('指定版本建栈失败恢复参数，换版取消保留、确认清空', a
   expect(screen.queryByDisplayValue('手填值')).toBeNull()
   expect(writes()).toHaveLength(1)
 })
-it('显式查询参数指定缺失版本也不回退当前', async () => {
-  mount(edit + '?version=missing')
-  await screen.findByText('无法读取指定版本')
-  expect(read(tpl)).toHaveLength(0)
-})
+it.each([edit + '?version=v1', history + '?revision=rev-first'])(
+  '编辑只按路径读取版本，拒绝混用查询参数 %s',
+  async (entry) => {
+    mount(entry)
+    await screen.findByText(L.unavailable)
+    expect(calls.some((r) => r.path.startsWith(tpl))).toBe(false)
+  },
+)
 it('冻结修订可另存环境副本，保留原始版本与修订', async () => {
   const { router } = mount('templates/t/versions/v2/revisions/rev-old', (r) => {
     if (r.path === tpl + '/save-as') return json({ ...frozen, id: 'new', name: '独立模板' }, 201)

@@ -24,6 +24,7 @@ const row = (name: string, envId = 'main') => ({
   product: 'suite',
   version: '1.0',
   status: 'accepted',
+  acceptedAt: '2026-12-20T07:00:00Z',
   reportDigest: 'digest',
 })
 const page = (name: string, env?: string, nextCursor?: string) =>
@@ -193,6 +194,7 @@ it.each([
   { envId: 'lab' },
   { projectId: 'another' },
   { reportDigest: 'bad' },
+  { acceptedAt: '2026-12-19T07:00:00Z' },
   { planDigest: 'wrong-plan' },
 ])('拒绝错属报告 %#', (fields) => {
   const entry = { ...row('来源'), planDigest: 'plan-sha' }
@@ -203,6 +205,14 @@ it.each([
 it.each(['..', '.', 'a/b', 'a?b', ''])('无效目标 %#', (projectId) => {
   expect(() => checkedPage({ items: [{ ...row('来源'), projectId }] }, 'main', true, [])).toThrow()
 })
+it.each(['', '2026-02-30T12:00:00Z', '0001-01-01T00:00:00Z', '2026-12-12'])(
+  '拒绝无效的验收时间 %#',
+  (acceptedAt) => {
+    expect(() =>
+      checkedPage({ items: [{ ...row('来源'), acceptedAt }] }, 'main', false, []),
+    ).toThrow(M.failed)
+  },
+)
 it('拒绝游标回环、重复和跨环境行', () => {
   const entry = row('来源')
   expect(() => checkedPage({ items: [entry], nextCursor: 'old' }, 'main', false, ['old'])).toThrow(

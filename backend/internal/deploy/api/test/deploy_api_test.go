@@ -196,7 +196,7 @@ func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
 		"POST /environments/{environment}/deploy/run-groups":                   {schema: "DeployRunGroupCreateRequest", required: true},
 		"POST /environments/{environment}/deploy/run-groups/{id}/execute":      {schema: "DeployRunGroupExecuteRequest", required: false},
 		"POST /environments/{environment}/deploy/stacks":                       {schema: "DeployStackCreateRequest", required: true},
-		"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {schema: "DeployStackActionRequest", required: false},
+		"POST /environments/{environment}/deploy/stacks/{id}/actions/{action}": {schema: "ResolutionInput", required: false},
 	}
 
 	for _, spec := range matched {

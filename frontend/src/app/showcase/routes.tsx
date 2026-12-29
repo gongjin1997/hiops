@@ -6,6 +6,7 @@ import { TimeSeries } from '@/domain/Chart/TimeSeries'
 import { HexGrid, type HexItem } from '@/domain/Hex/HexGrid'
 import { Logo } from '@/domain/Logo/Logo'
 import { msg } from '@/i18n'
+import { ApiError } from '@/lib/request/errors'
 import {
   ActionMenu,
   Avatar,
@@ -651,6 +652,11 @@ export function Component() {
           <NoMatchState title={T.states.noMatch} onClear={() => undefined} />
           <ErrorState error={new Error(T.states.error)} onRetry={() => undefined} />
           <ForbiddenState />
+          <ErrorState
+            error={
+              new ApiError(500, '', 'INTERNAL_ERROR', { requestId: 'req_146c2f8abcd0123456789abc' })
+            }
+          />
           <Loading rows={3} />
         </div>
       </Section>
@@ -676,7 +682,7 @@ export function Component() {
               name: T.charts.errors,
               color: 'destructive',
               lower: true,
-              data: wave(1).map((n) => Math.max(0, Math.round((n - 40) / 6))),
+              data: HOURS.map(() => 0),
             },
           ]}
         />

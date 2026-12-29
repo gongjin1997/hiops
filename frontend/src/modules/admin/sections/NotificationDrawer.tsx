@@ -1,15 +1,13 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { msg } from '@/i18n'
-import { isApiError } from '@/lib/request/errors'
+import { isApiError, errorRequestId } from '@/lib/request/errors'
 import F from '../notificationMessages.json'
 import { notify as N } from '../integrationMessages.json'
 import {
-  availableKinds,
   channelBody,
   createSaveIntent,
   draftErrors,
-  errorNumber,
   notifications,
   robotHosts,
   testSummary,
@@ -82,7 +80,7 @@ interface Props {
   model: NotificationModel
   list: ChannelList
   onClose: () => void
-  onSaved: (item: Channel, confirmed: boolean) => void
+  onSaved: (id: string, confirmed: boolean) => void
 }
 
 const fields: Record<keyof Draft, string> = {
@@ -134,7 +132,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
   const smtpUserVal = Form.useWatch('smtpUsername', form)?.trim()
   const source = typeof conflict === 'object' ? conflict : original
   const disabling = source?.enabled && !enabled
-  const kinds = availableKinds(list)
+  const { kinds } = list
   const [initialKind] = useState(original?.kind ?? kinds[0])
   const kind = Form.useWatch('kind', { form, preserve: true }) ?? initialKind
   const isSMTP = kind === 'smtp'
@@ -303,7 +301,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
       const latest = await model.refresh()
       if (active.current)
         onSaved(
-          saved,
+          saved.id,
           !!latest?.items.some(
             (c) => c.id === saved.id && c.kind === saved.kind && c.revision === saved.revision,
           ),
@@ -341,7 +339,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
           return
         }
       }
-      const number = errorNumber(e)
+      const number = errorRequestId(e)
       setError(
         <>
           {N.saveError} {number && <CopyText value={number} />}

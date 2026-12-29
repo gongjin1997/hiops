@@ -89,7 +89,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
 		return
 	}
-	in, ok := execution.ReadActionInput(w, r, action, true)
+	in, ok := execution.ReadActionInput(w, r, action)
 	if !ok {
 		return
 	}

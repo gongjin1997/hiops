@@ -4,8 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -37,95 +37,20 @@ type CheckMetricPoint struct {
 // CheckMetricsReport is returned by GET /api/v1/environments/{environment}/check-metrics.
 type CheckMetricsReport struct {
 	Hours    int                  `json:"hours"`
-	Checks   []CheckMetricSummary `json:"checks"`
-	Timeline []CheckMetricPoint   `json:"timeline"`
+	Checks   []CheckMetricSummary `json:"checks" required:"true"`
+	Timeline []CheckMetricPoint   `json:"timeline" required:"true"`
 }
 
-func recordCheckRunMetricsTx(ctx context.Context, tx *sql.Tx, run CheckRun) error {
-	if run.EnvID == "" {
-		return nil
-	}
-	finishedAt := time.Now().UTC()
-	if run.FinishedAt != nil && !run.FinishedAt.IsZero() {
-		finishedAt = run.FinishedAt.UTC()
-	}
-	minute := finishedAt.Truncate(time.Minute)
-
-	type agg struct {
-		name      string
-		passed    int64
-		failed    int64
-		timedOut  int64
-		totalDur  int64
-		maxDur    int64
-		hasResult bool
-	}
-	byCheck := make(map[string]*agg)
+// 每次运行只计一次最终判定。保留各次尝试的总耗时和最长耗时。
+func recordCheckRunMetricsTx(ctx context.Context, tx *sql.Tx, run CheckRun, name string) error {
+	var total, longest int64
 	for _, r := range run.Results {
-		cid := strings.TrimSpace(r.CheckID)
-		if cid == "" {
-			cid = strings.TrimSpace(run.CheckID)
-		}
-		if cid == "" {
-			continue
-		}
-		a, ok := byCheck[cid]
-		if !ok {
-			a = &agg{name: r.CheckName}
-			byCheck[cid] = a
-		}
-		if a.name == "" {
-			a.name = r.CheckName
-		}
-		a.hasResult = true
-		switch r.Verdict {
-		case VerdictPassed:
-			a.passed++
-		case VerdictTimeout:
-			a.timedOut++
-		case VerdictFailed:
-			a.failed++
-		}
-		dur := r.DurationMS
-		if dur < 0 {
-			dur = 0
-		}
-		a.totalDur += dur
-		if dur > a.maxDur {
-			a.maxDur = dur
-		}
+		total += max(r.DurationMS, 0)
+		longest = max(longest, r.DurationMS)
 	}
-	if len(byCheck) == 0 && strings.TrimSpace(run.CheckID) != "" {
-		a := &agg{}
-		switch run.Status {
-		case VerdictPassed:
-			a.passed = 1
-		case VerdictTimeout:
-			a.timedOut = 1
-		case VerdictFailed:
-			a.failed = 1
-		}
-		byCheck[strings.TrimSpace(run.CheckID)] = a
-	}
-
-	for cid, a := range byCheck {
-		runsCount := int64(1)
-		var passedInc, failedInc, timeoutInc int64
-		if a.hasResult {
-			// Record run-level outcome when this is a single-check run, or item-level rollup.
-			if a.failed == 0 && a.timedOut == 0 && a.passed > 0 {
-				passedInc = 1
-			} else if a.failed == 0 && a.timedOut > 0 {
-				timeoutInc = 1
-			} else if a.failed > 0 {
-				failedInc = 1
-			}
-		} else {
-			passedInc, failedInc, timeoutInc = a.passed, a.failed, a.timedOut
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO observe_check_minute_stats
+	_, err := tx.ExecContext(ctx, `INSERT INTO observe_check_minute_stats
  (environment_id, minute, check_id, check_name, runs, passed, failed, timed_out, total_duration_ms, max_duration_ms)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+VALUES ($1, $2, $3, $4, 1, ($5='passed')::int, ($5='failed')::int, ($5='timeout')::int, $6, $7)
 ON CONFLICT (environment_id, minute, check_id) DO UPDATE SET
  check_name = CASE WHEN EXCLUDED.check_name <> '' THEN EXCLUDED.check_name ELSE observe_check_minute_stats.check_name END,
  runs = observe_check_minute_stats.runs + EXCLUDED.runs,
@@ -134,110 +59,48 @@ ON CONFLICT (environment_id, minute, check_id) DO UPDATE SET
  timed_out = observe_check_minute_stats.timed_out + EXCLUDED.timed_out,
  total_duration_ms = observe_check_minute_stats.total_duration_ms + EXCLUDED.total_duration_ms,
  max_duration_ms = GREATEST(observe_check_minute_stats.max_duration_ms, EXCLUDED.max_duration_ms)`,
-			run.EnvID, minute, cid, a.name, runsCount, passedInc, failedInc, timeoutInc, a.totalDur, a.maxDur); err != nil {
-			return err
-		}
-	}
-	return nil
+		run.EnvID, run.FinishedAt.UTC().Truncate(time.Minute), run.CheckID, name, run.Status, total, longest)
+	return err
 }
 
-// QueryCheckMetrics reads aggregated service check metrics over the last hours (1..168).
+// QueryCheckMetrics 和遥测、节点在线率使用同一个分钟窗口及同一数据库快照。
 func (s *Service) QueryCheckMetrics(ctx context.Context, project, checkID string, hours int) (CheckMetricsReport, error) {
-	if hours < 1 || hours > 168 {
-		hours = 24
-	}
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return CheckMetricsReport{}, err
-	}
-	defer tx.Rollback()
-
-	checkID = strings.TrimSpace(checkID)
-	rows, err := tx.QueryContext(ctx, `SELECT
- check_id,
- COALESCE(MAX(NULLIF(check_name, '')), check_id) AS check_name,
- SUM(runs) AS runs,
- SUM(passed) AS passed,
- SUM(failed) AS failed,
- SUM(timed_out) AS timed_out,
- round((SUM(passed)::numeric * 100.0) / GREATEST(SUM(runs), 1), 2)::double precision AS pass_rate,
- round(SUM(total_duration_ms)::numeric / GREATEST(SUM(runs), 1), 2)::double precision AS average_ms,
- MAX(max_duration_ms) AS max_duration_ms
-FROM observe_check_minute_stats
-WHERE environment_id=$1
-  AND minute >= date_trunc('minute', now()) - ($2::integer * interval '1 hour')
-  AND ($3='' OR check_id=$3)
-GROUP BY check_id
-ORDER BY SUM(runs) DESC, check_id ASC`, project, hours, checkID)
-	if err != nil {
-		return CheckMetricsReport{}, err
-	}
-	checks := []CheckMetricSummary{}
-	for rows.Next() {
-		var item CheckMetricSummary
-		if err := rows.Scan(&item.CheckID, &item.CheckName, &item.Runs, &item.Passed, &item.Failed, &item.TimedOut,
-			&item.PassRate, &item.AverageMs, &item.MaxDurationMs); err != nil {
-			rows.Close()
-			return CheckMetricsReport{}, err
+	const counts = ` SUM(runs),SUM(passed),SUM(failed),SUM(timed_out) `
+	const source = ` FROM observe_check_minute_stats ` + metricWindow + ` AND ($3='' OR check_id=$3) `
+	report := CheckMetricsReport{Hours: hours}
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		args := []any{project, hours, checkID}
+		var err error
+		report.Checks, err = store.Rows(ctx, tx, func(row *sql.Rows, m *CheckMetricSummary) error {
+			return row.Scan(&m.CheckID, &m.CheckName, &m.Runs, &m.Passed, &m.Failed, &m.TimedOut, &m.PassRate, &m.AverageMs, &m.MaxDurationMs)
+		}, `SELECT check_id,COALESCE(MAX(NULLIF(check_name,'')),check_id),`+counts+`,
+  round(SUM(passed)::numeric*100/GREATEST(SUM(runs),1),2)::double precision,
+  round(SUM(total_duration_ms)::numeric/GREATEST(SUM(runs),1),2)::double precision,
+  MAX(max_duration_ms) `+source+` GROUP BY check_id ORDER BY SUM(runs) DESC,check_id`, args...)
+		if err != nil {
+			return err
 		}
-		checks = append(checks, item)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return CheckMetricsReport{}, err
-	}
-	rows.Close()
-
-	tRows, err := tx.QueryContext(ctx, `SELECT
- date_trunc('hour', minute) AS hour,
- SUM(runs) AS runs,
- SUM(passed) AS passed,
- SUM(failed) AS failed,
- SUM(timed_out) AS timed_out
-FROM observe_check_minute_stats
-WHERE environment_id=$1
-  AND minute >= date_trunc('minute', now()) - ($2::integer * interval '1 hour')
-  AND ($3='' OR check_id=$3)
-GROUP BY 1
-ORDER BY 1 ASC`, project, hours, checkID)
-	if err != nil {
-		return CheckMetricsReport{}, err
-	}
-	timeline := []CheckMetricPoint{}
-	for tRows.Next() {
-		var pt CheckMetricPoint
-		if err := tRows.Scan(&pt.Hour, &pt.Runs, &pt.Passed, &pt.Failed, &pt.TimedOut); err != nil {
-			tRows.Close()
-			return CheckMetricsReport{}, err
-		}
-		timeline = append(timeline, pt)
-	}
-	if err := tRows.Err(); err != nil {
-		tRows.Close()
-		return CheckMetricsReport{}, err
-	}
-	tRows.Close()
-
-	if err := tx.Commit(); err != nil {
-		return CheckMetricsReport{}, err
-	}
-	return CheckMetricsReport{Hours: hours, Checks: checks, Timeline: timeline}, nil
+		report.Timeline, err = store.Rows(ctx, tx, func(row *sql.Rows, p *CheckMetricPoint) error {
+			return row.Scan(&p.Hour, &p.Runs, &p.Passed, &p.Failed, &p.TimedOut)
+		}, `SELECT date_trunc('hour',minute,'UTC'),`+counts+source+`GROUP BY 1 ORDER BY 1`, args...)
+		return err
+	})
+	return report, err
 }
 
 func (s *Service) handleReadCheckMetrics(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	hours := 24
-	if raw := strings.TrimSpace(r.URL.Query().Get("hours")); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 168 {
-			httpx.Fail(w, http.StatusBadRequest, "统计周期须为 1 至 168 小时")
-			return
-		}
-		hours = n
+	q, ok := httpx.ReadSingleQuery(w, r, "hours", "checkId")
+	if !ok {
+		return
 	}
-	report, err := s.QueryCheckMetrics(r.Context(), r.PathValue("environment"), r.URL.Query().Get("checkId"), hours)
+	hours, ok := readMetricHours(w, q)
+	if !ok {
+		return
+	}
+	report, err := s.QueryCheckMetrics(r.Context(), r.PathValue("environment"), strings.TrimSpace(q.Get("checkId")), hours)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

@@ -25,8 +25,9 @@ type Day struct {
 }
 
 type Overview struct {
-	ReleaseTotal, ReleaseActive int64
-	Days                        []Day
+	ReleaseTotal  int64 `json:"total"`
+	ReleaseActive int64 `json:"active"`
+	Days          []Day `json:"days" required:"true"`
 }
 
 // OverviewTx 和列表共用来源。用站点自然日的实际起点分组，包括 23 或 25 小时的日期。

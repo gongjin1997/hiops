@@ -7,7 +7,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -142,22 +141,4 @@ WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT 
 		return denied
 	}
 	return nil
-}
-
-// ProjectRows runs a query and wraps each row via row_to_json(v).
-func ProjectRows(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]json.RawMessage, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT row_to_json(v) FROM ("+query+") v", args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []json.RawMessage{}
-	for rows.Next() {
-		var raw json.RawMessage
-		if err = rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		out = append(out, raw)
-	}
-	return out, rows.Err()
 }

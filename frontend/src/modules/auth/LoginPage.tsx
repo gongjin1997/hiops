@@ -35,17 +35,14 @@ function Card({ children, help }: { children: ReactNode; help?: ReactNode }) {
   )
 }
 
-/** 登录失败的说明：锁定、限流、双因素、普通错误（还剩几次由服务端给时显示）。 */
+/** 登录失败的说明：锁定、限流、双因素、普通错误。 */
 function loginError(e: unknown): string {
   if (!isApiError(e)) return msg.common.errors.network
   if (e.status === 423) return T.locked
   if (e.status === 429) return T.rateLimited
   // 临时密码已过期（24 小时内有效）：用服务端的说明，请管理员重设（页面设计「首次改密」）
   if (e.code === 'temporary_password_expired') return T.tempExpired
-  if (e.status === 401) {
-    const left = Number(e.body.remainingAttempts ?? e.details.remainingAttempts)
-    return Number.isFinite(left) && left > 0 ? T.badCredentialsLeft(left) : T.badCredentials
-  }
+  if (e.status === 401) return T.badCredentials
   return errorText(e)
 }
 
@@ -220,7 +217,7 @@ export function LoginPage() {
               : await authApi.login({ username: name, password })
             afterLogin(r, name)
           } catch (e) {
-            if (isApiError(e) && e.status === 401 && e.body.mfaRequired) {
+            if (isApiError(e) && e.status === 401 && e.code === 'MFA_REQUIRED') {
               setNotice(null)
               setStep('mfa')
               return

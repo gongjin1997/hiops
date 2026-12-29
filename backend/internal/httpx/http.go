@@ -10,7 +10,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 
@@ -90,20 +89,6 @@ func DecodeLimit(w http.ResponseWriter, r *http.Request, dst any, limit int64) b
 		return false
 	}
 	return true
-}
-
-// ReadLimit parses a bounded ?limit= query parameter.
-func ReadLimit(w http.ResponseWriter, r *http.Request, fallback, limitMax int) (int, bool) {
-	raw := r.URL.Query().Get("limit")
-	if raw == "" {
-		return fallback, true
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n < 1 || n > limitMax {
-		Fail(w, http.StatusBadRequest, "分页大小无效")
-		return 0, false
-	}
-	return n, true
 }
 
 // HandleAgentRoute registers the current node protocol path only.

@@ -350,79 +350,24 @@ type DeliveryLedgerPage struct {
 	NextCursor string        `json:"nextCursor,omitempty"`
 }
 
-type ledgerFilter struct {
-	env, product, version, scenario, search string
-	route, subject, actor                   string
-}
-
-type ledgerCursor struct {
-	ID    string     `json:"id"`
-	At    *time.Time `json:"at"`
-	Scope string     `json:"scope"`
-}
-
-// The binding prevents accidental reuse across users, routes or filters.
-// It confers no authority. Every page goes through the original route checks.
-func (q ledgerFilter) cursor(id string, at *time.Time) string {
-	if at != nil {
-		utc := at.UTC()
-		at = &utc
-	}
-	raw, _ := json.Marshal([]any{q.route, q.subject, q.actor, q.env, q.product, q.version, q.scenario, q.search, id, at})
-	return httpx.EncodeCursor(ledgerCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
-}
-
-// ListDeliveryLedgerForTest retains the first-page contract for existing Go callers.
-func (s *Service) ListDeliveryLedgerForTest(ctx context.Context, envID, product, ver, scenario string, limit int) ([]LedgerEntry, error) {
-	q := ledgerFilter{env: strings.TrimSpace(envID), product: strings.TrimSpace(product), version: strings.TrimSpace(ver), scenario: strings.TrimSpace(scenario)}
-	page, err := s.ledgerPage(ctx, q, ledgerCursor{}, limit)
-	return page.Items, err
-}
-
-const ledgerDefaultLimit = 50
-
-func (s *Service) ledgerPage(ctx context.Context, q ledgerFilter, after ledgerCursor, limit int) (DeliveryLedgerPage, error) {
-	if limit <= 0 || limit > httpx.MaxPageSize {
-		limit = ledgerDefaultLimit
-	}
-	// Preserve the original NULLS LAST ordering for historical rows without a
-	// timestamp. A NULL cursor time resumes inside that tail by id alone.
-	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.environment_id, r.project_id, coalesce(p.name,''),
- r.product, r.version, r.scenario, coalesce(p.status,'accepted'), r.plan_digest, r.report_digest,
+func (s *Service) ledgerPage(ctx context.Context, q deliveryList) (DeliveryLedgerPage, error) {
+	after, limit := q.after, q.limit
+	items, next, err := store.CursorPage(ctx, s.DB, limit, func(rows *sql.Rows, e *LedgerEntry) error {
+		return rows.Scan(&e.ID, &e.EnvID, &e.ProjectID, &e.ProjectName,
+			&e.Product, &e.Version, &e.Scenario, &e.Status, &e.PlanDigest, &e.ReportDigest,
+			&e.AcceptedBy, &e.AcceptedAt, &e.SignedBy, &e.SignedAt)
+	}, func(last *LedgerEntry) string { return q.cursor(last.ID, last.AcceptedAt) }, `SELECT r.id, r.environment_id, r.project_id, p.name,
+ r.product, r.version, r.scenario, p.status, r.plan_digest, r.report_digest,
  r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
-LEFT JOIN delivery_v2_projects p ON p.id=r.project_id
-WHERE (p.id IS NULL OR p.environment_id=r.environment_id)
- AND ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
+JOIN delivery_v2_projects p ON p.id=r.project_id AND p.environment_id=r.environment_id
+WHERE ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r.scenario=$4)
  AND ($3='' OR r.version=$3 OR (r.scenario='rollback' AND r.snapshot_json->'rollbackVersions' @> jsonb_build_array(jsonb_build_object('version',$3::text))))
  AND ($5::text='' OR strpos(lower(r.product),lower($5))>0 OR strpos(lower(r.version),lower($5))>0 OR strpos(lower(p.name),lower($5))>0)
- AND ($6::text='' OR (r.accepted_at,r.id)<($7::timestamptz,$6)
-      OR (r.accepted_at IS NULL AND ($7 IS NOT NULL OR r.id<$6)))
-ORDER BY r.accepted_at DESC NULLS LAST, r.id DESC
+ AND ($6::text='' OR (r.accepted_at,r.id)<($7::timestamptz,$6))
+ORDER BY r.accepted_at DESC, r.id DESC
 LIMIT $8`, q.env, q.product, q.version, q.scenario, q.search, after.ID, after.At, limit+1)
-	if err != nil {
-		return DeliveryLedgerPage{}, err
-	}
-	defer rows.Close()
-	page := DeliveryLedgerPage{Items: make([]LedgerEntry, 0, limit)}
-	for rows.Next() {
-		if len(page.Items) == limit {
-			last := page.Items[limit-1]
-			page.NextCursor = q.cursor(last.ID, last.AcceptedAt)
-			break
-		}
-		var e LedgerEntry
-		if err := rows.Scan(&e.ID, &e.EnvID, &e.ProjectID, &e.ProjectName,
-			&e.Product, &e.Version, &e.Scenario, &e.Status, &e.PlanDigest, &e.ReportDigest,
-			&e.AcceptedBy, &e.AcceptedAt, &e.SignedBy, &e.SignedAt); err != nil {
-			return DeliveryLedgerPage{}, err
-		}
-		page.Items = append(page.Items, e)
-	}
-	if err := rows.Err(); err != nil {
-		return DeliveryLedgerPage{}, err
-	}
-	return page, nil
+	return DeliveryLedgerPage{Items: items, NextCursor: next}, err
 }
 
 // ReportPDFLineUnits is how many half-width units one PDF report line holds.

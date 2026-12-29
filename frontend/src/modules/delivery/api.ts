@@ -12,6 +12,7 @@ import type {
   ArtifactEntry,
   CheckSpec,
   DeliveryPlan,
+  DeliveryLedgerPage,
   DeliveryParamView,
   DeliveryParamPage,
   ImportRequest,
@@ -57,7 +58,6 @@ import {
   type Access,
   type Filters,
   type NamedEnvironment,
-  type Page,
 } from './ledger/model'
 import M from './ledger/messages.json'
 import { msg } from '@/i18n'
@@ -278,7 +278,7 @@ export function useLedger(session: Access, filters: Filters, cursors: string[]) 
     queryFn: async ({ signal }) => {
       if (!currentLedger(client, session, all)) throw new Error(M.access)
       const path = all ? '/system/delivery/ledger' : envApi(env, '/delivery/ledger')
-      const data = await api.get<Page>(path, {
+      const data = await api.get<DeliveryLedgerPage>(path, {
         signal,
         query: { limit: 20, q: q.trim() || undefined, scenario: scenario || undefined, cursor },
       })

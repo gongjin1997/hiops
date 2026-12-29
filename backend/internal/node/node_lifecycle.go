@@ -122,15 +122,20 @@ func NodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, node string) (bool, 
 	return leased, err
 }
 
+// 列表、详情和落库都使用实际截止时间。同一条 SQL 内所有字段在同一时点判断。
+const (
+	leaseOver       = `d.status='leased' AND d.lease_until<statement_timestamp()`
+	queueOver       = `d.status='queued' AND d.created_at<statement_timestamp()-interval '5 minutes'`
+	operationStatus = `CASE WHEN ` + leaseOver + ` THEN 'unknown' WHEN ` + queueOver + ` THEN 'expired' ELSE d.status END`
+	operationEnd    = `CASE WHEN ` + leaseOver + ` THEN d.lease_until WHEN ` + queueOver + ` THEN d.created_at+interval '5 minutes' ELSE d.finished_at END`
+)
+
 func expireNodeLifecycle(ctx context.Context, tx *sql.Tx, node string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE node_service_operations
- SET status=CASE WHEN status='queued' THEN 'expired' ELSE 'unknown' END,
-     finished_at=CASE WHEN installed_task_id IS NULL THEN clock_timestamp()
-       WHEN status='queued' THEN created_at+interval '5 minutes' ELSE lease_until END,
+	_, err := tx.ExecContext(ctx, `UPDATE node_service_operations d
+ SET status=`+operationStatus+`, finished_at=`+operationEnd+`,
      observed_health=CASE WHEN installed_task_id IS NOT NULL AND status='leased' THEN 'unknown' ELSE observed_health END,
      result_reason=CASE WHEN installed_task_id IS NOT NULL AND status='leased' THEN 'action-unconfirmed' ELSE result_reason END
- WHERE node_id=$1 AND ((status='queued' AND created_at<clock_timestamp()-interval '5 minutes')
-    OR (status='leased' AND lease_until<clock_timestamp()))`, node)
+ WHERE d.node_id=$1 AND ((`+queueOver+`) OR (`+leaseOver+`))`, node)
 	return err
 }
 
@@ -314,27 +319,20 @@ type NodeLifecycleOperationList struct {
 	Items  []NodeLifecycleOperationView `json:"items" label:"最近动作" desc:"按提交时间倒序的最近 20 次本地服务动作，不含已安装服务的操作" required:"true"`
 }
 
-// nodeLifecycleViewSQL reads node_service_operations rows aliased d; a lease
-// that ran out reads as unknown and work queued for over 5 minutes as expired,
-// the same rule expireNodeLifecycle later writes.
-const nodeLifecycleViewSQL = `SELECT d.id,d.node_id,d.application,d.action,
- CASE WHEN d.status='leased' AND d.lease_until<clock_timestamp() THEN 'unknown'
-      WHEN d.status='queued' AND d.created_at<clock_timestamp()-interval '5 minutes' THEN 'expired'
-      ELSE d.status END,
- d.observed_state,coalesce(nullif(u.name,''),u.username,d.actor),d.created_at,d.finished_at
+const nodeLifecycleViewSQL = `SELECT d.id,d.node_id,d.application,d.action,` + operationStatus + `,
+ d.observed_state,coalesce(nullif(u.name,''),u.username,d.actor),d.created_at,` + operationEnd + `
  FROM node_service_operations d LEFT JOIN iam_users u ON u.id=d.actor`
 
-func scanNodeLifecycle(row interface{ Scan(...any) error }) (NodeLifecycleOperationView, error) {
-	var v NodeLifecycleOperationView
-	err := row.Scan(&v.ID, &v.NodeID, &v.Application, &v.Action, &v.Status, &v.State, &v.Actor, &v.CreatedAt, &v.FinishedAt)
-	return v, err
+func (v *NodeLifecycleOperationView) scan(row interface{ Scan(...any) error }) error {
+	return row.Scan(&v.ID, &v.NodeID, &v.Application, &v.Action, &v.Status, &v.State, &v.Actor, &v.CreatedAt, &v.FinishedAt)
 }
 
 func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	view, err := scanNodeLifecycle(s.DB.QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
+	var view NodeLifecycleOperationView
+	err := view.scan(s.DB.QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
  WHERE d.environment_id=$1 AND d.id=$2 AND d.installed_task_id IS NULL`, r.PathValue("environment"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "本地服务动作不存在")
@@ -348,51 +346,49 @@ func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
+// 判断节点是否属于当前环境和读取操作共用快照。无登记返回 404，有登记但无历史返回空数组。
+func nodeHistory[T any](s *Service, w http.ResponseWriter, r *http.Request, scan func(*sql.Rows, *T) error, query string, extra ...any) ([]T, bool) {
+	ctx := r.Context()
+	env, node := r.PathValue("environment"), r.PathValue("node")
+	var items []T
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var known bool
+		if err := tx.QueryRowContext(ctx, `SELECT true FROM node_agents WHERE environment_id=$1 AND id=$2`, env, node).Scan(&known); err != nil {
+			return err
+		}
+		var err error
+		items, err = store.Rows(ctx, tx, scan, query, append([]any{env, node}, extra...)...)
+		return err
+	})
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "当前环境没有此登记节点")
+		return nil, false
+	}
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return nil, false
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return items, true
+}
+
 func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	ctx, db := r.Context(), s.DB
-	project, node := r.PathValue("environment"), r.PathValue("node")
-	var known bool
-	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if !known {
-		httpx.Fail(w, http.StatusNotFound, "当前环境没有此登记节点")
-		return
-	}
-	rows, err := db.QueryContext(ctx, nodeLifecycleViewSQL+`
+	items, ok := nodeHistory(s, w, r, func(row *sql.Rows, v *NodeLifecycleOperationView) error { return v.scan(row) }, nodeLifecycleViewSQL+`
  WHERE d.environment_id=$1 AND d.node_id=$2 AND d.installed_task_id IS NULL
- ORDER BY d.created_at DESC,d.id DESC LIMIT 20`, project, node)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
+ ORDER BY d.created_at DESC,d.id DESC LIMIT 20`)
+	if ok {
+		httpx.WriteJSON(w, http.StatusOK, NodeLifecycleOperationList{NodeID: r.PathValue("node"), Items: items})
 	}
-	defer rows.Close()
-	out := NodeLifecycleOperationList{NodeID: node, Items: []NodeLifecycleOperationView{}}
-	for rows.Next() {
-		view, err := scanNodeLifecycle(rows)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		out.Items = append(out.Items, view)
-	}
-	if err := rows.Err(); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, out)
 }
 
-func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
-	s.handleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
+func (s *Service) registerNodeLifecycle(mux *http.ServeMux) {
+	httpx.HandleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
 	s.registerInstalledServices(mux)
-	s.handleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "POST", "/node-lifecycle", perm.PermNodeServiceControl, "提交节点本地服务控制动作", NodeLifecycleOperationRequest{}, s.submitNodeLifecycle)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/node-lifecycle", Permission: perm.PermNodeServiceControl, Tag: "node", Summary: "提交节点本地服务控制动作", Request: NodeLifecycleOperationRequest{}}, s.submitNodeLifecycle)
 	for _, read := range []struct {
 		pattern, summary string
 		response         any

@@ -279,6 +279,16 @@ func TestParameterScopeEndpointsPostgres(t *testing.T) {
 			if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ID != saved.ID || page.Items[0].Mapping != service || !page.Items[0].Sensitive || !page.Items[0].HasValue || page.Items[0].Value != "" {
 				t.Fatal("list should return the redacted item in its own scope")
 			}
+			for _, bad := range []string{"q=x&q=y", filter + "&" + filter, "q=%zz", "limit=1", "appid=ALL&mapping=sample-api"} {
+				h.API("GET", base+"?"+bad, nil, 400, nil)
+			}
+			for _, query := range []string{"%25", "SCOPE%25CHECK", "SC_PE_CHECK"} {
+				var none parameter.DeliveryParamPage
+				h.API("GET", base+"?q="+query+"&"+filter, nil, 200, &none)
+				if none.Items == nil || len(none.Items) != 0 || none.Total != 0 {
+					t.Fatalf("搜索按字面匹配 %q，共 %d 条", query, none.Total)
+				}
+			}
 			path := base + "/" + saved.ID
 			resp := h.DoRaw("POST", path+"/reveal", map[string]int{"reason": 1}, nil)
 			raw, err := io.ReadAll(resp.Body)
@@ -308,6 +318,17 @@ func TestParameterScopeEndpointsPostgres(t *testing.T) {
 			}
 			h.API("GET", history+"&q=changed&before="+first.NextCursor, nil, 400, nil)
 			h.API("GET", history+"&before=bad", nil, 400, nil)
+			var empty parameter.ParamHistoryPage
+			h.API("GET", history+"&q=SCOPE%25CHECK", nil, 200, &empty)
+			if empty.Items == nil || len(empty.Items) > 0 || empty.NextCursor != "" {
+				t.Fatalf("历史搜索把百分号当作通配符")
+			}
+			var literal parameter.ParamHistoryPage
+			h.API("GET", history+"&q=scope_check", nil, 200, &literal)
+			if len(literal.Items) != 1 || literal.Items[0].ID != item.ID || literal.NextCursor == "" {
+				t.Fatal("历史搜索应忽略大小写并保留翻页")
+			}
+
 		})
 	}
 }

@@ -2,10 +2,10 @@
 // 不另设“状态总览”：状态直接挂在导航上，测试连接和结果在各分区里；旧地址 overview 转到对象存储。
 import { Navigate, useLocation, useParams } from '@/lib/router'
 
-import { isApiError } from '@/lib/request/errors'
+import { isApiError, errorRequestId } from '@/lib/request/errors'
 import { notify as N } from '../integrationMessages.json'
 import { useNotificationChannels } from '../useNotificationChannels'
-import { errorNumber, summaryStatus } from '../notifications'
+import { summaryStatus } from '../notifications'
 import { NotificationSection } from '../sections/NotificationSection'
 import s from '../admin.module.css'
 import { msg } from '@/i18n'
@@ -102,7 +102,7 @@ export function IntegrationsPage() {
       {msg.common.retry}
     </Button>
   )
-  const requestId = errorNumber(model.error)
+  const requestId = errorRequestId(model.error)
   return (
     <SplitPanel
       side={

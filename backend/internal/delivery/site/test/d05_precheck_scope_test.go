@@ -193,7 +193,11 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 	var hist struct {
 		Items []struct{ ID, OldValue, NewValue, Scope, ServiceName string }
 	}
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/params/history?category=spec&serviceName=cfg-core", nil, http.StatusOK, &hist)
+	path := "/api/v1/environments/" + h.EnvID + "/delivery/params/history?"
+	for _, q := range []string{"category=spec&category=app", "serviceName=cfg-core&serviceName=other", "before=&before=x", "key=%zz", "limit=1&pageSize=20", "cursor=x"} {
+		h.API(http.MethodGet, path+q, nil, http.StatusBadRequest, nil)
+	}
+	h.API(http.MethodGet, path+"category=spec&serviceName=cfg-core", nil, http.StatusOK, &hist)
 	if len(hist.Items) != 3 {
 		t.Fatalf("need 3 distinct capacity/spec revisions, got %d", len(hist.Items))
 	}

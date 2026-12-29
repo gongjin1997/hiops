@@ -68,12 +68,11 @@ func (a API) listItems(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q", "labelId", "sensitive")
 	if !ok {
 		return
 	}
-	query := r.URL.Query()
-	label, sensitive := strings.TrimSpace(query.Get("labelId")), query.Get("sensitive")
+	label, sensitive := strings.TrimSpace(page.Values.Get("labelId")), page.Values.Get("sensitive")
 	if sensitive != "" && sensitive != "true" && sensitive != "false" {
 		httpx.FailField(w, "sensitive", "是否敏感须为 true 或 false")
 		return
@@ -298,7 +297,7 @@ func (a API) listRevisions(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	page, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize)
 	if !ok {
 		return
 	}

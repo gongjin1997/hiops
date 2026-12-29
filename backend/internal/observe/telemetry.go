@@ -103,20 +103,12 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Summary:     "查询可处理的容器清单修订和缩容下线待办",
 		Response:    OverviewAttention{},
 	}, s.overviewAttention)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", OperationID: "getEnvBusinessMetrics", Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/overview", Response: EnvironmentOverview{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "获取环境运维总览与业务运行维度"}, s.ProjectOverview)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/metrics/business", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", OperationID: "getEnvBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取环境业务运行指标（待推进队列与等待时长、待核对、需人工处理、失败预检与现网版本分布）"}, s.handleEnvBusinessMetrics)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/system/metrics/business", Permission: perm.PermSystemEnvironmentRead, Scope: httpx.ScopePlatform, Tag: "observe", OperationID: "getPlatformBusinessMetrics", Response: BusinessMetricsReport{}, Summary: "获取平台跨环境业务运行指标（各环境待推进队列、待核对、需人工处理、失败预检与版本分布）"}, s.handlePlatformBusinessMetrics)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Response: struct {
-		Hours        int              `json:"hours"`
-		Routes       []map[string]any `json:"routes"`
-		Timeline     []map[string]any `json:"timeline"`
-		NodeTimeline []map[string]any `json:"nodeTimeline"`
-	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/telemetry", Response: TelemetryReport{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境接口调用遥测统计"}, s.readTelemetry)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents", Response: []IncidentSummary{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境告警事件列表"}, s.readIncidents)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Response: struct {
-		Incident IncidentSummary  `json:"incident"`
-		History  []map[string]any `json:"history"`
-	}{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/incidents/{incident}", Response: IncidentDetail{}, Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询环境告警事件详情"}, s.incidentDetail)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     "POST",
 		Pattern:    p + "/incidents/{incident}/actions",
@@ -130,51 +122,84 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerCheckRoutes(m)
 }
 
+type telemetryTotals struct {
+	Calls        int64   `json:"calls"`
+	ClientErrors int64   `json:"clientErrors"`
+	ServerErrors int64   `json:"serverErrors"`
+	AverageMs    float64 `json:"averageMs"`
+	MaxMs        float64 `json:"maxMs"`
+}
+
+type TelemetryRoute struct {
+	Route string `json:"route"`
+	telemetryTotals
+}
+
+type TelemetryPoint struct {
+	Hour time.Time `json:"hour"`
+	telemetryTotals
+}
+
+type TelemetryReport struct {
+	Hours        int               `json:"hours"`
+	Routes       []TelemetryRoute  `json:"routes" required:"true"`
+	Timeline     []TelemetryPoint  `json:"timeline" required:"true"`
+	NodeTimeline []NodeOnlinePoint `json:"nodeTimeline" required:"true"`
+}
+
+const metricWindow = ` WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour') AND minute<=now() `
+
+func readMetricHours(w http.ResponseWriter, q url.Values) (int, bool) {
+	if !q.Has("hours") {
+		return 24, true
+	}
+	n, err := strconv.Atoi(q.Get("hours"))
+	if err != nil || n < 1 || n > 168 {
+		httpx.Fail(w, http.StatusBadRequest, "统计周期须为 1 至 168 小时")
+		return 0, false
+	}
+	return n, true
+}
+
 func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	hours := 24
-	if x := r.URL.Query().Get("hours"); x != "" {
-		n, e := strconv.Atoi(x)
-		if e != nil || n < 1 || n > 168 {
-			httpx.Fail(w, 400, "统计周期须为 1 至 168 小时")
-			return
+	q, ok := httpx.ReadSingleQuery(w, r, "hours")
+	if !ok {
+		return
+	}
+	hours, ok := readMetricHours(w, q)
+	if !ok {
+		return
+	}
+	ctx, env := r.Context(), r.PathValue("environment")
+	report := TelemetryReport{Hours: hours}
+	const totals = `SUM(calls),SUM(client_errors),SUM(server_errors),
+ round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2),round(MAX(max_us)::numeric/1000,2)
+ FROM observe_api_minute_stats ` + metricWindow
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var err error
+		report.Routes, err = store.Rows(ctx, tx, func(r *sql.Rows, m *TelemetryRoute) error {
+			return r.Scan(&m.Route, &m.Calls, &m.ClientErrors, &m.ServerErrors, &m.AverageMs, &m.MaxMs)
+		}, `SELECT route,`+totals+`GROUP BY route ORDER BY SUM(calls) DESC,route`, env, hours)
+		if err != nil {
+			return err
 		}
-		hours = n
-	}
-	ctx := r.Context()
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if e != nil {
-		httpx.InternalError(w, e)
+		report.Timeline, err = store.Rows(ctx, tx, func(r *sql.Rows, m *TelemetryPoint) error {
+			return r.Scan(&m.Hour, &m.Calls, &m.ClientErrors, &m.ServerErrors, &m.AverageMs, &m.MaxMs)
+		}, `SELECT date_trunc('hour',minute,'UTC'),`+totals+`GROUP BY 1 ORDER BY 1`, env, hours)
+		if err != nil {
+			return err
+		}
+		report.NodeTimeline, err = nodeTimeline(ctx, tx, env, hours)
+		return err
+	})
+	if err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
-	defer tx.Rollback()
-	// Use the same transaction clock, bounds and weighted totals for both views.
-	const totals = `SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",
- round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs"
- FROM observe_api_minute_stats WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour')
- AND minute<=now() `
-	routes, e := store.ProjectRows(ctx, tx, `SELECT route,`+totals+`GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("environment"), hours)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	timeline, e := store.ProjectRows(ctx, tx, `SELECT date_trunc('hour',minute,'UTC') AS hour,SUM(server_errors) AS errors,`+totals+`GROUP BY 1 ORDER BY 1`, r.PathValue("environment"), hours)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	nodes, e := nodeTimeline(ctx, tx, r.PathValue("environment"), hours)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if e = tx.Commit(); e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	httpx.WriteJSON(w, 200, map[string]any{"hours": hours, "routes": routes, "timeline": timeline, "nodeTimeline": nodes})
+	httpx.WriteJSON(w, http.StatusOK, report)
 }
 
 // The same snapshot determines both newly detected and recovered source episodes.
@@ -289,7 +314,7 @@ func (s *Service) SweepIncidents(ctx context.Context) error {
 }
 
 type IncidentSummary struct {
-	ID               string     `json:"id"`
+	ID               int64      `json:"id"`
 	Name             string     `json:"name"`
 	Kind             string     `json:"kind"`
 	SourceID         string     `json:"sourceId"`
@@ -300,6 +325,23 @@ type IncidentSummary struct {
 	Revision         int        `json:"revision"`
 	Handler          *string    `json:"handler" nullable:"true"`
 	ReleaseID        *string    `json:"releaseId" nullable:"true"`
+}
+
+type IncidentHistoryItem struct {
+	Revision int       `json:"revision"`
+	Action   string    `json:"action"`
+	Reason   string    `json:"reason"`
+	At       time.Time `json:"at"`
+	Actor    string    `json:"actor"`
+}
+
+type IncidentDetail struct {
+	Incident IncidentSummary       `json:"incident"`
+	History  []IncidentHistoryItem `json:"history" required:"true"`
+}
+
+func scanIncident(r *sql.Rows, i *IncidentSummary) error {
+	return r.Scan(&i.ID, &i.Kind, &i.SourceID, &i.Name, &i.State, &i.FirstSeen, &i.LastSeen, &i.SourceResolvedAt, &i.Revision, &i.Handler, &i.ReleaseID)
 }
 
 const incidentSelect = `SELECT i.id,i.kind,i.source_id AS "sourceId",i.name,i.state,i.first_seen AS "firstSeen",i.last_seen AS "lastSeen",i.source_resolved_at AS "sourceResolvedAt",i.revision,
@@ -329,9 +371,25 @@ func init() {
 		}
 		return map[string]any{"name": name, "in": "query", "description": description, "schema": schema}
 	}
+	const read = "GET /api/v1/environments/{environment}/"
+	hours := map[string]any{"name": "hours", "in": "query", "description": "最近的小时数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 168, "default": 24}}
+	check := query("checkId", "服务检查编号", nil)
 	openapi.RegisterFragment(openapi.Fragment{
-		Name: "observe_incidents",
+		Name: "observe_filters",
 		Operations: map[string]openapi.OperationOverride{
+			read + "overview": {QueryParameters: []map[string]any{
+				{"name": "days", "in": "query", "description": "按自然日统计的天数", "schema": map[string]any{"type": "integer", "enum": []int{7, 14}, "default": 7}},
+				query("timezone", "时区，留空使用现场设置", nil),
+			}},
+			read + "checks": {QueryParameters: []map[string]any{
+				query("scopeType", "检查范围", checkScopes), query("scopeId", "范围编号", nil), query("stage", "执行阶段", nil),
+			}},
+			read + "check-runs": {QueryParameters: []map[string]any{
+				check, query("triggerType", "检查来源", checkTriggers), query("triggerRef", "触发对象", nil),
+				{"name": "limit", "in": "query", "description": "最近的运行条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+			}},
+			read + "check-metrics": {QueryParameters: []map[string]any{hours, check}},
+			read + "telemetry":     {QueryParameters: []map[string]any{hours}},
 			"GET " + incidentPath: {
 				Description: "先按条件筛选，再取最近的 300 条。只看没有恢复的（open、acknowledged、active、unresolved）时全部返回；unresolved 包括人工关闭但来源还没有恢复的。",
 				QueryParameters: []map[string]any{
@@ -344,25 +402,20 @@ func init() {
 	})
 }
 
-// one 取只能写一次的查询参数；写了不认识的值算无效。
-func one(q url.Values, name string, allowed []string) (string, bool) {
-	v := q.Get(name)
-	return v, len(q[name]) <= 1 && (v == "" || slices.Contains(allowed, v))
-}
-
 func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	checkID := q.Get("checkId")
-	kind, kindOK := one(q, "kind", incidentKinds)
-	if !kindOK || len(q["checkId"]) > 1 || strings.ContainsRune(checkID, 0) || len(checkID) > 256 {
+	q, ok := httpx.ReadSingleQuery(w, r, "state", "checkId", "kind")
+	if !ok {
+		return
+	}
+	checkID, kind, state := q.Get("checkId"), q.Get("kind"), q.Get("state")
+	if kind != "" && !slices.Contains(incidentKinds, kind) || len(checkID) > 256 {
 		httpx.Fail(w, http.StatusBadRequest, "告警筛选条件无效")
 		return
 	}
-	state, ok := one(q, "state", incidentStates)
-	if !ok {
+	if state != "" && !slices.Contains(incidentStates, state) {
 		httpx.Fail(w, http.StatusBadRequest, "告警状态无效")
 		return
 	}
@@ -379,15 +432,9 @@ func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if e != nil {
-		httpx.ReadError(w, r, e)
-		return
-	}
-	defer tx.Rollback()
 	// Apply the metric's scope before the recent-history cap. A later
 	// recovery must not displace an older incident still being handled.
-	out, e := store.ProjectRows(ctx, tx, incidentSelect+`
+	out, e := store.Rows(ctx, s.DB, scanIncident, incidentSelect+`
  AND ($2='' OR i.state=$2 OR ($2='active' AND i.state IN ('open','acknowledged')) OR ($2='unresolved' AND i.source_resolved_at IS NULL))
  AND ($3='' OR (i.kind='service_check' AND i.source_id=$3))
  AND ($4='' OR i.kind=$4)
@@ -408,28 +455,32 @@ func (s *Service) incidentDetail(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "告警不存在")
 		return
 	}
-	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	defer tx.Rollback()
-	v, e := store.ProjectRows(ctx, tx, incidentSelect+"AND i.id=$2", p, id)
-	if e != nil {
-		httpx.InternalError(w, e)
-		return
-	}
-	if len(v) == 0 {
+	var detail IncidentDetail
+	e = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		items, err := store.Rows(ctx, tx, scanIncident, incidentSelect+"AND i.id=$2", p, id)
+		if err != nil {
+			return err
+		}
+		if len(items) == 0 {
+			return sql.ErrNoRows
+		}
+		detail.Incident = items[0]
+		detail.History, err = store.Rows(ctx, tx, func(r *sql.Rows, v *IncidentHistoryItem) error {
+			return r.Scan(&v.Revision, &v.Action, &v.Reason, &v.At, &v.Actor)
+		}, `SELECT h.revision,h.action,h.reason,h.at,COALESCE(u.name,h.actor) FROM observe_incident_histories h LEFT JOIN iam_users u ON u.id=h.actor WHERE h.incident=$1 ORDER BY h.revision`, id)
+		return err
+	})
+	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "告警不存在")
 		return
 	}
-	h, e := store.ProjectRows(ctx, tx, `SELECT h.revision,h.action,h.reason,h.at,COALESCE(u.name,h.actor) AS actor FROM observe_incident_histories h LEFT JOIN iam_users u ON u.id=h.actor WHERE h.incident=$1 ORDER BY h.revision`, id)
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
-	httpx.WriteJSON(w, 200, map[string]any{"incident": v[0], "history": h})
+	httpx.WriteJSON(w, http.StatusOK, detail)
 }
+
 func (s *Service) handleIncident(w http.ResponseWriter, r *http.Request) {
 	a, ok := s.ProjectAuth(w, r, perm.LevelOperate)
 	if !ok {

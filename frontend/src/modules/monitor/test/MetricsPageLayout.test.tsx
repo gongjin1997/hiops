@@ -40,11 +40,10 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
       'fetch',
       vi.fn(async (input: string) => {
         const url = new URL(input, 'http://localhost')
-        if (url.pathname.endsWith('/overview')) {
-          return Response.json({ nodes: 3, online: 3, artifacts: 2, configs: 4, days: [] })
-        }
         if (url.pathname.endsWith('/telemetry')) {
           return Response.json({
+            hours: 24,
+            nodeTimeline: [],
             timeline: [],
             routes: [
               {
@@ -58,24 +57,33 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
             ],
           })
         }
+        if (!url.pathname.endsWith('/overview')) return Response.json({})
         return Response.json({
-          pendingExecutions: 0,
-          runningExecutions: 0,
-          maxPendingWaitSeconds: 0,
-          unconfirmedCount: 0,
-          manualInterventionCount: 0,
-          failedPrecheckCount: 0,
-          openIncidentsCount: 0,
-          versionDistribution: [
-            {
-              product: '核心业务',
-              serviceName: 'orders',
-              version: '2.1.0',
-              targetKind: 'host',
-              instanceCount: 3,
-              totalReplicas: 3,
-            },
-          ],
+          nodes: 3,
+          online: 3,
+          artifacts: 2,
+          configs: 4,
+          days: [],
+          business: {
+            envId: 'lab',
+            pendingExecutions: 0,
+            runningExecutions: 0,
+            maxPendingWaitSeconds: 0,
+            unconfirmedCount: 0,
+            manualInterventionCount: 0,
+            failedPrecheckCount: 0,
+            openIncidentsCount: 0,
+            versionDistribution: [
+              {
+                product: '核心业务',
+                serviceName: 'orders',
+                version: '2.1.0',
+                targetKind: 'host',
+                instanceCount: 3,
+                totalReplicas: 3,
+              },
+            ],
+          },
         })
       }),
     )
@@ -99,6 +107,12 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
 
     expect(await screen.findByText('查询 · 交付台账')).toBeTruthy()
     expect(await screen.findByText('主机')).toBeTruthy()
+    expect(
+      vi
+        .mocked(fetch)
+        .mock.calls.map(([path]) => String(path))
+        .filter((url) => url.includes('/metrics/business')),
+    ).toEqual([])
     const tables = container.querySelectorAll('[data-table-frame]')
     expect(tables.length).toBe(2)
     const routeHeaders = Array.from(tables[0].querySelectorAll('thead th')).map((th) =>
@@ -121,7 +135,7 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
         const env = url.pathname.includes('/env-b/') ? 'env-b' : 'env-a'
         if (
           env === 'env-a' &&
-          (url.pathname.endsWith('/metrics/business') || url.pathname.endsWith('/telemetry'))
+          (url.pathname.endsWith('/overview') || url.pathname.endsWith('/telemetry'))
         ) {
           if (init?.signal) signals.push(init.signal)
           return new Promise<Response>((resolve) => {
@@ -144,66 +158,73 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
                         ],
                       }
                     : {
-                        envId: 'env-a',
-                        pendingExecutions: 2,
-                        runningExecutions: 1,
-                        maxPendingWaitSeconds: 10,
-                        unconfirmedCount: 0,
-                        manualInterventionCount: 0,
-                        failedPrecheckCount: 0,
-                        openIncidentsCount: 1,
-                        versionDistribution: [
-                          {
-                            envId: 'env-a',
-                            product: '甲产品',
-                            serviceName: 'alpha-only-svc',
-                            version: '1.0.0',
-                            targetKind: 'host',
-                            instanceCount: 2,
-                            totalReplicas: 2,
-                          },
-                        ],
+                        nodes: 1,
+                        online: 1,
+                        days: [],
+                        business: {
+                          envId: 'env-a',
+                          pendingExecutions: 2,
+                          runningExecutions: 1,
+                          maxPendingWaitSeconds: 10,
+                          unconfirmedCount: 0,
+                          manualInterventionCount: 0,
+                          failedPrecheckCount: 0,
+                          openIncidentsCount: 1,
+                          versionDistribution: [
+                            {
+                              envId: 'env-a',
+                              product: '甲产品',
+                              serviceName: 'alpha-only-svc',
+                              version: '1.0.0',
+                              targetKind: 'host',
+                              instanceCount: 2,
+                              totalReplicas: 2,
+                            },
+                          ],
+                        },
                       },
                 ),
               ),
             )
           })
         }
-        if (url.pathname.endsWith('/overview')) {
-          return Response.json({ nodes: 1, online: 1, artifacts: 0, configs: 0, days: [] })
-        }
         if (url.pathname.endsWith('/telemetry')) {
           return Response.json({ hours: 24, timeline: [], routes: [] })
         }
         return Response.json({
-          envId: 'env-b',
-          pendingExecutions: 0,
-          runningExecutions: 0,
-          maxPendingWaitSeconds: 0,
-          unconfirmedCount: 0,
-          manualInterventionCount: 0,
-          failedPrecheckCount: 0,
-          openIncidentsCount: 0,
-          versionDistribution: [
-            {
-              envId: 'env-b',
-              product: '乙产品',
-              serviceName: 'beta-svc',
-              version: '2.0.0',
-              targetKind: 'host',
-              instanceCount: 2,
-              totalReplicas: 2,
-            },
-            {
-              envId: 'env-b',
-              product: '乙产品',
-              serviceName: 'beta-svc',
-              version: '2.1.0',
-              targetKind: 'container',
-              instanceCount: 1,
-              totalReplicas: 0,
-            },
-          ],
+          nodes: 1,
+          online: 1,
+          days: [],
+          business: {
+            envId: 'env-b',
+            pendingExecutions: 0,
+            runningExecutions: 0,
+            maxPendingWaitSeconds: 0,
+            unconfirmedCount: 0,
+            manualInterventionCount: 0,
+            failedPrecheckCount: 0,
+            openIncidentsCount: 0,
+            versionDistribution: [
+              {
+                envId: 'env-b',
+                product: '乙产品',
+                serviceName: 'beta-svc',
+                version: '2.0.0',
+                targetKind: 'host',
+                instanceCount: 2,
+                totalReplicas: 2,
+              },
+              {
+                envId: 'env-b',
+                product: '乙产品',
+                serviceName: 'beta-svc',
+                version: '2.1.0',
+                targetKind: 'container',
+                instanceCount: 1,
+                totalReplicas: 0,
+              },
+            ],
+          },
         })
       }),
     )

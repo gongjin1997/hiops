@@ -270,7 +270,7 @@ type BootstrapSiteInfo struct {
 }
 
 func (s *Service) registerSiteSettingsRoutes(m *http.ServeMux) {
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/system/settings/site",
 		Permission: perm.PermSystemIntegrationRead,
@@ -279,7 +279,7 @@ func (s *Service) registerSiteSettingsRoutes(m *http.ServeMux) {
 		Summary:    "获取现场名称与时区设置",
 		Response:   SiteSettingsView{},
 	}, s.readSiteSettings)
-	s.registerDeclared(m, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPut,
 		Pattern:    "/system/settings/site",
 		Permission: perm.PermSystemIntegrationWrite,

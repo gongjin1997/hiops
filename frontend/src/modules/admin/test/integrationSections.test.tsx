@@ -34,19 +34,11 @@ const data = {
   capabilities: { kinds: ['webhook'], purposes: ['alert'] },
   total: 1,
 }
-const paths = {
-  '/system/notification-channels': { get: {}, post: {} },
-  '/system/notification-channels/{id}': { put: {} },
-  '/system/notification-channels/{id}/test': { post: {} },
-  '/system/notification-tests/{testId}': { get: {} },
-  '/environments/{env}/notification-options': { get: {} },
-}
 
 function mount(
   path: string,
   {
     write = true,
-    routes = true,
     read = true,
     admin = true,
     channels = async (): Promise<unknown> => data,
@@ -76,7 +68,6 @@ function mount(
     }
     if (url === '/me/navigation') return { permissions, platformPermissions: permissions }
     if (url === '/environments') return []
-    if (url === '/openapi.json') return { paths: routes ? paths : {} }
     if (url === '/system/integrations/status') return states()
     if (url === '/system/integrations/object-stores') return { items: [] }
     if (url === '/system/integrations') return { items: [] }
@@ -124,12 +115,16 @@ afterEach(() => {
 })
 
 describe('通知分区与权限', () => {
-  it('老版没有路由，直达返回对象存储，零渠道请求', async () => {
-    const { get } = mount(notify, { routes: false })
-    // 文件里第一个用例要加载整套路由，CI 忙时首屏会超过默认的 1 秒（CI 50604789432）
+  it('直接读取通知渠道，接口不可用时退回对象存储', async () => {
+    const { get } = mount(notify, {
+      channels: async () => {
+        throw new ApiError(404, 'hidden')
+      },
+    })
     await screen.findByText(N.closed, {}, { timeout: 3500 })
     expect(screen.queryByText(N.title)).toBeNull()
-    expect(get.mock.calls.some(([url]) => url.endsWith('notification-channels'))).toBe(false)
+    expect(get.mock.calls.filter(([url]) => url.endsWith('notification-channels'))).toHaveLength(1)
+    expect(get.mock.calls.some(([url]) => url === '/openapi.json')).toBe(false)
   })
   it('无平台读权不请求通知路由和渠道', async () => {
     const { get } = mount(notify, { read: false })
@@ -150,6 +145,25 @@ describe('通知分区与权限', () => {
       expect(screen.queryByText(N.task)).toBeNull()
     },
   )
+  it('渠道刷新缺页时保留已确认的只读列表，重试成功后才允许写入', async () => {
+    const channels = vi
+      .fn()
+      .mockResolvedValueOnce(data)
+      .mockResolvedValueOnce({ ...data, total: 2 })
+      .mockResolvedValue(data)
+    mount(notify, { channels })
+    await screen.findByText(N.add)
+    fireEvent.click(screen.getByRole('button', { name: '刷新' }))
+    await screen.findByText(N.unavailable)
+    expect(screen.getByText(channel.name)).toBeTruthy()
+    expect(screen.queryByText(N.add)).toBeNull()
+    expect(screen.queryByText(N.send)).toBeNull()
+    expect(screen.queryByText('编辑')).toBeNull()
+    fireEvent.click(screen.getByText(N.retry))
+    await screen.findByText(N.add)
+    expect(screen.getByText('编辑')).toBeTruthy()
+    expect(screen.queryByText(N.unavailable)).toBeNull()
+  })
   it('读取失败可重试，刷新 403 时清除旧行', async () => {
     const channels = vi
       .fn()

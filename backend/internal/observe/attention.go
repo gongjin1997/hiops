@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"hiops/internal/httpx"
@@ -64,10 +63,11 @@ type AttentionItem struct {
 }
 
 type attentionCursor struct {
-	Env  string    `json:"env"`
-	At   time.Time `json:"at"`
-	Type string    `json:"type"`
-	ID   string    `json:"id"`
+	Actor string    `json:"actor"`
+	Env   string    `json:"env"`
+	At    time.Time `json:"at"`
+	Type  string    `json:"type"`
+	ID    string    `json:"id"`
 }
 
 func init() {
@@ -78,7 +78,7 @@ func init() {
 				Description: "只列本环境有权处理的清单修订、缩容下线、等待检查点和已通过但过期的预检。按时间、类型和编号倒序排列。总数和分类计数不受分页影响。",
 				QueryParameters: []map[string]any{
 					{"name": "limit", "in": "query", "description": "单页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 5}},
-					{"name": "cursor", "in": "query", "description": "同一环境上一页返回的游标", "schema": map[string]any{"type": "string"}},
+					{"name": "cursor", "in": "query", "description": "同一账号和环境上一页返回的游标", "schema": map[string]any{"type": "string"}},
 				},
 			},
 		},
@@ -92,13 +92,13 @@ func (s *Service) overviewAttention(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	env := r.PathValue("environment")
-	pg, ok := httpx.ReadCursorParams(w, r, 5, httpx.MaxPageSize)
+	pg, ok := httpx.ReadCursorParams(w, r, "cursor", 5, httpx.MaxPageSize)
 	if !ok {
 		return
 	}
 	var cursor attentionCursor
-	if raw := strings.TrimSpace(r.URL.Query().Get("cursor")); raw != "" {
-		if httpx.DecodeCursor(raw, &cursor) != nil || cursor.Env != env || cursor.At.IsZero() || cursor.ID == "" ||
+	if raw := pg.Cursor; raw != "" {
+		if httpx.DecodeCursor(raw, &cursor) != nil || httpx.EncodeCursor(cursor) != raw || cursor.Env != env || cursor.Actor != actor.ID || cursor.At.IsZero() || cursor.ID == "" ||
 			(cursor.Type != manifestAttention && cursor.Type != removalAttention && cursor.Type != checkpointAttention && cursor.Type != expiredAttention) {
 			httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "待办翻页游标无效，请从首页重新加载", map[string]any{"field": "cursor"})
 			return
@@ -314,7 +314,7 @@ func (s *Service) readAttention(ctx context.Context, env, user string, limit int
 			x.Title = fmt.Sprintf("请确认工程「%s」中服务「%s」已从主机「%s」下线", x.ProjectName, x.ServiceName, x.TargetKey)
 		}
 		out.Items = append(out.Items, x)
-		last = attentionCursor{Env: env, Type: x.Type, ID: id, At: x.At}
+		last = attentionCursor{Env: env, Actor: user, Type: x.Type, ID: id, At: x.At}
 	}
 	return out, rows.Err()
 }

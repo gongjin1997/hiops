@@ -63,7 +63,8 @@ export function useStackSources(
         signal,
       })
       .then((raw) => {
-        if (!signal.aborted) setReply({ attempt, request, preview: readPreview(raw) })
+        if (!signal.aborted)
+          setReply({ attempt, request, preview: readPreview(raw, request.templateRevision) })
       })
       .catch((err) => {
         if (!signal.aborted) setReply({ attempt, request, failure: failure(err) })

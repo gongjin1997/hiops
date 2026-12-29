@@ -68,7 +68,7 @@ func TestWorkflowTemplateHistoryPostgres(t *testing.T) {
 		len(otherPage.Items) != 1 || otherPage.Items[0].ID != "other" || otherPage.NextCursor != "" {
 		t.Fatalf("independent history: %+v: %v", otherPage, err)
 	}
-	for _, q := range []string{"limit=0", "limit=101", "before=invalid"} {
+	for _, q := range []string{"limit=0", "limit=101", "before=invalid", "before=&before=x", "limit=1&limit=2", "cursor=x", "q=ignored", "before=%zz"} {
 		f.request(q, "GET", path("hot")+"?"+q, nil, 400)
 	}
 	f.exec(insert + `VALUES('main','new','hot',1,'initial-admin','running','new','fp','2026-05-01T11:00:00Z')`)

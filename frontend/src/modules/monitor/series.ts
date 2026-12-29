@@ -1,39 +1,55 @@
 import { executionTrend, type OverviewDay } from '@/lib/executions/overview'
 import { formatTime } from '@/lib/format'
+import { utcOffset } from '@/lib/format/calendar'
 import { msg } from '@/i18n'
-import type { CheckReport, TelemetryReport } from './api'
+import type { CheckMetricsReport, Day, TelemetryReport } from '@/api/schema'
 import T from './incidentMessages.json'
 
 const K = msg.monitor.metrics
-type JobDay = OverviewDay & { jobTotal?: number; jobDone?: number; jobFailed?: number }
+type JobDay = OverviewDay & Partial<Pick<Day, 'jobTotal' | 'jobDone' | 'jobFailed'>>
 
-// Older servers only expose totals for all executions. Never label these as jobs.
+// 作业只是全部执行中的一部分，缺项或计数矛盾时不展示作业统计。
 export function jobTrend(days: JobDay[]) {
-  if (
-    !days.length ||
-    !days.every(
-      ({ total, jobTotal, jobDone, jobFailed }) =>
-        jobTotal != null &&
-        jobDone != null &&
-        jobFailed != null &&
-        [jobTotal, jobDone, jobFailed].every((n) => Number.isSafeInteger(n) && n >= 0) &&
-        jobTotal <= total &&
-        jobDone + jobFailed <= jobTotal,
+  const jobs: OverviewDay[] = []
+  for (const { day, total, done, failed, jobTotal, jobDone, jobFailed } of days) {
+    if (
+      failed == null ||
+      jobTotal == null ||
+      jobDone == null ||
+      jobFailed == null ||
+      ![total, done, failed, jobTotal, jobDone, jobFailed].every(
+        (n) => Number.isSafeInteger(n) && n >= 0,
+      ) ||
+      jobDone > done ||
+      jobFailed > failed ||
+      jobDone + jobFailed > jobTotal ||
+      jobTotal - jobDone - jobFailed > total - done - failed
     )
-  )
-    return
-  return executionTrend(
-    days.map((d) => ({
-      day: d.day,
-      total: d.jobTotal!,
-      done: d.jobDone!,
-      failed: d.jobFailed!,
-    })),
-  )
+      return
+    jobs.push({ day, total: jobTotal, done: jobDone, failed: jobFailed })
+  }
+  if (jobs.length) return executionTrend(jobs)
 }
 
-export function jobRates(days: OverviewDay[]) {
-  return days.map(({ total, done }) => (total ? Math.round((done * 10000) / total) / 100 : null))
+export function jobRate({ total, done }: OverviewDay) {
+  return total ? Math.round((done * 10000) / total) / 100 : null
+}
+
+// 零高度的柱子不画出来，只在有作业的那一天标出 0%。
+export function jobBar(day: OverviewDay) {
+  const value = jobRate(day)
+  return value === 0 ? { value, label: { show: true, position: 'top', formatter: '{c}%' } } : value
+}
+
+// 夏令时回拨会产生相同的现场时刻。只为这些标签标明偏移。
+function hourLabels(points: { hour: string }[], zone: string) {
+  const labels = points.map(({ hour }) => formatTime(hour, zone))
+  if (new Set(labels).size === labels.length) return labels
+  return labels.map((label, i) =>
+    labels.indexOf(label) === labels.lastIndexOf(label)
+      ? label
+      : `${label} ${utcOffset(Date.parse(points[i].hour), zone)}`,
+  )
 }
 
 export function hourly(report: TelemetryReport | undefined, chart: string, zone: string) {
@@ -41,7 +57,7 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
   if (chart === 'online') {
     const nodes = (report?.nodeTimeline ?? []).filter((p) => p.samples > 0)
     return {
-      x: nodes.map((p) => formatTime(p.hour, zone)),
+      x: hourLabels(nodes, zone),
       series: [
         { name: T.online, color: 'success-dot', data: nodes.map((p) => p.onlineRate) },
         {
@@ -53,12 +69,12 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
     }
   }
   return {
-    x: pts.map((p) => formatTime(p.hour, zone)),
+    x: hourLabels(pts, zone),
     series:
       chart === 'latency'
         ? [
-            { name: T.average, data: pts.map((p) => p.averageMs ?? null) },
-            { name: T.peak, data: pts.map((p) => p.maxMs ?? null) },
+            { name: T.average, data: pts.map((p) => p.averageMs) },
+            { name: T.peak, data: pts.map((p) => p.maxMs) },
           ]
         : [
             { name: K.chartCalls, data: pts.map((p) => p.calls) },
@@ -67,22 +83,22 @@ export function hourly(report: TelemetryReport | undefined, chart: string, zone:
               name: K.routeCols.clientErrors,
               color: 'warning-dot',
               lower: true,
-              data: pts.map((p) => p.clientErrors ?? null),
+              data: pts.map((p) => p.clientErrors),
             },
             {
               name: K.routeCols.serverErrors,
               color: 'destructive',
               lower: true,
-              data: pts.map((p) => p.serverErrors ?? p.errors),
+              data: pts.map((p) => p.serverErrors),
             },
           ],
   }
 }
 
-export function checkSeries(report: CheckReport | undefined, zone: string) {
+export function checkSeries(report: CheckMetricsReport | undefined, zone: string) {
   const points = report?.timeline ?? []
   return {
-    x: points.map((p) => formatTime(p.hour, zone)),
+    x: hourLabels(points, zone),
     series: [
       { name: T.checkRuns, data: points.map((p) => p.runs) },
       { name: K.chartDone, color: 'success-dot', data: points.map((p) => p.passed) },

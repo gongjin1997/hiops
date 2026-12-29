@@ -38,6 +38,18 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('画面左右各延展半幅，双倍宽的 SVG 自然高度与 9 比 8 的取景框一致', () => {
+  const { host } = mount()
+  const [left, top, width, height] = host
+    .querySelector('svg')!
+    .getAttribute('viewBox')!
+    .split(' ')
+    .map(Number)
+  expect(width / 2 / height).toBe(9 / 8)
+  expect(left).toBe(-width / 4)
+  expect(top).toBe(0)
+})
+
 it('只有物件自己的名字，不写标题、步骤和对话', () => {
   const { host } = mount()
   const named = [T.list, ...T.resources, T.base, T.cluster, ...T.services, ...T.products]

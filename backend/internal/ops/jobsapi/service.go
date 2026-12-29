@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -149,22 +148,7 @@ func (s *Service) handleListAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	bad := func(field string) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "账号查询参数无效", map[string]any{"field": field})
-	}
-	if err != nil {
-		bad("q")
-		return
-	}
-	for _, key := range []string{"q", "page", "pageSize", "limit"} {
-		v := values.Get(key)
-		if len(values[key]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			bad(key)
-			return
-		}
-	}
-	p, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
+	p, ok := httpx.ReadPageParams(w, r, httpx.DefaultPageSize, "q")
 	if !ok {
 		return
 	}

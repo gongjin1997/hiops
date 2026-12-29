@@ -39,9 +39,13 @@ function mount(start = 'metrics') {
     const u = new URL(url, 'http://localhost')
     reads.push(u)
     if (u.pathname.endsWith('/incidents')) return Response.json(items)
-    if (u.pathname.endsWith('/overview')) return Response.json({ nodes: 0, online: 0, days: [] })
-    if (u.pathname.endsWith('/metrics/business'))
-      return Response.json({ envId: 'lab', openIncidentsCount: 2 })
+    if (u.pathname.endsWith('/overview'))
+      return Response.json({
+        nodes: 0,
+        online: 0,
+        days: [],
+        business: { envId: 'lab', openIncidentsCount: 2 },
+      })
     if (u.pathname.endsWith('/check-metrics'))
       return Response.json({
         hours: 24,

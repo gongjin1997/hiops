@@ -71,13 +71,13 @@ func parsePreviewQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor
 		return q, false
 	}
 	if route == previewSnapshotsPath {
-		q.version = pg.Filters["versionId"]
+		q.version = pg.Values.Get("versionId")
 		if !catalogText(q.version) || q.version == "." || q.version == ".." || strings.Contains(q.version, "/") {
 			previewBadQuery(w, "versionId")
 			return q, false
 		}
 	}
-	q.revision = pg.Filters["revisionId"]
+	q.revision = pg.Values.Get("revisionId")
 	if !catalogText(q.revision) {
 		previewBadQuery(w, "revisionId")
 		return q, false

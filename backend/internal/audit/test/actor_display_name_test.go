@@ -33,7 +33,7 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 		t.Fatal(err)
 	}
 
-	// 1. Account event (like native_accounts.go AccountEvent -> RecordAccountEventDB):
+	// 1. Account event (like native_accounts.go calling RecordAccountEvent):
 	//    prepareEvent stores immutable actor_id in both actor_id and actor_name when meta.ActorName is empty.
 	if err := audit.RecordAccountEventDB(ctx, db, uidFull, uidFull, "credential.change"); err != nil {
 		t.Fatal(err)

@@ -58,9 +58,9 @@ it.each([
       status,
       code: 'UNEXPECTED_SUCCESS_STATUS',
       message: '',
-      body: {},
       details: {},
     })
+    await expect(pending).rejects.not.toHaveProperty('body')
     expect(read).not.toHaveBeenCalled()
     expect(send).toHaveBeenCalledOnce()
   },
@@ -82,10 +82,12 @@ it.each([401, 403, 409, 422, 500])('保留 %i 错误与现有认证处理', asyn
   setUnauthenticatedHandler(expired)
   const data = { error: { code: 'REJECTED', message: 'invalid', details: { field: 'key' } } }
   const send = reply(Response.json(data, { status }))
-  await expect(api.put('/items', {}, { expectedStatus: 200 })).rejects.toMatchObject({
+  const pending = api.put('/items', {}, { expectedStatus: 200 })
+  await expect(pending).rejects.not.toHaveProperty('body')
+  await expect(pending).rejects.toMatchObject({
     status,
     code: 'REJECTED',
-    body: data,
+    message: 'invalid',
     details: { field: 'key' },
   })
   expect(expired).toHaveBeenCalledTimes(status === 401 ? 1 : 0)

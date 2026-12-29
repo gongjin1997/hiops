@@ -79,6 +79,9 @@ func TestP610DualSpaceDictionaryXLSXDimensionRedactionAndParentUpdatePostgres(t 
 	operator, operatorID := assettest.Login(t, h, "p610-dict-oper")
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/system/environments/%s/members/%s", envID, operatorID), map[string]any{"level": "operate"}, http.StatusOK, nil)
 
+	for _, path := range []string{"?namespace=platform&code=%zz", "?namespace=platform&q=%00", "?namespace=delivery&parentCode=%ff", "/export?namespace=platform&code=unused", "/export?namespace=platform&namespace=delivery"} {
+		h.API(http.MethodGet, base+path, nil, http.StatusBadRequest, nil)
+	}
 	const secretMarker = "P610_DICT_SECRET_CIPHER_DO_NOT_LEAK"
 
 	for _, ns := range []string{"platform", "delivery"} {

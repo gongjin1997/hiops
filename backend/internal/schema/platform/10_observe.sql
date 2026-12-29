@@ -36,7 +36,7 @@ CREATE TABLE observe_check_runs (
  id text PRIMARY KEY,
  environment_id text NOT NULL REFERENCES env_environments ON DELETE CASCADE,
  check_id text REFERENCES observe_checks ON DELETE SET NULL,
- trigger_type text NOT NULL CHECK (trigger_type IN ('manual','periodic','delivery_start','delivery_test','stack')),
+ trigger_type text NOT NULL CHECK (trigger_type IN ('manual','periodic','stack')),
  trigger_ref text NOT NULL DEFAULT '',
  status text NOT NULL CHECK (status IN ('running','passed','failed','timeout','pending_config')),
  total_items integer NOT NULL DEFAULT 0,

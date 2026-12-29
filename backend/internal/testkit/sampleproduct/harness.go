@@ -359,6 +359,18 @@ func (h *ClusterHarness) WaitJob(id string) execution.Run {
 	return execution.Run{}
 }
 
+// BindReceiptSnapshot 为直接构造的交付执行关联参数快照，只用于回执落库测试。
+func (h *ClusterHarness) BindReceiptSnapshot(project string) {
+	h.T.Helper()
+	_, err := h.DB.ExecContext(h.T.Context(), `WITH snapshot AS (
+ INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc)
+ VALUES($1,$1,'frozen','fixture') RETURNING id,project_id
+ ) UPDATE delivery_v2_projects p SET param_snapshot_id=s.id FROM snapshot s WHERE p.id=s.project_id`, project)
+	if err != nil {
+		h.T.Fatal(err)
+	}
+}
+
 // ReleaseArtifact 等待本次提交的发布完成，其他并发发布不会改变结果。
 func (h *ClusterHarness) ReleaseArtifact(name, app, artifact, config, node string) {
 	h.T.Helper()

@@ -54,9 +54,7 @@ func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.
 		return task.Complete(ctx, s.DB)
 	}
 
-	started := s.runner().now()
-	eval, results := s.runner().Execute(ctx, def)
-	finished := s.runner().now()
+	run := s.platformRun(ctx, def, "scheduler", TriggerPeriodic, "periodic")
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -67,21 +65,7 @@ func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.
 	}
 	defer tx.Rollback()
 
-	_, err = RecordCheckRunTx(ctx, tx, CheckRun{
-		EnvID:       task.Env,
-		CheckID:     def.ID,
-		TriggerType: TriggerPeriodic,
-		TriggerRef:  "periodic",
-		Status:      eval.Verdict,
-		TotalItems:  eval.TotalItems,
-		PassedItems: eval.PassedItems,
-		PassRate:    eval.PassRate,
-		Summary:     eval.Summary,
-		StartedBy:   "scheduler",
-		StartedAt:   started,
-		FinishedAt:  &finished,
-		Results:     results,
-	}, []CheckDefinition{def})
+	_, err = recordCheckRunTx(ctx, tx, run, def)
 	if err != nil {
 		return err
 	}

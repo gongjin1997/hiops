@@ -13,12 +13,6 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func bindReceiptSnapshot(t testing.TB, db *sql.DB, id string) {
-	t.Helper()
-	planExec(t, db, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES($1,$1,'frozen','fixture')`, id)
-	planExec(t, db, `UPDATE delivery_v2_projects SET param_snapshot_id=id WHERE id=$1`, id)
-}
-
 func seedSyncBatch(t testing.TB, h *sampleproduct.ClusterHarness, n int) string {
 	t.Helper()
 	id := fmt.Sprint("sync-", n)
@@ -141,7 +135,7 @@ func completedReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n int) (ex
 			t.Fatal(err)
 		}
 	}
-	bindReceiptSnapshot(t, h.DB, id)
+	h.BindReceiptSnapshot(id)
 	exec(`UPDATE delivery_v2_plan_items SET to_version='v2',to_version_id='two',template_ref='script',template_version='2',artifact_digest='digest',spec='{"key":"value"}' WHERE project_id=$1`)
 	exec(`UPDATE exec_targets SET status='succeeded',finished_at=started_at+interval '1.234 seconds' WHERE run_id=$1`)
 	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id,managed_files,expected_process)
