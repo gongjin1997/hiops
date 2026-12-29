@@ -2,6 +2,7 @@ package audit_test
 
 import (
 	"encoding/json"
+	"errors"
 	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
@@ -101,10 +102,10 @@ func TestAuditInsertCountPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	event := audit.Event{ProjectID: "main", Action: "cmdb.host.create", ResourceID: "skip", ActorID: "operator"}
-	if err := audit.RecordEnv(ctx, db, event); err == nil {
+	if err := audit.RecordEnv(ctx, db, event); !errors.Is(err, store.ErrWriteCount) {
 		t.Error("missed skipped environment event")
 	}
-	if err := audit.RecordPlatform(ctx, db, event); err == nil {
+	if err := audit.RecordPlatform(ctx, db, event); !errors.Is(err, store.ErrWriteCount) {
 		t.Error("missed skipped platform event")
 	}
 	good := event
@@ -118,8 +119,8 @@ func TestAuditInsertCountPostgres(t *testing.T) {
 		if rollbackErr := tx.Rollback(); rollbackErr != nil {
 			t.Fatal(rollbackErr)
 		}
-		if err == nil {
-			t.Errorf("missed partial write of %d events", len(events))
+		if !errors.Is(err, store.ErrWriteCount) {
+			t.Errorf("partial write of %d events: %v", len(events), err)
 		}
 	}
 	for range 2 {

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"log"
 	"net"
 	"net/http"
@@ -292,7 +291,10 @@ func VerifyEntryStatusWithSigner(scope string, e UnifiedAuditEntry, signer *Audi
 	}
 }
 
-func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, string, string, string) {
+const auditColumns = "occurred_at,actor_type,actor_id,actor_name,action,resource_type,resource_id," +
+	"outcome,source_ip,request_id,detail,signature,sign_algorithm,sign_key_id"
+
+func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []any) {
 	meta := RequestMetaFromContext(ctx)
 	if ev.OccurredAt.IsZero() {
 		ev.OccurredAt = time.Now().UTC().Truncate(time.Microsecond)
@@ -347,23 +349,12 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []byte, s
 	canonical := CanonicalAuditPayload(scope, ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID,
 		ev.Action, ev.ResourceType, ev.ResourceID, ev.Outcome, ev.SourceIP, ev.RequestID, detailRaw)
 	sig, alg, keyID := SignCanonicalWithKeyID(canonical)
-	return ev, detailRaw, sig, alg, keyID
-}
-
-// BEFORE triggers may suppress an INSERT without raising an error. Check
-// the row count before acknowledging a single event or a COPY batch.
-func checkAuditRows(result sql.Result, want int) error {
-	if result == nil {
-		return errors.New("无法确认审计写入结果")
+	args := []any{ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
+		ev.Outcome, ev.SourceIP, ev.RequestID, string(detailRaw), sig, alg, keyID}
+	if ev.ProjectID != "" {
+		args = append(args, ev.ProjectID)
 	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != int64(want) {
-		return errors.New("审计记录未完整写入")
-	}
-	return nil
+	return ev, args
 }
 
 // RecordPlatform writes a signed event to audit_platform_logs.
@@ -395,27 +386,18 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 }
 
 func record(ctx context.Context, db DBExec, table, scope string, ev Event) error {
-	ev, detail, sig, alg, keyID := prepareEvent(ctx, scope, ev)
+	ev, args := prepareEvent(ctx, scope, ev)
 	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
 		if err := EnsureAuditMonthPartition(ctx, db, table, ev.OccurredAt); err != nil {
 			return err
 		}
 	}
-	columns, project, args := "", "", []any{ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID,
-		ev.Outcome, ev.SourceIP, ev.RequestID, string(detail), sig, alg, keyID}
-	owner := "platform"
+	columns, project, owner := auditColumns, "", "platform"
 	if ev.ProjectID != "" {
-		columns, project, owner = ",environment_id", ",$15", ev.ProjectID
-		args = append(args, ev.ProjectID)
+		columns += ",environment_id"
+		project, owner = ",$15", ev.ProjectID
 	}
-	result, err := db.ExecContext(ctx, `INSERT INTO `+table+`(
- occurred_at, actor_type, actor_id, actor_name, action, resource_type, resource_id,
- outcome, source_ip, request_id, detail, signature, sign_algorithm, sign_key_id`+columns+`
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14`+project+`)`, args...)
-	if err != nil {
-		return err
-	}
-	if err = checkAuditRows(result, 1); err != nil {
+	if err := store.RequireOne(db.ExecContext(ctx, `INSERT INTO `+table+`(`+columns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb,$12,$13,$14`+project+`)`, args...)); err != nil {
 		return err
 	}
 	if signer := activeSigner(); signer != nil {

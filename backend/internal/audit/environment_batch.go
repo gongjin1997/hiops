@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"log"
 	"slices"
+	"strings"
 
-	"github.com/lib/pq"
+	"hiops/internal/store"
 )
 
 // RecordEnvBatch writes a batch of current environment events inside the
@@ -26,31 +27,19 @@ func RecordEnvBatch(ctx context.Context, tx *sql.Tx, events []Event) error {
 		}
 		return nil
 	}
-	columns := []string{"environment_id", "occurred_at", "actor_type", "actor_id", "actor_name", "action", "resource_type", "resource_id", "outcome", "source_ip", "request_id", "detail", "signature", "sign_algorithm", "sign_key_id"}
-	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("audit_env_events", columns...))
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
+	columns := strings.Split(auditColumns+",environment_id", ",")
 	// COPY can report a failure only at flush time. Publish no success log
 	// before PostgreSQL has accepted every event.
 	signer := activeSigner()
 	var logs []string
-	for _, event := range events {
-		ev, detail, sig, alg, keyID := prepareEvent(ctx, "environment", event)
-		values := []any{ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID, ev.ActorName, ev.Action, ev.ResourceType, ev.ResourceID, ev.Outcome, ev.SourceIP, ev.RequestID, string(detail), sig, alg, keyID}
-		if _, err = stmt.ExecContext(ctx, values...); err != nil {
-			return err
-		}
+	err := store.CopyRows(ctx, tx, "audit_env_events", columns, events, func(_ int, event Event) []any {
+		ev, values := prepareEvent(ctx, "environment", event)
 		if signer != nil {
 			logs = append(logs, signer.FormatSignedAuditRecord(ev.OccurredAt, ev.ProjectID, ev.ActorID, ev.Action, ev.ResourceID))
 		}
-	}
-	result, err := stmt.ExecContext(ctx)
+		return values
+	})
 	if err != nil {
-		return err
-	}
-	if err = checkAuditRows(result, len(events)); err != nil {
 		return err
 	}
 	for _, record := range logs {
