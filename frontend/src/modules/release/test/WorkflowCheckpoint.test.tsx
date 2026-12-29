@@ -11,7 +11,7 @@ import { envKeys } from '@/lib/env'
 import { setUnauthenticatedHandler } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { Component } from '../routes'
-import { releaseKeys, type FlowRunDetail } from '../api'
+import type { FlowRunDetail } from '../api'
 import { confirmed, currentChoice, reasonError, waiting, type Choice } from '../checkpoint/rules'
 import L from '../checkpoint/messages.json'
 import { ConfirmProvider } from '@/kit'
@@ -127,12 +127,15 @@ const submit = (reason: string, action = L.approve) => {
   fireEvent.click(dialog.getByRole('button', { name: action }))
 }
 beforeEach(() => {
+  // 后台每三秒轮询一次，提交和冲突后的主动回读仍用真实异步请求。
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   calls.length = 0
   const style = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))
 })
 afterEach(() => {
   cleanup()
+  vi.useRealTimers()
   setUnauthenticatedHandler(null)
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
@@ -250,16 +253,16 @@ it.each([nav('b'), nav('a', [read]), { ...nav(), envPermissions: [read] }, nav('
   },
 )
 
-it('对话框内外条件改变后不能提交旧决定', async () => {
-  const { client } = mount()
+it('对话框打开时按三秒轮询，看到他人决定后不能提交旧决定', async () => {
+  let current = data()
+  mount(() => Response.json(current))
   await pick()
-  act(() => {
-    client.setQueriesData(
-      { queryKey: releaseKeys.workflowRun('a', 'run-1') },
-      decided('reject', '他人决定'),
-    )
-  })
+  current = decided('reject', '他人决定')
+  await act(() => vi.advanceTimersByTimeAsync(2_999))
+  expect(calls.map((c) => c.method)).toEqual(['GET'])
+  await act(() => vi.advanceTimersByTimeAsync(1))
   await screen.findByText(L.old)
+  expect(calls.map((c) => c.method)).toEqual(['GET', 'GET'])
   expect(within(screen.getByRole('dialog')).queryByText(L.approve)).toBeNull()
   expect(posts()).toHaveLength(0)
 })
@@ -277,6 +280,8 @@ it('冲突先 GET，等待重读期间不能重发，随后手动再决定', asy
   await pick()
   submit('首次')
   await waitFor(() => expect(calls.length).toBe(3))
+  await act(() => vi.advanceTimersByTimeAsync(6_000))
+  expect(calls.map((c) => c.method)).toEqual(['GET', 'POST', 'GET'])
   expect(posts()).toHaveLength(1)
   expect(
     screen
