@@ -15,7 +15,7 @@ func TestDeliveryCheckGateCompleteness(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ec := workflow.EvalContext{
 				Project:   workflow.Project{DeliveryProjectItem: workflow.DeliveryProjectItem{Scenario: scenario, Status: workflow.StatusVerifyFailed}, PlanDigest: "digest"},
-				PlanItems: []workflow.PlanItem{{Action: workflow.ActionCheck, ServiceName: "catalog", CheckStatus: "pending"}},
+				PlanItems: []workflow.PlanItem{{PlanInput: workflow.PlanInput{Action: workflow.ActionCheck, ServiceName: "catalog"}, CheckStatus: "pending"}},
 				Summary:   workflow.ProjectSummary{ChecksPending: 1},
 			}
 			keys := []string{"execute"}

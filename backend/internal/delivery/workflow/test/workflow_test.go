@@ -832,12 +832,14 @@ func TestD4TierBarrierRollbackOrderAndDigestSensitivity(t *testing.T) {
 		out := make([]workflow.PlanItem, 0, len(svcs))
 		for i, s := range svcs {
 			out = append(out, workflow.PlanItem{
-				ID:          s.Name,
-				Seq:         i + 1,
-				ServiceName: s.Name,
-				TargetKey:   "host-1",
-				Tier:        s.Tier,
-				DependsOn:   s.DependsOn,
+				PlanInput: workflow.PlanInput{
+					Seq:         i + 1,
+					ServiceName: s.Name,
+					TargetKey:   "host-1",
+					Tier:        s.Tier,
+					DependsOn:   s.DependsOn,
+				},
+				ID: s.Name,
 			})
 		}
 		return out
@@ -1429,9 +1431,19 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		items := make([]workflow.PlanItem, 0, len(ordered))
 		for i, sv := range ordered {
 			items = append(items, workflow.PlanItem{
-				ID: store.UID(), ProjectID: projID, EnvID: envID, Seq: i + 1,
-				ServiceName: sv.Name, TargetKey: "svc:" + sv.Name, TargetKind: "external",
-				Action: workflow.ActionInstall, ToVersionID: "v1", Tier: sv.Tier, DependsOn: sv.DependsOn,
+				PlanInput: workflow.PlanInput{
+					Seq:         i + 1,
+					ServiceName: sv.Name,
+					TargetKey:   "svc:" + sv.Name,
+					TargetKind:  "external",
+					Action:      workflow.ActionInstall,
+					ToVersionID: "v1",
+					Tier:        sv.Tier,
+					DependsOn:   sv.DependsOn,
+				},
+				ID:        store.UID(),
+				ProjectID: projID,
+				EnvID:     envID,
 			})
 		}
 		groups := workflow.GroupPlanItemsForExecution(items)
@@ -1855,9 +1867,15 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 
 func TestP604ReportExportKeepsExecutionAndBothDigests(t *testing.T) {
 	item := workflow.PlanItem{
-		Seq: 1, ServiceName: "sample-orders", TargetKey: strings.Repeat("node", 12),
-		TemplateVersion: "tpl-2.1.0", ExecutionID: strings.Repeat("ab", 16),
-		ArtifactDigest: strings.Repeat("c", 64), RenderDigest: strings.Repeat("e", 64),
+		PlanInput: workflow.PlanInput{
+			Seq:            1,
+			ServiceName:    "sample-orders",
+			TargetKey:      strings.Repeat("node", 12),
+			ArtifactDigest: strings.Repeat("c", 64),
+			RenderDigest:   strings.Repeat("e", 64),
+		},
+		TemplateVersion: "tpl-2.1.0",
+		ExecutionID:     strings.Repeat("ab", 16),
 	}
 	signedAt := time.Date(2026, 12, 22, 15, 41, 9, 0, time.FixedZone("UTC+8", 8*3600))
 	r := workflow.AcceptanceReport{

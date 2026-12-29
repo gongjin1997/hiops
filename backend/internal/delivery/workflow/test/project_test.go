@@ -759,7 +759,12 @@ func TestDeliveryAdvanceConcurrentPostgres(t *testing.T) {
 func TestDeliveryPlanSpecDigest(t *testing.T) {
 	digest := func(spec map[string]string) string {
 		return workflow.ComputePlanDigest("sample", workflow.ScenarioDeploy, "v1", []workflow.PlanItem{{
-			ServiceName: "api", TargetKey: "node-1", Seq: 1, Spec: spec,
+			PlanInput: workflow.PlanInput{
+				ServiceName: "api",
+				TargetKey:   "node-1",
+				Seq:         1,
+				Spec:        spec,
+			},
 		}})
 	}
 	empty := digest(map[string]string{})
@@ -768,6 +773,34 @@ func TestDeliveryPlanSpecDigest(t *testing.T) {
 	}
 	if digest(map[string]string{"cpu": "1"}) == empty || digest(map[string]string{"cpu": "1"}) == digest(map[string]string{"cpu": "2"}) {
 		t.Error("changing an effective resource spec must change the plan digest")
+	}
+}
+
+func TestDeliveryPlanInputs(t *testing.T) {
+	var it workflow.PlanItem
+	it.ServiceName, it.TargetKey, it.Action = "api", "host", "install"
+	it.DependsOn = []string{"api-db", "config"}
+	it.ArtifactRef, it.ScriptName = "app", "setup"
+	digest := func(item workflow.PlanItem) string {
+		return workflow.ComputePlanDigest("erp", workflow.ScenarioDeploy, "v1", []workflow.PlanItem{item})
+	}
+	want := digest(it)
+	for name, edit := range map[string]func(*workflow.PlanItem){
+		"dependencies": func(x *workflow.PlanItem) { x.DependsOn = []string{"api-db"} },
+		"script":       func(x *workflow.PlanItem) { x.ScriptName = "other" },
+		"artifact":     func(x *workflow.PlanItem) { x.ArtifactRef = "worker" },
+		"reinstall":    func(x *workflow.PlanItem) { x.Reinstall = true },
+	} {
+		changed := it
+		edit(&changed)
+		if digest(changed) == want {
+			t.Errorf("plan did not reflect changed %s", name)
+		}
+	}
+	it.ExecutionStatus, it.TemplateVersion, it.Reason = "succeeded", "display", "report"
+	it.DependsOn = []string{"config", "api-db"}
+	if digest(it) != want || it.DependsOn[0] != "config" {
+		t.Error("a receipt, display metadata or dependency ordering changed the plan or input")
 	}
 }
 

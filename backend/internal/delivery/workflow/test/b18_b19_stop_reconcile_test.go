@@ -588,10 +588,10 @@ func findNode(nodes []workflow.StepNode, key string) *workflow.StepNode {
 // 页面顶部显示当前步骤的 gateReason：执行停下时要说出是哪个服务、为什么，不能只给数量。
 func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 	items := []workflow.PlanItem{
-		{ID: "i3", Seq: 3, ServiceName: "gateway", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusFailed, LastError: "later"},
-		{ID: "i1", Seq: 1, ServiceName: "api", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusSucceeded},
-		{ID: "i0", Seq: 0, ServiceName: "waived", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusFailed, Waived: true, LastError: "ignored"},
-		{ID: "i2", Seq: 2, ServiceName: "db", TargetKey: "host-a", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusFailed, LastError: "端口 5432\n已被占用"},
+		{PlanInput: workflow.PlanInput{Seq: 3, ServiceName: "gateway", Action: workflow.ActionInstall}, ID: "i3", ExecutionStatus: execution.StatusFailed, LastError: "later"},
+		{PlanInput: workflow.PlanInput{Seq: 1, ServiceName: "api", Action: workflow.ActionInstall}, ID: "i1", ExecutionStatus: execution.StatusSucceeded},
+		{PlanInput: workflow.PlanInput{Seq: 0, ServiceName: "waived", Action: workflow.ActionInstall}, ID: "i0", ExecutionStatus: execution.StatusFailed, Waived: true, LastError: "ignored"},
+		{PlanInput: workflow.PlanInput{Seq: 2, ServiceName: "db", TargetKey: "host-a", Action: workflow.ActionInstall}, ID: "i2", ExecutionStatus: execution.StatusFailed, LastError: "端口 5432\n已被占用"},
 	}
 	ec := workflow.EvalContext{
 		Project:    workflow.Project{DeliveryProjectItem: workflow.DeliveryProjectItem{Scenario: workflow.ScenarioDeploy, Status: workflow.StatusStopped}, PlanDigest: "d"},
@@ -623,14 +623,14 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 		t.Fatalf("a failed (not stopped) run must not say it was stopped: %q", run.GateReason)
 	}
 
-	ec.PlanItems = append(items, workflow.PlanItem{Seq: 0, ServiceName: "skipped-dependency", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusCancelled})
+	ec.PlanItems = append(items, workflow.PlanItem{PlanInput: workflow.PlanInput{Seq: 0, ServiceName: "skipped-dependency", Action: workflow.ActionInstall}, ExecutionStatus: execution.StatusCancelled})
 	ec.Summary.CancelledItems++
 	ec.Summary.ExecutableItems++
 	run = findNode(workflow.EvaluateStepTree(ec), "deploy_run")
 	if run.Status != workflow.StepStatusFailed || !strings.Contains(run.GateReason, "2 项失败、1 项已取消") || !strings.Contains(run.GateReason, "服务「db」") || strings.Contains(run.GateReason, "豁免") {
 		t.Fatalf("a cancellation eclipsed the original failure: %+v", run)
 	}
-	ec.PlanItems = append(ec.PlanItems, workflow.PlanItem{Seq: 4, ServiceName: "queue", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusManualIntervention})
+	ec.PlanItems = append(ec.PlanItems, workflow.PlanItem{PlanInput: workflow.PlanInput{Seq: 4, ServiceName: "queue", Action: workflow.ActionInstall}, ExecutionStatus: execution.StatusManualIntervention})
 	ec.Summary.UnconfirmedItems++
 	ec.Summary.ExecutableItems++
 	for _, key := range []string{"execute", "deploy_run"} {
@@ -641,7 +641,7 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 	}
 
 	// 没有错误信息时给出状态说明；超长错误截断。
-	ec.PlanItems = []workflow.PlanItem{{ID: "x", Seq: 1, ServiceName: "cache", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusUnconfirmed}}
+	ec.PlanItems = []workflow.PlanItem{{PlanInput: workflow.PlanInput{Seq: 1, ServiceName: "cache", Action: workflow.ActionInstall}, ID: "x", ExecutionStatus: execution.StatusUnconfirmed}}
 	ec.Summary = workflow.ProjectSummary{ExecutableItems: 1, UnconfirmedItems: 1}
 	if run = findNode(workflow.EvaluateStepTree(ec), "deploy_run"); !strings.Contains(run.GateReason, "服务「cache」：结果待核对") {
 		t.Fatalf("unconfirmed item without error: %q", run.GateReason)
@@ -653,7 +653,7 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 
 	// 调测失败时说出哪个服务检查没过。
 	ec.Project.Status = workflow.StatusVerifyFailed
-	ec.PlanItems = []workflow.PlanItem{{ID: "c", Seq: 1, ServiceName: "web", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusSucceeded, CheckStatus: "failed"}}
+	ec.PlanItems = []workflow.PlanItem{{PlanInput: workflow.PlanInput{Seq: 1, ServiceName: "web", Action: workflow.ActionInstall}, ID: "c", ExecutionStatus: execution.StatusSucceeded, CheckStatus: "failed"}}
 	ec.Summary = workflow.ProjectSummary{ExecutableItems: 1, SucceededItems: 1, ChecksFailed: 1}
 	if v := findNode(workflow.EvaluateStepTree(ec), "verify"); v == nil || !strings.Contains(v.GateReason, "服务「web」检查未通过") {
 		t.Fatalf("verify gateReason should name the failing check: %+v", v)

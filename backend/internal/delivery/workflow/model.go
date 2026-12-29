@@ -174,18 +174,14 @@ type ProjectSummary struct {
 type instanceKey struct{ service, target string }
 type planVersionRef struct{ id, label string }
 
-// PlanItem describes one planned service-instance action derived from scenario x version x inventory x site plan.
-type PlanItem struct {
-	ID                 string            `json:"id" label:"计划项编号"`
-	ProjectID          string            `json:"projectId" label:"工程编号"`
-	EnvID              string            `json:"envId" label:"环境编号"`
+// PlanInput 是一条计划冻结的执行输入。展示说明、行编号和执行回执不影响重新规划的比较。
+type PlanInput struct {
 	Seq                int               `json:"seq" label:"执行序号"`
 	ServiceName        string            `json:"serviceName" label:"服务名称"`
 	TargetKey          string            `json:"targetKey" label:"目标标识"`
 	TargetKind         string            `json:"targetKind" label:"目标类型"`
 	Action             string            `json:"action" label:"计划动作"`
 	Reinstall          bool              `json:"reinstall,omitempty" label:"是否重装已有实例"`
-	DiffCategories     []string          `json:"diffCategories,omitempty" label:"版本差异类别"`
 	FromVersion        string            `json:"fromVersion,omitempty" label:"当前版本"`
 	ToVersion          string            `json:"toVersion,omitempty" label:"目标版本"`
 	ToVersionID        string            `json:"toVersionId,omitempty" label:"目标版本编号"`
@@ -193,7 +189,6 @@ type PlanItem struct {
 	DependsOn          []string          `json:"dependsOn,omitempty" label:"依赖服务"`
 	DeployMode         string            `json:"deployMode" label:"部署方式"`
 	TemplateRef        string            `json:"templateRef,omitempty" label:"模板引用"`
-	TemplateVersion    string            `json:"templateVersion,omitempty" label:"计划生成时的模板版本"`
 	ScriptName         string            `json:"scriptName,omitempty" label:"执行脚本"`
 	ManifestRevisionID string            `json:"manifestRevisionId,omitempty" label:"容器清单修订编号"`
 	RenderDigest       string            `json:"renderDigest,omitempty" label:"容器渲染摘要"`
@@ -201,8 +196,18 @@ type PlanItem struct {
 	ArtifactDigest     string            `json:"artifactDigest,omitempty" label:"制品摘要"`
 	Replicas           int               `json:"replicas" label:"期望副本数"`
 	Spec               map[string]string `json:"spec,omitempty" label:"资源规格"`
-	ExecutionStatus    string            `json:"executionStatus" label:"执行状态"`
-	CheckStatus        string            `json:"checkStatus" label:"检查状态"`
+}
+
+// PlanItem 在执行输入上记录项目归属、展示信息和当前进度。
+type PlanItem struct {
+	PlanInput
+	ID              string   `json:"id" label:"计划项编号"`
+	ProjectID       string   `json:"projectId" label:"工程编号"`
+	EnvID           string   `json:"envId" label:"环境编号"`
+	DiffCategories  []string `json:"diffCategories,omitempty" label:"版本差异类别"`
+	TemplateVersion string   `json:"templateVersion,omitempty" label:"计划生成时的模板版本"`
+	ExecutionStatus string   `json:"executionStatus" label:"执行状态"`
+	CheckStatus     string   `json:"checkStatus" label:"检查状态"`
 	// The rollback chain digest already covers all hop timeouts.
 	rollbackTimeoutSeconds int
 	PlanIssue              string            `json:"planIssue,omitempty" label:"计划问题" desc:"这一行不能执行的原因；修好后重新规划或跳过这一行才能启动"`

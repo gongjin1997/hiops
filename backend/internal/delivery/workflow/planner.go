@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -21,76 +22,35 @@ import (
 	"github.com/lib/pq"
 )
 
-// ComputePlanDigest computes the canonical immutable SHA-256 digest of a delivery plan,
-// including execution order (Seq & Tier per Decision D4).
+// ComputePlanDigest 只比较计划的执行输入。执行顺序由序号确定，依赖在同一项内按集合比较。
 func ComputePlanDigest(product, scenario, targetVersionID string, items []PlanItem) string {
-	type canonicalItem struct {
-		Seq                int               `json:"seq"`
-		Tier               string            `json:"tier"`
-		ServiceName        string            `json:"serviceName"`
-		TargetKey          string            `json:"targetKey"`
-		TargetKind         string            `json:"targetKind"`
-		Action             string            `json:"action"`
-		FromVersion        string            `json:"fromVersion"`
-		ToVersion          string            `json:"toVersion"`
-		ToVersionID        string            `json:"toVersionId"`
-		DeployMode         string            `json:"deployMode"`
-		TemplateRef        string            `json:"templateRef"`
-		ManifestRevisionID string            `json:"manifestRevisionId"`
-		RenderDigest       string            `json:"renderDigest"`
-		ArtifactDigest     string            `json:"artifactDigest"`
-		Replicas           int               `json:"replicas"`
-		Spec               map[string]string `json:"spec"`
+	in := make([]PlanInput, len(items))
+	for i := range items {
+		v := items[i].PlanInput
+		if v.Seq <= 0 {
+			v.Seq = i + 1
+		}
+		v.Tier = normalizeTier(v.Tier)
+		if len(v.DependsOn) > 1 {
+			v.DependsOn = slices.Clone(v.DependsOn)
+			slices.Sort(v.DependsOn)
+			v.DependsOn = slices.Compact(v.DependsOn)
+		}
+		in[i] = v
 	}
-	canon := make([]canonicalItem, 0, len(items))
-	for i, it := range items {
-		seq := it.Seq
-		if seq <= 0 {
-			seq = i + 1
-		}
-		canon = append(canon, canonicalItem{
-			Seq:                seq,
-			Tier:               normalizeTier(it.Tier),
-			ServiceName:        it.ServiceName,
-			TargetKey:          it.TargetKey,
-			TargetKind:         it.TargetKind,
-			Action:             it.Action,
-			FromVersion:        it.FromVersion,
-			ToVersion:          it.ToVersion,
-			ToVersionID:        it.ToVersionID,
-			DeployMode:         it.DeployMode,
-			TemplateRef:        it.TemplateRef,
-			ManifestRevisionID: it.ManifestRevisionID,
-			RenderDigest:       it.RenderDigest,
-			ArtifactDigest:     it.ArtifactDigest,
-			Replicas:           it.Replicas,
-			// Empty resource specs are absent on the wire and stored as
-			// {}. Both describe the same execution input.
-			Spec: nonNilMap(it.Spec),
-		})
-	}
-	slices.SortFunc(canon, func(a, b canonicalItem) int {
-		if a.Seq != b.Seq {
-			return a.Seq - b.Seq
-		}
-		if c := strings.Compare(a.ServiceName, b.ServiceName); c != 0 {
-			return c
-		}
-		return strings.Compare(a.TargetKey, b.TargetKey)
+	slices.SortFunc(in, func(a, b PlanInput) int {
+		return cmp.Or(cmp.Compare(a.Seq, b.Seq), strings.Compare(a.ServiceName, b.ServiceName), strings.Compare(a.TargetKey, b.TargetKey))
 	})
 	payload, _ := json.Marshal(struct {
-		Product         string          `json:"product"`
-		Scenario        string          `json:"scenario"`
-		TargetVersionID string          `json:"targetVersionId"`
-		Items           []canonicalItem `json:"items"`
-	}{
-		Product:         product,
-		Scenario:        scenario,
-		TargetVersionID: targetVersionID,
-		Items:           canon,
-	})
+		Product, Scenario, TargetVersionID string
+		Items                              []PlanInput
+	}{product, scenario, targetVersionID, in})
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:])
+}
+
+func (it *PlanItem) skip(reason string) {
+	it.Action, it.ExecutionStatus, it.CheckStatus, it.Reason = ActionSkip, "skipped", "skipped", reason
 }
 
 // A scale-out is bound to the current version of the services gaining a
@@ -304,7 +264,10 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 
 	var items []PlanItem
 	var removals []int
-	seq := 0
+	nextItem := func(input PlanInput) PlanItem {
+		input.Seq = len(items) + 1
+		return PlanItem{PlanInput: input, ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, ExecutionStatus: "pending", CheckStatus: "pending"}
+	}
 	matchedSelectedServices := 0
 	for _, svc := range orderedServices {
 		if hasExplicitSelection && !selectedSet[svc.Name] {
@@ -328,39 +291,20 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			spec = maps.Clone(binding.Spec)
 		}
 
+		base := PlanInput{ServiceName: svc.Name, Tier: normalizeTier(svc.Tier), DeployMode: svc.DeployMode,
+			Replicas: replicas, Spec: spec, ToVersion: targetPV.Version, ToVersionID: targetPV.ID}
 		for _, tgt := range targets {
-			seq++
 			live, hasLive := liveByKey[instanceKey{svc.Name, tgt.key}]
-			item := PlanItem{
-				ID:              store.UID(),
-				ProjectID:       proj.ID,
-				EnvID:           proj.EnvID,
-				Seq:             seq,
-				ServiceName:     svc.Name,
-				TargetKey:       tgt.key,
-				TargetKind:      tgt.kind,
-				Tier:            normalizeTier(svc.Tier),
-				DependsOn:       append([]string(nil), svc.DependsOn...),
-				DeployMode:      svc.DeployMode,
-				TemplateRef:     svc.TemplateRef,
-				ArtifactRef:     firstArtifact(svc),
-				ArtifactDigest:  svcDigest,
-				Replicas:        replicas,
-				Spec:            spec,
-				ExecutionStatus: "pending",
-				CheckStatus:     "pending",
-			}
+			item := nextItem(base)
+			item.TargetKey, item.TargetKind = tgt.key, tgt.kind
+			item.DependsOn, item.TemplateRef = slices.Clone(svc.DependsOn), svc.TemplateRef
+			item.ArtifactRef, item.ArtifactDigest = firstArtifact(svc), svcDigest
 			if hasLive {
 				item.FromVersion = live.Version
 			}
 
 			if svc.DeployMode == "none" {
-				item.Action = ActionSkip
-				item.ExecutionStatus = "skipped"
-				item.CheckStatus = "skipped"
-				item.ToVersion = targetPV.Version
-				item.ToVersionID = targetPV.ID
-				item.Reason = "版本声明无需部署"
+				item.skip("版本声明无需部署")
 				items = append(items, item)
 				continue
 			}
@@ -368,8 +312,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			switch proj.Scenario {
 			case ScenarioDeploy:
 				item.Action = ActionInstall
-				item.ToVersion = targetPV.Version
-				item.ToVersionID = targetPV.ID
 				if hasLive {
 					item.Reinstall = true
 					if proj.matchesTargetVersion(live.VersionID, live.Version) {
@@ -381,48 +323,26 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					item.Reason = "全量部署安装服务实例"
 				}
 			case ScenarioUpgrade:
-				item.ToVersion = targetPV.Version
-				item.ToVersionID = targetPV.ID
-				changed := false
 				byService, known := changes[live.VersionID]
 				cats := byService[svc.Name]
 				switch {
 				case !hasLive:
-					item.Action = ActionInstall
-					item.Reason = "现网台账中尚无该实例，按新增安装"
+					item.Action, item.Reason = ActionInstall, "现网台账中尚无该实例，按新增安装"
 				case forceSet[svc.Name]:
-					changed = true
-					item.Reinstall = true
-					item.Reason = "已勾选强制重装"
-				case live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
-					changed = false
+					item.Action, item.Reinstall, item.Reason = ActionUpgrade, true, "已勾选强制重装"
+				case known && len(cats) == 0, live.VersionID == targetPV.ID && live.ArtifactDigest == svcDigest:
+					item.skip("版本制品、脚本、SQL 及清单内容均无变化，跳过升级")
+				case len(cats) > 0:
+					item.Action = ActionUpgrade
+					item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（差异：%s）", live.Version, targetPV.Version, strings.Join(cats, "、"))
 				default:
-					if known {
-						changed = len(cats) != 0
-					} else {
-						changed = live.VersionID != targetPV.ID || live.Version != targetPV.Version || live.ArtifactDigest != svcDigest
-					}
+					item.Action = ActionUpgrade
+					item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（内容摘要存在差异）", live.Version, targetPV.Version)
 				}
-				if item.Action == "" {
-					if changed {
-						item.Action = ActionUpgrade
-						item.DiffCategories = cats
-						if item.Reason == "" {
-							if len(cats) > 0 {
-								item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（差异：%s）", live.Version, targetPV.Version, strings.Join(cats, "、"))
-							} else {
-								item.Reason = fmt.Sprintf("服务由 %s 升级至 %s（内容摘要存在差异）", live.Version, targetPV.Version)
-							}
-						}
-					} else {
-						item.Action = ActionSkip
-						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "skipped"
-						item.Reason = "版本制品、脚本、SQL 及清单内容均无变化，跳过升级"
-					}
+				if item.Action == ActionUpgrade {
+					item.DiffCategories = cats
 				}
 			case ScenarioScaleOut:
-				item.ToVersion, item.ToVersionID = live.Version, live.VersionID
 				if tgt.kind == "container" && (!hasLive || live.RunningReplicas != replicas || !version.ResourceSpecMatches(live.RunningSpec, spec)) {
 					item.Action = ActionScaleOut
 					item.Reason = fmt.Sprintf("容器服务副本和规格调整至 %d 副本", replicas)
@@ -430,8 +350,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					item.Action = ActionScaleOut
 					item.Reason = "扩容新增主机实例"
 				} else {
-					item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "skipped"
-					item.Reason = "扩容跳过已有主机和规格未变的实例"
+					item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+					item.skip("扩容跳过已有主机和规格未变的实例")
 				}
 				if item.Action == ActionScaleOut {
 					entries := liveBySvc[svc.Name]
@@ -440,7 +360,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					}) {
 						return nil, targetPV, &GateError{Status: http.StatusConflict, Message: "扩容服务的现网版本缺失或已变化，请核对台账后新建工程"}
 					}
-					item.ToVersion, item.ToVersionID = targetPV.Version, targetPV.ID
 				}
 			case ScenarioDialingTest:
 				pv, ok := versions[live.VersionID]
@@ -455,21 +374,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				var rbWarnPrefix string
 				if explicitTarget {
 					if !hasLive {
-						item.Action = ActionSkip
-						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "skipped"
-						item.ToVersion = targetPV.Version
-						item.ToVersionID = targetPV.ID
-						item.Reason = "现网台账无该实例，无需回滚"
+						item.skip("现网台账无该实例，无需回滚")
 						break
 					}
 					if proj.matchesTargetVersion(live.VersionID, live.Version) {
-						item.Action = ActionSkip
-						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "skipped"
-						item.ToVersion = live.Version
-						item.ToVersionID = live.VersionID
-						item.Reason = "当前已是目标版本，无需回滚"
+						item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+						item.skip("当前已是目标版本，无需回滚")
 						break
 					}
 					rbTargetPV = targetPV
@@ -478,20 +388,16 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					}
 				} else {
 					if !hasLive || (live.PreviousVersionID == "" && live.PreviousVersion == "") {
-						item.Action = ActionSkip
-						item.ExecutionStatus = "skipped"
-						item.CheckStatus = "skipped"
-						item.ToVersion = live.Version
-						item.ToVersionID = live.VersionID
-						item.Reason = "无可回滚的版本"
+						item.ToVersion, item.ToVersionID = live.Version, live.VersionID
+						item.skip("无可回滚的版本")
 						break
 					}
 					prevPV, ok := versions[live.PreviousVersionID]
 					if !ok || prevPV.Product != proj.Product || prevPV.Version != live.PreviousVersion {
 						if isDatabaseSvc(svc, tgt.kind, live.VersionID, prevPV.ID) {
 							item.TargetKind = "database"
-							item.Action, item.ExecutionStatus, item.CheckStatus = ActionSkip, "skipped", "skipped"
-							item.Reason = databaseSkipPrefix + "上一版本不存在或无法唯一确定"
+							item.ToVersion, item.ToVersionID = "", ""
+							item.skip(databaseSkipPrefix + "上一版本不存在或无法唯一确定")
 							break
 						}
 						return nil, version.ProductVersion{}, fmt.Errorf("服务 %s 的上一版本 %s（%s）不存在或无法唯一确定，无法生成回滚计划", svc.Name, live.PreviousVersion, live.PreviousVersionID)
@@ -499,16 +405,14 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 					rbTargetPV = prevPV
 				}
 
+				item.ToVersion, item.ToVersionID = rbTargetPV.Version, rbTargetPV.ID
 				if isDatabaseSvc(svc, tgt.kind, live.VersionID, rbTargetPV.ID) {
-					item.ToVersion, item.ToVersionID = rbTargetPV.Version, rbTargetPV.ID
 					s.planDatabaseRollback(ctx, &item, live)
 					item.Reason = rbWarnPrefix + item.Reason
 					break
 				}
 
 				item.Action = ActionRollback
-				item.ToVersion = rbTargetPV.Version
-				item.ToVersionID = rbTargetPV.ID
 				item.ArtifactDigest = digests.of(rbTargetPV)[svc.Name].Combined
 				if ps := specFor(rbTargetPV.ID, svc.Name); ps != nil {
 					item.TemplateRef = ps.TemplateRef
@@ -536,38 +440,17 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				if le.TargetKind != "host" || le.TargetKey == "" || plannedKeys[le.TargetKey] {
 					continue
 				}
-				seq++
+				item := nextItem(base)
+				item.TargetKey, item.TargetKind, item.FromVersion = le.TargetKey, "host", le.Version
 				if proj.Scenario == ScenarioScaleOut {
-					items = append(items, PlanItem{
-						ID:              store.UID(),
-						ProjectID:       proj.ID,
-						EnvID:           proj.EnvID,
-						Seq:             seq,
-						ServiceName:     svc.Name,
-						TargetKey:       le.TargetKey,
-						TargetKind:      "host",
-						Action:          ActionSkip,
-						FromVersion:     le.Version,
-						ToVersion:       targetPV.Version,
-						ToVersionID:     targetPV.ID,
-						Tier:            normalizeTier(svc.Tier),
-						DeployMode:      svc.DeployMode,
-						Replicas:        replicas,
-						Spec:            spec,
-						ExecutionStatus: "skipped",
-						CheckStatus:     "skipped",
-						Reason:          fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey),
-					})
-					continue
+					item.skip(fmt.Sprintf("警告：规划中已移除的实例（%s@%s），请用全量部署或单独下线", svc.Name, le.TargetKey))
+				} else {
+					removals = append(removals, len(items))
+					item.Action = ActionRemove
+					item.ToVersion, item.ToVersionID = le.Version, le.VersionID
+					item.Replicas, item.Spec = le.RunningReplicas, le.RunningSpec
 				}
-				removals = append(removals, len(items))
-				remItem := PlanItem{
-					ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, Seq: seq, ServiceName: svc.Name,
-					TargetKey: le.TargetKey, TargetKind: "host", Action: ActionRemove, FromVersion: le.Version,
-					ToVersion: le.Version, ToVersionID: le.VersionID, Replicas: le.RunningReplicas, Spec: le.RunningSpec,
-					ExecutionStatus: "pending", CheckStatus: "pending",
-				}
-				items = append(items, remItem)
+				items = append(items, item)
 			}
 		}
 	}
@@ -590,13 +473,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 				continue
 			}
 			known[le.ServiceName] = true
-			seq++
-			items = append(items, PlanItem{
-				ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, Seq: seq, ServiceName: le.ServiceName,
-				TargetKey: "service:" + le.ServiceName, TargetKind: "external", Action: ActionSkip,
+			item := nextItem(PlanInput{
+				ServiceName: le.ServiceName, TargetKey: "service:" + le.ServiceName, TargetKind: "external",
 				ToVersion: targetPV.Version, ToVersionID: targetPV.ID, Tier: "M3",
-				ExecutionStatus: "skipped", CheckStatus: "skipped", Reason: missingServiceWarning(le.ServiceName),
 			})
+			item.skip(missingServiceWarning(le.ServiceName))
+			items = append(items, item)
 		}
 	}
 

@@ -29,9 +29,9 @@ func TestB10ComputeOverallTimeoutSeconds(t *testing.T) {
 	}
 	// 3 tiers x 1800s each -> (1800 + 1800 + 1800) * 1.5 = 8100s.
 	items3 := []workflow.PlanItem{
-		{ServiceName: "svc-m1", Tier: "M1", Action: workflow.ActionInstall, TargetKey: "n1"},
-		{ServiceName: "svc-m2", Tier: "M2", Action: workflow.ActionInstall, TargetKey: "n1"},
-		{ServiceName: "svc-m3", Tier: "M3", Action: workflow.ActionInstall, TargetKey: "n1"},
+		{PlanInput: workflow.PlanInput{ServiceName: "svc-m1", Tier: "M1", Action: workflow.ActionInstall, TargetKey: "n1"}},
+		{PlanInput: workflow.PlanInput{ServiceName: "svc-m2", Tier: "M2", Action: workflow.ActionInstall, TargetKey: "n1"}},
+		{PlanInput: workflow.PlanInput{ServiceName: "svc-m3", Tier: "M3", Action: workflow.ActionInstall, TargetKey: "n1"}},
 	}
 	specs3 := map[version.ServiceKey]version.RolloutInput{
 		{Name: "svc-m1"}: {DeployTimeoutSeconds: 1800},
@@ -61,10 +61,10 @@ func TestB10ComputeOverallTimeoutSeconds(t *testing.T) {
 
 	// Rolling batch multiplier (upgrade with 4 hosts, default batchSize=1 => 4 batches).
 	rollingItems := []workflow.PlanItem{
-		{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h1"},
-		{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h2"},
-		{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h3"},
-		{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h4"},
+		{PlanInput: workflow.PlanInput{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h1"}},
+		{PlanInput: workflow.PlanInput{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h2"}},
+		{PlanInput: workflow.PlanInput{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h3"}},
+		{PlanInput: workflow.PlanInput{ServiceName: "api", Tier: "M3", Action: workflow.ActionUpgrade, TargetKey: "h4"}},
 	}
 	rollingSpecs := map[version.ServiceKey]version.RolloutInput{
 		{Name: "api"}: {DeployTimeoutSeconds: 1000},
@@ -768,6 +768,9 @@ func TestDeliveryRetryPlanDriftPostgres(t *testing.T) {
 		status             int
 	}{
 		{"resources", "replicas=replicas+1", "plan_digest_mismatch", 409},
+		{"dependencies", "depends_on=ARRAY['dependency']", "plan_digest_mismatch", 409},
+		{"script", "script_name='changed'", "plan_digest_mismatch", 409},
+		{"artifact", "artifact_ref='changed'", "plan_digest_mismatch", 409},
 		{"issue", "plan_issue='缺少执行定义'", "PLAN_ITEM_ISSUE", 422},
 	} {
 		t.Run(change.name, func(t *testing.T) {
