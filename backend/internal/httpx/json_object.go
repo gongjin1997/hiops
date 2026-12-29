@@ -117,18 +117,22 @@ func (o *JSONObject) Value(field string) (json.RawMessage, bool) {
 	return value, !JSONNull(value)
 }
 
-// Text 取一个字符串，类型不对时记 typeMessage。值原样返回，不去空白。
-func (o *JSONObject) Text(field, typeMessage string) (string, bool) {
-	value, ok := o.Value(field)
-	if !ok {
-		return "", false
-	}
-	var text string
-	if json.Unmarshal(value, &text) != nil {
+// JSONField 读取一个可选字段。缺失或 null 不赋值，重复或类型错误只记一次字段错误。
+// 解码失败时丢弃已经写入的部分值，避免后续校验误用。
+func JSONField[T any](o *JSONObject, field, typeMessage string) (T, bool) {
+	var value T
+	raw, ok := o.Value(field)
+	if ok && json.Unmarshal(raw, &value) != nil {
 		o.Reject(field, typeMessage)
-		return "", false
+		var zero T
+		return zero, false
 	}
-	return text, true
+	return value, ok
+}
+
+// Text 取一个字符串，保留首尾空白。
+func (o *JSONObject) Text(field, typeMessage string) (string, bool) {
+	return JSONField[string](o, field, typeMessage)
 }
 
 // Label 取一个显示用的字符串：去掉首尾空白，不接受空字符，required 时不能为空。

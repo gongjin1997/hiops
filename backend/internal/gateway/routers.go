@@ -110,16 +110,10 @@ func (s *NativeService) writeRouterAPI(w http.ResponseWriter, r *http.Request) {
 	creating, deleting := r.Method == http.MethodPost, r.Method == http.MethodDelete
 	var in RouterInput
 	if !deleting {
-		input, fe, skip, ok := decodeRouterInput(w, r)
+		in, ok = decodeRouterInput(w, r, id, !creating)
 		if !ok {
 			return
 		}
-		validateRouterInputFields(&fe, id, input, !creating, skip)
-		if fe.Any() {
-			httpx.FailFields(w, fe.List())
-			return
-		}
-		in = input
 	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {

@@ -513,16 +513,8 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	in, fe, meta, ok := decodeNativeRuleInput(w, r)
+	in, ok := decodeNativeRuleInput(w, r, id, update)
 	if !ok {
-		return
-	}
-	if dErr := validateNativeRuleFields(&fe, &in, id, update, meta); dErr != nil {
-		httpx.Fail(w, dErr.status, dErr.message)
-		return
-	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
 		return
 	}
 	if !update && in.Revision != 0 {
@@ -705,13 +697,8 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		return
 	}
 	ctx, p, id := r.Context(), r.PathValue("environment"), strings.TrimSpace(r.PathValue("id"))
-	in, fe, skip, badElems, ok := decodeRuleAuthInput(w, r)
+	in, ok := decodeRuleAuthInput(w, r, id)
 	if !ok {
-		return
-	}
-	validateRuleAuthFields(&fe, id, in, skip, badElems)
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
 		return
 	}
 	in.AuthAppIDs = appendRuleApps(nil, in.AuthAppIDs)

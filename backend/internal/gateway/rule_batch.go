@@ -39,22 +39,23 @@ type RuleBatchResult struct {
 
 // Decode selections before taking write locks so invalid nested fields can be
 // reported by their original index without partially applying the batch.
-func decodeRuleSelections(raw json.RawMessage, duplicate bool, fe *httpx.FieldErrors) []RuleSelection {
-	if duplicate {
-		fe.Add("items", "请求包含重复字段")
+func decodeRuleSelections(body *httpx.JSONObject) []RuleSelection {
+	const message = "请选择 1 至 200 个接口"
+	entries, _ := httpx.JSONField[[]json.RawMessage](body, "items", message)
+	if body.Bad("items") {
 		return nil
 	}
-	var entries []json.RawMessage
-	if json.Unmarshal(raw, &entries) != nil || len(entries) < 1 || len(entries) > 200 {
-		fe.Add("items", "请选择 1 至 200 个接口")
+	if len(entries) < 1 || len(entries) > 200 {
+		body.Reject("items", message)
 		return nil
 	}
+	fe := &body.Errors
 	items := make([]RuleSelection, len(entries))
 	seen := make(map[string]bool, len(entries))
 	allowed := map[string]bool{"id": true, "revision": true}
 	for i, entry := range entries {
 		prefix := fmt.Sprintf("items[%d]", i)
-		fields, dups, ok := parseJSONObjectMembers(entry)
+		fields, dups, ok := httpx.JSONMembers(entry)
 		if !ok {
 			fe.Add(prefix, "请选择接口并提供修订号")
 			continue
@@ -74,41 +75,34 @@ func decodeRuleSelections(raw json.RawMessage, duplicate bool, fe *httpx.FieldEr
 
 func decodeRuleBatchInput(w http.ResponseWriter, r *http.Request) (RuleBatchInput, bool) {
 	var in RuleBatchInput
-	raw, dups, ok := decodeStrictJSONObject(w, r)
+	body, ok := httpx.ReadJSONObject(w, r, maxGatewayManageBodyBytes, false)
 	if !ok {
 		return in, false
 	}
-	var fe httpx.FieldErrors
-	skip := map[string]bool{}
-	badElems := map[string]map[int]bool{}
-	rejectUnknownObjectFields(raw, map[string]bool{"action": true, "items": true, "authAppIds": true, "needAuthorize": true}, &fe)
-	decodeOptionalStringField(raw, dups, "action", "操作必须为字符串", &in.Action, &fe, skip)
-	decodeOptionalBoolPtrField(raw, dups, "needAuthorize", "开启调用授权必须为布尔值", &in.NeedAuthorize, &fe, skip)
-	decodeOptionalStringArrayField(raw, dups, "authAppIds", "已授权应用必须为字符串数组", "已授权应用标识必须为字符串", &in.AuthAppIDs, &fe, skip, badElems)
-	in.Items = decodeRuleSelections(raw["items"], dups["items"], &fe)
+	body.Only("action", "items", "authAppIds", "needAuthorize")
+	in.Action, _ = body.Text("action", "操作必须为字符串")
+	in.NeedAuthorize, _ = httpx.JSONField[*bool](body, "needAuthorize", "开启调用授权必须为布尔值")
+	in.AuthAppIDs = ruleStrings(body, "authAppIds", "已授权应用必须为字符串数组", "已授权应用标识必须为字符串")
+	in.Items = decodeRuleSelections(body)
 	switch in.Action {
 	case "grant":
-		if !skip["needAuthorize"] && (in.NeedAuthorize == nil || !*in.NeedAuthorize) {
-			fe.Add("needAuthorize", "请确认启用调用授权")
+		if !body.Bad("needAuthorize") && (in.NeedAuthorize == nil || !*in.NeedAuthorize) {
+			body.Reject("needAuthorize", "请确认启用调用授权")
 		}
-		if !skip["authAppIds"] && len(in.AuthAppIDs) == 0 {
-			fe.Add("authAppIds", "请指定需要追加授权的应用")
+		if !body.Bad("authAppIds") && len(in.AuthAppIDs) == 0 {
+			body.Reject("authAppIds", "请指定需要追加授权的应用")
 		}
-		validateRulePrincipals(&fe, RuleAuthInput{AuthAppIDs: in.AuthAppIDs}, skip, badElems)
+		validateRulePrincipals(body, in.AuthAppIDs)
 	case "delete":
 		if in.NeedAuthorize != nil || in.AuthAppIDs != nil {
-			fe.Add("action", "删除不能同时修改授权")
+			body.Reject("action", "删除不能同时修改授权")
 		}
 	default:
-		if !skip["action"] {
-			fe.Add("action", "请选择追加授权或删除")
+		if !body.Bad("action") {
+			body.Reject("action", "请选择追加授权或删除")
 		}
 	}
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return in, false
-	}
-	return in, true
+	return in, body.OK(w)
 }
 
 func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {

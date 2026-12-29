@@ -1,14 +1,9 @@
 package gateway
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/url"
-	"regexp"
-	"sort"
 	"strings"
 	"unicode/utf16"
 
@@ -26,8 +21,6 @@ const (
 	maxUpstreamHealthPathLen  = 256
 	maxUpstreamDescUTF16Len   = 512
 )
-
-var safeGatewayFieldName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
 
 func init() {
 	const base = "/environments/{environment}/gateway"
@@ -105,232 +98,46 @@ type UpstreamUpdateInput struct {
 	Enabled         *bool  `json:"enabled,omitempty" label:"启用上游" desc:"是否启用该上游服务；省略时沿用原启用状态"`
 }
 
-func decodeStrictJSONObject(w http.ResponseWriter, r *http.Request) (map[string]json.RawMessage, map[string]bool, bool) {
-	if r.Body == nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-		return nil, nil, false
-	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxGatewayManageBodyBytes)
-	dec := json.NewDecoder(r.Body)
-	var raw json.RawMessage
-	if err := dec.Decode(&raw); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-		return nil, nil, false
-	}
-	var extra json.RawMessage
-	if err := dec.Decode(&extra); err != io.EOF {
-		httpx.Fail(w, http.StatusBadRequest, "请求包含额外内容")
-		return nil, nil, false
-	}
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 || trimmed[0] != '{' {
-		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
-		return nil, nil, false
-	}
-	objDec := json.NewDecoder(bytes.NewReader(trimmed))
-	tok, err := objDec.Token()
-	if err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-		return nil, nil, false
-	}
-	if delim, ok := tok.(json.Delim); !ok || delim != '{' {
-		httpx.FailField(w, "body", "请求体须为有效的 JSON 对象")
-		return nil, nil, false
-	}
-	fields := make(map[string]json.RawMessage)
-	dups := make(map[string]bool)
-	for objDec.More() {
-		keyTok, err := objDec.Token()
-		if err != nil {
-			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-			return nil, nil, false
-		}
-		key, ok := keyTok.(string)
-		if !ok {
-			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-			return nil, nil, false
-		}
-		var val json.RawMessage
-		if err := objDec.Decode(&val); err != nil {
-			httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-			return nil, nil, false
-		}
-		if _, exists := fields[key]; exists {
-			dups[key] = true
-			continue
-		}
-		fields[key] = bytes.TrimSpace(val)
-	}
-	if _, err := objDec.Token(); err != nil {
-		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
-		return nil, nil, false
-	}
-	return fields, dups, true
-}
-
-func isJSONNull(raw json.RawMessage) bool {
-	return len(raw) == 0 || bytes.Equal(raw, []byte("null"))
-}
-
-func decodeOptionalStringField(raw map[string]json.RawMessage, dups map[string]bool, key, typeMsg string, dst *string, fe *httpx.FieldErrors, skip map[string]bool) {
-	if dups[key] {
-		fe.Add(key, "请求包含重复字段")
-		skip[key] = true
-		return
-	}
-	val, exists := raw[key]
-	if !exists || isJSONNull(val) {
-		return
-	}
-	var s string
-	if err := json.Unmarshal(val, &s); err != nil {
-		fe.Add(key, typeMsg)
-		skip[key] = true
-		return
-	}
-	*dst = s
-}
-
-func decodeOptionalBoolField(raw map[string]json.RawMessage, dups map[string]bool, key, typeMsg string, dst *bool, fe *httpx.FieldErrors, skip map[string]bool) {
-	if dups[key] {
-		fe.Add(key, "请求包含重复字段")
-		skip[key] = true
-		return
-	}
-	val, exists := raw[key]
-	if !exists || isJSONNull(val) {
-		return
-	}
-	var b bool
-	if err := json.Unmarshal(val, &b); err != nil {
-		fe.Add(key, typeMsg)
-		skip[key] = true
-		return
-	}
-	*dst = b
-}
-
-func decodeOptionalBoolPtrField(raw map[string]json.RawMessage, dups map[string]bool, key, typeMsg string, dst **bool, fe *httpx.FieldErrors, skip map[string]bool) {
-	if dups[key] {
-		fe.Add(key, "请求包含重复字段")
-		skip[key] = true
-		return
-	}
-	val, exists := raw[key]
-	if !exists || isJSONNull(val) {
-		return
-	}
-	var b bool
-	if err := json.Unmarshal(val, &b); err != nil {
-		fe.Add(key, typeMsg)
-		skip[key] = true
-		return
-	}
-	*dst = &b
-}
-
-func decodeOptionalIntField(raw map[string]json.RawMessage, dups map[string]bool, key, typeMsg string, dst *int, fe *httpx.FieldErrors, skip map[string]bool) {
-	if dups[key] {
-		fe.Add(key, "请求包含重复字段")
-		skip[key] = true
-		return
-	}
-	val, exists := raw[key]
-	if !exists || isJSONNull(val) {
-		return
-	}
-	var n int
-	if err := json.Unmarshal(val, &n); err != nil {
-		fe.Add(key, typeMsg)
-		skip[key] = true
-		return
-	}
-	*dst = n
-}
-
-func rejectUnknownObjectFields(raw map[string]json.RawMessage, allowed map[string]bool, fe *httpx.FieldErrors) {
-	var unknown []string
-	for k := range raw {
-		if !allowed[k] {
-			unknown = append(unknown, k)
-		}
-	}
-	sort.Strings(unknown)
-	unsafeAdded := false
-	for _, k := range unknown {
-		if safeGatewayFieldName.MatchString(k) {
-			fe.Add(k, "不支持该字段")
-			continue
-		}
-		if !unsafeAdded {
-			fe.Add("body", "请求包含不支持的字段")
-			unsafeAdded = true
-		}
-	}
-}
-
-var allowedRouterFields = map[string]bool{
-	"name":       true,
-	"urlType":    true,
-	"domainName": true,
-	"isDefault":  true,
-}
-
-var allowedUpstreamFields = map[string]bool{
-	"alias":           true,
-	"name":            true,
-	"baseUrl":         true,
-	"timeoutMs":       true,
-	"healthCheckPath": true,
-	"description":     true,
-	"enabled":         true,
-}
-
-func decodeRouterInput(w http.ResponseWriter, r *http.Request) (RouterInput, httpx.FieldErrors, map[string]bool, bool) {
-	raw, dups, ok := decodeStrictJSONObject(w, r)
-	if !ok {
-		return RouterInput{}, httpx.FieldErrors{}, nil, false
-	}
+func decodeRouterInput(w http.ResponseWriter, r *http.Request, id string, requireID bool) (RouterInput, bool) {
 	var in RouterInput
-	var fe httpx.FieldErrors
-	skip := make(map[string]bool)
-	decodeOptionalStringField(raw, dups, "name", "路由名称必须为字符串", &in.Name, &fe, skip)
-	decodeOptionalStringField(raw, dups, "urlType", "协议类型必须为字符串", &in.URLType, &fe, skip)
-	decodeOptionalStringField(raw, dups, "domainName", "域名与端口必须为字符串", &in.DomainName, &fe, skip)
-	decodeOptionalBoolField(raw, dups, "isDefault", "设为默认路由必须为布尔值", &in.IsDefault, &fe, skip)
-	rejectUnknownObjectFields(raw, allowedRouterFields, &fe)
-	return in, fe, skip, true
-}
-
-func validateRouterInputFields(fe *httpx.FieldErrors, id string, in RouterInput, requireID bool, skip map[string]bool) {
+	body, ok := httpx.ReadJSONObject(w, r, maxGatewayManageBodyBytes, false)
+	if !ok {
+		return in, false
+	}
+	in.Name, _ = body.Text("name", "路由名称必须为字符串")
+	in.URLType, _ = body.Text("urlType", "协议类型必须为字符串")
+	in.DomainName, _ = body.Text("domainName", "域名与端口必须为字符串")
+	in.IsDefault, _ = httpx.JSONField[bool](body, "isDefault", "设为默认路由必须为布尔值")
+	body.Only("name", "urlType", "domainName", "isDefault")
 	if requireID && strings.TrimSpace(id) == "" {
-		fe.Add("id", "路由编号不能为空")
+		body.Errors.Add("id", "路由编号不能为空")
 	}
-	if !skip["name"] {
+	if !body.Bad("name") {
 		if strings.TrimSpace(in.Name) == "" {
-			fe.Add("name", "请输入路由名称")
+			body.Errors.Add("name", "请输入路由名称")
 		} else if len(utf16.Encode([]rune(in.Name))) > maxRouterNameUTF16Len {
-			fe.Add("name", "路由名称长度不能超过 64 个字符")
+			body.Errors.Add("name", "路由名称长度不能超过 64 个字符")
 		} else if !routerNamePattern.MatchString(in.Name) {
-			fe.Add("name", "路由名称只能由中文、英文、数字和 ._- 组成")
+			body.Errors.Add("name", "路由名称只能由中文、英文、数字和 ._- 组成")
 		}
 	}
-	if !skip["urlType"] {
+	if !body.Bad("urlType") {
 		if strings.TrimSpace(in.URLType) == "" {
-			fe.Add("urlType", "请选择协议类型")
+			body.Errors.Add("urlType", "请选择协议类型")
 		} else if in.URLType != "https" && in.URLType != "http" {
-			fe.Add("urlType", "协议类型仅支持 http 或 https")
+			body.Errors.Add("urlType", "协议类型仅支持 http 或 https")
 		}
 	}
-	if !skip["domainName"] {
+	if !body.Bad("domainName") {
 		if strings.TrimSpace(in.DomainName) == "" {
-			fe.Add("domainName", "请输入域名与端口")
+			body.Errors.Add("domainName", "请输入域名与端口")
 		} else if len(utf16.Encode([]rune(in.DomainName))) > maxRouterDomainUTF16Len {
-			fe.Add("domainName", "域名与端口长度不能超过 256 个字符")
+			body.Errors.Add("domainName", "域名与端口长度不能超过 256 个字符")
 		} else if !validRouterDomain(in.DomainName) {
-			fe.Add("domainName", "请填写有效的域名、可选端口和固定路径，不含协议")
+			body.Errors.Add("domainName", "请填写有效的域名、可选端口和固定路径，不含协议")
 		}
 	}
+	return in, body.OK(w)
 }
 
 // PUT can clear the two optional text fields, so distinguish "" from omission.
@@ -341,62 +148,57 @@ type upstreamChange struct {
 
 func decodeUpstreamChange(w http.ResponseWriter, r *http.Request, creating bool) (upstreamChange, bool) {
 	var in upstreamChange
-	raw, dups, ok := decodeStrictJSONObject(w, r)
+	body, ok := httpx.ReadJSONObject(w, r, maxGatewayManageBodyBytes, false)
 	if !ok {
 		return in, false
 	}
-	var fe httpx.FieldErrors
-	skip := make(map[string]bool)
 	if creating {
-		decodeOptionalStringField(raw, dups, "alias", "服务别名必须为字符串", &in.Alias, &fe, skip)
-	} else if _, hasAlias := raw["alias"]; hasAlias {
-		fe.Add("alias", "服务别名登记后不能修改")
+		in.Alias, _ = body.Text("alias", "服务别名必须为字符串")
+	} else if body.Has("alias") {
+		body.Reject("alias", "服务别名登记后不能修改")
 	}
-	decodeOptionalStringField(raw, dups, "name", "上游名称必须为字符串", &in.Name, &fe, skip)
-	decodeOptionalStringField(raw, dups, "baseUrl", "基础地址必须为字符串", &in.BaseURL, &fe, skip)
-	decodeOptionalIntField(raw, dups, "timeoutMs", "请求超时必须为整数毫秒", &in.TimeoutMs, &fe, skip)
-	decodeOptionalStringField(raw, dups, "healthCheckPath", "健康检查路径必须为字符串", &in.HealthCheckPath, &fe, skip)
-	decodeOptionalStringField(raw, dups, "description", "说明必须为字符串", &in.Description, &fe, skip)
-	decodeOptionalBoolPtrField(raw, dups, "enabled", "启用上游必须为布尔值", &in.Enabled, &fe, skip)
-	rejectUnknownObjectFields(raw, allowedUpstreamFields, &fe)
-
-	present := func(key string) bool { return !isJSONNull(raw[key]) && !skip[key] }
-	in.setHealth = present("healthCheckPath")
-	in.setDescription = present("description")
+	var hasName, hasURL, hasTimeout bool
+	in.Name, hasName = body.Text("name", "上游名称必须为字符串")
+	in.BaseURL, hasURL = body.Text("baseUrl", "基础地址必须为字符串")
+	in.TimeoutMs, hasTimeout = httpx.JSONField[int](body, "timeoutMs", "请求超时必须为整数毫秒")
+	in.HealthCheckPath, in.setHealth = body.Text("healthCheckPath", "健康检查路径必须为字符串")
+	in.Description, in.setDescription = body.Text("description", "说明必须为字符串")
+	in.Enabled, _ = httpx.JSONField[*bool](body, "enabled", "启用上游必须为布尔值")
+	body.Only("alias", "name", "baseUrl", "timeoutMs", "healthCheckPath", "description", "enabled")
 	in.Alias = strings.TrimSpace(in.Alias)
 	in.Name = strings.TrimSpace(in.Name)
 	in.BaseURL = strings.TrimSpace(in.BaseURL)
 	in.HealthCheckPath = strings.TrimSpace(in.HealthCheckPath)
 	in.Description = strings.TrimSpace(in.Description)
 
-	if creating && !skip["alias"] {
+	if creating && !body.Bad("alias") {
 		if in.Alias == "" {
-			fe.Add("alias", "请输入服务别名")
+			body.Errors.Add("alias", "请输入服务别名")
 		} else if len(in.Alias) > maxUpstreamAliasLen {
-			fe.Add("alias", "服务别名长度不能超过 64 个字符")
+			body.Errors.Add("alias", "服务别名长度不能超过 64 个字符")
 		} else if !gatewaySlug.MatchString(in.Alias) {
-			fe.Add("alias", "服务别名须以字母或数字开头，仅支持字母、数字、下划线和连字符")
+			body.Errors.Add("alias", "服务别名须以字母或数字开头，仅支持字母、数字、下划线和连字符")
 		}
 	}
 
 	if creating && in.Name == "" {
 		in.Name = in.Alias
 	}
-	if present("name") && !validGatewayLabel(in.Name) {
-		fe.Add("name", "上游名称不能为空且不超过 150 字符")
+	if hasName && !validGatewayLabel(in.Name) {
+		body.Errors.Add("name", "上游名称不能为空且不超过 150 字符")
 	} else if strings.IndexByte(in.Name, 0) >= 0 {
-		fe.Add("name", "上游名称不能包含非法控制字符")
+		body.Errors.Add("name", "上游名称不能包含非法控制字符")
 	}
-	if !skip["baseUrl"] && (creating || present("baseUrl")) {
+	if !body.Bad("baseUrl") && (creating || hasURL) {
 		if in.BaseURL == "" {
-			fe.Add("baseUrl", "请输入固定的 HTTPS 基础地址")
+			body.Errors.Add("baseUrl", "请输入固定的 HTTPS 基础地址")
 		} else {
-			validateUpstreamBaseURLField(r.Context(), in.BaseURL, &fe)
+			validateUpstreamBaseURLField(r.Context(), in.BaseURL, &body.Errors)
 		}
 	}
-	if present("timeoutMs") {
+	if hasTimeout {
 		if in.TimeoutMs < minUpstreamTimeoutMs || in.TimeoutMs > maxUpstreamTimeoutMs {
-			fe.Add("timeoutMs", "请求超时需在 100 至 300000 毫秒之间")
+			body.Errors.Add("timeoutMs", "请求超时需在 100 至 300000 毫秒之间")
 		}
 	} else if creating {
 		in.TimeoutMs = defaultUpstreamTimeoutMs
@@ -404,25 +206,21 @@ func decodeUpstreamChange(w http.ResponseWriter, r *http.Request, creating bool)
 
 	if in.HealthCheckPath != "" {
 		if len(in.HealthCheckPath) > maxUpstreamHealthPathLen {
-			fe.Add("healthCheckPath", "健康检查路径长度不能超过 256 个字符")
+			body.Errors.Add("healthCheckPath", "健康检查路径长度不能超过 256 个字符")
 		} else if !validFixedPath(in.HealthCheckPath) {
-			fe.Add("healthCheckPath", "健康检查路径须以 / 开头，且不能包含 //、.、..、查询参数或非法字符")
+			body.Errors.Add("healthCheckPath", "健康检查路径须以 / 开头，且不能包含 //、.、..、查询参数或非法字符")
 		}
 	}
 
 	if in.Description != "" {
 		if strings.IndexByte(in.Description, 0) >= 0 {
-			fe.Add("description", "说明不能包含非法控制字符")
+			body.Errors.Add("description", "说明不能包含非法控制字符")
 		} else if len(utf16.Encode([]rune(in.Description))) > maxUpstreamDescUTF16Len {
-			fe.Add("description", "说明长度不能超过 512 个字符")
+			body.Errors.Add("description", "说明长度不能超过 512 个字符")
 		}
 	}
 
-	if fe.Any() {
-		httpx.FailFields(w, fe.List())
-		return in, false
-	}
-	return in, true
+	return in, body.OK(w)
 }
 
 func validateUpstreamBaseURLField(ctx context.Context, raw string, fe *httpx.FieldErrors) {

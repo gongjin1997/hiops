@@ -58,6 +58,36 @@ func TestFieldErrorsCollectorAndFailFields(t *testing.T) {
 }
 
 // A-23: one strict decoder for requests and files.
+func TestJSONFieldPresenceAndPartialValues(t *testing.T) {
+	const input = `{"enabled":false,"empty":[],"bad":[1,"x",3],"null":null,"twice":1,"twice":2}`
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(input))
+	w := httptest.NewRecorder()
+	body, ok := httpx.ReadJSONObject(w, req, 1024, false)
+	if !ok {
+		t.Fatal("expected object")
+	}
+	if v, ok := httpx.JSONField[*bool](body, "enabled", "布尔值"); !ok || v == nil || *v {
+		t.Fatal("false lost")
+	}
+	if v, ok := httpx.JSONField[[]int](body, "empty", "整数数组"); !ok || v == nil || len(v) != 0 {
+		t.Fatal("empty array lost")
+	}
+	for _, key := range []string{"missing", "null"} {
+		if v, ok := httpx.JSONField[int](body, key, "整数"); ok || v != 0 || body.Bad(key) {
+			t.Fatalf("unexpected value: %s", key)
+		}
+	}
+	if v, ok := httpx.JSONField[[]int](body, "bad", "整数数组"); ok || v != nil || !body.Bad("bad") {
+		t.Fatal("retained partial result")
+	}
+	if v, ok := httpx.JSONField[int](body, "twice", "整数"); ok || v != 0 || !body.Bad("twice") {
+		t.Fatal("accepted duplicate")
+	}
+	if len(body.Errors.List()) != 2 || body.OK(w) || w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("unexpected errors: %v", body.Errors.List())
+	}
+}
+
 func TestStrictJSONRejectsUnknownFieldsAndTrailingContent(t *testing.T) {
 	type in struct {
 		Name string `json:"name"`
