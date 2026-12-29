@@ -98,14 +98,14 @@ const nodeStatusQuery = eligibleNodes + `
  AND n.id COLLATE "C">$4 AND ($5='' OR strpos(lower(n.id),lower($5))>0 OR strpos(lower(n.name),lower($5))>0)
  ORDER BY n.id COLLATE "C" LIMIT $6` + nodeConfirmation + nodeOrder
 
-func (reg registration) scan(rows *sql.Rows) (ScriptNodeConfirmation, error) {
-	row := ScriptNodeConfirmation{State: "unknown"}
+func (reg registration) scan(rows *sql.Rows, row *ScriptNodeConfirmation) error {
+	row.State = "unknown"
 	var at sql.NullTime
 	var rev int64
 	var has sql.NullBool
 	var outdated bool
 	if err := rows.Scan(&row.NodeID, &row.NodeName, &at, &rev, &outdated, &has); err != nil {
-		return row, err
+		return err
 	}
 	if at.Valid && has.Valid && rev > 0 && rev <= reg.latest {
 		row.SyncedRevision = rev
@@ -121,7 +121,7 @@ func (reg registration) scan(rows *sql.Rows) (ScriptNodeConfirmation, error) {
 			row.State = "missing"
 		}
 	}
-	return row, nil
+	return nil
 }
 
 // TargetCheck holds the exact registration and each requested host's acknowledgement.
@@ -148,44 +148,27 @@ func CheckTargets(ctx context.Context, tx *sql.Tx, env, id string, hosts []strin
 	if lock {
 		query += " FOR SHARE"
 	}
-	rows, err := tx.QueryContext(ctx, query+nodeOrder, env, reg.digest, agentproto.MaxSignedScripts, pq.Array(hosts))
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
 	out.Nodes = make(map[string]ScriptNodeConfirmation, len(hosts))
-	for rows.Next() {
-		item, err := reg.scan(rows)
-		if err != nil {
-			return out, err
+	err = store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var item ScriptNodeConfirmation
+		if err := reg.scan(rows, &item); err != nil {
+			return err
 		}
 		out.Nodes[item.NodeName] = item
-	}
-	return out, rows.Err()
+		return nil
+	}, query+nodeOrder, env, reg.digest, agentproto.MaxSignedScripts, pq.Array(hosts))
+	return out, err
 }
 
 func (q scriptQuery) nodes(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, error) {
-	out := ScriptNodeStatusPage{ScriptID: q.script, Items: []ScriptNodeConfirmation{}}
+	out := ScriptNodeStatusPage{ScriptID: q.script}
 	reg, stamp, err := q.registered(ctx, tx)
 	if err != nil {
 		return out, err
 	}
 	out.Revision, out.SHA256 = reg.revision, reg.digest
-	rows, err := tx.QueryContext(ctx, nodeStatusQuery, q.env, reg.digest, agentproto.MaxSignedScripts, q.after.ID, q.search, q.limit+1)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		if len(out.Items) == q.limit {
-			out.NextCursor = q.cursor(out.Items[q.limit-1].NodeID, "", stamp)
-			break
-		}
-		row, err := reg.scan(rows)
-		if err != nil {
-			return out, err
-		}
-		out.Items = append(out.Items, row)
-	}
-	return out, rows.Err()
+	out.Items, out.NextCursor, err = store.CursorPage(ctx, tx, q.limit, reg.scan, func(last *ScriptNodeConfirmation) string {
+		return q.cursor(last.NodeID, "", stamp)
+	}, nodeStatusQuery, q.env, reg.digest, agentproto.MaxSignedScripts, q.after.ID, q.search, q.limit+1)
+	return out, err
 }

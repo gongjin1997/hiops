@@ -96,39 +96,20 @@ ORDER BY (reason<>''), script_name COLLATE "C",id COLLATE "C"
 LIMIT $6`
 
 func (q scriptQuery) candidates(ctx context.Context, tx *sql.Tx, actor httpx.Actor) (ScriptCandidateListResponse, error) {
-	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL, q.search, q.candidate.ID != "", q.candidate.Disabled, q.candidate.Name, q.candidate.ID, q.limit+1)
-	if err != nil {
-		return ScriptCandidateListResponse{}, err
-	}
-	defer rows.Close()
-
-	items := make([]ScriptCandidateItem, 0, q.limit+1)
-	for rows.Next() {
-		var item ScriptCandidateItem
+	var out ScriptCandidateListResponse
+	var err error
+	out.Items, out.NextCursor, err = store.CursorPage(ctx, tx, q.limit, func(rows *sql.Rows, item *ScriptCandidateItem) error {
 		if err := rows.Scan(&item.ID, &item.Name, &item.Description, &item.DisabledReason); err != nil {
-			return ScriptCandidateListResponse{}, err
+			return err
 		}
 		item.Description = strings.TrimSpace(item.Description)
 		item.Disabled = item.DisabledReason != ""
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
-		return ScriptCandidateListResponse{}, err
-	}
-
-	nextCursor := ""
-	if len(items) > q.limit {
-		items = items[:q.limit]
-		last := items[q.limit-1]
-		nextCursor = httpx.EncodeCursor(scriptCandidateCursor{
-			Kind:     scriptCandidateKind,
-			Disabled: last.Disabled,
-			Name:     last.Name, ID: last.ID,
+		return nil
+	}, func(last *ScriptCandidateItem) string {
+		return httpx.EncodeCursor(scriptCandidateCursor{
+			Kind: scriptCandidateKind, Disabled: last.Disabled, Name: last.Name, ID: last.ID,
 			Scope: scriptCandidateScope(q.env, actor, q.search, last.Disabled, last.Name, last.ID),
 		})
-	}
-	return ScriptCandidateListResponse{
-		Items:      items,
-		NextCursor: nextCursor,
-	}, nil
+	}, scriptCandidatesSQL, q.search, q.candidate.ID != "", q.candidate.Disabled, q.candidate.Name, q.candidate.ID, q.limit+1)
+	return out, err
 }
