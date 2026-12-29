@@ -48,7 +48,7 @@ func hasCheckHost(hosts []string) bool {
 // result ledger is keyed by host name, so it cannot represent two different
 // machines with the same name. Do not silently discard one of them.
 func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, project string, targetHosts []string) ([]execpkg.Target, error) {
-	matches, err := hostref.Lookup(ctx, tx, project, targetHosts, tx)
+	matches, err := hostref.Lookup(ctx, tx, project, targetHosts)
 	if err != nil {
 		return nil, err
 	}

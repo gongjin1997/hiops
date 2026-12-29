@@ -7,21 +7,12 @@ import (
 
 	"hiops/internal/cmdb/hostref"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
-// RequireHostsInEnvironment verifies every host against the environment's
-// nodes, then (if given) its own CMDB. It reports all
-// invalid references together so the caller can reject the whole operation.
-func RequireHostsInEnvironment(ctx context.Context, q hostref.Querier, envID string, hosts []string, envQ ...hostref.Querier) error {
-	envID = strings.TrimSpace(envID)
-	if envID == "" || len(hosts) == 0 {
-		return nil
-	}
-	var envDB hostref.Querier
-	if len(envQ) != 0 {
-		envDB = envQ[0]
-	}
-	matches, err := hostref.Lookup(ctx, q, envID, hosts, envDB)
+// RequireHostsInEnvironment 汇总交付执行前未能唯一确认的目标主机。
+func RequireHostsInEnvironment(ctx context.Context, db store.Queryer, envID string, hosts []string) error {
+	matches, err := hostref.Lookup(ctx, db, envID, hosts)
 	if err != nil {
 		return err
 	}
@@ -35,6 +26,8 @@ func RequireHostsInEnvironment(ctx context.Context, q hostref.Querier, envID str
 			reason = "已退服"
 		case m.Disabled:
 			reason = "已停用"
+		case m.Ambiguous:
+			reason = "匹配到多个在用节点，请指定名称或编号"
 		default:
 			continue
 		}

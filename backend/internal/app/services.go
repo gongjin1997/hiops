@@ -252,7 +252,7 @@ func (s *Server) newWorkflowService() *workflow.Service {
 			if err != nil {
 				return err
 			}
-			return node.RequireHostsInEnvironment(ctx, s.DB, envID, hosts, db)
+			return node.RequireHostsInEnvironment(ctx, db, envID, hosts)
 		},
 	})
 }

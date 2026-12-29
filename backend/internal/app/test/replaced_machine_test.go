@@ -1,7 +1,6 @@
 package app_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -45,7 +44,7 @@ func TestReplacedMachinePostgres(t *testing.T) {
 		return exec.ResolveTargetsTx(t.Context(), tx, "main", []exec.Target{{HostName: name, Address: address}})
 	}
 	scope := func(ref string) error {
-		return node.RequireHostsInEnvironment(context.Background(), s.DB, "main", []string{ref}, envDB)
+		return node.RequireHostsInEnvironment(t.Context(), envDB, "main", []string{ref})
 	}
 
 	old := register()

@@ -115,8 +115,8 @@ func BenchmarkNodeCheckTargetsPostgres(b *testing.B) {
 			for _, query := range []string{
 				`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  SELECT 'n-'||i,'env','host-'||i,'addr-'||i,'hash-'||i FROM generate_series(1,$1::int) i WHERE i%2=1`,
-				`INSERT INTO cmdb_hosts(id,name,address)
- SELECT 'c-'||i,'host-'||i,'addr-'||i
+				`INSERT INTO cmdb_hosts(id,name,address,lifecycle)
+ SELECT 'c-'||i,'host-'||i,'addr-'||i,'active'
  FROM generate_series(1,$1::int) i WHERE i%2=0`,
 			} {
 				if _, err := tx.ExecContext(ctx, query, size); err != nil {
