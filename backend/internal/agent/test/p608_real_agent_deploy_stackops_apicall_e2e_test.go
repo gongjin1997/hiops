@@ -104,7 +104,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	t.Cleanup(func() {
 		_ = srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
 

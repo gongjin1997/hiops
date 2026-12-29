@@ -60,7 +60,6 @@ func TestP603OIDCDefaultCallbackReturnToRecoveryAndIsolationPostgres(t *testing.
 	t.Cleanup(func() {
 		srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		sso.ResetJWKSCacheForTest()
 	})

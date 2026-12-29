@@ -86,28 +86,15 @@ func SetDefaultCache(c *Cache) {
 	defaultCacheMu.Unlock()
 }
 
-// DefaultPolicy returns the active outbound policy from the default fail-closed cache
-// (if installed) or the legacy outbound policy provider.
+// DefaultPolicy reads the same cache refreshed by security settings writes.
 func DefaultPolicy(ctx context.Context) Policy {
 	defaultCacheMu.RLock()
 	c := defaultCache
 	defaultCacheMu.RUnlock()
-	if c != nil {
-		return c.Policy(ctx)
-	}
-	outboundPolicyMu.RLock()
-	fn := outboundPolicyProvider
-	outboundPolicyMu.RUnlock()
-	if fn == nil {
+	if c == nil {
 		return Policy{}
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	raw := fn(ctx)
-	allow, _ := ParseAllowlist(raw.Allowlist)
-	strict := raw.Strict || len(raw.Allowlist) > 0
-	return Policy{Strict: strict, Allowlist: allow}
+	return c.Policy(ctx)
 }
 
 // Robot host entries are checked separately at the notification boundary.

@@ -18,7 +18,7 @@ func TestPurposeURLFollowsTheResolvedAddress(t *testing.T) {
 		return nil, &net.DNSError{Err: "no such host", Name: host}
 	})
 	t.Cleanup(func() { outbound.SetOutboundLookupHostForTest(nil) })
-	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+	t.Cleanup(func() { outbound.SetDefaultCache(nil) })
 	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Allowlist: []string{"192.168.2.0/24"}})
 
 	platform, user := outbound.Purpose{Name: "platform"}, outbound.Purpose{Name: "webhook", UserSupplied: true}

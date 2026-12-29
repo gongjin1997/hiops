@@ -10,9 +10,8 @@ import (
 
 func TestRobotHostsDoNotGrantAddresses(t *testing.T) {
 	hosts := []string{"qyapi.weixin.qq.com", "oapi.dingtalk.com", "open.feishu.cn"}
-	outbound.SetDefaultCache(nil)
 	outbound.SetStaticOutboundPolicyForTest(outbound.OutboundPolicy{Allowlist: hosts})
-	t.Cleanup(func() { outbound.SetOutboundPolicyProvider(nil) })
+	t.Cleanup(func() { outbound.SetDefaultCache(nil) })
 	p := outbound.DefaultPolicy(t.Context())
 	if !p.Strict || len(p.Allowlist) != 0 {
 		t.Fatal("domain-only list weakened policy")

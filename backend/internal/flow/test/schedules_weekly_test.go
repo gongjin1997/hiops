@@ -40,7 +40,6 @@ func newWeeklyAPI(t *testing.T) weeklyAPI {
 	t.Cleanup(func() {
 		_ = s.Envs.Close()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
 

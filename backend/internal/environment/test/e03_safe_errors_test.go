@@ -261,7 +261,6 @@ func newSyntheticEnvMux(t *testing.T) *http.ServeMux {
 		e03EnvDriverGlobal.failErr = nil
 		e03EnvDriverGlobal.mu.Unlock()
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		outbound.SetOutboundLookupHostForTest(nil)
 	})
@@ -552,7 +551,6 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 		srv.Envs.Close()
 		software.SetStagingDirectory("")
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 		outbound.SetOutboundLookupHostForTest(nil)
 	})

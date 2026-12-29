@@ -427,7 +427,6 @@ func newD30ClockHarness(t *testing.T) (*sampleproduct.ClusterHarness, func(time.
 	t.Cleanup(ts.Close)
 	t.Cleanup(func() {
 		outbound.SetDefaultCache(nil)
-		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
 	})
 
