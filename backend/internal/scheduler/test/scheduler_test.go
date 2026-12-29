@@ -763,3 +763,24 @@ func TestRunnerStopsWhenNotifyUnavailable(t *testing.T) {
 		t.Fatal("runner blocked waiting for initial LISTEN after shutdown")
 	}
 }
+
+func TestLatePollCleanupKeepsNewerCompletionPostgres(t *testing.T) {
+	db := testkit.Platform(t)
+	task := &scheduler.Task{Kind: "cleanup", Env: "main", DedupeKey: "poll:main"}
+	const q = `INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,state) VALUES ('cleanup','main','poll:main','done') RETURNING id`
+	var next int64
+	if err := db.QueryRow(q).Scan(&task.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(q).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	latest := *task
+	latest.ID = next
+	scheduler.PruneOlderDonePolls(t.Context(), db, &latest)
+	scheduler.PruneOlderDonePolls(t.Context(), db, task)
+	var n int
+	if err := db.QueryRow("SELECT count(*) FROM scheduler_tasks WHERE kind='cleanup' AND id=$1", next).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("迟到的清理删除了新结果 %d: %v", n, err)
+	}
+}

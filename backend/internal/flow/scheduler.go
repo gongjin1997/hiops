@@ -39,37 +39,8 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			MaxAttempts:  5,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT environment_id, id FROM flow_schedules
-WHERE state='active' AND next_run_at <= clock_timestamp()`+liveScheduleEnvironment+`
-ORDER BY next_run_at ASC, environment_id ASC, id ASC LIMIT 200`)
-			if err != nil {
-				return err
-			}
-			var due [][2]string
-			for rows.Next() {
-				var pair [2]string
-				if err := rows.Scan(&pair[0], &pair[1]); err != nil {
-					rows.Close()
-					return err
-				}
-				due = append(due, pair)
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-			for _, pair := range due {
-				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-					Kind:      KindFlowSchedule,
-					Env:       pair[0],
-					DedupeKey: "sched:" + pair[1],
-					Payload:   schedulePayload{ScheduleID: pair[1]},
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
+			return scheduler.EnqueueReady(ctx, db, KindFlowSchedule, `SELECT environment_id,'sched:'||id,jsonb_build_object('scheduleId',id),next_run_at
+ FROM flow_schedules WHERE state='active' AND next_run_at<=statement_timestamp()`+liveScheduleEnvironment)
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			var p schedulePayload
@@ -95,36 +66,8 @@ ORDER BY next_run_at ASC, environment_id ASC, id ASC LIMIT 200`)
 			Workers:      2,
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
-			rows, err := db.QueryContext(ctx, `SELECT environment_id, id FROM flow_runs
-WHERE state IN ('running', 'cancelling') ORDER BY environment_id, id LIMIT 200`)
-			if err != nil {
-				return err
-			}
-			var active [][2]string
-			for rows.Next() {
-				var pair [2]string
-				if err := rows.Scan(&pair[0], &pair[1]); err != nil {
-					rows.Close()
-					return err
-				}
-				active = append(active, pair)
-			}
-			if err := rows.Err(); err != nil {
-				rows.Close()
-				return err
-			}
-			rows.Close()
-			for _, pair := range active {
-				if _, _, err := scheduler.Enqueue(ctx, db, scheduler.EnqueueInput{
-					Kind:      KindFlowReconcile,
-					Env:       pair[0],
-					DedupeKey: "flow:" + pair[1],
-					Payload:   flowRunPayload{RunID: pair[1]},
-				}); err != nil {
-					return err
-				}
-			}
-			return nil
+			return scheduler.EnqueueReady(ctx, db, KindFlowReconcile, `SELECT environment_id,'flow:'||id,jsonb_build_object('runId',id),NULL::timestamptz
+ FROM flow_runs WHERE state IN ('running','cancelling')`)
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			var p flowRunPayload

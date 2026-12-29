@@ -46,7 +46,9 @@ func RegisterEnvPoller(r *Runner, cfg EnvPollerConfig) error {
 		},
 		Produce: func(ctx context.Context, db *sql.DB) error {
 			if cfg.ReadyQuery != "" {
-				return enqueueReadyPolls(ctx, db, cfg.Name, cfg.ReadyQuery)
+				return EnqueueReady(ctx, db, cfg.Name, `WITH envs(env) AS (`+cfg.ReadyQuery+`)
+ SELECT DISTINCT btrim(env),'poll:'||btrim(env),'{}'::jsonb,NULL::timestamptz
+ FROM envs WHERE btrim(env)<>''`)
 			}
 			if cfg.ListEnvs == nil {
 				return nil
@@ -99,21 +101,19 @@ func RegisterEnvPoller(r *Runner, cfg EnvPollerConfig) error {
 	})
 }
 
-// enqueueReadyPolls uses one snapshot for discovery and enqueue. Never
-// truncate the environment list before deduplication. Stable insertion
-// order and the active-task unique index handle concurrent producers.
-// Only a successful insert needs a wake-up, delivered on commit.
-func enqueueReadyPolls(ctx context.Context, db *sql.DB, kind, readyQuery string) error {
-	_, err := db.ExecContext(ctx, `WITH ready(environment_id) AS (`+readyQuery+`),
- candidates AS (SELECT DISTINCT btrim(environment_id) AS environment_id FROM ready WHERE btrim(environment_id)<>''),
+// EnqueueReady 在一个数据库快照里找出并加入全部待办。query 是各类任务写死的查询，
+// 按顺序返回环境、去重键、JSON 载荷和排序时间。不能先截取前几条再去重，否则等待重试
+// 的任务可能一直挡住后面的任务。并发写入由活跃任务唯一索引兜底，提交时只通知一次。
+func EnqueueReady(ctx context.Context, db *sql.DB, kind, query string) error {
+	_, err := db.ExecContext(ctx, `WITH ready(environment_id,dedupe_key,payload,due) AS (`+query+`),
  ins AS (
- INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,state,run_after)
- SELECT $1,c.environment_id,'poll:'||c.environment_id,'queued',statement_timestamp()
- FROM candidates c
+ INSERT INTO scheduler_tasks(kind,environment_id,dedupe_key,payload,state,run_after)
+ SELECT $1,c.environment_id,c.dedupe_key,c.payload,'queued',statement_timestamp()
+ FROM ready c
  WHERE NOT EXISTS (SELECT 1 FROM scheduler_tasks active
-   WHERE active.kind=$1 AND active.environment_id=c.environment_id AND active.dedupe_key='poll:'||c.environment_id
+   WHERE active.kind=$1 AND active.environment_id=c.environment_id AND active.dedupe_key=c.dedupe_key
     AND active.state IN ('queued','running','reconcile'))
- ORDER BY c.environment_id
+ ORDER BY c.due NULLS FIRST,c.environment_id,c.dedupe_key
  ON CONFLICT (kind,environment_id,dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued','running','reconcile')
  DO NOTHING RETURNING id
  )
@@ -121,14 +121,13 @@ func enqueueReadyPolls(ctx context.Context, db *sql.DB, kind, readyQuery string)
 	return err
 }
 
-// PruneOlderDonePolls removes previously completed rows sharing the same
-// (kind, environment_id, dedupe_key) while retaining task.ID as the latest completion row.
+// PruneOlderDonePolls 只删旧结果。较早一轮的清理迟到时，更新的完成记录必须保留。
 func PruneOlderDonePolls(ctx context.Context, db *sql.DB, task *Task) {
 	if db == nil || task == nil || task.DedupeKey == "" {
 		return
 	}
 	if _, err := db.ExecContext(ctx, `DELETE FROM scheduler_tasks
-WHERE kind=$1 AND environment_id=$2 AND dedupe_key=$3 AND state='done' AND id <> $4`,
+WHERE kind=$1 AND environment_id=$2 AND dedupe_key=$3 AND state='done' AND id < $4`,
 		task.Kind, task.Env, task.DedupeKey, task.ID); err != nil {
 		log.Printf("scheduler %s env=%s prune older done polls: %v", task.Kind, task.Env, err)
 	}
