@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/agentproto"
 	"maps"
 	"net/http"
 	"regexp"
@@ -465,8 +466,8 @@ func (c stepContext) actionInput(e stepErrors, group []contract.TemplateParam) (
 	if _, marker := st.Config["passwordSet"]; marker {
 		e.config("password", "请重新设置口令，保留原口令须同一模板、来源版本、当前修订、步骤、账号及主机")
 	}
-	if st.Policy.TimeoutSeconds > 9999 {
-		e.add("policy.timeoutSeconds", "签名脚本执行超时不能超过 9999 秒")
+	if st.Policy.TimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
+		e.add("policy.timeoutSeconds", fmt.Sprintf("签名脚本执行超时不能超过 %d 秒", agentproto.MaxOperationTimeoutSeconds))
 	}
 	if st.Policy.RetryCount != 0 {
 		e.add("policy.retryCount", "主机文件或账号操作不能自动重发")

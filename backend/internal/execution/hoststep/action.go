@@ -6,6 +6,7 @@ package hoststep
 import (
 	"encoding/json"
 	"errors"
+	"hiops/internal/agentproto"
 	"strings"
 )
 
@@ -74,7 +75,7 @@ var ErrPlan = errors.New("主机操作仅接受部署模板预检后的登记和
 func Read(raw json.RawMessage, kind string) (Plan, error) {
 	var p Plan
 	if json.Unmarshal(raw, &p) != nil || p.Kind != kind || Fields(kind) == nil || p.Env == "" || p.Actor == "" || p.Step == "" ||
-		p.Template == "" || p.Version == "" || p.TemplateRevision == "" || p.RuleDigest == "" || p.ScriptID == "" || len(p.Digest) != 64 || p.User == "" || p.Timeout <= 0 || p.Timeout > 9999 ||
+		p.Template == "" || p.Version == "" || p.TemplateRevision == "" || p.RuleDigest == "" || p.ScriptID == "" || len(p.Digest) != 64 || p.User == "" || p.Timeout <= 0 || p.Timeout > agentproto.MaxOperationTimeoutSeconds ||
 		len(p.Hosts) == 0 || len(p.Hosts) > 100 || len(p.Nodes) != len(p.Hosts) ||
 		(kind == "addUser" && len(p.Password) == 0) || (kind != "addUser" && kind != "updateUser" && len(p.Password) > 0) {
 		return Plan{}, ErrPlan

@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"hiops/internal/execution"
 )
 
 // ParamDefinition defines a typed parameter shipped with a product version.
@@ -50,6 +52,15 @@ type FailurePolicySpec struct {
 	MaxConcurrency          int    `json:"maxConcurrency,omitempty"`
 	FailureTolerancePercent int    `json:"failureTolerancePercent,omitempty"`
 	CancelOthersOnFailure   *bool  `json:"cancelOthersOnFailure,omitempty"`
+}
+
+// StepPolicy 把清单允许的失败策略投影到执行内核，供引入、预览和执行共用。
+func (p FailurePolicySpec) StepPolicy() execution.StepPolicy {
+	return execution.StepPolicy{
+		RetryCount: p.RetryCount, RetryIntervalSeconds: p.RetryIntervalSeconds, OnFailure: p.OnFailure,
+		BatchSize: p.BatchSize, MaxConcurrency: p.MaxConcurrency, FailureTolerancePercent: p.FailureTolerancePercent,
+		CancelOthersOnFailure: p.CancelOthersOnFailure,
+	}
 }
 
 // ScriptEntry describes a script shipped in Manifest v2 with its SHA-256 digest.

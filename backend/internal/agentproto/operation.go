@@ -11,6 +11,9 @@ import (
 	"unicode/utf8"
 )
 
+// MaxOperationTimeoutSeconds 是节点领取单个作业允许的最长执行时间。
+const MaxOperationTimeoutSeconds = 9999
+
 const OperationPrefix = APIPrefix + "/operations/"
 
 const ServiceCheckHeader = "X-HiOPS-Service-Check"

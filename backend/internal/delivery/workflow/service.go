@@ -691,12 +691,9 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		if !ok {
 			return execution.Run{}, 0, planChanged()
 		}
-		var svcSpec version.ServiceSpec
-		for _, sv := range pv.Services {
-			if sv.Name == g.ServiceName {
-				svcSpec = sv
-				break
-			}
+		svcSpec, ok := serviceSpec(pv, g.ServiceName)
+		if !ok || svcSpec.DeployTimeoutSeconds <= 0 {
+			return execution.Run{}, 0, planChanged()
 		}
 
 		deps := g.DependsOn
@@ -717,10 +714,6 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		}
 
 		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 300
-		}
-
 		if len(chain) > 0 {
 			timeoutSec = rollbackTimeout(chain)
 		}
@@ -797,26 +790,11 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		}
 
 		rawInput, _ := json.Marshal(inputObj)
-		stepTimeout := timeoutSec
+		pol := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov, len(chain) > 0)
+		budget.add(g.Tier, timeoutSec, len(groupHosts), pol.BatchSize)
+		pol.TimeoutSeconds = timeoutSec
 		if stepType == "script" {
-			stepTimeout = timeoutSec + 60
-		}
-		fp := effectivePolicy(proj.Scenario, len(groupHosts), svcSpec.FailurePolicy, ov, len(chain) > 0)
-		budget.add(g.Tier, timeoutSec, len(groupHosts), fp.BatchSize)
-		// Within a single merged step, exceeding failure tolerance stops subsequent batches by default (B11).
-		cancelOthers := true
-		if svcSpec.FailurePolicy.CancelOthersOnFailure != nil {
-			cancelOthers = *svcSpec.FailurePolicy.CancelOthersOnFailure
-		}
-		pol := execution.StepPolicy{
-			RetryCount:              svcSpec.FailurePolicy.RetryCount,
-			RetryIntervalSeconds:    svcSpec.FailurePolicy.RetryIntervalSeconds,
-			OnFailure:               fp.OnFailure,
-			BatchSize:               fp.BatchSize,
-			MaxConcurrency:          fp.MaxConcurrency,
-			FailureTolerancePercent: fp.FailureTolerancePercent,
-			CancelOthersOnFailure:   &cancelOthers,
-			TimeoutSeconds:          stepTimeout,
+			pol.TimeoutSeconds += 60
 		}
 		stepTitle := fmt.Sprintf("%s [%s] (%s)", g.ServiceName, first.TargetKey, first.Action)
 		if len(groupHosts) > 1 {
@@ -907,13 +885,10 @@ func checkPlanRows(result sql.Result, expected int) error {
 }
 
 func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, svcSpec version.ServiceSpec, chain []SQLRollbackStep, paramSnapshotID string) (string, map[string]any, error) {
+	timeoutSec := svcSpec.DeployTimeoutSeconds
 	if it.TargetKind == "container" || svcSpec.DeployMode == "container" || svcSpec.ContainerManifest != "" {
 		if strings.TrimSpace(it.ManifestRevisionID) == "" {
 			return "", nil, fmt.Errorf("容器服务 %s 缺少已绑定的环境容器清单修订（manifestRevisionId）", it.ServiceName)
-		}
-		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 180
 		}
 		return "containerDeploy", map[string]any{
 			"product":               proj.Product,
@@ -930,10 +905,6 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 		}, nil
 	}
 	if it.TargetKind == "database" || svcSpec.SQLFile != "" {
-		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 300
-		}
 		if it.Action == ActionRollback {
 			if len(chain) == 0 {
 				return "", nil, fmt.Errorf("服务 %s 缺少已校验的数据库回退链", it.ServiceName)
@@ -962,10 +933,6 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 	// B03: Select action-specific script from product version (install/upgrade/rollback/uninstall with fallback).
 	matchedScript := pv.ScriptForPlan(it.ServiceName, it.Action)
 	if matchedScript != nil {
-		timeoutSec := svcSpec.DeployTimeoutSeconds
-		if timeoutSec <= 0 {
-			timeoutSec = 300
-		}
 		return "script", map[string]any{
 			"envId":           proj.EnvID,
 			"serviceName":     it.ServiceName,

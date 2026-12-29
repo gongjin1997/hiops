@@ -54,7 +54,7 @@ func rolloutItem(it *PlanItem) bool {
 	return it.Action != ActionSkip && it.Action != ActionCheck && !(it.Action == ActionRemove && it.ScriptName == "")
 }
 
-func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, ov ExecutionOverrides, databaseRollback bool) version.FailurePolicySpec {
+func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, ov ExecutionOverrides, databaseRollback bool) execution.StepPolicy {
 	override := 0
 	if ov.BatchSize != nil {
 		override = *ov.BatchSize
@@ -70,7 +70,7 @@ func effectivePolicy(scenario string, count int, fp version.FailurePolicySpec, o
 		fp.OnFailure = execution.OnFailureFail
 		fp.FailureTolerancePercent = 0
 	}
-	return fp
+	return fp.StepPolicy()
 }
 
 // B10 budgets each tier by the longest kernel step in that tier.

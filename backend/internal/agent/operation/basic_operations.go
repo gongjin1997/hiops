@@ -41,7 +41,7 @@ func (a *Runner) ServeBasicOperation(ctx context.Context) error {
 	if e != nil || w == nil {
 		return e
 	}
-	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || w.Timeout > 9999 {
+	if !transport.SafeComponent(w.ID, 128) || len(w.Lease) != 64 || w.Timeout < 1 || w.Timeout > agentproto.MaxOperationTimeoutSeconds {
 		return errors.New("节点作业格式无效")
 	}
 	run, stop := context.WithTimeout(ctx, time.Duration(w.Timeout)*time.Second)

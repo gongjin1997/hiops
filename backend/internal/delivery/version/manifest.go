@@ -10,12 +10,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
 )
@@ -309,7 +311,7 @@ func ParseAndValidateManifestV2(raw []byte, pubKey ed25519.PublicKey, requireSig
 		if s.DefaultReplicas <= 0 {
 			s.DefaultReplicas = 1
 		}
-		if s.DeployTimeoutSeconds <= 0 {
+		if s.DeployTimeoutSeconds == 0 {
 			s.DeployTimeoutSeconds = 600
 		}
 		for _, ref := range s.ArtifactRefs {
@@ -448,6 +450,15 @@ func (pv ProductVersion) ScriptForPlan(service, action string) *ScriptEntry {
 }
 
 func (svc ServiceSpec) CheckDeployment(hasInstall bool) error {
+	if svc.DeployTimeoutSeconds < 0 || int64(svc.DeployTimeoutSeconds) > math.MaxInt32 {
+		return fmt.Errorf("服务 %s 的 deployTimeoutSeconds 超出范围", svc.Name)
+	}
+	var fields httpx.FieldErrors
+	svc.FailurePolicy.StepPolicy().CheckFields(fields.Add)
+	if fields.Any() {
+		f := fields.List()[0]
+		return fmt.Errorf("服务 %s 的 failurePolicy.%s 无效，%s", svc.Name, strings.TrimPrefix(f.Field, "policy."), f.Message)
+	}
 	mode := strings.TrimSpace(svc.DeployMode)
 	if mode == "none" {
 		return nil
@@ -459,9 +470,15 @@ func (svc ServiceSpec) CheckDeployment(hasInstall bool) error {
 		return nil
 	}
 	if strings.TrimSpace(svc.SQLFile) != "" {
+		if svc.DeployTimeoutSeconds > 86400 {
+			return fmt.Errorf("服务 %s 的数据库脚本超时不能超过 86400 秒", svc.Name)
+		}
 		return nil
 	}
 	if hasInstall {
+		if svc.DeployTimeoutSeconds > agentproto.MaxOperationTimeoutSeconds {
+			return fmt.Errorf("服务 %s 的节点作业超时不能超过 %d 秒", svc.Name, agentproto.MaxOperationTimeoutSeconds)
+		}
 		return nil
 	}
 	return fmt.Errorf("服务 %s 没有可执行的部署方式：版本里没有该服务的部署脚本、SQL 或容器清单", svc.Name)
