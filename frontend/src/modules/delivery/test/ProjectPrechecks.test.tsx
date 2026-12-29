@@ -82,6 +82,8 @@ function project(options: Partial<DeliveryProject> = {}): DeliveryProject {
     scenario: 'rollback',
     scenarioLabel: '回滚',
     stageCount: 4,
+    stageNumber: 2,
+    stageLabel: '回滚前检查',
     status: 'planned',
     targetVersion: '',
     targetVersionId: '',

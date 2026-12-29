@@ -1955,6 +1955,7 @@ func decorateProjectMeta(p *Project) {
 	if def, ok := GetScenarioDefinition(p.Scenario); ok {
 		p.ScenarioLabel = def.Label
 		p.StageCount = len(def.Steps)
+		p.StageNumber, p.StageLabel = def.stageFor(p.CurrentStep, p.Status == StatusAccepted)
 	}
 	p.ReadOnly = p.Status == StatusAccepted || p.Status == StatusAbandoned
 }

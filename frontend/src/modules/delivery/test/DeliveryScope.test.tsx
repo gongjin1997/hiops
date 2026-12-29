@@ -63,6 +63,8 @@ function mount(
     scenario: 'deploy',
     scenarioLabel: '全量',
     stageCount: 2,
+    stageNumber: 1,
+    stageLabel: '场景确认',
     targetVersionId: 'v',
     targetVersion: '1',
     status: 'draft',

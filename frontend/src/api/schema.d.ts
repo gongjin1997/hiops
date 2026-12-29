@@ -1116,6 +1116,8 @@ export interface DeliveryProjectItem {
   scenario: string;
   scenarioLabel: string;
   stageCount: number;
+  stageLabel: string;
+  stageNumber: number;
   status: string;
   targetVersion: string;
   targetVersionId: string;
@@ -3093,6 +3095,8 @@ export interface Project {
   selectedServices?: string[];
   skippedRollbackDatabases?: string[];
   stageCount: number;
+  stageLabel: string;
+  stageNumber: number;
   status: string;
   stepTree?: StepNode[];
   suggestedTimeoutSeconds?: number;

@@ -5,7 +5,6 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { TestShell } from '@/testing/shell'
-import { scenarioKey } from '@/lib/overview/projects'
 import { deliveryKeys, type DeliveryProject } from '../../api'
 import { ProjectsPage } from '../ProjectsPage'
 
@@ -22,6 +21,8 @@ const ready: DeliveryProject = {
   currentStep: 'scene_confirm',
   status: 'draft',
   stageCount: 4,
+  stageNumber: 1,
+  stageLabel: '场景确认',
   planFrozen: false,
   readOnly: false,
   createdBy: 'demo',
@@ -42,8 +43,8 @@ function mount(initial: DeliveryProject[], execute = true, conflict = false) {
     permissions: ['delivery.project:read', ...(execute ? ['delivery.project:execute'] : [])],
   })
   client.setQueryData(envKeys.list, [])
-  client.setQueryData(scenarioKey('lab'), { items: [] })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
+    if (path.includes('/delivery/scenarios')) requests.push({ path, body: null })
     if (path.includes('/delivery/projects?')) return Response.json({ items })
     if (init.method === 'POST') {
       requests.push({ path, body: JSON.parse(String(init.body)) })
@@ -87,6 +88,21 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('工程列表直接展示当前阶段，不再请求场景目录', async () => {
+  mount([
+    {
+      ...ready,
+      status: 'verify_failed',
+      currentStep: 'verify',
+      stageNumber: 3,
+      stageLabel: '部署与调测',
+    },
+  ])
+  await screen.findByText('候选工程')
+  expect(screen.getByRole('img', { name: '第 3 阶段，共 4 阶段：部署与调测' })).toBeTruthy()
+  expect(requests).toEqual([])
 })
 
 const abandonButton = () => screen.queryAllByRole('button', { name: '放弃工程' })

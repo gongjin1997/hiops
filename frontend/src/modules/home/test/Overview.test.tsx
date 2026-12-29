@@ -8,12 +8,8 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import type { HostAssetView } from '@/api/schema'
 import { evidence, summarize, type HomeIncident } from '@/lib/overview/health'
-import {
-  inProgress,
-  projectStageProgress,
-  readProjects,
-  recentProjects,
-} from '@/lib/overview/projects'
+import { inProgress, readProjects, recentProjects } from '@/lib/overview/projects'
+import { projectStageProgress } from '@/lib/overview/projectStage'
 import { HomePage } from '../pages/HomePage'
 import { Component } from '../routes'
 
@@ -174,8 +170,10 @@ it.each(['权限', '环境', '身份', '错属'])(
         </QueryClientProvider>
       </TestShell>,
     )
-    // 主机、工程，和工程阶段的名称
-    await waitFor(() => expect(held).toHaveLength(3))
+    await waitFor(() => expect(held).toHaveLength(2))
+    expect(
+      requests.map((url) => new URL(url, location.origin).pathname.split('/').pop()).sort(),
+    ).toEqual(['hosts', 'projects'])
     changed = true
     await act(async () => {
       if (kind === '环境') await router.navigate('/console/env/b/home')
@@ -187,7 +185,8 @@ it.each(['权限', '环境', '身份', '错属'])(
     if (kind === '身份' || kind === '环境') {
       expect(await screen.findByText('fresh')).toBeTruthy()
       expect(await screen.findByRole('gridcell', { name: /fresh/ })).toBeTruthy()
-    } else expect(requests).toHaveLength(3)
+    } else expect(requests).toHaveLength(2)
+    expect(requests.some((url) => url.includes('/delivery/scenarios'))).toBe(false)
     expect(screen.queryByText('late')).toBeNull()
     expect(screen.queryByRole('gridcell', { name: /late/ })).toBeNull()
     expect(requests.some((url) => url.includes('cursor='))).toBe(false)
@@ -285,6 +284,8 @@ it.each([
           scenario: 'scaleOut',
           scenarioLabel: '规格扩容',
           stageCount: 4,
+          stageNumber: 3,
+          stageLabel: '执行与调测',
           status: 'running',
           updatedAt: '2026-12-18T01:45:00Z',
         },
@@ -295,6 +296,8 @@ it.each([
           scenario: 'upgrade',
           scenarioLabel: '补丁升级',
           stageCount: 4,
+          stageNumber: 4,
+          stageLabel: '验收',
           status: 'pending_acceptance',
           updatedAt: '2026-12-17T10:30:00Z',
         },
@@ -305,6 +308,8 @@ it.each([
           scenario: 'deploy',
           scenarioLabel: '全量部署',
           stageCount: 4,
+          stageNumber: 3,
+          stageLabel: '部署与调测',
           status: 'verify_failed',
           updatedAt: '2026-12-15T08:24:11Z',
         },
@@ -348,96 +353,32 @@ it.each([
   },
 )
 
-it('projectStageProgress 按步骤与状态统一口径：stopped/verify_failed 不退回 0 且覆盖 3 阶段服务调测', () => {
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'draft',
-      currentStep: 'scene_confirm',
-    }),
-  ).toEqual({ total: 4, done: 0, failed: false, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'planned',
-      currentStep: 'prepare',
-    }),
-  ).toEqual({ total: 4, done: 1, failed: false, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'stopped',
-      currentStep: 'deploy_run',
-    }),
-  ).toEqual({ total: 4, done: 2, failed: false, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'failed',
-      currentStep: 'deploy_run',
-    }),
-  ).toEqual({ total: 4, done: 2, failed: true, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'verify_failed',
-      currentStep: 'verify',
-    }),
-  ).toEqual({ total: 4, done: 2, failed: true, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'pending_acceptance',
-      currentStep: 'verify',
-    }),
-  ).toEqual({ total: 4, done: 2, failed: false, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'pending_acceptance',
-      currentStep: 'accept',
-    }),
-  ).toEqual({ total: 4, done: 3, failed: false, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'deploy',
-      status: 'accepted',
-      currentStep: 'accept',
-    }),
-  ).toEqual({ total: 4, done: 4, failed: false, allOk: true })
-  expect(
-    projectStageProgress({
-      stageCount: 3,
-      scenario: 'dialingTest',
-      status: 'planned',
-      currentStep: 'execute',
-    }),
-  ).toEqual({ total: 3, done: 1, failed: false, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 3,
-      scenario: 'dialingTest',
-      status: 'verify_failed',
-      currentStep: 'verify',
-    }),
-  ).toEqual({ total: 3, done: 1, failed: true, allOk: false })
-  expect(
-    projectStageProgress({
-      stageCount: 4,
-      scenario: 'upgrade',
-      status: 'abandoned',
-      currentStep: 'prepare',
-    }),
-  ).toEqual({ total: 4, done: 1, failed: false, allOk: false })
-})
+it.each([
+  [4, 1, 'draft', 0, false, false],
+  [4, 2, 'planned', 1, false, false],
+  [4, 3, 'running', 2, false, false],
+  [4, 3, 'stopped', 2, false, false],
+  [4, 3, 'failed', 2, true, false],
+  [4, 3, 'verify_failed', 2, true, false],
+  [4, 3, 'pending_acceptance', 2, false, false],
+  [4, 4, 'pending_acceptance', 3, false, false],
+  [4, 4, 'accepted', 4, false, true],
+  [3, 2, 'planned', 1, false, false],
+  [3, 2, 'verify_failed', 1, true, false],
+  [4, 2, 'abandoned', 1, false, false],
+] as const)(
+  '总阶段数 %i，当前第 %i 阶段，状态 %s',
+  (stageCount, stageNumber, status, done, failed, allOk) => {
+    const stageLabel = '服务部署'
+    expect(projectStageProgress({ stageCount, stageNumber, status, stageLabel })).toEqual({
+      total: stageCount,
+      stage: stageLabel,
+      done,
+      failed,
+      allOk,
+    })
+  },
+)
 
 it('recentProjects 按更新时间倒序取前八，支持微秒排序与等时稳定且不改动共用缓存数组', () => {
   const cached = [
@@ -490,6 +431,8 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
       scenario: 'deploy',
       scenarioLabel: '全量部署',
       stageCount: 4,
+      stageNumber: 2,
+      stageLabel: '部署前准备',
       status: 'planned',
       currentStep: 'prepare',
       updatedAt: `2026-12-18T0${9 - i}:00:00Z`,
@@ -501,6 +444,8 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
       scenario: 'deploy',
       scenarioLabel: '全量部署',
       stageCount: 4,
+      stageNumber: 3,
+      stageLabel: '部署与调测',
       status: 'stopped',
       currentStep: 'deploy_run',
       updatedAt: '2026-12-20T01:00:00Z',
@@ -545,7 +490,10 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
   )
   const firstLink = await screen.findByRole('link', { name: '最旧创建最新更新工程' })
   expect(firstLink.getAttribute('href')).toBe('/console/env/a/delivery/projects/proj-old-hot')
-  expect(screen.getByText('3/4')).toBeTruthy()
+  expect(screen.getByRole('img', { name: '第 3 阶段，共 4 阶段：部署与调测' })).toBeTruthy()
+  expect(
+    vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/delivery/scenarios')),
+  ).toBe(false)
   expect(await screen.findByText('1,001 台，按业务节点分组')).toBeTruthy()
   expect(screen.getByText('交易模块')).toBeTruthy()
   expect(screen.getByText('账务模块')).toBeTruthy()

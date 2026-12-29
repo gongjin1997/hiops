@@ -78,47 +78,15 @@ describe('delivery/util', () => {
     })
   })
 
-  it('computes stage progress and sorts tiers M1 < M2 < M3', () => {
-    expect(
-      projectStageProgress({ stageCount: 3, status: 'verify_failed', currentStep: 'verify' }),
-    ).toEqual({
-      total: 3,
-      done: 1,
-      failed: true,
-      allOk: false,
-    })
-    expect(
-      projectStageProgress({ stageCount: 4, status: 'stopped', currentStep: 'deploy_run' }),
-    ).toEqual({
-      total: 4,
-      done: 2,
-      failed: false,
-      allOk: false,
-    })
-    expect(
-      projectStageProgress({ stageCount: 4, status: 'verify_failed', currentStep: 'verify' }),
-    ).toEqual({
-      total: 4,
-      done: 2,
-      failed: true,
-      allOk: false,
-    })
-    expect(
-      projectStageProgress({ stageCount: 4, status: 'accepted', currentStep: 'accept' }),
-    ).toEqual({
-      total: 4,
-      done: 4,
-      failed: false,
-      allOk: true,
-    })
-    expect(
-      projectStageProgress({ stageCount: 3, status: 'running', currentStep: 'precheck' }),
-    ).toEqual({
-      total: 3,
-      done: 1,
-      failed: false,
-      allOk: false,
-    })
+  it('步骤未匹配到阶段时不猜进度', () => {
+    for (const stageNumber of [0, 5]) {
+      expect(
+        projectStageProgress({ stageCount: 4, stageNumber, stageLabel: '', status: 'failed' }),
+      ).toBeUndefined()
+    }
+  })
+
+  it('sorts tiers M1 < M2 < M3', () => {
     expect(['M3', 'M1', 'M2'].sort((a, b) => tierOrder(a) - tierOrder(b))).toEqual([
       'M1',
       'M2',

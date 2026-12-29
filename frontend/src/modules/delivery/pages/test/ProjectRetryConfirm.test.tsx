@@ -72,6 +72,8 @@ function makeProject(overrides: Partial<DeliveryProject> = {}): DeliveryProject 
     scenario: 'deploy',
     scenarioLabel: '全新部署',
     stageCount: 4,
+    stageNumber: 3,
+    stageLabel: '部署与调测',
     targetVersionId: 'v1',
     targetVersion: '1.0.0',
     status: 'stopped',

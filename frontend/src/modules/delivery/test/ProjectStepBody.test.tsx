@@ -78,6 +78,8 @@ function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}
     targetVersion: '9.9.9',
     targetVersionId: 'target',
     stageCount: 4,
+    stageNumber: 3,
+    stageLabel: '部署与调测',
     status: 'planned',
     currentStep: 'deploy_run',
     createdBy: 'tester',

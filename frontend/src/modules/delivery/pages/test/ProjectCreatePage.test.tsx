@@ -5,7 +5,6 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 import { msg } from '@/i18n'
 import { TestShell } from '@/testing/shell'
 import { fieldEl } from '@/testing/field'
-import { scenarioKey } from '@/lib/overview/projects'
 import { deliveryKeys } from '../../api'
 import { ProjectCreatePage } from '../ProjectCreatePage'
 
@@ -21,7 +20,7 @@ function mount(empty = false) {
     requiresVersion: code !== 'rollback',
     steps: [{ key: 'stage', label: '流程-' + code, description: '现场确认' }],
   }))
-  client.setQueryData(scenarioKey('lab'), { items: empty ? [] : items })
+  client.setQueryData(deliveryKeys.scenarios('lab'), { items: empty ? [] : items })
   const version = {
     id: 'v',
     product: 'erp',

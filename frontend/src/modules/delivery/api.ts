@@ -107,6 +107,7 @@ type HistoryFilters = {
 }
 
 export const deliveryKeys = {
+  scenarios: (env: string) => [env, 'delivery', 'scenarios'] as const,
   projects: (env: string) => [env, 'delivery', 'projects'] as const,
   project: (env: string, id: string, item?: string) =>
     [env, 'delivery', 'project', id, ...(item === undefined ? [] : ['attention', item])] as const,
@@ -137,6 +138,15 @@ export const deliveryKeys = {
 }
 
 // ───────────── 场景与交付工程 ─────────────
+
+export const useScenarios = (env: string) =>
+  useQuery({
+    queryKey: deliveryKeys.scenarios(env),
+    queryFn: ({ signal }) =>
+      api.get<{ items: ScenarioDef[] }>(envApi(env, '/delivery/scenarios'), { signal }),
+    select: (d) => d.items,
+    staleTime: 60_000,
+  })
 
 export const useProjects = (env: string) => useProjectIndex(env, deliveryKeys.projects(env))
 

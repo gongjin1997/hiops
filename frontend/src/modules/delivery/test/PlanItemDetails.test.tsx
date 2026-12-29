@@ -48,6 +48,8 @@ function preview(planItems: DeliveryPlan['items'], permissions = ['delivery.proj
     scenario: 'upgrade',
     scenarioLabel: '升级',
     stageCount: 1,
+    stageNumber: 1,
+    stageLabel: '升级前准备',
     status: 'accepted',
     targetVersion: 'product-version',
     targetVersionId: 'v1',

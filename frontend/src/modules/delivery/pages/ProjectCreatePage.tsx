@@ -9,10 +9,10 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import { useScenarios } from '@/lib/overview/projects'
 import { usePageCrumbs } from '@/lib/page/meta'
 import {
   createProject,
+  useScenarios,
   type ScenarioDef,
   deliveryKeys,
   useEnvVersions,

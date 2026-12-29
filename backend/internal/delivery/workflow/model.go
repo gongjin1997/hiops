@@ -89,7 +89,9 @@ type DeliveryProjectItem struct {
 	Product            string    `json:"product"`
 	Scenario           string    `json:"scenario"`
 	ScenarioLabel      string    `json:"scenarioLabel"`
-	StageCount         int       `json:"stageCount"`
+	StageCount         int       `json:"stageCount" label:"阶段总数"`
+	StageNumber        int       `json:"stageNumber" label:"当前阶段序号" desc:"按场景的一级阶段从 1 编号。当前步骤不在该场景中时为 0"`
+	StageLabel         string    `json:"stageLabel" label:"当前阶段名称"`
 	TargetVersionID    string    `json:"targetVersionId"`
 	TargetVersion      string    `json:"targetVersion"`
 	Status             string    `json:"status"`

@@ -1169,6 +1169,41 @@ func (f *ledgerFixture) candidates(label, path string) workflow.DeliveryProjectP
 	return page
 }
 
+func TestProjectStageSummaryPostgres(t *testing.T) {
+	f := setupLedger(t)
+	cases := []struct {
+		scenario, step, status, label string
+		number, total                 int
+	}{
+		{"deploy", "version_scripts", "planned", "部署前准备", 2, 4},
+		{"upgrade", "verify", "verify_failed", "升级与调测", 3, 4},
+		{"scaleOut", "deploy_run", "stopped", "执行与调测", 3, 4},
+		{"dialingTest", "execute", "running", "服务调测", 2, 3},
+		{"rollback", "prepare", "abandoned", "回滚前检查", 2, 4},
+		{"deploy", "scene_confirm", "accepted", "验收", 4, 4},
+		{"upgrade", "not-in-scenario", "failed", "", 0, 4},
+	}
+	for i, c := range cases {
+		f.sql(`INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, current_step, status)
+     VALUES($1,'main','stage-check-' || $1,'demo',$2,$3,$4)`, fmt.Sprintf("stage-%d", i), c.scenario, c.step, c.status)
+	}
+	var page workflow.DeliveryProjectPage
+	if err := json.Unmarshal(f.read("stage", candidatesPath+"?q=stage-check", http.StatusOK), &page); err != nil || len(page.Items) != len(cases) {
+		t.Fatalf("summaries %d, %v", len(page.Items), err)
+	}
+	for i, c := range cases {
+		id := fmt.Sprintf("stage-%d", i)
+		j := slices.IndexFunc(page.Items, func(row workflow.DeliveryProjectItem) bool { return row.ID == id })
+		if j < 0 {
+			t.Fatalf("missing %s", id)
+		}
+		row := page.Items[j]
+		if row.StageNumber != c.number || row.StageLabel != c.label || row.StageCount != c.total {
+			t.Errorf("%s %s: got %d/%d %q, want %d/%d %q", c.scenario, c.step, row.StageNumber, row.StageCount, row.StageLabel, c.number, c.total, c.label)
+		}
+	}
+}
+
 func TestProjectListOmitsDetailPostgres(t *testing.T) {
 	f := setupLedger(t)
 	const path = candidatesPath + "?limit=200"
@@ -1197,7 +1232,7 @@ func TestProjectListOmitsDetailPostgres(t *testing.T) {
 			t.Errorf("detail field on project list: %s", field)
 		}
 	}
-	for _, field := range []string{"id", "envId", "name", "product", "scenario", "scenarioLabel", "stageCount", "targetVersion", "status", "currentStep", "readOnly", "createdAt", "createdBy", "updatedAt"} {
+	for _, field := range []string{"id", "envId", "name", "product", "scenario", "scenarioLabel", "stageCount", "stageNumber", "stageLabel", "targetVersion", "status", "currentStep", "readOnly", "createdAt", "createdBy", "updatedAt"} {
 		if _, ok := row[field]; !ok {
 			t.Errorf("missing project field: %s", field)
 		}

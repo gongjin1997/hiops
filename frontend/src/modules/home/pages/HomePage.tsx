@@ -4,6 +4,7 @@ import { Link, useNavigate } from '@/lib/router'
 
 import { ClipboardCheck } from 'lucide-react'
 import { msg } from '@/i18n'
+import { projectStageProgress } from '@/lib/overview/projectStage'
 import { MiniBars } from '@/domain/Chart/MiniCharts'
 import { HexGrid, HexLegend, hexSizeFor } from '@/domain/Hex/HexGrid'
 import { RecentCard } from '../RecentCard'
@@ -14,14 +15,7 @@ import { formatNumber } from '@/lib/format'
 import { hueOf } from '@/lib/kind'
 import { useMedia } from '@/lib/compat/useMedia'
 import { enc } from '@/lib/request/client'
-import {
-  inProgress,
-  projectStageLabel,
-  projectStageProgress,
-  recentProjects,
-  useProjectIndex,
-  useScenarios,
-} from '@/lib/overview/projects'
+import { inProgress, recentProjects, useProjectIndex } from '@/lib/overview/projects'
 import { summarize, useHealth, labels } from '@/lib/overview/health'
 import { useHosts } from '@/lib/query/hosts'
 import type { DeliveryProjectItem } from '@/api/schema'
@@ -90,7 +84,6 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const canExecRead = perms.has('ops.record:read')
   const overview = useExecutionOverview(env, canObserve, scope)
   const projects = useProjectIndex(env, [env, 'delivery', 'projects'])
-  const scenarios = useScenarios(env, canDelivery)
   const hosts = useHosts(env, canHosts)
   // 退役的主机不算在健康状态里
   const list = useMemo(
@@ -141,13 +134,8 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
       title: H.projects.cols.stage,
       width: 144,
       render: (_, r) => {
-        const steps = scenarios.data?.find((sc) => sc.code === r.scenario)?.steps
-        return (
-          <StageBar
-            {...projectStageProgress(r)}
-            stage={projectStageLabel(steps, r.currentStep, r.status)}
-          />
-        )
+        const progress = projectStageProgress(r)
+        return progress ? <StageBar {...progress} /> : msg.common.empty
       },
     },
     {

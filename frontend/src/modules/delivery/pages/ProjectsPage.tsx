@@ -7,6 +7,7 @@ import { useNavigate } from '@/lib/router'
 
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
+import { projectStageProgress } from '@/lib/overview/projectStage'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useListState, localPage } from '@/lib/list'
@@ -14,12 +15,7 @@ import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
 import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProjects } from '../api'
-import {
-  inProgress,
-  projectStageLabel,
-  projectStageProgress,
-  useScenarios,
-} from '@/lib/overview/projects'
+import { inProgress } from '@/lib/overview/projects'
 import summary from '@/lib/overview/summary.json'
 import { labelOf, statusOptions } from '@/lib/status'
 import { projectAllows } from '../util'
@@ -57,7 +53,6 @@ export function ProjectsPage() {
   const [abandonTarget, setAbandonTarget] = useState<DeliveryProjectItem | null>(null)
 
   const projects = useProjects(env)
-  const scenarios = useScenarios(env)
 
   const client = useQueryClient()
   const abandon = useAction(
@@ -156,17 +151,8 @@ export function ProjectsPage() {
       title: L.cols.stage,
       width: 168,
       render: (_, r) => {
-        const prog = projectStageProgress(r)
-        const steps = scenarios.data?.find((sc) => sc.code === r.scenario)?.steps
-        return (
-          <StageBar
-            total={prog.total}
-            done={prog.done}
-            failed={prog.failed}
-            allOk={prog.allOk}
-            stage={projectStageLabel(steps, r.currentStep, r.status)}
-          />
-        )
+        const progress = projectStageProgress(r)
+        return progress ? <StageBar {...progress} /> : msg.common.empty
       },
     },
     {

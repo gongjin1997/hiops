@@ -1,0 +1,1 @@
+function a(t){return t.readOnly||t.status==="accepted"||t.status==="abandoned"}function s(t){if(!t.stageNumber||t.stageNumber>t.stageCount)return;const e=t.status==="accepted";return{total:t.stageCount,done:e?t.stageCount:t.stageNumber-1,stage:t.stageLabel,failed:t.status==="failed"||t.status==="verify_failed",allOk:e}}export{s as a,a as p};

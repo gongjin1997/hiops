@@ -4,10 +4,15 @@ import { ChevronDown } from 'lucide-react'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
 import { hueOf } from '@/lib/kind'
-import { projectStepName, useScenarios } from '@/lib/overview/projects'
 import { enc } from '@/lib/request/client'
 import { labelOf } from '@/lib/status'
-import { acceptanceReportUrl, type AcceptanceReport, type PlanItem, type StepWaiver } from '../api'
+import {
+  useScenarios,
+  acceptanceReportUrl,
+  type AcceptanceReport,
+  type PlanItem,
+  type StepWaiver,
+} from '../api'
 import M from './planItemMessages.json'
 import {
   ActionMenu,
@@ -80,7 +85,11 @@ export function AcceptanceReportExportButton({
 export function StepName({ env, scenario, step }: { env: string; scenario: string; step: string }) {
   const scenarios = useScenarios(env)
   const steps = scenarios.data?.find((item) => item.code === scenario)?.steps
-  return <>{projectStepName(steps, step) ?? step}</>
+  for (const stage of steps ?? []) {
+    const match = stage.key === step ? stage : stage.children?.find((child) => child.key === step)
+    if (match) return <>{match.label}</>
+  }
+  return <>{step}</>
 }
 
 function itemVersion(it: PlanItem): string {

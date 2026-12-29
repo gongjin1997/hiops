@@ -191,6 +191,23 @@ func GetScenarioDefinition(code string) (ScenarioDefinition, bool) {
 	return def, ok
 }
 
+// 已验收的工程显示最后一个阶段。其余工程按实际步骤定位，包括停止和放弃后的工程。
+func (d ScenarioDefinition) stageFor(step string, accepted bool) (int, string) {
+	if accepted && len(d.Steps) > 0 {
+		return len(d.Steps), d.Steps[len(d.Steps)-1].Label
+	}
+	for i, stage := range d.Steps {
+		if stage.contains(step) {
+			return i + 1, stage.Label
+		}
+	}
+	return 0, ""
+}
+
+func (t StepTemplate) contains(key string) bool {
+	return t.Key == key || slices.ContainsFunc(t.Children, func(c StepTemplate) bool { return c.contains(key) })
+}
+
 // EvalContext supplies live backend evidence used to compute step-tree status & gates.
 type EvalContext struct {
 	Project        Project
