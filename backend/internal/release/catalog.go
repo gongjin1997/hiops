@@ -194,27 +194,29 @@ func catalogFinish(ctx context.Context, tx *sql.Tx, projectID, actorID, action, 
 	return tx.Commit()
 }
 
-// NodeFilter 解析节点和已安装软件共用的节点筛选项。传了空值不扩大到全环境。
-func NodeFilter(w http.ResponseWriter, q url.Values) (string, bool) {
-	id := q.Get("nodeId")
-	if q.Has("nodeId") && (len(q["nodeId"]) != 1 || !ValidReleaseText(id, 128)) {
-		httpx.Fail(w, http.StatusBadRequest, "请提供有效的节点编号")
-		return "", false
+// NodeFilter 不允许把无效节点编号降为全环境，只有节点目录能附带指定应用的安装信息。
+func NodeFilter(w http.ResponseWriter, r *http.Request, fields ...string) (url.Values, bool) {
+	q, ok := httpx.ReadSingleQuery(w, r, append([]string{"nodeId"}, fields...)...)
+	if !ok {
+		return nil, false
 	}
-	return id, true
+	if id := q.Get("nodeId"); q.Has("nodeId") && (!ValidReleaseText(id, 128) || id != strings.TrimSpace(id)) {
+		httpx.Fail(w, http.StatusBadRequest, "请提供有效的节点编号")
+		return nil, false
+	}
+	return q, true
 }
 
 func (s *Service) catalogListNodes(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	nodeID, ok := NodeFilter(w, q)
+	q, ok := NodeFilter(w, r, "application")
 	if !ok {
 		return
 	}
-	application := strings.TrimSpace(q.Get("application"))
-	if q.Has("application") && (nodeID != "" || !ApplicationSlug.MatchString(application) || len(q["application"]) != 1) {
+	nodeID, application := q.Get("nodeId"), strings.TrimSpace(q.Get("application"))
+	if q.Has("application") && (nodeID != "" || !ApplicationSlug.MatchString(application)) {
 		httpx.Fail(w, http.StatusBadRequest, "应用筛选无效")
 		return
 	}

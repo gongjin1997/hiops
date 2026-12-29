@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"hiops/internal/httpx"
 	"hiops/internal/node"
@@ -131,6 +132,37 @@ func TestNodeLifecycleSubmitReadAndListPG16(t *testing.T) {
 		list.Items[1].ID != queued.ID || list.Items[1].Status != "succeeded" {
 		t.Fatalf("list after two actions: %+v", list.Items)
 	}
+	expired := list.Items[0]
+	if expired.FinishedAt == nil || !expired.FinishedAt.Equal(expired.CreatedAt.Add(5*time.Minute)) {
+		t.Fatalf("排队过期时间与截止时间不一致 %+v", expired)
+	}
+	check := func(status string, deadline time.Time) {
+		t.Helper()
+		var current node.NodeLifecycleOperationView
+		h.API(http.MethodGet, base+"/node-lifecycle/"+started.ID, nil, 200, &current)
+		if current.Status != status || current.FinishedAt == nil || !current.FinishedAt.Equal(deadline) {
+			t.Fatalf("状态 %s，预期截止 %s，实际 %+v", status, deadline, current)
+		}
+	}
+	check("expired", *expired.FinishedAt)
+	var leaseEnd time.Time
+	if err := h.DB.QueryRow(`UPDATE node_service_operations SET status='leased',lease_until=clock_timestamp()-interval '1 minute' WHERE id=$1 RETURNING lease_until`, started.ID).Scan(&leaseEnd); err != nil {
+		t.Fatal(err)
+	}
+	check("unknown", leaseEnd)
+	// 下次领取前的清理也不能把实际截止改成清理执行时间。
+	tx, err := h.DB.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if busy, err := node.NodeLifecycleInFlight(t.Context(), tx, "lc-a"); err != nil || busy {
+		t.Fatal(busy, err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	check("unknown", leaseEnd)
 	h.API(http.MethodGet, base+"/nodes/lc-b/lifecycle", nil, http.StatusOK, &list)
 	if len(list.Items) != 0 {
 		t.Fatalf("other node sees lc-a actions: %+v", list.Items)

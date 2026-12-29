@@ -766,11 +766,13 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	if selected := list(testInstalledServices+"?nodeId=missing", viewer, 200); selected == nil || len(selected) != 0 {
 		t.Fatalf("不存在的节点 %v", selected)
 	}
-	for _, q := range []string{"?nodeId=", "?nodeId=a&nodeId=b", "?nodeId=%00"} {
+	for _, q := range []string{"?nodeId=", "?nodeId=a&nodeId=b", "?nodeId=%00", "?nodeId=%zz", "?nodeId=+++", "?application=search", "?node=other"} {
 		identityRequest(t, h, "GET", testInstalledServices+q, nil, viewer, 400, nil)
 	}
 	identityRequest(t, h, "GET", testInstalledServices, nil, nil, 401, nil)
-	identityRequest(t, h, "GET", servicePath, nil, viewer, 400, nil)
+	for _, qs := range []string{"", "?application=search&application=elf", "?application=search&nodeId=ignored", "?application=%zz"} {
+		identityRequest(t, h, "GET", servicePath+qs, nil, viewer, 400, nil)
+	}
 	identityRequest(t, h, "GET", servicePath+"?application=search", nil, nil, 401, nil)
 	foreignPath := testNativeAPI + "/environments/" + foreign + "/host-services"
 	if got := list(foreignPath+"?nodeId="+host, admin, 200); len(got) != 0 {

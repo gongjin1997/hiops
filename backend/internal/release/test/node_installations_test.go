@@ -144,7 +144,7 @@ func TestReleaseNodeInstallationEvidencePostgres(t *testing.T) {
 	if out.Items == nil || len(out.Items) != 0 {
 		t.Fatal(out.Items)
 	}
-	for _, q := range []string{"nodeId=", "nodeId=a&nodeId=b", "application=app&nodeId=restored"} {
+	for _, q := range []string{"nodeId=", "nodeId=a&nodeId=b", "application=app&nodeId=restored", "nodeId=%zz", "application=%zz", "nodeId=+++", "application=app&environment=staging", "projectId=main"} {
 		get("nodes?"+q, 400, &failure)
 	}
 }
