@@ -1033,16 +1033,17 @@ FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 `+lock, envID, proje
 	if proj.ExecutionRunID == "" || proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return nil
 	}
-	items, err := openReceiptItemsTx(ctx, tx, proj)
-	if err != nil {
-		return err
-	}
 	run, err := s.ExecutionService.GetRunProgressTx(ctx, tx, envID, proj.ExecutionRunID)
 	if err != nil {
 		return err
 	}
-	if run.Kind != execution.KindDeliveryPlan || (strings.TrimSpace(run.SourceRef) != "" && run.SourceRef != projectID) {
+	// 只有计划执行和工程双向匹配才读取、锁定和推进计划项。
+	if run.Kind != execution.KindDeliveryPlan || run.SourceRef != projectID {
 		return nil
+	}
+	items, err := openReceiptItemsTx(ctx, tx, proj)
+	if err != nil {
+		return err
 	}
 
 	itemsChanged, err := s.syncPlanReceipts(ctx, tx, proj, &run, items, false)

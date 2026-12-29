@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // One receipt belongs to one run, step and concrete target. The execution
@@ -322,22 +323,13 @@ func scanReceiptItem(row rowScanner, extra ...any) (PlanItem, error) {
 }
 
 func openReceiptItemsTx(ctx context.Context, tx *sql.Tx, proj Project) ([]PlanItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+receiptItemColumns+`
+	return store.Rows(ctx, tx, func(row *sql.Rows, item *PlanItem) error {
+		var err error
+		*item, err = scanReceiptItem(row)
+		return err
+	}, `SELECT `+receiptItemColumns+`
  FROM delivery_v2_plan_items
  WHERE environment_id=$1 AND project_id=$2 AND execution_id=$3 AND execution_step_id<>''
    AND execution_status NOT IN ('succeeded','succeeded_with_warnings','failed','skipped','cancelled')
  ORDER BY seq,id FOR UPDATE`, proj.EnvID, proj.ID, proj.ExecutionRunID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []PlanItem
-	for rows.Next() {
-		it, err := scanReceiptItem(rows)
-		if err != nil {
-			return nil, err
-		}
-		items = append(items, it)
-	}
-	return items, rows.Err()
 }

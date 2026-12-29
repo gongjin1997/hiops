@@ -174,7 +174,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	// apply v1 and remove the new object. Reads must not invoke the executor.
 	syncProject := func() workflow.Project {
 		t.Helper()
-		if _, err := h.Server.Workflows.SyncActiveProjects(ctx, h.EnvID); err != nil {
+		if err := h.Server.Workflows.SyncActiveProjects(ctx, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		return project()
