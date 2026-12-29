@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -53,23 +52,6 @@ func readTemplate(ctx context.Context, q reader, id, version, revision string) (
 	return scanTemplate(q.QueryRowContext(ctx, `SELECT `+templateColumns+templateSource+`
  WHERE t.id=$1 AND v.version=CASE WHEN $2='' THEN t.current_version ELSE $2 END
  AND CASE WHEN $3='' THEN v.live ELSE v.revision=$3 END`, id, version, revision))
-}
-
-// requestedTemplate reads the version named by the path or the query string.
-func requestedTemplate(r *http.Request, q reader) (TemplateRecord, error) {
-	query, version := r.URL.Query(), r.PathValue("version")
-	if query.Has("version") {
-		v := query.Get("version")
-		if len(query["version"]) != 1 || v == "" || version != "" && version != v {
-			return TemplateRecord{}, sql.ErrNoRows
-		}
-		version = v
-	}
-	revision := query.Get("revision")
-	if query.Has("revision") && (len(query["revision"]) != 1 || revision == "") {
-		return TemplateRecord{}, sql.ErrNoRows
-	}
-	return readTemplate(r.Context(), q, r.PathValue("id"), version, revision)
 }
 
 // templateRevision digests everything a deployment depends on, including the

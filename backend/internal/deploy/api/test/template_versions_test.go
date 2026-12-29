@@ -398,8 +398,11 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 		configHTTP(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "templateVersion": value}, 422, nil, nil)
 		configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "invalid", "members": []stepMap{{"templateId": id, "templateVersion": value}}}, 422, nil, nil)
 	}
-	for _, suffix := range []string{"?version=", "?version=one&version=two", "/versions/one?version=two"} {
-		configHTTP(t, h, "GET", path+suffix, nil, 404, nil, nil)
+	for _, suffix := range []string{"?version=%zz", "?version=", "?version=one&version=two", "/versions/one?version=two", "?revision=%20", "/export?revision=1&revision=2", "/versions/one?rev=bad"} {
+		configHTTP(t, h, "GET", path+suffix, nil, 400, nil, nil)
+	}
+	for _, q := range []string{"version=%zz", "revision=", "version=one&version=two", "rev=bad"} {
+		configHTTP(t, h, "POST", path+"/save-as?"+q, stepMap{"name": "wrong source"}, 400, nil, nil)
 	}
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "bad/name"}, 422, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "three", "expectedRevision": nil}, 422, nil, nil)

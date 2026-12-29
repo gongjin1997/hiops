@@ -2,6 +2,7 @@ package api
 
 import (
 	"database/sql"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -81,7 +82,26 @@ func (s *Service) template(w http.ResponseWriter, r *http.Request) (TemplateReco
 	if !ok {
 		return TemplateRecord{}, false
 	}
-	t, err := requestedTemplate(r, scope.db)
+	return requestedTemplate(w, r, scope.db, "")
+}
+
+func requestedTemplate(w http.ResponseWriter, r *http.Request, db reader, expected string) (TemplateRecord, bool) {
+	q, ok := versionQuery(w, r, "version", "revision")
+	if !ok {
+		return TemplateRecord{}, false
+	}
+	version := r.PathValue("version")
+	if q.Has("version") && version != "" && version != q.Get("version") {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "路径和查询的版本不一致", map[string]any{"field": "version"})
+		return TemplateRecord{}, false
+	}
+	if version == "" {
+		version = q.Get("version")
+	}
+	t, err := readTemplate(r.Context(), db, r.PathValue("id"), version, q.Get("revision"))
+	if expected != "" && (errors.Is(err, sql.ErrNoRows) || err == nil && t.Revision != expected) {
+		err = errRevision
+	}
 	if err != nil {
 		writeFailure(w, r, err)
 		return TemplateRecord{}, false
@@ -147,9 +167,8 @@ func (s *Service) handleSaveAsTemplate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	source, err := requestedTemplate(r, scope.db)
-	if err != nil {
-		writeFailure(w, r, err)
+	source, ok := requestedTemplate(w, r, scope.db, "")
+	if !ok {
 		return
 	}
 	var in DeployTemplateSaveAsRequest
@@ -189,10 +208,9 @@ func (s *Service) createTemplate(w http.ResponseWriter, r *http.Request, scope e
 	defer tx.Rollback()
 	var base TemplateRecord
 	if source != nil {
-		var err error
-		base, err = requestedTemplate(r, tx)
-		if err != nil || base.Revision != source.Revision {
-			writeFailure(w, r, errRevision)
+		var ok bool
+		base, ok = requestedTemplate(w, r, tx, source.Revision)
+		if !ok {
 			return
 		}
 	}
@@ -416,15 +434,11 @@ func (s *Service) handleDeleteTemplateVersion(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	q, ok := httpx.ReadSingleQuery(w, r, "revision")
+	q, ok := versionQuery(w, r, "revision")
 	if !ok {
 		return
 	}
 	revision := q.Get("revision")
-	if q.Has("revision") && (revision == "" || strings.TrimSpace(revision) != revision) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "模板修订号不能为空或带首尾空格", map[string]any{"field": "revision"})
-		return
-	}
 	ctx, id, version := r.Context(), r.PathValue("id"), r.PathValue("version")
 	tx := scope.begin(w, r, perm.PermDeployTemplateWrite, nil)
 	if tx == nil {

@@ -392,8 +392,12 @@ func (s *Service) handleDeleteComponent(w http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
+	q, ok := versionQuery(w, r, "revision")
+	if !ok {
+		return
+	}
 	var version int64
-	if raw := strings.TrimSpace(r.URL.Query().Get("revision")); raw != "" {
+	if raw := q.Get("revision"); raw != "" {
 		n, err := strconv.ParseInt(raw, 10, 64)
 		if err != nil || n < 1 {
 			httpx.FailField(w, "revision", "组件修订须为正整数")

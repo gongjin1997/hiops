@@ -134,6 +134,9 @@ func TestD26ComponentArrayLifecyclePostgres(t *testing.T) {
 		t.Fatal("revision did not advance")
 	}
 	componentIssue(t, h, "PUT", path, candidate, 409, "revision")
+	for _, q := range []string{"revision=2&revision=1", "revision=", "revision=%zz", "revision=%20", "version=2"} {
+		componentReply(t, h, "DELETE", path+"?"+q, nil, 400, nil)
+	}
 	componentIssue(t, h, "DELETE", path+"?revision=1", nil, 409, "revision")
 	componentIssue(t, h, "POST", path+"/expand", stepMap{"revision": 1}, 409, "revision")
 	var list deployapi.ComponentList

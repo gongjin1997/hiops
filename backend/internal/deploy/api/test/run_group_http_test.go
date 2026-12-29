@@ -69,6 +69,9 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 		t.Fatalf("get: %+v", got)
 	}
 	h.API("GET", path+"?version=v9", nil, 404, nil)
+	for _, q := range []string{"version=v1&version=v9", "version=", "version=%zz", "revision=bad"} {
+		h.API("GET", path+"?"+q, nil, 400, nil)
+	}
 	edit := stepMap{"expectedRevision": rg.Revision, "name": "组A", "description": "改说明", "members": []stepMap{{"key": "a", "templateId": first.ID}, {"key": "b", "templateId": second.ID, "dependsOn": []string{"a"}}}}
 	badStep(t, h, "PUT", path, stepMap{"name": "组A", "members": edit["members"]}, "expectedRevision")
 	badStep(t, h, "PUT", path, stepMap{"expectedRevision": rg.Revision, "name": "组A", "members": []stepMap{{"key": "a", "templateId": first.ID, "dependsOn": []string{"a"}}}}, "members[0].dependsOn[0]")
@@ -136,6 +139,9 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 		t.Fatalf("second template references: %+v", refs.Items)
 	}
 
+	for _, q := range []string{"revision=" + v2.Revision + "&revision=stale", "revision=", "revision=%zz", "version=v1"} {
+		h.API("DELETE", path+"?"+q, nil, 400, nil)
+	}
 	h.API("DELETE", path+"?revision=stale", nil, 409, nil)
 	h.API("DELETE", path+"?revision="+v2.Revision, nil, 200, nil)
 	h.API("GET", path, nil, 404, nil)

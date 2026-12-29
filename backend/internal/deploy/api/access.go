@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"hiops/internal/audit"
@@ -163,6 +164,23 @@ func writeFailure(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		httpx.ReadError(w, r, err)
 	}
+}
+
+// Absence selects the current version or omits the revision check. Do not
+// turn a malformed, empty or repeated selection into an omitted one.
+func versionQuery(w http.ResponseWriter, r *http.Request, keys ...string) (url.Values, bool) {
+	q, ok := httpx.ReadSingleQuery(w, r, keys...)
+	if !ok {
+		return nil, false
+	}
+	for _, key := range keys {
+		value := q.Get(key)
+		if q.Has(key) && (value == "" || strings.TrimSpace(value) != value) {
+			httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "版本或修订号不能为空或带首尾空格", map[string]any{"field": key})
+			return nil, false
+		}
+	}
+	return q, true
 }
 
 // readBody decodes a request. An omitted version selects the current one, so

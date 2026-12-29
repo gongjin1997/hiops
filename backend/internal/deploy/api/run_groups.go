@@ -165,7 +165,11 @@ func (s *Service) runGroup(w http.ResponseWriter, r *http.Request) (RunGroupReco
 	if !ok {
 		return RunGroupRecord{}, false
 	}
-	g, err := readRunGroup(r.Context(), scope.db, r.PathValue("id"), r.URL.Query().Get("version"))
+	q, ok := versionQuery(w, r, "version")
+	if !ok {
+		return RunGroupRecord{}, false
+	}
+	g, err := readRunGroup(r.Context(), scope.db, r.PathValue("id"), q.Get("version"))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "找不到这个运行组或版本")
 		return RunGroupRecord{}, false
@@ -358,6 +362,10 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	q, ok := versionQuery(w, r, "revision")
+	if !ok {
+		return
+	}
 	tx := scope.begin(w, r, perm.PermDeployTemplateWrite, nil)
 	if tx == nil {
 		return
@@ -369,7 +377,7 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 		writeFailure(w, r, err)
 		return
 	}
-	if revision := strings.TrimSpace(r.URL.Query().Get("revision")); revision != "" && revision != g.Revision {
+	if revision := q.Get("revision"); revision != "" && revision != g.Revision {
 		writeFailure(w, r, errRevision)
 		return
 	}
