@@ -233,6 +233,19 @@ func TestHostBatchPostgres(t *testing.T) {
 	s.refuse(http.MethodPost, "/batch-lifecycle", map[string]any{"hosts": s.targets(all...), "status": "gone"}, http.StatusUnprocessableEntity, `"status"`)
 
 	// 使用登记：一台主机同时只有一条，没归还就不能退役。
+	path := "/" + c.ID + "/uses"
+	s.refuse(http.MethodGet, "/missing/uses", nil, http.StatusNotFound)
+	skipUse := func(op, suffix string, body map[string]any) {
+		t.Helper()
+		before := assettest.Audits(t, s.ClusterHarness, "cmdb.host.usage.%")
+		resume := assettest.SkipWrite(t, s.EnvDB(), op, "cmdb_host_uses")
+		status, _ := assettest.JSON(t, s.ClusterHarness, http.MethodPost, s.env+"/hosts"+path+suffix, body)
+		resume()
+		if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.host.usage.%") != before {
+			t.Errorf("skipped %s: HTTP %d or success audit", op, status)
+		}
+	}
+	skipUse("INSERT", "", map[string]any{"purpose": "压测"})
 	var use host.HostUse
 	s.API(http.MethodPost, s.env+"/hosts/"+c.ID+"/uses", map[string]any{"purpose": " 压测 "}, http.StatusCreated, &use)
 	if v := s.get(c.ID); use.Purpose != "压测" || use.UserName == "" || v.ActiveUse == nil || v.ActiveUse.ID != use.ID {
@@ -244,6 +257,11 @@ func TestHostBatchPostgres(t *testing.T) {
 	s.refuse(http.MethodPost, "/batch-lifecycle", retire, http.StatusConflict, "c：还有没归还的使用登记", "这一批都没有变更")
 	if v := s.get(a.ID); v.LifecycleStatus != "active" {
 		t.Fatalf("整批被拒绝后还是变了：%+v", v)
+	}
+	s.refuse(http.MethodPost, path+"/missing/return", map[string]any{}, http.StatusConflict, "不存在或已归还")
+	skipUse("UPDATE", "/"+use.ID+"/return", map[string]any{"note": "未成功"})
+	if v := s.get(c.ID); v.ActiveUse == nil || v.ActiveUse.ID != use.ID {
+		t.Fatal("使用登记提前归还")
 	}
 	s.API(http.MethodPost, s.env+"/hosts/"+c.ID+"/uses/"+use.ID+"/return", map[string]any{"note": "用完了"}, http.StatusOK, &use)
 	s.refuse(http.MethodPost, "/"+c.ID+"/uses/"+use.ID+"/return", map[string]any{"note": ""}, http.StatusConflict, "已归还")
@@ -361,6 +379,7 @@ func TestHostNodePostgres(t *testing.T) {
 		t.Fatalf("删除后列表 %+v", list.Items)
 	}
 	s.refuse(http.MethodGet, "/"+a.ID, nil, http.StatusNotFound)
+	s.refuse(http.MethodGet, "/"+a.ID+"/uses", nil, http.StatusNotFound)
 	s.refuse(http.MethodPost, "/batch-delete", map[string]any{"hosts": []host.HostRevision{{ID: a.ID, Revision: 1}}}, http.StatusNotFound)
 	var kept bool
 	if err := s.EnvDB().QueryRow(`SELECT deleted_at IS NOT NULL FROM cmdb_hosts WHERE id=$1`, a.ID).Scan(&kept); err != nil || !kept {

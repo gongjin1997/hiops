@@ -34,22 +34,19 @@ type ReturnHostUseRequest struct {
 	Note string `json:"note" label:"归还说明" maxLength:"500"`
 }
 
-const selectUses = `SELECT u.id,u.user_id,coalesce(nullif(i.name,''),i.username,u.user_id),u.purpose,u.started_at,u.returned_at,u.return_note
- FROM cmdb_host_uses u LEFT JOIN iam_users i ON i.id=u.user_id WHERE `
+const selectUse = `SELECT u.id,u.user_id,coalesce(nullif(i.name,''),i.username,u.user_id),u.purpose,u.started_at,u.returned_at,u.return_note FROM `
+const joinUser = ` u LEFT JOIN iam_users i ON i.id=u.user_id`
 
-func scanUse(row *sql.Rows, u *HostUse) error {
+func (u *HostUse) scan(row interface{ Scan(...any) error }) error {
 	return row.Scan(&u.ID, &u.UserID, &u.UserName, &u.Purpose, &u.StartedAt, &u.ReturnedAt, &u.ReturnNote)
 }
 
-func (e *editor) use(id string) (HostUse, error) {
-	uses, err := store.Rows(e.ctx, e.tx, scanUse, selectUses+`u.id=$1`, id)
-	if err == nil && len(uses) == 0 {
-		err = sql.ErrNoRows
+func (e *editor) writeUse(use *HostUse, stmt string, args ...any) error {
+	err := use.scan(e.tx.QueryRowContext(e.ctx, `WITH changed AS (`+stmt+` RETURNING *) `+selectUse+`changed`+joinUser, args...))
+	if errors.Is(err, sql.ErrNoRows) {
+		return errors.New("使用登记未写入")
 	}
-	if err != nil {
-		return HostUse{}, err
-	}
-	return uses[0], nil
+	return err
 }
 
 func (a API) listUses(w http.ResponseWriter, r *http.Request) {
@@ -58,11 +55,13 @@ func (a API) listUses(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx, id := r.Context(), r.PathValue("id")
-	if _, err := one(ctx, scope.DB, scope.Env, id); err != nil {
+	var found int
+	if err := scope.DB.QueryRowContext(ctx, `SELECT 1 FROM cmdb_hosts WHERE id=$1 AND deleted_at IS NULL`, id).Scan(&found); err != nil {
 		envapi.Fail(w, err, missing)
 		return
 	}
-	uses, err := store.Rows(ctx, scope.DB, scanUse, selectUses+`u.host_id=$1 ORDER BY u.started_at DESC,u.id`, id)
+	uses, err := store.Rows(ctx, scope.DB, func(row *sql.Rows, u *HostUse) error { return u.scan(row) },
+		selectUse+`cmdb_host_uses`+joinUser+` WHERE u.host_id=$1 ORDER BY u.started_at DESC,u.id`, id)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -78,17 +77,14 @@ func (a API) startUse(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		host, id := hosts[0], store.UID()
+		host := hosts[0]
 		if host.LifecycleStatus == Retired {
 			return httpx.ReleaseConflict("已退役主机不能登记使用")
 		}
 		if host.ActiveUse != nil {
 			return httpx.ReleaseConflict(host.ActiveUse.UserName + "正在使用这台主机，归还后才能再登记")
 		}
-		if _, err = e.tx.ExecContext(e.ctx, `INSERT INTO cmdb_host_uses(id,host_id,user_id,purpose) VALUES($1,$2,$3,$4)`, id, host.ID, e.scope.Actor.ID, in.Purpose); err != nil {
-			return err
-		}
-		if use, err = e.use(id); err != nil {
+		if err := e.writeUse(&use, `INSERT INTO cmdb_host_uses(id,host_id,user_id,purpose) VALUES($1,$2,$3,$4)`, store.UID(), host.ID, e.scope.Actor.ID, in.Purpose); err != nil {
 			return err
 		}
 		return e.audit("cmdb.host.usage.register", host, map[string]any{"name": host.HostName, "reason": in.Purpose})
@@ -105,19 +101,15 @@ func (a API) returnUse(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		var id string
-		err = e.tx.QueryRowContext(e.ctx, `UPDATE cmdb_host_uses SET returned_at=now(),return_note=$3 WHERE id=$1 AND host_id=$2 AND returned_at IS NULL RETURNING id`,
-			r.PathValue("use"), hosts[0].ID, in.Note).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
+		host := hosts[0]
+		if host.ActiveUse == nil || host.ActiveUse.ID != r.PathValue("use") {
 			return httpx.ReleaseConflict("这条使用登记不存在或已归还")
 		}
-		if err != nil {
+		if err := e.writeUse(&use, `UPDATE cmdb_host_uses SET returned_at=now(),return_note=$3 WHERE id=$1 AND host_id=$2 AND returned_at IS NULL`,
+			host.ActiveUse.ID, host.ID, in.Note); err != nil {
 			return err
 		}
-		if use, err = e.use(id); err != nil {
-			return err
-		}
-		return e.audit("cmdb.host.usage.return", hosts[0], map[string]any{"name": hosts[0].HostName, "reason": in.Note})
+		return e.audit("cmdb.host.usage.return", host, map[string]any{"name": host.HostName, "reason": in.Note})
 	}) {
 		httpx.WriteJSON(w, http.StatusOK, use)
 	}
