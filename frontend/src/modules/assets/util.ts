@@ -1,5 +1,5 @@
 // 资产管理纯辅助函数：主机蜂窝状态判定、校验与字节格式化（零 UI 依赖）。
-import type { Enrollment } from './api'
+import type { EnrollRecord } from '@/api/schema'
 
 /** IPv4 必须是四段十进制。IPv6 交给浏览器的地址解析器，拒绝端口、域名和区域标识。 */
 export function isValidIpAddress(raw: string): boolean {
@@ -30,7 +30,7 @@ export function formatMemoryBytes(bytes?: number): string {
 export const enrollmentFilename = 'enroll-ticket.json'
 
 /** 只发送 EnrollTicket 的八个字段。节点拒绝签发记录的 status 等额外字段。 */
-export function buildEnrollTicket(origin: string, record: Enrollment): string | null {
+export function buildEnrollTicket(origin: string, record: EnrollRecord): string | null {
   const { id, nodeId, name, address, expiresAt, token } = record
   if (
     record.status !== 'issued' ||

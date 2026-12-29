@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { api, request, setUnauthenticatedHandler } from '../client'
+import { api, getItems, request, setUnauthenticatedHandler } from '../client'
 import { ApiError } from '../errors'
 
 function reply(response: Response) {
@@ -102,4 +102,15 @@ it('保留跳过登录跳转的选项', async () => {
     api.post('/items', {}, { expectedStatus: 201, skipAuthRedirect: true }),
   ).rejects.toMatchObject({ status: 401 })
   expect(expired).not.toHaveBeenCalled()
+})
+
+it('列表只接受包含 items 的响应，缺失和畸形数据不能算空结果', async () => {
+  const send = reply(Response.json({ items: [] }))
+  await expect(getItems('/list')).resolves.toEqual([])
+  for (const payload of [[], [{ id: 1 }], {}, null, { items: null }, { items: '1' }]) {
+    send.mockResolvedValueOnce(Response.json(payload))
+    await expect(getItems('/list')).rejects.toThrow('列表数据不完整')
+  }
+  send.mockResolvedValueOnce(Response.json({ items: [{ id: 1 }], total: 20 }))
+  await expect(getItems('/list')).resolves.toEqual([{ id: 1 }])
 })

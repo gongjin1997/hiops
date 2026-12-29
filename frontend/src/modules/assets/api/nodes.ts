@@ -7,6 +7,8 @@ import type {
   CatalogNode,
   CatalogNodeList,
   CatalogNodeCredential,
+  EnrollRecord,
+  NodeEnrollmentRequest,
   NodeAgentMaintenance,
   NodeLifecycleOperationList,
   NodeLifecycleOperationRequest,
@@ -17,7 +19,7 @@ import type {
   PeerProbeStatusView,
 } from '@/api/schema'
 import { envApi } from '@/lib/env'
-import { api, apiUrl, enc, itemsOf } from '@/lib/request/client'
+import { api, apiUrl, enc, getItems } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import { assetKeys } from './keys'
 
@@ -159,40 +161,19 @@ export const submitNodeLifecycle = (env: string, node: string, action: NodeServi
 
 // ───────────── 主机接入 ─────────────
 
-export interface Enrollment {
-  id: string
-  nodeId: string
-  name: string
-  address: string
-  status: 'issued' | 'claimed' | 'online' | 'revoked' | 'expired' | string
-  expiresAt: string
-  /** 只在签发时返回一次 */
-  token?: string
-}
-
 export const useEnrollments = (env: string, enabled = true) =>
   useQuery({
     queryKey: assetKeys.enrollments(env),
-    queryFn: () =>
-      api.get<{ items: Enrollment[] } | Enrollment[]>(envApi(env, '/node-enrollments')),
-    select: (d) => itemsOf(d),
+    queryFn: ({ signal }) => getItems<EnrollRecord>(envApi(env, '/node-enrollments'), { signal }),
     enabled,
     refetchInterval: 5_000,
   })
 
-export const issueEnrollment = (
-  env: string,
-  body: {
-    name: string
-    address: string
-    arch?: AgentArch
-    nodeId?: string
-    replaceCredential?: boolean
-  },
-) => api.post<Enrollment>(envApi(env, '/node-enrollments'), body)
+export const issueEnrollment = (env: string, body: NodeEnrollmentRequest) =>
+  api.post<EnrollRecord>(envApi(env, '/node-enrollments'), body)
 
 export const revokeEnrollment = (env: string, id: string) =>
-  api.post<Enrollment>(envApi(env, `/node-enrollments/${enc(id)}/revoke`), {})
+  api.post<EnrollRecord>(envApi(env, `/node-enrollments/${enc(id)}/revoke`), {})
 
 export type AgentArch = AgentBuild['arch']
 

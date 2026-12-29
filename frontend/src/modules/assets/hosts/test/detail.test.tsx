@@ -160,7 +160,11 @@ it('没有采集到配置时说明怎么会有，不写成 0', async () => {
 it('执行记录按这台主机查；没有时写明', async () => {
   const { calls } = mount('runs', [...READ, 'ops.record:read'])
   expect(await screen.findByText(D.runs.empty)).toBeTruthy()
-  expect(calls.find((c) => c.path === '/executions')?.query.get('host')).toBe('h1')
+  expect(screen.getByText(D.runs.note)).toBeTruthy()
+  expect(Object.fromEntries(calls.find((c) => c.path === '/executions')!.query)).toEqual({
+    host: 'h1',
+    limit: '20',
+  })
 })
 
 it('主机不存在、分区写错时说明，不显示空页面', async () => {

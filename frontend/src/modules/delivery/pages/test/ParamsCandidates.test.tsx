@@ -294,17 +294,15 @@ describe('工程参数的部署规划与服务候选', () => {
       expect(qc.isFetching({ queryKey: deliveryKeys.runningSpecs('lab', 'erp') })).toBe(0),
     )
     act(() => {
-      qc.setQueryData(deliveryKeys.runningSpecs('lab', 'erp'), {
-        items: [
-          {
-            serviceName: 'order-api',
-            runningReplicas: 2,
-            mixed: false,
-            runningSpec: { cpu: '500m', memory: '1Gi' },
-          },
-          { serviceName: 'auth-svc', runningReplicas: 7, mixed: true },
-        ],
-      })
+      qc.setQueryData(deliveryKeys.runningSpecs('lab', 'erp'), [
+        {
+          serviceName: 'order-api',
+          runningReplicas: 2,
+          mixed: false,
+          runningSpec: { cpu: '500m', memory: '1Gi' },
+        },
+        { serviceName: 'auth-svc', runningReplicas: 7, mixed: true },
+      ])
     })
     expect(await screen.findByText('2 个实例 · CPU 申请 500m · 内存申请 1Gi')).toBeTruthy()
     expect(screen.getByText('7 个实例 · 各实例规格不同')).toBeTruthy()
