@@ -22,7 +22,6 @@ CREATE TABLE node_agents (
  poll_observed_at timestamptz
 );
 CREATE UNIQUE INDEX ON node_agents (environment_id, name);
-CREATE INDEX ON node_agents (environment_id, id);
 CREATE UNIQUE INDEX ON node_agents (environment_id, id);
 CREATE INDEX ON node_agents (environment_id, host_asset_id) WHERE host_asset_id <> '';
 -- 一台主机同时只有一个在用的节点，退役的节点留着记录。

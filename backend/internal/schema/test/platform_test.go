@@ -34,6 +34,20 @@ func TestInventoryTargetIndexPostgres(t *testing.T) {
 	}
 }
 
+// 同一组列只需唯一索引，重复维护普通索引会增加节点登记和清理的写入量。
+func TestNodeEnvironmentIndexPostgres(t *testing.T) {
+	db := testkit.Platform(t)
+	var count int
+	var unique bool
+	err := db.QueryRowContext(t.Context(), `SELECT count(*),coalesce(bool_and(indisunique),false)
+ FROM pg_index WHERE indrelid='node_agents'::regclass AND indisvalid AND indnatts=2
+ AND indpred IS NULL AND pg_get_indexdef(indexrelid,1,true)='environment_id'
+ AND pg_get_indexdef(indexrelid,2,true)='id'`).Scan(&count, &unique)
+	if err != nil || count != 1 || !unique {
+		t.Fatalf("环境和节点编号应只有一个唯一索引，实际 %d 个，全为唯一 %v，错误 %v", count, unique, err)
+	}
+}
+
 func TestPlanRollbackTimeoutPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	if err := create(t, db); err != nil {
