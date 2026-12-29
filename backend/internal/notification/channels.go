@@ -17,6 +17,9 @@ import (
 	"github.com/lib/pq"
 )
 
+// Keep channel selection consistent with the worker's nonempty target check.
+const configuredChannel = `c.enabled AND octet_length(c.url_enc)>0`
+
 // Queries always select the latest accepted test, never the latest completion.
 // A late response can only update the immutable test ID to which it belongs.
 const currentTest = ` LEFT JOIN LATERAL (
@@ -280,7 +283,7 @@ func (s *Service) testResult(w http.ResponseWriter, r *http.Request) {
 func IntegrationState(ctx context.Context, db *sql.DB) (bool, string, error) {
 	var status string
 	err := db.QueryRowContext(ctx, `SELECT coalesce(t.status,'')
- FROM notification_channels c`+currentTest+` WHERE c.enabled
+ FROM notification_channels c`+currentTest+` WHERE `+configuredChannel+`
  ORDER BY CASE t.status WHEN 'failed' THEN 0 WHEN 'succeeded' THEN 2 ELSE 1 END LIMIT 1`).Scan(&status)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, "untested", nil

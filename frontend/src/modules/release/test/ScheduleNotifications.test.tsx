@@ -219,8 +219,6 @@ function candidate(kind: string) {
     enabled: true,
     available: true,
     testStatus: 'untested',
-    unavailableCode: '',
-    unavailableReason: '',
   }
 }
 

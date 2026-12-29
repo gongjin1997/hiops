@@ -65,14 +65,12 @@ type TestResult struct {
 }
 
 type NotificationOption struct {
-	ID                string `json:"id" label:"渠道编号" required:"true"`
-	Name              string `json:"name" label:"渠道名称" required:"true"`
-	Kind              string `json:"kind" label:"方式" enum:"webhook,wecom,dingtalk,feishu,smtp" required:"true"`
-	Enabled           bool   `json:"enabled" label:"已启用" required:"true"`
-	TestStatus        string `json:"testStatus" label:"测试状态" required:"true" enum:"untested,pending,succeeded,failed,unknown"`
-	Available         bool   `json:"available" label:"可用" required:"true"`
-	UnavailableCode   string `json:"unavailableCode" label:"不可用原因编号" required:"true"`
-	UnavailableReason string `json:"unavailableReason" label:"不可用原因" required:"true"`
+	ID         string `json:"id" label:"渠道编号" required:"true"`
+	Name       string `json:"name" label:"渠道名称" required:"true"`
+	Kind       string `json:"kind" label:"方式" enum:"webhook,wecom,dingtalk,feishu,smtp" required:"true"`
+	Enabled    bool   `json:"enabled" label:"已启用" required:"true"`
+	TestStatus string `json:"testStatus" label:"测试状态" required:"true" enum:"untested,pending,succeeded,failed,unknown"`
+	Available  bool   `json:"available" label:"可用" required:"true"`
 }
 
 type NotificationOptions struct {

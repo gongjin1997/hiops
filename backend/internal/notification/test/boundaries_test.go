@@ -78,6 +78,37 @@ func TestNotificationScheduledFlowPostgres(t *testing.T) {
 	t.Log("scheduled occurrence advanced by flow.schedule and flow.reconcile, later binding could not inherit an in-flight run")
 }
 
+func TestNotificationOptionScopePostgres(t *testing.T) {
+	f := newFixture(t)
+	for _, q := range []string{"alert&purpose=task", "alert&enabled=false", "alert&purpose=%ff", "alert&extra=%xx"} {
+		f.call("GET", options+q, "operator", "", nil, 400, nil)
+	}
+}
+
+func TestNotificationOptionEligibilityPostgres(t *testing.T) {
+	f := newFixture(t)
+	path, _ := f.check()
+	broken := f.create("缺失地址", "alert")
+	f.exec(`UPDATE notification_channels SET url_enc=''::bytea WHERE id=$1`, broken.ID)
+	var opts notification.NotificationOptions
+	f.call("GET", options+"alert", "operator", "", nil, 200, &opts)
+	if opts.Items == nil || len(opts.Items) != 0 {
+		t.Errorf("empty target returned %d candidates", len(opts.Items))
+	}
+	f.status("unconfigured")
+	good := f.create("有效渠道", "alert")
+	f.create("只收任务", "task")
+	var out struct {
+		Items []object `json:"items"`
+	}
+	f.call("GET", options+"alert", "operator", "", nil, 200, &out)
+	if len(out.Items) != 1 || len(out.Items[0]) != 6 || out.Items[0]["id"] != good.ID || out.Items[0]["enabled"] != true || out.Items[0]["available"] != true || out.Items[0]["testStatus"] != "untested" {
+		t.Error("candidate must contain only the usable channel and its public fields")
+	}
+	f.call("PUT", path+"/notification-binding", "operator", store.UID(), object{"revision": 0, "events": []string{"triggered"}, "channelIds": []string{good.ID, broken.ID}}, 422, nil)
+	f.count(`SELECT count(*) FROM notification_bindings`, 0)
+}
+
 func TestNotificationBindingFiltersPostgres(t *testing.T) {
 	f := newFixture(t)
 	path, _ := f.check()

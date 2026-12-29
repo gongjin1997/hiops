@@ -2613,8 +2613,6 @@ export interface NotificationOption {
   kind: "webhook" | "wecom" | "dingtalk" | "feishu" | "smtp";
   name: string;
   testStatus: "untested" | "pending" | "succeeded" | "failed" | "unknown";
-  unavailableCode: string;
-  unavailableReason: string;
 }
 
 export interface NotificationOptions {

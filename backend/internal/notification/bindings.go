@@ -12,6 +12,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/notification/channelinput"
+	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -26,8 +27,14 @@ var sources = []source{
 	{channelinput.PurposeTask, taskBinding, "schedule", perm.PermFlowWorkflowRead, perm.PermFlowScheduleWrite, "定时任务", "Schedule", []string{"succeeded", "failed"}},
 }
 
+const channelForPurpose = configuredChannel + ` AND $1=ANY(c.purposes)`
+
 func (s *Service) listOptions(w http.ResponseWriter, r *http.Request) {
-	purpose, err := channelinput.ParsePurpose(r.URL.Query().Get("purpose"))
+	query, ok := httpx.ReadSingleQuery(w, r, "purpose")
+	if !ok {
+		return
+	}
+	purpose, err := channelinput.ParsePurpose(query.Get("purpose"))
 	if err != nil {
 		respondError(w, r, err)
 		return
@@ -50,33 +57,17 @@ func (s *Service) listOptions(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 403, "无权读取此用途的通知渠道")
 		return
 	}
-	// No ciphertext, target or test details enter the business projection.
-	rows, err := s.DB.QueryContext(ctx, `SELECT c.id,c.name,c.kind,c.enabled,c.purposes,c.url_enc IS NOT NULL,coalesce(t.status,'untested')
- FROM notification_channels c`+currentTest+` WHERE c.enabled AND $1=ANY(c.purposes) ORDER BY c.name_key,c.id`, purpose)
+	// Keep targets, credentials and test details out of the options query.
+	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, c *NotificationOption) error {
+		c.Enabled, c.Available = true, true
+		return row.Scan(&c.ID, &c.Name, &c.Kind, &c.TestStatus)
+	}, `SELECT c.id,c.name,c.kind,coalesce(t.status,'untested')
+ FROM notification_channels c`+currentTest+` WHERE `+channelForPurpose+` ORDER BY c.name_key,c.id`, purpose)
 	if err != nil {
 		respondError(w, r, err)
 		return
 	}
-	defer rows.Close()
-	out := NotificationOptions{Items: []NotificationOption{}}
-	for rows.Next() {
-		var c NotificationOption
-		var state channelinput.State
-		if err = rows.Scan(&c.ID, &c.Name, &c.Kind, &c.Enabled, pq.Array(&state.Purposes), &state.HasURL, &c.TestStatus); err != nil {
-			respondError(w, r, err)
-			return
-		}
-		state.Kind, state.Enabled = c.Kind, c.Enabled
-		c.Available = state.CanSend(purpose)
-		if c.Available {
-			out.Items = append(out.Items, c)
-		}
-	}
-	if err = rows.Err(); err != nil {
-		respondError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, 200, out)
+	httpx.WriteJSON(w, http.StatusOK, NotificationOptions{Items: items})
 }
 
 func (s *Service) binding(ctx context.Context, tx *sql.Tx, src source, project, id, writer string) (NotificationBinding, error) {
@@ -178,24 +169,12 @@ func checkChannels(ctx context.Context, tx *sql.Tx, purpose string, ids []string
 	if len(ids) == 0 {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT kind,enabled,purposes,url_enc IS NOT NULL FROM notification_channels
- WHERE id=ANY($1) ORDER BY id FOR SHARE`, pq.Array(ids))
+	// Lock the matching channels in a fixed order through the binding write.
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (
+ SELECT c.id FROM notification_channels c WHERE `+channelForPurpose+` AND c.id=ANY($2)
+ ORDER BY c.id FOR SHARE) AS selected`, purpose, pq.Array(ids)).Scan(&count)
 	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	count := 0
-	for rows.Next() {
-		var state channelinput.State
-		if err = rows.Scan(&state.Kind, &state.Enabled, pq.Array(&state.Purposes), &state.HasURL); err != nil {
-			return err
-		}
-		if !state.CanSend(purpose) {
-			return channelinput.ErrChannelUnavailable
-		}
-		count++
-	}
-	if err = rows.Err(); err != nil {
 		return err
 	}
 	if count != len(ids) {
