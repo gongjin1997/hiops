@@ -20,15 +20,19 @@ export const useGroupVersions = (env: string, id = '') =>
     queryFn: ({ signal }) => api.get<RunGroupVersionList>(path(env, id) + '/versions', { signal }),
   })
 
-/** 运行组的某个版本，已经读到的当前版本直接用；历史版本只读，可以按它启动。 */
+export function useGroupRecord(env: string, id: string, version?: string) {
+  return useQuery({
+    ...options,
+    enabled: !!id,
+    queryKey: [...appsKeys.runGroups(env), id, 'detail', version],
+    queryFn: ({ signal }) =>
+      api.get<RunGroup>(path(env, id), { signal, query: version ? { version } : undefined }),
+  })
+}
+
 export function useGroupAt(env: string, group: RunGroup, version: string) {
   const history = version !== group.version
-  const query = useQuery({
-    ...options,
-    queryKey: [...appsKeys.runGroups(env), group.id, 'detail', version],
-    enabled: history,
-    queryFn: ({ signal }) => api.get<RunGroup>(path(env, group.id), { signal, query: { version } }),
-  })
+  const query = useGroupRecord(env, history ? group.id : '', version)
   return { history, members: history ? query.data?.members : group.members, query }
 }
 

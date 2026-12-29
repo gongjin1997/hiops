@@ -28,7 +28,7 @@ const group = (i: number) => ({
   name: '运行组' + i,
   version: 'v1',
   revision: 'r' + i,
-  members: [{ key: 'm1', templateId: 't1', templateVersion: 'v1' }],
+  memberCount: 1,
 })
 const count = 45
 const pageOf =

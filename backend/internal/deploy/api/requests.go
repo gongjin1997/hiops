@@ -150,8 +150,18 @@ type DeployTemplateListItem struct {
 	UpdatedByName   string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
 }
 
+type RunGroupSummary struct {
+	ID          string `json:"id" label:"运行组编号"`
+	Name        string `json:"name" label:"运行组名称"`
+	Version     string `json:"version" label:"当前版本"`
+	Revision    string `json:"revision" label:"运行组修订"`
+	MemberCount int    `json:"memberCount" label:"成员数量" minimum:"0" required:"true"`
+	Description string `json:"description,omitempty" label:"运行组描述"`
+	UpdatedAt   string `json:"updatedAt" label:"更新时间"`
+}
+
 type DeployRunGroupList struct {
-	Items []RunGroupRecord `json:"items" label:"运行组" required:"true"`
+	Items []RunGroupSummary `json:"items" label:"运行组" required:"true"`
 	listpage.Metadata
 }
 

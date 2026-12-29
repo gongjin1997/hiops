@@ -78,7 +78,9 @@ const (
 	groupLookup  = groupSource + ` WHERE g.id=$1 AND v.version=CASE WHEN $2='' THEN g.current_version ELSE $2 END`
 )
 
-func scanRunGroup(row rowScanner) (RunGroupRecord, error) {
+// readRunGroup reads one version; an empty version is the current one.
+func readRunGroup(ctx context.Context, q reader, id, version string) (RunGroupRecord, error) {
+	row := q.QueryRowContext(ctx, `SELECT `+groupColumns+groupLookup, id, version)
 	var g RunGroupRecord
 	var members []byte
 	var updated time.Time
@@ -90,11 +92,6 @@ func scanRunGroup(row rowScanner) (RunGroupRecord, error) {
 		return RunGroupRecord{}, fmt.Errorf("读取运行组 %s 的成员: %w", g.ID, err)
 	}
 	return g, nil
-}
-
-// readRunGroup reads one version; an empty version is the current one.
-func readRunGroup(ctx context.Context, q reader, id, version string) (RunGroupRecord, error) {
-	return scanRunGroup(q.QueryRowContext(ctx, `SELECT `+groupColumns+groupLookup, id, version))
 }
 
 // Validation, deletion and admission do not need the member documents.
@@ -147,20 +144,22 @@ func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(r.Context(), `SELECT `+groupColumns+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY g.seq DESC LIMIT $2 OFFSET $3`,
+	rows, err := tx.QueryContext(r.Context(), `SELECT g.id,g.name,g.revision,v.version,v.description,jsonb_array_length(v.members),v.updated_at`+groupSource+`AND v.version=g.current_version WHERE `+match+` ORDER BY g.seq DESC LIMIT $2 OFFSET $3`,
 		page.Query, page.PageSize, page.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
 	defer rows.Close()
-	items := make([]RunGroupRecord, 0, page.PageSize)
+	items := make([]RunGroupSummary, 0, page.PageSize)
 	for rows.Next() {
-		g, err := scanRunGroup(rows)
-		if err != nil {
+		var g RunGroupSummary
+		var updated time.Time
+		if err := rows.Scan(&g.ID, &g.Name, &g.Revision, &g.Version, &g.Description, &g.MemberCount, &updated); err != nil {
 			httpx.ReadError(w, r, err)
 			return
 		}
+		g.UpdatedAt = wireTime(updated)
 		items = append(items, g)
 	}
 	if err := rows.Err(); err != nil {

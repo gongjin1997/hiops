@@ -106,8 +106,11 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 		t.Fatalf("old version: %+v", old)
 	}
 	var list deployapi.DeployRunGroupList
-	h.API("GET", base+"/run-groups", nil, 200, &list)
-	if len(list.Items) != 1 || list.Items[0].Version != "v2" || list.Items[0].Revision != v2.Revision || len(list.Items[0].Members) != 1 {
+	rawList := configHTTP(t, h, "GET", base+"/run-groups", nil, 200, &list, nil)
+	if bytes.Contains(rawList, []byte(`"members":`)) || bytes.Contains(rawList, []byte(`"updatedBy":`)) {
+		t.Fatalf("unexpected group summary: %s", rawList)
+	}
+	if len(list.Items) != 1 || list.Items[0].Version != "v2" || list.Items[0].Revision != v2.Revision || list.Items[0].MemberCount != 1 {
 		t.Fatalf("list shows current version: %+v", list.Items)
 	}
 

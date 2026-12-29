@@ -1,5 +1,6 @@
 // 运行分组（页面设计「运行分组」，列表模式，D51）：把几个部署模板的指定版本编在一起，作为一次组合执行启动。
 // 运行组有版本：详情看各个版本，编辑覆盖当前版本或另存为新版本，启动时可以选历史版本。
+import type { RunGroupSummary } from '@/api/schema'
 import { useState } from 'react'
 
 import { Plus } from 'lucide-react'
@@ -8,16 +9,18 @@ import { usePermissions } from '@/lib/auth'
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
 import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
-import { appsKeys, usePagedRunGroups, type RunGroup } from '../api'
+import { appsKeys, usePagedRunGroups } from '../api'
 import { GroupDetail } from '../runGroups/GroupDetail'
 import { GroupEditor } from '../runGroups/GroupEditor'
 import { GroupStart } from '../runGroups/GroupStart'
-import { deleteRunGroup } from '../runGroups/requests'
+import { deleteRunGroup, useGroupRecord } from '../runGroups/requests'
 import {
   Button,
   type Column,
   DataTable,
   FormDrawer,
+  ErrorState,
+  Loading,
   Mono,
   NameLink,
   RowActions,
@@ -28,7 +31,7 @@ import {
 
 const T = msg.apps.templates
 
-type Open = { kind: 'detail' | 'edit' | 'start'; group: RunGroup } | { kind: 'new' }
+type Selected = { kind: 'detail' | 'edit' | 'start'; group: RunGroupSummary }
 
 export function RunGroupsPage() {
   const env = useRequiredEnvId()
@@ -45,16 +48,16 @@ function RunGroups({ env }: { env: string }) {
   const { q, page, pageSize } = list
   const query = usePagedRunGroups(env, { page, pageSize, q: q || undefined })
   useLastPage(list, query.data?.total)
-  const [open, setOpen] = useState<Open>()
+  const [open, setOpen] = useState<Selected | { kind: 'new' }>()
   const close = () => setOpen(undefined)
 
-  const remove = useAction((g: RunGroup) => deleteRunGroup(env, g.id, g.revision), {
+  const remove = useAction((g: RunGroupSummary) => deleteRunGroup(env, g.id, g.revision), {
     errorToast: false,
     invalidate: [appsKeys.runGroups(env)],
     success: T.groupDeleted,
   })
 
-  const columns: Column<RunGroup>[] = [
+  const columns: Column<RunGroupSummary>[] = [
     {
       key: 'name',
       title: T.groupCols.name,
@@ -73,7 +76,7 @@ function RunGroups({ env }: { env: string }) {
       title: T.groupCols.members,
       width: 84,
       align: 'right',
-      render: (_, r) => r.members.length,
+      render: (_, r) => r.memberCount,
     },
     {
       key: 'desc',
@@ -127,7 +130,7 @@ function RunGroups({ env }: { env: string }) {
 
   return (
     <>
-      <DataTable<RunGroup>
+      <DataTable<RunGroupSummary>
         id="apps.runGroups"
         toolbar={{
           search: { value: q, onChange: list.setQ, placeholder: T.searchGroup },
@@ -154,21 +157,46 @@ function RunGroups({ env }: { env: string }) {
         noMatch={list.filtered && { title: T.groupNoMatch, onClear: list.reset }}
         empty={{ title: T.groupEmpty, description: T.groupEmptyDesc }}
       />
-      {open?.kind === 'detail' && (
-        <FormDrawer
-          open
-          title={open.group.name}
-          readOnly
-          size={720}
-          onClose={close}
-          onSubmit={close}
-        >
-          <GroupDetail env={env} group={open.group} />
-        </FormDrawer>
+      {open?.kind === 'new' ? (
+        <GroupEditor env={env} onClose={close} />
+      ) : (
+        open && <GroupPanel env={env} selected={open} onClose={close} />
       )}
-      {open?.kind === 'new' && <GroupEditor env={env} onClose={close} />}
-      {open?.kind === 'edit' && <GroupEditor env={env} group={open.group} onClose={close} />}
-      {open?.kind === 'start' && <GroupStart env={env} group={open.group} onClose={close} />}
     </>
+  )
+}
+
+function GroupPanel({
+  env,
+  selected,
+  onClose,
+}: {
+  env: string
+  selected: Selected
+  onClose: () => void
+}) {
+  const detail = useGroupRecord(env, selected.group.id)
+  const group = detail.data
+  if (group && !detail.error) {
+    if (selected.kind === 'edit') return <GroupEditor env={env} group={group} onClose={onClose} />
+    if (selected.kind === 'start') return <GroupStart env={env} group={group} onClose={onClose} />
+  }
+  return (
+    <FormDrawer
+      open
+      title={group?.name ?? selected.group.name}
+      readOnly
+      size={720}
+      onClose={onClose}
+      onSubmit={onClose}
+    >
+      {detail.error ? (
+        <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
+      ) : group ? (
+        <GroupDetail env={env} group={group} />
+      ) : (
+        <Loading />
+      )}
+    </FormDrawer>
   )
 }

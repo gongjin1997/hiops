@@ -67,32 +67,25 @@ export const useStepTypes = (env: string) =>
 export type ListQuery = { page: number; pageSize: number; q?: string }
 
 // 两张列表和两处模板选择共用。页码、搜索和总数都由服务端给出。
-export const usePagedTemplates = (env: string, query: ListQuery) =>
-  useQuery({
-    queryKey: [...appsKeys.templates(env), 'page', query],
-    queryFn: ({ signal }) =>
-      api.get<DeployTemplateList>(envApi(env, '/deploy/templates'), { query, signal }),
-    placeholderData: keepPreviousData,
-    staleTime: 0,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-  })
+type DeployPages = { templates: DeployTemplateList; 'run-groups': DeployRunGroupList }
 
-export const usePagedRunGroups = (env: string, query: ListQuery) =>
-  useQuery({
-    queryKey: [...appsKeys.runGroups(env), 'page', query],
+function useDeployPage<K extends keyof DeployPages>(env: string, collection: K, query: ListQuery) {
+  return useQuery({
+    queryKey: [env, 'apps', collection, 'page', query],
     queryFn: ({ signal }) =>
-      api.get<Omit<DeployRunGroupList, 'items'> & { items: RunGroup[] }>(
-        envApi(env, '/deploy/run-groups'),
-        { query, signal },
-      ),
+      api.get<DeployPages[K]>(envApi(env, '/deploy/' + collection), { query, signal }),
     placeholderData: keepPreviousData,
     staleTime: 0,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
   })
+}
+
+export const usePagedTemplates = (env: string, query: ListQuery) =>
+  useDeployPage(env, 'templates', query)
+export const usePagedRunGroups = (env: string, query: ListQuery) =>
+  useDeployPage(env, 'run-groups', query)
 
 export const createTemplate = (env: string, body: Draft, idempotencyKey: string) =>
   api.post<DeployTemplate>(envApi(env, '/deploy/templates'), body, { idempotencyKey })

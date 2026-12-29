@@ -496,22 +496,18 @@ it('建栈显式未知版本禁止提交', async () => {
   expect(read(tpl)).toHaveLength(0)
 })
 it('成员引用的版本不存在时写明，不拿别的版本顶替', async () => {
-  mount('run-groups', (r) =>
-    r.path === '/run-groups'
-      ? json({
-          items: [
-            {
-              id: 'g',
-              name: '运行组甲',
-              members: [
-                { key: 'a', templateId: 't', templateVersion: 'v1' },
-                { key: 'c', templateId: 't', templateVersion: 'gone' },
-              ],
-            },
-          ],
-        })
-      : undefined,
-  )
+  const group = { id: 'g', name: '运行组甲', version: 'g1', revision: 'r1' }
+  mount('run-groups', (r) => {
+    if (r.path === '/run-groups') return json({ items: [{ ...group, memberCount: 2 }] })
+    if (r.path === '/run-groups/g')
+      return json({
+        ...group,
+        members: [
+          { key: 'a', templateId: 't', templateVersion: 'v1' },
+          { key: 'c', templateId: 't', templateVersion: 'gone' },
+        ],
+      })
+  })
   await click('运行组甲')
   await screen.findByText('第一版启动')
   await screen.findByText(/找不到成员模板/)
@@ -672,29 +668,22 @@ it('当前草稿另存新号不重复确认，参数和步骤与修改一并提�
     baseVersion: 'v2',
   })
 })
-it('运行组执行不提交实时预览的版本或修订，失败保留输入', async () => {
+it('运行组提交选定组版本，失败保留输入', async () => {
+  const group = { id: 'g', name: '指定运行组', version: 'g1', revision: 'r1' }
   mount('run-groups', (r) => {
     if (r.method === 'POST') return fail(409, '运行组已更改')
-    if (r.path === '/run-groups')
-      return json({
-        items: [
-          {
-            name: '指定运行组',
-            id: 'g',
-            members: [{ key: 'one', templateId: 't', templateVersion: 'v1' }],
-          },
-        ],
-      })
+    if (r.path === '/run-groups') return json({ items: [{ ...group, memberCount: 1 }] })
+    if (r.path === '/run-groups/g')
+      return json({ ...group, members: [{ key: 'one', templateId: 't', templateVersion: 'v1' }] })
   })
   await click('启动执行')
-  const d = within(await screen.findByRole('dialog'))
-  await d.findByText('第一版启动')
+  const d = within((await screen.findByText('第一版启动')).closest<HTMLElement>('[role=dialog]')!)
   change(d.getByLabelText('堆栈名称'), '不重复执行')
   fireEvent.click(d.getByRole('button', { name: '启动执行' }))
   await d.findByText('运行组已更改')
   expect(d.getByDisplayValue('不重复执行')).toBeTruthy()
   expect(writes()).toHaveLength(1)
-  expect(writes()[0].body).toEqual({ name: '不重复执行', parameters: {} })
+  expect(writes()[0].body).toEqual({ version: 'g1', name: '不重复执行', parameters: {} })
   expect(writes()[0].key).toBeTruthy()
 })
 it('已确认的覆盖遇到 409，只有主动确认丢弃才重新读取当前版', async () => {

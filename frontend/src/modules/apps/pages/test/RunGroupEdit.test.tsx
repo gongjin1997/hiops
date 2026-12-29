@@ -124,7 +124,13 @@ function mount(reply?: (r: Request) => Response | undefined, permissions = acces
     const handled = reply?.(request)
     if (handled) return handled
     if (request.method !== 'GET') return json({ error: { message: '未预期的写入' } }, 500)
-    if (path === '/run-groups') return json({ items: [group] })
+    if (path === '/run-groups') {
+      const { id, name, version, revision, description } = group
+      return json({
+        items: [{ id, name, version, revision, description, memberCount: members.length }],
+      })
+    }
+    if (path === '/run-groups/g' && !url.search) return json(group)
     if (path === '/run-groups/g/versions') return json(history)
     if (path === '/run-groups/g' && url.searchParams.get('version') === 'v1') return json(older)
     if (path === '/templates') return json({ items: [first, second] })
@@ -289,6 +295,27 @@ it('启动执行可选历史版本：按那个版本的成员填参数，请求�
     body: { version: 'v1' },
   })
   expect(calls.some((c) => c.path === '/run-groups/g' && c.search === '?version=v1')).toBe(true)
+})
+
+it('列表按需读取成员，读取失败时不打开编辑表单，重试后使用最新修订', async () => {
+  let failed = true
+  mount((r) =>
+    r.path === '/run-groups/g' && r.method === 'GET'
+      ? failed
+        ? json({ error: { message: '读取成员失败' } }, 500)
+        : json({ ...group, version: 'v3', revision: 'r3' })
+      : undefined,
+  )
+  const row = await groupRow()
+  expect(calls.some((c) => c.path === '/run-groups/g')).toBe(false)
+  fireEvent.click(row.getByRole('button', { name: '编辑' }))
+  const d = within(await screen.findByRole('dialog'))
+  expect(d.queryByRole('button', { name: '保存' })).toBeNull()
+  const retry = await d.findByRole('button', { name: /重试/ })
+  failed = false
+  fireEvent.click(retry)
+  await dialogOf('编辑运行组 · 组合发布 · v3')
+  expect(writes()).toEqual([])
 })
 
 it('详情抽屉列出版本和部署次数，点查看切到历史版本，只读', async () => {

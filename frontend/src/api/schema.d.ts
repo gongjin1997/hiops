@@ -1128,7 +1128,7 @@ export interface DeployRunGroupExecuteRequest {
 }
 
 export interface DeployRunGroupList {
-  items: RunGroupRecord[];
+  items: RunGroupSummary[];
   page: number;
   pageSize: number;
   tabTotal: number;
@@ -3404,6 +3404,16 @@ export interface RunGroupReference {
   id: string;
   name: string;
   version?: string;
+}
+
+export interface RunGroupSummary {
+  description?: string;
+  id: string;
+  memberCount: number;
+  name: string;
+  revision: string;
+  updatedAt: string;
+  version: string;
 }
 
 export interface RunGroupVersionList {

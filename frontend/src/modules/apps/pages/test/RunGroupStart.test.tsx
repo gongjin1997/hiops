@@ -56,6 +56,8 @@ const second: Template = {
   ],
 }
 const group = {
+  version: 'g1',
+  revision: 'gr1',
   id: 'g',
   name: '组合发布',
   members: [
@@ -88,7 +90,11 @@ function mount(
     const handled = reply?.(request)
     if (handled) return handled
     if (request.method !== 'GET') return json({ error: { message: '未预期的写入' } }, 500)
-    if (path === '/run-groups') return json({ items: [group] })
+    if (path === '/run-groups') {
+      const { id, name, version, revision } = group
+      return json({ items: [{ id, name, version, revision, memberCount: group.members.length }] })
+    }
+    if (path === '/run-groups/g') return json(group)
     if (path === '/templates') return json({ items: templates })
     const hit = templates.find((t) => path === `/templates/${t.id}/versions/${t.version}`)
     if (hit) return json(hit)
@@ -112,9 +118,7 @@ function mount(
 
 async function openStart() {
   fireEvent.click(await screen.findByRole('button', { name: '启动执行' }))
-  const d = within(await screen.findByRole('dialog'))
-  await d.findByText('运行参数')
-  return d
+  return within((await screen.findByText('运行参数')).closest<HTMLElement>('[role=dialog]')!)
 }
 const submit = (d: ReturnType<typeof within>) =>
   fireEvent.click(d.getByRole('button', { name: '启动执行' }))
@@ -186,7 +190,7 @@ it('同名参数只填一次并注明来源，只提交手动填写的值，成�
   await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/e/apps/stacks/st1'))
   expect(writes()).toHaveLength(1)
   expect(writes()[0].path).toBe('/run-groups/g/execute')
-  expect(writes()[0].body).toEqual({ parameters: { token: 's3cret' } })
+  expect(writes()[0].body).toEqual({ version: 'g1', parameters: { token: 's3cret' } })
 })
 
 it('堆栈名称和服务名称去掉首尾空白后随请求提交；抽屉里不放固定说明的提示条', async () => {
@@ -199,6 +203,7 @@ it('堆栈名称和服务名称去掉首尾空白后随请求提交；抽屉里�
   submit(d)
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0].body).toEqual({
+    version: 'g1',
     name: '十二月发布',
     serviceName: 'trade',
     parameters: { token: 's3cret' },
@@ -231,7 +236,7 @@ it('必填参数没填不提交；服务端字段错误挂到对应参数，已�
   expect(await row(d, 'token').findByText('令牌格式不对')).toBeTruthy()
   await waitFor(() => expect(document.activeElement).toBe(row(d, 'token').getByLabelText('令牌')))
   expect(writes()).toHaveLength(1)
-  expect(writes()[0].body).toEqual({ parameters: { token: 'bad', mode: 'green' } })
+  expect(writes()[0].body).toEqual({ version: 'g1', parameters: { token: 'bad', mode: 'green' } })
   expect(row(d, 'mode').getByDisplayValue('green')).toBeTruthy()
 })
 
