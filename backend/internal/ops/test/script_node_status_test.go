@@ -228,6 +228,7 @@ func TestScriptNodeCursorAndRevocationPostgres(t *testing.T) {
 	f := newStatusFixture(t)
 	cursor := f.get(t, statusPath+"?limit=1").NextCursor
 	next := statusPath + "?cursor=" + cursor
+	statusRead(t, f.mux, nil, strings.Replace(next, "node-status", "template-references", 1), 400, "cursor")
 	for tail, field := range map[string]string{"?q=a&q=b": "q", "?q=%00": "q", "?limit=201": "limit", "?limit=0": "limit", "?cursor=bad": "cursor", "?cursor=" + cursor + "x": "cursor", "?cursor=" + cursor + "&q=other": "cursor", "?app=foreign": "query"} {
 		statusRead(t, f.mux, nil, statusPath+tail, 400, field)
 	}

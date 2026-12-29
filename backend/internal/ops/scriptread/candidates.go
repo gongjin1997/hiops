@@ -3,16 +3,11 @@ package scriptread
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
-	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
@@ -88,98 +83,11 @@ func scriptCandidateScope(envID string, actor httpx.Actor, q string, disabled bo
 	}, "\x00"))
 }
 
-type scriptCandidateQuery struct {
-	env, q string
-	limit  int
-	cur    scriptCandidateCursor
-	hasCur bool
-}
-
-func readScriptCandidateQuery(w http.ResponseWriter, r *http.Request, envID string, actor httpx.Actor) (scriptCandidateQuery, bool) {
-	bad := func(field, msg string) (scriptCandidateQuery, bool) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, msg, map[string]any{"field": field})
-		return scriptCandidateQuery{}, false
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return bad("q", "脚本候选查询参数无效")
-	}
-	for key, entries := range values {
-		if key != "q" && key != "limit" && key != "cursor" {
-			return bad("q", "脚本候选查询参数无效")
-		}
-		v := values.Get(key)
-		if len(entries) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			return bad(key, "脚本候选查询参数无效")
-		}
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-	if !ok {
-		return scriptCandidateQuery{}, false
-	}
-	if utf8.RuneCountInString(pg.Query) > maxScriptQueryRunes {
-		return bad("q", "搜索关键词过长")
-	}
-	rawCursor := values.Get("cursor")
-	out := scriptCandidateQuery{env: envID, q: pg.Query, limit: pg.Limit}
-	if rawCursor != "" {
-		var cur scriptCandidateCursor
-		if len(rawCursor) > 32768 ||
-			httpx.DecodeCursor(rawCursor, &cur) != nil ||
-			cur.Kind != scriptCandidateKind ||
-			cur.ID == "" || strings.ContainsRune(cur.ID, 0) || cur.Name == "" ||
-			!utf8.ValidString(cur.Name) ||
-			strings.ContainsRune(cur.Name, 0) ||
-			cur.Scope != scriptCandidateScope(envID, actor, pg.Query, cur.Disabled, cur.Name, cur.ID) ||
-			httpx.EncodeCursor(cur) != rawCursor {
-			return bad("cursor", "翻页游标无效")
-		}
-		out.cur = cur
-		out.hasCur = true
-	}
-	return out, true
-}
-
-func authorizeScriptCandidates(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, envID string, a httpx.Actor) bool {
-	_, member, err := iam.UserEnvLevel(ctx, tx, envID, a.ID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !member {
-		httpx.Fail(w, http.StatusNotFound, "环境不存在或尚未授权")
-		return false
-	}
-	d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{
-		SubjectID:  a.ID,
-		EnvID:      envID,
-		ScopeType:  perm.ScopeEnvironment,
-		Permission: perm.PermOpsRecordRead,
-	})
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !d.Allowed {
-		httpx.Fail(w, http.StatusForbidden, "无权读取本环境检查脚本候选")
-		return false
-	}
-	return scriptScope(w, ctx, tx, envID)
-}
-
-// Only read registrations from the environment authorized for this request.
-func scriptScope(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, envID string) bool {
-	var bound bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, envID).Scan(&bound)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !bound {
-		httpx.Fail(w, http.StatusNotFound, "当前环境脚本仓库不可用")
-		return false
-	}
-	return true
+func (q *scriptQuery) readCandidateCursor(raw string, actor httpx.Actor) bool {
+	c := &q.candidate
+	return len(raw) <= 32768 && httpx.DecodeCursor(raw, c) == nil && c.Kind == scriptCandidateKind &&
+		c.ID != "" && c.Name != "" && !strings.ContainsRune(c.Name+c.ID, 0) && utf8.ValidString(c.Name) &&
+		c.Scope == scriptCandidateScope(q.env, actor, q.search, c.Disabled, c.Name, c.ID) && httpx.EncodeCursor(c) == raw
 }
 
 // Each candidate represents one registration. The name is only a label;
@@ -207,8 +115,8 @@ WHERE NOT $2::boolean OR (reason<>'',script_name COLLATE "C",id COLLATE "C")>($3
 ORDER BY (reason<>''), script_name COLLATE "C",id COLLATE "C"
 LIMIT $6`
 
-func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.Actor) (ScriptCandidateListResponse, error) {
-	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL, q.q, q.hasCur, q.cur.Disabled, q.cur.Name, q.cur.ID, q.limit+1)
+func (q scriptQuery) candidates(ctx context.Context, tx *sql.Tx, actor httpx.Actor) (ScriptCandidateListResponse, error) {
+	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL, q.search, q.candidate.ID != "", q.candidate.Disabled, q.candidate.Name, q.candidate.ID, q.limit+1)
 	if err != nil {
 		return ScriptCandidateListResponse{}, err
 	}
@@ -236,66 +144,11 @@ func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.
 			Kind:     scriptCandidateKind,
 			Disabled: last.Disabled,
 			Name:     last.Name, ID: last.ID,
-			Scope: scriptCandidateScope(q.env, actor, q.q, last.Disabled, last.Name, last.ID),
+			Scope: scriptCandidateScope(q.env, actor, q.search, last.Disabled, last.Name, last.ID),
 		})
 	}
 	return ScriptCandidateListResponse{
 		Items:      items,
 		NextCursor: nextCursor,
 	}, nil
-}
-
-// RegisterCandidates mounts GET /environments/{environment}/ops/scripts/candidates (P5-24 G03 / W09).
-func RegisterCandidates(
-	reg func(httpx.RouteSpec, http.HandlerFunc),
-	auth httpx.ProjectAuth,
-	open func(context.Context, string) (*sql.DB, error),
-) {
-	spec := httpx.RouteSpec{
-		Method:      http.MethodGet,
-		Pattern:     scriptCandidatesPath,
-		Permission:  perm.PermOpsRecordRead,
-		Scope:       httpx.ScopeEnvironment,
-		Tag:         "ops",
-		OperationID: "listOpsScriptCandidates",
-		Summary:     "查询本环境检查脚本候选列表",
-		Response:    ScriptCandidateListResponse{},
-	}
-	reg(spec, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		actor, ok := auth(w, r, perm.LevelRead)
-		if !ok {
-			return
-		}
-		ctx := r.Context()
-		envID := r.PathValue("environment")
-		db, err := open(ctx, envID)
-		if err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		if db == nil || strings.TrimSpace(envID) == "" {
-			httpx.InternalError(w, fmt.Errorf("当前环境脚本仓库作用域缺失"))
-			return
-		}
-		q, ok := readScriptCandidateQuery(w, r, envID, actor)
-		if !ok {
-			return
-		}
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		defer tx.Rollback()
-		if !authorizeScriptCandidates(w, ctx, tx, envID, actor) {
-			return
-		}
-		resp, err := q.list(ctx, tx, actor)
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		httpx.WriteJSON(w, http.StatusOK, resp)
-	})
 }

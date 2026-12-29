@@ -1,25 +1,16 @@
-// Package scriptread serves the last known registry acknowledgements. It
-// has no node client and never requests an update or calls a precheck.
 package scriptread
 
 import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/http"
-	"net/url"
 	"strconv"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/lib/pq"
 
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
-	"hiops/internal/iam"
-	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
 )
@@ -52,87 +43,6 @@ func init() {
 	}})
 }
 
-type nodeCursor struct {
-	ID           string `json:"id"`
-	Registration string `json:"r"`
-	Check        string `json:"c"`
-}
-
-type nodeQuery struct {
-	env, script, search, binding string
-	limit                        int
-	after                        nodeCursor
-}
-
-func (q nodeQuery) cursor(id, stamp string) string {
-	return httpx.EncodeCursor(nodeCursor{ID: id, Registration: stamp, Check: store.TokenDigest(q.binding + "\x00" + id + "\x00" + stamp)})
-}
-
-func readQuery(w http.ResponseWriter, r *http.Request, actor httpx.Actor) (nodeQuery, bool) {
-	q := nodeQuery{env: r.PathValue("environment"), script: r.PathValue("scriptId")}
-	bad := func(field string) (nodeQuery, bool) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "脚本节点查询参数无效", map[string]any{"field": field})
-		return q, false
-	}
-	if q.script == "" || q.script == "." || q.script == ".." || !utf8.ValidString(q.script) || strings.TrimSpace(q.script) != q.script ||
-		strings.ContainsAny(q.script, "/\\") || strings.IndexFunc(q.script, unicode.IsControl) >= 0 || utf8.RuneCountInString(q.script) > 128 {
-		return bad("scriptId")
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return bad("q")
-	}
-	for k, v := range values {
-		if k != "q" && k != "limit" && k != "cursor" {
-			return bad("query")
-		}
-		if len(v) != 1 {
-			return bad(k)
-		}
-	}
-	pg, ok := httpx.ReadCursorParams(w, r, httpx.DefaultPageSize, httpx.MaxPageSize)
-	if !ok {
-		return q, false
-	}
-	if !utf8.ValidString(pg.Query) || strings.ContainsRune(pg.Query, 0) {
-		return bad("q")
-	}
-	q.search, q.limit = pg.Query, pg.Limit
-	q.binding = store.TokenDigest(strings.Join([]string{nodeStatusPath, actor.SubjectType, actor.ID, q.env, q.script, q.search}, "\x00"))
-	if raw := values.Get("cursor"); raw != "" {
-		c := &q.after
-		if len(raw) > 32768 || httpx.DecodeCursor(raw, c) != nil || strings.TrimSpace(c.ID) == "" || strings.ContainsRune(c.ID, 0) ||
-			len(c.Registration) != 64 || q.cursor(c.ID, c.Registration) != raw {
-			return bad("cursor")
-		}
-	}
-	return q, true
-}
-
-func (q nodeQuery) authorize(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, a httpx.Actor) bool {
-	_, member, err := iam.UserEnvLevel(ctx, tx, q.env, a.ID)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !member {
-		httpx.Fail(w, 404, "环境不存在或尚未授权")
-		return false
-	}
-	for _, p := range []string{perm.PermOpsRecordRead, perm.PermNodeAgentRead} {
-		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: a.ID, EnvID: q.env, ScopeType: perm.ScopeEnvironment, Permission: p})
-		if err != nil {
-			httpx.InternalError(w, err)
-			return false
-		}
-		if !d.Allowed {
-			httpx.Fail(w, 403, "无权读取节点登记状态")
-			return false
-		}
-	}
-	return scriptScope(w, ctx, tx, q.env)
-}
-
 type registration struct {
 	name, status     string
 	digest           string
@@ -142,7 +52,7 @@ type registration struct {
 
 var errChanged = errors.New("脚本登记信息已变更")
 
-func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, string, error) {
+func (q scriptQuery) registered(ctx context.Context, tx *sql.Tx) (registration, string, error) {
 	var s registration
 	var valid bool
 	var kind string
@@ -226,7 +136,7 @@ type TargetCheck struct {
 }
 
 func CheckTargets(ctx context.Context, tx *sql.Tx, env, id string, hosts []string, lock bool) (TargetCheck, error) {
-	reg, _, err := (nodeQuery{env: env, script: id}).registered(ctx, tx)
+	reg, _, err := (scriptQuery{env: env, script: id}).registered(ctx, tx)
 	out := TargetCheck{Name: reg.name, Status: reg.status, Digest: reg.digest}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -258,7 +168,7 @@ func CheckTargets(ctx context.Context, tx *sql.Tx, env, id string, hosts []strin
 	return out, rows.Err()
 }
 
-func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, error) {
+func (q scriptQuery) nodes(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, error) {
 	out := ScriptNodeStatusPage{ScriptID: q.script, Items: []ScriptNodeConfirmation{}}
 	reg, stamp, err := q.registered(ctx, tx)
 	if err != nil {
@@ -272,7 +182,7 @@ func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, 
 	defer rows.Close()
 	for rows.Next() {
 		if len(out.Items) == q.limit {
-			out.NextCursor = q.cursor(out.Items[q.limit-1].NodeID, stamp)
+			out.NextCursor = q.cursor(out.Items[q.limit-1].NodeID, "", stamp)
 			break
 		}
 		row, err := reg.scan(rows)
@@ -282,48 +192,4 @@ func (q nodeQuery) page(ctx context.Context, tx *sql.Tx) (ScriptNodeStatusPage, 
 		out.Items = append(out.Items, row)
 	}
 	return out, rows.Err()
-}
-
-func RegisterNodeStatus(reg func(httpx.RouteSpec, http.HandlerFunc),
-	auth httpx.ProjectAuth,
-	open func(context.Context, string) (*sql.DB, error)) {
-	spec := httpx.RouteSpec{Method: "GET", Pattern: nodeStatusPath, Permission: perm.PermOpsRecordRead, Scope: httpx.ScopeEnvironment,
-		Tag: "ops", OperationID: "listOpsScriptNodeStatus", Summary: "查看脚本在有效节点上的最后登记确认", Response: ScriptNodeStatusPage{}}
-	reg(spec, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		a, ok := auth(w, r, perm.LevelRead)
-		if !ok {
-			return
-		}
-		ctx := r.Context()
-		db, err := open(ctx, r.PathValue("environment"))
-		if err != nil || db == nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		q, ok := readQuery(w, r, a)
-		if !ok {
-			return
-		}
-		tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-		if err != nil {
-			httpx.InternalError(w, err)
-			return
-		}
-		defer tx.Rollback()
-		if !q.authorize(w, ctx, tx, a) {
-			return
-		}
-		page, err := q.page(ctx, tx)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			httpx.Fail(w, 404, "脚本不存在或尚未授权")
-		case errors.Is(err, errChanged):
-			httpx.Fail(w, 409, "脚本登记已变化或不可用，请重新读取")
-		case err != nil:
-			httpx.InternalError(w, err)
-		default:
-			httpx.WriteJSON(w, 200, page)
-		}
-	})
 }

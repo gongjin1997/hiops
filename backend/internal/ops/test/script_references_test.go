@@ -1,4 +1,4 @@
-package listpage_test
+package ops_test
 
 import (
 	"context"
@@ -11,10 +11,10 @@ import (
 	"testing"
 
 	"hiops/internal/app"
-	"hiops/internal/deploy/api"
-	"hiops/internal/deploy/api/listpage"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+	"hiops/internal/ops"
+	"hiops/internal/ops/scriptread"
 	"hiops/internal/testkit"
 )
 
@@ -27,18 +27,11 @@ type refFixture struct {
 	actor string
 }
 
-func sqlSeed(t *testing.T, db *sql.DB, query string, args ...any) {
-	t.Helper()
-	if _, err := db.Exec(query, args...); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // refSeed adds 221 templates that name the script. The last one also has a
 // command and a check that use it.
 func refSeed(t *testing.T, db *sql.DB) {
 	t.Helper()
-	sqlSeed(t, db, `INSERT INTO ops_scripts(id,script_name,script_status,registry_revision,sha256) VALUES
+	statusSQL(t, db, `INSERT INTO ops_scripts(id,script_name,script_status,registry_revision,sha256) VALUES
      ('script-demo','demo','approved',7,repeat('a',64)),('same-digest','twin','approved',7,repeat('a',64));
     INSERT INTO deploy_templates(id,current_version) SELECT 'tpl-'||lpad(i::text,3,'0'),'v2' FROM generate_series(1,221)i;
     INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
@@ -57,11 +50,11 @@ func refSetup(t *testing.T) *refFixture {
 	f := &refFixture{db: testkit.AddEnvironment(t, platform, "main"), mux: http.NewServeMux(), actor: "reader"}
 	envs := map[string]*sql.DB{"main": f.db, "foreign": testkit.AddEnvironment(t, platform, "foreign")}
 	f.db.SetMaxOpenConns(1)
-	sqlSeed(t, f.db, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES
+	statusSQL(t, f.db, `INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES
         ('reader','reader','reader','x',false),('reader2','reader2','reader2','x',false),('admin','admin','admin','x',true);
       INSERT INTO iam_memberships(environment_id,user_id,level) VALUES ('main','reader','read'),('main','reader2','read'),('foreign','reader','read')`)
 	refSeed(t, f.db)
-	api.NewService(api.Options{DB: f.db, Routes: httpx.NewRouteRegistry(nil),
+	ops.ScriptRegistryAPI{Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			if minimum != perm.LevelRead {
 				t.Fatal(minimum)
@@ -73,7 +66,7 @@ func refSetup(t *testing.T) *refFixture {
 			return httpx.Actor{ID: f.actor, SubjectType: "user"}, true
 		},
 		OpenEnvDB: func(_ context.Context, id string) (*sql.DB, error) { return envs[id], nil },
-	}).RegisterRoutes(f.mux)
+	}.RegisterRoutes(f.mux)
 	return f
 }
 
@@ -94,10 +87,10 @@ func getRef(t *testing.T, h http.Handler, cookie *http.Cookie, url string, want 
 	}
 	return raw
 }
-func (f *refFixture) page(t *testing.T, url string) listpage.ScriptTemplateReferences {
+func (f *refFixture) page(t *testing.T, url string) scriptread.ScriptTemplateReferences {
 	t.Helper()
 	raw := getRef(t, f.mux, nil, url, 200, "")
-	var p listpage.ScriptTemplateReferences
+	var p scriptread.ScriptTemplateReferences
 	if json.Unmarshal([]byte(raw), &p) != nil || p.Items == nil || p.ScriptID != "script-demo" {
 		t.Fatal("page")
 	}
@@ -146,7 +139,7 @@ func TestScriptReferencesPagesPostgres(t *testing.T) {
 func TestScriptReferencesVersionsPostgres(t *testing.T) {
 	f := refSetup(t)
 	const step = `[{"key":"a","type":"script","config":{"scriptId":"script-demo"}}]`
-	sqlSeed(t, f.db, `INSERT INTO deploy_templates(id,current_version) VALUES('model','v3')`)
+	statusSQL(t, f.db, `INSERT INTO deploy_templates(id,current_version) VALUES('model','v3')`)
 	for _, v := range [][3]string{
 		{"v1", "First", step}, {"v2", "Past", `[{"key":"a","type":"script","disable":true,"config":{"scriptId":"script-demo"}}]`},
 		{"v3", "Current", `[{"key":"a","type":"script","config":{"scriptId":"other"}}]`}, {"v4", "Fourth", "[]"}, {"v5", "Fifth", "[]"},
@@ -154,12 +147,12 @@ func TestScriptReferencesVersionsPostgres(t *testing.T) {
 		{"v6", "Sixth", `[{"key":"a","type":"script","config":{"scriptName":"script-demo","scriptDigest":"script-demo","params":{"scriptId":"script-demo"}}},
 			{"key":"b","type":"sleepStep","config":{"scriptId":"script-demo"}}]`},
 	} {
-		sqlSeed(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
+		statusSQL(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
  VALUES('model',$1,$1,true,$2,'[]',$3,now(),now())`, v[0], v[1], v[2])
 	}
-	sqlSeed(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
+	statusSQL(t, f.db, `INSERT INTO deploy_template_versions(template_id,revision,version,live,name,parameters,steps,created_at,updated_at)
  VALUES('model','replaced','v4',false,'Replaced','[]',$1,now(),now())`, step)
-	sqlSeed(t, f.db, `INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id) VALUES
+	statusSQL(t, f.db, `INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id) VALUES
         ('c1','model','v3','x','script-demo'),('c2','model','v5','x','script-demo'),
         ('c3','model','absent','x','script-demo'),('c5','model','v6','x','script-demo-2');
     INSERT INTO deploy_template_stack_checks(id,template_id,template_version,name,check_type,config) VALUES
@@ -193,6 +186,9 @@ func TestScriptReferencesAccessPostgres(t *testing.T) {
 	f := refSetup(t)
 	cursor := f.page(t, refPath+"?limit=1").NextCursor
 	next := refPath + "?cursor=" + cursor
+	getRef(t, f.mux, nil, strings.Replace(next, "template-references", "node-status", 1), 400, "cursor")
+	getRef(t, f.mux, nil, refPath+"?limit=2&limit=3", 400, "limit")
+	getRef(t, f.mux, nil, refPath+"?q=bad%ZZ", 400, "q")
 	for tail, k := range map[string]string{"?limit=201": "limit", "?limit=0": "limit", "?q=a&q=b": "q", "?q=%00": "q", "?cursor=z": "cursor", "?cursor=" + cursor + "&q=other": "cursor", "?x=bad": "query"} {
 		getRef(t, f.mux, nil, refPath+tail, 400, k)
 	}
@@ -209,14 +205,14 @@ func TestScriptReferencesAccessPostgres(t *testing.T) {
 	f.actor = ""
 	getRef(t, f.mux, nil, refPath, 401, "")
 	f.actor = "reader"
-	sqlSeed(t, f.db, "UPDATE ops_scripts SET registry_revision=8")
+	statusSQL(t, f.db, "UPDATE ops_scripts SET registry_revision=8")
 	getRef(t, f.mux, nil, next, 409, "")
-	sqlSeed(t, f.db, "UPDATE iam_users SET account_status='disabled' WHERE id='reader'")
+	statusSQL(t, f.db, "UPDATE iam_users SET account_status='disabled' WHERE id='reader'")
 	getRef(t, f.mux, nil, next, 403, "")
-	sqlSeed(t, f.db, "DELETE FROM iam_memberships WHERE user_id='reader'")
+	statusSQL(t, f.db, "DELETE FROM iam_memberships WHERE user_id='reader'")
 	getRef(t, f.mux, nil, next, 404, "")
 	f.actor = "reader2"
-	sqlSeed(t, f.db, "ALTER TABLE deploy_template_stack_checks RENAME COLUMN config TO private_mark")
+	statusSQL(t, f.db, "ALTER TABLE deploy_template_stack_checks RENAME COLUMN config TO private_mark")
 	getRef(t, f.mux, nil, refPath, 500, "")
 }
 
@@ -226,16 +222,16 @@ func TestScriptReferencesReopenPostgres(t *testing.T) {
 	if p.NextCursor == "" {
 		t.Fatal("no cursor")
 	}
-	sqlSeed(t, f.db, "UPDATE ops_scripts SET script_status='revoked' WHERE id='script-demo'")
+	statusSQL(t, f.db, "UPDATE ops_scripts SET script_status='revoked' WHERE id='script-demo'")
 	getRef(t, f.mux, nil, refPath+"?cursor="+p.NextCursor, 409, "")
 	if len(f.page(t, namedPath).Items) != 1 {
 		t.Fatal("stored direct reference no longer discoverable")
 	}
-	sqlSeed(t, f.db, "DELETE FROM deploy_template_stack_checks; DELETE FROM deploy_template_stack_commands; UPDATE deploy_template_versions SET steps='[]' WHERE template_id='tpl-221'")
+	statusSQL(t, f.db, "DELETE FROM deploy_template_stack_checks; DELETE FROM deploy_template_stack_commands; UPDATE deploy_template_versions SET steps='[]' WHERE template_id='tpl-221'")
 	if len(f.page(t, namedPath).Items) != 0 {
 		t.Fatal("removed links persisted")
 	}
-	sqlSeed(t, f.db, "DELETE FROM ops_scripts WHERE id='script-demo'")
+	statusSQL(t, f.db, "DELETE FROM ops_scripts WHERE id='script-demo'")
 	getRef(t, f.mux, nil, refPath, 404, "")
 }
 
