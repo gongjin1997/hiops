@@ -65,12 +65,26 @@ function mount(
           results: [{ checkName: '检查一', verdict: 'failed' }],
         })
       }
+      if (url.pathname === base + '/executions/ops_job/r1') {
+        return Response.json({
+          type: 'ops_job',
+          id: 'r1',
+          name: '更新清单',
+          actor: 'batch-runner',
+          status: 'running',
+          startedAt: '2026-03-13T12:00:00Z',
+        })
+      }
       if (url.pathname === flow.detailPath) {
         return Response.json({
           type: flow.type,
           id: 'f1',
           status: 'failed',
-          detail: { steps: [{ key: 'wave', status: 'failed', reason: '步骤失败' }] },
+          actor: 'night-shift',
+          name: flow.name,
+          revision: 2,
+          startedAt: '2026-03-13T12:00:00Z',
+          steps: [{ key: 'wave', status: 'failed', reason: '步骤失败' }],
         })
       }
       return Response.json({
@@ -146,7 +160,21 @@ it('编排记录跳入统一详情', async () => {
   mount('', [flow])
   await userEvent.click(await screen.findByRole('link', { name: flow.name }))
   await screen.findByText('步骤失败')
+  expect(screen.getByText('night-shift')).toBeTruthy()
   expect(calls.at(-1)?.pathname).toBe(flow.detailPath)
+})
+
+it('独立作业使用统一的执行人和时间，未结束时不显示零时间', async () => {
+  mount('/r1?source=ops_job')
+  await screen.findByText('batch-runner')
+  expect(screen.queryByText(/0001-/)).toBeNull()
+  expect(calls.at(-1)?.pathname).toBe(base + '/executions/ops_job/r1')
+})
+
+it('拒绝其他类型或编号的执行详情', async () => {
+  mount('/k1?source=ops_job')
+  await screen.findByText('返回的执行记录与当前记录不符，请重新读取。')
+  expect(screen.queryByText('原执行')).toBeNull()
 })
 
 it('拒绝外部、跨环境、未知、错误编号和路径穿越来源', async () => {

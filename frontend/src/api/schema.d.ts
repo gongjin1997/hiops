@@ -1543,12 +1543,35 @@ export interface ExecutionCreateStep {
   stepKey: string;
 }
 
+export interface ExecutionRecordDetail {
+  actor: string;
+  endedAt?: string;
+  id: string;
+  jobGroup?: string;
+  name: string;
+  revision?: number;
+  runningLog?: string;
+  startedAt: string;
+  status: string;
+  steps?: ExecutionRecordStep[];
+  template?: string;
+  type: string;
+}
+
 export interface ExecutionRecordPage {
   countsByType?: Record<string, number>;
   items?: ExecutionRecordView[];
   limit: number;
   offset: number;
   total: number;
+}
+
+export interface ExecutionRecordStep {
+  key: string;
+  kind: string;
+  reason: string;
+  releaseId?: string;
+  status: string;
 }
 
 export interface ExecutionRecordView {

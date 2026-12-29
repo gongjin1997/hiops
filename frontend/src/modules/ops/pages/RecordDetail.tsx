@@ -74,14 +74,11 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
   const query = useRecordDetail(env, type, id)
   const { has } = usePermissions(env)
   const data = query.data
-  usePageCrumbs([
-    data && { label: data.detail.name || data.detail.jobName || msg.ops.execType[type] },
-  ])
+  usePageCrumbs([data && { label: data.name || msg.ops.execType[type] }])
   if (query.isLoading) return <PageLoading />
   if (query.error || !data)
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
-  const d = data.detail
-  const steps = type === 'workflow_run' ? d.steps : undefined
+  const steps = type === 'workflow_run' ? (data.steps ?? []) : undefined
   return (
     <Panel>
       <div className="flex flex-col gap-5">
@@ -90,10 +87,13 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
             { label: R.cols.status, value: <Status domain="execution" value={data.status} /> },
             { label: R.cols.type, value: msg.ops.execType[type] },
             { label: W.runCols.id, value: <CopyText value={id} /> },
-            { label: R.cols.actor, value: <Person name={formatActorName(d.actor || d.owner)} /> },
-            d.revision !== undefined && { label: W.detailPage.facts.revision, value: d.revision },
-            { label: R.cols.startedAt, value: <Time value={d.startedAt} /> },
-            { label: R.cols.finishedAt, value: <Time value={d.endedAt} /> },
+            { label: R.cols.actor, value: <Person name={formatActorName(data.actor)} /> },
+            data.revision !== undefined && {
+              label: W.detailPage.facts.revision,
+              value: data.revision,
+            },
+            { label: R.cols.startedAt, value: <Time value={data.startedAt} /> },
+            { label: R.cols.finishedAt, value: <Time value={data.endedAt} /> },
           ]}
         />
         {steps && (

@@ -5,6 +5,7 @@ import type {
   CatalogArtifact as SoftwareArtifact,
   CatalogArtifactList,
   ExecutionAccountView,
+  ExecutionRecordDetail,
   ExecutionRecordPage,
   FileCollectRequest,
   FileDispatchRequest,
@@ -157,26 +158,18 @@ export function useCheckDetail(env: string, id: string) {
   })
 }
 
-interface RecordDetail {
-  type: RecordType
-  status: string
-  detail: {
-    name?: string
-    jobName?: string
-    actor?: string
-    owner?: string
-    startedAt?: string
-    endedAt?: string
-    revision?: number
-    steps?: { key: string; status: string; reason: string }[]
-  }
-}
-
 export function useRecordDetail(env: string, type: RecordType, id: string) {
   return useQuery({
     queryKey: [env, 'ops', 'record', type, id],
     staleTime: 0,
-    queryFn: () => api.get<RecordDetail>(envApi(env, `/executions/${type}/${enc(id)}`)),
+    queryFn: async ({ signal }) => {
+      const record = await api.get<ExecutionRecordDetail>(
+        envApi(env, `/executions/${type}/${enc(id)}`),
+        { signal },
+      )
+      if (record?.id !== id || record.type !== type) throw new Error(msg.ops.runs.mismatch)
+      return record
+    },
   })
 }
 

@@ -151,18 +151,13 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		if !strings.HasSuffix(p.Items[0].DetailPath, "/executions/workflow_run/wf") {
 			t.Errorf("wrong workflow path %q", p.Items[0].DetailPath)
 		}
-		var detail struct{ ID string }
-		res := h.DoRaw("GET", p.Items[0].DetailPath, nil, nil)
-		defer res.Body.Close()
-		if res.StatusCode != 200 {
-			t.Errorf("workflow detail HTTP %d", res.StatusCode)
-			return
+		var detail struct {
+			ID, Name, Actor string
+			Steps           []struct{ Key, Status, ReleaseID string }
 		}
-		if err := json.NewDecoder(res.Body).Decode(&detail); err != nil {
-			t.Fatal(err)
-		}
-		if detail.ID != "wf" {
-			t.Errorf("wrong detail: %s", detail.ID)
+		h.API("GET", p.Items[0].DetailPath, nil, 200, &detail)
+		if detail.ID != "wf" || detail.Name != p.Items[0].Name || detail.Actor != p.Items[0].Actor || len(detail.Steps) != 1 || detail.Steps[0].Key != "step" || detail.Steps[0].Status != "failed" || detail.Steps[0].ReleaseID != "sub-release" {
+			t.Errorf("workflow detail mismatch: %+v", detail)
 		}
 	})
 
@@ -265,10 +260,10 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin
 			}
 			h.API("GET", base+suffix, nil, 200, nil)
 		}
-		res := h.DoRaw("GET", base+"/executions/ops_job/older", nil, nil)
-		defer res.Body.Close()
-		if res.StatusCode != 200 {
-			t.Fatalf("older job detail returned %d", res.StatusCode)
+		var detail map[string]any
+		h.API("GET", base+"/executions/ops_job/older", nil, 200, &detail)
+		if _, set := detail["endedAt"]; set || detail["name"] != "older" || detail["status"] != "succeeded" {
+			t.Fatalf("unexpected job detail without finish time: %+v", detail)
 		}
 	})
 }
