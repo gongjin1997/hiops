@@ -140,7 +140,7 @@ CREATE TABLE delivery_site_service_bindings (
  environment_id text NOT NULL,
  product text NOT NULL DEFAULT '',
  service_name text NOT NULL,
- hosts jsonb NOT NULL DEFAULT '[]',
+ hosts delivery_text_list NOT NULL,
  dynamic_group_id text NOT NULL DEFAULT '',
  replicas integer NOT NULL DEFAULT 1,
  spec jsonb NOT NULL DEFAULT '{}',

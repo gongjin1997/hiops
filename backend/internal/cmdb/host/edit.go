@@ -273,7 +273,7 @@ func (e *editor) rename(before, after HostAssetView) error {
 	}
 	if name {
 		var planned bool
-		if err := e.tx.QueryRowContext(e.ctx, `SELECT EXISTS(SELECT 1 FROM delivery_site_service_bindings WHERE environment_id=$1 AND hosts ? $2)`,
+		if err := e.tx.QueryRowContext(e.ctx, `SELECT EXISTS(SELECT 1 FROM delivery_site_service_bindings WHERE environment_id=$1 AND $2=ANY(hosts))`,
 			e.scope.Env, before.HostName).Scan(&planned); err != nil {
 			return err
 		}

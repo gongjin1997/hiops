@@ -403,14 +403,11 @@ func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string
 
 func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string, submitted map[string]int) ([]ServiceBinding, error) {
 	bindings, err := store.Rows(ctx, tx, func(row *sql.Rows, b *ServiceBinding) error {
-		var hosts, spec []byte
-		if err := row.Scan(&b.ID, &b.ServiceName, &hosts, &b.DynamicGroupID, &b.Replicas, &spec, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+		var spec []byte
+		if err := row.Scan(&b.ID, &b.ServiceName, pq.Array(&b.Hosts), &b.DynamicGroupID, &b.Replicas, &spec, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
 			return err
 		}
 		b.EnvID, b.Product = envID, product
-		if err := json.Unmarshal(hosts, &b.Hosts); err != nil {
-			return err
-		}
 		return json.Unmarshal(spec, &b.Spec)
 	}, `SELECT id,service_name,hosts,dynamic_group_id,replicas,spec,port,work_path,updated_by,updated_at
  FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2 ORDER BY service_name`, envID, product)

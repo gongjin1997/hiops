@@ -695,7 +695,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 						case "expired":
 							planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days' WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
 						case "bindingChanged":
-							planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,hosts) VALUES('changed',$1,$2,'unrelated','["lab-b"]')`, h.EnvID, pv.Product)
+							planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,hosts) VALUES('changed',$1,$2,'unrelated',ARRAY['lab-b'])`, h.EnvID, pv.Product)
 						}
 					})
 					if len(codes) != 1 || codes[0] != http.StatusUnprocessableEntity || before != planState(t, h) {

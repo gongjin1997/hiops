@@ -1125,7 +1125,7 @@ func TestDeliveryReinstallScopePostgres(t *testing.T) {
 	h, pv := f.h, f.versions[2]
 	planExec(t, h.DB, `UPDATE delivery_live_inventory SET artifact_digest=$2 WHERE environment_id=$1 AND target_key='lab-a'`, h.EnvID, version.ComputeServiceComponentDigests(pv)["lab"].Combined)
 	planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,hosts)
- VALUES('mixed',$1,$2,'lab','["lab-a","lab-c"]')`, h.EnvID, pv.Product)
+ VALUES('mixed',$1,$2,'lab',ARRAY['lab-a','lab-c'])`, h.EnvID, pv.Product)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
 	var p workflow.Project
 	h.API("POST", base, map[string]any{"name": "指定补丁重装", "product": pv.Product, "scenario": "upgrade", "targetVersionId": pv.ID,

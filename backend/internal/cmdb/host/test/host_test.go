@@ -141,7 +141,7 @@ func TestHostEditPostgres(t *testing.T) {
 	s.refuse(http.MethodPut, "/none", map[string]any{"revision": 1}, http.StatusNotFound, "主机不存在")
 
 	// 写进部署规划的不能改名，接入了 hiops-agent 的名称和 IP 都不能改。
-	if _, err := s.DB.Exec(`INSERT INTO delivery_site_service_bindings(id,environment_id,service_name,hosts) VALUES('b1',$1,'svc','["a1"]')`, s.EnvID); err != nil {
+	if _, err := s.DB.Exec(`INSERT INTO delivery_site_service_bindings(id,environment_id,service_name,hosts) VALUES('b1',$1,'svc',ARRAY['a1'])`, s.EnvID); err != nil {
 		t.Fatal(err)
 	}
 	s.refuse(http.MethodPut, "/"+a.ID, map[string]any{"revision": v.Revision, "hostName": "a2"}, http.StatusUnprocessableEntity, "部署规划")

@@ -4,12 +4,49 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/testkit/sampleproduct"
+
+	"github.com/lib/pq"
 )
+
+func TestSitePlanHostListPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	ctx := t.Context()
+	save := func(hosts ...string) (site.SitePlanView, error) {
+		draft := site.SavePlanRequest{Product: "erp", Bindings: []site.ServiceBinding{{ServiceName: "api", Hosts: hosts, GroupHosts: []string{"from-client"}}}}
+		return h.Server.Sites.SaveSitePlan(ctx, h.EnvID, draft, "u", "u", "user")
+	}
+	hosts := []string{" app-01 ", "app-02", "app-01"}
+	v, err := save(hosts...)
+	want := []string{"app-01", "app-02"}
+	if err != nil || len(v.Bindings) != 1 || v.Bindings[0].Replicas != 2 || !slices.Equal(v.Bindings[0].Hosts, want) || !slices.Equal(v.GeneratedHostParam["API_HOSTS"], want) || hosts[0] != " app-01 " {
+		t.Errorf("persisted hosts, generated hosts, replica count or original input changed unexpectedly: %v", err)
+	}
+	for _, bad := range []string{"  ", "bad\x00name"} {
+		h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", site.SavePlanRequest{
+			Product: "erp", Bindings: []site.ServiceBinding{{ServiceName: "api", Hosts: []string{"new", bad}}},
+		}, http.StatusUnprocessableEntity, nil)
+	}
+	var picked []string
+	if err := h.DB.QueryRowContext(ctx, `SELECT hosts FROM delivery_site_service_bindings
+ WHERE environment_id=$1 AND product='erp' AND 'app-01'=ANY(hosts)`, h.EnvID).Scan(pq.Array(&picked)); err != nil || !slices.Equal(picked, want) {
+		t.Fatalf("stored hosts %q, err=%v", picked, err)
+	}
+	for _, bad := range []string{`ARRAY[NULL::text]`, `ARRAY[['one'],['two']]`} {
+		if _, err := h.DB.ExecContext(ctx, "UPDATE delivery_site_service_bindings SET hosts="+bad+" WHERE environment_id=$1", h.EnvID); err == nil {
+			t.Errorf("accepted %s", bad)
+		}
+	}
+	v, err = save()
+	if err != nil || len(v.Bindings) != 1 || v.Bindings[0].Hosts == nil || len(v.Bindings[0].Hosts) != 0 {
+		t.Fatalf("empty selection: %v", err)
+	}
+}
 
 func TestSitePlanBatchInputPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)

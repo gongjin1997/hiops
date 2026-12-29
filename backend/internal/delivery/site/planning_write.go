@@ -102,9 +102,9 @@ func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, versionID s
 	// regress the timestamp that clients use for optimistic concurrency.
 	return w.execBatch(ctx, tx, `INSERT INTO delivery_site_service_bindings AS t(
  id,environment_id,product,service_name,hosts,dynamic_group_id,replicas,spec,port,work_path,updated_by,updated_at)
- SELECT id,$2,$3,"serviceName",coalesce(hosts,'[]'::jsonb),coalesce("dynamicGroupId",''),
+ SELECT id,$2,$3,"serviceName",coalesce(hosts,'{}'::text[]),coalesce("dynamicGroupId",''),
  replicas,coalesce(spec,'{}'::jsonb),coalesce(port,0),coalesce("workPath",''),$4,clock_timestamp()
- FROM jsonb_to_recordset($1::jsonb) AS b(id text,"serviceName" text,hosts jsonb,
+ FROM jsonb_to_recordset($1::jsonb) AS b(id text,"serviceName" text,hosts text[],
  "dynamicGroupId" text,replicas integer,spec jsonb,port integer,"workPath" text)
  ON CONFLICT(environment_id,product,service_name) DO UPDATE SET
  hosts=EXCLUDED.hosts,dynamic_group_id=EXCLUDED.dynamic_group_id,

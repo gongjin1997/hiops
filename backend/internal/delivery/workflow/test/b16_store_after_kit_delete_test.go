@@ -799,7 +799,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
  AND i.relation='delivery_live_inventory'::regclass AND i.granted)`).Scan(&same); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_site_service_bindings SET hosts='["next-host"]'
+	if _, err := tx.ExecContext(ctx, `UPDATE delivery_site_service_bindings SET hosts=ARRAY['next-host']
  WHERE environment_id=$1 AND product=$2 AND service_name='web'`, h.EnvID, p.Product); err != nil {
 		t.Fatal(err)
 	}

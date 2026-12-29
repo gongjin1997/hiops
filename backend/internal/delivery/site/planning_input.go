@@ -37,6 +37,14 @@ func normalizePlanInputs(envID string, req *SavePlanRequest, fe *httpx.FieldErro
 			bindings[b.ServiceName] = i
 		}
 		version.ValidateResourceSpec(b.Spec, prefix+"spec", fe)
+		for j, host := range b.Hosts {
+			if strings.TrimSpace(host) == "" || strings.ContainsRune(host, 0) {
+				fe.Add(fmt.Sprintf("%shosts[%d]", prefix, j), "主机名不能为空或含有空字符")
+			}
+		}
+		// 分组成员每次按当前条件计算，不能把表单回传的成员保存为静态主机。
+		b.GroupHosts, b.GroupMissing = nil, false
+		b.Hosts = b.TargetHosts()
 		if b.Replicas <= 0 {
 			b.Replicas = max(1, len(b.Hosts))
 		}
