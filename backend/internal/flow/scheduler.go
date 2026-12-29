@@ -50,7 +50,7 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			if err := deps.ExecuteDueSchedule(ctx, task.Env, p.ScheduleID, time.Time{}); err != nil {
 				return err
 			}
-			return task.CompleteDB(ctx, deps.DB)
+			return task.Complete(ctx, deps.DB)
 		},
 	})
 
@@ -77,13 +77,7 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			if err := deps.AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, deps.DB); err != nil {
-				return err
-			}
-			// R-15: a running flow is re-enqueued every second under one dedupe
-			// key; keep only its latest finished row instead of ~86k rows a day.
-			scheduler.PruneOlderDonePolls(ctx, deps.DB, task)
-			return nil
+			return task.CompletePoll(ctx, deps.DB)
 		},
 	})
 	return errors.Join(err1, err2)

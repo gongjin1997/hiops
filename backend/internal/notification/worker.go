@@ -86,7 +86,7 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 		Scan(&d.Project, &d.Purpose, &d.Source, &d.Event, &d.Version, &status, &d.revision, &d.snapshot,
 			&c.ID, &c.Revision, &c.Kind, &c.Enabled, pq.Array(&c.Purposes), &c.urlEnc, &c.signingEnc)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && status != "pending" {
-		return task.CompleteDB(ctx, s.DB)
+		return task.Complete(ctx, s.DB)
 	}
 	if err != nil {
 		return err

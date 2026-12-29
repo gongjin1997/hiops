@@ -39,11 +39,7 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			if err := deps.RunSweep(ctx); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, deps.DB); err != nil {
-				return err
-			}
-			scheduler.PruneOlderDonePolls(ctx, deps.DB, task)
-			return nil
+			return task.CompletePoll(ctx, deps.DB)
 		},
 	})
 }

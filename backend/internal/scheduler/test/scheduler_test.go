@@ -363,7 +363,7 @@ func TestQueryStatusAndCleanupDoneTasks(t *testing.T) {
 	if err != nil || dt == nil {
 		t.Fatalf("claim done task: %+v %v", dt, err)
 	}
-	if err := dt.CompleteDB(ctx, db); err != nil {
+	if err := dt.Complete(ctx, db); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := db.Exec(`UPDATE scheduler_tasks SET finished_at=clock_timestamp()-interval '10 days' WHERE id=$1`, doneID); err != nil {
@@ -416,7 +416,7 @@ func TestSchedulerPanicIsolationAndMaxAttemptsPostgres(t *testing.T) {
 				panic("simulated handler crash on bad payload")
 			}
 			goodAttempts.Add(1)
-			return task.CompleteDB(ctx, db)
+			return task.Complete(ctx, db)
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -629,6 +629,16 @@ func TestDedupedEnqueueStillReportsExisting(t *testing.T) {
 	id, created, err = scheduler.Enqueue(ctx, db, in)
 	if err != nil || created || id != 0 {
 		t.Fatalf("duplicate enqueue: id=%d created=%v err=%v", id, created, err)
+	}
+
+	in.DedupeKey = " "
+	var prev int64
+	for range 2 {
+		id, created, err = scheduler.Enqueue(ctx, db, in)
+		if err != nil || !created || id == 0 || id == prev {
+			t.Fatalf("无去重键的任务应分别插入 id=%d created=%v err=%v", id, created, err)
+		}
+		prev = id
 	}
 }
 

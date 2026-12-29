@@ -35,13 +35,13 @@ func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.
 	}
 	def, err := s.GetCheck(ctx, task.Env, payload.CheckID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return task.CompleteDB(ctx, s.DB)
+		return task.Complete(ctx, s.DB)
 	}
 	if err != nil {
 		return err
 	}
 	if def.ScopeType != ScopePeriodic || def.Status != CheckStatusActive || def.PeriodSeconds <= 0 {
-		return task.CompleteDB(ctx, s.DB)
+		return task.Complete(ctx, s.DB)
 	}
 
 	if def.Executor == ExecutorNode {
@@ -51,7 +51,7 @@ func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.
 		if _, err := s.NodeCheckRunner(ctx, task.Env, "scheduler", def, def.Config.TargetHosts, TriggerPeriodic, "periodic"); err != nil {
 			return err
 		}
-		return task.CompleteDB(ctx, s.DB)
+		return task.Complete(ctx, s.DB)
 	}
 
 	started := s.runner().now()

@@ -156,7 +156,7 @@ func TestNotificationCrashFencePostgres(t *testing.T) {
 	f.exec(`UPDATE scheduler_tasks SET lease_until=now()-interval '1 minute' WHERE id=$1`, task.ID)
 	f.drain(notification.KindWebhook, 1)
 	f.result(id, "unknown")
-	if err = task.CompleteDB(t.Context(), f.s.DB); !errors.Is(err, scheduler.ErrLeaseLost) {
+	if err = task.Complete(t.Context(), f.s.DB); !errors.Is(err, scheduler.ErrLeaseLost) {
 		t.Fatal("late claimant was not fenced")
 	}
 	f.drain(notification.KindWebhook, 0)

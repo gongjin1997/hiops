@@ -38,16 +38,12 @@ func RegisterScheduledTasks(r *scheduler.Runner, db *sql.DB) error {
 		},
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			if task.Env != hostEnv {
-				return task.CompleteDB(ctx, db)
+				return task.Complete(ctx, db)
 			}
 			if _, err := SweepStageDir(ctx, StagingDirectory(), time.Now().Add(-Retention)); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, db); err != nil {
-				return err
-			}
-			scheduler.PruneOlderDonePolls(ctx, db, task)
-			return nil
+			return task.CompletePoll(ctx, db)
 		},
 	})
 }

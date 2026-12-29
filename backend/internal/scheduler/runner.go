@@ -340,7 +340,7 @@ func (r *Runner) claimAndExecute(ctx context.Context, reg Registration, workerID
 		return true, execErr
 	}
 	if execErr == nil {
-		if err := task.CompleteDB(ctx, r.db); err != nil && !errors.Is(err, ErrLeaseLost) {
+		if err := task.Complete(ctx, r.db); err != nil && !errors.Is(err, ErrLeaseLost) {
 			return true, err
 		}
 		return true, nil

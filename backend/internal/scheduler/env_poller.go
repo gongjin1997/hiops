@@ -83,10 +83,9 @@ func RegisterEnvPoller(r *Runner, cfg EnvPollerConfig) error {
 				}
 				more = true
 			}
-			if err := task.CompleteDB(ctx, r.db); err != nil {
+			if err := task.CompletePoll(ctx, r.db); err != nil {
 				return err
 			}
-			PruneOlderDonePolls(ctx, r.db, task)
 			if more {
 				if _, _, err := Enqueue(ctx, r.db, EnqueueInput{
 					Kind:      cfg.Name,
@@ -119,6 +118,15 @@ func EnqueueReady(ctx context.Context, db *sql.DB, kind, query string) error {
  )
  SELECT pg_notify('`+NotifyChannel+`',$1::text) FROM ins LIMIT 1`, kind)
 	return err
+}
+
+// CompletePoll 完成周期任务后再清理同一对象的历史成功记录。
+func (t *Task) CompletePoll(ctx context.Context, db *sql.DB) error {
+	if err := t.Complete(ctx, db); err != nil {
+		return err
+	}
+	PruneOlderDonePolls(ctx, db, t)
+	return nil
 }
 
 // PruneOlderDonePolls 只删旧结果。较早一轮的清理迟到时，更新的完成记录必须保留。

@@ -172,29 +172,16 @@ func Enqueue(ctx context.Context, db QueryRowExecer, in EnqueueInput) (int64, bo
 	}
 
 	var id int64
-	if dedupeArg != nil {
-		err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
- (kind, environment_id, dedupe_key, payload, state, run_after)
-VALUES ($1, $2, $3, $4::jsonb, 'queued', clock_timestamp())
-ON CONFLICT (kind, environment_id, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued', 'running', 'reconcile')
-DO NOTHING
-RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload)).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return 0, false, nil
-		}
-		if err != nil {
-			return 0, false, err
-		}
-		return id, true, nil
-	}
+	// 空去重键写成 NULL，不命中活跃任务唯一索引。
 	err = db.QueryRowContext(ctx, `WITH ins AS (INSERT INTO scheduler_tasks
- (kind, environment_id, payload, state, run_after)
-VALUES ($1, $2, $3::jsonb, 'queued', clock_timestamp())
-RETURNING id`+notifyInserted, kind, env, string(payload)).Scan(&id)
-	if err != nil {
-		return 0, false, err
+ (kind, environment_id, dedupe_key, payload, state, run_after)
+ VALUES ($1,$2,$3,$4::jsonb,'queued',clock_timestamp())
+ ON CONFLICT (kind, environment_id, dedupe_key) WHERE dedupe_key IS NOT NULL AND state IN ('queued','running','reconcile')
+ DO NOTHING RETURNING id`+notifyInserted, kind, env, dedupeArg, string(payload)).Scan(&id)
+	if dedupeArg != nil && errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
 	}
-	return id, true, nil
+	return id, err == nil, err
 }
 
 // Claim atomically leases the next due task of kind for owner while enforcing
@@ -219,10 +206,12 @@ func Claim(ctx context.Context, db *sql.DB, kind Kind, owner string) (*Task, err
 		k.Name); err != nil {
 		return nil, err
 	}
-	// Mark any per-object tasks that already exhausted max attempts (e.g. crashed
-	// on their final attempt) as permanently failed so they never re-claim and
-	// show up accurately in /api/v1/system/scheduler/status (问题 20 & 27).
-	res, err := tx.ExecContext(ctx, `UPDATE scheduler_tasks
+	var failedExhausted int64
+	if k.MaxAttempts > 0 {
+		// Mark any per-object tasks that already exhausted max attempts (e.g. crashed
+		// on their final attempt) as permanently failed so they never re-claim and
+		// show up accurately in /api/v1/system/scheduler/status (问题 20 & 27).
+		res, err := tx.ExecContext(ctx, `UPDATE scheduler_tasks
 SET state='failed',
     lease_owner=NULL,
     lease_until=NULL,
@@ -230,13 +219,14 @@ SET state='failed',
     last_error=CASE WHEN last_error='' THEN '达到最大重试次数（需人工处理）' ELSE last_error END,
     updated_at=clock_timestamp()
 WHERE kind=$1
-  AND $2::int > 0 AND attempts >= $2
+  AND attempts >= $2
   AND (state='queued' OR (state='running' AND lease_until < clock_timestamp()))`,
-		k.Name, k.MaxAttempts)
-	if err != nil {
-		return nil, err
+			k.Name, k.MaxAttempts)
+		if err != nil {
+			return nil, err
+		}
+		failedExhausted, _ = res.RowsAffected()
 	}
-	failedExhausted, _ := res.RowsAffected()
 	t := &Task{Kind: k.Name, kind: k}
 	var dedupe sql.NullString
 	err = tx.QueryRowContext(ctx, `UPDATE scheduler_tasks t
@@ -303,44 +293,31 @@ func (t *Task) Renew(ctx context.Context, db *sql.DB) error {
 	return t.fenced(ctx, db, `lease_until=clock_timestamp() + ($3::bigint * interval '1 millisecond')`, millis(t.kind.Lease))
 }
 
-// Complete marks the task done inside tx, the transaction committing business
-// results. On ErrLeaseLost the caller must roll tx back.
-func (t *Task) Complete(ctx context.Context, tx *sql.Tx) error {
-	if err := t.fenced(ctx, tx, `state='done', lease_owner=NULL, lease_until=NULL, finished_at=clock_timestamp()`); err != nil {
+// settle 只在本次租约的写入成功后停止续租。
+func (t *Task) settle(ctx context.Context, db Execer, set string, args ...any) error {
+	if err := t.fenced(ctx, db, set, args...); err != nil {
 		return err
 	}
 	t.settled = true
 	return nil
 }
 
-// CompleteDB marks the task done directly on db when no other tables participate.
-func (t *Task) CompleteDB(ctx context.Context, db *sql.DB) error {
-	if err := t.fenced(ctx, db, `state='done', lease_owner=NULL, lease_until=NULL, finished_at=clock_timestamp()`); err != nil {
-		return err
-	}
-	t.settled = true
-	return nil
+// Complete 与业务结果一起提交时传事务，租约失效时调用方回滚。
+func (t *Task) Complete(ctx context.Context, db Execer) error {
+	return t.settle(ctx, db, `state='done', lease_owner=NULL, lease_until=NULL, finished_at=clock_timestamp()`)
 }
 
 // Fail marks the task permanently failed with cause.
 func (t *Task) Fail(ctx context.Context, db Execer, cause error) error {
 	msg := taskError(cause)
-	if err := t.fenced(ctx, db, `state='failed', lease_owner=NULL, lease_until=NULL, last_error=$3, finished_at=clock_timestamp()`, msg); err != nil {
-		return err
-	}
-	t.settled = true
-	return nil
+	return t.settle(ctx, db, `state='failed', lease_owner=NULL, lease_until=NULL, last_error=$3, finished_at=clock_timestamp()`, msg)
 }
 
 // Retry returns the task to the queue after delay while preserving any external_ref.
 func (t *Task) Retry(ctx context.Context, db Execer, after time.Duration, cause error) error {
 	msg := taskError(cause)
-	if err := t.fenced(ctx, db, `state='queued', lease_owner=NULL, lease_until=NULL,
- run_after=clock_timestamp() + ($3::bigint * interval '1 millisecond'), last_error=$4`, millis(after), msg); err != nil {
-		return err
-	}
-	t.settled = true
-	return nil
+	return t.settle(ctx, db, `state='queued', lease_owner=NULL, lease_until=NULL,
+ run_after=clock_timestamp() + ($3::bigint * interval '1 millisecond'), last_error=$4`, millis(after), msg)
 }
 
 // RetryClearExternal returns the task to the queue after delay and clears
@@ -348,12 +325,11 @@ func (t *Task) Retry(ctx context.Context, db Execer, after time.Duration, cause 
 // response confirming the previous attempt did not succeed, so retrying is safe.
 func (t *Task) RetryClearExternal(ctx context.Context, db Execer, after time.Duration, cause error) error {
 	msg := taskError(cause)
-	if err := t.fenced(ctx, db, `state='queued', lease_owner=NULL, lease_until=NULL,
+	if err := t.settle(ctx, db, `state='queued', lease_owner=NULL, lease_until=NULL,
  external_ref=NULL, run_after=clock_timestamp() + ($3::bigint * interval '1 millisecond'), last_error=$4`, millis(after), msg); err != nil {
 		return err
 	}
 	t.ExternalRef = ""
-	t.settled = true
 	return nil
 }
 
@@ -380,11 +356,7 @@ func (t *Task) Reconcile(ctx context.Context, db Execer, reason string) error {
 	if reason == "" {
 		reason = "外部请求结果待核对，未重复发送"
 	}
-	if err := t.fenced(ctx, db, `state='reconcile', lease_owner=NULL, lease_until=NULL, last_error=$3`, reason); err != nil {
-		return err
-	}
-	t.settled = true
-	return nil
+	return t.settle(ctx, db, `state='reconcile', lease_owner=NULL, lease_until=NULL, last_error=$3`, reason)
 }
 
 // Work executes handle while renewing t's lease every third of its duration.
