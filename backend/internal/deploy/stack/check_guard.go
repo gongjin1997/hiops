@@ -20,12 +20,12 @@ import (
 	"hiops/internal/store"
 )
 
-func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error {
+func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, mode OpsRead) error {
 	if s.Actor == "" || s.Env == "" {
 		return ErrCheckDenied
 	}
 	grants := []string{perm.PermDeployStackRead}
-	if write {
+	if mode.locks() {
 		var name, class string
 		err := tx.QueryRowContext(ctx, `SELECT e.name,e.environment_class FROM env_environments e JOIN env_storages b
             ON b.environment_id=e.id AND b.namespace=current_schema()
@@ -63,6 +63,8 @@ func (s CheckScope) Authorize(ctx context.Context, tx *sql.Tx, write bool) error
 			}
 		}
 		grants = append(grants, perm.PermDeployStackOpsExec)
+	} else if mode == CommandReceipt {
+		grants = append(grants, perm.PermOpsRecordRead)
 	}
 	for _, p := range grants {
 		d, err := iam.Evaluate(ctx, tx, iam.AuthzRequest{SubjectID: s.Actor, EnvID: s.Env, ScopeType: perm.ScopeEnvironment, Permission: p})
@@ -176,7 +178,7 @@ func (b *OpsBinding) validateDispatch(ctx context.Context, tx *sql.Tx, project, 
 	if err != nil {
 		return err
 	}
-	if err = b.Authorize(ctx, tx, true); err != nil {
+	if err = b.Authorize(ctx, tx, runChecks); err != nil {
 		return err
 	}
 	if !b.current(cur) || time.Now().After(b.State.Deadline) {

@@ -245,24 +245,29 @@ t.id,t.job,t.node_id,t.node_name,t.address,t.credential_hash
 AND (SELECT count(DISTINCT node_name) FROM ops_job_targets WHERE job=j.id)=$6
  ORDER BY t.node_name COLLATE "C", t.id`
 
-func (s *Service) readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, job string) (StackCommandJob, string, string, error) {
-	if b.CommandBinding == "" || len(b.Members) == 0 || cmd.ScriptStatus != "approved" || strings.TrimSpace(cmd.ExecUser) == "" {
-		return StackCommandJob{}, "", "", sql.ErrNoRows
+func (s *Service) readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, name, job string) (StackCommandJob, error) {
+	cmd := stackCommand(b, name)
+	if cmd == nil || b.CommandBinding == "" || len(b.Members) == 0 || cmd.ScriptStatus != "approved" || strings.TrimSpace(cmd.ExecUser) == "" {
+		return StackCommandJob{}, sql.ErrNoRows
 	}
 	var paramRulesRaw []byte
 	err := tx.QueryRowContext(ctx, `SELECT param_rules FROM ops_scripts WHERE id=$1 AND script_status='approved'`, cmd.ScriptID).Scan(&paramRulesRaw)
 	if err != nil {
-		return StackCommandJob{}, "", "", err
+		return StackCommandJob{}, err
 	}
 	sharedParams, err := s.ReadStackSharedParams(ctx, tx, b.ID, b.Config.TemplateID, b.Config.TemplateVersion, b.Revision)
 	if err != nil {
-		return StackCommandJob{}, "", "", err
+		return StackCommandJob{}, err
 	}
 	resolvedParams, errMsg := resolveCommandParams(b.ID, cmd.ParamMappings, sharedParams, paramRulesRaw)
 	if errMsg != "" {
-		return StackCommandJob{}, "", "", sql.ErrNoRows
+		return StackCommandJob{}, sql.ErrNoRows
 	}
-	return readResolvedCommandJob(ctx, tx, b, cmd, resolvedParams, job)
+	view, fp, expected, err := readResolvedCommandJob(ctx, tx, b, *cmd, resolvedParams, job)
+	if err == nil && fp != expected {
+		return StackCommandJob{}, sql.ErrNoRows
+	}
+	return view, err
 }
 
 func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding, cmd deploy.StackOpsCommand, resolvedParams map[string]string, job string) (StackCommandJob, string, string, error) {
@@ -277,59 +282,46 @@ func readResolvedCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBinding
 	if b.CommandBinding == "" || len(b.Members) == 0 || cmd.ScriptStatus != "approved" || strings.TrimSpace(cmd.ExecUser) == "" {
 		return view, "", "", sql.ErrNoRows
 	}
-	rows, err := tx.QueryContext(ctx, commandJobSQL, job, b.Env, "堆栈运维:"+cmd.CommandName, cmd.ScriptID, strings.TrimSpace(cmd.ExecUser), len(b.Members))
+	targetProofs := make([][]string, len(b.Members))
+	targets := make([]StackCommandJobTarget, len(b.Members))
+	var fp string
+	var latestFinish time.Time
+	allHaveFinish := true
+	i := 0
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		if i >= len(b.Members) {
+			return sql.ErrNoRows
+		}
+		m := b.Members[i]
+		var jobFP, targetID, nodeID, nodeName, address, status, proof string
+		var finished sql.NullTime
+		var receipt sql.RawBytes
+		var expired bool
+		if err := rows.Scan(&jobFP, &targetID, &nodeID, &nodeName, &address, &status, &finished, &receipt, &expired, &proof); err != nil {
+			return err
+		}
+		if i == 0 {
+			fp = jobFP
+		}
+		if jobFP != fp || targetID == "" || nodeID != m.NodeID || nodeName != m.HostName || address != m.Address {
+			return sql.ErrNoRows
+		}
+		targetProofs[i] = []string{m.MemberID, targetID, nodeName, "agent", proof}
+		st, fin, code, diag := ProjectCommandReceipt(status, receipt, finished, expired)
+		targets[i] = StackCommandJobTarget{MemberID: m.MemberID, TargetID: targetID, HostName: nodeName, Status: st, FinishedAt: fin, ExitCode: code, Diagnostic: diag}
+		if fin == "" {
+			allHaveFinish = false
+		} else if finished.Time.After(latestFinish) {
+			latestFinish = finished.Time
+		}
+		i++
+		return nil
+	}, commandJobSQL, job, b.Env, "堆栈运维:"+cmd.CommandName, cmd.ScriptID, strings.TrimSpace(cmd.ExecUser), len(b.Members))
 	if err != nil {
 		return view, "", "", err
 	}
-	defer rows.Close()
-
-	type rowData struct {
-		fp, targetID, nodeID, nodeName, address, status, proof string
-		finished                                               sql.NullTime
-		receipt                                                []byte
-		expired                                                bool
-	}
-	found := make([]rowData, 0, len(b.Members))
-	for rows.Next() {
-		var r rowData
-		if err := rows.Scan(&r.fp, &r.targetID, &r.nodeID, &r.nodeName, &r.address, &r.status, &r.finished, &r.receipt, &r.expired, &r.proof); err != nil {
-			return view, "", "", err
-		}
-		found = append(found, r)
-	}
-	if err := rows.Err(); err != nil {
-		return view, "", "", err
-	}
-	if len(found) != len(b.Members) {
+	if i != len(b.Members) {
 		return view, "", "", sql.ErrNoRows
-	}
-
-	fp := found[0].fp
-	targetProofs := make([][]string, len(found))
-	targets := make([]StackCommandJobTarget, len(found))
-	var latestFinish time.Time
-	allHaveFinish := true
-	for i, m := range b.Members {
-		r := found[i]
-		if r.fp != fp || r.targetID == "" || r.nodeID != m.NodeID || r.nodeName != m.HostName || r.address != m.Address {
-			return view, "", "", sql.ErrNoRows
-		}
-		targetProofs[i] = []string{m.MemberID, r.targetID, r.nodeName, "agent", r.proof}
-		st, fin, code, diag := ProjectCommandReceipt(r.status, r.receipt, r.finished, r.expired)
-		targets[i] = StackCommandJobTarget{
-			MemberID:   m.MemberID,
-			TargetID:   r.targetID,
-			HostName:   r.nodeName,
-			Status:     st,
-			FinishedAt: fin,
-			ExitCode:   code,
-			Diagnostic: diag,
-		}
-		if fin == "" {
-			allHaveFinish = false
-		} else if t, err := time.Parse(time.RFC3339Nano, fin); err == nil && t.After(latestFinish) {
-			latestFinish = t
-		}
 	}
 
 	stamp, err := json.Marshal([]any{
