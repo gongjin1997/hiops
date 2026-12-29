@@ -92,11 +92,10 @@ func CanUpgrade(ctx context.Context, tx *sql.Tx, env, id string) (bool, error) {
 	return allowed, err
 }
 
-// ProjectVersion is the part of the imported version needed to bind a
-// project or seal a report. It excludes scripts, defaults and file paths.
+// ProjectVersion contains only the values used when binding a new project.
 type ProjectVersion struct {
-	Product, Version, ManifestSHA256 string
-	Disabled                         bool
+	Product, Version string
+	Disabled         bool
 }
 
 // LockProjectVersion shares the picker scope and keeps it stable through
@@ -106,9 +105,9 @@ func LockProjectVersion(ctx context.Context, tx *sql.Tx, id string) (ProjectVers
 		return ProjectVersion{}, sql.ErrNoRows
 	}
 	var v ProjectVersion
-	err := tx.QueryRowContext(ctx, `SELECT product, version, manifest_sha256, disabled_at IS NOT NULL
+	err := tx.QueryRowContext(ctx, `SELECT product, version, disabled_at IS NOT NULL
  FROM delivery_product_versions WHERE id=$1 AND `+readyVersion+` FOR SHARE`, id).Scan(
-		&v.Product, &v.Version, &v.ManifestSHA256, &v.Disabled)
+		&v.Product, &v.Version, &v.Disabled)
 	return v, err
 }
 
