@@ -18,6 +18,8 @@ import (
 
 type API struct{ envapi.API }
 
+var resource = envapi.NamedResource{Table: "config_master_data", Action: "cmdb.master_data", Missing: missing}
+
 const missing = "基础数据不存在"
 
 // MasterDataItem 是一个节点和它被谁用着。
@@ -57,7 +59,7 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodPost, base, perm.PermConfigMasterdataWrite, "新建基础数据", a.save, MasterDataCreateRequest{}, MasterDataItem{})
 	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermConfigMasterdataWrite, "修改基础数据", a.save, MasterDataInput{}, MasterDataItem{})
 	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermConfigMasterdataWrite, "删除基础数据",
-		a.DeleteNamed(missing, "cmdb.master_data.delete", `DELETE FROM config_master_data WHERE id=$1 RETURNING name`, checkDelete), nil, nil)
+		a.DeleteNamed(resource, checkDelete), nil, nil)
 }
 
 // used 数出每个节点被多少台主机、多少条区域规则和多少个动态分组用着。
@@ -115,58 +117,42 @@ func taken(err error) error {
 }
 
 func (a API) save(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
 	var in MasterDataCreateRequest
-	var body any = &in.MasterDataInput
-	item := MasterDataItem{ID: r.PathValue("id")}
-	action, status := "cmdb.master_data.update", http.StatusOK
-	create := r.Method == http.MethodPost
-	if create {
-		body, item.ID = &in, store.UID()
-		action, status = "cmdb.master_data.create", http.StatusCreated
+	var body any = &in
+	if r.Method == http.MethodPut {
+		body = &in.MasterDataInput
 	}
-	if !httpx.DecodeLimit(w, r, body, envapi.MaxBodyBytes) {
-		return
-	}
-	ctx := r.Context()
-	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
+	var item MasterDataItem
+	a.SaveNamed(w, r, resource, body, &item, func(ctx context.Context, tx *sql.Tx, scope envapi.RecordEdit) error {
 		if err := in.check(); err != nil {
 			return err
 		}
 		var result sql.Result
 		var err error
-		if create {
+		if scope.Creating {
 			parent := strings.TrimSpace(in.ParentID)
 			level, levelErr := levelUnder(ctx, tx, parent)
 			if levelErr != nil {
 				return levelErr
 			}
 			result, err = tx.ExecContext(ctx, `INSERT INTO config_master_data(id,parent_id,level,name,code,description,updated_by)
- VALUES($1,nullif($2,''),$3,$4,$5,$6,$7)`, item.ID, parent, level, in.Name, in.Code, in.Description, scope.Actor.ID)
+ VALUES($1,nullif($2,''),$3,$4,$5,$6,$7)`, scope.ID, parent, level, in.Name, in.Code, in.Description, scope.Actor.ID)
 		} else {
 			result, err = tx.ExecContext(ctx, `UPDATE config_master_data SET name=$2,code=$3,description=$4,updated_by=$5,updated_at=now() WHERE id=$1`,
-				item.ID, in.Name, in.Code, in.Description, scope.Actor.ID)
+				scope.ID, in.Name, in.Code, in.Description, scope.Actor.ID)
 		}
 		if err != nil {
 			return taken(err)
 		}
 		// 更新不存在的记录仍返回 404。能读回旧值不能证明本次写入成功。
-		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, item.ID)); err != nil {
-			if create && errors.Is(err, sql.ErrNoRows) {
-				return errors.New("未能写入基础数据")
-			}
+		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, scope.ID)); err != nil {
 			return err
 		}
 		if err := store.RequireOne(result, nil); err != nil {
 			return err
 		}
-		return scope.Audit(ctx, tx, action, item.ID, map[string]any{"name": item.Name, "level": item.Level})
-	}) {
-		httpx.WriteJSON(w, status, item)
-	}
+		return scope.Audit(ctx, tx, scope.Action, scope.ID, map[string]any{"name": item.Name, "level": item.Level})
+	})
 }
 
 // levelUnder 是挂在 parent 下面的节点属于哪一级。上级加锁，写完之前不会被删。

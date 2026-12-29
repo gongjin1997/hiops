@@ -331,28 +331,11 @@ func (a API) previewGroup(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a API) createGroup(w http.ResponseWriter, r *http.Request) {
-	a.saveGroup(w, r, http.StatusCreated, store.UID(), `INSERT INTO cmdb_dynamic_groups(id,name,conditions,description,updated_by)
- VALUES($1,$2,$3,$4,$5) RETURNING `+groupColumns, "cmdb.dynamic_group.create")
-}
-
-func (a API) updateGroup(w http.ResponseWriter, r *http.Request) {
-	a.saveGroup(w, r, http.StatusOK, r.PathValue("id"), `UPDATE cmdb_dynamic_groups SET name=$2,conditions=$3,description=$4,
- updated_by=$5,updated_at=now() WHERE id=$1 RETURNING `+groupColumns, "cmdb.dynamic_group.update")
-}
-
-func (a API) saveGroup(w http.ResponseWriter, r *http.Request, status int, id, statement, action string) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
+func (a API) saveGroup(w http.ResponseWriter, r *http.Request) {
 	var in CMDBDynamicGroupInput
-	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
-		return
-	}
-	ctx, saved := r.Context(), make([]CMDBDynamicGroup, 1)
+	var saved [1]CMDBDynamicGroup
 	group := &saved[0]
-	if scope.Write(w, r, groupMissing, func(tx *sql.Tx) error {
+	a.SaveNamed(w, r, groupResource, &in, group, func(ctx context.Context, tx *sql.Tx, scope envapi.RecordEdit) error {
 		var fields httpx.FieldErrors
 		in.Name = fields.Name("name", "分组名称", in.Name, 128)
 		in.Description = fields.Note("description", "说明", in.Description, 500)
@@ -363,16 +346,20 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request, status int, id, s
 		if err != nil {
 			return err
 		}
-		if err = group.scan(tx.QueryRowContext(ctx, statement, id, in.Name, conditions, in.Description, scope.Actor.ID)); err != nil {
+		statement := `UPDATE cmdb_dynamic_groups SET name=$2,conditions=$3,description=$4,
+ updated_by=$5,updated_at=now() WHERE id=$1 RETURNING ` + groupColumns
+		if scope.Creating {
+			statement = `INSERT INTO cmdb_dynamic_groups(id,name,conditions,description,updated_by)
+ VALUES($1,$2,$3,$4,$5) RETURNING ` + groupColumns
+		}
+		if err = group.scan(tx.QueryRowContext(ctx, statement, scope.ID, in.Name, conditions, in.Description, scope.Actor.ID)); err != nil {
 			return err
 		}
-		if err = summarizeGroups(ctx, tx, scope.Env, saved, nil); err != nil {
+		if err = summarizeGroups(ctx, tx, scope.Env, saved[:], nil); err != nil {
 			return err
 		}
-		return scope.Audit(ctx, tx, action, id, map[string]any{"name": group.Name})
-	}) {
-		httpx.WriteJSON(w, status, group)
-	}
+		return scope.Audit(ctx, tx, scope.Action, scope.ID, map[string]any{"name": group.Name})
+	})
 }
 
 func checkGroupDelete(ctx context.Context, tx *sql.Tx, env, id string, _ map[string]any) error {

@@ -8,12 +8,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"hiops/internal/iam/perm"
 	"net/http"
 	"strings"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
+	"hiops/internal/store"
 )
 
 // MaxBodyBytes 是一条业务记录请求体的上限。
@@ -123,18 +126,66 @@ func (s Scope) commit(ctx context.Context, change func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// NamedResource 用于以 id、name 标识的环境资源。表名只取注册时指定的业务表。
+type NamedResource struct {
+	Table   string
+	Action  string
+	Missing string
+}
+
+// RecordEdit 是一次新增或整条修改。各资源自行检查业务约束和关联，再在同一事务里记审计。
+type RecordEdit struct {
+	Scope
+	ID       string
+	Creating bool
+	Action   string
+}
+
+// 已有目标但没写入，不能当作目标不存在。只有写入未返回记录时才补查。
+func (n NamedResource) writeError(ctx context.Context, tx *sql.Tx, id string, creating bool, err error) error {
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if !creating {
+		var found int
+		if err := tx.QueryRowContext(ctx, `SELECT 1 FROM `+pq.QuoteIdentifier(n.Table)+` WHERE id=$1`, id).Scan(&found); err != nil {
+			return err
+		}
+	}
+	return store.ErrWriteCount
+}
+
+// SaveNamed 读入当前方法的请求类型，提交成功后才返回写入结果。
+func (a API) SaveNamed(w http.ResponseWriter, r *http.Request, n NamedResource, in, out any, save func(context.Context, *sql.Tx, RecordEdit) error) {
+	scope, ok := a.Edit(w, r)
+	if !ok || !httpx.DecodeLimit(w, r, in, MaxBodyBytes) {
+		return
+	}
+	ctx, status := r.Context(), http.StatusOK
+	e := RecordEdit{Scope: scope, ID: r.PathValue("id"), Action: n.Action + ".update", Creating: r.Method == http.MethodPost}
+	if e.Creating {
+		e.ID, e.Action, status = store.UID(), n.Action+".create", http.StatusCreated
+	}
+	if scope.Write(w, r, n.Missing, func(tx *sql.Tx) error {
+		return n.writeError(ctx, tx, e.ID, e.Creating, save(ctx, tx, e))
+	}) {
+		httpx.WriteJSON(w, status, out)
+	}
+}
+
 // DeleteCheck 先锁定记录，再检查引用。需要保留的额外审计字段写入 detail。
 type DeleteCheck func(ctx context.Context, tx *sql.Tx, env, id string, detail map[string]any) error
 
-// DeleteNamed 处理按编号删除的环境资源。query 用 $1 指定编号，用 RETURNING name 确认实际删除的记录。
-func (a API) DeleteNamed(missing, action, query string, check DeleteCheck) http.HandlerFunc {
+// DeleteNamed 处理按编号删除的环境资源，按实际删除的记录写审计。
+func (a API) DeleteNamed(n NamedResource, check DeleteCheck) http.HandlerFunc {
+	query := `DELETE FROM ` + pq.QuoteIdentifier(n.Table) + ` WHERE id=$1 RETURNING name`
 	return func(w http.ResponseWriter, r *http.Request) {
 		scope, ok := a.Edit(w, r)
 		if !ok {
 			return
 		}
 		ctx, id := r.Context(), r.PathValue("id")
-		if scope.Write(w, r, missing, func(tx *sql.Tx) error {
+		if scope.Write(w, r, n.Missing, func(tx *sql.Tx) error {
 			detail := map[string]any{}
 			if check != nil {
 				if err := check(ctx, tx, scope.Env, id, detail); err != nil {
@@ -143,13 +194,10 @@ func (a API) DeleteNamed(missing, action, query string, check DeleteCheck) http.
 			}
 			var name string
 			if err := tx.QueryRowContext(ctx, query, id).Scan(&name); err != nil {
-				if check != nil && errors.Is(err, sql.ErrNoRows) {
-					return errors.New("已锁定的记录未能删除")
-				}
-				return err
+				return n.writeError(ctx, tx, id, false, err)
 			}
 			detail["name"] = name
-			return scope.Audit(ctx, tx, action, id, detail)
+			return scope.Audit(ctx, tx, n.Action+".delete", id, detail)
 		}) {
 			httpx.WriteJSON(w, http.StatusOK, map[string]string{"deleted": id})
 		}

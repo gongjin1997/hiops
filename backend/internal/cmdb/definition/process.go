@@ -216,34 +216,18 @@ func writeProcesses(ctx context.Context, tx *sql.Tx, scope envapi.Scope, changes
 	return audit.RecordEnvBatch(ctx, tx, events)
 }
 
-func (a API) createProcess(w http.ResponseWriter, r *http.Request) {
-	a.saveProcess(w, r, http.StatusCreated, store.UID())
-}
-
-func (a API) updateProcess(w http.ResponseWriter, r *http.Request) {
-	a.saveProcess(w, r, http.StatusOK, r.PathValue("id"))
-}
-
-func (a API) saveProcess(w http.ResponseWriter, r *http.Request, status int, id string) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
+func (a API) saveProcess(w http.ResponseWriter, r *http.Request) {
 	var in CMDBProcessInput
-	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
-		return
-	}
 	var saved CMDBProcess
-	if scope.Write(w, r, processMissing, func(tx *sql.Tx) error {
+	a.SaveNamed(w, r, processResource, &in, &saved, func(ctx context.Context, tx *sql.Tx, scope envapi.RecordEdit) error {
 		var fields httpx.FieldErrors
 		if in.check(&fields); fields.Any() {
 			return &fields
 		}
-		ctx := r.Context()
-		if err := writeProcesses(ctx, tx, scope, []processWrite{{CMDBProcessInput: in, ID: id, Creating: status == http.StatusCreated}}); err != nil {
+		if err := writeProcesses(ctx, tx, scope.Scope, []processWrite{{CMDBProcessInput: in, ID: scope.ID, Creating: scope.Creating}}); err != nil {
 			return err
 		}
-		page, err := (processQuery{ids: []string{id}}).read(ctx, tx, scope.Env)
+		page, err := (processQuery{ids: []string{scope.ID}}).read(ctx, tx, scope.Env)
 		if err != nil {
 			return err
 		}
@@ -252,9 +236,7 @@ func (a API) saveProcess(w http.ResponseWriter, r *http.Request, status int, id 
 		}
 		saved = page.Items[0]
 		return nil
-	}) {
-		httpx.WriteJSON(w, status, saved)
-	}
+	})
 }
 
 func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {

@@ -21,6 +21,8 @@ import (
 // API 提供业务拓扑接口。
 type API struct{ envapi.API }
 
+var resource = envapi.NamedResource{Table: "cmdb_topology_nodes", Action: "cmdb.topology_node", Missing: missing}
+
 const missing = "业务节点不存在"
 
 // CMDBTopologyNode 是一个业务节点。
@@ -59,10 +61,10 @@ func (a API) Register(m *http.ServeMux) {
 	const base = "/cmdb/topology"
 	read, write := perm.PermCMDBAssetRead, perm.PermCMDBAssetWrite
 	a.Handle(m, http.MethodGet, base, read, "查询业务拓扑的全部节点", a.list, nil, CMDBTopologyNodeList{})
-	a.Handle(m, http.MethodPost, base, write, "新建业务节点", a.create, CMDBTopologyNodeInput{}, CMDBTopologyNode{})
-	a.Handle(m, http.MethodPut, base+"/{id}", write, "修改业务节点的名称、上级、层级和说明", a.update, CMDBTopologyNodeUpdate{}, CMDBTopologyNode{})
+	a.Handle(m, http.MethodPost, base, write, "新建业务节点", a.save, CMDBTopologyNodeInput{}, CMDBTopologyNode{})
+	a.Handle(m, http.MethodPut, base+"/{id}", write, "修改业务节点的名称、上级、层级和说明", a.save, CMDBTopologyNodeUpdate{}, CMDBTopologyNode{})
 	a.Handle(m, http.MethodDelete, base+"/{id}", write, "删除业务节点（还有下级、主机、区域规则或动态分组用着时不能删）",
-		a.DeleteNamed(missing, "cmdb.topology_node.delete", `DELETE FROM cmdb_topology_nodes WHERE id=$1 RETURNING name`, checkDelete), nil, nil)
+		a.DeleteNamed(resource, checkDelete), nil, nil)
 }
 
 const columns = `id,coalesce(parent_id,''),level,name,description,updated_by,updated_at`
@@ -85,40 +87,23 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, CMDBTopologyNodeList{Items: items})
 }
 
-func (a API) create(w http.ResponseWriter, r *http.Request) {
-	a.save(w, r, http.StatusCreated, store.UID(), `INSERT INTO cmdb_topology_nodes(id,parent_id,level,name,description,updated_by)
- VALUES($1,nullif($2,''),$3,$4,$5,$6) RETURNING `+columns, "cmdb.topology_node.create")
-}
-
-func (a API) update(w http.ResponseWriter, r *http.Request) {
-	a.save(w, r, http.StatusOK, r.PathValue("id"), `UPDATE cmdb_topology_nodes SET parent_id=nullif($2,''),level=$3,name=$4,description=$5,
- updated_by=$6,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1 RETURNING `+columns, "cmdb.topology_node.update")
-}
-
-func (a API) save(w http.ResponseWriter, r *http.Request, status int, id, statement, action string) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
+func (a API) save(w http.ResponseWriter, r *http.Request) {
 	var in CMDBTopologyNodeUpdate
 	var body any = &in
-	if status == http.StatusCreated {
+	if r.Method == http.MethodPost {
 		body = &in.CMDBTopologyNodeInput
 	}
-	if !httpx.DecodeLimit(w, r, body, envapi.MaxBodyBytes) {
-		return
-	}
-	ctx, node := r.Context(), CMDBTopologyNode{}
-	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
+	var node CMDBTopologyNode
+	a.SaveNamed(w, r, resource, body, &node, func(ctx context.Context, tx *sql.Tx, scope envapi.RecordEdit) error {
 		if err := in.check(); err != nil {
 			return err
 		}
-		if err := in.checkParent(ctx, tx, id); err != nil {
+		if err := in.checkParent(ctx, tx, scope.ID); err != nil {
 			return err
 		}
-		if status == http.StatusOK {
+		if !scope.Creating {
 			var current time.Time
-			if err := tx.QueryRowContext(ctx, `SELECT updated_at FROM cmdb_topology_nodes WHERE id=$1 FOR UPDATE`, id).Scan(&current); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT updated_at FROM cmdb_topology_nodes WHERE id=$1 FOR UPDATE`, scope.ID).Scan(&current); err != nil {
 				return err
 			}
 			if in.ExpectedUpdatedAt.IsZero() {
@@ -128,7 +113,13 @@ func (a API) save(w http.ResponseWriter, r *http.Request, status int, id, statem
 				return httpx.ReleaseConflict("业务节点已被修改，请刷新后重新编辑")
 			}
 		}
-		err := node.scan(tx.QueryRowContext(ctx, statement, id, in.ParentID, in.Level, in.Name, in.Description, scope.Actor.ID))
+		statement := `UPDATE cmdb_topology_nodes SET parent_id=nullif($2,''),level=$3,name=$4,description=$5,
+ updated_by=$6,updated_at=greatest(clock_timestamp(),updated_at+interval '1 microsecond') WHERE id=$1 RETURNING ` + columns
+		if scope.Creating {
+			statement = `INSERT INTO cmdb_topology_nodes(id,parent_id,level,name,description,updated_by)
+ VALUES($1,nullif($2,''),$3,$4,$5,$6) RETURNING ` + columns
+		}
+		err := node.scan(tx.QueryRowContext(ctx, statement, scope.ID, in.ParentID, in.Level, in.Name, in.Description, scope.Actor.ID))
 		var p *pq.Error
 		if errors.As(err, &p) && p.Constraint == "cmdb_topology_nodes_name" {
 			return httpx.OneField("name", "同一个上级下已有这个名称")
@@ -136,10 +127,8 @@ func (a API) save(w http.ResponseWriter, r *http.Request, status int, id, statem
 		if err != nil {
 			return err
 		}
-		return scope.Audit(ctx, tx, action, id, map[string]any{"name": node.Name})
-	}) {
-		httpx.WriteJSON(w, status, node)
-	}
+		return scope.Audit(ctx, tx, scope.Action, scope.ID, map[string]any{"name": node.Name})
+	})
 }
 
 func (in *CMDBTopologyNodeInput) check() error {

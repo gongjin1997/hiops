@@ -315,3 +315,44 @@ func TestModelsPostgres(t *testing.T) {
 		}
 	}
 }
+
+// 新建和修改都要区分「目标不存在」和「数据库没有写入」。
+func TestNamedAssetWritesPostgres(t *testing.T) {
+	s := newSetup(t)
+	hostID := s.host("orders", "192.0.2.44", nil)
+	node := s.post("/cmdb/topology", map[string]any{"level": "business", "name": "订单"}).ID
+	for _, tc := range []struct {
+		table, path string
+		fields      map[string]any
+	}{
+		{"cmdb_dynamic_groups", "/cmdb/dynamic-groups", map[string]any{"conditions": []any{}}},
+		{"cmdb_processes", "/cmdb/processes", map[string]any{"processName": "orders", "port": 8080, "hostIds": []string{hostID}}},
+		{"cmdb_region_rules", "/region-rules", map[string]any{"enabled": true, "priority": 2, "cidrs": []string{"192.0.2.0/24"}, "topologyNodeId": node}},
+		{"cmdb_topology_nodes", "/cmdb/topology", map[string]any{"level": "business"}},
+	} {
+		t.Run(tc.table, func(t *testing.T) {
+			path := s.env + tc.path
+			skipped := func(verb, method, path string) {
+				t.Helper()
+				n := assettest.Audits(t, s.ClusterHarness, "cmdb.%")
+				resume := assettest.SkipWrite(t, s.EnvDB(), verb, tc.table)
+				status, _ := assettest.JSON(t, s.ClusterHarness, method, path, tc.fields)
+				resume()
+				if status != http.StatusInternalServerError || assettest.Audits(t, s.ClusterHarness, "cmdb.%") != n {
+					t.Errorf("%s %s: HTTP %d or success audit", verb, tc.table, status)
+				}
+			}
+			tc.fields["name"] = "新增"
+			skipped("INSERT", http.MethodPost, path)
+			var row struct{ ID, UpdatedAt string }
+			s.API(http.MethodPost, path, tc.fields, http.StatusCreated, &row)
+			tc.fields["name"] = "修改"
+			if tc.table == "cmdb_topology_nodes" {
+				tc.fields["expectedUpdatedAt"] = row.UpdatedAt
+			}
+			skipped("UPDATE", http.MethodPut, path+"/"+row.ID)
+			s.API(http.MethodPut, path+"/missing", tc.fields, http.StatusNotFound, nil)
+			s.API(http.MethodPut, path+"/"+row.ID, tc.fields, http.StatusOK, nil)
+		})
+	}
+}

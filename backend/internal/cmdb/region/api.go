@@ -20,6 +20,8 @@ import (
 // API 提供区域规则接口。
 type API struct{ envapi.API }
 
+var resource = envapi.NamedResource{Table: "cmdb_region_rules", Action: "cmdb.region_rule", Missing: missing}
+
 const missing = "区域规则不存在"
 
 type ReclassifyRequest struct {
@@ -60,10 +62,10 @@ func init() {
 func (a API) Register(m *http.ServeMux) {
 	const base = "/region-rules"
 	a.Handle(m, http.MethodGet, base, perm.PermCMDBAssetRead, "查询区域规则", a.list, nil, RegionRuleList{})
-	a.Handle(m, http.MethodPost, base, perm.PermCMDBRegionWrite, "新建区域规则", a.create, RegionRuleInput{}, RegionRule{})
-	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermCMDBRegionWrite, "修改区域规则", a.update, RegionRuleInput{}, RegionRule{})
+	a.Handle(m, http.MethodPost, base, perm.PermCMDBRegionWrite, "新建区域规则", a.save, RegionRuleInput{}, RegionRule{})
+	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermCMDBRegionWrite, "修改区域规则", a.save, RegionRuleInput{}, RegionRule{})
 	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermCMDBRegionWrite, "删除区域规则（已经归好的主机不变）",
-		a.DeleteNamed(missing, "cmdb.region_rule.delete", `DELETE FROM cmdb_region_rules WHERE id=$1 RETURNING name`, nil), nil, nil)
+		a.DeleteNamed(resource, nil), nil, nil)
 	a.Handle(m, http.MethodPost, base+"/reclassify/preview", perm.PermCMDBRegionWrite, "预览按规则重新归类全部主机", a.preview, nil, ReclassifyReport{})
 	a.Handle(m, http.MethodPost, base+"/reclassify/apply", perm.PermCMDBRegionWrite, "按规则重新归类全部主机，人工定过的归属不变", a.apply, ReclassifyRequest{}, ReclassifyReport{})
 }
@@ -81,29 +83,10 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, RegionRuleList{Items: rules})
 }
 
-func (a API) create(w http.ResponseWriter, r *http.Request) {
-	a.save(w, r, http.StatusCreated, store.UID(), `INSERT INTO cmdb_region_rules(id,name,priority,enabled,cidrs,hostname_patterns,labels,
- region_id,zone_id,topology_node_id,description,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,nullif($8,''),nullif($9,''),nullif($10,''),$11,$12) RETURNING `+columns,
-		"cmdb.region_rule.create")
-}
-
-func (a API) update(w http.ResponseWriter, r *http.Request) {
-	a.save(w, r, http.StatusOK, r.PathValue("id"), `UPDATE cmdb_region_rules SET name=$2,priority=$3,enabled=$4,cidrs=$5,hostname_patterns=$6,labels=$7,
- region_id=nullif($8,''),zone_id=nullif($9,''),topology_node_id=nullif($10,''),description=$11,updated_by=$12,updated_at=now() WHERE id=$1 RETURNING `+columns,
-		"cmdb.region_rule.update")
-}
-
-func (a API) save(w http.ResponseWriter, r *http.Request, status int, id, statement, action string) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
+func (a API) save(w http.ResponseWriter, r *http.Request) {
 	var in RegionRuleInput
-	if !httpx.DecodeLimit(w, r, &in, envapi.MaxBodyBytes) {
-		return
-	}
-	ctx, rule := r.Context(), RegionRule{}
-	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
+	var rule RegionRule
+	a.SaveNamed(w, r, resource, &in, &rule, func(ctx context.Context, tx *sql.Tx, scope envapi.RecordEdit) error {
 		if err := in.check(); err != nil {
 			return err
 		}
@@ -114,14 +97,18 @@ func (a API) save(w http.ResponseWriter, r *http.Request, status int, id, statem
 		if err != nil {
 			return err
 		}
-		if err = rule.scan(tx.QueryRowContext(ctx, statement, id, in.Name, in.Priority, in.Enabled, pq.Array(in.CIDRs), pq.Array(in.HostnamePatterns),
+		statement := `UPDATE cmdb_region_rules SET name=$2,priority=$3,enabled=$4,cidrs=$5,hostname_patterns=$6,labels=$7,
+ region_id=nullif($8,''),zone_id=nullif($9,''),topology_node_id=nullif($10,''),description=$11,updated_by=$12,updated_at=now() WHERE id=$1 RETURNING ` + columns
+		if scope.Creating {
+			statement = `INSERT INTO cmdb_region_rules(id,name,priority,enabled,cidrs,hostname_patterns,labels,
+ region_id,zone_id,topology_node_id,description,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,nullif($8,''),nullif($9,''),nullif($10,''),$11,$12) RETURNING ` + columns
+		}
+		if err = rule.scan(tx.QueryRowContext(ctx, statement, scope.ID, in.Name, in.Priority, in.Enabled, pq.Array(in.CIDRs), pq.Array(in.HostnamePatterns),
 			labels, in.RegionID, in.SecurityZoneID, in.TopologyNodeID, in.Description, scope.Actor.ID)); err != nil {
 			return err
 		}
-		return scope.Audit(ctx, tx, action, id, map[string]any{"name": rule.Name})
-	}) {
-		httpx.WriteJSON(w, status, rule)
-	}
+		return scope.Audit(ctx, tx, scope.Action, scope.ID, map[string]any{"name": rule.Name})
+	})
 }
 
 // checkTargets 检查要归到的地方都存在。只填了安全域时补上它所在的区域。
