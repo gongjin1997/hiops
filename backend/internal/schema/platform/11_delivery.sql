@@ -397,7 +397,7 @@ CREATE TABLE delivery_live_inventory_events (
  acknowledged_by text NOT NULL DEFAULT '',
  acknowledged_at timestamptz
 );
-CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, at DESC) WHERE acknowledged_at IS NULL;
+CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, at DESC, id DESC) WHERE acknowledged_at IS NULL;
 
 -- 容器服务的清单版本。
 CREATE TABLE delivery_k8s_manifest_revisions (

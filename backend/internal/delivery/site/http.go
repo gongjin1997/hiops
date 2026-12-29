@@ -19,6 +19,13 @@ func init() {
 				openapi.StringParameter("query", "product", "产品标识。与版本编号至少填一项", false),
 				openapi.StringParameter("query", "versionId", "就绪版本编号。填写产品标识时须属于该产品", false),
 			}},
+			"GET /environments/{environment}/site/inventory": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "product", "产品标识", false),
+				openapi.StringParameter("query", "serviceName", "服务名称", false),
+			}},
+			"GET /environments/{environment}/site/inventory/running-specs": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "product", "产品标识，按该产品内的服务汇总", true),
+			}},
 			"POST /environments/{environment}/site/certificates": {SuccessStatus: "201"},
 			"POST /environments/{environment}/site/prechecks":    {SuccessStatus: "201"},
 		},
@@ -304,7 +311,11 @@ func (s *Service) handleListInventory(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	items, err := s.ListLiveInventory(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"), r.URL.Query().Get("serviceName"))
+	q, ok := httpx.ReadSingleQuery(w, r, "product", "serviceName")
+	if !ok {
+		return
+	}
+	items, err := s.ListLiveInventory(r.Context(), r.PathValue("environment"), q.Get("product"), q.Get("serviceName"))
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -316,7 +327,16 @@ func (s *Service) handleGetRunningSpecs(w http.ResponseWriter, r *http.Request) 
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	items, err := s.GetRunningSpecs(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"))
+	q, ok := httpx.ReadSingleQuery(w, r, "product")
+	if !ok {
+		return
+	}
+	product := strings.TrimSpace(q.Get("product"))
+	if product == "" {
+		httpx.Fail(w, http.StatusBadRequest, "请选择产品后再读取运行规格")
+		return
+	}
+	items, err := s.GetRunningSpecs(r.Context(), r.PathValue("environment"), product)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
