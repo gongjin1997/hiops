@@ -180,7 +180,7 @@ export function sameSteps(a: FlowNode[], b: FlowNode[]) {
       (s, i) =>
         s.key === b[i]?.key &&
         s.kind === b[i]?.kind &&
-        equalSet(s.after, b[i].after) &&
+        equalSet(s.after ?? [], b[i].after ?? []) &&
         (!s.release || same(s.release, b[i].release)) &&
         s.deliveryProjectId === b[i].deliveryProjectId,
     )

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // WorkflowRunItem is the row shared by the per-template history and the overview.
@@ -32,7 +33,7 @@ const runProjection = `r.id,r.template,r.revision,r.state,
 // The newest run belongs to the template, even when a newer revision has never run.
 // Only probe the first entry of each (environment,template) index range.
 func latestWorkflowRuns(ctx context.Context, tx *sql.Tx, env string) ([]WorkflowRunItem, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+runProjection+`
+	return store.Rows(ctx, tx, scanRunItem, `SELECT `+runProjection+`
  FROM flow_templates t
  JOIN LATERAL (
    SELECT id,template,revision,state,owner_id,created_at,ended_at
@@ -41,23 +42,10 @@ func latestWorkflowRuns(ctx context.Context, tx *sql.Tx, env string) ([]Workflow
  ) r ON true
  LEFT JOIN iam_users u ON u.id=r.owner_id
  WHERE t.environment_id=$1 ORDER BY t.name,t.id`, env)
-	if err != nil {
-		return nil, err
-	}
-	return readWorkflowRuns(rows)
 }
 
-func readWorkflowRuns(rows *sql.Rows) ([]WorkflowRunItem, error) {
-	defer rows.Close()
-	items := make([]WorkflowRunItem, 0)
-	for rows.Next() {
-		var row WorkflowRunItem
-		if err := rows.Scan(&row.ID, &row.Template, &row.Revision, &row.State, &row.Owner, &row.CreatedAt, &row.EndedAt); err != nil {
-			return nil, err
-		}
-		items = append(items, row)
-	}
-	return items, rows.Err()
+func scanRunItem(row *sql.Rows, r *WorkflowRunItem) error {
+	return row.Scan(&r.ID, &r.Template, &r.Revision, &r.State, &r.Owner, &r.CreatedAt, &r.EndedAt)
 }
 
 func (s *Service) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
@@ -77,12 +65,7 @@ func (s *Service) listWorkflowRuns(w http.ResponseWriter, r *http.Request) {
 		query += ` AND (r.created_at,r.id)<($4,$5)`
 		args = append(args, cursor.CreatedAt, cursor.ID)
 	}
-	rows, err := s.DB.QueryContext(r.Context(), query+` ORDER BY r.created_at DESC,r.id DESC LIMIT $3`, args...)
-	if err != nil {
-		httpx.StoreError(w, err)
-		return
-	}
-	items, err := readWorkflowRuns(rows)
+	items, err := store.Rows(r.Context(), s.DB, scanRunItem, query+` ORDER BY r.created_at DESC,r.id DESC LIMIT $3`, args...)
 	if err != nil {
 		httpx.StoreError(w, err)
 		return

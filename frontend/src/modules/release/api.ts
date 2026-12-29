@@ -1,13 +1,18 @@
 // 发布与编排分组 API 与 React Query 封装（直连后端 /api/v1/environments/{env}/{releases,workflows,schedules}）。
 import type {
   FlowScheduleCreateRequest,
+  FlowRunStartRequest,
+  FlowTemplateSaveRequest,
+  ReleaseActionConfirmRequest,
+  WorkflowOverview,
+  WorkflowRunDetail,
+  WorkflowRunID,
   ScheduleDetailPage,
   ScheduleListItem,
   ScheduleOccurrence as ScheduleOccurrenceDto,
   ReleaseEvent,
   ReleaseNode,
   ReleaseRecord,
-  WorkflowRunItem,
   WorkflowRunPage,
 } from '@/api/schema'
 import { useQuery } from '@tanstack/react-query'
@@ -16,6 +21,14 @@ import { envApi } from '@/lib/env'
 
 // U-03: release records use the types generated from the Go structs.
 export type { ReleaseEvent, ReleaseRecord }
+export type {
+  ReleaseInput,
+  FlowStepSpec as FlowNode,
+  WorkflowRevision as FlowTemplateRow,
+  WorkflowRunItem as FlowRunRow,
+  WorkflowRunDetail as FlowRunDetail,
+  WorkflowStep as FlowStepRow,
+} from '@/api/schema'
 export type ReleaseNodeTask = ReleaseNode
 
 export const releaseKeys = {
@@ -79,97 +92,24 @@ export const readWorkflowProjects = (env: string, q: string, cursor: string, sig
 
 // ───────────── 发布记录 ─────────────
 
-export interface ReleaseInput {
-  packageFormat?: 'generic-tar' | 'executable' | 'elasticsearch-tar'
-  /** 选填，留空时服务端按“应用标识 制品版本”命名 */
-  name?: string
-  application: string
-  artifactId: string
-  /** 选填，留空时沿用上次成功发布的配置 */
-  configVersionId?: string
-  nodeIds: string[]
-  maxConcurrentDownloads?: number
-  maxConcurrentInstalls?: number
-  confirmEnvironment?: string
-}
-
 export const releaseAction = (
   env: string,
   id: string,
   action: 'cancel' | 'retry' | 'rollback',
-  body: { confirmEnvironment?: string; nodeIds?: string[] } = {},
+  body: ReleaseActionConfirmRequest = {},
 ) =>
   api.post<ReleaseRecord>(envApi(env, `/releases/${enc(id)}/${action}`), body, { idempotent: true })
 
 // ───────────── 编排流程 ─────────────
-
-export interface FlowNode {
-  key: string
-  kind: 'deploy' | 'delivery_plan' | 'checkpoint' | string
-  after: string[]
-  release?: ReleaseInput
-  deliveryProjectId?: string
-}
-
-export interface FlowSpec {
-  name: string
-  steps: FlowNode[]
-}
-
-export interface FlowTemplateRow {
-  id: string
-  name: string
-  revision: number
-  spec: FlowSpec
-  createdAt: string
-}
-
-export type FlowRunRow = WorkflowRunItem
-
-export interface FlowStepRow {
-  startedAt?: string | null
-  endedAt?: string | null
-  key: string
-  kind: string
-  state: string
-  releaseId?: string | null
-  reason: string
-}
-
-export interface FlowEventRow {
-  seq: number
-  step: string
-  action: string
-  actor: string
-  reason: string
-  at: string
-}
-
-export interface FlowRunDetail {
-  run: {
-    id: string
-    owner: string
-    state: string
-    revision: number
-    spec: FlowSpec
-    createdAt: string
-    endedAt?: string | null
-  }
-  steps: FlowStepRow[]
-  events: FlowEventRow[]
-}
 
 export const useWorkflows = (env: string, session?: string) =>
   useQuery({
     queryKey: session ? [...releaseKeys.workflows(env), session] : releaseKeys.workflows(env),
     ...(session && { gcTime: 0, staleTime: 0, refetchOnMount: 'always' as const }),
     queryFn: ({ signal }) =>
-      api.get<{ templates: FlowTemplateRow[]; latestRuns: FlowRunRow[] }>(
-        envApi(env, '/workflows'),
-        {
-          signal,
-        },
-      ),
+      api.get<WorkflowOverview>(envApi(env, '/workflows'), {
+        signal,
+      }),
   })
 
 function runActive(state: string) {
@@ -204,7 +144,7 @@ export const useWorkflowRun = (env: string, id: string, session: string, paused:
   useQuery({
     queryKey: [...releaseKeys.workflowRun(env, id), session],
     queryFn: ({ signal }) =>
-      api.get<FlowRunDetail>(envApi(env, `/workflows/runs/${enc(id)}`), {
+      api.get<WorkflowRunDetail>(envApi(env, `/workflows/runs/${enc(id)}`), {
         signal,
         expectedStatus: 200,
         headers: { 'Cache-Control': 'no-store' },
@@ -225,7 +165,7 @@ export const useWorkflowRun = (env: string, id: string, session: string, paused:
 
 export const saveWorkflowTemplate = (
   env: string,
-  body: { id?: string; expectedRevision: number; spec: FlowSpec },
+  body: FlowTemplateSaveRequest,
   signal?: AbortSignal,
 ) =>
   api.post<{ id: string; revision: number }>(envApi(env, '/workflows/templates'), body, {
@@ -236,15 +176,8 @@ export const saveWorkflowTemplate = (
     },
   })
 
-export const startWorkflowRun = (
-  env: string,
-  body: {
-    template: string
-    revision: number
-    bindings?: ScheduleInput['bindings']
-    confirmEnvironment?: string
-  },
-) => api.post<{ id: string }>(envApi(env, '/workflows/runs'), body, { idempotent: true })
+export const startWorkflowRun = (env: string, body: FlowRunStartRequest) =>
+  api.post<WorkflowRunID>(envApi(env, '/workflows/runs'), body, { idempotent: true })
 
 export type FlowAction =
   | { action: 'approve' | 'reject'; key: string; reason: string }

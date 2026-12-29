@@ -13,7 +13,12 @@ import { ConfirmProvider } from '@/kit'
 const perms = ['delivery.project:read', 'flow.workflow:read', 'flow.workflow:write']
 const env = 'main'
 const project = { id: 'p-1', name: '同名工程', product: 'demo', envId: env }
-const step = { key: 'one', kind: 'delivery_plan', deliveryProjectId: project.id, after: [] }
+const step = {
+  key: 'one',
+  kind: 'delivery_plan' as const,
+  deliveryProjectId: project.id,
+  after: [],
+}
 const template = {
   id: 'f',
   revision: 2,

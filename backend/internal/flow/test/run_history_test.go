@@ -95,3 +95,36 @@ func TestWorkflowTemplateHistoryPostgres(t *testing.T) {
 		t.Fatalf("new first page: %+v", rows)
 	}
 }
+
+func TestWorkflowRunSnapshotPostgres(t *testing.T) {
+	f := newRefFixture(t)
+	f.exec(`INSERT INTO flow_templates(environment_id,id,name,revision) VALUES ('main','flow','sample',1);
+ INSERT INTO flow_versions(environment_id,template,revision,spec) VALUES
+ ('main','flow',1,'{"name":"sample","steps":[{"key":"plan","kind":"checkpoint","after":[]}]}');
+ INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,execution_spec) VALUES
+ ('main','plain','flow',1,'initial-admin','running','a','a',NULL),
+ ('main','bound','flow',1,'initial-admin','running','b','b','{"name":"sample","steps":[{"key":"install","kind":"deploy","after":[],"release":{"nodeIds":["bound-host"]}}]}'),
+ ('main','broken','flow',1,'initial-admin','running','c','c','[]');
+ INSERT INTO flow_steps(environment_id,run_id,key,kind,state) VALUES ('main','plain','plan','checkpoint','pending');
+ INSERT INTO flow_events(environment_id,run_id,step,action,actor,reason) VALUES ('main','plain','plan','start','initial-admin','started')`)
+	path := flowRoot + "/runs/"
+	f.request("bad spec", "GET", path+"broken", nil, 500)
+	f.request("absent", "GET", path+"absent", nil, 404)
+	var plain, bound flow.WorkflowRunDetail
+	if err := json.Unmarshal(f.request("plain", "GET", path+"plain", nil, 200), &plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(f.request("bound", "GET", path+"bound", nil, 200), &bound); err != nil {
+		t.Fatal(err)
+	}
+	if plain.Run.ID != "plain" || len(plain.Steps) != 1 || plain.Steps[0].StartedAt != nil || plain.Steps[0].Key != "plan" || len(plain.Run.Spec.Steps) != 1 || plain.Run.Spec.Steps[0].Key != "plan" || len(plain.Events) != 1 || plain.Events[0].Reason != "started" {
+		t.Fatal("incomplete run details")
+	}
+	if len(bound.Run.Spec.Steps) != 1 || bound.Steps == nil || bound.Events == nil {
+		t.Fatal("invalid empty timeline")
+	}
+	rel := bound.Run.Spec.Steps[0].Release
+	if rel == nil || len(rel.NodeIDs) != 1 || rel.NodeIDs[0] != "bound-host" {
+		t.Fatal("missing execution override")
+	}
+}

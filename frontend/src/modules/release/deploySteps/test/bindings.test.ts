@@ -17,7 +17,7 @@ const steps = [
   { key: 'first', kind: 'deploy', after: [], release },
   { key: 'gate', kind: 'checkpoint', after: ['first'] },
   { key: 'second', kind: 'deploy', after: ['gate'], release },
-]
+] satisfies FlowTemplateRow['spec']['steps']
 const template = {
   id: 'demo',
   name: '示例',
@@ -92,7 +92,17 @@ it.each(['change', 'delivery_plan', 'unknown'])('含 %s 的模板不进入定时
   expect(
     schedulable({
       ...template,
-      spec: { name: '', steps: [...steps, { key: 'other', kind, after: [] }] },
+      spec: {
+        name: '',
+        steps: [
+          ...steps,
+          {
+            key: 'other',
+            kind: kind as FlowTemplateRow['spec']['steps'][number]['kind'],
+            after: [],
+          },
+        ],
+      },
     }),
   ).toBe(false)
 })

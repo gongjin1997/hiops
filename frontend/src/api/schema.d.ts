@@ -4453,6 +4453,20 @@ export interface WaivePrecheckRequest {
   reason?: string;
 }
 
+export interface WorkflowEvent {
+  action: string;
+  actor: string;
+  at: string;
+  reason: string;
+  seq: number;
+  step: string;
+}
+
+export interface WorkflowOverview {
+  latestRuns: WorkflowRunItem[];
+  templates: WorkflowRevision[];
+}
+
 export interface WorkflowRevision {
   createdAt: string;
   id: string;
@@ -4476,9 +4490,9 @@ export interface WorkflowRevisionOptions {
 }
 
 export interface WorkflowRunDetail {
-  events?: Record<string, unknown>[];
-  run: Record<string, unknown>;
-  steps?: Record<string, unknown>[];
+  events: WorkflowEvent[];
+  run: WorkflowRunSnapshot;
+  steps: WorkflowStep[];
 }
 
 export interface WorkflowRunID {
@@ -4498,6 +4512,27 @@ export interface WorkflowRunItem {
 export interface WorkflowRunPage {
   items?: WorkflowRunItem[];
   nextCursor?: string;
+}
+
+export interface WorkflowRunSnapshot {
+  createdAt: string;
+  endedAt?: string;
+  id: string;
+  owner: string;
+  revision: number;
+  spec: FlowTemplateSpec;
+  state: string;
+  template: string;
+}
+
+export interface WorkflowStep {
+  endedAt?: string;
+  key: string;
+  kind: "deploy" | "delivery_plan" | "checkpoint";
+  reason: string;
+  releaseId?: string;
+  startedAt?: string;
+  state: string;
 }
 
 export interface accountListView {

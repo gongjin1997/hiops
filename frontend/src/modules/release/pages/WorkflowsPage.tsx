@@ -936,7 +936,7 @@ function Workspace({ session }: { session: Session }) {
                           ),
                         )
                       }}
-                      options={['checkpoint', 'delivery_plan', 'deploy'].map((k) => ({
+                      options={(['checkpoint', 'delivery_plan', 'deploy'] as const).map((k) => ({
                         value: k,
                         label: W.stepKinds[k],
                         disabled:

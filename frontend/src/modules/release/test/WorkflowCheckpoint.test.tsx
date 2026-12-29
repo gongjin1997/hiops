@@ -33,7 +33,11 @@ const actor = (id = 'me') => ({ user: { id, subjectType: 'user' } })
 const endpoint = '/api/v1/environments/a/workflows/runs/run-1'
 const route = '/console/env/a/release/workflows/runs/run-1'
 const stamp = '2026-12-16T12:00:00Z'
-const step = (key: string, kind = 'checkpoint', state = 'waiting') => ({
+const step = (
+  key: string,
+  kind: FlowRunDetail['steps'][number]['kind'] = 'checkpoint',
+  state = 'waiting',
+) => ({
   key,
   kind,
   state,
@@ -49,6 +53,7 @@ const data = (): FlowRunDetail => {
   return {
     run: {
       id: 'run-1',
+      template: 'sample',
       owner: 'me',
       state: 'running',
       revision: 2,
@@ -380,6 +385,7 @@ it('无失败/跳过步骤时不显示重试与续跑，终止中隐藏终止按
   const cleanRunning = (): FlowRunDetail => ({
     run: {
       id: 'run-1',
+      template: 'sample',
       owner: 'initial-admin',
       state: 'running',
       revision: 2,
