@@ -76,9 +76,9 @@ func (s *Service) RegisterSchedules(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: path, Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "创建编排定时任务", Request: FlowScheduleCreateRequest{}}, s.createSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: path + "/{schedule}", Response: ScheduleDetailPage{}, Permission: perm.PermFlowWorkflowRead, Scope: httpx.ScopeEnvironment, Summary: "获取定时任务详情与触发记录"}, s.getSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "PUT", Pattern: path + "/{schedule}", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "修改定时任务（按新定义建立计划，保留旧配置及触发记录）", Request: FlowScheduleCreateRequest{}}, s.updateSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "暂停定时任务"}, s.pauseSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "恢复定时任务"}, s.resumeSchedule)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/cancel", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "取消定时任务（不再触发，已触发的运行和记录保留）"}, s.cancelSchedule)
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/pause", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "暂停定时任务"}, s.scheduleAction("paused", "schedule.pause"))
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/resume", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "恢复定时任务"}, s.scheduleAction("active", "schedule.resume"))
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: path + "/{schedule}/cancel", Response: ScheduleRecord{}, Permission: perm.PermFlowScheduleWrite, Scope: httpx.ScopeEnvironment, Summary: "取消定时任务（不再触发，已触发的运行和记录保留）"}, s.scheduleAction("cancelled", "schedule.cancel"))
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs", Response: ScheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, Summary: "手动触发一次定时任务"}, s.manuallyRunSchedule)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Request: ScheduleTriggerRequest{}, RequestOptional: true, Method: "POST", Pattern: path + "/{schedule}/runs/{occurrence}/replay", Response: ScheduleOccurrence{}, Permission: perm.PermFlowWorkflowExecute, Scope: httpx.ScopeEnvironment, Summary: "重放被阻塞的定时任务触发记录"}, s.replaySchedule)
 }
@@ -436,21 +436,12 @@ func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string
 		return empty, err
 	}
 	defer tx.Rollback()
-	if err := lockScheduleProject(ctx, tx, project); err != nil {
-		return empty, err
-	}
-	old, err := lockSchedule(ctx, tx, project, id)
+	old, err := lockManagedSchedule(ctx, tx, project, id, actor)
 	if err != nil {
 		return empty, err
 	}
-	if err := authorizeScheduleManager(ctx, tx, old, actor); err != nil {
+	if err := old.allowChange(); err != nil {
 		return empty, err
-	}
-	if old.State == "cancelled" {
-		return empty, scheduleCancelled()
-	}
-	if old.State == "completed" {
-		return empty, httpx.ReleaseConflict("一次计划已处理，其手动执行与历史仍可使用")
 	}
 	if err := release.AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return empty, err
@@ -475,6 +466,30 @@ SELECT environment_id,purpose,$3,1,channel_ids,events FROM notification_bindings
 
 func lockSchedule(ctx context.Context, tx *sql.Tx, project, id string) (ScheduleRecord, error) {
 	return scanScheduleRecord(tx.QueryRowContext(ctx, `SELECT `+scheduleFields+scheduleJoin+` WHERE s.environment_id=$1 AND s.id=$2 FOR UPDATE OF s`, project, id))
+}
+
+// 管理操作按环境、计划的顺序加锁，锁定后再确认当前操作者的权限。
+func lockManagedSchedule(ctx context.Context, tx *sql.Tx, project, id, actor string) (ScheduleRecord, error) {
+	if err := lockScheduleProject(ctx, tx, project); err != nil {
+		return ScheduleRecord{}, err
+	}
+	schedule, err := lockSchedule(ctx, tx, project, id)
+	if err == nil {
+		err = authorizeScheduleManager(ctx, tx, schedule, actor)
+	}
+	return schedule, err
+}
+
+func scheduleCancelled() error { return httpx.ReleaseConflict("定时任务已取消") }
+
+func (schedule ScheduleRecord) allowChange() error {
+	switch schedule.State {
+	case "cancelled":
+		return scheduleCancelled()
+	case "completed":
+		return httpx.ReleaseConflict("一次计划已处理，其手动执行与历史仍可使用")
+	}
+	return nil
 }
 
 // LockNotificationSchedule shares the same source lock and management rules

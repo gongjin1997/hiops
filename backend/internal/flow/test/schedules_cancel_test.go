@@ -56,6 +56,21 @@ func TestScheduleCancelPostgres(t *testing.T) {
 	var plan flow.ScheduleRecord
 	a.request(t, "POST", "/schedules", "operator", "cancel-create", in, 201, &plan)
 	path := "/schedules/" + plan.ID
+	// 暂停和恢复都保留下次触发时间。重复提交不能修改时间或多写一条审计。
+	for _, tc := range []struct{ action, state string }{{"pause", "paused"}, {"resume", "active"}} {
+		endpoint := path + "/" + tc.action
+		var first, again flow.ScheduleRecord
+		a.request(t, "POST", endpoint, "operator", "", nil, 200, &first)
+		a.request(t, "POST", endpoint, "other", "", nil, 403, nil)
+		a.request(t, "POST", endpoint, "operator", "", nil, 200, &again)
+		if first.State != tc.state || again.State != tc.state || again.NextRunAt == nil || !again.NextRunAt.Equal(start) || !first.UpdatedAt.Equal(again.UpdatedAt) {
+			t.Fatalf("%s changed schedule on replay: %+v %+v", tc.action, first, again)
+		}
+		var count int
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id='main' AND action=$1 AND resource_id=$2`, "schedule."+tc.action, plan.ID).Scan(&count); err != nil || count != 1 {
+			t.Fatalf("%s audits=%d err=%v", tc.action, count, err)
+		}
+	}
 	// A run started before cancelling keeps its trigger record and run.
 	var manual flow.ScheduleOccurrence
 	a.request(t, "POST", path+"/runs", "operator", "manual-1", map[string]any{"reason": "上线前手工补跑"}, 201, &manual)
