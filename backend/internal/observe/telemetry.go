@@ -130,18 +130,31 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	s.registerCheckRoutes(m)
 }
 
+const metricWindow = ` WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour') AND minute<=now() `
+
+func readMetricHours(w http.ResponseWriter, q url.Values) (int, bool) {
+	if !q.Has("hours") {
+		return 24, true
+	}
+	n, err := strconv.Atoi(q.Get("hours"))
+	if err != nil || n < 1 || n > 168 {
+		httpx.Fail(w, http.StatusBadRequest, "统计周期须为 1 至 168 小时")
+		return 0, false
+	}
+	return n, true
+}
+
 func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	hours := 24
-	if x := r.URL.Query().Get("hours"); x != "" {
-		n, e := strconv.Atoi(x)
-		if e != nil || n < 1 || n > 168 {
-			httpx.Fail(w, 400, "统计周期须为 1 至 168 小时")
-			return
-		}
-		hours = n
+	q, ok := httpx.ReadSingleQuery(w, r, "hours")
+	if !ok {
+		return
+	}
+	hours, ok := readMetricHours(w, q)
+	if !ok {
+		return
 	}
 	ctx := r.Context()
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -153,8 +166,7 @@ func (s *Service) readTelemetry(w http.ResponseWriter, r *http.Request) {
 	// Use the same transaction clock, bounds and weighted totals for both views.
 	const totals = `SUM(calls) AS calls,SUM(client_errors) AS "clientErrors",SUM(server_errors) AS "serverErrors",
  round(SUM(elapsed_us)::numeric/GREATEST(SUM(calls),1)/1000,2) AS "averageMs",round(MAX(max_us)::numeric/1000,2) AS "maxMs"
- FROM observe_api_minute_stats WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer * interval '1 hour')
- AND minute<=now() `
+ FROM observe_api_minute_stats ` + metricWindow
 	routes, e := store.ProjectRows(ctx, tx, `SELECT route,`+totals+`GROUP BY route ORDER BY SUM(calls) DESC,route`, r.PathValue("environment"), hours)
 	if e != nil {
 		httpx.InternalError(w, e)
@@ -329,9 +341,21 @@ func init() {
 		}
 		return map[string]any{"name": name, "in": "query", "description": description, "schema": schema}
 	}
+	const read = "GET /api/v1/environments/{environment}/"
+	hours := map[string]any{"name": "hours", "in": "query", "description": "最近的小时数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 168, "default": 24}}
+	check := query("checkId", "服务检查编号", nil)
 	openapi.RegisterFragment(openapi.Fragment{
-		Name: "observe_incidents",
+		Name: "observe_filters",
 		Operations: map[string]openapi.OperationOverride{
+			read + "checks": {QueryParameters: []map[string]any{
+				query("scopeType", "检查范围", checkScopes), query("scopeId", "范围编号", nil), query("stage", "执行阶段", nil),
+			}},
+			read + "check-runs": {QueryParameters: []map[string]any{
+				check, query("triggerType", "检查来源", checkTriggers), query("triggerRef", "触发对象", nil),
+				{"name": "limit", "in": "query", "description": "最近的运行条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": 200, "default": 50}},
+			}},
+			read + "check-metrics": {QueryParameters: []map[string]any{hours, check}},
+			read + "telemetry":     {QueryParameters: []map[string]any{hours}},
 			"GET " + incidentPath: {
 				Description: "先按条件筛选，再取最近的 300 条。只看没有恢复的（open、acknowledged、active、unresolved）时全部返回；unresolved 包括人工关闭但来源还没有恢复的。",
 				QueryParameters: []map[string]any{
@@ -344,25 +368,20 @@ func init() {
 	})
 }
 
-// one 取只能写一次的查询参数；写了不认识的值算无效。
-func one(q url.Values, name string, allowed []string) (string, bool) {
-	v := q.Get(name)
-	return v, len(q[name]) <= 1 && (v == "" || slices.Contains(allowed, v))
-}
-
 func (s *Service) readIncidents(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	checkID := q.Get("checkId")
-	kind, kindOK := one(q, "kind", incidentKinds)
-	if !kindOK || len(q["checkId"]) > 1 || strings.ContainsRune(checkID, 0) || len(checkID) > 256 {
+	q, ok := httpx.ReadSingleQuery(w, r, "state", "checkId", "kind")
+	if !ok {
+		return
+	}
+	checkID, kind, state := q.Get("checkId"), q.Get("kind"), q.Get("state")
+	if kind != "" && !slices.Contains(incidentKinds, kind) || len(checkID) > 256 {
 		httpx.Fail(w, http.StatusBadRequest, "告警筛选条件无效")
 		return
 	}
-	state, ok := one(q, "state", incidentStates)
-	if !ok {
+	if state != "" && !slices.Contains(incidentStates, state) {
 		httpx.Fail(w, http.StatusBadRequest, "告警状态无效")
 		return
 	}

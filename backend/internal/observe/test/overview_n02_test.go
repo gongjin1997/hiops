@@ -75,7 +75,7 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		u01SeedKernelOpsSubJob(t, db, "sub-fail", "failed", "fail", at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at,finished_at) VALUES
  ('manual',$1,'manual','failed',$2,$2),('periodic',$1,'periodic','timeout',$2,$2),
- ('eng-child',$1,'delivery_start','failed',$2,$2)`, env, at)
+ ('stack-child',$1,'stack','failed',$2,$2)`, env, at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_results(run_id,attempt,verdict) VALUES('manual',1,'failed'),('manual',2,'failed')`)
 		u01SeedExecRun(t, h.DB, h.EnvID, "other", execution.KindOpsJob, "shared", "failed", at)
 		query := n02Window(t, h, env, 7, 5, 3)

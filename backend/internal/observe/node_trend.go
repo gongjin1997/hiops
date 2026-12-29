@@ -29,6 +29,5 @@ func (s *Service) sampleOnlineNodes(ctx context.Context) error {
 func nodeTimeline(ctx context.Context, tx *sql.Tx, project string, hours int) ([]json.RawMessage, error) {
 	return store.ProjectRows(ctx, tx, `SELECT date_trunc('hour', minute, 'UTC') AS hour,
  round(100.0*sum(online)/NULLIF(sum(nodes),0),2) AS "onlineRate",count(*) AS samples
- FROM observe_node_minute_stats WHERE environment_id=$1 AND minute>date_trunc('minute',now())-($2::integer*interval '1 hour')
- AND minute<=now() GROUP BY 1 ORDER BY 1`, project, hours)
+ FROM observe_node_minute_stats `+metricWindow+` GROUP BY 1 ORDER BY 1`, project, hours)
 }

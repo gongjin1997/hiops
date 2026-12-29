@@ -99,8 +99,7 @@ func TestOverviewIndependentExecutionsU01Postgres(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "u01-checks")
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,trigger_ref,status,started_at) VALUES
  ('manual',$1,'manual','','passed',$2), ('periodic',$1,'periodic','periodic','timeout',$2),
- ('stack-check',$1,'stack','deployed-stack','failed',$2), ('pending',$1,'manual','','pending_config',$2),
- ('delivery-start',$1,'delivery_start','eng:svc','failed',$2),('delivery-test',$1,'delivery_test','eng:svc','passed',$2)`, env, when)
+ ('stack-check',$1,'stack','deployed-stack','failed',$2), ('pending',$1,'manual','','pending_config',$2)`, env, when)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_results(run_id,attempt,verdict) VALUES('manual',1,'failed'),('manual',2,'passed')`)
 		// Node-side checks and kernel transports belong to the parent operation.
 		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,run_id,fingerprint,started_at,deadline) VALUES

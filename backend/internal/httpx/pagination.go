@@ -124,6 +124,27 @@ func ReadCursorParams(w http.ResponseWriter, r *http.Request, defaultLimit, maxL
 	return CursorParams{Query: strings.TrimSpace(q.Get("q")), Limit: limit, Before: strings.TrimSpace(q.Get("before"))}, true
 }
 
+// ReadSingleQuery 只接受接口声明的单值条件，解析失败时不能把原本有筛选的请求变成全量查询。
+func ReadSingleQuery(w http.ResponseWriter, r *http.Request, keys ...string) (url.Values, bool) {
+	bad := func(field string) (url.Values, bool) {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "查询参数无效", map[string]any{"field": field})
+		return nil, false
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return bad("query")
+	}
+	for key, v := range q {
+		if !slices.Contains(keys, key) {
+			return bad("query")
+		}
+		if len(v) != 1 || !utf8.ValidString(v[0]) || strings.ContainsRune(v[0], 0) {
+			return bad(key)
+		}
+	}
+	return q, true
+}
+
 type CandidateParams struct {
 	Query, Cursor string
 	Limit         int

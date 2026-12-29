@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/lib/pq"
@@ -225,9 +225,6 @@ func scanRun(row interface{ Scan(...any) error }, run *CheckRun) error {
 }
 
 func (s *Service) ListCheckRuns(ctx context.Context, project, checkID, triggerType, triggerRef string, limit int) ([]CheckRun, error) {
-	if limit <= 0 || limit > 200 {
-		limit = 50
-	}
 	return store.Rows(ctx, s.DB, func(rows *sql.Rows, run *CheckRun) error { return scanRun(rows, run) },
 		`SELECT `+checkRunColumns+` FROM observe_check_runs
  WHERE environment_id=$1 AND ($2='' OR check_id=$2) AND ($3='' OR trigger_type=$3) AND ($4='' OR trigger_ref=$4)
@@ -274,6 +271,9 @@ type CheckList struct {
 	ScriptNames map[string]string `json:"scriptNames,omitempty" label:"登记编号对应的脚本名称"`
 }
 
+var checkScopes = []string{ScopePeriodic, ScopeService, ScopeStack}
+var checkTriggers = []string{TriggerManual, TriggerPeriodic, TriggerStack}
+
 func (s *Service) registerCheckRoutes(m *http.ServeMux) {
 	p := "/environments/{environment}"
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: p + "/checks", Permission: perm.PermObserveMetricRead, Scope: httpx.ScopeEnvironment, Tag: "observe", Summary: "查询服务检查列表", Response: CheckList{}}, s.handleListChecks)
@@ -299,7 +299,14 @@ func (s *Service) handleListChecks(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	q := r.URL.Query()
+	q, ok := httpx.ReadSingleQuery(w, r, "scopeType", "scopeId", "stage")
+	if !ok {
+		return
+	}
+	if scope := q.Get("scopeType"); scope != "" && !slices.Contains(checkScopes, scope) {
+		httpx.Fail(w, http.StatusBadRequest, "检查范围无效")
+		return
+	}
 	items, err := s.ListChecks(r.Context(), r.PathValue("environment"), q.Get("scopeType"), q.Get("scopeId"), q.Get("stage"))
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -462,8 +469,18 @@ func (s *Service) handleListCheckRuns(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q := r.URL.Query()
-	limit, _ := strconv.Atoi(strings.TrimSpace(q.Get("limit")))
+	q, ok := httpx.ReadSingleQuery(w, r, "checkId", "triggerType", "triggerRef", "limit")
+	if !ok {
+		return
+	}
+	if trigger := q.Get("triggerType"); trigger != "" && !slices.Contains(checkTriggers, trigger) {
+		httpx.Fail(w, http.StatusBadRequest, "检查来源无效")
+		return
+	}
+	limit, ok := httpx.ReadLimit(w, r, 50, 200)
+	if !ok {
+		return
+	}
 	runs, err := s.ListCheckRuns(r.Context(), r.PathValue("environment"), q.Get("checkId"), q.Get("triggerType"), q.Get("triggerRef"), limit)
 	if err != nil {
 		httpx.InternalError(w, err)
