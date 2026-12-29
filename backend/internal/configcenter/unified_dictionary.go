@@ -545,25 +545,18 @@ func importDictionaryRows(ctx context.Context, tx *sql.Tx, actor, ns string, dat
 			checked[p] = true
 		}
 	}
-	stmt, err := tx.PrepareContext(ctx, pq.CopyIn("config_dictionaries", "id", "namespace", "parent_code", "item_type", "code", "name", "value", "order_num", "description", "ext_value1", "ext_value2", "ext_value3", "ext_value4", "remark", "created_by", "updated_by"))
-	if err != nil {
-		return nil, err
-	}
-	defer stmt.Close()
-	result := make([]DictionaryImportItem, 0, len(data))
-	for _, x := range data {
+	result := make([]DictionaryImportItem, len(data))
+	err = store.CopyRows(ctx, tx, "config_dictionaries", []string{"id", "namespace", "parent_code", "item_type", "code", "name", "value", "order_num", "description", "ext_value1", "ext_value2", "ext_value3", "ext_value4", "remark", "created_by", "updated_by"}, data, func(i int, x dictionarybook.Row) []any {
 		id := "dict_" + store.UID()
 		var parent any
 		if x.Parent != "0" {
 			parent = x.Parent
 		}
-		if _, err = stmt.ExecContext(ctx, id, ns, parent, dictionaryType(ns, x.Type), x.Code, x.Name, x.Value, x.Order, x.Description, x.Ext1, x.Ext2, x.Ext3, x.Ext4, x.Remark, actor, actor); err != nil {
-			return nil, err
-		}
-		result = append(result, DictionaryImportItem{Row: x.Number, ID: id, Code: x.Code})
-	}
-	if _, err = stmt.ExecContext(ctx); err != nil {
+		result[i] = DictionaryImportItem{Row: x.Number, ID: id, Code: x.Code}
+		return []any{id, ns, parent, dictionaryType(ns, x.Type), x.Code, x.Name, x.Value, x.Order, x.Description, x.Ext1, x.Ext2, x.Ext3, x.Ext4, x.Remark, actor, actor}
+	})
+	if err != nil {
 		return nil, err
 	}
-	return result, stmt.Close()
+	return result, nil
 }

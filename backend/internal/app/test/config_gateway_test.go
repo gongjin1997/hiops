@@ -1224,8 +1224,29 @@ func TestNativeDictionaryWorkbookPostgres(t *testing.T) {
 			}
 		}
 		send("missing", 422)
+		checkImport := func(rows, audits int) {
+			t.Helper()
+			var gotRows, gotAudits int
+			if err := db.QueryRow(`SELECT count(*) FROM config_dictionaries WHERE namespace=$1 AND code IN ('top','child')`, ns).Scan(&gotRows); err != nil || gotRows != rows {
+				t.Fatalf("%s import rows %d, want %d: %v", ns, gotRows, rows, err)
+			}
+			if err := s.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='config.dictionary.import' AND resource_id=$1 AND outcome='success'`, ns).Scan(&gotAudits); err != nil || gotAudits != audits {
+				t.Fatalf("%s import audits %d, want %d: %v", ns, gotAudits, audits, err)
+			}
+		}
+		if _, err := db.Exec(`CREATE OR REPLACE FUNCTION skip_child() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER skip_child BEFORE INSERT ON config_dictionaries FOR EACH ROW WHEN (NEW.code='child') EXECUTE FUNCTION skip_child()`); err != nil {
+			t.Fatal(err)
+		}
+		send("top", 500)
+		checkImport(0, 0)
+		if _, err := db.Exec(`DROP TRIGGER skip_child ON config_dictionaries`); err != nil {
+			t.Fatal(err)
+		}
 		send("top", 201)
 		send("top", 422)
+		checkImport(2, 1)
 		var valid bool
 		if err := db.QueryRow(`SELECT c.parent_code=p.code FROM config_dictionaries c JOIN config_dictionaries p ON p.namespace=c.namespace AND p.code='top' WHERE c.namespace=$1 AND c.code='child'`, ns).Scan(&valid); err != nil || !valid {
 			t.Fatal("parent resolution")

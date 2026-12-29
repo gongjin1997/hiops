@@ -34,6 +34,9 @@ func RequireRows(result sql.Result, err error, expected int) error {
 	if err != nil {
 		return err
 	}
+	if result == nil {
+		return ErrWriteCount
+	}
 	n, err := result.RowsAffected()
 	if err != nil {
 		return err
@@ -42,6 +45,30 @@ func RequireRows(result sql.Result, err error, expected int) error {
 		return ErrWriteCount
 	}
 	return nil
+}
+
+// CopyRows 在调用方的事务里逐行写入。COPY 只有在最后刷新时才报告实际行数。
+// 列数不符时停止，避免把空行当作刷新指令。返回错误时调用方须回滚事务。
+func CopyRows[T any](ctx context.Context, tx *sql.Tx, table string, columns []string, items []T, values func(int, T) []any) error {
+	if len(items) == 0 {
+		return nil
+	}
+	stmt, err := tx.PrepareContext(ctx, pq.CopyIn(table, columns...))
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for i, item := range items {
+		row := values(i, item)
+		if len(row) == 0 || len(row) != len(columns) {
+			return errors.New("批量写入的列数不一致")
+		}
+		if _, err := stmt.ExecContext(ctx, row...); err != nil {
+			return err
+		}
+	}
+	result, err := stmt.ExecContext(ctx)
+	return RequireRows(result, err, len(items))
 }
 
 // EachRow 逐行读取，查询、扫描或迭代失败都返回错误。失败时调用方应丢弃已收集的内容。

@@ -12,6 +12,9 @@ import (
 )
 
 func TestRequireRows(t *testing.T) {
+	if !errors.Is(store.RequireRows(nil, nil, 1), store.ErrWriteCount) {
+		t.Fatal("missing write result")
+	}
 	for _, n := range []int{0, 1, 3} {
 		if err := store.RequireRows(driver.RowsAffected(n), nil, n); err != nil {
 			t.Fatalf("%d writes: %v", n, err)
@@ -31,6 +34,39 @@ func TestRequireRows(t *testing.T) {
 	}
 	if err := store.RequireOne(driver.ResultNoRows, nil); err == nil || errors.Is(err, store.ErrWriteCount) {
 		t.Fatalf("unavailable row count: %v", err)
+	}
+}
+
+func TestCopyRowsPostgres(t *testing.T) {
+	db, _ := testkit.PlatformDSN(t)
+	ctx := t.Context()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `CREATE TEMP TABLE copy_items(pos int PRIMARY KEY, item text NOT NULL) ON COMMIT DROP`); err != nil {
+		t.Fatal(err)
+	}
+	columns := []string{"pos", "item"}
+	write := func(items ...string) error {
+		return store.CopyRows(ctx, tx, "copy_items", columns, items, func(i int, item string) []any { return []any{i, item} })
+	}
+	if err := write(); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.CopyRows(ctx, tx, "copy_items", columns, []int{0}, func(i, n int) []any { return nil }); err == nil {
+		t.Fatal("empty row was treated as a flush")
+	}
+	if err := write("first", "second"); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	if err := tx.QueryRowContext(ctx, `SELECT string_agg(item,',' ORDER BY pos) FROM copy_items`).Scan(&got); err != nil || got != "first,second" {
+		t.Fatalf("order %q: %v", got, err)
+	}
+	if err := write("duplicate"); err == nil || errors.Is(err, store.ErrWriteCount) {
+		t.Fatalf("lost constraint error: %v", err)
 	}
 }
 
