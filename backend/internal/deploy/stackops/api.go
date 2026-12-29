@@ -12,7 +12,6 @@ import (
 	"hiops/internal/deploy/stack"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
-	"hiops/internal/openapi"
 
 	"github.com/lib/pq"
 )
@@ -48,35 +47,6 @@ type DeployStackOpsCommandRunResponse struct {
 	CommandName    string                `json:"commandName" label:"运维命令名称"`
 	CommandBinding string                `json:"commandBinding" label:"命令绑定摘要"`
 	Receipts       []StackCommandReceipt `json:"receipts" label:"逐机受理回执" required:"true"`
-}
-
-func init() {
-	schemas := map[string]any{}
-	reflected := openapi.NewReflector(schemas)
-	reflected.Schema(struct {
-		Save      DeployStackOpsSaveRequest
-		Command   DeployStackOpsCommandRunRequest
-		StatusChk DeployStackOpsStatusCheckRequest
-	}{})
-	// StackOpsCheck.Config uses observe.CheckConfig. Preserve the strict
-	// definition, defaults and bounds registered by observe_check_writes.
-	delete(schemas, "CheckConfig")
-	openapi.RegisterFragment(openapi.Fragment{
-		Name:      "deploy_stackops_v1",
-		Reflected: reflected,
-		Schemas:   schemas,
-		Operations: map[string]openapi.OperationOverride{
-			"PUT /environments/{environment}/deploy/templates/{templateId}/stack-ops": {
-				RequestSchema: "DeployStackOpsSaveRequest",
-			},
-			"POST /environments/{environment}/deploy/stacks/{stackId}/ops/commands/{commandName}/run": {
-				RequestSchema: "DeployStackOpsCommandRunRequest",
-			},
-			"POST /environments/{environment}/deploy/stacks/{stackId}/ops/status/check": {
-				RequestSchema: "DeployStackOpsStatusCheckRequest",
-			},
-		},
-	})
 }
 
 func (s *Service) RegisterRoutes(m *http.ServeMux) {

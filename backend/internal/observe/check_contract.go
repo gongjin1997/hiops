@@ -13,8 +13,10 @@ import (
 // Check definitions share one schema across list, create and update.
 func init() {
 	schemas := map[string]any{}
-	openapi.ReflectSchema(CheckList{}, schemas)
-	openapi.ReflectSchema(ObserveCheckRunRequest{}, schemas)
+	// CheckConfig is also referenced by deployment checks. Keep its defaults
+	// and bounds on the same Go type wherever a route uses it.
+	reflected := openapi.NewReflector(schemas)
+	reflected.Schema(CheckList{})
 	def := schemas["CheckDefinition"].(map[string]any)
 	cfg := schemas["CheckConfig"].(map[string]any)
 	def["additionalProperties"] = false
@@ -33,16 +35,10 @@ func init() {
 	for field, value := range map[string]any{"method": http.MethodGet, "minInstances": 1, "expectExitCode": 0} {
 		config[field].(map[string]any)["default"] = value
 	}
-	const base = "/environments/{environment}/checks"
-	const model = "CheckDefinition"
 	openapi.RegisterFragment(openapi.Fragment{
-		Name:    "observe_check_writes",
-		Schemas: schemas,
+		Name: "observe_check_writes", Schemas: schemas, Reflected: reflected,
 		Operations: map[string]openapi.OperationOverride{
-			"GET " + base:                     {ResponseSchema: "CheckList"},
-			"POST " + base:                    {RequestSchema: model, ResponseSchema: model, SuccessStatus: "201"},
-			"PUT " + base + "/{checkId}":      {RequestSchema: model, ResponseSchema: model},
-			"POST " + base + "/{checkId}/run": {RequestSchema: "ObserveCheckRunRequest", RequestBodyOptional: true},
+			"POST /environments/{environment}/checks": {SuccessStatus: "201"},
 		},
 	})
 }
