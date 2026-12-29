@@ -16,7 +16,7 @@ func MaintenanceNodes(ctx context.Context, tx *sql.Tx, env string, ids []string)
 		return nil, nil
 	}
 	var nodes []string
-	err := store.WithEnvironmentTablesIfScoped(ctx, tx, env, func() error {
+	err := store.InEnvironment(ctx, tx, env, func() error {
 		var err error
 		nodes, err = store.Rows(ctx, tx, func(r *sql.Rows, id *string) error { return r.Scan(id) }, `SELECT n.id
  FROM node_agents n JOIN cmdb_hosts h ON h.id=n.host_asset_id

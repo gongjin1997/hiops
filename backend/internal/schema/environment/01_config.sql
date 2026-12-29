@@ -86,7 +86,6 @@ CREATE TABLE config_item_revisions (
 -- 配置文件。
 CREATE TABLE config_files (
  id text PRIMARY KEY,
- environment_id text NOT NULL CHECK (environment_id <> ''),
  application text NOT NULL DEFAULT '',
  file_name text NOT NULL,
  current_version integer NOT NULL CHECK (current_version > 0),
@@ -94,9 +93,9 @@ CREATE TABLE config_files (
  updated_by text,
  created_at timestamptz NOT NULL DEFAULT now(),
  updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (environment_id, file_name)
+ UNIQUE (file_name)
 );
-CREATE INDEX ON config_files (environment_id, application, file_name);
+CREATE INDEX ON config_files (application, file_name);
 
 -- 配置文件的每个版本。
 CREATE TABLE config_file_revisions (
@@ -114,18 +113,18 @@ CREATE TABLE config_file_revisions (
 CREATE TABLE software_artifacts (
  id text PRIMARY KEY,
  environment_id text NOT NULL CHECK (environment_id <> ''),
- artifact_type text NOT NULL DEFAULT 'release' CHECK (artifact_type IN ('release','kitting')),
- name text NOT NULL DEFAULT '',
- version text NOT NULL DEFAULT '',
- filename text NOT NULL DEFAULT '',
- digest text NOT NULL DEFAULT '',
- size_bytes bigint NOT NULL CHECK (size_bytes >= 0),
+ artifact_type text NOT NULL CHECK (artifact_type IN ('release','kitting')),
+ name text NOT NULL,
+ version text NOT NULL,
+ filename text NOT NULL,
+ digest text NOT NULL CHECK (digest ~ '^[0-9a-f]{64}$'),
+ size_bytes bigint NOT NULL CHECK (size_bytes > 0),
  storage_kind text NOT NULL,
  storage_location text NOT NULL DEFAULT '',
  body bytea,
  CONSTRAINT artifact_source CHECK (
     (storage_kind='inline' AND storage_location='' AND body IS NOT NULL AND octet_length(body)=size_bytes)
-    OR (storage_kind IN ('local','object_store') AND btrim(storage_location)<>'' AND body IS NULL)
+    OR (storage_kind='local' AND btrim(storage_location)<>'' AND body IS NULL)
  ),
  metadata jsonb NOT NULL DEFAULT '{}',
  created_by text NOT NULL DEFAULT '',
@@ -135,15 +134,13 @@ CREATE INDEX ON software_artifacts (environment_id, artifact_type, created_at DE
 CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version) WHERE artifact_type = 'release';
 CREATE INDEX ON software_artifacts (environment_id,name,version,lower(digest));
 
--- 直接存在库里的文件内容。
-CREATE TABLE software_transfer_files (
- appid text,
- pathname text,
- contents bytea NOT NULL,
+-- 内置交付文件库，地址写成 s3://delivery/<key>。内容不压缩，才能只读中间一段。
+CREATE TABLE delivery_files (
+ key text COLLATE "C" PRIMARY KEY,
+ contents bytea STORAGE EXTERNAL NOT NULL,
  sha256 bytea NOT NULL,
- owner_id text NOT NULL,
- updated_at timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY (appid, pathname)
+ updated_by text NOT NULL,
+ updated_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE FUNCTION hiops_deny_config_history_overwrite() RETURNS trigger LANGUAGE plpgsql AS $$

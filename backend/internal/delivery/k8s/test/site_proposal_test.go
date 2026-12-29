@@ -46,7 +46,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 		for _, name := range names {
 			req.Bindings = append(req.Bindings, site.ServiceBinding{ServiceName: name, Replicas: 1})
 		}
-		if _, err := h.Server.SiteService().SaveSitePlan(ctx, h.EnvID, req, "admin", "admin", "user"); err != nil {
+		if _, err := h.Server.Sites.SaveSitePlan(ctx, h.EnvID, req, "admin", "admin", "user"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -74,7 +74,7 @@ func TestSitePlanManifestBaselinePostgres(t *testing.T) {
 	}
 	save("shared", "web")
 	check("web", "latest", 1)
-	latest, err := h.Server.ProductVersionService().GetReadyVersion(ctx, "latest")
+	latest, err := h.Server.Versions.GetReadyVersion(ctx, "latest")
 	if err != nil {
 		t.Fatal(err)
 	}

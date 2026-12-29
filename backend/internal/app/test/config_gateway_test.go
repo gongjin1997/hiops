@@ -12,6 +12,7 @@ import (
 	"hiops/internal/configcenter"
 	"hiops/internal/configcenter/dictionarybook"
 	"hiops/internal/keyring"
+	"hiops/internal/testkit"
 
 	"hiops/internal/delivery/wire"
 
@@ -114,7 +115,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -165,9 +166,7 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('p407-node','main','converge-node','10.47.0.10',$1)`, releaseHash([]byte(nodeTok))); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES('p407-art','main','release','pay-app','1.0.0','pay.sh',$1,octet_length($2::bytea),'inline',$2::bytea)`, releaseHash(body), body); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p407-art", Env: "main", Name: "pay-app", Version: "1.0.0", Filename: "pay.sh", Content: body})
 
 	// 3a. Create release referencing the release config revision.
 	var rel1 map[string]any
@@ -185,19 +184,26 @@ func TestConfigConvergenceThreeStoresReleaseAndExplicitSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES('p407-pay','main','pay-app','application.properties',1)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES('p407-pay','pay-app','application.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('p407-pay',1,$1,$2)`, appCfgVersionID, sealedCfg); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES
- ('other-env','different','pay-app','application.properties',1),
- ('other-app','main','other','unrelated.properties',1);
- INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
- ('other-env',1,'other-env-v1','env','utf8'),('other-app',1,'other-app-v1','app','utf8')`); err != nil {
-		t.Fatal(err)
+	outside := testkit.AddEnvironment(t, db, "outside")
+	for _, seed := range []struct {
+		db                    *sql.DB
+		id, application, name string
+	}{
+		{outside, "other-env", "pay-app", "application.properties"}, {envDB, "other-app", "other", "unrelated.properties"},
+	} {
+		if _, err := seed.db.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES($1,$2,$3,1)`, seed.id, seed.application, seed.name); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := seed.db.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES($1,1,$1||'-v1','other','utf8')`, seed.id); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for _, version := range []string{"other-env-v1", "other-app-v1"} {
 		identityRequest(t, h, "POST", "/api/v1/environments/main/releases", map[string]any{
@@ -256,7 +262,7 @@ func TestDictionaryNamespacesAndScriptRulesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	rawH := s.Handler(nil)
 	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -750,7 +756,7 @@ func TestGatewayRulesAndQuota(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	api := httptest.NewServer(s.Handler(nil))
 	defer api.Close()

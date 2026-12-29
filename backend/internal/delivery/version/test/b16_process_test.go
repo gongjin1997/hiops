@@ -321,18 +321,18 @@ FOR EACH ROW EXECUTE FUNCTION interrupt_cleanup()`); err != nil {
 			}
 			if tc.name == "appStartup" {
 				srv, err := app.New(ctx, h.DB, app.Options{
-					AdminPassword: h.AdminPass, EnvironmentDSN: h.DSN, SoftwarePackageRoot: root, SoftwareStageDir: t.TempDir(),
+					AdminPassword: h.AdminPass, DSN: h.DSN, SoftwarePackageRoot: root, SoftwareStageDir: t.TempDir(),
 					Delivery: wire.Options{VersionSourceDir: h.KitRoot, CredentialKey: strings.Repeat("7c", 32)},
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
-				defer srv.Close()
+				defer srv.Envs.Close()
 				var exists bool
 				if err = h.DB.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM delivery_product_versions WHERE id=$1)", id).Scan(&exists); err != nil || exists {
 					t.Fatalf("app.New did not recover reservation: exists=%t err=%v", exists, err)
 				}
-				svc = srv.ProductVersionService()
+				svc = srv.Versions
 			}
 			if tc.name != "liveAfterTTL" {
 				pv, err := retry()

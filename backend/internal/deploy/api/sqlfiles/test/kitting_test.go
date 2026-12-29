@@ -29,14 +29,6 @@ func versionFile(t *testing.T, h *sampleproduct.ClusterHarness, id, rel, kind, v
  VALUES($1||':'||$2||':'||$3,$1,$2,$3,$2,$4,$5)
  ON CONFLICT(id) DO UPDATE SET sha256=excluded.sha256,content=excluded.content`, id, rel, kind, digest(value), value)
 }
-func kitRoot(t *testing.T, h *sampleproduct.ClusterHarness) string {
-	t.Helper()
-	db, opt, err := h.Server.EnvironmentService().OpenScopedDelivery(t.Context(), h.EnvID)
-	if err != nil || db != h.EnvDB() || opt.VersionSourceDir == "" {
-		t.Fatal("missing fixture mount")
-	}
-	return opt.VersionSourceDir
-}
 func mount(t *testing.T, root, rel, value string) string {
 	t.Helper()
 	if root == "" || !filepath.IsLocal(rel) {
@@ -85,20 +77,19 @@ func verifyKit(t *testing.T, h *sampleproduct.ClusterHarness, id, rel, value str
 }
 
 func TestKittingSQLMountPostgres(t *testing.T) {
-	f := newFixture(t, "mount")
+	f := newFixture(t)
 	h := f.member
 	before := state(t, h)
-	root := kitRoot(t, h)
 	const other = "db/测试 100%_+1.SQL"
 	versionFile(t, h, kitID, other, "sql", sampleBody)
-	mount(t, root, other, sampleBody)
+	mount(t, f.kits, other, sampleBody)
 	verifyKit(t, h, kitID, other, sampleBody)
 	versionFile(t, h, kitID, "/"+kitPath, "sql", sampleBody)
 	endpoint := kitURL(h, kitID, kitPath, digest(sampleBody))
 	checkKit(t, h, endpoint, 409)
-	mount(t, root, kitPath, sampleBody)
+	mount(t, f.kits, kitPath, sampleBody)
 	verifyKit(t, h, kitID, kitPath, sampleBody)
-	mount(t, root, kitPath, "-- changed")
+	mount(t, f.kits, kitPath, "-- changed")
 	checkKit(t, h, endpoint, 409)
 	if before != state(t, h) {
 		t.Fatal("verification changed template state")
@@ -107,12 +98,11 @@ func TestKittingSQLMountPostgres(t *testing.T) {
 }
 
 func TestKittingSQLSizePostgres(t *testing.T) {
-	f := newFixture(t, "mount")
+	f := newFixture(t)
 	h := f.member
-	root := kitRoot(t, h)
 	endpoint := kitURL(h, kitID, kitPath, digest(sampleBody))
 	versionFile(t, h, kitID, kitPath, "sql", sampleBody)
-	link := filepath.Join(root, kitPath)
+	link := filepath.Join(f.kits, kitPath)
 	if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -125,20 +115,20 @@ func TestKittingSQLSizePostgres(t *testing.T) {
 	}
 	exact := strings.Repeat("x", 4<<20)
 	versionFile(t, h, kitID, kitPath, "sql", exact)
-	mount(t, root, kitPath, exact)
+	mount(t, f.kits, kitPath, exact)
 	verifyKit(t, h, kitID, kitPath, exact)
 	for _, v := range []string{exact + "x", "", "bad\x00text", "\xff"} {
 		execFixture(t, h.DB, `UPDATE delivery_version_files SET sha256=$1 WHERE version_id=$2`, digest(v), kitID)
-		mount(t, root, kitPath, v)
+		mount(t, f.kits, kitPath, v)
 		checkKit(t, h, kitURL(h, kitID, kitPath, digest(v)), 409)
 	}
 	t.Log("evidence outside symlink refused, exact 4 MiB accepted, oversize empty and malformed content refused")
 }
 func TestKittingSQLRegistrationPostgres(t *testing.T) {
-	f := newFixture(t, "mount")
+	f := newFixture(t)
 	h := f.member
 	file(t, h, kitPath, sampleBody)
-	source := mount(t, kitRoot(t, h), kitPath, sampleBody)
+	source := mount(t, f.kits, kitPath, sampleBody)
 	endpoint := kitURL(h, kitID, kitPath, digest(sampleBody))
 	checkKit(t, h, endpoint, 404)
 	versionFile(t, h, kitID, kitPath, "container_manifest", sampleBody)

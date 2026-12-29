@@ -150,12 +150,12 @@ func PurgePlatform(ctx context.Context, db *sql.DB, policy Policy, now time.Time
 //   - API gateway call logs (gateway_calls)
 //
 // Each non-empty batch runs in a short transaction and writes a signed platform
-// audit record to controlDB recording the scope, environment, table, row count, and digest.
-func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID string, policy Policy, now time.Time, batchSize int) ([]PurgeRecord, error) {
+// audit record to platform recording the scope, environment, table, row count, and digest.
+func PurgeEnvironment(ctx context.Context, platform, envDB *sql.DB, envID string, policy Policy, now time.Time, batchSize int) ([]PurgeRecord, error) {
 	if err := Validate(policy); err != nil {
 		return nil, err
 	}
-	if controlDB == nil || envDB == nil {
+	if platform == nil || envDB == nil {
 		return nil, errors.New("数据库连接为空")
 	}
 	if now.IsZero() {
@@ -205,7 +205,7 @@ func PurgeEnvironment(ctx context.Context, controlDB, envDB *sql.DB, envID strin
 			errs = append(errs, ctx.Err())
 			break
 		}
-		rec, err := purgeBatchedEnv(ctx, controlDB, envDB, envID, tgt.table, tgt.cutoff, batchSize, tgt.query)
+		rec, err := purgeBatchedEnv(ctx, platform, envDB, envID, tgt.table, tgt.cutoff, batchSize, tgt.query)
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s(%s): %w", tgt.label, envID, err))
 			continue
@@ -258,10 +258,10 @@ func purgeBatchedControl(ctx context.Context, db *sql.DB, table string, cutoff t
 	return rec, nil
 }
 
-func purgeBatchedEnv(ctx context.Context, controlDB, envDB *sql.DB, envID, table string, cutoff time.Time, batch int, query string) (PurgeRecord, error) {
+func purgeBatchedEnv(ctx context.Context, platform, envDB *sql.DB, envID, table string, cutoff time.Time, batch int, query string) (PurgeRecord, error) {
 	rec := PurgeRecord{Scope: "environment", Env: envID, Table: table, Cutoff: cutoff}
 	overall := sha256.New()
-	sameDB := controlDB == envDB
+	sameDB := platform == envDB
 	for {
 		if ctx.Err() != nil {
 			return rec, ctx.Err()
@@ -292,14 +292,14 @@ func purgeBatchedEnv(ctx context.Context, controlDB, envDB *sql.DB, envID, table
 				return rec, err
 			}
 		} else {
-			if err := recordSplitDBPurgeAudit(ctx, controlDB, "retention.purge.start", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+			if err := recordSplitDBPurgeAudit(ctx, platform, "retention.purge.start", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
 				_ = tx.Rollback()
 				return rec, err
 			}
 			if err := tx.Commit(); err != nil {
 				return rec, err
 			}
-			if err := recordSplitDBPurgeAudit(ctx, controlDB, "retention.purge", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
+			if err := recordSplitDBPurgeAudit(ctx, platform, "retention.purge", "environment", envID, table, cutoff, n, rec.Batches, digest); err != nil {
 				return rec, err
 			}
 		}
@@ -336,8 +336,8 @@ func streamDeleteDigest(ctx context.Context, tx *sql.Tx, query string, cutoff ti
 	return n, hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func recordSplitDBPurgeAudit(ctx context.Context, controlDB *sql.DB, action, scope, envID, table string, cutoff time.Time, rows int64, batchNum int, digest string) error {
-	aTx, err := controlDB.BeginTx(ctx, nil)
+func recordSplitDBPurgeAudit(ctx context.Context, platform *sql.DB, action, scope, envID, table string, cutoff time.Time, rows int64, batchNum int, digest string) error {
+	aTx, err := platform.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}

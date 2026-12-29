@@ -97,7 +97,7 @@ func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {
 		t.Fatalf("latest for the project = %s, want the scoped run %s", latest.ID, scoped.ID)
 	}
 
-	svc := h.Server.SiteService()
+	svc := h.Server.Sites
 	_, scopedViolations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"})
 	for _, v := range scopedViolations {
 		if v.Target == "ghost-offline-host" {
@@ -210,7 +210,7 @@ func hasFailedNode(run site.PrecheckRun, host string) bool {
 // Coverage, not a fixed page of recent runs, determines which one applies.
 func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	h, pv, other := scopedPrecheckPlan(t)
-	ctx, svc := t.Context(), h.Server.SiteService()
+	ctx, svc := t.Context(), h.Server.Sites
 	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user")
 	if err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ func TestPrecheckReadSnapshotPostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_precheck_items(id,run_id,category,check_name,status) VALUES('i','run','node_online','在线','failed')`); err != nil {
 		t.Fatal(err)
 	}
-	svc := h.Server.SiteService()
+	svc := h.Server.Sites
 	writer, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -317,7 +317,7 @@ func TestPrecheckReadSnapshotPostgres(t *testing.T) {
 // inputs. It must not read the entire report or imported script bodies.
 func TestPrecheckGateProjectionPostgres(t *testing.T) {
 	h, pv, _ := scopedPrecheckPlan(t)
-	svc, ctx := h.Server.SiteService(), t.Context()
+	svc, ctx := h.Server.Sites, t.Context()
 	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "u", "操作员", "user")
 	if err != nil || !run.GateSatisfied {
 		t.Fatalf("need a passing scoped run: failed=%d err=%v", run.FailedCount, err)

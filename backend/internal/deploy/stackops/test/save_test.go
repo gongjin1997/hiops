@@ -12,9 +12,9 @@ import (
 // refuses what could only fail when the command or check runs.
 func TestStackOpsSaveValidationPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
- VALUES ('no-user','main','no-user','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','','{}',1),
-        ('strict','main','strict','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','runner','{"port":"[0-9]+","site":"[a-z]+"}',1)`)
+	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+ VALUES ('no-user','no-user','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','','{}',1),
+        ('strict','strict','shell','echo',encode(sha256('echo'::bytea),'hex'),'approved','runner','{"port":"[0-9]+","site":"[a-z]+"}',1)`)
 	fields := func(body string) []string {
 		t.Helper()
 		w := f.send("PUT", cfgURL, body)

@@ -26,11 +26,11 @@ func TestIdleReleasePollSkipsEnvironmentLockPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	idleToken, busyToken := rand.Text(), rand.Text()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('idle','main','idle','192.0.2.10',$1,now()-interval '40 minutes'),
@@ -120,11 +120,11 @@ func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	tok, peerTok := rand.Text(), rand.Text()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('n03','main','n03','192.0.2.20',$1,now()),('n03-peer','main','n03-peer','192.0.2.21',$2,now())`,
@@ -166,13 +166,13 @@ func TestIdleClaimListsPendingWorkPostgres(t *testing.T) {
 	if got == nil || len(*got) != 2 || (*got)[0] != "lifecycle" || (*got)[1] != "peer-probes" {
 		t.Fatalf("queued lifecycle and probe: pending = %v", got)
 	}
-	envDB, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	envDB, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO ops_jobs(id,app_id,name,kind,requester,fingerprint,parameters,deadline) VALUES
- ('j','main','job','runscript','initial-admin','test','{}',now()+interval '1 minute'),
- ('expired','main','old','runscript','initial-admin','expired','{}',now()-interval '1 minute');
+	if _, err := envDB.Exec(`INSERT INTO ops_jobs(id,name,kind,requester,fingerprint,parameters,deadline) VALUES
+ ('j','job','runscript','initial-admin','test','{}',now()+interval '1 minute'),
+ ('expired','old','runscript','initial-admin','expired','{}',now()-interval '1 minute');
  INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES
  ('other','j','n03-peer','n03-peer','192.0.2.21','unused','queued'),
  ('stale','expired','n03','n03','192.0.2.20','unused','queued')`); err != nil {
@@ -205,11 +205,11 @@ func TestNodeClaimSkipsTaskNotReadyYetPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	token := rand.Text()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('n1','main','n1','192.0.2.20',$1,now())`, release.ReleaseHash([]byte(token))); err != nil {

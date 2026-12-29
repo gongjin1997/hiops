@@ -3,19 +3,21 @@ package filestore
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
+	"hiops/internal/keyring"
 	"hiops/internal/objectstore"
 	"hiops/internal/openapi"
+	"hiops/internal/outbound"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -25,8 +27,6 @@ type API struct {
 	DB  *sql.DB
 	IAM *iam.Service
 	Key string
-	// Use the existing platform object store form validator and credential writer.
-	Seal func(context.Context, string, FileStoreConfig, FileStoreCredentials, string) ([]byte, []byte, error)
 }
 
 type FileStoreInput struct {
@@ -139,30 +139,30 @@ func respond(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, 404, "环境或对象存储不存在")
-	case errors.Is(err, errConflict), errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23503"):
-		httpx.Fail(w, 409, "名称已占用、修订已变更或存储仍被引用，请刷新后重试")
+	case errors.Is(err, errConflict):
+		httpx.Fail(w, 409, "已经被别人改过，请刷新后重试")
+	case errors.As(err, &pg) && pg.Code == "23505":
+		httpx.FailField(w, "name", "这个环境里已经有同名的存储")
 	case errors.Is(err, errInvalid):
 		httpx.Fail(w, 409, "无法使用已保存的对象存储，请检查集成配置和凭据密钥")
 	default:
-		httpx.InternalError(w, err)
+		httpx.StoreError(w, err)
 	}
 }
 
 func (a API) list(_ http.ResponseWriter, r *http.Request, tx *sql.Tx, _ httpx.Actor) (any, error) {
-	out := FileStoreList{Items: []FileStoreEntry{}}
-	rows, err := tx.QueryContext(r.Context(), selectEntry+" ORDER BY s.environment_id,s.name,s.id")
-	if err != nil {
-		return nil, err
+	rows, err := store.Rows(r.Context(), tx, scan, selectEntry+" ORDER BY environment_id,name,id")
+	out := FileStoreList{Items: make([]FileStoreEntry, len(rows))}
+	for i, s := range rows {
+		out.Items[i] = s.FileStoreEntry
 	}
-	defer rows.Close()
-	for rows.Next() {
-		s, err := scan(rows)
-		if err != nil {
-			return nil, err
-		}
-		out.Items = append(out.Items, s.FileStoreEntry)
-	}
-	return out, rows.Err()
+	return out, err
+}
+
+// Endpoints lists the registered addresses. Only platform administrators
+// register them: environment managers pick an entry but cannot supply a URL.
+func Endpoints(ctx context.Context, q store.Queryer) ([]string, error) {
+	return store.Rows(ctx, q, func(r *sql.Rows, to *string) error { return r.Scan(to) }, "SELECT DISTINCT endpoint FROM env_file_stores")
 }
 
 func record(ctx context.Context, tx *sql.Tx, actor httpx.Actor, action string, s FileStoreEntry, outcome string) error {
@@ -170,29 +170,54 @@ func record(ctx context.Context, tx *sql.Tx, actor httpx.Actor, action string, s
 }
 
 func unreferenced(ctx context.Context, tx *sql.Tx, id string, revision int64) (row, error) {
-	// Lock the stable ID before joining the credential row. A concurrent
-	// edit replaces its credential scope, but still conflicts on revision.
-	var current int64
-	if err := tx.QueryRowContext(ctx, "SELECT revision FROM env_file_stores WHERE id=$1 FOR UPDATE", id).Scan(&current); err != nil {
-		return row{}, err
-	}
-	if current != revision {
-		return row{}, errConflict
-	}
-	s, err := load(ctx, tx, id, true)
+	s, err := load(ctx, tx, id, "FOR UPDATE")
 	if err != nil {
 		return row{}, err
 	}
-	var used bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storage_bindings WHERE environment_id=$1 AND store_id=$2)
- OR EXISTS(SELECT 1 FROM ops_collection_objects WHERE environment_id=$1 AND store_id=$2)`, s.Env, id).Scan(&used)
-	if err != nil {
-		return row{}, err
-	}
-	if used {
+	if s.Revision != revision {
 		return row{}, errConflict
 	}
-	return s, nil
+	var selected bool
+	var files int
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM env_storage_bindings WHERE environment_id=$1 AND store_id=$2),
+ (SELECT count(*) FROM ops_collection_objects WHERE environment_id=$1 AND store_id=$2)`, s.Env, id).Scan(&selected, &files); err != nil {
+		return row{}, err
+	}
+	switch {
+	case selected:
+		err = httpx.Reject(409, "环境正在用这个存储收集文件，请先在环境里换一个或解除绑定")
+	case files > 0:
+		err = httpx.Reject(409, fmt.Sprintf("这个存储里还有 %d 个收集来的文件没有清理，暂时不能修改或删除", files))
+	}
+	return s, err
+}
+
+// clean trims the input and collects what the administrator has to correct.
+func (in *FileStoreInput) clean(ctx context.Context) (wrong httpx.FieldErrors) {
+	in.Name = wrong.Name("name", "存储名称", in.Name, 128)
+	cfg := &in.Config
+	cfg.Endpoint, cfg.Bucket, cfg.Region = strings.TrimSpace(cfg.Endpoint), strings.TrimSpace(cfg.Bucket), strings.TrimSpace(cfg.Region)
+	if field, message := cfg.store(FileStoreCredentials{}).Problem(); field != "" {
+		wrong.Add("config."+field, message)
+	} else {
+		// Registration itself makes the address a trusted one. Addresses that are
+		// always denied, such as cloud metadata, are still refused.
+		purpose := objectstore.Purpose
+		purpose.Registered = []string{cfg.Endpoint}
+		if outbound.CheckPurposeURLForSave(ctx, purpose, cfg.Endpoint) != nil {
+			wrong.Add("config.endpoint", "这个地址不允许平台访问，请换一个")
+		}
+	}
+	if c := in.Credentials; c != nil {
+		c.AccessKey, c.SecretKey = strings.TrimSpace(c.AccessKey), strings.TrimSpace(c.SecretKey)
+		for _, part := range []struct{ field, label, value string }{
+			{"credentials.accessKey", "访问密钥标识", c.AccessKey},
+			{"credentials.secretKey", "访问密钥值", c.SecretKey},
+		} {
+			wrong.Name(part.field, part.label, part.value, 512)
+		}
+	}
+	return wrong
 }
 
 func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor) (any, error) {
@@ -205,42 +230,28 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 		httpx.FailField(w, "revision", "新建不填修订，编辑需提供当前修订")
 		return nil, nil
 	}
-	in.Name = strings.TrimSpace(in.Name)
-	if in.Name == "" || utf8.RuneCountInString(in.Name) > 128 || strings.IndexFunc(in.Name, unicode.IsControl) >= 0 {
-		httpx.FailField(w, "name", "请输入不超过 128 个字符的存储名称")
-		return nil, nil
-	}
-	cfg := in.Config
-	cfg.Endpoint = strings.TrimSpace(cfg.Endpoint)
-	cfg.Bucket = strings.TrimSpace(cfg.Bucket)
-	cfg.Region = strings.TrimSpace(cfg.Region)
-	if cfg.SignatureVersion == "" {
-		cfg.SignatureVersion = objectstore.SignatureV4
-	}
-	if cfg.SignatureVersion != objectstore.SignatureV4 {
-		httpx.FailField(w, "config.signatureVersion", "文件收集只支持 v4 签名")
-		return nil, nil
-	}
 	ctx := r.Context()
+	if wrong := in.clean(ctx); wrong.Any() {
+		httpx.FailFields(w, wrong.List())
+		return nil, nil
+	}
 	if err := tx.QueryRowContext(ctx, `SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE`, in.Env).Scan(&in.Env); err != nil {
 		return nil, err
 	}
-	s := FileStoreEntry{FileStoreSummary: FileStoreSummary{ID: r.PathValue("store"), Name: in.Name, Revision: in.Revision + 1}, Config: cfg, Env: in.Env, HasCredentials: true}
-	key := a.Key
-	var old row
-	var err error
+	s := FileStoreEntry{FileStoreSummary: FileStoreSummary{ID: r.PathValue("store"), Name: in.Name, Revision: in.Revision + 1}, Config: in.Config, Env: in.Env}
+	action := "update"
 	if create {
-		s.ID = store.UID()
+		s.ID, action = store.UID(), "create"
 	} else {
-		old, err = unreferenced(ctx, tx, s.ID, in.Revision)
+		old, err := unreferenced(ctx, tx, s.ID, in.Revision)
 		if err != nil {
 			return nil, err
 		}
 		if old.Env != s.Env {
 			return nil, sql.ErrNoRows
 		}
-		if in.Credentials == nil && cfg.Endpoint == old.Config.Endpoint {
-			c, err := old.credentials(key)
+		if in.Credentials == nil && s.Config.Endpoint == old.Config.Endpoint {
+			c, err := old.credentials(a.Key)
 			if err != nil {
 				return nil, err
 			}
@@ -251,73 +262,48 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 		httpx.FailField(w, "credentials", "首次登记或修改端点时请填写完整访问凭据")
 		return nil, nil
 	}
-	scope := s.ownerScope()
-	raw, sealed, err := a.Seal(ctx, scope, cfg, *in.Credentials, key)
+	plain, err := json.Marshal(in.Credentials)
 	if err != nil {
-		httpx.FailField(w, "config", "请检查对象存储端点、桶、区域、访问凭据及平台凭据密钥")
-		return nil, nil
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO env_integrations(scope,kind,config,secret_enc,updated_by) VALUES($1,$2,$3,$4,$5)`, scope, Kind, raw, sealed, actor.ID); err != nil {
 		return nil, err
 	}
-	action := "create"
-	if create {
-		_, err = tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,environment_id,name,revision,scope) VALUES($1,$2,$3,1,$4)`, s.ID, s.Env, s.Name, scope)
-	} else {
-		action = "update"
-		_, err = tx.ExecContext(ctx, `UPDATE env_file_stores SET name=$2,revision=$3,scope=$4 WHERE id=$1`, s.ID, s.Name, s.Revision, scope)
-		if err == nil {
-			err = old.dropCredential(ctx, tx)
-		}
-	}
+	sealed, err := keyring.SealCredential(a.Key, s.owner(), string(plain))
 	if err != nil {
+		return nil, errInvalid
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,environment_id,name,revision,endpoint,bucket,region,sealed) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+ ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision,endpoint=excluded.endpoint,bucket=excluded.bucket,region=excluded.region,sealed=excluded.sealed`,
+		s.ID, s.Env, s.Name, s.Revision, s.Config.Endpoint, s.Config.Bucket, s.Config.Region, sealed); err != nil {
 		return nil, err
 	}
 	return s, record(ctx, tx, actor, action, s, "success")
 }
 
-func (s row) dropCredential(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `DELETE FROM env_integrations WHERE scope=$1 AND kind=$2`, s.scope, Kind)
-	return err
-}
-
 func (a API) remove(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor) (any, error) {
-	var in FileStoreRevision
-	if !httpx.DecodeLimit(w, r, &in, 1024) {
-		return nil, nil
-	}
-	if in.Revision < 1 {
-		httpx.FailField(w, "revision", "请提供当前修订")
+	revision, ok := expected(w, r)
+	if !ok {
 		return nil, nil
 	}
 	ctx := r.Context()
-	s, err := unreferenced(ctx, tx, r.PathValue("store"), in.Revision)
+	s, err := unreferenced(ctx, tx, r.PathValue("store"), revision)
 	if err != nil {
 		return nil, err
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM env_file_stores WHERE id=$1", s.ID); err != nil {
 		return nil, err
 	}
-	if err = s.dropCredential(ctx, tx); err != nil {
-		return nil, err
-	}
 	return FileStoreDeletion{s.ID}, record(ctx, tx, actor, "delete", s.FileStoreEntry, "success")
 }
 
 func (a API) probe(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor) (any, error) {
-	var in FileStoreRevision
-	if !httpx.DecodeLimit(w, r, &in, 1024) {
+	revision, ok := expected(w, r)
+	if !ok {
 		return nil, nil
 	}
-	if in.Revision < 1 {
-		httpx.FailField(w, "revision", "请提供当前修订")
-		return nil, nil
-	}
-	s, err := load(r.Context(), tx, r.PathValue("store"), false)
+	s, err := load(r.Context(), tx, r.PathValue("store"), "FOR SHARE")
 	if err != nil {
 		return nil, err
 	}
-	if s.Revision != in.Revision {
+	if s.Revision != revision {
 		return nil, errConflict
 	}
 	client, err := s.remote(a.Key)
@@ -326,10 +312,22 @@ func (a API) probe(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor htt
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 	defer cancel()
-	ok := client.Probe(ctx) == nil
-	outcome := "success"
-	if !ok {
-		outcome = "failure"
+	passed, outcome := true, "success"
+	if client.Probe(ctx) != nil {
+		passed, outcome = false, "failure"
 	}
-	return FileStoreTestResult{s.Revision, ok}, record(r.Context(), tx, actor, "test", s.FileStoreEntry, outcome)
+	return FileStoreTestResult{s.Revision, passed}, record(r.Context(), tx, actor, "test", s.FileStoreEntry, outcome)
+}
+
+// expected reads the revision that the caller saw.
+func expected(w http.ResponseWriter, r *http.Request) (int64, bool) {
+	var in FileStoreRevision
+	if !httpx.DecodeLimit(w, r, &in, 1024) {
+		return 0, false
+	}
+	if in.Revision < 1 {
+		httpx.FailField(w, "revision", "请提供当前修订")
+		return 0, false
+	}
+	return in.Revision, true
 }

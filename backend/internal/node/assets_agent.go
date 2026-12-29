@@ -26,7 +26,7 @@ func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Req
 	}
 	defer tx.Rollback()
 	if err = release.TouchReleaseAgent(ctx, tx, agent); err == nil {
-		err = store.WithEnvironmentTablesIfScoped(ctx, tx, agent.Project, func() error { return host.Report(ctx, tx, agent.Project, agent.ID, snapshot) })
+		err = store.InEnvironment(ctx, tx, agent.Project, func() error { return host.Report(ctx, tx, agent.Project, agent.ID, snapshot) })
 	}
 	if err == nil {
 		err = tx.Commit()

@@ -566,8 +566,8 @@ func TestExecRejectsHostsWithoutAgentPostgres(t *testing.T) {
 
 	// Seed an approved script with its current digest.
 	scriptDigest := releaseHash([]byte(scriptBody))
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
- VALUES($1,'main','统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
+	execSQL(`INSERT INTO ops_scripts(id,script_name,script_desc,type,execute_user,content,sha256,grade,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES($1,'统一重启脚本','测试','shell','root',$2,$3,'ordinary','approved','initial-admin',now(),'initial-admin',now())`, scriptID, scriptBody, scriptDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  VALUES($1,'main',$2,1,jsonb_build_array($3::text))`, agentNodeID, agentHost, scriptDigest)
 
@@ -636,16 +636,16 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 		}
 	}
 	bodyBytes := []byte("exec-view-payload")
-	execSQL(`INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
- VALUES('exec-ops-1','巡检脚本作业','main','runscript','success','{"parameters":{"private":"job-private-parameter"}}','initial-admin','sample',$1,$1,$1)`, tOld)
+	execSQL(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline,finished_at)
+ VALUES('exec-ops-1','巡检脚本作业','runscript','success','{"parameters":{"private":"job-private-parameter"}}','initial-admin','sample',$1,$1,$1)`, tOld)
 	execSQL(`INSERT INTO ops_job_logs(id,job,running_log,created_date,created_by)
  VALUES('exec-ops-1','exec-ops-1','[{"taskType":"done","message":"ok"}]',$1,'initial-admin')`, tOld)
 	execSQL(`INSERT INTO exec_runs(id,environment_id,kind,source_ref,status,actor,started_at,finished_at) VALUES('exec-stack-1','main','template','pay-template','failed','initial-admin',$1,$1)`, tMid)
 	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body)
  VALUES('exec-art-1','main','release','billing-svc','1.2.3','billing.bin',$1,octet_length($2::bytea),'inline',$2::bytea)`, releaseHash(bodyBytes), bodyBytes)
-	execSQL(`INSERT INTO config_files(id,environment_id,file_name,current_version)
- VALUES('exec-cfg-1','main','billing.conf',1),
-       ('exec-cfg-prod','main','billing-prod.conf',1)`)
+	execSQL(`INSERT INTO config_files(id,file_name,current_version)
+ VALUES('exec-cfg-1','billing.conf',1),
+       ('exec-cfg-prod','billing-prod.conf',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('exec-cfg-1',1,'exec-cfgv-1',convert_to('PORT=8080','UTF8'),'utf8'),
        ('exec-cfg-prod',1,'exec-cfgv-prod',convert_to('PORT=8443','UTF8'),'utf8')`)
@@ -804,11 +804,10 @@ func TestExecutionRecordsAndUnifiedApprovalPoliciesPostgres(t *testing.T) {
 
 	// Seed an approved script and a file in the software repository.
 	const approvedScript = "echo p409-approved-ok"
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body)
- VALUES('p409-file','main','release','demo-config','1','demo.cfg',$1,5,'inline','cfg=1')`, releaseHash([]byte("cfg=1")))
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p409-file", Env: "main", Name: "demo-config", Version: "1", Filename: "demo.cfg", Content: []byte("cfg=1")})
 	approvedDigest := releaseHash([]byte(approvedScript))
-	execSQL(`INSERT INTO ops_scripts(id,appid,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
- VALUES('p409-script-1','main','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
+	execSQL(`INSERT INTO ops_scripts(id,script_name,type,execute_user,content,sha256,script_status,created_by,created_date,approved_by,approved_at)
+ VALUES('p409-script-1','p409-ok','shell','root',$1,$2,'approved','initial-admin',now(),'initial-admin',now())`, approvedScript, approvedDigest)
 	execSQL(`INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_digests)
  SELECT id, environment_id, name, 1, jsonb_build_array($1::text) FROM node_agents WHERE environment_id='main'`, approvedDigest)
 
@@ -910,12 +909,10 @@ func TestDisabledHostsRefusedOnReleasesAndFlows(t *testing.T) {
 	  ('p10-prod-node','main','prod-srv-1','10.10.1.10',$1,now()),
 	  ('p10-stg-node','main','stg-srv-1','10.10.1.20',$2,now())`, releaseHash([]byte("p10-tok-prod")), releaseHash([]byte("p10-tok-stg")))
 	execSQL(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','pay-svc','支付服务') ON CONFLICT DO NOTHING`)
-	execSQL(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body)
-	 VALUES('p10-art-1','main','release','pay-svc','1.0.0','pay.bin',$1,12,'inline','pay-binary-1')`,
-		releaseHash([]byte("pay-binary-1")))
-	execSQL(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES
-	  ('p10-cfg-stg','main','app.env',1),
-	  ('p10-cfg-prod','main','prod.env',1)`)
+	testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: "p10-art-1", Env: "main", Name: "pay-svc", Version: "1.0.0", Filename: "pay.bin", Content: []byte("pay-binary-1")})
+	execSQL(`INSERT INTO config_files(id,file_name,current_version) VALUES
+	  ('p10-cfg-stg','app.env',1),
+	  ('p10-cfg-prod','prod.env',1)`)
 	execSQL(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES
 	  ('p10-cfg-stg',1,'p10-cfgv-stg',convert_to('ENV=staging','UTF8'),'utf8'),
 	  ('p10-cfg-prod',1,'p10-cfgv-prod',convert_to('ENV=production','UTF8'),'utf8')`)
@@ -1075,7 +1072,7 @@ func runRegisteredScript(t *testing.T, s *Server, h http.Handler, cookie *http.C
 		if time.Now().After(deadline) {
 			t.Fatalf("the script did not finish: %+v", run)
 		}
-		if _, err := s.ExecutionService().AdvanceRun(t.Context(), run.ID); err != nil {
+		if _, err := s.Execution.AdvanceRun(t.Context(), run.ID); err != nil {
 			t.Fatal(err)
 		}
 		identityRequest(t, h, http.MethodGet, "/api/v1/environments/main/executions/"+run.ID, nil, cookie, http.StatusOK, &run)

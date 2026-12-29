@@ -67,11 +67,11 @@ func newEventsAuthHarness(t *testing.T) *eventsAuthHarness {
 	}
 	db := testkit.FreshDB(t, dsn)
 	adminPass := "EvtAuth-" + rand.Text() + "-Aa2!"
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: adminPass})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: adminPass})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 

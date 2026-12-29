@@ -11,8 +11,8 @@ func TestSchedulersEndOverdueNodeJobPostgres(t *testing.T) {
 	s, _ := projectionServer(t, Options{})
 	env := mainEnvDB(t, s)
 	if _, err := env.Exec(`
- INSERT INTO ops_jobs(id,name,app_id,kind,parameters,requester,fingerprint,deadline)
- VALUES('silent','silent','main','runscript','{}','initial-admin','silent',now()-interval '1 minute');
+ INSERT INTO ops_jobs(id,name,kind,parameters,requester,fingerprint,deadline)
+ VALUES('silent','silent','runscript','{}','initial-admin','silent',now()-interval '1 minute');
 INSERT INTO ops_job_targets(id,job,node_id,node_name,credential_hash,address,status)
 VALUES('silent-target','silent','node-a','node-a','hash','192.0.2.9','running')`); err != nil {
 		t.Fatal(err)

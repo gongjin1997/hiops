@@ -24,11 +24,11 @@ func TestAttentionCheckpointAndExpiryPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2", Delivery: wire.Options{PrecheckMaxAge: time.Hour}})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2", Delivery: wire.Options{PrecheckMaxAge: time.Hour}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	session := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)

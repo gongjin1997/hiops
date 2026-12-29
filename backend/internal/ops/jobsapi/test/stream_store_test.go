@@ -32,7 +32,7 @@ import (
 // link(2) to model an atomic If-None-Match create under concurrent requests.
 type streamStore struct {
 	id, dir                                        string
-	client                                         objectstore.ObjectStore
+	client                                         objectstore.Store
 	attempts, created, gets, deletes               atomic.Int32
 	loseReply, earlyConflict, failRead, failDelete atomic.Bool
 	first                                          chan struct{}
@@ -46,7 +46,7 @@ func (s *streamStore) path(key string) string { return filepath.Join(s.dir, file
 func (s *streamStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	auth := r.Header.Get("Authorization")
 	at, err := time.Parse("20060102T150405Z", r.Header.Get("X-Amz-Date"))
-	s.client.SignV4(r, r.URL.Query(), at)
+	s.client.Sign(r, at)
 	if err != nil || auth != r.Header.Get("Authorization") || !streamObject.MatchString(r.URL.Path) {
 		w.WriteHeader(403)
 		return
@@ -146,7 +146,7 @@ func (s *streamStore) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func registerStreamStore(t *testing.T, h *sampleproduct.ClusterHarness, name string, pause bool) *streamStore {
 	t.Helper()
-	s := &streamStore{dir: t.TempDir(), client: objectstore.ObjectStore{AccessKey: store.UID(), SecretKey: store.UID()}}
+	s := &streamStore{dir: t.TempDir(), client: objectstore.Store{AccessKey: store.UID(), SecretKey: store.UID()}}
 	if pause {
 		s.first = make(chan struct{})
 		s.resume = make(chan struct{})
@@ -154,7 +154,7 @@ func registerStreamStore(t *testing.T, h *sampleproduct.ClusterHarness, name str
 	srv := httptest.NewServer(s)
 	t.Cleanup(srv.Close)
 	var saved struct{ ID string }
-	form := collectMap{"name": name, "envId": h.EnvID, "config": collectMap{"endpoint": srv.URL, "bucket": "sample", "signatureVersion": "v4"}, "credentials": collectMap{"accessKey": s.client.AccessKey, "secretKey": s.client.SecretKey}}
+	form := collectMap{"name": name, "envId": h.EnvID, "config": collectMap{"endpoint": srv.URL, "bucket": "sample", "region": ""}, "credentials": collectMap{"accessKey": s.client.AccessKey, "secretKey": s.client.SecretKey}}
 	collectRequest(t, h, "POST", fileStores, form, nil, 201, &saved)
 	s.id = saved.ID
 	return s
@@ -280,7 +280,7 @@ func exerciseSize(t *testing.T, size int64) {
 	link := receiptLink(t, h, run)
 	var ok bool
 	if err := h.EnvDB().QueryRow(`SELECT j.payload IS NULL AND j.size_bytes=$1 AND j.digest=$2 AND t.status='success'
-AND t.receipt->>'sha256'=$2 AND NOT EXISTS(SELECT 1 FROM software_transfer_files)
+AND t.receipt->>'sha256'=$2 AND NOT EXISTS(SELECT 1 FROM delivery_files)
 AND EXISTS(SELECT 1 FROM ops_collection_objects a WHERE a.job=j.id AND a.target_id=t.id AND a.archive_pin=j.parameters->>'archivePin')
 FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id WHERE t.id=$3`, size, digest, id).Scan(&ok); err != nil || !ok {
 		t.Fatal("missing stream metadata or SQL payload", err)

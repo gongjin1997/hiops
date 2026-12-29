@@ -484,7 +484,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	assertWFFieldErrors(t, doWFRequest(t, op, http.MethodPost, base, createAlias, http.StatusUnprocessableEntity), "", "SelectedServices")
 
 	// Direct public Go API CreateProject with non-nil empty []string{} -> FieldErrors, ZERO DB write!
-	if _, err := h.Server.WorkflowService().CreateProject(ctx, h.EnvID, workflow.CreateProjectRequest{
+	if _, err := h.Server.Workflows.CreateProject(ctx, h.EnvID, workflow.CreateProjectRequest{
 		Name:             "rej-create-go-empty",
 		Product:          sampleproduct.ProductCode,
 		Scenario:         workflow.ScenarioDeploy,
@@ -538,7 +538,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	}
 	// Direct public Go API UpdateProjectConfig with []string{} -> FieldErrors, ZERO DB write!
 	badDesc := "go-must-not-write"
-	if _, err := h.Server.WorkflowService().UpdateProjectConfig(ctx, h.EnvID, omittedProj.ID, workflow.UpdateProjectConfigRequest{
+	if _, err := h.Server.Workflows.UpdateProjectConfig(ctx, h.EnvID, omittedProj.ID, workflow.UpdateProjectConfigRequest{
 		Description:      &badDesc,
 		SelectedServices: []string{},
 	}, opID, "wf160-op", "user"); err == nil {
@@ -830,7 +830,7 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 	}
 	for i, name := range []string{"lab-a", "lab-b"} {
 		entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: product, TargetKey: name, ServiceName: "lab", VersionID: f.versions[2].ID, Version: "2.0", PreviousVersion: f.versions[i].Version, PreviousVersionID: f.versions[i].ID}
-		if err := h.Server.SiteService().RecordExecutionSuccess(t.Context(), entry); err != nil {
+		if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), entry); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -953,7 +953,7 @@ func (f planRegistryFixture) plan(t *testing.T, action string) workflow.Delivery
 	var plan, read workflow.DeliveryPlan
 	f.h.API("POST", f.path+action, map[string]any{}, 200, &plan)
 	f.h.API("GET", f.path+"/plan", nil, 200, &read)
-	stored, err := f.h.Server.WorkflowService().GetPlan(t.Context(), f.h.EnvID, f.project.ID)
+	stored, err := f.h.Server.Workflows.GetPlan(t.Context(), f.h.EnvID, f.project.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1044,7 +1044,7 @@ func (f planRegistryFixture) stageAdmission(t *testing.T) {
 		planExec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,$2,$1,$3,$1)`,
 			host, h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
 		pv := f.versions[i]
-		digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
+		digest, err := h.Server.Sites.PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1056,7 +1056,7 @@ func (f planRegistryFixture) clearFixtureRegistrations(t *testing.T) {
 	t.Helper()
 	// Model a pre-fix plan saved without registrations in the current environment.
 	planExec(t, f.h.DB, `DELETE FROM delivery_version_script_approvals WHERE environment_id=$1`, f.h.EnvID)
-	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts WHERE appid=$1`, f.h.EnvID)
+	planExec(t, f.h.EnvDB(), `DELETE FROM ops_scripts`)
 }
 
 func (f planRegistryFixture) failWrites(t *testing.T, table, action string) func() {
@@ -1292,7 +1292,7 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 	t.Run("externalWorkStillRunning", func(t *testing.T) {
 		f := newPlanRegistry(t, false)
 		id := f.failedRun(t)
-		registry := f.h.Server.WorkflowService().ExecutionService.Registry
+		registry := f.h.Server.Workflows.ExecutionService.Registry
 		original, ok := registry.Get("script")
 		if !ok {
 			t.Fatal("script executor unavailable")
@@ -1402,7 +1402,7 @@ func TestPlanRegistrationReusePostgres(t *testing.T) {
 		before := planState(t, f.h)
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		_, err = f.h.Server.WorkflowService().RetryFailed(ctx, f.h.EnvID, f.project.ID, planOperator(f.project.CreatedBy), workflow.ExecutionOverrides{})
+		_, err = f.h.Server.Workflows.RetryFailed(ctx, f.h.EnvID, f.project.ID, planOperator(f.project.CreatedBy), workflow.ExecutionOverrides{})
 		var gate *workflow.GateError
 		if !errors.As(err, &gate) || gate.Status != 409 || len(gate.Violations) != 1 ||
 			gate.Violations[0].Code != "retry_requires_reconciliation" || ctx.Err() != nil || before != planState(t, f.h) {
@@ -1452,7 +1452,7 @@ func TestPlanSnapshotRebindPostgres(t *testing.T) {
 			if current.ParamSnapshotID != want || current.PlanFrozen || current.ExecutionRunID != "" || current.VerifyRunID != "" {
 				t.Error("new draft did not match its retained history")
 			}
-			if _, err := workflow.LoadParamSnapshotByID(t.Context(), f.h.DB, f.h.Server.WorkflowService().CredentialKey, original.ParamSnapshotID); err != nil {
+			if _, err := workflow.LoadParamSnapshotByID(t.Context(), f.h.DB, f.h.Server.Workflows.CredentialKey, original.ParamSnapshotID); err != nil {
 				t.Fatal("replan lost original receipt parameters", err)
 			}
 		})
@@ -1537,7 +1537,7 @@ func TestPlanRegistrationFinalIdentityPostgres(t *testing.T) {
 	// Change an earlier row during the second registration without changing
 	// its digest, ID or rules. Only final identity verification can catch it.
 	planExec(t, f.h.EnvDB(), `CREATE FUNCTION inject_account_drift() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN UPDATE ops_scripts SET execute_user='different' WHERE appid=NEW.appid AND id<>NEW.id; RETURN NEW; END $$;
+ BEGIN UPDATE ops_scripts SET execute_user='different' WHERE id<>NEW.id; RETURN NEW; END $$;
  CREATE TRIGGER drift AFTER INSERT ON ops_scripts FOR EACH ROW EXECUTE FUNCTION inject_account_drift()`)
 	f.rejected(t, "/plan", 409)
 	f.assertAccounts(t, nil)
@@ -1552,7 +1552,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 404)
 	h.API("PUT", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, map[string]string{"level": "read"}, 200, nil)
 	doWFRequest(t, op, "POST", f.path+"/actions/plan", map[string]any{}, 403)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	for _, kind := range []string{"service_account", "user"} {
 		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", kind); err == nil {
 			t.Fatal("insufficient authority accepted")
@@ -1579,13 +1579,13 @@ func (f planRegistryFixture) behindWriter(t *testing.T, client *sampleproduct.Cl
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	holder, err := f.h.DB.BeginTx(ctx, nil)
+	holder, err := f.h.EnvDB().BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Rollback()
 	var pid int
-	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+f.h.EnvID).Scan(&pid, new(any)); err != nil {
+	if err := holder.QueryRowContext(ctx, `SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended('scripts:'||current_schema(),0))`).Scan(&pid, new(any)); err != nil {
 		t.Fatal(err)
 	}
 	results := make(chan int, n)
@@ -1744,7 +1744,7 @@ func TestDeliveryRestartProbePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
 	id := f.failedRun(t)
-	reg := h.Server.ExecutionService().Registry
+	reg := h.Server.Execution.Registry
 	original, ok := reg.Get("script")
 	if !ok {
 		t.Fatal("missing executor")
@@ -1764,7 +1764,7 @@ func TestDeliveryRetryHostGatePostgres(t *testing.T) {
 	f, first := failedRollingGroup(t)
 	h := f.h
 	h.API("POST", f.path+"/actions/waive", map[string]string{"planItemId": first.PlanItems[1].ID, "reason": "排除此项"}, 200, nil)
-	service := *h.Server.WorkflowService()
+	service := *h.Server.Workflows
 	var checked []string
 	service.VerifyHosts = func(_ context.Context, env string, hosts []string) error {
 		if env != h.EnvID {

@@ -337,7 +337,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 	}
 	saveSnapshot := func(id string, params map[string]string, metadata any) {
 		t.Helper()
-		encoded, digest, err := site.SealSnapshotValues(h.Server.SiteService().CredentialKey, id, params)
+		encoded, digest, err := site.SealSnapshotValues(h.Server.Sites.CredentialKey, id, params)
 		if err != nil {
 			t.Fatal(err)
 		}

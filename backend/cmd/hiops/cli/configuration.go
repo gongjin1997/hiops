@@ -7,8 +7,6 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/audit"
 	"hiops/internal/conf"
-	"hiops/internal/configcenter"
-
 	"hiops/internal/delivery/wire"
 	"hiops/internal/keyring"
 	"hiops/internal/software"
@@ -31,23 +29,19 @@ func configuredPlatform(cfg conf.Config, sec conf.Secrets) (app.Options, error) 
 	software.SetStagingDirectory(cfg.Software.StageDir)
 
 	options := app.Options{
+		DSN:                   sec.DatabaseURL,
 		EnrollmentAgentBinary: cfg.Server.AgentBinary,
 		SoftwarePackageRoot:   cfg.Software.PackageRoot,
 		SoftwareStageDir:      strings.TrimSpace(cfg.Software.StageDir),
 		Upgrade:               upgrade.Source{Directory: cfg.Upgrade.Dir, TrustedDigest: cfg.Upgrade.Digest},
-		EnvironmentDSN:        sec.DatabaseURL,
 		Delivery: wire.Options{
 			CredentialKey:    sec.CredentialKey,
 			VersionSourceDir: cfg.Delivery.KitRoot,
 			PrecheckMaxAge:   parseDurationDefault(cfg.Delivery.PrecheckMaxAge, 24*time.Hour),
 		},
-		ConfigCenter:  configcenter.Options{WorkKey: sec.ConfigWorkKey},
 		AuditSigner:   auditSigner,
 		AdminPassword: sec.InitialAdminPassword,
 		SecureCookie:  cfg.Server.SecureCookie,
-	}
-	if err := options.ConfigureConfigEnvironmentWorkKeys(sec.ConfigEnvWorkKeys); err != nil {
-		return app.Options{}, err
 	}
 	if err := options.Upgrade.Validate(); err != nil {
 		return app.Options{}, err

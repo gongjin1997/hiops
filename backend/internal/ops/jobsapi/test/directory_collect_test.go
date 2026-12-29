@@ -215,8 +215,8 @@ func TestCollectionDirectoryRolesPostgres(t *testing.T) {
 	collectRequest(t, op, "DELETE", url+"/"+g.ID, collectMap{"revision": 1}, nil, 403, nil)
 	collectRequest(t, h, "DELETE", url+"/"+foreign.ID, collectMap{"revision": 1}, nil, 404, nil)
 	collectRequest(t, admin, "DELETE", url+"/"+g.ID, collectMap{"revision": 2}, nil, 409, nil)
-	collectRequest(t, admin, "POST", url, collectMap{"name": "other", "path": dir}, nil, 409, nil)
-	collectRequest(t, admin, "POST", url, collectMap{"name": "LOGS", "path": t.TempDir()}, nil, 409, nil)
+	collectRefused(t, admin, "POST", url, collectMap{"name": "other", "path": dir}, "path")
+	collectRefused(t, admin, "POST", url, collectMap{"name": "LOGS", "path": t.TempDir()}, "name")
 	p := registerPeer(t, h, "foreign-test")
 	before := snapshotOpsDB(t, t.Context(), h.DB)
 	collectRequest(t, h, "POST", collectURL(h), requestFile(p, foreign, "a.log", 0), nil, 404, nil)
@@ -255,7 +255,7 @@ func TestCollectionDirectoryRolesPostgres(t *testing.T) {
  FROM audit_env_events a WHERE environment_id=$1 AND resource_id=$2`, h.EnvID, g.ID).Scan(&ok); err != nil || !ok {
 		t.Fatal("unexpected directory audit", err)
 	}
-	t.Log("two environments; admin-only CRUD, operation candidates masked, viewer denied, cross-env 404, stale revision and duplicate 409, revoke race 200/409, two safe audits")
+	t.Log("two environments; admin-only CRUD, operation candidates masked, viewer denied, cross-env 404, stale revision 409, duplicate 422, revoke race 200/409, two safe audits")
 }
 
 func TestCollectionDirectoryInputPostgres(t *testing.T) {

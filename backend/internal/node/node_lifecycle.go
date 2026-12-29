@@ -41,14 +41,13 @@ func (s *Service) QueueNodeAction(ctx context.Context, project, actor, action, n
 	if !agentproto.ValidLifecycleAction(action) || nodeID == "" {
 		return "", false, nil
 	}
-	root := s.rootService()
 	if project == "" || actor == "" {
 		return "", false, nil
 	}
 	if !release.ValidReleaseText(project, 128) {
 		return "", true, errors.New("本地服务环境标识无效")
 	}
-	tx, err := root.DB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", false, err
 	}
@@ -335,7 +334,7 @@ func (s *Service) readNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	view, err := scanNodeLifecycle(s.controlDB().QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
+	view, err := scanNodeLifecycle(s.DB.QueryRowContext(r.Context(), nodeLifecycleViewSQL+`
  WHERE d.environment_id=$1 AND d.id=$2 AND d.installed_task_id IS NULL`, r.PathValue("environment"), r.PathValue("id")))
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusNotFound, "本地服务动作不存在")
@@ -353,7 +352,7 @@ func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	ctx, db := r.Context(), s.controlDB()
+	ctx, db := r.Context(), s.DB
 	project, node := r.PathValue("environment"), r.PathValue("node")
 	var known bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND id=$2)`, project, node).Scan(&known); err != nil {

@@ -12,7 +12,7 @@ func TestStartRejectsPostGateParameterEditPostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	f.plan(t, "/plan")
 	f.stageAdmission(t)
-	s := f.h.Server.WorkflowService()
+	s := f.h.Server.Workflows
 	guard := s.VerifyHosts
 	defer func() { s.VerifyHosts = guard }()
 	s.VerifyHosts = func(ctx context.Context, env string, hosts []string) error {

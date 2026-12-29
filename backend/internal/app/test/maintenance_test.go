@@ -44,7 +44,7 @@ func TestMaintenanceReadOnlyCoversEveryRoute(t *testing.T) {
 
 	maintenance(true)
 	refused, allowed := 0, 0
-	for _, spec := range s.RegisteredAPIRoutes() {
+	for _, spec := range s.Routes.Specs() {
 		if !writes(spec) {
 			continue
 		}

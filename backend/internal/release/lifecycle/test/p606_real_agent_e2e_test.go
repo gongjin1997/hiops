@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hiops/internal/delivery/wire"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -25,7 +26,7 @@ import (
 
 	"hiops/internal/agent"
 	"hiops/internal/app"
-	"hiops/internal/delivery/wire"
+
 	"hiops/internal/release"
 	"hiops/internal/testkit"
 )
@@ -125,16 +126,15 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	if _, err := rand.Read(testKey[:]); err != nil {
 		t.Fatal(err)
 	}
-	srv, err := app.New(t.Context(), db, app.Options{
-		Delivery:            wire.Options{CredentialKey: hex.EncodeToString(testKey[:])},
-		EnvironmentDSN:      dsn,
+	srv, err := app.New(t.Context(), db, app.Options{Delivery: wire.Options{CredentialKey: hex.EncodeToString(testKey[:])},
+		DSN:                 dsn,
 		AdminPassword:       adminPass,
 		SoftwarePackageRoot: pkgRoot,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 
 	// Lightweight download hold gate used ONLY during the real Agent in-flight cancel test
 	// so whichever node claims the single maxConcurrentInstalls=1 slot first is deterministically

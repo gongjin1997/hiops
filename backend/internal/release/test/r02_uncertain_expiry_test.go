@@ -18,11 +18,11 @@ func TestUncertainQueuedTaskExpiresWhenNodeGonePostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES
  ('gone','main','gone','192.0.2.1','t-gone',now()-interval '2 hours'),
  ('never','main','never','192.0.2.2','t-never',NULL),

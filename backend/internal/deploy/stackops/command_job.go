@@ -56,12 +56,12 @@ func (s *Service) getStackCommandJob(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 400, "命令名称或作业编号无效")
 		return
 	}
-	env, err := s.open(ctx, r.PathValue("environment"))
+	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	tx, err := env.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		statusError(w, err)
 		return

@@ -101,7 +101,7 @@ func TestB16SharedStorePostgres(t *testing.T) {
 
 func TestB16ImportHTTPRecoveryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	root := h.Server.ProductVersionService().ArtifactStoreRoot
+	root := h.Server.Versions.ArtifactStoreRoot
 	req := recoveryManifest(t, h.KitRoot, "http")
 	child := pauseImport(t, importInputs{h.DSN, h.KitRoot, root, req})
 	const endpoint = "/api/v1/system/product-versions/import"
@@ -129,7 +129,7 @@ func TestB16ImportHTTPRecoveryPostgres(t *testing.T) {
 // A new lock with no recorded owner is distinct from losing a lock mid-copy.
 func TestB16N01ImportErrorsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := h.Server.ProductVersionService()
+	svc := h.Server.Versions
 	root := filepath.Join(svc.ArtifactStoreRoot, "versions")
 	reject := func(ver, want string) {
 		t.Helper()

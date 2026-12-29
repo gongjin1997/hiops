@@ -52,7 +52,7 @@ func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	out := GatewayRouterList{Items: []UnifiedRouterView{}}
-	err = s.runEnvTx(ctx, tx, r.PathValue("environment"), false, func(_ string) error {
+	err = store.InEnvironment(ctx, tx, r.PathValue("environment"), func() error {
 		rows, err := tx.QueryContext(ctx, "SELECT "+routerColumns+" FROM gateway_rules WHERE rule_kind='router' ORDER BY name,id")
 		if err != nil {
 			return err
@@ -67,7 +67,7 @@ func (s *NativeService) listRoutersAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		return rows.Err()
 	})
-	if err != nil && !errors.Is(err, ErrEnvNotInitialized) {
+	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -133,7 +133,7 @@ func (s *NativeService) writeRouterAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	action, target, status := "update", in.Name, http.StatusOK
 	var saved UnifiedRouterView
-	err = s.runEnvTx(ctx, tx, env, creating, func(_ string) error {
+	err = store.InEnvironment(ctx, tx, env, func() error {
 		if creating {
 			id = store.UID()
 			action, status = "create", http.StatusCreated
@@ -163,7 +163,7 @@ RETURNING `+routerColumns, id, env, in.Name, in.URLType, in.DomainName, in.IsDef
 UPDATE gateway_rules SET name=$2, url_type=$3, domain_name=$4, is_default=$5, updated_by=$6, updated_at=clock_timestamp()
 WHERE rule_kind='router' AND id=$1 RETURNING `+routerColumns, id, in.Name, in.URLType, in.DomainName, in.IsDefault, actor.ID).Scan)
 	})
-	if errors.Is(err, ErrEnvNotInitialized) || errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "路由不存在")
 		return
 	}

@@ -74,7 +74,7 @@ type rowError struct {
 func (e rowError) Error() string { return fmt.Sprintf("第 %d 行：%s", e.index+1, e.reason) }
 
 // Apply 在执行引擎的事务里改完一批配置项，写历史和审计，返回改了几个。
-func Apply(ctx context.Context, tx *sql.Tx, key, namespace string, b Binding, input json.RawMessage, runID, stepID, targetID string) (int, error) {
+func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.RawMessage, runID, stepID, targetID string) (int, error) {
 	if err := lockAuthority(ctx, tx, b); err != nil {
 		return 0, err
 	}
@@ -89,7 +89,7 @@ func Apply(ctx context.Context, tx *sql.Tx, key, namespace string, b Binding, in
 	for i, row := range batch.Rows {
 		ids[i] = row.ItemID
 	}
-	if err = store.WithEnvironmentTables(ctx, tx, namespace, func() error {
+	if err = store.InEnvironment(ctx, tx, b.Env, func() error {
 		now, err := current(ctx, tx, batch.Rows, true)
 		var busy *pq.Error
 		if errors.As(err, &busy) && busy.Code == "55P03" {

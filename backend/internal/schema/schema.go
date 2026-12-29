@@ -16,6 +16,8 @@ import (
 	"strings"
 
 	"github.com/lib/pq"
+
+	"hiops/internal/store"
 )
 
 // Version numbers the structure for release metadata and the version command.
@@ -81,13 +83,18 @@ func Create(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
-// CreateEnvironment builds the tables of one environment in namespace.
-func CreateEnvironment(ctx context.Context, tx *sql.Tx, namespace string) error {
-	if _, err := tx.ExecContext(ctx, "CREATE SCHEMA "+pq.QuoteIdentifier(namespace)); err != nil {
+// CreateEnvironment builds the tables of the environment id, whose row in
+// env_environments was just inserted in tx.
+func CreateEnvironment(ctx context.Context, tx *sql.Tx, id string) error {
+	var base, prior string
+	if err := tx.QueryRowContext(ctx, "SELECT current_schema(),current_setting('search_path')").Scan(&base, &prior); err != nil {
 		return err
 	}
-	var prior string
-	if err := tx.QueryRowContext(ctx, "SHOW search_path").Scan(&prior); err != nil {
+	namespace := store.EnvironmentNamespace(base, id)
+	if _, err := tx.ExecContext(ctx, "INSERT INTO env_storages(environment_id,namespace) VALUES($1,$2)", id, namespace); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, "CREATE SCHEMA "+pq.QuoteIdentifier(namespace)); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, "SET LOCAL search_path TO "+pq.QuoteIdentifier(namespace)+",pg_catalog"); err != nil {

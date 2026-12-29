@@ -44,7 +44,7 @@ func setup(t *testing.T, withKey bool) *fixture {
 		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	db := testkit.FreshDB(t, dsn)
-	opts := app.Options{EnvironmentDSN: dsn, AdminPassword: "Synthetic-Flow-Test!27"}
+	opts := app.Options{DSN: dsn, AdminPassword: "Synthetic-Flow-Test!27"}
 	if withKey {
 		opts.Delivery.CredentialKey = strings.Repeat("69", 32)
 	}
@@ -52,8 +52,8 @@ func setup(t *testing.T, withKey bool) *fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
-	env, err := s.OpenEnvironmentDB(t.Context(), "main")
+	t.Cleanup(func() { _ = s.Envs.Close() })
+	env, err := s.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func (f *fixture) receipt(host string, work *agentproto.OperationWork, success b
 
 func (f *fixture) advance(run string) {
 	f.t.Helper()
-	if _, err := f.server.ExecutionService().AdvanceRun(f.t.Context(), run); err != nil {
+	if _, err := f.server.Execution.AdvanceRun(f.t.Context(), run); err != nil {
 		f.t.Fatal(err)
 	}
 }

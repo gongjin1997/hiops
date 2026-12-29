@@ -35,7 +35,7 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	ctx := r.Context()
-	db := s.controlDB()
+	db := s.DB
 	states, err := platformConnectionStates(ctx, db)
 	if err != nil {
 		httpx.InternalError(w, err)
@@ -51,21 +51,21 @@ func (s *Service) readSystemIntegrationsStatus(w http.ResponseWriter, r *http.Re
 	httpx.WriteJSON(w, http.StatusOK, IntegrationStates{Integrations: states, CredentialKeyReady: s.CredentialKey != ""})
 }
 
-// Query the three platform settings together. Empty and disabled settings
+// Read registry, upstream and SSO status together. Empty and disabled settings
 // must not inherit the result of a previous successful probe. No credential,
 // remote address from a different scope or probe message belongs in this view.
 func platformConnectionStates(ctx context.Context, db *sql.DB) (map[string]IntegrationState, error) {
 	rows, err := db.QueryContext(ctx, `SELECT k.section,k.kind,
  COALESCE(i.enabled,false),COALESCE(i.config,'{}'::jsonb),COALESCE(i.last_test_status,'untested'),
  EXISTS(SELECT 1 FROM iam_sso_providers WHERE enabled)
- FROM (VALUES ('storage',$2::text),('registry',$3::text),('upstreams',$4::text)) k(section,kind)
+ FROM (VALUES ('registry',$2::text),('upstreams',$3::text)) k(section,kind)
  LEFT JOIN env_integrations i ON i.scope=$1 AND i.kind=k.kind`,
-		IntegrationScopePlatform, IntegrationKindObjectStore, IntegrationKindOCIRegistry, IntegrationKindUpstreamDefaults)
+		IntegrationScopePlatform, IntegrationKindOCIRegistry, IntegrationKindUpstreamDefaults)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	states := make(map[string]IntegrationState, 5)
+	states := make(map[string]IntegrationState, 4)
 	var sso bool
 	for rows.Next() {
 		var section, kind, last string

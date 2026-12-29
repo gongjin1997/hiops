@@ -118,7 +118,7 @@ func assertRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv versio
 		}
 		var name, account, sha string
 		var raw []byte
-		if err := h.EnvDB().QueryRow(`SELECT script_name,execute_user,sha256,param_rules FROM ops_scripts WHERE id=$1 AND appid=$2 AND script_status='approved'`, item.OpsScriptID, h.EnvID).Scan(&name, &account, &sha, &raw); err != nil {
+		if err := h.EnvDB().QueryRow(`SELECT script_name,execute_user,sha256,param_rules FROM ops_scripts WHERE id=$1 AND script_status='approved'`, item.OpsScriptID).Scan(&name, &account, &sha, &raw); err != nil {
 			t.Fatal(err)
 		}
 		if name == "" || name != item.OpsScriptName || utf8.RuneCountInString(name) > 32 || !utf8.ValidString(name) || seen[name] || account != user || sha != item.SHA256 {
@@ -326,7 +326,7 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 	for _, raw := range []string{`{"executeUser":null}`, `{"executeUser":"sample-runner","ExecuteUser":""}`} {
 		registrationAPI(t, h, "POST", path, json.RawMessage(raw), 400, nil)
 	}
-	svc := h.Server.ProductVersionService()
+	svc := h.Server.Versions
 	if _, err := svc.RegisterVersionScriptsForEnv(t.Context(), "main", pv.ID, version.RegisterVersionScriptsRequest{}, uid, "register-operator", "user"); err == nil {
 		t.Fatal("direct cross-environment registration")
 	}
@@ -427,7 +427,7 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 		if registrationSnapshot(t, h) != before || registrationSnapshot(t, &other) != otherBefore {
 			t.Fatal("partial version, scripts, links, revision, artifacts or success audit")
 		}
-		dir := filepath.Join(h.Server.OptionsForTest().SoftwarePackageRoot, "versions", sampleproduct.ProductCode, "1.0.0")
+		dir := filepath.Join(h.PackageRoot, "versions", sampleproduct.ProductCode, "1.0.0")
 		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 			t.Fatal("failed import published a directory")
 		}
@@ -491,8 +491,8 @@ func TestVersionRegistrationDriftPostgres(t *testing.T) {
 		{"deleted", `DELETE FROM ops_scripts WHERE id=$1`},
 		{"revoked", `UPDATE ops_scripts SET script_status='revoked' WHERE id=$1`},
 		{"changed", `UPDATE ops_scripts SET content='private-marker' WHERE id=$1`},
-		{"ambiguousIdentity", `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
-   SELECT 'other-script',appid,'conflict',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
+		{"ambiguousIdentity", `INSERT INTO ops_scripts(id,script_name,type,content,sha256,execute_user,param_rules,script_status,registry_revision)
+   SELECT 'other-script','conflict',type,content,sha256,'second',param_rules,'approved',registry_revision+1 FROM ops_scripts WHERE id=$1`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Cleanup(func() {
@@ -531,8 +531,8 @@ func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 	if len(view.Items) != 4 || len([]rune(view.Items[3].ScriptName)) < 44 {
 		t.Fatal("long original name not preserved")
 	}
-	registrationExec(t, h.EnvDB(), `INSERT INTO ops_scripts(id,appid,script_name,type,content,script_status)
-  VALUES('reserved',$1,$2,'shell','private-marker','revoked')`, h.EnvID, view.Items[3].OpsScriptName)
+	registrationExec(t, h.EnvDB(), `INSERT INTO ops_scripts(id,script_name,type,content,script_status)
+  VALUES('reserved',$1,'shell','private-marker','revoked')`, view.Items[3].OpsScriptName)
 	before := registrationSnapshot(t, h)
 	registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 409, nil)
 	if registrationSnapshot(t, h) != before {
@@ -566,9 +566,9 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 		}
 	}
 	var ok bool
-	if err := h.EnvDB().QueryRow(`SELECT a.sha256=b.sha256 AND a.id<>b.id AND a.registry_revision<b.registry_revision AND b.registry_revision<=(SELECT revision FROM ops_script_registry_meta WHERE app_id=b.appid) AND
+	if err := h.EnvDB().QueryRow(`SELECT a.sha256=b.sha256 AND a.id<>b.id AND a.registry_revision<b.registry_revision AND b.registry_revision<=(SELECT revision FROM ops_script_registry_meta) AND
  a.execute_user=b.execute_user AND a.param_rules ? 'DB_PASSWORD' AND NOT (b.param_rules ? 'DB_PASSWORD')
- AND b.param_rules ? 'SERVICE_PORT_BASE' FROM ops_scripts a JOIN ops_scripts b ON a.appid=b.appid WHERE a.id=$1 AND b.id=$2`, oldID, newID).Scan(&ok); err != nil || !ok {
+ AND b.param_rules ? 'SERVICE_PORT_BASE' FROM ops_scripts a CROSS JOIN ops_scripts b WHERE a.id=$1 AND b.id=$2`, oldID, newID).Scan(&ok); err != nil || !ok {
 		t.Fatal("B01 rules or identity lost")
 	}
 	before = registrationSnapshot(t, h)
@@ -625,7 +625,7 @@ func TestVersionRegistrationConcurrentPostgres(t *testing.T) {
 	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='script.register.from_version' AND environment_id=$1 AND resource_id=$2`, h.EnvID, pv.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Fatal("expected one success audit", err)
 	}
-	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM ops_scripts WHERE appid=$1`, h.EnvID).Scan(&total); err != nil || total != 4 {
+	if err := h.EnvDB().QueryRow(`SELECT count(*) FROM ops_scripts`).Scan(&total); err != nil || total != 4 {
 		t.Fatal("duplicate rows after concurrent registration")
 	}
 }
@@ -637,18 +637,18 @@ func TestVersionRegistrationPermissionsAfterWaitPostgres(t *testing.T) {
 	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "other-runner"), 201, &pv)
 	_, uid := n06Account(t, h, "waiting-user", h.EnvID, "operate")
 	before := registrationSnapshot(t, h)
-	holder, err := h.DB.Begin()
+	holder, err := h.EnvDB().Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer holder.Rollback()
 	var pid int
-	if err := holder.QueryRow(`SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:"+h.EnvID).Scan(&pid, new(any)); err != nil {
+	if err := holder.QueryRow(`SELECT pg_backend_pid(),pg_advisory_xact_lock(hashtextextended('scripts:'||current_schema(),0))`).Scan(&pid, new(any)); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
 	defer cancel()
-	svc := h.Server.ProductVersionService()
+	svc := h.Server.Versions
 	done := make(chan error, 1)
 	go func() {
 		_, err := svc.RegisterVersionScriptsForEnv(ctx, h.EnvID, pv.ID, version.RegisterVersionScriptsRequest{ExecuteUser: "sample-runner"}, uid, "waiting-user", "user")

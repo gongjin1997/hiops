@@ -23,7 +23,6 @@ afterEach(() => {
 const initial = [
   {
     id: 'r1',
-    appId: 'a',
     name: '订单回调',
     httpsPrefix: 'https://order.example/api/',
     authType: 'bearer',
@@ -31,7 +30,6 @@ const initial = [
   },
   {
     id: 'r2',
-    appId: 'a',
     name: '库存查询',
     httpsPrefix: 'https://stock.example/api/',
     authType: 'none',

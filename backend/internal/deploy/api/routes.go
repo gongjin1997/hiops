@@ -67,15 +67,14 @@ func init() {
 
 // Options configures the canonical /api/v1 Application Deployment service (P5-04).
 type Options struct {
-	ConfigCredentialKey string
-	ControlDB           *sql.DB
-	ExecutionService    *execution.Service
-	Routes              *httpx.RouteRegistry
+	CredentialKey    string
+	DB               *sql.DB
+	ExecutionService *execution.Service
+	Routes           *httpx.RouteRegistry
 
-	ProjectAuth     httpx.ProjectAuth
-	OpenEnvDB       func(ctx context.Context, envID string) (*sql.DB, error)
-	NativeSQLFiles  sqlfiles.Native
-	CheckKittingSQL sqlfiles.KittingReader
+	ProjectAuth httpx.ProjectAuth
+	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
+	KitRoot     string // the directory of delivered kits, empty when none is mounted
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -112,7 +111,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	reg(httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: sqlfiles.Route, Permission: perm.PermDeployTemplateWrite,
 		Scope: httpx.ScopeEnvironment, Tag: "deploy",
-		OperationID: "listDeploySQLFileCandidates", Summary: "分页选择本环境原生交付库的 SQL 文件",
+		OperationID: "listDeploySQLFileCandidates", Summary: "分页选择本环境交付文件库的 SQL 文件",
 		Response: sqlfiles.SQLFileCandidates{},
 	}, s.handleSQLFileCandidates)
 

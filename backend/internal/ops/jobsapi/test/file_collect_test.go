@@ -49,6 +49,14 @@ func collectURL(h *sampleproduct.ClusterHarness) string {
 	return "/api/v1/environments/" + h.EnvID + "/ops/file-collect"
 }
 
+// collectRefused expects a write to be refused because of one named field.
+func collectRefused(t *testing.T, h *sampleproduct.ClusterHarness, method, url string, body any, field string) {
+	t.Helper()
+	if raw := collectRequest(t, h, method, url, body, nil, 422, nil); !bytes.Contains(raw, []byte(`"field":"`+field+`"`)) {
+		t.Fatalf("want a refusal of %s, got %s", field, raw)
+	}
+}
+
 func collectRequest(t *testing.T, h *sampleproduct.ClusterHarness, method, url string, body any, headers map[string]string, code int, out any) []byte {
 	t.Helper()
 	if method == http.MethodPost && strings.HasSuffix(url, "/ops/file-collect") {
@@ -317,7 +325,7 @@ func peerRun(t *testing.T, h *sampleproduct.ClusterHarness, hosts ...string) exe
 }
 func refreshCollection(t *testing.T, h *sampleproduct.ClusterHarness, id string) execution.Run {
 	t.Helper()
-	if _, err := h.Server.ExecutionService().AdvanceRun(t.Context(), id); err != nil {
+	if _, err := h.Server.Execution.AdvanceRun(t.Context(), id); err != nil {
 		t.Fatal("advance failed")
 	}
 	var run execution.Run
@@ -376,7 +384,7 @@ func TestOpsCollectPeerFilesPostgres(t *testing.T) {
 		t.Fatal("acceptance audit misses the file, nodes or node accounts")
 	}
 	if err := db.QueryRow(`SELECT count(*)=2 AND bool_and(j.kind='pushfile' AND j.payload IS NULL AND j.parameters->>'archivePin'<>'')
- AND NOT EXISTS(SELECT 1 FROM software_transfer_files) FROM ops_jobs j WHERE starts_with(j.fingerprint,$1)`, collectionPrefix).Scan(&safe); err != nil || !safe {
+ AND NOT EXISTS(SELECT 1 FROM delivery_files) FROM ops_jobs j WHERE starts_with(j.fingerprint,$1)`, collectionPrefix).Scan(&safe); err != nil || !safe {
 		t.Fatal("unsafe storage or replay created duplicates")
 	}
 	links := map[string]string{}
@@ -515,7 +523,7 @@ func TestOpsCollectFailedHostPostgres(t *testing.T) {
 		}
 	}
 	collectRequest(t, h, "GET", collectURL(h)+"/"+run.ID+"/targets/"+missing.ID+"/download", nil, nil, 404, nil)
-	if _, err := h.Server.ExecutionService().RetryRun(t.Context(), h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor}); err == nil {
+	if _, err := h.Server.Execution.RetryRun(t.Context(), h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor}); err == nil {
 		t.Fatal("implicit replay bypassed fresh authorization")
 	}
 	t.Log("wrong node 404, missing file success rejected 422, one success and three failures, node reasons shown, other text replaced, run failed, no failed-target download")
@@ -534,7 +542,7 @@ func TestOpsCollectInvalidationPostgres(t *testing.T) {
 	if code := peer.readStatus(t, w); code != 200 {
 		t.Fatalf("authorized read check HTTP %d", code)
 	}
-	if _, err := h.Server.ExecutionService().ConfirmSucceeded(t.Context(), h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor, Rationale: "manual"}); err == nil {
+	if _, err := h.Server.Execution.ConfirmSucceeded(t.Context(), h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor, Rationale: "manual"}); err == nil {
 		t.Fatal("manual success without file")
 	}
 	collectRequest(t, h, "DELETE", "/api/v1/system/environments/"+h.EnvID+"/members/"+run.Actor, nil, nil, 200, nil)
@@ -563,7 +571,7 @@ func TestOpsCollectNoBypassPostgres(t *testing.T) {
 	req := collectMap{"hosts": []string{peer.host}, "path": collectPath}
 	collectRequest(t, h, "POST", "/api/v1/environments/"+h.EnvID+"/executions", collectMap{"kind": execution.KindOpsJob, "steps": []collectMap{{"stepKey": "file-collect", "executorType": "opsFileCollect", "input": req}}}, nil, 422, nil)
 	run := peerRun(t, h, peer.host)
-	s := h.Server.ExecutionService()
+	s := h.Server.Execution
 	if _, err := s.CancelRun(t.Context(), h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor}); err != nil {
 		t.Fatal("cancel failed")
 	}

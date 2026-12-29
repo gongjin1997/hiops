@@ -30,7 +30,7 @@ func registerStorage(t *testing.T, h *sampleproduct.ClusterHarness, name string)
 	var entry filestore.FileStoreEntry
 	header := map[string]string{httpx.IdempotencyKeyHeader: "create-" + name}
 	raw := collectRequest(t, h, "POST", fileStores, form, header, 201, &entry)
-	if entry.ID == "" || entry.Revision != 1 || !entry.HasCredentials || entry.Env != h.EnvID || s.Leaks(raw) || bytes.Contains(raw, []byte("secretKey")) {
+	if entry.ID == "" || entry.Revision != 1 || entry.Env != h.EnvID || s.Leaks(raw) || bytes.Contains(raw, []byte("secretKey")) {
 		t.Fatal("unsafe or incomplete registration")
 	}
 	if !bytes.Equal(raw, collectRequest(t, h, "POST", fileStores, form, header, 201, nil)) {
@@ -70,13 +70,6 @@ func expectUnbound(t *testing.T, h *sampleproduct.ClusterHarness, p *collectionP
 func TestFileStoreSelectionAndSecretsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	p := newPeer(t, h, "store-authority")
-	// Even a configured singleton must not be used implicitly.
-	old := sampleproduct.NewCollectionStore(t)
-	form := old.Form(h.EnvID, "old")
-	delete(form, "envId")
-	delete(form, "name")
-	form["enabled"] = true
-	collectRequest(t, h, "PUT", "/api/v1/system/integrations/object_store", form, nil, 200, nil)
 	expectUnbound(t, h, p)
 	var initial filestore.CollectionBinding
 	path := bindURL(h.EnvID)
@@ -112,7 +105,7 @@ func TestFileStoreSelectionAndSecretsPostgres(t *testing.T) {
 	}
 	a.Fail("")
 	duplicate := b.Form(h.EnvID, "CHANGED")
-	collectRequest(t, h, "POST", fileStores, duplicate, nil, 409, nil)
+	collectRefused(t, h, "POST", fileStores, duplicate, "name")
 	bad = b.Form(h.EnvID, "bad")
 	bad["config"].(map[string]any)["endpoint"] = "http://169.254.169.254"
 	collectRequest(t, h, "POST", fileStores, bad, nil, 422, nil)
@@ -121,8 +114,15 @@ func TestFileStoreSelectionAndSecretsPostgres(t *testing.T) {
 	collectRequest(t, h, "PUT", path, selection(a.ID, 2, 0), nil, 200, nil)
 	collectRequest(t, h, "PUT", path, selection(b.ID, 1, 0), nil, 409, nil)
 	edit["revision"] = 2
-	collectRequest(t, h, "PUT", editPath, edit, nil, 409, nil)
-	collectRequest(t, h, "DELETE", editPath, collectMap{"revision": 2}, nil, 409, nil)
+	for _, method := range []string{"PUT", "DELETE"} {
+		body := any(edit)
+		if method == "DELETE" {
+			body = collectMap{"revision": 2}
+		}
+		if raw := collectRequest(t, h, method, editPath, body, nil, 409, nil); !bytes.Contains(raw, []byte("环境正在用这个存储收集文件")) {
+			t.Fatalf("%s of the selected store: %s", method, raw)
+		}
+	}
 	var other struct{ ID string }
 	h.API("POST", "/api/v1/system/environments", collectMap{"name": "foreign-storage", "class": "staging", "stageRoot": t.TempDir()}, 201, &other)
 	collectRequest(t, h, "PUT", bindURL(other.ID), selection(a.ID, 2, 0), nil, 404, nil)
@@ -143,12 +143,12 @@ func TestFileStoreSelectionAndSecretsPostgres(t *testing.T) {
 	}
 	mustBind(t, envAdmin, "", 0, 1)
 	expectUnbound(t, h, p)
-	if old.Calls("PUT")+a.Calls("PUT")+b.Calls("PUT") != 0 {
+	if a.Calls("PUT")+b.Calls("PUT") != 0 {
 		t.Fatal("unbound write")
 	}
 	var data []byte
 	if err := h.DB.QueryRow(`SELECT json_build_array(
- (SELECT json_agg(i) FROM env_integrations i),
+ (SELECT json_agg(s) FROM env_file_stores s),
  (SELECT json_agg(a) FROM audit_platform_logs a),
  (SELECT json_agg(a) FROM audit_env_events a),
  (SELECT json_agg(k) FROM api_idempotency_keys k))`).Scan(&data); err != nil {
@@ -159,17 +159,17 @@ func TestFileStoreSelectionAndSecretsPostgres(t *testing.T) {
 	if len(items.Items) != 2 {
 		t.Fatal("duplicate or missing named stores")
 	}
-	for _, s := range []*sampleproduct.CollectionStore{old, a, b} {
+	for _, s := range []*sampleproduct.CollectionStore{a, b} {
 		if s.Leaks(data) || s.Leaks(list) || s.Leaks(summary) {
 			t.Fatal("credentials leaked in storage, replay, audit or view")
 		}
 	}
 	collectRequest(t, h, "DELETE", editPath, collectMap{"revision": 2}, nil, 200, nil)
 	var n int
-	if err := h.DB.QueryRow("SELECT count(*) FROM env_integrations WHERE kind='named_object_store'").Scan(&n); err != nil || n != 1 {
-		t.Fatal("orphan integration after edit or delete")
+	if err := h.DB.QueryRow("SELECT count(*) FROM env_file_stores").Scan(&n); err != nil || n != 1 {
+		t.Fatal("wrong stores after edit or delete")
 	}
-	t.Log("pre-selection/cleared 409 with zero work, singleton unchanged, edit, stale/active reference, cross-env 404, operator 403, saved probe, audit and redaction verified")
+	t.Log("pre-selection/cleared 409 with zero work, edit, stale/active reference, cross-env 404, operator 403, saved probe, audit and redaction verified")
 }
 
 func TestFileStoreConcurrentBindingPostgres(t *testing.T) {
@@ -230,7 +230,7 @@ func TestFileStoreCredentialRotationPostgres(t *testing.T) {
 	if err != nil || client.Probe(ctx) != nil {
 		t.Fatal("rotated secret cannot sign")
 	}
-	if _, err = tx.Exec(`UPDATE env_integrations SET config=jsonb_set(config,'{bucket}','"changed"') WHERE kind='named_object_store'`); err != nil {
+	if _, err = tx.Exec(`UPDATE env_file_stores SET bucket='changed'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = ref.Resolve(ctx, tx, h.EnvID, spec); err == nil {
@@ -263,9 +263,9 @@ func TestFileStoreEditCASAndAuditRollbackPostgres(t *testing.T) {
 		t.Fatalf("concurrent edit: %d %d", x, y)
 	}
 	var ok bool
-	if err := h.DB.QueryRow(`SELECT (SELECT count(*)=1 FROM env_integrations WHERE kind='named_object_store')
+	if err := h.DB.QueryRow(`SELECT (SELECT count(*)=1 FROM env_file_stores)
  AND (SELECT count(*)=1 FROM audit_platform_logs WHERE action='system.integration.store.update' AND resource_id=$1)`, s.ID).Scan(&ok); err != nil || !ok {
-		t.Fatal("stale credential or duplicate update audit", err)
+		t.Fatal("wrong store count or duplicate update audit", err)
 	}
 	_, err := h.DB.Exec(`CREATE FUNCTION deny_selection_audit() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'synthetic audit failure'; END; $$;

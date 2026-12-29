@@ -358,7 +358,7 @@ func (s *Service) checkScriptNames(ctx context.Context, env, actor string, items
 	if err != nil {
 		return nil, err
 	}
-	rows, err := db.QueryContext(ctx, `SELECT id,script_name FROM ops_scripts WHERE appid=$1 AND id=ANY($2)`, env, pq.Array(ids))
+	rows, err := db.QueryContext(ctx, `SELECT id,script_name FROM ops_scripts WHERE id=ANY($1)`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}

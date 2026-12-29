@@ -13,7 +13,6 @@ import (
 	"hiops/internal/agent"
 	"hiops/internal/agent/transport"
 	"hiops/internal/agentproto"
-	"hiops/internal/app"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
 	"hiops/internal/release"
@@ -54,7 +53,7 @@ func TestNodeSupervisorInstallsUpgradesRollsBackPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 	envDB := mainEnvDB(t, s)
 	const secret = "provision-fixture-node-token"
 	if _, err = db.Exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
@@ -310,7 +309,7 @@ func exercisePeerSource(t *testing.T, check func(*testing.T, peerSample)) {
  ('peer-target','main','target','127.0.0.1',$2)`, releaseHash([]byte(sourceToken)), releaseHash([]byte(targetToken))); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { closeProjectionScopes(s) })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	admin := loginProjectionUser(t, h, "admin")
 	api := httptest.NewServer(h)
@@ -629,7 +628,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		exec(`INSERT INTO node_agents(id,environment_id,name,address,token_hash)
  VALUES($1,'main',$1,'192.0.2.20',$2)`, node, releaseHash([]byte(token)))
 	}
-	envExec(`INSERT INTO config_files(id,environment_id,file_name,current_version) VALUES('svc-config','main','config',1);
+	envExec(`INSERT INTO config_files(id,file_name,current_version) VALUES('svc-config','config',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
  VALUES('svc-config',1,'svc-config-v1',convert_to('node.name: managed','UTF8'),'utf8')`)
 	manifest := []byte(`{"kind":"elasticsearch","version":"8.19.25","sha512":"` + strings.Repeat("a", 128) + `"}`)
@@ -641,8 +640,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		{"search-v2", "8.19.26", []byte(strings.ReplaceAll(string(manifest), "8.19.25", "8.19.26"))},
 		{"elf-fixture", "1.1", []byte("\x7fELF test release fixture")},
 	} {
-		envExec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,body) VALUES ($1,'main','release',$1,$2,'package',$3,octet_length($4::bytea),'inline',$4::bytea)`,
-			artifact.ID, artifact.Version, releaseHash(artifact.Body), artifact.Body)
+		testkit.SeedArtifact(t, envDB, testkit.Artifact{ID: artifact.ID, Env: "main", Version: artifact.Version, Filename: "package", Content: artifact.Body})
 	}
 	release := func(node, app, artifact, format string) releaseRecord {
 		t.Helper()
@@ -1164,14 +1162,16 @@ func TestEnrollmentKeepsExistingNodeCredentialsAndCandidatePostgres(t *testing.T
 }
 
 func TestNodeLifecycleLeasesPostgres(t *testing.T) {
-	db, dsn := testkit.PlatformDSN(t)
+	s, _ := projectionServer(t, Options{})
+	db := s.DB
+	testkit.AddEnvironment(t, db, "managed")
+	testkit.AddEnvironment(t, db, "outside")
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO env_environments(id,name) VALUES('managed','Managed'),('outside','Outside');
-INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);`); err != nil {
+	if _, err := tx.Exec(`INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','lifecycle-test','Lifecycle test','fixture',false);`); err != nil {
 		t.Fatal(err)
 	}
 	if err := iam.SetUserEnvLevelTx(t.Context(), tx, "managed", "actor", perm.LevelManage); err != nil {
@@ -1190,11 +1190,6 @@ INSERT INTO iam_users(id,username,name,password_hash,is_admin) VALUES('actor','l
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	s, err := app.New(t.Context(), db, Options{EnvironmentDSN: dsn, AdminPassword: testEnvironmentPassword})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
 	mux := http.NewServeMux()
 	s.ReleaseService().RegisterRoutes(mux)
 	s.NodeService().RegisterNodeLifecycle(mux)

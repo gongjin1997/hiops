@@ -28,13 +28,12 @@ type Service struct {
 	CredentialKey string
 	StrictCSRF    bool
 	ExternalURL   func(context.Context) string
-	EnvironmentID string
 	SiteBootstrap func(ctx context.Context, version string, isAdmin bool) any
 	Routes        *httpx.RouteRegistry
 	limiter       *loginLimiter
 }
 
-func NewService(db *sql.DB, secureCookie bool, environmentID string) (*Service, error) {
+func NewService(db *sql.DB, secureCookie bool) (*Service, error) {
 	dummy, err := password.Hash(store.UID() + store.UID())
 	if err != nil {
 		return nil, err
@@ -43,30 +42,11 @@ func NewService(db *sql.DB, secureCookie bool, environmentID string) (*Service, 
 		DB:           db,
 		SecureCookie: secureCookie,
 
-		EnvironmentID: environmentID,
 		limiter: &loginLimiter{
 			attempts:      map[string]loginAttempt{},
 			dummyPassword: dummy,
 		},
 	}, nil
-}
-
-func (s *Service) WithScope(db *sql.DB, secureCookie bool, environmentID string) *Service {
-	lim := s.limiter
-	if lim == nil {
-		dummy, _ := password.Hash(store.UID() + store.UID())
-		lim = &loginLimiter{attempts: map[string]loginAttempt{}, dummyPassword: dummy}
-	}
-	return &Service{
-		DB:            db,
-		SecureCookie:  secureCookie,
-		CredentialKey: s.CredentialKey,
-		StrictCSRF:    s.StrictCSRF,
-		ExternalURL:   s.ExternalURL,
-		EnvironmentID: environmentID,
-		Routes:        s.Routes,
-		limiter:       lim,
-	}
 }
 
 func (s *Service) navService() menu.NavService {
@@ -75,7 +55,6 @@ func (s *Service) navService() menu.NavService {
 		SessionCookieName:    httpx.SessionCookieName,
 		ActorAuth:            s.Actor,
 		EffectivePermissions: s.EffectivePermissions,
-		EnvironmentID:        s.EnvironmentID,
 	}
 }
 
@@ -97,7 +76,6 @@ func (s *Service) tokenService() token.Service {
 		DB:                 s.DB,
 		Routes:             s.Routes,
 		ActiveLocalAccount: ActiveLocalAccount,
-		EnvironmentID:      s.EnvironmentID,
 		ActorAuth:          s.Actor,
 	}
 }
@@ -108,7 +86,6 @@ func (s *Service) ssoService() sso.Service {
 		Routes:               s.Routes,
 		SecureCookie:         s.SecureCookie,
 		ExternalURL:          s.ExternalURL,
-		EnvironmentID:        s.EnvironmentID,
 		ActorAuth:            s.Actor,
 		AllowPasswordAttempt: s.allowPasswordAttempt,
 		SealSecret:           s.sealSecret,

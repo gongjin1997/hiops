@@ -35,7 +35,7 @@ func scriptKind(kind string) string {
 	return agentproto.CanonicalScriptType(kind)
 }
 
-// Dispatch selects the most recent approved row by app and digest. The
+// Dispatch selects the most recent approved row by digest. The
 // signed registry deduplicates by digest, type AND account. Check both:
 // two identities cannot safely be resolved by picking the newest one.
 func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, pv ProductVersion, write bool) (map[string]scriptLink, map[string]registryScript, error) {
@@ -65,15 +65,15 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, pv Product
 	for _, sc := range pv.Scripts {
 		digests = append(digests, strings.ToLower(sc.SHA256))
 	}
-	err = store.WithEnvironmentTables(ctx, tx, t.namespace, func() error {
+	err = store.InEnvironment(ctx, tx, t.env, func() error {
 		query := `SELECT id,coalesce(script_name,''),lower(sha256),coalesce(type,'shell'),coalesce(execute_user,''),
   coalesce(script_status,''),coalesce(content,''),param_rules FROM ops_scripts
-  WHERE appid=$1 AND lower(sha256)=ANY($2)
+  WHERE lower(sha256)=ANY($1)
   ORDER BY registry_revision DESC,created_date DESC,id DESC`
 		if write {
 			query += " FOR SHARE"
 		}
-		rows, err := tx.QueryContext(ctx, query, t.env, pq.Array(digests))
+		rows, err := tx.QueryContext(ctx, query, pq.Array(digests))
 		if err != nil {
 			return err
 		}
@@ -126,7 +126,7 @@ func registryName(pv ProductVersion, sc ScriptEntry) string {
 func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVersion, sc ScriptEntry, rules map[string]string, user, actor string) (registryScript, error) {
 	name := registryName(pv, sc)
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_name=$2)`, t.env, name).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_name=$1)`, name).Scan(&exists); err != nil {
 		return registryScript{}, err
 	}
 	if exists {
@@ -164,7 +164,7 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, pv P
 	}
 	var added []string
 	registered := 0
-	err = store.WithEnvironmentTables(ctx, tx, t.namespace, func() error {
+	err = store.InEnvironment(ctx, tx, t.env, func() error {
 		seen := map[string]bool{}
 		for _, sc := range pv.Scripts {
 			digest := strings.ToLower(sc.SHA256)
@@ -278,7 +278,6 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 	if err != nil {
 		return VersionScriptsView{}, err
 	}
-	target := registrationTarget{env: envID}
 	if len(pv.Scripts) > 0 {
 		if err := json.Unmarshal(upgradeFrom, &pv.UpgradeFrom); err != nil {
 			return VersionScriptsView{}, err
@@ -287,15 +286,8 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 		if err != nil {
 			return VersionScriptsView{}, err
 		}
-		target, err = s.registry(ctx, envID)
-		if err != nil {
-			return VersionScriptsView{}, err
-		}
-		if err := target.checkNamespace(ctx, tx, false); err != nil {
-			return VersionScriptsView{}, err
-		}
 	}
-	return target.view(ctx, tx, pv)
+	return registrationTarget{env: envID}.view(ctx, tx, pv)
 }
 
 func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVersion) (VersionScriptsView, error) {

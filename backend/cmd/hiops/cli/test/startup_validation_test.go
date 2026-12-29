@@ -9,7 +9,6 @@ import (
 
 func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 	badCred := writeTempSecret(t, "bad-cred", "secret-too-short")
-	badWork := writeTempSecret(t, "bad-work", "fixture-invalid")
 
 	cases := []struct {
 		name   string
@@ -20,11 +19,6 @@ func TestStartupRejectsMalformedSecurityConfig(t *testing.T) {
 			name:   "bad credential key",
 			env:    []string{"HIOPS_SECURITY_CREDENTIAL_KEY_FILE=" + badCred},
 			secret: "secret-too-short",
-		},
-		{
-			name:   "bad config work key",
-			env:    []string{"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE=" + badWork},
-			secret: "fixture-invalid",
 		},
 		{
 			name: "guomi hmac enabled without key",

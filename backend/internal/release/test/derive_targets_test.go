@@ -18,12 +18,12 @@ import (
 func TestDeriveReleaseUsesCurrentTargetsAndOriginalLimitsPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{EnvironmentDSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	env, err := s.OpenEnvironmentDB(ctx, "main")
+	defer s.Envs.Close()
+	env, err := s.Envs.Open(ctx, "main")
 	if err != nil {
 		t.Fatal(err)
 	}

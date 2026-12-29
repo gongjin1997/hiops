@@ -3,6 +3,7 @@ package ociregistry
 import (
 	"context"
 	"errors"
+	"hiops/internal/outbound"
 	"io"
 	"net"
 	"net/http"
@@ -47,6 +48,13 @@ func (p *probe) request(ctx context.Context, target *url.URL, bearer string) (in
 		req.SetBasicAuth(p.auth.Username, p.auth.Password)
 	}
 	res, err := p.client.Do(req)
+	// The full error names addresses. Only the two causes that an administrator
+	// can act on are passed on.
+	for _, cause := range []error{outbound.ErrDenied, context.DeadlineExceeded} {
+		if errors.Is(err, cause) {
+			return 0, nil, cause
+		}
+	}
 	if err != nil {
 		return 0, nil, errors.New("无法连接镜像仓库")
 	}

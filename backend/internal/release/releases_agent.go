@@ -8,11 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/lib/pq"
 	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/ops/collect"
-	"hiops/internal/software"
+
 	"hiops/internal/store"
 	"io"
 	"log"
@@ -20,6 +19,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"github.com/lib/pq"
 )
 
 type ReleaseAgentIdentity struct{ ID, Project string }
@@ -201,7 +202,7 @@ func (s *Service) pendingAgentWork(ctx context.Context, project, id string) ([]s
  CASE WHEN EXISTS(SELECT 1 FROM node_service_operations WHERE node_id=$1 AND environment_id=$2 AND status='queued' AND installed_task_id IS NOT NULL) THEN $4::text END,
  CASE WHEN EXISTS(SELECT 1 FROM node_peer_probes WHERE source_node=$1 AND environment_id=$2 AND status='queued') THEN $5::text END,
  CASE WHEN EXISTS(SELECT 1 FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
- WHERE t.node_id=$1 AND t.status='queued' AND j.app_id=$2 AND j.deadline>statement_timestamp()) THEN $6::text END
+ WHERE t.node_id=$1 AND t.status='queued' AND j.deadline>statement_timestamp()) THEN $6::text END
  ],NULL)`, id, project, agentproto.PendingLifecycle, agentproto.PendingInstalledServices, agentproto.PendingPeerProbes, agentproto.PendingOperations).Scan(&out)
 	return out, err
 }
@@ -397,7 +398,7 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	readTx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err == nil {
 		defer readTx.Rollback()
-		err = store.WithEnvironmentTablesIfScoped(ctx, readTx, agent.Project, func() error {
+		err = store.InEnvironment(ctx, readTx, agent.Project, func() error {
 			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,lower(digest),body
  FROM software_artifacts WHERE id=$1 AND environment_id=$2`, artifact, agent.Project).
 				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
@@ -418,23 +419,10 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 		httpx.Fail(w, http.StatusConflict, "制品内容与发布快照不一致")
 		return
 	}
-	rc, err := s.openArtifact(ctx, agent.Project, storageKind, storageLocation, size, storedDigest, body)
+	rc, err := openArtifact(storageKind, storageLocation, size, storedDigest, body)
 	if err != nil {
 		log.Printf("request failed id=%s: release artifact open (type=%T)", releaseRequestID(w, r), err)
-		msg := "制品内容与发布快照不一致"
-		switch storageKind {
-		case "object_store":
-			msg = "无法从对象存储读取制品流"
-			if errors.Is(err, errArtifactStorage) {
-				msg = "未配置对象存储流式下载通道"
-			}
-		case "local":
-			msg = "无法读取本地制品文件"
-			if errors.Is(err, software.ErrStoredContent) {
-				msg = "本地制品文件大小与发布快照不一致"
-			}
-		}
-		httpx.Fail(w, http.StatusConflict, msg)
+		httpx.Fail(w, http.StatusConflict, "制品文件无法读取或内容与发布快照不一致")
 		return
 	}
 	defer rc.Close()

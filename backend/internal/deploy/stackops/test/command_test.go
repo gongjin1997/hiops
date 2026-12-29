@@ -383,7 +383,7 @@ func TestStackCommandInputValidationAndAuthPostgres(t *testing.T) {
 func TestStackCommandOwnershipDriftAndRollbackPostgres(t *testing.T) {
 	for _, tc := range []struct{ name, change string }{
 		{"prior-fingerprint", `UPDATE ops_jobs SET fingerprint='stack-cmd/stack-new/'||id WHERE requester='operator'`},
-		{"wrong-environment", `UPDATE ops_jobs SET app_id='other' WHERE requester='operator'`},
+		{"wrong-environment", `INSERT INTO env_environments(id,name) VALUES('outside','outside'); UPDATE node_agents SET environment_id='outside' WHERE id='node-1'`},
 		{"wrong-host", `UPDATE ops_job_targets SET node_name='host-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"other-node", `UPDATE ops_job_targets SET node_id='node-3' WHERE id LIKE 'mtgt-%-2'`},
 		{"missing-target", `DELETE FROM ops_job_targets WHERE id LIKE 'mtgt-%-2'`},
@@ -511,7 +511,7 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 
 	runDeadline := time.Now().Add(20 * time.Second)
 	for {
-		_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), st.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceRun(t.Context(), st.ExecutionRunID)
 		var detail struct {
 			Status string `json:"status"`
 		}
@@ -653,8 +653,8 @@ func TestStackCommandDualRealAgentEndToEndPostgres(t *testing.T) {
 	synJob := "0123456789abcdef0123456789abcdef"
 	synTarget := "tgt-" + synJob
 	synLease := strings.Repeat("a", 64)
-	if _, err := db.Exec(`INSERT INTO ops_jobs(id,name,app_id,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
-VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8'),7,$3,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, synJob, h.EnvID, agentproto.ScriptContentDigest("echo hi")); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_jobs(id,name,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+VALUES($1,'exitcode-validation','runscript','{}',convert_to('echo hi','UTF8'),7,$2,'initial-admin','exitcode-check',clock_timestamp()+interval '5 minutes')`, synJob, agentproto.ScriptContentDigest("echo hi")); err != nil {
 		t.Fatal(err)
 	}
 	var credHash, node1Addr string
@@ -721,8 +721,8 @@ VALUES($1,'exitcode-validation',$2,'runscript','{}',convert_to('echo hi','UTF8')
 
 func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	seed(t, f.db, `INSERT INTO deploy_template_stack_checks(id,environment_id,template_id,template_version,name,check_type,config)
- VALUES ('tcp','main','tpl-demo','v1','tcp','tcp','{"host":"localhost","port":8123}')`)
+	seed(t, f.db, `INSERT INTO deploy_template_stack_checks(id,template_id,template_version,name,check_type,config)
+ VALUES ('tcp','tpl-demo','v1','tcp','tcp','{"host":"localhost","port":8123}')`)
 	dispatch := f.svc.DispatchStackTargets
 	f.svc.DispatchStackTargets = func(ctx context.Context, tx *sql.Tx, env, job, script string, hosts []exec.Target, work agentproto.OperationWork) ([]exec.Receipt, error) {
 		for _, query := range []string{
@@ -756,10 +756,10 @@ func TestStackCommandLocksSelectionPostgres(t *testing.T) {
 
 func TestStackCommandBindingReferencedScriptsPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules)
- SELECT 'second',appid,'第二项',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo';
- INSERT INTO deploy_template_stack_commands(id,environment_id,template_id,template_version,command_name,script_id,exec_user,param_mappings)
- SELECT 'cmd-'||i,environment_id,template_id,template_version,'cmd-'||i,CASE WHEN i=2 THEN 'second' ELSE script_id END,exec_user,param_mappings
+	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules)
+ SELECT 'second','第二项',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo';
+ INSERT INTO deploy_template_stack_commands(id,template_id,template_version,command_name,script_id,exec_user,param_mappings)
+ SELECT 'cmd-'||i,template_id,template_version,'cmd-'||i,CASE WHEN i=2 THEN 'second' ELSE script_id END,exec_user,param_mappings
  FROM deploy_template_stack_commands CROSS JOIN generate_series(2,64) i WHERE id='cmd-1'`)
 	binding := func() string { return f.read(t, newURL)["commandBinding"].(string) }
 	before := binding()
@@ -774,14 +774,14 @@ func TestStackCommandBindingReferencedScriptsPostgres(t *testing.T) {
 		t.Fatal("referenced script body change went unnoticed")
 	}
 	f.expect(t, "POST", runURL, fmt.Sprintf(`{"expectedBinding":%q}`, before), 409)
-	seed(t, f.db, `UPDATE ops_scripts SET appid='elsewhere' WHERE id='second'`)
+	seed(t, f.db, `UPDATE ops_scripts SET id='moved' WHERE id='second'`)
 	missing := binding()
 	if missing == changed || missing == before {
 		t.Fatal("missing registration did not change binding")
 	}
-	seed(t, f.db, `UPDATE ops_scripts SET registry_revision=111 WHERE id='second'`)
+	seed(t, f.db, `UPDATE ops_scripts SET registry_revision=111 WHERE id='moved'`)
 	if binding() != missing {
-		t.Fatal("another environment affected command binding")
+		t.Fatal("unreferenced script affected command binding")
 	}
 }
 
@@ -809,10 +809,10 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	user2Sum := sha256.Sum256([]byte(user2Content))
 	user2Digest := hex.EncodeToString(user2Sum[:])
 
-	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
+	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules,registry_revision)
 		VALUES
-		('script-alt','main','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
-		('script-runner2','main','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
+		('script-alt','alt','shell',$1,$2,'approved','runner','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,8),
+		('script-runner2','runner2','shell',$3,$4,'approved','runner2','{"zone":"[a-z0-9-]+","fixed":"steady","sid":"[a-z0-9-]+"}'::jsonb,9)`,
 		altContent, altDigest, user2Content, user2Digest)
 
 	queuedCount := func() int {
@@ -1030,7 +1030,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "main", "admin", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
+	if _, err := stack.SaveTemplateStackOpsTx(t.Context(), tx1, "admin", contract.StackOpsConfig{TemplateID: "tpl-demo", TemplateVersion: "v1", Commands: []contract.StackOpsCommand{{
 		CommandName:    "restart",
 		ScriptID:       "script-alt",
 		ParamMappings:  map[string]string{"zone": "${envTag}", "fixed": "steady", "sid": "${stackId}"},
@@ -1066,11 +1066,11 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := tx2.ExecContext(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "basic-script:main"); err != nil {
+	if err := store.LockScripts(t.Context(), tx2, false); err != nil {
 		_ = tx2.Rollback()
 		t.Fatal(err)
 	}
-	if _, err := tx2.ExecContext(t.Context(), `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=16 WHERE appid='main' AND id='script-alt'`, altV2Content, altV2Digest); err != nil {
+	if _, err := tx2.ExecContext(t.Context(), `UPDATE ops_scripts SET content=$1, sha256=$2, registry_revision=16 WHERE id='script-alt'`, altV2Content, altV2Digest); err != nil {
 		_ = tx2.Rollback()
 		t.Fatal(err)
 	}
@@ -1131,4 +1131,50 @@ func TestStackCommandMappingContractPostgres(t *testing.T) {
 	if err := f.db.QueryRow(`SELECT EXISTS(SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='deploy_template_stack_commands' AND column_name='script_name')`).Scan(&staleColumn); err != nil || staleColumn {
 		t.Error("command duplicates the script registration name", err)
 	}
+}
+
+func TestStackOperationAuditRollbackPostgres(t *testing.T) {
+	// Suppress a signed audit insert without raising a database exception.
+	// The configuration, queue and status check must all remain retryable.
+	const stop = `CREATE FUNCTION suppress_stack_event() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER stop_stack_event BEFORE INSERT ON audit_env_events
+ FOR EACH ROW WHEN (NEW.action LIKE 'deploy.%') EXECUTE FUNCTION suppress_stack_event()`
+	const resume = "DROP TRIGGER stop_stack_event ON audit_env_events"
+	t.Run("config and queue", func(t *testing.T) {
+		f := commandFixture(t, 60)
+		binding := f.read(t, newURL)["commandBinding"].(string)
+		run := fmt.Sprintf(`{"expectedBinding":%q}`, binding)
+		seed(t, f.db, stop)
+		f.expect(t, "PUT", cfgURL, `{"commands":[],"statusChecks":[]}`, 500)
+		if f.read(t, newURL)["commandBinding"] != binding {
+			t.Fatal("unaudited configuration saved")
+		}
+		f.expect(t, "POST", runURL, run, 500)
+		var jobs int
+		if err := f.db.QueryRow("SELECT count(*) FROM ops_jobs WHERE requester='operator'").Scan(&jobs); err != nil || jobs != 0 {
+			t.Fatal("unaudited job committed", jobs, err)
+		}
+		seed(t, f.db, resume)
+		f.expect(t, "POST", runURL, run, 200)
+		var events int
+		if err := f.db.QueryRow("SELECT count(*) FROM audit_env_events WHERE action IN ('deploy.template.stack_ops.save','deploy.stack.command.run') AND actor_id='operator'").Scan(&events); err != nil || events != 2 {
+			t.Fatal("wrong number of committed operations", events, err)
+		}
+	})
+	t.Run("check", func(t *testing.T) {
+		f := setup(t)
+		f.save(t)
+		body := request(f.read(t, newURL))
+		seed(t, f.db, stop)
+		f.expect(t, "POST", newURL+checkSuffix, body, 500)
+		if f.calls.Load() != 0 {
+			t.Fatal("unaudited checks started")
+		}
+		seed(t, f.db, resume)
+		f.expect(t, "POST", newURL+checkSuffix, body, 200)
+		if f.calls.Load() != 4 {
+			t.Fatal("check retry did not run once")
+		}
+	})
 }

@@ -82,29 +82,21 @@ type (
 type catalogItems[T any] = release.CatalogItems[T]
 
 func New(ctx context.Context, db *sql.DB, opts Options) (*Server, error) {
-	if opts.EnvironmentDSN == "" {
-		opts.EnvironmentDSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
+	if opts.DSN == "" {
+		opts.DSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
 	}
 	return app.New(ctx, db, opts)
 }
 
 func mainEnvDB(t *testing.T, s *Server) *sql.DB {
 	t.Helper()
-	db, err := s.OpenEnvironmentDB(t.Context(), s.EnvironmentID())
+	db, err := s.Envs.Open(t.Context(), store.InstalledEnvironment)
 	if err != nil {
 		t.Fatal(err)
 	}
 	return db
 }
 
-func mainEnvServer(t *testing.T, s *Server) *Server {
-	t.Helper()
-	envSrv, err := s.OpenEnvironment(t.Context(), s.EnvironmentID())
-	if err != nil {
-		t.Fatal(err)
-	}
-	return envSrv
-}
 func nodeLifecycleInFlight(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 	return node.NodeLifecycleInFlight(ctx, tx, nodeID)
 }
@@ -164,13 +156,11 @@ func environmentTestDB(t *testing.T) *sql.DB {
 
 func environmentNamespace(base, id string) string { return store.EnvironmentNamespace(base, id) }
 
-func closeProjectionScopes(s *Server) { _ = s.Close() }
-
 func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 	t.Helper()
 	db := environmentTestDB(t)
 	options.AdminPassword = testEnvironmentPassword
-	options.EnvironmentDSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
+	options.DSN = os.Getenv("HIOPS_TEST_DATABASE_URL")
 	if strings.TrimSpace(options.Delivery.CredentialKey) == "" {
 		options.Delivery.CredentialKey = strings.Repeat("5c", 32)
 	}
@@ -179,7 +169,7 @@ func projectionServer(t *testing.T, options Options) (*Server, http.Handler) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		closeProjectionScopes(s)
+		_ = s.Envs.Close()
 		rows, err := db.Query("SELECT current_schema(),environment_id,namespace FROM env_storages")
 		if err != nil {
 			t.Error(err)

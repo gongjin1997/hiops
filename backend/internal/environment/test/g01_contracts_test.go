@@ -367,14 +367,14 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 	}
 	defer db.Close()
 
-	iamSvc, err := iam.NewService(db, false, "main")
+	iamSvc, err := iam.NewService(db, false)
 	if err != nil {
 		t.Fatalf("new iam service: %v", err)
 	}
 	routes := httpx.NewRouteRegistry(nil)
 	envSvc := &environment.Service{
-		DB:     db,
-		RootDB: db,
+		DB: db,
+
 		IAM:    iamSvc,
 		Routes: routes,
 	}

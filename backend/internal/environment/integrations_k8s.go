@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"hiops/internal/environment/filestore"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
 
@@ -224,7 +223,7 @@ func validateK8sClusterIntegration(
 		if err != nil {
 			return nil, nil, err
 		}
-		sealed, err = keyring.SealCredential(credKey, filestore.SecretOwner(scope, kind), string(plain))
+		sealed, err = keyring.SealCredential(credKey, IntegrationSecretOwner(scope, kind), string(plain))
 		if err != nil {
 			return nil, nil, newEnvValidationError("", "凭据加密密钥未配置，无法保存 Kubernetes 集群凭据")
 		}
@@ -263,7 +262,7 @@ func resolveK8sFromRow(row integrationRow, credKey string) (ResolvedK8sCluster, 
 		res.RolloutTimeoutSeconds = 180
 	}
 	if len(row.secretEnc) > 0 {
-		plain, err := keyring.OpenCredential(credKey, filestore.SecretOwner(row.scope, row.kind), row.secretEnc)
+		plain, err := keyring.OpenCredential(credKey, IntegrationSecretOwner(row.scope, row.kind), row.secretEnc)
 		if err != nil {
 			return ResolvedK8sCluster{}, newIntegrationProbeError("无法解密 Kubernetes 集群凭据")
 		}

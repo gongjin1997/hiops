@@ -13,7 +13,7 @@ import (
 type location struct {
 	filestore.Ref
 	Object string
-	remote objectstore.ObjectStore
+	remote objectstore.Store
 }
 
 func (l location) pin(env, job, target string) string {

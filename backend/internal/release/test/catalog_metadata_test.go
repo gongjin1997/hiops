@@ -21,12 +21,12 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-2Aa", EnvironmentDSN: dsn})
+	s, err := app.New(t.Context(), db, app.Options{AdminPassword: rand.Text() + "-2Aa", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	env, err := s.OpenEnvironmentDB(t.Context(), "main")
+	defer s.Envs.Close()
+	env, err := s.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,11 +35,8 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	manifest := `{"kind":"elasticsearch","version":"8.7.1","sha512":"` + strings.Repeat("a", 128) + `"}`
-	for version, raw := range map[string]string{"elf": "\x7fELFfixture", "manifest": manifest, "large": manifest + strings.Repeat(" ", 4096), "plain": "unrecognized"} {
-		if _, err = env.Exec(`INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,body,storage_kind,created_by,size_bytes)
- VALUES($1,'main','release','fixture',$1,'misleading.tar.gz',$2,'inline','initial-admin',$3)`, version, []byte(raw), len(raw)); err != nil {
-			t.Fatal(err)
-		}
+	for version, raw := range map[string]string{"elf": "\x7fELFfixture", "manifest": manifest, "large": manifest + strings.Repeat(" ", 4096), "text": "unrecognized"} {
+		testkit.SeedArtifact(t, env, testkit.Artifact{ID: version, Env: "main", Name: "fixture", Version: version, Filename: "misleading.tar.gz", Content: []byte(raw)})
 	}
 	req := httptest.NewRequest("GET", "/api/v1/environments/main/artifacts", nil)
 	req.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: session})
@@ -55,7 +52,7 @@ func TestReleaseCatalogMetadataPostgres(t *testing.T) {
 		if v.PackageFormat != map[string]string{"elf": "executable", "manifest": "elasticsearch-tar"}[v.Version] {
 			t.Fatal("incorrect format", v.Version)
 		}
-		if v.CreatedBy != "initial-admin" || v.CreatedAt == "" {
+		if v.CreatedBy != "admin" || v.CreatedAt == "" {
 			t.Fatal("missing upload metadata")
 		}
 	}

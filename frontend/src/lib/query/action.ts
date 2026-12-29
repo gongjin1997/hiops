@@ -11,8 +11,10 @@ import type { FormInstance } from '@/kit/form/form'
 export interface ActionOptions<V, R, F = unknown> {
   /** 成功提示；不给则不提示 */
   success?: string | ((result: R, vars: V) => string)
-  /** 成功后失效的查询键（前缀匹配） */
+  /** 成功后失效的查询键（前缀匹配）；写成数组的，别人先改了（409）时也重新读 */
   invalidate?: readonly QueryKey[] | ((result: R, vars: V) => readonly QueryKey[])
+  /** 同步类写操作可能已部分完成，失败时也刷新固定的查询键。 */
+  refreshOnError?: boolean
   onSuccess?: (result: R, vars: V) => void
   /** 可选：表单实例。收到后端 422/400 details.fields 时自动标到对应输入框下并滚动聚焦首个出错字段（G05）。 */
   form?: FormInstance<F>
@@ -56,6 +58,11 @@ export function useAction<V = void, R = unknown, F = unknown>(
       opts.onSuccess?.(result, vars)
     },
     onError: (e) => {
+      if (
+        typeof opts.invalidate !== 'function' &&
+        (opts.refreshOnError || (isApiError(e) && e.status === 409))
+      )
+        for (const queryKey of opts.invalidate ?? []) void qc.invalidateQueries({ queryKey })
       const failure = internalError(e)
       if (opts.form && !failure) {
         const res = applyFormFieldErrors(

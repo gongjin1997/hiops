@@ -30,17 +30,17 @@ func newHostBatch(t testing.TB) hostBatch {
 	t.Helper()
 	ctx := t.Context()
 	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{EnvironmentDSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
  SELECT 'node-'||i,'main','host-'||i,'addr-'||i,'test-'||i,now(),'host-'||i FROM generate_series(1,1000) i;
  ANALYZE node_agents`); err != nil {
 		t.Fatal(err)
 	}
-	env, err := s.OpenEnvironmentDB(ctx, "main")
+	env, err := s.Envs.Open(ctx, "main")
 	if err != nil {
 		t.Fatal(err)
 	}

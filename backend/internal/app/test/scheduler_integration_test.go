@@ -34,7 +34,7 @@ func TestPeriodicServiceCheckExecutionMetricsAndIncidentAlertPostgres(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 
 	var healthy atomic.Bool
 	var hits atomic.Int32
@@ -158,7 +158,7 @@ func TestCrashReconcileMaintenancePartitionsAndStatusAPIPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 
 	h := s.Handler(nil)
 	admin := identityCookie(identityRequest(t, h, http.MethodPost, "/api/v1/login", map[string]string{
@@ -246,7 +246,7 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Envs.Close()
 
 	// Authenticate as admin.
 	h := s.Handler(nil)
@@ -307,8 +307,8 @@ VALUES ('main', $1, 'system', 'sys', 'sys', 'retention.test.env.old', 'test', 'o
 
 	// 4b. Execution logs: 5 expired (multi-batch w/ batchSize=2) + 1 fresh.
 	envDB := mainEnvDB(t, s)
-	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,deadline)
- VALUES('job-ret-1','ret-job','main','runscript','success','{}','initial-admin','retention',now())`); err != nil {
+	if _, err := envDB.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,deadline)
+ VALUES('job-ret-1','ret-job','runscript','success','{}','initial-admin','retention',now())`); err != nil {
 		t.Fatalf("seed ops_jobs: %v", err)
 	}
 	for i := 1; i <= 5; i++ {
@@ -456,13 +456,13 @@ func TestW12S03AllRegisteredSchedulersOnFreshDBPostgres(t *testing.T) {
 	ctx := context.Background()
 	db := freshIntegrationDB(t, dsn)
 	srv, err := New(ctx, db, Options{
-		AdminPassword:  "hiops-s03-test-password-123!",
-		EnvironmentDSN: dsn,
+		AdminPassword: "hiops-s03-test-password-123!",
+		DSN:           dsn,
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	if err := srv.ObserveService().SweepIncidents(ctx); err != nil {
 		t.Fatalf("ObserveService.SweepIncidents failed on fresh DB: %v", err)

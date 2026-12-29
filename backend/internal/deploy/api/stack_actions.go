@@ -102,7 +102,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	case "cancel":
 		run, err = s.ExecutionService.CancelRun(ctx, scope.env, runID, in)
 	case "retry":
-		if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, scope.env, in.ConfirmEnvironment); err != nil {
+		if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}

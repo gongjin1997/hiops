@@ -21,12 +21,12 @@ func TestNativeRuleBatchPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
-	env, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	defer srv.Envs.Close()
+	env, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}

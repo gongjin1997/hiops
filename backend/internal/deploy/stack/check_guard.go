@@ -84,7 +84,7 @@ func (b *OpsBinding) scriptStamp(ctx context.Context, tx *sql.Tx) (string, error
 	if !d.Allowed {
 		return "", ErrCheckDenied
 	}
-	scripts, err := scriptRegistry(ctx, tx, b.Env, b.Config, true)
+	scripts, err := scriptRegistry(ctx, tx, b.Config, true)
 	if err != nil {
 		return "", err
 	}

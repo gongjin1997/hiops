@@ -329,7 +329,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	deadline := time.Now().Add(30 * time.Second)
 	var midRM workflow.Project
 	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+		_, _ = h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID)
 		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID, nil, http.StatusOK, &midRM)
 		if midRM.Summary != nil && midRM.Summary.SucceededItems == 2 {
 			break
@@ -357,7 +357,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
  CHECK (event_type <> 'item.removed_confirmed')`); err != nil {
 		t.Fatal(err)
 	}
-	s := h.Server.WorkflowService()
+	s := h.Server.Workflows
 	_, err := s.ConfirmItemRemoved(ctx, h.EnvID, pRemoveManual.ID, workflow.ActionRequest{PlanItemID: remItemID, Reason: "归档失败演练"}, "test", "test", "user")
 	if err == nil || !strings.Contains(err.Error(), "b13_confirm_failure") {
 		t.Fatalf("expected injected confirmation failure, got %v", err)
@@ -426,8 +426,8 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	h.API(http.MethodPost, base+"/actions/start", map[string]any{}, http.StatusAccepted, &started)
 	deadline = time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
-		run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, started.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID)
+		run, err := h.Server.Execution.GetRun(ctx, h.EnvID, started.ExecutionRunID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -663,14 +663,14 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	go func() {
 		defer wg.Done()
 		for range 30 {
-			_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+			_, _ = h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID)
 			time.Sleep(100 * time.Millisecond)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for range 30 {
-			_, _ = h.Server.ExecutionService().AdvanceWithBurst(ctx, h.EnvID)
+			_, _ = h.Server.Execution.AdvanceWithBurst(ctx, h.EnvID)
 			time.Sleep(100 * time.Millisecond)
 		}
 	}()
@@ -707,7 +707,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 // Use the public workflow methods to compare the direct preview with the persisted project.
 func checkStoredNotices(t *testing.T, h *sampleproduct.ClusterHarness, p workflow.DeliveryPlan) {
 	t.Helper()
-	got, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, p.ProjectID)
+	got, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, p.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -718,7 +718,7 @@ func checkStoredNotices(t *testing.T, h *sampleproduct.ClusterHarness, p workflo
 
 func makeRegressionPlan(t *testing.T, h *sampleproduct.ClusterHarness, pv version.ProductVersion, name, scenario string, selected ...string) workflow.DeliveryPlan {
 	t.Helper()
-	s := h.Server.WorkflowService()
+	s := h.Server.Workflows
 	target := pv.ID
 	if scenario == workflow.ScenarioDialingTest {
 		target = ""
@@ -898,7 +898,7 @@ func checkRollbackState(t *testing.T, h *sampleproduct.ClusterHarness, schema st
 
 func checkRollbackInputs(t *testing.T, h *sampleproduct.ClusterHarness, runID string, pv []version.ProductVersion) {
 	t.Helper()
-	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, runID)
+	run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, runID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -953,7 +953,7 @@ func TestB12RollbackChainSourcesAndNoticesPostgres(t *testing.T) {
 		}
 	}
 	checkBudget("plan", plan.SuggestedTimeoutSeconds, plan.RolloutPolicies)
-	view, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, plan.ProjectID)
+	view, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, plan.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1165,7 +1165,7 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 	}
 	put := func(svc, host string, pv version.ProductVersion) {
 		t.Helper()
-		if err := h.Server.SiteService().RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{EnvID: h.EnvID, Product: pv.Product, ServiceName: svc, TargetKey: host, VersionID: pv.ID, Version: pv.Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv)[svc].Combined}); err != nil {
+		if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{EnvID: h.EnvID, Product: pv.Product, ServiceName: svc, TargetKey: host, VersionID: pv.ID, Version: pv.Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv)[svc].Combined}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1187,7 +1187,7 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 
 func checkRemovalInputs(t *testing.T, h *sampleproduct.ClusterHarness, id string, expected map[string]version.ProductVersion) {
 	t.Helper()
-	r, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, id)
+	r, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1263,7 +1263,7 @@ func TestB13MixedVersionRemovalAndMissingServicesPostgres(t *testing.T) {
 	h.API(http.MethodPatch, base, map[string]any{"selectedServices": []string{"web"}}, http.StatusOK, nil)
 	clearRegistration(pv[0])
 	clearRegistration(pv[1])
-	s := h.Server.WorkflowService()
+	s := h.Server.Workflows
 	plan, err := s.GeneratePlan(t.Context(), h.EnvID, plan.ProjectID, workflow.ActionRequest{}, "initial-admin", "admin", "user")
 	if err != nil {
 		t.Fatal(err)
@@ -1361,7 +1361,7 @@ func TestB13QueuedRemovalPostgres(t *testing.T) {
 	if p.Status != workflow.StatusFailed {
 		t.Errorf("expected queued stale removal to fail, got %s", p.Status)
 	}
-	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, started.ExecutionRunID)
+	run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, started.ExecutionRunID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1378,7 +1378,7 @@ func TestB13QueuedRemovalPostgres(t *testing.T) {
 func TestB13StaleConfirmationPostgres(t *testing.T) {
 	h, pv, _ := setupRemoval(t, false)
 	host := h.Agents[1].Name
-	if err := h.Server.SiteService().RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
+	if err := h.Server.Sites.RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
 		EnvID: h.EnvID, Product: pv[0].Product, ServiceName: "web", TargetKey: h.Agents[0].Name,
 		VersionID: pv[0].ID, Version: pv[0].Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv[0])["web"].Combined,
 	}); err != nil {
@@ -1428,7 +1428,7 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 	setLiveVersion(t, h, "web", host, pv[1])
 	rejectStaleAction(t, h, p.ID, "confirm-removed", confirm)
 	checkRemovalState(t, h, "web", host, pv[1].ID, 0)
-	got, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, p.ID)
+	got, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, p.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1528,7 +1528,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	// The three instances now have prior versions 1.0, 1.0 and 1.1 in plan order.
 	record := func(host string, v version.ProductVersion) {
 		t.Helper()
-		err := h.Server.SiteService().RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
+		err := h.Server.Sites.RecordExecutionSuccess(t.Context(), site.LiveInventoryEntry{
 			EnvID: h.EnvID, Product: v.Product, ServiceName: "web", TargetKey: host, VersionID: v.ID, Version: v.Version,
 			ArtifactDigest: version.ComputeServiceComponentDigests(v)["web"].Combined,
 		})
@@ -1640,10 +1640,10 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	precheck(pv[1])
 	checkStartGate(t, h, plan.ProjectID, true)
 
-	key := h.Server.SiteService().CredentialKey
-	h.Server.SiteService().CredentialKey = strings.Repeat("ff", 32)
+	key := h.Server.Sites.CredentialKey
+	h.Server.Sites.CredentialKey = strings.Repeat("ff", 32)
 	reject("params_unavailable", pv[0], pv[1])
-	h.Server.SiteService().CredentialKey = key
+	h.Server.Sites.CredentialKey = key
 	update(`ALTER TABLE delivery_k8s_manifest_revisions RENAME TO b12_missing_revisions`)
 	reject("PRECHECK_DIGEST_ERROR", pv[0], pv[1])
 	update(`ALTER TABLE b12_missing_revisions RENAME TO delivery_k8s_manifest_revisions`)
@@ -1672,7 +1672,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 
 	// Replace the plan between the real precheck and the project row lock.
 	// The logical digest is identical but the admitted plan item IDs changed.
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	guard := svc.VerifyHosts
 	svc.VerifyHosts = func(ctx context.Context, env string, hosts []string) error {
 		if err := guard(ctx, env, hosts); err != nil {
@@ -1690,7 +1690,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		t.Fatal("all targets passed but no execution or parameter snapshot was created")
 	}
 	checkPolicies("start", started.SuggestedTimeoutSeconds, started.RolloutPolicies)
-	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, started.ExecutionRunID)
+	run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, started.ExecutionRunID)
 	if err != nil {
 		t.Fatal(err)
 	}

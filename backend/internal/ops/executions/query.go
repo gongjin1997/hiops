@@ -25,7 +25,7 @@ const kernelRows = `SELECT id,
 
 const jobStatus = `CASE status WHEN 'success' THEN 'succeeded' WHEN 'fail' THEN 'failed' ELSE status END`
 const jobRows = `SELECT id,'ops_job','','/executions/ops_job/',` + jobStatus + `,
- started_at,finished_at,name,concat_ws('/',NULLIF(app_id,''),kind),requester,kind
+ started_at,finished_at,name,kind,requester,kind
  FROM ops_jobs WHERE `
 
 // 由内核运行和服务检查派发的底层作业不能重复统计或告警。

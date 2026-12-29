@@ -178,7 +178,7 @@ func TestPlatformAPIRuleIdentityAndCapability(t *testing.T) {
 		}},
 		{"missing-rule", func(f *apiFixture, _ *execution.DispatchRequest) { f.exec(`DELETE FROM env_api_call_rules`) }},
 		{"different-longest-rule", func(f *apiFixture, _ *execution.DispatchRequest) {
-			f.exec(`INSERT INTO env_api_call_rules(id,environment_id,name,https_prefix,auth_type) VALUES('replacement',$1,'longer',$2,'none')`, apiEnv, apiBase+"/submit")
+			f.exec(`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type) VALUES('replacement','longer',$1,'none')`, apiBase+"/submit")
 		}},
 		{"same-id-rotated", func(f *apiFixture, _ *execution.DispatchRequest) { f.changeRule() }},
 		{"stored-credentials-damaged", func(f *apiFixture, _ *execution.DispatchRequest) {

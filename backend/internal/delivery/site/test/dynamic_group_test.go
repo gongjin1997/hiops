@@ -109,7 +109,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 
 func TestSitePlanConcurrentGroupDeletePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := *h.Server.SiteService()
+	svc := *h.Server.Sites
 	path := "/api/v1/environments/" + h.EnvID + "/cmdb/dynamic-groups"
 	var group definition.CMDBDynamicGroup
 	h.API(http.MethodPost, path, map[string]any{"name": "暂无匹配", "conditions": []any{}}, http.StatusCreated, &group)

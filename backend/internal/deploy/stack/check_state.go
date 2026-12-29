@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/audit"
 	"time"
 
 	"hiops/internal/observe"
@@ -86,6 +87,9 @@ func (s CheckScope) Start(ctx context.Context, db *sql.DB, expected string, expe
 	b.State = CheckState{Sequence: b.State.Sequence + 1, Token: store.UID(), Binding: b.Binding, Stamp: stamp, Status: "running",
 		Deadline: time.Now().UTC().Add(timeout), Results: []MemberResult{}}
 	if err = b.save(ctx, tx, prior); err != nil {
+		return nil, err
+	}
+	if err = audit.Record(ctx, tx, b.Env, b.Actor, "deploy.stack.status.check", b.ID); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(); err != nil {

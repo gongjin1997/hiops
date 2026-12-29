@@ -91,7 +91,7 @@ func TestVersionDeploymentInventoryPostgres(t *testing.T) {
 	h.API("DELETE", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, nil, 200, nil)
 	reader.get(t, n06List(h.EnvID), 404, nil)
 	// Without an actor there is no deployment evidence.
-	out, err := h.Server.ProductVersionService().ListVersions(t.Context(), "sample", 50)
+	out, err := h.Server.Versions.ListVersions(t.Context(), "sample", 50)
 	if err != nil || len(out) != 4 {
 		t.Fatal("metadata lookup failed")
 	}

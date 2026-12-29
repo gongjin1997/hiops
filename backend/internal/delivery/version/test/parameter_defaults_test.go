@@ -63,7 +63,7 @@ func TestVersionParameterDefaultsPostgres(t *testing.T) {
 	check(created)
 	registrationAPI(t, h, http.MethodGet, n06System+"/"+created.ID, nil, http.StatusOK, &detail)
 	check(detail)
-	internal, err := h.Server.ProductVersionService().GetVersion(t.Context(), created.ID)
+	internal, err := h.Server.Versions.GetVersion(t.Context(), created.ID)
 	if err != nil {
 		t.Fatal(err)
 	}

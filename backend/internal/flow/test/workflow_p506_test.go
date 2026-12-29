@@ -2,8 +2,6 @@ package flow_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -12,6 +10,7 @@ import (
 
 	"hiops/internal/release"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -75,14 +74,8 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 
 	// Prepare artifact + config version in staging.
 	payload := []byte("flow-svc-payload-v1")
-	sum := sha256.Sum256(payload)
 	artID := store.UID()
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,'release','flow-svc','1.0.0','flow-svc.bin','inline',$3,$4,$5,'admin')`,
-		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "flow-svc", Version: "1.0.0", Filename: "flow-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

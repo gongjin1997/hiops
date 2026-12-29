@@ -75,7 +75,7 @@ func TestApplyAPICallAuthAllModesAndHMACVector(t *testing.T) {
 	}
 }
 
-func TestAPICallRuleCredentialsSealedAtRestAndValidation(t *testing.T) {
+func TestAPICallRuleCredentialsAreSealedForTheirRule(t *testing.T) {
 	key := strings.Repeat("ab", 32) // 64 hex chars = 32 bytes
 	secretVal := "ultra-secret-bearer-token-value"
 	sealed, err := apicall.SealCredentials(key, "main", "rule-1", apicall.AuthTypeBearer, apicall.APICallCredentials{Token: secretVal})
@@ -89,21 +89,11 @@ func TestAPICallRuleCredentialsSealedAtRestAndValidation(t *testing.T) {
 	if err != nil || opened.Token != secretVal {
 		t.Fatalf("open failed: %+v err=%v", opened, err)
 	}
+	if _, err := apicall.OpenCredentials(key, "other", "rule-1", apicall.AuthTypeBearer, sealed); err == nil {
+		t.Fatal("accepted credentials from another environment")
+	}
 	// Wrong rule AAD must fail closed.
 	if _, err := apicall.OpenCredentials(key, "main", "rule-2", apicall.AuthTypeBearer, sealed); err == nil {
 		t.Fatal("expected AAD mismatch to fail")
-	}
-	// Non-HTTPS or traversal prefixes must be rejected.
-	for _, bad := range []apicall.APICallRuleInput{
-		{Name: "http", HTTPSPrefix: "http://api.example.invalid/v1/", AuthType: apicall.AuthTypeNone},
-		{Name: "creds", HTTPSPrefix: "https://user:pass@api.example.invalid/v1/", AuthType: apicall.AuthTypeNone},
-		{Name: "trav", HTTPSPrefix: "https://api.example.invalid/v1/../admin", AuthType: apicall.AuthTypeNone},
-		{Name: "badauth", HTTPSPrefix: "https://api.example.invalid/v1/", AuthType: "custom"},
-		{Name: "notoken", HTTPSPrefix: "https://api.example.invalid/v1/", AuthType: apicall.AuthTypeBearer},
-	} {
-		in := bad
-		if err := apicall.NormalizeInput(&in, true); err == nil {
-			t.Fatalf("expected invalid rule %+v to fail", bad)
-		}
 	}
 }

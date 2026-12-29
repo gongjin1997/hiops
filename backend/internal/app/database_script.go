@@ -15,7 +15,6 @@ import (
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
-	"hiops/internal/objectstore"
 )
 
 // Database names are resolved from the trusted execution environment, never
@@ -120,8 +119,7 @@ func (s *Server) loadVerifiedVersionSQL(ctx context.Context, versionID, sqlFile,
 	if !validSHA256Hex(expectedSHA) {
 		return "", errors.New("缺少受理时冻结的产品版本 SQL 摘要绑定，拒绝执行")
 	}
-	root := s.platformServer()
-	rows, err := root.DB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
+	rows, err := s.DB.QueryContext(ctx, `SELECT lower(f.sha256), f.content
 FROM delivery_version_files f
 JOIN delivery_product_versions v ON v.id = f.version_id
 WHERE f.version_id=$1 AND v.status='ready'
@@ -156,38 +154,27 @@ LIMIT 2`, versionID, sqlFile)
 	return content, nil
 }
 
-func (s *Server) nativeSQLFiles(env string, db *sql.DB) bool {
-	target := s.activeEnvironment(env, db)
-	if target == nil {
-		return false
-	}
-	o := &target.options.Delivery
-	return target.autoBoundDelivery && o.Storage.IsNative() && o.Storage.Configured() &&
-		o.Storage.DefaultBucket == objectstore.NativeBucket && o.VersionSourceBucket == objectstore.NativeBucket &&
-		o.VersionSourceDir == ""
-}
-
 func (s *Server) databaseScriptText(ctx context.Context, req execution.DispatchRequest, cfg step.DatabaseScript) (string, error) {
 	if cfg.SQLFile == "" && cfg.KittingFile == "" {
 		return cfg.SQLContent, nil
 	}
-	env, err := s.OpenEnvironment(ctx, req.EnvID)
+	db, err := s.Envs.Open(ctx, req.EnvID)
 	if err != nil {
 		return "", sqlfiles.ErrUnavailable
 	}
 	if cfg.KittingFile != "" {
-		data, err := sqlfiles.LoadKitting(env.options.Delivery.VersionSourceDir, cfg.KittingFile)
+		data, err := sqlfiles.LoadKitting(s.options.Delivery.VersionSourceDir, cfg.KittingFile)
 		return string(data), err
 	}
-	source, err := s.resolveDatabaseScriptSource(ctx, env.DB, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
+	source, err := s.resolveDatabaseScriptSource(ctx, db, req.EnvID, req.RunID, req.StepKey, cfg.SQLFile)
 	if err != nil {
 		return "", err
 	}
 	if source.versionID != "" {
 		return s.loadVerifiedVersionSQL(ctx, source.versionID, cfg.SQLFile, source.expectedSHA256)
 	}
-	library := sqlfiles.Source{Env: req.EnvID, DB: env.DB, Native: s.nativeSQLFiles}
-	return library.LoadNative(ctx, cfg.SQLFile)
+	library := sqlfiles.Source{Env: req.EnvID, DB: db}
+	return library.Load(ctx, cfg.SQLFile)
 }
 
 func (s *Server) dispatchDatabaseScript(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {

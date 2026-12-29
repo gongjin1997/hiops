@@ -465,7 +465,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 		}
 	}
 
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 	runDirectSQL := func(label, kind, stepKey string, input stepMap, setupStack func(runID string)) execution.Run {
 		t.Helper()
 		rawIn, _ := json.Marshal(input)

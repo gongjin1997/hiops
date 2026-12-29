@@ -2,6 +2,12 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronRight, Folder, Plus, Upload } from 'lucide-react'
 import { msg } from '@/i18n'
+import type {
+  APICallRule,
+  APICallRuleInput,
+  DeliveryFileEntry,
+  DeliveryFilePage,
+} from '@/api/schema'
 import type { ClusterAccess, useClusterQuery } from '../cluster/access'
 import { denied, useClusterAction } from '../cluster/action'
 import { cluster as KC } from '../integrationMessages.json'
@@ -15,9 +21,6 @@ import {
   useEnvApiCallRules,
   useEnvDeliveryFiles,
   type useEnvIntegration,
-  type APICallRule,
-  type APICallRuleInput,
-  type DeliveryFileEntry,
   type IntegrationView,
 } from '../api'
 import { formatBytes } from '../util'
@@ -26,7 +29,7 @@ import s from '../admin.module.css'
 import { useQueryClient } from '@tanstack/react-query'
 import { isApiError } from '@/lib/request/errors'
 import type { FilesAccess } from '../deliveryFiles/access'
-import { ancestors, fingerprint, type Directory, type Position } from '../deliveryFiles/model'
+import { ancestors, type Position } from '../deliveryFiles/model'
 import { useChange } from '../deliveryFiles/useChange'
 import Files from '../deliveryFiles/messages.json'
 import {
@@ -35,7 +38,6 @@ import {
   ConfirmProvider,
   DataTable,
   DescriptionList,
-  EmptyState,
   ErrorState,
   FileButton,
   FileField,
@@ -179,7 +181,7 @@ export function EnvApiCallSection({ envId }: { envId: string }) {
 interface ApiRuleFormVals {
   name: string
   httpsPrefix: string
-  authType: APICallRule['authType']
+  authType: NonNullable<APICallRuleInput['authType']>
   token?: string
   username?: string
   password?: string
@@ -677,7 +679,7 @@ export function EnvDeliveryFilesSection({ access }: { access: FilesAccess }) {
     path === prefix && page === 1
       ? refresh()
       : move({ prefix: path, page: path === prefix ? 1 : (parents.current.get(path) ?? 1) })
-  const showResult = (view: Directory) => {
+  const showResult = (view: DeliveryFilePage) => {
     client.setQueryData(
       [...adminKeys.envFiles(access.id, view.prefix, view.page), access.key],
       view,
@@ -702,18 +704,6 @@ export function EnvDeliveryFilesSection({ access }: { access: FilesAccess }) {
     return <ErrorState error={new Error(Files.failed)} onRetry={refresh} />
   }
   if (!data) return <Loading />
-  if (data.mode !== 'native')
-    return (
-      <EmptyState
-        title={data.mode === 'external' ? F.externalTitle : F.unavailableMode}
-        description={data.mode === 'external' ? F.externalMode(data.source) : undefined}
-        action={
-          <Button variant="outline" onClick={refresh}>
-            {msg.common.refresh}
-          </Button>
-        }
-      />
-    )
   return (
     <ConfirmProvider key={JSON.stringify([access.key, prefix, page, files.dataUpdatedAt])}>
       <DirectoryTable
@@ -739,12 +729,12 @@ function DirectoryTable({
   showResult,
 }: {
   access: FilesAccess
-  view: Directory
+  view: DeliveryFilePage
   updatedAt: number
   refresh: () => void
   move: (next: Position) => void
   home: (prefix: string) => void
-  showResult: (view: Directory) => void
+  showResult: (view: DeliveryFilePage) => void
 }) {
   const { prefix, page, entries, hasMore } = view
   const write = view.canWrite && access.write
@@ -794,7 +784,7 @@ function DirectoryTable({
             <a href={deliveryFileDownloadUrl(access.id, r.key)} download>
               <Button variant="link">{F.download}</Button>
             </a>
-            {write && fingerprint(r) && (
+            {write && (
               <RowActions
                 actions={[
                   { key: 'replace', label: F.replace, onClick: () => change.replace(r) },
@@ -838,22 +828,11 @@ function DirectoryTable({
                 ))}
               </nav>
               <span className="text-muted-foreground">{msg.common.pageOf(page)}</span>
-              {view.maxBytes ? (
-                <span className="text-muted-foreground">
-                  {F.maxSize(formatBytes(view.maxBytes))}
-                </span>
-              ) : null}
+              <span className="text-muted-foreground">{F.maxSize(formatBytes(view.maxBytes))}</span>
             </div>
           ),
         }}
-        notice={
-          <>
-            {!write && <Notice>{Files.readOnly}</Notice>}
-            {write && entries.some((r) => !r.folder && !fingerprint(r)) && (
-              <Notice type="warning">{Files.unverified}</Notice>
-            )}
-          </>
-        }
+        notice={!write && <Notice>{Files.readOnly}</Notice>}
         rowKey={(r) => r.key}
         columns={columns}
         data={entries}
@@ -938,11 +917,7 @@ function FileDialog({ change }: { change: ReturnType<typeof useChange> }) {
               { label: Files.before, value: draft.entry?.sha256 ?? msg.common.empty },
               {
                 label: Files.now,
-                value: latest.entry
-                  ? (latest.entry.sha256 ?? Files.unverified)
-                  : create
-                    ? Files.absent
-                    : Files.missing,
+                value: latest.entry ? latest.entry.sha256 : create ? Files.absent : Files.missing,
               },
             ]}
           />

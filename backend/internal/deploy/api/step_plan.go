@@ -64,7 +64,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 				switch {
 				case c.component:
 					e.config("password", "组件不能保存或复用口令，请插入普通模板后设置")
-				case keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil:
+				case keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil:
 					e.config("password", hoststep.MissingKey)
 				}
 			}
@@ -76,7 +76,7 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 			s.prepareAPI(r, e, c, c.definitions, "")
 		case "sqlTool":
 			if databases == nil {
-				databases, err = databaseNames(c.ctx, s.ControlDB, env)
+				databases, err = databaseNames(c.ctx, s.DB, env)
 				if err != nil {
 					return nil, err
 				}

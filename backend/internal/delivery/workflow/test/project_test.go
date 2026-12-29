@@ -82,7 +82,7 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 
 func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	for _, mode := range []string{"preserve selection", "frozen", "abandoned"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
@@ -181,7 +181,7 @@ func TestProjectCreateConcurrentDisablePostgres(t *testing.T) {
 	if _, err := tx.ExecContext(ctx, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='before-disable'`); err != nil {
 		t.Fatal(err)
 	}
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	created := make(chan error, 1)
 	go func() {
 		_, err := svc.CreateProject(ctx, h.EnvID, workflow.CreateProjectRequest{Name: "停用前创建", Scenario: workflow.ScenarioDeploy, TargetVersionID: "before-disable"}, "operator", "operator", "user")
@@ -204,7 +204,7 @@ func TestDeliveryProjectSnapshotPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='failed',plan_digest='old' WHERE id='p';
     UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='i'`)
 	writer, err := h.DB.BeginTx(ctx, nil)
@@ -248,7 +248,7 @@ func TestDeliveryProjectSnapshotPostgres(t *testing.T) {
 
 func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	confirm := func(id string) error {
 		_, err := svc.ConfirmItemRemoved(ctx, h.EnvID, id, workflow.ActionRequest{PlanItemID: id, Reason: "机房下线"}, "tester", "操作员", "user")
 		return err
@@ -343,7 +343,7 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 
 func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	seed := func(t *testing.T, id, execution, check string) {
 		t.Helper()
 		planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
@@ -442,7 +442,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 
 func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	// Store the chain in reverse order. A second target of the same service
 	// must carry the same warning, but only one service name is returned.
 	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
@@ -494,7 +494,7 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 
 func TestDeliverySkipEligibilityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	id, path := readyAcceptance(t, h, "跳过状态")
 	planExec(t, h.DB, "UPDATE delivery_v2_projects SET scenario='deploy',current_step='deploy_run' WHERE id=$1", id)
 	for _, tc := range []struct {
@@ -624,7 +624,7 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 			if tc.id == "live" || tc.id == "missing" {
 				if tc.id == "live" {
 					// Satisfy the snapshot gate before exercising the terminal run lock.
-					p, err := h.Server.WorkflowService().VerifyProject(t.Context(), h.EnvID, tc.id, "tester", "核对人", "user")
+					p, err := h.Server.Workflows.VerifyProject(t.Context(), h.EnvID, tc.id, "tester", "核对人", "user")
 					if err != nil || p.ParamSnapshotID == "" {
 						t.Fatal("no frozen verification input", err)
 					}
@@ -781,7 +781,7 @@ func TestDeliveryPlanPersistencePostgres(t *testing.T) {
 	for i, action := range []string{"/plan", "/actions/replan"} {
 		var saved workflow.DeliveryPlan
 		h.API("POST", f.path+action, map[string]any{}, 200, &saved)
-		stored, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, f.project.ID)
+		stored, err := h.Server.Workflows.GetPlan(t.Context(), h.EnvID, f.project.ID)
 		if err != nil || len(stored.Items) != 64 || len(saved.Items) != 64 || saved.PlanDigest != workflow.ComputePlanDigest(stored.Product, stored.Scenario, stored.TargetVersionID, stored.Items) {
 			t.Fatalf("saved=%d stored=%d err=%v", len(saved.Items), len(stored.Items), err)
 		}
@@ -802,7 +802,7 @@ func TestDeliveryPlanReadSnapshotPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_digest='old' WHERE id='p'")
 	writer, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -848,7 +848,7 @@ func TestDeliveryPlanReadSnapshotPostgres(t *testing.T) {
 func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	svc := *h.Server.WorkflowService()
+	svc := *h.Server.Workflows
 	siteSvc := *svc.SiteService
 	svc.SiteService = &siteSvc
 	id, _ := readyAcceptance(t, h, "参数只读")
@@ -901,7 +901,7 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 func TestDeliveryScopeResetPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	seed := func(t *testing.T) (string, string) {
 		t.Helper()
 		id, path := prepareVerification(t, h, t.Name(), false)

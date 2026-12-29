@@ -78,6 +78,7 @@ function mount(
     if (url === '/environments') return []
     if (url === '/openapi.json') return { paths: routes ? paths : {} }
     if (url === '/system/integrations/status') return states()
+    if (url === '/system/integrations/object-stores') return { items: [] }
     if (url === '/system/integrations') return { items: [] }
     if (url === '/system/notification-channels') return channels()
     if (url.startsWith('/system/environments/')) return { id: url.split('/').pop(), name: '环境' }
@@ -239,29 +240,30 @@ describe('平台连接状态', () => {
     const states = vi
       .fn()
       .mockResolvedValueOnce({
-        integrations: { storage: tested, runtime: tested, security: tested },
+        integrations: { registry: tested, upstreams: tested },
       })
       .mockRejectedValueOnce(new ApiError(503, 'hidden-probe'))
-      .mockResolvedValue({ integrations: { storage: { status: 'test_failed' } } })
+      .mockResolvedValue({ integrations: { registry: { status: 'test_failed' } } })
     const { client } = mount(storage, { states })
     const dot = (key: string) =>
       document.querySelector(
         'a[href="' + base + 'integrations/' + key + '"] [role="img"][data-tone]',
       )
     await waitFor(
-      () => expect(dot('storage')?.getAttribute('aria-label')).toBe('已配置并测试通过'),
+      () => expect(dot('registry')?.getAttribute('aria-label')).toBe('已配置并测试通过'),
       { timeout: 3500 },
     )
+    expect(dot('storage')).toBeNull()
     expect(dot('runtime')).toBeNull()
     expect(dot('security')).toBeNull()
     await act(async () => {
       await client.invalidateQueries({ queryKey: adminKeys.integrationsStatus })
     })
     await screen.findByText(msg.admin.integrations.statusUnavailable)
-    expect(dot('storage')).toBeNull()
+    expect(dot('registry')).toBeNull()
     expect(document.body.textContent).not.toContain('hidden-probe')
     fireEvent.click(screen.getByRole('button', { name: msg.common.retry }))
-    await waitFor(() => expect(dot('storage')?.getAttribute('aria-label')).toBe('测试失败'))
+    await waitFor(() => expect(dot('registry')?.getAttribute('aria-label')).toBe('测试失败'))
     expect(screen.queryByText(msg.admin.integrations.statusUnavailable)).toBeNull()
   })
 })

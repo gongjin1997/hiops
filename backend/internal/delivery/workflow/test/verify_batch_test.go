@@ -38,7 +38,7 @@ func verificationReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n, chec
 	exec(`INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,service_name,ordinal,status,attempt_count)
  SELECT s.id||'-'||p.seq,$1,s.id,p.target_kind,p.target_key,p.service_name,p.seq,'succeeded',1
  FROM exec_steps s JOIN delivery_v2_plan_items p ON p.project_id=s.run_id WHERE s.run_id=$1`, id)
-	run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, id)
+	run, err := h.Server.Execution.GetRun(ctx, h.EnvID, id)
 	if err != nil || len(run.Steps) != checks {
 		t.Fatalf("fixture %s: %v", id, err)
 	}
@@ -57,7 +57,7 @@ func verificationReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n, chec
 
 func BenchmarkDeliveryVerifyReceiptsPostgres(b *testing.B) {
 	h := sampleproduct.NewClusterHarness(b, 0)
-	svc, ctx := h.Server.WorkflowService(), b.Context()
+	svc, ctx := h.Server.Workflows, b.Context()
 	for _, n := range []int{1, 100, 1000} {
 		run, items := verificationReceipts(b, h, n, 1)
 		b.Run(fmt.Sprint(n), func(b *testing.B) {
@@ -95,7 +95,7 @@ func BenchmarkDeliveryVerifyReceiptsPostgres(b *testing.B) {
 func TestDeliveryVerifyReceiptBatchPostgres(t *testing.T) {
 	const n = 90
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	run, items := verificationReceipts(t, h, n, 2)
 	// The inventory can be missing for a probe. A concurrent upgrade or a
 	// different product in the same slot must not inherit these results.
@@ -148,7 +148,7 @@ func TestDeliveryVerifyReceiptBatchPostgres(t *testing.T) {
 
 func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	run, items := verificationReceipts(t, h, 6, 1)
 	for _, tc := range []struct{ table, op string }{
 		{"delivery_v2_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_v2_events", "INSERT"},
@@ -200,7 +200,7 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 
 func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	for _, name := range []string{"empty", "wrong step", "wrong executor", "wrong run", "wrong service", "wrong kind", "wrong project", "wrong environment", "wrong version", "wrong version label", "skip", "remove", "out of bounds", "running", "missing input", "product label", "no service", "no environment", "no project", "no version", "no index", "null index", "no total", "zero total", "negative index", "no target service", "matching", "database", "container", "external"} {
 		t.Run(name, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
@@ -329,7 +329,7 @@ func TestDeliveryVerifyReceiptBindingsPostgres(t *testing.T) {
 // check belongs in the first project's history, not the second run's ledger.
 func TestDeliveryVerifyReceiptReinstallPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	run, items := verificationReceipts(t, h, 4, 1)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='install',execution_id='deploy-1' WHERE seq<=3;
  UPDATE delivery_live_inventory SET last_execution_id=CASE target_key

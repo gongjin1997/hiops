@@ -19,7 +19,7 @@ func TestPrecheckClusterSnapshotPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	ctx := t.Context()
-	s := h.Server.SiteService()
+	s := h.Server.Sites
 	edits := make(chan func(context.Context) error, 1)
 	results := make(chan error, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -12,7 +12,7 @@ import (
 // gate must additionally cover the defaults that were actually used.
 func TestPrecheckEffectiveParameterDigestPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.SiteService(), t.Context()
+	svc, ctx := h.Server.Sites, t.Context()
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := h.DB.ExecContext(ctx, q, args...); err != nil {

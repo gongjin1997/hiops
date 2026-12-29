@@ -22,7 +22,6 @@ import (
 )
 
 var (
-	ErrAPICallRuleNotFound     = errors.New("接口调用规则不存在")
 	ErrAPICallRuleDeleted      = errors.New("接口调用规则不存在或已被删除")
 	ErrCredentialSealFailed    = errors.New("凭据加密失败：请确认已配置有效的 64 位十六进制凭据加密密钥")
 	ErrCredentialCiphertext    = errors.New("接口调用规则凭据密文损坏")
@@ -51,16 +50,16 @@ type APICallCredentials struct {
 
 // APICallRule is the sanitized view of a stored API call rule.
 type APICallRule struct {
-	ID             string `json:"id" label:"规则编号"`
-	EnvID          string `json:"-"`
-	Name           string `json:"name" label:"规则名称"`
-	HTTPSPrefix    string `json:"httpsPrefix" label:"HTTPS 地址前缀"`
-	AuthType       string `json:"authType" label:"认证方式" enum:"none,bearer,basic,hmac_sha256"`
-	HasCredentials bool   `json:"hasCredentials" label:"是否已配置凭据"`
-	CreatedBy      string `json:"createdBy,omitempty" label:"创建人"`
-	CreatedAt      string `json:"createdAt,omitempty" label:"创建时间"`
-	UpdatedBy      string `json:"updatedBy,omitempty" label:"更新人"`
-	UpdatedAt      string `json:"updatedAt,omitempty" label:"更新时间"`
+	EnvID          string    `json:"-"`
+	ID             string    `json:"id" label:"规则编号"`
+	Name           string    `json:"name" label:"规则名称"`
+	HTTPSPrefix    string    `json:"httpsPrefix" label:"HTTPS 地址前缀"`
+	AuthType       string    `json:"authType" label:"认证方式" enum:"none,bearer,basic,hmac_sha256"`
+	HasCredentials bool      `json:"hasCredentials" label:"是否已配置凭据"`
+	CreatedBy      string    `json:"createdBy" label:"创建人编号"`
+	CreatedAt      time.Time `json:"createdAt" label:"创建时间"`
+	UpdatedBy      string    `json:"updatedBy" label:"更新人编号"`
+	UpdatedAt      time.Time `json:"updatedAt" label:"更新时间"`
 }
 
 // APICallRuleInput is the request payload for creating or updating an API call rule.
@@ -71,7 +70,7 @@ type APICallRuleInput struct {
 	Credentials APICallCredentials `json:"credentials" label:"认证凭据"`
 }
 
-// RuleSecretOwner binds the credentials of an API call rule to the rule.
+// RuleSecretOwner binds the credentials to both the environment and the rule.
 func RuleSecretOwner(env, ruleID string) string {
 	return "hiops-api-call-rule-v1:" + env + ":" + ruleID
 }
@@ -141,7 +140,7 @@ func NormalizeInput(in *APICallRuleInput, requireCreds bool) error {
 	return fe.Err()
 }
 
-// SealCredentials encrypts rule auth material with env+rule AAD.
+// SealCredentials encrypts rule auth material bound to the rule.
 func SealCredentials(credentialKey, env, ruleID, authType string, creds APICallCredentials) (string, error) {
 	if authType == AuthTypeNone {
 		return "", nil
@@ -177,116 +176,64 @@ func OpenCredentials(credentialKey, env, ruleID, authType, encoded string) (APIC
 	return creds, nil
 }
 
-const ruleColumns = `id, environment_id, name, https_prefix, auth_type, credentials_encrypted<>'', created_by, created_at, updated_by, updated_at`
+const ruleColumns = `id,name,https_prefix,auth_type,credentials_encrypted<>'',created_by,created_at,updated_by,updated_at`
 
-func scanRule(row interface{ Scan(...any) error }) (APICallRule, error) {
-	var r APICallRule
-	var createdAt, updatedAt time.Time
-	err := row.Scan(&r.ID, &r.EnvID, &r.Name, &r.HTTPSPrefix, &r.AuthType, &r.HasCredentials, &r.CreatedBy, &createdAt, &r.UpdatedBy, &updatedAt)
-	if err != nil {
-		return APICallRule{}, err
-	}
-	r.CreatedAt = createdAt.UTC().Format(time.RFC3339)
-	r.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
-	return r, nil
+func (r *APICallRule) fields() []any {
+	return []any{&r.ID, &r.Name, &r.HTTPSPrefix, &r.AuthType, &r.HasCredentials, &r.CreatedBy, &r.CreatedAt, &r.UpdatedBy, &r.UpdatedAt}
 }
 
-func ListAPICallRulesTx(ctx context.Context, tx *sql.Tx, env string) ([]APICallRule, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+ruleColumns+`
- FROM env_api_call_rules WHERE environment_id=$1 AND deleted_at IS NULL ORDER BY name, id`, env)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]APICallRule, 0)
-	for rows.Next() {
-		r, err := scanRule(rows)
-		if err != nil {
-			return nil, err
+func listRules(ctx context.Context, q store.Queryer, env string) ([]APICallRule, error) {
+	return store.Rows(ctx, q, func(row *sql.Rows, r *APICallRule) error { r.EnvID = env; return row.Scan(r.fields()...) },
+		`SELECT `+ruleColumns+` FROM env_api_call_rules WHERE deleted_at IS NULL ORDER BY name,id`)
+}
+
+// saveRule adds a rule when id is empty and changes the rule with that id
+// otherwise. A change without credentials keeps the ones the rule has.
+func saveRule(ctx context.Context, tx *sql.Tx, credentialKey, env, id, actor string, in APICallRuleInput) (APICallRule, error) {
+	var rule APICallRule
+	var sealed, kind string
+	if id != "" {
+		if err := tx.QueryRowContext(ctx, `SELECT auth_type,credentials_encrypted FROM env_api_call_rules WHERE id=$1 AND deleted_at IS NULL FOR UPDATE`, id).
+			Scan(&kind, &sealed); err != nil {
+			return rule, err
 		}
-		out = append(out, r)
 	}
-	return out, rows.Err()
-}
-
-// The partial unique index arbitrates simultaneous writes. RETURNING gives
-// the exact saved row without a name preflight or a second lookup.
-func savedRule(row *sql.Row, name string) (APICallRule, error) {
-	rule, err := scanRule(row)
-	var pg *pq.Error
-	if errors.As(err, &pg) && pg.Code == "23505" {
-		var fields httpx.FieldErrors
-		fields.Add("name", "本环境接口调用规则名称已存在："+name)
-		return APICallRule{}, fields.Err()
+	keep := sealed != "" && kind == strings.ToLower(strings.TrimSpace(in.AuthType)) && in.Credentials == (APICallCredentials{})
+	if err := NormalizeInput(&in, !keep); err != nil {
+		return rule, err
 	}
-	if errors.Is(err, sql.ErrNoRows) {
-		return APICallRule{}, ErrAPICallRuleNotFound
+	policy, err := strictPolicy(ctx, tx)
+	if err != nil {
+		return rule, err
+	}
+	if err := CheckStaticTargetPolicy(in.HTTPSPrefix, &policy); err != nil {
+		return rule, httpx.OneField("httpsPrefix", err.Error())
+	}
+	added := id == ""
+	if added {
+		id = store.UID()
+	}
+	if !keep {
+		if sealed, err = SealCredentials(credentialKey, env, id, in.AuthType, in.Credentials); err != nil {
+			return rule, httpx.Reject(http.StatusUnprocessableEntity, err.Error())
+		}
+	}
+	query := `UPDATE env_api_call_rules SET name=$2,https_prefix=$3,auth_type=$4,credentials_encrypted=$5,updated_by=$6,updated_at=now() WHERE id=$1`
+	if added {
+		query = `INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type,credentials_encrypted,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$6)`
+	}
+	err = tx.QueryRowContext(ctx, query+` RETURNING `+ruleColumns, id, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor).Scan(rule.fields()...)
+	var taken *pq.Error
+	if errors.As(err, &taken) && taken.Code == "23505" {
+		err = httpx.OneField("name", "这个环境已有同名的接口调用规则")
 	}
 	return rule, err
-}
-
-func createRule(ctx context.Context, tx *sql.Tx, env, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
-	id := store.UID()
-	sealed, err := SealCredentials(credentialKey, env, id, in.AuthType, in.Credentials)
-	if err != nil {
-		return APICallRule{}, err
-	}
-	return savedRule(tx.QueryRowContext(ctx, `INSERT INTO env_api_call_rules
- (id, environment_id, name, https_prefix, auth_type, credentials_encrypted, created_by, updated_by)
- VALUES($1,$2,$3,$4,$5,$6,$7,$7) RETURNING `+ruleColumns, id, env, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor), in.Name)
-}
-
-func updateRule(ctx context.Context, tx *sql.Tx, env, ruleID, actor, credentialKey string, in APICallRuleInput) (APICallRule, error) {
-	// Read the current mode only after taking the row lock. An edit without
-	// replacement credentials keeps the most recently committed value.
-	var existingAuth string
-	var configured bool
-	err := tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted<>'' FROM env_api_call_rules
- WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL FOR UPDATE`, env, ruleID).Scan(&existingAuth, &configured)
-	if errors.Is(err, sql.ErrNoRows) {
-		return APICallRule{}, ErrAPICallRuleNotFound
-	}
-	if err != nil {
-		return APICallRule{}, err
-	}
-	var sealed *string
-	if in.AuthType == AuthTypeNone || in.AuthType != existingAuth || !configured || in.Credentials != (APICallCredentials{}) {
-		if err := NormalizeInput(&in, true); err != nil {
-			return APICallRule{}, err
-		}
-		value, err := SealCredentials(credentialKey, env, ruleID, in.AuthType, in.Credentials)
-		if err != nil {
-			return APICallRule{}, err
-		}
-		sealed = &value
-	}
-	return savedRule(tx.QueryRowContext(ctx, `UPDATE env_api_call_rules
- SET name=$3, https_prefix=$4, auth_type=$5, credentials_encrypted=coalesce($6,credentials_encrypted), updated_by=$7, updated_at=clock_timestamp()
- WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL RETURNING `+ruleColumns, env, ruleID, in.Name, in.HTTPSPrefix, in.AuthType, sealed, actor), in.Name)
-}
-
-// deleteRule marks a rule deleted (D61): readers skip it, its name
-// can be reused, and the sealed credentials are cleared.
-func deleteRule(ctx context.Context, tx *sql.Tx, env, ruleID, actor string) error {
-	res, err := tx.ExecContext(ctx, `UPDATE env_api_call_rules SET deleted_at=now(), deleted_by=$3, credentials_encrypted=''
- WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, env, ruleID, actor)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrAPICallRuleNotFound
-	}
-	return nil
 }
 
 // LoadAPICallRuleAuthTx fetches and decrypts a rule's credentials strictly in memory.
 func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, env, ruleID, credentialKey string) (authType string, creds APICallCredentials, err error) {
 	var enc string
-	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE environment_id=$1 AND id=$2 AND deleted_at IS NULL`, env, ruleID).
+	err = tx.QueryRowContext(ctx, `SELECT auth_type, credentials_encrypted FROM env_api_call_rules WHERE id=$1 AND deleted_at IS NULL`, ruleID).
 		Scan(&authType, &enc)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", APICallCredentials{}, ErrAPICallRuleDeleted

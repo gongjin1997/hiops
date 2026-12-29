@@ -157,7 +157,7 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 	}
 	// Register a synthetic undeclared executor in this isolated harness to verify that
 	// undeclared step types omit "inputFields" while startStep emits explicit "[]".
-	h.Server.ExecutionService().Registry.Register(syntheticUndeclaredExecutor{})
+	h.Server.Execution.Registry.Register(syntheticUndeclaredExecutor{})
 	var probeResp struct {
 		Items []map[string]json.RawMessage `json:"items"`
 	}
@@ -418,7 +418,7 @@ func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	}{{"", "/stacks", stepMap{"templateId": imported.ID}}, {"g1:", "/run-groups/" + group.ID + "/execute", stepMap{}}} {
 		var stack deployapi.StackRecord
 		h.API(http.MethodPost, base+tc.path, tc.body, http.StatusAccepted, &stack)
-		run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
+		run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
 		if err != nil || len(run.Steps) != 4 {
 			t.Fatalf("expected 4 enabled steps, got %d err=%v", len(run.Steps), err)
 		}
@@ -444,9 +444,9 @@ func TestD27RemainingStepsRunPostgres(t *testing.T) {
 	var stack deployapi.StackRecord
 	h.API(http.MethodPost, base+"/stacks", stepMap{"templateId": live.ID}, http.StatusAccepted, &stack)
 	for range 4 {
-		_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), stack.ExecutionRunID)
+		_, _ = h.Server.Execution.AdvanceRun(t.Context(), stack.ExecutionRunID)
 	}
-	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
+	run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
 	if err != nil || len(run.Steps) != 3 || run.Steps[0].Status != execution.StatusSucceeded || run.Steps[1].Status != execution.StatusSucceeded || run.Steps[2].Status != execution.StatusRunning {
 		t.Fatalf("live run: err=%v steps=%+v", err, run.Steps)
 	}

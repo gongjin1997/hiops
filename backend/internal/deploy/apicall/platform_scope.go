@@ -9,13 +9,11 @@ import (
 	"time"
 
 	"hiops/internal/deploy/urlrule"
-	"hiops/internal/environment"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
-	"hiops/internal/outbound"
 	"hiops/internal/store"
 )
 
@@ -55,25 +53,18 @@ func (p *Platform) scope(ctx context.Context, tx *sql.Tx, s Scope, lock bool, fn
 	if !p.ready() || s.Env == "" {
 		return unavailable
 	}
-	var base, ns string
-	q := `SELECT current_schema(),namespace FROM env_storages WHERE environment_id=$1`
 	if lock {
-		q += " FOR SHARE NOWAIT"
+		var ok int
+		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM env_storages WHERE environment_id=$1 FOR SHARE NOWAIT", s.Env).Scan(&ok); err != nil {
+			return unavailable
+		}
 	}
-	if err := tx.QueryRowContext(ctx, q, s.Env).Scan(&base, &ns); err != nil || base == "" || ns != store.EnvSchemaPrefix+store.TokenDigest(base + "\x00" + s.Env)[:32] {
-		return unavailable
-	}
-	settings, err := environment.ReadOutboundPolicyTx(ctx, tx)
+	policy, err := strictPolicy(ctx, tx)
 	if err != nil {
 		return unavailable
 	}
-	allow, err := outbound.ParseAllowlist(settings.Allowlist)
-	if err != nil {
-		return unavailable
-	}
-	policy := outbound.Policy{Strict: true, Allowlist: allow}
-	return store.WithEnvironmentTables(ctx, tx, ns, func() error {
-		rules, err := ListAPICallRulesTx(ctx, tx, s.Env)
+	return store.InEnvironment(ctx, tx, s.Env, func() error {
+		rules, err := listRules(ctx, tx, s.Env)
 		if err != nil {
 			return unavailable
 		}
@@ -172,13 +163,13 @@ func checkActor(ctx context.Context, tx *sql.Tx, s Scope, tokenID, confirm strin
 // one second. Never put credentials or that digest into public receipts.
 func ruleStamp(ctx context.Context, tx *sql.Tx, r APICallRule, lock bool) (string, error) {
 	q := `SELECT updated_at,encode(sha256(convert_to(credentials_encrypted,'UTF8')),'hex') FROM env_api_call_rules
- WHERE environment_id=$1 AND id=$2 AND https_prefix=$3 AND auth_type=$4 AND (credentials_encrypted<>'')=$5 AND deleted_at IS NULL`
+ WHERE id=$1 AND https_prefix=$2 AND auth_type=$3 AND (credentials_encrypted<>'')=$4 AND deleted_at IS NULL`
 	if lock {
 		q += " FOR SHARE NOWAIT"
 	}
 	var stamp time.Time
 	var fingerprint string
-	if r.ID == "" || r.EnvID == "" || (r.AuthType == AuthTypeNone) == r.HasCredentials || tx.QueryRowContext(ctx, q, r.EnvID, r.ID, r.HTTPSPrefix, r.AuthType, r.HasCredentials).Scan(&stamp, &fingerprint) != nil {
+	if r.ID == "" || r.EnvID == "" || (r.AuthType == AuthTypeNone) == r.HasCredentials || tx.QueryRowContext(ctx, q, r.ID, r.HTTPSPrefix, r.AuthType, r.HasCredentials).Scan(&stamp, &fingerprint) != nil {
 		return "", unavailable
 	}
 	return store.TokenDigest(r.ID + "\x00" + r.HTTPSPrefix + "\x00" + r.AuthType + "\x00" + stamp.UTC().Format(time.RFC3339Nano) + "\x00" + fingerprint), nil

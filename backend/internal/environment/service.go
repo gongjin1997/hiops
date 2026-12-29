@@ -5,28 +5,20 @@ import (
 	"database/sql"
 	"net/http"
 
-	"hiops/internal/delivery/wire"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
 )
 
 type Service struct {
-	DB     *sql.DB
-	RootDB *sql.DB
-	IAM    *iam.Service
-	Routes *httpx.RouteRegistry
-
-	CredentialKey      string
-	OpenScopedDelivery func(ctx context.Context, env string) (db *sql.DB, opts wire.Options, err error)
-	// OnCreated hooks run inside the createSystemEnvironment transaction right before commit (K01).
-	OnCreated []func(ctx context.Context, tx *sql.Tx, envID string) error
-}
-
-func (s *Service) controlDB() *sql.DB {
-	if s.RootDB != nil {
-		return s.RootDB
-	}
-	return s.DB
+	DB            *sql.DB
+	IAM           *iam.Service
+	Routes        *httpx.RouteRegistry
+	CredentialKey string
+	// OpenEnvDB returns the pool on the tables of one environment.
+	OpenEnvDB func(ctx context.Context, env string) (*sql.DB, error)
+	// OnCreated runs in the transaction that creates an environment, after its
+	// tables.
+	OnCreated func(ctx context.Context, tx *sql.Tx, envID string) error
 }
 
 func (s *Service) registerDeclared(m *http.ServeMux, spec httpx.RouteSpec, h http.HandlerFunc) {

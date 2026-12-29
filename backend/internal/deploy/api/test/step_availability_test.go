@@ -47,13 +47,11 @@ const deploymentFile = "private-fixture"
 
 func seedDeploymentFile(t *testing.T, h *sampleproduct.ClusterHarness, env string) {
 	t.Helper()
-	db, err := h.Server.OpenEnvironmentDB(t.Context(), env)
+	db, err := h.Server.Envs.Open(t.Context(), env)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := testkit.SeedRepositoryFile(t.Context(), db, env, "file", "fixture.txt", []byte(deploymentFile), ""); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, db, testkit.Artifact{ID: "file", Env: env, Filename: "fixture.txt", Content: []byte(deploymentFile)})
 }
 
 // The first step stays pending dispatch. These tests cover admission and cancellation
@@ -223,7 +221,7 @@ func TestU02StackUsesCurrentTemplateAndEnvironmentPostgres(t *testing.T) {
 		"name": "other-" + store.UID()[:8], "class": "staging", "stageRoot": t.TempDir(),
 	}, http.StatusCreated, &other)
 	registerAvailabilityDatabase(t, h, other.ID)
-	db, err := h.Server.OpenEnvironmentDB(t.Context(), other.ID)
+	db, err := h.Server.Envs.Open(t.Context(), other.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +246,6 @@ func TestU02RunGroupPrechecksAllMembersPostgres(t *testing.T) {
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
 	db := h.EnvDB()
 	registerOnlineNode(t, h)
-	writeFixture(t, db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status)
-		VALUES('another','other','ready','shell','echo ready',repeat('1',64),'approved')`)
 	var a, b deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", deployapi.DeployTemplateCreateRequest{
 		Name: "成员", Steps: deploymentSteps()[:4],
@@ -395,14 +391,14 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 		t.Skip("set HIOPS_TEST_DATABASE_URL")
 	}
 	db := testkit.FreshDB(t, dsn)
-	opts := app.Options{EnvironmentDSN: dsn, AdminPassword: "Isolated-Checks!28"}
+	opts := app.Options{DSN: dsn, AdminPassword: "Isolated-Checks!28"}
 	opts.Delivery.CredentialKey = strings.Repeat("67", 32)
 	srv, err := app.New(t.Context(), db, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
-	env, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	t.Cleanup(func() { _ = srv.Envs.Close() })
+	env, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}

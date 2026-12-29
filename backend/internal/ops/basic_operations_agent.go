@@ -37,7 +37,7 @@ func (s *Service) claimSignedScriptRegistryKey(w http.ResponseWriter, r *http.Re
 		return
 	}
 	tx.Rollback()
-	provision, err := ClaimNodeScriptSigningKey(r.Context(), s.controlDB(), s.CredentialKey, a.project, a.id, a.hash)
+	provision, err := ClaimNodeScriptSigningKey(r.Context(), s.DB, s.CredentialKey, a.project, a.id, a.hash)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
@@ -53,7 +53,7 @@ func (s *Service) fetchSignedScriptRegistry(w http.ResponseWriter, r *http.Reque
 	}
 	// Release FOR SHARE on nodes before EnsureNodeScriptSigningKey may acquire FOR UPDATE on nodes.
 	tx.Rollback()
-	keyState, err := EnsureNodeScriptSigningKey(r.Context(), s.controlDB(), s.CredentialKey, a.project, a.id)
+	keyState, err := EnsureNodeScriptSigningKey(r.Context(), s.DB, s.CredentialKey, a.project, a.id)
 	if err != nil {
 		httpx.AgentPollError(w, r, err)
 		return
@@ -131,12 +131,9 @@ func (s *Service) BasicAgentTx(r *http.Request) (*sql.Tx, BasicNodeIdentity, err
 	if e != nil {
 		return nil, a, e
 	}
-	db := s.DB
-	if s.OpenScopedEnv != nil {
-		db, e = s.OpenScopedEnv(ctx, a.project)
-		if e != nil {
-			return nil, a, e
-		}
+	db, e := s.OpenEnvDB(ctx, a.project)
+	if e != nil {
+		return nil, a, e
 	}
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -521,8 +518,8 @@ FROM updated u WHERE l.job=u.id`, job)
 	return err
 }
 
-func (s *Service) ExpireBasicJob(ctx context.Context) (bool, error) {
-	tx, e := s.DB.BeginTx(ctx, nil)
+func ExpireBasicJob(ctx context.Context, db *sql.DB) (bool, error) {
+	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		return false, e
 	}

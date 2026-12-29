@@ -5,7 +5,6 @@ package conf
 import (
 	"bytes"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -53,8 +52,6 @@ type SecurityConfig struct {
 	CredentialKeyID           string `yaml:"credential_key_id"`
 	CredentialKeyPreviousFile string `yaml:"credential_key_previous_file"`
 	CredentialKeyPreviousID   string `yaml:"credential_key_previous_id"`
-	ConfigWorkKeyFile         string `yaml:"config_work_key_file"`
-	ConfigEnvWorkKeysFile     string `yaml:"config_env_work_keys_file"`
 }
 
 type AgentConfig struct {
@@ -106,8 +103,6 @@ type Secrets struct {
 	DatabaseURL          string
 	InitialAdminPassword string
 	CredentialKey        string
-	ConfigWorkKey        string
-	ConfigEnvWorkKeys    string
 	AuditHMACKey         string
 	AuditGMHMACKey       string
 	AgentToken           string
@@ -126,8 +121,6 @@ var secretDirectHints = map[string]string{
 	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD":  "HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE",
 	"HIOPS_SECURITY_CREDENTIAL_KEY":          "HIOPS_SECURITY_CREDENTIAL_KEY_FILE",
 	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS": "HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE",
-	"HIOPS_SECURITY_CONFIG_WORK_KEY":         "HIOPS_SECURITY_CONFIG_WORK_KEY_FILE",
-	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS":    "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE",
 	"HIOPS_AUDIT_HMAC_KEY":                   "HIOPS_AUDIT_HMAC_KEY_FILE",
 	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS":          "HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE",
 	"HIOPS_AUDIT_GM_HMAC_KEY":                "HIOPS_AUDIT_GM_HMAC_KEY_FILE",
@@ -156,8 +149,6 @@ var knownEnvVars = map[string]bool{
 	"HIOPS_SECURITY_CREDENTIAL_KEY_ID":            true,
 	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE": true,
 	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID":   true,
-	"HIOPS_SECURITY_CONFIG_WORK_KEY_FILE":         true,
-	"HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE":    true,
 
 	// agent
 	"HIOPS_AGENT_ALLOW_HTTP":           true,
@@ -411,8 +402,6 @@ func applyEnvOverrides(cfg *Config, env map[string]string) error {
 	setString("HIOPS_SECURITY_CREDENTIAL_KEY_ID", &cfg.Security.CredentialKeyID)
 	setString("HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE", &cfg.Security.CredentialKeyPreviousFile)
 	setString("HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID", &cfg.Security.CredentialKeyPreviousID)
-	setString("HIOPS_SECURITY_CONFIG_WORK_KEY_FILE", &cfg.Security.ConfigWorkKeyFile)
-	setString("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE", &cfg.Security.ConfigEnvWorkKeysFile)
 
 	// agent
 	setString("HIOPS_AGENT_SERVER", &cfg.Agent.Server)
@@ -501,8 +490,6 @@ func loadSecrets(cfg Config, opts LoadOptions) (Secrets, error) {
 		{"security.initial_admin_password_file", cfg.Security.InitialAdminPasswordFile, &s.InitialAdminPassword, opts.AllowMissingInitialAdminPasswordFile},
 		{"security.credential_key_file", cfg.Security.CredentialKeyFile, &s.CredentialKey, false},
 		{"security.credential_key_previous_file", cfg.Security.CredentialKeyPreviousFile, &credPrev, false},
-		{"security.config_work_key_file", cfg.Security.ConfigWorkKeyFile, &s.ConfigWorkKey, false},
-		{"security.config_env_work_keys_file", cfg.Security.ConfigEnvWorkKeysFile, &s.ConfigEnvWorkKeys, false},
 		{"audit.hmac_key_file", cfg.Audit.HMACKeyFile, &s.AuditHMACKey, false},
 		{"audit.hmac_key_previous_file", cfg.Audit.HMACKeyPreviousFile, &auditPrev, false},
 		{"audit.gm_hmac_key_file", cfg.Audit.GMHMACKeyFile, &s.AuditGMHMACKey, false},
@@ -585,16 +572,6 @@ func Validate(cfg Config, s Secrets) error {
 			return err
 		}
 	}
-	switch len(s.ConfigWorkKey) {
-	case 0, 16, 24, 32:
-	default:
-		return errors.New("HIOPS_SECURITY_CONFIG_WORK_KEY_FILE 内容必须为空或为 16、24、32 字节的 AES 工作密钥")
-	}
-	if strings.TrimSpace(s.ConfigEnvWorkKeys) != "" {
-		if err := validateEnvWorkKeysJSON(s.ConfigEnvWorkKeys); err != nil {
-			return err
-		}
-	}
 	if strings.TrimSpace(s.AuditHMACKey) != "" && strings.HasPrefix(strings.TrimSpace(s.AuditHMACKey), "{") {
 		if err := validateAuditKeyringJSON("audit.hmac_key_file", s.AuditHMACKey); err != nil {
 			return err
@@ -627,26 +604,6 @@ func Validate(cfg Config, s Secrets) error {
 	}
 	if state := strings.TrimSpace(cfg.Upgrade.StateDir); state != "" && !filepath.IsAbs(state) {
 		return errors.New("HIOPS_UPGRADE_STATE_DIR 必须为绝对路径")
-	}
-	return nil
-}
-
-func validateEnvWorkKeysJSON(raw string) error {
-	dec := json.NewDecoder(strings.NewReader(raw))
-	var parsed map[string]string
-	if err := dec.Decode(&parsed); err != nil || parsed == nil {
-		return errors.New("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE 内容必须为环境 ID 到 16、24 或 32 字节 AES 工作密钥的 JSON 对象")
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		return errors.New("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE 内容必须为单个 JSON 对象")
-	}
-	for _, val := range parsed {
-		switch len(val) {
-		case 16, 24, 32:
-		default:
-			return errors.New("HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE 包含长度非 16、24 或 32 字节的密钥")
-		}
 	}
 	return nil
 }
@@ -686,10 +643,8 @@ func (c Config) Summary(s Secrets) string {
 		c.Server.Listen, textOrUnset(c.Server.LANIP), c.Server.SecureCookie, textOrUnset(c.Server.AgentBinary))
 	fmt.Fprintf(&b, "  database.url=%s database.max_open_conns=%d database.max_idle_conns=%d\n",
 		RedactDSN(s.DatabaseURL), c.Database.MaxOpenConns, c.Database.MaxIdleConns)
-	fmt.Fprintf(&b, "  security.credential_key=%s security.config_work_key=%s security.config_env_work_keys=%s security.initial_admin_password=%s\n",
+	fmt.Fprintf(&b, "  security.credential_key=%s security.initial_admin_password=%s\n",
 		credentialKeySummary(c.Security.CredentialKeyFile, s.CredentialKey),
-		fileStatus(c.Security.ConfigWorkKeyFile, s.ConfigWorkKey),
-		fileStatus(c.Security.ConfigEnvWorkKeysFile, s.ConfigEnvWorkKeys),
 		fileStatus(c.Security.InitialAdminPasswordFile, s.InitialAdminPassword))
 	fmt.Fprintf(&b, "  delivery.kit_root=%s delivery.precheck_max_age=%s\n", textOrUnset(c.Delivery.KitRoot), textOrUnset(c.Delivery.PrecheckMaxAge))
 	fmt.Fprintf(&b, "  software.package_root=%s software.stage_dir=%s\n",

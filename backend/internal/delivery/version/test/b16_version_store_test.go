@@ -174,7 +174,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 
 	// 2. Direct service tests: empty ArtifactStoreRoot, fault injection on 2nd artifact, and leftover target dir.
 	emptyStoreSvc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: ""})
-	if _, err := emptyStoreSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV1}, "u1", "admin", "user"); err == nil || !strings.Contains(err.Error(), "software.package_root") {
+	if _, err := emptyStoreSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV1}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "software.package_root") {
 		t.Fatalf("expected empty ArtifactStoreRoot error mentioning software.package_root, got %v", err)
 	}
 
@@ -210,7 +210,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			return nil
 		},
 	})
-	if _, err := faultSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "u1", "admin", "user"); err == nil || !strings.Contains(err.Error(), "模拟拷贝第二个制品失败") {
+	if _, err := faultSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "模拟拷贝第二个制品失败") {
 		t.Fatalf("expected injected fault error, got %v", err)
 	}
 	// Verify DB row for b16-prod@2.0.0 was cleaned up!
@@ -237,7 +237,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	cleanSvc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: storeRoot})
-	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "u1", "admin", "user"); err == nil || !strings.Contains(err.Error(), "目标目录已存在") {
+	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "目标目录已存在") {
 		t.Fatalf("expected pre-existing finalDir rejection, got %v", err)
 	}
 	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "keep-me" {
@@ -340,7 +340,7 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 		markInterrupted(t, h.DB, dir, staleID)
 	}
 
-	pv, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel}, "u1", "admin", "user")
+	pv, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel}, "initial-admin", "admin", "user")
 	if err != nil {
 		t.Fatalf("B16 audit: expected re-import after >1h stale importing row to succeed, got err=%v", err)
 	}
@@ -373,7 +373,7 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 ) VALUES($1,'b16-recover-prod','正在引入测试','2.0.0','importing','feedbeef','{}','u1', now() - interval '5 minutes')`, freshID); err != nil {
 		t.Fatalf("seed fresh importing row: %v", err)
 	}
-	if _, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "u1", "admin", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
+	if _, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "正在引入") {
 		t.Fatalf("B16 audit: expected fresh (<1h) importing row to reject concurrent re-import, got %v", err)
 	}
 

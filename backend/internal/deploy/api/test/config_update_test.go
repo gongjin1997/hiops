@@ -138,7 +138,7 @@ func TestUpdateConfigSingleBatchPostgres(t *testing.T) {
 	writeFixture(t, h.DB, `UPDATE exec_targets SET status='pending',max_attempts=2 WHERE id=$1`, target.ID)
 	writeFixture(t, h.DB, `UPDATE exec_steps SET status='pending' WHERE id=$1`, step.ID)
 	writeFixture(t, h.DB, `UPDATE exec_runs SET status='running' WHERE id=$1`, saved.ExecutionRunID)
-	if _, err := h.Server.ExecutionService().AdvanceRun(t.Context(), saved.ExecutionRunID); err != nil {
+	if _, err := h.Server.Execution.AdvanceRun(t.Context(), saved.ExecutionRunID); err != nil {
 		t.Fatal("recovery failed")
 	}
 	if err := h.DB.QueryRow(`SELECT count(*)=2 AND count(DISTINCT idempotency_key)=1 AND bool_and(status='succeeded') FROM exec_attempts WHERE target_id=$1`, target.ID).Scan(&ok); err != nil || !ok {
@@ -217,10 +217,10 @@ func TestUpdateConfigGuardsPostgres(t *testing.T) {
 func releaseConfig(t *testing.T, h *sampleproduct.ClusterHarness, id string) execution.Run {
 	t.Helper()
 	writeFixture(t, h.DB, `UPDATE exec_steps SET started_at=now()-interval '2 hours' WHERE run_id=$1`, id)
-	if _, err := h.Server.ExecutionService().AdvanceRun(t.Context(), id); err != nil {
+	if _, err := h.Server.Execution.AdvanceRun(t.Context(), id); err != nil {
 		t.Fatal("failed advancing batch")
 	}
-	r, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, id)
+	r, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, id)
 	if err != nil {
 		t.Fatal("cannot read run")
 	}
@@ -273,7 +273,7 @@ func TestUpdateConfigConcurrentRevisionPostgres(t *testing.T) {
 	}
 	done := make(chan error, 2)
 	gate := make(chan struct{})
-	svc := h.Server.ExecutionService()
+	svc := h.Server.Execution
 	for _, id := range []string{a.ExecutionRunID, b.ExecutionRunID} {
 		go func() { <-gate; _, err := svc.AdvanceRun(t.Context(), id); done <- err }()
 	}
@@ -466,7 +466,7 @@ func TestUpdateConfigGroupAndComponentPostgres(t *testing.T) {
 
 func TestUpdateConfigNoHostFanoutPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	exec, ok := h.Server.ExecutionService().Registry.Get("updateConfig")
+	exec, ok := h.Server.Execution.Registry.Get("updateConfig")
 	if !ok || exec.TargetsHosts() {
 		t.Fatal("configuration updates must not be host targets")
 	}
@@ -538,7 +538,7 @@ func TestUpdateConfigReceiptRollbackPostgres(t *testing.T) {
 	writeFixture(t, h.DB, `CREATE FUNCTION block_config_receipt() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN IF NEW.receipt_json ? 'batchId' THEN RAISE EXCEPTION 'fixture receipt failure'; END IF; RETURN NEW; END $$;
  CREATE TRIGGER block_config_receipt BEFORE UPDATE ON exec_targets FOR EACH ROW EXECUTE FUNCTION block_config_receipt()`)
-	if _, err := h.Server.ExecutionService().AdvanceRun(t.Context(), st.ExecutionRunID); err == nil {
+	if _, err := h.Server.Execution.AdvanceRun(t.Context(), st.ExecutionRunID); err == nil {
 		t.Fatal("receipt fault ignored")
 	}
 	assertConfigRow(t, h.EnvDB(), "first", "initial", 0)

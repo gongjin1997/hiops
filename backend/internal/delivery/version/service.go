@@ -39,7 +39,6 @@ type Options struct {
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
 	ProjectAuth  httpx.ProjectAuth
-	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, error)
 
 	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
 	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
@@ -52,41 +51,9 @@ type Options struct {
 // Service manages immutable Product Versions (platform-scoped Manifest v2 & env-local v1),
 // streaming artifact verification/transfer, version diffing, unified software_artifacts
 // registration, and automatic environment script registration (Z5).
-type Service struct {
-	DB                *sql.DB
-	KitRoot           string
-	ArtifactStoreRoot string
-	Routes            *httpx.RouteRegistry
+type Service struct{ Options }
 
-	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ActorAuth    func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
-	ProjectAuth  httpx.ProjectAuth
-	OpenEnvDB    func(ctx context.Context, envID string) (*sql.DB, error)
-
-	// OnBeforeCopyArtifact is an optional test hook invoked before copying each artifact in ImportManifestV2 (B16).
-	OnBeforeCopyArtifact func(index int, a ArtifactEntry) error
-	// OnVersionImported is an optional hook invoked after a Manifest v2 product version finishes importing (P5-20 #4).
-	OnVersionImported func(ctx context.Context, pv ProductVersion, actorID string) error
-	// OnVersionEnvSync is an optional idempotent recovery hook invoked when syncing a ready version into one environment.
-	OnVersionEnvSync func(ctx context.Context, envID string, pv ProductVersion, actorID string) error
-}
-
-// NewService constructs a Product Version Service.
-func NewService(opts Options) *Service {
-	return &Service{
-		DB:                   opts.DB,
-		KitRoot:              opts.KitRoot,
-		ArtifactStoreRoot:    opts.ArtifactStoreRoot,
-		Routes:               opts.Routes,
-		AccountAdmin:         opts.AccountAdmin,
-		ActorAuth:            opts.ActorAuth,
-		ProjectAuth:          opts.ProjectAuth,
-		OpenEnvDB:            opts.OpenEnvDB,
-		OnBeforeCopyArtifact: opts.OnBeforeCopyArtifact,
-		OnVersionImported:    opts.OnVersionImported,
-		OnVersionEnvSync:     opts.OnVersionEnvSync,
-	}
-}
+func NewService(opts Options) *Service { return &Service{opts} }
 
 // staleImportingTTL applies only to reservations without a known owner.
 const staleImportingTTL = 60 * time.Minute
@@ -1192,7 +1159,7 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 	}
 
 	var registered []RegisteredArtifact
-	err = store.WithEnvironmentScope(ctx, tx, target.namespace, func() error {
+	err = store.InEnvironment(ctx, tx, envID, func() error {
 		var err error
 		registered, err = registerArtifactsTx(ctx, tx, pv, envID, actor.id)
 		return err

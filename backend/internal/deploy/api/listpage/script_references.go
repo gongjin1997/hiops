@@ -40,7 +40,7 @@ func init() {
 			QueryParameters: []map[string]any{
 				{"name": "q", "in": "query", "description": "按模板编号或该版名称字面检索", "schema": map[string]any{"type": "string"}},
 				{"name": "limit", "in": "query", "description": "每页条数", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": httpx.DefaultPageSize}},
-				{"name": "cursor", "in": "query", "description": "同一主体、环境、应用、脚本和查询的续页游标", "schema": map[string]any{"type": "string"}},
+				{"name": "cursor", "in": "query", "description": "同一主体、环境、脚本和查询的续页游标", "schema": map[string]any{"type": "string"}},
 			}},
 	}})
 }
@@ -142,7 +142,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 	// status bind continuations without treating a digest as a reference.
 	var stamp string
 	err := tx.QueryRowContext(ctx, `SELECT encode(sha256(convert_to(jsonb_build_array(registry_revision,script_status,sha256)::text,'UTF8')),'hex')
-        FROM ops_scripts WHERE appid=$1 AND id=$2`, q.env, q.script).Scan(&stamp)
+        FROM ops_scripts WHERE id=$1`, q.script).Scan(&stamp)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "脚本不存在或尚未授权")
 		return
@@ -156,7 +156,7 @@ func (q referenceQuery) read(w http.ResponseWriter, ctx context.Context, tx *sql
 		return
 	}
 	out := ScriptTemplateReferences{ScriptID: q.script, Items: []ScriptTemplateReference{}}
-	rows, err := tx.QueryContext(ctx, referenceRows, q.env, q.script, q.search, q.after.ID, q.after.Version, q.limit+1)
+	rows, err := tx.QueryContext(ctx, referenceRows, q.script, q.search, q.after.ID, q.after.Version, q.limit+1)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -218,11 +218,11 @@ func RegisterReferences(reg func(httpx.RouteSpec, http.HandlerFunc),
 // step, a stack command or a stack check, ordered by template and version.
 const referenceRows = `SELECT * FROM (
  SELECT v.template_id,v.name,v.version,array_remove(ARRAY[
-  CASE WHEN v.steps @> jsonb_build_array(jsonb_build_object('type','script','config',jsonb_build_object('scriptId',$2::text))) THEN 'step' END,
-  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_commands c WHERE c.environment_id=$1 AND c.template_id=v.template_id AND c.template_version=v.version AND c.script_id=$2) THEN 'command' END,
-  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_checks k WHERE k.environment_id=$1 AND k.template_id=v.template_id AND k.template_version=v.version
-   AND k.check_type='script' AND k.config->>'scriptId'=$2) THEN 'check' END],NULL) AS kinds
+  CASE WHEN v.steps @> jsonb_build_array(jsonb_build_object('type','script','config',jsonb_build_object('scriptId',$1::text))) THEN 'step' END,
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_commands c WHERE c.template_id=v.template_id AND c.template_version=v.version AND c.script_id=$1) THEN 'command' END,
+  CASE WHEN EXISTS(SELECT 1 FROM deploy_template_stack_checks k WHERE k.template_id=v.template_id AND k.template_version=v.version
+   AND k.check_type='script' AND k.config->>'scriptId'=$1) THEN 'check' END],NULL) AS kinds
  FROM deploy_template_versions v
- WHERE v.live AND ($3='' OR strpos(lower(v.template_id),$3)>0 OR strpos(lower(v.name),$3)>0)
-  AND (v.template_id COLLATE "C",v.version COLLATE "C")>($4,$5)
-) refs WHERE kinds<>'{}' ORDER BY template_id COLLATE "C",version COLLATE "C" LIMIT $6`
+ WHERE v.live AND ($2='' OR strpos(lower(v.template_id),$2)>0 OR strpos(lower(v.name),$2)>0)
+  AND (v.template_id COLLATE "C",v.version COLLATE "C")>($3,$4)
+) refs WHERE kinds<>'{}' ORDER BY template_id COLLATE "C",version COLLATE "C" LIMIT $5`

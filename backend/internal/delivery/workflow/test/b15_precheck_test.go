@@ -319,7 +319,7 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 	}
 
 	// Precheck MUST still be valid (NOT stale)!
-	if ok, viols := h.Server.SiteService().CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil); !ok {
+	if ok, viols := h.Server.Sites.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil); !ok {
 		t.Fatalf("B15 audit: TestConnection caused precheck_stale! violations=%+v", viols)
 	}
 
@@ -383,7 +383,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	ok := probe(0)
 	single := base + "/database-connections/" + id
 	h.API("POST", single+"/test", map[string]int{"revision": 1}, 200, nil)
-	digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
+	digest, err := h.Server.Sites.PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 	if err != nil || digest != ok.InputDigest {
 		t.Fatal("test invalidated precheck", err)
 	}
@@ -593,7 +593,7 @@ func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
 	h.AllowLocalOutbound()
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
-	s := h.Server.SiteService()
+	s := h.Server.Sites
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_product_versions(id,product,version,status,manifest_sha256,connections)
  VALUES('v','shop','1','ready',repeat('a',64),'[{"name":"sales"},{"name":"backup"}]')`); err != nil {
 		t.Fatal(err)

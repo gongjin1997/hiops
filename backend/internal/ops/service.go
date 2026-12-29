@@ -15,18 +15,10 @@ func (c BasicClaim) Parameters() json.RawMessage { return c.parameters }
 
 type Service struct {
 	DB            *sql.DB
-	RootDB        *sql.DB
 	CredentialKey string
 
-	OpenScopedEnv     func(ctx context.Context, env string) (*sql.DB, error)
+	OpenEnvDB         func(ctx context.Context, env string) (*sql.DB, error)
 	SendStageArtifact func(w http.ResponseWriter, r *http.Request, tx *sql.Tx, a BasicNodeIdentity, c BasicClaim) bool
-}
-
-func (s *Service) controlDB() *sql.DB {
-	if s.RootDB != nil {
-		return s.RootDB
-	}
-	return s.DB
 }
 
 func (s *Service) handleAgentRoute(m *http.ServeMux, method, path string, h http.HandlerFunc) {

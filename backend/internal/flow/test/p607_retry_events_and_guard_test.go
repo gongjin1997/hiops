@@ -2,8 +2,6 @@ package flow_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -15,6 +13,7 @@ import (
 	"hiops/internal/flow"
 	"hiops/internal/keyring"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -46,14 +45,8 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 	}
 
 	payload := []byte("p607-retry-order-payload")
-	sum := sha256.Sum256(payload)
 	artID := store.UID()
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,'release','p607-svc','1.0.0','p607-svc.bin','inline',$3,$4,$5,'admin')`,
-		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "p607-svc", Version: "1.0.0", Filename: "p607-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
@@ -303,14 +296,8 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	}, http.StatusCreated, &nodeOut)
 
 	payload := []byte("enc-cfg-artifact")
-	sum := sha256.Sum256(payload)
 	artID := store.UID()
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,'release','enc-svc','1.0.0','enc-svc.bin','inline',$3,$4,$5,'admin')`,
-		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "enc-svc", Version: "1.0.0", Filename: "enc-svc.bin", Content: payload})
 
 	const fileID = "enc-flow-cfg"
 	const verID = "enc-flow-cfg-v1"
@@ -319,8 +306,8 @@ func TestFlowEncryptedConfigRevisionDecryptedDuringSaveAndAdvancePostgres(t *tes
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,environment_id,file_name,current_version)
- VALUES($1,$2,'enc.conf',1)`, fileID, h.EnvID); err != nil {
+	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_files(id,file_name,current_version)
+ VALUES($1,'enc.conf',1)`, fileID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding)
@@ -514,14 +501,8 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 	}
 
 	payload := []byte("superseded-guard-payload")
-	sum := sha256.Sum256(payload)
 	artID := store.UID()
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,'release','sup-svc','1.0.0','sup-svc.bin','inline',$3,$4,$5,'admin')`,
-		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "sup-svc", Version: "1.0.0", Filename: "sup-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

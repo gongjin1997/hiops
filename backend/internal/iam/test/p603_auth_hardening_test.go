@@ -37,15 +37,15 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	s, err := app.New(context.Background(), db, app.Options{
-		AdminPassword:  "P603HardAdmin!2026",
-		EnvironmentDSN: dsn,
-		StrictCSRF:     true,
-		Delivery:       wire.Options{CredentialKey: strings.Repeat("5f", 32)},
+		AdminPassword: "P603HardAdmin!2026",
+		DSN:           dsn,
+		StrictCSRF:    true,
+		Delivery:      wire.Options{CredentialKey: strings.Repeat("5f", 32)},
 	})
 	if err != nil {
 		t.Fatalf("app.New failed (type=%T)", err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { s.Envs.Close() })
 
 	siteStub := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

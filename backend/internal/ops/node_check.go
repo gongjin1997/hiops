@@ -16,7 +16,7 @@ import (
 
 // NodeCheck 是派给一台节点的一次检查，不属于任何作业页面能看到的作业。
 type NodeCheck struct {
-	App, Name, Actor, Parent string
+	Name, Actor, Parent string
 	// Origin 接在服务检查的指纹前缀后面，说明这次检查从哪来。
 	Origin                             string
 	NodeID, HostName, Address, KeyHash string
@@ -40,9 +40,9 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 		return nil, nil
 	}
 	type row struct {
-		Job         string          `json:"job"`
-		Target      string          `json:"target"`
-		App         string          `json:"app"`
+		Job    string `json:"job"`
+		Target string `json:"target"`
+
 		Name        string          `json:"name"`
 		Actor       string          `json:"actor"`
 		Parent      string          `json:"parent"`
@@ -62,7 +62,7 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 			return nil, err
 		}
 		ids[i] = store.UID()
-		rows[i] = row{Job: store.UID(), Target: ids[i], App: c.App, Name: c.Name,
+		rows[i] = row{Job: store.UID(), Target: ids[i], Name: c.Name,
 			Actor: c.Actor, Parent: c.Parent, Fingerprint: ServiceCheckFingerprintPrefix + c.Origin,
 			Params: params, Seconds: c.Deadline.Seconds(),
 			Node: c.NodeID, Host: c.HostName, Address: c.Address, KeyHash: c.KeyHash}
@@ -73,11 +73,11 @@ func queueNodeChecksTx(ctx context.Context, tx *sql.Tx, checks []NodeCheck) ([]s
 	}
 	res, err := tx.ExecContext(ctx, `WITH checks AS (
  SELECT * FROM jsonb_to_recordset($1::jsonb) AS c(
-   job text,target text,app text,name text,actor text,parent text,fingerprint text,
+   job text,target text,name text,actor text,parent text,fingerprint text,
  params jsonb,seconds double precision,node text,host text,address text,key_hash text)
 ), jobs AS (
- INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,requester,fingerprint,deadline)
- SELECT job,name,app,'runscript',NULLIF(parent,''),params,actor,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
+ INSERT INTO ops_jobs(id,name,kind,run_id,parameters,requester,fingerprint,deadline)
+ SELECT job,name,'runscript',NULLIF(parent,''),params,actor,fingerprint,clock_timestamp()+make_interval(secs=>seconds)
  FROM checks RETURNING id AS job
 )
 INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
@@ -173,7 +173,7 @@ func queueNodeFiles(ctx context.Context, db *sql.DB, env string, nodes []string,
 	seconds := max(1, int(wait.Seconds()))
 	var checks []NodeCheck
 	for rows.Next() {
-		c := NodeCheck{App: env, Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
+		c := NodeCheck{Name: "节点巡检：核对文件", Actor: "node-inspect", Origin: "inspect/" + store.UID(), Deadline: wait,
 			Work: agentproto.OperationWork{Timeout: seconds, ServiceCheck: &agentproto.ServiceCheckWork{CheckType: "file", FilePath: path, FileSHA256: sum, TimeoutSeconds: seconds}}}
 		if err = rows.Scan(&c.NodeID, &c.HostName, &c.Address, &c.KeyHash); err != nil {
 			return nil, err

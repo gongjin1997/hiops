@@ -68,11 +68,11 @@ func newRefFixture(t *testing.T) *refFixture {
 	}
 	db := testkit.FreshDB(t, dsn)
 	const pass = "Isolated-Flow-Test!61"
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: pass})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: pass})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	f := &refFixture{t: t, db: db, h: srv.Handler(nil)}
 	r := httptest.NewRequest("POST", "/api/v1/login", bytes.NewBufferString(`{"username":"admin","password":"Isolated-Flow-Test!61"}`))
 	w := httptest.NewRecorder()

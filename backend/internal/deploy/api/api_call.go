@@ -87,7 +87,7 @@ func (s *Service) prepareAPI(r *http.Request, e stepErrors, c stepContext, defs 
 	}
 	env := r.PathValue("environment")
 	tokenValue, _ := token.IsIAMBearerToken(r.Header.Get("Authorization"))
-	tokenID, err := apicall.TokenID(r, s.ControlDB, c.actor, tokenValue)
+	tokenID, err := apicall.TokenID(r, s.DB, c.actor, tokenValue)
 	if err != nil {
 		e.add("type", "无法核实原调用身份")
 		return nil, 0

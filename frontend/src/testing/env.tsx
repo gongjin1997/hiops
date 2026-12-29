@@ -58,7 +58,7 @@ export function mountEnv({
 }: {
   /** 模块的路由组件 */
   page: ComponentType
-  /** 环境里的地址，例如 assets/hosts?q=web */
+  /** 环境里的地址，例如 assets/hosts?q=web；系统管理的写整个地址，/console/admin/… */
   at: string
   perms: string[]
   /** 键是“方法 路径”，只写路径时是 GET；* 顶一段。没写到的查询回空列表。 */
@@ -85,6 +85,8 @@ export function mountEnv({
   ])
   grant(perms)
   grant(perms, perms, 'next')
+  // 不分环境的页面
+  grant(perms, perms, '')
 
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const url = new URL(input, 'http://local')
@@ -108,12 +110,13 @@ export function mountEnv({
   })
 
   const module = at.split('/')[0]
+  const home = `/console/env/lab/`
   const router = createMemoryRouter(
     [
-      { path: `/console/env/:env/${module}/*`, element: <Page /> },
+      { path: module ? `/console/env/:env/${module}/*` : '/console/admin/*', element: <Page /> },
       { path: '*', element: <p>别的页面</p> },
     ],
-    { initialEntries: [`/console/env/lab/${at}`] },
+    { initialEntries: [module ? home + at : at] },
   )
   render(
     <TestShell>
@@ -139,7 +142,7 @@ export function mountEnv({
     answer: (route: string, value: Answer) => answers.push([route, value]),
     go: (to: string) =>
       act(async () => {
-        await router.navigate(to.startsWith('/') ? to : `/console/env/lab/${to}`)
+        await router.navigate(to.startsWith('/') ? to : home + to)
       }),
     /** 现在的地址，去掉环境前缀 */
     at: () =>

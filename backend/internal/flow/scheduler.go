@@ -19,7 +19,7 @@ const (
 
 // ScheduledTasksDeps injects control-plane DB and flow service callbacks for flow workers.
 type ScheduledTasksDeps struct {
-	ControlDB          *sql.DB
+	DB                 *sql.DB
 	ExecuteDueSchedule func(ctx context.Context, project, id string, at time.Time) error
 	AdvanceFlow        func(ctx context.Context, project, id string) error
 }
@@ -74,12 +74,12 @@ ORDER BY next_run_at ASC, environment_id ASC, id ASC LIMIT 200`)
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			var p schedulePayload
 			if err := json.Unmarshal(task.Payload, &p); err != nil || p.ScheduleID == "" {
-				return task.Fail(ctx, deps.ControlDB, errors.New("定时触发任务缺少计划编号"))
+				return task.Fail(ctx, deps.DB, errors.New("定时触发任务缺少计划编号"))
 			}
 			if err := deps.ExecuteDueSchedule(ctx, task.Env, p.ScheduleID, time.Time{}); err != nil {
 				return err
 			}
-			return task.CompleteDB(ctx, deps.ControlDB)
+			return task.CompleteDB(ctx, deps.DB)
 		},
 	})
 
@@ -129,17 +129,17 @@ WHERE state IN ('running', 'cancelling') ORDER BY environment_id, id LIMIT 200`)
 		Handle: func(ctx context.Context, task *scheduler.Task) error {
 			var p flowRunPayload
 			if err := json.Unmarshal(task.Payload, &p); err != nil || p.RunID == "" {
-				return task.Fail(ctx, deps.ControlDB, errors.New("编排推进任务缺少运行编号"))
+				return task.Fail(ctx, deps.DB, errors.New("编排推进任务缺少运行编号"))
 			}
 			if err := deps.AdvanceFlow(ctx, task.Env, p.RunID); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, deps.ControlDB); err != nil {
+			if err := task.CompleteDB(ctx, deps.DB); err != nil {
 				return err
 			}
 			// R-15: a running flow is re-enqueued every second under one dedupe
 			// key; keep only its latest finished row instead of ~86k rows a day.
-			scheduler.PruneOlderDonePolls(ctx, deps.ControlDB, task)
+			scheduler.PruneOlderDonePolls(ctx, deps.DB, task)
 			return nil
 		},
 	})

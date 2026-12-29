@@ -15,12 +15,12 @@ import (
 func TestSystemUpgradeCandidateCancelRetryPostgres(t *testing.T) {
 	const base = "/api/v1/system/upgrades"
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{AdminPassword: e06TestPassword})
+	db, dsn := testkit.PlatformDSN(t)
+	s, err := app.New(ctx, db, app.Options{DSN: dsn, AdminPassword: e06TestPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	admin := e06LoginUser(t, h, "admin", e06TestPassword)
 	member := e06CreateNonAdminUser(t, h, admin, "upgrade-member")

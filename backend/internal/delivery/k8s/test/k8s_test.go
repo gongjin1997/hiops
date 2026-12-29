@@ -347,7 +347,7 @@ func advanceUntilProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, e
 	t.Helper()
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
-		_, _ = h.Server.ExecutionService().AdvanceWithBurst(context.Background(), envID)
+		_, _ = h.Server.Execution.AdvanceWithBurst(context.Background(), envID)
 		r, b := doJSON(t, h, http.MethodGet, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s", envID, projID), nil)
 		if r.StatusCode != http.StatusOK {
 			t.Fatalf("get project %s failed (%d): %s", projID, r.StatusCode, b)

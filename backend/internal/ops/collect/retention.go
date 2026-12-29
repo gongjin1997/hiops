@@ -78,7 +78,7 @@ func deleteExpired(ctx context.Context, db *sql.DB, key, env, job string, now ti
 	if err != nil {
 		return err
 	}
-	if _, err = client.DeleteObject(ctx, client.DefaultBucket, l.Object); err != nil {
+	if err = client.Delete(ctx, l.Object); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM ops_collection_objects WHERE environment_id=$1 AND job=$2`, env, job); err != nil {

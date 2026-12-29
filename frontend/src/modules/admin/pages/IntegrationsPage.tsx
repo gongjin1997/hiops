@@ -20,10 +20,8 @@ import {
   IntegrationsRuntimeSection,
   IntegrationsSecuritySection,
 } from '../sections/IntegrationsSecurityRuntimeSection'
-import {
-  IntegrationsRegistrySection,
-  IntegrationsStorageSection,
-} from '../sections/IntegrationsStorageSection'
+import { PlatformRegistrySection } from '../sections/RegistrySections'
+import { ObjectStores } from '../fileStores/ObjectStores'
 import {
   BlockState,
   Button,
@@ -148,8 +146,8 @@ export function IntegrationsPage() {
             <Loading rows={5} />
           </div>
         ))}
-      {sec === 'storage' && <IntegrationsStorageSection />}
-      {sec === 'registry' && <IntegrationsRegistrySection />}
+      {sec === 'storage' && <ObjectStores />}
+      {sec === 'registry' && <PlatformRegistrySection />}
       {sec === 'upstreams' && <IntegrationsUpstreamsSection />}
       {sec === 'sso' && <IntegrationsSSOSection />}
       {sec === 'security' && <IntegrationsSecuritySection />}

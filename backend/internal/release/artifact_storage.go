@@ -1,7 +1,6 @@
 package release
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -174,15 +173,9 @@ func readArtifactHeader(location string, size int64) ([]byte, error) {
 }
 
 // 仓库下载和发布任务共用存储读取。内联文件在响应前校验，流式文件由接收端核对摘要。
-func (s *Service) openArtifact(ctx context.Context, project, kind, location string, size int64, digest string, body []byte) (io.ReadCloser, error) {
+func openArtifact(kind, location string, size int64, digest string, body []byte) (io.ReadCloser, error) {
 	if kind == "inline" && ReleaseHash(body) != digest {
 		return nil, software.ErrStoredContent
-	}
-	if kind == "object_store" {
-		if location == "" || s.OpenObjectStoreArtifact == nil {
-			return nil, errArtifactStorage
-		}
-		return s.OpenObjectStoreArtifact(ctx, project, location)
 	}
 	return software.OpenStored(kind, location, size, body)
 }

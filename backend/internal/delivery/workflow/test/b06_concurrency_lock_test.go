@@ -209,7 +209,7 @@ func TestB06RowLockConcurrencyAndTransactionalRunPostgres(t *testing.T) {
 	}, http.StatusCreated, &projTx)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTx.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
-	wfSvc := h.Server.WorkflowService()
+	wfSvc := h.Server.Workflows
 	wfSvc.BeforeStartCommitTx = func(_ context.Context, _ *sql.Tx, projectID, _ string) error {
 		if projectID == projTx.ID {
 			return errors.New("injected pre-commit failure")

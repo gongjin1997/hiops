@@ -443,7 +443,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	defer srv.Close()
 
 	h := newRolloutHarness(t, srv.URL)
-	svc := h.Server.ExecutionService()
+	svc := h.Server.Execution
 	exec, _ := svc.Registry.Get("containerDeploy")
 
 	// 1. (4c) Post-freeze tamper caught at Dispatch: expectedRenderDigest does not match re-rendered manifest.
@@ -519,14 +519,14 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	freshReg := execution.NewRegistry()
 	freshReg.Register(&k8s.ContainerDeployExecutor{
 		DB:            h.DB,
-		CredentialKey: h.Server.OptionsForTest().Delivery.CredentialKey,
-		SiteService:   h.Server.SiteService(),
+		CredentialKey: sampleproduct.CredentialKey,
+		SiteService:   h.Server.Sites,
 	})
 	freshSvc := execution.NewService(execution.Options{
 		DB:                h.DB,
 		Registry:          freshReg,
-		OnTargetsTerminal: h.Server.WorkflowService().ApplyTargetResultsTx,
-		OnRunTerminal:     h.Server.WorkflowService().ApplyRunTerminalTx,
+		OnTargetsTerminal: h.Server.Workflows.ApplyTargetResultsTx,
+		OnRunTerminal:     h.Server.Workflows.ApplyRunTerminalTx,
 	})
 	if _, err := freshSvc.AdvanceRun(ctx, run.ID); err != nil {
 		t.Fatalf("restarted AdvanceRun failed: %v", err)
@@ -578,7 +578,7 @@ stringData:
   dbPass: %q
 `, rawSecretB64, expectedSecret)
 
-	exec, _ := h.Server.ExecutionService().Registry.Get("containerDeploy")
+	exec, _ := h.Server.Execution.Registry.Get("containerDeploy")
 	res, err := exec.Dispatch(ctx, execution.DispatchRequest{EnvID: h.EnvID, RunID: "sec-seed", StepInput: rolloutInput(t, h, secManifest)})
 	if err != nil || !res.Done || res.Status != execution.StatusSucceeded {
 		t.Fatalf("seed secret deploy failed: res=%+v err=%v", res, err)

@@ -2,8 +2,6 @@ package flow_test
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -11,12 +9,13 @@ import (
 
 	"hiops/internal/flow"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
 func newTwoNodeFlow(t *testing.T) (*sampleproduct.ClusterHarness, []string, []string, flow.FlowRunStartRequest) {
 	t.Helper()
-	ctx := t.Context()
+
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ids := make([]string, 2)
 	toks := make([]string, 2)
@@ -31,14 +30,8 @@ func newTwoNodeFlow(t *testing.T) (*sampleproduct.ClusterHarness, []string, []st
 		ids[i], toks[i] = n.ID, n.Token
 	}
 	payload := []byte("r04-payload")
-	sum := sha256.Sum256(payload)
 	artID := store.UID()
-	if _, err := h.EnvDB().ExecContext(ctx, `INSERT INTO software_artifacts(
- id, environment_id, artifact_type, name, version, filename, storage_kind, digest, size_bytes, body, created_by
-) VALUES($1,$2,'release','r04-svc','1.0.0','r04-svc.bin','inline',$3,$4,$5,'admin')`,
-		artID, h.EnvID, hex.EncodeToString(sum[:]), len(payload), payload); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: artID, Env: h.EnvID, Name: "r04-svc", Version: "1.0.0", Filename: "r04-svc.bin", Content: payload})
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}

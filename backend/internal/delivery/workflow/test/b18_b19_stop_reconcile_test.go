@@ -31,7 +31,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 
 	tmpDir := t.TempDir()
 	pidFile := filepath.Join(tmpDir, "b18.pid")
@@ -115,7 +115,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 		t.Fatal(err)
 	}
 	shortCtx, cancelShort := context.WithTimeout(ctx, 2*time.Second)
-	_, stopErr := h.Server.WorkflowService().StopExecution(shortCtx, h.EnvID, proj.ID, "内核忙", "admin", "admin", "user")
+	_, stopErr := h.Server.Workflows.StopExecution(shortCtx, h.EnvID, proj.ID, "内核忙", "admin", "admin", "user")
 	cancelShort()
 	_ = lockTx.Rollback()
 	var gate *workflow.GateError
@@ -137,7 +137,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	}
 	readCtx, cancelRead := context.WithTimeout(ctx, 5*time.Second)
 	readStart := time.Now()
-	readProj, readErr := h.Server.WorkflowService().GetProject(readCtx, h.EnvID, proj.ID)
+	readProj, readErr := h.Server.Workflows.GetProject(readCtx, h.EnvID, proj.ID)
 	readTook := time.Since(readStart)
 	cancelRead()
 	_ = rowTx.Rollback()
@@ -206,11 +206,8 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	execSvc := h.Server.ExecutionService()
-	envTarget, err := h.Server.OpenEnvironment(ctx, h.EnvID)
-	if err != nil {
-		t.Fatal(err)
-	}
+	execSvc := h.Server.Execution
+	envDB := h.EnvDB()
 
 	tmpDir := t.TempDir()
 	pidFile := filepath.Join(tmpDir, "b19.pid")
@@ -300,7 +297,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	btIDA := strings.SplitN(extRefA, ":", 3)[2]
-	if _, err := envTarget.DB.ExecContext(ctx, `UPDATE ops_job_targets SET status='success', receipt='{"success":true,"message":"node-finished-ok"}', finished_at=clock_timestamp() WHERE id=$1`, btIDA); err != nil {
+	if _, err := envDB.ExecContext(ctx, `UPDATE ops_job_targets SET status='success', receipt='{"success":true,"message":"node-finished-ok"}', finished_at=clock_timestamp() WHERE id=$1`, btIDA); err != nil {
 		t.Fatal(err)
 	}
 	var reconciledA workflow.Project
@@ -366,7 +363,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	btIDB := strings.SplitN(extRefB, ":", 3)[2]
-	if _, err := envTarget.DB.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail', receipt='{"success":false,"message":"node-crash-fail"}', finished_at=clock_timestamp() WHERE id=$1`, btIDB); err != nil {
+	if _, err := envDB.ExecContext(ctx, `UPDATE ops_job_targets SET status='fail', receipt='{"success":false,"message":"node-crash-fail"}', finished_at=clock_timestamp() WHERE id=$1`, btIDB); err != nil {
 		t.Fatal(err)
 	}
 	var reconciledB workflow.Project
@@ -413,7 +410,7 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 1)
 	nodeName := h.Agents[0].Name
-	execSvc := h.Server.ExecutionService()
+	execSvc := h.Server.Execution
 
 	pidFile := filepath.Join(t.TempDir(), "b21.pid")
 	doneFlag := filepath.Join(t.TempDir(), "b21.done")
@@ -702,7 +699,7 @@ func assertStop(t *testing.T, h *sampleproduct.ClusterHarness, id, wantProject, 
 
 func TestDeliveryStopAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	planExec(t, h.DB, `CREATE FUNCTION omit_stop() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RETURN NULL; END $$`)
 	var sent int
@@ -711,7 +708,7 @@ func TestDeliveryStopAtomicPostgres(t *testing.T) {
 		// Read using a separate connection at the exact moment of external I/O.
 		assertStop(t, h, req.RunID, "stopped", "unconfirmed", 1)
 	}}
-	h.Server.ExecutionService().Registry.MustRegister(probe)
+	h.Server.Execution.Registry.MustRegister(probe)
 	for _, tc := range []struct{ id, trigger string }{
 		{"state", "UPDATE ON delivery_v2_projects FOR EACH ROW WHEN (NEW.status='stopped')"},
 		{"event", "INSERT ON delivery_v2_events FOR EACH ROW WHEN (NEW.event_type='project.stopped')"},
@@ -779,7 +776,7 @@ func TestDeliveryStopAtomicPostgres(t *testing.T) {
 
 func TestDeliveryStopInterleavePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	for _, tc := range []struct{ name, update string }{
 		{"new-run", "UPDATE delivery_v2_projects SET execution_run_id='next' WHERE id=$1"},
 		{"same-run-retry", `INSERT INTO exec_events(run_id,environment_id,event_type)
@@ -825,7 +822,7 @@ func TestDeliveryStopInterleavePostgres(t *testing.T) {
 
 func TestDeliveryStopIdlePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	for _, id := range []string{"manual", "missing", "terminal", "verify-empty", "other-owner", "stale-plan", "kernel-missing"} {
 		t.Run(id, func(t *testing.T) {
 			seedStop(t, h, id)

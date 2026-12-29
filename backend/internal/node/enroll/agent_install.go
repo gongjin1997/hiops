@@ -78,7 +78,7 @@ func (s *Service) queueNodeProvision(r *http.Request, project, actor, node, acti
 		return "", &httpx.ReleaseError{Status: 422, Message: "节点安装动作或版本无效"}
 	}
 	ctx := r.Context()
-	tx, err := s.controlDB().BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}

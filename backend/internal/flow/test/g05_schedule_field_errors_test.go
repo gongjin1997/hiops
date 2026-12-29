@@ -198,14 +198,14 @@ func TestFlowScheduleG05DatabaseFieldValidationPostgres(t *testing.T) {
 
 	const adminPass = "G05FlowAdmin!2026"
 	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("6d", 32)},
+		AdminPassword: adminPass,
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("6d", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	h := srv.Handler(nil)
 
 	doReq := func(method, path string, body any, cookie *http.Cookie) *httptest.ResponseRecorder {

@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // An unfinished call contributes to CallCount without a fabricated result.
@@ -89,7 +90,7 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	var result RuleMonitor
-	err = s.runEnvTx(ctx, tx, r.PathValue("environment"), false, func(_ string) error {
+	err = store.InEnvironment(ctx, tx, r.PathValue("environment"), func() error {
 		var present bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM gateway_rules WHERE rule_kind='api' AND id=$1)`, id).Scan(&present); err != nil {
 			return err
@@ -101,7 +102,7 @@ func (s *NativeService) getRuleMonitor(w http.ResponseWriter, r *http.Request) {
 		result, queryErr = loadRuleMonitor(ctx, tx, id, loc.String(), from, to)
 		return queryErr
 	})
-	if errors.Is(err, ErrEnvNotInitialized) || errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "接口规则不存在")
 		return
 	}

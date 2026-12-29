@@ -113,9 +113,9 @@ func Dispatch(ctx context.Context, db *sql.DB, env, kind string, r execution.Dis
 	b := binding{r.RunID, r.StepID, r.TargetID, r.TargetKey, r.IdempotencyKey, store.UID(), store.UID()}
 	fp := b.fingerprint(p)
 	params, _ := json.Marshal(agentproto.OperationWork{User: p.User, Timeout: p.Timeout, ScriptType: "shell", ScriptDigest: p.Digest})
-	if !one(ctx, tx, `INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,requester,request_key,fingerprint,deadline)
- VALUES($1,$2,$3,'runscript',$4,$5,'execution-kernel',$6,$7,clock_timestamp()+make_interval(secs=>$8))`,
-		b.Job, "kernel:"+kind, p.Env, b.Run, string(params), Prefix+b.Attempt, fp, p.Timeout+30) ||
+	if !one(ctx, tx, `INSERT INTO ops_jobs(id,name,kind,run_id,parameters,requester,request_key,fingerprint,deadline)
+ VALUES($1,$2,'runscript',$3,$4,'execution-kernel',$5,$6,clock_timestamp()+make_interval(secs=>$7))`,
+		b.Job, "kernel:"+kind, b.Run, string(params), Prefix+b.Attempt, fp, p.Timeout+30) ||
 		!one(ctx, tx, `INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
 VALUES($1,$2,$3,$4,$5,$6,'queued')`, b.TransportID, b.Job, n.NodeID, b.Host, n.Address, n.CredentialHash) ||
 		!one(ctx, tx, `UPDATE exec_targets SET external_ref=$1 WHERE id=$2 AND external_ref=''`, fp, b.Target) ||
@@ -135,7 +135,7 @@ const boundJob = ` FROM ops_jobs j JOIN ops_job_targets b ON b.job=j.id
  JOIN exec_steps s ON s.run_id=r.id
  JOIN exec_targets t ON t.run_id=r.id AND t.step_id=s.id AND t.external_ref=j.fingerprint
  JOIN exec_attempts a ON a.target_id=t.id AND a.step_id=s.id AND a.run_id=r.id AND a.attempt_no=t.attempt_count AND a.external_ref=t.external_ref
- WHERE j.app_id=$1 AND j.fingerprint=$2 AND j.requester='execution-kernel' AND j.kind='runscript'
+ WHERE j.fingerprint=$2 AND j.requester='execution-kernel' AND j.kind='runscript'
  AND j.parameters->>'scriptDigest'=s.input_json->>'Digest' AND j.parameters->>'user'=s.input_json->>'User'
  AND j.parameters->>'scriptType'='shell' AND j.parameters->>'timeout'=s.input_json->>'Timeout'
  AND j.request_key=$3||a.idempotency_key AND b.node_name=t.target_key AND t.target_kind='host'

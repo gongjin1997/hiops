@@ -41,7 +41,6 @@ import (
 // hiops-agent signed runscript & sendFile, and platform/node serviceCheck) into the
 // P5-15 unified Execution Kernel.
 func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
-	root := s.platformServer()
 	supported := map[string]bool{
 		"sqlTool":      true,
 		"script":       true,
@@ -50,56 +49,56 @@ func (s *Server) buildExecutionAdapter() execution.TemplateStepAdapter {
 		"serviceCheck": true,
 	}
 	return execution.TemplateStepAdapter{
-		UpdateConfig: root.configUpdateAdapter(),
+		UpdateConfig: s.configUpdateAdapter(),
 		Supports: func(stepType string) bool {
 			return supported[stepType] || hoststep.Fields(stepType) != nil
 		},
 		Dispatch: func(ctx context.Context, stepType string, req execution.DispatchRequest) (execution.DispatchResult, error) {
 			if hoststep.Fields(stepType) != nil {
-				target, err := root.OpenEnvironment(ctx, req.EnvID)
+				envDB, err := s.Envs.Open(ctx, req.EnvID)
 				if err != nil {
 					return execution.DispatchResult{}, hoststep.ErrPlan
 				}
-				return hostaction.Dispatch(ctx, target.DB, target.EnvironmentID(), stepType, req)
+				return hostaction.Dispatch(ctx, envDB, req.EnvID, stepType, req)
 			}
 			switch stepType {
 			case "sqlTool":
-				return root.dispatchKernelSQLTool(ctx, req)
+				return s.dispatchKernelSQLTool(ctx, req)
 			case "script":
-				return root.dispatchKernelHostScript(ctx, req)
+				return s.dispatchKernelHostScript(ctx, req)
 			case "sendFile":
-				return root.dispatchKernelSendFile(ctx, req)
+				return s.dispatchKernelSendFile(ctx, req)
 			case "sendArtifact":
-				return root.dispatchKernelSendArtifact(ctx, req)
+				return s.dispatchKernelSendArtifact(ctx, req)
 			case "serviceCheck":
-				return root.dispatchKernelServiceCheck(ctx, req)
+				return s.dispatchKernelServiceCheck(ctx, req)
 			default:
 				return execution.DispatchResult{}, fmt.Errorf("步骤类型 %s 尚未配置后端执行适配器", stepType)
 			}
 		},
 		Query: func(ctx context.Context, stepType string, req execution.QueryRequest) (execution.QueryResult, error) {
 			if hoststep.Fields(stepType) != nil {
-				target, err := root.OpenEnvironment(ctx, req.EnvID)
+				envDB, err := s.Envs.Open(ctx, req.EnvID)
 				if err != nil {
 					return execution.QueryResult{}, hoststep.ErrPlan
 				}
-				return hostaction.Query(ctx, target.DB, target.EnvironmentID(), stepType, req)
+				return hostaction.Query(ctx, envDB, req.EnvID, stepType, req)
 			}
 			if strings.HasPrefix(req.ExternalRef, "basic:") {
-				return root.queryKernelBasicTarget(ctx, req.ExternalRef)
+				return s.queryKernelBasicTarget(ctx, req.ExternalRef)
 			}
 			return execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "未知外部执行引用: " + req.ExternalRef}, nil
 		},
 		Cancel: func(ctx context.Context, stepType string, req execution.CancelRequest) error {
 			if hoststep.Fields(stepType) != nil {
-				target, err := root.OpenEnvironment(ctx, req.EnvID)
+				envDB, err := s.Envs.Open(ctx, req.EnvID)
 				if err != nil {
 					return hoststep.ErrPlan
 				}
-				return hostaction.Cancel(ctx, target.DB, target.EnvironmentID(), req)
+				return hostaction.Cancel(ctx, envDB, req.EnvID, req)
 			}
 			if strings.HasPrefix(req.ExternalRef, "basic:") {
-				return root.cancelKernelBasicTarget(ctx, req.ExternalRef)
+				return s.cancelKernelBasicTarget(ctx, req.ExternalRef)
 			}
 			return nil
 		},
@@ -131,7 +130,7 @@ func (s *Server) dispatchKernelSQLTool(ctx context.Context, req execution.Dispat
 		return execution.DispatchResult{}, errors.New("交付 SQL 需要版本脚本和清单中声明的数据库连接")
 	}
 	if in.IsRollback {
-		chain, err := s.WorkflowService().LoadRollbackDispatch(ctx, req, in.ServiceName, in.ParamSnapshotID, in.RollbackChain)
+		chain, err := s.Workflows.LoadRollbackDispatch(ctx, req, in.ServiceName, in.ParamSnapshotID, in.RollbackChain)
 		if err != nil {
 			return execution.DispatchResult{}, err
 		}
@@ -418,18 +417,18 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		return execution.DispatchResult{}, errors.New("交付脚本缺少当前主机的来源版本，请重新核对计划")
 	}
 	if in.Action == "uninstall" {
-		if err := s.WorkflowService().CheckRemovalDispatch(ctx, req); err != nil {
+		if err := s.Workflows.CheckRemovalDispatch(ctx, req); err != nil {
 			return execution.DispatchResult{}, err
 		}
 	}
 
 	flatParams := map[string]string{}
 	if strings.TrimSpace(in.ParamSnapshotID) != "" {
-		snap, serr := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, in.ParamSnapshotID)
+		var serr error
+		flatParams, serr = s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName)
 		if serr != nil {
-			return execution.DispatchResult{}, fmt.Errorf("加载脚本参数快照失败: %w", serr)
+			return execution.DispatchResult{}, serr
 		}
-		flatParams = site.ParamsForService(snap.Plain, in.VersionID, in.ServiceName)
 	}
 	for k, v := range in.Params {
 		if _, exists := flatParams[k]; !exists {
@@ -437,13 +436,12 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		}
 	}
 
-	target, err := s.OpenEnvironment(ctx, req.EnvID)
+	envDB, err := s.Envs.Open(ctx, req.EnvID)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	envID := target.EnvironmentID()
 
-	tx, err := target.DB.BeginTx(ctx, nil)
+	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -459,15 +457,15 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 	var execUser, scriptType, scriptContent string
 	var rawParamRules []byte
 	if req.StepKey == execution.StepOpsCommand {
-		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, envID, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
+		script, lookupErr := jobsapi.ResolveCommandRegistration(ctx, tx, digest, in.ScriptID, in.ScriptName, in.ScriptType, in.ExecuteUser)
 		if lookupErr != nil {
 			return execution.DispatchResult{}, errors.New("脚本登记、执行账号或摘要已变化，请重新选择")
 		}
 		execUser, scriptType, scriptContent, rawParamRules = script.User, script.Kind, script.Content, script.Rules
 	} else if err := tx.QueryRowContext(ctx, `SELECT coalesce(execute_user,''), coalesce(type,'shell'), coalesce(content,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE appid=$1 AND lower(sha256)=$2 AND script_status='approved'
+FROM ops_scripts WHERE lower(sha256)=$1 AND script_status='approved'
 ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`,
-		envID, digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
+		digest).Scan(&execUser, &scriptType, &scriptContent, &rawParamRules); err != nil {
 		return execution.DispatchResult{}, fmt.Errorf("脚本 %s（摘要 %s）在当前环境尚未登记，拒绝下发", in.ScriptName, digest[:min(12, len(digest))])
 	}
 	if strings.TrimSpace(scriptContent) == "" || agentproto.ScriptContentDigest(scriptContent) != digest {
@@ -564,13 +562,13 @@ func commitKernelJob(ctx context.Context, tx *sql.Tx, req execution.DispatchRequ
 	}
 	var targetID string
 	err = tx.QueryRowContext(ctx, `WITH queued AS (
-INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
-VALUES($1,$2,$3,$4,$5,$6,$7,CASE WHEN $4='sendfile' THEN $8::bigint END,NULLIF($9,''),
- 'execution-kernel',$10,clock_timestamp()+make_interval(secs=>$11)) RETURNING id
+INSERT INTO ops_jobs(id,name,kind,run_id,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+VALUES($1,$2,$3,$4,$5,$6,CASE WHEN $3='sendfile' THEN $7::bigint END,NULLIF($8,''),
+ 'execution-kernel',$9,clock_timestamp()+make_interval(secs=>$10)) RETURNING id
 )
 INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
-SELECT $12,id,$13,$14,$15,$16,'queued' FROM queued RETURNING id`,
-		store.UID(), job.name, req.EnvID, job.kind, req.RunID,
+SELECT $11,id,$12,$13,$14,$15,'queued' FROM queued RETURNING id`,
+		store.UID(), job.name, job.kind, req.RunID,
 		string(params), job.payload, job.size, job.digest, job.fingerprint, lease,
 		store.UID(), node.NodeID, node.HostName, node.Address, node.CredentialHash).Scan(&targetID)
 	if err != nil {
@@ -599,7 +597,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	if host == "" || strings.TrimSpace(in.Path) == "" {
 		return execution.DispatchResult{}, errors.New("sendFile 步骤缺少目标主机或目标路径")
 	}
-	target, err := s.OpenEnvironment(ctx, req.EnvID)
+	envDB, err := s.Envs.Open(ctx, req.EnvID)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -624,7 +622,7 @@ func (s *Server) dispatchKernelSendFile(ctx context.Context, req execution.Dispa
 	}
 	fpSum := sha256.Sum256([]byte("sendfile:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.Path))
 
-	tx, err := target.DB.BeginTx(ctx, nil)
+	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -666,7 +664,7 @@ func (s *Server) dispatchKernelSendArtifact(ctx context.Context, req execution.D
 		return execution.DispatchResult{}, errors.New("sendArtifact 步骤缺少目标主机、版本编号或制品编号")
 	}
 	if in.Action == "uninstall" {
-		if err := s.WorkflowService().CheckRemovalDispatch(ctx, req); err != nil {
+		if err := s.Workflows.CheckRemovalDispatch(ctx, req); err != nil {
 			return execution.DispatchResult{}, err
 		}
 	}
@@ -685,7 +683,7 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 		return execution.DispatchResult{}, fmt.Errorf("制品 %s 存储文件不可访问: %w", in.ArtifactID, err)
 	}
 
-	target, err := s.OpenEnvironment(ctx, req.EnvID)
+	envDB, err := s.Envs.Open(ctx, req.EnvID)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -718,7 +716,7 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 	fpSum := sha256.Sum256([]byte("stage-artifact:" + req.RunID + ":" + req.StepID + ":" + host + ":" + in.ArtifactID + ":" + req.IdempotencyKey))
 	fp := hex.EncodeToString(fpSum[:])
 
-	tx, err := target.DB.BeginTx(ctx, nil)
+	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -762,7 +760,6 @@ FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2 LIMIT 1`,
 		http.Error(w, "版本制品不是有效常规文件", http.StatusNotFound)
 		return true
 	}
-	s.platformServer().stageArtifactDownloads.Add(1)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Length", strconv.FormatInt(info.Size(), 10))
 	w.Header().Set("Cache-Control", "no-store")
@@ -777,12 +774,12 @@ func (s *Server) queryKernelBasicTarget(ctx context.Context, extRef string) (exe
 		return execution.QueryResult{Done: true, Status: execution.StatusFailed, Message: "无效作业引用"}, nil
 	}
 	envID, targetID := parts[1], parts[2]
-	target, err := s.OpenEnvironment(ctx, envID)
+	envDB, err := s.Envs.Open(ctx, envID)
 	if err != nil {
 		return execution.QueryResult{}, err
 	}
 	var status, receipt string
-	if err := target.DB.QueryRowContext(ctx, `SELECT status, coalesce(receipt::text,'') FROM ops_job_targets WHERE id=$1`, targetID).Scan(&status, &receipt); err != nil {
+	if err := envDB.QueryRowContext(ctx, `SELECT status, coalesce(receipt::text,'') FROM ops_job_targets WHERE id=$1`, targetID).Scan(&status, &receipt); err != nil {
 		return execution.QueryResult{}, err
 	}
 	var parsed agentproto.OperationResult
@@ -832,12 +829,12 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) err
 	if len(parts) != 3 {
 		return nil
 	}
-	target, err := s.OpenEnvironment(ctx, parts[1])
+	envDB, err := s.Envs.Open(ctx, parts[1])
 	if err != nil {
 		return err
 	}
 	// Queued targets not yet claimed by Agent can be canceled immediately.
-	res, err := target.DB.ExecContext(ctx, `UPDATE ops_job_targets SET status='canceled', finished_at=clock_timestamp() WHERE id=$1 AND status='queued'`, parts[2])
+	res, err := envDB.ExecContext(ctx, `UPDATE ops_job_targets SET status='canceled', finished_at=clock_timestamp() WHERE id=$1 AND status='queued'`, parts[2])
 	if err != nil {
 		return err
 	}
@@ -846,7 +843,7 @@ func (s *Server) cancelKernelBasicTarget(ctx context.Context, extRef string) err
 	}
 	// Running targets already claimed by Agent receive cancel_requested_at so the Agent's
 	// 5s heartbeat picks up "canceled", kills the process group, and reports the true final receipt (B20).
-	_, err = target.DB.ExecContext(ctx, `UPDATE ops_job_targets SET cancel_requested_at=COALESCE(cancel_requested_at, clock_timestamp()) WHERE id=$1 AND status='running'`, parts[2])
+	_, err = envDB.ExecContext(ctx, `UPDATE ops_job_targets SET cancel_requested_at=COALESCE(cancel_requested_at, clock_timestamp()) WHERE id=$1 AND status='running'`, parts[2])
 	return err
 }
 
@@ -870,11 +867,10 @@ func (s *Server) dispatchKernelServiceCheck(ctx context.Context, req execution.D
 		envID = req.EnvID
 	}
 
-	snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, in.ParamSnapshotID)
+	params, err := s.snapshotParams(ctx, in.ParamSnapshotID, in.VersionID, in.ServiceName)
 	if err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("加载服务检查参数快照失败: %w", err)
+		return execution.DispatchResult{}, err
 	}
-	params := site.ParamsForService(snap.Plain, in.VersionID, in.ServiceName)
 	target := in.Check.Target
 	for k, v := range params {
 		if strings.HasPrefix(k, "__HIOPS_") {
@@ -1036,7 +1032,7 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 	if host == "" {
 		return execution.DispatchResult{}, errors.New("节点侧检查缺少目标主机")
 	}
-	envTarget, err := s.OpenEnvironment(ctx, envID)
+	envDB, err := s.Envs.Open(ctx, envID)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -1095,13 +1091,13 @@ func (s *Server) dispatchKernelNodeServiceCheck(
 		var rulesRaw []byte
 		var qerr error
 		if wantDigest != "" {
-			qerr = envTarget.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$2
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.EnvironmentID(), wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+			qerr = envDB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE lower(coalesce(script_status,''))='approved' AND lower(coalesce(sha256,''))=$1
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, wantDigest).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
 		} else {
-			qerr = envTarget.DB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
-FROM ops_scripts WHERE appid=$1 AND lower(coalesce(script_status,''))='approved' AND (script_name=$2 OR lower(coalesce(sha256,''))=lower($2))
-ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.EnvironmentID(), target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
+			qerr = envDB.QueryRowContext(ctx, `SELECT coalesce(type,'shell'), lower(coalesce(sha256,'')), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb)
+FROM ops_scripts WHERE lower(coalesce(script_status,''))='approved' AND (script_name=$1 OR lower(coalesce(sha256,''))=lower($1))
+ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, target).Scan(&scriptType, &scriptSHA, &execUser, &rulesRaw)
 		}
 		if qerr != nil {
 			if errors.Is(qerr, sql.ErrNoRows) {
@@ -1157,7 +1153,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 		User:         workSpec.ScriptUser,
 		ServiceCheck: workSpec,
 	}
-	tx, err := envTarget.DB.BeginTx(ctx, nil)
+	tx, err := envDB.BeginTx(ctx, nil)
 	if err != nil {
 		return execution.DispatchResult{}, err
 	}
@@ -1167,7 +1163,7 @@ ORDER BY registry_revision DESC, created_date DESC, id DESC LIMIT 1`, envTarget.
 		return execution.DispatchResult{Done: true, Status: execution.StatusFailed, Message: err.Error()}, nil
 	}
 	targetID, err := ops.QueueNodeCheckTx(ctx, tx, ops.NodeCheck{
-		App: envTarget.EnvironmentID(), Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
+		Name: "kernel:serviceCheck:" + spec.Name, Actor: "execution-kernel", Parent: req.RunID,
 		Origin: req.RunID + "/" + req.StepID + "/" + req.TargetID + "/" + strconv.Itoa(req.AttemptNo),
 		NodeID: agentTarget.NodeID, HostName: agentTarget.HostName, Address: agentTarget.Address, KeyHash: agentTarget.CredentialHash,
 		Work: opWork, Deadline: time.Duration(opTimeout+30) * time.Second,
@@ -1288,21 +1284,10 @@ func nonEmptyJSON(s string) string {
 	return s
 }
 
-// openObjectStoreArtifact opens a streaming reader from the environment's configured object store
-// for software_artifacts with storage_kind='object_store' (问题 28a / P5-05).
-func (s *Server) openObjectStoreArtifact(ctx context.Context, envID, location string) (io.ReadCloser, error) {
-	loc := strings.TrimSpace(strings.TrimPrefix(location, "s3://"))
-	parts := strings.SplitN(loc, "/", 2)
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
-		return nil, fmt.Errorf("对象存储定位路径格式无效: %s", location)
+func (s *Server) snapshotParams(ctx context.Context, snapshot, version, service string) (map[string]string, error) {
+	snap, err := workflow.LoadParamSnapshotByID(ctx, s.DB, s.options.Delivery.CredentialKey, snapshot)
+	if err != nil {
+		return nil, fmt.Errorf("加载参数快照失败: %w", err)
 	}
-	storeCfg, ok := environment.ResolveObjectStore(ctx, s.DB, s.options.Delivery.CredentialKey, envID)
-	if !ok || !storeCfg.Configured() {
-		storeCfg = s.options.Delivery.Storage
-	}
-	if !storeCfg.Configured() {
-		return nil, errors.New("当前环境未配置可用的对象存储连接")
-	}
-	rc, _, err := storeCfg.OpenObject(ctx, parts[0], parts[1])
-	return rc, err
+	return site.ParamsForService(snap.Plain, version, service), nil
 }

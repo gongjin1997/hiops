@@ -103,14 +103,14 @@ func TestP611AccountManagementAndCandidateAdversarialPostgres(t *testing.T) {
 	db := testkit.FreshDB(t, dsn)
 	const adminPass = "P611QaAdmin!2026"
 	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("7e", 32)},
+		AdminPassword: adminPass,
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("7e", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	h := srv.Handler(nil)
 
 	adminCookie, adminCSRF := p611Login(t, h, "admin", adminPass)

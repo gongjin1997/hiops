@@ -1,5 +1,5 @@
-// Package filestore manages named, environment-bound S3 integrations.
-// Neither agent requests nor collection callers choose the physical store.
+// Package filestore manages named, environment-bound S3 stores. Neither agent
+// requests nor collection callers choose the physical store.
 package filestore
 
 import (
@@ -13,16 +13,12 @@ import (
 	"hiops/internal/store"
 )
 
-const (
-	Kind     = "named_object_store"
-	Function = "file_collect"
-)
+const Function = "file_collect"
 
 type FileStoreConfig struct {
-	Endpoint         string `json:"endpoint" label:"对象存储端点地址" required:"true"`
-	Bucket           string `json:"bucket" label:"存储桶名称" required:"true"`
-	Region           string `json:"region,omitempty" label:"存储区域"`
-	SignatureVersion string `json:"signatureVersion" label:"签名版本" enum:"v4"`
+	Endpoint string `json:"endpoint" label:"对象存储端点地址" required:"true"`
+	Bucket   string `json:"bucket" label:"存储桶名称" required:"true"`
+	Region   string `json:"region" label:"存储区域" required:"true"`
 }
 
 type FileStoreCredentials struct {
@@ -38,81 +34,67 @@ type FileStoreSummary struct {
 
 type FileStoreEntry struct {
 	FileStoreSummary
-	Env            string          `json:"envId" required:"true"`
-	Config         FileStoreConfig `json:"config" required:"true"`
-	HasCredentials bool            `json:"hasCredentials" required:"true"`
+	Env    string          `json:"envId" required:"true"`
+	Config FileStoreConfig `json:"config" required:"true"`
 }
 
 type row struct {
 	FileStoreEntry
-	scope  string
 	sealed []byte
 }
 
 var errInvalid = errors.New("对象存储配置或凭据不可用")
 var errConflict = errors.New("对象存储已变更或正在使用")
 
-// Bind the immutable coordinates to the credential owner, including the
-// environment and revision. Never sign a request after an in-place edit.
-func (s FileStoreEntry) ownerScope() string {
-	data, _ := json.Marshal([]any{s.Env, s.Revision, s.Config})
-	return "store/" + s.ID + "/" + store.TokenDigest(string(data))
+// SecretOwner binds the account to the store, its environment and its address:
+// the account is never sent to an address that was edited in the table.
+func SecretOwner(id, env, endpoint, bucket, region string) string {
+	data, _ := json.Marshal([]string{id, env, endpoint, bucket, region})
+	return "file-store/" + store.TokenDigest(string(data))
 }
 
-// SecretOwner binds the secret of an integration to its scope and kind.
-func SecretOwner(scope, kind string) string { return "integration/" + scope + "/" + kind }
+func (s FileStoreEntry) owner() string {
+	return SecretOwner(s.ID, s.Env, s.Config.Endpoint, s.Config.Bucket, s.Config.Region)
+}
 
 func (s row) credentials(key string) (FileStoreCredentials, error) {
-	if s.scope != s.ownerScope() || s.Config.SignatureVersion != objectstore.SignatureV4 {
-		return FileStoreCredentials{}, errInvalid
-	}
-	plain, err := keyring.OpenCredential(key, SecretOwner(s.scope, Kind), s.sealed)
 	var c FileStoreCredentials
-	if err != nil || json.Unmarshal([]byte(plain), &c) != nil || c.AccessKey == "" || c.SecretKey == "" {
+	plain, err := keyring.OpenCredential(key, s.owner(), s.sealed)
+	if err != nil || json.Unmarshal([]byte(plain), &c) != nil {
 		return FileStoreCredentials{}, errInvalid
 	}
 	return c, nil
 }
 
-func (s row) remote(key string) (objectstore.ObjectStore, error) {
-	creds, err := s.credentials(key)
+func (s row) remote(key string) (objectstore.Store, error) {
+	c, err := s.credentials(key)
 	if err != nil {
-		return objectstore.ObjectStore{}, err
+		return objectstore.Store{}, err
 	}
-	cfg := s.Config
-	client := objectstore.ObjectStore{Endpoint: cfg.Endpoint, DefaultBucket: cfg.Bucket, Region: cfg.Region, SignatureVersion: cfg.SignatureVersion, AccessKey: creds.AccessKey, SecretKey: creds.SecretKey}
-	if !client.Configured() || client.ValidateOptional("文件收集") != nil {
-		return objectstore.ObjectStore{}, errInvalid
-	}
-	return client, nil
+	return s.Config.store(c), nil
 }
 
-const selectEntry = `SELECT s.id,s.environment_id,s.name,s.revision,s.scope,i.config,i.secret_enc
- FROM env_file_stores s JOIN env_integrations i USING(scope,kind)
- WHERE i.enabled AND i.kind='named_object_store'`
+func (c FileStoreConfig) store(account FileStoreCredentials) objectstore.Store {
+	return objectstore.Store{Endpoint: c.Endpoint, Bucket: c.Bucket, Region: c.Region, AccessKey: account.AccessKey, SecretKey: account.SecretKey}
+}
 
-func scan(r interface{ Scan(...any) error }) (row, error) {
-	var s row
-	var raw []byte
-	err := r.Scan(&s.ID, &s.Env, &s.Name, &s.Revision, &s.scope, &raw, &s.sealed)
+const selectEntry = `SELECT id,environment_id,name,revision,endpoint,bucket,region,sealed FROM env_file_stores`
+
+func scan(r *sql.Rows, s *row) error {
+	return r.Scan(&s.ID, &s.Env, &s.Name, &s.Revision, &s.Config.Endpoint, &s.Config.Bucket, &s.Config.Region, &s.sealed)
+}
+
+// load reads one store with a row lock: "FOR SHARE" to use it, "FOR UPDATE" to
+// change it.
+func load(ctx context.Context, tx *sql.Tx, id, lock string) (row, error) {
+	found, err := store.Rows(ctx, tx, scan, selectEntry+" WHERE id=$1 "+lock, id)
 	if err != nil {
 		return row{}, err
 	}
-	if json.Unmarshal(raw, &s.Config) != nil || s.scope != s.ownerScope() {
-		return row{}, errInvalid
+	if len(found) == 0 {
+		return row{}, sql.ErrNoRows
 	}
-	s.HasCredentials = len(s.sealed) > 0
-	return s, nil
-}
-
-func load(ctx context.Context, tx *sql.Tx, id string, write bool) (row, error) {
-	query := selectEntry + " AND s.id=$1"
-	if write {
-		query += " FOR UPDATE OF s,i"
-	} else {
-		query += " FOR SHARE OF s,i"
-	}
-	return scan(tx.QueryRowContext(ctx, query, id))
+	return found[0], nil
 }
 
 type Ref struct {
@@ -120,31 +102,28 @@ type Ref struct {
 	Revision int64
 }
 
-func (ref Ref) Resolve(ctx context.Context, tx *sql.Tx, env, key string) (objectstore.ObjectStore, error) {
-	s, err := load(ctx, tx, ref.ID, false)
+func (ref Ref) Resolve(ctx context.Context, tx *sql.Tx, env, key string) (objectstore.Store, error) {
+	s, err := load(ctx, tx, ref.ID, "FOR SHARE")
 	if err != nil {
-		return objectstore.ObjectStore{}, err
+		return objectstore.Store{}, err
 	}
 	if s.Env != env || s.Revision != ref.Revision {
-		return objectstore.ObjectStore{}, errConflict
+		return objectstore.Store{}, errConflict
 	}
 	return s.remote(key)
 }
 
-// A shared lock is held through admission of every target. A cleared binding
-// explicitly stops new admissions and is distinct from a pre-upgrade site.
+// Selection returns the store that new collections of env use. A shared lock
+// is held through admission of every target.
 func Selection(ctx context.Context, tx *sql.Tx, env, key string) (Ref, error) {
 	var ref Ref
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(store_id,''),coalesce(store_revision,0) FROM env_storage_bindings
- WHERE environment_id=$1 AND function=$2 FOR SHARE`, env, Function).Scan(&ref.ID, &ref.Revision)
+	err := tx.QueryRowContext(ctx, `SELECT store_id,store_revision FROM env_storage_bindings
+ WHERE environment_id=$1 AND function=$2 AND store_id IS NOT NULL FOR SHARE`, env, Function).Scan(&ref.ID, &ref.Revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Ref{}, errInvalid
 	}
 	if err != nil {
 		return Ref{}, err
-	}
-	if ref.ID == "" {
-		return Ref{}, errInvalid
 	}
 	_, err = ref.Resolve(ctx, tx, env, key)
 	return ref, err

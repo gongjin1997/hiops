@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"hiops/internal/delivery/library"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -84,20 +85,16 @@ func (s Source) page(ctx context.Context, q, after string, limit int) (SQLFileCa
 		return page, err
 	}
 	defer tx.Rollback()
-	if err = s.authorize(ctx, tx, false); err != nil {
+	if err = s.checkMember(ctx, tx, false); err != nil {
 		return page, err
 	}
 	// Sort paths before calculating the digests. Fetch one extra row
 	// for lookahead, continuing in batches past ineligible keys. The
 	// cursor belongs only to this read-only transaction and closes on rollback.
 	_, err = tx.ExecContext(ctx, `DECLARE deploy_sql_candidates NO SCROLL CURSOR FOR
- SELECT pathname,octet_length(contents),encode(sha256,'hex') FROM (
- SELECT pathname,contents,sha256 FROM software_transfer_files
- WHERE appid=$1 AND starts_with(pathname,$3) AND pathname COLLATE "C">$4
- AND lower(right(pathname,4))='.sql'
- AND ($5='' OR strpos(lower(substr(pathname,length($3)+1)),lower($5))>0)
- ORDER BY pathname COLLATE "C" OFFSET 0
- ) candidates WHERE `+eligible+` ORDER BY pathname COLLATE "C"`, s.Env, maxBytes, root, root+after, q)
+ SELECT key,octet_length(contents),encode(sha256,'hex') FROM delivery_files
+ WHERE key>$2 AND lower(right(key,4))='.sql'
+ AND ($3='' OR strpos(lower(key),lower($3))>0) AND `+eligible+` ORDER BY key`, maxBytes, after, q)
 	if err != nil {
 		return page, err
 	}
@@ -110,17 +107,16 @@ func (s Source) page(ctx context.Context, q, after string, limit int) (SQLFileCa
 		n := 0
 		for rows.Next() {
 			n++
-			var path string
+			var key string
 			var it SQLFileCandidate
-			if err = rows.Scan(&path, &it.SizeBytes, &it.SHA256); err != nil {
+			if err = rows.Scan(&key, &it.SizeBytes, &it.SHA256); err != nil {
 				rows.Close()
 				return page, err
 			}
-			key, ok := strings.CutPrefix(path, root)
-			if !ok || !validKey(key) {
+			if !validKey(key) {
 				continue
 			}
-			it.Path, it.SQLFile = key, prefix+key
+			it.Path, it.SQLFile = key, library.Scheme+key
 			page.Items = append(page.Items, it)
 			if len(page.Items) > limit {
 				break

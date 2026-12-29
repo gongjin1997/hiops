@@ -16,6 +16,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/audit"
+	"hiops/internal/delivery/library"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/schema"
@@ -111,17 +112,13 @@ func AddEnvironment(t testing.TB, platform *sql.DB, id string) *sql.DB {
 	if err := platform.QueryRow("SELECT current_schema()").Scan(&base); err != nil {
 		t.Fatal(err)
 	}
-	namespace := store.EnvironmentNamespace(base, id)
 	inTx(t, platform, func(tx *sql.Tx) error {
 		if _, err := tx.Exec("INSERT INTO env_environments(id,name) VALUES($1,$1)", id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("INSERT INTO env_storages(environment_id,namespace) VALUES($1,$2)", id, namespace); err != nil {
-			return err
-		}
-		return schema.CreateEnvironment(t.Context(), tx, namespace)
+		return schema.CreateEnvironment(t.Context(), tx, id)
 	})
-	return open(t, withSearchPath(t, os.Getenv(DatabaseEnv), namespace+","+base))
+	return open(t, withSearchPath(t, os.Getenv(DatabaseEnv), store.EnvironmentNamespace(base, id)+","+base))
 }
 
 func inTx(t testing.TB, db *sql.DB, action func(*sql.Tx) error) {
@@ -221,4 +218,12 @@ func SeedHost(t testing.TB, db *sql.DB, name, address string) string {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// SaveDeliveryFile puts a file into the delivery library of the environment db belongs to.
+func SaveDeliveryFile(t testing.TB, db *sql.DB, key, content string) {
+	t.Helper()
+	inTx(t, db, func(tx *sql.Tx) error {
+		return library.Save(t.Context(), tx, "test", key, strings.NewReader(content), int64(len(content)))
+	})
 }

@@ -38,7 +38,7 @@ func seedSyncBatch(t testing.TB, h *sampleproduct.ClusterHarness, n int) string 
 
 func TestDeliverySyncBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	ctx := t.Context()
 	id := seedSyncBatch(t, h, 100)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='running' WHERE seq=1;
@@ -101,7 +101,7 @@ func TestDeliverySyncBatchPostgres(t *testing.T) {
 
 func BenchmarkDeliverySyncPostgres(b *testing.B) {
 	h := sampleproduct.NewClusterHarness(b, 0)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	ctx := b.Context()
 	for _, n := range []int{1, 100, 1000} {
 		id := seedSyncBatch(b, h, n)
@@ -147,7 +147,7 @@ func completedReceipts(t testing.TB, h *sampleproduct.ClusterHarness, n int) (ex
 	exec(`UPDATE exec_targets SET status='succeeded',finished_at=started_at+interval '1.234 seconds' WHERE run_id=$1`)
 	exec(`INSERT INTO delivery_live_inventory(environment_id,service_name,target_key,version,version_id,managed_files,expected_process)
  SELECT environment_id,service_name,target_key,'v1','one','{"a":"b"}','svc' FROM delivery_v2_plan_items WHERE project_id=$1 ON CONFLICT DO NOTHING`)
-	run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, id)
+	run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, id)
 	if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != n {
 		t.Fatalf("fixture n=%d: %v", n, err)
 	}
@@ -163,7 +163,7 @@ func TestDeliverySyncInventoryBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
 	run, _ := completedReceipts(t, h, 64)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	sync := func() error { return svc.SyncExecution(ctx, h.EnvID, run.SourceRef) }
 	planExec(t, h.DB, `CREATE TABLE inventory_batches(n int);
  CREATE FUNCTION count_ledger() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -178,7 +178,7 @@ func TestDeliverySyncInventoryBatchPostgres(t *testing.T) {
 	}
 	planExec(t, h.DB, "DROP TRIGGER omit_ledger ON delivery_live_inventory")
 	stopped := errors.New("inventory hook stopped the transaction")
-	ledger := h.Server.SiteService()
+	ledger := h.Server.Sites
 	ledger.OnBeforeRecordInventoryTx = func(_ context.Context, _ *sql.Tx, entry site.LiveInventoryEntry) error {
 		if entry.TargetKey == "node-49" {
 			return stopped

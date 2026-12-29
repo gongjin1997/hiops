@@ -61,7 +61,7 @@ func TestSitePlanBatchInputPostgres(t *testing.T) {
 func TestSitePlanBatchScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	svc := *h.Server.SiteService()
+	svc := *h.Server.Sites
 	var callbacks int
 	svc.OnSitePlanSaved = func(_ context.Context, env, product, _ string, bindings []site.ServiceBinding, _ string) {
 		callbacks++
@@ -96,7 +96,7 @@ func TestSitePlanBatchScopePostgres(t *testing.T) {
 
 func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), *h.Server.SiteService()
+	ctx, svc := t.Context(), *h.Server.Sites
 	svc.OnSitePlanSaved = nil
 	seed := sitePlanInput("app")
 	initial, err := svc.SaveSitePlan(ctx, h.EnvID, seed, "actor", "operator", "user")
@@ -169,7 +169,7 @@ func TestSitePlanBatchStatementsPostgres(t *testing.T) {
 
 func TestSitePlanBatchShortPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), *h.Server.SiteService()
+	ctx, svc := t.Context(), *h.Server.Sites
 	calls := 0
 	svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
 	for _, check := range []struct{ name, event, table, condition string }{
@@ -224,7 +224,7 @@ func waitForPlanWriter(t *testing.T, tx *sql.Tx) {
 
 func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), *h.Server.SiteService()
+	ctx, svc := t.Context(), *h.Server.Sites
 	svc.OnSitePlanSaved = nil
 	req := sitePlanInput("waiting")
 	if _, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user"); err != nil {

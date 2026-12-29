@@ -73,7 +73,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	fake := newFakeK8sServer("test-only")
 	defer fake.close()
 	h := newRolloutHarness(t, fake.srv.URL)
-	svc := h.Server.ExecutionService()
+	svc := h.Server.Execution
 	executor, ok := svc.Registry.Get("containerDeploy")
 	if !ok {
 		t.Fatal("missing containerDeploy")
@@ -122,7 +122,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	}
 	project := func() workflow.Project {
 		t.Helper()
-		p, err := h.Server.WorkflowService().GetProject(ctx, h.EnvID, "proj")
+		p, err := h.Server.Workflows.GetProject(ctx, h.EnvID, "proj")
 		if err != nil || len(p.PlanItems) != 1 {
 			t.Fatalf("read project: %v", err)
 		}
@@ -173,7 +173,7 @@ func TestB24P520RolloutDeadlinePostgres(t *testing.T) {
 	// apply v1 and remove the new object. Reads must not invoke the executor.
 	syncProject := func() workflow.Project {
 		t.Helper()
-		if _, err := h.Server.WorkflowService().SyncActiveProjects(ctx, h.EnvID); err != nil {
+		if _, err := h.Server.Workflows.SyncActiveProjects(ctx, h.EnvID); err != nil {
 			t.Fatal(err)
 		}
 		return project()
@@ -256,7 +256,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			fake := newFakeK8sServer("test-only")
 			defer fake.close()
 			h := newRolloutHarness(t, fake.srv.URL)
-			svc := h.Server.ExecutionService()
+			svc := h.Server.Execution
 			cfg, _, _ := strings.Cut(manifestV1, "---")
 			patches := func() int { fake.mu.Lock(); defer fake.mu.Unlock(); return fake.patchHits }
 			managed := kind == execution.KindDeliveryPlan
@@ -311,7 +311,7 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 				t.Fatalf("pending run=%s target=%s ref=%q pollable=%t", waiting.Status, tgt.Status, tgt.ExternalRef, k8s.HasPendingRollout(waiting))
 			}
 			if managed {
-				if err := h.Server.WorkflowService().SyncExecution(ctx, h.EnvID, project); err != nil {
+				if err := h.Server.Workflows.SyncExecution(ctx, h.EnvID, project); err != nil {
 					t.Fatal(err)
 				}
 				var status string
@@ -321,10 +321,10 @@ func TestContainerSnapshotRetryWithoutReapplyPostgres(t *testing.T) {
 			}
 			// Drop all in-memory state before polling. A receipt with a different
 			// owner or a different frozen revision must not update the snapshot.
-			executor := &k8s.ContainerDeployExecutor{DB: h.DB, SiteService: h.Server.SiteService()}
+			executor := &k8s.ContainerDeployExecutor{DB: h.DB, SiteService: h.Server.Sites}
 			reg := execution.NewRegistry()
 			reg.MustRegister(executor)
-			wf := h.Server.WorkflowService()
+			wf := h.Server.Workflows
 			svc = execution.NewService(execution.Options{DB: h.DB, Registry: reg, OnTargetsTerminal: wf.ApplyTargetResultsTx, OnRunTerminal: wf.ApplyRunTerminalTx})
 			for _, field := range []string{"environment", "run", "service", "reference", "revision"} {
 				q := execution.QueryRequest{EnvID: h.EnvID, RunID: run.ID, StepInput: input, ExternalRef: tgt.ExternalRef, TargetKind: tgt.TargetKind, TargetKey: tgt.TargetKey, Receipt: tgt.Receipt}

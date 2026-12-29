@@ -9,7 +9,7 @@ import (
 
 func TestInventoryDecisionAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.SiteService(), t.Context()
+	svc, ctx := h.Server.Sites, t.Context()
 	for _, part := range []struct {
 		name, event, table, condition string
 	}{

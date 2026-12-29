@@ -240,7 +240,7 @@ func TestD27ExecutionInputsPostgres(t *testing.T) {
 		} else {
 			h.API("POST", base+"/run-groups/"+group.ID+"/execute", stepMap{"parameters": params}, 202, &stack)
 		}
-		run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
+		run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
 		if err != nil || len(run.Steps) != 4 || stack.Parameters["feature"] != "false" {
 			t.Fatalf("bad execution step count=%d err=%v", len(run.Steps), err)
 		}
@@ -423,7 +423,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 		t.Helper()
 		var stack deployapi.StackRecord
 		h.API("POST", url, body, 202, &stack)
-		run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
+		run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
 		if err != nil || len(run.Steps) != len(keys) {
 			t.Fatalf("execution steps=%d err=%v", len(run.Steps), err)
 		}
@@ -450,11 +450,7 @@ func TestD27DefaultStepKeysPostgres(t *testing.T) {
 // With a directory the content is stored on disk, as large uploads are.
 func seedRepositoryFile(t *testing.T, h *sampleproduct.ClusterHarness, id string, body []byte, dir string) string {
 	t.Helper()
-	digest, err := testkit.SeedRepositoryFile(t.Context(), h.EnvDB(), h.EnvID, id, id+".txt", body, dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return digest
+	return testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: id, Env: h.EnvID, Filename: id + ".txt", Content: body, Dir: dir})
 }
 
 func candidatePage(t *testing.T, h *sampleproduct.ClusterHarness, path string) deployapi.SoftwareFileCandidates {
@@ -506,13 +502,11 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	seedRepositoryFile(t, h, "package", append([]byte("PK\x03\x04\x00"), body...), dir)
 	seedRepositoryFile(t, h, "latin", []byte{0xff}, "")
 	seedRepositoryFile(t, h, "bad id", body, "")
-	seedRepositoryFile(t, h, "empty", nil, dir)
 	writeFixture(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
  SELECT x.id,coalesce(x.env,a.environment_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END
  FROM software_artifacts a, (VALUES ('other-env','other',null,null,0,'inline',''),
   ('kitting',null,'kitting',null,0,'inline',''),
   ('bad-name',null,null,'/private-marker/hidden',0,'inline',''),
-  ('remote',null,null,null,0,'object_store','private-marker/x'),
   ('gone',null,null,null,0,'local',$1||'/gone'),
   ('cut-short',null,null,null,1,'local',$1||'/'||$2)) x(id,env,type,file,more,kind,location) WHERE a.id='repo-1'`, dir, sum)
 	first := candidatePage(t, h, path+"?limit=1")
@@ -1016,7 +1010,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 			}
 
 			// Verify execution step input received exact expanded params (no raw "${...}").
-			run, err := h.Server.ExecutionService().GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
+			run, err := h.Server.Execution.GetRun(t.Context(), h.EnvID, stack.ExecutionRunID)
 			if err != nil || len(run.Steps) != 1 {
 				t.Fatalf("get run failed: err=%v steps=%d", err, len(run.Steps))
 			}
@@ -1040,7 +1034,7 @@ printf 'MARKER=%%s\nTAG=%%s\nENABLED=%%s\nLIT=%%s\nHOSTS=%%s\nHOST=%%s\n' "$SP60
 			deadline := time.Now().Add(20 * time.Second)
 			var final deployapi.StackRecord
 			for {
-				_, _ = h.Server.ExecutionService().AdvanceRun(t.Context(), stack.ExecutionRunID)
+				_, _ = h.Server.Execution.AdvanceRun(t.Context(), stack.ExecutionRunID)
 				h.API("GET", base+"/stacks/"+stack.ID, nil, 200, &final)
 				if final.Status == "succeeded" || final.Status == "failed" || final.Status == "cancelled" {
 					break

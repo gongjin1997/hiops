@@ -43,7 +43,7 @@ func TestPlanContainerInputSnapshotPostgres(t *testing.T) {
 	ctx, stop := context.WithTimeout(t.Context(), 35*time.Second)
 	defer stop()
 	generate := func() (workflow.DeliveryPlan, error) {
-		return h.Server.WorkflowService().GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+		return h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
 	}
 	before, err := generate()
 	if err != nil || len(before.Items) != 3 {
@@ -101,7 +101,7 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
  VALUES('override',$1,'container-product','service','svc-2','TITLE','service-default')`, h.EnvID)
 	generate := func() workflow.DeliveryPlan {
 		t.Helper()
-		plan, err := h.Server.WorkflowService().GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+		plan, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
 		if err != nil || len(plan.Items) != 2 {
 			t.Fatalf("plan inputs: %v", err)
 		}
@@ -117,11 +117,11 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 		t.Error("substituting the same version defaults changed the rendered plan")
 	}
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='sealed:unreadable',sensitive=true WHERE id='title'`)
-	_, err := h.Server.WorkflowService().GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+	_, err := h.Server.Workflows.GeneratePlan(t.Context(), h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
 	if err == nil || strings.Contains(err.Error(), "sealed:") {
 		t.Error("an unreadable site parameter should reject planning before replacing the previous plan")
 	}
-	frozen, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, p.ID)
+	frozen, err := h.Server.Workflows.GetPlan(t.Context(), h.EnvID, p.ID)
 	if err != nil || frozen.PlanDigest != after.PlanDigest || len(frozen.Items) != 2 || frozen.Items[0].ID != after.Items[0].ID {
 		t.Error("failed planning replaced the previous rows")
 	}
@@ -129,11 +129,11 @@ func TestPlanContainerParamDefaultsPostgres(t *testing.T) {
 	// frozen snapshot renders exactly the defaults shown during planning.
 	planExec(t, h.DB, `UPDATE delivery_site_param_values SET value_text='  ',sensitive=false WHERE id='title'`)
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
-	queued, err := h.Server.WorkflowService().StartExecution(t.Context(), h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
+	queued, err := h.Server.Workflows.StartExecution(t.Context(), h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
 	if err != nil || queued.ParamSnapshotID == "" || queued.Status != workflow.StatusRunning {
 		t.Fatalf("could not reproduce the planned rendering at admission: %v", err)
 	}
-	snap, err := workflow.LoadParamSnapshotByID(t.Context(), h.DB, h.Server.WorkflowService().CredentialKey, queued.ParamSnapshotID)
+	snap, err := workflow.LoadParamSnapshotByID(t.Context(), h.DB, h.Server.Workflows.CredentialKey, queued.ParamSnapshotID)
 	if err != nil || site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-1")["TITLE"] != "initial" ||
 		site.ParamsForService(snap.Plain, p.TargetVersionID, "svc-2")["TITLE"] != "service-default" {
 		t.Fatal("execution lost the approved container parameters")

@@ -42,7 +42,7 @@ func lookup(ctx context.Context, tx *sql.Tx, env, id string) (binding, error) {
  FROM ops_job_targets t JOIN ops_jobs j ON j.id=t.job
  JOIN exec_targets k ON k.id=t.id
  JOIN exec_steps s ON s.id=k.step_id AND s.run_id=k.run_id JOIN exec_runs r ON r.id=s.run_id
- WHERE t.id=$1 AND r.environment_id=$2 AND j.app_id=r.environment_id AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
+ WHERE t.id=$1 AND r.environment_id=$2 AND r.kind='ops_job' AND s.executor_type=$3 AND s.step_key='file-collect'
  AND k.target_kind='host' AND k.target_key=t.node_name AND r.id=j.run_id AND j.requester=r.actor
  AND j.fingerprint=$4 AND j.kind='pushfile'
  AND j.parameters->'collection'=s.input_json->'collection'

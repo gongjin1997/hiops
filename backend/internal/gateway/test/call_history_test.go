@@ -28,11 +28,11 @@ func TestCallHistoryPostgres(t *testing.T) {
 		t.Skip("requires isolated Postgres")
 	}
 	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	session := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestCallHistoryPostgres(t *testing.T) {
 			t.Fatalf("GET %s status %d want %d", path, w.Code, status)
 		}
 	}
-	env, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	env, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,13 +145,13 @@ func TestGatewayInvokeOutcomeMatchesMonitorPostgres(t *testing.T) {
 	defer upstream.Close()
 	db := testkit.FreshDB(t, dsn)
 	srv, err := app.New(t.Context(), db, app.Options{
-		EnvironmentDSN: dsn,
-		AdminPassword:  rand.Text() + "-Aa2",
+		DSN:           dsn,
+		AdminPassword: rand.Text() + "-Aa2",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	session := rand.Text()
 	csrf := rand.Text()
 	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,csrf_token,user_id,expires_at) VALUES($1,$2,'initial-admin',now()+interval '1 hour')`,
@@ -303,19 +303,19 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { audit.SetActiveAuditSigner(nil) })
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: rand.Text() + "-Aa2", AuditSigner: signer})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2", AuditSigner: signer})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := db.Exec(q, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO env_environments(id,name) VALUES('other','其他环境');
- INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password) VALUES
+	testkit.AddEnvironment(t, db, "other")
+	exec(`INSERT INTO iam_users(id,username,name,password_hash,is_admin,account_status,must_change_password) VALUES
   ('reader-a','reader-a','审计读甲','unused',false,'active',false),
   ('reader-b','reader-b','审计读乙','unused',false,'active',false)`)
 	grant := func(env, user string, level perm.Level) {
@@ -348,11 +348,11 @@ func TestCallHistoryValidationRevocationRedactionAndAuditPostgres(t *testing.T) 
  VALUES ('pat-a','reader-a-pat','user','reader-a','hiops_pat_',$1,now()+interval '1 hour','initial-admin')`,
 		store.TokenDigest(patA))
 
-	mainDB, err := srv.OpenEnvironmentDB(t.Context(), "main")
+	mainDB, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	otherDB, err := srv.OpenEnvironmentDB(t.Context(), "other")
+	otherDB, err := srv.Envs.Open(t.Context(), "other")
 	if err != nil {
 		t.Fatal(err)
 	}

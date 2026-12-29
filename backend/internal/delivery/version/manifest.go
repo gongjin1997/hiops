@@ -164,7 +164,6 @@ var BuiltinPlanningParams = map[string]bool{
 	"targetHosts": true,
 	"hosts":       true,
 	"env":         true,
-	"appId":       true,
 }
 
 // ParseAndValidateManifestV2 parses raw Manifest v2 JSON, rejects original vendor

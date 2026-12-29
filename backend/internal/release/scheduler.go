@@ -13,7 +13,7 @@ const KindReleaseSweep = "release.sweep"
 
 // ScheduledTasksDeps injects control-plane DB and release sweep callback.
 type ScheduledTasksDeps struct {
-	ControlDB           *sql.DB
+	DB                  *sql.DB
 	SweepReleaseProject func(ctx context.Context, project string) error
 }
 
@@ -67,10 +67,10 @@ ORDER BY r.environment_id LIMIT 100`)
 			if err := deps.SweepReleaseProject(ctx, task.Env); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, deps.ControlDB); err != nil {
+			if err := task.CompleteDB(ctx, deps.DB); err != nil {
 				return err
 			}
-			scheduler.PruneOlderDonePolls(ctx, deps.ControlDB, task)
+			scheduler.PruneOlderDonePolls(ctx, deps.DB, task)
 			return nil
 		},
 	})

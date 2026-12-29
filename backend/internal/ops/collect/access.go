@@ -86,19 +86,6 @@ func available(env, node, credential string) string {
 	return c.user
 }
 
-// The scoped transaction sees environment data first and control tables
-// second. Refuse a missing or mismatched namespace, even for the default app.
-func Scoped(ctx context.Context, tx *sql.Tx, env string, fn func() error) error {
-	var ns, base string
-	if err := tx.QueryRowContext(ctx, `SELECT namespace,current_schema() FROM env_storages WHERE environment_id=$1`, env).Scan(&ns, &base); err != nil {
-		return err
-	}
-	if env == "" || ns != store.EnvSchemaPrefix+store.TokenDigest(base + "\x00" + env)[:32] {
-		return ErrDenied
-	}
-	return store.WithEnvironmentScope(ctx, tx, ns, fn)
-}
-
 type Plan struct {
 	Collection    *agentproto.CollectionOptions `json:"collection"`
 	DirectoryHash string                        `json:"directoryHash,omitempty"`

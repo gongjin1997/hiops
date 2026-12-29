@@ -10,6 +10,7 @@ import (
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
+	"hiops/internal/schema"
 	"hiops/internal/store"
 )
 
@@ -67,19 +68,7 @@ func AdminInitAccount(ctx context.Context, db *sql.DB, username, displayName str
 		return AdminInitResult{}, fmt.Errorf("用户名 %q 已存在", username)
 	}
 
-	const adminID = "initial-admin"
-	if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_users(id, username, name, password_hash, is_admin, account_status, must_change_password, password_updated_at)
-VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, displayName, hash); err != nil {
-		return AdminInitResult{}, err
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id, name) VALUES($1, '默认环境') ON CONFLICT(id) DO NOTHING`, store.InstalledEnvironment); err != nil {
-		return AdminInitResult{}, err
-	}
-	if err := SetUserEnvLevelTx(ctx, tx, store.InstalledEnvironment, adminID, perm.LevelManage); err != nil {
-		return AdminInitResult{}, fmt.Errorf("授予环境管理级别失败：%w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id, user_id, password_hash) VALUES($1, $2, $3)`, store.UID(), adminID, hash); err != nil {
+	if err := CreateFirstAdminTx(ctx, tx, username, displayName, hash, true); err != nil {
 		return AdminInitResult{}, err
 	}
 	if err := auditpkg.RecordPlatform(ctx, tx, auditpkg.Event{
@@ -88,7 +77,7 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 		ActorName:    "hiops admin init",
 		Action:       "admin.init",
 		ResourceType: "user",
-		ResourceID:   adminID,
+		ResourceID:   FirstAdminID,
 		Outcome:      "success",
 		Detail:       map[string]any{"username": username, "mustChangePassword": true},
 	}); err != nil {
@@ -104,7 +93,32 @@ VALUES($1, $2, $3, $4, true, 'active', true, now())`, adminID, username, display
 	if err := tx.Commit(); err != nil {
 		return AdminInitResult{}, err
 	}
-	return AdminInitResult{UserID: adminID, Username: username, Password: rawPass}, nil
+	return AdminInitResult{UserID: FirstAdminID, Username: username, Password: rawPass}, nil
+}
+
+// FirstAdminID is the account that comes with a new installation.
+const FirstAdminID = "initial-admin"
+
+// CreateFirstAdminTx adds the first platform administrator and the installed
+// environment, which that account manages.
+func CreateFirstAdminTx(ctx context.Context, tx *sql.Tx, username, name, passwordHash string, mustChange bool) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_users(id,username,name,password_hash,is_admin,must_change_password,password_updated_at)
+VALUES($1,$2,$3,$4,true,$5,now())`, FirstAdminID, username, name, passwordHash, mustChange); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO iam_password_history(id,user_id,password_hash) VALUES($1,$2,$3)`, store.UID(), FirstAdminID, passwordHash); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES($1,'默认环境')`, store.InstalledEnvironment); err != nil {
+		return err
+	}
+	if err := schema.CreateEnvironment(ctx, tx, store.InstalledEnvironment); err != nil {
+		return err
+	}
+	if err := SetUserEnvLevelTx(ctx, tx, store.InstalledEnvironment, FirstAdminID, perm.LevelManage); err != nil {
+		return fmt.Errorf("授予环境管理级别失败：%w", err)
+	}
+	return nil
 }
 
 // AdminResetPasswordResult describes a CLI-initiated account password reset.

@@ -259,14 +259,14 @@ func TestOpsPostContractsAndAdmissionPostgres(t *testing.T) {
 
 	const adminPass = "OpsPost-Admin!2026"
 	srv, err := app.New(ctx, db, app.Options{
-		AdminPassword:  adminPass,
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("6b", 32)},
+		AdminPassword: adminPass,
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("6b", 32)},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Close()
+	defer srv.Envs.Close()
 
 	h := srv.Handler(nil)
 	admin := loginOpsUser(t, h, "admin", adminPass)

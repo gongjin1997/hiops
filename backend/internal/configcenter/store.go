@@ -11,10 +11,6 @@ import (
 	"hiops/internal/store"
 )
 
-type Options struct {
-	WorkKey string
-}
-
 // FileSecretOwner 把配置文件的密文绑在这份文件上。
 func FileSecretOwner(fileID string) string { return "config/" + fileID }
 

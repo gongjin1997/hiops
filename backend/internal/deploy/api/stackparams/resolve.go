@@ -87,14 +87,7 @@ func (b Binding) read(ctx context.Context, tx *sql.Tx, keys []string, lock bool)
 			return s, err
 		}
 	}
-	var bound bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, b.Env).Scan(&bound)
-	if err != nil {
-		return s, err
-	}
-	if !bound {
-		return s, sql.ErrNoRows
-	}
+	var err error
 	if len(b.Request.ConfigLabelIDs) > 0 {
 		if err = b.allow(ctx, tx, perm.PermConfigItemRead); err != nil {
 			return s, err

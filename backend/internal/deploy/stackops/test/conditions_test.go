@@ -76,8 +76,8 @@ func addStackMemberSteps(t *testing.T, f *fixture) {
  FROM exec_targets CROSS JOIN generate_series(2,8)i WHERE step_id='step';
  INSERT INTO exec_attempts(id,target_id,step_id,run_id,attempt_no,external_ref,status,idempotency_key)
  SELECT id,id,step_id,run_id,1,external_ref,status,id FROM exec_targets WHERE step_id LIKE 'extra-%';
- INSERT INTO ops_jobs(id,name,app_id,run_id,status,kind,requester,deadline,parameters,fingerprint)
- SELECT t.id,'bound','main',t.run_id,'success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
+ INSERT INTO ops_jobs(id,name,run_id,status,kind,requester,deadline,parameters,fingerprint)
+ SELECT t.id,'bound',t.run_id,'success','runscript','execution-kernel',now(),jsonb_build_object('scriptDigest',sha256),
  encode(sha256(convert_to('kernel:run:'||t.step_id||':'||t.target_key||':'||t.id,'UTF8')),'hex')
  FROM exec_targets t CROSS JOIN ops_scripts WHERE t.step_id LIKE 'extra-%';
  INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status,receipt)
@@ -379,8 +379,8 @@ func TestBoundStackScriptRejectionsPostgres(t *testing.T) {
 
 func TestBoundStackBatchScriptChecksPostgres(t *testing.T) {
 	f := setup(t)
-	seed(t, f.db, `INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,execute_user,param_rules)
- SELECT 'other',appid,'other',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo'`)
+	seed(t, f.db, `INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,execute_user,param_rules)
+ SELECT 'other','other',type,content,sha256,script_status,execute_user,param_rules FROM ops_scripts WHERE id='script-demo'`)
 	f.expect(t, "PUT", cfgURL, `{"statusChecks":[
  {"name":"A","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"a"}}},
  {"name":"B","checkType":"script","config":{"scriptId":"script-demo","scriptArgs":{"zone":"b"}}},

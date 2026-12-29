@@ -411,7 +411,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	}
 	plan := stackPlan{group: &group, templates: templates, members: group.Members}
 	if runsOnHostsOrAPI(templates) {
-		if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, scope.env, in.ConfirmEnvironment); err != nil {
+		if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
 			httpx.RespondReleaseError(w, err)
 			return
 		}

@@ -222,7 +222,7 @@ func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project string, mini
 	}
 	if isAdmin {
 		var envExists bool
-		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1)`, project).Scan(&envExists); err != nil {
+		if err := tx.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM env_environments WHERE id=$1 AND deleted_at IS NULL FOR SHARE)`, project).Scan(&envExists); err != nil {
 			return err
 		}
 		if !envExists {
@@ -230,7 +230,7 @@ func LockProjectSession(r *http.Request, tx *sql.Tx, actor, project string, mini
 		}
 		return nil
 	}
-	lv, hasMember, err := UserEnvLevel(r.Context(), tx, project, actor)
+	lv, hasMember, err := memberEnvLevel(r.Context(), tx, `SELECT m.level FROM iam_memberships m JOIN env_environments e ON e.id=m.environment_id AND e.deleted_at IS NULL WHERE m.environment_id=$1 AND m.user_id=$2 FOR SHARE OF m,e`, project, actor)
 	if err != nil {
 		return err
 	}

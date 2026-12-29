@@ -33,8 +33,8 @@ func TestExecutionRecordsUseStableHostIdentityPostgres(t *testing.T) {
  FROM unnest(ARRAY['old','new','alone']) k;
  INSERT INTO release_tasks(id,release_id,node_id,node_name,status)
  SELECT 'rt-'||k,'release-'||k,'node-'||k,'web','succeeded' FROM unnest(ARRAY['old','new','alone']) k`)
-	seed(`INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,deadline,run_id)
- SELECT job,job,'main','runscript','success','{}','initial-admin',job,now(),CASE WHEN job='transport' THEN 'child' END
+	seed(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,deadline,run_id)
+ SELECT job,job,'runscript','success','{}','initial-admin',job,now(),CASE WHEN job='transport' THEN 'child' END
  FROM unnest(ARRAY['job-old','job-new','ambiguous','transport','job-alone','release-old']) job;
 INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status)
 SELECT 'target-'||id,id,

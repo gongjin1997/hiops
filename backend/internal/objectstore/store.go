@@ -1,79 +1,57 @@
-// Package objectstore implements path-style S3 (SigV2 / SigV4) and native object storage.
+// Package objectstore talks to S3-compatible object storage with path-style
+// addresses, signed with Signature Version 4.
 package objectstore
 
 import (
+	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha1"
-	"database/sql"
-	"encoding/base64"
+	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
 	"hiops/internal/outbound"
 )
 
-// ObjectStore uses either the released S3-compatible object storage protocol (SigV2 or AWS SigV4 for
-// MinIO and modern S3-compatible stores) or the explicitly selected
-// environment-local library.
-type ObjectStore struct {
-	Endpoint, DefaultBucket, AccessKey, SecretKey string
-	Region, SignatureVersion                      string
-	native                                        *nativeStore
-	tx                                            *sql.Tx
-	resolve                                       func(context.Context, *sql.Tx) (ObjectStore, bool)
+var (
+	ErrConfiguration        = errors.New("对象存储配置缺失或无效")
+	ErrNotFound             = errors.New("对象不存在")
+	ErrExists               = errors.New("同名对象已存在")
+	ErrTooLarge             = errors.New("对象大小超过上限")
+	ErrConditionUnsupported = errors.New("对象存储服务不支持此写入条件")
+)
+
+// Purpose is what the outbound policy knows these connections by.
+var Purpose = outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}
+
+// Store is one bucket of an object storage service and the account that uses
+// it. Region is us-east-1 when it is empty.
+type Store struct{ Endpoint, Bucket, Region, AccessKey, SecretKey string }
+
+var validRegion = regexp.MustCompile(`^[A-Za-z0-9-]{0,64}$`)
+
+// Problem reports the first field of the address that cannot be used.
+func (s Store) Problem() (field, message string) {
+	u, err := url.Parse(s.Endpoint)
+	switch {
+	case err != nil || u.Hostname() == "" || u.User != nil || u.Scheme != "https" && u.Scheme != "http" || u.RawQuery != "" || u.Fragment != "":
+		return "endpoint", "请填写 http 或 https 开头的端点地址"
+	case s.Bucket == "" || len(s.Bucket) > 128 || strings.ContainsAny(s.Bucket, "/\\\r\n\x00 ") || s.Bucket == "." || s.Bucket == "..":
+		return "bucket", "请填写有效的桶名"
+	case !validRegion.MatchString(s.Region):
+		return "region", "区域只能有字母、数字和短横线，最多 64 个字"
+	}
+	return "", ""
 }
 
-// WithResolver attaches a live lookup function (e.g. reading env_integrations from DB)
-// so that configured remote object storage takes effect immediately without restart,
-// falling back to o (such as native DB storage) when no external connection is active.
-func (o ObjectStore) WithResolver(fn func(context.Context, *sql.Tx) (ObjectStore, bool)) ObjectStore {
-	o.resolve = fn
-	return o
-}
-
-// Resolve returns the live external ObjectStore from the resolver if one is active,
-// otherwise returning o unchanged.
-func (o ObjectStore) Resolve(ctx context.Context) ObjectStore {
-	if o.resolve != nil {
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		if live, ok := o.resolve(ctx, o.tx); ok && live.Configured() {
-			return live
-		}
-	}
-	return o
-}
-
-// Probe performs a live signed S3 connectivity check against the configured bucket.
-func (o ObjectStore) Probe(ctx context.Context) error {
-	o = o.Resolve(ctx)
-	if o.IsNative() {
-		return o.nativeProbe(ctx)
-	}
-	if _, err := o.remoteEndpoint(); err != nil {
-		return err
-	}
-	bucket := strings.TrimSpace(o.DefaultBucket)
-	if bucket == "" {
-		resp, err := o.do(ctx, http.MethodGet, "/", nil, nil, 0, false)
-		if err != nil {
-			return err
-		}
-		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return errors.New("对象存储连接测试失败（HTTP " + http.StatusText(resp.StatusCode) + "）")
-		}
-		return nil
-	}
-	q := url.Values{"list-type": {"2"}, "max-keys": {"1"}}
-	resp, err := o.sendRequest(ctx, http.MethodGet, bucket, "", q)
+// Probe checks the address, the account and the bucket with one signed request.
+func (s Store) Probe(ctx context.Context) error {
+	resp, err := s.do(ctx, http.MethodGet, "", url.Values{"list-type": {"2"}, "max-keys": {"1"}}, nil, 0)
 	if err != nil {
 		return err
 	}
@@ -85,182 +63,122 @@ func (o ObjectStore) Probe(ctx context.Context) error {
 	return nil
 }
 
-func (o ObjectStore) Configured() bool {
-	if o.IsNative() {
-		return o.native.db != nil && validNativeApp(o.native.app)
+// Open reads one object as a stream.
+func (s Store) Open(ctx context.Context, key string) (io.ReadCloser, int64, error) {
+	resp, err := s.object(ctx, http.MethodGet, key, nil, 0)
+	if err != nil {
+		return nil, 0, err
 	}
-	_, err := o.remoteEndpoint()
-	return err == nil
+	if resp.StatusCode == http.StatusOK {
+		return resp.Body, resp.ContentLength, nil
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, 0, ErrNotFound
+	}
+	return nil, 0, errors.New("对象下载失败")
 }
 
-// ValidateOptional checks that either all remote object store fields are empty
-// or a complete, valid endpoint, bucket, and credential pair are supplied.
-func (o ObjectStore) ValidateOptional(name string) error {
-	if o.IsNative() {
+// Read returns one object of at most limit bytes.
+func (s Store) Read(ctx context.Context, key string, limit int64) ([]byte, error) {
+	body, size, err := s.Open(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	if size > limit {
+		return nil, ErrTooLarge
+	}
+	value, err := io.ReadAll(io.LimitReader(body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(value)) > limit {
+		return nil, ErrTooLarge
+	}
+	return value, nil
+}
+
+// Create writes an object only when the name is still free. An existing
+// object is never replaced and is reported as ErrExists.
+func (s Store) Create(ctx context.Context, key string, body io.Reader, size int64) error {
+	resp, err := s.object(ctx, http.MethodPut, key, body, size)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
 		return nil
+	case resp.StatusCode == http.StatusPreconditionFailed || resp.StatusCode == http.StatusConflict:
+		return ErrExists
+	case conditionUnsupported(resp):
+		return ErrConditionUnsupported
 	}
-	if o.Endpoint == "" && o.DefaultBucket == "" && o.AccessKey == "" && o.SecretKey == "" {
-		if _, err := o.effectiveSignatureVersion(); err != nil {
-			return errors.New(name + " " + err.Error())
-		}
-		if !validS3Region(strings.TrimSpace(o.Region)) {
-			return errors.New(name + " 对象存储区域配置无效")
-		}
-		return nil
+	return errors.New("对象存储未确认写入")
+}
+
+func conditionUnsupported(resp *http.Response) bool {
+	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotImplemented {
+		return false
 	}
-	if _, err := o.remoteEndpoint(); err != nil {
-		return errors.New(name + " 对象存储配置不完整或地址无效")
+	var reply struct{ Code string }
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 8192))
+	if err != nil {
+		return false
 	}
-	if o.DefaultBucket == "" || strings.ContainsAny(o.DefaultBucket, "/\\") || o.DefaultBucket == "." || o.DefaultBucket == ".." {
-		return errors.New(name + " 对象存储默认桶配置无效")
+	if xml.Unmarshal(body, &reply) != nil && json.Unmarshal(body, &reply) != nil {
+		return resp.StatusCode == http.StatusNotImplemented && len(bytes.TrimSpace(body)) == 0
 	}
-	if _, err := o.effectiveSignatureVersion(); err != nil {
-		return errors.New(name + " " + err.Error())
+	return reply.Code == "NotImplemented" || reply.Code == "UnsupportedHeader" || reply.Code == "NotSupported"
+}
+
+// Delete removes one object. A missing object counts as removed.
+func (s Store) Delete(ctx context.Context, key string) error {
+	resp, err := s.object(ctx, http.MethodDelete, key, nil, 0)
+	if err != nil {
+		return err
 	}
-	if !validS3Region(strings.TrimSpace(o.Region)) {
-		return errors.New(name + " 对象存储区域配置无效")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound && (resp.StatusCode < 200 || resp.StatusCode >= 300) {
+		return errors.New("对象删除失败")
 	}
 	return nil
 }
 
-func (o ObjectStore) remoteEndpoint() (*url.URL, error) {
-	u, err := url.Parse(o.Endpoint)
-	if err != nil || u.Host == "" || u.User != nil || (u.Scheme != "https" && u.Scheme != "http") || u.RawQuery != "" || u.Fragment != "" || o.AccessKey == "" || o.SecretKey == "" {
-		return nil, ErrStoreConfiguration
-	}
-	return u, nil
-}
-
-var ErrStoreConfiguration = errors.New("对象存储配置缺失或无效")
-
-func (o ObjectStore) send(ctx context.Context, method, bucket, key string) (*http.Response, error) {
-	return o.sendRequest(ctx, method, bucket, key, nil)
-}
-
-func (o ObjectStore) sendRequest(ctx context.Context, method, bucket, key string, query url.Values) (*http.Response, error) {
-	path, err := o.objectPath(bucket, key)
-	if err != nil {
-		return nil, err
-	}
-	if key == "" && len(query) == 0 {
+func (s Store) object(ctx context.Context, method, key string, body io.Reader, size int64) (*http.Response, error) {
+	if key == "" {
 		return nil, errors.New("缺少对象键")
 	}
-	return o.do(ctx, method, path, query, nil, 0, false)
+	return s.do(ctx, method, key, nil, body, size)
 }
 
-// upload writes one object. match and none are the If-Match and If-None-Match conditions.
-func (o ObjectStore) upload(ctx context.Context, bucket, key string, body io.Reader, size int64, onlyNew bool) (*http.Response, error) {
-	path, err := o.objectPath(bucket, key)
+// do signs and sends one request. A body is stored as plain bytes, and only
+// when the name is still free.
+func (s Store) do(ctx context.Context, method, key string, query url.Values, body io.Reader, size int64) (*http.Response, error) {
+	if field, _ := s.Problem(); field != "" || s.AccessKey == "" || s.SecretKey == "" {
+		return nil, ErrConfiguration
+	}
+	u, err := url.Parse(s.Endpoint)
 	if err != nil {
 		return nil, err
 	}
-	if key == "" {
-		return nil, ErrStoreConfiguration
-	}
-	return o.do(ctx, http.MethodPut, path, nil, body, size, onlyNew)
-}
-
-func (o ObjectStore) objectPath(bucket, key string) (string, error) {
-	if bucket == "" {
-		bucket = o.DefaultBucket
-	}
-	if bucket == "" || strings.ContainsAny(bucket, "/\\") || bucket == "." || bucket == ".." {
-		return "", ErrStoreConfiguration
-	}
-	return "/" + bucket + "/" + key, nil
-}
-
-// do signs and sends one request. An upload (body set) is always sent as plain bytes.
-func (o ObjectStore) do(ctx context.Context, method, path string, query url.Values, body io.Reader, size int64, onlyNew bool) (*http.Response, error) {
-	u, err := o.remoteEndpoint()
-	if err != nil {
+	if err := outbound.CheckPurposeURL(ctx, nil, Purpose, u.String()); err != nil {
 		return nil, err
 	}
-	purpose := outbound.Purpose{Name: "object-store", PlatformPurpose: "object_store"}
-	if err := outbound.CheckPurposeURL(ctx, nil, purpose, u.String()); err != nil {
-		return nil, err
-	}
-	// Path is object data. Keep slashes, Unicode and literal percent signs intact under URL escaping.
-	resource := (&url.URL{Path: path}).EscapedPath()
-	u.Path = strings.TrimRight(u.Path, "/") + path
+	// The key is data: slashes, Unicode and literal percent signs stay intact.
+	u.Path = strings.TrimRight(u.Path, "/") + "/" + s.Bucket + "/" + key
 	u.RawPath = ""
 	u.RawQuery = query.Encode()
 	req, err := http.NewRequestWithContext(ctx, method, u.String(), body)
 	if err != nil {
 		return nil, err
 	}
-	date := time.Now().UTC().Format(http.TimeFormat)
-	req.Header.Set("Date", date)
-	contentType := ""
 	if body != nil {
-		contentType = "application/octet-stream"
-		req.Header.Set("Content-Type", contentType)
-		if size >= 0 {
-			req.ContentLength = size
-		}
-	}
-	if onlyNew {
+		req.Header.Set("Content-Type", "application/octet-stream")
 		req.Header.Set("If-None-Match", "*")
+		req.ContentLength = size
 	}
-	sigVer, err := o.effectiveSignatureVersion()
-	if err != nil {
-		return nil, err
-	}
-	if sigVer == SignatureV4 {
-		o.SignV4(req, query, time.Now().UTC())
-	} else {
-		mac := hmac.New(sha1.New, []byte(o.SecretKey))
-		// Listing controls such as list-type and continuation-token are absent from
-		// the Signature V2 canonical resource.
-		io.WriteString(mac, method+"\n\n"+contentType+"\n"+date+"\n"+resource)
-		req.Header.Set("Authorization", "AWS "+o.AccessKey+":"+base64.StdEncoding.EncodeToString(mac.Sum(nil)))
-	}
-	client := outbound.NewClient(nil, outbound.Purpose{
-		Name:            "object-store",
-		PlatformPurpose: "object_store",
-	}, 180*time.Second, outbound.WithUseLastResponse())
-	return client.Do(req)
-}
-
-var (
-	ErrObjectTooLarge = errors.New("对象大小超过配置的字节数上限")
-	ErrObjectNotFound = errors.New("对象不存在")
-)
-
-// OpenObject returns a stream and its declared size, or -1 for an unknown length.
-func (o ObjectStore) OpenObject(ctx context.Context, bucket, key string) (io.ReadCloser, int64, error) {
-	o = o.Resolve(ctx)
-	if o.IsNative() {
-		return o.nativeOpen(ctx, bucket, key)
-	}
-	res, err := o.send(ctx, http.MethodGet, bucket, key)
-	if err != nil {
-		return nil, 0, err
-	}
-	if res.StatusCode != http.StatusOK {
-		res.Body.Close()
-		if res.StatusCode == http.StatusNotFound {
-			return nil, 0, ErrObjectNotFound
-		}
-		return nil, 0, errors.New("对象下载失败")
-	}
-	return res.Body, res.ContentLength, nil
-}
-
-// PutStream preserves the known length when forwarding a stored artifact. A
-// rejected or truncated transfer must not produce a successful item receipt.
-func (o ObjectStore) PutStream(ctx context.Context, bucket, key string, body io.Reader, size int64) error {
-	o = o.Resolve(ctx)
-	if o.IsNative() {
-		return o.nativePut(ctx, bucket, key, body, size)
-	}
-	res, err := o.upload(ctx, bucket, key, body, size, false)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return errors.New("目标制品库未确认写入")
-	}
-	return nil
+	s.Sign(req, time.Now())
+	return outbound.NewClient(nil, Purpose, 180*time.Second, outbound.WithUseLastResponse()).Do(req)
 }

@@ -15,7 +15,7 @@ func TestPrecheckParameterSnapshotPostgres(t *testing.T) {
 	h, pv, _ := scopedPrecheckPlan(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 25*time.Second)
 	defer cancel()
-	s := h.Server.SiteService()
+	s := h.Server.Sites
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

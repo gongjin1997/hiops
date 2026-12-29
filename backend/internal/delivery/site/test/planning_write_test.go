@@ -19,7 +19,7 @@ func readSavedValues(t *testing.T, h *sampleproduct.ClusterHarness, product stri
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	return h.Server.SiteService().LoadPlainParamValuesTx(t.Context(), tx, h.EnvID, product)
+	return h.Server.Sites.LoadPlainParamValuesTx(t.Context(), tx, h.EnvID, product)
 }
 
 func sitePlanInput(product string) site.SavePlanRequest {
@@ -42,7 +42,7 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 		{"view", "", ""},
 	} {
 		t.Run(part.name, func(t *testing.T) {
-			svc := *h.Server.SiteService()
+			svc := *h.Server.Sites
 			calls := 0
 			svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
 			req := sitePlanInput(part.name)
@@ -73,7 +73,7 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 
 func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), *h.Server.SiteService()
+	ctx, svc := t.Context(), *h.Server.Sites
 	req := sitePlanInput("app")
 	req.Bindings[0].DynamicGroupID = "servers"
 	saving, injectUpdate := true, true
@@ -118,7 +118,7 @@ func TestSitePlanCommandSnapshotPostgres(t *testing.T) {
 
 func TestSitePlanCertificateWritePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.SiteService()
+	ctx, svc := t.Context(), h.Server.Sites
 	save := func(c site.SiteCertificate) (site.SiteCertificate, error) {
 		return svc.UpsertCertificate(ctx, h.EnvID, c, "actor", "actor", "user")
 	}
@@ -215,7 +215,7 @@ func TestSitePlanVersionSelectionPostgres(t *testing.T) {
 
 func TestSitePlanVersionInputsPostgres(t *testing.T) {
 	h := sitePlanVersions(t)
-	svc := h.Server.SiteService()
+	svc := h.Server.Sites
 	tx, err := h.DB.BeginTx(t.Context(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -296,7 +296,7 @@ func TestSitePlanSensitiveEditPostgres(t *testing.T) {
 
 func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
 	h := sitePlanVersions(t)
-	ctx, svc := t.Context(), h.Server.SiteService()
+	ctx, svc := t.Context(), h.Server.Sites
 	save := func(id, value string) site.SitePlanView {
 		t.Helper()
 		view, err := svc.SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{Product: "app", VersionID: id, Parameters: []site.ParamValueInput{
@@ -343,7 +343,7 @@ func TestSitePlanSensitiveDefinitionPostgres(t *testing.T) {
 
 func TestSitePlanSensitiveStoragePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := *h.Server.SiteService()
+	svc := *h.Server.Sites
 	svc.CredentialKey = ""
 	req := sitePlanInput("missing")
 	req.Parameters = append(req.Parameters, site.ParamValueInput{Key: "LOGIN", Value: "synthetic", Sensitive: true})

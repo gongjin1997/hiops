@@ -8,67 +8,41 @@ import (
 	"errors"
 	"path"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/lib/pq"
 
-	"hiops/internal/deploy/sqlstep"
-	"hiops/internal/environment"
+	"hiops/internal/delivery/library"
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
-	"hiops/internal/objectstore"
 )
 
 const (
-	prefix   = "s3://" + objectstore.NativeBucket + "/"
-	root     = "/" + objectstore.NativeBucket + "/"
-	maxBytes = 4 << 20
+	maxBytes     = 4 << 20
+	maxReference = 512
 )
 
 var (
 	ErrDenied      = errors.New("需要交付成员权限")
-	ErrUnavailable = errors.New("原生 SQL 来源不可用")
+	ErrUnavailable = errors.New("SQL 文件不可用")
 )
 
-// Native is injected by the application which owns the open environment.
-// No storage object, client, endpoint or credentials cross this boundary.
-type Native func(env string, db *sql.DB) bool
-
+// Source reads the files of one environment for one user.
 type Source struct {
 	DB         *sql.DB
 	Env, Actor string
-	Native     Native
 }
 
 func validKey(key string) bool {
-	if len(path.Base(key)) <= len(".sql") || !utf8.ValidString(key) || utf8.RuneCountInString(prefix+key) > 512 || !strings.HasSuffix(strings.ToLower(key), ".sql") ||
-		strings.ContainsAny(key, "\\:?#%@=") || strings.Contains(key, "${") || sqlstep.HasParentPathSegment(key) ||
-		strings.IndexFunc(key, unicode.IsControl) >= 0 || strings.IndexFunc(key, func(r rune) bool { return unicode.Is(unicode.Cf, r) }) >= 0 {
-		return false
-	}
-	for part := range strings.SplitSeq(key, "/") {
-		if part == "" || part == "." || part == ".." || strings.TrimSpace(part) != part {
-			return false
-		}
-	}
-	return true
+	return library.ValidKey(key) && len(path.Base(key)) > len(".sql") && strings.HasSuffix(strings.ToLower(key), ".sql") &&
+		!strings.ContainsAny(key, ":?#%@=") && !strings.Contains(key, "${") && utf8.RuneCountInString(library.Scheme+key) <= maxReference
 }
 
 func Key(file string) (string, bool) {
-	key, ok := strings.CutPrefix(file, prefix)
+	key, ok := strings.CutPrefix(file, library.Scheme)
 	return key, ok && validKey(key)
 }
 
-func (s Source) authorize(ctx context.Context, tx *sql.Tx, write bool) error {
-	if err := s.checkMember(ctx, tx, write); err != nil {
-		return err
-	}
-	return s.available(ctx, tx)
-}
-
-// checkMember is shared by the two SQL file selectors. Each verifies
-// its own storage binding only after this membership and permission gate.
 func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	if s.Env == "" || s.Actor == "" {
 		return ErrDenied
@@ -98,47 +72,29 @@ func (s Source) checkMember(ctx context.Context, tx *sql.Tx, write bool) error {
 	if _, ok := perm.ParseMemberLevel(member); !ok {
 		return ErrDenied
 	}
-	return nil
-}
-
-// A native source must still be bound to this schema, without a platform or
-// environment override. Dispatch checks this in the statement reading the file.
-const nativeBinding = `EXISTS(
- SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema()
- ) AND NOT EXISTS (
- SELECT FROM env_integrations WHERE scope IN ($1,'` + environment.IntegrationScopePlatform + `') AND kind='` + environment.IntegrationKindObjectStore + `' AND enabled
- )`
-
-func (s Source) available(ctx context.Context, tx *sql.Tx) error {
-	if s.Native == nil || !s.Native(s.Env, s.DB) {
-		return ErrUnavailable
-	}
-	var available bool
-	err := tx.QueryRowContext(ctx, "SELECT "+nativeBinding, s.Env).Scan(&available)
-	if err != nil {
+	var bound bool
+	if err := tx.QueryRowContext(ctx, "SELECT "+registered, s.Env).Scan(&bound); err != nil {
 		return err
 	}
-	if !available {
+	if !bound {
 		return ErrUnavailable
 	}
 	return nil
 }
 
-// Check the real byte length and digest inside PostgreSQL. Neither listing
-// nor saving sends the object body to the API process.
-const eligible = `CASE WHEN octet_length(contents) BETWEEN 1 AND $2
+const registered = `EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`
+
+const eligible = `CASE WHEN octet_length(contents) BETWEEN 1 AND $1
  THEN sha256=sha256(contents) AND position(decode('00','hex') in contents)=0 ELSE false END`
 
-// LoadNative reads only the environment's delivery library. An external
-// store configured after selection must never substitute a different script.
-func (s Source) LoadNative(ctx context.Context, ref string) (string, error) {
+// Load checks the contents in the selected environment again before dispatch.
+func (s Source) Load(ctx context.Context, ref string) (string, error) {
 	key, ok := Key(ref)
-	if !ok || s.DB == nil || s.Env == "" || s.Native == nil || !s.Native(s.Env, s.DB) {
+	if !ok || s.DB == nil || s.Env == "" {
 		return "", ErrUnavailable
 	}
 	var data []byte
-	err := s.DB.QueryRowContext(ctx, `SELECT contents FROM software_transfer_files
- WHERE appid=$1 AND pathname=$3 AND `+nativeBinding+` AND `+eligible, s.Env, maxBytes, root+key).Scan(&data)
+	err := s.DB.QueryRowContext(ctx, `SELECT contents FROM delivery_files WHERE key=$2 AND `+eligible+` AND EXISTS(SELECT 1 FROM env_storages WHERE environment_id=$3 AND namespace=current_schema())`, maxBytes, key, s.Env).Scan(&data)
 	if err != nil || !utf8.Valid(data) {
 		return "", ErrUnavailable
 	}
@@ -151,17 +107,15 @@ func (s Source) CheckWrites(ctx context.Context, tx *sql.Tx, keys []string) (int
 	if len(keys) == 0 {
 		return 0, nil
 	}
-	if err := s.authorize(ctx, tx, true); err != nil {
+	if err := s.checkMember(ctx, tx, true); err != nil {
 		return 0, err
 	}
-	paths := make([]string, len(keys))
 	for i, key := range keys {
 		if !validKey(key) {
 			return i, ErrUnavailable
 		}
-		paths[i] = root + key
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT pathname FROM software_transfer_files WHERE appid=$1 AND pathname=ANY($3::text[]) AND `+eligible+` ORDER BY pathname FOR SHARE`, s.Env, maxBytes, pq.Array(paths))
+	rows, err := tx.QueryContext(ctx, `SELECT key FROM delivery_files WHERE key=ANY($2::text[]) AND `+eligible+` ORDER BY key FOR SHARE`, maxBytes, pq.Array(keys))
 	if err != nil {
 		return 0, err
 	}
@@ -177,11 +131,10 @@ func (s Source) CheckWrites(ctx context.Context, tx *sql.Tx, keys []string) (int
 	if err = rows.Err(); err != nil {
 		return 0, err
 	}
-	for i, path := range paths {
+	for i, path := range keys {
 		if !found[path] {
 			return i, ErrUnavailable
 		}
 	}
-	// A transfer row may itself have been locked while the override changed.
-	return 0, s.available(ctx, tx)
+	return 0, nil
 }

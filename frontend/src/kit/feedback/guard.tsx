@@ -21,13 +21,23 @@ function BackHome({ env }: { env?: string }) {
   )
 }
 
-export function RequirePerm({ any, children }: { any: string[]; children: React.ReactNode }) {
-  const env = useEnvId()
+export function RequirePerm({
+  env: target,
+  any,
+  children,
+}: {
+  /** 系统管理里某个环境的页面：地址不带当前环境，要写明看哪个环境的权限 */
+  env?: string
+  any: string[]
+  children: React.ReactNode
+}) {
+  const current = useEnvId()
   const envs = useEnvironments()
+  const env = target ?? current
   const perms = usePermissions(env ?? envs.data?.[0]?.id)
   if (perms.loading) return null
   if (any.length && !perms.any(...any))
-    return <PageState kind="forbidden" actions={<BackHome env={env} />} />
+    return <PageState kind="forbidden" actions={<BackHome env={current} />} />
   return <>{children}</>
 }
 

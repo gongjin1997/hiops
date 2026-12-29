@@ -108,18 +108,18 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 		b.Members = []CheckMember{}
 	}
 	if lock {
-		if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))`, "basic-script:"+s.Env); err != nil {
+		if err = store.LockScripts(ctx, tx, true); err != nil {
 			return nil, err
 		}
 	}
-	b.Config, err = readTemplateStackOps(ctx, tx, s.Env, template, version, mode)
+	b.Config, err = readTemplateStackOps(ctx, tx, template, version, mode)
 	if err != nil {
 		return nil, err
 	}
 	if mode == OpsOverview {
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
-         SELECT FROM deploy_template_stack_commands WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3
-         UNION ALL SELECT FROM deploy_template_stack_checks WHERE environment_id=$1 AND template_id=$2 AND template_version <>$3)`, s.Env, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
+         SELECT FROM deploy_template_stack_commands WHERE template_id=$1 AND template_version <>$2
+         UNION ALL SELECT FROM deploy_template_stack_checks WHERE template_id=$1 AND template_version <>$2)`, template, version).Scan(&b.Config.HasNewerOpsConfig); err != nil {
 			return nil, err
 		}
 	}
@@ -166,7 +166,7 @@ JOIN ops_job_targets b ON starts_with(t.external_ref,'basic:'||$1||':')
 JOIN ops_jobs j ON j.id=b.job AND j.kind='runscript' AND j.requester='execution-kernel'
   AND j.parameters->>'scriptDigest'=s.digest AND a.idempotency_key<>''
   AND j.fingerprint=encode(sha256(convert_to('kernel:'||t.run_id||':'||t.step_id||':'||t.target_key||':'||a.idempotency_key,'UTF8')),'hex')
-  AND j.app_id=$1 AND j.run_id=$2
+  AND j.run_id=$2
 JOIN node_agents n ON n.id=b.node_id AND n.environment_id=$1 AND n.name=b.node_name
   AND n.address=b.address AND n.address<>'' AND n.token_hash=b.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
 WHERE s.total BETWEEN 1 AND 100 AND s.total=jsonb_array_length(s.hosts)
@@ -222,11 +222,11 @@ func (b *OpsBinding) commandBinding(ctx context.Context, tx *sql.Tx, members []s
 		query := `SELECT coalesce(jsonb_object_agg(id,registration),'{}') FROM (
   SELECT id,jsonb_build_array(script_status,registry_revision,type,sha256,
     encode(sha256(convert_to(content,'UTF8')),'hex'),execute_user,param_rules) AS registration
-  FROM ops_scripts WHERE appid=$1 AND id=ANY($2::text[]) ORDER BY id`
+  FROM ops_scripts WHERE id=ANY($1::text[]) ORDER BY id`
 		if lock {
 			query += " FOR SHARE"
 		}
-		if err := tx.QueryRowContext(ctx, query+") s", b.Env, pq.Array(scripts)).Scan(&registry); err != nil {
+		if err := tx.QueryRowContext(ctx, query+") s", pq.Array(scripts)).Scan(&registry); err != nil {
 			return "", err
 		}
 	}

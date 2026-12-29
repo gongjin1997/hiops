@@ -81,12 +81,12 @@ func TestOpsModelAndCheckScriptRegistrationWordingPostgres(t *testing.T) {
 	db := testkit.AddEnvironment(t, testkit.Platform(t), "main")
 	statusSQL(t, db, `
 INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES('node-1','main','host-unsynced','192.0.2.10','fixture');
-INSERT INTO ops_script_registry_meta(app_id,revision) VALUES('main',4);
-INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,execute_user,script_status,approved_at,registry_revision)
+INSERT INTO ops_script_registry_meta(revision) VALUES(4);
+INSERT INTO ops_scripts(id,script_name,type,content,sha256,execute_user,script_status,approved_at,registry_revision)
 VALUES
-  ('scr-ok','main','ok-script','shell','echo ok',encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),
-  ('scr-tampered','main','tampered-script','shell','echo changed',encode(sha256('echo orig'::bytea),'hex'),'runner','approved',now(),3),
-  ('scr-revoked','main','revoked-script','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'runner','revoked',now(),4);`)
+  ('scr-ok','ok-script','shell','echo ok',encode(sha256('echo ok'::bytea),'hex'),'runner','approved',now(),2),
+  ('scr-tampered','tampered-script','shell','echo changed',encode(sha256('echo orig'::bytea),'hex'),'runner','approved',now(),3),
+  ('scr-revoked','revoked-script','shell','echo revoked',encode(sha256('echo revoked'::bytea),'hex'),'runner','revoked',now(),4);`)
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -127,23 +127,23 @@ VALUES
 	if _, err := tx.ExecContext(ctx, "UPDATE ops_scripts SET script_name='ok-script' WHERE id='scr-revoked'"); err != nil {
 		t.Fatal(err)
 	}
-	work, err := engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: "scr-ok"}})
+	work, err := engSvc.BuildServiceCheckWork(ctx, tx, observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: "scr-ok"}})
 	if err != nil || work.ScriptType != "shell" || work.ScriptDigest != agentproto.ScriptContentDigest("echo ok") {
 		t.Fatalf("registration ID did not resolve the intended same-name row: %v", err)
 	}
 	for _, id := range []string{"ok-script", work.ScriptDigest} {
-		if _, err := engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: id}}); err == nil {
+		if _, err := engSvc.BuildServiceCheckWork(ctx, tx, observe.CheckDefinition{CheckType: observe.CheckTypeScript, Config: observe.CheckConfig{ScriptID: id}}); err == nil {
 			t.Fatal("name or digest was accepted as a registration ID")
 		}
 	}
-	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
+	_, err = engSvc.BuildServiceCheckWork(ctx, tx, observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-revoked"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "尚未登记为可执行") || strings.Contains(err.Error(), "批准") {
 		t.Fatalf("BuildServiceCheckWork revoked error unexpected: %v", err)
 	}
-	_, err = engSvc.BuildServiceCheckWork(ctx, tx, "main", observe.CheckDefinition{
+	_, err = engSvc.BuildServiceCheckWork(ctx, tx, observe.CheckDefinition{
 		CheckType: observe.CheckTypeScript,
 		Config:    observe.CheckConfig{ScriptID: "scr-tampered"},
 	})

@@ -155,7 +155,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	credKey := strings.Repeat("7a", 32)
 	adminPass := "P607-" + rand.Text() + "-Aa2!"
 	srv, err := app.New(t.Context(), db, app.Options{
-		EnvironmentDSN:      dsn,
+		DSN:                 dsn,
 		AdminPassword:       adminPass,
 		SoftwarePackageRoot: pkgRoot,
 		SoftwareStageDir:    t.TempDir(),
@@ -165,7 +165,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = srv.Close()
+		_ = srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)

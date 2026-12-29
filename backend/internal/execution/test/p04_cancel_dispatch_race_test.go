@@ -42,7 +42,7 @@ func (e *cancelRecordingExecutor) cancelRefs() []string {
 func TestCancelDuringDispatchPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 
 	entered := make(chan string, 4)
 	release := make(chan execution.DispatchResult, 4)
@@ -222,7 +222,7 @@ func (e *sendAPIProbeExecutor) ValidateRetry(context.Context, *sql.Tx, execution
 func TestB20RepeatedCancelRetryScopeSendAPIAndStaleReconcilePostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 
 	lockHeld := func(runID, key string) bool {
 		var n int

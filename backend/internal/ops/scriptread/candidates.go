@@ -164,9 +164,13 @@ func authorizeScriptCandidates(w http.ResponseWriter, ctx context.Context, tx *s
 		httpx.Fail(w, http.StatusForbidden, "无权读取本环境检查脚本候选")
 		return false
 	}
-	// Ensure ops_scripts is bound inside the authorized environment schema.
+	return scriptScope(w, ctx, tx, envID)
+}
+
+// Only read registrations from the environment authorized for this request.
+func scriptScope(w http.ResponseWriter, ctx context.Context, tx *sql.Tx, envID string) bool {
 	var bound bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, envID).Scan(&bound)
+	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, envID).Scan(&bound)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return false
@@ -195,16 +199,16 @@ SELECT id,script_name,coalesce(script_desc,'') AS description,
       WHEN lower(coalesce(type,'')) NOT IN ('shell','sh','python','python3') THEN '脚本类型不支持用于节点服务检查'
       ELSE '' END AS reason
 FROM ops_scripts CROSS JOIN ws
-WHERE appid=$1 AND btrim(script_name,ws.chars)<>''
- AND ($2='' OR strpos(lower(script_name),lower($2))>0 OR strpos(lower(script_desc),lower($2))>0)
+WHERE btrim(script_name,ws.chars)<>''
+ AND ($1='' OR strpos(lower(script_name),lower($1))>0 OR strpos(lower(script_desc),lower($1))>0)
 )
 SELECT id,script_name,description,reason FROM candidates
-WHERE NOT $3::boolean OR (reason<>'',script_name COLLATE "C",id COLLATE "C")>($4::boolean,$5::text COLLATE "C",$6::text COLLATE "C")
+WHERE NOT $2::boolean OR (reason<>'',script_name COLLATE "C",id COLLATE "C")>($3::boolean,$4::text COLLATE "C",$5::text COLLATE "C")
 ORDER BY (reason<>''), script_name COLLATE "C",id COLLATE "C"
-LIMIT $7`
+LIMIT $6`
 
 func (q scriptCandidateQuery) list(ctx context.Context, tx *sql.Tx, actor httpx.Actor) (ScriptCandidateListResponse, error) {
-	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL, q.env, q.q, q.hasCur, q.cur.Disabled, q.cur.Name, q.cur.ID, q.limit+1)
+	rows, err := tx.QueryContext(ctx, scriptCandidatesSQL, q.q, q.hasCur, q.cur.Disabled, q.cur.Name, q.cur.ID, q.limit+1)
 	if err != nil {
 		return ScriptCandidateListResponse{}, err
 	}

@@ -32,7 +32,7 @@ func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
  ('pass','defaults','PASS','secret',false,$3)`, jdbc, user, password)
 	run := func(wantService string) {
 		t.Helper()
-		svc := h.Server.SiteService()
+		svc := h.Server.Sites
 		r, err := svc.RunProjectPrecheck(ctx, h.EnvID, "defaults", "", "operator", "operator", "user")
 		if err != nil {
 			t.Fatal(err)
@@ -71,7 +71,7 @@ func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
 	run("reader")
 	exec(`UPDATE delivery_version_services SET connection_name='orders' WHERE id='b'`)
 	run("")
-	if _, err := h.Server.SiteService().SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{
+	if _, err := h.Server.Sites.SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{
 		Product: "checkout", VersionID: "defaults", Parameters: []site.ParamValueInput{
 			{Scope: "environment", Key: "PASS", Value: password, Sensitive: true},
 		},
@@ -96,7 +96,7 @@ func TestPrecheckDatabaseDefaultsPostgres(t *testing.T) {
 	exec(`UPDATE delivery_product_versions SET connections='[]' WHERE id='defaults';
  UPDATE delivery_version_services SET connection_name='' WHERE version_id='defaults';
  UPDATE delivery_site_param_values SET param_key='DB_JDBC_URL' WHERE product='checkout' AND param_key='LOCATION'`)
-	r, err := h.Server.SiteService().RunProjectPrecheck(ctx, h.EnvID, "defaults", "", "operator", "operator", "user")
+	r, err := h.Server.Sites.RunProjectPrecheck(ctx, h.EnvID, "defaults", "", "operator", "operator", "user")
 	if err != nil {
 		t.Fatal(err)
 	}

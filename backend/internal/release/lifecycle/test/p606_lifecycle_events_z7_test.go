@@ -32,11 +32,11 @@ func newP606Harness(t *testing.T) (*app.Server, *httptest.Server, *http.Client, 
 	}
 	db := testkit.FreshDB(t, dsn)
 	adminPass := "Accept-" + rand.Text() + "-Aa2!"
-	srv, err := app.New(t.Context(), db, app.Options{EnvironmentDSN: dsn, AdminPassword: adminPass})
+	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: adminPass})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = srv.Close() })
+	t.Cleanup(func() { _ = srv.Envs.Close() })
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)
 

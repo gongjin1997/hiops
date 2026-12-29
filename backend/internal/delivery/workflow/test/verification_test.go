@@ -126,7 +126,7 @@ func TestDeliveryVerifySnapshotBindingPostgres(t *testing.T) {
 			case "step":
 				planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET execution_step_id='step' WHERE project_id=$1", id)
 			}
-			p, err := h.Server.WorkflowService().GetProject(t.Context(), h.EnvID, id)
+			p, err := h.Server.Workflows.GetProject(t.Context(), h.EnvID, id)
 			if err != nil || slices.Contains(p.AllowedActions, "verify") || slices.Contains(p.AllowedActions, "start") {
 				t.Errorf("missing snapshot should block verification: %v %v", p.AllowedActions, err)
 			}
@@ -209,7 +209,7 @@ func BenchmarkDeliveryVerifyPostgres(b *testing.B) {
 	h := sampleproduct.NewClusterHarness(b, 0)
 	seedCheckVersion(b, h)
 	ctx := b.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	for _, n := range []int{1, 100, 1000} {
 		name := fmt.Sprintf("verify-%d", n)
 		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,plan_digest)
@@ -274,7 +274,7 @@ func TestDeliveryVerifyVersionBindingPostgres(t *testing.T) {
 	id, _ := prepareVerification(t, h, "按计划指定版本调测", true)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	p, err := h.Server.WorkflowService().VerifyProject(ctx, h.EnvID, id, "operator", "操作员", "user")
+	p, err := h.Server.Workflows.VerifyProject(ctx, h.EnvID, id, "operator", "操作员", "user")
 	if err != nil || p.Status != workflow.StatusVerifying {
 		t.Fatalf("version binding status=%s err=%v", p.Status, err)
 	}
@@ -353,7 +353,7 @@ func TestDeliveryDialingSkipPostgres(t *testing.T) {
 			t.Errorf("skip did not settle just the requested check: status=%s waived=%t decisions=%d summary=%+v", it.CheckStatus, it.Waived, len(p.Waivers), p.Summary)
 		}
 	}
-	out, err := h.Server.WorkflowService().VerifyProject(t.Context(), h.EnvID, p.ID, "tester", "核对人", "user")
+	out, err := h.Server.Workflows.VerifyProject(t.Context(), h.EnvID, p.ID, "tester", "核对人", "user")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,7 +368,7 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
 	id, _ := prepareVerification(t, h, "手工跳过", true)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,seq,action,to_version_id,to_version,execution_status,check_status,waived)
  VALUES('second',$1,$2,'web','node-b',2,'check','checks','1.0','skipped','pending',false),
  ('waived',$1,$2,'web','node-c',3,'check','checks','1.0','skipped','waived',true),
@@ -384,7 +384,7 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, project.VerifyRunID)
+	run, err := h.Server.Execution.GetRun(ctx, h.EnvID, project.VerifyRunID)
 	if err != nil || len(run.Steps) != 1 {
 		t.Fatalf("wanted one active step, got %+v err=%v", project.Summary, err)
 	}
@@ -408,7 +408,7 @@ func TestDeliveryVerifyManualSkipPostgres(t *testing.T) {
 func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedCheckVersion(t, h)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	for _, mode := range []string{"execution", "check", "dialing"} {
 		t.Run(mode, func(t *testing.T) {
 			id, _ := prepareVerification(t, h, mode, true)
@@ -445,7 +445,7 @@ func TestDeliveryVerifyWaiverScopePostgres(t *testing.T) {
 			if project.CurrentStep != verifyStep || findNode(project.StepTree, project.CurrentStep) == nil {
 				t.Errorf("active verification not on step tree: got %q want %q", project.CurrentStep, verifyStep)
 			}
-			run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, project.VerifyRunID)
+			run, err := h.Server.Execution.GetRun(ctx, h.EnvID, project.VerifyRunID)
 			if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
 				t.Fatalf("no verification: %v", err)
 			}

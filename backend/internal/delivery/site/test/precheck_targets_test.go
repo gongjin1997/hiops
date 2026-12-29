@@ -33,7 +33,7 @@ func TestPrecheckTargetIdentityPostgres(t *testing.T) {
 	}
 	checkStale := func(want bool, why string) {
 		t.Helper()
-		_, violations := h.Server.SiteService().CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"})
+		_, violations := h.Server.Sites.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"})
 		if got := slices.ContainsFunc(violations, func(v httpx.GateViolation) bool { return v.Code == "precheck_stale" }); got != want {
 			t.Errorf("%s: stale = %t, want %t", why, got, want)
 		}
@@ -109,7 +109,7 @@ func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
 	}
 	allowed := func() {
 		t.Helper()
-		if ok, issues := h.Server.SiteService().CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"}); !ok || len(issues) != 0 {
+		if ok, issues := h.Server.Sites.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"}); !ok || len(issues) != 0 {
 			t.Fatalf("maintenance blocked deployment: %+v", issues)
 		}
 	}

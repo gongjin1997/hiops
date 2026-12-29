@@ -249,7 +249,7 @@ func (s *Service) QueueOriginalProbe(r *http.Request, sourceID, sourceAddress st
 		return "", nil
 	}
 	ctx := r.Context()
-	tx, err := s.controlDB().BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}

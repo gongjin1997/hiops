@@ -46,14 +46,14 @@ func newHarness(t *testing.T) *testHarness {
 	t.Cleanup(func() { _ = db.Close() })
 
 	srv, err := app.New(context.Background(), db, app.Options{
-		AdminPassword:  "ExecKernel!2026",
-		EnvironmentDSN: dsn,
-		Delivery:       delivwire.Options{CredentialKey: strings.Repeat("5a", 32)},
+		AdminPassword: "ExecKernel!2026",
+		DSN:           dsn,
+		Delivery:      delivwire.Options{CredentialKey: strings.Repeat("5a", 32)},
 	})
 	if err != nil {
 		t.Fatalf("app.New: %v", err)
 	}
-	t.Cleanup(func() { srv.Close() })
+	t.Cleanup(func() { srv.Envs.Close() })
 
 	h := srv.Handler(nil)
 	th := &testHarness{t: t, db: db, srv: srv, handler: h}
@@ -211,7 +211,7 @@ func (e *customProbeExecutor) Cancel(_ context.Context, _ execution.CancelReques
 func TestStepExecutorExtensibilityAndSSEStreamPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 
 	probe := &customProbeExecutor{typ: "customProbe", hosts: true}
 	if err := execSvc.Registry.Register(probe); err != nil {
@@ -311,7 +311,7 @@ func TestStepExecutorExtensibilityAndSSEStreamPostgres(t *testing.T) {
 func TestServiceInstanceTargetLockPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 	execSvc.Registry.MustRegister(&customProbeExecutor{typ: "lockProbe", hosts: true})
 	start := func(service, host string) (execution.Run, error) {
 		return execSvc.CreateRun(ctx, execution.CreateRunRequest{
@@ -353,7 +353,7 @@ func TestServiceInstanceTargetLockPostgres(t *testing.T) {
 func TestFailurePoliciesRetryToleranceOnFailureContinuePostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 
 	var flakyCalls atomic.Int32
 	execSvc.Registry.MustRegister(&customProbeExecutor{
@@ -503,7 +503,7 @@ func TestFailurePoliciesRetryToleranceOnFailureContinuePostgres(t *testing.T) {
 func TestUnconfirmedLateWritebackAndAuditedManualActionsPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 
 	var externalDone atomic.Bool
 	var forceQueryErr atomic.Bool
@@ -700,7 +700,7 @@ func TestUnconfirmedLateWritebackAndAuditedManualActionsPostgres(t *testing.T) {
 func TestThroughputBenchmark100ConcurrentRuns20StepsPostgres(t *testing.T) {
 	ctx := context.Background()
 	th := newHarness(t)
-	execSvc := th.srv.ExecutionService()
+	execSvc := th.srv.Execution
 	execSvc.AdvanceCfg = execution.AdvanceConfig{
 		BatchSize:    50,
 		MaxBurst:     20,

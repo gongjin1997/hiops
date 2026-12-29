@@ -126,6 +126,6 @@ func TestCheckWriteContractsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	var doc openapi.Document
 	h.API(http.MethodGet, "/api/v1/openapi.json", nil, 200, &doc)
-	assertCheckContracts(t, h.Server.RegisteredAPIRoutes(), doc)
+	assertCheckContracts(t, h.Server.Routes.Specs(), doc)
 	checkWriteState(t, h)
 }

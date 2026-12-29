@@ -439,15 +439,16 @@ it.each([true, false])(
   },
 )
 
-it('同步遇到登记状态变化会重新核对，不能自动登记', async () => {
+it.each([409, 500])('同步返回 %s 后重新核对一次，不能自动登记', async (status) => {
   mount({
     detail: true,
     scripts: () =>
       Response.json(posts.length ? pending : { ...pending, allApproved: true, items: [bound] }),
-    write: () => fail(409, '请先核对脚本登记状态'),
+    write: () => fail(status, '请先核对脚本登记状态'),
   })
   fireEvent.click(await screen.findByText('重试同步模板和清单'))
   await screen.findByText('一键登记全部脚本')
+  expect(calls.filter((u) => u.pathname === scriptPath)).toHaveLength(2)
   expect(screen.queryByText('重试同步模板和清单')).toBeNull()
   expect(posts).toEqual([{ path: scriptPath + '/register', body: { syncOnly: true } }])
   expect(candidates()).toHaveLength(0)

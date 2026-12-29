@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -20,67 +21,41 @@ import (
 	"hiops/internal/retention"
 	"hiops/internal/scheduler"
 	"hiops/internal/software"
+	"hiops/internal/store"
 )
 
-// envDirectoryCache shares one periodic lookup of initialized environment IDs
-// across all per-environment task producers so N queues perform 1 catalog read.
-type envDirectoryCache struct {
-	srv      *Server
-	interval time.Duration
-
+// environmentList shares one lookup of the environments among the producers
+// of all queues.
+type environmentList struct {
+	db      *sql.DB
 	mu      sync.Mutex
 	ids     []string
 	fetched time.Time
 }
 
-func newEnvDirectoryCache(srv *Server, interval time.Duration) *envDirectoryCache {
-	if interval <= 0 {
-		interval = time.Second
+// get returns the environments that need background work. Deleted ones
+// (P6-15) keep their data but get no more work. The last known list is used
+// while the database does not answer.
+func (l *environmentList) get(ctx context.Context) []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if time.Since(l.fetched) < time.Second {
+		return l.ids
 	}
-	return &envDirectoryCache{
-		srv:      srv,
-		interval: interval,
-		ids:      []string{srv.EnvironmentID()},
-	}
-}
-
-func (c *envDirectoryCache) list(ctx context.Context) []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	if !c.fetched.IsZero() && now.Sub(c.fetched) < c.interval {
-		return c.ids
-	}
-	timeout := min(max(c.interval, time.Second), 5*time.Second)
-	lookup, cancel := context.WithTimeout(ctx, timeout)
-	found, err := c.srv.initializedEnvironmentIDs(lookup)
-	cancel()
-	if err == nil && len(found) > 0 {
-		c.ids = found
-		c.fetched = now
-	}
-	return c.ids
-}
-
-func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error) {
-	// Deleted environments (P6-15) get no more background work; their data stays as it is.
-	rows, err := s.DB.QueryContext(ctx, `SELECT s.environment_id FROM env_storages s
- JOIN env_environments e ON e.id=s.environment_id AND e.deleted_at IS NULL ORDER BY s.environment_id`)
+	lookup, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	ids, err := environmentIDs(lookup, l.db)
 	if err != nil {
-		return nil, err
+		log.Printf("scheduler list environments: %v", err)
+		return l.ids
 	}
-	defer rows.Close()
-	ids := []string{s.EnvironmentID()}
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		if id != ids[0] {
-			ids = append(ids, id)
-		}
-	}
-	return ids, rows.Err()
+	l.ids, l.fetched = ids, time.Now()
+	return ids
+}
+
+func environmentIDs(ctx context.Context, q store.Queryer) ([]string, error) {
+	return store.Rows(ctx, q, func(row *sql.Rows, id *string) error { return row.Scan(id) },
+		`SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
 }
 
 // RunSchedulers starts the unified database-backed scheduler (方案 3.8, P4-16)
@@ -88,11 +63,9 @@ func (s *Server) initializedEnvironmentIDs(ctx context.Context) ([]string, error
 // concurrency control, and crash recovery.
 func (s *Server) RunSchedulers(ctx context.Context) {
 	r := s.SchedulerRunner()
-	if s.options.EnvironmentDSN != "" {
-		// The control database's DSN: idle workers wait for new-work notices
-		// instead of querying every poll interval.
-		r.EnableNotify(s.options.EnvironmentDSN)
-	}
+	// Idle workers wait for new-work notices instead of querying every poll
+	// interval.
+	r.EnableNotify(s.options.DSN)
 	r.Run(ctx)
 }
 
@@ -100,39 +73,25 @@ func (s *Server) RunSchedulers(ctx context.Context) {
 // per-environment background task kind registered.
 func (s *Server) SchedulerRunner() *scheduler.Runner {
 	r := scheduler.NewRunner(s.DB)
-	dir := newEnvDirectoryCache(s, time.Second)
+	envs := &environmentList{db: s.DB}
 	logReg := func(domain string, err error) {
 		if err != nil {
 			log.Printf("scheduler register %s: %v", domain, err)
 		}
 	}
 
-	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{
-		ListEnvs:  dir.list,
-		OpenEnvDB: s.OpenEnvironmentDB,
-		Expire: func(ctx context.Context, envID string) (bool, error) {
-			target, err := s.OpenEnvironment(ctx, envID)
-			if err != nil {
-				return false, err
-			}
-			return target.OpsService().ExpireBasicJob(ctx)
-		},
-	}))
+	logReg("ops", ops.RegisterScheduledTasks(r, ops.ScheduledTasksDeps{ListEnvs: envs.get, OpenEnvDB: s.Envs.Open}))
 	logReg("observe", observe.RegisterScheduledTasks(r, observe.ScheduledTasksDeps{
-		ControlDB: s.DB,
+		DB: s.DB,
 		ExecutePeriodicCheck: func(ctx context.Context, task *scheduler.Task) error {
-			target, err := s.OpenEnvironment(ctx, task.Env)
-			if err != nil {
-				return err
-			}
-			return target.ObserveService().ExecutePeriodicCheckTask(ctx, task)
+			return s.ObserveService().ExecutePeriodicCheckTask(ctx, task)
 		},
 		SweepIncidents: func(ctx context.Context) error {
 			return s.ObserveService().SweepIncidents(ctx)
 		},
 	}))
 	logReg("flow", flow.RegisterScheduledTasks(r, flow.ScheduledTasksDeps{
-		ControlDB: s.DB,
+		DB: s.DB,
 		ExecuteDueSchedule: func(ctx context.Context, project, id string, at time.Time) error {
 			return s.FlowService().ExecuteDueSchedule(ctx, project, id, at)
 		},
@@ -141,26 +100,26 @@ func (s *Server) SchedulerRunner() *scheduler.Runner {
 		},
 	}))
 	logReg("release", release.RegisterScheduledTasks(r, release.ScheduledTasksDeps{
-		ControlDB: s.DB,
+		DB: s.DB,
 		SweepReleaseProject: func(ctx context.Context, project string) error {
 			return s.ReleaseService().SweepReleaseProject(ctx, project)
 		},
 	}))
 	logReg("notification", s.NotificationService().RegisterScheduledTasks(r))
 	logReg("retention", retention.RegisterScheduledTasks(r, retention.ScheduledTasksDeps{
-		ControlDB: s.DB,
+		DB: s.DB,
 		RunSweep: func(ctx context.Context) error {
-			return s.runMaintenanceSweep(ctx, dir)
+			return s.runMaintenanceSweep(ctx, envs.get(ctx))
 		},
 	}))
 	logReg("software", software.RegisterScheduledTasks(r, s.DB))
-	logReg("execution", s.ExecutionService().RegisterScheduledTasks(r))
-	logReg("delivery", s.WorkflowService().RegisterScheduledTasks(r))
+	logReg("execution", s.Execution.RegisterScheduledTasks(r))
+	logReg("delivery", s.Workflows.RegisterScheduledTasks(r))
 
 	return r
 }
 
-func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache) error {
+func (s *Server) runMaintenanceSweep(ctx context.Context, envs []string) error {
 	var errs []error
 	now := time.Now().UTC()
 	// 1. Pre-create upcoming monthly audit partitions (current month + next 3 months >= 2 ahead).
@@ -168,7 +127,6 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 		errs = append(errs, fmt.Errorf("审计分区预建: %w", err))
 	}
 	// 2. Enforce configurable data retention policies across control-plane and all environments (方案 3.6, P4-17).
-	envs := dir.list(ctx)
 	if _, err := s.runRetentionPurge(ctx, envs, now, retention.DefaultPurgeBatchSize); err != nil {
 		errs = append(errs, fmt.Errorf("数据保留清理: %w", err))
 	}
@@ -186,9 +144,9 @@ func (s *Server) runMaintenanceSweep(ctx context.Context, dir *envDirectoryCache
 // RunRetentionPurgeOnceForTest executes one full control-plane and per-environment data retention
 // purge cycle using the active retention policy in system_settings (方案 3.6, P4-17).
 func (s *Server) RunRetentionPurgeOnceForTest(ctx context.Context, now time.Time, batchSize int) (retention.PurgeReport, error) {
-	envs, err := s.initializedEnvironmentIDs(ctx)
+	envs, err := environmentIDs(ctx, s.DB)
 	if err != nil {
-		envs = []string{s.EnvironmentID()}
+		return retention.PurgeReport{}, err
 	}
 	return s.runRetentionPurge(ctx, envs, now, batchSize)
 }
@@ -211,12 +169,12 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 			errs = append(errs, ctx.Err())
 			break
 		}
-		target, err := s.OpenEnvironment(ctx, envID)
+		envDB, err := s.Envs.Open(ctx, envID)
 		if err != nil {
 			errs = append(errs, err)
 			continue
 		}
-		recs, envErr := retention.PurgeEnvironment(ctx, s.DB, target.DB, envID, policy, now, batchSize)
+		recs, envErr := retention.PurgeEnvironment(ctx, s.DB, envDB, envID, policy, now, batchSize)
 		report.Records = append(report.Records, recs...)
 		if envErr != nil {
 			errs = append(errs, envErr)
@@ -226,7 +184,7 @@ func (s *Server) runRetentionPurge(ctx context.Context, envs []string, now time.
 }
 
 func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
-	httpx.RegisterAPI(m, s.routes, httpx.RouteSpec{
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  "GET",
 		Pattern: "/system/scheduler/status", Summary: "查询调度器运行状态",
 		Permission:  perm.PermSystemIntegrationRead,
@@ -237,7 +195,7 @@ func (s *Server) registerSchedulerRoutes(m *http.ServeMux) {
 }
 
 func (s *Server) handleSchedulerStatus(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAMService().Actor(w, r); !ok {
+	if _, ok := s.IAM.Actor(w, r); !ok {
 		return
 	}
 	report, err := scheduler.QueryStatus(r.Context(), s.DB, s.SchedulerRunner().Kinds())

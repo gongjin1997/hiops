@@ -96,7 +96,7 @@ func (s *Service) selectStackParameters(w http.ResponseWriter, r *http.Request, 
 		defs = append(defs, d)
 	}
 	selection = &stackSelection{binding: stackparams.Binding{Actor: scope.actor.ID, Subject: scope.actor.SubjectType, Env: scope.env, Request: req}, defs: defs, revision: expected}
-	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.ConfigCredentialKey, expected, false)
+	preview, ok = selection.binding.Resolve(w, ctx, tx, defs, s.CredentialKey, expected, false)
 	return
 }
 
@@ -114,7 +114,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if err := httpx.RequireProductionConfirm(ctx, s.ControlDB, scope.env, in.ConfirmEnvironment); err != nil {
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
@@ -303,7 +303,7 @@ func (s *Service) templatesUnchanged(w http.ResponseWriter, r *http.Request, tx 
 			stackparams.Changed(w)
 			return false
 		}
-		_, ok := x.binding.Resolve(w, r.Context(), tx, x.defs, s.ConfigCredentialKey, x.revision, true)
+		_, ok := x.binding.Resolve(w, r.Context(), tx, x.defs, s.CredentialKey, x.revision, true)
 		return ok
 	}
 	locked, ok := memberTemplates(w, r, tx, plan.members)
@@ -346,7 +346,7 @@ func (s *Service) bindVersionSQL(ctx context.Context, plan stackPlan) (bound map
 			if file == "" {
 				continue
 			}
-			digest, problem, err := loadVersionSQLDigest(ctx, s.ControlDB, t.SourceVersionID, file)
+			digest, problem, err := loadVersionSQLDigest(ctx, s.DB, t.SourceVersionID, file)
 			if err != nil {
 				return nil, "", "", err
 			}

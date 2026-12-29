@@ -19,36 +19,19 @@ func bundledTemplateID(versionID, templateRef string) string {
 }
 
 func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.ProductVersion, actorID string) error {
-	root := s.platformServer()
 	if !hasBundledTemplates(pv) {
 		return nil
 	}
-	if _, err := root.DB.ExecContext(ctx, `SELECT pg_advisory_xact_lock`+templateSyncBarrier); err != nil {
+	if _, err := s.DB.ExecContext(ctx, `SELECT pg_advisory_xact_lock`+templateSyncBarrier); err != nil {
 		return err
 	}
-	rows, err := root.DB.QueryContext(ctx, `SELECT id FROM env_environments WHERE deleted_at IS NULL ORDER BY id`)
+	ids, err := environmentIDs(ctx, s.DB)
 	if err != nil {
-		slog.Warn("同步产品版本自带模板时读取环境列表失败", "versionId", pv.ID, "error", err)
-		return err
-	}
-	var envIDs []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		envIDs = append(envIDs, id)
-	}
-	if err := rows.Close(); err != nil {
-		return err
-	}
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	var errs []error
-	for _, envID := range envIDs {
-		if err := root.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID); err != nil {
+	for _, envID := range ids {
+		if err := s.SyncVersionTemplatesForEnv(ctx, envID, pv, actorID); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -58,17 +41,16 @@ func (s *Server) syncVersionTemplatesOnImport(ctx context.Context, pv version.Pr
 // SyncVersionTemplatesForEnv idempotently materializes a product version's
 // bundled templates into one environment without overwriting existing user or synced templates.
 func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, pv version.ProductVersion, actorID string) error {
-	root := s.platformServer()
 	envID = strings.TrimSpace(envID)
 	if envID == "" || !hasBundledTemplates(pv) {
 		return nil
 	}
-	tx, err := root.DB.BeginTx(ctx, nil)
+	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		slog.Warn("同步产品版本自带模板开启事务失败", "envId", envID, "versionId", pv.ID, "error", err)
 		return err
 	}
-	if err := root.syncVersionTemplatesToEnvTx(ctx, tx, envID, actorID, pv); err != nil {
+	if err := syncVersionTemplatesToEnvTx(ctx, tx, envID, actorID, pv); err != nil {
 		_ = tx.Rollback()
 		slog.Warn("同步产品版本自带模板写入环境失败", "envId", envID, "versionId", pv.ID, "error", err)
 		return err
@@ -85,7 +67,7 @@ func (s *Server) SyncVersionTemplatesForEnv(ctx context.Context, envID string, p
 // A separate statement then sees even an environment created concurrently.
 const templateSyncBarrier = `(hashtextextended('hiops/bundled-templates',0))`
 
-func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID string) error {
+func syncReadyVersionTemplatesTx(ctx context.Context, tx *sql.Tx, envID string) error {
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock_shared`+templateSyncBarrier); err != nil {
 		return err
 	}
@@ -125,7 +107,7 @@ func (s *Server) syncReadyVersionTemplatesToEnvTx(ctx context.Context, tx *sql.T
 			return err
 		}
 		if len(page) > 0 {
-			if err := s.syncVersionTemplatesToEnvTx(ctx, tx, envID, "system", page...); err != nil {
+			if err := syncVersionTemplatesToEnvTx(ctx, tx, envID, "system", page...); err != nil {
 				return err
 			}
 		}
@@ -144,8 +126,7 @@ func hasBundledTemplates(pv version.ProductVersion) bool {
 	return false
 }
 
-func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, actorID string, versions ...version.ProductVersion) error {
-	root := s.platformServer()
+func syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, envID, actorID string, versions ...version.ProductVersion) error {
 	if actorID = strings.TrimSpace(actorID); actorID == "" {
 		actorID = "system"
 	}
@@ -164,7 +145,7 @@ func (s *Server) syncVersionTemplatesToEnvTx(ctx context.Context, tx *sql.Tx, en
 	if len(ids) == 0 {
 		return nil
 	}
-	return root.withEnvTablesTx(ctx, tx, envID, true, func() error {
+	return store.InEnvironment(ctx, tx, envID, func() error {
 		_, err := tx.ExecContext(ctx, `WITH incoming AS (
  SELECT DISTINCT ON (id) id,doc,source,coalesce(nullif(doc->>'version',''),fallback) AS ver,pos
       FROM unnest($1::text[],$2::jsonb[],$3::text[],$4::text[]) WITH ORDINALITY AS item(id,doc,source,fallback,pos)

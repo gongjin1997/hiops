@@ -33,7 +33,7 @@ func checkReceipt(env string, index, total int, status string) execution.Termina
 func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET check_details='{"startedAt":"2020-05-04T03:02:01.123456Z","totalChecks":2,"checks":[]}' WHERE id='i'`)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +96,7 @@ func TestDeliveryCheckSlotsPostgres(t *testing.T) {
 
 func TestDeliveryCheckFrozenCountPostgres(t *testing.T) {
 	h, run := checkFixture(t)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	for _, tc := range []struct {
 		name, stored string
 		count        int
@@ -133,7 +133,7 @@ func TestDeliveryCheckFrozenCountPostgres(t *testing.T) {
 
 func TestDeliveryCheckReplayPostgres(t *testing.T) {
 	h, run := checkFixture(t)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)

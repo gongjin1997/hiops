@@ -207,7 +207,7 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
  END WHERE version_id IN ('busy','platform')`)
 	checkLong := func(ctx context.Context) {
 		t.Helper()
-		view, err := h.Server.ProductVersionService().GetVersionScriptsForEnv(ctx, env, "platform")
+		view, err := h.Server.Versions.GetVersionScriptsForEnv(ctx, env, "platform")
 		if err != nil || len(view.Items) != 1 {
 			t.Fatalf("read version scripts: count=%d err=%v", len(view.Items), err)
 		}

@@ -37,7 +37,7 @@ func TestDeliveryPollerIdlePostgres(t *testing.T) {
 	}
 	insert(1, 1)
 	r := scheduler.NewRunner(h.DB)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	if err := svc.RegisterScheduledTasks(r); err != nil {
 		t.Fatal(err)
 	}

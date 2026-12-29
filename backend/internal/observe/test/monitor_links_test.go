@@ -16,11 +16,11 @@ func TestIncidentJobSourceAndRecoveryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env, db := u01CreateEnv(t, h, "incident-jobs")
 	path := "/api/v1/environments/" + env + "/incidents"
-	if _, err := db.Exec(`INSERT INTO ops_jobs(id,app_id,name,kind,status,parameters,requester,fingerprint,deadline,finished_at)
- VALUES('standalone',$1,'巡检前置','runscript','fail','{}','initial-admin','monitor',now(),now())`, env); err != nil {
+	if _, err := db.Exec(`INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,deadline,finished_at)
+ VALUES('standalone','巡检前置','runscript','fail','{}','initial-admin','monitor',now(),now())`); err != nil {
 		t.Fatal(err)
 	}
-	u01SeedKernelOpsSubJob(t, db, env, "internal-child", "kernel", "fail", time.Now())
+	u01SeedKernelOpsSubJob(t, db, "internal-child", "kernel", "fail", time.Now())
 	type incident struct {
 		ID                             int64
 		Revision                       int
@@ -155,7 +155,7 @@ func TestJobDayBreakdownPostgres(t *testing.T) {
 	u01SeedExecRun(t, h.DB, env, "job-ok", execution.KindOpsJob, "", execution.StatusSucceeded, midnight)
 	u01SeedExecRun(t, h.DB, env, "job-before", execution.KindOpsJob, "", execution.StatusFailed, midnight.Add(-time.Second))
 	u01SeedRelease(t, h.DB, env, "release-not-job", "failed", "", midnight)
-	u01SeedKernelOpsSubJob(t, db, env, "child", "job-ok", "fail", midnight)
+	u01SeedKernelOpsSubJob(t, db, "child", "job-ok", "fail", midnight)
 	u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_by,summary,started_at,finished_at)
  VALUES('independent',$1,'manual','failed','initial-admin','fixture',$2,$2)`, env, midnight)
 	var result struct {

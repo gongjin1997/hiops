@@ -102,7 +102,7 @@ func TestConcurrentReportSignoffPostgres(t *testing.T) {
 	id, path := readyAcceptance(t, h, "签收竞争")
 	var original workflow.AcceptanceReport
 	h.API("POST", path+"/actions/accept", map[string]any{}, 200, &original)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	type result struct {
 		signer string
 		report workflow.AcceptanceReport

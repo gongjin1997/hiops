@@ -31,7 +31,7 @@ func suppressSiteWrite(t *testing.T, db *sql.DB, event, table, condition string)
 
 func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 	h, pv, _ := scopedPrecheckPlan(t)
-	ctx, svc := t.Context(), h.Server.SiteService()
+	ctx, svc := t.Context(), h.Server.Sites
 	run := func() (site.PrecheckRun, error) {
 		return svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "", "tester", "tester", store.SubjectTypePersonalToken)
 	}

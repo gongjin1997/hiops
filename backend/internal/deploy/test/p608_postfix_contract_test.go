@@ -178,7 +178,7 @@ func p608PFRegisterScript(t *testing.T, h *sampleproduct.ClusterHarness, name, c
 func p608PFDrainAdvance(t *testing.T, h *sampleproduct.ClusterHarness, runID string) {
 	t.Helper()
 	for range 8 {
-		changed, err := h.Server.ExecutionService().AdvanceRun(t.Context(), runID)
+		changed, err := h.Server.Execution.AdvanceRun(t.Context(), runID)
 		if err != nil {
 			t.Fatalf("AdvanceRun(%s): %v", runID, err)
 		}

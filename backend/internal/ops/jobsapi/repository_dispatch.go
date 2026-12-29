@@ -109,7 +109,7 @@ func (s *Service) listRepositoryFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if !src.allowed(w, r, tx) || !src.bound(w, ctx, tx) {
+	if !src.allowed(w, r, tx) {
 		return
 	}
 	items, err := software.ListDistributionFiles(ctx, tx, src.env, pg.Query, c.ID, pg.Limit+1, contract.MaxArchive)
@@ -187,7 +187,7 @@ func (s *Service) admitFile(w http.ResponseWriter, r *http.Request, tx *sql.Tx, 
 		return
 	}
 	ctx := r.Context()
-	if !src.allowed(w, r, tx) || !src.bound(w, ctx, tx) {
+	if !src.allowed(w, r, tx) {
 		return
 	}
 	if req.RepositoryFileID != nil {

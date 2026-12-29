@@ -13,6 +13,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/release"
+	"hiops/internal/schema"
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
@@ -117,13 +118,13 @@ func environmentSessionKey(r *http.Request) string {
 	return ""
 }
 
-func (s *Service) scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
+func scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, error) {
 	var v EnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Level)
 	return v, err
 }
 
-func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
+func scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
 	var v SystemEnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Level, &v.Description, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
 	if strings.TrimSpace(v.StageRoot) == "" {
@@ -137,7 +138,7 @@ func (s *Service) scanSystemEnvironment(row interface{ Scan(...any) error }) (Sy
 // and revoked membership both fall back to the caller's first authorized scope.
 func (s *Service) ActiveEnvironment(r *http.Request, actorID string) (EnvironmentView, error) {
 	row := s.DB.QueryRowContext(r.Context(), accessibleEnvironments+` LIMIT 1`, actorID, environmentSessionKey(r), store.InstalledEnvironment)
-	v, err := s.scanEnvironment(row)
+	v, err := scanEnvironment(row)
 	v.Selected = err == nil
 	return v, err
 }
@@ -155,7 +156,7 @@ func (s *Service) listEnvironments(w http.ResponseWriter, r *http.Request) {
 	defer rows.Close()
 	out := []EnvironmentView{}
 	for rows.Next() {
-		v, err := s.scanEnvironment(rows)
+		v, err := scanEnvironment(rows)
 		if err != nil {
 			httpx.ReadError(w, r, err)
 			return
@@ -199,7 +200,7 @@ func (s *Service) selectEnvironment(w http.ResponseWriter, r *http.Request) {
  JOIN iam_users u ON u.id=$2 AND `+iam.ActiveLocalAccount+`
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=u.id
  WHERE p.id=$1 AND p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)`, in.EnvironmentID, actor.ID)
-	v, err := s.scanEnvironment(row)
+	v, err := scanEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "环境不存在或尚未授权")
 		return
@@ -253,7 +254,7 @@ func (s *Service) readSystemEnvironments(w http.ResponseWriter, r *http.Request)
 	defer rows.Close()
 	out := []SystemEnvironmentView{}
 	for rows.Next() {
-		v, err := s.scanSystemEnvironment(rows)
+		v, err := scanSystemEnvironment(rows)
 		if err != nil {
 			httpx.InternalError(w, err)
 			return
@@ -380,17 +381,13 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		err = auditpkg.Record(ctx, tx, v.ID, actor.ID, "environment.create", v.Name)
 	}
 	if err == nil {
-		for _, hook := range s.OnCreated {
-			if hook == nil {
-				continue
-			}
-			if hookErr := hook(ctx, tx, v.ID); hookErr != nil {
-				httpx.InternalError(w, hookErr)
-				return
-			}
+		if err = schema.CreateEnvironment(ctx, tx, v.ID); err == nil {
+			err = s.OnCreated(ctx, tx, v.ID)
 		}
-	}
-	if err == nil {
+		if err != nil {
+			httpx.InternalError(w, err)
+			return
+		}
 		err = tx.Commit()
 	}
 	if err != nil {
@@ -427,7 +424,7 @@ func (s *Service) updateSystemEnvironment(w http.ResponseWriter, r *http.Request
 	}
 	row := tx.QueryRowContext(ctx, `SELECT `+systemEnvironmentColumns+` FROM env_environments p
  LEFT JOIN iam_memberships m ON m.environment_id=p.id AND m.user_id=$1 WHERE p.id=$2 AND p.deleted_at IS NULL FOR NO KEY UPDATE OF p`, actor.ID, id)
-	v, err := s.scanSystemEnvironment(row)
+	v, err := scanSystemEnvironment(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "环境不存在")
 		return

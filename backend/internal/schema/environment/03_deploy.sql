@@ -40,7 +40,6 @@ CREATE INDEX ON deploy_template_passwords (template_id);
 -- 模板给组件准备的常用命令。
 CREATE TABLE deploy_template_stack_commands (
  id text PRIMARY KEY,
- environment_id text NOT NULL CHECK (environment_id<>''),
  template_id text NOT NULL,
  template_version text NOT NULL CHECK (template_version <> ''),
  command_name text NOT NULL,
@@ -52,13 +51,12 @@ CREATE TABLE deploy_template_stack_commands (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE (environment_id, template_id, template_version, command_name)
+ UNIQUE (template_id, template_version, command_name)
 );
 
 -- 模板给组件准备的检查。
 CREATE TABLE deploy_template_stack_checks (
  id text PRIMARY KEY,
- environment_id text NOT NULL CHECK (environment_id<>''),
  template_id text NOT NULL,
  template_version text NOT NULL CHECK (template_version <> ''),
  name text NOT NULL,
@@ -69,7 +67,7 @@ CREATE TABLE deploy_template_stack_checks (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  updated_by text NOT NULL DEFAULT '',
  updated_at timestamptz NOT NULL DEFAULT clock_timestamp(),
- UNIQUE (environment_id, template_id, template_version, name)
+ UNIQUE (template_id, template_version, name)
 );
 
 -- 步骤组件：能插进模板的一组步骤。
@@ -166,7 +164,6 @@ CREATE INDEX ON delivery_parameters (appid, translate(key_name,'.-','__') COLLAT
 -- 部署步骤能调用的外部接口。
 CREATE TABLE env_api_call_rules (
  id text PRIMARY KEY,
- environment_id text NOT NULL CHECK (environment_id<>''),
  name text NOT NULL,
  https_prefix text NOT NULL,
  auth_type text NOT NULL CHECK (auth_type IN ('none','bearer','basic','hmac_sha256')),
@@ -178,4 +175,4 @@ CREATE TABLE env_api_call_rules (
  deleted_at timestamptz,
  deleted_by text NOT NULL DEFAULT ''
 );
-CREATE UNIQUE INDEX ON env_api_call_rules (environment_id, name) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX ON env_api_call_rules (name) WHERE deleted_at IS NULL;

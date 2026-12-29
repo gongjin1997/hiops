@@ -28,8 +28,6 @@ type KittingSQLFile struct {
 	SizeBytes int64  `json:"sizeBytes" label:"实读字节数" required:"true" minimum:"1" maximum:"4194304"`
 }
 
-type KittingReader func(env string, db *sql.DB, rel string) (int64, string, error)
-
 func KittingOperation() openapi.OperationOverride {
 	param := func(name, label string, schema map[string]any) map[string]any {
 		return map[string]any{"name": name, "in": "query", "required": true, "description": label, "schema": schema}
@@ -44,9 +42,8 @@ func KittingOperation() openapi.OperationOverride {
 	}
 }
 
-// VerifyKitting authorizes one registration before invoking the environment
-// reader. A version library record alone cannot prove runtime readability.
-func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read KittingReader) error {
+// VerifyKitting checks the registered version and the on-disk file.
+func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, root string) error {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
@@ -56,21 +53,14 @@ func (s Source) VerifyKitting(ctx context.Context, item *KittingSQLFile, read Ki
 	if err = s.checkMember(ctx, tx, false); err != nil {
 		return err
 	}
-	var bound bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, s.Env).Scan(&bound); err != nil {
-		return err
-	}
-	if !bound {
-		return ErrUnavailable
-	}
 	size, ok, err := version.RegisteredSQLFile(ctx, tx, item.VersionID, item.RelPath, item.SHA256)
 	if err != nil {
 		return err
 	}
-	if !ok || read == nil || size != nil && (*size <= 0 || *size > maxBytes) {
+	if !ok || root == "" || size != nil && (*size <= 0 || *size > maxBytes) {
 		return ErrUnavailable
 	}
-	n, digest, err := read(s.Env, s.DB, item.RelPath)
+	n, digest, err := ReadKitting(root, item.RelPath)
 	if err != nil {
 		return err
 	}

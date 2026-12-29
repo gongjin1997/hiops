@@ -32,7 +32,7 @@ func trackedHosts(t testing.TB, n int) *sampleproduct.ClusterHarness {
 	if !ok {
 		t.Fatal("script executor not registered")
 	}
-	h.Server.ExecutionService().Registry.MustRegister(probe)
+	h.Server.Execution.Registry.MustRegister(probe)
 	return h
 }
 
@@ -46,7 +46,7 @@ func dispatchExternal(t testing.TB, h *sampleproduct.ClusterHarness, n int, kind
 	if err != nil {
 		t.Fatal(err)
 	}
-	kernel := h.Server.ExecutionService()
+	kernel := h.Server.Execution
 	run, err := kernel.CreateRun(t.Context(), execution.CreateRunRequest{
 		EnvID: h.EnvID, Kind: kind, Name: name, Actor: "operator", ServiceName: "api",
 		Steps: []execution.StepSpec{{Key: "one", Name: "步骤", ExecutorType: "script", Input: raw}},
@@ -62,7 +62,7 @@ func dispatchExternal(t testing.TB, h *sampleproduct.ClusterHarness, n int, kind
 
 func TestExternalInventoryBatchPostgres(t *testing.T) {
 	h := trackedHosts(t, 75)
-	kernel := h.Server.ExecutionService()
+	kernel := h.Server.Execution
 	exec := func(q string) {
 		t.Helper()
 		if _, err := h.DB.ExecContext(t.Context(), q); err != nil {
@@ -143,7 +143,7 @@ func TestExternalInventoryBatchPostgres(t *testing.T) {
 
 func BenchmarkExternalInventoryPostgres(b *testing.B) {
 	h := trackedHosts(b, 1000)
-	svc := h.Server.ExecutionService()
+	svc := h.Server.Execution
 	for _, size := range []int{1, 100, 1000} {
 		b.Run(fmt.Sprint(size), func(b *testing.B) {
 			b.ReportAllocs()

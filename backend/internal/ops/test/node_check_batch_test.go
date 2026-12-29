@@ -18,12 +18,12 @@ import (
 func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	ctx := t.Context()
 	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{EnvironmentDSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
+	s, err := app.New(ctx, db, app.Options{DSN: os.Getenv(testkit.DatabaseEnv), AdminPassword: rand.Text() + "-Aa2"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
-	env, err := s.OpenEnvironmentDB(ctx, "main")
+	t.Cleanup(func() { _ = s.Envs.Close() })
+	env, err := s.Envs.Open(ctx, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,12 +85,12 @@ func TestCheckNodeFilesBatchPostgres(t *testing.T) {
 	if err := env.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT j.id),count(DISTINCT j.fingerprint)
  FROM ops_job_targets d JOIN ops_jobs j ON j.id=d.job
  JOIN node_agents n ON n.id=d.node_id
- WHERE j.app_id=$1 AND j.requester='node-inspect' AND j.name='节点巡检：核对文件'
+ WHERE j.requester='node-inspect' AND j.name='节点巡检：核对文件'
  AND (j.parameters->>'timeout')::int>0 AND j.kind='runscript' AND j.run_id IS NULL
  AND j.parameters#>>'{serviceCheck,filePath}'=$2 AND j.parameters#>>'{serviceCheck,fileSha256}'=$3
  AND j.fingerprint LIKE $4 AND j.deadline>j.started_at
- AND n.name=d.node_name AND n.address=d.address AND n.environment_id='main'
- AND d.credential_hash=n.token_hash`, s.EnvironmentID(), path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
+ AND n.name=d.node_name AND n.address=d.address AND n.environment_id=$1
+ AND d.credential_hash=n.token_hash`, "main", path, digest, ops.ServiceCheckFingerprintPrefix+"inspect/%").Scan(&targets, &jobs, &origins); err != nil {
 		t.Fatal(err)
 	}
 	if targets != 32 || jobs != 32 || origins != 32 {

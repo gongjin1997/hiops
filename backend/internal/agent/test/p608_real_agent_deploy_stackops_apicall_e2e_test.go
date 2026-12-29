@@ -91,7 +91,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	credKey := strings.Repeat("6b", 32)
 	adminPass := "P608-" + rand.Text() + "-Aa2!"
 	srv, err := app.New(t.Context(), db, app.Options{
-		EnvironmentDSN:      dsn,
+		DSN:                 dsn,
 		AdminPassword:       adminPass,
 		SoftwarePackageRoot: pkgRoot,
 		SoftwareStageDir:    t.TempDir(),
@@ -101,7 +101,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_ = srv.Close()
+		_ = srv.Envs.Close()
 		outbound.SetDefaultCache(nil)
 		outbound.SetOutboundPolicyProvider(nil)
 		outbound.SetPlatformRegisteredProvider(nil)
@@ -409,7 +409,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		agentWG.Wait()
 	})
 
-	mainEnvSrv, err := srv.OpenEnvironment(t.Context(), "main")
+	mainEnvDB, err := srv.Envs.Open(t.Context(), "main")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,7 +659,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 		t.Helper()
 		deadline := time.Now().Add(20 * time.Second)
 		for {
-			_, _ = srv.ExecutionService().AdvanceRun(t.Context(), runID)
+			_, _ = srv.Execution.AdvanceRun(t.Context(), runID)
 			r, b := doJSON(adminClient, http.MethodGet, "/api/v1/environments/"+envID+"/executions/"+runID, nil, nil)
 			if r.StatusCode != http.StatusOK {
 				t.Fatalf("GET execution %s failed: status=%d", runID, r.StatusCode)
@@ -965,14 +965,14 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 
 	// Verify stale expectedBinding is rejected with 409 and zero extra ops_jobs rows.
 	var jobsBefore int
-	if err := mainEnvSrv.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM ops_jobs`).Scan(&jobsBefore); err != nil {
+	if err := mainEnvDB.QueryRowContext(t.Context(), `SELECT count(*) FROM ops_jobs`).Scan(&jobsBefore); err != nil {
 		t.Fatal(err)
 	}
 	staleResp, _ := doJSON(adminClient, http.MethodPost, "/api/v1/environments/main/deploy/stacks/"+primaryStack.ID+"/ops/commands/reload/run", map[string]any{
 		"expectedBinding": strings.Repeat("0", 64),
 	}, nil)
 	var jobsAfter int
-	if err := mainEnvSrv.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM ops_jobs`).Scan(&jobsAfter); err != nil {
+	if err := mainEnvDB.QueryRowContext(t.Context(), `SELECT count(*) FROM ops_jobs`).Scan(&jobsAfter); err != nil {
 		t.Fatal(err)
 	}
 	if staleResp.StatusCode != http.StatusConflict || jobsAfter != jobsBefore {
@@ -992,7 +992,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 
 	// Verify unproven/incomplete receipt boundary: wipe success boolean on one target's receipt in isolated DB
 	// and prove GET /jobs/{jobId} reports status="unknown", empty finishedAt, nil exitCode, closed-set diagnostic.
-	if _, err := mainEnvSrv.DB.ExecContext(t.Context(), `UPDATE ops_job_targets SET receipt='{}'::jsonb WHERE id=$1`, failJob.Targets[0].TargetID); err != nil {
+	if _, err := mainEnvDB.ExecContext(t.Context(), `UPDATE ops_job_targets SET receipt='{}'::jsonb WHERE id=$1`, failJob.Targets[0].TargetID); err != nil {
 		t.Fatal(err)
 	}
 	unprovenResp, unprovenRaw := doJSON(adminClient, http.MethodGet, "/api/v1/environments/main/deploy/stacks/"+primaryStack.ID+"/ops/commands/fail-check/jobs/"+failAck.JobID, nil, nil)

@@ -13,17 +13,17 @@ type recordDetail struct {
 
 func readJob(ctx context.Context, tx *sql.Tx, id string) (recordDetail, error) {
 	var result recordDetail
-	var name, app, group, actor, log string
+	var name, group, actor, log string
 	var start time.Time
 	var end sql.NullTime
 	// Execution parameters and payloads are private to the worker.
-	err := tx.QueryRowContext(ctx, `SELECT name,app_id,kind,`+jobStatus+`,requester,started_at,finished_at,
+	err := tx.QueryRowContext(ctx, `SELECT name,kind,`+jobStatus+`,requester,started_at,finished_at,
  COALESCE((SELECT running_log FROM ops_job_logs WHERE job=$1 ORDER BY created_date DESC LIMIT 1),'')
- FROM ops_jobs WHERE id=$1`, id).Scan(&name, &app, &group, &result.Status, &actor, &start, &end, &log)
+ FROM ops_jobs WHERE id=$1`, id).Scan(&name, &group, &result.Status, &actor, &start, &end, &log)
 	if err != nil {
 		return result, err
 	}
-	result.Fields = map[string]any{"name": name, "appId": app, "jobGroup": group, "actor": actor, "startedAt": start, "endedAt": end.Time, "runningLog": log}
+	result.Fields = map[string]any{"name": name, "jobGroup": group, "actor": actor, "startedAt": start, "endedAt": end.Time, "runningLog": log}
 	return result, nil
 }
 

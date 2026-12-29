@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/store"
 	"maps"
 	"net/http"
 	"regexp"
@@ -129,9 +130,9 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		return
 	}
 	ctx := r.Context()
-	// Match the registry's application lock before selecting a digest.
+	// Match the registry lock before selecting a digest.
 	// A concurrent new registration may supersede even an unchanged row.
-	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock_shared(hashtextextended($1,0))", "basic-script:"+src.env); err != nil {
+	if err := store.LockScripts(ctx, tx, true); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
@@ -139,7 +140,7 @@ func (s *Service) admitCommand(w http.ResponseWriter, r *http.Request, tx *sql.T
 		return
 	}
 	digest := strings.ToLower(req.ScriptDigest)
-	script, err := ResolveCommandRegistration(ctx, tx, src.env, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
+	script, err := ResolveCommandRegistration(ctx, tx, digest, req.ScriptID, req.ScriptName, req.ScriptType, req.ExecuteUser)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		httpx.InternalError(w, err)
 		return

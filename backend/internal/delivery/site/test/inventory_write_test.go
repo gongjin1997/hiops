@@ -10,7 +10,7 @@ import (
 
 func TestInventoryVersionPairPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := h.Server.SiteService()
+	svc := h.Server.Sites
 	ctx := t.Context()
 	record := func(target, name, id, previous, previousID string) {
 		t.Helper()
@@ -42,7 +42,7 @@ func TestInventoryVersionPairPostgres(t *testing.T) {
 
 func TestInventoryWriteAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := h.Server.SiteService()
+	svc := h.Server.Sites
 	ctx := t.Context()
 	entry := site.LiveInventoryEntry{EnvID: h.EnvID, Product: "sample", ServiceName: "api", TargetKey: "host-1", Version: "v1", VersionID: "a"}
 	if err := svc.RecordExecutionSuccess(ctx, entry); err != nil {
@@ -103,7 +103,7 @@ func TestInventoryWriteAtomicPostgres(t *testing.T) {
 
 func TestInventorySingleBatchParityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := h.Server.SiteService()
+	svc := h.Server.Sites
 	ctx := t.Context()
 	tx, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
@@ -166,7 +166,7 @@ func TestInventorySingleBatchParityPostgres(t *testing.T) {
 
 func TestInventoryCheckGenerationPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.SiteService(), t.Context()
+	svc, ctx := h.Server.Sites, t.Context()
 	checked := time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
 	first := site.LiveInventoryEntry{EnvID: h.EnvID, ServiceName: "api", TargetKey: "node", Product: "sample",
 		Version: "v1", VersionID: "one", LastExecutionID: "r1", LastCheckStatus: "passed", LastCheckAt: &checked}

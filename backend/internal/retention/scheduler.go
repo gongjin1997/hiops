@@ -13,8 +13,8 @@ const KindSystemMaintenance = "system.maintenance"
 
 // ScheduledTasksDeps injects control-plane DB and the maintenance sweep callback.
 type ScheduledTasksDeps struct {
-	ControlDB *sql.DB
-	RunSweep  func(ctx context.Context) error
+	DB       *sql.DB
+	RunSweep func(ctx context.Context) error
 }
 
 // RegisterScheduledTasks registers the platform maintenance and data retention sweep worker.
@@ -39,10 +39,10 @@ func RegisterScheduledTasks(r *scheduler.Runner, deps ScheduledTasksDeps) error 
 			if err := deps.RunSweep(ctx); err != nil {
 				return err
 			}
-			if err := task.CompleteDB(ctx, deps.ControlDB); err != nil {
+			if err := task.CompleteDB(ctx, deps.DB); err != nil {
 				return err
 			}
-			scheduler.PruneOlderDonePolls(ctx, deps.ControlDB, task)
+			scheduler.PruneOlderDonePolls(ctx, deps.DB, task)
 			return nil
 		},
 	})

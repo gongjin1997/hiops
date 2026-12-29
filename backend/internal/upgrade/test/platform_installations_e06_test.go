@@ -204,13 +204,13 @@ func e06MountCustomService(s *app.Server, db *sql.DB, src upgrade.Source, runVer
 	svc := &upgrade.Service{
 		DB:               db,
 		Source:           src,
-		AccountAdmin:     s.IAMService().AccountAdmin,
+		AccountAdmin:     s.IAM.AccountAdmin,
 		LockLocalSession: iam.LockLocalSession,
 		RunningVersion:   runVer,
 		RunningDigest:    runDig,
 	}
 	mux := http.NewServeMux()
-	svc.RegisterV1Routes(mux, httpx.NewRouteRegistry(s.IAMService().AuthorizeMiddleware))
+	svc.RegisterV1Routes(mux, httpx.NewRouteRegistry(s.IAM.AuthorizeMiddleware))
 	return svc, mux
 }
 
@@ -244,12 +244,12 @@ func assertHistoryDetail(t *testing.T, detail map[string]any, stage, status stri
 
 func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{AdminPassword: e06TestPassword})
+	db, dsn := testkit.PlatformDSN(t)
+	s, err := app.New(ctx, db, app.Options{DSN: dsn, AdminPassword: e06TestPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	appHandler := s.Handler(nil)
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
@@ -359,12 +359,12 @@ func TestE06FirstInstallDedupAndNoExecutableActionsPostgres(t *testing.T) {
 
 func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{AdminPassword: e06TestPassword})
+	db, dsn := testkit.PlatformDSN(t)
+	s, err := app.New(ctx, db, app.Options{DSN: dsn, AdminPassword: e06TestPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	appHandler := s.Handler(nil)
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
@@ -564,12 +564,12 @@ func TestE06UpgradeSuccessFailureCandidateAndRollbackPostgres(t *testing.T) {
 
 func TestE06HistoricalUnrecoverableRowsNeverBackfilledPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{AdminPassword: e06TestPassword})
+	db, dsn := testkit.PlatformDSN(t)
+	s, err := app.New(ctx, db, app.Options{DSN: dsn, AdminPassword: e06TestPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	appHandler := s.Handler(nil)
 	adminCookies := e06LoginUser(t, appHandler, "admin", e06TestPassword)
 
@@ -674,15 +674,12 @@ VALUES ('hist-cur-runtime', $1, $2, $3, $4)`, dCur, schemaHead, upgrade.FormatBu
 
 func TestE06PermissionsHiddenRulesAndConcurrencyPostgres(t *testing.T) {
 	ctx := t.Context()
-	db := testkit.Postgres(t)
-	s, err := app.New(ctx, db, app.Options{
-		AdminPassword:  e06TestPassword,
-		EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"),
-	})
+	db, dsn := testkit.PlatformDSN(t)
+	s, err := app.New(ctx, db, app.Options{DSN: dsn, AdminPassword: e06TestPassword})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 	adminCookies := e06LoginUser(t, h, "admin", e06TestPassword)
 	nonAdminCookies := e06CreateNonAdminUser(t, h, adminCookies, "nonadmin_upgrade_e06")

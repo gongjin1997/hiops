@@ -167,7 +167,7 @@ func TestFileStreamCancelDuringPutPostgres(t *testing.T) {
 		t.Fatal("no upload in progress")
 	}
 	request, stop := context.WithTimeout(ctx, 3*time.Second)
-	_, err := h.Server.ExecutionService().CancelRun(request, h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor})
+	_, err := h.Server.Execution.CancelRun(request, h.EnvID, run.ID, execution.ResolutionInput{ActorID: run.Actor})
 	stop()
 	close(s.resume)
 	if err != nil {

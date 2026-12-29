@@ -295,7 +295,7 @@ func TestD27BindingPostgres(t *testing.T) {
 	st := f.api("", "POST", "stacks", doc{"templateId": tpl["id"]}, 202)
 	run := st["executionRunId"].(string)
 	f.sql("UPDATE exec_targets SET status='unconfirmed' WHERE run_id=$1", run)
-	if _, err := f.server.ExecutionService().ConfirmSucceeded(t.Context(), "main", run, execution.ResolutionInput{ActorID: "initial-admin", Rationale: "synthetic"}); err == nil {
+	if _, err := f.server.Execution.ConfirmSucceeded(t.Context(), "main", run, execution.ResolutionInput{ActorID: "initial-admin", Rationale: "synthetic"}); err == nil {
 		t.Fatal("manual success without receipt")
 	}
 	f.count("SELECT count(*) FROM exec_targets WHERE status='succeeded'", 0)

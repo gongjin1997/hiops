@@ -84,7 +84,7 @@ func TestDeliveryProjectClosureAtomicPostgres(t *testing.T) {
 
 func TestConcurrentProjectClosurePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	for _, other := range []string{"accept", "abandon"} {
 		t.Run(other, func(t *testing.T) {
 			id, _ := readyAcceptance(t, h, "并发验收-"+other)

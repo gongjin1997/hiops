@@ -37,9 +37,9 @@ func statusSQL(t *testing.T, db *sql.DB, text string, args ...any) {
 
 func insertAcks(t *testing.T, db *sql.DB) {
 	t.Helper()
-	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(app_id,revision) VALUES ('main',9);
-      INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,registry_revision,approved_at)
-      VALUES ('script-demo','main','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
+	statusSQL(t, db, `INSERT INTO ops_script_registry_meta(revision) VALUES (9);
+      INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,registry_revision,approved_at)
+      VALUES ('script-demo','sample','shell','registry-demo',encode(sha256('registry-demo'::bytea),'hex'),'approved',7,'2026-10-01Z');
       INSERT INTO ops_node_script_sync(node_id,environment_id,node_name,synced_revision,synced_at,synced_digests)
       SELECT id,'main',name,CASE WHEN id='node-003' THEN 6 ELSE 7 END,'2026-10-02 03:04:05+00',
           CASE WHEN id='node-002' THEN jsonb_build_array(repeat('b',64))
@@ -50,26 +50,20 @@ func insertAcks(t *testing.T, db *sql.DB) {
 const nodesSelect = ` SELECT 'node-'||lpad(i::text,3,'0'),'main',
        CASE WHEN i=221 THEN 'End %_Node' WHEN i<5 THEN 'Set %_0'||i::text ELSE 'Agent-'||i::text END`
 
-// No node addresses, credentials, client, job tables or signing material.
 func newStatusFixture(t *testing.T) *statusFixture {
 	t.Helper()
-	f := &statusFixture{db: testkit.Postgres(t), who: "viewer", mux: http.NewServeMux()}
+	platform := testkit.Platform(t)
+	f := &statusFixture{db: testkit.AddEnvironment(t, platform, "main"), who: "viewer", mux: http.NewServeMux()}
+	envs := map[string]*sql.DB{"main": f.db, "foreign": testkit.AddEnvironment(t, platform, "foreign")}
 	f.db.SetMaxOpenConns(1)
-	statusSQL(t, f.db, `CREATE TABLE env_storages(environment_id text,namespace text);
-      CREATE TABLE env_environments(id text);
-      CREATE TABLE iam_users(id text,is_admin bool,account_status text);
-      CREATE TABLE iam_memberships(environment_id text,user_id text,level text);
-      CREATE TABLE ops_scripts(id text PRIMARY KEY,appid text,script_name text,type text,content text,sha256 text,script_status text,registry_revision bigint,approved_at timestamptz);
-      CREATE TABLE ops_script_registry_meta(app_id text PRIMARY KEY,revision bigint);
-      CREATE TABLE node_agents(id text PRIMARY KEY,environment_id text,name text,disabled_at timestamptz,retired_at timestamptz,script_signing_key_rotated_at timestamptz);
-      CREATE TABLE ops_node_script_sync(node_id text PRIMARY KEY,environment_id text,node_name text,synced_revision bigint,synced_digests jsonb,synced_at timestamptz);
-      INSERT INTO env_storages VALUES ('main',current_schema());
-      INSERT INTO env_environments VALUES ('main'),('foreign');
-      INSERT INTO iam_users VALUES ('viewer',false,'active'),('other',false,'active'),('admin',true,'active');
-      INSERT INTO iam_memberships VALUES ('main','viewer','read'),('main','other','read'),('foreign','viewer','read');
-      INSERT INTO node_agents(id,environment_id,name)`+nodesSelect+` FROM generate_series(1,221) i;
-      INSERT INTO node_agents(id,environment_id,name) SELECT 'bad-'||i::text,'foreign','Set %_01' FROM generate_series(1,225) i;
-      INSERT INTO node_agents VALUES ('a','main','disabled',now(),null,null),('b','main','retired',null,now(),null)`)
+	testkit.AddUser(t, platform, "viewer", "main", perm.LevelRead)
+	testkit.AddUser(t, platform, "other", "main", perm.LevelRead)
+	testkit.AddAdmin(t, platform, "admin")
+	statusSQL(t, platform, `
+      INSERT INTO iam_memberships(environment_id,user_id,level) SELECT 'foreign',user_id,level FROM iam_memberships WHERE user_id='viewer';
+      INSERT INTO node_agents(id,environment_id,name,address,token_hash) SELECT id,env,name,'192.0.2.1','fixture' FROM (`+nodesSelect+` FROM generate_series(1,221) i) nodes(id,env,name);
+      INSERT INTO node_agents(id,environment_id,name,address,token_hash) SELECT 'bad-'||i::text,'foreign','Set %_0'||i::text,'192.0.2.1','fixture' FROM generate_series(1,225) i;
+      INSERT INTO node_agents(id,environment_id,name,address,token_hash,disabled_at,retired_at) VALUES ('a','main','disabled','192.0.2.1','fixture',now(),null),('b','main','retired','192.0.2.1','fixture',null,now())`)
 	insertAcks(t, f.db)
 	a := ops.ScriptRegistryAPI{Routes: httpx.NewRouteRegistry(nil),
 		ProjectAuth: func(w http.ResponseWriter, _ *http.Request, minimum perm.Level) (httpx.Actor, bool) {
@@ -81,7 +75,7 @@ func newStatusFixture(t *testing.T) *statusFixture {
 				return httpx.Actor{}, false
 			}
 			return httpx.Actor{ID: f.who, SubjectType: "user"}, true
-		}, OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return f.db, nil }}
+		}, OpenEnvDB: func(_ context.Context, id string) (*sql.DB, error) { return envs[id], nil }}
 	a.RegisterRoutes(f.mux)
 	return f
 }
@@ -134,7 +128,7 @@ func TestScriptNodeStatesPostgres(t *testing.T) {
 	if p.Items[0].SyncedRevision != 7 || p.Items[0].SyncedAt != "2026-10-02T03:04:05Z" {
 		t.Fatal("wrong acknowledgement")
 	}
-	statusSQL(t, f.db, `UPDATE node_agents SET name='Set %_01' WHERE id='node-004';
+	statusSQL(t, f.db, `UPDATE node_agents SET name='Set %_04-renamed' WHERE id='node-004';
      UPDATE ops_node_script_sync SET environment_id='foreign' WHERE node_id='node-002';
      UPDATE ops_node_script_sync SET node_name='old' WHERE node_id='node-003'`)
 	p = f.get(t, statesPath)
@@ -178,7 +172,7 @@ func TestScriptNodeInvalidReceiptsPostgres(t *testing.T) {
 	f := newStatusFixture(t)
 	for _, expr := range []string{"synced_digests=synced_digests||synced_digests", "synced_revision=0", "synced_revision=10", "synced_digests='{}'", "synced_digests='null'",
 		"synced_digests=synced_digests||'[null]'", "synced_digests=synced_digests||'[42]'", "synced_digests=synced_digests||'[\u0022bad\u0022]'",
-		"synced_at='infinity'", "synced_at=null", "synced_at=now()+interval '1 day'"} {
+		"synced_at='infinity'", "synced_at=now()+interval '1 day'"} {
 		statusSQL(t, f.db, "UPDATE ops_node_script_sync SET "+expr+" WHERE node_id='node-001'")
 		row := f.get(t, statesPath).Items[0]
 		if row.State != "unknown" || row.SyncedAt != "" || row.SyncedRevision != 0 {
@@ -240,9 +234,7 @@ func TestScriptNodeCursorAndRevocationPostgres(t *testing.T) {
 	for _, pair := range [][2]string{{"script-demo", "other"}, {"main", "foreign"}} {
 		statusRead(t, f.mux, nil, strings.Replace(next, pair[0], pair[1], 1), 400, "cursor")
 	}
-	statusSQL(t, f.db, "UPDATE ops_scripts SET appid='foreign' WHERE id='script-demo'")
-	statusRead(t, f.mux, nil, statusPath, 404, "")
-	statusSQL(t, f.db, "UPDATE ops_scripts SET appid='main' WHERE id='script-demo'")
+	statusRead(t, f.mux, nil, strings.Replace(statusPath, "main", "foreign", 1), 404, "")
 	f.who = "other"
 	statusRead(t, f.mux, nil, next, 400, "cursor")
 	f.who = "admin"
@@ -252,7 +244,7 @@ func TestScriptNodeCursorAndRevocationPostgres(t *testing.T) {
 	f.who = "viewer"
 	statusSQL(t, f.db, `UPDATE ops_scripts SET registry_revision=8`)
 	statusRead(t, f.mux, nil, next, 409, "")
-	statusSQL(t, f.db, `UPDATE iam_users SET account_status='inactive' WHERE id='viewer'`)
+	statusSQL(t, f.db, `UPDATE iam_users SET account_status='disabled' WHERE id='viewer'`)
 	statusRead(t, f.mux, nil, next, 403, "")
 	statusSQL(t, f.db, "DELETE FROM iam_memberships")
 	statusRead(t, f.mux, nil, next, 404, "")

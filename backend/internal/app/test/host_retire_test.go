@@ -43,8 +43,8 @@ func TestRetiredHostTakesNoWorkPostgres(t *testing.T) {
 	exec1(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status) VALUES('relt','rel','node-1','app-01','running')`)
 	retire(409, "app-01：还有没跑完的发布任务")
 	exec1(`UPDATE release_tasks SET status='succeeded'`)
-	exec1(`INSERT INTO ops_jobs(id,name,app_id,kind,parameters,requester,fingerprint,deadline)
-VALUES('job','check','main','runscript','{}','initial-admin','fp',now()+interval '5 minutes')`)
+	exec1(`INSERT INTO ops_jobs(id,name,kind,parameters,requester,fingerprint,deadline)
+VALUES('job','check','runscript','{}','initial-admin','fp',now()+interval '5 minutes')`)
 	exec1(`INSERT INTO ops_job_targets(id,job,node_id,node_name,address,credential_hash,status) VALUES('bt','job','node-1','app-01','10.88.1.10','h','running')`)
 	retire(409, "app-01：还有没跑完的运维作业")
 	exec1(`UPDATE ops_job_targets SET status='success'`)
@@ -55,7 +55,7 @@ VALUES('job','check','main','runscript','{}','initial-admin','fp',now()+interval
 		t.Fatalf("发布没有说明主机已退役：%s", refused)
 	}
 	script := ops.ScriptRecord{ID: "registered", Name: "hostname", Type: "shell", Digest: releaseHash([]byte("hostname"))}
-	exec1(`INSERT INTO ops_scripts(id,appid,script_name,type,content,sha256,script_status,created_by,created_date) VALUES ($1,'main',$2,'shell','hostname',$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest)
+	exec1(`INSERT INTO ops_scripts(id,script_name,type,content,sha256,script_status,created_by,created_date) VALUES ($1,$2,'shell','hostname',$3,'approved','initial-admin',now())`, script.ID, script.Name, script.Digest)
 	run, why := runRegisteredScript(t, s, h, admin, script, "app-01", nil)
 	if run.Status != "failed" || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 || !strings.Contains(why, "退役") {
 		t.Fatalf("命令没有拒绝已退役主机：%s, %+v", why, run)

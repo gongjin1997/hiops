@@ -130,18 +130,7 @@ func (q nodeQuery) authorize(w http.ResponseWriter, ctx context.Context, tx *sql
 			return false
 		}
 	}
-	// A missing environment table must not resolve to a control-plane copy.
-	var bound bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM env_storages WHERE environment_id=$1 AND namespace=current_schema())`, q.env).Scan(&bound)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return false
-	}
-	if !bound {
-		httpx.Fail(w, 404, "当前环境登记不可用")
-		return false
-	}
-	return true
+	return scriptScope(w, ctx, tx, q.env)
 }
 
 type registration struct {
@@ -162,8 +151,8 @@ func (q nodeQuery) registered(ctx context.Context, tx *sql.Tx) (registration, st
 	err := tx.QueryRowContext(ctx, `SELECT s.script_name,s.script_status,lower(coalesce(s.sha256,'')),s.registry_revision,coalesce(m.revision,1),CASE WHEN isfinite(s.approved_at) THEN s.approved_at END,coalesce(s.type,'shell'),
         coalesce(s.script_status='approved' AND s.content ~ '[^[:space:]]' AND lower(s.sha256)=encode(sha256(convert_to(s.content,'UTF8')),'hex')
         AND (s.approved_at IS NULL OR isfinite(s.approved_at) AND s.approved_at<=now()),false)
-        FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON m.app_id=s.appid WHERE s.appid=$1 AND s.id=$2`,
-		q.env, q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
+        FROM ops_scripts s LEFT JOIN ops_script_registry_meta m ON true WHERE s.id=$1`,
+		q.script).Scan(&s.name, &s.status, &s.digest, &s.revision, &s.latest, &s.approved, &kind, &valid)
 	if err != nil {
 		return s, "", err
 	}

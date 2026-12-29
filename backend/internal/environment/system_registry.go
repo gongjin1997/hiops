@@ -79,7 +79,7 @@ func RegistrySecretOwner(env string, cfg EnvRegistryConfiguration) string {
 
 // inheritedRegistry is what an environment without its own registry uses.
 func (s *Service) inheritedRegistry(ctx context.Context, env string) RegistrySettingsView {
-	if view, ok := ResolveOCIRegistry(ctx, s.controlDB(), env); ok {
+	if view, ok := ResolveOCIRegistry(ctx, s.DB, env); ok {
 		return view
 	}
 	return RegistrySettingsView{Source: "unset"}

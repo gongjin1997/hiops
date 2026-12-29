@@ -31,7 +31,7 @@ func nodeWorkFixture(t *testing.T) (*Server, http.Handler, *http.Cookie, string)
 	return s, h, admin, asset.ID
 }
 
-func queueWork(t *testing.T, tx *sql.Tx, app string) string {
+func queueWork(t *testing.T, tx *sql.Tx) string {
 	t.Helper()
 	targets, err := exec.ResolveTargetsTx(t.Context(), tx, "main", []exec.Target{{HostName: "work-host"}})
 	if err != nil {
@@ -39,7 +39,7 @@ func queueWork(t *testing.T, tx *sql.Tx, app string) string {
 	}
 	n := targets[0]
 	id, err := ops.QueueNodeCheckTx(t.Context(), tx, ops.NodeCheck{
-		App: app, Name: "在途检查", Actor: "initial-admin", Origin: "inspect/" + uid(), Deadline: time.Minute,
+		Name: "在途检查", Actor: "initial-admin", Origin: "inspect/" + uid(), Deadline: time.Minute,
 		NodeID: n.NodeID, HostName: n.HostName, Address: "192.0.2.63", KeyHash: n.CredentialHash,
 		Work: agentproto.OperationWork{Timeout: 60},
 	})
@@ -88,7 +88,7 @@ func TestNodeWorkBlocksOfflineAndRetirementPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	id := queueWork(t, tx, s.EnvironmentID())
+	id := queueWork(t, tx)
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestNodeWorkConcurrentDispatchPostgres(t *testing.T) {
 			if err = tx.QueryRow("SELECT pg_backend_pid()").Scan(&pid); err != nil {
 				t.Fatal(err)
 			}
-			queueWork(t, tx, s.EnvironmentID())
+			queueWork(t, tx)
 			req := httptest.NewRequest(http.MethodPost, workNode+"/offline", nil)
 			if action == "retire" {
 				req = httptest.NewRequest(http.MethodPost, workHosts+"/batch-lifecycle", strings.NewReader(`{"hosts":[{"id":"`+asset+`","revision":1}],"status":"retired"}`))

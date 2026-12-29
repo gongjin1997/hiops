@@ -57,7 +57,7 @@ func (s *Service) handleSQLFileCandidates(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
+	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID}
 	source.List(w, r)
 }
 
@@ -96,7 +96,7 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 	if len(keys) == 0 {
 		return true
 	}
-	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID, Native: s.NativeSQLFiles}
+	source := sqlfiles.Source{Env: scope.env, DB: scope.db, Actor: scope.actor.ID}
 	index, err := source.CheckWrites(r.Context(), tx, keys)
 	if err != nil {
 		sqlfiles.Fail(w, err, fields[index])
@@ -137,7 +137,7 @@ func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	source := sqlfiles.Source{DB: scope.db, Env: scope.env, Actor: scope.actor.ID}
-	err = source.VerifyKitting(r.Context(), &item, s.CheckKittingSQL)
+	err = source.VerifyKitting(r.Context(), &item, s.KitRoot)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		httpx.Fail(w, 404, "当前环境没有该可用版本或已登记的 SQL 文件")

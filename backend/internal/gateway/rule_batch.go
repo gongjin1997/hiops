@@ -3,7 +3,6 @@ package gateway
 import (
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"sort"
@@ -133,7 +132,7 @@ func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := RuleBatchResult{Action: in.Action}
-	err = s.runEnvTx(ctx, tx, env, false, func(_ string) error {
+	err = store.InEnvironment(ctx, tx, env, func() error {
 		// Acquire all row locks before the final authorization and version check.
 		locked := map[string]lockedRule{}
 		ids := make([]string, len(in.Items))
@@ -167,9 +166,6 @@ func (s *NativeService) batchRules(w http.ResponseWriter, r *http.Request) {
 		}
 		return nil
 	})
-	if errors.Is(err, ErrEnvNotInitialized) {
-		err = sql.ErrNoRows
-	}
 	if err == nil {
 		for _, v := range out.Items {
 			if !v.Changed {

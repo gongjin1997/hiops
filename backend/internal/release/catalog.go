@@ -291,7 +291,7 @@ func (s *Service) catalogOfflineNode(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var kind string
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		var err error
 		kind, err = hostref.PendingWork(ctx, tx, projectID, locked)
 		return err
@@ -369,17 +369,17 @@ func (s *Service) readConfigs(ctx context.Context, env, id, app, file string) ([
 	}
 	defer tx.Rollback()
 	items := make([]CatalogConfig, 0)
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, env, func() error {
+	err = store.InEnvironment(ctx, tx, env, func() error {
 		const query = `SELECT f.id,f.file_name,f.application,r.revision,r.version_id,r.contents,r.content_encoding
  FROM config_files f JOIN config_file_revisions r ON r.file_id=f.id
- WHERE f.environment_id=$1 AND `
+ WHERE `
 		var rows *sql.Rows
 		var err error
 		if id != "" {
-			rows, err = tx.QueryContext(ctx, query+`f.id=$2 ORDER BY r.revision DESC`, env, id)
+			rows, err = tx.QueryContext(ctx, query+`f.id=$1 ORDER BY r.revision DESC`, id)
 		} else {
 			rows, err = tx.QueryContext(ctx, query+`r.revision=f.current_version
- AND ($2='' OR f.application=$2) AND ($3='' OR f.file_name=$3) ORDER BY f.file_name`, env, app, file)
+ AND ($1='' OR f.application=$1) AND ($2='' OR f.file_name=$2) ORDER BY f.file_name`, app, file)
 		}
 		if err != nil {
 			return err
@@ -505,13 +505,13 @@ func (s *Service) catalogCreateConfig(w http.ResponseWriter, r *http.Request) {
 	}
 	config := CatalogConfig{ID: store.UID(), Application: input.Application, Name: input.Name, Version: 1,
 		VersionID: store.UID(), Content: *input.Content}
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		_, err := tx.ExecContext(ctx, `WITH file AS (
- INSERT INTO config_files (id,environment_id,file_name,current_version,created_by,updated_by,application)
- VALUES ($1,$2,$3,1,$4,$4,$5) RETURNING id,current_version
+ INSERT INTO config_files (id,file_name,current_version,created_by,updated_by,application)
+ VALUES ($1,$2,1,$3,$3,$4) RETURNING id,current_version
  )
  INSERT INTO config_file_revisions (file_id,revision,version_id,contents,content_encoding,created_by)
- SELECT id,current_version,$6,$7,'utf8',$4 FROM file`, config.ID, projectID, config.Name, actor.ID, config.Application, config.VersionID, []byte(config.Content))
+ SELECT id,current_version,$5,$6,'utf8',$3 FROM file`, config.ID, config.Name, actor.ID, config.Application, config.VersionID, []byte(config.Content))
 		return err
 	})
 	if CatalogConflict(err) {
@@ -560,12 +560,12 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	statusCode := 0
 	statusMsg := ""
 	unchanged := false
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		var current int
 		err := tx.QueryRowContext(ctx, `SELECT file_name, current_version, application
 			FROM config_files
-			WHERE environment_id=$1 AND id=$2
-			FOR UPDATE`, projectID, id).Scan(&config.Name, &current, &config.Application)
+			WHERE id=$1
+			FOR UPDATE`, id).Scan(&config.Name, &current, &config.Application)
 		if errors.Is(err, sql.ErrNoRows) {
 			statusCode = http.StatusNotFound
 			statusMsg = "配置不存在"
@@ -599,11 +599,11 @@ func (s *Service) catalogUpdateConfig(w http.ResponseWriter, r *http.Request) {
 			return nil
 		}
 		return tx.QueryRowContext(ctx, `WITH file AS (
- UPDATE config_files SET current_version=current_version+1,updated_by=$4,updated_at=now()
- WHERE environment_id=$1 AND id=$2 AND current_version=$3 RETURNING id,current_version
+ UPDATE config_files SET current_version=current_version+1,updated_by=$3,updated_at=now()
+ WHERE id=$1 AND current_version=$2 RETURNING id,current_version
  )
  INSERT INTO config_file_revisions (file_id,revision,version_id,contents,content_encoding,created_by)
- SELECT id,current_version,$5,$6,'utf8',$4 FROM file RETURNING revision`, projectID, id, input.ExpectedVersion, actor.ID, config.VersionID, []byte(config.Content)).Scan(&config.Version)
+ SELECT id,current_version,$4,$5,'utf8',$3 FROM file RETURNING revision`, id, input.ExpectedVersion, actor.ID, config.VersionID, []byte(config.Content)).Scan(&config.Version)
 	})
 	if statusCode != 0 {
 		httpx.Fail(w, statusCode, statusMsg)
@@ -666,7 +666,7 @@ func (s *Service) catalogListArtifacts(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := make([]CatalogArtifact, 0)
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+	err = store.InEnvironment(ctx, tx, project, func() error {
 		rows, err := tx.QueryContext(ctx, `SELECT id,name,version,filename,digest,size_bytes,
  created_by,created_at,artifact_type='kitting',storage_kind,storage_location,substring(body from 1 for $2)
 		FROM software_artifacts WHERE environment_id=$1 ORDER BY name,version,id`, project, artifactHeaderBytes)
@@ -797,7 +797,7 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		httpx.ChangeHTTP(w, err)
 		return
 	}
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, projectID, func() error {
+	err = store.InEnvironment(ctx, tx, projectID, func() error {
 		var created time.Time
 		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
  id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
@@ -836,7 +836,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var filename, hash, kind, location string
 	var size int64
 	var body []byte
-	err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+	err = store.InEnvironment(ctx, tx, project, func() error {
 		return tx.QueryRowContext(ctx, `SELECT filename,lower(digest),storage_kind,storage_location,size_bytes,body
  FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
@@ -850,7 +850,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 		return
 	}
 	_ = tx.Commit()
-	content, err := s.openArtifact(ctx, project, kind, location, size, hash, body)
+	content, err := openArtifact(kind, location, size, hash, body)
 	if err != nil {
 		log.Printf("request failed id=%s: catalog artifact open (type=%T)", releaseRequestID(w, r), err)
 		httpx.Fail(w, http.StatusConflict, "制品文件缺失或与登记信息不一致")

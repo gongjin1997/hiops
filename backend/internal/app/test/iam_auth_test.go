@@ -12,6 +12,8 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	iammenu "hiops/internal/iam/menu"
+	"hiops/internal/keyring"
 
 	_ "github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
@@ -35,10 +37,8 @@ import (
 	"hiops/internal/app"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	iammenu "hiops/internal/iam/menu"
 	"hiops/internal/iam/password"
 	"hiops/internal/iam/perm"
-	"hiops/internal/keyring"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
@@ -1157,7 +1157,7 @@ func TestSecureLoginCookies(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { s.Close() })
+		t.Cleanup(func() { s.Envs.Close() })
 		return s.Handler(http.NotFoundHandler())
 	}
 	h := start()
@@ -1286,7 +1286,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	s, err := New(context.Background(), db, Options{AdminPassword: "test-admin-129837465", EnvironmentDSN: dsn})
+	s, err := New(context.Background(), db, Options{AdminPassword: "test-admin-129837465", DSN: dsn})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1719,7 +1719,7 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	envDB := mainEnvDB(t, s)
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES('cfg-file-1','main','order-svc','app.properties',1)`); err != nil {
+	if _, err := envDB.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES('cfg-file-1','order-svc','app.properties',1)`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := envDB.Exec(`INSERT INTO config_file_revisions(file_id,revision,version_id,contents) VALUES('cfg-file-1',1,'cfg-file-1-r1',$1)`, sealedFile); err != nil {
@@ -1744,7 +1744,8 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	if _, err := db.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES ('main','order-svc','订单')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := envDB.Exec(`INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES ('outside','other','order-svc','orders.yaml',1);
+	other := testkit.AddEnvironment(t, db, "outside")
+	if _, err := other.Exec(`INSERT INTO config_files(id,application,file_name,current_version) VALUES ('outside','order-svc','orders.yaml',1);
  INSERT INTO config_file_revisions(file_id,revision,version_id,contents,content_encoding) VALUES ('outside',1,'outside-r1','other','utf8')`); err != nil {
 		t.Fatal(err)
 	}
@@ -1781,7 +1782,7 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		t.Fatalf("expected PAT %s in GET /api/v1/system/tokens, got %+v", pat.Item.ID, sysTokens.Items)
 	}
 	doAdmin("DELETE", "/api/v1/system/tokens/"+pat.Item.ID, nil, 200, nil)
-	doBearer("GET", "/api/v1/environments/main/config-files/fetch?group=order-svc", pat.Token, 401, nil)
+	doBearer("GET", files+"order-svc", pat.Token, 401, nil)
 }
 
 var routeParamPattern = regexp.MustCompile(`\{([^}]+)\}`)
@@ -1857,7 +1858,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	}
 	h := s.Handler(nil)
 
-	specs := s.RegisteredAPIRoutes()
+	specs := s.Routes.Specs()
 	if len(specs) < 100 {
 		t.Fatalf("expected at least 100 declared /api/v1 routes, got %d", len(specs))
 	}
@@ -2342,7 +2343,7 @@ func TestSingleSourceAuthzAndFailClosedLoginPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{
@@ -2520,7 +2521,7 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 	}
 	for _, configured := range []bool{false, true} {
 		t.Run(fmt.Sprintf("packageRoot=%t", configured), func(t *testing.T) {
-			opts := app.Options{EnvironmentDSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), AdminPassword: testEnvironmentPassword,
+			opts := app.Options{DSN: os.Getenv("HIOPS_TEST_DATABASE_URL"), AdminPassword: testEnvironmentPassword,
 				Delivery: wire.Options{CredentialKey: strings.Repeat("5a", 32), VersionSourceDir: t.TempDir()}}
 			if configured {
 				opts.SoftwarePackageRoot = t.TempDir()
@@ -2529,10 +2530,10 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.Close()
+			defer s.Envs.Close()
 			// Startup already ran recovery. Exercise an explicit early lookup too.
 			if configured {
-				if _, err := s.ProductVersionService().CleanupStaleImports(t.Context()); err != nil {
+				if _, err := s.Versions.CleanupStaleImports(t.Context()); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2596,16 +2597,16 @@ func TestN05ProductVersionOpenAPIPostgres(t *testing.T) {
 				}
 				slices.Sort(missing)
 				slices.Sort(changed)
-				t.Logf("%s: %d paths, %d registered operations, %d schemas, both authorized lists HTTP 200", label, len(got.Paths), len(s.RegisteredAPIRoutes()), len(got.Components.Schemas))
-				if !bytes.Equal(encode(got), encode(want)) || len(s.RegisteredAPIRoutes()) != len(specs) {
+				t.Logf("%s: %d paths, %d registered operations, %d schemas, both authorized lists HTTP 200", label, len(got.Paths), len(s.Routes.Specs()), len(got.Components.Schemas))
+				if !bytes.Equal(encode(got), encode(want)) || len(s.Routes.Specs()) != len(specs) {
 					t.Errorf("%s OpenAPI differs from offline: missing %v, changed %v", label, missing, changed)
 				}
 			}
 			first := s.Handler(nil)
 			inspect("first", first)
-			cached := s.ProductVersionService()
+			cached := s.Versions
 			inspect("rebuilt", s.Handler(nil))
-			if s.ProductVersionService() != cached {
+			if s.Versions != cached {
 				t.Error("handler replaced cached product version service")
 			}
 			inspect("first after rebuild", first)
@@ -2618,8 +2619,8 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	cached := s.ProductVersionService()
+	defer s.Envs.Close()
+	cached := s.Versions
 	handlers := make([]http.Handler, 6)
 	var wg sync.WaitGroup
 	for i := range handlers {
@@ -2635,7 +2636,7 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 			t.Errorf("site handler %d returned HTTP %d and %q", i, rec.Code, rec.Body.String())
 		}
 	}
-	if got := s.ProductVersionService(); got != cached || got.Routes == nil || len(got.Routes.Specs()) != len(s.RegisteredAPIRoutes()) {
+	if got := s.Versions; got != cached || got.Routes == nil || len(got.Routes.Specs()) != len(s.Routes.Specs()) {
 		t.Error("version service lost its server registry")
 	}
 	h := s.Handler(nil)
@@ -2694,7 +2695,7 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 	}
 
 	// 1. 100% route coverage: every registered canonical /api/v1 route must appear in OpenAPI.
-	specs := s.RegisteredAPIRoutes()
+	specs := s.Routes.Specs()
 	for _, spec := range specs {
 		methods, ok := doc.Paths[spec.Pattern]
 		if !ok {
@@ -2920,7 +2921,7 @@ ORDER BY id DESC LIMIT 1`, opID).Scan(&patAuditActorType, &patAuditAction, &patA
 		"expiresInDays": 30,
 	}, opCookie, 201, &patFullOp)
 
-	specs := s.RegisteredAPIRoutes()
+	specs := s.Routes.Specs()
 	seen := map[string]bool{}
 	for _, spec := range specs {
 		key := spec.Method + " " + spec.Pattern
@@ -3002,7 +3003,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 	}
 
 	// 2. Verify retired HTTP endpoints actually return 404 on the mux.
-	srv := &app.Server{}
+	srv, _ := projectionServer(t, Options{})
 	h := srv.Handler(http.NotFoundHandler())
 	retiredRequests := []struct {
 		method, path string
@@ -3410,7 +3411,7 @@ func TestP601PermVersionHeaderAndNavigationPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Envs.Close() })
 	h := s.Handler(nil)
 
 	adminCookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{

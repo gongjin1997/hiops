@@ -656,7 +656,7 @@ ON CONFLICT(id) DO UPDATE SET
 		httpx.InternalError(w, err)
 		return
 	}
-	if err := auditpkg.Record(r.Context(), tx, s.EnvironmentID, actor.ID, "system.auth.settings.update", fmt.Sprintf("enforceAdminMfa=%t", cur.EnforceAdminMFA)); err != nil {
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, fmt.Sprintf("enforceAdminMfa=%t", cur.EnforceAdminMFA), "system.auth.settings.update"); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

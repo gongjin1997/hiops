@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/audit"
 	"maps"
 	"net/http"
 	"strings"
@@ -48,7 +49,7 @@ func (s *Service) runStackCommand(
 		httpx.Fail(w, http.StatusNotFound, "模板堆栈运维配置中不存在命令: "+commandName)
 		return
 	}
-	active, err := hasActiveCommandJobTx(ctx, tx, project, stackID, commandName)
+	active, err := hasActiveCommandJobTx(ctx, tx, stackID, commandName)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -72,7 +73,7 @@ func (s *Service) runStackCommand(
 	)
 	err = tx.QueryRowContext(ctx, `SELECT coalesce(nullif(lower(btrim(type)),''),'shell'),coalesce(content,''),script_status,
 sha256,execute_user,param_rules,registry_revision
-		FROM ops_scripts WHERE appid=$1 AND id=$2 FOR SHARE`, project, chosen.ScriptID).
+		FROM ops_scripts WHERE id=$1 FOR SHARE`, chosen.ScriptID).
 		Scan(&scriptType, &scriptContent, &scriptStatus, &storedDigest, &scriptExecUser, &paramRulesRaw, &registryRev)
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "命令绑定的脚本不存在")
@@ -120,6 +121,10 @@ sha256,execute_user,param_rules,registry_revision
 		statusError(w, err)
 		return
 	}
+	if err := audit.Record(ctx, tx, project, actor.ID, "deploy.stack.command.run", stackID+":"+commandName); err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	if err := tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -134,9 +139,6 @@ sha256,execute_user,param_rules,registry_revision
 				_ = s.RecordExternalChange(ctx, project, m.HostName, "stack_ops", jobID, "堆栈命令 "+commandName, actorLabel)
 			}
 		}
-	}
-	if s.AuditPlatformEvent != nil {
-		_ = s.AuditPlatformEvent(ctx, project, actor.ID, "deploy.stack.command.run", stackID+":"+commandName)
 	}
 	httpx.WriteJSON(w, http.StatusOK, DeployStackOpsCommandRunResponse{
 		JobID:          jobID,
@@ -171,17 +173,17 @@ func resolveCommandParams(stackID string, mappings, shared map[string]string, ru
 	return resolved, ""
 }
 
-func hasActiveCommandJobTx(ctx context.Context, tx *sql.Tx, env, stackID, commandName string) (bool, error) {
+func hasActiveCommandJobTx(ctx context.Context, tx *sql.Tx, stackID, commandName string) (bool, error) {
 	var active bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
 		SELECT 1
  FROM ops_jobs j
 		JOIN ops_job_targets t ON t.job=j.id
-		WHERE j.run_id IS NULL AND j.app_id=$1 AND j.kind='runscript' AND j.name=$2
-		  AND starts_with(j.fingerprint, $3)
+		WHERE j.run_id IS NULL AND j.kind='runscript' AND j.name=$1
+		  AND starts_with(j.fingerprint, $2)
 		  AND j.deadline > clock_timestamp()
 		  AND t.status IN ('queued', 'running')
-	 )`, env, "堆栈运维:"+commandName, stackCommandFingerprintPrefix+stackID+"/").Scan(&active)
+	 )`, "堆栈运维:"+commandName, stackCommandFingerprintPrefix+stackID+"/").Scan(&active)
 	return active, err
 }
 
@@ -194,9 +196,9 @@ func (s *Service) queueCommandTx(ctx context.Context, tx *sql.Tx, b *stack.OpsBi
 		return nil, err
 	}
 	fp := stackCommandFingerprintPrefix + b.ID + "/" + job
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
- VALUES($1,$2,$3,'runscript',$4,$5,$6,$7,$8,$9,clock_timestamp()+make_interval(secs=>$10))`,
-		job, "堆栈运维:"+cmd.CommandName, b.Env, string(wire), []byte(script), len(script), work.ScriptDigest, b.Actor, fp, work.Timeout); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,kind,parameters,payload,size_bytes,digest,requester,fingerprint,deadline)
+ VALUES($1,$2,'runscript',$3,$4,$5,$6,$7,$8,clock_timestamp()+make_interval(secs=>$9))`,
+		job, "堆栈运维:"+cmd.CommandName, string(wire), []byte(script), len(script), work.ScriptDigest, b.Actor, fp, work.Timeout); err != nil {
 		return nil, err
 	}
 	// DispatchScriptTargets 通过 ResolveTargetsTx 批量锁定并核对每个指定的 NodeID。
@@ -232,12 +234,12 @@ t.id,t.job,t.node_id,t.node_name,t.address,t.credential_hash
  )::text,'UTF8')),'hex')
  FROM ops_jobs j
  JOIN ops_job_targets t ON t.job=j.id
- JOIN ops_scripts x ON x.appid=j.app_id AND x.id=$4 AND x.script_status='approved'
+ JOIN ops_scripts x ON x.id=$4 AND x.script_status='approved'
    AND lower(x.sha256)=j.digest AND x.execute_user=$5 AND x.execute_user<>''
- JOIN node_agents n ON n.environment_id=j.app_id AND n.id=t.node_id AND n.name=t.node_name
+ JOIN node_agents n ON n.environment_id=$2 AND n.id=t.node_id AND n.name=t.node_name
    AND n.address=t.address
    AND n.token_hash=t.credential_hash AND n.disabled_at IS NULL AND n.retired_at IS NULL
- WHERE j.id=$1 AND j.run_id IS NULL AND j.app_id=$2 AND j.kind='runscript' AND j.name=$3
+ WHERE j.id=$1 AND j.run_id IS NULL AND j.kind='runscript' AND j.name=$3
    AND j.parameters->>'scriptDigest'=j.digest
    AND (SELECT count(*) FROM ops_job_targets WHERE job=j.id)=$6
 AND (SELECT count(DISTINCT node_name) FROM ops_job_targets WHERE job=j.id)=$6
@@ -248,7 +250,7 @@ func (s *Service) readCommandJob(ctx context.Context, tx *sql.Tx, b *stack.OpsBi
 		return StackCommandJob{}, "", "", sql.ErrNoRows
 	}
 	var paramRulesRaw []byte
-	err := tx.QueryRowContext(ctx, `SELECT param_rules FROM ops_scripts WHERE appid=$1 AND id=$2 AND script_status='approved'`, b.Env, cmd.ScriptID).Scan(&paramRulesRaw)
+	err := tx.QueryRowContext(ctx, `SELECT param_rules FROM ops_scripts WHERE id=$1 AND script_status='approved'`, cmd.ScriptID).Scan(&paramRulesRaw)
 	if err != nil {
 		return StackCommandJob{}, "", "", err
 	}

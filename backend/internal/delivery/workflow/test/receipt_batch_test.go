@@ -32,7 +32,7 @@ func trackReceiptWrites(t *testing.T, db *sql.DB) {
 func TestDeliveryReceiptBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	run, all := completedReceipts(t, h, 100)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='cancelled' WHERE seq=100;
  UPDATE delivery_v2_plan_items SET action='check' WHERE seq=7;`)
@@ -149,7 +149,7 @@ func TestDeliveryReceiptBatchPostgres(t *testing.T) {
 func TestDeliveryReceiptSinglePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	run, items := completedReceipts(t, h, 1)
 	for _, tc := range []struct{ table, op string }{
 		{"delivery_v2_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_v2_events", "INSERT"},
@@ -192,7 +192,7 @@ func TestDeliveryReceiptSinglePostgres(t *testing.T) {
 
 func BenchmarkDeliveryReceiptsPostgres(b *testing.B) {
 	h := sampleproduct.NewClusterHarness(b, 0)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	ctx := b.Context()
 	for _, n := range []int{1, 100, 1000} {
 		run, items := completedReceipts(b, h, n)
@@ -235,7 +235,7 @@ func TestDeliveryTransferDependencyPostgres(t *testing.T) {
 		t.Run(service, func(t *testing.T) {
 			h := sampleproduct.NewClusterHarness(t, 0)
 			ctx := t.Context()
-			svc := h.Server.WorkflowService()
+			svc := h.Server.Workflows
 			id := seedSyncBatch(t, h, 5)
 			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET service_name=$1,to_version_id='two',execution_status='running'", service)
 			planExec(t, h.DB, `UPDATE exec_steps SET step_key='svc:'||$1||':install:two',
@@ -247,7 +247,7 @@ SELECT 'stage-'||n, $2, 'artsvc:svc:'||$1||':'||suffix, 'sendArtifact', n, 'fail
 			planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status,error_message,started_at,finished_at)
  SELECT 'art-'||n,$1,'stage-'||n,'host','node-'||n,'failed','failed-'||n,'2026-02-01 12:00:00Z','2026-02-01 12:00:03Z'
  FROM generate_series(1,5) n`, id)
-			run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, id)
+			run, err := h.Server.Execution.GetRun(ctx, h.EnvID, id)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -298,7 +298,7 @@ func TestDeliveryTransferFailureBatchPostgres(t *testing.T) {
 	const n = 48
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	run, targets := completedReceipts(t, h, n)
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='cancelled' WHERE seq=48;
  CREATE TABLE transfer_writes(n int);
@@ -363,7 +363,7 @@ func TestDeliveryTransferFailureBatchPostgres(t *testing.T) {
 // stale bindings and absent targets must not depend on that snapshot.
 func TestDeliveryReceiptOneBindingPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	svc, ctx := h.Server.WorkflowService(), t.Context()
+	svc, ctx := h.Server.Workflows, t.Context()
 	run, items := completedReceipts(t, h, 2)
 	for _, name := range []string{"install", "failed", "check", "finished", "stale", "missing", "ambiguous"} {
 		t.Run(name, func(t *testing.T) {

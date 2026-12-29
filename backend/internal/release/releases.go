@@ -15,7 +15,6 @@ import (
 	"hiops/internal/httpx"
 
 	"hiops/internal/store"
-	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -46,8 +45,8 @@ type Service struct {
 	// single entry point.
 	RecordInventoryChangeTx inventoryRecorder
 	RequireHosts            func(ctx context.Context, tx *sql.Tx, envID string, hosts []string) error
-	OpenObjectStoreArtifact func(ctx context.Context, envID, location string) (io.ReadCloser, error)
-	downloads               downloadConcurrencyTracker
+
+	downloads downloadConcurrencyTracker
 }
 
 const (
@@ -481,7 +480,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	var header []byte
 	var storageKind, storageLocation string
 	needsHeader := input.PackageFormat != "" && input.PackageFormat != "generic-tar"
-	err := store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+	err := store.InEnvironment(ctx, tx, project, func() error {
 		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,lower(digest),size_bytes,storage_kind,storage_location,
 	 CASE WHEN $3 THEN substring(body from 1 for $4) END
 	 FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, input.ArtifactID, needsHeader, artifactHeaderBytes).
@@ -526,12 +525,11 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	} else {
 		var fileID, encoding string
 		var rawConfig []byte
-		err = store.WithEnvironmentTablesIfScoped(ctx, tx, project, func() error {
+		err = store.InEnvironment(ctx, tx, project, func() error {
 			return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
  FROM config_file_revisions r
  JOIN config_files f ON f.id = r.file_id
-WHERE r.version_id=$1 AND f.environment_id=$2
- AND (f.application='' OR f.application=$3)`, input.ConfigVersionID, project, input.Application).Scan(&fileID, &rawConfig, &encoding)
+WHERE r.version_id=$1 AND (f.application='' OR f.application=$2)`, input.ConfigVersionID, input.Application).Scan(&fileID, &rawConfig, &encoding)
 		})
 		if errors.Is(err, sql.ErrNoRows) {
 			fe.Add("configVersionId", "当前环境里没有这个配置版本")

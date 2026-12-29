@@ -39,7 +39,7 @@ func TestCanceledActiveReadsPostgres(t *testing.T) {
 	open := func(ctx context.Context, _ string) (*sql.DB, error) { return db, ctx.Err() }
 	host.API{API: envapi.API{Routes: routes, ProjectAuth: auth, OpenEnvDB: open}}.Register(mux)
 	api.NewService(api.Options{
-		ControlDB: db, ExecutionService: kernel, Routes: routes, ProjectAuth: auth,
+		DB: db, ExecutionService: kernel, Routes: routes, ProjectAuth: auth,
 		OpenEnvDB: open,
 	}).RegisterRoutes(mux)
 	canceled, cancel := context.WithCancel(t.Context())

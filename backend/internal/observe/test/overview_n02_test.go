@@ -71,8 +71,8 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		u01SeedExecRun(t, h.DB, env, "template", execution.KindTemplate, "shared", "succeeded", at)
 		u01SeedExecRun(t, h.DB, env, "sent", execution.KindOpsJob, "shared", "succeeded", at)
 		u01SeedExecRun(t, h.DB, env, "failed", execution.KindOpsJob, "shared", "failed", at)
-		u01SeedKernelOpsSubJob(t, db, env, "sub-pass", "sent", "success", at)
-		u01SeedKernelOpsSubJob(t, db, env, "sub-fail", "failed", "fail", at)
+		u01SeedKernelOpsSubJob(t, db, "sub-pass", "sent", "success", at)
+		u01SeedKernelOpsSubJob(t, db, "sub-fail", "failed", "fail", at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at,finished_at) VALUES
  ('manual',$1,'manual','failed',$2,$2),('periodic',$1,'periodic','timeout',$2,$2),
  ('eng-child',$1,'delivery_start','failed',$2,$2)`, env, at)
@@ -170,8 +170,8 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-paging")
 		u01Exec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,status,created_at,started_at)
  SELECT 'run-'||lpad(n::text,4,'0'),$1,'ops_job','failed',$2::timestamptz-interval '30 days',$2 FROM generate_series(1,503)n`, env, at)
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline)
-SELECT 'job-'||lpad(n::text,4,'0'),'bulk','app','runscript','fail','{}','initial-admin','job-'||n,$1,$1 FROM generate_series(1,501)n`, at)
+		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline)
+SELECT 'job-'||lpad(n::text,4,'0'),'bulk','runscript','fail','{}','initial-admin','job-'||n,$1,$1 FROM generate_series(1,501)n`, at)
 		q := n02Window(t, h, env, 7, 1004, 1004) + "&status=failed"
 		for offset := 0; offset <= 1200; offset += 200 {
 			p := n02List(t, h, env, q+fmt.Sprintf("&offset=%d&limit=200", offset))
@@ -248,9 +248,9 @@ SELECT 'job-'||lpad(n::text,4,'0'),'bulk','app','runscript','fail','{}','initial
 
 	t.Run("HistoricDetailsAndIDCollisions", func(t *testing.T) {
 		env, db := u01CreateEnv(t, h, "n02-history")
-		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,app_id,kind,status,parameters,requester,fingerprint,started_at,deadline) VALUES
- ('older','older','app','runscript','success','{}','initial-admin','older',$1::timestamptz-interval '30 days',$1),
- ('shared','shared','app','runscript','fail','{}','initial-admin','shared',$1,$1)`, at)
+		u01Exec(t, db, `INSERT INTO ops_jobs(id,name,kind,status,parameters,requester,fingerprint,started_at,deadline) VALUES
+ ('older','older','runscript','success','{}','initial-admin','older',$1::timestamptz-interval '30 days',$1),
+ ('shared','shared','runscript','fail','{}','initial-admin','shared',$1,$1)`, at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_runs(id,environment_id,trigger_type,status,started_at)
  VALUES('shared',$1,'manual','passed',$2)`, env, at)
 		u01SeedExecRun(t, h.DB, env, "shared", execution.KindOpsJob, "", "succeeded", at)

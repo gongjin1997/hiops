@@ -147,7 +147,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 	if failedRun.GateSatisfied || failedRun.FailedCount < 1 {
 		t.Fatalf("expected precheck to fail on ghost host, got %+v", failedRun)
 	}
-	okGate, violations := h.Server.SiteService().CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil)
+	okGate, violations := h.Server.Sites.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, nil)
 	if okGate || len(violations) < 1 {
 		t.Fatalf("expected CheckServicesPrecheckGate to block deployment, got ok=%v violations=%+v", okGate, violations)
 	}
@@ -225,7 +225,7 @@ func TestPrecheckGateWaiverAndLiveInventoryPostgres(t *testing.T) {
 	origSum := sha256.Sum256(origContent)
 	origDigest := hex.EncodeToString(origSum[:])
 
-	if err := h.Server.SiteService().RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
+	if err := h.Server.Sites.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
 		EnvID:           h.EnvID,
 		ServiceName:     "cfg-core",
 		TargetKey:       h.Agents[0].Name,
@@ -265,7 +265,7 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 	execUser := sampleproduct.CurrentOSUser(t)
 
 	// Record a live inventory entry on nodeName.
-	if err := h.Server.SiteService().RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
+	if err := h.Server.Sites.RecordExecutionSuccess(ctx, site.LiveInventoryEntry{
 		EnvID:           h.EnvID,
 		ServiceName:     "auth-svc",
 		TargetKey:       nodeName,

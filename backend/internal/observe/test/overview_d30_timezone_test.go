@@ -410,7 +410,7 @@ func newD30ClockHarness(t *testing.T) (*sampleproduct.ClusterHarness, func(time.
 	adminPass := "D30Clock!2026-Pass"
 	srv, err := app.New(context.Background(), db, app.Options{
 		AdminPassword:       adminPass,
-		EnvironmentDSN:      dsn,
+		DSN:                 dsn,
 		SoftwarePackageRoot: pkgRoot,
 		SoftwareStageDir:    stageDir,
 		Delivery: wire.Options{
@@ -421,7 +421,7 @@ func newD30ClockHarness(t *testing.T) (*sampleproduct.ClusterHarness, func(time.
 	if err != nil {
 		t.Fatalf("app.New(clock): %v", err)
 	}
-	t.Cleanup(func() { srv.Close() })
+	t.Cleanup(func() { srv.Envs.Close() })
 
 	ts := httptest.NewServer(srv.Handler(nil))
 	t.Cleanup(ts.Close)

@@ -33,7 +33,7 @@ func callbackFixture(t *testing.T) (*sampleproduct.ClusterHarness, execution.Run
 // They must not publish a project transition after the operator moved on.
 func TestDeliveryCallbacksPostgres(t *testing.T) {
 	h, plan, step := callbackFixture(t)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	verify := plan
 	verify.ID, verify.Kind = "v", execution.KindDeliveryVerify
 	for _, run := range []execution.Run{plan, verify} {
@@ -108,7 +108,7 @@ func TestDeliveryCallbacksPostgres(t *testing.T) {
 func TestDeliveryTargetBindingPostgres(t *testing.T) {
 	h, run, step := callbackFixture(t)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	tgt := step.Targets[0]
 	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "other artifact host", "wrong SQL service", "matching SQL"} {
@@ -191,7 +191,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','running')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('s','r','install','script','succeeded');
@@ -241,7 +241,7 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
 func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','unconfirmed')`, h.EnvID)
 	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='failed' WHERE id='p';
     UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE id='i';
@@ -300,7 +300,7 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 	h, run, step := callbackFixture(t)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET action='install' WHERE id='i';
  INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,execution_run_id)
  SELECT 'p2',environment_id,'p2',product,scenario,status,'r2' FROM delivery_v2_projects WHERE id='p';
@@ -346,7 +346,7 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 // project-level evidence, leaving kernel writes and callbacks untouched.
 func TestDeliveryResolutionAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	planExec(t, h.DB, `CREATE FUNCTION omit_delivery_decision() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RETURN NULL; END $$`)
 	for _, tc := range []struct{ mode, event, action, target string }{
@@ -444,7 +444,7 @@ func TestDeliveryManualItemSnapshotPostgres(t *testing.T) {
 
 func TestDeliveryResolutionStalePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx, svc := t.Context(), h.Server.WorkflowService()
+	ctx, svc := t.Context(), h.Server.Workflows
 	for _, tc := range []struct{ name, change string }{
 		{"item-retried", "UPDATE delivery_v2_plan_items SET attempt_count=attempt_count+1 WHERE id=$1"},
 		{"other-run", "UPDATE delivery_v2_projects SET execution_run_id='new' WHERE id=$1"},
@@ -612,7 +612,7 @@ func TestDeliveryTransferResolutionPostgres(t *testing.T) {
 // timestamp. Keep the earliest observed start for this host until handoff.
 func TestDeliverySyncStagingTimingPostgres(t *testing.T) {
 	h, _, _ := callbackFixture(t)
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ('r',$1,'delivery_plan','p','running')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO exec_steps(id,run_id,step_key,executor_type,status,depends_on) VALUES

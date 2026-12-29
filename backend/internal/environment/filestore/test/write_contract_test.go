@@ -69,10 +69,7 @@ func TestFileStoreWriteContractsG01(t *testing.T) {
 		switch id {
 		case "createFileStore", "updateFileStore":
 			p := fields(ref, "envId", "name", "config")
-			config := fields(p["config"].(map[string]any)["$ref"], "endpoint", "bucket")
-			if !slices.Equal(config["signatureVersion"].(map[string]any)["enum"].([]string), []string{"v4"}) {
-				t.Fatal("signature enum changed")
-			}
+			fields(p["config"].(map[string]any)["$ref"], "endpoint", "bucket", "region")
 			credentials := p["credentials"].(map[string]any)
 			secrets := fields(credentials["$ref"], "accessKey", "secretKey")
 			if credentials["writeOnly"] != true || secrets["accessKey"].(map[string]any)["writeOnly"] != true || secrets["secretKey"].(map[string]any)["writeOnly"] != true {

@@ -101,9 +101,9 @@ func (p Plan) enqueue(ctx context.Context, tx *sql.Tx, run execution.Run, t exec
 		return err
 	}
 	// Keep the real requester for collection and link it to its parent run.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,app_id,kind,run_id,parameters,requester,fingerprint,deadline)
- VALUES($1,'kernel:collect',$2,'pushfile',$3,$4,$5,$6,clock_timestamp()+interval '150 seconds')`,
-		job, run.EnvID, run.ID, work, run.Actor, Prefix+t.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO ops_jobs(id,name,kind,run_id,parameters,requester,fingerprint,deadline)
+ VALUES($1,'kernel:collect','pushfile',$2,$3,$4,$5,clock_timestamp()+interval '150 seconds')`,
+		job, run.ID, work, run.Actor, Prefix+t.ID); err != nil {
 		return err
 	}
 	// Failed or abandoned uploads remain reserved until three minutes after
@@ -141,7 +141,7 @@ func (e Executor) Query(ctx context.Context, r execution.QueryRequest) (executio
 	}
 	defer tx.Rollback()
 	out := fail
-	err = Scoped(ctx, tx, r.EnvID, func() error {
+	err = store.InEnvironment(ctx, tx, r.EnvID, func() error {
 		b, err := lookup(ctx, tx, r.EnvID, r.TargetID)
 		if err != nil {
 			return err
@@ -206,7 +206,7 @@ func (e Executor) Cancel(ctx context.Context, r execution.CancelRequest) error {
 		return err
 	}
 	defer tx.Rollback()
-	err = Scoped(ctx, tx, r.EnvID, func() error {
+	err = store.InEnvironment(ctx, tx, r.EnvID, func() error {
 		b, err := lookup(ctx, tx, r.EnvID, r.TargetID)
 		if err != nil {
 			return err

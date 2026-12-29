@@ -5,7 +5,6 @@ CREATE TABLE ops_scripts (
  id varchar(128) PRIMARY KEY,
  script_name varchar(32) NOT NULL,
  script_desc text,
- appid varchar(100) NOT NULL,
  type varchar(32),
  content text,
  script_status varchar(32) NOT NULL CHECK (script_status IN ('approved','revoked')),
@@ -25,12 +24,12 @@ CREATE TABLE ops_scripts (
  registry_revision bigint NOT NULL DEFAULT 1,
  CHECK (script_status <> 'approved' OR lower(sha256) ~ '^[0-9a-f]{64}$')
 );
-CREATE INDEX ON ops_scripts (appid, script_name, id);
-CREATE INDEX ON ops_scripts (appid, lower(sha256)) WHERE script_status='approved';
+CREATE INDEX ON ops_scripts (script_name, id);
+CREATE INDEX ON ops_scripts (lower(sha256)) WHERE script_status='approved';
 
 -- 脚本目录的版本号，节点按它判断要不要同步。
 CREATE TABLE ops_script_registry_meta (
- app_id text PRIMARY KEY,
+ only_row boolean PRIMARY KEY DEFAULT true CHECK (only_row),
  revision bigint NOT NULL DEFAULT 1,
  updated_at timestamptz NOT NULL DEFAULT now()
 );
@@ -49,7 +48,6 @@ CREATE INDEX ON ops_node_script_sync (environment_id, node_name);
 -- 一次派发对应一份作业。执行内核派发时，run_id 指向所属运行。
 CREATE TABLE ops_jobs (
  id text PRIMARY KEY,
- app_id text NOT NULL,
  name text NOT NULL,
  kind text NOT NULL CHECK (kind IN ('sendfile','pushfile','runscript')),
  status text NOT NULL DEFAULT 'running' CHECK (status IN ('running','success','fail')),

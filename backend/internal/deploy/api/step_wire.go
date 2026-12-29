@@ -204,7 +204,7 @@ func (s *Service) storeHostPasswords(w http.ResponseWriter, r *http.Request, tx 
 		}
 		if pass, ok := st.Config["password"].(string); ok {
 			digest := stepDigest(*st)
-			sealed, err := keyring.SealCredential(s.ConfigCredentialKey, PasswordOwner(scope.env, req.ID, digest), pass)
+			sealed, err := keyring.SealCredential(s.CredentialKey, PasswordOwner(scope.env, req.ID, digest), pass)
 			if err != nil {
 				httpx.FailField(w, fmt.Sprintf("steps[%d].config.password", i), hoststep.MissingKey)
 				return false

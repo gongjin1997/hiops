@@ -53,7 +53,7 @@ func TestDeliveryCheckGateCompleteness(t *testing.T) {
 func TestDeliveryCheckIncompletePostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,check_status,waived)
  SELECT label,'p',$1,'svc',label,action,state,waived FROM (VALUES
  ('skip','skip','pending',false), ('missing','check','pending',false),
@@ -111,7 +111,7 @@ func TestDeliveryCheckSettledDecisionPostgres(t *testing.T) {
 	}
 	defer tx.Rollback()
 	for _, status := range []string{execution.StatusFailed, execution.StatusSucceeded} {
-		if err := h.Server.WorkflowService().ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{checkReceipt(h.EnvID, 0, 1, status)}); err != nil {
+		if err := h.Server.Workflows.ApplyTargetResultsTx(ctx, tx, run, []execution.TerminalTarget{checkReceipt(h.EnvID, 0, 1, status)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -127,7 +127,7 @@ func TestDeliveryCheckSettledDecisionPostgres(t *testing.T) {
 func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 	h, run := checkFixture(t)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	for _, tc := range []struct{ status, env, want string }{
 		{execution.StatusRunning, h.EnvID, workflow.StatusVerifying},
 		{execution.StatusUnconfirmed, h.EnvID, workflow.StatusVerifying},
@@ -160,7 +160,7 @@ func TestDeliveryCheckTerminalScopePostgres(t *testing.T) {
 func TestDeliveryCheckRunGatePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	svc := h.Server.WorkflowService()
+	svc := h.Server.Workflows
 	seedCheckVersion(t, h)
 	for _, tc := range []struct {
 		name, status, target string
@@ -176,7 +176,7 @@ func TestDeliveryCheckRunGatePostgres(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			run, err := h.Server.ExecutionService().GetRun(ctx, h.EnvID, proj.VerifyRunID)
+			run, err := h.Server.Execution.GetRun(ctx, h.EnvID, proj.VerifyRunID)
 			if err != nil || len(run.Steps) != 1 || len(run.Steps[0].Targets) != 1 {
 				t.Fatal("expected one check", err)
 			}

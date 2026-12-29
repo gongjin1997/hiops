@@ -491,7 +491,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	path, plan := snapshotPlan(t, h, pv)
 	// Compute with the same JSONB representation as the planner. The
 	// import HTTP response re-encodes raw documents.
-	storedPV, err := h.Server.ProductVersionService().GetReadyVersion(t.Context(), pv.ID)
+	storedPV, err := h.Server.Versions.GetReadyVersion(t.Context(), pv.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestPlanSnapshotGenerateReopenPostgres(t *testing.T) {
 	if workflow.ComputePlanDigest(plan.Product, plan.Scenario, plan.TargetVersionID, plan.Items) != plan.PlanDigest {
 		t.Error("plan preview does not reproduce the persisted digest")
 	}
-	saved, err := h.Server.WorkflowService().GetPlan(t.Context(), h.EnvID, plan.ProjectID)
+	saved, err := h.Server.Workflows.GetPlan(t.Context(), h.EnvID, plan.ProjectID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -690,7 +690,7 @@ func TestDeliveryContainerSingleConnectionPostgres(t *testing.T) {
 			defer h.DB.SetMaxOpenConns(before)
 			ctx, cancel := context.WithTimeout(t.Context(), 6*time.Second)
 			defer cancel()
-			svc := h.Server.WorkflowService()
+			svc := h.Server.Workflows
 			got, err := svc.StartExecution(ctx, h.EnvID, p.ID, planOperator(p.CreatedBy), workflow.ExecutionOverrides{})
 			if err != nil || got.Status != workflow.StatusRunning || got.ExecutionRunID == "" || len(got.PlanItems) != 1 {
 				t.Fatalf("start with one connection: status=%q err=%v context=%v", got.Status, err, ctx.Err())
@@ -763,7 +763,7 @@ func TestPlanHostInputProjectionPostgres(t *testing.T) {
 		err  error
 	}
 	makePlan := func(ctx context.Context) result {
-		plan, err := h.Server.WorkflowService().GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
+		plan, err := h.Server.Workflows.GeneratePlan(ctx, h.EnvID, p.ID, workflow.ActionRequest{}, p.CreatedBy, "admin", "user")
 		return result{plan, err}
 	}
 	// Block the second read. The transaction reading the bindings must

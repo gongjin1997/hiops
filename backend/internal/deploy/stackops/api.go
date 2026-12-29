@@ -3,6 +3,7 @@ package stackops
 import (
 	"database/sql"
 	"errors"
+	"hiops/internal/audit"
 	"log"
 	"net/http"
 	"strings"
@@ -135,18 +136,18 @@ func (s *Service) getTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, "部署模板标识不能为空")
 		return
 	}
-	scoped, err := s.open(r.Context(), project)
+	db, err := s.OpenEnvDB(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	tx, err := scoped.DB.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
+	tx, err := db.BeginTx(r.Context(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
 	defer tx.Rollback()
-	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, project, templateID, version)
+	cfg, err := s.GetTemplateStackOpsTx(r.Context(), tx, templateID, version)
 	if err != nil {
 		writeTemplateStackOpsError(w, r, "get template stack ops", "读取堆栈运维配置失败，请稍后重试或联系管理员", err)
 		return
@@ -170,12 +171,12 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 	if !httpx.DecodeLimit(w, r, &body, 2<<20) {
 		return
 	}
-	scoped, err := s.open(r.Context(), project)
+	db, err := s.OpenEnvDB(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	tx, err := scoped.DB.BeginTx(r.Context(), nil)
+	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -190,17 +191,20 @@ func (s *Service) saveTemplateStackOps(w http.ResponseWriter, r *http.Request) {
 		httpx.InternalError(w, err)
 		return
 	}
-	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, project, actor.ID,
+	saved, err := s.SaveTemplateStackOpsTx(r.Context(), tx, actor.ID,
 		deploy.StackOpsConfig{TemplateID: templateID, TemplateVersion: version, Commands: body.Commands, StatusChecks: body.StatusChecks}, params)
 	if err != nil {
 		writeTemplateStackOpsError(w, r, "save template stack ops", "保存堆栈运维配置失败，请稍后重试或联系管理员", err)
+		return
+	}
+	if err := audit.Record(r.Context(), tx, project, actor.ID, "deploy.template.stack_ops.save", templateID); err != nil {
+		httpx.InternalError(w, err)
 		return
 	}
 	if err := tx.Commit(); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	_ = s.AuditPlatformEvent(r.Context(), project, actor.ID, "deploy.template.stack_ops.save", templateID)
 	httpx.WriteJSON(w, http.StatusOK, saved)
 }
 
@@ -220,16 +224,16 @@ func (s *Service) runStackOpsCommand(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &body) {
 		return
 	}
-	if err := httpx.RequireProductionConfirm(r.Context(), s.controlDB(), project, body.ConfirmEnvironment); err != nil {
+	if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, body.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	scoped, err := s.open(r.Context(), project)
+	db, err := s.OpenEnvDB(r.Context(), project)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	tx, err := scoped.DB.BeginTx(r.Context(), nil)
+	tx, err := db.BeginTx(r.Context(), nil)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

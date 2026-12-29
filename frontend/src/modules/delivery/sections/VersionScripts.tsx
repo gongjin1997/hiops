@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from 'react'
 
-import { useQueryClient } from '@tanstack/react-query'
 import type { ImportScriptRegistration, VersionScriptStatus } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
@@ -35,7 +34,6 @@ const D = msg.delivery.scripts
 type Scope = { env: string; versionId: string; projectId?: string }
 
 function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClose: () => void }) {
-  const client = useQueryClient()
   const [form] = Form.useForm<{ executeUser?: ImportScriptRegistration }>()
   const check = useRegistrationCheck(env, 'executeUser')
   const scripts = deliveryKeys.versionScripts(env, versionId)
@@ -44,20 +42,15 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
   const action = useAction(
     async (value?: ImportScriptRegistration) => {
       const choice = await check(value)
-      try {
-        return await registerVersionScripts(
-          env,
-          versionId,
-          choice ? { executeUser: choice.executeUser } : {},
-        )
-      } catch (error) {
-        // 另一位操作人可能刚完成登记。拒绝后也要重读本环境，以真实回读为准。
-        for (const queryKey of invalidate) void client.invalidateQueries({ queryKey })
-        throw error
-      }
+      return registerVersionScripts(
+        env,
+        versionId,
+        choice ? { executeUser: choice.executeUser } : {},
+      )
     },
     {
       invalidate,
+      refreshOnError: true,
       form,
       errorToast: false,
       success: D.registeredAll,
@@ -102,20 +95,12 @@ function RegisterButton({ primary, ...props }: Scope & { primary: boolean }) {
 }
 
 function SyncButton({ env, versionId }: Scope) {
-  const client = useQueryClient()
   const invalidate = [deliveryKeys.versionScripts(env, versionId), ...versionSyncKeys(env)]
-  const action = useAction(
-    async () => {
-      try {
-        return await registerVersionScripts(env, versionId, { syncOnly: true })
-      } catch (error) {
-        // A failed sync may still have filled some gaps or encountered a stale registration.
-        for (const queryKey of invalidate) void client.invalidateQueries({ queryKey })
-        throw error
-      }
-    },
-    { invalidate, success: R.syncComplete },
-  )
+  const action = useAction(() => registerVersionScripts(env, versionId, { syncOnly: true }), {
+    invalidate,
+    refreshOnError: true,
+    success: R.syncComplete,
+  })
   return (
     <Button variant="outline" loading={action.isPending} onClick={() => action.mutate()}>
       {R.retrySync}

@@ -46,17 +46,17 @@ if [[ "$browser" == 1 ]]; then
  mkdir -p "$HIOPS_DELIVERY_KIT_ROOT/$HIOPS_UI_CATALOG_VERSION"
 fi
 "$root/scripts/local" database
-printf '%s\n' '{"verify-key-scope":"0000000000000000"}' > "$HIOPS_STATE_DIR/config-env-work-keys.json"
-chmod 600 "$HIOPS_STATE_DIR/config-env-work-keys.json"
+head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$HIOPS_STATE_DIR/audit-hmac.key"
+chmod 600 "$HIOPS_STATE_DIR/audit-hmac.key"
 printf '%s\n' \
  'HIOPS_DATABASE_MAX_OPEN_CONNS=24' \
  'HIOPS_VERIFY_LOCAL_ONLY=local-file' \
- "HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE='$HIOPS_STATE_DIR/config-env-work-keys.json'" >> "$HIOPS_STATE_DIR/hiops.env"
+ "HIOPS_AUDIT_HMAC_KEY_FILE='$HIOPS_STATE_DIR/audit-hmac.key'" >> "$HIOPS_STATE_DIR/hiops.env"
 "$root/scripts/local" start
 source_instance=$(printf '%s' "$HIOPS_STATE_DIR" | sha256sum | cut -c1-12)
 source_db="hiops-db-$source_instance"
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_MAX_OPEN_CONNS" = 24 && test -z "${HIOPS_VERIFY_LOCAL_ONLY:-}"'
-docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE" = /run/secrets/config-env-work-keys.json && test -r "$HIOPS_SECURITY_CONFIG_ENV_WORK_KEYS_FILE"'
+docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_AUDIT_HMAC_KEY_FILE" = /run/secrets/audit-hmac.key && test -r "$HIOPS_AUDIT_HMAC_KEY_FILE"'
 docker exec "hiops-web-$source_instance" sh -ec 'test "$HIOPS_DATABASE_URL_FILE" = /run/secrets/db.url && test "$HIOPS_SECURITY_CREDENTIAL_KEY_FILE" = /run/secrets/credential.key && test "$HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE" = /run/secrets/admin.password'
 echo 'PASS local launcher passed only allowed HIOPS_ settings and mounted *_FILE secrets read-only'
 HIOPS_ADMIN_PASSWORD="$(awk -F= '$1=="HIOPS_ADMIN_PASSWORD"{print substr($0,index($0,"=")+1)}' "$HIOPS_STATE_DIR/hiops.env" | tail -n 1)"

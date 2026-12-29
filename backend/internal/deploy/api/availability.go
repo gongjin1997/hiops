@@ -33,18 +33,18 @@ func listedStep(d execution.ExecutorDescriptor) bool {
 }
 
 func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB *sql.DB) (*stepAvailability, error) {
-	if s.ControlDB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
+	if s.DB == nil || envDB == nil || s.ExecutionService == nil || s.ExecutionService.Registry == nil {
 		return nil, errors.New("部署步骤可用性检查未初始化")
 	}
 	var agent, script, synced bool
 	var clusterConfig []byte
-	err := s.ControlDB.QueryRowContext(ctx, `SELECT
+	err := s.DB.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM node_agents WHERE environment_id=$1 AND disabled_at IS NULL AND retired_at IS NULL AND last_seen >= now() - `+agentproto.OnlineWindowSQL+`),
 		(SELECT config FROM env_integrations WHERE scope=$1 AND kind='k8s_cluster' AND enabled)`, envID).Scan(&agent, &clusterConfig)
 	if err != nil {
 		return nil, err
 	}
-	err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_status='approved')`, envID).Scan(&script)
+	err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_status='approved')`).Scan(&script)
 	if err != nil {
 		return nil, err
 	}
@@ -53,13 +53,13 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		err = envDB.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts s
  JOIN ops_node_script_sync a ON a.environment_id=$1 AND a.synced_revision>=s.registry_revision AND a.synced_digests @> jsonb_build_array(lower(s.sha256))
  JOIN node_agents n ON n.id=a.node_id AND n.name=a.node_name AND n.environment_id=a.environment_id
- WHERE s.appid=$1 AND s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
+ WHERE s.script_status='approved' AND s.execute_user<>'' AND lower(s.type) IN ('shell','sh')
  AND n.disabled_at IS NULL AND n.retired_at IS NULL AND n.last_seen>=now()-`+agentproto.OnlineWindowSQL+`)`, envID).Scan(&synced)
 		if err != nil {
 			return nil, err
 		}
 	}
-	names, err := databaseNames(ctx, s.ControlDB, envID)
+	names, err := databaseNames(ctx, s.DB, envID)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			}
 
 		case configupdate.Type:
-			if keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil {
+			if keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil {
 				continue
 			}
 			ready, err := configupdate.Available(ctx, envDB)
@@ -123,7 +123,7 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 		if hoststep.Fields(d.Type) != nil {
 			d.Requires = []string{"host_channel", "registered_script"}
 			switch {
-			case d.Type == "addUser" && keyring.ValidateRequiredCredentialKey(s.ConfigCredentialKey) != nil:
+			case d.Type == "addUser" && keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil:
 				d.UnavailableReason = hoststep.MissingKey
 				d.FixPath = "/console/admin/environments/" + envID
 			case !agent:

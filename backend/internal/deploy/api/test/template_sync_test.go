@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"hiops/internal/schema"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -32,11 +33,10 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	env2 := env2Resp.ID
 
 	env1DB := h.EnvDB()
-	env2Srv, err := h.Server.OpenEnvironment(ctx, env2)
+	env2DB, err := h.Server.Envs.Open(ctx, env2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	env2DB := env2Srv.DB
 
 	var userSameName deployapi.TemplateRecord
 	h.API(http.MethodPost, "/api/v1/environments/"+env1+"/deploy/templates", stepMap{
@@ -56,7 +56,7 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	}
 	userBefore := snapshot(env1DB, userSameName.ID)
 	// Fail after writing the first environment. The import must still report the partial sync.
-	verSvc := h.Server.ProductVersionService()
+	verSvc := h.Server.Versions
 	origHook := verSvc.OnVersionImported
 	verSvc.OnVersionImported = func(c context.Context, pv version.ProductVersion, actorID string) error {
 		if err := h.Server.SyncVersionTemplatesForEnv(c, env1, pv, actorID); err != nil {
@@ -109,13 +109,13 @@ func TestW03VersionTemplateSyncFailureFeedbackRecoveryAndUserProtectionPostgres(
 	}
 
 	// Startup must leave the failed sync untouched.
-	freshOpts := app.Options{EnvironmentDSN: h.DSN, AdminPassword: "Synthetic-Reopen-W03!27"}
+	freshOpts := app.Options{DSN: h.DSN, AdminPassword: "Synthetic-Reopen-W03!27"}
 	freshOpts.Delivery.CredentialKey = strings.Repeat("69", 32)
 	reopened, err := app.New(ctx, h.DB, freshOpts)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := reopened.Close(); err != nil {
+	if err := reopened.Envs.Close(); err != nil {
 		t.Fatal(err)
 	}
 	checkCount(0)
@@ -153,10 +153,11 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 	if _, err = tx.ExecContext(ctx, `INSERT INTO env_environments(id,name) VALUES($1,'同步中的环境')`, env); err != nil {
 		t.Fatal(err)
 	}
-	for _, fn := range h.Server.EnvironmentService().OnCreated {
-		if err := fn(ctx, tx, env); err != nil {
-			t.Fatal(err)
-		}
+	if err := schema.CreateEnvironment(ctx, tx, env); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Server.EnvironmentService().OnCreated(ctx, tx, env); err != nil {
+		t.Fatal(err)
 	}
 	var pid int
 	if err = tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
@@ -165,7 +166,7 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 	pv := version.ProductVersion{ID: store.UID(), Product: "sample", Version: "1", Services: []version.ServiceSpec{
 		{Name: "orders", DeployMode: "template", TemplateRef: "orders", TemplateDoc: json.RawMessage(`{"name":"同步模板","steps":[{"key":"start","type":"startStep","name":"开始"}]}`)},
 	}}
-	sync := h.Server.ProductVersionService().OnVersionImported
+	sync := h.Server.Versions.OnVersionImported
 	done := make(chan error, 1)
 	go func() { done <- sync(ctx, pv, "system") }()
 	// Wait for an actual blocked importer, not a scheduling delay. The guard
@@ -201,12 +202,12 @@ func TestBundledTemplateConcurrentEnvironmentPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	dst, err := h.Server.OpenEnvironment(ctx, env)
+	dst, err := h.Server.Envs.Open(ctx, env)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var n int
-	if err = dst.DB.QueryRowContext(ctx, `SELECT count(*) FROM deploy_template_versions WHERE source_version_id=$1`, pv.ID).Scan(&n); err != nil || n != 1 {
+	if err = dst.QueryRowContext(ctx, `SELECT count(*) FROM deploy_template_versions WHERE source_version_id=$1`, pv.ID).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("new environment got %d templates, want one: %v", n, err)
 	}
 }
@@ -228,12 +229,12 @@ func TestReadyTemplatePagesPostgres(t *testing.T) {
 	}
 	var env struct{ ID string }
 	h.API(http.MethodPost, "/api/v1/system/environments", stepMap{"name": "多页同步", "class": "staging", "stageRoot": filepath.Join(t.TempDir(), "stage")}, http.StatusCreated, &env)
-	dst, err := h.Server.OpenEnvironment(t.Context(), env.ID)
+	dst, err := h.Server.Envs.Open(t.Context(), env.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var total, distinct, good int
-	if err = dst.DB.QueryRowContext(t.Context(), `SELECT count(*),count(DISTINCT v.source_version_id),
+	if err = dst.QueryRowContext(t.Context(), `SELECT count(*),count(DISTINCT v.source_version_id),
  count(*) FILTER (WHERE v.parameters @> '[{"key":"ZONE","defaultValue":"service-region"}]'
  AND to_jsonb(v)::text NOT LIKE '%hidden-value%' AND v.source_version_id NOT IN ('batch-66','batch-67'))
  FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id

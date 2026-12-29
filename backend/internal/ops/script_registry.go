@@ -92,18 +92,18 @@ func ScriptStatusLabel(status string) string {
 	}
 }
 
-func bumpScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, envID string) (int64, error) {
+func bumpScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 	var rev int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO ops_script_registry_meta(app_id, revision, updated_at)
- VALUES($1, 2, now())
- ON CONFLICT (app_id) DO UPDATE SET revision = ops_script_registry_meta.revision + 1, updated_at = now()
- RETURNING revision`, envID).Scan(&rev)
+	err := tx.QueryRowContext(ctx, `INSERT INTO ops_script_registry_meta(revision)
+ VALUES(2)
+ ON CONFLICT (only_row) DO UPDATE SET revision = ops_script_registry_meta.revision + 1, updated_at = now()
+ RETURNING revision`).Scan(&rev)
 	return rev, err
 }
 
-func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx, envID string) (int64, error) {
+func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx) (int64, error) {
 	var rev int64
-	err := tx.QueryRowContext(ctx, `SELECT revision FROM ops_script_registry_meta WHERE app_id=$1`, envID).Scan(&rev)
+	err := tx.QueryRowContext(ctx, `SELECT revision FROM ops_script_registry_meta`).Scan(&rev)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 1, nil
 	}
@@ -158,13 +158,13 @@ func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
 	return &fe
 }
 
-func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
-	var rec ScriptRecord
+func scanScriptRecord(envID string, scan func(dest ...any) error) (ScriptRecord, error) {
+	rec := ScriptRecord{EnvID: envID}
 	var rawRules []byte
 	var storedDigest string
 	var approvedAt, revokedAt, createdAt, updatedAt sql.NullTime
 	if err := scan(
-		&rec.ID, &rec.EnvID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
+		&rec.ID, &rec.Name, &rec.Description, &rec.Type, &rec.Content, &storedDigest,
 		&rec.ExecuteUser, &rec.Grade, &rawRules, &rec.Status,
 		&rec.ApprovedBy, &approvedAt, &rec.RevokedBy, &revokedAt,
 		&rec.RevokeComment, &rec.Revision, &rec.CreatedBy, &createdAt, &rec.UpdatedBy, &updatedAt,
@@ -201,7 +201,7 @@ func scanScriptRecord(scan func(dest ...any) error) (ScriptRecord, error) {
 	return rec, nil
 }
 
-const scriptSelectColumns = `id, coalesce(appid,''), coalesce(script_name,''), coalesce(script_desc,''),
+const scriptSelectColumns = `id, coalesce(script_name,''), coalesce(script_desc,''),
  coalesce(type,'shell'), coalesce(content,''), coalesce(sha256,''), coalesce(execute_user,''),
  coalesce(grade,'ordinary'), coalesce(param_rules,'{}'::jsonb),
  script_status, approved_by, approved_at,
@@ -210,8 +210,8 @@ const scriptSelectColumns = `id, coalesce(appid,''), coalesce(script_name,''), c
 
 func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]ScriptRecord, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT `+scriptSelectColumns+`
- FROM ops_scripts WHERE appid=$1
- ORDER BY created_date DESC NULLS LAST, id`, envID)
+ FROM ops_scripts
+ ORDER BY created_date DESC NULLS LAST, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -220,7 +220,7 @@ func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]
 	wantStatus := strings.ToLower(strings.TrimSpace(status))
 	out := make([]ScriptRecord, 0)
 	for rows.Next() {
-		rec, err := scanScriptRecord(rows.Scan)
+		rec, err := scanScriptRecord(envID, rows.Scan)
 		if err != nil {
 			return nil, err
 		}
@@ -236,12 +236,12 @@ func ListScriptsTx(ctx context.Context, tx *sql.Tx, envID, q, status string) ([]
 }
 
 func GetScriptTx(ctx context.Context, tx *sql.Tx, envID, id string) (ScriptRecord, error) {
-	row := tx.QueryRowContext(ctx, `SELECT `+scriptSelectColumns+` FROM ops_scripts WHERE appid=$1 AND id=$2`, envID, id)
-	return scriptRow(row)
+	row := tx.QueryRowContext(ctx, `SELECT `+scriptSelectColumns+` FROM ops_scripts WHERE id=$1`, id)
+	return scriptRow(envID, row)
 }
 
-func scriptRow(row *sql.Row) (ScriptRecord, error) {
-	rec, err := scanScriptRecord(row.Scan)
+func scriptRow(envID string, row *sql.Row) (ScriptRecord, error) {
+	rec, err := scanScriptRecord(envID, row.Scan)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ScriptRecord{}, &httpx.ReleaseError{Status: 404, Message: "脚本不存在"}
 	}
@@ -256,54 +256,47 @@ func CreateScriptTx(ctx context.Context, tx *sql.Tx, envID, actor string, in Ops
 	return saveScriptTx(ctx, tx, envID, "", actor, in)
 }
 
-// LockScriptRegistryTx serializes registration from the script library and
-// version imports. Job submission takes the shared side of this lock.
-func LockScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID string) error {
-	_, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "basic-script:"+envID)
-	return err
-}
-
 // saveScriptTx registers normalized input on both create and update.
 func saveScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
 	if err := CheckBasicScriptRules(ctx, tx, in.Content); err != nil {
 		return ScriptRecord{}, err
 	}
-	if err := LockScriptRegistryTx(ctx, tx, envID); err != nil {
+	if err := store.LockScripts(ctx, tx, false); err != nil {
 		return ScriptRecord{}, err
 	}
 	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE appid=$1 AND script_name=$2 AND id<>$3)`, envID, in.Name, id).Scan(&duplicate); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_name=$1 AND id<>$2)`, in.Name, id).Scan(&duplicate); err != nil {
 		return ScriptRecord{}, err
 	}
 	if duplicate {
 		return ScriptRecord{}, BasicInvalid("脚本名称已存在: " + in.Name)
 	}
-	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
+	rev, err := bumpScriptRegistryRevisionTx(ctx, tx)
 	if err != nil {
 		return ScriptRecord{}, err
 	}
 
 	const create = `INSERT INTO ops_scripts
- (appid,id,script_name,script_desc,type,content,sha256,execute_user,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11,$12,$13::text,now(),$13::text,now(),$13::text,now())`
+ (id,script_name,script_desc,type,content,sha256,execute_user,param_rules,grade,script_status,registry_revision,approved_by,approved_at,created_by,created_date,last_updated_by,last_updated_date)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$11,$12::text,now(),$12::text,now(),$12::text,now())`
 	const update = `UPDATE ops_scripts
- SET script_name=$3, script_desc=$4, type=$5, content=$6, sha256=$7, execute_user=$8,
-     param_rules=$9::jsonb, grade=$10, script_status=$11, registry_revision=$12,
-     approved_by=$13::text, approved_at=now(), revoked_by='', revoked_at=NULL, revoke_comment='',
-     last_updated_by=$13::text, last_updated_date=now()
- WHERE appid=$1 AND id=$2`
+ SET script_name=$2, script_desc=$3, type=$4, content=$5, sha256=$6, execute_user=$7,
+     param_rules=$8::jsonb, grade=$9, script_status=$10, registry_revision=$11,
+     approved_by=$12::text, approved_at=now(), revoked_by='', revoked_at=NULL, revoke_comment='',
+     last_updated_by=$12::text, last_updated_date=now()
+ WHERE id=$1`
 	statement := update
 	if id == "" {
 		id, statement = store.UID(), create
 	}
 	rules, _ := json.Marshal(in.ParamRules)
-	row := tx.QueryRowContext(ctx, statement+" RETURNING "+scriptSelectColumns, envID, id, in.Name, in.Description, in.Type, in.Content,
+	row := tx.QueryRowContext(ctx, statement+" RETURNING "+scriptSelectColumns, id, in.Name, in.Description, in.Type, in.Content,
 		agentproto.ScriptContentDigest(in.Content), in.ExecuteUser, string(rules), in.Grade, ScriptStatusApproved, rev, actor)
-	return scriptRow(row)
+	return scriptRow(envID, row)
 }
 
 func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment string) (ScriptRecord, error) {
-	if err := LockScriptRegistryTx(ctx, tx, envID); err != nil {
+	if err := store.LockScripts(ctx, tx, false); err != nil {
 		return ScriptRecord{}, err
 	}
 	rec, err := GetScriptTx(ctx, tx, envID, id)
@@ -313,29 +306,28 @@ func revokeScriptTx(ctx context.Context, tx *sql.Tx, envID, id, actor, comment s
 	if rec.Status != ScriptStatusApproved {
 		return ScriptRecord{}, BasicInvalid("仅已登记状态的脚本可以撤销（当前状态：" + rec.StatusLabel + "）")
 	}
-	rev, err := bumpScriptRegistryRevisionTx(ctx, tx, envID)
+	rev, err := bumpScriptRegistryRevisionTx(ctx, tx)
 	if err != nil {
 		return ScriptRecord{}, err
 	}
 	row := tx.QueryRowContext(ctx, `UPDATE ops_scripts
- SET script_status=$3, revoked_by=$4::text, revoked_at=now(), revoke_comment=$5,
-     registry_revision=$6, last_updated_by=$4::text, last_updated_date=now()
- WHERE appid=$1 AND id=$2 RETURNING `+scriptSelectColumns, envID, id, ScriptStatusRevoked, actor, strings.TrimSpace(comment), rev)
-	return scriptRow(row)
+ SET script_status=$2, revoked_by=$3::text, revoked_at=now(), revoke_comment=$4,
+     registry_revision=$5, last_updated_by=$3::text, last_updated_date=now()
+ WHERE id=$1 RETURNING `+scriptSelectColumns, id, ScriptStatusRevoked, actor, strings.TrimSpace(comment), rev)
+	return scriptRow(envID, row)
 }
 
 // BuildSignedScriptRegistryTx builds and signs the bundle of all approved scripts
 // and revoked script digests for one hiops-agent node using its per-node random signing key.
 func BuildSignedScriptRegistryTx(ctx context.Context, tx *sql.Tx, envID, nodeID string, signingKey []byte, keyVersion int) (agentproto.SignedScriptRegistry, error) {
-	rev, err := currentScriptRegistryRevisionTx(ctx, tx, envID)
+	rev, err := currentScriptRegistryRevisionTx(ctx, tx)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, coalesce(script_name,''), coalesce(type,'shell'), coalesce(content,''),
  coalesce(sha256,''), coalesce(execute_user,''), coalesce(param_rules,'{}'::jsonb), coalesce(script_status,'')
  FROM ops_scripts
- WHERE appid=$1
- ORDER BY registry_revision DESC, created_date DESC, id DESC`, envID)
+ ORDER BY registry_revision DESC, created_date DESC, id DESC`)
 	if err != nil {
 		return agentproto.SignedScriptRegistry{}, err
 	}

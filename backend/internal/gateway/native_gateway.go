@@ -33,9 +33,6 @@ import (
 var rulePathToken = regexp.MustCompile(`\{[A-Za-z0-9_.-]+\}`)
 var gatewaySlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
-// ErrEnvNotInitialized indicates a sibling environment has not yet materialized its schema.
-var ErrEnvNotInitialized = errors.New("当前环境的网关存储尚未初始化")
-
 func gatewayDBError(w http.ResponseWriter, e error) {
 	var p *pq.Error
 	if errors.As(e, &p) {
@@ -64,7 +61,6 @@ type NativeService struct {
 	TLSConfig        *tls.Config
 	Client           *http.Client
 	ProjectAuth      httpx.ProjectAuth
-	WithEnvTx        func(ctx context.Context, tx *sql.Tx, environment string, createIfMissing bool, fn func(appID string) error) error
 }
 
 func validGatewayLabel(v string) bool { return strings.TrimSpace(v) != "" && len(v) <= 150 }
@@ -212,13 +208,6 @@ func validFixedPath(v string) bool {
 	return true
 }
 
-func (s *NativeService) runEnvTx(ctx context.Context, tx *sql.Tx, env string, createIfMissing bool, fn func(appID string) error) error {
-	if s.WithEnvTx != nil {
-		return s.WithEnvTx(ctx, tx, env, createIfMissing, fn)
-	}
-	return fn(env)
-}
-
 func (s *NativeService) RegisterNativeRoutes(m *http.ServeMux) {
 	p := "/environments/{environment}/gateway"
 
@@ -323,8 +312,8 @@ func (s *NativeService) listUpstreams(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	list := GatewayUpstreamList{Items: []Upstream{}}
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error { return list.load(ctx, tx) })
-	if e != nil && !errors.Is(e, ErrEnvNotInitialized) {
+	e = store.InEnvironment(ctx, tx, p, func() error { return list.load(ctx, tx) })
+	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
@@ -369,13 +358,13 @@ func (s *NativeService) writeUpstreamAPI(w http.ResponseWriter, r *http.Request)
 	}
 
 	var saved Upstream
-	err = s.runEnvTx(ctx, tx, env, creating, func(_ string) error {
+	err = store.InEnvironment(ctx, tx, env, func() error {
 		if deleting {
 			return deleteUpstream(ctx, tx, id)
 		}
 		return saveUpstream(ctx, tx, id, actor.ID, in, &saved)
 	})
-	if errors.Is(err, ErrEnvNotInitialized) || errors.Is(err, sql.ErrNoRows) {
+	if errors.Is(err, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "上游服务不存在")
 		return
 	}
@@ -463,23 +452,18 @@ func (s *NativeService) listRules(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	items := []UnifiedRuleView{}
-	var callerAppID string
-	e = s.runEnvTx(ctx, tx, p, false, func(appID string) error {
-		callerAppID = appID
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		var err error
 		items, err = scanUnifiedRules(ctx, tx, where+" ORDER BY name,id", args...)
 		return err
 	})
-	if errors.Is(e, ErrEnvNotInitialized) {
-		e = nil
-	}
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
 	}
 	// This is the platform binding used by gatewayInvoke for sessions and
 	// personal tokens. Deployment slugs and rule owners are separate data.
-	httpx.WriteJSON(w, 200, GatewayRuleList{EnvID: p, CallerAppID: callerAppID, Items: items, Total: len(items)})
+	httpx.WriteJSON(w, 200, GatewayRuleList{EnvID: p, CallerAppID: p, Items: items, Total: len(items)})
 }
 
 func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
@@ -498,7 +482,7 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	result := GatewayRuleDetail{EnvID: p}
-	e = s.runEnvTx(ctx, tx, p, false, func(appID string) error {
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		list, err := scanUnifiedRules(ctx, tx, " AND id=$1", id)
 		if err != nil {
 			return err
@@ -506,11 +490,11 @@ func (s *NativeService) getRule(w http.ResponseWriter, r *http.Request) {
 		if len(list) == 0 {
 			return sql.ErrNoRows
 		}
-		result.CallerAppID = appID
+		result.CallerAppID = p
 		result.Rule = list[0]
 		return nil
 	})
-	if errors.Is(e, ErrEnvNotInitialized) || errors.Is(e, sql.ErrNoRows) {
+	if errors.Is(e, sql.ErrNoRows) {
 		httpx.Fail(w, 404, "接口规则不存在")
 		return
 	}
@@ -571,7 +555,7 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 	}
 	rev := 1
 	var refFields httpx.FieldErrors
-	e = s.runEnvTx(ctx, tx, p, true, func(appID string) error {
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		if in.Service != "" {
 			var enabled bool
 			err := tx.QueryRowContext(ctx, "SELECT enabled FROM gateway_upstreams WHERE alias=$1 FOR SHARE", in.Service).Scan(&enabled)
@@ -602,7 +586,7 @@ func (s *NativeService) saveRule(w http.ResponseWriter, r *http.Request) {
 		}
 		ruleAppID := strings.TrimSpace(in.AppID)
 		if ruleAppID == "" {
-			ruleAppID = appID
+			ruleAppID = p
 		}
 		desc := strings.TrimSpace(in.Description)
 		if desc == "" {
@@ -687,7 +671,7 @@ func (s *NativeService) deleteRuleAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var deleted bool
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM gateway_rules WHERE rule_kind='api' AND id=$1`, id)
 		if err != nil {
 			return err
@@ -742,7 +726,7 @@ func (s *NativeService) updateRuleAuthAPI(w http.ResponseWriter, r *http.Request
 		httpx.ChangeHTTP(w, e)
 		return
 	}
-	e = s.runEnvTx(ctx, tx, p, true, func(_ string) error {
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		var revision int
 		if err := tx.QueryRowContext(ctx, "SELECT revision FROM gateway_rules WHERE rule_kind='api' AND id=$1 FOR UPDATE", id).Scan(&revision); err != nil {
 			return err
@@ -872,7 +856,7 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	items := []UnifiedCallView{}
 	var total int
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		query, params := where, args
 		if before == "" {
 			if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM gateway_calls c WHERE true"+where, args...).Scan(&total); err != nil {
@@ -888,9 +872,6 @@ func (s *NativeService) listCallsAPI(w http.ResponseWriter, r *http.Request) {
 		items, err = scanUnifiedCalls(ctx, tx, query, append(params, limit+1)...)
 		return err
 	})
-	if errors.Is(e, ErrEnvNotInitialized) {
-		e = nil
-	}
 	if e != nil {
 		httpx.InternalError(w, e)
 		return
@@ -924,7 +905,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 	defer tx.Rollback()
 	var item UnifiedCallView
 	found := false
-	e = s.runEnvTx(ctx, tx, p, false, func(_ string) error {
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		list, err := scanUnifiedCalls(ctx, tx, " AND c.id = $1", id)
 		if err != nil || len(list) == 0 {
 			return err
@@ -933,7 +914,7 @@ func (s *NativeService) getCallAPI(w http.ResponseWriter, r *http.Request) {
 		found = true
 		return nil
 	})
-	if errors.Is(e, ErrEnvNotInitialized) || (!found && e == nil) {
+	if !found && e == nil {
 		httpx.Fail(w, 404, "调用记录不存在")
 		return
 	}
@@ -1016,7 +997,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 	var retryAfter int
 	var allowHeader string
 
-	e = s.runEnvTx(ctx, tx, p, true, func(envAppID string) error {
+	e = store.InEnvironment(ctx, tx, p, func() error {
 		// The same row supplies list, detail and invocation. Resolve explicit IDs before
 		// external keys or names. "default" follows the environment's current default.
 		rules, err := scanUnifiedRules(ctx, tx, `
@@ -1035,7 +1016,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 			httpErr = &httpx.ReleaseError{Status: 409, Message: "接口规则已停用"}
 			return nil
 		}
-		if err := authorizeExternalCaller(rule, envAppID, r.Header.Values("X-Caller-App")); err != nil {
+		if err := authorizeExternalCaller(rule, p, r.Header.Values("X-Caller-App")); err != nil {
 			httpErr = err
 			return nil
 		}
@@ -1105,7 +1086,7 @@ func (s *NativeService) gatewayInvoke(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(ctx, `
 INSERT INTO gateway_calls (id, environment_id, rule_id, rule_name, caller_type, caller_id, app_id, method, request_path)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-			callID, p, rule.ID, rule.Name, callerType, a.ID, envAppID, r.Method, dest.EscapedPath())
+			callID, p, rule.ID, rule.Name, callerType, a.ID, p, r.Method, dest.EscapedPath())
 		return err
 	})
 	if e != nil {
@@ -1160,7 +1141,7 @@ func (s *NativeService) finishGatewayCall(ctx context.Context, environment, call
 		return err
 	}
 	defer tx.Rollback()
-	err = s.runEnvTx(ctx, tx, environment, true, func(_ string) error {
+	err = store.InEnvironment(ctx, tx, environment, func() error {
 		statusText := "fail"
 		if delivered && code >= 200 && code < 400 {
 			statusText = "success"

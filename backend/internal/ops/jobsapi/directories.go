@@ -161,7 +161,11 @@ func (s *Service) changeDirectory(w http.ResponseWriter, r *http.Request) {
 		_, err = tx.ExecContext(ctx, `INSERT INTO ops_collection_directories(id,environment_id,name,root_path,created_by) VALUES($1,$2,$3,$4,$5)`, entry.ID, env, in.Name, in.Path, actor.ID)
 		var pg *pq.Error
 		if errors.As(err, &pg) && pg.Code == "23505" {
-			httpx.Fail(w, 409, "本环境已有同名或相同路径的授权")
+			if strings.Contains(pg.Constraint, "root_path") {
+				httpx.FailField(w, "path", "这个目录已经登记过")
+			} else {
+				httpx.FailField(w, "name", "这个环境里已经有同名的目录")
+			}
 			return
 		}
 		result = entry

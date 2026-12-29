@@ -47,7 +47,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := env.ExecContext(ctx, `INSERT INTO config_files(id,environment_id,application,file_name,current_version) VALUES('f1','east','g','app.conf',1)`); err != nil {
+	if _, err := env.ExecContext(ctx, `INSERT INTO config_files(id,application,file_name,current_version) VALUES('f1','g','app.conf',1)`); err != nil {
 		t.Fatal(err)
 	}
 	registry := environment.EnvRegistryConfiguration{URL: "https://registry.invalid", Namespace: "ns", TokenRealm: "realm", Mode: "basic", CACertPEM: "ca", AllowInsecureHTTP: true}
@@ -65,8 +65,10 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 		"env_registries.sealed_credentials": {environment.RegistrySecretOwner("east", registry), bytea,
 			`INSERT INTO env_registries(environment_id,registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,sealed_credentials,revision)
  VALUES('east','https://registry.invalid','ns','realm','basic','ca',true,$1,1)`},
-		"env_integrations.secret_enc": {filestore.SecretOwner("east", "k8s_cluster"), bytea,
+		"env_integrations.secret_enc": {environment.IntegrationSecretOwner("east", "k8s_cluster"), bytea,
 			`INSERT INTO env_integrations(scope,kind,secret_enc) VALUES('east','k8s_cluster',$1)`},
+		"env_file_stores.sealed": {filestore.SecretOwner("s1", "east", "https://s3.invalid", "files", "r1"), bytea,
+			`INSERT INTO env_file_stores(id,environment_id,name,revision,endpoint,bucket,region,sealed) VALUES('s1','east','files',1,'https://s3.invalid','files','r1',$1)`},
 		"env_database_connections.sealed": {dbconn.SecretOwner("east", "db1", "orders", "orders_db", "3"), bytea,
 			`INSERT INTO env_database_connections(id,environment_id,name,dbname,sealed,revision,updated_by) VALUES('db1','east','orders','orders_db',$1,3,'u1')`},
 		"iam_sso_providers.secret_ciphertext": {sso.SecretOwner("oidc"), bytea,
@@ -88,7 +90,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 		"deploy_template_passwords.sealed": {deployapi.PasswordOwner("east", "tpl", "digest"), bytea,
 			`INSERT INTO deploy_template_passwords(id,template_id,step_digest,sealed) VALUES('pw1','tpl','digest',$1)`},
 		"env_api_call_rules.credentials_encrypted": {apicall.RuleSecretOwner("east", "r1"), plain,
-			`INSERT INTO env_api_call_rules(id,environment_id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','east','r1','https://api.invalid/','bearer',$1)`},
+			`INSERT INTO env_api_call_rules(id,name,https_prefix,auth_type,credentials_encrypted) VALUES('r1','r1','https://api.invalid/','bearer',$1)`},
 		"delivery_parameters.key_value": {parameter.SecretOwner("service", "east", "orders", "DB_PASSWORD"), param,
 			`INSERT INTO delivery_parameters(id,key_name,key_value,sensitive,parameter_type,appid,mapping) VALUES('v1','DB_PASSWORD',$1,true,'service','east','orders')`},
 		"config_items.secret": {configcenter.ItemSecretOwner("east", "i1"), bytea,
@@ -166,7 +168,7 @@ func TestEverySealedColumnRotatesPostgres(t *testing.T) {
 func TestEverySealingFileIsKnown(t *testing.T) {
 	rotated := []string{
 		"configcenter/items.go", "delivery/parameter/api_v1.go", "delivery/site/planning.go", "delivery/site/snapshot_values.go",
-		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
+		"deploy/api/step_wire.go", "deploy/apicall/rules.go", "environment/dbconn/connection.go", "environment/filestore/http.go", "environment/integrations_k8s.go", "environment/integrations_store.go",
 		"environment/system_registry.go", "iam/auth_policy.go", "iam/sso/sso.go", "iam/totp/totp.go", "notification/channels.go", "ops/script_signing_key.go",
 	}
 	inFlight := []string{"deploy/apicall/platform_scope.go", "deploy/configupdate/rows.go", "ops/collect/frames/frames.go"}

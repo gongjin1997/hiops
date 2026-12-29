@@ -588,7 +588,7 @@ func TestDeliveryRetryReplacementPostgres(t *testing.T) {
 	h := f.h
 	retry, ignore := first.PlanItems[0], first.PlanItems[1]
 	h.API("POST", f.path+"/actions/waive", map[string]string{"planItemId": ignore.ID, "reason": "本轮排除"}, 200, nil)
-	reg := h.Server.ExecutionService().Registry
+	reg := h.Server.Execution.Registry
 	original, ok := reg.Get("script")
 	if !ok {
 		t.Fatal("missing script executor")
@@ -652,7 +652,7 @@ func TestDeliveryRetrySingleConnectionPostgres(t *testing.T) {
 			defer h.DB.SetMaxOpenConns(before)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			got, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
+			got, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: latest})
 			if err != nil || got.Status != workflow.StatusRunning || len(got.PlanItems) != 2 {
 				t.Fatalf("retry with one connection: %v (context=%v) status=%q items=%d", err, ctx.Err(), got.Status, len(got.PlanItems))
 			}
@@ -735,7 +735,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 				t.Helper()
 				var last string
 				for _, pv := range f.versions[:2] {
-					digest, err := h.Server.SiteService().PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
+					digest, err := h.Server.Sites.PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -832,7 +832,7 @@ func TestDeliveryRetryRunChangePostgres(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := h.Server.WorkflowService().RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{})
+		_, err := h.Server.Workflows.RetryFailed(ctx, h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{})
 		done <- err
 	}()
 	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_projects", 8*time.Second)

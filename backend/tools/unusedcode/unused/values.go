@@ -14,9 +14,7 @@ import (
 
 // sameOnPurpose are parameters that get one fixed value today and still stay.
 var sameOnPurpose = map[string]string{
-	"objectstore.ObjectStore.ListDirectory(bucket)": "每个对象存储方法都带桶名，空值是默认桶",
-	"objectstore.ObjectStore.PutStream(bucket)":     "每个对象存储方法都带桶名，空值是默认桶",
-	"openapi.ValidateDomainWriteContracts(match)":   "测试按业务范围筛选接口",
+	"openapi.ValidateDomainWriteContracts(match)": "测试按业务范围筛选接口",
 }
 
 // function is what the calls of one function show.

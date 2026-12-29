@@ -44,12 +44,12 @@ func (s *Service) getStackOpsView(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	env, err := s.open(ctx, r.PathValue("environment"))
+	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	tx, err := env.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		statusError(w, err)
 		return
@@ -149,24 +149,21 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	ctx := r.Context()
-	env, err := s.open(ctx, r.PathValue("environment"))
+	db, err := s.OpenEnvDB(ctx, r.PathValue("environment"))
 	if err != nil {
 		statusError(w, err)
 		return
 	}
 	scope := s.scope(r, actor.ID, req.Confirm)
-	b, err := scope.Start(ctx, env.DB, req.Expected, req.Sequence)
+	b, err := scope.Start(ctx, db, req.Expected, req.Sequence)
 	if err != nil {
 		statusError(w, err)
 		return
 	}
-	results, runErr := env.runChecks(b.Context(ctx))
-	if err = b.Finish(ctx, env.DB, results, runErr); err != nil {
+	results, runErr := s.runChecks(b.Context(ctx))
+	if err = b.Finish(ctx, db, results, runErr); err != nil {
 		statusError(w, err)
 		return
-	}
-	if s.AuditPlatformEvent != nil {
-		_ = s.AuditPlatformEvent(ctx, b.Env, b.Actor, "deploy.stack.status.check", b.ID)
 	}
 	httpx.WriteJSON(w, 200, StackCheckRun{StackID: b.ID, CheckSequence: b.State.Sequence, CheckState: b.State.Status,
 		Verdict: b.State.Verdict, Results: b.State.Results})
@@ -174,7 +171,7 @@ func (s *Service) triggerStackOpsStatusCheck(w http.ResponseWriter, r *http.Requ
 
 func (s *Service) runChecks(ctx context.Context) ([]observe.CheckResult, error) {
 	b := stack.ActiveCheck(ctx)
-	if b == nil || b.Env != s.EnvironmentID || s.RunNodeServiceCheck == nil {
+	if b == nil || b.Env == "" || s.RunNodeServiceCheck == nil {
 		return nil, stack.ErrCheckUnbound
 	}
 	results := []observe.CheckResult{}

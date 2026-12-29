@@ -89,7 +89,7 @@ func (s *Service) ResolveNodeCheckTargets(ctx context.Context, tx *sql.Tx, proje
 	return resolved, nil
 }
 
-func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, envID string, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
+func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, def observe.CheckDefinition) (*agentproto.ServiceCheckWork, error) {
 	work := &agentproto.ServiceCheckWork{
 		CheckID:            def.ID,
 		CheckName:          def.Name,
@@ -113,7 +113,7 @@ func (s *Service) BuildServiceCheckWork(ctx context.Context, tx *sql.Tx, envID s
 	if def.CheckType == observe.CheckTypeScript {
 		var scriptType, content, rawStatus, storedDigest string
 		err := tx.QueryRowContext(ctx, `SELECT lower(type),content,script_status,lower(sha256)
- FROM ops_scripts WHERE appid=$1 AND id=$2`, envID, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
+ FROM ops_scripts WHERE id=$1`, def.Config.ScriptID).Scan(&scriptType, &content, &rawStatus, &storedDigest)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, errors.New("脚本库中未找到指定的检查脚本")
 		}
@@ -144,7 +144,7 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 	}
 	timeout := min(max(def.TimeoutSeconds+15, 20), 300)
 	jobID := "chkjob-" + store.UID()[:16]
-	job := ops.NodeJob{ID: jobID, App: project, Actor: actor,
+	job := ops.NodeJob{ID: jobID, Actor: actor,
 		Kind: "runscript", Name: "服务检查:" + def.Name, Message: "节点服务检查已登记",
 		Fingerprint: ops.ServiceCheckFingerprintPrefix + runID + "/" + def.ID + "/" + store.UID()[:8],
 		Work:        agentproto.OperationWork{Timeout: timeout, User: spec.ScriptUser, ServiceCheck: spec}}
@@ -183,10 +183,10 @@ func (s *Service) DispatchNodeServiceCheckTx(ctx context.Context, tx *sql.Tx, pr
 
 // Poll only the pending flag. Fetch receipt bodies once, when all targets
 // finish or the synchronous wait ends, even if the queue deadline is later.
-func (s *Service) readNodeServiceCheckJob(ctx context.Context, job dispatchedNodeCheckJob, atLimit bool) (bool, []observe.CheckResult, error) {
+func readNodeServiceCheckJob(ctx context.Context, db *sql.DB, job dispatchedNodeCheckJob, atLimit bool) (bool, []observe.CheckResult, error) {
 	if !atLimit {
 		var waiting bool
-		if err := s.DB.QueryRowContext(ctx, `SELECT EXISTS(
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(
  SELECT 1 FROM ops_jobs j JOIN ops_job_targets t ON t.job=j.id
  WHERE j.id=$1 AND j.deadline>statement_timestamp() AND t.status IN ('queued','running'))`, job.JobID).Scan(&waiting); err != nil {
 			return false, nil, err
@@ -195,7 +195,7 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, job dispatchedNod
 			return false, nil, nil
 		}
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT node_name,status,coalesce(receipt,'{}'::jsonb)
+	rows, err := db.QueryContext(ctx, `SELECT node_name,status,coalesce(receipt,'{}'::jsonb)
  FROM ops_job_targets WHERE job=$1`, job.JobID)
 	if err != nil {
 		return false, nil, err
@@ -260,13 +260,13 @@ func (s *Service) readNodeServiceCheckJob(ctx context.Context, job dispatchedNod
 	return true, results, nil
 }
 
-func (s *Service) waitNodeCheckJobs(ctx context.Context, jobs []dispatchedNodeCheckJob, timeoutSeconds int) ([]observe.CheckResult, error) {
+func waitNodeCheckJobs(ctx context.Context, db *sql.DB, jobs []dispatchedNodeCheckJob, timeoutSeconds int) ([]observe.CheckResult, error) {
 	deadline := time.Now().Add(time.Duration(max(15, timeoutSeconds+10)) * time.Second)
 	var results []observe.CheckResult
 	for len(jobs) > 0 {
 		pending := jobs[:0]
 		for _, job := range jobs {
-			done, got, err := s.readNodeServiceCheckJob(ctx, job, !time.Now().Before(deadline))
+			done, got, err := readNodeServiceCheckJob(ctx, db, job, !time.Now().Before(deadline))
 			if err != nil {
 				return nil, err
 			}
@@ -343,7 +343,11 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	db, err := s.OpenEnvDB(ctx, project)
+	if err != nil {
+		return observe.CheckRun{}, err
+	}
+	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return observe.CheckRun{}, err
 	}
@@ -366,7 +370,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			return observe.CheckRun{}, err
 		}
 	}
-	spec, err := s.BuildServiceCheckWork(ctx, tx, project, def)
+	spec, err := s.BuildServiceCheckWork(ctx, tx, def)
 	if err != nil {
 		return observe.CheckRun{}, &observe.CheckValidationError{Message: err.Error()}
 	}
@@ -397,7 +401,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 		detached, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if _, closeErr := s.DB.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
+		if _, closeErr := db.ExecContext(detached, `UPDATE observe_check_runs SET status='failed',finished_at=clock_timestamp(),
  summary=$3 WHERE environment_id=$1 AND id=$2 AND status='running'`, project, run.ID, summary); closeErr != nil {
 			slog.ErrorContext(detached, "无法结束已中断的服务检查", "runId", run.ID, "errorType", fmt.Sprintf("%T", closeErr))
 		}
@@ -424,7 +428,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 		qTx := tx
 		if bound == nil {
-			qTx, err = s.DB.BeginTx(ctx, nil)
+			qTx, err = db.BeginTx(ctx, nil)
 			if err != nil {
 				return observe.CheckRun{}, err
 			}
@@ -439,7 +443,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 			return observe.CheckRun{}, err
 		}
 
-		received, err := s.waitNodeCheckJobs(ctx, dispatchedJobs, def.TimeoutSeconds)
+		received, err := waitNodeCheckJobs(ctx, db, dispatchedJobs, def.TimeoutSeconds)
 		if err != nil {
 			return observe.CheckRun{}, err
 		}
@@ -451,7 +455,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 				attemptResults[i].Detail = nil
 			}
 		}
-		wTx, err := s.DB.BeginTx(ctx, nil)
+		wTx, err := db.BeginTx(ctx, nil)
 		if err != nil {
 			return observe.CheckRun{}, err
 		}
@@ -464,7 +468,7 @@ func (s *Service) RunNodeServiceCheck(ctx context.Context, project, actor string
 		}
 	}
 
-	fTx, err := s.DB.BeginTx(ctx, nil)
+	fTx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return observe.CheckRun{}, err
 	}
