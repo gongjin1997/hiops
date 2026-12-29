@@ -50,7 +50,6 @@ export const auth = {
   } as Record<string, string>,
   ssoErrorFallback: '单点登录未能完成，请重试或使用本地账号登录',
   badCredentials: '登录名或密码不正确',
-  badCredentialsLeft: (n: number) => `登录名或密码不正确，还可以再试 ${n} 次`,
   locked: '尝试次数过多，请 15 分钟后再试，或联系平台管理员解锁',
   tempExpired: '临时密码已过期，请联系平台管理员重设密码',
   rateLimited: '登录次数过多，请稍后再试',

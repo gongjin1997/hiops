@@ -34,10 +34,10 @@ func init() {
 			"GET /me/navigation":     {QueryParameters: env},
 			"GET /me/permissions":    {QueryParameters: env},
 			"GET /me":                {QueryParameters: env},
-			"POST /login": {AdditionalErrors: map[string]any{"401": struct {
-				Error       string `json:"error"`
-				MfaRequired bool   `json:"mfaRequired"`
-			}{}}, ErrorStatuses: map[string]string{"423": "账号暂时锁定", "429": "登录尝试过于频繁"}},
+			"POST /login": {ErrorStatuses: map[string]string{
+				"401": "登录未完成，MFA_REQUIRED 表示需要双因素验证码或恢复码",
+				"423": "账号暂时锁定", "429": "登录尝试过于频繁",
+			}},
 			"POST /me/password": {RequestSchema: "IAMPasswordChangeRequest"},
 		},
 	})
@@ -474,10 +474,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		httpx.WriteJSON(w, http.StatusUnauthorized, map[string]any{
-			"error":       "请输入有效的双因素动态验证码或恢复码",
-			"mfaRequired": true,
-		})
+		httpx.FailCode(w, http.StatusUnauthorized, "MFA_REQUIRED", "请输入有效的双因素动态验证码或恢复码", nil)
 		return
 	}
 	if rErr := s.recordLoginAttempt(r.Context(), normUser, ip, true); rErr != nil {

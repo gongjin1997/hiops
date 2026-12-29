@@ -43,6 +43,7 @@ describe('组件总览', () => {
     cleanup()
     mount(true)
     expect(screen.getByText(T.intro)).toBeTruthy()
+    expect(screen.getByText(msg.common.errors.requestFailed('146c2f8a'))).toBeTruthy()
   })
 
   it('主机列表从末项开始，搜索选中后清空筛选并显示全部', async () => {

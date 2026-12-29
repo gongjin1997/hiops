@@ -38,6 +38,27 @@ const failure = (details: Record<string, unknown>) =>
     { error: { code: 'INTERNAL_ERROR', message: 'private-cause', details }, requestId: id },
     'fallback',
   )
+it.each([{ error: 'raw' }, { message: 'raw' }, { error: [] }, null])(
+  '非标准错误不采用自由文本，不保留响应正文 %j',
+  (raw) => {
+    const error = parseErrorBody(422, raw, 'fallback')
+    expect(error.message).toBe('fallback')
+    expect(error).not.toHaveProperty('body')
+  },
+)
+it('忽略错误结构外的请求编号，不向表单转交原始响应', () => {
+  const error = parseErrorBody(
+    422,
+    {
+      error: { code: 'BAD_REQUEST', message: '名称有误', details: { field: 'name' } },
+      requestId: id,
+    },
+    'fallback',
+  )
+  expect(error).not.toHaveProperty('body')
+  expect(error.fieldErrors).toEqual([{ field: 'name', message: '名称有误' }])
+  expect(error.details).not.toHaveProperty('requestId')
+})
 const copyButton = () => screen.getByRole('button', { name: '复制请求编号' })
 const write = vi.fn<(value: string) => Promise<void>>()
 let user: ReturnType<typeof userEvent.setup>

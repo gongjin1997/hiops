@@ -2,11 +2,10 @@ import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useMe, useNavigation } from '@/lib/auth'
 import { newIdempotencyKey } from '@/lib/request/client'
-import { ApiError, isApiError } from '@/lib/request/errors'
+import { ApiError, isApiError, errorRequestId } from '@/lib/request/errors'
 import { adminKeys } from './api'
 import {
   canTest,
-  errorNumber,
   notifications,
   receipt,
   type Channel,
@@ -56,7 +55,7 @@ export function useNotificationChannels(statusDenied = false) {
         if (isApiError(error) && error.status === 403) return 'denied'
         if (isApiError(error) && error.status === 404) return null
         throw new ApiError(isApiError(error) ? error.status : 0, N.unavailable, '', {
-          requestId: errorNumber(error),
+          requestId: errorRequestId(error),
         })
       }
     },
@@ -159,7 +158,7 @@ export function useNotificationChannels(statusDenied = false) {
         return
       }
       next.message = isApiError(error) && error.status === 409 ? N.testConflict : N.unknown
-      next.requestId = errorNumber(error)
+      next.requestId = errorRequestId(error)
     } finally {
       if (!controller.signal.aborted) {
         const updated = await refresh()

@@ -210,7 +210,10 @@ it('双因素步骤切换恢复码/验证码时清空残留输入，返回登录
     if (url.pathname.endsWith('/bootstrap')) return Response.json({ user: null })
     if (url.pathname.endsWith('/sso/providers')) return Response.json({ enabled: false })
     if (url.pathname.endsWith('/login')) {
-      return Response.json({ error: '需要双因素验证码', mfaRequired: true }, { status: 401 })
+      return Response.json(
+        { error: { code: 'MFA_REQUIRED', message: '需要双因素验证码' } },
+        { status: 401 },
+      )
     }
     return Response.json({}, { status: 404 })
   })

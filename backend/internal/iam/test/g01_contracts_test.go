@@ -74,6 +74,13 @@ func assertSchemaFields(t *testing.T, doc openapi.Document, ref any, wantSchema 
 
 func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
+	login := doc.Paths["/login"]["post"].(map[string]any)
+	unauthorized := login["responses"].(map[string]any)["401"].(map[string]any)
+	content := unauthorized["content"].(map[string]any)["application/json"].(map[string]any)
+	schema := content["schema"].(map[string]any)
+	if len(schema) != 1 || schema["$ref"] != "#/components/schemas/ErrorEnvelope" || !strings.Contains(unauthorized["description"].(string), "MFA_REQUIRED") {
+		t.Fatal("登录 401 应只返回 ErrorEnvelope，并标明双因素验证错误码")
+	}
 
 	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
 		t.Fatalf("CheckISS24Typos found unexpected hits: %v", typos)

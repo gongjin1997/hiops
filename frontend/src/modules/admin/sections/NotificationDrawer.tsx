@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { msg } from '@/i18n'
-import { isApiError } from '@/lib/request/errors'
+import { isApiError, errorRequestId } from '@/lib/request/errors'
 import F from '../notificationMessages.json'
 import { notify as N } from '../integrationMessages.json'
 import {
@@ -9,7 +9,6 @@ import {
   channelBody,
   createSaveIntent,
   draftErrors,
-  errorNumber,
   notifications,
   robotHosts,
   testSummary,
@@ -341,7 +340,7 @@ export function NotificationDrawer({ original, list, model, onClose, onSaved }: 
           return
         }
       }
-      const number = errorNumber(e)
+      const number = errorRequestId(e)
       setError(
         <>
           {N.saveError} {number && <CopyText value={number} />}

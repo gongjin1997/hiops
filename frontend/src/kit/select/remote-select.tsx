@@ -3,7 +3,7 @@ import * as React from 'react'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { msg } from '@/i18n'
-import { isApiError } from '@/lib/request/errors'
+import { isApiError, errorRequestId } from '@/lib/request/errors'
 import { CopyText } from '../display/text'
 import { type Option, Select } from './select'
 
@@ -97,13 +97,6 @@ function highlight(text: string, q: string): ReactNode {
       {text.slice(at + q.length)}
     </>
   )
-}
-
-/** 出错时可以报给管理员的请求编号（只认安全的字符）。 */
-function requestIdOf(error: unknown): string | undefined {
-  if (!isApiError(error)) return undefined
-  const id = error.details.requestId ?? error.body.requestId
-  return typeof id === 'string' && /^[\w-]{1,80}$/.test(id) ? id : undefined
 }
 
 const defaultDenied = (error: unknown) =>
@@ -233,7 +226,7 @@ export function RemoteSelect<C extends CandidateLike>(props: RemoteSelectProps<C
   }
 
   const S = msg.common.select
-  const requestId = list.isError ? requestIdOf(list.error) : undefined
+  const requestId = list.isError ? errorRequestId(list.error) : undefined
   let footer: ReactNode = null
   if (list.isFetchingNextPage) footer = S.loadingMore
   else if (broken)

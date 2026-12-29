@@ -1,6 +1,4 @@
-// 统一的错误模型（DESIGN.md「数据层」）。服务端的错误信封是 {"error":{"code","message","details"}}；
-// 少数旧路径把 error 写成字符串（如登录时 {"error":"…","mfaRequired":true}），这里一并兼容。
-
+// 平台错误只读取 ErrorEnvelope.error（DESIGN.md「数据层」）。
 export type ErrorKind =
   | 'unauthenticated'
   | 'forbidden'
@@ -20,21 +18,13 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly details: Record<string, unknown>
-  readonly body: Record<string, unknown>
 
-  constructor(
-    status: number,
-    message: string,
-    code = '',
-    details: Record<string, unknown> = {},
-    body: Record<string, unknown> = {},
-  ) {
+  constructor(status: number, message: string, code = '', details: Record<string, unknown> = {}) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.details = details
-    this.body = body
   }
 
   get kind(): ErrorKind {
@@ -68,29 +58,35 @@ export class ApiError extends Error {
   }
 }
 
-/** 从响应体解析错误。body 可能为空或不是 JSON。 */
+function record(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
 export function parseErrorBody(status: number, body: unknown, fallback: string): ApiError {
-  if (body && typeof body === 'object') {
-    const b = body as Record<string, unknown>
-    const e = b.error
-    if (e && typeof e === 'object') {
-      const eo = e as Record<string, unknown>
-      return new ApiError(
-        status,
-        typeof eo.message === 'string' && eo.message ? eo.message : fallback,
-        typeof eo.code === 'string' ? eo.code : '',
-        eo.details && typeof eo.details === 'object' ? (eo.details as Record<string, unknown>) : {},
-        b,
-      )
-    }
-    if (typeof e === 'string' && e) return new ApiError(status, e, '', {}, b)
-    if (typeof b.message === 'string' && b.message)
-      return new ApiError(status, b.message, '', {}, b)
-  }
-  return new ApiError(status, fallback)
+  const e = record(body) ? body.error : undefined
+  if (!record(e)) return new ApiError(status, fallback)
+  return new ApiError(
+    status,
+    typeof e.message === 'string' && e.message ? e.message : fallback,
+    typeof e.code === 'string' ? e.code : '',
+    record(e.details) ? e.details : {},
+  )
 }
 
 export const isApiError = (e: unknown): e is ApiError => e instanceof ApiError
+
+export function validRequestId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(value) &&
+    !/^(?:hiops_(?:pat|sa)_|eyJ[^.]*\.)/i.test(value)
+  )
+}
+
+export function errorRequestId(error: unknown): string {
+  const id = isApiError(error) ? error.details.requestId : undefined
+  return validRequestId(id) ? id : ''
+}
 
 export type FieldNameMapper =
   | Record<string, string | (string | number)[]>

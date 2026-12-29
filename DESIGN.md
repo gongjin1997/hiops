@@ -768,11 +768,11 @@ frontend/src/
 页面 → modules/<分组>/api.ts → lib/request → /api/v1
 ```
 
-页面不直接 `fetch`（`no-direct-fetch`）。
+页面不直接 `fetch`（`no-direct-fetch`）。平台接口只从 `error.code`、`error.message`、`error.details` 读取失败原因。请求编号取自 `error.details.requestId`。只显示合法编号，复制时使用完整编号。
 
 | 返回 | 界面怎么做 |
 |---|---|
-| 401 | 去登录页，登录后回来 |
+| 401 | 登录时遇到 `MFA_REQUIRED` 进入双因素验证。其他页面会话失效时去登录页，登录后回来 |
 | 403 | 操作：显示服务端消息。页面：没权限的整页状态 |
 | 404 | 对象不存在的整页状态 |
 | 409、412、428 | 数据被别人改了，保留输入（见“未保存的修改”） |

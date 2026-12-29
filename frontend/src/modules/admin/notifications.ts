@@ -1,7 +1,7 @@
 // 平台通知只在管理、发送、回执和业务候选路由都已注册时读取。
 // 旧版的 integrations.notify 由审批汇总产生，不能用来判断是否开放。
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
-import { isApiError } from '@/lib/request/errors'
+import { isApiError, validRequestId } from '@/lib/request/errors'
 import { msg } from '@/i18n'
 import type { RuntimeSettings } from './api'
 import { notify as N } from './integrationMessages.json'
@@ -107,18 +107,6 @@ export function registered(paths?: Paths) {
 // 原通用列表可没有 kinds。新服务以本次 capabilities.kinds 为准，不从渠道名称或主机猜类型。
 export const availableKinds = (list: ChannelList): ChannelKind[] => list.kinds ?? ['webhook']
 
-export function requestNumber(value: unknown) {
-  return typeof value === 'string' &&
-    /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(value) &&
-    !/^(?:hiops_(?:pat|sa)_|eyJ[^.]*\.)/i.test(value)
-    ? value
-    : ''
-}
-
-export function errorNumber(error: unknown) {
-  return isApiError(error) ? requestNumber(error.details.requestId ?? error.body.requestId) : ''
-}
-
 // 不缓存接口的自由文本 message，也不把服务端可能附带的连接参数传给界面。
 export function receipt(
   result: (TestResult & { message?: unknown }) | null,
@@ -158,7 +146,7 @@ export function receipt(
     channelId: channel.id,
     revision: channel.revision,
     status: ['succeeded', 'failed', 'pending'].includes(status) ? status : 'unknown',
-    requestId: requestNumber(result.requestId),
+    requestId: validRequestId(result.requestId) ? result.requestId : '',
     createdAt,
     finishedAt,
     ...(retry && { retry }),

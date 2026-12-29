@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { msg } from '@/i18n'
 import { normalizeEnvClass } from '@/lib/env'
-import { isApiError } from '@/lib/request/errors'
+import { isApiError, errorRequestId } from '@/lib/request/errors'
 import {
   databases,
   fieldName,
@@ -170,11 +170,8 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
             return
           }
         }
-        if (
-          typeof e.details.requestId === 'string' &&
-          (!input.password || !e.details.requestId.includes(input.password))
-        )
-          setRequestId(e.details.requestId)
+        const id = errorRequestId(e)
+        if (id && (!input.password || !id.includes(input.password))) setRequestId(id)
       }
       setError(requestError(e, D.notSaved))
     } finally {

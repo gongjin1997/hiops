@@ -23,7 +23,6 @@ export function commandError(error: ApiError): ApiError {
     [...reasons].join(msg.common.titleSep),
     error.code,
     error.details,
-    error.body,
   )
 }
 
