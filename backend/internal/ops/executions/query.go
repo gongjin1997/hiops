@@ -21,12 +21,12 @@ const kernelRows = `SELECT id,
  kind,'/executions/', status, COALESCE(started_at,created_at), finished_at, name,
  COALESCE(NULLIF(service_name,''),name), actor,
  COALESCE(NULLIF(manual_reason,''),NULLIF(error_message,''),NULLIF(summary_json::text,'{}'),'')
- FROM exec_runs WHERE environment_id=$1 AND parent_run_id=''`
+ FROM `
 
 const jobStatus = `CASE status WHEN 'success' THEN 'succeeded' WHEN 'fail' THEN 'failed' ELSE status END`
 const jobRows = `SELECT id,'ops_job','','/executions/ops_job/',` + jobStatus + `,
  started_at,finished_at,name,kind,requester,kind
- FROM ops_jobs WHERE `
+ FROM `
 
 // 由内核运行和服务检查派发的底层作业不能重复统计或告警。
 func standaloneJobs(prefixArg string) string {
@@ -46,8 +46,8 @@ const workflowRows = `SELECT r.id,'workflow_run','','/executions/workflow_run/',
  WHERE r.environment_id=$1`
 
 const releaseRows = `SELECT id,'release','','/releases/',
- CASE WHEN status IN ('queued','running') AND EXISTS
-  (SELECT 1 FROM release_tasks t WHERE t.release_id=release_records.id AND t.result_uncertain)
+ CASE WHEN status IN ('queued','running') AND id IN
+  (SELECT release_id FROM release_tasks WHERE result_uncertain)
  THEN 'unconfirmed' ELSE status END,created_at,
  CASE WHEN status IN ('succeeded','failed','cancelled') THEN updated_at END,
  name,application || COALESCE('@'||NULLIF(artifact_version,''),''),requested_by,operation
@@ -57,48 +57,47 @@ type recordQuery struct {
 	env             string
 	from, until     time.Time
 	types, statuses []string
-	host            map[string][]string
+	host            string
 	object, keyword string
 }
 
 func (q recordQuery) includes(t string) bool { return q.types == nil || slices.Contains(q.types, t) }
-func (q recordQuery) jobs() bool {
-	return q.includes(ExecTypeOpsJob) && (q.host == nil || len(q.host[ExecTypeOpsJob]) != 0)
-}
 
 // 只有固定的来源和条件片段进入 SQL，所有外部参数交给驱动绑定。
 func (q recordQuery) records(prefix string) (string, []any) {
 	args := []any{q.env, q.from, q.until}
 	bind := func(v any) string { args = append(args, v); return "$" + strconv.Itoa(len(args)) }
-	onHost := func(source string) string {
-		if q.host == nil {
-			return ""
-		}
-		return " AND id=ANY(" + bind(pq.Array(q.host[source])) + "::text[])"
+	common, runs, jobs := "WITH ", "exec_runs", "ops_jobs"
+	if q.host != "" {
+		args = append(args, q.host)
+		common += hostHistorySQL
+		runs = "run JOIN exec_runs USING(id)"
+		jobs = "job"
 	}
 	var parts []string
 	if q.includes(ExecTypeOpsJob) || q.includes(ExecTypeDeployStack) || q.includes(ExecTypeDeliveryPlan) {
-		parts = append(parts, kernelRows+onHost("kernel"))
+		parts = append(parts, kernelRows+runs+" WHERE exec_runs.environment_id=$1 AND exec_runs.parent_run_id=''")
 	}
-	if q.jobs() {
-		parts = append(parts, jobRows+standaloneJobs(bind(prefix))+onHost(ExecTypeOpsJob))
+	if q.includes(ExecTypeOpsJob) {
+		parts = append(parts, jobRows+jobs+" WHERE "+standaloneJobs(bind(prefix)))
 	}
-	if q.includes(ExecTypeOpsJob) && q.host == nil {
+	if q.includes(ExecTypeOpsJob) && q.host == "" {
 		parts = append(parts, checkRows)
 	}
-	if q.includes(ExecTypeWorkflowRun) && q.host == nil {
+	if q.includes(ExecTypeWorkflowRun) && q.host == "" {
 		parts = append(parts, workflowRows)
 	}
 	if q.includes(ExecTypeRelease) {
 		// 主机页展示实际下发的每次尝试，其他页面将其并入编排。
 		filter := " AND flow_run_id IS NULL"
-		if q.host != nil {
-			filter = onHost(ExecTypeRelease)
+		if q.host != "" {
+			filter = " AND EXISTS(SELECT 1 FROM release_tasks t WHERE t.release_id=release_records.id AND t.node_id IN (SELECT id FROM node))"
 		}
 		parts = append(parts, releaseRows+filter)
 	}
+	// 单独查询编排时主机没有直接记录，仍须区分空列表和不存在的主机。
 	if len(parts) == 0 {
-		return "", nil
+		parts = append(parts, kernelRows+"exec_runs WHERE FALSE")
 	}
 	where := "started >= $2 AND started < $3"
 	if q.types != nil {
@@ -120,8 +119,8 @@ func (q recordQuery) records(prefix string) (string, []any) {
 	}
 	match(q.object, "id", "name", "object")
 	match(q.keyword, "id", "name", "object", "actor", "summary")
-	return `WITH sources(id,typ,kind,route,status,started,finished,name,object,actor,summary) AS (` +
-		strings.Join(parts, "\nUNION ALL\n") + `), matching AS (SELECT * FROM sources WHERE ` + where + `) `, args
+	return common + `sources(id,typ,kind,route,status,started,finished,name,object,actor,summary) AS NOT MATERIALIZED (` +
+		strings.Join(parts, "\nUNION ALL\n") + `), matching AS NOT MATERIALIZED (SELECT * FROM sources WHERE ` + where + `) `, args
 }
 
 func (s TrendService) readRecords(ctx context.Context, tx *sql.Tx, q recordQuery, read func(string, []any) error) error {
@@ -129,10 +128,7 @@ func (s TrendService) readRecords(ctx context.Context, tx *sql.Tx, q recordQuery
 		return errors.New("执行记录查询未配置或环境为空")
 	}
 	base, args := q.records(s.CheckJobPrefix)
-	if base == "" {
-		return nil
-	}
-	if q.jobs() {
+	if q.host != "" || q.includes(ExecTypeOpsJob) {
 		return s.InEnvironment(ctx, tx, q.env, func() error { return read(base, args) })
 	}
 	return read(base, args)
@@ -145,12 +141,22 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 		p.CountsByType[typ] = 0
 	}
 	err := s.readRecords(ctx, tx, q, func(base string, args []any) error {
-		var raw []byte
-		if err := tx.QueryRowContext(ctx, base+`SELECT COALESCE(json_object_agg(typ,n),'{}')
-    FROM (SELECT typ,count(*) n FROM matching GROUP BY typ) totals`, args...).Scan(&raw); err != nil {
+		// 只用编号、来源和时间排序。不同来源可以同号，取本页详情时还要按路由关联。
+		stmt := base + `, keys AS (SELECT id,typ,started,route FROM matching), batch AS (
+ SELECT id,route FROM keys ORDER BY started DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC
+ LIMIT $` + strconv.Itoa(len(args)+1) + " OFFSET $" + strconv.Itoa(len(args)+2) + `), page AS (
+ SELECT id,typ AS type,kind,route,status,started AS "startedAt",finished AS "finishedAt",name,object,actor,summary
+ FROM batch JOIN sources USING(id,route))
+ SELECT (SELECT COALESCE(json_object_agg(typ,n),'{}') FROM (SELECT typ,count(*) n FROM keys GROUP BY typ) totals),
+ (SELECT COALESCE(json_agg(page ORDER BY "startedAt" DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC),'[]') FROM page)`
+		if q.host != "" {
+			stmt += " FROM selected_host"
+		}
+		var counts, data []byte
+		if err := tx.QueryRowContext(ctx, stmt, append(args, limit, offset)...).Scan(&counts, &data); err != nil {
 			return err
 		}
-		if err := json.Unmarshal(raw, &p.CountsByType); err != nil {
+		if err := json.Unmarshal(counts, &p.CountsByType); err != nil {
 			return err
 		}
 		for _, n := range p.CountsByType {
@@ -159,30 +165,26 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 		if offset >= p.Total {
 			return nil
 		}
-		// 按开始时间、编号、详情路径降序排列，C 排序与 Go 字符串比较一致。
-		sqlPage := base + `SELECT id,typ,kind,route,status,started,finished,name,object,actor,summary FROM matching
-   ORDER BY started DESC,id COLLATE "C" DESC,(route||id) COLLATE "C" DESC
-   LIMIT $` + strconv.Itoa(len(args)+1) + " OFFSET $" + strconv.Itoa(len(args)+2)
-		rows, err := tx.QueryContext(ctx, sqlPage, append(args, limit, offset)...)
-		if err != nil {
+		n := min(limit, p.Total-offset)
+		rows := make([]struct {
+			ExecutionRecordView
+			Kind, Route string
+		}, 0, n)
+		if err := json.Unmarshal(data, &rows); err != nil {
 			return err
 		}
-		defer rows.Close()
 		prefix := "/api/v1/environments/" + url.PathEscape(q.env)
-		for rows.Next() {
-			var row ExecutionRecordView
-			var kind, route string
-			if err := rows.Scan(&row.ID, &row.Type, &kind, &route, &row.Status, &row.StartedAt, &row.FinishedAt, &row.Name, &row.Object, &row.Actor, &row.Summary); err != nil {
-				return err
-			}
+		p.Items = make([]ExecutionRecordView, 0, n)
+		for _, item := range rows {
+			row := item.ExecutionRecordView
 			row.StartedAt = row.StartedAt.UTC()
 			if row.FinishedAt != nil {
 				finish := row.FinishedAt.UTC()
 				row.FinishedAt = &finish
 			}
-			row.DetailPath = prefix + route + url.PathEscape(row.ID)
+			row.DetailPath = prefix + item.Route + url.PathEscape(row.ID)
 			row.TypeLabel = validExecutionTypes[row.Type]
-			switch kind {
+			switch item.Kind {
 			case "service_check":
 				row.TypeLabel = "服务检查"
 			case "delivery_verify":
@@ -190,7 +192,7 @@ func (s TrendService) page(ctx context.Context, tx *sql.Tx, q recordQuery, limit
 			}
 			p.Items = append(p.Items, row)
 		}
-		return rows.Err()
+		return nil
 	})
 	return p, err
 }

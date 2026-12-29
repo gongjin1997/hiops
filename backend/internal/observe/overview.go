@@ -54,7 +54,7 @@ func (s *Service) ProjectOverview(w http.ResponseWriter, r *http.Request) {
 		days = n
 	}
 	ctx, p := r.Context(), r.PathValue("environment")
-	loc, ok := environment.QuerySiteLocation(w, r, s.DB)
+	loc, ok := environment.QuerySiteLocation(w, r, s.DB, q.Get("timezone"))
 	if !ok {
 		return
 	}

@@ -334,8 +334,8 @@ func LoadSiteSettings(ctx context.Context, db *sql.DB) (SiteSettingsView, error)
 
 // QuerySiteLocation 保证总览和执行列表按同一时区划分自然日。
 // 用户显式指定的无效时区返回 400，站点设置损坏时沿用默认时区。
-func QuerySiteLocation(w http.ResponseWriter, r *http.Request, db *sql.DB) (*time.Location, bool) {
-	if zone := r.URL.Query().Get("timezone"); zone != "" {
+func QuerySiteLocation(w http.ResponseWriter, r *http.Request, db *sql.DB, zone string) (*time.Location, bool) {
+	if zone != "" {
 		if len(zone) <= 128 {
 			if loc, err := time.LoadLocation(zone); err == nil {
 				return loc, true

@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	"hiops/internal/ops/executions"
@@ -49,7 +50,10 @@ SELECT 'target-'||id,id,
  INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,external_ref)
  SELECT 't-'||run_id,run_id,id,CASE WHEN run_id='container' THEN 'container' ELSE 'host' END,
  CASE run_id WHEN 'by-id' THEN 'node-new' WHEN 'by-asset' THEN 'old' WHEN 'bare' THEN '192.0.2.1' ELSE 'other' END,
- CASE WHEN run_id='child' THEN 'basic:main:target-transport' ELSE '' END FROM exec_steps`)
+ CASE WHEN run_id='child' THEN 'basic:main:target-transport' ELSE '' END FROM exec_steps;
+ INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key) VALUES('by-id-again','by-id','s-by-id','host','new');
+ UPDATE ops_jobs SET started_at='2026-01-01T00:00:00Z' WHERE id='release-old';
+ UPDATE release_records SET created_at='2026-01-01T00:00:00Z' WHERE id='release-old'`)
 	assertHistory := func(host string, want ...string) {
 		t.Helper()
 		var result struct {
@@ -70,6 +74,38 @@ SELECT 'target-'||id,id,
 	assertHistory("old", "ops_job/job-old", "ops_job/parent", "ops_job/by-asset", "release/release-old")
 	assertHistory("new", "ops_job/job-new", "ops_job/by-id", "release/release-new")
 	assertHistory("alone", "ops_job/job-alone", "ops_job/release-old", "release/release-alone")
+	const path = "/api/v1/environments/main/executions?"
+	for _, query := range []string{"host=new&host=old", "host=", "host=%20", "host=%ZZ", "hostId=new", "host=new&limit=2&limit=3", "type=ops_job&type=release", "status=failed&status=succeeded", "from=2026-01-02&from=2026-01-03", "timezone=UTC&timezone=UTC", "offset=2&offset=3", "q=abc&q=def"} {
+		identityRequest(t, h, "GET", path+query, nil, admin, 400, nil)
+	}
+	for _, tc := range []struct {
+		query                       string
+		total, size, jobs, releases int
+	}{
+		{"host=new&limit=2", 3, 2, 2, 1},
+		{"host=new&limit=2&offset=2", 3, 1, 2, 1},
+		{"host=new&limit=2&offset=4", 3, 0, 2, 1},
+		{"host=new&type=release", 1, 1, 0, 1},
+		{"host=old&type=ops_job", 3, 3, 3, 0},
+		{"host=old&type=workflow_run", 0, 0, 0, 0},
+		{"host=alone&q=release-old", 1, 1, 1, 0},
+		{"host=old&status=failed", 0, 0, 0, 0},
+	} {
+		var page executions.ExecutionRecordPage
+		identityRequest(t, h, "GET", path+tc.query, nil, admin, 200, &page)
+		if page.Items == nil || len(page.Items) != tc.size || page.Total != tc.total || len(page.CountsByType) != 5 || page.CountsByType["ops_job"] != tc.jobs || page.CountsByType["release"] != tc.releases {
+			t.Fatalf("query %s got size=%d total=%d counts=%v", tc.query, len(page.Items), page.Total, page.CountsByType)
+		}
+	}
+	// 同时同编号的发布和作业要分开取详情，翻页不能带出另一个来源。
+	for i, kind := range []string{"release", "ops_job"} {
+		var page executions.ExecutionRecordPage
+		identityRequest(t, h, "GET", path+"q=release-old&limit=1&offset="+strconv.Itoa(i), nil, admin, 200, &page)
+		if page.Total != 2 || len(page.Items) != 1 || page.Items[0].ID != "release-old" || page.Items[0].Type != kind {
+			t.Fatalf("offset=%d want %q, got %+v", i, kind, page)
+		}
+	}
+	identityRequest(t, h, "GET", path+"host=missing&type=workflow_run", nil, admin, 404, nil)
 	// Soft deletion preserves history. Do not reassign ambiguous, name-only
 	// records to the remaining host just because the old one left the list.
 	seed(`UPDATE cmdb_hosts SET deleted_at=now() WHERE id='old'`)

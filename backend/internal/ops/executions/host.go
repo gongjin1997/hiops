@@ -1,79 +1,37 @@
 package executions
 
-import (
-	"context"
-	"database/sql"
-	"errors"
-)
-
-// 按来源保留主机实际执行过的编号，避免同名作业、发布、内核运行互相命中。
-func (s TrendService) hostRuns(ctx context.Context, tx *sql.Tx, env, asset string) (map[string][]string, bool, error) {
-	ids := map[string][]string{}
-	err := s.InEnvironment(ctx, tx, env, func() error {
-		var name, address string
-		if err := tx.QueryRowContext(ctx, `SELECT name,address FROM cmdb_hosts WHERE id=$1 AND deleted_at IS NULL`, asset).Scan(&name, &address); err != nil {
-			return err
-		}
-		rows, err := tx.QueryContext(ctx, hostHistorySQL, env, asset, name, address)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var source, id string
-			if err = rows.Scan(&source, &id); err != nil {
-				return err
-			}
-			ids[source] = append(ids[source], id)
-		}
-		return rows.Err()
-	})
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, false, nil
-	}
-	if err != nil {
-		return nil, false, err
-	}
-	return ids, true, nil
-}
-
-// Link work to the exact node that ran it. Steps which target a name or
-// address are only attributed when no other machine has used that alias.
-const hostHistorySQL = `WITH RECURSIVE
-other AS (
- SELECT lower(name) AS name,address FROM cmdb_hosts WHERE id<>$2
+// 主机历史只在环境事务内关联。名称和地址必须从未被其他机器使用，包括已删除的机器。
+// $1 是环境，$2、$3 是时间区间，$4 是资产编号。
+const hostHistorySQL = `RECURSIVE
+selected_host AS (
+ SELECT name,address FROM cmdb_hosts WHERE id=$4 AND deleted_at IS NULL
 ),
 alias AS (
- SELECT ref FROM unnest(ARRAY[lower($3),lower($4)]) ref
- WHERE ref<>'' AND NOT EXISTS (SELECT 1 FROM other WHERE ref=name OR ref=lower(address))
+ SELECT ref FROM selected_host h,unnest(ARRAY[lower(h.name),lower(h.address)]) ref
+ WHERE ref<>'' AND NOT EXISTS (
+  SELECT 1 FROM cmdb_hosts b WHERE b.id<>$4 AND ref IN (lower(b.name),lower(b.address)))
 ),
 node AS (
- SELECT id FROM node_agents WHERE environment_id=$1 AND host_asset_id=$2
+ SELECT id FROM node_agents WHERE environment_id=$1 AND host_asset_id=$4
 ),
 job AS (
- SELECT j.id,j.run_id FROM ops_jobs j WHERE j.id IN (
+ SELECT j.id,j.run_id,j.name,j.kind,j.status,j.requester,j.fingerprint,j.started_at,j.finished_at
+ FROM ops_jobs j WHERE j.id IN (
    SELECT b.job FROM ops_job_targets b WHERE b.node_id IN (SELECT id FROM node)
  )
 ),
-run AS (
- SELECT r.id,r.parent_run_id FROM exec_runs r WHERE r.environment_id=$1 AND (
- r.id IN (SELECT run_id FROM job)
-  OR r.id IN (
-   SELECT t.run_id FROM exec_targets t WHERE t.target_kind='host' AND (
-    t.target_key=$2 OR t.target_key IN (SELECT id FROM node)
-    OR (lower(t.target_key) IN (SELECT ref FROM alias)
-      AND NOT EXISTS (
-       SELECT 1 FROM ops_job_targets b JOIN ops_jobs j ON j.id=b.job
-       WHERE j.run_id=t.run_id
-        AND (t.id=b.id OR t.external_ref='basic:'||$1||':'||b.id
-         OR lower(t.target_key) IN (lower(b.node_name),lower(b.address)))
-      ))
+run(id) AS (
+  SELECT run_id FROM job WHERE run_id IS NOT NULL
+  UNION ALL
+  SELECT run_id FROM exec_targets WHERE target_kind='host' AND (target_key=$4 OR target_key IN (SELECT id FROM node))
+  UNION ALL
+  SELECT t.run_id FROM exec_targets t WHERE t.target_kind='host' AND t.target_key<>$4 AND lower(t.target_key) IN (SELECT ref FROM alias)
+   AND NOT EXISTS (
+    SELECT 1 FROM ops_job_targets b JOIN ops_jobs j ON j.id=b.job
+    WHERE j.run_id=t.run_id
+     AND (t.id=b.id OR t.external_ref='basic:'||$1||':'||b.id
+      OR lower(t.target_key) IN (lower(b.node_name),lower(b.address)))
    )
-  )
- )
- UNION SELECT p.id,p.parent_run_id FROM exec_runs p JOIN run ON run.parent_run_id=p.id WHERE p.environment_id=$1
-)
-SELECT 'ops_job',id FROM job WHERE run_id IS NULL
-UNION ALL SELECT 'kernel',id FROM run
-UNION ALL SELECT 'release',r.id FROM release_records r WHERE r.environment_id=$1 AND
- EXISTS (SELECT 1 FROM release_tasks t WHERE t.release_id=r.id AND t.node_id IN (SELECT id FROM node))`
+ UNION
+ SELECT r.parent_run_id FROM exec_runs r JOIN run USING(id) WHERE r.parent_run_id<>'' AND r.environment_id=$1
+), `
