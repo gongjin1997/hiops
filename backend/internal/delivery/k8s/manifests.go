@@ -427,14 +427,15 @@ func sha256String(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevision, error) {
+func scanManifestRevision(scanner interface{ Scan(...any) error }, extra ...any) (ManifestRevision, error) {
 	var r ManifestRevision
 	var decidedAt sql.NullTime
-	if err := scanner.Scan(
+	fields := []any{
 		&r.ID, &r.EnvID, &r.ServiceName, &r.Revision, &r.Status,
 		&r.Content, &r.ContentSHA256, &r.SourceKind, &r.SourceVersionID, &r.SourceVersion,
 		&r.Summary, &r.CreatedBy, &r.DecidedBy, &decidedAt, &r.CreatedAt,
-	); err != nil {
+	}
+	if err := scanner.Scan(append(fields, extra...)...); err != nil {
 		return ManifestRevision{}, err
 	}
 	if decidedAt.Valid {
@@ -448,112 +449,77 @@ func scanManifestRevision(scanner interface{ Scan(...any) error }) (ManifestRevi
 const manifestRevisionCols = `id, environment_id, service_name, revision, status, content, content_sha256,
  source_kind, source_version_id, source_version, summary, created_by, decided_by, decided_at, created_at`
 
-// ListEnvManifests returns per-service summaries of active & pending container manifests in envID.
+// 清单摘要和最近应用记录必须来自同一快照。按服务统计全部修订，
+// 只取生效和最新待确认两行。若只剩历史修订，保留服务和总数。
 func ListEnvManifests(ctx context.Context, db *sql.DB, envID string) ([]EnvServiceManifestSummary, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
-FROM delivery_k8s_manifest_revisions
-WHERE environment_id=$1
-ORDER BY service_name ASC, revision DESC`, envID)
+	out := []EnvServiceManifestSummary{}
+	err := store.EachRow(ctx, db, func(rows *sql.Rows) error {
+		var item EnvServiceManifestSummary
+		rev, err := scanManifestRevision(rows, &item.TotalRevisions, &item.PendingCount, &item.LastRenderDigest)
+		if err != nil {
+			return err
+		}
+		if len(out) == 0 || out[len(out)-1].ServiceName != rev.ServiceName {
+			item.ServiceName = rev.ServiceName
+			out = append(out, item)
+		}
+		sum := &out[len(out)-1]
+		switch rev.Status {
+		case RevisionStatusActive:
+			sum.ActiveRevision = &rev
+		case RevisionStatusPending:
+			sum.LatestPending = &rev
+		}
+		return nil
+	}, `WITH stats AS (
+ SELECT environment_id,service_name,count(*) AS total,count(*) FILTER (WHERE status='pending') AS pending,
+    max(revision) FILTER (WHERE status='active') AS active_rev,
+    max(revision) FILTER (WHERE status='pending') AS pending_rev,
+    max(revision) AS recent_rev
+ FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 GROUP BY environment_id,service_name
+)
+SELECT `+manifestRevisionCols+`,total,pending,coalesce(render_digest,'')
+ FROM stats JOIN delivery_k8s_manifest_revisions USING(environment_id,service_name)
+ LEFT JOIN delivery_k8s_applied_snapshots USING(environment_id,service_name)
+ WHERE revision IN (coalesce(active_rev,pending_rev,recent_rev),pending_rev)
+ ORDER BY service_name,revision DESC`, envID)
 	if err != nil {
 		return nil, err
-	}
-	defer rows.Close()
-
-	bySvc := map[string]*EnvServiceManifestSummary{}
-	var order []string
-	for rows.Next() {
-		rev, serr := scanManifestRevision(rows)
-		if serr != nil {
-			return nil, serr
-		}
-		sum, ok := bySvc[rev.ServiceName]
-		if !ok {
-			sum = &EnvServiceManifestSummary{ServiceName: rev.ServiceName}
-			bySvc[rev.ServiceName] = sum
-			order = append(order, rev.ServiceName)
-		}
-		sum.TotalRevisions++
-		if rev.Status == RevisionStatusActive && sum.ActiveRevision == nil {
-			cp := rev
-			sum.ActiveRevision = &cp
-		}
-		if rev.Status == RevisionStatusPending {
-			sum.PendingCount++
-			if sum.LatestPending == nil {
-				cp := rev
-				sum.LatestPending = &cp
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-
-	snapRows, err := db.QueryContext(ctx, `SELECT service_name, render_digest FROM delivery_k8s_applied_snapshots WHERE environment_id=$1`, envID)
-	if err == nil {
-		defer snapRows.Close()
-		for snapRows.Next() {
-			var svc, dig string
-			if snapRows.Scan(&svc, &dig) == nil {
-				if sum, ok := bySvc[svc]; ok {
-					sum.LastRenderDigest = dig
-				}
-			}
-		}
-		_ = snapRows.Err()
-	}
-
-	out := make([]EnvServiceManifestSummary, 0, len(order))
-	for _, svc := range order {
-		out = append(out, *bySvc[svc])
 	}
 	return out, nil
 }
 
 // ListServiceRevisions returns all manifest revisions for (envID, serviceName), newest first.
 func ListServiceRevisions(ctx context.Context, db *sql.DB, envID, serviceName string) ([]ManifestRevision, error) {
-	rows, err := db.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
+	return store.Rows(ctx, db, func(rows *sql.Rows, item *ManifestRevision) error {
+		var err error
+		*item, err = scanManifestRevision(rows)
+		return err
+	}, `SELECT `+manifestRevisionCols+`
 FROM delivery_k8s_manifest_revisions
 WHERE environment_id=$1 AND service_name=$2
 ORDER BY revision DESC`, envID, serviceName)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []ManifestRevision{}
-	for rows.Next() {
-		rev, serr := scanManifestRevision(rows)
-		if serr != nil {
-			return nil, serr
-		}
-		out = append(out, rev)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 // LockActiveRevisionsTx pins the adopted revisions while a workflow
 // binds its execution. A pending proposal never replaces the active one.
 func LockActiveRevisionsTx(ctx context.Context, tx *sql.Tx, envID string, services []string) (map[string]ManifestRevision, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+manifestRevisionCols+`
+	active := make(map[string]ManifestRevision, len(services))
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		revision, err := scanManifestRevision(rows)
+		if err != nil {
+			return err
+		}
+		active[revision.ServiceName] = revision
+		return nil
+	}, `SELECT `+manifestRevisionCols+`
  FROM delivery_k8s_manifest_revisions
  WHERE environment_id=$1 AND service_name=ANY($2) AND status='active'
  ORDER BY service_name FOR SHARE`, envID, pq.Array(services))
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	active := make(map[string]ManifestRevision, len(services))
-	for rows.Next() {
-		revision, err := scanManifestRevision(rows)
-		if err != nil {
-			return nil, err
-		}
-		active[revision.ServiceName] = revision
-	}
-	return active, rows.Err()
+	return active, nil
 }
 
 // GetRevisionByID loads one manifest revision by ID ensuring it belongs to envID (and optional serviceName).
@@ -773,7 +739,15 @@ func syncVersionProposals(ctx context.Context, db *sql.DB, envID string, pv vers
 }
 
 func proposalTargets(ctx context.Context, db *sql.DB, envID, product string, services []string) (map[string][]string, error) {
-	rows, err := db.QueryContext(ctx, `SELECT service_name,environment_id FROM (
+	targets := make(map[string][]string)
+	err := store.EachRow(ctx, db, func(rows *sql.Rows) error {
+		var service, target string
+		if err := rows.Scan(&service, &target); err != nil {
+			return err
+		}
+		targets[service] = append(targets[service], target)
+		return nil
+	}, `SELECT service_name,environment_id FROM (
  SELECT service_name,environment_id FROM delivery_site_service_bindings WHERE product=$1 AND service_name=ANY($2::text[])
  UNION
  SELECT r.service_name,r.environment_id FROM delivery_k8s_manifest_revisions r
@@ -783,16 +757,7 @@ func proposalTargets(ctx context.Context, db *sql.DB, envID, product string, ser
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	targets := make(map[string][]string)
-	for rows.Next() {
-		var service, target string
-		if err := rows.Scan(&service, &target); err != nil {
-			return nil, err
-		}
-		targets[service] = append(targets[service], target)
-	}
-	return targets, rows.Err()
+	return targets, nil
 }
 
 // AdoptRevision activates a pending or historical container manifest revision for (envID, serviceName),
