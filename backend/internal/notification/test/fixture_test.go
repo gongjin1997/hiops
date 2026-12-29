@@ -75,7 +75,7 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, s: s, h: s.Handler(nil)}
 	testkit.AddEnvironment(t, db, "other")
 	f.exec(`INSERT INTO iam_users(id,username,name,password_hash) VALUES('readuser','readuser','只读','fixture'),('operator','operator','实施','fixture');
- INSERT INTO iam_memberships(environment_id,user_id,role,level) VALUES('main','readuser','viewer','read'),('main','operator','operator','operate')`)
+ INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','readuser','read'),('main','operator','operate')`)
 	for _, user := range []string{admin, "readuser", "operator"} {
 		f.exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,$2,clock_timestamp()+interval '1 hour')`, store.TokenDigest("fixture-"+user), user)
 	}
