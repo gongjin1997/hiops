@@ -75,6 +75,7 @@ type RunGroupVersionList struct {
 const (
 	groupSource  = ` FROM deploy_run_groups g JOIN deploy_run_group_versions v ON v.group_id=g.id AND g.deleted_at IS NULL `
 	groupColumns = `g.id,g.name,g.revision,v.version,v.description,v.members,v.updated_by,v.updated_at`
+	groupLookup  = groupSource + ` WHERE g.id=$1 AND v.version=CASE WHEN $2='' THEN g.current_version ELSE $2 END`
 )
 
 func scanRunGroup(row rowScanner) (RunGroupRecord, error) {
@@ -93,8 +94,14 @@ func scanRunGroup(row rowScanner) (RunGroupRecord, error) {
 
 // readRunGroup reads one version; an empty version is the current one.
 func readRunGroup(ctx context.Context, q reader, id, version string) (RunGroupRecord, error) {
-	return scanRunGroup(q.QueryRowContext(ctx, `SELECT `+groupColumns+groupSource+`
- WHERE g.id=$1 AND v.version=CASE WHEN $2='' THEN g.current_version ELSE $2 END`, id, version))
+	return scanRunGroup(q.QueryRowContext(ctx, `SELECT `+groupColumns+groupLookup, id, version))
+}
+
+// Validation, deletion and admission do not need the member documents.
+func runGroupHeader(ctx context.Context, q reader, id, version string) (RunGroupRecord, error) {
+	var g RunGroupRecord
+	err := q.QueryRowContext(ctx, `SELECT g.name,g.revision,v.version`+groupLookup, id, version).Scan(&g.Name, &g.Revision, &g.Version)
+	return g, err
 }
 
 // saveRunGroup writes one version and makes it the current one.
@@ -103,17 +110,21 @@ func saveRunGroup(ctx context.Context, tx *sql.Tx, actor string, g RunGroupRecor
 	if err != nil {
 		return g, err
 	}
+	g.Revision, g.UpdatedBy = store.UID(), actor
 	write := exactWriter{tx}
 	if _, err := write.ExecContext(ctx, `INSERT INTO deploy_run_groups(id,name,current_version,revision) VALUES($1,$2,$3,$4)
- ON CONFLICT (id) DO UPDATE SET name=excluded.name,current_version=excluded.current_version,revision=excluded.revision`, g.ID, g.Name, g.Version, store.UID()); err != nil {
+ ON CONFLICT (id) DO UPDATE SET name=excluded.name,current_version=excluded.current_version,revision=excluded.revision`, g.ID, g.Name, g.Version, g.Revision); err != nil {
 		return g, err
 	}
-	if _, err := write.ExecContext(ctx, `INSERT INTO deploy_run_group_versions(group_id,version,description,members,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,now())
- ON CONFLICT (group_id,version) DO UPDATE SET description=excluded.description,members=excluded.members,updated_by=excluded.updated_by,updated_at=excluded.updated_at`,
-		g.ID, g.Version, g.Description, string(members), actor); err != nil {
+	var updated time.Time
+	err = tx.QueryRowContext(ctx, `INSERT INTO deploy_run_group_versions(group_id,version,description,members,updated_by,updated_at) VALUES($1,$2,$3,$4,$5,now())
+ ON CONFLICT (group_id,version) DO UPDATE SET description=excluded.description,members=excluded.members,updated_by=excluded.updated_by,updated_at=excluded.updated_at
+ RETURNING updated_at`, g.ID, g.Version, g.Description, string(members), actor).Scan(&updated)
+	if err != nil {
 		return g, err
 	}
-	return readRunGroup(ctx, tx, g.ID, g.Version)
+	g.UpdatedAt = wireTime(updated)
+	return g, nil
 }
 
 func (s *Service) handleListRunGroups(w http.ResponseWriter, r *http.Request) {
@@ -239,7 +250,7 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	current, err := readRunGroup(r.Context(), tx, id, "")
+	current, err := runGroupHeader(r.Context(), tx, id, "")
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -254,7 +265,7 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	g.Version = in.Version
-	if _, err := readRunGroup(r.Context(), tx, id, in.Version); err == nil {
+	if _, err := runGroupHeader(r.Context(), tx, id, in.Version); err == nil {
 		httpx.Fail(w, 409, "该运行组版本号已存在，请使用新版本号")
 		return
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -311,39 +322,34 @@ func (s *Service) handleRunGroupVersions(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	tx, err := scope.snapshot(r.Context())
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return
-	}
-	defer tx.Rollback()
 	id := r.PathValue("id")
-	current, err := readRunGroup(r.Context(), tx, id, "")
-	if err != nil {
-		writeFailure(w, r, err)
-		return
-	}
-	rows, err := tx.QueryContext(r.Context(), `SELECT v.version,v.description,jsonb_array_length(v.members),v.updated_by,v.updated_at,
- (SELECT count(*) FROM deploy_stacks s WHERE s.run_group_id=v.group_id AND s.run_group_version=v.version)
- FROM deploy_run_group_versions v WHERE v.group_id=$1 ORDER BY v.seq DESC`, id)
+	rows, err := scope.db.QueryContext(r.Context(), `SELECT g.current_version,g.revision,v.version,v.description,jsonb_array_length(v.members),
+ v.updated_by,v.updated_at,coalesce(counts.total,0)`+groupSource+`
+ LEFT JOIN (SELECT run_group_version,count(*) AS total FROM deploy_stacks
+            WHERE run_group_id=$1 AND run_group_id<>'' GROUP BY run_group_version) counts ON counts.run_group_version=v.version
+ WHERE g.id=$1 ORDER BY v.seq DESC`, id)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
 	defer rows.Close()
-	out := RunGroupVersionList{RunGroupID: id, CurrentVersion: current.Version, Revision: current.Revision, Items: []RunGroupVersionRow{}}
+	out := RunGroupVersionList{RunGroupID: id, Items: []RunGroupVersionRow{}}
 	for rows.Next() {
 		var v RunGroupVersionRow
 		var updated time.Time
-		if err := rows.Scan(&v.Version, &v.Description, &v.MemberCount, &v.UpdatedBy, &updated, &v.DeployCount); err != nil {
+		if err := rows.Scan(&out.CurrentVersion, &out.Revision, &v.Version, &v.Description, &v.MemberCount, &v.UpdatedBy, &updated, &v.DeployCount); err != nil {
 			httpx.ReadError(w, r, err)
 			return
 		}
-		v.UpdatedAt, v.Current = wireTime(updated), v.Version == current.Version
+		v.UpdatedAt, v.Current = wireTime(updated), v.Version == out.CurrentVersion
 		out.Items = append(out.Items, v)
 	}
 	if err := rows.Err(); err != nil {
 		httpx.ReadError(w, r, err)
+		return
+	}
+	if len(out.Items) == 0 {
+		writeFailure(w, r, sql.ErrNoRows)
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, out)
@@ -366,7 +372,7 @@ func (s *Service) handleDeleteRunGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	defer tx.Rollback()
 	id := r.PathValue("id")
-	g, err := readRunGroup(r.Context(), tx, id, "")
+	g, err := runGroupHeader(r.Context(), tx, id, "")
 	if err != nil {
 		writeFailure(w, r, err)
 		return
@@ -397,7 +403,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 	ctx, id := r.Context(), r.PathValue("id")
 	group, err := readRunGroup(ctx, scope.db, id, in.Version)
 	if errors.Is(err, sql.ErrNoRows) && in.Version != "" {
-		if _, err = readRunGroup(ctx, scope.db, id, ""); err == nil {
+		if _, err = runGroupHeader(ctx, scope.db, id, ""); err == nil {
 			httpx.FailField(w, "version", "运行组版本不存在，请重新选择")
 			return
 		}

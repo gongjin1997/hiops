@@ -201,7 +201,7 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	st, action := plan.stack, "deploy.stack.create"
 	binding := map[string]any{"templateId": st.TemplateID, "templateVersion": st.TemplateVersion, "templateRevision": st.TemplateRevision}
 	if plan.group != nil {
-		group, err := readRunGroup(ctx, tx, plan.group.ID, plan.group.Version)
+		group, err := runGroupHeader(ctx, tx, plan.group.ID, plan.group.Version)
 		if err != nil {
 			writeFailure(w, r, err)
 			return

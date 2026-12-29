@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -65,7 +66,7 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	path := base + "/run-groups/" + rg.ID
 	var got deployapi.RunGroupRecord
 	h.API("GET", path, nil, 200, &got)
-	if got.Revision != rg.Revision || got.Version != "v1" || got.Name != "组" {
+	if !reflect.DeepEqual(got, rg) || got.UpdatedAt == "" || got.UpdatedBy == "" || got.Version != "v1" || got.Name != "组" {
 		t.Fatalf("get: %+v", got)
 	}
 	h.API("GET", path+"?version=v9", nil, 404, nil)
@@ -91,6 +92,11 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 	branch["version"], branch["description"] = "v2", "只留第二个"
 	var v2 deployapi.RunGroupRecord
 	h.API("POST", path+"/versions", branch, 201, &v2)
+	var reread deployapi.RunGroupRecord
+	h.API("GET", path, nil, 200, &reread)
+	if !reflect.DeepEqual(reread, v2) {
+		t.Fatal("保存的运行组与详情不一致")
+	}
 	if v2.Version != "v2" || len(v2.Members) != 1 || v2.Members[0].TemplateID != second.ID || v2.Revision == edited.Revision {
 		t.Fatalf("branch: %+v", v2)
 	}
