@@ -94,10 +94,10 @@ func TestValidateCreate(t *testing.T) {
 		if got.URL != wantURL {
 			t.Fatalf("URL = %q, want %q", got.URL, wantURL)
 		}
-		if got.SigningSecret != "whsec_create_01" {
-			t.Fatalf("SigningSecret = %q, want %q", got.SigningSecret, "whsec_create_01")
+		if got.Credential != "whsec_create_01" {
+			t.Fatalf("Credential = %q, want %q", got.Credential, "whsec_create_01")
 		}
-		if got.ClearSigningSecret || got.ConnectionChanged {
+		if got.ClearCredential || got.ConnectionChanged {
 			t.Fatalf("expected ClearSigningSecret=false and ConnectionChanged=false, got %+v", got)
 		}
 	})
@@ -114,7 +114,7 @@ func TestValidateCreate(t *testing.T) {
 		if got.Enabled {
 			t.Fatalf("Enabled = true, want false")
 		}
-		if got.URL != "" || got.SigningSecret != "" || len(got.Purposes) != 0 {
+		if got.URL != "" || got.Credential != "" || len(got.Purposes) != 0 {
 			t.Fatalf("expected empty optional fields for disabled draft, got url=%q purposes=%v", got.URL, got.Purposes)
 		}
 	})
@@ -213,7 +213,7 @@ func TestValidateCreate(t *testing.T) {
 		if n.Kind != channelinput.KindSMTP || n.SMTP == nil || n.SMTP.Host != "smtp.example.org" || n.SMTP.Port != 587 || n.SMTP.TLSMode != channelinput.SMTPTLSModeStartTLS {
 			t.Fatalf("unexpected normalized smtp: %+v", n)
 		}
-		if n.SMTP.From != "Ops-Alert@example.org" || len(n.SMTP.To) != 2 || n.SMTP.Username != "mailer" || n.SigningSecret != "smtp-secret-value" {
+		if n.SMTP.From != "Ops-Alert@example.org" || len(n.SMTP.To) != 2 || n.SMTP.Username != "mailer" || n.Credential != "smtp-secret-value" {
 			t.Fatalf("unexpected normalized smtp addresses/auth: %+v", n.SMTP)
 		}
 		if got := channelinput.MaskTarget(channelinput.KindSMTP, n.URL); got != "smtp.example.org:587" {
@@ -379,10 +379,10 @@ func TestWebhookURLValidationAndMasking(t *testing.T) {
 
 func TestValidateUpdate(t *testing.T) {
 	baseOld := channelinput.Existing{
-		Kind:             channelinput.KindWebhook,
-		URL:              "https://hooks.example.org/v1/tokenA",
-		HasSigningSecret: true,
-		Revision:         4,
+		Kind:          channelinput.KindWebhook,
+		URL:           "https://hooks.example.org/v1/tokenA",
+		HasCredential: true,
+		Revision:      4,
 	}
 
 	t.Run("preserves existing url and secret when omitted, inherits omitted kind", func(t *testing.T) {
@@ -401,7 +401,7 @@ func TestValidateUpdate(t *testing.T) {
 		if got.URL != baseOld.URL {
 			t.Fatalf("URL = %q, want preserved %q", got.URL, baseOld.URL)
 		}
-		if got.SigningSecret != "" || got.ClearSigningSecret || got.ConnectionChanged {
+		if got.Credential != "" || got.ClearCredential || got.ConnectionChanged {
 			t.Fatalf("expected secret preserved and ConnectionChanged=false, got %+v", got)
 		}
 		if !reflect.DeepEqual(got.Purposes, []string{channelinput.PurposeAlert, channelinput.PurposeTask}) {
@@ -457,7 +457,7 @@ func TestValidateUpdate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got.SigningSecret != "whsec_rotated_02" || got.ClearSigningSecret || !got.ConnectionChanged {
+		if got.Credential != "whsec_rotated_02" || got.ClearCredential || !got.ConnectionChanged {
 			t.Fatalf("unexpected result: %+v", got)
 		}
 	})
@@ -473,7 +473,7 @@ func TestValidateUpdate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got.SigningSecret != "" || !got.ClearSigningSecret || !got.ConnectionChanged {
+		if got.Credential != "" || !got.ClearCredential || !got.ConnectionChanged {
 			t.Fatalf("unexpected result: %+v", got)
 		}
 	})
@@ -526,17 +526,17 @@ func TestValidateUpdate(t *testing.T) {
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got.URL != "https://hooks.example.org:8443/v2/newToken" || got.SigningSecret != "whsec_new_for_v2" || !got.ConnectionChanged || got.ClearSigningSecret {
+		if got.URL != "https://hooks.example.org:8443/v2/newToken" || got.Credential != "whsec_new_for_v2" || !got.ConnectionChanged || got.ClearCredential {
 			t.Fatalf("unexpected result: %+v", got)
 		}
 	})
 
 	t.Run("changing url without old secret allows empty secret but forbids clearSigningSecret", func(t *testing.T) {
 		oldNoSecret := channelinput.Existing{
-			Kind:             channelinput.KindWebhook,
-			URL:              "https://hooks.example.org/v1",
-			HasSigningSecret: false,
-			Revision:         2,
+			Kind:          channelinput.KindWebhook,
+			URL:           "https://hooks.example.org/v1",
+			HasCredential: false,
+			Revision:      2,
 		}
 		got, err := channelinput.ValidateUpdate(channelinput.UpdateChannelRequest{
 			Revision: 2,
@@ -577,7 +577,7 @@ func TestValidateUpdate(t *testing.T) {
 			From: "ops@hiops.local", To: []string{"oncall@hiops.local"}, Username: "mailer",
 		}
 		enc, _ := channelinput.EncodeSMTPTarget(oldSMTP)
-		existingSMTP := channelinput.Existing{Kind: channelinput.KindSMTP, Revision: 1, URL: enc, SMTP: &oldSMTP, HasSigningSecret: true}
+		existingSMTP := channelinput.Existing{Kind: channelinput.KindSMTP, Revision: 1, URL: enc, SMTP: &oldSMTP, HasCredential: true}
 		kept, err := channelinput.ValidateUpdate(channelinput.UpdateChannelRequest{
 			Revision: 1,
 			Name:     "只改名称",
@@ -602,7 +602,7 @@ func TestValidateUpdate(t *testing.T) {
 			Purposes:          []string{channelinput.PurposeAlert},
 			ClearSMTPPassword: true,
 		}, existingSMTP)
-		if err != nil || !cleared.ClearSigningSecret || !cleared.ConnectionChanged || cleared.SMTP.Username != "" {
+		if err != nil || !cleared.ClearCredential || !cleared.ConnectionChanged || cleared.SMTP.Username != "" {
 			t.Fatalf("expected clear smtp auth, got %+v err=%v", cleared, err)
 		}
 	})
@@ -910,10 +910,10 @@ func TestRedactionStringAndLogValue(t *testing.T) {
 	updateBad.URL = badURL
 
 	existingValid := channelinput.Existing{
-		Kind:             channelinput.KindWebhook,
-		URL:              secretURL,
-		HasSigningSecret: true,
-		Revision:         3,
+		Kind:          channelinput.KindWebhook,
+		URL:           secretURL,
+		HasCredential: true,
+		Revision:      3,
 	}
 	existingBad := existingValid
 	existingBad.URL = badURL
@@ -923,6 +923,20 @@ func TestRedactionStringAndLogValue(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	testReq := channelinput.TestChannelRequest{Revision: 3}
+
+	smtp := channelinput.UpdateChannelRequest{
+		Kind: channelinput.KindSMTP, SMTPHost: "smtp.example.org", SMTPPort: 587,
+		SMTPTo: []string{"admin@example.org"}, SMTPUsername: "admin", ClearSMTPPassword: true,
+	}
+	logWithBothHandlers(t, "UpdateChannelRequest(smtp)", smtp, "smtp.example.org:587")
+	if got := smtp.String(); !strings.Contains(got, "clearSmtpPassword=true") || strings.Contains(got, "clearSigningSecret=true") {
+		t.Errorf("wrong credential change: %s", got)
+	}
+	cfg := channelinput.SMTPConfig{Host: smtp.SMTPHost, Port: smtp.SMTPPort, To: smtp.SMTPTo, Username: smtp.SMTPUsername}
+	logWithBothHandlers(t, "Existing(smtp)", channelinput.Existing{Kind: smtp.Kind, SMTP: &cfg, HasCredential: true}, "hasSmtpPassword")
+	logWithBothHandlers(t, "Normalized(smtp)", channelinput.Normalized{Kind: smtp.Kind, SMTP: &cfg, ClearCredential: true}, "clearSmtpPassword")
+	smtp.ClearSMTPPassword, smtp.SMTPPassword = false, secret
+	logWithBothHandlers(t, "UpdateChannelRequest(smtpPassword)", smtp, "smtp.example.org:587")
 
 	logWithBothHandlers(t, "CreateChannelRequest(val)", createValid, "hooks.example.org:8443")
 	logWithBothHandlers(t, "CreateChannelRequest(ptr)", &createValid, "hooks.example.org:8443")

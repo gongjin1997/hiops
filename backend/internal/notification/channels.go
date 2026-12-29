@@ -109,7 +109,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 				oldSMTP = &cfg
 			}
 		}
-		n, err = channelinput.ValidateUpdate(in, channelinput.Existing{Kind: c.Kind, Revision: c.Revision, URL: oldURL, SMTP: oldSMTP, HasSigningSecret: len(c.signingEnc) > 0})
+		n, err = channelinput.ValidateUpdate(in, channelinput.Existing{Kind: c.Kind, Revision: c.Revision, URL: oldURL, SMTP: oldSMTP, HasCredential: len(c.signingEnc) > 0})
 		status, action = 200, "notification.channel.update"
 		if c.Enabled && !n.Enabled {
 			action = "notification.channel.disable"
@@ -135,12 +135,12 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 			return err
 		}
 	}
-	if n.SigningSecret != "" {
-		c.signingEnc, err = keyring.SealCredential(s.CredentialKey, SigningOwner(c.ID), n.SigningSecret)
+	if n.Credential != "" {
+		c.signingEnc, err = keyring.SealCredential(s.CredentialKey, SigningOwner(c.ID), n.Credential)
 		if err != nil {
 			return err
 		}
-	} else if n.ClearSigningSecret {
+	} else if n.ClearCredential {
 		c.signingEnc = nil
 	}
 
