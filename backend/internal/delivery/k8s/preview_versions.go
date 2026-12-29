@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"time"
+
+	"hiops/internal/store"
 )
 
 const previewVersionsPath = previewRoot + "/versions"
@@ -33,26 +35,12 @@ const previewVersionsSQL = `SELECT v.id,v.product,v.version,v.name,v.created_at 
  ORDER BY v.created_at DESC,v.id COLLATE "C" DESC LIMIT $7`
 
 func previewVersions(ctx context.Context, tx *sql.Tx, q previewQuery) (any, error) {
-	rows, err := tx.QueryContext(ctx, previewVersionsSQL, q.env, q.service, q.product, q.search, q.before, q.afterID, q.limit+1)
+	var at time.Time
+	items, next, err := store.CursorPage(ctx, tx, q.limit, func(row *sql.Rows, it *ManifestPreviewVersion) error {
+		return row.Scan(&it.ID, &it.Product, &it.Version, &it.Name, &at)
+	}, func(last *ManifestPreviewVersion) string { return q.cursor(at, last.ID) }, previewVersionsSQL, q.env, q.service, q.product, q.search, q.before, q.afterID, q.limit+1)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	page := ManifestPreviewVersions{Items: make([]ManifestPreviewVersion, 0, q.limit)}
-	var at time.Time
-	for rows.Next() {
-		if len(page.Items) == q.limit {
-			page.NextCursor = q.cursor(at, page.Items[q.limit-1].ID)
-			break
-		}
-		var v ManifestPreviewVersion
-		if err := rows.Scan(&v.ID, &v.Product, &v.Version, &v.Name, &at); err != nil {
-			return nil, err
-		}
-		page.Items = append(page.Items, v)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	return page, rows.Err()
+	return ManifestPreviewVersions{Items: items, NextCursor: next}, nil
 }

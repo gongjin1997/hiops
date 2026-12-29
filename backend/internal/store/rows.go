@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 
 	"github.com/lib/pq"
 )
@@ -50,6 +51,35 @@ func Rows[T any](ctx context.Context, q Queryer, scan func(row *sql.Rows, to *T)
 		return nil, err
 	}
 	return out, nil
+}
+
+// CursorPage 的查询应取 limit+1 行。多出的一行只表示还有下一页，
+// 不交给 scan，以便从本页最后一项及它的排序字段生成游标。
+func CursorPage[T any](ctx context.Context, q Queryer, limit int, scan func(*sql.Rows, *T) error, cursor func(*T) string, query string, args ...any) ([]T, string, error) {
+	if limit <= 0 {
+		return nil, "", errors.New("分页数量必须大于零")
+	}
+	items := make([]T, limit)
+	n, more := 0, false
+	err := EachRow(ctx, q, func(row *sql.Rows) error {
+		if n == limit {
+			more = true
+			return nil
+		}
+		if err := scan(row, &items[n]); err != nil {
+			return err
+		}
+		n++
+		return nil
+	}, query, args...)
+	if err != nil {
+		return nil, "", err
+	}
+	next := ""
+	if more {
+		next = cursor(&items[n-1])
+	}
+	return items[:n:n], next, nil
 }
 
 // ReadSnapshot 让分页总数、明细和引用统计看见同一批已提交的数据。

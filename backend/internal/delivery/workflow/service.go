@@ -307,7 +307,20 @@ func (p Project) canAbandon() bool {
 
 func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryProjectPage, error) {
 	after, limit := q.after, q.limit
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectListColumns+`, execution_run_id, verify_run_id,`+projectClosureColumns+`
+	items, next, err := store.CursorPage(ctx, s.DB, limit, func(row *sql.Rows, it *DeliveryProjectItem) error {
+		var p Project
+		var report, deployment, verification string
+		if err := row.Scan(append(p.listFields(), &p.ExecutionRunID, &p.VerifyRunID, &report, &deployment, &verification)...); err != nil {
+			return err
+		}
+		decorateProjectMeta(&p)
+		p.setClosureState(report, deployment, verification)
+		if p.canAbandon() {
+			p.AllowedActions = []string{"abandon"}
+		}
+		*it = p.DeliveryProjectItem
+		return nil
+	}, func(last *DeliveryProjectItem) string { return q.cursor(last.ID, last.CreatedAt) }, `SELECT `+projectListColumns+`, execution_run_id, verify_run_id,`+projectClosureColumns+`
 FROM delivery_v2_projects p
 WHERE environment_id=$1
  AND ($2='' OR scenario=$2)
@@ -316,33 +329,7 @@ WHERE environment_id=$1
       OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)
  AND ($5='' OR (created_at,id)<($6,$5))
 ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1)
-	if err != nil {
-		return DeliveryProjectPage{}, err
-	}
-	defer rows.Close()
-	page := DeliveryProjectPage{Items: make([]DeliveryProjectItem, 0, limit)}
-	for rows.Next() {
-		if len(page.Items) == limit {
-			last := page.Items[limit-1]
-			page.NextCursor = q.cursor(last.ID, last.CreatedAt)
-			break
-		}
-		var p Project
-		var report, deployment, verification string
-		if err := rows.Scan(append(p.listFields(), &p.ExecutionRunID, &p.VerifyRunID, &report, &deployment, &verification)...); err != nil {
-			return DeliveryProjectPage{}, err
-		}
-		decorateProjectMeta(&p)
-		p.setClosureState(report, deployment, verification)
-		if p.canAbandon() {
-			p.AllowedActions = []string{"abandon"}
-		}
-		page.Items = append(page.Items, p.DeliveryProjectItem)
-	}
-	if err := rows.Err(); err != nil {
-		return DeliveryProjectPage{}, err
-	}
-	return page, nil
+	return DeliveryProjectPage{Items: items, NextCursor: next}, err
 }
 
 // GetProject loads the full Track-2 project with synced execution state, evaluated backend

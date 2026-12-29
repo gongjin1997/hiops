@@ -149,27 +149,10 @@ func (q versionQuery) args() []any {
 }
 
 func versionCandidates(ctx context.Context, db store.Queryer, q versionQuery) (ProductVersionCandidates, error) {
-	page := ProductVersionCandidates{Items: make([]ProductVersionCandidate, 0, q.limit)}
 	const query = `SELECT id,product,version,name,created_at FROM delivery_product_versions WHERE ` + readyVersion + ` AND id<>'' AND disabled_at IS NULL` + versionWindow
-	rows, err := db.QueryContext(ctx, query, q.args()...)
-	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
 	var at time.Time
-	for rows.Next() {
-		if len(page.Items) == q.limit {
-			page.NextCursor = q.cursor(page.Items[q.limit-1].ID, at)
-			break
-		}
-		var item ProductVersionCandidate
-		if err = rows.Scan(&item.ID, &item.Product, &item.Version, &item.Name, &at); err != nil {
-			return page, err
-		}
-		page.Items = append(page.Items, item)
-	}
-	if err = rows.Close(); err != nil {
-		return page, err
-	}
-	return page, rows.Err()
+	items, next, err := store.CursorPage(ctx, db, q.limit, func(row *sql.Rows, it *ProductVersionCandidate) error {
+		return row.Scan(&it.ID, &it.Product, &it.Version, &it.Name, &at)
+	}, func(last *ProductVersionCandidate) string { return q.cursor(last.ID, at) }, query, q.args()...)
+	return ProductVersionCandidates{Items: items, NextCursor: next}, err
 }

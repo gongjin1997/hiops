@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 const previewSnapshotsPath = previewRoot + "/snapshots"
@@ -55,26 +56,12 @@ func previewSnapshots(ctx context.Context, tx *sql.Tx, q previewQuery) (any, err
 	if err := tx.QueryRowContext(ctx, "SELECT v.product "+selectableVersions+" AND v.id=$4", q.env, q.service, q.product, q.version).Scan(&product); err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, previewSnapshotsSQL, q.env, product, q.search, q.before, q.afterID, q.limit+1, previewSpace)
+	var at time.Time
+	items, next, err := store.CursorPage(ctx, tx, q.limit, func(row *sql.Rows, it *ManifestPreviewSnapshot) error {
+		return row.Scan(&it.ProjectID, &it.Name, &it.EnvID, &it.Product, &it.ParamSnapshotID, &at)
+	}, func(last *ManifestPreviewSnapshot) string { return q.cursor(at, last.ProjectID) }, previewSnapshotsSQL, q.env, product, q.search, q.before, q.afterID, q.limit+1, previewSpace)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	page := ManifestPreviewSnapshots{Items: make([]ManifestPreviewSnapshot, 0, q.limit)}
-	var at time.Time
-	for rows.Next() {
-		if len(page.Items) == q.limit {
-			page.NextCursor = q.cursor(at, page.Items[q.limit-1].ProjectID)
-			break
-		}
-		var it ManifestPreviewSnapshot
-		if err = rows.Scan(&it.ProjectID, &it.Name, &it.EnvID, &it.Product, &it.ParamSnapshotID, &at); err != nil {
-			return nil, err
-		}
-		page.Items = append(page.Items, it)
-	}
-	if err = rows.Close(); err != nil {
-		return nil, err
-	}
-	return page, rows.Err()
+	return ManifestPreviewSnapshots{Items: items, NextCursor: next}, nil
 }

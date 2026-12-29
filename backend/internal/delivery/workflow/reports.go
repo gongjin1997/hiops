@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -351,7 +352,11 @@ type DeliveryLedgerPage struct {
 
 func (s *Service) ledgerPage(ctx context.Context, q deliveryList) (DeliveryLedgerPage, error) {
 	after, limit := q.after, q.limit
-	rows, err := s.DB.QueryContext(ctx, `SELECT r.id, r.environment_id, r.project_id, p.name,
+	items, next, err := store.CursorPage(ctx, s.DB, limit, func(rows *sql.Rows, e *LedgerEntry) error {
+		return rows.Scan(&e.ID, &e.EnvID, &e.ProjectID, &e.ProjectName,
+			&e.Product, &e.Version, &e.Scenario, &e.Status, &e.PlanDigest, &e.ReportDigest,
+			&e.AcceptedBy, &e.AcceptedAt, &e.SignedBy, &e.SignedAt)
+	}, func(last *LedgerEntry) string { return q.cursor(last.ID, last.AcceptedAt) }, `SELECT r.id, r.environment_id, r.project_id, p.name,
  r.product, r.version, r.scenario, p.status, r.plan_digest, r.report_digest,
  r.accepted_by, r.accepted_at, r.signed_by, r.signed_at
 FROM delivery_acceptance_reports r
@@ -362,29 +367,7 @@ WHERE ($1='' OR r.environment_id=$1) AND ($2='' OR r.product=$2) AND ($4='' OR r
  AND ($6::text='' OR (r.accepted_at,r.id)<($7::timestamptz,$6))
 ORDER BY r.accepted_at DESC, r.id DESC
 LIMIT $8`, q.env, q.product, q.version, q.scenario, q.search, after.ID, after.At, limit+1)
-	if err != nil {
-		return DeliveryLedgerPage{}, err
-	}
-	defer rows.Close()
-	page := DeliveryLedgerPage{Items: make([]LedgerEntry, 0, limit)}
-	for rows.Next() {
-		if len(page.Items) == limit {
-			last := page.Items[limit-1]
-			page.NextCursor = q.cursor(last.ID, last.AcceptedAt)
-			break
-		}
-		var e LedgerEntry
-		if err := rows.Scan(&e.ID, &e.EnvID, &e.ProjectID, &e.ProjectName,
-			&e.Product, &e.Version, &e.Scenario, &e.Status, &e.PlanDigest, &e.ReportDigest,
-			&e.AcceptedBy, &e.AcceptedAt, &e.SignedBy, &e.SignedAt); err != nil {
-			return DeliveryLedgerPage{}, err
-		}
-		page.Items = append(page.Items, e)
-	}
-	if err := rows.Err(); err != nil {
-		return DeliveryLedgerPage{}, err
-	}
-	return page, nil
+	return DeliveryLedgerPage{Items: items, NextCursor: next}, err
 }
 
 // ReportPDFLineUnits is how many half-width units one PDF report line holds.
