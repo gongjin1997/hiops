@@ -7,18 +7,8 @@ import (
 )
 
 func init() {
-	schemas := map[string]any{}
-	reflected := openapi.NewReflector(schemas)
-	reflected.Schema(struct {
-		ReleaseCreate ReleaseCreateRequest
-		ReleaseAction ReleaseActionConfirmRequest
-		NodeCreate    ReleaseNodeCreateRequest
-		ConfigCreate  ReleaseConfigCreateRequest
-		ConfigUpdate  ReleaseConfigUpdateRequest
-	}{})
 	openapi.RegisterFragment(openapi.Fragment{
-		Name: "release_api_v1", Reflected: reflected,
-		Schemas: schemas,
+		Name: "release_api_v1",
 		Operations: map[string]openapi.OperationOverride{
 			"GET /environments/{environment}/releases": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "before", "上一页的 next", false),
@@ -31,15 +21,12 @@ func init() {
 			"GET /environments/{environment}/artifacts/{artifact}/download": {SuccessMediaTypes: []string{"application/octet-stream"}},
 			"POST /environments/{environment}/releases": {
 				AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
-				RequestSchema: "ReleaseCreateRequest",
 				SuccessStatus: "201",
 			},
 			"POST /environments/{environment}/releases/{release}/retry": {
-				RequestSchema: "ReleaseActionConfirmRequest",
 				SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
 			},
 			"POST /environments/{environment}/releases/{release}/rollback": {
-				RequestSchema: "ReleaseActionConfirmRequest",
 				SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
 			},
 			"GET /environments/{environment}/releases/{release}/events": {
@@ -61,10 +48,7 @@ func init() {
 				openapi.StringParameter("query", "nodeId", "只查指定节点及其关联主机，与应用筛选互斥", false),
 				openapi.StringParameter("query", "application", "附带该应用的安装状态，与节点筛选互斥", false),
 			}},
-			"POST /environments/{environment}/nodes": {
-				RequestSchema: "ReleaseNodeCreateRequest",
-				SuccessStatus: "201",
-			},
+			"POST /environments/{environment}/nodes": {SuccessStatus: "201"},
 			"GET /environments/{environment}/configs": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "application", "只返回绑定指定应用的配置文件", false),
 				openapi.StringParameter("query", "revisions", "留空只列当前修订，all 列全部修订，均不含正文", false),
@@ -72,13 +56,7 @@ func init() {
 			"GET /environments/{environment}/configs/{config}/versions": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "application", "只查看绑定指定应用的文件", false),
 			}},
-			"POST /environments/{environment}/configs": {
-				RequestSchema: "ReleaseConfigCreateRequest",
-				SuccessStatus: "201",
-			},
-			"PUT /environments/{environment}/configs/{config}": {
-				RequestSchema: "ReleaseConfigUpdateRequest",
-			},
+			"POST /environments/{environment}/configs": {SuccessStatus: "201"},
 		},
 	})
 }

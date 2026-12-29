@@ -24,17 +24,8 @@ import (
 )
 
 func init() {
-	schemas := map[string]any{}
-	reflected := openapi.NewReflector(schemas)
-	reflected.Schema(struct {
-		TemplateSave   FlowTemplateSaveRequest
-		RunStart       FlowRunStartRequest
-		RunAction      FlowRunActionRequest
-		ScheduleCreate FlowScheduleCreateRequest
-	}{})
 	openapi.RegisterFragment(openapi.Fragment{
-		Name: "flow_api_v1", Reflected: reflected,
-		Schemas: schemas,
+		Name: "flow_api_v1",
 		Operations: map[string]openapi.OperationOverride{
 			"GET /environments/{environment}/schedules/{schedule}": {QueryParameters: historyParams()},
 			"GET /environments/{environment}/schedules": {QueryParameters: []map[string]any{
@@ -45,25 +36,15 @@ func init() {
 			"GET /environments/{environment}/workflows/template-options":          {QueryParameters: revisionParams()},
 			"GET /environments/{environment}/workflows/templates/{template}/runs": {QueryParameters: historyParams()},
 			"POST /environments/{environment}/schedules/{schedule}/runs":          {SuccessStatus: "201", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)}},
-			"POST /environments/{environment}/workflows/templates": {
-				RequestSchema: "FlowTemplateSaveRequest",
-				SuccessStatus: "201",
-			},
+			"POST /environments/{environment}/workflows/templates":                {SuccessStatus: "201"},
 			"POST /environments/{environment}/workflows/runs": {
-				RequestSchema: "FlowRunStartRequest", AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)},
+				AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(true)},
 				SuccessStatus: "201",
 			},
 			"POST /environments/{environment}/workflows/runs/{run}/actions/{action}": {
-				Description:   "action 是 cancel、retry、approve 或 reject。retry 保留已成功的步骤，只重跑失败的和依赖它的；填了 key 就只重试那一步。",
-				RequestSchema: "FlowRunActionRequest",
+				Description: "action 是 cancel、retry、approve 或 reject。retry 保留已成功的步骤，只重跑失败的和依赖它的；填了 key 就只重试那一步。",
 			},
-			"POST /environments/{environment}/schedules": {
-				RequestSchema: "FlowScheduleCreateRequest",
-				SuccessStatus: "201",
-			},
-			"PUT /environments/{environment}/schedules/{schedule}": {
-				RequestSchema: "FlowScheduleCreateRequest",
-			},
+			"POST /environments/{environment}/schedules": {SuccessStatus: "201"},
 		},
 	})
 }
