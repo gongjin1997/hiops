@@ -26,17 +26,6 @@ import (
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "ops_jobs_v1",
-		Schemas: map[string]any{
-			"OpsExecutionAccount": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"id":          map[string]any{"type": "string"},
-					"name":        map[string]any{"type": "string"},
-					"username":    map[string]any{"type": "string"},
-					"description": map[string]any{"type": "string"},
-				},
-			},
-		},
 		Operations: map[string]openapi.OperationOverride{
 			"POST /environments/{environment}/ops/file-collect/directories":                    {SuccessStatus: "201"},
 			"POST /environments/{environment}/ops/file-collect":                                {SuccessStatus: "202", ResponseSchema: "ExecutionRun", QueryParameters: jobKeyHeader(), Description: "按主机受理收集。选目录需同时传 directoryId 与 directoryRevision，path 使用单文件相对路径。tailBytes 省略取整份，指定时按源文件末尾截取。目标的 range 给出 mode、sourceSize、offset、length 和可选 tailBytes，摘要和下载按实际返回字节计算。"},

@@ -138,7 +138,7 @@ export interface Actor {
   id: string;
   isAdmin: boolean;
   name: string;
-  subjectType?: "user" | "personal_token";
+  subjectType?: string;
   username: string;
 }
 
@@ -241,22 +241,6 @@ export interface AttentionItem {
   versionId?: string;
 }
 
-export interface AuditEntry {
-  action: string;
-  actorId: string;
-  actorName?: string;
-  actorType: string;
-  detail?: Record<string, unknown>;
-  id: number;
-  occurredAt: string;
-  outcome: string;
-  projectId?: string;
-  requestId?: string;
-  resourceId?: string;
-  resourceType?: string;
-  sourceIp?: string;
-}
-
 export interface AuthSettings {
   absoluteTimeoutHours: number;
   enforceAdminMfa: boolean;
@@ -275,7 +259,7 @@ export interface BindingRequest {
 export interface BootstrapResponse {
   buildTime: string;
   site: Record<string, unknown>;
-  user?: HttpxActor | null;
+  user?: Actor | null;
   version: string;
 }
 
@@ -1432,24 +1416,6 @@ export interface EnvSystemUpdateRequest {
   stageRoot?: string;
 }
 
-export interface EnvironmentIntegrationView {
-  config?: Record<string, unknown>;
-  configured: boolean;
-  enabled: boolean;
-  hasCredentials: boolean;
-  kind: string;
-  lastTestMessage?: string;
-  lastTestStatus: string;
-  lastTestedAt?: string;
-  name: string;
-  scope: string;
-  source: string;
-  status: string;
-  statusLabel: string;
-  updatedAt?: string;
-  updatedBy?: string;
-}
-
 export interface EnvironmentMember {
   id: string;
   level?: "manage" | "operate" | "read";
@@ -1608,14 +1574,6 @@ export interface ExecutionRun {
   status: "pending" | "running" | "succeeded" | "succeeded_with_warnings" | "failed" | "unconfirmed" | "manual_intervention" | "skipped" | "cancelled";
 }
 
-export interface ExecutorDescriptor {
-  category: string;
-  description?: string;
-  displayName: string;
-  targetsHosts: boolean;
-  type: string;
-}
-
 export interface FailedPrecheckSummary {
   createdAt: string;
   envId: string;
@@ -1652,11 +1610,6 @@ export interface Field {
   required: boolean;
   type: string;
   unavailableReason?: string;
-}
-
-export interface FieldError {
-  field: string;
-  message: string;
 }
 
 export interface FileCollectRequest {
@@ -1786,13 +1739,6 @@ export interface FlowTemplateSaveRequest {
 export interface FlowTemplateSpec {
   name: string;
   steps: FlowStepSpec[];
-}
-
-export interface GateViolation {
-  code?: string;
-  gate: string;
-  message: string;
-  target?: string;
 }
 
 export interface GatewayCallPage {
@@ -1952,14 +1898,6 @@ export interface HostsLifecycleRequest {
 
 export interface HostsRequest {
   hosts: HostRevision[];
-}
-
-export interface HttpxActor {
-  id: string;
-  isAdmin: boolean;
-  name: string;
-  subjectType?: string;
-  username: string;
 }
 
 export interface IAMAccountCreateRequest {
@@ -2148,23 +2086,8 @@ export interface InstalledServiceOperation {
   taskId: string;
 }
 
-export interface IntegrationCredentialInput {
-  /** @writeOnly */
-  accessKey?: string;
-  /** @writeOnly */
-  clientSecret?: string;
-  /** @writeOnly */
-  kubeconfig?: string;
-  /** @writeOnly */
-  password?: string;
-  /** @writeOnly */
-  secretKey?: string;
-  /** @writeOnly */
-  token?: string;
-}
-
 export interface IntegrationList {
-  items?: EnvironmentIntegrationView[];
+  items?: IntegrationView[];
   scope: string;
 }
 
@@ -2191,16 +2114,20 @@ export interface IntegrationTestResult {
 
 export interface IntegrationView {
   config?: Record<string, unknown>;
-  configured?: boolean;
+  configured: boolean;
   enabled: boolean;
   hasCredentials: boolean;
   kind: string;
   lastTestMessage?: string;
-  lastTestStatus?: string;
+  lastTestStatus: string;
+  lastTestedAt?: string;
+  name: string;
   scope: string;
-  source?: string;
+  source: string;
   status: string;
-  statusLabel?: string;
+  statusLabel: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface InventoryExternalEvent {
@@ -2308,13 +2235,6 @@ export interface LiveWorkloadSpec {
   namespace: string;
   readyReplicas: number;
   runningSpec?: Record<string, string>;
-}
-
-export interface LoginRequest {
-  /** @writeOnly */
-  password: string;
-  totpCode?: string;
-  username: string;
 }
 
 export interface ManifestPreview {
@@ -2435,7 +2355,7 @@ export interface MeResponse {
   level: string;
   platformPermissions?: string[];
   security: PasswordStatus;
-  user: HttpxActor;
+  user: Actor;
 }
 
 export interface MemberResult {
@@ -2487,17 +2407,6 @@ export interface NativeRuleInput {
   service?: string;
   strictQueryKeys?: boolean;
   tags?: string[];
-}
-
-export interface NavigationItem {
-  children?: NavigationItem[];
-  code: string;
-  enabled?: boolean;
-  icon?: string;
-  id: string;
-  name: string;
-  order?: number;
-  path: string;
 }
 
 export interface NavigationNode {
@@ -2638,13 +2547,6 @@ export interface OpsCommandRequest {
   timeout?: number;
 }
 
-export interface OpsExecutionAccount {
-  description?: string;
-  id?: string;
-  name?: string;
-  username?: string;
-}
-
 export interface OpsScriptMutationRequest {
   content: string;
   executeUser?: string;
@@ -2748,13 +2650,6 @@ export interface Parameter {
   targetIn: "query" | "header" | "body";
   type: "query" | "header" | "body" | "static";
   value?: string;
-}
-
-export interface PasswordChangeRequest {
-  /** @writeOnly */
-  currentPassword: string;
-  /** @writeOnly */
-  newPassword: string;
 }
 
 export interface PasswordStatus {

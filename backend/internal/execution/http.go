@@ -39,17 +39,6 @@ func init() {
 				},
 				"required": []string{"id", "envId", "kind", "status", "createdAt"},
 			},
-			"ExecutorDescriptor": map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"type":         map[string]any{"type": "string"},
-					"displayName":  map[string]any{"type": "string"},
-					"category":     map[string]any{"type": "string"},
-					"targetsHosts": map[string]any{"type": "boolean"},
-					"description":  map[string]any{"type": "string"},
-				},
-				"required": []string{"type", "displayName", "category", "targetsHosts"},
-			},
 		},
 		Operations: map[string]openapi.OperationOverride{
 			"POST /environments/{environment}/executions": {

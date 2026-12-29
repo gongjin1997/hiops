@@ -2710,26 +2710,21 @@ func TestOpenAPIContractISS24AndTypeScriptSyncPostgres(t *testing.T) {
 		t.Fatalf("ISS-24 typos found in OpenAPI spec:\n%s", strings.Join(typos, "\n"))
 	}
 
-	// 3. Verify writeOnly secret fields on schemas.
-	for _, check := range []struct{ schema, field string }{
-		{"LoginRequest", "password"},
-		{"PasswordChangeRequest", "currentPassword"},
-		{"PasswordChangeRequest", "newPassword"},
-		{"IntegrationCredentialInput", "accessKey"},
-		{"IntegrationCredentialInput", "secretKey"},
-		{"IntegrationCredentialInput", "password"},
-		{"IntegrationCredentialInput", "token"},
-		{"IntegrationCredentialInput", "clientSecret"},
-		{"IntegrationCredentialInput", "kubeconfig"},
+	// Check the request schemas used by real operations.
+	for _, tc := range []struct{ method, path, fields string }{
+		{"post", "/login", "password recoveryCode"},
+		{"post", "/me/password", "current new"},
+		{"put", "/system/integrations/{kind}", "credentials"},
+		{"put", "/environments/{environment}/integrations/{kind}", "credentials"},
 	} {
-		sch, ok := doc.Components.Schemas[check.schema].(map[string]any)
-		if !ok {
-			t.Fatalf("missing OpenAPI schema %q", check.schema)
-		}
-		props, _ := sch["properties"].(map[string]any)
-		prop, _ := props[check.field].(map[string]any)
-		if wo, _ := prop["writeOnly"].(bool); !wo {
-			t.Fatalf("schema %s.%s must declare writeOnly: true, got %+v", check.schema, check.field, prop)
+		op := doc.Paths[tc.path][tc.method].(map[string]any)
+		schema := op["requestBody"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		props := openapi.ResolveSchemaRef(schema, doc.Components.Schemas)["properties"].(map[string]any)
+		for _, field := range strings.Fields(tc.fields) {
+			prop, _ := props[field].(map[string]any)
+			if prop["writeOnly"] != true {
+				t.Fatalf("%s %s field %s must be writeOnly", tc.method, tc.path, field)
+			}
 		}
 	}
 

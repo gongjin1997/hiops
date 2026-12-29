@@ -1,7 +1,9 @@
 package openapi
 
 import (
+	"encoding/json"
 	"reflect"
+	"regexp"
 	"slices"
 	"sync"
 )
@@ -51,24 +53,6 @@ func baseSchemas() map[string]any {
 				"error": map[string]any{"$ref": "#/components/schemas/ErrorBody"},
 			},
 		},
-		"FieldError": map[string]any{
-			"type":     "object",
-			"required": []string{"field", "message"},
-			"properties": map[string]any{
-				"field":   map[string]any{"type": "string", "title": "字段路径"},
-				"message": map[string]any{"type": "string", "title": "错误说明"},
-			},
-		},
-		"GateViolation": map[string]any{
-			"type":     "object",
-			"required": []string{"gate", "message"},
-			"properties": map[string]any{
-				"gate":    map[string]any{"type": "string"},
-				"code":    map[string]any{"type": "string"},
-				"message": map[string]any{"type": "string"},
-				"target":  map[string]any{"type": "string"},
-			},
-		},
 		"CommandResult": map[string]any{
 			"type":     "object",
 			"required": []string{"action", "resourceId", "status"},
@@ -78,95 +62,6 @@ func baseSchemas() map[string]any {
 				"status":     map[string]any{"type": "string"},
 				"message":    map[string]any{"type": "string"},
 				"details":    map[string]any{"type": "object", "additionalProperties": true},
-			},
-		},
-		"Actor": map[string]any{
-			"type":     "object",
-			"required": []string{"id", "name", "username", "isAdmin"},
-			"properties": map[string]any{
-				"id":          map[string]any{"type": "string"},
-				"name":        map[string]any{"type": "string"},
-				"username":    map[string]any{"type": "string"},
-				"isAdmin":     map[string]any{"type": "boolean"},
-				"subjectType": map[string]any{"type": "string", "enum": []string{"user", "personal_token"}},
-			},
-		},
-		"LoginRequest": map[string]any{
-			"type":     "object",
-			"required": []string{"username", "password"},
-			"properties": map[string]any{
-				"username": map[string]any{"type": "string"},
-				"password": map[string]any{"type": "string", "format": "password", "writeOnly": true},
-				"totpCode": map[string]any{"type": "string"},
-			},
-		},
-		"PasswordChangeRequest": map[string]any{
-			"type":     "object",
-			"required": []string{"currentPassword", "newPassword"},
-			"properties": map[string]any{
-				"currentPassword": map[string]any{"type": "string", "format": "password", "writeOnly": true},
-				"newPassword":     map[string]any{"type": "string", "format": "password", "writeOnly": true},
-			},
-		},
-		"IntegrationCredentialInput": map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"accessKey":    map[string]any{"type": "string", "writeOnly": true},
-				"secretKey":    map[string]any{"type": "string", "writeOnly": true},
-				"password":     map[string]any{"type": "string", "writeOnly": true},
-				"token":        map[string]any{"type": "string", "writeOnly": true},
-				"clientSecret": map[string]any{"type": "string", "writeOnly": true},
-				"kubeconfig":   map[string]any{"type": "string", "writeOnly": true},
-			},
-		},
-		"IntegrationView": map[string]any{
-			"type":     "object",
-			"required": []string{"scope", "kind", "enabled", "status", "hasCredentials"},
-			"properties": map[string]any{
-				"scope":           map[string]any{"type": "string"},
-				"kind":            map[string]any{"type": "string"},
-				"source":          map[string]any{"type": "string"},
-				"enabled":         map[string]any{"type": "boolean"},
-				"configured":      map[string]any{"type": "boolean"},
-				"status":          map[string]any{"type": "string"},
-				"statusLabel":     map[string]any{"type": "string"},
-				"hasCredentials":  map[string]any{"type": "boolean"},
-				"lastTestStatus":  map[string]any{"type": "string"},
-				"lastTestMessage": map[string]any{"type": "string"},
-				"config":          map[string]any{"type": "object", "additionalProperties": true},
-			},
-		},
-		"NavigationItem": map[string]any{
-			"type":     "object",
-			"required": []string{"id", "code", "name", "path"},
-			"properties": map[string]any{
-				"id":       map[string]any{"type": "string"},
-				"code":     map[string]any{"type": "string"},
-				"name":     map[string]any{"type": "string"},
-				"path":     map[string]any{"type": "string"},
-				"icon":     map[string]any{"type": "string"},
-				"order":    map[string]any{"type": "integer"},
-				"enabled":  map[string]any{"type": "boolean"},
-				"children": map[string]any{"type": "array", "items": map[string]any{"$ref": "#/components/schemas/NavigationItem"}},
-			},
-		},
-		"AuditEntry": map[string]any{
-			"type":     "object",
-			"required": []string{"id", "occurredAt", "actorType", "actorId", "action", "outcome"},
-			"properties": map[string]any{
-				"id":           map[string]any{"type": "integer"},
-				"projectId":    map[string]any{"type": "string"},
-				"occurredAt":   map[string]any{"type": "string", "format": "date-time"},
-				"actorType":    map[string]any{"type": "string"},
-				"actorId":      map[string]any{"type": "string"},
-				"actorName":    map[string]any{"type": "string"},
-				"action":       map[string]any{"type": "string"},
-				"resourceType": map[string]any{"type": "string"},
-				"resourceId":   map[string]any{"type": "string"},
-				"outcome":      map[string]any{"type": "string"},
-				"sourceIp":     map[string]any{"type": "string"},
-				"requestId":    map[string]any{"type": "string"},
-				"detail":       map[string]any{"type": "object", "additionalProperties": true},
 			},
 		},
 	}
@@ -189,4 +84,39 @@ func SchemaConflicts(frags []Fragment) []string {
 	}
 	slices.Sort(conflicts)
 	return conflicts
+}
+
+var schemaRef = regexp.MustCompile(`"\$ref":"#/components/schemas/([^"]+)"`)
+
+// ValidateSchemaReferences 从路径开始追踪请求、响应和错误体，避免只在旧组件间互相引用的类型继续进入前端。
+func ValidateSchemaReferences(doc Document) []string {
+	var issues []string
+	seen := map[string]bool{}
+	pending := []any{doc.Paths}
+	for len(pending) > 0 {
+		text, err := json.Marshal(pending[0])
+		if err != nil {
+			return []string{err.Error()}
+		}
+		pending = pending[1:]
+		for _, match := range schemaRef.FindAllSubmatch(text, -1) {
+			name := string(match[1])
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			if schema := doc.Components.Schemas[name]; schema != nil {
+				pending = append(pending, schema)
+			} else {
+				issues = append(issues, "接口引用了未登记的组件 "+name)
+			}
+		}
+	}
+	for name := range doc.Components.Schemas {
+		if !seen[name] {
+			issues = append(issues, "接口未使用的组件 "+name)
+		}
+	}
+	slices.Sort(issues)
+	return issues
 }

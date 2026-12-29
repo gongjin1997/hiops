@@ -202,12 +202,16 @@ func assertOpsPostDocContracts(t *testing.T, doc openapi.Document) {
 		t.Fatalf("FileCollectRequest required = %v, want [hosts path]", req)
 	}
 
-	// Existing #69 candidate route & legacy OpsExecutionAccount schema remain intact.
-	if doc.Components.Schemas["OpsExecutionAccount"] == nil {
-		t.Fatal("existing OpsExecutionAccount schema must remain intact")
-	}
-	if doc.Paths["/environments/{environment}/ops/accounts/candidates"]["get"] == nil {
-		t.Fatal("prerequisite #69 GET /environments/{environment}/ops/accounts/candidates must remain intact")
+	// Both the picker and the paged list must expose their current models.
+	for path, want := range map[string]string{
+		"/environments/{environment}/ops/accounts/candidates": "AccountCandidateListResponse",
+		"/environments/{environment}/ops/accounts":            "ExecutionAccountPage",
+	} {
+		op := doc.Paths[path]["get"].(map[string]any)
+		schema := op["responses"].(map[string]any)["200"].(map[string]any)["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)
+		if schema["$ref"] != "#/components/schemas/"+want || doc.Components.Schemas[want] == nil {
+			t.Fatalf("%s: expected reference to %s, got %v", path, want, schema)
+		}
 	}
 }
 

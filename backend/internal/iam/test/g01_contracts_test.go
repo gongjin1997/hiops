@@ -288,21 +288,6 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 		}
 	}
 
-	// 5. Shared base schemas must not be clobbered by domain-prefixed IAM schemas.
-	for schemaName, secretField := range map[string]string{
-		"LoginRequest":               "password",
-		"PasswordChangeRequest":      "newPassword",
-		"IntegrationCredentialInput": "password",
-	} {
-		sc, ok := doc.Components.Schemas[schemaName].(map[string]any)
-		if !ok {
-			t.Fatalf("base schema %q missing", schemaName)
-		}
-		props := sc["properties"].(map[string]any)
-		if props[secretField].(map[string]any)["writeOnly"] != true {
-			t.Fatalf("base schema %s.%s lost writeOnly=true", schemaName, secretField)
-		}
-	}
 }
 
 // syntheticIAMDriver provides an isolated in-memory sql.Driver for pre-DB handler validation tests.
