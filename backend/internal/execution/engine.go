@@ -1057,7 +1057,7 @@ func scanEvents(rows *sql.Rows, err error) ([]Event, error) {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []Event
+	out := []Event{}
 	for rows.Next() {
 		var e Event
 		var raw []byte

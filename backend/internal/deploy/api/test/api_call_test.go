@@ -647,6 +647,13 @@ func TestStackStatusAndLogs(t *testing.T) {
 	if raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200); !bytes.Contains(raw, []byte(`"run.succeeded"`)) {
 		t.Fatalf("missing event: %s", raw)
 	}
+	// Events belong to the verified execution, even if the stack draft cannot be decoded.
+	f.exec(`UPDATE deploy_stacks SET parameters='{"unrelated":{}}' WHERE id='stack'`)
+	invokeAPI(t, mux, "GET", "deploy/stacks/stack", nil, 500)
+	if raw := invokeAPI(t, mux, "GET", "deploy/stacks/stack/logs", nil, 200); !bytes.Contains(raw, []byte(`"run.succeeded"`)) || bytes.Contains(raw, []byte("unrelated")) {
+		t.Fatalf("logs depended on a stack document: %s", raw)
+	}
+	f.exec(`UPDATE deploy_stacks SET parameters='{}' WHERE id='stack'`)
 	invokeAPI(t, mux, "GET", "deploy/stacks/absent", nil, 404)
 	invokeAPI(t, mux, "GET", "deploy/stacks/absent/logs", nil, 404)
 	f.exec(`ALTER TABLE exec_events RENAME TO unreadable`)

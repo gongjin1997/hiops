@@ -37,9 +37,10 @@ describe('apps/util', () => {
 
   it('maps run events to log lines', () => {
     const at = '2026-12-28T02:00:00Z'
+    const run = { createdAt: at, envId: 'env', runId: 'run' }
     const lines = eventsToLogLines([
-      { seq: 1, eventType: 'run.started', status: 'running', message: 'started', createdAt: at },
-      { seq: 2, eventType: 'step.failed', status: 'failed', message: 'boom' },
+      { ...run, seq: 1, eventType: 'run.started', status: 'running', message: 'started' },
+      { ...run, seq: 2, eventType: 'step.failed', status: 'failed', message: 'boom' },
     ])
     expect(lines[0]).toEqual({
       at,

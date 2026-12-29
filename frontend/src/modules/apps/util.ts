@@ -1,7 +1,7 @@
 // 应用部署纯辅助函数：堆栈名生成、步骤排序、事件转日志行（零 UI 依赖）。
 import { msg } from '@/i18n'
 import { labelOf, statusOf } from '@/lib/status'
-import type { Target } from '@/api/schema'
+import type { StackLogs, Target } from '@/api/schema'
 import type { LogLine } from '@/domain/Log/LogViewer'
 
 /** 生成默认堆栈名称 job-YYYYMMDD-HHmmss（不调用 toISOString，符合 R5）。 */
@@ -21,15 +21,7 @@ export function moveItem<T>(list: T[], from: number, to: number): T[] {
   return copy
 }
 
-export interface RawRunEvent {
-  seq: number
-  eventType: string
-  status: string
-  message?: string
-  createdAt?: string
-}
-
-export function eventsToLogLines(events: RawRunEvent[]): LogLine[] {
+export function eventsToLogLines(events: StackLogs['events']): LogLine[] {
   return events.map((ev) => {
     const level: LogLine['level'] =
       ev.status === 'failed' || ev.eventType.includes('fail')

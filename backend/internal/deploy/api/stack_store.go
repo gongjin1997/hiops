@@ -19,9 +19,9 @@ import (
 // 归属不匹配时仍保留堆栈，隐藏执行编号、状态和执行相关操作。
 const (
 	stackUnavailable = "unavailable"
-	stackSource      = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + stack.RunJoin + ` AND r.environment_id=$1
- LEFT JOIN deploy_run_groups g ON g.id=d.run_group_id `
-	stackColumns = `d.id,d.name,d.service_name,d.template_id,d.template_version,d.template_revision,d.template_name,
+	stackRunSource   = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + stack.RunJoin + ` AND r.environment_id=$1`
+	stackSource      = stackRunSource + ` LEFT JOIN deploy_run_groups g ON g.id=d.run_group_id `
+	stackColumns     = `d.id,d.name,d.service_name,d.template_id,d.template_version,d.template_revision,d.template_name,
  d.run_group_id,d.run_group_version,COALESCE(g.name,''),d.created_by,d.created_at,coalesce(r.id,''),coalesce(r.status,'unavailable'),r.started_at`
 )
 
@@ -155,6 +155,23 @@ func (s *Service) handleListStacks(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
 
+// Details, commands and logs require the same execution binding.
+func stackRunOK(w http.ResponseWriter, r *http.Request, runID string, err error) bool {
+	if errors.Is(err, sql.ErrNoRows) {
+		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
+		return false
+	}
+	if err != nil {
+		httpx.ReadError(w, r, err)
+		return false
+	}
+	if runID == "" {
+		httpx.Fail(w, http.StatusConflict, "无法核对堆栈关联的执行记录")
+		return false
+	}
+	return true
+}
+
 // stack reads the stack named in the path.
 func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level) (envScope, StackRecord, bool) {
 	scope, ok := s.open(w, r, level)
@@ -164,17 +181,8 @@ func (s *Service) stack(w http.ResponseWriter, r *http.Request, level perm.Level
 	var st StackRecord
 	var members, params []byte
 	err := st.scan(scope.db.QueryRowContext(r.Context(), `SELECT `+stackColumns+`,d.source_version_id,d.members,d.parameters`+stackSource+` WHERE d.id=$2`, scope.env, r.PathValue("id")), &st.SourceVersionID, &members, &params)
-	if errors.Is(err, sql.ErrNoRows) {
-		httpx.Fail(w, http.StatusNotFound, "部署堆栈不存在")
-		return scope, st, false
-	}
-	if err != nil {
-		httpx.ReadError(w, r, err)
-		return scope, st, false
-	}
-	if st.ExecutionRunID == "" {
-		httpx.Fail(w, http.StatusConflict, "无法核对堆栈关联的执行记录")
-		return scope, st, false
+	if !stackRunOK(w, r, st.ExecutionRunID, err) {
+		return scope, StackRecord{}, false
 	}
 	if err := errors.Join(json.Unmarshal(members, &st.Members), json.Unmarshal(params, &st.Parameters)); err != nil {
 		httpx.ReadError(w, r, err)
@@ -203,17 +211,20 @@ func (s *Service) handleGetStack(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetStackLogs(w http.ResponseWriter, r *http.Request) {
-	scope, st, ok := s.stack(w, r, perm.LevelRead)
+	scope, ok := s.open(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
-	events, err := s.ExecutionService.ListRecentEvents(r.Context(), scope.env, st.ExecutionRunID, 200)
+	page := StackLogs{StackID: r.PathValue("id")}
+	ctx := r.Context()
+	err := scope.db.QueryRowContext(ctx, `SELECT coalesce(r.id,'')`+stackRunSource+` WHERE d.id=$2`, scope.env, page.StackID).Scan(&page.ExecutionRunID)
+	if !stackRunOK(w, r, page.ExecutionRunID, err) {
+		return
+	}
+	page.Events, err = s.ExecutionService.ListRecentEvents(ctx, scope.env, page.ExecutionRunID, 200)
 	if err != nil {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	if events == nil {
-		events = []execution.Event{}
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"stackId": st.ID, "executionRunId": st.ExecutionRunID, "events": events})
+	httpx.WriteJSON(w, http.StatusOK, page)
 }

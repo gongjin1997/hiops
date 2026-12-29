@@ -3946,6 +3946,12 @@ export interface StackListItem {
   templateVersion?: string;
 }
 
+export interface StackLogs {
+  events: Event[];
+  executionRunId: string;
+  stackId: string;
+}
+
 export interface StackMember {
   key: string;
   sourceVersionId?: string;

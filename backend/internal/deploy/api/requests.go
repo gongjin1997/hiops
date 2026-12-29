@@ -134,6 +134,12 @@ type StackRecord struct {
 	Run             *execution.Run    `json:"run,omitempty"`
 }
 
+type StackLogs struct {
+	StackID        string            `json:"stackId"`
+	ExecutionRunID string            `json:"executionRunId"`
+	Events         []execution.Event `json:"events" label:"最近执行事件" required:"true"`
+}
+
 // The list needs counts and availability, never the editable documents.
 type DeployTemplateListItem struct {
 	ID              string `json:"id"`

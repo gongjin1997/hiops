@@ -9,6 +9,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -228,6 +229,11 @@ func TestDeployG01OpenAPIContractsAndTitles(t *testing.T) {
 		}
 	}
 
+	logs, _ := doc.Components.Schemas["StackLogs"].(stepMap)
+	required, _ := logs["required"].([]string)
+	if !slices.Contains(required, "events") {
+		t.Fatalf("stack logs must always include an events list: %v", required)
+	}
 	for name := range doc.Components.Schemas {
 		if strings.HasPrefix(name, "ApiDeploy") || strings.HasPrefix(name, "ApiTemplate") || strings.HasPrefix(name, "ApiComponent") || strings.HasPrefix(name, "ApiRunGroup") {
 			t.Fatalf("unexpected duplicate prefixed schema %q", name)

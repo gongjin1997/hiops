@@ -17,6 +17,7 @@ import type {
   RunGroupMember as WireMember,
   RunGroupRecord,
   ScriptList,
+  StackLogs,
   StackPage,
   StackRecord,
   TemplateRecord,
@@ -27,7 +28,6 @@ import { api, enc } from '@/lib/request/client'
 import { envApi } from '@/lib/env'
 import { detailInterval, listInterval } from '@/lib/executions/state'
 import type { Draft } from './versions/requests'
-import type { RawRunEvent } from './util'
 
 export const appsKeys = {
   stepTypes: (env: string) => [env, 'apps', 'step-types'] as const,
@@ -213,10 +213,7 @@ export const useStackLogs = (env: string, stack?: StackRecord) =>
     // 状态和执行标识变化时重新取日志，避免最后一条回执落在轮询停止之后。
     queryKey: [...appsKeys.stackLogs(env, stack?.id ?? ''), stack?.executionRunId, stack?.status],
     queryFn: ({ signal }) =>
-      api.get<{ stackId: string; executionRunId: string; events: RawRunEvent[] }>(
-        envApi(env, `/deploy/stacks/${enc(stack?.id ?? '')}/logs`),
-        { signal },
-      ),
+      api.get<StackLogs>(envApi(env, `/deploy/stacks/${enc(stack?.id ?? '')}/logs`), { signal }),
     enabled: !!stack,
     staleTime: 0,
     refetchInterval: (q) => !q.state.error && detailInterval(stack?.status),
