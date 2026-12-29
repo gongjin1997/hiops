@@ -587,7 +587,7 @@ func validateServiceDAG(services []ServiceSpec) error {
 
 // Only the owning import can publish this directory. On failure the owner
 // removes the entire stage, including any interrupted file.
-func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, limit int64, buf []byte) error {
+func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byte) error {
 	rel := filepath.FromSlash(strings.TrimPrefix(a.Path, "/"))
 	f, err := src.Open(rel)
 	if err != nil {
@@ -601,8 +601,8 @@ func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, limit int
 	if !info.Mode().IsRegular() {
 		return fmt.Errorf("源制品 %s 不是常规文件", a.Path)
 	}
-	if limit > 0 && info.Size() > limit {
-		return fmt.Errorf("制品 %s 大小（%d 字节）超过配置的搬运上限（%d 字节）", a.Path, info.Size(), limit)
+	if info.Size() > 10<<30 {
+		return httpx.Rejection(fmt.Sprintf("制品 %s 大小超过单个制品的 10 GiB 上限", a.ID))
 	}
 
 	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)

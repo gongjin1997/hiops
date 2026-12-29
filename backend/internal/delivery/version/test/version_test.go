@@ -20,7 +20,7 @@ import (
 // TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres verifies P5-16:
 //   - Importing sample-erp 1.0.0 & 1.1.0 with Ed25519 signatures (Decision D3)
 //   - 1-byte artifact tamper rejected immediately
-//   - Configurable transfer size cap enforced (问题 28d)
+//   - Enforce the 10 GiB single-artifact limit before copying data
 //   - Version diff identifies exact 2 changed services, 1 changed script, 1 added param
 //   - Import succeeds even when scripts are unapproved; upgrading 1.0.0 -> 1.1.0 reuses 3 unchanged
 //     scripts automatically and only requires approving the 1 changed script (问题 36)
@@ -47,18 +47,23 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatal(err)
 	}
 
-	// 1. A file larger than the limit is refused.
-	restoreLimit := version.SetMaxArtifactBytesForTest(64 << 10)
-	t.Cleanup(restoreLimit)
+	// 扩为稀疏文件。校验实际文件长度，不改清单声明或其他请求的上限。
+	large := filepath.Join(h.KitRoot, "1.0.0", sampleproduct.ProductCode, "report-worker", "1.0.0", "report-worker.bin")
+	if err := os.Truncate(large, (10<<30)+1); err != nil {
+		t.Fatal(err)
+	}
 	overCapResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64": pubB64,
 	}, map[string]string{httpx.IdempotencyKeyHeader: "pv-overcap-1"})
+	message, err := io.ReadAll(overCapResp.Body)
 	_ = overCapResp.Body.Close()
-	if overCapResp.StatusCode == http.StatusCreated {
-		t.Fatal("expected import exceeding configurable transfer size cap to be rejected")
+	if err != nil || overCapResp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(message), "10 GiB") {
+		t.Fatalf("expected 10 GiB limit message, status=%d err=%v", overCapResp.StatusCode, err)
 	}
-	restoreLimit()
+	if err := os.Truncate(large, 512<<10); err != nil {
+		t.Fatal(err)
+	}
 
 	// 2. Import 1.0.0 with Ed25519 signature -> succeeds EVEN BEFORE any script is approved!
 	var v100 version.ProductVersion

@@ -413,7 +413,6 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 		return err
 	}
 	defer stage.Close()
-	maxBytes := maxArtifactBytes.Load()
 	var buf []byte
 	if len(manifest.Artifactory) > 0 {
 		buf = make([]byte, 256<<10)
@@ -429,7 +428,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 				return err
 			}
 		}
-		if err := a.copyVerified(src, stage, artifactFile(i), maxBytes, buf); err != nil {
+		if err := a.copyVerified(src, stage, artifactFile(i), buf); err != nil {
 			return err
 		}
 		artByID[a.ID] = i
