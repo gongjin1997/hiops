@@ -243,11 +243,17 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const allOn = free.length > 0 && free.every((k) => selected.includes(k))
   const pad = inset ? 'px-3' : 'px-3 first:pl-5 last:pr-5'
   const extraWidth = (selectable ? SELECT_WIDTH + (inset ? 0 : 8) : 0) + (detail ? EXPAND_WIDTH : 0)
-  const widths = columnWidths(visible, width - extraWidth).map((w, i) => {
-    if (w === undefined) return undefined
-    const outer = !inset && ((i === 0 && !extraWidth) || i === visible.length - 1)
-    return w + (outer ? 8 : 0)
-  })
+  // 首末列外侧多留 8，先算进列宽再分余量，加起来才不会超过表格
+  const widths = columnWidths(
+    visible.map((c, i) => {
+      const outer = !inset && ((i === 0 && !extraWidth) || i === visible.length - 1) ? 8 : 0
+      return {
+        width: c.width === undefined ? undefined : c.width + outer,
+        maxWidth: c.maxWidth && c.maxWidth + outer,
+      }
+    }),
+    width - extraWidth,
+  )
   // 所有列都写了宽度时，给第一列让出伸缩的余地，免得每列被等比拉宽
   const scrollWidth = widths.reduce<number>((sum, w) => sum + (w ?? flexMinWidth), extraWidth)
   const flexible = widths.some((w) => w === undefined)
