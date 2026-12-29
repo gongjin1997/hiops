@@ -132,6 +132,13 @@ func ReadSingleQuery(w http.ResponseWriter, r *http.Request, keys ...string) (ur
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
+		// ParseQuery 丢弃转义错误的项。只回传已声明的字段名，不能靠游标是否出现猜测出错字段。
+		for part := range strings.SplitSeq(r.URL.RawQuery, "&") {
+			key, raw, _ := strings.Cut(part, "=")
+			if _, e := url.QueryUnescape(raw); e != nil && slices.Contains(keys, key) {
+				return bad(key)
+			}
+		}
 		return bad("query")
 	}
 	for key, v := range q {
@@ -153,39 +160,27 @@ type CandidateParams struct {
 
 // ReadCandidateParams 读取 q、limit、cursor 和接口明确声明的单值筛选项。筛选项保持原值，由业务接口校验。
 func ReadCandidateParams(w http.ResponseWriter, r *http.Request, defaultLimit int, filters ...string) (CandidateParams, bool) {
-	bad := func(field string) (CandidateParams, bool) {
-		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "候选查询参数无效", map[string]any{"field": field})
+	values, ok := ReadSingleQuery(w, r, append([]string{"q", "limit", "cursor"}, filters...)...)
+	if !ok {
 		return CandidateParams{}, false
-	}
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return bad("q")
-	}
-	var out CandidateParams
-	if len(filters) > 0 {
-		out.Filters = make(map[string]string, len(filters))
-	}
-	for key, v := range values {
-		extra := slices.Contains(filters, key)
-		if !extra && key != "q" && key != "limit" && key != "cursor" {
-			return bad("query")
-		}
-		if len(v) != 1 || !utf8.ValidString(v[0]) || strings.ContainsRune(v[0], 0) {
-			return bad(key)
-		}
-		if extra {
-			out.Filters[key] = v[0]
-		}
 	}
 	limit, ok := cursorLimit(w, values.Get("limit"), defaultLimit, MaxPageSize)
 	if !ok {
 		return CandidateParams{}, false
 	}
-	cur := values.Get("cursor")
-	if len(cur) > 32768 {
-		return bad("cursor")
+	out := CandidateParams{Query: strings.TrimSpace(values.Get("q")), Limit: limit, Cursor: values.Get("cursor")}
+	if len(out.Cursor) > 32768 {
+		FailCode(w, http.StatusBadRequest, ErrCodeBadRequest, "游标无效", map[string]any{"field": "cursor"})
+		return CandidateParams{}, false
 	}
-	out.Query, out.Limit, out.Cursor = strings.TrimSpace(values.Get("q")), limit, cur
+	if len(filters) > 0 {
+		out.Filters = make(map[string]string, len(filters))
+		for _, key := range filters {
+			if values.Has(key) {
+				out.Filters[key] = values.Get(key)
+			}
+		}
+	}
 	return out, true
 }
 

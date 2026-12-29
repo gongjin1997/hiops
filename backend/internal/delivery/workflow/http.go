@@ -3,20 +3,21 @@ package workflow
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
+	"hiops/internal/store"
 )
 
 const (
+	deliveryListLimit  = 50
 	projectsPath       = "/environments/{environment}/delivery/projects"
 	envLedgerPath      = "/environments/{environment}/delivery/ledger"
 	platformLedgerPath = "/system/delivery/ledger"
@@ -31,7 +32,7 @@ func init() {
 		textParam("product", "产品"),
 		textParam("version", "版本，含回滚版本"),
 		textParam("scenario", "交付场景"),
-		{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": ledgerDefaultLimit}},
+		{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": deliveryListLimit}},
 		textParam("cursor", "同一用户、范围与筛选条件下上一页的 nextCursor"),
 	}
 
@@ -48,7 +49,7 @@ func init() {
 			"GET " + projectsPath: {QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),
 				textParam("scenario", "交付场景"), textParam("status", "工程状态"),
-				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": projectDefaultLimit}},
+				{"name": "limit", "in": "query", "schema": map[string]any{"type": "integer", "minimum": 1, "maximum": httpx.MaxPageSize, "default": deliveryListLimit}},
 				textParam("cursor", "同一主体、环境、场景、状态和检索条件的上一页 nextCursor"),
 			}},
 			"GET " + envLedgerPath:      {QueryParameters: ledgerParams},
@@ -150,42 +151,64 @@ func (s *Service) handleListScenarios(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": ListScenarios()})
 }
 
+type deliveryCursor struct {
+	ID    string    `json:"id"`
+	At    time.Time `json:"at"`
+	Scope string    `json:"scope"`
+}
+
+type deliveryList struct {
+	route, subject, actor, env, product, version, scenario, status, search string
+	limit                                                                  int
+	after                                                                  deliveryCursor
+}
+
+// 游标只用于翻页。每页重新鉴权，且必须沿用原主体、接口、环境和筛选条件。
+func (q deliveryList) cursor(id string, at time.Time) string {
+	at = at.UTC()
+	raw, _ := json.Marshal([]any{q.route, q.subject, q.actor, q.env, q.product, q.version, q.scenario, q.status, q.search, id, at})
+	return httpx.EncodeCursor(deliveryCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
+}
+
+func readDeliveryList(w http.ResponseWriter, r *http.Request, actor httpx.Actor, route string) (deliveryList, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	fields := []string{"scenario", "product", "version"}
+	switch route {
+	case projectsPath:
+		fields = []string{"scenario", "status"}
+	case platformLedgerPath:
+		fields = append(fields, "envId")
+	}
+	p, ok := httpx.ReadCandidateParams(w, r, deliveryListLimit, fields...)
+	if !ok {
+		return deliveryList{}, false
+	}
+	field := func(name string) string { return strings.TrimSpace(p.Filters[name]) }
+	q := deliveryList{route: route, subject: actor.SubjectType, actor: actor.ID, env: r.PathValue("environment"),
+		search: p.Query, product: field("product"), version: field("version"), scenario: field("scenario"), status: field("status"), limit: p.Limit}
+	if route == platformLedgerPath {
+		q.env = field("envId")
+	}
+	if raw := p.Cursor; raw != "" {
+		c := &q.after
+		if httpx.DecodeCursor(raw, c) != nil || c.ID == "" || strings.ContainsRune(c.ID, 0) || c.At.IsZero() || q.cursor(c.ID, c.At) != raw {
+			httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "翻页位置无效，请重新查询", map[string]any{"field": "cursor"})
+			return deliveryList{}, false
+		}
+	}
+	return q, true
+}
+
 func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 	actor, ok := s.ProjectAuth(w, r, perm.LevelRead)
 	if !ok {
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	bad := func(field string) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "工程查询参数无效，请重新查询", map[string]any{"field": field})
-	}
-	vals, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		if strings.Contains(r.URL.RawQuery, "cursor=") {
-			bad("cursor")
-		} else {
-			bad("q")
-		}
+	q, ok := readDeliveryList(w, r, actor, projectsPath)
+	if !ok {
 		return
 	}
-	for _, field := range []string{"q", "scenario", "status", "limit", "cursor"} {
-		v := vals.Get(field)
-		if len(vals[field]) > 1 || !utf8.ValidString(v) || strings.ContainsRune(v, 0) {
-			bad(field)
-			return
-		}
-	}
-	q := projectFilter{env: r.PathValue("environment"), subject: actor.SubjectType, actor: actor.ID,
-		search: strings.TrimSpace(vals.Get("q")), scenario: strings.TrimSpace(vals.Get("scenario")), status: strings.TrimSpace(vals.Get("status"))}
-	var c projectCursor
-	if raw := vals.Get("cursor"); raw != "" {
-		if len(raw) > 32768 || httpx.DecodeCursor(raw, &c) != nil || c.ID == "" || strings.ContainsRune(c.ID, 0) || c.At.IsZero() || q.cursor(c.ID, c.At) != raw {
-			bad("cursor")
-			return
-		}
-	}
-	limit, _ := strconv.Atoi(vals.Get("limit"))
-	page, err := s.listProjects(r.Context(), q, c, limit)
+	page, err := s.listProjects(r.Context(), q)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -543,7 +566,7 @@ func (s *Service) handleEnvLedger(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 404, "环境不存在")
 		return
 	}
-	s.writeLedgerPage(w, r, ledgerFilter{route: envLedgerPath, env: env, actor: actor.ID, subject: actor.SubjectType})
+	s.writeLedgerPage(w, r, actor, envLedgerPath)
 }
 
 func (s *Service) handlePlatformLedger(w http.ResponseWriter, r *http.Request) {
@@ -555,46 +578,15 @@ func (s *Service) handlePlatformLedger(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 403, "无权查看全部环境交付台账")
 		return
 	}
-	s.writeLedgerPage(w, r, ledgerFilter{route: platformLedgerPath, actor: actor.ID, subject: actor.SubjectType})
+	s.writeLedgerPage(w, r, actor, platformLedgerPath)
 }
 
-func (s *Service) writeLedgerPage(w http.ResponseWriter, r *http.Request, q ledgerFilter) {
-	w.Header().Set("Cache-Control", "no-store")
-	bad := func(field string) {
-		httpx.FailCode(w, 400, httpx.ErrCodeBadRequest, "台账查询参数无效，请重新查询", map[string]any{"field": field})
-	}
-	vals, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		if strings.Contains(r.URL.RawQuery, "cursor=") {
-			bad("cursor")
-		} else {
-			bad("q")
-		}
+func (s *Service) writeLedgerPage(w http.ResponseWriter, r *http.Request, actor httpx.Actor, route string) {
+	q, ok := readDeliveryList(w, r, actor, route)
+	if !ok {
 		return
 	}
-	for _, field := range []string{"product", "version", "scenario", "envId", "limit", "q", "cursor"} {
-		value := vals.Get(field)
-		if len(vals[field]) > 1 || !utf8.ValidString(value) || strings.ContainsRune(value, 0) {
-			bad(field)
-			return
-		}
-	}
-	if q.route == platformLedgerPath {
-		q.env = strings.TrimSpace(vals.Get("envId"))
-	}
-	q.product = strings.TrimSpace(vals.Get("product"))
-	q.version = strings.TrimSpace(vals.Get("version"))
-	q.scenario = strings.TrimSpace(vals.Get("scenario"))
-	q.search = strings.TrimSpace(vals.Get("q"))
-	limit, _ := strconv.Atoi(vals.Get("limit"))
-	var after ledgerCursor
-	if raw := vals.Get("cursor"); raw != "" {
-		if len(raw) > 32768 || httpx.DecodeCursor(raw, &after) != nil || after.ID == "" || strings.ContainsRune(after.ID, 0) || q.cursor(after.ID, after.At) != raw {
-			bad("cursor")
-			return
-		}
-	}
-	page, err := s.ledgerPage(r.Context(), q, after, limit)
+	page, err := s.ledgerPage(r.Context(), q)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

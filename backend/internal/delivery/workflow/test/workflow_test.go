@@ -1000,9 +1000,11 @@ func TestLedgerPagingPostgres(t *testing.T) {
 	if len(first.Items) != 200 || len(last.Items) != 21 || last.NextCursor != "" || last.Items[20].ID != "report-001" {
 		t.Fatal("cap or tail")
 	}
-	for _, limit := range []string{"", "0", "201", "bad"} {
-		if len(f.page("", envLedgerPath+"?limit="+limit).Items) != 50 {
-			t.Fatal("default limit", limit)
+	for _, route := range []string{envLedgerPath, allLedgerPath} {
+		for _, suffix := range []string{"", "?limit="} {
+			if len(f.page("", route+suffix).Items) != 50 {
+				t.Fatal("台账默认条数", route, suffix)
+			}
 		}
 	}
 	for i, q := range []string{"edgepRODUCt", "EDGEversion", "末项工程", " last_100% ", "%", "_"} {
@@ -1012,7 +1014,11 @@ func TestLedgerPagingPostgres(t *testing.T) {
 		}
 	}
 	for _, route := range []string{envLedgerPath, allLedgerPath} {
-		p := f.page("", route+"?product=EdgeProduct&scenario=rollback&version=old-only&q=Last&envId=main")
+		suffix := "?product=EdgeProduct&scenario=rollback&version=old-only&q=Last"
+		if route == allLedgerPath {
+			suffix += "&envId=main"
+		}
+		p := f.page("", route+suffix)
 		if len(p.Items) != 1 || p.Items[0].ID != "report-001" || p.Items[0].Version != "EdgeVersion" {
 			t.Fatal("rollback version filter")
 		}
@@ -1027,9 +1033,7 @@ func TestLedgerPagingPostgres(t *testing.T) {
 	if len(filtered.Items) != 1 || filtered.Items[0].ID != "report-other" {
 		t.Fatal("platform env filter")
 	}
-	if p := f.page("", envLedgerPath+"?envId="+f.other+"&q=OtherProduct"); len(p.Items) != 0 {
-		t.Fatal("path override")
-	}
+	f.read("env-scope", envLedgerPath+"?envId="+f.other+"&q=OtherProduct", 400)
 	row := filtered.Items[0]
 	var report workflow.AcceptanceReport
 	raw := f.read("report", "/api/v1/environments/"+row.EnvID+"/delivery/projects/"+row.ProjectID+"/acceptance-report", 200)
@@ -1038,6 +1042,21 @@ func TestLedgerPagingPostgres(t *testing.T) {
 	}
 	f.read("wrong", "/api/v1/environments/main/delivery/projects/"+row.ProjectID+"/acceptance-report", 404)
 	t.Log("evidence limit 200 plus 21, default 50, literal product/version/project and wildcard characters, rollback exact version, bound report and wrong env 404")
+}
+
+func TestDeliveryListQueryPostgres(t *testing.T) {
+	f := setupLedger(t)
+	for _, route := range []string{envLedgerPath, allLedgerPath, candidatesPath} {
+		for _, suffix := range []string{"limit=0", "limit=201", "limit=bad", "limit=10&limit=1", "cursor=%zz", "q=%zz&cursor=abc", "page=1", "pageSize=1", "before=abc", "wrong=x", "q=%FF", "scenario=%00"} {
+			b := f.read("invalid", route+"?"+suffix, 400)
+			if suffix == "cursor=%zz" && !bytes.Contains(b, []byte(`"field":"cursor"`)) {
+				t.Fatal("游标错误位置")
+			}
+			if suffix == "q=%zz&cursor=abc" && !bytes.Contains(b, []byte(`"field":"q"`)) {
+				t.Fatal("错误位置应指向检索词")
+			}
+		}
+	}
 }
 
 func TestLedgerCursorPostgres(t *testing.T) {
@@ -1089,42 +1108,25 @@ func TestLedgerAccessPostgres(t *testing.T) {
 	t.Log("evidence downgraded platform cursor 403; manage, operate and read environment-only; removed membership denied")
 }
 
-// Current reports require accepted_at. Use a projection in the disposable
-// schema to exercise the nullable, historical sort order without a migration.
+// 验收时间必填，签字时间可空。按真实表结构核对回滚版本和时间边界。
 func TestLedgerNullPostgres(t *testing.T) {
 	f := setupLedger(t)
-	f.sql(`ALTER TABLE delivery_acceptance_reports RENAME TO ledgerFixture_reports;
- CREATE VIEW delivery_acceptance_reports AS
- SELECT id,project_id,environment_id,product,version,scenario,plan_digest,report_digest,accepted_by,signed_by,signed_at,snapshot_json,
- CASE WHEN id<='report-003' THEN NULL::timestamptz ELSE accepted_at END AS accepted_at
- FROM ledgerFixture_reports WHERE id<='report-006'`)
-	next := ""
-	count := 0
-	for pageNo := 1; pageNo <= 3; pageNo++ {
-		path := envLedgerPath + "?limit=2"
-		if next != "" {
-			path += "&cursor=" + next
-		}
-		page := f.page("", path)
-		if len(page.Items) != 2 {
-			t.Fatal("nullable tail page", pageNo)
-		}
-		for _, row := range page.Items {
-			if row.ID != fmt.Sprintf("report-%03d", 6-count) || (row.AcceptedAt == nil) != (count >= 3) {
-				t.Fatal("nullable ordering", count)
-			}
-			count++
-		}
-		next = page.NextCursor
-		if (next == "") != (pageNo == 3) {
-			t.Fatal("nullable cursor", pageNo)
+	var mandatory bool
+	if err := f.db.QueryRowContext(t.Context(), `SELECT attnotnull FROM pg_attribute WHERE attrelid='delivery_acceptance_reports'::regclass AND attname='accepted_at'`).Scan(&mandatory); err != nil || !mandatory {
+		t.Fatalf("验收记录必须有时间: %v", err)
+	}
+	page := f.page("", envLedgerPath+"?product=EdgeProduct&version=old-only&scenario=rollback")
+	if len(page.Items) != 1 || page.Items[0].ID != "report-001" || page.Items[0].AcceptedAt.IsZero() || page.Items[0].SignedAt != nil {
+		t.Fatalf("未签字回滚报告的时间错误: %+v", page.Items)
+	}
+	// 关联编号存在但环境不一致时，不应读取另一环境的工程信息。
+	f.sql(`INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status) VALUES('mismatch',$1,'other','other','deploy','accepted')`, f.other)
+	f.sql(`INSERT INTO delivery_acceptance_reports(id,project_id,environment_id,product,scenario,report_digest,snapshot_json) VALUES('wrong-scope','mismatch','main','different','deploy','digest','{}')`)
+	for _, route := range []string{envLedgerPath, allLedgerPath} {
+		if p := f.page("", route+"?product=different"); len(p.Items) != 0 {
+			t.Fatal("台账关联了其他环境的工程")
 		}
 	}
-	old, err := f.s.Workflows.ListDeliveryLedgerForTest(t.Context(), "main", "EdgeProduct", "old-only", "rollback", 50)
-	if err != nil || len(old) != 1 || old[0].ID != "report-001" || old[0].AcceptedAt != nil {
-		t.Fatal("old first-page caller", err)
-	}
-	t.Log("evidence 3 dated plus 3 null times, crossing and resuming inside null tail, compatible Go caller")
 }
 
 const candidatesPath = "/api/v1/environments/main/delivery/projects"
@@ -1190,11 +1192,10 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 			t.Fatal("order", j)
 		}
 	}
-	for _, count := range []int{0, 10, 50, 200, 201} {
-		want := count
-		if want < 1 || want > 200 {
-			want = 50
-		}
+	if len(f.candidates("", candidatesPath).Items) != 50 {
+		t.Fatal("工程默认条数")
+	}
+	for _, count := range []int{10, 50, 200} {
 		uri := fmt.Sprintf("%s?limit=%d", candidatesPath, count)
 		var got []workflow.DeliveryProjectItem
 		cursor := ""
@@ -1204,7 +1205,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 				path += "&cursor=" + cursor
 			}
 			page := f.candidates("", path)
-			if part == 0 && len(page.Items) != want {
+			if part == 0 && len(page.Items) != count {
 				t.Fatal("limit", count)
 			}
 			got = append(got, page.Items...)

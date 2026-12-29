@@ -280,27 +280,9 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	return s.GetProject(ctx, envID, projectID)
 }
 
-const projectDefaultLimit = 50
-
-type projectFilter struct {
-	env, subject, actor, search, scenario, status string
-}
-type projectCursor struct {
-	ID    string    `json:"id"`
-	At    time.Time `json:"at"`
-	Scope string    `json:"scope"`
-}
 type DeliveryProjectPage struct {
 	Items      []DeliveryProjectItem `json:"items" required:"true"`
 	NextCursor string                `json:"nextCursor,omitempty"`
-}
-
-// A continuation carries no authority. Bind it to this user's list, not
-// to any of the ledger routes, and reapply all predicates on each page.
-func (q projectFilter) cursor(id string, at time.Time) string {
-	at = at.UTC()
-	raw, _ := json.Marshal([]any{projectsPath, q.subject, q.actor, q.env, q.search, q.scenario, q.status, id, at})
-	return httpx.EncodeCursor(projectCursor{ID: id, At: at, Scope: store.TokenDigest(string(raw))})
 }
 
 // Read the report and both run states in the project's own snapshot. A
@@ -323,10 +305,8 @@ func (p Project) canAbandon() bool {
 	return p.AcceptanceReportID == "" && !p.hasUnsettledRun && commandAllowedStatuses["abandon"][p.Status]
 }
 
-func (s *Service) listProjects(ctx context.Context, q projectFilter, after projectCursor, limit int) (DeliveryProjectPage, error) {
-	if limit <= 0 || limit > httpx.MaxPageSize {
-		limit = projectDefaultLimit
-	}
+func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryProjectPage, error) {
+	after, limit := q.after, q.limit
 	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectListColumns+`, execution_run_id, verify_run_id,`+projectClosureColumns+`
 FROM delivery_v2_projects p
 WHERE environment_id=$1

@@ -2244,7 +2244,7 @@ export interface KittingSQLFile {
 }
 
 export interface LedgerEntry {
-  acceptedAt?: string;
+  acceptedAt: string;
   acceptedBy?: string;
   envId: string;
   id: string;
