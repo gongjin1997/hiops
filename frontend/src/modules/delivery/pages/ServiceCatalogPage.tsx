@@ -100,7 +100,7 @@ export function ServiceCatalogPage() {
       })),
     }))
   }, [services])
-  const inventory = useLiveInventory(env, product, '', !!env)
+  const inventory = useLiveInventory(env, product)
 
   const svcInstances = useMemo(
     () => (inventory.data ?? []).filter((it) => !activeSpec || it.serviceName === activeSpec.name),
@@ -110,12 +110,12 @@ export function ServiceCatalogPage() {
   const ackExternal = useAction(
     (targetKey: string) => acknowledgeInventoryExternalEvents(env, targetKey),
     {
-      invalidate: [deliveryKeys.inventory(env, product, '')],
+      invalidate: [deliveryKeys.inventory(env, product)],
       success: C.acknowledgedExternal,
     },
   )
   const k8sDrift = useAction((serviceName: string) => runK8sDriftCheck(env, serviceName), {
-    invalidate: [deliveryKeys.inventory(env, product, '')],
+    invalidate: [deliveryKeys.inventory(env, product)],
     onSuccess: (res) => void toast.info(C.k8sDriftResult(res.checkedObjects, res.driftedCount)),
   })
 
@@ -285,7 +285,7 @@ export function ServiceCatalogPage() {
           <Tooltip
             content={
               <div className="flex flex-col gap-1">
-                {(r.recentExternalEvents ?? []).slice(0, 3).map((ev) => (
+                {(r.recentExternalEvents ?? []).map((ev) => (
                   <span key={ev.id}>
                     {C.externalEventLine(
                       labelOf(C.externalSource, ev.sourceKind, 'delivery.externalSource'),

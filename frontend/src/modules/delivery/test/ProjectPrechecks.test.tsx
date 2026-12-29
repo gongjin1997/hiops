@@ -852,9 +852,7 @@ describe('已验收回滚和封存报告', () => {
       Response.json(url === detail ? sealed : report),
     )
     const client = mount(data, 'accept')
-    client.setQueryData(deliveryKeys.inventory('lab', 'demo', ''), {
-      items: [{ version: '9.9.9' }],
-    })
+    client.setQueryData(deliveryKeys.inventory('lab', 'demo'), [{ version: '9.9.9' }])
     fireEvent.click(button('验收'))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '验收' }))
     await screen.findByText(report.version)
@@ -864,9 +862,7 @@ describe('已验收回滚和封存报告', () => {
     expect(calls('GET')).toEqual([detail, reportURL])
     cleanup()
     const reloaded = mount(sealed, 'prepare')
-    reloaded.setQueryData(deliveryKeys.inventory('lab', 'demo', ''), {
-      items: [{ version: '9.9.9' }],
-    })
+    reloaded.setQueryData(deliveryKeys.inventory('lab', 'demo'), [{ version: '9.9.9' }])
     checkClosed()
     fireEvent.click(screen.getByRole('link', { name: /accept/ }))
     await screen.findByText('1.0.0')

@@ -5552,6 +5552,9 @@ export interface APIPaths {
   "/environments/{environment}/site/inventory/acknowledge": {
     post: { operationId: "postEnvironmentsEnvironmentSiteInventoryAcknowledge"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/site/inventory/products": {
+    get: { operationId: "getEnvironmentsEnvironmentSiteInventoryProducts"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/site/inventory/running-specs": {
     get: { operationId: "getEnvironmentsEnvironmentSiteInventoryRunningSpecs"; scope: "environment"; error: ErrorEnvelope };
   };

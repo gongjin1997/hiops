@@ -84,6 +84,7 @@ const live = {
 }
 type Reply = () => Response
 let reads: string[] = []
+const inventories: string[] = []
 
 function mount(opts: { cluster?: boolean; reply?: Reply } = {}) {
   const client = new QueryClient({
@@ -121,8 +122,10 @@ function mount(opts: { cluster?: boolean; reply?: Reply } = {}) {
     if (path === '/environments/lab/product-versions')
       return Response.json({ items: [version], total: 1 })
     if (path === '/system/product-versions/v1') return Response.json(version)
-    if (path === '/environments/lab/site/inventory')
+    if (path === '/environments/lab/site/inventory') {
+      inventories.push(url.search)
       return Response.json({ items: [ledger, hostRow] })
+    }
     if (path.endsWith('/live-spec')) {
       reads.push(path.replace('/environments/lab', '') + url.search)
       return (opts.reply ?? (() => Response.json(live)))()
@@ -155,6 +158,7 @@ async function openLive() {
 }
 
 beforeEach(() => {
+  inventories.length = 0
   reads = []
   const style = window.getComputedStyle.bind(window)
   vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => style(el))
@@ -172,6 +176,7 @@ it('默认按服务名读 Deployment，副本和规格逐项与台账对照', as
   expect(dialog.getByLabelText<HTMLInputElement>('工作负载名称').value).toBe('gateway')
   fireEvent.click(dialog.getByRole('button', { name: '读取' }))
   expect(await dialog.findByText('就绪 2 / 期望 3')).toBeTruthy()
+  expect(inventories).toEqual(['?product=erp'])
   expect(reads).toEqual(['/k8s/workloads/gateway/live-spec?kind=Deployment'])
   expect(dialog.getByText('Deployment/erp/gateway')).toBeTruthy()
   expect(dialog.getByText('reg.local/agent:1.0')).toBeTruthy()

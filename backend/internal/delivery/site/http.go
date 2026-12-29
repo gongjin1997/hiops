@@ -1,9 +1,11 @@
 package site
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"hiops/internal/httpx"
@@ -110,28 +112,23 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   PrecheckRun{},
 	}, s.handleWaivePrecheckItem)
 
-	// Live Inventory Ledger + Running Specs + Drift Check
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/environments/{environment}/site/inventory",
-		Permission: perm.PermDeliveryProjectRead,
-		Scope:      httpx.ScopeEnvironment,
-		Summary:    "查询现网台账（各服务实例当前版本、制品摘要、运行中规格与检查状态）", Response: struct {
-			Items []LiveInventoryEntry `json:"items"`
-			Total int                  `json:"total"`
-		}{},
-	}, s.handleListInventory)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:  http.MethodGet,
-		Pattern: "/environments/{environment}/site/inventory/running-specs", Response: struct {
-			Items []RunningSpecItem `json:"items"`
-			Total int               `json:"total"`
-		}{},
-		Permission: perm.PermDeliveryProjectRead,
-		Scope:      httpx.ScopeEnvironment,
-		Summary:    "从现网台账读取各服务运行中的副本数与资源规格",
-	}, s.handleGetRunningSpecs)
+	inventoryList(s, m, "", "查询现网台账（各服务实例当前版本、制品摘要、运行中规格与检查状态）",
+		func(ctx context.Context, env string, q url.Values) ([]LiveInventoryEntry, error) {
+			return s.ListLiveInventory(ctx, env, q.Get("product"), q.Get("serviceName"))
+		}, "product", "serviceName")
+	inventoryList(s, m, "/products", "列出当前环境现网台账中的产品标识",
+		func(ctx context.Context, env string, _ url.Values) ([]string, error) {
+			return store.Rows(ctx, s.DB, func(row *sql.Rows, product *string) error { return row.Scan(product) },
+				`SELECT DISTINCT product FROM delivery_live_inventory WHERE environment_id=$1 AND product<>'' ORDER BY product`, env)
+		})
+	inventoryList(s, m, "/running-specs", "从现网台账读取各服务运行中的副本数与资源规格",
+		func(ctx context.Context, env string, q url.Values) ([]RunningSpecItem, error) {
+			product := strings.TrimSpace(q.Get("product"))
+			if product == "" {
+				return nil, &httpx.ReleaseError{Status: http.StatusBadRequest, Message: "请选择产品后再读取运行规格"}
+			}
+			return s.GetRunningSpecs(ctx, env, product)
+		}, "product")
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
@@ -315,41 +312,29 @@ func (s *Service) handleWaivePrecheckItem(w http.ResponseWriter, r *http.Request
 	httpx.WriteJSON(w, http.StatusOK, run)
 }
 
-func (s *Service) handleListInventory(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
-		return
-	}
-	q, ok := httpx.ReadSingleQuery(w, r, "product", "serviceName")
-	if !ok {
-		return
-	}
-	items, err := s.ListLiveInventory(r.Context(), r.PathValue("environment"), q.Get("product"), q.Get("serviceName"))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
-}
-
-func (s *Service) handleGetRunningSpecs(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
-		return
-	}
-	q, ok := httpx.ReadSingleQuery(w, r, "product")
-	if !ok {
-		return
-	}
-	product := strings.TrimSpace(q.Get("product"))
-	if product == "" {
-		httpx.Fail(w, http.StatusBadRequest, "请选择产品后再读取运行规格")
-		return
-	}
-	items, err := s.GetRunningSpecs(r.Context(), r.PathValue("environment"), product)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+func inventoryList[T any](s *Service, m *http.ServeMux, suffix, summary string, load func(context.Context, string, url.Values) ([]T, error), fields ...string) {
+	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: "/environments/{environment}/site/inventory" + suffix,
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Summary: summary,
+		Response: struct {
+			Items []T `json:"items"`
+			Total int `json:"total"`
+		}{},
+	}, func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
+			return
+		}
+		q, ok := httpx.ReadSingleQuery(w, r, fields...)
+		if !ok {
+			return
+		}
+		items, err := load(r.Context(), r.PathValue("environment"), q)
+		if err != nil {
+			httpx.RespondReleaseError(w, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
+	})
 }
 
 func (s *Service) handleAcknowledgeExternalEvents(w http.ResponseWriter, r *http.Request) {

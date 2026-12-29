@@ -32,14 +32,14 @@ function mount(empty = false) {
   }
   client.setQueryData(deliveryKeys.version('v'), version)
   client.setQueryData(deliveryKeys.envVersions('lab'), { items: [version] })
-  client.setQueryData(deliveryKeys.inventory('lab', '', ''), {
-    items: [
-      { product: 'erp', version: '1.5' },
-      { product: 'biz', version: '1.0' },
-    ],
-  })
+  const reads: string[] = []
   const writes: unknown[] = []
-  vi.stubGlobal('fetch', async (_: string, init?: RequestInit) => {
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    const path = new URL(url, location.origin).pathname
+    if (path.includes('/site/inventory')) {
+      reads.push(path)
+      return Response.json({ items: ['biz', 'erp'], total: 2 })
+    }
     if (init?.method === 'POST') writes.push(JSON.parse(String(init.body)))
     return Response.json({ id: 'done' })
   })
@@ -55,7 +55,7 @@ function mount(empty = false) {
       </QueryClientProvider>
     </TestShell>,
   )
-  return writes
+  return { writes, reads }
 }
 afterEach(() => {
   cleanup()
@@ -69,7 +69,7 @@ it('空场景不生成本地操作入口', () => {
 })
 
 it('按产品匹配现网版本，切换场景后要求重新选择，不混入隐藏字段', async () => {
-  const writes = mount()
+  const { writes, reads } = mount()
   expect(screen.getByText('流程-deploy')).toBeTruthy()
   fireEvent.change(fieldEl('name')!, { target: { value: '回滚演练' } })
   fireEvent.mouseDown(fieldEl('targetVersionId')!)
@@ -79,7 +79,11 @@ it('按产品匹配现网版本，切换场景后要求重新选择，不混入�
   fireEvent.mouseDown(fieldEl('targetVersionId')!)
   expect(await screen.findByText(C.cannotUpgrade, { exact: false })).toBeTruthy()
   fireEvent.keyDown(fieldEl('targetVersionId')!, { key: 'Escape' })
+  expect(reads).toEqual([])
   fireEvent.click(screen.getByText('rollback'))
+  const submit = screen.getByRole('button', { name: C.submit })
+  await waitFor(() => expect(submit.hasAttribute('disabled')).toBe(false))
+  expect(reads).toEqual(['/api/v1/environments/lab/site/inventory/products'])
   fireEvent.click(screen.getByText(C.submit))
   expect(await screen.findByText(C.productRequired)).toBeTruthy()
   expect(writes).toEqual([])

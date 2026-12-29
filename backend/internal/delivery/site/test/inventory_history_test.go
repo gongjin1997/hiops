@@ -151,7 +151,19 @@ func TestInventoryProductScopePostgres(t *testing.T) {
 	if all.Total != 2 || len(all.Items) != 2 {
 		t.Fatalf("ledger: %+v", all)
 	}
-	for _, extra := range []string{"/running-specs", "/running-specs?product=", "/running-specs?product=%20", "/running-specs?product=alpha&product=beta", "/running-specs?product=alpha&serviceName=app", "/running-specs?product=%ZZ", "?product=alpha&product=beta", "?serviceName=app&serviceName=db", "?serviceName=%ZZ", "?service=app"} {
+	if _, err := h.DB.ExecContext(t.Context(), `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,running_spec)
+ VALUES($1,'alpha','worker','host','{"unused":1}'),($1,'','unset','host','{}'),('other','outside','app','host','{}')`, h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	var products struct {
+		Items []string
+		Total int
+	}
+	h.API(http.MethodGet, base+"/products", nil, 200, &products)
+	if products.Total != 2 || len(products.Items) != 2 || products.Items[0] != "alpha" || products.Items[1] != "beta" {
+		t.Fatalf("live products: %+v", products)
+	}
+	for _, extra := range []string{"/products?product=alpha", "/products?serviceName=app", "/running-specs", "/running-specs?product=", "/running-specs?product=%20", "/running-specs?product=alpha&product=beta", "/running-specs?product=alpha&serviceName=app", "/running-specs?product=%ZZ", "?product=alpha&product=beta", "?serviceName=app&serviceName=db", "?serviceName=%ZZ", "?service=app"} {
 		t.Run(extra, func(t *testing.T) {
 			resp := h.DoRaw(http.MethodGet, base+extra, nil, nil)
 			defer resp.Body.Close()

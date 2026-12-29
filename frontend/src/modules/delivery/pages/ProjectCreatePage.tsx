@@ -16,7 +16,7 @@ import {
   type ScenarioDef,
   deliveryKeys,
   useEnvVersions,
-  useLiveInventory,
+  useLiveProducts,
   useProductVersion,
 } from '../api'
 import { tierOrder } from '../util'
@@ -67,12 +67,11 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
   const scenario = scenarios.find((entry) => entry.code === code)
   const needsVersion = !!scenario?.requiresVersion
   const versions = useEnvVersions(env, needsVersion)
-  const needsInventory = !needsVersion
-  const inventory = useLiveInventory(env, '', '', needsInventory)
-  const failed =
-    (needsVersion && versions.error && versions) || (needsInventory && inventory.error && inventory)
-  const loading = (needsVersion && versions.isLoading) || (needsInventory && inventory.isLoading)
-  const live = [...new Set(inventory.data?.map((row) => row.product).filter(Boolean))]
+  const products = useLiveProducts(env, !!scenario && !needsVersion)
+  const options = needsVersion ? versions : products
+  const failed = options.error && options
+  const loading = options.isLoading
+  const live = products.data ?? []
   const versionOptions = (versions.data ?? [])
     .filter((v) => !v.disabledAt)
     .map((v) => ({

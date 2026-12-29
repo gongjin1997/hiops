@@ -131,8 +131,8 @@ export const deliveryKeys = {
   prechecks: (env: string, projectId: string) => [env, 'delivery', 'precheck', projectId] as const,
   precheck: (env: string, projectId: string, versionId: string) =>
     [...deliveryKeys.prechecks(env, projectId), versionId] as const,
-  inventory: (env: string, product: string, serviceName: string) =>
-    [env, 'delivery', 'inventory', product, serviceName] as const,
+  inventory: (env: string, product: string) => [env, 'delivery', 'inventory', product] as const,
+  liveProducts: (env: string) => [env, 'delivery', 'live-products'] as const,
   runningSpecs: (env: string, product: string) =>
     [env, 'delivery', 'running-specs', product] as const,
 }
@@ -586,15 +586,19 @@ export const waivePrecheckItem = (env: string, runId: string, itemId: string, re
     { idempotent: true },
   )
 
-export const useLiveInventory = (env: string, product = '', serviceName = '', enabled = true) =>
+export const useLiveProducts = (env: string, enabled: boolean) =>
   useQuery({
-    queryKey: deliveryKeys.inventory(env, product, serviceName),
-    queryFn: () =>
-      api.get<{ items: LiveInventoryEntry[] }>(envApi(env, '/site/inventory'), {
-        query: { product, serviceName },
-      }),
-    select: (d) => d.items,
-    enabled,
+    queryKey: deliveryKeys.liveProducts(env),
+    queryFn: ({ signal }) => getItems<string>(envApi(env, '/site/inventory/products'), { signal }),
+    enabled: enabled && !!env,
+  })
+
+export const useLiveInventory = (env: string, product: string, enabled = true) =>
+  useQuery({
+    queryKey: deliveryKeys.inventory(env, product),
+    queryFn: ({ signal }) =>
+      getItems<LiveInventoryEntry>(envApi(env, '/site/inventory'), { signal, query: { product } }),
+    enabled: enabled && !!env && !!product,
   })
 
 export const useRunningSpecs = (env: string, product: string, enabled = true) =>

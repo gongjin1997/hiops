@@ -183,12 +183,7 @@ function SceneConfirmStep({
   const version = useProductVersion(
     rollback && project.targetVersion ? undefined : project.targetVersionId || undefined,
   )
-  const inventory = useLiveInventory(
-    env,
-    project.product,
-    '',
-    rollback && !projectReadOnly(project),
-  )
+  const inventory = useLiveInventory(env, project.product, rollback && !projectReadOnly(project))
   const [search, setSearch] = useState('')
   const groupId = useId()
   const allNames = useMemo(
