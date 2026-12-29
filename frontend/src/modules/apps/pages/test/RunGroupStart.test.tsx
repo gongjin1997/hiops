@@ -190,7 +190,11 @@ it('同名参数只填一次并注明来源，只提交手动填写的值，成�
   await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/e/apps/stacks/st1'))
   expect(writes()).toHaveLength(1)
   expect(writes()[0].path).toBe('/run-groups/g/execute')
-  expect(writes()[0].body).toEqual({ version: 'g1', parameters: { token: 's3cret' } })
+  expect(writes()[0].body).toEqual({
+    version: 'g1',
+    expectedRevision: 'gr1',
+    parameters: { token: 's3cret' },
+  })
 })
 
 it('堆栈名称和服务名称去掉首尾空白后随请求提交；抽屉里不放固定说明的提示条', async () => {
@@ -204,6 +208,7 @@ it('堆栈名称和服务名称去掉首尾空白后随请求提交；抽屉里�
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0].body).toEqual({
     version: 'g1',
+    expectedRevision: 'gr1',
     name: '十二月发布',
     serviceName: 'trade',
     parameters: { token: 's3cret' },
@@ -236,7 +241,11 @@ it('必填参数没填不提交；服务端字段错误挂到对应参数，已�
   expect(await row(d, 'token').findByText('令牌格式不对')).toBeTruthy()
   await waitFor(() => expect(document.activeElement).toBe(row(d, 'token').getByLabelText('令牌')))
   expect(writes()).toHaveLength(1)
-  expect(writes()[0].body).toEqual({ version: 'g1', parameters: { token: 'bad', mode: 'green' } })
+  expect(writes()[0].body).toEqual({
+    version: 'g1',
+    expectedRevision: 'gr1',
+    parameters: { token: 'bad', mode: 'green' },
+  })
   expect(row(d, 'mode').getByDisplayValue('green')).toBeTruthy()
 })
 

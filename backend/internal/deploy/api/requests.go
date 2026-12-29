@@ -55,6 +55,7 @@ type DeployRunGroupCreateRequest struct {
 
 // DeployRunGroupExecuteRequest is the optional request payload for POST /environments/{environment}/deploy/run-groups/{id}/execute (G01).
 type DeployRunGroupExecuteRequest struct {
+	ExpectedRevision   string                     `json:"expectedRevision,omitempty" label:"核对的运行组修订" desc:"从运行组详情读取，已变更则拒绝启动"`
 	Version            string                     `json:"version,omitempty" label:"运行组版本" maxLength:"64" desc:"省略时启动当前版本"`
 	Name               string                     `json:"name,omitempty" label:"堆栈名称" desc:"留空时自动按运行组名称与时间生成"`
 	ServiceName        string                     `json:"serviceName,omitempty" label:"服务名称"`

@@ -411,6 +411,10 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		writeFailure(w, r, err)
 		return
 	}
+	if in.ExpectedRevision != "" && in.ExpectedRevision != group.Revision {
+		writeFailure(w, r, errRevision)
+		return
+	}
 	templates, ok := memberTemplates(w, r, scope.db, group.Members, true)
 	if !ok {
 		return

@@ -33,7 +33,8 @@ export function useGroupRecord(env: string, id: string, version?: string) {
 export function useGroupAt(env: string, group: RunGroup, version: string) {
   const history = version !== group.version
   const query = useGroupRecord(env, history ? group.id : '', version)
-  return { history, members: history ? query.data?.members : group.members, query }
+  const selected = history ? query.data : group
+  return { history, members: selected?.members, revision: selected?.revision, query }
 }
 
 /** 覆盖当前版本；修订不一致时服务端返回 409，草稿留在抽屉里 */

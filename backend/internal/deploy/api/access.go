@@ -203,7 +203,8 @@ func readBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bo
 		httpx.Fail(w, 400, "请求体 JSON 格式无效")
 		return false
 	}
-	if field := invalidSelector(raw, "", r.Method == http.MethodPut); field != "" {
+	_, executingGroup := dst.(*DeployRunGroupExecuteRequest)
+	if field := invalidSelector(raw, "", r.Method == http.MethodPut || executingGroup); field != "" {
 		httpx.FailField(w, field, "字段重复或版本、修订格式无效")
 		return false
 	}
@@ -220,7 +221,7 @@ func readBody(w http.ResponseWriter, r *http.Request, dst any, optional bool) bo
 	return true
 }
 
-func invalidSelector(raw []byte, path string, edit bool) string {
+func invalidSelector(raw []byte, path string, strictVersion bool) string {
 	fields, dup, ok := httpx.JSONMembers(raw)
 	if !ok {
 		return path + "body"
@@ -250,7 +251,7 @@ func invalidSelector(raw []byte, path string, edit bool) string {
 					return field
 				}
 			}
-		case lower == "templateversion" || lower == "baseversion" || lower == "baserevision" || lower == "expectedrevision" || edit && lower == "version":
+		case lower == "templateversion" || lower == "baseversion" || lower == "baserevision" || lower == "expectedrevision" || strictVersion && lower == "version":
 			var v string
 			if json.Unmarshal(value, &v) != nil || strings.TrimSpace(v) == "" {
 				return path + key

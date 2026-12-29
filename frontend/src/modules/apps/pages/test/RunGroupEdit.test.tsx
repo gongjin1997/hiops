@@ -277,7 +277,7 @@ it('删除先写明后果，带列表读到的修订；失败原因留在确认�
   ])
 })
 
-it('启动执行可选历史版本：按那个版本的成员填参数，请求带上版本号', async () => {
+it('历史版本按该版成员填参数，启动时带上选定版本和运行组修订', async () => {
   mount((r) => (r.method === 'POST' ? json({ id: 'st1' }, 202) : undefined))
   fireEvent.click((await groupRow()).getByRole('button', { name: '启动执行' }))
   const d = await dialogOf('启动运行组“组合发布”')
@@ -292,7 +292,7 @@ it('启动执行可选历史版本：按那个版本的成员填参数，请求�
   expect(writes()[0]).toMatchObject({
     method: 'POST',
     path: '/run-groups/g/execute',
-    body: { version: 'v1' },
+    body: { version: 'v1', expectedRevision: 'r2' },
   })
   expect(calls.some((c) => c.path === '/run-groups/g' && c.search === '?version=v1')).toBe(true)
 })

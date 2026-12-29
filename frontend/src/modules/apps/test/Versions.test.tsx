@@ -683,7 +683,12 @@ it('运行组提交选定组版本，失败保留输入', async () => {
   await d.findByText('运行组已更改')
   expect(d.getByDisplayValue('不重复执行')).toBeTruthy()
   expect(writes()).toHaveLength(1)
-  expect(writes()[0].body).toEqual({ version: 'g1', name: '不重复执行', parameters: {} })
+  expect(writes()[0].body).toEqual({
+    version: 'g1',
+    expectedRevision: 'r1',
+    name: '不重复执行',
+    parameters: {},
+  })
   expect(writes()[0].key).toBeTruthy()
 })
 it('已确认的覆盖遇到 409，只有主动确认丢弃才重新读取当前版', async () => {

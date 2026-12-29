@@ -114,9 +114,18 @@ func TestRunGroupEditVersionsDeletePostgres(t *testing.T) {
 		t.Fatalf("list shows current version: %+v", list.Items)
 	}
 
+	before := versionState(t, h)
 	badStep(t, h, "POST", path+"/execute", stepMap{"version": "v9"}, "version")
+	for _, value := range []any{nil, "", " ", false, 2} {
+		badStep(t, h, "POST", path+"/execute", stepMap{"version": value}, "version")
+		badStep(t, h, "POST", path+"/execute", stepMap{"expectedRevision": value}, "expectedRevision")
+	}
+	for _, v := range []string{"v1", "v2"} {
+		h.API("POST", path+"/execute", stepMap{"version": v, "expectedRevision": edited.Revision}, 409, nil)
+	}
+	unchangedVersions(t, h, before)
 	var stack deployapi.StackRecord
-	h.API("POST", path+"/execute", stepMap{"version": "v1", "name": "按旧版本"}, 202, &stack)
+	h.API("POST", path+"/execute", stepMap{"version": "v1", "expectedRevision": v2.Revision, "name": "按旧版本"}, 202, &stack)
 	if stack.RunGroupVersion != "v1" || len(stack.Members) != 2 {
 		t.Fatalf("execute v1: version=%q members=%d", stack.RunGroupVersion, len(stack.Members))
 	}

@@ -51,10 +51,10 @@ export function GroupStart({
   const intent = useIntent()
   const versions = useGroupVersions(env, group.id)
   const [version, setVersion] = useState(group.version)
-  const { members = [], query } = useGroupAt(env, group, version)
+  const { members = [], revision, query } = useGroupAt(env, group, version)
   const preview = useGroupPreview(env, members)
   const loading = preview.loading || query.isFetching
-  const locked = loading || !!query.error || !preview.runnable
+  const locked = loading || !!query.error || !revision || !preview.runnable
   const [name, setName] = useState('')
   const [service, setService] = useState('')
   // 启动参数：合并成员模板声明的参数（与服务端同一规则），只提交手动填写的值。
@@ -68,6 +68,7 @@ export function GroupStart({
     (confirmEnvironment?: string) => {
       const body = {
         version,
+        expectedRevision: revision,
         name: name.trim() || undefined,
         serviceName: service.trim() || undefined,
         parameters: inputs,

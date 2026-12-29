@@ -1121,6 +1121,7 @@ export interface DeployRunGroupCreateRequest {
 
 export interface DeployRunGroupExecuteRequest {
   confirmEnvironment?: string;
+  expectedRevision?: string;
   name?: string;
   parameters?: Record<string, unknown>;
   serviceName?: string;
