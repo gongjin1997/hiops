@@ -57,11 +57,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 		t.Helper()
 		var view site.SitePlanView
 		h.API(http.MethodGet, env+"/site/plan?product="+sampleproduct.ProductCode, nil, http.StatusOK, &view)
-		generated := []string{}
-		for _, name := range view.GeneratedHostParam["AUTH_SVC_HOSTS"].([]any) {
-			generated = append(generated, name.(string))
-		}
-		return view.Bindings[0], generated
+		return view.Bindings[0], view.GeneratedHostParam["AUTH_SVC_HOSTS"]
 	}
 	binding, generated := plan()
 	if !slices.Equal(binding.Hosts, []string{"other-1", "auth-1"}) || !slices.Equal(binding.GroupHosts, []string{"auth-1", "auth-2"}) || !slices.Equal(generated, []string{"other-1", "auth-1", "auth-2"}) {

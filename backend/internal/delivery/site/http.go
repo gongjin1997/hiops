@@ -15,6 +15,10 @@ import (
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Operations: map[string]openapi.OperationOverride{
+			"GET /environments/{environment}/site/plan": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "product", "产品标识。与版本编号至少填一项", false),
+				openapi.StringParameter("query", "versionId", "就绪版本编号。填写产品标识时须属于该产品", false),
+			}},
 			"POST /environments/{environment}/site/certificates": {SuccessStatus: "201"},
 			"POST /environments/{environment}/site/prechecks":    {SuccessStatus: "201"},
 		},
@@ -30,7 +34,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Pattern:    "/environments/{environment}/site/plan",
 		Permission: perm.PermDeliveryParamRead,
 		Scope:      httpx.ScopeEnvironment,
-		Response:   SitePlanView{}, Summary: "获取现场部署规划、脱敏参数值、自动生成主机参数与证书到期状态",
+		Response:   SitePlanView{}, Summary: "按产品或就绪版本获取现场部署规划、脱敏参数值与主机参数",
 	}, s.handleGetSitePlan)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
@@ -146,7 +150,16 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), r.URL.Query().Get("product"), r.URL.Query().Get("versionId"))
+	q := r.URL.Query()
+	if len(q["product"]) > 1 || len(q["versionId"]) > 1 {
+		httpx.Fail(w, http.StatusBadRequest, "产品标识和版本编号各只能指定一次")
+		return
+	}
+	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), q.Get("product"), q.Get("versionId"))
+	if errors.Is(err, errPlanScope) {
+		httpx.Fail(w, http.StatusBadRequest, errPlanScope.Error())
+		return
+	}
 	if errors.Is(err, errPlanVersionMissing) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, errPlanVersionMissing.Error(), nil)
 		return

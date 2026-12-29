@@ -84,16 +84,15 @@ type SiteCertificate struct {
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
 
-// SitePlanView aggregates service bindings, validated/generated params, and certificates.
+// SitePlanView 只返回所选产品的服务规划和参数。
 type SitePlanView struct {
-	EnvID              string            `json:"envId"`
-	Product            string            `json:"product"`
-	VersionID          string            `json:"versionId,omitempty"`
-	Bindings           []ServiceBinding  `json:"bindings"`
-	Parameters         []ParamValueView  `json:"parameters"`
-	GeneratedHostParam map[string]any    `json:"generatedHostParams"`
-	Certificates       []SiteCertificate `json:"certificates"`
-	ValidationErrors   []string          `json:"validationErrors,omitempty"`
+	EnvID              string              `json:"envId"`
+	Product            string              `json:"product"`
+	VersionID          string              `json:"versionId,omitempty"`
+	Bindings           []ServiceBinding    `json:"bindings"`
+	Parameters         []ParamValueView    `json:"parameters"`
+	GeneratedHostParam map[string][]string `json:"generatedHostParams"`
+	ValidationErrors   []string            `json:"validationErrors,omitempty"`
 	// Suggestions are values from the parameter page's environment and
 	// service tabs for planned parameters with no saved value (D-02). They
 	// only prefill the form.

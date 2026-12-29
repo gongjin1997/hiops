@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
 import { stubPhone } from '@/testing/phone'
+import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { deliveryKeys, type DeliveryProject, type PlanItem } from '../api'
@@ -153,6 +154,77 @@ afterEach(() => {
 
 const row = (name: RegExp) => screen.getByRole('row', { name })
 const confirmButton = () => screen.queryByRole('button', { name: '确认已下线' })
+
+describe('交付工程现场规划', () => {
+  const key = 'site_plan_params'
+  const label = msg.delivery.sitePlan
+  function show(version = 'target') {
+    const p = project([], { targetVersionId: version, currentStep: key })
+    p.stepTree = p.stepTree!.map((s) =>
+      s.key === 'deploy_run' ? { ...s, key, label: '现场规划' } : s,
+    )
+    return renderProject(p, key)
+  }
+
+  it('读取中或失败时不显示就绪，重试成功后再显示结果', async () => {
+    let finish!: (r: Response) => void
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const load = vi
+      .fn()
+      .mockReturnValueOnce(pending)
+      .mockImplementation(async () =>
+        Response.json({
+          envId: 'lab',
+          product: 'sample',
+          versionId: 'target',
+          bindings: [{ serviceName: 'orders', hosts: ['app-01'] }],
+        }),
+      )
+    vi.mocked(fetch).mockImplementation(async (input) =>
+      String(input).includes('/site/plan?') ? load() : Response.json({ items: [] }),
+    )
+    show()
+    await waitFor(() => expect(load).toHaveBeenCalledOnce())
+    expect(screen.queryByText(label.allGood)).toBeNull()
+    expect(screen.queryByText(label.noBinding)).toBeNull()
+    await act(async () =>
+      finish(
+        Response.json({ error: { code: 'INTERNAL_ERROR', message: '读取失败' } }, { status: 500 }),
+      ),
+    )
+    const retry = await screen.findByRole('button', { name: msg.common.retry })
+    expect(screen.queryByText(label.allGood)).toBeNull()
+    expect(screen.queryByText(label.noBinding)).toBeNull()
+    expect(screen.queryByText(msg.common.staleRows)).toBeNull()
+    fireEvent.click(retry)
+    expect(await screen.findByText('app-01')).toBeTruthy()
+    expect(screen.getByText(label.allGood)).toBeTruthy()
+  })
+
+  it.each([
+    ['target', [], [], label.emptyPlan],
+    ['target', [{ serviceName: 'api' }], ['缺少参数 PORT'], '缺少参数 PORT'],
+    ['', [{ serviceName: 'api' }], [], label.noVersion],
+  ] as const)(
+    '未规划、校验失败或没有版本时不显示成功 %#',
+    async (version, bindings, validationErrors, expected) => {
+      vi.mocked(fetch).mockImplementation(async () =>
+        Response.json({
+          envId: 'lab',
+          product: 'sample',
+          versionId: version,
+          bindings,
+          validationErrors,
+        }),
+      )
+      show(version)
+      expect(await screen.findByText(expected)).toBeTruthy()
+      expect(screen.queryByText(label.allGood)).toBeNull()
+    },
+  )
+})
 
 describe('交付工程计划项', () => {
   it('手机先展示当前步骤与各行耗时，展开后可以选择其他步骤', () => {

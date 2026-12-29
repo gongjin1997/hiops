@@ -172,6 +172,56 @@ func sitePlanVersions(t *testing.T) *sampleproduct.ClusterHarness {
 	return h
 }
 
+func TestSitePlanProductScopePostgres(t *testing.T) {
+	h := sitePlanVersions(t)
+	path := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	for i, product := range []string{"app", "other-product"} {
+		in := sitePlanInput(product)
+		in.Bindings[0].Hosts = []string{product}
+		in.Parameters[0].Value = []string{"8080", "9090"}[i]
+		h.API("PUT", path, in, 200, nil)
+	}
+	for _, query := range []string{"", "?product=%20", "?product=app&product=other-product", "?versionId=next&versionId=shared"} {
+		resp := h.DoRaw("GET", path+query, nil, nil)
+		resp.Body.Close()
+		if resp.StatusCode != 400 {
+			t.Errorf("unscoped or ambiguous query %q returned %d", query, resp.StatusCode)
+		}
+	}
+	if _, err := h.Server.Sites.GetSitePlan(t.Context(), h.EnvID, "", ""); err == nil {
+		t.Error("read mixed products")
+	}
+	for _, query := range []string{"?product=app", "?versionId=next", "?product=app&versionId=next"} {
+		var v site.SitePlanView
+		h.API("GET", path+query, nil, 200, &v)
+		if v.Product != "app" || len(v.Bindings) != 1 || len(v.Parameters) != 1 || v.Parameters[0].Value != "8080" || len(v.Bindings[0].Hosts) != 1 || v.Bindings[0].Hosts[0] != "app" {
+			t.Errorf("other product in plan %s", query)
+		}
+	}
+	// 证书页和预检直接读取证书，现场规划不应拿这张表的锁。
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	lock, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Rollback()
+	if _, err = lock.ExecContext(ctx, "LOCK TABLE delivery_site_certificates IN ACCESS EXCLUSIVE MODE"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = h.Server.Sites.GetSitePlan(ctx, h.EnvID, "app", "next"); err != nil {
+		t.Errorf("site plan read certificates: %v", err)
+	}
+	if err := lock.Rollback(); err != nil && !errors.Is(err, sql.ErrTxDone) {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	h.API("GET", path+"?product=app", nil, 200, &fields)
+	if _, ok := fields["certificates"]; ok {
+		t.Error("site plan returned an unrelated certificate list")
+	}
+}
+
 func TestSitePlanVersionSelectionPostgres(t *testing.T) {
 	h := sitePlanVersions(t)
 	url := "/api/v1/environments/" + h.EnvID + "/site/plan"

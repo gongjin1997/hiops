@@ -190,6 +190,7 @@ func resourceRevision(replicas int, spec map[string]string) string {
 }
 
 var errBindingChanged = errors.New("服务规划已变更")
+var errPlanScope = errors.New("请填写产品标识或选择目标产品版本")
 var errPlanVersionMissing = errors.New("未找到当前环境可用的产品版本")
 
 // SaveSitePlan validates and persists service->host bindings and typed parameter values for an environment.
@@ -222,7 +223,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		}
 	}
 	if req.Product == "" && !fe.Any() {
-		fe.Add("product", "请填写产品标识或选择目标产品版本")
+		fe.Add("product", errPlanScope.Error())
 	}
 	submitted := normalizePlanInputs(envID, &req, &fe)
 	if fe.Any() {
@@ -383,77 +384,69 @@ type siteQueryer interface {
 // point in time. Host planning needs neither the editor's suggestions nor
 // its certificates or plaintext parameter values.
 func (s *Service) LoadPlanningTargets(ctx context.Context, envID, product string) ([]LiveInventoryEntry, []ServiceBinding, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, nil, err
+	if strings.TrimSpace(product) == "" {
+		return nil, nil, errPlanScope
 	}
-	defer tx.Rollback()
-	live, err := listInventoryInstances(ctx, tx, envID, product, "", false)
-	if err != nil {
-		return nil, nil, err
-	}
-	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
-	if err != nil {
-		return nil, nil, err
-	}
-	return live, bindings, tx.Commit()
+	var live []LiveInventoryEntry
+	var bindings []ServiceBinding
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var err error
+		live, err = listInventoryInstances(ctx, tx, envID, product, "", false)
+		if err != nil {
+			return err
+		}
+		bindings, err = s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
+		return err
+	})
+	return live, bindings, err
 }
 
 func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, product string, submitted map[string]int) ([]ServiceBinding, error) {
-	bRows, err := tx.QueryContext(ctx, `SELECT id, environment_id, product, service_name, hosts, dynamic_group_id, replicas, spec, port, work_path, updated_by, updated_at
-FROM delivery_site_service_bindings WHERE environment_id=$1 AND ($2='' OR product=$2) ORDER BY service_name`, envID, product)
-	if err != nil {
-		return nil, err
-	}
-	defer bRows.Close()
-	bindings := []ServiceBinding{}
-	for bRows.Next() {
-		var b ServiceBinding
-		var hostsRaw, specRaw []byte
-		if err := bRows.Scan(&b.ID, &b.EnvID, &b.Product, &b.ServiceName, &hostsRaw, &b.DynamicGroupID, &b.Replicas, &specRaw, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
-			return nil, err
+	bindings, err := store.Rows(ctx, tx, func(row *sql.Rows, b *ServiceBinding) error {
+		var hosts, spec []byte
+		if err := row.Scan(&b.ID, &b.ServiceName, &hosts, &b.DynamicGroupID, &b.Replicas, &spec, &b.Port, &b.WorkPath, &b.UpdatedBy, &b.UpdatedAt); err != nil {
+			return err
 		}
-		_ = json.Unmarshal(hostsRaw, &b.Hosts)
-		_ = json.Unmarshal(specRaw, &b.Spec)
-		bindings = append(bindings, b)
+		b.EnvID, b.Product = envID, product
+		if err := json.Unmarshal(hosts, &b.Hosts); err != nil {
+			return err
+		}
+		return json.Unmarshal(spec, &b.Spec)
+	}, `SELECT id,service_name,hosts,dynamic_group_id,replicas,spec,port,work_path,updated_by,updated_at
+ FROM delivery_site_service_bindings WHERE environment_id=$1 AND product=$2 ORDER BY service_name`, envID, product)
+	if err == nil {
+		err = s.expandGroups(ctx, tx, envID, bindings, submitted)
 	}
-	if err := bRows.Err(); err != nil {
-		return nil, err
-	}
-	if err := s.expandGroups(ctx, tx, envID, bindings, submitted); err != nil {
-		return nil, err
-	}
-	return bindings, nil
+	return bindings, err
 }
 
-// GetSitePlan reads the current deployment plan (bindings, redacted parameters, auto-generated host params, certificates).
+// 产品和版本必须指向同一份现场规划，避免混用其他产品的同名服务及参数。
 func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID string) (SitePlanView, error) {
-	product = strings.TrimSpace(product)
-	versionID = strings.TrimSpace(versionID)
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return SitePlanView{}, err
+	product, versionID = strings.TrimSpace(product), strings.TrimSpace(versionID)
+	if product == "" && versionID == "" {
+		return SitePlanView{}, errPlanScope
 	}
-	defer tx.Rollback()
 	var pv *version.SitePlanVersion
-	if versionID != "" {
-		selected, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
-		if errors.Is(err, sql.ErrNoRows) {
-			return SitePlanView{}, errPlanVersionMissing
+	var view SitePlanView
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		if versionID != "" {
+			selected, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
+			if errors.Is(err, sql.ErrNoRows) {
+				return errPlanVersionMissing
+			}
+			if err != nil {
+				return err
+			}
+			if product != "" && product != selected.Product {
+				return errPlanVersionMissing
+			}
+			pv, product = &selected, selected.Product
 		}
-		if err != nil {
-			return SitePlanView{}, err
-		}
-		if product != "" && product != selected.Product {
-			return SitePlanView{}, errPlanVersionMissing
-		}
-		pv, product = &selected, selected.Product
-	}
-	view, err := s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, submittedPlan{})
+		var err error
+		view, err = s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, submittedPlan{})
+		return err
+	})
 	if err != nil {
-		return SitePlanView{}, err
-	}
-	if err := tx.Commit(); err != nil {
 		return SitePlanView{}, err
 	}
 	// Optional suggestions use the environment pool. Release the control
@@ -465,72 +458,51 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 }
 
 func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.SitePlanVersion, submitted submittedPlan) (SitePlanView, error) {
-	view := SitePlanView{
-		EnvID:              envID,
-		Product:            product,
-		VersionID:          versionID,
-		Parameters:         []ParamValueView{},
-		GeneratedHostParam: map[string]any{},
-		Certificates:       []SiteCertificate{},
-	}
-
 	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, submitted.bindings)
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	view.Bindings = bindings
+	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, Bindings: bindings, GeneratedHostParam: make(map[string][]string, len(bindings))}
 	for _, b := range view.Bindings {
 		// Auto-generate structured host parameters from planning (方案 6.14 / P5-17).
 		paramName := strings.ToUpper(strings.ReplaceAll(b.ServiceName, "-", "_")) + "_HOSTS"
 		view.GeneratedHostParam[paramName] = b.TargetHosts()
 	}
 
-	pRows, err := tx.QueryContext(ctx, `SELECT product, scope, service_name, param_key, value_text, sensitive, updated_at
-FROM delivery_site_param_values WHERE environment_id=$1 AND ($2='' OR product=$2) ORDER BY scope, service_name, param_key`, envID, product)
-	if err != nil {
-		return SitePlanView{}, &paramReadError{err}
-	}
 	plainForVal := map[string]string{}
 	sensitiveByKey := sensitiveSiteKeys(pv)
 	var decryptErrs []string
-	for pRows.Next() {
-		var owner, sc, svc, key, val string
-		var sens bool
-		var uAt time.Time
-		if err := pRows.Scan(&owner, &sc, &svc, &key, &val, &sens, &uAt); err != nil {
-			pRows.Close()
-			return SitePlanView{}, &paramReadError{err}
+	view.Parameters, err = store.Rows(ctx, tx, func(row *sql.Rows, p *ParamValueView) error {
+		var value string
+		if err := row.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt); err != nil {
+			return err
 		}
-		lookup := paramLookupKey(sc, svc, key)
-		pvItem := ParamValueView{
-			Key:       key,
-			Scope:     sc,
-			Service:   svc,
-			Sensitive: sens || sensitiveByKey[lookup],
-			HasValue:  val != "",
-			UpdatedAt: uAt,
-		}
-		if !sens {
-			if !pvItem.Sensitive {
-				pvItem.Value = val
+		lookup := paramLookupKey(p.Scope, p.Service, p.Key)
+		p.HasValue = value != ""
+		if !p.Sensitive {
+			p.Sensitive = sensitiveByKey[lookup]
+			if !p.Sensitive {
+				p.Value = value
 			}
-			plainForVal[lookup] = val
-		} else if val != "" {
-			if dec, derr := s.decryptSecret(ParamSecretOwner(envID, owner, key), val); derr == nil {
-				plainForVal[lookup] = dec
+			if pv != nil {
+				plainForVal[lookup] = value
+			}
+		} else if p.HasValue {
+			v, err := s.decryptSecret(ParamSecretOwner(envID, product, p.Key), value)
+			if err == nil {
+				if pv != nil {
+					plainForVal[lookup] = v
+				}
 			} else if submitted.parameters != nil && pv != nil {
-				pRows.Close()
-				return SitePlanView{}, &paramReadError{derr}
+				return err
 			} else {
-				decryptErrs = append(decryptErrs, fmt.Sprintf("敏感参数 %s 无法解密，请检查凭据密钥或重新填写", key))
+				decryptErrs = append(decryptErrs, fmt.Sprintf("敏感参数 %s 无法解密，请检查凭据密钥或重新填写", p.Key))
 			}
 		}
-		view.Parameters = append(view.Parameters, pvItem)
-	}
-	if err := pRows.Close(); err != nil {
-		return SitePlanView{}, &paramReadError{err}
-	}
-	if err := pRows.Err(); err != nil {
+		return nil
+	}, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
+ FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
+	if err != nil {
 		return SitePlanView{}, &paramReadError{err}
 	}
 
@@ -540,15 +512,7 @@ FROM delivery_site_param_values WHERE environment_id=$1 AND ($2='' OR product=$2
 			return SitePlanView{}, err
 		}
 	}
-	if len(decryptErrs) > 0 {
-		view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
-	}
-
-	certs, err := listCertificates(ctx, tx, envID)
-	if err != nil {
-		return SitePlanView{}, err
-	}
-	view.Certificates = certs
+	view.ValidationErrors = append(view.ValidationErrors, decryptErrs...)
 	return view, nil
 }
 
@@ -604,22 +568,12 @@ func scanCertificate(row interface{ Scan(...any) error }, now time.Time) (SiteCe
 
 // Use the caller’s connection so expiry checks can share a precheck snapshot.
 func listCertificates(ctx context.Context, q siteQueryer, envID string) ([]SiteCertificate, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+certificateColumns+`
-FROM delivery_site_certificates WHERE environment_id=$1 ORDER BY expires_at ASC, name ASC`, envID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	now := time.Now().UTC()
-	out := []SiteCertificate{}
-	for rows.Next() {
-		c, err := scanCertificate(rows, now)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
+	return store.Rows(ctx, q, func(row *sql.Rows, c *SiteCertificate) error {
+		var err error
+		*c, err = scanCertificate(row, now)
+		return err
+	}, `SELECT `+certificateColumns+` FROM delivery_site_certificates WHERE environment_id=$1 ORDER BY expires_at ASC,name ASC`, envID)
 }
 
 // D-02: environmentParamSuggestions offers values from the parameter page's

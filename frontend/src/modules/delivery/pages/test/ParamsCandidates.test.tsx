@@ -57,7 +57,6 @@ function mount(
       bindings: [],
       parameters: [],
       validationErrors: options.validationErrors,
-      certificates: [],
     })
     qc.setQueryData(groupListKey(e), [])
     qc.setQueryData(deliveryKeys.globalParams(e), {
@@ -597,7 +596,6 @@ describe('工程参数的部署规划与服务候选', () => {
         versionId: 'pv-1',
         bindings: [],
         parameters: [],
-        certificates: [],
         suggestions: [
           { key: 'SITE_TAG', scope: 'environment', value: 'blue', source: 'environment' },
         ],

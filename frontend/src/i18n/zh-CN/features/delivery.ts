@@ -279,7 +279,9 @@ export const delivery = {
       now: (n: number, names: string) =>
         `现在命中 ${n} 台：${names}。和上面选的主机合在一起，每次部署前按条件重新算`,
     },
-    allGood: '部署规划和参数都已就绪',
+    allGood: '当前版本的参数校验通过，部署条件请查看预检结果',
+    noVersion: '当前只展示部署规划，尚未指定版本校验参数',
+    emptyPlan: '当前产品还没有部署规划，可在工程参数中添加服务和目标主机',
   },
   precheck: {
     intro:

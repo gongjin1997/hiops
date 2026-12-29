@@ -519,26 +519,35 @@ function VersionScriptsStep({
 // ───────────── 3. 现场规划与参数核对 ─────────────
 
 function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryProject }) {
-  const plan = useSitePlan(
-    env,
-    project.product,
-    project.targetVersionId,
-    !!project.product || !!project.targetVersionId,
-  )
+  const plan = useSitePlan(env, project.product, project.targetVersionId)
+  const bindings = plan.data?.bindings
   const perms = usePermissions(env)
-  const groups = useDynamicGroups(env, !perms.error && perms.has('cmdb.asset:read'))
+  const groups = useDynamicGroups(
+    env,
+    !perms.error &&
+      perms.has('cmdb.asset:read') &&
+      !!bindings?.some((b) => !!b.dynamicGroupId && !b.groupMissing),
+  )
   const errors = plan.data?.validationErrors ?? []
+  const note = !bindings?.length
+    ? D.sitePlan.emptyPlan
+    : !plan.data?.versionId
+      ? D.sitePlan.noVersion
+      : undefined
 
   return (
     <div className="flex flex-col gap-4">
-      {/* 问题清单写在提示条里，不另起一个框 */}
-      <Notice
-        type={errors.length > 0 ? 'warning' : 'success'}
-        title={errors.length > 0 ? D.sitePlan.errors : undefined}
-        action={<Link to={envHref(env, 'delivery/params')}>{D.sitePlan.openParams}</Link>}
-      >
-        {errors.length > 0 ? errors.map((e, i) => <div key={i}>{e}</div>) : D.sitePlan.allGood}
-      </Notice>
+      {plan.data && !plan.error && !plan.isFetching && (
+        <Notice
+          type={errors.length ? 'warning' : note ? 'info' : 'success'}
+          title={errors.length ? D.sitePlan.errors : undefined}
+          action={<Link to={envHref(env, 'delivery/params')}>{D.sitePlan.openParams}</Link>}
+        >
+          {errors.length
+            ? errors.map((e, i) => <div key={i}>{e}</div>)
+            : (note ?? D.sitePlan.allGood)}
+        </Notice>
+      )}
       <DataTable
         variant="inset"
         columns={[
@@ -568,7 +577,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
             render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty),
           },
         ]}
-        data={plan.data?.bindings ?? []}
+        data={bindings}
         rowKey={(r) => r.id || r.serviceName}
         query={plan}
         empty={{ title: D.sitePlan.noBinding }}

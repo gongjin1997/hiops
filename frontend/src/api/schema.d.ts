@@ -3780,9 +3780,8 @@ export interface SiteCertificate {
 
 export interface SitePlanView {
   bindings?: ServiceBinding[];
-  certificates?: SiteCertificate[];
   envId: string;
-  generatedHostParams?: Record<string, unknown>;
+  generatedHostParams?: Record<string, string[]>;
   parameters?: ParamValueView[];
   product: string;
   suggestions?: ParamSuggestion[];
