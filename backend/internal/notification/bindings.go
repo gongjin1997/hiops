@@ -67,7 +67,7 @@ func (s *Service) listOptions(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		state.Kind, state.Enabled = c.Kind, c.Enabled
-		c.Available = channelinput.EvaluateAvailability(state, purpose).Available
+		c.Available = state.CanSend(purpose)
 		if c.Available {
 			out.Items = append(out.Items, c)
 		}
@@ -190,7 +190,7 @@ func checkChannels(ctx context.Context, tx *sql.Tx, purpose string, ids []string
 		if err = rows.Scan(&state.Kind, &state.Enabled, pq.Array(&state.Purposes), &state.HasURL); err != nil {
 			return err
 		}
-		if !channelinput.EvaluateAvailability(state, purpose).Available {
+		if !state.CanSend(purpose) {
 			return channelinput.ErrChannelUnavailable
 		}
 		count++

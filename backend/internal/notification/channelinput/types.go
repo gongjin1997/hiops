@@ -35,14 +35,6 @@ const (
 	SMTPTLSModeNone     = "none"
 )
 
-// Availability reason codes returned when a channel cannot be used or tested.
-const (
-	CodeDisabled         = "disabled"
-	CodeKindUnsupported  = "kind_unsupported"
-	CodePurposeMismatch  = "purpose_mismatch"
-	CodeIncompleteConfig = "incomplete_config"
-)
-
 // Input bounds enforced by pure field validation.
 const (
 	MaxNameRunes           = 128
@@ -311,13 +303,6 @@ type State struct {
 	Enabled  bool
 	Purposes []string
 	HasURL   bool
-}
-
-// Availability reports whether a saved channel is usable for a purpose or test.
-type Availability struct {
-	Available bool
-	Code      string
-	Reason    string
 }
 
 func requestMaskedTarget(kind, rawURL, smtpHost string, smtpPort int) string {

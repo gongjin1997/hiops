@@ -245,8 +245,8 @@ func (s *Service) acceptTest(w http.ResponseWriter, r *http.Request, tx *sql.Tx,
 	if err = channelinput.CheckRevision(req.Revision, c.Revision); err != nil {
 		return err
 	}
-	if a := channelinput.EvaluateTestable(c.state()); !a.Available {
-		return invalid("revision", a.Reason)
+	if issue := c.state().TestIssue(); issue != "" {
+		return invalid("revision", issue)
 	}
 	id := store.UID()
 	requestID := audit.RequestMetaFromContext(ctx).RequestID

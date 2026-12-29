@@ -95,11 +95,14 @@ func (s *Service) process(ctx context.Context, task *scheduler.Task) error {
 		return s.finish(ctx, task, d, uncertain)
 	}
 	c.HasURL = len(c.urlEnc) > 0
-	available := channelinput.EvaluateTestable(c.state())
-	if d.Purpose != "test" {
-		available = channelinput.EvaluateAvailability(c.state(), d.Purpose)
+	state := c.state()
+	var available bool
+	if d.Purpose == "test" {
+		available = state.TestIssue() == ""
+	} else {
+		available = state.CanSend(d.Purpose)
 	}
-	if c.Revision != d.revision || !available.Available {
+	if c.Revision != d.revision || !available {
 		return s.cancel(ctx, task, d)
 	}
 	var (

@@ -742,77 +742,38 @@ func TestValidateTestCheckRevisionParsePurposeAndNameKey(t *testing.T) {
 }
 
 func TestAvailabilityAndErrorDistinction(t *testing.T) {
-	ready := channelinput.State{
-		Kind:     channelinput.KindWebhook,
-		Enabled:  true,
-		Purposes: []string{channelinput.PurposeAlert},
-		HasURL:   true,
-	}
-
-	if avail := channelinput.EvaluateTestable(ready); !avail.Available || avail.Code != "" {
-		t.Fatalf("expected ready channel testable, got %+v", avail)
-	}
-	if avail := channelinput.EvaluateAvailability(ready, channelinput.PurposeAlert); !avail.Available {
-		t.Fatalf("expected alert available, got %+v", avail)
-	}
-
-	// Purpose mismatch
-	mismatch := channelinput.EvaluateAvailability(ready, channelinput.PurposeTask)
-	if mismatch.Available || mismatch.Code != channelinput.CodePurposeMismatch || mismatch.Reason == "" {
-		t.Fatalf("expected purpose_mismatch, got %+v", mismatch)
-	}
-
-	// Invalid or empty purpose also unavailable
-	if avail := channelinput.EvaluateAvailability(ready, ""); avail.Available || avail.Code != channelinput.CodePurposeMismatch {
-		t.Fatalf("expected purpose_mismatch for empty purpose, got %+v", avail)
-	}
-	if avail := channelinput.EvaluateAvailability(ready, "other"); avail.Available || avail.Code != channelinput.CodePurposeMismatch {
-		t.Fatalf("expected purpose_mismatch for unknown purpose, got %+v", avail)
-	}
-
-	// Testable does not require specific purpose, only enabled + supported kind + complete URL
-	noPurposes := channelinput.State{Kind: channelinput.KindWebhook, Enabled: true, HasURL: true}
-	if avail := channelinput.EvaluateTestable(noPurposes); !avail.Available {
-		t.Fatalf("expected enabled webhook with URL to be testable, got %+v", avail)
-	}
-	if avail := channelinput.EvaluateAvailability(noPurposes, channelinput.PurposeAlert); avail.Available || avail.Code != channelinput.CodePurposeMismatch {
-		t.Fatalf("expected purpose_mismatch when purposes empty, got %+v", avail)
-	}
-
-	// Disabled
-	disabled := channelinput.State{Kind: channelinput.KindWebhook, Enabled: false, Purposes: []string{channelinput.PurposeAlert}, HasURL: true}
-	if avail := channelinput.EvaluateTestable(disabled); avail.Available || avail.Code != channelinput.CodeDisabled {
-		t.Fatalf("expected disabled, got %+v", avail)
-	}
-	if avail := channelinput.EvaluateAvailability(disabled, channelinput.PurposeAlert); avail.Available || avail.Code != channelinput.CodeDisabled {
-		t.Fatalf("expected disabled, got %+v", avail)
-	}
-
-	// Incomplete config
-	incomplete := channelinput.State{Kind: channelinput.KindWebhook, Enabled: true, Purposes: []string{channelinput.PurposeAlert}, HasURL: false}
-	if avail := channelinput.EvaluateTestable(incomplete); avail.Available || avail.Code != channelinput.CodeIncompleteConfig {
-		t.Fatalf("expected incomplete_config, got %+v", avail)
-	}
-	if avail := channelinput.EvaluateAvailability(incomplete, channelinput.PurposeAlert); avail.Available || avail.Code != channelinput.CodeIncompleteConfig {
-		t.Fatalf("expected incomplete_config, got %+v", avail)
-	}
-
-	// SMTP is now supported when enabled and configured
-	smtpOK := channelinput.State{Kind: channelinput.KindSMTP, Enabled: true, Purposes: []string{channelinput.PurposeAlert}, HasURL: true}
-	if avail := channelinput.EvaluateTestable(smtpOK); !avail.Available {
-		t.Fatalf("expected smtp testable, got %+v", avail)
-	}
-	if avail := channelinput.EvaluateAvailability(smtpOK, channelinput.PurposeAlert); !avail.Available {
-		t.Fatalf("expected smtp available for alert, got %+v", avail)
-	}
-	// Unsupported kind (unknown and empty)
-	for _, kind := range []string{"unknown", ""} {
-		st := channelinput.State{Kind: kind, Enabled: true, Purposes: []string{channelinput.PurposeAlert}, HasURL: true}
-		if avail := channelinput.EvaluateTestable(st); avail.Available || avail.Code != channelinput.CodeKindUnsupported {
-			t.Fatalf("kind %q: expected kind_unsupported, got %+v", kind, avail)
+	for _, tc := range []struct {
+		kind                string
+		enabled, configured bool
+		issue               string
+	}{
+		{channelinput.KindWebhook, true, true, ""},
+		{channelinput.KindSMTP, true, true, ""},
+		{channelinput.KindSMTP, true, false, "邮件渠道未配置完整服务器与收发件地址"},
+		{channelinput.KindWebhook, true, false, "渠道未配置有效接收地址"},
+		{channelinput.KindWebhook, false, true, "渠道已停用"},
+		{"unknown", true, true, "该渠道方式暂未开放"},
+		{"", true, true, "该渠道方式暂未开放"},
+	} {
+		state := channelinput.State{Kind: tc.kind, Enabled: tc.enabled, HasURL: tc.configured}
+		if got := state.TestIssue(); got != tc.issue {
+			t.Errorf("%+v: test issue %q, want %q", state, got, tc.issue)
 		}
-		if avail := channelinput.EvaluateAvailability(st, channelinput.PurposeAlert); avail.Available || avail.Code != channelinput.CodeKindUnsupported {
-			t.Fatalf("kind %q: expected kind_unsupported, got %+v", kind, avail)
+		if state.CanSend(channelinput.PurposeAlert) {
+			t.Errorf("%+v: purpose not configured", state)
+		}
+		state.Purposes = []string{" ALERT ", "other", "test", ""}
+		if state.CanSend(channelinput.PurposeAlert) != (tc.issue == "") {
+			t.Errorf("%+v: unexpected alert availability", state)
+		}
+		for _, purpose := range []string{channelinput.PurposeTask, "", "other", "test"} {
+			if state.CanSend(purpose) {
+				t.Errorf("%+v: unsupported or disabled purpose %q", state, purpose)
+			}
+		}
+		state.Purposes = []string{channelinput.PurposeTask}
+		if state.CanSend(" Task ") != (tc.issue == "") {
+			t.Errorf("%+v: unexpected task availability", state)
 		}
 	}
 
