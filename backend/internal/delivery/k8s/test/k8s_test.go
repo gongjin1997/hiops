@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -379,16 +380,21 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	envID := h.EnvID
 	jdbcURL, dbUser, dbPass, _ := h.PGTargetSchema()
 
-	stripHostServices := func(built *sampleproduct.BuiltVersion) {
-		var keepSvcs []version.ServiceSpec
-		for _, sv := range built.ManifestV2.Services {
-			if sv.DeployMode == "container" || sv.SQLFile != "" {
-				sv.DependsOn = nil
-				keepSvcs = append(keepSvcs, sv)
-			}
+	for _, name := range []string{"1.0.0", "1.1.0"} {
+		built, err := sampleproduct.BuildVersion(h.KitRoot, name, sampleproduct.BuildOptions{IncludeContainer: true})
+		if err != nil {
+			t.Fatal(err)
 		}
-		built.ManifestV2.Services = keepSvcs
-		built.ManifestV2.Scripts = nil
+		m := &built.ManifestV2
+		m.Services = slices.DeleteFunc(m.Services, func(s version.ServiceSpec) bool { return s.DeployMode != "container" && s.SQLFile == "" })
+		for i := range m.Services {
+			m.Services[i].DependsOn = nil
+		}
+		// 样例包只保留容器和数据库服务，同时移除主机服务专属参数。
+		m.Parameters = slices.DeleteFunc(m.Parameters, func(p version.ParamDefinition) bool {
+			return p.Scope == "service" && !slices.ContainsFunc(m.Services, func(s version.ServiceSpec) bool { return s.Name == p.Service })
+		})
+		m.Scripts = nil
 		raw, err := json.MarshalIndent(built.ManifestV2, "", "  ")
 		if err != nil {
 			t.Fatal(err)
@@ -397,16 +403,6 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	b100, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{IncludeContainer: true})
-	if err != nil {
-		t.Fatalf("build 1.0.0 with container: %v", err)
-	}
-	stripHostServices(b100)
-	b110, err := sampleproduct.BuildVersion(h.KitRoot, "1.1.0", sampleproduct.BuildOptions{IncludeContainer: true})
-	if err != nil {
-		t.Fatalf("build 1.1.0 with container: %v", err)
-	}
-	stripHostServices(b110)
 
 	// 1. Outbound guard test: unallowlisted metadata address must be rejected!
 	resp, body := doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
