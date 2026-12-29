@@ -20,8 +20,7 @@ func init() {
 		Name: "release_api_v1", Reflected: reflected,
 		Schemas: schemas,
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{environment}/releases": {ResponseTypes: []any{[]ReleaseRecord{}, releasePage{}}, QueryParameters: []map[string]any{
-				openapi.StringParameter("query", "paged", "只要包含该键即返回 items 和 next，省略时直接返回数组", false),
+			"GET /environments/{environment}/releases": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "before", "上一页的 next", false),
 				openapi.StringParameter("query", "status", "queued、running、cancelled、failed 或 succeeded", false),
 				openapi.StringParameter("query", "application", "应用标识", false),

@@ -16,7 +16,7 @@ let details: Record<string, object> = {}
 let archived = false
 let postResponse: () => Response = () =>
   Response.json({ error: { message: '发布未完成' } }, { status: 409 })
-let releasesPages: Record<string, { items: object[]; next?: string }> = {}
+let releasesPages: Record<string, { items: object[]; next: string }> = {}
 
 function mount(
   permissions = ['release.release:execute', 'env.settings:read'],
@@ -77,8 +77,7 @@ beforeEach(() => {
       if (key in details) return Response.json(details[key])
       if (key === 'releases') {
         const before = url.searchParams.get('before') ?? ''
-        if (releasesPages[before]) return Response.json(releasesPages[before])
-        return Response.json({ items: [] })
+        return Response.json(releasesPages[before] ?? { items: [], next: '' })
       }
       const lists: Record<string, object[]> = {
         applications: [
@@ -210,17 +209,13 @@ it.each([
       artifactVersion: '1.0',
       createdAt: '2026-12-20T08:00:00Z',
       nodeCount: 2,
-      nodes: [
-        { id: 't1', nodeId: 'n1', nodeName: 'host-1', status },
-        { id: 't2', nodeId: 'n2', nodeName: 'host-2', status },
-      ],
     }
-    releasesPages[''] = { items: [item] }
+    releasesPages[''] = { items: [item], next: '' }
     details['rel-1'] = {
       ...item,
       nodes: [
-        { ...item.nodes[0], maintenance: true },
-        { ...item.nodes[1], releaseBlockedReason: '已退役' },
+        { id: 't1', nodeId: 'n1', nodeName: 'host-1', status, maintenance: true },
+        { id: 't2', nodeId: 'n2', nodeName: 'host-2', status, releaseBlockedReason: '已退役' },
       ],
     }
     mount(undefined, envClass)
@@ -337,7 +332,7 @@ it('搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡�
   })
   releasesPages = {
     '': { items: [row('r1', '第一页发布')], next: 'cur-2' },
-    'cur-2': { items: [row('r2', '第二页发布')] },
+    'cur-2': { items: [row('r2', '第二页发布')], next: '' },
   }
   mount(undefined, 'staging')
   expect(await screen.findByText('第一页发布')).toBeTruthy()

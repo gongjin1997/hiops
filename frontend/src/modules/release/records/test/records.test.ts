@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { ReleaseRecord } from '../../api'
+import type { ReleaseListItem } from '../../api'
 import type { Access } from '../../catalog/access'
 import { earliestSeq, latestSeq, merge, parseEventBatch, progress } from '../events'
 import { readPage } from '../read'
@@ -8,8 +8,9 @@ const item = {
   id: 'a',
   projectId: 'e',
   application: 'test',
+  nodeCount: 1,
   status: 'failed',
-} as ReleaseRecord
+} as ReleaseListItem
 const data = { items: [item], next: 'opaque%+==' }
 const list = {
   filters: { application: 'test', status: 'failed' },
@@ -27,15 +28,24 @@ const event = (seq: string) => ({
 })
 
 it('uses opaque next unchanged', () => expect(readPage(s, data, list)).toEqual(data))
-it.each([{ projectId: 'other' }, { application: 'other' }, { status: 'queued' }, { id: '' }])(
-  'ignoring a requested constraint fails closed %o',
-  (change) => {
-    expect(() => readPage(s, { items: [{ ...item, ...change }] }, list)).toThrow()
-  },
-)
+it.each([
+  { projectId: 'other' },
+  { application: 'other' },
+  { status: 'queued' },
+  { id: '' },
+  { nodeCount: -1 },
+  { nodeCount: 1.5 },
+])('ignoring a requested constraint fails closed %o', (change) => {
+  expect(() => readPage(s, { items: [{ ...item, ...change }], next: '' }, list)).toThrow()
+})
+it('accepts zero nodes and an empty cursor only in a valid page', () => {
+  const end = { items: [{ ...item, nodeCount: 0 }], next: '' }
+  expect(readPage(s, end, list)).toEqual(end)
+  expect(() => readPage(s, { ...data, next: undefined as unknown as string }, list)).toThrow()
+})
 it('rejects cycling pages and duplicate ids', () => {
   expect(() => readPage(s, { ...data, next: 'prev' }, list)).toThrow()
-  expect(() => readPage(s, { items: [item, item] }, list)).toThrow()
+  expect(() => readPage(s, { items: [item, item], next: '' }, list)).toThrow()
 })
 it('merges history and reconnect without losing 64-bit precision', () => {
   const seq = ['2', '11', '9007199254740992', '9007199254740993']

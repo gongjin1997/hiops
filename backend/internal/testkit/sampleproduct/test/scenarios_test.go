@@ -21,7 +21,6 @@ import (
 	"time"
 
 	"hiops/internal/delivery/version"
-	"hiops/internal/httpx"
 	"hiops/internal/observe"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -404,28 +403,5 @@ func TestCatalogFileArtifactReleasesToRealAgent(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
 		"name": "file-bin-cfg", "content": "MODE=file\n",
 	}, http.StatusCreated, &cfgResp)
-	rel := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
-		"name": "file-bin-1.0.0", "application": "file-bin",
-		"artifactId": artifact.ID, "configVersionId": cfgResp.VersionID, "nodeIds": []string{h.Agents[0].NodeID},
-	}, map[string]string{httpx.IdempotencyKeyHeader: "file-artifact-rel-1"})
-	relRaw, _ := io.ReadAll(rel.Body)
-	_ = rel.Body.Close()
-	if rel.StatusCode != http.StatusCreated && rel.StatusCode != http.StatusAccepted {
-		t.Fatalf("create release HTTP %d: %s", rel.StatusCode, relRaw)
-	}
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		var list []struct {
-			Status string `json:"status"`
-		}
-		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/releases", nil, http.StatusOK, &list)
-		if len(list) > 0 && list[0].Status == "succeeded" {
-			return
-		}
-		if len(list) > 0 && list[0].Status == "failed" {
-			t.Fatalf("release of file-stored artifact failed: %+v", list[0])
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for the agent to install the file-stored artifact")
+	h.ReleaseArtifact("file-bin-1.0.0", "file-bin", artifact.ID, cfgResp.VersionID, h.Agents[0].NodeID)
 }

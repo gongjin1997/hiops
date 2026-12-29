@@ -359,6 +359,31 @@ func (h *ClusterHarness) WaitJob(id string) execution.Run {
 	return execution.Run{}
 }
 
+// ReleaseArtifact 等待本次提交的发布完成，其他并发发布不会改变结果。
+func (h *ClusterHarness) ReleaseArtifact(name, app, artifact, config, node string) {
+	h.T.Helper()
+	path := "/api/v1/environments/" + h.EnvID + "/releases"
+	var created struct{ ID string }
+	h.API(http.MethodPost, path, map[string]any{
+		"name": name, "application": app, "artifactId": artifact, "configVersionId": config, "nodeIds": []string{node},
+	}, http.StatusCreated, &created)
+	if created.ID == "" {
+		h.T.Fatal("发布响应缺少编号")
+	}
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(150 * time.Millisecond) {
+		var detail struct{ Status string }
+		h.API(http.MethodGet, path+"/"+created.ID, nil, http.StatusOK, &detail)
+		switch detail.Status {
+		case "succeeded":
+			return
+		case "queued", "running":
+		default:
+			h.T.Fatalf("发布 %s 的状态为 %q", created.ID, detail.Status)
+		}
+	}
+	h.T.Fatalf("等待发布 %s 完成超时", created.ID)
+}
+
 // API sends an authenticated JSON request, asserts wantStatus, and decodes into out if non-nil.
 func (h *ClusterHarness) API(method, path string, body any, wantStatus int, out any) {
 	h.T.Helper()

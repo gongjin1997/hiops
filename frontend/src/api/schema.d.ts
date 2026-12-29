@@ -3133,6 +3133,20 @@ export interface ReleaseInput {
   packageFormat?: "executable" | "elasticsearch-tar" | "generic-tar";
 }
 
+export interface ReleaseListItem {
+  application: string;
+  artifactName: string;
+  artifactVersion: string;
+  configVersionId: string;
+  createdAt: string;
+  id: string;
+  name: string;
+  nodeCount: number;
+  operation: string;
+  projectId: string;
+  status: string;
+}
+
 export interface ReleaseNode {
   attempt: number;
   id: string;
@@ -3150,6 +3164,11 @@ export interface ReleaseNode {
 export interface ReleaseNodeCreateRequest {
   address: string;
   name: string;
+}
+
+export interface ReleasePage {
+  items: ReleaseListItem[];
+  next: string;
 }
 
 export interface ReleaseRecord {
@@ -4602,11 +4621,6 @@ export interface nodeInstallation {
   releaseId?: string;
   state: string;
   taskId?: string;
-}
-
-export interface releasePage {
-  items?: ReleaseRecord[];
-  next: string;
 }
 
 export interface APIPaths {

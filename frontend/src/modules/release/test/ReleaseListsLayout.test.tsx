@@ -93,6 +93,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
   const releaseRows = (url: URL) => {
     if (url.pathname.endsWith('/releases')) {
       return Response.json({
+        next: '',
         items: [
           {
             id: 'rel-1',
@@ -112,6 +113,24 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
     }
     return Response.json({ items: [] })
   }
+
+  it('首次读取失败只显示重试，未加载列表时不提示存在上次结果', async () => {
+    const requests: URL[] = []
+    mountRoute('/console/env/lab/release/releases', <ReleasesPage />, (url) => {
+      if (url.pathname.endsWith('/releases')) {
+        requests.push(url)
+        return Response.json(
+          { error: { code: 'INTERNAL_ERROR', message: '读取失败' } },
+          { status: 500 },
+        )
+      }
+      return Response.json({ items: [] })
+    })
+    expect(await screen.findByRole('button', { name: msg.common.retry })).toBeTruthy()
+    expect(screen.queryByText(msg.common.staleRows)).toBeNull()
+    expect(requests).toHaveLength(1)
+    expect([...requests[0]!.searchParams.keys()]).toEqual(['limit'])
+  })
 
   it('发布记录默认显示制品、隐藏类型/配置版本/节点数，应用收进更多筛选', async () => {
     const { container } = mountRoute(
@@ -208,7 +227,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
 
     // 1. 管理员角色（有 execute 权限）：表总宽 <= 1004（适配 1280 宽下 1026px 表体及纵向滚动条），各态操作可达
     const adminView = mountRoute('/console/env/lab/release/releases', <ReleasesPage />, (url) => {
-      if (url.pathname.endsWith('/releases')) return Response.json({ items: sampleItems })
+      if (url.pathname.endsWith('/releases')) return Response.json({ items: sampleItems, next: '' })
       return Response.json({ items: [] })
     })
     expect(await screen.findByText('账务结算主链路成功单')).toBeTruthy()
@@ -251,7 +270,8 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
       '/console/env/lab/release/releases',
       <ReleasesPage />,
       (url) => {
-        if (url.pathname.endsWith('/releases')) return Response.json({ items: sampleItems })
+        if (url.pathname.endsWith('/releases'))
+          return Response.json({ items: sampleItems, next: '' })
         return Response.json({ items: [] })
       },
       ['release.release:read'],

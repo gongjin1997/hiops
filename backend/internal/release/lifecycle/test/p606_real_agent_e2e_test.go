@@ -914,7 +914,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	var pagedIDs []string
 	beforeCursor := ""
 	for page := 0; page < 10; page++ {
-		q := "/api/v1/environments/main/releases?paged=1&limit=2&application=orders"
+		q := "/api/v1/environments/main/releases?limit=2&application=orders"
 		if beforeCursor != "" {
 			q += "&before=" + url.QueryEscape(beforeCursor)
 		}
@@ -922,16 +922,13 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		if pr.StatusCode != http.StatusOK {
 			t.Fatalf("paged list page %d failed: %d %s", page, pr.StatusCode, string(pb))
 		}
-		var pg struct {
-			Items []release.ReleaseRecord `json:"items"`
-			Next  string                  `json:"next"`
-		}
+		var pg release.ReleasePage
 		if err := json.Unmarshal(pb, &pg); err != nil {
 			t.Fatal(err)
 		}
 		for _, it := range pg.Items {
-			if it.Application != "orders" {
-				t.Fatalf("filter leak in paged release list: %+v", it)
+			if it.Application != "orders" || it.NodeCount < 1 {
+				t.Fatalf("unexpected release summary: %+v", it)
 			}
 			if slices.Contains(pagedIDs, it.ID) {
 				t.Fatalf("duplicate release %s in cursor pagination", it.ID)

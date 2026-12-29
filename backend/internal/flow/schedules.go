@@ -92,7 +92,7 @@ const scheduleJoin = ` FROM flow_schedules s JOIN flow_templates t ON (t.environ
 
 const occurrenceFields = `id,schedule_id,requested_by,trigger_kind,scheduled_at,skipped_through,state,COALESCE(workflow_run_id,''),reason,blocked_reason,created_at,updated_at`
 
-func scanScheduleFields(row release.ReleaseScanner, x *ScheduleRecord, extra ...any) error {
+func scanScheduleFields(row interface{ Scan(...any) error }, x *ScheduleRecord, extra ...any) error {
 	var bindings []byte
 	dest := []any{&x.ID, &x.ProjectID, &x.OwnerID, &x.Name, &x.TemplateID, &x.TemplateName, &x.Revision, &x.Kind, &x.Timezone,
 		&x.LocalStart, &x.MissedPolicy, &x.State, &x.NextRunAt, &bindings, &x.CreatedAt, &x.UpdatedAt}
@@ -102,7 +102,7 @@ func scanScheduleFields(row release.ReleaseScanner, x *ScheduleRecord, extra ...
 	return json.Unmarshal(bindings, &x.Bindings)
 }
 
-func scanScheduleRecord(row release.ReleaseScanner) (ScheduleRecord, error) {
+func scanScheduleRecord(row *sql.Row) (ScheduleRecord, error) {
 	var x ScheduleRecord
 	err := scanScheduleFields(row, &x, &x.executionSpec, &x.fingerprint)
 	return x, err
@@ -113,7 +113,7 @@ func occurrenceDest(x *ScheduleOccurrence) []any {
 		&x.Reason, &x.BlockedReason, &x.CreatedAt, &x.UpdatedAt}
 }
 
-func scanScheduleOccurrence(row release.ReleaseScanner) (ScheduleOccurrence, error) {
+func scanScheduleOccurrence(row *sql.Row) (ScheduleOccurrence, error) {
 	var x ScheduleOccurrence
 	err := row.Scan(occurrenceDest(&x)...)
 	return x, err

@@ -7,7 +7,13 @@ import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { useNavigate } from '@/lib/router'
 import { isTerminal } from '@/lib/status'
-import { releaseAction, releaseKeys, type ReleaseNodeTask, type ReleaseRecord } from '../api'
+import {
+  releaseAction,
+  releaseKeys,
+  type ReleaseNodeTask,
+  type ReleaseListItem,
+  type ReleaseRecord,
+} from '../api'
 import type { Access } from '../catalog/access'
 import L from '../catalog/messages.json'
 import { MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
@@ -121,7 +127,7 @@ export function useReleaseActions(access: Access) {
     const rel = await readDetail(access, id, signal)
     const retry = action === 'retry'
     if (!isTerminal('release', rel.status)) throw new Error(L.invalid)
-    const nodes = (rel.nodes ?? [])
+    const nodes = rel.nodes
       .filter((n) =>
         retry ? n.status === 'failed' || n.status === 'cancelled' : n.status === 'succeeded',
       )
@@ -187,7 +193,7 @@ export function useReleaseActions(access: Access) {
     derive: (id: string, action: Derive) => {
       if (!busy) prepare.mutate({ id, action })
     },
-    cancel: (rel: ReleaseRecord) => {
+    cancel: (rel: Pick<ReleaseListItem, 'id' | 'name'>) => {
       if (busy) return
       void confirm({
         title: R.cancelTitle(rel.name),

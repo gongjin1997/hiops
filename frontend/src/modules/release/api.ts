@@ -23,6 +23,8 @@ import { envApi } from '@/lib/env'
 export type { ReleaseEvent, ReleaseRecord }
 export type {
   ReleaseInput,
+  ReleasePage,
+  ReleaseListItem,
   FlowStepSpec as FlowNode,
   WorkflowRevision as FlowTemplateRow,
   WorkflowRunItem as FlowRunRow,

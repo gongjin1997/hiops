@@ -4,25 +4,24 @@ import { envApi } from '@/lib/env'
 import { REFRESH } from '@/lib/query'
 import type { ListState } from '@/lib/list'
 import { api, enc } from '@/lib/request/client'
-import { releaseKeys, type ReleaseRecord } from '../api'
+import { releaseKeys, type ReleaseRecord, type ReleasePage } from '../api'
 import type { Access } from '../catalog/access'
 import { belongs, check, fresh, unique, valid } from '../catalog/data'
 import { validTasks } from '../nodeSelection/tasks'
 import T from '../nodeSelection/text.json'
 import L from '../catalog/messages.json'
 
-type Page = { items: ReleaseRecord[]; next?: string; projectId?: string }
 type Filters = Pick<ListState, 'filters' | 'before' | 'q'>
-export function readPage(s: Access, value: Page, { filters, before }: Filters) {
+export function readPage(s: Access, value: ReleasePage, { filters, before }: Filters) {
   if (
-    !belongs(value, s.env) ||
-    !Array.isArray(value.items) ||
-    (value.next !== undefined &&
-      (typeof value.next !== 'string' || (value.next && value.next === before))) ||
+    !Array.isArray(value?.items) ||
+    typeof value.next !== 'string' ||
+    (value.next && value.next === before) ||
     value.items.some(
       (r) =>
-        !belongs(r, s.env) ||
-        r.projectId !== s.env ||
+        r?.projectId !== s.env ||
+        !Number.isSafeInteger(r.nodeCount) ||
+        r.nodeCount < 0 ||
         (filters.application && filters.application !== r.application) ||
         (filters.status && filters.status !== r.status),
     )
@@ -31,13 +30,13 @@ export function readPage(s: Access, value: Page, { filters, before }: Filters) {
   return { items: unique(value.items, (r) => r.id), next: value.next }
 }
 export function useRecords(s: Access, { filters, q, before }: Filters) {
-  const params = { paged: 1, limit: 20, ...filters, q, before }
+  const params = { limit: 20, ...filters, q, before }
   return useQuery({
     ...fresh,
     queryKey: [...releaseKeys.releases(s.env), s.key, params],
     queryFn: async ({ signal }) => {
       check(s, signal)
-      const result = await api.get<Page>(envApi(s.env, '/releases'), {
+      const result = await api.get<ReleasePage>(envApi(s.env, '/releases'), {
         query: params,
         signal,
         expectedStatus: 200,
@@ -58,7 +57,7 @@ export async function readDetail(s: Access, id: string, signal: AbortSignal) {
   check(s, signal)
   if (!belongs(result, s.env) || result.id !== id || result.projectId !== s.env)
     throw new Error(L.invalid)
-  if (!validTasks(result.nodes ?? [], id, s.env)) throw new Error(T.invalid)
+  if (!validTasks(result.nodes, id, s.env)) throw new Error(T.invalid)
   return result
 }
 

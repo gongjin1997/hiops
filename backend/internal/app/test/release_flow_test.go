@@ -742,15 +742,23 @@ func TestReleaseListFiltersPostgres(t *testing.T) {
 	c := loginProjectionUser(t, h, "admin")
 	_, err := s.DB.Exec(`INSERT INTO env_apps(environment_id,slug,name) VALUES('main','demo','demo'),('main','peer','peer') ON CONFLICT DO NOTHING;
  INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_content,config_sha256,status,requested_by,created_at)
- SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,'item','catalog','1','sample',repeat('a',64),13,'config','',repeat('b',64),CASE WHEN i IN (3,5) THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i`)
+ SELECT 'r-'||i,'main','样例'||i,CASE WHEN i=2 THEN 'peer' ELSE 'demo' END,'item','catalog','1','sample',repeat('a',64),13,'config','',repeat('b',64),CASE WHEN i IN (3,5) THEN 'succeeded' ELSE 'failed' END,'initial-admin',now() FROM generate_series(1,5)i;
+ INSERT INTO node_agents(id,environment_id,name,address,token_hash)
+ SELECT 'list-n'||i,'main','host-'||i,'fixture',lpad(i::text,64,'0') FROM generate_series(1,2)i;
+ INSERT INTO release_tasks(id,release_id,node_id,node_name,status,message)
+ SELECT 'list-t'||i,'r-4','list-n'||i,'host-'||i,'failed','节点详情只在单条发布中读取' FROM generate_series(1,2)i`)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const base = "/api/v1/environments/main/releases"
-	const filter = "?paged=1&application=demo&status=failed&limit=1&q="
+	const filter = "?application=demo&status=failed&limit=1&q="
 	type page struct {
-		Items []struct{ ID string }
-		Next  string
+		Items []struct {
+			ID                                                string
+			NodeCount                                         int
+			Nodes, Events, ArtifactID, MaxConcurrentDownloads json.RawMessage
+		}
+		Next string
 	}
 	get := func(suffix string) page {
 		t.Helper()
@@ -767,15 +775,22 @@ func TestReleaseListFiltersPostgres(t *testing.T) {
 	if len(last.Items) != 1 || last.Items[0].ID != "r-1" || last.Next != "" {
 		t.Fatal("tail")
 	}
-	if len(get("?paged=1&application=peer").Items) != 1 || len(get("?paged=1&application=missing").Items) != 0 {
+	if len(get("?application=peer").Items) != 1 || len(get("?application=missing").Items) != 0 {
 		t.Fatal("exact filters")
 	}
-	var old []json.RawMessage
-	identityRequest(t, h, "GET", base, nil, c, 200, &old)
-	if len(old) != 5 {
-		t.Fatal("unfiltered array")
+	row := p.Items[0]
+	if row.NodeCount != 2 || last.Items[0].NodeCount != 0 || row.Nodes != nil || row.Events != nil || row.ArtifactID != nil || row.MaxConcurrentDownloads != nil {
+		t.Fatalf("want only per-release summary, got %+v", row)
 	}
-	for _, bad := range []string{"?application=a&application=b", "?application=bad%2Fvalue"} {
+	if full := get(""); len(full.Items) != 5 || full.Next != "" {
+		t.Fatalf("unfiltered page: %+v", full)
+	}
+	var detail releaseRecord
+	identityRequest(t, h, "GET", base+"/r-4", nil, c, 200, &detail)
+	if detail.NodeCount != 2 || len(detail.Nodes) != 2 || detail.Nodes[0].ID != "list-t1" || detail.Nodes[1].ID != "list-t2" || detail.Events == nil || detail.ArtifactID != "item" {
+		t.Fatalf("release detail: %+v", detail)
+	}
+	for _, bad := range []string{"?application=a&application=b", "?application=bad%2Fvalue", "?status=failed&status=queued", "?q=x&q=y", "?before=&before=x", "?limit=1&limit=2", "?before=bad", "?limit=201"} {
 		identityRequest(t, h, "GET", base+bad, nil, c, 400, nil)
 	}
 }

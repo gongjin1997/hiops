@@ -176,6 +176,12 @@ func (s *Service) ReleaseFeedForTest(ctx context.Context, project, release, sess
 	}, after)
 }
 
+const releaseEventColumns = `seq,COALESCE(task_id,''),COALESCE(node_id,''),kind,status,progress,message,created_at`
+
+func scanReleaseEvent(row *sql.Rows, e *ReleaseEvent) error {
+	return row.Scan(&e.Seq, &e.TaskID, &e.NodeID, &e.Kind, &e.Status, &e.Progress, &e.Message, &e.CreatedAt)
+}
+
 func (s *Service) releaseFeed(ctx context.Context, project, release string, cred releaseEventCredential, after int64) ([]ReleaseEvent, int64, error) {
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
@@ -202,22 +208,7 @@ func (s *Service) releaseFeed(ctx context.Context, project, release string, cred
 			return nil, latest, httpx.ReleaseConflict("事件游标不属于此发布")
 		}
 	}
-	rows, e := tx.QueryContext(ctx, "SELECT seq,COALESCE(task_id,''),COALESCE(node_id,''),kind,status,progress,message,created_at FROM release_events WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100", release, after)
-	if e != nil {
-		return nil, 0, e
-	}
-	out := []ReleaseEvent{}
-	for rows.Next() {
-		var v ReleaseEvent
-		if e = rows.Scan(&v.Seq, &v.TaskID, &v.NodeID, &v.Kind, &v.Status, &v.Progress, &v.Message, &v.CreatedAt); e != nil {
-			break
-		}
-		out = append(out, v)
-	}
-	if e == nil {
-		e = rows.Err()
-	}
-	rows.Close()
+	out, e := store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+` FROM release_events WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100`, release, after)
 	if e == nil {
 		e = tx.Commit()
 	}

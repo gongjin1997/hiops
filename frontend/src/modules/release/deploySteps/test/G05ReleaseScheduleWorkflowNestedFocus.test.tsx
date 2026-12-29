@@ -140,7 +140,7 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
           latestRuns: [],
         })
       if (url.pathname.endsWith('/schedules')) return Response.json({ items: [], total: 0 })
-      if (url.pathname.endsWith('/releases')) return Response.json({ items: [], hasMore: false })
+      if (url.pathname.endsWith('/releases')) return Response.json({ items: [], next: '' })
       if (url.pathname.endsWith('/applications'))
         return Response.json({ items: [{ id: 'app-demo', name: '示例应用' }], nextCursor: '' })
       if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })

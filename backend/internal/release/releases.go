@@ -70,26 +70,30 @@ type ReleaseInput struct {
 	ConfirmEnvironment     string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"向生产环境发起发布时须填写当前环境名称进行二次确认"`
 }
 
+type ReleaseListItem struct {
+	ID              string    `json:"id"`
+	ProjectID       string    `json:"projectId"`
+	Name            string    `json:"name"`
+	Application     string    `json:"application"`
+	ArtifactName    string    `json:"artifactName"`
+	ArtifactVersion string    `json:"artifactVersion"`
+	ConfigVersionID string    `json:"configVersionId"`
+	Status          string    `json:"status"`
+	Operation       string    `json:"operation"`
+	NodeCount       int       `json:"nodeCount"`
+	CreatedAt       time.Time `json:"createdAt"`
+}
+
 type ReleaseRecord struct {
+	ReleaseListItem
 	PackageFormat          string         `json:"packageFormat,omitempty"`
-	ID                     string         `json:"id"`
-	ProjectID              string         `json:"projectId"`
-	Name                   string         `json:"name"`
-	Application            string         `json:"application"`
 	ArtifactID             string         `json:"artifactId"`
-	ArtifactName           string         `json:"artifactName"`
-	ArtifactVersion        string         `json:"artifactVersion"`
-	ConfigVersionID        string         `json:"configVersionId"`
-	Status                 string         `json:"status"`
-	Operation              string         `json:"operation"`
 	SourceReleaseID        string         `json:"sourceReleaseId,omitempty"`
 	CancelRequested        bool           `json:"cancelRequested"`
 	MaxConcurrentDownloads int            `json:"maxConcurrentDownloads,omitempty"`
 	MaxConcurrentInstalls  int            `json:"maxConcurrentInstalls,omitempty"`
-	NodeCount              int            `json:"nodeCount"`
-	Nodes                  []ReleaseNode  `json:"nodes" present:"true"` // readRelease always fills them
+	Nodes                  []ReleaseNode  `json:"nodes" present:"true"`
 	Events                 []ReleaseEvent `json:"events" present:"true"`
-	CreatedAt              time.Time      `json:"createdAt"`
 	UpdatedAt              time.Time      `json:"updatedAt"`
 }
 
@@ -142,7 +146,7 @@ type ReleaseTarget struct {
 func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{environment}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
 	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "查询软件发布列表"}, s.listReleases)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleasePage{}, Method: "GET", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "查询软件发布列表"}, s.listReleases)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{environment}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "获取软件发布详情"}, s.getRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/cancel", DuringMaintenance: []string{"*"}, Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "取消软件发布"}, s.cancelRelease)
@@ -155,119 +159,62 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.HandleAgentRoute(mux, "POST", agentproto.TaskPattern+agentproto.TaskReport, s.reportReleaseTask)
 }
 
-const releaseColumns = `id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
-config_version_id,status,operation,COALESCE(source_release_id,''),cancel_requested,created_at,updated_at,package_format,max_concurrent_downloads,max_concurrent_installs`
-
-type ReleaseScanner interface{ Scan(...any) error }
-
-func readRelease(row ReleaseScanner) (ReleaseRecord, error) {
+func readRelease(ctx context.Context, tx *sql.Tx, project, id string) (ReleaseRecord, error) {
 	var x ReleaseRecord
-	x.Nodes, x.Events = []ReleaseNode{}, []ReleaseEvent{}
-	err := row.Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.ArtifactID, &x.ArtifactName,
+	err := tx.QueryRowContext(ctx, `SELECT id,environment_id,name,application,artifact_id,artifact_name,artifact_version,
+config_version_id,status,operation,COALESCE(source_release_id,''),cancel_requested,created_at,updated_at,package_format,max_concurrent_downloads,max_concurrent_installs
+ FROM release_records WHERE environment_id=$1 AND id=$2`, project, id).Scan(&x.ID, &x.ProjectID, &x.Name, &x.Application, &x.ArtifactID, &x.ArtifactName,
 		&x.ArtifactVersion, &x.ConfigVersionID, &x.Status, &x.Operation, &x.SourceReleaseID, &x.CancelRequested, &x.CreatedAt, &x.UpdatedAt, &x.PackageFormat, &x.MaxConcurrentDownloads, &x.MaxConcurrentInstalls)
 	return x, err
 }
 
-func loadReleaseNodes(ctx context.Context, tx *sql.Tx, releases []ReleaseRecord) error {
-	byID := make(map[string]*ReleaseRecord, len(releases))
-	for i := range releases {
-		byID[releases[i].ID] = &releases[i]
-	}
-	if len(releases) == 0 {
-		return nil
-	}
-	rows, err := tx.QueryContext(ctx, `SELECT t.release_id,t.id,t.node_id,t.node_name,t.status,t.attempt,t.progress,t.message,t.result_uncertain,t.updated_at
-FROM release_tasks t JOIN release_records r ON r.id=t.release_id
-WHERE r.environment_id=$1 AND t.release_id=ANY($2) ORDER BY t.queue_seq`, releases[0].ProjectID, pq.Array(releaseIDs(releases)))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	seen := make(map[string]bool)
+func loadReleaseNodes(ctx context.Context, tx *sql.Tx, r *ReleaseRecord) error {
 	var ids []string
-	for rows.Next() {
-		var id string
-		var n ReleaseNode
-		if err := rows.Scan(&id, &n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt); err != nil {
+	nodes, err := store.Rows(ctx, tx, func(row *sql.Rows, n *ReleaseNode) error {
+		if err := row.Scan(&n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt); err != nil {
 			return err
 		}
-		if r := byID[id]; r != nil {
-			r.Nodes = append(r.Nodes, n)
-			r.NodeCount++
-			if !seen[n.NodeID] {
-				ids = append(ids, n.NodeID)
-				seen[n.NodeID] = true
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	// Load current eligibility once per page. Historical task status, node names
-	// and the maintenance events recorded at enqueue time stay unchanged.
-	states, err := releaseNodeStates(ctx, tx, releases[0].ProjectID, ids)
+		ids = append(ids, n.NodeID)
+		return nil
+	}, `SELECT id,node_id,node_name,status,attempt,progress,message,result_uncertain,updated_at
+ FROM release_tasks WHERE release_id=$1 ORDER BY queue_seq`, r.ID)
 	if err != nil {
 		return err
 	}
-	for _, r := range releases {
-		for j := range r.Nodes {
-			node := &r.Nodes[j]
-			st, ok := states[node.NodeID]
-			node.Maintenance = st.maintenance
-			if !ok {
-				node.ReleaseBlockedReason = "节点不存在"
-			} else {
-				node.ReleaseBlockedReason = st.unavailable()
-			}
+	// 每条发布在同一节点只有一个任务。重试和回滚用当前可用性，保留历史任务的名称和结果。
+	states, err := releaseNodeStates(ctx, tx, r.ProjectID, ids)
+	if err != nil {
+		return err
+	}
+	for i := range nodes {
+		n := &nodes[i]
+		if st, ok := states[n.NodeID]; ok {
+			n.Maintenance = st.maintenance
+			n.ReleaseBlockedReason = st.unavailable()
+		} else {
+			n.ReleaseBlockedReason = "节点不存在"
 		}
 	}
+	r.Nodes, r.NodeCount = nodes, len(nodes)
 	return nil
 }
 
-func releaseIDs(releases []ReleaseRecord) []string {
-	ids := make([]string, len(releases))
-	for i := range releases {
-		ids[i] = releases[i].ID
-	}
-	return ids
-}
-
-func loadReleaseEvents(ctx context.Context, tx *sql.Tx, release *ReleaseRecord) error {
-	rows, err := tx.QueryContext(ctx, `SELECT seq,COALESCE(task_id,''),COALESCE(node_id,''),kind,status,progress,message,created_at
-FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, release.ID)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var e ReleaseEvent
-		if err := rows.Scan(&e.Seq, &e.TaskID, &e.NodeID, &e.Kind, &e.Status, &e.Progress, &e.Message, &e.CreatedAt); err != nil {
+func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
+	var r ReleaseRecord
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var err error
+		r, err = readRelease(ctx, tx, project, id)
+		if err != nil {
 			return err
 		}
-		release.Events = append(release.Events, e)
-	}
-	return rows.Err()
-}
-
-func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
-	if err != nil {
-		return ReleaseRecord{}, err
-	}
-	defer tx.Rollback()
-	release, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE environment_id=$1 AND id=$2`, project, id))
-	if err != nil {
-		return release, err
-	}
-	releases := []ReleaseRecord{release}
-	if err := loadReleaseNodes(ctx, tx, releases); err != nil {
-		return release, err
-	}
-	release = releases[0]
-	if err := loadReleaseEvents(ctx, tx, &release); err != nil {
-		return release, err
-	}
-	return release, tx.Commit()
+		if err = loadReleaseNodes(ctx, tx, &r); err != nil {
+			return err
+		}
+		r.Events, err = store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+`
+ FROM (SELECT * FROM release_events WHERE release_id=$1 ORDER BY seq DESC LIMIT 500) e ORDER BY seq`, r.ID)
+		return err
+	})
+	return r, err
 }
 
 func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
@@ -275,6 +222,12 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
+	for _, key := range []string{"application", "status", "q", "before", "limit"} {
+		if len(q[key]) > 1 {
+			httpx.Fail(w, http.StatusBadRequest, "发布列表查询参数不能重复")
+			return
+		}
+	}
 	limit, ok := httpx.ReadLimit(w, r, 200, 200)
 	if !ok {
 		return
@@ -289,7 +242,7 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	application := q.Get("application")
-	if len(q["application"]) > 1 || application != "" && !ApplicationSlug.MatchString(application) {
+	if application != "" && !ApplicationSlug.MatchString(application) {
 		httpx.Fail(w, 400, "发布应用筛选无效")
 		return
 	}
@@ -305,27 +258,14 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, 400, "搜索文本过长")
 		return
 	}
-	ctx := r.Context()
-	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	page, err := loadReleasePage(r.Context(), s.DB, r.PathValue("environment"), limit, before, status, term, application)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	defer tx.Rollback()
-	page, err := loadReleasePage(ctx, tx, r.PathValue("environment"), limit, before, status, term, application)
-	if err == nil {
-		err = tx.Commit()
-	}
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	if q.Has("paged") {
-		httpx.WriteJSON(w, 200, page)
-	} else {
-		httpx.WriteJSON(w, 200, page.Items)
-	}
+	httpx.WriteJSON(w, http.StatusOK, page)
 }
+
 func (s *Service) getRelease(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return

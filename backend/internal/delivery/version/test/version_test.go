@@ -10,7 +10,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
@@ -229,37 +228,7 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 		"content": "WORKER_THREADS=4\n",
 	}, http.StatusCreated, &cfgResp)
 
-	// Trigger real release using the kitted local-file artifact!
-	resp := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/releases", map[string]any{
-		"name":            "release-kitted-report-worker",
-		"application":     "report-worker",
-		"artifactId":      reportArtID,
-		"configVersionId": cfgResp.VersionID,
-		"nodeIds":         []string{h.Agents[0].NodeID},
-	}, map[string]string{httpx.IdempotencyKeyHeader: "rel-kitted-rw-1"})
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusAccepted {
-		t.Fatalf("release kitted artifact failed: HTTP %d", resp.StatusCode)
-	}
-	// Poll release status until real hiops-agent streams & installs the kitted local artifact!
-	deadline := time.Now().Add(30 * time.Second)
-	for time.Now().Before(deadline) {
-		var list []struct {
-			ID     string `json:"id"`
-			Status string `json:"status"`
-		}
-		h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/releases", nil, http.StatusOK, &list)
-		if len(list) > 0 {
-			if list[0].Status == "succeeded" {
-				return
-			}
-			if list[0].Status == "failed" {
-				t.Fatalf("release of kitted artifact failed: %+v", list[0])
-			}
-		}
-		time.Sleep(150 * time.Millisecond)
-	}
-	t.Fatal("timed out waiting for real hiops-agent to stream and install kitted product version artifact")
+	h.ReleaseArtifact("release-kitted-report-worker", "report-worker", reportArtID, cfgResp.VersionID, h.Agents[0].NodeID)
 }
 
 func TestD4ManifestRejectsLaterTierDependencyAndCycle(t *testing.T) {

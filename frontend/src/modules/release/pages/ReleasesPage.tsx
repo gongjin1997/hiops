@@ -20,7 +20,7 @@ import { useListState, type ListStateApi } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
-import { releaseKeys, type ReleaseInput, type ReleaseRecord } from '../api'
+import { releaseKeys, type ReleaseInput, type ReleaseListItem, type ReleaseRecord } from '../api'
 
 import { useAccess, type Access } from '../catalog/access'
 import { Upload } from '../catalog/Upload'
@@ -223,7 +223,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   const pickedNodes = Form.useWatch('nodeIds', form)
   const maintaining = maintenanceNames(nodes.data, pickedNodes)
 
-  const rows = query.error ? [] : (query.data?.items ?? [])
+  const rows = query.error ? undefined : query.data?.items
 
   const handleSubmit = (values: ReleaseFormValues) => {
     if (submitRelease.isPending) return
@@ -257,7 +257,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
   }
 
   // 默认列在 1280 宽表体（1026px）下不横溢（DESIGN.md「表格」）：名称就是详情链接，行内不放“详情”；每个状态只有一个操作，操作列 88；没有执行和回滚权限时整列不显示
-  const cols: Column<ReleaseRecord>[] = [
+  const cols: Column<ReleaseListItem>[] = [
     {
       key: 'name',
       title: R.cols.name,
@@ -353,7 +353,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
 
   return (
     <>
-      <DataTable<ReleaseRecord>
+      <DataTable<ReleaseListItem>
         id="release.releases"
         variant="bare"
         toolbar={{
@@ -405,7 +405,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         notice={
           <>
             {canExec && !s.create && <Notice>{L.access}</Notice>}
-            {list.before && (query.isError || (!query.isFetching && !rows.length)) && (
+            {list.before && (query.isError || (!query.isFetching && !rows?.length)) && (
               <Button
                 variant="outline"
                 onClick={() => {

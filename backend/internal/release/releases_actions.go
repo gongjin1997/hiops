@@ -221,7 +221,7 @@ func (s *Service) deriveReleaseTx(ctx context.Context, tx *sql.Tx, project, sour
 	if existing, err := findReleaseRequest(ctx, tx, project, actor, key, fingerprint); err != nil || existing != "" {
 		return existing, false, err
 	}
-	parent, err := readRelease(tx.QueryRowContext(ctx, `SELECT `+releaseColumns+` FROM release_records WHERE environment_id=$1 AND id=$2`, project, source))
+	parent, err := readRelease(ctx, tx, project, source)
 	if err != nil {
 		return "", false, err
 	}
