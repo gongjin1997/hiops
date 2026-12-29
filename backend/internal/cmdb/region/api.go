@@ -62,7 +62,8 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodGet, base, perm.PermCMDBAssetRead, "查询区域规则", a.list, nil, RegionRuleList{})
 	a.Handle(m, http.MethodPost, base, perm.PermCMDBRegionWrite, "新建区域规则", a.create, RegionRuleInput{}, RegionRule{})
 	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermCMDBRegionWrite, "修改区域规则", a.update, RegionRuleInput{}, RegionRule{})
-	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermCMDBRegionWrite, "删除区域规则（已经归好的主机不变）", a.remove, nil, nil)
+	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermCMDBRegionWrite, "删除区域规则（已经归好的主机不变）",
+		a.DeleteNamed(missing, "cmdb.region_rule.delete", `DELETE FROM cmdb_region_rules WHERE id=$1 RETURNING name`, nil), nil, nil)
 	a.Handle(m, http.MethodPost, base+"/reclassify/preview", perm.PermCMDBRegionWrite, "预览按规则重新归类全部主机", a.preview, nil, ReclassifyReport{})
 	a.Handle(m, http.MethodPost, base+"/reclassify/apply", perm.PermCMDBRegionWrite, "按规则重新归类全部主机，人工定过的归属不变", a.apply, ReclassifyRequest{}, ReclassifyReport{})
 }
@@ -142,23 +143,6 @@ func (in *RegionRuleInput) checkTargets(ctx context.Context, tx *sql.Tx) error {
 		return httpx.OneField("topologyNodeId", "业务节点不存在，请刷新后重新选择")
 	}
 	return err
-}
-
-func (a API) remove(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	id, ctx := r.PathValue("id"), r.Context()
-	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
-		var name string
-		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_region_rules WHERE id=$1 RETURNING name`, id).Scan(&name); err != nil {
-			return err
-		}
-		return scope.Audit(ctx, tx, "cmdb.region_rule.delete", id, map[string]any{"name": name})
-	}) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
-	}
 }
 
 func (a API) preview(w http.ResponseWriter, r *http.Request) { a.reclassify(w, r, false) }

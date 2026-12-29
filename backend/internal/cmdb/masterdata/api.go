@@ -56,7 +56,8 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodGet, base, perm.PermConfigItemRead, "查询基础数据（企业、区域、安全域）", a.list, nil, MasterDataList{})
 	a.Handle(m, http.MethodPost, base, perm.PermConfigMasterdataWrite, "新建基础数据", a.create, MasterDataCreateRequest{}, MasterDataItem{})
 	a.Handle(m, http.MethodPut, base+"/{id}", perm.PermConfigMasterdataWrite, "修改基础数据", a.update, MasterDataInput{}, MasterDataItem{})
-	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermConfigMasterdataWrite, "删除基础数据", a.remove, nil, nil)
+	a.Handle(m, http.MethodDelete, base+"/{id}", perm.PermConfigMasterdataWrite, "删除基础数据",
+		a.DeleteNamed(missing, "cmdb.master_data.delete", `DELETE FROM config_master_data WHERE id=$1 RETURNING name`, checkDelete), nil, nil)
 }
 
 // used 数出每个节点被多少台主机、多少条区域规则和多少个动态分组用着。
@@ -193,35 +194,24 @@ func saved(ctx context.Context, tx *sql.Tx, scope envapi.Scope, item *MasterData
 	return scope.Audit(ctx, tx, action, item.ID, map[string]any{"name": item.Name, "level": item.Level})
 }
 
-func (a API) remove(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
+func checkDelete(ctx context.Context, tx *sql.Tx, _, id string, detail map[string]any) error {
+	var item MasterDataItem
+	// 先锁住再数：主机和规则引用它要等这把锁，数完以后不会再有新的引用。
+	var lockedID string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM config_master_data WHERE id=$1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
+		return err
 	}
-	ctx := r.Context()
-	item := MasterDataItem{ID: r.PathValue("id")}
-	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
-		// 先锁住再数：主机和规则引用它要等这把锁，数完以后不会再有新的引用。
-		var id string
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM config_master_data WHERE id=$1 FOR UPDATE`, item.ID).Scan(&id); err != nil {
-			return err
-		}
-		if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, item.ID)); err != nil {
-			return err
-		}
-		var children int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_master_data WHERE parent_id=$1`, item.ID).Scan(&children); err != nil {
-			return err
-		}
-		if err := envapi.InUse("master_data", item.Name, envapi.Use{N: children, Text: "%d 个下级"}, envapi.Use{N: item.HostCount, Text: "%d 台主机"},
-			envapi.Use{N: item.RuleCount, Text: "%d 条区域规则"}, envapi.Use{N: item.GroupCount, Text: "%d 个动态分组"}); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM config_master_data WHERE id=$1`, item.ID); err != nil {
-			return err
-		}
-		return scope.Audit(ctx, tx, "cmdb.master_data.delete", item.ID, map[string]any{"name": item.Name, "level": item.Level})
-	}) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": item.ID})
+	if err := item.scan(tx.QueryRowContext(ctx, used+` WHERE m.id=$1`, id)); err != nil {
+		return err
 	}
+	var children int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM config_master_data WHERE parent_id=$1`, id).Scan(&children); err != nil {
+		return err
+	}
+	if err := envapi.InUse("master_data", item.Name, envapi.Use{N: children, Text: "%d 个下级"}, envapi.Use{N: item.HostCount, Text: "%d 台主机"},
+		envapi.Use{N: item.RuleCount, Text: "%d 条区域规则"}, envapi.Use{N: item.GroupCount, Text: "%d 个动态分组"}); err != nil {
+		return err
+	}
+	detail["level"] = item.Level
+	return nil
 }

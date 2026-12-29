@@ -375,29 +375,17 @@ func (a API) saveGroup(w http.ResponseWriter, r *http.Request, status int, id, s
 	}
 }
 
-func (a API) removeGroup(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
+func checkGroupDelete(ctx context.Context, tx *sql.Tx, env, id string, _ map[string]any) error {
+	var lockedID, service string
+	if err := tx.QueryRowContext(ctx, `SELECT id FROM cmdb_dynamic_groups WHERE id=$1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
+		return err
 	}
-	id, ctx := r.PathValue("id"), r.Context()
-	if scope.Write(w, r, groupMissing, func(tx *sql.Tx) error {
-		var name, service string
-		if err := tx.QueryRowContext(ctx, `SELECT name FROM cmdb_dynamic_groups WHERE id=$1 FOR UPDATE`, id).Scan(&name); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `SELECT coalesce(min(service_name),'') FROM delivery_site_service_bindings WHERE environment_id=$1 AND dynamic_group_id=$2`,
-			scope.Env, id).Scan(&service); err != nil {
-			return err
-		}
-		if service != "" {
-			return envapi.Blocked{Gate: "dynamic_group", Code: "in_use", Message: "部署规划里的服务“" + service + "”正在用这个动态分组，请先在部署参数里换掉再删除"}
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_dynamic_groups WHERE id=$1`, id); err != nil {
-			return err
-		}
-		return scope.Audit(ctx, tx, "cmdb.dynamic_group.delete", id, map[string]any{"name": name})
-	}) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(min(service_name),'') FROM delivery_site_service_bindings WHERE environment_id=$1 AND dynamic_group_id=$2`,
+		env, id).Scan(&service); err != nil {
+		return err
 	}
+	if service != "" {
+		return envapi.Blocked{Gate: "dynamic_group", Code: "in_use", Message: "部署规划里的服务“" + service + "”正在用这个动态分组，请先在部署参数里换掉再删除"}
+	}
+	return nil
 }

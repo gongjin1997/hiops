@@ -121,6 +121,7 @@ func TestDynamicGroupsPostgres(t *testing.T) {
 	if _, err := s.DB.Exec(`DELETE FROM delivery_site_service_bindings`); err != nil {
 		t.Fatal(err)
 	}
+	assettest.RefuseSkippedDelete(t, s.ClusterHarness, base+"/"+group.ID, "cmdb_dynamic_groups", "cmdb.dynamic_group.delete")
 	s.API(http.MethodDelete, base+"/"+group.ID, nil, http.StatusOK, nil)
 	s.API(http.MethodGet, base+"/"+group.ID+"/members", nil, http.StatusNotFound, nil)
 	s.API(http.MethodPut, base+"/"+group.ID, map[string]any{"name": "x", "conditions": []map[string]string{}}, http.StatusNotFound, nil)

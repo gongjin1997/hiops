@@ -70,6 +70,7 @@ func TestTopologyPostgres(t *testing.T) {
 	h.API(http.MethodPost, env+"/region-rules", map[string]any{"name": "r", "priority": 1, "enabled": true, "hostnamePatterns": []string{"t-*"}, "topologyNodeId": order.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, env+"/cmdb/dynamic-groups", map[string]any{"name": "g", "conditions": []map[string]string{{"field": "topologyNode", "op": "equals", "value": order.ID}}}, http.StatusCreated, nil)
 	assettest.Refuse(t, h, http.MethodDelete, base+"/"+order.ID, nil, http.StatusConflict, "“订单”还有1 个下级、1 台主机、1 条区域规则、1 个动态分组，不能删除")
+	assettest.RefuseSkippedDelete(t, h, base+"/"+gateway.ID, "cmdb_topology_nodes", "cmdb.topology_node.delete")
 	h.API(http.MethodDelete, base+"/"+gateway.ID, nil, http.StatusOK, nil)
 	h.API(http.MethodDelete, base+"/"+gateway.ID, nil, http.StatusNotFound, nil)
 	if n := assettest.Audits(t, h, "cmdb.topology_node.%"); n != 7 {

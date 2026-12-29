@@ -106,6 +106,7 @@ func TestMasterDataTreePostgres(t *testing.T) {
 			}
 		}
 	}
+	assettest.RefuseSkippedDelete(t, h, base+"/"+westCore.ID, "config_master_data", "cmdb.master_data.delete")
 	status(http.MethodDelete, base+"/"+westCore.ID, nil, http.StatusOK)
 	status(http.MethodDelete, base+"/"+west.ID, nil, http.StatusOK)
 	status(http.MethodDelete, base+"/"+west.ID, nil, http.StatusNotFound)

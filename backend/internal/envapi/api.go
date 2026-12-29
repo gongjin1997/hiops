@@ -123,6 +123,39 @@ func (s Scope) commit(ctx context.Context, change func(*sql.Tx) error) error {
 	return tx.Commit()
 }
 
+// DeleteCheck 先锁定记录，再检查引用。需要保留的额外审计字段写入 detail。
+type DeleteCheck func(ctx context.Context, tx *sql.Tx, env, id string, detail map[string]any) error
+
+// DeleteNamed 处理按编号删除的环境资源。query 用 $1 指定编号，用 RETURNING name 确认实际删除的记录。
+func (a API) DeleteNamed(missing, action, query string, check DeleteCheck) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		scope, ok := a.Edit(w, r)
+		if !ok {
+			return
+		}
+		ctx, id := r.Context(), r.PathValue("id")
+		if scope.Write(w, r, missing, func(tx *sql.Tx) error {
+			detail := map[string]any{}
+			if check != nil {
+				if err := check(ctx, tx, scope.Env, id, detail); err != nil {
+					return err
+				}
+			}
+			var name string
+			if err := tx.QueryRowContext(ctx, query, id).Scan(&name); err != nil {
+				if check != nil && errors.Is(err, sql.ErrNoRows) {
+					return errors.New("已锁定的记录未能删除")
+				}
+				return err
+			}
+			detail["name"] = name
+			return scope.Audit(ctx, tx, action, id, detail)
+		}) {
+			httpx.WriteJSON(w, http.StatusOK, map[string]string{"deleted": id})
+		}
+	}
+}
+
 // Fail 把读写时的错误对应到响应，规则和 Write 一样。
 func Fail(w http.ResponseWriter, err error, missing string) {
 	if fields, ok := httpx.AsFieldErrors(err); ok {

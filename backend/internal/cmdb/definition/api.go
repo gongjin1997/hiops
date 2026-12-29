@@ -27,7 +27,8 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodGet, processes, read, "查询登记的进程和它们有没有在跑", a.listProcesses, nil, CMDBProcessList{})
 	a.Handle(m, http.MethodPost, processes, asset, "登记进程", a.createProcess, CMDBProcessInput{}, CMDBProcess{})
 	a.Handle(m, http.MethodPut, processes+"/{id}", asset, "修改进程，整条替换", a.updateProcess, CMDBProcessInput{}, CMDBProcess{})
-	a.Handle(m, http.MethodDelete, processes+"/{id}", asset, "删除进程", a.removeProcess, nil, nil)
+	a.Handle(m, http.MethodDelete, processes+"/{id}", asset, "删除进程",
+		a.DeleteNamed(processMissing, "cmdb.process.delete", `DELETE FROM cmdb_processes WHERE id=$1 RETURNING name`, nil), nil, nil)
 	a.Exports(m, envapi.SheetRoutes{Path: processes, Label: "进程", Read: read, Write: asset, Export: a.exportProcesses, Template: a.processTemplate, Import: a.importProcesses})
 
 	a.Handle(m, http.MethodGet, groups, read, "查询动态分组和现在匹配到的主机数量", a.listGroups, nil, CMDBDynamicGroupList{})
@@ -35,5 +36,6 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodPost, groups, group, "新建动态分组", a.createGroup, CMDBDynamicGroupInput{}, CMDBDynamicGroup{})
 	a.Handle(m, http.MethodPost, groups+"/preview", read, "预览动态分组的条件会匹配哪些主机", a.previewGroup, CMDBDynamicGroupPreviewRequest{}, CMDBGroupMembers{})
 	a.Handle(m, http.MethodPut, groups+"/{id}", group, "修改动态分组，整条替换", a.updateGroup, CMDBDynamicGroupInput{}, CMDBDynamicGroup{})
-	a.Handle(m, http.MethodDelete, groups+"/{id}", group, "删除动态分组（部署规划用着时不能删）", a.removeGroup, nil, nil)
+	a.Handle(m, http.MethodDelete, groups+"/{id}", group, "删除动态分组（部署规划用着时不能删）",
+		a.DeleteNamed(groupMissing, "cmdb.dynamic_group.delete", `DELETE FROM cmdb_dynamic_groups WHERE id=$1 RETURNING name`, checkGroupDelete), nil, nil)
 }

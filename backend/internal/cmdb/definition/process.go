@@ -273,20 +273,3 @@ func (a API) listProcesses(w http.ResponseWriter, r *http.Request) {
 	}
 	httpx.WriteJSON(w, http.StatusOK, page)
 }
-
-func (a API) removeProcess(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
-	}
-	id, ctx := r.PathValue("id"), r.Context()
-	if scope.Write(w, r, processMissing, func(tx *sql.Tx) error {
-		var name string
-		if err := tx.QueryRowContext(ctx, `DELETE FROM cmdb_processes WHERE id=$1 RETURNING name`, id).Scan(&name); err != nil {
-			return err
-		}
-		return scope.Audit(ctx, tx, "cmdb.process.delete", id, map[string]any{"name": name})
-	}) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
-	}
-}

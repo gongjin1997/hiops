@@ -249,3 +249,22 @@ func Report(t *testing.T, h *sampleproduct.ClusterHarness, id, token string, sna
 		t.Fatalf("上报返回 HTTP %d，应为 %d：%s", got, status, body)
 	}
 }
+
+// RefuseSkippedDelete simulates a database accepting the statement but leaving
+// the locked row intact. The caller retries normally after this check.
+func RefuseSkippedDelete(t *testing.T, h *sampleproduct.ClusterHarness, path, table, action string) {
+	t.Helper()
+	db := h.EnvDB()
+	before := Audits(t, h, action)
+	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION skip_asset_delete() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER skip_asset_delete BEFORE DELETE ON `+table+` FOR EACH ROW EXECUTE FUNCTION skip_asset_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	status, _ := JSON(t, h, http.MethodDelete, path, nil)
+	if _, err := db.ExecContext(t.Context(), `DROP TRIGGER skip_asset_delete ON `+table+`; DROP FUNCTION skip_asset_delete()`); err != nil {
+		t.Fatal(err)
+	}
+	if count := Audits(t, h, action) - before; status != http.StatusInternalServerError || count != 0 {
+		t.Errorf("skipped delete on %s: HTTP %d, extra audits %d", table, status, count)
+	}
+}

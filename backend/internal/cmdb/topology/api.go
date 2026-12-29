@@ -61,7 +61,8 @@ func (a API) Register(m *http.ServeMux) {
 	a.Handle(m, http.MethodGet, base, read, "查询业务拓扑的全部节点", a.list, nil, CMDBTopologyNodeList{})
 	a.Handle(m, http.MethodPost, base, write, "新建业务节点", a.create, CMDBTopologyNodeInput{}, CMDBTopologyNode{})
 	a.Handle(m, http.MethodPut, base+"/{id}", write, "修改业务节点的名称、上级、层级和说明", a.update, CMDBTopologyNodeUpdate{}, CMDBTopologyNode{})
-	a.Handle(m, http.MethodDelete, base+"/{id}", write, "删除业务节点（还有下级、主机、区域规则或动态分组用着时不能删）", a.remove, nil, nil)
+	a.Handle(m, http.MethodDelete, base+"/{id}", write, "删除业务节点（还有下级、主机、区域规则或动态分组用着时不能删）",
+		a.DeleteNamed(missing, "cmdb.topology_node.delete", `DELETE FROM cmdb_topology_nodes WHERE id=$1 RETURNING name`, checkDelete), nil, nil)
 }
 
 const columns = `id,coalesce(parent_id,''),level,name,description,updated_by,updated_at`
@@ -174,35 +175,23 @@ func (in *CMDBTopologyNodeInput) checkParent(ctx context.Context, tx *sql.Tx, id
 	return nil
 }
 
-func (a API) remove(w http.ResponseWriter, r *http.Request) {
-	scope, ok := a.Edit(w, r)
-	if !ok {
-		return
+func checkDelete(ctx context.Context, tx *sql.Tx, _, id string, _ map[string]any) error {
+	// 先锁住再数：主机和规则引用它要等这把锁，数完以后不会再有新的引用。
+	var name string
+	if err := tx.QueryRowContext(ctx, `SELECT name FROM cmdb_topology_nodes WHERE id=$1 FOR UPDATE`, id).Scan(&name); err != nil {
+		return err
 	}
-	id, ctx := r.PathValue("id"), r.Context()
-	if scope.Write(w, r, missing, func(tx *sql.Tx) error {
-		// 先锁住再数：主机和规则引用它要等这把锁，数完以后不会再有新的引用。
-		var name string
-		if err := tx.QueryRowContext(ctx, `SELECT name FROM cmdb_topology_nodes WHERE id=$1 FOR UPDATE`, id).Scan(&name); err != nil {
-			return err
-		}
-		var children, hosts, rules, groups int
-		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_topology_nodes WHERE parent_id=$1),
+	var children, hosts, rules, groups int
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM cmdb_topology_nodes WHERE parent_id=$1),
  (SELECT count(*) FROM cmdb_hosts WHERE topology_node_id=$1 AND deleted_at IS NULL),
  (SELECT count(*) FROM cmdb_region_rules WHERE topology_node_id=$1),
  (SELECT count(*) FROM cmdb_dynamic_groups WHERE conditions @> jsonb_build_array(jsonb_build_object('field','topologyNode','value',$1::text)))`, id).
-			Scan(&children, &hosts, &rules, &groups); err != nil {
-			return err
-		}
-		if err := envapi.InUse("topology", name, envapi.Use{N: children, Text: "%d 个下级"}, envapi.Use{N: hosts, Text: "%d 台主机"},
-			envapi.Use{N: rules, Text: "%d 条区域规则"}, envapi.Use{N: groups, Text: "%d 个动态分组"}); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM cmdb_topology_nodes WHERE id=$1`, id); err != nil {
-			return err
-		}
-		return scope.Audit(ctx, tx, "cmdb.topology_node.delete", id, map[string]any{"name": name})
-	}) {
-		httpx.WriteJSON(w, http.StatusOK, map[string]any{"deleted": id})
+		Scan(&children, &hosts, &rules, &groups); err != nil {
+		return err
 	}
+	if err := envapi.InUse("topology", name, envapi.Use{N: children, Text: "%d 个下级"}, envapi.Use{N: hosts, Text: "%d 台主机"},
+		envapi.Use{N: rules, Text: "%d 条区域规则"}, envapi.Use{N: groups, Text: "%d 个动态分组"}); err != nil {
+		return err
+	}
+	return nil
 }
