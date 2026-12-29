@@ -42,6 +42,8 @@ describe('组件总览', () => {
     expect(screen.queryByText(T.intro)).toBeNull()
     cleanup()
     mount(true)
+    expect(screen.getByText(T.states.pageGuard)).toBeTruthy()
+    expect(screen.getByText(msg.shell.states.forbiddenPageTitle)).toBeTruthy()
     expect(screen.getByText(T.intro)).toBeTruthy()
     expect(screen.getByText(msg.common.errors.requestFailed('146c2f8a'))).toBeTruthy()
   })

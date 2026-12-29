@@ -111,7 +111,7 @@ export {
 } from './feedback/states'
 export { ConfirmProvider, useConfirm } from './feedback/confirm'
 export type { ConfirmOptions } from './feedback/confirm'
-export { NotFound, ObjectGone, RequirePerm } from './feedback/guard'
+export { NotFound, ObjectGone, pageGuard, RequirePerm } from './feedback/guard'
 
 // 表格与工具栏
 export { DataTable, LOADED } from './table/data-table'

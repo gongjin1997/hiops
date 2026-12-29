@@ -3,37 +3,16 @@ import { Navigate, Route, Routes } from '@/lib/router'
 import { AlertsPage } from './pages/AlertsPage'
 import { MetricsPage } from './pages/MetricsPage'
 import { ChecksPage } from './pages/ChecksPage'
-import { NotFound, RequirePerm } from '@/kit'
+import { NotFound, pageGuard } from '@/kit'
 
-const READ = ['observe.metric:read']
+const readMetric = pageGuard('observe.metric:read')
 
 export function Component() {
   return (
     <Routes>
-      <Route
-        path="alerts"
-        element={
-          <RequirePerm any={READ}>
-            <AlertsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="metrics"
-        element={
-          <RequirePerm any={READ}>
-            <MetricsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="checks"
-        element={
-          <RequirePerm any={READ}>
-            <ChecksPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="alerts" element={readMetric(<AlertsPage />)} />
+      <Route path="metrics" element={readMetric(<MetricsPage />)} />
+      <Route path="checks" element={readMetric(<ChecksPage />)} />
       <Route index element={<Navigate to="alerts" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

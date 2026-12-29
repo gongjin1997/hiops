@@ -115,6 +115,7 @@ export const showcase = {
     body: '内容自己滚动，操作在底边。',
   },
   states: {
+    pageGuard: '直接打开页面地址时也会检查权限。权限不足时，整个页面显示以下提示。',
     empty: '还没有交付工程',
     emptyDesc: '新建一个工程，选好产品版本和目标主机。',
     noMatch: '没有符合条件的工程',

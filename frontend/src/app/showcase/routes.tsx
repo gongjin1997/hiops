@@ -26,6 +26,7 @@ import {
   ErrorState,
   Field,
   ForbiddenState,
+  PageState,
   IconButton,
   NameLink,
   Input,
@@ -659,6 +660,8 @@ export function Component() {
           />
           <Loading rows={3} />
         </div>
+        <p className="text-13 text-muted-foreground">{T.states.pageGuard}</p>
+        <PageState kind="forbidden" />
       </Section>
 
       <Section title={T.sections.charts}>

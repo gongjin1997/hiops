@@ -17,34 +17,23 @@ import { TokensPage } from './pages/TokensPage'
 import { UpgradePage } from './pages/UpgradePage'
 import { UserDetailPage } from './pages/UserDetailPage'
 import { UsersPage } from './pages/UsersPage'
-import { NotFound, RequirePerm } from '@/kit'
+import { NotFound, pageGuard } from '@/kit'
+
+const readEnv = pageGuard('system.environment:read')
+const readUser = pageGuard('system.user:read')
+const writeMenu = pageGuard('system.menu:write')
+const readIntegration = pageGuard('system.integration:read')
+const readLog = pageGuard('system.oplog:read')
+const upgrade = pageGuard('system.upgrade:execute')
 
 export function Component() {
   const section = useMatch('/console/admin/environments/:id/:section')?.params.section
-  const platform = (
-    <RequirePerm any={['system.environment:read']}>
-      <EnvironmentDetailPage />
-    </RequirePerm>
-  )
+  const platform = readEnv(<EnvironmentDetailPage />)
   return (
     <Routes>
       <Route index element={<Navigate to="environments" replace />} />
-      <Route
-        path="environments"
-        element={
-          <RequirePerm any={['system.environment:read']}>
-            <EnvironmentsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="environments/:id"
-        element={
-          <RequirePerm any={['system.environment:read']}>
-            <EnvironmentDetailPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="environments" element={readEnv(<EnvironmentsPage />)} />
+      <Route path="environments/:id" element={platform} />
       <Route path="environments/:id/storage" element={<EnvironmentStoragePage />} />
       <Route path="environments/:id/files" element={<EnvironmentFilesPage />} />
       <Route path="environments/:id/k8s" element={<EnvironmentClusterPage />} />
@@ -61,78 +50,15 @@ export function Component() {
           )
         }
       />
-      <Route
-        path="users"
-        element={
-          <RequirePerm any={['system.user:read']}>
-            <UsersPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="users/:id"
-        element={
-          <RequirePerm any={['system.user:read']}>
-            <UserDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="users/:id/:section"
-        element={
-          <RequirePerm any={['system.user:read']}>
-            <UserDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="tokens"
-        element={
-          <RequirePerm any={['system.user:read']}>
-            <TokensPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="navigation"
-        element={
-          <RequirePerm any={['system.menu:write']}>
-            <NavigationPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="integrations"
-        element={
-          <RequirePerm any={['system.integration:read']}>
-            <IntegrationsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="integrations/:section"
-        element={
-          <RequirePerm any={['system.integration:read']}>
-            <IntegrationsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="operation-log"
-        element={
-          <RequirePerm any={['system.oplog:read']}>
-            <OperationLogPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="upgrade"
-        element={
-          <RequirePerm any={['system.upgrade:execute']}>
-            <UpgradePage />
-          </RequirePerm>
-        }
-      />
+      <Route path="users" element={readUser(<UsersPage />)} />
+      <Route path="users/:id" element={readUser(<UserDetailPage />)} />
+      <Route path="users/:id/:section" element={readUser(<UserDetailPage />)} />
+      <Route path="tokens" element={readUser(<TokensPage />)} />
+      <Route path="navigation" element={writeMenu(<NavigationPage />)} />
+      <Route path="integrations" element={readIntegration(<IntegrationsPage />)} />
+      <Route path="integrations/:section" element={readIntegration(<IntegrationsPage />)} />
+      <Route path="operation-log" element={readLog(<OperationLogPage />)} />
+      <Route path="upgrade" element={upgrade(<UpgradePage />)} />
       <Route path="*" element={<NotFound />} />
     </Routes>
   )

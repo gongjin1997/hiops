@@ -8,80 +8,24 @@ import { RunDetailPage } from './pages/RunDetailPage'
 import { ScriptsPage } from './pages/ScriptsPage'
 import { PackagesPage } from './pages/PackagesPage'
 import { AccountsPage } from './pages/AccountsPage'
-import { NotFound, RequirePerm } from '@/kit'
+import { NotFound, pageGuard } from '@/kit'
 
-const EXEC_DISPATCH = ['ops.dispatch:execute']
-const EXEC_COLLECT = ['ops.collect:execute']
-const EXEC_CMD = ['ops.command:execute']
-const READ_REC = ['ops.record:read']
+const dispatch = pageGuard('ops.dispatch:execute')
+const collect = pageGuard('ops.collect:execute')
+const command = pageGuard('ops.command:execute')
+const readRecord = pageGuard('ops.record:read')
 
 export function Component() {
   return (
     <Routes>
-      <Route
-        path="dispatch"
-        element={
-          <RequirePerm any={EXEC_DISPATCH}>
-            <DispatchPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="collect"
-        element={
-          <RequirePerm any={EXEC_COLLECT}>
-            <CollectPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="commands"
-        element={
-          <RequirePerm any={EXEC_CMD}>
-            <CommandsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="runs"
-        element={
-          <RequirePerm any={READ_REC}>
-            <RunsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="runs/:id"
-        element={
-          <RequirePerm any={READ_REC}>
-            <RunDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="scripts"
-        element={
-          <RequirePerm any={READ_REC}>
-            <ScriptsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="packages"
-        element={
-          <RequirePerm any={READ_REC}>
-            <PackagesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="accounts"
-        element={
-          <RequirePerm any={READ_REC}>
-            <AccountsPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="dispatch" element={dispatch(<DispatchPage />)} />
+      <Route path="collect" element={collect(<CollectPage />)} />
+      <Route path="commands" element={command(<CommandsPage />)} />
+      <Route path="runs" element={readRecord(<RunsPage />)} />
+      <Route path="runs/:id" element={readRecord(<RunDetailPage />)} />
+      <Route path="scripts" element={readRecord(<ScriptsPage />)} />
+      <Route path="packages" element={readRecord(<PackagesPage />)} />
+      <Route path="accounts" element={readRecord(<AccountsPage />)} />
       <Route index element={<Navigate to="runs" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

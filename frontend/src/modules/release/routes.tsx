@@ -5,54 +5,19 @@ import { ReleaseDetailPage } from './pages/ReleaseDetailPage'
 import { WorkflowsPage } from './pages/WorkflowsPage'
 import { WorkflowRunDetailPage } from './pages/WorkflowRunDetailPage'
 import { SchedulesPage } from './pages/SchedulesPage'
-import { NotFound, RequirePerm } from '@/kit'
+import { NotFound, pageGuard } from '@/kit'
 
-const READ_REL = ['release.release:read']
-const READ_FLOW = ['flow.workflow:read']
+const readRelease = pageGuard('release.release:read')
+const readFlow = pageGuard('flow.workflow:read')
 
 export function Component() {
   return (
     <Routes>
-      <Route
-        path="releases"
-        element={
-          <RequirePerm any={READ_REL}>
-            <ReleasesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="releases/:id"
-        element={
-          <RequirePerm any={READ_REL}>
-            <ReleaseDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="workflows"
-        element={
-          <RequirePerm any={READ_FLOW}>
-            <WorkflowsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="workflows/runs/:id"
-        element={
-          <RequirePerm any={READ_FLOW}>
-            <WorkflowRunDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="schedules"
-        element={
-          <RequirePerm any={READ_FLOW}>
-            <SchedulesPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="releases" element={readRelease(<ReleasesPage />)} />
+      <Route path="releases/:id" element={readRelease(<ReleaseDetailPage />)} />
+      <Route path="workflows" element={readFlow(<WorkflowsPage />)} />
+      <Route path="workflows/runs/:id" element={readFlow(<WorkflowRunDetailPage />)} />
+      <Route path="schedules" element={readFlow(<SchedulesPage />)} />
       <Route index element={<Navigate to="releases" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

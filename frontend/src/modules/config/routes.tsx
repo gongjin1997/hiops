@@ -6,11 +6,11 @@ import { ConfigItemFormPage } from './pages/ConfigItemFormPage'
 import { ConfigFilesPage } from './pages/ConfigFilesPage'
 import { MasterDataPage } from './pages/MasterDataPage'
 import { DictionaryPage } from './pages/DictionaryPage'
-import { NotFound, RequirePerm, useOverlayBackground } from '@/kit'
+import { NotFound, pageGuard, useOverlayBackground } from '@/kit'
 
-const READ_ITEM = ['config.item:read']
-const WRITE_ITEM = ['config.item:write']
-const READ_FILE = ['config.file:read']
+const readItem = pageGuard('config.item:read')
+const writeItem = pageGuard('config.item:write')
+const readFile = pageGuard('config.file:read')
 
 export function Component() {
   const location = useLocation()
@@ -19,110 +19,43 @@ export function Component() {
   return (
     <>
       <Routes location={background ?? location}>
-        <Route
-          path="items"
-          element={
-            <RequirePerm any={READ_ITEM}>
-              <ConfigCenterPage />
-            </RequirePerm>
-          }
-        />
+        <Route path="items" element={readItem(<ConfigCenterPage />)} />
         {/* 配置项只有 5 个字段，表单是对话框（DESIGN.md「弹出层」）；直接打开地址时，新建下面是列表，编辑下面是详情 */}
         <Route
           path="items/new"
-          element={
-            <RequirePerm any={WRITE_ITEM}>
+          element={writeItem(
+            <>
               <ConfigCenterPage />
               <ConfigItemFormPage />
-            </RequirePerm>
-          }
+            </>,
+          )}
         />
-        <Route
-          path="items/:id"
-          element={
-            <RequirePerm any={READ_ITEM}>
-              <ConfigItemDetailPage />
-            </RequirePerm>
-          }
-        />
+        <Route path="items/:id" element={readItem(<ConfigItemDetailPage />)} />
         <Route
           path="items/:id/edit"
-          element={
-            <RequirePerm any={WRITE_ITEM}>
+          element={writeItem(
+            <>
               <ConfigItemDetailPage />
               <ConfigItemFormPage />
-            </RequirePerm>
-          }
+            </>,
+          )}
         />
-        <Route
-          path="files"
-          element={
-            <RequirePerm any={READ_FILE}>
-              <ConfigFilesPage />
-            </RequirePerm>
-          }
-        />
-        <Route
-          path="files/:id"
-          element={
-            <RequirePerm any={READ_FILE}>
-              <ConfigFilesPage />
-            </RequirePerm>
-          }
-        />
-        <Route
-          path="files/manifests"
-          element={
-            <RequirePerm any={READ_FILE}>
-              <ConfigFilesPage section="manifests" />
-            </RequirePerm>
-          }
-        />
+        <Route path="files" element={readFile(<ConfigFilesPage />)} />
+        <Route path="files/:id" element={readFile(<ConfigFilesPage />)} />
+        <Route path="files/manifests" element={readFile(<ConfigFilesPage section="manifests" />)} />
         <Route
           path="files/manifests/:service"
-          element={
-            <RequirePerm any={READ_FILE}>
-              <ConfigFilesPage section="manifests" />
-            </RequirePerm>
-          }
+          element={readFile(<ConfigFilesPage section="manifests" />)}
         />
-        <Route
-          path="master-data"
-          element={
-            <RequirePerm any={READ_ITEM}>
-              <MasterDataPage />
-            </RequirePerm>
-          }
-        />
-        <Route
-          path="dictionary"
-          element={
-            <RequirePerm any={READ_ITEM}>
-              <DictionaryPage />
-            </RequirePerm>
-          }
-        />
+        <Route path="master-data" element={readItem(<MasterDataPage />)} />
+        <Route path="dictionary" element={readItem(<DictionaryPage />)} />
         <Route index element={<Navigate to="items" replace />} />
         <Route path="*" element={<NotFound />} />
       </Routes>
       {background && (
         <Routes>
-          <Route
-            path="items/new"
-            element={
-              <RequirePerm any={WRITE_ITEM}>
-                <ConfigItemFormPage />
-              </RequirePerm>
-            }
-          />
-          <Route
-            path="items/:id/edit"
-            element={
-              <RequirePerm any={WRITE_ITEM}>
-                <ConfigItemFormPage />
-              </RequirePerm>
-            }
-          />
+          <Route path="items/new" element={writeItem(<ConfigItemFormPage />)} />
+          <Route path="items/:id/edit" element={writeItem(<ConfigItemFormPage />)} />
           <Route path="*" element={null} />
         </Routes>
       )}

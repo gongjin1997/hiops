@@ -41,6 +41,12 @@ export function RequirePerm({
   return <>{children}</>
 }
 
+// 只复用路由的权限声明。切换环境或权限变更后，仍由 RequirePerm 读取当前授权。
+export function pageGuard(permission: string) {
+  const any = [permission]
+  return (page: React.ReactElement) => <RequirePerm any={any}>{page}</RequirePerm>
+}
+
 export function NotFound() {
   const env = useEnvId()
   return <PageState kind="notFound" actions={<BackHome env={env} />} />

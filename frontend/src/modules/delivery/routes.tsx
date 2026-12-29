@@ -8,104 +8,26 @@ import { VersionsPage } from './pages/VersionsPage'
 import { VersionDetailPage } from './pages/VersionDetailPage'
 import { ParamsPage } from './pages/ParamsPage'
 import { ServiceCatalogPage } from './pages/ServiceCatalogPage'
-import { NotFound, RequirePerm } from '@/kit'
+import { NotFound, pageGuard } from '@/kit'
 
-const READ_PROJECT = ['delivery.project:read']
-const WRITE_PROJECT = ['delivery.project:write']
-const READ_VERSION = ['delivery.project:read']
-const READ_PARAM = ['delivery.param:read']
+const readProject = pageGuard('delivery.project:read')
+const writeProject = pageGuard('delivery.project:write')
+const readParam = pageGuard('delivery.param:read')
 
 export function Component() {
   return (
     <Routes>
-      <Route
-        path="projects"
-        element={
-          <RequirePerm any={READ_PROJECT}>
-            <ProjectsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="projects/new"
-        element={
-          <RequirePerm any={WRITE_PROJECT}>
-            <ProjectCreatePage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="projects/:id"
-        element={
-          <RequirePerm any={READ_PROJECT}>
-            <ProjectDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="projects/:id/:step"
-        element={
-          <RequirePerm any={READ_PROJECT}>
-            <ProjectDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="ledger"
-        element={
-          <RequirePerm any={READ_PROJECT}>
-            <LedgerPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="versions"
-        element={
-          <RequirePerm any={READ_VERSION}>
-            <VersionsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="versions/:id"
-        element={
-          <RequirePerm any={READ_VERSION}>
-            <VersionDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="versions/:id/:tab"
-        element={
-          <RequirePerm any={READ_VERSION}>
-            <VersionDetailPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="params"
-        element={
-          <RequirePerm any={READ_PARAM}>
-            <ParamsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="params/:tab"
-        element={
-          <RequirePerm any={READ_PARAM}>
-            <ParamsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="service-catalog"
-        element={
-          <RequirePerm any={READ_PROJECT}>
-            <ServiceCatalogPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="projects" element={readProject(<ProjectsPage />)} />
+      <Route path="projects/new" element={writeProject(<ProjectCreatePage />)} />
+      <Route path="projects/:id" element={readProject(<ProjectDetailPage />)} />
+      <Route path="projects/:id/:step" element={readProject(<ProjectDetailPage />)} />
+      <Route path="ledger" element={readProject(<LedgerPage />)} />
+      <Route path="versions" element={readProject(<VersionsPage />)} />
+      <Route path="versions/:id" element={readProject(<VersionDetailPage />)} />
+      <Route path="versions/:id/:tab" element={readProject(<VersionDetailPage />)} />
+      <Route path="params" element={readParam(<ParamsPage />)} />
+      <Route path="params/:tab" element={readParam(<ParamsPage />)} />
+      <Route path="service-catalog" element={readProject(<ServiceCatalogPage />)} />
       <Route index element={<Navigate to="projects" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>

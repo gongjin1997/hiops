@@ -1,6 +1,5 @@
 // 资产管理分组路由（DESIGN.md「导航」、页面设计「资产管理」）：/console/env/{env}/assets/…
-import type { ReactElement } from 'react'
-import { NotFound, RequirePerm } from '@/kit'
+import { NotFound, pageGuard } from '@/kit'
 import { Navigate, Route, Routes } from '@/lib/router'
 import { GroupsPage } from './pages/GroupsPage'
 import { HostDetailPage } from './pages/HostDetailPage'
@@ -13,8 +12,9 @@ import { ProcessesPage } from './pages/ProcessesPage'
 import { RegionRulesPage } from './pages/RegionRulesPage'
 import { TopologyPage } from './pages/TopologyPage'
 
-const asset = (page: ReactElement) => <RequirePerm any={['cmdb.asset:read']}>{page}</RequirePerm>
-const node = (page: ReactElement) => <RequirePerm any={['node.agent:read']}>{page}</RequirePerm>
+const asset = pageGuard('cmdb.asset:read')
+const node = pageGuard('node.agent:read')
+const inspect = pageGuard('node.inspect:execute')
 
 export function Component() {
   return (
@@ -26,14 +26,7 @@ export function Component() {
       <Route path="nodes" element={node(<NodesPage />)} />
       <Route path="nodes/agents/:id" element={node(<NodePage />)} />
       <Route path="nodes/agents/:id/:section" element={node(<NodePage />)} />
-      <Route
-        path="nodes/inspection"
-        element={
-          <RequirePerm any={['node.inspect:execute']}>
-            <InspectionPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="nodes/inspection" element={inspect(<InspectionPage />)} />
       <Route path="topology" element={asset(<TopologyPage />)} />
       <Route path="topology/rules" element={asset(<RegionRulesPage />)} />
       <Route path="processes" element={asset(<ProcessesPage />)} />

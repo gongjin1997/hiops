@@ -8,113 +8,35 @@ import { RunGroupsPage } from './pages/RunGroupsPage'
 import { StacksPage } from './pages/StacksPage'
 import { StackCreatePage } from './pages/StackCreatePage'
 import { StackDetailPage } from './pages/StackDetailPage'
-import { NotFound, RequirePerm } from '@/kit'
+import { NotFound, pageGuard } from '@/kit'
 
-const READ_TPL = ['deploy.template:read']
-const WRITE_TPL = ['deploy.template:write']
-const WRITE_COMPONENT = ['deploy.component:write']
-const READ_STACK = ['deploy.stack:read']
-const EXEC_STACK = ['deploy.stack:execute']
+const readTemplate = pageGuard('deploy.template:read')
+const writeTemplate = pageGuard('deploy.template:write')
+const writeComponent = pageGuard('deploy.component:write')
+const readStack = pageGuard('deploy.stack:read')
+const runStack = pageGuard('deploy.stack:execute')
 
 export function Component() {
   return (
     <Routes>
-      <Route
-        path="templates"
-        element={
-          <RequirePerm any={READ_TPL}>
-            <TemplatesPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="run-groups"
-        element={
-          <RequirePerm any={READ_TPL}>
-            <RunGroupsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="templates/new"
-        element={
-          <RequirePerm any={WRITE_TPL}>
-            <TemplateEditorPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="templates/:id/edit"
-        element={
-          <RequirePerm any={READ_TPL}>
-            <TemplateEditorPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="templates" element={readTemplate(<TemplatesPage />)} />
+      <Route path="run-groups" element={readTemplate(<RunGroupsPage />)} />
+      <Route path="templates/new" element={writeTemplate(<TemplateEditorPage />)} />
+      <Route path="templates/:id/edit" element={readTemplate(<TemplateEditorPage />)} />
       <Route
         path="templates/:id/versions/:version"
-        element={
-          <RequirePerm any={READ_TPL}>
-            <TemplateEditorPage />
-          </RequirePerm>
-        }
+        element={readTemplate(<TemplateEditorPage />)}
       />
       <Route
         path="templates/:id/versions/:version/revisions/:revision"
-        element={
-          <RequirePerm any={READ_TPL}>
-            <TemplateEditorPage />
-          </RequirePerm>
-        }
+        element={readTemplate(<TemplateEditorPage />)}
       />
-      <Route
-        path="components"
-        element={
-          <RequirePerm any={READ_TPL}>
-            <ComponentsPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="components/new"
-        element={
-          <RequirePerm any={WRITE_COMPONENT}>
-            <ComponentEditorPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="components/:id/edit"
-        element={
-          <RequirePerm any={WRITE_COMPONENT}>
-            <ComponentEditorPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="stacks"
-        element={
-          <RequirePerm any={READ_STACK}>
-            <StacksPage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="stacks/new"
-        element={
-          <RequirePerm any={EXEC_STACK}>
-            <StackCreatePage />
-          </RequirePerm>
-        }
-      />
-      <Route
-        path="stacks/:id"
-        element={
-          <RequirePerm any={READ_STACK}>
-            <StackDetailPage />
-          </RequirePerm>
-        }
-      />
+      <Route path="components" element={readTemplate(<ComponentsPage />)} />
+      <Route path="components/new" element={writeComponent(<ComponentEditorPage />)} />
+      <Route path="components/:id/edit" element={writeComponent(<ComponentEditorPage />)} />
+      <Route path="stacks" element={readStack(<StacksPage />)} />
+      <Route path="stacks/new" element={runStack(<StackCreatePage />)} />
+      <Route path="stacks/:id" element={readStack(<StackDetailPage />)} />
       <Route index element={<Navigate to="templates" replace />} />
       <Route path="*" element={<NotFound />} />
     </Routes>
