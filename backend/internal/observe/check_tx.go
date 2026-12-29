@@ -20,8 +20,8 @@ func LockNotificationCheck(ctx context.Context, tx *sql.Tx, project, id string) 
 	return tx.QueryRowContext(ctx, `SELECT true FROM observe_checks WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, id).Scan(&found)
 }
 
-// CreateRunningCheckRunTx creates an in-progress observe_check_runs row.
-func CreateRunningCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (CheckRun, error) {
+// CreateCheckRunTx 登记一次运行。节点回执分批写入，平台检查可直接登记终态。
+func CreateCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (CheckRun, error) {
 	if run.ID == "" {
 		run.ID = "run_" + store.UID()[:16]
 	}
@@ -31,14 +31,10 @@ func CreateRunningCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun) (Che
 	if run.Status == "" {
 		run.Status = "running"
 	}
-	var checkIDArg any
-	if run.CheckID != "" {
-		checkIDArg = run.CheckID
-	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO observe_check_runs(
  id,environment_id,check_id,trigger_type,trigger_ref,status,total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
-		run.ID, run.EnvID, checkIDArg, run.TriggerType, run.TriggerRef, run.Status,
+ VALUES($1,$2,NULLIF($3,''),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
+		run.ID, run.EnvID, run.CheckID, run.TriggerType, run.TriggerRef, run.Status,
 		run.TotalItems, run.PassedItems, run.PassRate, run.Summary, run.StartedBy, run.StartedAt, run.FinishedAt)
 	// Manual platform and node trials share this insert. Audit the run once,
 	// not each attempt, and never include the check configuration.
@@ -121,147 +117,63 @@ func prepareCheckResult(r *CheckResult, runID string) []byte {
 	return []byte("{}")
 }
 
-// RecordCheckRunTx persists a completed run and its results in an existing transaction,
-// rolls up check metrics, atomically updates consecutive failures, and syncs check incidents.
-func RecordCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, defs []CheckDefinition) (CheckRun, error) {
-	if run.ID == "" {
-		run.ID = "run_" + store.UID()[:16]
-	}
-	if run.StartedAt.IsZero() {
-		run.StartedAt = time.Now()
-	}
+func recordCheckRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, def CheckDefinition) (CheckRun, error) {
 	if run.FinishedAt == nil {
-		now := time.Now()
-		run.FinishedAt = &now
+		return CheckRun{}, errors.New("服务检查缺少结束时间")
 	}
-	if _, err := CreateRunningCheckRunTx(ctx, tx, run); err != nil {
+	run, err := CreateCheckRunTx(ctx, tx, run)
+	if err != nil {
 		return CheckRun{}, err
 	}
 	if err := AppendCheckResultsTx(ctx, tx, run.ID, run.Results); err != nil {
 		return CheckRun{}, err
 	}
-	if err := recordCheckRunMetricsTx(ctx, tx, run); err != nil {
-		return CheckRun{}, err
-	}
-	if err := updateChecksAfterRunTx(ctx, tx, run, defs); err != nil {
-		return CheckRun{}, err
-	}
-	return run, nil
+	return run, settleCheckTx(ctx, tx, run, def)
 }
 
-// FinalizeCheckRunTx loads all results recorded for runID, evaluates per-check and overall status,
-// updates observe_check_runs, observe_checks, and ops_incidents, and returns the finalized CheckRun.
-func FinalizeCheckRunTx(ctx context.Context, tx *sql.Tx, project, runID string, defs []CheckDefinition) (CheckRun, error) {
+// FinalizeCheckRunTx 只结算一项检查。目标和尝试共用平台侧的通过率阈值。
+// 重复收尾返回已落库的判定，不能二次写指标、累计失败或重复触发告警。
+func FinalizeCheckRunTx(ctx context.Context, tx *sql.Tx, project, runID string, def CheckDefinition) (CheckRun, error) {
 	var run CheckRun
-	var finished sql.NullTime
-	err := tx.QueryRowContext(ctx, `SELECT id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
- total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
- FROM observe_check_runs WHERE environment_id=$1 AND id=$2 FOR UPDATE`, project, runID).Scan(
-		&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
-		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished)
-	if err != nil {
+	if err := readCheckRun(ctx, tx, project, runID, true, &run); err != nil {
 		return CheckRun{}, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at
- FROM observe_check_results WHERE run_id=$1 ORDER BY id ASC`, run.ID)
-	if err != nil {
+	if run.Status != "running" {
+		return run, nil
+	}
+	for _, res := range run.Results {
+		if res.CheckID != def.ID {
+			return CheckRun{}, errors.New("服务检查结果不属于当前检查项")
+		}
+	}
+	eval := EvaluateAttempts(run.Results, def.PassThresholdPercent)
+	run.Status = eval.Verdict
+	run.TotalItems = eval.TotalItems
+	run.PassedItems = eval.PassedItems
+	run.PassRate = eval.PassRate
+	run.Summary = eval.Summary
+	if err := tx.QueryRowContext(ctx, `UPDATE observe_check_runs SET status=$3,total_items=$4,passed_items=$5,pass_rate=$6,summary=$7,finished_at=clock_timestamp()
+ WHERE environment_id=$1 AND id=$2 RETURNING finished_at`, project, run.ID, run.Status, run.TotalItems, run.PassedItems, run.PassRate, run.Summary).Scan(&run.FinishedAt); err != nil {
 		return CheckRun{}, err
 	}
-	defer rows.Close()
-	run.Results = []CheckResult{}
-	for rows.Next() {
-		var res CheckResult
-		var detailRaw []byte
-		if err = rows.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor, &res.TargetHost,
-			&res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message, &detailRaw, &res.CheckedAt); err != nil {
-			return CheckRun{}, err
-		}
-		if len(detailRaw) > 0 {
-			_ = json.Unmarshal(detailRaw, &res.Detail)
-		}
-		run.Results = append(run.Results, res)
-	}
-	if err = rows.Err(); err != nil {
-		return CheckRun{}, err
-	}
-
-	byCheck := make(map[string][]CheckResult)
-	order := make([]string, 0, len(defs))
-	seen := make(map[string]bool)
-	defByID := make(map[string]CheckDefinition, len(defs))
-	for _, d := range defs {
-		defByID[d.ID] = d
-		if !seen[d.ID] {
-			seen[d.ID] = true
-			order = append(order, d.ID)
-		}
-	}
-	for _, r := range run.Results {
-		key := r.CheckID
-		if key == "" {
-			key = r.CheckName
-		}
-		byCheck[key] = append(byCheck[key], r)
-		if !seen[key] {
-			seen[key] = true
-			order = append(order, key)
-		}
-	}
-	itemVerdicts := make([]string, 0, len(order))
-	for _, id := range order {
-		items := byCheck[id]
-		if len(items) == 0 {
-			continue
-		}
-		threshold := 100
-		if d, ok := defByID[id]; ok && d.PassThresholdPercent > 0 {
-			threshold = d.PassThresholdPercent
-		}
-		itemVerdicts = append(itemVerdicts, EvaluateAttempts(items, threshold).Verdict)
-	}
-	overall := EvaluateRun(itemVerdicts)
-	now := time.Now()
-	run.Status = overall.Verdict
-	run.TotalItems = overall.TotalItems
-	run.PassedItems = overall.PassedItems
-	run.PassRate = overall.PassRate
-	run.Summary = overall.Summary
-	run.FinishedAt = &now
-
-	if _, err = tx.ExecContext(ctx, `UPDATE observe_check_runs SET status=$3,total_items=$4,passed_items=$5,pass_rate=$6,summary=$7,finished_at=$8
- WHERE environment_id=$1 AND id=$2`, project, run.ID, run.Status, run.TotalItems, run.PassedItems, run.PassRate, run.Summary, now); err != nil {
-		return CheckRun{}, err
-	}
-	if err = recordCheckRunMetricsTx(ctx, tx, run); err != nil {
-		return CheckRun{}, err
-	}
-	if err = updateChecksAfterRunTx(ctx, tx, run, defs); err != nil {
-		return CheckRun{}, err
-	}
-	return run, nil
+	return run, settleCheckTx(ctx, tx, run, def)
 }
 
-func updateChecksAfterRunTx(ctx context.Context, tx *sql.Tx, run CheckRun, defs []CheckDefinition) error {
-	if len(defs) == 0 || run.FinishedAt == nil {
+func settleCheckTx(ctx context.Context, tx *sql.Tx, run CheckRun, def CheckDefinition) error {
+	// 删除检查项会将存量运行的外键置空。只保留明细，不再推进检查状态。
+	if run.CheckID == "" {
 		return nil
 	}
-	byCheck := make(map[string][]CheckResult, len(defs))
-	for _, r := range run.Results {
-		if r.CheckID != "" {
-			byCheck[r.CheckID] = append(byCheck[r.CheckID], r)
-		}
+	if run.CheckID != def.ID {
+		return errors.New("服务检查运行不属于当前检查项")
 	}
-	for _, def := range defs {
-		if def.ID == "" {
-			continue
-		}
-		verdict := run.Status
-		if items := byCheck[def.ID]; len(items) > 0 {
-			verdict = EvaluateAttempts(items, def.PassThresholdPercent).Verdict
-		}
-		// Atomic SQL update avoids lost increments under concurrent check executions (Audit 5.1 #5).
-		var failures int
-		err := tx.QueryRowContext(ctx, `UPDATE observe_checks
+	if err := recordCheckRunMetricsTx(ctx, tx, run, def.Name); err != nil {
+		return err
+	}
+	verdict := run.Status
+	// Atomic SQL update avoids lost increments under concurrent check executions (Audit 5.1 #5).
+	var failures int
+	err := tx.QueryRowContext(ctx, `UPDATE observe_checks
 SET consecutive_failures = CASE
       WHEN $3 = 'passed' THEN 0
       WHEN $3 IN ('failed', 'timeout') THEN consecutive_failures + 1
@@ -272,16 +184,12 @@ SET consecutive_failures = CASE
     updated_at = now()
 WHERE environment_id = $1 AND id = $2
 RETURNING consecutive_failures`,
-			run.EnvID, def.ID, verdict, *run.FinishedAt).Scan(&failures)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if err := syncCheckIncident(ctx, tx, def, verdict, failures); err != nil {
-			return err
-		}
+		run.EnvID, def.ID, verdict, *run.FinishedAt).Scan(&failures)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	return syncCheckIncident(ctx, tx, def, verdict, failures)
 }

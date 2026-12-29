@@ -67,7 +67,7 @@ func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.
 	}
 	defer tx.Rollback()
 
-	_, err = RecordCheckRunTx(ctx, tx, CheckRun{
+	_, err = recordCheckRunTx(ctx, tx, CheckRun{
 		EnvID:       task.Env,
 		CheckID:     def.ID,
 		TriggerType: TriggerPeriodic,
@@ -81,7 +81,7 @@ func (s *Service) ExecutePeriodicCheckTask(ctx context.Context, task *scheduler.
 		StartedAt:   started,
 		FinishedAt:  &finished,
 		Results:     results,
-	}, []CheckDefinition{def})
+	}, def)
 	if err != nil {
 		return err
 	}

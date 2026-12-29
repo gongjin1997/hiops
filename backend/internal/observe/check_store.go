@@ -173,23 +173,19 @@ func (s *Service) RunPlatformCheck(ctx context.Context, project, checkID, actor 
 		StartedAt:   started,
 		FinishedAt:  &finished,
 		Results:     results,
-	}, &def)
+	}, def)
 }
 
-// RecordCheckRun persists a completed check run and its item results, optionally updating
+// RecordCheckRun persists a completed check run and its item results, updating
 // the parent check's consecutive failure counter, metrics, and incident state.
-func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, checkDef *CheckDefinition) (CheckRun, error) {
+func (s *Service) RecordCheckRun(ctx context.Context, run CheckRun, def CheckDefinition) (CheckRun, error) {
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return CheckRun{}, err
 	}
 	defer tx.Rollback()
 
-	var defs []CheckDefinition
-	if checkDef != nil && checkDef.ID != "" {
-		defs = []CheckDefinition{*checkDef}
-	}
-	saved, err := RecordCheckRunTx(ctx, tx, run, defs)
+	saved, err := recordCheckRunTx(ctx, tx, run, def)
 	if err != nil {
 		return CheckRun{}, err
 	}
@@ -220,73 +216,51 @@ func syncCheckIncident(ctx context.Context, tx *sql.Tx, def CheckDefinition, ver
 	return nil
 }
 
-// ListCheckRuns returns recent check runs within project filtered by optional checkID or triggerRef.
+const checkRunColumns = `id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
+ total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at`
+
+func scanRun(row interface{ Scan(...any) error }, run *CheckRun) error {
+	return row.Scan(&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
+		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &run.FinishedAt)
+}
+
 func (s *Service) ListCheckRuns(ctx context.Context, project, checkID, triggerType, triggerRef string, limit int) ([]CheckRun, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
- total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
- FROM observe_check_runs
+	return store.Rows(ctx, s.DB, func(rows *sql.Rows, run *CheckRun) error { return scanRun(rows, run) },
+		`SELECT `+checkRunColumns+` FROM observe_check_runs
  WHERE environment_id=$1 AND ($2='' OR check_id=$2) AND ($3='' OR trigger_type=$3) AND ($4='' OR trigger_ref=$4)
  ORDER BY started_at DESC, id DESC LIMIT $5`, project, checkID, triggerType, triggerRef, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []CheckRun{}
-	for rows.Next() {
-		var run CheckRun
-		var finished sql.NullTime
-		if err = rows.Scan(&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
-			&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished); err != nil {
-			return nil, err
-		}
-		if finished.Valid {
-			t := finished.Time
-			run.FinishedAt = &t
-		}
-		out = append(out, run)
-	}
-	return out, rows.Err()
 }
 
-// GetCheckRun returns one check run along with all its per-item results.
-func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (CheckRun, error) {
-	var run CheckRun
-	var finished sql.NullTime
-	err := s.DB.QueryRowContext(ctx, `SELECT id,environment_id,coalesce(check_id,''),trigger_type,trigger_ref,status,
- total_items,passed_items,pass_rate,summary,started_by,started_at,finished_at
- FROM observe_check_runs WHERE environment_id=$1 AND id=$2`, project, runID).Scan(
-		&run.ID, &run.EnvID, &run.CheckID, &run.TriggerType, &run.TriggerRef, &run.Status,
-		&run.TotalItems, &run.PassedItems, &run.PassRate, &run.Summary, &run.StartedBy, &run.StartedAt, &finished)
-	if err != nil {
-		return CheckRun{}, err
+// 详情在同一快照里读头和明细。结算复用相同投影并锁定这次运行。
+func (s *Service) GetCheckRun(ctx context.Context, project, runID string) (run CheckRun, err error) {
+	err = store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		return readCheckRun(ctx, tx, project, runID, false, &run)
+	})
+	return run, err
+}
+
+func readCheckRun(ctx context.Context, tx *sql.Tx, project, runID string, lock bool, run *CheckRun) error {
+	q := `SELECT ` + checkRunColumns + ` FROM observe_check_runs WHERE environment_id=$1 AND id=$2`
+	if lock {
+		q += " FOR UPDATE"
 	}
-	if finished.Valid {
-		t := finished.Time
-		run.FinishedAt = &t
+	if err := scanRun(tx.QueryRowContext(ctx, q, project, runID), run); err != nil {
+		return err
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT id,run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at
+	results, err := store.Rows(ctx, tx, func(row *sql.Rows, res *CheckResult) error {
+		var detail []byte
+		if err := row.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor, &res.TargetHost,
+			&res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message, &detail, &res.CheckedAt); err != nil {
+			return err
+		}
+		return json.Unmarshal(detail, &res.Detail)
+	}, `SELECT id,run_id,check_id,check_name,check_type,executor,target_host,attempt,verdict,duration_ms,status_code,message,detail,checked_at
  FROM observe_check_results WHERE run_id=$1 ORDER BY id ASC`, run.ID)
-	if err != nil {
-		return CheckRun{}, err
-	}
-	defer rows.Close()
-	run.Results = []CheckResult{}
-	for rows.Next() {
-		var res CheckResult
-		var detailRaw []byte
-		if err = rows.Scan(&res.ID, &res.RunID, &res.CheckID, &res.CheckName, &res.CheckType, &res.Executor, &res.TargetHost,
-			&res.Attempt, &res.Verdict, &res.DurationMS, &res.StatusCode, &res.Message, &detailRaw, &res.CheckedAt); err != nil {
-			return CheckRun{}, err
-		}
-		if len(detailRaw) > 0 {
-			_ = json.Unmarshal(detailRaw, &res.Detail)
-		}
-		run.Results = append(run.Results, res)
-	}
-	return run, rows.Err()
+	run.Results = results
+	return err
 }
 
 // ObserveCheckRunRequest is the optional request payload for POST

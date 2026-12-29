@@ -133,3 +133,80 @@ func BenchmarkCheckResultsPostgres(b *testing.B) {
 		})
 	}
 }
+
+// 服务检查一次只跑一个定义，可以包含多个目标和多次尝试。
+func TestCheckRunSettlementPostgres(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		items        []string
+		verdict      string
+		passed, rate int
+	}{
+		{"threshold", []string{"passed", "failed", "passed"}, "passed", 2, 66},
+		{"below", []string{"passed", "failed"}, "failed", 1, 50},
+		{"timeout", []string{"passed", "timeout"}, "timeout", 1, 50},
+		{"empty", nil, "failed", 0, 0},
+		{"pending", []string{"pending_config"}, "pending_config", 0, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := checkResultDB(t)
+			def := observe.CheckDefinition{ID: "check", EnvID: "env", Name: "业务可用性", PassThresholdPercent: 60, AlertAfterFailures: 3}
+			if _, err := db.ExecContext(ctx, `INSERT INTO observe_checks(id,environment_id,scope_type,name,check_type,executor,pass_threshold_percent)
+   VALUES('check','env','periodic','业务可用性','process','node',60);
+   UPDATE observe_check_runs SET check_id='check' WHERE id='run'`); err != nil {
+				t.Fatal(err)
+			}
+			tx, err := db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			var batch []observe.CheckResult
+			for i, v := range tc.items {
+				batch = append(batch, observe.CheckResult{CheckID: def.ID, CheckName: def.Name, Attempt: i + 1, Verdict: v, DurationMS: int64(i + 1), Detail: map[string]any{"batch": "test"}})
+			}
+			if err := observe.AppendCheckResultsTx(ctx, tx, "run", batch); err != nil {
+				t.Fatal(err)
+			}
+			closeRun := func() observe.CheckRun {
+				run, err := observe.FinalizeCheckRunTx(ctx, tx, "env", "run", def)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return run
+			}
+			run := closeRun()
+			if run.Status != tc.verdict || run.TotalItems != len(batch) || run.PassedItems != tc.passed || run.PassRate != tc.rate || run.FinishedAt == nil {
+				t.Errorf("运行汇总 = %s %d/%d (%d%%)", run.Status, run.PassedItems, run.TotalItems, run.PassRate)
+			}
+			if again := closeRun(); again.Status != run.Status || again.FinishedAt == nil || run.FinishedAt == nil || !again.FinishedAt.Equal(*run.FinishedAt) {
+				t.Error("重复结算改变了结果")
+			}
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+			svc := &observe.Service{DB: db}
+			saved, err := svc.GetCheckRun(ctx, "env", "run")
+			if err != nil || !reflect.DeepEqual(saved.Results, run.Results) || saved.PassRate != run.PassRate || saved.FinishedAt == nil {
+				t.Fatalf("回读明细不一致: %+v %v", saved, err)
+			}
+			var count int
+			var status string
+			if err := db.QueryRowContext(ctx, `SELECT last_verdict,consecutive_failures FROM observe_checks WHERE id='check'`).Scan(&status, &count); err != nil {
+				t.Fatal(err)
+			}
+			if status != tc.verdict || count != map[string]int{"failed": 1, "timeout": 1}[tc.verdict] {
+				t.Errorf("状态 %s 连续失败 %d", status, count)
+			}
+			stats, err := svc.QueryCheckMetrics(ctx, "env", "check", 1)
+			if err != nil || len(stats.Checks) != 1 || len(stats.Timeline) != 1 {
+				t.Fatalf("统计回读 %+v %v", stats, err)
+			}
+			a := stats.Checks[0]
+			if a.Runs != 1 || a.Passed != map[string]int64{"passed": 1}[tc.verdict] || a.Failed != map[string]int64{"failed": 1}[tc.verdict] || a.TimedOut != map[string]int64{"timeout": 1}[tc.verdict] || stats.Timeline[0].Runs != 1 {
+				t.Errorf("结算应只统计一次最终判定，实际 %+v", a)
+			}
+		})
+	}
+}
