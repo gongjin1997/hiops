@@ -206,15 +206,11 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID string, req UpdateProjectConfigRequest, actorID, actorName, actorType string) (Project, error) {
 	// Merge an omitted field with the latest committed project. Check the
 	// editable state under the same lock as start, freeze and abandonment.
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return Project{}, planWriteError()
-	}
-	defer tx.Rollback()
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
+	defer tx.Rollback()
 	if err := proj.checkUpdatedAt(req.ExpectedProjectUpdatedAt); err != nil {
 		return Project{}, err
 	}
@@ -1019,8 +1015,7 @@ func (s *Service) syncExecution(ctx context.Context, envID, projectID string, wa
 	if !wait {
 		lock = "FOR UPDATE SKIP LOCKED"
 	}
-	proj, err := scanProjectRow(tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
-FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 `+lock, envID, projectID))
+	proj, err := scanProjectRow(tx.QueryRowContext(ctx, selectProject+" "+lock, envID, projectID))
 	if !wait && errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -1499,16 +1494,11 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 	if planItemID == "" {
 		return Project{}, httpx.Rejection("planItemId 不能为空")
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if proj.Status == StatusAccepted || proj.Status == StatusAbandoned {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已结束，不能确认下线"}
 	}
@@ -1604,15 +1594,11 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expecte
 	if err != nil {
 		return Project{}, err
 	}
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, current, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-	current, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if err := loadProjectDetails(ctx, tx, &current); err != nil {
 		return Project{}, planWriteError()
 	}
@@ -1653,16 +1639,11 @@ func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, r
 		return Project{}, planWriteError()
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return Project{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return Project{}, err
-	}
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		return Project{}, &GateError{
 			Status:  http.StatusConflict,
@@ -1721,16 +1702,11 @@ func (s *Service) AcceptProject(ctx context.Context, envID, projectID, actorID, 
 		return AcceptanceReport{}, err
 	}
 
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, proj, err := s.beginProjectWrite(ctx, envID, projectID)
 	if err != nil {
 		return AcceptanceReport{}, err
 	}
 	defer tx.Rollback()
-
-	proj, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
-	if err != nil {
-		return AcceptanceReport{}, err
-	}
 	if proj.Status == StatusAccepted {
 		_ = tx.Rollback()
 		return s.GetAcceptanceReport(ctx, envID, projectID)
@@ -1980,16 +1956,28 @@ const projectColumns = projectListColumns + `, selected_services, force_reinstal
  plan_digest, plan_frozen, precheck_run_id, execution_run_id, verify_run_id, param_snapshot_id,
  description, finished_at`
 
+const selectProject = `SELECT ` + projectColumns + ` FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`
+
+// 用户操作先锁定工程。锁定失败立即归还连接，成功后由调用方结束事务。
+func (s *Service) beginProjectWrite(ctx context.Context, envID, projectID string) (*sql.Tx, Project, error) {
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, Project{}, planWriteError()
+	}
+	p, err := s.lockProjectRowTx(ctx, tx, envID, projectID)
+	if err != nil {
+		_ = tx.Rollback()
+		return nil, Project{}, err
+	}
+	return tx, p, nil
+}
+
 func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
-	row := tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
-FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 FOR UPDATE`, envID, projectID)
-	return scanProjectRow(row)
+	return scanProjectRow(tx.QueryRowContext(ctx, selectProject+" FOR UPDATE", envID, projectID))
 }
 
 func readProjectRow(ctx context.Context, q queryRunner, envID, projectID string) (Project, error) {
-	row := q.QueryRowContext(ctx, `SELECT `+projectColumns+`
-FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`, envID, projectID)
-	return scanProjectRow(row)
+	return scanProjectRow(q.QueryRowContext(ctx, selectProject, envID, projectID))
 }
 
 type rowScanner interface {
