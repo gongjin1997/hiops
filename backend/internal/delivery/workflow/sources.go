@@ -216,6 +216,7 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegistration, p Project, items []PlanItem, verifyOnly bool, cache map[string]version.ProductVersion) error {
 	var ids []string
 	var rollback []*PlanItem
+	manual := version.Labels{}
 	for i := range items {
 		it := &items[i]
 		// D-11: a row the planner marked cannot run, so it registers no script.
@@ -231,15 +232,16 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			if err := lockSourceTx(ctx, tx, p, *it, it.ToVersionID, it.ArtifactDigest); err != nil {
 				return err
 			}
-			if err := batch.CheckSource(ctx, p.Product, it.ToVersionID, it.ToVersion); err != nil {
-				return registrationGate(err)
-			}
+			manual.Add(it.ToVersionID, it.ToVersion)
 			continue
 		}
 		ids = append(ids, it.ToVersionID)
 		if it.Action == ActionRollback && !isDatabaseRollback(*it) {
 			rollback = append(rollback, it)
 		}
+	}
+	if err := batch.CheckSources(ctx, p.Product, manual); err != nil {
+		return registrationGate(err)
 	}
 	if len(ids) == 0 {
 		return nil
@@ -309,25 +311,13 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 	if err := rows.Err(); err != nil {
 		return planWriteError()
 	}
-	checked := map[planVersionRef]bool{}
-	check := func(ref planVersionRef) error {
-		if checked[ref] {
-			return nil
-		}
-		if err := batch.CheckSource(ctx, p.Product, ref.id, ref.label); err != nil {
-			return registrationGate(err)
-		}
-		checked[ref] = true
-		return nil
-	}
+	sources := version.Labels{}
 	for _, it := range items {
 		v, ok := locked[instanceKey{it.ServiceName, it.TargetKey}]
 		if !ok || v.current.label != it.FromVersion || v.kind != it.TargetKind {
 			return staleSource(*it, "回滚来源已改变")
 		}
-		if err := check(v.current); err != nil {
-			return err
-		}
+		sources.Add(v.current.id, v.current.label)
 		if p.TargetVersionID != "" {
 			if it.ToVersionID != p.TargetVersionID {
 				return planChanged()
@@ -337,6 +327,9 @@ func checkRollbackSources(ctx context.Context, tx *sql.Tx, batch *version.PlanRe
 		if v.previous != (planVersionRef{it.ToVersionID, it.ToVersion}) {
 			return staleSource(*it, "上一版本已改变")
 		}
+	}
+	if err := batch.CheckSources(ctx, p.Product, sources); err != nil {
+		return registrationGate(err)
 	}
 	return nil
 }

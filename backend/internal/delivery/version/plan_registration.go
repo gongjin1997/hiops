@@ -9,6 +9,8 @@ import (
 
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
+
+	"github.com/lib/pq"
 )
 
 // PlanRegistration checks the actor before the workflow takes any row locks.
@@ -122,15 +124,54 @@ func (p *PlanRegistration) Resolve(ctx context.Context, product string, ids []st
 	return versions, nil
 }
 
-// CheckSource locks a visible source without registering scripts for it.
-func (p *PlanRegistration) CheckSource(ctx context.Context, product, id, label string) error {
-	if p.tx == nil || id == "" || label == "" {
+// Labels 记录计划中每个目标编号声明的版本号。同一编号出现冲突时整组无效。
+type Labels map[string]string
+
+func (v Labels) Add(id, label string) {
+	if prior, ok := v[id]; ok && prior != label {
+		label = ""
+	}
+	v[id] = label
+}
+
+// Match 一次核对所有编号、产品和版本号。执行时按稳定顺序锁定版本，不展开脚本。
+func (v Labels) Match(ctx context.Context, tx *sql.Tx, product string, lock bool) (map[string]bool, error) {
+	var ids, labels pq.StringArray
+	for id, label := range v {
+		if id != "" && label != "" {
+			ids = append(ids, id)
+			labels = append(labels, label)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	q := `SELECT id FROM delivery_product_versions WHERE ` + readyVersion + ` AND product=$1
+ AND (id,version) IN (SELECT * FROM unnest($2::text[],$3::text[]))`
+	if lock {
+		q += " ORDER BY id FOR SHARE"
+	}
+	var matched pq.StringArray
+	if err := tx.QueryRowContext(ctx, "SELECT ARRAY("+q+")", product, ids, labels).Scan(&matched); err != nil {
+		return nil, err
+	}
+	ready := make(map[string]bool, len(matched))
+	for _, id := range matched {
+		ready[id] = true
+	}
+	return ready, nil
+}
+
+func (p *PlanRegistration) CheckSources(ctx context.Context, product string, refs Labels) error {
+	if p.tx == nil {
 		return planRegistryError(errRegistrationConflict)
 	}
-	var exists int
-	if err := p.tx.QueryRowContext(ctx, `SELECT 1 FROM delivery_product_versions WHERE `+readyVersion+`
- AND product=$1 AND version=$2 AND id=$3 FOR SHARE`, product, label, id).Scan(&exists); err != nil {
+	ready, err := refs.Match(ctx, p.tx, product, true)
+	if err != nil {
 		return planRegistryError(err)
+	}
+	if len(ready) != len(refs) {
+		return planRegistryError(sql.ErrNoRows)
 	}
 	return nil
 }

@@ -1652,6 +1652,16 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	precheck(pv[1])
 	checkStartGate(t, h, plan.ProjectID, true)
 
+	// 两台主机回滚到同一版本。第二台记录的版本号也必须与目标编号匹配。
+	update(`UPDATE delivery_v2_plan_items SET to_version='wrong-label' WHERE id=$1`, plan.Items[1].ID)
+	checkStartGate(t, h, plan.ProjectID, false)
+	h.API(http.MethodGet, base+"/delivery/projects/"+plan.ProjectID, nil, http.StatusOK, &detail)
+	if !maps.Equal(detail.PrecheckPassed, map[string]bool{pv[0].ID: false, pv[1].ID: true}) {
+		t.Errorf("inconsistent rollback target marked ready: %v", detail.PrecheckPassed)
+	}
+	update(`UPDATE delivery_v2_plan_items SET to_version=$2 WHERE id=$1`, plan.Items[1].ID, pv[0].Version)
+	checkStartGate(t, h, plan.ProjectID, true)
+
 	key := h.Server.Sites.CredentialKey
 	h.Server.Sites.CredentialKey = strings.Repeat("ff", 32)
 	reject("params_unavailable", pv[0], pv[1])

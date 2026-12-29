@@ -835,3 +835,46 @@ func TestPlanScriptBatchPostgres(t *testing.T) {
 		t.Fatal("approved namesake hid rejected version")
 	}
 }
+
+func TestPlanSourceVersionLocksPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	ctx := t.Context()
+	batch, err := h.Server.Versions.PreparePlanRegistration(ctx, h.EnvID, "initial-admin", "tester", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	refs := version.Labels{"platform": "v2", "local": "v1"}
+	if batch.CheckSources(ctx, "sample", refs) == nil {
+		t.Fatal("source check before registration lock")
+	}
+	if err := batch.LockTx(ctx, tx, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := batch.CheckSources(ctx, "sample", refs); err != nil {
+		t.Fatal(err)
+	}
+	// 另一条连接能锁定未选中的版本，不能更新已选来源。
+	var free string
+	if err := h.DB.QueryRowContext(ctx, `SELECT string_agg(id,',') FROM (
+  SELECT id FROM delivery_product_versions WHERE id IN ('platform','local','other') FOR UPDATE SKIP LOCKED
+ ) unlocked`).Scan(&free); err != nil || free != "other" {
+		t.Fatalf("unlocked=%s err=%v", free, err)
+	}
+	refs.Add("platform", "v0")
+	refs.Add("platform", "v2")
+	if batch.CheckSources(ctx, "sample", refs) == nil {
+		t.Error("conflicting version numbers were accepted")
+	}
+	if batch.CheckSources(ctx, "sample", version.Labels{"busy": "v3"}) == nil {
+		t.Error("unfinished version accepted")
+	}
+	if batch.CheckSources(ctx, "wrong-product", version.Labels{"local": "v1"}) == nil {
+		t.Error("cross-product source accepted")
+	}
+}
