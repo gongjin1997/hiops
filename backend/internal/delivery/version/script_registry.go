@@ -225,9 +225,9 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 			}
 			for _, name := range added {
 				link := links[scriptKey{pv.ID, name}]
-				if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals
+				if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_script_approvals
   (environment_id,version_id,script_name,sha256,status,reused_existing,ops_script_id,approval_source,decided_by,comment,updated_at)
-  VALUES($1,$2,$3,$4,'approved',$5,$6,$7,$8,$9,now())`, t.env, pv.ID, name, link.digest, link.reused, link.id, link.source, actor.id, comment); err != nil {
+  VALUES($1,$2,$3,$4,'approved',$5,$6,$7,$8,$9,now())`, t.env, pv.ID, name, link.digest, link.reused, link.id, link.source, actor.id, comment)); err != nil {
 					return err
 				}
 			}

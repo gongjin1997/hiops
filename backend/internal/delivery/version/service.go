@@ -224,13 +224,13 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 	defer tx1.Rollback()
-	if _, err := tx1.ExecContext(ctx, `INSERT INTO delivery_product_versions(
+	if err := store.RequireOne(tx1.ExecContext(ctx, `INSERT INTO delivery_product_versions(
  id, product, name, version, status, description,
  manifest_sha256, manifest_json, upgrade_from, connections, signature, signature_alg, signed_verified, created_by
 ) VALUES($1,$2,$3,$4,'importing',$5,$6,$7,$8,$9,$10,$11,$12,$13)`,
 		verID, manifest.Product, manifest.Name, manifest.Version, manifest.Description,
 		manifestDigest, rawManifest, store.TextList(manifest.UpgradeFrom), connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, actorID,
-	); err != nil {
+	)); err != nil {
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
 			return ProductVersion{}, httpx.Rejection("产品版本已存在（版本不可变，禁止覆盖）")
@@ -289,7 +289,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if len(tplDoc) == 0 {
 			tplDoc = json.RawMessage("{}")
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_services(
  id, version_id, service_name, app, tier, depends_on, deploy_mode, template_ref, template_doc,
  artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
  connection_name, sql_file, sql_rollback_file, sql_version, container_manifest, position
@@ -297,7 +297,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			store.UID(), verID, svc.Name, svc.App, svc.Tier, store.TextList(svc.DependsOn), svc.DeployMode, svc.TemplateRef, tplDoc,
 			store.TextList(svc.ArtifactRefs), svc.DefaultReplicas, specJSON, svc.DeployTimeoutSeconds, polJSON, checksJSON,
 			svc.Connection, svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
-		); err != nil {
+		)); err != nil {
 			return ProductVersion{}, err
 		}
 	}
@@ -307,41 +307,41 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if scope != "service" {
 			scope = "environment"
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_params(
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_params(
  id, version_id, param_key, scope, service_name, param_type, required, default_value, sensitive, description
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			store.UID(), verID, p.Key, scope, p.Service, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description,
-		); err != nil {
+		)); err != nil {
 			return ProductVersion{}, err
 		}
 	}
 
 	for _, sc := range manifest.Scripts {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
  id, version_id, script_name, service_name, action, script_type, script_path, content, sha256, params
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
 			store.UID(), verID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params),
-		); err != nil {
+		)); err != nil {
 			return ProductVersion{}, err
 		}
 	}
 
 	for i, a := range manifest.Artifactory {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts(
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_artifacts(
  id, version_id, artifact_id, artifact_type, name, service_name, artifact_version, rel_path, pathname, tag_info, sha256, size_bytes, storage_location, transferred
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 			store.UID(), verID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, filepath.Join(finalDir, artifactFile(i)), a.Transferred,
-		); err != nil {
+		)); err != nil {
 			return ProductVersion{}, err
 		}
 	}
 
 	for _, vf := range versionFiles {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_files(
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_version_files(
  id, version_id, service_name, kind, rel_path, sha256, content
 ) VALUES($1,$2,$3,$4,$5,$6,$7)`,
 			vf.ID, verID, vf.ServiceName, vf.Kind, vf.RelPath, vf.SHA256, vf.Content,
-		); err != nil {
+		)); err != nil {
 			return ProductVersion{}, err
 		}
 	}

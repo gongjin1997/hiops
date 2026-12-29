@@ -412,6 +412,31 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 
 // A failure on the second association occurs after native rows and revisions
 // have been written. Check the whole batch, including the first environment.
+func TestVersionImportSkippedWritesPostgres(t *testing.T) {
+	for _, table := range []string{"delivery_product_versions", "delivery_version_services", "delivery_version_params", "delivery_version_scripts", "delivery_version_artifacts", "delivery_version_files", "delivery_version_script_approvals"} {
+		t.Run(table, func(t *testing.T) {
+			h := sampleproduct.NewClusterHarness(t, 0)
+			req := registrationImport(scriptKit(t, h, "1.0.0", nil), h.EnvID, "sample-runner")
+			before := registrationSnapshot(t, h)
+			registrationExec(t, h.DB, `CREATE FUNCTION skip_version_row() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN RETURN NULL; END $$;
+ CREATE TRIGGER skip_version_row BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION skip_version_row()`)
+			registrationAPI(t, h, "POST", n06System+"/import", req, http.StatusInternalServerError, nil)
+			if registrationSnapshot(t, h) != before {
+				t.Fatal("skipped write left partial version, registration or audit")
+			}
+			dir := filepath.Join(h.PackageRoot, "versions", sampleproduct.ProductCode, "1.0.0")
+			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+				t.Fatal("failed import published a directory")
+			}
+			registrationExec(t, h.DB, `DROP TRIGGER skip_version_row ON `+table)
+			var imported version.ProductVersion
+			registrationAPI(t, h, "POST", n06System+"/import", req, http.StatusCreated, &imported)
+			assertRegistration(t, h, imported, "sample-runner")
+		})
+	}
+}
+
 func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	other := *h

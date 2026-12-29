@@ -389,7 +389,7 @@ func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errRegistrationConflict.Error(), nil)
 	case errInvalidScript:
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errInvalidScript.Error(), nil)
-	case errRegistrationStorage:
+	case errRegistrationStorage, store.ErrWriteCount:
 		httpx.InternalError(w, err)
 	default:
 		return false
