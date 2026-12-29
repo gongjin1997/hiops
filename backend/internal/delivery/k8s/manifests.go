@@ -108,25 +108,35 @@ func ValidateManifestYAML(raw []byte) ([]map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := validateManifestDocuments(docs); err != nil {
+		return nil, err
+	}
+	return docs, nil
+}
+
+func validateManifestDocuments(docs []map[string]any) error {
+	if len(docs) == 0 {
+		return errors.New("容器应用快照缺少渲染对象")
+	}
 	for idx, doc := range docs {
 		kind, _ := doc["kind"].(string)
 		kind = strings.TrimSpace(kind)
 		if kind == "" {
-			return nil, fmt.Errorf("容器清单第 %d 个对象缺少 kind", idx+1)
+			return fmt.Errorf("容器清单第 %d 个对象缺少 kind", idx+1)
 		}
 		if _, ok := AllowedResourceKinds[kind]; !ok {
-			return nil, fmt.Errorf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
+			return fmt.Errorf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
 		}
 		meta, _ := doc["metadata"].(map[string]any)
 		if meta == nil {
-			return nil, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
+			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
 		}
 		name, _ := meta["name"].(string)
 		if strings.TrimSpace(name) == "" {
-			return nil, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
+			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
 		}
 	}
-	return docs, nil
+	return nil
 }
 
 // RenderOptions controls platform-side container manifest rendering (P5-20 #4 / B24).
@@ -847,6 +857,9 @@ func SaveAppliedSnapshot(ctx context.Context, db interface {
 	if db == nil || strings.TrimSpace(snap.EnvID) == "" || strings.TrimSpace(snap.ServiceName) == "" {
 		return errors.New("容器应用快照缺少数据库、环境或服务")
 	}
+	if err := validateManifestDocuments(snap.RenderedDocs); err != nil {
+		return err
+	}
 	rawDocs, err := json.Marshal(snap.RenderedDocs)
 	if err != nil {
 		return err
@@ -875,29 +888,30 @@ ON CONFLICT(environment_id, service_name) DO UPDATE SET
 	return nil
 }
 
+// 漂移检查与回滚读取同一份已应用快照。空对象、缺失标识或错误类型不能视作没有变更。
+func appliedSnapshots(ctx context.Context, db *sql.DB, envID, service string) ([]AppliedSnapshot, error) {
+	return store.Rows(ctx, db, func(rows *sql.Rows, snap *AppliedSnapshot) error {
+		var raw []byte
+		if err := rows.Scan(&snap.EnvID, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &raw, &snap.AppliedRunID, &snap.UpdatedAt); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(raw, &snap.RenderedDocs); err != nil {
+			return fmt.Errorf("解析容器应用快照失败: %w", err)
+		}
+		snap.UpdatedAt = snap.UpdatedAt.UTC()
+		return validateManifestDocuments(snap.RenderedDocs)
+	}, `SELECT environment_id,service_name,revision_id,render_digest,namespace,rendered_docs,applied_run_id,updated_at
+ FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND ($2='' OR service_name=$2) ORDER BY service_name`, envID, service)
+}
+
 // LoadAppliedSnapshot loads the last-known-good rendered Kubernetes objects for (envID, serviceName).
 func LoadAppliedSnapshot(ctx context.Context, db *sql.DB, envID, serviceName string) (AppliedSnapshot, bool, error) {
-	if db == nil {
+	if db == nil || serviceName == "" {
 		return AppliedSnapshot{}, false, nil
 	}
-	var snap AppliedSnapshot
-	var rawDocs []byte
-	err := db.QueryRowContext(ctx, `SELECT environment_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
-FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND service_name=$2`, envID, serviceName).Scan(
-		&snap.EnvID, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &rawDocs, &snap.AppliedRunID, &snap.UpdatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return AppliedSnapshot{}, false, nil
-	}
-	if err != nil {
+	items, err := appliedSnapshots(ctx, db, envID, serviceName)
+	if err != nil || len(items) == 0 {
 		return AppliedSnapshot{}, false, err
 	}
-	if err := json.Unmarshal(rawDocs, &snap.RenderedDocs); err != nil {
-		return AppliedSnapshot{}, false, fmt.Errorf("解析容器应用快照失败: %w", err)
-	}
-	if len(snap.RenderedDocs) == 0 {
-		return AppliedSnapshot{}, false, errors.New("容器应用快照缺少渲染对象")
-	}
-	snap.UpdatedAt = snap.UpdatedAt.UTC()
-	return snap, true, nil
+	return items[0], true, nil
 }

@@ -8,7 +8,6 @@ import (
 	"regexp"
 	"strings"
 
-	auditpkg "hiops/internal/audit"
 	"hiops/internal/delivery/site"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
@@ -308,15 +307,16 @@ func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	report, err := RunK8sDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, strings.TrimSpace(req.ServiceName), actor.ID)
-	if err != nil {
-		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "容器漂移检查未完成，请核对目标服务与集群配置"))
-		return
+	report, err := runDriftCheck(r.Context(), a.DB, a.CredentialKey, envID, strings.TrimSpace(req.ServiceName), actor)
+	var invalid httpx.Rejection
+	switch {
+	case err == nil:
+		httpx.WriteJSON(w, http.StatusOK, report)
+	case errors.Is(err, errSnapshotChanged):
+		httpx.Fail(w, http.StatusConflict, errSnapshotChanged.Error())
+	case errors.As(err, &invalid):
+		httpx.Fail(w, http.StatusUnprocessableEntity, invalid.Error())
+	default:
+		httpx.InternalError(w, err)
 	}
-	_ = auditpkg.RecordEnv(r.Context(), a.DB, manifestAudit(envID, actor, "k8s.drift_check", envID, map[string]any{
-		"serviceName":    req.ServiceName,
-		"checkedObjects": report.CheckedObjects,
-		"driftedCount":   report.DriftedCount,
-	}))
-	httpx.WriteJSON(w, http.StatusOK, report)
 }

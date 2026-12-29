@@ -352,7 +352,10 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, false, nil
 	}
-	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return nil, false, err
+	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, false, fmt.Errorf("K8s GET %s/%s 返回 HTTP %d: %s", kind, name, resp.StatusCode, string(raw))
 	}

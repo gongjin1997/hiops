@@ -4,15 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/base64"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"hiops/internal/httpx"
 	"reflect"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
+	"hiops/internal/audit"
 	"hiops/internal/environment"
+	"hiops/internal/httpx"
 	"hiops/internal/store"
 )
 
@@ -22,7 +25,7 @@ type K8sDriftFinding struct {
 	Kind        string `json:"kind" label:"资源类型"`
 	Namespace   string `json:"namespace" label:"命名空间"`
 	Name        string `json:"name" label:"对象名称"`
-	DriftType   string `json:"driftType" label:"漂移类型"` // object_missing, field_drifted, inspect_error
+	DriftType   string `json:"driftType" label:"漂移类型"` // object_missing, field_drifted
 	FieldPath   string `json:"fieldPath,omitempty" label:"差异字段"`
 	Message     string `json:"message" label:"说明"`
 }
@@ -38,9 +41,10 @@ type K8sDriftReport struct {
 	CheckedAt       time.Time         `json:"checkedAt" label:"检查时间"`
 }
 
-// RunK8sDriftCheck compares every managed Kubernetes object from delivery_k8s_applied_snapshots
-// against the live cluster state via K8s API and flags drifted services in delivery_live_inventory.
-func RunK8sDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, serviceFilter, actorID string) (K8sDriftReport, error) {
+var errSnapshotChanged = errors.New("检查期间服务的应用快照已变化，请重新检查")
+
+// 集群读取不占用数据库事务。只有全部对象成功比对，才写待核对记录与审计。
+func runDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, service string, actor httpx.Actor) (K8sDriftReport, error) {
 	cluster, ok, err := environment.ResolveK8sCluster(ctx, db, credKey, envID)
 	if err != nil {
 		return K8sDriftReport{}, err
@@ -53,92 +57,98 @@ func RunK8sDriftCheck(ctx context.Context, db *sql.DB, credKey, envID, serviceFi
 		return K8sDriftReport{}, err
 	}
 
-	q := `SELECT environment_id, service_name, revision_id, render_digest, namespace, rendered_docs, applied_run_id, updated_at
-FROM delivery_k8s_applied_snapshots WHERE environment_id=$1`
-	args := []any{envID}
-	if strings.TrimSpace(serviceFilter) != "" {
-		q += ` AND service_name=$2`
-		args = append(args, strings.TrimSpace(serviceFilter))
-	}
-	q += ` ORDER BY service_name ASC`
-	rows, err := db.QueryContext(ctx, q, args...)
+	snaps, err := appliedSnapshots(ctx, db, envID, service)
 	if err != nil {
-		return K8sDriftReport{}, err
+		return K8sDriftReport{}, httpx.Rejection("无法读取已应用的容器快照，请核对部署记录后重试")
 	}
-	defer rows.Close()
-
-	var snaps []AppliedSnapshot
-	for rows.Next() {
-		var snap AppliedSnapshot
-		var rawDocs []byte
-		if err := rows.Scan(&snap.EnvID, &snap.ServiceName, &snap.RevisionID, &snap.RenderDigest, &snap.Namespace, &rawDocs, &snap.AppliedRunID, &snap.UpdatedAt); err != nil {
-			return K8sDriftReport{}, err
-		}
-		_ = json.Unmarshal(rawDocs, &snap.RenderedDocs)
-		snaps = append(snaps, snap)
+	if len(snaps) == 0 {
+		return K8sDriftReport{}, httpx.Rejection("没有可供比对的容器应用快照，请确认服务已部署")
 	}
-	if err := rows.Err(); err != nil {
-		return K8sDriftReport{}, err
-	}
-
-	report := K8sDriftReport{
-		EnvID:           envID,
-		CheckedServices: len(snaps),
-		Findings:        []K8sDriftFinding{},
-		CheckedAt:       time.Now().UTC(),
-	}
-	driftedServices := map[string][]string{}
-
+	report := K8sDriftReport{EnvID: envID, CheckedServices: len(snaps), Findings: []K8sDriftFinding{}, CheckedAt: time.Now().UTC()}
+	var ids, targets, summaries pq.StringArray
 	for _, snap := range snaps {
+		var messages []string
 		for _, expected := range snap.RenderedDocs {
-			report.CheckedObjects++
 			kind, ns, name := docIdentity(expected, snap.Namespace)
-			live, exists, gerr := getResource(ctx, client, cluster, kind, ns, name)
-			if gerr != nil {
-				msg := fmt.Sprintf("查询集群对象 %s/%s/%s 失败：%v", kind, ns, name, gerr)
-				report.Findings = append(report.Findings, K8sDriftFinding{
-					ServiceName: snap.ServiceName, Kind: kind, Namespace: ns, Name: name,
-					DriftType: "inspect_error", Message: msg,
-				})
-				driftedServices[snap.ServiceName] = append(driftedServices[snap.ServiceName], msg)
-				continue
+			live, exists, err := getResource(ctx, client, cluster, kind, ns, name)
+			gotKind, gotNS, gotName := docIdentity(live, ns)
+			if err != nil || exists && (gotKind != kind || gotNS != ns || gotName != name) {
+				return K8sDriftReport{}, httpx.Rejection("读取集群对象失败，漂移检查未完成，请检查集群连接和读取权限")
 			}
+			report.CheckedObjects++
+			f := K8sDriftFinding{ServiceName: snap.ServiceName, Kind: kind, Namespace: ns, Name: name}
 			if !exists {
-				msg := fmt.Sprintf("集群中缺少受管对象 %s/%s/%s", kind, ns, name)
-				report.Findings = append(report.Findings, K8sDriftFinding{
-					ServiceName: snap.ServiceName, Kind: kind, Namespace: ns, Name: name,
-					DriftType: "object_missing", Message: msg,
-				})
-				driftedServices[snap.ServiceName] = append(driftedServices[snap.ServiceName], msg)
+				f.DriftType = "object_missing"
+				f.Message = fmt.Sprintf("集群中缺少受管对象 %s/%s/%s", kind, ns, name)
+			} else if path, diff := diffManagedObject(expected, live); path != "" {
+				f.DriftType, f.FieldPath = "field_drifted", path
+				f.Message = fmt.Sprintf("集群对象 %s/%s/%s 受管字段 %s 发生漂移：%s", kind, ns, name, path, diff)
+			} else {
 				continue
 			}
-			if diffPath, diffMsg := diffManagedObject(expected, live); diffPath != "" {
-				msg := fmt.Sprintf("集群对象 %s/%s/%s 受管字段 %s 发生漂移：%s", kind, ns, name, diffPath, diffMsg)
-				report.Findings = append(report.Findings, K8sDriftFinding{
-					ServiceName: snap.ServiceName, Kind: kind, Namespace: ns, Name: name,
-					DriftType: "field_drifted", FieldPath: diffPath, Message: msg,
-				})
-				driftedServices[snap.ServiceName] = append(driftedServices[snap.ServiceName], msg)
-			}
+			report.Findings = append(report.Findings, f)
+			messages = append(messages, f.Message)
+		}
+		if len(messages) > 0 {
+			ids = append(ids, store.UID())
+			targets = append(targets, "container:"+snap.ServiceName)
+			summaries = append(summaries, strings.Join(messages, "；"))
 		}
 	}
-
 	report.DriftedCount = len(report.Findings)
 	report.Drifted = report.DriftedCount > 0
 
-	// Flag drifted container services in delivery_live_inventory_events as unacknowledged drift (待核对).
-	for svc, msgs := range driftedServices {
-		targetKey := "container:" + svc
-		summary := strings.Join(msgs, "；")
-		if _, err := db.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(
- id, environment_id, target_key, source_kind, run_id, summary, actor
-) VALUES($1,$2,$3,'k8s_drift',$4,$5,$6)`,
-			store.UID(), envID, targetKey, "k8s-drift-check", summary, actorID); err != nil {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return K8sDriftReport{}, err
+	}
+	defer tx.Rollback()
+	if err := confirmSnapshots(ctx, tx, envID, service, snaps); err != nil {
+		return K8sDriftReport{}, err
+	}
+	if len(ids) > 0 {
+		result, err := tx.ExecContext(ctx, `INSERT INTO delivery_live_inventory_events(id,environment_id,target_key,source_kind,run_id,summary,actor)
+ SELECT id,$1,target,'k8s_drift','k8s-drift-check',summary,$2 FROM unnest($3::text[],$4::text[],$5::text[]) AS event(id,target,summary)`, envID, actor.ID, ids, targets, summaries)
+		if err != nil {
 			return K8sDriftReport{}, err
 		}
+		if n, err := result.RowsAffected(); err != nil || n != int64(len(ids)) {
+			return K8sDriftReport{}, errors.New("容器漂移记录未完整写入")
+		}
 	}
-
+	ev := manifestAudit(envID, actor, "k8s.drift_check", envID, map[string]any{"serviceName": service, "checkedObjects": report.CheckedObjects, "driftedCount": report.DriftedCount})
+	if err := audit.RecordEnv(ctx, tx, ev); err != nil {
+		return K8sDriftReport{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return K8sDriftReport{}, err
+	}
 	return report, nil
+}
+
+// 复核快照时只锁定版本信息。服务新增、删除、重新应用都需要重新比对。
+func confirmSnapshots(ctx context.Context, tx *sql.Tx, envID, service string, snaps []AppliedSnapshot) error {
+	n := 0
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+		var now AppliedSnapshot
+		if err := rows.Scan(&now.ServiceName, &now.RevisionID, &now.RenderDigest, &now.AppliedRunID, &now.UpdatedAt); err != nil {
+			return err
+		}
+		if n >= len(snaps) {
+			return errSnapshotChanged
+		}
+		was := snaps[n]
+		if now.ServiceName != was.ServiceName || now.RevisionID != was.RevisionID || now.RenderDigest != was.RenderDigest || now.AppliedRunID != was.AppliedRunID || !now.UpdatedAt.Equal(was.UpdatedAt) {
+			return errSnapshotChanged
+		}
+		n++
+		return nil
+	}, `SELECT service_name,revision_id,render_digest,applied_run_id,updated_at FROM delivery_k8s_applied_snapshots
+ WHERE environment_id=$1 AND ($2='' OR service_name=$2) ORDER BY service_name FOR SHARE`, envID, service)
+	if err == nil && n != len(snaps) {
+		return errSnapshotChanged
+	}
+	return err
 }
 
 // diffManagedObject checks that every field owned by the rendered manifest matches the live
