@@ -267,7 +267,7 @@ func (s *Service) handleUpdateRunGroup(w http.ResponseWriter, r *http.Request) {
 // writeRunGroup saves checked content. Each member keeps the template version
 // that is current now unless it names one.
 func (s envScope) writeRunGroup(w http.ResponseWriter, r *http.Request, tx *sql.Tx, g RunGroupRecord, action string, status int) {
-	templates, ok := memberTemplates(w, r, tx, g.Members)
+	templates, ok := memberTemplates(w, r, tx, g.Members, false)
 	if !ok {
 		return
 	}
@@ -284,26 +284,20 @@ func (s envScope) writeRunGroup(w http.ResponseWriter, r *http.Request, tx *sql.
 	}
 }
 
-// memberTemplates reads the template version of every member.
-func memberTemplates(w http.ResponseWriter, r *http.Request, q reader, members []RunGroupMember) ([]TemplateRecord, bool) {
+// Report every missing template and version at its original member index.
+func memberTemplates(w http.ResponseWriter, r *http.Request, q reader, members []RunGroupMember, content bool) ([]TemplateRecord, bool) {
+	templates, err := readMemberTemplates(r.Context(), q, members, content)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return nil, false
+	}
 	var fields httpx.FieldErrors
-	templates := make([]TemplateRecord, len(members))
-	for i, m := range members {
-		t, err := readTemplate(r.Context(), q, m.TemplateID, m.TemplateVersion, "")
-		if errors.Is(err, sql.ErrNoRows) {
-			var exists bool
-			err = q.QueryRowContext(r.Context(), `SELECT EXISTS(SELECT 1 FROM deploy_templates WHERE id=$1)`, m.TemplateID).Scan(&exists)
-			if err == nil && exists {
-				fields.Add(fmt.Sprintf("members[%d].templateVersion", i), "模板版本不存在，请重新选择")
-			} else if err == nil {
-				fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
-			}
+	for i, t := range templates {
+		if t.ID == "" {
+			fields.Add(fmt.Sprintf("members[%d].templateId", i), "找不到当前环境中的模板，请重新选择")
+		} else if t.Version == "" {
+			fields.Add(fmt.Sprintf("members[%d].templateVersion", i), "模板版本不存在，请重新选择")
 		}
-		if err != nil {
-			httpx.InternalError(w, err)
-			return nil, false
-		}
-		templates[i] = t
 	}
 	if fields.Any() {
 		httpx.FailFields(w, fields.List())
@@ -412,7 +406,7 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 		writeFailure(w, r, err)
 		return
 	}
-	templates, ok := memberTemplates(w, r, scope.db, group.Members)
+	templates, ok := memberTemplates(w, r, scope.db, group.Members, true)
 	if !ok {
 		return
 	}

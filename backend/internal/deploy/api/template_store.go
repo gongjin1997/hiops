@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lib/pq"
+
 	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
 )
@@ -32,15 +34,63 @@ func scanTemplate(row rowScanner, more ...any) (TemplateRecord, error) {
 	if err != nil {
 		return TemplateRecord{}, err
 	}
-	t.ReadOnly = t.SourceVersionID != ""
 	t.UpdatedAt = wireTime(updated)
-	if err := json.Unmarshal(params, &t.Parameters); err != nil {
-		return TemplateRecord{}, fmt.Errorf("读取部署模板 %s 的参数: %w", t.ID, err)
-	}
-	if t.Steps, err = decodeSteps(steps); err != nil {
-		return TemplateRecord{}, fmt.Errorf("读取部署模板 %s 的步骤: %w", t.ID, err)
+	if err := t.decodeContent(params, steps); err != nil {
+		return TemplateRecord{}, err
 	}
 	return t, nil
+}
+
+func (t *TemplateRecord) decodeContent(params, steps []byte) error {
+	t.ReadOnly = t.SourceVersionID != ""
+	if err := json.Unmarshal(params, &t.Parameters); err != nil {
+		return fmt.Errorf("读取部署模板 %s 的参数: %w", t.ID, err)
+	}
+	var err error
+	if t.Steps, err = decodeSteps(steps); err != nil {
+		return fmt.Errorf("读取部署模板 %s 的步骤: %w", t.ID, err)
+	}
+	return nil
+}
+
+// Keep one row per input, including repeated versions and missing members.
+// Only execution needs the full documents. Saving and admission use identities.
+func readMemberTemplates(ctx context.Context, q reader, members []RunGroupMember, content bool) ([]TemplateRecord, error) {
+	ids, versions := make(pq.StringArray, len(members)), make(pq.StringArray, len(members))
+	for i, m := range members {
+		ids[i], versions[i] = m.TemplateID, m.TemplateVersion
+	}
+	rows, err := q.QueryContext(ctx, `SELECT coalesce(t.id,''),coalesce(v.version,''),coalesce(v.revision,''),
+ coalesce(v.name,''),coalesce(v.source_version_id,''),CASE WHEN $3 THEN v.parameters END,CASE WHEN $3 THEN v.steps END
+ FROM unnest($1::text[],$2::text[]) WITH ORDINALITY m(id,version,pos)
+ LEFT JOIN deploy_templates t ON t.id=m.id
+ LEFT JOIN deploy_template_versions v ON v.template_id=t.id AND v.live AND v.version=coalesce(nullif(m.version,''),t.current_version)
+ ORDER BY m.pos`, ids, versions, content)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]TemplateRecord, 0, len(members))
+	for rows.Next() {
+		var t TemplateRecord
+		var params, steps []byte
+		if err := rows.Scan(&t.ID, &t.Version, &t.Revision, &t.Name, &t.SourceVersionID, &params, &steps); err != nil {
+			return nil, err
+		}
+		if content && t.Version != "" {
+			if err := t.decodeContent(params, steps); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(out) != len(members) {
+		return nil, fmt.Errorf("读取运行组模板数量不符，期望 %d，读取 %d", len(members), len(out))
+	}
+	return out, nil
 }
 
 func wireTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }

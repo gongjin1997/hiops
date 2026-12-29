@@ -406,13 +406,28 @@ func TestTemplateVersionsMixedGroupPostgres(t *testing.T) {
 	}
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "bad/name"}, 422, nil, nil)
 	configHTTP(t, h, "POST", path+"/versions", stepMap{"version": "three", "expectedRevision": nil}, 422, nil, nil)
+	raw := configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "missing", "members": []stepMap{
+		{"templateId": id}, {"templateId": "missing"}, {"templateId": id, "templateVersion": "absent"}, {"templateId": "missing"},
+	}}, 422, nil, nil)
+	for _, field := range []string{"members[1].templateId", "members[2].templateVersion", "members[3].templateId"} {
+		if !bytes.Contains(raw, []byte(field)) {
+			t.Fatalf("missing field %s in %s", field, raw)
+		}
+	}
 	unchangedVersions(t, h, before)
 	var g, st versionStack
 	configHTTP(t, h, "POST", base+"/run-groups", stepMap{"name": "mixed", "members": []stepMap{
-		{"key": "old", "templateId": id, "templateVersion": "one"}, {"key": "new", "templateId": id, "templateVersion": "two"}}}, 201, &g, nil)
+		{"key": "old", "templateId": id, "templateVersion": "one"}, {"key": "new", "templateId": id, "templateVersion": "two"},
+		{"key": "again", "templateId": id}, {"key": "oldagain", "templateId": id, "templateVersion": "one"}}}, 201, &g, nil)
 	configHTTP(t, h, "POST", base+"/run-groups/"+g.ID+"/execute", stepMap{}, 202, &st, nil)
-	if len(st.Members) != 2 || st.Members[0].TemplateRevision == st.Members[1].TemplateRevision || len(st.Run.Steps) != 2 || st.Run.Steps[0].StepKey != "old:a" || st.Run.Steps[1].StepKey != "new:b" {
-		t.Fatal("mixed version group resolved the wrong steps")
+	if len(st.Members) != 4 || len(st.Run.Steps) != 4 || st.Members[0].TemplateRevision == st.Members[1].TemplateRevision ||
+		st.Members[1].TemplateRevision != st.Members[2].TemplateRevision || st.Members[0].TemplateRevision != st.Members[3].TemplateRevision {
+		t.Fatal("mixed version group resolved the wrong revisions")
+	}
+	for i, want := range []string{"old:a", "new:b", "again:b", "oldagain:a"} {
+		if st.Run.Steps[i].StepKey != want {
+			t.Fatalf("step %d: got %s, want %s", i, st.Run.Steps[i].StepKey, want)
+		}
 	}
 	var same bool
 	err := db.QueryRow(`SELECT r.inputs_json->'members'=s.members AND r.source_ref=s.run_group_id AND r.environment_id=$2 FROM deploy_stacks s JOIN exec_runs r ON r.id=s.execution_run_id WHERE s.id=$1`, st.ID, h.EnvID).Scan(&same)

@@ -4,15 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"hiops/internal/deploy/contract"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
 	"hiops/internal/deploy/api/stackparams"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -290,31 +289,26 @@ func (s *Service) admitStack(w http.ResponseWriter, r *http.Request, scope envSc
 	httpx.WriteJSON(w, 202, st)
 }
 
-// templatesUnchanged selects every template again under the lock and compares
-// it with the content that was checked.
+// Recheck current and pinned versions together while holding the model lock.
 func (s *Service) templatesUnchanged(w http.ResponseWriter, r *http.Request, tx *sql.Tx, plan stackPlan) bool {
-	if x := plan.selection; x != nil {
-		t, err := readTemplate(r.Context(), tx, x.binding.Request.TemplateID, x.binding.Request.TemplateVersion, "")
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			httpx.InternalError(w, err)
-			return false
-		}
-		if err != nil || t.Revision != x.binding.Request.TemplateRevision {
-			stackparams.Changed(w)
-			return false
-		}
-		_, ok := x.binding.Resolve(w, r.Context(), tx, x.defs, s.CredentialKey, x.revision, true)
-		return ok
-	}
-	locked, ok := memberTemplates(w, r, tx, plan.members)
-	if !ok {
+	locked, err := readMemberTemplates(r.Context(), tx, plan.members, false)
+	if err != nil {
+		httpx.InternalError(w, err)
 		return false
 	}
 	for i, t := range locked {
 		if t.Revision != plan.templates[i].Revision {
-			writeFailure(w, r, errRevision)
+			if plan.selection != nil {
+				stackparams.Changed(w)
+			} else {
+				writeFailure(w, r, errRevision)
+			}
 			return false
 		}
+	}
+	if x := plan.selection; x != nil {
+		_, ok := x.binding.Resolve(w, r.Context(), tx, x.defs, s.CredentialKey, x.revision, true)
+		return ok
 	}
 	return true
 }
