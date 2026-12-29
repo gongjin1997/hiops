@@ -50,19 +50,6 @@ type sleepInput struct {
 	Millis  int `json:"millis"`
 }
 
-// containerDeployInput defines the template-editable inputs read by
-// ContainerDeployExecutor. Fields that only the delivery workflow fills stay
-// out of templates.
-type containerDeployInput struct {
-	ServiceName           string            `json:"serviceName" required:"true"`
-	ManifestRevisionID    string            `json:"manifestRevisionId" required:"true"`
-	Namespace             string            `json:"namespace"`
-	Replicas              int               `json:"replicas"`
-	Spec                  map[string]string `json:"spec" field:"stringMap"`
-	RegistryHost          string            `json:"registryHost"`
-	RolloutTimeoutSeconds int               `json:"rolloutTimeoutSeconds"`
-}
-
 type StepInputField struct {
 	Fields            []hoststep.Field `json:"fields,omitempty"`
 	Key               string           `json:"key"`
@@ -107,7 +94,7 @@ func stepFields(typ string) []StepInputField {
 	case "sleepStep":
 		schema = reflect.TypeFor[sleepInput]()
 	case "containerDeploy":
-		schema = reflect.TypeFor[containerDeployInput]()
+		schema = reflect.TypeFor[step.ContainerDeploy]()
 	default:
 		return nil
 	}
@@ -296,7 +283,7 @@ func containerStepInput(e stepErrors) json.RawMessage {
 	if e.st.Disable {
 		return nil
 	}
-	var in containerDeployInput
+	var in step.ContainerDeploy
 	e.decode(&in)
 	if raw, exists := e.st.Config["serviceName"]; !exists {
 		e.config("serviceName", "请填写容器服务名称")
@@ -343,25 +330,6 @@ func containerStepInput(e stepErrors) json.RawMessage {
 			}
 		}
 	}
-	out := map[string]any{
-		"serviceName":        in.ServiceName,
-		"manifestRevisionId": in.ManifestRevisionID,
-	}
-	if in.Namespace != "" {
-		out["namespace"] = in.Namespace
-	}
-	if in.Replicas > 0 {
-		out["replicas"] = in.Replicas
-	}
-	if len(in.Spec) > 0 {
-		out["spec"] = in.Spec
-	}
-	if in.RegistryHost != "" {
-		out["registryHost"] = in.RegistryHost
-	}
-	if in.RolloutTimeoutSeconds > 0 {
-		out["rolloutTimeoutSeconds"] = in.RolloutTimeoutSeconds
-	}
-	raw, _ := json.Marshal(out)
+	raw, _ := json.Marshal(in)
 	return raw
 }

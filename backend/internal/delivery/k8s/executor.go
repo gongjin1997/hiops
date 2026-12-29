@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -11,8 +12,10 @@ import (
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/deploy/step"
 	"hiops/internal/environment"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 )
 
 // ContainerDeployExecutor implements execution.StepExecutor for platform-controlled
@@ -48,24 +51,13 @@ func (e *ContainerDeployExecutor) IdempotencyKey(req execution.DispatchRequest) 
 }
 
 type containerDeployStepInput struct {
-	EnvID                 string            `json:"envId"`
-	Product               string            `json:"product"`
-	ServiceName           string            `json:"serviceName"`
-	VersionID             string            `json:"versionId"`
-	Version               string            `json:"version"`
-	ManifestRevisionID    string            `json:"manifestRevisionId"`
-	ExpectedRenderDigest  string            `json:"expectedRenderDigest"`
-	ParamSnapshotID       string            `json:"paramSnapshotId"`
-	Namespace             string            `json:"namespace"`
-	Replicas              int               `json:"replicas"`
-	Spec                  map[string]string `json:"spec"`
-	RegistryHost          string            `json:"registryHost"`
-	RolloutTimeoutSeconds int               `json:"rolloutTimeoutSeconds"`
-	ManagedByWorkflow     bool              `json:"managedByWorkflow"`
-	// Disallowed legacy fields — explicitly rejected in Validate & Dispatch (P5-20 #4):
-	ManifestYAML      string         `json:"manifestYaml,omitempty"`
-	ContainerManifest string         `json:"containerManifest,omitempty"`
-	Params            map[string]any `json:"params,omitempty"`
+	step.ContainerDeploy
+	Product              string `json:"product"`
+	VersionID            string `json:"versionId"`
+	Version              string `json:"version"`
+	ExpectedRenderDigest string `json:"expectedRenderDigest"`
+	ParamSnapshotID      string `json:"paramSnapshotId"`
+	ManagedByWorkflow    bool   `json:"managedByWorkflow"`
 }
 
 // k8sRolloutReceipt is persisted in exec_targets.receipt_json so asynchronous Query/Cancel
@@ -92,58 +84,44 @@ type k8sRolloutReceipt struct {
 	CancelMessage     string            `json:"cancelMessage,omitempty"`
 }
 
-func (e *ContainerDeployExecutor) Validate(_ context.Context, raw json.RawMessage) error {
+func parseContainerStep(raw json.RawMessage) (containerDeployStepInput, error) {
 	var in containerDeployStepInput
-	if err := json.Unmarshal(raw, &in); err != nil {
-		return fmt.Errorf("containerDeploy 步骤参数 JSON 无效: %w", err)
+	if err := httpx.StrictJSON(bytes.NewReader(raw), &in); err != nil {
+		return in, errors.New("containerDeploy 步骤参数无效，请使用已保存的容器清单修订和参数快照")
 	}
-	if strings.TrimSpace(in.ManifestYAML) != "" || strings.TrimSpace(in.ContainerManifest) != "" {
-		return errors.New("containerDeploy 不再接受内联 YAML（manifestYaml / containerManifest），请先保存容器清单修订并通过 manifestRevisionId 引用")
+	in.ServiceName = strings.TrimSpace(in.ServiceName)
+	in.ManifestRevisionID = strings.TrimSpace(in.ManifestRevisionID)
+	if in.ServiceName == "" {
+		return in, errors.New("containerDeploy 步骤必须指定 serviceName")
 	}
-	if len(in.Params) > 0 {
-		return errors.New("containerDeploy 不允许在步骤输入中传递明文 params，请使用参数快照（paramSnapshotId）")
+	if in.ManifestRevisionID == "" {
+		return in, errors.New("containerDeploy 步骤必须通过 manifestRevisionId 引用已保存的容器清单修订")
 	}
-	if strings.TrimSpace(in.ServiceName) == "" {
-		return errors.New("containerDeploy 步骤必须指定 serviceName")
-	}
-	if strings.TrimSpace(in.ManifestRevisionID) == "" {
-		return errors.New("containerDeploy 步骤必须通过 manifestRevisionId 引用已保存的容器清单修订")
-	}
-	return nil
+	return in, nil
+}
+
+func (e *ContainerDeployExecutor) Validate(_ context.Context, raw json.RawMessage) error {
+	_, err := parseContainerStep(raw)
+	return err
 }
 
 func (e *ContainerDeployExecutor) ExpandTargets(_ context.Context, req execution.ExpandRequest) ([]execution.TargetSpec, error) {
-	var in containerDeployStepInput
-	_ = json.Unmarshal(req.StepInput, &in)
-	svc := strings.TrimSpace(in.ServiceName)
-	if svc == "" {
-		svc = req.ServiceName
+	in, err := parseContainerStep(req.StepInput)
+	if err != nil {
+		return nil, err
 	}
-	if svc == "" {
-		svc = req.StepKey
-	}
-	return []execution.TargetSpec{{
-		Kind:        execution.TargetContainer,
-		Key:         "container:" + svc,
-		ServiceName: svc,
-	}}, nil
+	return []execution.TargetSpec{{Kind: execution.TargetContainer, Key: "container:" + in.ServiceName, ServiceName: in.ServiceName}}, nil
 }
 
 // Dispatch renders the referenced container manifest revision from DB + frozen parameter
 // snapshot, verifies the frozen renderDigest, submits all objects via Server-Side Apply,
 // and returns immediately (Done: false) whenever workloads need asynchronous rollout tracking.
 func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.DispatchRequest) (execution.DispatchResult, error) {
-	if err := e.Validate(ctx, req.StepInput); err != nil {
+	in, err := parseContainerStep(req.StepInput)
+	if err != nil {
 		return execution.DispatchResult{}, err
 	}
-	var in containerDeployStepInput
-	if err := json.Unmarshal(req.StepInput, &in); err != nil {
-		return execution.DispatchResult{}, fmt.Errorf("解析 containerDeploy 输入失败: %w", err)
-	}
-	envID := strings.TrimSpace(in.EnvID)
-	if envID == "" {
-		envID = req.EnvID
-	}
+	envID := req.EnvID
 	cluster, ok, err := environment.ResolveK8sCluster(ctx, e.DB, e.CredentialKey, envID)
 	if err != nil {
 		return execution.DispatchResult{}, err
@@ -152,7 +130,7 @@ func (e *ContainerDeployExecutor) Dispatch(ctx context.Context, req execution.Di
 		return execution.DispatchResult{}, errors.New("当前环境尚未配置已启用的 Kubernetes 集群集成（k8s_cluster）")
 	}
 
-	rev, err := GetRevisionByID(ctx, e.DB, envID, in.ServiceName, strings.TrimSpace(in.ManifestRevisionID))
+	rev, err := GetRevisionByID(ctx, e.DB, envID, in.ServiceName, in.ManifestRevisionID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return execution.DispatchResult{}, fmt.Errorf("容器清单修订 %s 不存在或不属于环境 %s / 服务 %s", in.ManifestRevisionID, envID, in.ServiceName)
@@ -407,11 +385,11 @@ func (e *ContainerDeployExecutor) Query(ctx context.Context, req execution.Query
 	}
 
 	if receipt.SavePending {
-		var in containerDeployStepInput
+		in, err := parseContainerStep(req.StepInput)
 		if !receipt.canResumeSave() || receipt.EnvID != req.EnvID || receipt.RunID != req.RunID ||
 			receipt.reference() != req.ExternalRef || req.TargetKind != execution.TargetContainer || req.TargetKey != "container:"+receipt.ServiceName ||
-			json.Unmarshal(req.StepInput, &in) != nil || in.ServiceName != receipt.ServiceName ||
-			strings.TrimSpace(in.ManifestRevisionID) != receipt.RevisionID || in.ManagedByWorkflow != receipt.ManagedByWorkflow ||
+			err != nil || in.ServiceName != receipt.ServiceName ||
+			in.ManifestRevisionID != receipt.RevisionID || in.ManagedByWorkflow != receipt.ManagedByWorkflow ||
 			in.Product != receipt.Product || in.VersionID != receipt.VersionID || in.Version != receipt.Version {
 			return execution.QueryResult{Status: execution.StatusUnconfirmed, Message: "容器应用记录与本次执行不一致，保持待核对"}, nil
 		}

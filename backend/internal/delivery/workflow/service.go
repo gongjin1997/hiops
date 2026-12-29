@@ -958,7 +958,6 @@ func buildStepSpecForItem(proj Project, it PlanItem, pv version.ProductVersion, 
 			timeoutSec = 180
 		}
 		return "containerDeploy", map[string]any{
-			"envId":                 proj.EnvID,
 			"product":               proj.Product,
 			"serviceName":           it.ServiceName,
 			"versionId":             it.ToVersionID,

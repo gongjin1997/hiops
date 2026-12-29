@@ -54,7 +54,7 @@ func writeK8sManifestFixture(t *testing.T, kitRoot, relDir string, manifest map[
 
 // TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDriftPostgres verifies
 // EVERY completion criterion of P5-20 #4 and Taskbook B24 against a Fake K8s API Server + real PostgreSQL:
-//  1. Container step rejects inline manifestYaml / containerManifest / plaintext params;
+//  1. TestContainerStepContract covers the container step input contract.
 //  2. Whitelist: Deployment + ConfigMap + Secret + Service + Ingress deploy via SSA (fieldManager=hiops, preserving third-party annotations);
 //     ClusterRole / Namespace rejected at save time (422);
 //  3. ${PARAM} substitution from frozen B05 parameter snapshot (never plaintext params in exec_steps);
@@ -74,18 +74,6 @@ func TestB24P520ContainerRevisionsRenderSSAFullRollbackAsyncParallelRestartAndDr
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
 	envID := h.EnvID
-
-	// 1. Validate ContainerDeployExecutor rejects inline YAML & plaintext params!
-	execDirect := &k8s.ContainerDeployExecutor{DB: h.DB, CredentialKey: sampleproduct.CredentialKey}
-	if err := execDirect.Validate(ctx, json.RawMessage(`{"serviceName":"svc","manifestYaml":"kind: ConfigMap"}`)); err == nil {
-		t.Fatalf("B24 #1: expected Validate to reject inline manifestYaml")
-	}
-	if err := execDirect.Validate(ctx, json.RawMessage(`{"serviceName":"svc","containerManifest":"apiVersion: v1\nkind: ConfigMap"}`)); err == nil {
-		t.Fatalf("B24 #1: expected Validate to reject inline containerManifest")
-	}
-	if err := execDirect.Validate(ctx, json.RawMessage(`{"serviceName":"svc","manifestRevisionId":"rev1","params":{"K":"V"}}`)); err == nil {
-		t.Fatalf("B24 #1: expected Validate to reject plaintext params")
-	}
 
 	// Register env-scoped k8s_cluster.
 	r, b := doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/integrations/k8s_cluster", envID), map[string]any{
@@ -442,5 +430,35 @@ stringData:
 	rNoCluster, bNoCluster := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID})
 	if rNoCluster.StatusCode != http.StatusCreated || !strings.Contains(string(bNoCluster), `"gateSatisfied":false`) || !strings.Contains(string(bNoCluster), "当前环境尚未配置") {
 		t.Fatalf("B24 #10: expected env without k8s_cluster to fail precheck (no platform fallback), got (%d): %s", rNoCluster.StatusCode, bNoCluster)
+	}
+}
+
+func TestContainerStepContract(t *testing.T) {
+	ctx := t.Context()
+	e := &k8s.ContainerDeployExecutor{}
+	const input = `"serviceName":"web","manifestRevisionId":"r1"`
+	raw := json.RawMessage("{" + input + "}")
+	if err := e.Validate(ctx, raw); err != nil {
+		t.Fatal(err)
+	}
+	targets, err := e.ExpandTargets(ctx, execution.ExpandRequest{StepInput: raw})
+	if err != nil || len(targets) != 1 || targets[0].ServiceName != "web" || targets[0].Key != "container:web" {
+		t.Fatalf("targets=%v err=%v", targets, err)
+	}
+	for _, bad := range []string{`{}`, `{"serviceName":"web"}`, `{"manifestRevisionId":"r1"}`,
+		`{` + input + `,"manifestYaml":"kind: ConfigMap"}`, `{` + input + `,"containerManifest":""}`,
+		`{` + input + `,"params":{"test":"value"}}`, `{` + input + `,"params":{}}`, `{` + input + `,"envId":"lab"}`,
+		`{` + input + `,"replica":3}`, `{` + input + `}{}`} {
+		raw := json.RawMessage(bad)
+		if err := e.Validate(ctx, raw); err == nil {
+			t.Errorf("validated %s", bad)
+			continue
+		}
+		if got, err := e.ExpandTargets(ctx, execution.ExpandRequest{StepInput: raw, ServiceName: "other", StepKey: "step"}); err == nil || len(got) > 0 {
+			t.Errorf("expanded %s", bad)
+		}
+		if _, err := e.Dispatch(ctx, execution.DispatchRequest{StepInput: raw, EnvID: "lab"}); err == nil {
+			t.Errorf("dispatched %s", bad)
+		}
 	}
 }
