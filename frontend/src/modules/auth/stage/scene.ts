@@ -105,7 +105,7 @@ function markup() {
     bubble(p, 'result0', -8, true) +
     bubble(p, 'result1', 8, true)
   const body = p.rect(0, 0, WIDTH, HEIGHT, 0, glow) + p.part('world', world) + brand()
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEIGHT}" focusable="false">${p.defs()}${body}</svg>`
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-WIDTH / 2} 0 ${WIDTH * 2} ${HEIGHT}" focusable="false">${p.defs()}${body}</svg>`
 }
 
 function choreography(set: Update) {
