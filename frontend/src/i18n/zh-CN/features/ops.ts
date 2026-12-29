@@ -116,7 +116,7 @@ export const ops = {
       actions: '操作',
     },
     empty: '还没有执行记录',
-    emptyDesc: '运维作业、应用堆栈、发布、交付与编排的所有运行记录统一汇总在这里。',
+    emptyDesc: '运维作业、部署堆栈、发布、交付与编排的所有运行记录统一汇总在这里。',
     noMatch: '未找到匹配的执行记录',
     detailPage: {
       progressTitle: '执行进度',
