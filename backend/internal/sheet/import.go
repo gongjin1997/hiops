@@ -133,7 +133,8 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func
 		if line.Action == Failed {
 			continue
 		}
-		if err := preview.Encode(outcome.References); err != nil {
+		// 新增编号由数据库写入时生成。已有记录即使名称没变，也要核对原编号。
+		if err := preview.Encode(append([]string{outcome.Before["id"]}, outcome.References...)); err != nil {
 			return result, err
 		}
 		line.Changes = u.table.changes(outcome)
@@ -169,7 +170,7 @@ func (u *Upload) Run(ctx context.Context, tx *sql.Tx, writer Writer, reason func
 func (t Table) changes(o Outcome) []SheetImportChange {
 	out := []SheetImportChange{}
 	for _, c := range t.Columns {
-		if from, to := o.Before[c.Key], o.After[c.Key]; !c.View && from != to {
+		if from, to := o.Before[c.Key], o.After[c.Key]; !c.View && c.Key != "id" && from != to {
 			out = append(out, SheetImportChange{Column: c.Title, From: from, To: to})
 		}
 	}

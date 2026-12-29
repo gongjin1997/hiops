@@ -72,7 +72,7 @@ var selectProcessHosts = `SELECT x.process_id,h.id,h.name,h.address,h.lifecycle,
 
 type processQuery struct {
 	text, host, state string
-	ids               []string
+	ids, names        []string
 	size, offset      int
 }
 
@@ -101,13 +101,13 @@ func (f processQuery) page(ctx context.Context, scope envapi.Scope) (out CMDBPro
 // 主机和运行状态必须在同一台主机上命中。列表按进程计数，展开当前页的全部关联主机。
 func (f processQuery) read(ctx context.Context, tx *sql.Tx, env string) (out CMDBProcessList, err error) {
 	from := ` FROM cmdb_processes p
- WHERE ($2::text[] IS NULL OR p.id=ANY($2))
+ WHERE ($2::text[] IS NULL OR p.id=ANY($2) OR p.name=ANY($6))
  AND ($3='' OR strpos(lower(p.name),lower($3))>0 OR strpos(lower(p.process_name),lower($3))>0
  OR EXISTS(SELECT 1 FROM cmdb_process_hosts x JOIN cmdb_hosts h ON h.id=x.host_id
  WHERE x.process_id=p.id AND h.deleted_at IS NULL AND strpos(lower(h.name),lower($3))>0))
  AND (($4='' AND $5='') OR EXISTS(SELECT 1 FROM (` + selectProcessHosts + `) s
  WHERE s.process_id=p.id AND ($4='' OR s.id=$4) AND ($5='' OR s.state=$5)))`
-	args := []any{env, pq.Array(f.ids), f.text, f.host, f.state}
+	args := []any{env, pq.Array(f.ids), f.text, f.host, f.state, pq.Array(f.names)}
 	if f.size > 0 {
 		if err = tx.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&out.Total); err != nil {
 			return out, err
@@ -120,7 +120,7 @@ func (f processQuery) read(ctx context.Context, tx *sql.Tx, env string) (out CMD
 	out.Items, err = store.Rows(ctx, tx, func(row *sql.Rows, p *CMDBProcess) error {
 		p.Hosts = []CMDBProcessHost{}
 		return row.Scan(&p.ID, &p.Name, &p.ProcessName, &p.Port, &p.WorkDir, &p.UpdatedBy, &p.UpdatedAt)
-	}, `SELECT p.id,p.name,p.process_name,p.port,p.work_dir,p.updated_by,p.updated_at`+from+` ORDER BY p.name,p.id LIMIT nullif($6::integer,0) OFFSET $7`, append(args, f.size, f.offset)...)
+	}, `SELECT p.id,p.name,p.process_name,p.port,p.work_dir,p.updated_by,p.updated_at`+from+` ORDER BY p.name,p.id LIMIT nullif($7::integer,0) OFFSET $8`, append(args, f.size, f.offset)...)
 	if err != nil || len(out.Items) == 0 {
 		return out, err
 	}

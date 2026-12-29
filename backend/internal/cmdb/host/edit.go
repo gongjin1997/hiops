@@ -79,7 +79,7 @@ func (e *editor) hosts(ids ...string) ([]HostAssetView, error) {
 	if _, err := e.tx.ExecContext(e.ctx, `SELECT 1 FROM cmdb_hosts WHERE id=ANY($1) ORDER BY id FOR UPDATE`, pq.Array(ids)); err != nil {
 		return nil, err
 	}
-	hosts, err := store.Rows(e.ctx, e.tx, scanHost, selectHosts, e.scope.Env, pq.Array(ids), true)
+	hosts, err := readHosts(e.ctx, e.tx, e.scope.Env, ids, true)
 	if err != nil {
 		return nil, err
 	}

@@ -2,6 +2,7 @@ package host
 
 import (
 	"cmp"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -113,7 +114,7 @@ func (a API) export(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hosts, err := All(r.Context(), scope.DB, scope.Env)
+	hosts, err := readHosts(r.Context(), scope.DB, scope.Env, ids, false)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return
@@ -160,7 +161,7 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return sheet.Writer{}, err
 		}
-		in := importer{editor: e, byName: map[string]string{}, rows: map[string]int{}, taken: map[string]bool{}}
+		in := importer{editor: e, rows: map[string]int{}}
 		names, addresses := make([]string, len(input)), make([]string, len(input))
 		batch := len(input) > 1
 		for i, row := range input {
@@ -169,18 +170,9 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 			addresses[i] = canonicalIP(address)
 			batch = batch && row.Values["id"] == ""
 		}
-		// 只查表格涉及的主机，不读取无关主机、节点明细和使用登记。
-		rows, err := tx.QueryContext(e.ctx, `SELECT id,name,address FROM cmdb_hosts h WHERE `+hostref.InUse("h")+` AND (name=ANY($1) OR address=ANY($2))`, pq.Array(names), pq.Array(addresses))
+		in.byName, in.taken, err = SheetHosts(e.ctx, tx, names, addresses)
 		if err != nil {
 			return sheet.Writer{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var id, name, address string
-			if err := rows.Scan(&id, &name, &address); err != nil {
-				return sheet.Writer{}, err
-			}
-			in.byName[name], in.taken[address] = id, true
 		}
 		writer := sheet.Writer{Save: in.row}
 		// 混合更新按行加锁；纯新增整批落库，省去每行的保存点和重复查询。
@@ -188,8 +180,30 @@ func (a API) importHosts(w http.ResponseWriter, r *http.Request) {
 			in.pending = make([]HostAssetView, 0, len(input))
 			writer.Flush = in.flush
 		}
-		return writer, rows.Err()
+		return writer, nil
 	})
+}
+
+// SheetHosts 只锁定表内引用的在用主机，主机表格和进程表格按同一规则解析名称。
+func SheetHosts(ctx context.Context, tx *sql.Tx, names, addresses []string) (map[string]string, map[string]bool, error) {
+	byName, taken := make(map[string]string), make(map[string]bool)
+	if len(names) == 0 && len(addresses) == 0 {
+		return byName, taken, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,address FROM cmdb_hosts h WHERE `+hostref.InUse("h")+`
+ AND (name=ANY($1) OR address=ANY($2)) ORDER BY id FOR SHARE`, pq.Array(names), pq.Array(addresses))
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, address string
+		if err := rows.Scan(&id, &name, &address); err != nil {
+			return nil, nil, err
+		}
+		byName[name], taken[address] = id, true
+	}
+	return byName, taken, rows.Err()
 }
 
 // importer 处理一份主机表格。
@@ -207,16 +221,13 @@ func (in *importer) flush(out []sheet.Outcome) error {
 		return err
 	}
 	for i, host := range hosts {
-		in.result(&out[i], host, true)
+		in.result(&out[i], host)
 	}
 	return nil
 }
 
-func (in *importer) result(out *sheet.Outcome, host HostAssetView, create bool) {
+func (in *importer) result(out *sheet.Outcome, host HostAssetView) {
 	out.After = cells(host, in.tree)
-	if create {
-		out.After["id"] = ""
-	}
 	// 同名的区域或业务节点也可能被删除后重建，确认时同时核对真实编号。
 	out.References = []string{host.RegionID, host.SecurityZoneID, host.TopologyNodeID, host.NodeID}
 }
@@ -265,7 +276,7 @@ func (in *importer) row(row sheet.Row) (out sheet.Outcome, err error) {
 			delete(in.byName, hosts[0].HostName)
 		}
 	}
-	in.result(&out, host, id == "")
+	in.result(&out, host)
 	in.byName[host.HostName], in.rows[host.ID] = host.ID, row.Number
 	return out, nil
 }

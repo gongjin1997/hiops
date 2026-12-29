@@ -99,22 +99,29 @@ func (a API) importProcesses(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	scope.Import(w, r, processTable, "cmdb.process.import", func(tx *sql.Tx, _ []sheet.Row) (sheet.Writer, error) {
+	scope.Import(w, r, processTable, "cmdb.process.import", func(tx *sql.Tx, input []sheet.Row) (sheet.Writer, error) {
 		// 没有编号时按名称认，两个人同时导入同一份表格会各建一条，所以排队。
 		if _, err := tx.ExecContext(r.Context(), `LOCK TABLE cmdb_processes IN SHARE ROW EXCLUSIVE MODE`); err != nil {
 			return sheet.Writer{}, err
 		}
-		in := processImporter{ctx: r.Context(), tx: tx, scope: scope, hosts: map[string]string{}, byID: map[string]CMDBProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
-		hosts, err := host.All(in.ctx, tx, scope.Env)
+		in := processImporter{ctx: r.Context(), tx: tx, scope: scope, byID: map[string]CMDBProcess{}, byName: map[string][]string{}, rows: map[string]int{}}
+		f := processQuery{ids: make([]string, 0, len(input))}
+		var hosts []string
+		for _, row := range input {
+			if id := row.Values["id"]; id != "" {
+				f.ids = append(f.ids, id)
+			} else {
+				f.names = append(f.names, row.Values["name"])
+			}
+			text, _ := row.Text("hostNames")
+			hosts = append(hosts, processHostNames(text)...)
+		}
+		var err error
+		in.hosts, _, err = host.SheetHosts(in.ctx, tx, hosts, nil)
 		if err != nil {
 			return sheet.Writer{}, err
 		}
-		for _, h := range hosts {
-			if h.LifecycleStatus != host.Retired {
-				in.hosts[h.HostName] = h.ID
-			}
-		}
-		page, err := (processQuery{}).read(in.ctx, tx, scope.Env)
+		page, err := f.read(in.ctx, tx, scope.Env)
 		for _, p := range page.Items {
 			in.byID[p.ID] = p
 			in.byName[p.Name] = append(in.byName[p.Name], p.ID)
@@ -166,10 +173,12 @@ func (in *processImporter) row(row sheet.Row) (out sheet.Outcome, err error) {
 	}
 	in.rows[id] = row.Number
 	out.After = processCells(old)
-	if !exists {
-		out.After["id"] = "" // 编号是写入时发的，预览里没有意义
-	}
+	out.References = next.HostIDs
 	return out, err
+}
+
+func processHostNames(text string) []string {
+	return strings.FieldsFunc(text, func(r rune) bool { return strings.ContainsRune("、,，;；\n ", r) })
 }
 
 // read 用一行的内容盖住现在的值，空着的格子不动。
@@ -193,7 +202,7 @@ func (in *processImporter) read(row sheet.Row, old CMDBProcess) (next CMDBProces
 	if text, written := row.Text("hostNames"); written && text != hostNames(old) {
 		changed, next.HostIDs = true, nil
 		var missing []string
-		for name := range strings.FieldsFuncSeq(text, func(r rune) bool { return strings.ContainsRune("、,，;；\n ", r) }) {
+		for _, name := range processHostNames(text) {
 			if id := in.hosts[name]; id != "" {
 				next.HostIDs = append(next.HostIDs, id)
 			} else {

@@ -123,14 +123,14 @@ func scanHost(row *sql.Rows, v *HostAssetView) error {
 	return nil
 }
 
-// All 返回一个环境的全部主机，含已退役的，最近改过的在前。别的业务要看主机也用它。
-func All(ctx context.Context, q store.Queryer, env string) ([]HostAssetView, error) {
-	return store.Rows(ctx, q, scanHost, selectHosts, env, nil, false)
+// nil 表示全部在册主机。空选只导出表头，不展开任何主机。
+func readHosts(ctx context.Context, q store.Queryer, env string, ids []string, detail bool) ([]HostAssetView, error) {
+	return store.Rows(ctx, q, scanHost, selectHosts, env, pq.Array(ids), detail)
 }
 
 // one 读一台主机的最新样子，不存在时返回 sql.ErrNoRows。
 func one(ctx context.Context, q store.Queryer, env, id string) (HostAssetView, error) {
-	hosts, err := store.Rows(ctx, q, scanHost, selectHosts, env, pq.Array([]string{id}), true)
+	hosts, err := readHosts(ctx, q, env, []string{id}, true)
 	if err == nil && len(hosts) == 0 {
 		err = sql.ErrNoRows
 	}
@@ -145,7 +145,7 @@ func (a API) list(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	hosts, err := All(r.Context(), scope.DB, scope.Env)
+	hosts, err := readHosts(r.Context(), scope.DB, scope.Env, nil, false)
 	if err != nil {
 		httpx.InternalError(w, err)
 		return

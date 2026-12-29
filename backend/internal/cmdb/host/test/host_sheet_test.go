@@ -170,3 +170,50 @@ func TestHostSheetBatchIdentityPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestHostSheetSelectedRowsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID + "/hosts"
+	if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle,labels) VALUES
+ ('first','first','192.0.2.4','active','{}'),
+ ('other','other','192.0.2.5','active','{"bad":7}'),
+ ('last','last','192.0.2.6','active','{}')`); err != nil {
+		t.Fatal(err)
+	}
+	// 未选中的主机标签损坏，不应影响表头或其他主机。
+	for _, ids := range [][]string{{}, {"last", "gone", "first"}} {
+		status, book := assettest.JSON(t, h, "POST", path+"/export", map[string]any{"ids": ids})
+		if status != 200 {
+			t.Errorf("selected %v status %d", ids, status)
+			continue
+		}
+		if len(ids) > 0 {
+			result := assettest.Import(t, h, path+"/import", string(book), "", 200)
+			if result.Unchanged != 2 || len(result.Rows) != 2 || result.Rows[0].Name != "last" || result.Rows[1].Name != "first" {
+				t.Errorf("selection order changed: %+v", result)
+			}
+		}
+	}
+}
+
+func TestHostSheetReplacedHostPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID + "/hosts/import"
+	seed := func(id string) {
+		t.Helper()
+		if _, err := h.EnvDB().Exec(`INSERT INTO cmdb_hosts(id,name,address,lifecycle) VALUES($1,'orders','192.0.2.9','active')`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed("before")
+	const file = "主机名,IP 地址,说明\norders,192.0.2.9,压测\n"
+	p := assettest.Import(t, h, path, file, "", 200)
+	if p.Updated != 1 {
+		t.Fatalf("preview: %+v", p)
+	}
+	if _, err := h.EnvDB().Exec(`UPDATE cmdb_hosts SET lifecycle='retired',retired_at=now() WHERE id='before'`); err != nil {
+		t.Fatal(err)
+	}
+	seed("after")
+	assettest.Import(t, h, path, file, p.PreviewID, 409)
+}
