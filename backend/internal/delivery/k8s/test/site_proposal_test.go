@@ -130,7 +130,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		t.Errorf("missing safe partial sync notice: %q", pv.Notice)
 	}
 	var audits int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action='product_version.post_import_sync_failed'`, pv.ID).Scan(&audits); err != nil || audits != 1 {
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE resource_id=$1 AND action='product_version.post_import_sync_failed' AND outcome='failure' AND detail->>'stage'='post_import_sync'`, pv.ID).Scan(&audits); err != nil || audits != 1 {
 		t.Errorf("partial sync audits=%d err=%v", audits, err)
 	}
 	check := func(env, name string, pending, total int) string {

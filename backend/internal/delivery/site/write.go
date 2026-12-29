@@ -1,12 +1,12 @@
 package site
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
 
 	"hiops/internal/audit"
-	"hiops/internal/store"
 )
 
 func requireSiteWrite(result sql.Result, err error) error {
@@ -28,24 +28,8 @@ func requireSiteWrites(result sql.Result, err error, expected int) error {
 }
 
 func recordSiteAudit(ctx context.Context, tx *sql.Tx, envID, actorID, actorName, actorType, action, resID string, detail map[string]any) error {
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		if actorType == store.SubjectTypePersonalToken {
-			if detail == nil {
-				detail = map[string]any{}
-			}
-			detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
-		actorType = "user"
-	}
 	return audit.RecordEnv(ctx, tx, audit.Event{
-		ProjectID:    envID,
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "site_plan",
-		ResourceID:   resID,
-		Outcome:      "success",
-		Detail:       detail,
+		ProjectID: envID, ActorID: actorID, ActorName: actorName, ActorType: cmp.Or(actorType, "user"),
+		Action: action, ResourceType: "site_plan", ResourceID: resID, Detail: detail,
 	})
 }

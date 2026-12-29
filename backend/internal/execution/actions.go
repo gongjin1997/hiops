@@ -1,6 +1,7 @@
 package execution
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
@@ -9,7 +10,6 @@ import (
 	"time"
 
 	"hiops/internal/audit"
-	"hiops/internal/store"
 )
 
 // ResolutionInput carries actor identity and optional target selector and rationale
@@ -51,19 +51,8 @@ func (in ResolutionInput) commitAction(ctx context.Context, tx *sql.Tx, run Run,
 }
 
 func (in ResolutionInput) recordActionTx(ctx context.Context, tx *sql.Tx, run Run, action string, detail map[string]any) error {
-	actorType := in.ActorType
-	if actorType == "" {
-		actorType = "user"
-	}
-	if actorType == store.SubjectTypePersonalToken {
-		actorType = "user"
-		if detail == nil {
-			detail = map[string]any{}
-		}
-		detail["authSubjectType"] = store.SubjectTypePersonalToken
-	}
 	event := audit.Event{
-		ProjectID: run.EnvID, ActorID: in.ActorID, ActorName: in.ActorName, ActorType: actorType,
+		ProjectID: run.EnvID, ActorID: in.ActorID, ActorName: in.ActorName, ActorType: cmp.Or(in.ActorType, "user"),
 		ResourceType: "execution", ResourceID: run.ID, Action: action, Outcome: "success", Detail: detail,
 	}
 	if err := audit.RecordEnv(ctx, tx, event); err != nil {
@@ -83,9 +72,6 @@ func (in ResolutionInput) recordActionTx(ctx context.Context, tx *sql.Tx, run Ru
 			business = make(map[string]any)
 		}
 		business["executionRunId"] = run.ID
-		if in.ActorType == store.SubjectTypePersonalToken {
-			business["authSubjectType"] = in.ActorType
-		}
 		event.Detail = business
 		if err := audit.RecordEnv(ctx, tx, event); err != nil {
 			return fmt.Errorf("未能登记关联业务审计: %w", err)

@@ -1,6 +1,7 @@
 package workflow
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -2040,25 +2041,9 @@ func planWriteError() error {
 	return &GateError{Status: http.StatusInternalServerError, Message: "交付工程状态未能确认，请重新读取工程记录"}
 }
 func recordPlanAudit(ctx context.Context, db audit.DBExec, envID, actorID, actorName, actorType, action, resourceID string, detail map[string]any) error {
-	if actorType == "" || actorType == store.SubjectTypePersonalToken {
-		if actorType == store.SubjectTypePersonalToken {
-			if detail == nil {
-				detail = map[string]any{}
-			}
-			detail["authSubjectType"] = store.SubjectTypePersonalToken
-		}
-		actorType = "user"
-	}
 	return audit.RecordEnv(ctx, db, audit.Event{
-		ProjectID:    envID,
-		ActorType:    actorType,
-		ActorID:      actorID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "delivery_project",
-		ResourceID:   resourceID,
-		Outcome:      "success",
-		Detail:       detail,
+		ProjectID: envID, ActorID: actorID, ActorName: actorName, ActorType: cmp.Or(actorType, "user"),
+		Action: action, ResourceType: "delivery_project", ResourceID: resourceID, Detail: detail,
 	})
 }
 

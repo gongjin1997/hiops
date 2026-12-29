@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/audit"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
 	"hiops/internal/store"
@@ -230,10 +231,11 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 					return err
 				}
 			}
-			if err := recordEnvAudit(ctx, tx, t.env, actor.id, actor.name, actor.kind, "script.register.from_version", pv.ID, map[string]any{
+			event := actor.event(t.env, "script.register.from_version", pv.ID, map[string]any{
 				"product": pv.Product, "version": pv.Version, "registeredCount": registered,
 				"reusedCount": len(added) - registered, "totalScripts": len(pv.Scripts), "comment": comment,
-			}); err != nil {
+			})
+			if err := audit.RecordEnv(ctx, tx, event); err != nil {
 				return err
 			}
 		}

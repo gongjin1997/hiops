@@ -110,6 +110,11 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	// 1. First import succeeds and stores SQL, rollback SQL, and container manifest in delivery_version_files.
 	var v1 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relV1}, http.StatusCreated, &v1)
+	var audits int
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='product_version.import'
+ AND resource_id=$1 AND resource_type='product_version' AND outcome='success' AND detail->>'product'='b16-prod'`, v1.ID).Scan(&audits); err != nil || audits != 1 {
+		t.Fatalf("import audits=%d err=%v", audits, err)
+	}
 	if len(v1.Files) != 3 {
 		t.Fatalf("expected 3 version files (sql, sql_rollback, container_manifest), got %+v", v1.Files)
 	}
@@ -228,6 +233,23 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 		t.Fatalf("expected final dir %s not to exist after fault, stat err=%v", finalV2Dir, err)
 	}
 
+	cleanSvc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: storeRoot})
+	if _, err := h.DB.ExecContext(ctx, `ALTER TABLE audit_platform_logs ADD CONSTRAINT reject_import CHECK (action <> 'product_version.import') NOT VALID`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "initial-admin", "admin", "user"); err == nil {
+		t.Fatal("import committed without its audit")
+	}
+	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod' AND version='2.0.0'`).Scan(&leftoverRows); err != nil || leftoverRows != 0 {
+		t.Fatalf("audit failure left %d versions: %v", leftoverRows, err)
+	}
+	if _, err := os.Stat(finalV2Dir); !os.IsNotExist(err) {
+		t.Fatalf("audit failure left version directory: %v", err)
+	}
+	if _, err := h.DB.ExecContext(ctx, `ALTER TABLE audit_platform_logs DROP CONSTRAINT reject_import`); err != nil {
+		t.Fatal(err)
+	}
+
 	// 3. Pre-existing leftover finalDir refuses import without overwriting!
 	if err := os.MkdirAll(finalV2Dir, 0o755); err != nil {
 		t.Fatal(err)
@@ -236,7 +258,6 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	if err := os.WriteFile(sentinel, []byte("keep-me"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	cleanSvc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: storeRoot})
 	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "目标目录已存在") {
 		t.Fatalf("expected pre-existing finalDir rejection, got %v", err)
 	}
