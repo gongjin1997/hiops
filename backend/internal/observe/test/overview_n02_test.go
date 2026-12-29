@@ -78,15 +78,15 @@ func TestN02IndependentExecutionListPostgres(t *testing.T) {
  ('stack-child',$1,'stack','failed',$2,$2)`, env, at)
 		u01Exec(t, h.DB, `INSERT INTO observe_check_results(run_id,attempt,verdict) VALUES('manual',1,'failed'),('manual',2,'failed')`)
 		u01SeedExecRun(t, h.DB, h.EnvID, "other", execution.KindOpsJob, "shared", "failed", at)
-		query := n02Window(t, h, env, 7, 5, 3)
+		query := n02Window(t, h, env, 7, 6, 4)
 		page := n02List(t, h, env, query)
-		n02IDs(t, page, "template", "sent", "failed", "manual", "periodic")
-		n02IDs(t, n02List(t, h, env, query+"&status=failed"), "manual", "periodic", "failed")
-		n02IDs(t, n02List(t, h, env, "type=ops_job&status=failed,succeeded"), "manual", "periodic", "failed", "sent")
+		n02IDs(t, page, "template", "sent", "failed", "manual", "periodic", "stack-child")
+		n02IDs(t, n02List(t, h, env, query+"&status=failed"), "manual", "periodic", "stack-child", "failed")
+		n02IDs(t, n02List(t, h, env, "type=ops_job&status=failed,succeeded"), "manual", "periodic", "stack-child", "failed", "sent")
 		n02IDs(t, n02List(t, h, h.EnvID, query), "other")
 		base := "/api/v1/environments/" + env
 		for _, row := range page.Items {
-			if row.ID == "manual" || row.ID == "periodic" {
+			if row.ID == "manual" || row.ID == "periodic" || row.ID == "stack-child" {
 				if row.Type != "ops_job" || row.TypeLabel != "服务检查" || row.DetailPath != base+"/check-runs/"+row.ID || row.Status != "failed" {
 					t.Errorf("bad check reference: %+v", row)
 				}
