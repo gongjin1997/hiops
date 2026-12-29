@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -200,52 +201,68 @@ func TestProjectCreateConcurrentDisablePostgres(t *testing.T) {
 // Freeze a reader after the project header and publish a replan while it
 // waits. Either snapshot is usable; a header from one with the other's
 // targets or waivers could offer an action against the wrong attempt.
-func TestDeliveryProjectSnapshotPostgres(t *testing.T) {
-	h, _, _ := callbackFixture(t)
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+// 先让读事务读到工程头，再在读取明细前提交并发变更。
+func projectAcrossUpdate(t *testing.T, h *sampleproduct.ClusterHarness, id, update string) (workflow.Project, workflow.Project) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	svc := h.Server.Workflows
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='failed',plan_digest='old' WHERE id='p';
-    UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='i'`)
 	writer, err := h.DB.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer writer.Rollback()
-	if _, err := writer.ExecContext(ctx, `LOCK TABLE delivery_v2_plan_items IN ACCESS EXCLUSIVE MODE;
-        UPDATE delivery_v2_projects SET status='planned',execution_run_id='',plan_digest='new' WHERE id='p';
-        UPDATE delivery_v2_plan_items SET execution_status='pending',execution_id='',execution_step_id='' WHERE id='i'`); err != nil {
+	if _, err = writer.ExecContext(ctx, "LOCK TABLE delivery_v2_plan_items IN ACCESS EXCLUSIVE MODE; "+update); err != nil {
 		t.Fatal(err)
 	}
 	type result struct {
 		p   workflow.Project
 		err error
 	}
-	done := make(chan result, 1)
-	go func() {
-		p, err := svc.GetProject(ctx, h.EnvID, "p")
-		done <- result{p, err}
-	}()
-	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_plan_items", 8*time.Second)
+	read := func() result { p, err := h.Server.Workflows.GetProject(ctx, h.EnvID, id); return result{p, err} }
+	first := make(chan result, 1)
+	go func() { first <- read() }()
+	waitForLockWaiterOnTable(t, h.DB, "delivery_v2_plan_items", 12*time.Second)
 	if err := writer.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	check := func(p workflow.Project, err error, digest, status, item, run string) {
+	before, after := <-first, read()
+	if before.err != nil || after.err != nil {
+		t.Fatal(before.err, after.err)
+	}
+	return before.p, after.p
+}
+
+func TestDeliveryProjectPrecheckSnapshotPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	f.plan(t, "/plan")
+	f.stageAdmission(t)
+	before, after := projectAcrossUpdate(t, f.h, f.project.ID, `UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days'`)
+	id := f.versions[0].ID
+	if !before.PrecheckPassed[id] || after.PrecheckPassed[id] || len(after.PrecheckPassed) != len(before.PrecheckPassed) ||
+		!slices.Contains(before.AllowedActions, "start") || slices.Contains(after.AllowedActions, "start") {
+		t.Errorf("precheck snapshot before=%v after=%v", before.PrecheckPassed, after.PrecheckPassed)
+	}
+}
+
+func TestDeliveryProjectSnapshotPostgres(t *testing.T) {
+	h, _, _ := callbackFixture(t)
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET status='failed',plan_digest='old' WHERE id='p';
+    UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE id='i'`)
+	before, after := projectAcrossUpdate(t, h, "p", `UPDATE delivery_v2_projects SET status='planned',execution_run_id='',plan_digest='new' WHERE id='p';
+        UPDATE delivery_v2_plan_items SET execution_status='pending',execution_id='',execution_step_id='' WHERE id='i'`)
+	check := func(p workflow.Project, digest, status, item, run string) {
 		t.Helper()
-		if err != nil || len(p.PlanItems) != 1 {
-			t.Fatalf("items=%d err=%v", len(p.PlanItems), err)
+		if len(p.PlanItems) != 1 {
+			t.Fatalf("items=%d", len(p.PlanItems))
 		}
 		it := p.PlanItems[0]
 		if p.Status != status || p.PlanDigest != digest || it.ExecutionStatus != item || it.ExecutionID != run || p.ExecutionRunID != run {
 			t.Errorf("header=%s/%s/%s item=%s/%s want %s/%s/%s/%s", p.PlanDigest, p.Status, p.ExecutionRunID, it.ExecutionID, it.ExecutionStatus, digest, status, run, item)
 		}
 	}
-	before := <-done
-	check(before.p, before.err, "old", "failed", "failed", "r")
-	after, err := svc.GetProject(ctx, h.EnvID, "p")
-	check(after, err, "new", "planned", "pending", "")
+	check(before, "old", "failed", "failed", "r")
+	check(after, "new", "planned", "pending", "")
 }
-
 func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	svc, ctx := h.Server.Workflows, t.Context()
@@ -618,6 +635,9 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			path := seedAdvance(t, h, tc.id, tc.scenario, tc.step)
+			if tc.id == "deploy" {
+				planExec(t, h.DB, `UPDATE delivery_v2_projects SET target_version_id='no-checks',target_version='1.1' WHERE id=$1`, tc.id)
+			}
 			if tc.id == "deploy-missing" {
 				planExec(t, h.DB, "UPDATE delivery_v2_projects SET plan_frozen=true WHERE id=$1", tc.id)
 			}
@@ -663,6 +683,13 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 			}
 			var out workflow.Project
 			h.API(http.MethodPost, path, req, tc.code, &out)
+			if tc.id == "deploy" {
+				var fresh workflow.Project
+				h.API(http.MethodGet, strings.TrimSuffix(path, "/actions/next"), nil, 200, &fresh)
+				if !maps.Equal(fresh.PrecheckPassed, map[string]bool{"no-checks": false}) || !maps.Equal(fresh.PrecheckPassed, out.PrecheckPassed) {
+					t.Errorf("next and detail precheck differ: next=%v detail=%v", out.PrecheckPassed, fresh.PrecheckPassed)
+				}
+			}
 			var events, audits int
 			err := h.DB.QueryRowContext(t.Context(), `SELECT
  (SELECT count(*) FROM delivery_v2_events WHERE environment_id=$1 AND project_id=$2 AND event_type='step.advanced' AND step_key=$3),

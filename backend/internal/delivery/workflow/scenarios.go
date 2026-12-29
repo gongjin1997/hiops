@@ -270,6 +270,7 @@ type EvalContext struct {
 	PlanItems      []PlanItem
 	Summary        ProjectSummary
 	PrecheckOK     bool
+	precheckPassed map[string]bool
 	PrecheckReason string
 	ParamsValid    bool
 	// StopReason is the reason recorded when an operator stopped the run; shown

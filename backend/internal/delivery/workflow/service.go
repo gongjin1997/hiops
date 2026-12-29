@@ -368,22 +368,19 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 // GetProject loads the full Track-2 project with synced execution state, evaluated backend
 // step tree, plan items, summary, waivers, and allowed commands.
 func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Project, error) {
-	proj, stopReason, err := s.projectSnapshot(ctx, envID, projectID, true)
+	ec, err := s.projectSnapshot(ctx, envID, projectID, true)
 	if err != nil {
 		return Project{}, err
 	}
-	ec := s.projectEvaluation(ctx, proj, stopReason)
-	return projectView(ec, s.rolloutInputs(ctx, proj, proj.PlanItems, nil)), nil
+	return projectView(ec, s.rolloutInputs(ctx, ec.Project, ec.Project.PlanItems, nil)), nil
 }
 
-func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReason string) EvalContext {
+func (s *Service) projectEvaluation(ctx context.Context, tx *sql.Tx, proj Project, stopReason string) EvalContext {
 	gate := projectGate{paramsValid: true}
 	if proj.Status != StatusAccepted && proj.Status != StatusAbandoned {
-		gate = s.projectPrechecks(ctx, nil, proj, proj.PlanItems, true)
-		if proj.Scenario == ScenarioRollback {
-			proj.PrecheckPassed = gate.passed
-		} else if proj.Scenario != ScenarioDialingTest && proj.TargetVersionID != "" {
-			proj.PrecheckPassed = map[string]bool{proj.TargetVersionID: len(gate.issues) == 0}
+		gate = s.projectPrechecks(ctx, tx, proj, proj.PlanItems, true)
+		if proj.Scenario != ScenarioRollback && proj.Scenario != ScenarioDialingTest && proj.TargetVersionID != "" {
+			gate.passed = map[string]bool{proj.TargetVersionID: len(gate.issues) == 0}
 		}
 	}
 	var reasons []string
@@ -391,7 +388,7 @@ func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReaso
 		reasons = append(reasons, v.Message)
 	}
 	return EvalContext{
-		Project: proj, ParamsValid: gate.paramsValid, PrecheckOK: len(gate.issues) == 0,
+		Project: proj, ParamsValid: gate.paramsValid, PrecheckOK: len(gate.issues) == 0, precheckPassed: gate.passed,
 		PrecheckReason: strings.Join(reasons, "。"), StopReason: stopReason,
 	}
 }
@@ -400,39 +397,41 @@ func (s *Service) projectEvaluation(ctx context.Context, proj Project, stopReaso
 // Active projects get one nonblocking refresh first (D-08). End the
 // original snapshot before acquiring a writer connection, then start
 // a fresh one so both a concurrent retry and our own changes are visible.
-func (s *Service) projectSnapshot(ctx context.Context, envID, projectID string, refresh bool) (Project, string, error) {
+func (s *Service) projectSnapshot(ctx context.Context, envID, projectID string, refresh bool) (EvalContext, error) {
 	tx, err := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return Project{}, "", err
+		return EvalContext{}, err
 	}
 	defer tx.Rollback()
 	proj, err := readProjectRow(ctx, tx, envID, projectID)
 	if err != nil {
-		return Project{}, "", err
+		return EvalContext{}, err
 	}
 	active := ((proj.Status == StatusRunning || proj.Status == StatusStopped) && proj.ExecutionRunID != "") ||
 		(proj.Status == StatusVerifying && proj.VerifyRunID != "")
 	if refresh && active && s.ExecutionService != nil {
 		if err := tx.Rollback(); err != nil {
-			return Project{}, "", err
+			return EvalContext{}, err
 		}
 		if err := s.syncExecution(ctx, envID, projectID, false); err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return Project{}, "", err
+			return EvalContext{}, err
 		}
 		return s.projectSnapshot(ctx, envID, projectID, false)
 	}
 	if err := loadProjectDetails(ctx, tx, &proj); err != nil {
-		return Project{}, "", err
+		return EvalContext{}, err
 	}
 	var reason sql.NullString
 	if proj.Status == StatusStopped {
 		err = tx.QueryRowContext(ctx, `SELECT payload->>'reason' FROM delivery_v2_events
  WHERE environment_id=$1 AND project_id=$2 AND event_type='project.stopped' ORDER BY seq DESC LIMIT 1`, envID, projectID).Scan(&reason)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return Project{}, "", err
+			return EvalContext{}, err
 		}
 	}
-	return proj, reason.String, tx.Commit()
+	// 门禁和计划必须来自同一快照。只读事务由 defer 释放，保留预检查询失败的具体提示。
+	ec := s.projectEvaluation(ctx, tx, proj, reason.String)
+	return ec, ctx.Err()
 }
 
 // Both the start response and a subsequent GET expose the same plan details.
@@ -467,6 +466,7 @@ func projectView(ec EvalContext, specs map[version.ServiceKey]version.RolloutInp
 	ec.Summary = summary
 	ec.Project.Summary = &summary
 	proj := ec.Project
+	proj.PrecheckPassed = ec.precheckPassed
 	proj.StepTree = EvaluateStepTree(ec)
 	proj.AllowedActions = computeAllowedActions(proj, summary, ec.PrecheckOK && ec.ParamsValid)
 	if slices.Contains(proj.AllowedActions, "start") || slices.Contains(proj.AllowedActions, "retry") {
@@ -1625,14 +1625,14 @@ func (s *Service) ConfirmItemRemoved(ctx context.Context, envID, projectID strin
 // Work on a snapshot while reading the external gates. A concurrent replan,
 // stop or receipt can invalidate the result without moving current_step.
 func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expectedStep, actorID, actorName, actorType string) (Project, error) {
-	before, stopReason, err := s.projectSnapshot(ctx, envID, projectID, true)
+	ec, err := s.projectSnapshot(ctx, envID, projectID, true)
 	if err != nil {
 		return Project{}, err
 	}
+	before := ec.Project
 	if before.Status == StatusAccepted || before.Status == StatusAbandoned {
 		return Project{}, &GateError{Status: http.StatusConflict, Message: "工程已只读结束，不可推进步骤"}
 	}
-	ec := s.projectEvaluation(ctx, before, stopReason)
 	ec.PlanItems = before.PlanItems
 	ec.Summary = computeProjectSummary(before, before.PlanItems)
 	next, err := nextProjectStep(EvaluateStepTree(ec), before.CurrentStep, expectedStep)
