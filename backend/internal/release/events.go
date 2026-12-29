@@ -12,7 +12,6 @@ import (
 	"hiops/internal/iam/token"
 	"hiops/internal/store"
 	"net/http"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -168,12 +167,11 @@ func isReleaseFeedRevokedError(err error) bool {
 	return rerr.Status == http.StatusUnauthorized || rerr.Status == http.StatusForbidden || rerr.Status == http.StatusNotFound
 }
 
-// An authorization check and its event batch share one snapshot; a stream revalidates its credential on every batch.
-func (s *Service) ReleaseFeedForTest(ctx context.Context, project, release, session string, after int64) ([]ReleaseEvent, int64, error) {
-	return s.releaseFeed(ctx, project, release, releaseEventCredential{
-		Kind:   releaseEventAuthSession,
-		Digest: session,
-	}, after)
+type ReleaseEventBatch struct {
+	Items   []ReleaseEvent `json:"items" label:"本页发布事件" required:"true"`
+	Next    int64          `json:"next,string" label:"下次读取的事件游标" required:"true"`
+	Latest  int64          `json:"latest,string" label:"最新事件编号" required:"true"`
+	HasMore bool           `json:"hasMore" label:"还有后续事件" required:"true"`
 }
 
 const releaseEventColumns = `seq,COALESCE(task_id,''),COALESCE(node_id,''),kind,status,progress,message,created_at`
@@ -182,6 +180,7 @@ func scanReleaseEvent(row *sql.Rows, e *ReleaseEvent) error {
 	return row.Scan(&e.Seq, &e.TaskID, &e.NodeID, &e.Kind, &e.Status, &e.Progress, &e.Message, &e.CreatedAt)
 }
 
+// 每批在同一快照中核对权限和游标，再读取增量。追平时不再查询事件内容。
 func (s *Service) releaseFeed(ctx context.Context, project, release string, cred releaseEventCredential, after int64) ([]ReleaseEvent, int64, error) {
 	tx, e := s.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
@@ -192,23 +191,24 @@ func (s *Service) releaseFeed(ctx context.Context, project, release string, cred
 		return nil, 0, e
 	}
 	var latest int64
-	e = tx.QueryRowContext(ctx, "SELECT COALESCE((SELECT max(seq) FROM release_events WHERE release_id=r.id),0) FROM release_records r WHERE r.environment_id=$1 AND r.id=$2", project, release).Scan(&latest)
+	var belongs bool
+	e = tx.QueryRowContext(ctx, `SELECT
+        COALESCE((SELECT max(seq) FROM release_events WHERE release_id=r.id),0),
+        $3::bigint=0 OR EXISTS(SELECT 1 FROM release_events WHERE release_id=r.id AND seq=$3)
+        FROM release_records r WHERE r.environment_id=$1 AND r.id=$2`, project, release, after).Scan(&latest, &belongs)
 	if e != nil {
 		return nil, 0, e
 	}
 	if after > latest {
 		return nil, latest, httpx.ReleaseConflict("事件游标超出当前发布范围")
 	}
-	if after != 0 {
-		var belongs bool
-		if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM release_events WHERE release_id=$1 AND seq=$2)", release, after).Scan(&belongs); e != nil {
-			return nil, latest, e
-		}
-		if !belongs {
-			return nil, latest, httpx.ReleaseConflict("事件游标不属于此发布")
-		}
+	if !belongs {
+		return nil, latest, httpx.ReleaseConflict("事件游标不属于此发布")
 	}
-	out, e := store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+` FROM release_events WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100`, release, after)
+	out := []ReleaseEvent{}
+	if after < latest {
+		out, e = store.Rows(ctx, tx, scanReleaseEvent, `SELECT `+releaseEventColumns+` FROM release_events WHERE release_id=$1 AND seq>$2 ORDER BY seq LIMIT 100`, release, after)
+	}
 	if e == nil {
 		e = tx.Commit()
 	}
@@ -240,7 +240,7 @@ func (s *Service) ReleaseEvents(w http.ResponseWriter, r *http.Request) {
 			next = batch[len(batch)-1].Seq
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		httpx.WriteJSON(w, 200, map[string]any{"items": batch, "next": strconv.FormatInt(next, 10), "latest": strconv.FormatInt(latest, 10), "hasMore": next < latest})
+		httpx.WriteJSON(w, 200, ReleaseEventBatch{Items: batch, Next: next, Latest: latest, HasMore: next < latest})
 		return
 	}
 	w.Header().Set("Content-Type", "text/event-stream")

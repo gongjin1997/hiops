@@ -3176,6 +3176,13 @@ export interface ReleaseEvent {
   taskId?: string;
 }
 
+export interface ReleaseEventBatch {
+  hasMore: boolean;
+  items: ReleaseEvent[];
+  latest: string;
+  next: string;
+}
+
 export interface ReleaseInput {
   application: string;
   artifactId: string;

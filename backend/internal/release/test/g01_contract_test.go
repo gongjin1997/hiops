@@ -4,6 +4,7 @@ import (
 	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"unicode"
@@ -47,6 +48,14 @@ func isReleaseRoute(spec httpx.RouteSpec) bool {
 
 func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 	doc, specs := app.CollectOpenAPIWithSpecs()
+
+	batch, _ := doc.Components.Schemas["ReleaseEventBatch"].(map[string]any)
+	required, _ := batch["required"].([]string)
+	for _, key := range []string{"items", "next", "latest", "hasMore"} {
+		if !slices.Contains(required, key) {
+			t.Fatalf("事件分页响应缺少必填字段 %s: %v", key, required)
+		}
+	}
 
 	var matched []httpx.RouteSpec
 	for _, spec := range specs {

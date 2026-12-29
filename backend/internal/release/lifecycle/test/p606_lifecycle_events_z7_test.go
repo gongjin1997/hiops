@@ -687,6 +687,15 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 	if len(allFeed.Items) < 5 {
 		t.Fatalf("expected >=5 events on rel1, got %d", len(allFeed.Items))
 	}
+	last := allFeed.Items[len(allFeed.Items)-1].Seq
+	if allFeed.Next != last || allFeed.Latest != last || allFeed.HasMore {
+		t.Fatalf("初始事件游标有误 %s", allRaw)
+	}
+	idleResp, idleRaw := doJSON(http.MethodGet, path+"?after="+last, nil, nil)
+	var idle eventFeed
+	if err := json.Unmarshal(idleRaw, &idle); err != nil || idleResp.StatusCode != http.StatusOK || idle.Items == nil || len(idle.Items) != 0 || idle.Next != last || idle.Latest != last || idle.HasMore {
+		t.Fatalf("续读到末尾应保留游标并返回空数组 %d %s", idleResp.StatusCode, idleRaw)
+	}
 	midIdx := len(allFeed.Items) / 2
 	midSeq := allFeed.Items[midIdx].Seq
 	wantTail := len(allFeed.Items) - midIdx - 1

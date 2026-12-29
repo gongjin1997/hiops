@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { ReleaseEvent, ReleaseEventBatch } from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { openStream } from '@/lib/request/stream'
 import { api, enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import type { ReleaseEvent } from '../api'
 import type { Access } from '../catalog/access'
 import { belongs } from '../catalog/data'
 import L from '../catalog/messages.json'
@@ -51,15 +51,8 @@ export function merge(...groups: ReleaseEvent[][]) {
   return [...unique.values()].sort((a, b) => compare(a.seq, b.seq))
 }
 
-interface EventBatchResponse {
-  items?: unknown
-  next?: unknown
-  latest?: unknown
-  hasMore?: unknown
-}
-
 export function parseEventBatch(data: unknown, after: string, env: string, id: string) {
-  const raw = data as EventBatchResponse | null | undefined
+  const raw = data as ReleaseEventBatch | null | undefined
   if (
     !Array.isArray(raw?.items) ||
     raw.items.length > 100 ||
@@ -139,7 +132,7 @@ export function useEarlierEvents(
     setError('')
     const after = cursorRef.current
     try {
-      const res = await api.get<EventBatchResponse>(
+      const res = await api.get<ReleaseEventBatch>(
         envApi(s.env, '/releases/' + enc(id) + '/events'),
         {
           query: { after },

@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -1141,12 +1140,5 @@ func TestReleaseEventsResumeDisconnectAndLastEventIDCompletenessPostgres(t *test
 				t.Fatalf("merged SSE seqs (%d) != DB seqs (%d): no duplicates or omissions allowed", len(merged), len(wantAll))
 			}
 		})
-	}
-
-	// Verify exported legacy ReleaseFeed still rejects invalid/forged session digests cleanly.
-	_, _, err := h.srv.ReleaseService().ReleaseFeedForTest(t.Context(), "main", h.relA1, store.TokenDigest("nonexistent"), 0)
-	var rerr *httpx.ReleaseError
-	if !errors.As(err, &rerr) || (rerr.Status != http.StatusUnauthorized && rerr.Status != http.StatusForbidden) {
-		t.Fatalf("legacy ReleaseFeed invalid session err=%v want 401/403 ReleaseError", err)
 	}
 }

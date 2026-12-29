@@ -32,12 +32,7 @@ func init() {
 			"GET /environments/{environment}/releases/{release}/events": {
 				Summary:           "获取软件发布事件列表或事件流",
 				SuccessMediaTypes: []string{"application/json", "text/event-stream"},
-				ResponseTypes: []any{struct {
-					Items   []ReleaseEvent `json:"items"`
-					Next    string         `json:"next"`
-					Latest  string         `json:"latest"`
-					HasMore bool           `json:"hasMore"`
-				}{}},
+				ResponseTypes:     []any{ReleaseEventBatch{}},
 				QueryParameters: []map[string]any{
 					openapi.StringParameter("query", "stream", "为 1 时返回事件流，否则返回 JSON 分页", false),
 					openapi.StringParameter("header", "Last-Event-ID", "从该事件后继续，优先于 after", false),
