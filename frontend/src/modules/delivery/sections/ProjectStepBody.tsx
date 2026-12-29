@@ -1,3 +1,4 @@
+import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -47,7 +48,6 @@ import {
   awaitingManualRemoval,
   projectAllows,
   type projectPrechecks,
-  projectReadOnly,
   planProgress,
   planRows,
   tierOrder,

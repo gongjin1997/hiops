@@ -594,7 +594,7 @@ func TestGateReasonNamesTheFailingServiceAndStop(t *testing.T) {
 		{ID: "i2", Seq: 2, ServiceName: "db", TargetKey: "host-a", Action: workflow.ActionInstall, ExecutionStatus: execution.StatusFailed, LastError: "端口 5432\n已被占用"},
 	}
 	ec := workflow.EvalContext{
-		Project:    workflow.Project{Scenario: workflow.ScenarioDeploy, Status: workflow.StatusStopped, PlanDigest: "d"},
+		Project:    workflow.Project{DeliveryProjectItem: workflow.DeliveryProjectItem{Scenario: workflow.ScenarioDeploy, Status: workflow.StatusStopped}, PlanDigest: "d"},
 		PlanItems:  items,
 		Summary:    workflow.ProjectSummary{ExecutableItems: 3, SucceededItems: 1, FailedItems: 2},
 		StopReason: "现场要求暂停",

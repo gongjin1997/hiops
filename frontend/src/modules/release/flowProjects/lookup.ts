@@ -2,7 +2,8 @@ import type { QueryClient } from '@tanstack/react-query'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import { envKeys, type Environment } from '@/lib/env'
 import { isApiError } from '@/lib/request/errors'
-import { readWorkflowProjects, type WorkflowProject } from '../api'
+import type { DeliveryProjectItem } from '@/api/schema'
+import { readProjectPage } from '@/lib/overview/projects'
 import M from './messages.json'
 
 export function context(env: string, nav?: Navigation, me?: Me, envs?: Environment[]) {
@@ -48,14 +49,18 @@ export function current(client: QueryClient, session: Session) {
 
 const valid = (v: unknown): v is string =>
   typeof v === 'string' && !!v && v.trim() === v && !/\p{Cc}/u.test(v)
-export const label = (row: WorkflowProject) =>
+export const label = (row: DeliveryProjectItem) =>
   [row.name, row.product, row.targetVersion, row.id].filter(Boolean).join(' · ')
 
 export async function page(env: string, q: string, cursors: string[], signal: AbortSignal) {
-  const result = await readWorkflowProjects(env, q, cursors.at(-1) ?? '', signal)
+  const result = await readProjectPage(
+    env,
+    { q: q.trim(), limit: 100, cursor: cursors.at(-1) ?? '' },
+    signal,
+  )
   if (!Array.isArray(result?.items) || result.items.length > 100) throw new Error(M.failure)
   const seen = new Set<string>()
-  const rows = result.items.map(({ id, envId, name, product, targetVersion }) => {
+  for (const { id, envId, name, product, targetVersion } of result.items) {
     if (
       env !== envId ||
       !valid(id) ||
@@ -66,9 +71,8 @@ export async function page(env: string, q: string, cursors: string[], signal: Ab
     )
       throw new Error(M.failure)
     seen.add(id)
-    return { id, envId, name, product, targetVersion }
-  })
-  const next = result.nextCursor
+  }
+  const { items: rows, nextCursor: next } = result
   if (next !== undefined && (!valid(next) || !rows.length || cursors.includes(next)))
     throw new Error(M.expired)
   return { rows, next }

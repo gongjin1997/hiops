@@ -1,5 +1,5 @@
 import type { RecordView } from './taskTypes'
-import { sealed } from './destinations'
+import { projectReadOnly } from '@/lib/overview/projectStage'
 import L from './taskMessages.json'
 import { Button, DescriptionList, FormDrawer, Notice, SectionTitle, Time } from '@/kit'
 
@@ -41,10 +41,10 @@ export function PrecheckRecord({
             <Button
               variant="outline"
               size="sm"
-              disabled={busy || sealed(project)}
+              disabled={busy || projectReadOnly(project)}
               onClick={() => choose(project.id)}
             >
-              {sealed(project) ? L.readOnly : L.open}
+              {projectReadOnly(project) ? L.readOnly : L.open}
             </Button>
           </div>
         ))}

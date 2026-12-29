@@ -24,7 +24,7 @@ import {
 } from '@/lib/overview/projects'
 import { summarize, useHealth, labels } from '@/lib/overview/health'
 import { useHosts } from '@/lib/query/hosts'
-import { type HomeProject } from '../api'
+import type { DeliveryProjectItem } from '@/api/schema'
 import L from '@/lib/overview/summary.json'
 import {
   dayLink,
@@ -89,7 +89,7 @@ function Summary({ env, actor }: { env: string; actor: string }) {
   const canHostsWrite = perms.has('cmdb.asset:write')
   const canExecRead = perms.has('ops.record:read')
   const overview = useExecutionOverview(env, canObserve)
-  const projects = useProjectIndex<HomeProject>(env, [env, 'delivery', 'projects'])
+  const projects = useProjectIndex(env, [env, 'delivery', 'projects'])
   const scenarios = useScenarios(env, canDelivery)
   const hosts = useHosts(env, canHosts)
   // 退役的主机不算在健康状态里
@@ -115,7 +115,7 @@ function Summary({ env, actor }: { env: string; actor: string }) {
     void hosts.refetch()
     health.refresh()
   }
-  const projectCols: Column<HomeProject>[] = [
+  const projectCols: Column<DeliveryProjectItem>[] = [
     {
       key: 'name',
       title: H.projects.cols.name,
@@ -131,7 +131,7 @@ function Summary({ env, actor }: { env: string; actor: string }) {
             key: 'scenario',
             title: H.projects.cols.scenario,
             width: 96,
-            render: (_: unknown, r: HomeProject) => (
+            render: (_: unknown, r: DeliveryProjectItem) => (
               <Tag hue={hueOf('action', r.scenario)}>{r.scenarioLabel || r.scenario}</Tag>
             ),
           },
@@ -234,7 +234,7 @@ function Summary({ env, actor }: { env: string; actor: string }) {
             {!canDelivery ? (
               <ForbiddenState />
             ) : (
-              <DataTable<HomeProject>
+              <DataTable<DeliveryProjectItem>
                 variant="bare"
                 noFoot
                 rowKey={(r) => r.id}

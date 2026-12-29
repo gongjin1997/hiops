@@ -27,20 +27,6 @@ export interface EnvBusinessMetrics {
   failedPrechecks?: FailedPrecheckItem[]
 }
 
-export interface HomeProject {
-  id: string
-  envId: string
-  name: string
-  product: string
-  scenario: string
-  scenarioLabel: string
-  stageCount: number
-  targetVersion: string
-  status: string
-  currentStep: string
-  updatedAt: string
-}
-
 export interface HomeExecution {
   detailPath: string
   id: string

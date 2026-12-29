@@ -108,7 +108,7 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
  THEN (SELECT digest FROM delivery_v2_param_snapshots ps WHERE ps.id=m.param_snapshot_id
  AND ps.project_id=m.project_id AND btrim(ps.digest)<>'' FOR SHARE) END
  FROM matched m`
-	proj := Project{ID: strings.TrimSpace(run.SourceRef), EnvID: run.EnvID, ExecutionRunID: run.ID}
+	proj := Project{DeliveryProjectItem: DeliveryProjectItem{ID: strings.TrimSpace(run.SourceRef), EnvID: run.EnvID}, ExecutionRunID: run.ID}
 	var matches int
 	var digest sql.NullString
 	wantsDigest := s.SiteService != nil && (r.target.Status == execution.StatusSucceeded || r.target.Status == execution.StatusSucceededWithWarnings)

@@ -1,4 +1,4 @@
-import type { HomeProject } from './api'
+import type { DeliveryProjectItem } from '@/api/schema'
 
 export type Check = {
   id: string
@@ -8,9 +8,9 @@ export type Check = {
   projectId?: string
 }
 export type Target = Pick<
-  HomeProject,
-  'id' | 'envId' | 'name' | 'product' | 'status' | 'scenario'
-> & { targetVersionId: string; readOnly?: boolean }
+  DeliveryProjectItem,
+  'id' | 'envId' | 'name' | 'product' | 'status' | 'scenario' | 'targetVersionId' | 'readOnly'
+>
 export type RecordView = {
   check: Check
   createdAt: string

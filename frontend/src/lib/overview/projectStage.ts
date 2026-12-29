@@ -1,3 +1,11 @@
+import type { DeliveryProjectItem } from '@/api/schema'
+
+export function projectReadOnly(
+  project: Pick<DeliveryProjectItem, 'readOnly' | 'status'>,
+): boolean {
+  return project.readOnly || project.status === 'accepted' || project.status === 'abandoned'
+}
+
 export interface StageProgressInput {
   stageCount?: number
   scenario?: string

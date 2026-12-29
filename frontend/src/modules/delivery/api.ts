@@ -135,8 +135,7 @@ export const deliveryKeys = {
 
 // ───────────── 场景与交付工程 ─────────────
 
-export const useProjects = (env: string) =>
-  useProjectIndex<DeliveryProject>(env, deliveryKeys.projects(env))
+export const useProjects = (env: string) => useProjectIndex(env, deliveryKeys.projects(env))
 
 export const useProject = (env: string, id: string | undefined, item?: string) =>
   useQuery({

@@ -86,20 +86,31 @@ type StepNode struct {
 	Children      []StepNode `json:"children,omitempty"`
 }
 
-// Project represents one Track-2 delivery workflow project.
+// DeliveryProjectItem 供工程列表、首页和编排选择器共用。
+type DeliveryProjectItem struct {
+	ID                 string    `json:"id"`
+	EnvID              string    `json:"envId"`
+	Name               string    `json:"name"`
+	Product            string    `json:"product"`
+	Scenario           string    `json:"scenario"`
+	ScenarioLabel      string    `json:"scenarioLabel"`
+	StageCount         int       `json:"stageCount"`
+	TargetVersionID    string    `json:"targetVersionId"`
+	TargetVersion      string    `json:"targetVersion"`
+	Status             string    `json:"status"`
+	CurrentStep        string    `json:"currentStep"`
+	ReadOnly           bool      `json:"readOnly"`
+	CreatedBy          string    `json:"createdBy"`
+	CreatedAt          time.Time `json:"createdAt"`
+	UpdatedAt          time.Time `json:"updatedAt"`
+	AllowedActions     []string  `json:"allowedActions,omitempty"`
+	AcceptanceReportID string    `json:"acceptanceReportId,omitempty"`
+}
+
+// Project 包含交付工程的配置、执行状态和检查结果。
 type Project struct {
+	DeliveryProjectItem
 	hasUnsettledRun            bool
-	ID                         string                  `json:"id"`
-	EnvID                      string                  `json:"envId"`
-	Name                       string                  `json:"name"`
-	Product                    string                  `json:"product"`
-	Scenario                   string                  `json:"scenario"`
-	ScenarioLabel              string                  `json:"scenarioLabel"`
-	StageCount                 int                     `json:"stageCount"`
-	TargetVersionID            string                  `json:"targetVersionId"`
-	TargetVersion              string                  `json:"targetVersion"`
-	Status                     string                  `json:"status"`
-	CurrentStep                string                  `json:"currentStep"`
 	SelectedServices           []string                `json:"selectedServices"`
 	ForceReinstall             []string                `json:"forceReinstallServices"`
 	PlanDigest                 string                  `json:"planDigest,omitempty"`
@@ -110,17 +121,11 @@ type Project struct {
 	VerifyRunID                string                  `json:"verifyRunId,omitempty"`
 	ParamSnapshotID            string                  `json:"paramSnapshotId,omitempty"`
 	Description                string                  `json:"description,omitempty"`
-	ReadOnly                   bool                    `json:"readOnly"`
-	CreatedBy                  string                  `json:"createdBy"`
-	CreatedAt                  time.Time               `json:"createdAt"`
-	UpdatedAt                  time.Time               `json:"updatedAt"`
 	FinishedAt                 *time.Time              `json:"finishedAt,omitempty"`
 	StepTree                   []StepNode              `json:"stepTree,omitempty"`
 	PlanItems                  []PlanItem              `json:"planItems,omitempty"`
 	Waivers                    []StepWaiver            `json:"waivers,omitempty"`
 	PrecheckPassed             map[string]bool         `json:"precheckPassed,omitempty" label:"各目标版本当前是否满足部署前检查"`
-	AllowedActions             []string                `json:"allowedActions,omitempty"`
-	AcceptanceReportID         string                  `json:"acceptanceReportId,omitempty"`
 	SuggestedTimeoutSeconds    int                     `json:"suggestedTimeoutSeconds,omitempty"`
 	RolloutPolicies            []ServiceRolloutSummary `json:"rolloutPolicies,omitempty"`
 	SkippedRollbackDatabases   []string                `json:"skippedRollbackDatabases,omitempty"`

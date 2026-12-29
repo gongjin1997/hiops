@@ -212,13 +212,13 @@ func TestDeliveryAbandonActionsPostgres(t *testing.T) {
 	offered := func(want bool) {
 		t.Helper()
 		var p workflow.Project
-		var list struct{ Items []workflow.Project }
+		var list workflow.DeliveryProjectPage
 		h.API("GET", path, nil, 200, &p)
 		h.API("GET", base+"?q="+id, nil, 200, &list)
 		if len(list.Items) != 1 || list.Items[0].ID != p.ID {
 			t.Fatal("missing list row")
 		}
-		for _, row := range []workflow.Project{p, list.Items[0]} {
+		for _, row := range []workflow.DeliveryProjectItem{p.DeliveryProjectItem, list.Items[0]} {
 			if slices.Contains(row.AllowedActions, "abandon") != want || slices.Contains(row.AllowedActions, "cancel") {
 				t.Errorf("%s: allowed=%v, want abandon=%v", row.Status, row.AllowedActions, want)
 			}

@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { msg } from '@/i18n'
-import { releaseKeys, type WorkflowProject } from '../api'
+import { releaseKeys } from '../api'
+import type { DeliveryProjectItem } from '@/api/schema'
 import { current, label, page, reason, resolveProject, type Session } from './lookup'
 import M from './messages.json'
 import { Button, Field, RemoteSelect } from '@/kit'
@@ -49,7 +50,7 @@ export function ProjectSelect({
     !enabled || blocked ? M.denied : error || (selected.error && reason(selected.error))
   return (
     <Field label={W.deliveryProject} required error={feedback} data-project={String(index)}>
-      <RemoteSelect<WorkflowProject>
+      <RemoteSelect<DeliveryProjectItem>
         aria-label={W.deliveryProject}
         placeholder={M.search}
         disabled={!enabled}

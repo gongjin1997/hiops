@@ -1,7 +1,8 @@
 // 交付管理纯辅助函数：状态色板、步骤树转换与导航、层级排序、规格数值单位解析、规则变量校验（零 UI 依赖）。
 import type { StepState, StepTreeItem } from '@/domain/StepTree/StepTree'
 import { msg } from '@/i18n'
-import type { StepNode } from '@/api/schema'
+import { projectReadOnly } from '@/lib/overview/projectStage'
+import type { DeliveryProjectItem, StepNode } from '@/api/schema'
 import { labelOf, statusOf, type Tone } from '@/lib/status'
 import type { AcceptanceReport, DeliveryProject, PlanItem } from './api'
 
@@ -81,11 +82,7 @@ export function formatSpecQuantity(
   return unit === 'core' ? String(amount) : `${amount}${unit}`
 }
 
-export function projectReadOnly(project: DeliveryProject): boolean {
-  return project.readOnly || project.status === 'accepted' || project.status === 'abandoned'
-}
-
-export function projectAllows(project: DeliveryProject, action: string): boolean {
+export function projectAllows(project: DeliveryProjectItem, action: string): boolean {
   return !projectReadOnly(project) && !!project.allowedActions?.includes(action)
 }
 

@@ -361,7 +361,7 @@ func (s *Service) CheckRemovalDispatch(ctx context.Context, req execution.Dispat
 	if err != nil {
 		return fmt.Errorf("找不到已绑定的下线计划项：%w", err)
 	}
-	live, err := s.readLiveSource(ctx, Project{EnvID: req.EnvID, Product: product}, it)
+	live, err := s.readLiveSource(ctx, Project{DeliveryProjectItem: DeliveryProjectItem{EnvID: req.EnvID, Product: product}}, it)
 	if err != nil {
 		return err
 	}

@@ -1,3 +1,4 @@
+import type { DeliveryProjectItem } from '@/api/schema'
 // 交付工程（页面设计「交付工程」，列表模式）：一张填满的列表卡片。已验收的交付在“交付台账”菜单里。
 import { useEffect, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -12,13 +13,7 @@ import { useListState, localPage } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
-import {
-  acceptanceReportUrl,
-  deliveryKeys,
-  executeProjectAction,
-  useProjects,
-  type DeliveryProject,
-} from '../api'
+import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProjects } from '../api'
 import {
   inProgress,
   projectStageLabel,
@@ -59,14 +54,14 @@ export function ProjectsPage() {
   const canExec = perms.has('delivery.project:execute')
   const list = useListState({ filterKeys: ['scenario', 'status'] })
 
-  const [abandonTarget, setAbandonTarget] = useState<DeliveryProject | null>(null)
+  const [abandonTarget, setAbandonTarget] = useState<DeliveryProjectItem | null>(null)
 
   const projects = useProjects(env)
   const scenarios = useScenarios(env)
 
   const client = useQueryClient()
   const abandon = useAction(
-    ({ project, reason }: { project: DeliveryProject; reason: string }) =>
+    ({ project, reason }: { project: DeliveryProjectItem; reason: string }) =>
       executeProjectAction(project.envId, project.id, 'abandon', {
         reason,
         expectedProjectUpdatedAt: project.updatedAt,
@@ -123,7 +118,7 @@ export function ProjectsPage() {
     ...statusOptions('project'),
   ]
 
-  const projectCols: Column<DeliveryProject>[] = [
+  const projectCols: Column<DeliveryProjectItem>[] = [
     {
       key: 'name',
       title: L.cols.name,
@@ -228,7 +223,7 @@ export function ProjectsPage() {
 
   return (
     <Panel padding="none">
-      <DataTable<DeliveryProject>
+      <DataTable<DeliveryProjectItem>
         id="delivery.projects"
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: L.search },

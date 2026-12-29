@@ -1,3 +1,4 @@
+import { projectReadOnly } from '@/lib/overview/projectStage'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import type { QueryClient } from '@tanstack/react-query'
 import { envApi, envHref } from '@/lib/env'
@@ -74,10 +75,6 @@ export function matching(project: Target, env: string, check: Check) {
     project.targetVersionId === check.versionId &&
     project.product === check.product
   )
-}
-
-export function sealed(project: Target) {
-  return project.readOnly || project.status === 'accepted' || project.status === 'abandoned'
 }
 
 async function expiredTask(env: string, check: Check, active: () => boolean, signal: AbortSignal) {
@@ -168,9 +165,7 @@ export async function locate(
   if (!check) return
   const task = check.expired ? await expiredTask(env, check, active, signal) : undefined
   if (!active() || (check.expired && !task)) return
-  const projects = (await readProjects<Target>(env, signal, active)).filter((p) =>
-    matching(p, env, check),
-  )
+  const projects = (await readProjects(env, signal, active)).filter((p) => matching(p, env, check))
   if (!active()) return
   const latestFor = (projectId?: string) =>
     api.get<Latest>(envApi(env, '/site/prechecks/latest'), {
@@ -193,14 +188,14 @@ export async function locate(
   }
   if (choice) {
     const chosen = projects.find((p) => p.id === choice)
-    if (!chosen || sealed(chosen)) return
+    if (!chosen || projectReadOnly(chosen)) return
     const latest = await latestFor(chosen.id)
     if (!active() || !sameCheck(env, check, latest)) return
     return jumpTo(chosen)
   }
   const hintProjectId = check.expired ? task?.projectId : check.projectId
   const hinted = hintProjectId ? projects.find((p) => p.id === hintProjectId) : undefined
-  if (hinted && !sealed(hinted)) {
+  if (hinted && !projectReadOnly(hinted)) {
     const latest = await latestFor(hinted.id)
     if (!active() || !sameCheck(env, check, latest)) return
     return jumpTo(hinted)
@@ -218,7 +213,7 @@ export async function locate(
     (!latest || (Array.isArray(latest.services) && latest.services.length > 0)) &&
     projects.length > 0
   if (needScopedFilter) {
-    const matched: Target[] = []
+    const matched: typeof projects = []
     for (const project of projects) {
       if (!active()) return
       try {

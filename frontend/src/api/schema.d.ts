@@ -1013,8 +1013,28 @@ export interface DeliveryPlan {
   warnings?: string[];
 }
 
+export interface DeliveryProjectItem {
+  acceptanceReportId?: string;
+  allowedActions?: string[];
+  createdAt: string;
+  createdBy: string;
+  currentStep: string;
+  envId: string;
+  id: string;
+  name: string;
+  product: string;
+  readOnly: boolean;
+  scenario: string;
+  scenarioLabel: string;
+  stageCount: number;
+  status: string;
+  targetVersion: string;
+  targetVersionId: string;
+  updatedAt: string;
+}
+
 export interface DeliveryProjectPage {
-  items: Project[];
+  items: DeliveryProjectItem[];
   nextCursor?: string;
 }
 

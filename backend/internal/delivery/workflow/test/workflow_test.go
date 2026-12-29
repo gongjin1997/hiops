@@ -133,12 +133,15 @@ func TestD29ProjectRejectsUnknownFieldsPostgres(t *testing.T) {
 	check("PATCH", updated, "svc-b")
 	h.API(http.MethodGet, path, nil, http.StatusOK, &detail)
 	check("GET", detail, "svc-b")
-	var list struct{ Items []response }
+	var list workflow.DeliveryProjectPage
 	h.API(http.MethodGet, base, nil, http.StatusOK, &list)
-	if len(list.Items) != 1 || list.Items[0].ID != created.ID {
+	if len(list.Items) != 1 {
 		t.Fatal("expected only the project just created in this environment")
 	}
-	check("list", list.Items[0], "svc-b")
+	item := list.Items[0]
+	if item.ID != created.ID || item.EnvID != h.EnvID || item.Status != workflow.StatusDraft || item.Name != detail.Name || !item.UpdatedAt.Equal(detail.UpdatedAt) {
+		t.Fatal("list summary does not identify the updated draft")
+	}
 	for method, endpoint := range map[string]string{http.MethodPost: base, http.MethodPatch: path} {
 		var bad httpx.ErrorEnvelope
 		h.API(method, endpoint, []string{"invalid body"}, http.StatusUnprocessableEntity, &bad)
@@ -1124,19 +1127,49 @@ func TestLedgerNullPostgres(t *testing.T) {
 
 const candidatesPath = "/api/v1/environments/main/delivery/projects"
 
-type candidatePage struct {
-	Items      []workflow.Project `json:"items"`
-	NextCursor string             `json:"nextCursor"`
-}
-
-func (f *ledgerFixture) candidates(label, path string) candidatePage {
+func (f *ledgerFixture) candidates(label, path string) workflow.DeliveryProjectPage {
 	f.t.Helper()
 	raw := f.read(label, path, 200)
-	var page candidatePage
+	var page workflow.DeliveryProjectPage
 	if json.Unmarshal(raw, &page) != nil || page.Items == nil || page.NextCursor == "" && bytes.Contains(raw, []byte(`"nextCursor"`)) {
 		f.t.Fatal("candidate page", label)
 	}
 	return page
+}
+
+func TestProjectListOmitsDetailPostgres(t *testing.T) {
+	f := setupLedger(t)
+	const path = candidatesPath + "?limit=200"
+	f.sql(`UPDATE delivery_v2_projects SET target_version_id='version-1'`)
+	before := f.read("summary", path, http.StatusOK)
+	f.sql(`UPDATE delivery_v2_projects SET description=repeat('detail',128),
+ selected_services=ARRAY['web','db'], force_reinstall_services=ARRAY['web'],
+ plan_digest='plan', param_snapshot_id='snapshot', precheck_run_id='check'`)
+	after := f.read("summary-after-change", path, http.StatusOK)
+	t.Logf("200 project rows: %d bytes before adding detail, %d after", len(before), len(after))
+	if !bytes.Equal(before, after) {
+		t.Error("detail-only changes should not change project list rows")
+	}
+	var result struct {
+		Items []map[string]json.RawMessage `json:"items"`
+	}
+	if err := json.Unmarshal(after, &result); err != nil || len(result.Items) != 200 {
+		t.Fatal("expected 200 summaries", err)
+	}
+	row := result.Items[0]
+	if string(row["targetVersionId"]) != `"version-1"` {
+		t.Error("missing target version for precheck tasks")
+	}
+	for _, field := range []string{"pauseAfterServices", "selectedServices", "forceReinstallServices", "executionRunId", "verifyRunId", "paramSnapshotId", "precheckRunId", "planDigest", "planFrozen", "description", "finishedAt"} {
+		if _, leaked := row[field]; leaked {
+			t.Errorf("detail field on project list: %s", field)
+		}
+	}
+	for _, field := range []string{"id", "envId", "name", "product", "scenario", "scenarioLabel", "stageCount", "targetVersion", "status", "currentStep", "readOnly", "createdAt", "createdBy", "updatedAt"} {
+		if _, ok := row[field]; !ok {
+			t.Errorf("missing project field: %s", field)
+		}
+	}
 }
 
 func TestProjectCandidatesPagingPostgres(t *testing.T) {
@@ -1161,7 +1194,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 			want = 50
 		}
 		uri := fmt.Sprintf("%s?limit=%d", candidatesPath, count)
-		var got []workflow.Project
+		var got []workflow.DeliveryProjectItem
 		cursor := ""
 		for part := 0; part < 24; part++ {
 			path := uri
@@ -1181,7 +1214,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 		expected, _ := json.Marshal(all)
 		actual, _ := json.Marshal(got)
 		if !bytes.Equal(expected, actual) {
-			t.Fatal("full row mismatch", count)
+			t.Fatal("project summary mismatch", count)
 		}
 	}
 	for j, q := range []string{"PROJECT-001", "末项工程", "EdgePRODUCT", "edgeversion", "%", "_", "Last_100%"} {
@@ -1205,7 +1238,7 @@ func TestProjectCandidatesPagingPostgres(t *testing.T) {
 	if p := f.candidates("later", candidatesPath+"?limit=100&cursor="+first.NextCursor); p.Items[0].ID != "project-121" || p.NextCursor != mid.NextCursor {
 		t.Fatal("boundary shifted")
 	}
-	t.Log("evidence 221 full rows 10/50/100/200, seven literal searches, earlier insertion stable")
+	t.Log("evidence 221 project summaries 10/50/100/200, seven literal searches, earlier insertion stable")
 }
 
 func TestProjectCandidatesScopePostgres(t *testing.T) {
@@ -1708,11 +1741,9 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	}, http.StatusOK, &report)
 
 	// 1. Project list populates acceptanceReportId matching report.ID.
-	var listResp struct {
-		Items []workflow.Project `json:"items"`
-	}
+	var listResp workflow.DeliveryProjectPage
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects", nil, http.StatusOK, &listResp)
-	var listed *workflow.Project
+	var listed *workflow.DeliveryProjectItem
 	for i := range listResp.Items {
 		if listResp.Items[i].ID == proj.ID {
 			listed = &listResp.Items[i]

@@ -73,24 +73,6 @@ export interface ConfigVersionOpt {
   createdAt?: string
 }
 
-export interface WorkflowProject {
-  id: string
-  envId: string
-  name: string
-  product: string
-  targetVersion?: string
-}
-
-export const readWorkflowProjects = (env: string, q: string, cursor: string, signal: AbortSignal) =>
-  api.get<{ items: WorkflowProject[]; nextCursor?: string }>(envApi(env, '/delivery/projects'), {
-    query: { q: q.trim(), limit: 100, cursor },
-    signal,
-    expectedStatus: 200,
-    get skipAuthRedirect() {
-      return signal.aborted
-    },
-  })
-
 // ───────────── 发布记录 ─────────────
 
 export const releaseAction = (

@@ -1,3 +1,4 @@
+import { projectReadOnly } from '@/lib/overview/projectStage'
 // 交付工程步骤工作台（页面设计「工程详情」，分阶段流程模式）：左栏对象面板 + 后端驱动步骤树；右栏当前步骤操作与上一步/下一步导航。
 import { useEffect, useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
@@ -32,7 +33,6 @@ import {
   planRows,
   projectAllows,
   projectPrechecks,
-  projectReadOnly,
 } from '../util'
 import s from '../delivery.module.css'
 import {

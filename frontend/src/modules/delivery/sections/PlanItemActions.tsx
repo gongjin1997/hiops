@@ -1,3 +1,4 @@
+import { projectReadOnly } from '@/lib/overview/projectStage'
 // 部署和调测表共用同一个计划项确认框。执行和检查的豁免分别判断。
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
@@ -5,7 +6,7 @@ import { msg } from '@/i18n'
 import { Notice, ReasonModal, type RowActionDef } from '@/kit'
 import { deliveryKeys, executeProjectAction, type DeliveryProject, type PlanItem } from '../api'
 import { useProjectAction } from '../projectActions'
-import { findDownstreamServices, projectAllows, projectReadOnly } from '../util'
+import { findDownstreamServices, projectAllows } from '../util'
 
 const D = msg.delivery.detail
 type ItemAction =

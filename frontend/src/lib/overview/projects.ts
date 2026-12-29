@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ScenarioDefinition } from '@/api/schema'
+import type { DeliveryProjectItem, DeliveryProjectPage, ScenarioDefinition } from '@/api/schema'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
@@ -51,27 +51,34 @@ export function recentProjects<T extends { id: string; updatedAt?: string }>(
     .map((x) => x.row)
 }
 
-type Project = { id: string; envId: string; status: string }
-type Page<T> = { items: T[]; nextCursor?: string }
-
-export async function readProjects<T extends Project>(
+export function readProjectPage(
   env: string,
+  query: { limit: number; cursor?: string; q?: string },
   signal: AbortSignal,
-  current: () => boolean,
+  current?: () => boolean,
 ) {
-  const rows = new Map<string, T>()
+  return api.get<DeliveryProjectPage>(envApi(env, '/delivery/projects'), {
+    query,
+    signal,
+    expectedStatus: 200,
+    get skipAuthRedirect() {
+      return signal.aborted || current?.() === false
+    },
+  })
+}
+
+export async function readProjects(env: string, signal: AbortSignal, current: () => boolean) {
+  const rows = new Map<string, DeliveryProjectItem>()
   const seen = new Set<string>()
   let cursor: string | undefined
   do {
     if (signal.aborted || !current()) throw new Error(L.invalid)
-    const page: Page<T> = await api.get(envApi(env, '/delivery/projects'), {
-      query: { limit: 200, cursor },
+    const page: DeliveryProjectPage = await readProjectPage(
+      env,
+      { limit: 200, cursor },
       signal,
-      expectedStatus: 200,
-      get skipAuthRedirect() {
-        return signal.aborted || !current()
-      },
-    })
+      current,
+    )
     if (signal.aborted || !current() || !Array.isArray(page?.items) || page.items.length > 200)
       throw new Error(L.invalid)
     for (const row of page.items) {
@@ -110,7 +117,7 @@ function scope(env: string, me?: Me, nav?: Navigation) {
 }
 
 // 与工程列表共用同一批数据。近期卡片只在完整读取之后截取展示行。
-export function useProjectIndex<T extends Project>(env: string, base: readonly string[]) {
+export function useProjectIndex(env: string, base: readonly string[]) {
   const client = useQueryClient()
   const me = useMe()
   const nav = useNavigation(env)
@@ -132,7 +139,7 @@ export function useProjectIndex<T extends Project>(env: string, base: readonly s
     gcTime: 0,
     staleTime: 0,
     retry: false,
-    queryFn: ({ signal }) => readProjects<T>(env, signal, current),
+    queryFn: ({ signal }) => readProjects(env, signal, current),
     refetchInterval: (q) =>
       !q.state.error && q.state.data?.some((p) => inProgress(p.status)) ? 15_000 : false,
   })

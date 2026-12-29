@@ -1,8 +1,9 @@
+import { projectReadOnly } from '@/lib/overview/projectStage'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient } from '@tanstack/react-query'
 import { authKeys } from '@/lib/auth'
 import { mergeAttention, taskHref } from '../attention'
-import { locate, matching, sameCheck, sealed, validCheckpoint } from '../destinations'
+import { locate, matching, sameCheck, validCheckpoint } from '../destinations'
 import type { AttentionItem, OverviewAttention } from '@/api/schema'
 
 afterEach(() => {
@@ -75,6 +76,7 @@ const project = {
   scenario: 'deploy',
   name: '工程',
   status: 'planned',
+  readOnly: false,
 }
 
 describe('预检与人工检查点定位', () => {
@@ -149,8 +151,8 @@ describe('预检与人工检查点定位', () => {
     ]) {
       expect(matching({ ...project, ...patch }, env, check)).toBe(false)
     }
-    expect(sealed({ ...project, readOnly: true })).toBe(true)
-    expect(sealed({ ...project, status: 'accepted' })).toBe(true)
+    expect(projectReadOnly({ ...project, readOnly: true })).toBe(true)
+    expect(projectReadOnly({ ...project, status: 'accepted' })).toBe(true)
   })
 
   it('总览待我处理副标题过滤 32 位 hex/UUID 内部编号但保留真实跳转所需标识（DEF-FE-B2-09）', () => {

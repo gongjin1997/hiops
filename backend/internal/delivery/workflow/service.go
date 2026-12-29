@@ -291,8 +291,8 @@ type projectCursor struct {
 	Scope string    `json:"scope"`
 }
 type DeliveryProjectPage struct {
-	Items      []Project `json:"items" required:"true"`
-	NextCursor string    `json:"nextCursor,omitempty"`
+	Items      []DeliveryProjectItem `json:"items" required:"true"`
+	NextCursor string                `json:"nextCursor,omitempty"`
 }
 
 // A continuation carries no authority. Bind it to this user's list, not
@@ -327,7 +327,7 @@ func (s *Service) listProjects(ctx context.Context, q projectFilter, after proje
 	if limit <= 0 || limit > httpx.MaxPageSize {
 		limit = projectDefaultLimit
 	}
-	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectColumns+`,`+projectClosureColumns+`
+	rows, err := s.DB.QueryContext(ctx, `SELECT `+projectListColumns+`, execution_run_id, verify_run_id,`+projectClosureColumns+`
 FROM delivery_v2_projects p
 WHERE environment_id=$1
  AND ($2='' OR scenario=$2)
@@ -340,24 +340,24 @@ ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.searc
 		return DeliveryProjectPage{}, err
 	}
 	defer rows.Close()
-	page := DeliveryProjectPage{Items: make([]Project, 0, limit)}
+	page := DeliveryProjectPage{Items: make([]DeliveryProjectItem, 0, limit)}
 	for rows.Next() {
-		var report, deployment, verification string
-		p, err := scanProjectRow(rows, &report, &deployment, &verification)
-		if err != nil {
-			return DeliveryProjectPage{}, err
-		}
 		if len(page.Items) == limit {
 			last := page.Items[limit-1]
 			page.NextCursor = q.cursor(last.ID, last.CreatedAt)
-			continue
+			break
+		}
+		var p Project
+		var report, deployment, verification string
+		if err := rows.Scan(append(p.listFields(), &p.ExecutionRunID, &p.VerifyRunID, &report, &deployment, &verification)...); err != nil {
+			return DeliveryProjectPage{}, err
 		}
 		decorateProjectMeta(&p)
 		p.setClosureState(report, deployment, verification)
 		if p.canAbandon() {
 			p.AllowedActions = []string{"abandon"}
 		}
-		page.Items = append(page.Items, p)
+		page.Items = append(page.Items, p.DeliveryProjectItem)
 	}
 	if err := rows.Err(); err != nil {
 		return DeliveryProjectPage{}, err
@@ -2022,10 +2022,17 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 }
 
 // Keep all three project queries in the same order as scanProjectRow.
-const projectColumns = `id, environment_id, name, product, scenario, target_version_id, target_version,
- status, current_step, selected_services, force_reinstall_services,
+const projectListColumns = `id, environment_id, name, product, scenario, target_version_id, target_version, status,
+ current_step, created_by, created_at, updated_at`
+
+func (p *DeliveryProjectItem) listFields() []any {
+	return []any{&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
+		&p.Status, &p.CurrentStep, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt}
+}
+
+const projectColumns = projectListColumns + `, selected_services, force_reinstall_services,
  plan_digest, plan_frozen, precheck_run_id, execution_run_id, verify_run_id, param_snapshot_id,
- description, created_by, created_at, updated_at, finished_at`
+ description, finished_at`
 
 func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
 	row := tx.QueryRowContext(ctx, `SELECT `+projectColumns+`
@@ -2045,12 +2052,9 @@ type rowScanner interface {
 
 func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	var p Project
-	dest := []any{
-		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
-		&p.Status, &p.CurrentStep, pq.Array(&p.SelectedServices), pq.Array(&p.ForceReinstall),
-		&p.PlanDigest, &p.PlanFrozen,
-		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.FinishedAt,
-	}
+	dest := append(p.listFields(), pq.Array(&p.SelectedServices), pq.Array(&p.ForceReinstall),
+		&p.PlanDigest, &p.PlanFrozen, &p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID,
+		&p.ParamSnapshotID, &p.Description, &p.FinishedAt)
 	dest = append(dest, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return Project{}, err
