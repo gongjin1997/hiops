@@ -235,7 +235,6 @@ func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput,
 	if in.TargetID != "" {
 		return nil, httpx.Rejection("重试时只能指定步骤，不能指定单个目标")
 	}
-	envID, runID := cur.EnvID, cur.ID
 	if cur.Kind == KindOpsJob && isFileCollection(cur) {
 		return nil, httpx.Rejection("文件收集请重新选择目标并确认授权后新建作业")
 	}
@@ -277,19 +276,7 @@ func (s *Service) PrepareRetry(ctx context.Context, cur Run, in ResolutionInput,
 				if !ok {
 					return nil, ErrRetryExecutorMissing
 				}
-				qRes, qErr := exec.Query(ctx, QueryRequest{
-					EnvID:       envID,
-					RunID:       runID,
-					StepID:      st.ID,
-					StepKey:     st.StepKey,
-					TargetID:    tgt.ID,
-					TargetKind:  tgt.TargetKind,
-					TargetKey:   tgt.TargetKey,
-					Actor:       cur.Actor,
-					ExternalRef: tgt.ExternalRef,
-					Receipt:     tgt.Receipt,
-					StepInput:   st.Input,
-				})
+				qRes, qErr := exec.Query(ctx, cur.QueryRequest(&st, &tgt))
 				if hoststep.Fields(st.ExecutorType) != nil && (qErr != nil || qRes.Status == StatusSucceeded) {
 					return nil, httpx.Rejection("请核对主机操作原回执，不能重复执行")
 				}

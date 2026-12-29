@@ -74,7 +74,7 @@ func (s *Service) CancelRun(ctx context.Context, envID, runID string, in Resolut
 			if (tgt.Status == StatusRunning || tgt.needsResolution()) && (tgt.AttemptCount > 0 || tgt.ExternalRef != "") {
 				active = append(active, tgt.ID)
 				if ok && tgt.ExternalRef != "" {
-					signals = append(signals, externalCancel{exec: exec, req: CancelRequest{EnvID: envID, RunID: runID, StepID: st.ID, TargetID: tgt.ID, TargetKey: tgt.TargetKey, ExternalRef: tgt.ExternalRef, Receipt: tgt.Receipt}})
+					signals = append(signals, externalCancel{exec: exec, req: CancelRequest(run.QueryRequest(st, &tgt))})
 				}
 			} else {
 				immediate = append(immediate, tgt.ID)

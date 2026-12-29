@@ -141,19 +141,7 @@ func (s *Service) ReconcileTarget(ctx context.Context, envID, runID string, in R
 			if !tgt.canReconcile() {
 				continue
 			}
-			qRes, qErr := exec.Query(ctx, QueryRequest{
-				EnvID:       envID,
-				RunID:       runID,
-				StepID:      st.ID,
-				StepKey:     st.StepKey,
-				TargetID:    tgt.ID,
-				TargetKind:  tgt.TargetKind,
-				TargetKey:   tgt.TargetKey,
-				Actor:       run.Actor,
-				ExternalRef: tgt.ExternalRef,
-				Receipt:     tgt.Receipt,
-				StepInput:   st.Input,
-			})
+			qRes, qErr := exec.Query(ctx, run.QueryRequest(&st, &tgt))
 			probes = append(probes, probe{step: st, target: tgt, res: qRes, ok: qErr == nil})
 		}
 	}

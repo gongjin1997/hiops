@@ -66,6 +66,7 @@ type QueryRequest struct {
 	TargetKind  string
 	TargetKey   string
 	Actor       string
+	AttemptNo   int
 	ExternalRef string
 	Receipt     json.RawMessage
 	StepInput   json.RawMessage
@@ -79,15 +80,16 @@ type QueryResult struct {
 	Output  json.RawMessage
 }
 
-// CancelRequest supplies context to StepExecutor.Cancel.
-type CancelRequest struct {
-	EnvID       string
-	RunID       string
-	StepID      string
-	TargetID    string
-	TargetKey   string
-	ExternalRef string
-	Receipt     json.RawMessage
+// 查询、核对、重试和取消必须引用同一次执行的步骤和目标。
+type CancelRequest QueryRequest
+
+// QueryRequest 让执行器和业务侧根据运行记录核对同一份回执。
+func (r *Run) QueryRequest(st *Step, t *Target) QueryRequest {
+	return QueryRequest{
+		EnvID: r.EnvID, RunID: r.ID, Actor: r.Actor, StepID: st.ID, StepKey: st.StepKey, StepInput: st.Input,
+		TargetID: t.ID, TargetKind: t.TargetKind, TargetKey: t.TargetKey, AttemptNo: t.AttemptCount,
+		ExternalRef: t.ExternalRef, Receipt: t.Receipt,
+	}
 }
 
 // StepExecutor is the unified pluggable contract for every step type in Hand Infra OPS

@@ -114,6 +114,21 @@ func TestCancelDuringDispatchPostgres(t *testing.T) {
 	if refs := probe.cancelRefs(); len(refs) != 1 || refs[0] != "job-h1" {
 		t.Fatalf("node was not told to stop: %v", refs)
 	}
+	checkCancel := func(idx int, run execution.Run, host string) {
+		t.Helper()
+		probe.mu.Lock()
+		defer probe.mu.Unlock()
+		if len(probe.cancels) <= idx {
+			t.Fatal("missing cancellation")
+		}
+		c := probe.cancels[idx]
+		if c.EnvID != th.envID || c.RunID != run.ID || c.StepKey != "s1" || c.StepID != run.Steps[0].ID ||
+			c.Actor != "admin" || c.TargetKind != execution.TargetHost || c.TargetKey != host || c.AttemptNo != 1 ||
+			c.TargetID != run.Steps[0].Targets[0].ID || c.ExternalRef != "job-"+host || !strings.Contains(string(c.StepInput), host) {
+			t.Errorf("cancel did not carry dispatch context for %s", host)
+		}
+	}
+	checkCancel(0, run1, "h1")
 	if st, ref := target(run1.ID); st != execution.StatusUnconfirmed || ref != "job-h1" {
 		t.Fatalf("after dispatch returned: %s %q", st, ref)
 	}
@@ -127,6 +142,17 @@ func TestCancelDuringDispatchPostgres(t *testing.T) {
 	if lockHeld(run1.ID, "h1") {
 		t.Fatal("lock kept after the node confirmed the stop")
 	}
+
+	// Cancel an already acknowledged target through the regular path as well.
+	ack, ackDone := newRun("race-ack", "ack")
+	release <- execution.DispatchResult{Status: execution.StatusRunning, ExternalRef: "job-ack"}
+	if err := <-ackDone; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := execSvc.CancelRun(ctx, th.envID, ack.ID, execution.ResolutionInput{Rationale: "测试取消"}); err != nil {
+		t.Fatal(err)
+	}
+	checkCancel(1, ack, "ack")
 
 	// 1b. Cancel mid-dispatch, and a synchronous non-sendAPI dispatch then reports it already
 	// finished with a real terminal outcome (e.g., committed sqlTool): preserve the true outcome
@@ -177,7 +203,7 @@ func TestCancelDuringDispatchPostgres(t *testing.T) {
 			t.Fatalf("%s: late dispatch result overwrote a cancelled target: %s", host, st)
 		}
 	}
-	if refs := probe.cancelRefs(); len(refs) != 2 || refs[1] != "job-h3" {
+	if refs := probe.cancelRefs(); len(refs) != 3 || refs[2] != "job-h3" {
 		t.Fatalf("late started job on a cancelled target was not stopped: %v", refs)
 	}
 }

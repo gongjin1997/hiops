@@ -504,15 +504,11 @@ func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (b
 					tgt.Status, tgt.ErrorMessage, tgt.UpdatedAt = StatusUnconfirmed, timeoutMessage, now
 					stateChanged = true
 				}
-				// Another worker may still be dispatching. Without a reference
-				// there is no asynchronous job we can safely query.
-				if tgt.ExternalRef != "" {
-					queries = append(queries, queryWork{step: st, target: tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
-				}
-
+				fallthrough
 			case StatusUnconfirmed:
+				// 下发尚未返回外部编号时，等待本次请求返回。
 				if tgt.ExternalRef != "" {
-					queries = append(queries, queryWork{step: st, target: tgt, exec: exec, envID: run.EnvID, actor: run.Actor})
+					queries = append(queries, queryWork{step: st, target: tgt, exec: exec})
 				}
 
 			case StatusPending, StatusFailed:
@@ -620,19 +616,7 @@ func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (b
 		if ctx.Err() != nil {
 			break
 		}
-		res, err := w.exec.Query(ctx, QueryRequest{
-			EnvID:       w.envID,
-			RunID:       runID,
-			StepID:      w.step.ID,
-			StepKey:     w.step.StepKey,
-			TargetID:    w.target.ID,
-			TargetKind:  w.target.TargetKind,
-			TargetKey:   w.target.TargetKey,
-			Actor:       w.actor,
-			ExternalRef: w.target.ExternalRef,
-			Receipt:     w.target.Receipt,
-			StepInput:   w.step.Input,
-		})
+		res, err := w.exec.Query(ctx, run.QueryRequest(w.step, w.target))
 		qOutcomes = append(qOutcomes, queryOutcome{work: w, res: res, err: err})
 	}
 
@@ -693,11 +677,9 @@ func (s *Service) advanceRun(ctx context.Context, runID, scheduledEnv string) (b
 		// Send late Cancel ONLY when this exact attempt was explicitly cancelled or superseded;
 		// non-cancel unconfirmed states (e.g., timeout) must never trigger spurious cancellation.
 		if started && (curStatus == StatusCancelled || curStatus == "" || (curStatus == StatusUnconfirmed && cancelRequested)) {
-			lateCancels = append(lateCancels, externalCancel{exec: o.work.exec, req: CancelRequest{
-				EnvID: o.work.req.EnvID, RunID: runID, StepID: o.work.step.ID, TargetID: o.work.target.ID,
-				TargetKey: o.work.target.TargetKey, ExternalRef: o.res.ExternalRef,
-				Receipt: o.res.Receipt,
-			}})
+			req := CancelRequest(run.QueryRequest(o.work.step, o.work.target))
+			req.AttemptNo, req.ExternalRef, req.Receipt = o.work.req.AttemptNo, o.res.ExternalRef, o.res.Receipt
+			lateCancels = append(lateCancels, externalCancel{exec: o.work.exec, req: req})
 		}
 		if !current {
 			if started {

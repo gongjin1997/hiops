@@ -20,8 +20,6 @@ type queryWork struct {
 	step   *Step
 	target *Target
 	exec   StepExecutor
-	envID  string
-	actor  string
 }
 
 type queryOutcome struct {
