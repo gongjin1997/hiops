@@ -399,7 +399,7 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 	if err == nil {
 		defer readTx.Rollback()
 		err = store.InEnvironment(ctx, readTx, agent.Project, func() error {
-			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,lower(digest),body
+			return readTx.QueryRowContext(ctx, `SELECT storage_kind,storage_location,size_bytes,digest,body
  FROM software_artifacts WHERE id=$1 AND environment_id=$2`, artifact, agent.Project).
 				Scan(&storageKind, &storageLocation, &storedSize, &storedDigest, &body)
 		})

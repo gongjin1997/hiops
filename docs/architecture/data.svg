@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 560" width="1200" height="560" role="img" aria-labelledby="t d">
 <title id="t">数据放在哪</title>
-<desc id="d">一个 PostgreSQL 数据库里，public 放平台级数据，每个环境一个 env_ 开头的 schema；env_storages 记录环境对应哪个 schema；密钥、制品和软件包在文件里</desc>
+<desc id="d">PostgreSQL 的 public 保存平台数据。每个环境使用独立的 schema，保存交付文件、软件制品登记和文本检查结果。小制品存在环境库，大制品放在软件仓库目录。节点文件收集使用独立的对象存储。</desc>
 <style>
   text{font-family:Figtree,'Noto Sans SC','Source Han Sans SC','PingFang SC','Microsoft YaHei','Noto Sans CJK SC',sans-serif;fill:#2a2722}
   .h{font-size:15px;font-weight:600}
@@ -61,7 +61,7 @@
 <text class="s" x="690" y="304.5">标签、配置项、修订、参数、字典</text>
 <rect class="box" x="674" y="337.5" width="218" height="72" rx="10"/>
 <text class="t" x="690" y="369.0">工具</text>
-<text class="s" x="690" y="389.0">软件、脚本、网关规则</text>
+<text class="s" x="690" y="389.0">交付文件、软件、脚本、网关规则</text>
 <rect class="grp" x="918" y="40" width="250" height="400" rx="14"/>
 <text class="h" x="936" y="67">环境乙</text>
 <text class="s" x="1150" y="67" text-anchor="end">按环境隔离</text>
@@ -76,7 +76,7 @@
 <text class="s" x="950" y="304.5">标签、配置项、修订、参数、字典</text>
 <rect class="box" x="934" y="337.5" width="218" height="72" rx="10"/>
 <text class="t" x="950" y="369.0">工具</text>
-<text class="s" x="950" y="389.0">软件、脚本、网关规则</text>
+<text class="s" x="950" y="389.0">交付文件、软件、脚本、网关规则</text>
 <path class="lh" d="M592 240 L658 240" marker-end="url(#h)"/>
 <rect class="core" x="32" y="468" width="560" height="64" rx="10"/>
 <text class="t" x="48" y="495.5">env_storages</text>

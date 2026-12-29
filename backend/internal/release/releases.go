@@ -481,7 +481,7 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 	var storageKind, storageLocation string
 	needsHeader := input.PackageFormat != "" && input.PackageFormat != "generic-tar"
 	err := store.InEnvironment(ctx, tx, project, func() error {
-		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,lower(digest),size_bytes,storage_kind,storage_location,
+		if err := tx.QueryRowContext(ctx, `SELECT name,version,filename,digest,size_bytes,storage_kind,storage_location,
 	 CASE WHEN $3 THEN substring(body from 1 for $4) END
 	 FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, input.ArtifactID, needsHeader, artifactHeaderBytes).
 			Scan(&x.ArtifactName, &x.ArtifactVersion, &x.Filename, &x.SHA256, &x.Size, &storageKind, &storageLocation, &header); err != nil {

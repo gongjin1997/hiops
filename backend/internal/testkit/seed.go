@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"hiops/internal/httpx"
+	"hiops/internal/software"
 )
 
 // Artifact is one uploaded release file of the software repository.
@@ -32,16 +33,28 @@ func SeedArtifact(t testing.TB, db *sql.DB, a Artifact) string {
 	digest := hex.EncodeToString(sum[:])
 	kind, location := "inline", ""
 	var body any = a.Content
+	var modified int64
 	if a.Dir != "" {
 		kind, location, body = "local", filepath.Join(a.Dir, digest), nil
 		if err := os.WriteFile(location, a.Content, 0600); err != nil {
 			t.Fatal(err)
 		}
+		info, err := os.Stat(location)
+		if err != nil {
+			t.Fatal(err)
+		}
+		modified = info.ModTime().UnixNano()
+	}
+	var text software.TextInspector
+	text.Write(a.Content)
+	var checked *int64
+	if text.Finish() {
+		checked = &modified
 	}
 	if _, err := db.ExecContext(t.Context(), `INSERT INTO software_artifacts(
- id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body,created_by
-) VALUES($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,'admin')`, a.ID, a.Env, cmp.Or(a.Name, a.ID), cmp.Or(a.Version, "1.0"), cmp.Or(a.Filename, a.ID),
-		digest, len(a.Content), kind, location, body); err != nil {
+ id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body,created_by,text_mtime_ns
+) VALUES($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,'admin',$11)`, a.ID, a.Env, cmp.Or(a.Name, a.ID), cmp.Or(a.Version, "1.0"), cmp.Or(a.Filename, a.ID),
+		digest, len(a.Content), kind, location, body, checked); err != nil {
 		t.Fatal(err)
 	}
 	return digest

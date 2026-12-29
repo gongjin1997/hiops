@@ -35,9 +35,9 @@ const sampleSHA = "3debe225f3a056bc7c87533886dae7e954b290235801ee292bbfca842673b
 // 小文件的内容在数据库里，大文件在软件包目录里。
 func addRepositoryText(t *testing.T, db *sql.DB) {
 	t.Helper()
-	jobSQL(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
+	jobSQL(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest,text_mtime_ns)
     SELECT id,'main','release',CASE WHEN n=221 THEN 'Demo Settings' ELSE 'demo' END,'v'||n,
-        CASE WHEN n=221 THEN 'End %_demo.conf' ELSE 'file-'||n END,'inline',x,octet_length(x),encode(sha256(x),'hex')
+        CASE WHEN n=221 THEN 'End %_demo.conf' ELSE 'file-'||n END,'inline',x,octet_length(x),encode(sha256(x),'hex'),0
     FROM (SELECT 'repo-'||lpad(i::text,3,'0') id,i n,
         convert_to(CASE WHEN i=221 THEN E'demo=ready\n' ELSE 'PRIVATE_MARK' END,'UTF8') x FROM generate_series(1,221) i) d`)
 }
@@ -65,6 +65,19 @@ func repoPage(t *testing.T, f *jobFixture, url string) jobsapi.OpsRepositoryFile
 		t.Fatal("unexpected metadata")
 	}
 	return page
+}
+
+// 排除上传时没有通过文本检查的制品，不能在翻页时重新推断类型。
+func TestOpsRepositoryClassificationPostgres(t *testing.T) {
+	f := repoFixture(t)
+	jobSQL(t, f.env, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,storage_kind,body,size_bytes,digest)
+    SELECT 'unclassified', environment_id, artifact_type, name, 'unknown', filename, storage_kind, body, size_bytes, digest
+    FROM software_artifacts WHERE id='repo-221' `)
+	if len(repoPage(t, f, repoFiles+"?q=unclassified").Items) != 0 {
+		t.Fatal("unclassified artifact offered as text")
+	}
+	f.expect(t, filePost, "unclassified", strings.Replace(repoRequest, "repo-221", "unclassified", 1), 409, "")
+	f.counts(t, 0)
 }
 
 func TestOpsRepositoryPagesPostgres(t *testing.T) {
@@ -207,9 +220,13 @@ func TestOpsRepositoryInvalidationPostgres(t *testing.T) {
 	f.expect(t, filePost, "bad", repoRequest, 409, "")
 	f.expect(t, filePost, "bad", strings.Replace(repoRequest, sampleSHA, strings.Repeat("a", 64), 1), 409, "")
 	for _, body := range [][]byte{{0}, {0xff}, []byte("changed")} {
+		var checked any
+		if string(body) == "changed" {
+			checked = int64(0)
+		}
 		sum := sha256.Sum256(body)
 		digest := hex.EncodeToString(sum[:])
-		jobSQL(t, f.env, `UPDATE software_artifacts SET body=$1,size_bytes=$2,digest=$3 WHERE id='repo-221'`, body, len(body), digest)
+		jobSQL(t, f.env, `UPDATE software_artifacts SET body=$1,size_bytes=$2,digest=$3,text_mtime_ns=$4 WHERE id='repo-221'`, body, len(body), digest, checked)
 		f.expect(t, filePost, "bad", repoRequest, 409, "")
 		p := repoPage(t, f, repoSearch)
 		if len(body) == 1 {

@@ -62,8 +62,7 @@ type releaseUpload struct {
 	size            int64
 	sha256          string
 	header          []byte
-	text            bool
-	modified        int64
+	textMtimeNS     *int64
 }
 
 func (u *releaseUpload) cleanup() {
@@ -131,9 +130,10 @@ func (u *releaseUpload) receive(part *multipart.Part, dir string, limit int64) e
 		err = f.Sync()
 	}
 	if err == nil && text.Finish() {
-		u.text = true
-		if info, statErr := f.Stat(); statErr == nil {
-			u.modified = info.ModTime().UnixNano()
+		var info fs.FileInfo
+		if info, err = f.Stat(); err == nil {
+			mtime := info.ModTime().UnixNano()
+			u.textMtimeNS = &mtime
 		}
 	}
 	if cerr := f.Close(); err == nil {

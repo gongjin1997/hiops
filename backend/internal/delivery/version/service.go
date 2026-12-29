@@ -1191,7 +1191,7 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
  ), chosen AS (
    SELECT DISTINCT ON (f.name,f.version,f.digest) f.*, a.id AS existing
    FROM files f LEFT JOIN software_artifacts a ON a.environment_id=$3
-     AND a.name=f.name AND a.version=f.version AND lower(a.digest)=f.digest
+     AND a.name=f.name AND a.version=f.version AND a.digest=f.digest
    ORDER BY f.name,f.version,f.digest,f.service_name,f.artifact_id,a.artifact_type,a.id
  ), created AS (
    INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,created_by)

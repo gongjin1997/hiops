@@ -801,10 +801,9 @@ func (s *Service) insertCatalogArtifact(w http.ResponseWriter, r *http.Request, 
 		var created time.Time
 		err := tx.QueryRowContext(ctx, `INSERT INTO software_artifacts (
  id,environment_id,artifact_type,name,version,filename,digest,size_bytes,
- storage_kind,storage_location,body,created_by,metadata
- ) VALUES ($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,$11,
-			jsonb_build_object('distributionText',$12::boolean,'distributionMtime',$13::bigint)) RETURNING created_at`,
-			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID, upload.text, upload.modified).Scan(&created)
+ storage_kind,storage_location,body,created_by,text_mtime_ns
+ ) VALUES ($1,$2,'release',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING created_at`,
+			item.ID, projectID, item.Name, item.Version, item.Filename, item.SHA256, item.Size, kind, location, body, actor.ID, upload.textMtimeNS).Scan(&created)
 		if err == nil {
 			item.describe(upload.header, actor.ID, created)
 		}
@@ -837,7 +836,7 @@ func (s *Service) catalogDownloadArtifact(w http.ResponseWriter, r *http.Request
 	var size int64
 	var body []byte
 	err = store.InEnvironment(ctx, tx, project, func() error {
-		return tx.QueryRowContext(ctx, `SELECT filename,lower(digest),storage_kind,storage_location,size_bytes,body
+		return tx.QueryRowContext(ctx, `SELECT filename,digest,storage_kind,storage_location,size_bytes,body
  FROM software_artifacts WHERE environment_id=$1 AND id=$2`, project, artifactID).
 			Scan(&filename, &hash, &kind, &location, &size, &body)
 	})

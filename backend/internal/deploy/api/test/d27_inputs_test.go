@@ -502,8 +502,8 @@ func TestRepositoryCandidatesPostgres(t *testing.T) {
 	seedRepositoryFile(t, h, "package", append([]byte("PK\x03\x04\x00"), body...), dir)
 	seedRepositoryFile(t, h, "latin", []byte{0xff}, "")
 	seedRepositoryFile(t, h, "bad id", body, "")
-	writeFixture(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body)
- SELECT x.id,coalesce(x.env,a.environment_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END
+	writeFixture(t, db, `INSERT INTO software_artifacts(id,environment_id,artifact_type,name,version,filename,digest,size_bytes,storage_kind,storage_location,body,text_mtime_ns)
+ SELECT x.id,coalesce(x.env,a.environment_id),coalesce(x.type,'release'),x.id,'1.0',coalesce(x.file,a.filename),a.digest,a.size_bytes+x.more,x.kind,x.location,CASE WHEN x.kind='inline' THEN a.body END,a.text_mtime_ns
  FROM software_artifacts a, (VALUES ('other-env','other',null,null,0,'inline',''),
   ('kitting',null,'kitting',null,0,'inline',''),
   ('bad-name',null,null,'/private-marker/hidden',0,'inline',''),

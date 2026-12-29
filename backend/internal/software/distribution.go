@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -72,29 +71,21 @@ func openLocal(location string, size int64) (*os.File, os.FileInfo, error) {
 	return f, info, nil
 }
 
-// Uploaded rows carry the result of the complete text check. Skip known
-// binaries in SQL, before reading any large inline bodies. For other rows
-// the list verifies the actual file without buffering it.
-const distributionColumns = `SELECT id,name,version,filename,lower(digest),size_bytes,
- storage_kind,storage_location,coalesce(metadata->'distributionText'='true'::jsonb,false),
- coalesce(metadata->>'distributionMtime',''),`
-
+// List and dispatch share the upload verdict. Only dispatch fetches the body.
+const distributionColumns = `SELECT id,name,version,filename,digest,size_bytes,storage_location,text_mtime_ns,`
 const distributionRows = ` FROM software_artifacts
- WHERE environment_id=$1 AND artifact_type='release' AND size_bytes BETWEEN 1 AND $2
- AND digest ~ '^[0-9a-fA-F]{64}$'
- AND metadata->'distributionText' IS DISTINCT FROM 'false'::jsonb
- AND storage_kind IN ('inline','local')`
+ WHERE environment_id=$1 AND artifact_type='release' AND size_bytes <= $2
+ AND text_mtime_ns IS NOT NULL`
 
 type distributionRow struct {
 	DistributionFile
-	kind, location string
-	isText         bool
-	mtime          string
-	body           []byte
+	location string
+	mtime    int64
+	body     []byte
 }
 
 func (x *distributionRow) scan(row interface{ Scan(...any) error }) error {
-	return row.Scan(&x.ID, &x.Software, &x.Version, &x.Name, &x.SHA256, &x.SizeBytes, &x.kind, &x.location, &x.isText, &x.mtime, &x.body)
+	return row.Scan(&x.ID, &x.Software, &x.Version, &x.Name, &x.SHA256, &x.SizeBytes, &x.location, &x.mtime, &x.body)
 }
 
 func (x *distributionRow) usable() bool {
@@ -108,15 +99,15 @@ func (x *distributionRow) selectable(ctx context.Context) bool {
 	if !x.usable() {
 		return false
 	}
-	if x.kind == "inline" {
-		return x.isText || matchesText(x.body, x.SHA256)
+	if x.location == "" {
+		return true
 	}
 	f, stat, err := openLocal(x.location, x.SizeBytes)
 	if err != nil {
 		return false
 	}
 	defer f.Close()
-	if x.isText && strconv.FormatInt(stat.ModTime().UnixNano(), 10) == x.mtime {
+	if stat.ModTime().UnixNano() == x.mtime {
 		return true
 	}
 	var text TextInspector
@@ -149,8 +140,7 @@ func ListDistributionFiles(ctx context.Context, tx *sql.Tx, env, q, after string
 	// are missing, scan ahead in batches even when only one slot remains.
 	limit := count
 	for len(out) < count {
-		rows, err := tx.QueryContext(ctx, distributionColumns+`
- CASE WHEN (metadata->'distributionText') IS DISTINCT FROM 'true'::jsonb THEN body END`+distributionRows+`
+		rows, err := tx.QueryContext(ctx, distributionColumns+"NULL"+distributionRows+`
  AND id COLLATE "C">$3
  AND ($4='' OR strpos(lower(filename),lower($4))>0 OR strpos(lower(name),lower($4))>0 OR strpos(lower(version),lower($4))>0 OR strpos(lower(id),lower($4))>0)
  ORDER BY id COLLATE "C" LIMIT $5`, env, maxBytes, after, q, limit)
@@ -166,7 +156,6 @@ func ListDistributionFiles(ctx context.Context, tx *sql.Tx, env, q, after string
 			}
 			after = x.ID
 			n++
-			// Retain only metadata, even when many inline bodies need a read.
 			if len(out) < count && x.selectable(ctx) {
 				out = append(out, x.DistributionFile)
 			}
@@ -196,14 +185,14 @@ func ResolveDistributionText(ctx context.Context, tx *sql.Tx, env, id, digest st
 		return nil, sql.ErrNoRows
 	}
 	var x distributionRow
-	if err := x.scan(tx.QueryRowContext(ctx, distributionColumns+"body"+distributionRows+" AND id=$3", env, maxBytes, id)); err != nil {
+	if err := x.scan(tx.QueryRowContext(ctx, distributionColumns+"body"+distributionRows+" AND id=$3 AND digest=$4", env, maxBytes, id, digest)); err != nil {
 		return nil, err
 	}
-	if !x.usable() || x.SHA256 != digest {
+	if !x.usable() {
 		return nil, sql.ErrNoRows
 	}
 	content := x.body
-	if x.kind == "local" {
+	if x.location != "" {
 		f, _, err := openLocal(x.location, x.SizeBytes)
 		if err != nil {
 			return nil, sql.ErrNoRows

@@ -126,13 +126,16 @@ CREATE TABLE software_artifacts (
     (storage_kind='inline' AND storage_location='' AND body IS NOT NULL AND octet_length(body)=size_bytes)
     OR (storage_kind='local' AND btrim(storage_location)<>'' AND body IS NULL)
  ),
- metadata jsonb NOT NULL DEFAULT '{}',
+ -- 上传时通过 UTF-8 文本检查的文件记录修改时间。其余文件不能用来分发文本。
+ text_mtime_ns bigint,
  created_by text NOT NULL DEFAULT '',
  created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX ON software_artifacts (environment_id, artifact_type, created_at DESC, id);
 CREATE UNIQUE INDEX ON software_artifacts (environment_id, name, version) WHERE artifact_type = 'release';
-CREATE INDEX ON software_artifacts (environment_id,name,version,lower(digest));
+CREATE INDEX ON software_artifacts (environment_id,name,version,digest);
+CREATE INDEX ON software_artifacts (environment_id,id COLLATE "C")
+ WHERE artifact_type='release' AND text_mtime_ns IS NOT NULL;
 
 -- 内置交付文件库，地址写成 s3://delivery/<key>。内容不压缩，才能只读中间一段。
 CREATE TABLE delivery_files (
