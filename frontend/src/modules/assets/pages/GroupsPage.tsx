@@ -1,73 +1,48 @@
 // 动态分组（页面设计「动态分组」，列表模式）：按条件圈定主机，成员每次现算。
-import { useMasterData } from '@/lib/query/config'
 import { useMemo, useState } from 'react'
-import { Plus } from 'lucide-react'
 import type { HostTarget } from '@/api/schema'
 import { useGroupMembers } from '@/lib/query/hosts'
 import { AgentState } from '@/domain/HostPicker/AgentState'
+import {
+  DefinitionPage,
+  type DefinitionScope,
+  useDefinitionEditor,
+  useDefinitionPlaces,
+} from '../definitions/DefinitionPage'
 import { msg } from '@/i18n'
 import {
-  Button,
   type Column,
-  ConfirmProvider,
   DataTable,
   Drawer,
   KindIcon,
   KindTag,
   Mono,
   NameLink,
-  RowActions,
   Status,
   Tag,
   Time,
   TIME_WIDTH,
-  useConfirm,
 } from '@/kit'
-import { usePermissions } from '@/lib/auth'
-import { envHref, useRequiredEnvId } from '@/lib/env'
+import { envHref } from '@/lib/env'
 import { localPage, useListState } from '@/lib/list'
-import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import {
-  assetKeys,
-  deleteDynamicGroup,
-  type DynamicGroup,
-  useDynamicGroups,
-  useTopology,
-} from '../api'
+import { assetKeys, deleteDynamicGroup, type DynamicGroup, useDynamicGroups } from '../api'
 import { conditionChoices, conditionKind, conditionText } from '../definitions/conditions'
 import { GroupEditor } from '../definitions/GroupEditor'
 
 const G = msg.assets.groups
 
 export function GroupsPage() {
-  const env = useRequiredEnvId()
-  const canWrite = usePermissions(env).has('cmdb.group:write')
-  // 换环境或失去权限时重新开始，不留下已经打开的表单
-  return (
-    <ConfirmProvider key={JSON.stringify([env, canWrite])}>
-      <Groups env={env} canWrite={canWrite} />
-    </ConfirmProvider>
-  )
+  return <DefinitionPage permission="cmdb.group:write" page={Groups} />
 }
 
-function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
-  const confirm = useConfirm()
+function Groups(scope: DefinitionScope) {
+  const { env } = scope
   const list = useListState()
-  const [editing, setEditing] = useState<DynamicGroup | 'new'>()
   const [viewing, setViewing] = useState<DynamicGroup>()
   const query = useDynamicGroups(env)
-  const master = useMasterData(env)
-  const topology = useTopology(env)
-  const choices = useMemo(
-    () => conditionChoices(master.data, topology.data),
-    [master.data, topology.data],
-  )
-  const remove = useAction((id: string) => deleteDynamicGroup(env, id), {
-    invalidate: [assetKeys.groups(env)],
-    success: G.removed,
-    errorToast: false,
-  })
+  const { master, topology } = useDefinitionPlaces(scope)
+  const choices = useMemo(() => conditionChoices(master, topology), [master, topology])
 
   const rows = useMemo(() => {
     const k = list.q.trim().toLowerCase()
@@ -78,6 +53,12 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
         r.conditions.some((c) => conditionText(c, choices).toLowerCase().includes(k)),
     )
   }, [query.data, list.q, choices])
+
+  const { actions, add, editor } = useDefinitionEditor<DynamicGroup>(scope, {
+    labels: G,
+    remove: deleteDynamicGroup,
+    invalidate: assetKeys.groups(env),
+  })
 
   const columns: Column<DynamicGroup>[] = [
     {
@@ -129,32 +110,7 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
       render: (_, r) => <Time value={r.updatedAt} />,
     },
   ]
-  if (canWrite)
-    columns.push({
-      key: 'ops',
-      title: G.cols.actions,
-      width: 112,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            { key: 'edit', label: msg.common.edit, onClick: () => setEditing(r) },
-            {
-              key: 'remove',
-              label: msg.common.delete,
-              danger: true,
-              onClick: () =>
-                void confirm({
-                  title: G.removeTitle(r.name),
-                  content: G.removeBody,
-                  okText: msg.common.delete,
-                  danger: true,
-                  onOk: () => remove.mutateAsync(r.id),
-                }),
-            },
-          ]}
-        />
-      ),
-    })
+  if (actions) columns.push(actions)
 
   return (
     <>
@@ -173,22 +129,10 @@ function Groups({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setEditing('new')}>
-              <Plus aria-hidden />
-              {G.add}
-            </Button>
-          ),
+          actions: add,
         }}
       />
-      {canWrite && editing && (
-        <GroupEditor
-          env={env}
-          record={editing === 'new' ? undefined : editing}
-          choices={choices}
-          onClose={() => setEditing(undefined)}
-        />
-      )}
+      {editor && <GroupEditor {...editor} choices={choices} />}
       {viewing && <MatchedHosts env={env} group={viewing} onClose={() => setViewing(undefined)} />}
     </>
   )

@@ -1,23 +1,14 @@
 // 区域规则（页面设计「业务拓扑」）：面包屑是“业务拓扑 / 区域规则”，按顺序匹配，命中第一条就停。
 import { useMemo, useState } from 'react'
-import { Plus, RefreshCw } from 'lucide-react'
-import { msg } from '@/i18n'
+import { RefreshCw } from 'lucide-react'
 import {
-  Button,
-  type Column,
-  ConfirmProvider,
-  DataTable,
-  KindName,
-  RowActions,
-  StatusDot,
-  Tag,
-  Time,
-  TIME_WIDTH,
-  useConfirm,
-} from '@/kit'
-import { useMasterData } from '@/lib/query/config'
-import { usePermissions } from '@/lib/auth'
-import { useRequiredEnvId } from '@/lib/env'
+  DefinitionPage,
+  type DefinitionScope,
+  useDefinitionEditor,
+  useDefinitionPlaces,
+} from '../definitions/DefinitionPage'
+import { msg } from '@/i18n'
+import { Button, type Column, DataTable, KindName, StatusDot, Tag, Time, TIME_WIDTH } from '@/kit'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction } from '@/lib/query/action'
 import {
@@ -26,7 +17,6 @@ import {
   type RegionRule,
   saveRegionRule,
   useRegionRules,
-  useTopology,
 } from '../api'
 import { labelLines } from '../hosts/labels'
 import { RuleEditor } from '../region/RuleEditor'
@@ -38,15 +28,8 @@ const R = T.rules
 const SHOWN = 3
 
 export function RegionRulesPage() {
-  const env = useRequiredEnvId()
   usePageCrumbs([{ label: T.tabs.rules }])
-  const canWrite = usePermissions(env).has('cmdb.region:write')
-  // 换环境或失去权限时重新开始，不留下已经打开的表单
-  return (
-    <ConfirmProvider key={JSON.stringify([env, canWrite])}>
-      <Rules env={env} canWrite={canWrite} />
-    </ConfirmProvider>
-  )
+  return <DefinitionPage permission="cmdb.region:write" page={Rules} />
 }
 
 /** 条件很多时只写前几条，其余写个数。 */
@@ -87,35 +70,39 @@ function Target({ rule, names }: { rule: RegionRule; names: Map<string, string> 
   )
 }
 
-function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
-  const confirm = useConfirm()
+function Rules(scope: DefinitionScope) {
+  const { env, canWrite } = scope
   const rules = useRegionRules(env)
-  const master = useMasterData(env, usePermissions(env).has('config.item:read'))
-  const topology = useTopology(env)
+  const { master, topology } = useDefinitionPlaces(scope)
   const names = useMemo(
     () =>
       new Map(
-        [
-          ...regionPlaces(master.data),
-          ...zonePlaces(master.data),
-          ...topologyPlaces(topology.data),
-        ].map((p) => [p.value, p.label]),
+        [...regionPlaces(master), ...zonePlaces(master), ...topologyPlaces(topology)].map((p) => [
+          p.value,
+          p.label,
+        ]),
       ),
-    [master.data, topology.data],
+    [master, topology],
   )
-  const [editing, setEditing] = useState<RegionRule | 'new'>()
   const [reclassifying, setReclassifying] = useState(false)
   const invalidate = [assetKeys.regionRules(env)]
-  const remove = useAction((id: string) => deleteRegionRule(env, id), {
-    invalidate,
-    success: R.removed,
-    errorToast: false,
-  })
+
   const toggle = useAction(
     ({ id, updatedAt: _, updatedBy: __, ...rule }: RegionRule) =>
       saveRegionRule(env, id, { ...rule, enabled: !rule.enabled }),
     { invalidate, success: (r) => (r.enabled ? R.enabledDone : R.disabledDone) },
   )
+
+  const { actions, add, editor } = useDefinitionEditor<RegionRule>(scope, {
+    labels: R,
+    remove: deleteRegionRule,
+    invalidate: assetKeys.regionRules(env),
+    extra: (r) => ({
+      key: 'toggle',
+      label: r.enabled ? R.disable : R.enable,
+      onClick: () => !toggle.isPending && toggle.mutate(r),
+    }),
+  })
 
   const columns: Column<RegionRule>[] = [
     {
@@ -160,37 +147,7 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
       render: (_, r) => <Time value={r.updatedAt} />,
     },
   ]
-  if (canWrite)
-    columns.push({
-      key: 'ops',
-      title: R.cols.actions,
-      width: 132,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            { key: 'edit', label: msg.common.edit, onClick: () => setEditing(r) },
-            {
-              key: 'toggle',
-              label: r.enabled ? R.disable : R.enable,
-              onClick: () => !toggle.isPending && toggle.mutate(r),
-            },
-            {
-              key: 'del',
-              label: msg.common.delete,
-              danger: true,
-              onClick: () =>
-                void confirm({
-                  title: R.removeTitle(r.name),
-                  content: R.removeBody,
-                  okText: msg.common.delete,
-                  danger: true,
-                  onOk: () => remove.mutateAsync(r.id),
-                }),
-            },
-          ]}
-        />
-      ),
-    })
+  if (actions) columns.push(actions)
 
   return (
     <>
@@ -206,10 +163,7 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
                 <RefreshCw aria-hidden />
                 {R.reclassify}
               </Button>
-              <Button onClick={() => setEditing('new')}>
-                <Plus aria-hidden />
-                {R.add}
-              </Button>
+              {add}
             </>
           ),
         }}
@@ -219,13 +173,7 @@ function Rules({ env, canWrite }: { env: string; canWrite: boolean }) {
         query={rules}
         empty={{ title: R.empty, description: R.emptyDesc }}
       />
-      {canWrite && editing && (
-        <RuleEditor
-          env={env}
-          record={editing === 'new' ? undefined : editing}
-          onClose={() => setEditing(undefined)}
-        />
-      )}
+      {editor && <RuleEditor {...editor} />}
       {canWrite && reclassifying && (
         <ReclassifyModal env={env} onClose={() => setReclassifying(false)} />
       )}

@@ -53,6 +53,14 @@ describe('动态分组', () => {
       ...routes,
     })
 
+  it('只有资产读取权限时可以看分组，不请求基础数据', async () => {
+    const { reads } = at(['cmdb.asset:read'])
+    const r = await row(group.name)
+    expect(r.getByText(G.matched(2))).toBeTruthy()
+    expect(reads('/master-data')).toBe(0)
+    expect(screen.queryByRole('button', { name: G.add })).toBeNull()
+  })
+
   it('首次读取动态分组失败时保留重试入口', async () => {
     at(READ, { '/cmdb/dynamic-groups': () => refuse(503) })
     expect(await screen.findByText(msg.common.errors.readFailed)).toBeTruthy()

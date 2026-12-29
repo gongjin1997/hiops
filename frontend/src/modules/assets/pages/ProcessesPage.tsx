@@ -1,31 +1,31 @@
 // 进程管理（页面设计「进程管理」，列表模式）：登记进程，看它在每台主机上有没有运行。
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Plus } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { useSheet } from '@/domain/Sheet/useSheet'
+import {
+  DefinitionPage,
+  type DefinitionScope,
+  useDefinitionEditor,
+} from '../definitions/DefinitionPage'
 import { msg } from '@/i18n'
 import {
   ActionMenu,
   Button,
   type Column,
-  ConfirmProvider,
   DataTable,
   Drawer,
   Hint,
   KindIcon,
   Mono,
   NameLink,
-  RowActions,
   Status,
   StatusDot,
   Time,
   TIME_WIDTH,
-  useConfirm,
 } from '@/kit'
-import { usePermissions } from '@/lib/auth'
-import { envHref, useRequiredEnvId } from '@/lib/env'
+import { envHref } from '@/lib/env'
 import { useLastPage, useListState } from '@/lib/list'
-import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { statusOf, statusOptions } from '@/lib/status'
 import { assetKeys, deleteProcess, type ProcessDef, type ProcessHost, useProcesses } from '../api'
@@ -37,37 +37,31 @@ const SHEET = { path: '/cmdb/processes', label: P.sheet }
 const STATES: ProcessHost['state'][] = ['missing', 'running', 'unknown']
 
 export function ProcessesPage() {
-  const env = useRequiredEnvId()
-  const canWrite = usePermissions(env).has('cmdb.asset:write')
-  // 换环境或失去权限时重新开始，不留下已经打开的表单
-  return (
-    <ConfirmProvider key={JSON.stringify([env, canWrite])}>
-      <Processes env={env} canWrite={canWrite} />
-    </ConfirmProvider>
-  )
+  return <DefinitionPage permission="cmdb.asset:write" page={Processes} />
 }
 
-function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
-  const confirm = useConfirm()
+function Processes(scope: DefinitionScope) {
+  const { env, canWrite } = scope
   const client = useQueryClient()
   const list = useListState({ filterKeys: ['state'] })
-  const [editing, setEditing] = useState<ProcessDef | 'new'>()
   const [viewing, setViewing] = useState<string>()
   const { state } = list.filters
   const filter = { q: list.q, 'filter[state]': state }
   const query = useProcesses(env, { ...filter, page: list.page, pageSize: list.pageSize })
   useLastPage(list, query.data?.total)
-  const remove = useAction((id: string) => deleteProcess(env, id), {
-    invalidate: [assetKeys.processes(env)],
-    success: P.removed,
-    errorToast: false,
-  })
+
   const sheet = useSheet({
     env,
     source: { ...SHEET, filter },
     unit: P.unit,
     canImport: canWrite,
     onDone: () => void client.invalidateQueries({ queryKey: assetKeys.processes(env) }),
+  })
+
+  const { actions, add, editor } = useDefinitionEditor<ProcessDef>(scope, {
+    labels: P,
+    remove: deleteProcess,
+    invalidate: assetKeys.processes(env),
   })
 
   const columns: Column<ProcessDef>[] = [
@@ -133,32 +127,7 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
       render: (_, r) => <Time value={r.updatedAt} />,
     },
   ]
-  if (canWrite)
-    columns.push({
-      key: 'ops',
-      title: P.cols.actions,
-      width: 112,
-      render: (_, r) => (
-        <RowActions
-          actions={[
-            { key: 'edit', label: msg.common.edit, onClick: () => setEditing(r) },
-            {
-              key: 'remove',
-              label: msg.common.delete,
-              danger: true,
-              onClick: () =>
-                void confirm({
-                  title: P.removeTitle(r.name),
-                  content: P.removeBody,
-                  okText: msg.common.delete,
-                  danger: true,
-                  onOk: () => remove.mutateAsync(r.id),
-                }),
-            },
-          ]}
-        />
-      ),
-    })
+  if (actions) columns.push(actions)
 
   return (
     <>
@@ -198,23 +167,12 @@ function Processes({ env, canWrite }: { env: string; canWrite: boolean }) {
                   <ChevronDown aria-hidden />
                 </Button>
               </ActionMenu>
-              {canWrite && (
-                <Button onClick={() => setEditing('new')}>
-                  <Plus aria-hidden />
-                  {P.add}
-                </Button>
-              )}
+              {add}
             </>
           ),
         }}
       />
-      {canWrite && editing && (
-        <ProcessEditor
-          env={env}
-          record={editing === 'new' ? undefined : editing}
-          onClose={() => setEditing(undefined)}
-        />
-      )}
+      {editor && <ProcessEditor {...editor} />}
       {viewing && (
         <ProcessHosts env={env} query={query} id={viewing} onClose={() => setViewing(undefined)} />
       )}
