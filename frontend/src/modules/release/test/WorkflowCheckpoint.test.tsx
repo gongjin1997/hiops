@@ -1,3 +1,4 @@
+import { utf8Bytes } from '@/lib/utf8'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
@@ -11,14 +12,7 @@ import { setUnauthenticatedHandler } from '@/lib/request/client'
 import { msg } from '@/i18n'
 import { Component } from '../routes'
 import { releaseKeys, type FlowRunDetail } from '../api'
-import {
-  bytes,
-  confirmed,
-  currentChoice,
-  reasonError,
-  waiting,
-  type Choice,
-} from '../checkpoint/rules'
+import { confirmed, currentChoice, reasonError, waiting, type Choice } from '../checkpoint/rules'
 import L from '../checkpoint/messages.json'
 import { ConfirmProvider } from '@/kit'
 
@@ -159,7 +153,7 @@ it.each(['', '  ', 'ab', 'é', '准', 'abc', ' 😄 ', '好'.repeat(800), 'x'.re
   '按 UTF-8 字节数通过 %#',
   (s) => {
     expect(reasonError(s)).toBeUndefined()
-    expect(bytes(s)).toBe(new TextEncoder().encode(s).length)
+    expect(utf8Bytes(s)).toBe(new TextEncoder().encode(s).length)
   },
 )
 

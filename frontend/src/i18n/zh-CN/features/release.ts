@@ -36,6 +36,7 @@ export const release = {
     artifact: '软件包制品',
     config: '配置文件',
     configVersion: '配置版本',
+    nameInvalid: '发布名称不超过 160 字节，也不能含控制字符',
     nameHint: '留空时按“应用标识 制品版本”自动生成',
     pickNodes: '对哪些节点执行',
     pickNodesAll: (selected: number, total: number) => `全选（${selected} / ${total}）`,

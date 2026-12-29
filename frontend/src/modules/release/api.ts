@@ -22,6 +22,7 @@ import { envApi } from '@/lib/env'
 // U-03: release records use the types generated from the Go structs.
 export type { ReleaseEvent, ReleaseRecord }
 export type {
+  ReleaseCreateRequest,
   ReleaseInput,
   ReleasePage,
   ReleaseListItem,

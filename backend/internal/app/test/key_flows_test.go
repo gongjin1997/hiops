@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"encoding/json"
+	"hiops/internal/release"
 	"hiops/internal/testkit"
 	"net/http"
 	"net/http/httptest"
@@ -198,41 +199,32 @@ func TestKeyFlowProductionDirectReleasePostgres(t *testing.T) {
 		}
 		return ""
 	}
-	var missingConfirmErr map[string]any
-	keyFlowRequest(t, h, "POST", releasesURL, releaseInput{
-		Name:            "direct-prod-missing-confirm",
-		Application:     "core-api",
-		ArtifactID:      "kf-prod-art",
-		ConfigVersionID: "kf-prod-cfg-1",
-		NodeIDs:         []string{"kf-prod-1"},
-	}, operator, map[string]string{"Idempotency-Key": "kf-prod-no-confirm"}, http.StatusUnprocessableEntity, &missingConfirmErr)
-	if errCodeOf(missingConfirmErr) != "production_confirm_required" {
-		t.Fatalf("expected production_confirm_required without confirmEnvironment, got %+v", missingConfirmErr)
+	req := release.ReleaseCreateRequest{ReleaseInput: releaseInput{
+		Name: "direct-prod-confirmed", Application: "core-api", ArtifactID: "kf-prod-art", ConfigVersionID: "kf-prod-cfg-1", NodeIDs: []string{"kf-prod-1", "kf-prod-2"},
+	}}
+	headers := map[string]string{"Idempotency-Key": "kf-prod-confirmed"}
+	reject := func(name string) {
+		t.Helper()
+		req.ConfirmEnvironment = name
+		var result map[string]any
+		keyFlowRequest(t, h, "POST", releasesURL, req, operator, headers, http.StatusUnprocessableEntity, &result)
+		if errCodeOf(result) != "production_confirm_required" {
+			t.Fatalf("production confirmation %q: %+v", name, result)
+		}
 	}
-
-	var wrongConfirmErr map[string]any
-	keyFlowRequest(t, h, "POST", releasesURL, releaseInput{
-		Name:               "direct-prod-wrong-confirm",
-		Application:        "core-api",
-		ArtifactID:         "kf-prod-art",
-		ConfigVersionID:    "kf-prod-cfg-1",
-		NodeIDs:            []string{"kf-prod-1"},
-		ConfirmEnvironment: "错误环境名称",
-	}, operator, map[string]string{"Idempotency-Key": "kf-prod-wrong-confirm"}, http.StatusUnprocessableEntity, &wrongConfirmErr)
-	if errCodeOf(wrongConfirmErr) != "production_confirm_required" {
-		t.Fatalf("expected production_confirm_required with wrong confirmEnvironment, got %+v", wrongConfirmErr)
-	}
-
-	// 3. 提供精确的环境名称确认后，操作员可直接对两台生产节点发起发布并执行至 succeeded
+	reject("")
+	reject("错误环境名称")
+	req.ConfirmEnvironment = prodEnvName
 	var rel releaseRecord
-	keyFlowRequest(t, h, "POST", releasesURL, releaseInput{
-		Name:               "direct-prod-confirmed",
-		Application:        "core-api",
-		ArtifactID:         "kf-prod-art",
-		ConfigVersionID:    "kf-prod-cfg-1",
-		NodeIDs:            []string{"kf-prod-1", "kf-prod-2"},
-		ConfirmEnvironment: prodEnvName,
-	}, operator, map[string]string{"Idempotency-Key": "kf-prod-confirmed"}, http.StatusCreated, &rel)
+	keyFlowRequest(t, h, "POST", releasesURL, req, operator, headers, http.StatusCreated, &rel)
+	// 使用同一幂等键重读时也要重新确认环境。
+	reject("")
+	req.ConfirmEnvironment = prodEnvName
+	var same releaseRecord
+	keyFlowRequest(t, h, "POST", releasesURL, req, operator, headers, http.StatusOK, &same)
+	if same.ID != rel.ID {
+		t.Fatalf("repeated release: %s != %s", same.ID, rel.ID)
+	}
 	if rel.ID == "" {
 		t.Fatal("missing confirmed production release id")
 	}

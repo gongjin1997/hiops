@@ -57,14 +57,19 @@ var ApplicationSlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type ReleaseInput struct {
 	PackageFormat          string   `json:"packageFormat,omitempty" label:"软件包格式" enum:"executable,elasticsearch-tar,generic-tar" desc:"留空按默认格式处理；支持 executable（Linux 可执行文件）、elasticsearch-tar 或 generic-tar"`
-	Name                   string   `json:"name,omitempty" label:"发布名称" maxLength:"160" desc:"选填；留空时按“应用标识 制品版本”自动生成"`
+	Name                   string   `json:"name,omitempty" label:"发布名称" maxLength:"160" desc:"选填，最多 160 字节。留空时按“应用标识 制品版本”自动生成"`
 	Application            string   `json:"application" label:"应用标识" required:"true" minLength:"1" maxLength:"64" pattern:"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"`
 	ArtifactID             string   `json:"artifactId" label:"制品编号" required:"true" minLength:"1" maxLength:"128"`
 	ConfigVersionID        string   `json:"configVersionId,omitempty" label:"配置版本编号" maxLength:"128" desc:"选填；留空时沿用该应用最近一次成功发布的配置，首次发布须选择"`
 	NodeIDs                []string `json:"nodeIds" label:"目标节点编号列表" required:"true" desc:"选择 1 至 1000 个属于当前环境的执行节点"`
 	MaxConcurrentDownloads int      `json:"maxConcurrentDownloads,omitempty" label:"最大并发下载数" minimum:"0" desc:"0 表示不限制并发下载数"`
 	MaxConcurrentInstalls  int      `json:"maxConcurrentInstalls,omitempty" label:"最大并发安装数" minimum:"0" desc:"0 表示不限制并发安装数"`
-	ConfirmEnvironment     string   `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"向生产环境发起发布时须填写当前环境名称进行二次确认"`
+}
+
+// ReleaseCreateRequest 的环境名只用于确认本次请求，不写入编排步骤或发布指纹。
+type ReleaseCreateRequest struct {
+	ReleaseInput
+	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"向生产环境发起发布时须填写当前环境名称进行二次确认"`
 }
 
 type ReleaseListItem struct {
@@ -144,7 +149,7 @@ func (s *Service) RegisterRoutes(mux *http.ServeMux) {
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Request: []byte{}, RequestMediaType: "application/octet-stream", AdditionalMediaTypes: []string{"application/gzip"}, Method: "PUT", Pattern: "/environments/{environment}/software-packages/{sha512}", Permission: perm.PermOpsSoftwareWrite, Scope: httpx.ScopeEnvironment, Summary: "上传主机软件包归档文件"}, s.uploadHostSoftwareArchive)
 	httpx.HandleAgentRoute(mux, "GET", agentproto.TaskPattern+agentproto.TaskSoftwarePackage, s.downloadHostSoftwareArchive)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleasePage{}, Method: "GET", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "查询软件发布列表"}, s.listReleases)
-	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "发起软件发布", Request: ReleaseInput{}}, s.createRelease)
+	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "发起软件发布", Request: ReleaseCreateRequest{}}, s.createRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "GET", Pattern: "/environments/{environment}/releases/{release}", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment, Summary: "获取软件发布详情"}, s.getRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, NoRequestBody: true, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/cancel", DuringMaintenance: []string{"*"}, Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "取消软件发布"}, s.cancelRelease)
 	httpx.RegisterAPI(mux, s.Routes, httpx.RouteSpec{Response: ReleaseRecord{}, Method: "POST", Pattern: "/environments/{environment}/releases/{release}/retry", Permission: perm.PermReleaseExecute, Scope: httpx.ScopeEnvironment, Summary: "重试软件发布失败或已取消节点", Request: ReleaseActionConfirmRequest{}}, s.retryRelease)
@@ -594,20 +599,20 @@ func (s *Service) createRelease(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var input ReleaseInput
-	if !httpx.Decode(w, r, &input) {
+	var req ReleaseCreateRequest
+	if !httpx.Decode(w, r, &req) {
 		return
 	}
+	input := req.ReleaseInput
 	if err := NormalizeReleaseInput(&input); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
 	ctx, project := r.Context(), r.PathValue("environment")
-	if err := httpx.RequireProductionConfirm(ctx, s.DB, project, input.ConfirmEnvironment); err != nil {
+	if err := httpx.RequireProductionConfirm(ctx, s.DB, project, req.ConfirmEnvironment); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	input.ConfirmEnvironment = ""
 	key, err := ReleaseRequestKey(r)
 	if err != nil {
 		httpx.RespondReleaseError(w, err)

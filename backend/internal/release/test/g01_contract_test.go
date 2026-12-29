@@ -62,7 +62,7 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		schema   string
 		required bool
 	}{
-		"POST /environments/{environment}/releases":                    {schema: "ReleaseInput", required: true},
+		"POST /environments/{environment}/releases":                    {schema: "ReleaseCreateRequest", required: true},
 		"POST /environments/{environment}/releases/{release}/retry":    {schema: "ReleaseActionConfirmRequest", required: true},
 		"POST /environments/{environment}/releases/{release}/rollback": {schema: "ReleaseActionConfirmRequest", required: true},
 		"POST /environments/{environment}/nodes":                       {schema: "ReleaseNodeCreateRequest", required: true},
@@ -119,6 +119,16 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		}
 	}
 
+	for _, test := range []struct {
+		schema  string
+		confirm bool
+	}{{"ReleaseCreateRequest", true}, {"ReleaseInput", false}} {
+		schema, _ := doc.Components.Schemas[test.schema].(map[string]any)
+		props, _ := schema["properties"].(map[string]any)
+		if _, ok := props["confirmEnvironment"]; ok != test.confirm || props["nodeIds"] == nil || props["application"] == nil {
+			t.Fatalf("%s: unexpected release fields: %v", test.schema, props)
+		}
+	}
 	// Verify zero duplicate package-prefixed schemas.
 	for name := range doc.Components.Schemas {
 		if strings.HasPrefix(name, "ReleaseRelease") {

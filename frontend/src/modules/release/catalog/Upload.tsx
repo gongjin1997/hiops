@@ -1,4 +1,5 @@
 // 上传制品：发起发布时就地上传，上传后核对回执与列表，并把新制品选进表单。制品的列表和下载在“运维作业 › 软件仓库”。
+import { utf8Bytes } from '@/lib/utf8'
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
@@ -10,8 +11,6 @@ import { useOperation } from './operation'
 import { acceptable, upload } from './transfers'
 import L from './messages.json'
 import { FileField, Form, FormDrawer, Input, toast, useUnsavedGuard } from '@/kit'
-
-const utf8Bytes = (v: string) => new TextEncoder().encode(v).length
 
 export function Upload({
   s,

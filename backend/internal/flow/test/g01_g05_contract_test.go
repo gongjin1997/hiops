@@ -238,6 +238,7 @@ func TestFlowG01DecodeAndG05ActionFieldErrorsOffline(t *testing.T) {
 			body string
 		}{
 			{"/api/v1/environments/main/workflows/templates", `{"unknown":1,"spec":{"name":"a","steps":[]}}`},
+			{"/api/v1/environments/main/workflows/templates", `{"spec":{"name":"daily","steps":[{"kind":"deploy","key":"ship","release":{"confirmEnvironment":"示例生产环境"}}]}}`},
 			{"/api/v1/environments/main/workflows/runs", `{"template":"t","revision":1,"unknown":1}`},
 			{"/api/v1/environments/main/workflows/runs/r1/actions/cancel", `{"reason":"原因足够长","unknown":1}`},
 			{"/api/v1/environments/main/workflows/runs/r1/actions/retry", `{"reason":"原因足够长","unknown":1}`},

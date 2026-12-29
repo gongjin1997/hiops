@@ -12,7 +12,7 @@ export const validId = (value: unknown): value is string =>
   typeof value === 'string' &&
   !!value &&
   value === value.trim() &&
-  !/[\p{Cc}]/u.test(value) &&
+  !/[\p{Cc}\p{Cs}]/u.test(value) &&
   value !== '.' &&
   value !== '..'
 const belongs = (r: Scoped, env: string) =>

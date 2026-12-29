@@ -1,5 +1,7 @@
 import type { FlowNode, FlowTemplateRow, ReleaseInput, ScheduleInput, ScheduleRecord } from '../api'
-import { hasWorkflowCycle, isValidSlug } from '../util'
+import { utf8Bytes } from '@/lib/utf8'
+import { msg } from '@/i18n'
+import { hasWorkflowCycle, isValidSlug, validReleaseName } from '../util'
 import { inputs, message, sources, validId, validRelease, type Inputs } from './catalog'
 import L from './messages.json'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
@@ -19,11 +21,12 @@ const equalSet = (a: string[], b: string[]) =>
   Array.isArray(a) &&
   Array.isArray(b) &&
   JSON.stringify([...a].sort()) === JSON.stringify([...b].sort())
+const validReleaseId = (id: string) => validId(id) && utf8Bytes(id) <= 128
 const nodesOK = (ids: string[]) =>
   Array.isArray(ids) &&
   ids.length >= 1 &&
   ids.length <= MAX_RELEASE_NODES &&
-  ids.every(validId) &&
+  ids.every(validReleaseId) &&
   new Set(ids).size === ids.length
 const supported = new Set([
   ...Object.keys(blank()),
@@ -33,13 +36,13 @@ const supported = new Set([
 ])
 export function issue(r?: ReleaseInput) {
   // 名称和配置版本选填（R-10）：不填时发布按应用和版本命名，配置沿用上次成功发布的。
+  if (!validReleaseName(r?.name)) return msg.release.releases.nameInvalid
   if (
     !r ||
-    (r.name && !validId(r.name)) ||
     !validId(r.application) ||
     !isValidSlug(r.application) ||
-    !validId(r.artifactId) ||
-    (r.configVersionId && !validId(r.configVersionId))
+    !validReleaseId(r.artifactId) ||
+    (r.configVersionId && !validReleaseId(r.configVersionId))
   )
     return L.missing
   if (!nodesOK(r.nodeIds)) return L.nodes
@@ -50,7 +53,7 @@ export function issue(r?: ReleaseInput) {
       (n) => n !== undefined && (!Number.isSafeInteger(n) || n < 0),
     )
   )
-    return L.legacy
+    return L.failed
 }
 
 export function same(a: ReleaseInput, b?: ReleaseInput) {

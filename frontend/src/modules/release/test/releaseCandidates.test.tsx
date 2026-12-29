@@ -135,6 +135,24 @@ async function choose(name: string, option: string) {
   fireEvent.click(await screen.findByText(option))
 }
 
+it('发布名称按字节校验，超限先提示并保持草稿，修正后才确认生产环境', async () => {
+  mount()
+  fireEvent.click(screen.getByText('新建发布'))
+  const name = fieldEl('name')!
+  fireEvent.change(name, { target: { value: '汉'.repeat(54) } })
+  await choose('application', '订单应用')
+  await choose('artifactId', '订单制品 · 1.0')
+  await choose('nodeIds', '样例节点 (192.0.2.9)')
+  fireEvent.click(screen.getByText('发起发布'))
+  expect(await screen.findByText(/发布名称不超过 160 字节/)).toBeTruthy()
+  expect(screen.queryByLabelText(/输入环境名称/)).toBeNull()
+  expect(posts).toHaveLength(0)
+  fireEvent.change(name, { target: { value: '汉'.repeat(53) + 'A' } })
+  fireEvent.click(screen.getByText('发起发布'))
+  expect(await screen.findByLabelText(/输入环境名称/)).toBeTruthy()
+  expect(posts).toHaveLength(0)
+})
+
 it('生产确认后重新核验应用，提交原标识、配置修订与幂等键', async () => {
   mount()
   fireEvent.click(screen.getByText('新建发布'))

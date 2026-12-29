@@ -1,8 +1,16 @@
 // 发布与编排纯辅助函数：标识校验、DAG 环检测、本地调度时间生成、时区中文名、事件转日志行（零 UI 依赖）。
+import { utf8Bytes } from '@/lib/utf8'
 import { msg } from '@/i18n'
 import type { LogLine } from '@/domain/Log/LogViewer'
 import { formatActorName } from '@/lib/format'
 import { labelOf, statusOf } from '@/lib/status'
+
+export function validReleaseName(value?: string) {
+  if (value === undefined) return true
+  if (typeof value !== 'string') return false
+  const name = value.trim()
+  return !/[\p{Cc}\p{Cs}]/u.test(name) && utf8Bytes(name) <= 160
+}
 
 /** 校验发布应用/步骤标识（^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$）。 */
 export function isValidSlug(raw: string): boolean {

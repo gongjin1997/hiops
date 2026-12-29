@@ -20,7 +20,13 @@ import { useListState, type ListStateApi } from '@/lib/list'
 import { errorText, useAction } from '@/lib/query/action'
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { labelOf, statusOptions } from '@/lib/status'
-import { releaseKeys, type ReleaseInput, type ReleaseListItem, type ReleaseRecord } from '../api'
+import { validReleaseName } from '../util'
+import {
+  releaseKeys,
+  type ReleaseCreateRequest,
+  type ReleaseListItem,
+  type ReleaseRecord,
+} from '../api'
 
 import { useAccess, type Access } from '../catalog/access'
 import { Upload } from '../catalog/Upload'
@@ -162,7 +168,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       check(s, signal)
       await checkApplication(v.application)
       const selected = artifacts.data?.find((r) => r.id === v.artifactId)
-      const payload: ReleaseInput = {
+      const payload: ReleaseCreateRequest = {
         ...(selected?.packageFormat ? { packageFormat: selected.packageFormat } : {}),
         ...(v.name?.trim() ? { name: v.name.trim() } : {}),
         application: v.application.id,
@@ -502,7 +508,16 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
               <ApplicationSelect env={env} />
             </div>
             <div className="col-span-12 min-w-0 lg:col-span-6">
-              <Form.Item name="name" label={R.name}>
+              <Form.Item
+                name="name"
+                label={R.name}
+                rules={[
+                  {
+                    validator: (_, v?: string) =>
+                      validReleaseName(v) ? Promise.resolve() : Promise.reject(R.nameInvalid),
+                  },
+                ]}
+              >
                 <Input placeholder={R.nameHint} />
               </Form.Item>
             </div>

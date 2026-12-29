@@ -3110,6 +3110,18 @@ export interface ReleaseConfigUpdateRequest {
   expectedVersion: number;
 }
 
+export interface ReleaseCreateRequest {
+  application: string;
+  artifactId: string;
+  configVersionId?: string;
+  confirmEnvironment?: string;
+  maxConcurrentDownloads?: number;
+  maxConcurrentInstalls?: number;
+  name?: string;
+  nodeIds: string[];
+  packageFormat?: "executable" | "elasticsearch-tar" | "generic-tar";
+}
+
 export interface ReleaseEvent {
   createdAt: string;
   kind: string;
@@ -3125,7 +3137,6 @@ export interface ReleaseInput {
   application: string;
   artifactId: string;
   configVersionId?: string;
-  confirmEnvironment?: string;
   maxConcurrentDownloads?: number;
   maxConcurrentInstalls?: number;
   name?: string;

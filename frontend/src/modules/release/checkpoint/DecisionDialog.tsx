@@ -1,8 +1,9 @@
+import { utf8Bytes } from '@/lib/utf8'
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
 import type { FlowRunDetail } from '../api'
-import { bytes, currentChoice, reasonError, type Choice } from './rules'
+import { currentChoice, reasonError, type Choice } from './rules'
 import L from './messages.json'
 import { CopyText, Field, FormModal, Hint, Mono, Textarea } from '@/kit'
 
@@ -69,7 +70,7 @@ export function DecisionDialog({ data, choice, busy, refreshing, error, onClose,
           <div className="flex flex-wrap items-center justify-between gap-2">
             <Hint>{L.reasonHint}</Hint>
             <Hint>
-              {bytes(value)} / 2400 {L.bytes}
+              {utf8Bytes(value)} / 2400 {L.bytes}
             </Hint>
           </div>
         </Field>

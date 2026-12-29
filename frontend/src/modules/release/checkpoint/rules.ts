@@ -1,16 +1,14 @@
+import { utf8Bytes } from '@/lib/utf8'
 import type { FlowAction, FlowRunDetail } from '../api'
 import L from './messages.json'
 
 export type Decision = Extract<FlowAction, { key: string }>
 export type Choice = Omit<Decision, 'reason'> & { revision: number; since: number }
 
-const encoder = new TextEncoder()
-export const bytes = (value: string) => encoder.encode(value).length
-
 // 与 httpx.ChangeReason 一致：理由选填，最长按原文的 UTF-8 字节数。
 export function reasonError(value: string) {
   if (value.includes('\0') || /\p{Cs}/u.test(value)) return L.bad
-  if (bytes(value) > 2400) return L.long
+  if (utf8Bytes(value) > 2400) return L.long
 }
 
 export function validRun(data: FlowRunDetail | undefined, id: string): data is FlowRunDetail {

@@ -8,6 +8,7 @@ import { effective, fields, formats, receipt, type Binding } from './model'
 import { ownerLabel } from '../catalog/ownership'
 import { MAX_RELEASE_NODES } from '../nodeLimit'
 import { maintenanceNames, MaintenanceNotice } from '@/domain/HostPicker/Maintenance'
+import { validReleaseName } from '../util'
 import L from './messages.json'
 import { Button, Checkbox, Field, Hint, Input, Notice, NumberInput, Select } from '@/kit'
 
@@ -91,6 +92,7 @@ export function DeployFields({
   const blocked = busy || !baseData
   const selected = items?.history.find((r) => r.versionId === release.configVersionId)
   const fe = (name: string) => fieldErrors?.[name]
+  const nameError = validReleaseName(value.name) ? fe('name') : msg.release.releases.nameInvalid
   return (
     <div className="flex flex-col gap-4" data-binding-step={bindingStep}>
       {groupError && <Notice type="error">{groupError}</Notice>}
@@ -110,14 +112,13 @@ export function DeployFields({
       </div>
       {!override && (
         <>
-          <Field label={L.name} data-field="name" error={fe('name')}>
+          <Field label={L.name} data-field="name" error={nameError}>
             <Input
               aria-label={L.name}
-              maxLength={160}
               value={value.name}
               placeholder={msg.release.releases.nameHint}
               disabled={busy}
-              aria-invalid={!!fe('name')}
+              aria-invalid={!!nameError}
               onChange={(e) => update({ name: e.target.value })}
             />
           </Field>

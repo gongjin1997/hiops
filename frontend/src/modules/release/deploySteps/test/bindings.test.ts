@@ -72,6 +72,15 @@ it.each([
 ])('拒绝空值、重复、超限和未声明覆盖 %#', (bad) => {
   expect(() => effective(template, { first: bad as Binding })).toThrow()
 })
+it('模板发布不保存确认名称，名称和编号按 UTF-8 字节限制', () => {
+  const nested = { ...release, confirmEnvironment: '客户生产' }
+  expect(issue(nested)).toBeTruthy()
+  expect(issue({ ...release, name: '汉'.repeat(53) + 'a' })).toBeUndefined()
+  expect(issue({ ...release, name: '汉'.repeat(54) })).toBeTruthy()
+  expect(issue({ ...release, artifactId: 'x'.repeat(129) })).toBeTruthy()
+  expect(issue({ ...release, configVersionId: '汉'.repeat(43) })).toBeTruthy()
+  expect(issue({ ...release, nodeIds: ['x'.repeat(129)] })).toBeTruthy()
+})
 it('发布名称和配置版本选填（R-10），留空的模板步骤也能进入定时', () => {
   expect(issue({ ...release, name: '', configVersionId: '' })).toBeUndefined()
   const loose = {

@@ -10,7 +10,7 @@ func init() {
 	schemas := map[string]any{}
 	reflected := openapi.NewReflector(schemas)
 	reflected.Schema(struct {
-		ReleaseCreate ReleaseInput
+		ReleaseCreate ReleaseCreateRequest
 		ReleaseAction ReleaseActionConfirmRequest
 		NodeCreate    ReleaseNodeCreateRequest
 		ConfigCreate  ReleaseConfigCreateRequest
@@ -31,7 +31,7 @@ func init() {
 			"GET /environments/{environment}/artifacts/{artifact}/download": {SuccessMediaTypes: []string{"application/octet-stream"}},
 			"POST /environments/{environment}/releases": {
 				AdditionalSuccess: []string{"200"}, QueryParameters: []map[string]any{openapi.RequestKey(false)},
-				RequestSchema: "ReleaseInput",
+				RequestSchema: "ReleaseCreateRequest",
 				SuccessStatus: "201",
 			},
 			"POST /environments/{environment}/releases/{release}/retry": {

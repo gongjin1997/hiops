@@ -1,15 +1,15 @@
+import { utf8Bytes } from '@/lib/utf8'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
 import type { Access } from './access'
 import { artifacts, artifactOK, belongs, check, valid, type Artifact } from './data'
 import L from './messages.json'
 
-const bytes = (v: string) => new TextEncoder().encode(v).length
 export function acceptable(file: File | undefined): file is File {
   return (
     !!file &&
     valid(file.name) &&
-    bytes(file.name) <= 255 &&
+    utf8Bytes(file.name) <= 255 &&
     file.size > 0 &&
     file.size <= 128 * 1024 * 1024
   )
@@ -43,8 +43,8 @@ export async function upload(
     !acceptable(file) ||
     !name ||
     !version ||
-    bytes(name) > 128 ||
-    bytes(version) > 64
+    utf8Bytes(name) > 128 ||
+    utf8Bytes(version) > 64
   )
     throw new Error(L.invalid)
   const sha256 = await digest(file)
