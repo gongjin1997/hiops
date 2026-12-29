@@ -1,0 +1,3 @@
+function a(e,t,n=""){const c=e instanceof Blob?e:new Blob([e],{type:n}),s=URL.createObjectURL(c);try{const o=document.createElement("a");o.href=s,o.download=t,o.click()}finally{window.setTimeout(()=>URL.revokeObjectURL(s),500)}}function l(e){const t=document.createElement("a");t.href=e,t.download="",t.click()}function r(e){const t=String(e??""),n=typeof e=="string"&&/^\t|^[\s\u200B-\u200F]*[=+\-@＝＋－＠]/u.test(t)?`'${t}`:t;return/[",\r\n]/.test(n)?`"${n.replace(/"/g,'""')}"`:n}const i=e=>"\uFEFF"+e.map(t=>t.map(r).join(",")).join(`\r
+`)+`\r
+`,u=(e,t,n)=>a(i([t,...n]),e,"text/csv;charset=utf-8");export{a,u as b,i as c,l as s};
