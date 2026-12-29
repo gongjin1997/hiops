@@ -43,7 +43,7 @@ const sample = {
 }
 const conflict = '多个配置项匹配，请手填或调整标签'
 const snapshot = (r: StackParameterPreviewRequest, value = 'east') => ({
-  templateRevision: 'r1',
+  templateRevision: r.templateRevision,
   parameterSourceRevision: 'opaque',
   items: data.parameters.map((p) => {
     const row = { key: p.key, type: p.type, missing: false }
@@ -101,9 +101,14 @@ function mount(stub: Stub = {}) {
           templateId: data.id,
           currentVersion: data.version,
           revision: data.revision,
-          items: [{ ...data, current: true }],
+          items: [
+            { ...data, current: true },
+            { ...data, version: 'v2', revision: 'r2', current: false },
+          ],
         })
       if (path.endsWith('/versions/v1')) return Response.json(data)
+      if (path.endsWith('/versions/v2'))
+        return Response.json({ ...data, version: 'v2', revision: 'r2' })
       return Response.json({ items: [] })
     }),
   )
@@ -192,6 +197,41 @@ it('多标签冲突不覆盖，手动纠正后清除覆盖重新核对', async (
   expect(writes).toEqual([])
 })
 
+it('只选标签也要确认切版，取消保留标签，确认后只按新版预览', async () => {
+  mount()
+  await firstLabel()
+  const switchVersion = async () => {
+    fireEvent.mouseDown(await screen.findByRole('combobox', { name: '选择模板版本' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'v2' }))
+    return within(await screen.findByRole('dialog'))
+  }
+  fireEvent.click((await switchVersion()).getByRole('button', { name: '取消' }))
+  expect(region().value).toBe('east')
+  expect(previews.at(-1)?.configLabelIds).toEqual(['L1'])
+  fireEvent.click((await switchVersion()).getByRole('button', { name: '更换模板' }))
+  await screen.findByDisplayValue('global-east')
+  await ready()
+  expect(previews.filter((r) => r.templateVersion === 'v2')).toEqual([
+    {
+      ...sample,
+      templateVersion: 'v2',
+      templateRevision: 'r2',
+      configLabelIds: [],
+      manualKeys: [],
+    },
+  ])
+  expect(writes).toHaveLength(0)
+})
+it.each([{ templateRevision: 'stale' }, { parameterSourceRevision: '' }])(
+  '预览与模板修订不符或缺来源令牌时拒绝提交 %o',
+  async (bad) => {
+    mount({ preview: (r) => Response.json({ ...snapshot(r), ...bad }) })
+    await screen.findByText(/参数来源读取失败/)
+    expect(screen.queryByDisplayValue('global-east')).toBeNull()
+    expect(submit().disabled).toBe(true)
+    expect(writes).toHaveLength(0)
+  },
+)
 it('受理 409 后不自动重试，刷新保留覆盖并使用新令牌', async () => {
   let token = 'before'
   mount({

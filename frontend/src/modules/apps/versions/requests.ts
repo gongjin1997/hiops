@@ -76,7 +76,14 @@ export const templateOptions = (
     if ((version !== undefined && !validVersion(version)) || (revision !== undefined && !version))
       throw new Error(L.unavailable)
     const url = path(env, id) + (version === undefined ? '' : '/versions/' + enc(version))
-    return api.get<DeployTemplate>(url, { signal, query: { revision } })
+    const detail = await api.get<DeployTemplate>(url, { signal, query: { revision } })
+    if (
+      detail.id !== id ||
+      (version !== undefined && detail.version !== version) ||
+      (revision !== undefined && detail.revision !== revision)
+    )
+      throw new Error(L.unavailable)
+    return detail
   },
 })
 

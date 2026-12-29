@@ -29,7 +29,7 @@ import { parameterError } from '../parameters'
 import P from '../parameterMessages.json'
 import { createVersion, deleteVersion, useIntent, versionHref } from '../versions/requests'
 import { downloadTemplate } from '../exportFile'
-import { useSelection, useTemplate } from '../versions/editor'
+import { useTemplate } from '../versions/editor'
 import { ImportVersion } from '../versions/importVersion/ImportVersion'
 import {
   VersionDialog,
@@ -64,8 +64,10 @@ const E = msg.apps.editor
 
 export function TemplateEditorPage() {
   const env = useRequiredEnvId()
-  const { id } = useParams()
-  const { version, revision } = useSelection()
+  const { id, version, revision } = useParams()
+  const [search] = useSearchParams()
+  if (search.has('version') || search.has('revision'))
+    return <Notice type="warning">{L.unavailable}</Notice>
   return <TemplateEditor key={JSON.stringify([env, id, version, revision])} env={env} id={id} />
 }
 
