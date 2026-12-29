@@ -25,13 +25,13 @@ type NodeProvisionRequest struct {
 }
 
 func (s *Service) RegisterProvision(m *http.ServeMux) {
-	s.registerEnvironmentAlias(m, "POST", NodeProvisionPath, perm.PermNodeAgentWrite, "提交节点 Agent 安装维护任务", NodeProvisionRequest{}, s.submitNodeProvision)
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: NodeProvisionPath, Permission: perm.PermNodeAgentWrite, Tag: "node", Summary: "提交节点 Agent 安装维护任务", Request: NodeProvisionRequest{}}, s.submitNodeProvision)
 	s.registerMaintenance(m)
-	s.registerEnvironmentAlias(m, "GET", NodeProvisionPath+"/{id}", perm.PermNodeAgentRead, "查询节点 Agent 安装维护任务状态", nil, s.readNodeProvision)
-	s.handleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
-	s.handleAgentRoute(m, "POST", agentproto.ProvisionClaimPath, s.claimNodeProvision)
-	s.handleAgentRoute(m, "POST", agentproto.ProvisionObservePath, s.observeNodeAgentBoot)
-	s.handleAgentRoute(m, "POST", agentproto.ProvisionResultPath+"{id}", s.finishNodeProvision)
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: NodeProvisionPath + "/{id}", Permission: perm.PermNodeAgentRead, Tag: "node", Summary: "查询节点 Agent 安装维护任务状态"}, s.readNodeProvision)
+	httpx.HandleAgentRoute(m, "POST", agentproto.ProvisionCandidatePath, s.receiveNodeAgentCandidate)
+	httpx.HandleAgentRoute(m, "POST", agentproto.ProvisionClaimPath, s.claimNodeProvision)
+	httpx.HandleAgentRoute(m, "POST", agentproto.ProvisionObservePath, s.observeNodeAgentBoot)
+	httpx.HandleAgentRoute(m, "POST", agentproto.ProvisionResultPath+"{id}", s.finishNodeProvision)
 }
 
 // ValidateNodeProvisionRequest validates POST /nodes/{node}/provision form fields (P5-24 G05).

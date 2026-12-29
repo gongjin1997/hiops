@@ -58,8 +58,8 @@ func (s *Service) RegisterEnrollment(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{NoRequestBody: true, Method: "POST", Pattern: EnrollmentPath + "/{id}/revoke", Response: agentproto.EnrollRecord{}, Permission: perm.PermNodeAgentWrite, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "撤销节点首次接入票据"}, s.revokeNodeEnrollment)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent", Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", Summary: "下载节点首次接入的 hiops-agent 程序"}, s.downloadEnrollmentAgent)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: EnrollmentPath + "/agent/builds", Response: AgentBuildList{}, Permission: perm.PermNodeAgentRead, Scope: httpx.ScopeEnvironment, Tag: "node", OperationID: "listEnrollmentAgentBuilds", Summary: "查询可下载的 hiops-agent 程序和 CPU 架构"}, s.listEnrollmentAgents)
-	s.handleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
-	s.handleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
+	httpx.HandleAgentRoute(m, "POST", agentproto.EnrollClaimPath, s.claimNodeEnrollment)
+	httpx.HandleAgentRoute(m, "POST", agentproto.EnrollObservePath, s.observeNodeEnrollment)
 }
 
 // ValidateNodeEnrollmentRequest validates POST /node-enrollments form fields (P5-24 G05).

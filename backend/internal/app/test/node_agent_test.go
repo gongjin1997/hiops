@@ -1202,8 +1202,12 @@ func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	s.ReleaseService().RegisterRoutes(mux)
-	s.NodeService().RegisterNodeLifecycle(mux)
+	services := s.NodeService()
+	services.RegisterRoutes(mux)
+	if _, pattern := mux.Handler(httptest.NewRequest(http.MethodPost, agentproto.InventoryPath, nil)); pattern == "" {
+		t.Fatal("资产上报未随节点路由注册")
+	}
+	services.Release.RegisterRoutes(mux)
 	call := func(node, path, body string, want int) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))

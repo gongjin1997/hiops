@@ -384,11 +384,11 @@ func (s *Service) listNodeLifecycle(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Service) RegisterNodeLifecycle(mux *http.ServeMux) {
-	s.handleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
+func (s *Service) registerNodeLifecycle(mux *http.ServeMux) {
+	httpx.HandleAgentRoute(mux, "POST", agentproto.LifecycleClaimPath, s.claimNodeLifecycle)
 	s.registerInstalledServices(mux)
-	s.handleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
-	s.registerEnvironmentAlias(mux, "POST", "/node-lifecycle", perm.PermNodeServiceControl, "提交节点本地服务控制动作", NodeLifecycleOperationRequest{}, s.submitNodeLifecycle)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.LifecycleResultPath+"{id}", s.reportNodeLifecycle)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/node-lifecycle", Permission: perm.PermNodeServiceControl, Tag: "node", Summary: "提交节点本地服务控制动作", Request: NodeLifecycleOperationRequest{}}, s.submitNodeLifecycle)
 	for _, read := range []struct {
 		pattern, summary string
 		response         any

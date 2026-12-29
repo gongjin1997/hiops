@@ -11,8 +11,8 @@ import (
 	"hiops/internal/store"
 )
 
-// RecordReleaseAgentInventory 收下节点上报的主机情况，存在平台库里，再归到对应的主机资产上。
-func (s *Service) RecordReleaseAgentInventory(w http.ResponseWriter, r *http.Request) {
+// recordInventory 收下节点上报的主机情况，存在平台库里，再归到对应的主机资产上。
+func (s *Service) recordInventory(w http.ResponseWriter, r *http.Request) {
 	var snapshot agentproto.InventorySnapshot
 	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 1<<20), &snapshot) != nil {
 		httpx.Fail(w, http.StatusBadRequest, host.ErrInvalidReport.Error())

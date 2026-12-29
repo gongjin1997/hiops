@@ -53,7 +53,6 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
 		},
-		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {},
 	}
 	svc.RegisterRoutes(mux)
 	svc.RegisterCatalog(mux)
@@ -319,7 +318,6 @@ func TestReleaseR11DecodeAndInvalidNodeIDsZeroWriteOffline(t *testing.T) {
 		ProjectAuth: func(w http.ResponseWriter, r *http.Request, minimum perm.Level) (httpx.Actor, bool) {
 			return httpx.Actor{ID: "synthetic-admin", Username: "admin"}, true
 		},
-		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {},
 	}
 	svc.RegisterRoutes(mux)
 

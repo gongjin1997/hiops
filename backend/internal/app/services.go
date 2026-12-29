@@ -32,7 +32,6 @@ import (
 	"hiops/internal/store"
 	"hiops/internal/upgrade"
 	"log/slog"
-	"net/http"
 	"strings"
 )
 
@@ -95,9 +94,6 @@ func (s *Server) ReleaseService() *release.Service {
 		OpenEnvDB:           s.Envs.Open,
 		CredentialKey:       s.options.Delivery.CredentialKey,
 		ProjectAuth:         s.IAM.Project,
-		RecordAgentInventory: func(w http.ResponseWriter, r *http.Request) {
-			s.NodeService().RecordReleaseAgentInventory(w, r)
-		},
 		NodeBusyCheck: func(ctx context.Context, tx *sql.Tx, nodeID string) (bool, error) {
 			inFlight, err := node.NodeLifecycleInFlight(ctx, tx, nodeID)
 			if err != nil || inFlight {

@@ -20,14 +20,14 @@ import (
 )
 
 func (s *Service) RegisterBasicAgent(m *http.ServeMux) {
-	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"claim", s.claimBasicOperation)
-	s.handleAgentRoute(m, "GET", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
-	s.handleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
-	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/heartbeat", s.heartbeatBasicOperation)
-	s.handleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
-	s.handleAgentRoute(m, "GET", agentproto.ScriptRegistryPath, s.fetchSignedScriptRegistry)
-	s.handleAgentRoute(m, "POST", agentproto.ScriptRegistryKeyPath, s.claimSignedScriptRegistryKey)
-	s.handleAgentRoute(m, "POST", agentproto.ScriptRegistryAckPath, s.ackSignedScriptRegistry)
+	httpx.HandleAgentRoute(m, "POST", agentproto.OperationPrefix+"claim", s.claimBasicOperation)
+	httpx.HandleAgentRoute(m, "GET", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
+	httpx.HandleAgentRoute(m, "PUT", agentproto.OperationPrefix+"{target}/file", s.basicOperationFile)
+	httpx.HandleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/heartbeat", s.heartbeatBasicOperation)
+	httpx.HandleAgentRoute(m, "POST", agentproto.OperationPrefix+"{target}/result", s.reportBasicOperation)
+	httpx.HandleAgentRoute(m, "GET", agentproto.ScriptRegistryPath, s.fetchSignedScriptRegistry)
+	httpx.HandleAgentRoute(m, "POST", agentproto.ScriptRegistryKeyPath, s.claimSignedScriptRegistryKey)
+	httpx.HandleAgentRoute(m, "POST", agentproto.ScriptRegistryAckPath, s.ackSignedScriptRegistry)
 }
 
 func (s *Service) claimSignedScriptRegistryKey(w http.ResponseWriter, r *http.Request) {

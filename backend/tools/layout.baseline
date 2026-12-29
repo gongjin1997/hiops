@@ -23,10 +23,6 @@ forwarder backend/internal/iam/ldap 5
 forwarder backend/internal/iam/sso 1
 forwarder backend/internal/iam/token 2
 forwarder backend/internal/iam/totp 2
-forwarder backend/internal/node 4
-forwarder backend/internal/node/enroll 1
-forwarder backend/internal/node/peerprobe 1
 forwarder backend/internal/observe 1
-forwarder backend/internal/ops 1
 forwarder backend/internal/release 5
 forwarder backend/internal/store 1

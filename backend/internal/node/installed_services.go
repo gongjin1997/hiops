@@ -64,10 +64,10 @@ type NodeInstalledServiceOperationRequest struct {
 }
 
 func (s *Service) registerInstalledServices(mux *http.ServeMux) {
-	s.registerEnvironmentAlias(mux, "GET", "/host-services", perm.PermNodeAgentRead, "查询环境已安装主机服务列表", nil, s.listInstalledServices)
-	s.registerEnvironmentAlias(mux, "GET", "/host-services/{node}/operations", perm.PermNodeAgentRead, "查询节点已安装服务操作记录", nil, s.listInstalledServiceOperations)
-	s.registerEnvironmentAlias(mux, "POST", "/host-services/{node}/operations", perm.PermNodeServiceControl, "提交已安装主机服务操作", NodeInstalledServiceOperationRequest{}, s.submitInstalledServiceOperation)
-	s.handleAgentRoute(mux, "POST", agentproto.InstalledServicesClaimPath, s.claimInstalledServiceOperation)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/host-services", Permission: perm.PermNodeAgentRead, Tag: "node", Summary: "查询环境已安装主机服务列表"}, s.listInstalledServices)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/host-services/{node}/operations", Permission: perm.PermNodeAgentRead, Tag: "node", Summary: "查询节点已安装服务操作记录"}, s.listInstalledServiceOperations)
+	httpx.RegisterEnvAPI(mux, s.Routes, httpx.RouteSpec{Method: "POST", Pattern: "/host-services/{node}/operations", Permission: perm.PermNodeServiceControl, Tag: "node", Summary: "提交已安装主机服务操作", Request: NodeInstalledServiceOperationRequest{}}, s.submitInstalledServiceOperation)
+	httpx.HandleAgentRoute(mux, "POST", agentproto.InstalledServicesClaimPath, s.claimInstalledServiceOperation)
 }
 
 // A release becomes a service target only after its successful node task

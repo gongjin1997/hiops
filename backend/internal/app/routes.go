@@ -106,15 +106,12 @@ func (s *Server) buildHandler() http.Handler {
 	auditSearch := auditpkg.SearchService{DB: s.DB, PlatformAuth: iamSvc.Actor, ProjectAuth: iamSvc.Project}
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "检索平台审计日志", Method: "GET", Pattern: "/system/audit-logs", Permission: perm.PermSystemOpLogRead, Scope: httpx.ScopePlatform}, auditSearch.ListPlatformAuditLogs)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "检索环境审计日志", Method: "GET", Pattern: "/environments/{environment}/audit-logs", Permission: perm.PermAuditLogRead, Scope: httpx.ScopeEnvironment}, auditSearch.ListEnvAuditLogs)
-	relSvc := s.ReleaseService()
-	relSvc.RegisterCatalog(m)
 	nodeSvc := s.NodeService()
-	nodeSvc.RegisterNodeEnrollment(m)
+	relSvc := nodeSvc.Release
+	relSvc.RegisterCatalog(m)
 	relSvc.RegisterRoutes(m)
 	s.OpsService().RegisterBasicAgent(m)
-	nodeSvc.RegisterNodeLifecycle(m)
-	nodeSvc.RegisterPeerProbeAPI(m)
-	nodeSvc.RegisterNodeProvision(m)
+	nodeSvc.RegisterRoutes(m)
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Summary: "续读指定发布的事件流", Method: "GET", Pattern: "/environments/{environment}/releases/{release}/events", Permission: perm.PermReleaseRead, Scope: httpx.ScopeEnvironment}, relSvc.ReleaseEvents)
 	envSvc.RegisterEnvironment(m)
 	flowSvc := s.FlowService()

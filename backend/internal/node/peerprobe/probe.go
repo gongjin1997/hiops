@@ -68,8 +68,8 @@ func (s *Service) RegisterAPI(m *http.ServeMux) {
 		Summary:    "查询节点间连通性探测结果",
 		Response:   PeerProbeStatusView{},
 	}, s.readPeerProbe)
-	s.handleAgentRoute(m, "POST", agentproto.PeerProbeClaimPath, s.claimPeerProbe)
-	s.handleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
+	httpx.HandleAgentRoute(m, "POST", agentproto.PeerProbeClaimPath, s.claimPeerProbe)
+	httpx.HandleAgentRoute(m, "POST", agentproto.PeerProbeResultPath+"{id}", s.reportPeerProbe)
 }
 
 func (s *Service) changePeerProbePermit(w http.ResponseWriter, r *http.Request) {
