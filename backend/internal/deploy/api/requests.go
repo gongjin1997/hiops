@@ -133,12 +133,21 @@ type StackRecord struct {
 	Run             *execution.Run    `json:"run,omitempty"`
 }
 
-// DeployTemplateListItem adds read-only metadata scoped to the list.
-// The editable template, version detail and export keep their original wire format.
+// The list needs counts and availability, never the editable documents.
 type DeployTemplateListItem struct {
-	TemplateRecord
-	DeployCount   int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
-	UpdatedByName string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
+	ID              string `json:"id"`
+	Revision        string `json:"revision"`
+	Version         string `json:"version"`
+	Name            string `json:"name"`
+	Description     string `json:"description,omitempty"`
+	ReadOnly        bool   `json:"readOnly"`
+	SourceVersionID string `json:"sourceVersionId,omitempty"`
+	UpdatedAt       string `json:"updatedAt"`
+	StepCount       int    `json:"stepCount" label:"步骤数量" minimum:"0" required:"true"`
+	ParameterCount  int    `json:"parameterCount" label:"参数数量" minimum:"0" required:"true"`
+	Runnable        bool   `json:"runnable" label:"至少有一个启用的步骤" required:"true"`
+	DeployCount     int64  `json:"deployCount" label:"当前版本部署次数" minimum:"0" required:"true"`
+	UpdatedByName   string `json:"updatedByName,omitempty" label:"当前版本最后更新人姓名"`
 }
 
 type DeployRunGroupList struct {

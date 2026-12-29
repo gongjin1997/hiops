@@ -2,7 +2,7 @@ import { useState } from 'react'
 
 import { msg } from '@/i18n'
 import { errorText, useAction } from '@/lib/query/action'
-import type { TemplateListRow } from '../api'
+import type { DeployTemplateListItem } from '@/api/schema'
 import { downloadTemplate } from '../exportFile'
 import { VersionSelect } from '../versions/VersionControls'
 import { useVersions } from '../versions/requests'
@@ -18,7 +18,7 @@ export function TemplateExportDialog({
   onClose,
 }: {
   env: string
-  template: TemplateListRow
+  template: DeployTemplateListItem
   onClose: () => void
 }) {
   const list = useVersions(env, template.id)

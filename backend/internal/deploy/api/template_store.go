@@ -16,30 +16,12 @@ import (
 	"hiops/internal/store"
 )
 
-// templateSource joins each template with one of its versions; templateColumns
-// lists what scanTemplate reads from it.
 const (
-	templateSource  = ` FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id `
-	currentVersion  = templateSource + ` AND v.live AND v.version=t.current_version `
-	templateColumns = `t.id,v.revision,v.version,v.name,v.description,v.source_version_id,v.parameters,v.steps,v.created_by,v.updated_at`
+	templateSource = ` FROM deploy_templates t JOIN deploy_template_versions v ON v.template_id=t.id `
+	currentVersion = templateSource + ` AND v.live AND v.version=t.current_version `
 )
 
 type rowScanner interface{ Scan(...any) error }
-
-func scanTemplate(row rowScanner, more ...any) (TemplateRecord, error) {
-	var t TemplateRecord
-	var params, steps []byte
-	var updated time.Time
-	err := row.Scan(append([]any{&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &t.SourceVersionID, &params, &steps, &t.CreatedBy, &updated}, more...)...)
-	if err != nil {
-		return TemplateRecord{}, err
-	}
-	t.UpdatedAt = wireTime(updated)
-	if err := t.decodeContent(params, steps); err != nil {
-		return TemplateRecord{}, err
-	}
-	return t, nil
-}
 
 func (t *TemplateRecord) decodeContent(params, steps []byte) error {
 	t.ReadOnly = t.SourceVersionID != ""
@@ -99,9 +81,22 @@ func wireTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
 // revision it returns exactly that content, even after it was replaced or the
 // version was deleted, so a stack can still show what it was created from.
 func readTemplate(ctx context.Context, q reader, id, version, revision string) (TemplateRecord, error) {
-	return scanTemplate(q.QueryRowContext(ctx, `SELECT `+templateColumns+templateSource+`
+	row := q.QueryRowContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,
+ v.source_version_id,v.parameters,v.steps,v.created_by,v.updated_at`+templateSource+`
  WHERE t.id=$1 AND v.version=CASE WHEN $2='' THEN t.current_version ELSE $2 END
- AND CASE WHEN $3='' THEN v.live ELSE v.revision=$3 END`, id, version, revision))
+ AND CASE WHEN $3='' THEN v.live ELSE v.revision=$3 END`, id, version, revision)
+	var t TemplateRecord
+	var params, steps []byte
+	var updated time.Time
+	err := row.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &t.SourceVersionID, &params, &steps, &t.CreatedBy, &updated)
+	if err != nil {
+		return TemplateRecord{}, err
+	}
+	t.UpdatedAt = wireTime(updated)
+	if err := t.decodeContent(params, steps); err != nil {
+		return TemplateRecord{}, err
+	}
+	return t, nil
 }
 
 // templateRevision digests everything a deployment depends on, including the

@@ -13,10 +13,12 @@ const C = msg.common
 const template = (i: number) => ({
   id: 't' + i,
   name: '模板' + i,
+  description: '模板说明' + i,
   version: 'v' + i,
   revision: 'r' + i,
-  steps: [{ key: 'a', name: '开始', type: 'startStep' }],
-  parameters: [],
+  stepCount: 3,
+  parameterCount: 2,
+  runnable: true,
   deployCount: i,
   updatedAt: '2026-12-01T00:00:00Z',
   updatedByName: '林小明',
@@ -103,7 +105,7 @@ it('刷新时旧数据留着，失败写明；没有权限了就不再显示', a
 })
 
 it('有执行权限才能从列表部署，有写权限才能另存；没有启用步骤的不能部署', async () => {
-  const off = { ...template(2), steps: [{ ...template(2).steps[0], disable: true }] }
+  const off = { ...template(2), runnable: false }
   mount('apps/templates', {
     perms: ['deploy.template:read', 'deploy.template:write', 'deploy.stack:execute'],
     routes: { '/deploy/templates': { items: [template(1), off], total: 2 } },
@@ -120,7 +122,14 @@ it('另存为：名称要换，带上所选版本和修订，成功后进新模�
     perms: ['deploy.template:read', 'deploy.template:write'],
     routes: {
       'POST /deploy/templates/t1/save-as': { id: 'copy' },
-      '/deploy/templates/copy': template(1),
+      '/deploy/templates/copy': {
+        id: 'copy',
+        name: '模板1-copy',
+        version: 'v1',
+        revision: 'r1',
+        steps: [{ key: 'a', name: '开始', type: 'startStep' }],
+        parameters: [],
+      },
       '/deploy/templates/copy/versions': { items: [], currentVersion: 'v1', revision: 'r1' },
     },
   })
@@ -129,6 +138,7 @@ it('另存为：名称要换，带上所选版本和修订，成功后进新模�
   const dialog = within(await screen.findByRole('dialog'))
   const name = dialog.getByLabelText<HTMLInputElement>(new RegExp(T.saveAsName))
   expect(name.value).toBe('模板1-copy')
+  expect(dialog.getByDisplayValue('模板说明1')).toBeTruthy()
   fireEvent.change(name, { target: { value: '模板1' } })
   fireEvent.click(dialog.getByRole('button', { name: T.saveAs }))
   await dialog.findByText(V.nameRequired)
@@ -136,7 +146,7 @@ it('另存为：名称要换，带上所选版本和修订，成功后进新模�
   fireEvent.change(name, { target: { value: '新模板' } })
   fireEvent.click(dialog.getByRole('button', { name: T.saveAs }))
   await waitFor(() => expect(at()).toBe('apps/templates/copy/edit'))
-  expect(writes()[0].body).toEqual({ name: '新模板', version: 'v1', description: '' })
+  expect(writes()[0].body).toEqual({ name: '新模板', version: 'v1', description: '模板说明1' })
   expect(Object.fromEntries(calls.find((c) => c.method === 'POST')!.query)).toEqual({
     version: 'v1',
     revision: 'r1',

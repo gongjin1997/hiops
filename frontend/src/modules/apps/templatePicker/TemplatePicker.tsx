@@ -2,7 +2,8 @@
 import { useState } from 'react'
 
 import { msg } from '@/i18n'
-import { usePagedTemplates, type TemplateListRow } from '../api'
+import type { DeployTemplateListItem } from '@/api/schema'
+import { usePagedTemplates } from '../api'
 import { VersionSelect } from '../versions/VersionControls'
 import { useVersions } from '../versions/requests'
 import M from './messages.json'
@@ -45,9 +46,9 @@ export function TemplatePicker({
     setQ(value.trim())
     setPage(1)
   }
-  const pick = ({ id, name, version }: TemplateListRow) =>
+  const pick = ({ id, name, version }: DeployTemplateListItem) =>
     setChoice({ id, name, version: (id === selected?.id && selected.version) || version })
-  const columns: Column<TemplateListRow>[] = [
+  const columns: Column<DeployTemplateListItem>[] = [
     {
       key: 'name',
       title: T.cols.name,
@@ -60,7 +61,7 @@ export function TemplatePicker({
       title: T.cols.steps,
       width: 82,
       align: 'right',
-      render: (_, t) => t.steps.length,
+      render: (_, t) => t.stepCount,
     },
     {
       key: 'time',

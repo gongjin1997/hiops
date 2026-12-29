@@ -16,12 +16,12 @@ import (
 )
 
 type versionView struct {
-	ID, Name, Version, Revision, Description, SourceVersionID, UpdatedBy string
-	ReadOnly, Current                                                    bool
-	DeployCount, StepCount                                               int
-	RunGroups                                                            []struct{ ID, Version string }
-	Steps                                                                []struct{ Name, Key string }
-	Parameters                                                           []struct{ Key, DefaultValue string }
+	ID, Name, Version, Revision, Description, SourceVersionID, UpdatedBy, CreatedBy string
+	ReadOnly, Current                                                               bool
+	DeployCount, StepCount                                                          int
+	RunGroups                                                                       []struct{ ID, Version string }
+	Steps                                                                           []struct{ Name, Key string }
+	Parameters                                                                      []struct{ Key, DefaultValue string }
 }
 type versionStack struct {
 	ID, ExecutionRunID, TemplateVersion, TemplateRevision, TemplateName string
@@ -578,12 +578,30 @@ func TestTemplateListUsagePermissionsPostgres(t *testing.T) {
 	configHTTP(t, h, "PUT", role, stepMap{"level": "read"}, 200, nil, nil)
 	id := configSave(t, h, versionInput("first"))
 	configHTTP(t, h, "POST", configURL(h)+"/stacks", stepMap{"templateId": id}, 202, nil, nil)
+	off := configSave(t, h, stepMap{"name": "全部停用", "steps": []stepMap{{"type": "startStep", "key": "off", "name": "禁用步骤", "disable": true}}})
 	before := versionState(t, h)
 	path := configURL(h) + "/templates"
-	var page struct{ Items []versionView }
-	configHTTP(t, member, "GET", path, nil, 200, &page, nil)
-	if len(page.Items) != 1 || page.Items[0].ID != id || page.Items[0].DeployCount != 1 {
-		t.Fatal("viewer count")
+	var page struct {
+		Items []struct {
+			ID, Description                        string
+			DeployCount, StepCount, ParameterCount int
+			Runnable                               bool
+		}
+	}
+	raw := configHTTP(t, member, "GET", path, nil, 200, &page, nil)
+	if len(page.Items) != 2 || page.Items[1].ID != id || page.Items[1].Description != "initial" || page.Items[1].DeployCount != 1 || page.Items[1].StepCount != 1 || page.Items[1].ParameterCount != 1 || !page.Items[1].Runnable ||
+		page.Items[0].ID != off || page.Items[0].Runnable || page.Items[0].StepCount != 1 || page.Items[0].ParameterCount != 0 {
+		t.Fatalf("viewer summary: %+v", page.Items)
+	}
+	for _, key := range []string{`"parameters":`, `"steps":`, `"createdBy":`} {
+		if bytes.Contains(raw, []byte(key)) {
+			t.Fatalf("unexpected list field %s", key)
+		}
+	}
+	var detail versionView
+	configHTTP(t, member, "GET", path+"/"+id, nil, 200, &detail, nil)
+	if len(detail.Steps) != 1 || detail.Steps[0].Key != "first" || detail.Description != "initial" {
+		t.Fatal("detail lost template content")
 	}
 	configHTTP(t, member, "GET", "/api/v1/environments/main/deploy/templates", nil, 404, nil, nil)
 	configHTTP(t, h, "DELETE", role, nil, 200, nil, nil)
@@ -611,32 +629,28 @@ func TestTemplateUpdaterReadAndImportPostgres(t *testing.T) {
 		t.Helper()
 		var page struct {
 			Items []struct {
-				ID, Revision, CreatedBy string
-				UpdatedByName           *string
+				ID, Revision  string
+				UpdatedByName *string
 			}
 		}
 		raw := configHTTP(t, reader, "GET", base, nil, 200, &page, nil)
 		if len(page.Items) != 2 || bytes.Contains(raw, []byte("input-marker")) || bytes.Contains(raw, []byte("untrusted")) || bytes.Contains(raw, []byte("config-operator")) || bytes.Contains(raw, []byte(`"updatedBy":`)) {
 			t.Fatal("unexpected identity data")
 		}
-		var creator, importer string
+		if bytes.Contains(raw, []byte(`"createdBy":`)) {
+			t.Fatal("creator id returned by list")
+		}
 		for _, x := range page.Items {
 			if (x.UpdatedByName != nil) != visible || visible && *x.UpdatedByName != "配置执行" {
 				t.Fatal("wrong updater")
 			}
-			switch x.ID {
-			case original.ID:
-				creator = x.CreatedBy
-				if x.Revision != changed.Revision {
-					t.Fatal("read changed revision")
-				}
-			case imported.ID:
-				importer = x.CreatedBy
+			if x.ID == original.ID && x.Revision != changed.Revision {
+				t.Fatal("read changed revision")
 			}
 		}
-		if creator == "" || importer == "" || creator == importer {
-			t.Fatal("creator/editor fixture")
-		}
+	}
+	if original.CreatedBy == "" || imported.CreatedBy == "" || original.CreatedBy == imported.CreatedBy || changed.CreatedBy != original.CreatedBy {
+		t.Fatal("creator/editor fixture")
 	}
 	verify(operator, true)
 	verify(h, true)

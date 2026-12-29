@@ -39,7 +39,10 @@ const mount = (at: string, routes: Record<string, unknown> = {}) =>
         items: [{ type: 'startStep', available: true, displayName: '开始' }],
       },
       '/deploy/templates': ({ query }: Call) => {
-        const items = ['a', 'b'].map((id) => template(id))
+        const items = ['a', 'b'].map((id) => {
+          const { name, version, revision } = template(id)
+          return { id, name, version, revision, stepCount: 1, parameterCount: 0, runnable: true }
+        })
         const found = items.filter((t) => t.name.includes(query.get('q') ?? ''))
         return { items: found, total: found.length }
       },

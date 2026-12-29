@@ -16,8 +16,9 @@ const row = (id: string, version = 'v2') => ({
   name: '示例模板',
   version,
   revision: id + '-' + version,
-  steps: [],
-  parameters: [],
+  stepCount: 0,
+  parameterCount: 0,
+  runnable: false,
   updatedAt: '2026-12-01T00:00:00Z',
 })
 const items = [row('a'), row('b+'), row('c')]

@@ -1,4 +1,5 @@
 // 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。运行组是“运行分组”菜单（D51）。
+import type { DeployTemplateListItem } from '@/api/schema'
 import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
 import { hueOf } from '@/lib/kind'
@@ -11,18 +12,12 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
-import {
-  appsKeys,
-  importTemplate,
-  saveAsTemplate,
-  usePagedTemplates,
-  type TemplateListRow,
-} from '../api'
+import { appsKeys, importTemplate, saveAsTemplate, usePagedTemplates } from '../api'
 import { parameterError } from '../parameters'
 import { TemplateBatchTable } from '../batchExport/BatchTemplateExport'
 import { TemplateExportDialog } from '../templateExport/TemplateExportDialog'
 import { parseTemplateFile } from '../exportFile'
-import { deployHref, product, runnable, useIntent, validVersion } from '../versions/requests'
+import { deployHref, product, useIntent, validVersion } from '../versions/requests'
 import V from '../versions/messages.json'
 import {
   Button,
@@ -62,13 +57,13 @@ function Templates({ env }: { env: string }) {
   const query = usePagedTemplates(env, { page, pageSize, q: q || undefined })
   useLastPage(list, query.data?.total)
 
-  const [exportTarget, setExportTarget] = useState<TemplateListRow>()
-  const [saveAsTarget, setSaveAsTarget] = useState<TemplateListRow>()
+  const [exportTarget, setExportTarget] = useState<DeployTemplateListItem>()
+  const [saveAsTarget, setSaveAsTarget] = useState<DeployTemplateListItem>()
   const [saveAsForm] = Form.useForm<CopyFields>()
   const [saveAsDirty, setSaveAsDirty] = useState(false)
 
   const doSaveAs = useAction(
-    async ({ source, fields }: { source: TemplateListRow; fields: CopyFields }) => {
+    async ({ source, fields }: { source: DeployTemplateListItem; fields: CopyFields }) => {
       const { id, version, revision } = source
       return saveAsTemplate(
         env,
@@ -95,7 +90,7 @@ function Templates({ env }: { env: string }) {
     { invalidate: [appsKeys.templates(env)], success: T.imported, errorToast: false },
   )
 
-  const openSaveAs = (row: TemplateListRow) => {
+  const openSaveAs = (row: DeployTemplateListItem) => {
     doSaveAs.reset()
     saveAsForm.setFieldsValue({
       name: `${row.name}-copy`,
@@ -106,7 +101,7 @@ function Templates({ env }: { env: string }) {
     setSaveAsTarget(row)
   }
 
-  const columns: Column<TemplateListRow>[] = [
+  const columns: Column<DeployTemplateListItem>[] = [
     {
       key: 'name',
       title: T.cols.name,
@@ -137,7 +132,7 @@ function Templates({ env }: { env: string }) {
       width: 80,
       align: 'right',
       showFrom: 1120,
-      render: (_, r) => r.steps.length,
+      render: (_, r) => r.stepCount,
     },
     {
       key: 'deployCount',
@@ -153,7 +148,7 @@ function Templates({ env }: { env: string }) {
       width: 88,
       align: 'right',
       showFrom: 1120,
-      render: (_, r) => r.parameters.length,
+      render: (_, r) => r.parameterCount,
     },
     {
       key: 'updatedByName',
@@ -177,7 +172,7 @@ function Templates({ env }: { env: string }) {
         <RowActions
           actions={[
             canExec &&
-              runnable(r.steps) && {
+              r.runnable && {
                 key: 'dep',
                 label: T.deploy,
                 onClick: () => navigate(deployHref(env, r.id, r.version)),

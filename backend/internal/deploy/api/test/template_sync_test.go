@@ -295,7 +295,12 @@ func syncProductTemplate(t *testing.T, h *sampleproduct.ClusterHarness, name str
 	h.API(http.MethodGet, configURL(h)+"/templates", nil, 200, &list)
 	for _, item := range list.Items {
 		if item.SourceVersionID == pv.ID && item.ReadOnly && item.Name == name {
-			return item.TemplateRecord
+			var detail deployapi.TemplateRecord
+			h.API(http.MethodGet, configURL(h)+"/templates/"+item.ID, nil, 200, &detail)
+			if detail.Revision != item.Revision || !detail.ReadOnly || detail.SourceVersionID != pv.ID {
+				t.Fatal("产品模板明细与列表不一致")
+			}
+			return detail
 		}
 	}
 	t.Fatal("产品模板未出现在只读列表中")

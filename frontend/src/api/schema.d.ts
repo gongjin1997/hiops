@@ -1226,16 +1226,16 @@ export interface DeployTemplateList {
 }
 
 export interface DeployTemplateListItem {
-  createdBy?: string;
   deployCount: number;
   description?: string;
   id: string;
   name: string;
-  parameters: TemplateParam[];
+  parameterCount: number;
   readOnly: boolean;
   revision: string;
+  runnable: boolean;
   sourceVersionId?: string;
-  steps: TemplateStep[];
+  stepCount: number;
   updatedAt: string;
   updatedByName?: string;
   version: string;

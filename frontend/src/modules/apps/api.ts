@@ -12,7 +12,6 @@ import type {
   DeployStepTypeList,
   DeployTemplateImportRequest,
   DeployTemplateList,
-  DeployTemplateListItem,
   DeployTemplateSaveAsRequest,
   ResolutionInput,
   RunGroupMember as WireMember,
@@ -47,7 +46,6 @@ export const appsKeys = {
 // 保存过的步骤和成员都有名称和标识，请求里可以省略。
 export type TemplateStep = WireStep & { key: string; name: string }
 export type DeployTemplate = Omit<TemplateRecord, 'steps'> & { steps: TemplateStep[] }
-export type TemplateListRow = Omit<DeployTemplateListItem, 'steps'> & { steps: TemplateStep[] }
 export type ComponentTemplate = Omit<ComponentRecord, 'steps'> & { steps: TemplateStep[] }
 export type RunGroupMember = WireMember & { key: string }
 export type RunGroup = Omit<RunGroupRecord, 'members'> & { members: RunGroupMember[] }
@@ -73,10 +71,7 @@ export const usePagedTemplates = (env: string, query: ListQuery) =>
   useQuery({
     queryKey: [...appsKeys.templates(env), 'page', query],
     queryFn: ({ signal }) =>
-      api.get<Omit<DeployTemplateList, 'items'> & { items: TemplateListRow[] }>(
-        envApi(env, '/deploy/templates'),
-        { query, signal },
-      ),
+      api.get<DeployTemplateList>(envApi(env, '/deploy/templates'), { query, signal }),
     placeholderData: keepPreviousData,
     staleTime: 0,
     gcTime: 0,

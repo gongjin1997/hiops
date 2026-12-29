@@ -102,7 +102,24 @@ function mount(
     if (request.method !== 'GET') return fail(500)
     if (path === '/step-types')
       return json({ items: [{ type: 'startStep', available: true, displayName: '启动' }] })
-    if (path === '/templates') return json({ items: [head] })
+    if (path === '/templates') {
+      const { id, name, version, revision, readOnly, sourceVersionId } = head
+      return json({
+        items: [
+          {
+            id,
+            name,
+            version,
+            revision,
+            readOnly,
+            sourceVersionId,
+            stepCount: head.steps.length,
+            parameterCount: head.parameters.length,
+            runnable: true,
+          },
+        ],
+      })
+    }
     if (path === tpl + '/versions')
       return json({
         templateId: 't',

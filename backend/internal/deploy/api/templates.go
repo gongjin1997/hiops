@@ -36,7 +36,9 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 		httpx.ReadError(w, r, err)
 		return
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+templateColumns+`,v.updated_by`+currentVersion+`WHERE `+match+` ORDER BY t.seq DESC LIMIT $2 OFFSET $3`,
+	rows, err := tx.QueryContext(ctx, `SELECT t.id,v.revision,v.version,v.name,v.description,v.source_version_id,v.updated_at,v.updated_by,
+ jsonb_array_length(v.steps),jsonb_array_length(v.parameters),
+ EXISTS(SELECT 1 FROM jsonb_array_elements(v.steps) step WHERE NOT step @> '{"disable":true}')`+currentVersion+`WHERE `+match+` ORDER BY t.seq DESC LIMIT $2 OFFSET $3`,
 		page.Query, page.PageSize, page.Offset())
 	if err != nil {
 		httpx.ReadError(w, r, err)
@@ -47,12 +49,15 @@ func (s *Service) handleListTemplates(w http.ResponseWriter, r *http.Request) {
 	var ids, editors []string
 	for rows.Next() {
 		var editor string
-		t, err := scanTemplate(rows, &editor)
-		if err != nil {
+		var t DeployTemplateListItem
+		var updated time.Time
+		if err := rows.Scan(&t.ID, &t.Revision, &t.Version, &t.Name, &t.Description, &t.SourceVersionID, &updated, &editor,
+			&t.StepCount, &t.ParameterCount, &t.Runnable); err != nil {
 			httpx.ReadError(w, r, err)
 			return
 		}
-		items = append(items, DeployTemplateListItem{TemplateRecord: t})
+		t.UpdatedAt, t.ReadOnly = wireTime(updated), t.SourceVersionID != ""
+		items = append(items, t)
 		ids, editors = append(ids, t.ID), append(editors, editor)
 	}
 	if err := rows.Err(); err != nil {

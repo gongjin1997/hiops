@@ -589,9 +589,7 @@ func TestW03VersionSQLSourcePostgres(t *testing.T) {
 
 	// Positive 2: Genuine unmodified sample-db-init stack (admitted via POST /stacks -> freezes versionSqlBindings)
 	// AND run-group member both execute verified version SQL without touching leaked_rows!
-	var listResp struct {
-		Items []deployapi.TemplateRecord `json:"items"`
-	}
+	var listResp deployapi.DeployTemplateList
 	h.API(http.MethodGet, base+"/templates", nil, http.StatusOK, &listResp)
 	var dbInitID string
 	for _, it := range listResp.Items {

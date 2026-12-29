@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type Key } from 'react'
 
 import { msg } from '@/i18n'
-import type { TemplateListRow } from '../api'
+import type { DeployTemplateListItem } from '@/api/schema'
 import type { TemplateFileSource } from '../exportFile'
 import V from '../versions/messages.json'
 import M from './batchExportMessages.json'
@@ -24,7 +24,7 @@ import {
   StatusDot,
 } from '@/kit'
 
-type TableProps = DataTableProps<TemplateListRow> & { env: string }
+type TableProps = DataTableProps<DeployTemplateListItem> & { env: string }
 
 export function TemplateBatchTable({ env, ...props }: TableProps) {
   const [ids, setIds] = useState<Key[]>([])
