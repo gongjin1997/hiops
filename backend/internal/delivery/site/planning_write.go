@@ -55,25 +55,21 @@ func (w *planWrite) priorBindingsTx(ctx context.Context, tx *sql.Tx, bindings []
 	for i, b := range bindings {
 		names[i] = b.ServiceName
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,service_name,updated_at,replicas,spec FROM delivery_site_service_bindings
- WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3::text[]) ORDER BY service_name FOR UPDATE`, w.envID, w.product, names)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	prior := make(map[string]ServiceBinding, len(bindings))
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var b ServiceBinding
 		var raw []byte
 		if err := rows.Scan(&b.ID, &b.ServiceName, &b.UpdatedAt, &b.Replicas, &raw); err != nil {
-			return nil, err
+			return err
 		}
 		if err := json.Unmarshal(raw, &b.Spec); err != nil {
-			return nil, err
+			return err
 		}
 		prior[b.ServiceName] = b
-	}
-	return prior, rows.Err()
+		return nil
+	}, `SELECT id,service_name,updated_at,replicas,spec FROM delivery_site_service_bindings
+ WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3::text[]) ORDER BY service_name FOR UPDATE`, w.envID, w.product, names)
+	return prior, err
 }
 
 func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, versionID string, bindings []ServiceBinding) error {
@@ -125,22 +121,18 @@ func (w *planWrite) priorParametersTx(ctx context.Context, tx *sql.Tx, inputs []
 	for i, p := range inputs {
 		scopes[i], services[i], keys[i] = p.Scope, p.Service, p.Key
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,scope,service_name,param_key,value_text,sensitive FROM delivery_site_param_values
- WHERE environment_id=$1 AND product=$2 AND (scope,service_name,param_key) IN
- (SELECT * FROM unnest($3::text[],$4::text[],$5::text[])) ORDER BY scope,service_name,param_key FOR UPDATE`, w.envID, w.product, scopes, services, keys)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
 	prior := make(map[string]planParamRow, len(inputs))
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var p planParamRow
 		if err := rows.Scan(&p.ID, &p.Scope, &p.Service, &p.Key, &p.Value, &p.Sensitive); err != nil {
-			return nil, err
+			return err
 		}
 		prior[paramLookupKey(p.Scope, p.Service, p.Key)] = p
-	}
-	return prior, rows.Err()
+		return nil
+	}, `SELECT id,scope,service_name,param_key,value_text,sensitive FROM delivery_site_param_values
+ WHERE environment_id=$1 AND product=$2 AND (scope,service_name,param_key) IN
+ (SELECT * FROM unnest($3::text[],$4::text[],$5::text[])) ORDER BY scope,service_name,param_key FOR UPDATE`, w.envID, w.product, scopes, services, keys)
+	return prior, err
 }
 
 func (w *planWrite) writeParametersTx(ctx context.Context, tx *sql.Tx, s *Service, inputs []ParamValueInput, protected map[string]bool) error {

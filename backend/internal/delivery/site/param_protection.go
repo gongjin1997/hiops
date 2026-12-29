@@ -10,6 +10,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/delivery/version"
+	"hiops/internal/store"
 )
 
 // MaskSnapshotParamsTx updates only display metadata. A version that is
@@ -35,16 +36,7 @@ func (f *FrozenParameters) applyDefinitions(ctx context.Context, tx *sql.Tx, pro
 		}
 	}
 	replaced := map[string]bool{}
-	rows, err := tx.QueryContext(ctx, `SELECT p.version_id,p.scope,p.service_name,p.param_key,p.param_type,p.sensitive,
- CASE WHEN $3 AND v.status='ready' THEN p.default_value ELSE '' END
- FROM delivery_version_params p JOIN delivery_product_versions v ON v.id=p.version_id
- WHERE v.product=$1 AND v.id=ANY($2::text[])
- ORDER BY p.version_id,p.scope,p.service_name,p.param_key`, product, pq.Array(ids), f.Plain != nil)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var id string
 		var d version.ParamDefinition
 		if err := rows.Scan(&id, &d.Scope, &d.Service, &d.Key, &d.Type, &d.Sensitive, &d.DefaultValue); err != nil {
@@ -60,8 +52,13 @@ func (f *FrozenParameters) applyDefinitions(ctx context.Context, tx *sql.Tx, pro
 			f.Entries = append(f.Entries, entry)
 			replaced[key] = true
 		}
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT p.version_id,p.scope,p.service_name,p.param_key,p.param_type,p.sensitive,
+ CASE WHEN $3 AND v.status='ready' THEN p.default_value ELSE '' END
+ FROM delivery_version_params p JOIN delivery_product_versions v ON v.id=p.version_id
+ WHERE v.product=$1 AND v.id=ANY($2::text[])
+ ORDER BY p.version_id,p.scope,p.service_name,p.param_key`, product, pq.Array(ids), f.Plain != nil)
+	if err != nil {
 		return err
 	}
 	f.Entries = slices.DeleteFunc(f.Entries, func(e RedactedParamEntry) bool {

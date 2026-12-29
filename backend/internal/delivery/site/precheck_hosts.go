@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"hiops/internal/cmdb/hostref"
+	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
@@ -41,22 +42,18 @@ func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, binding
 	if len(h.names) == 0 {
 		return h, nil
 	}
-	rows, err := q.QueryContext(ctx, `SELECT n.name,n.id,coalesce(n.address,''),
- n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',`+hostref.AgentResponding("n")+`
- FROM node_agents n WHERE n.environment_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
-	if err != nil {
-		return h, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	err := store.EachRow(ctx, q, func(rows *sql.Rows) error {
 		var name string
 		var n precheckNode
-		if err = rows.Scan(&name, &n.id, &n.address, &n.disabled, &n.retired, &n.registered, &n.responding); err != nil {
-			return h, err
+		if err := rows.Scan(&name, &n.id, &n.address, &n.disabled, &n.retired, &n.registered, &n.responding); err != nil {
+			return err
 		}
 		h.nodes[name] = append(h.nodes[name], n)
-	}
-	return h, rows.Err()
+		return nil
+	}, `SELECT n.name,n.id,coalesce(n.address,''),
+ n.disabled_at IS NOT NULL,`+hostref.NodeRetired("n")+`,coalesce(n.token_hash,'')<>'',`+hostref.AgentResponding("n")+`
+ FROM node_agents n WHERE n.environment_id=$1 AND n.name=ANY($2) ORDER BY n.name,n.id`, envID, pq.Array(h.names))
+	return h, err
 }
 
 // Only a report needs lifecycle advisories. Read them and the identities

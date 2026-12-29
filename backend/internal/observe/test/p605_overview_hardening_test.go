@@ -46,7 +46,7 @@ func p605DoGet(t *testing.T, handler http.Handler, path string, cookie *http.Coo
 func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	env := h.EnvID
-	svc := &site.Service{DB: h.DB}
+	svc := site.NewService(site.Options{DB: h.DB})
 	route := "/api/v1/environments/" + env + attentionSuffix
 	metricsRoute := "/api/v1/environments/" + env + "/metrics/business"
 
@@ -76,6 +76,8 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	}
 
 	// 1. Two in-flight projects on the same version deploying disjoint services A and B.
+	u01Exec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256)
+ VALUES('shared-version','shared-product','1.0.0',repeat('f',64))`)
 	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,target_version_id) VALUES
  ('p604-a',$1,'项目甲','shared-product','deploy','planned','precheck','shared-version'),
  ('p604-b',$1,'项目乙','shared-product','deploy','planned','precheck','shared-version')`, env)
@@ -129,7 +131,7 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 		t.Fatalf("superset precheck must clear expired-a: count=%d items=%d", out.CountsByType.PrecheckExpired, len(out.Items))
 	}
 
-	// 5. Legacy whole-version expired precheck (services=[]) is NOT cleared by a narrower scoped run,
+	// 5. A whole-version expired precheck (services=[]) is NOT cleared by a narrower scoped run,
 	//    and IS cleared by a newer whole-version run.
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
  ('whole-exp',$1,'whole-prod','whole-ver','passed',true,now()-interval '48 hours','','[]'),
