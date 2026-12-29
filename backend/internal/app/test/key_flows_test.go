@@ -127,10 +127,10 @@ func TestKeyFlowReleaseAndRollbackHTTPPostgres(t *testing.T) {
 	}
 
 	// 过时版本 r1 不允许作为当前版本回滚（409），应针对当前生效发布 r2 发起回滚回到 1.0.0
-	keyFlowRequest(t, h, "POST", releasesURL+"/"+r1.ID+"/rollback", nil, admin, map[string]string{"Idempotency-Key": "kf-rel-rb-stale"}, http.StatusConflict, nil)
+	keyFlowRequest(t, h, "POST", releasesURL+"/"+r1.ID+"/rollback", map[string]any{}, admin, map[string]string{"Idempotency-Key": "kf-rel-rb-stale"}, http.StatusConflict, nil)
 
 	var rb releaseRecord
-	keyFlowRequest(t, h, "POST", releasesURL+"/"+r2.ID+"/rollback", nil, admin, map[string]string{"Idempotency-Key": "kf-rel-rb"}, http.StatusCreated, &rb)
+	keyFlowRequest(t, h, "POST", releasesURL+"/"+r2.ID+"/rollback", map[string]any{}, admin, map[string]string{"Idempotency-Key": "kf-rel-rb"}, http.StatusCreated, &rb)
 	if rb.Operation != "rollback" || rb.ArtifactID != "kf-art-1.0.0" || rb.ArtifactVersion != "1.0.0" || rb.SourceReleaseID != r2.ID {
 		t.Fatalf("unexpected rollback record: %+v", rb)
 	}
