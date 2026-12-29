@@ -680,7 +680,9 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 // per package, reuse existing IDs, and return a receipt for every source.
 // A missing RETURNING row leaves a NULL id and aborts the transaction.
 func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, actorID string) ([]RegisteredArtifact, error) {
-	rows, err := tx.QueryContext(ctx, `WITH files AS (
+	return store.Rows(ctx, tx, func(rows *sql.Rows, item *RegisteredArtifact) error {
+		return rows.Scan(&item.ArtifactID, &item.SourceID, &item.Name, &item.Version, &item.SHA256, &item.SizeBytes, &item.Reused)
+	}, `WITH files AS (
    SELECT artifact_id,service_name,coalesce(nullif(service_name,''),nullif(name,''),artifact_id) AS name,
      coalesce(nullif(artifact_version,''),$2) AS version,lower(sha256) AS digest,
      regexp_replace(rel_path,'^.*/','') AS filename,size_bytes,storage_location
@@ -702,19 +704,6 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
  FROM files f JOIN chosen c USING(name,version,digest)
  LEFT JOIN created i USING(name,version,digest)
  ORDER BY f.service_name,f.artifact_id`, pv.ID, pv.Version, envID, actorID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]RegisteredArtifact, 0, len(pv.Artifacts))
-	for rows.Next() {
-		var item RegisteredArtifact
-		if err := rows.Scan(&item.ArtifactID, &item.SourceID, &item.Name, &item.Version, &item.SHA256, &item.SizeBytes, &item.Reused); err != nil {
-			return nil, err
-		}
-		out = append(out, item)
-	}
-	return out, rows.Err()
 }
 
 func (s *Service) recordPlatformAudit(ctx context.Context, actorID, actorName, actorType, action, resID string, detail map[string]any) {

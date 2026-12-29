@@ -56,21 +56,17 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 	}
 	links := make(map[scriptKey]scriptLink)
 	scripts := make(map[string]registryScript)
-	rows, err := tx.QueryContext(ctx, `SELECT version_id,script_name,ops_script_id,lower(sha256),status,approval_source,reused_existing
- FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=ANY($2)`, t.env, ids)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var key scriptKey
 		var link scriptLink
 		if err := rows.Scan(&key.version, &key.name, &link.id, &link.digest, &link.status, &link.source, &link.reused); err != nil {
-			return nil, nil, err
+			return err
 		}
 		links[key] = link
-	}
-	if err := rows.Err(); err != nil {
+		return nil
+	}, `SELECT version_id,script_name,ops_script_id,lower(sha256),status,approval_source,reused_existing
+ FROM delivery_version_script_approvals WHERE environment_id=$1 AND version_id=ANY($2)`, t.env, ids)
+	if err != nil {
 		return nil, nil, err
 	}
 	err = store.InEnvironment(ctx, tx, t.env, func() error {
@@ -81,12 +77,7 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 		if write {
 			query += " FOR SHARE"
 		}
-		rows, err := tx.QueryContext(ctx, query, digests)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
+		return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 			var row registryScript
 			var digest, status, content string
 			var rules []byte
@@ -103,11 +94,11 @@ func (t registrationTarget) snapshot(ctx context.Context, tx *sql.Tx, versions [
 					latest.invalid = true
 					scripts[digest] = latest
 				}
-				continue
+				return nil
 			}
 			scripts[digest] = row
-		}
-		return rows.Err()
+			return nil
+		}, query, digests)
 	})
 	return links, scripts, err
 }
@@ -303,27 +294,23 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		return VersionScriptsView{}, err
 	}
 	view := VersionScriptsView{VersionID: pv.ID, Product: pv.Product, Version: pv.Version, Items: make([]VersionScriptStatus, 0, len(pv.Scripts))}
-	// Load previous version's script digests (if UpgradeFrom exists) to highlight diffs.
-	prevSHA := map[string]string{}
-	prevContent := map[string]string{}
+	// 只比较就绪的来源版本。即使来源版本没有脚本，本次新增也要标出变化。
+	type priorScript struct{ digest, preview string }
+	previous := make(map[string]priorScript)
 	if len(pv.Scripts) > 0 && len(pv.UpgradeFrom) > 0 {
-		// Only ready shared versions can supply a previous preview. Read
-		// one extra character so the preview can distinguish an exact length.
-		rows, err := tx.QueryContext(ctx, `SELECT script_name,sha256,left(content,$3) FROM delivery_version_scripts
- WHERE version_id=(SELECT id FROM delivery_product_versions WHERE product=$1 AND version=$2 AND `+readyVersion+`)`, pv.Product, pv.UpgradeFrom[0], scriptPreviewChars+1)
-		if err != nil {
-			return VersionScriptsView{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var name, digest, content string
-			if err := rows.Scan(&name, &digest, &content); err != nil {
-				return VersionScriptsView{}, err
+		err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+			var name string
+			var before priorScript
+			if err := rows.Scan(&name, &before.digest, &before.preview); err != nil {
+				return err
 			}
-			prevSHA[name] = digest
-			prevContent[name] = content
-		}
-		if err := rows.Err(); err != nil {
+			previous[name] = before
+			return nil
+		}, `SELECT c.script_name,coalesce(p.sha256,''),coalesce(left(p.content,$3),'')
+ FROM delivery_product_versions v JOIN delivery_version_scripts c ON c.version_id=$4
+ LEFT JOIN delivery_version_scripts p ON p.version_id=v.id AND p.script_name=c.script_name
+ WHERE v.product=$1 AND v.version=$2 AND v.`+readyVersion, pv.Product, pv.UpgradeFrom[0], scriptPreviewChars+1, pv.ID)
+		if err != nil {
 			return VersionScriptsView{}, err
 		}
 	}
@@ -337,12 +324,10 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 			Status:         "unregistered",
 			ContentPreview: scriptPreview(sc.Content),
 		}
-		if ps, ok := prevSHA[sc.Name]; ok {
-			item.PreviousSHA256 = ps
-			item.ChangedFromPrev = ps != sc.SHA256
-			item.PrevContentSample = scriptPreview(prevContent[sc.Name])
-		} else if len(prevSHA) > 0 {
-			item.ChangedFromPrev = true
+		if before, ok := previous[sc.Name]; ok {
+			item.PreviousSHA256 = before.digest
+			item.ChangedFromPrev = before.digest != sc.SHA256
+			item.PrevContentSample = scriptPreview(before.preview)
 		}
 
 		row := scripts[strings.ToLower(sc.SHA256)]

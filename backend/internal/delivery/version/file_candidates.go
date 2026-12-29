@@ -127,22 +127,17 @@ FROM visible LEFT JOIN page p ON true ORDER BY p.file_path`
 
 func (s *Service) listVersionFiles(ctx context.Context, id, q, after string, limit int) (VersionFileCandidates, error) {
 	out := VersionFileCandidates{Items: []VersionFileCandidate{}}
-	rows, err := s.DB.QueryContext(ctx, versionFilePageSQL, id, after, q, limit+1)
-	if err != nil {
-		return out, err
-	}
-	defer rows.Close()
 	visible := false
-	for rows.Next() {
+	err := store.EachRow(ctx, s.DB, func(rows *sql.Rows) error {
 		visible = true
 		var rel, description, digest sql.NullString
 		var conflict sql.NullBool
 		var size *int64
 		if err := rows.Scan(&rel, &description, &digest, &conflict, &size); err != nil {
-			return out, err
+			return err
 		}
 		if !rel.Valid {
-			continue
+			return nil
 		}
 		x := VersionFileCandidate{
 			ID: rel.String, Name: path.Base(rel.String), RelPath: rel.String,
@@ -156,9 +151,10 @@ func (s *Service) listVersionFiles(ctx context.Context, id, q, after string, lim
 			}
 		}
 		out.Items = append(out.Items, x)
-	}
-	if err := rows.Err(); err != nil {
-		return out, err
+		return nil
+	}, versionFilePageSQL, id, after, q, limit+1)
+	if err != nil {
+		return VersionFileCandidates{}, err
 	}
 	if !visible {
 		return out, sql.ErrNoRows

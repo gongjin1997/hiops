@@ -387,3 +387,39 @@ func TestPlanVersionBatchPostgres(t *testing.T) {
 		}
 	}
 }
+
+func TestVersionScriptChangeBaselinePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	admin := versionClient{h: h}
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,status,name,manifest_sha256) VALUES ('same','sample','v5','ready','sample','fixture');
+ INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
+ SELECT 'diff-'||id,id,CASE WHEN id='other' THEN 'different' ELSE 'check' END,'bin/test',CASE WHEN id='same' THEN 'sample-platform' ELSE 'sample-'||id END,
+ CASE WHEN id='local' THEN repeat('a',64) ELSE repeat('b',64) END
+ FROM delivery_product_versions WHERE id IN ('local','other','busy','platform','same')`)
+	for _, tc := range []struct {
+		label    string
+		changed  bool
+		previous string
+	}{
+		{"v3", false, ""}, // 未完成引入，没有可比的版本。
+		{"unknown", false, ""},
+		{"v4", true, ""}, // 已就绪，尚无脚本。
+		{"v0", true, ""}, // 只有其他脚本。
+		{"v1", true, "sample-local"},
+		{"v5", false, "sample-platform"},
+	} {
+		if _, err := h.DB.ExecContext(t.Context(), "UPDATE delivery_product_versions SET upgrade_from=ARRAY[$1::text] WHERE id='platform'", tc.label); err != nil {
+			t.Fatal(err)
+		}
+		var view version.VersionScriptsView
+		admin.get(t, n06Scripts(h.EnvID, "platform"), http.StatusOK, &view)
+		if len(view.Items) != 1 {
+			t.Fatalf("%s: unexpected script count %d", tc.label, len(view.Items))
+		}
+		sc := view.Items[0]
+		if sc.ChangedFromPrev != tc.changed || sc.PrevContentSample != tc.previous || (sc.PreviousSHA256 != "") != (tc.previous != "") {
+			t.Errorf("%s: changed=%v previous=%q", tc.label, sc.ChangedFromPrev, sc.PrevContentSample)
+		}
+	}
+}
