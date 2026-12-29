@@ -138,8 +138,6 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 			return Project{}, err
 		}
 	}
-	selJSON, _ := json.Marshal(nonNilSlice(normSel))
-	forceJSON, _ := json.Marshal(nonNilSlice(force))
 
 	id := store.UID()
 	now := time.Now().UTC()
@@ -182,7 +180,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
  selected_services, force_reinstall_services, description, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scene_confirm',$9,$10,$11,$12,$13,$13)`,
 		id, envID, name, product, req.Scenario, targetVerID, targetVer, StatusDraft,
-		selJSON, forceJSON, strings.TrimSpace(req.Description), actorID, now,
+		textList(normSel), textList(force), strings.TrimSpace(req.Description), actorID, now,
 	); err != nil {
 		if isUniqueViolation(err) {
 			return Project{}, fmt.Errorf("创建交付工程失败（名称可能已存在）: %w", err)
@@ -266,13 +264,11 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		}
 		proj.Status, proj.CurrentStep, proj.PlanDigest = StatusDraft, "scene_confirm", ""
 	}
-	selJSON, _ := json.Marshal(nonNilSlice(proj.SelectedServices))
-	forceJSON, _ := json.Marshal(nonNilSlice(proj.ForceReinstall))
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET description=$3, selected_services=$4, force_reinstall_services=$5,
      status=$6,current_step=$7,plan_digest=$8,updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND plan_frozen=false`,
-		envID, projectID, proj.Description, selJSON, forceJSON, proj.Status, proj.CurrentStep, proj.PlanDigest,
+		envID, projectID, proj.Description, textList(proj.SelectedServices), textList(proj.ForceReinstall), proj.Status, proj.CurrentStep, proj.PlanDigest,
 	); err != nil {
 		return Project{}, planWriteError()
 	}
@@ -2023,7 +2019,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 // Keep all three project queries in the same order as scanProjectRow.
 const projectColumns = `id, environment_id, name, product, scenario, target_version_id, target_version,
  status, current_step, selected_services, force_reinstall_services,
- plan_digest, plan_frozen, precheck_run_id, execution_run_id, coalesce(verify_run_id,''), param_snapshot_id,
+ plan_digest, plan_frozen, precheck_run_id, execution_run_id, verify_run_id, param_snapshot_id,
  description, created_by, created_at, updated_at, finished_at`
 
 func (s *Service) lockProjectRowTx(ctx context.Context, tx *sql.Tx, envID, projectID string) (Project, error) {
@@ -2044,23 +2040,15 @@ type rowScanner interface {
 
 func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	var p Project
-	var selRaw, forceRaw []byte
-	var finAt sql.NullTime
 	dest := []any{
 		&p.ID, &p.EnvID, &p.Name, &p.Product, &p.Scenario, &p.TargetVersionID, &p.TargetVersion,
-		&p.Status, &p.CurrentStep, &selRaw, &forceRaw,
+		&p.Status, &p.CurrentStep, pq.Array(&p.SelectedServices), pq.Array(&p.ForceReinstall),
 		&p.PlanDigest, &p.PlanFrozen,
-		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &finAt,
+		&p.PrecheckRunID, &p.ExecutionRunID, &p.VerifyRunID, &p.ParamSnapshotID, &p.Description, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.FinishedAt,
 	}
 	dest = append(dest, extra...)
 	if err := r.Scan(dest...); err != nil {
 		return Project{}, err
-	}
-	_ = json.Unmarshal(selRaw, &p.SelectedServices)
-	_ = json.Unmarshal(forceRaw, &p.ForceReinstall)
-	if finAt.Valid {
-		t := finAt.Time
-		p.FinishedAt = &t
 	}
 	return p, nil
 }
@@ -2085,48 +2073,26 @@ func loadPlanItemsForUpdate(ctx context.Context, tx *sql.Tx, envID, projectID st
 	return queryPlanItems(ctx, tx, envID, projectID, " FOR UPDATE")
 }
 func queryPlanItems(ctx context.Context, q queryRunner, envID, projectID, lock string) ([]PlanItem, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, project_id, environment_id, seq, service_name, target_key, target_kind, action, coalesce(reinstall,false), coalesce(diff_categories,'[]'::jsonb),
- from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, template_version, coalesce(script_name,''),
- coalesce(manifest_revision_id,''), coalesce(render_digest,''), artifact_ref, artifact_digest,
+	out, err := store.Rows(ctx, q, func(rows *sql.Rows, it *PlanItem) error {
+		var specRaw []byte
+		if err := rows.Scan(
+			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall, pq.Array(&it.DiffCategories),
+			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, pq.Array(&it.DependsOn), &it.DeployMode, &it.TemplateRef, &it.TemplateVersion, &it.ScriptName,
+			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
+			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
+			&it.Waived, &it.WaiveReason, &it.WaivedBy, &it.WaivedAt, &it.LastError, &it.DurationMS, &it.Reason, &it.StartedAt, &it.FinishedAt, &it.PlanIssue, &it.rollbackTimeoutSeconds,
+		); err != nil {
+			return err
+		}
+
+		return json.Unmarshal(specRaw, &it.Spec)
+	}, `SELECT id, project_id, environment_id, seq, service_name, target_key, target_kind, action, reinstall, diff_categories,
+ from_version, to_version, to_version_id, tier, depends_on, deploy_mode, template_ref, template_version, script_name,
+ manifest_revision_id, render_digest, artifact_ref, artifact_digest,
  replicas, spec, execution_status, check_status, check_details, execution_id, execution_step_id, attempt_count,
  waived, waive_reason, waived_by, waived_at, last_error, duration_ms, reason, started_at, finished_at, plan_issue, rollback_timeout_seconds
 FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 ORDER BY seq ASC, id ASC`+lock, envID, projectID)
 	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]PlanItem, 0)
-	for rows.Next() {
-		var it PlanItem
-		var diffCatsRaw, depsRaw, specRaw []byte
-		var wAt, sAt, fAt sql.NullTime
-		if err := rows.Scan(
-			&it.ID, &it.ProjectID, &it.EnvID, &it.Seq, &it.ServiceName, &it.TargetKey, &it.TargetKind, &it.Action, &it.Reinstall, &diffCatsRaw,
-			&it.FromVersion, &it.ToVersion, &it.ToVersionID, &it.Tier, &depsRaw, &it.DeployMode, &it.TemplateRef, &it.TemplateVersion, &it.ScriptName,
-			&it.ManifestRevisionID, &it.RenderDigest, &it.ArtifactRef, &it.ArtifactDigest, &it.Replicas, &specRaw, &it.ExecutionStatus, &it.CheckStatus,
-			&it.CheckDetails, &it.ExecutionID, &it.ExecutionStepID, &it.AttemptCount,
-			&it.Waived, &it.WaiveReason, &it.WaivedBy, &wAt, &it.LastError, &it.DurationMS, &it.Reason, &sAt, &fAt, &it.PlanIssue, &it.rollbackTimeoutSeconds,
-		); err != nil {
-			return nil, err
-		}
-		_ = json.Unmarshal(diffCatsRaw, &it.DiffCategories)
-		_ = json.Unmarshal(depsRaw, &it.DependsOn)
-		_ = json.Unmarshal(specRaw, &it.Spec)
-		if wAt.Valid {
-			t := wAt.Time
-			it.WaivedAt = &t
-		}
-		if sAt.Valid {
-			t := sAt.Time
-			it.StartedAt = &t
-		}
-		if fAt.Valid {
-			t := fAt.Time
-			it.FinishedAt = &t
-		}
-		out = append(out, it)
-	}
-	if err := rows.Err(); err != nil {
 		return nil, err
 	}
 	if err := populatePendingTransfers(ctx, q, envID, projectID, out); err != nil {
@@ -2136,26 +2102,11 @@ FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2 ORDER BY s
 }
 
 func loadWaiversWith(ctx context.Context, q queryRunner, envID, projectID string) ([]StepWaiver, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, project_id, environment_id, step_key, plan_item_id, reason, actor_id, actor_name, created_at
+	return store.Rows(ctx, q, func(rows *sql.Rows, w *StepWaiver) error {
+		return rows.Scan(&w.ID, &w.ProjectID, &w.EnvID, &w.StepKey, &w.PlanItemID, &w.Reason, &w.ActorID, &w.ActorName, &w.CreatedAt)
+	}, `SELECT id, project_id, environment_id, step_key, plan_item_id, reason, actor_id, actor_name, created_at
 FROM delivery_v2_step_waivers WHERE project_id=$1 AND environment_id=$2 ORDER BY created_at,id`, projectID, envID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := make([]StepWaiver, 0)
-	for rows.Next() {
-		var w StepWaiver
-		if err := rows.Scan(&w.ID, &w.ProjectID, &w.EnvID, &w.StepKey, &w.PlanItemID, &w.Reason, &w.ActorID, &w.ActorName, &w.CreatedAt); err != nil {
-			return nil, err
-		}
-		out = append(out, w)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
-
 func (s *Service) appendEventTx(ctx context.Context, tx *sql.Tx, projectID, envID, eventType, stepKey, status, message, actorID string, payload any) error {
 	raw := []byte("{}")
 	if payload != nil {
@@ -2256,7 +2207,7 @@ func (s *Service) validateExecutionHosts(ctx context.Context, p Project, items [
 	return nil
 }
 
-func nonNilSlice(s []string) []string {
+func textList(s []string) pq.StringArray {
 	if s == nil {
 		return []string{}
 	}

@@ -25,6 +25,8 @@ import (
 	"hiops/internal/ops/jobsapi"
 	"hiops/internal/store"
 	"hiops/internal/testkit/sampleproduct"
+
+	"github.com/lib/pq"
 )
 
 // TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres verifies all 任务书 Z5 criteria:
@@ -305,13 +307,9 @@ func assertWFFieldErrors(t *testing.T, raw []byte, noEcho string, wantFields ...
 
 func queryProjectSelectionRow(t *testing.T, db *sql.DB, envID, projID string) (sel []string, desc, status, step string, planItems int) {
 	t.Helper()
-	var selRaw []byte
 	if err := db.QueryRowContext(context.Background(), `SELECT selected_services, description, status, current_step
- FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`, envID, projID).Scan(&selRaw, &desc, &status, &step); err != nil {
+ FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`, envID, projID).Scan(pq.Array(&sel), &desc, &status, &step); err != nil {
 		t.Fatalf("query project %s: %v", projID, err)
-	}
-	if err := json.Unmarshal(selRaw, &sel); err != nil {
-		t.Fatalf("unmarshal selected_services %q: %v", string(selRaw), err)
 	}
 	if err := db.QueryRowContext(context.Background(), `SELECT count(*) FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2`, envID, projID).Scan(&planItems); err != nil {
 		t.Fatalf("count plan items %s: %v", projID, err)
@@ -409,7 +407,7 @@ func TestSelectedServicesValidationContract(t *testing.T) {
 }
 
 // TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres verifies #160 e1471 on isolated PG16:
-//   - omitted selectedServices at create & pre-existing DB rows with [] preserve default full-selection planning;
+//   - omitted selectedServices at create preserves default full-selection planning;
 //   - explicit empty / null / blank-only / bad-type selectedServices at POST & PATCH (HTTP + public Go API)
 //     reject with 422 VALIDATION_FAILED on "selectedServices" and ZERO DB / audit writes;
 //   - partial selection persists, cannot be cleared back to [], and previews/plans/replans strictly that subset;
@@ -631,30 +629,12 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		}
 	}
 
-	// 5. Legacy DB row preservation & planner fail-closed guards (no silent expansion on corrupted/unmatched selections).
-	legacyID := store.UID()
-	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
- id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
- selected_services, force_reinstall_services, description, created_by
-) VALUES($1,$2,'legacy-unspecified',$3,'deploy',$4,$5,'draft','scene_confirm','[]'::jsonb,'[]'::jsonb,'pre-existing','seed')`,
-		legacyID, h.EnvID, sampleproduct.ProductCode, pv.ID, pv.Version); err != nil {
-		t.Fatalf("seed legacy unspecified row: %v", err)
-	}
-	var legacyPlan workflow.DeliveryPlan
-	op.API(http.MethodPost, base+"/"+legacyID+"/plan", map[string]any{}, http.StatusOK, &legacyPlan)
-	legacySvcs := map[string]bool{}
-	for _, it := range legacyPlan.Items {
-		legacySvcs[it.ServiceName] = true
-	}
-	if len(legacySvcs) != len(pv.Services) {
-		t.Fatalf("legacy unspecified row planned %d services, want default all %d", len(legacySvcs), len(pv.Services))
-	}
-
+	// 只有省略范围的新建工程默认全选，空白项或未命中的范围不能扩大。
 	corruptID := store.UID()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
  id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by
-) VALUES($1,$2,'legacy-blank-only',$3,'deploy',$4,$5,'draft','scene_confirm','["","   "]'::jsonb,'[]'::jsonb,'corrupted','seed')`,
+) VALUES($1,$2,'blank-only',$3,'deploy',$4,$5,'draft','scene_confirm',ARRAY['','   '],'{}','corrupted','seed')`,
 		corruptID, h.EnvID, sampleproduct.ProductCode, pv.ID, pv.Version); err != nil {
 		t.Fatalf("seed blank-only row: %v", err)
 	}

@@ -66,7 +66,7 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 			resp := h.DoRaw("PATCH", path, patch, nil)
 			defer resp.Body.Close()
 			var untouched bool
-			if err := h.DB.QueryRowContext(ctx, `SELECT description='' AND selected_services='[]'::jsonb FROM delivery_v2_projects WHERE id=$1`, draft.ID).Scan(&untouched); err != nil {
+			if err := h.DB.QueryRowContext(ctx, `SELECT description='' AND cardinality(selected_services)=0 FROM delivery_v2_projects WHERE id=$1`, draft.ID).Scan(&untouched); err != nil {
 				t.Fatal(err)
 			}
 			if resp.StatusCode != 500 || !untouched || countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update") != 0 {
@@ -93,7 +93,7 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer tx.Rollback()
-			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET selected_services='["api"]',plan_frozen=$2,status=CASE WHEN $3 THEN 'abandoned' ELSE 'draft' END WHERE id=$1`, mode, mode == "frozen", mode == "abandoned"); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE delivery_v2_projects SET selected_services=ARRAY['api'],plan_frozen=$2,status=CASE WHEN $3 THEN 'abandoned' ELSE 'draft' END WHERE id=$1`, mode, mode == "frozen", mode == "abandoned"); err != nil {
 				t.Fatal(err)
 			}
 			before := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update")
@@ -110,7 +110,7 @@ func TestDeliveryProjectLockedEditPostgres(t *testing.T) {
 			err = <-result
 			var description string
 			var selected bool
-			if e := h.DB.QueryRowContext(ctx, `SELECT description,selected_services='["api"]'::jsonb FROM delivery_v2_projects WHERE id=$1`, mode).Scan(&description, &selected); e != nil {
+			if e := h.DB.QueryRowContext(ctx, `SELECT description,selected_services=ARRAY['api'] FROM delivery_v2_projects WHERE id=$1`, mode).Scan(&description, &selected); e != nil {
 				t.Fatal(e)
 			}
 			writes := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update") - before
@@ -448,12 +448,12 @@ func TestDeliverySkipDependenciesPostgres(t *testing.T) {
 	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
  VALUES('p',$1,'test','sample','deploy','planned','plan')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
- SELECT 'item-'||n,'p',$1,240-n,'svc-'||n,'node-'||n,'install',jsonb_build_array('svc-'||(n-1)),'原提示'
+ SELECT 'item-'||n,'p',$1,240-n,'svc-'||n,'node-'||n,'install',ARRAY['svc-'||(n-1)],'原提示'
  FROM generate_series(0,240)n`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,seq,service_name,target_key,action,depends_on,reason)
- VALUES('dup','p',$1,241,'svc-1','node-x','install','["svc-0"]',''),
- ('other','p',$1,242,'isolated','node','install','[]',''),
- ('foreign','p','other',243,'foreign','node','install','["svc-0"]','')`, h.EnvID)
+ VALUES('dup','p',$1,241,'svc-1','node-x','install',ARRAY['svc-0'],''),
+ ('other','p',$1,242,'isolated','node','install','{}',''),
+ ('foreign','p','other',243,'foreign','node','install',ARRAY['svc-0'],'')`, h.EnvID)
 	apply := func() (workflow.Project, error) {
 		return svc.SkipOrWaiveItem(ctx, h.EnvID, "p", "skip", workflow.ActionRequest{PlanItemID: "item-0", Reason: "已确认"}, "tester", "操作员", "user")
 	}
@@ -913,7 +913,7 @@ func TestDeliveryScopeResetPostgres(t *testing.T) {
 	seed := func(t *testing.T) (string, string) {
 		t.Helper()
 		id, path := prepareVerification(t, h, t.Name(), false)
-		planExec(t, h.DB, `UPDATE delivery_v2_projects SET current_step='execute', selected_services='["web","worker"]', force_reinstall_services='["web"]' WHERE id=$1`, id)
+		planExec(t, h.DB, `UPDATE delivery_v2_projects SET current_step='execute', selected_services=ARRAY['web','worker'], force_reinstall_services=ARRAY['web'] WHERE id=$1`, id)
 		return id, strings.TrimSuffix(path, "/actions/verify")
 	}
 	selection := map[string]any{"selectedServices": []string{"worker"}}
@@ -1226,4 +1226,31 @@ func TestProjectUpgradeSourcePostgres(t *testing.T) {
 	assertWFFieldErrors(t, doWFRequest(t, h, "POST", base+"/delivery/projects", body, 422), "", "targetVersionId")
 	planExec(t, h.DB, `UPDATE delivery_live_inventory SET running_replicas=1 WHERE environment_id=$1 AND service_name='worker'`, h.EnvID)
 	h.API("POST", base+"/delivery/projects", body, 201, nil)
+}
+
+func TestProjectStoredScopePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
+ VALUES('scope',$1,'scope','sample','deploy','draft','scene_confirm')`, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action)
+ VALUES('item','scope',$1,'api','node','install')`, h.EnvID)
+	for _, field := range []string{"selected_services", "force_reinstall_services", "depends_on", "diff_categories"} {
+		table := "delivery_v2_projects"
+		if field == "depends_on" || field == "diff_categories" {
+			table = "delivery_v2_plan_items"
+		}
+		for _, bad := range []string{"null", `["api",false]`, "{api,NULL}", "{{api},{worker}}"} {
+			if _, err := h.DB.ExecContext(t.Context(), "UPDATE "+table+" SET "+field+"=$1 WHERE environment_id=$2", bad, h.EnvID); err == nil {
+				t.Errorf("%s accepted malformed list %s", field, bad)
+			}
+		}
+	}
+	for _, value := range []string{"null", "[]", `{"cpu":false}`, `{"memory":null}`} {
+		if _, err := h.DB.ExecContext(t.Context(), "UPDATE delivery_v2_plan_items SET spec=$1 WHERE id='item'", value); err == nil {
+			t.Errorf("accepted malformed resource spec %s", value)
+		}
+	}
+	if _, err := h.DB.ExecContext(t.Context(), `UPDATE delivery_v2_projects SET selected_services=ARRAY['api'],force_reinstall_services=ARRAY['worker'] WHERE id='scope'`); err == nil {
+		t.Fatal("reinstall outside the saved selection accepted")
+	}
 }

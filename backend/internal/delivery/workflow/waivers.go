@@ -3,7 +3,6 @@ package workflow
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -71,13 +70,9 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 	var scriptID, host string
 	for rows.Next() {
 		var it waiverItem
-		var raw []byte
 		var step, key string
-		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &it.reason, &it.waived, &it.attemptCount, &raw, &step, &key); err != nil {
+		if err := rows.Scan(&it.id, &it.service, &it.action, &it.execStatus, &it.chkStatus, &it.reason, &it.waived, &it.attemptCount, pq.Array(&it.dependsOn), &step, &key); err != nil {
 			return nil, nil, err
-		}
-		if skip && json.Unmarshal(raw, &it.dependsOn) != nil {
-			return nil, nil, planWriteError()
 		}
 		if it.id == itemID {
 			target = len(all)
@@ -100,7 +95,7 @@ func lockWaiverItemsTx(ctx context.Context, tx *sql.Tx, envID, projectID, itemID
 }
 
 // Index each dependency once, including across repeated targets. Traverse
-// reachable services once even if a legacy plan contains cycles. Report
+// reachable services once even if the dependency graph contains cycles. Report
 // services in plan order, and update every instance needing a warning.
 func markSkippedDependenciesTx(ctx context.Context, tx *sql.Tx, proj Project, items []waiverItem, source string) ([]string, error) {
 	followers := make(map[string][]string)

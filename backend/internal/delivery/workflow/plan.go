@@ -157,7 +157,6 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		p.ParamSnapshotID = ""
 	}
 	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
-	forceJSON, _ := json.Marshal(nonNilSlice(p.ForceReinstall))
 
 	tx, batch, err := s.beginPlanChange(ctx, before, old, command, actorID, actorName, actorType)
 	if err != nil {
@@ -180,7 +179,7 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
      plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', param_snapshot_id=$9, updated_at=now()
- WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, forceJSON, p.ParamSnapshotID); err != nil {
+ WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, textList(p.ForceReinstall), p.ParamSnapshotID); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	execCount, skipCount := countPlanActions(items)
@@ -243,12 +242,10 @@ func insertPlanItems(ctx context.Context, tx *sql.Tx, p Project, items []PlanIte
 	}
 	defer stmt.Close()
 	for _, it := range items {
-		diff, _ := json.Marshal(nonNilSlice(it.DiffCategories))
-		deps, _ := json.Marshal(nonNilSlice(it.DependsOn))
 		spec, _ := json.Marshal(nonNilMap(it.Spec))
 		if _, err := stmt.ExecContext(ctx,
-			it.ID, p.ID, p.EnvID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, string(diff),
-			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, string(deps), it.DeployMode, it.TemplateRef, it.ScriptName,
+			it.ID, p.ID, p.EnvID, it.Seq, it.ServiceName, it.TargetKey, it.TargetKind, it.Action, it.Reinstall, textList(it.DiffCategories),
+			it.FromVersion, it.ToVersion, it.ToVersionID, it.Tier, textList(it.DependsOn), it.DeployMode, it.TemplateRef, it.ScriptName,
 			it.ManifestRevisionID, it.RenderDigest, it.ArtifactRef, it.ArtifactDigest, it.Replicas, string(spec), it.ExecutionStatus,
 			it.CheckStatus, it.Reason, it.TemplateVersion, it.PlanIssue, it.rollbackTimeoutSeconds); err != nil {
 			return err
