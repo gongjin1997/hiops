@@ -11,6 +11,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 )
 
 // One receipt belongs to one run, step and concrete target. The execution
@@ -230,19 +231,19 @@ func (s *Service) writePlanChangesTx(ctx context.Context, tx *sql.Tx, proj Proje
 	// Validate the shared snapshot before publishing any changes. Failed
 	// targets, checks and removals do not write a new inventory digest.
 	var paramHash string
-	if s.SiteService != nil && proj.ParamSnapshotID != "" && slices.ContainsFunc(changes, func(c planChange) bool {
-		return c.updatesInventory() && c.item.Action != ActionRemove
-	}) {
-		var err error
-		paramHash, err = inventoryParamDigest(ctx, tx, proj)
-		if err != nil {
-			return err
+	if slices.ContainsFunc(changes, planChange.needsParamDigest) {
+		if err := tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots
+ WHERE id=NULLIF($1,'') AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&paramHash); err != nil {
+			return paramsUnavailableError(err)
 		}
 	}
 	return s.persistPlanChangesTx(ctx, tx, proj, changes, publish, paramHash)
 }
 
 func (s *Service) persistPlanChangesTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange, publish bool, paramHash string) error {
+	if s.SiteService == nil && slices.ContainsFunc(changes, planChange.updatesInventory) {
+		return httpx.Rejection("未挂载现场服务，无法更新运行台账")
+	}
 	if err := updateReceiptRows(ctx, tx, proj, changes, publish); err != nil {
 		return err
 	}

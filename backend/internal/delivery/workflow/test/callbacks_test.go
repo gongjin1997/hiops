@@ -220,7 +220,9 @@ func TestDeliverySyncTargetBindingPostgres(t *testing.T) {
     INSERT INTO exec_steps(id,run_id,step_key,executor_type,status) VALUES ('stage','r','artsvc:svc:svc:install:two:bundle','sendArtifact','failed');
     INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key,status) VALUES ('t3','r','stage','host','host:other','failed')`)
 	check("running", 0)
-	planExec(t, h.DB, "UPDATE exec_targets SET status='succeeded' WHERE id='t2'")
+	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES ('p','p','frozen','fixture');
+ UPDATE delivery_v2_projects SET param_snapshot_id=id WHERE id='p';
+ UPDATE exec_targets SET status='succeeded' WHERE id='t2'`)
 	check("succeeded", 1)
 	// A poll that beats the callback must retain the SQL summary and
 	// executor duration as well as the final status.
@@ -307,12 +309,16 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
  INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES
  ('right','p','digest-p','fixture'),('wrong','p2','digest-p2','fixture'),('empty','p','','fixture')`)
 	for _, tc := range []struct {
-		snapshot, digest string
-		fail             bool
+		name, snapshot, digest string
 	}{
-		{"right", "digest-p", false}, {"missing", "", true}, {"wrong", "", true}, {"empty", "", true}, {"", "", false},
+		{"bound", "right", "digest-p"}, {"missing", "missing", ""}, {"foreign", "wrong", ""},
+		{"empty", "empty", ""}, {"unbound", "", ""}, {"no-service", "right", ""},
 	} {
-		t.Run("snapshot_"+tc.snapshot, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
+			worker := *svc
+			if tc.name == "no-service" {
+				worker.SiteService = nil
+			}
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -321,11 +327,11 @@ func TestDeliveryInventorySnapshotPostgres(t *testing.T) {
 			if _, err = tx.ExecContext(ctx, "UPDATE delivery_v2_projects SET param_snapshot_id=$1 WHERE id='p'", tc.snapshot); err != nil {
 				t.Fatal(err)
 			}
-			err = svc.ApplyTargetResultsTx(ctx, tx, run, oneReceipt(step, step.Targets[0]))
-			if (err != nil) != tc.fail {
-				t.Fatalf("snapshot=%q, expected failure=%v err=%v", tc.snapshot, tc.fail, err)
+			err = worker.ApplyTargetResultsTx(ctx, tx, run, oneReceipt(step, step.Targets[0]))
+			if (err != nil) != (tc.digest == "") {
+				t.Fatalf("snapshot=%q, expected digest=%q err=%v", tc.snapshot, tc.digest, err)
 			}
-			if tc.fail {
+			if err != nil {
 				var rows int
 				if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM delivery_live_inventory)
 				    + (SELECT count(*) FROM delivery_v2_events)
@@ -398,8 +404,9 @@ func TestDeliveryResolutionAtomicPostgres(t *testing.T) {
 
 func seedResolution(t *testing.T, h *sampleproduct.ClusterHarness, id string) {
 	t.Helper()
-	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,plan_digest)
- VALUES ($1,$2,$1,'sample','deploy','failed','deploy_run',$1,'plan')`, id, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step,execution_run_id,plan_digest,param_snapshot_id)
+ VALUES ($1,$2,$1,'sample','deploy','failed','deploy_run',$1,'plan',$1)`, id, h.EnvID)
+	planExec(t, h.DB, `INSERT INTO delivery_v2_param_snapshots(id,project_id,digest,values_enc) VALUES ($1,$1,'frozen','fixture')`, id)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,execution_id,execution_step_id,execution_status,attempt_count)
  VALUES ($1,$1,$2,'svc','host:'||$1,'install',$1,$1,'unconfirmed',1)`, id, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,kind,source_ref,status) VALUES ($1,$2,'delivery_plan',$1,'unconfirmed')`, id, h.EnvID)

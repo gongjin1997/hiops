@@ -111,7 +111,7 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
 	proj := Project{DeliveryProjectItem: DeliveryProjectItem{ID: strings.TrimSpace(run.SourceRef), EnvID: run.EnvID}, ExecutionRunID: run.ID}
 	var matches int
 	var digest sql.NullString
-	wantsDigest := s.SiteService != nil && (r.target.Status == execution.StatusSucceeded || r.target.Status == execution.StatusSucceededWithWarnings)
+	wantsDigest := r.target.Status == execution.StatusSucceeded || r.target.Status == execution.StatusSucceededWithWarnings
 	it, err := scanReceiptItem(tx.QueryRowContext(ctx, query, proj.EnvID, proj.ID, run.ID, r.step.ID, kind, key, wantsDigest),
 		&proj.Product, &proj.ParamSnapshotID, &matches, &digest)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -124,7 +124,7 @@ func (s *Service) applyOneReceiptTx(ctx context.Context, tx *sql.Tx, run executi
 		return planWriteError()
 	}
 	change := r.change(&it, r.target.Status, r.target.ErrorMessage)
-	if s.SiteService != nil && change.updatesInventory() && it.Action != ActionRemove && proj.ParamSnapshotID != "" && !digest.Valid {
+	if change.needsParamDigest() && !digest.Valid {
 		return paramsUnavailableError(sql.ErrNoRows)
 	}
 	return s.persistPlanChangesTx(ctx, tx, proj, []planChange{change}, true, digest.String)

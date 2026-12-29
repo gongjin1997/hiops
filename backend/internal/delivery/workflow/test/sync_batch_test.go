@@ -165,6 +165,11 @@ func TestDeliverySyncInventoryBatchPostgres(t *testing.T) {
 	run, _ := completedReceipts(t, h, 64)
 	svc := h.Server.Workflows
 	sync := func() error { return svc.SyncExecution(ctx, h.EnvID, run.SourceRef) }
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id='' WHERE id=$1", run.ID)
+	if err := sync(); err == nil {
+		t.Fatal("accepted installs without a parameter snapshot")
+	}
+	planExec(t, h.DB, "UPDATE delivery_v2_projects SET param_snapshot_id=id WHERE id=$1", run.ID)
 	planExec(t, h.DB, `CREATE TABLE inventory_batches(n int);
  CREATE FUNCTION count_ledger() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN INSERT INTO inventory_batches SELECT count(*) FROM changed; RETURN NULL; END $$;

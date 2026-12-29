@@ -15,13 +15,14 @@ func (c planChange) updatesInventory() bool {
 		c.item.Action != ActionSkip && c.item.Action != ActionCheck
 }
 
+func (c planChange) needsParamDigest() bool {
+	return c.updatesInventory() && c.item.Action != ActionRemove
+}
+
 // A receipt transaction can finish a whole rolling step. All of its
 // successful installs share the project's frozen parameter snapshot.
 // A removal must observe the earlier writes and archive its own source.
 func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Project, changes []planChange, paramHash string) error {
-	if s.SiteService == nil {
-		return nil
-	}
 	var entries []site.LiveInventoryEntry
 	for _, c := range changes {
 		if !c.updatesInventory() {
@@ -49,6 +50,9 @@ func (s *Service) recordPlanInventoryTx(ctx context.Context, tx *sql.Tx, proj Pr
 			entries = make([]site.LiveInventoryEntry, 0, len(changes))
 		}
 		entries = append(entries, entry)
+	}
+	if len(entries) == 0 {
+		return nil
 	}
 	return s.SiteService.RecordExecutionSuccessBatchTx(ctx, tx, entries)
 }

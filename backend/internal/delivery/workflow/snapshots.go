@@ -171,17 +171,3 @@ func reportParamsTx(ctx context.Context, tx *sql.Tx, proj Project, items []PlanI
 	}
 	return nil, paramsUnavailableError(err)
 }
-
-// inventoryParamDigest locks the snapshot owned by this project until
-// the corresponding receipt is committed. Older runs may have no snapshot.
-func inventoryParamDigest(ctx context.Context, tx *sql.Tx, proj Project) (string, error) {
-	if proj.ParamSnapshotID == "" {
-		return "", nil
-	}
-	var digest string
-	if err := tx.QueryRowContext(ctx, `SELECT digest FROM delivery_v2_param_snapshots
- WHERE id=$1 AND project_id=$2 AND btrim(digest)<>'' FOR SHARE`, proj.ParamSnapshotID, proj.ID).Scan(&digest); err != nil {
-		return "", paramsUnavailableError(err)
-	}
-	return digest, nil
-}
