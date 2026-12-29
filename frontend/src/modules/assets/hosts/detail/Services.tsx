@@ -3,6 +3,7 @@ import { msg } from '@/i18n'
 import {
   type Column,
   DataTable,
+  ForbiddenState,
   Hint,
   KindIcon,
   Mono,
@@ -29,15 +30,17 @@ const SV = msg.assets.hostDetail.services
 export function Services({ env, host }: { env: string; host: Host }) {
   const perms = usePermissions(env)
   const confirm = useConfirm()
-  const canOperate = perms.has('node.agent:write') || perms.has('ops.command:execute')
-  const services = useHostServices(env, !!host.nodeId)
-  const rows = (services.data ?? []).filter((s) => s.nodeId === host.nodeId)
+  const canRead = perms.has('node.agent:read')
+  const canOperate = perms.has('node.service:control')
+  const services = useHostServices(env, canRead ? host.nodeId : undefined)
 
   const run = useAction(
     ({ service, action }: { service: InstalledService; action: ServiceAction }) =>
       submitServiceOperation(env, service, action),
-    { invalidate: [assetKeys.hostServices(env)], success: SV.submitted },
+    { invalidate: [assetKeys.hostServices(env, host.nodeId)], success: SV.submitted },
   )
+  if (!canRead) return <ForbiddenState compact />
+
   // 停止、重启会中断业务，先确认；查询和启动直接提交
   const act = (service: InstalledService, action: ServiceAction): RowActionDef => ({
     key: action,
@@ -114,7 +117,7 @@ export function Services({ env, host }: { env: string; host: Host }) {
       noFoot
       rowKey={(r) => `${r.nodeId}:${r.application}:${r.releaseId}`}
       columns={columns}
-      data={rows}
+      data={services.data ?? []}
       query={services}
       empty={{ title: host.nodeId ? SV.empty : SV.emptyNoAgent }}
     />

@@ -1,58 +1,40 @@
 // 主机上装的服务（backend/internal/node/installed_services.go）和涉及这台主机的执行记录。
 import { useQuery } from '@tanstack/react-query'
-import type { ExecutionRecordPage } from '@/api/schema'
+import type {
+  ExecutionRecordPage,
+  InstalledService,
+  InstalledServiceList,
+  NodeInstalledServiceOperationRequest,
+} from '@/api/schema'
 import { envApi } from '@/lib/env'
 import { api, enc, itemsOf } from '@/lib/request/client'
 import { assetKeys } from './keys'
+import { nodeWorkPending } from './nodes'
 
-export interface InstalledService {
-  nodeId: string
-  nodeName: string
-  application: string
-  releaseId: string
-  taskId: string
-  packageFormat: string
-  version: string
-  lastOperation?: ServiceOperation
-}
+export type { InstalledService }
+export type ServiceAction = NodeInstalledServiceOperationRequest['action']
 
-export type ServiceAction = 'start' | 'stop' | 'restart' | 'status'
-
-export interface ServiceOperation {
-  id: string
-  nodeId: string
-  application: string
-  releaseId: string
-  taskId: string
-  action: string
-  status: string
-  state: string
-  health: string
-  reason: string
-  createdAt: string
-  finishedAt?: string | null
-}
-
-export const useHostServices = (env: string, enabled = true) =>
+export const useHostServices = (env: string, nodeId?: string) =>
   useQuery({
-    queryKey: assetKeys.hostServices(env),
-    queryFn: () => api.get<{ items: InstalledService[] }>(envApi(env, '/host-services')),
-    select: (d) => itemsOf(d),
-    enabled,
+    queryKey: assetKeys.hostServices(env, nodeId),
+    queryFn: ({ signal }) =>
+      api.get<InstalledServiceList>(envApi(env, '/host-services'), { query: { nodeId }, signal }),
+    select: (d) => d.items,
+    enabled: !!nodeId,
     retry: false,
-    // 有操作在等节点领取或执行时跟着刷新，做完就停
     refetchInterval: (q) =>
-      itemsOf(q.state.data).some((s) =>
-        ['queued', 'leased'].includes(s.lastOperation?.status ?? ''),
-      )
-        ? 3_000
-        : false,
+      q.state.data?.items.some((s) => nodeWorkPending(s.lastOperation?.status)) ? 3_000 : false,
   })
 
 export const submitServiceOperation = (env: string, s: InstalledService, action: ServiceAction) =>
   api.post<{ id: string }>(
     envApi(env, `/host-services/${enc(s.nodeId)}/operations`),
-    { application: s.application, releaseId: s.releaseId, taskId: s.taskId, action },
+    {
+      application: s.application,
+      releaseId: s.releaseId,
+      taskId: s.taskId,
+      action,
+    } satisfies NodeInstalledServiceOperationRequest,
     { idempotent: true },
   )
 

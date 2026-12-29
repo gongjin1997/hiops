@@ -31,6 +31,52 @@ const mount = (at: string, perms = READ, routes = {}) =>
   })
 const panel = () => screen.findByRole('heading', { name: P.title })
 
+const software = '/host-services'
+const services = {
+  [software]: list([
+    {
+      nodeId: 'n1',
+      nodeName: 'api_01',
+      application: 'sample',
+      releaseId: 'r1',
+      taskId: 't1',
+      packageFormat: 'executable',
+      version: '1.2',
+    },
+  ]),
+}
+it('软件列表只请求当前节点，只有服务控制权限才显示操作', async () => {
+  const perms = [...READ, 'node.agent:read']
+  const view = mount('services', [...perms, 'node.agent:write', 'ops.command:execute'], services)
+  expect(await screen.findByText('sample')).toBeTruthy()
+  expect(view.lastQuery(software)).toEqual({ nodeId: 'n1' })
+  expect(screen.queryByRole('button', { name: D.services.status })).toBeNull()
+  cleanup()
+  const allowed = mount('services', [...perms, 'node.service:control'], {
+    ...services,
+    'POST /host-services/n1/operations': { id: 'job1' },
+  })
+  fireEvent.click(await screen.findByRole('button', { name: D.services.status }))
+  await waitFor(() =>
+    expect(
+      allowed.calls.some((c) => c.method === 'POST' && c.path === '/host-services/n1/operations'),
+    ).toBe(true),
+  )
+  await waitFor(() => expect(allowed.reads(software)).toBe(2))
+  expect(allowed.lastQuery(software)).toEqual({ nodeId: 'n1' })
+})
+it('没有节点查看权限和未接入节点都不请求软件列表', async () => {
+  const view = mount('services', READ, services)
+  expect(await screen.findByText(msg.shell.states.forbiddenBlockTitle)).toBeTruthy()
+  expect(view.reads(software)).toBe(0)
+  cleanup()
+  const free = mount('services', [...READ, 'node.agent:read'], {
+    '/hosts/h1': { ...host, nodeId: '' },
+  })
+  expect(await screen.findByText(D.services.emptyNoAgent)).toBeTruthy()
+  expect(free.reads(software)).toBe(0)
+})
+
 it('进程列表按主机编号查找，翻页不受全环境前 200 条限制', async () => {
   const path = '/cmdb/processes'
   const { lastQuery } = mount('processes?page=22&pageSize=10', READ, {

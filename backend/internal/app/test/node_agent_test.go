@@ -27,6 +27,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -732,11 +733,10 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 			item.CreatedAt.IsZero() || (item.FinishedAt == nil) != (status == "queued" || status == "leased") {
 			t.Fatalf("unexpected latest operation: %+v", item)
 		}
-		// 服务列表直接带上最近一次操作，页面不用逐个再查
-		for _, service := range list(testInstalledServices, viewer, 200) {
-			if service.NodeID == host && service.Application == "search" && (service.LastOperation == nil || service.LastOperation.ID != id || service.LastOperation.Status != status) {
-				t.Fatalf("list shows another operation: %+v", service.LastOperation)
-			}
+		// 软件列表只取当前节点，每个应用附带最近一次操作，包含上一次安装留下的最终回执。
+		selected := list(testInstalledServices+"?nodeId="+host, viewer, 200)
+		if len(selected) != 1 || selected[0].LastOperation == nil || !reflect.DeepEqual(*selected[0].LastOperation, item) {
+			t.Fatalf("节点上的最近一次操作与历史不符，软件 %+v，历史 %+v", selected, item)
 		}
 	}
 
@@ -760,11 +760,20 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		got[1].TaskID != elf.Nodes[0].ID || got[1].PackageFormat != "executable" {
 		t.Fatalf("unexpected installed software list: %+v", got)
 	}
+	if selected := list(testInstalledServices+"?nodeId="+spare, viewer, 200); len(selected) != 1 || selected[0] != got[1] {
+		t.Fatalf("指定节点后应该只有该节点的软件，实际 %v", selected)
+	}
+	if selected := list(testInstalledServices+"?nodeId=missing", viewer, 200); selected == nil || len(selected) != 0 {
+		t.Fatalf("不存在的节点 %v", selected)
+	}
+	for _, q := range []string{"?nodeId=", "?nodeId=a&nodeId=b", "?nodeId=%00"} {
+		identityRequest(t, h, "GET", testInstalledServices+q, nil, viewer, 400, nil)
+	}
 	identityRequest(t, h, "GET", testInstalledServices, nil, nil, 401, nil)
 	identityRequest(t, h, "GET", servicePath, nil, viewer, 400, nil)
 	identityRequest(t, h, "GET", servicePath+"?application=search", nil, nil, 401, nil)
 	foreignPath := testNativeAPI + "/environments/" + foreign + "/host-services"
-	if got := list(foreignPath, admin, 200); len(got) != 0 {
+	if got := list(foreignPath+"?nodeId="+host, admin, 200); len(got) != 0 {
 		t.Fatalf("foreign installation leak: %+v", got)
 	}
 	identityRequest(t, h, "GET", foreignPath+"/"+host+"/operations?application=search", nil, admin, 404, nil)

@@ -1994,6 +1994,10 @@ export interface InstalledService {
   version: string;
 }
 
+export interface InstalledServiceList {
+  items: InstalledService[];
+}
+
 export interface InstalledServiceOperation {
   action: string;
   application: string;

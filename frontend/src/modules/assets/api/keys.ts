@@ -16,7 +16,7 @@ export const assetKeys = {
   nodes: (env: string) => [env, 'assets', 'nodes'] as const,
   enrollments: (env: string) => [env, 'assets', 'enrollments'] as const,
   agentBuilds: (env: string) => [env, 'assets', 'agent-builds'] as const,
-  hostServices: (env: string) => [env, 'assets', 'host-services'] as const,
+  hostServices: (env: string, nodeId?: string) => [env, 'assets', 'host-services', nodeId] as const,
   managedFiles: (env: string, node: string) =>
     [env, 'assets', 'nodes', node, 'managed-files'] as const,
   nodeRuntime: (env: string, node: string) => [env, 'assets', 'nodes', node, 'runtime'] as const,

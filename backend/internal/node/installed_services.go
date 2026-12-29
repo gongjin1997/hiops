@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"hiops/internal/openapi"
 	"net/http"
 	"time"
 
@@ -15,6 +14,7 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/node/enroll"
+	"hiops/internal/openapi"
 	"hiops/internal/release"
 	"hiops/internal/store"
 )
@@ -22,6 +22,10 @@ import (
 // The local policy allows 30 seconds each for systemd and the health probe.
 // Leave time for state reads, installation verification and the report.
 const installedServiceLeaseSeconds = 120
+
+type InstalledServiceList struct {
+	Items []InstalledService `json:"items" required:"true" label:"已安装的软件服务"`
+}
 
 type InstalledService struct {
 	NodeID        string `json:"nodeId"`
@@ -47,7 +51,7 @@ type InstalledServiceOperation struct {
 	Health      string     `json:"health"`
 	Reason      string     `json:"reason"`
 	CreatedAt   time.Time  `json:"createdAt"`
-	FinishedAt  *time.Time `json:"finishedAt"`
+	FinishedAt  *time.Time `json:"finishedAt,omitempty"`
 }
 
 // NodeInstalledServiceOperationRequest is the request payload for POST
@@ -79,72 +83,47 @@ const installedServiceSources = `
 `
 
 // 节点没按时领取或回报的操作，不等后台整理，读的时候就按过期、待核对显示。
-const serviceOperationFields = `id,node_id,application,installed_release_id,installed_task_id,action,
+const serviceOperationFields = `id,node_id AS "nodeId",application,installed_release_id AS "releaseId",installed_task_id AS "taskId",action,
  CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown'
       WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN 'expired'
-      ELSE status END,coalesce(observed_state,''),
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown' ELSE coalesce(observed_health,'') END,
- CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'action-unconfirmed' ELSE coalesce(result_reason,'') END,
- created_at,CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN lease_until
+      ELSE status END AS status,coalesce(observed_state,'') AS state,
+ CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'unknown' ELSE coalesce(observed_health,'') END AS health,
+ CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN 'action-unconfirmed' ELSE coalesce(result_reason,'') END AS reason,
+ created_at AS "createdAt",CASE WHEN status='leased' AND lease_until<statement_timestamp() THEN lease_until
      WHEN status='queued' AND created_at<statement_timestamp()-interval '5 minutes' THEN created_at+interval '5 minutes'
-     ELSE finished_at END`
-
-func (o *InstalledServiceOperation) fields() []any {
-	return []any{&o.ID, &o.NodeID, &o.Application, &o.ReleaseID, &o.TaskID, &o.Action, &o.Status, &o.State, &o.Health, &o.Reason, &o.CreatedAt, &o.FinishedAt}
-}
-
-// 环境里每个服务的最近一次操作
-func (s *Service) latestServiceOperations(ctx context.Context, project string) (map[string]*InstalledServiceOperation, error) {
-	rows, err := s.DB.QueryContext(ctx, `SELECT DISTINCT ON (node_id,application) `+serviceOperationFields+`
- FROM node_service_operations WHERE environment_id=$1 AND installed_task_id IS NOT NULL
- ORDER BY node_id,application,created_at DESC,id DESC`, project)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	latest := map[string]*InstalledServiceOperation{}
-	for rows.Next() {
-		var item InstalledServiceOperation
-		if err := rows.Scan(item.fields()...); err != nil {
-			return nil, err
-		}
-		latest[item.NodeID+" "+item.Application] = &item
-	}
-	return latest, rows.Err()
-}
+     ELSE finished_at END AS "finishedAt"`
 
 func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.IAM.Project(w, r, perm.LevelRead); !ok {
 		return
 	}
-	latest, err := s.latestServiceOperations(r.Context(), r.PathValue("environment"))
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
+	query := r.URL.Query()
+	node := query.Get("nodeId")
+	if query.Has("nodeId") && (len(query["nodeId"]) != 1 || !release.ValidReleaseText(node, 128)) {
+		httpx.Fail(w, http.StatusBadRequest, "请提供有效的节点编号")
 		return
 	}
-	rows, err := s.DB.QueryContext(r.Context(), `SELECT n.id,n.name,i.application,i.release_id,i.task_id,r.package_format,r.artifact_version`+
-		installedServiceSources+` AND n.environment_id=$1 ORDER BY n.name,n.id,i.application`, r.PathValue("environment"))
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []InstalledService{}
-	for rows.Next() {
-		var item InstalledService
-		if err := rows.Scan(&item.NodeID, &item.NodeName, &item.Application, &item.ReleaseID, &item.TaskID, &item.PackageFormat, &item.Version); err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
+	// 安装与回执必须来自同一快照。按节点、应用读取最后一次操作，包括安装切换时被拒绝的操作。
+	items, err := store.Rows(r.Context(), s.DB, func(row *sql.Rows, item *InstalledService) error {
+		var last []byte
+		if err := row.Scan(&item.NodeID, &item.NodeName, &item.Application, &item.ReleaseID, &item.TaskID, &item.PackageFormat, &item.Version, &last); err != nil {
+			return err
 		}
-		item.LastOperation = latest[item.NodeID+" "+item.Application]
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
+		if len(last) > 0 {
+			return json.Unmarshal(last, &item.LastOperation)
+		}
+		return nil
+	}, `SELECT n.id,n.name,i.application,i.release_id,i.task_id,r.package_format,r.artifact_version,
+ (SELECT row_to_json(op) FROM (SELECT `+serviceOperationFields+`
+ FROM node_service_operations o WHERE o.environment_id=$1 AND o.node_id=n.id AND o.application=i.application
+ AND o.installed_task_id IS NOT NULL ORDER BY o.created_at DESC,o.id DESC LIMIT 1) op)`+
+		installedServiceSources+` AND n.environment_id=$1 AND ($2='' OR n.id=$2) ORDER BY n.name,n.id,i.application`, r.PathValue("environment"), node)
+	if err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	httpx.WriteJSON(w, http.StatusOK, release.CatalogItems[InstalledService]{Items: items})
+	httpx.WriteJSON(w, http.StatusOK, InstalledServiceList{Items: items})
 }
 
 func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.Request) {
@@ -166,26 +145,13 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		httpx.Fail(w, http.StatusNotFound, "当前环境没有此登记节点")
 		return
 	}
-	rows, err := s.DB.QueryContext(ctx, `
- SELECT `+serviceOperationFields+`
+	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, o *InstalledServiceOperation) error {
+		return row.Scan(&o.ID, &o.NodeID, &o.Application, &o.ReleaseID, &o.TaskID, &o.Action, &o.Status, &o.State, &o.Health, &o.Reason, &o.CreatedAt, &o.FinishedAt)
+	}, `SELECT `+serviceOperationFields+`
  FROM node_service_operations
  WHERE environment_id=$1 AND node_id=$2 AND application=$3 AND installed_task_id IS NOT NULL
  ORDER BY created_at DESC,id DESC`, project, node, app)
 	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	defer rows.Close()
-	items := []InstalledServiceOperation{}
-	for rows.Next() {
-		var item InstalledServiceOperation
-		if err := rows.Scan(item.fields()...); err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
-		items = append(items, item)
-	}
-	if err := rows.Err(); err != nil {
 		httpx.RespondReleaseError(w, err)
 		return
 	}
@@ -514,10 +480,11 @@ func validateInstalledServiceResult(action string, report agentproto.LifecycleRe
 
 func init() {
 	openapi.RegisterFragment(openapi.Fragment{Name: "host_operations", Operations: map[string]openapi.OperationOverride{
-		"GET /environments/{environment}/host-services": {ResponseTypes: []any{struct {
-			Items []InstalledService `json:"items"`
-		}{}}},
-		"GET /environments/{environment}/host-services/{node}/operations": {ResponseTypes: []any{struct {
+		"GET /environments/{environment}/host-services": {
+			QueryParameters: []map[string]any{openapi.StringParameter("query", "nodeId", "只查指定节点的软件服务", false)},
+			ResponseTypes:   []any{InstalledServiceList{}},
+		},
+		"GET /environments/{environment}/host-services/{node}/operations": {QueryParameters: []map[string]any{openapi.StringParameter("query", "application", "应用标识", true)}, ResponseTypes: []any{struct {
 			Items []InstalledServiceOperation `json:"items"`
 		}{}}},
 		"POST /environments/{environment}/host-services/{node}/operations": {SuccessStatus: "202", QueryParameters: []map[string]any{openapi.RequestKey(true)}, ResponseTypes: []any{struct {
