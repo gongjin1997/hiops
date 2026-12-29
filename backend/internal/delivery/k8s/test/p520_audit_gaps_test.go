@@ -15,6 +15,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -447,7 +448,7 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	exec, _ := svc.Registry.Get("containerDeploy")
 
 	// 1. (4c) Post-freeze tamper caught at Dispatch: expectedRenderDigest does not match re-rendered manifest.
-	revTamper, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web-a", manifestV1, "rev-for-tamper", "tester")
+	revTamper, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web-a", manifestV1, "rev-for-tamper", httpx.Actor{ID: "tester"})
 	if err != nil {
 		t.Fatal(err)
 	}

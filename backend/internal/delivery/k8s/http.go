@@ -1,7 +1,6 @@
 package k8s
 
 import (
-	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -130,7 +129,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		OperationID: "adoptServiceK8sManifestRevision",
 		Summary:     "采用待确认或历史容器清单修订作为当前生效修订",
 		Response:    ManifestRevision{},
-	}, a.handleAdoptRevision)
+	}, a.revisionDecision(RevisionStatusActive))
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:  http.MethodPost,
@@ -141,7 +140,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		OperationID: "ignoreServiceK8sManifestProposal",
 		Summary:     "忽略版本引入生成的待确认容器清单提议（保留环境现行修订）",
 		Response:    ManifestRevision{},
-	}, a.handleIgnoreProposal)
+	}, a.revisionDecision(RevisionStatusIgnored))
 
 	httpx.RegisterAPI(m, a.Routes, httpx.RouteSpec{
 		Method:      http.MethodPost,
@@ -260,7 +259,7 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "content", "容器清单内容不能为空")
 		return
 	}
-	rev, err := CreateManualRevision(r.Context(), a.DB, envID, svc, req.Content, req.Summary, actor.ID)
+	rev, err := CreateManualRevision(r.Context(), a.DB, envID, svc, req.Content, req.Summary, actor)
 	if err != nil {
 		switch {
 		case errors.Is(err, errManifestService):
@@ -272,62 +271,29 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.save", rev.ID, map[string]any{
-		"serviceName": svc,
-		"revision":    rev.Revision,
-		"sha256":      rev.ContentSHA256,
-	})
 	writeRevision(w, http.StatusCreated, rev)
 }
 
-func (a API) handleAdoptRevision(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
-	if !ok {
-		return
-	}
-	envID := r.PathValue("environment")
-	svc := strings.TrimSpace(r.PathValue("service"))
-	revID := strings.TrimSpace(r.PathValue("id"))
-	rev, err := AdoptRevision(r.Context(), a.DB, envID, svc, revID, actor.ID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "容器清单修订不存在")
+func (a API) revisionDecision(status string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
+		if !ok {
 			return
 		}
-		httpx.FailField(w, "revisionId", "无法采用此清单修订，请检查清单格式和资源种类")
-		return
-	}
-	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.adopt", rev.ID, map[string]any{
-		"serviceName":   svc,
-		"revision":      rev.Revision,
-		"sourceVersion": rev.SourceVersion,
-	})
-	writeRevision(w, http.StatusOK, rev)
-}
-
-func (a API) handleIgnoreProposal(w http.ResponseWriter, r *http.Request) {
-	actor, ok := a.ProjectAuth(w, r, perm.LevelOperate)
-	if !ok {
-		return
-	}
-	envID := r.PathValue("environment")
-	svc := strings.TrimSpace(r.PathValue("service"))
-	revID := strings.TrimSpace(r.PathValue("id"))
-	rev, err := IgnoreProposal(r.Context(), a.DB, envID, svc, revID, actor.ID)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			httpx.Fail(w, http.StatusNotFound, "容器清单修订不存在")
-			return
+		rev, err := DecideRevision(r.Context(), a.DB, r.PathValue("environment"), strings.TrimSpace(r.PathValue("service")), strings.TrimSpace(r.PathValue("id")), status, actor)
+		switch {
+		case err == nil:
+			writeRevision(w, http.StatusOK, rev)
+		case errors.Is(err, errRevisionMissing):
+			httpx.Fail(w, http.StatusNotFound, errRevisionMissing.Error())
+		case errors.Is(err, errRevisionNotPending):
+			httpx.Fail(w, http.StatusConflict, errRevisionNotPending.Error())
+		case errors.Is(err, errManifestContent):
+			httpx.FailField(w, "revisionId", "无法采用此清单修订，请检查清单格式和资源种类")
+		default:
+			httpx.InternalError(w, err)
 		}
-		httpx.Fail(w, http.StatusConflict, httpx.PublicMessage(w, err, "无法忽略此容器清单提议，请刷新后重试"))
-		return
 	}
-	a.recordAudit(r.Context(), envID, actor, "k8s.manifest.ignore", rev.ID, map[string]any{
-		"serviceName":   svc,
-		"revision":      rev.Revision,
-		"sourceVersion": rev.SourceVersion,
-	})
-	writeRevision(w, http.StatusOK, rev)
 }
 
 func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
@@ -347,30 +313,10 @@ func (a API) handleDriftCheck(w http.ResponseWriter, r *http.Request) {
 		httpx.Fail(w, http.StatusUnprocessableEntity, httpx.PublicMessage(w, err, "容器漂移检查未完成，请核对目标服务与集群配置"))
 		return
 	}
-	a.recordAudit(r.Context(), envID, actor, "k8s.drift_check", envID, map[string]any{
+	_ = auditpkg.RecordEnv(r.Context(), a.DB, manifestAudit(envID, actor, "k8s.drift_check", envID, map[string]any{
 		"serviceName":    req.ServiceName,
 		"checkedObjects": report.CheckedObjects,
 		"driftedCount":   report.DriftedCount,
-	})
+	}))
 	httpx.WriteJSON(w, http.StatusOK, report)
-}
-
-func (a API) recordAudit(ctx context.Context, envID string, actor httpx.Actor, action, target string, detail map[string]any) {
-	if a.DB == nil {
-		return
-	}
-	actorName := strings.TrimSpace(actor.Name)
-	if actorName == "" {
-		actorName = actor.Username
-	}
-	_ = auditpkg.RecordEnv(ctx, a.DB, auditpkg.Event{
-		ProjectID:    envID,
-		ActorType:    "user",
-		ActorID:      actor.ID,
-		ActorName:    actorName,
-		Action:       action,
-		ResourceType: "k8s_manifest",
-		ResourceID:   target,
-		Detail:       detail,
-	})
 }

@@ -20,6 +20,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -755,7 +756,7 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if changed == old.Content {
 		t.Fatal("worker image not found")
 	}
-	if _, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "worker", changed, "新修订", p.CreatedBy); err != nil {
+	if _, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "worker", changed, "新修订", httpx.Actor{ID: p.CreatedBy}); err != nil {
 		t.Fatal(err)
 	}
 	reject(422, "precheck_stale")
