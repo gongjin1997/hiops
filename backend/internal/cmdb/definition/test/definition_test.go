@@ -2,6 +2,7 @@ package definition_test
 
 import (
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 
@@ -97,6 +98,9 @@ func TestDynamicGroupsPostgres(t *testing.T) {
 		`"name"`, `"conditions[0].field"`, `"conditions[1].op"`, `"conditions[1].value"`, "区域不存在", `"conditions[2].value"`, `"conditions[3].op"`, `"conditions[4].key"`, `"conditions[5].key"`, `"conditions[5].value"`)
 	assettest.Refuse(t, s.ClusterHarness, http.MethodPost, base, map[string]any{"name": "x"}, http.StatusUnprocessableEntity, `"conditions"`)
 
+	assettest.Refuse(t, s.ClusterHarness, http.MethodPost, base+"/preview", map[string]any{}, http.StatusUnprocessableEntity, `"conditions"`)
+	assettest.Refuse(t, s.ClusterHarness, http.MethodPost, base+"/preview", map[string]any{"conditions": nil}, http.StatusUnprocessableEntity, `"conditions"`)
+
 	var group definition.CMDBDynamicGroup
 	s.API(http.MethodPost, base, map[string]any{"name": "网关", "conditions": []map[string]string{when("hostName", "contains", "web")}}, http.StatusCreated, &group)
 	var matched definition.CMDBGroupMembers
@@ -126,6 +130,60 @@ func TestDynamicGroupsPostgres(t *testing.T) {
 	reader := assettest.Member(t, s.ClusterHarness, "group-reader", "read")
 	reader.API(http.MethodPost, base+"/preview", map[string]any{"conditions": []map[string]string{}}, http.StatusOK, nil)
 	reader.API(http.MethodPost, base, map[string]any{"name": "x", "conditions": []map[string]string{}}, http.StatusForbidden, nil)
+}
+
+// 分组计数、成员和规划展开应当使用同一组条件。无关标签不参与判断。
+func TestGroupProjectionsPostgres(t *testing.T) {
+	s := newSetup(t)
+	base := s.env + "/cmdb/dynamic-groups"
+	db := s.EnvDB()
+	if _, err := db.Exec(`INSERT INTO cmdb_topology_nodes(id,name,level,parent_id) VALUES
+ ('a','a','business',NULL),('b','b','cluster','a'),('c','c','module','b'),('d','d','module','c');
+ INSERT INTO cmdb_hosts(id,name,address,lifecycle,labels,topology_node_id) VALUES
+ ('1','api','192.0.2.11','active','{"机房":"Blue_%","空":""}','d'),
+ ('2','Web','192.0.2.12','maintenance','{"机房":"Blue11"}',NULL),
+ ('3','other','192.0.2.13','planned','{"无关":23}',NULL);
+ INSERT INTO cmdb_dynamic_groups(id,name,conditions) VALUES
+ ('literal','literal','[{"field":"label","key":"机房","op":"contains","value":"UE_%"}]'),
+ ('empty','empty','[{"field":"label","key":"空","op":"equals","value":""}]'),
+ ('absent','absent','[{"field":"label","key":"空","op":"notEquals","value":""}]'),
+ ('child','child','[{"field":"topologyNode","op":"equals","value":"a"}]'),
+ ('unbound','unbound','[{"field":"topologyNode","op":"notEquals","value":"b"}]'),
+ ('none','none','[{"field":"hostName","op":"equals","value":"missing"}]'),
+ ('all','all','[]');
+ INSERT INTO cmdb_dynamic_groups(id,name,conditions) SELECT 'more-'||i,'more-'||i,'[]' FROM generate_series(1,130) i`); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"literal": {"api"}, "empty": {"api"}, "absent": {"other", "Web"}, "child": {"api"}, "unbound": {"other", "Web"}, "none": {}, "all": {"api", "other", "Web"}}
+	var list definition.CMDBDynamicGroupList
+	s.API(http.MethodGet, base, nil, http.StatusOK, &list)
+	if len(list.Items) != len(want)+130 {
+		t.Fatalf("分组数 %d", len(list.Items))
+	}
+	var ids []string
+	for _, g := range list.Items {
+		if _, ok := want[g.ID]; !ok {
+			want[g.ID] = want["all"]
+		}
+		if g.HostCount != len(want[g.ID]) {
+			t.Fatalf("%s 数量 %d", g.ID, g.HostCount)
+		}
+		ids = append(ids, g.ID)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	got, err := definition.GroupHosts(t.Context(), tx, s.EnvID, append(ids, "missing"), true)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("规划展开 %v，错误 %v", got, err)
+	}
+	var members definition.CMDBGroupMembers
+	s.API(http.MethodGet, base+"/literal/members", nil, http.StatusOK, &members)
+	if len(members.Items) != 1 || members.Items[0].ID != "1" {
+		t.Fatal(members)
+	}
 }
 
 // 进程登记：主机带上现在的名称和有没有在跑，采不全或采集过期时不乱说。
