@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/audit"
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/site"
@@ -673,12 +674,7 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 	}
 	groups := GroupPlanItemsForExecution(execItems, proj.Scenario == ScenarioRollback)
 
-	stageRoot := "/var/lib/hiops/stage"
-	var envStageRoot string
-	if tx.QueryRowContext(ctx, `SELECT coalesce(nullif(stage_root,''),'') FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&envStageRoot) == nil && strings.TrimSpace(envStageRoot) != "" {
-		stageRoot = strings.TrimRight(strings.TrimSpace(envStageRoot), "/")
-	}
-
+	var stageRoot string
 	budget := rolloutBudget{}
 	steps := make([]execution.StepSpec, 0, len(groups)*2)
 	indexes := make(map[string]version.DeploymentIndex, len(pvCache))
@@ -742,6 +738,14 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 		// in ONE merged parallel sendArtifact step (BatchSize=0), then run the merged rolling script step.
 		stepDeps := deps
 		if stepType == "script" {
+			if stageRoot == "" {
+				if err := tx.QueryRowContext(ctx, `SELECT stage_root FROM env_environments WHERE id=$1`, proj.EnvID).Scan(&stageRoot); err != nil {
+					return execution.Run{}, 0, planWriteError()
+				}
+				if !agentproto.ValidStageRoot(stageRoot) {
+					return execution.Run{}, 0, &GateError{Status: http.StatusConflict, Message: "请先核对环境的制品暂存根目录"}
+				}
+			}
 			inputObj["hosts"] = groupHosts
 			bindScriptSources(inputObj, g.Items)
 			artifactDir := path.Join(stageRoot, proj.Product, pv.Version, g.ServiceName)
@@ -751,21 +755,17 @@ func (s *Service) dispatchKernelRunTx(ctx context.Context, tx *sql.Tx, proj Proj
 			for _, artRef := range svcSpec.ArtifactRefs {
 				artStepKey := "artsvc:" + g.StepKey + ":" + artRef
 				filename := idx.Filenames[artRef]
-				artFields := map[string]any{
-					"versionId":   pv.ID,
-					"artifactId":  artRef,
-					"filename":    filename,
-					"product":     proj.Product,
-					"version":     pv.Version,
-					"serviceName": g.ServiceName,
-					"stageRoot":   stageRoot,
-					"hosts":       groupHosts,
-					"timeout":     timeoutSec,
+				in := ArtifactInput{
+					VersionID: pv.ID, ArtifactID: artRef, Filename: filename, Product: proj.Product,
+					Version: pv.Version, ServiceName: g.ServiceName, StageRoot: stageRoot, Timeout: timeoutSec,
 				}
 				if first.Action == ActionRemove {
-					artFields["action"] = "uninstall"
+					in.Action = "uninstall"
 				}
-				artInput, _ := json.Marshal(artFields)
+				artInput, _ := json.Marshal(struct {
+					ArtifactInput
+					Hosts []string `json:"hosts"`
+				}{in, groupHosts})
 				artCancel := true
 				steps = append(steps, execution.StepSpec{
 					Key:          artStepKey,

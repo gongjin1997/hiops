@@ -11,6 +11,19 @@ import (
 	"hiops/internal/store"
 )
 
+// ArtifactInput 描述一次制品下发。目标列表只用于步骤展开，不在每台主机派发时重复解码。
+type ArtifactInput struct {
+	Action      string `json:"action,omitempty"`
+	VersionID   string `json:"versionId"`
+	ArtifactID  string `json:"artifactId"`
+	Filename    string `json:"filename"`
+	Product     string `json:"product"`
+	Version     string `json:"version"`
+	ServiceName string `json:"serviceName"`
+	StageRoot   string `json:"stageRoot"`
+	Timeout     int    `json:"timeout"`
+}
+
 // PendingTransfer identifies one decision. Resolve other files on the same
 // host only after refreshing the plan item and confirming the next file.
 type PendingTransfer struct {

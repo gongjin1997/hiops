@@ -163,6 +163,11 @@ func (r *ServiceCheckResult) ValidFor(w *ServiceCheckWork, success bool) bool {
 	}
 }
 
+// 暂存根目录只在保存环境时填默认值，派发和领取都使用计划中的目录。
+func ValidStageRoot(root string) bool {
+	return len(root) <= 256 && ValidOperationPath(root) && !strings.Contains(root, "..") && root == strings.TrimSpace(root)
+}
+
 type StageArtifactWork struct {
 	StageRoot  string `json:"stageRoot,omitempty"`
 	RelPath    string `json:"relPath"`

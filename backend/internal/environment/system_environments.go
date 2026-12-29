@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"hiops/internal/agentproto"
 	"net/http"
 	"strconv"
 	"strings"
@@ -83,7 +84,7 @@ const accessibleEnvironments = `SELECT ` + environmentColumns + `,CASE WHEN u.is
  WHERE p.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)
  ORDER BY (p.id=current_session.environment_id) DESC NULLS LAST, (p.id=$3) DESC, p.name,p.id`
 
-const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.level,''),p.environment_description,p.environment_revision,p.local_deployment_parameters,COALESCE(NULLIF(p.stage_root,''),'` + DefaultStageRoot + `')`
+const systemEnvironmentColumns = environmentColumns + `,COALESCE(m.level,''),p.environment_description,p.environment_revision,p.local_deployment_parameters,p.stage_root`
 
 const grantableLocalAccount = `(` + iam.ActiveLocalAccount + ` OR
  (u.account_status='pending' AND u.id<>'demo-user' AND u.password_hash IN ('pending-activation','pending-reset')))`
@@ -127,9 +128,6 @@ func scanEnvironment(row interface{ Scan(...any) error }) (EnvironmentView, erro
 func scanSystemEnvironment(row interface{ Scan(...any) error }) (SystemEnvironmentView, error) {
 	var v SystemEnvironmentView
 	err := row.Scan(&v.ID, &v.Name, &v.Class, &v.MaintenanceReadOnly, &v.Level, &v.Description, &v.Revision, &v.LocalDeploymentParameters, &v.StageRoot)
-	if strings.TrimSpace(v.StageRoot) == "" {
-		v.StageRoot = DefaultStageRoot
-	}
 	v.Builtin = v.ID == store.InstalledEnvironment
 	return v, err
 }
@@ -299,23 +297,15 @@ func (in EnvSystemUpdateRequest) apply(v *SystemEnvironmentView) error {
 		v.Description = strings.TrimSpace(*in.Description)
 	}
 	if in.StageRoot != nil {
-		sr := strings.TrimSpace(*in.StageRoot)
-		if sr == "" {
-			sr = DefaultStageRoot
-		} else {
-			if !strings.HasPrefix(sr, "/") || strings.Contains(sr, "..") || strings.ContainsAny(sr, "\\\x00") || len(sr) > 256 {
-				fe.Add("stageRoot", "制品暂存根目录必须为合法的绝对路径")
-			} else {
-				sr = strings.TrimRight(sr, "/")
-				if sr == "" {
-					fe.Add("stageRoot", "制品暂存根目录不能为系统根目录 /")
-				}
-			}
-		}
-		v.StageRoot = sr
+		v.StageRoot = strings.TrimSpace(*in.StageRoot)
 	}
-	if strings.TrimSpace(v.StageRoot) == "" {
+	if v.StageRoot == "" {
 		v.StageRoot = DefaultStageRoot
+	} else {
+		v.StageRoot = strings.TrimRight(v.StageRoot, "/")
+		if !agentproto.ValidStageRoot(v.StageRoot) {
+			fe.Add("stageRoot", "制品暂存根目录须为有效绝对路径，不能是系统根目录")
+		}
 	}
 	if !httpx.ValidLabel(v.Name) || strings.ContainsRune(v.Name, 0) {
 		fe.Add("name", "请填写有效的环境名称")

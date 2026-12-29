@@ -331,6 +331,15 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		t.Fatalf("incomplete version started %d executions: %v", count, err)
 	}
 	planExec(t, h.DB, refs, ver.ID, "art-rw-tar")
+	const changeRoot = `UPDATE env_environments SET stage_root=$2 WHERE id=$1`
+	var root string
+	if err := h.DB.QueryRowContext(ctx, `SELECT stage_root FROM env_environments WHERE id=$1`, h.EnvID).Scan(&root); err != nil {
+		t.Fatal(err)
+	}
+	planExec(t, h.DB, changeRoot, h.EnvID, "")
+	h.API(http.MethodPost, start, map[string]any{}, http.StatusConflict, nil)
+	planExec(t, h.DB, changeRoot, h.EnvID, root)
+
 	h.API(http.MethodPost, start, map[string]any{}, http.StatusAccepted, nil)
 	finalTamper := waitProjectSettled(t, h, projTamper.ID, 45*time.Second)
 	if finalTamper.Status != workflow.StatusFailed || len(finalTamper.PlanItems) != 1 || !strings.Contains(finalTamper.PlanItems[0].LastError, "摘要不符") {
