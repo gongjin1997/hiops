@@ -250,8 +250,10 @@ export function VersionDetailPage() {
               </div>
             }
             facts={[
-              { label: V.facts.product, value: pv.product },
-              { label: V.facts.digest, value: <CopyText value={pv.manifestSha256} /> },
+              {
+                label: V.facts.digest,
+                value: <CopyText value={pv.manifestSha256} head={8} tail={4} />,
+              },
               {
                 label: V.facts.upgradeFrom,
                 value: (pv.upgradeFrom ?? []).join(', ') || msg.common.empty,
@@ -260,13 +262,11 @@ export function VersionDetailPage() {
               { label: V.facts.createdAt, value: <Time value={pv.createdAt} /> },
             ]}
           />
-          <div className={s.sidePad}>
-            {pv.disabledAt ? (
+          {pv.disabledAt && (
+            <div className={s.sidePad}>
               <Notice type="warning">{V.disabledNotice(pv.disabledBy ?? '')}</Notice>
-            ) : (
-              <Notice type="info">{V.immutable}</Notice>
-            )}
-          </div>
+            </div>
+          )}
         </>
       }
     >

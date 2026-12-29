@@ -42,6 +42,7 @@ export function RuleEditor({
   return (
     <FormEditor
       title={record ? R.editTitle : R.add}
+      submitText={record ? msg.common.save : msg.common.create}
       form={form}
       initial={{
         name: record?.name ?? '',

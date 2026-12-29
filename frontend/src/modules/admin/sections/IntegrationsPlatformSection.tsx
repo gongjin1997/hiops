@@ -217,7 +217,7 @@ function UpstreamDrawer({
       dirty={draft.dirty}
       size={480}
       title={editing ? I.upstreams.editTitle(editing.alias) : I.upstreams.add}
-      submitText={C.save}
+      submitText={editing ? C.save : msg.common.add}
       submitting={submitting}
       onClose={onClose}
       onSubmit={() => form.submit()}

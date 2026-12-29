@@ -44,7 +44,7 @@ export function NodeEditor({
     <FormEditor
       as="modal"
       title={record ? B.editTitle(record.name) : parent ? B.addChildTitle(parent.name) : B.add}
-      submitText={record ? msg.common.save : B.add}
+      submitText={record ? msg.common.save : msg.common.create}
       form={form}
       initial={{
         name: record?.name ?? '',

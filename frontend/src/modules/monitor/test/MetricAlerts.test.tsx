@@ -102,7 +102,7 @@ it('活跃数点击后只含待处理和处理中，完整历史保留关闭及�
 
 it('从指标按检查原号进入本环境事件，近似编号、其他来源和写入按钮不可见', async () => {
   const { reads } = mount()
-  fireEvent.mouseDown(screen.getByLabelText('按小时统计'))
+  fireEvent.mouseDown(screen.getByLabelText('按小时'))
   fireEvent.click(await screen.findByText('服务检查'))
   const history = await screen.findByRole('link', { name: '告警历史' })
   expect(history.getAttribute('href')).toBe(base + 'alerts?checkId=c%2F1%2B2')

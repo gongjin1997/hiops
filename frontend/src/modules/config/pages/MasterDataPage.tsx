@@ -99,13 +99,14 @@ export function MasterDataPage() {
     {
       key: 'level',
       title: M.cols.level,
-      width: 120,
+      width: 104,
       render: (_, r) => <KindTag kind={KINDS[r.level]}>{M.levels[r.level]}</KindTag>,
     },
     {
       key: 'code',
       title: M.cols.code,
-      width: 160,
+      width: 136,
+      maxWidth: 220,
       ellipsis: true,
       render: (_, r) => (r.code ? <Mono>{r.code}</Mono> : msg.common.empty),
     },
@@ -126,7 +127,6 @@ export function MasterDataPage() {
     {
       key: 'description',
       title: M.cols.description,
-      width: 200,
       ellipsis: true,
       render: (_, r) => r.description || msg.common.empty,
     },
@@ -238,6 +238,7 @@ function Editor({
             ? M.childTitle(level, parent.name)
             : M.addTitle(level)
       }
+      submitText={item ? msg.common.save : msg.common.create}
       form={form}
       initial={{ name: item?.name, code: item?.code, description: item?.description }}
       save={(values) =>

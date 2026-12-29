@@ -9,10 +9,17 @@ const columns: Column<HostUse>[] = [
   {
     key: 'state',
     title: U.state,
-    width: 104,
+    width: 96,
     render: (_, r) => <Status domain="hostUse" value={r.returnedAt ? 'returned' : 'using'} />,
   },
-  { key: 'user', title: U.user, width: 140, ellipsis: true, render: (_, r) => r.userName },
+  {
+    key: 'user',
+    title: U.user,
+    width: 108,
+    maxWidth: 160,
+    ellipsis: true,
+    render: (_, r) => r.userName,
+  },
   { key: 'purpose', title: U.purpose, ellipsis: true, render: (_, r) => r.purpose },
   {
     key: 'started',
@@ -40,6 +47,7 @@ export function Usage({ env, host }: { env: string; host: Host }) {
   return (
     <DataTable<HostUse>
       variant="bare"
+      flexMinWidth={132}
       noFoot
       rowKey={(r) => r.id}
       columns={columns}

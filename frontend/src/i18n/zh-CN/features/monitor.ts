@@ -12,6 +12,8 @@ export const monitor = {
     search: '搜索告警对象或名称',
     kind: '来源类型',
     state: '状态',
+    /** 表格脚：还有几条没人接手 */
+    pending: (n: number) => `${n} 条待处理`,
     /** 服务端给服务检查告警加的名称前缀，页面上去掉 */
     checkPrefix: '服务检查连续失败：',
     kinds: {
@@ -44,6 +46,8 @@ export const monitor = {
     closeTitle: (name: string) => `关闭告警：${name}`,
     reasonLabel: '处置说明',
     reasonPlaceholder: '填写接手说明或关闭原因',
+    ackSubmit: '接手告警',
+    closeSubmit: '关闭告警',
     acked: '已接手告警',
     closed: '告警已关闭',
     drawerTitle: '告警事件详情',
@@ -70,12 +74,13 @@ export const monitor = {
     statQueue: '执行队列',
     statAttention: '待人工处理',
     statAlerts: '活跃告警',
-    queueSub: (running: number, pending: number, maxSec: number) =>
-      [running && `执行中 ${running}`, pending && `待推进 ${pending}，最长等 ${maxSec} 秒`]
-        .filter(Boolean)
-        .join(' · ') || '没有排队的执行',
+    errorSub: (period: string, errors: number) => `${period} ${errors} 次`,
+    queueWait: (maxSec: number) => `最长等了 ${maxSec} 秒`,
+    queueSub: (running: number, pending: number) =>
+      [running && `执行中 ${running}`, pending && `排队 ${pending}`].filter(Boolean).join('，') ||
+      '没有排队的执行',
     attentionSub: (u: number, m: number, f: number) =>
-      [u && `待核对 ${u}`, m && `人工 ${m}`, f && `预检 ${f}`].filter(Boolean).join(' · ') ||
+      [u && `核对 ${u}`, m && `人工 ${m}`, f && `预检 ${f}`].filter(Boolean).join('  ') ||
       '没有要处理的',
     unitCount: '项',
     unitNode: '台',
@@ -200,6 +205,8 @@ export const monitor = {
     ms: (v: number) => `${v} ms`,
   },
   checks: {
+    /** 按结果筛选 */
+    verdicts: { error: '不通过', success: '通过', neutral: '待运行' } as Record<string, string>,
     search: '搜索检查名称或目标',
     type: '检查类型',
     executor: '执行位置',

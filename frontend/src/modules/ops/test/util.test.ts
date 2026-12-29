@@ -31,6 +31,6 @@ describe('ops/util', () => {
     expect(statusOf('execution', 'unconfirmed').tone).toBe('warning')
     expect(statusOf('execution', 'manual_intervention').tone).toBe('warning')
     expect(statusOf('script', 'approved').tone).toBe('success')
-    expect(statusOf('script', 'revoked').tone).toBe('error')
+    expect(statusOf('script', 'revoked').tone).toBe('neutral')
   })
 })

@@ -123,9 +123,9 @@ export function IntegrationsSecuritySection() {
             <NumberInput min={180} max={36500} />
           </Form.Item>
           {canWriteSec && (
-            <FormActions>
+            <FormActions section>
               <Button type="submit" loading={saveSec.isPending}>
-                {C.save}
+                {I.security.outboundSave}
               </Button>
             </FormActions>
           )}
@@ -134,7 +134,7 @@ export function IntegrationsSecuritySection() {
 
       {canReadAuth && (
         <>
-          <div className="mx-0 my-2 h-px bg-border" />
+          <div className="h-px bg-border" />
           <div className="flex flex-col gap-4">
             <SectionTitle topic="auth">{I.security.authTitle}</SectionTitle>
             <SettingsForm
@@ -166,9 +166,9 @@ export function IntegrationsSecuritySection() {
                 <NumberInput min={1} max={168} />
               </Form.Item>
               {canWriteAuth && (
-                <FormActions>
+                <FormActions section>
                   <Button type="submit" loading={saveAuth.isPending}>
-                    {C.save}
+                    {I.security.authSave}
                   </Button>
                 </FormActions>
               )}
@@ -255,16 +255,16 @@ export function IntegrationsRuntimeSection() {
             />
           </Form.Item>
           {canWrite && (
-            <FormActions>
+            <FormActions section>
               <Button type="submit" loading={saveSite.isPending}>
-                {C.save}
+                {I.runtime.siteSave}
               </Button>
             </FormActions>
           )}
         </SettingsForm>
       </div>
 
-      <div className="mx-0 my-2 h-px bg-border" />
+      <div className="h-px bg-border" />
 
       <div className="flex flex-col gap-4">
         <SectionTitle topic="more">{I.runtime.runtimeTitle}</SectionTitle>
@@ -274,16 +274,16 @@ export function IntegrationsRuntimeSection() {
             <Input placeholder={I.runtime.externalUrlPlaceholder} />
           </Form.Item>
           {canWrite && (
-            <FormActions>
+            <FormActions section>
               <Button type="submit" loading={saveRt.isPending}>
-                {C.save}
+                {I.runtime.runtimeSave}
               </Button>
             </FormActions>
           )}
         </SettingsForm>
       </div>
 
-      <div className="mx-0 my-2 h-px bg-border" />
+      <div className="h-px bg-border" />
 
       <div className="flex flex-col gap-4">
         <SectionTitle topic="retention">{I.runtime.retentionTitle}</SectionTitle>
@@ -305,9 +305,9 @@ export function IntegrationsRuntimeSection() {
             <NumberInput min={1} max={36500} />
           </Form.Item>
           {canWrite && (
-            <FormActions>
+            <FormActions section>
               <Button type="submit" loading={saveRet.isPending}>
-                {C.save}
+                {I.runtime.retentionSave}
               </Button>
             </FormActions>
           )}
@@ -316,7 +316,7 @@ export function IntegrationsRuntimeSection() {
 
       {canReadTasks && (
         <>
-          <div className="mx-0 my-2 h-px bg-border" />
+          <div className="h-px bg-border" />
           <SchedulerStatus />
         </>
       )}

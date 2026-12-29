@@ -23,6 +23,7 @@ import {
   DataTable,
   FileField,
   FormModal,
+  Hint,
   Mono,
   NameLink,
   Person,
@@ -223,17 +224,19 @@ function ImportDialog({ env, close }: { env: string; close: () => void }) {
       submitting={upload.isPending}
       error={reason}
     >
-      <p>{C.importHint}</p>
-      <FileField
-        aria-label={C.importTitle}
-        disabled={upload.isPending}
-        accept=".json,application/json"
-        value={file}
-        onChange={(f) => {
-          upload.reset()
-          setFile(f)
-        }}
-      />
+      <div className="flex flex-col gap-3">
+        <FileField
+          aria-label={C.importTitle}
+          disabled={upload.isPending}
+          accept=".json,application/json"
+          value={file}
+          onChange={(f) => {
+            upload.reset()
+            setFile(f)
+          }}
+        />
+        <Hint>{C.importHint}</Hint>
+      </div>
     </FormModal>
   )
 }

@@ -174,6 +174,11 @@ export const release = {
     emptyRunsDesc: '启动一次运行后，这里列出每次运行；点开始时间看每一步的进度与事件日志。',
     detailPage: {
       stepsTitle: '步骤状态',
+      actionTitle: (label: string, name: string) => `${label}：${name}`,
+      /** 顶部那条：有几步在等人 */
+      waitingTitle: (n: number) => (n > 1 ? `${n} 个步骤等人确认` : '等人确认，确认后才继续'),
+      waitingFor: (key: string) => `等人确认：${key}`,
+      waitingNext: (steps: string) => `通过后执行 ${steps}`,
       eventsTitle: '运行事件日志',
       workflowScope: '编排',
       systemActor: '系统调度',

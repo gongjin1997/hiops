@@ -91,12 +91,13 @@ export function ServiceCatalogPage() {
     const by = new Map<string, ServiceSpec[]>()
     for (const sv of services) by.set(sv.tier, [...(by.get(sv.tier) ?? []), sv])
     return [...by.entries()].map(([tier, list]) => ({
-      label: tier,
+      label: labelOf(msg.delivery.run.tierShort, tier, 'delivery.tier'),
       items: list.map((sv) => ({
         key: sv.name,
         label: sv.name,
-        hint: sv.app,
-        title: msg.common.withNote(sv.name, sv.app),
+        // 应用标识和服务名经常一样，一样就不写第二遍
+        hint: sv.app === sv.name ? undefined : sv.app,
+        title: sv.app === sv.name ? sv.name : msg.common.withNote(sv.name, sv.app),
       })),
     }))
   }, [services])
@@ -139,7 +140,7 @@ export function ServiceCatalogPage() {
     {
       key: 'exp',
       title: C.checkCols.expect,
-      width: 96,
+      width: 72,
       render: (_, r) =>
         r.expectedCode ? (
           <Mono>{String(r.expectedCode)}</Mono>
@@ -150,7 +151,7 @@ export function ServiceCatalogPage() {
     {
       key: 'tm',
       title: C.timing,
-      width: 188,
+      width: 212,
       render: (_, r) =>
         C.timingValue(r.startupWaitSeconds ?? 0, r.intervalSeconds ?? 5, r.timeoutSeconds ?? 10),
     },
@@ -393,7 +394,7 @@ export function ServiceCatalogPage() {
         <Panel
           variant="plain"
           title={activeSpec.name}
-          subtitle={activeSpec.app}
+          subtitle={activeSpec.app === activeSpec.name ? undefined : activeSpec.app}
           tabs={{
             active: detailTab,
             onChange: setDetailTab,

@@ -351,6 +351,19 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
     >
       <FormLock locked={submitMutation.isPending}>
         <div className="flex flex-col gap-5">
+          <Field label={M.title} required help={templateId ? L.stackRule : undefined}>
+            <StackTemplateCard
+              env={env}
+              id={templateId}
+              version={version}
+              versions={list}
+              template={template}
+              loading={list.isLoading || detail.isLoading}
+              busy={submitMutation.isPending}
+              change={(choice) => void changeTemplate(choice)}
+            />
+          </Field>
+          {list.error && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
           <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <Field label={C.name} htmlFor="stack-name">
@@ -373,20 +386,6 @@ function StackForm({ env, permissions }: { env: string; permissions: string[] })
               </Field>
             </div>
           </div>
-
-          <Field label={M.title} required help={templateId ? L.stackRule : undefined}>
-            <StackTemplateCard
-              env={env}
-              id={templateId}
-              version={version}
-              versions={list}
-              template={template}
-              loading={list.isLoading || detail.isLoading}
-              busy={submitMutation.isPending}
-              change={(choice) => void changeTemplate(choice)}
-            />
-          </Field>
-          {list.error && <ErrorState error={list.error} onRetry={() => void list.refetch()} />}
           {!!ordinary?.parameters.length && (
             <SourceFields
               env={env}

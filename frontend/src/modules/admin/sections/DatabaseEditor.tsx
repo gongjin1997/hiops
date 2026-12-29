@@ -193,7 +193,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
       dirty={dirty}
       submitting={busy}
       onSubmit={() => form.submit()}
-      submitText={D.save}
+      submitText={base ? D.save : msg.common.register}
       readOnly={conflict}
       error={
         error && (

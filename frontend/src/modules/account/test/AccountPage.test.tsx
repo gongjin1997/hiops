@@ -327,7 +327,7 @@ describe('AccountPage 交互、异常重试与聚焦回归（P6-03）', () => {
     fireEvent.change(within(dialog).getByLabelText(msg.account.tokenName), {
       target: { value: 'bad name' },
     })
-    fireEvent.click(within(dialog).getByRole('button', { name: msg.account.newToken }))
+    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.create }))
 
     expect(await within(dialog).findByText('令牌名称无效')).toBeTruthy()
     expect(within(dialog).queryAllByRole('alert')).toHaveLength(0)
@@ -414,7 +414,7 @@ describe('个人访问令牌（P7-09）', () => {
     fireEvent.change(within(form).getByLabelText(msg.account.tokenName), {
       target: { value: item.name },
     })
-    fireEvent.click(within(form).getByRole('button', { name: msg.account.newToken }))
+    fireEvent.click(within(form).getByRole('button', { name: msg.common.create }))
     const modal = await screen.findByRole('dialog', { name: msg.account.tokenCreated })
     const field = within(modal).getByLabelText(msg.common.oneTimeSecret) as HTMLInputElement
     expect(field.disabled && field.value === msg.common.expired).toBe(true)
@@ -440,7 +440,7 @@ describe('个人访问令牌（P7-09）', () => {
     fireEvent.change(within(form).getByLabelText(msg.account.tokenName), {
       target: { value: item.name },
     })
-    fireEvent.click(within(form).getByRole('button', { name: msg.account.newToken }))
+    fireEvent.click(within(form).getByRole('button', { name: msg.common.create }))
     const modal = await screen.findByRole('dialog', { name: msg.account.tokenCreated })
     const field = within(modal).getByLabelText(msg.common.oneTimeSecret) as HTMLInputElement
     expect(field.readOnly && field.value === token).toBe(true)

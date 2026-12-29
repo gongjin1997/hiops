@@ -128,7 +128,7 @@ const accountCombo = () =>
   within(screen.getByRole('dialog')).getByRole('combobox', { name: S.execUser })
 const openAccounts = () => fireEvent.mouseDown(accountCombo())
 const saveDrawer = () =>
-  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: msg.common.save }))
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: /^(创建|保存)$/ }))
 const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
 
 beforeEach(() => {

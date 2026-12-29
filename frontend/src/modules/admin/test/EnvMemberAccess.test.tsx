@@ -149,7 +149,7 @@ it('环境管理只按登录名查找，三级说明可见，变更输入不得�
   await click(M.lookupBtn)
   await screen.findByText(M.lookupFound(peer.name, peer.username))
   fireEvent.change(input, { target: { value: 'another' } })
-  await click(C.save)
+  await click(msg.common.add)
   expect(calls.map((c) => c.method)).toEqual(['GET', 'GET'])
 })
 
@@ -255,7 +255,7 @@ it('错属的查找结果不能转为可保存账号', async () => {
   })
   await click(M.lookupBtn)
   await screen.findByText(msg.common.errors.internal)
-  await click(C.save)
+  await click(msg.common.add)
   expect(calls.every((c) => c.method === 'GET')).toBe(true)
 })
 
@@ -387,7 +387,7 @@ it('重开应用抽屉清除上次失败提示，保存只刷新本环境的候�
     expect(box.queryByText('标识已存在')).toBeNull()
     fireEvent.change(slug, { target: { value: 'another' } })
     fireEvent.change(box.getByLabelText(E.apps.nameLabel), { target: { value: '新名称' } })
-    fireEvent.click(box.getByRole('button', { name: C.save }))
+    fireEvent.click(box.getByRole('button', { name: C.create }))
   }
   await fill()
   await screen.findByText('标识已存在')

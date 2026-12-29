@@ -337,7 +337,7 @@ function AddMemberDrawer({
       dirty={!!selectedUserId || !!lookupInput || level !== 'operate'}
       size={480}
       title={M.addTitle}
-      submitText={C.save}
+      submitText={msg.common.add}
       submitting={save.busy}
       onClose={onClose}
       onSubmit={() => {

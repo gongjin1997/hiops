@@ -307,15 +307,6 @@ function CommandsForm({
         </>
       }
     >
-      <Field label={M.name}>
-        <Input
-          aria-label={M.name}
-          value={name}
-          disabled={job.busy}
-          onChange={(e) => setName(e.target.value)}
-        />
-      </Field>
-
       <Field
         label={M.script}
         required
@@ -410,6 +401,15 @@ function CommandsForm({
           </Field>
         </div>
       </div>
+
+      <Field label={M.name}>
+        <Input
+          aria-label={M.name}
+          value={name}
+          disabled={job.busy}
+          onChange={(e) => setName(e.target.value)}
+        />
+      </Field>
     </FormPage>
   )
 }

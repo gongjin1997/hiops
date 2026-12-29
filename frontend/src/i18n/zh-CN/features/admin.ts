@@ -2,7 +2,7 @@
 export const admin = {
   common: {
     save: '保存',
-    create: '新建',
+    create: '创建',
     edit: '编辑',
     delete: '删除',
     remove: '移除',
@@ -75,7 +75,9 @@ export const admin = {
     },
     load: {
       idle: '空闲',
-      queue: (pending: number, running: number) => `待推进 ${pending} · 执行中 ${running}`,
+      attention: (n: number) => `要处理 ${n}`,
+      queue: (pending: number, running: number) =>
+        [running && `执行中 ${running}`, pending && `排队 ${pending}`].filter(Boolean).join('，'),
       unconfirmed: (n: number) => `待核对 ${n}`,
       manual: (n: number) => `需人工处理 ${n}`,
       precheck: (n: number) => `预检未通过 ${n}`,
@@ -419,6 +421,7 @@ export const admin = {
       createdAt: '创建时间',
       expiresAt: '有效期至',
       lastUsed: '最近使用',
+      lastIp: '最近来源',
       status: '状态',
       actions: '操作',
     },
@@ -519,6 +522,7 @@ export const admin = {
     security: {
       keyMissing: '服务启动时没有配置凭据加密密钥，密码和令牌都存不了。请按运维手册配置后重启。',
       outboundTitle: '出站安全与日志脱敏',
+      outboundSave: '保存出站与脱敏',
       outboundStrict: '启用严格出站模式',
       outboundStrictHelp: '开启后，除已登记集成和下方白名单外的内网与外网目标一律拦截。',
       allowlist: '出站地址白名单（每行一条主机名、IP 或网段）',
@@ -526,6 +530,7 @@ export const admin = {
       sensitiveWords: '日志敏感脱敏词（每行一个）',
       auditDays: '审计日志保留天数（合规下限 180 天）',
       authTitle: '登录与会话安全策略',
+      authSave: '保存登录策略',
       enforceMfa: '强制平台管理员开启双因素认证',
       pwdExpiry: '密码有效期（天）',
       pwdNotice: '到期前提醒（天）',
@@ -535,14 +540,17 @@ export const admin = {
     },
     runtime: {
       siteTitle: '现场信息',
+      siteSave: '保存现场信息',
       siteName: '现场名称',
       siteNamePlaceholder: '如 华东生产现场',
       siteTimezone: '现场时区',
       siteTimezoneHelp: '定时任务默认按现场时区计算执行时间',
       runtimeTitle: '平台运行设置',
+      runtimeSave: '保存访问地址',
       externalUrl: '平台对外访问地址',
       externalUrlPlaceholder: '如 https://ops.example.com',
       retentionTitle: '业务数据保留策略',
+      retentionSave: '保存保留天数',
       auditDays: '审计日志保留天数（不少于 180 天）',
       execDays: '执行日志保留天数',
       gatewayDays: '接口调用记录保留天数',

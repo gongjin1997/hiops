@@ -93,6 +93,7 @@ export function TokensPage() {
       key: 'prefix',
       title: TK.cols.prefix,
       width: 152,
+      showFrom: 1120,
       render: (_, r) => <Mono>{r.tokenPrefix}</Mono>,
     },
     {
@@ -106,27 +107,26 @@ export function TokensPage() {
       key: 'expires',
       title: TK.cols.expiresAt,
       width: TIME_WIDTH,
-      showFrom: 1090,
+      showFrom: 940,
       render: (_, r) => <Time value={r.expiresAt} />,
     },
     {
       key: 'lastUsed',
       title: TK.cols.lastUsed,
-      width: 184,
+      width: TIME_WIDTH,
       render: (_, r) =>
         r.lastUsedAt ? (
-          <span title={r.lastUsedIp}>
-            <Time value={r.lastUsedAt} />
-            {r.lastUsedIp && (
-              <>
-                {' '}
-                <Hint>{r.lastUsedIp}</Hint>
-              </>
-            )}
-          </span>
+          <Time value={r.lastUsedAt} />
         ) : (
           <span className="text-13 text-muted-foreground">{TK.neverUsed}</span>
         ),
+    },
+    {
+      key: 'lastIp',
+      title: TK.cols.lastIp,
+      width: 140,
+      showFrom: 1100,
+      render: (_, r) => (r.lastUsedIp ? <Mono>{r.lastUsedIp}</Mono> : msg.common.empty),
     },
     {
       key: 'status',
@@ -141,7 +141,9 @@ export function TokensPage() {
       title: TK.cols.actions,
       width: 88,
       render: (_, r) =>
-        canRevoke && !r.revokedAt ? (
+        // 过期的已经用不了，不再给“吊销”
+        canRevoke &&
+        ['active', 'expiring'].includes(computeTokenHealth(r.expiresAt, r.revokedAt)) ? (
           <RowActions
             actions={[
               {

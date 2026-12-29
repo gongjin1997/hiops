@@ -114,12 +114,19 @@ function unfinished(item: PlanItem): boolean {
   )
 }
 
-export function startConfirmMessage(project: DeliveryProject): string {
+/** 还没做完的计划项有几个；计划项没有全读到时不知道，返回 undefined。 */
+function remaining(project: DeliveryProject): number | undefined {
   const scoped = scopedItems(project)
   const complete =
     scoped.length === project.planItems?.length &&
     (!project.summary || scoped.length === project.summary.totalItems)
-  return msg.delivery.detail.startBody(complete ? scoped.filter(unfinished).length : undefined)
+  return complete ? scoped.filter(unfinished).length : undefined
+}
+
+export const nothingToRun = (project: DeliveryProject) => remaining(project) === 0
+
+export function startConfirmMessage(project: DeliveryProject): string {
+  return msg.delivery.detail.startBody(remaining(project))
 }
 
 export function awaitingManualRemoval(project: DeliveryProject): boolean {

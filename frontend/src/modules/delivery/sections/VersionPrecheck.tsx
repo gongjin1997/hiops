@@ -43,6 +43,9 @@ function countHexStates(groups: HexGroup[]): Record<string, number> {
   return counts
 }
 
+const resultOrder = (item: PrecheckItem) =>
+  item.status === 'failed' ? 0 : item.status === 'warning' ? 1 : 2
+
 interface VersionPrecheckProps {
   env: string
   projectId: string
@@ -118,7 +121,16 @@ export function VersionPrecheck({
     if (!canExec || busy || client.isMutating({ mutationKey: key })) return
     operation.mutate(op)
   }
-  const items = useMemo(() => run?.items ?? [], [run])
+  // 不通过、警告在前，通过的在后；同一种结果保持检查的先后
+  const items = useMemo(
+    () => [...(run?.items ?? [])].sort((a, b) => resultOrder(a) - resultOrder(b)),
+    [run],
+  )
+  const issues = useMemo(() => items.filter((it) => resultOrder(it) < 2), [items])
+  const [everything, setEverything] = useState(false)
+  // 有要处理的时候先只列要处理的，几十条“通过”不盖住两条“不通过”
+  const partial = issues.length > 0 && issues.length < items.length
+  const shown = partial && !everything ? issues : items
   const maintenance = useMemo(
     () => [
       ...new Set(
@@ -237,6 +249,19 @@ export function VersionPrecheck({
               run.waivedCount,
             )}
           </span>
+          {partial && view === 'table' && (
+            <span className="ml-auto">
+              <Segmented
+                size="sm"
+                value={everything ? 'all' : 'issues'}
+                onChange={(v) => setEverything(v === 'all')}
+                options={[
+                  { value: 'issues', label: D.precheck.onlyIssues(issues.length) },
+                  { value: 'all', label: D.precheck.allChecks(items.length) },
+                ]}
+              />
+            </span>
+          )}
         </div>
       )}
       {!precheck.error && <MaintenanceNotice names={maintenance} />}
@@ -343,7 +368,7 @@ export function VersionPrecheck({
                 ),
             },
           ]}
-          data={items}
+          data={shown}
           rowKey={(r) => r.id}
           query={precheck}
           ariaLabel={label}

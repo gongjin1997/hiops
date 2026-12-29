@@ -12,7 +12,7 @@ import { useRequiredEnvId } from '@/lib/env'
 import { formatActorName, middleEllipsis } from '@/lib/format'
 import { isRunning } from '@/lib/executions/state'
 import { retryLabel, useStackActions } from './useStackActions'
-import { labelOf } from '@/lib/status'
+import { labelOf, statusOf } from '@/lib/status'
 import G from '../groupText.json'
 import { StackOperations } from '../stackOps/StackOperations'
 import { Bindings } from '../versions/Bindings'
@@ -29,10 +29,11 @@ import {
   DescriptionList,
   EmptyState,
   ErrorState,
+  FailureNotice,
+  Hint,
   LOADED,
   Loading,
   Mono,
-  Notice,
   ObjectSummary,
   Panel,
   PaneSection,
@@ -50,6 +51,25 @@ import {
 
 const S = msg.apps.stacks
 const D = S.detailPage
+type Stack = NonNullable<ReturnType<typeof useStack>['data']>
+type Step = NonNullable<NonNullable<Stack['run']>['steps']>[number]
+
+/** 打开详情时先看哪一步 */
+function stepInFocus(steps: Step[]) {
+  for (const tone of ['error', 'warning', 'processing'] as const) {
+    const found = steps.find((st) => statusOf('execution', st.status).tone === tone)
+    if (found) return found
+  }
+  return steps[0]
+}
+
+/** 失败的目标：写清哪一步、哪台机器、什么原因 */
+const failedTargets = (steps: Step[]) =>
+  steps.flatMap((st) =>
+    (st.targets ?? [])
+      .filter((t) => statusOf('execution', t.status).tone === 'error')
+      .map((t) => ({ id: t.id, name: `${st.name} · ${t.targetKey}`, reason: t.errorMessage })),
+  )
 
 export function StackDetailPage() {
   const env = useRequiredEnvId()
@@ -78,7 +98,9 @@ export function StackDetailPage() {
     () => (stack?.runGroupId ? executionGraph(steps, stack.members) : []),
     [stack?.runGroupId, stack?.members, steps],
   )
-  const activeStep = steps.find((st) => st.id === selectedStepId) ?? steps[0]
+  // 没选过步骤时先打开要处理的：失败的，其次待核对的，再次正在执行的
+  const activeStep = steps.find((st) => st.id === selectedStepId) ?? stepInFocus(steps)
+  const failures = useMemo(() => failedTargets(steps), [steps])
   const logLines = useMemo(() => eventsToLogLines(logsQuery.data?.events ?? []), [logsQuery.data])
   const settle = canExec && request?.stack === stack ? request?.action : undefined
   const paramEntries = useMemo(
@@ -259,12 +281,7 @@ export function StackDetailPage() {
     >
       <Panel
         variant="plain"
-        title={activeStep?.name ?? stack.name}
-        subtitle={
-          activeStep?.executorType
-            ? labelOf(G.types, activeStep.executorType, 'apps.stepType')
-            : undefined
-        }
+        title={D.runTitle}
         extra={
           <div className="flex flex-wrap items-center gap-2">
             {canExec && stack.canReconcile && (
@@ -328,7 +345,15 @@ export function StackDetailPage() {
                 <Bindings env={env} stack={stack} />
               </>
             )}
-            {stack.run?.errorMessage && <Notice type="error">{stack.run.errorMessage}</Notice>}
+            <FailureNotice
+              message={stack.run?.errorMessage}
+              items={failures}
+              onSelect={(id) =>
+                setSelectedStepId(
+                  steps.find((st) => st.targets?.some((t) => t.id === id))?.id ?? '',
+                )
+              }
+            />
             {!!runDiagram.length && (
               <GroupDiagram
                 columns={runDiagram}
@@ -339,7 +364,16 @@ export function StackDetailPage() {
             )}
             {activeStep && (
               <>
-                <SectionTitle>{D.targetsTitle}</SectionTitle>
+                {/* 选中的是哪一步写在它自己的内容上面，标签页属于整个堆栈 */}
+                <SectionTitle
+                  extra={
+                    activeStep.executorType && (
+                      <Hint>{labelOf(G.types, activeStep.executorType, 'apps.stepType')}</Hint>
+                    )
+                  }
+                >
+                  {activeStep.name}
+                </SectionTitle>
                 <DataTable<Target>
                   variant="inset"
                   columns={targetCols}

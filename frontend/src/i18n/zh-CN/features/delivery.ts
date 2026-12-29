@@ -54,8 +54,7 @@ export const delivery = {
     empty: '还没有已验收的交付',
   },
   create: {
-    notice:
-      '目标版本从产品版本库里选：只列已引入并校验通过的版本。版本库里没有时，先到“交付管理 › 产品版本”引入。',
+    versionHelp: '只列已引入并校验通过的版本。没有要的版本时，先',
     name: '工程名称',
     nameRequired: '请输入工程名称',
     nameTooLong: '工程名称不能超过 256 个字',
@@ -185,9 +184,11 @@ export const delivery = {
       `留空自动估算。按当前计划预计为 ${suggested} 秒（约 ${pretty}）。指定上限时请填写 60 至 86400 秒。`,
     autoTimeout: '自动估算',
     batchTimeoutHelp: '留空时按本次分批重新估算。指定上限时请填写 60 至 86400 秒。',
-    batchSizeLabel: '每批主机数（留空按服务策略）',
-    maxConcurrencyLabel: '单步最大并发（留空按服务策略）',
-    failureToleranceLabel: '失败容错百分比（留空按服务策略）',
+    strategy: '调整执行策略（不填就按服务自己的策略）',
+    byService: '按服务策略',
+    batchSizeLabel: '每批主机数',
+    maxConcurrencyLabel: '单步最大并发',
+    failureToleranceLabel: '失败容错百分比',
     retryTitle: '重试失败项？',
     retryBody: (n: number, detail: string) => `将重新执行 ${n} 个计划项（${detail}）。`,
     retryParts: {
@@ -229,7 +230,7 @@ export const delivery = {
       string,
       string
     >,
-    consequence: (n: number) => `将为 ${n} 个服务加载制品和参数`,
+    consequence: (n: number) => `将为 ${n} 个服务加载制品和参数。`,
     saved: '服务选择已保存',
     save: '保存选择',
     noServices: '目标版本里没有服务',
@@ -294,6 +295,9 @@ export const delivery = {
     versionResults: (version: string, index: number, total: number) =>
       `检查结果 · 目标版本 ${version || '—'}${total > 1 ? `（${index}/${total}）` : ''}`,
     lastRun: '上次检查',
+    /** 检查明细的两种看法：先看要处理的 */
+    onlyIssues: (n: number) => `需要处理 ${n}`,
+    allChecks: (n: number) => `全部 ${n}`,
     historyOnly: '上次结果未满足当前执行条件',
     noItems: '本次检查没有明细',
     noTargets: '当前计划没有待检查的回滚目标。',
@@ -372,6 +376,8 @@ export const delivery = {
     facts: { mode: '执行方式', digest: '计划摘要', items: '计划项', attempts: '执行次数' },
     tier: (t: string) => `${t} 服务部署`,
     allTiers: '全部',
+    /** 分层开关上的写法：代号后面写清是哪一层 */
+    tierShort: { M1: 'M1 基础', M2: 'M2 核心', M3: 'M3 外围' } as Record<string, string>,
     cols: {
       service: '服务名称',
       serviceTarget: '服务与目标',
@@ -477,7 +483,6 @@ export const delivery = {
       diff: '版本差异',
     },
     facts: {
-      product: '产品',
       digest: '清单摘要',
       creator: '引入人',
       createdAt: '引入时间',
@@ -573,12 +578,12 @@ export const delivery = {
     publicKeyHelp: 'Ed25519 公钥的 Base64；填写后校验版本签名',
     requireSignature: '必须带有效签名',
     startImport: '开始引入',
-    immutable: '版本引入后不可变，没有编辑。',
     disabledTag: '已停用',
     disabledNotice: (by: string) =>
       `这个版本${by ? `已由 ${by} ` : '已'}停用，新建交付工程时不能再选它，已有工程不受影响。`,
     disable: '停用',
     enable: '恢复使用',
+    disableTitle: (name: string) => `停用版本 ${name}？`,
     disableConfirm: '停用后，新建交付工程时不能再选这个版本，已有工程照常执行。',
     disabledDone: '版本已停用',
     enabledDone: '版本已恢复使用',
@@ -626,8 +631,12 @@ export const delivery = {
     generated: '来自部署规划',
     versionDefault: '版本默认',
     suggested: '预填，未保存',
-    twoStoresNote:
-      '上面是交付工程用的版本参数，下面是部署模板和堆栈用的自定义参数。未填写的普通版本参数可用同名普通参数预填，保存后生效。',
+    noMatch: '没有符合条件的参数',
+    versionParams: '版本参数',
+    versionParamsNote:
+      '所选产品版本要的参数，交付工程用。没填的普通参数可以用下面的同名参数预填，保存后生效。',
+    customParams: '自定义参数',
+    customParamsNote: '本环境自己加的参数，部署模板和堆栈用。',
     partial: '这里只显示部分自定义参数，搜索和筛选仅覆盖已加载的记录。',
     sensitive: '已设置',
     notSet: '未设置',
@@ -805,7 +814,7 @@ export const delivery = {
       external: '外部',
     } as Record<string, string>,
     timing: '启动时控',
-    timingValue: (d: number, i: number, t: number) => `延迟 ${d} 秒、间隔 ${i} 秒、超时 ${t} 秒`,
+    timingValue: (d: number, i: number, t: number) => `等 ${d} 秒，隔 ${i} 秒，超时 ${t} 秒`,
     facts: {
       app: '应用标识',
       tier: '层级',

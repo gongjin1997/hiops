@@ -1,11 +1,13 @@
 /* 监控告警分组样式：仅用令牌（DESIGN.md「颜色」）。 */
 
-/* 两列的图同高（192），下面两张卡片的上沿才对得齐 */
-.bars {
+/* 两列的图同高，下面两张卡片的上沿才对得齐。1280 × 720 下收到 158，时间轴不被切掉，下面的表也还在一屏里 */
+.bars,
+.chartBody {
   position: relative;
-  height: 12rem;
+  height: clamp(9.875rem, calc(100vh - 35.125rem), 13rem);
 }
 .chartBody > div {
+  height: 100%;
   min-height: 0;
 }
 .tableBody {

@@ -19,6 +19,7 @@ export function ProcessEditor({
   return (
     <FormEditor
       title={record ? P.editTitle : P.add}
+      submitText={record ? msg.common.save : msg.common.create}
       form={form}
       initial={{
         name: record?.name ?? '',

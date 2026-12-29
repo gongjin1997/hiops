@@ -71,6 +71,7 @@ export const apps = {
     execStackName: '堆栈名称',
     execServiceName: '服务名称',
     execParams: '运行参数',
+    execPreview: '执行顺序',
     execParamsHint: '合并各成员模板版本声明的参数，同名参数只填一次；不填的用模板默认值。',
     execParamsEmpty: '成员模板没有声明参数，可直接启动。',
     execParamFrom: (members: string[]) => `来自 ${members.join('、')}`,
@@ -396,8 +397,8 @@ export const apps = {
     },
     detailPage: {
       tabs: { execution: '执行与日志', ops: '堆栈运维', params: '执行参数' },
+      runTitle: '执行情况',
       stepsTitle: '步骤列表',
-      targetsTitle: '执行目标',
       logsTitle: '执行事件与日志',
       facts: {
         service: '关联服务',

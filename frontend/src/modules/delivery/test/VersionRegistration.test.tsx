@@ -5,6 +5,7 @@ import { createMemoryRouter, RouterProvider } from '@/lib/router'
 
 import { TestShell } from '@/testing/shell'
 import { msg } from '@/i18n'
+import * as sizing from '@/lib/compat/useElementWidth'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import { deliveryKeys, type ParamDefinition } from '../api'
@@ -493,6 +494,7 @@ it('登记状态包含重复的脚本名称时不选取最后一条', async () =
 })
 
 it('1280 宽版本详情的默认脚本列放在可用宽度内', async () => {
+  const width = vi.spyOn(sizing, 'useElementWidth').mockReturnValue(690)
   mount({
     detail: true,
     scripts: () => Response.json({ ...pending, allApproved: true, items: [bound] }),
@@ -500,6 +502,7 @@ it('1280 宽版本详情的默认脚本列放在可用宽度内', async () => {
   const table = (await screen.findByText('qa-actual')).closest('table')!
   expect(within(table).getByText(R.account)).toBeTruthy()
   expect(parseInt(table.style.minWidth, 10)).toBeLessThanOrEqual(690)
+  width.mockRestore()
 })
 
 it.each([true, false])('脚本为空时明确提示且不显示账号说明，允许同步 %s', async (writable) => {

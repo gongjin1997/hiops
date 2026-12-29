@@ -388,7 +388,7 @@ describe('工程参数的部署规划与服务候选', () => {
     // 422 校验失败时走 useAction onError 标错并保留候选值，不抛出未捕获 Promise 拒绝
     fireEvent.change(fieldEl('key')!, { target: { value: 'bad key!' } })
     fireEvent.change(fieldEl('value')!, { target: { value: '8080' } })
-    fireEvent.click(within(svcDialog).getByRole('button', { name: msg.common.save }))
+    fireEvent.click(within(svcDialog).getByRole('button', { name: msg.common.create }))
     await waitFor(() => {
       const explain = svcDialog.querySelector('[data-field-error]')
       expect(explain?.textContent).toContain('参数名格式不正确')
@@ -396,7 +396,7 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(mappingInput.value).toBe('auth-svc')
 
     fireEvent.change(fieldEl('key')!, { target: { value: 'APP_PORT' } })
-    fireEvent.click(within(svcDialog).getByRole('button', { name: msg.common.save }))
+    fireEvent.click(within(svcDialog).getByRole('button', { name: msg.common.create }))
 
     await waitFor(() => expect(writes).toHaveLength(2))
     expect(writes[1]!.path).toBe('/api/v1/environments/lab/delivery/params/services')
@@ -422,7 +422,7 @@ describe('工程参数的部署规划与服务候选', () => {
     fireEvent.change(fieldEl('mapping')!, { target: { value: 'edge-gateway' } })
     fireEvent.change(fieldEl('key')!, { target: { value: 'WORKERS' } })
     fireEvent.change(fieldEl('value')!, { target: { value: '4' } })
-    fireEvent.click(within(customDialog).getByRole('button', { name: msg.common.save }))
+    fireEvent.click(within(customDialog).getByRole('button', { name: msg.common.create }))
     await waitFor(() => expect(noVer.writes).toHaveLength(1))
     expect(noVer.writes[0]!.body).toMatchObject({
       mapping: 'edge-gateway',
@@ -483,9 +483,7 @@ describe('工程参数的部署规划与服务候选', () => {
       expect(document.activeElement).toBe(searchBox)
       fireEvent.change(searchBox, { target: { value: 'no-match-keyword' } })
       fireEvent.keyDown(searchBox, { key: 'Enter' })
-      await waitFor(() =>
-        expect(document.querySelectorAll('[data-table-frame=bare]')).toHaveLength(1),
-      )
+      expect(await screen.findByText(P.noMatch)).toBeTruthy()
       expect(document.activeElement).toBe(searchBox)
     }
   })
@@ -653,7 +651,7 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(input().type).toBe('text')
     toggle()
     expect(input().type).toBe('password')
-    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
+    fireEvent.click(within(dialog).getByRole('button', { name: msg.common.create }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]!.body).toMatchObject({ key: 'LOCAL_KEY', value: 'sample', sensitive: true })
   })
@@ -679,7 +677,7 @@ describe('工程参数的部署规划与服务候选', () => {
         ],
       })
     })
-    expect(await screen.findByText(P.twoStoresNote)).toBeTruthy()
+    expect(await screen.findByText(P.customParamsNote)).toBeTruthy()
     const tag = await screen.findByText(P.suggested)
     const row = tag.closest('tr') as HTMLElement
     expect(within(row).getByText('blue')).toBeTruthy()

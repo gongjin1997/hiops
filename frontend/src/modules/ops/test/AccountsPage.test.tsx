@@ -97,7 +97,7 @@ function mount(create: () => Response | Promise<Response>, permissions = grants,
 const dialog = () => within(screen.getByRole('dialog'))
 const field = (name: string) => fieldEl(name) as HTMLInputElement
 const fill = (name: string, value: string) => fireEvent.change(field(name), { target: { value } })
-const save = () => fireEvent.click(dialog().getByRole('button', { name: '保存' }))
+const save = () => fireEvent.click(dialog().getByRole('button', { name: '创建' }))
 async function open() {
   fireEvent.click(await screen.findByRole('button', { name: '新建执行账号' }))
   await screen.findByRole('dialog')

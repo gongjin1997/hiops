@@ -132,7 +132,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
     expect([...requests[0]!.searchParams.keys()]).toEqual(['limit'])
   })
 
-  it('发布记录默认显示制品、隐藏类型/配置版本/节点数，应用收进更多筛选', async () => {
+  it('发布记录默认显示制品、类型和节点数，制品里已有应用标识时不另列应用，应用收进更多筛选', async () => {
     const { container } = mountRoute(
       '/console/env/lab/release/releases',
       <ReleasesPage />,
@@ -146,8 +146,9 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
     expect(relHeaders).toContain(msg.release.releases.cols.artifact)
     expect(relHeaders).toContain(msg.release.releases.cols.status)
     expect(relHeaders).toContain(msg.release.releases.cols.createdAt)
-    expect(relHeaders).not.toContain(msg.release.releases.cols.nodes)
-    expect(relHeaders).not.toContain(msg.release.releases.cols.op)
+    expect(relHeaders).toContain(msg.release.releases.cols.nodes)
+    expect(relHeaders).toContain(msg.release.releases.cols.op)
+    expect(relHeaders).not.toContain(msg.release.releases.cols.app)
     // 不分页签（D49）
     expect(screen.queryByRole('tab')).toBeNull()
     // 额外文本筛选默认收进“更多筛选”气泡

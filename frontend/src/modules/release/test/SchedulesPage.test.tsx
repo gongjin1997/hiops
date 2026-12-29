@@ -268,7 +268,7 @@ async function fillWeekly() {
 }
 
 function save(dialog: Dialog) {
-  fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+  fireEvent.click(dialog.getByRole('button', { name: /^(创建|保存)$/ }))
 }
 
 it('现场设置异步到达时更新尚未手动选择的时区与日期，保留其它输入', async () => {
@@ -1093,7 +1093,7 @@ it('选择修订时只取所选版本，先选的详情迟到也不能覆盖新�
   )
   await select(dialog, '编排模板', '节点检查 · 修订 6')
   await dialog.findByText('正在读取所选修订…')
-  expect((dialog.getByRole('button', { name: '保存' }) as HTMLButtonElement).disabled).toBe(true)
+  expect((dialog.getByRole('button', { name: '创建' }) as HTMLButtonElement).disabled).toBe(true)
   expect(read.mock.calls.map(([t]) => t.revision)).toEqual([6])
   await select(dialog, '编排模板', '节点检查 · 修订 5')
   await dialog.findByText('共 1 步（人工确认）')

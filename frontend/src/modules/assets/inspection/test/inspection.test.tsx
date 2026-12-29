@@ -33,9 +33,10 @@ const hosts = [online('a'), online('b'), hostOf('c'), hostOf('old', { lifecycleS
 const mount = (reply: unknown, rows = hosts, perms = PERMS) =>
   mountAssets('nodes/inspection', perms, { '/hosts': list(rows), [INSPECT]: reply })
 
+/** 第一次直接在页面上填 */
 const open = async () => {
-  fireEvent.click(await screen.findByRole('button', { name: '开始巡检' }))
-  return within(await screen.findByRole('dialog', { name: '开始巡检' }))
+  await screen.findByRole('button', { name: '开始巡检' })
+  return within(document.body)
 }
 const submit = (form: Awaited<ReturnType<typeof open>>) =>
   fireEvent.click(form.getByRole('button', { name: '开始巡检' }))

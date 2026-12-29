@@ -13,17 +13,19 @@ import { readRows, rulesForSave, type Row } from './declarations'
 import { Rules } from './Rules'
 import { submitScript } from './registry'
 import L from './messages.json'
-import { Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
+import { Button, Field, FormDrawer, Input, Notice, Select, toast } from '@/kit'
 
 const S = msg.ops.scripts
 type Props = {
   env: string
   initial?: OpsScript
   latest?: OpsScript[]
+  /** 列表里的记录读不全或变了时，重新读列表 */
+  refresh: () => void
   close: () => void
 }
 
-export function ScriptEditor({ env, initial, latest, close }: Props) {
+export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
   const client = useQueryClient()
   const location = useLocation()
   const navigate = useNavigate()
@@ -59,7 +61,23 @@ export function ScriptEditor({ env, initial, latest, close }: Props) {
   if (!rows || changed)
     return (
       <FormDrawer open title={title} readOnly onClose={close} onSubmit={close}>
-        <Notice type="warning">{changed ? L.changed : L.missing}</Notice>
+        <Notice
+          type="warning"
+          action={
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                refresh()
+                close()
+              }}
+            >
+              {msg.common.refresh}
+            </Button>
+          }
+        >
+          {changed ? L.changed : L.missing}
+        </Notice>
       </FormDrawer>
     )
 
@@ -130,6 +148,7 @@ export function ScriptEditor({ env, initial, latest, close }: Props) {
     <FormDrawer
       open
       title={title}
+      submitText={initial ? msg.common.save : msg.common.create}
       dirty={dirty}
       size={720}
       submitting={busy}

@@ -143,10 +143,7 @@ export function GroupStart({
           ) : loading ? (
             <Notice>{V.loading}</Notice>
           ) : (
-            <>
-              {locked && <Notice type="warning">{L.locked}</Notice>}
-              <GroupDiagram columns={preview.columns} />
-            </>
+            locked && <Notice type="warning">{L.locked}</Notice>
           )}
           <div className="grid grid-cols-12 gap-x-6 gap-y-5">
             <div className="col-span-6 min-w-0">
@@ -210,6 +207,13 @@ export function GroupStart({
                 />
               )
             })}
+          </>
+        )}
+        {/* 先填要填的，执行顺序放在后面核对 */}
+        {!query.error && !loading && (
+          <>
+            <FormSection topic="schedule">{T.execPreview}</FormSection>
+            <GroupDiagram columns={preview.columns} />
           </>
         )}
       </div>

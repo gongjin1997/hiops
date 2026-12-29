@@ -237,7 +237,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     )
     fireEvent.click(within(deployBox).getByRole('checkbox', { name: /覆盖.*节点/ }))
 
-    fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+    fireEvent.click(dialog.getByRole('button', { name: '创建' }))
 
     expect(await within(deployBox).findByText('目标节点 node-1 已停用')).toBeTruthy()
     expect(writes).toHaveLength(1)
@@ -290,7 +290,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     await pickOption(within(deploySection), /配置/, /app-conf/)
     await pickOption(within(deploySection), /节点/, /node-a/)
 
-    fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+    fireEvent.click(dialog.getByRole('button', { name: '创建' }))
 
     expect(await within(deploySection).findByText('请填写发布名称（不超过 160 字节）')).toBeTruthy()
     expect(writes).toHaveLength(1)
@@ -319,7 +319,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     const dialog = within(await screen.findByRole('dialog'))
     const tplName = dialog.getByLabelText('模板名称') as HTMLInputElement
     fireEvent.change(tplName, { target: { value: '保留的非法名称草稿' } })
-    fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+    fireEvent.click(dialog.getByRole('button', { name: '创建' }))
 
     expect(await dialog.findByText('请填写有效的模板名称')).toBeTruthy()
     expect(tplName.value).toBe('保留的非法名称草稿')
@@ -377,7 +377,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     // 1. 重复步骤标识：阻止提交并聚焦第二个冲突步骤
     const keyInputs = dialog.getAllByLabelText('步骤标识') as HTMLInputElement[]
     fireEvent.change(keyInputs[1], { target: { value: 'step-1' } })
-    fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+    fireEvent.click(dialog.getByRole('button', { name: '创建' }))
     expect(await dialog.findByText(/不能重复、缺失或引用自身/)).toBeTruthy()
     expect(writes).toHaveLength(0)
     await waitFor(() => expect(document.activeElement).toBe(keyInputs[1]))
@@ -390,7 +390,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     fireEvent.mouseDown(afterCombos[1])
     fireEvent.click((await screen.findAllByText('step-1')).at(-1)!)
     expect(await dialog.findByText(/步骤依赖存在循环/)).toBeTruthy()
-    fireEvent.click(dialog.getByRole('button', { name: '保存' }))
+    fireEvent.click(dialog.getByRole('button', { name: '创建' }))
     expect(writes).toHaveLength(0)
   })
 

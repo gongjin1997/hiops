@@ -183,7 +183,7 @@ function AppDrawer({
       dirty={draft.dirty}
       size={480}
       title={editing ? AP.editTitle(editing.name) : AP.add}
-      submitText={C.save}
+      submitText={editing ? C.save : C.create}
       submitting={save.isPending}
       onClose={onClose}
       onSubmit={() => form.submit()}
