@@ -111,7 +111,7 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 	svc := h.Server.Workflows
 	planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET action='install' WHERE id='i'")
 	tgt := step.Targets[0]
-	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "other artifact host", "wrong SQL service", "matching SQL"} {
+	for _, test := range []string{"other host", "other container", "other kind with same key", "other project", "other step", "other run", "other environment", "no owner", "padded owner", "other artifact host", "wrong SQL service", "SQL plan key", "matching SQL"} {
 		t.Run(test, func(t *testing.T) {
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
@@ -141,10 +141,12 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 				setup = "UPDATE delivery_v2_plan_items SET environment_id='another-env' WHERE id='i'"
 			case "no owner":
 				r.SourceRef = ""
+			case "padded owner":
+				r.SourceRef = " " + r.SourceRef + " "
 			case "other artifact host":
 				st.StepKey, st.ExecutorType = "artsvc:svc:svc:install:two:bundle", "sendArtifact"
 				target.Status, target.TargetKey = execution.StatusFailed, "host:other"
-			case "wrong SQL service", "matching SQL":
+			case "wrong SQL service", "SQL plan key", "matching SQL":
 				setup = "UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc',action='check' WHERE id='i'"
 				st.StepKey, st.ExecutorType = "database", "sqlTool"
 				st.Input = []byte(`{"serviceName":"svc"}`)
@@ -152,6 +154,9 @@ func TestDeliveryTargetBindingPostgres(t *testing.T) {
 					st.Input = []byte(`{"serviceName":"other"}`)
 				}
 				target.TargetKind, target.TargetKey = "external", "sqlTool:database"
+				if test == "SQL plan key" {
+					target.TargetKey = "database:svc"
+				}
 				target.Output = []byte(`{"summary":"applied","durationMs":33}`)
 			}
 			if setup != "" {
@@ -276,12 +281,17 @@ func TestDeliveryAttemptBindingPostgres(t *testing.T) {
 	read(1)
 	planExec(t, h.DB, "UPDATE exec_runs SET source_ref='other'")
 	reject()
+	planExec(t, h.DB, "UPDATE exec_runs SET source_ref=' p '")
+	reject()
 	planExec(t, h.DB, `UPDATE exec_runs SET source_ref='p';
     UPDATE exec_steps SET executor_type='sqlTool',input_json='{"serviceName":"other"}';
     UPDATE delivery_v2_plan_items SET target_kind='database',target_key='database:svc';
     UPDATE exec_targets SET target_kind='external',target_key='sqlTool:install'`)
 	reject()
-	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc"}'`)
+	planExec(t, h.DB, `UPDATE exec_steps SET input_json='{"serviceName":"svc"}';
+ UPDATE exec_targets SET target_key='database:svc'`)
+	reject()
+	planExec(t, h.DB, `UPDATE exec_targets SET target_key='sqlTool:install'`)
 	read(1)
 	// A second, even unattempted, target makes the SQL alias ambiguous.
 	planExec(t, h.DB, `INSERT INTO exec_targets(id,run_id,step_id,target_kind,target_key) VALUES('extra','r','s','external','sqlTool:another')`)

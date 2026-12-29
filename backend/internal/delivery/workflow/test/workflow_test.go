@@ -782,9 +782,10 @@ func checkRollbackReport(t *testing.T, h *sampleproduct.ClusterHarness, report w
 			checkExport(a.SHA256)
 			wantArtifacts = append(wantArtifacts, a.ReportArtifact)
 		}
-		for _, ledger := range []string{base + "/ledger", "/api/v1/system/delivery/ledger"} {
+		filter := "?scenario=rollback&version=" + url.QueryEscape(pv.Version)
+		for _, ledger := range []string{base + "/ledger" + filter, "/api/v1/system/delivery/ledger" + filter + "&envId=" + h.EnvID} {
 			var result struct{ Items []workflow.LedgerEntry }
-			h.API(http.MethodGet, ledger+"?scenario=rollback&version="+url.QueryEscape(pv.Version)+"&envId="+h.EnvID, nil, http.StatusOK, &result)
+			h.API(http.MethodGet, ledger, nil, http.StatusOK, &result)
 			if len(result.Items) != 1 || result.Items[0].ProjectID != report.ProjectID || result.Items[0].Version != report.Version || result.Items[0].ReportDigest != report.ReportDigest {
 				t.Errorf("ledger for %s missing accepted version %s", ledger, pv.Version)
 			}

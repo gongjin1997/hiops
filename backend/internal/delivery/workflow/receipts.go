@@ -28,17 +28,16 @@ func planTarget(st *execution.Step, target *execution.Target) (kind, key string)
 	if st.ExecutorType != "sqlTool" {
 		return target.TargetKind, target.TargetKey
 	}
+	if target.TargetKind != execution.TargetExternal || len(st.Targets) != 1 || st.StepKey == "" || target.TargetKey != "sqlTool:"+st.StepKey {
+		return "", ""
+	}
 	var input struct {
 		ServiceName string `json:"serviceName"`
 	}
-	if target.TargetKind != execution.TargetExternal || len(st.Targets) != 1 || json.Unmarshal(st.Input, &input) != nil || input.ServiceName == "" {
+	if json.Unmarshal(st.Input, &input) != nil || input.ServiceName == "" {
 		return "", ""
 	}
-	db := "database:" + input.ServiceName
-	if target.TargetKey != "sqlTool:"+st.StepKey && target.TargetKey != db {
-		return "", ""
-	}
-	return "database", db
+	return "database", "database:" + input.ServiceName
 }
 
 type receiptKey struct{ owner, kind, key string }
@@ -149,8 +148,8 @@ const planReceiptTargets = `
  JOIN exec_runs r ON r.id=t.run_id
  WHERE t.step_id=ANY($1::text[]) AND r.environment_id=$2 AND r.source_ref=$3 AND r.kind='delivery_plan'
    AND (s.executor_type<>'sqlTool' OR
-     (t.target_kind='external' AND coalesce(s.input_json->>'serviceName','')<>''
-      AND t.target_key IN ('database:'||(s.input_json->>'serviceName'),'sqlTool:'||s.step_key)
+     (t.target_kind='external' AND s.step_key<>'' AND t.target_key='sqlTool:'||s.step_key
+      AND jsonb_typeof(s.input_json->'serviceName')='string' AND s.input_json->>'serviceName'<>''
       AND NOT EXISTS (SELECT 1 FROM exec_targets other WHERE other.step_id=s.id AND other.id<>t.id)))`
 
 // Apply callbacks and background reconciliation to the same locked plan rows.

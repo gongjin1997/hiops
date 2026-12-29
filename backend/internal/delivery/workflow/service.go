@@ -1098,10 +1098,10 @@ FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2 `+lock, envID, proje
 // ApplyRunTerminalTx atomically updates the owning delivery project's status when its
 // kernel run reaches a terminal status (B08) and emits an SSE terminal event (B07).
 func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
-	if run.Kind == execution.KindDeliveryVerify && strings.TrimSpace(run.SourceRef) != "" {
+	if run.Kind == execution.KindDeliveryVerify && run.SourceRef != "" {
 		return s.applyVerifyRunTerminalTx(ctx, tx, run)
 	}
-	if run.Kind != execution.KindDeliveryPlan || strings.TrimSpace(run.SourceRef) == "" {
+	if run.Kind != execution.KindDeliveryPlan || run.SourceRef == "" {
 		return nil
 	}
 	proj, err := s.lockProjectRowTx(ctx, tx, run.EnvID, run.SourceRef)
@@ -1150,7 +1150,7 @@ func (s *Service) ApplyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execut
 }
 
 func (s *Service) applyVerifyRunTerminalTx(ctx context.Context, tx *sql.Tx, run execution.Run) error {
-	projectID := strings.TrimSpace(run.SourceRef)
+	projectID := run.SourceRef
 	if projectID == "" || run.EnvID == "" || run.ID == "" ||
 		(!execution.IsTerminalStatus(run.Status) && run.Status != execution.StatusManualIntervention) {
 		return nil
