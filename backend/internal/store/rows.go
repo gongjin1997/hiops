@@ -3,7 +3,17 @@ package store
 import (
 	"context"
 	"database/sql"
+
+	"github.com/lib/pq"
 )
+
+// TextList 把未指定的清单写成空数组，避免驱动将 nil 切片写成 NULL。
+func TextList(s []string) pq.StringArray {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}
 
 // Queryer 是能查一批行的连接、数据库或事务。
 type Queryer interface {

@@ -180,7 +180,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
  selected_services, force_reinstall_services, description, created_by, created_at, updated_at
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scene_confirm',$9,$10,$11,$12,$13,$13)`,
 		id, envID, name, product, req.Scenario, targetVerID, targetVer, StatusDraft,
-		textList(normSel), textList(force), strings.TrimSpace(req.Description), actorID, now,
+		store.TextList(normSel), store.TextList(force), strings.TrimSpace(req.Description), actorID, now,
 	); err != nil {
 		if isUniqueViolation(err) {
 			return Project{}, fmt.Errorf("创建交付工程失败（名称可能已存在）: %w", err)
@@ -268,7 +268,7 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
  SET description=$3, selected_services=$4, force_reinstall_services=$5,
      status=$6,current_step=$7,plan_digest=$8,updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND plan_frozen=false`,
-		envID, projectID, proj.Description, textList(proj.SelectedServices), textList(proj.ForceReinstall), proj.Status, proj.CurrentStep, proj.PlanDigest,
+		envID, projectID, proj.Description, store.TextList(proj.SelectedServices), store.TextList(proj.ForceReinstall), proj.Status, proj.CurrentStep, proj.PlanDigest,
 	); err != nil {
 		return Project{}, planWriteError()
 	}
@@ -2214,13 +2214,6 @@ func (s *Service) validateExecutionHosts(ctx context.Context, p Project, items [
 			Violations: []httpx.GateViolation{{Code: "hosts_unavailable", Message: err.Error()}}}
 	}
 	return nil
-}
-
-func textList(s []string) pq.StringArray {
-	if s == nil {
-		return []string{}
-	}
-	return s
 }
 
 func nonNilMap(m map[string]string) map[string]string {

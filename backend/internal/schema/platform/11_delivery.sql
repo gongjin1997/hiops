@@ -1,5 +1,10 @@
 -- 交付：产品版本、现场参数、预检、工程、台账和验收。
 
+-- 所有版本和工程清单都用一维、从 1 起、元素非空值的文本数组。
+CREATE DOMAIN delivery_text_list AS text[] DEFAULT '{}' CHECK (
+ cardinality(VALUE)=0 OR (array_ndims(VALUE)=1 AND array_lower(VALUE,1)=1 AND array_position(VALUE,NULL) IS NULL)
+);
+
 -- 产品版本，全平台共用。
 CREATE TABLE delivery_product_versions (
  id text PRIMARY KEY,
@@ -9,7 +14,7 @@ CREATE TABLE delivery_product_versions (
  description text NOT NULL DEFAULT '',
  manifest_sha256 text NOT NULL,
  manifest_json jsonb NOT NULL DEFAULT '{}',
- upgrade_from jsonb NOT NULL DEFAULT '[]',
+ upgrade_from delivery_text_list NOT NULL,
  signature text NOT NULL DEFAULT '',
  signature_alg text NOT NULL DEFAULT '',
  signed_verified boolean NOT NULL DEFAULT false,
@@ -32,11 +37,11 @@ CREATE TABLE delivery_version_services (
  service_name text NOT NULL,
  app text NOT NULL DEFAULT '',
  tier text NOT NULL DEFAULT 'M3' CHECK (tier IN ('M1','M2','M3')),
- depends_on jsonb NOT NULL DEFAULT '[]',
+ depends_on delivery_text_list NOT NULL,
  deploy_mode text NOT NULL DEFAULT 'template' CHECK (deploy_mode IN ('template','release','container','none')),
  template_ref text NOT NULL DEFAULT '',
  template_doc jsonb NOT NULL DEFAULT '{}',
- artifact_refs jsonb NOT NULL DEFAULT '[]',
+ artifact_refs delivery_text_list NOT NULL,
  default_replicas integer NOT NULL DEFAULT 1,
  default_spec jsonb NOT NULL DEFAULT '{}',
  deploy_timeout_seconds integer NOT NULL DEFAULT 600,
@@ -96,7 +101,7 @@ CREATE TABLE delivery_version_scripts (
  script_path text NOT NULL DEFAULT '',
  content text NOT NULL DEFAULT '',
  sha256 text NOT NULL,
- params jsonb NOT NULL DEFAULT '[]',
+ params delivery_text_list NOT NULL,
  action text NOT NULL DEFAULT 'install' CHECK (action IN ('install','upgrade','rollback','uninstall')),
  UNIQUE (version_id, script_name)
 );
@@ -245,8 +250,8 @@ CREATE TABLE delivery_v2_projects (
  target_version text NOT NULL DEFAULT '',
  status text NOT NULL CHECK (status IN ('draft','planned','approved','running','stopped','verifying','verify_failed','pending_acceptance','accepted','failed','abandoned')),
  current_step text NOT NULL DEFAULT 'scene_confirm',
- selected_services text[] NOT NULL DEFAULT '{}' CHECK (array_ndims(selected_services)=1 AND array_position(selected_services,NULL) IS NULL),
- force_reinstall_services text[] NOT NULL DEFAULT '{}' CHECK (array_ndims(force_reinstall_services)=1 AND array_position(force_reinstall_services,NULL) IS NULL),
+ selected_services delivery_text_list NOT NULL,
+ force_reinstall_services delivery_text_list NOT NULL,
  CHECK (cardinality(selected_services)=0 OR force_reinstall_services <@ selected_services),
  plan_digest text NOT NULL DEFAULT '',
  plan_frozen boolean NOT NULL DEFAULT false,
@@ -289,7 +294,7 @@ CREATE TABLE delivery_v2_plan_items (
  to_version text NOT NULL DEFAULT '',
  to_version_id text NOT NULL DEFAULT '',
  tier text NOT NULL DEFAULT 'M3',
- depends_on text[] NOT NULL DEFAULT '{}' CHECK (array_ndims(depends_on)=1 AND array_position(depends_on,NULL) IS NULL),
+ depends_on delivery_text_list NOT NULL,
  deploy_mode text NOT NULL DEFAULT 'template',
  template_ref text NOT NULL DEFAULT '',
  artifact_ref text NOT NULL DEFAULT '',
@@ -313,7 +318,7 @@ CREATE TABLE delivery_v2_plan_items (
  finished_at timestamptz,
  script_name text NOT NULL DEFAULT '',
  reinstall boolean NOT NULL DEFAULT false,
- diff_categories text[] NOT NULL DEFAULT '{}' CHECK (array_ndims(diff_categories)=1 AND array_position(diff_categories,NULL) IS NULL),
+ diff_categories delivery_text_list NOT NULL,
  manifest_revision_id text NOT NULL DEFAULT '',
  render_digest text NOT NULL DEFAULT '',
  template_version text NOT NULL DEFAULT '',

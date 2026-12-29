@@ -176,7 +176,7 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
  SELECT 'n06-'||id,id,'check','bin/test','sample-'||id,repeat('a',64)
  FROM delivery_product_versions WHERE id IN ('busy','platform');
- UPDATE delivery_product_versions SET upgrade_from='["v3"]' WHERE id='platform'`)
+ UPDATE delivery_product_versions SET upgrade_from=ARRAY['v3'] WHERE id='platform'`)
 	for _, path := range []string{n06System, n06List(env)} {
 		admin.visible(t, path, "platform", "local", "other", "empty")
 	}
@@ -293,9 +293,41 @@ func TestVersionManifestShapePostgres(t *testing.T) {
 		admin.get(t, n06Diff("other", id), 500, nil)
 	}
 	admin.get(t, n06Detail("other"), 200, nil)
-	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET upgrade_from='{}' WHERE id='other'`)
-	admin.get(t, n06System, 500, nil)
-	admin.get(t, n06List(h.EnvID), 500, nil)
+	admin.get(t, n06System, 200, nil)
+	admin.get(t, n06List(h.EnvID), 200, nil)
+}
+
+func TestVersionTextListsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	seedVisibleVersions(t, h)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_services(id,version_id,service_name) VALUES('svc','platform','api');
+    INSERT INTO delivery_version_scripts(id,version_id,script_name,sha256) VALUES('script','platform','start','digest')`)
+	for _, column := range []string{
+		"delivery_product_versions SET upgrade_from",
+		"delivery_version_services SET depends_on",
+		"delivery_version_services SET artifact_refs",
+		"delivery_version_scripts SET params",
+	} {
+		for _, invalid := range []string{`[null]`, `[["x"]]`, `{x,NULL}`, `{{a,b}}`, `[0:1]={x,y}`} {
+			if _, err := h.DB.ExecContext(t.Context(), "UPDATE "+column+"=$1", invalid); err == nil {
+				t.Errorf("%s accepted %s", column, invalid)
+			}
+		}
+	}
+	refs := []string{`data,api`, `包含"引号`, `a\b`, "NULL"}
+	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET upgrade_from=ARRAY['1.1','1.0'] WHERE id='platform';
+    UPDATE delivery_version_scripts SET params=ARRAY['port','team'];
+    UPDATE delivery_version_services SET depends_on=ARRAY['cache','db']`)
+	execFilesFixture(t, h.DB, `UPDATE delivery_version_services SET artifact_refs=$1`, pq.Array(refs))
+	pv, err := h.Server.Versions.GetReadyVersion(t.Context(), "platform")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(pv.UpgradeFrom, []string{"1.1", "1.0"}) || len(pv.Services) != 1 || len(pv.Scripts) != 1 ||
+		!slices.Equal(pv.Services[0].DependsOn, []string{"cache", "db"}) || !slices.Equal(pv.Services[0].ArtifactRefs, refs) ||
+		!slices.Equal(pv.Scripts[0].Params, []string{"port", "team"}) {
+		t.Error("version text lists changed during read")
+	}
 }
 
 func TestPlanVersionBatchPostgres(t *testing.T) {

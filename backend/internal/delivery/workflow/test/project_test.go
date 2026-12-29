@@ -748,7 +748,7 @@ func TestDeliveryPlanSpecDigest(t *testing.T) {
 func TestPlanVersionReadFailurePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	f.plan(t, "/plan")
-	planExec(t, f.h.DB, "UPDATE delivery_version_scripts SET params='{}' WHERE version_id=$1", f.versions[2].ID)
+	planExec(t, f.h.DB, "UPDATE delivery_version_services SET checks='{}' WHERE version_id=$1", f.versions[2].ID)
 	f.expectRollback(t, "/actions/replan", nil, 500)
 }
 
@@ -1206,7 +1206,7 @@ func TestProjectUpgradeSourcePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID
 	planExec(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,manifest_sha256,status,upgrade_from)
- VALUES('next','erp','2.0','next-sha','ready','["1.0"]')`)
+ VALUES('next','erp','2.0','next-sha','ready',ARRAY['1.0'])`)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_key,version,running_replicas)
  VALUES ($1,'erp','erp-api','host','1.5',1),($1,'crm','crm-api','host','1.0',1),($1,'erp','worker','host','1.0',0)`, h.EnvID)
 	check := func(want bool) {

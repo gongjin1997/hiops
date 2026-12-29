@@ -279,11 +279,10 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 		return VersionScriptsView{}, sql.ErrNoRows
 	}
 	var pv ProductVersion
-	var upgradeFrom []byte
 	// Registration needs the complete scripts for content and parameter checks,
 	// but never expands service templates, file metadata or artifact lists.
 	if err := tx.QueryRowContext(ctx, `SELECT id,product,version,upgrade_from
- FROM delivery_product_versions WHERE id=$1 AND `+readyVersion, versionID).Scan(&pv.ID, &pv.Product, &pv.Version, &upgradeFrom); err != nil {
+ FROM delivery_product_versions WHERE id=$1 AND `+readyVersion, versionID).Scan(&pv.ID, &pv.Product, &pv.Version, pq.Array(&pv.UpgradeFrom)); err != nil {
 		return VersionScriptsView{}, err
 	}
 	batch := versionBatch{versionID: &pv}
@@ -291,9 +290,6 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 		return VersionScriptsView{}, err
 	}
 	if len(pv.Scripts) > 0 {
-		if err := json.Unmarshal(upgradeFrom, &pv.UpgradeFrom); err != nil {
-			return VersionScriptsView{}, err
-		}
 		if err := batch.parameters(ctx, tx); err != nil {
 			return VersionScriptsView{}, err
 		}

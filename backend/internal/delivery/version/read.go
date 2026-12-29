@@ -116,7 +116,7 @@ func (f jsonField) Scan(src any) error {
 func loadVersions(ctx context.Context, tx *sql.Tx, ids pq.StringArray) (map[string]ProductVersion, error) {
 	heads, err := store.Rows(ctx, tx, func(r *sql.Rows, p *ProductVersion) error {
 		return r.Scan(&p.ID, &p.Product, &p.Name, &p.Version, &p.Description, &p.ManifestSHA256,
-			jsonField{&p.UpgradeFrom}, jsonField{&p.Connections}, &p.SignedVerified, &p.SignatureAlg, &p.SourceDir,
+			pq.Array(&p.UpgradeFrom), jsonField{&p.Connections}, &p.SignedVerified, &p.SignatureAlg, &p.SourceDir,
 			&p.CreatedBy, &p.CreatedAt, &p.DisabledAt, &p.DisabledBy)
 	}, `SELECT id,product,name,version,description,manifest_sha256,upgrade_from,connections,
  signed_verified,signature_alg,source_dir,created_by,created_at,disabled_at,disabled_by
@@ -167,8 +167,8 @@ func (b versionBatch) services(ctx context.Context, tx *sql.Tx) error {
  FROM delivery_version_services WHERE version_id=ANY($1) ORDER BY version_id,position,service_name`, func(r *sql.Rows) error {
 		var id string
 		var v ServiceSpec
-		if err := r.Scan(&id, &v.Name, &v.App, &v.Tier, jsonField{&v.DependsOn}, &v.DeployMode, &v.TemplateRef, &v.TemplateDoc,
-			jsonField{&v.ArtifactRefs}, &v.DefaultReplicas, jsonField{&v.DefaultSpec}, &v.DeployTimeoutSeconds,
+		if err := r.Scan(&id, &v.Name, &v.App, &v.Tier, pq.Array(&v.DependsOn), &v.DeployMode, &v.TemplateRef, &v.TemplateDoc,
+			pq.Array(&v.ArtifactRefs), &v.DefaultReplicas, jsonField{&v.DefaultSpec}, &v.DeployTimeoutSeconds,
 			jsonField{&v.FailurePolicy}, jsonField{&v.Checks}, &v.Connection, &v.SQLFile, &v.SQLRollbackFile, &v.SQLVersion, &v.ContainerManifest); err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func (b versionBatch) scripts(ctx context.Context, tx *sql.Tx) error {
  FROM delivery_version_scripts WHERE version_id=ANY($1) ORDER BY version_id,service_name,script_name`, func(r *sql.Rows) error {
 		var id string
 		var s ScriptEntry
-		if err := r.Scan(&id, &s.Name, &s.Service, &s.Action, &s.Type, &s.Path, &s.Content, &s.SHA256, jsonField{&s.Params}); err != nil {
+		if err := r.Scan(&id, &s.Name, &s.Service, &s.Action, &s.Type, &s.Path, &s.Content, &s.SHA256, pq.Array(&s.Params)); err != nil {
 			return err
 		}
 		b[id].Scripts = append(b[id].Scripts, s)

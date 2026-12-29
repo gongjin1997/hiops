@@ -74,10 +74,10 @@ func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string) (PrecheckVersi
 // Report only a match in the current environment and product. Empty upgradeFrom
 // means the version puts no restrictions on its source.
 func upgradeAllowedSQL(env string) string {
-	return `(p.upgrade_from='[]'::jsonb OR EXISTS (
+	return `(cardinality(p.upgrade_from)=0 OR EXISTS (
  SELECT 1 FROM delivery_live_inventory i
  WHERE i.environment_id=` + env + ` AND i.product=p.product AND i.running_replicas>0
- AND i.version<>'' AND p.upgrade_from ? i.version))`
+ AND i.version<>'' AND i.version=ANY(p.upgrade_from)))`
 }
 
 // The picker is only a snapshot. Check the locked target again on submission.

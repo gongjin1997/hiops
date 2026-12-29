@@ -228,10 +228,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	// B16 #1: Phase 1 — Reserve unique version row in DB with status='importing' FIRST
 	// so duplicate versions fail BEFORE copying any file on disk!
 	verID := store.UID()
-	upgradeFromJSON, _ := json.Marshal(manifest.UpgradeFrom)
-	if len(manifest.UpgradeFrom) == 0 {
-		upgradeFromJSON = []byte("[]")
-	}
 	connectionsJSON, _ := json.Marshal(manifest.Connections)
 	if len(manifest.Connections) == 0 {
 		connectionsJSON = []byte("[]")
@@ -246,7 +242,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
  manifest_sha256, manifest_json, upgrade_from, connections, signature, signature_alg, signed_verified, source_dir, created_by
 ) VALUES($1,$2,$3,$4,'importing',$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
 		verID, manifest.Product, manifest.Name, manifest.Version, manifest.Description,
-		manifestDigest, rawManifest, upgradeFromJSON, connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
+		manifestDigest, rawManifest, store.TextList(manifest.UpgradeFrom), connectionsJSON, manifest.Signature, manifest.SignatureAlg, signedVerified, prodRelDir, actorID,
 	); err != nil {
 		var pqErr *pq.Error
 		if errors.As(err, &pqErr) && pqErr.Code == "23505" {
@@ -338,14 +334,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	for pos, svc := range manifest.Services {
-		depsJSON, _ := json.Marshal(svc.DependsOn)
-		if len(svc.DependsOn) == 0 {
-			depsJSON = []byte("[]")
-		}
-		artRefsJSON, _ := json.Marshal(svc.ArtifactRefs)
-		if len(svc.ArtifactRefs) == 0 {
-			artRefsJSON = []byte("[]")
-		}
 		specJSON, _ := json.Marshal(svc.DefaultSpec)
 		if len(svc.DefaultSpec) == 0 {
 			specJSON = []byte("{}")
@@ -364,8 +352,8 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
  artifact_refs, default_replicas, default_spec, deploy_timeout_seconds, failure_policy, checks,
  connection_name, sql_file, sql_rollback_file, sql_version, container_manifest, position
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21)`,
-			store.UID(), verID, svc.Name, svc.App, svc.Tier, depsJSON, svc.DeployMode, svc.TemplateRef, tplDoc,
-			artRefsJSON, svc.DefaultReplicas, specJSON, svc.DeployTimeoutSeconds, polJSON, checksJSON,
+			store.UID(), verID, svc.Name, svc.App, svc.Tier, store.TextList(svc.DependsOn), svc.DeployMode, svc.TemplateRef, tplDoc,
+			store.TextList(svc.ArtifactRefs), svc.DefaultReplicas, specJSON, svc.DeployTimeoutSeconds, polJSON, checksJSON,
 			svc.Connection, svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
 		); err != nil {
 			return ProductVersion{}, err
@@ -387,10 +375,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	for _, sc := range manifest.Scripts {
-		paramsJSON, _ := json.Marshal(sc.Params)
-		if len(sc.Params) == 0 {
-			paramsJSON = []byte("[]")
-		}
 		scAction := NormalizeScriptAction(sc.Action)
 		if scAction == "" {
 			scAction = "install"
@@ -398,7 +382,7 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		if _, err := tx.ExecContext(ctx, `INSERT INTO delivery_version_scripts(
  id, version_id, script_name, service_name, action, script_type, script_path, content, sha256, params
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
-			store.UID(), verID, sc.Name, sc.Service, scAction, sc.Type, sc.Path, sc.Content, sc.SHA256, paramsJSON,
+			store.UID(), verID, sc.Name, sc.Service, scAction, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params),
 		); err != nil {
 			return ProductVersion{}, err
 		}
@@ -612,7 +596,7 @@ func queryVersions(ctx context.Context, db store.Queryer, envID, product string,
 		var deployed sql.NullInt64
 		var deploying sql.NullBool
 		if err := row.Scan(&pv.ID, &pv.Product, &pv.Name, &pv.Version, &pv.Description,
-			&pv.ManifestSHA256, jsonField{&pv.UpgradeFrom}, &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy,
+			&pv.ManifestSHA256, pq.Array(&pv.UpgradeFrom), &pv.SignedVerified, &pv.SignatureAlg, &pv.CreatedBy,
 			&pv.CreatedAt, &pv.DisabledAt, &pv.ServiceCount, &deployed, &deploying, &pv.UpgradeAllowed); err != nil {
 			return err
 		}

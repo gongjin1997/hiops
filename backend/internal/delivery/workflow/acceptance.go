@@ -234,13 +234,12 @@ func lockRollbackServices(ctx context.Context, tx *sql.Tx, keys []version.Servic
 	matched := 0
 	for rows.Next() {
 		var id, name string
-		var raw []byte
-		if err := rows.Scan(&id, &name, &raw); err != nil {
+		var refs pq.StringArray
+		if err := rows.Scan(&id, &name, &refs); err != nil {
 			return planWriteError()
 		}
 		expected, ok := manifests[id].refs[name]
-		var refs []string
-		if !ok || json.Unmarshal(raw, &refs) != nil || !slices.Equal(refs, expected) {
+		if !ok || !slices.Equal([]string(refs), expected) {
 			return rollbackEvidenceError()
 		}
 		matched++
