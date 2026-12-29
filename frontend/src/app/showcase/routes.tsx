@@ -8,6 +8,7 @@ import { Logo } from '@/domain/Logo/Logo'
 import { msg } from '@/i18n'
 import {
   ActionMenu,
+  Avatar,
   Button,
   ActorTime,
   Bytes,
@@ -25,6 +26,7 @@ import {
   Field,
   ForbiddenState,
   IconButton,
+  NameLink,
   Input,
   LOADED,
   Loading,
@@ -513,6 +515,13 @@ export function Component() {
       </Section>
 
       <Section title={T.sections.status}>
+        {me.data?.user.name && (
+          <Line>
+            <NameLink to="/account/profile" icon={<Avatar name={me.data.user.name} size="xs" />}>
+              {me.data.user.name}
+            </NameLink>
+          </Line>
+        )}
         <Line>
           {TONES.map(([tone, text]) => (
             <StatusTag key={tone} tone={tone}>

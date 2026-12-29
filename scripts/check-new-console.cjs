@@ -220,10 +220,19 @@ async function assertPage(page, entry, environment) {
   const global = entry.scope === "platform";
   await envButton.getByText(global ? "全局" : environment.name, { exact: true }).waitFor();
   const production = !global && environment.class === "production";
-  const shadow = await header(page).evaluate((el) => getComputedStyle(el).boxShadow);
-  // DESIGN.md「环境上下文」「外壳」「颜色」：生产环境顶栏顶边 2px 红线，平台页和非生产环境没有。
-  if (production) assert.match(shadow, /rgb\((1[6-9]\d|2\d\d), \d{1,2}, \d{1,2}\) 0px 2px 0px 0px inset/, `${href}: production line`);
-  else assert.doesNotMatch(shadow, /inset/, `${href}: production line`);
+  // DESIGN.md「环境上下文」「颜色」要求生产环境有 2px 红线，颜色随主题切换。
+  const { shadow, stripe } = await header(page).evaluate((el) => {
+    const reference = document.createElement("span");
+    reference.style.cssText = "position:absolute;visibility:hidden;box-shadow:inset 0 2px 0 hsl(var(--destructive))";
+    el.append(reference);
+    const stripe = getComputedStyle(reference).boxShadow;
+    reference.remove();
+    return { shadow: getComputedStyle(el).boxShadow, stripe };
+  });
+  if (production) {
+    assert.notEqual(stripe, "none", `${href}: missing destructive color`);
+    assert.ok(shadow.includes(stripe), `${href}: production line, expected ${stripe}, got ${shadow}`);
+  } else assert.doesNotMatch(shadow, /inset/, `${href}: production line`);
   assert.equal(await envButton.getByText("生产", { exact: true }).isVisible(), production, `${href}: production tag`);
   assert.equal(new URL(page.url()).pathname, href, "page changed during render");
   const states = main.getByText(/^(页面不存在|没有权限访问此页面|没有权限查看|页面出错了|读取失败|此环境已不可访问)$/);
@@ -325,11 +334,12 @@ async function checkProduction(page, environments, home) {
   await assertPage(page, environments);
 }
 
-// verify 提供一个新建的交付源目录。调测工程从已有产品中选，空库先用真实的产品版本页引入样例。
+// verify 提供一个新建的交付源目录。空环境没有现网台账，从产品版本页引入样例后新建全量部署工程。
 async function prepareSample(page, versions, env) {
   const product = "sample-erp";
   const available = await getJSON(page, `/environments/${encodeURIComponent(env.id)}/product-versions?limit=200`);
-  if (available.items?.some((v) => v.product === product)) return product;
+  const existing = available.items.find((v) => v.product === product && !v.disabledAt);
+  if (existing) return existing;
   const root = process.env.HIOPS_DELIVERY_KIT_ROOT;
   assert.ok(root, "空版本库需提供 scripts/verify 的临时 HIOPS_DELIVERY_KIT_ROOT 以引入样例");
   const dir = fs.mkdtempSync(path.join(root, "console-"));
@@ -355,23 +365,27 @@ async function prepareSample(page, versions, env) {
     assert.equal(saved.version, version);
     await page.getByRole("row").filter({ hasText: product }).getByText(version, { exact: true }).waitFor();
     console.log(`PASS sample import ${saved.product} ${saved.version} (HTTP ${res.status()})`);
+    return saved;
   } finally {
     fs.rmSync(dir, { recursive: true });
   }
-  return product;
 }
 
 async function checkDelivery(page, projects, versions, env) {
-  const product = await prepareSample(page, versions, env);
+  const { id, product, version } = await prepareSample(page, versions, env);
+  assert.ok(id && version);
   const main = page.getByRole("main");
-  const projName = `验收调测工程-${randomUUID().slice(0, 6)}`;
+  const projName = `验收部署工程-${randomUUID().slice(0, 6)}`;
   await page.goto(`${base}${projects.href}/new`);
   await named(header(page), "heading", "新建工程").waitFor();
   await formText(main, "工程名称").fill(projName);
-  const scenario = named(main, "radiogroup", "场景").getByRole("radio", { name: /^服务调测/ });
+  const scenario = named(main, "radiogroup", "场景").getByRole("radio", { name: /^全量部署/ });
   await scenario.click();
-  assert.ok(await scenario.isChecked(), "服务调测场景应已选中");
-  await selectOption(page, main.getByRole("combobox", { name: /^\*?\s*产品/ }), product);
+  assert.ok(await scenario.isChecked(), "全量部署场景应已选中");
+  const target = main.getByRole("combobox", { name: /^\*?\s*目标版本/ });
+  await target.click();
+  await page.getByRole("listbox").getByText(product + " · " + version, { exact: true }).click();
+  await target.and(page.locator('[aria-expanded="false"]')).waitFor();
 
   const api = `/environments/${encodeURIComponent(env.id)}/delivery/projects`;
   const res = await submit(page, named(main, "button", "创建工程"), api, 201);
@@ -380,17 +394,20 @@ async function checkDelivery(page, projects, versions, env) {
   assert.equal(project.envId, env.id);
   assert.equal(project.name, projName);
   assert.equal(project.product, product);
-  assert.equal(project.scenario, "dialingTest");
+  assert.equal(project.scenario, "deploy");
+  assert.equal(project.targetVersionId, id);
   assert.equal(project.status, "draft");
   const href = `${projects.href}/${encodeURIComponent(project.id)}`;
   await assertPage(page, { ...projects, href, menuHref: projects.href, section: projName, role: "navigation", marker: "工程步骤" }, env);
   await main.getByText(projName, { exact: true }).waitFor();
   const tree = named(main, "navigation", "工程步骤");
   assert.equal(project.currentStep, "scene_confirm");
-  assert.deepEqual(project.stepTree.map((s) => s.key), ["scene_confirm", "execute", "accept"]);
+  assert.deepEqual(project.stepTree.map((s) => s.key), ["scene_confirm", "prepare", "execute", "accept"]);
   const rows = tree.getByRole("listitem");
-  assert.equal(await rows.count(), project.stepTree.length);
-  for (const [i, step] of project.stepTree.entries()) {
+  const flatten = (steps) => steps.flatMap((step) => [step, ...flatten(step.children ?? [])]);
+  const steps = flatten(project.stepTree);
+  assert.equal(await rows.count(), steps.length);
+  for (const [i, step] of steps.entries()) {
     await rows.nth(i).getByText(step.label, { exact: true }).waitFor();
   }
   const current = tree.locator('a[aria-current="step"]');

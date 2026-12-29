@@ -160,6 +160,13 @@ it('仅剩退役时直接显示危险色，其他行将退役收进更多', () =
   expect(normal.getByRole('button', { name: msg.common.more })).toBeTruthy()
 })
 
+it('姓名链接只读一次全名，头像的姓氏仍可见', () => {
+  mount()
+  const link = screen.getByRole('link', { name: '成员' })
+  expect(within(link).getByText('成')).toBeTruthy()
+  expect(link.getAttribute('href')).toBe('/account/profile')
+})
+
 it('内嵌表格示例保留表头和全部目标行', () => {
   mount()
   const inset = screen.getByRole('table', { name: T.sections.inset })

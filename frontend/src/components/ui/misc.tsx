@@ -59,6 +59,7 @@ export function Avatar({
     ]
   return (
     <AvatarPrimitive.Root
+      aria-hidden
       className={cn('relative flex shrink-0 overflow-hidden rounded-full', avatarSizes[size])}
     >
       <AvatarPrimitive.Fallback
