@@ -146,8 +146,21 @@ func (s *Service) templateStackOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body DeployStackOpsSaveRequest
-	if save && !httpx.DecodeLimit(w, r, &body, 2<<20) {
-		return
+	if save {
+		if !httpx.DecodeLimit(w, r, &body, 2<<20) {
+			return
+		}
+		var fields httpx.FieldErrors
+		if body.Commands == nil {
+			fields.Add("commands", "缺少运维命令列表。确认要清空时请传入空数组")
+		}
+		if body.StatusChecks == nil {
+			fields.Add("statusChecks", "缺少状态检查列表。确认要清空时请传入空数组")
+		}
+		if fields.Any() {
+			httpx.FailFields(w, fields.List())
+			return
+		}
 	}
 	ctx := r.Context()
 	db, err := s.OpenEnvDB(ctx, env)
@@ -184,6 +197,11 @@ func (s *Service) templateStackOps(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if save {
+		// 两张表一起替换。未写全或未删完时，不能给用户返回成功或写入成功审计。
+		if len(cfg.Commands) != len(body.Commands) || len(cfg.StatusChecks) != len(body.StatusChecks) {
+			httpx.InternalError(w, errors.New("堆栈运维配置未完整写入"))
+			return
+		}
 		if err := audit.Record(ctx, tx, env, actor.ID, "deploy.template.stack_ops.save", id); err != nil {
 			httpx.InternalError(w, err)
 			return

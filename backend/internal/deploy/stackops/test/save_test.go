@@ -58,19 +58,19 @@ func TestStackOpsSaveValidationPostgres(t *testing.T) {
 			"commands[2].commandName", "commands[2].paramMappings.extra", "commands[2].paramMappings.port", "commands[2].paramMappings.site",
 			"statusChecks[0].config.port", "statusChecks[0].timeoutSeconds",
 			"statusChecks[1].config.scriptArgs.site"}},
-		{"host name", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${hostName}"}}]}`, []string{"commands[0].paramMappings.site"}},
-		{"host parameter", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${nodes}"}}]}`, []string{"commands[0].paramMappings.site"}},
-		{"sensitive parameter", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${secretKey}"}}]}`, []string{"commands[0].paramMappings.site"}},
-		{"open reference", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${envTag"}}]}`, []string{"commands[0].paramMappings.site"}},
-		{"head without body", `{"statusChecks":[{"name":"h","checkType":"http","config":{"method":"HEAD","url":"http://127.0.0.1/","expectBodyContains":"ok"}}]}`, []string{"statusChecks[0].config.expectBodyContains"}},
-		{"credentials", `{"statusChecks":[{"name":"h","checkType":"http","config":{"url":"http://u:p@127.0.0.1/","headers":{"Authorization":"x"}}}]}`, []string{"statusChecks[0].config.headers", "statusChecks[0].config.url"}},
+		{"host name", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${hostName}"}}],"statusChecks":[]}`, []string{"commands[0].paramMappings.site"}},
+		{"host parameter", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${nodes}"}}],"statusChecks":[]}`, []string{"commands[0].paramMappings.site"}},
+		{"sensitive parameter", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${secretKey}"}}],"statusChecks":[]}`, []string{"commands[0].paramMappings.site"}},
+		{"open reference", `{"commands":[{"commandName":"a","scriptId":"strict","paramMappings":{"port":"1","site":"${envTag"}}],"statusChecks":[]}`, []string{"commands[0].paramMappings.site"}},
+		{"head without body", `{"statusChecks":[{"name":"h","checkType":"http","config":{"method":"HEAD","url":"http://127.0.0.1/","expectBodyContains":"ok"}}],"commands":[]}`, []string{"statusChecks[0].config.expectBodyContains"}},
+		{"credentials", `{"statusChecks":[{"name":"h","checkType":"http","config":{"url":"http://u:p@127.0.0.1/","headers":{"Authorization":"x"}}}],"commands":[]}`, []string{"statusChecks[0].config.headers", "statusChecks[0].config.url"}},
 	} {
 		if got := fields(tc.body); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: got %q want %q", tc.name, got, tc.want)
 		}
 	}
 	// The account comes from the registration, whatever the request says.
-	f.expect(t, "PUT", cfgURL, `{"commands":[{"commandName":"a","scriptId":"strict","execUser":"root","paramMappings":{"port":"1","site":"${envTag}"}}]}`, 200)
+	f.expect(t, "PUT", cfgURL, `{"commands":[{"commandName":"a","scriptId":"strict","execUser":"root","paramMappings":{"port":"1","site":"${envTag}"}}],"statusChecks":[]}`, 200)
 	saved := f.read(t, cfgURL)["commands"].([]any)[0].(map[string]any)
 	if saved["execUser"] != "runner" || saved["scriptName"] != "strict" || saved["timeoutSeconds"] != float64(300) {
 		t.Fatalf("saved %v", saved)
@@ -150,6 +150,52 @@ func TestStackOpsTemplateLockPostgres(t *testing.T) {
 	var count int
 	if err := f.db.QueryRow(`SELECT count(*) FROM deploy_template_stack_checks WHERE template_id='tpl-demo' AND template_version='v1'`).Scan(&count); err != nil || count != 4 {
 		t.Fatalf("still expected four checks: count=%d err=%v", count, err)
+	}
+}
+
+func TestStackOpsReplacePostgres(t *testing.T) {
+	f := setup(t)
+	f.expect(t, "PUT", cfgURL, four, 200)
+	count := func() int {
+		t.Helper()
+		var n int
+		if err := f.db.QueryRow(`SELECT count(*) FROM audit_env_events WHERE action='deploy.template.stack_ops.save'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	audits := count()
+	unchanged := func() {
+		t.Helper()
+		if n := count(); n != audits {
+			t.Errorf("audits=%d, want %d", n, audits)
+		}
+		if n := len(f.read(t, cfgURL)["statusChecks"].([]any)); n != 4 {
+			t.Errorf("checks=%d, want 4", n)
+		}
+	}
+	for _, body := range []string{"null", "{}", `{"commands":[]}`, `{"statusChecks":[]}`, `{"commands":null,"statusChecks":[]}`, `{"commands":[],"statusChecks":null}`} {
+		if got := f.send("PUT", cfgURL, body).Code; got != 422 {
+			t.Errorf("%s: %d, want 422", body, got)
+		}
+	}
+	unchanged()
+	seed(t, f.db, `CREATE FUNCTION omit_ops_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$`)
+	const empty = `{"commands":[],"statusChecks":[]}`
+	for _, tc := range []struct{ event, table, body string }{
+		{"INSERT", "checks", four}, {"DELETE", "checks", empty},
+		{"INSERT", "commands", commandOnly},
+	} {
+		seed(t, f.db, "CREATE TRIGGER omit_ops BEFORE "+tc.event+" ON deploy_template_stack_"+tc.table+" FOR EACH ROW EXECUTE FUNCTION omit_ops_write()")
+		if got := f.send("PUT", cfgURL, tc.body).Code; got != 500 {
+			t.Errorf("%s %s: %d, want 500", tc.event, tc.table, got)
+		}
+		seed(t, f.db, "DROP TRIGGER omit_ops ON deploy_template_stack_"+tc.table)
+		unchanged()
+	}
+	f.expect(t, "PUT", cfgURL, empty, 200)
+	if count() != audits+1 || len(f.read(t, cfgURL)["statusChecks"].([]any)) != 0 {
+		t.Fatal("explicit clear did not commit")
 	}
 }
 

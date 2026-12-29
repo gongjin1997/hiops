@@ -70,7 +70,7 @@ func commandFixture(t *testing.T, timeout int) *fixture {
 		return queueCommandFixture(ctx, tx, env, job, servers)
 	}
 
-	const tplCmd = `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}]}`
+	const tplCmd = `{"commands":[{"id":"cmd-1","commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"},"timeoutSeconds":60,"execUser":"runner"}],"statusChecks":[]}`
 	f.expect(t, "PUT", cfgURL, tplCmd, 200)
 	seed(t, f.db, "UPDATE deploy_template_stack_commands SET timeout_seconds=$1", timeout)
 	return f
@@ -1107,7 +1107,7 @@ func TestStackCommandSameVersionConfigDriftAndConcurrencyPostgres(t *testing.T) 
 
 func TestStackCommandMappingContractPostgres(t *testing.T) {
 	f := commandFixture(t, 60)
-	const good = `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}]}`
+	const good = `{"commands":[{"commandName":"restart","scriptId":"script-demo","paramMappings":{"zone":"${envTag}","fixed":"steady","sid":"${stackId}"}}],"statusChecks":[]}`
 	f.expect(t, "PUT", cfgURL, good, 200)
 	seed(t, f.db, `UPDATE ops_scripts SET script_name='renamed' WHERE id='script-demo'`)
 	for _, invalid := range []string{`${hostName}`, `${hostIp}`, `${nodes}`, `${secretKey}`, `${unknown}`, `prefix-${envTag}`, `${envTag}${stackId}`, `${}`, `${envTag`} {
