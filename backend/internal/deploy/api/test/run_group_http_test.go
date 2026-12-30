@@ -249,9 +249,9 @@ func TestStackKeepsSensitiveParametersOutPostgres(t *testing.T) {
 	h.API("POST", base+"/templates", input, 201, &tpl)
 	var stack deployapi.StackRecord
 	h.API("POST", base+"/stacks", stepMap{"templateId": tpl.ID, "parameters": stepMap{"visible": "keep-value", "privateChoice": "new-marker"}}, 202, &stack)
-	for _, path := range []string{"/stacks", "/stacks/" + stack.ID} {
+	for _, path := range []string{"/records", "/stacks/" + stack.ID} {
 		body := configHTTP(t, h, "GET", base+path, nil, 200, nil, nil)
-		wantPublic := path != "/stacks"
+		wantPublic := path != "/records"
 		if bytes.Contains(body, []byte("new-marker")) || bytes.Contains(body, []byte("keep-value")) != wantPublic {
 			t.Errorf("%s: %s", path, body)
 		}

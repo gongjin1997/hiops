@@ -1013,13 +1013,13 @@ func TestAuthLDAPSSOWithLocalMockServer(t *testing.T) {
 		t.Fatalf("expected 200 for valid LDAP login, got %d", okResp.StatusCode)
 	}
 	// The new user gets the default read level in main and may not read the audit log.
-	relResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/releases")
+	relResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/deploy/records")
 	if err != nil {
 		t.Fatal(err)
 	}
 	relResp.Body.Close()
 	if relResp.StatusCode != 200 {
-		t.Fatalf("expected LDAP auto-provisioned user to read releases (200), got %d", relResp.StatusCode)
+		t.Fatalf("expected LDAP auto-provisioned user to read deployments (200), got %d", relResp.StatusCode)
 	}
 	auditResp, err := userClient.Get(appSrv.URL + "/api/v1/environments/main/audit-logs")
 	if err != nil {
@@ -1806,7 +1806,7 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 		t.Fatal("unexpected files for different application")
 	}
 	doBearer("GET", files, pat.Token, 422, nil)
-	doBearer("GET", files+"order-svc&group=other", pat.Token, 422, nil)
+	doBearer("GET", files+"order-svc&group=other", pat.Token, 400, nil)
 
 	// Platform token administration (/api/v1/system/tokens) remains active for PAT list & admin revoke.
 	var sysTokens struct {
@@ -2095,7 +2095,7 @@ func TestIAMRoutePermissionMatrix(t *testing.T) {
 	// Verify platform_admin WITHOUT any environment membership CAN access all environment routes (任务书 2.2 / Z3)!
 	for _, envRoute := range []string{
 		"/api/v1/environments/main/overview",
-		"/api/v1/environments/main/releases",
+		"/api/v1/environments/main/deploy/records",
 		"/api/v1/environments/main/audit-logs",
 	} {
 		identityRequest(t, h, "GET", envRoute, nil, pAdmin.cookie, http.StatusOK, nil)
@@ -2217,7 +2217,7 @@ func TestZ3SimplifiedLevelAuthzAndPortalMappingPostgres(t *testing.T) {
 		}
 		levelCount[item.Level]++
 	}
-	if levelCount["platform"] != 10 || levelCount["manage"] != 10 || levelCount["read"] != 16 || levelCount["operate"] != 28 {
+	if levelCount["platform"] != 10 || levelCount["manage"] != 9 || levelCount["read"] != 15 || levelCount["operate"] != 28 {
 		t.Fatalf("unexpected level counts in permission catalog: %v", levelCount)
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/permissions", nil, manageCookie, 403, nil)
@@ -3019,7 +3019,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		"/scripts/approve",
 		"/actions/approve",
 		"/actions/submit",
-		"/changes",
+		"/environments/{environment}/changes",
 		"/system/roles",
 		"/account/revoke",
 		"/software-artifacts",
@@ -3063,6 +3063,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		{"GET", "/api/v1/system/environments/main/apps/demo/access"},
 		{"PUT", "/api/v1/system/environments/main/apps/demo/access"},
 		{"GET", "/api/v1/system/environments/main/policies/rolesmanager"},
+		{"GET", "/api/v1/environments/main/releases"},
+		{"GET", "/api/v1/environments/main/deploy/stacks"},
 		{"GET", "/api/v1/environments/main/changes"},
 		{"GET", "/api/v1/environments/main/changes/c1"},
 		{"GET", "/api/v1/session"},

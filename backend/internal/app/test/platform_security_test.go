@@ -335,7 +335,7 @@ func TestCanonicalRoutePrefixesAndAgentEndpoints(t *testing.T) {
 		"/api/v1/environments/main/nodes",
 		"/api/v1/environments/main/config-center/files",
 		"/api/v1/environments/main/artifacts",
-		"/api/v1/environments/main/releases",
+		"/api/v1/environments/main/deploy/records",
 		"/api/v1/environments/main/settings",
 		"/api/v1/environments/main/workflows",
 		"/api/v1/environments/main/schedules",
@@ -1411,8 +1411,9 @@ func TestDeliveryDomainOpenAPIContracts(t *testing.T) {
 			matched++
 		}
 	}
-	if matched < 15 {
-		t.Fatalf("expected >=15 delivery write routes, got %d", matched)
+	// 5 项工程写入、4 项现场写入、4 项产品版本写入。参数写入只归配置中心。
+	if matched != 13 {
+		t.Fatalf("expected 13 delivery write routes, got %d", matched)
 	}
 	if problems := openapi.ValidateDomainWriteContracts(specs, doc, isDeliveryWrite); len(problems) > 0 {
 		t.Fatalf("delivery OpenAPI contract violations:\n%s", strings.Join(problems, "\n"))
