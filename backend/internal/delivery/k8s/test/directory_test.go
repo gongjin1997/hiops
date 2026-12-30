@@ -1,0 +1,121 @@
+package k8s_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
+	"hiops/internal/delivery/workflow"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+// 同一个交付目录，第一次走 PostgreSQL 和真实节点，第二次换到集群接口。
+// 不再读取交付源，不要求重发数据库、清理旧主机或重复登记脚本。
+func TestDirectoryDeploymentTargetsPostgres(t *testing.T) {
+	type obj = map[string]any
+	h := sampleproduct.NewClusterHarness(t, 1)
+	h.AllowLocalOutbound()
+	env := "/api/v1/environments/" + h.EnvID
+	_, _, schema := h.RegisterProductConnection(h.EnvID, "orders-db")
+	marker := filepath.Join(t.TempDir(), "orders-installed")
+	const source = "orders/1.0.0"
+	const payload = "orders-demo-1"
+	script := fmt.Sprintf(`#!/bin/sh
+set -eu
+cd "$HIOPS_ARTIFACT_DIR"
+test "$(cat orders.jar)" = 'orders-demo-1'
+test ! -e %[1]q
+printf 'ready' >%[1]q
+`, marker)
+	root := sampleproduct.WriteKitFiles(t, h.KitRoot, source, map[string]string{
+		"orders-db/init.sql":     "CREATE TABLE delivery_probe AS SELECT 17 AS value;",
+		"orders-db/rollback.sql": "DROP TABLE delivery_probe;",
+		"api/orders.jar":         payload, "api/install.sh": script,
+		"api/deployment.yaml": `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: orders
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: orders}
+  template:
+    metadata:
+      labels: {app: orders}
+    spec:
+      containers:
+        - name: api
+          image: example.org/orders/api:1.0.0
+`,
+	})
+	var v version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: source}, 201, &v)
+	if err := os.RemoveAll(root); err != nil {
+		t.Fatal(err)
+	}
+	cluster := newFakeK8sServer("test-orders")
+	defer cluster.close()
+	deliver := func(binding site.ServiceBinding, services []string) {
+		t.Helper()
+		var p workflow.Project
+		h.API("POST", env+"/delivery/projects", obj{"name": "订单 " + binding.TargetKind, "product": v.Product, "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID, "selectedServices": services}, 201, &p)
+		project := env + "/delivery/projects/" + p.ID
+		h.API("PUT", env+"/site/plan", site.SavePlanRequest{
+			ProjectID: p.ID, Product: v.Product, VersionID: v.ID, Bindings: []site.ServiceBinding{binding},
+		}, 200, nil)
+		if binding.TargetKind == "container" {
+			adoptLatestPendingManifest(t, h, h.EnvID, "api")
+		}
+		var plan workflow.DeliveryPlan
+		h.API("POST", project+"/plan", obj{}, 200, &plan)
+		if len(plan.Items) != 2 {
+			t.Fatalf("%s items: %+v", binding.TargetKind, plan.Items)
+		}
+		if binding.TargetKind == "host" && (plan.Items[0].TargetKind != "database" || plan.Items[1].TargetKind != "host") {
+			t.Fatalf("expected database then host: %+v", plan.Items)
+		}
+		if binding.TargetKind == "container" && (plan.Items[0].TargetKind != "container" || plan.Items[1].TargetKind != "host" || plan.Items[1].Action != workflow.ActionSkip) {
+			t.Fatalf("expected container, keep previous host: %+v", plan.Items)
+		}
+		var report site.PrecheckRun
+		h.API("POST", env+"/site/prechecks", obj{"projectId": p.ID, "versionId": v.ID}, 201, &report)
+		if !report.GateSatisfied {
+			t.Fatalf("precheck: %+v", report.Items)
+		}
+		h.API("POST", project+"/actions/start", obj{}, 202, nil)
+		result := advanceUntilProjectSettled(t, h, h.EnvID, p.ID, 30*time.Second)
+		if result["status"] == workflow.StatusPendingVerification {
+			h.API("POST", project+"/actions/verify", obj{}, 200, nil)
+			result = advanceUntilProjectSettled(t, h, h.EnvID, p.ID, 30*time.Second)
+		}
+		if result["status"] != workflow.StatusPendingAcceptance {
+			t.Fatalf("%s end: %v %+v", binding.TargetKind, result["status"], result["summary"])
+		}
+		var receipt workflow.AcceptanceReport
+		h.API("POST", project+"/actions/accept", obj{}, 200, &receipt)
+		t.Logf("%s delivery accepted, version=%s", binding.TargetKind, v.Version)
+	}
+	deliver(site.ServiceBinding{ServiceName: "api", TargetKind: "host", Hosts: h.AgentNames(), Replicas: 1}, []string{"orders-db", "api"})
+	if data, err := os.ReadFile(marker); err != nil || string(data) != "ready" {
+		t.Fatalf("agent marker: %v", err)
+	}
+	var value int
+	if err := h.DB.QueryRow(`SELECT value FROM "` + schema + `".delivery_probe`).Scan(&value); err != nil || value != 17 {
+		t.Fatalf("database: %d %v", value, err)
+	}
+	h.API("PUT", env+"/integrations/k8s_cluster", obj{"enabled": true, "config": obj{
+		"apiServer": cluster.srv.URL, "namespace": "orders", "rolloutTimeoutSeconds": 10,
+	}, "credentials": obj{"bearerToken": "test-orders"}}, 200, nil)
+	deliver(site.ServiceBinding{ServiceName: "api", TargetKind: "container", Replicas: 2}, []string{"api"})
+	if _, ok := cluster.currentObject("Deployment", "orders", "orders"); !ok {
+		t.Fatal("missing Deployment")
+	}
+	var kinds string
+	if err := h.DB.QueryRow(`SELECT string_agg(target_kind,',' ORDER BY target_kind) FROM delivery_live_inventory WHERE environment_id=$1 AND product=$2 AND version_id=$3`, h.EnvID, v.Product, v.ID).Scan(&kinds); err != nil || kinds != "container,database,host" {
+		t.Fatalf("inventory: %q %v", kinds, err)
+	}
+}

@@ -30,6 +30,7 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/wire"
+	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
@@ -710,4 +711,21 @@ func (h *ClusterHarness) StartScheduler() func() {
 	}
 	h.T.Cleanup(stop)
 	return stop
+}
+
+// RegisterProductConnection 创建隔离的业务库 schema，并通过正式接口登记环境连接。
+func (h *ClusterHarness) RegisterProductConnection(env, name string) (dbconn.DatabaseConnectionInput, string, string) {
+	h.T.Helper()
+	jdbc, user, pw, schema := h.PGTargetSchema()
+	u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
+	if err != nil || u.Hostname() != "127.0.0.1" {
+		h.T.Fatal("private PostgreSQL required")
+	}
+	port, _ := strconv.Atoi(u.Port())
+	in := dbconn.DatabaseConnectionInput{Name: name, DBName: strings.TrimPrefix(u.Path, "/"), Password: pw, Config: dbconn.Config{
+		Host: u.Hostname(), Port: port, Username: user, Settings: []dbconn.Setting{{Key: "sslmode", Value: "disable"}, {Key: "currentSchema", Value: schema}},
+	}}
+	var d dbconn.DatabaseConnectionDetail
+	h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
+	return in, d.ID, schema
 }

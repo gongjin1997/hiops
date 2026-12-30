@@ -6,8 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -371,11 +369,11 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 		}
 		return check
 	}
-	registerProductConnection(t, h, "main", "业务库")
+	h.RegisterProductConnection("main", "业务库")
 	probe(2)
-	in, id, schema := registerProductConnection(t, h, h.EnvID, "业务库")
+	in, id, schema := h.RegisterProductConnection(h.EnvID, "业务库")
 	probe(1)
-	_, _, other := registerProductConnection(t, h, h.EnvID, "报表库")
+	_, _, other := h.RegisterProductConnection(h.EnvID, "报表库")
 	ok := probe(0)
 	single := base + "/database-connections/" + id
 	h.API("POST", single+"/test", map[string]int{"revision": 1}, 200, nil)
@@ -559,22 +557,6 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	})
 }
 
-func registerProductConnection(t *testing.T, h *sampleproduct.ClusterHarness, env, name string) (dbconn.DatabaseConnectionInput, string, string) {
-	t.Helper()
-	jdbc, user, pw, schema := h.PGTargetSchema()
-	u, err := url.Parse(strings.TrimPrefix(jdbc, "jdbc:"))
-	if err != nil || u.Hostname() != "127.0.0.1" {
-		t.Fatal("private PostgreSQL required")
-	}
-	port, _ := strconv.Atoi(u.Port())
-	in := dbconn.DatabaseConnectionInput{Name: name, DBName: strings.TrimPrefix(u.Path, "/"), Password: pw, Config: dbconn.Config{
-		Host: u.Hostname(), Port: port, Username: user, Settings: []dbconn.Setting{{Key: "sslmode", Value: "disable"}, {Key: "currentSchema", Value: schema}},
-	}}
-	var d dbconn.DatabaseConnectionDetail
-	h.API("POST", "/api/v1/environments/"+env+"/database-connections", in, 201, &d)
-	return in, d.ID, schema
-}
-
 func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	h.AllowLocalOutbound()
@@ -585,10 +567,10 @@ func TestD26PrecheckConnectionSnapshotPostgres(t *testing.T) {
  VALUES('v','shop','1','ready',repeat('a',64),'[{"name":"sales"},{"name":"backup"}]')`); err != nil {
 		t.Fatal(err)
 	}
-	_, primary, _ := registerProductConnection(t, h, h.EnvID, "sales")
-	_, backup, _ := registerProductConnection(t, h, h.EnvID, "backup")
-	_, unused, _ := registerProductConnection(t, h, h.EnvID, "admin")
-	_, other, _ := registerProductConnection(t, h, "main", "sales")
+	_, primary, _ := h.RegisterProductConnection(h.EnvID, "sales")
+	_, backup, _ := h.RegisterProductConnection(h.EnvID, "backup")
+	_, unused, _ := h.RegisterProductConnection(h.EnvID, "admin")
+	_, other, _ := h.RegisterProductConnection("main", "sales")
 
 	type outcome struct {
 		run site.PrecheckRun
