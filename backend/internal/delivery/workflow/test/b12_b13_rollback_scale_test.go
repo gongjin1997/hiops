@@ -2,7 +2,9 @@ package workflow_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -1700,9 +1702,9 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	update(`ALTER TABLE config_certificates RENAME TO b12_missing_certificates`)
 	reject("PRECHECK_DIGEST_ERROR", pv[0], pv[1])
 	update(`ALTER TABLE b12_missing_certificates RENAME TO config_certificates`)
-	update(`ALTER TABLE delivery_precheck_runs RENAME TO b12_broken_prechecks`)
+	update(`ALTER VIEW delivery_precheck_scopes RENAME TO b12_broken_prechecks`)
 	reject("PRECHECK_ERROR", pv[0], pv[1])
-	update(`ALTER TABLE b12_broken_prechecks RENAME TO delivery_precheck_runs`)
+	update(`ALTER VIEW b12_broken_prechecks RENAME TO delivery_precheck_scopes`)
 	// Only the failed version needs the item table. A SQL error on the
 	// first read must not turn the other valid version into a second error.
 	update(`UPDATE delivery_precheck_runs SET gate_satisfied=false,status='failed',failed_count=1 WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv[0].ID)
@@ -1911,4 +1913,39 @@ func TestDeliveryRetryDispatchInputsPostgres(t *testing.T) {
 
 func sqlFixtureConnections() []version.ConnectionSpec {
 	return []version.ConnectionSpec{{Name: "test", URLParam: "DB_JDBC_URL", UserParam: "DB_USERNAME", PasswordParam: "DB_PASSWORD"}}
+}
+
+func TestProjectBoundRollbackPrecheckPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	h := f.h
+	f.plan(t, "/plan")
+	f.stageAdmission(t)
+	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	versionID := f.versions[0].ID
+	latest := func(id string) (site.PrecheckRun, error) {
+		return h.Server.Sites.GetLatestProjectPrecheck(t.Context(), h.EnvID, versionID, id)
+	}
+	check, err := latest(f.project.ID)
+	if err != nil || !check.GateSatisfied {
+		t.Fatal("rollback did not receive its own check", err)
+	}
+	var other workflow.Project
+	h.API("POST", base, map[string]any{"name": "other", "product": f.project.Product, "scenario": "rollback", "targetVersionId": versionID}, 201, &other)
+	if _, err := latest(other.ID); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("second rollback reused the first project's check: %v", err)
+	}
+	if _, issues := h.Server.Sites.CheckServicesPrecheckGate(t.Context(), h.EnvID, versionID, []string{"lab"}); len(issues) != 1 || issues[0].Code != "PRECHECK_REQUIRED" {
+		t.Errorf("rollback affected ordinary deployment: %v", issues)
+	}
+	planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,created_at)
+ VALUES('ordinary-failure',$1,$2,$3,now()+interval '1 minute')`, h.EnvID, f.project.Product, versionID)
+	if got, err := latest(f.project.ID); err != nil || got.ID != check.ID {
+		t.Errorf("ordinary check replaced rollback: %q %v", got.ID, err)
+	}
+	var page workflow.DeliveryProjectPage
+	h.API("GET", base+"?precheckId="+check.ID, nil, 200, &page)
+	if len(page.Items) != 1 || page.Items[0].ID != f.project.ID {
+		t.Errorf("expected only the original rollback in precheck selector, got %d", len(page.Items))
+	}
+	h.API("POST", f.path+"/actions/start", map[string]any{}, 202, nil)
 }

@@ -195,14 +195,13 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	if err := lockPrecheckConnections(ctx, tx, envID, plan.connections, plan.databases); err != nil {
 		return PrecheckRun{}, err
 	}
-	scopeJSON, _ := json.Marshal(store.TextList(run.Services))
 	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO delivery_precheck_runs(
  id, environment_id, product, version_id, input_digest, status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
 ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
 		run.ID, run.EnvID, run.Product, run.VersionID, run.InputDigest, run.Status, run.GateSatisfied,
 		run.PassedCount, run.WarningCount, run.FailedCount, run.WaivedCount, run.Actor, run.CreatedAt,
-		run.ProjectID, scopeJSON,
+		run.ProjectID, pq.Array(store.TextList(run.Services)),
 	)); err != nil {
 		return PrecheckRun{}, err
 	}
@@ -274,7 +273,7 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 	}
 	defer tx.Rollback()
 
-	row := tx.QueryRowContext(ctx, precheckSelect+" WHERE id=$1 AND environment_id=$2 FOR UPDATE", runID, envID)
+	row := tx.QueryRowContext(ctx, precheckSelect+"FROM delivery_precheck_runs WHERE id=$1 AND environment_id=$2 FOR UPDATE", runID, envID)
 	run, err := readPrecheckRun(ctx, tx, row, false)
 	if err != nil {
 		return PrecheckRun{}, err
@@ -326,16 +325,9 @@ type PrecheckScope struct {
 func projectPrecheckScope(ctx context.Context, q siteQueryer, envID, projectID, versionID string) (PrecheckScope, error) {
 	var scope PrecheckScope
 	var services pq.StringArray
-	err := q.QueryRowContext(ctx, `SELECT coalesce((
-  SELECT array_agg(DISTINCT service_name ORDER BY service_name) FROM delivery_v2_plan_items
-  WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action NOT IN ('skip','check')
- ),CASE WHEN p.scenario='rollback' THEN '{}'::text[] ELSE p.selected_services END),CASE WHEN p.scenario='rollback' THEN p.id ELSE '' END
- FROM delivery_v2_projects p JOIN delivery_product_versions v ON v.id=$3 AND v.product=p.product
- WHERE p.environment_id=$1 AND p.id=$2 AND (p.target_version_id=$3 OR
-  (p.scenario='rollback' AND p.target_version_id='' AND EXISTS (
-    SELECT FROM delivery_v2_plan_items
-    WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action='rollback'
-  )))`, envID, projectID, versionID).Scan(&services, &scope.RollbackProject)
+	err := q.QueryRowContext(ctx, `SELECT t.services,t.rollback_project
+ FROM delivery_project_precheck_targets t JOIN delivery_product_versions v ON v.id=t.version_id AND v.product=t.product
+ WHERE t.environment_id=$1 AND t.project_id=$2 AND t.version_id=$3`, envID, projectID, versionID).Scan(&services, &scope.RollbackProject)
 	scope.Services = services
 	return scope, err
 }
@@ -350,7 +342,7 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 	}
 	defer tx.Rollback()
 	if projectID == "" {
-		row := tx.QueryRowContext(ctx, precheckSelect+`
+		row := tx.QueryRowContext(ctx, precheckSelect+`FROM delivery_precheck_runs
  WHERE environment_id=$1 AND ($2='' OR version_id=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID)
 		return readPrecheckRun(ctx, tx, row, false)
 	}
@@ -358,17 +350,16 @@ func (s *Service) GetLatestProjectPrecheck(ctx context.Context, envID, versionID
 	if err != nil {
 		return PrecheckRun{}, err
 	}
-	return coveringPrecheckTx(ctx, tx, envID, versionID, need.Services, false)
+	return coveringPrecheckTx(ctx, tx, envID, versionID, need, false)
 }
 
 // [] covers the whole version. It is the only acceptable scope for a
 // whole-version check. A narrower, unrelated run does not supersede it.
-func coveringPrecheckTx(ctx context.Context, tx *sql.Tx, envID, versionID string, need []string, gate bool) (PrecheckRun, error) {
-	scope, _ := json.Marshal(store.TextList(need))
-	row := tx.QueryRowContext(ctx, precheckSelect+`
+func coveringPrecheckTx(ctx context.Context, tx *sql.Tx, envID, versionID string, need PrecheckScope, gate bool) (PrecheckRun, error) {
+	row := tx.QueryRowContext(ctx, precheckSelect+`FROM delivery_precheck_scopes
  WHERE environment_id=$1 AND version_id=$2
- AND (services='[]'::jsonb OR ($3::jsonb<>'[]'::jsonb AND services @> $3::jsonb))
- ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, scope)
+ AND rollback_project=$3 AND delivery_precheck_covers(services,$4)
+ ORDER BY created_at DESC,id DESC LIMIT 1`, envID, versionID, need.RollbackProject, pq.Array(store.TextList(need.Services)))
 	return readPrecheckRun(ctx, tx, row, gate)
 }
 
@@ -423,7 +414,7 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 }
 
 func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, scope PrecheckScope, prior *precheckPlan) (string, []httpx.GateViolation) {
-	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, scope.Services, true)
+	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, scope, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", []httpx.GateViolation{{
 			Gate:    "precheck",
@@ -502,20 +493,16 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 
 const precheckSelect = `SELECT id, environment_id, product, version_id, coalesce(input_digest,''), status, gate_satisfied, passed_count, warning_count, failed_count, waived_count, actor, created_at,
  project_id, services
-FROM delivery_precheck_runs`
+`
 
 func readPrecheckRun(ctx context.Context, tx *sql.Tx, row *sql.Row, gate bool) (PrecheckRun, error) {
 	var run PrecheckRun
-	var scopeRaw []byte
 	err := row.Scan(
 		&run.ID, &run.EnvID, &run.Product, &run.VersionID, &run.InputDigest, &run.Status, &run.GateSatisfied,
 		&run.PassedCount, &run.WarningCount, &run.FailedCount, &run.WaivedCount, &run.Actor, &run.CreatedAt,
-		&run.ProjectID, &scopeRaw,
+		&run.ProjectID, pq.Array(&run.Services),
 	)
 	if err != nil {
-		return PrecheckRun{}, err
-	}
-	if err := json.Unmarshal(scopeRaw, &run.Services); err != nil {
 		return PrecheckRun{}, err
 	}
 	if gate && run.GateSatisfied {

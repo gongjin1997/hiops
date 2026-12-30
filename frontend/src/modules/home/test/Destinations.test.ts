@@ -152,6 +152,12 @@ describe('预检与人工检查点定位', () => {
     ]) {
       expect(matching({ ...project, ...patch }, env, check)).toBe(false)
     }
+    const rollback = { ...project, scenario: 'rollback', targetVersionId: '' }
+    const bound = { ...check, projectId: project.id }
+    expect(matching(rollback, env, bound)).toBe(true)
+    expect(matching({ ...rollback, targetVersionId: 'v' }, env, bound)).toBe(true)
+    expect(matching({ ...rollback, id: 'other' }, env, bound)).toBe(false)
+    expect(matching({ ...rollback, targetVersionId: 'new' }, env, bound)).toBe(false)
     expect(projectReadOnly({ ...project, readOnly: true })).toBe(true)
     expect(projectReadOnly({ ...project, status: 'accepted' })).toBe(true)
   })
@@ -232,6 +238,7 @@ describe('预检与人工检查点定位', () => {
       name: '项目甲',
       status: 'planned',
     }
+    let origin: string | undefined
     let superseded = false
     let ambiguous = false
     const reads: string[] = []
@@ -272,7 +279,8 @@ describe('预检与人工检查点定位', () => {
             id: scoped ? 'expired-a' : 'fresh-b',
             envId: env,
             product: projectA.product,
-            versionId: projectA.targetVersionId,
+            versionId: 'shared-version',
+            projectId: origin,
             gateSatisfied: true,
             createdAt: at,
             failedCount: 0,
@@ -334,5 +342,14 @@ describe('预检与人工检查点定位', () => {
       await locate(client, env, 'u1', row, new AbortController().signal, 'p604-a2'),
     ).toBeUndefined()
     expect(reads.at(-1)).toBe('p604-a2')
+
+    // 自动回滚没有统一的目标版本，必须核对原始工程和这条预检的版本。
+    projectA.scenario = 'rollback'
+    projectA.targetVersionId = ''
+    ambiguous = superseded = false
+    origin = 'other'
+    expect(await locate(client, env, 'u1', row, new AbortController().signal)).toBeUndefined()
+    origin = projectA.id
+    expect(await locate(client, env, 'u1', row, new AbortController().signal)).toEqual(direct)
   })
 })

@@ -17,7 +17,6 @@ import (
 	"unicode/utf8"
 
 	"hiops/internal/audit"
-	"hiops/internal/delivery/precheck"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
@@ -373,9 +372,7 @@ func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryPro
 		func(last *DeliveryProjectItem) string { return q.cursor(last.ID, last.CreatedAt) }, query+`
  AND ($8='' OR (created_at,id)<($9,$8))
  AND ($10='' OR p.id IN (
-   SELECT covered.id FROM delivery_precheck_runs latest
-   CROSS JOIN LATERAL (SELECT p.id`+precheck.CoveredProjects+`) covered
-   WHERE latest.environment_id=$1 AND latest.id=$10
+   SELECT project_id FROM delivery_precheck_projects WHERE environment_id=$1 AND precheck_id=$10
  ))`+order, append(args, q.limit+1, q.after.ID, q.after.At, q.precheckID)...)
 	return DeliveryProjectPage{Items: items, NextCursor: next}, err
 }

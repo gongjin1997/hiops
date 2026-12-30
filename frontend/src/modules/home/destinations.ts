@@ -14,7 +14,14 @@ import L from './taskMessages.json'
 
 type Latest = Pick<
   PrecheckRun,
-  'envId' | 'product' | 'versionId' | 'id' | 'gateSatisfied' | 'createdAt' | 'failedCount'
+  | 'envId'
+  | 'product'
+  | 'versionId'
+  | 'id'
+  | 'projectId'
+  | 'gateSatisfied'
+  | 'createdAt'
+  | 'failedCount'
 >
 interface Step {
   key: string
@@ -61,13 +68,15 @@ export function sameCheck(env: string, check: Check, data: Latest) {
 
 export function matching(project: Target, env: string, check: Check) {
   return (
-    project.scenario !== 'rollback' &&
     project.scenario !== 'dialingTest' &&
     project.envId === env &&
     project.id &&
     project.id !== '.' &&
     project.id !== '..' &&
-    project.targetVersionId === check.versionId &&
+    (project.scenario === 'rollback'
+      ? project.id === check.projectId &&
+        (project.targetVersionId === '' || project.targetVersionId === check.versionId)
+      : project.targetVersionId === check.versionId) &&
     project.product === check.product
   )
 }
@@ -169,7 +178,8 @@ export async function locate(
   if (choice && !selected) return
 
   // 列表已按服务范围筛选。跳转前再核对选中工程，预览时只需核对一项。
-  const projectId = (selected ?? projects[0])?.id
+  const target = selected ?? projects[0]
+  const projectId = target?.id
   let latest: Latest
   try {
     latest = await api.get<Latest>(envApi(env, '/site/prechecks/latest'), {
@@ -181,6 +191,7 @@ export async function locate(
     throw error
   }
   if (!active() || !sameCheck(env, check, latest)) return
+  if (target?.scenario === 'rollback' && latest.projectId !== projectId) return
   if (!selected)
     return {
       preview: { check, projects, createdAt: latest.createdAt, failedCount: latest.failedCount },

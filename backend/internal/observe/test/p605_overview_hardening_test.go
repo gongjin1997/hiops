@@ -86,8 +86,8 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
  ('item-a','p604-a',$1,'service-a','host-a','install','shared-version'),
  ('item-b','p604-b',$1,'service-b','host-b','install','shared-version')`, env)
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
- ('expired-a',$1,'shared-product','shared-version','passed',true,now()-interval '48 hours','p604-a','["service-a"]'),
- ('fresh-b',$1,'shared-product','shared-version','passed',true,now(),'p604-b','["service-b"]')`, env)
+ ('expired-a',$1,'shared-product','shared-version','passed',true,now()-interval '48 hours','p604-a','{"service-a"}'),
+ ('fresh-b',$1,'shared-product','shared-version','passed',true,now(),'p604-b','{"service-b"}')`, env)
 
 	for _, pair := range [][2]string{{"p604-a", "expired-a"}, {"p604-b", "fresh-b"}} {
 		p, err := svc.GetLatestProjectPrecheck(t.Context(), env, "shared-version", pair[0])
@@ -161,7 +161,7 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 
 	// 4. A newer superset precheck covering service-a replaces expired-a.
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services)
- VALUES('fresh-ab',$1,'shared-product','shared-version','passed',true,now()+interval '1 minute','','["service-a","service-b"]')`, env)
+ VALUES('fresh-ab',$1,'shared-product','shared-version','passed',true,now()+interval '1 minute','','{"service-a","service-b"}')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 0 || len(out.Items) != 0 {
 		t.Fatalf("superset precheck must clear expired-a: count=%d items=%d", out.CountsByType.PrecheckExpired, len(out.Items))
@@ -174,14 +174,14 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
 	// 5. A whole-version expired precheck (services=[]) is NOT cleared by a narrower scoped run,
 	//    and IS cleared by a newer whole-version run.
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services) VALUES
- ('whole-exp',$1,'whole-prod','whole-ver','passed',true,now()-interval '48 hours','','[]'),
- ('narrow-fresh',$1,'whole-prod','whole-ver','passed',true,now(),'','["only-one"]')`, env)
+ ('whole-exp',$1,'whole-prod','whole-ver','passed',true,now()-interval '48 hours','','{}'),
+ ('narrow-fresh',$1,'whole-prod','whole-ver','passed',true,now(),'','{"only-one"}')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 1 || len(out.Items) != 1 || out.Items[0].PrecheckID != "whole-exp" {
 		t.Fatalf("narrow scoped run must not shadow whole-version expired run: count=%d", out.CountsByType.PrecheckExpired)
 	}
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id,services)
- VALUES('whole-fresh',$1,'whole-prod','whole-ver','passed',true,now()+interval '1 minute','','[]')`, env)
+ VALUES('whole-fresh',$1,'whole-prod','whole-ver','passed',true,now()+interval '1 minute','','{}')`, env)
 	out = readAttention()
 	if out.CountsByType.PrecheckExpired != 0 {
 		t.Fatalf("whole-version fresh run must clear whole-version expired run: count=%d", out.CountsByType.PrecheckExpired)
@@ -195,18 +195,40 @@ func TestP605ScopedPrecheckAttentionAndFailedMetricsPostgres(t *testing.T) {
  ('item-fx','p-fail-x',$1,'svc-x','host-x','install','fail-ver'),
  ('item-py','p-pass-y',$1,'svc-y','host-y','install','fail-ver')`, env)
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services) VALUES
- ('fail-x',$1,'fail-prod','fail-ver','failed',false,2,now()-interval '10 minutes','p-fail-x','["svc-x"]'),
- ('pass-y',$1,'fail-prod','fail-ver','passed',true,0,now(),'p-pass-y','["svc-y"]')`, env)
+ ('fail-x',$1,'fail-prod','fail-ver','failed',false,2,now()-interval '10 minutes','p-fail-x','{"svc-x"}'),
+ ('pass-y',$1,'fail-prod','fail-ver','passed',true,0,now(),'p-pass-y','{"svc-y"}')`, env)
 	rep := readMetrics()
 	if rep.FailedPrecheckCount != 1 || len(rep.FailedPrechecks) != 1 ||
 		rep.FailedPrechecks[0].ID != "fail-x" || rep.FailedPrechecks[0].ProjectID != "p-fail-x" {
 		t.Fatalf("disjoint pass shadowed scoped failed precheck: count=%d items=%d", rep.FailedPrecheckCount, len(rep.FailedPrechecks))
 	}
 	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,failed_count,created_at,project_id,services)
- VALUES('pass-x',$1,'fail-prod','fail-ver','passed',true,0,now()+interval '1 minute','p-fail-x','["svc-x"]')`, env)
+ VALUES('pass-x',$1,'fail-prod','fail-ver','passed',true,0,now()+interval '1 minute','p-fail-x','{"svc-x"}')`, env)
 	rep = readMetrics()
 	if rep.FailedPrecheckCount != 0 {
 		t.Fatalf("covering pass did not clear scoped failed precheck: count=%d", rep.FailedPrecheckCount)
+	}
+
+	// 自动回滚的每个实际版本各自保留待办。其他工程恰好检查同版整版时，不改变它们。
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
+ VALUES('back',$1,'实例回退','fail-prod','rollback','planned','precheck')`, env)
+	u01Exec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action,to_version_id) VALUES
+ ('back-x','back',$1,'svc-x','host-x','rollback','fail-ver'),
+ ('back-y','back',$1,'svc-y','host-y','rollback','old-ver')`, env)
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id) VALUES
+ ('fail-back',$1,'fail-prod','fail-ver','failed',false,now()-interval '1 hour','back'),
+ ('expired-back',$1,'fail-prod','old-ver','passed',true,now()-interval '48 hours','back'),
+ ('passed-all',$1,'fail-prod','fail-ver','passed',true,now(),''),
+ ('passed-old',$1,'fail-prod','old-ver','passed',true,now(),'')`, env)
+	out, rep = readAttention(), readMetrics()
+	if len(out.Items) != 1 || out.Items[0].PrecheckID != "expired-back" || out.Items[0].ProjectID != "back" ||
+		len(rep.FailedPrechecks) != 1 || rep.FailedPrechecks[0].ID != "fail-back" || rep.FailedPrechecks[0].ProjectID != "back" {
+		t.Fatal("the two rollback prechecks must link to their own project")
+	}
+	u01Exec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,status,gate_satisfied,created_at,project_id) VALUES
+ ('fixed-back',$1,'fail-prod','fail-ver','passed',true,now(),'back')`, env)
+	if readMetrics().FailedPrecheckCount != 0 || readAttention().CountsByType.PrecheckExpired != 1 {
+		t.Fatal("a passing recheck should clear only the same rollback target")
 	}
 }
 

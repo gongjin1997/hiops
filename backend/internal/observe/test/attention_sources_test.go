@@ -44,7 +44,9 @@ func TestAttentionCheckpointAndExpiryPostgres(t *testing.T) {
  INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,created_at)
  VALUES('main','own','check',1,'initial-admin','running','a','a',now()-interval '1 minute'),('main','past','check',1,'initial-admin','failed','b','b',now());
  INSERT INTO flow_steps(environment_id,run_id,key,kind,state) VALUES('main','own','one','checkpoint','waiting'),('main','own','two','checkpoint','waiting'),
- ('main','past','three','checkpoint','waiting'),('main','own','other','delivery_plan','waiting');
+ ('main','past','three','checkpoint','waiting');
+ INSERT INTO flow_steps(environment_id,run_id,key,kind,state,delivery_project_id)
+ VALUES('main','own','other','wait_acceptance','waiting','project');
  INSERT INTO flow_events(environment_id,run_id,step,action,actor,reason) VALUES('main','own','one','waiting','worker','private-fixture')`)
 	if err != nil {
 		t.Fatal(err)

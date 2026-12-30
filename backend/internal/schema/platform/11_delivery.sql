@@ -200,9 +200,9 @@ CREATE TABLE delivery_precheck_runs (
  created_at timestamptz NOT NULL DEFAULT now(),
  input_digest text NOT NULL DEFAULT '',
  project_id text NOT NULL DEFAULT '',
- services jsonb NOT NULL DEFAULT '[]'
+ services delivery_text_list NOT NULL
 );
-CREATE INDEX ON delivery_precheck_runs (environment_id, version_id, created_at DESC);
+CREATE INDEX ON delivery_precheck_runs (environment_id, version_id, created_at DESC, id DESC);
 
 -- 预检里的每一项。
 CREATE TABLE delivery_precheck_items (
@@ -315,6 +315,62 @@ CREATE INDEX ON delivery_v2_plan_items (project_id, seq, id);
 -- 按同一实例上次成功交付的目标版本定位清单。只索引已有容器回执的成功计划项。
 CREATE INDEX ON delivery_v2_plan_items (environment_id, service_name, target_key, to_version_id, finished_at DESC NULLS LAST, id DESC)
  WHERE target_kind='container' AND execution_status IN ('succeeded','succeeded_with_warnings');
+
+-- 回滚按本工程的历史主机和清单检查。普通工程可共用同一版本的现场规划。
+CREATE VIEW delivery_precheck_scopes AS
+ SELECT r.*, coalesce(p.id,'') AS rollback_project
+ FROM delivery_precheck_runs r LEFT JOIN delivery_v2_projects p
+   ON p.id=r.project_id AND p.environment_id=r.environment_id AND p.scenario='rollback';
+
+-- 空清单表示整版，只能由整版预检覆盖。
+CREATE FUNCTION delivery_precheck_covers(checked text[], needed text[]) RETURNS boolean
+ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+ SELECT cardinality(checked)=0 OR (cardinality(needed)>0 AND checked @> needed)
+$$;
+
+-- 过期和失败待办只保留没有被后续预检完整覆盖的记录。
+CREATE VIEW delivery_current_prechecks AS
+ SELECT r.* FROM delivery_precheck_scopes r
+ WHERE NOT EXISTS (
+  SELECT FROM delivery_precheck_scopes n
+  WHERE n.environment_id=r.environment_id AND n.version_id=r.version_id
+    AND n.rollback_project=r.rollback_project AND (r.version_id<>'' OR n.product=r.product)
+    AND (n.created_at,n.id)>(r.created_at,r.id)
+    AND delivery_precheck_covers(n.services,r.services)
+ );
+
+-- 固定目标只认选定版本。自动回滚则为每个实际回滚版本分别列出服务。
+CREATE VIEW delivery_project_precheck_targets AS
+ SELECT p.id AS project_id,p.environment_id,p.product,p.status,v.version_id,
+        CASE WHEN p.scenario='rollback' THEN p.id ELSE '' END AS rollback_project,
+        coalesce(plan.services,CASE WHEN p.scenario='rollback' THEN '{}'::text[] ELSE p.selected_services END) AS services
+ FROM delivery_v2_projects p
+ CROSS JOIN LATERAL (
+  SELECT p.target_version_id AS version_id WHERE p.target_version_id<>''
+  UNION ALL
+  SELECT DISTINCT i.to_version_id FROM delivery_v2_plan_items i
+  WHERE p.scenario='rollback' AND p.target_version_id='' AND i.project_id=p.id
+    AND i.environment_id=p.environment_id AND i.action='rollback' AND i.to_version_id<>''
+ ) v
+ CROSS JOIN LATERAL (
+  SELECT array_agg(DISTINCT i.service_name ORDER BY i.service_name) AS services
+  FROM delivery_v2_plan_items i WHERE i.project_id=p.id AND i.environment_id=p.environment_id
+    AND i.to_version_id=v.version_id AND i.action NOT IN ('skip','check')
+ ) plan
+ WHERE p.scenario<>'dialingTest';
+
+-- 一个整版预检仍可能适用于部分工程，即使某个服务已经单独重新检查过。
+CREATE VIEW delivery_precheck_projects AS
+ SELECT r.id AS precheck_id,p.project_id,p.environment_id,p.status
+ FROM delivery_precheck_scopes r JOIN delivery_project_precheck_targets p
+   ON p.environment_id=r.environment_id AND p.product=r.product AND p.version_id=r.version_id
+   AND p.rollback_project=r.rollback_project AND delivery_precheck_covers(r.services,p.services)
+ WHERE NOT EXISTS (
+  SELECT FROM delivery_precheck_scopes n
+  WHERE n.environment_id=r.environment_id AND n.version_id=r.version_id
+    AND n.rollback_project=r.rollback_project AND (n.created_at,n.id)>(r.created_at,r.id)
+    AND delivery_precheck_covers(n.services,p.services)
+ );
 
 -- 步骤的豁免。
 CREATE TABLE delivery_v2_step_waivers (

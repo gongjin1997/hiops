@@ -249,7 +249,7 @@ func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	}
 	exec("UPDATE delivery_precheck_runs SET created_at=now()-interval '5 min' WHERE id=$1", run.ID)
 	exec(`INSERT INTO delivery_precheck_runs(id,environment_id,version_id,services,created_at)
- SELECT 'narrow-'||n,$1,$2,jsonb_build_array($3::text),now()-n*interval '1 second' FROM generate_series(1,75) n`, h.EnvID, pv.ID, other)
+ SELECT 'narrow-'||n,$1,$2,ARRAY[$3::text],now()-n*interval '1 second' FROM generate_series(1,75) n`, h.EnvID, pv.ID, other)
 	latest := func(project, want string) {
 		t.Helper()
 		got, err := svc.GetLatestProjectPrecheck(ctx, h.EnvID, pv.ID, project)
@@ -269,8 +269,8 @@ func TestPrecheckCoveringHistoryPostgres(t *testing.T) {
 	// A more recent failed run covering both services supersedes the
 	// older result even though it belongs to another project.
 	exec(`INSERT INTO delivery_precheck_runs(id,environment_id,version_id,project_id,services,created_at)
- VALUES('wider',$1,$2,'other',jsonb_build_array($3::text,'cfg-core'),now()),
-       ('other-env','different',$2,'other','[]',now()+interval '1 minute')`, h.EnvID, pv.ID, other)
+ VALUES('wider',$1,$2,'other',ARRAY[$3::text,'cfg-core'],now()),
+       ('other-env','different',$2,'other','{}',now()+interval '1 minute')`, h.EnvID, pv.ID, other)
 	latest("d05-proj", "wider")
 	if _, violations := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, scope); len(violations) != 1 || violations[0].Code != "precheck_stale" {
 		t.Error("a newer stale run must not be bypassed")

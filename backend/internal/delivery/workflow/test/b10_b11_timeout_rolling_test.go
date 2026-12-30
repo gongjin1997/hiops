@@ -690,8 +690,8 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 					codes := f.behindWriter(t, h, path, 1, func() {
 						switch change {
 						case "newlyFailed":
-							planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,status,gate_satisfied,created_at)
- SELECT 'new-failure',environment_id,product,version_id,input_digest,'failed',false,now() FROM delivery_precheck_runs WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
+							planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,project_id,services,status,gate_satisfied,created_at)
+ SELECT 'new-failure',environment_id,product,version_id,input_digest,project_id,services,'failed',false,now() FROM delivery_precheck_runs WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
 						case "expired":
 							planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days' WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
 						case "nodeChanged":

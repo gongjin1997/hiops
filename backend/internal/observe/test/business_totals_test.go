@@ -133,7 +133,7 @@ func BenchmarkBusinessMetricsPostgres(b *testing.B) {
  INSERT INTO exec_targets(id,run_id,step_id,target_key,status)
  SELECT id,id,id,'worker',CASE WHEN status='running' THEN 'manual_intervention' ELSE 'succeeded' END FROM exec_runs;
  INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,services,status,gate_satisfied,created_at)
- SELECT 'p-'||i,'e-'||(i%8),'app','v-'||(i%400),'["service"]',
+ SELECT 'p-'||i,'e-'||(i%8),'app','v-'||(i%400),'{"service"}',
  CASE WHEN i%3=0 THEN 'failed' ELSE 'passed' END, i%3<>0, now()-make_interval(secs=>i)
  FROM generate_series(1,3200) i;
  INSERT INTO env_environments(id,name) VALUES('tiny','tiny');
