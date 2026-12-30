@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hiops/internal/audit"
+	"hiops/internal/delivery/kubeyaml"
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/store"
@@ -31,81 +32,6 @@ const (
 	LabelService   = "hiops.io/service"
 	LabelRevision  = "hiops.io/revision"
 )
-
-// AllowedResourceKinds is the exact P5-20 #4 whitelist of namespace-scoped Kubernetes
-// resource kinds accepted by container manifest revisions and Server-Side Apply.
-// Cluster-scoped kinds (ClusterRole, Namespace, PersistentVolume, CRD, etc.) are rejected.
-var AllowedResourceKinds = map[string]string{
-	"Deployment":              "/apis/apps/v1/namespaces/%s/deployments",
-	"StatefulSet":             "/apis/apps/v1/namespaces/%s/statefulsets",
-	"DaemonSet":               "/apis/apps/v1/namespaces/%s/daemonsets",
-	"Job":                     "/apis/batch/v1/namespaces/%s/jobs",
-	"CronJob":                 "/apis/batch/v1/namespaces/%s/cronjobs",
-	"Service":                 "/api/v1/namespaces/%s/services",
-	"ConfigMap":               "/api/v1/namespaces/%s/configmaps",
-	"Secret":                  "/api/v1/namespaces/%s/secrets",
-	"Ingress":                 "/apis/networking.k8s.io/v1/namespaces/%s/ingresses",
-	"PersistentVolumeClaim":   "/api/v1/namespaces/%s/persistentvolumeclaims",
-	"ServiceAccount":          "/api/v1/namespaces/%s/serviceaccounts",
-	"HorizontalPodAutoscaler": "/apis/autoscaling/v2/namespaces/%s/horizontalpodautoscalers",
-}
-
-// ResourceCollectionPath returns the Kubernetes REST collection path for a whitelisted
-// namespace-scoped kind, or an error for disallowed / cluster-scoped kinds.
-func ResourceCollectionPath(kind, ns string) (string, error) {
-	tmpl, ok := AllowedResourceKinds[strings.TrimSpace(kind)]
-	if !ok {
-		return "", fmt.Errorf("不支持或不允许的 Kubernetes 资源类型（仅允许命名空间级白名单对象）: %s", kind)
-	}
-	ns = strings.TrimSpace(ns)
-	if ns == "" {
-		ns = "default"
-	}
-	return fmt.Sprintf(tmpl, ns), nil
-}
-
-// ValidateManifestYAML parses multi-doc YAML and enforces that every object is one of
-// the 12 allowed namespace-scoped Kubernetes kinds with a non-empty metadata.name.
-// Placeholders (${PARAM}) are safely normalized during save-time validation.
-func ValidateManifestYAML(raw []byte) ([]map[string]any, error) {
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return nil, errors.New("容器清单内容不能为空")
-	}
-	sanitized := version.ParamPlaceholder.ReplaceAllString(string(raw), "hiops-param-placeholder")
-	docs, err := ParseMultiYAMLManifest([]byte(sanitized))
-	if err != nil {
-		return nil, err
-	}
-	if err := validateManifestDocuments(docs); err != nil {
-		return nil, err
-	}
-	return docs, nil
-}
-
-func validateManifestDocuments(docs []map[string]any) error {
-	if len(docs) == 0 {
-		return errors.New("容器应用快照缺少渲染对象")
-	}
-	for idx, doc := range docs {
-		kind, _ := doc["kind"].(string)
-		kind = strings.TrimSpace(kind)
-		if kind == "" {
-			return fmt.Errorf("容器清单第 %d 个对象缺少 kind", idx+1)
-		}
-		if _, ok := AllowedResourceKinds[kind]; !ok {
-			return fmt.Errorf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
-		}
-		meta, _ := doc["metadata"].(map[string]any)
-		if meta == nil {
-			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
-		}
-		name, _ := meta["name"].(string)
-		if strings.TrimSpace(name) == "" {
-			return fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
-		}
-	}
-	return nil
-}
 
 // RenderOptions controls platform-side container manifest rendering (P5-20 #4 / B24).
 type RenderOptions struct {
@@ -151,7 +77,7 @@ func RenderManifests(rawYAML []byte, opts RenderOptions) (RenderedBundle, error)
 }
 
 func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, error) {
-	docs, err := ParseMultiYAMLManifest([]byte(substituted))
+	docs, err := kubeyaml.Parse([]byte(substituted))
 	if err != nil {
 		return RenderedBundle{}, err
 	}
@@ -162,20 +88,10 @@ func renderSubstituted(substituted string, opts RenderOptions) (RenderedBundle, 
 
 	images := indexImages(opts)
 	var rewrittenImages []string
-	for idx, doc := range docs {
+	for _, doc := range docs {
 		kind, _ := doc["kind"].(string)
 		kind = strings.TrimSpace(kind)
-		if _, ok := AllowedResourceKinds[kind]; !ok {
-			return RenderedBundle{}, fmt.Errorf("容器清单第 %d 个对象不允许使用资源类型 %s（仅支持命名空间级对象）", idx+1, kind)
-		}
 		meta, _ := doc["metadata"].(map[string]any)
-		if meta == nil {
-			return RenderedBundle{}, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata", idx+1, kind)
-		}
-		name, _ := meta["name"].(string)
-		if strings.TrimSpace(name) == "" {
-			return RenderedBundle{}, fmt.Errorf("容器清单第 %d 个对象（%s）缺少 metadata.name", idx+1, kind)
-		}
 		docNS, _ := meta["namespace"].(string)
 		if strings.TrimSpace(docNS) == "" {
 			docNS = ns
@@ -535,7 +451,7 @@ func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, c
 	if envID == "" || serviceName == "" {
 		return ManifestRevision{}, errors.New("envId 与 serviceName 不能为空")
 	}
-	docs, err := ValidateManifestYAML([]byte(content))
+	docs, err := version.ParseContainerManifest(content)
 	if err != nil || containsSecretMask(docs) {
 		return ManifestRevision{}, errManifestContent
 	}
@@ -605,7 +521,7 @@ func DecideRevision(ctx context.Context, db *sql.DB, envID, serviceName, revisio
 	var action string
 	switch status {
 	case RevisionStatusActive:
-		if _, err := ValidateManifestYAML([]byte(target.Content)); err != nil {
+		if _, err := version.ParseContainerManifest(target.Content); err != nil {
 			return ManifestRevision{}, errManifestContent
 		}
 		action = "k8s.manifest.adopt"
@@ -639,7 +555,7 @@ func SaveAppliedSnapshot(ctx context.Context, db interface {
 	if db == nil || strings.TrimSpace(snap.EnvID) == "" || strings.TrimSpace(snap.ServiceName) == "" {
 		return errors.New("容器应用快照缺少数据库、环境或服务")
 	}
-	if err := validateManifestDocuments(snap.RenderedDocs); err != nil {
+	if err := kubeyaml.Validate(snap.RenderedDocs); err != nil {
 		return err
 	}
 	rawDocs, err := json.Marshal(snap.RenderedDocs)
@@ -671,7 +587,7 @@ func appliedSnapshots(ctx context.Context, db *sql.DB, envID, service string) ([
 			return fmt.Errorf("解析容器应用快照失败: %w", err)
 		}
 		snap.UpdatedAt = snap.UpdatedAt.UTC()
-		return validateManifestDocuments(snap.RenderedDocs)
+		return kubeyaml.Validate(snap.RenderedDocs)
 	}, `SELECT environment_id,service_name,revision_id,render_digest,namespace,rendered_docs,applied_run_id,updated_at
  FROM delivery_k8s_applied_snapshots WHERE environment_id=$1 AND ($2='' OR service_name=$2) ORDER BY service_name`, envID, service)
 }

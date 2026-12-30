@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -612,4 +613,22 @@ func TestVersionFileDeclarationsPostgres(t *testing.T) {
 		t.Error("missing rollback file accepted")
 	}
 	h.API("GET", n06Diff("v", "v"), nil, 500, nil)
+}
+
+func TestInvalidContainerManifestBeforeImportPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	body := map[string]any{"formatVersion": 2, "product": "early", "version": "1.0.0",
+		"services": []map[string]any{{"name": "orders", "app": "early", "tier": "M3", "deployMode": "container", "containerManifest": "/svc.yaml"}}}
+	for _, content := range []string{"", "kind: ConfigMap", "kind: Namespace\nmetadata: {name: cluster}", "kind: Secret\nstringData: {password: fixture-private}\n---\nmetadata: ["} {
+		rel := writeB16Fixture(t, h.KitRoot, "early/1", body, map[string]string{"/svc.yaml": content})
+		resp := h.DoRaw("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
+		raw, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || resp.StatusCode != 422 || !strings.Contains(string(raw), "orders") || !strings.Contains(string(raw), "svc.yaml") || strings.Contains(string(raw), "fixture-private") {
+			t.Fatalf("invalid baseline error: status=%d err=%v", resp.StatusCode, err)
+		}
+	}
+	const good = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: example}\ndata: {url: '${URL}'}\n---\nkind: Service\nmetadata: {name: orders}\n"
+	rel := writeB16Fixture(t, h.KitRoot, "early/1", body, map[string]string{"/svc.yaml": good})
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, nil)
 }

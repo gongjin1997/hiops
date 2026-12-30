@@ -11,9 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/delivery/kubeyaml"
 	"hiops/internal/environment"
-
-	"gopkg.in/yaml.v3"
 )
 
 // LiveWorkloadSpec represents the actual running replicas, image, and resource specs read
@@ -73,39 +72,6 @@ func RewriteImageRegistry(image, targetRegistryHost string) string {
 		repoPath = segs[len(segs)-1]
 	}
 	return target + "/" + strings.TrimPrefix(repoPath, "/")
-}
-
-// ParseMultiYAMLManifest decodes one or more YAML documents from a container manifest.
-func ParseMultiYAMLManifest(raw []byte) ([]map[string]any, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(raw))
-	var docs []map[string]any
-	for {
-		var obj map[string]any
-		err := dec.Decode(&obj)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return nil, fmt.Errorf("解析容器清单 YAML 失败: %w", err)
-		}
-		if len(obj) == 0 {
-			continue
-		}
-		// Normalize via JSON round-trip so all maps are map[string]any and numbers are JSON-compatible.
-		jb, err := json.Marshal(obj)
-		if err != nil {
-			return nil, err
-		}
-		var norm map[string]any
-		if err := json.Unmarshal(jb, &norm); err != nil {
-			return nil, err
-		}
-		docs = append(docs, norm)
-	}
-	if len(docs) == 0 {
-		return nil, errors.New("容器清单为空")
-	}
-	return docs, nil
 }
 
 func docIdentity(doc map[string]any, defaultNS string) (string, string, string) {
@@ -333,7 +299,7 @@ func ReadLiveWorkload(ctx context.Context, cluster environment.ResolvedK8sCluste
 }
 
 func getResource(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string) (map[string]any, bool, error) {
-	coll, err := ResourceCollectionPath(kind, ns)
+	coll, err := kubeyaml.CollectionPath(kind, ns)
 	if err != nil {
 		return nil, false, err
 	}
@@ -368,7 +334,7 @@ func getResource(ctx context.Context, client *http.Client, cluster environment.R
 
 // applyResourceSSA submits doc using Kubernetes Server-Side Apply (PATCH ?fieldManager=hiops&force=true).
 func applyResourceSSA(ctx context.Context, client *http.Client, cluster environment.ResolvedK8sCluster, kind, ns, name string, doc map[string]any) (map[string]any, error) {
-	coll, err := ResourceCollectionPath(kind, ns)
+	coll, err := kubeyaml.CollectionPath(kind, ns)
 	if err != nil {
 		return nil, err
 	}
@@ -426,7 +392,7 @@ func deleteOwnedResource(ctx context.Context, client *http.Client, cluster envir
 	if err != nil {
 		return err
 	}
-	coll, err := ResourceCollectionPath(kind, ns)
+	coll, err := kubeyaml.CollectionPath(kind, ns)
 	if err != nil {
 		return err
 	}

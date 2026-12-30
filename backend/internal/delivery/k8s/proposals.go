@@ -83,7 +83,7 @@ func AddProposalsTx(ctx context.Context, tx *sql.Tx, env string, files []version
 	}, add, func(_ int, it next) ([]any, error) {
 		idx := byName[it.name]
 		file := files[idx]
-		if _, err := ValidateManifestYAML([]byte(file.Content)); err != nil {
+		if _, err := version.ParseContainerManifest(file.Content); err != nil {
 			return nil, fmt.Errorf("服务 %s 的容器清单无效: %w", it.name, err)
 		}
 		return []any{store.UID(), env, it.name, it.revision, RevisionStatusPending, file.Content, digests[idx],

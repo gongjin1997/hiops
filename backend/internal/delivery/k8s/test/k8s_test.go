@@ -603,9 +603,15 @@ users:
 		}
 		_ = json.Unmarshal(b, &proj)
 
-		r, b = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, proj.ID), map[string]any{})
-		if r.StatusCode != http.StatusOK {
-			t.Fatalf("plan %s failed (%d): %s", name, r.StatusCode, b)
+		planPath := fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, proj.ID)
+		h.API("POST", planPath, map[string]any{}, http.StatusOK, nil)
+		if scenario == "upgrade" {
+			next := adoptLatestPendingManifest(t, h, envID, "gateway-k8s")
+			if next.SourceVersionID != verID {
+				t.Fatal("wrong version proposed for upgrade")
+			}
+			h.API("POST", planPath, map[string]any{}, http.StatusOK, nil)
+			runAndPassPrecheck(verID)
 		}
 		r, b = doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, proj.ID), map[string]any{})
 		if r.StatusCode != http.StatusAccepted {
@@ -665,11 +671,12 @@ users:
 		t.Fatalf("expected running-specs updated to 4 replicas & 2/2Gi after scaleOut (%d): %s", resp.StatusCode, body)
 	}
 
-	// 6. Scenario ② Upgrade (1.0.0 -> 1.1.0): importing 1.1.0 creates pending proposal -> adopt -> upgrade -> rollback to rev100!
+	// 6. Scenario ② Upgrade (1.0.0 -> 1.1.0): planning for 1.1.0 creates pending proposal -> adopt -> upgrade -> rollback to rev100!
 	fakeK8s.setStall(false)
 	v110ID := importVersion("1.1.0")
-	adoptLatestPendingManifest(t, h, envID, "gateway-k8s")
-	runAndPassPrecheck(v110ID)
+	if rev := readPlanRevision(t, h, envID, "gateway-k8s"); rev.Pending != 0 || rev.ID != rev100.ID {
+		t.Fatal("import changed the active site")
+	}
 	runContainerWorkflow("k8s-upgrade-1.1.0", "upgrade", v110ID)
 
 	dep110 := fakeK8s.currentDeployment("sample-erp", "gateway-k8s")

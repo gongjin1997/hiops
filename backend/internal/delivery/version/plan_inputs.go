@@ -160,9 +160,9 @@ func SitePlanManifests(ctx context.Context, tx *sql.Tx, product, versionID strin
 			return fmt.Errorf("服务 %s 的产品清单校验失败: %w", file.ServiceName, err)
 		}
 		return nil
-	}, `SELECT v.id,v.version,s.service_name,f.rel_path,f.content,f.sha256
+	}, `SELECT v.id,v.version,s.service_name,s.container_manifest,coalesce(f.content,''),coalesce(f.sha256,'')
  FROM delivery_product_versions v JOIN delivery_version_services s ON s.version_id=v.id
- JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest'
+ LEFT JOIN delivery_version_files f ON f.version_id=v.id AND f.service_name=s.service_name AND f.kind='container_manifest' AND f.rel_path=s.container_manifest
  WHERE v.product=$1 AND v.id=$2 AND `+readyVersion+` AND s.service_name=ANY($3::text[]) AND s.deploy_mode IN ('container','dual')
  ORDER BY s.service_name`, product, versionID, pq.Array(services))
 }

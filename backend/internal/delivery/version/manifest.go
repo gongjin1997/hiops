@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
+	"hiops/internal/delivery/kubeyaml"
 	"hiops/internal/deploy/sqlstep"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
@@ -711,4 +712,12 @@ func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byt
 	}
 	a.Size, a.Transferred = n, true
 	return nil
+}
+
+// ParseContainerManifest 检查代入参数前的结构，原文件与摘要始终按未代入的内容保存。
+func ParseContainerManifest(raw string) ([]map[string]any, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, errors.New("容器清单内容不能为空")
+	}
+	return kubeyaml.Parse([]byte(ParamPlaceholder.ReplaceAllString(raw, "hiops-param-placeholder")))
 }

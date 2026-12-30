@@ -181,6 +181,11 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 			if err != nil {
 				return ProductVersion{}, err
 			}
+			if ref.kind == "container_manifest" {
+				if _, err := ParseContainerManifest(vf.Content); err != nil {
+					return ProductVersion{}, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 校验失败，请核对 YAML 格式、资源类型和 metadata.name", svc.Name, ref.path))
+				}
+			}
 			versionFiles = append(versionFiles, vf)
 		}
 	}
