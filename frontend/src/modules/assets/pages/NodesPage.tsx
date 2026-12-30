@@ -1,7 +1,7 @@
 // 执行节点（页面设计「执行节点」，列表模式）：本环境的 hiops-agent 节点，表格和蜂窝两种视图。
 // 巡检从工具栏进入，是单独的页面，不分页签（D54）。
 import { useMemo, useState } from 'react'
-import { Hexagon, List, Plus } from 'lucide-react'
+import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import {
   Button,
@@ -12,7 +12,6 @@ import {
   NameLink,
   Panel,
   RowActions,
-  Segmented,
   Status,
   Time,
   TIME_WIDTH,
@@ -23,12 +22,13 @@ import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useListState, localPage } from '@/lib/list'
 import { enc } from '@/lib/request/client'
-import { useNavigate, useSearchParams } from '@/lib/router'
+import { useNavigate } from '@/lib/router'
 import { statusOptions } from '@/lib/status'
 import { type AgentNode, agentStatus, useAgentNodes } from '../api'
 import { NodeHexView } from '../nodes/NodeHexView'
 import { useAgentActions } from '../nodes/useAgentActions'
 import { EnrollDrawer } from '../sections/EnrollDrawer'
+import { useAssetView } from '../sections/useAssetView'
 
 const N = msg.assets.nodes
 const A = N.agents
@@ -44,12 +44,11 @@ function NodeList({ env }: { env: string }) {
   const navigate = useNavigate()
   const can = usePermissions(env)
   const list = useListState({ filterKeys: ['status'] })
-  const [params, setParams] = useSearchParams()
   const nodes = useAgentNodes(env)
   const actions = useAgentActions(env)
   const [enroll, setEnroll] = useState(false)
 
-  const hasHex = (nodes.data?.length ?? 0) >= HEX_FROM
+  const { hex, tools } = useAssetView(!nodes.isError && (nodes.data?.length ?? 0) >= HEX_FROM)
   const rows = useMemo(() => {
     const q = list.q.toLowerCase()
     const { status } = list.filters
@@ -59,7 +58,6 @@ function NodeList({ env }: { env: string }) {
         (!q || n.name.toLowerCase().includes(q) || n.address.includes(q)),
     )
   }, [nodes.data, list.q, list.filters])
-  const hex = hasHex && params.get('view') === 'hex' && !nodes.error
   const href = (id: string) => envHref(env, `assets/nodes/agents/${enc(id)}`)
 
   const columns: Column<AgentNode>[] = [
@@ -126,31 +124,7 @@ function NodeList({ env }: { env: string }) {
     updatedAt: nodes.dataUpdatedAt || undefined,
     onRefresh: () => void nodes.refetch(),
     refreshing: nodes.isFetching,
-    tools: hasHex && (
-      <Segmented
-        size="sm"
-        aria-label={msg.assets.hosts.view}
-        value={hex ? 'hex' : 'table'}
-        onChange={(v) => {
-          const next = new URLSearchParams(params)
-          if (v === 'hex') next.set('view', v)
-          else next.delete('view')
-          setParams(next, { replace: true })
-        }}
-        options={[
-          {
-            value: 'table',
-            icon: <List aria-hidden />,
-            label: <span className="sr-only">{msg.assets.hosts.viewTable}</span>,
-          },
-          {
-            value: 'hex',
-            icon: <Hexagon aria-hidden />,
-            label: <span className="sr-only">{msg.assets.hosts.viewHex}</span>,
-          },
-        ]}
-      />
-    ),
+    tools,
     actions: (
       <>
         {can.has('node.inspect:execute') && (

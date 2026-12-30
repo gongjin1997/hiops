@@ -1,8 +1,9 @@
 // 执行节点列表和启停、轮换（页面设计「执行节点」）
 import { expect, it } from 'vitest'
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { msg } from '@/i18n'
 import { list, mountEnv, refuse } from '@/testing/env'
+import { assetKeys } from '../../api'
 import { Component } from '../../routes'
 
 const A = msg.assets.nodes.agents
@@ -74,6 +75,30 @@ it('不到 20 个节点没有蜂窝视图', async () => {
   expect(await screen.findByText('n-0')).toBeTruthy()
   expect(screen.queryByRole('grid')).toBeNull()
   expect(screen.queryByText(msg.assets.hosts.viewHex)).toBeNull()
+})
+
+it('切换视图保留搜索和状态，刷新失败时收起失效的切换入口', async () => {
+  let failed = false
+  const start = 'assets/nodes?q=n-5&status=registered'
+  const { at, client } = mount(start, [], READ, {
+    '/nodes': () => (failed ? refuse(503) : list(many(20))),
+  })
+  const { viewHex, viewTable } = msg.assets.hosts
+  fireEvent.click(await screen.findByRole('radio', { name: viewHex }))
+  expect(within(await screen.findByRole('grid')).getAllByRole('gridcell')).toHaveLength(1)
+  expect(at()).toBe(start + '&view=hex')
+  fireEvent.click(screen.getByRole('radio', { name: viewTable }))
+  expect(await screen.findByText('n-5')).toBeTruthy()
+  expect(at()).toBe(start)
+  fireEvent.click(screen.getByRole('radio', { name: viewHex }))
+  failed = true
+  await act(() => client.refetchQueries({ queryKey: assetKeys.nodes('lab') }))
+  await waitFor(() => expect(screen.queryByRole('grid')).toBeNull())
+  expect(screen.queryByRole('radio', { name: viewHex })).toBeNull()
+  expect(at()).toBe(start + '&view=hex')
+  failed = false
+  await act(() => client.refetchQueries({ queryKey: assetKeys.nodes('lab') }))
+  expect(await screen.findByRole('grid')).toBeTruthy()
 })
 
 it('蜂窝视图的图例写数量，回车进详情', async () => {

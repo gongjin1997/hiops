@@ -1,7 +1,7 @@
 // 主机资产（页面设计「主机资产」，主从模式）：左栏按业务拓扑或资源分组，右栏表格和蜂窝两种视图。
 import { type Key, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Hexagon, List, Plus } from 'lucide-react'
+import { ChevronDown, Plus } from 'lucide-react'
 import { matchesHost, splitHostList } from '@/domain/HostPicker/hosts'
 import { useSheet } from '@/domain/Sheet/useSheet'
 import { msg } from '@/i18n'
@@ -16,7 +16,6 @@ import {
   Loading,
   NoMatchState,
   PaneSection,
-  Segmented,
   SplitPanel,
   Toolbar,
   type ToolbarProps,
@@ -28,7 +27,7 @@ import { abnormal, useHealth } from '@/lib/overview/health'
 import L from '@/lib/overview/summary.json'
 import { useMasterData } from '@/lib/query/config'
 import { enc } from '@/lib/request/client'
-import { useNavigate, useSearchParams } from '@/lib/router'
+import { useNavigate } from '@/lib/router'
 import { labelOptions, statusOptions } from '@/lib/status'
 import { assetKeys, type Host } from '../api'
 import s from '../assets.module.css'
@@ -41,6 +40,7 @@ import { regionPlaces } from '../places'
 import { useNodeActions } from '../topology/useNodeActions'
 import { AssetSidebar, useAssetTree } from '../sections/AssetSidebar'
 import { EnrollDrawer } from '../sections/EnrollDrawer'
+import { useAssetView } from '../sections/useAssetView'
 import { ReclassifyModal } from '../sections/ReclassifyModal'
 
 const H = msg.assets.hosts
@@ -63,8 +63,7 @@ function EnvironmentHosts({ env }: { env: string }) {
   const nodes = useNodeActions(state)
   const { hosts, topology, filtered: scoped } = state
   const master = useMasterData(env, perms.has('config.item:read'))
-  const [params, setParams] = useSearchParams()
-  const hex = params.get('view') === 'hex'
+  const { hex, tools } = useAssetView()
   const bad = list.filters.health === 'abnormal'
   const showHealth = hex || bad
   const health = useHealth(env, hosts.error ? undefined : hosts.data, showHealth)
@@ -168,31 +167,7 @@ function EnvironmentHosts({ env }: { env: string }) {
       if (!state.denied) void master.refetch()
     },
     refreshing: hosts.isFetching || state.query.isFetching || health.loading,
-    tools: (
-      <Segmented
-        size="sm"
-        aria-label={H.view}
-        value={hex ? 'hex' : 'table'}
-        onChange={(v) => {
-          const next = new URLSearchParams(params)
-          if (v === 'hex') next.set('view', v)
-          else next.delete('view')
-          setParams(next, { replace: true })
-        }}
-        options={[
-          {
-            value: 'table',
-            icon: <List aria-hidden />,
-            label: <span className="sr-only">{H.viewTable}</span>,
-          },
-          {
-            value: 'hex',
-            icon: <Hexagon aria-hidden />,
-            label: <span className="sr-only">{H.viewHex}</span>,
-          },
-        ]}
-      />
-    ),
+    tools,
     actions: (
       <>
         <ActionMenu items={more}>
