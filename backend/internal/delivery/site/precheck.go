@@ -56,7 +56,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		return PrecheckRun{}, err
 	}
 	plan, scope, targets := in.plan, in.scope, in.hosts
-	inScope := func(svc string) bool { return len(scope) == 0 || slices.Contains(scope, svc) }
+	inScope := servicesIn(scope).includes
 
 	runID := store.UID()
 	now := time.Now().UTC()
@@ -416,7 +416,8 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if err != nil || v.Product != product {
 		return false, "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR", Message: "无法核实工程目标版本，请重新规划"}}
 	}
-	values, err := s.LoadPlainParamValuesTx(ctx, tx, envID, product)
+	names := servicesIn(services)
+	inputs, err := s.parameterInputsTx(ctx, tx, envID, product, names, false)
 	if err != nil {
 		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: err.Error()}}
 	}
@@ -424,12 +425,12 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if err != nil {
 		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: "暂时无法读取服务的部署目标"}}
 	}
-	active := selectParameters(v.Parameters, bindings, services)
-	problems, _ := validateParamValues(active.definitions, values, nil)
+	active := selectParameters(v.Parameters, bindings, names)
+	problems, _ := validateParamValues(active.definitions, inputs.Plain, nil)
 	if targets.Revision != "" && PlanningRevision(v.Services, bindings, targets.Selected) != targets.Revision {
 		return len(problems) == 0, "", []httpx.GateViolation{{Gate: "plan", Code: "plan_stale", Message: "部署目标、端口或规格已变化，请重新生成计划"}}
 	}
-	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, &precheckPlan{version: &v, bindings: bindings, params: values})
+	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, &precheckPlan{version: &v, bindings: bindings, params: inputs.Plain, sourceDigest: inputs.SourceDigest, serviceNames: services})
 	return len(problems) == 0, digest, issues
 }
 

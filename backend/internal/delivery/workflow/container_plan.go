@@ -45,7 +45,7 @@ func (s *Service) containerInputs(ctx context.Context, p Project, names []string
 		if ok {
 			in.configured = true
 			in.namespace, in.registry = cluster.Namespace, cluster.ImageRegistryHost
-			in.params, err = s.SiteService.LoadPlainParamValuesTx(ctx, tx, p.EnvID, p.Product)
+			in.params, err = s.SiteService.LoadPlainParamValuesTx(ctx, tx, p.EnvID, p.Product, names)
 			if err != nil {
 				return in, paramsUnavailableError(err)
 			}

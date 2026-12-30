@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"slices"
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
@@ -14,7 +13,8 @@ import (
 // 未指定工程时，用户可在交付之前按产品和版本准备。工程内的范围以已保存的服务选择为准。
 type PlanSelection struct {
 	Product, VersionID, ProjectID string
-	scope                         ProjectScope
+	names                         serviceScope
+	snapshot                      *ParameterSnapshotView
 }
 
 type ProjectScope struct {
@@ -37,13 +37,25 @@ func (s *Service) loadPlanScope(ctx context.Context, tx *sql.Tx, env string, p *
 		}
 		return errPlanVersionMissing
 	}
-	p.Product, p.scope = scope.Product, scope
+	p.Product, p.names, p.snapshot = scope.Product, servicesIn(scope.Services), scope.Snapshot
 	return err
 }
 
-func (p PlanSelection) includes(name string) bool {
-	return name == "" || len(p.scope.Services) == 0 || slices.Contains(p.scope.Services, name)
+// nil 包含整个产品。显式的空集合只包含环境参数。
+type serviceScope map[string]bool
+
+func servicesIn(names []string) serviceScope {
+	if len(names) == 0 {
+		return nil
+	}
+	set := make(serviceScope, len(names))
+	for _, name := range names {
+		set[name] = true
+	}
+	return set
 }
+
+func (s serviceScope) includes(name string) bool { return name == "" || s == nil || s[name] }
 
 func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, bindings []ServiceBinding) []version.PlanningService {
 	choices := map[string]string{}
@@ -52,7 +64,7 @@ func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, bindings []Servi
 	}
 	out := make([]version.PlanningService, 0, len(pv.Services))
 	for _, svc := range pv.Services {
-		if !p.includes(svc.Name) {
+		if !p.names.includes(svc.Name) {
 			continue
 		}
 		out = append(out, version.PlanningService{
@@ -69,7 +81,7 @@ func (p PlanSelection) checkWrite(req SavePlanRequest, pv *version.SitePlanVersi
 		return
 	}
 	for i, b := range req.Bindings {
-		if !p.includes(b.ServiceName) || pv.Modes[b.ServiceName] == "" {
+		if !p.names.includes(b.ServiceName) || pv.Modes[b.ServiceName] == "" {
 			fe.Add(fmt.Sprintf("bindings[%d].serviceName", i), "该服务不在工程范围内，请刷新后再试")
 		}
 	}
@@ -78,7 +90,7 @@ func (p PlanSelection) checkWrite(req SavePlanRequest, pv *version.SitePlanVersi
 		declared[paramLookupKey(d.Scope, d.Service, d.Key)] = true
 	}
 	for i, v := range req.Parameters {
-		if !p.includes(v.Service) || !declared[paramLookupKey(v.Scope, v.Service, v.Key)] {
+		if !p.names.includes(v.Service) || !declared[paramLookupKey(v.Scope, v.Service, v.Key)] {
 			fe.Add(fmt.Sprintf("parameters[%d].key", i), "该参数不在工程范围内，请刷新后再试")
 		}
 	}

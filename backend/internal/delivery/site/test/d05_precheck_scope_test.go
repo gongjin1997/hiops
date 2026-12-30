@@ -495,3 +495,56 @@ func TestPrecheckUsesOnlyProjectInputsPostgres(t *testing.T) {
 		t.Fatal("missing shared connection did not block the project")
 	}
 }
+
+func TestServiceParametersMatchSelectedTargetsPostgres(t *testing.T) {
+	h, pv, other := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO delivery_version_params(id,version_id,scope,service_name,param_key,param_type,default_value)
+   VALUES ('cfg-default',$1,'service','cfg-core','LIMIT','int','15'),
+          ('unrelated-default',$1,'service',$2,'ONLY_OTHER','string','not-needed')`, pv.ID, other)
+	exec(`INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text,sensitive)
+  VALUES('cfg',$1,$2,'service','cfg-core','LEVEL','info',false),
+        ('other',$1,$2,'service',$3,'OTHER','not-needed',false),
+        ('broken',$1,$2,'service',$3,'UNUSED','invalid-ciphertext',true)`, h.EnvID, pv.Product, other)
+	svc := h.Server.Sites
+	r, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+	if err != nil || !r.GateSatisfied {
+		t.Fatalf("unrelated parameter blocked a scoped check: %v", err)
+	}
+	tx, err := h.DB.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	targets := map[site.ParameterTarget]bool{{VersionID: pv.ID, ServiceName: "cfg-core", TargetKind: "host"}: true}
+	frozen, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, pv.Product, []string{pv.ID}, targets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := site.ParamsForService(frozen.Plain, pv.ID, "cfg-core", "host")
+	if cfg["LIMIT"] != "15" || cfg["LEVEL"] != "info" || cfg["SERVICE_PORT_BASE"] == "" {
+		t.Fatal("selected inputs were lost")
+	}
+	if got := site.ParamsForService(frozen.Plain, pv.ID, other, "host"); got["ONLY_OTHER"] != "" || got["OTHER"] != "" {
+		t.Fatal("other service's parameters leaked into frozen values")
+	}
+	for _, entry := range frozen.Entries {
+		if entry.ServiceName != "" && entry.ServiceName != "cfg-core" {
+			t.Fatal("other service in report")
+		}
+	}
+	ready, source, issues := svc.ReviewProjectInputs(ctx, tx, h.EnvID, pv.Product, pv.ID, []string{"cfg-core"}, site.ProjectTargets{})
+	if !ready || len(issues) != 0 || source != frozen.SourceDigest {
+		t.Fatalf("review and execution did not use the same inputs: %v", issues)
+	}
+	targets[site.ParameterTarget{VersionID: pv.ID, ServiceName: other, TargetKind: "host"}] = true
+	if _, err := svc.FreezeParametersTx(ctx, tx, h.EnvID, pv.Product, []string{pv.ID}, targets); err == nil {
+		t.Fatal("invalid selected parameters were silently ignored")
+	}
+}

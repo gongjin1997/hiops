@@ -17,10 +17,6 @@ func parameterDigest(raw []byte) string {
 	sum := sha256.Sum256(raw)
 	return hex.EncodeToString(sum[:])
 }
-func computeParamDigest(values map[string]string) string {
-	raw, _ := json.Marshal(values)
-	return parameterDigest(raw)
-}
 
 // SnapshotSecretOwner identifies the snapshot for storage, reads and key rotation.
 func SnapshotSecretOwner(id string) string { return "delivery_param_snapshot:" + id }
@@ -126,12 +122,19 @@ func ParamsForService(plain map[string]string, versionID, service, kind string) 
 // Resolve new runs and previews from the same site values and version
 // defaults. Never consult current defaults when opening a previous run.
 func (s *Service) FreezeParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, ids []string, targets map[ParameterTarget]bool) (FrozenParameters, error) {
-	entries := []RedactedParamEntry{}
-	plain, err := s.loadPlainParamMapTx(ctx, tx, envID, product, &entries)
+	var selected serviceScope
+	if targets != nil {
+		selected = serviceScope{}
+		for t, active := range targets {
+			if active {
+				selected[t.ServiceName] = true
+			}
+		}
+	}
+	frozen, err := s.parameterInputsTx(ctx, tx, envID, product, selected, true)
 	if err != nil {
 		return FrozenParameters{}, err
 	}
-	frozen := FrozenParameters{Plain: plain, Entries: entries, SourceDigest: computeParamDigest(plain)}
 	if err := frozen.applyDefinitions(ctx, tx, product, ids, targets); err != nil {
 		return FrozenParameters{}, err
 	}

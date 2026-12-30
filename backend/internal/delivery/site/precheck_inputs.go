@@ -46,6 +46,8 @@ type precheckPlan struct {
 	definitions  []version.ParamDefinition
 	hasHosts     bool
 	version      *version.SitePlanVersion
+	serviceNames []string
+	sourceDigest string
 	connections  []version.ConnectionSpec
 	bindings     []ServiceBinding
 	params       map[string]string
@@ -73,15 +75,15 @@ type precheckInputs struct {
 // 生成报告和执行前复核共用同一范围。只被范围外服务引用的连接不参与本次预检。
 // 没有关联到任何服务的连接属于整个产品，整版和局部部署都要检查。
 func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) {
-	included := func(name string) bool { return len(scope) == 0 || slices.Contains(scope, name) }
-	p.certificates = slices.DeleteFunc(p.certificates, func(c configcenter.Certificate) bool { return c.ServiceName != "" && !included(c.ServiceName) })
+	names := servicesIn(scope)
+	p.certificates = slices.DeleteFunc(p.certificates, func(c configcenter.Certificate) bool { return c.ServiceName != "" && !names.includes(c.ServiceName) })
 	bindings := make(map[string]*ServiceBinding, len(p.bindings))
 	for i := range p.bindings {
 		bindings[p.bindings[i].ServiceName] = &p.bindings[i]
 	}
 	required := make(map[string]bool)
 	for _, svc := range v.Services {
-		selected := included(svc.Name)
+		selected := names.includes(svc.Name)
 		if svc.Connection != "" {
 			required[svc.Connection] = required[svc.Connection] || selected
 		}
@@ -110,19 +112,9 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 			p.connections = append(p.connections, conn)
 		}
 	}
-	selected := selectParameters(v.Parameters, p.bindings, scope)
+	selected := selectParameters(v.Parameters, p.bindings, names)
 	p.definitions = selected.definitions
 	p.params = selected.resolve(p.params)
-	if len(scope) > 0 {
-		for key := range p.params {
-			if rest, ok := strings.CutPrefix(key, "service|"); ok {
-				name, _, _ := strings.Cut(rest, "|")
-				if !included(name) {
-					delete(p.params, key)
-				}
-			}
-		}
-	}
 }
 
 // Capture all inputs to the report and its digest before any network call.
@@ -144,7 +136,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 			return precheckInputs{}, err
 		}
 	}
-	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.Product, nil)
+	in.plan, err = s.readPrecheckPlanTx(ctx, tx, envID, pv.Product, in.scope, nil)
 	if err != nil {
 		return precheckInputs{}, err
 	}
@@ -169,7 +161,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 
 // A project review already read these values on the same snapshot. A
 // standalone check reads them here, after selecting its version.
-func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string, prior *precheckPlan) (precheckPlan, error) {
+func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string, scope []string, prior *precheckPlan) (precheckPlan, error) {
 	var plan precheckPlan
 	var err error
 	if prior != nil {
@@ -179,11 +171,16 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, pro
 		if err != nil {
 			return precheckPlan{}, err
 		}
-		plan.params, err = s.LoadPlainParamValuesTx(ctx, tx, envID, product)
+	}
+	// 部分服务有时由整版预检覆盖，重算摘要须使用那次预检的真实范围。
+	if prior == nil || !slices.Equal(scope, plan.serviceNames) {
+		inputs, err := s.parameterInputsTx(ctx, tx, envID, product, servicesIn(scope), false)
 		if err != nil {
 			return precheckPlan{}, err
 		}
+		plan.params, plan.sourceDigest = inputs.Plain, inputs.SourceDigest
 	}
+
 	plan.certificates, err = configcenter.ListCertificates(ctx, tx, envID)
 	return plan, err
 }
@@ -205,13 +202,10 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 		}
 		v = &loaded
 	}
-	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product, prior)
+	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product, scope, prior)
 	if err != nil {
 		return "", "", err
 	}
-	// Several versions can share one project. Compare their common site
-	// values at admission, but check each report against its own defaults.
-	sourceDigest := computeParamDigest(plan.params)
 	plan.selectInputs(v, scope)
 	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
 	if err != nil {
@@ -225,7 +219,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	return input, sourceDigest, nil
+	return input, plan.sourceDigest, nil
 }
 
 // Use the same planning and certificate snapshot for checks and for the

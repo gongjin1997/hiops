@@ -2,8 +2,10 @@ package site
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -244,13 +246,22 @@ type RedactedParamEntry struct {
 	Sensitive   bool   `json:"sensitive" label:"是否敏感"`
 }
 
-// 规划页可以提示重填。下发、快照和预检必须拒绝读取失败的参数。
-func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, visit func(ParamValueView, string, string, error) error) error {
-	return store.EachRow(ctx, tx, func(rows *sql.Rows) error {
+// 只展开当前服务的参数。来源摘要只在受理期间比较同批现场输入，
+// 跨版本回滚也能核对同一批保存值，不需要读出其他服务的敏感值。
+func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, product string, scope serviceScope, visit func(ParamValueView, string, string, error) error) (string, error) {
+	h := sha256.New()
+	enc := json.NewEncoder(h)
+	err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 		var p ParamValueView
 		var value string
 		if err := rows.Scan(&p.Scope, &p.Service, &p.Key, &value, &p.Sensitive, &p.UpdatedAt); err != nil {
 			return err
+		}
+		if err := enc.Encode([]any{p.Scope, p.Service, p.Key, p.Sensitive, value}); err != nil {
+			return err
+		}
+		if !scope.includes(p.Service) {
+			return nil
 		}
 		p.HasValue = value != ""
 		var problem error
@@ -260,31 +271,40 @@ func (s *Service) readParametersTx(ctx context.Context, tx *sql.Tx, envID, produ
 		return visit(p, paramLookupKey(p.Scope, p.Service, p.Key), value, problem)
 	}, `SELECT scope,service_name,param_key,value_text,sensitive,updated_at
  FROM delivery_site_param_values WHERE environment_id=$1 AND product=$2 ORDER BY scope,service_name,param_key`, envID, product)
+	if err != nil {
+		return "", &paramReadError{err}
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-func (s *Service) loadPlainParamMapTx(ctx context.Context, tx *sql.Tx, envID, product string, display *[]RedactedParamEntry) (map[string]string, error) {
-	values := map[string]string{}
-	err := s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
+func (s *Service) parameterInputsTx(ctx context.Context, tx *sql.Tx, envID, product string, scope serviceScope, display bool) (FrozenParameters, error) {
+	f := FrozenParameters{Plain: map[string]string{}}
+	if display {
+		f.Entries = []RedactedParamEntry{}
+	}
+	var err error
+	f.SourceDigest, err = s.readParametersTx(ctx, tx, envID, product, scope, func(p ParamValueView, key, value string, problem error) error {
 		if problem != nil {
 			return problem
 		}
-		values[key] = value
-		if display != nil {
+		f.Plain[key] = value
+		if display {
 			if p.Sensitive {
 				value = "已设置"
 			}
-			*display = append(*display, RedactedParamEntry{Scope: p.Scope, ServiceName: p.Service, Key: p.Key, Value: value, Sensitive: p.Sensitive})
+			f.Entries = append(f.Entries, RedactedParamEntry{Scope: p.Scope, ServiceName: p.Service, Key: p.Key, Value: value, Sensitive: p.Sensitive})
 		}
 		return nil
 	})
 	if err != nil {
-		return nil, &paramReadError{err}
+		return FrozenParameters{}, err
 	}
-	return values, nil
+	return f, nil
 }
 
-func (s *Service) LoadPlainParamValuesTx(ctx context.Context, tx *sql.Tx, envID, product string) (map[string]string, error) {
-	return s.loadPlainParamMapTx(ctx, tx, envID, product, nil)
+func (s *Service) LoadPlainParamValuesTx(ctx context.Context, tx *sql.Tx, envID, product string, services []string) (map[string]string, error) {
+	f, err := s.parameterInputsTx(ctx, tx, envID, product, servicesIn(services), false)
+	return f.Plain, err
 }
 
 // expandGroups 给选了动态分组的绑定填上分组现在匹配到的主机。
@@ -374,7 +394,7 @@ func (s *Service) GetSitePlan(ctx context.Context, envID string, selection PlanS
 			return err
 		}
 		// 已交付的工程不依赖版本是否仍可选、当前环境配置或动态分组。
-		if snapshot := selection.scope.Snapshot; snapshot != nil {
+		if snapshot := selection.snapshot; snapshot != nil {
 			view = SitePlanView{EnvID: envID, Product: selection.Product, VersionID: versionID, ProjectID: selection.ProjectID, Snapshot: snapshot}
 			return nil
 		}
@@ -414,7 +434,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	bindings = slices.DeleteFunc(bindings, func(b ServiceBinding) bool { return !selection.includes(b.ServiceName) })
+	bindings = slices.DeleteFunc(bindings, func(b ServiceBinding) bool { return !selection.names.includes(b.ServiceName) })
 	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, ProjectID: selection.ProjectID, Bindings: bindings}
 
 	plainForVal := map[string]string{}
@@ -422,7 +442,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	var active planParameters
 	if pv != nil {
 		view.Services = selection.servicesFor(pv, bindings)
-		active = selectParameters(pv.Parameters, bindings, selection.scope.Services)
+		active = selectParameters(pv.Parameters, bindings, selection.names)
 		view.Definitions = version.PublicParameters(active.definitions)
 		for key, idx := range submitted.parameters {
 			if active.inactive[key] {
@@ -434,8 +454,8 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 	}
 	var decryptErrs []string
 	view.Parameters = []ParamValueView{}
-	err = s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
-		if !selection.includes(p.Service) || active.inactive[key] {
+	_, err = s.readParametersTx(ctx, tx, envID, product, selection.names, func(p ParamValueView, key, value string, problem error) error {
+		if active.inactive[key] {
 			return nil
 		}
 		p.Sensitive = p.Sensitive || sensitiveByKey[key]
@@ -454,7 +474,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, 
 		return nil
 	})
 	if err != nil {
-		return SitePlanView{}, &paramReadError{err}
+		return SitePlanView{}, err
 	}
 
 	if pv != nil {

@@ -2,7 +2,6 @@ package site
 
 import (
 	"maps"
-	"slices"
 	"strings"
 
 	"hiops/internal/delivery/version"
@@ -44,7 +43,7 @@ type planParameters struct {
 	inactive    map[string]bool
 }
 
-func selectParameters(defs []version.ParamDefinition, bindings []ServiceBinding, services []string) planParameters {
+func selectParameters(defs []version.ParamDefinition, bindings []ServiceBinding, scope serviceScope) planParameters {
 	containers := map[string]bool{}
 	for _, b := range bindings {
 		if b.TargetKind == "container" {
@@ -57,7 +56,7 @@ func selectParameters(defs []version.ParamDefinition, bindings []ServiceBinding,
 			out.inactive[paramLookupKey(d.Scope, d.Service, d.Key)] = true
 			continue
 		}
-		if d.Scope == "service" && len(services) != 0 && !slices.Contains(services, d.Service) {
+		if !scope.includes(d.Service) {
 			continue
 		}
 		out.definitions = append(out.definitions, d)

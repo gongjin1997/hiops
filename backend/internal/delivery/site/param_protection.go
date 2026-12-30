@@ -26,6 +26,12 @@ func MaskSnapshotParamsTx(ctx context.Context, tx *sql.Tx, product string, ids [
 // Only a new snapshot loads defaults, and each default belongs to one
 // version even when the current plan happens to have a single target.
 func (f *FrozenParameters) applyDefinitions(ctx context.Context, tx *sql.Tx, product string, ids []string, targets map[ParameterTarget]bool) error {
+	used := make(map[version.ServiceKey]bool, len(targets))
+	for t, active := range targets {
+		if active {
+			used[version.ServiceKey{VersionID: t.VersionID, Name: t.ServiceName}] = true
+		}
+	}
 	protected := map[string]bool{}
 	for _, e := range f.Entries {
 		if strings.TrimSpace(e.Key) == "" {
@@ -54,6 +60,9 @@ func (f *FrozenParameters) applyDefinitions(ctx context.Context, tx *sql.Tx, pro
 			protected[key] = true
 		}
 		if f.Plain != nil {
+			if targets != nil && d.Scope == "service" && !used[version.ServiceKey{VersionID: id, Name: d.Service}] {
+				return nil
+			}
 			definitions = append(definitions, definition{id, key, d})
 			if d.TargetKind != "" {
 				split[key] = true

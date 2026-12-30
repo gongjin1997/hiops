@@ -20,7 +20,7 @@ func readSavedValues(t *testing.T, h *sampleproduct.ClusterHarness, product stri
 		t.Fatal(err)
 	}
 	defer tx.Rollback()
-	return h.Server.Sites.LoadPlainParamValuesTx(t.Context(), tx, h.EnvID, product)
+	return h.Server.Sites.LoadPlainParamValuesTx(t.Context(), tx, h.EnvID, product, nil)
 }
 
 func sitePlanInput(product string) site.SavePlanRequest {
