@@ -1,6 +1,7 @@
 package gateway_test
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/assettest"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -207,6 +209,34 @@ func TestGatewayManageRuntimeOpenAPIPostgres(t *testing.T) {
 	var doc openapi.Document
 	h.API(http.MethodGet, "/api/v1/openapi.json", nil, http.StatusOK, &doc)
 	assertGatewayManageDocContracts(t, "runtime", doc)
+}
+
+func TestGatewayWriteAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env := h.EnvDB()
+	base := "/api/v1/environments/" + h.EnvID + "/gateway/"
+	if _, err := env.Exec(`INSERT INTO gateway_rules(id,rule_kind,name,url_type,domain_name) VALUES('route','router','route','https','demo.invalid');
+ INSERT INTO gateway_upstreams(id,alias,name,base_url) VALUES('up','orders','orders','https://demo.invalid')`); err != nil {
+		t.Fatal(err)
+	}
+	body := map[string]any{"name": "订单查询", "method": "GET", "routerId": "route", "path": "/orders", "isLimit": false, "enabled": true}
+	check := func(db *sql.DB, event, table, method, path string, input any) {
+		t.Helper()
+		defer testkit.SkipWrite(t, db, event, table)()
+		h.API(method, base+path, input, http.StatusInternalServerError, nil)
+	}
+	check(env, "INSERT", "gateway_rules", "POST", "rules", body)
+	check(env, "DELETE", "gateway_rules", "DELETE", "routers/route", nil)
+	check(env, "DELETE", "gateway_upstreams", "DELETE", "upstreams/up", nil)
+	check(h.DB, "INSERT", "audit_env_events", "POST", "rules", body)
+	var rules, events int
+	if err := env.QueryRow("SELECT count(*) FROM gateway_rules WHERE rule_kind='api'").Scan(&rules); err != nil || rules != 0 {
+		t.Fatalf("rolled back rules=%d err=%v", rules, err)
+	}
+	if err := h.DB.QueryRow("SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'gateway.%'", h.EnvID).Scan(&events); err != nil || events != 0 {
+		t.Fatalf("unexpected events=%d err=%v", events, err)
+	}
+	h.API("POST", base+"rules", body, 200, nil)
 }
 
 func TestGatewayRoutersManagementPG16(t *testing.T) {

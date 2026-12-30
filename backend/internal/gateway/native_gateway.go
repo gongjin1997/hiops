@@ -570,7 +570,7 @@ WHERE rule_kind='api' AND is_default AND id<>$1`, id, a.ID); err != nil {
 			isLimit, in.PerMinute, in.PerHour, in.PerDay, in.NeedAuthorize, in.Enabled, in.Default, a.ID, pq.Array(in.Tags),
 		}
 		if !update {
-			_, err := tx.ExecContext(ctx, `
+			return store.RequireOne(tx.ExecContext(ctx, `
 INSERT INTO gateway_rules (
  id, name, app_id, app_key, upstream_alias, router_id,
  method, fixed_path, query_keys, strict_query_keys, parameters, description,
@@ -581,8 +581,7 @@ INSERT INTO gateway_rules (
  $7,$8,$9,$10,$11::jsonb,$12,
  $13,$14,$15,$16,$17,$18,$19,
  $20,$20,COALESCE($21::text[],'{}'),$22
-)`, append(values, p)...)
-			return err
+)`, append(values, p)...))
 		}
 		return tx.QueryRowContext(ctx, `
 UPDATE gateway_rules SET

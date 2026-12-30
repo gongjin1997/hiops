@@ -122,8 +122,7 @@ func (s *NativeService) writeRouterAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		if deleting {
 			action, target = "delete", id
-			_, err := tx.ExecContext(ctx, "DELETE FROM gateway_rules WHERE rule_kind='router' AND id=$1", id)
-			return err
+			return store.RequireOne(tx.ExecContext(ctx, "DELETE FROM gateway_rules WHERE rule_kind='router' AND id=$1", id))
 		}
 		if in.IsDefault {
 			if _, err := tx.ExecContext(ctx, `UPDATE gateway_rules SET is_default=false, updated_by=$2, updated_at=clock_timestamp()

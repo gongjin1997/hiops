@@ -172,6 +172,5 @@ func deleteUpstream(ctx context.Context, tx *sql.Tx, id string) error {
 	if used {
 		return &httpx.ReleaseError{Status: 409, Message: "上游服务仍被接口规则引用，无法删除"}
 	}
-	_, err := tx.ExecContext(ctx, "DELETE FROM gateway_upstreams WHERE id=$1", id)
-	return err
+	return store.RequireOne(tx.ExecContext(ctx, "DELETE FROM gateway_upstreams WHERE id=$1", id))
 }
