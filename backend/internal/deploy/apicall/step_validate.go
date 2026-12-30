@@ -62,7 +62,7 @@ func isForbiddenHeaderName(k string) (string, bool) {
 	lower := strings.ToLower(strings.TrimSpace(k))
 	switch lower {
 	case "authorization", "proxy-authorization", "cookie",
-		strings.ToLower(HiopsSignatureHeader), strings.ToLower(HiopsDateHeader):
+		strings.ToLower(httpx.HiopsSignatureHeader), strings.ToLower(httpx.HiopsDateHeader):
 		return "认证凭据和签名头由接口调用规则自动注入，不能在步骤请求头中填写", true
 	case "host", "content-length", "transfer-encoding", "connection", "proxy-connection", "te", "upgrade":
 		return "禁止在步骤请求头中覆盖受控传输头", true

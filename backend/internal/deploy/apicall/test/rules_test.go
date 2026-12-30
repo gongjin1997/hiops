@@ -23,7 +23,7 @@ func TestApplyAPICallAuthAllModesAndHMACVector(t *testing.T) {
 	if err := apicall.ApplyAPICallAuth(reqNone, nil, apicall.AuthTypeNone, apicall.APICallCredentials{}, fixedTime); err != nil {
 		t.Fatalf("none auth failed: %v", err)
 	}
-	if reqNone.Header.Get("Authorization") != "" || reqNone.Header.Get(apicall.HiopsSignatureHeader) != "" || reqNone.Header.Get(apicall.HiopsDateHeader) != "" {
+	if reqNone.Header.Get("Authorization") != "" || reqNone.Header.Get(httpx.HiopsSignatureHeader) != "" || reqNone.Header.Get(httpx.HiopsDateHeader) != "" {
 		t.Fatalf("none auth unexpectedly added headers: %+v", reqNone.Header)
 	}
 
@@ -67,10 +67,10 @@ func TestApplyAPICallAuthAllModesAndHMACVector(t *testing.T) {
 	if hex.EncodeToString(mac.Sum(nil)) != fixedExpectedSig {
 		t.Fatalf("fixed vector mismatch")
 	}
-	if gotDate := reqHMAC.Header.Get(apicall.HiopsDateHeader); gotDate != "2026-12-08T12:00:00Z" {
+	if gotDate := reqHMAC.Header.Get(httpx.HiopsDateHeader); gotDate != "2026-12-08T12:00:00Z" {
 		t.Fatalf("unexpected X-Hiops-Date: %q", gotDate)
 	}
-	if gotSig := reqHMAC.Header.Get(apicall.HiopsSignatureHeader); gotSig != fixedExpectedSig {
+	if gotSig := reqHMAC.Header.Get(httpx.HiopsSignatureHeader); gotSig != fixedExpectedSig {
 		t.Fatalf("unexpected X-Hiops-Signature: got %q want %q", gotSig, fixedExpectedSig)
 	}
 }

@@ -9,7 +9,6 @@ import (
 )
 
 const ScheduleLocalLayout = "2006-01-02T15:04"
-const scheduleGrace = time.Minute
 
 type ScheduleCalendar struct {
 	kind  string
@@ -165,7 +164,7 @@ func (c ScheduleCalendar) Due(next, now time.Time, policy string) ScheduleDue {
 		}
 		d.Next = c.NextAfter(now)
 	}
-	if policy == "skip" && now.Sub(latest) > scheduleGrace {
+	if policy == "skip" && now.Sub(latest) > time.Minute {
 		d.SkippedThrough = latest
 		return d
 	}

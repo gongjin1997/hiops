@@ -34,9 +34,6 @@ const (
 	AuthTypeBearer     = "bearer"
 	AuthTypeBasic      = "basic"
 	AuthTypeHMACSHA256 = "hmac_sha256"
-
-	HiopsSignatureHeader = httpx.HiopsSignatureHeader
-	HiopsDateHeader      = httpx.HiopsDateHeader
 )
 
 // APICallCredentials holds secret auth material for an API call rule.
@@ -245,11 +242,6 @@ func LoadAPICallRuleAuthTx(ctx context.Context, tx *sql.Tx, env, ruleID, credent
 	return authType, creds, err
 }
 
-// SignHiopsHMACSHA256 computes X-Hiops-Date and X-Hiops-Signature per 方案 5.7.
-func SignHiopsHMACSHA256(req *http.Request, body []byte, secret string, now time.Time) (dateHeader, sigHex string) {
-	return httpx.SignHiopsHMACSHA256(req, body, secret, now)
-}
-
 // ApplyAPICallAuth applies one of the four platform auth modes (none, bearer, basic, hmac_sha256)
 // directly to req headers in memory.
 func ApplyAPICallAuth(req *http.Request, body []byte, authType string, creds APICallCredentials, now time.Time) error {
@@ -273,9 +265,9 @@ func ApplyAPICallAuth(req *http.Request, body []byte, authType string, creds API
 		if creds.Secret == "" {
 			return errors.New("HMAC-SHA256 签名密钥缺失")
 		}
-		dateHdr, sigHex := SignHiopsHMACSHA256(req, body, creds.Secret, now)
-		req.Header.Set(HiopsDateHeader, dateHdr)
-		req.Header.Set(HiopsSignatureHeader, sigHex)
+		dateHdr, sigHex := httpx.SignHiopsHMACSHA256(req, body, creds.Secret, now)
+		req.Header.Set(httpx.HiopsDateHeader, dateHdr)
+		req.Header.Set(httpx.HiopsSignatureHeader, sigHex)
 		return nil
 	default:
 		return fmt.Errorf("不支持的接口认证方式: %s", authType)

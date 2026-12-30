@@ -12,7 +12,6 @@ import (
 )
 
 const EnvironmentIdleConnections = 8
-const environmentIdleTimeout = time.Minute
 
 // EnvironmentConnections holds only released PostgreSQL sessions. Each
 // environment's sql.DB manages its own active transactions and concurrency.
@@ -161,7 +160,7 @@ func (p *EnvironmentConnections) release(conn environmentPostgresConn, path stri
 		return conn.Close()
 	}
 	item := &environmentIdleSession{conn: conn, path: path}
-	item.timer = time.AfterFunc(environmentIdleTimeout, func() { p.expire(item) })
+	item.timer = time.AfterFunc(time.Minute, func() { p.expire(item) })
 	p.idle = append(p.idle, item)
 	p.mu.Unlock()
 	return nil

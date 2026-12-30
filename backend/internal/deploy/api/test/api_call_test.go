@@ -237,7 +237,7 @@ func TestPlatformAPIAuthAndBoundReceipts(t *testing.T) {
 					t.Error("form encoding mismatch")
 				}
 				h := r.Header.Get("Authorization")
-				if kind == "none" && h != "" || kind == "basic" && !strings.HasPrefix(h, "Basic ") || kind == "bearer" && h != "Bearer "+testMarker || kind == "hmac_sha256" && (r.Header.Get(apicall.HiopsSignatureHeader) == "" || r.Header.Get(apicall.HiopsDateHeader) == "") {
+				if kind == "none" && h != "" || kind == "basic" && !strings.HasPrefix(h, "Basic ") || kind == "bearer" && h != "Bearer "+testMarker || kind == "hmac_sha256" && (r.Header.Get(httpx.HiopsSignatureHeader) == "" || r.Header.Get(httpx.HiopsDateHeader) == "") {
 					t.Error("rule auth not applied")
 				}
 				return &http.Response{StatusCode: 201, Body: io.NopCloser(strings.NewReader("accepted sample " + testMarker))}, nil
