@@ -3,7 +3,6 @@ import { useLayoutEffect, useEffect, useRef, useState } from 'react'
 import type { WorkflowRevisionOption } from '@/api/schema'
 import { useRevisionOptions, useWorkflowRevision } from '../revisions'
 import { Link } from '@/lib/router'
-import type { Dayjs } from 'dayjs'
 import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useBootstrapInfo, useMe, usePermissions, useSiteTimezone } from '@/lib/auth'
@@ -34,7 +33,7 @@ import {
 import { formatLocalStartDisplay } from '../util'
 import {
   atWeekday,
-  localFormat,
+  weekdayOf,
   localTimeAt,
   parseLocalStart,
   ruleText,
@@ -526,7 +525,7 @@ function ScheduleDrawer({
     if (!manualStart.current) {
       fields.push({
         name: 'localStart',
-        value: localTimeAt(new Date(), site, 30)?.startOf('minute'),
+        value: localTimeAt(new Date(), site, 30) ?? undefined,
         errors: [],
       })
     }
@@ -656,10 +655,7 @@ function ScheduleDrawer({
     if (fields.timezone) {
       manualZone.current = true
       if (!manualStart.current)
-        form.setFieldValue(
-          'localStart',
-          localTimeAt(new Date(), fields.timezone, 30)?.startOf('minute'),
-        )
+        form.setFieldValue('localStart', localTimeAt(new Date(), fields.timezone, 30) ?? undefined)
     }
     if ('localStart' in fields) manualStart.current = true
   }
@@ -804,9 +800,9 @@ function ScheduleDrawer({
                 block
                 aria-label={S.weekday}
                 options={dayOptions}
-                value={start?.day() ?? -1}
+                value={start ? weekdayOf(start) : -1}
                 onChange={(value) => {
-                  const base = start ?? localTimeAt(new Date(), zone, 30)?.startOf('minute')
+                  const base = start ?? localTimeAt(new Date(), zone, 30)
                   const current = localTimeAt(new Date(), zone)
                   if (!base || !current) {
                     form.setFields([
@@ -827,23 +823,25 @@ function ScheduleDrawer({
             extra={
               <span aria-live="polite">
                 {kind === 'weekly' && start && zone
-                  ? S.weeklyHelp(ruleText('weekly', start.format(localFormat)), zoneName(zone))
+                  ? S.weeklyHelp(ruleText('weekly', start), zoneName(zone))
                   : S.localStartHelp}
               </span>
             }
             dependencies={['timezone', 'kind']}
-            getValueProps={(v?: Dayjs) => ({ value: v?.format('YYYY-MM-DD HH:mm:ss') })}
+            getValueProps={(v?: string) => ({
+              value: v ? formatLocalStartDisplay(v) + ':00' : undefined,
+            })}
             normalize={(v?: string) =>
               v ? parseLocalStart(v.slice(0, 16).replace(' ', 'T')) : undefined
             }
             rules={[
               { required: true, message: S.localStartPlaceholder },
               {
-                validator: (_, v?: Dayjs) => {
+                validator: (_, v?: string) => {
                   const current = localTimeAt(new Date(), form.getFieldValue('timezone'))
                   // 修改重复执行的计划时，起始时间可以早于现在，之后从现在起按规则继续。
                   if (editing && form.getFieldValue('kind') !== 'once') return Promise.resolve()
-                  return !v || !current || v.isAfter(current, 'minute')
+                  return !v || !current || v > current
                     ? Promise.resolve()
                     : Promise.reject(new Error(S.futureStart))
                 },
@@ -852,7 +850,7 @@ function ScheduleDrawer({
           >
             <DateTimePicker
               minutes
-              min={(!editing || kind === 'once') && now ? now.format('YYYY-MM-DD') : undefined}
+              min={(!editing || kind === 'once') && now ? now.slice(0, 10) : undefined}
               placeholder={S.localStartPlaceholder}
             />
           </Form.Item>

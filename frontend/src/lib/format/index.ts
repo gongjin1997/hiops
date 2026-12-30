@@ -1,5 +1,4 @@
 // 数据格式（DESIGN.md「数据格式」）：时间、相对时间、时长、数量、百分比、字节、ID 与哈希、空值。
-import dayjs from 'dayjs'
 import { msg } from '@/i18n'
 import { calendarDay, dateLabel, wallTime, zoneId } from './calendar'
 import { currentSiteTimezone } from './site'
@@ -16,14 +15,11 @@ export const EMPTY = msg.common.empty
 
 type TimeInput = string | number | Date | null | undefined
 
-const toDayjs = (v: TimeInput) => {
-  if (v === null || v === undefined || v === '' || v === 0) return null
-  // 旧接口无偏移的时间串按服务端 time.Parse 处理，避免浏览器所在地影响同一瞬时。
-  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?$/.test(v)) {
-    v = v.replace(' ', 'T') + 'Z'
-  }
-  const d = typeof v === 'number' && v < 1e12 ? dayjs.unix(v) : dayjs(v)
-  return d.isValid() && d.toDate().getUTCFullYear() > 1970 ? d : null
+function instantMs(v: TimeInput) {
+  if (v == null) return null
+  if (typeof v === 'string') return isInstant(v) ? Date.parse(v) : null
+  const date = typeof v === 'number' ? new Date(v < 1e12 ? v * 1000 : v) : v
+  return date.getUTCFullYear() > 1970 ? date.getTime() : null
 }
 
 /** 完整时间按现场时区显示。纯日期仅代表日历标签。 */
@@ -31,8 +27,8 @@ export function formatTime(v: TimeInput, zone = currentSiteTimezone()): string {
   if (typeof v === 'string' && dateLabel.test(v)) {
     return v > '1970-12-31' && calendarDay(v) ? v + ' 00:00:00' : EMPTY
   }
-  const d = toDayjs(v)
-  return d && zoneId(zone) ? wallTime(d.valueOf(), zone) : EMPTY
+  const at = instantMs(v)
+  return at !== null && zoneId(zone) ? wallTime(at, zone) : EMPTY
 }
 
 export function formatDate(v: TimeInput, zone = currentSiteTimezone()): string {
@@ -47,9 +43,9 @@ export function formatRelative(
 ): string {
   const full = formatTime(v, zone)
   if (full === EMPTY) return EMPTY
-  const d = toDayjs(v)
-  if (d && !(typeof v === 'string' && dateLabel.test(v))) {
-    const diff = now.getTime() - d.valueOf()
+  const at = instantMs(v)
+  if (at !== null) {
+    const diff = now.getTime() - at
     if (diff >= -60_000 && diff < 60_000) return msg.common.justNow
     if (diff >= 60_000 && diff < 3_600_000) return msg.common.minutesAgo(Math.floor(diff / 60_000))
   }
@@ -108,10 +104,9 @@ export function isInstant(value: unknown): value is string {
 
 /** 两个时间点之间的时长（秒）；结束时间为空时算到现在。 */
 export function secondsBetween(start: TimeInput, end?: TimeInput): number | null {
-  const a = toDayjs(start)
-  if (!a) return null
-  const b = toDayjs(end) ?? dayjs()
-  return Math.max(0, b.diff(a, 'second'))
+  const a = instantMs(start)
+  const b = end == null || end === '' ? Date.now() : instantMs(end)
+  return a === null || b === null ? null : Math.max(0, Math.floor((b - a) / 1000))
 }
 
 const intFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 })

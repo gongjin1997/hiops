@@ -95,7 +95,7 @@ it('没有设置时按上海，现场显式选择 UTC 仍有效。秒、毫秒�
     at.valueOf(),
     at.valueOf() / 1000,
     '2024-02-29T11:00:05-05:00',
-    '2024-02-29 16:00:05',
+    '2024-02-29T16:00:05.000000Z',
   ]) {
     expect(formatTime(v)).toBe('2024-03-01 00:00:05')
   }
@@ -106,6 +106,16 @@ it('没有设置时按上海，现场显式选择 UTC 仍有效。秒、毫秒�
   expect(formatTime(at, 'Bad/Time')).toBe(EMPTY)
   for (const v of [0, '', null, 'bad', '0001-01-01', '0001-01-01T00:00:00Z'])
     expect(formatTime(v)).toBe(EMPTY)
+})
+
+it('没有时区的时间和无效日期不能当成真实发生的时间', () => {
+  for (const raw of ['2024-02-29 16:00:05', '2024-02-29T16:00:05', '2023-02-29T01:00:00Z']) {
+    expect(formatTime(raw, 'UTC')).toBe(EMPTY)
+    expect(secondsBetween(raw)).toBeNull()
+    expect(secondsBetween('2024-02-28T10:00:00Z', raw)).toBeNull()
+  }
+  expect(formatTime('2024-02-29', 'UTC')).toBe('2024-02-29 00:00:00')
+  expect(secondsBetween('2024-02-28T10:00:00.1Z', '2024-02-28T10:00:02Z')).toBe(1)
 })
 
 it('相对时间按现场判断今天和昨天，时长仍按真实瞬时', () => {

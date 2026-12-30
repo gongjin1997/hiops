@@ -1,73 +1,62 @@
 // 定时任务的 localStart 是计划时区的日历值，不是时间戳。只在显示真实时刻时做时区转换。
-import dayjs, { type Dayjs } from 'dayjs'
-import utc from 'dayjs/plugin/utc'
+import { calendarDay, wallTime, zoneId } from '@/lib/format/calendar'
 import { msg } from '@/i18n'
 import type { ScheduleInput, ScheduleOccurrence } from './api'
 
-dayjs.extend(utc)
 const S = msg.release.schedules
-export const localFormat = 'YYYY-MM-DDTHH:mm'
 
 export interface ScheduleFormValues {
   name: string
   templateKey: string
   kind: ScheduleInput['kind']
   timezone: string
-  localStart: Dayjs
+  localStart: string
   missedPolicy: ScheduleInput['missedPolicy']
 }
 
-// 用 UTC 模式存放年月日时分，避免浏览器所在时区的夏令时把合法的现场时间改写。
-export function parseLocalStart(raw: string): Dayjs | null {
-  const value = dayjs.utc(raw)
-  return value.isValid() && value.format(localFormat) === raw ? value : null
+// 表单、预览与提交共用计划时区的 YYYY-MM-DDTHH:mm，按分钟比较。
+export function parseLocalStart(raw: string) {
+  return raw?.length === 16 &&
+    /^T(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw.slice(10)) &&
+    calendarDay(raw.slice(0, 10))
+    ? raw
+    : null
 }
 
-const formatters = new Map<string, Intl.DateTimeFormat>()
-
-export function localTimeAt(instant: Date, timeZone: string, addMinutes = 0): Dayjs | null {
-  if (!timeZone || !Number.isFinite(instant.getTime())) return null
-  try {
-    const formatter =
-      formatters.get(timeZone) ??
-      new Intl.DateTimeFormat('en', {
-        timeZone,
-        hourCycle: 'h23',
-        year: 'numeric',
-        month: '2-digit',
-        day: '2-digit',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      })
-    formatters.set(timeZone, formatter)
-    const parts = formatter.formatToParts(instant.getTime() + addMinutes * 60_000)
-    const d = Object.fromEntries(parts.map(({ type, value }) => [type, value]))
-    return dayjs.utc(`${d.year}-${d.month}-${d.day}T${d.hour}:${d.minute}:${d.second}`)
-  } catch {
-    return null
-  }
+export function localTimeAt(instant: Date, timeZone: string, addMinutes = 0) {
+  const at = new Date(instant.getTime() + addMinutes * 60_000).getTime()
+  if (!timeZone || !Number.isFinite(at) || !zoneId(timeZone)) return null
+  return wallTime(at, timeZone).slice(0, 16).replace(' ', 'T')
 }
 
-// 周一至周日为一周。先在首次日期所在周内调整，已过去的时点顺延到下一个可选日期。
-export function atWeekday(start: Dayjs, weekday: number, now: Dayjs): Dayjs {
+export function weekdayOf(start: string) {
+  return new Date(start.slice(0, 10) + 'T00:00:00Z').getUTCDay()
+}
+
+// 在周一至周日内切换，保留计划的时分。已过的时点顺延一周。
+export function atWeekday(start: string, weekday: number, now: string) {
   const mondayIndex = (day: number) => (day + 6) % 7
-  const base = start.isBefore(now, 'day') ? now.hour(start.hour()).minute(start.minute()) : start
-  const date = base.add(mondayIndex(weekday) - mondayIndex(base.day()), 'day')
-  return date.isAfter(now, 'minute') ? date : date.add(7, 'day')
+  const base = start < now ? now : start
+  const offset = mondayIndex(weekday) - mondayIndex(weekdayOf(base))
+  const day = base.slice(0, 10)
+  const time = start.slice(10)
+  const first = calendarDay(day, offset)
+  if (first && first + time > now) return first + time
+  const next = calendarDay(day, offset + 7)
+  return next ? next + time : undefined
 }
 
 export function ruleText(kind: ScheduleInput['kind'], localStart: string): string {
   const date = parseLocalStart(localStart)
   if (!date) return Object.hasOwn(S.kind, kind) ? S.kind[kind]! : msg.common.empty
-  const time = date.format('HH:mm')
+  const time = date.slice(11)
   switch (kind) {
     case 'weekly':
-      return S.weeklyRule(S.weekdays[date.day()], time)
+      return S.weeklyRule(S.weekdays[weekdayOf(date)], time)
     case 'daily':
       return S.dailyRule(time)
     case 'once':
-      return S.onceRule(date.format('YYYY-MM-DD HH:mm'))
+      return S.onceRule(date.replace('T', ' '))
     default:
       return msg.common.empty
   }
@@ -97,7 +86,7 @@ export function scheduleInput(
     ...templateRef(v.templateKey),
     kind: v.kind,
     timezone: v.timezone,
-    localStart: v.localStart.format(localFormat),
+    localStart: v.localStart,
     missedPolicy: v.missedPolicy,
     bindings,
   }

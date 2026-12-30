@@ -13,24 +13,20 @@ import {
 describe('定时任务的计划时区', () => {
   it('同一时刻在现场已到周一，在浏览器所在地区仍是周日', () => {
     const instant = new Date('2027-01-03T10:15:00Z')
-    expect(localTimeAt(instant, 'Pacific/Kiritimati')?.format('YYYY-MM-DD HH:mm:ss')).toBe(
-      '2027-01-04 00:15:00',
-    )
-    expect(localTimeAt(instant, 'America/Los_Angeles')?.format('YYYY-MM-DD HH:mm:ss')).toBe(
-      '2027-01-03 02:15:00',
-    )
+    expect(localTimeAt(instant, 'Pacific/Kiritimati')).toBe('2027-01-04T00:15')
+    expect(localTimeAt(instant, 'America/Los_Angeles')).toBe('2027-01-03T02:15')
     expect(ruleText('weekly', '2027-01-04T00:15')).toBe('每周一 00:15')
     expect(ruleText('weekly', '2027-01-03T23:59')).toBe('每周日 23:59')
   })
 
   it('默认时间从真实时刻加 30 分钟再转换，跨年、半小时时差与夏令时均保留', () => {
-    expect(
-      localTimeAt(new Date('2026-12-31T18:15:00Z'), 'Asia/Kolkata', 30)?.format('YYYY-MM-DD HH:mm'),
-    ).toBe('2027-01-01 00:15')
-    expect(
-      localTimeAt(new Date('2027-03-14T06:45:00Z'), 'America/New_York', 30)?.format('HH:mm'),
-    ).toBe('03:15')
-    expect(parseLocalStart('2027-03-14T02:30')?.format('HH:mm')).toBe('02:30')
+    expect(localTimeAt(new Date('2026-12-31T18:15:00Z'), 'Asia/Kolkata', 30)).toBe(
+      '2027-01-01T00:15',
+    )
+    expect(localTimeAt(new Date('2027-03-14T06:45:00Z'), 'America/New_York', 30)).toBe(
+      '2027-03-14T03:15',
+    )
+    expect(parseLocalStart('2027-03-14T02:30')).toBe('2027-03-14T02:30')
     expect(
       zoneOptions('Asia/Kathmandu').find((z) => z.value === 'Asia/Kathmandu')?.label,
     ).toContain('Asia/Kathmandu')
@@ -39,15 +35,22 @@ describe('定时任务的计划时区', () => {
   it('只在本地日历内改星期，保持时分，已过的时点顺延至下一周', () => {
     const now = parseLocalStart('2027-01-01T09:21')!
     const monday = parseLocalStart('2027-01-04T00:15')!
-    const sunday = atWeekday(monday, 0, now)
-    expect(sunday.format('YYYY-MM-DD HH:mm')).toBe('2027-01-10 00:15')
-    expect(atWeekday(sunday, 1, now).format('YYYY-MM-DD HH:mm')).toBe('2027-01-04 00:15')
-    expect(atWeekday(now, 5, now).format('YYYY-MM-DD HH:mm')).toBe('2027-01-08 09:21')
-    expect(atWeekday(now, 4, now).format('YYYY-MM-DD HH:mm')).toBe('2027-01-07 09:21')
+    const sunday = atWeekday(monday, 0, now)!
+    expect(sunday).toBe('2027-01-10T00:15')
+    expect(atWeekday(sunday, 1, now)).toBe('2027-01-04T00:15')
+    expect(atWeekday(now, 5, now)).toBe('2027-01-08T09:21')
+    expect(atWeekday(now, 4, now)).toBe('2027-01-07T09:21')
   })
 
   it('不将无效时间自动校正为其他日期，也不以浏览器时间代替无效时区', () => {
-    expect(parseLocalStart('2027-02-29T12:34')).toBeNull()
+    for (const raw of [
+      '2027-02-29T12:34',
+      '2027-04-01T24:00',
+      '2027-04-01T06:60',
+      '2027-04-01T06:00:00',
+    ]) {
+      expect(parseLocalStart(raw)).toBeNull()
+    }
     expect(parseLocalStart('2027-01-04T00:15Z')).toBeNull()
     expect(localTimeAt(new Date('invalid'), 'UTC')).toBeNull()
     expect(localTimeAt(new Date(), 'Invalid/Site')).toBeNull()

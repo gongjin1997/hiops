@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
-import { middleEllipsis, timeHint } from '@/lib/format'
+import { formatTime, middleEllipsis, timeHint } from '@/lib/format'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useDisplayedPage } from '@/lib/list'
 import { enc } from '@/lib/request/client'
@@ -28,11 +28,10 @@ import {
 import { useScheduleDetail, type ScheduleOccurrence, type ScheduleRecord } from '../api'
 import { SchedulePreview } from '../deploySteps/ScheduleBindings'
 import type { Session } from '../flowProjects/lookup'
-import { localTimeAt, occurrenceReasonText, ruleText, zoneName } from '../schedule'
+import { occurrenceReasonText, ruleText, zoneName } from '../schedule'
 import { formatLocalStartDisplay } from '../util'
 
 const S = msg.release.schedules
-const DISPLAY = 'YYYY-MM-DD HH:mm:ss'
 
 export function ScheduleTime({
   value,
@@ -44,26 +43,24 @@ export function ScheduleTime({
   plan: string
 }) {
   if (!value) return msg.common.empty
-  const instant = new Date(value)
   const displayZone = site ?? 'UTC'
-  const date = localTimeAt(instant, displayZone)
-  if (!date) return msg.common.empty
-  const planned = localTimeAt(instant, plan)
-  const browserHint = timeHint(instant, displayZone)
+  const date = formatTime(value, displayZone)
+  if (date === msg.common.empty) return date
+  const browserHint = timeHint(value, displayZone)
   return (
     <Tooltip
       content={
         <div className="flex flex-col gap-0.5">
           {site && <span>{S.siteAt(site)}</span>}
           <span>{S.planAt(plan)}</span>
-          <span>{S.plannedTime(planned?.format(DISPLAY) ?? msg.common.empty)}</span>
+          <span>{S.plannedTime(formatTime(value, plan))}</span>
           {browserHint && <span>{browserHint}</span>}
-          <span>UTC {localTimeAt(instant, 'UTC')?.format(DISPLAY)}</span>
+          <span>UTC {formatTime(value, 'UTC')}</span>
         </div>
       }
     >
       <time tabIndex={0} dateTime={value} className="tabular-nums">
-        {date.format(DISPLAY)}
+        {date}
       </time>
     </Tooltip>
   )
