@@ -6,7 +6,8 @@ import { msg } from '@/i18n'
 import { envHref, productionConfirmMeta, useCurrentEnvironment } from '@/lib/env'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
-import { AccountSelect, verifyAccount, type Choice } from '../JobAccount'
+import { verifyAccount, type Choice } from '@/domain/AccountSelect/candidates'
+import { JobAccountField } from '../JobAccount'
 import { submitJob, type JobIntent, type OpsScript } from '../api'
 import type { Declaration } from '@/domain/Scripts/binding'
 import { parameters, type Problem } from './model'
@@ -142,7 +143,7 @@ export function useCommand(
       <Hint>{T.bound}</Hint>
     </div>
   ) : (
-    <AccountSelect
+    <JobAccountField
       env={env}
       value={choice}
       busy={busy}

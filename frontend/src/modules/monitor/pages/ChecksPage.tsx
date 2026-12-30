@@ -589,7 +589,7 @@ function CheckDrawer({
             </div>
             <div className="col-span-12 min-w-0 lg:col-span-6">
               <Form.Item name="executeUser" label={C.form.executeUser}>
-                <CheckAccountField env={env} canReadOps={canReadOps} disabled={panel.pending} />
+                <CheckAccountField env={env} disabled={panel.pending} />
               </Form.Item>
             </div>
           </div>

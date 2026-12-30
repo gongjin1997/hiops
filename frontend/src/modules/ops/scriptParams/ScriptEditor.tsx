@@ -7,7 +7,8 @@ import { CodeEditor } from '@/domain/Code/Code'
 import { authKeys, loginUrl, type Navigation } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
 import { opsKeys, type OpsScript } from '../api'
-import { AccountSelect, type Choice } from '../JobAccount'
+import type { Choice } from '@/domain/AccountSelect/candidates'
+import { JobAccountField } from '../JobAccount'
 import { scriptCodeLanguage } from '../util'
 import { readRows, rulesForSave, type Row } from '@/domain/Scripts/declarations'
 import { Rules } from './Rules'
@@ -187,7 +188,7 @@ export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
         <div className="grid grid-cols-12 gap-x-6 gap-y-5">
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Field label={S.execUser}>
-              <AccountSelect
+              <JobAccountField
                 env={env}
                 label={S.execUser}
                 value={account}
