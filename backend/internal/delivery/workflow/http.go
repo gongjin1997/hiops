@@ -86,6 +86,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryProjectsV2", Summary: "查询第 2 轨交付工程列表",
 	}, s.handleListProjects)
 	reg(httpx.RouteSpec{
+		Method: "GET", Pattern: "/environments/{environment}/delivery/project-overview", Response: DeliveryProjectOverview{},
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "getDeliveryProjectOverview", Summary: "查询工程统计与最近更新的八个工程",
+	}, s.handleProjectOverview)
+	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{environment}/delivery/projects",
 		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryProjectV2", Summary: "新建第 2 轨交付工程",
 		Request: CreateProjectRequest{}, Response: Project{},
@@ -219,6 +223,22 @@ func (s *Service) handleListProjects(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	httpx.WriteJSON(w, 200, page)
+}
+
+func (s *Service) handleProjectOverview(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
+		return
+	}
+	if _, ok := httpx.ReadSingleQuery(w, r); !ok {
+		return
+	}
+	view, err := s.projectOverview(r.Context(), r.PathValue("environment"))
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
 func (s *Service) handleCreateProject(w http.ResponseWriter, r *http.Request) {

@@ -1239,6 +1239,43 @@ func TestProjectListOmitsDetailPostgres(t *testing.T) {
 	}
 }
 
+func TestProjectOverviewPostgres(t *testing.T) {
+	f := setupLedger(t)
+	const path = "/api/v1/environments/main/delivery/project-overview"
+	// 最近八个工程之外也有运行和停止的工程。更新时间相差一微秒，完全相同时按创建时间、编号稳定排序。
+	f.sql(`UPDATE delivery_v2_projects SET
+ status=CASE id WHEN 'project-002' THEN 'running' WHEN 'project-003' THEN 'verifying' WHEN 'project-004' THEN 'stopped' WHEN 'project-other' THEN 'running' ELSE 'accepted' END,
+ created_at=CASE WHEN id='project-005' THEN '2026-11-01'::timestamptz ELSE '2026-10-01'::timestamptz END,
+ updated_at=CASE id WHEN 'project-other' THEN '2026-12-31'::timestamptz WHEN 'project-001' THEN '2026-12-01T00:00:00.123457Z'::timestamptz ELSE '2026-12-01T00:00:00.123456Z'::timestamptz END`)
+	raw := f.read("project overview", path, 200)
+	var got workflow.DeliveryProjectOverview
+	if err := json.Unmarshal(raw, &got); err != nil || got.Total != 221 || got.Active != 2 || got.Stopped != 1 || len(got.Items) != 8 {
+		t.Fatalf("project totals or recent items: %s, %v", raw, err)
+	}
+	for i, id := range []string{"001", "005", "221", "220", "219", "218", "217", "216"} {
+		row := got.Items[i]
+		if row.ID != "project-"+id || row.EnvID != "main" || row.StageLabel == "" || row.StageNumber != row.StageCount || len(row.AllowedActions) > 0 {
+			t.Fatalf("row %d: %+v", i, row)
+		}
+	}
+	f.read("unfiltered", path+"?limit=1", 400)
+	var empty struct{ ID string }
+	resp := f.request("POST", "/api/v1/system/environments", map[string]any{"name": "empty-overview", "class": "staging"}, 201)
+	if json.Unmarshal(resp.Body.Bytes(), &empty) != nil || empty.ID == "" {
+		t.Fatal("empty environment")
+	}
+	emptyPath := "/api/v1/environments/" + empty.ID + "/delivery/project-overview"
+	raw = f.read("empty", emptyPath, 200)
+	if err := json.Unmarshal(raw, &got); err != nil || got.Items == nil || len(got.Items) != 0 || got.Total != 0 || got.Active != 0 || got.Stopped != 0 {
+		t.Fatalf("empty summary: %s", raw)
+	}
+	f.sql(`UPDATE iam_users SET is_admin=false WHERE id='initial-admin';
+ INSERT INTO iam_memberships(environment_id,user_id,level) VALUES('main','initial-admin','read') ON CONFLICT(environment_id,user_id) DO UPDATE SET level='read'`)
+	f.read("read", path, 200)
+	f.sql("DELETE FROM iam_memberships WHERE user_id='initial-admin' AND environment_id=$1", empty.ID)
+	f.read("out of scope", emptyPath, 404)
+}
+
 func TestProjectCandidatesPagingPostgres(t *testing.T) {
 	f := setupLedger(t)
 	f.sql(`UPDATE delivery_v2_projects SET created_at=CASE WHEN id='project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,

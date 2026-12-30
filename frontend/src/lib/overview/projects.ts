@@ -1,5 +1,9 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import type { DeliveryProjectItem, DeliveryProjectPage } from '@/api/schema'
+import type {
+  DeliveryProjectItem,
+  DeliveryProjectOverview,
+  DeliveryProjectPage,
+} from '@/api/schema'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi } from '@/lib/env'
 import { api } from '@/lib/request/client'
@@ -8,34 +12,8 @@ import L from './summary.json'
 
 export const inProgress = (status: string) => status === 'running' || status === 'verifying'
 
-function updatedTimeParts(value?: string): { ms: number; tail: string } {
-  if (typeof value !== 'string' || !value.trim()) return { ms: -Infinity, tail: '' }
-  const ms = Date.parse(value)
-  if (!Number.isFinite(ms)) return { ms: -Infinity, tail: '' }
-  // PostgreSQL 微秒在 Date.parse 中会被截断；毫秒相同时继续比较余下小数秒。
-  const tail = (/\.(\d+)/.exec(value)?.[1] ?? '').padEnd(9, '0').slice(3, 9)
-  return { ms, tail }
-}
-
-/**
- * 不改变共用缓存数组，按更新时间倒序截取最近工程；
- * 同一毫秒按小数秒倒序，完全相等时保留原接口顺序（created_at DESC, id DESC）。
- */
-export function recentProjects<T extends { id: string; updatedAt?: string }>(
-  rows: readonly T[],
-  limit = 8,
-): T[] {
-  return rows
-    .map((row, index) => ({ row, index, time: updatedTimeParts(row.updatedAt) }))
-    .sort((a, b) => {
-      if (a.time.ms !== b.time.ms) return b.time.ms - a.time.ms
-      const sub = b.time.tail.localeCompare(a.time.tail)
-      if (sub !== 0) return sub
-      return a.index - b.index
-    })
-    .slice(0, limit)
-    .map((x) => x.row)
-}
+const validProject = (env: string, row: DeliveryProjectItem) =>
+  row?.envId === env && typeof row.status === 'string' && !!row.status
 
 export function readProjectPage(
   env: string,
@@ -57,7 +35,7 @@ export function readProjects(env: string, signal: AbortSignal, current: () => bo
   return readAllPages<DeliveryProjectItem>(
     (query) => readProjectPage(env, query, signal, current),
     () => !signal.aborted && current(),
-    (row) => row.envId === env && typeof row.status === 'string' && !!row.status,
+    (row) => validProject(env, row),
     L.invalid,
   )
 }
@@ -75,8 +53,13 @@ function scope(env: string, me?: Me, nav?: Navigation) {
   )
 }
 
-// 与工程列表共用同一批数据。近期卡片只在完整读取之后截取展示行。
-export function useProjectIndex(env: string, base: readonly string[]) {
+// 两个视图共用权限范围和刷新条件，摘要与全量列表分别缓存。
+function useProjectQuery<T>(
+  env: string,
+  base: readonly string[],
+  load: (signal: AbortSignal, current: () => boolean) => Promise<T>,
+  running: (data: T) => boolean,
+) {
   const client = useQueryClient()
   const me = useMe()
   const nav = useNavigation(env)
@@ -98,8 +81,48 @@ export function useProjectIndex(env: string, base: readonly string[]) {
     gcTime: 0,
     staleTime: 0,
     retry: false,
-    queryFn: ({ signal }) => readProjects(env, signal, current),
+    queryFn: ({ signal }) => load(signal, current),
     refetchInterval: (q) =>
-      !q.state.error && q.state.data?.some((p) => inProgress(p.status)) ? 15_000 : false,
+      !q.state.error && q.state.data && running(q.state.data) ? 15_000 : false,
   })
+}
+
+export function useProjectIndex(env: string, base: readonly string[]) {
+  return useProjectQuery(
+    env,
+    base,
+    (signal, current) => readProjects(env, signal, current),
+    (rows) => rows.some((p) => inProgress(p.status)),
+  )
+}
+
+export function useProjectOverview(env: string) {
+  return useProjectQuery(
+    env,
+    [env, 'delivery', 'projects', 'overview'],
+    async (signal, current) => {
+      const data = await api.get<DeliveryProjectOverview>(
+        envApi(env, '/delivery/project-overview'),
+        {
+          signal,
+          expectedStatus: 200,
+          get skipAuthRedirect() {
+            return signal.aborted || !current()
+          },
+        },
+      )
+      if (signal.aborted || !current() || !Array.isArray(data?.items)) throw new Error(L.invalid)
+      const { items, total, active, stopped } = data
+      if (
+        ![total, active, stopped].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+        active + stopped > total ||
+        items.length !== Math.min(total, 8) ||
+        items.some((p) => !validProject(env, p) || typeof p.id !== 'string' || !p.id.trim()) ||
+        new Set(items.map((p) => p.id)).size !== items.length
+      )
+        throw new Error(L.invalid)
+      return data
+    },
+    (view) => view.active > 0,
+  )
 }

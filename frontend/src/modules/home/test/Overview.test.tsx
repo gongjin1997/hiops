@@ -8,7 +8,7 @@ import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
 import type { HostAssetView } from '@/api/schema'
 import { evidence, summarize, type HomeIncident } from '@/lib/overview/health'
-import { inProgress, readProjects, recentProjects } from '@/lib/overview/projects'
+import { inProgress, readProjects } from '@/lib/overview/projects'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 import { HomePage } from '../pages/HomePage'
 import { Component } from '../routes'
@@ -124,7 +124,7 @@ it('读不到告警时写未确认；有多少条恢复了的都不影响判断'
 })
 
 it.each(['权限', '环境', '身份', '错属'])(
-  '切换%s中断请求，迟回和旧游标不能进入新范围',
+  '切换%s中断请求，迟回的工程摘要不能进入新范围',
   async (kind) => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -151,7 +151,7 @@ it.each(['权限', '环境', '身份', '错属'])(
           Response.json(
             url.endsWith('/hosts')
               ? { items: [host(key, false)], total: 1 }
-              : { items: [project(key, env)], nextCursor: key === 'late' ? 'old' : undefined },
+              : { items: [project(key, env)], total: 1, active: 1, stopped: 0 },
           )
         if (changed) return data('fresh')
         signals.push(init.signal!)
@@ -173,7 +173,7 @@ it.each(['权限', '环境', '身份', '错属'])(
     await waitFor(() => expect(held).toHaveLength(2))
     expect(
       requests.map((url) => new URL(url, location.origin).pathname.split('/').pop()).sort(),
-    ).toEqual(['hosts', 'projects'])
+    ).toEqual(['hosts', 'project-overview'])
     changed = true
     await act(async () => {
       if (kind === '环境') await router.navigate('/console/env/b/home')
@@ -210,6 +210,8 @@ it('运维总览直接是统计卡和两列卡片：没有视图页签，平台�
     'fetch',
     vi.fn(async (url: string) => {
       requests.push(url)
+      if (url.endsWith('/delivery/project-overview'))
+        return Response.json({ items: [], total: 0, active: 0, stopped: 0 })
       if (url.includes('/overview?days=14'))
         return Response.json({ days: [], business: { envId: 'a' } })
       return Response.json(
@@ -317,7 +319,11 @@ it.each([
       vi.stubGlobal(
         'fetch',
         vi.fn(async (url: string) =>
-          Response.json(url.includes('/delivery/projects') ? { items: rows } : { items: [] }),
+          Response.json(
+            url.endsWith('/delivery/project-overview')
+              ? { items: rows, total: rows.length, active: 0, stopped: 0 }
+              : { items: [] },
+          ),
         ),
       )
       const router = createMemoryRouter(
@@ -380,38 +386,6 @@ it.each([
   },
 )
 
-it('recentProjects 按更新时间倒序取前八，支持微秒排序与等时稳定且不改动共用缓存数组', () => {
-  const cached = [
-    ...Array.from({ length: 9 }, (_, i) => ({
-      id: `proj-new-0${9 - i}`,
-      updatedAt: `2026-12-19T0${9 - i}:00:00.000000Z`,
-    })),
-    { id: 'proj-tie-early', updatedAt: '2026-12-19T12:00:00.123400Z' },
-    { id: 'proj-tie-late', updatedAt: '2026-12-19T12:00:00.123900Z' },
-    { id: 'proj-old-hot', updatedAt: '2026-12-20T01:00:00.000000Z' },
-  ]
-  const snapshot = cached.map((x) => x.id)
-  const top8 = recentProjects(cached, 8)
-  expect(top8.map((x) => x.id)).toEqual([
-    'proj-old-hot',
-    'proj-tie-late',
-    'proj-tie-early',
-    'proj-new-09',
-    'proj-new-08',
-    'proj-new-07',
-    'proj-new-06',
-    'proj-new-05',
-  ])
-  expect(cached.map((x) => x.id)).toEqual(snapshot)
-
-  // 完全相等时间保留原列表顺序
-  const equal = [
-    { id: 'first', updatedAt: '2026-12-20T00:00:00.123456Z' },
-    { id: 'second', updatedAt: '2026-12-20T00:00:00.123456Z' },
-  ]
-  expect(recentProjects(equal, 8).map((x) => x.id)).toEqual(['first', 'second'])
-})
-
 it('首页最近工程按更新时间排首位、展示真实阶段进度，主机按业务节点分组，退役的不算', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -459,7 +433,13 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string) => {
-      if (url.includes('/delivery/projects')) return Response.json({ items: projects })
+      if (url.endsWith('/delivery/project-overview'))
+        return Response.json({
+          items: [projects[9], ...projects.slice(0, 7)],
+          total: 221,
+          active: 11,
+          stopped: 7,
+        })
       if (url.includes('/hosts')) return Response.json({ items: hosts, total: hosts.length })
       if (url.includes('/incidents?')) return Response.json([])
       if (url.includes('/overview/attention'))
@@ -490,6 +470,14 @@ it('首页最近工程按更新时间排首位、展示真实阶段进度，主�
   )
   const firstLink = await screen.findByRole('link', { name: '最旧创建最新更新工程' })
   expect(firstLink.getAttribute('href')).toBe('/console/env/a/delivery/projects/proj-old-hot')
+  expect(screen.getByText('已停止 7 · 本环境共 221 个交付工程')).toBeTruthy()
+  expect(screen.getByText('11')).toBeTruthy()
+  expect(
+    vi
+      .mocked(fetch)
+      .mock.calls.map(([url]) => String(url))
+      .filter((u) => u.includes('/delivery/')),
+  ).toEqual(['/api/v1/environments/a/delivery/project-overview'])
   expect(screen.getByRole('img', { name: '第 3 阶段，共 4 阶段：部署与调测' })).toBeTruthy()
   expect(
     vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/delivery/scenarios')),

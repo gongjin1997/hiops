@@ -15,7 +15,7 @@ import { formatNumber } from '@/lib/format'
 import { hueOf } from '@/lib/kind'
 import { useMedia } from '@/lib/compat/useMedia'
 import { enc } from '@/lib/request/client'
-import { inProgress, recentProjects, useProjectIndex } from '@/lib/overview/projects'
+import { useProjectOverview } from '@/lib/overview/projects'
 import { summarize, useHealth, labels } from '@/lib/overview/health'
 import { useHosts } from '@/lib/query/hosts'
 import type { DeliveryProjectItem } from '@/api/schema'
@@ -83,7 +83,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const canHostsWrite = perms.has('cmdb.asset:write')
   const canExecRead = perms.has('ops.record:read')
   const overview = useExecutionOverview(env, canObserve, scope)
-  const projects = useProjectIndex(env, [env, 'delivery', 'projects'])
+  const projects = useProjectOverview(env)
   const hosts = useHosts(env, canHosts)
   // 退役的主机不算在健康状态里
   const list = useMemo(
@@ -96,10 +96,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
   const health = useHealth(env, list)
   const attention = useAttention(env, actor, perms, overview)
   const trend = executionTrend(canObserve && !overview.error ? overview.data?.days : undefined)
-  const rows = canDelivery && !projects.error ? projects.data : undefined
-  const recentRows = rows ? recentProjects(rows, 8) : undefined
-  const active = rows?.filter((p) => inProgress(p.status)).length
-  const stopped = rows?.filter((p) => p.status === 'stopped').length
+  const summary = canDelivery && !projects.error ? projects.data : undefined
   const hexSummary = summarize(list ?? [], health.classify)
   const { abnormal, counts, total } = hexSummary
   const ready = list && !health.loading && !hosts.isFetching
@@ -161,11 +158,11 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
       <StatRow area>
         <StatTile
           label={H.stats.runningProjects}
-          value={active === undefined ? msg.common.empty : formatNumber(active)}
+          value={summary ? formatNumber(summary.active) : msg.common.empty}
           unit={H.stats.unitProject}
           sub={
-            rows
-              ? `${L.stopped} ${stopped} · ${H.stats.projectsSub(rows.length)}`
+            summary
+              ? `${L.stopped} ${summary.stopped} · ${H.stats.projectsSub(summary.total)}`
               : canDelivery && projects.error
                 ? L.failed
                 : msg.common.empty
@@ -229,7 +226,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                 columns={projectCols}
                 // 1200 宽时左栏内宽 572，1366 时 677：名称列至少留 132，其余列固定，不横滚
                 flexMinWidth={132}
-                data={recentRows}
+                data={summary?.items}
                 query={projects}
                 empty={{
                   compact: true,

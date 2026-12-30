@@ -278,6 +278,32 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	return s.GetProject(ctx, envID, projectID)
 }
 
+type DeliveryProjectOverview struct {
+	Total   int64                 `json:"total" required:"true" label:"工程总数"`
+	Active  int64                 `json:"active" required:"true" label:"执行或验证中的工程数"`
+	Stopped int64                 `json:"stopped" required:"true" label:"已停止的工程数"`
+	Items   []DeliveryProjectItem `json:"items" required:"true"`
+}
+
+// 先按环境统计，再取最近更新的八项。首页没有行操作，不查执行与验收详情。
+func (s *Service) projectOverview(ctx context.Context, env string) (DeliveryProjectOverview, error) {
+	var view DeliveryProjectOverview
+	items, err := store.Rows(ctx, s.DB, func(row *sql.Rows, it *DeliveryProjectItem) error {
+		var p Project
+		if err := row.Scan(append(p.listFields(), &view.Total, &view.Active, &view.Stopped)...); err != nil {
+			return err
+		}
+		decorateProjectMeta(&p)
+		*it = p.DeliveryProjectItem
+		return nil
+	}, `SELECT `+projectListColumns+`, count(*) OVER (),
+ count(*) FILTER (WHERE status IN ($2,$3)) OVER (), count(*) FILTER (WHERE status=$4) OVER ()
+ FROM delivery_v2_projects WHERE environment_id=$1
+ ORDER BY updated_at DESC, created_at DESC, id DESC LIMIT 8`, env, StatusRunning, StatusVerifying, StatusStopped)
+	view.Items = items
+	return view, err
+}
+
 type DeliveryProjectPage struct {
 	Items      []DeliveryProjectItem `json:"items" required:"true"`
 	NextCursor string                `json:"nextCursor,omitempty"`

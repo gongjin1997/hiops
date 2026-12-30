@@ -1108,6 +1108,13 @@ export interface DeliveryProjectItem {
   updatedAt: string;
 }
 
+export interface DeliveryProjectOverview {
+  active: number;
+  items: DeliveryProjectItem[];
+  stopped: number;
+  total: number;
+}
+
 export interface DeliveryProjectPage {
   items: DeliveryProjectItem[];
   nextCursor?: string;
@@ -4914,6 +4921,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/delivery/params/services/{id}/reveal": {
     post: { operationId: "revealDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/delivery/project-overview": {
+    get: { operationId: "getDeliveryProjectOverview"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/delivery/projects": {
     get: { operationId: "listDeliveryProjectsV2"; scope: "environment"; error: ErrorEnvelope };
