@@ -18,6 +18,7 @@ import (
 	"hiops/internal/app"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/contract"
+	"hiops/internal/execution"
 	"hiops/internal/httpx"
 	"hiops/internal/openapi"
 	"hiops/internal/software"
@@ -302,6 +303,14 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	build := func(typ string, cfg stepMap) stepMap {
 		return stepMap{"name": "local-" + store.UID(), "steps": []stepMap{{"key": "step", "type": typ, "name": "dispatch", "config": cfg, "policy": stepMap{"timeoutSeconds": 37}}}}
 	}
+	exec, ok := h.Server.Execution.Registry.Get("script")
+	if !ok {
+		t.Fatal("missing script executor")
+	}
+	_, err := exec.Dispatch(t.Context(), execution.DispatchRequest{EnvID: h.EnvID, TargetKey: "node-1", StepInput: json.RawMessage(`{"scriptContent":"echo only"}`)})
+	if err == nil || !strings.Contains(err.Error(), "scriptDigest") {
+		t.Fatal("dispatch requires the resolved digest", err)
+	}
 	script := stepMap{"scriptId": foreign.ID, "execUser": "service", "hosts": []string{"node-1"}, "params": map[string]string{"FLAVOR": "blue"}}
 	badStep(t, h, "POST", base+"/templates", build("script", script), "steps[0].config.scriptId")
 	script["scriptId"] = reg.ID
@@ -375,6 +384,11 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 func TestD27ComponentDisabledAndRoundTripPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base := "/api/v1/environments/" + h.EnvID + "/deploy"
+	// Disabled drafts may be incomplete, but their supplied parameters still have to be representable.
+	for i, params := range []any{nil, stepMap{"ARG": nil}, stepMap{"LANG": "value"}, stepMap{"ARG": true}} {
+		bad := stepMap{"type": "script", "disable": true, "config": stepMap{"params": params}}
+		badStep(t, h, "POST", base+"/templates", stepMap{"name": fmt.Sprintf("off-%d", i), "steps": []stepMap{bad}}, "steps[0].config.params")
+	}
 	disabled := stepMap{"key": "off", "type": "script", "name": "disabled", "disable": true, "config": stepMap{"scriptContent": "echo sample"}}
 	var tpl deployapi.TemplateRecord
 	h.API("POST", base+"/templates", stepMap{"name": "off", "steps": []stepMap{disabled}}, 201, &tpl)

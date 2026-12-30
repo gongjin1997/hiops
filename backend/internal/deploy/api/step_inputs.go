@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/configupdate"
+	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/step"
 	"hiops/internal/execution"
 	"hiops/internal/execution/hoststep"
@@ -21,17 +22,6 @@ import (
 
 // These types define the editor inputs. Registry metadata is reflected from
 // these exact declarations. SQL keeps the parser used by database dispatch.
-type scriptInput struct {
-	ID      string            `json:"scriptId" choice:"source"`
-	Content string            `json:"scriptContent" choice:"source"`
-	Type    string            `json:"scriptType"`
-	Digest  string            `json:"scriptDigest"`
-	Name    string            `json:"scriptName"`
-	User    string            `json:"execUser" required:"true"`
-	Hosts   any               `json:"hosts" required:"true" field:"hosts"`
-	Params  map[string]string `json:"params" field:"stringMap"`
-}
-
 type fileInput struct {
 	RepositoryFileID     string `json:"repositoryFileId" choice:"source" requiredFor:"repositoryFileSha256"`
 	RepositoryFileSHA256 string `json:"repositoryFileSha256" choice:"source" requiredFor:"repositoryFileId"`
@@ -84,7 +74,7 @@ func stepFields(typ string) []StepInputField {
 	case execution.APICallType:
 		schema = reflect.TypeFor[apicall.StepInput]()
 	case "script":
-		schema = reflect.TypeFor[scriptInput]()
+		schema = reflect.TypeFor[contract.ScriptInput]()
 	case "sendFile":
 		schema = reflect.TypeFor[fileInput]()
 	case "sqlTool":
@@ -173,6 +163,9 @@ func (e stepErrors) config(k, msg string) { e.add("config."+k, msg) }
 
 func (e stepErrors) common() {
 	st := e.st
+	if st.Disable && st.Type == "script" {
+		contract.CheckScriptParams(st.Config, e.config)
+	}
 	for _, f := range st.inputErrors {
 		e.add(f.Field, f.Message)
 	}

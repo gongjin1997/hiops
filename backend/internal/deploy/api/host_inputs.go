@@ -232,27 +232,11 @@ func (c stepContext) resolveVersionScriptExecUser(digest string) (string, error)
 }
 
 func (c stepContext) script(e stepErrors) (map[string]any, error) {
-	var in scriptInput
-	if !e.decode(&in) {
+	var in contract.ScriptInput
+	if !e.decode(&in) || !contract.CheckScriptParams(e.st.Config, e.config) {
 		return nil, nil
 	}
 	hosts := c.hosts(e, in.Hosts)
-	if c.run && c.sourceVersionID != "" && strings.TrimSpace(in.User) == "" {
-		cand := strings.ToLower(strings.TrimSpace(in.Digest))
-		if cand == "" && strings.TrimSpace(in.Content) != "" && len(in.Content) <= 64<<10 && !strings.ContainsRune(in.Content, 0) {
-			cand = agentproto.ScriptContentDigest(in.Content)
-		}
-		if validDigest(cand) {
-			resolvedUser, err := c.resolveVersionScriptExecUser(cand)
-			if err != nil {
-				return nil, err
-			}
-			if resolvedUser != "" {
-				in.User = resolvedUser
-			}
-		}
-	}
-	execUser(e, in.User)
 	if strings.TrimSpace(in.ID) == "" && strings.TrimSpace(in.Content) == "" && in.Digest == "" {
 		e.config("scriptId", "请选择已登记脚本或填写脚本内容")
 	}
@@ -264,45 +248,20 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		e.config("scriptDigest", "脚本摘要须为 SHA-256 十六进制值")
 		return nil, nil
 	}
-	digest := strings.ToLower(in.Digest)
-	typ := agentproto.CanonicalScriptType(in.Type)
-	if typ != "" && typ != "shell" && typ != "python" {
-		e.config("scriptType", "只支持 Shell 或 Python 脚本")
-	}
-	if in.Content != "" {
-		if strings.TrimSpace(in.Content) == "" || len(in.Content) > 64<<10 || strings.ContainsRune(in.Content, 0) {
-			e.config("scriptContent", "脚本内容不能为空或超过 64 KiB，且不能包含空字符")
+	typ, digest := in.Source(e.config)
+	if c.run && c.sourceVersionID != "" && strings.TrimSpace(in.User) == "" && validDigest(digest) {
+		resolvedUser, err := c.resolveVersionScriptExecUser(digest)
+		if err != nil {
+			return nil, err
 		}
-		sum := agentproto.ScriptContentDigest(in.Content)
-		if digest != "" && digest != sum {
-			e.config("scriptDigest", "脚本内容与摘要不一致")
-		}
-		digest = sum
-		if typ == "" {
-			typ = "shell"
-		}
+		in.User = resolvedUser
 	}
-	raw := e.st.Config["params"]
-	params, _ := raw.(map[string]any)
-	if raw != nil && params == nil {
-		e.config("params", "脚本参数须为键值对象")
-	}
-	if len(params) > agentproto.MaxScriptParams {
-		e.config("params", "脚本参数不能超过 64 个")
-	}
-	in.Params = map[string]string{}
-	concrete := map[string]bool{}
+	execUser(e, in.User)
+	params := in.Params
+	in.Params = make(map[string]string, len(params))
+	concrete := make(map[string]bool, len(params))
 	for _, k := range sortedConfigKeys(params) {
-		text, isText := params[k].(string)
-		if !isText {
-			e.config("params."+k, "脚本参数值须为文本")
-			continue
-		}
-		if !agentproto.ValidScriptParamName(k) {
-			e.config("params."+k, "参数名只能用字母、数字和下划线，不能以数字开头或使用节点保留名")
-			continue
-		}
-		val, known, msg := c.resolveScriptParamValue(text)
+		val, known, msg := c.resolveScriptParamValue(params[k])
 		if msg != "" {
 			e.config("params."+k, msg)
 			continue

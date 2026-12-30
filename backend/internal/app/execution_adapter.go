@@ -394,7 +394,6 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		ScriptName      string            `json:"scriptName"`
 		ScriptType      string            `json:"scriptType"`
 		ScriptDigest    string            `json:"scriptDigest"`
-		ScriptContent   string            `json:"scriptContent"`
 		ExecuteUser     string            `json:"executeUser"`
 		Timeout         int               `json:"timeout"`
 		Params          map[string]string `json:"params"`
@@ -407,9 +406,6 @@ func (s *Server) dispatchKernelHostScript(ctx context.Context, req execution.Dis
 		return execution.DispatchResult{}, errors.New("script 步骤缺少目标主机")
 	}
 	digest := strings.ToLower(strings.TrimSpace(in.ScriptDigest))
-	if digest == "" && strings.TrimSpace(in.ScriptContent) != "" {
-		digest = agentproto.ScriptContentDigest(in.ScriptContent)
-	}
 	if digest == "" {
 		return execution.DispatchResult{}, errors.New("script 步骤缺少已登记脚本摘要（scriptDigest）")
 	}

@@ -75,22 +75,25 @@ func CheckStep(seen map[string]bool, key string, dependsOn []string, p execution
 var ParamReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$`)
 
 // CheckScriptParams 拒绝显式 null、非文本值和过多的参数，禁用步骤也检查。
-func CheckScriptParams(cfg map[string]any, issue func(string, string)) {
-	if value, ok := cfg["params"]; ok {
-		params, valid := value.(map[string]any)
-		if !valid || len(params) > agentproto.MaxScriptParams {
-			issue("params", "脚本参数须为不超过 64 项的键值对象")
-			return
+func CheckScriptParams(cfg map[string]any, issue func(string, string)) bool {
+	value, ok := cfg["params"]
+	if !ok {
+		return true
+	}
+	params, valid := value.(map[string]any)
+	if !valid || len(params) > agentproto.MaxScriptParams {
+		issue("params", "脚本参数须为不超过 64 项的键值对象")
+		return false
+	}
+	for k, v := range params {
+		if !agentproto.ValidScriptParamName(k) {
+			issue("params", "脚本参数名无效或使用了节点保留名")
+			return false
 		}
-		for k, v := range params {
-			if !agentproto.ValidScriptParamName(k) {
-				issue("params", "脚本参数名无效")
-				break
-			}
-			if _, ok := v.(string); !ok {
-				issue("params", "脚本参数值须为文本")
-				break
-			}
+		if _, ok := v.(string); !ok {
+			issue("params", "脚本参数值须为文本")
+			return false
 		}
 	}
+	return true
 }
