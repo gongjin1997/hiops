@@ -3787,6 +3787,7 @@ export interface Server {
 }
 
 export interface ServiceBinding {
+  createOnly?: boolean;
   dynamicGroupId?: string;
   envId?: string;
   groupHosts?: string[];

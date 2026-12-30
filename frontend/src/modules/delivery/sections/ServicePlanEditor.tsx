@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 
+import type { PlanningService } from '@/api/schema'
 import { msg } from '@/i18n'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { useGroupMembers } from '@/lib/query/hosts'
@@ -25,6 +26,7 @@ import {
 } from '../specFields'
 import L from '../planMessages.json'
 import {
+  Button,
   Disclosure,
   errorContent,
   Form,
@@ -63,8 +65,10 @@ export function ServicePlanEditor({
   draft,
   groups,
   close,
-  stale,
+  stale: changedPlan,
+  unplanned,
 }: {
+  unplanned: PlanningService[]
   draft: SpecDraft
   groups?: { value: string; label: string }[]
   close: () => void
@@ -79,6 +83,18 @@ export function ServicePlanEditor({
   const initialMode = draft.targetKind
   const [choice, setChoice] = useState(initialMode)
   const host = choice === 'host'
+  const [others, setOthers] = useState<string[]>([])
+  const available = new Map(
+    unplanned
+      .filter((svc) => svc.name !== serviceName && (svc.targetKind === choice || svc.selectable))
+      .map((svc) => [svc.name, svc]),
+  )
+  const stale = changedPlan || others.some((name) => !available.has(name))
+  function chooseOthers(names: string[]) {
+    setOthers(names)
+    setDirty(true)
+    setError('')
+  }
   const [bindingHosts, setBindingHosts] = useState<string[]>(current?.hosts ?? [])
   const [advanced, setAdvanced] = useState(false)
   const [form] = Form.useForm<
@@ -104,8 +120,8 @@ export function ServicePlanEditor({
   const [error, setError] = useState('')
   const locked = useRef(false)
   const save = useAction(
-    (binding: ServiceBinding) =>
-      saveSitePlan(env, { product, versionId, projectId: draft.projectId, bindings: [binding] }),
+    (bindings: ServiceBinding[]) =>
+      saveSitePlan(env, { product, versionId, projectId: draft.projectId, bindings }),
     {
       invalidate: planInvalidations(env, product, draft.projectId),
       success: P.saved,
@@ -149,14 +165,20 @@ export function ServicePlanEditor({
       (current.port || 0) === port &&
       (current.dynamicGroupId || '') === group &&
       JSON.stringify(current.hosts ?? []) === JSON.stringify(hosts)
-    if (sameTarget && !changed && count === replicas) {
+    if (others.length && host && !hosts.length && !group) {
+      report({}, L.batchNeedsHosts)
+      return
+    }
+    if (!others.length && sameTarget && !changed && count === replicas) {
       close()
       return
     }
     locked.current = true
     report({})
-    save.mutate(
+    // 仅共用目标。端口、容量和资源规格均属于各自的服务。
+    const bindings: ServiceBinding[] = [
       {
+        createOnly: current ? undefined : true,
         id: current?.id,
         updatedAt: current?.updatedAt,
         product,
@@ -168,21 +190,31 @@ export function ServicePlanEditor({
         port,
         dynamicGroupId: group,
       },
-      {
-        onError: (err) => {
-          if (isApiError(err) && err.status === 409) {
-            report({}, L.stale)
-            return
-          }
-          const fields = isApiError(err) && err.status === 422 ? err.fieldErrors : []
-          const { errors, other } = specErrors(fields)
-          report(errors, fields.length ? other.join(msg.common.listSep) : errorText(err))
-        },
-        onSettled: () => {
-          locked.current = false
-        },
+    ]
+    for (const name of others) {
+      bindings.push({
+        serviceName: name,
+        targetKind: choice,
+        hosts,
+        dynamicGroupId: group,
+        replicas: available.get(name)?.defaultReplicas || 1,
+        createOnly: true,
+      })
+    }
+    save.mutate(bindings, {
+      onError: (err) => {
+        if (isApiError(err) && err.status === 409) {
+          report({}, L.stale)
+          return
+        }
+        const fields = isApiError(err) && err.status === 422 ? err.fieldErrors : []
+        const { errors, other } = specErrors(fields)
+        report(errors, fields.length ? other.join(msg.common.listSep) : errorText(err))
       },
-    )
+      onSettled: () => {
+        locked.current = false
+      },
+    })
   }
 
   return (
@@ -227,8 +259,7 @@ export function ServicePlanEditor({
                 ]}
                 onChange={(v) => {
                   setChoice(v === 'host' ? 'host' : 'container')
-                  setDirty(true)
-                  setError('')
+                  chooseOthers([])
                 }}
               />
             </Form.Item>
@@ -265,6 +296,33 @@ export function ServicePlanEditor({
                 <NumberInput min={1} max={65535} clampOnBlur={false} />
               </Form.Item>
             </>
+          )}
+          {available.size > 0 && (
+            <Form.Item label={L.batchTargets} extra={host ? L.batchHosts : L.batchContainers}>
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Select<string>
+                    multiple
+                    maxTags={3}
+                    searchable
+                    clearable
+                    aria-label={L.batchTargets}
+                    value={others}
+                    options={Array.from(available.keys(), (name) => ({ value: name, label: name }))}
+                    disabled={save.isPending || stale}
+                    onChange={chooseOthers}
+                  />
+                </div>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={save.isPending || stale || others.length === available.size}
+                  onClick={() => chooseOthers([...available.keys()])}
+                >
+                  {msg.delivery.scene.selectAll}
+                </Button>
+              </div>
+            </Form.Item>
           )}
           <Form.Item name="replicas" label={P.replicas} rules={[{ required: true }]}>
             <NumberInput min={1} max={256} clampOnBlur={false} />

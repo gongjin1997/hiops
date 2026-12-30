@@ -293,3 +293,40 @@ func TestSitePlanWaitRevisionPostgres(t *testing.T) {
 		t.Fatalf("history following prior save=%d err=%v", n, err)
 	}
 }
+
+func TestCreateBindingsOnlyWhenUnplannedPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	path := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	const product = "shared-hosts"
+	binding := func(name, host string) site.ServiceBinding {
+		return site.ServiceBinding{ServiceName: name, TargetKind: "host", Hosts: []string{host}, Replicas: 1, CreateOnly: true}
+	}
+	var initial site.SitePlanView
+	h.API("PUT", path, site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{binding("api", "node-a")}}, 200, &initial)
+	if len(initial.Bindings) != 1 || initial.Bindings[0].ID == "" || initial.Bindings[0].CreateOnly {
+		t.Fatal("write condition must not become part of the saved binding")
+	}
+	stale := site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{binding("orders", "node-b"), binding("api", "node-b")}, Parameters: []site.ParamValueInput{{Key: "REGION", Value: "east"}}}
+	h.API("PUT", path, stale, 409, nil)
+	var unchanged site.SitePlanView
+	h.API("GET", path+"?product="+product, nil, 200, &unchanged)
+	if len(unchanged.Bindings) != 1 || !unchanged.Bindings[0].UpdatedAt.Equal(initial.Bindings[0].UpdatedAt) || len(unchanged.Parameters) != 0 ||
+		!slices.Equal(unchanged.Bindings[0].Hosts, []string{"node-a"}) {
+		t.Fatal("partial batch written or existing assignment overwritten")
+	}
+	// 刷新后明确修改已存在的第一条，并追加两条。一次写完，服务端仍逐项核对。
+	primary := initial.Bindings[0]
+	primary.Hosts = []string{"node-c"}
+	req := site.SavePlanRequest{Product: product, Bindings: []site.ServiceBinding{primary, binding("orders", "node-c"), binding("portal", "node-c")}}
+	var updated site.SitePlanView
+	h.API("PUT", path, req, 200, &updated)
+	if len(updated.Bindings) != 3 {
+		t.Fatal("expected all three bindings")
+	}
+	for _, item := range updated.Bindings {
+		if !slices.Equal(item.Hosts, []string{"node-c"}) || item.CreateOnly {
+			t.Fatal("wrong result")
+		}
+	}
+	h.API("PUT", path, req, 409, nil)
+}

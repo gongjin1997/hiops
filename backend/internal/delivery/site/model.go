@@ -20,6 +20,7 @@ const (
 // ServiceBinding maps one service in an environment to hosts (or a dynamic CMDB group),
 // replica count and resource specs.
 type ServiceBinding struct {
+	CreateOnly     bool              `json:"createOnly,omitempty" label:"仅新增未设置的服务" desc:"保存时核对该服务尚无部署绑定"`
 	TargetKind     string            `json:"targetKind,omitempty" enum:"host,container" label:"部署目标类型"`
 	ID             string            `json:"id" label:"绑定编号"`
 	EnvID          string            `json:"envId" label:"环境编号"`

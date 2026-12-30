@@ -114,6 +114,7 @@ function open(spec: Record<string, string>, fields?: string[], defaults?: Record
       <QueryClientProvider client={client}>
         <ConfirmProvider>
           <ServicePlanEditor
+            unplanned={[]}
             draft={{ ...draft, current: { ...binding, spec }, defaults }}
             close={close}
             stale={false}

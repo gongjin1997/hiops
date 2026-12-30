@@ -630,6 +630,7 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
       {editBinding && (
         <ServicePlanEditor
           draft={editBinding}
+          unplanned={services.filter((s) => !bindingBySvc.has(s.name))}
           groups={
             showGroups
               ? (dynamicGroups.data ?? []).map((g) => ({ value: g.id, label: g.name }))

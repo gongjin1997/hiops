@@ -296,6 +296,101 @@ describe('工程参数的部署规划与服务候选', () => {
     expect(screen.getByText('7 个实例 · 各实例规格不同')).toBeTruthy()
   })
 
+  async function batchDraft() {
+    const { qc, writes } = mount()
+    const key = deliveryKeys.sitePlan('lab', 'erp', 'pv-1')
+    const plan = {
+      envId: 'lab',
+      product: 'erp',
+      versionId: 'pv-1',
+      services: [
+        { name: 'api', targetKind: 'host', selectable: true },
+        { name: 'host-peer', targetKind: 'host', defaultReplicas: 2 },
+        { name: 'dual-peer', targetKind: 'host', selectable: true, defaultReplicas: 3 },
+        { name: 'kube-peer', targetKind: 'container', defaultReplicas: 4 },
+        { name: 'already', targetKind: 'host' },
+        { name: 'schema', targetKind: 'database' },
+        { name: 'outside', targetKind: 'external' },
+      ],
+      bindings: [
+        {
+          id: 'api-id',
+          serviceName: 'api',
+          targetKind: 'host',
+          hosts: ['node-a'],
+          dynamicGroupId: 'g-1',
+          port: 8090,
+          replicas: 7,
+          spec: { cpu: '500m' },
+          updatedAt: '2026-10-10T01:00:00Z',
+        },
+        { serviceName: 'already', hosts: ['node-b'] },
+      ],
+    }
+    act(() => {
+      qc.setQueryData(key, plan)
+    })
+    const row = (await screen.findByText('api')).closest('tr')!
+    fireEvent.click(within(row).getByRole('button', { name: P.editBinding }))
+    const dialog = within(await screen.findByRole('dialog'))
+    const selectAll = () =>
+      dialog.getByRole<HTMLButtonElement>('button', { name: msg.delivery.scene.selectAll })
+    fireEvent.click(selectAll())
+    expect(selectAll().disabled).toBe(true)
+    return { dialog, selectAll, qc, key, plan, writes }
+  }
+
+  it.each(['host', 'container'] as const)(
+    '%s 批量设置只复用目标，跳过已有规划和不支持的服务',
+    async (kind) => {
+      const { dialog, selectAll, writes } = await batchDraft()
+      const host = kind === 'host'
+      if (!host) {
+        fireEvent.click(dialog.getByRole('radio', { name: msg.delivery.versions.mode.container }))
+        expect(selectAll().disabled).toBe(false)
+        fireEvent.click(selectAll())
+      }
+      fireEvent.click(dialog.getByRole('button', { name: msg.common.save }))
+      await waitFor(() => expect(writes).toHaveLength(1))
+      const target = {
+        targetKind: kind,
+        hosts: host ? ['node-a'] : [],
+        dynamicGroupId: host ? 'g-1' : '',
+      }
+      const primary = {
+        ...target,
+        serviceName: 'api',
+        replicas: 7,
+        port: host ? 8090 : 0,
+        spec: { cpu: '500m' },
+      }
+      const second = { ...target, createOnly: true }
+      const dual = { ...second, serviceName: 'dual-peer', replicas: 3 }
+      const [first, ...peers] = writes[0].body.bindings as unknown[]
+      expect(first).toMatchObject(primary)
+      expect(peers).toEqual(
+        host
+          ? [{ ...second, serviceName: 'host-peer', replicas: 2 }, dual]
+          : [dual, { ...second, serviceName: 'kube-peer', replicas: 4 }],
+      )
+    },
+  )
+
+  it('其他人已绑定勾选的服务时整批停止保存', async () => {
+    const { dialog, qc, key, plan, writes } = await batchDraft()
+    act(() => {
+      qc.setQueryData(key, {
+        ...plan,
+        bindings: [...plan.bindings, { serviceName: 'dual-peer', hosts: ['node-b'] }],
+      })
+    })
+    await dialog.findByText(R.stale)
+    const save = dialog.getByRole<HTMLButtonElement>('button', { name: msg.common.save })
+    expect(save.disabled).toBe(true)
+    fireEvent.click(save)
+    expect(writes).toEqual([])
+  })
+
   it('双模式服务只保存选中的目标，切换为 Kubernetes 后清除主机专用字段并保留规格', async () => {
     const { qc, writes } = mount()
     const version = { id: 'pv-1', product: 'erp', version: '1.0.0' }

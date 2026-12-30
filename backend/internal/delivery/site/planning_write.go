@@ -82,7 +82,7 @@ func (w *planWrite) writeBindingsTx(ctx context.Context, tx *sql.Tx, versionID s
 	for i := range bindings {
 		b := &bindings[i]
 		current, exists := prior[b.ServiceName]
-		if (!b.UpdatedAt.IsZero() && !b.UpdatedAt.Equal(current.UpdatedAt)) || (b.ID != "" && b.ID != current.ID) {
+		if (b.CreateOnly && exists) || (!b.UpdatedAt.IsZero() && !b.UpdatedAt.Equal(current.UpdatedAt)) || (b.ID != "" && b.ID != current.ID) {
 			return errBindingChanged
 		}
 		action, previous := "create", ""

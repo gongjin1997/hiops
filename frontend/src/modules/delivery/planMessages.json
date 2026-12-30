@@ -52,6 +52,10 @@
   "noSnapshot": "这个工程没有生成参数快照。",
   "emptySnapshot": "这次执行没有参数",
   "staleSnapshot": "参数快照和工程记录不一致，请刷新工程后重试。",
+  "batchTargets": "同时设置",
+  "batchNeedsHosts": "请先为这批服务选择主机或动态分组。",
+  "batchHosts": "只列出尚未规划的主机服务。共用主机和分组，各自使用默认实例数和规格，端口单独设置。",
+  "batchContainers": "只列出支持 Kubernetes 且尚未规划的服务。各自使用版本默认副本数、规格和容器清单。",
   "snapshot": "计划规格",
   "snapshotReplicas": "计划实例数",
   "productVersion": "产品版本"
