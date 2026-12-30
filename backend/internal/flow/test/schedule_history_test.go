@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"hiops/internal/flow"
+	"hiops/internal/testkit"
 )
 
 // A replacement retains the actual preceding definition, even after a rename.
@@ -52,6 +53,20 @@ func TestScheduleRevisionsKeepTheirOwnHistoryPostgres(t *testing.T) {
 		}
 	}
 	first := create("original")
+	if first.NextRunAt == nil {
+		t.Fatal("no next trigger")
+	}
+	db := a.server.DB
+	resume := testkit.SkipWrite(t, db, "UPDATE", "flow_schedules")
+	err := a.server.FlowService().ExecuteDueSchedule(t.Context(), "main", first.ID, first.NextRunAt.Add(time.Second))
+	resume()
+	var runs int
+	if err := db.QueryRowContext(t.Context(), `SELECT count(*) FROM flow_runs WHERE template=$1`, template.ID).Scan(&runs); err != nil {
+		t.Fatal(err)
+	}
+	if err == nil || runs != 0 || len(read(first.ID).Occurrences) != 0 {
+		t.Fatal("a missed schedule advance must roll back both the run and occurrence")
+	}
 	var manual flow.ScheduleOccurrence
 	a.request(t, "POST", "/schedules/"+first.ID+"/runs", "operator", "original-run", nil, 201, &manual)
 	if manual.WorkflowRunID == "" {
@@ -59,7 +74,22 @@ func TestScheduleRevisionsKeepTheirOwnHistoryPostgres(t *testing.T) {
 	}
 	def.Name = "新名"
 	def.Kind = "weekly"
+	if _, err := db.ExecContext(t.Context(), `INSERT INTO notification_bindings(environment_id,purpose,source_id,revision,channel_ids,events) VALUES('main','task',$1,2,'{mail}','{failed}')`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ op, table string }{{"UPDATE", "flow_schedules"}, {"INSERT", "flow_schedules"}, {"INSERT", "flow_schedule_lineage"}, {"INSERT", "notification_bindings"}} {
+		resume := testkit.SkipWrite(t, db, tc.op, tc.table)
+		a.request(t, "PUT", "/schedules/"+first.ID, "operator", "", def, 500, nil)
+		resume()
+		if read(first.ID).Schedule.State != "active" {
+			t.Fatal("failed edit cancelled the original schedule")
+		}
+	}
 	second := replace(first.ID)
+	var copied bool
+	if err := db.QueryRowContext(t.Context(), `SELECT revision=1 AND channel_ids='{mail}' AND events='{failed}' FROM notification_bindings WHERE purpose='task' AND source_id=$1`, second.ID).Scan(&copied); err != nil || !copied {
+		t.Fatalf("replacement lost notifications: %v", err)
+	}
 	def.LocalStart = start.Add(time.Hour).Format(flow.ScheduleLocalLayout)
 	latest := replace(second.ID)
 	advance(latest)

@@ -31,15 +31,11 @@ func (s *Service) scheduleAction(state, action string) http.HandlerFunc {
 }
 
 func (s *Service) changeScheduleState(ctx context.Context, project, id, actor, state, action string) (ScheduleRecord, error) {
-	tx, err := s.DB.BeginTx(ctx, nil)
-	if err != nil {
-		return ScheduleRecord{}, err
-	}
-	defer tx.Rollback()
-	schedule, err := lockManagedSchedule(ctx, tx, project, id, actor)
+	tx, schedule, err := s.beginScheduleChange(ctx, project, id, actor)
 	if err != nil {
 		return schedule, err
 	}
+	defer tx.Rollback()
 	if schedule.State == state {
 		return schedule, tx.Commit()
 	}
@@ -121,15 +117,11 @@ func noteTriggerReason(ctx context.Context, tx *sql.Tx, project, run, actor, rea
 
 func (s *Service) RunScheduleManually(ctx context.Context, project, id, actor, requestKey, reason string) (ScheduleOccurrence, bool, error) {
 	var empty ScheduleOccurrence
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, schedule, err := s.beginScheduleChange(ctx, project, id, actor)
 	if err != nil {
 		return empty, false, err
 	}
 	defer tx.Rollback()
-	schedule, err := lockManagedSchedule(ctx, tx, project, id, actor)
-	if err != nil {
-		return empty, false, err
-	}
 	prior, err := scanScheduleOccurrence(tx.QueryRowContext(ctx, `SELECT `+occurrenceFields+` FROM flow_schedule_occurrences
 WHERE environment_id=$1 AND schedule_id=$2 AND requested_by=$3 AND request_key=$4`, project, id, actor, requestKey))
 	if err == nil {
@@ -174,15 +166,11 @@ func (s *Service) replaySchedule(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) ReplayScheduleOccurrence(ctx context.Context, project, id, occurrence, actor, reason string) (ScheduleOccurrence, error) {
 	var empty ScheduleOccurrence
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, schedule, err := s.beginScheduleChange(ctx, project, id, actor)
 	if err != nil {
 		return empty, err
 	}
 	defer tx.Rollback()
-	schedule, err := lockManagedSchedule(ctx, tx, project, id, actor)
-	if err != nil {
-		return empty, err
-	}
 	if schedule.State == "cancelled" {
 		return empty, scheduleCancelled()
 	}
@@ -300,7 +288,7 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	} else {
 		next = &decision.Next
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state=$3,next_run_at=$4,updated_at=clock_timestamp() WHERE environment_id=$1 AND id=$2`, project, id, state, next); err != nil {
+	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE flow_schedules SET state=$3,next_run_at=$4,updated_at=clock_timestamp() WHERE environment_id=$1 AND id=$2`, project, id, state, next)); err != nil {
 		return err
 	}
 	return tx.Commit()

@@ -385,14 +385,14 @@ func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, act
 	if replaced != nil && replaced.State == "paused" {
 		state = "paused"
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_schedules(environment_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,request_key,fingerprint)
+	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO flow_schedules(environment_id,id,name,owner_id,template_id,revision,bindings,execution_spec,kind,timezone,local_start,missed_policy,state,next_run_at,request_key,fingerprint)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$16,$13,NULLIF($14,''),$15)`, project, id, in.Name, actor, in.TemplateID, in.Revision,
-		string(binding), string(frozen), in.Kind, in.Timezone, in.LocalStart, in.MissedPolicy, next, key, fingerprint, state); err != nil {
+		string(binding), string(frozen), in.Kind, in.Timezone, in.LocalStart, in.MissedPolicy, next, key, fingerprint, state)); err != nil {
 		return empty, err
 	}
 	if replaced != nil {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO flow_schedule_lineage(environment_id,schedule_id,lineage_id,previous_id)
-SELECT $1,$2,COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE environment_id=$1 AND schedule_id=$3),$3),$3`, project, id, replaced.ID); err != nil {
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO flow_schedule_lineage(environment_id,schedule_id,lineage_id,previous_id)
+SELECT $1,$2,COALESCE((SELECT lineage_id FROM flow_schedule_lineage WHERE environment_id=$1 AND schedule_id=$3),$3),$3`, project, id, replaced.ID)); err != nil {
 			return empty, err
 		}
 	}
@@ -431,22 +431,18 @@ func (s *Service) updateSchedule(w http.ResponseWriter, r *http.Request) {
 
 func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string, in FlowScheduleCreateRequest, calendar ScheduleCalendar) (ScheduleRecord, error) {
 	var empty ScheduleRecord
-	tx, err := s.DB.BeginTx(ctx, nil)
+	tx, old, err := s.beginScheduleChange(ctx, project, id, actor)
 	if err != nil {
 		return empty, err
 	}
 	defer tx.Rollback()
-	old, err := lockManagedSchedule(ctx, tx, project, id, actor)
-	if err != nil {
-		return empty, err
-	}
 	if err := old.allowChange(); err != nil {
 		return empty, err
 	}
 	if err := release.AuthorizeChange(ctx, tx, project, actor, perm.LevelOperate); err != nil {
 		return empty, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE flow_schedules SET state='cancelled',next_run_at=NULL,updated_at=clock_timestamp() WHERE environment_id=$1 AND id=$2`, project, id); err != nil {
+	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE flow_schedules SET state='cancelled',next_run_at=NULL,updated_at=clock_timestamp() WHERE environment_id=$1 AND id=$2`, project, id)); err != nil {
 		return empty, err
 	}
 	body, _ := json.Marshal(in)
@@ -454,9 +450,19 @@ func (s *Service) ReplaceSchedule(ctx context.Context, project, id, actor string
 	if err != nil {
 		return empty, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO notification_bindings(environment_id,purpose,source_id,revision,channel_ids,events)
-SELECT environment_id,purpose,$3,1,channel_ids,events FROM notification_bindings WHERE environment_id=$1 AND purpose='task' AND source_id=$2`, project, id, created.ID); err != nil {
+	var copied bool
+	if err := tx.QueryRowContext(ctx, `WITH prior AS (
+    SELECT environment_id,purpose,channel_ids,events FROM notification_bindings
+    WHERE environment_id=$1 AND purpose='task' AND source_id=$2
+), copied AS (
+    INSERT INTO notification_bindings(environment_id,purpose,source_id,revision,channel_ids,events)
+    SELECT environment_id,purpose,$3,1,channel_ids,events FROM prior RETURNING 1
+)
+SELECT (SELECT count(*) FROM prior)=(SELECT count(*) FROM copied)`, project, id, created.ID).Scan(&copied); err != nil {
 		return empty, err
+	}
+	if !copied {
+		return empty, store.ErrWriteCount
 	}
 	if err := audit.Record(ctx, tx, project, actor, "schedule.update", created.ID); err != nil {
 		return empty, err
@@ -469,15 +475,23 @@ func lockSchedule(ctx context.Context, tx *sql.Tx, project, id string) (Schedule
 }
 
 // 管理操作按环境、计划的顺序加锁，锁定后再确认当前操作者的权限。
-func lockManagedSchedule(ctx context.Context, tx *sql.Tx, project, id, actor string) (ScheduleRecord, error) {
-	if err := lockScheduleProject(ctx, tx, project); err != nil {
-		return ScheduleRecord{}, err
+func (s *Service) beginScheduleChange(ctx context.Context, project, id, actor string) (*sql.Tx, ScheduleRecord, error) {
+	var schedule ScheduleRecord
+	tx, err := s.DB.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, schedule, err
 	}
-	schedule, err := lockSchedule(ctx, tx, project, id)
+	if err = lockScheduleProject(ctx, tx, project); err == nil {
+		schedule, err = lockSchedule(ctx, tx, project, id)
+	}
 	if err == nil {
 		err = authorizeScheduleManager(ctx, tx, schedule, actor)
 	}
-	return schedule, err
+	if err != nil {
+		tx.Rollback()
+		return nil, ScheduleRecord{}, err
+	}
+	return tx, schedule, nil
 }
 
 func scheduleCancelled() error { return httpx.ReleaseConflict("定时任务已取消") }
