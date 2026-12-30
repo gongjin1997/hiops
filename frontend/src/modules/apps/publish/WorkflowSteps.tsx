@@ -3,7 +3,8 @@ import { msg } from '@/i18n'
 import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import type { FlowNode } from './api'
-import { Hint, Mono, Tag } from '@/kit'
+import type { useWorkflowRevision } from './revisions'
+import { Button, Hint, Mono, Tag, Notice } from '@/kit'
 
 const W = msg.release.workflows
 
@@ -31,5 +32,18 @@ export function WorkflowSteps({ steps }: { steps: FlowNode[] }) {
         </li>
       ))}
     </ol>
+  )
+}
+
+export function RevisionNotice({ query }: { query: ReturnType<typeof useWorkflowRevision> }) {
+  return query.isFetching ? (
+    <Hint>{msg.common.loading}</Hint>
+  ) : (
+    <Notice type="error">
+      {W.revisionFailed}{' '}
+      <Button variant="link" onClick={() => void query.refetch()}>
+        {msg.common.retry}
+      </Button>
+    </Notice>
   )
 }

@@ -4734,7 +4734,6 @@ export interface WorkflowStep {
 
 export interface WorkflowTemplateSummary {
   createdAt: string;
-  deployRevision?: number;
   id: string;
   name: string;
   revision: number;

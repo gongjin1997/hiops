@@ -18,15 +18,11 @@ CREATE TABLE flow_versions (
  spec jsonb NOT NULL,
  -- 选择修订和查看列表只读摘要，避免为每个候选解压整份部署输入。
  step_count integer GENERATED ALWAYS AS (jsonb_array_length(spec->'steps')) STORED,
- has_deploy boolean GENERATED ALWAYS AS (spec @> '{"steps":[{"kind":"deploy"}]}'::jsonb) STORED,
  has_delivery_plan boolean GENERATED ALWAYS AS (spec @> '{"steps":[{"kind":"delivery_plan"}]}'::jsonb) STORED,
  created_at timestamptz NOT NULL DEFAULT now(),
  PRIMARY KEY (environment_id, template, revision),
  FOREIGN KEY (environment_id, template) REFERENCES flow_templates
 );
-
--- 最新修订未必含发布步骤，带参数启动只查有发布步骤的修订。
-CREATE INDEX flow_versions_deploy ON flow_versions(environment_id,template,revision DESC) WHERE has_deploy;
 
 -- 流程的一次运行。
 CREATE TABLE flow_runs (

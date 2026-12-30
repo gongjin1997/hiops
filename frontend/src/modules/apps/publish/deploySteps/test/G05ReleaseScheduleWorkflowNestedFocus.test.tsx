@@ -134,7 +134,6 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
               name: DEPLOY_TPL.name,
               revision: 1,
               stepCount: DEPLOY_TPL.spec.steps.length,
-              deployRevision: 1,
               createdAt: DEPLOY_TPL.createdAt,
             },
           ],
@@ -337,7 +336,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     await waitFor(() => expect(document.activeElement).toBe(tplName))
   })
 
-  it('编排流程 R-08 带参数启动收到 bindings.deploy.nodeIds 422 时在步骤字段下标红、聚焦并保留草稿', async () => {
+  it('编排流程 R-08 启动运行收到 bindings.deploy.nodeIds 422 时在步骤字段下标红、聚焦并保留草稿', async () => {
     const writes: unknown[] = []
     mountRoutes('/console/env/lab/apps/workflows', (pathname, body) => {
       writes.push({ pathname, body })
@@ -360,7 +359,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
     })
 
     await screen.findByText('发布编排模板')
-    fireEvent.click(screen.getByRole('button', { name: '带参数启动' }))
+    fireEvent.click(screen.getByRole('button', { name: '启动运行' }))
     const dialog = within(await screen.findByRole('dialog'))
     const deployBox = await dialog.findByRole('group', { name: 'deploy' })
     await waitFor(() =>

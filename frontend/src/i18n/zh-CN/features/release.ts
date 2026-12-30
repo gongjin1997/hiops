@@ -149,13 +149,9 @@ export const release = {
     revisionFailed: '无法核对所选模板修订，请重新读取',
     revisionOption: (rev: number, steps: number, latest: boolean) =>
       latest ? `v${rev}（最新）· ${steps} 步` : `v${rev} · ${steps} 步`,
-    startChooseTitle: (name: string) => `启动编排“${name}”`,
     startTitle: (name: string, rev: number) => `启动编排“${name}” (v${rev})`,
     prodStartBody: '该编排将在生产环境按步骤自动推进执行，请核对目标后再确认。',
     startConfirm: '启动运行',
-    startBound: '带参数启动',
-    startBoundTitle: (name: string, rev: number) => `带参数启动编排“${name}” (v${rev})`,
-    startBoundHint: '勾选要覆盖的项，只对这一次运行生效，模板本身不变。',
     emptyTemplates: '还没有编排模板',
     emptyTemplatesDesc: '编排模板把发布、交付计划与人工确认点连成有向无环图，按依赖自动推进。',
     emptyRuns: '这个模板还没有运行过',

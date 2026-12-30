@@ -11,7 +11,7 @@ import D from './deploySteps/messages.json'
 const W = msg.release.workflows
 const limit = 20
 
-type RevisionFilter = { template?: string; deploy?: boolean }
+type RevisionFilter = { template?: string }
 
 const validRevision = (n: number) => Number.isInteger(n) && n > 0 && n <= 2147483647
 
@@ -28,7 +28,6 @@ export async function readRevisionOptions(
     query: {
       q: q.trim(),
       template: filter.template,
-      deploy: filter.deploy ? '1' : undefined,
       limit,
       cursor,
     },

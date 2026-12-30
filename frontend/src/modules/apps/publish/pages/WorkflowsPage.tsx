@@ -1,11 +1,9 @@
 import { useSectionPanel } from '@/lib/env/useSectionPanel'
-import { useIntent } from '../../intent'
 // 编排流程（页面设计「编排流程」，P6-07）：编排模板列表（每行带最近一次运行），运行记录在抽屉里按模板列出；有向无环图依赖编辑器（带客户端环检测 ISS-03）、一键启动编排。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from '@/lib/router'
 
-import type { WorkflowTemplateSummary, WorkflowRevisionOption } from '@/api/schema'
-import { readWorkflowRevision, useRevisionOptions, useWorkflowRevision } from '../revisions'
+import type { WorkflowTemplateSummary } from '@/api/schema'
+import { readWorkflowRevision, useWorkflowRevision } from '../revisions'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import { formatActorName } from '@/lib/format'
@@ -19,25 +17,16 @@ import { ProjectSelect } from '../flowProjects/ProjectSelect'
 import M from '../flowProjects/messages.json'
 import D from '../deploySteps/messages.json'
 import { DeployFields } from '../deploySteps/Fields'
-import { WorkflowSteps } from '../WorkflowSteps'
-import {
-  blank,
-  graphOK,
-  issue as releaseIssue,
-  recheck,
-  sameSteps,
-  type Bindings,
-} from '../deploySteps/model'
-import { ScheduleBindings } from '../deploySteps/ScheduleBindings'
-import { envHref, productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
+import { StartWorkflow } from '../StartWorkflow'
+import { WorkflowSteps, RevisionNotice } from '../WorkflowSteps'
+import { blank, graphOK, issue as releaseIssue, recheck, sameSteps } from '../deploySteps/model'
+import { envHref, useRequiredEnvId } from '@/lib/env'
 import { useCursorPager, useDisplayedPage, useListState, localPage } from '@/lib/list'
-import { errorText, useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import { compact } from '@/lib/utils'
 import {
   releaseKeys,
   saveWorkflowTemplate,
-  startWorkflowRun,
   useWorkflows,
   useWorkflowRunPage,
   type FlowNode,
@@ -62,71 +51,15 @@ import {
   Notice,
   PaneSection,
   Person,
-  RemoteSelect,
   RowActions,
   Select,
   Status,
   Time,
   TIME_WIDTH,
   toast,
-  useConfirm,
 } from '@/kit'
 
 const W = msg.release.workflows
-
-function RevisionPick({
-  session,
-  row,
-  deploy,
-  disabled,
-  onChange,
-}: {
-  session: Session
-  row: WorkflowTemplateSummary
-  deploy?: boolean
-  disabled?: boolean
-  onChange: (revision: number) => void
-}) {
-  const options = useRevisionOptions(session, { template: row.id, deploy })
-  const [value, setValue] = useState(deploy ? row.deployRevision! : row.revision)
-  const key = row.id + ':' + value
-  return (
-    <Field label={W.selectRevision}>
-      <RemoteSelect<WorkflowRevisionOption>
-        {...options}
-        aria-label={W.selectRevision}
-        placeholder={W.searchRevision}
-        disabled={disabled}
-        value={key}
-        labels={{
-          [key]:
-            value === row.revision ? W.revisionOption(value, row.stepCount, true) : 'v' + value,
-        }}
-        itemLabel={(item) =>
-          W.revisionOption(item.revision, item.stepCount, item.revision === row.revision)
-        }
-        onChange={(_, item) => {
-          if (!item || item.template !== row.id || value === item.revision) return
-          setValue(item.revision)
-          onChange(item.revision)
-        }}
-      />
-    </Field>
-  )
-}
-
-function RevisionNotice({ query }: { query: ReturnType<typeof useWorkflowRevision> }) {
-  return query.isFetching ? (
-    <Hint>{msg.common.loading}</Hint>
-  ) : (
-    <Notice type="error">
-      {W.revisionFailed}{' '}
-      <Button variant="link" onClick={() => void query.refetch()}>
-        {msg.common.retry}
-      </Button>
-    </Notice>
-  )
-}
 
 export function WorkflowsPage() {
   const env = useRequiredEnvId()
@@ -217,11 +150,7 @@ function Workspace({ session }: { session: Session }) {
   const { env } = session
   const panelHeader = useSectionPanel(env, 'apps.workflows', 'workflows')
   const client = useQueryClient()
-  const { env: envObj } = useCurrentEnvironment()
-  const prod = productionConfirmMeta(envObj, env)
-  const navigate = useNavigate()
   const perms = usePermissions(env)
-  const confirm = useConfirm()
   const list = useListState()
 
   const canWrite = perms.has('flow.workflow:write')
@@ -321,38 +250,6 @@ function Workspace({ session }: { session: Session }) {
   const nextStepUid = useRef(1)
   const [stepUids, setStepUids] = useState<number[]>([])
 
-  const intent = useIntent()
-  const startRun = useAction(
-    ({
-      template,
-      revision,
-      confirmEnvironment,
-      bindings,
-    }: {
-      template: string
-      revision: number
-      confirmEnvironment?: string
-      bindings?: Bindings
-    }) => {
-      const body = {
-        template,
-        revision,
-        confirmEnvironment,
-        ...(bindings && Object.keys(bindings).length ? { bindings } : {}),
-      }
-      return startWorkflowRun(env, body, intent.key(env, body))
-    },
-    {
-      invalidate: [releaseKeys.workflows(env)],
-      errorToast: false,
-      success: W.started,
-      onSuccess: (res) => {
-        intent.reset()
-        navigate(envHref(env, `apps/workflows/runs/${enc(res.id)}`))
-      },
-    },
-  )
-
   const filteredTemplates = useMemo(() => {
     const kw = list.q.trim().toLowerCase()
     return (query.data?.templates ?? []).filter((t) => !kw || t.name.toLowerCase().includes(kw))
@@ -364,41 +261,7 @@ function Workspace({ session }: { session: Session }) {
   )
   const [runsOf, setRunsOf] = useState<WorkflowTemplateSummary | null>(null)
   const historyRevision = useWorkflowRevision(session, runsOf?.id, runsOf?.revision)
-  // R-08：带参数启动，覆盖部署步骤的制品、配置版本或节点，只对这一次运行生效。
-  const [boundOf, setBoundOf] = useState<{ row: WorkflowTemplateSummary; revision: number } | null>(
-    null,
-  )
-  const revision = useWorkflowRevision(session, boundOf?.row.id, boundOf?.revision)
-  const selected =
-    !revision.error &&
-    !revision.isFetching &&
-    revision.data?.spec.steps.some((step) => step.kind === 'deploy')
-      ? revision.data
-      : undefined
-  const [bound, setBound] = useState<Bindings>({})
-  const submitBound = () => {
-    if (
-      !boundOf ||
-      !selected ||
-      selected.id !== boundOf.row.id ||
-      selected.revision !== boundOf.revision ||
-      startRun.isPending ||
-      !current(client, session)
-    )
-      return
-    const run = { template: selected.id, revision: selected.revision, bindings: bound }
-    if (prod.isProd) {
-      void confirm({
-        title: W.startTitle(boundOf.row.name, boundOf.revision),
-        content: W.prodStartBody,
-        okText: W.startConfirm,
-        ...prod.confirmProps,
-        onOk: () => startRun.mutateAsync({ ...run, confirmEnvironment: prod.confirmEnvironment }),
-      })
-      return
-    }
-    void startRun.mutateAsync(run).catch(() => undefined)
-  }
+  const [starting, setStarting] = useState<WorkflowTemplateSummary>()
   const hasCycle = useMemo(() => hasDependencyCycle(steps, (s) => s.after), [steps])
 
   const clearValidation = () => {
@@ -665,50 +528,7 @@ function Workspace({ session }: { session: Session }) {
                 ? {
                     key: 'run',
                     label: W.startRun,
-                    onClick: () => {
-                      let pickedRevision = r.revision
-                      const content =
-                        r.revision > 1 ? (
-                          <div className="flex flex-col gap-3">
-                            {prod.isProd && <div>{W.prodStartBody}</div>}
-                            <RevisionPick
-                              session={session}
-                              row={r}
-                              onChange={(rev) => {
-                                pickedRevision = rev
-                              }}
-                            />
-                          </div>
-                        ) : prod.isProd ? (
-                          W.prodStartBody
-                        ) : undefined
-                      void confirm({
-                        title:
-                          r.revision > 1
-                            ? W.startChooseTitle(r.name)
-                            : W.startTitle(r.name, r.revision),
-                        content,
-                        okText: W.startConfirm,
-                        ...prod.confirmProps,
-                        onOk: () =>
-                          startRun.mutateAsync({
-                            template: r.id,
-                            revision: pickedRevision,
-                            confirmEnvironment: prod.confirmEnvironment,
-                          }),
-                      })
-                    },
-                  }
-                : false,
-              canExec && session.deploy && r.deployRevision
-                ? {
-                    key: 'bound',
-                    label: W.startBound,
-                    onClick: () => {
-                      setBound({})
-                      startRun.reset()
-                      setBoundOf({ row: r, revision: r.deployRevision! })
-                    },
+                    onClick: () => setStarting(r),
                   }
                 : false,
               canWrite
@@ -749,56 +569,9 @@ function Workspace({ session }: { session: Session }) {
 
   return (
     <>
-      <FormDrawer
-        open={boundOf !== null}
-        dirty={Object.keys(bound).length > 0}
-        size={720}
-        title={boundOf ? W.startBoundTitle(boundOf.row.name, boundOf.revision) : ''}
-        submitText={W.startConfirm}
-        submitting={startRun.isPending}
-        submitDisabled={!selected}
-        error={
-          startRun.error && !(isApiError(startRun.error) && startRun.error.fieldErrors.length)
-            ? errorText(startRun.error)
-            : undefined
-        }
-        onClose={() => {
-          if (!startRun.isPending) setBoundOf(null)
-        }}
-        onSubmit={submitBound}
-      >
-        <div className="flex flex-col gap-4">
-          {boundOf && boundOf.row.deployRevision! > 1 && (
-            <RevisionPick
-              session={session}
-              row={boundOf.row}
-              deploy
-              disabled={startRun.isPending}
-              onChange={(revision) => {
-                setBound({})
-                startRun.reset()
-                setBoundOf({ row: boundOf.row, revision })
-              }}
-            />
-          )}
-          <Hint>{W.startBoundHint}</Hint>
-          {boundOf && !selected && <RevisionNotice query={revision} />}
-          {selected && (
-            <ScheduleBindings
-              anyTemplate
-              session={session}
-              template={selected}
-              busy={startRun.isPending}
-              errors={isApiError(startRun.error) ? startRun.error.fieldErrors : undefined}
-              value={bound}
-              update={(next) => {
-                setBound(next)
-                startRun.reset()
-              }}
-            />
-          )}
-        </div>
-      </FormDrawer>
+      {starting && canExec && (
+        <StartWorkflow row={starting} session={session} close={() => setStarting(undefined)} />
+      )}
       <DataTable<WorkflowTemplateSummary>
         id="deploy.workflows"
         panel={panelHeader}
