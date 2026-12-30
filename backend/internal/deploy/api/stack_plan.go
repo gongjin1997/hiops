@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 
 	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
@@ -129,7 +128,7 @@ func (p *stackPlan) describe() *GroupDeployment {
 			if st.passwordRef != "" {
 				step.Config = map[string]any{"passwordSet": true}
 			}
-			if ref, ok := st.Config["connectionRef"].(string); ok && st.Type == "sqlTool" && strings.HasPrefix(strings.TrimSpace(ref), "${") && strings.HasSuffix(strings.TrimSpace(ref), "}") {
+			if ref, ok := st.Config["connectionRef"].(string); ok && st.Type == "sqlTool" && contract.ParamReference.MatchString(ref) {
 				step.Config = map[string]any{"connectionRef": ref}
 			}
 			out.Steps = append(out.Steps, step)

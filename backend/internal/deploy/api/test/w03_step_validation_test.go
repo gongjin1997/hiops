@@ -221,4 +221,43 @@ func TestEnvironmentTemplateSQLSourcesPostgres(t *testing.T) {
 	if ordRGStack.Status != execution.StatusSucceeded {
 		t.Fatalf("ordinary SQL run-group failed: status=%s run=%+v", ordRGStack.Status, ordRGStack.Run)
 	}
+
+	// 连接名可从配置中心的同名环境参数采用。这里验证手填、组合与错误目标。
+	binding := stepMap{"name": "select-database", "parameters": []stepMap{{"key": "DB_REF", "type": "string", "required": true}},
+		"steps": []stepMap{{"key": "load", "name": "导入", "type": "sqlTool", "config": stepMap{"connectionRef": "${DB_REF}", "sqlContent": "INSERT INTO ordinary_rows(tag) VALUES ('dynamic')"}}}}
+	id := configSave(t, h, binding)
+	before := versionState(t, h)
+	for _, value := range []string{"unregistered", "${another}"} {
+		badStep(t, h, "POST", base+"/stacks", stepMap{"templateId": id, "parameters": stepMap{"DB_REF": value}}, "steps[0].config.connectionRef")
+	}
+	unchangedVersions(t, h, before)
+	var g deployapi.RunGroupRecord
+	h.API("POST", base+"/run-groups", stepMap{"name": "multi", "members": []stepMap{{"key": "db", "templateId": id}}}, 201, &g)
+	for _, request := range []stepMap{{"templateId": id}, {"templateKind": "group", "templateId": g.ID}} {
+		request["parameters"] = stepMap{"DB_REF": "target-pg"}
+		var stack deployapi.StackRecord
+		h.API("POST", base+"/stacks", request, 202, &stack)
+		if stack.Status != execution.StatusSucceeded || stack.Run == nil || len(stack.Run.Steps) != 1 || !strings.Contains(string(stack.Run.Steps[0].Input), `"target-pg"`) {
+			t.Fatalf("connection not resolved for %s: %s", request["templateId"], stack.Status)
+		}
+	}
+	if err := h.DB.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM "%s".ordinary_rows WHERE tag='dynamic'`, targetSchema)).Scan(&ordCount); err != nil || ordCount != 2 {
+		t.Fatalf("resolved SQL count=%d err=%v", ordCount, err)
+	}
+}
+
+func TestTemplateConnectionDraftPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base := configURL(h)
+	body := stepMap{"name": "choose-later", "steps": []stepMap{{"name": "load", "type": "sqlTool", "config": stepMap{"connectionRef": "${REF}", "sqlContent": "SELECT 1"}}}}
+	for _, def := range []stepMap{{"key": "OTHER", "type": "string"}, {"key": "REF", "type": "string", "sensitive": true}, {"key": "REF", "type": "host"}, {"key": "REF", "type": "bool"}} {
+		body["parameters"] = []stepMap{def}
+		badStep(t, h, "POST", base+"/templates", body, "steps[0].config.connectionRef")
+	}
+	body["parameters"] = []stepMap{{"key": "REF", "type": "string"}}
+	configSave(t, h, body)
+	body["steps"].([]stepMap)[0]["config"] = stepMap{"connectionRef": "${REF}", "kittingFile": "a.sql"}
+	badStep(t, h, "POST", base+"/templates", body, "steps[0].config.sqlVersion")
+	delete(body["steps"].([]stepMap)[0], "config")
+	badStep(t, h, "POST", base+"/templates", body, "steps[0].config.connectionRef")
 }

@@ -60,6 +60,7 @@ const calls: string[] = []
 const previews: StackParameterPreviewRequest[] = []
 const writes: Record<string, unknown>[] = []
 type Stub = {
+  sql?: boolean
   access?: string[]
   preview?: (r: StackParameterPreviewRequest) => Response | Promise<Response>
   write?: () => Response
@@ -90,9 +91,14 @@ function mount(stub: Stub = {}) {
         writes.push(JSON.parse(String(init.body)))
         return stub.write?.() ?? Response.json({ id: 'memory' }, { status: 202 })
       }
+      if (path.endsWith('/database-connections/candidates'))
+        return Response.json({ items: [{ id: 'conn', name: 'order-db' }] })
       if (path.endsWith('/step-types'))
         return Response.json({
-          items: [{ type: 'startStep', displayName: '开始', available: true, inputFields: [] }],
+          items: [
+            { type: 'startStep', displayName: '开始', available: true, inputFields: [] },
+            { type: 'sqlTool', displayName: '数据库脚本', available: true, inputFields: [] },
+          ],
         })
       if (path === choices)
         return Response.json({ serviceCount: 0, environmentCount: 0, items: candidates })
@@ -106,7 +112,22 @@ function mount(stub: Stub = {}) {
             { ...data, version: 'v2', revision: 'r2', current: false },
           ],
         })
-      if (path.endsWith('/versions/v1')) return Response.json(data)
+      if (path.endsWith('/versions/v1'))
+        return Response.json(
+          stub.sql
+            ? {
+                ...data,
+                steps: [
+                  {
+                    key: 'sql',
+                    name: '初始化',
+                    type: 'sqlTool',
+                    config: { connectionRef: '${region}' },
+                  },
+                ],
+              }
+            : data,
+        )
       if (path.endsWith('/versions/v2'))
         return Response.json({ ...data, version: 'v2', revision: 'r2' })
       return Response.json({ items: [] })
@@ -308,4 +329,15 @@ it('422 定位到参数，不用未核来源提交', async () => {
   })
   await screen.findByText(/该参数无法从当前来源取值/)
   expect(submit().disabled).toBe(true)
+})
+
+it('SQL 参数在部署时直接选择连接，提交名称不传编号和模板引用', async () => {
+  mount({ sql: true, access: [read, execute] })
+  const db = await screen.findByRole('combobox', { name: '数据库连接' })
+  fireEvent.mouseDown(db)
+  fireEvent.click(await screen.findByRole('option', { name: 'order-db' }))
+  await ready()
+  fireEvent.click(submit())
+  await screen.findByText('内存回执')
+  expect(writes[0].parameters).toEqual({ region: 'order-db' })
 })

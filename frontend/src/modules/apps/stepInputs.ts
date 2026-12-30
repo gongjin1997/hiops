@@ -41,6 +41,12 @@ export function referenceParams(params: TemplateParam[]) {
   )
 }
 
+export function templateSources(definitions: TemplateParam[], type?: TemplateParam['type']) {
+  return referenceParams(definitions)
+    .filter((p) => (!type || p.type === type) && /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(p.key))
+    .map((p) => ({ value: '${' + p.key + '}', label: p.label ? `${p.label} (${p.key})` : p.key }))
+}
+
 export function scalarParams(params: TemplateParam[]) {
   return referenceParams(params).filter((p) => p.type !== 'host')
 }

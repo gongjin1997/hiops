@@ -1,8 +1,9 @@
 // 已登记脚本的参数：登记了几个就列几个输入框。脚本改过后多出来的旧参数也列出来，移除后才能保存。
 import { useId } from 'react'
 import { Trash2 } from 'lucide-react'
+import { ParameterSource, type ParameterOption } from './ParameterSource'
 import L from './messages.json'
-import { Field, Hint, IconButton, Input, Select, Textarea } from '@/kit'
+import { Field, Hint, IconButton, Input, Textarea } from '@/kit'
 
 export function ScriptParams({
   rules,
@@ -17,7 +18,7 @@ export function ScriptParams({
   rules?: Record<string, string>
   values: Record<string, string>
   /** 模板和整栈命令可选的单个引用。 */
-  sources?: { value: string; label: string }[]
+  sources?: ParameterOption[]
   /** 服务端报错时的字段路径前缀，后面接参数名 */
   path: string
   disabled?: boolean
@@ -34,7 +35,6 @@ export function ScriptParams({
         const value = Object.hasOwn(values, key) ? values[key] : ''
         const error = errorOf(path + '.' + key)
         const update = (next: string) => onChange({ ...blankParams(rules), ...values, [key]: next })
-        const selected = sources?.find((s) => s.value === value)
         const control = id + '-' + key
         return (
           <div key={key} className="col-span-12 min-w-0 lg:col-span-6">
@@ -45,18 +45,15 @@ export function ScriptParams({
               error={error}
               help={rules && L.format.replace('{rule}', rules[key])}
             >
-              {sources && (
-                <Select
-                  id={selected ? control : undefined}
-                  aria-label={L.source.replace('{name}', key)}
-                  disabled={disabled || !rules}
-                  aria-invalid={!!selected && !!error}
-                  options={[{ value: 'fixed', label: L.fixed }, ...sources]}
-                  value={selected?.value ?? 'fixed'}
-                  onChange={(next) => update(next === 'fixed' ? '' : next)}
-                />
-              )}
-              {!selected && (
+              <ParameterSource
+                id={control}
+                name={key}
+                sources={sources}
+                value={value}
+                invalid={!!error}
+                disabled={disabled || !rules}
+                onChange={update}
+              >
                 <Textarea
                   id={sources ? control : undefined}
                   aria-label={key}
@@ -66,7 +63,7 @@ export function ScriptParams({
                   value={value}
                   onChange={(e) => update(e.target.value)}
                 />
-              )}
+              </ParameterSource>
             </Field>
           </div>
         )

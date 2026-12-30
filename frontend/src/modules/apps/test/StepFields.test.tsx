@@ -224,7 +224,7 @@ it('本环境还不能执行这类步骤时，照服务端说的原因和去处�
     },
   ])
   await screen.findAllByText('本环境尚未登记数据库连接')
-  await screen.findByText(/保存前请先在当前环境登记数据库连接/)
+  await screen.findByText(/可以先引用文本参数保存模板/)
   expect(screen.getByRole('link', { name: '去配置' }).getAttribute('href')).toBe(fixPath)
 })
 

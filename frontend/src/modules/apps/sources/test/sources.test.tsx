@@ -340,6 +340,33 @@ it('数据库连接存名称；一个都没登记时给有权限的人登记入�
   const link = await screen.findByRole('link', { name: L.register })
   expect(link.getAttribute('href')).toBe('/console/admin/environments/lab/database-connections')
 })
+it('SQL 可先引用唯一的普通文本参数，切回固定值只选已登记的连接', async () => {
+  const { config } = mount(
+    'sqlTool',
+    connection,
+    {},
+    {
+      params: [
+        { key: 'DB_REF', label: '订单库', type: 'string' },
+        { key: 'bool', type: 'bool' },
+        { key: 'node', type: 'host' },
+        { key: 'hidden', type: 'string', sensitive: true },
+        { key: 'dup', type: 'string' },
+        { key: 'dup', type: 'bool' },
+      ],
+      routes: { '/database-connections/candidates': { items: [{ id: 'c1', name: 'order-db' }] } },
+    },
+  )
+  const source = B.source.replace('{name}', msg.apps.components.connection)
+  await open(source)
+  for (const name of ['bool', 'node', 'hidden', 'dup']) expect(queryOption(name)).toBeNull()
+  fireEvent.click(await findOption('订单库 (DB_REF)'))
+  expect(config()).toEqual({ connectionRef: '${DB_REF}' })
+  expect(screen.queryByLabelText(msg.apps.components.connection)).toBeNull()
+  await choose(source, B.fixed)
+  await choose(msg.apps.components.connection, 'order-db')
+  expect(config()).toEqual({ connectionRef: 'order-db' })
+})
 it('没有设置权限的人看不到登记入口', async () => {
   mount('sqlTool', connection, {}, { perms: ['deploy.template:read'] })
   await open(msg.apps.components.connection)

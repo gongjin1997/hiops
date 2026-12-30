@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"hiops/internal/agentproto"
+	"maps"
 	"net/http"
 	"strings"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
@@ -72,17 +73,18 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 		case execution.APICallType:
 			s.prepareAPI(r, e, c, "")
 		case "sqlTool":
+			cfg := c.databaseInput(e)
+			if cfg == nil {
+				continue
+			}
 			if databases == nil {
 				databases, err = databaseNames(c.ctx, s.DB, env)
 				if err != nil {
 					return nil, err
 				}
 			}
-			if st.checkSQLShape(st.Config, e) {
-				raw, _ := json.Marshal(st.Config)
-				prefix := e.path + ".config"
-				checkDatabaseStep(&fields, prefix, e.label, raw, databases)
-			}
+			raw, _ := json.Marshal(cfg)
+			checkDatabaseStep(&fields, e.path+".config", e.label, raw, databases)
 		case "script", "sendFile":
 			if st.Disable {
 				continue
@@ -109,7 +111,41 @@ func (s *Service) stepWriteFields(r *http.Request, steps []TemplateStep, c stepC
 	return append(fields.List(), extra...), err
 }
 
-func (st *TemplateStep) checkSQLShape(cfg map[string]any, e stepErrors) bool {
+// databaseInput 只在部署前展开连接名。模板仍保存引用，凭据始终留在环境中。
+func (c stepContext) databaseInput(e stepErrors) map[string]any {
+	st := e.st
+	if !st.checkSQLShape(e) {
+		return nil
+	}
+	name, _ := st.Config["connectionRef"].(string)
+	ref := contract.ParamReference.FindStringSubmatch(name)
+	if ref == nil {
+		if st.Config == nil {
+			return map[string]any{}
+		}
+		return st.Config
+	}
+	key := ref[1]
+	value, ok := c.scalarParam(key)
+	if !ok || !c.component && c.definitions[key].Type != contract.ParamTypeString {
+		e.config("connectionRef", "请引用已声明并有值的非敏感文本参数")
+		return nil
+	}
+	if !c.run {
+		// 保存草稿时尚未选择目标连接，文件、正文和版本也要检查。
+		var script step.DatabaseScript
+		if e.decode(&script) {
+			script.CheckSource(e.config)
+		}
+		return nil
+	}
+	cfg := maps.Clone(st.Config)
+	cfg["connectionRef"] = value
+	return cfg
+}
+
+func (st *TemplateStep) checkSQLShape(e stepErrors) bool {
+	cfg := st.Config
 	// Validate scalar types here for precise field locations.
 	for _, f := range stepFields(st.Type) {
 		v, ok := cfg[f.Key]
@@ -208,10 +244,14 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			continue
 		}
 		typ := st.Type
-		if typ == "sqlTool" && !st.checkSQLShape(st.Config, e) {
-			continue
+		cfg := st.Config
+		if typ == "sqlTool" {
+			cfg = c.databaseInput(e)
+			if cfg == nil {
+				continue
+			}
 		}
-		raw, err := json.Marshal(st.Config)
+		raw, err := json.Marshal(cfg)
 		if err != nil {
 			return nil, err
 		}

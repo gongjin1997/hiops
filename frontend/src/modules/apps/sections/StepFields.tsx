@@ -293,6 +293,7 @@ export function StepFields({
               ) : key === 'connectionRef' ? (
                 <Connection
                   env={env}
+                  params={params}
                   value={text(val)}
                   disabled={locked}
                   invalid={!!error}

@@ -80,7 +80,7 @@ function connectionParams(steps: TemplateStep[]) {
   return new Set(
     steps.flatMap((st) => {
       const ref = st.type === 'sqlTool' && !st.disable ? st.config?.connectionRef : undefined
-      const match = typeof ref === 'string' && /^\$\{([\w.-]+)\}$/.exec(ref.trim())
+      const match = typeof ref === 'string' && /^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}$/.exec(ref)
       return match ? [match[1]] : []
     }),
   )

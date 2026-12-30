@@ -8,7 +8,7 @@ import { useRegisteredScripts } from '../api'
 import { ScriptParams } from '../scripts/ScriptParams'
 import { ScriptSelect } from '../scripts/ScriptSelect'
 import { Pairs } from '../sections/Pairs'
-import { fieldError, referenceParams, scriptConfig, text } from '../stepInputs'
+import { fieldError, templateSources, scriptConfig, text } from '../stepInputs'
 import type { SourceProps } from './props'
 import M from '../stepMessages.json'
 import L from './messages.json'
@@ -28,9 +28,7 @@ export function ScriptSource({
   const scripts = useRegisteredScripts(env)
   const confirm = useConfirm()
   const [kind, setKind] = useState<Kind>('scriptContent' in config ? 'inline' : 'registered')
-  const sources = referenceParams(definitions)
-    .filter((p) => /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(p.key))
-    .map((p) => ({ value: '${' + p.key + '}', label: p.label ? `${p.label} (${p.key})` : p.key }))
+  const sources = templateSources(definitions)
   const script = scripts.data?.find((item) => item.id === config.scriptId)
   const digest = text(config.scriptDigest)
   const params = (config.params ?? {}) as Record<string, string>
