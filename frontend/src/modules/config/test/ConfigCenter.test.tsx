@@ -5,6 +5,7 @@ import type { ConfigItem, ConfigItemBatchRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { type Call, mountEnv, refuse } from '@/testing/env'
 import { fieldEl } from '@/testing/field'
+import { stubTableWidth } from '@/testing/table'
 import { Component } from '../routes'
 
 const T = msg.config
@@ -68,6 +69,23 @@ it('标签、搜索和翻页都交给服务端，敏感值不显示', async () =
   await waitFor(() =>
     expect(page.lastQuery('/config-center/items')).toMatchObject({ q: 'pool', labelId: 'l1' }),
   )
+})
+
+it('空配置列表只有一个新建配置项按钮，1280 宽度下默认列放得下', async () => {
+  const pane = 733
+  stubTableWidth(pane)
+  mountEnv({
+    page: Component,
+    at: 'config/items',
+    perms: ['config.item:read', 'config.item:write'],
+    routes: {
+      '/config-center/labels': { environmentCount: 0, serviceCount: 0, items: [] },
+      '/config-center/items': { items: [], total: 0 },
+    },
+  })
+  await screen.findByText(T.items.emptyTitle)
+  expect(screen.getAllByRole('button', { name: T.items.create })).toHaveLength(1)
+  expect(parseFloat(screen.getByRole('table').style.minWidth)).toBeLessThanOrEqual(pane)
 })
 
 it('只能查看的人没有任何写入口', async () => {

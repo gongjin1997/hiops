@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
@@ -130,6 +130,18 @@ async function fillCreate(application?: string) {
   fireEvent.click(box.getByRole('button', { name: msg.config.create }))
   return box
 }
+
+it('空仓库只留一个新建入口，带文件编号的地址仍提示对象不存在', async () => {
+  const { router, reads } = mount(() => Response.json({}), undefined, [])
+  await screen.findByText(F.emptyDesc)
+  expect(screen.getAllByRole('button', { name: F.create })).toHaveLength(1)
+  await act(async () => {
+    await router.navigate('/console/env/main/config/files/gone?rev=1')
+  })
+  expect(await screen.findByText(msg.shell.states.objectGone(F.listLabel))).toBeTruthy()
+  expect(screen.queryByText(F.emptyDesc)).toBeNull()
+  expect(reads.every((url) => !url.includes('/gone/versions'))).toBe(true)
+})
 
 it('新建配置文件时可以绑定本环境未归档的应用', async () => {
   const { posts } = mount((body) =>

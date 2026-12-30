@@ -97,7 +97,7 @@ export function ConfigCenterPage() {
     {
       key: 'key',
       title: T.items.cols.key,
-      width: 256,
+      width: 224,
       ellipsis: true,
       render: (_, r) => (
         <NameLink to={itemHref(r.id)}>
@@ -240,11 +240,6 @@ export function ConfigCenterPage() {
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,
-            action: canWrite ? (
-              <Button disabled={!validScope} onClick={createItem}>
-                {T.items.create}
-              </Button>
-            ) : undefined,
           }}
           noMatch={list.filtered && { title: T.items.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav['config.items']}

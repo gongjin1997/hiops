@@ -99,6 +99,7 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
     [files.data, files.isError],
   )
   const selected = all.find((f) => f.id === id)
+  const empty = !id && !all.length
   const [search] = useSearchParams()
   const versions = useConfigFileVersions(env, selected, search.get('rev'))
   usePageCrumbs([selected && { label: selected.name }])
@@ -134,7 +135,7 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
   let right
   if (files.error) right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />
   else if (files.isLoading) right = <PageLoading />
-  else if (!all.length) {
+  else if (empty) {
     right = (
       <EmptyState
         title={F.emptyTitle}
@@ -196,7 +197,9 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
               if (f) open(f)
             }}
             empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
-            create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
+            create={
+              canWrite && !empty ? { label: F.create, onClick: () => setCreating(true) } : undefined
+            }
           />
         }
       >
