@@ -651,7 +651,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		identityRequest(t, h, "POST", testNativeAPI+"/environments/main/releases", in, admin, 201, &out)
 		return out
 	}
-	installClaim := func(node string) *releaseWork {
+	installClaim := func(node string) *agentproto.ReleaseWork {
 		t.Helper()
 		req := httptest.NewRequest("POST", agentAPIPrefix+"/claim", nil)
 		req.Header.Set("Authorization", "Bearer "+token)
@@ -660,18 +660,18 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		resp := httptest.NewRecorder()
 		h.ServeHTTP(resp, req)
 		expectEnrollmentCode(t, resp, 200)
-		var out struct{ Work *releaseWork }
+		var out agentproto.ClaimReply
 		if err := json.Unmarshal(resp.Body.Bytes(), &out); err != nil {
 			t.Fatal(err)
 		}
 		return out.Work
 	}
-	installFinish := func(node string, job releaseRecord, work *releaseWork) {
+	installFinish := func(node string, job releaseRecord, work *agentproto.ReleaseWork) {
 		t.Helper()
 		if work == nil || work.ReleaseID != job.ID || work.TaskID != job.Nodes[0].ID {
 			t.Fatalf("unexpected install lease for release %s: %+v", job.ID, work)
 		}
-		report := releaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "已确认安装"}
+		report := agentproto.ReleaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "已确认安装"}
 		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentAPIPrefix+"/tasks/"+work.TaskID+"/report", node, token, report), 200)
 	}
 	list := func(path string, cookie *http.Cookie, want int) []installedService {
@@ -1311,7 +1311,7 @@ func TestNodeLifecycleLeasesPostgres(t *testing.T) {
 	}
 	checkReleaseGuard(true)
 	reply := call("node-a", agentAPIPrefix+"/claim", "", http.StatusOK)
-	var claim agentproto.ClaimReply[json.RawMessage]
+	var claim agentproto.ClaimReply
 	if err := json.Unmarshal(reply.Body.Bytes(), &claim); err != nil || claim.Work != nil || claim.Pending == nil || len(claim.Pending) != 0 {
 		t.Fatalf("release claim during a leased service action %s (%v)", reply.Body, err)
 	}

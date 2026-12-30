@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"hiops/internal/agent/transport"
+	"hiops/internal/agentproto"
 )
 
 type Manager struct {
@@ -121,7 +122,7 @@ func NewSystemdControllerForTest(scope string, run func(context.Context, ...stri
 	return SystemdController{scope: scope, run: run}
 }
 
-func (a *Manager) Handle(ctx context.Context, w *transport.Work) {
+func (a *Manager) Handle(ctx context.Context, w *agentproto.ReleaseWork) {
 	if err := ValidateWork(w); err != nil {
 		if transport.SafeComponent(w.TaskID, 128) && len(w.LeaseToken) == 64 {
 			a.Terminal(ctx, w, "failed", 0, "节点拒绝格式无效的任务")
@@ -167,7 +168,7 @@ func (a *Manager) Handle(ctx context.Context, w *transport.Work) {
 	if err != nil {
 		return
 	}
-	if reply.Cancel {
+	if reply.CancelRequested {
 		a.Terminal(ctx, w, "cancelled", 5, "安装前收到取消请求")
 		return
 	}
@@ -202,7 +203,7 @@ func (a *Manager) Handle(ctx context.Context, w *transport.Work) {
 			return
 		case <-ticker.C:
 			beat, heartbeatErr := a.Report(stageCtx, w, "running", 15, "正在接收及校验制品")
-			if heartbeatErr != nil || beat.Cancel {
+			if heartbeatErr != nil || beat.CancelRequested {
 				stop()
 				stage = <-result
 				if stage.dir != "" {
@@ -219,7 +220,7 @@ staged:
 	if stage.err != nil {
 		var respErr *transport.ResponseError
 		if errors.As(stage.err, &respErr) && respErr.Code == http.StatusConflict {
-			if beat, berr := a.Report(ctx, w, "running", 15, "核对取消状态"); berr == nil && beat.Cancel {
+			if beat, berr := a.Report(ctx, w, "running", 15, "核对取消状态"); berr == nil && beat.CancelRequested {
 				a.Terminal(ctx, w, "cancelled", 15, "安装前收到取消请求")
 				return
 			}
@@ -236,7 +237,7 @@ staged:
 	if err != nil {
 		return
 	}
-	if prepared.Cancel {
+	if prepared.CancelRequested {
 		a.Terminal(ctx, w, "cancelled", 90, "切换前收到取消请求")
 		return
 	}

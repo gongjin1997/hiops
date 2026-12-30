@@ -3,6 +3,7 @@ package app_test
 import (
 	"bytes"
 	"encoding/json"
+	"hiops/internal/agentproto"
 	"hiops/internal/release"
 	"hiops/internal/testkit"
 	"net/http"
@@ -46,29 +47,27 @@ func keyFlowRequest(t *testing.T, h http.Handler, method, path string, body any,
 	return w
 }
 
-func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) releaseWork {
+func keyFlowClaimAndSucceed(t *testing.T, h http.Handler, nodeID, token string) agentproto.ReleaseWork {
 	t.Helper()
 	headers := map[string]string{
 		"X-Node-ID":     nodeID,
 		"Authorization": "Bearer " + token,
 	}
-	var claimed struct {
-		Work *releaseWork `json:"work"`
-	}
+	var claimed agentproto.ClaimReply
 	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/claim", nil, nil, headers, http.StatusOK, &claimed)
 	if claimed.Work == nil {
 		t.Fatalf("node %s expected queued release work, got nil", nodeID)
 	}
 	work := *claimed.Work
-	var ack releaseAgentView
+	var ack agentproto.ReleaseReportReply
 	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/tasks/"+work.TaskID+"/report",
-		releaseTaskReport{LeaseToken: work.LeaseToken, Status: "running", Progress: 50, Message: "installing"},
+		agentproto.ReleaseTaskReport{LeaseToken: work.LeaseToken, Status: "running", Progress: 50, Message: "installing"},
 		nil, headers, http.StatusOK, &ack)
 	if !ack.Accepted {
 		t.Fatalf("running report not accepted for task %s", work.TaskID)
 	}
 	keyFlowRequest(t, h, "POST", agentAPIPrefix+"/tasks/"+work.TaskID+"/report",
-		releaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "installed"},
+		agentproto.ReleaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100, Message: "installed"},
 		nil, headers, http.StatusOK, &ack)
 	if !ack.Accepted {
 		t.Fatalf("succeeded report not accepted for task %s", work.TaskID)

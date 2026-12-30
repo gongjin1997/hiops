@@ -25,38 +25,6 @@ import (
 
 type ReleaseAgentIdentity struct{ ID, Project string }
 
-type ReleaseWork struct {
-	PackageFormat string `json:"packageFormat,omitempty"`
-	ReleaseID     string `json:"releaseId"`
-	TaskID        string `json:"taskId"`
-	Attempt       int    `json:"attempt"`
-	LeaseToken    string `json:"leaseToken"`
-	LeaseSeconds  int    `json:"leaseSeconds"`
-	Application   string `json:"application"`
-	ArtifactID    string `json:"artifactId"`
-	Filename      string `json:"filename"`
-	SHA256        string `json:"sha256"`
-	Size          int64  `json:"size"`
-	Config        string `json:"config"`
-	ConfigSHA256  string `json:"configSha256"`
-	InstallKey    string `json:"installKey"`
-	Cancel        bool   `json:"cancelRequested"`
-	Reconcile     bool   `json:"reconcileOnly"`
-}
-
-type ReleaseTaskReport struct {
-	LeaseToken string `json:"leaseToken"`
-	Status     string `json:"status"`
-	Progress   int    `json:"progress"`
-	Message    string `json:"message"`
-}
-
-type ReleaseAgentView struct {
-	Accepted        bool `json:"accepted"`
-	CancelRequested bool `json:"cancelRequested"`
-	LeaseSeconds    int  `json:"leaseSeconds"`
-}
-
 const releaseLeaseSeconds = 75
 
 func AgentHeader(r *http.Request) (string, string) {
@@ -171,10 +139,10 @@ func (s *Service) claimReleaseTask(w http.ResponseWriter, r *http.Request) {
 	s.writeClaim(w, r, agent.Project, work)
 }
 
-func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project string, work *ReleaseWork) {
+func (s *Service) writeClaim(w http.ResponseWriter, r *http.Request, project string, work *agentproto.ReleaseWork) {
 	id, hash := AgentHeader(r)
 	collect.Observe(project, id, hash, r)
-	answer := agentproto.ClaimReply[ReleaseWork]{Work: work}
+	answer := agentproto.ClaimReply{Work: work}
 	if work == nil {
 		var err error
 		answer.Pending, err = s.pendingAgentWork(r.Context(), project, id)
@@ -234,7 +202,7 @@ func (s *Service) heartbeatReleaseAgent(w http.ResponseWriter, r *http.Request) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*ReleaseWork, error) {
+func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, softwareInstall bool) (*agentproto.ReleaseWork, error) {
 	if err := RecoverReleaseTasks(ctx, tx, agent.Project, agent.ID); err != nil {
 		return nil, err
 	}
@@ -251,7 +219,7 @@ func (s *Service) takeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 	// its retry time or for its release's install cap no longer holds back other
 	// releases. Tasks of one application still go in queue order, and a node
 	// still runs one release task at a time.
-	var work ReleaseWork
+	var work agentproto.ReleaseWork
 	var status, installedTask, expectedTask, previous string
 	var available, uncertain bool
 	var maxConcInstalls int
@@ -437,7 +405,7 @@ AND t.lease_hash=$4 AND t.lease_until>clock_timestamp() AND NOT r.cancel_request
 }
 
 func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
-	var report ReleaseTaskReport
+	var report agentproto.ReleaseTaskReport
 	if !httpx.Decode(w, r, &report) {
 		return
 	}
@@ -473,8 +441,8 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, answer)
 }
 
-func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report ReleaseTaskReport, recordInventory inventoryRecorder) (ReleaseAgentView, error) {
-	var result ReleaseAgentView
+func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report agentproto.ReleaseTaskReport, recordInventory inventoryRecorder) (agentproto.ReleaseReportReply, error) {
+	var result agentproto.ReleaseReportReply
 	var release, current, application, currentMessage string
 	var attempt, progress int
 	var queue int64

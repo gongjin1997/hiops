@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/httpx"
 	"hiops/internal/release"
@@ -133,7 +134,7 @@ func uploadTestArtifact(t *testing.T, ts *httptest.Server, client *http.Client, 
 	return out.ID
 }
 
-func agentClaim(t *testing.T, ts *httptest.Server, nodeID, token string) *release.ReleaseWork {
+func agentClaim(t *testing.T, ts *httptest.Server, nodeID, token string) *agentproto.ReleaseWork {
 	t.Helper()
 	req, err := http.NewRequest(http.MethodPost, ts.URL+"/agent/v1/claim", nil)
 	if err != nil {
@@ -150,9 +151,7 @@ func agentClaim(t *testing.T, ts *httptest.Server, nodeID, token string) *releas
 		raw, _ := io.ReadAll(resp.Body)
 		t.Fatalf("agent claim %s failed: %d %s", nodeID, resp.StatusCode, string(raw))
 	}
-	var out struct {
-		Work *release.ReleaseWork `json:"work"`
-	}
+	var out agentproto.ClaimReply
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
 		t.Fatal(err)
 	}

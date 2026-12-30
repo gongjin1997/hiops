@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agentproto"
 )
 
 func sum(text string) string {
@@ -21,8 +22,8 @@ func sum(text string) string {
 	return hex.EncodeToString(h[:])
 }
 
-func fixture(task, payload, config string) *work {
-	return &work{ReleaseID: "R" + task, TaskID: task, Attempt: 1, LeaseToken: strings.Repeat("a", 64), LeaseSeconds: 75, Application: "catalog",
+func fixture(task, payload, config string) *agentproto.ReleaseWork {
+	return &agentproto.ReleaseWork{ReleaseID: "R" + task, TaskID: task, Attempt: 1, LeaseToken: strings.Repeat("a", 64), LeaseSeconds: 75, Application: "catalog",
 		ArtifactID: "a1", Filename: "../ignored.zip", Size: int64(len(payload)), SHA256: sum(payload), Config: config, ConfigSHA256: sum(config), InstallKey: task}
 }
 
@@ -46,7 +47,7 @@ func TestInstallAndReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, job := range []*work{fixture("t1", "first", "value=1"), fixture("t2", "second", "value=2"), fixture("t1", "first", "value=1")} {
+	for _, job := range []*agentproto.ReleaseWork{fixture("t1", "first", "value=1"), fixture("t2", "second", "value=2"), fixture("t1", "first", "value=1")} {
 		if err := validateWork(job); err != nil {
 			t.Fatal(err)
 		}

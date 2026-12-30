@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
 	"hiops/internal/release"
 	"hiops/internal/testkit"
@@ -116,7 +117,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 	if err != nil || actual.PackageFormat != input.PackageFormat || len(actual.Nodes) != 1 {
 		t.Fatal("release lost required package format", err)
 	}
-	claim := func(support bool) *releaseWork {
+	claim := func(support bool) *agentproto.ReleaseWork {
 		t.Helper()
 		req := httptest.NewRequest("POST", agentAPIPrefix+"/claim", nil)
 		req.Header.Set("X-Node-ID", "sw-node")
@@ -126,9 +127,7 @@ func TestHostSoftwareDistributionAndLeasePostgres(t *testing.T) {
 		}
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
-		var reply struct {
-			Work *releaseWork `json:"work"`
-		}
+		var reply agentproto.ClaimReply
 		if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &reply) != nil {
 			t.Fatalf("claim: %d %s", rec.Code, rec.Body.String())
 		}
@@ -212,7 +211,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		}
 		return id, fresh
 	}
-	claim := func() *releaseWork {
+	claim := func() *agentproto.ReleaseWork {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -231,7 +230,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		}
 		return w
 	}
-	report := func(identity releaseAgentIdentity, work *releaseWork, status string, progress int) error {
+	report := func(identity releaseAgentIdentity, work *agentproto.ReleaseWork, status string, progress int) error {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -241,7 +240,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, identity.Project); err != nil {
 			t.Fatal(err)
 		}
-		result, err := s.ReleaseService().UpdateReleaseReportForTest(ctx, tx, identity, work.TaskID, releaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
+		result, err := s.ReleaseService().UpdateReleaseReportForTest(ctx, tx, identity, work.TaskID, agentproto.ReleaseTaskReport{LeaseToken: work.LeaseToken, Status: status, Progress: progress, Message: "fixture"})
 		if err != nil {
 			return err
 		}
@@ -250,7 +249,7 @@ func TestReleaseTransactionsPostgres(t *testing.T) {
 		}
 		return tx.Commit()
 	}
-	requireReport := func(w *releaseWork, state string, percent int) {
+	requireReport := func(w *agentproto.ReleaseWork, state string, percent int) {
 		t.Helper()
 		if err := report(agent, w, state, percent); err != nil {
 			t.Fatal(err)
@@ -388,7 +387,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		}
 		return id
 	}
-	claim := func(agent releaseAgentIdentity) *releaseWork {
+	claim := func(agent releaseAgentIdentity) *agentproto.ReleaseWork {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -407,7 +406,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		}
 		return w
 	}
-	fail := func(agent releaseAgentIdentity, w *releaseWork) {
+	fail := func(agent releaseAgentIdentity, w *agentproto.ReleaseWork) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -417,7 +416,7 @@ func TestReleaseRetrySkipsBlockedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := updateReleaseReport(ctx, tx, agent, w.TaskID, releaseTaskReport{LeaseToken: w.LeaseToken, Status: "failed", Progress: 10, Message: "fixture"}); err != nil {
+		if _, err := updateReleaseReport(ctx, tx, agent, w.TaskID, agentproto.ReleaseTaskReport{LeaseToken: w.LeaseToken, Status: "failed", Progress: 10, Message: "fixture"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Commit(); err != nil {
@@ -684,7 +683,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		id, _, err := s.ReleaseService().CreateReleaseTransaction(ctx, "main", "initial-admin", key, key, input)
 		return id, err
 	}
-	claim := func(agent releaseAgentIdentity) *releaseWork {
+	claim := func(agent releaseAgentIdentity) *agentproto.ReleaseWork {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -703,7 +702,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		}
 		return w
 	}
-	finish := func(agent releaseAgentIdentity, w *releaseWork, status string) {
+	finish := func(agent releaseAgentIdentity, w *agentproto.ReleaseWork, status string) {
 		t.Helper()
 		tx, err := db.BeginTx(ctx, nil)
 		if err != nil {
@@ -713,7 +712,7 @@ func TestReleaseOptionalNameConfigAndPickedNodesPostgres(t *testing.T) {
 		if err := lockReleaseProject(ctx, tx, agent.Project); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := updateReleaseReport(ctx, tx, agent, w.TaskID, releaseTaskReport{LeaseToken: w.LeaseToken, Status: status, Progress: 100, Message: "fixture"}); err != nil {
+		if _, err := updateReleaseReport(ctx, tx, agent, w.TaskID, agentproto.ReleaseTaskReport{LeaseToken: w.LeaseToken, Status: status, Progress: 100, Message: "fixture"}); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Commit(); err != nil {

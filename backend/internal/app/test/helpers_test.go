@@ -16,6 +16,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/iam/perm"
 
@@ -61,10 +62,7 @@ type (
 	catalogNodeCredential     = release.CatalogNodeCredential
 	releaseInput              = release.ReleaseInput
 	releaseRecord             = release.ReleaseRecord
-	releaseWork               = release.ReleaseWork
-	releaseTaskReport         = release.ReleaseTaskReport
 	releaseAgentIdentity      = release.ReleaseAgentIdentity
-	releaseAgentView          = release.ReleaseAgentView
 	flowNode                  = flow.FlowStepSpec
 	flowSpec                  = flow.FlowTemplateSpec
 	scheduleRecord            = flow.ScheduleRecord
@@ -108,7 +106,7 @@ func catalogToken() (string, string, error) { return release.CatalogTokenForTest
 func lockReleaseProject(ctx context.Context, tx *sql.Tx, project string) error {
 	return store.LockReleaseProject(ctx, tx, project)
 }
-func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report releaseTaskReport) (releaseAgentView, error) {
+func updateReleaseReport(ctx context.Context, tx *sql.Tx, agent releaseAgentIdentity, task string, report agentproto.ReleaseTaskReport) (agentproto.ReleaseReportReply, error) {
 	return (&release.Service{}).UpdateReleaseReportForTest(ctx, tx, agent, task, report)
 }
 func registryCredentialsWire(cfg registryConfiguration, secret registrySecret) (string, error) {

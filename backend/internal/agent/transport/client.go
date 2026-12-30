@@ -39,31 +39,6 @@ type Options struct {
 	AllowInsecureHTTP bool
 }
 
-type Work struct {
-	PackageFormat string `json:"packageFormat,omitempty"`
-	ReleaseID     string `json:"releaseId"`
-	TaskID        string `json:"taskId"`
-	Attempt       int    `json:"attempt"`
-	LeaseToken    string `json:"leaseToken"`
-	LeaseSeconds  int    `json:"leaseSeconds"`
-	Application   string `json:"application"`
-	ArtifactID    string `json:"artifactId"`
-	Filename      string `json:"filename"`
-	SHA256        string `json:"sha256"`
-	Size          int64  `json:"size"`
-	Config        string `json:"config"`
-	ConfigSHA256  string `json:"configSha256"`
-	InstallKey    string `json:"installKey"`
-	Cancel        bool   `json:"cancelRequested"`
-	Reconcile     bool   `json:"reconcileOnly"`
-}
-
-type ReportReply struct {
-	Accepted     bool `json:"accepted"`
-	Cancel       bool `json:"cancelRequested"`
-	LeaseSeconds int  `json:"leaseSeconds"`
-}
-
 type ResponseError struct {
 	Code int
 }
@@ -205,10 +180,10 @@ func (c *Client) KeepHeartbeat(ctx context.Context) {
 	}
 }
 
-func (c *Client) Claim(ctx context.Context, headers http.Header) (agentproto.ClaimReply[Work], error) {
+func (c *Client) Claim(ctx context.Context, headers http.Header) (agentproto.ClaimReply, error) {
 	now := time.Now()
 	c.lastPoll.Store(&now)
-	var result agentproto.ClaimReply[Work]
+	var result agentproto.ClaimReply
 	call, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	res, err := c.RequestHeaders(call, http.MethodPost, agentproto.ReleaseClaimPath, "", nil, headers)
@@ -220,15 +195,10 @@ func (c *Client) Claim(ctx context.Context, headers http.Header) (agentproto.Cla
 	return result, err
 }
 
-func (c *Client) Report(ctx context.Context, w *Work, status string, progress int, message string) (ReportReply, error) {
-	request := struct {
-		LeaseToken string `json:"leaseToken"`
-		Status     string `json:"status"`
-		Progress   int    `json:"progress"`
-		Message    string `json:"message"`
-	}{w.LeaseToken, status, progress, message}
+func (c *Client) Report(ctx context.Context, w *agentproto.ReleaseWork, status string, progress int, message string) (agentproto.ReleaseReportReply, error) {
+	request := agentproto.ReleaseTaskReport{LeaseToken: w.LeaseToken, Status: status, Progress: progress, Message: message}
 	raw, err := json.Marshal(request)
-	var answer ReportReply
+	var answer agentproto.ReleaseReportReply
 	if err != nil {
 		return answer, err
 	}
@@ -248,7 +218,7 @@ func (c *Client) Report(ctx context.Context, w *Work, status string, progress in
 	return answer, nil
 }
 
-func (c *Client) Terminal(ctx context.Context, w *Work, status string, progress int, message string) {
+func (c *Client) Terminal(ctx context.Context, w *agentproto.ReleaseWork, status string, progress int, message string) {
 	limit, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
 	for limit.Err() == nil {

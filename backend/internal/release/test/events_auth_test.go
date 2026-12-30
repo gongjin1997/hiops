@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/httpx"
 	iamtoken "hiops/internal/iam/token"
@@ -332,9 +333,7 @@ func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgr
 		if err != nil {
 			h.t.Fatal(err)
 		}
-		var claimed struct {
-			Work *release.ReleaseWork `json:"work"`
-		}
+		var claimed agentproto.ClaimReply
 		_ = json.NewDecoder(claimResp.Body).Decode(&claimed)
 		_ = claimResp.Body.Close()
 		if claimed.Work == nil {

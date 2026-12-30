@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/httpx"
-	"hiops/internal/release"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -50,11 +50,11 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 		}
 		return resp.StatusCode, string(body), resp.Header
 	}
-	start := func(id, dir string) release.ReleaseWork {
+	start := func(id, dir string) agentproto.ReleaseWork {
 		t.Helper()
 		testkit.SeedArtifact(t, h.EnvDB(), testkit.Artifact{ID: id, Env: h.EnvID, Content: []byte("payload of " + id), Dir: dir})
 		h.API("POST", base+"/releases", map[string]any{"name": id, "application": "svc-" + id, "artifactId": id, "configVersionId": cfg.VersionID, "nodeIds": []string{node.ID}}, 201, nil)
-		var claimed struct{ Work *release.ReleaseWork }
+		var claimed agentproto.ClaimReply
 		status, body, _ := agent("POST", "/claim", node.Token, "")
 		if status != 200 || json.Unmarshal([]byte(body), &claimed) != nil || claimed.Work == nil {
 			t.Fatalf("claim %s: HTTP %d %s", id, status, body)

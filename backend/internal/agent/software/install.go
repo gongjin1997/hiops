@@ -26,11 +26,11 @@ type Manifest struct {
 	Size          int64  `json:"size"`
 }
 
-func workManifest(w *transport.Work) Manifest {
+func workManifest(w *agentproto.ReleaseWork) Manifest {
 	return Manifest{PackageFormat: w.PackageFormat, TaskID: w.TaskID, ReleaseID: w.ReleaseID, ArtifactID: w.ArtifactID, ArtifactSHA: w.SHA256, ConfigSHA: w.ConfigSHA256, Size: w.Size}
 }
 
-func ValidateWork(w *transport.Work) error {
+func ValidateWork(w *agentproto.ReleaseWork) error {
 	if !transport.ApplicationPattern.MatchString(w.Application) || !transport.SafeComponent(w.TaskID, 128) ||
 		!transport.SafeComponent(w.InstallKey, 128) || w.InstallKey != w.TaskID || strings.HasPrefix(w.InstallKey, ".") ||
 		!transport.SafeComponent(w.ReleaseID, 128) || w.Attempt < 1 || w.LeaseSeconds < 1 || !transport.LowercaseDigest(w.LeaseToken) || !transport.LowercaseDigest(w.SHA256) ||
@@ -44,7 +44,7 @@ func ValidateWork(w *transport.Work) error {
 	return nil
 }
 
-func (a *Manager) Locations(w *transport.Work) (string, string, error) {
+func (a *Manager) Locations(w *agentproto.ReleaseWork) (string, string, error) {
 	app, err := transport.ManagedDirectory(a.Opts.Root, w.Application)
 	if err != nil {
 		return "", "", err
@@ -53,7 +53,7 @@ func (a *Manager) Locations(w *transport.Work) (string, string, error) {
 	return app, versions, err
 }
 
-func (a *Manager) Stage(ctx context.Context, w *transport.Work) (string, error) {
+func (a *Manager) Stage(ctx context.Context, w *agentproto.ReleaseWork) (string, error) {
 	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return "", err
@@ -136,7 +136,7 @@ func SavePayload(path string, reader io.Reader, size int64, expect string) error
 	return f.Close()
 }
 
-func verifyVersion(dir string, w *transport.Work) error {
+func verifyVersion(dir string, w *agentproto.ReleaseWork) error {
 	return verifyKnownVersion(dir, workManifest(w))
 }
 
@@ -215,7 +215,7 @@ func verifyFileDigest(path string, size int64, hash string) error {
 	return nil
 }
 
-func (a *Manager) VerifyCurrent(w *transport.Work) (bool, error) {
+func (a *Manager) VerifyCurrent(w *agentproto.ReleaseWork) (bool, error) {
 	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return false, err
@@ -257,7 +257,7 @@ func CurrentInstallKey(app string) (string, error) {
 	return key, nil
 }
 
-func (a *Manager) Install(ctx context.Context, w *transport.Work, staged string) error {
+func (a *Manager) Install(ctx context.Context, w *agentproto.ReleaseWork, staged string) error {
 	policy, err := a.SoftwarePolicyFor(w)
 	if err != nil {
 		return err

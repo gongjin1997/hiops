@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"hiops/internal/agent/transport"
+	"hiops/internal/agentproto"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -127,7 +128,7 @@ func (a *Manager) finishActivation(app string, j activationJournal, result Activ
 	return a.clearPending()
 }
 
-func (a *Manager) ReflectActivation(ctx context.Context, w *transport.Work, current bool) bool {
+func (a *Manager) ReflectActivation(ctx context.Context, w *agentproto.ReleaseWork, current bool) bool {
 	app, _, err := a.Locations(w)
 	if err != nil {
 		a.Terminal(ctx, w, "failed", 0, "本地安装状态无法验证")
@@ -149,7 +150,7 @@ func (a *Manager) ReflectActivation(ctx context.Context, w *transport.Work, curr
 	return true
 }
 
-func (a *Manager) PrepareActivation(ctx context.Context, policy ServicePolicy, w *transport.Work) (activationJournal, error) {
+func (a *Manager) PrepareActivation(ctx context.Context, policy ServicePolicy, w *agentproto.ReleaseWork) (activationJournal, error) {
 	j := activationJournal{Version: 1, Application: w.Application, Policy: PolicyHash(policy), Task: workManifest(w), Phase: "prepared"}
 	app, versions, err := a.Locations(w)
 	if err != nil {
@@ -191,7 +192,7 @@ func activationFailure(err error) ActivationResult {
 	return ActivationResult{"failed", reason}
 }
 
-func (a *Manager) ActivateService(ctx context.Context, deadline time.Time, w *transport.Work, staged string, policy ServicePolicy) ActivationResult {
+func (a *Manager) ActivateService(ctx context.Context, deadline time.Time, w *agentproto.ReleaseWork, staged string, policy ServicePolicy) ActivationResult {
 	activation, stop := context.WithDeadline(ctx, deadline)
 	defer stop()
 	j, err := a.PrepareActivation(activation, policy, w)
@@ -232,12 +233,12 @@ func safePreparationMessage(err error) string {
 	}
 }
 
-func (a *Manager) activationCheckpoint(ctx context.Context, w *transport.Work, progress int, message string) error {
+func (a *Manager) activationCheckpoint(ctx context.Context, w *agentproto.ReleaseWork, progress int, message string) error {
 	result, err := a.Report(ctx, w, "running", progress, message)
 	if err != nil || ctx.Err() != nil {
 		return errActivationInterrupted
 	}
-	if result.Cancel {
+	if result.CancelRequested {
 		return errActivationCancelled
 	}
 	if result.LeaseSeconds <= 1 {
@@ -246,7 +247,7 @@ func (a *Manager) activationCheckpoint(ctx context.Context, w *transport.Work, p
 	return nil
 }
 
-func (a *Manager) runServiceActivation(ctx context.Context, w *transport.Work, policy ServicePolicy) error {
+func (a *Manager) runServiceActivation(ctx context.Context, w *agentproto.ReleaseWork, policy ServicePolicy) error {
 	if err := a.activationCheckpoint(ctx, w, 92, "文件已切换，正在启动固定服务"); err != nil {
 		return err
 	}
@@ -359,7 +360,7 @@ func (a *Manager) RecoverActivation(ctx context.Context) error {
 	if !ok || j.Policy != PolicyHash(policy) {
 		return errors.New("恢复激活前须提供原本地服务策略")
 	}
-	app, versions, err := a.Locations(&transport.Work{Application: j.Application})
+	app, versions, err := a.Locations(&agentproto.ReleaseWork{Application: j.Application})
 	if err != nil {
 		return err
 	}

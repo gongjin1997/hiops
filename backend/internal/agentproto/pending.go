@@ -1,9 +1,9 @@
 package agentproto
 
 // 发布任务有优先权。空闲时一次返回本节点待领的工作类型。
-type ClaimReply[T any] struct {
-	Work    *T       `json:"work"`
-	Pending []string `json:"pending"`
+type ClaimReply struct {
+	Work    *ReleaseWork `json:"work"`
+	Pending []string     `json:"pending"`
 }
 
 const (

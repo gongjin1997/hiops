@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"hiops/internal/release"
+	"hiops/internal/agentproto"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
-func claimNode(t *testing.T, h *sampleproduct.ClusterHarness, nodeID, token string) *release.ReleaseWork {
+func claimNode(t *testing.T, h *sampleproduct.ClusterHarness, nodeID, token string) *agentproto.ReleaseWork {
 	t.Helper()
 	req, _ := http.NewRequest(http.MethodPost, h.HTTP.URL+"/agent/v1/claim", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
@@ -24,9 +24,7 @@ func claimNode(t *testing.T, h *sampleproduct.ClusterHarness, nodeID, token stri
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
-	var out struct {
-		Work *release.ReleaseWork `json:"work"`
-	}
+	var out agentproto.ClaimReply
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	return out.Work
 }

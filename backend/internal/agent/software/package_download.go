@@ -14,7 +14,7 @@ import (
 	"hiops/internal/agentproto"
 )
 
-func (a *Manager) prepareSoftwareCache(ctx context.Context, w *transport.Work, cache, payload string) error {
+func (a *Manager) prepareSoftwareCache(ctx context.Context, w *agentproto.ReleaseWork, cache, payload string) error {
 	pkg, err := decodeElasticPackage(payload)
 	if err != nil {
 		return err

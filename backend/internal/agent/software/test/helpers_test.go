@@ -22,8 +22,6 @@ var (
 
 type (
 	Options               = transport.Options
-	work                  = transport.Work
-	reportReply           = transport.ReportReply
 	agent                 = software.Manager
 	servicePolicy         = software.ServicePolicy
 	softwarePackagePolicy = software.SoftwarePackagePolicy
@@ -43,7 +41,7 @@ func newSystemd(scope string, run func(context.Context, ...string) ([]byte, erro
 	return software.NewSystemdControllerForTest(scope, run)
 }
 
-func validateWork(w *work) error { return software.ValidateWork(w) }
+func validateWork(w *agentproto.ReleaseWork) error { return software.ValidateWork(w) }
 func savePayload(path string, reader io.Reader, size int64, expect string) error {
 	return software.SavePayload(path, reader, size, expect)
 }

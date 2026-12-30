@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agentproto"
 )
 
 func softwareTestELF(t *testing.T) []byte {
@@ -189,11 +190,11 @@ func TestSoftwareTaskMatchesRegisteredPolicy(t *testing.T) {
 	registered := servicePolicy{Application: app, Unit: "fixture.service",
 		Package: &softwarePackagePolicy{Format: softwareExecutable}}
 	node := software.NewManagerForTest(Options{}, "", nil, map[string]servicePolicy{app: registered}, nil, nil)
-	old := &work{Application: app}
+	old := &agentproto.ReleaseWork{Application: app}
 	if policy, err := node.SoftwarePolicyFor(old); policy != nil || err != nil {
 		t.Fatal("legacy release enabled software package processing", err)
 	}
-	for _, w := range []work{
+	for _, w := range []agentproto.ReleaseWork{
 		{Application: "other", PackageFormat: softwareExecutable},
 		{Application: app, PackageFormat: softwareElasticTar},
 		{Application: app, PackageFormat: "unregistered"},
@@ -205,7 +206,7 @@ func TestSoftwareTaskMatchesRegisteredPolicy(t *testing.T) {
 			t.Fatal("mismatched task passed the install policy gate", err)
 		}
 	}
-	current := &work{Application: app, PackageFormat: softwareExecutable}
+	current := &agentproto.ReleaseWork{Application: app, PackageFormat: softwareExecutable}
 	if policy, err := node.SoftwarePolicyFor(current); policy != registered.Package || err != nil {
 		t.Fatal("matching software policy was rejected", err)
 	}

@@ -64,7 +64,7 @@ func expectedSoftwarePackage(format string) *SoftwarePackagePolicy {
 	return &SoftwarePackagePolicy{Format: format}
 }
 
-func (a *Manager) SoftwarePolicyFor(w *transport.Work) (*SoftwarePackagePolicy, error) {
+func (a *Manager) SoftwarePolicyFor(w *agentproto.ReleaseWork) (*SoftwarePackagePolicy, error) {
 	if w.PackageFormat == "" {
 		return nil, nil
 	}

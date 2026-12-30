@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"hiops/internal/agent/software"
+	"hiops/internal/agentproto"
 )
 
 func TestReadServicePolicies(t *testing.T) {
@@ -247,7 +248,7 @@ func (f *activationAPI) handler(w http.ResponseWriter, r *http.Request) {
 	if payload.Status != "running" {
 		f.terminals = append(f.terminals, activationResult{Status: payload.Status, Message: payload.Message})
 	}
-	_ = json.NewEncoder(w).Encode(reportReply{Accepted: true, Cancel: f.cancelFrom != 0 && payload.Progress >= f.cancelFrom, LeaseSeconds: 75})
+	_ = json.NewEncoder(w).Encode(agentproto.ReleaseReportReply{Accepted: true, CancelRequested: f.cancelFrom != 0 && payload.Progress >= f.cancelFrom, LeaseSeconds: 75})
 }
 
 func (f *activationAPI) terminal(t *testing.T, status, contains string) {

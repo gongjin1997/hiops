@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
@@ -146,7 +147,7 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 	}
 	_ = json.Unmarshal(rawRel, &rel)
 
-	claimFor := func(i int) *release.ReleaseWork {
+	claimFor := func(i int) *agentproto.ReleaseWork {
 		req, _ := http.NewRequest(http.MethodPost, h.HTTP.URL+"/agent/v1/claim", nil)
 		req.Header.Set("Authorization", "Bearer "+nodeToks[i])
 		req.Header.Set("X-Node-ID", nodeIDs[i])
@@ -155,9 +156,7 @@ func TestIssue28bConcurrencyCapsAndIssue30aRetryBatchAbandonRemainingPostgres(t 
 			t.Fatal(err)
 		}
 		defer resp.Body.Close()
-		var out struct {
-			Work *release.ReleaseWork `json:"work"`
-		}
+		var out agentproto.ClaimReply
 		_ = json.NewDecoder(resp.Body).Decode(&out)
 		return out.Work
 	}
