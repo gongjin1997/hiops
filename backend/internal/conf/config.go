@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -128,82 +130,6 @@ var secretDirectHints = map[string]string{
 	"HIOPS_AGENT_TOKEN":                      "HIOPS_AGENT_TOKEN_FILE",
 }
 
-var knownEnvVars = map[string]bool{
-	"HIOPS_CONFIG_FILE": true,
-
-	// server
-	"HIOPS_SERVER_LISTEN":        true,
-	"HIOPS_SERVER_LAN_IP":        true,
-	"HIOPS_SERVER_SECURE_COOKIE": true,
-	"HIOPS_SERVER_AGENT_BINARY":  true,
-
-	// database
-	"HIOPS_DATABASE_URL":            true,
-	"HIOPS_DATABASE_URL_FILE":       true,
-	"HIOPS_DATABASE_MAX_OPEN_CONNS": true,
-	"HIOPS_DATABASE_MAX_IDLE_CONNS": true,
-
-	// security
-	"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE":  true,
-	"HIOPS_SECURITY_CREDENTIAL_KEY_FILE":          true,
-	"HIOPS_SECURITY_CREDENTIAL_KEY_ID":            true,
-	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE": true,
-	"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID":   true,
-
-	// agent
-	"HIOPS_AGENT_ALLOW_HTTP":           true,
-	"HIOPS_AGENT_ENROLLMENT_STATE":     true,
-	"HIOPS_AGENT_EXCHANGE_PREFIX":      true,
-	"HIOPS_AGENT_EXCHANGE_ROOT":        true,
-	"HIOPS_AGENT_NODE_ID":              true,
-	"HIOPS_AGENT_PEER_CHECKS_FILE":     true,
-	"HIOPS_AGENT_PROVISION_BOOT_DIR":   true,
-	"HIOPS_AGENT_PROVISION_BOOT_NONCE": true,
-	"HIOPS_AGENT_PROVISION_EXEC_FD":    true,
-	"HIOPS_AGENT_REPORT_INVENTORY":     true,
-	"HIOPS_AGENT_ROOT":                 true,
-	"HIOPS_AGENT_SERVER":               true,
-	"HIOPS_AGENT_SERVICES_FILE":        true,
-	"HIOPS_AGENT_SUPERVISOR_RELEASES":  true,
-	"HIOPS_AGENT_SUPERVISOR_STATE":     true,
-	"HIOPS_AGENT_SUPERVISOR_TRUST":     true,
-	"HIOPS_AGENT_SYSTEMD_SCOPE":        true,
-	"HIOPS_AGENT_TOKEN_FILE":           true,
-
-	// delivery
-	"HIOPS_DELIVERY_KIT_ROOT":         true,
-	"HIOPS_DELIVERY_PRECHECK_MAX_AGE": true,
-
-	// software
-	"HIOPS_SOFTWARE_PACKAGE_ROOT": true,
-	"HIOPS_SOFTWARE_STAGE_DIR":    true,
-
-	// audit
-	"HIOPS_AUDIT_GM_HMAC_ENABLED":           true,
-	"HIOPS_AUDIT_GM_HMAC_KEY_FILE":          true,
-	"HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE": true,
-	"HIOPS_AUDIT_HMAC_KEY_FILE":             true,
-	"HIOPS_AUDIT_HMAC_KEY_ID":               true,
-	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE":    true,
-	"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID":      true,
-
-	// upgrade
-	"HIOPS_UPGRADE_STATE_DIR": true,
-	"HIOPS_UPGRADE_DIR":       true,
-	"HIOPS_UPGRADE_DIGEST":    true,
-
-	// script runtime helper variable (non-config)
-	"HIOPS_BUILTIN_SECRET_PASS": true,
-
-	// documented test-harness variables
-	"HIOPS_TEST_AGENT_BIN":             true,
-	"HIOPS_TEST_CATALOG_DSN":           true,
-	"HIOPS_TEST_DATABASE_URL":          true,
-	"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE": true,
-	"HIOPS_TEST_RELEASE_DSN":           true,
-	"HIOPS_TEST_UNIT_CONFIG":           true,
-}
-
 func Default() Config {
 	return Config{
 		Server: ServerConfig{
@@ -249,12 +175,13 @@ func Load(configPath string, environ []string) (Config, Secrets, error) {
 
 // LoadWithOptions reads YAML configuration, applies HIOPS_* overrides, reads *_FILE secrets, and validates all fields.
 func LoadWithOptions(configPath string, environ []string, opts LoadOptions) (Config, Secrets, error) {
-	envMap, err := parseEnv(environ)
+	cfg := Default()
+	setters := cfg.envSetters()
+	envMap, err := parseEnv(environ, setters)
 	if err != nil {
 		return Config{}, Secrets{}, err
 	}
 
-	cfg := Default()
 	path := strings.TrimSpace(configPath)
 	explicit := path != ""
 	if !explicit {
@@ -269,8 +196,12 @@ func LoadWithOptions(configPath string, environ []string, opts LoadOptions) (Con
 		return Config{}, Secrets{}, err
 	}
 
-	if err := applyEnvOverrides(&cfg, envMap); err != nil {
-		return Config{}, Secrets{}, err
+	for _, key := range slices.Sorted(maps.Keys(envMap)) {
+		if set := setters[key]; set != nil {
+			if err := set(envMap[key]); err != nil {
+				return Config{}, Secrets{}, fmt.Errorf("配置项 %s %w", key, err)
+			}
+		}
 	}
 
 	secrets, err := loadSecrets(cfg, opts)
@@ -285,25 +216,26 @@ func LoadWithOptions(configPath string, environ []string, opts LoadOptions) (Con
 	return cfg, secrets, nil
 }
 
-func parseEnv(environ []string) (map[string]string, error) {
-	out := make(map[string]string, len(environ))
+func parseEnv(environ []string, setters map[string]envSetter) (map[string]string, error) {
+	out := make(map[string]string)
 	for _, entry := range environ {
 		key, value, ok := strings.Cut(entry, "=")
-		if !ok {
+		if !ok || !strings.HasPrefix(key, "HIOPS_") {
 			continue
 		}
-		if strings.HasPrefix(key, "HIOPS_") {
-			if replacement, isDirectSecret := secretDirectHints[key]; isDirectSecret {
-				if strings.TrimSpace(value) != "" {
-					return nil, fmt.Errorf("密钥配置项 %s 不能直接通过环境变量传入，请改用 %s 指定密钥文件", key, replacement)
-				}
-				continue
+		if replacement, isDirectSecret := secretDirectHints[key]; isDirectSecret {
+			if strings.TrimSpace(value) != "" {
+				return nil, fmt.Errorf("密钥配置项 %s 不能直接通过环境变量传入，请改用 %s 指定密钥文件", key, replacement)
 			}
-			if !knownEnvVars[key] && !strings.HasPrefix(key, "HIOPS_AGENT_SUPERVISOR_") {
-				return nil, fmt.Errorf("存在无法识别的配置环境变量 %s", key)
-			}
+			continue
 		}
-		out[key] = value
+		set, registered := setters[key]
+		if !registered {
+			return nil, fmt.Errorf("存在无法识别的配置环境变量 %s", key)
+		}
+		if set != nil || key == "HIOPS_CONFIG_FILE" {
+			out[key] = value
+		}
 	}
 	return out, nil
 }
@@ -336,119 +268,102 @@ func loadYAML(cfg *Config, path string, explicit bool) error {
 	return nil
 }
 
-func applyEnvOverrides(cfg *Config, env map[string]string) error {
-	setString := func(key string, target *string) {
-		if v, ok := env[key]; ok {
-			*target = v
-		}
+type envSetter func(string) error
+
+// Only explicitly bound settings may override YAML. Nil entries are read
+// separately by the launcher, bootstrap, script runtime or test harness.
+func (cfg *Config) envSetters() map[string]envSetter {
+	text := func(dst *string) envSetter {
+		return func(v string) error { *dst = v; return nil }
 	}
-	setBool := func(key string, target *bool) error {
-		v, ok := env[key]
-		if !ok {
+	boolean := func(dst *bool) envSetter {
+		return func(v string) error {
+			switch strings.ToLower(strings.TrimSpace(v)) {
+			case "", "false", "0":
+				*dst = false
+			case "true", "1":
+				*dst = true
+			default:
+				return errors.New("仅支持 true、false、1 或 0")
+			}
 			return nil
 		}
-		raw := strings.ToLower(strings.TrimSpace(v))
-		switch raw {
-		case "", "false", "0":
-			*target = false
-		case "true", "1":
-			*target = true
-		default:
-			return fmt.Errorf("%s 仅支持 true、false、1 或 0", key)
-		}
-		return nil
 	}
-	setInt := func(key string, target *int) error {
-		v, ok := env[key]
-		if !ok {
+	integer := func(dst *int) envSetter {
+		return func(v string) error {
+			raw := strings.TrimSpace(v)
+			if raw == "" {
+				raw = "0"
+			}
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				return errors.New("必须为整数")
+			}
+			*dst = n
 			return nil
 		}
-		raw := strings.TrimSpace(v)
-		if raw == "" {
-			*target = 0
+	}
+	return map[string]envSetter{
+		"HIOPS_SERVER_LISTEN": func(v string) error {
+			if listen := strings.TrimSpace(v); listen != "" {
+				cfg.Server.Listen = listen
+			}
 			return nil
-		}
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			return fmt.Errorf("%s 必须为整数", key)
-		}
-		*target = n
-		return nil
+		},
+		"HIOPS_SERVER_LAN_IP":                         text(&cfg.Server.LANIP),
+		"HIOPS_SERVER_SECURE_COOKIE":                  boolean(&cfg.Server.SecureCookie),
+		"HIOPS_SERVER_AGENT_BINARY":                   text(&cfg.Server.AgentBinary),
+		"HIOPS_DATABASE_URL":                          text(&cfg.Database.URL),
+		"HIOPS_DATABASE_URL_FILE":                     text(&cfg.Database.URLFile),
+		"HIOPS_DATABASE_MAX_OPEN_CONNS":               integer(&cfg.Database.MaxOpenConns),
+		"HIOPS_DATABASE_MAX_IDLE_CONNS":               integer(&cfg.Database.MaxIdleConns),
+		"HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE":  text(&cfg.Security.InitialAdminPasswordFile),
+		"HIOPS_SECURITY_CREDENTIAL_KEY_FILE":          text(&cfg.Security.CredentialKeyFile),
+		"HIOPS_SECURITY_CREDENTIAL_KEY_ID":            text(&cfg.Security.CredentialKeyID),
+		"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE": text(&cfg.Security.CredentialKeyPreviousFile),
+		"HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID":   text(&cfg.Security.CredentialKeyPreviousID),
+		"HIOPS_AGENT_SERVER":                          text(&cfg.Agent.Server),
+		"HIOPS_AGENT_NODE_ID":                         text(&cfg.Agent.NodeID),
+		"HIOPS_AGENT_TOKEN_FILE":                      text(&cfg.Agent.TokenFile),
+		"HIOPS_AGENT_ROOT":                            text(&cfg.Agent.Root),
+		"HIOPS_AGENT_ALLOW_HTTP":                      boolean(&cfg.Agent.AllowHTTP),
+		"HIOPS_AGENT_ENROLLMENT_STATE":                text(&cfg.Agent.EnrollmentState),
+		"HIOPS_AGENT_EXCHANGE_ROOT":                   text(&cfg.Agent.ExchangeRoot),
+		"HIOPS_AGENT_EXCHANGE_PREFIX":                 text(&cfg.Agent.ExchangePrefix),
+		"HIOPS_AGENT_SERVICES_FILE":                   text(&cfg.Agent.ServicesFile),
+		"HIOPS_AGENT_PEER_CHECKS_FILE":                text(&cfg.Agent.PeerChecksFile),
+		"HIOPS_AGENT_REPORT_INVENTORY":                boolean(&cfg.Agent.ReportInventory),
+		"HIOPS_AGENT_SYSTEMD_SCOPE":                   text(&cfg.Agent.SystemdScope),
+		"HIOPS_AGENT_SUPERVISOR_STATE":                text(&cfg.Agent.SupervisorState),
+		"HIOPS_AGENT_SUPERVISOR_RELEASES":             text(&cfg.Agent.SupervisorReleases),
+		"HIOPS_AGENT_SUPERVISOR_TRUST":                text(&cfg.Agent.SupervisorTrust),
+		"HIOPS_DELIVERY_KIT_ROOT":                     text(&cfg.Delivery.KitRoot),
+		"HIOPS_DELIVERY_PRECHECK_MAX_AGE":             text(&cfg.Delivery.PrecheckMaxAge),
+		"HIOPS_SOFTWARE_PACKAGE_ROOT":                 text(&cfg.Software.PackageRoot),
+		"HIOPS_SOFTWARE_STAGE_DIR":                    text(&cfg.Software.StageDir),
+		"HIOPS_AUDIT_HMAC_KEY_FILE":                   text(&cfg.Audit.HMACKeyFile),
+		"HIOPS_AUDIT_HMAC_KEY_ID":                     text(&cfg.Audit.HMACKeyID),
+		"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE":          text(&cfg.Audit.HMACKeyPreviousFile),
+		"HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID":            text(&cfg.Audit.HMACKeyPreviousID),
+		"HIOPS_AUDIT_GM_HMAC_ENABLED":                 boolean(&cfg.Audit.GMHMACEnabled),
+		"HIOPS_AUDIT_GM_HMAC_KEY_FILE":                text(&cfg.Audit.GMHMACKeyFile),
+		"HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE":       text(&cfg.Audit.GMHMACKeyPreviousFile),
+		"HIOPS_UPGRADE_STATE_DIR":                     text(&cfg.Upgrade.StateDir),
+		"HIOPS_UPGRADE_DIR":                           text(&cfg.Upgrade.Dir),
+		"HIOPS_UPGRADE_DIGEST":                        text(&cfg.Upgrade.Digest),
+
+		"HIOPS_AGENT_PROVISION_BOOT_DIR":   nil,
+		"HIOPS_AGENT_PROVISION_BOOT_NONCE": nil,
+		"HIOPS_AGENT_PROVISION_EXEC_FD":    nil,
+		"HIOPS_BUILTIN_SECRET_PASS":        nil,
+		"HIOPS_CONFIG_FILE":                nil,
+		"HIOPS_TEST_AGENT_BIN":             nil,
+		"HIOPS_TEST_CATALOG_DSN":           nil,
+		"HIOPS_TEST_DATABASE_URL":          nil,
+		"HIOPS_TEST_ORPHAN_DOWNLOAD_STAGE": nil,
+		"HIOPS_TEST_RELEASE_DSN":           nil,
+		"HIOPS_TEST_UNIT_CONFIG":           nil,
 	}
-
-	// server
-	if v, ok := env["HIOPS_SERVER_LISTEN"]; ok && strings.TrimSpace(v) != "" {
-		cfg.Server.Listen = strings.TrimSpace(v)
-	}
-	setString("HIOPS_SERVER_LAN_IP", &cfg.Server.LANIP)
-	if err := setBool("HIOPS_SERVER_SECURE_COOKIE", &cfg.Server.SecureCookie); err != nil {
-		return err
-	}
-	setString("HIOPS_SERVER_AGENT_BINARY", &cfg.Server.AgentBinary)
-
-	// database
-	setString("HIOPS_DATABASE_URL", &cfg.Database.URL)
-	setString("HIOPS_DATABASE_URL_FILE", &cfg.Database.URLFile)
-	if err := setInt("HIOPS_DATABASE_MAX_OPEN_CONNS", &cfg.Database.MaxOpenConns); err != nil {
-		return err
-	}
-	if err := setInt("HIOPS_DATABASE_MAX_IDLE_CONNS", &cfg.Database.MaxIdleConns); err != nil {
-		return err
-	}
-
-	// security
-	setString("HIOPS_SECURITY_INITIAL_ADMIN_PASSWORD_FILE", &cfg.Security.InitialAdminPasswordFile)
-	setString("HIOPS_SECURITY_CREDENTIAL_KEY_FILE", &cfg.Security.CredentialKeyFile)
-	setString("HIOPS_SECURITY_CREDENTIAL_KEY_ID", &cfg.Security.CredentialKeyID)
-	setString("HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_FILE", &cfg.Security.CredentialKeyPreviousFile)
-	setString("HIOPS_SECURITY_CREDENTIAL_KEY_PREVIOUS_ID", &cfg.Security.CredentialKeyPreviousID)
-
-	// agent
-	setString("HIOPS_AGENT_SERVER", &cfg.Agent.Server)
-	setString("HIOPS_AGENT_NODE_ID", &cfg.Agent.NodeID)
-	setString("HIOPS_AGENT_TOKEN_FILE", &cfg.Agent.TokenFile)
-	setString("HIOPS_AGENT_ROOT", &cfg.Agent.Root)
-	if err := setBool("HIOPS_AGENT_ALLOW_HTTP", &cfg.Agent.AllowHTTP); err != nil {
-		return err
-	}
-	setString("HIOPS_AGENT_ENROLLMENT_STATE", &cfg.Agent.EnrollmentState)
-	setString("HIOPS_AGENT_EXCHANGE_ROOT", &cfg.Agent.ExchangeRoot)
-	setString("HIOPS_AGENT_EXCHANGE_PREFIX", &cfg.Agent.ExchangePrefix)
-	setString("HIOPS_AGENT_SERVICES_FILE", &cfg.Agent.ServicesFile)
-	setString("HIOPS_AGENT_PEER_CHECKS_FILE", &cfg.Agent.PeerChecksFile)
-	if err := setBool("HIOPS_AGENT_REPORT_INVENTORY", &cfg.Agent.ReportInventory); err != nil {
-		return err
-	}
-	setString("HIOPS_AGENT_SYSTEMD_SCOPE", &cfg.Agent.SystemdScope)
-	setString("HIOPS_AGENT_SUPERVISOR_STATE", &cfg.Agent.SupervisorState)
-	setString("HIOPS_AGENT_SUPERVISOR_RELEASES", &cfg.Agent.SupervisorReleases)
-	setString("HIOPS_AGENT_SUPERVISOR_TRUST", &cfg.Agent.SupervisorTrust)
-
-	// delivery
-	setString("HIOPS_DELIVERY_KIT_ROOT", &cfg.Delivery.KitRoot)
-	setString("HIOPS_DELIVERY_PRECHECK_MAX_AGE", &cfg.Delivery.PrecheckMaxAge)
-
-	// software
-	setString("HIOPS_SOFTWARE_PACKAGE_ROOT", &cfg.Software.PackageRoot)
-	setString("HIOPS_SOFTWARE_STAGE_DIR", &cfg.Software.StageDir)
-
-	// audit
-	setString("HIOPS_AUDIT_HMAC_KEY_FILE", &cfg.Audit.HMACKeyFile)
-	setString("HIOPS_AUDIT_HMAC_KEY_ID", &cfg.Audit.HMACKeyID)
-	setString("HIOPS_AUDIT_HMAC_KEY_PREVIOUS_FILE", &cfg.Audit.HMACKeyPreviousFile)
-	setString("HIOPS_AUDIT_HMAC_KEY_PREVIOUS_ID", &cfg.Audit.HMACKeyPreviousID)
-	if err := setBool("HIOPS_AUDIT_GM_HMAC_ENABLED", &cfg.Audit.GMHMACEnabled); err != nil {
-		return err
-	}
-	setString("HIOPS_AUDIT_GM_HMAC_KEY_FILE", &cfg.Audit.GMHMACKeyFile)
-	setString("HIOPS_AUDIT_GM_HMAC_KEY_PREVIOUS_FILE", &cfg.Audit.GMHMACKeyPreviousFile)
-
-	// upgrade
-	setString("HIOPS_UPGRADE_STATE_DIR", &cfg.Upgrade.StateDir)
-	setString("HIOPS_UPGRADE_DIR", &cfg.Upgrade.Dir)
-	setString("HIOPS_UPGRADE_DIGEST", &cfg.Upgrade.Digest)
-
-	return nil
 }
 
 // ReadSecretFile reads a single secret from path, trimming trailing CR/LF.

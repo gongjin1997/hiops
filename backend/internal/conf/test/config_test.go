@@ -266,3 +266,35 @@ func TestKeyringRotationConfigFilesAndSummary(t *testing.T) {
 		t.Fatalf("unexpected JSON keyring summary:\n%s", cfg2.Summary(sec2))
 	}
 }
+
+func TestConfigRecognizesOnlyRegisteredOverrides(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	err := os.WriteFile(path, []byte("agent:\n  supervisor_state: /srv/initial\n  report_inventory: true\nserver:\n  listen: 127.0.0.1:19100\n"), 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := []string{
+		"HIOPS_CONFIG_FILE=" + path,
+		"HIOPS_SERVER_LISTEN=  ",
+		"HIOPS_AGENT_REPORT_INVENTORY=0",
+		"HIOPS_AGENT_SUPERVISOR_STATE=/srv/state",
+		"HIOPS_AGENT_SUPERVISOR_RELEASES=/srv/releases",
+		"HIOPS_AGENT_SUPERVISOR_TRUST=/srv/trust",
+		"HIOPS_DATABASE_MAX_OPEN_CONNS=31",
+		"HIOPS_DATABASE_MAX_OPEN_CONNS=32",
+		"HIOPS_SOFTWARE_STAGE_DIR=/srv/stage",
+		"OTHER=x", "HIOPS_TEST_UNIT_CONFIG=on",
+	}
+	cfg, _, err := conf.Load("", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Agent.SupervisorState != "/srv/state" || cfg.Agent.SupervisorReleases != "/srv/releases" || cfg.Agent.SupervisorTrust != "/srv/trust" ||
+		cfg.Agent.ReportInventory || cfg.Server.Listen != "127.0.0.1:19100" || cfg.Database.MaxOpenConns != 32 || cfg.Software.StageDir != "/srv/stage" {
+		t.Fatal("override failed or blank listen masked YAML")
+	}
+	const typo = "HIOPS_AGENT_SUPERVISOR_SATTE"
+	if _, _, err = conf.Load("", append(env, typo+"=/srv/ignored")); err == nil || !strings.Contains(err.Error(), typo) {
+		t.Fatalf("unregistered supervisor option ignored: %v", err)
+	}
+}
