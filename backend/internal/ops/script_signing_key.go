@@ -312,7 +312,7 @@ func (s *Service) RotateNodeScriptSigningKey(ctx context.Context, project, nodeI
  WHERE id=$1 RETURNING script_signing_key_rotated_at`, nodeID, newEnc, nextPrevEnc, nextVersion, rotateSig).Scan(&rotatedAt); err != nil {
 		return out, err
 	}
-	if err := audit.RecordEnvSimple(ctx, tx, project, actor, "ops.script.rotate_node_key", nodeID); err != nil {
+	if err := audit.Record(ctx, tx, project, actor, "ops.script.rotate_node_key", nodeID); err != nil {
 		return out, fmt.Errorf("记录节点脚本密钥轮换审计失败: %w", err)
 	}
 	if err := tx.Commit(); err != nil {

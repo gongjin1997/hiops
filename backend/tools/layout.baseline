@@ -10,7 +10,6 @@ alias backend/internal/flow 1
 alias backend/internal/store 1
 forwarder backend/cmd/hiops/cli 1
 forwarder backend/internal/agentproto 7
-forwarder backend/internal/audit 2
 forwarder backend/internal/deploy/apicall 1
 forwarder backend/internal/httpx 1
 forwarder backend/internal/iam 1

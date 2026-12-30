@@ -1,10 +1,8 @@
 package audit
 
 import (
-	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -33,16 +31,6 @@ func SetActiveAuditSigner(signer *AuditSigner) {
 	activeAuditSignerMu.Lock()
 	activeAuditSignerMu.signer = signer
 	activeAuditSignerMu.Unlock()
-}
-
-// RecordAccountEvent inserts a platform account lifecycle event inside tx and writes a signed audit_platform_logs row.
-func RecordAccountEvent(ctx context.Context, tx *sql.Tx, actor, subject, action string) error {
-	return RecordAccountEventDB(ctx, tx, actor, subject, action)
-}
-
-// Record inserts an environment audit event inside tx and writes a signed unified audit row.
-func Record(ctx context.Context, tx *sql.Tx, projectID, actorID, action, target string) error {
-	return RecordEnvSimple(ctx, tx, projectID, actorID, action, target)
 }
 
 // AuditKeyringSpec is the JSON serialization supported in audit HMAC key files

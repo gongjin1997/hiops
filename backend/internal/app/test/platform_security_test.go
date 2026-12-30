@@ -455,7 +455,7 @@ func TestRestartKeepsDataAndFrozenRows(t *testing.T) {
 	if _, e := db.Exec("UPDATE audit_platform_logs SET resource_id='rewrite' WHERE action='environment.create'"); e == nil {
 		t.Fatal("platform audit overwritten")
 	}
-	if err := auditpkg.RecordEnvSimple(ctx, db, "main", "initial-admin", "deploy.stack.create", "stk-freeze"); err != nil {
+	if err := auditpkg.Record(ctx, db, "main", "initial-admin", "deploy.stack.create", "stk-freeze"); err != nil {
 		t.Fatal(err)
 	}
 	if _, e := db.Exec("UPDATE audit_env_events SET resource_id='rewrite' WHERE environment_id='main'"); e == nil {

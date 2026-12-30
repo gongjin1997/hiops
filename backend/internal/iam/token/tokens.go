@@ -148,9 +148,9 @@ WHERE token_hash=$1 AND revoked_at IS NULL AND expires_at > clock_timestamp()`, 
 		_, _ = s.DB.ExecContext(ctx, `UPDATE iam_tokens SET last_used_at=clock_timestamp(), last_used_ip=$2 WHERE id=$1`, id, ip)
 	}
 	if !lastUsed.Valid {
-		_ = auditpkg.RecordAccountEventDB(ctx, s.DB, actor.ID, id+"@"+ip, "iam.token.first_use")
+		_ = auditpkg.RecordAccountEvent(ctx, s.DB, actor.ID, id+"@"+ip, "iam.token.first_use")
 	} else if lastIP != "" && ip != "" && lastIP != ip {
-		_ = auditpkg.RecordAccountEventDB(ctx, s.DB, actor.ID, id+":"+lastIP+"->"+ip, "iam.token.source_change")
+		_ = auditpkg.RecordAccountEvent(ctx, s.DB, actor.ID, id+":"+lastIP+"->"+ip, "iam.token.source_change")
 	}
 
 	return &bearerTokenIdentity{

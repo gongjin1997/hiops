@@ -171,7 +171,7 @@ func writeScriptResult(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor
 		httpx.RespondReleaseError(w, err)
 		return
 	}
-	if err := audit.RecordEnvSimple(r.Context(), tx, r.PathValue("environment"), actor, action, rec.ID); err != nil {
+	if err := audit.Record(r.Context(), tx, r.PathValue("environment"), actor, action, rec.ID); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

@@ -406,33 +406,12 @@ func record(ctx context.Context, db DBExec, table, scope string, ev Event) error
 	return nil
 }
 
-// RecordEnvSimple records a business write in the unified signed audit_env_events
-// (or audit_platform_logs for platform actions). Legacy audit_events dual-write was removed in P4-12.
-func RecordEnvSimple(ctx context.Context, db DBExec, projectID, actorID, action, target string) error {
-	if db == nil {
-		return nil
-	}
-	return RecordEnv(ctx, db, Event{
-		ProjectID:    projectID,
-		ActorID:      actorID,
-		Action:       action,
-		ResourceType: InferResourceType(action),
-		ResourceID:   target,
-		Outcome:      "success",
-	})
+// Record writes a successful business action through the standard audit routing.
+func Record(ctx context.Context, db DBExec, projectID, actorID, action, target string) error {
+	return RecordEnv(ctx, db, Event{ProjectID: projectID, ActorID: actorID, Action: action, ResourceID: target})
 }
 
-// RecordAccountEventDB writes a platform account/auth/session event using either *sql.DB or *sql.Tx.
-// Legacy account_events dual-write was removed in P4-12.
-func RecordAccountEventDB(ctx context.Context, db DBExec, actor, subject, action string) error {
-	if db == nil {
-		return nil
-	}
-	return RecordPlatform(ctx, db, Event{
-		ActorID:      actor,
-		Action:       action,
-		ResourceType: InferResourceType(action),
-		ResourceID:   subject,
-		Outcome:      "success",
-	})
+// RecordAccountEvent records an account action in the platform audit log.
+func RecordAccountEvent(ctx context.Context, db DBExec, actor, subject, action string) error {
+	return RecordPlatform(ctx, db, Event{ActorID: actor, Action: action, ResourceID: subject})
 }

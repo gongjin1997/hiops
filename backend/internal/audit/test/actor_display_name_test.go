@@ -35,11 +35,11 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 
 	// 1. Account event (like native_accounts.go calling RecordAccountEvent):
 	//    prepareEvent stores immutable actor_id in both actor_id and actor_name when meta.ActorName is empty.
-	if err := audit.RecordAccountEventDB(ctx, db, uidFull, uidFull, "credential.change"); err != nil {
+	if err := audit.RecordAccountEvent(ctx, db, uidFull, uidFull, "credential.change"); err != nil {
 		t.Fatal(err)
 	}
 	// 2. Account event for a user with empty display name -> falls back to username.
-	if err := audit.RecordAccountEventDB(ctx, db, uidUserOnly, uidUserOnly, "account.update"); err != nil {
+	if err := audit.RecordAccountEvent(ctx, db, uidUserOnly, uidUserOnly, "account.update"); err != nil {
 		t.Fatal(err)
 	}
 	// 3. Explicit historical actor_name snapshot distinct from actor_id -> must be preserved verbatim.
@@ -54,11 +54,11 @@ func TestAuditReadResolvesDisplayNamePreservingRawIdentityAndSignaturePostgres(t
 		t.Fatal(err)
 	}
 	// 4. Deleted/unknown user -> safely falls back to actor_id without error.
-	if err := audit.RecordAccountEventDB(ctx, db, uidDeleted, uidDeleted, "credential.reset"); err != nil {
+	if err := audit.RecordAccountEvent(ctx, db, uidDeleted, uidDeleted, "credential.reset"); err != nil {
 		t.Fatal(err)
 	}
 	// 5. Environment event via RecordEnvSimple -> also falls back to iam_users.name while preserving actor_id & signature.
-	if err := audit.RecordEnvSimple(ctx, db, "main", uidFull, "deploy.stack.create", "stk-01"); err != nil {
+	if err := audit.Record(ctx, db, "main", uidFull, "deploy.stack.create", "stk-01"); err != nil {
 		t.Fatal(err)
 	}
 
