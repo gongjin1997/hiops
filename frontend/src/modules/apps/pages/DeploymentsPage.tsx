@@ -28,7 +28,6 @@ import {
   PageLoading,
   Notice,
   Tag,
-  Mono,
   type Column,
   DataTable,
   NameLink,
@@ -173,7 +172,7 @@ function DeploymentList({ s }: { s: Access }) {
     {
       key: 'kind',
       title: S.kind,
-      width: 114,
+      width: 100,
       render: (_, r) =>
         r.kind === 'release' && r.operation !== 'deploy' ? (
           <Tag hue={hueOf('action', r.operation)}>
@@ -186,12 +185,12 @@ function DeploymentList({ s }: { s: Access }) {
     {
       key: 'source',
       title: S.cols.template,
+      width: 188,
+      maxWidth: 320,
       ellipsis: true,
       render: (_, r) =>
         r.kind === 'release' ? (
-          <Mono>
-            {r.sourceName}@{r.sourceVersion}
-          </Mono>
+          [r.sourceName, r.sourceVersion].join(msg.common.titleSep)
         ) : (
           <BindingSummary env={env} stack={r} />
         ),
@@ -207,7 +206,7 @@ function DeploymentList({ s }: { s: Access }) {
     {
       key: 'configuration',
       title: L.configId,
-      width: 136,
+      width: 152,
       showFrom: 1640,
       render: (_, r) => (
         <ConfigRevisionLink env={env} id={r.configVersionId} head={6} canRead={s.config} />
@@ -224,7 +223,7 @@ function DeploymentList({ s }: { s: Access }) {
     {
       key: 'status',
       title: S.cols.status,
-      width: 136,
+      width: 124,
       render: (_, r) => (
         <Status domain={r.kind === 'release' ? 'release' : 'execution'} value={r.status} />
       ),

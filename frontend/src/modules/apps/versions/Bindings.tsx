@@ -52,7 +52,7 @@ export function BindingSummary({ env, stack }: { env: string; stack: DeploymentR
     )
   return (
     <span>
-      <strong>{stack.sourceName || L.group}</strong>
+      {stack.sourceName || L.group}
       <span className="text-muted-foreground">
         {msg.common.titleSep}
         {stack.sourceVersion}
