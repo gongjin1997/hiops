@@ -137,6 +137,7 @@ export function NavigationPage() {
     { key: 'path', title: N.cols.path, render: (_, r) => <Mono>{r.path}</Mono> },
     {
       key: 'enabled',
+      phone: 'corner',
       title: N.cols.enabled,
       width: 96,
       render: (_, r) => (

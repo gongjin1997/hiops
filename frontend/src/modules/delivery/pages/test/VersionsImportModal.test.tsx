@@ -51,7 +51,7 @@ function mount(write?: (body: Record<string, unknown>) => Response | Promise<Res
 }
 
 function getTrigger() {
-  return screen.getByRole('button', { name: V.import })
+  return screen.getAllByRole('button', { name: V.import })[0]
 }
 
 async function openImportDialog() {

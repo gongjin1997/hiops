@@ -3,7 +3,6 @@ import { useLayoutEffect, useEffect, useRef, useState } from 'react'
 import type { ScheduleListItem, WorkflowRevisionOption } from '@/api/schema'
 import { useRevisionOptions, useWorkflowRevision } from '../revisions'
 import { Link } from '@/lib/router'
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useBootstrapInfo, useMe, usePermissions, useSiteTimezone } from '@/lib/auth'
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
@@ -67,7 +66,7 @@ import {
   Hint,
   Input,
   NameLink,
-  Loading,
+  PageLoading,
   ForbiddenState,
   Notice,
   ReasonModal,
@@ -89,7 +88,7 @@ export function SchedulesPage() {
   const session = useBindingScope(env)
   const access = usePermissions(env)
   const actor = useMe()
-  if (access.loading || actor.isLoading) return <Loading />
+  if (access.loading || actor.isLoading) return <PageLoading />
   if (access.error || actor.error || !actor.data?.user?.id || !access.has('flow.workflow:read')) {
     return <ForbiddenState />
   }
@@ -393,13 +392,10 @@ function EnvironmentSchedules({
             notifications.refresh()
           },
           refreshing: query.isFetching,
-          actions:
-            canWrite && session?.schedule ? (
-              <Button onClick={() => setCreateOpen(true)}>
-                <Plus />
-                {S.create}
-              </Button>
-            ) : undefined,
+          create:
+            canWrite && session?.schedule
+              ? { label: S.create, onClick: () => setCreateOpen(true) }
+              : undefined,
         }}
         notice={notifications.feedback}
         columns={cols}
@@ -410,7 +406,8 @@ function EnvironmentSchedules({
         onPageChange={list.setPage}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
+        noMatch={list.filtered && { title: S.noMatch, onClear: list.reset }}
+        empty={{ title: S.empty, description: S.emptyDesc }}
       />
       {notifications.dialog}
       {createOpen && canWrite && session && (
@@ -632,7 +629,7 @@ function ScheduleDrawer({
       open
       dirty={dirty}
       size={720}
-      title={editing ? S.editTitle(editing.name) : S.createTitle}
+      title={editing ? S.editTitle(editing.name) : S.create}
       submitText={editing ? msg.common.save : msg.common.create}
       submitting={create.isPending}
       submitDisabled={unavailable}

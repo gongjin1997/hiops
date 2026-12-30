@@ -4,7 +4,6 @@ import T from '../incidentMessages.json'
 import { hueOf } from '@/lib/kind'
 import { useLocation } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useNavigation } from '@/lib/auth'
 import { normalizeEnvClass, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
@@ -21,7 +20,6 @@ import { CheckAccountField, CheckScriptField } from '../checks/ScriptCheckInputs
 import { initialCheck } from '../checks/definition'
 import L from '../checks/messages.json'
 import {
-  Button,
   type Column,
   ConfirmProvider,
   DataTable,
@@ -112,7 +110,6 @@ function EnvironmentChecks({
   const catalog = canRead && !link.open && nav.data?.permissions.includes('delivery.project:read')
   // Resolve a link against the environment's full list, before filtering and pagination.
   const items = checks.error || checks.isPlaceholderData ? undefined : checks.data?.items
-  const emptyList = Array.isArray(items) && !items.length && !list.filtered
   const { rows: definitions, byId } = useMemo(() => indexChecks(env, items), [env, items])
 
   const notifications = useNotificationBinding(
@@ -214,6 +211,7 @@ function EnvironmentChecks({
     },
     {
       key: 'verdict',
+      phone: 'corner',
       title: C.cols.verdict,
       width: 96,
       render: (_, r) => <Status domain="checkVerdict" value={r.lastVerdict || 'pending'} />,
@@ -321,17 +319,8 @@ function EnvironmentChecks({
             notifications.refresh()
           },
           refreshing: checks.isFetching,
-          actions: (
-            <>
-              {catalog && <CatalogChecks env={env} />}
-              {editable && !emptyList && (
-                <Button onClick={() => setDrawer({})}>
-                  <Plus aria-hidden />
-                  {C.create}
-                </Button>
-              )}
-            </>
-          ),
+          actions: catalog && <CatalogChecks env={env} />,
+          create: editable && { label: C.create, onClick: () => setDrawer({}) },
         }}
         notice={notifications.feedback}
         columns={columns}
@@ -341,10 +330,6 @@ function EnvironmentChecks({
         empty={{
           title: C.emptyTitle,
           description: C.emptyDesc,
-          action:
-            editable && emptyList ? (
-              <Button onClick={() => setDrawer({})}>{C.create}</Button>
-            ) : undefined,
         }}
         noMatch={list.filtered && { title: C.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav['monitor.checks']}

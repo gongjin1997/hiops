@@ -1,5 +1,6 @@
 // 调用记录（页面设计「调用记录」，列表模式）：按时间倒序列出对外接口与试调请求，游标翻页（DESIGN.md「分页」）；敏感字段已脱敏。
 // 详情按地址里的编号读取（api/calls/{id}）：刷新、分享、从试调结果点过来都能打开同一条，在只读抽屉核对转发状态和上游状态。
+import { formatMs } from '@/lib/format'
 import { useId, useMemo } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useLocation, useParams } from '@/lib/router'
@@ -13,6 +14,7 @@ import { labelOf } from '@/lib/status'
 import { isApiError } from '@/lib/request/errors'
 import { useGatewayCall, useGatewayCalls, useGatewayRules, type GatewayCall } from '../api'
 import {
+  PageLoading,
   Button,
   type Column,
   CopyText,
@@ -48,7 +50,7 @@ export function CallsPage() {
   const env = useRequiredEnvId()
   const me = useMe(),
     nav = useNavigation(env)
-  if (me.isFetching || nav.isFetching) return null
+  if (me.isFetching || nav.isFetching) return <PageLoading />
   if (
     me.error ||
     nav.error ||
@@ -139,6 +141,7 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
     },
     {
       key: 'rule',
+      phone: 'title',
       title: C.cols.rule,
       render: (_, r) => (
         <NameLink onClick={() => openCall(r)}>{r.name || r.ruleId || r.id}</NameLink>
@@ -170,10 +173,11 @@ function CallRecords({ env, readRules }: { env: string; readRules: boolean }) {
       title: C.cols.elapsed,
       width: 100,
       align: 'right',
-      render: (_, r) => (r.elapsedMs !== undefined ? C.ms(r.elapsedMs) : msg.common.empty),
+      render: (_, r) => formatMs(r.elapsedMs),
     },
     {
       key: 'outcome',
+      phone: 'corner',
       title: C.cols.outcome,
       width: 112,
       render: (_, r) => <Status domain="gatewayCall" value={r.outcome} />,
@@ -294,27 +298,12 @@ function CallDetail({ env, id }: { env: string; id: string }) {
     <DescriptionList
       columns={2}
       items={[
-        { label: C.callId, value: <CopyText value={call.id} />, span: 2 },
-        { label: C.cols.time, value: <Time value={call.createdAt} /> },
-        {
-          label: C.cols.rule,
-          value: call.name || call.ruleId || msg.common.empty,
-        },
-        { label: C.callerType, value: labelOf(C.callerTypes, call.callerType, 'api.callerType') },
-        {
-          label: C.cols.caller,
-          value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono>,
-        },
-        call.callerId &&
-        call.appId &&
-        (call.callerType === 'user' || call.callerType === 'personal_token')
-          ? { label: M.accountId, value: <CopyText value={call.callerId} />, span: 2 }
-          : undefined,
-        { label: C.cols.method, value: <Mono>{call.method}</Mono> },
-        { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },
+        // 先看结果和快慢，再看是谁调了哪个接口
+        { label: C.cols.outcome, value: <Status domain="gatewayCall" value={call.outcome} /> },
+        { label: C.cols.elapsed, value: formatMs(call.elapsedMs) },
         {
           label: C.cols.status,
-          value: call.status !== undefined ? <Mono>HTTP {call.status}</Mono> : msg.common.empty,
+          value: call.status !== undefined ? <Mono>{call.status}</Mono> : msg.common.empty,
         },
         {
           label: C.upstreamStatus,
@@ -326,10 +315,23 @@ function CallDetail({ env, id }: { env: string; id: string }) {
             ),
         },
         {
-          label: C.cols.elapsed,
-          value: call.elapsedMs !== undefined ? C.ms(call.elapsedMs) : msg.common.empty,
+          label: C.cols.rule,
+          value: call.name || call.ruleId || msg.common.empty,
         },
-        { label: C.cols.outcome, value: <Status domain="gatewayCall" value={call.outcome} /> },
+        { label: C.cols.time, value: <Time value={call.createdAt} /> },
+        { label: C.cols.method, value: <Mono>{call.method}</Mono> },
+        { label: C.requestPath, value: <Mono>{call.requestPath || msg.common.empty}</Mono> },
+        { label: C.callerType, value: labelOf(C.callerTypes, call.callerType, 'api.callerType') },
+        {
+          label: C.cols.caller,
+          value: <Mono>{call.appId || call.callerId || msg.common.empty}</Mono>,
+        },
+        { label: C.callId, value: <CopyText value={call.id} /> },
+        call.callerId &&
+        call.appId &&
+        (call.callerType === 'user' || call.callerType === 'personal_token')
+          ? { label: M.accountId, value: <CopyText value={call.callerId} /> }
+          : undefined,
       ]}
     />
   )

@@ -16,7 +16,7 @@ import {
   type Column,
   DataTable,
   ErrorState,
-  Loading,
+  PageLoading,
   NameLink,
   Panel,
   Person,
@@ -48,12 +48,7 @@ export function RunsPage() {
   const env = useRequiredEnvId()
   const boot = useBootstrapInfo()
   const zone = siteTimezone(boot.data?.site?.timezone)
-  if (boot.isPending || boot.isFetching)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
+  if (boot.isPending || boot.isFetching) return <PageLoading />
   if (boot.error || !zoneId(zone)) {
     return (
       <Panel padding="none">

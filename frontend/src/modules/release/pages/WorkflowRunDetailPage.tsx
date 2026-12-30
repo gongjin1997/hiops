@@ -30,7 +30,6 @@ import {
   ErrorState,
   ForbiddenState,
   LOADED,
-  Loading,
   LogPane,
   Mono,
   Notice,
@@ -56,7 +55,7 @@ export function WorkflowRunDetailPage() {
   const env = useRequiredEnvId()
   const { id = '' } = useParams<{ id: string }>()
   const { access, loading } = useRunAccess(env, id)
-  if (loading) return <PageLoading />
+  if (loading) return <PageLoading split />
   if (!access) return <ForbiddenState description={L.denied} />
   return <RunDetail key={access.key} access={access} />
 }
@@ -78,19 +77,7 @@ function RunDetail({ access }: { access: RunAccess }) {
   } | null>(null)
 
   if (query.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (act.invalid || denied(query.error)) return <ForbiddenState description={L.denied} />
   const data = query.data
@@ -164,6 +151,7 @@ function RunDetail({ access }: { access: RunAccess }) {
     },
     {
       key: 'duration',
+      optional: true,
       title: W.runCols.duration,
       width: 116,
       align: 'right',
@@ -183,6 +171,7 @@ function RunDetail({ access }: { access: RunAccess }) {
     },
     {
       key: 'reason',
+      optional: true,
       title: D.stepCols.reason,
       dataIndex: 'reason',
       ellipsis: true,

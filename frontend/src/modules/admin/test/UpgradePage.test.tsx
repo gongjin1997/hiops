@@ -225,7 +225,7 @@ describe('版本来源与历史', () => {
       expect(field(L.source)).toBe(source)
       expect(field(L.build)).toBe(build)
       expect(field(L.schema)).toBe('V177')
-      expect(field(UP.currentDigest)).toContain(digest.slice(0, 18))
+      expect(field(UP.currentDigest)).toContain('01234567…cdef')
       expect(field(L.candidate)).toBe('2.5.0.1')
     },
   )

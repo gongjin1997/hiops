@@ -7,7 +7,7 @@ import {
   within,
 } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
-import { useState, type Key, type ReactElement } from 'react'
+import { useState, type ComponentProps, type Key, type ReactElement } from 'react'
 import { MemoryRouter } from '@/lib/router'
 import { Button } from '@/kit'
 import { msg } from '@/i18n'
@@ -121,12 +121,12 @@ it('勾选后工具栏左边换成批量操作（危险的在最后），刷新�
   expect(remove).not.toHaveBeenCalled()
 })
 
-it('列设置：首列固定，次要列默认隐藏；隐藏和打开的选择按表格 id 存在本机', async () => {
+it('表格设置里的列：首列固定，次要列默认隐藏；隐藏和打开的选择按表格 id 存在本机', async () => {
   const view = render(<Hosts id="test.hosts" />)
   expect(header('地址')).toBeTruthy()
   expect(header('系统')).toBeNull()
 
-  fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+  fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
   const list = await screen.findByRole('list', { name: msg.common.columnSettings })
   expect(within(list).getByRole('checkbox', { name: '主机名' })).toHaveProperty('disabled', true)
   fireEvent.click(within(list).getByRole('checkbox', { name: '地址' }))
@@ -143,7 +143,7 @@ it('列设置：首列固定，次要列默认隐藏；隐藏和打开的选择�
 
 it('行高：三档是一组单选，当前一档是选中状态，并按表格 id 记住', async () => {
   const view = render(<Hosts id="test.density" />)
-  fireEvent.click(screen.getByRole('button', { name: msg.common.rowHeight }))
+  fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
   const group = await screen.findByRole('radiogroup', { name: msg.common.rowHeight })
   expect(within(group).getByRole('radio', { name: msg.common.densityStandard })).toHaveProperty(
     'checked',
@@ -157,7 +157,7 @@ it('行高：三档是一组单选，当前一档是选中状态，并按表格 
   view.unmount()
 
   render(<Hosts id="test.density" />)
-  fireEvent.click(screen.getByRole('button', { name: msg.common.rowHeight }))
+  fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
   const again = await screen.findByRole('radiogroup', { name: msg.common.rowHeight })
   expect(within(again).getByRole('radio', { name: msg.common.densityCompact })).toHaveProperty(
     'checked',
@@ -169,10 +169,9 @@ it('行高：三档是一组单选，当前一档是选中状态，并按表格 
   )
 })
 
-it('没有 id 的表格不出现行高和列设置', () => {
+it('没有 id 的表格不出现表格设置', () => {
   render(<Hosts />)
-  expect(screen.queryByRole('button', { name: msg.common.rowHeight })).toBeNull()
-  expect(screen.queryByRole('button', { name: msg.common.columnSettings })).toBeNull()
+  expect(screen.queryByRole('button', { name: msg.common.tableSettings })).toBeNull()
 })
 
 it('只有 ops、actions 是操作列；叫 action、op 的数据列照常排序、默认隐藏、能在列设置里调整', () => {
@@ -277,7 +276,7 @@ it('variant=inset 空态表格采用紧凑 160px 最小高度，不随容器测�
   expect(container.querySelector('[data-block-state]')!.closest('.min-h-40')).not.toBeNull()
 })
 
-it('只有标题、没有工具栏的卡片表格：行高和列设置在卡片头里，不单独占一行', () => {
+it('只有标题、没有工具栏的卡片表格：表格设置在卡片头里，不单独占一行', () => {
   const { container } = render(
     <>
       <DataTable<Host>
@@ -293,11 +292,11 @@ it('只有标题、没有工具栏的卡片表格：行高和列设置在卡片�
     </>,
   )
   const head = container.querySelector<HTMLElement>('[data-panel] > header')!
-  expect(within(head).getAllByRole('button')).toHaveLength(2)
+  expect(within(head).getAllByRole('button')).toHaveLength(1)
   expect(container.querySelector('[data-panel-body]')!.querySelectorAll('button')).toHaveLength(0)
 })
 
-it('游标翻页：左边写本页条数；只有一页时不摆翻页按钮', () => {
+it('游标翻页：左边写本页条数；只有一页时就是全部，不摆翻页按钮', () => {
   const table = (hasNext: boolean) => (
     <>
       <DataTable<Host>
@@ -311,9 +310,10 @@ it('游标翻页：左边写本页条数；只有一页时不摆翻页按钮', (
     </>
   )
   const { rerender } = render(table(false))
-  expect(screen.getByText('本页 2 条')).toBeTruthy()
+  expect(screen.getByText('共 2 条')).toBeTruthy()
   expect(screen.queryByText(msg.common.nextPage)).toBeNull()
   rerender(table(true))
+  expect(screen.getByText('本页 2 条')).toBeTruthy()
   expect(
     screen.getByRole<HTMLButtonElement>('button', { name: msg.common.prevPage }).disabled,
   ).toBe(true)
@@ -367,4 +367,77 @@ it('刷新失败时留着旧数据并写明；没有权限了就不再显示', (
   expect(screen.queryByText('web-01')).toBeNull()
   expect(screen.queryByText(msg.common.total('2'))).toBeNull()
   expect(screen.getByText(/没有权限了/)).toBeTruthy()
+})
+
+const states = (props: Partial<ComponentProps<typeof DataTable<Host>>>) => (
+  <DataTable<Host>
+    columns={COLUMNS}
+    rowKey={(r) => r.id}
+    data={[]}
+    query={LOADED}
+    empty={{ title: '还没有主机' }}
+    ariaLabel="主机"
+    {...props}
+  />
+)
+const CREATE = { label: '添加主机', onClick: vi.fn() }
+
+it('还没有数据时正文里也给新建，是次按钮；筛不到时给清除筛选，不给新建', () => {
+  const view = render(states({ toolbar: { create: CREATE } }))
+  const [main, second] = screen.getAllByRole('button', { name: '添加主机' })
+  expect(main.className).toContain('bg-primary')
+  expect(second.className).not.toContain('bg-primary')
+  expect(second.closest('[data-block-state]')).toBeTruthy()
+  fireEvent.click(second)
+  expect(CREATE.onClick).toHaveBeenCalledOnce()
+
+  const clear = vi.fn()
+  view.rerender(
+    states({
+      toolbar: { create: CREATE, filtered: true },
+      noMatch: { title: '未找到匹配的主机', onClear: clear },
+    }),
+  )
+  expect(screen.getAllByRole('button', { name: '添加主机' })).toHaveLength(1)
+  fireEvent.click(screen.getByRole('button', { name: msg.common.clearFilters }))
+  expect(clear).toHaveBeenCalledOnce()
+})
+
+it('从没读到过时，上层传空数组也按加载中或读取失败显示，不写“还没有”；留着的旧行照常显示', () => {
+  const first = { ...LOADED, data: undefined }
+  const view = render(states({ query: { ...first, isLoading: true, isFetching: true } }))
+  expect(screen.queryByText('还没有主机')).toBeNull()
+  view.rerender(states({ query: { ...first, error: new Error('x') } }))
+  expect(screen.getByText(msg.common.errors.readFailed)).toBeTruthy()
+  expect(screen.queryByText(msg.common.staleRows)).toBeNull()
+  expect(screen.queryByText('还没有主机')).toBeNull()
+  view.rerender(states({ data: HOSTS, query: { ...first, isLoading: true, isFetching: true } }))
+  expect(screen.getByText('web-01')).toBeTruthy()
+  view.rerender(states({ query: { ...LOADED, data: [] } }))
+  expect(screen.getByText('还没有主机')).toBeTruthy()
+})
+
+it('一行都没有时没有全选框，也不写“共 0 条”', () => {
+  const selection = { selected: [], onChange: vi.fn(), actions: [], unit: '台' }
+  const view = render(states({ selection, total: 0 }))
+  expect(allBox()).toBeNull()
+  expect(screen.queryByText(msg.common.total('0'))).toBeNull()
+  view.rerender(states({ selection, data: HOSTS, total: 2 }))
+  expect(allBox()).toBeTruthy()
+  expect(screen.getByText(msg.common.total('2'))).toBeTruthy()
+})
+
+it('可选列每一行都没有值时不占位置，有一行有值就显示', () => {
+  const columns: Column<Host>[] = [
+    COLUMNS[0],
+    { key: 'note', title: '说明', optional: true, render: (_, r) => r.os || msg.common.empty },
+  ]
+  const none = HOSTS.map((h) => ({ ...h, os: '' }))
+  const view = render(states({ columns, data: none }))
+  expect(header('说明')).toBeNull()
+  view.rerender(states({ columns, data: [none[0], HOSTS[1]] }))
+  expect(header('说明')).toBeTruthy()
+  // 还没有数据时照全列画表头
+  view.rerender(states({ columns, data: [] }))
+  expect(header('说明')).toBeTruthy()
 })

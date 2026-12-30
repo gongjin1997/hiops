@@ -30,8 +30,12 @@ export function VersionDeployment({ row }: { row: EnvironmentVersion }) {
       <span>{L.unknown}</span>
     )
   return (
-    <span className="tabular-nums">
-      {L.count.replace('{deployed}', formatNumber(count)).replace('{total}', formatNumber(total))}
-    </span>
+    <StatusDot tone={count === total ? 'success' : 'warning'}>
+      {count === total
+        ? L.all
+        : L.count
+            .replace('{deployed}', formatNumber(count))
+            .replace('{total}', formatNumber(total))}
+    </StatusDot>
   )
 }

@@ -5,7 +5,6 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from '@/lib/router'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { PasswordRules, passwordValid } from '@/domain/Password/PasswordRules'
 import { authApi, useMe } from '@/lib/auth'
@@ -119,6 +118,7 @@ function Profile() {
     },
     {
       key: 'class',
+      phone: 'corner',
       title: T.envClass,
       width: 160,
       render: (_, e) => {
@@ -144,7 +144,6 @@ function Profile() {
   return (
     <DataTable<Environment>
       variant="bare"
-      noFoot
       ariaLabel={T.environments}
       columns={columns}
       data={envs.data}
@@ -473,7 +472,7 @@ function MfaSetupModal({ onClose }: { onClose: () => void }) {
         </Notice>
       ) : (
         setup && (
-          <>
+          <div className="flex flex-col gap-4">
             <p>{T.mfaStep1}</p>
             <DescriptionList
               columns={1}
@@ -483,7 +482,7 @@ function MfaSetupModal({ onClose }: { onClose: () => void }) {
                   label: T.mfaUri,
                   value: (
                     <span className="break-all">
-                      <CopyText value={setup.otpauthUri} head={36} tail={8} />
+                      <CopyText value={setup.otpauthUri} head={20} tail={8} />
                     </span>
                   ),
                 },
@@ -499,7 +498,7 @@ function MfaSetupModal({ onClose }: { onClose: () => void }) {
                 <Input inputMode="numeric" autoComplete="one-time-code" maxLength={6} autoFocus />
               </Form.Item>
             </Form>
-          </>
+          </div>
         )
       )}
     </FormModal>
@@ -813,12 +812,7 @@ function Tokens() {
           updatedAt: tokens.dataUpdatedAt,
           onRefresh: () => void tokens.refetch(),
           refreshing: tokens.isFetching,
-          actions: (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus aria-hidden />
-              {T.newToken}
-            </Button>
-          ),
+          create: { label: T.newToken, onClick: () => setCreateOpen(true) },
         }}
         columns={columns}
         rowKey={(r) => r.id}
@@ -827,11 +821,6 @@ function Tokens() {
         empty={{
           title: T.tokensEmpty,
           description: T.tokensEmptyDesc,
-          action: (
-            <Button variant="outline" onClick={() => setCreateOpen(true)}>
-              {T.newToken}
-            </Button>
-          ),
         }}
         ariaLabel={T.sections.tokens}
       />

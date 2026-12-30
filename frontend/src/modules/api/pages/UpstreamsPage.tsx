@@ -1,8 +1,8 @@
 // 上游服务（页面设计「上游服务」，列表模式）：接口只能转发到这里登记的地址；写操作要 gateway.upstream:write，修改和删除走普通确认。
+import { formatMs } from '@/lib/format'
 import { useMemo, useState } from 'react'
 
 import type { Upstream, UpstreamInput } from '@/api/schema'
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { normalizeEnvClass, useCurrentEnvironment } from '@/lib/env'
 import { useListState, localPage } from '@/lib/list'
@@ -11,7 +11,6 @@ import { GatewayScope } from '../GatewayScope'
 import { useGatewaySave } from '../useGatewaySave'
 import { gatewayApi, gatewayKeys, useGatewayUpstreams } from '../api'
 import {
-  Button,
   type Column,
   DataTable,
   Form,
@@ -94,7 +93,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
       key: 'timeout',
       title: RT.upstreams.cols.timeout,
       width: 96,
-      render: (_, r) => A.calls.ms(r.timeoutMs),
+      render: (_, r) => formatMs(r.timeoutMs),
     },
     {
       key: 'health',
@@ -116,7 +115,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
             title: RT.upstreams.cols.actions,
             width: 120,
             render: (_: unknown, r: Upstream) =>
-              r.source === 'environment' ? (
+              r.source === 'environment' && (
                 <RowActions
                   actions={[
                     { key: 'edit', label: A.common.edit, onClick: () => setDrawer({ item: r }) },
@@ -136,8 +135,6 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
                     },
                   ]}
                 />
-              ) : (
-                msg.common.empty
               ),
           },
         ]
@@ -155,12 +152,7 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: upstreams.dataUpdatedAt,
           onRefresh: () => void upstreams.refetch(),
           refreshing: upstreams.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setDrawer({})}>
-              <Plus aria-hidden />
-              {RT.upstreams.create}
-            </Button>
-          ),
+          create: canWrite && { label: RT.upstreams.create, onClick: () => setDrawer({}) },
         }}
         columns={columns}
         rowKey={(r) => r.id}
@@ -169,9 +161,6 @@ function Upstreams({ env, canWrite }: { env: string; canWrite: boolean }) {
         empty={{
           title: RT.upstreams.emptyTitle,
           description: RT.upstreams.emptyDesc,
-          action: canWrite ? (
-            <Button onClick={() => setDrawer({})}>{RT.upstreams.create}</Button>
-          ) : undefined,
         }}
         noMatch={list.filtered && { title: RT.upstreams.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav['api.upstreams']}

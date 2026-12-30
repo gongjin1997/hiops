@@ -1,4 +1,4 @@
-import { ChevronDown, ListFilter, RefreshCw, RotateCcw, Search } from 'lucide-react'
+import { ChevronDown, ListFilter, Plus, RefreshCw, RotateCcw, Search } from 'lucide-react'
 import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { Button } from '@/components/ui/button'
@@ -62,6 +62,41 @@ export interface ToolbarBatch {
   onClear: () => void
 }
 
+export interface CreateAction {
+  label: string
+  onClick: () => void
+  /** 不写就是加号 */
+  icon?: React.ReactNode
+  disabled?: boolean
+}
+
+/** 新建按钮：工具栏里是主按钮，空状态里是次按钮（一屏只有一个主按钮）。 */
+export function CreateButton({
+  label,
+  onClick,
+  icon = <Plus aria-hidden />,
+  disabled,
+  variant,
+}: CreateAction & { variant?: 'outline' }) {
+  return (
+    <Button variant={variant} disabled={disabled} onClick={onClick}>
+      {icon}
+      {label}
+    </Button>
+  )
+}
+
+/** 页面级操作连同“新建”。 */
+const pageActions = ({ actions, create }: Pick<ToolbarProps, 'actions' | 'create'>) =>
+  create ? (
+    <>
+      {actions}
+      <CreateButton {...create} />
+    </>
+  ) : (
+    actions
+  )
+
 export interface ToolbarProps {
   search?: { value: string; onChange: (v: string) => void; placeholder: string; width?: number }
   /** 按顺序排，放不下的收进“更多筛选” */
@@ -81,6 +116,8 @@ export interface ToolbarProps {
   tools?: React.ReactNode
   /** 页面级操作，主按钮在最右 */
   actions?: React.ReactNode
+  /** 新建：排在 actions 右边的主按钮；表格还没有数据时正文里也给一个 */
+  create?: CreateAction | false
   /** 条件后面的其他内容（所在目录等） */
   children?: React.ReactNode
   batch?: ToolbarBatch
@@ -130,7 +167,9 @@ export function SearchInput({
       type="search"
       style={{ width }}
       // 先折叠筛选；没有可折叠的了，搜索框再缩窄，不压到右边的按钮
-      wrapperClassName={width === '100%' ? 'shrink-0' : 'min-w-28 shrink'}
+      wrapperClassName={
+        width === '100%' ? 'shrink-0' : 'min-w-28 shrink max-md:grow max-md:basis-60'
+      }
       className="[&::-webkit-search-cancel-button]:hidden"
       leading={<Search aria-hidden />}
       clearable
@@ -212,24 +251,35 @@ export function FilterSelect({
   searchable,
   required,
   block,
-}: Omit<FilterDef, 'key'> & { block?: boolean }) {
+  named,
+  size = block ? 'default' : 'sm',
+}: Omit<FilterDef, 'key'> & {
+  block?: boolean
+  /** 上面已经写了名称（收进面板里） */
+  named?: boolean
+  size?: 'sm' | 'default'
+}) {
   return (
     <Select
-      size={block ? 'default' : 'sm'}
+      size={size}
       style={{ width: block ? '100%' : width }}
-      placeholder={label}
+      placeholder={named ? msg.common.anyValue : label}
       aria-label={label}
       clearable={!required}
       value={value || undefined}
       options={options}
       loading={loading}
       searchable={searchable ?? options.length > 8}
-      renderValue={(o) => (
-        <>
-          <span className="text-muted-foreground">{label + msg.common.colon}</span>
-          {o.label ?? o.value}
-        </>
-      )}
+      renderValue={
+        named
+          ? undefined
+          : (o) => (
+              <>
+                <span className="text-muted-foreground">{label + msg.common.colon}</span>
+                {o.label ?? o.value}
+              </>
+            )
+      }
       onChange={(v) => onChange(v || undefined)}
     />
   )
@@ -259,17 +309,15 @@ const DirtyDot = () => (
 )
 
 /**
- * “查询”和“重置”。compact：手机上“查询”只留图标，“重置”用得上时才出现。
+ * “查询”和“重置”；“重置”有条件可清时才出现。
  * tight：电脑上工具栏实在放不下时，两个都只留图标，名称写在提示里。
  */
 function QueryButtons({
   conditions,
-  compact,
   tight,
   onReset,
 }: {
   conditions: Conditions
-  compact?: boolean
   tight?: boolean
   onReset?: () => void
 }) {
@@ -296,12 +344,9 @@ function QueryButtons({
             {msg.common.queryDirty}
           </span>
         )}
-        <IconButton
-          label={msg.common.reset}
-          icon={<RotateCcw aria-hidden />}
-          disabled={!resettable}
-          onClick={clear}
-        />
+        {resettable && (
+          <IconButton label={msg.common.reset} icon={<RotateCcw aria-hidden />} onClick={clear} />
+        )}
       </>
     )
   }
@@ -309,14 +354,13 @@ function QueryButtons({
     <>
       <Button
         variant="outline"
-        size={compact ? 'icon-sm' : 'sm'}
+        size="sm"
         className="relative shrink-0"
-        aria-label={compact ? msg.common.query : undefined}
         aria-describedby={dirty ? hint : undefined}
         onClick={submit}
       >
         <Search aria-hidden />
-        {!compact && msg.common.query}
+        {msg.common.query}
         {dirty && <DirtyDot />}
       </Button>
       {dirty && (
@@ -324,14 +368,9 @@ function QueryButtons({
           {msg.common.queryDirty}
         </span>
       )}
-      {(!compact || resettable) && (
-        <Button
-          variant="quiet"
-          size="sm"
-          className="shrink-0"
-          disabled={!resettable}
-          onClick={clear}
-        >
+      {/* 没有条件时没什么可重置，不摆一个灰的 */}
+      {resettable && (
+        <Button variant="quiet" size="sm" className="shrink-0" onClick={clear}>
           <RotateCcw aria-hidden />
           {msg.common.reset}
         </Button>
@@ -353,7 +392,7 @@ function FilterFields({
     <>
       {filters.map(({ key, ...f }) => (
         <FilterRow key={key} label={f.label}>
-          <FilterSelect {...f} block />
+          <FilterSelect {...f} block named />
         </FilterRow>
       ))}
       {fields.map((f) => (
@@ -562,23 +601,64 @@ function BatchGroup({
   )
 }
 
-/** 手机上：一行搜索和“筛选”按钮，条件全部放进从底部升起的面板；页面级操作放到屏幕底部，拇指够得着。 */
+/** 工具栏里除了刷新和页面级操作什么都没有：手机上不单独占一行，刷新跟着表格的合计走。 */
+export const onlyRefresh = (props: ToolbarProps | undefined) =>
+  !!props?.onRefresh &&
+  !props.search &&
+  !props.filters?.length &&
+  !props.moreFields?.length &&
+  !props.range &&
+  !props.tools &&
+  React.Children.count(props.children) === 0
+
+/**
+ * 手机上：一行搜索和“筛选”按钮，条件全部放进从底部升起的面板；页面级操作放到屏幕底部，拇指够得着。
+ * 键盘上的“搜索”就是查询；改了还没查时，刷新的位置换成“查询”，这一行不变宽、不折行。
+ */
 function PhoneToolbar(props: ToolbarProps) {
-  const { onRefresh, refreshing, tools, actions, children, inset } = props
+  const { onRefresh, refreshing, tools, children, inset } = props
+  const actions = pageActions(props)
   const conditions = useConditions(props)
-  const { search, filters, moreFields, range } = conditions
+  const { search, moreFields, range } = conditions
+  // 必选的范围决定整页是哪份数据，一直看得见；其余条件收进面板
+  const scopes = conditions.filters.filter((f) => f.required)
+  const filters = conditions.filters.filter((f) => !f.required)
   const [open, setOpen] = React.useState(false)
   const bottom = useBottomBar(!!actions && !inset)
-  const inPanel = filters.length > 0 || moreFields.length > 0 || !!range
-  const hasPanel = inPanel || React.Children.count(children) > 0
+  const hasPanel = filters.length > 0 || moreFields.length > 0 || !!range
+  const extra = React.Children.count(children) > 0
   const submit = () => {
     conditions.submit()
     setOpen(false)
   }
+  const ask = !!search && conditions.dirty
+  const bar =
+    actions &&
+    bottom &&
+    createPortal(
+      <div
+        role="group"
+        aria-label={msg.common.pageActions}
+        className="fixed inset-x-0 bottom-[var(--shell-bottom)] z-30 flex gap-2 border-t bg-card px-4 py-2 [&>*]:h-11 [&>*]:flex-1 [&>div>*]:h-11 [&>div>*]:flex-1 [&>div>[aria-label]]:w-11 [&>div>[aria-label]]:flex-none [&>div>span>button]:h-11 [&>div>span>button]:flex-1"
+      >
+        {actions}
+      </div>,
+      document.body,
+    )
+  const alone = !scopes.length && !search && !hasPanel
+  if (alone && !extra && !onRefresh && !tools && (!actions || bottom)) return bar || null
   return (
-    <div role="toolbar" className="flex shrink-0 flex-wrap items-center gap-2 px-4 py-3">
+    <div
+      role="toolbar"
+      className={cn('flex shrink-0 flex-wrap items-center gap-2 pb-1 pt-3', !inset && 'px-4')}
+    >
+      {scopes.map(({ key, ...f }) => (
+        <div key={key} className={cn('min-w-28 flex-1', search && 'basis-full')}>
+          <FilterSelect {...f} size="sm" block />
+        </div>
+      ))}
       {search && (
-        <div className="min-w-32 flex-1">
+        <div className="min-w-28 flex-1">
           <KeywordInput {...search} width="100%" onSubmit={conditions.submit} />
         </div>
       )}
@@ -596,26 +676,30 @@ function PhoneToolbar(props: ToolbarProps) {
           {conditions.dirtyIn([...conditionKeys(filters, moreFields), 'range']) && <DirtyDot />}
         </Button>
       )}
-      {search && <QueryButtons conditions={conditions} compact />}
-      {(onRefresh || tools) && (
+      {extra && alone && <div className="min-w-0 flex-1 text-13">{children}</div>}
+      {(ask || onRefresh || tools) && (
         <span className="ml-auto flex items-center gap-0.5">
-          {onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />}
+          {ask ? (
+            <Button
+              variant="outline"
+              size="icon-sm"
+              className="relative"
+              aria-label={msg.common.query}
+              onClick={conditions.submit}
+            >
+              <Search aria-hidden />
+              <DirtyDot />
+            </Button>
+          ) : (
+            onRefresh && <RefreshButton onRefresh={onRefresh} refreshing={refreshing} />
+          )}
           {tools}
         </span>
       )}
+      {/* 所在目录、说明、开关这些不是条件，直接看得见 */}
+      {extra && !alone && <div className="basis-full text-13">{children}</div>}
       {actions && !bottom && <span className="flex w-full flex-wrap gap-2">{actions}</span>}
-      {actions &&
-        bottom &&
-        createPortal(
-          <div
-            role="group"
-            aria-label={msg.common.pageActions}
-            className="fixed inset-x-0 bottom-[var(--shell-bottom)] z-30 flex gap-2 border-t bg-card px-4 py-2 [&>*]:h-11 [&>*]:flex-1 [&>div>*]:h-11 [&>div>*]:flex-1 [&>div>[aria-label]]:w-11 [&>div>[aria-label]]:flex-none [&>div>span>button]:h-11 [&>div>span>button]:flex-1"
-          >
-            {actions}
-          </div>,
-          document.body,
-        )}
+      {bar}
       {hasPanel && (
         <Drawer
           open={open}
@@ -624,27 +708,24 @@ function PhoneToolbar(props: ToolbarProps) {
           onClose={() => setOpen(false)}
           bodyClassName="flex flex-col gap-4"
           footer={
-            inPanel && (
-              <>
-                <Button
-                  variant="outline"
-                  className="flex-1"
-                  disabled={!conditions.resettable}
-                  onClick={conditions.reset}
-                >
-                  {msg.common.reset}
-                </Button>
-                <Button className="flex-1" onClick={submit}>
-                  <Search aria-hidden />
-                  {msg.common.query}
-                </Button>
-              </>
-            )
+            <>
+              <Button
+                variant="outline"
+                className="flex-1"
+                disabled={!conditions.resettable}
+                onClick={conditions.reset}
+              >
+                {msg.common.reset}
+              </Button>
+              <Button className="flex-1" onClick={submit}>
+                <Search aria-hidden />
+                {msg.common.query}
+              </Button>
+            </>
           }
         >
           <FilterFields filters={filters} fields={moreFields} onSubmit={submit} />
           {range && <TimeRangeFilter {...range} />}
-          {children}
         </Drawer>
       )}
     </div>
@@ -661,7 +742,8 @@ export function Toolbar(props: ToolbarProps) {
 }
 
 function WideToolbar({ phone, ...props }: ToolbarProps & { phone: boolean }) {
-  const { updatedAt, onRefresh, refreshing, tools, actions, children, batch, inset } = props
+  const { updatedAt, onRefresh, refreshing, tools, children, batch, inset } = props
+  const actions = pageActions(props)
   const conditions = useConditions(props)
   const { search, filters, moreFields, range } = conditions
   const bar = React.useRef<HTMLDivElement>(null)

@@ -267,7 +267,7 @@ function Digest({ data }: { data: Result }) {
   return (
     <div className={s.digest}>
       <strong>{L.digest}</strong>
-      <CopyText value={data.renderDigest} head={24} tail={12} />
+      <CopyText value={data.renderDigest} />
       <Button variant="outline" onClick={() => setOpen(true)}>
         {L.yaml}
       </Button>

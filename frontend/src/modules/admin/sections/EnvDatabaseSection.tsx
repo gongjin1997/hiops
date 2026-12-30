@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { usePageCrumbs } from '@/lib/page/meta'
@@ -231,12 +230,11 @@ export function EnvDatabaseSection({ env, access: { actor, write }, standalone }
             void list.refetch()
           },
           refreshing: list.isFetching,
-          actions: write && (
-            <Button disabled={busy || !!list.error} onClick={() => setPanel({ mode: 'new' })}>
-              <Plus aria-hidden />
-              {D.add}
-            </Button>
-          ),
+          create: write && {
+            label: D.add,
+            disabled: busy || !!list.error,
+            onClick: () => setPanel({ mode: 'new' }),
+          },
         }}
         notice={
           attempt?.result &&

@@ -275,7 +275,7 @@ it('切换环境清空选择及脚本，取消未完成的复核，迟回不提�
   expect(writes).toHaveLength(0)
   expect(screen.queryByText('appsvc')).toBeNull()
   expect(screen.queryByText('更改')).toBeNull()
-  expect(screen.getByText('先在左边选择一个已登记脚本。')).toBeTruthy()
+  expect(screen.getByText('还没有选择脚本。')).toBeTruthy()
   open()
   await screen.findByText('应用维护 (appsvc)')
   expect(calls.at(-1)?.pathname).toBe('/api/v1/environments/b' + endpoint)

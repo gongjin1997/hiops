@@ -54,7 +54,7 @@ export function VersionSelect({
   return (
     <Select
       aria-label={label ?? L.select}
-      className={block ? 'tabular-nums' : 'min-w-[10rem] max-w-[14rem] tabular-nums'}
+      className={block ? 'tabular-nums' : 'min-w-[10rem] max-w-[13rem] tabular-nums'}
       loading={list.isFetching}
       placeholder={frozen ? version + ' · ' + L.pinned : list.isFetching ? L.loading : L.select}
       emptyText={L.empty}
@@ -97,7 +97,7 @@ export function VersionTable({
         columns={2}
         items={[
           { label: T.cols.source, value: product(r) ? T.sourceVersion : T.sourceLocal },
-          { label: L.revision, value: <CopyText value={r.revision} head={12} /> },
+          { label: L.revision, value: <CopyText value={r.revision} /> },
           {
             label: msg.apps.editor.description,
             value: r.description || msg.common.empty,
@@ -124,6 +124,7 @@ export function VersionTable({
     },
     {
       key: 'description',
+      optional: true,
       title: msg.apps.editor.description,
       width: 96,
       ellipsis: true,

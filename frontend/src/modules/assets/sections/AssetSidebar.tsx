@@ -25,7 +25,7 @@ export function useAssetTree(env: string) {
   const master = useMasterData(env, kind === 'resource' && !denied)
   const query = kind === 'business' ? topology : master
   const tree = useMemo(
-    () => assetTree(kind, topology.data ?? [], master.data ?? [], hosts.data ?? []),
+    () => assetTree(kind, topology.data ?? [], master.data ?? [], hosts.data),
     [kind, topology.data, master.data, hosts.data],
   )
   const selected = tree.byKey.get(key)

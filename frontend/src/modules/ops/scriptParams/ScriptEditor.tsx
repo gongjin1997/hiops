@@ -54,7 +54,7 @@ export function ScriptEditor({ env, initial, latest, refresh, close }: Props) {
   const pending = useRef<AbortController | null>(null)
   useLayoutEffect(() => () => pending.current?.abort(), [])
 
-  const title = initial ? S.editTitle(initial.scriptName) : S.addTitle
+  const title = initial ? S.editTitle(initial.scriptName) : S.add
   const changed =
     !!initial &&
     JSON.stringify(latest?.find((s) => s.id === initial.id)) !== JSON.stringify(initial)

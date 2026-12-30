@@ -131,7 +131,8 @@ const button = (name: string) => screen.getByRole<HTMLButtonElement>('button', {
 
 it('改条件不会马上查，点“查询”一起生效；没改时点“查询”就是刷新', () => {
   const calls = conditions()
-  expect(button(msg.common.reset).disabled).toBe(true)
+  // 没有条件时没什么可重置，不摆一个灰的
+  expect(screen.queryByRole('button', { name: msg.common.reset })).toBeNull()
   fireEvent.click(button(msg.common.query))
   expect(calls.refresh).toHaveBeenCalledTimes(1)
   fireEvent.change(screen.getByPlaceholderText('搜索主机'), { target: { value: 'web' } })
@@ -158,7 +159,7 @@ it('在搜索框里回车等于点“查询”，“重置”清空已生效的�
 
 it('怎么让都放不下时，“查询”“重置”只留图标，名称和功能不变', () => {
   const { container } = render(<div />)
-  const calls = conditions()
+  const calls = conditions({ search: { value: 'a', onChange: vi.fn(), placeholder: '搜索主机' } })
   expect(button(msg.common.reset).textContent).toBe(msg.common.reset)
   cleanup()
   size.bar = 480

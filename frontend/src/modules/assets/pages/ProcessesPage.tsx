@@ -58,7 +58,7 @@ function Processes(scope: DefinitionScope) {
     onDone: () => void client.invalidateQueries({ queryKey: assetKeys.processes(env) }),
   })
 
-  const { actions, add, editor } = useDefinitionEditor<ProcessDef>(scope, {
+  const { actions, create, editor } = useDefinitionEditor<ProcessDef>(scope, {
     labels: P,
     remove: deleteProcess,
     invalidate: assetKeys.processes(env),
@@ -84,6 +84,7 @@ function Processes(scope: DefinitionScope) {
     },
     {
       key: 'port',
+      optional: true,
       title: P.cols.port,
       width: 88,
       align: 'right',
@@ -160,16 +161,14 @@ function Processes(scope: DefinitionScope) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: (
-            <>
-              <ActionMenu items={sheet.menu(list.filtered && !query.data?.total ? [] : undefined)}>
-                <Button variant="outline">
-                  {msg.common.more}
-                  <ChevronDown aria-hidden />
-                </Button>
-              </ActionMenu>
-              {add}
-            </>
+            <ActionMenu items={sheet.menu(list.filtered && !query.data?.total ? [] : undefined)}>
+              <Button variant="outline">
+                {msg.common.more}
+                <ChevronDown aria-hidden />
+              </Button>
+            </ActionMenu>
           ),
+          create,
         }}
       />
       {editor && <ProcessEditor {...editor} />}

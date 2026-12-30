@@ -217,6 +217,7 @@ export function AcceptanceReportSnapshot({
     },
     {
       key: 'exec',
+      phone: 'corner',
       title: D.run.cols.exec,
       width: 84,
       render: (_, r) => <Status domain="execution" value={r.executionStatus} />,
@@ -234,6 +235,7 @@ export function AcceptanceReportSnapshot({
     },
     {
       key: 'log',
+      optional: true,
       title: D.run.log,
       width: 64,
       render: (_, r) =>
@@ -257,10 +259,9 @@ export function AcceptanceReportSnapshot({
       key: 'item',
       title: D.accept.waiverCols.item,
       width: 108,
-      render: (_, r) =>
-        r.planItemId ? <CopyText value={r.planItemId} head={5} tail={3} /> : msg.common.empty,
+      render: (_, r) => (r.planItemId ? <CopyText value={r.planItemId} /> : msg.common.empty),
     },
-    { key: 'reason', title: D.accept.waiverCols.reason, dataIndex: 'reason' },
+    { key: 'reason', optional: true, title: D.accept.waiverCols.reason, dataIndex: 'reason' },
     {
       key: 'at',
       title: D.accept.waiverCols.at,

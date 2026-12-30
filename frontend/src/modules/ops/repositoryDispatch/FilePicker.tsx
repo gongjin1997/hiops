@@ -1,9 +1,10 @@
+import { Search } from 'lucide-react'
 import { useLayoutEffect, useState } from 'react'
 
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import type { DistributionFile } from '@/api/schema'
 import { msg } from '@/i18n'
-import { formatNumber } from '@/lib/format'
+import { formatBytes } from '@/lib/format'
 import { candidates, currentScope } from './repository'
 import L from './messages.json'
 import { Button, FormDrawer, Hint, Input, Notice, OptionCards } from '@/kit'
@@ -15,17 +16,14 @@ export function FileSummary({ file }: { file: DistributionFile }) {
     <div className="flex min-w-0 flex-1 flex-col gap-1 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <strong>{file.name}</strong>
-        <Hint>
-          {formatNumber(file.sizeBytes)} {L.bytes}
-        </Hint>
+        <Hint>{formatBytes(file.sizeBytes)}</Hint>
       </div>
-      <span>{[file.software, file.version].filter(Boolean).join(' ')}</span>
       <Hint>
-        {L.id}
-        {C.colon}
-        {file.id}
+        {[[file.software, file.version].filter(Boolean).join(' '), L.id + C.colon + file.id]
+          .filter(Boolean)
+          .join(C.titleSep)}
       </Hint>
-      <span className="font-mono text-13 [overflow-wrap:anywhere]">
+      <span className="font-mono text-xs text-muted-foreground">
         {L.digest}
         {C.colon}
         {file.sha256}
@@ -91,6 +89,7 @@ export function FilePicker({
         <Input
           aria-label={L.search}
           placeholder={L.search}
+          leading={<Search aria-hidden />}
           clearable
           value={term}
           onChange={(e) => {

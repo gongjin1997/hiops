@@ -13,6 +13,8 @@ import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
 import { softwareCatalog } from '@/domain/RepositoryFiles/catalog'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
+import { formatMs } from '@/lib/format'
+import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { outsideDependencies, type ProjectScope } from '../projectScope'
@@ -68,8 +70,8 @@ import {
   DescriptionList,
   Duration,
   EmptyState,
-  ErrorState,
   errorContent,
+  ErrorState,
   FailureNotice,
   Field,
   Form,
@@ -92,6 +94,7 @@ import {
   StatusDot,
   Tag,
   Textarea,
+  TextLink,
   Time,
   TIME_WIDTH,
   useConfirm,
@@ -569,6 +572,7 @@ function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryPr
           },
           {
             key: 'port',
+            optional: true,
             title: D.sitePlan.cols.port,
             width: 96,
             align: 'right',
@@ -640,6 +644,7 @@ function durationColumn(checking: boolean, status: string): Column<PlanRow> {
     title: D.run.cols.duration,
     align: 'right',
     width: 116,
+    optional: true,
     render: (_, row) => <Duration {...planDuration(row, checking, status)} />,
   }
 }
@@ -666,6 +671,7 @@ const planColumns: Column<PlanRow>[] = [
   },
   {
     key: 'ex',
+    phone: 'corner',
     title: D.run.cols.exec,
     width: 96,
     render: (_, r) => <StatusDot tone={r.tone}>{r.label}</StatusDot>,
@@ -685,8 +691,24 @@ const openIssue = (r: PlanRow) =>
 const remarkText = (r: PlanRow) => [r.source, r.remark].filter(Boolean).join(msg.common.titleSep)
 const planNote: Column<PlanRow> = {
   key: 'remark',
+  optional: true,
   title: D.run.cols.remark,
   render: (_, r) => <OneLine value={remarkText(r)} />,
+}
+
+/** 失败原因要照着处理，放不下就换行，不截断；其他说明单行。 */
+const NoteText = ({ value, failed }: { value?: string; failed: boolean }) =>
+  failed && value ? (
+    <span className="block whitespace-normal py-1 text-destructive [overflow-wrap:anywhere]">
+      {value}
+    </span>
+  ) : (
+    <OneLine value={value} />
+  )
+
+const runNote: Column<PlanRow> = {
+  ...planNote,
+  render: (_, r) => <NoteText value={remarkText(r)} failed={r.hexState === 'err'} />,
 }
 
 const rolloutKey = (row: Pick<PlanRow, 'serviceName' | 'action' | 'toVersionId'>) =>
@@ -757,10 +779,7 @@ function PrecheckStep({
           canExec={canCheck && !missing.length}
         />
       ))}
-      <Hint>
-        {canCheck && !missing.length && D.precheck.intro}
-        {D.precheck.notCheckedNote}
-      </Hint>
+      <Hint>{D.precheck.notCheckedNote}</Hint>
     </>
   )
   const plan = (
@@ -788,7 +807,7 @@ function PrecheckStep({
           items={[
             {
               label: D.precheck.digest,
-              value: <CopyText value={project.planDigest} head={8} tail={4} />,
+              value: <CopyText value={project.planDigest} />,
             },
             {
               label: D.precheck.executable,
@@ -912,7 +931,11 @@ function DeployRunStep({
   const progress = useMemo(() => planProgress(filtered), [filtered])
   // 点图例只看一种状态；那种状态已经没有了就回到全部
   const only = progress.some((p) => p.state === state) ? state : undefined
-  const rows = only ? filtered.filter((r) => r.hexState === only) : filtered
+  // 失败的排最前，其余按执行顺序：要处理的不用往下找
+  const rows = useMemo(() => {
+    const list = only ? filtered.filter((r) => r.hexState === only) : filtered
+    return [...list].sort((a, b) => Number(b.hexState === 'err') - Number(a.hexState === 'err'))
+  }, [filtered, only])
   // 失败按整个工程算，不受分层影响：先说哪里失败、为什么，点了直接看那次执行的日志
   const failures = items.filter((r) => r.hexState === 'err')
   const manualOnly = executionPlan(project).manualOnly
@@ -1067,15 +1090,7 @@ function DeployRunStep({
 
       <div className="flex flex-wrap items-center justify-between gap-2">
         {tierControl}
-        <Segmented
-          size="sm"
-          value={view}
-          onChange={(v) => setView(v as 'table' | 'hex')}
-          options={[
-            { value: 'table', label: D.precheck.viewTable },
-            { value: 'hex', label: D.precheck.viewHex },
-          ]}
-        />
+        <ViewSwitch hex={view === 'hex'} onChange={(on) => setView(on ? 'hex' : 'table')} />
       </div>
 
       {!manualOnly && !projectReadOnly(project) && tier !== 'ALL' && D.run.intro[tier] && (
@@ -1132,20 +1147,13 @@ function DeployRunStep({
             { ...planColumns[1], showFrom: 760 },
             planColumns[2],
             durationColumn(false, project.status),
-            planNote,
-            // 没有一行有可做的操作时不留空列
-            ...(rows.some((r) => rowActions(r).some(Boolean))
-              ? [
-                  {
-                    key: 'ops',
-                    title: D.run.cols.actions,
-                    width: 104,
-                    render: (_: unknown, r: PlanRow) => (
-                      <RowActions max={2} actions={rowActions(r)} />
-                    ),
-                  },
-                ]
-              : []),
+            runNote,
+            {
+              key: 'ops',
+              title: D.run.cols.actions,
+              width: 104,
+              render: (_, r) => <RowActions max={2} actions={rowActions(r)} />,
+            },
           ]}
           data={rows}
           rowKey={(r) => r.id}
@@ -1177,7 +1185,7 @@ function DeployRunStep({
           },
           {
             label: D.run.facts.digest,
-            value: <CopyText value={project.planDigest} head={8} tail={4} />,
+            value: <CopyText value={project.planDigest} />,
           },
         ]}
       />
@@ -1224,6 +1232,7 @@ function DeployRunStep({
             },
             {
               key: 'msg',
+              optional: true,
               title: D.detail.attemptCols.message,
               ellipsis: true,
               render: (_, a) => a.message || msg.common.empty,
@@ -1276,7 +1285,7 @@ function checkRemark(item: PlanRow) {
 
 const checkNote: Column<PlanRow> = {
   ...planNote,
-  render: (_, item) => <OneLine value={checkRemark(item)} />,
+  render: (_, item) => <NoteText value={checkRemark(item)} failed={checkState(item) === 'err'} />,
 }
 
 function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
@@ -1317,7 +1326,7 @@ function CheckDetail({ item, close }: { item?: PlanRow; close: () => void }) {
                     },
                     {
                       label: D.run.cols.duration,
-                      value: ms === null ? msg.common.empty : `${ms} ms`,
+                      value: formatMs(ms),
                     },
                   ]}
                 />
@@ -1336,7 +1345,13 @@ function useCheckView(items: PlanRow[]) {
   const [detail, open] = useState('')
   const [pager, setPager] = useState({ page: 1, pageSize: 20 })
   const page = Math.min(pager.page, Math.max(1, Math.ceil(items.length / pager.pageSize)))
-  const visible = items.slice((page - 1) * pager.pageSize, page * pager.pageSize)
+  // 表格里没通过的排最前，其余按原来的顺序
+  const ordered = useMemo(
+    () =>
+      [...items].sort((a, b) => Number(checkState(b) === 'err') - Number(checkState(a) === 'err')),
+    [items],
+  )
+  const visible = ordered.slice((page - 1) * pager.pageSize, page * pager.pageSize)
   const selected = useMemo(
     () => new Set(items.filter((it) => marked.has(it.id)).map((it) => it.id)),
     [items, marked],
@@ -1349,7 +1364,7 @@ function useCheckView(items: PlanRow[]) {
     if (key === 'view' && !value && selected.size) {
       setPager({
         ...pager,
-        page: Math.floor(items.findIndex((it) => selected.has(it.id)) / pager.pageSize) + 1,
+        page: Math.floor(ordered.findIndex((it) => selected.has(it.id)) / pager.pageSize) + 1,
       })
     }
     if (value) next.set(key, value)
@@ -1376,15 +1391,7 @@ function useCheckView(items: PlanRow[]) {
   }, [items])
 
   const switcher = items.length >= 20 && (
-    <Segmented
-      size="sm"
-      value={hex ? 'hex' : 'table'}
-      onChange={(v) => change('view', v === 'hex' ? 'hex' : '')}
-      options={[
-        { value: 'table', label: D.precheck.viewTable },
-        { value: 'hex', label: D.precheck.viewHex },
-      ]}
-    />
+    <ViewSwitch hex={hex} onChange={(on) => change('view', on ? 'hex' : '')} />
   )
   const table = {
     data: visible,
@@ -1506,7 +1513,7 @@ function VerifyStep({
           ...checkFacts(project.summary),
           dialing && {
             label: D.run.facts.digest,
-            value: <CopyText value={project.planDigest} head={8} tail={4} />,
+            value: <CopyText value={project.planDigest} />,
           },
           dialing && {
             label: D.run.facts.attempts,
@@ -1519,12 +1526,7 @@ function VerifyStep({
       <SectionTitle
         extra={
           <div className="flex flex-wrap items-center gap-3">
-            <Link
-              to={envHref(env, 'delivery/service-catalog')}
-              className="text-sm underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-            >
-              {D.run.viewChecks}
-            </Link>
+            <TextLink to={envHref(env, 'delivery/service-catalog')}>{D.run.viewChecks}</TextLink>
             {checks.switcher}
           </div>
         }
@@ -1540,7 +1542,13 @@ function VerifyStep({
           variant="inset"
           columns={[
             planColumns[0],
-            { key: 'ck', title: D.run.cols.check, width: 96, render: (_, r) => checkResult(r) },
+            {
+              key: 'ck',
+              phone: 'corner',
+              title: D.run.cols.check,
+              width: 96,
+              render: (_, r) => checkResult(r),
+            },
             durationColumn(true, project.status),
             checkNote,
             {
@@ -1625,7 +1633,7 @@ function AcceptStep({
       {/* 汇总数和其他步骤一样用描述列表，不画成一排小框（D39） */}
       {sum && (
         <DescriptionList
-          columns={manualOnly || sum.unconfirmedItems > 0 ? 4 : 3}
+          layout="inline"
           items={[
             { label: D.accept.summary.total, value: sum.totalItems },
             { label: D.accept.summary.succeeded, value: sum.succeededItems },
@@ -1680,18 +1688,10 @@ function AcceptStep({
           <SectionTitle
             extra={
               <div className="flex flex-wrap items-center gap-3">
-                <Link
-                  to={envHref(env, 'delivery/ledger')}
-                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                >
-                  {D.accept.openLedger}
-                </Link>
-                <Link
-                  to={envHref(env, 'delivery/service-catalog')}
-                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                >
+                <TextLink to={envHref(env, 'delivery/ledger')}>{D.accept.openLedger}</TextLink>
+                <TextLink to={envHref(env, 'delivery/service-catalog')}>
                   {D.accept.openCatalog}
-                </Link>
+                </TextLink>
                 <AcceptanceReportExportButton env={env} projectId={project.id} />
               </div>
             }
@@ -1745,10 +1745,15 @@ function AcceptStep({
               {
                 key: 'item',
                 title: D.accept.waiverCols.item,
-                render: (_, r) => <CopyText value={r.planItemId} head={5} tail={3} />,
+                render: (_, r) => <CopyText value={r.planItemId} />,
                 width: 120,
               },
-              { key: 'reason', title: D.accept.waiverCols.reason, dataIndex: 'reason' },
+              {
+                key: 'reason',
+                optional: true,
+                title: D.accept.waiverCols.reason,
+                dataIndex: 'reason',
+              },
               {
                 key: 'actor',
                 title: D.accept.waiverCols.actor,

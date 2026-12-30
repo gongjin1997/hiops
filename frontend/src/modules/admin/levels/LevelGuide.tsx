@@ -47,7 +47,7 @@ export function LevelGuideDrawer({ onClose }: { onClose: () => void }) {
   const count = (l: Level) => items.filter((p) => p.level === l).length
   return (
     <FormDrawer open readOnly size={720} title={L.title} onClose={onClose} onSubmit={onClose}>
-      <div className="flex flex-col items-start gap-4">
+      <div className="mb-4 flex flex-col items-start gap-4">
         <Hint>{L.rule}</Hint>
         <Segmented<Level | 'all'>
           aria-label={L.filter}

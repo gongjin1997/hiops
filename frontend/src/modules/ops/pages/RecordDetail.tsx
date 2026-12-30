@@ -1,6 +1,5 @@
 // 检查和原生记录为只读回执，不传给执行内核，也不复用其控制命令。
 
-import { Link } from '@/lib/router'
 import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { enc } from '@/lib/request/client'
@@ -18,6 +17,7 @@ import {
   Person,
   SectionTitle,
   Status,
+  TextLink,
   Time,
 } from '@/kit'
 
@@ -100,12 +100,9 @@ export function RecordDetail({ env, type, id }: Props & { type: RecordType }) {
           <SectionTitle
             extra={
               has('flow.workflow:read') && (
-                <Link
-                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                  to={envHref(env, `release/workflows/runs/${enc(id)}`)}
-                >
+                <TextLink to={envHref(env, `release/workflows/runs/${enc(id)}`)}>
                   {msg.shell.nav['release.workflows']}
-                </Link>
+                </TextLink>
               )
             }
           >

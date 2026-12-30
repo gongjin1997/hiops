@@ -2,7 +2,6 @@
 import type { StackListItem } from '@/api/schema'
 import { useNavigate } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
@@ -15,7 +14,6 @@ import { useStacks } from '../api'
 import { BindingSummary } from '../versions/Bindings'
 import { deployHref } from '../versions/requests'
 import {
-  Button,
   type Column,
   DataTable,
   NameLink,
@@ -167,12 +165,9 @@ export function StacksPage() {
         updatedAt: stacks.dataUpdatedAt,
         onRefresh: () => void stacks.refetch(),
         refreshing: stacks.isFetching,
-        actions: canExec ? (
-          <Button onClick={() => navigate(envHref(env, 'apps/stacks/new'))}>
-            <Plus />
-            {S.create}
-          </Button>
-        ) : undefined,
+        create: canExec
+          ? { label: S.create, onClick: () => navigate(envHref(env, 'apps/stacks/new')) }
+          : undefined,
       }}
     />
   )

@@ -192,7 +192,7 @@ const columns: Column<Row>[] = [
     title: D.cols.digest,
     width: 136,
     showFrom: 860,
-    render: (_, row) => <CopyText value={row.sha256} head={5} tail={3} />,
+    render: (_, row) => <CopyText value={row.sha256} />,
   },
   {
     key: 'st',

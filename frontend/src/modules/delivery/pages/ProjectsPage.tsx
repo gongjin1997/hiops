@@ -5,7 +5,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 import { usePermissions } from '@/lib/auth'
@@ -20,7 +19,6 @@ import summary from '@/lib/overview/summary.json'
 import { labelOf, statusOptions } from '@/lib/status'
 import { projectAllows } from '../util'
 import {
-  Button,
   type Column,
   DataTable,
   Mono,
@@ -216,12 +214,12 @@ export function ProjectsPage() {
           updatedAt: projects.dataUpdatedAt,
           onRefresh: () => void projects.refetch(),
           refreshing: projects.isFetching,
-          actions: canWrite ? (
-            <Button onClick={() => navigate(envHref(env, 'delivery/projects/new'))}>
-              <Plus />
-              {L.newProject}
-            </Button>
-          ) : undefined,
+          create: canWrite
+            ? {
+                label: L.newProject,
+                onClick: () => navigate(envHref(env, 'delivery/projects/new')),
+              }
+            : undefined,
         }}
         variant="bare"
         columns={projectCols}
@@ -233,7 +231,8 @@ export function ProjectsPage() {
         noFoot={!projects.isSuccess}
         rowKey={(r) => r.id}
         query={projects}
-        empty={list.filtered ? { title: L.noMatch } : { title: L.empty, description: L.emptyDesc }}
+        noMatch={list.filtered && { title: L.noMatch, onClear: list.reset }}
+        empty={{ title: L.empty, description: L.emptyDesc }}
       />
       <ReasonModal
         open={canConfirm || (abandon.isPending && abandonTarget !== null)}

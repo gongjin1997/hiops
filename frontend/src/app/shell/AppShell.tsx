@@ -404,7 +404,8 @@ function ShellInner({
         <main
           id="hi-main"
           tabIndex={-1}
-          className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-auto p-4 focus:outline-none max-md:gap-3 max-md:p-3 [html[data-actionbar]_&]:max-md:pb-20"
+          // 整页只剩一个状态（读取失败、没权限）时，它自己就是一张卡，不直接写在底色上
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 overflow-auto p-4 focus:outline-none max-md:gap-3 max-md:p-3 [&>[data-block-state]]:flex-1 [&>[data-block-state]]:rounded-xl [&>[data-block-state]]:border [&>[data-block-state]]:bg-card [html[data-actionbar]_&]:max-md:pb-20"
         >
           {envGone ? (
             <PageState
@@ -458,7 +459,8 @@ function ShellInner({
           size={272}
           title={msg.common.product}
           onClose={() => setDrawerOpen(false)}
-          bodyClassName="flex flex-col p-0"
+          flush
+          bodyClassName="overflow-y-auto"
           className="bg-shell"
         >
           {nav(() => setDrawerOpen(false))}

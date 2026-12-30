@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useNavigate } from '@/lib/router'
 import { hueOf } from '@/lib/kind'
 
-import { Plus, Upload } from 'lucide-react'
+import { Upload } from 'lucide-react'
 import { msg } from '@/i18n'
 import { formatActorName, formatNumber } from '@/lib/format'
 import { usePermissions } from '@/lib/auth'
@@ -198,23 +198,21 @@ function Templates({ env }: { env: string }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: canWrite && (
-            <div className="flex flex-wrap items-center gap-2">
-              <FileButton
-                icon={<Upload />}
-                loading={doImport.isPending}
-                accept=".json,application/json"
-                onPick={(file) => {
-                  if (file && !doImport.isPending) doImport.mutate(file)
-                }}
-              >
-                {T.import}
-              </FileButton>
-              <Button onClick={() => navigate(envHref(env, 'apps/templates/new'))}>
-                <Plus />
-                {T.add}
-              </Button>
-            </div>
+            <FileButton
+              icon={<Upload />}
+              loading={doImport.isPending}
+              accept=".json,application/json"
+              onPick={(file) => {
+                if (file && !doImport.isPending) doImport.mutate(file)
+              }}
+            >
+              {T.import}
+            </FileButton>
           ),
+          create: canWrite && {
+            label: T.add,
+            onClick: () => navigate(envHref(env, 'apps/templates/new')),
+          },
         }}
         notice={
           !!doImport.error && (

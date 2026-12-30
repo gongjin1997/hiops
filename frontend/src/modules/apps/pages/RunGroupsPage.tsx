@@ -3,7 +3,6 @@
 import type { RunGroupSummary } from '@/api/schema'
 import { useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { productionConfirmMeta, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
@@ -15,7 +14,6 @@ import { GroupEditor } from '../runGroups/GroupEditor'
 import { GroupStart } from '../runGroups/GroupStart'
 import { deleteRunGroup, useGroupRecord } from '../runGroups/requests'
 import {
-  Button,
   type Column,
   DataTable,
   FormDrawer,
@@ -80,6 +78,7 @@ function RunGroups({ env }: { env: string }) {
     },
     {
       key: 'desc',
+      optional: true,
       title: T.groupCols.description,
       ellipsis: true,
       render: (_, r) => r.description || msg.common.empty,
@@ -139,12 +138,7 @@ function RunGroups({ env }: { env: string }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setOpen({ kind: 'new' })}>
-              <Plus />
-              {T.addGroup}
-            </Button>
-          ),
+          create: canWrite && { label: T.addGroup, onClick: () => setOpen({ kind: 'new' }) },
         }}
         columns={columns}
         data={query.data?.items}

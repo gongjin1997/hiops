@@ -1,6 +1,5 @@
-import { Segmented } from '@/kit'
+import { ViewSwitch } from '@/domain/Hex/ViewSwitch'
 import { useSearchParams } from '@/lib/router'
-import { msg } from '@/i18n'
 
 export function useGridView(available: boolean, labels: Record<string, string>) {
   const [params, setParams] = useSearchParams()
@@ -22,15 +21,7 @@ export function useGridView(available: boolean, labels: Record<string, string>) 
       (hidden.includes(key) ? hidden.filter((k) => k !== key) : [...hidden, key]).join(','),
     )
   const switcher = available && (
-    <Segmented
-      size="sm"
-      value={hex ? 'hex' : 'table'}
-      onChange={(v) => update('view', v === 'hex' ? 'hex' : '')}
-      options={[
-        { value: 'table', label: msg.assets.hosts.viewTable },
-        { value: 'hex', label: msg.assets.hosts.viewHex },
-      ]}
-    />
+    <ViewSwitch hex={hex} onChange={(on) => update('view', on ? 'hex' : '')} />
   )
   return { hex, hidden, toggle, switcher }
 }

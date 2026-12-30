@@ -3,7 +3,6 @@
   "stopped": "已停止",
   "total": "共",
   "invalid": "工程列表读取不完整，请刷新重试。",
-  "failed": "读取失败，请刷新重试",
   "missing": "未确认",
   "retired": "已退役",
   "alarmUnknown": "有心跳，未能确认告警是否已恢复",

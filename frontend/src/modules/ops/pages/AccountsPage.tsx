@@ -1,7 +1,6 @@
 // 执行账号（页面设计「执行账号」，列表模式）：登记作业能用哪些系统用户运行。
 import { useLayoutEffect, useRef, useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { useQueryClient } from '@tanstack/react-query'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
@@ -18,7 +17,7 @@ import {
   type ExecutionAccount,
 } from '../api'
 import {
-  Button,
+  Loading,
   type Column,
   CopyText,
   DataTable,
@@ -254,6 +253,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
     },
     {
       key: 'desc',
+      optional: true,
       title: A.cols.description,
       dataIndex: 'description',
       ellipsis: true,
@@ -313,7 +313,8 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           refetch: invalidPage ? list.reset : query.refetch,
         }}
         noFoot={!display}
-        empty={list.filtered ? { title: A.noMatch } : { title: A.empty, description: A.emptyDesc }}
+        noMatch={list.filtered && { title: A.noMatch, onClear: list.reset }}
+        empty={{ title: A.empty, description: A.emptyDesc }}
         toolbar={{
           search: {
             value: list.q,
@@ -327,19 +328,17 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions:
-            canWrite && data ? (
-              <Button
-                onClick={() => {
-                  setBanner('')
-                  create.reset()
-                  setOpen(true)
-                }}
-              >
-                <Plus />
-                {A.add}
-              </Button>
-            ) : undefined,
+          create:
+            canWrite && data
+              ? {
+                  label: A.add,
+                  onClick: () => {
+                    setBanner('')
+                    create.reset()
+                    setOpen(true)
+                  },
+                }
+              : undefined,
         }}
       />
       {selected && data && (
@@ -354,7 +353,7 @@ function Accounts({ env, scope, canWrite }: { env: string; scope: string; canWri
       )}
       <FormDrawer
         open={open && canWrite && !denied}
-        title={A.addTitle}
+        title={A.add}
         submitText={msg.common.create}
         dirty={draft.dirty}
         size={480}
@@ -436,7 +435,7 @@ function AccountDetail({
       {query.error ? (
         <ErrorState error={query.error} onRetry={() => void query.refetch()} />
       ) : !account ? (
-        <PageLoading />
+        <Loading />
       ) : (
         <DescriptionList
           columns={1}

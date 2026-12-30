@@ -18,7 +18,7 @@ export function ProcessEditor({
   const [form] = Form.useForm<ProcessInput>()
   return (
     <FormEditor
-      title={record ? P.editTitle : P.add}
+      title={record ? P.editTitle(record.name) : P.add}
       submitText={record ? msg.common.save : msg.common.create}
       form={form}
       initial={{

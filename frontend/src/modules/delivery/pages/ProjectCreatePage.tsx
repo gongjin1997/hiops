@@ -1,7 +1,7 @@
 // 新建交付工程（页面设计「新建工程」，整页表单模式）：选择场景、目标产品版本与工程信息，创建后进入步骤工作台。
 // 两栏（D25）：右边摘要栏写这个场景会经过哪些步骤、选中的版本里有什么（服务分层、制品、参数、签名）。
 import { useMemo, useState } from 'react'
-import { Link, useNavigate } from '@/lib/router'
+import { useNavigate } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import type { CreateProjectRequest } from '@/api/schema'
@@ -25,15 +25,16 @@ import {
   Button,
   DescriptionList,
   ErrorState,
-  PageLoading,
   Form,
   FormPage,
   Input,
   NumberedSteps,
   OptionCards,
+  PageLoading,
   Select,
   StatusDot,
   Textarea,
+  TextLink,
 } from '@/kit'
 
 const D = msg.delivery
@@ -241,12 +242,7 @@ function CreateForm({ env, scenarios }: { env: string; scenarios: ScenarioDef[] 
             extra={
               <>
                 {C.versionHelp}{' '}
-                <Link
-                  className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-                  to={envHref(env, 'delivery/versions')}
-                >
-                  {C.importVersion}
-                </Link>
+                <TextLink to={envHref(env, 'delivery/versions')}>{C.importVersion}</TextLink>
               </>
             }
           >

@@ -1,7 +1,6 @@
 // 组件模板（页面设计「组件模板」）。维护组件与将它展开到模板是两项独立权限。
 import { useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { saveFile } from '@/lib/download'
 import type { ComponentArchive, ComponentRecord } from '@/api/schema'
 import { msg } from '@/i18n'
@@ -160,7 +159,7 @@ function Components({ env }: { env: string }) {
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
           actions: (
-            <div className="flex flex-wrap items-center gap-2">
+            <>
               {canWrite && (
                 <Button variant="outline" onClick={() => setImporting(true)}>
                   {T.import}
@@ -169,14 +168,9 @@ function Components({ env }: { env: string }) {
               <Button variant="outline" onClick={() => setExporting(true)}>
                 {T.export}
               </Button>
-              {canWrite && (
-                <Button onClick={() => edit('new')}>
-                  <Plus />
-                  {C.add}
-                </Button>
-              )}
-            </div>
+            </>
           ),
+          create: canWrite && { label: C.add, onClick: () => edit('new') },
         }}
       />
       {view && <ComponentDetails env={env} id={view} close={() => setView('')} />}

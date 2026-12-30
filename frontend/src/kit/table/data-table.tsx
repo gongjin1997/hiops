@@ -13,10 +13,19 @@ import { Checkbox } from '../controls/toggles'
 import { Notice } from '../feedback/notice'
 import { EmptyState, ErrorState, ForbiddenState, NoMatchState } from '../feedback/states'
 import { Panel, usePanelHeight, type PanelProps } from '../layout/panel'
-import { Toolbar, type BatchAction, type ToolbarBatch, type ToolbarProps } from '../toolbar/toolbar'
+import {
+  CreateButton,
+  onlyRefresh,
+  RefreshButton,
+  Toolbar,
+  type BatchAction,
+  type ToolbarBatch,
+  type ToolbarProps,
+} from '../toolbar/toolbar'
 import {
   cellOf,
   columnWidths,
+  usedColumns,
   FALLBACK_WIDTH,
   isActionColumn,
   resolveColumns,
@@ -26,7 +35,7 @@ import { ExpandButton, type Expansion } from './expansion'
 import { Pagination } from './pagination'
 import { PhoneCards } from './phone-cards'
 import { useTablePrefs, type Density } from './prefs'
-import { ColumnMenu, DensityMenu } from './settings'
+import { TableSettings } from './settings'
 
 /*
  * 数据表格：工具栏、表格、合计与分页、批量操作和四种状态。页面只给列、数据和工具栏。
@@ -38,6 +47,8 @@ export interface QueryLike {
   isFetching: boolean
   error: unknown
   refetch: () => unknown
+  /** 从没读到过时是 undefined，按加载中或读取失败显示 */
+  data?: unknown
 }
 
 /** 数据已经由上层读好（详情里的子表）时传这个。 */
@@ -51,7 +62,7 @@ export const LOADED: QueryLike = {
 export type { BatchAction }
 
 export interface DataTableProps<T> {
-  /** 写了 id 才有“行高”和“列设置”，偏好按它存在本机 */
+  /** 写了 id 才有“表格设置”（行高和列），偏好按它存在本机 */
   id?: string
   columns: Column<T>[]
   /** 弹性列平分可用宽度，每列至少预留的像素。 */
@@ -204,40 +215,49 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
   const byContent =
     inset ||
     (!inDrawer && (variant === 'panel' ? panel?.height === 'auto' : parentHeight === 'auto'))
-  const firstLoad = query.isLoading && !data
+  // 从没读到过：上层传进来的空数组不算数据；翻页时上层留着的旧行算
+  const unread = !data || (!data.length && 'data' in query && query.data === undefined)
+  const firstLoad = query.isLoading && unread
   const showSkeleton = useDelayed(firstLoad)
   // 刷新失败：没有权限了就不再显示旧数据，其他原因留着旧数据并写明
   const denied = isApiError(query.error) && query.error.status === 403
-  const failed = !!query.error && (!data || denied)
+  const failed = !!query.error && (unread || denied)
   const rows = failed ? [] : (data ?? [])
   const { flat, open, toggle } = useExpansion(rows, rowKey, expansion)
-  const selectable = !!selection && !firstLoad
+  // 一行都没有时不留一个没东西可选的全选框
+  const selectable = !!selection && rows.length > 0
   const detail = !!expansion?.render
   const extraWidth = (selectable ? SELECT_WIDTH + (inset ? 0 : 8) : 0) + (detail ? EXPAND_WIDTH : 0)
-  const resolved = React.useMemo(
-    () =>
-      resolveColumns(columns, prefs, width, {
-        extra: extraWidth + (inset ? 0 : extraWidth ? 8 : 16),
-        flex: flexMinWidth,
-      }),
-    [columns, prefs, width, extraWidth, inset, flexMinWidth],
-  )
+  const resolved = resolveColumns(usedColumns(columns, flat), prefs, width, {
+    extra: extraWidth + (inset ? 0 : extraWidth ? 8 : 16),
+    flex: flexMinWidth,
+  })
   const visible = resolved.visible
   const edges = useScrollEdges(wrap)
 
   // 空、没搜到、出错、没权限：表头照常显示，状态在下面居中
+  // 正文里的小表、总览里高度有限的卡片，不放图标少留白
+  const small = inset || !!panel?.title
   let state: React.ReactNode = null
   if (failed) {
     state = denied ? (
       <ForbiddenState description={errorText(query.error)} />
     ) : (
-      <ErrorState error={query.error} onRetry={() => void query.refetch()} />
+      <ErrorState compact={small} error={query.error} onRetry={() => void query.refetch()} />
     )
   } else if (!firstLoad && rows.length === 0) {
     state = noMatch ? (
       <NoMatchState title={noMatch.title} onClear={noMatch.onClear} />
     ) : (
-      <EmptyState {...empty} />
+      <EmptyState
+        compact={small || undefined}
+        action={
+          toolbar?.create && !toolbar.filtered ? (
+            <CreateButton {...toolbar.create} variant="outline" />
+          ) : undefined
+        }
+        {...empty}
+      />
     )
   }
 
@@ -246,7 +266,11 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     ? flat.filter((r) => !selection.disabled?.(r.row)).map((r) => rowKey(r.row))
     : []
   const allOn = free.length > 0 && free.every((k) => selected.includes(k))
-  const pad = inset ? 'px-3' : 'px-3 first:pl-5 last:pr-5'
+  const pad = inset
+    ? 'px-3'
+    : inDrawer
+      ? 'px-3 first:pl-6 last:pr-6'
+      : 'px-3 first:pl-5 last:pr-5 [[data-split-pane=side]_&]:first:pl-4 [[data-split-pane=side]_&]:last:pr-4'
   // 首末列外侧多留 8，先算进列宽再分余量，加起来才不会超过表格
   const widths = columnWidths(
     visible.map((c, i) => {
@@ -426,7 +450,8 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
                       rowHeight[density],
                       pad,
                       align(c),
-                      cut ? 'truncate' : 'py-2',
+                      // 上下各 6 加行内按钮 28，正好是标准行高，有没有操作的行一样高
+                      cut ? 'truncate' : 'py-1.5',
                       p.className,
                     )}
                     style={p.style}
@@ -485,6 +510,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
       rowClassName={rowClassName}
       onRow={onRow}
       ariaLabel={ariaLabel}
+      inset={inset}
     />
   ) : (
     <>
@@ -512,15 +538,14 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 
   const settings =
     id && !phone ? (
-      <>
-        <DensityMenu value={density} onChange={(d) => update({ density: d })} />
-        <ColumnMenu
-          resolved={resolved}
-          onToggle={(key, shown) => update({ columns: { ...prefs.columns, [key]: shown } })}
-          onMove={(order) => update({ order })}
-          onReset={resetColumns}
-        />
-      </>
+      <TableSettings
+        density={density}
+        onDensity={(d) => update({ density: d })}
+        resolved={resolved}
+        onToggle={(key, shown) => update({ columns: { ...prefs.columns, [key]: shown } })}
+        onMove={(order) => update({ order })}
+        onReset={resetColumns}
+      />
     ) : null
 
   // 勾选了行时，工具栏左边换成批量操作，这一行高度不变，表格不跳
@@ -537,12 +562,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
           },
         }
       : undefined
-  // 只有标题没有工具栏时，行高和列设置放进卡片头，不为两个图标单独占一行
+  // 只有标题没有工具栏时，表格设置放进卡片头，不为一个图标单独占一行
   const settingsInHead = variant === 'panel' && !!panel?.title && !toolbar && !batch && !!settings
+  // 手机上工具栏只剩一个刷新时，刷新跟着合计走，不为一个图标空出一行
+  const refreshInFoot = phone && !noFoot && !failed && !batch && onlyRefresh(toolbar)
   const head =
     !settingsInHead && (toolbar || settings || batch) ? (
       <Toolbar
         {...toolbar}
+        onRefresh={refreshInFoot ? undefined : toolbar?.onRefresh}
         inset={inset}
         batch={batch}
         tools={
@@ -565,17 +593,20 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
     if (phone && !inDrawer) body?.scrollIntoView?.({ block: 'start', inline: 'nearest' })
   }
 
+  // 一条也没有，或正文里一眼数得完的小表，不再写“共 N 条”
+  const few = rows.length === 0 ? page === 1 : inset && !onPageChange && rows.length <= 10
+  const quiet = few && !refreshInFoot && !footExtra && !(cursor?.hasPrev || cursor?.hasNext)
   const foot =
-    noFoot || failed ? null : (
+    noFoot || failed || quiet ? null : (
       <div
         data-table-foot=""
         className={cn(
           'flex min-h-12 shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-t py-2 text-13 text-muted-foreground',
-          inset ? 'px-3' : 'px-5 max-md:px-4',
+          inset ? 'px-3 max-md:px-0' : cn(inDrawer ? 'px-6' : 'px-5', 'max-md:px-4'),
         )}
       >
         <span className="tabular-nums">
-          {!cursor && !!onPageChange && rows.length > 0 && !phone && (
+          {!cursor && !!onPageChange && rows.length > 0 && !phone && (total ?? 0) > pageSize && (
             <span>
               {msg.common.rowsShown(
                 formatNumber((page - 1) * pageSize + 1),
@@ -583,12 +614,15 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
               )}
             </span>
           )}
-          <span>
-            {cursor
+          <span hidden={firstLoad}>
+            {cursor && (cursor.hasPrev || cursor.hasNext)
               ? msg.common.pageRows(formatNumber(rows.length))
               : msg.common.total(formatNumber(total ?? rows.length))}
           </span>
         </span>
+        {refreshInFoot && toolbar?.onRefresh && (
+          <RefreshButton onRefresh={toolbar.onRefresh} refreshing={toolbar.refreshing} />
+        )}
         {edges.below > 0 && !phone && (
           <span aria-hidden className="tabular-nums">
             {msg.common.rowsBelow(formatNumber(edges.below))}
@@ -663,7 +697,9 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
           </Notice>
         </div>
       )}
-      {notice && <div className="space-y-2 px-5 pb-3 empty:hidden max-md:px-4">{notice}</div>}
+      {notice && (
+        <div className="space-y-2 px-5 pb-3 empty:hidden max-md:px-4 max-md:pt-2">{notice}</div>
+      )}
       {query.isFetching && !firstLoad && (
         <div
           className="relative z-30 h-0 shrink-0"
@@ -718,9 +754,10 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
 }
 
 const headCell =
-  'sticky top-0 z-10 h-10 border-b border-border-strong bg-card text-left text-13 font-medium text-muted-foreground [[data-table-frame=inset]_&]:border-transparent [[data-table-frame=inset]_&]:bg-well [[data-table-frame=inset]_&]:first:rounded-l-md [[data-table-frame=inset]_&]:last:rounded-r-md'
+  'sticky top-0 z-10 h-10 border-b border-border bg-well text-left text-13 font-medium text-muted-foreground [[data-table-frame=inset]_&]:border-transparent [[data-table-frame=inset]_&]:first:rounded-l-md [[data-table-frame=inset]_&]:last:rounded-r-md'
+/** 左栏自己有底色，里面的小表不再铺白 */
 const bodyCell =
-  'border-b border-table-border bg-card align-middle transition-colors duration-100 group-hover/row:bg-table-hover group-data-[selected]/row:bg-selected'
+  'border-b border-table-border bg-card align-middle transition-colors duration-100 group-hover/row:bg-table-hover group-data-[selected]/row:bg-selected [[data-split-pane=side]_&]:bg-transparent'
 const align = (c: { align?: string }) =>
   c.align === 'right' ? 'text-right tabular-nums' : c.align === 'center' ? 'text-center' : undefined
 

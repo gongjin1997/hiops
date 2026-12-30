@@ -1,6 +1,5 @@
 import { useState } from 'react'
 
-import { Link } from '@/lib/router'
 import { useQuery } from '@tanstack/react-query'
 import type {
   ProductVersionCandidate,
@@ -12,6 +11,7 @@ import { api, enc } from '@/lib/request/client'
 import {
   Button,
   type Column,
+  TextLink,
   DataTable,
   EmptyState,
   ErrorState,
@@ -76,11 +76,11 @@ function CatalogTable({ env }: { env: string }) {
     <div className="flex flex-col gap-6">
       <Field
         label={C.version}
-        help={<Link to={envHref(env, 'delivery/service-catalog')}>{T.catalogLink}</Link>}
+        help={<TextLink to={envHref(env, 'delivery/service-catalog')}>{T.catalogLink}</TextLink>}
       >
         <RemoteSelect<ProductVersionCandidate>
           aria-label={C.version}
-          placeholder={C.version}
+          placeholder={T.pickOne}
           value={current?.id}
           queryKey={[env, 'monitor', 'catalog-versions']}
           fetchPage={(q, cursor, signal) =>

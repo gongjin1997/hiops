@@ -33,10 +33,10 @@ import {
   Hint,
   LOADED,
   Loading,
+  PageLoading,
   Mono,
   ObjectSummary,
   Panel,
-  PaneSection,
   PathText,
   Person,
   ReasonModal,
@@ -113,19 +113,7 @@ export function StackDetailPage() {
   )
 
   if (stackQuery.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (stackQuery.error || !stack) {
     return <ErrorState error={stackQuery.error} onRetry={() => void stackQuery.refetch()} />
@@ -172,7 +160,7 @@ export function StackDetailPage() {
               ? [
                   {
                     label: D.targetReadback.digestLabel,
-                    value: <CopyText value={rb.sha256} head={24} tail={8} />,
+                    value: <CopyText value={rb.sha256} />,
                   },
                 ]
               : []),
@@ -232,6 +220,7 @@ export function StackDetailPage() {
     },
     {
       key: 'msg',
+      optional: true,
       title: D.targetCols.message,
       ellipsis: true,
       render: (_, r) => {
@@ -281,52 +270,6 @@ export function StackDetailPage() {
     >
       <Panel
         variant="plain"
-        title={D.runTitle}
-        extra={
-          <div className="flex flex-wrap items-center gap-2">
-            {canExec && stack.canReconcile && (
-              <Button
-                variant="outline"
-                loading={act.isPending}
-                onClick={() => act.mutate({ id: stack.id, action: 'reconcile' })}
-              >
-                {S.reconcile}
-              </Button>
-            )}
-            {canExec && stack.canConfirm && (
-              <Button
-                variant="outline"
-                loading={act.isPending}
-                onClick={() => setRequest({ stack, action: 'confirm-succeeded' })}
-              >
-                {S.confirmSucceeded}
-              </Button>
-            )}
-            {canExec && stack.canAbandon && (
-              <Button
-                variant="destructive-outline"
-                loading={act.isPending}
-                onClick={() => setRequest({ stack, action: 'abandon' })}
-              >
-                {S.confirmFailed}
-              </Button>
-            )}
-            {canExec && stack.canRetry && (
-              <Button loading={act.isPending} onClick={() => act.retry(stack)}>
-                {retryLabel(stack)}
-              </Button>
-            )}
-            {canExec && running && (
-              <Button
-                variant="destructive-outline"
-                loading={act.isPending}
-                onClick={() => act.cancel(stack)}
-              >
-                {S.cancel}
-              </Button>
-            )}
-          </div>
-        }
         tabs={{
           active: tab,
           onChange: setTab,
@@ -335,6 +278,51 @@ export function StackDetailPage() {
             ...(!stack.runGroupId ? [{ key: 'ops', label: D.tabs.ops }] : []),
             { key: 'params', label: D.tabs.params, count: paramEntries.length },
           ],
+          extra: (
+            <div className="flex flex-wrap items-center gap-2">
+              {canExec && stack.canReconcile && (
+                <Button
+                  variant="outline"
+                  loading={act.isPending}
+                  onClick={() => act.mutate({ id: stack.id, action: 'reconcile' })}
+                >
+                  {S.reconcile}
+                </Button>
+              )}
+              {canExec && stack.canConfirm && (
+                <Button
+                  variant="outline"
+                  loading={act.isPending}
+                  onClick={() => setRequest({ stack, action: 'confirm-succeeded' })}
+                >
+                  {S.confirmSucceeded}
+                </Button>
+              )}
+              {canExec && stack.canAbandon && (
+                <Button
+                  variant="destructive-outline"
+                  loading={act.isPending}
+                  onClick={() => setRequest({ stack, action: 'abandon' })}
+                >
+                  {S.confirmFailed}
+                </Button>
+              )}
+              {canExec && stack.canRetry && (
+                <Button loading={act.isPending} onClick={() => act.retry(stack)}>
+                  {retryLabel(stack)}
+                </Button>
+              )}
+              {canExec && running && (
+                <Button
+                  variant="destructive-outline"
+                  loading={act.isPending}
+                  onClick={() => act.cancel(stack)}
+                >
+                  {S.cancel}
+                </Button>
+              )}
+            </div>
+          ),
         }}
       >
         {tab === 'execution' && (

@@ -1,4 +1,6 @@
 // 系统管理分组的文案（页面设计「系统管理」）。
+import { countParts } from '../counts'
+
 export const admin = {
   common: {
     save: '保存',
@@ -49,7 +51,7 @@ export const admin = {
   opLog: {
     search: '搜索动作、对象或操作人',
     drawerTitle: (action: string) => `操作日志 · ${action}`,
-    emptyTitle: '暂无操作日志',
+    emptyTitle: '还没有操作日志',
     emptyDesc: '平台上的系统操作、登录与账号事件会记录在这里。',
     noMatch: '未找到匹配的操作日志',
   },
@@ -63,11 +65,11 @@ export const admin = {
       custom: '自定义',
     } as Record<string, string>,
     create: '新建环境',
-    editTitle: (name: string) => `编辑环境 · ${name}`,
+    editTitle: (name: string) => `编辑环境“${name}”`,
     cols: {
       name: '环境名称',
       class: '类型',
-      myRole: '我的角色',
+      myRole: '我的级别',
       paramMode: '新部署参数来源',
       load: '运行情况',
       description: '说明',
@@ -77,7 +79,7 @@ export const admin = {
       idle: '空闲',
       attention: (n: number) => `要处理 ${n}`,
       queue: (pending: number, running: number) =>
-        [running && `执行中 ${running}`, pending && `排队 ${pending}`].filter(Boolean).join('，'),
+        countParts(['执行中', running], ['排队', pending]),
       unconfirmed: (n: number) => `待核对 ${n}`,
       manual: (n: number) => `需人工处理 ${n}`,
       precheck: (n: number) => `预检未通过 ${n}`,
@@ -87,7 +89,7 @@ export const admin = {
     setDefault: '设为默认环境',
     defaultSwitched: (name: string) => `已将默认环境切换为 ${name}`,
     deleteAction: '删除',
-    deleteTitle: (name: string) => `删除环境“${name}”`,
+    deleteTitle: (name: string) => `删除环境“${name}”？`,
     deleteBody:
       '删除后，环境从列表和环境切换里移除，成员不能再进入，定时任务不再触发，界面上无法恢复。环境里的记录仍保留在数据库中，已执行的部署不受影响。',
     deleteOk: '删除环境',
@@ -139,7 +141,6 @@ export const admin = {
       selfBlocked: '不能调整或移除自己，请让本环境的另一位管理员处理',
       search: '搜索姓名或登录名',
       add: '添加成员',
-      addTitle: '添加环境成员',
       cols: {
         name: '姓名与登录名',
         level: '环境级别',
@@ -160,11 +161,11 @@ export const admin = {
       added: '成员已添加',
       levelUpdated: '成员级别已更新',
       removed: '已移除环境成员',
-      removeTitle: (name: string) => `将 ${name} 移出本环境？`,
+      removeTitle: (name: string) => `将“${name}”移出本环境？`,
       removeDesc: '移除后该用户将失去本环境内的全部访问权限，活跃会话会被清理。',
       adjustLevel: '调整级别',
-      adjustTitle: (name: string) => `调整 ${name} 的环境级别`,
-      emptyTitle: '本环境暂无成员',
+      adjustTitle: (name: string) => `调整“${name}”的环境级别`,
+      emptyTitle: '本环境还没有成员',
       emptyDesc: '为成员分配管理、实施或只读级别，控制其在本环境内的操作范围。',
     },
     maintenance: {
@@ -184,7 +185,7 @@ export const admin = {
     },
     apps: {
       add: '新建应用',
-      editTitle: (name: string) => `编辑应用 · ${name}`,
+      editTitle: (name: string) => `编辑应用“${name}”`,
       cols: {
         name: '应用名称',
         slug: '应用标识',
@@ -205,7 +206,7 @@ export const admin = {
       slugRequired: '请输入应用标识',
       descLabel: '说明',
       saved: '应用已保存',
-      emptyTitle: '暂无应用',
+      emptyTitle: '还没有应用',
     },
     registry: {
       title: '镜像仓库',
@@ -233,7 +234,7 @@ export const admin = {
     },
     apicall: {
       add: '新建规则',
-      editTitle: (name: string) => `编辑规则 · ${name}`,
+      editTitle: (name: string) => `编辑规则“${name}”`,
       desc: '应用部署的 API 调用步骤只能请求以它开头的地址。',
       cols: {
         name: '规则名称',
@@ -259,11 +260,11 @@ export const admin = {
       usernameLabel: '用户名',
       passwordLabel: '密码',
       secretLabel: 'HMAC 签名密钥',
-      deleteTitle: (name: string) => `删除接口调用规则 ${name}？`,
+      deleteTitle: (name: string) => `删除接口调用规则“${name}”？`,
       deleteBody:
         '删除后，使用该规则前缀的部署步骤将无法继续调用对应上游地址。保存的凭据会一并清掉；规则记录保留，名称可以再用。',
       saved: '接口调用规则已保存',
-      emptyTitle: '暂无接口调用规则',
+      emptyTitle: '还没有接口调用规则',
       emptyDesc: '应用部署的 API 调用步骤只能请求这里登记过的 HTTPS 地址前缀。',
     },
     k8s: {
@@ -291,11 +292,10 @@ export const admin = {
     files: {
       rootDir: '根目录',
       upload: '上传文件',
-      uploadTitle: '上传新交付文件',
       replace: '替换',
-      replaceTitle: (key: string) => `替换交付文件 · ${key}`,
+      replaceTitle: (key: string) => `替换交付文件“${key}”`,
       download: '下载',
-      deleteTitle: (key: string) => `删除交付文件 ${key}？`,
+      deleteTitle: (key: string) => `删除交付文件“${key}”？`,
       deleteBody: '删除后该文件将从内置交付文件库永久移除，请确认没有未完成的交付工程依赖此文件。',
       pathLabel: '文件路径',
       pathPlaceholder: '如 releases/app-1.0.0.tar.gz',
@@ -324,13 +324,13 @@ export const admin = {
     platformAdmin: '平台管理员',
     member: '普通用户',
     create: '新建用户',
-    editTitle: (name: string) => `编辑用户 · ${name}`,
+    editTitle: (name: string) => `编辑用户“${name}”`,
     cols: {
       name: '姓名',
       username: '登录名',
       status: '状态',
       source: '来源',
-      isAdmin: '平台管理员',
+      isAdmin: '平台角色',
       lastLogin: '最近登录',
       createdAt: '创建时间',
       actions: '操作',
@@ -359,20 +359,20 @@ export const admin = {
       tempNotice:
         '创建后平台生成一个临时密码，只显示一次，24 小时内有效。请线下交给本人；本人用它登录后必须先设置新密码。',
     },
-    tempSecretTitle: (name: string) => `${name} 的临时密码`,
+    tempSecretTitle: (name: string) => `临时密码 · ${name}`,
     tempSecretWarning: (until: string) =>
       `临时密码只显示这一次，${until} 前有效。请线下交给本人；本人用它登录后必须先设置新密码。丢失或过期后重设密码即可。`,
     tempSecretDone: '已交给本人，关闭',
-    resetTitle: (name: string) => `重设 ${name} 的密码？`,
+    resetTitle: (name: string) => `重设“${name}”的密码？`,
     resetBody: '平台生成新的临时密码，原密码立即失效，该账号在所有设备上的登录随即退出。',
     resetOk: '重设密码',
-    disableTitle: (name: string) => `停用账号 ${name}？`,
+    disableTitle: (name: string) => `停用账号“${name}”？`,
     disableBody: '停用后该账号将无法登录平台，现有会话立即失效。',
-    enableTitle: (name: string) => `重新启用账号 ${name}？`,
+    enableTitle: (name: string) => `重新启用账号“${name}”？`,
     enableBody: '启用后该账号恢复正常登录权限。',
-    revokeTitle: (name: string) => `吊销 ${name} 的全部登录会话？`,
+    revokeTitle: (name: string) => `吊销“${name}”的全部登录会话？`,
     revokeBody: '该用户在所有浏览器和设备上的登录状态会立即失效。',
-    resetMfaTitle: (name: string) => `重置 ${name} 的双因素认证？`,
+    resetMfaTitle: (name: string) => `重置“${name}”的双因素认证？`,
     resetMfaBody: '重置后该用户原有验证码和恢复码失效，下次登录需按策略重新绑定。',
     created: '用户已创建',
     updated: '用户信息已更新',
@@ -381,7 +381,7 @@ export const admin = {
     enabledMsg: '账号已启用',
     sessionsRevoked: '已吊销全部会话',
     mfaReset: '已重置双因素认证',
-    emptyTitle: '暂无用户',
+    emptyTitle: '还没有用户',
     noMatch: '未找到匹配的用户',
     navLabel: '用户详情分区',
     sections: {
@@ -402,7 +402,7 @@ export const admin = {
     revokeOneBody: '这台设备上的登录会立即失效，需要重新登录。其他会话不受影响。',
     revokeOneDone: '会话已下线',
     noSessions: '当前没有活跃会话',
-    noTokens: '该用户暂无访问令牌',
+    noTokens: '这个用户还没有访问令牌',
     envHint: '环境与级别在“系统管理 › 环境管理 › 成员”中统一维护。',
   },
   tokens: {
@@ -426,11 +426,11 @@ export const admin = {
       actions: '操作',
     },
     revoke: '吊销',
-    revokeTitle: (name: string) => `吊销访问令牌 ${name}？`,
+    revokeTitle: (name: string) => `吊销访问令牌“${name}”？`,
     revokeBody: '吊销后使用该令牌的自动化脚本或接口调用会立即失败，且不可恢复。',
     revoked: '令牌已吊销',
-    neverUsed: '尚未使用',
-    emptyTitle: '暂无访问令牌',
+    neverUsed: '从未使用',
+    emptyTitle: '还没有访问令牌',
     emptyDesc: '个人访问令牌由用户在“个人账号 › 访问令牌”中自行创建。',
     noMatch: '未找到匹配的访问令牌',
   },
@@ -471,7 +471,7 @@ export const admin = {
       desc: '登记常用的上游服务，各环境新建上游时可以直接选用。',
       baseUrlHelp: '只支持固定的 HTTPS 地址，本机回环可以用 HTTP。',
       add: '添加上游模板',
-      editTitle: (alias: string) => `编辑上游模板 · ${alias}`,
+      editTitle: (alias: string) => `编辑上游模板“${alias}”`,
       cols: {
         alias: '别名',
         name: '名称',
@@ -492,7 +492,7 @@ export const admin = {
       healthLabel: '健康检查路径',
       healthPlaceholder: '如 /healthz',
       descLabel: '说明',
-      emptyTitle: '暂无默认上游服务模板',
+      emptyTitle: '还没有上游服务模板',
     },
     sso: {
       title: '单点登录（OIDC / LDAP）',
@@ -586,6 +586,6 @@ export const admin = {
       end: '已完成',
     } as Record<string, string>,
     logsTitle: '阶段日志',
-    noLogs: '暂无阶段日志',
+    noLogs: '还没有阶段日志',
   },
 }

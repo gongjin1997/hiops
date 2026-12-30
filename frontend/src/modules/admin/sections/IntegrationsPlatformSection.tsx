@@ -1,7 +1,6 @@
 // 集成配置 · 默认上游服务模板与单点登录（OIDC / LDAP）分区（页面设计「集成配置」、R1）。
 import { useEffect, useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { errorText, useAction } from '@/lib/query/action'
@@ -84,6 +83,7 @@ export function IntegrationsUpstreamsSection() {
     },
     {
       key: 'name',
+      phone: 'title',
       title: I.upstreams.cols.name,
       width: 148,
       render: (_, r) => <span className="font-medium">{r.name || r.alias}</span>,
@@ -106,6 +106,7 @@ export function IntegrationsUpstreamsSection() {
     },
     {
       key: 'enabled',
+      phone: 'corner',
       title: I.upstreams.cols.enabled,
       width: 96,
       render: (_, r) => <Status domain="switch" value={r.enabled ? 'active' : 'disabled'} />,
@@ -146,12 +147,10 @@ export function IntegrationsUpstreamsSection() {
           updatedAt: list.dataUpdatedAt || undefined,
           onRefresh: () => void list.refetch(),
           refreshing: list.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setDrawer({ open: true, editing: null })}>
-              <Plus aria-hidden />
-              {I.upstreams.add}
-            </Button>
-          ),
+          create: canWrite && {
+            label: I.upstreams.add,
+            onClick: () => setDrawer({ open: true, editing: null }),
+          },
         }}
         variant="bare"
         rowKey={(r) => r.alias}

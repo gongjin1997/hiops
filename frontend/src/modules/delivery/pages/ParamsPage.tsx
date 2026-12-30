@@ -146,9 +146,15 @@ function ParamHistory({ env }: { env: string }) {
             ? P.scopeCurrentEnv
             : r.scope || msg.common.empty),
     },
-    { key: 'k', title: P.historyCols.key, render: (_, r) => <Mono>{r.paramKey}</Mono> },
+    {
+      key: 'k',
+      phone: 'title',
+      title: P.historyCols.key,
+      render: (_, r) => <Mono>{r.paramKey}</Mono>,
+    },
     {
       key: 'act',
+      phone: 'corner',
       title: P.historyCols.action,
       width: 72,
       render: (_, r) => (
@@ -216,6 +222,17 @@ function ParamHistory({ env }: { env: string }) {
     />
   )
 }
+
+/** 参数两张表的操作列一样宽 */
+const PARAM_OPS = 148
+
+/** 没有值：必填的要处理，用警告色；其他只是没填。 */
+const NoValue = ({ needed }: { needed?: boolean }) =>
+  needed ? (
+    <StatusDot tone="warning">{P.needed}</StatusDot>
+  ) : (
+    <span className="text-muted-foreground">{P.notSet}</span>
+  )
 
 export function ParamsPage() {
   const env = useRequiredEnvId()
@@ -500,8 +517,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     {
       key: 'k',
       title: P.paramCols.key,
-      width: tab === 'service' ? 156 : 200,
-      maxWidth: 280,
+      width: tab === 'service' ? 168 : 240,
       render: (_, r) => <Mono>{r.key}</Mono>,
     },
     ...(tab === 'service'
@@ -511,18 +527,17 @@ function ParamsWorkspace({ env }: { env: string }) {
       key: 'val',
       title: P.paramCols.value,
       render: (_, r) =>
-        r.sensitive ? (
-          <StatusDot tone={r.hasValue ? 'success' : 'neutral'}>
-            {r.hasValue ? P.sensitive : P.notSet}
-          </StatusDot>
+        r.sensitive && r.hasValue ? (
+          <StatusDot tone="success">{P.sensitive}</StatusDot>
         ) : r.value ? (
           <Mono>{r.value}</Mono>
         ) : (
-          <span className="text-muted-foreground">{P.notSet}</span>
+          <NoValue needed={r.missing} />
         ),
     },
     {
       key: 'src',
+      optional: true,
       title: P.paramCols.source,
       width: 132,
       render: (_, r) => (r.source ? <Tag>{r.source}</Tag> : msg.common.empty),
@@ -536,7 +551,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     {
       key: 'ops',
       title: P.paramCols.actions,
-      width: 100,
+      width: PARAM_OPS,
       render: (_, r) => (
         <RowActions
           actions={[
@@ -580,15 +595,27 @@ function ParamsWorkspace({ env }: { env: string }) {
     })
   }, [customParams?.data, kind, search, svcFilter])
 
+  // 两张表上下相邻：参数、值、更新时间和操作的列宽一致，竖着对得齐
   const customCols: Column<DeliveryParamView>[] = [
-    { key: 'k', title: P.paramCols.key, render: (_, r) => <Mono>{r.key}</Mono> },
+    {
+      key: 'k',
+      title: P.paramCols.key,
+      width: kind === 'service' ? 168 : 240,
+      render: (_, r) => <Mono>{r.key}</Mono>,
+    },
     ...(kind === 'service'
-      ? [{ key: 'map', title: P.paramMapping, width: 140, dataIndex: 'mapping' } as const]
+      ? [{ key: 'map', title: P.paramMapping, width: 150, dataIndex: 'mapping' } as const]
       : []),
+    {
+      key: 'val',
+      title: P.paramCols.value,
+      render: (_, r) =>
+        r.sensitive && r.hasValue ? encryptedValue : r.value ? <Mono>{r.value}</Mono> : <NoValue />,
+    },
     {
       key: 'app',
       title: P.paramScopeApp,
-      width: 96,
+      width: 132,
       render: (_, r) => (
         <Tag>
           {r.appid === 'ALL' ? P.scopeAllEnvs : r.appid === env ? P.scopeCurrentEnv : r.appid}
@@ -596,25 +623,8 @@ function ParamsWorkspace({ env }: { env: string }) {
       ),
     },
     {
-      key: 'val',
-      title: P.paramCols.value,
-      width: 168,
-      maxWidth: 360,
-      render: (_, r) =>
-        r.sensitive ? (
-          r.hasValue ? (
-            encryptedValue
-          ) : (
-            <StatusDot tone="neutral">{P.notSet}</StatusDot>
-          )
-        ) : r.value ? (
-          <Mono>{r.value}</Mono>
-        ) : (
-          <span className="text-muted-foreground">{P.notSet}</span>
-        ),
-    },
-    {
       key: 'desc',
+      optional: true,
       title: P.paramDesc,
       width: 120,
       maxWidth: 280,
@@ -632,7 +642,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     {
       key: 'ops',
       title: P.paramCols.actions,
-      width: 148,
+      width: PARAM_OPS,
       render: (_, r) => (
         <RowActions
           max={kind === 'service' ? 2 : 3}
@@ -693,7 +703,15 @@ function ParamsWorkspace({ env }: { env: string }) {
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.expiresAt} />,
     },
-    { key: 'days', title: P.certCols.days, width: 80, align: 'right', dataIndex: 'daysRemaining' },
+    {
+      key: 'days',
+      title: P.certCols.days,
+      width: 96,
+      align: 'right',
+      render: (_, r) => (
+        <span className="tabular-nums">{P.certDays(Number(r.daysRemaining) || 0)}</span>
+      ),
+    },
     {
       key: 'st',
       title: P.certCols.status,
@@ -786,6 +804,10 @@ function ParamsWorkspace({ env }: { env: string }) {
     actions: customActions || undefined,
   }
 
+  const plannedSpec = (service: (typeof services)[number]) => {
+    const spec = bindingBySvc.get(service.name)?.spec
+    return Object.keys(spec ?? {}).length ? spec : service.defaultSpec
+  }
   const showPlanned = !!activeVersionId || versions.isLoading || !!versions.error
   const showDualTables =
     showPlanned && ((customParams?.data?.items.length ?? 0) > 0 || !!customParams?.error)
@@ -833,7 +855,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           { key: 'environment', label: P.tabs.environment, to: `${base}/environment` },
           { key: 'service', label: P.tabs.service, to: `${base}/service` },
           { key: 'spec', label: P.tabs.spec, to: `${base}/spec` },
-          { key: 'certs', label: P.tabs.certs, to: `${base}/certs`, count: certs.data?.length },
+          { key: 'certs', label: P.tabs.certs, to: `${base}/certs` },
           { key: 'history', label: P.tabs.history, to: `${base}/history` },
         ],
       }}
@@ -848,12 +870,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               updatedAt: certs.dataUpdatedAt,
               onRefresh: () => void certs.refetch(),
               refreshing: certs.isFetching,
-              actions: canWrite ? (
-                <Button onClick={() => openCert()}>
-                  <Plus />
-                  {P.addCert}
-                </Button>
-              ) : undefined,
+              create: canWrite ? { label: P.addCert, onClick: () => openCert() } : undefined,
             }}
             variant="bare"
             columns={certCols}
@@ -882,6 +899,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             { key: 'svc', title: P.planCols.service, dataIndex: 'name' },
             {
               key: 'tier',
+              phone: 'corner',
               title: P.planCols.tier,
               width: 76,
               render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>,
@@ -911,6 +929,7 @@ function ParamsWorkspace({ env }: { env: string }) {
             },
             {
               key: 'port',
+              optional: true,
               title: P.planCols.port,
               width: 88,
               align: 'right',
@@ -963,7 +982,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               ellipsis: true,
               render: (_, r) => {
                 const binding = bindingBySvc.get(r.name)
-                const spec = Object.keys(binding?.spec ?? {}).length ? binding?.spec : r.defaultSpec
+                const spec = plannedSpec(r)
                 const summary = resourceSummary(spec)
                 const total = resourceSummary(spec, binding?.replicas || r.defaultReplicas || 1)
                 return summary ? (
@@ -984,11 +1003,19 @@ function ParamsWorkspace({ env }: { env: string }) {
                 const run = runningBySvc.get(r.name)
                 if (!run) return <span className="text-muted-foreground">{P.noRunningSpec}</span>
                 const summary = run.mixed ? R.mixed : resourceSummary(run.runningSpec)
+                const same = !run.mixed && !!summary && summary === resourceSummary(plannedSpec(r))
                 const count = P.instances(run.runningReplicas)
-                const text = summary ? count + msg.common.titleSep + summary : count
+                // 和本次规格一样时不再重复一遍数字，不一样的才显眼
+                const text = same ? R.sameAsPlan : summary
+                const full = text ? count + msg.common.titleSep + text : count
                 return (
-                  <span className={run.mixed ? 'text-warning' : undefined} title={text}>
-                    {text}
+                  <span
+                    className={
+                      run.mixed ? 'text-warning' : same ? 'text-muted-foreground' : undefined
+                    }
+                    title={full}
+                  >
+                    {full}
                   </span>
                 )
               },

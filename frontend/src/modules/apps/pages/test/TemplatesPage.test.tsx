@@ -86,7 +86,7 @@ it('一行写清版本、部署次数和更新时间，窄屏时不显示最后�
   mount('apps/templates')
   expect(await cells('模板7')).toEqual(expect.arrayContaining(['模板7', 'v7', T.sourceLocal, '7']))
   expect(screen.queryByRole('columnheader', { name: V.by })).toBeNull()
-  fireEvent.click(screen.getByRole('button', { name: C.columnSettings }))
+  fireEvent.click(screen.getByRole('button', { name: C.tableSettings }))
   const columns = within(await screen.findByRole('list', { name: C.columnSettings }))
   fireEvent.click(columns.getByRole('checkbox', { name: V.by }))
   expect(await cells('模板7')).toContain('林小明')

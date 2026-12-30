@@ -1,7 +1,6 @@
 // 接口路由（页面设计「接口路由」，列表模式）：统一的协议和域名地址，供接口引用；编辑用抽屉。
 import { useMemo, useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { normalizeEnvClass, useCurrentEnvironment } from '@/lib/env'
 import { useListState, localPage } from '@/lib/list'
@@ -16,7 +15,6 @@ import {
   type GatewayRouterInput,
 } from '../api'
 import {
-  Button,
   type Column,
   DataTable,
   Form,
@@ -72,19 +70,20 @@ function Routers({ env, canWrite }: { env: string; canWrite: boolean }) {
       key: 'name',
       title: RT.routers.cols.name,
       width: 200,
-      render: (_, r) => <span className="font-medium">{r.name}</span>,
+      render: (_, r) => (
+        <span className="flex min-w-0 items-center gap-2">
+          <span className="truncate font-medium" title={r.name}>
+            {r.name}
+          </span>
+          {r.isDefault && <Tag>{RT.routers.defaultTag}</Tag>}
+        </span>
+      ),
     },
     {
       key: 'domain',
       title: RT.routers.cols.domain,
       width: 288,
       render: (_, r) => <Mono>{address(r)}</Mono>,
-    },
-    {
-      key: 'isDefault',
-      title: RT.routers.cols.isDefault,
-      width: 96,
-      render: (_, r) => (r.isDefault ? <Tag>{A.common.yes}</Tag> : msg.common.empty),
     },
     {
       key: 'status',
@@ -141,12 +140,7 @@ function Routers({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: routers.dataUpdatedAt,
           onRefresh: () => void routers.refetch(),
           refreshing: routers.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setDrawer({})}>
-              <Plus aria-hidden />
-              {RT.routers.create}
-            </Button>
-          ),
+          create: canWrite && { label: RT.routers.create, onClick: () => setDrawer({}) },
         }}
         columns={columns}
         rowKey={(r) => r.id}
@@ -155,9 +149,6 @@ function Routers({ env, canWrite }: { env: string; canWrite: boolean }) {
         empty={{
           title: RT.routers.emptyTitle,
           description: RT.routers.emptyDesc,
-          action: canWrite ? (
-            <Button onClick={() => setDrawer({})}>{RT.routers.create}</Button>
-          ) : undefined,
         }}
         noMatch={list.filtered && { title: RT.routers.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav['api.routes']}

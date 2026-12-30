@@ -10,7 +10,6 @@ import { enc } from '@/lib/request/client'
 import { adminApi, adminKeys, useAdminAccounts, useAdminTokens, type AdminTokenView } from '../api'
 import { computeTokenHealth } from '../util'
 import {
-  Button,
   type Column,
   DataTable,
   Hint,
@@ -172,18 +171,8 @@ export function TokensPage() {
       columns={columns}
       {...localPage(list, tokens.isError ? undefined : rows)}
       query={tokens}
-      empty={
-        list.filtered
-          ? {
-              title: TK.noMatch,
-              action: (
-                <Button variant="outline" size="sm" onClick={list.reset}>
-                  {msg.common.reset}
-                </Button>
-              ),
-            }
-          : { title: TK.emptyTitle, description: TK.emptyDesc }
-      }
+      noMatch={list.filtered && { title: TK.noMatch, onClear: list.reset }}
+      empty={{ title: TK.emptyTitle, description: TK.emptyDesc }}
       toolbar={{
         search: { value: list.q, onChange: list.setQ, placeholder: TK.search },
         filters: [

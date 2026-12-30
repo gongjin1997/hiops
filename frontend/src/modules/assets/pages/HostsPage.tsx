@@ -1,13 +1,14 @@
 // 主机资产（页面设计「主机资产」，主从模式）：左栏按业务拓扑或资源分组，右栏表格和蜂窝两种视图。
 import { type Key, useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, Plus } from 'lucide-react'
+import { ChevronDown } from 'lucide-react'
 import { matchesHost, splitHostList } from '@/domain/HostPicker/hosts'
 import { useSheet } from '@/domain/Sheet/useSheet'
 import { msg } from '@/i18n'
 import {
   ActionMenu,
   Button,
+  CreateButton,
   DataTable,
   EmptyState,
   ErrorState,
@@ -169,21 +170,14 @@ function EnvironmentHosts({ env }: { env: string }) {
     refreshing: hosts.isFetching || state.query.isFetching || health.loading,
     tools,
     actions: (
-      <>
-        <ActionMenu items={more}>
-          <Button variant="outline">
-            {H.more}
-            <ChevronDown aria-hidden />
-          </Button>
-        </ActionMenu>
-        {canWrite && (
-          <Button onClick={actions.add}>
-            <Plus aria-hidden />
-            {H.add}
-          </Button>
-        )}
-      </>
+      <ActionMenu items={more}>
+        <Button variant="outline">
+          {H.more}
+          <ChevronDown aria-hidden />
+        </Button>
+      </ActionMenu>
     ),
+    create: canWrite && { label: H.add, onClick: actions.add },
   }
 
   function emptyState() {
@@ -192,13 +186,18 @@ function EnvironmentHosts({ env }: { env: string }) {
       return <ErrorState error={hosts.error} onRetry={() => void hosts.refetch()} />
     if (state.query.isError)
       return <ErrorState error={state.query.error} onRetry={() => void state.query.refetch()} />
-    if (!hosts.isSuccess || hosts.isFetching || state.query.isPending) return <Loading />
+    if (!hosts.isSuccess || hosts.isFetching || state.query.isPending)
+      return (
+        <PaneSection>
+          <Loading />
+        </PaneSection>
+      )
     if (state.missing)
       return (
         <EmptyState
           title={msg.assets.topology.missing}
           action={
-            <Button variant="outline" size="sm" onClick={() => state.select(ALL)}>
+            <Button variant="outline" onClick={() => state.select(ALL)}>
               {H.allHosts}
             </Button>
           }
@@ -206,7 +205,12 @@ function EnvironmentHosts({ env }: { env: string }) {
       )
     if (list.filtered) return <NoMatchState title={H.noMatch} onClear={list.reset} />
     if (state.key !== ALL) return <EmptyState title={msg.assets.topology.business.noHosts} />
-    return <EmptyEnvironment env={env} />
+    return (
+      <EmptyEnvironment
+        env={env}
+        create={canWrite && <CreateButton label={H.add} onClick={actions.add} variant="outline" />}
+      />
+    )
   }
 
   const uncertain = bad && scoped.some((h) => classify(h).state === 'unknown')
@@ -215,6 +219,8 @@ function EnvironmentHosts({ env }: { env: string }) {
       {uncertain && L.noHealth} {health.hint}
     </Hint>
   )
+  // 第一次读取时就是这张表的骨架行
+  const reading = hosts.isLoading && !state.denied && !state.query.isError
   // 筛选以后当前页可能超出范围，停在最后一页
   const page = Math.min(list.page, Math.max(1, Math.ceil(rows.length / list.pageSize)))
 
@@ -224,7 +230,7 @@ function EnvironmentHosts({ env }: { env: string }) {
         side={<AssetSidebar key={state.kind} state={state} nodes={nodes} />}
         phoneSideLabel={H.treeLabel}
       >
-        {!hex && !checking && rows.length > 0 ? (
+        {!hex && !checking && (rows.length > 0 || reading) ? (
           <DataTable<Host>
             id="assets.hosts"
             variant="bare"

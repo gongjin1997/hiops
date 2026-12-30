@@ -150,6 +150,7 @@ export function PeerChecks({
     },
     {
       key: 'result',
+      phone: 'corner',
       title: PR.cols.result,
       width: 144,
       render: (_, r) => {

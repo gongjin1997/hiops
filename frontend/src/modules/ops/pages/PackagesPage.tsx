@@ -125,7 +125,8 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
         {...localPage(list, rows)}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.filtered ? { title: P.noMatch } : { title: P.empty, description: P.emptyDesc }}
+        noMatch={list.filtered && { title: P.noMatch, onClear: list.reset }}
+        empty={{ title: P.empty, description: P.emptyDesc }}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: P.search },
           filtered: list.filtered,
@@ -133,12 +134,11 @@ function Warehouse({ env, canWrite }: { env: string; canWrite: boolean }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite ? (
-            <Button onClick={() => openUpload(true)}>
-              <Upload />
-              {P.upload}
-            </Button>
-          ) : undefined,
+          create: canWrite && {
+            label: P.upload,
+            icon: <Upload aria-hidden />,
+            onClick: () => openUpload(true),
+          },
         }}
         notice={
           list.filtered &&

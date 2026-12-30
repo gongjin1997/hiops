@@ -8,7 +8,7 @@ import {
   useDefinitionPlaces,
 } from '../definitions/DefinitionPage'
 import { msg } from '@/i18n'
-import { Button, type Column, DataTable, KindName, StatusDot, Tag, Time, TIME_WIDTH } from '@/kit'
+import { Button, type Column, DataTable, KindName, Status, Tag, Time, TIME_WIDTH } from '@/kit'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction } from '@/lib/query/action'
 import {
@@ -93,7 +93,7 @@ function Rules(scope: DefinitionScope) {
     { invalidate, success: (r) => (r.enabled ? R.enabledDone : R.disabledDone) },
   )
 
-  const { actions, add, editor } = useDefinitionEditor<RegionRule>(scope, {
+  const { actions, create, editor } = useDefinitionEditor<RegionRule>(scope, {
     labels: R,
     remove: deleteRegionRule,
     invalidate: assetKeys.regionRules(env),
@@ -114,6 +114,7 @@ function Rules(scope: DefinitionScope) {
     },
     {
       key: 'name',
+      phone: 'title',
       title: R.cols.name,
       width: 180,
       ellipsis: true,
@@ -131,13 +132,10 @@ function Rules(scope: DefinitionScope) {
     },
     {
       key: 'en',
+      phone: 'corner',
       title: R.cols.enabled,
       width: 92,
-      render: (_, r) => (
-        <StatusDot tone={r.enabled ? 'success' : 'neutral'}>
-          {r.enabled ? msg.admin.common.enabled : msg.admin.common.disabled}
-        </StatusDot>
-      ),
+      render: (_, r) => <Status domain="switch" value={r.enabled ? 'active' : 'disabled'} />,
     },
     {
       key: 'upd',
@@ -158,14 +156,12 @@ function Rules(scope: DefinitionScope) {
           onRefresh: () => void rules.refetch(),
           refreshing: rules.isFetching,
           actions: canWrite && (
-            <>
-              <Button variant="outline" onClick={() => setReclassifying(true)}>
-                <RefreshCw aria-hidden />
-                {R.reclassify}
-              </Button>
-              {add}
-            </>
+            <Button variant="outline" onClick={() => setReclassifying(true)}>
+              <RefreshCw aria-hidden />
+              {R.reclassify}
+            </Button>
           ),
+          create,
         }}
         rowKey={(r) => r.id}
         columns={columns}

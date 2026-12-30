@@ -33,7 +33,7 @@ import {
   DescriptionList,
   ErrorState,
   ForbiddenState,
-  Loading,
+  PageLoading,
   Mono,
   NotFound,
   Notice,
@@ -66,12 +66,7 @@ type EnvSection = (typeof SECTIONS)[number]
 export function EnvironmentFilesPage() {
   const { id = '' } = useParams()
   const { access, loading, failure } = useFilesAccess(id)
-  if (loading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
+  if (loading) return <PageLoading split />
   if (failure)
     return (
       <Panel padding="none">
@@ -103,12 +98,7 @@ function MemberFiles({ access }: { access: FilesAccess }) {
 export function EnvironmentClusterPage() {
   const { id = '' } = useParams()
   const { loading, failure, access } = useClusterAccess(id)
-  if (loading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
+  if (loading) return <PageLoading split />
   if (failure)
     return (
       <Panel padding="none">
@@ -150,12 +140,7 @@ export function EnvironmentDatabasePage() {
   const perms = nav.data?.permissions ?? []
   const actor = me.data?.user.id
   const env = envs.data?.find((item) => item.id === id)
-  if (nav.isLoading || me.isLoading || envs.isLoading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
+  if (nav.isLoading || me.isLoading || envs.isLoading) return <PageLoading split />
   const failure = [nav, me, envs].find((q) => q.error)
   if (failure)
     return (
@@ -270,14 +255,7 @@ export function EnvironmentDetailPage({
         <ForbiddenState description={KC.denied} />
       </Panel>
     )
-  if (envQuery.isLoading)
-    return (
-      <Panel padding="none">
-        <div className={s.section}>
-          <Loading />
-        </div>
-      </Panel>
-    )
+  if (envQuery.isLoading) return <PageLoading split />
   if (envQuery.error || !env)
     return (
       <Panel padding="none">
@@ -374,6 +352,7 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
   return (
     <div className={s.section}>
       <SectionTitle
+        topic="basic"
         extra={
           canWrite && (
             <>

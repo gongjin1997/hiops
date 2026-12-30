@@ -1,6 +1,5 @@
 // 产品版本（页面设计「产品版本」，列表模式）：不可变产品版本库，支持从交付对象存储引入清单第 2 版。
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
 import type { ImportRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
@@ -26,7 +25,6 @@ import { VersionDeployment } from '../sections/VersionDeployment'
 import R from '../registrationMessages.json'
 import L from '../versionDeployment.json'
 import {
-  Button,
   Checkbox,
   type Column,
   ConfirmProvider,
@@ -143,6 +141,7 @@ function VersionList({
     },
     {
       key: 'deployment',
+      phone: 'corner',
       title: L.title,
       width: 160,
       render: (_, row) => <VersionDeployment row={row} />,
@@ -216,7 +215,8 @@ function VersionList({
         noFoot={!query.isSuccess}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.filtered ? { title: V.noMatch } : { title: V.empty, description: V.emptyDesc }}
+        noMatch={list.filtered && { title: V.noMatch, onClear: list.reset }}
+        empty={{ title: V.empty, description: V.emptyDesc }}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: V.search },
           filtered: list.filtered,
@@ -224,18 +224,16 @@ function VersionList({
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: isAdmin ? (
-            <Button
-              onClick={() => {
-                if (importOpen) return
-                setImportSession((n) => n + 1)
-                setImportOpen(true)
-              }}
-            >
-              <Plus />
-              {V.import}
-            </Button>
-          ) : undefined,
+          create: isAdmin
+            ? {
+                label: V.import,
+                onClick: () => {
+                  if (importOpen) return
+                  setImportSession((n) => n + 1)
+                  setImportOpen(true)
+                },
+              }
+            : undefined,
         }}
       />
       {isAdmin && importSession > 0 && (

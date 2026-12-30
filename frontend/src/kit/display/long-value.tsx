@@ -14,7 +14,7 @@ export function LongValue({ text }: { text: string }) {
   }, [text, open])
   return (
     <div className="flex min-w-0 items-start gap-1">
-      <div className="min-w-0 flex-1">
+      <div className="min-w-0">
         <div
           ref={ref}
           className={cn(

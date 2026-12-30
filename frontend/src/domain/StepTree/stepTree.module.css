@@ -6,7 +6,7 @@
   gap: 0.5rem;
   height: 36px;
   margin: 0 0.5rem;
-  padding: 0 0.5rem 0 36px;
+  padding: 0 0.625rem 0 36px;
   border-radius: calc(var(--radius) - 2px);
   color: hsl(var(--foreground));
   cursor: pointer;
@@ -42,8 +42,9 @@
 .l1 {
   font-weight: 600;
 }
+/* 小步骤的节点和大步骤在同一条线上，文字再缩进一级，看得出从属 */
 .l2 {
-  padding-left: 44px;
+  padding-left: 48px;
 }
 .l2 .node {
   left: 13px;
@@ -55,7 +56,7 @@
 }
 .l3 {
   height: 32px;
-  padding-left: 52px;
+  padding-left: 60px;
   color: hsl(var(--muted-foreground));
 }
 .l3 .node {
@@ -83,7 +84,7 @@
   border-width: 0 0 1.5px 1.5px;
   transform: rotate(-45deg);
 }
-/* 当前位置：中性选中底 + 600；节点是墨点 */
+/* 当前位置：中性选中底 + 600；节点仍画这一步自己的状态，没开始的是墨点 */
 .on {
   background: hsl(var(--selected));
   font-weight: 600;
@@ -93,21 +94,40 @@
   background: hsl(var(--selected));
 }
 .on .node {
-  border-color: hsl(var(--check));
-  background: hsl(var(--check));
   box-shadow: 0 0 0 3px hsl(var(--selected));
 }
+.on:not(.done):not(.run):not(.fail) .node {
+  border-color: hsl(var(--check));
+  background: hsl(var(--check));
+}
+/* 进行中：蓝环包着蓝点，和“完成”的实心、“没开始”的空心成一套；外圈慢慢扩开，减少动态效果时不动 */
 .run .node {
-  border: 2px solid hsl(var(--info));
-  border-right-color: transparent;
+  border: 2px solid hsl(var(--info-dot));
   background: hsl(var(--card));
-  animation: hi-spin 1s linear infinite;
+}
+.l1.run .node::after {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: hsl(var(--info-dot));
 }
 .l2.run .node,
 .l3.run .node {
-  left: 12px;
-  width: 11px;
-  height: 11px;
+  left: 13px;
+  width: 9px;
+  height: 9px;
+  border: 0;
+  background: hsl(var(--info-dot));
+}
+.run .node::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: hsl(var(--info-dot));
+  opacity: 0.45;
+  animation: hi-ring 1.6s ease-out infinite;
 }
 .fail .node {
   border-color: hsl(var(--destructive));
@@ -140,13 +160,15 @@
 .on .meta {
   color: hsl(var(--muted-foreground));
 }
-@keyframes hi-spin {
-  to {
-    transform: rotate(360deg);
+@keyframes hi-ring {
+  70%,
+  100% {
+    transform: scale(1.9);
+    opacity: 0;
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .run .node {
-    animation: none;
+  .run .node::before {
+    display: none;
   }
 }

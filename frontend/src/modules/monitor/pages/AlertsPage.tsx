@@ -148,6 +148,7 @@ function EnvironmentAlerts({ env, canHandle }: { env: string; canHandle: boolean
     },
     {
       key: 'duration',
+      optional: true,
       title: T.duration,
       width: 132,
       showFrom: 860,

@@ -41,7 +41,7 @@ export function RuleEditor({
     fail(keys.some((k) => String(form.getFieldValue(k) ?? '').trim()) ? undefined : text)
   return (
     <FormEditor
-      title={record ? R.editTitle : R.add}
+      title={record ? R.editTitle(record.name) : R.add}
       submitText={record ? msg.common.save : msg.common.create}
       form={form}
       initial={{

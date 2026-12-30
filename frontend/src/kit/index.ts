@@ -123,7 +123,14 @@ export type { RowActionDef } from './table/row-actions'
 export { rowExpansion } from './table/expansion'
 export type { Expansion } from './table/expansion'
 export { Pagination } from './table/pagination'
-export { FilterSelect, RefreshButton, SearchInput, Toolbar, UpdatedAt } from './toolbar/toolbar'
+export {
+  CreateButton,
+  FilterSelect,
+  RefreshButton,
+  SearchInput,
+  Toolbar,
+  UpdatedAt,
+} from './toolbar/toolbar'
 export type { FilterDef, MoreField, ToolbarProps } from './toolbar/toolbar'
 export { rangeToQuery, TimeRangeFilter } from './toolbar/time-range'
 
@@ -133,4 +140,5 @@ export type { SideGroup } from './nav/side-list'
 export { SideTree } from './nav/side-tree'
 export type { TreeItem } from './nav/side-tree'
 export { SectionNav } from './nav/section-nav'
+export { TextLink } from './nav/text-link'
 export { useCloseOverlay, useOpenOverlay, useOverlayBackground } from './nav/overlay'

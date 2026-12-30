@@ -1,6 +1,5 @@
 // 基础数据（页面设计「基础数据」）：企业 › 区域 › 安全域的树形表格，是这三级数据的唯一来源，主机和区域规则直接引用。
 import { useMemo, useState } from 'react'
-import { Plus } from 'lucide-react'
 import type { MasterDataInput, MasterDataItem } from '@/api/schema'
 import { msg } from '@/i18n'
 import { useListState } from '@/lib/list'
@@ -11,7 +10,6 @@ import { masterDataApi } from '../api'
 import { compact } from '@/lib/utils'
 import { useDeleteConfirm, useEnvAccess } from '../util'
 import {
-  Button,
   type Column,
   DataTable,
   Form,
@@ -98,6 +96,7 @@ export function MasterDataPage() {
     },
     {
       key: 'level',
+      phone: 'corner',
       title: M.cols.level,
       width: 104,
       render: (_, r) => <KindTag kind={KINDS[r.level]}>{M.levels[r.level]}</KindTag>,
@@ -126,6 +125,7 @@ export function MasterDataPage() {
     },
     {
       key: 'description',
+      optional: true,
       title: M.cols.description,
       ellipsis: true,
       render: (_, r) => r.description || msg.common.empty,
@@ -181,7 +181,6 @@ export function MasterDataPage() {
         empty={{
           title: M.emptyTitle,
           description: M.emptyDesc,
-          action: canWrite ? <Button onClick={() => setEditing({})}>{M.create}</Button> : undefined,
         }}
         noMatch={list.filtered && { title: M.noMatch, onClear: list.reset }}
         ariaLabel={msg.shell.nav['config.masterdata']}
@@ -201,12 +200,7 @@ export function MasterDataPage() {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setEditing({})}>
-              <Plus aria-hidden />
-              {M.create}
-            </Button>
-          ),
+          create: canWrite && { label: M.create, onClick: () => setEditing({}) },
         }}
       />
       {editing && <Editor env={env} {...editing} onClose={() => setEditing(undefined)} />}

@@ -57,7 +57,21 @@ export function Notice({ type = 'info', title, children, action }: NoticeProps) 
 
 export type FailureItem = { id: string; name: string; reason?: string }
 
-/** 失败数按全部目标算。只在顶部列前三项，完整说明在选中目标的详情里。 */
+/** 原因一样的排在一起：先列名称，原因只写一遍 */
+function byReason(items: readonly FailureItem[]) {
+  const groups = new Map<string, FailureItem[]>()
+  for (const item of items) {
+    const reason = item.reason?.trim() || msg.common.failureNoReason
+    groups.set(reason, [...(groups.get(reason) ?? []), item])
+  }
+  return [...groups]
+}
+
+/** 一条原因后面最多列几个名称；顶部最多列几条原因 */
+const NAMES = 6
+const REASONS = 3
+
+/** 失败数按全部目标算。顶部最多列三种原因，点名称看那个目标；完整说明在它的详情里。 */
 export function FailureNotice({
   message,
   items,
@@ -70,27 +84,39 @@ export function FailureNotice({
   onSelect: (id: string) => void
 }) {
   if (!items.length) return message ? <Notice type="error">{message}</Notice> : null
-  const sample = items.slice(0, 3)
+  const groups = byReason(items)
+  const shown = groups.slice(0, REASONS)
+  const listed = shown.reduce((n, [, list]) => n + Math.min(list.length, NAMES), 0)
   return (
-    <Notice type="error" title={msg.common.failureCount(total, sample.length)}>
-      {message && !sample.some((item) => item.reason === message) && renderErrorText(message)}
-      <div className="mt-1 flex min-w-0 flex-col items-start">
-        {sample.map(({ id, name, reason }) => (
-          <Button
-            key={id}
-            type="button"
-            variant="link"
-            size="sm"
-            className="h-auto max-w-full justify-start px-0 py-1 text-left"
-            aria-label={`${msg.common.view} ${name} · ${reason?.trim() || msg.common.failureNoReason}`}
-            onClick={() => onSelect(id)}
-          >
-            <span className="truncate">
-              {name} · {reason?.trim() || msg.common.failureNoReason}
+    <Notice type="error" title={msg.common.failureCount(total, listed)}>
+      {message && !shown.some(([reason]) => reason === message) && renderErrorText(message)}
+      <ul className="mt-1.5 space-y-1.5">
+        {shown.map(([reason, list]) => (
+          <li key={reason} className="min-w-0 text-13">
+            {/* 只有一项时名称和原因写成一句；多项时原因在上，名称排在下面 */}
+            {list.length > 1 && <span className="break-words">{reason}</span>}
+            <span className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              {list.slice(0, NAMES).map(({ id, name }) => (
+                <Button
+                  key={id}
+                  variant="link"
+                  className="max-w-full whitespace-normal text-left text-13"
+                  aria-label={`${msg.common.view} ${name} · ${reason}`}
+                  onClick={() => onSelect(id)}
+                >
+                  {name}
+                </Button>
+              ))}
+              {list.length === 1 && <span className="min-w-0 break-words">{reason}</span>}
+              {list.length > NAMES && (
+                <span className="text-muted-foreground">
+                  {msg.common.failureMore(list.length - NAMES)}
+                </span>
+              )}
             </span>
-          </Button>
+          </li>
         ))}
-      </div>
+      </ul>
     </Notice>
   )
 }

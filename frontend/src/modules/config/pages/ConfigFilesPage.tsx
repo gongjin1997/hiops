@@ -7,7 +7,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { FileText } from 'lucide-react'
+import { CircleAlert, RotateCw, FileText } from 'lucide-react'
 import { msg } from '@/i18n'
 import { CodeEditor, CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { envHref } from '@/lib/env'
@@ -27,6 +27,7 @@ import { useManifestCluster } from '@/lib/env/manifestCluster'
 import { ContainerManifestsPane } from '../sections/ContainerManifestsPane'
 import { languageOf, useEnvAccess } from '../util'
 import {
+  Loading,
   BlockState,
   Button,
   ConfirmProvider,
@@ -65,24 +66,25 @@ export function ConfigFilesPage({ section = 'files' }: { section?: 'files' | 'ma
   const M = F.manifests
   const files = envHref(env, 'config/files')
   if (section === 'manifests' && !cluster.ready) {
-    if (cluster.loading)
-      return (
-        <Panel padding="none">
-          <BlockState title={M.clusterLoading} />
-        </Panel>
-      )
+    if (cluster.loading) return <PageLoading split />
     if (cluster.state !== 'unknown')
       return <Navigate replace to={files} state={{ fromManifest: env }} />
     return (
       <Panel padding="none">
         <BlockState
+          role="alert"
+          tone="error"
+          icon={<CircleAlert aria-hidden />}
           title={M.clusterError}
           action={
             <>
+              <Button variant="outline" onClick={() => navigate(files)}>
+                {F.sections.files}
+              </Button>
               <Button variant="outline" onClick={cluster.retry}>
+                <RotateCw aria-hidden />
                 {msg.common.retry}
-              </Button>{' '}
-              <Link to={files}>{F.sections.files}</Link>
+              </Button>
             </>
           }
         />
@@ -201,7 +203,12 @@ function ConfigFileList({
 
   let right
   if (files.error) right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />
-  else if (files.isLoading) right = <PageLoading />
+  else if (files.isLoading)
+    right = (
+      <PaneSection>
+        <Loading rows={8} />
+      </PaneSection>
+    )
   else if (!all.length) {
     right = (
       <EmptyState
@@ -225,7 +232,9 @@ function ConfigFileList({
     right = versions.error ? (
       <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
     ) : (
-      <PageLoading />
+      <PaneSection>
+        <Loading rows={8} />
+      </PaneSection>
     )
   } else {
     right = (
@@ -264,7 +273,7 @@ function ConfigFileList({
               const f = all.find((x) => x.id === fid)
               if (f) open(f)
             }}
-            empty={files.isLoading ? undefined : all.length > 0 ? F.noMatch : F.emptyTitle}
+            empty={files.isSuccess ? (all.length > 0 ? F.noMatch : F.emptyTitle) : undefined}
             create={canWrite ? { label: F.create, onClick: () => setCreating(true) } : undefined}
           />
         }

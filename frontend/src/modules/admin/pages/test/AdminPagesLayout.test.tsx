@@ -133,7 +133,7 @@ describe('管理列表页默认列精简与统一状态字典（DEF-FE-B2-08 / W
     expect(screen.queryByRole('columnheader', { name: msg.admin.tokens.cols.createdAt })).toBeNull()
     expect(screen.getByRole('columnheader', { name: msg.admin.tokens.cols.expiresAt })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+    fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
     const colList = await screen.findByRole('list', { name: msg.common.columnSettings })
     fireEvent.click(
       within(colList).getByRole('checkbox', { name: msg.admin.tokens.cols.createdAt }),

@@ -184,7 +184,7 @@ export function NodePicker({ rows, artifact, application, initial, cancel, confi
             <strong>
               {T.target} · {artifact.name} · {artifact.version}
             </strong>
-            <CopyText value={artifact.id} head={8} />
+            <CopyText value={artifact.id} />
           </div>
           {view.switcher}
         </div>

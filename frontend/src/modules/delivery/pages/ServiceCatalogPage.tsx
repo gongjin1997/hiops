@@ -31,6 +31,7 @@ import {
   CopyText,
   DataTable,
   DescriptionList,
+  Duration,
   EmptyState,
   ErrorState,
   Mono,
@@ -140,6 +141,7 @@ export function ServiceCatalogPage() {
     {
       key: 'exp',
       title: C.checkCols.expect,
+      optional: true,
       width: 72,
       render: (_, r) =>
         r.expectedCode ? (
@@ -342,7 +344,7 @@ export function ServiceCatalogPage() {
         <ErrorState error={versions.error} onRetry={() => void versions.refetch()} />
       </Panel>
     )
-  if (versions.isLoading) return <PageLoading />
+  if (versions.isLoading) return <PageLoading split />
   if (!activeVersionId) {
     return (
       <Panel padding="none">
@@ -431,7 +433,10 @@ export function ServiceCatalogPage() {
                     ),
                   },
                   { label: C.facts.replicas, value: String(activeSpec.defaultReplicas) },
-                  { label: C.facts.timeout, value: C.seconds(activeSpec.deployTimeoutSeconds) },
+                  {
+                    label: C.facts.timeout,
+                    value: <Duration seconds={activeSpec.deployTimeoutSeconds} />,
+                  },
                   {
                     label: C.cols.depends,
                     value: (activeSpec.dependsOn ?? []).join(', ') || msg.common.empty,

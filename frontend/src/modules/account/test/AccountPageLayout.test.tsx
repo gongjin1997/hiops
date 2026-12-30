@@ -77,7 +77,7 @@ describe('AccountPage 分栏列宽精简与统一状态字典（DEF-FE-B2-04 / P
     expect(screen.queryByRole('columnheader', { name: msg.account.cols.prefix })).toBeNull()
     expect(screen.queryByRole('columnheader', { name: msg.account.cols.tokenCreated })).toBeNull()
     // 可通过列设置恢复完整前缀与创建时间
-    fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+    fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
     const colList = await screen.findByRole('list', { name: msg.common.columnSettings })
     fireEvent.click(within(colList).getByRole('checkbox', { name: msg.account.cols.prefix }))
     fireEvent.click(within(colList).getByRole('checkbox', { name: msg.account.cols.tokenCreated }))

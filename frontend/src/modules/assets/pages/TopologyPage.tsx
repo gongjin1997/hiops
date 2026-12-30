@@ -61,7 +61,7 @@ function TreeView({ env }: { env: string }) {
     setParams(to, { replace: true })
   }
   const actions = nodes.of(selected?.business)
-  const empty = !tree.nodes.length && query.isSuccess && !hosts.data?.length
+  const empty = !tree.nodes.length && query.isSuccess && hosts.data?.length === 0
 
   return (
     <>
@@ -109,7 +109,11 @@ function TreeView({ env }: { env: string }) {
           )}
         </PaneSection>
         {state.denied || state.missing || (query.isError && key !== ALL) ? null : empty ? (
-          <EmptyState title={T[kind].empty} description={T[kind].emptyDesc} />
+          <EmptyState
+            className="min-h-0 flex-1"
+            title={T[kind].empty}
+            description={T[kind].emptyDesc}
+          />
         ) : (
           <>
             {children.length > 0 && (
@@ -252,6 +256,7 @@ function Children({
     },
     {
       key: 'description',
+      optional: true,
       title: B.description,
       ellipsis: true,
       showFrom: 900,

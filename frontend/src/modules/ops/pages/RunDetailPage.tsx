@@ -35,7 +35,7 @@ import {
   DescriptionList,
   ErrorState,
   LOADED,
-  Loading,
+  PageLoading,
   LogPane,
   Mono,
   NameLink,
@@ -163,19 +163,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
   }, [modal, modalValid])
 
   if (query.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (query.error || !run) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
@@ -337,7 +325,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                 rows={rows}
                 controls={(r) => {
                   const actions = settle(r, r.stepId, false)
-                  return actions.length ? <RowActions actions={actions} /> : msg.common.empty
+                  return <RowActions actions={actions} />
                 }}
               />
             </PaneSection>
@@ -349,6 +337,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
                 {active && (
                   <TargetFacts
                     target={active.target}
+                    told={failures.some((f) => f.id === active.target.id)}
                     step={steps.length > 1 ? active.step : undefined}
                   />
                 )}
@@ -520,7 +509,7 @@ function TargetList({
             >
               {steps.length > 1 ? st.name : `${D.targetsTitle} · ${total}`}
             </SectionTitle>
-            <div className="-mx-5 max-md:-mx-4">
+            <div className="-mx-4">
               <DataTable<KernelRunTarget>
                 variant="bare"
                 noFoot
@@ -544,24 +533,33 @@ function TargetList({
   )
 }
 
-/** 所选目标的状态、退出码、尝试和说明，排成一行，把高度留给下面的输出；目标名在左栏高亮、在输出的工具条里写着，这里不重复。 */
-function TargetFacts({ target, step }: { target: KernelRunTarget; step?: KernelRunStep }) {
-  const { exitCode } = outputOf(target)
+/**
+ * 所选目标的状态、尝试和说明，排成一行，把高度留给下面的输出；目标名在左栏高亮、在输出的工具条里写着，这里不重复。
+ * 退出码写在输出的末尾；told 是原因已经写在上面的失败提示里。
+ */
+function TargetFacts({
+  target,
+  step,
+  told,
+}: {
+  target: KernelRunTarget
+  step?: KernelRunStep
+  told: boolean
+}) {
   const kind = target.targetKind
   return (
     <DescriptionList
       layout="inline"
       items={[
         { label: D.targetCols.status, value: <Status domain="execution" value={target.status} /> },
-        exitCode !== undefined && { label: D.targetCols.exitCode, value: exitCode },
         { label: D.targetCols.attempts, value: `${target.attemptCount}/${target.maxAttempts}` },
         kind !== 'host' && {
           label: D.targetCols.kind,
           value: labelOf(D.targetKinds, kind, 'ops.targetKind'),
         },
         !!step && { label: D.targetCols.step, value: step.name },
-        // 上面的失败提示一行放不下时省略，完整的原因在这里
-        !!target.errorMessage && { label: D.targetCols.message, value: target.errorMessage },
+        !!target.errorMessage &&
+          !told && { label: D.targetCols.message, value: target.errorMessage },
       ]}
     />
   )
@@ -570,13 +568,22 @@ function TargetFacts({ target, step }: { target: KernelRunTarget; step?: KernelR
 /** 所选目标的输出（节点回报的标准输出和错误），到终态后最后一行写退出码。 */
 function TargetOutput({ runId, target }: { runId: string; target?: KernelRunTarget }) {
   const { text, exitCode } = outputOf(target)
-  const running = !!target && statusTone('execution', target.status) === 'processing'
+  // 排队的也还没有结果
+  const running =
+    !!target &&
+    (target.status === 'queued' || statusTone('execution', target.status) === 'processing')
   return (
     <LogViewer
       lines={text ? toLogLines(text) : []}
       running={running}
-      endNote={!running && exitCode !== undefined ? D.exitCode(exitCode) : undefined}
-      empty={running ? D.outputRunning : D.noOutput}
+      endNote={text && !running && exitCode !== undefined ? D.exitCode(exitCode) : undefined}
+      empty={
+        running
+          ? D.outputRunning
+          : exitCode === undefined
+            ? D.noOutput
+            : D.noOutput + msg.common.titleSep + D.exitCode(exitCode)
+      }
       filename={`run-${runId}-${target?.targetKey ?? 'target'}.log`}
       ariaLabel={D.outputTitle}
       title={

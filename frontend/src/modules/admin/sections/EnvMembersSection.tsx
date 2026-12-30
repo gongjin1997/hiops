@@ -3,7 +3,6 @@ import { useMemo, useState, type ReactNode } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useParams } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useMemberAccess, useMemberRequest, type MemberAccess } from './memberAccess'
@@ -27,6 +26,8 @@ import {
   Hint,
   Input,
   Loading,
+  PageLoading,
+  PaneSection,
   Notice,
   Panel,
   Person,
@@ -47,12 +48,7 @@ const C = msg.admin.common
 export function MembersEntry({ platform }: { platform: ReactNode }) {
   const { id = '' } = useParams()
   const { loading, access, env } = useMemberAccess(id)
-  if (loading)
-    return (
-      <Panel padding="none">
-        <Loading />
-      </Panel>
-    )
+  if (loading) return <PageLoading />
   if (!access || !env)
     return (
       <Panel padding="none">
@@ -76,7 +72,12 @@ function MemberPage({ name, children }: { name: string; children: ReactNode }) {
 export function EnvMembersSection({ envId }: { envId: string }) {
   const { id } = useParams()
   const { access, loading } = useMemberAccess(envId)
-  if (loading) return <Loading />
+  if (loading)
+    return (
+      <PaneSection>
+        <Loading />
+      </PaneSection>
+    )
   if (!access || id !== envId) return <ForbiddenState />
   return <MembersScope access={access} />
 }
@@ -135,7 +136,12 @@ function Members({ access }: { access: MemberAccess }) {
   )
   if (members.isError)
     return <ErrorState error={members.error} onRetry={() => void members.refetch()} />
-  if (!members.isSuccess || members.isFetching) return <Loading />
+  if (!members.isSuccess || members.isFetching)
+    return (
+      <PaneSection>
+        <Loading />
+      </PaneSection>
+    )
   const canWrite = access.write && !remove.busy
 
   async function askRemove(member: ManagedMember) {
@@ -229,21 +235,12 @@ function Members({ access }: { access: MemberAccess }) {
           updatedAt: members.dataUpdatedAt || undefined,
           onRefresh: () => void members.refetch(),
           refreshing: members.isFetching,
-          actions: (access.levels || canWrite) && (
-            <>
-              {access.levels && (
-                <Button variant="outline" onClick={() => setGuide(true)}>
-                  {LG.action}
-                </Button>
-              )}
-              {canWrite && (
-                <Button onClick={() => setAdding(true)}>
-                  <Plus aria-hidden />
-                  {M.add}
-                </Button>
-              )}
-            </>
+          actions: access.levels && (
+            <Button variant="outline" onClick={() => setGuide(true)}>
+              {LG.action}
+            </Button>
           ),
+          create: canWrite && { label: M.add, onClick: () => setAdding(true) },
         }}
         variant="bare"
         rowKey={(r) => r.id}
@@ -336,7 +333,7 @@ function AddMemberDrawer({
       open
       dirty={!!selectedUserId || !!lookupInput || level !== 'operate'}
       size={480}
-      title={M.addTitle}
+      title={M.add}
       submitText={msg.common.add}
       submitting={save.busy}
       onClose={onClose}

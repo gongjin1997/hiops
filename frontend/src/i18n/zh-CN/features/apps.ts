@@ -81,15 +81,15 @@ export const apps = {
     execVersion: '运行组版本',
     execVersionHint: '默认当前版本。选历史版本时，编排图和运行参数按那个版本的成员显示。',
     editGroupTitle: (name: string, version?: string) =>
-      `编辑运行组 · ${name}${version ? ' · ' + version : ''}`,
+      `编辑运行组“${name}”${version ? ' · ' + version : ''}`,
     groupSaved: '运行组已保存',
-    groupOverwriteTitle: (name: string, version: string) => `保存运行组“${name}”的 ${version}`,
+    groupOverwriteTitle: (name: string, version: string) => `保存运行组“${name}”的 ${version}？`,
     groupOverwrite:
       '保存会覆盖当前版本的成员和说明，其他版本不变；已创建的堆栈不受影响。要保留原内容，请用“另存为新版本”。',
     groupBranched: '已另存为新版本，并切换为当前版本',
     groupBranchInfo: '新版本保存后切为当前版本，原版本保留，启动执行时仍可以选它。',
     deleteGroup: '删除',
-    deleteGroupTitle: (name: string) => `删除运行组“${name}”`,
+    deleteGroupTitle: (name: string) => `删除运行组“${name}”？`,
     deleteGroupBody:
       '删除后，这个运行组和它的所有版本都不能再启动；已创建的堆栈和执行记录不受影响，运行组记录保留。',
     groupDeleted: '运行组已删除',
@@ -138,7 +138,7 @@ export const apps = {
     },
     steps: {
       library: '添加步骤',
-      libraryEmpty: '当前环境暂无可用步骤类型',
+      libraryEmpty: '本环境没有可用的步骤类型',
       libraryError: '步骤类型读取失败，点此重试',
       unmetDefault: '本环境暂不满足这个步骤的执行条件',
       unmetHint: (reason: string) => `${reason}，可以先编排`,
@@ -207,7 +207,7 @@ export const apps = {
       } as Record<string, string>,
     },
     params: {
-      add: '新增参数',
+      add: '添加参数',
       bulkPaste: '批量粘贴',
       bulkTitle: '批量粘贴模板参数',
       bulkHint: '每行一条，格式为 键=默认值（以 # 开头的行自动忽略）。',
@@ -400,7 +400,6 @@ export const apps = {
     },
     detailPage: {
       tabs: { execution: '执行与日志', ops: '堆栈运维', params: '执行参数' },
-      runTitle: '执行情况',
       stepsTitle: '步骤列表',
       logsTitle: '执行事件与日志',
       facts: {
@@ -429,7 +428,7 @@ export const apps = {
         httpStatus: (code: number) => `HTTP ${code}`,
         exitCode: (code: number) => `退出码 ${code}`,
       },
-      noLogs: '暂无执行事件输出',
+      noLogs: '还没有执行事件',
       noParams: '此次执行未传入自定义参数',
       paramCols: { key: '参数名', value: '参数值' },
     },

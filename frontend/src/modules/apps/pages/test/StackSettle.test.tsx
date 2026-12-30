@@ -303,7 +303,8 @@ it('堆栈详情将步骤执行类型与目标类型映射为中文，且编排�
   fireEvent.click(screen.getAllByRole('button', { name: /受控HTTPS回调通知/ }).at(-1)!)
   expect(await screen.findByText('调用接口')).toBeTruthy()
   expect(screen.getByText('外部')).toBeTruthy()
-  expect(screen.getByText('接口响应与预期不符，请先核对上游结果')).toBeTruthy()
+  // 失败提示和右栏各写一次
+  expect(screen.getAllByText('接口响应与预期不符，请先核对上游结果')).toHaveLength(2)
   expect(screen.queryByText('sendAPI')).toBeNull()
   expect(screen.queryByText('external')).toBeNull()
 
@@ -504,7 +505,7 @@ it('堆栈详情按白名单回读文件摘要路径、可信退出码与受控�
   const detail = await screen.findByRole('group', { name: '目标回读详情 · p608-agent-1' })
   expect(within(detail).getByText('目标路径')).toBeTruthy()
   expect(within(detail).getByText('校验摘要')).toBeTruthy()
-  expect(within(detail).getByText(`${digest.slice(0, 24)}…${digest.slice(-8)}`)).toBeTruthy()
+  expect(within(detail).getByText(`${digest.slice(0, 8)}…${digest.slice(-4)}`)).toBeTruthy()
 
   // 2. script：仅可信布尔回执显示退出码，缺失 success 不编造退出码，不泄露原始脚本正文
   fireEvent.click(screen.getByRole('button', { name: /双节点执行部署脚本/ }))

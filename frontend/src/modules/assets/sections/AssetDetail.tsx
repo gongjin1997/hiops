@@ -4,16 +4,15 @@ import type { UseQueryResult } from '@tanstack/react-query'
 import { AgentState } from '@/domain/HostPicker/AgentState'
 import { msg } from '@/i18n'
 import {
+  PageLoading,
   Button,
   CopyText,
   ErrorState,
-  Loading,
   Mono,
   Notice,
   ObjectGone,
   ObjectSummary,
   Panel,
-  PaneSection,
   RowActions,
   SectionNav,
   SplitPanel,
@@ -81,14 +80,7 @@ export function AssetDetail<K extends string>(props: Props<K>) {
     { label: labels[current] },
   ])
   const retry = () => void query.refetch()
-  if (query.isLoading)
-    return (
-      <Panel padding="none">
-        <PaneSection>
-          <Loading />
-        </PaneSection>
-      </Panel>
-    )
+  if (query.isLoading) return <PageLoading split />
   if (error && !keep && (!isApiError(error) || error.status !== 404))
     return (
       <Panel padding="none">

@@ -94,7 +94,7 @@ it('编辑规则时保留目标业务节点编号', async () => {
     'PUT /region-rules/r1': rule,
   })
   fireEvent.click((await row()).getByRole('button', { name: msg.common.edit }))
-  const form = await open(R.editTitle)
+  const form = await open(R.editTitle('华东内网'))
   save(form)
   await waitFor(() => expect(writes()).toHaveLength(1))
   expect(writes()[0]!.body).toMatchObject({

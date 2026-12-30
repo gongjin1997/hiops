@@ -1,5 +1,6 @@
 import type * as React from 'react'
 import { msg } from '@/i18n'
+import { isBlank } from '../display/blank'
 import type { TablePrefs } from './prefs'
 
 /* 列定义。首列（对象名称）和操作列固定显示、固定位置，其余列可以隐藏、调整顺序。 */
@@ -23,6 +24,13 @@ export interface Column<T> {
   ellipsis?: boolean
   /** 页面自己写的勾选列：手机卡片把它放在标题左边，不当成标题 */
   selection?: boolean
+  /**
+   * 手机卡片里的位置：title 当标题（首列是序号、时间时用），corner 放在标题右边。
+   * 不写时首列是标题，key 叫 status、state、st 的状态列放右边。
+   */
+  phone?: 'title' | 'corner' | 'field'
+  /** 可有可无的列（说明、来源、耗时）：眼前的行一格都没有值时不占一列。操作列都没有可做的事时同样收起 */
+  optional?: boolean
   /** 默认隐藏的次要列 */
   defaultHidden?: boolean
   /** 表格至少这么宽时才默认显示：宽屏多看几列，窄屏不挤。用户在列设置里选过的优先 */
@@ -32,6 +40,21 @@ export interface Column<T> {
 /** 操作列的 key。只认这两个：数据列常叫 action、op（审计动作、发布类型），不能被当成操作列。 */
 const ACTION_KEYS = new Set(['ops', 'actions'])
 export const isActionColumn = (c: { key: string }) => ACTION_KEYS.has(c.key)
+
+/** 状态列的 key：手机卡片上状态不占一行，写在标题右边 */
+const STATUS_KEYS = new Set(['status', 'state', 'st'])
+
+/** 手机卡片的分工：勾选、标题、右上角的状态、操作，其余是一行一项的字段。 */
+export function phoneSlots<T>(columns: Column<T>[]) {
+  const check = columns.find((c) => c.selection)
+  const action = columns.find(isActionColumn)
+  const rest = columns.filter((c) => c !== check && c !== action)
+  const title = rest.find((c) => c.phone === 'title') ?? rest[0]
+  const corner =
+    rest.find((c) => c !== title && c.phone === 'corner') ??
+    rest.find((c) => c !== title && !c.phone && STATUS_KEYS.has(c.key))
+  return { check, action, title, corner, fields: rest.filter((c) => c !== title && c !== corner) }
+}
 
 /** 时间列宽：放得下完整的 YYYY-MM-DD HH:mm:ss */
 export const TIME_WIDTH = 188
@@ -78,6 +101,16 @@ export function cellOf<T>(c: Column<T>, row: T, index: number): React.ReactNode 
   }
   if (c.render) return c.render(v, row, index)
   return v === null || v === undefined || v === '' ? msg.common.empty : (v as React.ReactNode)
+}
+
+/** 去掉一格都没有值的可选列和操作列；还没有数据时照全列画表头。 */
+export function usedColumns<T>(columns: Column<T>[], rows: { row: T }[]) {
+  if (!rows.length) return columns
+  return columns.filter(
+    (c) =>
+      !(c.optional || isActionColumn(c)) ||
+      rows.some(({ row }, index) => !isBlank(cellOf(c, row, index))),
+  )
 }
 
 export interface ResolvedColumns<T> {

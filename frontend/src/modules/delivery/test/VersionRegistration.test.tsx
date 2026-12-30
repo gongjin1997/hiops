@@ -105,7 +105,8 @@ function mount(
 
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const open = () => {
-  click('引入版本')
+  // 空列表时正文里还有一个，工具栏的在前
+  fireEvent.click(screen.getAllByRole('button', { name: '引入版本' })[0])
   fireEvent.change(screen.getByLabelText('清单路径'), { target: { value: ' demo/manifest.json ' } })
 }
 const specify = () => fireEvent.click(screen.getByText(R.choose))

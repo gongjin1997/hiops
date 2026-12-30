@@ -19,6 +19,7 @@ import { isApiError } from '@/lib/request/errors'
 import { containsMask } from '../util'
 import { CreateManifestDrawer } from './CreateManifestDrawer'
 import {
+  Loading,
   BlockState,
   Button,
   type Column,
@@ -29,7 +30,6 @@ import {
   Field,
   FormModal,
   Notice,
-  PageLoading,
   PaneFill,
   PaneSection,
   RowActions,
@@ -38,7 +38,6 @@ import {
   SideList,
   SplitPanel,
   Status,
-  StatusDot,
   SubTabs,
   Tag,
   Time,
@@ -100,7 +99,12 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
 
   let right
   if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />
-  else if (list.isLoading) right = <PageLoading />
+  else if (list.isLoading)
+    right = (
+      <PaneSection>
+        <Loading rows={8} />
+      </PaneSection>
+    )
   else if (!all.length) {
     right = (
       <EmptyState
@@ -155,7 +159,7 @@ export function ContainerManifestsPane({ head, ...access }: ManifestAccess & { h
             }
             selected={active?.serviceName}
             onSelect={open}
-            empty={list.isLoading ? undefined : all.length > 0 ? M.noMatch : M.emptyTitle}
+            empty={list.isSuccess ? (all.length > 0 ? M.noMatch : M.emptyTitle) : undefined}
             create={canCreate ? { label: M.create, onClick: () => setCreating(true) } : undefined}
           />
         }
@@ -414,9 +418,6 @@ function ManifestServiceDetail({
                 <Tag>
                   {M.revLabel(currentRev.revision)} · {M.status[currentRev.status]}
                 </Tag>
-                {pendingCount > 0 && (
-                  <StatusDot tone="warning">{M.pendingBadge(pendingCount)}</StatusDot>
-                )}
               </span>
             </SectionTitle>
             {editing && masked && <Notice type="warning">{M.reenter}</Notice>}

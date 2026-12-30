@@ -87,7 +87,13 @@ export function hostColumns({
       width: 92,
       render: (_, r) => <Status domain="hostLifecycle" value={r.lifecycleStatus} />,
     },
-    { key: 'access', title: C.access, width: 128, render: (_, r) => <AgentState host={r} /> },
+    {
+      key: 'access',
+      phone: 'corner',
+      title: C.access,
+      width: 128,
+      render: (_, r) => <AgentState host={r} />,
+    },
   ]
   if (actions)
     columns.push({

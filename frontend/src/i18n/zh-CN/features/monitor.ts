@@ -1,4 +1,6 @@
 // 监控告警分组的文案（页面设计「监控告警」：告警事件、运行指标、服务检查）。
+import { countParts } from '../counts'
+
 export const monitor = {
   common: {
     edit: '编辑',
@@ -42,8 +44,8 @@ export const monitor = {
     },
     ack: '接手',
     close: '关闭',
-    ackTitle: (name: string) => `接手告警：${name}`,
-    closeTitle: (name: string) => `关闭告警：${name}`,
+    ackTitle: (name: string) => `接手告警“${name}”`,
+    closeTitle: (name: string) => `关闭告警“${name}”`,
     reasonLabel: '处置说明',
     reasonPlaceholder: '填写接手说明或关闭原因',
     ackSubmit: '接手告警',
@@ -77,11 +79,9 @@ export const monitor = {
     errorSub: (period: string, errors: number) => `${period} ${errors} 次`,
     queueWait: (maxSec: number) => `最长等了 ${maxSec} 秒`,
     queueSub: (running: number, pending: number) =>
-      [running && `执行中 ${running}`, pending && `排队 ${pending}`].filter(Boolean).join('，') ||
-      '没有排队的执行',
+      countParts(['执行中', running], ['排队', pending]) || '没有排队的执行',
     attentionSub: (u: number, m: number, f: number) =>
-      [u && `核对 ${u}`, m && `人工 ${m}`, f && `预检 ${f}`].filter(Boolean).join('  ') ||
-      '没有要处理的',
+      countParts(['核对', u], ['人工', m], ['预检', f]) || '没有要处理的',
     unitCount: '项',
     unitNode: '台',
     unitCall: '次',
@@ -199,9 +199,8 @@ export const monitor = {
       'system/tokens': '访问令牌',
       'system/environments': '环境管理',
     } as Record<string, string>,
-    emptyRoutes: '统计窗口内暂无接口调用统计',
-    emptyVersions: '当前环境暂无现网服务版本记录',
-    ms: (v: number) => `${v} ms`,
+    emptyRoutes: '这段时间没有接口调用',
+    emptyVersions: '本环境还没有部署过服务',
   },
   checks: {
     /** 按结果筛选 */
@@ -212,7 +211,7 @@ export const monitor = {
     types: { http: 'HTTP', tcp: 'TCP', process: '进程', script: '脚本' } as Record<string, string>,
     executors: { platform: '平台侧', node: '节点侧' } as Record<string, string>,
     create: '新建检查',
-    edit: (name: string) => `编辑检查 ${name}`,
+    edit: (name: string) => `编辑检查“${name}”`,
     runNow: '试运行',
     runsHistory: '运行记录',
     cols: {
@@ -235,7 +234,7 @@ export const monitor = {
     saved: '服务检查已保存',
     deleted: '服务检查已删除',
     runTriggered: (summary: string) => (summary ? `试运行完成：${summary}` : '试运行完成'),
-    deleteTitle: (name: string) => `删除服务检查 ${name}？`,
+    deleteTitle: (name: string) => `删除服务检查“${name}”？`,
     deleteBody: '删除后不再执行该项周期检查，历史运行记录保留。',
     form: {
       name: '检查名称',
@@ -269,7 +268,7 @@ export const monitor = {
       alertAfterFailures: '连续失败告警阈值',
       passThreshold: '通过率阈值（%）',
     },
-    runsDrawerTitle: (name: string) => `${name} · 运行记录`,
+    runsDrawerTitle: (name: string) => `运行记录 · ${name}`,
     runCols: {
       startedAt: '开始时间',
       trigger: '触发方式',

@@ -24,7 +24,7 @@ import {
   FailureNotice,
   ForbiddenState,
   Hint,
-  Loading,
+  PageLoading,
   LogPane,
   Mono,
   Notice,
@@ -110,19 +110,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
   )
 
   if (query.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (query.error || !rel) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
@@ -164,7 +152,7 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 label: D.facts.artifact,
                 value: <Mono>{`${rel.artifactName}@${rel.artifactVersion}`}</Mono>,
               },
-              { label: L.configId, value: <CopyText value={rel.configVersionId} head={8} /> },
+              { label: L.configId, value: <CopyText value={rel.configVersionId} /> },
               { label: D.facts.op, value: labelOf(R.op, rel.operation, 'release.operation') },
               { label: D.facts.createdAt, value: <Time value={rel.createdAt} /> },
             ]}
@@ -191,11 +179,6 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 {R.cancel}
               </Button>
             )}
-            {canExec && (rel.status === 'failed' || rel.status === 'cancelled') && (
-              <Button loading={act.busy} onClick={() => act.derive(rel.id, 'retry')}>
-                {R.retry}
-              </Button>
-            )}
             {canRollback && !running && nodes.some((n) => n.status === 'succeeded') && (
               <Button
                 variant="destructive-outline"
@@ -203,6 +186,11 @@ function Detail({ access, id }: { access: Access; id: string }) {
                 onClick={() => act.derive(rel.id, 'rollback')}
               >
                 {R.rollback}
+              </Button>
+            )}
+            {canExec && (rel.status === 'failed' || rel.status === 'cancelled') && (
+              <Button loading={act.busy} onClick={() => act.derive(rel.id, 'retry')}>
+                {R.retry}
               </Button>
             )}
           </div>
@@ -220,7 +208,9 @@ function Detail({ access, id }: { access: Access; id: string }) {
               onSelect={setNode}
             />
             <SegmentBar total={nodes.length} parts={parts} />
-            {active && <TaskFacts task={active} />}
+            {active && (
+              <TaskFacts task={active} told={progress.failures.some((t) => t.id === active.id)} />
+            )}
             {earlier.error === 'error' && (
               <Notice
                 type="error"

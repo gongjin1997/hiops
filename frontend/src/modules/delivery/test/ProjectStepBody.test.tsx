@@ -139,7 +139,7 @@ beforeEach(() => {
     'fetch',
     vi.fn(async () =>
       Response.json(
-        { error: { code: 'NOT_FOUND', message: '尚未执行部署前预检' } },
+        { error: { code: 'NOT_FOUND', message: '还没有做部署前检查' } },
         { status: 404 },
       ),
     ),
@@ -357,8 +357,8 @@ describe('交付工程计划项', () => {
       ]),
     )
     fireEvent.click(await screen.findByRole('button', { name: /展开计划明细/ }))
-    expect(await screen.findByText(/CPU 申请 375m · 内存限制 2Gi/)).toBeTruthy()
-    expect(screen.getByText(/CPU 申请 1125m · 内存限制 6Gi/)).toBeTruthy()
+    expect(await screen.findByText(/CPU 申请 375 毫核 · 内存限制 2 GiB/)).toBeTruthy()
+    expect(screen.getByText(/CPU 申请 1125 毫核 · 内存限制 6 GiB/)).toBeTruthy()
     expect(screen.getAllByText('7.11.1').length).toBeGreaterThan(0)
   })
 
@@ -521,7 +521,7 @@ describe('交付工程计划项', () => {
     expect(progress.getAttribute('aria-label')).toBe('已跳过 2、不变 1、已取消 1、未开始 1')
     expect(row(/db-current/).textContent).not.toMatch(/不变|成功|通过|已取消|未开始/)
     expect(row(/db-middle/).textContent).toContain(noRollback + '（1.1.0）')
-    fireEvent.click(screen.getByText('蜂窝'))
+    fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     const cell = screen.getByRole('gridcell', { name: /db-middle.*，已跳过/ })
     fireEvent.mouseEnter(cell)
     expect(screen.getByRole('grid').textContent).toContain(noRollback + '（1.1.0）')
@@ -566,7 +566,7 @@ describe('交付工程计划项', () => {
     fireEvent.click(screen.getByRole('link', { name: /deploy_run/ }))
     await screen.findByRole('img', { name: /已跳过 1/ })
     checkSources()
-    fireEvent.click(screen.getByText('蜂窝'))
+    fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     expect(screen.getByRole('gridcell', { name: /legacy，已跳过/ })).toBeTruthy()
     for (const [host, source] of [
       [/node-a/, '现网版本 1.0.0 · 卸载脚本 clean-blue'],
@@ -617,7 +617,7 @@ describe('交付工程计划项', () => {
     expect(
       screen.getByRole('img', { name: '已跳过 2、已取消 1、失败 1、待核对 1、待人工确认 1' }),
     ).toBeTruthy()
-    fireEvent.click(screen.getByText('蜂窝'))
+    fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     const cancelled = screen.getByRole('button', { name: /已取消\s*1/ })
     fireEvent.click(cancelled)
     expect(cancelled.getAttribute('aria-pressed')).toBe('false')
@@ -652,13 +652,13 @@ describe('交付工程计划项', () => {
     renderProject(data)
     expect(row(/node-manual/).textContent).toContain('需手工下线')
     expect(screen.getByRole('img', { name: '待人工确认 1' })).toBeTruthy()
-    fireEvent.click(screen.getByText('蜂窝'))
+    fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     expect(screen.getByRole('gridcell', { name: /web（node-manual），待人工确认/ })).toBeTruthy()
     expect(screen.getByRole('button', { name: /待人工确认\s*1/ })).toBeTruthy()
-    fireEvent.click(screen.getByText('表格'))
+    fireEvent.click(screen.getByRole('radio', { name: '表格视图' }))
     fireEvent.click(screen.getByRole('button', { name: '确认已下线' }))
     const dialog = within(await screen.findByRole('dialog'))
-    expect(dialog.getByText(/确认 web（node-manual）/)).toBeTruthy()
+    expect(dialog.getByText(/确认“web（node-manual）”/)).toBeTruthy()
     expect(dialog.getByPlaceholderText('可以不填；填了会记进审计日志')).toBeTruthy()
     expect(fetch).not.toHaveBeenCalled()
     fireEvent.change(dialog.getByRole('textbox'), { target: { value: ' 已核实服务停止 ' } })
@@ -685,7 +685,7 @@ describe('交付工程计划项', () => {
     expect(screen.getByRole('img', { name: '成功 1' })).toBeTruthy()
     expect(screen.getByText(missing)).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/确认已下线|需手工下线|待人工确认/)
-    fireEvent.click(screen.getByText('蜂窝'))
+    fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     fireEvent.mouseEnter(screen.getByRole('gridcell', { name: /web（node-manual），成功/ }))
     expect(screen.getByRole('grid').textContent).not.toContain(prompt)
     fireEvent.click(screen.getByRole('link', { name: /prepare/ }))
@@ -831,7 +831,7 @@ describe('交付工程调测豁免', () => {
     if (step === 'verify') {
       const line = row(/node-api/).textContent
       expect(line).toContain('不通过')
-      expect(line).toContain('订单进程未通过')
+      expect(line).toContain('没有通过：订单进程')
       expect(line).not.toMatch(/上次仅豁免执行|not-for-display/)
     }
     fireEvent.click(button()!)
@@ -878,7 +878,7 @@ describe('交付工程调测豁免', () => {
     renderProject({ ...state, planItems: [{ ...failed, ...kind }] }, 'verify')
     const line = row(/node-api/).textContent
     expect(line).toContain('不通过')
-    expect(line).toContain('订单进程未通过')
+    expect(line).toContain('没有通过：订单进程')
     expect(line).not.toMatch(/上次仅豁免执行|not-for-display/)
     fireEvent.click(button()!)
     expect(within(await screen.findByRole('dialog')).getByText(/只豁免本次调测/)).toBeTruthy()
@@ -1021,7 +1021,7 @@ describe('交付工程调测豁免', () => {
     expect(screen.getAllByRole('button', { name: '跳过' })).toHaveLength(1)
     fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '跳过' }))
     const dialog = within(await screen.findByRole('dialog'))
-    expect(dialog.getByText(/跳过 api（node-api）的调测/)).toBeTruthy()
+    expect(dialog.getByText(/跳过“api（node-api）”的调测/)).toBeTruthy()
     expect(dialog.getByText(/不再向这个目标派发检查/)).toBeTruthy()
     expect(dialog.queryByText(/下游服务/)).toBeNull()
     fireEvent.change(dialog.getByRole('textbox'), { target: { value: ' 临时维护 ' } })
@@ -1083,7 +1083,7 @@ describe('交付工程调测豁免', () => {
     renderProject(data)
     fireEvent.click(within(row(/node-api/)).getByRole('button', { name: '跳过' }))
     const dialog = within(await screen.findByRole('dialog'))
-    expect(dialog.getByText(/跳过 api（node-api）/)).toBeTruthy()
+    expect(dialog.getByText(/跳过“api（node-api）”/)).toBeTruthy()
     expect(dialog.getByText(/下游服务.*worker/)).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: '跳过' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

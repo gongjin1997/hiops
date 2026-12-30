@@ -7,7 +7,7 @@ import { Link, useParams, useSearchParams } from '@/lib/router'
 import { Play, Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
 import { TimeSeries } from '@/domain/Chart/TimeSeries'
-import { formatNumber } from '@/lib/format'
+import { formatMs, formatNumber } from '@/lib/format'
 import { calendarDay, dateLabel, wallTime, zoneId } from '@/lib/format/calendar'
 import { CodeViewer } from '@/domain/Code/Code'
 import { useMe, useNavigation, usePermissions, useSiteTimezone } from '@/lib/auth'
@@ -34,6 +34,7 @@ import { labelOf } from '@/lib/status'
 import { useGatewaySave } from '../useGatewaySave'
 import s from '../api.module.css'
 import {
+  PageLoading,
   Button,
   type Column,
   CopyText,
@@ -76,7 +77,7 @@ export function ApiDetailPage() {
   const me = useMe(),
     nav = useNavigation(env)
   const access = session(env, me.data, nav.data)
-  if (me.isFetching || nav.isFetching) return null
+  if (me.isFetching || nav.isFetching) return <PageLoading split />
   if (me.error || nav.error || !access) return <ForbiddenState />
   return (
     <RuleDetail
@@ -114,8 +115,8 @@ function RuleDetail({
   const upstreams = useGatewayUpstreams(env)
   usePageCrumbs([rule && { label: rule.name }])
 
-  if (detail.isLoading) return null
-  if (detail.error) return <PageState kind="error" description={errorText(detail.error)} />
+  if (detail.isLoading) return <PageLoading split />
+  if (detail.error) return <ErrorState error={detail.error} onRetry={() => void detail.refetch()} />
   if (mismatch) return <PageState kind="error" description={M.scopeMismatch} />
   if (invalid) return <PageState kind="error" description={T.malformed} />
   if (!rule)
@@ -765,7 +766,7 @@ function TestTab({
             columns={3}
             items={[
               { label: D.test.status, value: <Mono>{result.status}</Mono> },
-              { label: D.test.elapsed, value: D.test.ms(result.elapsed) },
+              { label: D.test.elapsed, value: formatMs(result.elapsed) },
               {
                 label: D.test.callId,
                 value: !result.callId ? (

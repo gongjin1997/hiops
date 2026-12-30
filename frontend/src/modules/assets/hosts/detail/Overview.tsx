@@ -21,6 +21,12 @@ import { formatMemoryBytes } from '../../util'
 import { AgentPanel } from './AgentPanel'
 
 const O = msg.assets.hostDetail.overview
+
+/** 统计格里数字和单位分开写。 */
+function size(bytes?: number) {
+  const [value, unit] = formatMemoryBytes(bytes).split(' ')
+  return { value: value || msg.common.empty, unit }
+}
 const P = msg.assets.places
 
 export function Overview({
@@ -55,13 +61,10 @@ export function Overview({
       {host.cpu ? (
         <StatRow>
           <StatTile label={O.cpu} value={host.cpu} unit={O.coreUnit} sub={host.arch} />
-          <StatTile
-            label={O.memory}
-            value={formatMemoryBytes(host.memoryBytes) || msg.common.empty}
-          />
+          <StatTile label={O.memory} {...size(host.memoryBytes)} />
           <StatTile
             label={O.disk}
-            value={formatMemoryBytes(total || host.diskBytes) || msg.common.empty}
+            {...size(total || host.diskBytes)}
             sub={total > 0 && O.diskFree(formatMemoryBytes(free))}
           />
         </StatRow>

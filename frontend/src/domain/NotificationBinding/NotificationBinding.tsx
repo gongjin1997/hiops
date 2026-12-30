@@ -170,11 +170,9 @@ export function useNotificationBinding<T extends Row>(
     feedback:
       enabled &&
       !row &&
-      (options.isLoading ? (
-        <span role="status">{N.loading}</span>
-      ) : (
-        options.isError && status(options.error) !== 404 && problem(options.error, refresh)
-      )),
+      options.isError &&
+      status(options.error) !== 404 &&
+      problem(options.error, refresh),
     // A pending overwrite confirmation belongs to this object and edit permission only.
     dialog: enabled && row && (
       <ConfirmProvider key={JSON.stringify([env, row.id, editable])}>

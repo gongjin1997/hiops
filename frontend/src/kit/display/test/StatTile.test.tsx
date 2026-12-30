@@ -33,3 +33,14 @@ it('卡片里的统计行（bare）：只读的统计项不能点，能点的整
   expect(cells[1].textContent).toContain('失败执行')
   expect(screen.getByText('19')).toBeTruthy()
 })
+
+it('数字还没有时，补充行空着占位，不上下写两个“—”；读取失败时写原因', () => {
+  render(
+    <MemoryRouter>
+      <StatTile label="失败执行" value={msg.common.empty} sub={msg.common.empty} />
+      <StatTile label="异常主机" value={msg.common.empty} sub={msg.common.errors.readFailed} />
+    </MemoryRouter>,
+  )
+  expect(screen.getAllByText(msg.common.empty)).toHaveLength(2)
+  expect(screen.getByText(msg.common.errors.readFailed)).toBeTruthy()
+})

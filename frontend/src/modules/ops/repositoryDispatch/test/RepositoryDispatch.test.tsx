@@ -208,7 +208,7 @@ it('手动选取、换页清选、按名称搜索和取消保稿，仅传原游�
   fireEvent.click(await screen.findByText(first.name))
   await click(msg.common.nextPage)
   await screen.findByText(file.name)
-  expect(dialog().getByText('demo-config 1.2.0')).toBeTruthy()
+  expect(dialog().getByText(/^demo-config 1\.2\.0/)).toBeTruthy()
   expect(dialog().getByRole<HTMLButtonElement>('button', { name: L.apply }).disabled).toBe(true)
   set(L.search, ' End %_demo ')
   await waitFor(() => expect(reads()).toHaveLength(3))

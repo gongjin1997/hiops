@@ -36,7 +36,10 @@ const mount = async (at: string, perms = READ, routes = {}) => {
     perms,
     routes: { '/nodes': list(nodes), '/nodes/*/managed-files': { managedFiles: [] }, ...routes },
   })
-  await waitFor(() => expect(document.querySelector(pane)).toBeTruthy())
+  // 整页加载也是左右两栏，左栏有字才是读到了节点
+  await waitFor(() =>
+    expect(document.querySelector('[data-split-pane=side]')?.textContent).toBeTruthy(),
+  )
   return app
 }
 const main = () => within(document.querySelector<HTMLElement>(pane)!)

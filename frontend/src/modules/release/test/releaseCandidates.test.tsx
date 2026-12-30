@@ -128,7 +128,7 @@ async function choose(name: string, option: string) {
 
 it('发布名称按字节校验，超限先提示并保持草稿，修正后才确认生产环境', async () => {
   mount()
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   const name = fieldEl('name')!
   fireEvent.change(name, { target: { value: '汉'.repeat(54) } })
   await choose('application', '订单应用')
@@ -152,7 +152,7 @@ it('没有配置修订时仍可选择制品和节点，沿用已发布配置', a
     return original(path, init)
   })
   mount()
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   await choose('application', '订单应用')
   await choose('artifactId', '订单制品 · 1.0')
   await choose('nodeIds', '样例节点 (192.0.2.9)')
@@ -161,7 +161,7 @@ it('没有配置修订时仍可选择制品和节点，沿用已发布配置', a
 
 it('生产确认后重新核验应用，提交原标识、配置修订与幂等键', async () => {
   mount()
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   fireEvent.change(fieldEl('name')!, { target: { value: '样例发布' } })
   await choose('application', '订单应用')
   await choose('artifactId', '订单制品 · 1.0')
@@ -199,7 +199,7 @@ it('生产确认后重新核验应用，提交原标识、配置修订与幂等�
 it('维护节点可选，非生产环境也先提示并等待确认，确认后仍可发起', async () => {
   maintenance = true
   mount(undefined, 'staging')
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   await choose('application', '订单应用')
   await choose('artifactId', '订单制品 · 1.0')
   await choose('nodeIds', '维护中 · 样例节点 (192.0.2.9)')
@@ -291,7 +291,7 @@ it('R-10：名称和配置版本留空可直接提交并由服务端自动命名
       { status: 201 },
     )
   mount(undefined, 'staging')
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   await choose('application', '订单应用')
   await choose('artifactId', '订单制品 · 1.0')
   await choose('nodeIds', '样例节点 (192.0.2.9)')
@@ -325,7 +325,7 @@ it('R-10：首次发布未选配置返回 422 时将错误绑定并聚焦到可�
       { status: 422 },
     )
   mount(undefined, 'staging')
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   await choose('application', '订单应用')
   await choose('artifactId', '订单制品 · 1.0')
   await choose('nodeIds', '样例节点 (192.0.2.9)')
@@ -377,7 +377,7 @@ it('搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡�
 
 it('新建发布修改后取消保留草稿，明确离开后重开清空且没有发起发布', async () => {
   mount()
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   fireEvent.change(fieldEl('name')!, { target: { value: '保留发布草稿' } })
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   fireEvent.click(await screen.findByRole('button', { name: '继续编辑' }))
@@ -386,7 +386,7 @@ it('新建发布修改后取消保留草稿，明确离开后重开清空且没�
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   fireEvent.click(await screen.findByRole('button', { name: '离开' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  fireEvent.click(screen.getByText('新建发布'))
+  fireEvent.click(screen.getAllByText('新建发布')[0])
   expect(screen.queryByDisplayValue('保留发布草稿')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '取消' }))
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())

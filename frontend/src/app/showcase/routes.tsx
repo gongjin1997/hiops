@@ -183,7 +183,7 @@ function Overlays() {
         open={open === 'table'}
         title={O.tableDrawer}
         size={960}
-        bodyClassName="flex flex-col overflow-hidden p-0"
+        flush
         onClose={() => setOpen(undefined)}
       >
         <DataTable<Row>

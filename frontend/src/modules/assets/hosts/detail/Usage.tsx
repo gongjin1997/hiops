@@ -14,6 +14,7 @@ const columns: Column<HostUse>[] = [
   },
   {
     key: 'user',
+    phone: 'title',
     title: U.user,
     width: 108,
     maxWidth: 160,
@@ -35,6 +36,7 @@ const columns: Column<HostUse>[] = [
   },
   {
     key: 'note',
+    optional: true,
     title: U.note,
     showFrom: 960,
     ellipsis: true,
@@ -48,7 +50,6 @@ export function Usage({ env, host }: { env: string; host: Host }) {
     <DataTable<HostUse>
       variant="bare"
       flexMinWidth={132}
-      noFoot
       rowKey={(r) => r.id}
       columns={columns}
       data={uses.data}

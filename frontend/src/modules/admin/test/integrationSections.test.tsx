@@ -220,20 +220,20 @@ describe('通知分区与权限', () => {
 describe('环境集群按环境隔离', () => {
   it('同一路由切换环境时立即丢弃前一个环境结果，拒绝后无残留', async () => {
     const { router, get } = mount(cluster('a'), { write: false })
-    await screen.findByText('连接测试通过')
+    await screen.findByText('已配置并测试通过')
     expect(document.querySelector('form')).toBeNull()
     expect(document.body.textContent).not.toContain('hidden')
     await act(async () => {
       await router.navigate(cluster('b'))
     })
     await screen.findByText(/尚未登记容器集群/)
-    expect(screen.queryByText('连接测试通过')).toBeNull()
+    expect(screen.queryByText('已配置并测试通过')).toBeNull()
     expect(screen.queryByText('已设置')).toBeNull()
     await act(async () => {
       await router.navigate(cluster('denied'))
     })
     await screen.findByText(/无法访问本环境的集群/)
-    expect(screen.queryByText('连接测试通过')).toBeNull()
+    expect(screen.queryByText('已配置并测试通过')).toBeNull()
     expect(get.mock.calls.filter(([url]) => url.endsWith('k8s_cluster'))).toHaveLength(3)
   })
   it('集群凭据留空，不缺省覆盖未挂载的参数，地址变化时必须重填', async () => {
@@ -246,7 +246,7 @@ describe('环境集群按环境隔离', () => {
       config: { apiServer: 'hidden', namespace: 'sample', caCertPem: 'hidden' },
     })
     mount(cluster('a'))
-    await screen.findByText('连接测试通过')
+    await screen.findByText('已配置并测试通过')
     fireEvent.click(await screen.findByText('保存'))
     await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
     expect(put.mock.calls[0]?.[1]).toMatchObject({

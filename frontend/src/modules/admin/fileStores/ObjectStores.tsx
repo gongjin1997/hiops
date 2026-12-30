@@ -1,6 +1,5 @@
 // 集成配置 · 对象存储（页面设计「集成配置」）：为环境登记文件收集用的对象存储。选用在环境详情里。
 import { useState } from 'react'
-import { Plus } from 'lucide-react'
 import type { FileStoreEntry } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
@@ -9,17 +8,7 @@ import { useAction } from '@/lib/query/action'
 import { removeStore, storeKeys, testStore, useStores } from './api'
 import L from './messages.json'
 import { StoreEditor } from './StoreEditor'
-import {
-  Button,
-  type Column,
-  DataTable,
-  Hint,
-  Mono,
-  NameLink,
-  RowActions,
-  toast,
-  useConfirm,
-} from '@/kit'
+import { type Column, DataTable, Hint, Mono, NameLink, RowActions, toast, useConfirm } from '@/kit'
 
 const C = msg.admin.common
 
@@ -118,12 +107,7 @@ export function ObjectStores() {
           updatedAt: stores.dataUpdatedAt || undefined,
           onRefresh: () => void stores.refetch(),
           refreshing: stores.isFetching,
-          actions: write && (
-            <Button onClick={() => setEditing({})}>
-              <Plus aria-hidden />
-              {L.add}
-            </Button>
-          ),
+          create: write && { label: L.add, onClick: () => setEditing({}) },
         }}
         rowKey={(r) => r.id}
         columns={columns}

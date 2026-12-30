@@ -140,7 +140,7 @@ export function ConfirmProvider({ children }: { children: React.ReactNode }) {
         }
       >
         {p && (
-          <div className="flex flex-col gap-4 text-sm text-muted-foreground">
+          <div className="flex flex-col gap-4 text-sm">
             {p.content && <div className="break-words">{p.content}</div>}
             {p.typeToConfirm && (
               <div className="text-foreground">

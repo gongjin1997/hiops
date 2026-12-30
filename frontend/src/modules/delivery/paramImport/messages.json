@@ -29,7 +29,7 @@
   "plain": "普通",
   "mask": "••••",
   "savedEncrypted": "已加密",
-  "emptyList": "暂无自定义参数",
+  "emptyList": "还没有自定义参数",
   "emptyValue": "空值",
   "blocked": "有 {n} 处问题，请修正文件后重新选择。",
   "submit": "确认导入",

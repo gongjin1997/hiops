@@ -128,7 +128,8 @@ it('失败的作业：重试在卡片头，默认选中失败目标，右栏写�
   mount(run('failed'))
   expect(await screen.findByRole('button', { name: '重试失败项' })).toBeTruthy()
   expect(screen.getByRole('button', { name: 'node-1' }).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByText('目标路径里的链接指向不存在的位置')).toBeTruthy()
+  // 原因只在失败提示里写一次
+  expect(screen.getAllByText('目标路径里的链接指向不存在的位置')).toHaveLength(1)
   expect(screen.queryByText('重新核对结果')).toBeNull()
 })
 
@@ -163,7 +164,7 @@ it('失败提示按全部目标统计，只列三项；选择失败项不会发�
   expect(notice.textContent).not.toContain('worker-4')
   fireEvent.click(screen.getByRole('button', { name: /查看 worker-2 · 数据目录无效 2/ }))
   expect(screen.getByRole('button', { name: 'worker-2' }).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByText('数据目录无效 2')).toBeTruthy()
+  expect(within(notice).getByText('数据目录无效 2')).toBeTruthy()
   expect(posts).toHaveLength(0)
 })
 
@@ -311,7 +312,7 @@ it('点左栏的目标，右栏换成它的事实和输出；输出按终端颜�
   const text = await screen.findByText('第二台')
   expect(text.style.color).not.toBe('')
   expect(screen.queryByText('第一台')).toBeNull()
-  expect(screen.getByText('3')).toBeTruthy()
+  expect(screen.getByText('退出码 3')).toBeTruthy()
 })
 
 it('生产重试先确认环境名称，空白或其他环境不能发送，仅提交一次', async () => {

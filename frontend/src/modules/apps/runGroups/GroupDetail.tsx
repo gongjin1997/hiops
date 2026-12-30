@@ -45,6 +45,7 @@ export function GroupDetail({ env, group }: { env: string; group: RunGroup }) {
     },
     {
       key: 'description',
+      optional: true,
       title: C.description,
       width: 116,
       ellipsis: true,

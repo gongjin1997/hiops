@@ -29,7 +29,7 @@ const versionB = 'release-b'
 const permissions = ['delivery.project:read', 'delivery.project:execute', 'delivery.project:write']
 const error = (status: number, message: string, code = '', details = {}) =>
   Response.json({ error: { message, code, details } }, { status })
-const noCheck = () => error(404, '尚未执行部署前预检', 'NOT_FOUND')
+const noCheck = () => error(404, '还没有做部署前检查', 'NOT_FOUND')
 
 function planItem(seq: number, versionId: string, options: Partial<PlanItem> = {}): PlanItem {
   return {
@@ -248,7 +248,7 @@ describe('工作台按版本检查', () => {
       return Response.json(project({ allowedActions: ['start', 'replan'] }))
     })
     mount(data)
-    expect(await panel(/1\.0/).findByText(/通过 1、/)).toBeTruthy()
+    expect(await panel(/1\.0/).findByRole('img', { name: /通过 1/ })).toBeTruthy()
     expect(await panel(/1\.1/).findByText('还没有执行部署前检查')).toBeTruthy()
     expect(calls('GET')).toEqual([latest(versionA), latest(versionB)])
     expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
@@ -264,12 +264,12 @@ describe('工作台按版本检查', () => {
     fireEvent.click(check)
     fireEvent.click(check)
     await screen.findByRole('button', { name: '开始执行' })
-    await panel(/1\.1/).findByText(/通过 1、/)
+    await panel(/1\.1/).findByRole('img', { name: /通过 1/ })
     expect(calls('POST')).toEqual([checks])
     expect(calls('GET').slice(2).sort()).toEqual([detail, latest(versionB)].sort())
     expect(screen.queryByText(/尚未执行当前版本/)).toBeNull()
     fireEvent.click(panel(/1\.0/).getByRole('button', { name: '重新检查' }))
-    await panel(/1\.0/).findByText(/通过 2、/)
+    await panel(/1\.0/).findByRole('img', { name: /通过 2/ })
     expect(
       vi
         .mocked(fetch)
@@ -477,7 +477,6 @@ describe('预检的独立状态和豁免', () => {
       .mockResolvedValueOnce(Response.json(run(versionA)))
       .mockResolvedValueOnce(Response.json(run(versionB, [warning])))
     mount(data)
-    expect(screen.getByText(/节点离线问题可按提示逐项豁免/)).toBeTruthy()
     const b = panel(/1\.1/)
     expect(await b.findByText(/erp-02正在维护/)).toBeTruthy()
     expect(b.getByText('主机维护')).toBeTruthy()
@@ -507,7 +506,7 @@ describe('预检的独立状态和豁免', () => {
     mount(data)
     const b = panel(/1\.1/)
     expect(await b.findAllByRole('button', { name: '豁免' })).toHaveLength(4)
-    expect(b.getAllByText('不可豁免')).toHaveLength(1)
+    expect(b.getAllByText('不能豁免，修好后重新检查')).toHaveLength(1)
     fireEvent.click(b.getAllByRole('button', { name: '豁免' })[0])
     const dialog = within(await screen.findByRole('dialog'))
     expect(dialog.getByText(/目标版本 1\.1/)).toBeTruthy()
@@ -524,7 +523,7 @@ describe('预检的独立状态和豁免', () => {
       }),
     )
     expect(calls('GET')).toEqual([latest(versionA), latest(versionB), latest(versionB), detail])
-    expect(b.getByText(/已豁免 1/)).toBeTruthy()
+    expect(b.getByRole('img', { name: /已豁免 1/ })).toBeTruthy()
   })
 
   it('另一人重查后收起过期豁免弹窗，不借用新记录提交', async () => {
@@ -569,14 +568,14 @@ describe('预检的独立状态和豁免', () => {
     expect(await screen.findByRole('button', { name: '执行检查' })).toBeTruthy()
     expect(screen.queryByText(/异常port_check/)).toBeNull()
     fireEvent.click(screen.getByText('切环境'))
-    await screen.findByText(/通过 8、/)
+    await screen.findByRole('img', { name: /通过 8/ })
     await act(async () => {
       resolve(Response.json(first))
       await previous
     })
     const p2 = latest(versionB).replace('projectId=p1', 'projectId=p2')
     expect(calls('GET')).toEqual([latest(versionB), p2, p2.replace('/lab/', '/second/')])
-    expect(screen.getByText(/通过 8、/)).toBeTruthy()
+    expect(screen.getByRole('img', { name: /通过 8/ })).toBeTruthy()
     expect(screen.queryByRole('button', { name: '豁免' })).toBeNull()
     expect(calls('POST')).toEqual([checks])
   })
@@ -812,9 +811,9 @@ describe('工程命令拒绝与服务端状态', () => {
     expect(screen.getByRole('link', { name: /执行.*进行中/ })).toBeTruthy()
     expect(screen.getByRole('link', { name: /deploy_run.*进行中/ })).toBeTruthy()
     expect(document.body.textContent).not.toMatch(/失败|重试|待核对/)
-    fireEvent.click(screen.getByText('蜂窝'))
+    fireEvent.click(screen.getByRole('radio', { name: '蜂窝视图' }))
     expect(document.body.textContent).not.toMatch(/失败|重试|待核对/)
-    fireEvent.click(screen.getByText('表格'))
+    fireEvent.click(screen.getByRole('radio', { name: '表格视图' }))
     fireEvent.click(button('确认已下线'))
     const dialog = within(await screen.findByRole('dialog'))
     fireEvent.change(dialog.getByRole('textbox'), { target: { value: '已核对该主机' } })

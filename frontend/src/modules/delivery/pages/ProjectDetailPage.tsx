@@ -34,14 +34,12 @@ import {
   Button,
   ConfirmProvider,
   ErrorState,
-  Loading,
   Mono,
   Notice,
   ObjectSummary,
   PageLoading,
   Panel,
   PanelReason,
-  PaneSection,
   Person,
   SplitPanel,
   StatusBadge,
@@ -76,7 +74,7 @@ function RemovalEntry({ env, id, item }: { env: string; id: string; item: string
     queryFn: () => authApi.navigation(env),
     refetchOnMount: 'always',
   })
-  if (nav.isFetching) return <PageLoading />
+  if (nav.isFetching) return <PageLoading split />
   if (nav.error) return <ErrorState error={nav.error} onRetry={() => void nav.refetch()} />
   if (nav.data?.environmentId !== env || !nav.data.permissions.includes('delivery.project:read')) {
     return <Notice type="warning">{D.run.itemGone}</Notice>
@@ -215,19 +213,7 @@ function ProjectWorkspace({
   }, [changed, requestedExecution, permitted])
 
   if (query.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (query.error || !project || !checks) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />

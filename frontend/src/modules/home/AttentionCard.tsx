@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Link, useNavigate, useSearchParams } from '@/lib/router'
+import { useNavigate, useSearchParams } from '@/lib/router'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, ClipboardCheck, ShieldAlert } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -24,6 +24,7 @@ import {
   Panel,
   RefreshButton,
   StatTile,
+  TextLink,
   Time,
   Trend,
 } from '@/kit'
@@ -119,14 +120,17 @@ export function AttentionTile({ model: m }: { model: Model }) {
         m.available ? (
           <Trend bad={m.total > 0}>
             {m.checkpoints || m.expired
-              ? L.summary
-                  .replace('{c}', String(m.checkpoints))
-                  .replace('{e}', String(m.expired))
-                  .replace('{o}', String(m.total - m.checkpoints - m.expired))
+              ? msg.home.stats.checkpointSub(
+                  m.checkpoints,
+                  m.expired,
+                  m.total - m.checkpoints - m.expired,
+                )
               : m.manifests || m.removals
                 ? msg.home.stats.attentionSub(m.manifests, m.removals, m.other)
                 : msg.home.stats.focusSub(m.executions, m.prechecks, m.incidents)}
           </Trend>
+        ) : m.error ? (
+          msg.common.errors.readFailed
         ) : (
           msg.common.empty
         )
@@ -224,7 +228,7 @@ export function AttentionCard({ model: m }: { model: Model }) {
   }
 
   const list = (all: boolean) => (
-    <>
+    <div className="flex flex-col gap-4">
       {m.error ? (
         <Notice
           type="error"
@@ -239,10 +243,10 @@ export function AttentionCard({ model: m }: { model: Model }) {
       ) : (
         notice && <Notice type="warning">{notice}</Notice>
       )}
-      {m.loading ? (
+      {m.error && !m.rows.length ? null : m.loading ? (
         <Loading rows={2} />
       ) : // 卡片里只写一行（没有图标）：没有待办时把高度让给下面的“最近的工程”
-      !m.rows.length && !m.error && !m.hasMore ? (
+      !m.rows.length && !m.hasMore ? (
         <EmptyState compact={!all} title={H.emptyTitle} description={H.emptyDesc} />
       ) : (
         <ul className="-my-2 divide-y">
@@ -266,7 +270,7 @@ export function AttentionCard({ model: m }: { model: Model }) {
                 {/* 一条一行：左边是什么事，右边是哪一类、什么时候；手机上右边的换到第二行 */}
                 <div
                   title={row.title}
-                  className="flex min-w-0 flex-1 items-baseline gap-x-4 text-sm max-sm:flex-col"
+                  className="flex min-w-0 flex-1 items-baseline gap-x-4 text-sm max-sm:flex-col max-sm:items-start"
                 >
                   <span className="flex min-w-0 max-w-full flex-1 items-baseline gap-2">
                     <span
@@ -313,7 +317,7 @@ export function AttentionCard({ model: m }: { model: Model }) {
           })}
         </ul>
       )}
-    </>
+    </div>
   )
 
   return (
@@ -322,7 +326,7 @@ export function AttentionCard({ model: m }: { model: Model }) {
         height="fit"
         aria-label={m.title}
         title={m.title}
-        subtitle={m.available ? H.all(m.total) : msg.common.empty}
+        subtitle={m.available && H.all(m.total)}
         extra={
           <>
             <RefreshButton
@@ -332,12 +336,7 @@ export function AttentionCard({ model: m }: { model: Model }) {
                 void m.refresh()
               }}
             />
-            <Link
-              to={m.all}
-              className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-            >
-              {H.viewAll}
-            </Link>
+            <TextLink to={m.all}>{H.viewAll}</TextLink>
           </>
         }
       >

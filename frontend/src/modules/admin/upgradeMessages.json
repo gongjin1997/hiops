@@ -12,7 +12,7 @@
   "end": "流程结束",
   "unknown": "未记录",
   "history": "安装与升级记录",
-  "noHistory": "暂无安装或升级记录",
+  "noHistory": "还没有安装或升级记录",
   "event": "记录类型",
   "state": "状态与阶段",
   "version": "版本与类型",

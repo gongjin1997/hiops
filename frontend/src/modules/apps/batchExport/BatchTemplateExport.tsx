@@ -187,7 +187,7 @@ function BatchDialog({
                 key: 'revision',
                 title: V.revision,
                 width: 174,
-                render: (_, row) => <CopyText value={row.revision} head={7} />,
+                render: (_, row) => <CopyText value={row.revision} />,
               },
               {
                 key: 'state',

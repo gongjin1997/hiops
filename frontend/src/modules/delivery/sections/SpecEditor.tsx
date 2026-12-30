@@ -14,18 +14,19 @@ import {
   writeSpec,
   type SpecErrors,
   type SpecValues,
+  UNIT_NAMES,
 } from '../specFields'
 import L from '../planMessages.json'
 import { Form, FormDrawer, Input, Notice, NumberInput, Select } from '@/kit'
 
 const P = msg.delivery.params
 const cpu = [
-  { value: 'm', label: P.unitMilli },
-  { value: 'core', label: P.unitCore },
+  { value: 'm', label: UNIT_NAMES.m },
+  { value: 'core', label: UNIT_NAMES.core },
 ]
 const memory = [
-  { value: 'Mi', label: 'Mi' },
-  { value: 'Gi', label: 'Gi' },
+  { value: 'Mi', label: UNIT_NAMES.Mi },
+  { value: 'Gi', label: UNIT_NAMES.Gi },
 ]
 
 export interface SpecDraft {
@@ -141,7 +142,7 @@ export function SpecEditor({
   return (
     <FormDrawer
       open
-      title={P.spec + msg.common.titleSep + serviceName}
+      title={P.editSpecTitle(serviceName)}
       size={480}
       submitting={save.isPending}
       dirty={dirty}

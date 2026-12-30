@@ -183,7 +183,7 @@ export function DatabaseEditor({ env, original, onClose, onSaved, onDenied }: Pr
   return (
     <FormDrawer
       open
-      title={(base ? D.edit : D.add) + msg.common.titleSep + env.name}
+      title={base ? `${D.edit}“${base.name}”` : D.add}
       onClose={() => {
         if (!busy) onClose()
       }}

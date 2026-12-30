@@ -147,12 +147,12 @@ export function GroupStart({
             locked && <Notice type="warning">{L.locked}</Notice>
           )}
           <div className="grid grid-cols-12 gap-x-6 gap-y-5">
-            <div className="col-span-6 min-w-0">
+            <div className="col-span-6 min-w-0 max-md:col-span-12">
               <Field label={T.execStackName}>
                 <Input value={name} disabled={locked} onChange={(e) => setName(e.target.value)} />
               </Field>
             </div>
-            <div className="col-span-6 min-w-0">
+            <div className="col-span-6 min-w-0 max-md:col-span-12">
               <Field label={T.execServiceName}>
                 <Input
                   value={service}

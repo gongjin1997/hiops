@@ -20,7 +20,6 @@ export const release = {
 
   releases: {
     create: '新建发布',
-    createTitle: '发起应用发布',
     cols: {
       name: '发布名称',
       app: '应用',
@@ -91,7 +90,7 @@ export const release = {
         message: '说明',
         updatedAt: '更新时间',
       },
-      noEvents: '暂无发布事件输出',
+      noEvents: '还没有发布事件',
     },
   },
 
@@ -174,7 +173,7 @@ export const release = {
     emptyRunsDesc: '启动一次运行后，这里列出每次运行；点开始时间看每一步的进度与事件日志。',
     detailPage: {
       stepsTitle: '步骤状态',
-      actionTitle: (label: string, name: string) => `${label}：${name}`,
+      actionTitle: (label: string, name: string) => `${label}“${name}”？`,
       /** 顶部那条：有几步在等人 */
       waitingTitle: (n: number) => (n > 1 ? `${n} 个步骤等人确认` : '等人确认，确认后才继续'),
       waitingFor: (key: string) => `等人确认：${key}`,
@@ -193,17 +192,16 @@ export const release = {
       },
       retry: '从失败处续跑',
       cancel: '终止运行',
-      prodActionTitle: (label: string, name: string) => `在生产环境执行“${label}”：${name}？`,
+      prodActionTitle: (label: string, name: string) => `在生产环境对“${name}”执行“${label}”？`,
       prodActionBody: '该操作将在生产环境继续推进编排步骤执行。',
       actionDone: '编排操作已提交',
-      noEvents: '暂无运行事件',
+      noEvents: '还没有运行事件',
     },
   },
 
   schedules: {
     search: '搜索定时任务名称或模板',
     create: '新建定时任务',
-    createTitle: '新建定时任务',
     editTitle: (name: string) => `修改定时任务“${name}”`,
     edit: '修改',
     edited: '定时任务已修改',

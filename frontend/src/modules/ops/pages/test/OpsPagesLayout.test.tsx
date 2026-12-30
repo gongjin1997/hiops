@@ -97,7 +97,7 @@ describe('运维列表页默认列精简、内置账号中文化与统一状态�
     expect(screen.queryByText('initial-admin')).toBeNull()
     expect(screen.queryByRole('columnheader', { name: msg.ops.runs.cols.finishedAt })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+    fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
     const colList = await screen.findByRole('list', { name: msg.common.columnSettings })
     fireEvent.click(within(colList).getByRole('checkbox', { name: msg.ops.runs.cols.finishedAt }))
     expect(
@@ -132,7 +132,7 @@ describe('运维列表页默认列精简、内置账号中文化与统一状态�
     expect(screen.getByText(msg.status.script.approved)).toBeTruthy()
     expect(screen.queryByRole('columnheader', { name: msg.ops.scripts.cols.execUser })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: msg.common.columnSettings }))
+    fireEvent.click(screen.getByRole('button', { name: msg.common.tableSettings }))
     const colList = await screen.findByRole('list', { name: msg.common.columnSettings })
     fireEvent.click(within(colList).getByRole('checkbox', { name: msg.ops.scripts.cols.execUser }))
     expect(

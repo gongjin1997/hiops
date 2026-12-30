@@ -112,7 +112,7 @@ export function HostDrawer({
   return (
     <FormEditor
       title={host ? H.editTitle(host.hostName) : H.add}
-      submitText={host ? msg.common.save : H.add}
+      submitText={host ? msg.common.save : msg.common.add}
       form={form}
       initial={initial}
       save={async (v) => {

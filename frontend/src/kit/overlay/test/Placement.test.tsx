@@ -62,12 +62,12 @@ it('空态里的几个出路排成一组：同一个父元素，按钮仍是默�
 it('小卡片里的空态不带图标，正常空态带图标', () => {
   const { container } = wrap(
     <>
-      <EmptyState compact title="近 14 天暂无执行记录" />
+      <EmptyState compact title="近 14 天没有执行记录" />
       <EmptyState title="暂无工程" />
     </>,
   )
   const [compact, normal] = screen.getAllByRole('status')
-  expect(compact.textContent).toBe('近 14 天暂无执行记录')
+  expect(compact.textContent).toBe('近 14 天没有执行记录')
   expect(compact.querySelector('svg')).toBeNull()
   expect(normal.querySelector('svg')).not.toBeNull()
   expect(container.querySelectorAll('svg')).toHaveLength(1)

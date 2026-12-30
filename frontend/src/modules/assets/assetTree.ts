@@ -35,7 +35,8 @@ export function assetTree(
   kind: TreeKind,
   business: TopologyNode[],
   resources: MasterDataItem[],
-  hosts: Host[],
+  /** 还没读到时不写数量 */
+  hosts: Host[] | undefined,
 ) {
   const root = node(ALL, msg.assets.hosts.allHosts)
   const loose = node(UNASSIGNED, msg.assets.hosts.unassigned)
@@ -73,7 +74,7 @@ export function assetTree(
     ;(item.parent ?? root).children.push(item)
   }
 
-  for (const host of hosts) {
+  for (const host of hosts ?? []) {
     root.hostIds.add(host.id)
     // 归在最细的一层，再往上算进每一级
     const at = kind === 'business' ? host.topologyNodeId : host.securityZoneId || host.regionId
@@ -81,6 +82,6 @@ export function assetTree(
     if (!start) unresolved = true
     for (let item = start; item; item = item.parent) item.hostIds.add(host.id)
   }
-  for (const item of byKey.values()) item.count = item.hostIds.size
+  if (hosts) for (const item of byKey.values()) item.count = item.hostIds.size
   return { root, byKey, nodes, unresolved }
 }

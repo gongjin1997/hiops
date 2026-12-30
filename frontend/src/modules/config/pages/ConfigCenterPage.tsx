@@ -2,7 +2,7 @@
 // 新建和编辑配置项是盖在列表上的对话框（config/items/new、config/items/{id}/edit）；一次录入很多用“批量粘贴”。
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { ClipboardPaste, Plus } from 'lucide-react'
+import { ClipboardPaste } from 'lucide-react'
 import type { ConfigItem, ConfigLabel, ConfigLabelInput } from '@/api/schema'
 import { msg } from '@/i18n'
 import { envHref } from '@/lib/env'
@@ -117,6 +117,7 @@ export function ConfigCenterPage() {
     },
     {
       key: 'description',
+      optional: true,
       title: T.groups.cols.description,
       width: 160,
       ellipsis: true,
@@ -225,7 +226,6 @@ export function ConfigCenterPage() {
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,
-            action: canWrite ? <Button onClick={createItem}>{T.items.create}</Button> : undefined,
           }}
           noMatch={list.filtered && { title: T.items.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav['config.items']}
@@ -240,17 +240,12 @@ export function ConfigCenterPage() {
             },
             refreshing: items.isFetching,
             actions: canWrite && (
-              <div className="flex items-center gap-2">
-                <Button variant="outline" onClick={() => setPasting(true)}>
-                  <ClipboardPaste aria-hidden />
-                  {T.paste.action}
-                </Button>
-                <Button onClick={createItem}>
-                  <Plus aria-hidden />
-                  {T.items.create}
-                </Button>
-              </div>
+              <Button variant="outline" onClick={() => setPasting(true)}>
+                <ClipboardPaste aria-hidden />
+                {T.paste.action}
+              </Button>
             ),
+            create: canWrite && { label: T.items.create, onClick: createItem },
           }}
         />
       </SplitPanel>

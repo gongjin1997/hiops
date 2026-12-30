@@ -220,7 +220,7 @@ describe('工程参数的部署规划与服务候选', () => {
       expect(plans()).toEqual(Array(3).fill(showPlan))
       expect(active(groupListKey('lab'))).toBe(tab === 'plan')
       if (tab === 'certs') {
-        fireEvent.click(screen.getByRole('button', { name: P.addCert }))
+        fireEvent.click(screen.getAllByRole('button', { name: P.addCert })[0])
         await screen.findByRole('dialog')
         expect(plans()).toEqual([true, true, true])
         expect(active(groupListKey('lab'))).toBe(false)
@@ -350,19 +350,19 @@ describe('工程参数的部署规划与服务候选', () => {
         { serviceName: 'auth-svc', runningReplicas: 7, mixed: true },
       ])
     })
-    expect(await screen.findByText('2 个实例 · CPU 申请 500m · 内存申请 1Gi')).toBeTruthy()
+    expect(await screen.findByText('2 个实例 · CPU 申请 500 毫核 · 内存申请 1 GiB')).toBeTruthy()
     expect(screen.getByText('7 个实例 · 各实例规格不同')).toBeTruthy()
   })
 
   it('允许先改规格，提示未填参数并沿用版本默认实例数', async () => {
     const { writes } = mount({ tab: 'spec', validationErrors: ['缺少环境参数 DB_PASSWORD'] })
-    await screen.findByText(/可分次保存.*DB_PASSWORD/)
+    await screen.findByText(/DB_PASSWORD.*可以分几次保存/)
     const row = (await screen.findByText('order-api')).closest('tr')!
     fireEvent.click(within(row).getByRole('button', { name: P.editSpec }))
     const dialog = await screen.findByRole('dialog')
     const amount = within(dialog).getByRole('textbox', { name: P.specCpuApply })
     fireEvent.change(amount, { target: { value: '375' } })
-    await within(dialog).findByText(/750m/)
+    await within(dialog).findByText(/750 毫核/)
     fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0].body).toMatchObject({
@@ -449,7 +449,7 @@ describe('工程参数的部署规划与服务候选', () => {
 
     // 2. 证书抽屉：可从已知服务候选中点选关联服务
     fireEvent.click(screen.getByRole('tab', { name: new RegExp(P.tabs.certs) }))
-    fireEvent.click(await screen.findByRole('button', { name: P.addCert }))
+    fireEvent.click((await screen.findAllByRole('button', { name: P.addCert }))[0])
     await screen.findByRole('dialog')
     const certSvcInput = fieldEl('serviceName') as HTMLInputElement
     fireEvent.mouseDown(certSvcInput)

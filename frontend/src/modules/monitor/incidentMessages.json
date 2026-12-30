@@ -44,7 +44,7 @@
   "peak": "最大耗时",
   "hourly": "按小时",
   "seeAll": "查看全部路由",
-  "ms": "毫秒",
+  "ms": "ms",
   "scheduler": "定时调度",
   "unknownActor": "未记录",
   "jobs": "作业成功率",
@@ -56,6 +56,7 @@
   "activity": "执行次数",
   "catalog": "服务目录",
   "catalogLink": "去服务目录里看这些检查",
+  "pickOne": "选择产品版本",
   "delivery": "交付检查",
   "targetSeparator": "、",
   "inputSeparator": "，",
@@ -63,8 +64,8 @@
   "pickVersion": "选一个产品版本，列出它的各服务在交付时要做的检查",
   "noChecks": "该版本没有交付检查项",
   "recentLimit": "只显示最近 300 条，搜索也只在这里面找。选来源或状态能看到更早的。",
-  "relatedAlerts": "查看相关告警",
-  "activeScope": "待处理 / 处理中",
+  "relatedAlerts": "相关告警",
+  "activeScope": "待处理和处理中",
   "allAlerts": "全部告警",
   "checkOnly": "只列出这项检查的告警",
   "checkStats": "服务检查统计",
@@ -73,5 +74,5 @@
   "checkTimeout": "超时",
   "checkEmpty": "该时段没有服务检查记录",
   "checkRate": "通过率",
-  "noActive": "暂无活跃告警"
+  "noActive": "没有活跃告警"
 }

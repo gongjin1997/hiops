@@ -99,7 +99,7 @@ it('“更多筛选”里的文字条件先填好，点“查询”一次都带�
   await screen.findByText('验收管理')
   fireEvent.click(screen.getByRole('button', { name: /更多筛选/ }))
   const filters = { actor: '验收管理', object: 'audit-host', action: 'cmdb.host.create' }
-  const labels = { actor: '主体名称或编号', object: '对象名称或编号', action: '动作' }
+  const labels = { actor: '操作人名称或编号', object: '对象名称或编号', action: '动作' }
   for (const [key, value] of Object.entries(filters)) {
     const box = await screen.findByRole('textbox', { name: labels[key as keyof typeof labels] })
     fireEvent.change(box, { target: { value } })

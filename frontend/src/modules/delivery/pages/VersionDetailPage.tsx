@@ -32,11 +32,11 @@ import {
   ErrorState,
   ForbiddenState,
   Loading,
+  PageLoading,
   Mono,
   Notice,
   ObjectSummary,
   Panel,
-  PaneSection,
   Person,
   SectionTitle,
   Select,
@@ -69,19 +69,7 @@ export function VersionDetailPage() {
   usePageCrumbs([ver.data && { label: ver.data.version }])
 
   if (ver.isLoading) {
-    return (
-      <SplitPanel
-        side={
-          <PaneSection>
-            <Loading />
-          </PaneSection>
-        }
-      >
-        <PaneSection>
-          <Loading rows={8} />
-        </PaneSection>
-      </SplitPanel>
-    )
+    return <PageLoading split />
   }
   if (ver.error || !ver.data) {
     return <ErrorState error={ver.error} onRetry={() => void ver.refetch()} />
@@ -95,6 +83,7 @@ export function VersionDetailPage() {
     { key: 'name', title: V.serviceCols.name, dataIndex: 'name' },
     {
       key: 'tier',
+      phone: 'corner',
       title: V.serviceCols.tier,
       width: 64,
       render: (_, r) => <Tag hue={hueOf('tier', r.tier)}>{r.tier}</Tag>,
@@ -161,7 +150,13 @@ export function VersionDetailPage() {
         return value ? <Mono>{value}</Mono> : msg.common.empty
       },
     },
-    { key: 'desc', title: V.paramCols.description, width: 160, dataIndex: 'description' },
+    {
+      key: 'desc',
+      optional: true,
+      title: V.paramCols.description,
+      width: 160,
+      dataIndex: 'description',
+    },
   ]
 
   const artifactCols: Column<ArtifactEntry>[] = [
@@ -187,7 +182,7 @@ export function VersionDetailPage() {
       key: 'sha',
       title: V.artifactCols.digest,
       width: 120,
-      render: (_, r) => <CopyText value={r.checksum_sha256} head={5} tail={3} />,
+      render: (_, r) => <CopyText value={r.checksum_sha256} />,
     },
     {
       key: 'sz',
@@ -221,7 +216,7 @@ export function VersionDetailPage() {
       key: 'sha',
       title: V.fileCols.digest,
       width: 120,
-      render: (_, r) => <CopyText value={r.sha256} head={5} tail={3} />,
+      render: (_, r) => <CopyText value={r.sha256} />,
     },
     {
       key: 'sz',
@@ -252,7 +247,7 @@ export function VersionDetailPage() {
             facts={[
               {
                 label: V.facts.digest,
-                value: <CopyText value={pv.manifestSha256} head={8} tail={4} />,
+                value: <CopyText value={pv.manifestSha256} />,
               },
               {
                 label: V.facts.upgradeFrom,
@@ -401,6 +396,7 @@ export function VersionDetailPage() {
                     { key: 'k', title: V.diffCols.key, dataIndex: 'serviceName' },
                     {
                       key: 'a',
+                      phone: 'corner',
                       title: V.diffCols.action,
                       width: 110,
                       render: (_, r) => <Status domain="diffAction" value={r.action} />,
@@ -432,6 +428,7 @@ export function VersionDetailPage() {
                     { key: 's', title: V.diffCols.service, dataIndex: 'service' },
                     {
                       key: 'a',
+                      phone: 'corner',
                       title: V.diffCols.action,
                       width: 110,
                       render: (_, r) => <Status domain="diffAction" value={r.action} />,
@@ -453,6 +450,7 @@ export function VersionDetailPage() {
                     { key: 's', title: V.diffCols.service, dataIndex: 'service' },
                     {
                       key: 'a',
+                      phone: 'corner',
                       title: V.diffCols.action,
                       width: 110,
                       render: (_, r) => <Status domain="diffAction" value={r.action} />,

@@ -1,53 +1,31 @@
-import { Columns3Cog, GripVertical, Rows3 } from 'lucide-react'
+import { GripVertical, Settings2 } from 'lucide-react'
 import * as React from 'react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { msg } from '@/i18n'
 import { cn } from '@/lib/utils'
-import { Checkbox, RadioGroup } from '../controls/toggles'
+import { Checkbox, Segmented } from '../controls/toggles'
 import { IconButton } from '../display/icon-button'
 import { columnLabel, type ResolvedColumns } from './columns'
-import { DENSITIES, type Density } from './prefs'
+import type { Density } from './prefs'
 
-const DENSITY_LABEL: Record<Density, string> = {
-  compact: msg.common.densityCompact,
-  default: msg.common.densityStandard,
-  loose: msg.common.densityLoose,
-}
+const DENSITY_OPTIONS = [
+  { value: 'compact', label: msg.common.densityCompact },
+  { value: 'default', label: msg.common.densityStandard },
+  { value: 'loose', label: msg.common.densityLoose },
+] as const satisfies readonly { value: Density; label: string }[]
 
-/** 行高：紧凑、标准、宽松，选了立即生效。 */
-export function DensityMenu({
-  value,
-  onChange,
-}: {
-  value: Density
-  onChange: (d: Density) => void
-}) {
-  return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <IconButton label={msg.common.rowHeight} icon={<Rows3 aria-hidden />} />
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-36 p-3">
-        <RadioGroup
-          vertical
-          aria-label={msg.common.rowHeight}
-          value={value}
-          onChange={onChange}
-          options={DENSITIES.map((d) => ({ value: d, label: DENSITY_LABEL[d] }))}
-        />
-      </PopoverContent>
-    </Popover>
-  )
-}
-
-/** 列设置：勾选要显示的列；拖动或按 Alt+↑/↓ 调整顺序。 */
-export function ColumnMenu<T>({
+/** 表格设置：上面选行高，下面勾选要显示的列；拖动或按 Alt+↑/↓ 调整顺序。都是选了立即生效。 */
+export function TableSettings<T>({
+  density,
+  onDensity,
   resolved,
   onToggle,
   onMove,
   onReset,
 }: {
+  density: Density
+  onDensity: (d: Density) => void
   resolved: ResolvedColumns<T>
   onToggle: (key: string, shown: boolean) => void
   onMove: (order: string[]) => void
@@ -69,10 +47,20 @@ export function ColumnMenu<T>({
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <IconButton label={msg.common.columnSettings} icon={<Columns3Cog aria-hidden />} />
+        <IconButton label={msg.common.tableSettings} icon={<Settings2 aria-hidden />} />
       </PopoverTrigger>
       <PopoverContent align="end" className="flex max-h-[70vh] w-64 flex-col p-0">
-        <div className="flex items-center justify-between gap-2 border-b px-3 py-2 text-13">
+        <div className="flex items-center justify-between gap-3 border-b px-3 py-2.5 text-13">
+          <span className="shrink-0 text-muted-foreground">{msg.common.rowHeight}</span>
+          <Segmented
+            size="sm"
+            aria-label={msg.common.rowHeight}
+            value={density}
+            onChange={onDensity}
+            options={DENSITY_OPTIONS}
+          />
+        </div>
+        <div className="flex items-center justify-between gap-2 px-3 pt-2.5 text-13">
           <span className="tabular-nums text-muted-foreground">
             {msg.common.columnsShown(shown, movable.length)}
           </span>

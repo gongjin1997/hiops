@@ -72,7 +72,7 @@ function ReceiptInfo({ target, file }: Row) {
       )}
       <div className="flex flex-wrap items-center gap-2">
         <span>{T.actual.replace('{bytes}', String(file.size))}</span>
-        <CopyText value={file.sha256} head={7} />
+        <CopyText value={file.sha256} />
       </div>
       <span className="text-13 text-muted-foreground">
         <Time value={file.expiresAt} />

@@ -5,6 +5,7 @@ import { Link } from '@/lib/router'
 import type { Tone } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { ToneDot } from '../display/status'
+import { useEdgeFade } from '../layout/edge-fade'
 import { sideRow, sideRowOn } from './side-list'
 
 export interface SectionNavItem {
@@ -47,6 +48,7 @@ export function SectionNav({
   const strip = React.useRef<HTMLElement>(null)
   const list = groups.filter((g) => g.items.length > 0)
   const itemKeys = phone && JSON.stringify(list.map((g) => g.items.map((it) => it.key)))
+  const fade = useEdgeFade(strip, itemKeys)
   React.useLayoutEffect(() => {
     const el = strip.current
     if (!phone || !el) return
@@ -71,6 +73,7 @@ export function SectionNav({
     return (
       <nav
         ref={strip}
+        style={fade}
         aria-label={label}
         className="scrollbar-none relative flex items-center gap-1 overflow-x-auto border-b px-3 py-2"
       >

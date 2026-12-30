@@ -67,7 +67,7 @@ export function ApiListPage() {
   const me = useMe(),
     nav = useNavigation(env)
   const access = session(env, me.data, nav.data)
-  if (me.isFetching || nav.isFetching) return <PageLoading />
+  if (me.isFetching || nav.isFetching) return <PageLoading split />
   if (!access || me.error || nav.error) return <ForbiddenState description={L.revoked} />
   return <Rules key={access.key} access={access} />
 }
@@ -175,6 +175,7 @@ function Rules({ access }: { access: Session }) {
     },
     {
       key: 'tags',
+      optional: true,
       title: T.tags,
       width: 140,
       defaultHidden: true,
@@ -304,7 +305,7 @@ function Rules({ access }: { access: Session }) {
               {
                 label: R.groupsLabel,
                 items: [
-                  { key: ALL_GROUP, label: R.allGroups, count: all.length },
+                  { key: ALL_GROUP, label: R.allGroups, count: rules.data && all.length },
                   ...groupEntries.map(([key, count]) => ({
                     key,
                     label: key === UNGROUPED ? R.ungrouped : (upstreamMap.get(key) ?? key),
@@ -349,12 +350,7 @@ function Rules({ access }: { access: Session }) {
             onReset: list.reset,
             onRefresh: () => void rules.refetch(),
             refreshing,
-            actions: canWrite && (
-              <Button onClick={() => setDrawer({})}>
-                <Plus aria-hidden />
-                {R.create}
-              </Button>
-            ),
+            create: canWrite && { label: R.create, onClick: () => setDrawer({}) },
           }}
           id="api.rules"
           variant="bare"
@@ -374,9 +370,6 @@ function Rules({ access }: { access: Session }) {
           empty={{
             title: R.emptyTitle,
             description: R.emptyDesc,
-            action: canWrite ? (
-              <Button onClick={() => setDrawer({})}>{R.create}</Button>
-            ) : undefined,
           }}
           noMatch={
             (list.filtered || badTag) && {

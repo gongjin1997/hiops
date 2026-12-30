@@ -183,7 +183,7 @@ describe('DEF-FE-06：审计与操作日志格式化与表格列宽收口', () =
     const headers = Array.from(container.querySelectorAll('thead th')).map((th) =>
       th.textContent?.trim(),
     )
-    expect(headers).toEqual(['时间', '主体', '动作', '对象', '结果'])
+    expect(headers).toEqual(['时间', '操作人', '动作', '对象', '结果'])
     expect(headers).not.toContain('来源地址')
     expect(container.textContent).not.toContain(LONG_ID)
     expect(container.textContent).toContain('初始管理员')
@@ -199,7 +199,7 @@ describe('DEF-FE-06：审计与操作日志格式化与表格列宽收口', () =
     const headers = Array.from(container.querySelectorAll('thead th')).map((th) =>
       th.textContent?.trim(),
     )
-    expect(headers).toEqual(['时间', '主体', '动作', '对象', '结果'])
+    expect(headers).toEqual(['时间', '操作人', '动作', '对象', '结果'])
     expect(headers).not.toContain('来源地址')
     expect(container.textContent).toContain('账号会话 · 初始管理员')
   })

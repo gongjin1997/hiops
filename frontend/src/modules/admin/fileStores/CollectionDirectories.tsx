@@ -52,7 +52,7 @@ export function CollectionDirectories({ env }: { env: string }) {
   ]
   return (
     <>
-      <div className="flex flex-col gap-2 px-6">
+      <div className="flex flex-col gap-2 px-5 max-md:px-4">
         <SectionTitle topic="repository">{D.title}</SectionTitle>
         <Hint>{D.intro}</Hint>
       </div>

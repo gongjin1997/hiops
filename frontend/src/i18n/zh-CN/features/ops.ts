@@ -29,7 +29,7 @@ export const ops = {
     name: '作业名称',
     hosts: '目标主机',
     path: '目标绝对路径',
-    pathHelp: '例如 /etc/app/config.ini 或 /opt/app/env.sh',
+    pathHelp: '要写到文件名，不能只写目录',
     account: '执行账号',
     owner: '目标文件属主',
     group: '目标属组',
@@ -48,12 +48,12 @@ export const ops = {
     overwriteNote: '目标路径的同名文件会被直接覆盖。要留底，勾上“覆盖前备份原文件”。',
     backup: '覆盖前备份原文件',
     backupNote: '目标路径有同名文件时，先在同一目录留一份备份再覆盖。备份文件名见执行结果。',
-    confirmTitle: (path: string) => `确认分发到 ${path}？`,
+    confirmTitle: (path: string) => `确认分发到“${path}”？`,
     submit: '发起分发',
     submitted: '文件分发作业已提交',
     needHosts: '请至少选择一台目标主机',
     needPath: '请填写有效的绝对路径（以 / 开头）',
-    prodConfirmTitle: (path: string) => `在生产环境分发文件到 ${path}？`,
+    prodConfirmTitle: (path: string) => `在生产环境分发文件到“${path}”？`,
   },
 
   collect: {
@@ -65,7 +65,7 @@ export const ops = {
     result: '结果去向',
     submit: '发起收集',
     submitted: '文件收集作业已提交',
-    prodConfirmTitle: (path: string) => `从生产环境收集 ${path}？`,
+    prodConfirmTitle: (path: string) => `从生产环境收集“${path}”？`,
   },
 
   commands: {
@@ -87,7 +87,7 @@ export const ops = {
     precheckNotReady: (reason: string) => (reason ? `预检未通过：${reason}` : '预检未通过'),
     missingNodes: (names: string) => `未就绪的主机：${names}`,
     asideRun: '将要执行',
-    asideNoScript: '先在左边选择一个已登记脚本。',
+    asideNoScript: '还没有选择脚本。',
     asideContent: '脚本内容',
     scriptType: '语言',
     digest: 'SHA-256 摘要',
@@ -146,7 +146,6 @@ export const ops = {
         kind: '类型',
         status: '状态',
         step: '步骤',
-        exitCode: '退出码',
         attempts: '尝试',
         message: '说明',
       },
@@ -173,7 +172,7 @@ export const ops = {
         confirmSucceeded: '人工确认为成功',
         abandon: '人工标记放弃',
       },
-      rationaleTitle: (label: string, name: string) => `${label}：${name}`,
+      rationaleTitle: (label: string, name: string) => `${label}“${name}”？`,
       rationaleLabel: '处理依据',
       actionDone: '执行控制命令已生效',
       unconfirmedHint: '还有目标的结果不确定。请先核对所有待处理目标，再重试失败项。',
@@ -184,8 +183,7 @@ export const ops = {
     search: '搜索脚本名称或说明',
     status: '状态',
     add: '新建脚本',
-    addTitle: '新建运维脚本',
-    editTitle: (name: string) => `编辑脚本 · ${name}`,
+    editTitle: (name: string) => `编辑脚本“${name}”`,
     cols: {
       name: '脚本名称',
       type: '语言',
@@ -216,7 +214,6 @@ export const ops = {
   packages: {
     search: '搜索软件名称、版本或文件名',
     upload: '上传软件包',
-    uploadTitle: '上传软件包到仓库',
     cols: {
       name: '软件名称',
       source: '来源',
@@ -242,7 +239,6 @@ export const ops = {
   accounts: {
     search: '搜索账号名称或系统用户名',
     add: '新建执行账号',
-    addTitle: '新建执行账号',
     detail: '执行账号详情',
     id: '账号编号',
     gone: '执行账号已删除或不可访问',

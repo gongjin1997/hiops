@@ -36,6 +36,8 @@ export interface ParameterRow {
   value: string
   sensitive: boolean
   hasValue: boolean
+  /** 必填又还没有值 */
+  missing?: boolean
   source?: string
   generated?: boolean
   updatedAt?: string
@@ -56,15 +58,19 @@ export function parameterRows(
     if (d.scope !== scope) continue
     const id = identity(d)
     const val = saved.get(id)
+    const shown = parameterDisplay(d, val, suggested.get(id))
     rows.push({
       id,
       scope,
       service: d.service ?? '',
       key: d.key,
       updatedAt: val?.updatedAt,
-      ...parameterDisplay(d, val, suggested.get(id)),
+      ...shown,
+      missing: d.required && !shown.hasValue,
     })
   }
+  // 还要填的排最前，其余按版本里的顺序
+  rows.sort((a, b) => Number(b.missing) - Number(a.missing))
   if (scope === 'service') {
     // 直接选的主机排在分组成员前。同名版本参数仍按定义编辑。
     const names = new Set(version.services?.map((s) => s.name))

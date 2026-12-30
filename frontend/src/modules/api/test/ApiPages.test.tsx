@@ -366,7 +366,8 @@ const listed = (...items: ReturnType<typeof call>[]) =>
   Response.json({ items, total: items.length, limit: 50 })
 const missing = () =>
   Response.json({ error: { code: 'NOT_FOUND', message: '调用记录不存在' } }, { status: 404 })
-const summary = () => within(screen.getByRole('dialog')).getByText(/^HTTP [0-9]{3}$/).textContent
+const summary = () =>
+  within(screen.getByRole('dialog')).getByText('状态码').nextElementSibling?.textContent
 const opened =
   (env = 'a') =>
   (url: URL) =>
@@ -384,7 +385,7 @@ it('直接打开 calls/{id}（刷新、分享、从试调结果点来）：按�
         )
       : listed(call('c1')),
   )
-  await waitFor(() => expect(summary()).toBe('HTTP 502'))
+  await waitFor(() => expect(summary()).toBe('502'))
   const drawer = within(screen.getByRole('dialog'))
   expect(drawer.getByText('c9')).toBeTruthy()
   expect(drawer.getByText('504')).toBeTruthy()
@@ -405,7 +406,7 @@ it('点行打开详情，关闭回到列表并保留筛选；浏览器返回也�
   await detail('库存查询')
   await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/a/api/calls/c2'))
   expect(router.state.location.search).toBe('?outcome=success')
-  await waitFor(() => expect(summary()).toBe('HTTP 202'))
+  await waitFor(() => expect(summary()).toBe('202'))
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '关闭' }))
   await waitFor(() => expect(router.state.location.pathname).toBe('/console/env/a/api/calls'))
   expect(router.state.location.search).toBe('?outcome=success')
@@ -421,7 +422,7 @@ it('编号不存在时提示不存在，不显示别的记录', async () => {
   mount('calls/nope', (url) => (opened()(url) ? missing() : listed(call('c1'))))
   expect(await screen.findByText('当前环境里没有编号为 nope 的调用记录。')).toBeTruthy()
   expect(within(screen.getByRole('dialog')).queryByText('c1')).toBeNull()
-  expect(screen.queryByText(/^HTTP [0-9]{3}$/)).toBeNull()
+  expect(within(screen.getByRole('dialog')).queryByText('状态码')).toBeNull()
 })
 
 it('换环境：按新环境读同一个编号，读不到就提示不存在，不留旧环境的记录', async () => {
@@ -430,10 +431,10 @@ it('换环境：按新环境读同一个编号，读不到就提示不存在，�
     if (url.pathname.startsWith('/api/v1/environments/b/')) return listed()
     return opened()(url) ? Response.json(call('c1', { status: 201 })) : listed(call('c1'))
   })
-  await waitFor(() => expect(summary()).toBe('HTTP 201'))
+  await waitFor(() => expect(summary()).toBe('201'))
   await act(() => router.navigate('/console/env/b/api/calls/c1'))
   expect(await screen.findByText('当前环境里没有编号为 c1 的调用记录。')).toBeTruthy()
-  expect(screen.queryByText('HTTP 201')).toBeNull()
+  expect(screen.queryByText('201')).toBeNull()
   expect(requests.some((u) => u.pathname === '/api/v1/environments/b/gateway/calls/c1')).toBe(true)
 })
 
@@ -452,12 +453,12 @@ it('响应迟到：先开 c1 再换到 c2，c1 的响应后到也不显示', asy
   })
   await screen.findByRole('dialog')
   await act(() => router.navigate('/console/env/a/api/calls/c2'))
-  await waitFor(() => expect(summary()).toBe('HTTP 204'))
+  await waitFor(() => expect(summary()).toBe('204'))
   await act(async () => {
     release()
     await new Promise((r) => setTimeout(r, 20))
   })
-  expect(summary()).toBe('HTTP 204')
+  expect(summary()).toBe('204')
   expect(screen.queryByText('HTTP 500')).toBeNull()
 })
 
@@ -495,7 +496,7 @@ it('按游标翻页：下一页带游标和第一页的起点，过了一小时�
   expect(await screen.findByText('bob')).toBeTruthy()
   expect(router.state.location.search).toBe(`?before=n1&${pinned}`)
   // 翻页不算条件，没有可重置的
-  expect(screen.getByRole<HTMLButtonElement>('button', { name: '重置' }).disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: '重置' })).toBeNull()
   page('下一页')
   expect(await screen.findByText('carol')).toBeTruthy()
   expect(screen.getByRole('button', { name: '下一页' }).hasAttribute('disabled')).toBe(true)

@@ -229,7 +229,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
         )
       })
 
-      fireEvent.click(await screen.findByRole('button', { name: '新建定时任务' }))
+      fireEvent.click((await screen.findAllByRole('button', { name: '新建定时任务' }))[0])
       const dialog = within(await screen.findByRole('dialog'))
       const nameInput = dialog.getByLabelText(/任务名称/) as HTMLInputElement
       fireEvent.change(nameInput, { target: { value: '嵌套绑定保留草稿' } })

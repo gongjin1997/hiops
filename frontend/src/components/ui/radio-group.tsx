@@ -29,9 +29,7 @@ function moveRadio(e: React.KeyboardEvent<HTMLDivElement>) {
   }
 }
 
-export function RadioGroupRoot(
-  props: React.ComponentPropsWithoutRef<typeof RadioGroupPrimitive.Root>,
-) {
+export function RadioGroupRoot(props: React.ComponentProps<typeof RadioGroupPrimitive.Root>) {
   return <RadioGroupPrimitive.Root {...props} onKeyDownCapture={moveRadio} />
 }
 

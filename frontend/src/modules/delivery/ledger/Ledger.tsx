@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
-import { Link } from '@/lib/router'
 
 import { msg } from '@/i18n'
 import { useMe, useNavigation } from '@/lib/auth'
@@ -20,6 +19,7 @@ import { access, buildEnvironmentDisplayMap, type Access, type EnvironmentDispla
 import M from './messages.json'
 import s from '../delivery.module.css'
 import {
+  ErrorState,
   Button,
   type Column,
   CopyText,
@@ -32,11 +32,10 @@ import {
   Notice,
   PageLoading,
   Panel,
-  PaneSection,
   Person,
-  Segmented,
   StatusDot,
   Tag,
+  TextLink,
   Time,
   TIME_WIDTH,
   Toolbar,
@@ -212,6 +211,7 @@ function LedgerTable({ session }: { session: Access }) {
     },
     {
       key: 'sig',
+      phone: 'corner',
       title: G.cols.signed,
       width: 164,
       ellipsis: true,
@@ -231,6 +231,22 @@ function LedgerTable({ session }: { session: Access }) {
   const toolbar: ToolbarProps = {
     search: { value: list.q, onChange: list.setQ, placeholder: M.search },
     filters: [
+      // 看哪个范围决定整张表是哪份数据，和条件排在一起，不夹在刷新和表格设置中间
+      ...(session.platform
+        ? [
+            {
+              key: 'scope',
+              label: G.scope,
+              required: true,
+              value: all ? 'all' : 'env',
+              onChange: (value?: string) => setGlobal(value === 'all'),
+              options: [
+                { value: 'env', label: G.scopeEnv },
+                { value: 'all', label: G.scopeAll },
+              ],
+            },
+          ]
+        : []),
       {
         key: 'scenario',
         label: D.list.scenario,
@@ -244,49 +260,31 @@ function LedgerTable({ session }: { session: Access }) {
     updatedAt: page ? query.dataUpdatedAt : undefined,
     onRefresh: refresh,
     refreshing: query.isFetching,
-    tools: session.platform && (
-      <Segmented
-        aria-label={G.scope}
-        value={all ? 'all' : 'env'}
-        onChange={(value) => setGlobal(value === 'all')}
-        options={[
-          { value: 'env', label: G.scopeEnv },
-          { value: 'all', label: G.scopeAll },
-        ]}
-      />
-    ),
   }
   return (
     <>
       {query.error && !query.isFetching ? (
         <>
           <Toolbar {...toolbar} />
-          <PaneSection>
-            <Notice
-              type={denied(query.error) ? 'warning' : 'error'}
-              action={
-                <div className="flex flex-wrap items-center gap-2">
-                  {all && (
-                    <Button variant="outline" onClick={() => setGlobal(false)}>
-                      {M.local}
-                    </Button>
-                  )}
-                  {cursors.length > 0 && (
-                    <Button variant="outline" onClick={() => move([])}>
-                      {M.first}
-                    </Button>
-                  )}
-                  {(!cursorError || !cursors.length) && (
-                    <Button variant="outline" onClick={refresh}>
-                      {msg.common.retry}
-                    </Button>
-                  )}
-                </div>
-              }
-            >
-              {denied(query.error) ? M.denied : cursorError ? M.invalidCursor : M.failed}
-            </Notice>
-          </PaneSection>
+          <ErrorState
+            error={query.error}
+            description={denied(query.error) ? M.denied : cursorError ? M.invalidCursor : M.failed}
+            actions={
+              <>
+                {all && (
+                  <Button variant="outline" onClick={() => setGlobal(false)}>
+                    {M.local}
+                  </Button>
+                )}
+                {cursors.length > 0 && (
+                  <Button variant="outline" onClick={() => move([])}>
+                    {M.first}
+                  </Button>
+                )}
+              </>
+            }
+            onRetry={!cursorError || !cursors.length ? refresh : undefined}
+          />
         </>
       ) : (
         <DataTable<LedgerEntry>
@@ -376,18 +374,14 @@ function LedgerReport({
         <div className="flex flex-col gap-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-3">
-              <Link
+              <TextLink
                 to={envHref(report.envId, `delivery/projects/${enc(report.projectId)}/accept`)}
-                className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
               >
                 {D.accept.openProject}
-              </Link>
-              <Link
-                to={envHref(report.envId, 'delivery/service-catalog')}
-                className="underline decoration-foreground/30 underline-offset-4 hover:decoration-foreground"
-              >
+              </TextLink>
+              <TextLink to={envHref(report.envId, 'delivery/service-catalog')}>
                 {D.accept.openCatalog}
-              </Link>
+              </TextLink>
             </div>
             <AcceptanceReportExportButton env={report.envId} projectId={report.projectId} />
           </div>

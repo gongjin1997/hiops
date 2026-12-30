@@ -109,7 +109,7 @@ export interface LogViewerProps {
   bordered?: boolean
   /** 工具条左侧的额外内容（如主机名） */
   title?: ReactNode
-  /** 没有日志时正文里的说明；不传时执行中写“加载中”，否则写“暂无日志” */
+  /** 没有日志时正文里的说明；不传时执行中写“加载中”，否则写“还没有日志” */
   empty?: ReactNode
   ariaLabel: string
 }
@@ -175,7 +175,7 @@ export function LogViewer({
         }
       }}
     >
-      <div className={s.bar}>
+      <div className={[s.bar, title ? s.titled : ''].join(' ')}>
         {title}
         <Input
           size="sm"
@@ -208,6 +208,7 @@ export function LogViewer({
             {hits.length ? `${view.cursor + 1} / ${hits.length}` : '0 / 0'}
           </span>
         )}
+        <span aria-hidden className={s.break} />
         <label className="inline-flex items-center gap-2 whitespace-nowrap text-13 text-muted-foreground">
           <Switch size="sm" checked={wrap} onChange={setWrap} />
           {msg.common.logWrap}
@@ -218,7 +219,7 @@ export function LogViewer({
             {msg.common.logFollow}
           </label>
         )}
-        <div className="ml-auto flex items-center gap-0.5">
+        <div className={s.tools}>
           <IconButton
             size="sm"
             label={msg.common.copy}

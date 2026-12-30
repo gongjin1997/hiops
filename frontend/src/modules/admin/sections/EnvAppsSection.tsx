@@ -1,14 +1,12 @@
 // 环境详情 · 应用分区（页面设计「环境管理」）。
 import { useState } from 'react'
 
-import { Plus } from 'lucide-react'
 import type { Application } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { errorText, useAction } from '@/lib/query/action'
 import { adminApi, adminKeys, useEnvSettings } from '../api'
 import {
-  Button,
   type Column,
   DataTable,
   ErrorState,
@@ -91,6 +89,7 @@ export function EnvAppsSection({ envId, scope }: { envId: string; scope?: string
     },
     {
       key: 'desc',
+      optional: true,
       title: AP.cols.description,
       render: (_, r) => r.description || msg.common.empty,
     },
@@ -124,12 +123,10 @@ export function EnvAppsSection({ envId, scope }: { envId: string; scope?: string
           updatedAt: settings.dataUpdatedAt || undefined,
           onRefresh: () => void settings.refetch(),
           refreshing: settings.isFetching,
-          actions: canWrite && (
-            <Button onClick={() => setDrawer({ open: true, editing: null })}>
-              <Plus aria-hidden />
-              {AP.add}
-            </Button>
-          ),
+          create: canWrite && {
+            label: AP.add,
+            onClick: () => setDrawer({ open: true, editing: null }),
+          },
         }}
         variant="bare"
         rowKey={(r) => r.slug}

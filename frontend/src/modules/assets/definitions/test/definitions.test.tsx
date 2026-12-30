@@ -159,7 +159,7 @@ describe('动态分组', () => {
   it('换字段以后原来的值清掉，有固定取值的从列表里选', async () => {
     at(WRITE, { 'POST /cmdb/dynamic-groups/preview': list([]) })
     fireEvent.click((await row('核心库')).getByRole('button', { name: msg.common.edit }))
-    const form = await dialog(G.editTitle)
+    const form = await dialog(G.editTitle('核心库'))
     const first = within(
       form.getByText(G.rowTitle(1)).closest('section,div[data-group],div')!
         .parentElement as HTMLElement,
@@ -255,7 +255,7 @@ describe('进程管理', () => {
   it('编辑时按主机编号提交；端口超范围不提交，填的内容不改', async () => {
     const { writes } = at(WRITE, { 'PUT /cmdb/processes/p1': processes[0] })
     fireEvent.click((await row('网关')).getByRole('button', { name: msg.common.edit }))
-    const form = await dialog(P.editTitle)
+    const form = await dialog(P.editTitle('网关'))
     expect(await form.findByText('host-one')).toBeTruthy()
     type('port', '70000')
     fireEvent.click(form.getByRole('button', { name: msg.common.save }))
@@ -277,7 +277,7 @@ describe('进程管理', () => {
   it('收回权限时开着的表单一起撤掉', async () => {
     const { grant } = at(WRITE)
     fireEvent.click((await row('网关')).getByRole('button', { name: msg.common.edit }))
-    await dialog(P.editTitle)
+    await dialog(P.editTitle('网关'))
     grant(READ)
     await closed()
     expect(screen.queryByRole('button', { name: P.add })).toBeNull()

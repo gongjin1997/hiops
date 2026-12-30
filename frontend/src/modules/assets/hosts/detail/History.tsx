@@ -51,7 +51,6 @@ export function History({ env, id }: { env: string; id: string }) {
   return (
     <DataTable<HistoryEntry>
       variant="bare"
-      noFoot
       rowKey={(r) => String(r.id)}
       columns={columns}
       data={history.data}

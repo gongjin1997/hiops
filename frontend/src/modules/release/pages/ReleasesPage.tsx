@@ -4,7 +4,6 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { ApplicationSelect } from '@/domain/ApplicationSelect/ApplicationSelect'
 import { useApplicationCheck, type Selection } from '@/domain/ApplicationSelect/api'
@@ -296,7 +295,7 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
       title: L.configId,
       width: 148,
       showFrom: 1360,
-      render: (_, r) => <CopyText value={r.configVersionId} head={6} />,
+      render: (_, r) => <CopyText value={r.configVersionId} />,
     },
     {
       key: 'op',
@@ -400,21 +399,19 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: s.create ? (
-            <Button
-              onClick={() => {
-                last.current = null
-                setChooser(false)
-                setOutdated(false)
-                form.resetFields()
-                submitRelease.reset()
-                setCreateOpen(true)
-              }}
-            >
-              <Plus />
-              {R.create}
-            </Button>
-          ) : undefined,
+          create: s.create
+            ? {
+                label: R.create,
+                onClick: () => {
+                  last.current = null
+                  setChooser(false)
+                  setOutdated(false)
+                  form.resetFields()
+                  submitRelease.reset()
+                  setCreateOpen(true)
+                },
+              }
+            : undefined,
         }}
         notice={
           <>
@@ -437,13 +434,14 @@ function EnvironmentReleases({ s, list }: { s: Access; list: ListStateApi }) {
         data={rows}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.filtered ? { title: R.noMatch } : { title: R.empty, description: R.emptyDesc }}
+        noMatch={list.filtered && { title: R.noMatch, onClear: list.reset }}
+        empty={{ title: R.empty, description: R.emptyDesc }}
       />
 
       <FormDrawer
         open={createOpen}
         dirty={draft.dirty}
-        title={R.createTitle}
+        title={R.create}
         size={720}
         submitText={R.submit}
         submitting={submitRelease.isPending}

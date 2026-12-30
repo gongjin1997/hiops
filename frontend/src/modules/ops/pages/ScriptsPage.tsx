@@ -4,7 +4,6 @@ import { skipToken, useQuery } from '@tanstack/react-query'
 import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { authKeys, useNavigation, type Me } from '@/lib/auth'
 import { envHref, useCurrentEnvironment, useRequiredEnvId } from '@/lib/env'
@@ -21,7 +20,6 @@ import { nodeStatus } from '../scriptStatus/NodeStatus'
 import { templateReferences } from '../scriptReferences/TemplateReferences'
 import L from '../scriptParams/messages.json'
 import {
-  Button,
   type Column,
   CopyText,
   DataTable,
@@ -194,7 +192,8 @@ function Registry({
         {...localPage(list, query.isError || !query.data ? undefined : rows)}
         rowKey={(r) => r.id}
         query={query}
-        empty={list.filtered ? { title: S.noMatch } : { title: S.empty, description: S.emptyDesc }}
+        noMatch={list.filtered && { title: S.noMatch, onClear: list.reset }}
+        empty={{ title: S.empty, description: S.emptyDesc }}
         toolbar={{
           search: { value: list.q, onChange: list.setQ, placeholder: S.search },
           filters: [
@@ -211,12 +210,7 @@ function Registry({
           updatedAt: query.dataUpdatedAt,
           onRefresh: () => void query.refetch(),
           refreshing: query.isFetching,
-          actions: canWrite ? (
-            <Button onClick={() => setEditing('new')}>
-              <Plus />
-              {S.add}
-            </Button>
-          ) : undefined,
+          create: canWrite ? { label: S.add, onClick: () => setEditing('new') } : undefined,
         }}
       />
       {viewed && <ScriptDetail env={env} script={viewed} close={() => setViewing(undefined)} />}

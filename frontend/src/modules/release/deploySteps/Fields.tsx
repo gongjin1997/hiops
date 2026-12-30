@@ -91,7 +91,13 @@ export function DeployFields({
       {groupError && <Notice type="error">{groupError}</Notice>}
       {err && <Notice type="error">{message(err)}</Notice>}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Hint>{override ? value.application + ' · ' + value.name : L.chooseApp}</Hint>
+        <Hint>
+          {override
+            ? value.application + ' · ' + value.name
+            : value.application
+              ? L.changeApp
+              : L.chooseApp}
+        </Hint>
         <Button
           variant="outline"
           disabled={busy || base.isFetching}
