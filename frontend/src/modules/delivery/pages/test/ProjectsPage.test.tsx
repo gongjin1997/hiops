@@ -38,6 +38,7 @@ function mount(
   conflict = false,
   search = '',
   page?: (query: URLSearchParams) => unknown,
+  extra: string[] = [],
 ) {
   let items = initial
   const client = new QueryClient({
@@ -46,7 +47,11 @@ function mount(
   client.setQueryData(authKeys.me, { user: { id: 'tester', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
-    permissions: ['delivery.project:read', ...(execute ? ['delivery.project:execute'] : [])],
+    permissions: [
+      'delivery.project:read',
+      ...extra,
+      ...(execute ? ['delivery.project:execute'] : []),
+    ],
   })
   client.setQueryData(envKeys.list, [])
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -99,6 +104,29 @@ afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+})
+
+it('空环境能准备设施或直接建工程，搜索无匹配只显示清除筛选', async () => {
+  mount([], false, false, '?q=missing', undefined, [
+    'delivery.project:write',
+    'deploy.template:read',
+    'deploy.stack:execute',
+  ])
+  await screen.findByText('未找到匹配的工程')
+  expect(screen.queryByRole('link', { name: '准备基础环境' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '清除筛选' }))
+  const prepare = await screen.findByRole('link', { name: '准备基础环境' })
+  expect(prepare.getAttribute('href')).toBe('/console/env/lab/apps/templates')
+  expect(screen.getByRole('link', { name: '新建工程' }).getAttribute('href')).toBe(
+    '/console/env/lab/delivery/projects/new',
+  )
+})
+
+it('只能读工程时不提供创建和环境准备操作', async () => {
+  mount([], false, false, '', undefined, ['deploy.template:read'])
+  await screen.findByText('还没有交付工程')
+  for (const name of ['新建工程', '准备基础环境'])
+    expect(screen.queryByRole('link', { name })).toBeNull()
 })
 
 it('工程列表直接展示当前阶段，不再请求场景目录', async () => {

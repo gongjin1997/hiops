@@ -147,6 +147,12 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it('从现场规划交付时只带入当前环境、所选版本', async () => {
+  mount({ grants: ['delivery.param:read', 'delivery.project:read', 'delivery.project:write'] })
+  const link = await screen.findByRole('link', { name: '部署此版本' })
+  expect(link.getAttribute('href')).toBe('/console/env/lab/delivery/projects/new?versionId=pv-1')
+})
+
 describe('工程参数的部署规划与服务候选', () => {
   it.each(['history', 'service', 'environment', 'plan'] as const)(
     '%s 只订阅本页需要的版本、规划和分组',

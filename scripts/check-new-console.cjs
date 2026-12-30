@@ -372,7 +372,7 @@ async function checkDelivery(page, projects, versions, env) {
   const main = page.getByRole("main");
   const projName = `验收部署工程-${randomUUID().slice(0, 6)}`;
   await page.goto(`${base}${versions.href}/${encodeURIComponent(id)}`);
-  await named(main,"button","部署此版本").click();
+  await named(main,"link","部署此版本").click();
   await page.waitForURL((url)=>url.pathname===projects.href+"/new" && url.searchParams.get("versionId")===id);
   await named(header(page), "heading", "新建工程").waitFor();
   const name=formText(main,"工程名称");

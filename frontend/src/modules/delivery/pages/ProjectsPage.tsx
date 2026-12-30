@@ -4,9 +4,8 @@ import type { DeliveryProjectItem } from '@/api/schema'
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { hueOf } from '@/lib/kind'
-import { useNavigate } from '@/lib/router'
+import { projectEntry } from '@/domain/Project/projectEntry'
 
-import { Plus } from 'lucide-react'
 import { msg } from '@/i18n'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 import { usePermissions } from '@/lib/auth'
@@ -21,7 +20,6 @@ import summary from '@/lib/overview/summary.json'
 import { labelOf, statusOptions } from '@/lib/status'
 import { projectAllows } from '../util'
 import {
-  Button,
   type Column,
   DataTable,
   Mono,
@@ -46,9 +44,8 @@ const L = D.list
 export function ProjectsPage() {
   const env = useRequiredEnvId()
   const panel = useSectionPanel(env, 'delivery.projects', 'projects')
-  const navigate = useNavigate()
   const perms = usePermissions(env)
-  const canWrite = perms.has('delivery.project:write')
+  const entry = projectEntry(env, perms)
   const canExec = perms.has('delivery.project:execute')
   const list = useListState({ filterKeys: ['scenario', 'status'] })
 
@@ -218,12 +215,7 @@ export function ProjectsPage() {
           updatedAt: projects.dataUpdatedAt,
           onRefresh: () => void projects.refetch(),
           refreshing: projects.isFetching,
-          actions: canWrite ? (
-            <Button onClick={() => navigate(envHref(env, 'delivery/projects/new'))}>
-              <Plus />
-              {L.newProject}
-            </Button>
-          ) : undefined,
+          actions: entry.create,
         }}
         variant="bare"
         columns={projectCols}
@@ -235,7 +227,8 @@ export function ProjectsPage() {
         noFoot={!projects.isSuccess}
         rowKey={(r) => r.id}
         query={projects}
-        empty={list.filtered ? { title: L.noMatch } : { title: L.empty, description: L.emptyDesc }}
+        noMatch={list.filtered && { title: L.noMatch, onClear: list.reset }}
+        empty={{ title: entry.title, description: entry.description, action: entry.prepare }}
       />
       <ReasonModal
         open={canConfirm || (abandon.isPending && abandonTarget !== null)}

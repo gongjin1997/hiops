@@ -5,7 +5,8 @@ import { VersionField } from '../sections/VersionField'
 import { softwareCatalog } from '@/domain/RepositoryFiles/catalog'
 import { useAction } from '@/lib/query/action'
 import { usePermissions } from '@/lib/auth'
-import { planHref, projectCreateHref, serviceHref } from '@/lib/env/product'
+import { projectLink } from '@/domain/Project/projectEntry'
+import { planHref, serviceHref } from '@/lib/env/product'
 import { VersionServices } from '../sections/VersionServices'
 import { useNavigate, useSearchParams, useParams } from '@/lib/router'
 
@@ -237,11 +238,7 @@ export function VersionDetailPage() {
             actions={
               !perms.error && (
                 <>
-                  {!pv.disabledAt && perms.has('delivery.project:write') && (
-                    <Button onClick={() => navigate(projectCreateHref(env, pv.id))}>
-                      {D.create.deployVersion}
-                    </Button>
-                  )}
+                  {!pv.disabledAt && projectLink(env, perms, { versionId: pv.id })}
                   {perms.has('delivery.param:read') && (
                     <Button variant="outline" onClick={() => navigate(planHref(env, pv.id))}>
                       {D.sections.planning}

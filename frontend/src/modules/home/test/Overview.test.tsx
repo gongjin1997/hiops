@@ -198,6 +198,48 @@ it.each(['权限', '环境', '身份', '错属'])(
   },
 )
 
+it('空环境从总览直达准备模板或交付工程，权限变化时收回对应入口', async () => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  client.setQueryData(authKeys.me, { user: { id: 'u', subjectType: 'user' } })
+  client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
+  client.setQueryData(envKeys.list, [{ id: 'a', name: '甲区' }])
+  const access = (...permissions: string[]) => {
+    client.setQueryData(authKeys.navigation('a'), {
+      environmentId: 'a',
+      permissions: ['delivery.project:read', 'delivery.project:write', ...permissions],
+    })
+  }
+  access('deploy.template:read', 'deploy.stack:execute')
+  const requests: string[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    requests.push(url)
+    return Response.json({ items: [], total: 0, active: 0, stopped: 0 })
+  })
+  const router = createMemoryRouter(
+    [{ path: '/console/env/:env/home/*', element: <Component /> }],
+    { initialEntries: ['/console/env/a/home'] },
+  )
+  render(
+    <TestShell>
+      <QueryClientProvider client={client}>
+        <RouterProvider router={router} />
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  const prepare = await screen.findByRole('link', { name: '准备基础环境' })
+  expect(prepare.getAttribute('href')).toBe('/console/env/a/apps/templates')
+  expect(screen.getByRole('link', { name: '新建工程' }).getAttribute('href')).toBe(
+    '/console/env/a/delivery/projects/new',
+  )
+  expect(requests).toEqual(['/api/v1/environments/a/delivery/project-overview'])
+  act(() => access('deploy.template:read'))
+  await waitFor(() => expect(screen.queryByRole('link', { name: '准备基础环境' })).toBeNull())
+  expect(screen.getByRole('link', { name: '新建工程' })).toBeTruthy()
+  expect(new Set(requests).size).toBe(1)
+})
+
 it('运维总览直接是统计卡和两列卡片：没有视图页签，平台管理员也不读跨环境指标（页面设计「运维总览」）', async () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },

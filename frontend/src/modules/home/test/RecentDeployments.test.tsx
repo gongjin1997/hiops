@@ -144,8 +144,14 @@ describe('运维总览按环境授权', () => {
     [false, '本环境还没有部署记录'],
     [true, '暂无可核实开始时间的部署'],
   ] as const)('按可见堆栈呈现空状态 %s', async (hasDeployments, label) => {
-    mount([stackRead], () => Response.json({ envId: env, hasDeployments, items: [] }))
+    mount([stackRead, 'deploy.template:read', 'deploy.stack:execute'], () =>
+      Response.json({ envId: env, hasDeployments, items: [] }),
+    )
     await screen.findByText(label)
+    expect(screen.queryByRole('link', { name: '准备基础环境' })?.getAttribute('href')).toBe(
+      hasDeployments ? undefined : '/console/env/lab/apps/templates',
+    )
+    expect(screen.queryByRole('link', { name: '新建工程' })).toBeNull()
     expect(calls()).toHaveLength(1)
   })
   it('无权时不出现部署入口也不取数', () => {

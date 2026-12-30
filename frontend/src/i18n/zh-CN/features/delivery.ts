@@ -34,7 +34,9 @@ export const delivery = {
     abandoned: '工程已放弃',
     abandonExpired: '工程状态或权限已变更，请重新核对后再放弃。',
     empty: '还没有交付工程',
-    emptyDesc: '交付工程把一个产品版本部署、升级或回滚到本环境，按步骤完成准备、执行和验收。',
+    prepare: '准备基础环境',
+    firstProject: '用模板准备数据库、消息队列、Java 或 Kubernetes。环境已就绪时，直接新建工程。',
+    emptyDesc: '交付工程记录产品部署、升级、扩容、回滚和调测的进度与结果。',
     noMatch: '未找到匹配的工程',
   },
   ledger: {

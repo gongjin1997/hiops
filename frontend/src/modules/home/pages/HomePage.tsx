@@ -2,7 +2,7 @@
 import { useMemo, useState } from 'react'
 import { Link, useNavigate } from '@/lib/router'
 
-import { ClipboardCheck } from 'lucide-react'
+import { projectEntry } from '@/domain/Project/projectEntry'
 import { msg } from '@/i18n'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 import { MiniBars } from '@/domain/Chart/MiniCharts'
@@ -78,7 +78,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
 
   const canObserve = perms.has('observe.metric:read')
   const canDelivery = perms.has('delivery.project:read')
-  const canDeliveryWrite = perms.has('delivery.project:write')
+  const entry = projectEntry(env, perms)
   const canHosts = perms.has('cmdb.asset:read')
   const canHostsWrite = perms.has('cmdb.asset:write')
   const canExecRead = perms.has('ops.record:read')
@@ -209,6 +209,7 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
             env={env}
             actor={actor}
             canDelivery={canDelivery}
+            prepare={entry.prepare}
             refresh={
               <RefreshButton
                 onRefresh={() => void projects.refetch()}
@@ -230,17 +231,14 @@ function Summary({ env, actor, scope }: { env: string; actor: string; scope: str
                 query={projects}
                 empty={{
                   compact: true,
-                  title: H.projects.emptyTitle,
-                  description: H.projects.emptyDesc,
-                  action: canDeliveryWrite ? (
-                    <Button
-                      size="sm"
-                      onClick={() => navigate(envHref(env, 'delivery/projects/new'))}
-                    >
-                      <ClipboardCheck aria-hidden />
-                      {H.projects.create}
-                    </Button>
-                  ) : undefined,
+                  title: entry.title,
+                  description: entry.description,
+                  action: (entry.prepare || entry.create) && (
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      {entry.prepare}
+                      {entry.create}
+                    </div>
+                  ),
                 }}
               />
             )}

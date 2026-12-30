@@ -53,7 +53,7 @@ export const apps = {
     savedAs: '已另存为环境本地模板',
     imported: '模板已导入',
     empty: '还没有部署模板',
-    emptyDesc: '将常用的部署步骤和参数保存为模板，部署时可以重复使用。',
+    emptyDesc: '新建模板时，可从安装脚本和就绪检查生成步骤，也可以导入已有模板。',
     groupEmpty: '还没有组合模板',
     groupEmptyDesc: '选择几个部署模板，设置前后顺序后一起部署。',
     noMatch: '未找到匹配的模板',

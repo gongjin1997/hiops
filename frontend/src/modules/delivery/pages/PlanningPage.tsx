@@ -3,7 +3,8 @@ import { msg } from '@/i18n'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useListState } from '@/lib/list'
 import { useVersionImport } from '../sections/useVersionImport'
-import { planHref, projectCreateHref } from '@/lib/env/product'
+import { projectLink } from '@/domain/Project/projectEntry'
+import { planHref } from '@/lib/env/product'
 import { usePermissions } from '@/lib/auth'
 import { VersionField } from '../sections/VersionField'
 import { useRequiredEnvId } from '@/lib/env'
@@ -193,15 +194,7 @@ function Planning({ env, tab }: { env: string; tab: string }) {
           selected &&
           !selected.disabledAt &&
           !versions.error &&
-          !perms.error &&
-          perms.has('delivery.project:write') && (
-            <Button
-              className="ml-auto"
-              onClick={() => navigate(projectCreateHref(env, selected.id))}
-            >
-              {msg.delivery.create.deployVersion}
-            </Button>
-          )}
+          projectLink(env, perms, { versionId: selected.id, className: 'ml-auto' })}
       </div>
       {history ? (
         <ParamHistory env={env} />

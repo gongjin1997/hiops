@@ -2,7 +2,7 @@
 import type { Target } from '@/api/schema'
 import { useQueryClient } from '@tanstack/react-query'
 import { configChangeKeys } from '@/lib/query/config'
-import { projectCreateHref } from '@/lib/env/product'
+import { projectLink } from '@/domain/Project/projectEntry'
 import { useEffect, useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { Link, useParams } from '@/lib/router'
@@ -298,13 +298,7 @@ export function StackDetailPage() {
         title={D.runTitle}
         extra={
           <div className="flex flex-wrap items-center gap-2">
-            {stack.status === 'succeeded' &&
-              !perms.error &&
-              perms.all('delivery.project:read', 'delivery.project:write') && (
-                <Button asChild>
-                  <Link to={projectCreateHref(env)}>{D.deliver}</Link>
-                </Button>
-              )}
+            {stack.status === 'succeeded' && projectLink(env, perms, { label: D.deliver })}
             {canExec && stack.canReconcile && (
               <Button
                 variant="outline"
