@@ -724,7 +724,7 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 		receipt.Lease = work.Lease
 		expectEnrollmentCode(t, enrollmentAgentCall(t, h, agentproto.LifecycleResultPath+work.ID, node, token, receipt), want)
 	}
-	assertLatest := func(id, status, state, health, reason string) {
+	assertHistory := func(id, status, state, health, reason string) installedServiceOperation {
 		t.Helper()
 		items := history()
 		if len(items) == 0 {
@@ -735,6 +735,11 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 			item.CreatedAt.IsZero() || (item.FinishedAt == nil) != (status == "queued" || status == "leased") {
 			t.Fatalf("unexpected latest operation: %+v", item)
 		}
+		return item
+	}
+	assertLatest := func(id, status, state, health, reason string) {
+		t.Helper()
+		item := assertHistory(id, status, state, health, reason)
 		// 软件列表只取当前节点，每个应用附带最近一次操作，包含上一次安装留下的最终回执。
 		selected := list(testInstalledServices+"?nodeId="+host, viewer, 200)
 		if len(selected) != 1 || selected[0].LastOperation == nil || !reflect.DeepEqual(*selected[0].LastOperation, item) {
@@ -749,6 +754,14 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	input := installedServiceInput{Application: "search", ReleaseID: v1.ID, TaskID: v1.Nodes[0].ID, Action: "status"}
 	expectEnrollmentCode(t, request(servicePath, "unconfirmed", input, admin), 409)
 	installFinish(host, v1, installClaim(host))
+	newer := release(host, "search", "search-v2", "elasticsearch-tar")
+	exec("UPDATE release_tasks SET status='failed',result_uncertain=true WHERE release_id=$1", newer.ID)
+	exec("UPDATE release_records SET status='failed' WHERE id=$1", newer.ID)
+	if selected := list(testInstalledServices+"?nodeId="+host, viewer, 200); len(selected) != 0 {
+		t.Errorf("uncertain update left an actionable installation: %+v", selected)
+	}
+	expectEnrollmentCode(t, request(servicePath, "unknown-version", input, admin), 409)
+	exec("UPDATE release_tasks SET result_uncertain=false WHERE release_id=$1", newer.ID)
 	ordinary := release(spare, "ordinary", "elf-fixture", "")
 	installFinish(spare, ordinary, installClaim(spare))
 	expectEnrollmentCode(t, request(testInstalledServices+"/"+spare+"/operations", "ordinary", installedServiceInput{
@@ -892,7 +905,10 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	}
 	setHead(v2.Nodes[0].ID)
 	report(host, current, agentproto.LifecycleResult{Success: true, State: "active", Health: "healthy"}, 409)
-	assertLatest(drift, "leased", "", "", "")
+	assertHistory(drift, "leased", "", "", "")
+	if selected := list(testInstalledServices+"?nodeId="+host, viewer, 200); len(selected) != 0 {
+		t.Fatalf("stale pointer offered a service control: %+v", selected)
+	}
 	exec("UPDATE node_service_operations SET lease_until=clock_timestamp()-interval '1 second' WHERE id=$1", drift)
 	setHead(v3.Nodes[0].ID)
 	assertLatest(drift, "unknown", "", "unknown", "action-unconfirmed")
@@ -931,6 +947,19 @@ func TestInstalledServiceOperationsPostgres(t *testing.T) {
 	items := history()
 	if len(items) != 8 || items[0].TaskID != v3.Nodes[0].ID || items[4].ReleaseID != v2.ID || items[7].ID != id {
 		t.Fatalf("history lost an operation or its installation version: %+v", items)
+	}
+	// 旧安装不确定时可以明确发起新安装，但不能把会话开始前的旧记录留作自动回滚目标。
+	unclear := release(host, "search", "search-v2", "elasticsearch-tar")
+	exec("UPDATE release_tasks SET status='failed',result_uncertain=true WHERE release_id=$1", unclear.ID)
+	exec("UPDATE release_records SET status='failed' WHERE id=$1", unclear.ID)
+	fresh := release(host, "search", "search-v2", "elasticsearch-tar")
+	installFinish(host, fresh, installClaim(host))
+	var prior string
+	if err := s.DB.QueryRow(`SELECT coalesce(previous_release_id,'') FROM release_tasks WHERE id=$1`, fresh.Nodes[0].ID).Scan(&prior); err != nil || prior != "" {
+		t.Fatalf("recorded uncertain rollback source %q: %v", prior, err)
+	}
+	if current := list(testInstalledServices+"?nodeId="+host, viewer, 200); len(current) != 1 || current[0].TaskID != fresh.Nodes[0].ID {
+		t.Fatalf("confirmed update missing: %+v", current)
 	}
 }
 

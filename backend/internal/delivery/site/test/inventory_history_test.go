@@ -246,6 +246,21 @@ func TestDeliveryEvidenceAndInstallationAttributionPostgres(t *testing.T) {
 	if api.Version != "1.0" || api.Project == nil || api.Project.ID != "project" || api.Project.AcceptedAt == nil || api.Project.SignedAt != nil || api.Installation == nil || api.Installation.ReleaseID != "release" || api.Installation.ArtifactVersion != "1.7" || api.Installation.ConfigVersionID != "cfg-42" || api.ExternalChanges != 1 {
 		t.Fatalf("wrong delivery and release evidence: %+v", api)
 	}
+	exec(`INSERT INTO release_records(id,environment_id,name,application,artifact_id,artifact_name,artifact_version,artifact_filename,artifact_sha256,artifact_size,config_version_id,config_sha256,requested_by,status)
+ VALUES('newer',$1,'hotfix','store','art','billing','2','pkg',repeat('a',64),2,'cfg-43',repeat('b',64),'admin','failed')`, h.EnvID)
+	exec(`INSERT INTO release_tasks(id,release_id,node_id,node_name,status,result_uncertain) VALUES ('newer','newer','n','app-01','failed',true)`)
+	if api = row("api"); api.Installation != nil || api.Project == nil {
+		t.Errorf("uncertain newer task confused acceptance with installation: %+v", api)
+	}
+	exec(`UPDATE release_tasks SET result_uncertain=false WHERE id='newer'`)
+	if api = row("api"); api.Installation == nil || api.Installation.ReleaseID != "release" {
+		t.Error("confirmed failure replaced installed version")
+	}
+	exec(`UPDATE release_tasks SET status='succeeded' WHERE id='newer'`)
+	if api = row("api"); api.Installation != nil {
+		t.Errorf("stale installation: %+v", api.Installation)
+	}
+	exec(`UPDATE release_tasks SET status='failed' WHERE id='newer'`)
 	if db := row("database"); db.Project != nil || db.Installation != nil || db.ExternalChanges != 0 {
 		t.Fatalf("other service attributed to same host: %+v", db)
 	}

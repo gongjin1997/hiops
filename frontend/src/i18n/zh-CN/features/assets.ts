@@ -212,7 +212,7 @@ export const assets = {
         last: '最近一次操作',
         actions: '操作',
       },
-      empty: '这台主机上还没有平台安装的软件服务',
+      empty: '暂无已确认安装且可管理的软件服务',
       emptyNoAgent: '这台主机没有接入 hiops-agent，平台不能在上面安装和启停服务',
       status: '查询状态',
       start: '启动',

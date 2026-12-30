@@ -219,7 +219,7 @@ r.cancel_requested,t.result_uncertain,
 COALESCE(i.task_id,''),COALESCE(t.expected_task_id,''),COALESCE(i.release_id,''),
 t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $3),r.package_format
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
-LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application
+LEFT JOIN release_current_installations i ON i.node_id=t.node_id AND i.application=r.application AND i.environment_id=r.environment_id
 WHERE t.node_id=$1 AND r.environment_id=$2 AND t.status='queued' AND t.available_at<=clock_timestamp()
 AND ($4 OR r.package_format='')
 AND (r.max_concurrent_installs<=0 OR r.cancel_requested OR

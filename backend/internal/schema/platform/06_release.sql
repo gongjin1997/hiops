@@ -117,13 +117,36 @@ CREATE VIEW release_nodes AS
              WHEN token_hash='' THEN '未接入' ELSE '' END AS blocked_reason
  FROM node_agents;
 
+-- 台账指针和成功任务必须一致。后续明确失败不改变已装版本，成功或结果不明则不能再认旧登记。
+CREATE VIEW release_current_installations AS
+ SELECT i.node_id,i.application,i.release_id,i.task_id,i.queue_seq,t.updated_at AS installed_at,
+        r.environment_id,r.operation,r.package_format,r.artifact_id,r.artifact_name,r.artifact_version,
+        r.artifact_sha256,r.config_version_id,r.config_sha256,
+        prev.id AS previous_release_id,prev.artifact_id AS previous_artifact_id,
+        prev.artifact_version AS previous_artifact_version
+ FROM release_installations i
+ JOIN release_records r ON r.id=i.release_id AND r.application=i.application
+ JOIN node_agents n ON n.id=i.node_id AND n.environment_id=r.environment_id
+ JOIN release_tasks t ON t.id=i.task_id AND t.release_id=i.release_id AND t.node_id=i.node_id
+   AND t.queue_seq=i.queue_seq AND t.status='succeeded' AND NOT t.result_uncertain
+ LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.environment_id=r.environment_id
+    AND prev.application=i.application AND EXISTS (
+      SELECT FROM release_tasks prior WHERE prior.release_id=prev.id AND prior.node_id=i.node_id
+        AND prior.status='succeeded' AND NOT prior.result_uncertain AND prior.queue_seq<i.queue_seq
+    )
+ WHERE NOT EXISTS (
+   SELECT FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
+    WHERE q.node_id=i.node_id AND q.queue_seq>i.queue_seq AND qr.environment_id=r.environment_id
+      AND qr.application=i.application AND (q.status='succeeded' OR q.result_uncertain)
+ );
+
 -- 不改写历史回执。仅在原发布结束后核对是否有更新的同应用任务，以及回滚所需的两次安装凭据。
 CREATE VIEW release_task_options AS
  SELECT t.id,t.release_id,t.node_id,t.node_name,t.queue_seq,t.status,t.attempt,t.progress,t.message,
-        t.result_uncertain,t.updated_at,t.previous_release_id,r.environment_id,
+        t.result_uncertain,t.updated_at,i.previous_release_id,r.environment_id,
         CASE WHEN n.retired_at IS NULL THEN n.host_asset_id END AS host_asset_id,
         coalesce(n.name,t.node_name) AS current_name,
-        prev.artifact_version AS rollback_version,
+        i.previous_artifact_version AS rollback_version,
         CASE WHEN r.status IN ('succeeded','failed','cancelled') THEN
           CASE WHEN t.status IN ('failed','cancelled') THEN 'retry' WHEN t.status='succeeded' THEN 'rollback' END
         END AS operation,
@@ -136,19 +159,14 @@ CREATE VIEW release_task_options AS
                  AND qr.environment_id=r.environment_id AND qr.application=r.application
                  AND (q.status IN ('queued','running','succeeded') OR q.result_uncertain)
              ) THEN '节点已有更新的同应用发布'
-             WHEN t.status='succeeded' AND prev.id IS NULL THEN '缺少可回滚的上一版本'
-             WHEN t.status='succeeded' AND (i.task_id IS NULL OR t.result_uncertain) THEN '节点当前安装已改变'
+             WHEN t.status='succeeded' AND i.task_id IS NULL THEN '节点当前安装已改变'
+             WHEN t.status='succeeded' AND i.previous_release_id IS NULL THEN '缺少可回滚的上一版本'
              ELSE '' END AS blocked_reason
  FROM release_tasks t
  JOIN release_records r ON r.id=t.release_id
  LEFT JOIN release_nodes n ON n.environment_id=r.environment_id AND n.id=t.node_id
- LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application
-    AND i.release_id=r.id AND i.task_id=t.id AND i.queue_seq=t.queue_seq
- LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.environment_id=r.environment_id
-    AND prev.application=r.application AND EXISTS (
-       SELECT FROM release_tasks prior WHERE prior.release_id=prev.id AND prior.node_id=t.node_id
-        AND prior.status='succeeded' AND NOT prior.result_uncertain AND prior.queue_seq<t.queue_seq
-    );
+ LEFT JOIN release_current_installations i ON i.node_id=t.node_id AND i.application=r.application
+    AND i.release_id=r.id AND i.task_id=t.id AND i.environment_id=r.environment_id;
 
 -- 对节点上已装服务的启动、停止、重载和状态查询。
 CREATE TABLE node_service_operations (

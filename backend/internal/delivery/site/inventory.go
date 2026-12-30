@@ -204,8 +204,8 @@ func (s *Service) ListLiveInventory(ctx context.Context, envID, product, service
 )
 SELECT s.ord,COALESCE(h.n,0)+COALESCE(e.n,0),
  COALESCE(p.id,''),COALESCE(p.name,''),COALESCE(p.status,''),a.accepted_at,a.signed_at,
- COALESCE(r.id,''),COALESCE(r.application,''),COALESCE(r.artifact_name,''),COALESCE(r.artifact_version,''),
- COALESCE(r.artifact_sha256,''),COALESCE(r.config_version_id,''),COALESCE(r.config_sha256,''),t.updated_at
+ COALESCE(j.release_id,''),COALESCE(j.application,''),COALESCE(j.artifact_name,''),COALESCE(j.artifact_version,''),
+ COALESCE(j.artifact_sha256,''),COALESCE(j.config_version_id,''),COALESCE(j.config_sha256,''),j.installed_at
 FROM unnest($2::text[],$3::text[]) WITH ORDINALITY s(target_key,service_name,ord)
 JOIN delivery_live_inventory i ON i.environment_id=$1 AND i.target_key=s.target_key AND i.service_name=s.service_name
 LEFT JOIN pending h ON h.target_key=i.target_key AND h.service_name=''
@@ -215,9 +215,7 @@ LEFT JOIN delivery_v2_projects p ON p.id=x.source_ref AND p.execution_run_id=x.i
 LEFT JOIN delivery_acceptance_reports a ON a.project_id=p.id AND a.environment_id=$1 AND a.product=p.product
 LEFT JOIN apps ON apps.target_key=i.target_key AND apps.service_name=i.service_name
 LEFT JOIN node_agents n ON n.environment_id=$1 AND n.name=i.target_key AND n.retired_at IS NULL AND i.target_kind='host'
-LEFT JOIN release_installations j ON j.node_id=n.id AND j.application=apps.app
-LEFT JOIN release_records r ON r.id=j.release_id AND r.environment_id=$1 AND r.application=j.application
-LEFT JOIN release_tasks t ON t.id=j.task_id AND t.release_id=r.id AND t.node_id=n.id AND t.status='succeeded' AND t.queue_seq=j.queue_seq`,
+LEFT JOIN release_current_installations j ON j.node_id=n.id AND j.environment_id=$1 AND j.application=apps.app`,
 			envID, pq.Array(keys), pq.Array(names))
 	})
 	if err != nil {

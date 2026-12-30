@@ -74,12 +74,9 @@ func (s *Service) registerInstalledServices(mux *http.ServeMux) {
 // became the current installation on the registered node.
 const installedServiceSources = `
  FROM node_agents n
- JOIN release_installations i ON i.node_id=n.id
- JOIN release_records r ON r.id=i.release_id AND r.environment_id=n.environment_id AND r.application=i.application
- JOIN release_tasks t ON t.id=i.task_id AND t.release_id=i.release_id AND t.node_id=n.id AND t.queue_seq=i.queue_seq
- WHERE n.disabled_at IS NULL AND n.token_hash<>''
-   AND t.status='succeeded' AND NOT t.result_uncertain
-   AND r.package_format IN ('executable','elasticsearch-tar')
+ JOIN release_current_installations i ON i.node_id=n.id AND i.environment_id=n.environment_id
+ WHERE n.disabled_at IS NULL AND n.retired_at IS NULL AND n.token_hash<>''
+   AND i.package_format IN ('executable','elasticsearch-tar')
 `
 
 const serviceOperationFields = `d.id,d.node_id AS "nodeId",d.application,d.installed_release_id AS "releaseId",d.installed_task_id AS "taskId",d.action,
@@ -106,7 +103,7 @@ func (s *Service) listInstalledServices(w http.ResponseWriter, r *http.Request) 
 			return json.Unmarshal(last, &item.LastOperation)
 		}
 		return nil
-	}, `SELECT n.id,n.name,i.application,i.release_id,i.task_id,r.package_format,r.artifact_version,
+	}, `SELECT n.id,n.name,i.application,i.release_id,i.task_id,i.package_format,i.artifact_version,
  (SELECT row_to_json(op) FROM (SELECT `+serviceOperationFields+`
  FROM node_service_operations d WHERE d.environment_id=$1 AND d.node_id=n.id AND d.application=i.application
  AND d.installed_task_id IS NOT NULL ORDER BY d.created_at DESC,d.id DESC LIMIT 1) op)`+
@@ -225,7 +222,7 @@ func (s *Service) queueInstalledServiceOperation(r *http.Request, project, node,
 	}
 
 	var format, artifact, config string
-	err = tx.QueryRowContext(ctx, `SELECT r.package_format,r.artifact_sha256,r.config_sha256`+installedServiceSources+
+	err = tx.QueryRowContext(ctx, `SELECT i.package_format,i.artifact_sha256,i.config_sha256`+installedServiceSources+
 		` AND n.environment_id=$1 AND n.id=$2 AND i.application=$3 AND i.release_id=$4 AND i.task_id=$5`,
 		project, node, input.Application, input.ReleaseID, input.TaskID).Scan(&format, &artifact, &config)
 	if err != nil {
@@ -262,7 +259,7 @@ const currentInstalledServiceBinding = installedServiceSources + `
  AND n.id=d.node_id AND n.environment_id=d.environment_id AND n.name=d.target_name
  AND coalesce(n.address,'')=d.target_address AND n.token_hash=d.target_token_hash
  AND i.application=d.application AND i.release_id=d.installed_release_id AND i.task_id=d.installed_task_id
- AND r.artifact_sha256=d.installed_artifact_sha256 AND r.config_sha256=d.installed_config_sha256 AND r.package_format=d.installed_package_format
+ AND i.artifact_sha256=d.installed_artifact_sha256 AND i.config_sha256=d.installed_config_sha256 AND i.package_format=d.installed_package_format
 `
 
 func (s *Service) claimInstalledServiceOperation(w http.ResponseWriter, r *http.Request) {
