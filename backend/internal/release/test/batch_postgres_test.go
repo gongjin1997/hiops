@@ -88,6 +88,62 @@ func TestReleaseEnqueueAtomicPostgres(t *testing.T) {
 	}
 }
 
+func (b hostBatch) enqueuePair(t *testing.T) string {
+	t.Helper()
+	var id string
+	testkit.InTx(t, b.db, func(tx *sql.Tx) error {
+		targets, err := release.ReadReleaseTargets(t.Context(), tx, "main", b.ids[:2])
+		if err != nil {
+			return err
+		}
+		id, err = b.svc.InsertRelease(t.Context(), tx, "main", "initial-admin", "", "", "deploy", "", b.input, b.payload, targets)
+		return err
+	})
+	return id
+}
+
+func TestReleaseCancelAtomicPostgres(t *testing.T) {
+	batch := newHostBatch(t)
+	id := batch.enqueuePair(t)
+	cancel := func(tx *sql.Tx) error {
+		if err := store.LockReleaseProject(t.Context(), tx, "main"); err != nil {
+			return err
+		}
+		return release.RequestReleaseCancelTx(t.Context(), tx, "main", id, "initial-admin")
+	}
+	for _, tc := range []struct{ name, event, table, condition string }{
+		{"request", "UPDATE", "release_records", "NOT OLD.cancel_requested"},
+		{"second-task", "UPDATE", "release_tasks", "NEW.node_id='node-2'"},
+		{"second-event", "INSERT", "release_events", "NEW.kind='task.cancelled' AND NEW.node_id='node-2'"},
+		{"status", "UPDATE", "release_records", "NEW.status='cancelled'"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer testkit.SkipWrite(t, batch.db, tc.event, tc.table, tc.condition)()
+			tx, err := batch.db.BeginTx(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if err := cancel(tx); !errors.Is(err, store.ErrWriteCount) {
+				t.Fatalf("incomplete cancellation: %v", err)
+			}
+		})
+	}
+	// Retry the command. Both tasks change exactly once.
+	for range 2 {
+		testkit.InTx(t, batch.db, cancel)
+	}
+	var ok bool
+	err := batch.db.QueryRowContext(t.Context(), `SELECT cancel_requested AND status='cancelled'
+    AND (SELECT count(*) FROM release_tasks WHERE release_id=$1 AND status='cancelled')=2
+    AND (SELECT count(*) FROM release_events WHERE release_id=$1 AND kind='task.cancelled')=2
+    AND (SELECT count(*) FROM release_events WHERE release_id=$1 AND kind='release.cancel_requested')=1
+    FROM release_records WHERE id=$1`, id).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("cancel or duplicate changed history: %v", err)
+	}
+}
+
 func TestReleaseBatchQueueOrderPostgres(t *testing.T) {
 	batch := newHostBatch(t)
 	ctx := t.Context()

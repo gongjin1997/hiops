@@ -64,17 +64,27 @@ func RequestReleaseCancelTx(ctx context.Context, tx *sql.Tx, project, id, actor 
 	if status != "queued" && status != "running" {
 		return httpx.ReleaseConflict("发布已结束")
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE release_records SET cancel_requested=true,updated_at=clock_timestamp() WHERE id=$1`, id); err != nil {
+	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_records SET cancel_requested=true,updated_at=clock_timestamp() WHERE id=$1`, id)); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `
-WITH changed AS (
-	UPDATE release_tasks SET status='cancelled',message='尚未安装，已取消',updated_at=clock_timestamp()
-	WHERE release_id=$1 AND status='queued' AND NOT result_uncertain
-	RETURNING id,node_id,progress,message
-) INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
-SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed`, id); err != nil {
+	// Running and uncertain tasks still need a terminal report. Every other
+	// queued task must be cancelled with exactly one event.
+	var complete bool
+	if err := tx.QueryRowContext(ctx, `
+WITH pending AS (
+    SELECT id FROM release_tasks WHERE release_id=$1 AND status='queued' AND NOT result_uncertain
+), changed AS (
+    UPDATE release_tasks t SET status='cancelled',message='尚未安装，已取消',updated_at=clock_timestamp()
+    FROM pending p WHERE t.id=p.id RETURNING t.id,t.node_id,t.progress,t.message
+), events AS (
+    INSERT INTO release_events(release_id,task_id,node_id,kind,status,progress,message)
+    SELECT $1,id,node_id,'task.cancelled','cancelled',progress,message FROM changed RETURNING 1
+)
+SELECT (SELECT count(*) FROM pending)=(SELECT count(*) FROM events)`, id).Scan(&complete); err != nil {
 		return err
+	}
+	if !complete {
+		return store.ErrWriteCount
 	}
 	if err := addReleaseEvent(ctx, tx, id, "", "", "release.cancel_requested", status, 0, "已登记取消，正在确认在途节点"); err != nil {
 		return err
@@ -407,7 +417,7 @@ FROM release_records r LEFT JOIN release_tasks t ON t.release_id=r.id WHERE r.id
 		return err
 	}
 	next := ReleaseAggregate(current, cancel, total, queued, running, succeeded, failed, cancelled)
-	if _, err := tx.ExecContext(ctx, `UPDATE release_records SET status=$2,updated_at=clock_timestamp() WHERE id=$1`, id, next); err != nil {
+	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_records SET status=$2,updated_at=clock_timestamp() WHERE id=$1`, id, next)); err != nil {
 		return err
 	}
 	if next != current {
