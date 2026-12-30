@@ -49,7 +49,7 @@ import type {
   VersionScriptsView,
 } from '@/api/schema'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useProjectIndex } from '@/lib/overview/projects'
+import { projectListKey } from '@/lib/overview/projects'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
 import {
   access,
@@ -108,7 +108,7 @@ type HistoryFilters = {
 
 export const deliveryKeys = {
   scenarios: (env: string) => [env, 'delivery', 'scenarios'] as const,
-  projects: (env: string) => [env, 'delivery', 'projects'] as const,
+  projects: projectListKey,
   project: (env: string, id: string, item?: string) =>
     [env, 'delivery', 'project', id, ...(item === undefined ? [] : ['attention', item])] as const,
   report: (env: string, id: string) => [env, 'delivery', 'report', id] as const,
@@ -147,8 +147,6 @@ export const useScenarios = (env: string) =>
     select: (d) => d.items,
     staleTime: 60_000,
   })
-
-export const useProjects = (env: string) => useProjectIndex(env, deliveryKeys.projects(env))
 
 export const useProject = (env: string, id: string | undefined, item?: string) =>
   useQuery({

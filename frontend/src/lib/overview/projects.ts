@@ -6,6 +6,7 @@ import type {
 } from '@/api/schema'
 import { authKeys, useMe, useNavigation, type Me, type Navigation } from '@/lib/auth'
 import { envApi } from '@/lib/env'
+import type { ListState } from '@/lib/list'
 import { api } from '@/lib/request/client'
 import { readAllPages } from '@/lib/request/pages'
 import L from './summary.json'
@@ -15,20 +16,41 @@ export const inProgress = (status: string) => status === 'running' || status ===
 const validProject = (env: string, row: DeliveryProjectItem) =>
   row?.envId === env && typeof row.status === 'string' && !!row.status
 
-export function readProjectPage(
-  env: string,
-  query: { limit: number; cursor?: string; q?: string },
-  signal: AbortSignal,
-  current?: () => boolean,
-) {
-  return api.get<DeliveryProjectPage>(envApi(env, '/delivery/projects'), {
+const validRows = (env: string, items: DeliveryProjectItem[]) =>
+  items.every((row) => validProject(env, row) && typeof row.id === 'string' && row.id.trim()) &&
+  new Set(items.map((row) => row.id)).size === items.length
+
+export const projectListKey = (env: string) => [env, 'delivery', 'projects'] as const
+
+type ProjectSearch = {
+  limit: number
+  cursor?: string
+  q?: string
+  scenario?: string
+  status?: string
+}
+
+function projectRequest(signal: AbortSignal, current?: () => boolean, query?: ProjectSearch) {
+  return {
     query,
     signal,
     expectedStatus: 200,
     get skipAuthRedirect() {
       return signal.aborted || current?.() === false
     },
-  })
+  }
+}
+
+export function readProjectPage(
+  env: string,
+  query: ProjectSearch,
+  signal: AbortSignal,
+  current?: () => boolean,
+) {
+  return api.get<DeliveryProjectPage>(
+    envApi(env, '/delivery/projects'),
+    projectRequest(signal, current, query),
+  )
 }
 
 export function readProjects(env: string, signal: AbortSignal, current: () => boolean) {
@@ -49,14 +71,15 @@ function scope(env: string, me?: Me, nav?: Navigation) {
       me.user.id,
       me.user.subjectType,
       nav.permissions.includes('delivery.project:write'),
+      nav.permissions.includes('delivery.project:execute'),
     ])
   )
 }
 
-// 两个视图共用权限范围和刷新条件，摘要与全量列表分别缓存。
+// 两个视图共用权限范围和刷新条件，摘要与工程分页分别缓存。
 function useProjectQuery<T>(
   env: string,
-  base: readonly string[],
+  view: ProjectSearch | 'overview',
   load: (signal: AbortSignal, current: () => boolean) => Promise<T>,
   running: (data: T) => boolean,
 ) {
@@ -76,7 +99,7 @@ function useProjectQuery<T>(
     )
   }
   return useQuery({
-    queryKey: [...base, key],
+    queryKey: [...projectListKey(env), view, key],
     enabled: !!key,
     gcTime: 0,
     staleTime: 0,
@@ -87,29 +110,48 @@ function useProjectQuery<T>(
   })
 }
 
-export function useProjectIndex(env: string, base: readonly string[]) {
+export function useProjects(env: string, list: ListState) {
+  const { scenario, status } = list.filters
+  const query = {
+    q: list.q.trim(),
+    scenario,
+    status,
+    limit: list.pageSize,
+    cursor: list.before || undefined,
+  }
   return useProjectQuery(
     env,
-    base,
-    (signal, current) => readProjects(env, signal, current),
-    (rows) => rows.some((p) => inProgress(p.status)),
+    query,
+    async (signal, current) => {
+      const data = await readProjectPage(env, query, signal, current)
+      const { items, nextCursor } = data
+      if (
+        signal.aborted ||
+        !current() ||
+        !Array.isArray(items) ||
+        items.length > query.limit ||
+        !validRows(env, items) ||
+        (nextCursor !== undefined &&
+          (typeof nextCursor !== 'string' ||
+            !nextCursor.trim() ||
+            !items.length ||
+            nextCursor === query.cursor))
+      )
+        throw new Error(L.invalid)
+      return data
+    },
+    (page) => page.items.some((p) => inProgress(p.status)),
   )
 }
 
 export function useProjectOverview(env: string) {
   return useProjectQuery(
     env,
-    [env, 'delivery', 'projects', 'overview'],
+    'overview',
     async (signal, current) => {
       const data = await api.get<DeliveryProjectOverview>(
         envApi(env, '/delivery/project-overview'),
-        {
-          signal,
-          expectedStatus: 200,
-          get skipAuthRedirect() {
-            return signal.aborted || !current()
-          },
-        },
+        projectRequest(signal, current),
       )
       if (signal.aborted || !current() || !Array.isArray(data?.items)) throw new Error(L.invalid)
       const { items, total, active, stopped } = data
@@ -117,8 +159,7 @@ export function useProjectOverview(env: string) {
         ![total, active, stopped].every((n) => Number.isSafeInteger(n) && n >= 0) ||
         active + stopped > total ||
         items.length !== Math.min(total, 8) ||
-        items.some((p) => !validProject(env, p) || typeof p.id !== 'string' || !p.id.trim()) ||
-        new Set(items.map((p) => p.id)).size !== items.length
+        !validRows(env, items)
       )
         throw new Error(L.invalid)
       return data

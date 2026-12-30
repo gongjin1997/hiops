@@ -1276,6 +1276,29 @@ func TestProjectOverviewPostgres(t *testing.T) {
 	f.read("out of scope", emptyPath, 404)
 }
 
+func TestProjectInProgressPagesPostgres(t *testing.T) {
+	f := setupLedger(t)
+	f.sql(`UPDATE delivery_v2_projects SET scenario='deploy', status=CASE id
+ WHEN 'project-002' THEN 'running' WHEN 'project-003' THEN 'verifying' WHEN 'project-004' THEN 'stopped'
+ WHEN 'project-other' THEN 'running' ELSE 'accepted' END, created_at='2026-11-01'::timestamptz`)
+	const active = candidatesPath + "?q=PrOjEcT-&scenario=deploy&status=in_progress&limit=1"
+	first := f.candidates("running and verifying", active)
+	if len(first.Items) != 1 || first.Items[0].ID != "project-003" || first.NextCursor == "" {
+		t.Fatal("missing verification project or cursor", first)
+	}
+	second := f.candidates("next active", active+"&cursor="+first.NextCursor)
+	if len(second.Items) != 1 || second.Items[0].ID != "project-002" || second.NextCursor != "" {
+		t.Fatal("unexpected deployments", second)
+	}
+	f.read("changed status", candidatesPath+"?status=running&q=PrOjEcT-&scenario=deploy&limit=1&cursor="+first.NextCursor, 400)
+	for _, filter := range []string{"status=running", "status=verifying", "status=stopped"} {
+		page := f.candidates(filter, candidatesPath+"?"+filter)
+		if len(page.Items) != 1 || "status="+page.Items[0].Status != filter {
+			t.Fatal("status mismatch", filter, page)
+		}
+	}
+}
+
 func TestProjectCandidatesPagingPostgres(t *testing.T) {
 	f := setupLedger(t)
 	f.sql(`UPDATE delivery_v2_projects SET created_at=CASE WHEN id='project-001' THEN '2026-12-01T00:00:00Z'::timestamptz ELSE '2026-12-02T00:00:00.123456Z'::timestamptz END,

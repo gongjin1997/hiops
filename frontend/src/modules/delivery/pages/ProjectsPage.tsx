@@ -1,6 +1,6 @@
 import type { DeliveryProjectItem } from '@/api/schema'
 // 交付工程（页面设计「交付工程」，列表模式）：一张填满的列表卡片。已验收的交付在“交付台账”菜单里。
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { hueOf } from '@/lib/kind'
 import { useNavigate } from '@/lib/router'
@@ -10,12 +10,12 @@ import { msg } from '@/i18n'
 import { projectStageProgress } from '@/lib/overview/projectStage'
 import { usePermissions } from '@/lib/auth'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useListState, localPage } from '@/lib/list'
+import { useListState, useCursorPager } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { enc } from '@/lib/request/client'
-import { acceptanceReportUrl, deliveryKeys, executeProjectAction, useProjects } from '../api'
-import { inProgress } from '@/lib/overview/projects'
+import { acceptanceReportUrl, deliveryKeys, executeProjectAction } from '../api'
+import { useProjects } from '@/lib/overview/projects'
 import summary from '@/lib/overview/summary.json'
 import { labelOf, statusOptions } from '@/lib/status'
 import { projectAllows } from '../util'
@@ -52,7 +52,8 @@ export function ProjectsPage() {
 
   const [abandonTarget, setAbandonTarget] = useState<DeliveryProjectItem | null>(null)
 
-  const projects = useProjects(env)
+  const projects = useProjects(env, list)
+  const pager = useCursorPager(list, projects.data?.nextCursor)
 
   const client = useQueryClient()
   const abandon = useAction(
@@ -71,7 +72,7 @@ export function ProjectsPage() {
     },
   )
 
-  const current = abandonTarget && projects.data?.find((p) => p.id === abandonTarget.id)
+  const current = abandonTarget && projects.data?.items.find((p) => p.id === abandonTarget.id)
   const canConfirm = !!(
     abandonTarget &&
     current &&
@@ -87,25 +88,6 @@ export function ProjectsPage() {
       void toast.info(L.abandonExpired)
     }
   }, [abandonTarget, canConfirm, abandon.isPending])
-
-  const filteredProjects = useMemo(() => {
-    const kw = list.q.trim().toLowerCase()
-    return (projects.error ? [] : (projects.data ?? [])).filter((p) => {
-      if (list.filters.scenario && p.scenario !== list.filters.scenario) return false
-      if (
-        list.filters.status === 'in_progress'
-          ? !inProgress(p.status)
-          : list.filters.status && p.status !== list.filters.status
-      )
-        return false
-      if (!kw) return true
-      return (
-        p.name.toLowerCase().includes(kw) ||
-        p.product.toLowerCase().includes(kw) ||
-        (p.targetVersion ?? '').toLowerCase().includes(kw)
-      )
-    })
-  }, [projects.data, projects.error, list.q, list.filters])
 
   const scenarioOptions = Object.entries(D.scenario).map(([value, label]) => ({ value, label }))
   const projectStatuses = [
@@ -243,7 +225,9 @@ export function ProjectsPage() {
         }}
         variant="bare"
         columns={projectCols}
-        {...localPage(list, projects.error || !projects.data ? undefined : filteredProjects)}
+        data={projects.isError ? undefined : projects.data?.items}
+        cursor={pager}
+        noFoot={!projects.isSuccess}
         rowKey={(r) => r.id}
         query={projects}
         empty={list.filtered ? { title: L.noMatch } : { title: L.empty, description: L.emptyDesc }}

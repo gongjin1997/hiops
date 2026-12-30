@@ -348,11 +348,11 @@ func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryPro
 FROM delivery_v2_projects p
 WHERE environment_id=$1
  AND ($2='' OR scenario=$2)
- AND ($3='' OR status=$3)
+ AND ($3='' OR status=$3 OR ($3='in_progress' AND status IN ($8,$9)))
  AND ($4='' OR strpos(lower(id),lower($4))>0 OR strpos(lower(name),lower($4))>0
       OR strpos(lower(product),lower($4))>0 OR strpos(lower(target_version),lower($4))>0)
  AND ($5='' OR (created_at,id)<($6,$5))
-ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1)
+ORDER BY created_at DESC,id DESC LIMIT $7`, q.env, q.scenario, q.status, q.search, after.ID, after.At, limit+1, StatusRunning, StatusVerifying)
 	return DeliveryProjectPage{Items: items, NextCursor: next}, err
 }
 

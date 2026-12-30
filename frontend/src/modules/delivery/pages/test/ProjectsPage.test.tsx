@@ -32,7 +32,13 @@ const ready: DeliveryProject = {
 }
 const requests: { path: string; body: unknown }[] = []
 
-function mount(initial: DeliveryProject[], execute = true, conflict = false) {
+function mount(
+  initial: DeliveryProject[],
+  execute = true,
+  conflict = false,
+  search = '',
+  page?: (query: URLSearchParams) => unknown,
+) {
   let items = initial
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -45,7 +51,10 @@ function mount(initial: DeliveryProject[], execute = true, conflict = false) {
   client.setQueryData(envKeys.list, [])
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     if (path.includes('/delivery/scenarios')) requests.push({ path, body: null })
-    if (path.includes('/delivery/projects?')) return Response.json({ items })
+    if (path.includes('/delivery/projects?'))
+      return Response.json(
+        page ? page(new URL(path, 'http://hiops.local').searchParams) : { items },
+      )
     if (init.method === 'POST') {
       requests.push({ path, body: JSON.parse(String(init.body)) })
       if (conflict) {
@@ -63,7 +72,7 @@ function mount(initial: DeliveryProject[], execute = true, conflict = false) {
   render(
     <TestShell>
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={['/console/env/lab/delivery/projects']}>
+        <MemoryRouter initialEntries={['/console/env/lab/delivery/projects' + search]}>
           <Routes>
             <Route path="/console/env/:env/delivery/projects" element={<ProjectsPage />} />
           </Routes>
@@ -103,6 +112,34 @@ it('工程列表直接展示当前阶段，不再请求场景目录', async () =
   await screen.findByText('候选工程')
   expect(screen.getByRole('img', { name: '第 3 阶段，共 4 阶段：部署与调测' })).toBeTruthy()
   expect(requests).toEqual([])
+})
+
+it('进行中的工程按条件只取当前页，翻页带上游标，返回第一页移除游标', async () => {
+  const queries: URLSearchParams[] = []
+  mount([], true, false, '?scenario=deploy&status=in_progress&q=demo', (params) => {
+    queries.push(params)
+    return params.get('cursor')
+      ? { items: [{ ...ready, id: 'p2', name: '下一批工程', status: 'running' }] }
+      : { items: [{ ...ready, status: 'verifying' }], nextCursor: 'next-1' }
+  })
+  await screen.findByText('候选工程')
+  expect(queries).toHaveLength(1)
+  expect(queries[0].get('cursor')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '下一页' }))
+  await screen.findByText('下一批工程')
+  expect(screen.queryByText('候选工程')).toBeNull()
+  expect(queries[1].get('cursor')).toBe('next-1')
+  fireEvent.click(screen.getByRole('button', { name: '上一页' }))
+  await screen.findByText('候选工程')
+  expect(queries).toHaveLength(3)
+  expect(queries[2].get('cursor')).toBeNull()
+  for (const query of queries)
+    expect(Object.fromEntries(query)).toMatchObject({
+      q: 'demo',
+      scenario: 'deploy',
+      status: 'in_progress',
+      limit: '20',
+    })
 })
 
 const abandonButton = () => screen.queryAllByRole('button', { name: '放弃工程' })

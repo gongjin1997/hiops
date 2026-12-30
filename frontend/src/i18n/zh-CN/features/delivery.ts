@@ -8,7 +8,7 @@ export const delivery = {
     rollback: '回滚',
   } as Record<string, string>,
   list: {
-    search: '搜索工程名称或版本',
+    search: '搜索编号、名称、产品或版本',
     scenario: '场景',
     status: '状态',
     newProject: '新建工程',
