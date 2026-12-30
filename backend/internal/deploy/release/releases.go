@@ -344,11 +344,10 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 		}
 	}
 	if input.ConfigVersionID == "" {
-		// R-10: no config version chosen -> keep the config of the latest successful
-		// release of this application.
+		// 不同节点可并行发布。成功终态的 updated_at 是最后一台节点完成的时间，不能按受理顺序选配置。
 		err = tx.QueryRowContext(ctx, `SELECT config_version_id,config_sha256 FROM release_records
  WHERE environment_id=$1 AND application=$2 AND status='succeeded'
- ORDER BY created_at DESC, id DESC LIMIT 1`, project, input.Application).Scan(&x.ConfigVersionID, &x.ConfigSHA256)
+ ORDER BY updated_at DESC, id DESC LIMIT 1`, project, input.Application).Scan(&x.ConfigVersionID, &x.ConfigSHA256)
 		if errors.Is(err, sql.ErrNoRows) {
 			fe.Add("configVersionId", "这个应用还没有成功的发布，首次发布请选择配置版本")
 		} else if err != nil {

@@ -31,6 +31,7 @@ CREATE TABLE release_records (
 );
 CREATE INDEX ON release_records (environment_id, created_at DESC, id DESC);
 CREATE INDEX ON release_records (environment_id, started_at DESC, id DESC) WHERE started_at IS NOT NULL;
+CREATE INDEX ON release_records (environment_id, application, updated_at DESC, id DESC) WHERE status='succeeded';
 CREATE UNIQUE INDEX ON release_records (environment_id, requested_by, idempotency_key) WHERE idempotency_key IS NOT NULL;
 CREATE UNIQUE INDEX ON release_records (environment_id, id);
 
