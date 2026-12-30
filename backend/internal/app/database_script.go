@@ -6,7 +6,7 @@ import (
 	"errors"
 
 	"hiops/internal/deploy/api/sqlfiles"
-	"hiops/internal/deploy/stack"
+	"hiops/internal/deploy/binding"
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
@@ -36,7 +36,7 @@ func (s *Server) databaseScriptText(ctx context.Context, req execution.DispatchR
 	}
 	// 两类环境文件都属于受理的部署，不能靠请求参数指定其他产品的文件。
 	var known bool
-	if err := db.QueryRowContext(ctx, `SELECT true FROM deploy_stacks d JOIN exec_runs r ON `+stack.RunJoin+`
+	if err := db.QueryRowContext(ctx, `SELECT true FROM deploy_stacks d JOIN exec_runs r ON `+binding.RunJoin+`
  JOIN exec_steps step ON step.run_id=r.id AND step.step_key=$3
  WHERE d.execution_run_id=$1 AND r.environment_id=$2 AND step.executor_type='sqlTool'`, req.RunID, req.EnvID, req.StepKey).Scan(&known); err != nil {
 		return "", errors.New("无法核对数据库脚本的部署记录和步骤")

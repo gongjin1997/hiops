@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/deploy/stack"
+	"hiops/internal/deploy/binding"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
 )
@@ -17,7 +17,7 @@ import (
 // 归属不匹配时仍保留堆栈，隐藏执行编号、状态和执行相关操作。
 const (
 	stackUnavailable = "unavailable"
-	stackRunSource   = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + stack.RunJoin + ` AND r.environment_id=$1`
+	stackRunSource   = ` FROM deploy_stacks d LEFT JOIN exec_runs r ON ` + binding.RunJoin + ` AND r.environment_id=$1`
 	stackSource      = stackRunSource + ` LEFT JOIN deploy_run_groups g ON g.id=d.run_group_id `
 	stackColumns     = `d.id,d.name,d.service_name,d.template_id,d.template_version,d.template_revision,d.template_name,
  d.run_group_id,d.run_group_version,COALESCE(g.name,''),d.created_by,d.created_at,coalesce(r.id,''),coalesce(r.status,'unavailable'),r.started_at`

@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	"hiops/internal/deploy/stack"
+	"hiops/internal/deploy/binding"
 	"hiops/internal/httpx"
 )
 
@@ -63,7 +63,7 @@ func (scope envScope) recentDeployments(ctx context.Context, tx *sql.Tx) (Recent
 	rows, err := tx.QueryContext(ctx, `SELECT id,name,object_name,kind,status,started_at FROM (
  (SELECT d.id,d.name,d.service_name AS object_name,
  CASE WHEN d.run_group_id<>'' THEN 'run-group' ELSE 'template' END AS kind,r.status,r.started_at,d.seq
- FROM exec_runs r JOIN deploy_stacks d ON `+stack.RunJoin+`
+ FROM exec_runs r JOIN deploy_stacks d ON `+binding.RunJoin+`
  WHERE r.environment_id=$1 AND `+recentWindow("r.started_at", "d.id")+`
  ORDER BY r.started_at DESC,d.seq DESC,d.id DESC LIMIT $2)
  UNION ALL

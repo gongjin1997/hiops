@@ -10,6 +10,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/deploy/binding"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/store"
 )
@@ -49,13 +50,6 @@ type OpsBinding struct {
 	State             CheckState
 }
 
-// RunJoin 核对堆栈 d 和执行 r 的来源、版本及发起人。环境由请求限定。
-const RunJoin = `r.id=d.execution_run_id AND r.kind='template' AND r.actor=d.created_by
- AND r.source_ref=d.template_id||d.run_group_id
- AND r.inputs_json=CASE WHEN d.run_group_id=''
-   THEN jsonb_build_object('templateId',d.template_id,'templateVersion',d.template_version,'templateRevision',d.template_revision)
-   ELSE jsonb_build_object('runGroupId',d.run_group_id,'runGroupVersion',d.run_group_version,'members',d.members) END`
-
 // 运维详情需要完整配置。单独的命令、回执和状态检查只读取各自用到的行。
 type OpsRead uint8
 
@@ -88,7 +82,7 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 	var state []byte
 	err := tx.QueryRowContext(ctx, `SELECT d.template_id,d.template_version,d.template_revision,d.execution_run_id,d.service_name,
  r.status IN ('succeeded','succeeded_with_warnings'),CASE WHEN $3 THEN d.ops_check END
- FROM deploy_stacks d JOIN exec_runs r ON `+RunJoin+` AND r.environment_id=$2
+ FROM deploy_stacks d JOIN exec_runs r ON `+binding.RunJoin+` AND r.environment_id=$2
  WHERE d.id=$1 AND d.template_id<>'' AND EXISTS(
  SELECT FROM env_storages WHERE environment_id=$2 AND namespace=current_schema())`+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &b.ServiceName, &ready, &state)
 	if err != nil {
