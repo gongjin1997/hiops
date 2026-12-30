@@ -2257,13 +2257,13 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		"username": "admin", "password": "menu-iam-password-01",
 	}, nil, 200, nil))
 
-	// 2. GET /api/v1/system/menus returns 54 canonical items (11 top-level + 43 second-level, including delivery.versions), no visibility field.
+	// 2. GET /api/v1/system/menus returns 54 canonical items (10 top-level + 44 second-level, including delivery.versions), no visibility field.
 	var menuResp struct {
 		Items []menu.SystemMenuSettingView `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/system/menus", nil, adminCookie, 200, &menuResp)
 	if len(menuResp.Items) != 54 {
-		t.Fatalf("expected 54 canonical menu items (11+43), got %d", len(menuResp.Items))
+		t.Fatalf("expected 54 canonical menu items (10+44), got %d", len(menuResp.Items))
 	}
 	hasVersionsMenu := false
 	for _, it := range menuResp.Items {
@@ -2302,8 +2302,8 @@ func TestIAMNavigationAndMenuManagementNoVisibility(t *testing.T) {
 		Items []menu.NavigationNode `json:"items"`
 	}
 	identityRequest(t, h, "GET", "/api/v1/me/navigation?environment=main", nil, adminCookie, 200, &navResp)
-	if len(navResp.Items) != 11 {
-		t.Fatalf("expected 11 groups for initial admin (10 env + 1 system), got %d", len(navResp.Items))
+	if len(navResp.Items) != 10 {
+		t.Fatalf("expected 10 groups for initial admin (9 env + 1 system), got %d", len(navResp.Items))
 	}
 	if navResp.Items[0].Key != "audit" || navResp.Items[0].Name != "合规审计" {
 		t.Fatalf("expected reordered & renamed audit menu first, got %+v", navResp.Items[0])
@@ -3094,7 +3094,7 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 		}
 	}
 
-	// 4. Navigation catalog matches DESIGN.md「导航」 (11 top-level + 43 second-level = 54 items).
+	// 4. Navigation catalog matches DESIGN.md「导航」 (10 top-level + 44 second-level = 54 items).
 	defs := iammenu.CanonicalNavigationDefs()
 	topCount, childCount := 0, 0
 	for _, d := range defs {
@@ -3107,8 +3107,8 @@ func TestZ7G07RetiredRoutesPermissionsMenusAndOpenAPI(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 43 {
-		t.Errorf("Z7: expected 11 top-level + 43 second-level menus, got %d + %d", topCount, childCount)
+	if topCount != 10 || childCount != 44 {
+		t.Errorf("Z7: expected 10 top-level + 44 second-level menus, got %d + %d", topCount, childCount)
 	}
 }
 

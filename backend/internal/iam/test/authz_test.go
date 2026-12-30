@@ -56,8 +56,8 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 			childCount++
 		}
 	}
-	if topCount != 11 || childCount != 43 {
-		t.Fatalf("expected 11 top-level and 43 second-level menus, got %d and %d", topCount, childCount)
+	if topCount != 10 || childCount != 44 {
+		t.Fatalf("expected 10 top-level and 44 second-level menus, got %d and %d", topCount, childCount)
 	}
 
 	keySet := func(nodes []menu.NavigationNode) map[string]bool {
@@ -122,6 +122,10 @@ func TestCanonicalNavigationAndPermissionComputation(t *testing.T) {
 		"overview":            "/console/env/{env}/home",
 		"deploy":              "/console/env/{env}/apps",
 		"deploy.templates":    "/console/env/{env}/apps/templates",
+		"deploy.records":      "/console/env/{env}/apps/records",
+		"deploy.workflows":    "/console/env/{env}/apps/workflows",
+		"deploy.schedules":    "/console/env/{env}/apps/schedules",
+		"config.manifests":    "/console/env/{env}/config/manifests",
 		"gateway":             "/console/env/{env}/api",
 		"gateway.routes":      "/console/env/{env}/api/routes",
 		"gateway.upstreams":   "/console/env/{env}/api/upstreams",

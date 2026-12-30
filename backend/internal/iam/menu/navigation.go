@@ -67,10 +67,10 @@ type SystemMenuSettingView struct {
 	ShowOrder   int    `json:"showOrder"`
 }
 
-// CanonicalNavigationDefs returns the exact 11 top-level and 45 second-level menus from DESIGN.md「导航」.
+// CanonicalNavigationDefs returns the 10 top-level and 44 second-level menus from DESIGN.md「导航」.
 func CanonicalNavigationDefs() []NavigationItemDef {
 	return []NavigationItemDef{
-		// 11 top-level menus (all 4 Chinese chars, paths per DESIGN.md「地址」)
+		// 10 top-level menus (all 4 Chinese chars, paths per DESIGN.md「地址」)
 		{Key: "overview", DefaultName: "运维总览", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/home", AnyEnvRead: true, DefaultOrder: 10},
 		{Key: "delivery", DefaultName: "交付管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery", DefaultOrder: 30},
 		{Key: "deploy", DefaultName: "应用部署", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps", DefaultOrder: 50},
