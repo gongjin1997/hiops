@@ -11,7 +11,6 @@ import (
 	"hiops/internal/configcenter"
 	"maps"
 	"slices"
-	"sort"
 	"strings"
 
 	"hiops/internal/delivery/version"
@@ -44,7 +43,8 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 type precheckPlan struct {
 	services     []version.ServiceSpec
 	definitions  []version.ParamDefinition
-	targetIssues map[string]string
+	targets      map[string]DeploymentTarget
+	conflicts    []portConflict
 	version      *version.SitePlanVersion
 	serviceNames []string
 	sourceDigest string
@@ -77,34 +77,19 @@ type precheckInputs struct {
 func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) {
 	names := servicesIn(scope)
 	p.certificates = slices.DeleteFunc(p.certificates, func(c configcenter.Certificate) bool { return c.ServiceName != "" && !names.includes(c.ServiceName) })
-	p.targetIssues = map[string]string{}
-	bindings := make(map[string]*ServiceBinding, len(p.bindings))
-	for i := range p.bindings {
-		bindings[p.bindings[i].ServiceName] = &p.bindings[i]
-	}
+	p.targets = resolvedTargets(v.Services, p.bindings, names)
+	p.conflicts = portConflicts(p.targets, p.bindings)
 	required := make(map[string]bool)
 	for _, svc := range v.Services {
 		selected := names.includes(svc.Name)
 		if svc.Connection != "" {
 			required[svc.Connection] = required[svc.Connection] || selected
 		}
-		b := bindings[svc.Name]
-		if b == nil {
-			b = &ServiceBinding{}
-		}
-		target := b.Resolve(svc)
-		b.TargetKind = target.Kind
-		if target.Kind != "host" {
-			b.Hosts, b.GroupHosts, b.DynamicGroupID, b.Port = nil, nil, "", 0
-		}
 		if !selected {
 			continue
 		}
 		p.services = append(p.services, svc)
-		if target.Problem != "" {
-			p.targetIssues[svc.Name] = target.Problem
-		}
-		if target.Kind == "container" {
+		if p.targets[svc.Name].Kind == "container" {
 			p.containers = append(p.containers, svc.Name)
 		}
 	}
@@ -143,7 +128,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 		return precheckInputs{}, err
 	}
 	in.plan.selectInputs(&version.SitePlanVersion{Services: pv.Services, Parameters: pv.Parameters, Connections: pv.Connections}, in.scope)
-	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, in.plan.bindings, in.scope)
+	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, in.plan.targets)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
 	}
@@ -168,8 +153,6 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, pro
 	var err error
 	if prior != nil {
 		plan = *prior
-		// 不同回滚版本的部署方式可以不同，不能改写下一版要用的原始绑定。
-		plan.bindings = slices.Clone(prior.bindings)
 	} else {
 		plan.bindings, err = s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
 		if err != nil {
@@ -211,7 +194,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 		return "", "", err
 	}
 	plan.selectInputs(v, scope)
-	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
+	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.targets)
 	if err != nil {
 		return "", "", err
 	}
@@ -238,32 +221,13 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 		return "", nil, err
 	}
 
-	// Other services still participate in port conflicts. Only the services
-	// checked by this run contribute node state.
-	bindings := append([]ServiceBinding(nil), plan.bindings...)
-	sort.Slice(bindings, func(i, j int) bool { return bindings[i].ServiceName < bindings[j].ServiceName })
-	for _, b := range bindings {
-		hosts := b.TargetHosts()
-		slices.Sort(hosts)
-		if err := enc.Encode([]any{"binding", b.ServiceName, b.TargetKind, hosts, b.Port, b.Replicas}); err != nil {
-			return "", nil, err
-		}
-		if len(b.Spec) > 0 && (len(scope) == 0 || slices.Contains(scope, b.ServiceName)) {
-			if err := enc.Encode([]any{"resources", b.ServiceName, b.Spec}); err != nil {
-				return "", nil, err
-			}
-		}
-	}
 	for _, c := range plan.certificates {
 		if err := enc.Encode([]any{"cert", c.ID, c.Name, c.ServiceName, c.Subject, c.ExpiresAt.UTC(), c.ExpiryStatus}); err != nil {
 			return "", nil, err
 		}
 	}
 
-	if err := enc.Encode(plan.targetIssues); err != nil {
-		return "", nil, err
-	}
-	if err := enc.Encode(plan.params); err != nil {
+	if err := enc.Encode([]any{plan.targets, plan.conflicts, plan.params}); err != nil {
 		return "", nil, err
 	}
 

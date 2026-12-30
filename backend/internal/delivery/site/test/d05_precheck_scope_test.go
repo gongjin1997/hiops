@@ -435,6 +435,59 @@ func TestPrecheckQueryScopePostgres(t *testing.T) {
 	}
 }
 
+func TestPrecheckIgnoresUnrelatedTargetsPostgres(t *testing.T) {
+	h, pv, other := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	s := h.Server.Sites
+	host := h.Agents[0].Name
+	save := func(name, target string, port, replicas int) {
+		t.Helper()
+		_, err := s.SaveSitePlan(ctx, h.EnvID, site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: []site.ServiceBinding{{ServiceName: name, Hosts: []string{target}, Port: port, Replicas: replicas}}}, "planner", "planner", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func() site.PrecheckRun {
+		t.Helper()
+		run, err := s.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return run
+	}
+	gate := func(want bool) {
+		t.Helper()
+		ok, issues := s.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"})
+		if ok != want {
+			t.Errorf("allowed=%t want=%t issues=%v", ok, want, issues)
+		}
+	}
+	save("cfg-core", host, 8123, 1)
+	first := check()
+	if !first.GateSatisfied {
+		t.Fatal("planned service should pass")
+	}
+	save(other, host, 8100, 2)
+	gate(true)
+	save(other, "different-host", 8123, 3)
+	gate(true)
+	if second := check(); !second.GateSatisfied || second.InputDigest != first.InputDigest {
+		t.Error("unrelated target or port invalidated selected service")
+	}
+	save(other, host, 8123, 2)
+	gate(false)
+	clash := check()
+	if clash.GateSatisfied || !slices.ContainsFunc(clash.Items, func(it site.PrecheckItem) bool {
+		return it.Category == "port_check" && it.ServiceName == "cfg-core" && it.TargetHost == host && strings.Contains(it.Message, other)
+	}) {
+		t.Fatal("port conflict must name the in-scope service and its peer")
+	}
+	save(other, host, 8124, 2)
+	if next := check(); !next.GateSatisfied || next.InputDigest != first.InputDigest {
+		t.Fatal("clearing a conflict should restore effective inputs")
+	}
+}
+
 func TestPrecheckUsesOnlyProjectInputsPostgres(t *testing.T) {
 	h, pv, unused := scopedPrecheckPlan(t)
 	ctx := t.Context()

@@ -1400,8 +1400,8 @@ func TestB13StaleConfirmationPostgres(t *testing.T) {
 		EnvID: h.EnvID, Product: pv[0].Product, ServiceName: "web", TargetKey: h.Agents[0].Name,
 		VersionID: pv[0].ID, Version: pv[0].Version, ArtifactDigest: version.ComputeServiceComponentDigests(pv[0])["web"].Combined,
 	})
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": pv[0].ID}, http.StatusCreated, nil)
 	plan := makeRegressionPlan(t, h, pv[0], "manual-only", workflow.ScenarioUpgrade, "web")
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": pv[0].ID}, http.StatusCreated, nil)
 	if plan.ExecutableCount != 1 || plan.SkippedCount != 1 {
 		t.Fatal("expected just the manual removal and one unchanged host")
 	}
@@ -1508,14 +1508,6 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	hosts := h.AgentNames()
 	base := "/api/v1/environments/" + h.EnvID
 	auto := version.ProductVersion{Product: pv[0].Product}
-	precheck := func(v version.ProductVersion) {
-		t.Helper()
-		var run site.PrecheckRun
-		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v.ID}, http.StatusCreated, &run)
-		if !run.GateSatisfied || run.VersionID != v.ID {
-			t.Fatalf("precheck %s failed", v.Version)
-		}
-	}
 	update := func(query string, args ...any) {
 		t.Helper()
 		if _, err := h.DB.Exec(query, args...); err != nil {
@@ -1562,6 +1554,14 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 		record(host, pv[2])
 	}
 	plan := makeRegressionPlan(t, h, auto, "mixed-rollback", workflow.ScenarioRollback, "web")
+	precheck := func(v version.ProductVersion) {
+		t.Helper()
+		var run site.PrecheckRun
+		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": v.ID}, http.StatusCreated, &run)
+		if !run.GateSatisfied || run.VersionID != v.ID || !slices.Equal(run.Services, []string{"web"}) {
+			t.Fatalf("precheck %s failed", v.Version)
+		}
+	}
 	if len(plan.Items) != 3 || plan.ExecutableCount != 3 || plan.TargetVersionID != "" {
 		t.Fatalf("expected three per-instance rollbacks, got %d", plan.ExecutableCount)
 	}
@@ -1627,7 +1627,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	}, http.StatusOK, nil)
 	for _, v := range pv[:2] {
 		var failed site.PrecheckRun
-		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"versionId": v.ID}, http.StatusCreated, &failed)
+		h.API(http.MethodPost, base+"/site/prechecks", map[string]any{"projectId": plan.ProjectID, "versionId": v.ID}, http.StatusCreated, &failed)
 		if failed.GateSatisfied {
 			t.Fatal("offline node passed the precheck")
 		}

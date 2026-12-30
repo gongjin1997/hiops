@@ -51,9 +51,9 @@ func BindingsByService(bindings []ServiceBinding) map[string]ServiceBinding {
 	return out
 }
 
-// PlanningRevision 只比较会影响本次部署的内容。主机顺序决定滚动发布的批次。
-func PlanningRevision(services []version.ServiceSpec, bindings []ServiceBinding, selected []string) string {
-	byName, scope := BindingsByService(bindings), servicesIn(selected)
+// 只有主机和容器使用现场的目标规划。整版也只看这个版本里的服务。
+func resolvedTargets(services []version.ServiceSpec, bindings []ServiceBinding, scope serviceScope) map[string]DeploymentTarget {
+	byName := BindingsByService(bindings)
 	targets := map[string]DeploymentTarget{}
 	for i := range services {
 		svc := &services[i]
@@ -65,7 +65,12 @@ func PlanningRevision(services []version.ServiceSpec, bindings []ServiceBinding,
 			targets[svc.Name] = target
 		}
 	}
-	data, _ := json.Marshal(targets)
+	return targets
+}
+
+// PlanningRevision 只比较会影响本次部署的内容。主机顺序决定滚动发布的批次。
+func PlanningRevision(services []version.ServiceSpec, bindings []ServiceBinding, selected []string) string {
+	data, _ := json.Marshal(resolvedTargets(services, bindings, servicesIn(selected)))
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
 }

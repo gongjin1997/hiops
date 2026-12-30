@@ -56,7 +56,6 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		return PrecheckRun{}, err
 	}
 	plan, scope, targets := in.plan, in.scope, in.hosts
-	inScope := servicesIn(scope).includes
 
 	runID := store.UID()
 	now := time.Now().UTC()
@@ -94,7 +93,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	deployModeFailed := 0
 	for _, sv := range plan.services {
-		if problem := plan.targetIssues[sv.Name]; problem != "" {
+		if problem := plan.targets[sv.Name].Problem; problem != "" {
 			addItem("planning_hosts", "", sv.Name, "部署规划主机检查", PrecheckFailed, problem, nil)
 		}
 		if derr := sv.CheckDeployment(pv.ScriptForPlan(sv.Name, "install") != nil); derr != nil {
@@ -146,20 +145,8 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 
-	portOwners := map[string]string{} // host:port -> serviceName
-	for _, b := range plan.bindings {
-		for _, host := range b.TargetHosts() {
-			if b.Port > 0 {
-				pk := fmt.Sprintf("%s:%d", host, b.Port)
-				// A clash with a service outside the scope still blocks this one.
-				if prev, dup := portOwners[pk]; dup && prev != b.ServiceName && (inScope(prev) || inScope(b.ServiceName)) {
-					addItem("port_check", host, b.ServiceName, "端口冲突检查", PrecheckFailed,
-						fmt.Sprintf("主机 %s 端口 %d 同时被 %s 与 %s 规划占用", host, b.Port, prev, b.ServiceName), nil)
-				} else {
-					portOwners[pk] = b.ServiceName
-				}
-			}
-		}
+	for _, c := range plan.conflicts {
+		addItem("port_check", c.Host, c.Service, "端口冲突检查", PrecheckFailed, fmt.Sprintf("主机 %s 端口 %d 同时被 %s 与 %s 规划占用", c.Host, c.Port, c.Service, c.Other), nil)
 	}
 	targets.check(addItem)
 

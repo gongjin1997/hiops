@@ -20,6 +20,50 @@ type precheckNode struct {
 	responding                    bool
 }
 
+type portConflict struct {
+	Host, Service, Other string
+	Port                 int
+}
+
+// 只索引本次部署会占用的端口。其他服务只在同机同端口时影响预检，
+// 冲突归到本次范围内的服务，方便从预检回到规划页修改。
+func portConflicts(targets map[string]DeploymentTarget, bindings []ServiceBinding) []portConflict {
+	type socket struct {
+		host string
+		port int
+	}
+	owners := map[socket]string{}
+	var clashes []portConflict
+	for _, name := range slices.Sorted(maps.Keys(targets)) {
+		t := targets[name]
+		if t.Port == 0 {
+			continue
+		}
+		for _, host := range t.Hosts {
+			addr := socket{host, t.Port}
+			if prev := owners[addr]; prev != "" {
+				clashes = append(clashes, portConflict{host, name, prev, t.Port})
+			} else {
+				owners[addr] = name
+			}
+		}
+	}
+	if len(owners) == 0 {
+		return nil
+	}
+	for _, b := range bindings {
+		if _, included := targets[b.ServiceName]; included || b.Port == 0 || b.TargetKind == "container" {
+			continue
+		}
+		for _, host := range b.TargetHosts() {
+			if owner := owners[socket{host, b.Port}]; owner != "" {
+				clashes = append(clashes, portConflict{host, owner, b.ServiceName, b.Port})
+			}
+		}
+	}
+	return clashes
+}
+
 // Keep all candidates in the same order for the check and its input digest.
 type precheckHosts struct {
 	names       []string
@@ -28,14 +72,11 @@ type precheckHosts struct {
 	maintenance map[string]bool
 }
 
-func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, bindings []ServiceBinding, scope []string) (precheckHosts, error) {
+func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, targets map[string]DeploymentTarget) (precheckHosts, error) {
 	h := precheckHosts{services: map[string][]string{}, nodes: map[string][]precheckNode{}}
-	for _, b := range bindings {
-		if len(scope) > 0 && !slices.Contains(scope, b.ServiceName) {
-			continue
-		}
-		for _, name := range b.TargetHosts() {
-			h.services[name] = append(h.services[name], b.ServiceName)
+	for _, name := range slices.Sorted(maps.Keys(targets)) {
+		for _, host := range targets[name].Hosts {
+			h.services[host] = append(h.services[host], name)
 		}
 	}
 	h.names = slices.Sorted(maps.Keys(h.services))
@@ -58,8 +99,8 @@ func readPrecheckHosts(ctx context.Context, q siteQueryer, envID string, binding
 
 // Only a report needs lifecycle advisories. Read them and the identities
 // together, without invalidating gates when maintenance starts or ends.
-func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID string, bindings []ServiceBinding, scope []string) (precheckHosts, error) {
-	h, err := readPrecheckHosts(ctx, tx, envID, bindings, scope)
+func reportPrecheckHosts(ctx context.Context, tx *sql.Tx, envID string, targets map[string]DeploymentTarget) (precheckHosts, error) {
+	h, err := readPrecheckHosts(ctx, tx, envID, targets)
 	if err != nil {
 		return h, err
 	}
