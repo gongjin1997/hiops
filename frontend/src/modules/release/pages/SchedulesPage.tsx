@@ -796,11 +796,10 @@ function ScheduleDrawer({
           </div>
           {kind === 'weekly' && (
             <Form.Item label={S.weekday}>
-              <Segmented
-                block
+              <Select
                 aria-label={S.weekday}
                 options={dayOptions}
-                value={start ? weekdayOf(start) : -1}
+                value={start ? weekdayOf(start) : undefined}
                 onChange={(value) => {
                   const base = start ?? localTimeAt(new Date(), zone, 30)
                   const current = localTimeAt(new Date(), zone)
@@ -810,7 +809,7 @@ function ScheduleDrawer({
                     ])
                     return
                   }
-                  const localStart = atWeekday(base, Number(value), current)
+                  const localStart = atWeekday(base, value, current)
                   changed({ localStart })
                   form.setFields([{ name: 'localStart', value: localStart, errors: [] }])
                 }}

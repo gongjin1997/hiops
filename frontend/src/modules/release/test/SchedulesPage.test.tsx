@@ -239,20 +239,21 @@ it('非默认现场的日期和时间能切换规则并回显，星期与首次�
   await waitFor(() => expect(picker.value).toBe('2027-01-04 00:35'))
   fireEvent.click(dialog.getByText('每周执行'))
   expect(await dialog.findByText(/每周一 00:35/)).toBeTruthy()
-  fireEvent.click(dialog.getByText('周日'))
+  await select(dialog, '执行日', '周日')
   await waitFor(() => expect(picker.value).toBe('2027-01-10 00:35'))
   fireEvent.click(dialog.getByText('执行一次'))
-  await waitFor(() => expect(dialog.queryByText('周日')).toBeNull())
+  await waitFor(() => expect(dialog.queryByRole('combobox', { name: '执行日' })).toBeNull())
   fireEvent.click(dialog.getByText('每日执行'))
   fireEvent.click(dialog.getByText('每周执行'))
   expect(await dialog.findByText(/每周日 00:35/)).toBeTruthy()
+  expect(dialog.getByText('周日')).toBeTruthy()
   expect(picker.value).toBe('2027-01-10 00:35')
   expect(writes).toHaveLength(0)
 })
 
 type Dialog = Awaited<ReturnType<typeof openForm>>
 async function select(dialog: Dialog, field: string, label: string) {
-  fireEvent.mouseDown(dialog.getByRole('combobox', { name: new RegExp(field) }))
+  fireEvent.mouseDown(await dialog.findByRole('combobox', { name: new RegExp(field) }))
   const choices = await screen.findAllByText(label)
   fireEvent.click(choices[choices.length - 1])
 }
@@ -290,7 +291,7 @@ it('手选时区和星期优先，现场设置晚到不覆盖', async () => {
   const dialog = await openForm()
   await select(dialog, '时区', '东京时间（Asia/Tokyo）')
   fireEvent.click(dialog.getByText('每周执行'))
-  fireEvent.click(await dialog.findByText('周三'))
+  await select(dialog, '执行日', '周三')
   late.resolve(Response.json({ site: { timezone: 'Pacific/Kiritimati' } }))
   await waitFor(() => expect(client.getQueryData(authKeys.bootstrap)).toBeDefined())
   expect(dialog.getByDisplayValue('2027-01-06 19:35')).toBeTruthy()
@@ -748,7 +749,7 @@ it('现场时区晚到前点星期产生的时区提示在异步到达后清除�
   mount({ site: late.promise })
   const dialog = await openForm()
   fireEvent.click(dialog.getByText('每周执行'))
-  fireEvent.click(await dialog.findByText('周三'))
+  await select(dialog, '执行日', '周三')
   expect(await dialog.findByText('选择时区', { selector: '[data-field-error] *' })).toBeTruthy()
 
   late.resolve(Response.json({ site: { timezone: 'Pacific/Kiritimati' } }))
@@ -762,7 +763,7 @@ it('现场时区晚到前点星期产生的时区提示在异步到达后清除�
   await dialog.findByText('共 1 步（人工确认）')
   save(dialog)
   expect(await dialog.findByText('首次执行时间须晚于所选时区的当前时间。')).toBeTruthy()
-  fireEvent.click(dialog.getByText('周日'))
+  await select(dialog, '执行日', '周日')
   await waitFor(() => expect(dialog.getByDisplayValue('2027-01-10 00:35')).toBeTruthy())
   await waitFor(() =>
     expect(dialog.queryByText('首次执行时间须晚于所选时区的当前时间。')).toBeNull(),
