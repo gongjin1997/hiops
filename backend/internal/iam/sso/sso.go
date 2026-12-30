@@ -987,9 +987,9 @@ VALUES($1,$2,$3,$4,$5,false,'active')`, userID, username, displayName, ext.Email
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO iam_user_identities(provider_id,external_subject,user_id,external_username)
-VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
-			rec.ID, ext.Subject, userID, ext.Username); err != nil {
+INSERT INTO iam_user_identities(provider_id,external_subject,user_id)
+VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,
+			rec.ID, ext.Subject, userID); err != nil {
 			return httpx.Actor{}, err
 		}
 		var boundUserID string
