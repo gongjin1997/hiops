@@ -15,6 +15,7 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/assettest"
 )
 
 // Use only process-local handlers and a fake RoundTripper. These tests do
@@ -127,7 +128,7 @@ func TestGatewaySafeErrorsPostgres(t *testing.T) {
 			t.Error("missing internal error request ID")
 		}
 		if want == 422 {
-			assertG05Fields(t, w.Code, w.Body.Bytes(), nil, "body")
+			assettest.RequireFields(t, w.Code, w.Body.Bytes(), nil, "body")
 		}
 	}
 	exec := func(query string) {

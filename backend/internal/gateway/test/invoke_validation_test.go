@@ -3,6 +3,8 @@ package gateway_test
 import (
 	"net/http"
 	"testing"
+
+	"hiops/internal/testkit/assettest"
 )
 
 func TestGatewayBatchAndInvokeFieldsPostgres(t *testing.T) {
@@ -32,7 +34,7 @@ func TestGatewayBatchAndInvokeFieldsPostgres(t *testing.T) {
 		{root + "invoke/sample?missing=private-marker", "GET", "", []string{"query"}},
 	} {
 		w := h.send(tc.method, tc.path, tc.data)
-		assertG05Fields(t, w.Code, w.Body.Bytes(), []string{"private-marker", "pq:", "SELECT"}, tc.fields...)
+		assettest.RequireFields(t, w.Code, w.Body.Bytes(), []string{"private-marker", "pq:", "SELECT"}, tc.fields...)
 	}
 	if status := h.send("POST", batch, "{").Code; status != http.StatusBadRequest {
 		t.Fatalf("malformed batch %d", status)
