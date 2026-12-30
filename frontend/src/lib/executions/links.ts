@@ -1,4 +1,4 @@
-import type { DeploymentRecord, ExecutionRecordView } from '@/api/schema'
+import type { DeploymentRecord, ExecutionRecordView, Run } from '@/api/schema'
 import { envApi, envHref } from '@/lib/env'
 import { apiUrl, enc } from '@/lib/request/client'
 
@@ -10,6 +10,20 @@ export function deploymentRecordHref(
   id: string,
 ) {
   return envHref(env, `apps/records/${kind === 'release' ? 'releases' : 'stacks'}/${enc(id)}`)
+}
+
+export function runOwnerHref(env: string, run: Run, has: (permission: string) => boolean) {
+  const id = run.owner?.id
+  if (!id || !validRunId(id)) return
+  if (run.owner?.kind === 'stack' && run.kind === 'template' && has('deploy.record:read'))
+    return deploymentRecordHref(env, 'stack', id)
+  if (
+    run.owner?.kind === 'project' &&
+    id === run.sourceRef &&
+    ['delivery_plan', 'delivery_verify'].includes(run.kind) &&
+    has('delivery.project:read')
+  )
+    return envHref(env, `delivery/projects/${enc(id)}`)
 }
 
 export function workflowRunHref(env: string, id: string, step?: string) {

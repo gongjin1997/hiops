@@ -3419,6 +3419,7 @@ export interface Run {
   kind: string;
   manualReason?: string;
   name: string;
+  owner?: RunOwner;
   parentRunId?: string;
   policy: RunPolicy;
   serviceName?: string;
@@ -3484,6 +3485,11 @@ export interface RunGroupVersionRow {
   updatedAt: string;
   updatedBy: string;
   version: string;
+}
+
+export interface RunOwner {
+  id?: string;
+  kind: "stack" | "project";
 }
 
 export interface RunPolicy {

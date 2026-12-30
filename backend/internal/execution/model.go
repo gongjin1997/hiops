@@ -196,8 +196,15 @@ type CreateRunRequest struct {
 	Steps          []StepSpec      `json:"steps"`
 }
 
+// RunOwner 在执行记录详情中标明负责操作的原任务。无法核对原任务时保留类型，禁止按执行编号直接操作。
+type RunOwner struct {
+	Kind string `json:"kind" enum:"stack,project" label:"任务类型"`
+	ID   string `json:"id,omitempty" label:"任务编号"`
+}
+
 // Run represents a top-level execution in exec_runs.
 type Run struct {
+	Owner          *RunOwner       `json:"owner,omitempty" label:"原任务"`
 	ID             string          `json:"id"`
 	EnvID          string          `json:"envId"`
 	Kind           string          `json:"kind"`

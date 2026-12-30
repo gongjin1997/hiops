@@ -175,6 +175,8 @@ export const ops = {
       },
       rationaleTitle: (label: string, name: string) => `${label}：${name}`,
       rationaleLabel: '处理依据',
+      owner: { stack: '打开部署堆栈', project: '打开交付工程' },
+      managedPending: '仍有目标未收到确定回执，请在原任务中核对。',
       actionDone: '执行控制命令已生效',
       unconfirmedHint: '还有目标的结果不确定。请先核对所有待处理目标，再重试失败项。',
     },

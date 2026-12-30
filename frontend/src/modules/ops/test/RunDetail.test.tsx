@@ -63,14 +63,19 @@ function run(status: KernelRun['status'], targetStatus: string = status): Kernel
   }
 }
 
-function mount(detail: KernelRun, control = 'deploy.stack:execute', envClass = 'staging') {
+function mount(
+  detail: KernelRun,
+  control = 'deploy.stack:execute',
+  envClass = 'staging',
+  access: string[] = [],
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
   client.setQueryData(envKeys.list, [{ id: 'lab', name: '甲区', class: envClass }])
   client.setQueryData(authKeys.me, { user: { id: 'owner', subjectType: 'user' } })
   client.setQueryData(authKeys.navigation('lab'), {
-    permissions: ['ops.record:read', control],
+    permissions: ['ops.record:read', control, ...access],
   })
   const reads: RequestInit[] = []
   const posts: string[] = []
@@ -377,4 +382,67 @@ it('刷新遇到权限错误后不再用旧状态轮询或保留执行按钮', a
   await waitFor(() => expect(screen.queryByRole('button', { name: '终止' })).toBeNull())
   await act(() => vi.advanceTimersByTimeAsync(15_000))
   expect(refresh).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  [
+    'template',
+    'stack',
+    'deploy.record:read',
+    '打开部署堆栈',
+    'apps/records/stacks/object',
+    'failed',
+  ],
+  [
+    'delivery_plan',
+    'project',
+    'delivery.project:read',
+    '打开交付工程',
+    'delivery/projects/object',
+    'unconfirmed',
+  ],
+  [
+    'delivery_verify',
+    'project',
+    'delivery.project:read',
+    '打开交付工程',
+    'delivery/projects/object',
+    'running',
+  ],
+] as const)(
+  '从 %s 查看执行日志时只允许在原任务处理',
+  async (kind, owner, permission, label, path, status) => {
+    const detail = run(status)
+    detail.kind = kind
+    detail.sourceRef = kind === 'template' ? 'tpl' : 'object'
+    detail.owner = { kind: owner, id: 'object' }
+    const { posts } = mount(detail, 'deploy.stack:execute', 'staging', [permission])
+    expect((await screen.findByRole('link', { name: label })).getAttribute('href')).toBe(
+      '/console/env/lab/' + path,
+    )
+    expect(
+      screen.queryByRole('button', {
+        name: /终止|重试失败项|重新核对结果|人工确认为成功|人工标记放弃/,
+      }),
+    ).toBeNull()
+    expect(screen.getByRole('button', { name: 'node-1' }).getAttribute('aria-pressed')).toBe('true')
+    expect(posts).toEqual([])
+  },
+)
+
+it.each([
+  ['s', []],
+  ['', ['deploy.record:read']],
+  ['../s', ['deploy.record:read']],
+] as const)('堆栈链接无法核对或无权限时保留只读日志 %#', async (id, access) => {
+  const detail = run('failed')
+  detail.kind = 'template'
+  detail.sourceRef = 'tpl'
+  detail.owner = { kind: 'stack', id }
+  mount(detail, 'deploy.stack:execute', 'staging', [...access])
+  expect((await screen.findByRole('button', { name: 'node-1' })).getAttribute('aria-pressed')).toBe(
+    'true',
+  )
+  expect(screen.queryByRole('link', { name: /打开部署堆栈/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
 })

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"hiops/internal/deploy/binding"
 	"hiops/internal/httpx"
 	"hiops/internal/iam/perm"
 	"hiops/internal/openapi"
@@ -102,6 +103,10 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if owner := runOwner(strings.TrimSpace(req.Kind), req.SourceRef); owner != nil {
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeValidationFailed, owner.message(), nil)
+		return
+	}
 	for _, st := range req.Steps {
 		if strings.TrimSpace(st.ExecutorType) == OpsCollectType {
 			httpx.FailField(w, "steps", "文件收集必须从运维收集入口提交")
@@ -155,13 +160,50 @@ func (s *Service) handleCreateRun(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusAccepted, run)
 }
 
+// 归属在受理时确定。历史执行即使已经被新尝试替代，也不能改由通用接口操作。
+func runOwner(kind, ref string) *RunOwner {
+	switch kind {
+	case KindTemplate:
+		if ref != "" {
+			return &RunOwner{Kind: "stack"}
+		}
+	case KindDeliveryPlan, KindDeliveryVerify:
+		return &RunOwner{Kind: "project", ID: ref}
+	}
+	return nil
+}
+
+func (o RunOwner) message() string {
+	if o.Kind == "stack" {
+		return "请从部署堆栈操作，系统会核对模板和配置"
+	}
+	return "请从交付工程操作，系统会核对当前计划和执行回执"
+}
+
 func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
 	project := r.PathValue("environment")
 	id := r.PathValue("id")
-	run, err := s.GetRun(r.Context(), project, id)
+	ctx := r.Context()
+	var run Run
+	err := store.ReadSnapshot(ctx, s.DB, func(tx *sql.Tx) error {
+		var err error
+		run, err = s.GetRunTx(ctx, tx, project, id)
+		if err != nil {
+			return err
+		}
+		run.Owner = runOwner(run.Kind, run.SourceRef)
+		if run.Owner == nil || run.Owner.Kind != "stack" {
+			return nil
+		}
+		return store.InEnvironment(ctx, tx, project, func() error {
+			ids, err := binding.StackIDs(ctx, tx, project, []string{id})
+			run.Owner.ID = ids[id]
+			return err
+		})
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "执行记录不存在", nil)
 		return
@@ -175,7 +217,7 @@ func (s *Service) handleGetRun(w http.ResponseWriter, r *http.Request) {
 
 // ReadActionInput 为执行和堆栈读取同一份命令。只有省略选择条件才表示全部。
 // 只有重试才接受生产环境名称，避免把错误参数当作已确认的操作。
-func ReadActionInput(w http.ResponseWriter, r *http.Request, action string) (ResolutionInput, bool) {
+func (s *Service) ReadActionInput(w http.ResponseWriter, r *http.Request, action string) (ResolutionInput, bool) {
 	obj, ok := httpx.ReadJSONObject(w, r, 64<<10, true)
 	if !ok {
 		return ResolutionInput{}, false
@@ -190,6 +232,10 @@ func ReadActionInput(w http.ResponseWriter, r *http.Request, action string) (Res
 	case "retry":
 		allowed = append(allowed, "stepId")
 		in.StepID = obj.Label("stepId", "步骤编号", obj.Has("stepId"))
+	case "cancel":
+	default:
+		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "不支持的执行命令", nil)
+		return in, false
 	}
 	if action == "retry" {
 		allowed = append(allowed, "confirmEnvironment")
@@ -197,7 +243,31 @@ func ReadActionInput(w http.ResponseWriter, r *http.Request, action string) (Res
 	}
 	in.Rationale = obj.Label("rationale", "处理依据", false)
 	obj.Only(allowed...)
-	return in, obj.OK(w)
+	if !obj.OK(w) {
+		return in, false
+	}
+	if action == "retry" {
+		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, r.PathValue("environment"), in.ConfirmEnvironment); err != nil {
+			httpx.RespondReleaseError(w, err)
+			return in, false
+		}
+	}
+	return in, true
+}
+
+// ResolveRun 共用终止和回执处理。重试需由原任务复查目标、步骤或配置后调用 RetryObservedRun。
+func (s *Service) ResolveRun(ctx context.Context, env, id, action string, in ResolutionInput) (Run, error) {
+	switch action {
+	case "cancel":
+		return s.CancelRun(ctx, env, id, in)
+	case "reconcile":
+		return s.ReconcileTarget(ctx, env, id, in)
+	case "confirm-succeeded":
+		return s.ConfirmSucceeded(ctx, env, id, in)
+	case "abandon":
+		return s.AbandonTarget(ctx, env, id, in)
+	}
+	return Run{}, errors.New("不支持的执行命令")
 }
 
 func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
@@ -209,7 +279,7 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	action := strings.ToLower(strings.TrimSpace(r.PathValue("action")))
 
-	in, ok := ReadActionInput(w, r, action)
+	in, ok := s.ReadActionInput(w, r, action)
 	if !ok {
 		return
 	}
@@ -221,28 +291,23 @@ func (s *Service) handleRunAction(w http.ResponseWriter, r *http.Request) {
 		in.ActorType = "user"
 	}
 
-	var (
-		updated Run
-		err     error
-	)
-	switch action {
-	case "cancel":
-		updated, err = s.CancelRun(r.Context(), project, id, in)
-	case "retry":
-		if err := httpx.RequireProductionConfirm(r.Context(), s.DB, project, in.ConfirmEnvironment); err != nil {
-			httpx.RespondReleaseError(w, err)
+	ctx := r.Context()
+	read := s.GetRunHeader
+	if action == "retry" {
+		read = s.GetRunProgress
+	}
+	current, err := read(ctx, project, id)
+	var updated Run
+	if err == nil {
+		if owner := runOwner(current.Kind, current.SourceRef); owner != nil {
+			httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeGateUnsatisfied, owner.message(), nil)
 			return
 		}
-		updated, err = s.RetryRun(r.Context(), project, id, in)
-	case "reconcile":
-		updated, err = s.ReconcileTarget(r.Context(), project, id, in)
-	case "confirm-succeeded":
-		updated, err = s.ConfirmSucceeded(r.Context(), project, id, in)
-	case "abandon":
-		updated, err = s.AbandonTarget(r.Context(), project, id, in)
-	default:
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "不支持的执行命令: "+action, nil)
-		return
+		if action == "retry" {
+			updated, err = s.RetryObservedRun(ctx, current, in)
+		} else {
+			updated, err = s.ResolveRun(ctx, project, id, action, in)
+		}
 	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {

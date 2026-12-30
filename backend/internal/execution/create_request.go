@@ -16,10 +16,10 @@ import (
 // principal identity nor the template service's preparation flags are input.
 type ExecutionCreateRequest struct {
 	ConfirmEnvironment string                `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行须填写当前环境名称"`
-	Kind               string                `json:"kind" label:"执行类型" required:"true" minLength:"1"`
+	Kind               string                `json:"kind" label:"执行类型" required:"true" minLength:"1" desc:"独立执行。交付部署和调测由交付工程创建"`
 	Name               string                `json:"name,omitempty" label:"执行名称"`
 	ServiceName        string                `json:"serviceName,omitempty" label:"服务名称"`
-	SourceRef          string                `json:"sourceRef,omitempty" label:"来源引用"`
+	SourceRef          string                `json:"sourceRef,omitempty" label:"来源引用" desc:"直接提交 template 时不填写，模板来源由堆栈写入"`
 	ParentRunID        string                `json:"parentRunId,omitempty" label:"父运行编号"`
 	IdempotencyKey     string                `json:"idempotencyKey,omitempty" label:"幂等键" desc:"省略时使用请求头 Idempotency-Key"`
 	Policy             RunPolicy             `json:"policy,omitempty" label:"运行策略"`

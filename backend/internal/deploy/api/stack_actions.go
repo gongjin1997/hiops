@@ -74,22 +74,14 @@ func writeStackActionError(w http.ResponseWriter, r *http.Request, action string
 	httpx.Fail(w, http.StatusConflict, "重试部署堆栈执行未能确认，请核对执行记录")
 }
 
-// handleStackAction controls the run of a stack. Besides cancel and retry,
-// results that are unconfirmed or wait for a person can be settled from the
-// stack itself, as on the execution page (P-08).
+// 只有堆栈入口可以操作模板执行。重试必须复查当前允许的步骤和配置。
 func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	scope, st, ok := s.stack(w, r, perm.LevelOperate)
 	if !ok {
 		return
 	}
 	action := r.PathValue("action")
-	switch action {
-	case "cancel", "retry", "reconcile", "confirm-succeeded", "abandon":
-	default:
-		httpx.Fail(w, http.StatusBadRequest, "不支持的堆栈操作: "+action)
-		return
-	}
-	in, ok := execution.ReadActionInput(w, r, action)
+	in, ok := s.ExecutionService.ReadActionInput(w, r, action)
 	if !ok {
 		return
 	}
@@ -98,14 +90,7 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 	in.Origin = &execution.ActionOrigin{Action: "deploy.stack." + action, ResourceType: "deploy", ResourceID: st.ID}
 	var run execution.Run
 	var err error
-	switch action {
-	case "cancel":
-		run, err = s.ExecutionService.CancelRun(ctx, scope.env, runID, in)
-	case "retry":
-		if err := httpx.RequireProductionConfirm(ctx, s.DB, scope.env, in.ConfirmEnvironment); err != nil {
-			httpx.RespondReleaseError(w, err)
-			return
-		}
+	if action == "retry" {
 		current, readErr := s.ExecutionService.GetRunProgress(ctx, scope.env, runID)
 		if readErr != nil {
 			httpx.InternalError(w, readErr)
@@ -122,12 +107,8 @@ func (s *Service) handleStackAction(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		run, err = s.ExecutionService.RetryObservedRun(ctx, current, in)
-	case "reconcile":
-		run, err = s.ExecutionService.ReconcileTarget(ctx, scope.env, runID, in)
-	case "confirm-succeeded":
-		run, err = s.ExecutionService.ConfirmSucceeded(ctx, scope.env, runID, in)
-	case "abandon":
-		run, err = s.ExecutionService.AbandonTarget(ctx, scope.env, runID, in)
+	} else {
+		run, err = s.ExecutionService.ResolveRun(ctx, scope.env, runID, action, in)
 	}
 	if err != nil {
 		writeStackActionError(w, r, action, err)

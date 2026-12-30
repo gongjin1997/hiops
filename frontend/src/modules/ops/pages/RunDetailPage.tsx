@@ -20,7 +20,7 @@ import {
 } from '../api'
 import { hostAction } from '@/lib/executions/hostActions'
 import { canRetryRun, isRunning, needsResolution } from '@/lib/executions/state'
-import { validRunId } from '@/lib/executions/links'
+import { runOwnerHref, validRunId } from '@/lib/executions/links'
 import { CheckDetail, JobDetail } from './RecordDetail'
 import { collectionRows, isCollection } from '../collection'
 import { CollectionResults } from '../CollectionResults'
@@ -132,8 +132,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
 
   const collecting = !!run && (location.state?.collection === id || isCollection(run))
   const rows = collecting && run ? collectionRows(env, id, run) : []
-  // 控制命令与作业发起是两条路由。这里与执行内核的 actions 权限一致。
-  const canControl = perms.has('deploy.stack:execute') && (!collecting || rows.length > 0)
+  // 堆栈与交付工程在原任务中操作，执行详情只提供历史回执。
+  const canControl =
+    !!run && !run.owner && perms.has('deploy.stack:execute') && (!collecting || rows.length > 0)
   const running = isRunning(run?.status)
   const canResolve = run?.status === 'running' || needsResolution(run?.status)
   const steps = run?.steps ?? []
@@ -180,6 +181,7 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   }
 
+  const owner = runOwnerHref(env, run, perms.has)
   const missing =
     collecting &&
     ['succeeded', 'succeeded_with_warnings'].includes(run.status) &&
@@ -265,7 +267,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
     : []
   const notices = (
     <>
-      {unresolved && !decisions.length && <Notice type="warning">{D.unconfirmedHint}</Notice>}
+      {unresolved && !decisions.length && (
+        <Notice type="warning">{run.owner ? D.managedPending : D.unconfirmedHint}</Notice>
+      )}
       <FailureNotice
         message={run.errorMessage}
         total={failureCount}
@@ -321,7 +325,9 @@ function KernelDetail({ env, id }: { env: string; id: string }) {
           padding="none"
           title={D.progressTitle}
           extra={
-            actions.length ? (
+            owner && run.owner ? (
+              <NameLink to={owner}>{D.owner[run.owner.kind]}</NameLink>
+            ) : actions.length ? (
               <div className="flex flex-wrap items-center gap-2">{actions}</div>
             ) : undefined
           }

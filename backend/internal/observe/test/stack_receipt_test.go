@@ -2,6 +2,7 @@ package observe_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -58,4 +59,46 @@ func TestStackReceiptRoutesPostgres(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestOwnerControlsExecutionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env := h.EnvID
+	base := "/api/v1/environments/" + env + "/executions"
+	at := time.Now().UTC()
+	for _, tc := range []struct{ id, kind, ref, owner, record string }{
+		{"deploy", "delivery_plan", "project", "project", "project"},
+		{"verify", "delivery_verify", "project", "project", "project"},
+		{"stack-run", "template", "tpl", "stack", "stack"},
+		{"invalid", "template", "tpl", "stack", ""},
+	} {
+		u01SeedExecRun(t, h.DB, env, tc.id, tc.kind, tc.ref, "running", at)
+		if tc.id == "stack-run" {
+			u01Exec(t, h.DB, `UPDATE exec_runs SET inputs_json='{"templateId":"tpl","templateVersion":"1","templateRevision":"rev"}' WHERE id=$1`, tc.id)
+			u01Exec(t, h.EnvDB(), `INSERT INTO deploy_stacks(id,name,template_id,template_version,template_revision,execution_run_id,created_by,created_at) VALUES('stack','部署环境','tpl','1','rev',$1,'initial-admin',now())`, tc.id)
+		}
+		uri := base + "/" + tc.id
+		var receipt struct {
+			Owner  *struct{ Kind, ID string }
+			Status string
+		}
+		h.API(http.MethodGet, uri, nil, 200, &receipt)
+		if receipt.Owner == nil || receipt.Owner.Kind != tc.owner || receipt.Owner.ID != tc.record {
+			t.Errorf("missing or misdirected owner %s: %+v", tc.id, receipt.Owner)
+		}
+		for _, action := range []string{"cancel", "retry", "reconcile", "confirm-succeeded", "abandon"} {
+			var res struct{ Error struct{ Message string } }
+			h.API(http.MethodPost, uri+"/actions/"+action, map[string]any{"rationale": "按工程处理"}, 409, &res)
+			if !strings.Contains(res.Error.Message, map[string]string{"stack": "堆栈", "project": "交付工程"}[tc.owner]) {
+				t.Errorf("%s %s: %s", tc.id, action, res.Error.Message)
+			}
+		}
+		h.API(http.MethodGet, uri, nil, 200, &receipt)
+		if receipt.Status != "running" {
+			t.Fatalf("action affected %s: %s", tc.id, receipt.Status)
+		}
+		h.API(http.MethodPost, base, map[string]any{"kind": tc.kind, "sourceRef": tc.ref, "name": "原任务", "steps": []map[string]string{{"stepKey": "one", "executorType": "noop"}}}, 400, nil)
+	}
+	u01SeedExecRun(t, h.DB, env, "standalone", "template", "", "running", at)
+	h.API(http.MethodPost, base+"/standalone/actions/cancel", map[string]any{"rationale": "仅停止独立运行"}, 200, nil)
 }

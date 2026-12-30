@@ -294,7 +294,7 @@ func TestDeployStackActionErrorsPostgres(t *testing.T) {
 		{name: "retry running", action: "retry", status: "running", code: 409, want: "执行尚在运行中，不能重复重试"},
 		{name: "retry nothing", action: "retry", status: "succeeded", code: 409, want: "没有可重试的失败步骤"},
 		{name: "retry locked", action: "retry", status: "failed", prepare: "locked", code: 409, want: "holder-run-1"},
-		{name: "unknown", action: "unknown", status: "failed", code: 400, want: "不支持的堆栈操作"},
+		{name: "unknown", action: "unknown", status: "failed", code: 400, want: "不支持的执行命令"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newAPIFixture(t)
