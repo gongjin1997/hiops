@@ -73,9 +73,11 @@ func (c ScheduleCalendar) slot(day time.Time) time.Time {
 		local := sample.In(c.zone)
 		_, offset := local.Zone()
 		candidate := wall.Add(-time.Duration(offset) * time.Second)
-		candidateLocal := candidate.In(c.zone)
+		// A candidate maps back to the requested wall time exactly when
+		// its real offset matches the one used to compute it.
+		_, actual := candidate.In(c.zone).Zone()
 		_, boundary := local.ZoneBounds()
-		if candidateLocal.Second() == 0 && candidateLocal.Format(ScheduleLocalLayout) == wall.Format(ScheduleLocalLayout) &&
+		if actual == offset &&
 			(earliest.IsZero() || candidate.Before(earliest)) {
 			earliest = candidate
 		}
@@ -94,7 +96,8 @@ func (c ScheduleCalendar) stepDays() int {
 	return 1
 }
 
-func (c ScheduleCalendar) nextAfter(t time.Time) time.Time {
+// NextAfter finds the first scheduled instant strictly after t. Zero selects the first slot.
+func (c ScheduleCalendar) NextAfter(t time.Time) time.Time {
 	if c.kind == "once" {
 		slot := c.slot(c.start)
 		if !slot.IsZero() && slot.After(t) {
@@ -123,17 +126,8 @@ func (c ScheduleCalendar) nextAfter(t time.Time) time.Time {
 	return time.Time{}
 }
 
+// lastAt finds the most recent slot of a repeating schedule.
 func (c ScheduleCalendar) lastAt(t time.Time) time.Time {
-	if c.kind == "once" {
-		slot := c.slot(c.start)
-		if !slot.IsZero() && !slot.After(t) {
-			return slot
-		}
-		return time.Time{}
-	}
-	if t.IsZero() {
-		return time.Time{}
-	}
 	first := civilDay(c.start)
 	step := c.stepDays()
 	d := civilDay(t.In(c.zone)).AddDate(0, 0, 1)
@@ -158,16 +152,19 @@ type ScheduleDue struct {
 	Eligible, SkippedThrough, Next time.Time
 }
 
-func (c ScheduleCalendar) due(next, now time.Time, policy string) ScheduleDue {
+// Due chooses at most one occurrence, keeping the last skipped slot for the history.
+func (c ScheduleCalendar) Due(next, now time.Time, policy string) ScheduleDue {
 	var d ScheduleDue
 	if next.IsZero() || next.After(now) {
 		return d
 	}
-	latest := c.lastAt(now)
-	if latest.Before(next) {
-		latest = next
+	latest := next
+	if c.kind != "once" {
+		if last := c.lastAt(now); last.After(next) {
+			latest = last
+		}
+		d.Next = c.NextAfter(now)
 	}
-	d.Next = c.nextAfter(now)
 	if policy == "skip" && now.Sub(latest) > scheduleGrace {
 		d.SkippedThrough = latest
 		return d

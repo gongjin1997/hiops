@@ -165,7 +165,8 @@ type FlowRunActionRequest struct {
 	ConfirmEnvironment string `json:"confirmEnvironment,omitempty" label:"生产环境确认名称" desc:"生产环境执行 retry 时须填写当前环境名称"`
 }
 
-func (f *FlowTemplateSpec) normalize() error {
+// Normalize validates dependencies and gives the template a stable representation.
+func (f *FlowTemplateSpec) Normalize() error {
 	var fe httpx.FieldErrors
 	f.Name = strings.TrimSpace(f.Name)
 	if !httpx.ValidLabel(f.Name) {
@@ -336,7 +337,7 @@ func (s *Service) saveFlow(w http.ResponseWriter, r *http.Request) {
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
-	if err := in.Spec.normalize(); err != nil {
+	if err := in.Spec.Normalize(); err != nil {
 		httpx.ChangeHTTP(w, err)
 		return
 	}

@@ -112,7 +112,7 @@ func bindFlowTemplate(raw []byte, bindings map[string]FlowScheduleBinding) (Flow
 		}
 		return spec, fe.ReleaseError()
 	}
-	err := spec.normalize()
+	err := spec.Normalize()
 	return spec, err
 }
 

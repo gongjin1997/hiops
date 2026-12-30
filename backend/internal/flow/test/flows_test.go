@@ -20,7 +20,7 @@ func TestFlowGraph(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			s := flow.FlowTemplateSpec{Name: "交付", Steps: tc.nodes}
-			if got := s.NormalizeForTest() == nil; got != tc.valid {
+			if got := s.Normalize() == nil; got != tc.valid {
 				t.Fatalf("valid=%v want %v", got, tc.valid)
 			}
 		})

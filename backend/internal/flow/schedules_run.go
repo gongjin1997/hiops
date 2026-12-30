@@ -260,7 +260,7 @@ func (s *Service) ExecuteDueSchedule(ctx context.Context, project, id string, no
 	if err != nil {
 		return err
 	}
-	decision := calendar.due(*schedule.NextRunAt, now, schedule.MissedPolicy)
+	decision := calendar.Due(*schedule.NextRunAt, now, schedule.MissedPolicy)
 	if !decision.SkippedThrough.IsZero() {
 		x := scheduledOccurrence(schedule, *schedule.NextRunAt)
 		x.State, x.SkippedThrough, x.Reason = "skipped", &decision.SkippedThrough, "按错过策略合并跳过该时间段"

@@ -366,16 +366,17 @@ func (s *Service) insertScheduleTx(ctx context.Context, tx *sql.Tx, project, act
 	if err := s.validateDeploySteps(ctx, tx, project, spec, true); err != nil {
 		return empty, err
 	}
-	next := calendar.nextAfter(time.Time{})
 	var now time.Time
 	if err := tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); err != nil {
 		return empty, err
 	}
-	if !next.After(now) && replaced != nil && in.Kind != "once" {
-		// An edited repeating plan keeps its start date and goes on from now.
-		next = calendar.nextAfter(now)
+	var after time.Time
+	if replaced != nil {
+		// Editing keeps the original start date, but must not backfill past occurrences.
+		after = now
 	}
-	if next.IsZero() || !next.After(now) {
+	next := calendar.NextAfter(after)
+	if !next.After(now) {
 		return empty, httpx.ReleaseField("localStart", "首次执行时间应晚于当前时间")
 	}
 	binding, _ := json.Marshal(in.Bindings)
