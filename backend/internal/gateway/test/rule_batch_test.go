@@ -1,68 +1,83 @@
 package gateway_test
 
 import (
-	"bytes"
-	"crypto/rand"
-	"encoding/json"
-	"net/http"
-	"net/http/httptest"
-	"os"
+	"fmt"
+	"slices"
 	"testing"
 
-	"hiops/internal/app"
-	"hiops/internal/httpx"
-	"hiops/internal/store"
+	"hiops/internal/gateway"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/sampleproduct"
 )
 
 func TestNativeRuleBatchPostgres(t *testing.T) {
-	dsn := os.Getenv(testkit.DatabaseEnv)
-	if dsn == "" {
-		t.Skip("requires isolated Postgres")
-	}
-	db := testkit.FreshDB(t, dsn)
-	srv, err := app.New(t.Context(), db, app.Options{DSN: dsn, AdminPassword: rand.Text() + "-Aa2"})
-	if err != nil {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	env := h.EnvDB()
+	if _, err := env.Exec(`INSERT INTO gateway_rules(id,environment_id,name,need_authorize,auth_app_ids)
+ SELECT 'rule-'||n,$1,'rule-'||n,true,CASE WHEN n=3 THEN ARRAY['keep','new'] ELSE ARRAY['keep'] END FROM generate_series(1,200)n`, h.EnvID); err != nil {
 		t.Fatal(err)
 	}
-	defer srv.Envs.Close()
-	env, err := srv.Envs.Open(t.Context(), "main")
-	if err != nil {
+	if _, err := env.Exec(`CREATE TABLE batch_statements(op text);
+ CREATE FUNCTION count_batch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO batch_statements VALUES (TG_OP); RETURN NULL; END $$;
+ CREATE TRIGGER count_batch AFTER UPDATE OR DELETE ON gateway_rules FOR EACH STATEMENT EXECUTE FUNCTION count_batch()`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = env.Exec(`INSERT INTO gateway_rules(id,environment_id,name,need_authorize,auth_app_ids)
- SELECT 'rule-'||n,'main','rule-'||n,true,ARRAY['keep'] FROM generate_series(1,3)n`); err != nil {
-		t.Fatal(err)
-	}
-	session := rand.Text()
-	if _, err = db.Exec(`INSERT INTO iam_sessions(token_hash,user_id,expires_at) VALUES($1,'initial-admin',now()+interval '1 hour')`, store.TokenDigest(session)); err != nil {
-		t.Fatal(err)
-	}
-	h := srv.Handler(nil)
-	call := func(data string, want int) {
+	call := func(data gateway.RuleBatchInput, want int) []gateway.RuleBatchItem {
 		t.Helper()
-		r := httptest.NewRequest("POST", "/api/v1/environments/main/gateway/rules/batch", bytes.NewBufferString(data))
-		r.AddCookie(&http.Cookie{Name: httpx.SessionCookieName, Value: session})
-		r.Header.Set("Content-Type", "application/json")
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, r)
-		if w.Code != want || !json.Valid(w.Body.Bytes()) {
-			t.Fatalf("batch status %d want %d", w.Code, want)
-		}
+		var out gateway.RuleBatchResult
+		h.API("POST", "/api/v1/environments/"+h.EnvID+"/gateway/rules/batch", data, want, &out)
+		return out.Items
 	}
-	const add = `{"items":[{"id":"rule-1","revision":1},{"id":"rule-2","revision":1}],"action":"grant","authAppIds":["new","new"],"needAuthorize":true}`
-	call(add, 200)
+	grant := true
+	add := gateway.RuleBatchInput{Action: "grant", AuthAppIDs: []string{"new", "new"}, NeedAuthorize: &grant}
+	remove := gateway.RuleBatchInput{Action: "delete"}
+	var want, wantRemoved []gateway.RuleBatchItem
+	for i := 200; i > 0; i-- {
+		id := fmt.Sprintf("rule-%d", i)
+		add.Items = append(add.Items, gateway.RuleSelection{ID: id, Revision: 1})
+		item := gateway.RuleBatchItem{ID: id, Revision: 1, Changed: i != 3}
+		if item.Changed {
+			item.Revision++
+			remove.Items = append(remove.Items, gateway.RuleSelection{ID: id, Revision: 2})
+			wantRemoved = append(wantRemoved, item)
+		}
+		want = append(want, item)
+	}
+	func() {
+		defer testkit.SkipWrite(t, env, "UPDATE", "gateway_rules", "NEW.id='rule-1'")()
+		call(add, 500)
+	}()
+	func() {
+		defer testkit.SkipWrite(t, h.DB, "INSERT", "audit_env_events", "NEW.resource_id='rule-1'")()
+		call(add, 500)
+	}()
+	if got := call(add, 200); !slices.Equal(got, want) {
+		t.Fatalf("selection order or unchanged row: %+v", got)
+	}
 	call(add, 409)
-	call(`{"items":[{"id":"rule-1","revision":2},{"id":"rule-2","revision":1}],"action":"delete"}`, 409)
+	unchanged := add
+	unchanged.Items = []gateway.RuleSelection{{ID: "rule-3", Revision: 1}}
+	call(unchanged, 200)
+	func() {
+		defer testkit.SkipWrite(t, env, "DELETE", "gateway_rules", "OLD.id='rule-1'")()
+		call(remove, 500)
+	}()
+	call(gateway.RuleBatchInput{Action: "delete", Items: []gateway.RuleSelection{{ID: "rule-1", Revision: 2}, {ID: "rule-2", Revision: 1}}}, 409)
 	var n int
-	if err = env.QueryRow(`SELECT count(*) FROM gateway_rules WHERE revision=2 AND auth_app_ids=ARRAY['keep','new']`).Scan(&n); err != nil || n != 2 {
+	if err := env.QueryRow(`SELECT count(*) FROM gateway_rules WHERE revision=2 AND auth_app_ids=ARRAY['keep','new']`).Scan(&n); err != nil || n != len(remove.Items) {
 		t.Fatal("partial update", err)
 	}
-	call(`{"items":[{"id":"rule-2","revision":2},{"id":"rule-1","revision":2}],"action":"delete"}`, 200)
-	if err = env.QueryRow("SELECT count(*) FROM gateway_rules WHERE id='rule-3' AND revision=1").Scan(&n); err != nil || n != 1 {
-		t.Fatal("unselected rule", err)
+	if got := call(remove, 200); !slices.Equal(got, wantRemoved) {
+		t.Fatalf("delete order: %+v", got)
 	}
-	if err = db.QueryRow("SELECT count(*) FROM audit_env_events WHERE environment_id='main' AND action LIKE 'gateway.rule.batch.%'").Scan(&n); err != nil || n != 4 {
-		t.Fatal("audit", err)
+	if err := env.QueryRow("SELECT count(*) FROM gateway_rules WHERE id='rule-3' AND revision=1").Scan(&n); err != nil || n != 1 {
+		t.Fatal("unchanged rule", err)
+	}
+	if err := h.DB.QueryRow("SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'gateway.rule.batch.%'", h.EnvID).Scan(&n); err != nil || n != 2*len(remove.Items) {
+		t.Fatalf("audit count=%d err=%v", n, err)
+	}
+	var updates, deletes int
+	if err := env.QueryRow("SELECT count(*) FILTER (WHERE op='UPDATE'), count(*) FILTER (WHERE op='DELETE') FROM batch_statements").Scan(&updates, &deletes); err != nil || updates != 1 || deletes != 1 {
+		t.Fatalf("updates=%d deletes=%d err=%v", updates, deletes, err)
 	}
 }
