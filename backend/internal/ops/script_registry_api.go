@@ -118,7 +118,7 @@ func (a ScriptRegistryAPI) saveOpsScript(w http.ResponseWriter, r *http.Request)
 	if !httpx.DecodeLimit(w, r, &in, 1<<20) {
 		return
 	}
-	if fe := in.normalize(); fe.Any() {
+	if fe := in.Normalize(); fe.Any() {
 		httpx.FailFields(w, fe.List())
 		return
 	}

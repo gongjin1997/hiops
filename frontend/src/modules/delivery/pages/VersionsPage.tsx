@@ -5,11 +5,12 @@ import type { ImportRequest } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
+import { isApiError } from '@/lib/request/errors'
 import { useSearchParams } from '@/lib/router'
 import { serviceHref } from '@/lib/env/product'
 import { formatNumber } from '@/lib/format'
 import { useListState, useCursorPager } from '@/lib/list'
-import { useAction } from '@/lib/query/action'
+import { errorText, useAction } from '@/lib/query/action'
 import {
   deliveryKeys,
   importPlatformVersion,
@@ -17,11 +18,6 @@ import {
   useVersionPage,
   type ProductVersionListItem,
 } from '../api'
-import {
-  RegistrationAccount,
-  registrationError,
-  useRegistrationCheck,
-} from '../sections/RegistrationAccount'
 import { VersionDeployment } from '../sections/VersionDeployment'
 import R from '../registrationMessages.json'
 import L from '../versionDeployment.json'
@@ -52,10 +48,7 @@ const V = msg.delivery.versions
 
 function hasImportDraft(values: Partial<ImportRequest>): boolean {
   return Boolean(
-    values.manifestRelPath?.length ||
-    values.publicKeyBase64?.length ||
-    values.requireSignature ||
-    values.scriptRegistration !== undefined,
+    values.manifestRelPath?.length || values.publicKeyBase64?.length || values.requireSignature,
   )
 }
 
@@ -63,26 +56,10 @@ export function VersionsPage() {
   const env = useRequiredEnvId()
   const perms = usePermissions(env)
   const isAdmin = !perms.error && perms.has('system.integration:write')
-  const canBind = isAdmin && perms.all('ops.script:write', 'ops.record:read')
-  return (
-    <VersionList
-      key={JSON.stringify([env, isAdmin, canBind])}
-      env={env}
-      isAdmin={isAdmin}
-      canBind={canBind}
-    />
-  )
+  return <VersionList key={JSON.stringify([env, isAdmin])} env={env} isAdmin={isAdmin} />
 }
 
-function VersionList({
-  env,
-  isAdmin,
-  canBind,
-}: {
-  env: string
-  isAdmin: boolean
-  canBind: boolean
-}) {
+function VersionList({ env, isAdmin }: { env: string; isAdmin: boolean }) {
   const list = useListState()
   const [search] = useSearchParams()
   const requested = search.get('view')
@@ -247,45 +224,26 @@ function VersionList({
       />
       {isAdmin && importSession > 0 && (
         <ConfirmProvider key={importSession}>
-          <ImportDialog
-            open={importOpen}
-            env={env}
-            canBind={canBind}
-            onClose={() => setImportOpen(false)}
-          />
+          <ImportDialog open={importOpen} env={env} onClose={() => setImportOpen(false)} />
         </ConfirmProvider>
       )}
     </>
   )
 }
 
-function ImportDialog({
-  open,
-  env,
-  canBind,
-  onClose,
-}: {
-  open: boolean
-  env: string
-  canBind: boolean
-  onClose: () => void
-}) {
-  const check = useRegistrationCheck(env, 'scriptRegistration')
+function ImportDialog({ open, env, onClose }: { open: boolean; env: string; onClose: () => void }) {
   const [dirty, setDirty] = useState(false)
   const [form] = Form.useForm<ImportRequest>()
 
   const doImport = useAction(
-    async (v: ImportRequest) => {
-      const binding = await check(v.scriptRegistration)
-      return importPlatformVersion({
+    (v: ImportRequest) =>
+      importPlatformVersion({
         manifestRelPath: v.manifestRelPath.trim(),
         publicKeyBase64: (v.publicKeyBase64 ?? '').trim() || undefined,
         requireSignature: !!v.requireSignature,
-        ...(binding && { scriptRegistration: binding }),
-      })
-    },
+      }),
     {
-      invalidate: [deliveryKeys.envVersions(env), [env, 'ops', 'scripts']],
+      invalidate: [deliveryKeys.envVersions(env)],
       form,
       errorToast: false,
       success: (pv) => (pv.notice ? '' : R.imported),
@@ -309,7 +267,11 @@ function ImportDialog({
       onClose={() => {
         if (!doImport.isPending) onClose()
       }}
-      error={registrationError(doImport.error, 'scriptRegistration')}
+      error={
+        doImport.error && !(isApiError(doImport.error) && doImport.error.fieldErrors.length)
+          ? errorText(doImport.error)
+          : undefined
+      }
       onSubmit={() => form.submit()}
     >
       <Form
@@ -344,11 +306,7 @@ function ImportDialog({
         <Form.Item name="requireSignature" valuePropName="checked">
           <Checkbox>{V.requireSignature}</Checkbox>
         </Form.Item>
-        {canBind ? (
-          <RegistrationAccount env={env} field="scriptRegistration" />
-        ) : (
-          <Notice type="info">{R.importDefaultHelp}</Notice>
-        )}
+        <Notice type="info">{R.importHelp}</Notice>
       </Form>
     </FormModal>
   )

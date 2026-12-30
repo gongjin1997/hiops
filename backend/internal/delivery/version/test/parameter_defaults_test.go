@@ -60,7 +60,7 @@ func TestVersionParameterDefaultsPostgres(t *testing.T) {
 	}
 	var created, detail result
 	rel := "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"
-	registrationAPI(t, h, http.MethodPost, n06System+"/import", registrationImport(rel, "", ""), http.StatusCreated, &created)
+	registrationAPI(t, h, http.MethodPost, n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, http.StatusCreated, &created)
 	check(created)
 	registrationAPI(t, h, http.MethodGet, n06System+"/"+created.ID, nil, http.StatusOK, &detail)
 	check(detail)

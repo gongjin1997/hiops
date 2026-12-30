@@ -46,7 +46,7 @@ type Options struct {
 
 // Service manages immutable platform-scoped product versions,
 // streaming artifact verification/transfer, version diffing, unified software_artifacts
-// registration, and automatic environment script registration (Z5).
+// registration, and environment script registration.
 type Service struct{ Options }
 
 func NewService(opts Options) *Service { return &Service{opts} }
@@ -85,7 +85,7 @@ func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey
 //  1. Validates Manifest v2 structure, service DAG, mandatory SHA-256, optional Ed25519 signature;
 //  2. Loads & validates scripts and templates (checking every template ${VAR} is declared);
 //  3. Stream-verifies and copies EVERY artifact O(1) RAM with configurable size cap (1-byte tamper rejected!);
-//  4. Persists immutable delivery_product_versions + child tables (never fails for unapproved scripts!).
+//  4. Persists immutable delivery_product_versions + child tables.
 func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
 	if strings.TrimSpace(s.KitRoot) == "" {
 		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
@@ -191,14 +191,6 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 
 	actor := registrationActor{actorID, actorName, actorType}
-	hasScripts := len(manifest.Scripts) != 0 || slices.ContainsFunc(manifest.Services, func(svc ServiceSpec) bool {
-		return svc.TemplateRef != "" && svc.Supports("host")
-	})
-	targets, err := s.importTargets(ctx, actor, req.ScriptRegistration, hasScripts)
-	if err != nil {
-		return ProductVersion{}, registrationError(err)
-	}
-
 	// Both phases and recovery use the same PostgreSQL session and store lock.
 	lock, err := s.lockImport(ctx, storeBase, manifest.Product, manifest.Version)
 	if errors.Is(err, errImportBusy) {
@@ -272,6 +264,9 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 		return ProductVersion{}, err
 	}
 	defer tx.Rollback()
+	if err := actor.lock(ctx, tx, "", perm.PermSystemIntegrationWrite); err != nil {
+		return ProductVersion{}, err
+	}
 	if err := lock.publish(ctx, tx, verID); err != nil {
 		return ProductVersion{}, err
 	}
@@ -283,16 +278,9 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != nil {
 		return ProductVersion{}, err
 	}
-	// Z5 is part of phase two. An uncommitted version and its directories
-	// are recovered by the same B16 owner if any registration fails.
 	imported, err := loadVersion(ctx, tx, verID)
 	if err != nil {
 		return ProductVersion{}, err
-	}
-	for _, target := range targets {
-		if err := target.register(ctx, tx, imported, actor, true); err != nil {
-			return ProductVersion{}, registrationError(err)
-		}
 	}
 	if err := lock.verifyOwner(verID); err != nil {
 		return ProductVersion{}, err
@@ -323,9 +311,6 @@ WHERE id=$1 AND status='importing' RETURNING id`, verID).Scan(&verID); err != ni
 	lock.close()
 	if cleanedStale {
 		imported.Notice = "上次引入未完成，已清理"
-	}
-	if len(imported.Scripts) > 0 && len(targets) == 0 {
-		imported.Notice = strings.TrimSpace(imported.Notice + " 版本已引入，未找到可用的环境脚本库，脚本未登记")
 	}
 	return imported, nil
 }
@@ -412,7 +397,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 		}
 		artByID[a.ID] = i
 	}
-	// Prepare each verified template once. Only the resulting document is copied to environments.
+	// Template expansion can add inline scripts and parameter declarations.
 	for i := range manifest.Services {
 		svc := &manifest.Services[i]
 		if svc.TemplateRef == "" {
@@ -435,7 +420,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 		}
 	}
 
-	return nil
+	return manifest.validateScriptRules()
 }
 
 // LoadVersionFileContent reads one immutable file (sql / sql_rollback / container_manifest)
@@ -638,7 +623,7 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 	if err != nil {
 		return nil, err
 	}
-	if err := target.register(ctx, tx, pv, actor, false); err != nil {
+	if err := target.register(ctx, tx, pv, actor); err != nil {
 		return nil, err
 	}
 	if err := actor.allow(ctx, tx, envID, perm.PermOpsSoftwareWrite); err != nil {

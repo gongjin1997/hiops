@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 
-import type { ImportScriptRegistration, VersionScriptStatus } from '@/api/schema'
+import type { VersionScriptStatus } from '@/api/schema'
 import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { useAction } from '@/lib/query/action'
@@ -29,19 +29,15 @@ const D = msg.delivery.scripts
 type Scope = { env: string; versionId: string; projectId?: string }
 
 function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClose: () => void }) {
-  const [form] = Form.useForm<{ executeUser?: ImportScriptRegistration }>()
-  const check = useRegistrationCheck(env, 'executeUser')
+  const [form] = Form.useForm<{ executeUser?: string }>()
+  const check = useRegistrationCheck(env)
   const scripts = deliveryKeys.versionScripts(env, versionId)
   const project = projectId ? [deliveryKeys.project(env, projectId)] : []
   const invalidate = [scripts, ...project, [env, 'ops', 'scripts']]
   const action = useAction(
-    async (value?: ImportScriptRegistration) => {
+    async (value?: string) => {
       const choice = await check(value)
-      return registerVersionScripts(
-        env,
-        versionId,
-        choice ? { executeUser: choice.executeUser } : {},
-      )
+      return registerVersionScripts(env, versionId, choice ? { executeUser: choice } : {})
     },
     {
       invalidate,
@@ -61,7 +57,7 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
       submitting={action.isPending}
       onClose={onClose}
       onSubmit={() => form.submit()}
-      error={registrationError(action.error, 'executeUser')}
+      error={registrationError(action.error)}
     >
       <Form
         form={form}
@@ -71,7 +67,7 @@ function RegisterDialog({ env, versionId, projectId, onClose }: Scope & { onClos
           if (!action.isPending) action.mutate(v.executeUser)
         }}
       >
-        <RegistrationAccount env={env} field="executeUser" />
+        <RegistrationAccount env={env} />
       </Form>
     </FormModal>
   )

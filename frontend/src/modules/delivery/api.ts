@@ -4,7 +4,6 @@ import type {
   CreateProjectRequest,
   SavePlanRequest,
   AcceptanceReport,
-  AccountCandidateListResponse,
   ActionRequest,
   ArtifactEntry,
   CheckSpec,
@@ -387,17 +386,6 @@ export const useProductVersion = (id: string | undefined) =>
     queryFn: ({ signal }) =>
       api.get<ProductVersion>(`/system/product-versions/${enc(id ?? '')}`, { signal }),
     enabled: !!id,
-  })
-
-export const readRegistrationAccounts = (
-  env: string,
-  q: string,
-  cursor: string,
-  signal: AbortSignal,
-) =>
-  api.get<AccountCandidateListResponse>(envApi(env, '/ops/accounts/candidates'), {
-    query: { q, cursor, limit: 20 },
-    signal,
   })
 
 export const setVersionDisabled = (id: string, disabled: boolean) =>

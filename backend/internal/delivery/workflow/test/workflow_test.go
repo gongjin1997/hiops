@@ -309,7 +309,6 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		t.Fatalf("expected start before precheck to be blocked (422), got %d", blockedStart.StatusCode)
 	}
 
-	// Z5: 1.0.0 version scripts auto-registered on import (zero approval action); run real precheck!
 	var pre1 site.PrecheckRun
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v100.ID}, http.StatusCreated, &pre1)
 	if !pre1.GateSatisfied {
@@ -453,11 +452,10 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
 
-	// Z5: 1.1.0 scripts auto-registered on import (3 unchanged reused + 1 changed registered, zero approval step)!
 	var sc110 version.VersionScriptsView
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
-	if !sc110.AllApproved || sc110.ApprovedCount != 4 {
-		t.Fatalf("Z5: expected all 4 1.1.0 scripts auto-registered on import, got %+v", sc110)
+	if sc110.AllApproved || sc110.ApprovedCount != 3 || sc110.PendingCount != 1 {
+		t.Fatalf("only unchanged scripts should match before planning: %+v", sc110)
 	}
 	// Fill new required param ORDER_RATE_LIMIT for 1.1.0 and run precheck.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -482,6 +480,10 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}, http.StatusCreated, &proj2)
 	var plan2 workflow.DeliveryPlan
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/plan", map[string]any{}, http.StatusOK, &plan2)
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
+	if !sc110.AllApproved || sc110.ApprovedCount != 4 || sc110.ReusedCount != 3 {
+		t.Fatalf("expected a single new script after upgrade planning: %+v", sc110)
+	}
 	// ONLY auth-svc (1 host) and order-api (2 hosts) changed -> exact 3 upgrades, 3 skips!
 	if plan2.ExecutableCount != 3 || plan2.SkippedCount != 3 {
 		t.Fatalf("expected exact 3 upgrades (auth-svc + 2x order-api) and 3 skips, got exec=%d skip=%d items=%+v", plan2.ExecutableCount, plan2.SkippedCount, plan2.Items)

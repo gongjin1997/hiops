@@ -222,19 +222,11 @@ type ProductVersion struct {
 	Notice      string                     `json:"notice,omitempty"`
 }
 
-// ImportScriptRegistration binds first registration to one authorized environment.
-// The identity is supplied by the operator, never by the shared manifest.
-type ImportScriptRegistration struct {
-	EnvironmentID string `json:"environmentId" label:"登记环境" required:"true"`
-	ExecuteUser   string `json:"executeUser" label:"执行账号" required:"true" maxLength:"32"`
-}
-
 // ImportRequest submits a Manifest v2 directory (relative to KitRoot) or explicit manifest path for import.
 type ImportRequest struct {
-	ScriptRegistration *ImportScriptRegistration `json:"scriptRegistration,omitempty" label:"指定单环境首次登记"`
-	ManifestRelPath    string                    `json:"manifestRelPath,omitempty" label:"清单相对路径" required:"true" maxLength:"512"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
-	PublicKeyBase64    string                    `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"`                   // Optional Ed25519 public key (Decision D3)
-	RequireSignature   bool                      `json:"requireSignature,omitempty" label:"强制校验签名"`
+	ManifestRelPath  string `json:"manifestRelPath,omitempty" label:"清单相对路径" required:"true" maxLength:"512"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
+	PublicKeyBase64  string `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"`                   // Optional Ed25519 public key (Decision D3)
+	RequireSignature bool   `json:"requireSignature,omitempty" label:"强制校验签名"`
 }
 
 // VersionScriptStatus describes environment script registration state for one script in a version.

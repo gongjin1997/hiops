@@ -72,7 +72,6 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
-	// Z5: version scripts auto-register on import with B01 param_rules.
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{

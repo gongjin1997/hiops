@@ -52,7 +52,7 @@ func (p *PlanRegistration) LockTx(ctx context.Context, tx *sql.Tx, execute bool)
 	if p.tx != nil || tx == nil {
 		return planRegistryError(errRegistrationConflict)
 	}
-	if err := p.target.lock(ctx, tx, p.actor, false); err != nil {
+	if err := p.target.lock(ctx, tx, p.actor); err != nil {
 		return planRegistryError(err)
 	}
 	permission := perm.PermDeliveryProjectWrite

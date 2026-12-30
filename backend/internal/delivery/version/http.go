@@ -116,7 +116,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   ProductVersionListItem{},
 	}, s.handleSetVersionDisabled)
 
-	// Environment-level version views, v1 local import, script registration, and artifact registration.
+	// Environment-level version views, script registration, and artifact registration.
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{environment}/product-versions",
@@ -223,7 +223,7 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 		return
 	}
 	var req ImportRequest
-	if !decodeRegistration(w, r, &req, 1<<20) {
+	if !decodeFields(w, r, &req, 1<<20) {
 		return
 	}
 	if _, _, fe := validateImportPlatformRequest(req); fe.Any() {
@@ -236,7 +236,8 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 			httpx.FailFields(w, fe.List())
 			return
 		}
-		if registrationFailure(w, err, "scriptRegistration") {
+		if errors.Is(err, store.ErrWriteCount) || errors.Is(err, errRegistrationDenied) {
+			versionFailure(w, err)
 			return
 		}
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, httpx.PublicMessage(w, err, "产品版本引入失败，请检查清单格式、服务依赖和制品完整性"), nil)
@@ -326,7 +327,7 @@ func (s *Service) handleRegisterEnvVersionScripts(w http.ResponseWriter, r *http
 		return
 	}
 	var req RegisterVersionScriptsRequest
-	if r.Body != nil && r.ContentLength != 0 && !decodeRegistration(w, r, &req, 256<<10) {
+	if r.Body != nil && r.ContentLength != 0 && !decodeFields(w, r, &req, 256<<10) {
 		return
 	}
 	view, err := s.RegisterVersionScriptsForEnv(r.Context(), r.PathValue("environment"), r.PathValue("id"), req, actor.ID, actor.Name, actorSubjectType(r))
@@ -342,7 +343,7 @@ func (s *Service) handleRegisterEnvArtifacts(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var req RegisterArtifactsRequest
-	if r.Body != nil && r.ContentLength != 0 && !decodeRegistration(w, r, &req, 64<<10) {
+	if r.Body != nil && r.ContentLength != 0 && !decodeFields(w, r, &req, 64<<10) {
 		return
 	}
 	items, err := s.registerArtifacts(r.Context(), r.PathValue("environment"), r.PathValue("id"), registrationActor{actor.ID, actor.Name, actorSubjectType(r)}, req.Comment)
@@ -358,16 +359,11 @@ func versionFailure(w http.ResponseWriter, err error) bool {
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		httpx.FailCode(w, http.StatusNotFound, httpx.ErrCodeNotFound, "产品版本不存在", nil)
-	} else if !registrationFailure(w, err, "executeUser") {
-		httpx.InternalError(w, err)
+		return true
 	}
-	return true
-}
-
-func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 	switch err {
 	case errIdentity:
-		httpx.FailField(w, field, errIdentity.Error())
+		httpx.FailField(w, "executeUser", errIdentity.Error())
 	case errRegistrationComment:
 		httpx.FailField(w, "comment", errRegistrationComment.Error())
 	case errRegistrationDenied:
@@ -376,31 +372,28 @@ func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 		httpx.FailCode(w, http.StatusConflict, httpx.ErrCodeConflict, errRegistrationConflict.Error(), nil)
 	case errInvalidScript:
 		httpx.FailCode(w, http.StatusUnprocessableEntity, httpx.ErrCodeValidationFailed, errInvalidScript.Error(), nil)
-	case errRegistrationStorage, store.ErrWriteCount:
-		httpx.InternalError(w, err)
 	default:
-		return false
+		httpx.InternalError(w, err)
 	}
 	return true
 }
 
-// A null or duplicate binding must not degrade a targeted request to Z5
-// registration in every environment. Keep normal strict unknown-field checks.
-func decodeRegistration(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
+// Reject duplicate and null fields before applying defaults.
+func decodeFields(w http.ResponseWriter, r *http.Request, dst any, limit int64) bool {
 	var raw json.RawMessage
 	if !httpx.DecodeLimit(w, r, &raw, limit) {
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if !uniqueRegistrationFields(raw, true) || dec.Decode(dst) != nil {
-		httpx.Fail(w, http.StatusBadRequest, "登记请求内容无效")
+	if !uniqueFields(raw) || dec.Decode(dst) != nil {
+		httpx.Fail(w, http.StatusBadRequest, "请求内容无效")
 		return false
 	}
 	return true
 }
 
-func uniqueRegistrationFields(raw json.RawMessage, top bool) bool {
+func uniqueFields(raw json.RawMessage) bool {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if tok, err := dec.Token(); err != nil || tok != json.Delim('{') {
 		return false
@@ -414,20 +407,10 @@ func uniqueRegistrationFields(raw json.RawMessage, top bool) bool {
 		name, ok := tok.(string)
 		key := strings.ToLower(name)
 		var value json.RawMessage
-		if !ok || seen[key] || dec.Decode(&value) != nil {
+		if !ok || seen[key] || dec.Decode(&value) != nil || bytes.Equal(value, []byte("null")) {
 			return false
 		}
 		seen[key] = true
-		switch key {
-		case "scriptregistration":
-			if !top || !uniqueRegistrationFields(value, false) {
-				return false
-			}
-		case "executeuser", "environmentid", "synconly", "comment":
-			if bytes.Equal(value, []byte("null")) {
-				return false
-			}
-		}
 	}
 	return true // raw has already been parsed by DecodeLimit
 }

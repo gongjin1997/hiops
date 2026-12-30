@@ -451,7 +451,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 			"scripts": []map[string]any{{"name": "install", "service": "api", "action": "install", "type": "shell", "path": "/install.sh", "sha256": sha256Hex(script)}},
 		}, map[string]string{"/install.json": doc, "/install.sh": script})
 		var raw json.RawMessage
-		h.API(http.MethodPost, n06System+"/import", registrationImport(path, "", ""), status, &raw)
+		h.API(http.MethodPost, n06System+"/import", version.ImportRequest{ManifestRelPath: path}, status, &raw)
 		if status != http.StatusCreated {
 			return
 		}

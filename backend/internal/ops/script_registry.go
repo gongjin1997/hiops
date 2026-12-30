@@ -109,7 +109,8 @@ func currentScriptRegistryRevisionTx(ctx context.Context, tx *sql.Tx) (int64, er
 	return rev, err
 }
 
-func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
+// Normalize validates the same script definition for product and library inputs.
+func (in *OpsScriptMutationRequest) Normalize() *httpx.FieldErrors {
 	var fe httpx.FieldErrors
 	in.Name = strings.TrimSpace(in.Name)
 	if !dictName.MatchString(in.Name) {
@@ -243,9 +244,9 @@ func scriptRow(envID string, row *sql.Row) (ScriptRecord, error) {
 	return rec, err
 }
 
-// CreateScriptTx registers a script created alongside a delivery version.
+// CreateScriptTx registers a script from a product version.
 func CreateScriptTx(ctx context.Context, tx *sql.Tx, envID, actor string, in OpsScriptMutationRequest) (ScriptRecord, error) {
-	if fe := in.normalize(); fe.Any() {
+	if fe := in.Normalize(); fe.Any() {
 		return ScriptRecord{}, BasicInvalid(fe.Error())
 	}
 	return saveScriptTx(ctx, tx, envID, "", actor, in)

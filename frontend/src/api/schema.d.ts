@@ -2027,12 +2027,6 @@ export interface ImportRequest {
   manifestRelPath: string;
   publicKeyBase64?: string;
   requireSignature?: boolean;
-  scriptRegistration?: ImportScriptRegistration;
-}
-
-export interface ImportScriptRegistration {
-  environmentId: string;
-  executeUser: string;
 }
 
 export interface IncidentActionRequest {

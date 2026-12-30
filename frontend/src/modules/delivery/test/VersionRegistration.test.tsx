@@ -108,6 +108,7 @@ const open = () => {
   click('引入版本')
   fireEvent.change(screen.getByLabelText('清单路径'), { target: { value: ' demo/manifest.json ' } })
 }
+const register = async () => fireEvent.click(await screen.findByText('一键登记全部脚本'))
 const specify = () => fireEvent.click(screen.getByText(R.choose))
 const combo = () => screen.getByRole('combobox', { name: R.account })
 async function select() {
@@ -172,10 +173,11 @@ it('密文默认值只认服务端设置状态，错误返回的内容不展示�
   expect(screen.getByText('ordinary')).toBeTruthy()
 })
 
-it('默认引入保留验签，省略整个绑定，不取候选', async () => {
+it('引入只保存版本并保留验签，不选择执行环境和账号', async () => {
   mount()
   open()
-  expect(screen.getByText(R.importDefaultHelp)).toBeTruthy()
+  expect(screen.getByText(R.importHelp)).toBeTruthy()
+  expect(screen.queryByText(R.choose)).toBeNull()
   fireEvent.change(screen.getByLabelText('签名公钥'), { target: { value: ' abc ' } })
   fireEvent.click(screen.getByText('必须带有效签名'))
   click('开始引入')
@@ -195,39 +197,36 @@ it('默认引入保留验签，省略整个绑定，不取候选', async () => {
 })
 
 it('指定模式不得暗选，清空后仍阻断，主动恢复默认才省略', async () => {
-  mount()
-  open()
+  mount({ detail: true })
+  await register()
   await select()
   fireEvent.click(document.querySelector("[data-select] button[aria-label='清除']")!)
-  click('开始引入')
+  click(R.register)
   await screen.findByText(R.required)
   expect(posts).toHaveLength(0)
-  fireEvent.click(screen.getByText(R.defaultImport))
-  click('开始引入')
+  fireEvent.click(screen.getByText(R.defaultRegister))
+  click(R.register)
   await waitFor(() => expect(posts).toHaveLength(1))
-  expect(posts[0].body).not.toHaveProperty('scriptRegistration')
+  expect(posts[0]).toEqual({ path: scriptPath + '/register', body: {} })
 })
 
 it('复核遍历模糊命中和游标，只发地址中的环境与候选用户名', async () => {
   mount({
+    detail: true,
     read: (url) => (url.searchParams.has('cursor') ? list([account]) : list([other], 'r+/=')),
   })
-  open()
+  await register()
   specify()
   expect(combo().getAttribute('value')).toBe('')
   fireEvent.mouseDown(combo())
   fireEvent.click(await screen.findByText('加载更多'))
   fireEvent.click(await screen.findByText('合成账号 (qa-svc)'))
-  click('开始引入')
+  click(R.register)
   await waitFor(() =>
     expect(posts).toEqual([
       {
-        path: imp,
-        body: {
-          manifestRelPath: 'demo/manifest.json',
-          requireSignature: false,
-          scriptRegistration: { environmentId: 'a', executeUser: 'qa-svc' },
-        },
+        path: scriptPath + '/register',
+        body: { executeUser: 'qa-svc' },
       },
     ]),
   )
@@ -247,6 +246,7 @@ it.each(['deleted', 'disabled', 'denied', 'failed', 'loop'])(
   '失效复核 %s 不扩大登记范围',
   async (reason) => {
     mount({
+      detail: true,
       read: (url) =>
         !url.searchParams.has('q')
           ? list([account])
@@ -258,9 +258,9 @@ it.each(['deleted', 'disabled', 'denied', 'failed', 'loop'])(
                 ? fail(500, 'private')
                 : list([other], reason === 'loop' ? 'loop' : ''),
     })
-    open()
+    await register()
     await select()
-    click('开始引入')
+    click(R.register)
     await screen.findAllByText(/原账号已失效|没有读取本环境|无法读取执行账号/)
     expect(screen.queryByText('private')).toBeNull()
     expect(posts).toHaveLength(0)
@@ -272,6 +272,7 @@ it('切环境中断已开始的选项复核，旧表单消失', async () => {
   let finish: (r: Response) => void = () => {}
   let signal: AbortSignal | undefined
   const router = mount({
+    detail: true,
     read: (url, s) => {
       if (!url.searchParams.has('q')) return list([account])
       signal = s
@@ -280,9 +281,9 @@ it('切环境中断已开始的选项复核，旧表单消失', async () => {
       })
     },
   })
-  open()
+  await register()
   await select()
-  click('开始引入')
+  click(R.register)
   await waitFor(() => expect(signal).toBeDefined())
   await act(async () => {
     await router.navigate(root.replace('/a/', '/b/'))
@@ -305,15 +306,15 @@ it.each([['system.integration:write'], ['system.integration:write', 'ops.record:
   },
 )
 
-it('服务端引入字段错误留在原账号下，保留表单', async () => {
-  mount({ write: () => fail(422, '本环境无法登记', 'scriptRegistration') })
+it('服务端引入字段错误位于清单路径下，保留表单', async () => {
+  mount({ write: () => fail(422, '请核对清单', 'manifestRelPath') })
   open()
-  await select()
   click('开始引入')
   await waitFor(() =>
-    expect(document.querySelector('[data-field-error]')?.textContent).toBe('本环境无法登记'),
+    expect(document.querySelector('[data-field-error]')?.textContent).toBe('请核对清单'),
   )
-  expect(combo()).toBeTruthy()
+  expect(screen.getAllByText('请核对清单')).toHaveLength(1)
+  expect(screen.getByDisplayValue('demo/manifest.json')).toBeTruthy()
   expect(posts).toHaveLength(1)
 })
 
@@ -386,8 +387,11 @@ it('重新查询失败后不继续显示上次成功账号', async () => {
 it('候选禁用、空值和越界用户名不可选，32 位用户名和 UID 可选', async () => {
   const max = 'a'.repeat(32)
   const ids = ['disabled', '', max + 'a', 'a/b', max, '1002']
-  mount({ read: () => list(ids.map((id) => ({ id, name: id, disabled: id === 'disabled' }))) })
-  open()
+  mount({
+    detail: true,
+    read: () => list(ids.map((id) => ({ id, name: id, disabled: id === 'disabled' }))),
+  })
+  await register()
   specify()
   fireEvent.mouseDown(combo())
   await screen.findByText(max)
@@ -399,10 +403,8 @@ it('候选禁用、空值和越界用户名不可选，32 位用户名和 UID �
     expect(option?.hasAttribute('aria-disabled')).toBe(id !== max && id !== '1002')
   }
   fireEvent.click(screen.getByText('1002'))
-  click('开始引入')
-  await waitFor(() =>
-    expect(posts[0]?.body.scriptRegistration).toEqual({ environmentId: 'a', executeUser: '1002' }),
-  )
+  click(R.register)
+  await waitFor(() => expect(posts[0]?.body).toEqual({ executeUser: '1002' }))
 })
 
 it('手工登记 422 按 executeUser 定位，保留明确选择', async () => {
@@ -429,19 +431,18 @@ it('相同名称和不同摘要不关联身份，也不开放登记', async () =
   expect(screen.queryByText('一键登记全部脚本')).toBeNull()
 })
 
-it('关闭再打开引入表单不复用旧账号', async () => {
+it('关闭再打开引入表单不复用签名', async () => {
   mount()
   open()
-  await select()
+  fireEvent.change(screen.getByLabelText('签名公钥'), { target: { value: ' abc ' } })
   click('取消')
   await screen.findByText(msg.common.leaveTitle)
   click(msg.common.leave)
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   open()
-  expect(screen.queryByRole('combobox')).toBeNull()
   click('开始引入')
   await waitFor(() => expect(posts).toHaveLength(1))
-  expect(posts[0].body).not.toHaveProperty('scriptRegistration')
+  expect(posts[0].body).toEqual({ manifestRelPath: 'demo/manifest.json', requireSignature: false })
 })
 
 it.each([

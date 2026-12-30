@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"regexp"
 	"strings"
@@ -123,19 +124,41 @@ func registryName(pv ProductVersion, sc ScriptEntry) string {
 	return string(prefix[:min(len(prefix), 15)]) + "-" + store.TokenDigest(key)[:16]
 }
 
+func scriptRequest(pv ProductVersion, sc ScriptEntry, rules map[string]string, user string) ops.OpsScriptMutationRequest {
+	return ops.OpsScriptMutationRequest{
+		Name: registryName(pv, sc), Description: "产品版本脚本 " + pv.Product + "@" + pv.Version + " (" + sc.Service + ")",
+		Type: scriptKind(sc.Type), Content: sc.Content, ParamRules: rules, ExecuteUser: user,
+	}
+}
+
+// All uses of a digest in one version must be dispatchable under the same rules.
+// The environment policy and the chosen account are checked only at registration.
+func (m *ManifestV2) validateScriptRules() error {
+	pv := ProductVersion{Product: m.Product, Version: m.Version}
+	seen := make(map[string]ops.OpsScriptMutationRequest, len(m.Scripts))
+	for _, sc := range m.Scripts {
+		req := scriptRequest(pv, sc, ComputeScriptParamRules(sc, m.Parameters), "")
+		if fe := req.Normalize(); fe.Any() {
+			return httpx.Rejection(fmt.Sprintf("版本脚本 %s 无效，%s", sc.Name, fe.Error()))
+		}
+		if prev, ok := seen[sc.SHA256]; ok && (prev.Type != req.Type || !maps.Equal(prev.ParamRules, req.ParamRules)) {
+			return httpx.Rejection(fmt.Sprintf("版本脚本 %s 与同内容脚本的类型或参数规则不一致", sc.Name))
+		}
+		seen[sc.SHA256] = req
+	}
+	return nil
+}
+
 func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVersion, sc ScriptEntry, rules map[string]string, user, actor string) (registryScript, error) {
-	name := registryName(pv, sc)
+	in := scriptRequest(pv, sc, rules, user)
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_name=$1)`, name).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ops_scripts WHERE script_name=$1)`, in.Name).Scan(&exists); err != nil {
 		return registryScript{}, err
 	}
 	if exists {
 		return registryScript{}, errRegistrationConflict
 	}
-	rec, err := ops.CreateScriptTx(ctx, tx, t.env, actor, ops.OpsScriptMutationRequest{
-		Name: name, Description: "产品版本脚本 " + pv.Product + "@" + pv.Version + " (" + sc.Service + ")",
-		Type: scriptKind(sc.Type), Content: sc.Content, ParamRules: rules, ExecuteUser: user,
-	})
+	rec, err := ops.CreateScriptTx(ctx, tx, t.env, actor, in)
 	if err != nil {
 		var invalid *httpx.ReleaseError
 		if errors.As(err, &invalid) {
@@ -144,14 +167,14 @@ func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVe
 		return registryScript{}, err
 	}
 	row := registryScript{id: rec.ID, name: rec.Name, kind: rec.Type, user: rec.ExecuteUser, rules: rec.ParamRules}
-	if rec.Status != ops.ScriptStatusApproved || rec.DigestMismatch || rec.ExecuteUser != user || rec.Name != name || !row.matches(sc, rules) {
+	if rec.Status != ops.ScriptStatusApproved || rec.DigestMismatch || rec.ExecuteUser != user || rec.Name != in.Name || !row.matches(sc, rules) {
 		return registryScript{}, errRegistrationConflict
 	}
 	return row, nil
 }
 
-func (t registrationTarget) register(ctx context.Context, tx *sql.Tx, pv ProductVersion, actor registrationActor, importing bool) error {
-	if err := t.lock(ctx, tx, actor, importing); err != nil {
+func (t registrationTarget) register(ctx context.Context, tx *sql.Tx, pv ProductVersion, actor registrationActor) error {
+	if err := t.lock(ctx, tx, actor); err != nil {
 		return err
 	}
 	return t.registerLocked(ctx, tx, []ProductVersion{pv}, actor, nil)

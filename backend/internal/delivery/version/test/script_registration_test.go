@@ -67,12 +67,27 @@ func registrationAPI(t *testing.T, h *sampleproduct.ClusterHarness, method, path
 	}
 }
 
-func registrationImport(rel, env, user string) map[string]any {
-	body := map[string]any{"manifestRelPath": rel}
-	if env != "" || user != "" {
-		body["scriptRegistration"] = map[string]string{"environmentId": env, "executeUser": user}
+func importAndRegister(t *testing.T, h *sampleproduct.ClusterHarness, rel, user string) version.ProductVersion {
+	t.Helper()
+	var pv version.ProductVersion
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
+	registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", map[string]string{"executeUser": user}, 200, nil)
+	return pv
+}
+
+func assertNoRegistration(t *testing.T, h *sampleproduct.ClusterHarness, pv version.ProductVersion) {
+	t.Helper()
+	var linked int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_version_script_links WHERE version_id=$1`, pv.ID).Scan(&linked); err != nil || linked != 0 {
+		t.Fatalf("unexpected environment version links count=%d err=%v", linked, err)
 	}
-	return body
+	for _, env := range []string{h.EnvID, "main"} {
+		var view registeredView
+		registrationAPI(t, h, "GET", n06Scripts(env, pv.ID), nil, 200, &view)
+		if view.PendingCount != len(pv.Scripts) || view.ApprovedCount != 0 || view.AllApproved {
+			t.Fatal("import registered scripts in environment", env)
+		}
+	}
 }
 
 // Read the wire fields independently of the Go model, including explicit empty executeUser.
@@ -185,8 +200,7 @@ func TestVersionRegistrationBatchPostgres(t *testing.T) {
 		registrationExec(t, h.DB, `CREATE TRIGGER count_version_rows AFTER INSERT ON `+table+`
  REFERENCING NEW TABLE AS inserted FOR EACH STATEMENT EXECUTE FUNCTION count_version_rows()`)
 	}
-	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(scriptKit(t, h, "1.0.0", nil), h.EnvID, "sample-runner"), 201, &pv)
+	pv := importAndRegister(t, h, scriptKit(t, h, "1.0.0", nil), "sample-runner")
 	assertRegistration(t, h, pv, "sample-runner")
 	var size int
 	for _, table := range tables {
@@ -210,8 +224,7 @@ func TestVersionRegistrationNamesPostgres(t *testing.T) {
 			s[i].Name = names[i]
 		}
 	})
-	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 201, &pv)
+	pv := importAndRegister(t, h, rel, "")
 	for _, name := range names {
 		var found bool
 		if err := h.DB.QueryRow(`SELECT EXISTS(SELECT 1 FROM delivery_version_scripts WHERE version_id=$1 AND script_name=$2)`, pv.ID, name).Scan(&found); err != nil || !found {
@@ -221,17 +234,16 @@ func TestVersionRegistrationNamesPostgres(t *testing.T) {
 	assertRegistration(t, h, pv, "")
 }
 
-func TestVersionRegistrationOldEmptyPostgres(t *testing.T) {
+func TestVersionRegistrationAgentAccountPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
-	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 201, &pv)
+	pv := importAndRegister(t, h, rel, "")
 	before := registrationSnapshot(t, h)
 	path := n06Scripts(h.EnvID, pv.ID) + "/register"
 	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner"}, 409, nil)
 	registrationAPI(t, h, "POST", path, map[string]string{}, 200, nil)
 	if registrationSnapshot(t, h) != before {
-		t.Fatal("old registration changed")
+		t.Fatal("agent account changed")
 	}
 	assertRegistration(t, h, pv, "")
 }
@@ -240,8 +252,7 @@ func TestVersionRegistrationBindingPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
 	const user = "sample-runner"
-	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, h.EnvID, user), 201, &pv)
+	pv := importAndRegister(t, h, rel, user)
 	assertRegistration(t, h, pv, user)
 	path := n06Scripts(h.EnvID, pv.ID)
 	before := registrationSnapshot(t, h)
@@ -259,7 +270,7 @@ func TestVersionRegistrationBindingPostgres(t *testing.T) {
 	var other registeredView
 	registrationAPI(t, h, "GET", n06Scripts("main", pv.ID), nil, 200, &other)
 	if other.PendingCount != 4 || other.ApprovedCount != 0 {
-		t.Fatal("explicit import leaked into another environment")
+		t.Fatal("explicit registration leaked into another environment")
 	}
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 200, nil)
 	assertRegistration(t, h, pv, user)
@@ -271,7 +282,7 @@ func TestVersionRegistrationBindingPostgres(t *testing.T) {
 	t.Run("defaultUpgradePreservesEachEnvironment", func(t *testing.T) {
 		var next version.ProductVersion
 		newRel := scriptKit(t, h, "1.1.0", nil)
-		registrationAPI(t, h, "POST", n06System+"/import", registrationImport(newRel, "", ""), 201, &next)
+		registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: newRel}, 201, &next)
 		for env, expected := range map[string]string{h.EnvID: user, "main": "other-runner"} {
 			var view registeredView
 			registrationAPI(t, h, "POST", n06Scripts(env, next.ID)+"/register", map[string]string{}, 200, &view)
@@ -309,34 +320,19 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 	nobody := *h
 	nobody.AdminCookie, nobody.CSRFCookie = nil, nil
 	before := registrationSnapshot(t, h)
-	for _, tc := range []struct {
-		name, env, user string
-		status          int
-	}{
-		{"noTarget", "", "sample-runner", 422}, {"noUser", h.EnvID, "", 422},
-		{"whitespace", h.EnvID, "  ", 422}, {"tooLong", h.EnvID, strings.Repeat("a", 33), 422},
-		{"invalid", h.EnvID, "private-marker/x", 422}, {"missing", "no-such-environment", "sample-runner", 403},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, tc.env, tc.user), tc.status, nil)
-			if registrationSnapshot(t, h) != before {
-				t.Fatal("rejected import wrote data")
-			}
-		})
-	}
 	for _, props := range []string{
-		`"scriptRegistration":null`, `"scriptRegistration":{"environmentId":"main","executeUser":"test"},"scriptRegistration":null`,
-		`"scriptRegistration":{"environmentId":"main","executeUser":"test","ExecuteUser":"other"}`,
-		`"scriptRegistration":{"environmentId":"main","executeUser":null}`,
+		`"scriptRegistration":{"environmentId":"main","executeUser":"test"}`,
+		`"requireSignature":true,"RequireSignature":false`,
+		`"manifestRelPath":null`,
 	} {
 		registrationAPI(t, h, "POST", n06System+"/import", json.RawMessage(`{"manifestRelPath":"`+rel+`",`+props+`}`), 400, nil)
 	}
-	registrationAPI(t, operator.h, "POST", n06System+"/import", registrationImport(rel, h.EnvID, "sample-runner"), 403, nil)
+	registrationAPI(t, operator.h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 403, nil)
 	if registrationSnapshot(t, h) != before {
 		t.Fatal("non-platform import wrote data")
 	}
 	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "other-runner"), 201, &pv)
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
 	path := n06Scripts(h.EnvID, pv.ID) + "/register"
 	req := map[string]string{"executeUser": "sample-runner"}
 	before = registrationSnapshot(t, h)
@@ -352,7 +348,9 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 	} {
 		t.Run("manual_"+tc.name, func(t *testing.T) { registrationAPI(t, tc.client, "POST", tc.path, req, tc.status, nil) })
 	}
-	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner "}, 422, nil)
+	for _, invalid := range []string{"  ", "sample-runner ", strings.Repeat("a", 33), "private-marker/x"} {
+		registrationAPI(t, h, "POST", path, map[string]string{"executeUser": invalid}, 422, nil)
+	}
 	for _, comment := range []string{strings.Repeat("字", 257), "private-marker\x00"} {
 		registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner", "comment": comment}, 422, nil)
 	}
@@ -384,8 +382,7 @@ func TestVersionRegistrationRejectPostgres(t *testing.T) {
 func TestVersionArtifactBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
-	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, h.EnvID, "sample-runner"), 201, &pv)
+	pv := importAndRegister(t, h, rel, "sample-runner")
 	// Several manifest entries can refer to the same service package. One
 	// untransferred entry must stay out of the response and the repository.
 	registrationExec(t, h.DB, `INSERT INTO delivery_version_artifacts
@@ -445,10 +442,10 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 // A failure on the second association occurs after native rows and revisions
 // have been written. Check the whole batch, including the first environment.
 func TestVersionImportSkippedWritesPostgres(t *testing.T) {
-	for _, table := range []string{"delivery_product_versions", "delivery_version_services", "delivery_version_params", "delivery_version_scripts", "delivery_version_artifacts", "delivery_version_files", "delivery_version_script_links"} {
+	for _, table := range []string{"delivery_product_versions", "delivery_version_services", "delivery_version_params", "delivery_version_scripts", "delivery_version_artifacts", "delivery_version_files"} {
 		t.Run(table, func(t *testing.T) {
 			h := sampleproduct.NewClusterHarness(t, 0)
-			req := registrationImport(scriptKit(t, h, "1.0.0", nil), h.EnvID, "sample-runner")
+			req := version.ImportRequest{ManifestRelPath: scriptKit(t, h, "1.0.0", nil)}
 			before := registrationSnapshot(t, h)
 			restore := testkit.SkipWrite(t, h.DB, "INSERT", table)
 			registrationAPI(t, h, "POST", n06System+"/import", req, http.StatusInternalServerError, nil)
@@ -462,9 +459,27 @@ func TestVersionImportSkippedWritesPostgres(t *testing.T) {
 			restore()
 			var imported version.ProductVersion
 			registrationAPI(t, h, "POST", n06System+"/import", req, http.StatusCreated, &imported)
-			assertRegistration(t, h, imported, "sample-runner")
+			assertNoRegistration(t, h, imported)
 		})
 	}
+}
+
+func TestImportIndependentOfEnvironmentsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	rel := scriptKit(t, h, "1.0.0", nil)
+	operator, uid := n06Account(t, h, "script-writer", h.EnvID, "operate")
+	req := version.ImportRequest{ManifestRelPath: rel}
+	registrationAPI(t, operator.h, "POST", n06System+"/import", req, 403, nil)
+	if _, err := h.Server.Versions.ImportManifestV2(t.Context(), req, uid, "script-writer", "user"); err == nil {
+		t.Fatal("an operator published a platform version")
+	}
+	registrationExec(t, h.EnvDB(), `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
+	var pv version.ProductVersion
+	registrationAPI(t, h, "POST", n06System+"/import", req, 201, &pv)
+	registrationExec(t, h.EnvDB(), `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	assertNoRegistration(t, h, pv)
+	registrationAPI(t, operator.h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", nil, 200, nil)
+	assertRegistration(t, h, pv, "")
 }
 
 func TestVersionRegistrationAtomicPostgres(t *testing.T) {
@@ -472,33 +487,14 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 	other := *h
 	other.EnvID = "main"
 	rel := scriptKit(t, h, "1.0.0", nil)
-	before, otherBefore := registrationSnapshot(t, h), registrationSnapshot(t, &other)
 	registrationExec(t, h.DB, `CREATE FUNCTION fail_late_registration() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN
- IF NEW.environment_id=(SELECT max(id) FROM env_environments)
-    AND EXISTS(SELECT 1 FROM delivery_version_script_links WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
- THEN RAISE EXCEPTION 'private-marker'; END IF;
- RETURN NEW; END $$;
- CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
-	t.Run("defaultImportMultipleEnvironments", func(t *testing.T) {
-		registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 500, nil)
-		if registrationSnapshot(t, h) != before || registrationSnapshot(t, &other) != otherBefore {
-			t.Fatal("partial version, scripts, links, revision, artifacts or success audit")
-		}
-		dir := filepath.Join(h.PackageRoot, "versions", sampleproduct.ProductCode, "1.0.0")
-		if _, err := os.Lstat(dir); !os.IsNotExist(err) {
-			t.Fatal("failed import published a directory")
-		}
-	})
-	registrationExec(t, h.DB, `DROP TRIGGER fail_late ON delivery_version_script_links`)
-	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "sample-runner"), 201, &pv)
-	before = registrationSnapshot(t, h)
-	registrationExec(t, h.DB, `CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
-	// Target a known environment irrespective of generated ID sort order.
-	registrationExec(t, h.DB, `CREATE OR REPLACE FUNCTION fail_late_registration() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN IF EXISTS(SELECT 1 FROM delivery_version_script_links WHERE environment_id=NEW.environment_id AND version_id=NEW.version_id)
- THEN RAISE EXCEPTION 'private-marker'; END IF; RETURN NEW; END $$`)
+ THEN RAISE EXCEPTION 'private-marker'; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER fail_late BEFORE INSERT ON delivery_version_script_links FOR EACH ROW EXECUTE FUNCTION fail_late_registration()`)
+	var pv version.ProductVersion
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
+	assertNoRegistration(t, h, pv)
+	before := registrationSnapshot(t, h)
 	for _, suffix := range []string{"/scripts/register", "/register-artifacts"} {
 		t.Run(strings.TrimPrefix(suffix, "/"), func(t *testing.T) {
 			registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+suffix, nil, 500, nil)
@@ -508,6 +504,13 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 		})
 	}
 	registrationExec(t, h.DB, `DROP TRIGGER fail_late ON delivery_version_script_links`)
+	t.Run("skippedScriptLink", func(t *testing.T) {
+		defer testkit.SkipWrite(t, h.DB, "INSERT", "delivery_version_script_links")()
+		registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", nil, 500, nil)
+		if registrationSnapshot(t, h) != before {
+			t.Fatal("skipped script link left partial writes")
+		}
+	})
 	t.Run("artifactFailureAfterRegistration", func(t *testing.T) {
 		registrationExec(t, h.EnvDB(), `CREATE FUNCTION fail_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'private-marker'; END $$;
@@ -527,14 +530,14 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 	})
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 200, nil)
 	assertRegistration(t, h, pv, "")
+	registrationAPI(t, h, "POST", n06Scripts(other.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	assertRegistration(t, &other, pv, "sample-runner")
 }
 
 func TestVersionRegistrationDriftPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
-	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, h.EnvID, "sample-runner"), 201, &pv)
+	pv := importAndRegister(t, h, rel, "sample-runner")
 	path := n06Scripts(h.EnvID, pv.ID)
 	var first registeredView
 	registrationAPI(t, h, "GET", path, nil, 200, &first)
@@ -580,10 +583,10 @@ func TestVersionRegistrationNameCollisionPostgres(t *testing.T) {
 		}
 	})
 	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "other-runner"), 201, &pv)
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
 	var view registeredView
-	registrationAPI(t, h, "GET", n06Scripts("main", pv.ID), nil, 200, &view)
-	if len(view.Items) != 4 || len([]rune(view.Items[3].ScriptName)) < 44 {
+	registrationAPI(t, h, "POST", n06Scripts("main", pv.ID)+"/register", nil, 200, &view)
+	if len(view.Items) != 4 || view.Items[3].OpsScriptName == "" || len([]rune(view.Items[3].ScriptName)) < 44 {
 		t.Fatal("long original name not preserved")
 	}
 	registrationExec(t, h.EnvDB(), `INSERT INTO ops_scripts(id,script_name,type,content,script_status)
@@ -599,14 +602,16 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	first := scriptKit(t, h, "1.0.0", nil)
 	second := scriptKit(t, h, "1.1.0", func(s []version.ScriptEntry) { s[0].Params = []string{"SERVICE_PORT_BASE"} })
-	var v1, v2 version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(first, h.EnvID, "sample-runner"), 201, &v1)
+	v1 := importAndRegister(t, h, first, "sample-runner")
+	var v2 version.ProductVersion
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: second}, 201, &v2)
 	before := registrationSnapshot(t, h)
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(second, h.EnvID, "other-runner"), 409, nil)
+	path := n06Scripts(h.EnvID, v2.ID) + "/register"
+	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "other-runner"}, 409, nil)
 	if registrationSnapshot(t, h) != before {
 		t.Fatal("new version changed identity on same digest")
 	}
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(second, h.EnvID, "sample-runner"), 201, &v2)
+	registrationAPI(t, h, "POST", path, map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	assertRegistration(t, h, v2, "sample-runner")
 	var oldID, newID string
 	for _, v := range []version.ProductVersion{v1, v2} {
@@ -637,7 +642,7 @@ func TestVersionRegistrationConcurrentPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
 	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "other-runner"), 201, &pv)
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
 	path := n06Scripts(h.EnvID, pv.ID) + "/register"
 	type result struct {
 		user   string
@@ -689,7 +694,7 @@ func TestVersionRegistrationPermissionsAfterWaitPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
 	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "other-runner"), 201, &pv)
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
 	_, uid := n06Account(t, h, "waiting-user", h.EnvID, "operate")
 	before := registrationSnapshot(t, h)
 	holder, err := h.EnvDB().Begin()
@@ -756,18 +761,15 @@ func TestVersionRegistrationManifestPostgres(t *testing.T) {
 		if err := os.WriteFile(file, invalid, 0600); err != nil {
 			t.Fatal(err)
 		}
-		registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 422, nil)
+		registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 422, nil)
 		delete(obj, tc.key)
 	}
 	if err := os.WriteFile(file, b, 0600); err != nil {
 		t.Fatal(err)
 	}
 	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "", ""), 201, &pv)
-	assertRegistration(t, h, pv, "")
-	main := *h
-	main.EnvID = "main"
-	assertRegistration(t, &main, pv, "")
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
+	assertNoRegistration(t, h, pv)
 	var env struct{ ID string }
 	registrationAPI(t, h, "POST", "/api/v1/system/environments", map[string]string{"name": "after-import", "class": "staging", "stageRoot": t.TempDir()}, 201, &env)
 	var view registeredView
@@ -789,7 +791,7 @@ func TestVersionRegistrationSameDigestDifferentRulesPostgres(t *testing.T) {
 		s[3].Params = []string{"SERVICE_PORT_BASE"}
 	})
 	before := registrationSnapshot(t, h)
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, h.EnvID, "sample-runner"), 409, nil)
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 422, nil)
 	if registrationSnapshot(t, h) != before {
 		t.Fatal("ambiguous rule set was committed")
 	}
@@ -799,7 +801,7 @@ func TestVersionRegistrationRejectUnknownFieldsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
 	var pv version.ProductVersion
-	registrationAPI(t, h, "POST", n06System+"/import", registrationImport(rel, "main", "other-runner"), 201, &pv)
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
 	path := n06Scripts(h.EnvID, pv.ID) + "/register"
 	before := registrationSnapshot(t, h)
 	for _, raw := range []string{`{"unknown":true}`, `{"comment":null}`, `{"comment":"a","Comment":"b"}`} {

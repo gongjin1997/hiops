@@ -23,8 +23,7 @@ import (
 //   - 1-byte artifact tamper rejected immediately
 //   - Enforce the 10 GiB single-artifact limit before copying data
 //   - Version diff identifies exact 2 changed services, 1 changed script, 1 added param
-//   - Import succeeds even when scripts are unapproved; upgrading 1.0.0 -> 1.1.0 reuses 3 unchanged
-//     scripts automatically and only requires approving the 1 changed script (问题 36)
+//   - Explicit script registration reuses unchanged scripts in the same environment.
 func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -151,28 +150,20 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatalf("diff added params = %v, want [ORDER_RATE_LIMIT]", addedParams)
 	}
 
-	// 5. Z5: Version scripts auto-register on import with SHA-256 + B01 param_rules and audit script.register.from_version!
-	// Both v1.0.0 and v1.1.0 scripts are already registered automatically upon import (zero approval action).
-	var sc100 version.VersionScriptsView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v100.ID+"/scripts", nil, http.StatusOK, &sc100)
-	if !sc100.AllApproved || sc100.ApprovedCount != 4 || sc100.PendingCount != 0 {
-		t.Fatalf("Z5: expected all 4 v1.0.0 scripts auto-registered on import, got %+v", sc100)
-	}
-	var sc110 version.VersionScriptsView
-	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts", nil, http.StatusOK, &sc110)
-	if !sc110.AllApproved || sc110.ApprovedCount != 4 || sc110.PendingCount != 0 {
-		t.Fatalf("Z5: expected all 4 v1.1.0 scripts auto-registered on import (3 reused + 1 new), got %+v", sc110)
+	// Environment enrollment is explicit and reuses the unchanged scripts.
+	assertNoRegistration(t, h, v100)
+	assertNoRegistration(t, h, v110)
+	for i, pv := range []version.ProductVersion{v100, v110} {
+		var scripts version.VersionScriptsView
+		h.API(http.MethodPost, n06Scripts(h.EnvID, pv.ID)+"/register", nil, http.StatusOK, &scripts)
+		if !scripts.AllApproved || scripts.ApprovedCount != 4 || scripts.PendingCount != 0 || scripts.ReusedCount != i*3 {
+			t.Fatalf("unexpected script registration for %s: %+v", pv.Version, scripts)
+		}
 	}
 	// Verify script.register.from_version audit recorded for the environment.
 	var regAuditCount int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAuditCount); err != nil || regAuditCount < 2 {
 		t.Fatalf("Z5: expected >=2 script.register.from_version audit records, got count=%d err=%v", regAuditCount, err)
-	}
-	// Legacy /scripts/approve endpoint must be removed (404); /scripts/register is idempotent.
-	oldApprove := h.DoRaw(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/approve", map[string]any{}, nil)
-	_ = oldApprove.Body.Close()
-	if oldApprove.StatusCode != http.StatusNotFound {
-		t.Fatalf("Z5: expected retired /scripts/approve to return 404, got %d", oldApprove.StatusCode)
 	}
 	var sc110Reg version.VersionScriptsView
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/product-versions/"+v110.ID+"/scripts/register", map[string]any{}, http.StatusOK, &sc110Reg)

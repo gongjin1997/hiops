@@ -121,7 +121,6 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
-	// Z5: version scripts auto-register on import; no /scripts/approve call needed.
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	saveParams := func(portBase string) {

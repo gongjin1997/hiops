@@ -51,11 +51,14 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
 
-	// Verify script.register.from_version audit was recorded automatically upon import.
-	var regAudit int
-	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&regAudit); err != nil || regAudit < 1 {
-		t.Fatalf("expected script.register.from_version audit on import, got count=%d err=%v", regAudit, err)
+	checkRegistration := func(want int) {
+		t.Helper()
+		var n int
+		if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action='script.register.from_version'`, h.EnvID).Scan(&n); err != nil || n != want {
+			t.Fatalf("script registrations = %d, want %d: %v", n, want, err)
+		}
 	}
+	checkRegistration(0)
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -95,7 +98,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 		"targetVersionId": v100.ID,
 	}, http.StatusCreated, &proj1)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/plan", map[string]any{}, http.StatusOK, nil)
-	// Start execution directly without /actions/approve; plan freezes atomically!
+	checkRegistration(1)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &proj1)
 	if !proj1.PlanFrozen || proj1.PlanDigest == "" {
 		t.Fatalf("Z5: expected plan frozen atomically on StartExecution, got frozen=%v digest=%q", proj1.PlanFrozen, proj1.PlanDigest)
@@ -804,8 +807,8 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 			"scripts":     scripts,
 		}, files)
 		var pv version.ProductVersion
-		h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel,
-			"scriptRegistration": map[string]string{"environmentId": "main", "executeUser": "other-account"}}, 201, &pv)
+		h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
+		h.API("POST", "/api/v1/environments/main/product-versions/"+pv.ID+"/scripts/register", map[string]string{"executeUser": "other-account"}, 200, nil)
 		f.versions = append(f.versions, pv)
 	}
 	for i, name := range []string{"lab-a", "lab-b"} {
