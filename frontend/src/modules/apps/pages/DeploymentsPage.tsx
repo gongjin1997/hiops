@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { ConfigRevisionLink } from '@/domain/RepositoryFiles/ConfigRevisionLink'
 // 部署记录（页面设计「部署记录」）。列表和筛选只发一次请求，变更仍由对应的部署动作处理。
 import type { DeploymentRecord } from '@/api/schema'
@@ -70,6 +71,7 @@ function DeploymentList({ s }: { s: Access }) {
   )
   const rows = records.error ? undefined : records.data?.items
   const releases = useReleaseActions(s)
+  const [publishing, setPublishing] = useState(false)
   const canRead = perms.has('deploy.template:read')
 
   const act = useStackActions(env, canExec ? rows?.filter((r) => r.kind !== 'release') : undefined)
@@ -243,7 +245,7 @@ function DeploymentList({ s }: { s: Access }) {
     ...(canExec || canRollback ? [opsColumn] : []),
   ]
 
-  return (
+  const table = (
     <DataTable<DeploymentRecord>
       id="apps.records"
       columns={cols}
@@ -319,7 +321,11 @@ function DeploymentList({ s }: { s: Access }) {
         refreshing: records.isFetching,
         actions: (s.create || canExec) && (
           <div className="flex items-center gap-2">
-            {s.create && <QuickRelease s={s} />}
+            {s.create && (
+              <Button variant="outline" onClick={() => setPublishing(true)}>
+                {R.create}
+              </Button>
+            )}
             {canExec && (
               <Button onClick={() => navigate(envHref(env, 'apps/records/new'))}>
                 <Plus />
@@ -330,5 +336,12 @@ function DeploymentList({ s }: { s: Access }) {
         ),
       }}
     />
+  )
+  // 工具栏会随屏宽切换，发布表单和上传草稿跟随页面。
+  return (
+    <>
+      {table}
+      {s.create && publishing && <QuickRelease s={s} onClose={() => setPublishing(false)} />}
+    </>
   )
 }

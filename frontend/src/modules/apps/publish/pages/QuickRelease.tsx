@@ -52,15 +52,14 @@ interface ReleaseFormValues {
   maxConcurrentInstalls?: number
 }
 
-export function QuickRelease({ s }: { s: Access }) {
+export function QuickRelease({ s, onClose }: { s: Access; onClose: () => void }) {
   const { env } = s
   const client = useQueryClient()
   const { env: envObj } = useCurrentEnvironment()
   const prod = productionConfirmMeta(envObj, env)
   const navigate = useNavigate()
   const confirm = useConfirm()
-  const [createOpen, setCreateOpen] = useState(false)
-  const draft = useDraftChanges(createOpen)
+  const draft = useDraftChanges()
   const [form] = Form.useForm<ReleaseFormValues>()
   const pickedConfigId = Form.useWatch('configId', form)
 
@@ -68,26 +67,25 @@ export function QuickRelease({ s }: { s: Access }) {
   const pickedArtifact = Form.useWatch('artifactId', form)
   const [chooser, setChooser] = useState(false)
   const [upload, setUpload] = useState(false)
-  const catalog = useCatalog(s, createOpen, pickedApplication?.id, pickedConfigId)
+  const catalog = useCatalog(s, pickedApplication?.id, pickedConfigId)
   const { a: artifacts, n: nodes } = catalog
   const targetArtifact = !artifacts.error && artifacts.data?.find((a) => a.id === pickedArtifact)
   const [outdated, setOutdated] = useState(false)
   const canPick =
     !outdated && !!pickedApplication && !!targetArtifact && !catalog.failed && !catalog.busy
-  const checkApplication = useApplicationCheck(env, createOpen && s.create)
+  const checkApplication = useApplicationCheck(env, s.create)
   const request = useRef<AbortController | null>(null)
   const intent = useIntent()
   useLayoutEffect(() => {
     const controller = new AbortController()
     request.current = controller
     return () => controller.abort()
-  }, [createOpen])
+  }, [])
   const submitRelease = useAction(
     async (v: ReleaseFormValues) => {
       const signal = request.current?.signal
       if (
         !signal ||
-        !createOpen ||
         !s.create ||
         !v.nodeIds.length ||
         v.nodeIds.join('\0') !== form.getFieldValue('nodeIds')?.join('\0') ||
@@ -150,8 +148,7 @@ export function QuickRelease({ s }: { s: Access }) {
       success: R.created,
       onSuccess: (created) => {
         if (!s.current() || request.current?.signal.aborted) return
-        setCreateOpen(false)
-        form.resetFields()
+        onClose()
         navigate(envHref(env, `apps/records/releases/${enc(created.id)}`))
       },
     },
@@ -193,21 +190,8 @@ export function QuickRelease({ s }: { s: Access }) {
 
   return (
     <>
-      <Button
-        variant="outline"
-        onClick={() => {
-          intent.reset()
-          setChooser(false)
-          setOutdated(false)
-          form.resetFields()
-          submitRelease.reset()
-          setCreateOpen(true)
-        }}
-      >
-        {R.create}
-      </Button>
       <FormDrawer
-        open={createOpen}
+        open
         dirty={draft.dirty}
         title={R.createTitle}
         size={720}
@@ -215,7 +199,7 @@ export function QuickRelease({ s }: { s: Access }) {
         submitting={submitRelease.isPending}
         error={submitRelease.isError ? errorText(submitRelease.error) : undefined}
         onClose={() => {
-          if (!submitRelease.isPending) setCreateOpen(false)
+          if (!submitRelease.isPending) onClose()
         }}
         onSubmit={() => {
           if (!catalog.failed && !catalog.busy && !upload && !chooser) form.submit()
@@ -420,7 +404,7 @@ export function QuickRelease({ s }: { s: Access }) {
           </div>
         </Form>
       </FormDrawer>
-      {upload && createOpen && s.upload && (
+      {upload && s.upload && (
         <PackageUploadDrawer
           env={env}
           release={s}
@@ -436,7 +420,7 @@ export function QuickRelease({ s }: { s: Access }) {
           }}
         />
       )}
-      {chooser && createOpen && canPick && pickedApplication && targetArtifact && (
+      {chooser && canPick && pickedApplication && targetArtifact && (
         <NodePicker
           key={JSON.stringify([pickedApplication.id, targetArtifact.id])}
           rows={nodes.data ?? []}

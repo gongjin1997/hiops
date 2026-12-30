@@ -1,7 +1,8 @@
 import { webcrypto } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { PHONE_QUERY } from '@/lib/compat/useMedia'
 import { fieldEl } from '@/testing/field'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 
 import { TestShell } from '@/testing/shell'
@@ -125,7 +126,10 @@ afterEach(() => {
 async function choose(name: string, option: string) {
   await waitFor(() => expect(fieldEl(name)!.hasAttribute('disabled')).toBe(false))
   fireEvent.mouseDown(fieldEl(name)!)
-  fireEvent.click(await screen.findByText(option))
+  const choice = await screen.findByText(option)
+  await act(async () => {
+    fireEvent.click(choice)
+  })
 }
 
 it('发布名称按字节校验，超限先提示并保持草稿，修正后才确认生产环境', async () => {
@@ -386,6 +390,28 @@ it('搜索与更多筛选输入后保持组件不重挂、焦点与筛选气泡�
   expect(screen.getByPlaceholderText('搜索名称、服务、应用或来源')).toBe(search)
   expect(document.activeElement).toBe(search)
   expect(screen.getByRole('button', { name: '上一页' }).hasAttribute('disabled')).toBe(true)
+})
+
+it('切换手机布局时快速发布和嵌套的上传草稿都保留', async () => {
+  const phone = Object.assign(new EventTarget(), { matches: false })
+  const original = window.matchMedia.bind(window)
+  vi.stubGlobal('matchMedia', (query: string) => (query === PHONE_QUERY ? phone : original(query)))
+  mount(['release.release:execute', 'env.settings:read', 'ops.software:write'])
+  fireEvent.click(screen.getByText('快速发布'))
+  fireEvent.change(fieldEl('name')!, { target: { value: '临时发布' } })
+  const upload = await screen.findByRole('button', { name: '上传制品' })
+  await waitFor(() => expect(upload.hasAttribute('disabled')).toBe(false))
+  fireEvent.click(upload)
+  fireEvent.change(await screen.findByLabelText('软件名称'), { target: { value: '待发布软件' } })
+  for (const matches of [true, false]) {
+    act(() => {
+      phone.matches = matches
+      phone.dispatchEvent(new Event('change'))
+    })
+    expect(screen.getByDisplayValue('临时发布')).toBeTruthy()
+    expect(screen.getByDisplayValue('待发布软件')).toBeTruthy()
+  }
+  expect(posts).toHaveLength(0)
 })
 
 it('快速发布修改后取消保留草稿，明确离开后重开清空且没有发起发布', async () => {

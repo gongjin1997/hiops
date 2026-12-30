@@ -156,17 +156,17 @@ export async function nodes(s: Access, signal: AbortSignal, application?: string
     }))
     .filter((n) => n.installation?.state !== 'unavailable')
 }
-export function useCatalog(s: Access, open: boolean, application?: string, id?: string) {
+export function useCatalog(s: Access, application?: string, id?: string) {
   const a = useQuery({
     ...fresh,
     queryKey: [...releasePackages(s.env), s.key],
-    enabled: open && s.artifact,
+    enabled: s.artifact,
     queryFn: ({ signal }) => artifacts(s, signal),
   })
   const c = useQuery({
     ...fresh,
     queryKey: [...base(s), 'configs'],
-    enabled: open && s.config,
+    enabled: s.config,
     queryFn: ({ signal }) => configs(s, signal),
   })
   const visible =
@@ -177,7 +177,7 @@ export function useCatalog(s: Access, open: boolean, application?: string, id?: 
   const n = useQuery({
     ...fresh,
     queryKey: [...base(s), 'nodes', application],
-    enabled: open && s.create && !!application,
+    enabled: s.create && !!application,
     queryFn: ({ signal }) => nodes(s, signal, application),
   })
   const queries = [a, c, n].filter((r) => r.fetchStatus !== 'idle' || r.isError)
