@@ -16,6 +16,7 @@ type PlanningService struct {
 	Name              string            `json:"name" label:"服务名"`
 	Tier              string            `json:"tier" label:"层级"`
 	TargetKind        string            `json:"targetKind" enum:"host,container,database,external" label:"当前部署目标"`
+	TargetIssue       string            `json:"targetIssue,omitempty" label:"目标待完善原因"`
 	Selectable        bool              `json:"selectable" label:"可切换主机或 Kubernetes"`
 	DefaultReplicas   int               `json:"defaultReplicas" label:"版本默认实例数"`
 	DefaultSpec       map[string]string `json:"defaultSpec,omitempty" label:"默认规格"`

@@ -353,6 +353,28 @@ describe('交付工程现场规划', () => {
     ).toBe(false)
   })
 
+  it('工程规划按服务显示服务端核对的全部目标问题，静态主机不能掩盖分组失效', async () => {
+    const targets = [
+      { name: 'api', targetKind: 'host', targetIssue: '服务 api 的动态分组已删除' },
+      { name: 'ui', targetKind: 'host', targetIssue: '服务 ui 尚未选择目标主机' },
+      { name: 'gateway', targetKind: 'container' },
+    ]
+    vi.mocked(fetch).mockImplementation(async () =>
+      Response.json({
+        envId: 'lab',
+        product: 'sample',
+        versionId: 'target',
+        services: targets,
+        bindings: [{ serviceName: 'api', hosts: ['node-a'] }],
+      }),
+    )
+    show()
+    expect(
+      await screen.findByText(/服务 api 的动态分组已删除.*服务 ui 尚未选择目标主机/),
+    ).toBeTruthy()
+    expect(screen.queryByText(label.allGood)).toBeNull()
+  })
+
   it.each([
     ['target', [], [], label.emptyPlan],
     ['target', [{ serviceName: 'api' }], ['缺少参数 PORT'], '缺少参数 PORT'],

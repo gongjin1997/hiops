@@ -94,6 +94,9 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	deployModeFailed := 0
 	for _, sv := range plan.services {
+		if problem := plan.targetIssues[sv.Name]; problem != "" {
+			addItem("planning_hosts", "", sv.Name, "部署规划主机检查", PrecheckFailed, problem, nil)
+		}
 		if derr := sv.CheckDeployment(pv.ScriptForPlan(sv.Name, "install") != nil); derr != nil {
 			deployModeFailed++
 			addItem("deploy_mode", "", sv.Name, "部署方式检查", PrecheckFailed, derr.Error(), map[string]any{
@@ -145,14 +148,6 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 
 	portOwners := map[string]string{} // host:port -> serviceName
 	for _, b := range plan.bindings {
-		if b.DynamicGroupID != "" && len(b.GroupHosts) == 0 && inScope(b.ServiceName) {
-			reason := "没有匹配到在用的主机"
-			if b.GroupMissing {
-				reason = "已被删除"
-			}
-			addItem("planning_hosts", "", b.ServiceName, "部署规划主机检查", PrecheckFailed,
-				fmt.Sprintf("服务 %s 选的动态分组%s，请在部署参数里改选", b.ServiceName, reason), nil)
-		}
 		for _, host := range b.TargetHosts() {
 			if b.Port > 0 {
 				pk := fmt.Sprintf("%s:%d", host, b.Port)
@@ -166,10 +161,6 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			}
 		}
 	}
-	if plan.hasHosts && len(targets.names) == 0 {
-		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
-	}
-
 	targets.check(addItem)
 
 	// 4. Check database connections for the exact service inputs.

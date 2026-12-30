@@ -675,6 +675,78 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	_ = store.UID()
 }
 
+func TestFullPlanRequiresAllHostsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 1)
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var pv version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+	base := "/api/v1/environments/" + h.EnvID
+	save := func(names ...string) site.SitePlanView {
+		t.Helper()
+		bindings := make([]site.ServiceBinding, 0, len(names))
+		for _, name := range names {
+			bindings = append(bindings, site.ServiceBinding{ServiceName: name, Hosts: h.AgentNames(), CreateOnly: true})
+		}
+		var plan site.SitePlanView
+		h.API("PUT", base+"/site/plan", site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Bindings: bindings}, 200, &plan)
+		return plan
+	}
+	draft := save("cfg-core")
+	var project workflow.Project
+	h.API("POST", base+"/delivery/projects", map[string]any{"product": pv.Product, "scenario": "deploy", "name": "默认全选", "targetVersionId": pv.ID}, 201, &project)
+	var report site.PrecheckRun
+	h.API("POST", base+"/site/prechecks", map[string]any{"versionId": pv.ID, "projectId": project.ID}, 201, &report)
+	missing := []string{"auth-svc", "order-api", "report-worker"}
+	var issues []string
+	for _, it := range report.Items {
+		if it.Category == "planning_hosts" && it.Status == site.PrecheckFailed {
+			issues = append(issues, it.ServiceName)
+		}
+	}
+	slices.Sort(issues)
+	var shown []string
+	for _, svc := range draft.Services {
+		if svc.TargetIssue != "" {
+			shown = append(shown, svc.Name)
+		}
+	}
+	slices.Sort(shown)
+	if !slices.Equal(shown, missing) {
+		t.Errorf("site draft issues=%v, want %v", shown, missing)
+	}
+	if !slices.Equal(issues, missing) {
+		t.Errorf("precheck missing targets=%v, want %v", issues, missing)
+	}
+	path := base + "/delivery/projects/" + project.ID + "/plan"
+	resp := h.DoRaw("POST", path, map[string]any{}, nil)
+	raw, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil || resp.StatusCode != 422 {
+		t.Fatalf("partial draft with %d bindings returned %d, want 422 (err=%v)", len(draft.Bindings), resp.StatusCode, err)
+	}
+	for _, name := range missing {
+		if !strings.Contains(string(raw), name) {
+			t.Errorf("missing target %s not named", name)
+		}
+	}
+	var stored int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_v2_plan_items WHERE project_id=$1`, project.ID).Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("stored %d items on incomplete draft: %v", stored, err)
+	}
+	partial := makeRegressionPlan(t, h, pv, "指定一个服务", "deploy", "cfg-core")
+	if len(partial.Items) != 1 || partial.Items[0].ServiceName != "cfg-core" {
+		t.Fatal("explicit selection lost")
+	}
+	save(missing...)
+	var full workflow.DeliveryPlan
+	h.API("POST", path, map[string]any{}, 200, &full)
+	for _, name := range missing {
+		findPlanItem(t, full.Items, name, h.Agents[0].Name)
+	}
+}
+
 func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 3)
 	h.AllowLocalOutbound()

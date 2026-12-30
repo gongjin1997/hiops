@@ -44,7 +44,7 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 type precheckPlan struct {
 	services     []version.ServiceSpec
 	definitions  []version.ParamDefinition
-	hasHosts     bool
+	targetIssues map[string]string
 	version      *version.SitePlanVersion
 	serviceNames []string
 	sourceDigest string
@@ -77,6 +77,7 @@ type precheckInputs struct {
 func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) {
 	names := servicesIn(scope)
 	p.certificates = slices.DeleteFunc(p.certificates, func(c configcenter.Certificate) bool { return c.ServiceName != "" && !names.includes(c.ServiceName) })
+	p.targetIssues = map[string]string{}
 	bindings := make(map[string]*ServiceBinding, len(p.bindings))
 	for i := range p.bindings {
 		bindings[p.bindings[i].ServiceName] = &p.bindings[i]
@@ -87,22 +88,23 @@ func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) 
 		if svc.Connection != "" {
 			required[svc.Connection] = required[svc.Connection] || selected
 		}
-		kind := svc.TargetKind("")
-		if b := bindings[svc.Name]; b != nil {
-			kind = svc.TargetKind(b.TargetKind)
-			b.TargetKind = kind
-			if kind != "host" {
-				b.Hosts, b.GroupHosts, b.DynamicGroupID, b.Port = nil, nil, "", 0
-			}
+		b := bindings[svc.Name]
+		if b == nil {
+			b = &ServiceBinding{}
+		}
+		target := b.Resolve(svc)
+		b.TargetKind = target.Kind
+		if target.Kind != "host" {
+			b.Hosts, b.GroupHosts, b.DynamicGroupID, b.Port = nil, nil, "", 0
 		}
 		if !selected {
 			continue
 		}
 		p.services = append(p.services, svc)
-		switch kind {
-		case "host":
-			p.hasHosts = true
-		case "container":
+		if target.Problem != "" {
+			p.targetIssues[svc.Name] = target.Problem
+		}
+		if target.Kind == "container" {
 			p.containers = append(p.containers, svc.Name)
 		}
 	}
@@ -166,6 +168,8 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, pro
 	var err error
 	if prior != nil {
 		plan = *prior
+		// 不同回滚版本的部署方式可以不同，不能改写下一版要用的原始绑定。
+		plan.bindings = slices.Clone(prior.bindings)
 	} else {
 		plan.bindings, err = s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
 		if err != nil {
@@ -256,6 +260,9 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 		}
 	}
 
+	if err := enc.Encode(plan.targetIssues); err != nil {
+		return "", nil, err
+	}
 	if err := enc.Encode(plan.params); err != nil {
 		return "", nil, err
 	}

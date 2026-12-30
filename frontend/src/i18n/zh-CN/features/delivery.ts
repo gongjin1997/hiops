@@ -276,7 +276,6 @@ export const delivery = {
           : `新增 ${total - reused} 个软件包，复用 ${reused} 项`,
   },
   sitePlan: {
-    missingTargets: (names: string) => `尚未分配目标主机：${names}`,
     unavailable: '选择的产品版本已不可用',
     reselect: '重新选择版本',
     noRead: '查看部署规划需要工程参数读取权限。',

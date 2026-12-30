@@ -333,18 +333,9 @@ export function PlanWorkspace({ env, tab, project, selected, versions }: Workspa
     },
   ]
 
-  const validationErrors = plan.data?.validationErrors ?? []
-  const missingTargets = services.filter(
-    (s) =>
-      s.targetKind === 'host' &&
-      !bindingBySvc.get(s.name)?.hosts?.length &&
-      !bindingBySvc.get(s.name)?.groupHosts?.length,
-  )
   const issues = [
-    ...validationErrors,
-    ...(missingTargets.length
-      ? [D.missingTargets(missingTargets.map((s) => s.name).join(msg.common.listSep))]
-      : []),
+    ...(plan.data?.validationErrors ?? []),
+    ...services.map((s) => s.targetIssue).filter(Boolean),
   ]
   const validationNotice =
     planReady && !plan.isFetching ? (

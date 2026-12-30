@@ -165,10 +165,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		return specs[version.ServiceKey{VersionID: id, Name: name}]
 	}
 
-	bindingBySvc := make(map[string]site.ServiceBinding, len(bindings))
-	for _, b := range bindings {
-		bindingBySvc[b.ServiceName] = b
-	}
+	bindingBySvc := site.BindingsByService(bindings)
 
 	var deployed map[instanceKey]bool
 	if explicitTarget && proj.Scenario == ScenarioRollback {
@@ -259,6 +256,8 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		input.Seq = len(items) + 1
 		return PlanItem{PlanInput: input, ID: store.UID(), ProjectID: proj.ID, EnvID: proj.EnvID, ExecutionStatus: "pending", CheckStatus: "pending"}
 	}
+	planned := proj.plansTargets()
+	var missingTargets []httpx.GateViolation
 	matchedSelectedServices := 0
 	for _, svc := range orderedServices {
 		if hasExplicitSelection && !selectedSet[svc.Name] {
@@ -268,13 +267,12 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 			matchedSelectedServices++
 		}
 		deployment := bindingBySvc[svc.Name].Resolve(svc)
+		if planned && deployment.Problem != "" {
+			missingTargets = append(missingTargets, httpx.GateViolation{Gate: "plan", Code: "target_missing", Target: svc.Name, Message: deployment.Problem})
+			continue
+		}
 		liveInstances := liveBySvc[svc.Name]
 		targets := resolvePlannedTargets(svc, deployment, liveInstances, proj.Scenario)
-		planned := proj.plansTargets()
-		if planned && len(targets) == 0 && (hasExplicitSelection || len(liveInstances) != 0) {
-			// 空分组、未绑定或未填完的草稿不能把整组现网主机变成下线指令。
-			return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("服务 %s 尚无目标主机，请在工程参数中选择主机或调整服务范围", svc.Name)}
-		}
 		svcDigest := target[svc.Name].Combined
 		replicas, spec := deployment.Replicas, maps.Clone(deployment.Spec)
 
@@ -470,9 +468,13 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries 
 		return nil, nil, fe.Err()
 	}
 
+	if len(missingTargets) != 0 {
+		return nil, nil, &GateError{Status: http.StatusUnprocessableEntity, Message: "请在部署规划补齐目标主机或调整服务范围", Violations: missingTargets}
+	}
+
 	// The selector only lists target services. Missing services cannot be
 	// selected, so always persist their informational skips in inventory order.
-	if proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut {
+	if planned {
 		known := map[string]bool{}
 		for _, sv := range targetPV.Services {
 			known[sv.Name] = true

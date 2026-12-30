@@ -2872,6 +2872,7 @@ export interface PlanningService {
   name: string;
   selectable: boolean;
   sqlFile?: string;
+  targetIssue?: string;
   targetKind: "host" | "container" | "database" | "external";
   tier: string;
 }
