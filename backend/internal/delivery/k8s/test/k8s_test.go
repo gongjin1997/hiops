@@ -593,7 +593,7 @@ users:
 	// 3. Import sample-erp 1.0.0 first, bind gateway-k8s -> auto-seeds pending manifest proposal for 1.0.0!
 	importVersion := func(ver string) string {
 		r, b := doJSON(t, h, http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-			"manifestRelPath": ver + "/" + sampleproduct.ProductCode + "/manifest-v2.json",
+			"sourcePath": ver + "/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		})
 		if r.StatusCode != http.StatusCreated && r.StatusCode != http.StatusOK {
 			t.Fatalf("import %s failed (%d): %s", ver, r.StatusCode, b)

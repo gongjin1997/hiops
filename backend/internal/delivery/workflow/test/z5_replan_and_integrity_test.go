@@ -48,7 +48,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	}
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
 
 	checkRegistration := func(want int) {
@@ -184,7 +184,7 @@ func TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres(t *testing.
 	}
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -426,7 +426,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 	if len(pv.Services) < 3 {
 		t.Fatalf("expected synthetic product version with >=3 services, got %d", len(pv.Services))
@@ -693,7 +693,7 @@ func TestDeliveryProjectSelectionPermissionsAndCrossEnvPostgres(t *testing.T) {
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 	svcA := "cfg-core"
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -814,7 +814,7 @@ func newPlanRegistry(t *testing.T, sharedDigest bool) planRegistryFixture {
 			"scripts":     scripts,
 		}, files)
 		var pv version.ProductVersion
-		h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
+		h.API("POST", "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: rel}, 201, &pv)
 		h.API("POST", "/api/v1/environments/main/product-versions/"+pv.ID+"/scripts/register", map[string]string{"executeUser": "other-account"}, 200, nil)
 		f.versions = append(f.versions, pv)
 	}

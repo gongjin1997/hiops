@@ -53,7 +53,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatal(err)
 	}
 	overCapResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":      "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64": pubB64,
 	}, map[string]string{httpx.IdempotencyKeyHeader: "pv-overcap-1"})
 	message, err := io.ReadAll(overCapResp.Body)
@@ -68,7 +68,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 	// 2. Import 1.0.0 with Ed25519 signature -> succeeds EVEN BEFORE any script is approved!
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath":  "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":       "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64":  pubB64,
 		"requireSignature": true,
 	}, http.StatusCreated, &v100)
@@ -78,7 +78,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 
 	// Duplicate import of same immutable version rejected!
 	dupResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, nil)
 	_ = dupResp.Body.Close()
 	if dupResp.StatusCode == http.StatusCreated {
@@ -97,7 +97,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 		t.Fatal(err)
 	}
 	tamperResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":      "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64": pubB64,
 	}, nil)
 	_ = tamperResp.Body.Close()
@@ -110,7 +110,7 @@ func TestProductVersionImportDiffSigningTamperAndBatchScriptApprovalPostgres(t *
 	}
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath":  "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath":       "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		"publicKeyBase64":  pubB64,
 		"requireSignature": true,
 	}, http.StatusCreated, &v110)
@@ -186,7 +186,7 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 
 	var reg version.RegisteredArtifacts
@@ -413,7 +413,7 @@ func TestVersionSourceLimitsPostgres(t *testing.T) {
 		if err = os.Truncate(path, tc.size); err != nil {
 			t.Fatal(err)
 		}
-		resp := h.DoRaw(http.MethodPost, n06System+"/import", map[string]any{"manifestRelPath": rel}, nil)
+		resp := h.DoRaw(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, nil)
 		msg, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil || resp.StatusCode != 422 || !strings.Contains(string(msg), tc.limit) || !strings.Contains(string(msg), tc.name) {
@@ -423,5 +423,5 @@ func TestVersionSourceLimitsPostgres(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h.API(http.MethodPost, n06System+"/import", map[string]any{"manifestRelPath": rel}, 201, nil)
+	h.API(http.MethodPost, n06System+"/import", map[string]any{"sourcePath": rel}, 201, nil)
 }

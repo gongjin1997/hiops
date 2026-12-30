@@ -95,7 +95,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	})
 
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 	if len(pv.Connections) != 1 || pv.Connections[0].Name != "orders-db" {
 		t.Fatalf("expected 1 manifest connection 'orders-db', got %+v", pv.Connections)
 	}
@@ -289,7 +289,7 @@ func TestB15AuditTestConnectionPreservesPrecheckAndDigestErrorFailsClosedPostgre
 		"artifacts/app.bin":  art,
 	})
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b15-audit-prod", "versionId": pv.ID,
 		"bindings": []map[string]any{
@@ -343,7 +343,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 			"checks": []map[string]any{{"name": "业务连通", "kind": "connection", "execution": "platform", "timeoutSeconds": 5}}}},
 	}, map[string]string{"mig.sql": src})
 	var pv version.ProductVersion
-	h.API("POST", "/api/v1/system/product-versions/import", map[string]string{"manifestRelPath": rel}, 201, &pv)
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]string{"sourcePath": rel}, 201, &pv)
 	if len(pv.Connections) != 2 {
 		t.Fatal("missing declarations")
 	}
@@ -451,7 +451,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	}, map[string]string{"cache.tgz": art, "install.sh": sc})
 
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 	base := "/api/v1/environments/" + h.EnvID
 	h.API(http.MethodPut, base+"/site/plan", map[string]any{
 		"product": "term-freeze-prod", "versionId": pv.ID,

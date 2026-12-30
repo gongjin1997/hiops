@@ -283,7 +283,7 @@ func importDualVersion(t *testing.T, h *sampleproduct.ClusterHarness, release st
 		},
 	}, map[string]string{"auth.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: auth}\n", "app.yml": "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n", "app.jar": payload, "init.json": string(raw)})
 	var v version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, &v)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, 201, &v)
 	if len(v.Services) != len(services) || !slices.ContainsFunc(v.Services, func(svc version.ServiceSpec) bool { return svc.Name == "api" && svc.DeployMode == "dual" }) || len(v.Scripts) != 3 || len(v.Parameters) != 1 || v.Parameters[0].Key != "DB_HOST" || v.Parameters[0].Service != "api" || v.Parameters[0].TargetKind != "host" {
 		t.Fatalf("registration: scripts=%d params=%v", len(v.Scripts), v.Parameters)
 	}

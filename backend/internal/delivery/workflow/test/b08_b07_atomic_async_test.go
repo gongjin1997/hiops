@@ -51,7 +51,7 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 	}, map[string]string{"svc.conf": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b08-prod", "versionId": ver.ID,
 		"bindings": []map[string]any{{"serviceName": "svc-atom", "hosts": []string{nodeName}, "replicas": 1}},
@@ -159,7 +159,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	}, map[string]string{"sleep.sql": sqlBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b07-prod",
 		"versionId": ver.ID,
@@ -361,7 +361,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-race", "versionId": ver.ID,
 		"bindings": []map[string]any{
@@ -539,7 +539,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 	}, map[string]string{"svc.bin": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-guard", "versionId": ver.ID,
 		"bindings": []map[string]any{{"serviceName": "guard-svc", "hosts": []string{nodeName}, "replicas": 1}},
@@ -777,7 +777,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 	}, map[string]string{"svc.bin": artBody, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "p522-lockorder", "versionId": ver.ID,
 		"bindings": []map[string]any{{"serviceName": "lock-svc", "hosts": []string{nodeName}, "replicas": 1}},

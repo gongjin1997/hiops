@@ -56,8 +56,8 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 	}
 
 	var v1, v2 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkRel("1.0.0", art1, nil)}, http.StatusCreated, &v1)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkRel("1.1.0", art2, []string{"1.0.0"})}, http.StatusCreated, &v2)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkRel("1.0.0", art1, nil)}, http.StatusCreated, &v1)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkRel("1.1.0", art2, []string{"1.0.0"})}, http.StatusCreated, &v2)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b03-prod", "versionId": v1.ID,
@@ -152,7 +152,7 @@ func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
 	}, map[string]string{"svc.conf": artBody, "install.sh": okScript})
 
 	var v200 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel200}, http.StatusCreated, &v200)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel200}, http.StatusCreated, &v200)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b04-200", "versionId": v200.ID,
 		"bindings": []map[string]any{{"serviceName": "svc-200", "hosts": []string{nodeName}, "replicas": 1}},
@@ -199,7 +199,7 @@ FROM exec_steps WHERE run_id=$1 AND executor_type='script' LIMIT 1`, s200.Execut
 	}, map[string]string{"svc.conf": artBody, "install.sh": slowScript})
 
 	var vSlow version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relSlow}, http.StatusCreated, &vSlow)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relSlow}, http.StatusCreated, &vSlow)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b04-slow", "versionId": vSlow.ID,
 		"bindings": []map[string]any{{"serviceName": "svc-slow", "hosts": []string{nodeName}, "replicas": 1}},

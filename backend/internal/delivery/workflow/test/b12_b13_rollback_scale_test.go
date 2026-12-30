@@ -96,8 +96,8 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	})
 
 	var v100, v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b12-prod", "versionId": v100.ID,
@@ -259,8 +259,8 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	}, map[string]string{"app.conf": artBody, "inst.sh": scInst, "uninst.sh": scUninst})
 
 	var v100, v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 
 	// Initial deploy on all 3 hosts.
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -538,7 +538,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 			},
 		}, map[string]string{"mig.sql": sqlBody})
 		var pv version.ProductVersion
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 		return pv
 	}
 
@@ -842,7 +842,7 @@ func setupRollbackChain(t *testing.T) (*sampleproduct.ClusterHarness, string, []
 			"connections": sqlFixtureConnections(),
 			"services":    specs, "artifactory": arts,
 		}, files)
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv[idx])
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv[idx])
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/site/"
 	h.API(http.MethodPut, base+"plan", map[string]any{"product": "b12-chain", "versionId": pv[0].ID,
@@ -1179,7 +1179,7 @@ func setupRemoval(t *testing.T, mixed bool) (*sampleproduct.ClusterHarness, []ve
 			"artifactory": []map[string]any{{"id": artifact, "name": "app.txt", "type": "package", "path": "app.txt", "service_name": "web", "version": v, "size": len(files["app.txt"]), "checksum_sha256": sampleproduct.Checksum(files["app.txt"])}},
 		}, files)
 		var pv version.ProductVersion
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 		versions = append(versions, pv)
 	}
 	put := func(svc, host string, pv version.ProductVersion) {

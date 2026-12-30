@@ -1988,9 +1988,9 @@ export interface IAMTokenCreateRequest {
 }
 
 export interface ImportRequest {
-  manifestRelPath: string;
   publicKeyBase64?: string;
   requireSignature?: boolean;
+  sourcePath: string;
 }
 
 export interface IncidentActionRequest {

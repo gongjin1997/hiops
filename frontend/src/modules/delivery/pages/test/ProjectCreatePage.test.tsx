@@ -160,12 +160,12 @@ it('在新建工程内引入产品，重读新版本，保留手填名称和描�
   fireEvent.change(fieldEl('description')!, { target: { value: '测试环境' } })
   fireEvent.click(screen.getByRole('button', { name: V.import }))
   await screen.findByRole('dialog', { name: V.importTitle })
-  fireEvent.change(screen.getByLabelText(V.manifestPath), {
+  fireEvent.change(screen.getByLabelText(V.sourcePath), {
     target: { value: ' order/manifest.json ' },
   })
   fireEvent.click(screen.getByRole('button', { name: V.startImport }))
   await waitFor(() => expect(versionReads.some((url) => url.includes('versionId=pv-2'))).toBe(true))
-  expect(imports).toEqual([{ manifestRelPath: 'order/manifest.json', requireSignature: false }])
+  expect(imports).toEqual([{ sourcePath: 'order/manifest.json', requireSignature: false }])
   expect(await screen.findByText('order')).toBeTruthy()
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(writes).toEqual([])

@@ -31,7 +31,7 @@ func init() {
 				QueryParameters: library,
 			},
 			"POST /system/product-versions/import": {
-				Summary:       "引入平台级产品版本（清单第 2 版：校验摘要/签名/依赖与流式搬运）",
+				Summary:       "从交付目录或清单引入产品版本",
 				SuccessStatus: "201",
 			},
 			"GET /system/product-versions/diff": {
@@ -82,7 +82,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermSystemIntegrationWrite,
 		Scope:      httpx.ScopePlatform,
 		Idempotent: true,
-		Summary:    "引入清单第 2 版产品版本到平台版本库",
+		Summary:    "从交付目录或清单引入产品版本",
 		Request:    ImportRequest{},
 		Response:   ProductVersion{},
 	}, s.handleImportPlatformVersion)
@@ -209,10 +209,6 @@ func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Req
 	}
 	var req ImportRequest
 	if !decodeFields(w, r, &req, 1<<20) {
-		return
-	}
-	if _, _, fe := validateImportPlatformRequest(req); fe.Any() {
-		httpx.FailFields(w, fe.List())
 		return
 	}
 	pv, err := s.ImportManifestV2(r.Context(), req, actor.ID, actor.Name, actorSubjectType(r))

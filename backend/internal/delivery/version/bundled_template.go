@@ -16,8 +16,8 @@ import (
 	"hiops/internal/httpx"
 )
 
-// 登记脚本与生成模板共用参数作用域，服务参数覆盖同名环境参数。
-func serviceParameters(params []ParamDefinition, service string) map[string]ParamDefinition {
+// 脚本、部署模板和容器清单共用参数作用域，服务参数覆盖同名环境参数。
+func serviceParameters(params []ParamDefinition, service, target string) map[string]ParamDefinition {
 	visible := map[string]ParamDefinition{}
 	for _, p := range params {
 		if p.Scope == "environment" {
@@ -25,7 +25,7 @@ func serviceParameters(params []ParamDefinition, service string) map[string]Para
 		}
 	}
 	for _, p := range params {
-		if p.Scope == "service" && p.TargetKind != "container" && strings.TrimSpace(p.Service) == strings.TrimSpace(service) {
+		if p.Scope == "service" && (p.TargetKind == "" || p.TargetKind == target) && strings.TrimSpace(p.Service) == strings.TrimSpace(service) {
 			visible[p.Key] = p
 		}
 	}
@@ -109,7 +109,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 	if tpl.Version != "" && !contract.ValidVersion(tpl.Version) {
 		return nil, errors.New("请填写 1 至 64 个字符的模板版本号，不能包含路径分隔符、问号、井号或控制字符")
 	}
-	visible := serviceParameters(m.Parameters, svc.Name)
+	visible := serviceParameters(m.Parameters, svc.Name, "host")
 	if err := tpl.parameters(m, svc, visible); err != nil {
 		return nil, err
 	}
@@ -181,8 +181,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 	if len(graph.Ends()) != 1 {
 		return nil, errors.New("最后的部署动作必须等待所有准备步骤")
 	}
-	for _, ref := range ParamPlaceholder.FindAllSubmatch(raw, -1) {
-		key := string(ref[1])
+	for key := range parameterKeys(raw) {
 		if !BuiltinPlanningParams[key] && visible[key].Key == "" && !IsPlatformScriptParam(key) {
 			return nil, fmt.Errorf("模板引用了清单中未定义的参数 %s", key)
 		}

@@ -3,18 +3,14 @@ package version
 import (
 	"bytes"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
+	"iter"
 	"maps"
 	"math"
-	"os"
 	"path"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -35,6 +31,19 @@ var (
 	// ParamPlaceholder matches a product parameter inside a template, manifest or check target.
 	ParamPlaceholder = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 )
+
+// 逐个核对模板和容器清单的参数，避免按文件内引用次数分配全部匹配记录。
+func parameterKeys(data []byte) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		for remaining := data; ; {
+			m := ParamPlaceholder.FindSubmatchIndex(remaining)
+			if m == nil || !yield(string(remaining[m[2]:m[3]])) {
+				return
+			}
+			remaining = remaining[m[1]:]
+		}
+	}
+}
 
 // ExpandParams substitutes the original references exactly once. Values are
 // data, even if they contain another placeholder. Never return a partial target.
@@ -170,7 +179,7 @@ func isParamIdentChar(b byte) bool {
 //   - Always adds the 6 platform fixed environment variables (B01).
 func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[string]string {
 	rules := maps.Clone(platformScriptRules)
-	visible := serviceParameters(params, sc.Service)
+	visible := serviceParameters(params, sc.Service, "host")
 
 	if len(sc.Params) > 0 {
 		for _, k := range sc.Params {
@@ -665,49 +674,6 @@ func VerifyManifestSignature(m ManifestV2, pub ed25519.PublicKey) bool {
 		return false
 	}
 	return ed25519.Verify(pub, payload, sig)
-}
-
-// Only the owning import can publish this directory. On failure the owner
-// removes the entire stage, including any interrupted file.
-func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byte) error {
-	rel := filepath.FromSlash(a.Path)
-	f, err := src.Open(rel)
-	if err != nil {
-		return fmt.Errorf("读取源制品 %s 失败: %w", a.Path, err)
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("源制品 %s 不是常规文件", a.Path)
-	}
-	if info.Size() > 10<<30 {
-		return httpx.Rejection(fmt.Sprintf("制品 %s 大小超过单个制品的 10 GiB 上限", a.ID))
-	}
-
-	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	hash := sha256.New()
-	n, copyErr := io.CopyBuffer(io.MultiWriter(out, hash), io.LimitReader(f, info.Size()+1), buf)
-	closeErr := out.Close()
-	if copyErr != nil {
-		return copyErr
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if n != info.Size() {
-		return fmt.Errorf("制品 %s 搬运时大小发生变化", a.Path)
-	}
-	if got := hex.EncodeToString(hash.Sum(nil)); got != a.ChecksumSHA256 {
-		return fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", a.Path, a.ChecksumSHA256, got)
-	}
-	a.Size = n
-	return nil
 }
 
 // ParseContainerManifest 检查代入参数前的结构，原文件与摘要始终按未代入的内容保存。

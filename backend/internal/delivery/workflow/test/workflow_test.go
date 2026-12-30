@@ -264,7 +264,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	// Import 1.0.0 at platform level (Decision D2).
 	var v100 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v100)
 
 	// Save initial site plan (3 real hiops-agents + real PostgreSQL).
@@ -466,7 +466,7 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	// ==================== SCENARIO ②: PATCH UPGRADE 1.0.0 -> 1.1.0 ====================
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
 
 	var sc110 version.VersionScriptsView
@@ -681,7 +681,7 @@ func TestFullPlanRequiresAllHostsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pv version.ProductVersion
-	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
 	base := "/api/v1/environments/" + h.EnvID
 	save := func(names ...string) site.SitePlanView {
 		t.Helper()
@@ -760,7 +760,7 @@ func TestB12SampleRollbackAcceptancePostgres(t *testing.T) {
 		}
 		var pv version.ProductVersion
 		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-			"manifestRelPath": name + "/" + sampleproduct.ProductCode + "/manifest-v2.json",
+			"sourcePath": name + "/" + sampleproduct.ProductCode + "/manifest-v2.json",
 		}, http.StatusCreated, &pv)
 		scenario := workflow.ScenarioUpgrade
 		if name == "1.0.0" {
@@ -1658,7 +1658,7 @@ func TestP520Item1D4TierBarrierM3ParallelFailureAndRollbackPostgres(t *testing.T
 		{"d4-bad-cycle", `[{"name":"svc-x","tier":"M3","dependsOn":["svc-y"],"deployMode":"none"},{"name":"svc-y","tier":"M3","dependsOn":["svc-x"],"deployMode":"none"}]`, "svc-x", "svc-y"},
 	} {
 		rel := writeManifest(tc.dir, tc.services)
-		resp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
+		resp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, nil)
 		body, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		if resp.StatusCode < 400 || resp.StatusCode >= 500 || !strings.Contains(string(body), tc.wantA) || !strings.Contains(string(body), tc.wantB) {
@@ -1975,7 +1975,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	}, map[string]string{"orders.tar.gz": artBody, "tpl-orders-api.json": tplDoc, "install.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "p604-link-prod",

@@ -60,10 +60,26 @@ async function openImportDialog() {
   fireEvent.click(trigger)
   const dialog = await screen.findByRole('dialog', { name: V.importTitle })
   await waitFor(() =>
-    expect(document.activeElement).toBe(within(dialog).getByLabelText(V.manifestPath)),
+    expect(document.activeElement).toBe(within(dialog).getByLabelText(V.sourcePath)),
   )
   return { trigger, dialog }
 }
+
+it('只填到版本目录即可引入，展开示例不改写草稿', async () => {
+  const { posts } = mount()
+  const { dialog } = await openImportDialog()
+  const panel = within(dialog)
+  fireEvent.change(panel.getByLabelText(V.sourcePath), { target: { value: ' orders/1.0.0 ' } })
+  fireEvent.click(panel.getByText(V.sourceLayout))
+  expect(await panel.findByText(/deployment.yaml/)).toBeTruthy()
+  expect(panel.getByText(/orders-db/)).toBeTruthy()
+  expect(posts).toHaveLength(0)
+  fireEvent.click(panel.getByRole('button', { name: V.startImport }))
+  await waitFor(() =>
+    expect(posts).toEqual([{ sourcePath: 'orders/1.0.0', requireSignature: false }]),
+  )
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
 
 function triggerClose(dialog: HTMLElement, via: 'cancel' | 'esc' | 'closeBtn') {
   if (via === 'cancel') {
@@ -109,7 +125,7 @@ it.each(['cancel', 'closeBtn'] as const)(
   async (via) => {
     mount()
     const { trigger, dialog } = await openImportDialog()
-    fireEvent.change(within(dialog).getByLabelText(V.manifestPath), {
+    fireEvent.change(within(dialog).getByLabelText(V.sourcePath), {
       target: { value: 'draft/manifest.json' },
     })
     fireEvent.change(within(dialog).getByLabelText(V.publicKey), { target: { value: 'draft-pub' } })
@@ -129,7 +145,7 @@ it.each(['cancel', 'closeBtn'] as const)(
     )
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true))
     expect(screen.getByRole('dialog', { name: V.importTitle })).toBeTruthy()
-    expect((within(dialog).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe(
+    expect((within(dialog).getByLabelText(V.sourcePath) as HTMLInputElement).value).toBe(
       'draft/manifest.json',
     )
     expect((within(dialog).getByLabelText(V.publicKey) as HTMLInputElement).value).toBe('draft-pub')
@@ -146,7 +162,7 @@ it.each(['cancel', 'closeBtn'] as const)(
 
     // 重开后字段与状态均为干净初态
     const { dialog: reopened } = await openImportDialog()
-    expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe('')
+    expect((within(reopened).getByLabelText(V.sourcePath) as HTMLInputElement).value).toBe('')
     expect((within(reopened).getByLabelText(V.publicKey) as HTMLInputElement).value).toBe('')
     expect((within(reopened).getByLabelText(V.requireSignature) as HTMLInputElement).checked).toBe(
       false,
@@ -158,7 +174,7 @@ it('有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确�
   mount()
   // 1) Esc -> 确认离开 -> 回焦到触发按钮 -> 重开干净
   const { trigger, dialog } = await openImportDialog()
-  fireEvent.change(within(dialog).getByLabelText(V.manifestPath), {
+  fireEvent.change(within(dialog).getByLabelText(V.sourcePath), {
     target: { value: 'draft/esc-leave.json' },
   })
   triggerClose(dialog, 'esc')
@@ -170,8 +186,8 @@ it('有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确�
 
   // 2) 重开干净 -> Esc -> 继续编辑保留输入与弹窗（注：@rc-component/util 在 NODE_ENV=test 下 useId 固定返回 test-id，连续双 Esc 栈切换在真实浏览器验证）
   const { dialog: reopened } = await openImportDialog()
-  expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe('')
-  fireEvent.change(within(reopened).getByLabelText(V.manifestPath), {
+  expect((within(reopened).getByLabelText(V.sourcePath) as HTMLInputElement).value).toBe('')
+  fireEvent.change(within(reopened).getByLabelText(V.sourcePath), {
     target: { value: 'draft/esc-stay.json' },
   })
   triggerClose(reopened, 'esc')
@@ -179,7 +195,7 @@ it('有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确�
   fireEvent.click(continueBtn2)
   await waitFor(() => expect(screen.queryByRole('button', { name: C.continueEditing })).toBeNull())
   await waitFor(() => expect(reopened.contains(document.activeElement)).toBe(true))
-  expect((within(reopened).getByLabelText(V.manifestPath) as HTMLInputElement).value).toBe(
+  expect((within(reopened).getByLabelText(V.sourcePath) as HTMLInputElement).value).toBe(
     'draft/esc-stay.json',
   )
 })
@@ -187,7 +203,7 @@ it('有未保存草稿时按 Esc 触发离开确认：继续编辑保稿、确�
 it('清空草稿恢复初态后不误弹离开确认，关闭后焦点回到按钮', async () => {
   mount()
   const { trigger, dialog } = await openImportDialog()
-  const input = within(dialog).getByLabelText(V.manifestPath)
+  const input = within(dialog).getByLabelText(V.sourcePath)
   fireEvent.change(input, { target: { value: 'temp/path.json' } })
   fireEvent.change(input, { target: { value: '' } })
   triggerClose(dialog, 'cancel')
@@ -208,7 +224,7 @@ it('保留 G05 字段 422 标红与首错聚焦、草稿不丢，以及提交成
             message: '校验失败',
             details: {
               fields: [
-                { field: 'manifestRelPath', message: '清单路径非法' },
+                { field: 'sourcePath', message: '交付目录或清单非法' },
                 { field: 'publicKeyBase64', message: '公钥格式无效' },
               ],
             },
@@ -221,13 +237,13 @@ it('保留 G05 字段 422 标红与首错聚焦、草稿不丢，以及提交成
   })
 
   const { trigger, dialog } = await openImportDialog()
-  const manifest = within(dialog).getByLabelText(V.manifestPath) as HTMLInputElement
+  const manifest = within(dialog).getByLabelText(V.sourcePath) as HTMLInputElement
   const pubKey = within(dialog).getByLabelText(V.publicKey) as HTMLInputElement
   fireEvent.change(manifest, { target: { value: '../bad/manifest.json' } })
   fireEvent.change(pubKey, { target: { value: 'bad-key' } })
   fireEvent.click(within(dialog).getByRole('button', { name: V.startImport }))
 
-  await within(dialog).findByText('清单路径非法')
+  await within(dialog).findByText('交付目录或清单非法')
   await within(dialog).findByText('公钥格式无效')
   await waitFor(() => expect(document.activeElement).toBe(manifest))
   expect(manifest.value).toBe('../bad/manifest.json')
@@ -254,7 +270,7 @@ it('提交进行中禁止右上角关闭并保持对话框打开', async () => {
   )
 
   const { trigger, dialog } = await openImportDialog()
-  fireEvent.change(within(dialog).getByLabelText(V.manifestPath), {
+  fireEvent.change(within(dialog).getByLabelText(V.sourcePath), {
     target: { value: '1.0.0/sample-erp/manifest-v2.json' },
   })
   fireEvent.click(within(dialog).getByRole('button', { name: V.startImport }))

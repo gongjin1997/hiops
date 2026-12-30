@@ -22,7 +22,7 @@ func TestSitePlanDynamicGroupPostgres(t *testing.T) {
 	}
 	var pv version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &pv)
 	env := "/api/v1/environments/" + h.EnvID
 	addHost := func(name, address string) string {

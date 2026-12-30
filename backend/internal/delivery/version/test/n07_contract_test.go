@@ -246,8 +246,8 @@ func TestN07ProductVersionImport201ReplayQueryAndRuntimeOpenAPIPostgres(t *testi
 
 	// 2. Platform V2 import: 201 -> 201 replay -> 409 conflict -> 201 replay.
 	v2Path := "/api/v1/system/product-versions/import"
-	v2Req100 := map[string]any{"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}
-	v2Req110 := map[string]any{"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}
+	v2Req100 := map[string]any{"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}
+	v2Req110 := map[string]any{"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}
 
 	code, replayed, body1 := doImport(v2Path, v2Req100, "n07-v2-import-100")
 	if code != http.StatusCreated || replayed != "" {

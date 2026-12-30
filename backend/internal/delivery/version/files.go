@@ -1,6 +1,8 @@
 package version
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +17,7 @@ import (
 )
 
 const maxVersionFileBytes = 8 << 20
+const artifactBufferSize = 256 << 10
 
 // 与环境交付库共用相对路径规则。包内引用不能是外部地址。
 func kitPath(key string) bool {
@@ -73,7 +76,16 @@ func (m *ManifestV2) loadFiles(root *os.Root) ([]VersionFile, error) {
 				return nil, fmt.Errorf("读取服务 %s 的 %s 文件 %s 失败: %w", svc.Name, ref.kind, ref.path, err)
 			}
 			content := string(data)
+			if strings.TrimSpace(content) == "" {
+				return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的 %s 是空文件，请补充内容", svc.Name, ref.path))
+			}
 			if ref.kind == "container_manifest" {
+				visible := serviceParameters(m.Parameters, svc.Name, "container")
+				for key := range parameterKeys(data) {
+					if _, ok := visible[key]; !ok {
+						return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 引用了 %s，请在 manifest-v2.json 中为容器声明参数", svc.Name, ref.path, key))
+					}
+				}
 				if _, err := ParseContainerManifest(content); err != nil {
 					return nil, httpx.Rejection(fmt.Sprintf("服务 %s 的容器清单 %s 校验失败，请核对 YAML 格式、资源类型和 metadata.name", svc.Name, ref.path))
 				}
@@ -82,4 +94,54 @@ func (m *ManifestV2) loadFiles(root *os.Root) ([]VersionFile, error) {
 		}
 	}
 	return files, nil
+}
+
+// 从同一文件流计算摘要。标准目录先生成清单，入库时一边搬运一边核对。
+func (a ArtifactEntry) transfer(src *os.Root, dst io.Writer, buf []byte) (int64, string, error) {
+	key := filepath.FromSlash(a.Path)
+	info, err := src.Stat(key)
+	if err != nil || !info.Mode().IsRegular() {
+		return 0, "", httpx.Rejection(fmt.Sprintf("请检查制品 %s 是否存在且为常规文件", a.Path))
+	}
+	if info.Size() == 0 && strings.HasSuffix(a.Path, ".jar") {
+		return 0, "", httpx.Rejection(fmt.Sprintf("制品 %s 是空文件，请提供可用的 JAR", a.Path))
+	}
+	if info.Size() > 10<<30 {
+		return 0, "", httpx.Rejection(fmt.Sprintf("制品 %s 大小超过单个制品的 10 GiB 上限", a.ID))
+	}
+	file, err := src.Open(key)
+	if err != nil {
+		return 0, "", fmt.Errorf("读取源制品 %s 失败: %w", a.Path, err)
+	}
+	defer file.Close()
+	hash := sha256.New()
+	n, err := io.CopyBuffer(io.MultiWriter(dst, hash), io.LimitReader(file, info.Size()+1), buf)
+	if err != nil {
+		return 0, "", err
+	}
+	if n != info.Size() {
+		return 0, "", fmt.Errorf("制品 %s 搬运时大小发生变化", a.Path)
+	}
+	return n, hex.EncodeToString(hash.Sum(nil)), nil
+}
+
+// 暂存文件只有在整版校验完成时才能发布，失败后版本锁持有者回收暂存目录。
+func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byte) error {
+	out, err := stage.OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return err
+	}
+	n, digest, err := a.transfer(src, out, buf)
+	closeErr := out.Close()
+	if err != nil {
+		return err
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if digest != a.ChecksumSHA256 {
+		return httpx.Rejection(fmt.Sprintf("制品 %s 摘要与清单不一致，请核对交付源文件", a.Path))
+	}
+	a.Size = n
+	return nil
 }

@@ -1457,7 +1457,7 @@ func TestDeliveryDomainFieldErrorsPostgres(t *testing.T) {
 	assertFieldErr("POST", "/api/v1/environments/main/delivery/projects", map[string]any{"name": "", "scenario": "invalid"}, "scenario")
 	assertFieldErr("POST", "/api/v1/environments/main/config-center/certificates", map[string]any{"name": ""}, "name")
 	assertFieldErr("POST", "/api/v1/environments/main/site/prechecks", map[string]any{"versionId": ""}, "versionId")
-	assertFieldErr("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": ""}, "manifestRelPath")
+	assertFieldErr("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": ""}, "sourcePath")
 }
 
 func TestDeliveryPlanHistoryIsSeparateFromConfigurationPostgres(t *testing.T) {

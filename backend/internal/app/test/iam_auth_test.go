@@ -2686,7 +2686,7 @@ func TestN05ConcurrentHandlersPostgres(t *testing.T) {
 	cookie := identityCookie(identityRequest(t, h, "POST", "/api/v1/login", map[string]string{"username": "admin", "password": testEnvironmentPassword}, nil, 200, nil))
 	// A validation failure exercises the real idempotency middleware without
 	// importing a manifest. The key is scoped to this isolated test database.
-	for i, body := range []string{"{}", "{}", `{"manifestRelPath":""}`} {
+	for i, body := range []string{"{}", "{}", `{"sourcePath":""}`} {
 		req := httptest.NewRequest("POST", "/api/v1/system/product-versions/import", strings.NewReader(body))
 		req.AddCookie(cookie)
 		req.Header.Set("Content-Type", "application/json")

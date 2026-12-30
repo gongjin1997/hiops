@@ -33,7 +33,7 @@ func recoveryManifest(t *testing.T, kit, ver string) version.ImportRequest {
 		},
 		"services": []map[string]any{{"name": "catalog", "deployMode": "none"}},
 	}, map[string]string{"one": "one", "two": "two"})
-	return version.ImportRequest{ManifestRelPath: rel}
+	return version.ImportRequest{SourcePath: rel}
 }
 
 type importInputs struct {

@@ -48,23 +48,22 @@ type Service struct{ Options }
 
 func NewService(opts Options) *Service { return &Service{opts} }
 
-func cleanManifestRelPath(raw string) (string, string) {
+func cleanSourcePath(raw string) (string, string) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" {
-		return "", "请填写产品版本清单相对路径"
+		return "", "请填写交付目录或清单的相对路径"
 	}
 	if !kitPath(trimmed) || utf8.RuneCountInString(trimmed) > 512 {
-		return "", "清单相对路径无效，请填写交付源目录中 512 字以内的文件路径"
+		return "", "相对路径无效，请填写交付源目录中 512 字以内的相对路径"
 	}
 	return trimmed, ""
-
 }
 
 func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey, httpx.FieldErrors) {
 	var fe httpx.FieldErrors
-	rel, pathMsg := cleanManifestRelPath(req.ManifestRelPath)
+	rel, pathMsg := cleanSourcePath(req.SourcePath)
 	if pathMsg != "" {
-		fe.Add("manifestRelPath", pathMsg)
+		fe.Add("sourcePath", pathMsg)
 	}
 	var pubKey ed25519.PublicKey
 	if rawKey := strings.TrimSpace(req.PublicKeyBase64); rawKey != "" {
@@ -84,16 +83,16 @@ func validateImportPlatformRequest(req ImportRequest) (string, ed25519.PublicKey
 //  3. Stream-verifies and copies EVERY artifact O(1) RAM with configurable size cap (1-byte tamper rejected!);
 //  4. Persists immutable delivery_product_versions + child tables.
 func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actorID, actorName, actorType string) (ProductVersion, error) {
+	source, parsedKey, fe := validateImportPlatformRequest(req)
+	if fe.Any() {
+		return ProductVersion{}, fe.Err()
+	}
 	if strings.TrimSpace(s.KitRoot) == "" {
 		return ProductVersion{}, httpx.Rejection("平台尚未配置交付齐套源目录（delivery.kit_root）")
 	}
 	storeBase := strings.TrimSpace(s.ArtifactStoreRoot)
 	if storeBase == "" {
 		return ProductVersion{}, httpx.Rejection("未配置版本制品库目录（software.package_root）")
-	}
-	relManifest, parsedKey, fe := validateImportPlatformRequest(req)
-	if fe.Any() {
-		return ProductVersion{}, fe.Err()
 	}
 
 	kitRoot, err := os.OpenRoot(s.KitRoot)
@@ -102,22 +101,32 @@ func (s *Service) ImportManifestV2(ctx context.Context, req ImportRequest, actor
 	}
 	defer kitRoot.Close()
 
-	rawManifest, err := readKitText(kitRoot, relManifest, maxVersionFileBytes)
+	dir, file, err := kitSource(kitRoot, source)
 	if err != nil {
-		return ProductVersion{}, fmt.Errorf("读取清单文件 %s 失败: %w", relManifest, err)
+		return ProductVersion{}, err
+	}
+	prodRoot, err := kitRoot.OpenRoot(filepath.FromSlash(dir))
+	if err != nil {
+		return ProductVersion{}, fmt.Errorf("无法打开产品版本目录: %w", err)
+	}
+	defer prodRoot.Close()
+	var rawManifest []byte
+	if file != "" {
+		rawManifest, err = readKitText(prodRoot, file, maxVersionFileBytes)
+	} else {
+		if req.RequireSignature || len(parsedKey) > 0 {
+			return ProductVersion{}, httpx.Rejection("校验签名需要已签名的 manifest-v2.json 或具体的清单文件路径")
+		}
+		rawManifest, err = directoryManifest(ctx, prodRoot, dir)
+	}
+	if err != nil {
+		return ProductVersion{}, err
 	}
 
 	manifest, manifestDigest, signedVerified, err := ParseAndValidateManifestV2(rawManifest, parsedKey, req.RequireSignature)
 	if err != nil {
 		return ProductVersion{}, err
 	}
-
-	// Open product directory strictly confined inside KitRoot.
-	prodRoot, err := kitRoot.OpenRoot(filepath.Dir(filepath.FromSlash(relManifest)))
-	if err != nil {
-		return ProductVersion{}, fmt.Errorf("无法打开产品版本目录: %w", err)
-	}
-	defer prodRoot.Close()
 
 	// 引入时读取清单旁的脚本、SQL 和容器清单。之后只使用版本库中冻结的内容。
 	versionFiles, err := manifest.loadFiles(prodRoot)
@@ -314,7 +323,7 @@ func (s *Service) stageArtifacts(ctx context.Context, src *os.Root, lock *import
 	defer stage.Close()
 	var buf []byte
 	if len(manifest.Artifactory) > 0 {
-		buf = make([]byte, 256<<10)
+		buf = make([]byte, artifactBufferSize)
 	}
 	artByID := make(map[string]int, len(manifest.Artifactory))
 	for i := range manifest.Artifactory {

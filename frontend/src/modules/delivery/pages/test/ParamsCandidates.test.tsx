@@ -545,7 +545,7 @@ describe('工程参数的部署规划与服务候选', () => {
       grants: ['delivery.param:read', 'delivery.project:read', 'system.integration:write'],
     })
     fireEvent.click(await screen.findByRole('button', { name: V.import }))
-    fireEvent.change(await screen.findByLabelText(V.manifestPath), {
+    fireEvent.change(await screen.findByLabelText(V.sourcePath), {
       target: { value: 'order/manifest.json' },
     })
     fireEvent.click(screen.getByRole('button', { name: V.startImport }))

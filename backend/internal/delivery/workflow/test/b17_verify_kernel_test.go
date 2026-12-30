@@ -79,7 +79,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 		},
 	}, map[string]string{"app.conf": art, "fail.sh": failSc})
 	var vFail version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relFail}, http.StatusCreated, &vFail)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relFail}, http.StatusCreated, &vFail)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b17-fail", "versionId": vFail.ID,
 		"bindings": []map[string]any{{"serviceName": "bad-svc", "hosts": []string{nodeName}, "replicas": 1}},
@@ -124,7 +124,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 		},
 	}, map[string]string{"app.conf": art, "ok.sh": okSc})
 	var vProc version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relProc}, http.StatusCreated, &vProc)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relProc}, http.StatusCreated, &vProc)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b17-proc", "versionId": vProc.ID,
 		"bindings": []map[string]any{{"serviceName": "proc-svc", "hosts": []string{nodeName}, "replicas": 1}},
@@ -181,7 +181,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 		},
 	}, map[string]string{"dummy.conf": art, "web.yaml": k8sYAML})
 	var vK8s version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relK8s}, http.StatusCreated, &vK8s)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relK8s}, http.StatusCreated, &vK8s)
 	planExec(t, h.DB, `INSERT INTO delivery_live_inventory(environment_id,product,service_name,target_kind,target_key,version_id,version)
  VALUES ($1,'b17-k8s','web-k8s','container','container:web-k8s',$2,$3)`, h.EnvID, vK8s.ID, vK8s.Version)
 	var pK8s workflow.Project
@@ -233,7 +233,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 		},
 	}, map[string]string{"order.conf": art, "ok.sh": okSc})
 	var vRetry version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relRetry}, http.StatusCreated, &vRetry)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relRetry}, http.StatusCreated, &vRetry)
 	// Env-scope ORDER_PORT points to invalid port 1, while service-scope ORDER_PORT points to the real httptest server!
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b17-retry", "versionId": vRetry.ID,

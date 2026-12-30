@@ -5,7 +5,17 @@ import { msg } from '@/i18n'
 import { usePermissions } from '@/lib/auth'
 import { isApiError } from '@/lib/request/errors'
 import { errorText, useAction } from '@/lib/query/action'
-import { Button, Checkbox, ConfirmProvider, Form, FormModal, Input, Notice, toast } from '@/kit'
+import {
+  Button,
+  Checkbox,
+  ConfirmProvider,
+  Disclosure,
+  Form,
+  FormModal,
+  Input,
+  Notice,
+  toast,
+} from '@/kit'
 import { deliveryKeys, importPlatformVersion } from '../api'
 import R from '../registrationMessages.json'
 
@@ -45,7 +55,7 @@ export function useVersionImport(
 
 function hasImportDraft(values: Partial<ImportRequest>): boolean {
   return Boolean(
-    values.manifestRelPath?.length || values.publicKeyBase64?.length || values.requireSignature,
+    values.sourcePath?.length || values.publicKeyBase64?.length || values.requireSignature,
   )
 }
 
@@ -66,7 +76,7 @@ function ImportDialog({
   const doImport = useAction(
     (v: ImportRequest) =>
       importPlatformVersion({
-        manifestRelPath: v.manifestRelPath.trim(),
+        sourcePath: v.sourcePath.trim(),
         publicKeyBase64: (v.publicKeyBase64 ?? '').trim() || undefined,
         requireSignature: !!v.requireSignature,
       }),
@@ -118,10 +128,10 @@ function ImportDialog({
         <div className="grid grid-cols-12 gap-x-6">
           <div className="col-span-12 min-w-0 lg:col-span-6">
             <Form.Item
-              name="manifestRelPath"
-              label={V.manifestPath}
-              extra={V.manifestPathHelp}
-              rules={[{ required: true, whitespace: true, message: V.manifestRequired }]}
+              name="sourcePath"
+              label={V.sourcePath}
+              extra={V.sourcePathHelp}
+              rules={[{ required: true, whitespace: true, message: V.sourceRequired }]}
             >
               <Input />
             </Form.Item>
@@ -135,7 +145,16 @@ function ImportDialog({
         <Form.Item name="requireSignature" valuePropName="checked">
           <Checkbox>{V.requireSignature}</Checkbox>
         </Form.Item>
-        <Notice type="info">{R.importHelp}</Notice>
+        <div className="space-y-3">
+          <Disclosure label={V.sourceLayout}>
+            <div className="space-y-2">
+              {V.sourceExamples.map((example) => (
+                <p key={example}>{example}</p>
+              ))}
+            </div>
+          </Disclosure>
+          <Notice type="info">{R.importHelp}</Notice>
+        </div>
       </Form>
     </FormModal>
   )

@@ -53,7 +53,7 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 	}, map[string]string{"a.conf": artBody, "deploy.sh": scBody})
 
 	badKeyResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relBadKey,
+		"sourcePath": relBadKey,
 	}, nil)
 	badKeyBody, _ := io.ReadAll(badKeyResp.Body)
 	_ = badKeyResp.Body.Close()
@@ -70,7 +70,7 @@ func TestB01SiteParamsReachHostScriptsPostgres(t *testing.T) {
 	}
 	var v110 version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
+		"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json",
 	}, http.StatusCreated, &v110)
 
 	jdbcURL, pgUser, pgPass, _ := h.PGTargetSchema()
@@ -153,7 +153,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 	}, map[string]string{"svc.conf": artV1, "deploy.sh": sameScript})
 
 	var upgV1 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relUpg1}, http.StatusCreated, &upgV1)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relUpg1}, http.StatusCreated, &upgV1)
 
 	chineseVal := "华东 生产 集群-01"
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -215,7 +215,7 @@ WHERE t.run_id = $1 AND s.executor_type = 'script' AND s.name LIKE 'order-api%' 
 	}, map[string]string{"svc.conf": artV2, "deploy.sh": sameScript})
 
 	var upgV2 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relUpg2}, http.StatusCreated, &upgV2)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relUpg2}, http.StatusCreated, &upgV2)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b01-upg",

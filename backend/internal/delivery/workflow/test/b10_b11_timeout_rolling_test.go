@@ -123,7 +123,7 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 	}, map[string]string{"pkg.conf": artBody, "run.sh": scBody})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b10-prod", "versionId": ver.ID,
 		"bindings": []map[string]any{
@@ -227,7 +227,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	}, map[string]string{"order-api.conf": art100, "install.sh": sc100})
 
 	var v100 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product": "b11-prod", "versionId": v100.ID,
 		"bindings": []map[string]any{{
@@ -270,7 +270,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	}, map[string]string{"order-api.conf": art110, "install.sh": sc100, "upgrade.sh": sc110})
 
 	var v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v110.ID}, http.StatusCreated, nil)
 
 	var pRoll workflow.Project
@@ -353,7 +353,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	}, map[string]string{"order-api.conf": art120, "install.sh": sc100, "upgrade.sh": sc120})
 
 	var v120 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel120}, http.StatusCreated, &v120)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel120}, http.StatusCreated, &v120)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v120.ID}, http.StatusCreated, nil)
 
 	var pFail workflow.Project
@@ -416,7 +416,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	}, map[string]string{"order-api.conf": art130, "install.sh": sc100, "upgrade.sh": sc130})
 
 	var v130 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel130}, http.StatusCreated, &v130)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel130}, http.StatusCreated, &v130)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/prechecks", map[string]any{"versionId": v130.ID}, http.StatusCreated, nil)
 
 	var pB2 workflow.Project

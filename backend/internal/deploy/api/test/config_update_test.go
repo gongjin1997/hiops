@@ -671,7 +671,7 @@ func TestTemplateOutputsToSitePlanPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pv version.ProductVersion
-	h.API("POST", "/api/v1/system/product-versions/import", stepMap{"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+	h.API("POST", "/api/v1/system/product-versions/import", stepMap{"sourcePath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
 	path := "/api/v1/environments/" + h.EnvID + "/site/plan"
 	var view site.SitePlanView
 	h.API("GET", path+"?product="+pv.Product+"&versionId="+pv.ID, nil, 200, &view)

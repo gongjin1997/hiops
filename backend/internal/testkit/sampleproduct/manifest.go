@@ -40,6 +40,21 @@ func SeedManifestProposal(t *testing.T, h *ClusterHarness, env, service, version
 // WriteManifest 用同一份相对路径写入清单和它引用的文件。
 func WriteManifest(t *testing.T, rootDir, relDir string, manifest map[string]any, files map[string]string) string {
 	t.Helper()
+	base := WriteKitFiles(t, rootDir, relDir, files)
+	raw, err := json.MarshalIndent(manifest, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mPath := filepath.Join(base, "manifest-v2.json")
+	if err := os.WriteFile(mPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return filepath.ToSlash(filepath.Join(relDir, "manifest-v2.json"))
+}
+
+// WriteKitFiles 写入目录引入和显式清单共用的交付源文件，返回版本目录。
+func WriteKitFiles(t *testing.T, rootDir, relDir string, files map[string]string) string {
+	t.Helper()
 	base := filepath.Join(rootDir, filepath.FromSlash(relDir))
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		t.Fatal(err)
@@ -53,13 +68,5 @@ func WriteManifest(t *testing.T, rootDir, relDir string, manifest map[string]any
 			t.Fatal(err)
 		}
 	}
-	raw, err := json.MarshalIndent(manifest, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mPath := filepath.Join(base, "manifest-v2.json")
-	if err := os.WriteFile(mPath, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return filepath.ToSlash(filepath.Join(relDir, "manifest-v2.json"))
+	return base
 }

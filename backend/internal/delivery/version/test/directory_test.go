@@ -1,0 +1,145 @@
+package version_test
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"hiops/internal/delivery/version"
+	"hiops/internal/testkit/sampleproduct"
+)
+
+const directoryPath = "orders/1.0.0"
+const directoryYAML = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: api}\n"
+const directoryScript = "#!/bin/sh\nset -eu\ntest -s \"$HIOPS_ARTIFACT_DIR/order.jar\"\n"
+
+func TestDirectoryVersionSourcePostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	const jar = "order-jar-content"
+	root := sampleproduct.WriteKitFiles(t, h.KitRoot, directoryPath, map[string]string{
+		"api/order.jar": jar, "api/install.sh": directoryScript, "api/deployment.yaml": directoryYAML,
+		"orders-db/init.sql": "SELECT 1;\n", "orders-db/rollback.sql": "SELECT 2;\n",
+		"agent/agent.jar": "agent", "agent/template.json": `{"name":"安装代理","steps":[{"type":"script","key":"setup","name":"安装","config":{"scriptContent":"test -s \"$HIOPS_ARTIFACT_DIR/agent.jar\"\n"}}]}`,
+		"worker/deployment.yaml": strings.Replace(directoryYAML, "api}", "worker}", 1),
+	})
+	req := version.ImportRequest{SourcePath: " " + directoryPath + " "}
+	var pv version.ProductVersion
+	h.API("POST", n06System+"/import", req, http.StatusCreated, &pv)
+	if pv.ID == "" || pv.Product != "orders" || pv.Version != "1.0.0" || pv.SignedVerified || pv.ManifestSHA256 == "" ||
+		len(pv.Connections) != 1 || pv.Connections[0].Name != "orders-db" || len(pv.Services) != 4 ||
+		len(pv.Scripts) != 2 || len(pv.Files) != 4 || len(pv.Artifacts) != 3 || pv.Templates["agent"].Name != "安装代理" {
+		t.Fatalf("unexpected version: %+v", pv)
+	}
+	for _, s := range pv.Services {
+		if s.DeployMode != map[string]string{"api": "dual", "agent": "host", "worker": "container", "orders-db": "database"}[s.Name] ||
+			(s.Name == "orders-db" && (s.Tier != "M1" || s.Connection != "orders-db" || s.SQLVersion != pv.Version)) {
+			t.Fatalf("unexpected service: %+v", s)
+		}
+	}
+	var raw []byte
+	if err := h.DB.QueryRow("SELECT manifest_json FROM delivery_product_versions WHERE id=$1", pv.ID).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var m version.ManifestV2
+	if err := json.Unmarshal(raw, &m); err != nil || m.FormatVersion != 2 || len(m.Artifactory) != 3 || len(m.Services) != 4 || m.Services[0].Name != "agent" || m.Services[1].Name != "api" {
+		t.Fatalf("unexpected generated manifest: %v %s", err, raw)
+	}
+	a := m.Artifactory[2]
+	if a.Path != "api/order.jar" || a.ChecksumSHA256 != sampleproduct.Checksum(jar) || a.Size != int64(len(jar)) {
+		t.Fatalf("jar: %+v", a)
+	}
+	if _, err := os.Stat(filepath.Join(root, "manifest-v2.json")); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("source changed: %v", err)
+	}
+	h.API("POST", n06System+"/import", req, http.StatusUnprocessableEntity, nil)
+
+	pub, priv, err := sampleproduct.GenerateSigningKeyPair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.1.0", sampleproduct.BuildOptions{LargeArtifactBytes: 64 << 10, SigningKey: priv}); err != nil {
+		t.Fatal(err)
+	}
+	var signed version.ProductVersion
+	h.API("POST", n06System+"/import", version.ImportRequest{
+		SourcePath: "1.1.0/" + sampleproduct.ProductCode, RequireSignature: true, PublicKeyBase64: base64.StdEncoding.EncodeToString(pub),
+	}, http.StatusCreated, &signed)
+	if !signed.SignedVerified || signed.Product != sampleproduct.ProductCode || signed.Version != "1.1.0" {
+		t.Fatalf("did not use signed manifest: %+v", signed)
+	}
+}
+
+func TestDirectoryRejectsAmbiguityPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	reject := func(t *testing.T, req any, want string) {
+		t.Helper()
+		resp := h.DoRaw("POST", n06System+"/import", req, nil)
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusUnprocessableEntity || !strings.Contains(string(raw), want) {
+			t.Fatalf("expected 422 with %q, got %d %s, err=%v", want, resp.StatusCode, raw, err)
+		}
+	}
+	for i, tc := range []struct {
+		want  string
+		files map[string]string
+	}{
+		{"版本目录为空", nil},
+		{"只放服务子目录", map[string]string{"order.jar": "jar"}},
+		{"多个 JAR", map[string]string{"api/a.jar": "x", "api/b.jar": "x", "api/install.sh": directoryScript}},
+		{"数据库和应用", map[string]string{"db/init.sql": "SELECT 1;", "db/deployment.yaml": directoryYAML}},
+		{"init.sql 缺失", map[string]string{"db/rollback.sql": "SELECT 1;"}},
+		{"无法识别", map[string]string{"api/deployment.yaml": directoryYAML, "api/other": "x"}},
+		{"install.sh", map[string]string{"api/app.jar": "x"}},
+		{"普通文件", map[string]string{"api/nested/install.sh": directoryScript}},
+		{"", map[string]string{"manifest-v2.json": "{", "api/deployment.yaml": directoryYAML}},
+		{"空文件", map[string]string{"api/app.jar": "", "api/install.sh": directoryScript}},
+		{"空文件", map[string]string{"db/init.sql": "\n "}},
+		{"内容不能为空", map[string]string{"api/app.jar": "x", "api/install.sh": ""}},
+		{"声明参数", map[string]string{"api/deployment.yaml": directoryYAML + "data: {host: '${DB_HOST}'}\n"}},
+	} {
+		t.Run(fmt.Sprintf("layout-%d", i), func(t *testing.T) {
+			dir := fmt.Sprintf("orders/1.0.%d", i)
+			sampleproduct.WriteKitFiles(t, h.KitRoot, dir, tc.files)
+			reject(t, version.ImportRequest{SourcePath: dir}, tc.want)
+		})
+	}
+	const dir = "orders/2.0.0"
+	root := sampleproduct.WriteKitFiles(t, h.KitRoot, dir, map[string]string{"api/deployment.yaml": directoryYAML})
+	reject(t, version.ImportRequest{SourcePath: dir, RequireSignature: true}, "签名")
+	reject(t, version.ImportRequest{SourcePath: dir, PublicKeyBase64: base64.StdEncoding.EncodeToString(make([]byte, 32))}, "签名")
+	h.API("POST", n06System+"/import", map[string]any{"manifestRelPath": dir}, http.StatusBadRequest, nil)
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(root, "manifest-v2.json")); err != nil {
+		t.Fatal(err)
+	}
+	reject(t, version.ImportRequest{SourcePath: dir}, "")
+	var count int
+	if err := h.DB.QueryRow("SELECT count(*) FROM delivery_product_versions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("versions=%d err=%v", count, err)
+	}
+}
+
+func TestDirectoryDetectsChangedArtifactPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	root := sampleproduct.WriteKitFiles(t, h.KitRoot, directoryPath, map[string]string{"api/order.jar": "before", "api/install.sh": directoryScript})
+	svc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: t.TempDir(),
+		OnBeforeCopyArtifact: func(_ int, a version.ArtifactEntry) error {
+			return os.WriteFile(filepath.Join(root, a.Path), []byte("change"), 0600)
+		},
+	})
+	if _, err := svc.ImportManifestV2(t.Context(), version.ImportRequest{SourcePath: directoryPath}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "摘要") {
+		t.Fatalf("changed artifact: %v", err)
+	}
+	var count int
+	if err := h.DB.QueryRow("SELECT count(*) FROM delivery_product_versions").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("versions=%d err=%v", count, err)
+	}
+}

@@ -123,7 +123,7 @@ func TestManifestProposalRecoveryPostgres(t *testing.T) {
 		"formatVersion": 2, "product": "proposal", "version": "1.0.0", "artifactory": artifacts, "services": services,
 	}, files)
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 	if pv.Notice != "" {
 		t.Fatalf("unexpected import notice %q", pv.Notice)
 	}

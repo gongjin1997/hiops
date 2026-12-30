@@ -304,7 +304,7 @@ func TestQAPageLive(t *testing.T) {
 	for _, v := range []string{"1.0.0", "1.1.0"} {
 		kits[v] = kit(t, h.KitRoot, v)
 		var pv version.ProductVersion
-		h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": v + "/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+		h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": v + "/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
 		ids[v] = pv.ID
 	}
 	host := h.AgentNames()

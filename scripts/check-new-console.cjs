@@ -353,7 +353,7 @@ async function prepareSample(page, versions, env) {
     await assertPage(page, versions, env);
     await named(page, "button", "引入版本").click();
     const dialog = named(page, "dialog", "引入产品版本");
-    await formText(dialog, "清单路径").fill(`${path.basename(dir)}/manifest-v2.json`);
+    await formText(dialog, "交付目录或清单").fill(path.basename(dir));
     const res = await submit(page, named(dialog, "button", "开始引入"), "/system/product-versions/import", 201);
     const saved = await res.json();
     assert.equal(saved.product, product);

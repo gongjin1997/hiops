@@ -78,7 +78,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 
 	// 1. First import succeeds and stores SQL, rollback SQL, and container manifest in delivery_version_files.
 	var v1 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relV1}, http.StatusCreated, &v1)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relV1}, http.StatusCreated, &v1)
 	var audits int
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='product_version.import'
  AND resource_id=$1 AND resource_type='product_version' AND outcome='success' AND detail->>'product'='b16-prod'`, v1.ID).Scan(&audits); err != nil || audits != 1 {
@@ -133,7 +133,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 		"app2.conf":  art2,
 		"install.sh": sc1,
 	})
-	dupResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relV1Dup}, nil)
+	dupResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relV1Dup}, nil)
 	_ = dupResp.Body.Close()
 	if dupResp.StatusCode == http.StatusCreated {
 		t.Fatal("expected duplicate import of b16-prod@1.0.0 to be rejected")
@@ -148,7 +148,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 
 	// 2. Direct service tests: empty ArtifactStoreRoot, fault injection on 2nd artifact, and leftover target dir.
 	emptyStoreSvc := version.NewService(version.Options{DB: h.DB, KitRoot: h.KitRoot, ArtifactStoreRoot: ""})
-	if _, err := emptyStoreSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV1}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "software.package_root") {
+	if _, err := emptyStoreSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV1}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "software.package_root") {
 		t.Fatalf("expected empty ArtifactStoreRoot error mentioning software.package_root, got %v", err)
 	}
 
@@ -184,7 +184,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			return nil
 		},
 	})
-	if _, err := faultSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "模拟拷贝第二个制品失败") {
+	if _, err := faultSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "模拟拷贝第二个制品失败") {
 		t.Fatalf("expected injected fault error, got %v", err)
 	}
 	// Verify DB row for b16-prod@2.0.0 was cleaned up!
@@ -206,7 +206,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	if _, err := h.DB.ExecContext(ctx, `ALTER TABLE audit_platform_logs ADD CONSTRAINT reject_import CHECK (action <> 'product_version.import') NOT VALID`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "initial-admin", "admin", "user"); err == nil {
+	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil {
 		t.Fatal("import committed without its audit")
 	}
 	if err := h.DB.QueryRowContext(ctx, `SELECT count(*) FROM delivery_product_versions WHERE product='b16-prod' AND version='2.0.0'`).Scan(&leftoverRows); err != nil || leftoverRows != 0 {
@@ -227,7 +227,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 	if err := os.WriteFile(sentinel, []byte("keep-me"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "目标目录已存在") {
+	if _, err := cleanSvc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: relV2}, "initial-admin", "admin", "user"); err == nil || !strings.Contains(err.Error(), "目标目录已存在") {
 		t.Fatalf("expected pre-existing finalDir rejection, got %v", err)
 	}
 	if b, err := os.ReadFile(sentinel); err != nil || string(b) != "keep-me" {
@@ -245,7 +245,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			{"name": "db-svc", "app": "b16-badsql", "tier": "M1", "connection": "store", "sqlFile": "does-not-exist.sql", "sqlVersion": "1.0.0", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 	}, map[string]string{})
-	badSQLResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relBadSQL}, nil)
+	badSQLResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relBadSQL}, nil)
 	_ = badSQLResp.Body.Close()
 	if badSQLResp.StatusCode == http.StatusCreated {
 		t.Fatal("expected missing SQL file path to fail import")
@@ -261,7 +261,7 @@ func TestB16TwoPhaseAtomicImportNoOverwriteAndVersionFilesPostgres(t *testing.T)
 			{"name": "tpl-svc", "app": "b16-badtpl", "tier": "M2", "templateRef": "missing-tpl", "defaultReplicas": 1, "deployTimeoutSeconds": 120},
 		},
 	}, map[string]string{})
-	badTplResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relBadTpl}, nil)
+	badTplResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relBadTpl}, nil)
 	_ = badTplResp.Body.Close()
 	if badTplResp.StatusCode == http.StatusCreated {
 		t.Fatal("expected missing template artifact to fail import")
@@ -326,7 +326,7 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 		markInterrupted(t, h.DB, dir, staleID)
 	}
 
-	pv, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel}, "initial-admin", "admin", "user")
+	pv, err := svc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: rel}, "initial-admin", "admin", "user")
 	if err != nil {
 		t.Fatalf("B16 audit: expected re-import after >1h stale importing row to succeed, got err=%v", err)
 	}
@@ -362,7 +362,7 @@ func TestB16AuditStaleImportingCleanupOnStartupAndReimportPostgres(t *testing.T)
 	if err := os.WriteFile(filepath.Join(storeRoot, "versions", ".locks", "b16-recover-prod@2.0.0"), []byte(importMarker(t, h.DB, freshID)), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if recovered, err := svc.ImportManifestV2(ctx, version.ImportRequest{ManifestRelPath: rel2}, "initial-admin", "admin", "user"); err != nil || recovered.ID == "" || recovered.ID == freshID || recovered.Notice != "上次引入未完成，已清理" {
+	if recovered, err := svc.ImportManifestV2(ctx, version.ImportRequest{SourcePath: rel2}, "initial-admin", "admin", "user"); err != nil || recovered.ID == "" || recovered.ID == freshID || recovered.Notice != "上次引入未完成，已清理" {
 		t.Fatalf("unlocked reservation should be retryable immediately: id=%s notice=%q err=%v", recovered.ID, recovered.Notice, err)
 	}
 
@@ -419,7 +419,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 			"scripts": []map[string]any{{"name": "install", "service": "api", "action": "install", "type": "shell", "path": "install.sh", "sha256": sampleproduct.Checksum(script)}},
 		}, map[string]string{"install.json": doc, "install.sh": script})
 		var raw json.RawMessage
-		h.API(http.MethodPost, n06System+"/import", version.ImportRequest{ManifestRelPath: path}, status, &raw)
+		h.API(http.MethodPost, n06System+"/import", version.ImportRequest{SourcePath: path}, status, &raw)
 		if status != http.StatusCreated {
 			return
 		}
@@ -517,7 +517,7 @@ func TestArtifactNamesDistinctPostgres(t *testing.T) {
 		"services": []map[string]any{{"name": "catalog", "deployMode": "none"}},
 	}, files)
 	var v version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", version.ImportRequest{ManifestRelPath: rel}, http.StatusCreated, &v)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", version.ImportRequest{SourcePath: rel}, http.StatusCreated, &v)
 	for _, c := range cases {
 		var loc string
 		if err := h.DB.QueryRowContext(t.Context(), `SELECT storage_location FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_id=$2`, v.ID, c.id).Scan(&loc); err != nil {
@@ -589,7 +589,7 @@ func TestInvalidContainerManifestBeforeImportPostgres(t *testing.T) {
 		"services": []map[string]any{{"name": "orders", "app": "early", "tier": "M3", "deployMode": "container", "containerManifest": "svc.yaml"}}}
 	for _, content := range []string{"", "kind: ConfigMap", "kind: Namespace\nmetadata: {name: cluster}", "kind: Secret\nstringData: {password: fixture-private}\n---\nmetadata: ["} {
 		rel := sampleproduct.WriteManifest(t, h.KitRoot, "early/1", body, map[string]string{"svc.yaml": content})
-		resp := h.DoRaw("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, nil)
+		resp := h.DoRaw("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, nil)
 		raw, err := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if err != nil || resp.StatusCode != 422 || !strings.Contains(string(raw), "orders") || !strings.Contains(string(raw), "svc.yaml") || strings.Contains(string(raw), "fixture-private") {
@@ -598,5 +598,8 @@ func TestInvalidContainerManifestBeforeImportPostgres(t *testing.T) {
 	}
 	const good = "apiVersion: v1\nkind: ConfigMap\nmetadata: {name: example}\ndata: {url: '${URL}'}\n---\nkind: Service\nmetadata: {name: orders}\n"
 	rel := sampleproduct.WriteManifest(t, h.KitRoot, "early/1", body, map[string]string{"svc.yaml": good})
-	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, 201, nil)
+	h.API("POST", n06System+"/import", version.ImportRequest{SourcePath: rel}, 422, nil)
+	body["parameters"] = []map[string]any{{"key": "URL", "scope": "environment", "type": "string"}}
+	rel = sampleproduct.WriteManifest(t, h.KitRoot, "early/1", body, map[string]string{"svc.yaml": good})
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, 201, nil)
 }

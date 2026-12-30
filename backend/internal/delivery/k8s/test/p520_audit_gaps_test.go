@@ -48,7 +48,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 			{"name": "svc-inline", "app": "p520-4a-inline", "tier": "M3", "deployMode": "container", "artifactRefs": []string{"img-1"}, "containerManifest": inlineYAML},
 		},
 	}, map[string]string{"svc.yaml": inlineYAML})
-	rBad, bBad := doJSON(t, h, http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relInline})
+	rBad, bBad := doJSON(t, h, http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relInline})
 	if rBad.StatusCode < 400 || rBad.StatusCode >= 500 || !strings.Contains(string(bBad), "相对文件路径") {
 		t.Fatalf("P5-20 #4a: expected 4xx rejecting inline YAML containerManifest, got %d: %s", rBad.StatusCode, bBad)
 	}
@@ -76,7 +76,7 @@ func TestP520Item4aInlineContainerManifestRejectedAndProposalScopedPostgres(t *t
 			},
 		}, map[string]string{"web.yaml": body})
 		var pv version.ProductVersion
-		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+		h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 		return pv
 	}
 
@@ -289,7 +289,7 @@ spec:
 	}, map[string]string{"all12.yaml": all12Manifest})
 
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &pv)
 
 	// Reject 5 distinct cluster-scoped kinds at save time (422).
 	for _, tc := range []struct{ apiVer, kind string }{

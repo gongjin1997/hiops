@@ -47,7 +47,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 	}, map[string]string{"svc.conf": artContent})
 
 	badResp := h.DoRaw(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relBad,
+		"sourcePath": relBad,
 	}, nil)
 	_ = badResp.Body.Close()
 	if badResp.StatusCode == http.StatusCreated {
@@ -74,7 +74,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 
 	var noneVer version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relNone,
+		"sourcePath": relNone,
 	}, http.StatusCreated, &noneVer)
 
 	var proj workflow.Project
@@ -137,7 +137,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 
 	var legVer version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relValid,
+		"sourcePath": relValid,
 	}, http.StatusCreated, &legVer)
 
 	// Simulate an existing DB version lacking script for tpl-only-svc.
@@ -247,7 +247,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 
 	var ver version.ProductVersion
 	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{
-		"manifestRelPath": relPath,
+		"sourcePath": relPath,
 	}, http.StatusCreated, &ver)
 
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{

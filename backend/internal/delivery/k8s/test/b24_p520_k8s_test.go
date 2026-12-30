@@ -144,7 +144,7 @@ spec:
 	}, map[string]string{"web-a.yaml": manifestA1, "web-b.yaml": manifestB1})
 
 	var v100 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
 
 	// Configure site plan + parameters -> auto-seeds pending proposals for web-a and web-b.
 	h.API(http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{

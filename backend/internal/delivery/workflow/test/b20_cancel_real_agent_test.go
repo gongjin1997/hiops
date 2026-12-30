@@ -111,7 +111,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 		},
 	}, map[string]string{"app.conf": art, "sleep.sh": sleepScript})
 	var v1 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel1}, http.StatusCreated, &v1)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel1}, http.StatusCreated, &v1)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-sleep",
 		"versionId": v1.ID,
@@ -195,7 +195,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 		},
 	}, map[string]string{"app.conf": art, "race.sh": raceScript})
 	var v2 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel2}, http.StatusCreated, &v2)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel2}, http.StatusCreated, &v2)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-race",
 		"versionId": v2.ID,
@@ -284,7 +284,7 @@ func TestB20CancelRealAgentStopRaceAndOfflinePostgres(t *testing.T) {
 		},
 	}, map[string]string{"app.conf": art, "off.sh": offlineScript})
 	var v3 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel3}, http.StatusCreated, &v3)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel3}, http.StatusCreated, &v3)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-offline",
 		"versionId": v3.ID,
@@ -582,7 +582,7 @@ func TestB22RealAgentNetworkDisconnectReconcileAndSameRunRecoverPostgres(t *test
 	}, map[string]string{"a.conf": art, "b.conf": art, "a.sh": scriptA, "b.sh": scriptB})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b22-net",
 		"versionId": ver.ID,
@@ -858,7 +858,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 		},
 	}, map[string]string{"app.conf": art, "sleep.sh": sleepOrOkScript})
 	var vA version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relA}, http.StatusCreated, &vA)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relA}, http.StatusCreated, &vA)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-mid-sleep",
 		"versionId": vA.ID,
@@ -1018,7 +1018,7 @@ func TestB20CancelDuringDispatchRealDeliveryAgentPostgres(t *testing.T) {
 		},
 	}, map[string]string{"app.conf": art, "done.sh": fastScript})
 	var vB version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": relB}, http.StatusCreated, &vB)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": relB}, http.StatusCreated, &vB)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-mid-done",
 		"versionId": vB.ID,
@@ -1148,7 +1148,7 @@ func TestB20SyncSQLToolCommittedOnMidDispatchStopPostgres(t *testing.T) {
 	}, map[string]string{"init.sql": sqlScript})
 
 	var ver version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel}, http.StatusCreated, &ver)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel}, http.StatusCreated, &ver)
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
 		"product":   "b20-sql-sync",
 		"versionId": ver.ID,

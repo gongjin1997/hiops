@@ -77,8 +77,8 @@ func TestB16DeleteKitRootAfterImportDeployAndRollbackPostgres(t *testing.T) {
 	}, map[string]string{"app.conf": art110, "upg.sql": sql110, "rb.sql": sql110RB, "run.sh": sc})
 
 	var v100, v110 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel100}, http.StatusCreated, &v100)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": rel110}, http.StatusCreated, &v110)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel100}, http.StatusCreated, &v100)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": rel110}, http.StatusCreated, &v110)
 
 	// Delete the entire kit source directory AFTER import!
 	if err := os.RemoveAll(h.KitRoot); err != nil {
@@ -221,10 +221,10 @@ spec:
 
 	// Register the older script rules before importing the two newer versions.
 	var source version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("0.9.9", sqlV1, k8sV1, "CI_FLAG")}, http.StatusCreated, &source)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkVer("0.9.9", sqlV1, k8sV1, "CI_FLAG")}, http.StatusCreated, &source)
 	var v1, v2 version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("1.0.0", sqlV1, k8sV1)}, http.StatusCreated, &v1)
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": mkVer("1.0.1", sqlV2, k8sV2)}, http.StatusCreated, &v2)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkVer("1.0.0", sqlV1, k8sV1)}, http.StatusCreated, &v1)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", map[string]any{"sourcePath": mkVer("1.0.1", sqlV2, k8sV2)}, http.StatusCreated, &v2)
 
 	// 1. Verify DiffVersions detects SQL content & container manifest changes with exact old/new digests.
 	var diff version.VersionDiff
@@ -450,7 +450,7 @@ spec:
 		"services": services, "artifactory": artifacts, "scripts": scripts,
 	}, files)
 	var pv version.ProductVersion
-	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"manifestRelPath": path}, 201, &pv)
+	h.API("POST", "/api/v1/system/product-versions/import", map[string]any{"sourcePath": path}, 201, &pv)
 	return pv
 }
 

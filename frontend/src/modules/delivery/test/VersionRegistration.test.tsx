@@ -127,7 +127,9 @@ function mount(
 const click = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
 const open = () => {
   click('引入版本')
-  fireEvent.change(screen.getByLabelText('清单路径'), { target: { value: ' demo/manifest.json ' } })
+  fireEvent.change(screen.getByLabelText('交付目录或清单'), {
+    target: { value: ' demo/manifest.json ' },
+  })
 }
 const register = async () => fireEvent.click(await screen.findByText('一键登记全部脚本'))
 const specify = () => fireEvent.click(screen.getByText(R.choose))
@@ -230,7 +232,7 @@ it('引入只保存版本并保留验签，不选择执行环境和账号', asyn
       {
         path: imp,
         body: {
-          manifestRelPath: 'demo/manifest.json',
+          sourcePath: 'demo/manifest.json',
           requireSignature: true,
           publicKeyBase64: 'abc',
         },
@@ -350,8 +352,8 @@ it.each([['system.integration:write'], ['system.integration:write', 'ops.record:
   },
 )
 
-it('服务端引入字段错误位于清单路径下，保留表单', async () => {
-  mount({ write: () => fail(422, '请核对清单', 'manifestRelPath') })
+it('服务端引入字段错误位于交付目录或清单下，保留表单', async () => {
+  mount({ write: () => fail(422, '请核对清单', 'sourcePath') })
   open()
   click('开始引入')
   await waitFor(() =>
@@ -486,7 +488,7 @@ it('关闭再打开引入表单不复用签名', async () => {
   open()
   click('开始引入')
   await waitFor(() => expect(posts).toHaveLength(1))
-  expect(posts[0].body).toEqual({ manifestRelPath: 'demo/manifest.json', requireSignature: false })
+  expect(posts[0].body).toEqual({ sourcePath: 'demo/manifest.json', requireSignature: false })
 })
 
 it.each([

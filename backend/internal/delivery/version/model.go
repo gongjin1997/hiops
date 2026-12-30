@@ -218,10 +218,10 @@ type ProductVersion struct {
 	Notice      string                     `json:"notice,omitempty"`
 }
 
-// ImportRequest submits a Manifest v2 directory (relative to KitRoot) or explicit manifest path for import.
+// ImportRequest 引入清单文件或按服务组织的产品版本目录。
 type ImportRequest struct {
-	ManifestRelPath  string `json:"manifestRelPath,omitempty" label:"清单相对路径" required:"true" maxLength:"512"` // Relative to KitRoot, e.g. "1.0.0/sample-erp/manifest-v2.json"
-	PublicKeyBase64  string `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"`                   // Optional Ed25519 public key (Decision D3)
+	SourcePath       string `json:"sourcePath" label:"交付目录或清单" desc:"相对于交付源目录，例如 orders/1.0.0 或 orders/1.0.0/manifest-v2.json" required:"true" maxLength:"512"`
+	PublicKeyBase64  string `json:"publicKeyBase64,omitempty" label:"签名公钥" maxLength:"256"` // Optional Ed25519 public key (Decision D3)
 	RequireSignature bool   `json:"requireSignature,omitempty" label:"强制校验签名"`
 }
 

@@ -130,7 +130,7 @@ func TestVersionReadersPostgres(t *testing.T) {
 		t.Fatal("build local manifest")
 	}
 	var pv version.ProductVersion
-	h.API("POST", n06System+"/import", map[string]string{"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+	h.API("POST", n06System+"/import", map[string]string{"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
 	reader, _ := n06Account(t, h, "n06-viewer", a, "read")
 	outsider, _ := n06Account(t, h, "n06-unbound", "", "")
 	guest := *h

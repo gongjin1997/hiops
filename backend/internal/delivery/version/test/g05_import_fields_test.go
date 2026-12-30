@@ -114,7 +114,7 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 		return n
 	}
 
-	// 1. Platform import: empty & invalid manifestRelPath -> 422 details.fields[manifestRelPath].
+	// 1. Platform import: empty & invalid sourcePath -> 422 details.fields[sourcePath].
 	for _, tc := range []struct {
 		name string
 		path string
@@ -133,8 +133,8 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 		{"nul-byte", "1.0.0/a\x00b/manifest-v2.json"},
 	} {
 		assert422Fields(t, "platform-path-"+tc.name, platformImportPath, map[string]any{
-			"manifestRelPath": tc.path,
-		}, "manifestRelPath")
+			"sourcePath": tc.path,
+		}, "sourcePath")
 	}
 
 	// 2. Platform import: invalid publicKeyBase64 (non-base64 & wrong key length) -> 422 details.fields[publicKeyBase64].
@@ -147,20 +147,20 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 		{"too-long", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("a"), 33))},
 	} {
 		assert422Fields(t, "platform-key-"+tc.name, platformImportPath, map[string]any{
-			"manifestRelPath": validV2Path,
+			"sourcePath":      validV2Path,
 			"publicKeyBase64": tc.key,
 		}, "publicKeyBase64")
 	}
 
-	// 3. Platform import: invalid manifestRelPath + invalid publicKeyBase64 together -> parallel details.fields.
+	// 3. Platform import: invalid sourcePath + invalid publicKeyBase64 together -> parallel details.fields.
 	assert422Fields(t, "platform-both-invalid", platformImportPath, map[string]any{
-		"manifestRelPath": "../escape/manifest-v2.json",
+		"sourcePath":      "../escape/manifest-v2.json",
 		"publicKeyBase64": base64.StdEncoding.EncodeToString([]byte("short")),
-	}, "manifestRelPath", "publicKeyBase64")
+	}, "sourcePath", "publicKeyBase64")
 
 	// 4. Platform import: signature verification failure with valid 32-byte wrong key remains non-field 422 gate.
 	wrongKeyResp := h.DoRaw(http.MethodPost, platformImportPath, map[string]any{
-		"manifestRelPath":  validV2Path,
+		"sourcePath":       validV2Path,
 		"publicKeyBase64":  otherPubB64,
 		"requireSignature": true,
 	}, nil)
@@ -186,18 +186,18 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 	}
 
 	// 5. Platform import: malformed JSON / unknown field -> 400; unauthenticated -> 401; non-admin -> 403 even on bad fields.
-	if got := sendRawWithAuth(t, platformImportPath, `{"manifestRelPath":`, true); got != http.StatusBadRequest {
+	if got := sendRawWithAuth(t, platformImportPath, `{"sourcePath":`, true); got != http.StatusBadRequest {
 		t.Fatalf("platform malformed JSON status=%d want 400", got)
 	}
-	if got := sendRawWithAuth(t, platformImportPath, `{"manifestRelPath":"`+validV2Path+`","extraField":1}`, true); got != http.StatusBadRequest {
+	if got := sendRawWithAuth(t, platformImportPath, `{"sourcePath":"`+validV2Path+`","extraField":1}`, true); got != http.StatusBadRequest {
 		t.Fatalf("platform unknown field status=%d want 400", got)
 	}
-	if got := sendRawWithAuth(t, platformImportPath, `{"manifestRelPath":"`+validV2Path+`"}`, false); got != http.StatusUnauthorized {
+	if got := sendRawWithAuth(t, platformImportPath, `{"sourcePath":"`+validV2Path+`"}`, false); got != http.StatusUnauthorized {
 		t.Fatalf("platform unauthenticated status=%d want 401", got)
 	}
 	viewer, _ := n06Account(t, h, "g05-import-viewer", h.EnvID, "read")
 	if resp := viewer.h.DoRaw(http.MethodPost, platformImportPath, map[string]any{
-		"manifestRelPath": "../escape/manifest-v2.json",
+		"sourcePath":      "../escape/manifest-v2.json",
 		"publicKeyBase64": "not-base64!!!",
 	}, nil); resp.StatusCode != http.StatusForbidden {
 		_ = resp.Body.Close()
@@ -209,7 +209,7 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 	// 6. Direct Go service calls also return typed httpx.FieldErrors (no string matching).
 	svc := h.Server.Versions
 	_, directV2Err := svc.ImportManifestV2(ctx, version.ImportRequest{
-		ManifestRelPath: "../bad/manifest-v2.json",
+		SourcePath:      "../bad/manifest-v2.json",
 		PublicKeyBase64: "not-base64!!!",
 	}, "u1", "admin", "user")
 	v2FE, ok := httpx.AsFieldErrors(directV2Err)
@@ -222,10 +222,10 @@ func TestVersionImportG05FieldErrorsZeroWriteAndNormalImportPostgres(t *testing.
 		t.Fatalf("expected 0 delivery_product_versions rows after rejected imports, got %d", n)
 	}
 
-	// 8. Normal platform import with valid manifestRelPath + valid Ed25519 publicKeyBase64 -> 201 Created.
+	// 8. Normal platform import with valid sourcePath + valid Ed25519 publicKeyBase64 -> 201 Created.
 	var importedV2 version.ProductVersion
 	h.API(http.MethodPost, platformImportPath, map[string]any{
-		"manifestRelPath":  validV2Path,
+		"sourcePath":       validV2Path,
 		"publicKeyBase64":  pubB64,
 		"requireSignature": true,
 	}, http.StatusCreated, &importedV2)

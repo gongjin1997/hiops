@@ -122,7 +122,7 @@ func TestProductStepsBelongToProjectPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	var pv version.ProductVersion
-	h.API(http.MethodPost, "/api/v1/system/product-versions/import", stepMap{"manifestRelPath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, http.StatusCreated, &pv)
+	h.API(http.MethodPost, "/api/v1/system/product-versions/import", stepMap{"sourcePath": "1.0.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, http.StatusCreated, &pv)
 	if len(pv.Templates) < 2 || len(pv.Templates["db-init"].Steps) == 0 {
 		t.Fatalf("missing product steps: %+v", pv.Templates)
 	}
