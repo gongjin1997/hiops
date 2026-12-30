@@ -13,69 +13,17 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode"
 
 	"hiops/internal/app"
 	"hiops/internal/environment"
 	"hiops/internal/httpx"
 	"hiops/internal/iam"
-	"hiops/internal/openapi"
+	"hiops/internal/testkit/contracttest"
 )
 
-func envHasHan(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) })
-}
-
-func assertEnvSchemaFields(t *testing.T, doc openapi.Document, ref any, wantSchema string, wantRequired []string, wantProps []string, wantWriteOnly []string) map[string]any {
-	t.Helper()
-	refStr, _ := ref.(string)
-	if refStr != "#/components/schemas/"+wantSchema {
-		t.Fatalf("schema ref = %q, want %q", refStr, "#/components/schemas/"+wantSchema)
-	}
-	schema, ok := doc.Components.Schemas[wantSchema].(map[string]any)
-	if !ok {
-		t.Fatalf("missing component schema %q", wantSchema)
-	}
-	var gotReq []string
-	if rawReq, ok := schema["required"].([]string); ok {
-		gotReq = rawReq
-	}
-	if !slices.Equal(gotReq, wantRequired) {
-		t.Fatalf("%s required = %v, want %v", wantSchema, gotReq, wantRequired)
-	}
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("%s missing properties", wantSchema)
-	}
-	for _, key := range wantProps {
-		raw, exists := props[key]
-		if !exists {
-			t.Fatalf("%s missing property %q", wantSchema, key)
-		}
-		pm := raw.(map[string]any)
-		title, _ := pm["title"].(string)
-		if !envHasHan(title) {
-			t.Fatalf("%s.%s must have Chinese title, got %q", wantSchema, key, title)
-		}
-	}
-	for _, key := range wantWriteOnly {
-		pm, ok := props[key].(map[string]any)
-		if !ok {
-			t.Fatalf("%s missing writeOnly property %q", wantSchema, key)
-		}
-		if pm["writeOnly"] != true {
-			t.Fatalf("%s.%s must set writeOnly=true, got %#v", wantSchema, key, pm["writeOnly"])
-		}
-	}
-	return props
-}
-
 func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
-	doc, specs := app.CollectOpenAPIWithSpecs()
-
-	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
-		t.Fatalf("CheckISS24Typos found unexpected hits: %v", typos)
-	}
+	raw, specs := app.CollectOpenAPIWithSpecs()
+	doc := contracttest.New(t, raw, specs)
 
 	jsonWriteRoutes := map[string]string{
 		"PUT /environments/{environment}/applications/{slug}":   "ApplicationSaveRequest",
@@ -91,10 +39,10 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"PUT /system/settings/retention":                        "EnvRetentionSettingsInput",
 		"PUT /system/settings/site":                             "SiteSettingsInput",
 	}
-	nonJSONOrBodylessWriteRoutes := map[string]bool{
-		"POST /system/integrations/{kind}/test":                         true,
-		"POST /environments/{environment}/integrations/{kind}/test":     true,
-		"PUT /system/environments/{environment}/delivery-files/content": true,
+	other := map[string]string{
+		"POST /system/integrations/{kind}/test":                         "",
+		"POST /environments/{environment}/integrations/{kind}/test":     "",
+		"PUT /system/environments/{environment}/delivery-files/content": "application/octet-stream",
 	}
 	allTitledRoutes := []string{
 		"GET /environments",
@@ -123,157 +71,81 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"GET /system/settings/site",
 	}
 
-	// 1. All 12 JSON body-bearing environment write routes pass ValidateDomainWriteContracts with 0 problems.
-	matchJSONWrites := func(s httpx.RouteSpec) bool {
-		return jsonWriteRoutes[s.Method+" "+s.Pattern] != ""
-	}
-	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchJSONWrites); len(problems) > 0 {
-		t.Fatalf("environment write contract problems:\n%s", strings.Join(problems, "\n"))
-	}
-
-	// 2. Assert exact component schema references, required fields, Chinese labels, nested structs, and writeOnly markers.
-	seenWrites := map[string]bool{}
-	seenNonJSON := map[string]bool{}
-	for _, s := range specs {
-		key := s.Method + " " + s.Pattern
-		if wantSchema, ok := jsonWriteRoutes[key]; ok {
-			seenWrites[key] = true
-			op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(map[string]any)
-			summary, _ := op["summary"].(string)
-			if !envHasHan(summary) || summary == key {
-				t.Fatalf("%s missing Chinese summary, got %q", key, summary)
-			}
-			body := op["requestBody"].(map[string]any)
-			if body["required"] != true {
-				t.Fatalf("%s requestBody.required = %v, want true", key, body["required"])
-			}
-			ref := body["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]
-			switch key {
-			case "PUT /environments/{environment}/applications/{slug}":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					[]string{"name"},
-					[]string{"name", "description", "revision", "archived"},
-					nil)
-			case "POST /session/environment":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					[]string{"environmentId"},
-					[]string{"environmentId"},
-					nil)
-			case "POST /system/environments":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					[]string{"name"},
-					[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
-					nil)
-			case "PATCH /system/environments/{environment}":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
-					nil)
-			case "PUT /system/environments/{environment}/members/{user}":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					[]string{"level"},
-					[]string{"level"},
-					nil)
-			case "PUT /system/environments/{environment}/registry":
-				props := assertEnvSchemaFields(t, doc, ref, wantSchema,
-					[]string{"url", "namespace", "mode", "revision"},
-					[]string{"url", "namespace", "mode", "tokenRealm", "allowInsecureHttp", "caCertPem", "revision", "credentials"},
-					[]string{"credentials"})
-				credRef := props["credentials"].(map[string]any)["$ref"]
-				assertEnvSchemaFields(t, doc, credRef, "EnvRegistryCredentialsInput",
-					nil,
-					[]string{"username", "password", "token", "regionalProject", "accessKey", "secretKey"},
-					[]string{"password", "token", "accessKey", "secretKey"})
-			case "PUT /system/integrations/{kind}", "PUT /environments/{environment}/integrations/{kind}":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"enabled", "config", "credentials"},
-					[]string{"credentials"})
-			case "PUT /system/settings/security":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"outboundStrict", "outboundAllowlist", "allowlistText", "sensitiveWords", "sensitiveWordsText", "auditRetentionDays"},
-					nil)
-			case "PUT /system/settings/runtime":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"externalUrl"},
-					nil)
-			case "PUT /system/settings/retention":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays"},
-					nil)
-			case "PUT /system/settings/site":
-				assertEnvSchemaFields(t, doc, ref, wantSchema,
-					[]string{"name", "timezone"},
-					[]string{"name", "timezone"},
-					nil)
-			}
-		}
-		if nonJSONOrBodylessWriteRoutes[key] {
-			seenNonJSON[key] = true
-			if s.Request != nil && s.RequestMediaType != "application/octet-stream" {
-				t.Fatalf("non-JSON/bodyless route %s must not fabricate RouteSpec.Request, got %T", key, s.Request)
-			}
-			op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(map[string]any)
-			summary, _ := op["summary"].(string)
-			if !envHasHan(summary) || summary == key {
-				t.Fatalf("route %s missing Chinese summary, got %q", key, summary)
-			}
-		}
-	}
-	if len(seenWrites) != len(jsonWriteRoutes) {
-		t.Fatalf("matched %d environment write routes, want %d", len(seenWrites), len(jsonWriteRoutes))
-	}
-	if len(seenNonJSON) != len(nonJSONOrBodylessWriteRoutes) {
-		t.Fatalf("matched %d non-JSON/bodyless routes, want %d", len(seenNonJSON), len(nonJSONOrBodylessWriteRoutes))
-	}
-
-	// 3. All GET/DELETE environment routes must have non-empty Chinese summaries.
-	for _, route := range allTitledRoutes {
-		method, pattern, _ := strings.Cut(route, " ")
-		pathItem, ok := doc.Paths[pattern]
-		if !ok {
-			t.Fatalf("route %s missing from OpenAPI paths", route)
-		}
-		op, ok := pathItem[strings.ToLower(method)].(map[string]any)
-		if !ok {
-			t.Fatalf("operation %s missing from OpenAPI path %s", method, pattern)
-		}
-		summary, _ := op["summary"].(string)
-		if !envHasHan(summary) || summary == route {
-			t.Fatalf("route %s missing Chinese summary, got %q", route, summary)
+	for key, wantSchema := range jsonWriteRoutes {
+		ref := doc.JSON(key)
+		switch key {
+		case "PUT /environments/{environment}/applications/{slug}":
+			doc.Schema(ref, wantSchema,
+				[]string{"name"},
+				[]string{"name", "description", "revision", "archived"},
+				nil)
+		case "POST /session/environment":
+			doc.Schema(ref, wantSchema,
+				[]string{"environmentId"},
+				[]string{"environmentId"},
+				nil)
+		case "POST /system/environments":
+			doc.Schema(ref, wantSchema,
+				[]string{"name"},
+				[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
+				nil)
+		case "PATCH /system/environments/{environment}":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
+				nil)
+		case "PUT /system/environments/{environment}/members/{user}":
+			doc.Schema(ref, wantSchema,
+				[]string{"level"},
+				[]string{"level"},
+				nil)
+		case "PUT /system/environments/{environment}/registry":
+			props := doc.Schema(ref, wantSchema,
+				[]string{"url", "namespace", "mode", "revision"},
+				[]string{"url", "namespace", "mode", "tokenRealm", "allowInsecureHttp", "caCertPem", "revision", "credentials"},
+				[]string{"credentials"})
+			credRef := props["credentials"].(map[string]any)["$ref"]
+			doc.Schema(credRef, "EnvRegistryCredentialsInput",
+				nil,
+				[]string{"username", "password", "token", "regionalProject", "accessKey", "secretKey"},
+				[]string{"password", "token", "accessKey", "secretKey"})
+		case "PUT /system/integrations/{kind}", "PUT /environments/{environment}/integrations/{kind}":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"enabled", "config", "credentials"},
+				[]string{"credentials"})
+		case "PUT /system/settings/security":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"outboundStrict", "outboundAllowlist", "allowlistText", "sensitiveWords", "sensitiveWordsText", "auditRetentionDays"},
+				nil)
+		case "PUT /system/settings/runtime":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"externalUrl"},
+				nil)
+		case "PUT /system/settings/retention":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays"},
+				nil)
+		case "PUT /system/settings/site":
+			doc.Schema(ref, wantSchema,
+				[]string{"name", "timezone"},
+				[]string{"name", "timezone"},
+				nil)
+		default:
+			t.Fatalf("no field checks for %s", key)
 		}
 	}
 
-	// 4. Exhaustively verify EVERY route registered by environment.Service (including dbconn & filestore)
-	// has a Chinese summary and every write route passes ValidateDomainWriteContracts unless explicitly non-JSON/bodyless.
 	localRoutes := httpx.NewRouteRegistry(nil)
 	localEnv := &environment.Service{Routes: localRoutes}
 	localMux := http.NewServeMux()
 	localEnv.RegisterEnvironment(localMux)
 	localEnv.RegisterSystemEnvironments(localMux)
-	localKeys := map[string]bool{}
-	for _, ls := range localRoutes.Specs() {
-		key := ls.Method + " " + ls.Pattern
-		localKeys[key] = true
-		op, ok := doc.Paths[ls.Pattern][strings.ToLower(ls.Method)].(map[string]any)
-		if !ok {
-			t.Fatalf("environment route %s missing from OpenAPI doc", key)
-		}
-		summary, _ := op["summary"].(string)
-		if !envHasHan(summary) || summary == key {
-			t.Fatalf("environment route %s missing Chinese summary, got %q", key, summary)
-		}
-	}
-	matchAllLocalJSON := func(s httpx.RouteSpec) bool {
-		key := s.Method + " " + s.Pattern
-		return localKeys[key] && !nonJSONOrBodylessWriteRoutes[key]
-	}
-	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchAllLocalJSON); len(problems) > 0 {
-		t.Fatalf("exhaustive environment write contract problems:\n%s", strings.Join(problems, "\n"))
-	}
+	doc.CheckRoutes(localRoutes.Specs(), other, allTitledRoutes)
+
 }
 
 // syntheticEnvDriver provides an isolated in-memory sql.Driver for pre-DB handler validation tests.
@@ -348,7 +220,7 @@ func assertEnvFieldErrors(t *testing.T, rec *httptest.ResponseRecorder, wantFiel
 	}
 	gotFields := make([]string, 0, len(env.Error.Details.Fields))
 	for _, f := range env.Error.Details.Fields {
-		if !envHasHan(f.Message) {
+		if !contracttest.HasHan(f.Message) {
 			t.Fatalf("field %q message must be Chinese, got %q", f.Field, f.Message)
 		}
 		gotFields = append(gotFields, f.Field)

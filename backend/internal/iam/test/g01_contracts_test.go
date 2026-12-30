@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode"
 
 	"hiops/internal/app"
 	"hiops/internal/httpx"
@@ -21,69 +20,18 @@ import (
 	"hiops/internal/iam/menu"
 	"hiops/internal/iam/sso"
 	"hiops/internal/iam/token"
-	"hiops/internal/openapi"
+	"hiops/internal/testkit/contracttest"
 )
 
-func hasHan(s string) bool {
-	return strings.ContainsFunc(s, func(r rune) bool { return unicode.Is(unicode.Han, r) })
-}
-
-func assertSchemaFields(t *testing.T, doc openapi.Document, ref any, wantSchema string, wantRequired []string, wantProps []string, wantWriteOnly []string) map[string]any {
-	t.Helper()
-	refStr, _ := ref.(string)
-	if refStr != "#/components/schemas/"+wantSchema {
-		t.Fatalf("schema ref = %q, want %q", refStr, "#/components/schemas/"+wantSchema)
-	}
-	schema, ok := doc.Components.Schemas[wantSchema].(map[string]any)
-	if !ok {
-		t.Fatalf("missing component schema %q", wantSchema)
-	}
-	var gotReq []string
-	if rawReq, ok := schema["required"].([]string); ok {
-		gotReq = rawReq
-	}
-	if !slices.Equal(gotReq, wantRequired) {
-		t.Fatalf("%s required = %v, want %v", wantSchema, gotReq, wantRequired)
-	}
-	props, ok := schema["properties"].(map[string]any)
-	if !ok {
-		t.Fatalf("%s missing properties", wantSchema)
-	}
-	for _, key := range wantProps {
-		raw, exists := props[key]
-		if !exists {
-			t.Fatalf("%s missing property %q", wantSchema, key)
-		}
-		pm := raw.(map[string]any)
-		title, _ := pm["title"].(string)
-		if !hasHan(title) {
-			t.Fatalf("%s.%s must have Chinese title, got %q", wantSchema, key, title)
-		}
-	}
-	for _, key := range wantWriteOnly {
-		pm, ok := props[key].(map[string]any)
-		if !ok {
-			t.Fatalf("%s missing writeOnly property %q", wantSchema, key)
-		}
-		if pm["writeOnly"] != true {
-			t.Fatalf("%s.%s must set writeOnly=true, got %#v", wantSchema, key, pm["writeOnly"])
-		}
-	}
-	return props
-}
-
 func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
-	doc, specs := app.CollectOpenAPIWithSpecs()
+	raw, specs := app.CollectOpenAPIWithSpecs()
+	doc := contracttest.New(t, raw, specs)
 	login := doc.Paths["/login"]["post"].(map[string]any)
 	unauthorized := login["responses"].(map[string]any)["401"].(map[string]any)
 	content := unauthorized["content"].(map[string]any)["application/json"].(map[string]any)
 	schema := content["schema"].(map[string]any)
 	if len(schema) != 1 || schema["$ref"] != "#/components/schemas/ErrorEnvelope" || !strings.Contains(unauthorized["description"].(string), "MFA_REQUIRED") {
 		t.Fatal("登录 401 应只返回 ErrorEnvelope，并标明双因素验证错误码")
-	}
-
-	if typos := openapi.CheckISS24Typos(doc); len(typos) > 0 {
-		t.Fatalf("CheckISS24Typos found unexpected hits: %v", typos)
 	}
 
 	jsonWriteRoutes := map[string]string{
@@ -99,12 +47,12 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"PUT /system/sso/{kind}":    "IAMSSOProviderUpsertRequest",
 		"POST /sso/ldap/login":      "IAMLDAPLoginRequest",
 	}
-	bodylessPostRoutes := map[string]bool{
-		"POST /logout":                        true,
-		"POST /accounts/{account}/credential": true,
-		"POST /me/mfa/setup":                  true,
-		"POST /accounts/{account}/unlock":     true,
-		"POST /accounts/{account}/mfa/reset":  true,
+	other := map[string]string{
+		"POST /logout":                        "",
+		"POST /accounts/{account}/credential": "",
+		"POST /me/mfa/setup":                  "",
+		"POST /accounts/{account}/unlock":     "",
+		"POST /accounts/{account}/mfa/reset":  "",
 	}
 	allTitledRoutes := []string{
 		"GET /bootstrap",
@@ -133,137 +81,79 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"GET /environments",
 	}
 
-	// 1. All JSON body-bearing IAM write routes must pass ValidateDomainWriteContracts cleanly.
-	matchJSONWrites := func(s httpx.RouteSpec) bool {
-		return jsonWriteRoutes[s.Method+" "+s.Pattern] != ""
-	}
-	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchJSONWrites); len(problems) > 0 {
-		t.Fatalf("IAM write contract problems:\n%s", strings.Join(problems, "\n"))
-	}
-
-	// 2. Verify every declared write schema ref, required fields, Chinese titles, and writeOnly markers.
-	seenWrites := map[string]bool{}
-	seenBodyless := map[string]bool{}
-	for _, s := range specs {
-		key := s.Method + " " + s.Pattern
-		if wantSchema, ok := jsonWriteRoutes[key]; ok {
-			seenWrites[key] = true
-			op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(map[string]any)
-			summary, _ := op["summary"].(string)
-			if !hasHan(summary) || summary == key {
-				t.Fatalf("%s missing Chinese summary, got %q", key, summary)
-			}
-			body := op["requestBody"].(map[string]any)
-			if body["required"] != true {
-				t.Fatalf("%s requestBody.required = %v, want true", key, body["required"])
-			}
-			ref := body["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]
-			switch key {
-			case "POST /login":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					[]string{"username", "password"},
-					[]string{"username", "password", "totpCode", "recoveryCode"},
-					[]string{"password", "recoveryCode"})
-			case "POST /me/password":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					[]string{"current", "new"},
-					[]string{"current", "new"},
-					[]string{"current", "new"})
-			case "POST /accounts":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					[]string{"username", "name"},
-					[]string{"username", "name", "email", "isAdmin"},
-					nil)
-			case "PATCH /accounts/{account}":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"name", "enabled", "isAdmin"},
-					nil)
-			case "PUT /system/menus":
-				props := assertSchemaFields(t, doc, ref, wantSchema,
-					[]string{"items"},
-					[]string{"items"},
-					nil)
-				itemRef := props["items"].(map[string]any)["items"].(map[string]any)["$ref"]
-				assertSchemaFields(t, doc, itemRef, "IAMMenuSettingItemInput",
-					[]string{"key"},
-					[]string{"key", "showOrder", "enabled", "displayName"},
-					nil)
-			case "POST /me/mfa/enable":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					[]string{"code"},
-					[]string{"code"},
-					nil)
-			case "POST /me/mfa/disable":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"password", "code", "recoveryCode"},
-					[]string{"password", "recoveryCode"})
-			case "PUT /system/auth/settings":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"enforceAdminMfa", "passwordExpiryDays", "passwordNoticeDays", "maxConcurrentSessions", "idleTimeoutMinutes", "absoluteTimeoutHours"},
-					nil)
-			case "POST /me/tokens":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					[]string{"name"},
-					[]string{"name", "expiresInDays", "expiresAt", "scopeEnvs", "scopePermissions"},
-					nil)
-			case "PUT /system/sso/{kind}":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					nil,
-					[]string{"name", "enabled", "autoProvision", "config", "secret"},
-					[]string{"secret"})
-			case "POST /sso/ldap/login":
-				assertSchemaFields(t, doc, ref, wantSchema,
-					[]string{"username", "password"},
-					[]string{"username", "password"},
-					[]string{"password"})
-			}
-		}
-		if bodylessPostRoutes[key] {
-			seenBodyless[key] = true
-			if s.Request != nil {
-				t.Fatalf("bodyless route %s must not fabricate RouteSpec.Request, got %T", key, s.Request)
-			}
-			op := doc.Paths[s.Pattern][strings.ToLower(s.Method)].(map[string]any)
-			summary, _ := op["summary"].(string)
-			if !hasHan(summary) || summary == key {
-				t.Fatalf("bodyless route %s missing Chinese summary, got %q", key, summary)
-			}
+	for key, wantSchema := range jsonWriteRoutes {
+		ref := doc.JSON(key)
+		switch key {
+		case "POST /login":
+			doc.Schema(ref, wantSchema,
+				[]string{"username", "password"},
+				[]string{"username", "password", "totpCode", "recoveryCode"},
+				[]string{"password", "recoveryCode"})
+		case "POST /me/password":
+			doc.Schema(ref, wantSchema,
+				[]string{"current", "new"},
+				[]string{"current", "new"},
+				[]string{"current", "new"})
+		case "POST /accounts":
+			doc.Schema(ref, wantSchema,
+				[]string{"username", "name"},
+				[]string{"username", "name", "email", "isAdmin"},
+				nil)
+		case "PATCH /accounts/{account}":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"name", "enabled", "isAdmin"},
+				nil)
+		case "PUT /system/menus":
+			props := doc.Schema(ref, wantSchema,
+				[]string{"items"},
+				[]string{"items"},
+				nil)
+			itemRef := props["items"].(map[string]any)["items"].(map[string]any)["$ref"]
+			doc.Schema(itemRef, "IAMMenuSettingItemInput",
+				[]string{"key"},
+				[]string{"key", "showOrder", "enabled", "displayName"},
+				nil)
+		case "POST /me/mfa/enable":
+			doc.Schema(ref, wantSchema,
+				[]string{"code"},
+				[]string{"code"},
+				nil)
+		case "POST /me/mfa/disable":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"password", "code", "recoveryCode"},
+				[]string{"password", "recoveryCode"})
+		case "PUT /system/auth/settings":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"enforceAdminMfa", "passwordExpiryDays", "passwordNoticeDays", "maxConcurrentSessions", "idleTimeoutMinutes", "absoluteTimeoutHours"},
+				nil)
+		case "POST /me/tokens":
+			doc.Schema(ref, wantSchema,
+				[]string{"name"},
+				[]string{"name", "expiresInDays", "expiresAt", "scopeEnvs", "scopePermissions"},
+				nil)
+		case "PUT /system/sso/{kind}":
+			doc.Schema(ref, wantSchema,
+				nil,
+				[]string{"name", "enabled", "autoProvision", "config", "secret"},
+				[]string{"secret"})
+		case "POST /sso/ldap/login":
+			doc.Schema(ref, wantSchema,
+				[]string{"username", "password"},
+				[]string{"username", "password"},
+				[]string{"password"})
+		default:
+			t.Fatalf("no field checks for %s", key)
 		}
 	}
-	if len(seenWrites) != len(jsonWriteRoutes) {
-		t.Fatalf("matched %d IAM write routes, want %d", len(seenWrites), len(jsonWriteRoutes))
-	}
-	if len(seenBodyless) != len(bodylessPostRoutes) {
-		t.Fatalf("matched %d IAM bodyless routes, want %d", len(seenBodyless), len(bodylessPostRoutes))
-	}
-
-	// 3. All IAM GET/DELETE routes must have Chinese summaries.
 	for _, path := range []string{"/ui/header/user", "/ui/header/apps", "/account/password"} {
 		if _, ok := doc.Paths[path]; ok {
 			t.Fatalf("retired route %s is still in OpenAPI", path)
 		}
 	}
-	for _, route := range allTitledRoutes {
-		method, pattern, _ := strings.Cut(route, " ")
-		pathItem, ok := doc.Paths[pattern]
-		if !ok {
-			t.Fatalf("route %s missing from OpenAPI paths", route)
-		}
-		op, ok := pathItem[strings.ToLower(method)].(map[string]any)
-		if !ok {
-			t.Fatalf("operation %s missing from OpenAPI path %s", method, pattern)
-		}
-		summary, _ := op["summary"].(string)
-		if !hasHan(summary) || summary == route {
-			t.Fatalf("route %s missing Chinese summary, got %q", route, summary)
-		}
-	}
 
-	// 4. Exhaustively verify EVERY route registered by iam.Service (plus subpackages) has a Chinese summary
-	// and every write route is either a validated JSON contract or in the explicit bodyless allowlist.
 	localRoutes := httpx.NewRouteRegistry(nil)
 	localIAM := &iam.Service{Routes: localRoutes}
 	localMux := http.NewServeMux()
@@ -271,23 +161,16 @@ func TestIAMOpenAPIContractsAndTitlesG01(t *testing.T) {
 	localIAM.RegisterNativeAccounts(localMux)
 	localIAM.RegisterRBAC(localMux)
 	localIAM.RegisterAuthSecurity(localMux)
+	doc.CheckRoutes(localRoutes.Specs(), other, allTitledRoutes)
+
 	for _, ls := range localRoutes.Specs() {
 		key := ls.Method + " " + ls.Pattern
-		op, ok := doc.Paths[ls.Pattern][strings.ToLower(ls.Method)].(map[string]any)
-		if !ok {
-			t.Fatalf("IAM route %s missing from OpenAPI doc", key)
-		}
-		summary, _ := op["summary"].(string)
-		if !hasHan(summary) || summary == key {
-			t.Fatalf("IAM route %s missing Chinese summary, got %q", key, summary)
-		}
 		if ls.Method == http.MethodPost || ls.Method == http.MethodPut || ls.Method == http.MethodPatch {
-			if jsonWriteRoutes[key] == "" && !bodylessPostRoutes[key] {
-				t.Fatalf("unclassified IAM write route %s (must declare Request or be listed as bodyless)", key)
+			if _, ok := other[key]; !ok && jsonWriteRoutes[key] == "" {
+				t.Fatalf("unclassified IAM write route %s", key)
 			}
 		}
 	}
-
 }
 
 // syntheticIAMDriver provides an isolated in-memory sql.Driver for pre-DB handler validation tests.
@@ -356,7 +239,7 @@ func assertFieldErrorResponse(t *testing.T, rec *httptest.ResponseRecorder, want
 	}
 	gotFields := make([]string, 0, len(env.Error.Details.Fields))
 	for _, f := range env.Error.Details.Fields {
-		if !hasHan(f.Message) {
+		if !contracttest.HasHan(f.Message) {
 			t.Fatalf("field %q message must be Chinese, got %q", f.Field, f.Message)
 		}
 		gotFields = append(gotFields, f.Field)

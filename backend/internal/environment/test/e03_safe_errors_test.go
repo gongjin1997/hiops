@@ -32,6 +32,7 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/software"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/contracttest"
 
 	"github.com/lib/pq"
 )
@@ -156,7 +157,7 @@ func assertInternalErrorWithRequestID(t *testing.T, rec *httptest.ResponseRecord
 	if err := json.Unmarshal(rec.Body.Bytes(), &env); err != nil {
 		t.Fatalf("unmarshal 500 envelope: %v (body=%s)", err, rec.Body.String())
 	}
-	if env.Error.Code != httpx.ErrCodeInternal || !envHasHan(env.Error.Message) {
+	if env.Error.Code != httpx.ErrCodeInternal || !contracttest.HasHan(env.Error.Message) {
 		t.Fatalf("unexpected 500 envelope: %+v", env)
 	}
 	hdrID := rec.Header().Get(httpx.RequestIDHeader)
@@ -366,7 +367,7 @@ func TestEnvironmentE03RegistrySettingsSafeErrorsAndContract(t *testing.T) {
 		environment.EnvRegistryConfiguration{URL: "https://public-reg.example", Namespace: "release", Mode: "basic"},
 		environment.EnvRegistryCredentialsInput{Username: "bad:user", Password: "REG_SECRET_PASSWORD_99"},
 	)
-	if wireErr == nil || !envHasHan(wireErr.Error()) {
+	if wireErr == nil || !contracttest.HasHan(wireErr.Error()) {
 		t.Fatalf("expected safe Chinese error from RegistryCredentialsWire, got %v", wireErr)
 	}
 	assertNoLeak(t, wireErr.Error(), "REG_SECRET_PASSWORD_99", "bad:user")
@@ -756,7 +757,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 			log.SetOutput(origOut)
 			t.Fatalf("decode probe %s: %v", probePath, err)
 		}
-		if out.OK || out.TestStatus != "failed" || !envHasHan(out.Message) {
+		if out.OK || out.TestStatus != "failed" || !contracttest.HasHan(out.Message) {
 			log.SetOutput(origOut)
 			t.Fatalf("unexpected probe %s result: %+v", probePath, out)
 		}
@@ -787,7 +788,7 @@ func TestEnvironmentE03IntegrationsAndRegistryEndToEndPostgres(t *testing.T) {
 	for _, it := range listResp.Items {
 		if it.LastTestStatus == "failed" {
 			assertNoLeak(t, it.LastTestMessage, "dial tcp", "connection refused", "127.0.0.1", "Get \"http", regPassVal, k8sBearerVal)
-			if !envHasHan(it.LastTestMessage) {
+			if !contracttest.HasHan(it.LastTestMessage) {
 				t.Fatalf("expected Chinese lastTestMessage for %s, got %q", it.Kind, it.LastTestMessage)
 			}
 		}
