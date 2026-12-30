@@ -318,6 +318,8 @@ func TestD27RegisteredScriptAndFileDispatchInputsPostgres(t *testing.T) {
 	script["execUser"] = "wrong"
 	badStep(t, h, "POST", base+"/templates", build("script", script), "steps[0].config.execUser")
 	script["execUser"] = "service"
+	script["params"] = map[string]string{"HIOPS_HOST": "wrong"}
+	badStep(t, h, "POST", base+"/templates", build("script", script), "steps[0].config.params.HIOPS_HOST")
 	script["params"] = map[string]string{"DROPPED": "value"}
 	badStep(t, h, "POST", base+"/templates", build("script", script), "steps[0].config.params.DROPPED")
 	script["params"] = map[string]string{"FLAVOR": "blue"}

@@ -9,7 +9,9 @@ import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { Component } from '../../routes'
 import { opsKeys, type OpsScript } from '../../api'
-import { declaration, parameters, textIssue } from '../model'
+import { declaration } from '@/domain/Scripts/binding'
+import { parameters, textIssue } from '../model'
+import D from '@/domain/Scripts/messages.json'
 import L from '../messages.json'
 import { ConfirmProvider } from '@/kit'
 
@@ -304,7 +306,7 @@ it('声明和字节边界、空串、原型名、0 与空白原样保留，页�
   expect(parameters(fields, new Map([['extra', '']]))).toBeUndefined()
   expect(parameters([...fields, fields[0]], values)).toBeUndefined()
   expect(declaration({ ...original, paramRules: { ...paramRules, more: '.' } }, 'main').error).toBe(
-    L.invalid,
+    D.invalid,
   )
   expect(textIssue('字'.repeat(682) + 'ab')).toBeUndefined()
   expect(textIssue('字'.repeat(683))).toBe(L.limit)

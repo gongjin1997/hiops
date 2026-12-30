@@ -9,6 +9,7 @@ import { envKeys } from '@/lib/env'
 import { msg } from '@/i18n'
 import { type OpsScriptInput } from '../../api'
 import { ScriptsPage } from '../../pages/ScriptsPage'
+import D from '@/domain/Scripts/messages.json'
 import L from '../messages.json'
 vi.mock('@/domain/Code/Code', () => ({
   CodeEditor: ({
@@ -184,12 +185,12 @@ it('空规则、重复和过长均不写，取消后保留原稿', async () => {
   await click(L.add)
   fill(L.name + ' 2', ' role ')
   save()
-  await screen.findByText(L.empty)
-  expect(screen.getAllByText(L.duplicate)).toHaveLength(2)
+  await screen.findByText(D.empty)
+  expect(screen.getAllByText(D.duplicate)).toHaveLength(2)
   fill(L.name + ' 2', 'new')
   fill(L.rule + ' 2', '界'.repeat(86))
   save()
-  await screen.findByText(L.limit)
+  await screen.findByText(D.limit)
   await click(msg.common.cancel)
   await click(msg.common.continueEditing)
   await waitFor(() => expect(screen.queryByText(msg.common.leaveTitle)).toBeNull())

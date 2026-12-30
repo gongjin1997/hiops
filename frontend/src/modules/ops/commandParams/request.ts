@@ -2,7 +2,8 @@ import type { QueryClient } from '@tanstack/react-query'
 import { currentScript, type ScriptScope } from '../scriptParams/registry'
 import { isApiError } from '@/lib/request/errors'
 import type { OpsScript } from '../api'
-import { identity, type Problem } from './model'
+import { identity } from '@/domain/Scripts/binding'
+import type { Problem } from './model'
 import L from './messages.json'
 
 export function authorized(client: QueryClient, scope: ScriptScope, script: OpsScript) {

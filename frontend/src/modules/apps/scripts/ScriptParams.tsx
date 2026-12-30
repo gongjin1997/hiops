@@ -16,7 +16,7 @@ export function ScriptParams({
   /** 参数名和登记的格式；没读到登记时不传，只显示已填的值 */
   rules?: Record<string, string>
   values: Record<string, string>
-  /** 整栈命令可选的单个引用，普通脚本和检查只有固定值。 */
+  /** 模板和整栈命令可选的单个引用。 */
   sources?: { value: string; label: string }[]
   /** 服务端报错时的字段路径前缀，后面接参数名 */
   path: string
@@ -31,7 +31,7 @@ export function ScriptParams({
   return (
     <div className="grid grid-cols-12 gap-x-6 gap-y-5">
       {names.map((key) => {
-        const value = values[key] ?? ''
+        const value = Object.hasOwn(values, key) ? values[key] : ''
         const error = errorOf(path + '.' + key)
         const update = (next: string) => onChange({ ...blankParams(rules), ...values, [key]: next })
         const selected = sources?.find((s) => s.value === value)
@@ -100,4 +100,7 @@ export function ScriptParams({
 export const blankParams = (
   rules: Record<string, string> = {},
   values: Record<string, string> = {},
-) => Object.fromEntries(Object.keys(rules).map((key) => [key, values[key] ?? '']))
+) =>
+  Object.fromEntries(
+    Object.keys(rules).map((key) => [key, Object.hasOwn(values, key) ? values[key] : '']),
+  )

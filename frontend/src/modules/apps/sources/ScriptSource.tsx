@@ -1,13 +1,14 @@
 import type { ScriptRecord } from '@/api/schema'
 import { useState } from 'react'
 
+import { scriptRules } from '@/domain/Scripts/binding'
 import { CodeEditor } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
 import { useRegisteredScripts } from '../api'
 import { ScriptParams } from '../scripts/ScriptParams'
 import { ScriptSelect } from '../scripts/ScriptSelect'
 import { Pairs } from '../sections/Pairs'
-import { fieldError, scriptConfig, text } from '../stepInputs'
+import { fieldError, referenceParams, scriptConfig, text } from '../stepInputs'
 import type { SourceProps } from './props'
 import M from '../stepMessages.json'
 import L from './messages.json'
@@ -16,10 +17,20 @@ import { Button, Field, Hint, Notice, RadioGroup, Select, useConfirm } from '@/k
 type Kind = 'registered' | 'inline'
 
 /** 脚本步骤执行什么：选已登记脚本并填参数，或直接编写正文。 */
-export function ScriptSource({ env, config, issues, readOnly, update }: SourceProps) {
+export function ScriptSource({
+  env,
+  config,
+  issues,
+  readOnly,
+  update,
+  params: definitions = [],
+}: SourceProps) {
   const scripts = useRegisteredScripts(env)
   const confirm = useConfirm()
   const [kind, setKind] = useState<Kind>('scriptContent' in config ? 'inline' : 'registered')
+  const sources = referenceParams(definitions)
+    .filter((p) => /^[A-Za-z_][A-Za-z0-9_.-]{0,127}$/.test(p.key))
+    .map((p) => ({ value: '${' + p.key + '}', label: p.label ? `${p.label} (${p.key})` : p.key }))
   const script = scripts.data?.find((item) => item.id === config.scriptId)
   const digest = text(config.scriptDigest)
   const params = (config.params ?? {}) as Record<string, string>
@@ -89,7 +100,8 @@ export function ScriptSource({ env, config, issues, readOnly, update }: SourcePr
           {(!!config.scriptId || Object.keys(params).length > 0) && (
             <Field label={M.params} data-field="params" error={errorOf('params')}>
               <ScriptParams
-                rules={script && (script.paramRules ?? {})}
+                rules={script && scriptRules(script.paramRules)}
+                sources={sources.length ? sources : undefined}
                 values={params}
                 path="params"
                 disabled={readOnly}

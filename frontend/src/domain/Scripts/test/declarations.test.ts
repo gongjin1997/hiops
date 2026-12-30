@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import type { OpsScript } from '../../api'
+import type { ScriptRecord as OpsScript } from '@/api/schema'
 import { issues, readRows, rulesForSave, size } from '../declarations'
 import L from '../messages.json'
 

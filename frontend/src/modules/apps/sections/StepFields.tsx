@@ -243,7 +243,7 @@ export function StepFields({
         const { key, type } = field
         if (source?.keys.includes(key)) {
           if (field !== fields.find((f) => source.keys.includes(f.key))) return null
-          return <source.Field key={step.key + key} {...props} />
+          return <source.Field key={step.key + key} {...props} params={params} />
         }
         // 直接编写的 SQL 没有版本号，也不会跳过执行。
         if ('sqlContent' in config && (key === 'sqlVersion' || key === 'forceExecute')) return null

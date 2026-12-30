@@ -1,4 +1,4 @@
-import type { OpsScript } from '../api'
+import type { ScriptRecord } from '@/api/schema'
 import L from './messages.json'
 
 export type Row = { id: number; name: string; expression: string }
@@ -11,7 +11,7 @@ export function issues(rows: Row[]) {
   const names = rows.map((row) => row.name.trim())
   return rows.map(({ expression }, i) => ({
     name: !namePattern.test(names[i])
-      ? L.invalid
+      ? L.nameInvalid
       : names.indexOf(names[i]) !== names.lastIndexOf(names[i])
         ? L.duplicate
         : undefined,
@@ -31,7 +31,7 @@ export function rulesForSave(rows: Row[]) {
   return Object.fromEntries(rows.map((row) => [row.name.trim(), row.expression]))
 }
 
-export function readRows(script: OpsScript, env: string): Row[] | undefined {
+export function readRows(script: ScriptRecord, env: string): Row[] | undefined {
   const { id, envId, scriptName, scriptDesc, executeUser, content, grade, paramRules } = script
   if (
     !env ||

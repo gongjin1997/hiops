@@ -1,4 +1,4 @@
-import { size, type Row } from '../scriptParams/declarations'
+import { size, type Row } from '@/domain/Scripts/declarations'
 import { textIssue, type Problem } from './model'
 import styles from './fields.module.css'
 import L from './messages.json'

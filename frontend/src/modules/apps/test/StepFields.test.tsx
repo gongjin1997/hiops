@@ -109,9 +109,11 @@ it('换脚本：只留登记里有的参数，用登记的账号，去掉旧正�
     type: 'shell',
     executeUser: 'svc',
     paramRules: { DAYS: '\\d+', DIR: '.*' },
+    sha256: 'b'.repeat(64),
   } as unknown as Parameters<typeof scriptConfig>[2]
   expect(scriptConfig(old, false, script)).toEqual({
     scriptId: 'b',
+    scriptDigest: 'b'.repeat(64),
     execUser: 'svc',
     hosts: ['web-01'],
     params: { DAYS: '7' },

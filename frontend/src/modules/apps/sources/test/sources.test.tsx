@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 
 import type { CodeEditor } from '@/domain/Code/Code'
 import { msg } from '@/i18n'
-import type { StepInputField } from '@/api/schema'
+import type { StepInputField, TemplateParam } from '@/api/schema'
 import { mountEnv, refuse } from '@/testing/env'
 import { findOption, queryOption } from '@/testing/select'
 import { StepFields } from '../../sections/StepFields'
@@ -69,6 +69,7 @@ function mount(
     issues?: Issue[]
     readOnly?: boolean
     perms?: string[]
+    params?: TemplateParam[]
   } = {},
 ) {
   let current = initial
@@ -78,7 +79,7 @@ function mount(
       <StepFields
         env="lab"
         step={{ key: 'a', name: '一', type, config }}
-        params={[]}
+        params={o.params ?? []}
         fields={fields}
         config={config}
         issues={o.issues ?? []}
@@ -119,7 +120,13 @@ const scriptFields = [
 it('选已登记脚本：带出登记的参数输入框和执行账号，换脚本时登记里没有的参数去掉', async () => {
   const { config, calls } = mount('script', scriptFields, { hosts: ['web-01'], execUser: 'ops' })
   await choose(L.registered, '清理日志 (shell)')
-  expect(config()).toEqual({ hosts: ['web-01'], execUser: 'ops', scriptId: 's1', params: {} })
+  expect(config()).toEqual({
+    hosts: ['web-01'],
+    execUser: 'ops',
+    scriptId: 's1',
+    scriptDigest: script.sha256,
+    params: {},
+  })
   type('DAYS', '7')
   expect(config().params).toEqual({ DAYS: '7' })
   expect(screen.getByText(B.format.replace('{rule}', '^\\d+$'))).toBeTruthy()
@@ -129,7 +136,13 @@ it('选已登记脚本：带出登记的参数输入框和执行账号，换脚�
   expect(config().params).toEqual({ DAYS: '7' })
 
   await choose(L.registered, '重启 (shell)')
-  expect(config()).toEqual({ hosts: ['web-01'], execUser: 'svc', scriptId: 's2', params: {} })
+  expect(config()).toEqual({
+    hosts: ['web-01'],
+    execUser: 'svc',
+    scriptId: 's2',
+    scriptDigest: bound.sha256,
+    params: {},
+  })
   expect(screen.getByText(B.none)).toBeTruthy()
   expect(screen.getByText(B.user.replace('{user}', 'svc'))).toBeTruthy()
   expect(combo(account).disabled).toBe(true)
@@ -169,7 +182,7 @@ it('脚本改过登记：提示旧摘要，按当前登记更新时去掉没有�
   await screen.findByText(L.digestChanged)
   expect(screen.getByText(B.undeclared)).toBeTruthy()
   await click(L.update)
-  expect(config()).toEqual({ scriptId: 's1', params: { DAYS: '7' } })
+  expect(config()).toEqual({ scriptId: 's1', scriptDigest: script.sha256, params: { DAYS: '7' } })
   expect(screen.queryByText(B.undeclared)).toBeNull()
 })
 
@@ -438,4 +451,39 @@ it('只读时来源都不能改', async () => {
   expect((await screen.findByLabelText<HTMLTextAreaElement>(M.scriptContent)).readOnly).toBe(true)
   for (const item of screen.getAllByRole<HTMLButtonElement>('radio'))
     expect(item.disabled).toBe(true)
+})
+
+it('普通脚本只提示用户能选的参数，平台内置值无须填写，选择模板参数保留引用', async () => {
+  const { config } = mount(
+    'script',
+    scriptFields,
+    { scriptId: 's1' },
+    {
+      params: [
+        { key: 'PORT', label: '端口', type: 'string' },
+        { key: 'nodes', type: 'host' },
+        { key: 'hidden', type: 'string', sensitive: true },
+        { key: '3x', type: 'string' },
+        { key: 'dup', type: 'string' },
+        { key: 'dup', type: 'string' },
+      ],
+      routes: {
+        '/ops/scripts': {
+          items: [{ ...script, paramRules: { HIOPS_HOST: '.+', PORT: '[0-9]+' } }],
+        },
+      },
+    },
+  )
+  const source = B.source.replace('{name}', 'PORT')
+  await open(source)
+  expect(screen.queryByLabelText('HIOPS_HOST')).toBeNull()
+  expect(queryOption('hidden')).toBeNull()
+  expect(queryOption('3x')).toBeNull()
+  expect(queryOption('dup')).toBeNull()
+  expect(queryOption('nodes')).toBeTruthy()
+  fireEvent.click(await findOption('端口 (PORT)'))
+  expect(config().params).toEqual({ PORT: '${PORT}' })
+  await choose(source, B.fixed)
+  type('PORT', '8080')
+  expect(config().params).toEqual({ PORT: '8080' })
 })

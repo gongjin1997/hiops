@@ -1,4 +1,5 @@
 import type { ScriptRecord, StepInputField, TemplateParam } from '@/api/schema'
+import { scriptRules } from '@/domain/Scripts/binding'
 import type { TemplateStep } from './api'
 import type { FieldError } from '@/lib/request/errors'
 import { writeId } from './hostOperations/accounts'
@@ -31,16 +32,17 @@ export function publishedParameters(step: { type: string; config?: Config; disab
   )
 }
 
-/** 可以在步骤里引用的参数：普通文本和开关，键不重复。 */
-export function scalarParams(params: TemplateParam[]) {
+/** 只有声明一次的普通参数才可引用。 */
+export function referenceParams(params: TemplateParam[]) {
+  const counts = new Map<string, number>()
+  for (const { key } of params) counts.set(key, (counts.get(key) ?? 0) + 1)
   return params.filter(
-    (p) =>
-      !p.sensitive &&
-      p.key &&
-      !/[{}$]/.test(p.key) &&
-      p.type !== 'host' &&
-      params.filter((v) => v.key === p.key).length === 1,
+    (p) => !p.sensitive && p.key && !/[{}$]/.test(p.key) && counts.get(p.key) === 1,
   )
+}
+
+export function scalarParams(params: TemplateParam[]) {
+  return referenceParams(params).filter((p) => p.type !== 'host')
 }
 
 /** 平台自己执行的步骤和主机操作只执行一次，不能自动重试或容忍部分失败。 */
@@ -78,11 +80,12 @@ export function scriptConfig(config: Config, inline: boolean, script?: ScriptRec
   for (const k of scriptSource) delete next[k]
   if (inline) return { ...next, scriptType: 'shell', scriptContent: '' }
   if (!script) return next
-  const rules = script.paramRules ?? {}
+  const rules = scriptRules(script.paramRules)
   const params = Object.entries(config.params ?? {}).filter(([key]) => Object.hasOwn(rules, key))
   return {
     ...next,
     scriptId: script.id,
+    scriptDigest: script.sha256,
     params: Object.fromEntries(params),
     ...(script.executeUser && { execUser: script.executeUser }),
   }

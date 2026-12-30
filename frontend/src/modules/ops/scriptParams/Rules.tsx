@@ -1,7 +1,7 @@
 import { useRef } from 'react'
 
 import { Plus, Trash2 } from 'lucide-react'
-import { issues, maximum, size, type Row } from './declarations'
+import { issues, maximum, size, type Row } from '@/domain/Scripts/declarations'
 import L from './messages.json'
 import {
   Button,

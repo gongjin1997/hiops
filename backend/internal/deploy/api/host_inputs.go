@@ -201,6 +201,10 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	in.Params = make(map[string]string, len(params))
 	concrete := make(map[string]bool, len(params))
 	for _, k := range sortedConfigKeys(params) {
+		if version.IsPlatformScriptParam(k) {
+			e.config("params."+k, "平台内置参数由执行时提供，请移除")
+			continue
+		}
 		val, known, msg := c.resolveScriptParamValue(params[k])
 		if msg != "" {
 			e.config("params."+k, msg)

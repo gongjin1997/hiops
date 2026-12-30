@@ -5,7 +5,7 @@ import { hueOf } from '@/lib/kind'
 import { labelOf } from '@/lib/status'
 import type { OpsScript } from '../api'
 import { scriptCodeLanguage } from '../util'
-import { readRows, type Row } from './declarations'
+import { readRows, type Row } from '@/domain/Scripts/declarations'
 import L from './messages.json'
 import {
   CopyText,
