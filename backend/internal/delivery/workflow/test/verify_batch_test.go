@@ -9,6 +9,7 @@ import (
 	"github.com/lib/pq"
 
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -154,7 +155,7 @@ func TestDeliveryVerifyReceiptWritesPostgres(t *testing.T) {
 		{"delivery_v2_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_v2_events", "INSERT"},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
-			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 			for _, n := range []int{1, len(items)} {
 				tx, err := h.DB.BeginTx(ctx, nil)
 				if err != nil {

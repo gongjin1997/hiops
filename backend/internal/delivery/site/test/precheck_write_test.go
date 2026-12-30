@@ -1,33 +1,14 @@
 package site_test
 
 import (
-	"database/sql"
 	"reflect"
 	"strings"
 	"testing"
 
 	"hiops/internal/delivery/site"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 )
-
-// A BEFORE trigger returning NULL makes a missing write look successful
-// to database/sql. Suppress one part of a command at a time.
-func suppressSiteWrite(t *testing.T, db *sql.DB, event, table, condition string) {
-	t.Helper()
-	if condition != "" {
-		condition = " WHEN (" + condition + ")"
-	}
-	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION suppress_site_write() RETURNS trigger
- LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER suppress_site_write BEFORE `+event+" ON "+table+" FOR EACH ROW"+condition+" EXECUTE FUNCTION suppress_site_write()"); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if _, err := db.Exec("DROP TRIGGER suppress_site_write ON " + table + "; DROP FUNCTION suppress_site_write()"); err != nil {
-			t.Error(err)
-		}
-	})
-}
 
 func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 	h, pv, _ := scopedPrecheckPlan(t)
@@ -52,7 +33,7 @@ func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 		{"audit_env_events", "NEW.action='site.precheck.run'"},
 	} {
 		t.Run("run/"+part.table, func(t *testing.T) {
-			suppressSiteWrite(t, h.DB, "INSERT", part.table, part.condition)
+			defer testkit.SkipWrite(t, h.DB, "INSERT", part.table, part.condition)()
 			before := counts()
 			if got, err := run(); err == nil || got.ID != "" || counts() != before {
 				t.Fatalf("incomplete precheck returned id=%q err=%v before=%v after=%v", got.ID, err, before, counts())
@@ -93,7 +74,7 @@ func TestPrecheckWriteAtomicPostgres(t *testing.T) {
 		t.Run("waive/"+part.table, func(t *testing.T) {
 			r, id := newFailure()
 			before := counts()
-			suppressSiteWrite(t, h.DB, part.event, part.table, part.condition)
+			defer testkit.SkipWrite(t, h.DB, part.event, part.table, part.condition)()
 			got, err := waive(r.ID, id)
 			saved, readErr := svc.GetLatestProjectPrecheck(ctx, h.EnvID, pv.ID, "")
 			if err == nil || got.ID != "" || readErr != nil || !reflect.DeepEqual(saved, r) || counts() != before {

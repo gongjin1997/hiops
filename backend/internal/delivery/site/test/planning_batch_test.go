@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
 	"github.com/lib/pq"
@@ -222,7 +223,7 @@ func TestSitePlanBatchShortPostgres(t *testing.T) {
 				t.Fatal(err)
 			}
 			before := calls
-			suppressSiteWrite(t, h.DB, check.event, check.table, check.condition)
+			defer testkit.SkipWrite(t, h.DB, check.event, check.table, check.condition)()
 			req.Bindings[0].Replicas, req.Bindings[1].Replicas = 5, 6
 			req.Parameters[0].Value, req.Parameters[1].Value = "updated", "updated"
 			view, err := svc.SaveSitePlan(ctx, h.EnvID, req, "op", "operator", "user")
@@ -243,19 +244,10 @@ func TestSitePlanBatchShortPostgres(t *testing.T) {
 
 func waitForPlanWriter(t *testing.T, tx *sql.Tx) {
 	t.Helper()
-	until := time.Now().Add(10 * time.Second)
-	for {
-		var waiting bool
-		if err := tx.QueryRowContext(t.Context(), `SELECT EXISTS(SELECT 1 FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
-			t.Fatal(err)
-		}
-		if waiting {
-			break
-		}
-		if time.Now().After(until) {
-			t.Fatal("concurrent writer did not wait for the current transaction")
-		}
-		time.Sleep(10 * time.Millisecond)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if err := testkit.WaitBlockedWriter(ctx, tx, nil); err != nil {
+		t.Fatal(err)
 	}
 }
 

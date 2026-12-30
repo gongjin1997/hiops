@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -51,7 +52,7 @@ func TestDeliveryProjectClosureAtomicPostgres(t *testing.T) {
 			}
 			t.Run(action+"/"+target.table, func(t *testing.T) {
 				id, path := readyAcceptance(t, h, action+"-"+target.table)
-				defer omitProjectWrite(t, h.DB, target.op, target.table)()
+				defer testkit.SkipWrite(t, h.DB, target.op, target.table)()
 				body := map[string]string{}
 				if action == "abandon" {
 					body["reason"] = "调测计划变更"

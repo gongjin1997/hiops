@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -95,9 +96,7 @@ func TestExternalInventoryBatchPostgres(t *testing.T) {
 			}
 		})
 	}
-	exec(`CREATE FUNCTION drop_external() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
- CREATE TRIGGER drop_external BEFORE INSERT ON delivery_live_inventory_events
- FOR EACH ROW WHEN (NEW.target_key='node-0022') EXECUTE FUNCTION drop_external()`)
+	restore := testkit.SkipWrite(t, h.DB, "INSERT", "delivery_live_inventory_events", "NEW.target_key='node-0022'")
 	run := dispatchExternal(t, h, 100, execution.KindOpsJob, "失败回滚")
 	if _, err := kernel.AdvanceRun(t.Context(), run.ID); err == nil {
 		t.Fatal("missed change was accepted")
@@ -107,7 +106,7 @@ func TestExternalInventoryBatchPostgres(t *testing.T) {
  FROM exec_targets WHERE run_id=$1 AND status='running'`, run.ID).Scan(&active, &events); err != nil || active != 100 || events != 0 {
 		t.Fatalf("partial commit: active=%d events=%d err=%v", active, events, err)
 	}
-	exec("DROP TRIGGER drop_external ON delivery_live_inventory_events")
+	restore()
 	if _, err := kernel.AdvanceRun(t.Context(), run.ID); err != nil {
 		t.Fatal(err)
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -47,7 +48,7 @@ func TestSitePlanWriteAtomicPostgres(t *testing.T) {
 			svc.OnSitePlanSaved = func(context.Context, string, string, string, []site.ServiceBinding, string) { calls++ }
 			req := sitePlanInput(part.name)
 			if part.table != "" {
-				suppressSiteWrite(t, h.DB, "INSERT", part.table, part.condition)
+				defer testkit.SkipWrite(t, h.DB, "INSERT", part.table, part.condition)()
 			} else {
 				req.Bindings[0].DynamicGroupID = "group"
 				svc.GroupHosts = func(context.Context, *sql.Tx, string, []string, bool) (map[string][]string, error) {
@@ -135,7 +136,7 @@ func TestSitePlanCertificateWritePostgres(t *testing.T) {
 		{"INSERT", "audit_env_events", "NEW.action='site.certificate.upsert'"},
 	} {
 		t.Run(part.table, func(t *testing.T) {
-			suppressSiteWrite(t, h.DB, part.event, part.table, part.condition)
+			defer testkit.SkipWrite(t, h.DB, part.event, part.table, part.condition)()
 			got, writeErr := save(input)
 			var subject string
 			var events int

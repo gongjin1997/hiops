@@ -13,6 +13,7 @@ import (
 
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -155,7 +156,7 @@ func TestDeliveryReceiptSinglePostgres(t *testing.T) {
 		{"delivery_v2_plan_items", "UPDATE"}, {"delivery_live_inventory", "UPDATE"}, {"delivery_v2_events", "INSERT"},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
-			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 			tx, err := h.DB.BeginTx(ctx, nil)
 			if err != nil {
 				t.Fatal(err)

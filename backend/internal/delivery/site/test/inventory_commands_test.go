@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -24,7 +25,7 @@ func TestInventoryDecisionAtomicPostgres(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			suppressSiteWrite(t, h.DB, part.event, part.table, part.condition)
+			defer testkit.SkipWrite(t, h.DB, part.event, part.table, part.condition)()
 			n, err := svc.AcknowledgeExternalEvents(ctx, h.EnvID, part.name, "actor", "actor", "user")
 			var touched int
 			if readErr := h.DB.QueryRowContext(ctx, `SELECT

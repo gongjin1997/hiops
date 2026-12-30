@@ -11,6 +11,7 @@ import (
 
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -100,7 +101,7 @@ func TestDeliveryVerifyAtomicPostgres(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				_, path := prepareVerification(t, h, name, configured)
 				before := planState(t, h)
-				defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+				defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 				resp := h.DoRaw(http.MethodPost, path, map[string]any{}, nil)
 				defer resp.Body.Close()
 				if resp.StatusCode != 500 || planState(t, h) != before {
@@ -541,7 +542,7 @@ func TestDeliveryCheckWaiverDecisionPostgres(t *testing.T) {
 		t.Errorf("partial decision closed verification: status=%s summary=%+v", p.Status, p.Summary)
 	}
 	before := planState(t, h)
-	restore := omitProjectWrite(t, h.DB, "UPDATE", "delivery_v2_projects")
+	restore := testkit.SkipWrite(t, h.DB, "UPDATE", "delivery_v2_projects")
 	decide("second", 500)
 	restore()
 	if before != planState(t, h) {
@@ -579,7 +580,7 @@ func TestDeliveryStartNoDeployPostgres(t *testing.T) {
 				t.Run(tc.table, func(t *testing.T) {
 					_, path := seed(t)
 					before := planState(t, h)
-					defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+					defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 					resp := h.DoRaw(http.MethodPost, path, map[string]any{}, nil)
 					defer resp.Body.Close()
 					if resp.StatusCode != 500 || planState(t, h) != before {

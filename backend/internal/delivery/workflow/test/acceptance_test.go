@@ -10,6 +10,7 @@ import (
 
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 
 	"github.com/xuri/excelize/v2"
@@ -82,7 +83,7 @@ func TestDeliveryReportSignoffPostgres(t *testing.T) {
 	body := map[string]string{"signedBy": "  " + strings.Repeat("甲", 128) + " ", "signoffNote": " " + strings.Repeat("验", 500) + " "}
 	for _, tc := range []struct{ op, table string }{{"UPDATE", "delivery_acceptance_reports"}, {"INSERT", "audit_env_events"}} {
 		t.Run(tc.table, func(t *testing.T) {
-			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 			post(t, body, 500, "")
 			check(t, false)
 		})

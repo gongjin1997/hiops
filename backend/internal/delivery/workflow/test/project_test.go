@@ -14,18 +14,9 @@ import (
 
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
-
-// Deliberately suppress one write without returning a database error. The
-// command must not acknowledge or audit a partial business transition.
-func omitProjectWrite(t *testing.T, db *sql.DB, operation, table string) func() {
-	t.Helper()
-	planExec(t, db, `CREATE OR REPLACE FUNCTION ignore_delivery_change() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN RETURN NULL; END $$;
- CREATE TRIGGER ignore_change BEFORE `+operation+` ON `+table+` FOR EACH ROW EXECUTE FUNCTION ignore_delivery_change()`)
-	return func() { planExec(t, db, "DROP TRIGGER ignore_change ON "+table) }
-}
 
 func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -47,7 +38,7 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 	}
 	for _, table := range []string{"delivery_v2_projects", "delivery_v2_events", "audit_env_events"} {
 		t.Run("create/"+table, func(t *testing.T) {
-			defer omitProjectWrite(t, h.DB, "INSERT", table)()
+			defer testkit.SkipWrite(t, h.DB, "INSERT", table)()
 			resp := h.DoRaw("POST", path, create, nil)
 			defer resp.Body.Close()
 			if resp.StatusCode != 500 {
@@ -63,7 +54,7 @@ func TestDeliveryProjectWriteAtomicPostgres(t *testing.T) {
 	patch := map[string]any{"description": "修改说明", "selectedServices": []string{"web"}}
 	for _, tc := range []struct{ op, table string }{{"UPDATE", "delivery_v2_projects"}, {"INSERT", "audit_env_events"}} {
 		t.Run("edit/"+tc.table, func(t *testing.T) {
-			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 			resp := h.DoRaw("PATCH", path, patch, nil)
 			defer resp.Body.Close()
 			var untouched bool
@@ -325,7 +316,7 @@ func TestDeliveryRemovalAtomicPostgres(t *testing.T) {
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			seed(t, tc.table)
-			defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+			defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 			if err := confirm(tc.table); err == nil {
 				t.Error("accepted suppressed write")
 			}
@@ -415,7 +406,7 @@ func TestDeliveryWaiverAtomicPostgres(t *testing.T) {
 			id := mode + tc.table
 			t.Run(id, func(t *testing.T) {
 				seed(t, id, "failed", "pending")
-				defer omitProjectWrite(t, h.DB, tc.op, tc.table)()
+				defer testkit.SkipWrite(t, h.DB, tc.op, tc.table)()
 				if err := apply(id, mode, "首次说明"); err == nil {
 					t.Error("accepted suppressed write")
 				}
@@ -619,7 +610,7 @@ func TestDeliveryAdvancePostgres(t *testing.T) {
 			if table == "delivery_v2_projects" {
 				op = "UPDATE"
 			}
-			defer omitProjectWrite(t, h.DB, op, table)()
+			defer testkit.SkipWrite(t, h.DB, op, table)()
 			before := planState(t, h)
 			resp := h.DoRaw(http.MethodPost, path, map[string]string{}, nil)
 			defer resp.Body.Close()
@@ -1060,7 +1051,7 @@ func TestDeliveryScopeResetPostgres(t *testing.T) {
 			_, path := seed(t)
 			op := map[string]string{"delivery_v2_plan_items": "DELETE", "delivery_v2_projects": "UPDATE", "delivery_v2_events": "INSERT", "audit_env_events": "INSERT"}[table]
 			before := planState(t, h)
-			defer omitProjectWrite(t, h.DB, op, table)()
+			defer testkit.SkipWrite(t, h.DB, op, table)()
 			resp := h.DoRaw("PATCH", path, selection, nil)
 			resp.Body.Close()
 			if resp.StatusCode != 500 || before != planState(t, h) {
