@@ -12,7 +12,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -174,7 +173,7 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 	admin := versionClient{h: h}
 	env := h.EnvID
 	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,content,sha256)
- SELECT 'n06-'||id,id,'check','bin/test','sample-'||id,repeat('a',64)
+ SELECT 'n06-'||id,id,'check','bin/test','sample-'||id,repeat(CASE id WHEN 'busy' THEN 'b' ELSE 'a' END,64)
  FROM delivery_product_versions WHERE id IN ('busy','platform');
  UPDATE delivery_product_versions SET upgrade_from=ARRAY['v3'] WHERE id='platform'`)
 	for _, path := range []string{n06System, n06List(env)} {
@@ -188,39 +187,23 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 	}
 	admin.hidden(t, filesURL(env, "busy"), filesURL(env, "absent"))
 	admin.get(t, n06System+"/diff?from=platform", 400, nil)
-	// The preview compares with the previous version only once that import is done.
-	check := func(want string) {
+	// A version still being imported is not a change baseline.
+	check := func(changed bool) {
 		t.Helper()
 		var view version.VersionScriptsView
-		admin.get(t, n06Scripts(env, "platform"), 200, &view)
-		if len(view.Items) != 1 || view.Items[0].ContentPreview != "sample-platform" {
-			t.Fatal("current preview lost")
+		raw := admin.get(t, n06Scripts(env, "platform"), 200, &view)
+		for _, key := range []string{`"contentPreview"`, `"prevContentSample"`, `"previousSha256"`} {
+			if bytes.Contains(raw, []byte(key)) {
+				t.Errorf("registration returns %s instead of only the change marker", key)
+			}
 		}
-		sc := view.Items[0]
-		if sc.PrevContentSample != want || (sc.PreviousSHA256 != "") != (want != "") {
-			t.Error("unexpected previous script")
+		if len(view.Items) != 1 || view.Items[0].ScriptName != "check" || view.Items[0].ChangedFromPrev != changed {
+			t.Errorf("expected one script, changed=%v", changed)
 		}
 	}
-	check("")
+	check(false)
 	execFilesFixture(t, h.DB, `UPDATE delivery_product_versions SET status='ready' WHERE id='busy'`)
-	check("sample-busy")
-
-	execFilesFixture(t, h.DB, `UPDATE delivery_version_scripts SET content = CASE version_id
-   WHEN 'busy' THEN repeat('测',300)
-   WHEN 'platform' THEN repeat('x',299)||'署'||repeat('文',4096)
- END WHERE version_id IN ('busy','platform')`)
-	checkLong := func(ctx context.Context) {
-		t.Helper()
-		view, err := h.Server.Versions.GetVersionScriptsForEnv(ctx, env, "platform")
-		if err != nil || len(view.Items) != 1 {
-			t.Fatalf("read version scripts: count=%d err=%v", len(view.Items), err)
-		}
-		sc := view.Items[0]
-		if sc.ContentPreview != strings.Repeat("x", 299)+"署..." || sc.PrevContentSample != strings.Repeat("测", 300) {
-			t.Errorf("expected complete characters and ellipsis only when truncated, current bytes=%d previous bytes=%d", len(sc.ContentPreview), len(sc.PrevContentSample))
-		}
-	}
-	checkLong(t.Context())
+	check(true)
 
 	// The registration tab needs the scripts, their parameters and the
 	// registry. Unrelated version data must not stall a status refresh.
@@ -234,7 +217,10 @@ func TestUnfinishedVersionHiddenPostgres(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	checkLong(ctx)
+	view, err := h.Server.Versions.GetVersionScriptsForEnv(ctx, env, "platform")
+	if err != nil || len(view.Items) != 1 || !view.Items[0].ChangedFromPrev {
+		t.Fatalf("read version scripts: count=%d err=%v", len(view.Items), err)
+	}
 }
 
 // No version child tables exist. An absent second endpoint must be rejected
@@ -398,16 +384,15 @@ func TestVersionScriptChangeBaselinePostgres(t *testing.T) {
  CASE WHEN id='local' THEN repeat('a',64) ELSE repeat('b',64) END
  FROM delivery_product_versions WHERE id IN ('local','other','busy','platform','same')`)
 	for _, tc := range []struct {
-		label    string
-		changed  bool
-		previous string
+		label   string
+		changed bool
 	}{
-		{"v3", false, ""}, // 未完成引入，没有可比的版本。
-		{"unknown", false, ""},
-		{"v4", true, ""}, // 已就绪，尚无脚本。
-		{"v0", true, ""}, // 只有其他脚本。
-		{"v1", true, "sample-local"},
-		{"v5", false, "sample-platform"},
+		{"v3", false}, // 未完成引入，没有可比的版本。
+		{"unknown", false},
+		{"v4", true}, // 已就绪，尚无脚本。
+		{"v0", true}, // 只有其他脚本。
+		{"v1", true},
+		{"v5", false},
 	} {
 		if _, err := h.DB.ExecContext(t.Context(), "UPDATE delivery_product_versions SET upgrade_from=ARRAY[$1::text] WHERE id='platform'", tc.label); err != nil {
 			t.Fatal(err)
@@ -417,9 +402,8 @@ func TestVersionScriptChangeBaselinePostgres(t *testing.T) {
 		if len(view.Items) != 1 {
 			t.Fatalf("%s: unexpected script count %d", tc.label, len(view.Items))
 		}
-		sc := view.Items[0]
-		if sc.ChangedFromPrev != tc.changed || sc.PrevContentSample != tc.previous || (sc.PreviousSHA256 != "") != (tc.previous != "") {
-			t.Errorf("%s: changed=%v previous=%q", tc.label, sc.ChangedFromPrev, sc.PrevContentSample)
+		if got := view.Items[0].ChangedFromPrev; got != tc.changed {
+			t.Errorf("%s: changed=%v, want %v", tc.label, got, tc.changed)
 		}
 	}
 }

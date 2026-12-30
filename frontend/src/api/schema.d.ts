@@ -4568,13 +4568,10 @@ export interface VersionFileCandidates {
 
 export interface VersionScriptStatus {
   changedFromPrev: boolean;
-  contentPreview?: string;
   executeUser: string;
   executeUserSource?: string;
   opsScriptId?: string;
   opsScriptName?: string;
-  prevContentSample?: string;
-  previousSha256?: string;
   reusedExisting: boolean;
   scriptName: string;
   service: string;

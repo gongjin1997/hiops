@@ -242,23 +242,6 @@ func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, vers
 	})
 }
 
-const scriptPreviewChars = 300
-
-// Stop on a character boundary, without copying the rest of a large script.
-func scriptPreview(s string) string {
-	if len(s) <= scriptPreviewChars {
-		return s
-	}
-	n := 0
-	for i := range s {
-		if n == scriptPreviewChars {
-			return s[:i] + "..."
-		}
-		n++
-	}
-	return s
-}
-
 // GetVersionScriptsForEnv reads the authorized version, links and registry
 // from one snapshot. A version link cannot substitute for a live match.
 func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID string) (VersionScriptsView, error) {
@@ -295,22 +278,20 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 		return VersionScriptsView{}, err
 	}
 	view := VersionScriptsView{VersionID: pv.ID, Product: pv.Product, Version: pv.Version, Items: make([]VersionScriptStatus, 0, len(pv.Scripts))}
-	// 只比较就绪的来源版本。即使来源版本没有脚本，本次新增也要标出变化。
-	type priorScript struct{ digest, preview string }
-	previous := make(map[string]priorScript)
+	// 只取相对已就绪来源版本有变化的脚本名。来源没有同名脚本也属于变化。
+	changed := make(map[string]bool)
 	if len(pv.Scripts) > 0 && len(pv.UpgradeFrom) > 0 {
 		err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
 			var name string
-			var before priorScript
-			if err := rows.Scan(&name, &before.digest, &before.preview); err != nil {
+			if err := rows.Scan(&name); err != nil {
 				return err
 			}
-			previous[name] = before
+			changed[name] = true
 			return nil
-		}, `SELECT c.script_name,coalesce(p.sha256,''),coalesce(left(p.content,$3),'')
- FROM delivery_product_versions v JOIN delivery_version_scripts c ON c.version_id=$4
+		}, `SELECT c.script_name
+ FROM delivery_product_versions v JOIN delivery_version_scripts c ON c.version_id=$3
  LEFT JOIN delivery_version_scripts p ON p.version_id=v.id AND p.script_name=c.script_name
- WHERE v.product=$1 AND v.version=$2 AND v.`+readyVersion, pv.Product, pv.UpgradeFrom[0], scriptPreviewChars+1, pv.ID)
+ WHERE v.product=$1 AND v.version=$2 AND v.`+readyVersion+` AND p.sha256 IS DISTINCT FROM c.sha256`, pv.Product, pv.UpgradeFrom[0], pv.ID)
 		if err != nil {
 			return VersionScriptsView{}, err
 		}
@@ -318,17 +299,12 @@ func (t registrationTarget) view(ctx context.Context, tx *sql.Tx, pv ProductVers
 
 	for _, sc := range pv.Scripts {
 		item := VersionScriptStatus{
-			ScriptName:     sc.Name,
-			Service:        sc.Service,
-			Type:           sc.Type,
-			SHA256:         sc.SHA256,
-			Status:         "unregistered",
-			ContentPreview: scriptPreview(sc.Content),
-		}
-		if before, ok := previous[sc.Name]; ok {
-			item.PreviousSHA256 = before.digest
-			item.ChangedFromPrev = before.digest != sc.SHA256
-			item.PrevContentSample = scriptPreview(before.preview)
+			ScriptName:      sc.Name,
+			Service:         sc.Service,
+			Type:            sc.Type,
+			SHA256:          sc.SHA256,
+			Status:          "unregistered",
+			ChangedFromPrev: changed[sc.Name],
 		}
 
 		row := scripts[strings.ToLower(sc.SHA256)]

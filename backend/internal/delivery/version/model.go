@@ -247,10 +247,7 @@ type VersionScriptStatus struct {
 	Status            string `json:"status" label:"脚本登记状态" desc:"approved 已登记，unregistered 未登记"`
 	ReusedExisting    bool   `json:"reusedExisting"`
 	ChangedFromPrev   bool   `json:"changedFromPrev"`
-	PreviousSHA256    string `json:"previousSha256,omitempty"`
 	OpsScriptID       string `json:"opsScriptId,omitempty"`
-	ContentPreview    string `json:"contentPreview,omitempty"`
-	PrevContentSample string `json:"prevContentSample,omitempty"`
 }
 
 // VersionScriptsView describes current script registrations for one environment.
