@@ -525,7 +525,7 @@ func TestEnrollForegroundAndErrorNoSecretLeak(t *testing.T) {
 		stateDir := newStateDir(t)
 
 		var (
-			opts  = enroll.EnrollmentOptions{StateDir: stateDir, Foreground: true}
+			opts  = enroll.EnrollmentOptions{StateDir: stateDir, Foreground: true, SkipInventory: true}
 			input io.Reader
 		)
 		switch mode {
@@ -547,6 +547,9 @@ func TestEnrollForegroundAndErrorNoSecretLeak(t *testing.T) {
 		var runnerCalled bool
 		err := enroll.Enroll(context.Background(), opts, input, &out, func(ctx context.Context, agentOpts transport.Options) error {
 			runnerCalled = true
+			if !agentOpts.SkipInventory {
+				t.Error("foreground inventory setting lost")
+			}
 			profile, err := enroll.ApplyProfile(&agentOpts)
 			if err != nil {
 				return err

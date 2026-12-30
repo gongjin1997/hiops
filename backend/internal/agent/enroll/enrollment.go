@@ -24,11 +24,12 @@ import (
 )
 
 type EnrollmentOptions struct {
-	StateDir   string
-	TicketFile string
-	AllowHTTP  bool
-	Foreground bool
-	System     bool
+	StateDir      string
+	TicketFile    string
+	AllowHTTP     bool
+	Foreground    bool
+	SkipInventory bool
+	System        bool
 }
 
 // Enroll is a local, operator-invoked bootstrap. The long-lived node secret is
@@ -58,7 +59,7 @@ func Enroll(ctx context.Context, opts EnrollmentOptions, input io.Reader, output
 	}
 	if opts.Foreground {
 		fmt.Fprintln(output, "已领取主机接入，正在以前台方式启动 Agent。")
-		return runAgent(ctx, agenttr.Options{EnrollmentDir: dir})
+		return runAgent(ctx, agenttr.Options{EnrollmentDir: dir, SkipInventory: opts.SkipInventory})
 	}
 	if err = installEnrollmentService(ctx, dir, p, opts.System, output); err != nil {
 		return err

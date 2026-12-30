@@ -374,7 +374,6 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 	agentCtx, stopAgents := context.WithCancel(t.Context())
 	var agentWG sync.WaitGroup
 	agentExchangeRoots := make(map[string]string, len(nodes))
-	reportInv := false
 	for _, n := range nodes {
 		root := filepath.Join(t.TempDir(), n.Name)
 		if err := os.MkdirAll(root, 0700); err != nil {
@@ -400,7 +399,7 @@ func TestP608RealAgentDeployStackOpsAndSendAPIE2EPostgres(t *testing.T) {
 				ExchangePrefix:    "/opt/hiops/files",
 				PollInterval:      20 * time.Millisecond,
 				HeartbeatInterval: 2 * time.Second,
-				ReportInventory:   &reportInv,
+				SkipInventory:     true,
 				AllowInsecureHTTP: true,
 			})
 		}(n, root, exRoot)

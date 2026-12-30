@@ -119,9 +119,8 @@ func TestAgentHeartbeatWhileBusy(t *testing.T) {
 	if err := enroll.SaveProfile(p, profile); err != nil {
 		t.Fatal(err)
 	}
-	off := false
 	if err := agent.Run(ctx, transport.Options{
-		EnrollmentDir: p, PollInterval: 10 * time.Millisecond, HeartbeatInterval: interval, ReportInventory: &off,
+		EnrollmentDir: p, PollInterval: 10 * time.Millisecond, HeartbeatInterval: interval, SkipInventory: true,
 	}); err != nil {
 		t.Fatal(err)
 	}

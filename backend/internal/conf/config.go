@@ -268,6 +268,20 @@ func loadYAML(cfg *Config, path string, explicit bool) error {
 	return nil
 }
 
+const inventoryKey = "HIOPS_AGENT_REPORT_INVENTORY"
+
+// ForegroundInventory reads the same switch as normal startup. Enrollment
+// must not load the platform configuration or open any server secret files.
+func ForegroundInventory() (bool, error) {
+	cfg := Default()
+	if raw, ok := os.LookupEnv(inventoryKey); ok {
+		if err := cfg.envSetters()[inventoryKey](raw); err != nil {
+			return false, fmt.Errorf("配置项 %s %w", inventoryKey, err)
+		}
+	}
+	return cfg.Agent.ReportInventory, nil
+}
+
 type envSetter func(string) error
 
 // Only explicitly bound settings may override YAML. Nil entries are read
@@ -332,7 +346,7 @@ func (cfg *Config) envSetters() map[string]envSetter {
 		"HIOPS_AGENT_EXCHANGE_PREFIX":                 text(&cfg.Agent.ExchangePrefix),
 		"HIOPS_AGENT_SERVICES_FILE":                   text(&cfg.Agent.ServicesFile),
 		"HIOPS_AGENT_PEER_CHECKS_FILE":                text(&cfg.Agent.PeerChecksFile),
-		"HIOPS_AGENT_REPORT_INVENTORY":                boolean(&cfg.Agent.ReportInventory),
+		inventoryKey:                                  boolean(&cfg.Agent.ReportInventory),
 		"HIOPS_AGENT_SYSTEMD_SCOPE":                   text(&cfg.Agent.SystemdScope),
 		"HIOPS_AGENT_SUPERVISOR_STATE":                text(&cfg.Agent.SupervisorState),
 		"HIOPS_AGENT_SUPERVISOR_RELEASES":             text(&cfg.Agent.SupervisorReleases),

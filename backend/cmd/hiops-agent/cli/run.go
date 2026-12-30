@@ -48,14 +48,7 @@ type Runners struct {
 
 // Run executes the hiops-agent CLI using production loaders and runtime runners.
 func Run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
-	runners := Runners{
-		LoadConfig:    conf.LoadDefault,
-		ReadSecret:    conf.ReadSecretFile,
-		RunAgent:      agent.Run,
-		RunSupervisor: provision.RunSupervisor,
-		Enroll:        agent.Enroll,
-	}
-	return RunWith(ctx, args, stdin, stdout, runners)
+	return RunWith(ctx, args, stdin, stdout, Runners{})
 }
 
 // RunWith executes the hiops-agent CLI with optional runner overrides for isolated testing.
@@ -71,9 +64,6 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 	}
 	if runners.RunSupervisor == nil {
 		runners.RunSupervisor = provision.RunSupervisor
-	}
-	if runners.Enroll == nil {
-		runners.Enroll = agent.Enroll
 	}
 
 	if len(args) > 0 {
@@ -159,7 +149,7 @@ func RunWith(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 	build := readBuildMetadata()
 	options.BuildVersion, options.BuildRevision = build.Version, build.ReportRevision
 	options.Token = sec.AgentToken
-	options.ReportInventory = &cfg.Agent.ReportInventory
+	options.SkipInventory = !cfg.Agent.ReportInventory
 	if tokenFile != "" && tokenFile != cfg.Agent.TokenFile {
 		tok, err := runners.ReadSecret("agent.token_file", tokenFile)
 		if err != nil {
@@ -249,7 +239,17 @@ func runEnroll(ctx context.Context, args []string, stdin io.Reader, stdout io.Wr
 		}
 		opt.StateDir = dir
 	}
-	return runners.Enroll(ctx, opt, stdin, stdout)
+	if opt.Foreground {
+		enabled, err := conf.ForegroundInventory()
+		if err != nil {
+			return err
+		}
+		opt.SkipInventory = !enabled
+	}
+	if runners.Enroll != nil {
+		return runners.Enroll(ctx, opt, stdin, stdout)
+	}
+	return enroll.Enroll(ctx, opt, stdin, stdout, runners.RunAgent)
 }
 
 func sanitizeFlagError(scope, helpCmd string, fs *flag.FlagSet, err error) error {

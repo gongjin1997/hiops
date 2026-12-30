@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"math/rand/v2"
 	"os"
 	"slices"
-	"strings"
 	"syscall"
 	"time"
 
@@ -27,10 +25,6 @@ type agent struct {
 	sw            *software.Manager
 	op            *operation.Runner
 	peerEndpoints map[peerEndpoint]bool
-}
-
-func Enroll(ctx context.Context, opts enroll.EnrollmentOptions, input io.Reader, output io.Writer) error {
-	return enroll.Enroll(ctx, opts, input, output, Run)
 }
 
 func Run(ctx context.Context, opts transport.Options) error {
@@ -74,14 +68,6 @@ func Run(ctx context.Context, opts transport.Options) error {
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	defer stopHeartbeat()
 	go a.KeepHeartbeat(heartbeatCtx)
-	reportInventory := true
-	if opts.ReportInventory != nil {
-		reportInventory = *opts.ReportInventory
-	} else if raw := strings.TrimSpace(os.Getenv("HIOPS_AGENT_REPORT_INVENTORY")); raw != "" {
-		// 独立节点进程选项回退：cmd/hiops-agent 默认经 internal/conf 注入 opts.ReportInventory；
-		// 仅当外部调用方直接构造 transport.Options 未显式赋值时回退到节点环境变量。
-		reportInventory = raw == "1" || strings.EqualFold(raw, "true")
-	}
 	inventoryInterval := opts.InventoryInterval
 	if inventoryInterval <= 0 {
 		inventoryInterval = 5 * time.Minute
@@ -104,7 +90,7 @@ func Run(ctx context.Context, opts transport.Options) error {
 			return nil
 		case <-cleanup.C:
 		}
-		if reportInventory && !time.Now().Before(nextInventoryReport) {
+		if !opts.SkipInventory && !time.Now().Before(nextInventoryReport) {
 			nextInventoryReport = time.Now().Add(inventoryInterval)
 			if err := a.reportLocalAssets(ctx); err != nil && ctx.Err() == nil {
 				log.Printf("hiops-agent: 资产上报失败: %v", err)

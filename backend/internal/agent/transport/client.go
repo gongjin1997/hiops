@@ -35,7 +35,7 @@ type Options struct {
 	// heartbeat (default 30 seconds).
 	HeartbeatInterval time.Duration
 	InventoryInterval time.Duration
-	ReportInventory   *bool
+	SkipInventory     bool
 	AllowInsecureHTTP bool
 }
 

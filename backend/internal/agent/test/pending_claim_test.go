@@ -75,8 +75,7 @@ func TestAgentPollsOnlyPendingClaimPaths(t *testing.T) {
 			if err := enroll.SaveProfile(p, profile); err != nil {
 				t.Fatal(err)
 			}
-			off := false
-			if err := agent.Run(ctx, transport.Options{EnrollmentDir: p, PollInterval: time.Millisecond, PeerChecksFile: peers, ReportInventory: &off}); err != nil {
+			if err := agent.Run(ctx, transport.Options{EnrollmentDir: p, PollInterval: time.Millisecond, PeerChecksFile: peers, SkipInventory: true}); err != nil {
 				t.Fatal(err)
 			}
 			if n := claims.Load(); n != rounds+1 {

@@ -107,7 +107,6 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 	if err := os.MkdirAll(agentRoot, 0700); err != nil {
 		t.Fatal(err)
 	}
-	reportInv := false
 	agentCtx, stopAgent := context.WithCancel(ctx)
 	defer stopAgent()
 	agentDone := make(chan error, 1)
@@ -118,7 +117,7 @@ func TestScriptRegistrationSyncAndRevocationPostgres(t *testing.T) {
 			NodeID:            nodeID,
 			Token:             nodeToken,
 			PollInterval:      25 * time.Millisecond,
-			ReportInventory:   &reportInv,
+			SkipInventory:     true,
 			AllowInsecureHTTP: true,
 		})
 	}()

@@ -334,7 +334,6 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 	agentCtx, stopAgents := context.WithCancel(t.Context())
 	var agentWG sync.WaitGroup
 	agentRoots := make([]string, len(agents))
-	reportInv := false
 	for i, ag := range agents {
 		root := filepath.Join(t.TempDir(), ag.Name)
 		if err := os.MkdirAll(root, 0700); err != nil {
@@ -354,7 +353,7 @@ func TestP607RealAgentWorkflowCheckpointAndScheduleNotificationE2EPostgres(t *te
 				Root:              dir,
 				PollInterval:      30 * time.Millisecond,
 				HeartbeatInterval: 2 * time.Second,
-				ReportInventory:   &reportInv,
+				SkipInventory:     true,
 				AllowInsecureHTTP: true,
 			})
 		}(ag, root)

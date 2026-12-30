@@ -380,7 +380,7 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			!gotOpts.AllowInsecureHTTP ||
 			gotOpts.PollInterval != 0 ||
 			gotOpts.Token != "secret-from-config" ||
-			gotOpts.ReportInventory == nil || !*gotOpts.ReportInventory {
+			gotOpts.SkipInventory {
 			t.Fatalf("unexpected default transport.Options: %+v", gotOpts)
 		}
 	})
@@ -457,7 +457,7 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 			o.AllowInsecureHTTP ||
 			o.PollInterval != 250*time.Millisecond ||
 			o.Token != "new-token" ||
-			o.ReportInventory == nil || *o.ReportInventory {
+			!o.SkipInventory {
 			t.Fatalf("unexpected overridden agent options: %+v", o)
 		}
 	})
@@ -560,6 +560,14 @@ func TestRootFlagPreservationAndDefaults(t *testing.T) {
 }
 
 func TestEnrollFlagPreservationAndValidation(t *testing.T) {
+	t.Run("invalid foreground inventory switch fails before reading the ticket", func(t *testing.T) {
+		t.Setenv("HIOPS_AGENT_REPORT_INVENTORY", "invalid")
+		runners := forbidSideEffects(t)
+		err := cli.RunWith(t.Context(), []string{"enroll", "--foreground", "--state-dir", t.TempDir()}, strings.NewReader(""), io.Discard, runners)
+		if err == nil || !strings.Contains(err.Error(), "HIOPS_AGENT_REPORT_INVENTORY") {
+			t.Fatal("missing configuration error", err)
+		}
+	})
 	t.Run("default state-dir for system mode", func(t *testing.T) {
 		var got enroll.EnrollmentOptions
 		runners := forbidSideEffects(t)
@@ -578,6 +586,7 @@ func TestEnrollFlagPreservationAndValidation(t *testing.T) {
 
 	t.Run("default state-dir uses XDG_DATA_HOME when set", func(t *testing.T) {
 		t.Setenv("XDG_DATA_HOME", "/tmp/xdg-data")
+		t.Setenv("HIOPS_AGENT_REPORT_INVENTORY", "0")
 		var got enroll.EnrollmentOptions
 		runners := forbidSideEffects(t)
 		runners.Enroll = func(_ context.Context, opts enroll.EnrollmentOptions, _ io.Reader, _ io.Writer) error {
@@ -589,7 +598,7 @@ func TestEnrollFlagPreservationAndValidation(t *testing.T) {
 			t.Fatalf("enroll user XDG returned error: %v", err)
 		}
 		wantDir := filepath.Join("/tmp/xdg-data", "hiops-agent", "enrollment")
-		if got.StateDir != wantDir || got.TicketFile != "-" || !got.Foreground || !got.AllowHTTP || got.System {
+		if !got.SkipInventory || got.StateDir != wantDir || got.TicketFile != "-" || !got.Foreground || !got.AllowHTTP || got.System {
 			t.Fatalf("unexpected XDG EnrollmentOptions: %+v (want StateDir=%q)", got, wantDir)
 		}
 	})
