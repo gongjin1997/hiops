@@ -393,12 +393,6 @@ func beginRevisionWrite(ctx context.Context, db *sql.DB, envID, service string) 
 	return tx, nil
 }
 
-func nextRevision(ctx context.Context, tx *sql.Tx, envID, service string) (int, error) {
-	var n int
-	err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision),0)+1 FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2`, envID, service).Scan(&n)
-	return n, err
-}
-
 func manifestAudit(envID string, actor httpx.Actor, action, target string, detail map[string]any) audit.Event {
 	return audit.Event{ProjectID: envID, ActorType: "user", ActorID: actor.ID, ActorName: cmp.Or(strings.TrimSpace(actor.Name), actor.Username),
 		Action: action, ResourceType: "k8s_manifest", ResourceID: target, Detail: detail}
@@ -420,55 +414,55 @@ func commitRevision(ctx context.Context, tx *sql.Tx, rev ManifestRevision, actor
 	return rev, nil
 }
 
-// CreateManualRevision validates content against the 12-kind namespace-scoped whitelist and
-// persists a new active manifest revision, superseding the previous active revision.
-func CreateManualRevision(ctx context.Context, db *sql.DB, envID, serviceName, content, summary string, actor httpx.Actor) (ManifestRevision, error) {
-	envID = strings.TrimSpace(envID)
-	serviceName = strings.TrimSpace(serviceName)
-	if envID == "" || serviceName == "" {
-		return ManifestRevision{}, errors.New("envId 与 serviceName 不能为空")
-	}
-	docs, err := version.ParseContainerManifest(content)
+// 首个修订来自产品提议。修改时锁住同一服务，按界面开始编辑的修订核对产品来源。
+func saveRevision(ctx context.Context, db *sql.DB, env, service string, req SaveManifestRevisionRequest, actor httpx.Actor) (ManifestRevision, error) {
+	docs, err := version.ParseContainerManifest(req.Content)
 	if err != nil || containsSecretMask(docs) {
 		return ManifestRevision{}, errManifestContent
 	}
-	digest := sha256String(content)
-	tx, err := beginRevisionWrite(ctx, db, envID, serviceName)
+	digest := sha256String(req.Content)
+	tx, err := beginRevisionWrite(ctx, db, env, service)
 	if err != nil {
 		return ManifestRevision{}, err
 	}
 	defer tx.Rollback()
-
-	// Lock the selected catalog rows until the new revision commits. A
-	// concurrent service removal must not orphan an accepted save.
+	var base ManifestRevision
+	var next int
+	err = tx.QueryRowContext(ctx, `SELECT id,revision,status,content_sha256,source_version_id,source_version,
+ (SELECT max(revision)+1 FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND service_name=$2)
+ FROM delivery_k8s_manifest_revisions
+ WHERE environment_id=$1 AND service_name=$2 AND status IN ('active','pending')
+ ORDER BY (status='active') DESC,revision DESC LIMIT 1 FOR UPDATE`, env, service).Scan(
+		&base.ID, &base.Revision, &base.Status, &base.ContentSHA256, &base.SourceVersionID, &base.SourceVersion, &next)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && base.ID != req.BaseRevisionID {
+		return ManifestRevision{}, errRevisionChanged
+	}
+	if err != nil {
+		return ManifestRevision{}, err
+	}
 	var present int
-	err = tx.QueryRowContext(ctx, `SELECT 1 `+containerCatalog+`
- ORDER BY v.id LIMIT 1 FOR SHARE OF v,s`, envID, serviceName).Scan(&present)
+	err = tx.QueryRowContext(ctx, `SELECT 1 `+containerCatalog+` AND v.id=$3 FOR SHARE OF v,s`, env, service, base.SourceVersionID).Scan(&present)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ManifestRevision{}, errManifestService
 	}
 	if err != nil {
 		return ManifestRevision{}, err
 	}
-	nextRev, err := nextRevision(ctx, tx, envID, serviceName)
-	if err != nil {
-		return ManifestRevision{}, err
+	if digest == base.ContentSHA256 {
+		return ManifestRevision{}, errRevisionSame
 	}
-
-	if _, err := tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions
- SET status='superseded' WHERE environment_id=$1 AND service_name=$2 AND status='active'`, envID, serviceName); err != nil {
+	// 修改首份提议时同时结束该提议，原文从未在本环境生效。
+	if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE delivery_k8s_manifest_revisions
+ SET status=CASE WHEN status='pending' THEN 'ignored' ELSE 'superseded' END,
+     decided_by=CASE WHEN status='pending' THEN $2 ELSE decided_by END,
+     decided_at=CASE WHEN status='pending' THEN now() ELSE decided_at END
+ WHERE id=$1`, base.ID, actor.ID)); err != nil {
 		return ManifestRevision{}, err
-	}
-
-	id := store.UID()
-	if strings.TrimSpace(summary) == "" {
-		summary = fmt.Sprintf("手工保存容器清单修订 R%d", nextRev)
 	}
 	rev, err := scanManifestRevision(tx.QueryRowContext(ctx, `INSERT INTO delivery_k8s_manifest_revisions(
- id, environment_id, service_name, revision, status, content, content_sha256, source_kind, summary, created_by, decided_by, decided_at
-) VALUES($1,$2,$3,$4,'active',$5,$6,'manual',$7,$8,$8,now())
-RETURNING `+manifestRevisionCols,
-		id, envID, serviceName, nextRev, content, digest, strings.TrimSpace(summary), actor.ID))
+ id,environment_id,service_name,revision,status,content,content_sha256,source_kind,source_version_id,source_version,summary,created_by,decided_by,decided_at
+) VALUES($1,$2,$3,$4,'active',$5,$6,'manual',$7,$8,$9,$10,$10,now())
+RETURNING `+manifestRevisionCols, store.UID(), env, service, next, req.Content, digest, base.SourceVersionID, base.SourceVersion, fmt.Sprintf("基于 R%d 修改", base.Revision), actor.ID))
 	if err != nil {
 		return ManifestRevision{}, err
 	}
@@ -476,6 +470,8 @@ RETURNING `+manifestRevisionCols,
 }
 
 var (
+	errRevisionChanged    = errors.New("清单修订已变化或不存在，请重新核对当前清单")
+	errRevisionSame       = errors.New("清单内容没有改变")
 	errRevisionMissing    = errors.New("容器清单修订不存在")
 	errRevisionNotPending = errors.New("只能忽略处于待确认状态的容器清单提议")
 )

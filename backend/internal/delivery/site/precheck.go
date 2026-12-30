@@ -131,7 +131,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			} else if activeRev == 0 {
 				msg := fmt.Sprintf("容器服务 %s 尚未在当前环境建立已采用的容器清单修订", name)
 				if pendingCnt > 0 {
-					msg += fmt.Sprintf("，请先在配置文件中采用 %d 条待确认提议中的一条", pendingCnt)
+					msg += fmt.Sprintf("，请先在容器清单中采用 %d 条待确认提议中的一条", pendingCnt)
 				}
 				addItem("k8s_manifest", "", name, "容器清单修订检查", PrecheckFailed, msg,
 					map[string]any{"pendingCount": pendingCnt})

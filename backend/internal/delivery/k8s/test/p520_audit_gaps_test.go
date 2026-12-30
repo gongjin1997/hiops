@@ -15,7 +15,6 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/execution"
-	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -300,7 +299,7 @@ spec:
 		{"apiextensions.k8s.io/v1", "CustomResourceDefinition"},
 	} {
 		bad := fmt.Sprintf("apiVersion: %s\nkind: %s\nmetadata:\n  name: bad-%s\n", tc.apiVer, tc.kind, strings.ToLower(tc.kind))
-		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"content": bad})
+		r, b := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"baseRevisionId": "bad", "content": bad})
 		if r.StatusCode != http.StatusUnprocessableEntity {
 			t.Fatalf("P5-20 #4b: expected 422 rejecting cluster-scoped %s, got %d: %s", tc.kind, r.StatusCode, b)
 		}
@@ -317,7 +316,7 @@ spec:
 			{"serviceName": "all12", "replicas": 3, "spec": map[string]string{"cpu": "600m", "memory": "768Mi", "cpuLimit": "2", "memoryLimit": "1Gi"}},
 		},
 	}, http.StatusOK, nil)
-	adoptLatestPendingManifest(t, h, envID, "all12")
+	original := adoptLatestPendingManifest(t, h, envID, "all12")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 
 	var proj workflow.Project
@@ -405,7 +404,7 @@ spec:
   minReplicas: 2
   maxReplicas: 6
 `
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"content": v2Manifest, "summary": "v2 with extra HPA"}, http.StatusCreated, nil)
+	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/all12/revisions", envID), map[string]any{"content": v2Manifest, "baseRevisionId": original.ID}, http.StatusCreated, nil)
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 	fakeK8s.setStallName("all12-ds", true)
 
@@ -448,10 +447,8 @@ func TestP520Item4c4e4fFreezeDispatchFirstInstallRetryAndRestartFailurePostgres(
 	exec, _ := svc.Registry.Get("containerDeploy")
 
 	// 1. (4c) Post-freeze tamper caught at Dispatch: expectedRenderDigest does not match re-rendered manifest.
-	revTamper, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "web-a", manifestV1, "rev-for-tamper", httpx.Actor{ID: "tester"})
-	if err != nil {
-		t.Fatal(err)
-	}
+
+	revTamper := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "web-a", "rollout", "rollout", manifestV1)
 	tamperIn, _ := json.Marshal(map[string]any{
 		"serviceName":          "web-a",
 		"manifestRevisionId":   revTamper.ID,

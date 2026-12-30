@@ -3531,8 +3531,8 @@ export interface SSOProviderView {
 }
 
 export interface SaveManifestRevisionRequest {
-  content?: string;
-  summary?: string;
+  baseRevisionId: string;
+  content: string;
 }
 
 export interface SavePlanRequest {

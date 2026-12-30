@@ -26,7 +26,12 @@ vi.mock('@/domain/Code/Code', () => ({
   CodeViewer: ({ value, ariaLabel }: { value: string; ariaLabel: string }) => (
     <pre aria-label={ariaLabel}>{value}</pre>
   ),
-  DiffViewer: () => null,
+  DiffViewer: ({ before, after }: { before: string; after: string }) => (
+    <>
+      <pre>{before}</pre>
+      <pre>{after}</pre>
+    </>
+  ),
 }))
 
 const F = msg.config.files
@@ -75,6 +80,7 @@ function mount(
   initial = '/console/env/main/config/manifests',
   history = [pending, active, old],
   canPlan = true,
+  revisionRequest?: (request: RequestInit) => Response | undefined,
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -93,6 +99,10 @@ function mount(
   })
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url, 'http://fixture.invalid').pathname
+    if (path === root + '/k8s/manifests/billing/revisions') {
+      const response = revisionRequest?.(init)
+      if (response) return response
+    }
     if (init.method !== 'GET') return Response.json({}, { status: 400 })
     if (path === root + '/integrations/k8s_cluster')
       return Response.json({
@@ -133,7 +143,7 @@ function mount(
       </QueryClientProvider>
     </TestShell>,
   )
-  return { router }
+  return { router, client }
 }
 
 it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满右栏，不套第二层卡片', async () => {
@@ -154,6 +164,8 @@ it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满�
   ).toEqual([M.content, M.preview, F.revisions + '3'])
   // 标题行写出服务、生效修订和待确认数，编辑在标题行右侧
   expect(screen.getByText(`${M.revLabel(2)} · ${M.status.active}`)).toBeTruthy()
+  expect(screen.getByText(M.pendingNotice(2))).toBeTruthy()
+  expect(screen.queryByText(M.needsAdoption)).toBeNull()
   expect(screen.getByRole('button', { name: F.edit })).toBeTruthy()
 })
 
@@ -202,6 +214,8 @@ it('没有生效修订时优先查看最新待确认提议', async () => {
   mount(undefined, [rev(4, 'ignored', '已忽略'), pending, old])
   const content = await screen.findByLabelText('billing', { selector: 'pre' })
   expect(content.textContent).toBe(pending.content)
+  expect(screen.getByText(M.needsAdoption)).toBeTruthy()
+  expect(screen.getByRole('button', { name: M.adopt })).toBeTruthy()
 })
 
 it.each([true, false])('清单从部署规划带入，规划可见 %s', async (canPlan) => {
@@ -217,3 +231,72 @@ it.each([true, false])('清单从部署规划带入，规划可见 %s', async (c
   fireEvent.click(button!)
   expect(await screen.findByText('规划部署目标')).toBeTruthy()
 })
+
+it('仅有已忽略的清单时，历史记录可读但不能据此另建现场清单', async () => {
+  mount(undefined, [rev(3, 'ignored', '暂不用')])
+  expect(await screen.findByText('暂不用')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: M.adopt }))
+  expect(await screen.findByText(M.adoptTitle(3))).toBeTruthy()
+  expect(screen.queryByRole('button', { name: F.edit })).toBeNull()
+})
+
+it.each([false, true])(
+  '冲突刷新失败 %s 时保留草稿，核对现场修订后才能用新的编号保存',
+  async (failRefresh) => {
+    const history = [pending, active, old]
+    const later = rev(4, 'active', 'kind: Deployment # other')
+    const draft = 'kind: Deployment # my changes'
+    const posts: unknown[] = []
+    let rejectRead = false
+    const { client } = mount(undefined, history, true, (req) => {
+      if (req.method === 'POST') {
+        posts.push(JSON.parse(String(req.body)))
+        if (posts.length === 1) {
+          history.splice(0, history.length, later, pending, old)
+          rejectRead = failRefresh
+          return Response.json({ error: { message: '修订已变化' } }, { status: 409 })
+        }
+        const saved = rev(5, 'active', draft)
+        history.splice(0, history.length, saved, pending, old)
+        return Response.json(saved, { status: 201 })
+      }
+      if (rejectRead) return Response.json({ error: { message: '读取失败' } }, { status: 500 })
+    })
+    const precheck = ['main', 'delivery', 'precheck', 'project']
+    client.setQueryData(precheck, {})
+    fireEvent.click(await screen.findByRole('button', { name: F.edit }))
+    const editor = () =>
+      screen.getByLabelText('billing', { selector: 'textarea' }) as HTMLTextAreaElement
+    fireEvent.change(editor(), { target: { value: draft } })
+    const review = async (before: string) => {
+      fireEvent.click(screen.getByRole('button', { name: F.save }))
+      const dialog = within(await screen.findByRole('dialog'))
+      expect(dialog.getByText(before.trim())).toBeTruthy()
+      expect(dialog.getByText(draft)).toBeTruthy()
+      fireEvent.click(dialog.getByRole('button', { name: F.save }))
+    }
+    await review(active.content)
+    if (failRefresh) {
+      const retry = await screen.findByRole('button', { name: msg.common.retry })
+      expect(editor().value).toBe(draft)
+      rejectRead = false
+      fireEvent.click(retry)
+    }
+    const resume = await screen.findByRole('button', { name: F.rebaseLatest(M.revLabel(4)) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(editor().value).toBe(draft)
+    expect(posts).toEqual([{ baseRevisionId: active.id, content: draft }])
+    expect(screen.getByRole('button', { name: F.save }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: F.compareLatest }))
+    const compare = within(await screen.findByRole('dialog'))
+    expect(compare.getByText(later.content)).toBeTruthy()
+    expect(compare.getByText(draft)).toBeTruthy()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    fireEvent.click(resume)
+    await review(later.content)
+    await waitFor(() => expect(posts[1]).toEqual({ baseRevisionId: later.id, content: draft }))
+    expect((await screen.findByLabelText('billing', { selector: 'pre' })).textContent).toBe(draft)
+    expect(client.getQueryState(precheck)?.isInvalidated).toBe(true)
+  },
+)

@@ -21,7 +21,6 @@ import (
 	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
-	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -771,9 +770,8 @@ func TestDeliveryContainerRetryBindingPostgres(t *testing.T) {
 	if changed == old.Content {
 		t.Fatal("worker image not found")
 	}
-	if _, err := k8s.CreateManualRevision(t.Context(), h.DB, h.EnvID, "worker", changed, "新修订", httpx.Actor{ID: p.CreatedBy}); err != nil {
-		t.Fatal(err)
-	}
+
+	h.API("POST", "/api/v1/environments/"+h.EnvID+"/k8s/manifests/worker/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: changed}, 201, nil)
 	reject(422, "precheck_stale")
 	recheckContainer(t, h, p.TargetVersionID, p.ID)
 	reject(409, "K8S_MANIFEST_REVISION_CHANGED")

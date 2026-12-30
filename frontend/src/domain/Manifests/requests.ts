@@ -68,7 +68,7 @@ export const previewManifest = (env: string, service: string, body: ManifestPrev
   api.post<ManifestPreview>(manifestPath(env, service) + '/preview', body)
 
 export const k8sManifestApi = {
-  create: (env: string, service: string, body: SaveManifestRevisionRequest) =>
+  save: (env: string, service: string, body: SaveManifestRevisionRequest) =>
     api.post<ManifestRevision>(manifestPath(env, service) + '/revisions', body),
   adopt: (env: string, service: string, id: string) =>
     api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/adopt`, {}),
@@ -76,13 +76,16 @@ export const k8sManifestApi = {
     api.post<ManifestRevision>(`${manifestPath(env, service)}/revisions/${enc(id)}/ignore`, {}),
 }
 
+export const manifestChangeKeys = (env: string) =>
+  [
+    ...manifestInvalidations(env),
+    [env, 'delivery', 'project'],
+    [env, 'delivery', 'precheck'],
+  ] as const
+
 export function useAdoptManifest(env: string, service: string, onSuccess: () => void) {
   return useAction((id: string) => k8sManifestApi.adopt(env, service, id), {
-    invalidate: [
-      ...manifestInvalidations(env),
-      [env, 'delivery', 'project'],
-      [env, 'delivery', 'precheck'],
-    ],
+    invalidate: manifestChangeKeys(env),
     success: msg.config.files.manifests.adopted,
     onSuccess,
   })

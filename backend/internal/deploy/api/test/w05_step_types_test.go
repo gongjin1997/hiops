@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"hiops/internal/delivery/k8s"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/step"
@@ -255,7 +254,6 @@ func w05CountTable(t *testing.T, db *sql.DB, query string, args ...any) int {
 //     duplicate active node_agents rejected fail-closed; script_risk_patterns blocks both hostaction and script;
 //     tampered ops_scripts content/digest mismatch fails closed with zero ops_job_targets.
 func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testing.T) {
-	ctx := context.Background()
 	curUser, err := user.Current()
 	if err != nil {
 		t.Fatalf("user.Current: %v", err)
@@ -410,10 +408,7 @@ spec:
         - name: w05-web
           image: w05-web:1.0.0
 `
-	manifestRev, err := k8s.CreateManualRevision(ctx, h.DB, h.EnvID, "w05-web", w05Manifest, "", httpx.Actor{ID: "w05-test"})
-	if err != nil {
-		t.Fatalf("CreateManualRevision: %v", err)
-	}
+	manifestRev := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "w05-web", "w05-pv-1", "1.0.0", w05Manifest)
 	var cTpl deployapi.TemplateRecord
 	h.API(http.MethodPost, base+"/templates", stepMap{
 		"name":    "w05-container-tpl",

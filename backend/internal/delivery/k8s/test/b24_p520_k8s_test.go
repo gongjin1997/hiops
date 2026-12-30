@@ -289,8 +289,8 @@ stringData:
   extra: "only-in-v2"
 `
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/web-a/revisions", envID), map[string]any{
-		"content": manifestA2,
-		"summary": "升级至 v2 并新增 extra Secret",
+		"content":        manifestA2,
+		"baseRevisionId": activeA.ID,
 	}, http.StatusCreated, nil)
 
 	// First: saving new manifest invalidates precheck (422 precheck_stale).

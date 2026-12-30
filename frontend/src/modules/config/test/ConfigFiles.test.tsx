@@ -317,7 +317,7 @@ it('409 关闭差异对话框并保留草稿，明确选择新版后才用新编
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: F.save }))
   }
   await save()
-  const rebase = await screen.findByRole('button', { name: F.rebaseLatest(2) })
+  const rebase = await screen.findByRole('button', { name: F.rebaseLatest(F.revision(2)) })
   expect(screen.queryByRole('dialog')).toBeNull()
   expect((screen.getByLabelText(bound.name) as HTMLTextAreaElement).value).toBe(draft)
   expect(posts).toEqual([{ expectedVersion: 1, content: draft }])

@@ -77,15 +77,19 @@ func TestManifestCatalogPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := "/api/v1/environments/" + h.EnvID + "/k8s/manifests/"
-	input := map[string]string{"content": manifestV1}
+	input := func(svc string) k8s.SaveManifestRevisionRequest {
+		t.Helper()
+		seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, svc, svc, svc, manifestV1+"\n# original", "actor")
+		return k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, Content: manifestV1}
+	}
 	for _, svc := range []string{"missing", "host", "pending"} {
-		requirePreviewField(t, h, base+svc+"/revisions", input, "service")
+		requirePreviewField(t, h, base+svc+"/revisions", input(svc), "service")
 	}
 	for _, svc := range []string{"local", "global"} {
-		h.API("POST", base+svc+"/revisions", input, 201, nil)
+		h.API("POST", base+svc+"/revisions", input(svc), 201, nil)
 	}
 	var count int
-	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1`, h.EnvID).Scan(&count); err != nil || count != 2 {
+	if err := h.DB.QueryRowContext(t.Context(), `SELECT count(*) FROM delivery_k8s_manifest_revisions WHERE environment_id=$1 AND status='active'`, h.EnvID).Scan(&count); err != nil || count != 2 {
 		t.Fatalf("revision count %d err=%v", count, err)
 	}
 	t.Log("ready containers accepted, host/importing/unknown rejected on service; 2 revisions")
@@ -179,13 +183,14 @@ func TestManifestPreviewPostgres(t *testing.T) {
 			}
 		}
 	}
-	r, body := doJSON(t, h, "POST", route+"/revisions", map[string]string{"content": previewSource})
+	seed := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "local", "v1", "v1", manifestV1, "actor")
+	r, body := doJSON(t, h, "POST", route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: seed.ID, Content: previewSource})
 	ensureSafe(body)
 	var rev k8s.ManifestRevision
 	if r.StatusCode != 201 || json.Unmarshal(body, &rev) != nil || rev.ID == "" || !strings.Contains(rev.Content, "已脱敏") {
 		t.Fatal("masked save response", r.StatusCode)
 	}
-	requirePreviewField(t, h, route+"/revisions", map[string]string{"content": rev.Content}, "content")
+	requirePreviewField(t, h, route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: rev.ID, Content: rev.Content}, "content")
 	r, body = doJSON(t, h, "GET", route+"/revisions", nil)
 	ensureSafe(body)
 	if r.StatusCode != 200 || !bytes.Contains(body, []byte("已脱敏")) {
@@ -435,7 +440,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	requirePreviewField(t, h, path, in, "service")
-	requirePreviewField(t, h, route+"/revisions", map[string]string{"content": manifestV1}, "service")
+	requirePreviewField(t, h, route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: rev.ID, Content: manifestV1}, "service")
 	if active := readPlanRevision(t, h, h.EnvID, "local"); active.ID != rev.ID {
 		t.Fatal("rejected service changed active revision")
 	}
@@ -448,7 +453,7 @@ func TestManifestPreviewPostgres(t *testing.T) {
 // Validate the public route using real project membership and a normal login.
 func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	ctx := t.Context()
+
 	h.AllowLocalOutbound()
 	var hits atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { hits.Add(1); w.WriteHeader(503) }))
@@ -460,13 +465,10 @@ func TestManifestPreviewReadBoundaryPostgres(t *testing.T) {
 		"enabled": true, "config": map[string]string{"apiServer": server.URL, "namespace": "isolated"},
 		"credentials": map[string]string{"bearerToken": "test-only"}}, 200, nil)
 	hits.Store(0)
-	var old, current k8s.ManifestRevision
-	h.API("POST", route+"/revisions", map[string]string{"content": manifestV1}, 201, &old)
-	h.API("POST", route+"/revisions", map[string]string{"content": strings.Replace(manifestV1, "ver: v1", "ver: v2", 1)}, 201, &current)
-	other, err := k8s.CreateManualRevision(ctx, h.DB, "main", "local", manifestV1, "", httpx.Actor{ID: "test"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	old := sampleproduct.SeedActiveManifest(t, h, h.EnvID, "local", "platform-72", "platform-72", manifestV1)
+	var current k8s.ManifestRevision
+	h.API("POST", route+"/revisions", k8s.SaveManifestRevisionRequest{BaseRevisionID: old.ID, Content: strings.Replace(manifestV1, "ver: v1", "ver: v2", 1)}, 201, &current)
+	other := sampleproduct.SeedActiveManifest(t, h, "main", "local", "platform-72", "platform-72", manifestV1)
 	// A pending proposal cannot become active merely by previewing it.
 	pending := sampleproduct.SeedManifestProposal(t, h, h.EnvID, "local", "platform-72", "v3", strings.Replace(manifestV1, "ver: v1", "ver: proposal", 1), "test")
 	var member struct {

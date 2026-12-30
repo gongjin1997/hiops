@@ -1,8 +1,8 @@
 import { validSegment } from '@/lib/request/identifiers'
 // 配置文件按应用分组，修订对比、保存和恢复共用一个编辑区。
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '@/lib/router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useRevisionEditor } from '../sections/useRevisionEditor'
 
 import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -10,7 +10,6 @@ import { CodeEditor, CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { envHref } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { useAction, errorText } from '@/lib/query/action'
-import { isApiError } from '@/lib/request/errors'
 import {
   configKeys,
   fileApi,
@@ -40,10 +39,7 @@ import {
   SideList,
   SplitPanel,
   Tag,
-  toast,
-  useCloseGuard,
   useConfirm,
-  useUnsavedGuard,
 } from '@/kit'
 
 const F = msg.config.files
@@ -94,10 +90,7 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
   const apps = useApplications(env)
   const [q, setQ] = useState('')
   const [creating, setCreating] = useState(false)
-  const all = useMemo(
-    () => (files.isError ? [] : (files.data?.items ?? [])),
-    [files.data, files.isError],
-  )
+  const all = useMemo(() => files.data?.items ?? [], [files.data])
   const selected = all.find((f) => f.id === id)
   const empty = !id && !all.length
   const [search] = useSearchParams()
@@ -133,7 +126,8 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
     )
 
   let right
-  if (files.error) right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />
+  if (files.error && !selected)
+    right = <ErrorState error={files.error} onRetry={() => void files.refetch()} />
   else if (files.isLoading) right = <PageLoading />
   else if (empty) {
     right = (
@@ -222,12 +216,6 @@ function ConfigFileList({ env, canWrite }: { env: string; canWrite: boolean }) {
   )
 }
 
-interface EditBase {
-  version: number
-  versionId: string
-  content: string
-}
-
 function FileDetail({
   versions,
   env,
@@ -242,25 +230,8 @@ function FileDetail({
   canWrite: boolean
 }) {
   const [sp, setSp] = useSearchParams()
-  const client = useQueryClient()
   const confirm = useConfirm()
-  const [editBase, setEditBase] = useState<EditBase | null>(null)
-  const editing = editBase !== null
-  const [draft, setDraft] = useState(file.content)
-  const [reviewing, setReviewing] = useState(false)
-  const [conflict, setConflict] = useState(false)
   const [compare, setCompare] = useState<ConfigFile | null>(null)
-  const [compareDraftLatest, setCompareDraftLatest] = useState(false)
-
-  const dirty = editing && editBase !== null && draft !== editBase.content
-  const remoteAdvanced =
-    editing &&
-    editBase !== null &&
-    (file.version !== editBase.version || file.versionId !== editBase.versionId)
-  useUnsavedGuard(dirty)
-  useEffect(() => {
-    if (remoteAdvanced) setReviewing(false)
-  }, [remoteAdvanced])
 
   const hasRevParam = sp.has('rev')
   const revParam = versions.data?.rev
@@ -268,67 +239,6 @@ function FileDetail({
   const revMissing = hasRevParam && revParam !== file.version && versions.isSuccess && !viewing
   const lang = languageOf(file.name)
 
-  const save = useAction(
-    (req: { expectedVersion: number; content: string }) => fileApi.update(env, file.id, req),
-    {
-      invalidate: [configKeys.files(env), configKeys.fileHistory(env, file.id)],
-      errorToast: false,
-      onSuccess: (r) => {
-        void toast.success(F.saved(r.version))
-        setEditBase(null)
-        setReviewing(false)
-        setConflict(false)
-        setCompareDraftLatest(false)
-        if (sp.has('rev'))
-          setSp(
-            (p) => {
-              p.delete('rev')
-              return p
-            },
-            { replace: true },
-          )
-      },
-    },
-  )
-
-  const onSaveError = (err: unknown) => {
-    if (isApiError(err) && err.status === 409) {
-      setConflict(true)
-      setReviewing(false)
-      void client.invalidateQueries({ queryKey: configKeys.files(env) })
-      void client.invalidateQueries({ queryKey: configKeys.fileHistory(env, file.id) })
-    }
-  }
-
-  const restore = (v: ConfigFile) => {
-    const expectedVersion = file.version
-    void confirm({
-      title: F.restoreTitle(v.version),
-      content: F.restoreBody,
-      okText: F.restore,
-      onOk: () =>
-        save.mutateAsync({ expectedVersion, content: v.content }, { onError: onSaveError }),
-    })
-  }
-
-  const exitEdit = () => {
-    setEditBase(null)
-    setDraft(file.content)
-    setConflict(false)
-    setReviewing(false)
-    setCompareDraftLatest(false)
-    save.reset()
-  }
-
-  const rebaseToLatest = () => {
-    setEditBase({ version: file.version, versionId: file.versionId, content: file.content })
-    setConflict(false)
-    setCompareDraftLatest(false)
-    save.reset()
-  }
-
-  const cancelEdit = useCloseGuard(dirty, exitEdit)
-  const canOpenReview = dirty && !conflict && !remoteAdvanced && !save.isPending && !versions.error
   const setRev = (v?: number) =>
     setSp(
       (p) => {
@@ -340,6 +250,35 @@ function FileDetail({
     )
   const back = () => setRev()
   const list = versions.isError ? [] : (versions.data?.items ?? [])
+  const current = {
+    id: file.versionId,
+    label: F.revision(file.version),
+    version: file.version,
+    content: file.content,
+  }
+  const edit = useRevisionEditor({
+    current,
+    name: file.name,
+    language: lang,
+    editable: canWrite && !hasRevParam,
+    invalidate: [configKeys.files(env)],
+    save: async (base, content) =>
+      F.saved(
+        (await fileApi.update(env, file.id, { expectedVersion: base.version, content })).version,
+      ),
+    onSaved: () => {
+      if (hasRevParam) back()
+    },
+    error: versions.error,
+    retry: () => void versions.refetch(),
+  })
+  const restore = (v: ConfigFile) =>
+    void confirm({
+      title: F.restoreTitle(v.version),
+      content: F.restoreBody,
+      okText: F.restore,
+      onOk: () => edit.restore({ source: current, content: v.content }),
+    })
   const sameAsCurrent = !!viewing && viewing.content === file.content
 
   return (
@@ -348,7 +287,7 @@ function FileDetail({
         <SectionTitle
           extra={
             <>
-              {!editing && (
+              {!edit.base && (
                 <Select
                   className="w-36"
                   aria-label={F.revisions}
@@ -378,41 +317,7 @@ function FileDetail({
                   {F.restore}
                 </Button>
               )}
-              {canWrite && !editing && !hasRevParam && (
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setEditBase({
-                      version: file.version,
-                      versionId: file.versionId,
-                      content: file.content,
-                    })
-                    setDraft(file.content)
-                    setConflict(false)
-                    save.reset()
-                  }}
-                >
-                  {F.edit}
-                </Button>
-              )}
-              {editing && (
-                <>
-                  <Button
-                    variant="outline"
-                    onClick={() => void cancelEdit()}
-                    disabled={save.isPending}
-                  >
-                    {F.cancelEdit}
-                  </Button>
-                  <Button
-                    title={!dirty ? F.noChange : undefined}
-                    disabled={!canOpenReview}
-                    onClick={() => setReviewing(true)}
-                  >
-                    {F.save}
-                  </Button>
-                </>
-              )}
+              {edit.actions}
             </>
           }
         >
@@ -421,18 +326,7 @@ function FileDetail({
             <Tag title={F.application}>{appName}</Tag>
           </span>
         </SectionTitle>
-        {versions.error && (
-          <Notice
-            type="error"
-            action={
-              <Button variant="outline" onClick={() => void versions.refetch()}>
-                {msg.common.retry}
-              </Button>
-            }
-          >
-            {errorText(versions.error)}
-          </Notice>
-        )}
+        {edit.notice}
         {(viewing || (hasRevParam && revParam === file.version)) && (
           <Notice
             type="info"
@@ -457,43 +351,9 @@ function FileDetail({
             {F.revMissing}
           </Notice>
         )}
-        {(conflict || remoteAdvanced) && (
-          <Notice
-            type="warning"
-            action={
-              editing && remoteAdvanced ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" onClick={() => setCompareDraftLatest(true)}>
-                    {F.compareLatest}
-                  </Button>
-                  <Button variant="outline" onClick={rebaseToLatest}>
-                    {F.rebaseLatest(file.version)}
-                  </Button>
-                </div>
-              ) : (
-                <Button variant="outline" onClick={() => void versions.refetch()}>
-                  {F.retryLatest}
-                </Button>
-              )
-            }
-          >
-            {remoteAdvanced && editBase
-              ? F.conflictWithLatest(editBase.version, file.version)
-              : F.conflict}
-          </Notice>
-        )}
       </PaneSection>
       <PaneFill>
-        {editing ? (
-          <CodeEditor
-            value={draft}
-            onChange={setDraft}
-            language={lang}
-            ariaLabel={file.name}
-            fill
-            onSave={() => canOpenReview && setReviewing(true)}
-          />
-        ) : (
+        {edit.editor ?? (
           <CodeViewer
             value={viewing ? viewing.content : file.content}
             language={lang}
@@ -502,26 +362,7 @@ function FileDetail({
           />
         )}
       </PaneFill>
-      <FormModal
-        open={reviewing}
-        title={F.diffTitle}
-        width={800}
-        onClose={() => setReviewing(false)}
-        onSubmit={() =>
-          editBase &&
-          canOpenReview &&
-          save.mutate(
-            { expectedVersion: editBase.version, content: draft },
-            { onError: onSaveError },
-          )
-        }
-        submitting={save.isPending}
-        submitText={F.save}
-        error={save.error && !conflict ? errorText(save.error) : undefined}
-      >
-        <Notice type="info">{F.diffBody}</Notice>
-        <DiffViewer before={editBase?.content ?? file.content} after={draft} language={lang} />
-      </FormModal>
+      {edit.modal}
       <FormModal
         open={!!compare}
         title={compare ? `${F.revision(compare.version)} · ${F.revision(file.version)}` : ''}
@@ -531,16 +372,6 @@ function FileDetail({
         readOnly
       >
         {compare && <DiffViewer before={compare.content} after={file.content} language={lang} />}
-      </FormModal>
-      <FormModal
-        open={compareDraftLatest}
-        title={F.compareLatestTitle(file.version)}
-        width={800}
-        onClose={() => setCompareDraftLatest(false)}
-        onSubmit={() => setCompareDraftLatest(false)}
-        readOnly
-      >
-        <DiffViewer before={file.content} after={draft} language={lang} />
       </FormModal>
     </>
   )

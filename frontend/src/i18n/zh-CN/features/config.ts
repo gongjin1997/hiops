@@ -149,13 +149,13 @@ export const config = {
     noChange: '内容没有变化',
     saved: (n: number) => `已保存为 V${n}`,
     created: '配置文件已创建',
-    conflict: '文件已被其他人更新，请重新核对最新修订。',
+    conflict: '当前修订已变化，请重新核对。',
     retryLatest: '重新读取最新修订',
-    conflictWithLatest: (base: number, latest: number) =>
-      `当前草稿基于 V${base}，文件已更新到 V${latest}；草稿已保留，请先对比最新修订再继续编辑或放弃修改。`,
+    conflictWithLatest: (base: string, latest: string) =>
+      `草稿基于 ${base}，当前修订是 ${latest}。草稿已保留，请核对差异后继续编辑。`,
     compareLatest: '对比最新修订',
-    compareLatestTitle: (latest: number) => `最新修订 V${latest} 与当前草稿的差异`,
-    rebaseLatest: (latest: number) => `基于 V${latest} 继续编辑`,
+    compareLatestTitle: (latest: string) => `最新修订 ${latest} 与当前草稿的差异`,
+    rebaseLatest: (latest: string) => `基于 ${latest} 继续编辑`,
     restoreSameContent: '与当前修订内容一致，无需重复选回',
     invalidHistory: '配置修订与所选文件不一致，请重新读取。',
     revMissing: '未找到指定的历史修订，已展示当前修订。',
@@ -206,7 +206,7 @@ export const config = {
       adoptTitle: (n: number) => `采用修订 R${n} 为当前生效清单？`,
       adoptBody: '后续交付工程将使用该修订渲染并部署。',
       ignoreTitle: (n: number) => `忽略版本提议 R${n}？`,
-      ignoreBody: '忽略后将继续保留当前环境生效修订，不再阻断预检。',
+      ignoreBody: '忽略后不改变生效修订。以后仍可从修订历史中采用这份清单。',
       saved: (n: number) => `已保存为 R${n}`,
       clusterLoading: '正在读取本环境的集群状态',
       clusterError: '无法确认本环境的集群状态',
@@ -225,8 +225,9 @@ export const config = {
       reenter: 'Secret 已脱敏。请重新填写完整内容，不能保存脱敏标记。',
       secretReview:
         '本次内容包含 Secret。为保护敏感值，此处不展示修改差异。请确认已完整填写后再保存。',
-      pendingNotice: (n: number) =>
-        `当前服务有 ${n} 条版本基线提议尚未处理；处理前部署前检查不会通过。`,
+      reviewProposals: '查看提议',
+      needsAdoption: '还没有生效的清单。请先采用一份修订，再执行部署前检查。',
+      pendingNotice: (revision: number) => `新提议尚未采用，部署将继续使用 R${revision}。`,
     },
   },
   masterData: {

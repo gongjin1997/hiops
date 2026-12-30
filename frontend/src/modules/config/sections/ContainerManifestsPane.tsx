@@ -6,22 +6,21 @@ import { Navigate, useNavigate, useParams, useSearchParams } from '@/lib/router'
 
 import { FileText } from 'lucide-react'
 import { msg } from '@/i18n'
-import { CodeEditor, CodeViewer, DiffViewer } from '@/domain/Code/Code'
+import { CodeViewer, DiffViewer } from '@/domain/Code/Code'
 import { envHref } from '@/lib/env'
 import { usePageCrumbs } from '@/lib/page/meta'
-import { errorText, useAction } from '@/lib/query/action'
+import { useAction } from '@/lib/query/action'
 import { labelOf } from '@/lib/status'
 import { ManifestPreview } from '@/domain/Manifests/ManifestPreview'
 import {
-  manifestInvalidations,
+  manifestChangeKeys,
   k8sManifestApi,
   useAdoptManifest,
   useManifestRevisions,
   useManifests,
 } from '@/domain/Manifests/requests'
 import type { ManifestRevision } from '@/api/schema'
-import { isApiError } from '@/lib/request/errors'
-import { containsMask } from '../util'
+import { useRevisionEditor } from './useRevisionEditor'
 import { planHref } from '@/lib/env/product'
 import {
   BlockState,
@@ -48,10 +47,7 @@ import {
   Tag,
   Time,
   TIME_WIDTH,
-  toast,
-  useCloseGuard,
   useConfirm,
-  useUnsavedGuard,
 } from '@/kit'
 
 const F = msg.config.files
@@ -75,10 +71,7 @@ export function ContainerManifestsPane(access: ManifestAccess) {
   const navigate = useNavigate()
   const list = useManifests(env)
   const [q, setQ] = useState('')
-  const all = useMemo(
-    () => (list.isError ? [] : (list.data?.items ?? [])),
-    [list.data, list.isError],
-  )
+  const all = useMemo(() => list.data?.items ?? [], [list.data])
   const filtered = useMemo(() => {
     const kw = q.trim().toLowerCase()
     return all.filter((item) => !kw || item.serviceName.toLowerCase().includes(kw))
@@ -100,7 +93,8 @@ export function ContainerManifestsPane(access: ManifestAccess) {
       />
     )
 
-  if (list.error) return <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+  if (list.error && !active)
+    return <ErrorState error={list.error} onRetry={() => void list.refetch()} />
   if (list.isLoading) return <PageLoading />
   if (!all.length)
     return (
@@ -172,25 +166,21 @@ function ManifestServiceDetail({
 }: ManifestAccess & { service: string }) {
   const revs = useManifestRevisions(env, service)
   const confirm = useConfirm()
-  const [editing, setEditing] = useState(false)
-  const [draft, setDraft] = useState('')
-  const [reviewing, setReviewing] = useState(false)
   const [tab, setTab] = useState('content')
   const [sp, setSp] = useSearchParams()
   const revId = sp.get('rev')
   // 详情只使用同一批修订。目录读取后可能已有提议被采用或忽略。
-  const { revisions, active, base, pendingCount } = useMemo(() => {
+  const { revisions, active, target, pendingCount } = useMemo(() => {
     const revisions = revs.data?.items ?? []
     const active = revisions.find((r) => r.status === 'active')
     const pending = revisions.filter((r) => r.status === 'pending')
     return {
       revisions,
       active,
-      base: active ?? pending[0] ?? revisions[0],
+      target: active ?? pending[0],
       pendingCount: pending.length,
     }
   }, [revs.data])
-  const activeContent = base?.content ?? ''
   const viewing = revisions.find((r) => r.id === revId)
   const setViewing = (r: ManifestRevision | null) =>
     setSp(
@@ -203,27 +193,25 @@ function ManifestServiceDetail({
     )
   const [compare, setCompare] = useState<ManifestRevision | null>(null)
 
-  const dirty = editing && draft !== activeContent
-  useUnsavedGuard(dirty)
-  const cancelEdit = useCloseGuard(dirty, () => {
-    setEditing(false)
-    setDraft('')
-    save.reset()
-  })
-  const masked = containsMask(draft)
-  const canSave = dirty && !masked && !!draft.trim()
-
-  const invalidate = manifestInvalidations(env)
-  const save = useAction(() => k8sManifestApi.create(env, service, { content: draft }), {
-    invalidate,
-    errorToast: false,
-    onSuccess: (r) => {
-      void toast.success(M.saved(r.revision))
-      setEditing(false)
-      setDraft('')
-      setReviewing(false)
-      setViewing(null)
+  const edit = useRevisionEditor({
+    current: target && {
+      id: target.id,
+      label: M.revLabel(target.revision),
+      content: target.content,
+      revision: target,
     },
+    name: service,
+    language: 'yaml',
+    editable: canWrite && !viewing,
+    manifest: true,
+    invalidate: manifestChangeKeys(env),
+    save: async (base, content) =>
+      M.saved(
+        (await k8sManifestApi.save(env, service, { baseRevisionId: base.id, content })).revision,
+      ),
+    onSaved: () => setViewing(null),
+    error: revs.error,
+    retry: () => void revs.refetch(),
   })
   const showActive = () => {
     setViewing(null)
@@ -231,7 +219,7 @@ function ManifestServiceDetail({
   }
   const adopt = useAdoptManifest(env, service, showActive)
   const ignore = useAction((id: string) => k8sManifestApi.ignore(env, service, id), {
-    invalidate,
+    invalidate: manifestChangeKeys(env),
     success: M.ignored,
     onSuccess: showActive,
   })
@@ -252,8 +240,9 @@ function ManifestServiceDetail({
       onOk: () => ignore.mutateAsync(r.id),
     })
 
-  const currentRev = viewing ?? base
-  if (revs.error) return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
+  const currentRev = edit.base?.revision ?? viewing ?? target ?? revisions[0]
+  if (revs.error && !edit.base)
+    return <ErrorState error={revs.error} onRetry={() => void revs.refetch()} />
   if (revs.isLoading) return <BlockState title={M.revision} />
   if (!currentRev || (revId && !viewing))
     return (
@@ -319,12 +308,11 @@ function ManifestServiceDetail({
                 label: F.compare,
                 onClick: () => setCompare(r),
               },
-              canWrite &&
-                r.status !== 'ignored' && {
-                  key: 'adopt',
-                  label: M.adopt,
-                  onClick: () => confirmAdopt(r),
-                },
+              canWrite && {
+                key: 'adopt',
+                label: M.adopt,
+                onClick: () => confirmAdopt(r),
+              },
               canWrite &&
                 r.status === 'pending' && {
                   key: 'ignore',
@@ -339,7 +327,7 @@ function ManifestServiceDetail({
 
   return (
     <>
-      {!editing && (
+      {!edit.base && (
         <SubTabs
           aria-label={service}
           active={tab}
@@ -357,31 +345,9 @@ function ManifestServiceDetail({
             <SectionTitle
               extra={
                 <>
-                  {canWrite && !editing && !viewing && (
-                    <Button
-                      variant="outline"
-                      onClick={() => {
-                        setDraft(activeContent)
-                        setEditing(true)
-                        save.reset()
-                      }}
-                    >
-                      {F.edit}
-                    </Button>
-                  )}
-                  {editing && (
-                    <>
-                      <Button
-                        variant="outline"
-                        onClick={() => void cancelEdit()}
-                        disabled={save.isPending}
-                      >
-                        {F.cancelEdit}
-                      </Button>
-                      <Button disabled={!canSave} onClick={() => setReviewing(true)}>
-                        {F.save}
-                      </Button>
-                    </>
+                  {edit.actions}
+                  {canWrite && !edit.base && currentRev.status !== 'active' && (
+                    <Button onClick={() => confirmAdopt(currentRev)}>{M.adopt}</Button>
                   )}
                 </>
               }
@@ -396,8 +362,21 @@ function ManifestServiceDetail({
                 )}
               </span>
             </SectionTitle>
-            {editing && masked && <Notice type="warning">{M.reenter}</Notice>}
-            {pendingCount > 0 && <Notice type="warning">{M.pendingNotice(pendingCount)}</Notice>}
+            {edit.notice}
+            {!edit.base && (!active || pendingCount > 0) && (
+              <Notice
+                type={active ? 'info' : 'warning'}
+                action={
+                  active && !viewing ? (
+                    <Button variant="link" onClick={() => setTab('history')}>
+                      {M.reviewProposals}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {active ? M.pendingNotice(active.revision) : M.needsAdoption}
+              </Notice>
+            )}
             {viewing && (
               <Notice
                 type="info"
@@ -412,16 +391,7 @@ function ManifestServiceDetail({
             )}
           </PaneSection>
           <PaneFill>
-            {editing ? (
-              <CodeEditor
-                value={draft}
-                onChange={setDraft}
-                language="yaml"
-                ariaLabel={service}
-                fill
-                onSave={() => canSave && setReviewing(true)}
-              />
-            ) : (
+            {edit.editor ?? (
               <CodeViewer value={currentRev.content} language="yaml" ariaLabel={service} fill />
             )}
           </PaneFill>
@@ -479,25 +449,7 @@ function ManifestServiceDetail({
           ariaLabel={F.revisions}
         />
       )}
-      <FormModal
-        open={reviewing}
-        title={F.diffTitle}
-        width={800}
-        onClose={() => setReviewing(false)}
-        onSubmit={() => canSave && save.mutate()}
-        submitting={save.isPending}
-        submitText={F.save}
-        error={save.error ? manifestError(save.error) : undefined}
-      >
-        {draft.includes('Secret') ? (
-          <Notice type="warning">{M.secretReview}</Notice>
-        ) : (
-          <>
-            <Notice type="info">{F.diffBody}</Notice>
-            <DiffViewer before={activeContent} after={draft} language="yaml" />
-          </>
-        )}
-      </FormModal>
+      {edit.modal}
       <FormModal
         open={!!compare}
         title={
@@ -515,11 +467,5 @@ function ManifestServiceDetail({
         )}
       </FormModal>
     </>
-  )
-}
-
-function manifestError(error: unknown) {
-  return (
-    (isApiError(error) && error.fieldErrors.map((f) => f.message).join(' · ')) || errorText(error)
   )
 }

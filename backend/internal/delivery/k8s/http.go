@@ -28,8 +28,8 @@ func init() {
 
 // SaveManifestRevisionRequest is the request body for creating a new manual container manifest revision.
 type SaveManifestRevisionRequest struct {
-	Content string `json:"content" label:"容器清单 YAML 内容"`
-	Summary string `json:"summary,omitempty" label:"变更说明"`
+	BaseRevisionID string `json:"baseRevisionId" label:"开始编辑的修订" required:"true"`
+	Content        string `json:"content" label:"容器清单 YAML 内容" required:"true"`
 }
 
 // K8sDriftCheckRequest is the optional filter for Kubernetes cluster drift check.
@@ -114,7 +114,7 @@ func (a API) RegisterRoutes(m *http.ServeMux) {
 		Scope:       httpx.ScopeEnvironment,
 		Tag:         "config",
 		OperationID: "createServiceK8sManifestRevision",
-		Summary:     "保存容器服务的新清单修订（仅允许命名空间级白名单对象）",
+		Summary:     "从当前修订或第一份待确认提议修改现场清单",
 		Request:     SaveManifestRevisionRequest{},
 		Response:    ManifestRevision{},
 	}, a.handleCreateRevision)
@@ -254,9 +254,17 @@ func (a API) handleCreateRevision(w http.ResponseWriter, r *http.Request) {
 		httpx.FailField(w, "content", "容器清单内容不能为空")
 		return
 	}
-	rev, err := CreateManualRevision(r.Context(), a.DB, envID, svc, req.Content, req.Summary, actor)
+	if strings.TrimSpace(req.BaseRevisionID) == "" {
+		httpx.FailField(w, "baseRevisionId", "请从当前清单修订开始编辑")
+		return
+	}
+	rev, err := saveRevision(r.Context(), a.DB, envID, svc, req, actor)
 	if err != nil {
 		switch {
+		case errors.Is(err, errRevisionChanged):
+			httpx.Fail(w, http.StatusConflict, err.Error())
+		case errors.Is(err, errRevisionSame):
+			httpx.FailField(w, "content", err.Error())
 		case errors.Is(err, errManifestService):
 			httpx.FailField(w, "service", errManifestService.Error())
 		case errors.Is(err, errManifestContent):

@@ -8,6 +8,7 @@ import (
 
 	"hiops/internal/delivery/k8s"
 	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
 )
 
 // SeedManifestProposal 为已采用或已忽略等场景准备独立提议。
@@ -32,6 +33,34 @@ func SeedManifestProposal(t *testing.T, h *ClusterHarness, env, service, version
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return rev
+}
+
+// SeedActiveManifest 通过提议和采用两个业务动作准备当前清单。
+func SeedActiveManifest(t *testing.T, h *ClusterHarness, env, service, versionID, release, content string) k8s.ManifestRevision {
+	t.Helper()
+	ctx := t.Context()
+	revs, err := k8s.ListServiceRevisions(ctx, h.DB, env, service)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var id string
+	for _, r := range revs {
+		if r.SourceVersionID == versionID && r.Content == content {
+			if r.Status == k8s.RevisionStatusActive {
+				return r
+			}
+			id = r.ID
+			break
+		}
+	}
+	if id == "" {
+		id = SeedManifestProposal(t, h, env, service, versionID, release, content, "tester").ID
+	}
+	rev, err := k8s.DecideRevision(ctx, h.DB, env, service, id, k8s.RevisionStatusActive, httpx.Actor{ID: "tester"})
+	if err != nil {
 		t.Fatal(err)
 	}
 	return rev
