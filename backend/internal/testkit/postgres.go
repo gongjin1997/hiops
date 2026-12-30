@@ -3,6 +3,7 @@
 package testkit
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -119,6 +120,26 @@ func AddEnvironment(t testing.TB, platform *sql.DB, id string) *sql.DB {
 		return schema.CreateEnvironment(t.Context(), tx, id)
 	})
 	return open(t, withSearchPath(t, os.Getenv(DatabaseEnv), store.EnvironmentNamespace(base, id)+","+base))
+}
+
+// WaitBlockedWriter waits for a competing request to be blocked by this transaction.
+func WaitBlockedWriter(ctx context.Context, tx *sql.Tx, done <-chan struct{}) error {
+	for {
+		var waiting bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
+			return err
+		}
+		if waiting {
+			return nil
+		}
+		select {
+		case <-done:
+			return sql.ErrNoRows
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
 }
 
 // InTx commits a test fixture in one transaction or fails the test.

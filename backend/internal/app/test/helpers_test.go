@@ -323,23 +323,3 @@ func provisionEnvironmentMember(t *testing.T, request testJSONRequest, firstLogi
 	post("PUT", "/system/environments/"+envID+"/members/"+id, map[string]string{"level": level}, 200)
 	return id
 }
-
-// Wait until a competing request is blocked by this exact transaction.
-func waitBlockedWriter(ctx context.Context, tx *sql.Tx, done <-chan struct{}) error {
-	for {
-		var waiting bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM pg_locks WHERE NOT granted AND pg_backend_pid()=ANY(pg_blocking_pids(pid)))`).Scan(&waiting); err != nil {
-			return err
-		}
-		if waiting {
-			return nil
-		}
-		select {
-		case <-done:
-			return sql.ErrNoRows
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Millisecond):
-		}
-	}
-}

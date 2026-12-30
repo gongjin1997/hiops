@@ -104,7 +104,7 @@ func TestCanceledIncidentWritePostgres(t *testing.T) {
 		_ = tx.Rollback()
 		<-finished
 	}()
-	if err := waitBlockedWriter(ctx, tx, finished); err != nil {
+	if err := testkit.WaitBlockedWriter(ctx, tx, finished); err != nil {
 		t.Fatalf("incident writer did not reach the lock: %v", err)
 	}
 	cancel()
