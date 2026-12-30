@@ -362,8 +362,8 @@ func (s *Service) createSystemEnvironment(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer tx.Rollback()
-	_, err = tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,maintenance_readonly,local_deployment_parameters,stage_root)
- VALUES($1,$2,$3,$4,$5,$6,$7)`, v.ID, v.Name, v.Class, v.Description, v.MaintenanceReadOnly, v.LocalDeploymentParameters, v.StageRoot)
+	err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO env_environments(id,name,environment_class,environment_description,maintenance_readonly,local_deployment_parameters,stage_root)
+ VALUES($1,$2,$3,$4,$5,$6,$7)`, v.ID, v.Name, v.Class, v.Description, v.MaintenanceReadOnly, v.LocalDeploymentParameters, v.StageRoot))
 	if err == nil {
 		err = iam.SetUserEnvLevelTx(ctx, tx, v.ID, actor.ID, perm.LevelManage)
 	}
@@ -511,8 +511,8 @@ func (s *Service) deleteSystemEnvironment(w http.ResponseWriter, r *http.Request
 		httpx.Fail(w, 409, fmt.Sprintf("环境里还有 %d 个执行没有结束，等执行结束或终止后再删除", active))
 		return
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE env_environments SET deleted_at=clock_timestamp(),deleted_by=$2,
- environment_revision=environment_revision+1 WHERE id=$1`, id, actor.ID)
+	err = store.RequireOne(tx.ExecContext(ctx, `UPDATE env_environments SET deleted_at=clock_timestamp(),deleted_by=$2,
+ environment_revision=environment_revision+1 WHERE id=$1`, id, actor.ID))
 	if err == nil {
 		_, err = tx.ExecContext(ctx, `UPDATE iam_sessions SET environment_id=NULL WHERE environment_id=$1`, id)
 	}
@@ -540,9 +540,27 @@ func (s *Service) readEnvironmentAdministrator(w http.ResponseWriter, r *http.Re
 			canReadPlatform = true
 		}
 	}
-	var allowed bool
-	err := s.DB.QueryRowContext(r.Context(), store.EnvironmentAdministrationQuery, r.PathValue("environment"), actor.ID, canReadPlatform).Scan(&allowed)
+	return checkEnvironmentManagement(w, s.DB.QueryRowContext(r.Context(), store.EnvironmentAdministrationQuery, r.PathValue("environment"), actor.ID, canReadPlatform))
+}
+
+// Recheck management rights under the same locks as the write. Platform
+// read permission alone never authorizes a registry or membership change.
+func lockEnvironmentManagement(w http.ResponseWriter, r *http.Request, tx *sql.Tx, env, actorID string) bool {
+	_, admin, err := iam.LockLocalSession(r, tx, actorID, false)
 	if err != nil {
+		httpx.ChangeHTTP(w, err)
+		return false
+	}
+	if err := store.LockReleaseProject(r.Context(), tx, env); err != nil {
+		httpx.InternalError(w, err)
+		return false
+	}
+	return checkEnvironmentManagement(w, tx.QueryRowContext(r.Context(), store.EnvironmentAdministrationQuery, env, actorID, admin))
+}
+
+func checkEnvironmentManagement(w http.ResponseWriter, row *sql.Row) bool {
+	var allowed bool
+	if err := row.Scan(&allowed); err != nil {
 		httpx.InternalError(w, err)
 		return false
 	}
@@ -618,23 +636,7 @@ func (s *Service) writeSystemEnvironmentMember(w http.ResponseWriter, r *http.Re
 		httpx.InternalError(w, err)
 		return
 	}
-	_, platformAdmin, err := iam.LockLocalSession(r, tx, actor.ID, false)
-	if err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	if err = store.LockReleaseProject(ctx, tx, environment); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var allowed bool
-	err = tx.QueryRowContext(ctx, store.EnvironmentAdministrationQuery, environment, actor.ID, platformAdmin).Scan(&allowed)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if !allowed {
-		httpx.Fail(w, 404, "环境不存在或尚未授权管理")
+	if !lockEnvironmentManagement(w, r, tx, environment, actor.ID) {
 		return
 	}
 	if target == actor.ID {

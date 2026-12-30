@@ -9,6 +9,7 @@ import (
 
 	"hiops/internal/delivery/wire"
 	"hiops/internal/flow"
+	"hiops/internal/testkit"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -182,6 +183,10 @@ func TestSystemEnvironmentSoftDeletePostgres(t *testing.T) {
 	}
 	admin := loginProjectionUser(t, h, "admin")
 	var env systemEnvironmentView
+	func() {
+		defer testkit.SkipWrite(t, s.DB, "INSERT", "env_environments")()
+		request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 500, nil)
+	}()
 	request("POST", testSystemEnvironments, map[string]string{"name": "待删环境", "class": "staging"}, admin, 201, &env)
 	if _, err := s.Envs.Open(ctx, env.ID); err != nil {
 		t.Fatal(err)
@@ -227,7 +232,12 @@ FROM flow_versions v CROSS JOIN slot WHERE v.environment_id=$1 AND v.template='r
 	request("DELETE", envPath, nil, admin, 409, nil)
 	exec(`UPDATE exec_runs SET status='succeeded',finished_at=clock_timestamp() WHERE id='delete-guard'`)
 	var deleted map[string]any
-	request("DELETE", envPath+"?revision="+fmt.Sprint(env.Revision), nil, admin, 200, &deleted)
+	delPath := envPath + "?revision=" + fmt.Sprint(env.Revision)
+	func() {
+		defer testkit.SkipWrite(t, s.DB, "UPDATE", "env_environments", "NEW.deleted_at IS NOT NULL")()
+		request("DELETE", delPath, nil, admin, 500, nil)
+	}()
+	request("DELETE", delPath, nil, admin, 200, &deleted)
 	if deleted["deleted"] != true || deleted["id"] != env.ID {
 		t.Fatalf("unexpected delete response: %v", deleted)
 	}
@@ -377,6 +387,10 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 			t.Fatal("credentials returned from settings API")
 		}
 	}
+	func() {
+		defer testkit.SkipWrite(t, db, "INSERT", "env_registries")()
+		put(a, 500)
+	}()
 	put(a, 200)
 	if view.Revision != 1 || !view.HasCredentials {
 		t.Fatal(view)
@@ -393,6 +407,10 @@ func TestEnvironmentRegistrySettingsPostgres(t *testing.T) {
 	target["url"] = "https://different.invalid"
 	put(a, 422)
 	target["url"] = "https://registry.invalid"
+	func() {
+		defer testkit.SkipWrite(t, db, "UPDATE", "env_registries")()
+		put(a, 500)
+	}()
 	put(a, 200)
 	if view.Revision != 2 {
 		t.Fatal(view)

@@ -17,7 +17,6 @@ import (
 
 	auditpkg "hiops/internal/audit"
 	"hiops/internal/environment/ociregistry"
-	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/keyring"
 	"hiops/internal/outbound"
@@ -162,23 +161,7 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	defer tx.Rollback()
-	_, admin, err := iam.LockLocalSession(r, tx, actor.ID, false)
-	if err != nil {
-		httpx.ChangeHTTP(w, err)
-		return
-	}
-	if err = store.LockReleaseProject(ctx, tx, env); err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	var allowed bool
-	err = tx.QueryRowContext(ctx, store.EnvironmentAdministrationQuery, env, actor.ID, admin).Scan(&allowed)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	if !allowed {
-		httpx.Fail(w, 404, "环境不存在或尚未授权管理")
+	if !lockEnvironmentManagement(w, r, tx, env, actor.ID) {
 		return
 	}
 	old, err := readRegisteredRegistry(tx.QueryRowContext(ctx, selectEnvironmentRegistry+" FOR UPDATE", env))
@@ -212,10 +195,10 @@ func (s *Service) writeRegistrySettings(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	revision := old.Revision + 1
-	_, err = tx.ExecContext(ctx, `INSERT INTO env_registries (environment_id,registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,sealed_credentials,revision)
+	err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO env_registries (environment_id,registry_url,registry_namespace,token_realm,auth_mode,ca_cert_pem,allow_insecure_http,sealed_credentials,revision)
 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT (environment_id) DO UPDATE SET registry_url=excluded.registry_url,
 registry_namespace=excluded.registry_namespace,token_realm=excluded.token_realm,auth_mode=excluded.auth_mode,ca_cert_pem=excluded.ca_cert_pem,
-allow_insecure_http=excluded.allow_insecure_http,sealed_credentials=excluded.sealed_credentials,revision=excluded.revision`, env, in.URL, in.Namespace, in.TokenRealm, in.Mode, in.CACertPEM, in.AllowInsecureHTTP, nullableRegistryCiphertext(sealed), revision)
+allow_insecure_http=excluded.allow_insecure_http,sealed_credentials=excluded.sealed_credentials,revision=excluded.revision`, env, in.URL, in.Namespace, in.TokenRealm, in.Mode, in.CACertPEM, in.AllowInsecureHTTP, nullableRegistryCiphertext(sealed), revision))
 	if err == nil {
 		err = auditpkg.Record(ctx, tx, env, actor.ID, "environment.registry.update", env)
 	}
