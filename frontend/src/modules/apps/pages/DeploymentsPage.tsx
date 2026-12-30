@@ -11,7 +11,7 @@ import { deploymentRecordHref } from '@/lib/executions/links'
 import { formatActorName } from '@/lib/format'
 import { useCursorPager, useListState } from '@/lib/list'
 import { retryLabel, useStackActions } from './useStackActions'
-import { isRunning, releaseActive, retryableRelease } from '@/lib/executions/state'
+import { isRunning } from '@/lib/executions/state'
 import { useRecords } from '../records'
 import { useAccess, type Access } from '../publish/catalog/access'
 import { useReleaseActions } from '../publish/records/Actions'
@@ -62,8 +62,6 @@ function DeploymentList({ s }: { s: Access }) {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const canExec = perms.has('deploy.stack:execute')
-  const canPublish = perms.has('release.release:execute')
-  const canRollback = perms.has('release.release:rollback') || canPublish
   const list = useListState({ filterKeys: ['kind', 'status', 'application', 'serviceName'] })
   const records = useRecords(s, list)
   const pager = useCursorPager(
@@ -94,39 +92,7 @@ function DeploymentList({ s }: { s: Access }) {
     width: canExec && canRead ? 184 : 110,
     render: (_, r) =>
       r.kind === 'release' ? (
-        <RowActions
-          actions={[
-            canPublish && releaseActive(r.status)
-              ? {
-                  key: 'cancel',
-                  label: R.cancel,
-                  danger: true,
-                  disabled: releases.busy,
-                  disabledReason: S.waiting,
-                  onClick: () => releases.cancel(r),
-                }
-              : false,
-            canPublish && retryableRelease(r.status)
-              ? {
-                  key: 'retry',
-                  label: R.retry,
-                  disabled: releases.busy,
-                  disabledReason: S.waiting,
-                  onClick: () => releases.derive(r.id, 'retry'),
-                }
-              : false,
-            canRollback && r.status === 'succeeded'
-              ? {
-                  key: 'rollback',
-                  label: R.rollback,
-                  danger: true,
-                  disabled: releases.busy,
-                  disabledReason: S.waiting,
-                  onClick: () => releases.derive(r.id, 'rollback'),
-                }
-              : false,
-          ]}
-        />
+        <RowActions max={2} actions={releases.choices(r)} />
       ) : r.status === 'unavailable' ? null : (
         <RowActions
           max={2}
@@ -255,7 +221,7 @@ function DeploymentList({ s }: { s: Access }) {
       width: TIME_WIDTH,
       render: (_, r) => <Time value={r.createdAt} />,
     },
-    ...(canExec || canRollback ? [opsColumn] : []),
+    ...(canExec || releases.publish || releases.rollback ? [opsColumn] : []),
   ]
 
   const table = (
@@ -267,7 +233,7 @@ function DeploymentList({ s }: { s: Access }) {
       query={records}
       notice={
         <>
-          {canPublish && !s.create && <Notice>{L.access}</Notice>}
+          {releases.publish && !s.create && <Notice>{L.access}</Notice>}
           {list.before && (records.isError || (!records.isFetching && !rows?.length)) && (
             <Button variant="outline" onClick={() => list.setBefore(undefined)}>
               {L.first}

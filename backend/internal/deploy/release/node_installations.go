@@ -22,13 +22,13 @@ type nodeInstallation struct {
 	PreviousArtifactVersion string `json:"previousArtifactVersion,omitempty"`
 }
 
-var nodeAvailability = hostref.NodeRetired("n") + `,n.token_hash='',
+const nodeAvailability = `n.blocked_reason,
  coalesce(n.retired_at IS NULL AND h.lifecycle='maintenance',false)`
 
 var nodeListColumns = `SELECT n.id,n.environment_id,n.name,n.address,n.last_seen,n.disabled_at,coalesce(n.reported_version,''),
- ` + hostref.AgentResponding("n") + `,` + nodeAvailability
+ (n.blocked_reason='' AND ` + hostref.LockedHeartbeat("n") + `),` + hostref.NodeRetired("n") + `,` + nodeAvailability
 
-const nodeListFrom = ` FROM node_agents n LEFT JOIN cmdb_hosts h ON h.id=n.host_asset_id AND h.deleted_at IS NULL`
+const nodeListFrom = ` FROM release_nodes n LEFT JOIN cmdb_hosts h ON h.id=n.host_asset_id AND h.deleted_at IS NULL`
 
 // 批量查询只需要维护中的关联，让数据库在连接前先筛掉其他主机。
 const nodeMaintenanceFrom = nodeListFrom + ` AND h.lifecycle='maintenance'`
@@ -76,10 +76,9 @@ func readCatalogNodes(ctx context.Context, tx *sql.Tx, env, application, nodeID 
 		query, args = nodeDetailQuery, append(args, nodeID)
 	}
 	return store.Rows(ctx, tx, func(row *sql.Rows, n *CatalogNode) error {
-		var st releaseNodeState
 		var x *nodeInstallation
-		var recorded bool
-		cols := []any{&st.retired, &st.pending, &n.Maintenance}
+		var recorded, retired bool
+		cols := []any{&retired, &n.ReleaseBlockedReason, &n.Maintenance}
 		if application != "" {
 			x = &nodeInstallation{}
 			cols = append(cols, &recorded, &x.ReleaseID, &x.TaskID, &x.Operation, &x.ArtifactID, &x.ArtifactName, &x.ArtifactVersion, &x.PreviousArtifactID, &x.PreviousArtifactVersion)
@@ -89,11 +88,9 @@ func readCatalogNodes(ctx context.Context, tx *sql.Tx, env, application, nodeID 
 		if err := n.scan(row, cols...); err != nil {
 			return err
 		}
-		st.disabled = n.DisabledAt != nil
-		if st.retired {
+		if retired {
 			n.Status = "offline"
 		}
-		n.ReleaseBlockedReason = st.unavailable()
 		if x != nil {
 			n.Installation = x.evidence(application, n.ReleaseBlockedReason != "", recorded)
 		}

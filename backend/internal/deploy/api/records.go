@@ -30,7 +30,8 @@ type DeploymentRecord struct {
 	ConfigVersionID string    `json:"configVersionId,omitempty" label:"配置修订"`
 	NodeCount       int       `json:"nodeCount" required:"true" label:"发布目标数"`
 	ExecutionRunID  string    `json:"executionRunId" label:"堆栈执行编号"`
-	CanRetry        bool      `json:"canRetry" required:"true" label:"堆栈存在可重试步骤"`
+	CanRetry        bool      `json:"canRetry" required:"true" label:"有可重试的步骤或节点"`
+	CanRollback     bool      `json:"canRollback" required:"true" label:"有可回滚的节点"`
 	Status          string    `json:"status" label:"执行状态"`
 	CreatedBy       string    `json:"createdBy" label:"发起人"`
 	CreatedAt       time.Time `json:"createdAt" label:"受理时间"`
@@ -95,7 +96,7 @@ func (s *Service) listDeployments(w http.ResponseWriter, r *http.Request) {
 		var started sql.NullTime
 		v.EnvID = scope.env
 		err := row.Scan(&v.ID, &v.Kind, &v.Name, &v.ServiceName, &v.Application, &v.SourceID, &v.SourceName, &v.SourceVersion, &v.SourceRevision,
-			&v.MemberCount, &v.Operation, &v.ConfigVersionID, &v.ExecutionRunID, &v.Status, &v.CreatedBy, &v.CreatedAt, &started, &v.seq, &v.NodeCount, &v.CanRetry)
+			&v.MemberCount, &v.Operation, &v.ConfigVersionID, &v.ExecutionRunID, &v.Status, &v.CreatedBy, &v.CreatedAt, &started, &v.seq, &v.NodeCount, &v.CanRetry, &v.CanRollback)
 		if started.Valid {
 			v.StartedAt = wireTime(started.Time)
 		}
@@ -142,9 +143,15 @@ const recordsSQL = `WITH page AS MATERIALIZED (
  ORDER BY created_at DESC,seq DESC,id DESC LIMIT $10
 )
 SELECT page.*,
- CASE WHEN kind='release' THEN (SELECT count(*) FROM release_tasks t WHERE t.release_id=page.id) ELSE 0 END,
- CASE WHEN kind<>'release' AND status IN ` + retryableStates + `
+ choice.total,
+ CASE WHEN kind='release' THEN choice.retry
+ WHEN status IN ` + retryableStates + `
  THEN EXISTS(SELECT FROM exec_steps x WHERE x.run_id=page.run_id AND x.status IN ` + retryableStates + `)
  AND NOT EXISTS(SELECT FROM exec_targets x WHERE x.run_id=page.run_id AND x.status IN ('unconfirmed','manual_intervention'))
- ELSE false END
- FROM page ORDER BY created_at DESC,seq DESC,id DESC`
+ ELSE false END,choice.rollback
+ FROM page CROSS JOIN LATERAL (
+   SELECT count(*) AS total,
+     count(*) FILTER (WHERE operation='retry' AND blocked_reason='')>0 AS retry,
+     count(*) FILTER (WHERE operation='rollback' AND blocked_reason='')>0 AS rollback
+   FROM release_task_options t WHERE page.kind='release' AND t.environment_id=$1 AND t.release_id=page.id
+ ) choice ORDER BY created_at DESC,seq DESC,id DESC`

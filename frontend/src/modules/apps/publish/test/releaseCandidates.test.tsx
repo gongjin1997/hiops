@@ -23,7 +23,7 @@ let postResponse: () => Response = () =>
 let releasesPages: Record<string, { items: object[]; nextCursor?: string }> = {}
 
 function mount(
-  permissions = ['release.release:execute', 'env.settings:read'],
+  permissions = ['release.release:execute', 'release.release:rollback', 'env.settings:read'],
   envClass: 'production' | 'staging' = 'production',
   prepare?: (client: QueryClient) => void,
   suffix = '',
@@ -300,6 +300,8 @@ it.each([
       id: 'rel-1',
       name: '样例发布',
       projectId: 'lab',
+      canRetry: status === 'failed',
+      canRollback: status === 'succeeded',
       application: 'order-app',
       operation: 'deploy',
       status,
@@ -322,7 +324,16 @@ it.each([
     details['rel-1'] = {
       ...item,
       nodes: [
-        { id: 't1', nodeId: 'n1', nodeName: 'host-1', status, maintenance: true },
+        {
+          id: 't1',
+          nodeId: 'n1',
+          nodeName: 'host-1',
+          status,
+          maintenance: true,
+          ...(status === 'succeeded'
+            ? { rollbackReleaseId: 'base-1', rollbackVersion: '0.8' }
+            : {}),
+        },
         { id: 't2', nodeId: 'n2', nodeName: 'host-2', status, releaseBlockedReason: '已退役' },
       ],
     }

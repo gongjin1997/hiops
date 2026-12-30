@@ -15,6 +15,7 @@ const PERMS = [
   'env.settings:read',
   'deploy.record:read',
   'release.release:execute',
+  'release.release:rollback',
   'flow.workflow:read',
   'flow.workflow:write',
   'ops.record:read',
@@ -104,6 +105,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
             configVersionId: 'c'.repeat(32),
             operation: 'deploy',
             nodeCount: 3,
+            canRollback: true,
             status: 'succeeded',
             createdAt: '2026-12-17T08:00:00Z',
           },
@@ -163,7 +165,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
   })
 
   it('发布记录：没有执行和回滚权限时不显示操作列', async () => {
-    const readOnly = PERMS.filter((p) => p !== 'release.release:execute')
+    const readOnly = PERMS.filter((p) => !p.startsWith('release.release:'))
     const { container } = mountRoute(
       '/console/env/lab/apps/records',
       <DeploymentsPage />,
@@ -203,6 +205,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
         configVersionId: 'b'.repeat(32),
         operation: 'retry',
         nodeCount: 4,
+        canRetry: true,
         status: 'failed',
         createdAt: '2026-12-18T04:00:00Z',
       },
@@ -217,6 +220,7 @@ describe('DEF-FE-02：发布/制品/配置列表布局与控件统一', () => {
         configVersionId: 'c'.repeat(32),
         operation: 'deploy',
         nodeCount: 6,
+        canRollback: true,
         status: 'succeeded',
         createdAt: '2026-12-18T03:00:00Z',
       },

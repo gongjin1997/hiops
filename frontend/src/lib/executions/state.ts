@@ -5,7 +5,6 @@ export const isRunning = (status?: string) => status === 'pending' || status ===
 // 发布领取任务后需要等待安装回执，等待核对期间仍接收节点结果。
 export const releaseActive = (status?: string) =>
   status === 'queued' || status === 'running' || status === 'unconfirmed'
-export const retryableRelease = (status: string) => status === 'failed' || status === 'cancelled'
 
 export const needsResolution = (status?: string) =>
   status === 'unconfirmed' || status === 'manual_intervention'

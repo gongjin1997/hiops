@@ -6,9 +6,8 @@ import { useParams } from '@/lib/router'
 import { msg } from '@/i18n'
 import { usePageCrumbs } from '@/lib/page/meta'
 import { LogViewer } from '@/domain/Log/LogViewer'
-import { usePermissions } from '@/lib/auth'
 import { useRequiredEnvId } from '@/lib/env'
-import { releaseActive, retryableRelease } from '@/lib/executions/state'
+import { releaseActive } from '@/lib/executions/state'
 import { labelOf, statusOf } from '@/lib/status'
 import { useReleaseActions } from '../records/Actions'
 import { releaseEventsToLogLines } from '../util'
@@ -58,11 +57,7 @@ export function ReleaseDetailPage() {
 
 function Detail({ access, id }: { access: Access; id: string }) {
   const env = access.env
-  const perms = usePermissions(env)
   const act = useReleaseActions(access)
-
-  const canExec = perms.has('release.release:execute')
-  const canRollback = perms.has('release.release:rollback') || canExec
 
   // R-19：事件流连上后停掉 3 秒轮询，改为收到进度事件时刷新详情；断线时恢复轮询
   const [pausePolling, setPausePolling] = useState(false)
@@ -191,31 +186,16 @@ function Detail({ access, id }: { access: Access; id: string }) {
         title={D.progressTitle}
         extra={
           <div className="flex flex-wrap items-center gap-2">
-            {canExec && live && (
+            {act.choices(rel).map((a) => (
               <Button
-                variant="destructive-outline"
-                loading={act.busy}
-                onClick={() => act.cancel(rel)}
+                key={a.key}
+                variant={a.danger ? 'destructive-outline' : 'default'}
+                loading={a.disabled}
+                onClick={a.onClick}
               >
-                {R.cancel}
+                {a.label}
               </Button>
-            )}
-            {canExec && retryableRelease(rel.status) && (
-              <Button loading={act.busy} onClick={() => act.derive(rel.id, 'retry')}>
-                {R.retry}
-              </Button>
-            )}
-            {canRollback &&
-              (rel.status === 'succeeded' || retryableRelease(rel.status)) &&
-              nodes.some((n) => n.status === 'succeeded') && (
-                <Button
-                  variant="destructive-outline"
-                  loading={act.busy}
-                  onClick={() => act.derive(rel.id, 'rollback')}
-                >
-                  {R.rollback}
-                </Button>
-              )}
+            ))}
           </div>
         }
       >

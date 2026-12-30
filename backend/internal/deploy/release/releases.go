@@ -67,6 +67,8 @@ type ReleaseCreateRequest struct {
 }
 
 type ReleaseRecord struct {
+	CanRetry               bool           `json:"canRetry" required:"true" label:"有可重试的节点"`
+	CanRollback            bool           `json:"canRollback" required:"true" label:"有可回滚的节点"`
 	ID                     string         `json:"id"`
 	ProjectID              string         `json:"projectId"`
 	Name                   string         `json:"name"`
@@ -90,17 +92,20 @@ type ReleaseRecord struct {
 }
 
 type ReleaseNode struct {
-	Maintenance          bool      `json:"maintenance,omitempty" desc:"当前主机处于维护中，重试和回滚时提示"`
-	ReleaseBlockedReason string    `json:"releaseBlockedReason,omitempty" desc:"当前不能参与发布的原因，不改变历史任务结果"`
-	ID                   string    `json:"id"`
-	NodeID               string    `json:"nodeId"`
-	NodeName             string    `json:"nodeName"`
-	Status               string    `json:"status"`
-	Attempt              int       `json:"attempt"`
-	Progress             int       `json:"progress"`
-	Message              string    `json:"message"`
-	ResultUncertain      bool      `json:"resultUncertain"`
-	UpdatedAt            time.Time `json:"updatedAt"`
+	RollbackReleaseID      string `json:"rollbackReleaseId,omitempty" label:"可回滚的发布编号"`
+	RollbackVersion        string `json:"rollbackVersion,omitempty" label:"可回滚的制品版本"`
+	currentName, operation string
+	Maintenance            bool      `json:"maintenance,omitempty" desc:"当前主机处于维护中，重试和回滚时提示"`
+	ReleaseBlockedReason   string    `json:"releaseBlockedReason,omitempty" desc:"本次不能重试或回滚的原因，不改变历史任务结果"`
+	ID                     string    `json:"id"`
+	NodeID                 string    `json:"nodeId"`
+	NodeName               string    `json:"nodeName"`
+	Status                 string    `json:"status"`
+	Attempt                int       `json:"attempt"`
+	Progress               int       `json:"progress"`
+	Message                string    `json:"message"`
+	ResultUncertain        bool      `json:"resultUncertain"`
+	UpdatedAt              time.Time `json:"updatedAt"`
 }
 
 type ReleaseEvent struct {
@@ -157,34 +162,27 @@ config_version_id,status,operation,COALESCE(source_release_id,''),cancel_request
 }
 
 func loadReleaseNodes(ctx context.Context, tx *sql.Tx, r *ReleaseRecord) error {
-	var ids []string
-	nodes, err := store.Rows(ctx, tx, func(row *sql.Rows, n *ReleaseNode) error {
-		if err := row.Scan(&n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt); err != nil {
-			return err
-		}
-		ids = append(ids, n.NodeID)
-		return nil
-	}, `SELECT id,node_id,node_name,status,attempt,progress,message,result_uncertain,updated_at
- FROM release_tasks WHERE release_id=$1 ORDER BY queue_seq`, r.ID)
-	if err != nil {
+	return store.InEnvironment(ctx, tx, r.ProjectID, func() error {
+		nodes, err := store.Rows(ctx, tx, func(row *sql.Rows, n *ReleaseNode) error {
+			if err := row.Scan(&n.ID, &n.NodeID, &n.NodeName, &n.Status, &n.Attempt, &n.Progress, &n.Message, &n.ResultUncertain, &n.UpdatedAt,
+				&n.currentName, &n.Maintenance, &n.operation, &n.ReleaseBlockedReason, &n.RollbackReleaseID, &n.RollbackVersion); err != nil {
+				return err
+			}
+			if n.ReleaseBlockedReason == "" {
+				r.CanRetry = r.CanRetry || n.operation == "retry"
+				r.CanRollback = r.CanRollback || n.operation == "rollback"
+			}
+			if n.operation != "rollback" || n.ReleaseBlockedReason != "" {
+				n.RollbackReleaseID, n.RollbackVersion = "", ""
+			}
+			return nil
+		}, `SELECT t.id,t.node_id,t.node_name,t.status,t.attempt,t.progress,t.message,t.result_uncertain,t.updated_at,
+       t.current_name,h.id IS NOT NULL,coalesce(t.operation,''),t.blocked_reason,coalesce(t.previous_release_id,''),coalesce(t.rollback_version,'')
+ FROM release_task_options t LEFT JOIN cmdb_hosts h ON h.id=t.host_asset_id AND h.deleted_at IS NULL AND h.lifecycle='maintenance'
+ WHERE t.release_id=$1 AND t.environment_id=$2 ORDER BY t.queue_seq`, r.ID, r.ProjectID)
+		r.Nodes, r.NodeCount = nodes, len(nodes)
 		return err
-	}
-	// 每条发布在同一节点只有一个任务。重试和回滚用当前可用性，保留历史任务的名称和结果。
-	states, err := releaseNodeStates(ctx, tx, r.ProjectID, ids)
-	if err != nil {
-		return err
-	}
-	for i := range nodes {
-		n := &nodes[i]
-		if st, ok := states[n.NodeID]; ok {
-			n.Maintenance = st.maintenance
-			n.ReleaseBlockedReason = st.unavailable()
-		} else {
-			n.ReleaseBlockedReason = "节点不存在"
-		}
-	}
-	r.Nodes, r.NodeCount = nodes, len(nodes)
-	return nil
+	})
 }
 
 func (s *Service) ReadReleaseDetail(ctx context.Context, project, id string) (ReleaseRecord, error) {
@@ -368,21 +366,8 @@ func ReadReleasePayload(ctx context.Context, tx *sql.Tx, project string, input R
 }
 
 type releaseNodeState struct {
-	name                                    string
-	disabled, retired, pending, maintenance bool
-}
-
-func (n releaseNodeState) unavailable() string {
-	switch {
-	case n.disabled:
-		return "已停用"
-	case n.retired:
-		return "已退役"
-	case n.pending:
-		return "未接入"
-	default:
-		return ""
-	}
+	name, blocked string
+	maintenance   bool
 }
 
 // 新发布、重试和回滚都按当前节点和主机状态判断，不能沿用上一次发布时的状态。
@@ -392,7 +377,7 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 		return found, nil
 	}
 	err := store.InEnvironment(ctx, tx, project, func() error {
-		rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.disabled_at IS NOT NULL,`+nodeAvailability+nodeMaintenanceFrom+`
+		rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,`+nodeAvailability+nodeMaintenanceFrom+`
    WHERE n.environment_id=$1 AND n.id=ANY($2)`, project, pq.Array(ids))
 		if err != nil {
 			return err
@@ -401,7 +386,7 @@ func releaseNodeStates(ctx context.Context, tx *sql.Tx, project string, ids []st
 		for rows.Next() {
 			var id string
 			var st releaseNodeState
-			if err := rows.Scan(&id, &st.name, &st.disabled, &st.retired, &st.pending, &st.maintenance); err != nil {
+			if err := rows.Scan(&id, &st.name, &st.blocked, &st.maintenance); err != nil {
 				return err
 			}
 			found[id] = st
@@ -428,7 +413,7 @@ func ReadReleaseTargets(ctx context.Context, tx *sql.Tx, project string, ids []s
 			problems = append(problems, id+"（节点不存在）")
 			continue
 		}
-		if reason := st.unavailable(); reason != "" {
+		if reason := st.blocked; reason != "" {
 			problems = append(problems, st.name+"（"+reason+"）")
 			continue
 		}

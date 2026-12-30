@@ -1,3 +1,5 @@
+import { usePermissions } from '@/lib/auth'
+import { releaseActive } from '@/lib/executions/state'
 import { useIntent } from '../../intent'
 import { useLayoutEffect, useRef, useState } from 'react'
 
@@ -89,6 +91,9 @@ function NodePick({
 // Fetch a fresh snapshot before offering a retry or rollback in either view.
 export function useReleaseActions(access: Access) {
   const { env } = access
+  const perms = usePermissions(env)
+  const publish = perms.has('release.release:execute')
+  const rollback = perms.has('release.release:rollback')
   const { env: current } = useCurrentEnvironment()
   const prod = productionConfirmMeta(current, env)
   const navigate = useNavigate()
@@ -187,20 +192,46 @@ export function useReleaseActions(access: Access) {
   })
 
   const busy = execute.isPending || prepare.isPending
-  return {
-    busy,
-    derive: (id: string, action: Derive) => {
-      if (!busy) prepare.mutate({ id, action })
-    },
-    cancel: (rel: Pick<ReleaseRecord, 'id' | 'name'>) => {
-      if (busy) return
-      void confirm({
-        title: R.cancelTitle(rel.name),
-        content: R.cancelBody,
-        okText: R.cancel,
-        danger: true,
-        onOk: () => execute.mutateAsync({ id: rel.id, action: 'cancel' }),
-      })
-    },
+  const cancel = (rel: Pick<ReleaseRecord, 'id' | 'name'>) => {
+    if (busy) return
+    void confirm({
+      title: R.cancelTitle(rel.name),
+      content: R.cancelBody,
+      okText: R.cancel,
+      danger: true,
+      onOk: () => execute.mutateAsync({ id: rel.id, action: 'cancel' }),
+    })
   }
+  const choices = (
+    rel: Pick<ReleaseRecord, 'id' | 'name' | 'status' | 'canRetry' | 'canRollback'>,
+  ) => {
+    const actions: {
+      key: string
+      label: string
+      danger: boolean
+      disabled: boolean
+      disabledReason: string
+      onClick: () => void
+    }[] = []
+    const offer = (key: Request['action']) =>
+      actions.push({
+        key,
+        label: R[key],
+        danger: key !== 'retry',
+        disabled: busy,
+        disabledReason: msg.apps.stacks.waiting,
+        onClick: () => {
+          if (busy) return
+          if (key === 'cancel') cancel(rel)
+          else prepare.mutate({ id: rel.id, action: key })
+        },
+      })
+    if (publish && releaseActive(rel.status)) offer('cancel')
+    if (isTerminal('release', rel.status)) {
+      if (publish && rel.canRetry) offer('retry')
+      if (rollback && rel.canRollback) offer('rollback')
+    }
+    return actions
+  }
+  return { publish, rollback, choices }
 }

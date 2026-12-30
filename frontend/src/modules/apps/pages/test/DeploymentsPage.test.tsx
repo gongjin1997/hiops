@@ -214,3 +214,31 @@ it('待核对的软件发布允许终止，不允许重试和回滚', async () =
   expect(publish.getByText('待核对')).toBeTruthy()
   expect(buttons(publish)).toEqual([msg.release.releases.cancel])
 })
+
+it('部分失败发布只提供本次实际可以处理的操作', async () => {
+  const publish = (name: string, canRetry: boolean, canRollback: boolean) => ({
+    ...stack(name, name, 'failed'),
+    kind: 'release',
+    application: 'sample',
+    nodeCount: 2,
+    operation: 'deploy',
+    executionRunId: '',
+    canRetry,
+    canRollback,
+  })
+  mount({
+    rows: [
+      publish('均可处理', true, true),
+      publish('后续已换版', false, false),
+      publish('只回滚', false, true),
+    ],
+    perms: [...all, 'release.release:execute', 'release.release:rollback'],
+  })
+  const R = msg.release.releases
+  const mixed = await row('均可处理')
+  expect(buttons(mixed)).toEqual([R.retry, msg.common.more])
+  expect(buttons(await row('只回滚'))).toEqual([R.rollback])
+  expect(buttons(await row('后续已换版'))).toEqual([])
+  fireEvent.click(mixed.getByRole('button', { name: msg.common.more }))
+  await screen.findByRole('menuitem', { name: R.rollback })
+})

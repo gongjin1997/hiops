@@ -1313,6 +1313,7 @@ export interface DeploymentPage {
 export interface DeploymentRecord {
   application?: string;
   canRetry: boolean;
+  canRollback: boolean;
   configVersionId?: string;
   createdAt: string;
   createdBy: string;
@@ -3273,6 +3274,8 @@ export interface ReleaseNode {
   progress: number;
   releaseBlockedReason?: string;
   resultUncertain: boolean;
+  rollbackReleaseId?: string;
+  rollbackVersion?: string;
   status: string;
   updatedAt: string;
 }
@@ -3287,6 +3290,8 @@ export interface ReleaseRecord {
   artifactId: string;
   artifactName: string;
   artifactVersion: string;
+  canRetry: boolean;
+  canRollback: boolean;
   cancelRequested: boolean;
   configVersionId: string;
   createdAt: string;

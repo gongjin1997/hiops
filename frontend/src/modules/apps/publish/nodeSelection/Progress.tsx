@@ -41,7 +41,12 @@ export function NodeProgress({
     id: n.id,
     name: nodeName(n),
     state: progressState(taskStatus(n)),
-    why: [statusOf('release', taskStatus(n)).label, n.progress + '%', n.message]
+    why: [
+      statusOf('release', taskStatus(n)).label,
+      n.progress + '%',
+      n.message,
+      n.releaseBlockedReason,
+    ]
       .filter(Boolean)
       .join(' · '),
   }))
@@ -147,6 +152,8 @@ export function TaskFacts({ task }: { task: ReleaseNodeTask }) {
         { label: T.task, value: <CopyText value={task.id} /> },
         // 上面的失败提示一行放不下时省略，完整的原因在这里
         !!task.message && { label: D.nodeCols.message, value: task.message },
+        !!task.releaseBlockedReason && { label: T.blocked, value: task.releaseBlockedReason },
+        !!task.rollbackVersion && { label: T.previous, value: task.rollbackVersion },
       ]}
     />
   )

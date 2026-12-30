@@ -17,6 +17,7 @@ const PERMS = [
   'env.settings:read',
   'deploy.record:read',
   'release.release:execute',
+  'release.release:rollback',
   'ops.record:read',
   'config.file:read',
   'node.agent:read',
@@ -35,6 +36,8 @@ function releaseData(status: string, extraEvents: object[] = []) {
     configVersionId: 'c'.repeat(32),
     operation: 'rollback',
     nodeCount: 1,
+    canRetry: status === 'failed' || status === 'cancelled',
+    canRollback: status === 'succeeded',
     status,
     createdAt: '2026-12-17T08:00:00Z',
     nodes: [
@@ -575,6 +578,7 @@ describe('DEF-FE-03：发布详情终态停 SSE、续读游标、节点标识与
     const partial = {
       ...releaseData('failed'),
       name: '订单局部失败发布',
+      canRollback: true,
       operation: 'deploy',
       nodeCount: 3,
       nodes: [

@@ -63,6 +63,8 @@ CREATE UNIQUE INDEX ON release_tasks (node_id) WHERE status = 'running';
 CREATE INDEX ON release_tasks (expires_at) WHERE status = 'queued';
 
 CREATE INDEX ON release_tasks (release_id) WHERE result_uncertain;
+CREATE INDEX ON release_tasks (node_id, queue_seq) INCLUDE (release_id)
+ WHERE status IN ('queued','running','succeeded') OR result_uncertain;
 
 -- 共用展示状态，不改写调度状态。仅投影列表、详情和编排需要的发布元数据。
 CREATE VIEW release_activity AS
@@ -106,6 +108,47 @@ CREATE TABLE release_installations (
  queue_seq bigint NOT NULL,
  PRIMARY KEY (node_id, application)
 );
+
+-- 新建、重试和回滚共用接入状态。主机维护信息由当前环境补充，维护期间仍允许执行。
+CREATE VIEW release_nodes AS
+ SELECT id,environment_id,host_asset_id,name,address,disabled_at,retired_at,last_seen,reported_version,
+        CASE WHEN disabled_at IS NOT NULL THEN '已停用'
+             WHEN retired_at IS NOT NULL THEN '已退役'
+             WHEN token_hash='' THEN '未接入' ELSE '' END AS blocked_reason
+ FROM node_agents;
+
+-- 不改写历史回执。仅在原发布结束后核对是否有更新的同应用任务，以及回滚所需的两次安装凭据。
+CREATE VIEW release_task_options AS
+ SELECT t.id,t.release_id,t.node_id,t.node_name,t.queue_seq,t.status,t.attempt,t.progress,t.message,
+        t.result_uncertain,t.updated_at,t.previous_release_id,r.environment_id,
+        CASE WHEN n.retired_at IS NULL THEN n.host_asset_id END AS host_asset_id,
+        coalesce(n.name,t.node_name) AS current_name,
+        prev.artifact_version AS rollback_version,
+        CASE WHEN r.status IN ('succeeded','failed','cancelled') THEN
+          CASE WHEN t.status IN ('failed','cancelled') THEN 'retry' WHEN t.status='succeeded' THEN 'rollback' END
+        END AS operation,
+        CASE WHEN n.id IS NULL THEN '节点不存在'
+             WHEN n.blocked_reason<>'' THEN n.blocked_reason
+             WHEN r.status NOT IN ('succeeded','failed','cancelled') THEN ''
+             WHEN EXISTS (
+               SELECT FROM release_tasks q JOIN release_records qr ON qr.id=q.release_id
+               WHERE q.node_id=t.node_id AND q.queue_seq>t.queue_seq
+                 AND qr.environment_id=r.environment_id AND qr.application=r.application
+                 AND (q.status IN ('queued','running','succeeded') OR q.result_uncertain)
+             ) THEN '节点已有更新的同应用发布'
+             WHEN t.status='succeeded' AND prev.id IS NULL THEN '缺少可回滚的上一版本'
+             WHEN t.status='succeeded' AND (i.task_id IS NULL OR t.result_uncertain) THEN '节点当前安装已改变'
+             ELSE '' END AS blocked_reason
+ FROM release_tasks t
+ JOIN release_records r ON r.id=t.release_id
+ LEFT JOIN release_nodes n ON n.environment_id=r.environment_id AND n.id=t.node_id
+ LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application
+    AND i.release_id=r.id AND i.task_id=t.id AND i.queue_seq=t.queue_seq
+ LEFT JOIN release_records prev ON prev.id=t.previous_release_id AND prev.environment_id=r.environment_id
+    AND prev.application=r.application AND EXISTS (
+       SELECT FROM release_tasks prior WHERE prior.release_id=prev.id AND prior.node_id=t.node_id
+        AND prior.status='succeeded' AND NOT prior.result_uncertain AND prior.queue_seq<t.queue_seq
+    );
 
 -- 对节点上已装服务的启动、停止、重载和状态查询。
 CREATE TABLE node_service_operations (
