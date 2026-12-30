@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,6 +15,7 @@ import (
 	"hiops/internal/delivery/version"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/execution"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -171,14 +171,9 @@ func TestEnvironmentTemplateSQLSourcesPostgres(t *testing.T) {
 	if _, err := h.DB.ExecContext(ctx, fmt.Sprintf(`CREATE TABLE "%s".ordinary_rows (tag text NOT NULL)`, targetSchema)); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(h.KitRoot, "ordinary"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(h.KitRoot, "ordinary", "ok.sql"), []byte("INSERT INTO ordinary_rows(tag) VALUES ('ORDINARY_OK');"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 
-	raw, err := json.Marshal(stepMap{"connectionRef": "target-pg", "kittingFile": "ordinary/ok.sql", "sqlVersion": "spoof"})
+	testkit.SaveDeliveryFile(t, h.EnvDB(), "ordinary/ok.sql", "INSERT INTO ordinary_rows(tag) VALUES ('ORDINARY_OK');")
+	raw, err := json.Marshal(stepMap{"connectionRef": "target-pg", "sqlFile": "s3://delivery/ordinary/ok.sql", "sqlVersion": "spoof"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +195,7 @@ func TestEnvironmentTemplateSQLSourcesPostgres(t *testing.T) {
 		"name": "ordinary-sql-tpl",
 		"steps": []stepMap{{
 			"key": "ord-sql", "name": "普通数据库脚本", "type": "sqlTool",
-			"config": stepMap{"connectionRef": "target-pg", "kittingFile": "ordinary/ok.sql", "sqlVersion": "ord-v1"},
+			"config": stepMap{"connectionRef": "target-pg", "sqlFile": "s3://delivery/ordinary/ok.sql", "sqlVersion": "ord-v1"},
 		}},
 	}, http.StatusCreated, &ordTpl)
 	var ordStack deployapi.StackRecord
@@ -256,7 +251,7 @@ func TestTemplateConnectionDraftPostgres(t *testing.T) {
 	}
 	body["parameters"] = []stepMap{{"key": "REF", "type": "string"}}
 	configSave(t, h, body)
-	body["steps"].([]stepMap)[0]["config"] = stepMap{"connectionRef": "${REF}", "kittingFile": "a.sql"}
+	body["steps"].([]stepMap)[0]["config"] = stepMap{"connectionRef": "${REF}", "sqlFile": "s3://delivery/a.sql"}
 	badStep(t, h, "POST", base+"/templates", body, "steps[0].config.sqlVersion")
 	delete(body["steps"].([]stepMap)[0], "config")
 	badStep(t, h, "POST", base+"/templates", body, "steps[0].config.connectionRef")

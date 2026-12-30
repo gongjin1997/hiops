@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/url"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -43,35 +42,6 @@ func TestTargetDSNDefaultsToVerifyFullAndKeepsTheChosenSSLMode(t *testing.T) {
 		if _, err := sqlstep.TargetDSN(raw, "u", "p"); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
-	}
-}
-
-func TestReadKitFileRejectsSymlinkOutsideKitRoot(t *testing.T) {
-	kit := t.TempDir()
-	outside := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(kit, "sql"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(kit, "sql", "v1.sql"), []byte("SELECT 1;"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	secret := filepath.Join(outside, "outside.sql")
-	if err := os.WriteFile(secret, []byte("SELECT 'escaped';"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(secret, filepath.Join(kit, "sql", "escape.sql")); err != nil {
-		t.Fatal(err)
-	}
-
-	got, err := sqlstep.ReadKitFile(kit, "sql/v1.sql", 4<<20)
-	if err != nil || string(got) != "SELECT 1;" {
-		t.Fatalf("expected regular kit SQL readable, got %q err=%v", string(got), err)
-	}
-	if _, err := sqlstep.ReadKitFile(kit, "sql/escape.sql", 4<<20); err == nil {
-		t.Fatal("expected symlink escaping kitRoot to be rejected")
-	}
-	if _, err := sqlstep.ReadKitFile(kit, "../outside.sql", 4<<20); err == nil {
-		t.Fatal("expected parent traversal path to be rejected")
 	}
 }
 
@@ -229,17 +199,12 @@ func TestRejectTransactionControlAndDotDotFilename(t *testing.T) {
 		}
 	}
 
-	kit := t.TempDir()
-	if err := os.WriteFile(filepath.Join(kit, "v1..2.sql"), []byte("SELECT 1;"), 0o600); err != nil {
-		t.Fatal(err)
+	if sqlstep.HasParentPathSegment("v1..2.sql") {
+		t.Fatal("dots within a filename are not a parent segment")
 	}
-	data, err := sqlstep.ReadKitFile(kit, "v1..2.sql", 1024)
-	if err != nil || string(data) != "SELECT 1;" {
-		t.Fatalf("expected filename v1..2.sql to be allowed, got data=%q err=%v", string(data), err)
-	}
-	for _, badPath := range []string{"../secret.sql", "sub/../secret.sql", `sub\..\secret.sql`} {
-		if _, err := sqlstep.ReadKitFile(kit, badPath, 1024); err == nil {
-			t.Fatalf("expected parent traversal path %q to be rejected", badPath)
+	for _, path := range []string{"../secret.sql", "sub/../secret.sql", `sub\..\secret.sql`} {
+		if !sqlstep.HasParentPathSegment(path) {
+			t.Fatalf("missing parent path: %s", path)
 		}
 	}
 }

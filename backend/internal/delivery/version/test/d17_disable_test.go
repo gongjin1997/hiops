@@ -15,7 +15,7 @@ import (
 // as a new project's target; enabling it again restores both.
 func TestD17VersionDisablePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,manifest_sha256)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,manifest_sha256)
  VALUES('d17-old','sample','0.1.0','old','ready','x'),('d17-new','sample','0.2.0','new','ready','x');
  INSERT INTO delivery_version_services(id,version_id,service_name,position,template_ref)
  VALUES('d17-service','d17-old','api',1,'tpl')`)

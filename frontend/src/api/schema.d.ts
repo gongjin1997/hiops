@@ -2218,13 +2218,6 @@ export interface KindStatus {
   runningCount: number;
 }
 
-export interface KittingSQLFile {
-  relPath: string;
-  sha256: string;
-  sizeBytes: number;
-  versionId: string;
-}
-
 export interface LedgerEntry {
   acceptedAt: string;
   acceptedBy?: string;
@@ -4591,22 +4584,6 @@ export interface VersionFile {
   versionId?: string;
 }
 
-export interface VersionFileCandidate {
-  description: string;
-  disabled: boolean;
-  disabledReason: string;
-  id: string;
-  name: string;
-  relPath: string;
-  sha256: string;
-  sizeBytes?: number;
-}
-
-export interface VersionFileCandidates {
-  items: VersionFileCandidate[];
-  nextCursor: string;
-}
-
 export interface VersionScriptStatus {
   changedFromPrev: boolean;
   executeUser: string;
@@ -5021,9 +4998,6 @@ export interface APIPaths {
   "/environments/{environment}/deploy/sql-files/candidates": {
     get: { operationId: "listDeploySQLFileCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/deploy/sql-files/kitting-check": {
-    get: { operationId: "checkDeployKittingSQLFile"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{environment}/deploy/stacks": {
     post: { operationId: "createDeployStack"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -5404,9 +5378,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/product-versions/candidates": {
     get: { operationId: "listEnvironmentProductVersionCandidates"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/product-versions/{id}/files": {
-    get: { operationId: "listEnvironmentProductVersionFiles"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/product-versions/{id}/register-artifacts": {
     post: { operationId: "postEnvironmentsEnvironmentProductVersionsIdRegisterArtifacts"; scope: "environment"; error: ErrorEnvelope };

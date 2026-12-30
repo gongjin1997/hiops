@@ -3,8 +3,6 @@ package environment_test
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +11,7 @@ import (
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/execution"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -84,12 +83,9 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	exists(persisted)
-	source := filepath.Join(h.KitRoot, "d26-sample.sql")
-	if err := os.WriteFile(source, []byte("INSERT INTO d26_sample VALUES(101);"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	testkit.SaveDeliveryFile(t, h.EnvDB(), "d26-sample.sql", "INSERT INTO d26_sample VALUES(101);")
 	tpl.Version = saved.Version
-	tpl.Steps[0].Config = map[string]any{"connectionRef": in.Name, "kittingFile": "d26-sample.sql", "sqlVersion": "d26-v1"}
+	tpl.Steps[0].Config = map[string]any{"connectionRef": in.Name, "sqlFile": "s3://delivery/d26-sample.sql", "sqlVersion": "d26-v1"}
 	databaseRequest(t, h, "PUT", base+"/templates/"+saved.ID, tpl, 200, nil)
 	run(saved.ID)
 	run(saved.ID)
@@ -127,7 +123,7 @@ func TestD26NamedScriptStackPostgres(t *testing.T) {
 	if err = h.DB.QueryRow(`SELECT count(*) FROM "` + schema + `".d26_sample`).Scan(&n); err != nil || n != 3 {
 		t.Fatal("stale action side effect")
 	}
-	t.Log("authenticated deployment, exact environment, inline twice, kit file once, group, five save paths, stale stack and group 422, stale dispatch failed")
+	t.Log("authenticated deployment, exact environment, inline twice, environment file once, group, five save paths, stale stack and group 422, stale dispatch failed")
 }
 
 func TestD26RegisteredStepAndRetryPostgres(t *testing.T) {

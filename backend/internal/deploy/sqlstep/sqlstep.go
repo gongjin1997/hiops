@@ -7,8 +7,6 @@
 //     transaction serialized by pg_advisory_xact_lock with explicit lock_timeout
 //     and statement_timeout so concurrent runs execute a version strictly once
 //     and locked tables fail in bounded time.
-//   - Reads local SQL files exclusively through os.Root so symlinks cannot escape
-//     the mounted kit directory.
 package sqlstep
 
 import (
@@ -18,10 +16,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -116,49 +111,6 @@ func HasParentPathSegment(p string) bool {
 		}
 	}
 	return false
-}
-
-// ReadKitFile reads a regular file confined strictly inside kitRoot via os.Root,
-// blocking path traversal and symlinks escaping the kit mount.
-func ReadKitFile(kitRoot, relPath string, maxBytes int64) ([]byte, error) {
-	if strings.TrimSpace(kitRoot) == "" {
-		return nil, errors.New("齐套挂载目录未配置")
-	}
-	if HasParentPathSegment(relPath) {
-		return nil, errors.New("SQL 文件路径包含非法目录跳转")
-	}
-	rel := strings.TrimPrefix(filepath.ToSlash(strings.TrimSpace(relPath)), "/")
-	if rel == "" {
-		return nil, errors.New("SQL 文件路径为空")
-	}
-	root, err := os.OpenRoot(kitRoot)
-	if err != nil {
-		return nil, fmt.Errorf("无法打开齐套挂载目录：%w", err)
-	}
-	defer root.Close()
-	f, err := root.Open(filepath.FromSlash(rel))
-	if err != nil {
-		return nil, fmt.Errorf("本地 SQL 文件不可读或越界：%w", err)
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, errors.New("SQL 文件不是普通文件")
-	}
-	if maxBytes <= 0 {
-		maxBytes = 4 << 20
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > maxBytes {
-		return nil, errors.New("SQL 文件超过大小上限")
-	}
-	return data, nil
 }
 
 // Step configures one execution against a target PostgreSQL database.

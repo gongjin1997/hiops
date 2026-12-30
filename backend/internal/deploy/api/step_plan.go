@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"hiops/internal/agentproto"
-	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/deploy/hostaction"
 	"hiops/internal/deploy/step"
@@ -190,10 +189,6 @@ func (st *TemplateStep) checkSQLShape(e stepErrors) bool {
 				}
 			}
 		}
-	}
-	if path, _ := cfg["kittingFile"].(string); path != "" && !sqlfiles.ValidKittingPath(path) {
-		e.config("kittingFile", "请选择齐套目录中的相对 SQL 路径")
-		return false
 	}
 	return true
 }

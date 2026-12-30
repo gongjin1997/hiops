@@ -67,7 +67,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 	expected := map[string]string{
 		"script":   "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params",
 		"sendFile": "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode",
-		"sqlTool":  "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
+		"sqlTool":  "connectionRef sqlContent sqlFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
 	}
 	remaining := map[string]string{
 		"updateConfig":    "configs",
@@ -115,7 +115,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 			if d.Type == "sendFile" && strings.HasPrefix(f.Key, "repositoryFile") && (f.Type != "string" || f.Choice != "source" || f.Required) {
 				t.Fatal("repository selectors must be optional source strings")
 			}
-			if f.Key == "sqlVersion" && !slices.Equal(f.RequiredFor, []string{"sqlFile", "kittingFile"}) {
+			if f.Key == "sqlVersion" && !slices.Equal(f.RequiredFor, []string{"sqlFile"}) {
 				t.Fatal("missing file version requirement")
 			}
 			names = append(names, f.Key)

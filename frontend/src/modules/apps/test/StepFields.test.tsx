@@ -21,12 +21,11 @@ import {
 } from '../stepInputs'
 
 const field = (key: string, type = 'string'): StepInputField => ({ key, type, required: false })
-const version = { ...field('sqlVersion'), requiredFor: ['sqlFile', 'kittingFile'] }
+const version = { ...field('sqlVersion'), requiredFor: ['sqlFile'] }
 const database = [
   { ...field('connectionRef'), required: true },
   field('sqlContent'),
   field('sqlFile'),
-  field('kittingFile'),
   version,
   field('forceExecute', 'boolean'),
   field('replace', 'replacements'),
@@ -89,7 +88,7 @@ const change = (name: string, value: string) =>
 
 it('选了 SQL 文件才要版本号；清空的字段从步骤里拿掉，0 保留', () => {
   expect(required(version, { sqlContent: 'select 1' })).toBe(false)
-  expect(required(version, { kittingFile: 'kit' })).toBe(true)
+  expect(required(version, { sqlFile: 's3://delivery/db/x.sql' })).toBe(true)
   expect(changed({ mode: 416 }, 'mode', 0)).toEqual({ mode: 0 })
   expect(changed({ mode: 416 }, 'mode', '')).toEqual({})
 })
@@ -127,10 +126,10 @@ it('换脚本：只留登记里有的参数，用登记的账号，去掉旧正�
 })
 
 it('换 SQL 来源：版本号重填，强制执行恢复关闭；直接编写时这两项都不要', () => {
-  const file = replaceSql(sql, 'kittingFile', 'new')
+  const file = replaceSql(sql, 'sqlFile', 'new')
   expect(file).toEqual({
     connectionRef: 'main',
-    kittingFile: 'new',
+    sqlFile: 'new',
     forceExecute: false,
     replace: sql.replace,
     lockTimeoutSeconds: 0,

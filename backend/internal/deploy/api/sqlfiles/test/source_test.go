@@ -28,7 +28,6 @@ const sampleBody = "-- fixture only\n"
 type fixture struct {
 	admin, member *sampleproduct.ClusterHarness
 	role          string
-	kits          string // the kit directory of the server
 }
 type document = map[string]any
 
@@ -66,9 +65,9 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	pass, kits := "Example!6b"+store.UID(), t.TempDir()
+	pass := "Example!6b" + store.UID()
 	opts := app.Options{AdminPassword: pass, DSN: dsn, SoftwareStageDir: t.TempDir(),
-		Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32), VersionSourceDir: kits}}
+		Delivery: wire.Options{CredentialKey: strings.Repeat("72", 32)}}
 	srv, err := app.New(t.Context(), db, opts)
 	if err != nil {
 		t.Fatal(err)
@@ -119,7 +118,7 @@ func newFixture(t *testing.T) *fixture {
 			t.Error("unexpected execution state")
 		}
 	})
-	return &fixture{admin: admin, member: &member, role: role, kits: kits}
+	return &fixture{admin: admin, member: &member, role: role}
 }
 
 func registerName(t *testing.T, h *sampleproduct.ClusterHarness) {
@@ -282,12 +281,22 @@ func TestSQLObjectFieldsPostgres(t *testing.T) {
 	f := newFixture(t)
 	h := f.member
 	file(t, h, sampleKey, sampleBody)
+	// A template cannot read a version's source directory, even as its only source.
+	request(t, h, "GET", base(h)+"/sql-files/kitting-check", nil, 404, nil, nil)
+	request(t, h, "GET", "/api/v1/environments/"+h.EnvID+"/product-versions/test/files", nil, 404, nil, nil)
+	retired := template("")
+	cfg := retired["steps"].([]document)[0]["config"].(document)
+	delete(cfg, "sqlFile")
+	cfg["kittingFile"] = sampleKey
+	if !bytes.Contains(request(t, h, "POST", base(h)+"/templates", retired, 422, nil, nil), []byte("steps[0].config.kittingFile")) {
+		t.Fatal("template accepted the retired kit path")
+	}
 	ref := sourcePrefix + sampleKey
 	path := base(h) + "/templates"
 	before := state(t, h)
 	for _, tc := range []struct{ key, value, field string }{
 		{"sqlVersion", "", "sqlVersion"}, {"sqlVersion", strings.Repeat("1", 65), "sqlVersion"},
-		{"sqlContent", "-- inline", "sqlContent"}, {"kittingFile", "other.sql", "sqlContent"},
+		{"sqlContent", "-- inline", "sqlContent"}, {"kittingFile", "other.sql", "kittingFile"},
 		{"secretExtra", "secret-marker", "connectionRef"}, {"SQLFILE", ref, "SQLFILE"},
 		{"sqlFile", "object://delivery/" + sampleKey, "sqlFile"},
 		{"sqlFile", "size:S3File:" + sampleKey, "sqlFile"}, {"sqlFile", "s3://other/" + sampleKey, "sqlFile"},

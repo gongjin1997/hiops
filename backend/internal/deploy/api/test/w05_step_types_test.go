@@ -317,7 +317,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"sleepStep":         {"control", false, "seconds millis", nil},
 		"script":            {"host", true, "scriptId scriptContent scriptType scriptDigest scriptName execUser hosts params", []string{"host_channel", "registered_script"}},
 		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode", []string{"host_channel"}},
-		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
+		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
 		"containerDeploy":   {"container", false, "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
 		"updateConfig":      {"config", false, "configs", nil},
 		"sendAPI":           {"external", false, "apiUrl apiType ruleId authType header receiveParams bodyFormat bodyFields body timeoutSeconds successCode successTexts", []string{"api_call_rule"}},

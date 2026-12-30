@@ -336,7 +336,7 @@ func TestB03ScriptActionValidationAndSelection(t *testing.T) {
 func TestScriptForPlanOrderPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, sha256) VALUES
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id, version_id, script_name, service_name, action, sha256) VALUES
  ('z1','local','install-z','z','install',repeat('a',64)),
  ('h1','local','install-h','主机','install',repeat('b',64)),
  ('a1','local','install-a','a','install',repeat('c',64)),

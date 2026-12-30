@@ -2,7 +2,6 @@ package step
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -23,8 +22,7 @@ type DatabaseScript struct {
 	ConnectionRef string `json:"connectionRef" required:"true"`
 	SQLContent    string `json:"sqlContent" choice:"source"`
 	SQLFile       string `json:"sqlFile" choice:"source"`
-	KittingFile   string `json:"kittingFile" choice:"source"`
-	SQLVersion    string `json:"sqlVersion" requiredFor:"sqlFile,kittingFile"`
+	SQLVersion    string `json:"sqlVersion" requiredFor:"sqlFile"`
 	ForceExecute  bool   `json:"forceExecute"`
 	Replace       []struct {
 		Key   string `json:"key"`
@@ -52,16 +50,11 @@ func ParseDatabaseScript(raw json.RawMessage, path, label string, fields *httpx.
 
 // CheckSource validates a script independently of the deployment environment.
 func (c DatabaseScript) CheckSource(add func(string, string)) {
-	sources := 0
-	for _, v := range []string{c.SQLContent, c.SQLFile, c.KittingFile} {
-		if strings.TrimSpace(v) != "" {
-			sources++
-		}
-	}
-	if sources != 1 {
+	hasContent := strings.TrimSpace(c.SQLContent) != ""
+	if hasContent == (strings.TrimSpace(c.SQLFile) != "") {
 		add("sqlContent", "请选择一种 SQL 来源并填写内容或文件")
 	}
-	if strings.TrimSpace(c.SQLContent) != "" {
+	if hasContent {
 		if utf8.RuneCountInString(c.SQLContent) > 2000 {
 			add("sqlContent", "SQL 文本不能超过 2000 字")
 		}
@@ -74,14 +67,8 @@ func (c DatabaseScript) CheckSource(add func(string, string)) {
 	} else if strings.TrimSpace(c.SQLVersion) == "" || utf8.RuneCountInString(c.SQLVersion) > 64 {
 		add("sqlVersion", "文件需要 1 至 64 字的 SQL 版本号")
 	}
-	for _, field := range []string{"sqlFile", "kittingFile"} {
-		file := c.SQLFile
-		if field == "kittingFile" {
-			file = c.KittingFile
-		}
-		if sqlstep.HasParentPathSegment(file) || utf8.RuneCountInString(file) > 512 || strings.TrimSpace(file) != file {
-			add(field, "请检查 SQL 文件路径")
-		}
+	if sqlstep.HasParentPathSegment(c.SQLFile) || utf8.RuneCountInString(c.SQLFile) > 512 || strings.TrimSpace(c.SQLFile) != c.SQLFile {
+		add("sqlFile", "请检查 SQL 文件路径")
 	}
 	if c.LockTimeoutSeconds < 0 || c.LockTimeoutSeconds > 86400 {
 		add("lockTimeoutSeconds", "锁超时时间须在 0 到 86400 秒之间")
@@ -104,7 +91,6 @@ func (c DatabaseScript) CheckSource(add func(string, string)) {
 // ExecuteDatabaseScript applies the same replacement and transaction rules
 // to inline text and to files already resolved by the dispatcher.
 func ExecuteDatabaseScript(ctx context.Context, db *sql.DB, c DatabaseScript, script string) (string, bool, error) {
-	file := cmp.Or(c.SQLFile, c.KittingFile)
 	for _, r := range c.Replace {
 		script = strings.ReplaceAll(script, r.Key, r.Value)
 	}
@@ -113,7 +99,7 @@ func ExecuteDatabaseScript(ctx context.Context, db *sql.DB, c DatabaseScript, sc
 		return "", false, errors.New("SQL 脚本内容为空")
 	}
 	outcome, _, err := sqlstep.Apply(ctx, db, sqlstep.Step{
-		File: file, Version: strings.TrimSpace(c.SQLVersion), Script: script, Statements: stmts, Force: c.ForceExecute,
+		File: c.SQLFile, Version: strings.TrimSpace(c.SQLVersion), Script: script, Statements: stmts, Force: c.ForceExecute,
 		LockTimeout: time.Duration(c.LockTimeoutSeconds) * time.Second, StatementTimeout: time.Duration(c.StatementTimeoutSeconds) * time.Second,
 	})
 	if err != nil {

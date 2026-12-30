@@ -25,7 +25,7 @@ func pickerURL(env string) string { return n06List(env) + "/candidates" }
 // rows. Tie timestamps inside each page, with a microsecond across groups.
 func seedPicker(t *testing.T, h *sampleproduct.ClusterHarness) {
 	t.Helper()
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions
  (id,product,version,name,status,created_at,manifest_sha256,description,signature)
  SELECT 'v-'||lpad(n::text,3,'0'),'sample',CASE WHEN n=1 THEN 'Build.Tail' ELSE 'release-'||n END,
  CASE WHEN n=1 THEN 'End %_Note' WHEN n=2 THEN 'End XXXNote' WHEN n=3 THEN '测试版本' ELSE '' END,
@@ -33,10 +33,8 @@ func seedPicker(t *testing.T, h *sampleproduct.ClusterHarness) {
  '2026-01-01 10:00:00+00'::timestamptz+(n/20)*interval '1 microsecond',
  'private-fixture','private-fixture','private-fixture'
  FROM generate_series(1,221) n`)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,created_at,manifest_sha256)
- SELECT 'busy-'||n,'sample','invisible-'||n,'private-fixture','importing','2026-05-01','x' FROM generate_series(1,225) n;
- INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content)
- VALUES('sql-one','v-001','sample','sql','/db/upgrade.sql',repeat('a',64),'private-fixture')`)
+	execVersionFixture(t, h.DB, `INSERT INTO delivery_product_versions(id,product,version,name,status,created_at,manifest_sha256)
+ SELECT 'busy-'||n,'sample','invisible-'||n,'private-fixture','importing','2026-05-01','x' FROM generate_series(1,225) n`)
 }
 
 func pickerPage(t *testing.T, c versionClient, path string) version.ProductVersionCandidates {
@@ -72,7 +70,7 @@ func TestVersionLibraryPagesPostgres(t *testing.T) {
 	seedPicker(t, h)
 	c := versionClient{h: h}
 	env := n06List(h.EnvID)
-	execFilesFixture(t, h.DB, "UPDATE delivery_product_versions SET disabled_at=now() WHERE id='v-001'")
+	execVersionFixture(t, h.DB, "UPDATE delivery_product_versions SET disabled_at=now() WHERE id='v-001'")
 	for _, base := range []string{env, n06System} {
 		for _, query := range []string{"pageSize=1", "before=other", "limit=0", "limit=201", "limit=abc", "product=p&product=p", "versionId=v-001&versionId=v-002"} {
 			c.get(t, base+"?"+query, 400, nil)
@@ -115,7 +113,7 @@ func TestVersionLibraryPagesPostgres(t *testing.T) {
 	}
 	var at version.ProductVersionList
 	c.get(t, env+"?limit=1", 200, &at)
-	execFilesFixture(t, h.DB, "DELETE FROM delivery_product_versions WHERE id='v-221'")
+	execVersionFixture(t, h.DB, "DELETE FROM delivery_product_versions WHERE id='v-221'")
 	var next version.ProductVersionList
 	c.get(t, env+"?limit=1&cursor="+url.QueryEscape(at.NextCursor), 200, &next)
 	if len(next.Items) != 1 || next.Items[0].ID != "v-220" {
@@ -179,12 +177,7 @@ func TestVersionCandidatesSearchPostgres(t *testing.T) {
 	if p := pickerPage(t, c, path+"?q=invisible"); len(p.Items) != 0 || p.NextCursor != "" {
 		t.Fatal("empty")
 	}
-	files := filePage(t, h, filesURL(h.EnvID, "v-001"), 200)
-	if len(files.Items) != 1 || files.Items[0].RelPath != "db/upgrade.sql" {
-		t.Fatal("file selection")
-	}
-	filePage(t, h, filesURL("absent", "v-001"), 404)
-	t.Log("evidence 12 default pages in stable order, row 221 selected by product, literal name or version, authorized files 200, unknown environment 404")
+	t.Log("evidence 12 default pages in stable order, row 221 selected by product, literal name or version")
 }
 
 func TestVersionCandidatesScopePostgres(t *testing.T) {
@@ -206,10 +199,9 @@ func TestVersionCandidatesScopePostgres(t *testing.T) {
 	admin := pickerPage(t, c, path+"?limit=1")
 	c.get(t, pickerURL("main")+"?cursor="+url.QueryEscape(admin.NextCursor), 400, nil)
 	user.get(t, next+"&q=sample", 400, nil)
-	user.get(t, filesURL(h.EnvID, "v-001")+"?cursor="+url.QueryEscape(first.NextCursor), 400, nil)
 	// An old cursor never confers access to the preceding row or to a
 	// version that ceased to be visible. No anchor lookup is necessary.
-	execFilesFixture(t, h.DB, `DELETE FROM delivery_product_versions WHERE id='v-221';
+	execVersionFixture(t, h.DB, `DELETE FROM delivery_product_versions WHERE id='v-221';
  UPDATE delivery_product_versions SET status='importing' WHERE id='v-220'`)
 	more := pickerPage(t, user, next+"&limit=2")
 	if len(more.Items) != 2 || more.Items[0].ID != "v-219" || more.Items[1].ID != "v-218" {
@@ -242,7 +234,7 @@ func TestVersionCandidatesQueryPostgres(t *testing.T) {
 			t.Fatal("wrong query error", tc.field)
 		}
 	}
-	execFilesFixture(t, h.DB, `ALTER TABLE delivery_product_versions RENAME TO unavailable_versions`)
+	execVersionFixture(t, h.DB, `ALTER TABLE delivery_product_versions RENAME TO unavailable_versions`)
 	data := c.get(t, path, 500, nil)
 	for _, bad := range []string{"delivery_product_versions", "SELECT", "pq:", "private-fixture", "items"} {
 		if bytes.Contains(data, []byte(bad)) {
@@ -255,7 +247,7 @@ func TestVersionCandidatesQueryPostgres(t *testing.T) {
 func TestVersionCandidatesMetadataPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
-	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text PRIMARY KEY,product text,version text,name text,
+	execVersionFixture(t, db, `CREATE TABLE delivery_product_versions(id text PRIMARY KEY,product text,version text,name text,
  created_at timestamptz,status text,disabled_at timestamptz);
  CREATE TABLE iam_users(id text,is_admin boolean,account_status text);
  CREATE TABLE iam_memberships(user_id text,environment_id text,level text);

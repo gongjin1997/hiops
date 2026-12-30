@@ -584,7 +584,7 @@ func TestVersionComponentIdentity(t *testing.T) {
 
 func TestVersionFileDeclarationsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	run := func(q string, args ...any) { t.Helper(); execFilesFixture(t, h.DB, q, args...) }
+	run := func(q string, args ...any) { t.Helper(); execVersionFixture(t, h.DB, q, args...) }
 	run(`INSERT INTO delivery_product_versions(id,product,version,manifest_sha256) VALUES('v','erp','1','sample');
  INSERT INTO delivery_version_services(id,version_id,service_name,sql_file,sql_rollback_file,container_manifest) VALUES
  ('db','v','db','init.sql','undo.sql',''),('web','v','web','','','web.yaml')`)

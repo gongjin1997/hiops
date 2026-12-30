@@ -4,17 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"hiops/internal/iam/perm"
 	"net/http"
-	"strings"
-	"unicode"
 
 	"hiops/internal/deploy/api/sqlfiles"
 	"hiops/internal/deploy/step"
 	"hiops/internal/environment/dbconn"
 	"hiops/internal/httpx"
+	"hiops/internal/iam/perm"
 )
 
 // Read only names. Both the deployment group and stack use one environment
@@ -94,44 +91,4 @@ func (s *Service) checkSQLFiles(w http.ResponseWriter, r *http.Request, tx *sql.
 		return false
 	}
 	return true
-}
-
-func (s *Service) handleKittingSQL(w http.ResponseWriter, r *http.Request) {
-	scope, ok := s.open(w, r, perm.LevelOperate)
-	if !ok {
-		return
-	}
-	invalid := func(field string) {
-		httpx.FailCode(w, http.StatusBadRequest, httpx.ErrCodeBadRequest, "请选择有效的齐套 SQL 文件", map[string]any{"field": field})
-	}
-	v, ok := httpx.ReadSingleQuery(w, r, "versionId", "relPath", "sha256")
-	if !ok {
-		return
-	}
-	item := sqlfiles.KittingSQLFile{VersionID: v.Get("versionId"), RelPath: v.Get("relPath"), SHA256: v.Get("sha256")}
-	id := item.VersionID
-	if id == "" || strings.TrimSpace(id) != id || strings.IndexFunc(id, unicode.IsControl) >= 0 {
-		invalid("versionId")
-		return
-	}
-	if !sqlfiles.ValidKittingPath(item.RelPath) {
-		invalid("relPath")
-		return
-	}
-	if !validDigest(item.SHA256) || strings.ToLower(item.SHA256) != item.SHA256 {
-		invalid("sha256")
-		return
-	}
-	source := sqlfiles.Source{DB: scope.db, Env: scope.env, Actor: scope.actor.ID}
-	err := source.VerifyKitting(r.Context(), &item, s.KitRoot)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		httpx.Fail(w, 404, "当前环境没有该可用版本或已登记的 SQL 文件")
-	case errors.Is(err, sqlfiles.ErrUnavailable):
-		httpx.Fail(w, 409, "齐套 SQL 文件不可用或已变化，请重新选择")
-	case err != nil:
-		sqlfiles.Fail(w, err, "")
-	default:
-		httpx.WriteJSON(w, http.StatusOK, item)
-	}
 }

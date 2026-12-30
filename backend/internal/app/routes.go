@@ -154,7 +154,6 @@ func (s *Server) buildHandler() http.Handler {
 		ExecutionService: execSvc,
 		Routes:           s.Routes,
 		ProjectAuth:      iamSvc.Project,
-		KitRoot:          s.options.Delivery.VersionSourceDir,
 		OpenEnvDB:        s.Envs.Open,
 	}).RegisterRoutes(m)
 	jobsapi.NewService(jobsapi.Options{

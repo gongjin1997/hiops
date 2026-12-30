@@ -20,7 +20,7 @@ export const scriptSource = [
   'scriptDigest',
   'scriptName',
 ]
-export const sqlSource = ['sqlFile', 'sqlContent', 'kittingFile']
+export const sqlSource = ['sqlFile', 'sqlContent'] as const
 
 export const UPDATE = 'updateConfig'
 
@@ -97,7 +97,7 @@ export function scriptConfig(config: Config, inline: boolean, script?: ScriptRec
   }
 }
 
-export function replaceSql(config: Config, key: string, value: string) {
+export function replaceSql(config: Config, key: (typeof sqlSource)[number], value: string) {
   const next = { ...config }
   for (const k of [...sqlSource, 'sqlVersion', 'forceExecute']) delete next[k]
   if (key !== 'sqlContent') next.forceExecute = false

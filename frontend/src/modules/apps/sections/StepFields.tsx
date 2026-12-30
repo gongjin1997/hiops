@@ -210,7 +210,7 @@ function OctalMode({
 }
 
 // 这几类步骤的来源由几个字段一起决定，用一个组件选。
-const sources: Record<string, { keys: string[]; Field: ComponentType<SourceProps> }> = {
+const sources: Record<string, { keys: readonly string[]; Field: ComponentType<SourceProps> }> = {
   script: { keys: [...scriptSource, 'params'], Field: ScriptSource },
   sendFile: { keys: fileSource, Field: RepositoryFile },
   sqlTool: { keys: sqlSource, Field: SqlSource },

@@ -12,7 +12,6 @@ import { StepFields } from '../../sections/StepFields'
 import { replaceSql, type Config, type Issue } from '../../stepInputs'
 import M from '../../stepMessages.json'
 import B from '../../scripts/messages.json'
-import V from '@/domain/VersionChoice/messages.json'
 import L from '../messages.json'
 
 vi.mock('@/domain/Code/Code', () => ({
@@ -241,8 +240,7 @@ const sqlFields = [
   field('connectionRef', 'string', { required: true }),
   field('sqlContent'),
   field('sqlFile'),
-  field('kittingFile'),
-  field('sqlVersion', 'string', { requiredFor: ['sqlFile', 'kittingFile'] }),
+  field('sqlVersion', 'string', { requiredFor: ['sqlFile'] }),
   field('forceExecute', 'boolean'),
 ]
 const sql = { connectionRef: 'main', sqlFile: 'a.sql', sqlVersion: 'v3', forceExecute: true }
@@ -255,6 +253,7 @@ it('换环境 SQL 文件时重填版本号，强制执行恢复关闭', async ()
       },
     },
   })
+  expect(screen.getAllByRole('radio')).toHaveLength(2)
   await choose(L.sqlFile, 'init/b.sql')
   expect(config()).toEqual({ connectionRef: 'main', sqlFile: 'b.sql', forceExecute: false })
 })
@@ -272,45 +271,6 @@ it('SQL 换成直接编写：确认后只留连接和正文，不再要版本号
   expect(screen.getByText('8 / 2000 字')).toBeTruthy()
   expect(screen.queryByText(msg.apps.editor.steps.fields.sqlVersion)).toBeNull()
   expect(screen.queryByText(M.forceExecute)).toBeNull()
-})
-
-const kit = {
-  '/product-versions/candidates': {
-    items: [{ id: 'p', product: '门户', version: 'v1', name: '' }],
-  },
-  '/product-versions/p/files': {
-    items: [
-      { id: 'n', relPath: 'readme.md', sha256: 'd'.repeat(64), sizeBytes: 1 },
-      { id: 'q', relPath: 'sql/ok.sql', sha256: 'e'.repeat(64), sizeBytes: 1 },
-    ],
-  },
-}
-it('齐套文件：先选产品版本，只能选 SQL 文件，核对过本环境能读到才写进步骤', async () => {
-  const { config, calls, answer } = mount(
-    'sqlTool',
-    sqlFields,
-    { connectionRef: 'main' },
-    {
-      routes: { ...kit, '/deploy/sql-files/kitting-check': refuse(404, '本环境读不到这个文件') },
-    },
-  )
-  radio(L.kittingFile)
-  await waitFor(() => expect(combo(L.kittingFile).disabled).toBe(true))
-  await choose(V.label, '门户 · v1')
-  await open(L.kittingFile)
-  expect(within(await findOption('readme.md')).getByText(L.kitOnlySql)).toBeTruthy()
-  fireEvent.click(await findOption('sql/ok.sql'))
-  await screen.findByText(/本环境读不到这个文件/)
-  expect(config().kittingFile).toBe('')
-  answer('/deploy/sql-files/kitting-check', { relPath: 'sql/ok.sql' })
-  await choose(L.kittingFile, 'sql/ok.sql')
-  await waitFor(() => expect(config().kittingFile).toBe('sql/ok.sql'))
-  const check = calls.filter((c) => c.path.endsWith('/kitting-check')).at(-1)
-  expect(Object.fromEntries(check!.query)).toEqual({
-    versionId: 'p',
-    relPath: 'sql/ok.sql',
-    sha256: 'e'.repeat(64),
-  })
 })
 
 it('服务端说明某种 SQL 来源用不了时照原话显示', async () => {

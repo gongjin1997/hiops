@@ -33,7 +33,6 @@ func init() {
 			"POST /environments/{environment}/deploy/run-groups":             {SuccessStatus: "201"},
 			"POST /environments/{environment}/deploy/stacks":                 {RequestSchema: "DeployStackCreateRequest", SuccessStatus: "202", Description: "可选来源核对需同时提交模板版本和修订、configLabelIds 与 parameterSourceRevision。parameters 只传手填键值。来源变化时 409，请刷新后重新确认。"},
 
-			"GET " + sqlfiles.KittingRoute: sqlfiles.KittingOperation(),
 			"GET " + sqlfiles.Route: {
 				Description:     "需要本环境实际成员身份、deploy.template:write 与 delivery.project:read。只列原生交付库的 SQL 文件。原样保存 sqlFile 和用户填写的 sqlVersion，摘要只表示选择时的内容。",
 				QueryParameters: openapi.CandidateParameters("按相对路径搜索，字面匹配", httpx.DefaultPageSize),
@@ -66,7 +65,6 @@ type Options struct {
 
 	ProjectAuth httpx.ProjectAuth
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
-	KitRoot     string // the directory of delivered kits, empty when none is mounted
 }
 
 // Service serves canonical /api/v1 templates, components, run-groups, stacks, step-types, and graphs.
@@ -106,13 +104,7 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response: sqlfiles.SQLFileCandidates{},
 	}, s.handleSQLFileCandidates)
 
-	reg(httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: sqlfiles.KittingRoute, Permission: perm.PermDeployTemplateWrite,
-		Scope: httpx.ScopeEnvironment, Tag: "deploy",
-		OperationID: "checkDeployKittingSQLFile", Summary: "核验选取的齐套 SQL 文件", Response: sqlfiles.KittingSQLFile{},
-	}, s.handleKittingSQL)
-
-	// Templates (version-owned templates read-only; save-as creates editable env-local copy)
+	// 环境模板
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates", Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "listDeployTemplates", Summary: "查询部署模板列表", Response: DeployTemplateList{}}, s.handleListTemplates)
 	reg(httpx.RouteSpec{Method: "POST", Pattern: base + "/templates", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "deploy", OperationID: "createDeployTemplate", Summary: "新建环境本地部署模板", Request: DeployTemplateCreateRequest{}}, s.handleCreateTemplate)
 	reg(httpx.RouteSpec{Method: "GET", Pattern: base + "/templates/{id}", Response: TemplateRecord{}, Permission: perm.PermDeployTemplateRead, Scope: httpx.ScopeEnvironment, Tag: "deploy", OperationID: "getDeployTemplate", Summary: "获取部署模板详情"}, s.handleGetTemplate)

@@ -61,10 +61,6 @@ func init() {
 				Description:     "按产品编码、版本号或名称检索本环境可见的就绪版本。按创建时间和编号降序，末页省略 nextCursor。",
 				QueryParameters: openapi.CandidateParameters(versionSearch, httpx.DefaultPageSize),
 			},
-			"GET " + versionFilesPath: {
-				Description:     "仅列本环境可见的已就绪版本登记的齐套文件。按相对路径去重、升序翻页，只返回元数据。",
-				QueryParameters: openapi.CandidateParameters("按相对路径搜索，忽略大小写，按普通字符匹配", httpx.DefaultPageSize),
-			},
 		},
 	})
 }
@@ -129,20 +125,9 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: candidatePath, Permission: perm.PermDeliveryProjectRead,
 		Scope: httpx.ScopeEnvironment, Tag: "delivery",
-		OperationID: "listEnvironmentProductVersionCandidates", Summary: "分页选择本环境齐套文件所属产品版本",
+		OperationID: "listEnvironmentProductVersionCandidates", Summary: "分页选择本环境可用的产品版本",
 		Response: ProductVersionCandidates{},
 	}, s.handleVersionCandidates)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:      http.MethodGet,
-		Pattern:     versionFilesPath,
-		Permission:  perm.PermDeliveryProjectRead,
-		Scope:       httpx.ScopeEnvironment,
-		Tag:         "delivery",
-		OperationID: "listEnvironmentProductVersionFiles",
-		Summary:     "选择当前环境产品版本的齐套文件",
-		Response:    VersionFileCandidates{},
-	}, s.handleListVersionFiles)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
