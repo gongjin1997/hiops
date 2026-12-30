@@ -197,3 +197,64 @@ func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 	save("host")
 	check("host")
 }
+
+func TestProjectPlanningRevisionPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 2)
+	v := importDualVersion(t, h)
+	env := "/api/v1/environments/" + h.EnvID
+	save := func(agent, replicas, port int, service string) {
+		t.Helper()
+		h.API(http.MethodPut, env+"/site/plan", map[string]any{"product": v.Product, "versionId": v.ID,
+			"bindings":   []map[string]any{{"serviceName": service, "hosts": []string{h.Agents[agent].Name}, "replicas": replicas, "port": port}},
+			"parameters": []map[string]any{{"key": "DB_HOST", "scope": "service", "service": "api", "value": "db.demo"}},
+		}, 200, nil)
+	}
+	var created workflow.Project
+	h.API(http.MethodPost, env+"/delivery/projects", map[string]any{"product": v.Product, "name": "核对交付范围", "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID, "selectedServices": []string{"api"}}, 201, &created)
+	url := env + "/delivery/projects/" + created.ID
+	regenerate := func() workflow.DeliveryPlan {
+		t.Helper()
+		var plan workflow.DeliveryPlan
+		h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
+		return plan
+	}
+	review := func(ready bool) {
+		t.Helper()
+		var run site.PrecheckRun
+		h.API(http.MethodPost, env+"/site/prechecks", map[string]any{"projectId": created.ID, "versionId": v.ID}, 201, &run)
+		if !run.GateSatisfied {
+			t.Fatalf("expected a valid check for the new inputs: %+v", run.Items)
+		}
+		var detail workflow.Project
+		h.API(http.MethodGet, url, nil, 200, &detail)
+		if detail.NeedsReplan == ready || slices.Contains(detail.AllowedActions, "start") != ready {
+			t.Errorf("start offered for stale inputs or suppressed for identical inputs: %v want ready=%t", detail.AllowedActions, ready)
+		}
+		if !ready {
+			h.API(http.MethodPost, url+"/actions/start", map[string]any{}, 422, nil)
+		}
+	}
+	save(0, 1, 0, "api")
+	plan := regenerate()
+	if len(plan.Items) != 1 || plan.Items[0].TargetKey != h.Agents[0].Name {
+		t.Fatal("expected first target")
+	}
+	review(true)
+	save(1, 1, 0, "api")
+	review(false)
+	plan = regenerate()
+	if len(plan.Items) != 1 || plan.Items[0].TargetKey != h.Agents[1].Name {
+		t.Fatal("expected new target")
+	}
+	review(true)
+	save(1, 1, 0, "api")
+	review(true)
+	save(1, 2, 0, "api")
+	review(false)
+	regenerate()
+	save(1, 2, 27319, "api")
+	review(false)
+	regenerate()
+	save(0, 1, 0, "outside")
+	review(true)
+}

@@ -101,11 +101,11 @@ func scaleOutVersion(live []site.LiveInventoryEntry, bindings []site.ServiceBind
 	return slices.Collect(maps.Keys(versions))[0], nil
 }
 
-func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem, version.ProductVersion, error) {
-	if s.VersionService == nil || s.SiteService == nil {
-		return nil, version.ProductVersion{}, errors.New("未挂载产品版本或现场服务")
-	}
+func (p Project) plansTargets() bool {
+	return p.Scenario == ScenarioDeploy || p.Scenario == ScenarioUpgrade || p.Scenario == ScenarioScaleOut
+}
 
+func (s *Service) buildPlanItems(ctx context.Context, proj Project, liveEntries []site.LiveInventoryEntry, bindings []site.ServiceBinding) ([]PlanItem, version.ProductVersion, error) {
 	hasExplicitSelection := len(proj.SelectedServices) > 0
 	selectedSet := toStringSet(proj.SelectedServices)
 	if hasExplicitSelection && len(selectedSet) == 0 {
@@ -115,10 +115,6 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 	}
 	forceSet := toStringSet(proj.ForceReinstall)
 
-	liveEntries, bindings, err := s.SiteService.LoadPlanningTargets(ctx, proj.EnvID, proj.Product)
-	if err != nil {
-		return nil, version.ProductVersion{}, err
-	}
 	liveByKey := make(map[instanceKey]site.LiveInventoryEntry, len(liveEntries))
 	liveBySvc := make(map[string][]site.LiveInventoryEntry)
 
@@ -271,26 +267,16 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 		if hasExplicitSelection {
 			matchedSelectedServices++
 		}
-		binding := bindingBySvc[svc.Name]
+		deployment := bindingBySvc[svc.Name].Resolve(svc)
 		liveInstances := liveBySvc[svc.Name]
-		targets := resolvePlannedTargets(svc, binding, liveInstances, proj.Scenario)
-		planned := proj.Scenario == ScenarioDeploy || proj.Scenario == ScenarioUpgrade || proj.Scenario == ScenarioScaleOut
+		targets := resolvePlannedTargets(svc, deployment, liveInstances, proj.Scenario)
+		planned := proj.plansTargets()
 		if planned && len(targets) == 0 && (hasExplicitSelection || len(liveInstances) != 0) {
 			// 空分组、未绑定或未填完的草稿不能把整组现网主机变成下线指令。
 			return nil, targetPV, &GateError{Status: http.StatusUnprocessableEntity, Message: fmt.Sprintf("服务 %s 尚无目标主机，请在工程参数中选择主机或调整服务范围", svc.Name)}
 		}
 		svcDigest := target[svc.Name].Combined
-		replicas := binding.Replicas
-		if replicas <= 0 {
-			replicas = svc.DefaultReplicas
-			if replicas <= 0 {
-				replicas = 1
-			}
-		}
-		spec := maps.Clone(svc.DefaultSpec)
-		if len(binding.Spec) > 0 {
-			spec = maps.Clone(binding.Spec)
-		}
+		replicas, spec := deployment.Replicas, maps.Clone(deployment.Spec)
 
 		base := PlanInput{ServiceName: svc.Name, Tier: normalizeTier(svc.Tier),
 			Replicas: replicas, Spec: spec, ToVersion: targetPV.Version, ToVersionID: targetPV.ID}
@@ -440,7 +426,7 @@ func (s *Service) buildPlanItems(ctx context.Context, proj Project) ([]PlanItem,
 			continue
 		}
 		// 切换部署方式不会迁移或撤销原实例。保留提示与实际下线动作要明确区分。
-		kind := svc.TargetKind(binding.TargetKind)
+		kind := deployment.Kind
 		for _, le := range liveInstances {
 			if le.TargetKind == kind || le.TargetKey == "" {
 				continue
@@ -627,7 +613,7 @@ type plannedTarget struct {
 	key  string
 }
 
-func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
+func resolvePlannedTargets(svc version.ServiceSpec, deployment site.DeploymentTarget, live []site.LiveInventoryEntry, scenario string) []plannedTarget {
 	if (scenario == ScenarioRollback || scenario == ScenarioDialingTest) && len(live) != 0 {
 		// 只操作现网，规划中的新主机还没有可回滚或调测的实例。
 		out := make([]plannedTarget, 0, len(live))
@@ -636,7 +622,7 @@ func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding,
 		}
 		return out
 	}
-	switch svc.TargetKind(binding.TargetKind) {
+	switch deployment.Kind {
 	case "external":
 		return []plannedTarget{{kind: "external", key: "none:" + svc.Name}}
 	case "container":
@@ -645,7 +631,7 @@ func resolvePlannedTargets(svc version.ServiceSpec, binding site.ServiceBinding,
 		return []plannedTarget{{kind: "database", key: "database:" + svc.Name}}
 	}
 	var out []plannedTarget
-	for _, host := range binding.TargetHosts() {
+	for _, host := range deployment.Hosts {
 		out = append(out, plannedTarget{kind: "host", key: host})
 	}
 	return out

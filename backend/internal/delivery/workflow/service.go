@@ -259,13 +259,13 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 		if err := s.invalidatePlanTx(ctx, tx, proj, actorID); err != nil {
 			return Project{}, err
 		}
-		proj.Status, proj.CurrentStep, proj.PlanDigest = StatusDraft, "scene_confirm", ""
+		proj.Status, proj.CurrentStep, proj.PlanDigest, proj.planningDigest = StatusDraft, "scene_confirm", "", ""
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET description=$3, selected_services=$4, force_reinstall_services=$5,
-     status=$6,current_step=$7,plan_digest=$8,updated_at=now()
+     status=$6,current_step=$7,plan_digest=$8,planning_digest=$9,updated_at=now()
  WHERE environment_id=$1 AND id=$2 AND plan_frozen=false`,
-		envID, projectID, proj.Description, store.TextList(proj.SelectedServices), store.TextList(proj.ForceReinstall), proj.Status, proj.CurrentStep, proj.PlanDigest,
+		envID, projectID, proj.Description, store.TextList(proj.SelectedServices), store.TextList(proj.ForceReinstall), proj.Status, proj.CurrentStep, proj.PlanDigest, proj.planningDigest,
 	); err != nil {
 		return Project{}, planWriteError()
 	}
@@ -397,6 +397,9 @@ func (s *Service) projectEvaluation(ctx context.Context, tx *sql.Tx, proj Projec
 	}
 	var reasons []string
 	for _, v := range gate.issues {
+		if v.Code == "plan_stale" {
+			proj.NeedsReplan = true
+		}
 		reasons = append(reasons, v.Message)
 	}
 	return EvalContext{
@@ -1652,7 +1655,7 @@ func computeAllowedActions(proj Project, sum ProjectSummary, precheckOK bool) []
 	if proj.Status == StatusRunning || proj.Status == StatusVerifying {
 		actions = append(actions, "stop")
 	}
-	if !proj.hasUnsettledRun && commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
+	if !proj.NeedsReplan && !proj.hasUnsettledRun && commandAllowedStatuses["retry"][proj.Status] && sum.UnconfirmedItems == 0 && slices.ContainsFunc(proj.PlanItems, retryableItem) {
 		actions = append(actions, "retry")
 	}
 	if commandAllowedStatuses["skip"][proj.Status] {
@@ -1695,7 +1698,7 @@ func (p *DeliveryProjectItem) listFields() []any {
 }
 
 const projectColumns = projectListColumns + `, selected_services, force_reinstall_services,
- plan_digest, plan_frozen, execution_run_id, verify_run_id, param_snapshot_id,
+ plan_digest, planning_digest, plan_frozen, execution_run_id, verify_run_id, param_snapshot_id,
  description, finished_at`
 
 const selectProject = `SELECT ` + projectColumns + ` FROM delivery_v2_projects WHERE environment_id=$1 AND id=$2`
@@ -1729,7 +1732,7 @@ type rowScanner interface {
 func scanProjectRow(r rowScanner, extra ...any) (Project, error) {
 	var p Project
 	dest := append(p.listFields(), pq.Array(&p.SelectedServices), pq.Array(&p.ForceReinstall),
-		&p.PlanDigest, &p.PlanFrozen, &p.ExecutionRunID, &p.VerifyRunID,
+		&p.PlanDigest, &p.planningDigest, &p.PlanFrozen, &p.ExecutionRunID, &p.VerifyRunID,
 		&p.ParamSnapshotID, &p.Description, &p.FinishedAt)
 	dest = append(dest, extra...)
 	if err := r.Scan(dest...); err != nil {

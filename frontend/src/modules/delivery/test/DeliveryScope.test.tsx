@@ -188,7 +188,8 @@ it('明确清空后不保存，不可从场景、预览或重新规划绕过，�
   click(L.clearAll)
   expect(screen.getByText(L.emptySelection)).toBeTruthy()
   expect(screen.queryByText(/将为 0 个服务/)).toBeNull()
-  for (const label of ['生成计划', '保存选择', '重新规划']) {
+  expect(screen.queryByRole('button', { name: '重新规划' })).toBeNull()
+  for (const label of ['生成计划', '保存选择']) {
     expect(btn(label).disabled).toBe(true)
     click(label)
   }
@@ -274,7 +275,8 @@ it('刷新后保留原草稿并阻止覆盖他人刚保存的范围，重新核�
 })
 
 it('重新规划按打开确认框时的工程版本提交', async () => {
-  mount({ updatedAt: firstRevision })
+  mount({ updatedAt: firstRevision, planFrozen: true, allowedActions: ['replan'] })
+  expect(screen.queryByRole('button', { name: '生成计划' })).toBeNull()
   click('重新规划')
   const modal = await screen.findByRole('dialog')
   fireEvent.click(within(modal).getByRole('button', { name: '重新规划' }))
@@ -293,7 +295,8 @@ it('补丁升级只从已选服务中指定重装，保存后重新读取，取�
   expect(screen.queryByRole('option', { name: 'a-view' })).toBeNull()
   fireEvent.click(service)
   fireEvent.keyDown(forceBox(), { key: 'Escape' })
-  expect(btn('生成计划').disabled && btn('重新规划').disabled).toBe(true)
+  expect(btn('生成计划').disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: '重新规划' })).toBeNull()
   click('保存选择')
   await waitFor(() => expect(btn('生成计划').disabled).toBe(false))
   expect(writes).toEqual([
@@ -415,7 +418,8 @@ it('保存中及保存被拒后保留草稿，不可用原范围生成', async (
   )
   await screen.findByText(/请核对服务选择/)
   expect(check('z-core').checked).toBe(false)
-  expect(btn('生成计划').disabled && btn('重新规划').disabled).toBe(true)
+  expect(btn('生成计划').disabled).toBe(true)
+  expect(screen.queryByRole('button', { name: '重新规划' })).toBeNull()
   click('生成计划')
   expect(writes.length).toBe(1)
 })

@@ -49,8 +49,11 @@ func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, bindings []Servi
 		if !p.includes(svc.Name) {
 			continue
 		}
-		svc.TargetKind = (version.ServiceSpec{DeployMode: pv.Modes[svc.Name]}).TargetKind(choices[svc.Name])
-		out = append(out, svc)
+		out = append(out, version.PlanningService{
+			Name: svc.Name, Tier: svc.Tier, Selectable: svc.DeployMode == "dual", TargetKind: svc.TargetKind(choices[svc.Name]),
+			DefaultReplicas: svc.DefaultReplicas, DefaultSpec: svc.DefaultSpec, Connection: svc.Connection,
+			SQLFile: svc.SQLFile, ContainerManifest: svc.ContainerManifest,
+		})
 	}
 	return out
 }

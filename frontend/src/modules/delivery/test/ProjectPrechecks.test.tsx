@@ -758,6 +758,15 @@ describe('工程命令拒绝与服务端状态', () => {
     expect(calls('GET')).toEqual([latest(versionB), latest(versionB), detail])
   })
 
+  it('旧目标失效后只显示一次生成计划，不让旧计划启动', () => {
+    mount(
+      project({ needsReplan: true, allowedActions: ['plan', 'replan', 'start'], planItems: [] }),
+    )
+    expect(screen.getByText(/部署目标或规格已变化/)).toBeTruthy()
+    expect(button('生成计划')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /开始执行|重新规划/ })).toBeNull()
+  })
+
   it('生成计划冲突时展示原因并重读详情', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(error(409, '计划已冻结，请重新规划'))

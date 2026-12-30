@@ -193,6 +193,7 @@ function ProjectWorkspace({
     ['deploy', 'upgrade', 'scaleOut'].includes(project.scenario) &&
     !selectionMatches(project.selectedServices, [...new Set(rows.map((r) => r.serviceName))])
   const canRun =
+    !project?.needsReplan &&
     !scope.blocked &&
     !outsideSelection &&
     !dependencies.length &&
@@ -247,6 +248,11 @@ function ProjectWorkspace({
     act.isError && typeof act.variables !== 'string' && (!prod.isProd || !active)
       ? errorText(act.error)
       : undefined
+  const planEditable = canWrite && projectAllows(project, 'plan') && !project.planFrozen
+  const showPlan =
+    planEditable &&
+    (project.needsReplan ||
+      ['scene_confirm', 'site_plan_params', 'prepare', 'precheck'].includes(activeKey))
   const primaryActions = (
     <div className="flex flex-wrap items-center gap-2">
       {canExec && projectAllows(project, 'stop') && (
@@ -266,7 +272,7 @@ function ProjectWorkspace({
           {DT.actions.stop}
         </Button>
       )}
-      {canExec && canWrite && projectAllows(project, 'replan') && (
+      {!planEditable && canExec && canWrite && projectAllows(project, 'replan') && (
         <Button
           variant="outline"
           loading={act.isPending}
@@ -290,6 +296,16 @@ function ProjectWorkspace({
       )}
       {/* 步骤自己的提交动作送到这里：主按钮始终在最右 */}
       <span ref={setSlot} className="contents" />
+      {showPlan && (
+        <Button
+          variant={canStart || canRetry ? 'outline' : 'default'}
+          loading={scope.generating}
+          disabled={scope.blocked}
+          onClick={scope.plan}
+        >
+          {DT.actions.plan}
+        </Button>
+      )}
       {canRetry && (
         <Button loading={act.isPending} onClick={() => openExecution('retry')}>
           {DT.actions.retry}
@@ -417,7 +433,9 @@ function ProjectWorkspace({
                 {scope.saving ? L.checking : L.returnToScene}
               </Notice>
             )}
-            {outsideSelection && !readOnly && <Notice type="error">{L.planChanged}</Notice>}
+            {(outsideSelection || project.needsReplan) && !readOnly && (
+              <Notice type="error">{L.planChanged}</Notice>
+            )}
             {dependencies.length > 0 && (
               <Notice type="error" title={L.missingTitle}>
                 {dependencies.map(({ name, deps }) => (
@@ -439,7 +457,7 @@ function ProjectWorkspace({
                 canWrite={canWrite}
                 canExec={canExec}
                 canRegisterScript={canRegisterScript}
-                primaryFree={!canRetry && !canStart}
+                primaryFree={!canRetry && !canStart && !showPlan}
               />
             </StepActionSlot>
           </div>

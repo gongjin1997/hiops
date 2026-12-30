@@ -58,7 +58,7 @@ function matchesScope(choice: ScopeChoice, project: DeliveryProject) {
 }
 
 // 未指定范围默认全选。明确取消全部时保留空草稿，不能提交或生成计划。
-// 服务范围和强制重装共用一份草稿，切换步骤时两处生成计划入口都要检查。
+// 服务范围和强制重装共用一份草稿，切换步骤时保留未提交的选择。
 export function useProjectScope(env: string, id: string, updatedAt?: string, item?: string) {
   const client = useQueryClient()
   const [draft, setDraft] = useState<ScopeChoice | null>(null)

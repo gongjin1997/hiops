@@ -159,27 +159,28 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 
 // A project review already read these values on the same snapshot. A
 // standalone check reads them here, after selecting its version.
-func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string, params map[string]string) (precheckPlan, error) {
-	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
-	if err != nil {
-		return precheckPlan{}, err
-	}
-	if params == nil {
-		params, err = s.LoadPlainParamValuesTx(ctx, tx, envID, product)
+func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, product string, prior *precheckPlan) (precheckPlan, error) {
+	var plan precheckPlan
+	var err error
+	if prior != nil {
+		plan = *prior
+	} else {
+		plan.bindings, err = s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
+		if err != nil {
+			return precheckPlan{}, err
+		}
+		plan.params, err = s.LoadPlainParamValuesTx(ctx, tx, envID, product)
 		if err != nil {
 			return precheckPlan{}, err
 		}
 	}
-	certs, err := configcenter.ListCertificates(ctx, tx, envID)
-	if err != nil {
-		return precheckPlan{}, err
-	}
-	return precheckPlan{bindings: bindings, params: params, certificates: certs}, nil
+	plan.certificates, err = configcenter.ListCertificates(ctx, tx, envID)
+	return plan, err
 }
 
 // All reads use the caller's connection. A waiting workflow must see
 // changes to the group members, not just the saved group ID.
-func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope []string, params map[string]string) (string, string, error) {
+func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, envID, versionID string, scope []string, prior *precheckPlan) (string, string, error) {
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
@@ -187,7 +188,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if err != nil {
 		return "", "", err
 	}
-	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product, params)
+	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product, prior)
 	if err != nil {
 		return "", "", err
 	}

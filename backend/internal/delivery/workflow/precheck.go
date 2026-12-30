@@ -11,6 +11,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -84,10 +85,18 @@ func (s *Service) projectPrechecks(ctx context.Context, tx *sql.Tx, p Project, i
 			issues = []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_ERROR", Message: "现场预检服务不可用"}}
 		} else {
 			services := slices.Sorted(maps.Keys(scopes[id]))
+			// 在第一次生成计划前，也只检查工程明确选择的服务。
+			if len(services) == 0 && p.plansTargets() {
+				services = p.SelectedServices
+			}
 			var digest string
 			var details []httpx.GateViolation
-			if reviewParams && p.Scenario != ScenarioRollback {
-				result.paramsValid, digest, details = s.SiteService.ReviewProjectInputs(ctx, tx, p.EnvID, p.Product, id, services)
+			if p.plansTargets() && (reviewParams || p.planningDigest != "") {
+				targets := site.ProjectTargets{Selected: p.SelectedServices}
+				if !p.PlanFrozen || p.Status == StatusFailed || p.Status == StatusStopped {
+					targets.Revision = p.planningDigest
+				}
+				result.paramsValid, digest, details = s.SiteService.ReviewProjectInputs(ctx, tx, p.EnvID, p.Product, id, services, targets)
 			} else {
 				digest, details = s.SiteService.ApprovedPrecheckParams(ctx, tx, p.EnvID, id, services)
 			}

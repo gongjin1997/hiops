@@ -70,6 +70,18 @@ func scopedPrecheckPlan(t *testing.T) (*sampleproduct.ClusterHarness, version.Pr
 	return h, pv, other
 }
 
+func TestPrecheckScopeBeforePlanPostgres(t *testing.T) {
+	h, pv, _ := scopedPrecheckPlan(t)
+	if _, err := h.DB.Exec(`DELETE FROM delivery_v2_plan_items WHERE project_id='d05-proj';
+     UPDATE delivery_v2_projects SET status='draft',selected_services=ARRAY['cfg-core'] WHERE id='d05-proj'`); err != nil {
+		t.Fatal(err)
+	}
+	run := runScopedPrecheck(t, h, pv.ID)
+	if !run.GateSatisfied || !slices.Equal(run.Services, []string{"cfg-core"}) {
+		t.Fatalf("unexpected draft scope: %v, failed=%d", run.Services, run.FailedCount)
+	}
+}
+
 // D-05: a precheck for one delivery project checks only the services that
 // project deploys, so an offline host of another service does not hold it.
 func TestPrecheckScopedToDeliveryProjectPostgres(t *testing.T) {

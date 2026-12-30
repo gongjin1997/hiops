@@ -31,7 +31,7 @@ type PlanningService struct {
 // SitePlanVersion contains the inputs required to validate planned values.
 // Reading a plan never requires materializing scripts, files or artifacts.
 type SitePlanVersion struct {
-	Services   []PlanningService
+	Services   []ServiceSpec
 	Modes      map[string]string
 	Product    string
 	Parameters []ParamDefinition
@@ -51,13 +51,11 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product); err != nil {
 		return SitePlanVersion{}, err
 	}
-	services, err := store.Rows(ctx, tx, func(row *sql.Rows, s *PlanningService) error {
-		var mode string
-		if err := row.Scan(&s.Name, &s.Tier, &mode, &s.DefaultReplicas, jsonField{&s.DefaultSpec}, &s.Connection, &s.SQLFile, &s.ContainerManifest); err != nil {
+	services, err := store.Rows(ctx, tx, func(row *sql.Rows, s *ServiceSpec) error {
+		if err := row.Scan(&s.Name, &s.Tier, &s.DeployMode, &s.DefaultReplicas, jsonField{&s.DefaultSpec}, &s.Connection, &s.SQLFile, &s.ContainerManifest); err != nil {
 			return err
 		}
-		plan.Modes[s.Name] = mode
-		s.Selectable = mode == "dual"
+		plan.Modes[s.Name] = s.DeployMode
 		return nil
 	}, `SELECT service_name,tier,deploy_mode,default_replicas,default_spec,connection_name,sql_file,container_manifest
  FROM delivery_version_services WHERE version_id=$1 ORDER BY position,service_name`, id)

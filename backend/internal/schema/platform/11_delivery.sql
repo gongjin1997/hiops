@@ -237,6 +237,7 @@ CREATE TABLE delivery_v2_projects (
  force_reinstall_services delivery_text_list NOT NULL,
  CHECK (cardinality(selected_services)=0 OR force_reinstall_services <@ selected_services),
  plan_digest text NOT NULL DEFAULT '',
+ planning_digest text NOT NULL DEFAULT '',
  plan_frozen boolean NOT NULL DEFAULT false,
  execution_run_id text NOT NULL DEFAULT '',
  description text NOT NULL DEFAULT '',

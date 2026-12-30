@@ -339,11 +339,10 @@ func (s *Service) WaivePrecheckItem(ctx context.Context, envID, runID, itemID, r
 // 自动回滚没有固定目标，只能选计划中实际回滚到的版本。
 func projectPrecheckServices(ctx context.Context, q siteQueryer, envID, projectID, versionID string) ([]string, error) {
 	var services pq.StringArray
-	err := q.QueryRowContext(ctx, `SELECT ARRAY(
-  SELECT DISTINCT service_name FROM delivery_v2_plan_items
+	err := q.QueryRowContext(ctx, `SELECT coalesce((
+  SELECT array_agg(DISTINCT service_name ORDER BY service_name) FROM delivery_v2_plan_items
   WHERE environment_id=$1 AND project_id=p.id AND to_version_id=$3 AND action NOT IN ('skip','check')
-  ORDER BY service_name
- )
+ ),CASE WHEN p.scenario='rollback' THEN '{}'::text[] ELSE p.selected_services END)
  FROM delivery_v2_projects p JOIN delivery_product_versions v ON v.id=$3 AND v.product=p.product
  WHERE p.environment_id=$1 AND p.id=$2 AND (p.target_version_id=$3 OR
   (p.scenario='rollback' AND p.target_version_id='' AND EXISTS (
@@ -404,9 +403,15 @@ func (s *Service) ApprovedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 	return s.approvedPrecheckParams(ctx, tx, envID, versionID, services, nil)
 }
 
+// ProjectTargets 比较的是生成计划的完整服务范围。预检可只包含实际需要执行的服务。
+type ProjectTargets struct {
+	Selected []string
+	Revision string
+}
+
 // ReviewProjectInputs checks the two independent preparation steps on
 // one snapshot. Optional form suggestions never affect project readiness.
-func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, product, versionID string, services []string) (bool, string, []httpx.GateViolation) {
+func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, product, versionID string, services []string, targets ProjectTargets) (bool, string, []httpx.GateViolation) {
 	v, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
 	if err != nil || v.Product != product {
 		return false, "", []httpx.GateViolation{{Gate: "precheck", Code: "PRECHECK_DIGEST_ERROR", Message: "无法核实工程目标版本，请重新规划"}}
@@ -415,20 +420,20 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if err != nil {
 		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: err.Error()}}
 	}
-	var bindings []ServiceBinding
-	if slices.ContainsFunc(v.Parameters, func(d version.ParamDefinition) bool { return d.TargetKind != "" }) {
-		bindings, err = s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
-		if err != nil {
-			return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: "暂时无法读取服务的部署目标"}}
-		}
+	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, nil)
+	if err != nil {
+		return false, "", []httpx.GateViolation{{Gate: "params", Code: "params_unavailable", Message: "暂时无法读取服务的部署目标"}}
 	}
 	active := selectParameters(v.Parameters, bindings, services)
 	problems, _ := validateParamValues(active.definitions, values, nil)
-	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, values)
+	if targets.Revision != "" && PlanningRevision(v.Services, bindings, targets.Selected) != targets.Revision {
+		return len(problems) == 0, "", []httpx.GateViolation{{Gate: "plan", Code: "plan_stale", Message: "部署目标、端口或规格已变化，请重新生成计划"}}
+	}
+	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, &precheckPlan{bindings: bindings, params: values})
 	return len(problems) == 0, digest, issues
 }
 
-func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string, params map[string]string) (string, []httpx.GateViolation) {
+func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID, versionID string, services []string, prior *precheckPlan) (string, []httpx.GateViolation) {
 	run, err := coveringPrecheckTx(ctx, tx, envID, versionID, services, true)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", []httpx.GateViolation{{
@@ -454,7 +459,7 @@ func (s *Service) approvedPrecheckParams(ctx context.Context, tx *sql.Tx, envID,
 	}
 	// B15 #1: Verify precheck input_digest matches current version/plan/params/nodes/cluster state.
 	// Fail closed if the current digest cannot be computed.
-	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, run.Services, params)
+	curDigest, paramDigest, derr := s.computePrecheckInputDigest(ctx, tx, envID, versionID, run.Services, prior)
 	if perr, ok := errors.AsType[*paramReadError](derr); ok {
 		return "", []httpx.GateViolation{{
 			Gate:    "params",

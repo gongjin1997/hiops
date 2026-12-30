@@ -208,6 +208,11 @@ func (s *Service) beginPlanChange(ctx context.Context, before Project, old []Pla
 	if !sameCheckedPlan(before, old, locked, current) {
 		return nil, nil, planChanged()
 	}
+	if locked.plansTargets() {
+		if err := site.LockPlanning(ctx, tx, locked.EnvID, locked.Product); err != nil {
+			return nil, nil, err
+		}
+	}
 	ok = true
 	return tx, batch, nil
 }
@@ -256,35 +261,11 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 		return registrationGate(err)
 	}
 	templates := make(map[version.ServiceKey]string)
-	var dual []string
 	for _, pv := range versions {
 		for _, svc := range pv.Services {
-			if svc.DeployMode == "dual" {
-				dual = append(dual, svc.Name)
-			}
 			if svc.TemplateRef != "" {
 				templates[version.ServiceKey{VersionID: pv.ID, Name: svc.Name}] = svc.TemplateDigest()
 			}
-		}
-	}
-	choices := map[string]string{}
-	if len(dual) > 0 && p.Scenario != ScenarioRollback && p.Scenario != ScenarioDialingTest {
-		for _, name := range dual {
-			choices[name] = "host"
-		}
-		err := store.EachRow(ctx, tx, func(rows *sql.Rows) error {
-			var name, choice string
-			if err := rows.Scan(&name, &choice); err != nil {
-				return err
-			}
-			if choice == "container" {
-				choices[name] = choice
-			}
-			return nil
-		}, `SELECT service_name,target_kind FROM delivery_site_service_bindings
- WHERE environment_id=$1 AND product=$2 AND service_name=ANY($3) ORDER BY service_name FOR SHARE`, p.EnvID, p.Product, pq.Array(dual))
-		if err != nil {
-			return err
 		}
 	}
 	for _, it := range items {
@@ -292,9 +273,6 @@ func resolvePlanScripts(ctx context.Context, tx *sql.Tx, batch *version.PlanRegi
 			continue
 		}
 		pv := versions[it.ToVersionID]
-		if chosen := choices[it.ServiceName]; chosen != "" && it.Action != ActionRemove && chosen != it.TargetKind {
-			return planChanged()
-		}
 		if it.TargetKind != "container" && templates[version.ServiceKey{VersionID: pv.ID, Name: it.ServiceName}] != it.TemplateDigest {
 			return planChanged()
 		}

@@ -652,7 +652,7 @@ func writeWorkflowErr(w http.ResponseWriter, err error) {
 		}
 		if len(ge.Violations) > 0 {
 			switch code := ge.Violations[0].Code; code {
-			case "precheck_stale", "precheck_expired", "params_unavailable":
+			case "plan_stale", "precheck_stale", "precheck_expired", "params_unavailable":
 				var reasons []string
 				for _, v := range ge.Violations {
 					if v.Code != code {

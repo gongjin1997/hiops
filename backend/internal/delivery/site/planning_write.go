@@ -24,7 +24,7 @@ func (s *Service) writePlanInputsTx(ctx context.Context, tx *sql.Tx, envID strin
 	}
 	// Existing rows and first inserts of this product share one lock. Read
 	// prior values only after the previous writer has committed.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended(json_build_array('site-plan', $1::text, $2::text)::text,0))`, envID, req.Product); err != nil {
+	if err := LockPlanning(ctx, tx, envID, req.Product); err != nil {
 		return err
 	}
 	w := planWrite{envID: envID, product: req.Product, actorID: actorID, history: make([]ParamHistoryItem, 0, len(req.Bindings)+len(req.Parameters))}

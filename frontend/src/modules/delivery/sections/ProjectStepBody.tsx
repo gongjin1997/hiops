@@ -131,7 +131,6 @@ export function ProjectStepBody({
         env={env}
         project={project}
         canWrite={canWrite && projectAllows(project, 'plan')}
-        main={main}
       />
     )
   }
@@ -156,7 +155,6 @@ export function ProjectStepBody({
         scope={scope}
         env={env}
         project={project}
-        canWrite={canWrite}
         canExec={canExec}
       />
     )
@@ -179,8 +177,7 @@ function SceneConfirmStep({
   project,
   canWrite,
   scope,
-  main,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'scope'> & { main: boolean }) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'scope'>) {
   const rollback = project.scenario === 'rollback'
   const version = useProductVersion(
     rollback && project.targetVersion ? undefined : project.targetVersionId || undefined,
@@ -310,18 +307,6 @@ function SceneConfirmStep({
           query={inventory}
           empty={{ title: D.scene.rollbackNone }}
         />
-        {canWrite && !project.readOnly && (
-          <StepActions>
-            <Button
-              variant={main ? 'default' : 'outline'}
-              loading={scope.generating}
-              disabled={scope.blocked}
-              onClick={scope.plan}
-            >
-              {D.detail.actions.plan}
-            </Button>
-          </StepActions>
-        )}
       </div>
     )
   }
@@ -431,27 +416,17 @@ function SceneConfirmStep({
         </Field>
       )}
 
-      {editable && (
+      {editable && allNames.length > 0 && (
         <StepActions>
-          {allNames.length > 0 && (
-            <Button
-              variant="outline"
-              loading={scope.saving}
-              disabled={!selected.length || scope.busy || scope.stale}
-              onClick={() =>
-                scope.persist({ selectedServices: selected, forceReinstallServices: forced })
-              }
-            >
-              {D.scene.save}
-            </Button>
-          )}
           <Button
-            variant={main ? 'default' : 'outline'}
-            loading={scope.generating}
-            disabled={scope.blocked}
-            onClick={scope.plan}
+            variant="outline"
+            loading={scope.saving}
+            disabled={!selected.length || scope.busy || scope.stale}
+            onClick={() =>
+              scope.persist({ selectedServices: selected, forceReinstallServices: forced })
+            }
           >
-            {D.detail.actions.plan}
+            {D.scene.save}
           </Button>
         </StepActions>
       )}
@@ -624,10 +599,9 @@ function PrecheckStep({
   prechecks: { targets, missing },
   env,
   project,
-  canWrite,
   canExec,
   scope,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'canExec' | 'scope' | 'prechecks'>) {
+}: Pick<StepBodyProps, 'env' | 'project' | 'canExec' | 'scope' | 'prechecks'>) {
   const readOnly = projectReadOnly(project)
   // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
   const canCheck =
@@ -696,23 +670,7 @@ function PrecheckStep({
   )
   const plan = (
     <>
-      <SectionTitle
-        extra={
-          canWrite && projectAllows(project, 'plan') ? (
-            <Button
-              variant="outline"
-              size="sm"
-              loading={scope.generating}
-              disabled={scope.blocked}
-              onClick={scope.plan}
-            >
-              {D.detail.actions.plan}
-            </Button>
-          ) : undefined
-        }
-      >
-        {D.precheck.planPreview}
-      </SectionTitle>
+      <SectionTitle>{D.precheck.planPreview}</SectionTitle>
       {project.planDigest && (
         <DescriptionList
           columns={4}

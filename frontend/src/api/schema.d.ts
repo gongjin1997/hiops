@@ -3061,6 +3061,7 @@ export interface Project {
   forceReinstallServices?: string[];
   id: string;
   name: string;
+  needsReplan?: boolean;
   paramSnapshotId?: string;
   planDigest?: string;
   planFrozen: boolean;

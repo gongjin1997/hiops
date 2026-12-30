@@ -7,7 +7,7 @@ package precheck
 const CoveredProjects = `
  FROM delivery_v2_projects p
  CROSS JOIN LATERAL (
-  SELECT coalesce(jsonb_agg(DISTINCT i.service_name), '[]'::jsonb) AS services
+  SELECT coalesce(jsonb_agg(DISTINCT i.service_name), to_jsonb(p.selected_services)) AS services
   FROM delivery_v2_plan_items i
   WHERE i.environment_id=p.environment_id AND i.project_id=p.id
     AND i.to_version_id=latest.version_id AND i.action NOT IN ('skip','check')

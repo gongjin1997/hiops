@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -152,5 +153,31 @@ func TestPrecheckMaintenanceWarningPostgres(t *testing.T) {
 	after := check()
 	if slices.ContainsFunc(after.Items, warning) || !hasFailedNode(after, target.Name) {
 		t.Fatal("maintenance ended but the agent is still offline")
+	}
+}
+
+func TestEffectivePlanningRevision(t *testing.T) {
+	services := []version.ServiceSpec{{Name: "api", DeployMode: "dual", DefaultReplicas: 2, DefaultSpec: map[string]string{"memory": "1Gi"}}, {Name: "worker", DeployMode: "host"}}
+	ref := func(b site.ServiceBinding) string {
+		b.ServiceName = "api"
+		return site.PlanningRevision(services, []site.ServiceBinding{b}, []string{"api"})
+	}
+	original := ref(site.ServiceBinding{Hosts: []string{"a"}, GroupHosts: []string{"a", "b"}})
+	equivalent := site.ServiceBinding{TargetKind: "host", Hosts: []string{"a", "b"}, Replicas: 2, Spec: map[string]string{"memory": "1Gi"}}
+	if ref(equivalent) != original {
+		t.Fatal("equivalent hosts and defaults changed the plan")
+	}
+	for _, b := range []site.ServiceBinding{
+		{Hosts: []string{"a"}, GroupHosts: []string{"a", "c"}},
+		{Hosts: []string{"b", "a"}},
+		{Hosts: equivalent.Hosts, Spec: map[string]string{"memory": "2Gi"}},
+		{TargetKind: "container"},
+	} {
+		if ref(b) == original {
+			t.Fatalf("change did not invalidate targets: %+v", b)
+		}
+	}
+	if ref(site.ServiceBinding{TargetKind: "container"}) != ref(site.ServiceBinding{TargetKind: "container", Hosts: []string{"a"}, Port: 8999}) {
+		t.Fatal("inactive host inputs changed a container plan")
 	}
 }

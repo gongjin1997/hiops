@@ -6,13 +6,15 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"hiops/internal/store"
 	"net/http"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 // The plan digest deliberately survives a replan with equivalent inputs.
@@ -136,7 +138,15 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 			return DeliveryPlan{}, err
 		}
 	}
-	items, pv, err := s.buildPlanItems(ctx, p)
+	if s.VersionService == nil || s.SiteService == nil {
+		return DeliveryPlan{}, errors.New("未挂载产品版本或现场服务")
+	}
+
+	live, bindings, err := s.SiteService.LoadPlanningTargets(ctx, p.EnvID, p.Product)
+	if err != nil {
+		return DeliveryPlan{}, err
+	}
+	items, pv, err := s.buildPlanItems(ctx, p, live, bindings)
 	if err != nil {
 		return DeliveryPlan{}, err
 	}
@@ -156,6 +166,9 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		p.ParamSnapshotID = ""
 	}
 	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
+	if p.plansTargets() {
+		p.planningDigest = site.PlanningRevision(pv.Services, bindings, p.SelectedServices)
+	}
 
 	tx, batch, err := s.beginPlanChange(ctx, before, old, command, actorID, actorName, actorType)
 	if err != nil {
@@ -164,6 +177,15 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	defer tx.Rollback()
 	if err := lockTerminalProjectRuns(ctx, tx, before, false); err != nil {
 		return DeliveryPlan{}, err
+	}
+	if p.plansTargets() {
+		revision, err := s.SiteService.PlanningRevisionTx(ctx, tx, p.EnvID, pv, p.SelectedServices)
+		if err != nil {
+			return DeliveryPlan{}, err
+		}
+		if revision != p.planningDigest {
+			return DeliveryPlan{}, planChanged()
+		}
 	}
 	if err := resolvePlanScripts(ctx, tx, batch, before, items, false, nil); err != nil {
 		return DeliveryPlan{}, err
@@ -177,8 +199,8 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET status=$3, plan_frozen=false, current_step=$4, target_version_id=$5, target_version=$6,
-     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', param_snapshot_id=$9, updated_at=now()
- WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, store.TextList(p.ForceReinstall), p.ParamSnapshotID); err != nil {
+     plan_digest=$7, force_reinstall_services=$8, execution_run_id='', verify_run_id='', param_snapshot_id=$9,planning_digest=$10, updated_at=now()
+ WHERE environment_id=$1 AND id=$2`, envID, projectID, StatusPlanned, p.CurrentStep, p.TargetVersionID, p.TargetVersion, p.PlanDigest, store.TextList(p.ForceReinstall), p.ParamSnapshotID, p.planningDigest); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	execCount, skipCount := countPlanActions(items)

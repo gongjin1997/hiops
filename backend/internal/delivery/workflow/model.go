@@ -105,6 +105,8 @@ type DeliveryProjectItem struct {
 type Project struct {
 	DeliveryProjectItem
 	hasUnsettledRun            bool
+	planningDigest             string
+	NeedsReplan                bool                    `json:"needsReplan,omitempty" label:"部署目标或规格已变化"`
 	SelectedServices           []string                `json:"selectedServices"`
 	ForceReinstall             []string                `json:"forceReinstallServices"`
 	PlanDigest                 string                  `json:"planDigest,omitempty"`
