@@ -619,7 +619,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	}, http.StatusCreated, &createdPartial)
 	op.API(http.MethodPatch, base+"/"+createdPartial.ID, map[string]any{"description": "keep-single"}, http.StatusOK, nil)
 	var singlePlan workflow.DeliveryPlan
-	op.API(http.MethodPost, base+"/"+createdPartial.ID+"/actions/plan", map[string]any{}, http.StatusOK, &singlePlan)
+	op.API(http.MethodPost, base+"/"+createdPartial.ID+"/plan", map[string]any{}, http.StatusOK, &singlePlan)
 	if len(singlePlan.Items) == 0 {
 		t.Fatal("expected non-empty plan for explicit single selection")
 	}
@@ -947,7 +947,7 @@ func (f planRegistryFixture) plan(t *testing.T, action string) workflow.Delivery
 }
 
 func TestPlanRegistrationAtomicPostgres(t *testing.T) {
-	for _, action := range []string{"/plan", "/actions/plan", "/actions/replan"} {
+	for _, action := range []string{"/plan", "/actions/replan"} {
 		t.Run(action[1:], func(t *testing.T) {
 			f := newPlanRegistry(t, false)
 			if action == "/actions/replan" {
@@ -1531,7 +1531,7 @@ func TestPlanRegistrationScopePostgres(t *testing.T) {
 	before := planState(t, h)
 	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 404)
 	h.API("PUT", "/api/v1/system/environments/"+h.EnvID+"/members/"+uid, map[string]string{"level": "read"}, 200, nil)
-	doWFRequest(t, op, "POST", f.path+"/actions/plan", map[string]any{}, 403)
+	doWFRequest(t, op, "POST", f.path+"/plan", map[string]any{}, 403)
 	svc := h.Server.Workflows
 	for _, kind := range []string{"service_account", "user"} {
 		if _, err := svc.GeneratePlan(t.Context(), h.EnvID, f.project.ID, workflow.ActionRequest{}, uid, "scope-op", kind); err == nil {

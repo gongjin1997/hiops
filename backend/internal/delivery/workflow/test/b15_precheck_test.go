@@ -157,7 +157,7 @@ func TestB15PrecheckStaleExpiredStrictWaiveAndManifestConnectionsPostgres(t *tes
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b15-deploy", "product": "b15-orders", "scenario": workflow.ScenarioDeploy, "targetVersionId": pv.ID,
 	}, http.StatusCreated, &proj)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	// Case 1: Modify 1 parameter after precheck -> StartExecution MUST fail with code "precheck_stale"!
 	h.API(http.MethodPut, "/api/v1/environments/"+h.EnvID+"/site/plan", map[string]any{
@@ -386,19 +386,19 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 	}
 	var project workflow.Project
 	h.API("POST", base+"/delivery/projects", map[string]any{"name": "d26", "product": "d26", "scenario": "deploy", "targetVersionId": pv.ID}, 201, &project)
-	actions := base + "/delivery/projects/" + project.ID + "/actions/"
-	h.API("POST", actions+"plan", map[string]any{}, 200, nil)
+	projectPath := base + "/delivery/projects/" + project.ID
+	h.API("POST", projectPath+"/plan", map[string]any{}, 200, nil)
 	in.Password = ""
 	in.Revision = 1
 	in.Settings = append(in.Settings, dbconn.Setting{Key: "connect_timeout", Value: "3"})
 	h.API("PUT", single, in, 200, nil)
 	var conflict struct{ Error struct{ Code string } }
-	h.API("POST", actions+"start", map[string]any{}, 422, &conflict)
+	h.API("POST", projectPath+"/actions/start", map[string]any{}, 422, &conflict)
 	if conflict.Error.Code != "precheck_stale" {
 		t.Fatal("unexpected code", conflict.Error.Code)
 	}
 	probe(0)
-	h.API("POST", actions+"start", map[string]any{}, 202, nil)
+	h.API("POST", projectPath+"/actions/start", map[string]any{}, 202, nil)
 	if p := waitProjectSettled(t, h, project.ID, 10*time.Second); p.Status != workflow.StatusPendingAcceptance {
 		t.Fatal("named SQL execution failed", p.Status)
 	}
@@ -473,7 +473,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
 		"name": "已验收扩容工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &acceptedProj)
-	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, base+"/delivery/projects/"+acceptedProj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	acceptedProj = waitProjectSettled(t, h, acceptedProj.ID, 30*time.Second)
 	acceptedProj = verifyAndWaitSettled(t, h, acceptedProj.ID, 30*time.Second)
@@ -484,7 +484,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
 		"name": "已放弃工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &abandonedProj)
-	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	abandonedProj = waitProjectSettled(t, h, abandonedProj.ID, 30*time.Second)
 	h.API(http.MethodPost, base+"/delivery/projects/"+abandonedProj.ID+"/actions/abandon", map[string]any{"reason": "测试放弃"}, http.StatusOK, nil)
@@ -493,7 +493,7 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 	h.API(http.MethodPost, base+"/delivery/projects", map[string]any{
 		"name": "活跃待执行工程", "product": "term-freeze-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &activeProj)
-	h.API(http.MethodPost, base+"/delivery/projects/"+activeProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, base+"/delivery/projects/"+activeProj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	// Expire the precheck (>24h): verify active project gets exact "precheck_expired" 422 BEFORE mutating params!
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_precheck_runs SET created_at = now() - interval '25 hours' WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID); err != nil {

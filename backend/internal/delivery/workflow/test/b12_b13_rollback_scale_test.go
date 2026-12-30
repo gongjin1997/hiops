@@ -116,7 +116,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b12-deploy-1.0.0", "product": "b12-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
 	}, http.StatusCreated, &pDeploy)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pDeploy.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pDeploy.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pDeploy.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pDeploy.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("deploy 1.0.0 failed: %+v", s.PlanItems)
@@ -128,7 +128,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b12-upgrade-1.1.0", "product": "b12-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v110.ID,
 	}, http.StatusCreated, &pUpg)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pUpg.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pUpg.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pUpg.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pUpg.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("upgrade 1.1.0 failed: %+v", s.PlanItems)
@@ -146,7 +146,7 @@ func TestB12PerInstanceRollbackAndDatabaseRollbackScriptPostgres(t *testing.T) {
 		"name": "b12-rollback", "product": "b12-prod", "scenario": workflow.ScenarioRollback,
 	}, http.StatusCreated, &pRB)
 	var planRB workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planRB)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRB.ID+"/plan", map[string]any{}, http.StatusOK, &planRB)
 
 	// Verify skippedRollbackDatabases lists ONLY db-no-rb!
 	if len(planRB.SkippedRollbackDatabases) != 1 || planRB.SkippedRollbackDatabases[0] != "db-no-rb" {
@@ -270,7 +270,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b13-init-3", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
 	}, http.StatusCreated, &pInit)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pInit.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("init deploy failed: %+v", s.PlanItems)
@@ -282,7 +282,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		"name": "b13-reinstall-check", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
 	}, http.StatusCreated, &pReinst)
 	var planReinst workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pReinst.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planReinst)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pReinst.ID+"/plan", map[string]any{}, http.StatusOK, &planReinst)
 	if len(planReinst.ReinstallItems) != 3 {
 		t.Fatalf("B13 Case 1: expected 3 reinstallItems, got %+v", planReinst.ReinstallItems)
 	}
@@ -304,7 +304,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		"name": "b13-scaleout-warn", "product": "b13-prod", "scenario": workflow.ScenarioScaleOut,
 	}, http.StatusCreated, &pScaleOutWarn)
 	var planSOWarn workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pScaleOutWarn.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planSOWarn)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pScaleOutWarn.ID+"/plan", map[string]any{}, http.StatusOK, &planSOWarn)
 	if len(planSOWarn.Warnings) != 1 || !strings.Contains(planSOWarn.Warnings[0], "规划中已移除的实例") {
 		t.Fatalf("B13 Case 2: expected scaleOut warning about removed host, got %+v", planSOWarn.Warnings)
 	}
@@ -315,7 +315,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 		"name": "b13-remove-manual", "product": "b13-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
 	}, http.StatusCreated, &pRemoveManual)
 	var planRM workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planRM)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRemoveManual.ID+"/plan", map[string]any{}, http.StatusOK, &planRM)
 	var remItemID string
 	for _, it := range planRM.Items {
 		if it.Action == workflow.ActionRemove && it.TargetKey == hosts[2] {
@@ -417,7 +417,7 @@ func TestB13FullDeployReinstallAndScaleInRemovePostgres(t *testing.T) {
 	}, http.StatusCreated, &pAutoRM)
 	base := "/api/v1/environments/" + h.EnvID + "/delivery/projects/" + pAutoRM.ID
 	var plan workflow.DeliveryPlan
-	h.API(http.MethodPost, base+"/actions/plan", map[string]any{}, http.StatusOK, &plan)
+	h.API(http.MethodPost, base+"/plan", map[string]any{}, http.StatusOK, &plan)
 	checkStoredNotices(t, h, plan)
 	rem := findPlanItem(t, plan.Items, "web-svc", hosts[1])
 	if rem.Action != workflow.ActionRemove || rem.ScriptName != "" || rem.ToVersionID != v100.ID || !strings.Contains(rem.Reason, "人工") {
@@ -559,7 +559,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b23-v1", "product": "b23-digest", "scenario": workflow.ScenarioDeploy, "targetVersionId": v1.ID,
 	}, http.StatusCreated, &p1)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	s1 := waitProjectSettled(t, h, p1.ID, 20*time.Second)
 	if s1.Status != workflow.StatusPendingAcceptance {
@@ -578,7 +578,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b23-conflict", "product": "b23-digest", "scenario": workflow.ScenarioDeploy, "targetVersionId": v1Tampered.ID,
 	}, http.StatusCreated, &pConflict)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/actions/plan", map[string]any{"forceReinstallServices": []string{"db-main"}}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/plan", map[string]any{"forceReinstallServices": []string{"db-main"}}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConflict.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	sConflict := waitProjectSettled(t, h, pConflict.ID, 20*time.Second)
 	if sConflict.Status != workflow.StatusFailed {
@@ -613,7 +613,7 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b23-timeout", "product": "b23-timeout", "scenario": workflow.ScenarioDeploy, "targetVersionId": vSlow.ID,
 	}, http.StatusCreated, &pSlow)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	t0 := time.Now()
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	sSlow := waitProjectSettled(t, h, pSlow.ID, 15*time.Second)
@@ -653,8 +653,8 @@ func TestB23SQLTimeoutDigestConflictAdvisoryLockAndOutputPostgres(t *testing.T) 
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b23-conc-b", "product": "b23-conc-b", "scenario": workflow.ScenarioDeploy, "targetVersionId": vConcB.ID,
 	}, http.StatusCreated, &pConcB)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcA.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcB.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcA.ID+"/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcB.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pConcB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 

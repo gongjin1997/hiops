@@ -1913,7 +1913,7 @@ func TestP604ProjectPlanReportLedgerInventoryLinkagePostgres(t *testing.T) {
 	}, http.StatusCreated, &proj)
 
 	var plan workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, &plan)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, &plan)
 	if len(plan.Items) != 1 || plan.Items[0].TemplateVersion != "tpl-v2.3" || plan.Items[0].ArtifactDigest == "" {
 		t.Fatalf("expected plan item with templateVersion=tpl-v2.3 and artifactDigest, got %+v", plan.Items)
 	}

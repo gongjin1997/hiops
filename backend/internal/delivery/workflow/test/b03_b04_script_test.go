@@ -71,7 +71,7 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 		"name": "b03-deploy", "product": "b03-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v1.ID,
 	}, http.StatusCreated, &p1)
 	var plan1 workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/plan", map[string]any{}, http.StatusOK, &plan1)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/plan", map[string]any{}, http.StatusOK, &plan1)
 	if len(plan1.Items) != 1 || plan1.Items[0].ScriptName != "auth-svc-install" {
 		t.Fatalf("deploy plan preview expected scriptName=auth-svc-install, got %+v", plan1.Items)
 	}
@@ -99,7 +99,7 @@ func TestB03ActionSpecificScriptSelectionPostgres(t *testing.T) {
 		"name": "b03-upgrade", "product": "b03-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v2.ID,
 	}, http.StatusCreated, &p2)
 	var plan2 workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p2.ID+"/actions/plan", map[string]any{}, http.StatusOK, &plan2)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p2.ID+"/plan", map[string]any{}, http.StatusOK, &plan2)
 	if len(plan2.Items) != 1 || plan2.Items[0].ScriptName != "auth-svc-upgrade" {
 		t.Fatalf("upgrade plan preview expected scriptName=auth-svc-upgrade, got %+v", plan2.Items)
 	}
@@ -162,7 +162,7 @@ func TestB04ScriptTimeoutRespectsDeployTimeoutSecondsPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b04-200-proj", "product": "b04-200", "scenario": workflow.ScenarioDeploy, "targetVersionId": v200.ID,
 	}, http.StatusCreated, &p200)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p200.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p200.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p200.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	s200 := waitProjectSettled(t, h, p200.ID, 45*time.Second)
 	if s200.Status != workflow.StatusPendingAcceptance {
@@ -209,7 +209,7 @@ FROM exec_steps WHERE run_id=$1 AND executor_type='script' LIMIT 1`, s200.Execut
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b04-slow-proj", "product": "b04-slow", "scenario": workflow.ScenarioDeploy, "targetVersionId": vSlow.ID,
 	}, http.StatusCreated, &pSlow)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pSlow.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	sSlow := waitProjectSettled(t, h, pSlow.ID, 45*time.Second)
 	if sSlow.Status != workflow.StatusFailed || len(sSlow.PlanItems) != 1 || sSlow.PlanItems[0].ExecutionStatus != "failed" {

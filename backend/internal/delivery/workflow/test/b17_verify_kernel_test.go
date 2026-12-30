@@ -86,7 +86,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b17-fail-proj", "product": "b17-fail", "scenario": workflow.ScenarioDeploy, "targetVersionId": vFail.ID,
 	}, http.StatusCreated, &pFail)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pFail.ID, 30*time.Second); s.Status != workflow.StatusFailed {
 		t.Fatalf("Case 1: expected failed deploy, got %s", s.Status)
@@ -131,7 +131,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b17-proc-proj", "product": "b17-proc", "scenario": workflow.ScenarioDeploy, "targetVersionId": vProc.ID,
 	}, http.StatusCreated, &pProc)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pProc.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pProc.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pProc.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pProc.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("Case 2 deploy failed: %s", s.Status)
@@ -185,7 +185,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b17-k8s-dial", "product": "b17-k8s", "scenario": workflow.ScenarioDialingTest,
 	}, http.StatusCreated, &pK8s)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pK8s.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pK8s.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	vK8sRes := verifyAndWaitSettled(t, h, pK8s.ID, 20*time.Second)
 	if vK8sRes.Status != workflow.StatusVerifyFailed {
 		t.Fatalf("container verify status=%s", vK8sRes.Status)
@@ -245,7 +245,7 @@ func TestB17KernelAsyncVerifyAgentProcessContainerRejectionRetryAndServiceParams
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b17-retry-proj", "product": "b17-retry", "scenario": workflow.ScenarioDeploy, "targetVersionId": vRetry.ID,
 	}, http.StatusCreated, &pRetry)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRetry.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRetry.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRetry.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if s := waitProjectSettled(t, h, pRetry.ID, 30*time.Second); s.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("Cases 4/5 deploy failed: %s", s.Status)

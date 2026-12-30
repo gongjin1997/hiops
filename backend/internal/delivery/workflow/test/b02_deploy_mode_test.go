@@ -121,7 +121,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 	}, http.StatusCreated, &proj)
 
 	var plan workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, &plan)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, &plan)
 	if len(plan.Items) != 1 {
 		t.Fatalf("expected 1 plan item for deployMode=none service, got %d", len(plan.Items))
 	}
@@ -220,7 +220,7 @@ func TestB02Step1NoStartStepAndDeployModeNonePostgres(t *testing.T) {
 		"targetVersionId": legVer.ID,
 	}, http.StatusCreated, &legProj)
 	var legPlan workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+legProj.ID+"/actions/plan", map[string]any{}, http.StatusOK, &legPlan)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+legProj.ID+"/plan", map[string]any{}, http.StatusOK, &legPlan)
 	marked := 0
 	for _, it := range legPlan.Items {
 		if it.PlanIssue != "" {
@@ -320,7 +320,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		"scenario":        workflow.ScenarioDeploy,
 		"targetVersionId": ver.ID,
 	}, http.StatusCreated, &projTamper)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projTamper.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	// 规划后的版本引用丢失时，不能省掉下发步骤继续运行部署脚本。
 	const refs = `UPDATE delivery_version_services SET artifact_refs=ARRAY[$2::text] WHERE version_id=$1 AND service_name='report-worker'`
 	planExec(t, h.DB, refs, ver.ID, "lost-artifact")
@@ -369,7 +369,7 @@ func TestB02Step2SendArtifactDeliveryTamperAndIdempotentRetryPostgres(t *testing
 		"scenario":        workflow.ScenarioDeploy,
 		"targetVersionId": ver.ID,
 	}, http.StatusCreated, &projReuse)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReuse.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReuse.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projReuse.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	finalReuse := waitProjectSettled(t, h, projReuse.ID, 45*time.Second)
 	if finalReuse.Status != workflow.StatusPendingAcceptance || len(finalReuse.PlanItems) != 1 || finalReuse.PlanItems[0].ExecutionStatus != "succeeded" {

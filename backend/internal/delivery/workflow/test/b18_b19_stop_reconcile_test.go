@@ -68,7 +68,7 @@ func TestB18StopExecutionRetirePauseResumeAndMigratePausedPostgres(t *testing.T)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "B18 工程", "product": "b18-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &proj)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	// 1. /actions/pause and /actions/resume MUST return 404!
 	for _, retired := range []string{"pause", "resume"} {
@@ -245,7 +245,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "B19 核对成功工程", "product": "b19-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &projA)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	var startedA workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projA.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedA)
 
@@ -334,7 +334,7 @@ func TestB19RetryGuardsUnconfirmedReconcileAndReuseRunPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "B19 核对失败后重试工程", "product": "b19-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &projB)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/actions/plan", map[string]any{"forceReinstallServices": []string{"b19-svc"}}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/plan", map[string]any{"forceReinstallServices": []string{"b19-svc"}}, http.StatusOK, nil)
 	var startedB workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projB.ID+"/actions/start", map[string]any{}, http.StatusAccepted, &startedB)
 	origRunID := startedB.ExecutionRunID
@@ -457,7 +457,7 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 		"name": "B21 计划态跳过与依赖警告", "product": "b21-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &proj1)
 	var planned1 workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planned1)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj1.ID+"/plan", map[string]any{}, http.StatusOK, &planned1)
 	itemBySvc := func(items []workflow.PlanItem, name string) workflow.PlanItem {
 		for _, it := range items {
 			if it.ServiceName == name {
@@ -514,7 +514,7 @@ func TestB21SkipWaiveStateGuardsAndDownstreamWarningPostgres(t *testing.T) {
 		"name": "B21 执行中与终态校验", "product": "b21-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &proj2)
 	var planned2 workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planned2)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj2.ID+"/plan", map[string]any{}, http.StatusOK, &planned2)
 	itemA2 := itemBySvc(planned2.Items, "svc-a")
 	itemB2 := itemBySvc(planned2.Items, "svc-b")
 

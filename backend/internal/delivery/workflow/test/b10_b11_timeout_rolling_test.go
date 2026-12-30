@@ -140,7 +140,7 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 		"name": "b10-default", "product": "b10-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &p1)
 	var plan1 workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/actions/plan", map[string]any{}, http.StatusOK, &plan1)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p1.ID+"/plan", map[string]any{}, http.StatusOK, &plan1)
 	if plan1.SuggestedTimeoutSeconds != 8100 {
 		t.Fatalf("B10: expected plan suggestedTimeoutSeconds=8100, got %d", plan1.SuggestedTimeoutSeconds)
 	}
@@ -164,7 +164,7 @@ func TestB10DynamicOverallTimeoutAndOverridePostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b10-override", "product": "b10-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &p2)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p2.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p2.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	var started2 workflow.Project
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+p2.ID+"/actions/start", map[string]any{
 		"overallTimeoutSeconds": 9900,
@@ -240,7 +240,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b11-init-1.0.0", "product": "b11-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID,
 	}, http.StatusCreated, &pInit)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pInit.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	if sInit := waitProjectSettled(t, h, pInit.ID, 45*time.Second); sInit.Status != workflow.StatusPendingAcceptance {
 		t.Fatalf("B11 init deploy failed: status=%s items=%+v", sInit.Status, sInit.PlanItems)
@@ -278,7 +278,7 @@ func TestB11RollingBatchesFailStopAndBatchSize2Postgres(t *testing.T) {
 		"name": "b11-roll-1.1.0", "product": "b11-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v110.ID,
 	}, http.StatusCreated, &pRoll)
 	var planRoll workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRoll.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planRoll)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pRoll.ID+"/plan", map[string]any{}, http.StatusOK, &planRoll)
 	if len(planRoll.RolloutPolicies) != 1 || planRoll.RolloutPolicies[0].Summary != "共 4 台，每批 1 台，失败超过 0% 停止" {
 		t.Fatalf("B11 Case 1: unexpected rollout summary: %+v", planRoll.RolloutPolicies)
 	}
@@ -360,7 +360,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b11-fail-stop-1.2.0", "product": "b11-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v120.ID,
 	}, http.StatusCreated, &pFail)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pFail.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 	settledFail := waitProjectSettled(t, h, pFail.ID, 60*time.Second)
 	if settledFail.Status != workflow.StatusFailed {
@@ -424,7 +424,7 @@ WHERE s.run_id=$1 AND s.executor_type='script' ORDER BY t.ordinal ASC`, startedR
 		"name": "b11-batch2-1.3.0", "product": "b11-prod", "scenario": workflow.ScenarioUpgrade, "targetVersionId": v130.ID,
 	}, http.StatusCreated, &pB2)
 	var planB2 workflow.DeliveryPlan
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB2.ID+"/actions/plan", map[string]any{}, http.StatusOK, &planB2)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+pB2.ID+"/plan", map[string]any{}, http.StatusOK, &planB2)
 	if len(planB2.RolloutPolicies) != 1 || planB2.RolloutPolicies[0].Summary != "共 4 台，每批 2 台，失败超过 0% 停止" {
 		t.Fatalf("B11 Case 3: unexpected batchSize=2 summary: %+v", planB2.RolloutPolicies)
 	}

@@ -177,7 +177,7 @@ func TestProjectVersionIdentityPostgres(t *testing.T) {
 			t.Fatal("missing product or version")
 		}
 		planExec(t, h.DB, `UPDATE delivery_v2_projects SET product='different' WHERE id=$1`, project.ID)
-		resp := h.DoRaw(http.MethodPost, base+"/"+project.ID+"/actions/plan", map[string]any{}, nil)
+		resp := h.DoRaw(http.MethodPost, base+"/"+project.ID+"/plan", map[string]any{}, nil)
 		resp.Body.Close()
 		if resp.StatusCode != 409 {
 			t.Errorf("stale project plan status=%d", resp.StatusCode)
@@ -1241,7 +1241,7 @@ func TestDeliveryScopeRevisionPostgres(t *testing.T) {
 	}
 	before := planState(t, h)
 	for _, tc := range []struct{ suffix, method string }{
-		{"", "PATCH"}, {"/plan", "POST"}, {"/actions/plan", "POST"}, {"/actions/replan", "POST"},
+		{"", "PATCH"}, {"/plan", "POST"}, {"/plan", "POST"}, {"/actions/replan", "POST"},
 	} {
 		t.Run(tc.method+tc.suffix, func(t *testing.T) {
 			body := map[string]any{"expectedProjectUpdatedAt": old.UpdatedAt, "forceReinstallServices": []string{"lab"}}

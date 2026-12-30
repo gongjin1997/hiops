@@ -62,7 +62,7 @@ func TestB08AtomicInventoryCallbackRollbackAndConsistentReadPostgres(t *testing.
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b08-atomic-proj", "product": "b08-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &proj)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	// 序列不随事务回滚，第一次写入触发数据库异常，后续重试可以提交。
 	planExec(t, h.DB, `CREATE SEQUENCE inventory_writes;
@@ -177,7 +177,7 @@ func TestB07AsyncStart202AndDeliverySyncSchedulerPostgres(t *testing.T) {
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "b07-async-sql", "product": "b07-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &proj)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 
 	// StartExecution MUST return HTTP 202 in < 1 second (no synchronous AdvanceRun inside HTTP handler).
 	startAt := time.Now()
@@ -376,7 +376,7 @@ func TestP522RetryTerminalSyncRaceKeepsSucceededAndVerifyActionPostgres(t *testi
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 		"name": "p522-retry-race-proj", "product": "p522-race", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 	}, http.StatusCreated, &proj)
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
 	failedProj := waitProjectSettled(t, h, proj.ID, 45*time.Second)
@@ -553,7 +553,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 			"name": "p522-storm-proj", "product": "p522-guard", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 		}, http.StatusCreated, &proj)
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
 		failed := waitProjectSettled(t, h, proj.ID, 45*time.Second)
@@ -612,7 +612,7 @@ func TestP522SyncExecutionProtectsRetryStopAndStaleRunPostgres(t *testing.T) {
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 			"name": "p522-stop-race-proj", "product": "p522-guard", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 		}, http.StatusCreated, &proj)
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
 		// Settle initial failure, then reset DB rows to represent an active running execution
@@ -791,7 +791,7 @@ func TestP522ReverseLockOrderSameTxInterleavePostgres(t *testing.T) {
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects", map[string]any{
 			"name": name, "product": "p522-lockorder", "scenario": workflow.ScenarioDeploy, "targetVersionId": ver.ID,
 		}, http.StatusCreated, &proj)
-		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/plan", map[string]any{}, http.StatusOK, nil)
+		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/plan", map[string]any{}, http.StatusOK, nil)
 		h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+proj.ID+"/actions/start", map[string]any{}, http.StatusAccepted, nil)
 
 		failed := waitProjectSettled(t, h, proj.ID, 45*time.Second)

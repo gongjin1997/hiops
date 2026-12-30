@@ -32,7 +32,7 @@ func readProjectAction(w http.ResponseWriter, r *http.Request, action string) (A
 		}
 	}
 	switch action {
-	case "plan", "replan":
+	case "", "replan":
 		read("expectedProjectUpdatedAt", "请原样传回工程更新时间", &req.ExpectedProjectUpdatedAt)
 		read("forceReinstallServices", "强制重装服务须为字符串数组", &req.ForceReinstall)
 		if !body.Bad("forceReinstallServices") {
