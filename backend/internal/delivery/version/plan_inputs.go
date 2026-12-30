@@ -3,17 +3,12 @@ package version
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 
 	"hiops/internal/store"
 
 	"github.com/lib/pq"
 )
-
-// 规划保存、执行预检和受理校验只需服务与交付物，不读脚本、文件和模板正文。
-const serviceModesSQL = `coalesce((SELECT jsonb_object_agg(s.service_name,s.deploy_mode)
- FROM delivery_version_services s WHERE s.version_id=v.id),'{}'::jsonb)`
 
 // PlanningService is the part of a version needed by the deployment editor.
 // TargetKind is resolved against this environment only when building the public plan.
@@ -32,10 +27,11 @@ type PlanningService struct {
 // SitePlanVersion contains the inputs required to validate planned values.
 // Reading a plan never requires materializing scripts, files or artifacts.
 type SitePlanVersion struct {
-	Services   []ServiceSpec
-	Modes      map[string]string
-	Product    string
-	Parameters []ParamDefinition
+	Connections []ConnectionSpec
+	Services    []ServiceSpec
+	Modes       map[string]string
+	Product     string
+	Parameters  []ParamDefinition
 }
 
 // SitePlanVersionTx applies the version picker rules in the caller's
@@ -44,12 +40,12 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	if !validVersionID(id) {
 		return SitePlanVersion{}, sql.ErrNoRows
 	}
-	query := "SELECT product FROM delivery_product_versions WHERE id=$1 AND " + readyVersion
+	query := "SELECT product,coalesce(connections,'[]'::jsonb) FROM delivery_product_versions WHERE id=$1 AND " + readyVersion
 	if forSave {
 		query += " FOR SHARE"
 	}
 	plan := SitePlanVersion{Modes: map[string]string{}}
-	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product); err != nil {
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product, jsonField{&plan.Connections}); err != nil {
 		return SitePlanVersion{}, err
 	}
 	services, err := store.Rows(ctx, tx, func(row *sql.Rows, s *ServiceSpec) error {
@@ -70,40 +66,6 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	}
 	plan.Parameters = pv.Parameters
 	return plan, nil
-}
-
-// PrecheckVersion is an internal projection for recomputing the gate. It
-// can contain sensitive defaults and must not be returned in a project.
-type PrecheckVersion struct {
-	Product     string
-	Connections []ConnectionSpec
-	Defaults    []ParamDefinition
-	Modes       map[string]string
-}
-
-// Read referenced connections, defaults and in-scope container names in
-// one query. Never load script bodies, artifacts or manifest contents.
-func PrecheckInputsTx(ctx context.Context, tx *sql.Tx, id string) (PrecheckVersion, error) {
-	if !validVersionID(id) {
-		return PrecheckVersion{}, sql.ErrNoRows
-	}
-	var v PrecheckVersion
-	var connections, defaults []byte
-	err := tx.QueryRowContext(ctx, `SELECT product,coalesce(connections,'[]'::jsonb),
- coalesce((SELECT jsonb_agg(jsonb_build_object('scope',p.scope,'service',p.service_name,
-  'key',p.param_key,'targetKind',p.target_kind,'defaultValue',p.default_value))
- FROM delivery_version_params p WHERE p.version_id=v.id AND (p.default_value<>'' OR p.target_kind<>'')),'[]'::jsonb),
- `+serviceModesSQL+` FROM delivery_product_versions v WHERE id=$1 AND `+readyVersion, id).Scan(&v.Product, &connections, &defaults, jsonField{&v.Modes})
-	if err != nil {
-		return PrecheckVersion{}, err
-	}
-	if err := json.Unmarshal(connections, &v.Connections); err != nil {
-		return PrecheckVersion{}, err
-	}
-	if err := json.Unmarshal(defaults, &v.Defaults); err != nil {
-		return PrecheckVersion{}, err
-	}
-	return v, nil
 }
 
 // Report only a match in the current environment and product. Empty upgradeFrom

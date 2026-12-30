@@ -85,7 +85,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	// 1. Parameter completeness & type check.
-	if problems, _ := validateParamValues(in.definitions, plan.params, nil); len(problems) > 0 {
+	if problems, _ := validateParamValues(plan.definitions, plan.params, nil); len(problems) > 0 {
 		addItem("params_valid", "", "", "参数定义与取值校验", PrecheckFailed,
 			strings.Join(problems, "；"), map[string]any{"errors": problems})
 	} else {
@@ -93,7 +93,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 
 	deployModeFailed := 0
-	for _, sv := range in.services {
+	for _, sv := range plan.services {
 		if derr := sv.CheckDeployment(pv.ScriptForPlan(sv.Name, "install") != nil); derr != nil {
 			deployModeFailed++
 			addItem("deploy_mode", "", sv.Name, "部署方式检查", PrecheckFailed, derr.Error(), map[string]any{
@@ -102,7 +102,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 		}
 	}
 	if deployModeFailed == 0 {
-		addItem("deploy_mode", "", "", "部署方式检查", PrecheckPassed, "版本内全部服务均具备可执行部署方式或已声明无需部署", nil)
+		addItem("deploy_mode", "", "", "部署方式检查", PrecheckPassed, "所选服务均具备可执行部署方式或已声明无需部署", nil)
 	}
 
 	// 3. Collect unique hosts from service bindings and inspect live node_agents state per host,
@@ -166,7 +166,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 			}
 		}
 	}
-	if in.hasHosts && len(targets.names) == 0 {
+	if plan.hasHosts && len(targets.names) == 0 {
 		addItem("planning_hosts", "", "", "部署规划主机检查", PrecheckFailed, "尚未为该产品的任何主机服务规划目标主机", nil)
 	}
 
@@ -212,7 +212,7 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 	}
 	defer tx.Rollback()
 
-	if err := lockPrecheckConnections(ctx, tx, envID, pv.Connections, plan.databases); err != nil {
+	if err := lockPrecheckConnections(ctx, tx, envID, plan.connections, plan.databases); err != nil {
 		return PrecheckRun{}, err
 	}
 	scopeJSON, _ := json.Marshal(store.TextList(run.Services))
@@ -429,7 +429,7 @@ func (s *Service) ReviewProjectInputs(ctx context.Context, tx *sql.Tx, envID, pr
 	if targets.Revision != "" && PlanningRevision(v.Services, bindings, targets.Selected) != targets.Revision {
 		return len(problems) == 0, "", []httpx.GateViolation{{Gate: "plan", Code: "plan_stale", Message: "部署目标、端口或规格已变化，请重新生成计划"}}
 	}
-	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, &precheckPlan{bindings: bindings, params: values})
+	digest, issues := s.approvedPrecheckParams(ctx, tx, envID, versionID, services, &precheckPlan{version: &v, bindings: bindings, params: values})
 	return len(problems) == 0, digest, issues
 }
 

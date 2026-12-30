@@ -434,3 +434,64 @@ func TestPrecheckQueryScopePostgres(t *testing.T) {
 		h.API(http.MethodGet, root+"prechecks/latest?"+q, nil, http.StatusBadRequest, nil)
 	}
 }
+
+func TestPrecheckUsesOnlyProjectInputsPostgres(t *testing.T) {
+	h, pv, unused := scopedPrecheckPlan(t)
+	ctx := t.Context()
+	svc := h.Server.Sites
+	check := func() site.PrecheckRun {
+		t.Helper()
+		r, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+		if err != nil || !r.GateSatisfied {
+			t.Fatalf("check should pass for cfg-core, error %v", err)
+		}
+		for _, it := range r.Items {
+			if it.Category == "database_registration" || it.Category == "connectivity_db" {
+				t.Errorf("queried a database only used by a different service (%s)", it.Category)
+			}
+		}
+		return r
+	}
+	first := check()
+	put := func(service string) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_site_param_values(id,environment_id,product,scope,service_name,param_key,value_text)
+      VALUES($3,$1,$2,'service',$3,'LOG_LEVEL','info')`, h.EnvID, pv.Product, service); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gate := func(want bool) {
+		t.Helper()
+		if ok, issues := svc.CheckServicesPrecheckGate(ctx, h.EnvID, pv.ID, []string{"cfg-core"}); ok != want || !ok && (len(issues) == 0 || issues[0].Code != "precheck_stale") {
+			t.Errorf("scope changed gate, allowed=%t want=%t issues=%v", ok, want, issues)
+		}
+	}
+	put(unused)
+	gate(true)
+	if check().InputDigest != first.InputDigest {
+		t.Error("unselected service changed the project digest")
+	}
+	put("cfg-core")
+	gate(false)
+	if check().InputDigest == first.InputDigest {
+		t.Error("selected service did not change digest")
+	}
+	// db-init 专用登记连接不影响 cfg-core，未指定服务的共用连接必须检查。
+	connections := func(raw string) {
+		t.Helper()
+		if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_product_versions SET connections=$2 WHERE id=$1`, pv.ID, raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	connections(`[{"name":"erp"}]`)
+	gate(true)
+	check()
+	connections(`[{"name":"erp"},{"name":"common"}]`)
+	gate(false)
+	run, err := svc.RunProjectPrecheck(ctx, h.EnvID, pv.ID, "d05-proj", "planner", "planner", "user")
+	if err != nil || run.GateSatisfied || !slices.ContainsFunc(run.Items, func(it site.PrecheckItem) bool {
+		return it.Category == "database_registration" && strings.Contains(it.Message, "common")
+	}) {
+		t.Fatal("missing shared connection did not block the project")
+	}
+}

@@ -27,7 +27,7 @@ import (
 // precheck validity for (envID, versionID) (B15 #1):
 //   - versionID
 //   - sorted service bindings, resource specifications and relevant certificate states
-//   - all environment & service parameter values (decrypted secrets included)
+//   - environment and selected service parameter values (decrypted secrets included)
 //   - deployment targets and checked nodes’ identities, registration and lifecycle state
 //   - Kubernetes cluster integration revision
 func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, versionID string) (string, error) {
@@ -42,6 +42,11 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 
 // Internal only. Never attach plain parameters to the public SitePlanView.
 type precheckPlan struct {
+	services     []version.ServiceSpec
+	definitions  []version.ParamDefinition
+	hasHosts     bool
+	version      *version.SitePlanVersion
+	connections  []version.ConnectionSpec
 	bindings     []ServiceBinding
 	params       map[string]string
 	certificates []configcenter.Certificate
@@ -55,48 +60,69 @@ type manifestCheck struct {
 }
 
 type precheckInputs struct {
-	plan        precheckPlan
-	scope       []string
-	services    []version.ServiceSpec
-	definitions []version.ParamDefinition
-	hasHosts    bool
-	hosts       precheckHosts
-	cluster     environment.ResolvedK8sCluster
-	configured  bool
-	clusterErr  error
-	manifests   map[string]manifestCheck
-	digest      string
+	plan       precheckPlan
+	scope      []string
+	hosts      precheckHosts
+	cluster    environment.ResolvedK8sCluster
+	configured bool
+	clusterErr error
+	manifests  map[string]manifestCheck
+	digest     string
 }
 
-// 生成报告与受理复核共用目标选择。历史版本留下的主机绑定不应触发当前容器服务的主机检查。
-func (p *precheckPlan) selectTargets(modes map[string]string, scope []string) bool {
-	binding := map[string]*ServiceBinding{}
+// 生成报告和执行前复核共用同一范围。只被范围外服务引用的连接不参与本次预检。
+// 没有关联到任何服务的连接属于整个产品，整版和局部部署都要检查。
+func (p *precheckPlan) selectInputs(v *version.SitePlanVersion, scope []string) {
+	included := func(name string) bool { return len(scope) == 0 || slices.Contains(scope, name) }
+	p.certificates = slices.DeleteFunc(p.certificates, func(c configcenter.Certificate) bool { return c.ServiceName != "" && !included(c.ServiceName) })
+	bindings := make(map[string]*ServiceBinding, len(p.bindings))
 	for i := range p.bindings {
-		binding[p.bindings[i].ServiceName] = &p.bindings[i]
+		bindings[p.bindings[i].ServiceName] = &p.bindings[i]
 	}
-	hosts := false
-	for name, mode := range modes {
-		svc := version.ServiceSpec{DeployMode: mode}
+	required := make(map[string]bool)
+	for _, svc := range v.Services {
+		selected := included(svc.Name)
+		if svc.Connection != "" {
+			required[svc.Connection] = required[svc.Connection] || selected
+		}
 		kind := svc.TargetKind("")
-		if b := binding[name]; b != nil {
+		if b := bindings[svc.Name]; b != nil {
 			kind = svc.TargetKind(b.TargetKind)
 			b.TargetKind = kind
 			if kind != "host" {
 				b.Hosts, b.GroupHosts, b.DynamicGroupID, b.Port = nil, nil, "", 0
 			}
 		}
-		if len(scope) != 0 && !slices.Contains(scope, name) {
+		if !selected {
 			continue
 		}
+		p.services = append(p.services, svc)
 		switch kind {
 		case "host":
-			hosts = true
+			p.hasHosts = true
 		case "container":
-			p.containers = append(p.containers, name)
+			p.containers = append(p.containers, svc.Name)
 		}
 	}
 	slices.Sort(p.containers)
-	return hosts
+	for _, conn := range v.Connections {
+		if use, bound := required[conn.Name]; !bound || use {
+			p.connections = append(p.connections, conn)
+		}
+	}
+	selected := selectParameters(v.Parameters, p.bindings, scope)
+	p.definitions = selected.definitions
+	p.params = selected.resolve(p.params)
+	if len(scope) > 0 {
+		for key := range p.params {
+			if rest, ok := strings.CutPrefix(key, "service|"); ok {
+				name, _, _ := strings.Cut(rest, "|")
+				if !included(name) {
+					delete(p.params, key)
+				}
+			}
+		}
+	}
 }
 
 // Capture all inputs to the report and its digest before any network call.
@@ -122,23 +148,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if err != nil {
 		return precheckInputs{}, err
 	}
-	in.services = pv.Services
-	if len(in.scope) > 0 {
-		in.services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool {
-			return !slices.Contains(in.scope, sv.Name)
-		})
-		in.plan.certificates = slices.DeleteFunc(in.plan.certificates, func(c configcenter.Certificate) bool {
-			return c.ServiceName != "" && !slices.Contains(in.scope, c.ServiceName)
-		})
-	}
-	modes := make(map[string]string, len(pv.Services))
-	for _, sv := range pv.Services {
-		modes[sv.Name] = sv.DeployMode
-	}
-	in.hasHosts = in.plan.selectTargets(modes, in.scope)
-	selected := selectParameters(pv.Parameters, in.plan.bindings, in.scope)
-	in.definitions = selected.definitions
-	in.plan.params = selected.resolve(in.plan.params)
+	in.plan.selectInputs(&version.SitePlanVersion{Services: pv.Services, Parameters: pv.Parameters, Connections: pv.Connections}, in.scope)
 	in.hosts, err = reportPrecheckHosts(ctx, tx, envID, in.plan.bindings, in.scope)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("查询环境节点失败: %w", err)
@@ -146,11 +156,11 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 	if len(in.plan.containers) > 0 {
 		in.cluster, in.configured, in.clusterErr = environment.ResolveK8sCluster(ctx, tx, s.CredentialKey, envID)
 	}
-	in.plan.databases, err = dbconn.LookupNames(ctx, tx, s.CredentialKey, envID, registeredNames(pv.Connections))
+	in.plan.databases, err = dbconn.LookupNames(ctx, tx, s.CredentialKey, envID, registeredNames(in.plan.connections))
 	if err != nil {
 		return precheckInputs{}, dbconn.ErrUnavailable
 	}
-	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.ID, pv.Connections, in.plan, in.scope, in.hosts)
+	in.digest, in.manifests, err = precheckDigest(ctx, tx, envID, pv.ID, in.plan, in.scope, in.hosts)
 	if err != nil {
 		return precheckInputs{}, fmt.Errorf("计算预检输入摘要失败: %w", err)
 	}
@@ -184,9 +194,16 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	if s.VersionService == nil {
 		return "", "", errors.New("未挂载产品版本服务")
 	}
-	v, err := version.PrecheckInputsTx(ctx, tx, versionID)
-	if err != nil {
-		return "", "", err
+	var v *version.SitePlanVersion
+	if prior != nil {
+		v = prior.version
+	}
+	if v == nil {
+		loaded, err := version.SitePlanVersionTx(ctx, tx, versionID, false)
+		if err != nil {
+			return "", "", err
+		}
+		v = &loaded
 	}
 	plan, err := s.readPrecheckPlanTx(ctx, tx, envID, v.Product, prior)
 	if err != nil {
@@ -195,17 +212,16 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 	// Several versions can share one project. Compare their common site
 	// values at admission, but check each report against its own defaults.
 	sourceDigest := computeParamDigest(plan.params)
-	plan.selectTargets(v.Modes, scope)
-	plan.params = selectParameters(v.Defaults, plan.bindings, scope).resolve(plan.params)
+	plan.selectInputs(v, scope)
 	hosts, err := readPrecheckHosts(ctx, tx, envID, plan.bindings, scope)
 	if err != nil {
 		return "", "", err
 	}
-	plan.databases, err = databaseRevisions(ctx, tx, envID, registeredNames(v.Connections), false)
+	plan.databases, err = databaseRevisions(ctx, tx, envID, registeredNames(plan.connections), false)
 	if err != nil {
 		return "", "", err
 	}
-	input, _, err := precheckDigest(ctx, tx, envID, versionID, v.Connections, plan, scope, hosts)
+	input, _, err := precheckDigest(ctx, tx, envID, versionID, plan, scope, hosts)
 	if err != nil {
 		return "", "", err
 	}
@@ -214,7 +230,7 @@ func (s *Service) computePrecheckInputDigest(ctx context.Context, tx *sql.Tx, en
 
 // Use the same planning and certificate snapshot for checks and for the
 // stored digest. A later edit must invalidate, not bless, an older result.
-func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string, connections []version.ConnectionSpec, plan precheckPlan, scope []string, targets precheckHosts) (string, map[string]manifestCheck, error) {
+func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string, plan precheckPlan, scope []string, targets precheckHosts) (string, map[string]manifestCheck, error) {
 	h := sha256.New()
 	enc := json.NewEncoder(h)
 	if len(scope) == 0 {
@@ -241,9 +257,6 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 		}
 	}
 	for _, c := range plan.certificates {
-		if c.ServiceName != "" && len(scope) > 0 && !slices.Contains(scope, c.ServiceName) {
-			continue
-		}
 		if err := enc.Encode([]any{"cert", c.ID, c.Name, c.ServiceName, c.Subject, c.ExpiresAt.UTC(), c.ExpiryStatus}); err != nil {
 			return "", nil, err
 		}
@@ -263,7 +276,7 @@ func precheckDigest(ctx context.Context, q siteQueryer, envID, versionID string,
 
 	// Only referenced registrations affect a gate. Tests update last_test
 	// without changing the revision or invalidating an otherwise fresh check.
-	for _, conn := range connections {
+	for _, conn := range plan.connections {
 		if name := conn.RegisteredName(); name != "" {
 			c := plan.databases[name]
 			_, _ = fmt.Fprintf(h, "database:%q|%s|%d\n", name, c.ID, c.Revision)

@@ -51,7 +51,7 @@ func DatabaseParams(params map[string]string, versionID, service string, conn ve
 func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.ProductVersion, addItem func(category, host, svc, name, status, message string, details any)) {
 	params := in.plan.params
 	services := make(map[string][]string)
-	for _, svc := range in.services {
+	for _, svc := range in.plan.services {
 		if svc.Connection == "" && strings.TrimSpace(svc.SQLFile) == "" {
 			continue
 		}
@@ -83,7 +83,7 @@ func (in *precheckInputs) checkDatabases(ctx context.Context, pv version.Product
 			addItem("connectivity_db", "", service, label, PrecheckFailed, fmt.Sprintf("数据库 %s 不可连通，请核对连接参数和网络", conn.Name), details)
 		}
 	}
-	for _, conn := range pv.Connections {
+	for _, conn := range in.plan.connections {
 		if name := conn.RegisteredName(); name != "" {
 			label := fmt.Sprintf("数据库连接检查（%s）", name)
 			details := map[string]any{"connection": name}
