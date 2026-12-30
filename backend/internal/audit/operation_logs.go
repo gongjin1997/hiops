@@ -2,11 +2,17 @@
 package audit
 
 import (
+	"encoding/json"
+	"errors"
 	"strings"
+
+	"hiops/internal/store"
 )
 
+var keySeparators = strings.NewReplacer("_", "", "-", "", ".", "", " ", "")
+
 func isSensitiveLogKey(k string) bool {
-	lower := strings.ToLower(strings.TrimSpace(k))
+	lower := keySeparators.Replace(strings.ToLower(strings.TrimSpace(k)))
 	for _, needle := range []string{"password", "passwd", "pwd", "secret", "accesskey", "token", "privatekey", "authorization", "adminpass", "dbpass", "signkey", "workkey", "apikey", "cookie"} {
 		if strings.Contains(lower, needle) {
 			return true
@@ -15,25 +21,40 @@ func isSensitiveLogKey(k string) bool {
 	return false
 }
 
-func redactSensitiveJSONValue(v any) any {
+// Normalize typed values into a private JSON tree so redaction and subject
+// attribution never mutate a caller's detail. Never log an empty replacement
+// for an event that cannot be encoded.
+func auditDetail(detail map[string]any, subjectType string) ([]byte, error) {
+	if len(detail) == 0 && subjectType != store.SubjectTypePersonalToken {
+		return []byte("{}"), nil
+	}
+	normalized := map[string]any{}
+	if len(detail) > 0 {
+		raw, err := json.Marshal(detail)
+		if err != nil || json.Unmarshal(raw, &normalized) != nil {
+			return nil, errors.New("审计详情无法编码为 JSON")
+		}
+		redactDetail(normalized)
+	}
+	if subjectType == store.SubjectTypePersonalToken {
+		normalized["authSubjectType"] = subjectType
+	}
+	return json.Marshal(normalized)
+}
+
+func redactDetail(v any) {
 	switch cur := v.(type) {
 	case map[string]any:
-		out := make(map[string]any, len(cur))
 		for k, val := range cur {
 			if isSensitiveLogKey(k) {
-				out[k] = "******"
+				cur[k] = "******"
 			} else {
-				out[k] = redactSensitiveJSONValue(val)
+				redactDetail(val)
 			}
 		}
-		return out
 	case []any:
-		out := make([]any, len(cur))
-		for i, item := range cur {
-			out[i] = redactSensitiveJSONValue(item)
+		for _, item := range cur {
+			redactDetail(item)
 		}
-		return out
-	default:
-		return v
 	}
 }

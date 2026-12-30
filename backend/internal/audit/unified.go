@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"strings"
@@ -294,7 +295,7 @@ func VerifyEntryStatusWithSigner(scope string, e UnifiedAuditEntry, signer *Audi
 const auditColumns = "occurred_at,actor_type,actor_id,actor_name,action,resource_type,resource_id," +
 	"outcome,source_ip,request_id,detail,signature,sign_algorithm,sign_key_id"
 
-func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []any) {
+func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []any, error) {
 	meta := RequestMetaFromContext(ctx)
 	if ev.OccurredAt.IsZero() {
 		ev.OccurredAt = time.Now().UTC().Truncate(time.Microsecond)
@@ -323,28 +324,9 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []any) {
 		ev.ResourceType = InferResourceType(ev.Action)
 	}
 	ev.Outcome = normalizeOutcome(ev.Outcome)
-	if len(ev.Detail) == 0 {
-		ev.Detail = map[string]any{}
-	} else {
-		// Normalize arbitrary Go structs/typed slices into generic JSON maps/slices
-		// before redaction and signing so canonical JSON matches jsonb read-back deterministically.
-		if raw, merr := json.Marshal(ev.Detail); merr == nil {
-			var generic map[string]any
-			if uerr := json.Unmarshal(raw, &generic); uerr == nil && generic != nil {
-				ev.Detail = generic
-			}
-		}
-		sanitized := redactSensitiveJSONValue(ev.Detail)
-		if m, ok := sanitized.(map[string]any); ok {
-			ev.Detail = m
-		}
-	}
-	if subjectType == store.SubjectTypePersonalToken {
-		ev.Detail["authSubjectType"] = store.SubjectTypePersonalToken
-	}
-	detailRaw, err := json.Marshal(ev.Detail)
-	if err != nil || len(detailRaw) == 0 {
-		detailRaw = []byte("{}")
+	detailRaw, err := auditDetail(ev.Detail, subjectType)
+	if err != nil {
+		return Event{}, nil, err
 	}
 	canonical := CanonicalAuditPayload(scope, ev.ProjectID, ev.OccurredAt, ev.ActorType, ev.ActorID,
 		ev.Action, ev.ResourceType, ev.ResourceID, ev.Outcome, ev.SourceIP, ev.RequestID, detailRaw)
@@ -354,7 +336,7 @@ func prepareEvent(ctx context.Context, scope string, ev Event) (Event, []any) {
 	if ev.ProjectID != "" {
 		args = append(args, ev.ProjectID)
 	}
-	return ev, args
+	return ev, args, nil
 }
 
 // RecordPlatform writes a signed event to audit_platform_logs.
@@ -372,13 +354,10 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 		return nil
 	}
 	if ev.ProjectID == "" || IsPlatformAction(ev.Action) {
-		if ev.ProjectID != "" {
-			if ev.Detail == nil {
-				ev.Detail = map[string]any{}
-			}
-			if _, ok := ev.Detail["projectId"]; !ok {
-				ev.Detail["projectId"] = ev.ProjectID
-			}
+		if _, ok := ev.Detail["projectId"]; ev.ProjectID != "" && !ok {
+			detail := map[string]any{"projectId": ev.ProjectID}
+			maps.Copy(detail, ev.Detail)
+			ev.Detail = detail
 		}
 		return RecordPlatform(ctx, db, ev)
 	}
@@ -386,7 +365,10 @@ func RecordEnv(ctx context.Context, db DBExec, ev Event) error {
 }
 
 func record(ctx context.Context, db DBExec, table, scope string, ev Event) error {
-	ev, args := prepareEvent(ctx, scope, ev)
+	ev, args, err := prepareEvent(ctx, scope, ev)
+	if err != nil {
+		return err
+	}
 	if !withinPrecreatedMonthWindow(ev.OccurredAt, time.Now().UTC()) {
 		if err := EnsureAuditMonthPartition(ctx, db, table, ev.OccurredAt); err != nil {
 			return err

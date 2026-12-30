@@ -248,8 +248,8 @@ func (s *Service) RunProjectPrecheck(ctx context.Context, envID, versionID, proj
 func insertPrecheckItems(ctx context.Context, tx *sql.Tx, run PrecheckRun) error {
 	return store.CopyRows(ctx, tx, "delivery_precheck_items", []string{
 		"id", "run_id", "category", "target_host", "service_name", "check_name", "status", "message", "details", "checked_at",
-	}, run.Items, func(_ int, it PrecheckItem) []any {
-		return []any{it.ID, run.ID, it.Category, it.TargetHost, it.ServiceName, it.CheckName, it.Status, it.Message, string(it.Details), it.CheckedAt}
+	}, run.Items, func(_ int, it PrecheckItem) ([]any, error) {
+		return []any{it.ID, run.ID, it.Category, it.TargetHost, it.ServiceName, it.CheckName, it.Status, it.Message, string(it.Details), it.CheckedAt}, nil
 	})
 }
 

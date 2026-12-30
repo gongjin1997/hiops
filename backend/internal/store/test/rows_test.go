@@ -50,13 +50,17 @@ func TestCopyRowsPostgres(t *testing.T) {
 	}
 	columns := []string{"pos", "item"}
 	write := func(items ...string) error {
-		return store.CopyRows(ctx, tx, "copy_items", columns, items, func(i int, item string) []any { return []any{i, item} })
+		return store.CopyRows(ctx, tx, "copy_items", columns, items, func(i int, item string) ([]any, error) { return []any{i, item}, nil })
 	}
 	if err := write(); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.CopyRows(ctx, tx, "copy_items", columns, []int{0}, func(i, n int) []any { return nil }); err == nil {
+	if err := store.CopyRows(ctx, tx, "copy_items", columns, []int{0}, func(i, n int) ([]any, error) { return nil, nil }); err == nil {
 		t.Fatal("empty row was treated as a flush")
+	}
+	invalid := errors.New("invalid item")
+	if err := store.CopyRows(ctx, tx, "copy_items", columns, []int{0}, func(i, n int) ([]any, error) { return nil, invalid }); !errors.Is(err, invalid) {
+		t.Fatalf("lost row error: %v", err)
 	}
 	if err := write("first", "second"); err != nil {
 		t.Fatal(err)

@@ -348,7 +348,7 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir 
 		"id", "version_id", "service_name", "app", "tier", "depends_on", "deploy_mode", "template_ref", "template_doc",
 		"artifact_refs", "default_replicas", "default_spec", "deploy_timeout_seconds", "failure_policy", "checks",
 		"connection_name", "sql_file", "sql_rollback_file", "sql_version", "container_manifest", "position",
-	}, m.Services, func(pos int, svc ServiceSpec) []any {
+	}, m.Services, func(pos int, svc ServiceSpec) ([]any, error) {
 		if svc.DefaultSpec == nil {
 			svc.DefaultSpec = map[string]string{}
 		}
@@ -362,35 +362,35 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir 
 			store.UID(), versionID, svc.Name, svc.App, svc.Tier, store.TextList(svc.DependsOn), svc.DeployMode, svc.TemplateRef, cmp.Or(string(svc.TemplateDoc), "{}"),
 			store.TextList(svc.ArtifactRefs), svc.DefaultReplicas, string(spec), svc.DeployTimeoutSeconds, string(policy), string(checks),
 			svc.Connection, svc.SQLFile, svc.SQLRollbackFile, svc.SQLVersion, svc.ContainerManifest, pos,
-		}
+		}, nil
 	}); err != nil {
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_params", []string{
 		"id", "version_id", "param_key", "scope", "service_name", "param_type", "required", "default_value", "sensitive", "description",
-	}, m.Parameters, func(_ int, p ParamDefinition) []any {
-		return []any{store.UID(), versionID, p.Key, p.Scope, p.Service, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description}
+	}, m.Parameters, func(_ int, p ParamDefinition) ([]any, error) {
+		return []any{store.UID(), versionID, p.Key, p.Scope, p.Service, p.Type, p.Required, p.DefaultValue, p.IsSensitive(), p.Description}, nil
 	}); err != nil {
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_scripts", []string{
 		"id", "version_id", "script_name", "service_name", "action", "script_type", "script_path", "content", "sha256", "params",
-	}, m.Scripts, func(_ int, sc ScriptEntry) []any {
-		return []any{store.UID(), versionID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params)}
+	}, m.Scripts, func(_ int, sc ScriptEntry) ([]any, error) {
+		return []any{store.UID(), versionID, sc.Name, sc.Service, sc.Action, sc.Type, sc.Path, sc.Content, sc.SHA256, store.TextList(sc.Params)}, nil
 	}); err != nil {
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_artifacts", []string{
 		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "pathname", "tag_info", "sha256", "size_bytes", "storage_location", "transferred",
-	}, m.Artifactory, func(i int, a ArtifactEntry) []any {
-		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, filepath.Join(dir, artifactFile(i)), a.Transferred}
+	}, m.Artifactory, func(i int, a ArtifactEntry) ([]any, error) {
+		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, filepath.Join(dir, artifactFile(i)), a.Transferred}, nil
 	}); err != nil {
 		return err
 	}
 	return store.CopyRows(ctx, tx, "delivery_version_files", []string{
 		"id", "version_id", "service_name", "kind", "rel_path", "sha256", "content",
-	}, files, func(_ int, f VersionFile) []any {
-		return []any{f.ID, versionID, f.ServiceName, f.Kind, f.RelPath, f.SHA256, f.Content}
+	}, files, func(_ int, f VersionFile) ([]any, error) {
+		return []any{f.ID, versionID, f.ServiceName, f.Kind, f.RelPath, f.SHA256, f.Content}, nil
 	})
 }
 

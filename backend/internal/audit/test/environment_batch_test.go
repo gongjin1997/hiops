@@ -43,6 +43,13 @@ func TestAuditEnvironmentBatchPostgres(t *testing.T) {
 		{ProjectID: "main", ActorID: "operator", Action: "cmdb.host.create", ResourceID: "h1", RequestID: "sheet-1", Detail: map[string]any{"name": "华东\tA\nB\\C", "password": "not-for-storage"}},
 		{ProjectID: "main", ActorID: "operator", Action: "cmdb.host.create", ResourceID: "h2", ActorType: store.SubjectTypePersonalToken, RequestID: "sheet-1", Detail: map[string]any{"name": "华北", "items": []string{"a", "b"}}},
 	}
+	bad := events[1]
+	bad.Detail = map[string]any{"invalid": make(chan int)}
+	for _, batch := range [][]audit.Event{{bad}, {events[0], bad}} {
+		if err := write(batch, true); err == nil || !strings.Contains(err.Error(), "审计详情") {
+			t.Errorf("invalid detail in %d events: %v", len(batch), err)
+		}
+	}
 	if err := write(events, false); err != nil {
 		t.Fatal(err)
 	}
@@ -134,5 +141,30 @@ func TestAuditInsertCountPostgres(t *testing.T) {
 	var env, platform int
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM audit_env_events),(SELECT count(*) FROM audit_platform_logs)`).Scan(&env, &platform); err != nil || env != 2 || platform != 2 {
 		t.Fatalf("environment=%d platform=%d err=%v", env, platform, err)
+	}
+}
+
+func TestAuditDetailOwnershipPostgres(t *testing.T) {
+	ctx := t.Context()
+	db := testkit.Platform(t)
+	type change struct {
+		Name    string `json:"name"`
+		Private string `json:"api_key"`
+	}
+	changes := []change{{"sync", "sample-redact"}}
+	nested := map[string]any{"access-key": "sample-redact", "enabled": true}
+	detail := map[string]any{"changes": changes, "nested": nested}
+	event := audit.Event{ProjectID: "main", ActorID: "editor", Action: "environment.update", ResourceID: "site", Detail: detail}
+	if err := audit.RecordEnv(ctx, db, event); err != nil {
+		t.Fatal(err)
+	}
+	if len(detail) != 2 || changes[0].Private != "sample-redact" || nested["access-key"] != "sample-redact" {
+		t.Error("audit mutated caller detail")
+	}
+	var ok bool
+	err := db.QueryRowContext(ctx, `SELECT detail='{"projectId":"main","changes":[{"name":"sync","api_key":"******"}],"nested":{"access-key":"******","enabled":true}}'::jsonb
+    FROM audit_platform_logs WHERE action='environment.update' AND resource_id='site'`).Scan(&ok)
+	if err != nil || !ok {
+		t.Errorf("unexpected project attribution or nested audit detail: %v", err)
 	}
 }

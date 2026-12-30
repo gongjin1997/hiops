@@ -29,8 +29,8 @@ func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, r
 VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8)`, p, id, template, revision, owner, key, fingerprint, override)); err != nil {
 		return "", err
 	}
-	if err := store.CopyRows(ctx, tx, "flow_steps", []string{"environment_id", "run_id", "key", "kind", "state"}, spec.Steps, func(_ int, n FlowStepSpec) []any {
-		return []any{p, id, n.Key, n.Kind, "pending"}
+	if err := store.CopyRows(ctx, tx, "flow_steps", []string{"environment_id", "run_id", "key", "kind", "state"}, spec.Steps, func(_ int, n FlowStepSpec) ([]any, error) {
+		return []any{p, id, n.Key, n.Kind, "pending"}, nil
 	}); err != nil {
 		return "", err
 	}

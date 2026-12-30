@@ -32,12 +32,15 @@ func RecordEnvBatch(ctx context.Context, tx *sql.Tx, events []Event) error {
 	// before PostgreSQL has accepted every event.
 	signer := activeSigner()
 	var logs []string
-	err := store.CopyRows(ctx, tx, "audit_env_events", columns, events, func(_ int, event Event) []any {
-		ev, values := prepareEvent(ctx, "environment", event)
+	err := store.CopyRows(ctx, tx, "audit_env_events", columns, events, func(_ int, event Event) ([]any, error) {
+		ev, values, err := prepareEvent(ctx, "environment", event)
+		if err != nil {
+			return nil, err
+		}
 		if signer != nil {
 			logs = append(logs, signer.FormatSignedAuditRecord(ev.OccurredAt, ev.ProjectID, ev.ActorID, ev.Action, ev.ResourceID))
 		}
-		return values
+		return values, nil
 	})
 	if err != nil {
 		return err
