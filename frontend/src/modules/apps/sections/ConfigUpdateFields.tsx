@@ -1,4 +1,4 @@
-// “更新配置”步骤：每行选一个普通配置项、写新值，或者整段引用一个模板参数。配置项是否还在、值能不能用由服务端核对。
+// 已有配置按编号改值。环境登记只保存参数名，执行时由服务端解析并核对同名配置。
 import type { TemplateParam } from '@/api/schema'
 import { Plus, Trash2 } from 'lucide-react'
 import { msg } from '@/i18n'
@@ -7,11 +7,13 @@ import { fieldError, scalarParams, type Config, type Issue } from '../stepInputs
 import M from '../stepMessages.json'
 import { Button, Hint, IconButton, Notice, RemoteSelect, Select, Textarea } from '@/kit'
 
-interface Row {
-  itemId: string
-  key: string
-  value: string
-}
+type Row =
+  | { parameter: string }
+  | {
+      itemId: string
+      key: string
+      value: string
+    }
 
 export function ConfigUpdateFields({
   env,
@@ -43,6 +45,7 @@ export function ConfigUpdateFields({
         const valueError = fieldError(issues, at + '.value')
         const patch = (next: Partial<Row>) =>
           change(rows.map((old, n) => (n === i ? { ...old, ...next } : old)))
+        const paramError = fieldError(issues, at, at + '.parameter')
         return (
           <div
             key={i}
@@ -51,51 +54,78 @@ export function ConfigUpdateFields({
             data-field={at}
             className="grid grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto] items-start gap-2"
           >
-            <div className="flex flex-col gap-1" data-field={at + '.itemId'}>
-              <RemoteSelect
-                aria-label={`${name} ${M.configItem}`}
-                aria-invalid={!!itemError}
-                placeholder={M.configItem}
-                queryKey={[env, 'config', 'center', 'plain']}
-                fetchPage={(q, cursor, signal) => plainItemPage(env, q, cursor, signal)}
-                itemDisabled={(item) =>
-                  rows.some((other, n) => n !== i && other.itemId === item.id)
-                    ? M.configChosen
-                    : undefined
-                }
-                emptyHint={M.configEmpty}
-                labels={row.itemId ? { [row.itemId]: row.key } : undefined}
-                clearable={false}
-                disabled={readOnly}
-                value={row.itemId || undefined}
-                onChange={(itemId, item) => item && patch({ itemId, key: item.name })}
-              />
-              <RowError text={itemError} />
-            </div>
-            <div className="flex flex-col gap-1" data-field={at + '.value'}>
-              <Textarea
-                aria-label={`${name} ${M.configValue}`}
-                aria-invalid={!!valueError}
-                placeholder={M.configValue}
-                autoResize={{ minRows: 1, maxRows: 6 }}
-                spellCheck={false}
-                disabled={readOnly}
-                value={row.value}
-                onChange={(e) => patch({ value: e.target.value })}
-              />
-              <RowError text={valueError} />
-              {!readOnly && refs.length > 0 && (
+            {'parameter' in row ? (
+              <div className="col-span-2 flex flex-col gap-1" data-field={at + '.parameter'}>
                 <Select
-                  size="sm"
                   searchable
-                  aria-label={`${name} ${M.configRef}`}
-                  placeholder={M.configRef}
-                  value={null}
-                  options={refs}
-                  onSelect={(key) => patch({ value: '${' + key + '}' })}
+                  aria-label={`${name} ${M.registerParameter}`}
+                  aria-invalid={!!paramError}
+                  placeholder={M.registerParameter}
+                  disabled={readOnly}
+                  value={row.parameter || undefined}
+                  onChange={(parameter) => patch({ parameter })}
+                  options={refs.map(({ value, label }) => ({
+                    value,
+                    label: value === label ? value : msg.common.withNote(label, value),
+                    disabled: rows.some(
+                      (other, n) => n !== i && 'parameter' in other && other.parameter === value,
+                    ),
+                  }))}
                 />
-              )}
-            </div>
+                <Hint>{M.registerHint}</Hint>
+                <RowError text={paramError} />
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-col gap-1" data-field={at + '.itemId'}>
+                  <RemoteSelect
+                    aria-label={`${name} ${M.configItem}`}
+                    aria-invalid={!!itemError}
+                    placeholder={M.configItem}
+                    queryKey={[env, 'config', 'center', 'plain']}
+                    fetchPage={(q, cursor, signal) => plainItemPage(env, q, cursor, signal)}
+                    itemDisabled={(item) =>
+                      rows.some(
+                        (other, n) => n !== i && 'itemId' in other && other.itemId === item.id,
+                      )
+                        ? M.configChosen
+                        : undefined
+                    }
+                    emptyHint={M.configEmpty}
+                    labels={row.itemId ? { [row.itemId]: row.key } : undefined}
+                    clearable={false}
+                    disabled={readOnly}
+                    value={row.itemId || undefined}
+                    onChange={(itemId, item) => item && patch({ itemId, key: item.name })}
+                  />
+                  <RowError text={itemError} />
+                </div>
+                <div className="flex flex-col gap-1" data-field={at + '.value'}>
+                  <Textarea
+                    aria-label={`${name} ${M.configValue}`}
+                    aria-invalid={!!valueError}
+                    placeholder={M.configValue}
+                    autoResize={{ minRows: 1, maxRows: 6 }}
+                    spellCheck={false}
+                    disabled={readOnly}
+                    value={row.value}
+                    onChange={(e) => patch({ value: e.target.value })}
+                  />
+                  <RowError text={valueError} />
+                  {!readOnly && refs.length > 0 && (
+                    <Select
+                      size="sm"
+                      searchable
+                      aria-label={`${name} ${M.configRef}`}
+                      placeholder={M.configRef}
+                      value={null}
+                      options={refs}
+                      onSelect={(key) => patch({ value: '${' + key + '}' })}
+                    />
+                  )}
+                </div>
+              </>
+            )}
             {!readOnly && (
               <IconButton
                 danger
@@ -108,7 +138,7 @@ export function ConfigUpdateFields({
         )
       })}
       {!readOnly && (
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             size="sm"
@@ -117,6 +147,18 @@ export function ConfigUpdateFields({
             <Plus />
             {M.addRow}
           </Button>
+          {refs.length ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => change([...rows, { parameter: '' }])}
+            >
+              <Plus />
+              {M.registerParameter}
+            </Button>
+          ) : (
+            <Hint>{M.registerEmpty}</Hint>
+          )}
         </div>
       )}
     </div>

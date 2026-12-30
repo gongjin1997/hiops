@@ -373,7 +373,7 @@ func TestU02RetryFailedStepPostgres(t *testing.T) {
 func TestU02ExcludedTemplateTypesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	d := stepLibrary(t, h, h.EnvID, false, false, false)
-	for _, typ := range []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck", "unknown", ""} {
+	for _, typ := range []string{"sendAPI", "sendArtifact", "serviceCheck", "unknown", ""} {
 		if _, exists := d[typ]; exists {
 			t.Fatalf("excluded type %s listed", typ)
 		}
@@ -450,7 +450,7 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 		found := false
 		for _, d := range lib.Items {
 			switch d.Type {
-			case "sendAPI", "updateConfig":
+			case "sendAPI":
 				t.Fatal("conditional type listed without prerequisites")
 			case "containerDeploy":
 				found = true
@@ -492,11 +492,13 @@ func TestG02ConditionalChecksPostgres(t *testing.T) {
 		if json.Unmarshal(raw, &rejected) != nil || rejected.Error.Code != "VALIDATION_FAILED" || len(rejected.Error.Details.Fields) != 4 || deploymentState(t, env) != before {
 			t.Fatal("admission state or errors")
 		}
-		for j, idx := range []int{0, 1, 2, 4} {
-			v := rejected.Error.Details.Fields[j]
-			if v.Field != fmt.Sprintf("%ssteps[%d].type", tt.pre, idx) || !strings.Contains(v.Message, []string{"容器集群", "接口调用规则", "普通配置项", "停用"}[j]) {
+		want := map[string]string{"steps[0].type": "容器集群", "steps[1].type": "接口调用规则", "steps[2].config.configs": "配置项", "steps[4].type": "停用"}
+		for _, v := range rejected.Error.Details.Fields {
+			field := strings.TrimPrefix(v.Field, tt.pre)
+			if !strings.HasPrefix(v.Field, tt.pre) || want[field] == "" || !strings.Contains(v.Message, want[field]) {
 				t.Fatal("step reason", v)
 			}
+			delete(want, field)
 		}
 	}
 }

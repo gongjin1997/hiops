@@ -73,7 +73,7 @@ type rowError struct {
 
 func (e rowError) Error() string { return fmt.Sprintf("第 %d 行：%s", e.index+1, e.reason) }
 
-// Apply 在执行引擎的事务里改完一批配置项，写历史和审计，返回改了几个。
+// Apply 在执行引擎的事务里改完一批配置项，写历史和审计，返回处理行数。
 func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.RawMessage, runID, stepID, targetID string) (int, error) {
 	if err := lockAuthority(ctx, tx, b); err != nil {
 		return 0, err
@@ -85,10 +85,7 @@ func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.Ra
 	if err = checkToken(ctx, tx, b.Actor, batch.TokenID, true); err != nil {
 		return 0, err
 	}
-	ids := make([]string, len(batch.Rows))
-	for i, row := range batch.Rows {
-		ids[i] = row.ItemID
-	}
+	ids := make([]string, 0, len(batch.Rows))
 	if err = store.InEnvironment(ctx, tx, b.Env, func() error {
 		now, err := current(ctx, tx, batch.Rows, true)
 		var busy *pq.Error
@@ -103,18 +100,34 @@ func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.Ra
 				return rowError{i, problem}
 			}
 		}
-		for _, row := range batch.Rows {
-			if err = configcenter.UpdateValue(ctx, tx, row.ItemID, row.Value, b.Actor); err != nil {
+		for i, row := range batch.Rows {
+			id := row.ItemID
+			if row.Parameter != "" {
+				if now[i].ID != "" {
+					continue
+				}
+				id, err = configcenter.RegisterParameter(ctx, tx, row.Parameter, row.Value, b.Actor)
+				if errors.Is(err, sql.ErrNoRows) {
+					return rowError{i, ErrConflict}
+				}
+			} else {
+				err = configcenter.UpdateValue(ctx, tx, id, row.Value, b.Actor)
+			}
+			if err != nil {
 				return err
 			}
+			ids = append(ids, id)
+		}
+		if len(ids) == 0 {
+			return nil
 		}
 		return configcenter.KeepRevision(ctx, tx, ids...)
 	}); err != nil {
 		return 0, err
 	}
-	return len(ids), audit.RecordEnv(ctx, tx, audit.Event{ProjectID: b.Env, ActorType: "user", ActorID: b.Actor,
+	return len(batch.Rows), audit.RecordEnv(ctx, tx, audit.Event{ProjectID: b.Env, ActorType: "user", ActorID: b.Actor,
 		Action: "deploy.config.update", ResourceType: "config", ResourceID: targetID, Outcome: "success",
-		Detail: map[string]any{"runId": runID, "stepId": stepID, "count": len(ids)}})
+		Detail: map[string]any{"runId": runID, "stepId": stepID, "count": len(batch.Rows), "changed": len(ids)}})
 }
 
 // ValidateSnapshot 在重试前核对这一批还能不能执行。

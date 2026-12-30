@@ -122,11 +122,16 @@ func (a API) getItem(w http.ResponseWriter, r *http.Request) {
 // check 检查请求本身，不看库里现在是什么。
 func (in *ConfigItemInput) check(fields *httpx.FieldErrors) {
 	checkScope(fields, &in.LabelID, &in.ServiceName)
-	in.Key = fields.Name("key", "键", in.Key, maxKeyChars)
+	in.Key = ParameterName(fields, "key", in.Key)
 	in.Description = fields.Note("description", "说明", in.Description, 500)
 	if in.Value != nil {
 		checkValue(fields, "value", *in.Value)
 	}
+}
+
+// ParameterName 统一校验手填和模板登记的配置键。
+func ParameterName(fields *httpx.FieldErrors, field, key string) string {
+	return fields.Name(field, "键", key, maxKeyChars)
 }
 
 func checkScope(fields *httpx.FieldErrors, label, service *string) {

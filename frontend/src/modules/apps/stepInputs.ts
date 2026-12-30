@@ -23,6 +23,14 @@ export const sqlSource = ['sqlFile', 'sqlContent', 'kittingFile']
 
 export const UPDATE = 'updateConfig'
 
+export function publishedParameters(step: { type: string; config?: Config; disable?: boolean }) {
+  const rows = step.config?.configs
+  if (step.type !== UPDATE || step.disable || !Array.isArray(rows)) return []
+  return rows.flatMap((row): string[] =>
+    typeof row?.parameter === 'string' && row.parameter ? [row.parameter] : [],
+  )
+}
+
 /** 可以在步骤里引用的参数：普通文本和开关，键不重复。 */
 export function scalarParams(params: TemplateParam[]) {
   return params.filter(

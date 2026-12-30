@@ -15,7 +15,6 @@ import (
 	"hiops/internal/httpx"
 	"hiops/internal/iam/token"
 	"hiops/internal/keyring"
-	"hiops/internal/store"
 )
 
 func (s *Service) validateDeployment(w http.ResponseWriter, r *http.Request, actor string, steps []TemplateStep, defs []contract.TemplateParam, component bool) bool {
@@ -48,6 +47,7 @@ func checkConfigPolicy(e stepErrors) {
 func (s *Service) configWriteFields(r *http.Request, steps []TemplateStep, c stepContext) ([]httpx.FieldError, error) {
 	var fields httpx.FieldErrors
 	var db *sql.DB
+	claimed := map[string]bool{}
 	binding := configupdate.Binding{Env: c.env, Actor: c.actor}
 	for i := range steps {
 		st := &steps[i]
@@ -56,9 +56,6 @@ func (s *Service) configWriteFields(r *http.Request, steps []TemplateStep, c ste
 		}
 		e := atStep(&fields, st, 0, i)
 		checkConfigPolicy(e)
-		if st.Config["configs"] == nil {
-			e.add("type", "更新配置需要先选择普通配置项")
-		}
 		path := e.path + ".config.configs"
 		rows := configupdate.Parse(st.Config, path, &fields, c.scalarParam)
 		if len(rows) == 0 {
@@ -91,7 +88,7 @@ func (s *Service) configWriteFields(r *http.Request, steps []TemplateStep, c ste
 				return nil, err
 			}
 		}
-		if err := configupdate.Check(r.Context(), db, rows, path, &fields); err != nil {
+		if err := configupdate.Check(r.Context(), db, rows, path, &fields, claimed); err != nil {
 			return nil, err
 		}
 	}
@@ -107,7 +104,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 	builder.controlDB = s.DB
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
-		if !st.Disable && hoststep.Fields(st.Type) != nil {
+		if !st.Disable && (hoststep.Fields(st.Type) != nil || st.Type == configupdate.Type) {
 			raw, _ := token.IsIAMBearerToken(r.Header.Get("Authorization"))
 			id, err := apicall.TokenID(r, s.DB, builder.actor, raw)
 			if err != nil {
@@ -127,7 +124,6 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 		s.prepareAPISpecs(r, builder, fields, tpl, member, prefix, specs)
 	}
 	var allowed bool
-	var tokenID string
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		if st.Type != configupdate.Type || st.Disable {
@@ -147,23 +143,13 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			if err != nil {
 				return nil, err
 			}
-			if raw, bearer := token.IsIAMBearerToken(r.Header.Get("Authorization")); bearer {
-				err = s.DB.QueryRowContext(builder.ctx, `SELECT id FROM iam_tokens WHERE token_hash=$1 AND owner_type='user' AND owner_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`, store.TokenDigest(raw), builder.actor).Scan(&tokenID)
-				if err != nil {
-					e.add("type", "原执行人令牌已失效")
-					continue
-				}
-			} else if store.SubjectTypeFromContext(builder.ctx) == store.SubjectTypePersonalToken {
-				e.add("type", "无法核实原执行人令牌")
-				continue
-			}
 			allowed = true
 		}
 		path := e.path + ".config.configs"
 		binding := configupdate.Binding{Env: a.envID, Actor: builder.actor, Step: prefix + st.Key}
 		var issues httpx.FieldErrors
 		rows := configupdate.Parse(st.Config, path, &issues, builder.scalarParam)
-		if err := configupdate.Check(builder.ctx, builder.db, rows, path, &issues); err != nil {
+		if err := configupdate.Check(builder.ctx, builder.db, rows, path, &issues, builder.configTargets); err != nil {
 			return nil, err
 		}
 		if issues.Any() || !a.byType[configupdate.Type].Available {
@@ -176,7 +162,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			if specs[j].Key != binding.Step || specs[j].ExecutorType != configupdate.Type {
 				continue
 			}
-			specs[j].Input, err = configupdate.Freeze(s.CredentialKey, binding, rows, tokenID)
+			specs[j].Input, err = configupdate.Freeze(s.CredentialKey, binding, rows, builder.tokenID)
 			if err != nil {
 				return nil, err
 			}

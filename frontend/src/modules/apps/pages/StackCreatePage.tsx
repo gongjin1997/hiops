@@ -1,3 +1,5 @@
+import { publishedParameters } from '../stepInputs'
+import stepText from '../stepMessages.json'
 // 新建部署堆栈（页面设计「部署堆栈」，整页表单模式）：自动生成堆栈名、选部署模板、按模板声明渲染结构化参数输入（含 HostPicker / Switch），生产环境二次确认。
 // 两栏（D25）：右边摘要栏列出模板会执行的步骤（缺执行条件的步骤标出原因和去配置）和目标主机；有步骤缺条件时不启动。
 import { useIntent } from '../intent'
@@ -347,6 +349,7 @@ function StackRequest({
               ) : (
                 <NumberedSteps
                   items={steps.map((st) => {
+                    const registered = publishedParameters(st)
                     const type = stepType(registry, st.type)
                     const typeLabel = type?.displayName ?? st.type
                     const reason = unmet.find((item) => item.key === st.key)?.reason
@@ -354,7 +357,11 @@ function StackRequest({
                     return {
                       key: st.key,
                       title: st.name,
-                      detail: typeLabel !== st.name ? typeLabel : undefined,
+                      detail: registered.length
+                        ? [stepText.registerResult, ...registered].join(msg.common.titleSep)
+                        : typeLabel !== st.name
+                          ? typeLabel
+                          : undefined,
                       extra: reason && (
                         <span className={s.stepWarn}>
                           <TriangleAlert size={12} aria-hidden />

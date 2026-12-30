@@ -63,14 +63,15 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 		rawByType[typ] = item
 	}
 
-	excluded := []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck"}
+	excluded := []string{"sendAPI", "sendArtifact", "serviceCheck"}
 	for _, typ := range excluded {
 		if _, found := rawByType[typ]; found {
 			t.Fatalf("excluded/InternalOnly type %q must not appear in step-types", typ)
 		}
 	}
 
-	wantListed := []string{"startStep", "sleepStep", "script", "sendFile", "sqlTool", "containerDeploy", "copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"}
+	hostSteps := []string{"copyFile", "deleteFile", "sedProfile", "uncompress", "updatePermissions", "addGroup", "delGroup", "addUser", "delUser", "updateUser"}
+	wantListed := append([]string{"startStep", "sleepStep", "script", "sendFile", "sqlTool", "containerDeploy", "updateConfig"}, hostSteps...)
 	if len(rawByType) != len(wantListed) {
 		t.Fatalf("expected exactly %d listed step types, got %d (%v)", len(wantListed), len(rawByType), rawByType)
 	}
@@ -124,7 +125,10 @@ func TestD27AllExecutableStepLibraryContractsPostgres(t *testing.T) {
 		t.Fatalf("containerDeploy inputFields = %+v, want %+v", got, wantContainer)
 	}
 
-	for _, typ := range wantListed[6:] {
+	if got := decodeFields("updateConfig"); !slices.Equal(got, []fieldSpec{{"configs", "configUpdates", true}}) {
+		t.Fatalf("config input = %+v", got)
+	}
+	for _, typ := range hostSteps {
 		fields := decodeFields(typ)
 		if len(fields) < 3 || fields[0] != (fieldSpec{Key: "hosts", Type: "hosts", Required: true}) || fields[1] != (fieldSpec{Key: "execUser", Type: "string", Required: true}) {
 			t.Fatalf("%s common fields = %+v", typ, fields)

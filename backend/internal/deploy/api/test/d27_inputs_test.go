@@ -70,6 +70,7 @@ func TestD27StepLibraryPostgres(t *testing.T) {
 		"sqlTool":  "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds",
 	}
 	remaining := map[string]string{
+		"updateConfig":    "configs",
 		"startStep":       "",
 		"sleepStep":       "seconds millis",
 		"containerDeploy": "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds",
@@ -158,7 +159,7 @@ func TestD27StepWriteGatesPostgres(t *testing.T) {
 		{"POST", "/templates", broken}, {"PUT", "/templates/" + saved.ID, broken}, {"POST", "/templates/import", stepMap{"formatVersion": 1, "template": broken}},
 		{"POST", "/components", stepMap{"name": "bad", "code": "bad", "steps": broken["steps"]}},
 	} {
-		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.repositoryFileId", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].type")
+		badStep(t, h, tc.method, base+tc.url, tc.body, "steps[0].config.scriptType", "steps[0].config.execUser", "steps[1].config.targetPath", "steps[1].config.repositoryFileId", "steps[2].config.sqlVersion", "steps[2].config.replace[1].key", "steps[2].config.connectionRef", "steps[3].type", "steps[4].config.configs")
 		unchangedVersions(t, h, before)
 	}
 	for _, tc := range []struct {

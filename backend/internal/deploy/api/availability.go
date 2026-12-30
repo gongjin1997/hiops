@@ -87,14 +87,6 @@ func (s *Service) loadStepAvailability(ctx context.Context, envID string, envDB 
 			if keyring.ValidateRequiredCredentialKey(s.CredentialKey) != nil {
 				continue
 			}
-			ready, err := configupdate.Available(ctx, envDB)
-			if err != nil {
-				return nil, err
-			}
-			if !ready {
-				continue
-			}
-			d.Requires = []string{"configuration_item"}
 		case "sendFile", "script":
 			d.Requires = []string{"host_channel"}
 			if d.Type == "script" {
@@ -153,7 +145,7 @@ func conditionalStepReason(typ string, supported bool) string {
 		return "当前未启用受控接口调用能力，请联系管理员核对或替换此步骤"
 	case configupdate.Type:
 		if supported {
-			return "本环境暂不能更新配置，请核对配置中心的普通配置项和授权，或替换此步骤"
+			return "本环境暂不能更新配置，请核对配置中心的授权和配置，或替换此步骤"
 		}
 		return "当前未启用配置更新能力，请联系管理员核对或替换此步骤"
 	}

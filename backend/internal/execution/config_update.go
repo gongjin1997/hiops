@@ -82,7 +82,7 @@ func (e configUpdateExecutor) apply(ctx context.Context, tx *sql.Tx, run Run, st
 			}
 		} else {
 			receipt, _ = json.Marshal(configReceipt{TargetID: target.ID, Key: key, Count: count})
-			msg = fmt.Sprintf("已更新 %d 项配置", count)
+			msg = fmt.Sprintf("已处理 %d 项配置", count)
 		}
 		if _, err := tx.ExecContext(ctx, "RELEASE SAVEPOINT config_update"); err != nil {
 			return err

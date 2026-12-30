@@ -36,6 +36,7 @@ type stepContext struct {
 	confirm         string
 	sourceVersionID string
 	sealedParams    map[string]bool
+	configTargets   map[string]bool
 	definitions     map[string]contract.TemplateParam
 	values          map[string]string
 	component       bool

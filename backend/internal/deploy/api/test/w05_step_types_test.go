@@ -44,14 +44,14 @@ func TestW05StepTypesAvailabilityAndLibraryFilteringPostgres(t *testing.T) {
 	}
 
 	// Internal types and those without an executor must not appear.
-	for _, excluded := range []string{"updateConfig", "sendAPI", "sendArtifact", "serviceCheck"} {
+	for _, excluded := range []string{"sendAPI", "sendArtifact", "serviceCheck"} {
 		if _, found := byType[excluded]; found {
 			t.Fatalf("step type %q must not appear in template step library", excluded)
 		}
 	}
 
-	// Implemented control steps should be present and available.
-	for _, want := range []string{"startStep", "sleepStep"} {
+	// Control steps and publishing environment parameters work without an existing item.
+	for _, want := range []string{"startStep", "sleepStep", "updateConfig"} {
 		d, ok := byType[want]
 		if !ok {
 			t.Fatalf("expected implemented step type %q in step-types, got %+v", want, resp.Items)
@@ -293,7 +293,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"credentials": stepMap{"bearerToken": k8sToken},
 	}, http.StatusOK, nil)
 
-	// 1d. Register an api-call-rule (sendAPI prerequisite) & normal config item (updateConfig prerequisite).
+	// 1d. Register an api-call-rule (sendAPI prerequisite) and an ordinary item for updateConfig.
 	h.API(http.MethodPost, envBase+"/api-call-rules", stepMap{
 		"name": "w05-api-rule", "httpsPrefix": "https://192.0.2.19/w05",
 		"authType": "bearer", "credentials": stepMap{"token": "w05-api-bearer-secret-4455"},
@@ -319,7 +319,7 @@ func TestW05FullStepMatrixContractExecutorReadbackAndHostGuardsPostgres(t *testi
 		"sendFile":          {"host", true, "repositoryFileId repositoryFileSha256 targetPath execUser hosts user group mode", []string{"host_channel"}},
 		"sqlTool":           {"database", false, "connectionRef sqlContent sqlFile kittingFile sqlVersion forceExecute replace lockTimeoutSeconds statementTimeoutSeconds", []string{"database_connection"}},
 		"containerDeploy":   {"container", false, "serviceName manifestRevisionId namespace replicas spec registryHost rolloutTimeoutSeconds", []string{"k8s_cluster"}},
-		"updateConfig":      {"config", false, "configs", []string{"configuration_item"}},
+		"updateConfig":      {"config", false, "configs", nil},
 		"sendAPI":           {"external", false, "apiUrl apiType ruleId authType header receiveParams bodyFormat bodyFields body timeoutSeconds successCode successTexts", []string{"api_call_rule"}},
 		"copyFile":          {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},
 		"deleteFile":        {"host", true, "hosts execUser fileParams", []string{"host_channel", "registered_script"}},

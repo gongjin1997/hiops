@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/delivery/site"
+	"hiops/internal/delivery/version"
 	api "hiops/internal/deploy/api"
 	"hiops/internal/execution"
 	"hiops/internal/httpx"
@@ -557,8 +559,8 @@ func TestUpdateConfigReceiptRollbackPostgres(t *testing.T) {
 func TestUpdateConfigStorageAndReferencesPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	base, db := configURL(h), h.EnvDB()
-	if raw := configHTTP(t, h, "GET", base+"/step-types", nil, 200, nil, nil); bytes.Contains(raw, []byte("updateConfig")) {
-		t.Fatal("updateConfig listed with no ordinary items")
+	if raw := configHTTP(t, h, "GET", base+"/step-types", nil, 200, nil, nil); !bytes.Contains(raw, []byte("updateConfig")) {
+		t.Fatal("updateConfig missing on an empty site")
 	}
 	seedConfig(t, h)
 	body := configTemplate(0, configRow("first", "${optional}"))
@@ -617,5 +619,137 @@ func TestUpdateConfigCancelPostgres(t *testing.T) {
 	if tx.Rollback() != nil {
 		t.Fatal("cannot release the configuration lock")
 	}
+	assertConfigRow(t, db, "first", "initial", 0)
+}
+
+// Run a preparation template on an empty site, then adopt its ordinary values in a
+// real product plan. No deployment result or preexisting configuration is seeded.
+func TestTemplateOutputsToSitePlanPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	db := h.EnvDB()
+	base := configURL(h)
+	endpoint := "jdbc:postgresql://db.example.test:5432/app"
+	b := configTemplate(0, stepMap{"parameter": "DB_JDBC_URL"}, stepMap{"parameter": "SERVICE_PORT_BASE"}, stepMap{"parameter": "MQ_ENABLED"})
+	b["parameters"] = []stepMap{
+		{"key": "DB_JDBC_URL", "type": "string", "required": true},
+		{"key": "SERVICE_PORT_BASE", "type": "string", "defaultValue": "19090"},
+		{"key": "MQ_ENABLED", "type": "bool", "defaultValue": "false"},
+	}
+	id := configSave(t, h, b)
+	writeFixture(t, db, `INSERT INTO config_items(id,service_name,key,value) VALUES ('other','legacy','DB_JDBC_URL','other')`)
+	run := stepMap{"templateId": id, "parameters": stepMap{"DB_JDBC_URL": endpoint}}
+	for range 2 {
+		var stack api.StackRecord
+		configHTTP(t, h, "POST", base+"/stacks", run, 202, &stack, nil)
+		if stack.Status != execution.StatusSucceeded {
+			t.Fatalf("preparation failed: %s", stack.Status)
+		}
+	}
+	var ok bool
+	if err := db.QueryRow(`SELECT (SELECT count(*)=3 AND bool_and(revision=1 AND sensitive=false)
+ FROM config_items WHERE service_name='' AND key IN ('DB_JDBC_URL','SERVICE_PORT_BASE','MQ_ENABLED'))
+ AND (SELECT count(*)=3 FROM config_item_revisions WHERE key IN ('DB_JDBC_URL','SERVICE_PORT_BASE','MQ_ENABLED'))
+ AND (SELECT value='false' FROM config_items WHERE key='MQ_ENABLED')
+ AND (SELECT value='other' FROM config_items WHERE id='other')`).Scan(&ok); err != nil || !ok {
+		t.Fatalf("unexpected writes: %v", err)
+	}
+	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.1.0", sampleproduct.BuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var pv version.ProductVersion
+	h.API("POST", "/api/v1/system/product-versions/import", stepMap{"manifestRelPath": "1.1.0/" + sampleproduct.ProductCode + "/manifest-v2.json"}, 201, &pv)
+	path := "/api/v1/environments/" + h.EnvID + "/site/plan"
+	var view site.SitePlanView
+	h.API("GET", path+"?product="+pv.Product+"&versionId="+pv.ID, nil, 200, &view)
+	var inputs []site.ParamValueInput
+	for _, p := range view.Suggestions {
+		if p.Scope == "environment" && ((p.Key == "DB_JDBC_URL" && p.Value == endpoint) || (p.Key == "SERVICE_PORT_BASE" && p.Value == "19090")) {
+			inputs = append(inputs, site.ParamValueInput{Scope: p.Scope, Key: p.Key, ConfigSource: &p.ConfigSource})
+		}
+	}
+	if len(inputs) != 2 {
+		t.Fatal("expected only declared, usable database and port values")
+	}
+	var saved site.SitePlanView
+	h.API("PUT", path, site.SavePlanRequest{Product: pv.Product, VersionID: pv.ID, Parameters: inputs}, 200, &saved)
+	got := map[string]string{}
+	for _, p := range saved.Parameters {
+		got[p.Key] = p.Value
+	}
+	if got["DB_JDBC_URL"] != endpoint || got["SERVICE_PORT_BASE"] != "19090" || got["MQ_ENABLED"] != "" {
+		t.Fatal("product planning values")
+	}
+	run["parameters"] = stepMap{"DB_JDBC_URL": "jdbc:postgresql://another.example.test:5432/app"}
+	badStep(t, h, "POST", base+"/stacks", run, "steps[0].config.configs[0].parameter")
+}
+
+func TestTemplateOutputsGuardAndRollbackPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base, db := configURL(h), h.EnvDB()
+	publish := stepMap{"parameter": "MQ_HOST"}
+	prepare := func(delay int, rows ...stepMap) stepMap {
+		template := configTemplate(delay, rows...)
+		template["parameters"] = []stepMap{{"key": "MQ_HOST", "type": "string", "defaultValue": "queue.example.test"}, {"key": "PRIVATE", "type": "string", "sensitive": true}, {"key": "NODES", "type": "host"}}
+		return template
+	}
+	for _, row := range []stepMap{{"parameter": "PRIVATE"}, {"parameter": "NODES"}, {"parameter": "unknown"}, {"parameter": "MQ_HOST", "value": "override"}, {"parameter": "MQ_HOST", "itemId": "named"}, {"parameter": "MQ_HOST", "key": "alternate"}} {
+		badStep(t, h, "POST", base+"/templates", prepare(0, row), "steps[0].config.configs[0].parameter")
+	}
+	badStep(t, h, "POST", base+"/templates", prepare(0, publish, publish), "steps[0].config.configs[1].parameter")
+	writeFixture(t, db, `INSERT INTO config_items(id,key,sensitive,secret) VALUES ('protected','MQ_HOST',true,'test')`)
+	badStep(t, h, "POST", base+"/templates", prepare(0, publish), "steps[0].config.configs[0].parameter")
+	writeFixture(t, db, `DELETE FROM config_items WHERE id='protected';
+ INSERT INTO config_items(id,key,value) VALUES ('existing','existing','old');
+ CREATE FUNCTION reject_first() RETURNS trigger LANGUAGE plpgsql AS $$
+ BEGIN IF NEW.key='MQ_HOST' THEN RAISE EXCEPTION 'failed'; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER fail_insert BEFORE INSERT ON config_item_revisions FOR EACH ROW EXECUTE FUNCTION reject_first()`)
+	id := configSave(t, h, prepare(0, configRow("existing", "new"), publish))
+	stack := configStack(t, h, id)
+	if stack.Status != execution.StatusFailed {
+		t.Fatalf("expected failed step, got %s", stack.Status)
+	}
+	assertConfigRow(t, db, "existing", "old", 0)
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM config_items WHERE key='MQ_HOST'").Scan(&count); err != nil || count != 0 {
+		t.Fatal("partial publish", err)
+	}
+	writeFixture(t, db, "DROP TRIGGER fail_insert ON config_item_revisions")
+	configHTTP(t, h, "POST", base+"/stacks/"+stack.ID+"/actions/retry", nil, 200, &stack, nil)
+	if stack.Status != execution.StatusSucceeded {
+		t.Fatalf("retry failed: %s", stack.Status)
+	}
+	assertConfigRow(t, db, "existing", "new", 1)
+	var inserted string
+	if err := db.QueryRow("SELECT id FROM config_items WHERE key='MQ_HOST'").Scan(&inserted); err != nil {
+		t.Fatal(err)
+	}
+	var recorded bool
+	if err := db.QueryRow(`SELECT count(*)=1 AND bool_and(revision=1 AND value='queue.example.test')
+ FROM config_item_revisions WHERE item_id=$1`, inserted).Scan(&recorded); err != nil || !recorded {
+		t.Fatal("missing initial revision", err)
+	}
+	badStep(t, h, "POST", base+"/templates", prepare(0, publish, stepMap{"itemId": inserted, "key": "MQ_HOST", "value": "changed"}), "steps[0].config.configs[1].itemId")
+}
+
+func TestTemplateOutputsAcrossStepsPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	base, db := configURL(h), h.EnvDB()
+	seedConfig(t, h)
+	out := stepMap{"parameter": "BROKER_HOST"}
+	inputs := []stepMap{{"key": "BROKER_HOST", "type": "string", "defaultValue": "mq.example.test"}}
+	draft := configTemplate(0, out)
+	draft["parameters"] = inputs
+	draft["steps"] = append(draft["steps"].([]stepMap), stepMap{"key": "again", "type": "updateConfig", "name": "publish twice", "config": stepMap{"configs": []stepMap{out}}})
+	badStep(t, h, "POST", base+"/templates", draft, "steps[1].config.configs[0].parameter")
+	body := configTemplate(600, configRow("first", "new"), out)
+	body["parameters"] = inputs
+	id := configSave(t, h, body)
+	pending := configStack(t, h, id)
+	writeFixture(t, db, `INSERT INTO config_items(id,key,value) VALUES('concurrent','BROKER_HOST','operator.example.test')`)
+	if result := releaseConfig(t, h, pending.ExecutionRunID); result.Status != execution.StatusFailed {
+		t.Fatal("a new setting installed between admission and execution must win")
+	}
+	badStep(t, h, "POST", base+"/stacks/"+pending.ID+"/actions/retry", nil, "steps[0].config.configs")
+	assertConfigRow(t, db, "concurrent", "operator.example.test", 0)
 	assertConfigRow(t, db, "first", "initial", 0)
 }
