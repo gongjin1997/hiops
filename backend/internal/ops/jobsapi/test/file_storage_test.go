@@ -11,6 +11,7 @@ import (
 	"hiops/internal/keyring"
 	"hiops/internal/keyring/rotate"
 	"hiops/internal/store"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -237,6 +238,36 @@ func TestFileStoreCredentialRotationPostgres(t *testing.T) {
 		t.Fatal("changed coordinates accepted unchanged secret")
 	}
 	t.Log("key rotation and signed probe with new key only, modified bucket refused")
+}
+
+func TestFileStoreChangeAtomicPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	s := registerStorage(t, h, "registered")
+	path := fileStores + "/" + s.ID
+	edit := s.Form(h.EnvID, "edited")
+	edit["revision"] = 1
+	for _, tc := range []struct {
+		event, method, path string
+		body                any
+	}{
+		{"INSERT", "POST", fileStores, s.Form(h.EnvID, "other")},
+		{"UPDATE", "PUT", path, edit},
+		{"DELETE", "DELETE", path, collectMap{"revision": 1}},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			defer testkit.SkipWrite(t, h.DB, tc.event, "env_file_stores")()
+			collectRequest(t, h, tc.method, tc.path, tc.body, nil, 500, nil)
+		})
+	}
+	if _, err := h.DB.Exec("UPDATE env_environments SET deleted_at=now() WHERE id=$1", h.EnvID); err != nil {
+		t.Fatal(err)
+	}
+	collectRequest(t, h, "POST", fileStores, s.Form(h.EnvID, "removed"), nil, 404, nil)
+	collectRequest(t, h, "PUT", path, edit, nil, 404, nil)
+	var count int
+	if err := h.DB.QueryRow("SELECT count(*) FROM audit_platform_logs WHERE action LIKE 'system.integration.store.%'").Scan(&count); err != nil || count != 1 {
+		t.Fatalf("only initial registration should be audited: count=%d err=%v", count, err)
+	}
 }
 
 func TestFileStoreEditCASAndAuditRollbackPostgres(t *testing.T) {

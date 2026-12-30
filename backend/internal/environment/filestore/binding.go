@@ -7,6 +7,7 @@ import (
 
 	"hiops/internal/audit"
 	"hiops/internal/httpx"
+	"hiops/internal/store"
 )
 
 type CollectionBindingInput struct {
@@ -25,23 +26,20 @@ type CollectionBinding struct {
 func (a API) selection(_ http.ResponseWriter, r *http.Request, tx *sql.Tx, _ httpx.Actor) (any, error) {
 	out := CollectionBinding{Function: Function, Stores: []FileStoreSummary{}}
 	env, ctx := r.PathValue("environment"), r.Context()
-	rows, err := tx.QueryContext(ctx, `SELECT coalesce(b.revision,0),coalesce(b.store_id,''),coalesce(s.id,''),coalesce(s.name,''),coalesce(s.revision,0)
- FROM env_environments e LEFT JOIN env_storage_bindings b ON b.environment_id=e.id AND b.function=$2
- LEFT JOIN env_file_stores s ON s.environment_id=e.id WHERE e.id=$1 ORDER BY s.name,s.id`, env, Function)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	for rows.Next() {
+	err := store.EachRow(ctx, tx, func(row *sql.Rows) error {
 		var item FileStoreSummary
-		if err := rows.Scan(&out.Revision, &out.StoreID, &item.ID, &item.Name, &item.Revision); err != nil {
-			return nil, err
+		if err := row.Scan(&out.Revision, &out.StoreID, &item.ID, &item.Name, &item.Revision); err != nil {
+			return err
 		}
 		if item.ID != "" {
 			out.Stores = append(out.Stores, item)
 		}
-	}
-	return out, rows.Err()
+		return nil
+	}, `SELECT coalesce(b.revision,0),coalesce(b.store_id,''),coalesce(s.id,''),coalesce(s.name,''),coalesce(s.revision,0)
+ FROM env_environments e LEFT JOIN env_storage_bindings b ON b.environment_id=e.id AND b.function=$2
+ LEFT JOIN env_file_stores s ON s.environment_id=e.id
+ WHERE e.id=$1 AND e.deleted_at IS NULL ORDER BY s.name,s.id`, env, Function)
+	return out, err
 }
 
 func (a API) selectStore(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor httpx.Actor) (any, error) {

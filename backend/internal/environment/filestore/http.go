@@ -105,6 +105,12 @@ func (a API) handler(spec httpx.RouteSpec, op operation) http.HandlerFunc {
 		if spec.Scope == httpx.ScopeEnvironment {
 			check.ScopeType = perm.ScopeEnvironment
 			check.EnvID = r.PathValue("environment")
+			if spec.Method != http.MethodGet {
+				if err := store.LockActiveEnvironment(ctx, tx, check.EnvID); err != nil {
+					respond(w, err)
+					return
+				}
+			}
 		}
 		decision, err := iam.Evaluate(ctx, tx, check)
 		if err != nil {
@@ -235,7 +241,7 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 		httpx.FailFields(w, wrong.List())
 		return nil, nil
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE`, in.Env).Scan(&in.Env); err != nil {
+	if err := store.LockActiveEnvironment(ctx, tx, in.Env); err != nil {
 		return nil, err
 	}
 	s := FileStoreEntry{FileStoreSummary: FileStoreSummary{ID: r.PathValue("store"), Name: in.Name, Revision: in.Revision + 1}, Config: in.Config, Env: in.Env}
@@ -270,9 +276,9 @@ func (a API) save(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor http
 	if err != nil {
 		return nil, errInvalid
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,environment_id,name,revision,endpoint,bucket,region,sealed) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+	if err = store.RequireOne(tx.ExecContext(ctx, `INSERT INTO env_file_stores(id,environment_id,name,revision,endpoint,bucket,region,sealed) VALUES($1,$2,$3,$4,$5,$6,$7,$8)
  ON CONFLICT(id) DO UPDATE SET name=excluded.name,revision=excluded.revision,endpoint=excluded.endpoint,bucket=excluded.bucket,region=excluded.region,sealed=excluded.sealed`,
-		s.ID, s.Env, s.Name, s.Revision, s.Config.Endpoint, s.Config.Bucket, s.Config.Region, sealed); err != nil {
+		s.ID, s.Env, s.Name, s.Revision, s.Config.Endpoint, s.Config.Bucket, s.Config.Region, sealed)); err != nil {
 		return nil, err
 	}
 	return s, record(ctx, tx, actor, action, s, "success")
@@ -288,7 +294,7 @@ func (a API) remove(w http.ResponseWriter, r *http.Request, tx *sql.Tx, actor ht
 	if err != nil {
 		return nil, err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM env_file_stores WHERE id=$1", s.ID); err != nil {
+	if err = store.RequireOne(tx.ExecContext(ctx, "DELETE FROM env_file_stores WHERE id=$1", s.ID)); err != nil {
 		return nil, err
 	}
 	return FileStoreDeletion{s.ID}, record(ctx, tx, actor, "delete", s.FileStoreEntry, "success")
