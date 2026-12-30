@@ -21,6 +21,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -449,9 +450,7 @@ func TestVersionImportSkippedWritesPostgres(t *testing.T) {
 			h := sampleproduct.NewClusterHarness(t, 0)
 			req := registrationImport(scriptKit(t, h, "1.0.0", nil), h.EnvID, "sample-runner")
 			before := registrationSnapshot(t, h)
-			registrationExec(t, h.DB, `CREATE FUNCTION skip_version_row() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN RETURN NULL; END $$;
- CREATE TRIGGER skip_version_row BEFORE INSERT ON `+table+` FOR EACH ROW EXECUTE FUNCTION skip_version_row()`)
+			restore := testkit.SkipWrite(t, h.DB, "INSERT", table)
 			registrationAPI(t, h, "POST", n06System+"/import", req, http.StatusInternalServerError, nil)
 			if registrationSnapshot(t, h) != before {
 				t.Fatal("skipped write left partial version, registration or audit")
@@ -460,7 +459,7 @@ func TestVersionImportSkippedWritesPostgres(t *testing.T) {
 			if _, err := os.Lstat(dir); !os.IsNotExist(err) {
 				t.Fatal("failed import published a directory")
 			}
-			registrationExec(t, h.DB, `DROP TRIGGER skip_version_row ON `+table)
+			restore()
 			var imported version.ProductVersion
 			registrationAPI(t, h, "POST", n06System+"/import", req, http.StatusCreated, &imported)
 			assertRegistration(t, h, imported, "sample-runner")
@@ -520,14 +519,11 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 		registrationExec(t, h.EnvDB(), `DROP TRIGGER fail_artifact ON software_artifacts`)
 	})
 	t.Run("skippedArtifact", func(t *testing.T) {
-		registrationExec(t, h.EnvDB(), `CREATE FUNCTION skip_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN RETURN NULL; END $$;
- CREATE TRIGGER skip_artifact BEFORE INSERT ON software_artifacts FOR EACH ROW EXECUTE FUNCTION skip_artifact()`)
+		defer testkit.SkipWrite(t, h.EnvDB(), "INSERT", "software_artifacts")()
 		registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 500, nil)
 		if registrationSnapshot(t, h) != before {
 			t.Fatal("missing write left registration or success audit")
 		}
-		registrationExec(t, h.EnvDB(), `DROP TRIGGER skip_artifact ON software_artifacts`)
 	})
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 200, nil)
 	assertRegistration(t, h, pv, "")

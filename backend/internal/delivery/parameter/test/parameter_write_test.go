@@ -13,6 +13,7 @@ import (
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/keyring"
 	"hiops/internal/recordformat"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -158,16 +159,7 @@ func TestParameterRevealScopePostgres(t *testing.T) {
 
 func TestParameterWriteAtomicPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
-	if _, err := h.EnvDB().ExecContext(t.Context(), `
- CREATE FUNCTION omit_parameter_change() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN
-   IF NEW.key_name='OMIT' AND NEW.description='blocked' THEN RETURN NULL; END IF;
-   RETURN NEW;
- END $$;
- CREATE TRIGGER omit_parameter_change BEFORE UPDATE OR INSERT ON delivery_parameters
- FOR EACH ROW EXECUTE FUNCTION omit_parameter_change()`); err != nil {
-		t.Fatal(err)
-	}
+	defer testkit.SkipWrite(t, h.EnvDB(), "UPDATE OR INSERT", "delivery_parameters", "NEW.key_name='OMIT'", "NEW.description='blocked'")()
 	for _, kind := range []string{"global", "services"} {
 		t.Run(kind, func(t *testing.T) {
 			importBatch(t, h, kind, kind+"-base", []importItem{paramRow(kind, "OLD", "old", false)}, 200)

@@ -12,6 +12,7 @@ import (
 
 	"hiops/internal/delivery/parameter"
 	"hiops/internal/httpx"
+	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
 
@@ -125,11 +126,7 @@ func TestParameterHistoryCanceledAfterCommitPostgres(t *testing.T) {
 func TestParameterHistoryShortWritePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	ctx := t.Context()
-	if _, err := h.DB.ExecContext(ctx, `CREATE FUNCTION skip_parameter_change() RETURNS trigger LANGUAGE plpgsql AS $$
- BEGIN IF NEW.param_key='SKIP_ME' THEN RETURN NULL; END IF; RETURN NEW; END $$;
- CREATE TRIGGER ignore_parameter BEFORE INSERT ON delivery_param_history FOR EACH ROW EXECUTE FUNCTION skip_parameter_change();`); err != nil {
-		t.Fatal(err)
-	}
+	defer testkit.SkipWrite(t, h.DB, "INSERT", "delivery_param_history", "NEW.param_key='SKIP_ME'")()
 	batch := []importItem{paramRow("global", "SAVE_ME", "original", false), paramRow("global", "SKIP_ME", "private-marker", true)}
 	// The data committed in the environment. Repeating the same request must
 	// not duplicate writes or imply full history was stored.

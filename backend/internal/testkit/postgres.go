@@ -256,7 +256,7 @@ func SkipWrite(t *testing.T, db *sql.DB, event, table string, predicates ...stri
 	t.Helper()
 	when := strings.Join(predicates, ") AND (")
 	if when != "" {
-		when = " WHEN (" + when + ")"
+		when = " WHEN ((" + when + "))"
 	}
 	if _, err := db.ExecContext(t.Context(), `CREATE FUNCTION skip_test_write() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END $$;
  CREATE TRIGGER skip_test_write BEFORE `+event+` ON `+table+` FOR EACH ROW`+when+` EXECUTE FUNCTION skip_test_write()`); err != nil {
