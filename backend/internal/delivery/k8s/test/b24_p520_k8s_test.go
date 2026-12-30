@@ -278,11 +278,7 @@ spec:
 	})
 
 	// 4. Plan freeze tamper guard: generate plan, then save a NEW manifest revision -> start MUST return 409!
-	var pTamper workflow.Project
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
-		"name": "b24-tamper", "product": "b24-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID, "selectedServices": []string{"web-a"},
-	}, http.StatusCreated, &pTamper)
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, pTamper.ID), map[string]any{"forceReinstallServices": []string{"web-a"}}, http.StatusOK, nil)
+	pTamper := reinstallProject(t, h, &v100, "b24-tamper", "web-a")
 
 	manifestA2 := strings.ReplaceAll(manifestA1, `ver: "v1"`, `ver: "v2"`) + `---
 apiVersion: v1
@@ -312,11 +308,7 @@ stringData:
 	// 5. Rollout timeout rolls back the ENTIRE service (ConfigMap reverts v2->v1 AND newly added web-a-extra-v2 Secret is DELETED)!
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": v100.ID}, http.StatusCreated, nil)
 	fakeK8s.setStallName("web-a", true)
-	var pTimeout workflow.Project
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
-		"name": "b24-timeout-full-rb", "product": "b24-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID, "selectedServices": []string{"web-a"},
-	}, http.StatusCreated, &pTimeout)
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, pTimeout.ID), map[string]any{"forceReinstallServices": []string{"web-a"}}, http.StatusOK, nil)
+	pTimeout := reinstallProject(t, h, &v100, "b24-timeout-full-rb", "web-a")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, pTimeout.ID), map[string]any{}, http.StatusAccepted, nil)
 
 	settledTO := advanceUntilProjectSettled(t, h, envID, pTimeout.ID, 12*time.Second)
@@ -338,11 +330,7 @@ stringData:
 	}
 
 	// 6. Stop/Cancel mid-rollout triggers full-service rollback & settles target cancelled!
-	var pCancel workflow.Project
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
-		"name": "b24-cancel-rb", "product": "b24-prod", "scenario": workflow.ScenarioDeploy, "targetVersionId": v100.ID, "selectedServices": []string{"web-a"},
-	}, http.StatusCreated, &pCancel)
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, pCancel.ID), map[string]any{"forceReinstallServices": []string{"web-a"}}, http.StatusOK, nil)
+	pCancel := reinstallProject(t, h, &v100, "b24-cancel-rb", "web-a")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, pCancel.ID), map[string]any{}, http.StatusAccepted, nil)
 	_, _ = h.Server.Execution.AdvanceWithBurst(ctx, envID)
 
@@ -426,4 +414,19 @@ func TestContainerStepContract(t *testing.T) {
 			t.Errorf("dispatched %s", bad)
 		}
 	}
+}
+
+func reinstallProject(t *testing.T, h *sampleproduct.ClusterHarness, pv *version.ProductVersion, name, service string) workflow.Project {
+	t.Helper()
+	var p workflow.Project
+	url := "/api/v1/environments/" + h.EnvID + "/delivery/projects"
+	h.API(http.MethodPost, url, map[string]any{
+		"name": name, "product": pv.Product, "scenario": workflow.ScenarioDeploy, "targetVersionId": pv.ID,
+		"selectedServices": []string{service}, "forceReinstallServices": []string{service},
+	}, http.StatusCreated, &p)
+	if len(p.ForceReinstall) != 1 || p.ForceReinstall[0] != service {
+		t.Fatal("missing reinstall selection")
+	}
+	h.API(http.MethodPost, url+"/"+p.ID+"/plan", map[string]any{}, http.StatusOK, nil)
+	return p
 }

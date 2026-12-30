@@ -409,11 +409,7 @@ spec:
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/site/prechecks", envID), map[string]any{"versionId": pv.ID}, http.StatusCreated, nil)
 	fakeK8s.setStallName("all12-ds", true)
 
-	var projTO workflow.Project
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects", envID), map[string]any{
-		"name": "p520-all12-rb", "product": "p520-all12", "scenario": workflow.ScenarioDeploy, "targetVersionId": pv.ID,
-	}, http.StatusCreated, &projTO)
-	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/plan", envID, projTO.ID), map[string]any{"forceReinstallServices": []string{"all12"}}, http.StatusOK, nil)
+	projTO := reinstallProject(t, h, &pv, "p520-all12-rb", "all12")
 	h.API(http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/delivery/projects/%s/actions/start", envID, projTO.ID), map[string]any{}, http.StatusAccepted, nil)
 	settledTO := advanceUntilProjectSettled(t, h, envID, projTO.ID, 12*time.Second)
 	if settledTO["status"] != workflow.StatusFailed {
