@@ -1,5 +1,6 @@
 import { projectReadOnly } from '@/lib/overview/projectStage'
 import { authKeys, type Me, type Navigation } from '@/lib/auth'
+import type { PrecheckRun } from '@/api/schema'
 import type { QueryClient } from '@tanstack/react-query'
 import { envApi, envHref } from '@/lib/env'
 import { api, enc } from '@/lib/request/client'
@@ -11,15 +12,10 @@ import type { AttentionItem } from '@/api/schema'
 import type { Check, RecordView, Target } from './taskTypes'
 import L from './taskMessages.json'
 
-interface Latest {
-  envId: string
-  product: string
-  versionId: string
-  id: string
-  gateSatisfied: boolean
-  createdAt: string
-  failedCount: number
-}
+type Latest = Pick<
+  PrecheckRun,
+  'envId' | 'product' | 'versionId' | 'id' | 'gateSatisfied' | 'createdAt' | 'failedCount'
+>
 interface Step {
   key: string
   kind: string

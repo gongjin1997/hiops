@@ -72,6 +72,7 @@ const project = {
   id: 'p',
   envId: env,
   product: 'lab',
+  targetVersion: '1.2.3',
   targetVersionId: 'v',
   scenario: 'deploy',
   name: '工程',

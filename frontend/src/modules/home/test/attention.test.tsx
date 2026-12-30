@@ -12,6 +12,9 @@ import { ApiError } from '@/lib/request/errors'
 import { AttentionCard, AttentionTile, useAttention } from '../AttentionCard'
 import { readTasks, type HomeExecution } from '../api'
 import { mergeAttention, taskHref } from '../attention'
+import { envKeys } from '@/lib/env'
+import { msg } from '@/i18n'
+import { PrecheckRecord } from '../PrecheckRecord'
 
 const env = 'lab'
 const read = ['observe.metric:read', 'ops.record:read', 'config.file:read', 'delivery.project:read']
@@ -339,4 +342,48 @@ describe('关注项卡片和查看全部', () => {
     })
     expect(screen.queryByText('提议 stale')).toBeNull()
   })
+})
+
+it('预检只显示当前环境名称和目标版本，同名工程按可复制编号选择', () => {
+  const client = new QueryClient()
+  const envId = 'f'.repeat(32)
+  const environments = [
+    { id: 'other', name: '其他环境' },
+    { id: envId, name: '联调现场' },
+  ]
+  client.setQueryData(envKeys.list, environments)
+  const choose = vi.fn()
+  const projects = ['a', 'b'].map((key, n) => ({
+    id: key.repeat(32),
+    envId,
+    product: '订单',
+    name: '同名交付',
+    targetVersionId: 'v-order',
+    targetVersion: '1.2.3',
+    scenario: 'deploy',
+    status: n ? 'accepted' : 'planned',
+    readOnly: !!n,
+  }))
+  const record = {
+    projects,
+    check: { id: 'c'.repeat(32), product: '订单', versionId: 'v-order', expired: true },
+    createdAt: at('1'),
+    failedCount: 0,
+  }
+  render(
+    <TestShell>
+      <QueryClientProvider client={client}>
+        <PrecheckRecord env={envId} record={record} close={vi.fn()} choose={choose} busy={false} />
+      </QueryClientProvider>
+    </TestShell>,
+  )
+  const dialog = screen.getByRole('dialog')
+  const view = within(dialog)
+  expect(view.getByText('联调现场')).toBeTruthy()
+  expect(view.getByText('1.2.3')).toBeTruthy()
+  expect(dialog.textContent).not.toMatch(/其他环境|v-order|[a-f]{32}/)
+  expect(view.getAllByRole('button', { name: msg.common.copy })).toHaveLength(3)
+  fireEvent.click(view.getByRole('button', { name: '已封存' }))
+  fireEvent.click(view.getByRole('button', { name: '查看预检' }))
+  expect(choose.mock.calls).toEqual([['a'.repeat(32)]])
 })

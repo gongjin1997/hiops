@@ -9,7 +9,15 @@ export type Check = {
 }
 export type Target = Pick<
   DeliveryProjectItem,
-  'id' | 'envId' | 'name' | 'product' | 'status' | 'scenario' | 'targetVersionId' | 'readOnly'
+  | 'id'
+  | 'envId'
+  | 'name'
+  | 'product'
+  | 'status'
+  | 'scenario'
+  | 'targetVersion'
+  | 'targetVersionId'
+  | 'readOnly'
 >
 export type RecordView = {
   check: Check

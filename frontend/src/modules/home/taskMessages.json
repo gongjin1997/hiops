@@ -2,6 +2,7 @@
   "expired": "预检已过期",
   "failed": "预检未通过",
   "checkpoint": "等待人工确认",
+  "targetVersion": "目标版本",
   "version": "版本编号",
   "check": "预检编号",
   "product": "产品",
