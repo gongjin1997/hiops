@@ -27,7 +27,7 @@ func RegisteredSQLFile(ctx context.Context, tx *sql.Tx, id, rel, digest string) 
  FROM visible v JOIN delivery_version_scripts s ON s.version_id=v.id
  WHERE s.script_path IN ($2,'/'||$2)
  UNION ALL
- SELECT false,a.sha256,CASE WHEN a.size_bytes<>0 OR a.transferred THEN a.size_bytes END
+ SELECT false,a.sha256,a.size_bytes
  FROM visible v JOIN delivery_version_artifacts a ON a.version_id=v.id
  WHERE a.rel_path IN ($2,'/'||$2)
  )

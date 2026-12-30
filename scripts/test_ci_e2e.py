@@ -210,7 +210,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                 "sha256": art_sha,
                 "size": len(art_bytes),
                 "storageLocation": storage_loc,
-                "transferred": True,
             }
         ]
 
@@ -331,7 +330,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                                 "path": a["relPath"],
                                 "checksum_sha256": a["sha256"],
                                 "size": a["size"],
-                                "transferred": a["transferred"],
                             }
                             for a in art_rows
                         ],
@@ -486,8 +484,8 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(tampered_manifest, fx["src"], [fx["restored"]], fx["product"], fx["version"])
 
-            # Untransferred artifact row
-            bad_arts = [dict(fx["art_rows"][0], transferred=False)]
+            # A ready version must have a local file for every artifact
+            bad_arts = [dict(fx["art_rows"][0], storageLocation=" ")]
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_records_db(
                     lambda _d, sql: json.dumps(fx["ver_row"] if "delivery_product_versions" in sql else bad_arts),

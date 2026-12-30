@@ -162,10 +162,10 @@ func TestManifestPreviewPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_version_artifacts
- (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256)
- VALUES('image','v1','image','image','local','local','1.2','local',repeat('a',64)),
- ('other-image','v1','aaa','image','local','other','8.0','local',repeat('b',64)),
- ('other-setup','v1','bbb','image','setup','other','9.0','setup',repeat('c',64))`); err != nil {
+ (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
+ VALUES('image','v1','image','image','local','local','1.2','local',repeat('a',64),1,'fixture-a'),
+ ('other-image','v1','aaa','image','local','other','8.0','local',repeat('b',64),1,'fixture-b'),
+ ('other-setup','v1','bbb','image','setup','other','9.0','setup',repeat('c',64),1,'fixture-c')`); err != nil {
 		t.Fatal(err)
 	}
 	base := "/api/v1/environments/" + h.EnvID

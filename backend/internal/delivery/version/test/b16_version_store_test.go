@@ -464,7 +464,7 @@ func TestBundledTemplateImportPostgres(t *testing.T) {
 			if err := json.Unmarshal(raw, &pv); err != nil || pv.ID == "" ||
 				len(pv.Services) != 1 || pv.Services[0].TemplateRef != "install" ||
 				len(pv.Scripts) != 1 || pv.Scripts[0].SHA256 != sha256Hex(script) ||
-				len(pv.Artifacts) != 1 || !pv.Artifacts[0].Transferred {
+				len(pv.Artifacts) != 1 || pv.Artifacts[0].Size == 0 {
 				t.Fatalf("%s lost version metadata: %v", endpoint, err)
 			}
 			id = pv.ID

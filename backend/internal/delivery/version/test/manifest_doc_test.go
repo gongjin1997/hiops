@@ -72,7 +72,7 @@ func TestManifestFormatDocument(t *testing.T) {
 		seen[typ] = true
 		for i := range typ.NumField() {
 			name, _, _ := strings.Cut(typ.Field(i).Tag.Get("json"), ",")
-			if name == "-" || (typ.Name() == "ArtifactEntry" && (name == "size" || name == "transferred")) {
+			if name == "-" || (typ.Name() == "ArtifactEntry" && name == "size") {
 				continue
 			}
 			if !strings.Contains(rules, "`"+name+"`") {

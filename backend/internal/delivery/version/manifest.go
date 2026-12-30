@@ -710,7 +710,7 @@ func (a *ArtifactEntry) copyVerified(src, stage *os.Root, name string, buf []byt
 	if got := hex.EncodeToString(hash.Sum(nil)); got != a.ChecksumSHA256 {
 		return fmt.Errorf("制品 %s SHA-256 校验失败（期望 %s，实际 %s）", a.Path, a.ChecksumSHA256, got)
 	}
-	a.Size, a.Transferred = n, true
+	a.Size = n
 	return nil
 }
 

@@ -267,8 +267,8 @@ func TestDeliveryAcceptanceVersionPostgres(t *testing.T) {
  ('other','different-product','6.0',repeat('6',64),'ready'),
  ('incomplete','sample','7.0','','ready')`)
 	planExec(t, h.DB, `UPDATE delivery_product_versions SET disabled_at=now() WHERE id='disabled';
- INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes)
- SELECT id,id,'component','订单组件','web',version,'component.zip',repeat('a',64),100 FROM delivery_product_versions
+ INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
+ SELECT id,id,'component','订单组件','web',version,'component.zip',repeat('a',64),100,'fixture-'||id FROM delivery_product_versions
  WHERE id IN ('ready','disabled','alternate','other','different');
  UPDATE delivery_product_versions SET manifest_json=jsonb_build_object('product',product,'version',version,'formatVersion',2,
  'artifactory',jsonb_build_array(jsonb_build_object('id','component','name','订单组件','service_name','web','version',version,'checksum_sha256',repeat('a',64))))
@@ -323,8 +323,8 @@ func TestReportArtifactEvidencePostgres(t *testing.T) {
 		checkProjectClosure(t, h, id, workflow.StatusPendingAcceptance)
 	}
 	expectRefusal() // 尚无制品
-	planExec(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes)
- SELECT x,'target',x,'文件','web','1.0','file',repeat('a',64),100 FROM unnest(ARRAY['file','extra']) x`)
+	planExec(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
+ SELECT x,'target',x,'文件','web','1.0','file',repeat('a',64),100,'fixture-'||x FROM unnest(ARRAY['file','extra']) x`)
 	expectRefusal() // 不在清单中的额外记录
 	planExec(t, h.DB, `DELETE FROM delivery_version_artifacts WHERE id='extra'`)
 	for _, change := range []string{"sha256=repeat('b',64)", "name='其他'", "size_bytes=-1", "service_name='api'", "artifact_version='2.0'", "artifact_id='other'"} {

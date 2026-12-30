@@ -138,7 +138,7 @@ def verify_product_version_artifacts_on_disk(
     distinct_from: list[Path] | None = None,
 ) -> int:
     if not expected_artifacts:
-        raise AssertionError("expected at least one transferred product version artifact")
+        raise AssertionError("expected at least one product version artifact")
     peer_roots = [src_sw] + list(distinct_from or [])
     for art in expected_artifacts:
         loc = art["storageLocation"]
@@ -197,14 +197,14 @@ def load_version_records(read_sql, state_dir: Path, product: str, version: str) 
     art_sql = (
         "SELECT coalesce(json_agg(json_build_object("
         "'id', artifact_id, 'relPath', rel_path, 'sha256', sha256, "
-        "'size', size_bytes, 'storageLocation', storage_location, 'transferred', transferred"
+        "'size', size_bytes, 'storageLocation', storage_location"
         ") ORDER BY artifact_id), '[]'::json)::text "
         "FROM delivery_version_artifacts "
         f"WHERE version_id = '{ver_id}'"
     )
     arts = json.loads(read_sql(state_dir, art_sql) or "[]")
-    if not arts or any(not a.get("transferred") for a in arts):
-        raise AssertionError(f"missing or untransferred version artifacts in {state_dir}: {arts}")
+    if not arts or any(not (a.get("storageLocation") or "").strip() for a in arts):
+        raise AssertionError(f"missing version artifacts or storage location in {state_dir}: {arts}")
     return ver, arts
 
 
@@ -315,9 +315,8 @@ def verify_restored_version_api(
             if (
                 got.get("path") != exp["relPath"]
                 or got.get("checksum_sha256") != exp["sha256"]
-                or int(got.get("size") or 0) != int(exp["size"])
+                or got.get("size") != int(exp["size"])
                 or "storageLocation" in got
-                or not got.get("transferred")
             ):
                 raise AssertionError(f"restored version artifact metadata mismatch at {origin}: got={got} want={exp}")
     finally:

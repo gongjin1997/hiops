@@ -66,12 +66,9 @@ CREATE TABLE delivery_version_artifacts (
  service_name text NOT NULL DEFAULT '',
  artifact_version text NOT NULL DEFAULT '',
  rel_path text NOT NULL,
- pathname text NOT NULL DEFAULT '',
- tag_info text NOT NULL DEFAULT '',
  sha256 text NOT NULL,
- size_bytes bigint NOT NULL DEFAULT 0,
- storage_location text NOT NULL DEFAULT '',
- transferred boolean NOT NULL DEFAULT false,
+ size_bytes bigint NOT NULL CHECK (size_bytes BETWEEN 0 AND 10737418240),
+ storage_location text NOT NULL CHECK (btrim(storage_location)<>''),
  UNIQUE (version_id, artifact_id)
 );
 

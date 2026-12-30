@@ -33,7 +33,7 @@ const maxVersionFileBytes = 8 << 20 // 8 MiB cap per SQL / template / container 
 type Options struct {
 	DB                *sql.DB
 	KitRoot           string // Platform delivery.kit_root (HIOPS_DELIVERY_KIT_ROOT)
-	ArtifactStoreRoot string // Platform transferred artifact storage directory (defaults to SoftwarePackageRoot)
+	ArtifactStoreRoot string // Version artifact storage directory (defaults to SoftwarePackageRoot)
 	Routes            *httpx.RouteRegistry
 
 	AccountAdmin func(w http.ResponseWriter, r *http.Request) (httpx.Actor, bool)
@@ -355,9 +355,9 @@ func (m *ManifestV2) insertRows(ctx context.Context, tx *sql.Tx, versionID, dir 
 		return err
 	}
 	if err := store.CopyRows(ctx, tx, "delivery_version_artifacts", []string{
-		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "pathname", "tag_info", "sha256", "size_bytes", "storage_location", "transferred",
+		"id", "version_id", "artifact_id", "artifact_type", "name", "service_name", "artifact_version", "rel_path", "sha256", "size_bytes", "storage_location",
 	}, m.Artifactory, func(i int, a ArtifactEntry) ([]any, error) {
-		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.Pathname, a.TagInfo, a.ChecksumSHA256, a.Size, filepath.Join(dir, artifactFile(i)), a.Transferred}, nil
+		return []any{store.UID(), versionID, a.ID, a.Type, a.Name, a.ServiceName, a.Version, a.Path, a.ChecksumSHA256, a.Size, filepath.Join(dir, artifactFile(i))}, nil
 	}); err != nil {
 		return err
 	}
@@ -658,7 +658,7 @@ func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, env
      coalesce(nullif(artifact_version,''),$2) AS version,lower(sha256) AS digest,
      regexp_replace(rel_path,'^.*/','') AS filename,size_bytes,storage_location
    FROM delivery_version_artifacts
-   WHERE version_id=$1 AND transferred AND storage_location<>'' AND artifact_type IN ('package','release')
+   WHERE version_id=$1 AND artifact_type IN ('package','release')
  ), chosen AS (
    SELECT DISTINCT ON (f.name,f.version,f.digest) f.*, a.id AS existing
    FROM files f LEFT JOIN software_artifacts a ON a.environment_id=$3

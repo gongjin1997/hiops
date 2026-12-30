@@ -384,13 +384,21 @@ func TestVersionArtifactBatchPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	rel := scriptKit(t, h, "1.0.0", nil)
 	pv := importAndRegister(t, h, rel, "sample-runner")
-	// Several manifest entries can refer to the same service package. One
-	// untransferred entry must stay out of the response and the repository.
+	// A ready version cannot contain a partial transfer, even for an empty file.
+	for _, it := range []struct {
+		size     int64
+		location string
+	}{{0, "  "}, {-1, "file"}, {10<<30 + 1, "file"}} {
+		if _, err := h.DB.Exec(`INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,storage_location) VALUES ('invalid',$1,'invalid','x',repeat('a',64),$2,$3)`, pv.ID, it.size, it.location); err == nil {
+			t.Fatalf("incomplete artifact accepted %+v", it)
+		}
+	}
+	// Several manifest entries can refer to the same service package. Only packages can be registered.
 	registrationExec(t, h.DB, `INSERT INTO delivery_version_artifacts
- (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location,transferred)
- SELECT 'copy-'||i,version_id,'copy-'||i,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location,i>0
+ (id,version_id,artifact_id,artifact_type,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location)
+ SELECT 'copy-'||i,version_id,'copy-'||i,CASE WHEN i=0 THEN 'file' ELSE artifact_type END,name,service_name,artifact_version,rel_path,sha256,size_bytes,storage_location
  FROM (SELECT * FROM delivery_version_artifacts WHERE version_id=$1 AND artifact_type IN ('package','release')
-       AND transferred ORDER BY artifact_id LIMIT 1) original CROSS JOIN generate_series(0,512) i`, pv.ID)
+       ORDER BY artifact_id LIMIT 1) original CROSS JOIN generate_series(0,512) i`, pv.ID)
 	path := n06List(h.EnvID) + "/" + pv.ID + "/register-artifacts"
 	registrationAPI(t, h, "POST", path, map[string]string{"comment": strings.Repeat("字", 257)}, 422, nil)
 	registrationAPI(t, h, "POST", path, json.RawMessage(`{"comment":null}`), 400, nil)

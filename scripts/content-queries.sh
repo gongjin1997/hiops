@@ -8,7 +8,7 @@ write_content_metadata() {
   ) ORDER BY v.product, v.version, a.artifact_id), '[]'::json)
   FROM delivery_product_versions v
   JOIN delivery_version_artifacts a ON a.version_id = v.id
-  WHERE v.status='ready' AND a.transferred" > "$ready"
+  WHERE v.status='ready'" > "$ready"
   docker exec "$db" psql -X -Atq -v ON_ERROR_STOP=1 -U hiops -d "$database" -c "SELECT coalesce(json_agg(json_build_object(
    'product', v.product, 'version', v.version
   ) ORDER BY v.product, v.version), '[]'::json)

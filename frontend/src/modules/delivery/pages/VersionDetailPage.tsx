@@ -192,12 +192,6 @@ export function VersionDetailPage() {
       align: 'right',
       render: (_, r) => <Bytes value={r.size} />,
     },
-    {
-      key: 'tr',
-      title: V.artifactCols.transferred,
-      width: 72,
-      render: (_, r) => (r.transferred ? msg.common.yes : msg.common.no),
-    },
   ]
 
   const fileCols: Column<VersionFile>[] = [
@@ -346,16 +340,14 @@ export function VersionDetailPage() {
           <div className="flex flex-col gap-4">
             {!perms.error &&
               perms.has('ops.software:write') &&
-              pv.artifacts?.some(
-                (a) => a.transferred && (a.type === 'package' || a.type === 'release'),
-              ) && (
+              pv.artifacts?.some((a) => a.type === 'package' || a.type === 'release') && (
                 <RegisterArtifacts key={JSON.stringify([env, pv.id])} env={env} versionId={pv.id} />
               )}
             <DataTable<ArtifactEntry>
               variant="inset"
               columns={artifactCols}
               data={pv.artifacts ?? []}
-              rowKey={(r) => r.id || `${r.service_name}:${r.name}`}
+              rowKey={(r) => r.id}
               query={ver}
               empty={{ title: msg.common.empty }}
             />

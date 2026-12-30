@@ -182,11 +182,8 @@ export interface ArtifactEntry {
   id: string;
   name: string;
   path: string;
-  pathname?: string;
   service_name: string;
-  size?: number;
-  tag_info?: string;
-  transferred?: boolean;
+  size: number;
   type: string;
   version: string;
 }

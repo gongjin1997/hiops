@@ -88,11 +88,11 @@ func TestD26VersionFilesMetadataOnlyPostgres(t *testing.T) {
 	db := testkit.Postgres(t)
 	db.SetMaxOpenConns(1)
 	execFilesFixture(t, db, `CREATE TABLE delivery_product_versions(id text,status text);
- CREATE TABLE delivery_version_artifacts(version_id text,rel_path text,sha256 text,size_bytes bigint,transferred bool);
+ CREATE TABLE delivery_version_artifacts(version_id text,rel_path text,sha256 text,size_bytes bigint);
  CREATE TABLE delivery_version_scripts(version_id text,script_path text,sha256 text);
  CREATE TABLE delivery_version_files(version_id text,kind text,rel_path text,sha256 text);
  INSERT INTO delivery_product_versions VALUES ('v','ready');
- INSERT INTO delivery_version_artifacts VALUES ('v','/pkg/bundle.zip',repeat('A',64),15,true),('v','/db/init.sql',repeat('b',64),10,true);
+ INSERT INTO delivery_version_artifacts VALUES ('v','/pkg/bundle.zip',repeat('A',64),15),('v','/db/init.sql',repeat('b',64),10);
  INSERT INTO delivery_version_scripts VALUES ('v','scripts/start.sh',repeat('C',64));
  INSERT INTO delivery_version_files VALUES ('v','sql','db/init.sql',repeat('B',64)),('v','sql_rollback','/db/undo.sql',repeat('d',64)),('v','container_manifest','cfg/web.yaml',repeat('e',64));
  SET default_transaction_read_only = on`)
@@ -140,8 +140,8 @@ func TestD26VersionFilesMetadataOnlyPostgres(t *testing.T) {
 func TestD26VersionFilesVisibilityPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,storage_location)
- SELECT 'artifact-'||id,id,'pkg','/'||id||'/file.txt',repeat('1',64),'private-fixture' FROM delivery_product_versions WHERE id IN('local','platform','other','busy')`)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,storage_location)
+ SELECT 'artifact-'||id,id,'pkg','/'||id||'/file.txt',repeat('1',64),1,'private-fixture' FROM delivery_product_versions WHERE id IN('local','platform','other','busy')`)
 	for _, env := range []string{h.EnvID, "main"} {
 		var list struct{ Items []version.ProductVersion }
 		h.API("GET", "/api/v1/environments/"+env+"/product-versions?product=sample", nil, 200, &list)
@@ -202,7 +202,7 @@ func TestD26VersionFilesVisibilityPostgres(t *testing.T) {
 	filePage(t, &reader, filesURL("main", "platform"), 404)
 	filePage(t, &reader, filesURL("absent", "platform"), 404)
 	// A cursor must not be enough to keep access after membership is removed.
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256) VALUES('second','platform','second','extra.txt',repeat('d',64))`)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,storage_location) VALUES('second','platform','second','extra.txt',repeat('d',64),2,'extra')`)
 	first := filePage(t, &reader, filesURL(h.EnvID, "platform")+"?limit=1", 200)
 	if first.NextCursor == "" {
 		t.Fatal("expected second page")
@@ -219,8 +219,8 @@ func TestD26VersionFilesSearchAndCursorPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
 	endpoint := filesURL(h.EnvID, "platform")
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256)
- SELECT 'pkg-'||i,'platform',i::text,'/DB/初始/'||lpad(i::text,3,'0')||'/init.sql',repeat('7',64)
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,storage_location)
+ SELECT 'pkg-'||i,'platform',i::text,'/DB/初始/'||lpad(i::text,3,'0')||'/init.sql',repeat('7',64),3,'test-'||i
  FROM generate_series(205,1,-1) AS i;
  INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,sha256) VALUES
  ('dup','platform','dup','DB/初始/200/init.sql',repeat('7',64)),
@@ -273,13 +273,13 @@ func TestD26VersionFilesSearchAndCursorPostgres(t *testing.T) {
 func TestD26VersionFilesRegisteredPathsAndDigestsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	seedVisibleVersions(t, h)
-	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,transferred) VALUES
- ('a','platform','A','db/conflict.sql',repeat('a',64),43,true),
- ('b','platform','B','db/zero.sql',repeat('A',64),0,true),
- ('c','local','C','legacy/pkg.zip',repeat('B',64),0,false),
- ('d','platform','D','db/missing.sql','',0,false),
- ('e','platform','E','db/malformed.sql',repeat('z',64),0,false),
- ('f','platform','F','db/partial.sql',repeat('a',64),0,false);
+	execFilesFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,storage_location) VALUES
+ ('a','platform','A','db/conflict.sql',repeat('a',64),43,'store'),
+ ('b','platform','B','db/zero.sql',repeat('A',64),0,'store'),
+ ('c','local','C','pkg.zip',repeat('B',64),0,'pkg'),
+ ('d','platform','D','db/missing.sql','',0,'store'),
+ ('e','platform','E','db/malformed.sql',repeat('z',64),0,'store'),
+ ('f','platform','F','db/partial.sql',repeat('a',64),0,'store');
  INSERT INTO delivery_version_files(id,version_id,service_name,kind,rel_path,sha256,content) VALUES
  ('sql','platform','one','sql','/db/conflict.sql',repeat('b',64),'private-fixture'),
  ('missing','platform','two','sql','/db/partial.sql','','private-fixture')`)
@@ -313,11 +313,11 @@ func TestD26VersionFilesRegisteredPathsAndDigestsPostgres(t *testing.T) {
 			t.Fatal("unexpected path")
 		}
 	}
-	unsized := filePage(t, h, filesURL(h.EnvID, "local"), 200)
-	if len(unsized.Items) != 1 || unsized.Items[0].Disabled || unsized.Items[0].SizeBytes != nil {
-		t.Fatal("unknown size was treated as zero")
+	empty := filePage(t, h, filesURL(h.EnvID, "local"), 200)
+	if len(empty.Items) != 1 || empty.Items[0].Disabled || empty.Items[0].SizeBytes == nil || *empty.Items[0].SizeBytes != 0 {
+		t.Fatal("zero-byte package size missing")
 	}
-	t.Logf("skipped %d invalid paths; disabled missing, partial, malformed and conflicting SHA-256; verified zero and unknown size distinguished", len(invalid))
+	t.Logf("skipped %d invalid paths; disabled missing, partial, malformed and conflicting SHA-256; verified zero-byte packages", len(invalid))
 }
 
 func TestD26VersionFilesOpenAPIPostgres(t *testing.T) {

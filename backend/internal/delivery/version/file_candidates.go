@@ -89,12 +89,11 @@ func (s *Service) handleListVersionFiles(w http.ResponseWriter, r *http.Request)
 //
 // The delivery format allows a single leading slash relative to the manifest.
 // Reject unsafe paths instead of cleaning them into different selectable files.
-// A size of zero can mean absent; only a verified transfer proves zero bytes.
 const versionFilePageSQL = `WITH visible AS MATERIALIZED (
  SELECT id FROM delivery_product_versions WHERE id=$1 AND ` + readyVersion + `
 ), registered AS (
  SELECT a.rel_path AS raw_path,a.sha256,
-        CASE WHEN a.size_bytes>0 OR (a.size_bytes=0 AND a.transferred) THEN a.size_bytes END AS bytes,
+        a.size_bytes AS bytes,
         '制品'::text AS source
  FROM visible v JOIN delivery_version_artifacts a ON a.version_id=v.id
  UNION ALL

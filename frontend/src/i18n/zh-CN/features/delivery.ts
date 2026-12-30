@@ -549,7 +549,6 @@ export const delivery = {
       version: '版本',
       digest: '摘要',
       size: '大小',
-      transferred: '已搬运',
     },
     artifactType: {
       package: '软件包',

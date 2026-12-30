@@ -131,7 +131,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	reportScriptBody := "#!/bin/sh\nset -eu\ntest -s \"${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\necho \"report-worker-ready v1.0.0 artifact=${HIOPS_ARTIFACT_DIR}/report-worker.bin\"\n"
 
 	artifacts := make([]deliveryversion.ArtifactEntry, 0, 12)
-	addTextArtifact := func(id, typ, name, svc, ver, relPath, tag, content string) error {
+	addTextArtifact := func(id, typ, name, svc, ver, relPath, content string) error {
 		sum, sz, err := writeText(relPath, content)
 		if err != nil {
 			return err
@@ -143,7 +143,6 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 			ServiceName:    svc,
 			Version:        ver,
 			Path:           relPath,
-			TagInfo:        tag,
 			ChecksumSHA256: sum,
 			Size:           sz,
 		})
@@ -151,17 +150,17 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 	}
 
 	// 1. SQL file for db-init (M1)
-	if err := addTextArtifact("art-db-sql", "file", "001_init.sql", "db-init", "1.0.0", "/db-init/1.0.0/001_init.sql", "Deploy Package&NZ", dbSQLContent); err != nil {
+	if err := addTextArtifact("art-db-sql", "file", "001_init.sql", "db-init", "1.0.0", "/db-init/1.0.0/001_init.sql", dbSQLContent); err != nil {
 		return nil, err
 	}
 	// 2. Packages for cfg-core (unchanged in 1.1.0), auth-svc (changed in 1.1.0), order-api (changed in 1.1.0)
-	if err := addTextArtifact("art-cfg-core", "package", "cfg-core-1.0.0.conf", "cfg-core", "1.0.0", "/cfg-core/1.0.0/cfg-core.conf", "Deploy Package&NZ", "CFG_CORE_VERSION=1.0.0\n"); err != nil {
+	if err := addTextArtifact("art-cfg-core", "package", "cfg-core-1.0.0.conf", "cfg-core", "1.0.0", "/cfg-core/1.0.0/cfg-core.conf", "CFG_CORE_VERSION=1.0.0\n"); err != nil {
 		return nil, err
 	}
-	if err := addTextArtifact("art-auth-svc", "package", "auth-svc-"+authVer+".conf", "auth-svc", authVer, "/auth-svc/"+authVer+"/auth-svc.conf", "Deploy Package&NZ", "AUTH_SVC_VERSION="+authVer+"\n"); err != nil {
+	if err := addTextArtifact("art-auth-svc", "package", "auth-svc-"+authVer+".conf", "auth-svc", authVer, "/auth-svc/"+authVer+"/auth-svc.conf", "AUTH_SVC_VERSION="+authVer+"\n"); err != nil {
 		return nil, err
 	}
-	if err := addTextArtifact("art-order-api", "package", "order-api-"+orderVer+".conf", "order-api", orderVer, "/order-api/"+orderVer+"/order-api.conf", "Deploy Package&NZ", "ORDER_API_VERSION="+orderVer+"\n"); err != nil {
+	if err := addTextArtifact("art-order-api", "package", "order-api-"+orderVer+".conf", "order-api", orderVer, "/order-api/"+orderVer+"/order-api.conf", "ORDER_API_VERSION="+orderVer+"\n"); err != nil {
 		return nil, err
 	}
 
@@ -178,7 +177,6 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 		ServiceName:    "report-worker",
 		Version:        "1.0.0",
 		Path:           largeRel,
-		TagInfo:        "Deploy Package&NZ",
 		ChecksumSHA256: largeSHA,
 		Size:           largeSize,
 	})
@@ -221,7 +219,7 @@ func BuildVersion(rootDir, version string, opts BuildOptions) (*BuiltVersion, er
 		if err != nil {
 			return nil, err
 		}
-		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), version, "/templates/"+tplRef+".json", "Deploy Template&NZ", string(raw)); err != nil {
+		if err := addTextArtifact("art-"+tplRef, "file", tplRef+".json", strings.TrimPrefix(tplRef, "tpl-"), version, "/templates/"+tplRef+".json", string(raw)); err != nil {
 			return nil, err
 		}
 	}
@@ -354,7 +352,7 @@ spec:
               cpu: "1000m"
               memory: "1Gi"
 `, version)
-		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", version, "/gateway-k8s/"+version+"/gateway-k8s.yaml", "Deploy Template&NZ", k8sManifest); err != nil {
+		if err := addTextArtifact("art-gateway-k8s-yaml", "file", "gateway-k8s.yaml", "gateway-k8s", version, "/gateway-k8s/"+version+"/gateway-k8s.yaml", k8sManifest); err != nil {
 			return nil, err
 		}
 		services = append(services, deliveryversion.ServiceSpec{

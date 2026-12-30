@@ -141,10 +141,10 @@ func TestKittingSQLRegistrationPostgres(t *testing.T) {
 	execFixture(t, h.DB, `INSERT INTO delivery_version_scripts(id,version_id,script_name,script_path,sha256) VALUES('s',$1,'s',$2,'')`, kitID, kitPath)
 	checkKit(t, h, endpoint, 409)
 	execFixture(t, h.DB, `UPDATE delivery_version_scripts SET sha256=$1 WHERE id='s'`, strings.ToUpper(digest(sampleBody)))
-	execFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256) VALUES('a',$1,'a',$2,$3)`, kitID, "/"+kitPath, digest(sampleBody))
+	execFixture(t, h.DB, `INSERT INTO delivery_version_artifacts(id,version_id,artifact_id,rel_path,sha256,size_bytes,storage_location) VALUES('a',$1,'a',$2,$3,16,'fixture')`, kitID, "/"+kitPath, digest(sampleBody))
 	verifyKit(t, h, kitID, kitPath, sampleBody)
 	for _, size := range []int{0, 14, 4194305} {
-		execFixture(t, h.DB, `UPDATE delivery_version_artifacts SET transferred=true,size_bytes=$1 WHERE id='a'`, size)
+		execFixture(t, h.DB, `UPDATE delivery_version_artifacts SET size_bytes=$1 WHERE id='a'`, size)
 		checkKit(t, h, endpoint, 409)
 	}
 	execFixture(t, h.DB, `UPDATE delivery_version_artifacts SET size_bytes=16 WHERE id='a'`)
