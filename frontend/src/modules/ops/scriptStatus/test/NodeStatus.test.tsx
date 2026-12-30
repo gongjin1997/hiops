@@ -4,7 +4,7 @@ import { parsePage } from '../records'
 import L from '../messages.json'
 
 import registryMessages from '../../scriptParams/messages.json'
-import { click, cursor, script, row, testScriptDetails } from '../../scriptDetails/test/panel'
+import { click, cursor, script, row, testScriptDetails } from '../../scriptDetails/testing/panel'
 const hit = {
   nodeId: 'n1',
   nodeName: '同名节点',
