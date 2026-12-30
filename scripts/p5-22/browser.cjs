@@ -44,7 +44,7 @@ const expected = {
   '06-verify': '调测 3 项全部通过，接收 SSE，数据库有开始和完成事件',
   '07-accept': '验收后重载、重开均只读，报告和台账一致，双次导出相同',
   stop: '运行时停止 cfg-core，后端给出原因，页面显示，节点进程退出且失败项不入账',
-  retry: 'report-worker 失败，页面显示后端原因，解除故障后只重试失败项并成功',
+  retry: 'report-worker 失败，页面显示后端原因，解除故障后只重试未完成项并成功',
   disconnect: '实时切断 sample-node-1 网络后停止，待核对拦重试、断网核对不变，复网后进程退出并原号重试成功',
 }
 const selected = mode === 'seven' ? Object.keys(expected).slice(0, 7) : [mode]
@@ -284,7 +284,7 @@ const markers = async () => {
     'actual buttons',
     await page
       .getByRole('button', {
-        name: /^(开始执行|重试失败项|执行调测|验收|确认已下线|停止执行|生成计划|执行检查|重新检查)$/,
+        name: /^(开始执行|重试未完成项|执行调测|验收|确认已下线|停止执行|生成计划|执行检查|重新检查)$/,
       })
       .allTextContents(),
   )
@@ -323,12 +323,12 @@ async function audit(stage) {
         !manual.executionStepId &&
         manual.targetKey === 'sample-node-4' &&
         (await n('确认已下线')) === 1 &&
-        (await n('重试失败项')) === 0 &&
+        (await n('重试未完成项')) === 0 &&
         (await n('验收')) === 0 &&
         !latest.allowedActions?.some((a) => ['retry', 'accept', 'start'].includes(a)),
       stage + ' confirmation only',
     )
-    check(!/0 项失败|重试失败项/.test(txt) && txt.includes('待人工确认'), stage + ' visible state')
+    check(!/0 项失败|重试未完成项/.test(txt) && txt.includes('待人工确认'), stage + ' visible state')
     await button('确认已下线').scrollIntoViewIfNeeded()
   }
   if (stage === 'confirmed') {
@@ -340,7 +340,7 @@ async function audit(stage) {
       stage + ' parent/child and execution status',
     )
     check(
-      (await n('确认已下线')) === 0 && (await n('重试失败项')) === 0 && !txt.includes('待人工确认'),
+      (await n('确认已下线')) === 0 && (await n('重试未完成项')) === 0 && !txt.includes('待人工确认'),
       stage + ' no stale actions',
     )
     await row('sample-node-4').scrollIntoViewIfNeeded()
@@ -994,11 +994,11 @@ async function retryCase() {
   await verifyTooltip(first.id, failure)
   write('failure.json', { failed, failure })
   observe.release()
-  await button('重试失败项').click()
-  await button('重试失败项', dlg()).waitFor()
+  await button('重试未完成项').click()
+  await button('重试未完成项', dlg()).waitFor()
   await delay(380)
   await save('retry-confirm')
-  await pageAct('POST', /\/actions\/retry$/, () => button('重试失败项', dlg()).click())
+  await pageAct('POST', /\/actions\/retry$/, () => button('重试未完成项', dlg()).click())
   await waitForDetail((p) => p.status === 'pending_verification', 95000)
   await save('retry-after')
   const immediate = await observe.frame(project, 'retry-first-read')
@@ -1082,7 +1082,7 @@ async function disconnectCase() {
     'disconnect: after >6s partition cfg-core process still running, stays unconfirmed, retry disallowed',
   )
   check(
-    (await page.getByRole('button', { name: '重试失败项', exact: true }).count()) === 0,
+    (await page.getByRole('button', { name: '重试未完成项', exact: true }).count()) === 0,
     'disconnect: UI hides retry button while unconfirmed item exists',
   )
 
@@ -1155,10 +1155,10 @@ async function disconnectCase() {
 
   // 7. Clear fault switch and retry on the EXACT SAME project & execution run ID!
   observe.release()
-  await button('重试失败项').click()
-  await button('重试失败项', dlg()).waitFor()
+  await button('重试未完成项').click()
+  await button('重试未完成项', dlg()).waitFor()
   await delay(350)
-  await pageAct('POST', /\/actions\/retry$/, () => button('重试失败项', dlg()).click())
+  await pageAct('POST', /\/actions\/retry$/, () => button('重试未完成项', dlg()).click())
   await waitForDetail((p) => p.status === 'pending_verification', 95000)
   await save('disconnect-recovered')
 

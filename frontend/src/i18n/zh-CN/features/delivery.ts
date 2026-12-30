@@ -120,7 +120,7 @@ export const delivery = {
       replan: '重新规划',
       start: '开始执行',
       verify: '执行调测',
-      retry: '重试失败项',
+      retry: '重试未完成项',
       skip: '跳过',
       waive: '豁免',
       'confirm-removed': '确认已下线',
@@ -181,7 +181,7 @@ export const delivery = {
       n === 0
         ? '本次没有需要执行的计划项。确认后将冻结计划，可继续调测或验收。'
         : `将执行${n === undefined ? '尚未完成的' : ` ${n} 个`}计划项。执行开始后计划冻结，同一服务同时只有一次执行。`,
-    startOptions: (seconds?: number, batch?: number, concurrency?: number, tolerance?: number) =>
+    dispatchOptions: (seconds?: number, batch?: number, concurrency?: number, tolerance?: number) =>
       [
         seconds === undefined ? '整体超时自动估算' : `整体超时 ${seconds} 秒`,
         batch !== undefined && `每批 ${batch} 台`,
@@ -195,12 +195,12 @@ export const delivery = {
       `留空自动估算。按当前计划预计为 ${suggested} 秒（约 ${pretty}）。指定上限时请填写 60 至 86400 秒。`,
     autoTimeout: '自动估算',
     batchTimeoutHelp: '留空时按本次分批重新估算。指定上限时请填写 60 至 86400 秒。',
-    strategy: '调整执行策略（不填就按服务自己的策略）',
+    strategy: '调整执行策略',
     byService: '按服务策略',
     batchSizeLabel: '每批主机数',
     maxConcurrencyLabel: '单步最大并发',
     failureToleranceLabel: '失败容错百分比',
-    retryTitle: '重试失败项？',
+    retryTitle: '重试未完成项？',
     retryBody: (n: number, detail: string) => `将重新执行 ${n} 个计划项（${detail}）。`,
     retryParts: {
       failed: (n: number) => `失败 ${n} 项`,
@@ -215,7 +215,10 @@ export const delivery = {
         ? `存在 ${n} 个待核对计划项，请先完成核对、确认成功或放弃后再重试。`
         : '存在待核对计划项，请先完成核对、确认成功或放弃后再重试。',
     retryUseLatestParams: '使用最新现场参数重新生成快照',
-    retryUseLatestParamsHelp: '默认沿用首次执行时冻结的参数快照；仅在已修正现场参数时勾选此项。',
+    retryUseLatestParamsHelp:
+      '默认沿用上一次执行的参数。切换参数或调整策略会为未完成项创建新执行。未指定的策略按服务配置计算。',
+    retryLatest: '使用最新现场参数。',
+    retryFrozen: '沿用上一次冻结的参数。',
     skipTitle: (svc: string, target: string) => `跳过 ${svc}（${target}）？`,
     skipBody: '跳过后该计划项不再执行，理由记入审计记录。',
     skipCheckTitle: (svc: string, target: string) => `跳过 ${svc}（${target}）的调测？`,
@@ -378,8 +381,8 @@ export const delivery = {
     clearLocation: '取消定位',
     itemCheckError: '暂时无法核实下线事项，请重试。',
     intro: {
-      M1: '按依赖顺序逐个部署 M1 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试失败项”从失败的服务继续。',
-      M2: '按依赖顺序逐个部署 M2 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试失败项”从失败的服务继续。',
+      M1: '按依赖顺序逐个部署 M1 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试未完成项”从失败的服务继续。',
+      M2: '按依赖顺序逐个部署 M2 层的服务：一个服务失败，后面的服务全部取消；处理后点“重试未完成项”从失败的服务继续。',
       M3: 'M3 层并行部署，每个服务等它依赖的服务成功后开始；一个失败只跳过依赖它的服务，其余照常。',
     } as Record<string, string>,
     mode: { serial: '逐个执行，失败即停', parallel: '并行执行' },

@@ -1025,20 +1025,31 @@ func (f planRegistryFixture) assertAccounts(t *testing.T, expected map[int]strin
 	}
 }
 
-// Only host rows and a matching precheck snapshot: no agents,
-// scheduler, external requests or script execution are involved.
+// 只有节点心跳是合成数据。按工程中各回滚版本的实际目标执行预检。
 func (f planRegistryFixture) stageAdmission(t *testing.T) {
 	t.Helper()
-	h := f.h
 	for i, host := range []string{"lab-a", "lab-b"} {
-		planExec(t, h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash) VALUES($1,$2,$1,$3,$1)`,
-			host, h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
-		pv := f.versions[i]
-		digest, err := h.Server.Sites.PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
-		if err != nil {
-			t.Fatal(err)
+		planExec(t, f.h.DB, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen) VALUES($1,$2,$1,$3,$1,now())`,
+			host, f.h.EnvID, fmt.Sprintf("192.0.2.%d", i+1))
+	}
+	f.runPlanPrechecks(t)
+}
+
+func (f planRegistryFixture) runPlanPrechecks(t *testing.T) {
+	t.Helper()
+	var plan workflow.DeliveryPlan
+	h := f.h
+	h.API("GET", f.path+"/plan", nil, 200, &plan)
+	checked := map[string]bool{}
+	for _, it := range plan.Items {
+		if it.Action != workflow.ActionRollback || checked[it.ToVersionID] {
+			continue
 		}
-		planExec(t, h.DB, `INSERT INTO delivery_precheck_runs(id,environment_id,product,version_id,input_digest,status,gate_satisfied) VALUES($1,$2,$3,$4,$5,'passed',true)`, store.UID(), h.EnvID, pv.Product, pv.ID, digest)
+		run, err := h.Server.Sites.RunProjectPrecheck(t.Context(), h.EnvID, it.ToVersionID, f.project.ID, "initial-admin", "admin", "user")
+		if err != nil || !run.GateSatisfied {
+			t.Fatalf("rollback precheck: %v %v", err, run.Items)
+		}
+		checked[it.ToVersionID] = true
 	}
 }
 
@@ -1700,7 +1711,7 @@ func TestPlanRegistrationRemovalPostgres(t *testing.T) {
 // A stopped project can still own a live execution or verification. Replan
 // must keep its only binding until the last outstanding result is known.
 func TestDeliveryNewPlanInFlightPostgres(t *testing.T) {
-	for _, action := range []string{"replan", "start"} {
+	for _, action := range []string{"replan", "retry"} {
 		t.Run(action, func(t *testing.T) {
 			f := newPlanRegistry(t, false)
 			h := f.h
@@ -1709,28 +1720,49 @@ func TestDeliveryNewPlanInFlightPostgres(t *testing.T) {
 			planExec(t, h.DB, `UPDATE exec_runs SET status='unconfirmed' WHERE id=$1`, id)
 			f.expectRollback(t, "/actions/"+action, nil, 409)
 			planExec(t, h.DB, `UPDATE exec_runs SET status='failed' WHERE id=$1`, id)
+			planExec(t, h.DB, `UPDATE exec_targets SET status='unconfirmed' WHERE run_id=$1`, id)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='unconfirmed' WHERE project_id=$1`, f.project.ID)
 			f.expectRollback(t, "/actions/"+action, nil, 409)
+			planExec(t, h.DB, `UPDATE exec_targets SET status='failed' WHERE run_id=$1`, id)
 			planExec(t, h.DB, `UPDATE delivery_v2_plan_items SET execution_status='failed' WHERE project_id=$1`, f.project.ID)
 			planExec(t, h.DB, `INSERT INTO exec_runs(id,environment_id,source_ref,kind,status) VALUES ('prior-verify',$1,$2,'delivery_verify','unconfirmed')`, h.EnvID, f.project.ID)
 			planExec(t, h.DB, `UPDATE delivery_v2_projects SET verify_run_id='prior-verify' WHERE id=$1`, f.project.ID)
 			f.expectRollback(t, "/actions/"+action, nil, 409)
 			planExec(t, h.DB, `UPDATE exec_runs SET status='cancelled' WHERE id='prior-verify'`)
 			switch action {
-			case "start":
-				h.API("POST", f.path+"/actions/start", map[string]any{}, 202, nil)
+			case "retry":
+				h.API("POST", f.path+"/actions/retry", map[string]any{"useLatestParams": true}, 202, nil)
 			case "replan":
 				f.plan(t, "/actions/replan")
 			}
 			var v, r string
-			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "start" && r == "" {
+			if err := h.DB.QueryRowContext(t.Context(), "SELECT execution_run_id,verify_run_id FROM delivery_v2_projects WHERE id=$1", f.project.ID).Scan(&r, &v); err != nil || v != "" || r == id || action == "retry" && r == "" {
 				t.Errorf("old run still bound: run=%s verify=%s err=%v", r, v, err)
 			}
 		})
 	}
 }
 
-func TestDeliveryRestartProbePostgres(t *testing.T) {
+func TestDeliveryResumeOnlyByRetryPostgres(t *testing.T) {
+	f := newPlanRegistry(t, false)
+	id := f.failedRun(t)
+	for _, state := range []string{workflow.StatusFailed, workflow.StatusStopped} {
+		planExec(t, f.h.DB, `UPDATE delivery_v2_projects SET status=$2 WHERE id=$1`, f.project.ID, state)
+		var got workflow.Project
+		f.h.API("GET", f.path, nil, 200, &got)
+		if slices.Contains(got.AllowedActions, "start") || !slices.Contains(got.AllowedActions, "retry") {
+			t.Errorf("%s recovery choices: %v", state, got.AllowedActions)
+		}
+		f.expectRollback(t, "/actions/start", nil, 409)
+	}
+	var dispatched workflow.Project
+	f.h.API("POST", f.path+"/actions/retry", map[string]any{"maxConcurrency": 2, "batchSize": 1}, 202, &dispatched)
+	if dispatched.ExecutionRunID == id || dispatched.ExecutionRunID == "" || dispatched.ParamSnapshotID == "" {
+		t.Fatal("changed strategy needs a new run with a frozen snapshot")
+	}
+}
+
+func TestDeliveryRetryUpdatedPolicyProbePostgres(t *testing.T) {
 	f := newPlanRegistry(t, false)
 	h := f.h
 	id := f.failedRun(t)
@@ -1744,9 +1776,9 @@ func TestDeliveryRestartProbePostgres(t *testing.T) {
 	defer reg.MustRegister(original)
 	planExec(t, h.DB, `UPDATE exec_targets SET external_ref='running' WHERE run_id=$1 AND step_id IN
  (SELECT id FROM exec_steps WHERE run_id=$1 AND executor_type='script')`, id)
-	f.expectRollback(t, "/actions/start", nil, 409)
+	f.expectRollback(t, "/actions/retry", map[string]any{"batchSize": 1}, 409)
 	if !probe.seen {
-		t.Error("restart did not probe previous jobs")
+		t.Error("retry with a new strategy did not probe previous jobs")
 	}
 }
 
@@ -1763,16 +1795,15 @@ func TestDeliveryRetryHostGatePostgres(t *testing.T) {
 		checked = hosts
 		return errors.New("主机所在环境已经改变")
 	}
-	for _, cmd := range []string{"start", "retry", "latest"} {
+	for _, cmd := range []string{"retry", "latest", "strategy"} {
 		t.Run(cmd, func(t *testing.T) {
 			checked = nil
 			before := planState(t, h)
-			var err error
-			if cmd == "start" {
-				_, err = service.StartExecution(t.Context(), h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{})
-			} else {
-				_, err = service.RetryFailed(t.Context(), h.EnvID, first.ID, planOperator(first.CreatedBy), workflow.ExecutionOverrides{UseLatestParams: cmd == "latest"})
+			ov := workflow.ExecutionOverrides{UseLatestParams: cmd == "latest"}
+			if cmd == "strategy" {
+				ov.OverallTimeoutSeconds = 600
 			}
+			_, err := service.RetryFailed(t.Context(), h.EnvID, first.ID, planOperator(first.CreatedBy), ov)
 			var gate *workflow.GateError
 			if !errors.As(err, &gate) || gate.Status != 422 || len(checked) != 1 || checked[0] != first.PlanItems[0].TargetKey || before != planState(t, h) {
 				t.Errorf("target gate: checked=%v err=%v changed=%t", checked, err, before != planState(t, h))

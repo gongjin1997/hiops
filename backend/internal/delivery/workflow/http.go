@@ -49,7 +49,7 @@ func init() {
 				textParam("after", "上次收到的事件编号，Last-Event-ID 优先"), textParam("once", "传 1 读取一批后关闭连接"),
 			}},
 			"POST /environments/{environment}/delivery/projects/{id}/plan":             {Description: "可用 forceReinstallServices 指定强制重装服务，用 expectedProjectUpdatedAt 核对生成计划时的工程版本。"},
-			"POST /environments/{environment}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "重新规划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。replan 可传强制重装服务和工程更新时间。abandon 需填写原因，可传工程更新时间。start、retry 可指定运行参数，只有 retry 可选最新现场参数。verify、accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
+			"POST /environments/{environment}/delivery/projects/{id}/actions/{action}": {AdditionalSuccess: []string{"202"}, ResponseTypes: []any{Project{}, DeliveryPlan{}, AcceptanceReport{}}, Description: "重新规划返回计划，验收返回报告，其他动作返回工程。202 表示已受理，需继续查询工程状态。按命令校验参数。replan 可传强制重装服务和工程更新时间。abandon 需填写原因，可传工程更新时间。start 只启动已生成的计划，失败或停止后用 retry 处理未完成项。两者可指定运行策略，只有 retry 可选最新现场参数。verify、accept 不接受参数。计划项命令须提供 planItemId。未知命令返回 404，多余参数返回 422。"},
 			"POST /environments/{environment}/delivery/projects":                       {SuccessStatus: "201"},
 			"GET " + projectsPath: {QueryParameters: []map[string]any{
 				textParam("q", "按工程编号、名称、产品或目标版本匹配字面子串，忽略大小写"),

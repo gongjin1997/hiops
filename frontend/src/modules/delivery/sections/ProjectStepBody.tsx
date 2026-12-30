@@ -98,7 +98,7 @@ interface StepBodyProps {
   requestedItem?: string
   canWrite: boolean
   canExec: boolean
-  /** 卡片头没有工程级主按钮（重试失败项、开始执行）时，步骤自己的提交动作用主按钮；一个视图只有一个主按钮 */
+  /** 卡片头没有工程级主按钮（重试未完成项、开始执行）时，步骤自己的提交动作用主按钮；一个视图只有一个主按钮 */
   primaryFree?: boolean
 }
 

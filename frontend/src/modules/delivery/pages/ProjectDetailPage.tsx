@@ -207,17 +207,19 @@ function ProjectWorkspace({
     !!project &&
     !checks?.missing.length &&
     !executionPlan(project).manualOnly
-  const canStart =
-    canRun &&
-    projectAllows(project, 'start') &&
-    ['precheck', 'execute', 'deploy_run'].includes(activeKey)
-  const canRetry = canRun && projectAllows(project, 'retry')
+  const dispatchAction = !canRun
+    ? null
+    : projectAllows(project, 'retry')
+      ? 'retry'
+      : projectAllows(project, 'start') && ['precheck', 'execute', 'deploy_run'].includes(activeKey)
+        ? 'start'
+        : null
   const requestedExecution = choice === 'expired' ? null : choice
   const changed =
     !!requestedExecution &&
     (requestedExecution.revision !== project?.executionRevision ||
       requestedExecution.confirmEnvironment !== prod.confirmEnvironment)
-  const permitted = requestedExecution?.action === 'start' ? canStart : canRetry
+  const permitted = !!dispatchAction && requestedExecution?.action === dispatchAction
   const active = !changed && permitted ? requestedExecution : null
   useEffect(() => {
     if (changed) setChoice('expired')
@@ -313,7 +315,7 @@ function ProjectWorkspace({
       <span ref={setSlot} className="contents" />
       {showPlan && (
         <Button
-          variant={scope.draft || canStart || canRetry ? 'outline' : 'default'}
+          variant={scope.draft || dispatchAction ? 'outline' : 'default'}
           loading={scope.generating}
           disabled={scope.blocked}
           onClick={() => scope.plan(followProject)}
@@ -321,18 +323,9 @@ function ProjectWorkspace({
           {DT.actions.plan}
         </Button>
       )}
-      {canRetry && (
-        <Button loading={act.isPending} onClick={() => openExecution('retry')}>
-          {DT.actions.retry}
-        </Button>
-      )}
-      {canStart && (
-        <Button
-          variant={canRetry ? 'outline' : 'default'}
-          loading={act.isPending}
-          onClick={() => openExecution('start')}
-        >
-          {DT.actions.start}
+      {dispatchAction && (
+        <Button loading={act.isPending} onClick={() => openExecution(dispatchAction)}>
+          {DT.actions[dispatchAction]}
         </Button>
       )}
     </div>
@@ -379,7 +372,7 @@ function ProjectWorkspace({
           </>
         }
       >
-        {/* 一个视图一个主按钮（DESIGN.md「步骤树」）：工程级的“重试失败项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
+        {/* 一个视图一个主按钮（DESIGN.md「步骤树」）：工程级的“重试未完成项”“开始执行”优先，其次是步骤自己的提交动作；上一步、下一步是导航，用默认按钮。
             工程已结束的只读状态、这一步还没满足的门控写在卡片脚左侧，不在内容顶部再叠提示条 */}
         <Panel
           variant="plain"
@@ -464,7 +457,7 @@ function ProjectWorkspace({
                 requestedItem={activeKey === 'deploy_run' ? item : undefined}
                 canWrite={canWrite}
                 canExec={canExec}
-                primaryFree={!canRetry && !canStart && !showPlan}
+                primaryFree={!dispatchAction && !showPlan}
               />
             </StepActionSlot>
           </div>

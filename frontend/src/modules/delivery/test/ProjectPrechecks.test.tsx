@@ -379,7 +379,7 @@ describe('工作台按版本检查', () => {
       expect(screen.getByRole('alert').textContent).toMatch(/web.*host-1.*版本编号.*重新规划/)
       expect(button('重新规划')).toBeTruthy()
       expect(
-        screen.queryByRole('button', { name: /开始执行|重试失败项|执行检查|重新检查/ }),
+        screen.queryByRole('button', { name: /开始执行|重试未完成项|执行检查|重新检查/ }),
       ).toBeNull()
       expect(fetch).not.toHaveBeenCalled()
     },
@@ -598,8 +598,8 @@ describe('工程命令拒绝与服务端状态', () => {
   it.each([
     { status: 409, action: 'start', name: '开始执行', reason: '计划项已变化，请重新规划' },
     { status: 422, action: 'start', name: '开始执行', reason: '预检结果已超过有效期，请重新预检' },
-    { status: 409, action: 'retry', name: '重试失败项', reason: '现场版本已变更' },
-    { status: 422, action: 'retry', name: '重试失败项', reason: '请先修正超时上限' },
+    { status: 409, action: 'retry', name: '重试未完成项', reason: '现场版本已变更' },
+    { status: 422, action: 'retry', name: '重试未完成项', reason: '请先修正超时上限' },
   ])(
     '$action 被拒绝 $status 时显示具体原因、重读详情且无未处理拒绝',
     async ({ status, action, name, reason }) => {
@@ -625,7 +625,7 @@ describe('工程命令拒绝与服务端状态', () => {
 
   it.each([
     { name: '开始执行', action: 'start' },
-    { name: '重试失败项', action: 'retry' },
+    { name: '重试未完成项', action: 'retry' },
   ])('$action 带上工程详情的执行版本，重读变化后须重新确认', async ({ name, action }) => {
     const data = project({ allowedActions: [action], executionRevision: 'revision-a' })
     const client = mount(data, 'deploy_run')
@@ -661,7 +661,7 @@ describe('工程命令拒绝与服务端状态', () => {
       executionRevision: 'revision-a',
     })
     const client = mount(data, 'deploy_run', permissions, true)
-    const name = '重试失败项'
+    const name = '重试未完成项'
     fireEvent.click(button(name))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name }))
     await screen.findByText('生产 · 演示环境')

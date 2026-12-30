@@ -74,7 +74,7 @@ function mount(
     createdBy: 'test',
     createdAt: '',
     updatedAt: '',
-    allowedActions: ['plan', 'replan', 'start', 'retry'],
+    allowedActions: ['plan', 'start'],
     stepTree: ['site_plan_params', 'precheck'].map((key) => ({
       key,
       label: key,
@@ -421,7 +421,7 @@ it('交付计划提示缺失的前置服务，按工程详情的可用操作阻�
   fireEvent.click(screen.getAllByRole('button', { name: /展开计划明细/ })[0])
   expect(screen.getAllByText(L.dependency).length).toBeGreaterThan(0)
   expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
-  expect(screen.queryByRole('button', { name: '重试失败项' })).toBeNull()
+  expect(screen.queryByRole('button', { name: '重试未完成项' })).toBeNull()
 })
 
 it('部署范围以外的前置服务有现网版本时按服务端结果允许开始', () => {

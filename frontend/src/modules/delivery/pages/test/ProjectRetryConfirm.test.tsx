@@ -135,7 +135,7 @@ function mount(data: DeliveryProject, prod = false) {
         <MemoryRouter initialEntries={['/console/env/lab/delivery/projects/p1/deploy_run']}>
           <Routes>
             <Route
-              path="/console/env/:env/delivery/projects/:id/:step"
+              path="/console/env/:env/delivery/projects/:id/:step?"
               element={<ProjectDetailPage />}
             />
           </Routes>
@@ -164,6 +164,38 @@ afterEach(() => {
 })
 
 describe('P5-22 重试确认计划项统计与界面回归', () => {
+  it('重试可修改策略，保留上次冻结参数。生产确认和最终请求展示同一组数值', async () => {
+    const { posts } = mount(makeProject(), true)
+    expect(screen.queryByRole('button', { name: DT.actions.start })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: DT.actions.retry }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.click(dialog.getByRole('button', { name: DT.strategy }))
+    const inputs = dialog.getAllByRole('spinbutton')
+    ;['1', '3', '0', '300'].forEach((value, i) =>
+      fireEvent.change(inputs[i]!, { target: { value } }),
+    )
+    fireEvent.click(dialog.getByRole('button', { name: DT.actions.retry }))
+    const prod = (await screen.findByText(DT.retryFrozen)).closest<HTMLElement>('[role="dialog"]')!
+    expect(within(prod).getByText(DT.dispatchOptions(300, 1, 3, 0))).toBeTruthy()
+    fireEvent.change(within(prod).getByRole('textbox'), { target: { value: '生产环境' } })
+    fireEvent.click(within(prod).getByRole('button', { name: DT.actions.retry }))
+    await waitFor(() =>
+      expect(posts).toEqual([
+        {
+          url: '/api/v1/environments/lab/delivery/projects/p1/actions/retry',
+          body: {
+            useLatestParams: false,
+            batchSize: 1,
+            maxConcurrency: 3,
+            failureTolerancePercent: 0,
+            overallTimeoutSeconds: 300,
+            confirmEnvironment: '生产环境',
+          },
+        },
+      ]),
+    )
+  })
+
   it('全取消 6 项且 summary.failedItems 为 0 时显示 6 个已取消计划项，并保留默认沿用原参数快照选项', async () => {
     const { posts } = mount(makeProject())
     const summary = screen.getByRole('heading', { name: '断网恢复验证工程' }).parentElement!
@@ -188,6 +220,7 @@ describe('P5-22 重试确认计划项统计与界面回归', () => {
       body: { useLatestParams: false },
     })
 
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     // 勾选最新参数后取消并重新打开应重置为默认沿用原参数，再次勾选提交发送 true
     fireEvent.click(screen.getByRole('button', { name: DT.actions.retry }))
     const dialog2 = await screen.findByRole('dialog')

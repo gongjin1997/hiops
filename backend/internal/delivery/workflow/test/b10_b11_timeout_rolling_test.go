@@ -683,7 +683,7 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 			}
 			h := f.h
 			path := "/actions/" + action
-			for _, change := range []string{"newlyFailed", "expired", "bindingChanged"} {
+			for _, change := range []string{"newlyFailed", "expired", "nodeChanged"} {
 				t.Run(change, func(t *testing.T) {
 					before := planState(t, h)
 					pv := f.versions[0]
@@ -694,8 +694,8 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
  SELECT 'new-failure',environment_id,product,version_id,input_digest,'failed',false,now() FROM delivery_precheck_runs WHERE environment_id=$1 AND version_id=$2`, h.EnvID, pv.ID)
 						case "expired":
 							planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now()-interval '2 days' WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
-						case "bindingChanged":
-							planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,hosts) VALUES('changed',$1,$2,'unrelated',ARRAY['lab-b'])`, h.EnvID, pv.Product)
+						case "nodeChanged":
+							planExec(t, h.DB, `UPDATE node_agents SET disabled_at=now() WHERE environment_id=$1 AND id='lab-a'`, h.EnvID)
 						}
 					})
 					if len(codes) != 1 || codes[0] != http.StatusUnprocessableEntity || before != planState(t, h) {
@@ -706,8 +706,8 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 						planExec(t, h.DB, "DELETE FROM delivery_precheck_runs WHERE id='new-failure'")
 					case "expired":
 						planExec(t, h.DB, "UPDATE delivery_precheck_runs SET created_at=now() WHERE environment_id=$1 AND version_id=$2", h.EnvID, pv.ID)
-					case "bindingChanged":
-						planExec(t, h.DB, "DELETE FROM delivery_site_service_bindings WHERE id='changed'")
+					case "nodeChanged":
+						planExec(t, h.DB, "UPDATE node_agents SET disabled_at=NULL WHERE id='lab-a'")
 					}
 				})
 				if t.Failed() {
@@ -730,32 +730,19 @@ func TestDeliveryPrecheckWaitPostgres(t *testing.T) {
 				t.Fatal("missing group ID")
 			}
 			planExec(t, h.DB, `INSERT INTO delivery_site_service_bindings(id,environment_id,product,service_name,dynamic_group_id)
- VALUES('dynamic',$1,$2,'aux',$3)`, h.EnvID, f.versions[0].Product, group.ID)
-			refresh := func() string {
-				t.Helper()
-				var last string
-				for _, pv := range f.versions[:2] {
-					digest, err := h.Server.Sites.PrecheckInputDigestForTest(t.Context(), h.EnvID, pv.ID)
-					if err != nil {
-						t.Fatal(err)
-					}
-					planExec(t, h.DB, "UPDATE delivery_precheck_runs SET input_digest=$1 WHERE environment_id=$2 AND version_id=$3", digest, h.EnvID, pv.ID)
-					last = digest
-				}
-				return last
-			}
-			original := refresh()
-			before := planState(t, h)
+ VALUES('dynamic',$1,$2,'lab',$3)`, h.EnvID, f.versions[0].Product, group.ID)
+			// 下一轮现场规划已改绑动态组，回滚仍然核对原工程的实际节点。
 			codes := f.behindWriter(t, h, path, 1, func() {
 				add("aux-group-2", "192.0.2.41")
 			})
-			if refresh() == original {
-				t.Fatal("CMDB membership change did not affect the precheck input")
+			if len(codes) != 1 || codes[0] != http.StatusAccepted {
+				t.Fatalf("unrelated group change blocked rollback: codes=%v", codes)
 			}
-			if len(codes) != 1 || codes[0] != 422 || before != planState(t, h) {
-				t.Fatalf("dynamic group changed while waiting: codes=%v", codes)
+			var targets bool
+			if err := h.DB.QueryRow(`SELECT count(*)=2 AND bool_and(target_key IN ('lab-a','lab-b') AND execution_id<>'')
+ FROM delivery_v2_plan_items WHERE project_id=$1`, f.project.ID).Scan(&targets); err != nil || !targets {
+				t.Fatalf("rollback changed targets: %v", err)
 			}
-			h.API("POST", f.path+path, map[string]any{}, http.StatusAccepted, nil)
 		})
 	}
 }
@@ -778,9 +765,14 @@ func TestDeliveryRetryPlanDriftPostgres(t *testing.T) {
 			h := f.h
 			planExec(t, h.DB, "UPDATE delivery_v2_plan_items SET "+change.update+" WHERE id=$1", first.PlanItems[0].ID)
 			before := planState(t, h)
-			for _, cmd := range []string{"start", "retry", "latest"} {
+			f.expectRollback(t, "/actions/start", nil, http.StatusConflict)
+			for _, cmd := range []string{"retry", "latest", "strategy"} {
 				action := cmd
 				body := map[string]any{}
+				if cmd == "strategy" {
+					action = "retry"
+					body["maxConcurrency"] = 2
+				}
 				if cmd == "latest" {
 					action = "retry"
 					body["useLatestParams"] = true

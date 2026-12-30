@@ -35,7 +35,7 @@ func TestB06StateMachineTransitionTable(t *testing.T) {
 	}
 	expectedAllowed := map[string]map[string]bool{
 		"plan":    {workflow.StatusDraft: true, workflow.StatusPlanned: true},
-		"start":   {workflow.StatusPlanned: true, workflow.StatusFailed: true, workflow.StatusStopped: true},
+		"start":   {workflow.StatusPlanned: true},
 		"retry":   {workflow.StatusFailed: true, workflow.StatusStopped: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true},
 		"skip":    {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true},
 		"waive":   {workflow.StatusPlanned: true, workflow.StatusStopped: true, workflow.StatusFailed: true, workflow.StatusVerifyFailed: true, workflow.StatusPendingVerification: true, workflow.StatusPendingAcceptance: true},

@@ -14,7 +14,7 @@ import (
 // 每条命令在持有工程行锁时，按同一张表确认能否从当前状态执行。
 var commandAllowedStatuses = map[string]map[string]bool{
 	"plan":    {StatusDraft: true, StatusPlanned: true},
-	"start":   {StatusPlanned: true, StatusFailed: true, StatusStopped: true},
+	"start":   {StatusPlanned: true},
 	"retry":   {StatusFailed: true, StatusStopped: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
 	"skip":    {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
 	"waive":   {StatusPlanned: true, StatusStopped: true, StatusFailed: true, StatusVerifyFailed: true, StatusPendingVerification: true, StatusPendingAcceptance: true},
@@ -28,7 +28,7 @@ var commandAllowedStatuses = map[string]map[string]bool{
 var commandChineseLabel = map[string]string{
 	"plan":    "生成计划",
 	"start":   "开始执行",
-	"retry":   "重试失败项",
+	"retry":   "重试未完成项",
 	"skip":    "跳过计划项",
 	"waive":   "豁免计划项",
 	"verify":  "执行调测",
