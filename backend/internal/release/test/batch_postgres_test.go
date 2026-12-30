@@ -1,6 +1,7 @@
 package release_test
 
 import (
+	"context"
 	"crypto/rand"
 	"database/sql"
 	"errors"
@@ -27,7 +28,7 @@ type hostBatch struct {
 	hosts   []exec.Target
 }
 
-func newHostBatch(t testing.TB) hostBatch {
+func newHostBatch(t testing.TB, size int) hostBatch {
 	t.Helper()
 	ctx := t.Context()
 	db := testkit.Postgres(t)
@@ -36,24 +37,24 @@ func newHostBatch(t testing.TB) hostBatch {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Envs.Close() })
-	if _, err := db.ExecContext(ctx, `INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
- SELECT 'node-'||i,'main','host-'||i,'addr-'||i,'test-'||i,now(),'host-'||i FROM generate_series(1,1000) i;
- ANALYZE node_agents`); err != nil {
+	if _, err := db.ExecContext(ctx, fmt.Sprintf(`INSERT INTO node_agents(id,environment_id,name,address,token_hash,last_seen,host_asset_id)
+ SELECT 'node-'||i,'main','host-'||i,'addr-'||i,'test-'||i,now(),'host-'||i FROM generate_series(1,%d) i;
+ ANALYZE node_agents`, size)); err != nil {
 		t.Fatal(err)
 	}
 	env, err := s.Envs.Open(ctx, "main")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := env.ExecContext(ctx, `INSERT INTO cmdb_hosts(id,name,address,lifecycle)
- SELECT 'host-'||i,'host-'||i,'addr-'||i,'active' FROM generate_series(1,1000) i; ANALYZE cmdb_hosts`); err != nil {
+	if _, err := env.ExecContext(ctx, fmt.Sprintf(`INSERT INTO cmdb_hosts(id,name,address,lifecycle)
+ SELECT 'host-'||i,'host-'||i,'addr-'||i,'active' FROM generate_series(1,%d) i; ANALYZE cmdb_hosts`, size)); err != nil {
 		t.Fatal(err)
 	}
 	input := release.ReleaseInput{Application: "test"}
 	payload := release.ReleasePayload{ArtifactID: "pkg", ArtifactName: "pkg", ArtifactVersion: "1", Filename: "demo", SHA256: strings.Repeat("a", 64), Size: 1, ConfigVersionID: "cfg", ConfigSHA256: strings.Repeat("b", 64)}
-	var ids []string
-	var hosts []exec.Target
-	for i := 1; i <= 1000; i++ {
+	ids := make([]string, 0, size)
+	hosts := make([]exec.Target, 0, size)
+	for i := 1; i <= size; i++ {
 		ids = append(ids, fmt.Sprintf("node-%d", i))
 		hosts = append(hosts, exec.Target{HostName: fmt.Sprintf("host-%d", i), Address: fmt.Sprintf("addr-%d", i)})
 	}
@@ -61,7 +62,7 @@ func newHostBatch(t testing.TB) hostBatch {
 }
 
 func TestReleaseEnqueueAtomicPostgres(t *testing.T) {
-	batch := newHostBatch(t)
+	batch := newHostBatch(t, 2)
 	ctx := t.Context()
 	for _, tc := range []struct{ name, table, condition string }{
 		{"release", "release_records", ""},
@@ -71,17 +72,9 @@ func TestReleaseEnqueueAtomicPostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer testkit.SkipWrite(t, batch.db, "INSERT", tc.table, tc.condition)()
-			tx, err := batch.db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tx := batch.begin(t)
 			defer tx.Rollback()
-			targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids[:2])
-			if err != nil {
-				t.Fatal(err)
-			}
-			targets[0].Maintenance = true
-			id, err := batch.svc.InsertRelease(ctx, tx, "main", "initial-admin", "", "", "deploy", "", batch.input, batch.payload, targets)
+			id, _, err := batch.insert(ctx, tx, batch.ids, true)
 			if !errors.Is(err, store.ErrWriteCount) || id != "" {
 				t.Fatalf("accepted incomplete deployment or misreported the error: id=%s err=%v", id, err)
 			}
@@ -89,28 +82,55 @@ func TestReleaseEnqueueAtomicPostgres(t *testing.T) {
 	}
 }
 
-func (b hostBatch) enqueuePair(t *testing.T) string {
+func (b hostBatch) begin(t *testing.T) *sql.Tx {
 	t.Helper()
-	var id string
-	testkit.InTx(t, b.db, func(tx *sql.Tx) error {
-		targets, err := release.ReadReleaseTargets(t.Context(), tx, "main", b.ids[:2])
-		if err != nil {
-			return err
-		}
-		id, err = b.svc.InsertRelease(t.Context(), tx, "main", "initial-admin", "", "", "deploy", "", b.input, b.payload, targets)
-		return err
-	})
-	return id
+	tx, err := b.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.LockReleaseProject(t.Context(), tx, "main"); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	return tx
+}
+
+func (b hostBatch) insert(ctx context.Context, tx *sql.Tx, ids []string, maintenance bool) (string, []release.ReleaseTarget, error) {
+	targets, err := release.ReadReleaseTargets(ctx, tx, "main", ids)
+	if err != nil {
+		return "", nil, err
+	}
+	if maintenance {
+		targets[0].Maintenance = true
+	}
+	id, err := b.svc.InsertRelease(ctx, tx, "main", "initial-admin", "", "", "deploy", "", b.input, b.payload, targets)
+	return id, targets, err
+}
+
+func (b hostBatch) enqueue(t *testing.T) (string, []release.ReleaseTarget) {
+	t.Helper()
+	tx := b.begin(t)
+	defer tx.Rollback()
+	id, targets, err := b.insert(t.Context(), tx, b.ids, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return id, targets
 }
 
 func TestReleaseCancelAtomicPostgres(t *testing.T) {
-	batch := newHostBatch(t)
-	id := batch.enqueuePair(t)
-	cancel := func(tx *sql.Tx) error {
-		if err := store.LockReleaseProject(t.Context(), tx, "main"); err != nil {
+	batch := newHostBatch(t, 2)
+	id, _ := batch.enqueue(t)
+	cancel := func(t *testing.T) error {
+		tx := batch.begin(t)
+		defer tx.Rollback()
+		if err := release.RequestReleaseCancelTx(t.Context(), tx, "main", id, "initial-admin"); err != nil {
 			return err
 		}
-		return release.RequestReleaseCancelTx(t.Context(), tx, "main", id, "initial-admin")
+		return tx.Commit()
 	}
 	for _, tc := range []struct{ name, event, table, condition string }{
 		{"request", "UPDATE", "release_records", "NOT OLD.cancel_requested"},
@@ -120,19 +140,16 @@ func TestReleaseCancelAtomicPostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer testkit.SkipWrite(t, batch.db, tc.event, tc.table, tc.condition)()
-			tx, err := batch.db.BeginTx(t.Context(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer tx.Rollback()
-			if err := cancel(tx); !errors.Is(err, store.ErrWriteCount) {
+			if err := cancel(t); !errors.Is(err, store.ErrWriteCount) {
 				t.Fatalf("incomplete cancellation: %v", err)
 			}
 		})
 	}
 	// Retry the command. Both tasks change exactly once.
 	for range 2 {
-		testkit.InTx(t, batch.db, cancel)
+		if err := cancel(t); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var ok bool
 	err := batch.db.QueryRowContext(t.Context(), `SELECT cancel_requested AND status='cancelled'
@@ -146,34 +163,28 @@ func TestReleaseCancelAtomicPostgres(t *testing.T) {
 }
 
 func TestReleaseTaskAtomicPostgres(t *testing.T) {
-	b := newHostBatch(t)
-	id := b.enqueuePair(t)
+	b := newHostBatch(t, 2)
+	id, _ := b.enqueue(t)
 	ctx := t.Context()
 	node := release.ReleaseAgentIdentity{ID: b.ids[0], Project: "main"}
 	t.Run("claim", func(t *testing.T) {
 		defer testkit.SkipWrite(t, b.db, "UPDATE", "release_tasks", "NEW.status='running'")()
-		tx, err := b.db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		tx := b.begin(t)
 		defer tx.Rollback()
-		if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
-			t.Fatal(err)
-		}
 		work, err := b.svc.TakeReleaseTask(ctx, tx, node, false)
 		if !errors.Is(err, store.ErrWriteCount) || work != nil {
 			t.Fatalf("claim returned work=%t error=%v", work != nil, err)
 		}
 	})
-	var work *agentproto.ReleaseWork
-	testkit.InTx(t, b.db, func(tx *sql.Tx) error {
-		if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
-			return err
-		}
-		var err error
-		work, err = b.svc.TakeReleaseTask(ctx, tx, node, false)
-		return err
-	})
+	tx := b.begin(t)
+	defer tx.Rollback()
+	work, err := b.svc.TakeReleaseTask(ctx, tx, node, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	if work == nil || work.ReleaseID != id {
 		t.Fatal("missing release work")
 	}
@@ -187,14 +198,8 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defer testkit.SkipWrite(t, b.db, tc.event, tc.table)()
-			tx, err := b.db.BeginTx(ctx, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
+			tx := b.begin(t)
 			defer tx.Rollback()
-			if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
-				t.Fatal(err)
-			}
 			reply, err := b.svc.UpdateReleaseReport(ctx, tx, node, work.TaskID, report)
 			if !errors.Is(err, store.ErrWriteCount) || reply.Accepted {
 				t.Fatalf("partial response accepted=%t err=%v", reply.Accepted, err)
@@ -202,15 +207,9 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 		})
 	}
 	t.Run("newer-install", func(t *testing.T) {
-		newer := b.enqueuePair(t)
-		tx, err := b.db.BeginTx(ctx, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		newer, _ := b.enqueue(t)
+		tx := b.begin(t)
 		defer tx.Rollback()
-		if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
-			t.Fatal(err)
-		}
 		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
         SELECT node_id,'test',release_id,id,queue_seq FROM release_tasks WHERE release_id=$1 AND node_id=$2`, newer, node.ID)); err != nil {
 			t.Fatal(err)
@@ -237,7 +236,7 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 		})
 	}
 	var ok bool
-	err := b.db.QueryRowContext(ctx, `SELECT status='succeeded' AND attempt=1
+	err = b.db.QueryRowContext(ctx, `SELECT status='succeeded' AND attempt=1
       AND (SELECT count(*) FROM release_installations WHERE task_id=$1)=1
       AND (SELECT count(*) FROM release_receipts WHERE task_id=$1)=1
       AND (SELECT count(*) FROM release_events WHERE task_id=$1 AND kind='task.succeeded')=1
@@ -248,28 +247,13 @@ func TestReleaseTaskAtomicPostgres(t *testing.T) {
 }
 
 func TestReleaseBatchQueueOrderPostgres(t *testing.T) {
-	batch := newHostBatch(t)
+	batch := newHostBatch(t, 1000)
 	ctx := t.Context()
 	slices.Reverse(batch.ids)
 	if _, err := batch.db.Exec(`UPDATE node_agents SET name=$1 WHERE id='node-1000'`, `first, "one"	wo`); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := batch.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := batch.svc.InsertRelease(ctx, tx, "main", "initial-admin", "", "", "deploy", "", batch.input, batch.payload, targets)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
+	id, targets := batch.enqueue(t)
 	record, err := batch.svc.ReadReleaseDetail(ctx, "main", id)
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +275,7 @@ func TestReleaseBatchQueueOrderPostgres(t *testing.T) {
 // job binding. Roll back each iteration so the amount of history stays fixed.
 func BenchmarkHostBatchPostgres(b *testing.B) {
 	ctx := b.Context()
-	batch := newHostBatch(b)
+	batch := newHostBatch(b, 1000)
 	for _, size := range []int{1, 100, 1000} {
 		measure := func(name string, db *sql.DB, run func(*sql.Tx) error) {
 			b.Run(fmt.Sprintf("%s/%d", name, size), func(b *testing.B) {
@@ -314,11 +298,7 @@ func BenchmarkHostBatchPostgres(b *testing.B) {
 			if err := store.LockReleaseProject(ctx, tx, "main"); err != nil {
 				return err
 			}
-			targets, err := release.ReadReleaseTargets(ctx, tx, "main", batch.ids[:size])
-			if err != nil {
-				return err
-			}
-			_, err = batch.svc.InsertRelease(ctx, tx, "main", "initial-admin", "", "", "deploy", "", batch.input, batch.payload, targets)
+			_, _, err := batch.insert(ctx, tx, batch.ids[:size], false)
 			return err
 		})
 		measure("resolve", batch.env, func(tx *sql.Tx) error {
