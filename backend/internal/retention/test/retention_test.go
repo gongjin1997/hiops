@@ -40,13 +40,12 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 		t.Fatalf("unexpected default policy: %+v", def)
 	}
 
-	custom := retention.Policy{
-		AuditRetentionDays:  365,
-		ExecutionLogDays:    60,
-		GatewayCallDays:     14,
-		CheckRunDays:        21,
-		WebhookDeliveryDays: 15,
+	if _, err := db.ExecContext(ctx, `INSERT INTO system_settings(key,category,value,updated_by,updated_at)
+	VALUES($1,'security','365'::jsonb,'owner',now())`, retention.SettingAuditRetentionDays); err != nil {
+		t.Fatal(err)
 	}
+	execDays, callDays, checkDays, webhookDays := 60, 14, 21, 15
+	custom := retention.PolicyPatch{ExecutionLogDays: &execDays, GatewayCallDays: &callDays, CheckRunDays: &checkDays, WebhookDeliveryDays: &webhookDays}
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -74,7 +73,10 @@ func TestSaveAndLoadPolicyRoundTripPostgres(t *testing.T) {
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_platform_logs WHERE action='system.settings.retention.update' AND actor_id='admin-1'`).Scan(&auditCount); err != nil || auditCount != 1 {
 		t.Fatalf("expected 1 platform audit row for retention update, got %d err=%v", auditCount, err)
 	}
-	_ = time.Now()
+	var by string
+	if err := db.QueryRowContext(ctx, `SELECT updated_by FROM system_settings WHERE key=$1`, retention.SettingAuditRetentionDays).Scan(&by); err != nil || by != "owner" {
+		t.Fatalf("audit policy overwritten by unrelated edit: %q err=%v", by, err)
+	}
 }
 
 func TestRetentionBatchAtomicPostgres(t *testing.T) {

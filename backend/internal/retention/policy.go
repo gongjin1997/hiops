@@ -19,7 +19,7 @@ const (
 	SettingCheckRunDays        = "retention.check_run_days"
 	SettingWebhookDeliveryDays = "retention.webhook_delivery_days"
 	SettingCategoryRetention   = "retention"
-	SettingCategorySecurity    = "security"
+
 	DefaultExecutionLogDays    = 90
 	DefaultGatewayCallDays     = 30
 	DefaultCheckRunDays        = 30
@@ -29,16 +29,9 @@ const (
 	DefaultPurgeBatchSize      = 500
 )
 
-// ValidationError signals an invalid retention setting value (HTTP 422).
-type ValidationError struct {
-	Message string
-}
-
-func (e *ValidationError) Error() string { return e.Message }
-
 // Policy holds the configured retention windows across all growing tables.
 type Policy struct {
-	AuditRetentionDays  int        `json:"auditRetentionDays"`
+	AuditRetentionDays  int        `json:"-"` // The security form owns this value.
 	ExecutionLogDays    int        `json:"executionLogDays"`
 	GatewayCallDays     int        `json:"gatewayCallDays"`
 	CheckRunDays        int        `json:"checkRunDays"`
@@ -49,11 +42,10 @@ type Policy struct {
 
 // PolicyPatch holds optional partial updates for PUT /api/v1/system/settings/retention.
 type PolicyPatch struct {
-	AuditRetentionDays  *int `json:"auditRetentionDays,omitempty"`
-	ExecutionLogDays    *int `json:"executionLogDays,omitempty"`
-	GatewayCallDays     *int `json:"gatewayCallDays,omitempty"`
-	CheckRunDays        *int `json:"checkRunDays,omitempty"`
-	WebhookDeliveryDays *int `json:"webhookDeliveryDays,omitempty"`
+	ExecutionLogDays    *int `json:"executionLogDays,omitempty" label:"执行日志保留天数" minimum:"1" maximum:"36500"`
+	GatewayCallDays     *int `json:"gatewayCallDays,omitempty" label:"接口调用记录保留天数" minimum:"1" maximum:"36500"`
+	CheckRunDays        *int `json:"checkRunDays,omitempty" label:"服务检查运行记录保留天数" minimum:"1" maximum:"36500"`
+	WebhookDeliveryDays *int `json:"webhookDeliveryDays,omitempty" label:"通知投递记录保留天数" minimum:"1" maximum:"36500"`
 }
 
 // DefaultPolicy returns the built-in compliance-safe retention defaults.
@@ -67,54 +59,33 @@ func DefaultPolicy() Policy {
 	}
 }
 
+// DaysError returns the field message for a business record window.
+func DaysError(label string, days int) string {
+	if days < MinRetentionDays || days > MaxRetentionDays {
+		return fmt.Sprintf("%s须介于 %d 与 %d 天之间", label, MinRetentionDays, MaxRetentionDays)
+	}
+	return ""
+}
+
 // Validate checks every retention field, enforcing the legal >=180-day audit floor.
 func Validate(p Policy) error {
 	if err := auditpkg.ValidateAuditRetentionDays(p.AuditRetentionDays); err != nil {
-		return &ValidationError{Message: err.Error()}
+		return err
 	}
-	checkDays := func(label string, v int) error {
-		if v < MinRetentionDays || v > MaxRetentionDays {
-			return &ValidationError{Message: fmt.Sprintf("%s须介于 %d 与 %d 天之间", label, MinRetentionDays, MaxRetentionDays)}
+	for _, field := range []struct {
+		label string
+		days  int
+	}{
+		{"执行日志保留天数", p.ExecutionLogDays},
+		{"接口调用记录保留天数", p.GatewayCallDays},
+		{"服务检查运行记录保留天数", p.CheckRunDays},
+		{"通知投递记录保留天数", p.WebhookDeliveryDays},
+	} {
+		if message := DaysError(field.label, field.days); message != "" {
+			return errors.New(message)
 		}
-		return nil
-	}
-	if err := checkDays("执行日志保留天数", p.ExecutionLogDays); err != nil {
-		return err
-	}
-	if err := checkDays("接口调用记录保留天数", p.GatewayCallDays); err != nil {
-		return err
-	}
-	if err := checkDays("服务检查运行记录保留天数", p.CheckRunDays); err != nil {
-		return err
-	}
-	if err := checkDays("通知投递记录保留天数", p.WebhookDeliveryDays); err != nil {
-		return err
 	}
 	return nil
-}
-
-// ApplyPatch overlays non-nil fields from patch onto base and validates the result.
-func ApplyPatch(base Policy, patch PolicyPatch) (Policy, error) {
-	out := base
-	if patch.AuditRetentionDays != nil {
-		out.AuditRetentionDays = *patch.AuditRetentionDays
-	}
-	if patch.ExecutionLogDays != nil {
-		out.ExecutionLogDays = *patch.ExecutionLogDays
-	}
-	if patch.GatewayCallDays != nil {
-		out.GatewayCallDays = *patch.GatewayCallDays
-	}
-	if patch.CheckRunDays != nil {
-		out.CheckRunDays = *patch.CheckRunDays
-	}
-	if patch.WebhookDeliveryDays != nil {
-		out.WebhookDeliveryDays = *patch.WebhookDeliveryDays
-	}
-	if err := Validate(out); err != nil {
-		return Policy{}, err
-	}
-	return out, nil
 }
 
 // LoadPolicy loads active retention settings from system_settings, falling back to
@@ -148,27 +119,24 @@ ORDER BY key`,
 		if json.Unmarshal(raw, &val) != nil {
 			continue
 		}
-		switch key {
-		case SettingAuditRetentionDays:
+		if key == SettingAuditRetentionDays {
 			if auditpkg.ValidateAuditRetentionDays(val) == nil {
 				p.AuditRetentionDays = val
 			}
+			continue // Audit edits do not change the modifier of the record retention policy.
+		}
+		if val < MinRetentionDays || val > MaxRetentionDays {
+			continue
+		}
+		switch key {
 		case SettingExecutionLogDays:
-			if val >= MinRetentionDays && val <= MaxRetentionDays {
-				p.ExecutionLogDays = val
-			}
+			p.ExecutionLogDays = val
 		case SettingGatewayCallDays:
-			if val >= MinRetentionDays && val <= MaxRetentionDays {
-				p.GatewayCallDays = val
-			}
+			p.GatewayCallDays = val
 		case SettingCheckRunDays:
-			if val >= MinRetentionDays && val <= MaxRetentionDays {
-				p.CheckRunDays = val
-			}
+			p.CheckRunDays = val
 		case SettingWebhookDeliveryDays:
-			if val >= MinRetentionDays && val <= MaxRetentionDays {
-				p.WebhookDeliveryDays = val
-			}
+			p.WebhookDeliveryDays = val
 		}
 		if p.UpdatedAt == nil || at.After(*p.UpdatedAt) {
 			t := at
@@ -179,31 +147,36 @@ ORDER BY key`,
 	return p, rows.Err()
 }
 
-// SavePolicyTx validates and persists all retention settings into system_settings
-// and writes a signed platform audit entry in the same transaction.
-func SavePolicyTx(ctx context.Context, tx *sql.Tx, actorID, actorName string, p Policy) error {
-	if err := Validate(p); err != nil {
-		return err
-	}
-	entries := []struct {
-		key      string
-		category string
-		val      int
+// SavePolicyTx writes only the record windows in this request. The audit
+// window is read by the purge job but belongs to the security settings.
+func SavePolicyTx(ctx context.Context, tx *sql.Tx, actorID, actorName string, patch PolicyPatch) error {
+	detail := map[string]any{}
+	for _, entry := range []struct {
+		key, field string
+		days       *int
 	}{
-		{SettingAuditRetentionDays, SettingCategorySecurity, p.AuditRetentionDays},
-		{SettingExecutionLogDays, SettingCategoryRetention, p.ExecutionLogDays},
-		{SettingGatewayCallDays, SettingCategoryRetention, p.GatewayCallDays},
-		{SettingCheckRunDays, SettingCategoryRetention, p.CheckRunDays},
-		{SettingWebhookDeliveryDays, SettingCategoryRetention, p.WebhookDeliveryDays},
-	}
-	for _, e := range entries {
-		raw, _ := json.Marshal(e.val)
+		{SettingExecutionLogDays, "executionLogDays", patch.ExecutionLogDays},
+		{SettingGatewayCallDays, "gatewayCallDays", patch.GatewayCallDays},
+		{SettingCheckRunDays, "checkRunDays", patch.CheckRunDays},
+		{SettingWebhookDeliveryDays, "webhookDeliveryDays", patch.WebhookDeliveryDays},
+	} {
+		if entry.days == nil {
+			continue
+		}
+		days := *entry.days
+		if message := DaysError(entry.field, days); message != "" {
+			return errors.New(message)
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO system_settings (key, category, value, updated_by, updated_at)
-VALUES ($1, $2, $3::jsonb, $4, now())
+VALUES ($1, $2, to_jsonb($3::int), $4, now())
 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.updated_by, updated_at=now()`,
-			e.key, e.category, raw, actorID); err != nil {
+			entry.key, SettingCategoryRetention, days, actorID); err != nil {
 			return err
 		}
+		detail[entry.field] = days
+	}
+	if len(detail) == 0 {
+		return nil
 	}
 	return auditpkg.RecordPlatform(ctx, tx, auditpkg.Event{
 		ActorType:    "user",
@@ -213,12 +186,6 @@ ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_by=EXCLUDED.update
 		ResourceType: "system_settings",
 		ResourceID:   "retention",
 		Outcome:      "success",
-		Detail: map[string]any{
-			"auditRetentionDays":  p.AuditRetentionDays,
-			"executionLogDays":    p.ExecutionLogDays,
-			"gatewayCallDays":     p.GatewayCallDays,
-			"checkRunDays":        p.CheckRunDays,
-			"webhookDeliveryDays": p.WebhookDeliveryDays,
-		},
+		Detail:       detail,
 	})
 }

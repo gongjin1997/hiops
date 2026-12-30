@@ -551,7 +551,6 @@ export const admin = {
       externalUrlPlaceholder: '如 https://ops.example.com',
       retentionTitle: '业务数据保留策略',
       retentionSave: '保存保留天数',
-      auditDays: '审计日志保留天数（不少于 180 天）',
       execDays: '执行日志保留天数',
       gatewayDays: '接口调用记录保留天数',
       checkDays: '服务检查运行记录保留天数',

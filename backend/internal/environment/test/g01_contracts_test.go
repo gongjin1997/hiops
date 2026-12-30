@@ -36,7 +36,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"PUT /environments/{environment}/integrations/{kind}":   "EnvIntegrationWriteRequest",
 		"PUT /system/settings/security":                         "SecuritySettingsInput",
 		"PUT /system/settings/runtime":                          "RuntimeSettingsInput",
-		"PUT /system/settings/retention":                        "EnvRetentionSettingsInput",
+		"PUT /system/settings/retention":                        "PolicyPatch",
 		"PUT /system/settings/site":                             "SiteSettingsInput",
 	}
 	other := map[string]string{
@@ -65,10 +65,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		"GET /environments/{environment}/integrations/{kind}",
 		"DELETE /environments/{environment}/integrations/{kind}",
 		"GET /system/settings",
-		"GET /system/settings/security",
 		"GET /system/settings/runtime",
-		"GET /system/settings/retention",
-		"GET /system/settings/site",
 	}
 
 	for key, wantSchema := range jsonWriteRoutes {
@@ -117,7 +114,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		case "PUT /system/settings/security":
 			doc.Schema(ref, wantSchema,
 				nil,
-				[]string{"outboundStrict", "outboundAllowlist", "allowlistText", "sensitiveWords", "sensitiveWordsText", "auditRetentionDays"},
+				[]string{"outboundStrict", "outboundAllowlist", "sensitiveWords", "auditRetentionDays"},
 				nil)
 		case "PUT /system/settings/runtime":
 			doc.Schema(ref, wantSchema,
@@ -127,7 +124,7 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		case "PUT /system/settings/retention":
 			doc.Schema(ref, wantSchema,
 				nil,
-				[]string{"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays"},
+				[]string{"executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays"},
 				nil)
 		case "PUT /system/settings/site":
 			doc.Schema(ref, wantSchema,
@@ -145,7 +142,14 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 	localEnv.RegisterEnvironment(localMux)
 	localEnv.RegisterSystemEnvironments(localMux)
 	doc.CheckRoutes(localRoutes.Specs(), other, allTitledRoutes)
-
+	for _, route := range localRoutes.Specs() {
+		switch route.Pattern {
+		case "/system/settings/security", "/system/settings/retention", "/system/settings/site":
+			if route.Method != http.MethodPut {
+				t.Fatalf("duplicate settings endpoint: %s %s", route.Method, route.Pattern)
+			}
+		}
+	}
 }
 
 // syntheticEnvDriver provides an isolated in-memory sql.Driver for pre-DB handler validation tests.
@@ -300,7 +304,7 @@ func TestEnvironmentHandlerDecodeAndValidationG05(t *testing.T) {
 	// 8. PUT /system/settings/runtime validates externalUrl.
 	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/runtime", `{"externalUrl":"ftp://invalid.local"}`), "externalUrl")
 
-	// 10. PUT /system/settings/retention validates audit floor and every retention range.
-	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/retention", `{"auditRetentionDays":179,"executionLogDays":0,"gatewayCallDays":0,"checkRunDays":0,"webhookDeliveryDays":0}`),
-		"auditRetentionDays", "executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays")
+	// 10. PUT /system/settings/retention validates all four business record windows.
+	assertEnvFieldErrors(t, doReq(http.MethodPut, "/api/v1/system/settings/retention", `{"executionLogDays":0,"gatewayCallDays":0,"checkRunDays":0,"webhookDeliveryDays":0}`),
+		"executionLogDays", "gatewayCallDays", "checkRunDays", "webhookDeliveryDays")
 }

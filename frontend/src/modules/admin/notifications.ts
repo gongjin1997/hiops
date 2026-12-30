@@ -2,13 +2,13 @@ import type {
   Capabilities,
   Channel as ApiChannel,
   ChannelList as ApiChannelList,
+  RuntimeSettingsView,
   TestResult as ApiTestResult,
   UpdateChannelRequest,
 } from '@/api/schema'
 import { api, enc, newIdempotencyKey } from '@/lib/request/client'
 import { isApiError, validRequestId } from '@/lib/request/errors'
 import { msg } from '@/i18n'
-import type { RuntimeSettings } from './api'
 import { notify as N } from './integrationMessages.json'
 import F from './notificationMessages.json'
 
@@ -455,9 +455,12 @@ export const notifications = {
   // 只取有无对外地址，缓存中不保留地址及其余运行参数。
   linkState: async (signal: AbortSignal) => {
     try {
-      const data = await api.get<Pick<RuntimeSettings, 'externalUrl'>>('/system/settings/runtime', {
-        signal,
-      })
+      const data = await api.get<Pick<RuntimeSettingsView, 'externalUrl'>>(
+        '/system/settings/runtime',
+        {
+          signal,
+        },
+      )
       if (typeof data?.externalUrl !== 'string') return 'unknown'
       return data.externalUrl.trim() ? 'configured' : 'missing'
     } catch (error) {

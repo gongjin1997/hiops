@@ -254,38 +254,53 @@ func TestRetentionSettingsAndPurgeAllCategoriesPostgres(t *testing.T) {
 		"username": "admin", "password": "Retain-Admin!2026",
 	}, nil, http.StatusOK, nil))
 
-	// 1. Verify default retention settings on both dedicated endpoint and /system/settings.
-	var defPolicy retention.Policy
-	identityRequest(t, h, http.MethodGet, "/api/v1/system/settings/retention", nil, cookies, http.StatusOK, &defPolicy)
-	if defPolicy.AuditRetentionDays != 180 || defPolicy.ExecutionLogDays != 90 || defPolicy.GatewayCallDays != 30 ||
-		defPolicy.CheckRunDays != 30 || defPolicy.WebhookDeliveryDays != 30 {
-		t.Fatalf("unexpected default retention policy: %+v", defPolicy)
+	// The combined settings view owns the only read used by the settings page.
+	const settings = "/api/v1/system/settings"
+	readSettings := func() map[string]map[string]any {
+		t.Helper()
+		var all map[string]map[string]any
+		identityRequest(t, h, http.MethodGet, settings, nil, cookies, http.StatusOK, &all)
+		return all
 	}
-	var allSettings map[string]any
-	identityRequest(t, h, http.MethodGet, "/api/v1/system/settings", nil, cookies, http.StatusOK, &allSettings)
-	if _, ok := allSettings["retention"]; !ok {
-		t.Fatalf("GET /system/settings missing retention block: %+v", allSettings)
+	all := readSettings()
+	records := all["retention"]
+	if all["security"]["auditRetentionDays"] != 180.0 || records["executionLogDays"] != 90.0 ||
+		records["gatewayCallDays"] != 30.0 || records["checkRunDays"] != 30.0 || records["webhookDeliveryDays"] != 30.0 {
+		t.Fatal("unexpected default retention windows")
 	}
-
-	// 2. Saving auditRetentionDays < 180 must be rejected with HTTP 422.
-	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/retention", map[string]any{
+	if _, duplicate := records["auditRetentionDays"]; duplicate {
+		t.Fatal("runtime form can resubmit a stale security setting")
+	}
+	identityRequest(t, h, http.MethodPut, settings+"/security", map[string]any{
 		"auditRetentionDays": 179,
 	}, cookies, http.StatusUnprocessableEntity, nil)
+	identityRequest(t, h, http.MethodPut, settings+"/security", map[string]any{
+		"auditRetentionDays": 201,
+	}, cookies, http.StatusOK, nil)
 
-	// 3. Persist custom valid retention policy and confirm platform audit recorded.
+	// A stale runtime submission must never update the audit window.
+	identityRequest(t, h, http.MethodPut, settings+"/retention", map[string]any{
+		"auditRetentionDays": 180, "checkRunDays": 2,
+	}, cookies, http.StatusBadRequest, nil)
 	var saved retention.Policy
-	identityRequest(t, h, http.MethodPut, "/api/v1/system/settings/retention", map[string]any{
-		"auditRetentionDays":  180,
+	identityRequest(t, h, http.MethodPut, settings+"/retention", map[string]any{
 		"executionLogDays":    14,
 		"gatewayCallDays":     10,
-		"checkRunDays":        7,
 		"webhookDeliveryDays": 5,
+	}, cookies, http.StatusOK, nil)
+	identityRequest(t, h, http.MethodPut, settings+"/retention", map[string]any{
+		"checkRunDays": 7,
 	}, cookies, http.StatusOK, &saved)
-	if saved.ExecutionLogDays != 14 || saved.GatewayCallDays != 10 || saved.CheckRunDays != 7 ||
-		saved.WebhookDeliveryDays != 5 {
+	if saved.ExecutionLogDays != 14 || saved.GatewayCallDays != 10 || saved.CheckRunDays != 7 || saved.WebhookDeliveryDays != 5 {
 		t.Fatalf("saved policy mismatch: %+v", saved)
 	}
-
+	if readSettings()["security"]["auditRetentionDays"] != 201.0 {
+		t.Fatal("saving record retention changed audit retention")
+	}
+	policy, err := retention.LoadPolicy(ctx, db)
+	if err != nil || policy.AuditRetentionDays != 201 {
+		t.Fatalf("purge must still use the configured audit window, got %d, err=%v", policy.AuditRetentionDays, err)
+	}
 	now := time.Now().UTC()
 	// 4. Seed every growing data category with expired + fresh rows.
 	// 4a. Unified audit monthly partitions > 180 days ago.

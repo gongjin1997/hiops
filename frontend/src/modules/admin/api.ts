@@ -1,4 +1,4 @@
-// 系统管理分组的接口（只调用 /api/v1；类型逐项对照后端 Go 处理函数编写）。
+// 系统管理分组的接口（/api/v1）。
 import type {
   EnvironmentMember,
   EnvMemberSetRequest,
@@ -23,6 +23,15 @@ import type {
   PlatformUpgradePrepared,
   PlatformUpgradeProgress,
   PlatformUpgradeStatus,
+  Policy as RetentionPolicy,
+  PolicyPatch,
+  RuntimeSettingsInput,
+  RuntimeSettingsView,
+  SecuritySettingsInput,
+  SecuritySettingsView,
+  SiteSettingsInput,
+  SiteSettingsView,
+  SystemSettingsView,
   StatusReport,
 } from '@/api/schema'
 import { api, apiUrl, enc, request, type Query } from '@/lib/request/client'
@@ -147,31 +156,6 @@ export interface SystemMenuSetting {
   path: string
   enabled: boolean
   showOrder: number
-}
-
-export interface SecuritySettings {
-  outboundStrict: boolean
-  outboundAllowlist: string[]
-  sensitiveWords: string[]
-  auditRetentionDays: number
-  updatedBy?: string
-  updatedAt?: string | null
-}
-
-export interface RuntimeSettings {
-  externalUrl: string
-  updatedBy?: string
-  updatedAt?: string | null
-}
-
-export interface RetentionPolicy {
-  auditRetentionDays: number
-  executionLogDays: number
-  gatewayCallDays: number
-  checkRunDays: number
-  webhookDeliveryDays: number
-  updatedBy?: string
-  updatedAt?: string | null
 }
 
 export interface AuthPolicySettings {
@@ -455,24 +439,10 @@ export function usePlatformIntegrations() {
   })
 }
 
-export interface SiteSettings {
-  name: string
-  timezone: string
-  configured: boolean
-  updatedBy?: string
-  updatedAt?: string
-}
-
 export function useSystemSettingsAll() {
   return useQuery({
     queryKey: adminKeys.settingsAll,
-    queryFn: () =>
-      api.get<{
-        site?: SiteSettings
-        security: SecuritySettings
-        runtime: RuntimeSettings
-        retention: RetentionPolicy
-      }>('/system/settings'),
+    queryFn: ({ signal }) => api.get<SystemSettingsView>('/system/settings', { signal }),
   })
 }
 
@@ -642,17 +612,13 @@ export const adminApi = {
   ) => api.put<IntegrationView>(`/system/integrations/${enc(kind)}`, body),
   testPlatformIntegration: (kind: string) =>
     api.post<IntegrationTestResult>(`/system/integrations/${enc(kind)}/test`, {}),
-  saveSiteSettings: (body: { name: string; timezone: string }) =>
-    api.put<SiteSettings>('/system/settings/site', body),
-  saveSecuritySettings: (body: {
-    outboundStrict: boolean
-    outboundAllowlist: string[]
-    sensitiveWords: string[]
-    auditRetentionDays: number
-  }) => api.put<SecuritySettings>('/system/settings/security', body),
-  saveRuntimeSettings: (body: { externalUrl: string }) =>
-    api.put<RuntimeSettings>('/system/settings/runtime', body),
-  saveRetentionPolicy: (body: Partial<RetentionPolicy>) =>
+  saveSiteSettings: (body: SiteSettingsInput) =>
+    api.put<SiteSettingsView>('/system/settings/site', body),
+  saveSecuritySettings: (body: SecuritySettingsInput) =>
+    api.put<SecuritySettingsView>('/system/settings/security', body),
+  saveRuntimeSettings: (body: RuntimeSettingsInput) =>
+    api.put<RuntimeSettingsView>('/system/settings/runtime', body),
+  saveRetentionPolicy: (body: PolicyPatch) =>
     api.put<RetentionPolicy>('/system/settings/retention', body),
   saveAuthPolicy: (body: AuthPolicySettings) =>
     api.put<AuthPolicySettings>('/system/auth/settings', body),

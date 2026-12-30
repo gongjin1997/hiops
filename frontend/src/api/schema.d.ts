@@ -1384,14 +1384,6 @@ export interface EnvRegistrySettingsRequest {
   url: string;
 }
 
-export interface EnvRetentionSettingsInput {
-  auditRetentionDays?: number;
-  checkRunDays?: number;
-  executionLogDays?: number;
-  gatewayCallDays?: number;
-  webhookDeliveryDays?: number;
-}
-
 export interface EnvServiceManifestSummary {
   activeId?: string;
   activeNumber?: number;
@@ -2853,6 +2845,22 @@ export interface PlatformUpgradeStatus {
   schemaVersion: number;
 }
 
+export interface Policy {
+  checkRunDays: number;
+  executionLogDays: number;
+  gatewayCallDays: number;
+  updatedAt?: string;
+  updatedBy?: string;
+  webhookDeliveryDays: number;
+}
+
+export interface PolicyPatch {
+  checkRunDays?: number;
+  executionLogDays?: number;
+  gatewayCallDays?: number;
+  webhookDeliveryDays?: number;
+}
+
 export interface PrecheckItem {
   category: string;
   checkName: string;
@@ -3457,6 +3465,12 @@ export interface RuntimeSettingsInput {
   externalUrl?: string;
 }
 
+export interface RuntimeSettingsView {
+  externalUrl: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface SQLFileCandidate {
   path: string;
   sha256: string;
@@ -3683,12 +3697,19 @@ export interface ScriptTemplateReferences {
 }
 
 export interface SecuritySettingsInput {
-  allowlistText?: string;
   auditRetentionDays?: number;
   outboundAllowlist?: string[];
   outboundStrict?: boolean;
   sensitiveWords?: string[];
-  sensitiveWordsText?: string;
+}
+
+export interface SecuritySettingsView {
+  auditRetentionDays: number;
+  outboundAllowlist?: string[];
+  outboundStrict: boolean;
+  sensitiveWords?: string[];
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface Server {
@@ -4185,6 +4206,13 @@ export interface SystemMenuSettingView {
   path: string;
   scope: string;
   showOrder: number;
+}
+
+export interface SystemSettingsView {
+  retention: Policy;
+  runtime: RuntimeSettingsView;
+  security: SecuritySettingsView;
+  site: SiteSettingsView;
 }
 
 export interface Tag {
@@ -5690,7 +5718,6 @@ export interface APIPaths {
     get: { operationId: "getSystemSettings"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/settings/retention": {
-    get: { operationId: "getSystemSettingsRetention"; scope: "platform"; error: ErrorEnvelope };
     put: { operationId: "putSystemSettingsRetention"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/settings/runtime": {
@@ -5698,11 +5725,9 @@ export interface APIPaths {
     put: { operationId: "putSystemSettingsRuntime"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/settings/security": {
-    get: { operationId: "getSystemSettingsSecurity"; scope: "platform"; error: ErrorEnvelope };
     put: { operationId: "putSystemSettingsSecurity"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/settings/site": {
-    get: { operationId: "getSystemSettingsSite"; scope: "platform"; error: ErrorEnvelope };
     put: { operationId: "putSystemSettingsSite"; scope: "platform"; error: ErrorEnvelope };
   };
   "/system/sso": {

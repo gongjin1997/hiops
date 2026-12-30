@@ -271,15 +271,6 @@ type BootstrapSiteInfo struct {
 
 func (s *Service) registerSiteSettingsRoutes(m *http.ServeMux) {
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method:     http.MethodGet,
-		Pattern:    "/system/settings/site",
-		Permission: perm.PermSystemIntegrationRead,
-		Scope:      httpx.ScopePlatform,
-		Tag:        "system",
-		Summary:    "获取现场名称与时区设置",
-		Response:   SiteSettingsView{},
-	}, s.readSiteSettings)
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodPut,
 		Pattern:    "/system/settings/site",
 		Permission: perm.PermSystemIntegrationWrite,
@@ -360,18 +351,6 @@ func QuerySiteLocation(w http.ResponseWriter, r *http.Request, db *sql.DB, zone 
 		return nil, false
 	}
 	return loc, true
-}
-
-func (s *Service) readSiteSettings(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.IAM.Actor(w, r); !ok {
-		return
-	}
-	view, err := LoadSiteSettings(r.Context(), s.DB)
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, view)
 }
 
 func (s *Service) updateSiteSettings(w http.ResponseWriter, r *http.Request) {

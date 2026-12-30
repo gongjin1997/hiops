@@ -1,6 +1,11 @@
 // 集成配置 · 安全策略与运行保留分区（页面设计「集成配置」）：出站白名单/脱敏词/审计保留>=180天、认证会话策略、运行参数与保留策略、后台任务（P6-15）。
 import { useEffect } from 'react'
 
+import type {
+  Policy as RetentionPolicy,
+  RuntimeSettingsView,
+  SiteSettingsInput,
+} from '@/api/schema'
 import { msg } from '@/i18n'
 import { authKeys, usePermissions } from '@/lib/auth'
 import { errorText, useAction } from '@/lib/query/action'
@@ -11,9 +16,6 @@ import {
   useIntegrationsStatus,
   useSystemSettingsAll,
   type AuthPolicySettings,
-  type RetentionPolicy,
-  type RuntimeSettings,
-  type SiteSettings,
 } from '../api'
 import { SchedulerStatus } from '../scheduler/SchedulerStatus'
 import { parseLineList, TIMEZONE_OPTIONS } from '../util'
@@ -185,8 +187,8 @@ export function IntegrationsRuntimeSection() {
   const canWrite = perms.has('system.integration:write')
   const canReadTasks = perms.has('system.integration:read')
   const all = useSystemSettingsAll()
-  const [siteForm] = Form.useForm<Pick<SiteSettings, 'name' | 'timezone'>>()
-  const [rtForm] = Form.useForm<RuntimeSettings>()
+  const [siteForm] = Form.useForm<SiteSettingsInput>()
+  const [rtForm] = Form.useForm<RuntimeSettingsView>()
   const [retForm] = Form.useForm<RetentionPolicy>()
 
   useEffect(() => {
@@ -201,7 +203,7 @@ export function IntegrationsRuntimeSection() {
   }, [all.data, siteForm, rtForm, retForm])
 
   const saveSite = useAction(
-    (v: Pick<SiteSettings, 'name' | 'timezone'>) =>
+    (v: SiteSettingsInput) =>
       adminApi.saveSiteSettings({
         name: (v.name ?? '').trim(),
         timezone: v.timezone || 'Asia/Shanghai',
@@ -215,7 +217,7 @@ export function IntegrationsRuntimeSection() {
   )
 
   const saveRt = useAction(
-    (v: RuntimeSettings) =>
+    (v: RuntimeSettingsView) =>
       adminApi.saveRuntimeSettings({
         externalUrl: (v.externalUrl ?? '').trim(),
       }),
@@ -289,9 +291,6 @@ export function IntegrationsRuntimeSection() {
         <SectionTitle topic="retention">{I.runtime.retentionTitle}</SectionTitle>
         <SettingsForm form={retForm} disabled={!canWrite} onFinish={(v) => saveRet.mutate(v)}>
           {!!saveRet.error && <Notice type="error">{errorText(saveRet.error)}</Notice>}
-          <Form.Item name="auditRetentionDays" label={I.runtime.auditDays}>
-            <NumberInput min={180} max={36500} />
-          </Form.Item>
           <Form.Item name="executionLogDays" label={I.runtime.execDays}>
             <NumberInput min={1} max={36500} />
           </Form.Item>

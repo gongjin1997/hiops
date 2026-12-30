@@ -469,16 +469,16 @@ func TestEnvironmentE03SettingsAndHooksSafeErrors(t *testing.T) {
 
 	// 1. PUT /system/settings/security: invalid allowlist entries must NOT echo untrusted input or leak raw error.
 	rec := doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/settings/security",
-		`{"allowlistText":"bad-ip-secret-marker","auditRetentionDays":30}`, true)
-	assertEnvFieldErrors(t, rec, "allowlistText", "auditRetentionDays")
+		`{"outboundAllowlist":["bad-ip-secret-marker"],"auditRetentionDays":30}`, true)
+	assertEnvFieldErrors(t, rec, "outboundAllowlist", "auditRetentionDays")
 	assertNoLeak(t, rec.Body.String(), "bad-ip-secret-marker")
 	if !strings.Contains(rec.Body.String(), "180") {
 		t.Fatalf("expected 180-day compliance hint, got %s", rec.Body.String())
 	}
 
 	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/settings/security",
-		`{"allowlistText":"10.0.0.1/999"}`, true)
-	assertEnvFieldErrors(t, rec, "allowlistText")
+		`{"outboundAllowlist":["10.0.0.1/999"]}`, true)
+	assertEnvFieldErrors(t, rec, "outboundAllowlist")
 	assertNoLeak(t, rec.Body.String(), "10.0.0.1/999")
 	if !strings.Contains(rec.Body.String(), "CIDR") {
 		t.Fatalf("expected CIDR hint, got %s", rec.Body.String())
@@ -498,8 +498,8 @@ func TestEnvironmentE03SettingsAndHooksSafeErrors(t *testing.T) {
 	assertEnvFieldErrors(t, rec, "externalUrl")
 	assertNoLeak(t, rec.Body.String(), "private-host-secret")
 
-	// 3. PUT /system/settings/retention: auditRetentionDays upper/lower bounds preserve safe Chinese hints.
-	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/settings/retention",
+	// 3. Both audit retention bounds use the security settings form.
+	rec = doSynthEnvReq(mux, http.MethodPut, "/api/v1/system/settings/security",
 		`{"auditRetentionDays":40000}`, true)
 	assertEnvFieldErrors(t, rec, "auditRetentionDays")
 	if !strings.Contains(rec.Body.String(), "36500") {

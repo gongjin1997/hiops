@@ -10,7 +10,10 @@ import { ApiError } from '@/lib/request/errors'
 import { adminApi, adminKeys } from '../api'
 import { EnvAppsSection } from '../sections/EnvAppsSection'
 import { msg } from '@/i18n'
-import { IntegrationsSecuritySection } from '../sections/IntegrationsSecurityRuntimeSection'
+import {
+  IntegrationsRuntimeSection,
+  IntegrationsSecuritySection,
+} from '../sections/IntegrationsSecurityRuntimeSection'
 import { ConfirmProvider } from '@/kit'
 
 afterEach(() => {
@@ -139,4 +142,27 @@ describe('P5-24 G05 非重叠业务表单 422 字段绑定与聚焦', () => {
     expect(slugInput.value).toBe('Bad_Slug!')
     expect(cmd).toHaveBeenCalledTimes(1)
   })
+})
+
+it('运行与保留仅保存四类业务记录，审计保留只在安全策略编辑', async () => {
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
+  const perms = ['system.integration:write']
+  qc.setQueryData(authKeys.me, { user: { id: 'member' } })
+  qc.setQueryData(authKeys.navigation(''), { permissions: perms, platformPermissions: perms })
+  const retention = {
+    executionLogDays: 14,
+    gatewayCallDays: 10,
+    checkRunDays: 7,
+    webhookDeliveryDays: 5,
+  }
+  qc.setQueryData(adminKeys.settingsAll, {
+    security: { auditRetentionDays: 201 },
+    runtime: { externalUrl: '' },
+    retention: { ...retention, updatedBy: 'member' },
+  })
+  const save = vi.spyOn(adminApi, 'saveRetentionPolicy').mockResolvedValue(retention)
+  renderWithProviders(<IntegrationsRuntimeSection />, qc)
+  expect(screen.queryByText(/审计日志保留天数/)).toBeNull()
+  fireEvent.click(await screen.findByRole('button', { name: '保存保留天数' }))
+  await waitFor(() => expect(save).toHaveBeenCalledWith(retention))
 })
