@@ -258,6 +258,52 @@ describe('工程参数的部署规划与服务候选', () => {
     },
   )
 
+  it.each([
+    ['environment', '换产品'],
+    ['plan', '换产品'],
+    ['spec', '换产品'],
+    ['environment', '已有更新'],
+    ['plan', '已有更新'],
+  ] as const)('%s 编辑中规划%s时保留草稿并阻止跨版本或过期提交', async (tab, change) => {
+    const { qc, writes } = mount({ tab })
+    const field = { key: 'BATCH_SIZE', scope: 'environment', type: 'int', required: false }
+    const details = {
+      services: [{ name: 'order-api', tier: 'M2', deployMode: 'template', defaultReplicas: 2 }],
+      parameters: [field],
+    }
+    const version = { id: 'pv-1', product: 'erp', version: '1.0.0' }
+    act(() => {
+      qc.setQueryData(deliveryKeys.version(version.id), { ...version, ...details })
+    })
+    const param = tab === 'environment'
+    const row = (await screen.findByText(param ? field.key : 'order-api')).closest('tr')!
+    const name = param ? P.edit : tab === 'plan' ? P.editBinding : P.editSpec
+    fireEvent.click(within(row).getByRole('button', { name }))
+    const dialog = await screen.findByRole('dialog')
+    const save = within(dialog).getByRole('button', { name: msg.common.save }) as HTMLButtonElement
+    expect(save.disabled).toBe(false)
+    if (param) fireEvent.change(fieldEl('value', dialog)!, { target: { value: '42' } })
+    act(() => {
+      const other = change === '换产品'
+      const next = other ? { id: 'pv-2', product: 'crm', version: '2.0.0' } : version
+      const updatedAt = '2026-01-01T12:00:00Z'
+      qc.setQueryData(deliveryKeys.version(next.id), { ...next, ...details })
+      qc.setQueryData(deliveryKeys.sitePlan('lab', next.product, next.id), {
+        envId: 'lab',
+        product: next.product,
+        versionId: next.id,
+        parameters: other ? [] : [{ ...field, value: '7', updatedAt }],
+        bindings: other ? [] : [{ serviceName: 'order-api', hosts: [], replicas: 1, updatedAt }],
+      })
+      qc.setQueryData(deliveryKeys.envVersions('lab'), { items: [next], total: 1 })
+    })
+    await within(dialog).findByText(R.stale)
+    expect(save.disabled).toBe(true)
+    if (param) expect(fieldEl('value', dialog)!.value).toBe('42')
+    fireEvent.click(save)
+    expect(writes).toEqual([])
+  })
+
   it('没有资产读取权限的会话不查询动态组', async () => {
     const { qc } = mount({ tab: 'plan', grants: ['delivery.param:read'] })
     await screen.findByRole('tab', { name: new RegExp(P.tabs.plan) })

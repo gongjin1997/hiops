@@ -95,6 +95,10 @@ function historyValue(row: ParamHistoryEntry, value?: string) {
   )
 }
 
+type PlanEdit =
+  | (SpecDraft & { tab: 'plan' | 'spec' })
+  | (Pick<SpecDraft, 'product' | 'versionId'> & { tab: ParameterRow['scope']; row: ParameterRow })
+
 interface BindingFields {
   dynamicGroupId?: string
   replicas: number
@@ -270,17 +274,17 @@ function ParamsWorkspace({ env }: { env: string }) {
     description?: string
     sensitive?: boolean
   }>()
-  const [editBinding, setEditBinding] = useState<{
-    serviceName: string
-    current?: ServiceBinding
-  } | null>(null)
+  const target = { env, product, versionId: activeVersionId }
+  const [editor, setEditor] = useState<PlanEdit | null>(null)
+  const draft = canWrite && editor?.tab === tab ? editor : null
+  const editBinding = draft?.tab === 'plan' ? draft : null
+  const editParam = draft && 'row' in draft ? draft.row : null
+  const closeEditor = () => setEditor(null)
   const [bindingHosts, setBindingHosts] = useState<string[]>([])
   const [bindingForm] = Form.useForm<BindingFields>()
 
-  const [editParam, setEditParam] = useState<ParameterRow | null>(null)
   const [paramForm] = Form.useForm<{ value: string }>()
 
-  const [editSpec, setEditSpec] = useState<SpecDraft | null>(null)
   const zone = useSiteTimezone()
   const [editingCert, setEditingCert] = useState<SiteCertificate>()
   const [certForm] = Form.useForm<{
@@ -290,8 +294,7 @@ function ParamsWorkspace({ env }: { env: string }) {
     expiresAt?: string
   }>()
 
-  const bindingDraft = useDraftChanges(editBinding !== null)
-  const paramDraft = useDraftChanges(editParam !== null)
+  const changes = useDraftChanges(!!editBinding || !!editParam)
   const customDraft = useDraftChanges(editCustom !== null)
   const certDraft = useDraftChanges(certOpen)
 
@@ -323,7 +326,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         const m = /^bindings\[\d+\]\.(.+)$/.exec(f)
         return m ? m[1] : undefined
       },
-      onSuccess: () => setEditBinding(null),
+      onSuccess: closeEditor,
     },
   )
 
@@ -337,7 +340,7 @@ function ParamsWorkspace({ env }: { env: string }) {
         const m = /^parameters\[\d+\]\.(.+)$/.exec(f)
         return m ? m[1] : undefined
       },
-      onSuccess: () => setEditParam(null),
+      onSuccess: closeEditor,
     },
   )
 
@@ -420,11 +423,11 @@ function ParamsWorkspace({ env }: { env: string }) {
       workPath: cur?.workPath || '',
     })
     setBindingHosts(cur?.hosts ?? [])
-    setEditBinding({ serviceName, current: cur })
+    setEditor({ ...target, tab: 'plan', serviceName, current: cur })
   }
 
   const submitBinding = (v: BindingFields) => {
-    if (!editBinding || !canWrite || tab !== 'plan' || saveBinding.isPending) return
+    if (!editBinding || stale || saveBinding.isPending) return
     const cur = editBinding.current
     const next: ServiceBinding = {
       ...(cur ?? {
@@ -444,15 +447,32 @@ function ParamsWorkspace({ env }: { env: string }) {
     saveBinding.mutate({ product, versionId: activeVersionId, bindings: [next] })
   }
 
+  const planned = useMemo(
+    () =>
+      custom && versionDetail.data && plan.data
+        ? parameterRows(tab, versionDetail.data, plan.data)
+        : undefined,
+    [custom, tab, plan.data, versionDetail.data],
+  )
   const mergedParams = useMemo(() => {
-    if (!custom || !versionDetail.data || !plan.data) return
     const kw = search.trim().toLowerCase()
-    return parameterRows(tab, versionDetail.data, plan.data).filter(
+    return planned?.filter(
       (r) =>
         (tab !== 'service' || !svcFilter || r.service === svcFilter) &&
         (!kw || r.key.toLowerCase().includes(kw) || r.service.toLowerCase().includes(kw)),
     )
-  }, [custom, tab, plan.data, versionDetail.data, search, svcFilter])
+  }, [planned, tab, search, svcFilter])
+
+  // 列表自动刷新时可能切到另一产品。保留已填内容，禁止把草稿提交到新规划。
+  const stale =
+    !!draft &&
+    (!planReady ||
+      draft.product !== product ||
+      draft.versionId !== activeVersionId ||
+      ('row' in draft
+        ? !planned?.some((r) => r.id === draft.row.id && r.updatedAt === draft.row.updatedAt)
+        : !services.some((s) => s.name === draft.serviceName) ||
+          draft.current?.updatedAt !== bindingBySvc.get(draft.serviceName)?.updatedAt))
 
   const base = envHref(env, 'delivery/params')
 
@@ -526,7 +546,7 @@ function ParamsWorkspace({ env }: { env: string }) {
                   label: P.edit,
                   onClick: () => {
                     paramForm.setFieldsValue({ value: r.sensitive ? '' : (r.value ?? '') })
-                    setEditParam(r)
+                    setEditor({ ...target, tab: r.scope, row: r })
                   },
                 }
               : false,
@@ -985,10 +1005,9 @@ function ParamsWorkspace({ env }: { env: string }) {
                           key: 'sp',
                           label: P.editSpec,
                           onClick: () =>
-                            setEditSpec({
-                              env,
-                              product,
-                              versionId: activeVersionId,
+                            setEditor({
+                              ...target,
+                              tab: 'spec',
                               serviceName: r.name,
                               current: bindingBySvc.get(r.name),
                               defaults: r.defaultSpec,
@@ -1031,19 +1050,22 @@ function ParamsWorkspace({ env }: { env: string }) {
         plannedTable || customTable
       )}
       <FormDrawer
-        open={editBinding !== null && canWrite && tab === 'plan'}
-        dirty={bindingDraft.dirty}
+        open={!!editBinding}
+        error={stale ? R.stale : undefined}
+        submitDisabled={stale}
+        dirty={changes.dirty}
         title={editBinding ? P.bindingTitle(editBinding.serviceName) : ''}
         size={720}
         submitting={saveBinding.isPending}
-        onClose={() => setEditBinding(null)}
+        onClose={closeEditor}
         onSubmit={() => bindingForm.submit()}
       >
         <Form
           form={bindingForm}
+          disabled={stale}
           scrollToFirstError
           onFinish={submitBinding}
-          onValuesChange={bindingDraft.markDirty}
+          onValuesChange={changes.markDirty}
         >
           <Form.Item label={P.hosts}>
             <HostPicker
@@ -1051,7 +1073,7 @@ function ParamsWorkspace({ env }: { env: string }) {
               value={bindingHosts}
               onChange={(hosts) => {
                 setBindingHosts(hosts)
-                bindingDraft.markDirty()
+                changes.markDirty()
               }}
               valueKey="hostName"
             />
@@ -1088,20 +1110,23 @@ function ParamsWorkspace({ env }: { env: string }) {
         </Form>
       </FormDrawer>
       <FormDrawer
-        open={!!editParam && canWrite && tab === editParam.scope}
-        dirty={paramDraft.dirty}
+        open={!!editParam}
+        error={stale ? R.stale : undefined}
+        submitDisabled={stale}
+        dirty={changes.dirty}
         title={editParam ? P.editTitle(editParam.key) : ''}
         size={480}
         submitting={saveParam.isPending}
-        onClose={() => setEditParam(null)}
+        onClose={closeEditor}
         onSubmit={() => paramForm.submit()}
       >
         <Form
           form={paramForm}
-          onValuesChange={paramDraft.markDirty}
+          disabled={stale}
+          onValuesChange={changes.markDirty}
           scrollToFirstError
           onFinish={(v) => {
-            if (!editParam || !canWrite || tab !== editParam.scope || saveParam.isPending) return
+            if (!editParam || stale || saveParam.isPending) return
             saveParam.mutate({
               product,
               versionId: activeVersionId,
@@ -1126,22 +1151,7 @@ function ParamsWorkspace({ env }: { env: string }) {
           </Form.Item>
         </Form>
       </FormDrawer>
-      {editSpec &&
-        canWrite &&
-        !perms.error &&
-        tab === 'spec' &&
-        env === editSpec.env &&
-        product === editSpec.product &&
-        activeVersionId === editSpec.versionId && (
-          <SpecEditor
-            draft={editSpec}
-            close={() => setEditSpec(null)}
-            stale={
-              !!plan.error ||
-              editSpec.current?.updatedAt !== bindingBySvc.get(editSpec.serviceName)?.updatedAt
-            }
-          />
-        )}
+      {draft?.tab === 'spec' && <SpecEditor draft={draft} close={closeEditor} stale={stale} />}
       <FormDrawer
         open={!!editCustom && canWrite && !!customParams && editCustom.kind === kind}
         dirty={customDraft.dirty}
