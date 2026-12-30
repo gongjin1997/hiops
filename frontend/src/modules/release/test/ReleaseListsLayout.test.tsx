@@ -52,7 +52,6 @@ function mountRoute(
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   })
   client.setQueryData(envKeys.list, [

@@ -21,46 +21,28 @@ import (
 )
 
 const (
-	defaultPasswordExpiryDays    = 90
-	defaultPasswordNoticeDays    = 7
-	defaultMaxConcurrentSessions = 5
-	defaultIdleTimeoutMinutes    = 30
-	defaultAbsoluteTimeoutHours  = 12
-	passwordHistoryDepth         = 5
-	lockoutFailureThreshold      = 5
-	lockoutWindow                = 15 * time.Minute
-	lockoutDuration              = 15 * time.Minute
+	passwordHistoryDepth    = 5
+	lockoutFailureThreshold = 5
+	lockoutWindow           = 15 * time.Minute
+	lockoutDuration         = 15 * time.Minute
 )
 
 // AuthSettings represents platform-wide authentication security settings (方案 7.2).
 type AuthSettings struct {
-	EnforceAdminMFA       bool `json:"enforceAdminMfa"`
-	PasswordExpiryDays    int  `json:"passwordExpiryDays"`
-	PasswordNoticeDays    int  `json:"passwordNoticeDays"`
-	MaxConcurrentSessions int  `json:"maxConcurrentSessions"`
-	IdleTimeoutMinutes    int  `json:"idleTimeoutMinutes"`
-	AbsoluteTimeoutHours  int  `json:"absoluteTimeoutHours"`
+	PasswordExpiryDays    int `json:"passwordExpiryDays"`
+	PasswordNoticeDays    int `json:"passwordNoticeDays"`
+	MaxConcurrentSessions int `json:"maxConcurrentSessions"`
+	IdleTimeoutMinutes    int `json:"idleTimeoutMinutes"`
+	AbsoluteTimeoutHours  int `json:"absoluteTimeoutHours"`
 }
 
 // IAMAuthSettingsUpdateRequest is the request payload for PUT /api/v1/system/auth/settings.
 type IAMAuthSettingsUpdateRequest struct {
-	EnforceAdminMFA       *bool `json:"enforceAdminMfa,omitempty" label:"强制管理员开启双因素认证"`
-	PasswordExpiryDays    *int  `json:"passwordExpiryDays,omitempty" label:"密码有效期（天）" minimum:"1" maximum:"3650"`
-	PasswordNoticeDays    *int  `json:"passwordNoticeDays,omitempty" label:"密码到期提醒天数" minimum:"0" maximum:"90"`
-	MaxConcurrentSessions *int  `json:"maxConcurrentSessions,omitempty" label:"单人并发会话上限" minimum:"1" maximum:"50"`
-	IdleTimeoutMinutes    *int  `json:"idleTimeoutMinutes,omitempty" label:"会话空闲超时（分钟）" minimum:"1" maximum:"1440"`
-	AbsoluteTimeoutHours  *int  `json:"absoluteTimeoutHours,omitempty" label:"会话绝对有效期（小时）" minimum:"1" maximum:"168"`
-}
-
-func defaultAuthSettings() AuthSettings {
-	return AuthSettings{
-		EnforceAdminMFA:       false,
-		PasswordExpiryDays:    defaultPasswordExpiryDays,
-		PasswordNoticeDays:    defaultPasswordNoticeDays,
-		MaxConcurrentSessions: defaultMaxConcurrentSessions,
-		IdleTimeoutMinutes:    defaultIdleTimeoutMinutes,
-		AbsoluteTimeoutHours:  defaultAbsoluteTimeoutHours,
-	}
+	PasswordExpiryDays    *int `json:"passwordExpiryDays,omitempty" label:"密码有效期（天）" minimum:"1" maximum:"3650"`
+	PasswordNoticeDays    *int `json:"passwordNoticeDays,omitempty" label:"密码到期提醒天数" minimum:"0" maximum:"90"`
+	MaxConcurrentSessions *int `json:"maxConcurrentSessions,omitempty" label:"单人并发会话上限" minimum:"1" maximum:"50"`
+	IdleTimeoutMinutes    *int `json:"idleTimeoutMinutes,omitempty" label:"会话空闲超时（分钟）" minimum:"1" maximum:"1440"`
+	AbsoluteTimeoutHours  *int `json:"absoluteTimeoutHours,omitempty" label:"会话绝对有效期（小时）" minimum:"1" maximum:"168"`
 }
 
 // SessionView describes one active user session without exposing the session secret.
@@ -81,49 +63,19 @@ type PasswordStatus struct {
 	PasswordExpiringSoon  bool `json:"passwordExpiringSoon" readOnly:"true"`
 	PasswordExpiresInDays int  `json:"passwordExpiresInDays"`
 	MFAEnabled            bool `json:"mfaEnabled"`
-	MFAEnrollmentRequired bool `json:"mfaEnrollmentRequired"`
 }
 
-func (s *Service) loadAuthSettingsChecked(ctx context.Context, q AuthzQueryer) (AuthSettings, error) {
-	cfg := defaultAuthSettings()
-	var enf bool
-	var expDays, noticeDays, maxSess, idleMin, absHrs int
-	err := q.QueryRowContext(ctx, `
-SELECT enforce_admin_mfa, password_expiry_days, password_notice_days,
- max_concurrent_sessions, idle_timeout_minutes, absolute_timeout_hours
-FROM iam_auth_settings WHERE id='default'`).
-		Scan(&enf, &expDays, &noticeDays, &maxSess, &idleMin, &absHrs)
-	if errors.Is(err, sql.ErrNoRows) {
-		return cfg, nil
-	}
-	if err != nil {
-		return AuthSettings{}, err
-	}
-	cfg.EnforceAdminMFA = enf
-	if expDays > 0 {
-		cfg.PasswordExpiryDays = expDays
-	}
-	if noticeDays >= 0 {
-		cfg.PasswordNoticeDays = noticeDays
-	}
-	if maxSess > 0 {
-		cfg.MaxConcurrentSessions = maxSess
-	}
-	if idleMin > 0 {
-		cfg.IdleTimeoutMinutes = idleMin
-	}
-	if absHrs > 0 {
-		cfg.AbsoluteTimeoutHours = absHrs
-	}
-	return cfg, nil
+const authSettingsColumns = `password_expiry_days, password_notice_days, max_concurrent_sessions, idle_timeout_minutes, absolute_timeout_hours`
+
+func scanAuthSettings(row *sql.Row) (AuthSettings, error) {
+	var cfg AuthSettings
+	err := row.Scan(&cfg.PasswordExpiryDays, &cfg.PasswordNoticeDays, &cfg.MaxConcurrentSessions, &cfg.IdleTimeoutMinutes, &cfg.AbsoluteTimeoutHours)
+	return cfg, err
 }
 
-func (s *Service) loadAuthSettings(ctx context.Context, q AuthzQueryer) AuthSettings {
-	cfg, err := s.loadAuthSettingsChecked(ctx, q)
-	if err != nil {
-		return defaultAuthSettings()
-	}
-	return cfg
+// 平台建库时已写入唯一的策略行。缺失或读取失败时不能假定为默认策略。
+func loadAuthSettings(ctx context.Context, q AuthzQueryer) (AuthSettings, error) {
+	return scanAuthSettings(q.QueryRowContext(ctx, `SELECT `+authSettingsColumns+` FROM iam_auth_settings WHERE id='default'`))
 }
 
 func (s *Service) sealSecret(owner string, plaintext []byte) ([]byte, error) {
@@ -251,7 +203,7 @@ WHERE user_id=$1 AND token_hash NOT IN (
 }
 
 func (s *Service) passwordStatus(ctx context.Context, q AuthzQueryer, userID string) (PasswordStatus, error) {
-	cfg, err := s.loadAuthSettingsChecked(ctx, q)
+	cfg, err := loadAuthSettings(ctx, q)
 	if err != nil {
 		return PasswordStatus{}, err
 	}
@@ -289,8 +241,6 @@ func (s *Service) passwordStatus(ctx context.Context, q AuthzQueryer, userID str
 	if err == nil {
 		st.MFAEnabled = mfaEnabled
 	}
-	// 任务书 2.2 / Z3：双因素由用户自选开启，平台不再强制拦截。
-	st.MFAEnrollmentRequired = false
 	return st, nil
 }
 
@@ -375,7 +325,6 @@ func (s *Service) RegisterAuthSecurity(m *http.ServeMux) {
 	// Self TOTP MFA
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{Method: "GET", Pattern: "/me/mfa", Response: struct {
 		Enabled           bool      `json:"enabled"`
-		Required          bool      `json:"required"`
 		RecoveryRemaining int       `json:"recoveryRemaining"`
 		VerifiedAt        time.Time `json:"verifiedAt,omitempty"`
 	}{}, Scope: httpx.ScopeAuthenticated, Summary: "查询当前用户双因素认证状态"}, s.totpService().HandleGetMyMFA)
@@ -433,7 +382,11 @@ func (s *Service) handleAdminListSessions(w http.ResponseWriter, r *http.Request
 }
 
 func (s *Service) writeSessionsList(w http.ResponseWriter, r *http.Request, userID, currentHash string) {
-	cfg := s.loadAuthSettings(r.Context(), s.DB)
+	cfg, err := loadAuthSettings(r.Context(), s.DB)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
 	rows, err := s.DB.QueryContext(r.Context(), `
 SELECT id, token_hash, created_at, last_seen_at, expires_at, ip_address, user_agent
 FROM iam_sessions
@@ -568,7 +521,12 @@ func (s *Service) handleUnlockAccount(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) handleGetAuthSettings(w http.ResponseWriter, r *http.Request) {
-	httpx.WriteJSON(w, http.StatusOK, s.loadAuthSettings(r.Context(), s.DB))
+	cfg, err := loadAuthSettings(r.Context(), s.DB)
+	if err != nil {
+		httpx.InternalError(w, err)
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, cfg)
 }
 
 func (s *Service) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Request) {
@@ -576,49 +534,29 @@ func (s *Service) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	cur := s.loadAuthSettings(r.Context(), s.DB)
 	var in IAMAuthSettingsUpdateRequest
 	if !httpx.Decode(w, r, &in) {
 		return
 	}
+	if in == (IAMAuthSettingsUpdateRequest{}) {
+		httpx.Fail(w, http.StatusBadRequest, "请至少填写一项登录策略")
+		return
+	}
 	var fe httpx.FieldErrors
-	if in.EnforceAdminMFA != nil {
-		cur.EnforceAdminMFA = *in.EnforceAdminMFA
+	if n := in.PasswordExpiryDays; n != nil && (*n < 1 || *n > 3650) {
+		fe.Add("passwordExpiryDays", "密码有效期须为 1 至 3650 天")
 	}
-	if in.PasswordExpiryDays != nil {
-		if *in.PasswordExpiryDays < 1 || *in.PasswordExpiryDays > 3650 {
-			fe.Add("passwordExpiryDays", "密码有效期须为 1 至 3650 天")
-		} else {
-			cur.PasswordExpiryDays = *in.PasswordExpiryDays
-		}
+	if n := in.PasswordNoticeDays; n != nil && (*n < 0 || *n > 90) {
+		fe.Add("passwordNoticeDays", "密码到期提醒天数须为 0 至 90 天")
 	}
-	if in.PasswordNoticeDays != nil {
-		if *in.PasswordNoticeDays < 0 || *in.PasswordNoticeDays > 90 {
-			fe.Add("passwordNoticeDays", "密码到期提醒天数须为 0 至 90 天")
-		} else {
-			cur.PasswordNoticeDays = *in.PasswordNoticeDays
-		}
+	if n := in.MaxConcurrentSessions; n != nil && (*n < 1 || *n > 50) {
+		fe.Add("maxConcurrentSessions", "单人并发会话上限须为 1 至 50")
 	}
-	if in.MaxConcurrentSessions != nil {
-		if *in.MaxConcurrentSessions < 1 || *in.MaxConcurrentSessions > 50 {
-			fe.Add("maxConcurrentSessions", "单人并发会话上限须为 1 至 50")
-		} else {
-			cur.MaxConcurrentSessions = *in.MaxConcurrentSessions
-		}
+	if n := in.IdleTimeoutMinutes; n != nil && (*n < 1 || *n > 1440) {
+		fe.Add("idleTimeoutMinutes", "会话空闲超时须为 1 至 1440 分钟")
 	}
-	if in.IdleTimeoutMinutes != nil {
-		if *in.IdleTimeoutMinutes < 1 || *in.IdleTimeoutMinutes > 1440 {
-			fe.Add("idleTimeoutMinutes", "会话空闲超时须为 1 至 1440 分钟")
-		} else {
-			cur.IdleTimeoutMinutes = *in.IdleTimeoutMinutes
-		}
-	}
-	if in.AbsoluteTimeoutHours != nil {
-		if *in.AbsoluteTimeoutHours < 1 || *in.AbsoluteTimeoutHours > 168 {
-			fe.Add("absoluteTimeoutHours", "会话绝对有效期须为 1 至 168 小时")
-		} else {
-			cur.AbsoluteTimeoutHours = *in.AbsoluteTimeoutHours
-		}
+	if n := in.AbsoluteTimeoutHours; n != nil && (*n < 1 || *n > 168) {
+		fe.Add("absoluteTimeoutHours", "会话绝对有效期须为 1 至 168 小时")
 	}
 	if fe.Any() {
 		httpx.FailFields(w, fe.List())
@@ -630,24 +568,22 @@ func (s *Service) handleUpdateAuthSettings(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	defer tx.Rollback()
-	if _, err := tx.ExecContext(r.Context(), `
-INSERT INTO iam_auth_settings(id,enforce_admin_mfa,password_expiry_days,password_notice_days,max_concurrent_sessions,idle_timeout_minutes,absolute_timeout_hours,updated_by,updated_at)
-VALUES('default',$1,$2,$3,$4,$5,$6,$7,now())
-ON CONFLICT(id) DO UPDATE SET
- enforce_admin_mfa=EXCLUDED.enforce_admin_mfa,
- password_expiry_days=EXCLUDED.password_expiry_days,
- password_notice_days=EXCLUDED.password_notice_days,
- max_concurrent_sessions=EXCLUDED.max_concurrent_sessions,
- idle_timeout_minutes=EXCLUDED.idle_timeout_minutes,
- absolute_timeout_hours=EXCLUDED.absolute_timeout_hours,
- updated_by=EXCLUDED.updated_by,
- updated_at=now()`,
-		cur.EnforceAdminMFA, cur.PasswordExpiryDays, cur.PasswordNoticeDays,
-		cur.MaxConcurrentSessions, cur.IdleTimeoutMinutes, cur.AbsoluteTimeoutHours, actor.ID); err != nil {
+	// 只更新本次提交的字段，按数据库实际写入的结果响应。
+	cur, err := scanAuthSettings(tx.QueryRowContext(r.Context(), `
+UPDATE iam_auth_settings SET
+ password_expiry_days=COALESCE($1,password_expiry_days),
+ password_notice_days=COALESCE($2,password_notice_days),
+ max_concurrent_sessions=COALESCE($3,max_concurrent_sessions),
+ idle_timeout_minutes=COALESCE($4,idle_timeout_minutes),
+ absolute_timeout_hours=COALESCE($5,absolute_timeout_hours),
+ updated_by=$6, updated_at=now()
+WHERE id='default' RETURNING `+authSettingsColumns,
+		in.PasswordExpiryDays, in.PasswordNoticeDays, in.MaxConcurrentSessions, in.IdleTimeoutMinutes, in.AbsoluteTimeoutHours, actor.ID))
+	if err != nil {
 		httpx.InternalError(w, err)
 		return
 	}
-	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, fmt.Sprintf("enforceAdminMfa=%t", cur.EnforceAdminMFA), "system.auth.settings.update"); err != nil {
+	if err := auditpkg.RecordAccountEvent(r.Context(), tx, actor.ID, "default", "system.auth.settings.update"); err != nil {
 		httpx.InternalError(w, err)
 		return
 	}

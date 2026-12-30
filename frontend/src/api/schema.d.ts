@@ -243,7 +243,6 @@ export interface AttentionItem {
 
 export interface AuthSettings {
   absoluteTimeoutHours: number;
-  enforceAdminMfa: boolean;
   idleTimeoutMinutes: number;
   maxConcurrentSessions: number;
   passwordExpiryDays: number;
@@ -1911,7 +1910,6 @@ export interface IAMAccountUpdateRequest {
 
 export interface IAMAuthSettingsUpdateRequest {
   absoluteTimeoutHours?: number;
-  enforceAdminMfa?: boolean;
   idleTimeoutMinutes?: number;
   maxConcurrentSessions?: number;
   passwordExpiryDays?: number;
@@ -2639,7 +2637,6 @@ export interface Parameter {
 
 export interface PasswordStatus {
   mfaEnabled: boolean;
-  mfaEnrollmentRequired: boolean;
   mustChangePassword: boolean;
   passwordExpired: boolean;
   passwordExpiresInDays: number;
@@ -3799,7 +3796,6 @@ export interface SessionResponse {
   id: string;
   isAdmin: boolean;
   mfaEnabled: boolean;
-  mfaEnrollmentRequired: boolean;
   mustChangePassword: boolean;
   name: string;
   passwordExpired: boolean;

@@ -133,7 +133,7 @@ func (s *Service) SessionActor(r *http.Request) (httpx.Actor, error) {
 	if err != nil {
 		return httpx.Actor{}, err
 	}
-	cfg, err := s.loadAuthSettingsChecked(r.Context(), s.DB)
+	cfg, err := loadAuthSettings(r.Context(), s.DB)
 	if err != nil {
 		return httpx.Actor{}, err
 	}
@@ -336,7 +336,7 @@ func (s *Service) issueSessionWithPasswordStatus(w http.ResponseWriter, r *http.
 		return httpx.Actor{}, PasswordStatus{}, err
 	}
 	defer tx.Rollback()
-	cfg, err := s.loadAuthSettingsChecked(ctx, tx)
+	cfg, err := loadAuthSettings(ctx, tx)
 	if err != nil {
 		return httpx.Actor{}, PasswordStatus{}, err
 	}

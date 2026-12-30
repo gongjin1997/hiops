@@ -320,7 +320,43 @@ func TestAuthFailureLockoutAndUnlock(t *testing.T) {
 	}
 }
 
-func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
+func TestAuthSettingsPostgres(t *testing.T) {
+	s, h := projectionServer(t, Options{})
+	admin := loginProjectionUser(t, h, "admin")
+	const endpoint = "/api/v1/system/auth/settings"
+	var initial map[string]int
+	identityRequest(t, h, "GET", endpoint, nil, admin, 200, &initial)
+	if len(initial) != 5 || initial["passwordExpiryDays"] != 90 || initial["passwordNoticeDays"] != 7 {
+		t.Fatalf("登录策略初始值 %v", initial)
+	}
+	identityRequest(t, h, "PUT", endpoint, map[string]any{"enforceAdminMfa": true, "passwordExpiryDays": 40}, admin, 400, nil)
+	identityRequest(t, h, "PUT", endpoint, map[string]int{}, admin, 400, nil)
+	var got iam.AuthSettings
+	identityRequest(t, h, "PUT", endpoint, map[string]int{"passwordNoticeDays": 0, "maxConcurrentSessions": 8}, admin, 200, &got)
+	if got.PasswordExpiryDays != 90 || got.PasswordNoticeDays != 0 || got.MaxConcurrentSessions != 8 {
+		t.Fatalf("首次局部保存结果 %v", got)
+	}
+	identityRequest(t, h, "PUT", endpoint, map[string]int{"idleTimeoutMinutes": 43}, admin, 200, &got)
+	if got.IdleTimeoutMinutes != 43 || got.MaxConcurrentSessions != 8 || got.PasswordNoticeDays != 0 || got.AbsoluteTimeoutHours != 12 {
+		t.Fatalf("局部保存覆盖了未提交的策略 %v", got)
+	}
+	if _, err := s.DB.Exec(`CREATE FUNCTION skip_auth_settings() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$;
+ CREATE TRIGGER skip_settings BEFORE UPDATE ON iam_auth_settings FOR EACH ROW EXECUTE FUNCTION skip_auth_settings()`); err != nil {
+		t.Fatal(err)
+	}
+	identityRequest(t, h, "PUT", endpoint, map[string]int{"idleTimeoutMinutes": 99}, admin, 500, nil)
+	var saved iam.AuthSettings
+	identityRequest(t, h, "GET", endpoint, nil, admin, 200, &saved)
+	if saved != got {
+		t.Fatalf("读取策略 %v 与保存结果 %v 不一致", saved, got)
+	}
+	var count int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM audit_platform_logs WHERE action='system.auth.settings.update' AND outcome='success'`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("登录策略成功审计 %d, err=%v", count, err)
+	}
+}
+
+func TestAuthTOTPMFAAndAdminOptIn(t *testing.T) {
 	db := openTestDB(t)
 	s, err := New(context.Background(), db, Options{
 		AdminPassword: "MFAAdmin-Pass!2026",
@@ -500,10 +536,12 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		},
 	}, adminCookie, 422, nil)
 
-	// 3. 任务书 2.2 / Z3：双因素由用户自选开启，平台不强制拦截管理员；平台管理员仍可自行绑定与停用 MFA。
-	identityRequest(t, h, "PUT", "/api/v1/system/auth/settings", map[string]any{
-		"enforceAdminMfa": true,
-	}, adminCookie, 200, nil)
+	// 管理员与普通用户都可自选绑定双因素。
+	var status map[string]any
+	identityRequest(t, h, "GET", "/api/v1/me/mfa", nil, adminCookie, 200, &status)
+	if _, present := status["required"]; present || status["enabled"] != false {
+		t.Fatal("未绑定的管理员双因素状态不符")
+	}
 	identityRequest(t, h, "GET", "/api/v1/accounts", nil, adminCookie, 200, nil)
 	var adminSetup struct{ Secret string }
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/setup", nil, adminCookie, 200, &adminSetup)
@@ -512,6 +550,11 @@ func TestAuthTOTPMFAAndAdminEnforcement(t *testing.T) {
 		RecoveryCodes []string `json:"recoveryCodes"`
 	}
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/enable", map[string]string{"code": adminCode}, adminCookie, 200, &adminEnabled)
+	status = nil
+	identityRequest(t, h, "GET", "/api/v1/me/mfa", nil, adminCookie, 200, &status)
+	if _, present := status["required"]; present || status["enabled"] != true {
+		t.Fatal("已绑定的管理员双因素状态不符")
+	}
 	identityRequest(t, h, "GET", "/api/v1/accounts", nil, adminCookie, 200, nil)
 	identityRequest(t, h, "POST", "/api/v1/me/mfa/disable", map[string]string{
 		"password": "MFAAdmin-Pass!2026", "recoveryCode": adminEnabled.RecoveryCodes[0],

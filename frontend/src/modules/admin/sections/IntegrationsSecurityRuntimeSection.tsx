@@ -2,6 +2,7 @@
 import { useEffect } from 'react'
 
 import type {
+  AuthSettings,
   Policy as RetentionPolicy,
   RuntimeSettingsView,
   SiteSettingsInput,
@@ -15,7 +16,6 @@ import {
   useAuthPolicySettings,
   useIntegrationsStatus,
   useSystemSettingsAll,
-  type AuthPolicySettings,
 } from '../api'
 import { SchedulerStatus } from '../scheduler/SchedulerStatus'
 import { parseLineList, TIMEZONE_OPTIONS } from '../util'
@@ -58,7 +58,7 @@ export function IntegrationsSecuritySection() {
   const all = useSystemSettingsAll()
   const auth = useAuthPolicySettings(canReadAuth)
   const [secForm] = Form.useForm<SecurityFormVals>()
-  const [authForm] = Form.useForm<AuthPolicySettings>()
+  const [authForm] = Form.useForm<AuthSettings>()
 
   useEffect(() => {
     const sec = all.data?.security
@@ -93,7 +93,7 @@ export function IntegrationsSecuritySection() {
     },
   )
 
-  const saveAuth = useAction((v: AuthPolicySettings) => adminApi.saveAuthPolicy(v), {
+  const saveAuth = useAction((v: AuthSettings) => adminApi.saveAuthPolicy(v), {
     invalidate: [adminKeys.authSettings],
     success: C.saved,
     form: authForm,
@@ -145,13 +145,6 @@ export function IntegrationsSecuritySection() {
               onFinish={(v) => saveAuth.mutate(v)}
             >
               {!!saveAuth.error && <Notice type="error">{errorText(saveAuth.error)}</Notice>}
-              <Form.Item
-                name="enforceAdminMfa"
-                label={I.security.enforceMfa}
-                valuePropName="checked"
-              >
-                <Switch />
-              </Form.Item>
               <Form.Item name="passwordExpiryDays" label={I.security.pwdExpiry}>
                 <NumberInput min={1} max={3650} />
               </Form.Item>

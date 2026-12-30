@@ -69,7 +69,6 @@ describe('RequireSession 强制改密路由守卫（P6-03 / 页面设计「首�
         passwordExpiringSoon: false,
         passwordExpiresInDays: 0,
         mfaEnabled: false,
-        mfaEnrollmentRequired: false,
       },
     })
     expect(await screen.findByTestId('login-marker')).toBeTruthy()
@@ -88,7 +87,6 @@ describe('RequireSession 强制改密路由守卫（P6-03 / 页面设计「首�
         passwordExpiringSoon: false,
         passwordExpiresInDays: 0,
         mfaEnabled: false,
-        mfaEnrollmentRequired: false,
       },
     })
     expect(await screen.findByTestId('login-marker')).toBeTruthy()
@@ -106,7 +104,6 @@ describe('RequireSession 强制改密路由守卫（P6-03 / 页面设计「首�
         passwordExpiringSoon: false,
         passwordExpiresInDays: 90,
         mfaEnabled: false,
-        mfaEnrollmentRequired: false,
       },
     })
     expect(await screen.findByTestId('tokens-marker')).toBeTruthy()

@@ -168,7 +168,6 @@ it('主动撤权（权限版本变化与失权响应）：已开页立即切无�
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   }
   let navFetchCount = 0
@@ -354,7 +353,6 @@ it('中等视口 992–1199px 默认折叠，点击顶栏菜单按钮可展开�
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   }
   vi.stubGlobal(
@@ -459,7 +457,6 @@ it('requestRaw 不触发外壳权限信号或 401 跳转，api.get 的 403 与�
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   } as unknown as Me
   const nav: Navigation = {
@@ -550,7 +547,6 @@ it('同权限换号清空上一账号业务缓存，旧会话 401 清缓存跳�
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   })
 
@@ -668,7 +664,6 @@ it('帮助菜单提供新标签页“使用手册”本地入口，/console/help
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   }
   const nav: Navigation = {
@@ -735,7 +730,6 @@ it('帮助与账号下拉菜单进入菜单项后按 Esc 回焦对应触发器�
       passwordExpiringSoon: false,
       passwordExpiresInDays: 90,
       mfaEnabled: false,
-      mfaEnrollmentRequired: false,
     },
   }
   const nav: Navigation = {

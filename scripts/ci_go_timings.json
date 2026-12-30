@@ -77,7 +77,7 @@
       "TestAuthLDAPSSOWithLocalMockServer": 1.9,
       "TestAuthOIDCSSOWithLocalMockIdP": 1.8,
       "TestAuthSessionPolicyAndStrictCSRF": 2.6,
-      "TestAuthTOTPMFAAndAdminEnforcement": 2.6,
+      "TestAuthTOTPMFAAndAdminOptIn": 2.6,
       "TestBuiltInSeedDataIntegrity": 1.8,
       "TestCanonicalRoutePrefixesAndAgentEndpoints": 1.9,
       "TestCatalogCredentialResponse": 0.0,

@@ -36,6 +36,7 @@ import (
 	"hiops/internal/outbound"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
+	"hiops/internal/testkit/contracttest"
 )
 
 func assertIAMNoLeak(t *testing.T, body string, forbidden ...string) {
@@ -182,10 +183,13 @@ func (e03SSOConn) QueryContext(_ context.Context, query string, _ []driver.Named
 	st := e03SSODBGlobal.data
 	e03SSODBGlobal.mu.Unlock()
 
+	if strings.Contains(query, "FROM iam_auth_settings") {
+		return contracttest.AuthSettings(), nil
+	}
 	if strings.Contains(query, "FROM iam_sessions") {
-		return &syntheticRows{
-			cols: []string{"id", "name", "username", "is_admin", "last_seen_at"},
-			rows: [][]driver.Value{{"u-e03-admin", "合成管理员", "e03admin", true, time.Now()}},
+		return &contracttest.Rows{
+			Names:  []string{"id", "name", "username", "is_admin", "last_seen_at"},
+			Values: [][]driver.Value{{"u-e03-admin", "合成管理员", "e03admin", true, time.Now()}},
 		}, nil
 	}
 	if st.failErr != nil {
@@ -193,29 +197,29 @@ func (e03SSOConn) QueryContext(_ context.Context, query string, _ []driver.Named
 	}
 	if strings.Contains(query, "FROM iam_sso_providers") {
 		if st.kind == "" {
-			return &syntheticRows{cols: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "updated_at"}}, nil
+			return &contracttest.Rows{Names: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "updated_at"}}, nil
 		}
-		return &syntheticRows{
-			cols: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "updated_at"},
-			rows: [][]driver.Value{{
+		return &contracttest.Rows{
+			Names: []string{"id", "kind", "name", "enabled", "auto_provision", "config_json", "secret_ciphertext", "updated_at"},
+			Values: [][]driver.Value{{
 				"sso-" + st.kind, st.kind, strings.ToUpper(st.kind), st.enabled, true,
 				st.configJSON, st.secretCipher, time.Now(),
 			}},
 		}, nil
 	}
 	if strings.Contains(query, "DELETE FROM iam_oidc_states") {
-		return &syntheticRows{
-			cols: []string{"nonce", "verifier", "browser_hash"},
-			rows: [][]driver.Value{{st.oidcNonce, st.oidcVerifier, store.TokenDigest(st.oidcBrowser)}},
+		return &contracttest.Rows{
+			Names:  []string{"nonce", "verifier", "browser_hash"},
+			Values: [][]driver.Value{{st.oidcNonce, st.oidcVerifier, store.TokenDigest(st.oidcBrowser)}},
 		}, nil
 	}
 	if strings.Contains(query, "FROM iam_user_identities") {
-		return &syntheticRows{
-			cols: []string{"id", "account_status", "password_hash"},
-			rows: [][]driver.Value{{"u-sso-1", "active", "sso-managed"}},
+		return &contracttest.Rows{
+			Names:  []string{"id", "account_status", "password_hash"},
+			Values: [][]driver.Value{{"u-sso-1", "active", "sso-managed"}},
 		}, nil
 	}
-	return &syntheticRows{cols: []string{"v"}}, nil
+	return &contracttest.Rows{Names: []string{"v"}}, nil
 }
 
 type e03SSOTx struct{}

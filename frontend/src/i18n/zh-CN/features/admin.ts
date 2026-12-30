@@ -531,7 +531,6 @@ export const admin = {
       auditDays: '审计日志保留天数（合规下限 180 天）',
       authTitle: '登录与会话安全策略',
       authSave: '保存登录策略',
-      enforceMfa: '强制平台管理员开启双因素认证',
       pwdExpiry: '密码有效期（天）',
       pwdNotice: '到期前提醒（天）',
       maxSessions: '单账号最大并发会话数',

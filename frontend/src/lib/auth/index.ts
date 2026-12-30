@@ -17,7 +17,6 @@ export interface SecurityStatus {
   passwordExpiringSoon: boolean
   passwordExpiresInDays: number
   mfaEnabled: boolean
-  mfaEnrollmentRequired: boolean
 }
 
 export interface Me {

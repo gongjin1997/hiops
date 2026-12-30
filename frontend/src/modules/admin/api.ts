@@ -11,6 +11,7 @@ import type {
   APICallRuleList,
   Application,
   ApplicationSaveRequest,
+  AuthSettings,
   BusinessMetricsReport,
   DeliveryFilePage,
   EnvironmentSettings,
@@ -156,15 +157,6 @@ export interface SystemMenuSetting {
   path: string
   enabled: boolean
   showOrder: number
-}
-
-export interface AuthPolicySettings {
-  enforceAdminMfa: boolean
-  passwordExpiryDays: number
-  passwordNoticeDays: number
-  maxConcurrentSessions: number
-  idleTimeoutMinutes: number
-  absoluteTimeoutHours: number
 }
 
 export interface UpstreamDefaultItem {
@@ -449,7 +441,7 @@ export function useSystemSettingsAll() {
 export function useAuthPolicySettings(enabled = true) {
   return useQuery({
     queryKey: adminKeys.authSettings,
-    queryFn: () => api.get<AuthPolicySettings>('/system/auth/settings'),
+    queryFn: () => api.get<AuthSettings>('/system/auth/settings'),
     enabled,
   })
 }
@@ -620,8 +612,8 @@ export const adminApi = {
     api.put<RuntimeSettingsView>('/system/settings/runtime', body),
   saveRetentionPolicy: (body: PolicyPatch) =>
     api.put<RetentionPolicy>('/system/settings/retention', body),
-  saveAuthPolicy: (body: AuthPolicySettings) =>
-    api.put<AuthPolicySettings>('/system/auth/settings', body),
+  saveAuthPolicy: (body: AuthSettings) =>
+    api.put<AuthSettings>('/system/auth/settings', body),
   saveSSOProvider: (
     kind: 'oidc' | 'ldap',
     body: {

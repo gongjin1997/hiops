@@ -350,8 +350,8 @@ function MfaBlock() {
         topic="mfa"
         extra={
           st && (
-            <StatusDot tone={st.enabled ? 'success' : st.required ? 'warning' : 'neutral'}>
-              {st.enabled ? T.mfaOn : st.required ? T.mfaRequired : T.mfaOff}
+            <StatusDot tone={st.enabled ? 'success' : 'neutral'}>
+              {st.enabled ? T.mfaOn : T.mfaOff}
             </StatusDot>
           )
         }

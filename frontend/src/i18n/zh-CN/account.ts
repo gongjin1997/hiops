@@ -22,7 +22,6 @@ export const account = {
   mfa: '双因素认证',
   mfaOn: '已开启',
   mfaOff: '未开启',
-  mfaRequired: '平台要求开启',
   mfaDesc: '开启后，登录时除了密码还要输入验证器应用生成的 6 位验证码。',
   mfaRecovery: '恢复码',
   mfaRecoveryLeft: (n: number) => `剩余 ${n} 个`,

@@ -78,27 +78,30 @@ func (e03EnvConn) ExecContext(_ context.Context, _ string, _ []driver.NamedValue
 
 func (e03EnvConn) QueryContext(_ context.Context, query string, _ []driver.NamedValue) (driver.Rows, error) {
 	if strings.Contains(query, "SELECT EXISTS(") && strings.Contains(query, "FROM iam_sessions") {
-		return &syntheticEnvRows{
-			cols: []string{"exists"},
-			rows: [][]driver.Value{{true}},
+		return &contracttest.Rows{
+			Names:  []string{"exists"},
+			Values: [][]driver.Value{{true}},
 		}, nil
 	}
+	if strings.Contains(query, "FROM iam_auth_settings") {
+		return contracttest.AuthSettings(), nil
+	}
 	if strings.Contains(query, "FROM iam_sessions") {
-		return &syntheticEnvRows{
-			cols: []string{"id", "name", "username", "is_admin", "last_seen_at"},
-			rows: [][]driver.Value{{"u-e03-admin", "合成管理员", "e03admin", true, time.Now()}},
+		return &contracttest.Rows{
+			Names:  []string{"id", "name", "username", "is_admin", "last_seen_at"},
+			Values: [][]driver.Value{{"u-e03-admin", "合成管理员", "e03admin", true, time.Now()}},
 		}, nil
 	}
 	if strings.Contains(query, "FROM iam_users u WHERE u.id=") {
-		return &syntheticEnvRows{
-			cols: []string{"password_hash", "is_admin"},
-			rows: [][]driver.Value{{"hash", true}},
+		return &contracttest.Rows{
+			Names:  []string{"password_hash", "is_admin"},
+			Values: [][]driver.Value{{"hash", true}},
 		}, nil
 	}
 	if strings.Contains(query, "FROM env_environments") && strings.Contains(query, "EXISTS") {
-		return &syntheticEnvRows{
-			cols: []string{"exists"},
-			rows: [][]driver.Value{{true}},
+		return &contracttest.Rows{
+			Names:  []string{"exists"},
+			Values: [][]driver.Value{{true}},
 		}, nil
 	}
 	e03EnvDriverGlobal.mu.Lock()
@@ -108,18 +111,18 @@ func (e03EnvConn) QueryContext(_ context.Context, query string, _ []driver.Named
 		return nil, err
 	}
 	if strings.Contains(query, "to_regclass") {
-		return &syntheticEnvRows{
-			cols: []string{"to_regclass"},
-			rows: [][]driver.Value{{"env_integrations"}},
+		return &contracttest.Rows{
+			Names:  []string{"to_regclass"},
+			Values: [][]driver.Value{{"env_integrations"}},
 		}, nil
 	}
 	if strings.Contains(query, "FROM env_integrations") {
-		return &syntheticEnvRows{cols: []string{"scope", "kind", "enabled", "config", "secret_enc", "last_test_status", "last_test_message", "last_tested_at", "updated_by", "updated_at"}}, nil
+		return &contracttest.Rows{Names: []string{"scope", "kind", "enabled", "config", "secret_enc", "last_test_status", "last_test_message", "last_tested_at", "updated_by", "updated_at"}}, nil
 	}
 	if strings.Contains(query, "SELECT pg_advisory_xact_lock") {
-		return &syntheticEnvRows{cols: []string{"pg_advisory_xact_lock"}, rows: [][]driver.Value{{""}}}, nil
+		return &contracttest.Rows{Names: []string{"pg_advisory_xact_lock"}, Values: [][]driver.Value{{""}}}, nil
 	}
-	return &syntheticEnvRows{cols: []string{"v"}}, nil
+	return &contracttest.Rows{Names: []string{"v"}}, nil
 }
 
 type e03EnvTx struct{}
