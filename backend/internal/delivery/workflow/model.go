@@ -1,7 +1,4 @@
-// Package workflow implements Track-2 backend-authoritative delivery workflows,
-// deterministic scenario planning, execution kernel orchestration, service check
-// verification, immutable acceptance reports, delivery ledgers, and cross-site
-// delivery return packages (方案 6.14 / P5-03 / P5-18).
+// Package workflow 负责交付场景、计划、执行、调测、验收和回传。
 package workflow
 
 import (
@@ -234,7 +231,7 @@ type PlanItemAttempt struct {
 	FinishedAt  *time.Time `json:"finishedAt,omitempty" label:"结束时间"`
 }
 
-// DeliveryPlan is the previewable & freezable plan for a Track-2 project.
+// DeliveryPlan is the previewable & freezable plan for a project.
 type DeliveryPlan struct {
 	ProjectID                string                  `json:"projectId"`
 	EnvID                    string                  `json:"envId"`
@@ -267,7 +264,7 @@ type StepWaiver struct {
 	CreatedAt  time.Time `json:"createdAt" label:"创建时间"`
 }
 
-// ProjectEvent is one append-only SSE event for a Track-2 project.
+// ProjectEvent is one append-only SSE event for a project.
 type ProjectEvent struct {
 	Seq       int64           `json:"seq"`
 	ProjectID string          `json:"projectId"`
@@ -365,7 +362,7 @@ type LedgerEntry struct {
 	SignedAt     *time.Time `json:"signedAt,omitempty"`
 }
 
-// CreateProjectRequest creates a Track-2 delivery workflow project.
+// CreateProjectRequest creates a delivery workflow project.
 type CreateProjectRequest struct {
 	Name                   string   `json:"name" label:"工程名称" required:"true" minLength:"1" maxLength:"256"`
 	Product                string   `json:"product" label:"产品名称" maxLength:"128"`

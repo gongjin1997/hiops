@@ -215,7 +215,7 @@
       "TestProjectCandidatesPagingPostgres": 2.4,
       "TestProjectCandidatesScopePostgres": 2.1,
       "TestSelectedServicesValidationContract": 0.0,
-      "TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres": 15.0,
+      "TestDeliveryScenariosAndReportsPostgres": 15.0,
       "TestZ5ZeroApprovalDeliveryReplanAndAgentDigestIntegrityPostgres": 7.8
     }
   }

@@ -51,7 +51,7 @@ func reportNode(t *testing.T, h *sampleproduct.ClusterHarness, nodeID, token, ta
 // TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres verifies:
 //   - ISS-03: DAG cycle detection rejects cyclic workflow templates
 //   - Issue 30b: One branch failure does NOT block unrelated DAG branches; retry/resume recovers failed branch
-//   - P5-06: Workflow step kind="delivery_plan" tracks a Track-2 delivery project to acceptance.
+//   - P5-06: Workflow step kind="delivery_plan" tracks a delivery project to acceptance.
 func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 	ctx := context.Background()
 	h := sampleproduct.NewClusterHarness(t, 0)
@@ -118,7 +118,7 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 	}
 
 	// 3) Issue 30b: 2 independent parallel branches (a1->a2 and b1->b2) + delivery_plan step!
-	// Seed a Track-2 delivery project in running state first.
+	// Seed a delivery project in running state first.
 	dpID := store.UID()
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(id, environment_id, name, product, scenario, status)
  VALUES($1,$2,'关联交付工程','sample-erp','deploy','running')`, dpID, h.EnvID); err != nil {
@@ -215,7 +215,7 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 	if dpEvents != 2 {
 		t.Fatalf("repeated advances must not repeat the waiting event: %d events", dpEvents)
 	}
-	// Accept referenced Track-2 delivery project -> dp step succeeds!
+	// Accept referenced delivery project -> dp step succeeds!
 	if _, err := h.DB.ExecContext(ctx, `UPDATE delivery_v2_projects SET status='accepted' WHERE id=$1`, dpID); err != nil {
 		t.Fatal(err)
 	}

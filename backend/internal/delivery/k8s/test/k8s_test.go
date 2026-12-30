@@ -667,7 +667,7 @@ users:
 		t.Fatalf("expected upgraded image 1.1.0 in K8s Deployment, got: %s", rawDep110)
 	}
 
-	// Adopt rev100 back and execute Track-2 Scenario ⑤ rollback (back to 1.0.0)!
+	// Adopt rev100 back and execute Scenario ⑤ rollback (back to 1.0.0)!
 	rAdoptOld, bAdoptOld := doJSON(t, h, http.MethodPost, fmt.Sprintf("/api/v1/environments/%s/k8s/manifests/gateway-k8s/revisions/%s/adopt", envID, rev100.ID), map[string]any{})
 	if rAdoptOld.StatusCode != http.StatusOK {
 		t.Fatalf("adopt rev100 failed (%d): %s", rAdoptOld.StatusCode, bAdoptOld)

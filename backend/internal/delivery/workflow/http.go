@@ -66,8 +66,7 @@ func init() {
 	})
 }
 
-// RegisterRoutes registers all Track-2 Delivery Workflow (P5-03) and Acceptance Report /
-// Ledger (P5-18 / D2) /api/v1 routes.
+// RegisterRoutes 注册交付工程、验收报告和台账接口。
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	if s.Routes == nil {
 		return
@@ -83,10 +82,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryScenarios", Summary: "获取后端定义的交付场景与步骤树模板",
 	}, s.handleListScenarios)
 
-	// Track-2 delivery projects CRUD (status/stage NEVER writable by client!)
+	// 工程的状态和阶段只能由服务端决定。
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: projectsPath, Response: DeliveryProjectPage{},
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryProjectsV2", Summary: "查询第 2 轨交付工程列表",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "listDeliveryProjects", Summary: "查询交付工程列表",
 	}, s.handleListProjects)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: "/environments/{environment}/delivery/project-overview", Response: DeliveryProjectOverview{},
@@ -94,17 +93,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleProjectOverview)
 	reg(httpx.RouteSpec{
 		Method: "POST", Pattern: "/environments/{environment}/delivery/projects",
-		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryProjectV2", Summary: "新建第 2 轨交付工程",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Idempotent: true, Tag: "delivery", OperationID: "createDeliveryProject", Summary: "新建交付工程",
 		Request: CreateProjectRequest{}, Response: Project{},
 	}, s.handleCreateProject)
 	reg(httpx.RouteSpec{
 		Method: "GET", Pattern: "/environments/{environment}/delivery/projects/{id}",
-		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "getDeliveryProjectV2", Summary: "获取交付工程详情、步骤树、计划与门控状态",
+		Permission: perm.PermDeliveryProjectRead, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "getDeliveryProject", Summary: "获取交付工程详情、步骤树、计划与门控状态",
 		Response: Project{},
 	}, s.handleGetProject)
 	reg(httpx.RouteSpec{
 		Method: "PATCH", Pattern: "/environments/{environment}/delivery/projects/{id}",
-		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "updateDeliveryProjectConfigV2", Summary: "修改未冻结交付工程的说明、服务选择与强制重装服务",
+		Permission: perm.PermDeliveryProjectWrite, Scope: httpx.ScopeEnvironment, Tag: "delivery", OperationID: "updateDeliveryProjectConfig", Summary: "修改未冻结交付工程的说明、服务选择与强制重装服务",
 		Request: UpdateProjectConfigRequest{}, Response: Project{},
 	}, s.handleUpdateProjectConfig)
 

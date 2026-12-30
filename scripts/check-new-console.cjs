@@ -745,7 +745,7 @@ async function main() {
     await checkProduction(page, byKey["system.environments"], home);
     console.log("PASS production tag, 2px red line and global context");
     await checkDelivery(page, byKey["delivery.projects"], byKey["delivery.versions"], env);
-    console.log("PASS Track-2 delivery creation and server step tree");
+    console.log("PASS delivery creation and server step tree");
     await checkTopology(page, byKey["assets.topology"], env);
     await checkInspection(page, byKey["assets.nodes"], env);
     console.log("PASS D54/D55 topology sidebar and inspection drawer");

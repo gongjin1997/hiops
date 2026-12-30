@@ -42,7 +42,7 @@ type CheckOutcome struct {
 	Message   string `json:"message"`
 }
 
-// Options configures the Track-2 delivery workflow service.
+// Options configures the delivery workflow service.
 type Options struct {
 	DB               *sql.DB
 	CredentialKey    string
@@ -60,12 +60,12 @@ type Options struct {
 	BeforeStartCommitTx func(ctx context.Context, tx *sql.Tx, projectID, runID string) error
 }
 
-// Service manages Track-2 backend-authoritative delivery projects and P5-18 acceptance reports.
+// Service manages delivery projects and acceptance reports.
 type Service struct {
 	Options
 }
 
-// NewService constructs a Track-2 delivery workflow service.
+// NewService constructs a delivery workflow service.
 func NewService(opts Options) *Service {
 	return &Service{Options: opts}
 }
@@ -85,7 +85,7 @@ func validProjectDescription(value string) bool {
 	return !strings.ContainsRune(value, 0) && utf8.RuneCountInString(strings.TrimSpace(value)) <= 500
 }
 
-// CreateProject creates a new Track-2 delivery workflow project in draft state.
+// CreateProject creates a new delivery workflow project in draft state.
 func (s *Service) CreateProject(ctx context.Context, envID string, req CreateProjectRequest, actorID, actorName, actorType string) (Project, error) {
 	name := strings.TrimSpace(req.Name)
 	req.Scenario = strings.TrimSpace(req.Scenario)
@@ -379,7 +379,7 @@ func (s *Service) listProjects(ctx context.Context, q deliveryList) (DeliveryPro
 	return DeliveryProjectPage{Items: items, NextCursor: next}, err
 }
 
-// GetProject loads the full Track-2 project with synced execution state, evaluated backend
+// GetProject loads the full project with synced execution state, evaluated backend
 // step tree, plan items, summary, waivers, and allowed commands.
 func (s *Service) GetProject(ctx context.Context, envID, projectID string) (Project, error) {
 	ec, err := s.projectSnapshot(ctx, envID, projectID, true)
@@ -1630,7 +1630,7 @@ func (s *Service) AdvanceNextStep(ctx context.Context, envID, projectID, expecte
 	return projectView(ec, s.rolloutInputs(ctx, current, current.PlanItems, nil)), nil
 }
 
-// AbandonProject abandons a Track-2 project under FOR UPDATE lock, ALWAYS rejecting
+// AbandonProject abandons a project under FOR UPDATE lock, ALWAYS rejecting
 // when any execution or verification run is still in-flight (B18: must stop first).
 func (s *Service) AbandonProject(ctx context.Context, envID, projectID string, req ActionRequest, actorID, actorName, actorType string) (Project, error) {
 	reason := strings.TrimSpace(req.Reason)

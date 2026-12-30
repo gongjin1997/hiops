@@ -11,9 +11,7 @@ import (
 	"hiops/internal/httpx"
 )
 
-// commandAllowedStatuses is the SINGLE centralized state-transition table for all
-// Track-2 delivery workflow commands (B06). Every mutating command validates its
-// starting state against this table under a FOR UPDATE row lock.
+// 每条命令在持有工程行锁时，按同一张表确认能否从当前状态执行。
 var commandAllowedStatuses = map[string]map[string]bool{
 	"plan":    {StatusDraft: true, StatusPlanned: true},
 	"start":   {StatusPlanned: true, StatusFailed: true, StatusStopped: true},

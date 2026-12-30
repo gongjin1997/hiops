@@ -373,7 +373,7 @@ for namespace in namespaces:
  assert snapshot==read(dst,q+qualified+" t"), qualified
  non_empty+=bool(snapshot)
 assert non_empty>=2, "environment topology"
-# New SPA browser verification exercises /api/v1 Track-2 delivery & environments directly.
+# New SPA browser verification exercises /api/v1 delivery & environments directly.
 assert read(dst,"select count(*) from iam_sessions")=='0'
 for namespace in namespaces:
  q=f"select coalesce(string_agg(id||':'||digest,',' order by id),'') from {namespace}.software_artifacts"

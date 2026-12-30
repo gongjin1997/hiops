@@ -4926,12 +4926,12 @@ export interface APIPaths {
     get: { operationId: "getDeliveryProjectOverview"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/delivery/projects": {
-    get: { operationId: "listDeliveryProjectsV2"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "createDeliveryProjectV2"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "listDeliveryProjects"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "createDeliveryProject"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/delivery/projects/{id}": {
-    get: { operationId: "getDeliveryProjectV2"; scope: "environment"; error: ErrorEnvelope };
-    patch: { operationId: "updateDeliveryProjectConfigV2"; scope: "environment"; error: ErrorEnvelope };
+    get: { operationId: "getDeliveryProject"; scope: "environment"; error: ErrorEnvelope };
+    patch: { operationId: "updateDeliveryProjectConfig"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/delivery/projects/{id}/acceptance-report": {
     get: { operationId: "getDeliveryAcceptanceReport"; scope: "environment"; error: ErrorEnvelope };

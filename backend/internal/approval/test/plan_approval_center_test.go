@@ -17,7 +17,7 @@ func TestApprovalCenterPlanSummaryDigestAndImmutabilityP513Postgres(t *testing.T
 	h.AllowLocalOutbound()
 	envID := h.EnvID
 
-	// Build & import sample-erp 1.0.0 and generate a real Track-2 delivery plan.
+	// Build & import sample-erp 1.0.0 and generate a real delivery plan.
 	if _, err := sampleproduct.BuildVersion(h.KitRoot, "1.0.0", sampleproduct.BuildOptions{}); err != nil {
 		t.Fatal(err)
 	}

@@ -102,12 +102,20 @@ func TestD29ProjectOpenAPI(t *testing.T) {
 			t.Errorf("%s still advertises pauseAfterServices in %s", method, ref)
 		}
 	}
-	for _, method := range []string{"post", "patch", "get"} {
-		path := base
-		if method != "post" {
-			path += "/{id}"
+	for _, route := range []struct{ method, path, id string }{
+		{"get", base, "listDeliveryProjects"},
+		{"post", base, "createDeliveryProject"},
+		{"get", base + "/{id}", "getDeliveryProject"},
+		{"patch", base + "/{id}", "updateDeliveryProjectConfig"},
+	} {
+		method := route.method
+		op, _ := doc.Paths[route.path][method].(map[string]any)
+		if op["operationId"] != route.id {
+			t.Errorf("%s %s operationId = %v, want %s", method, route.path, op["operationId"], route.id)
 		}
-		op, _ := doc.Paths[path][method].(map[string]any)
+		if method == "get" && route.path == base {
+			continue // 列表返回分页，以下只核对工程详情。
+		}
 		if summary, _ := op["summary"].(string); strings.Contains(summary, "暂停点") {
 			t.Errorf("%s still advertises pause points: %s", method, summary)
 		}
@@ -223,11 +231,8 @@ func TestAcceptanceReportImmutablePostgres(t *testing.T) {
 	}
 }
 
-// TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres runs Scenarios ① (full deploy),
-// ② (patch upgrade 1.0.0->1.1.0), ③ (scale-out with 4th real hiops-agent), ⑤ (rollback to 1.0.0),
-// dialingTest, immutable acceptance reports (JSON/XLSX/PDF + signoff), and Decision D2 cross-site
-// delivery return packages completely via /api/v1 Track-2 with real hiops-agent subprocesses & PostgreSQL.
-func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.T) {
+// 使用本地节点进程依次验证部署、升级、扩容、回滚、调测、验收和回传。
+func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 3)
 	h.AllowLocalOutbound()
 
@@ -642,7 +647,7 @@ func TestTrack2Scenarios1235RealMultiAgentEndToEndAndReportsPostgres(t *testing.
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+projDT.ID+"/actions/accept", map[string]any{}, http.StatusOK, nil)
 
-	// Verify audit trail recorded Track-2 delivery workflow operations.
+	// Verify audit trail recorded delivery workflow operations.
 	var auditCount int
 	if err := h.DB.QueryRow(`SELECT count(*) FROM audit_env_events WHERE environment_id=$1 AND action LIKE 'delivery.%'`, h.EnvID).Scan(&auditCount); err != nil || auditCount < 10 {
 		t.Fatalf("expected comprehensive delivery.* env audit events, got count=%d err=%v", auditCount, err)
