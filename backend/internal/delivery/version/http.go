@@ -57,10 +57,6 @@ func init() {
 				Description:     "仅按当前环境可见的现网台账和在途执行补充 deployment。没有确切证据时省略相应字段，不表示未部署。",
 				QueryParameters: library,
 			},
-			"GET " + candidatePath: {
-				Description:     "按产品编码、版本号或名称检索本环境可见的就绪版本。按创建时间和编号降序，末页省略 nextCursor。",
-				QueryParameters: openapi.CandidateParameters(versionSearch, httpx.DefaultPageSize),
-			},
 		},
 	})
 }
@@ -123,13 +119,6 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	}, s.handleListEnvVersions)
 
 	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
-		Method: http.MethodGet, Pattern: candidatePath, Permission: perm.PermDeliveryProjectRead,
-		Scope: httpx.ScopeEnvironment, Tag: "delivery",
-		OperationID: "listEnvironmentProductVersionCandidates", Summary: "分页选择本环境可用的产品版本",
-		Response: ProductVersionCandidates{},
-	}, s.handleVersionCandidates)
-
-	httpx.RegisterAPI(m, s.Routes, httpx.RouteSpec{
 		Method:     http.MethodGet,
 		Pattern:    "/environments/{environment}/product-versions/{id}/scripts",
 		Permission: perm.PermOpsRecordRead,
@@ -170,7 +159,7 @@ func actorSubjectType(r *http.Request) string {
 func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if actor, ok := s.ActorAuth(w, r); ok {
-		s.writeVersionPage(w, r, actor, false)
+		s.writeVersionPage(w, r, actor)
 	}
 }
 
@@ -286,7 +275,7 @@ func (s *Service) handleSetVersionDisabled(w http.ResponseWriter, r *http.Reques
 func (s *Service) handleListEnvVersions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if actor, ok := s.ProjectAuth(w, r, perm.LevelRead); ok {
-		s.writeVersionPage(w, r, actor, false)
+		s.writeVersionPage(w, r, actor)
 	}
 }
 

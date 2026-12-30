@@ -2987,18 +2987,6 @@ export interface ProductVersion {
   version: string;
 }
 
-export interface ProductVersionCandidate {
-  id: string;
-  name: string;
-  product: string;
-  version: string;
-}
-
-export interface ProductVersionCandidates {
-  items: ProductVersionCandidate[];
-  nextCursor?: string;
-}
-
 export interface ProductVersionList {
   items: ProductVersionListItem[];
   nextCursor?: string;
@@ -5375,9 +5363,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/product-versions": {
     get: { operationId: "getEnvironmentsEnvironmentProductVersions"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/product-versions/candidates": {
-    get: { operationId: "listEnvironmentProductVersionCandidates"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/product-versions/{id}/register-artifacts": {
     post: { operationId: "postEnvironmentsEnvironmentProductVersionsIdRegisterArtifacts"; scope: "environment"; error: ErrorEnvelope };

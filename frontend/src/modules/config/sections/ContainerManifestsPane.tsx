@@ -22,7 +22,7 @@ import {
 import type { ManifestRevision } from '@/api/schema'
 import { isApiError } from '@/lib/request/errors'
 import { containsMask } from '../util'
-import { CreateManifestDrawer } from './CreateManifestDrawer'
+import { planHref } from '@/lib/env/product'
 import {
   BlockState,
   Button,
@@ -70,14 +70,11 @@ interface ManifestAccess {
 }
 
 export function ContainerManifestsPane(access: ManifestAccess) {
-  const { env, canWrite, canReadCatalog } = access
+  const { env, canReadCatalog, canReadParams } = access
   const { service } = useParams()
   const navigate = useNavigate()
   const list = useManifests(env)
   const [q, setQ] = useState('')
-  const [creating, setCreating] = useState(false)
-  const canCreate = canWrite && canReadCatalog && !!list.data && !list.error
-
   const all = useMemo(
     () => (list.isError ? [] : (list.data?.items ?? [])),
     [list.data, list.isError],
@@ -103,82 +100,64 @@ export function ContainerManifestsPane(access: ManifestAccess) {
       />
     )
 
-  let right
-  if (list.error) right = <ErrorState error={list.error} onRetry={() => void list.refetch()} />
-  else if (list.isLoading) right = <PageLoading />
-  else if (!all.length) {
-    right = (
+  if (list.error) return <ErrorState error={list.error} onRetry={() => void list.refetch()} />
+  if (list.isLoading) return <PageLoading />
+  if (!all.length)
+    return (
       <EmptyState
         title={M.emptyTitle}
         description={M.emptyDesc}
         action={
-          canCreate ? <Button onClick={() => setCreating(true)}>{M.create}</Button> : undefined
+          canReadCatalog && canReadParams ? (
+            <Button onClick={() => navigate(planHref(env))}>{M.plan}</Button>
+          ) : undefined
         }
       />
     )
-  } else if (!active) {
-    right = (
-      <BlockState
-        icon={<FileText size={40} strokeWidth={1.2} aria-hidden />}
-        title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick}
-      />
-    )
-  } else {
-    right = (
-      <ConfirmProvider key={active.serviceName}>
-        <ManifestServiceDetail {...access} service={active.serviceName} />
-      </ConfirmProvider>
-    )
-  }
+  const right = !active ? (
+    <BlockState
+      icon={<FileText size={40} strokeWidth={1.2} aria-hidden />}
+      title={service ? msg.shell.states.objectGone(M.listLabel) : M.pick}
+    />
+  ) : (
+    <ConfirmProvider key={active.serviceName}>
+      <ManifestServiceDetail {...access} service={active.serviceName} />
+    </ConfirmProvider>
+  )
 
   return (
-    <>
-      <SplitPanel
-        side={
-          <SideList
-            label={M.listLabel}
-            search={{ value: q, onChange: setQ, placeholder: M.search }}
-            groups={
-              filtered.length > 0
-                ? [
-                    {
-                      items: filtered.map((item) => ({
-                        key: item.serviceName,
-                        label: item.serviceName,
-                        count:
-                          item.pendingCount > 0
-                            ? M.pendingBadge(item.pendingCount)
-                            : item.activeNumber
-                              ? M.revLabel(item.activeNumber)
-                              : undefined,
-                        title: item.serviceName,
-                      })),
-                    },
-                  ]
-                : []
-            }
-            selected={active?.serviceName}
-            onSelect={open}
-            empty={list.isLoading ? undefined : all.length > 0 ? M.noMatch : M.emptyTitle}
-            create={canCreate ? { label: M.create, onClick: () => setCreating(true) } : undefined}
-          />
-        }
-      >
-        {right}
-      </SplitPanel>
-      {canCreate && creating && (
-        <CreateManifestDrawer
-          env={env}
-          existing={all.map((item) => item.serviceName)}
-          onClose={() => setCreating(false)}
-          onOpen={(svc) => {
-            setCreating(false)
-            setQ('')
-            open(svc)
-          }}
+    <SplitPanel
+      side={
+        <SideList
+          label={M.listLabel}
+          search={{ value: q, onChange: setQ, placeholder: M.search }}
+          groups={
+            filtered.length > 0
+              ? [
+                  {
+                    items: filtered.map((item) => ({
+                      key: item.serviceName,
+                      label: item.serviceName,
+                      count:
+                        item.pendingCount > 0
+                          ? M.pendingBadge(item.pendingCount)
+                          : item.activeNumber
+                            ? M.revLabel(item.activeNumber)
+                            : undefined,
+                      title: item.serviceName,
+                    })),
+                  },
+                ]
+              : []
+          }
+          selected={active?.serviceName}
+          onSelect={open}
+          empty={M.noMatch}
         />
-      )}
-    </>
+      }
+    >
+      {right}
+    </SplitPanel>
   )
 }
 

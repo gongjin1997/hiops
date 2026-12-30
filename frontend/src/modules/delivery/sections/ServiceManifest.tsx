@@ -76,7 +76,7 @@ function Review({ env, service, version, readOnly, close }: Target & { close: ()
           {proposed ? (
             <>
               <Notice type="info">
-                {M.version} {proposed.sourceVersion} · {M.revLabel(proposed.revision)} ·{' '}
+                {M.versionCol} {proposed.sourceVersion} · {M.revLabel(proposed.revision)} ·{' '}
                 {M.status.pending}
                 {current && (
                   <>

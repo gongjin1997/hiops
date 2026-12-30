@@ -176,9 +176,10 @@ export const config = {
     manifests: {
       listLabel: '容器清单',
       search: '搜索容器服务',
-      create: '新建容器清单',
+      plan: '前往部署规划',
       emptyTitle: '还没有容器清单',
-      emptyDesc: '容器清单按环境和服务维护修订；产品版本引入时会生成待确认提议，由环境采用或忽略。',
+      emptyDesc:
+        '在部署规划中选择产品版本，为服务选择 Kubernetes 并保存。产品自带的清单会出现在这里，核对后即可采用或修改。',
       noMatch: '未找到匹配的容器服务',
       pick: '选择左侧的容器服务查看清单修订与待确认提议',
       pendingBadge: (n: number) => `${n} 条待确认`,
@@ -207,16 +208,6 @@ export const config = {
       ignoreTitle: (n: number) => `忽略版本提议 R${n}？`,
       ignoreBody: '忽略后将继续保留当前环境生效修订，不再阻断预检。',
       saved: (n: number) => `已保存为 R${n}`,
-      serviceName: '容器服务名称',
-      servicePlaceholder: '搜索本环境的容器服务',
-      serviceRequired: '请选择容器服务',
-      chooseVersion: '选择产品版本',
-      version: '产品版本',
-      versionHint: '按版本查找服务，清单按环境和服务保存。',
-      noService: '此版本没有容器服务，请选择其他版本。',
-      catalog: '查看版本中的服务',
-      duplicate: '此服务已有清单，请在原清单中编辑。',
-      openExisting: '打开清单',
       clusterLoading: '正在读取本环境的集群状态',
       clusterError: '无法确认本环境的集群状态',
       clusterDenied: '没有读取本环境集群状态的权限',
@@ -234,10 +225,6 @@ export const config = {
       reenter: 'Secret 已脱敏。请重新填写完整内容，不能保存脱敏标记。',
       secretReview:
         '本次内容包含 Secret。为保护敏感值，此处不展示修改差异。请确认已完整填写后再保存。',
-      summary: '变更说明',
-      summaryPlaceholder: '可选，说明本次容器清单变更内容',
-      contentHint:
-        '仅支持命名空间级白名单对象（Deployment、StatefulSet、DaemonSet、Job、CronJob、Service、ConfigMap、Secret、Ingress、PVC、ServiceAccount、HPA），支持 ${参数名} 占位符',
       pendingNotice: (n: number) =>
         `当前服务有 ${n} 条版本基线提议尚未处理；处理前部署前检查不会通过。`,
     },

@@ -10,7 +10,6 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
 import { CodeViewer } from '@/domain/Code/Code'
-import { versionLabel } from '@/domain/VersionChoice/VersionChoice'
 import { msg } from '@/i18n'
 import { planHref } from '@/lib/env/product'
 import { errorText, useAction } from '@/lib/query/action'
@@ -47,6 +46,9 @@ const snapshot = (p: ManifestPreviewSnapshot): CandidateLike => ({
   name: L.snapshot + msg.common.titleSep + p.name,
   description: p.paramSnapshotId,
 })
+
+const versionLabel = (v: ManifestPreviewVersion) =>
+  [v.product, v.version, v.name].filter(Boolean).join(msg.common.titleSep)
 
 export function ManifestPreview({
   env,

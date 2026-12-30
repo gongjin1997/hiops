@@ -71,7 +71,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(initial = '/console/env/main/config/manifests', history = [pending, active, old]) {
+function mount(
+  initial = '/console/env/main/config/manifests',
+  history = [pending, active, old],
+  canPlan = true,
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -84,7 +88,7 @@ function mount(initial = '/console/env/main/config/manifests', history = [pendin
       'config.file:write',
       'env.settings:read',
       'delivery.project:read',
-      'delivery.param:read',
+      ...(canPlan ? ['delivery.param:read'] : []),
     ],
   })
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
@@ -100,12 +104,17 @@ function mount(initial = '/console/env/main/config/manifests', history = [pendin
         status: 'configured_untested',
         config: { namespace: 'demo' },
       })
-    if (path === root + '/k8s/manifests') return Response.json({ items: summaries })
+    if (path === root + '/k8s/manifests')
+      return Response.json({ items: history.length ? summaries : [] })
     if (path === root + '/k8s/manifests/billing/revisions') return Response.json({ items: history })
     return Response.json({}, { status: 404 })
   })
   const router = createMemoryRouter(
     [
+      {
+        path: '/console/env/:env/delivery/projects/planning',
+        element: <h2>规划部署目标</h2>,
+      },
       {
         path: '/console/env/:env/config/manifests',
         element: <ContainerManifestsPage />,
@@ -193,4 +202,18 @@ it('没有生效修订时优先查看最新待确认提议', async () => {
   mount(undefined, [rev(4, 'ignored', '已忽略'), pending, old])
   const content = await screen.findByLabelText('billing', { selector: 'pre' })
   expect(content.textContent).toBe(pending.content)
+})
+
+it.each([true, false])('清单从部署规划带入，规划可见 %s', async (canPlan) => {
+  mount(undefined, [], canPlan)
+  expect(await screen.findByText('还没有容器清单')).toBeTruthy()
+  expect(screen.getByText(/在部署规划中选择产品版本/)).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '新建容器清单' })).toBeNull()
+  const button = screen.queryByRole('button', { name: '前往部署规划' })
+  if (!canPlan) {
+    expect(button).toBeNull()
+    return
+  }
+  fireEvent.click(button!)
+  expect(await screen.findByText('规划部署目标')).toBeTruthy()
 })
