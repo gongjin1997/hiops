@@ -355,7 +355,7 @@ func registrationFailure(w http.ResponseWriter, err error, field string) bool {
 	case errIdentity:
 		httpx.FailField(w, field, errIdentity.Error())
 	case errRegistrationComment:
-		httpx.FailField(w, "comment", err.Error())
+		httpx.FailField(w, "comment", errRegistrationComment.Error())
 	case errSyncOptions:
 		httpx.FailField(w, "syncOnly", errSyncOptions.Error())
 	case errSyncPending:
