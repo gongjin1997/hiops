@@ -108,19 +108,51 @@ type WaivePrecheckRequest struct {
 	Reason string `json:"reason,omitempty" label:"豁免理由" desc:"选填，不填记为“操作员豁免”" maxLength:"500"`
 }
 
-// AcknowledgeExternalEventsRequest marks all unacknowledged external change events on a tracked host as reviewed (B09).
 type AcknowledgeExternalEventsRequest struct {
-	TargetKey string `json:"targetKey" label:"目标主机" required:"true"`
+	ServiceName string   `json:"serviceName" label:"服务名称" required:"true"`
+	TargetKey   string   `json:"targetKey" label:"主机或工作负载" required:"true"`
+	EventIDs    []string `json:"eventIds" label:"本次已核对的变更编号" required:"true"`
 }
 
-// InventoryExternalEvent 是所属实例最近的待确认变更。
 type InventoryExternalEvent struct {
-	ID         string    `json:"id"`
-	SourceKind string    `json:"sourceKind"` // release, deploy_stack, ops_job, stack_ops
-	RunID      string    `json:"runId,omitempty"`
-	Summary    string    `json:"summary,omitempty"`
-	Actor      string    `json:"actor,omitempty"`
-	At         time.Time `json:"at"`
+	ID             string     `json:"id" label:"变更编号"`
+	SourceKind     string     `json:"sourceKind" label:"变更来源" enum:"release,deploy_stack,ops_job,stack_ops,delivery_remove,k8s_drift"`
+	ServiceName    string     `json:"serviceName,omitempty" label:"关联服务，空表示主机级操作"`
+	RunID          string     `json:"runId,omitempty" label:"来源记录编号"`
+	StackID        string     `json:"stackId,omitempty" label:"堆栈编号"`
+	Summary        string     `json:"summary,omitempty" label:"变更说明"`
+	Actor          string     `json:"actor,omitempty" label:"操作人"`
+	At             time.Time  `json:"at" label:"变更时间"`
+	AcknowledgedBy string     `json:"acknowledgedBy,omitempty" label:"核对人"`
+	AcknowledgedAt *time.Time `json:"acknowledgedAt,omitempty" label:"核对时间"`
+}
+
+type InventoryEventPage struct {
+	Items    []InventoryExternalEvent `json:"items" label:"变更记录" required:"true"`
+	Total    int                      `json:"total" label:"记录数" required:"true"`
+	Page     int                      `json:"page" label:"页码"`
+	PageSize int                      `json:"pageSize" label:"每页条数"`
+}
+
+// 只有该实例最后一次实际执行所属的工程可以说明这次交付是否已验收。
+type InventoryProject struct {
+	ID         string     `json:"id" label:"工程编号"`
+	Name       string     `json:"name" label:"工程名称"`
+	Status     string     `json:"status" label:"工程状态"`
+	AcceptedAt *time.Time `json:"acceptedAt,omitempty" label:"报告验收时间"`
+	SignedAt   *time.Time `json:"signedAt,omitempty" label:"客户签收时间"`
+}
+
+// 节点最后确认的独立安装，不能充当交付工程的验收依据。
+type InventoryInstallation struct {
+	ReleaseID       string    `json:"releaseId" label:"发布编号"`
+	Application     string    `json:"application" label:"应用标识"`
+	ArtifactName    string    `json:"artifactName" label:"制品名称"`
+	ArtifactVersion string    `json:"artifactVersion" label:"制品版本"`
+	ArtifactSHA256  string    `json:"artifactSha256" label:"制品摘要"`
+	ConfigVersionID string    `json:"configVersionId" label:"配置修订编号"`
+	ConfigSHA256    string    `json:"configSha256" label:"配置摘要"`
+	InstalledAt     time.Time `json:"installedAt" label:"节点安装回执时间"`
 }
 
 // PrecheckItem represents one host-level or environment-level precheck result.
@@ -163,25 +195,26 @@ type PrecheckRun struct {
 
 // LiveInventoryEntry represents one live service instance in delivery_live_inventory.
 type LiveInventoryEntry struct {
-	EnvID                string                   `json:"envId"`
-	ServiceName          string                   `json:"serviceName"`
-	TargetKey            string                   `json:"targetKey"`
-	TargetKind           string                   `json:"targetKind"` // host or container
-	Product              string                   `json:"product"`
-	Version              string                   `json:"version"`
-	VersionID            string                   `json:"versionId,omitempty"`
-	PreviousVersion      string                   `json:"previousVersion,omitempty"`
-	PreviousVersionID    string                   `json:"previousVersionId,omitempty"`
-	TemplateRef          string                   `json:"templateRef,omitempty"`
-	TemplateVersion      string                   `json:"templateVersion,omitempty"`
-	ArtifactDigest       string                   `json:"artifactDigest,omitempty"`
-	ParamSnapshotDigest  string                   `json:"paramSnapshotDigest,omitempty"`
-	RunningReplicas      int                      `json:"runningReplicas"`
-	RunningSpec          map[string]string        `json:"runningSpec,omitempty"`
-	LastExecutionID      string                   `json:"lastExecutionId,omitempty"`
-	LastCheckStatus      string                   `json:"lastCheckStatus,omitempty"`
-	LastCheckAt          *time.Time               `json:"lastCheckAt,omitempty"`
-	UpdatedAt            time.Time                `json:"updatedAt"`
-	ExternalChanges      int                      `json:"externalChanges"`
-	RecentExternalEvents []InventoryExternalEvent `json:"recentExternalEvents,omitempty"`
+	EnvID               string                 `json:"envId"`
+	ServiceName         string                 `json:"serviceName"`
+	TargetKey           string                 `json:"targetKey"`
+	TargetKind          string                 `json:"targetKind"` // host or container
+	Product             string                 `json:"product"`
+	Version             string                 `json:"version"`
+	VersionID           string                 `json:"versionId,omitempty"`
+	PreviousVersion     string                 `json:"previousVersion,omitempty"`
+	PreviousVersionID   string                 `json:"previousVersionId,omitempty"`
+	TemplateRef         string                 `json:"templateRef,omitempty"`
+	TemplateVersion     string                 `json:"templateVersion,omitempty"`
+	ArtifactDigest      string                 `json:"artifactDigest,omitempty"`
+	ParamSnapshotDigest string                 `json:"paramSnapshotDigest,omitempty"`
+	RunningReplicas     int                    `json:"runningReplicas"`
+	RunningSpec         map[string]string      `json:"runningSpec,omitempty"`
+	LastExecutionID     string                 `json:"lastExecutionId,omitempty"`
+	LastCheckStatus     string                 `json:"lastCheckStatus,omitempty"`
+	LastCheckAt         *time.Time             `json:"lastCheckAt,omitempty"`
+	UpdatedAt           time.Time              `json:"updatedAt"`
+	ExternalChanges     int                    `json:"externalChanges"`
+	Project             *InventoryProject      `json:"project,omitempty" label:"交付工程与验收"`
+	Installation        *InventoryInstallation `json:"installation,omitempty" label:"节点安装回执"`
 }

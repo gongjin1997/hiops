@@ -523,7 +523,11 @@ SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations
 			return result, err
 		}
 		if next != "cancelled" && s.RecordInventoryChangeTx != nil {
-			if err := s.RecordInventoryChangeTx(ctx, tx, agent.Project, hostName, "release", release, "发布 "+application+" ("+next+")", releaseActor); err != nil {
+			summary := "应用 " + application + " 安装未完成"
+			if next == "succeeded" {
+				summary = "应用 " + application + " 已安装"
+			}
+			if err := s.RecordInventoryChangeTx(ctx, tx, agent.Project, hostName, application, release, summary, releaseActor); err != nil {
 				return result, err
 			}
 		}

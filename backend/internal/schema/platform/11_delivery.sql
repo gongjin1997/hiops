@@ -371,6 +371,9 @@ CREATE TABLE delivery_live_inventory_events (
  id text PRIMARY KEY,
  environment_id text NOT NULL,
  target_key text NOT NULL,
+ -- 空服务名表示整台主机都需要知晓的操作，同一事件只核对一次。
+ service_name text NOT NULL DEFAULT '',
+ stack_id text NOT NULL DEFAULT '',
  source_kind text NOT NULL CHECK (source_kind IN ('release','deploy_stack','ops_job','stack_ops','delivery_remove','k8s_drift')),
  run_id text NOT NULL DEFAULT '',
  summary text NOT NULL DEFAULT '',
@@ -379,7 +382,8 @@ CREATE TABLE delivery_live_inventory_events (
  acknowledged_by text NOT NULL DEFAULT '',
  acknowledged_at timestamptz
 );
-CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, at DESC, id DESC) WHERE acknowledged_at IS NULL;
+CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, service_name) WHERE acknowledged_at IS NULL;
+CREATE INDEX ON delivery_live_inventory_events (environment_id, target_key, (acknowledged_at IS NOT NULL), at DESC, id DESC);
 
 -- 容器服务的清单版本。
 CREATE TABLE delivery_k8s_manifest_revisions (

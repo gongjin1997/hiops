@@ -39,6 +39,7 @@ const noMembers = "无法确认堆栈全部成员都已接入 hiops-agent、属�
 
 type OpsBinding struct {
 	CheckScope
+	ServiceName       string
 	Run, Revision     string // the execution and the template revision of the stack
 	Config            contract.StackOpsConfig
 	Members           []CheckMember
@@ -85,11 +86,11 @@ func (s CheckScope) Read(ctx context.Context, tx *sql.Tx, mode OpsRead) (*OpsBin
 	var template, version string
 	var ready bool
 	var state []byte
-	err := tx.QueryRowContext(ctx, `SELECT d.template_id,d.template_version,d.template_revision,d.execution_run_id,
+	err := tx.QueryRowContext(ctx, `SELECT d.template_id,d.template_version,d.template_revision,d.execution_run_id,d.service_name,
  r.status IN ('succeeded','succeeded_with_warnings'),CASE WHEN $3 THEN d.ops_check END
  FROM deploy_stacks d JOIN exec_runs r ON `+RunJoin+` AND r.environment_id=$2
  WHERE d.id=$1 AND d.template_id<>'' AND EXISTS(
- SELECT FROM env_storages WHERE environment_id=$2 AND namespace=current_schema())`+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &ready, &state)
+ SELECT FROM env_storages WHERE environment_id=$2 AND namespace=current_schema())`+suffix, s.ID, s.Env, mode.checks()).Scan(&template, &version, &b.Revision, &b.Run, &b.ServiceName, &ready, &state)
 	if err != nil {
 		return nil, err
 	}

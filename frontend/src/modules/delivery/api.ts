@@ -10,8 +10,11 @@ import type {
   DeliveryPlan,
   DeliveryLedgerPage,
   ImportRequest,
+  AcknowledgeExternalEventsRequest,
+  InventoryEventPage,
   K8sDriftReport,
   LedgerEntry,
+  InventoryExternalEvent,
   LiveInventoryEntry,
   LiveWorkloadSpec,
   OverviewAttention,
@@ -68,6 +71,7 @@ export type {
   DeliveryProject,
   K8sDriftReport,
   LedgerEntry,
+  InventoryExternalEvent,
   LiveInventoryEntry,
   LiveWorkloadSpec,
   ParamDefinition,
@@ -545,12 +549,34 @@ export const useRunningSpecs = (env: string, product: string, enabled = true) =>
     enabled: enabled && !!product,
   })
 
-export const acknowledgeInventoryExternalEvents = (env: string, targetKey: string) =>
-  api.post<{ acknowledged: number }>(
-    envApi(env, '/site/inventory/acknowledge'),
-    { targetKey },
-    { idempotent: true },
-  )
+export const useInventoryChanges = (
+  env: string,
+  entry: LiveInventoryEntry,
+  state: 'pending' | 'reviewed',
+  page: number,
+  pageSize: number,
+) => {
+  const query = {
+    serviceName: entry.serviceName,
+    targetKey: entry.targetKey,
+    state,
+    page,
+    pageSize,
+  }
+  return useQuery({
+    queryKey: [...deliveryKeys.inventory(env, entry.product), 'changes', query],
+    queryFn: ({ signal }) =>
+      api.get<InventoryEventPage>(envApi(env, '/site/inventory/changes'), { signal, query }),
+  })
+}
+
+export const acknowledgeInventoryExternalEvents = (
+  env: string,
+  body: AcknowledgeExternalEventsRequest,
+) =>
+  api.post<{ acknowledged: number }>(envApi(env, '/site/inventory/acknowledge'), body, {
+    idempotent: true,
+  })
 
 export const runK8sDriftCheck = (env: string, serviceName?: string) =>
   api.post<K8sDriftReport>(envApi(env, '/k8s/drift-check'), serviceName ? { serviceName } : {}, {

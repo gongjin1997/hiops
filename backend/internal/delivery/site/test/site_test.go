@@ -324,8 +324,10 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 	if len(invBefore.Items) != 1 || invBefore.Items[0].ExternalChanges != 1 {
 		t.Fatalf("B09: expected externalChanges=1 after ops job, got %+v", invBefore.Items)
 	}
-	if len(invBefore.Items[0].RecentExternalEvents) != 1 || invBefore.Items[0].RecentExternalEvents[0].SourceKind != "ops_job" {
-		t.Fatalf("B09: expected recent external event sourceKind=ops_job, got %+v", invBefore.Items[0].RecentExternalEvents)
+	var events site.InventoryEventPage
+	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory/changes?serviceName=auth-svc&targetKey="+nodeName, nil, http.StatusOK, &events)
+	if events.Total != 1 || len(events.Items) != 1 || events.Items[0].SourceKind != "ops_job" || events.Items[0].RunID != ack.ID {
+		t.Fatalf("expected one ops job with source id: %+v", events)
 	}
 
 	// Acknowledge external changes -> externalChanges MUST become 0!
@@ -333,7 +335,7 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 		Acknowledged int64 `json:"acknowledged"`
 	}
 	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/site/inventory/acknowledge", map[string]any{
-		"targetKey": nodeName,
+		"targetKey": nodeName, "serviceName": "auth-svc", "eventIds": []string{events.Items[0].ID},
 	}, http.StatusOK, &ackResp)
 	if ackResp.Acknowledged != 1 {
 		t.Fatalf("B09: expected acknowledged=1, got %+v", ackResp)
@@ -343,7 +345,7 @@ func TestB09ExternalOpsJobMarksLiveInventoryAndAcknowledgePostgres(t *testing.T)
 		Items []site.LiveInventoryEntry `json:"items"`
 	}
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/site/inventory?serviceName=auth-svc", nil, http.StatusOK, &invAfter)
-	if len(invAfter.Items) != 1 || invAfter.Items[0].ExternalChanges != 0 || len(invAfter.Items[0].RecentExternalEvents) != 0 {
+	if len(invAfter.Items) != 1 || invAfter.Items[0].ExternalChanges != 0 {
 		t.Fatalf("B09: expected externalChanges=0 after acknowledge, got %+v", invAfter.Items)
 	}
 }

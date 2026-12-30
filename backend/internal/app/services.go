@@ -80,7 +80,13 @@ func (s *Server) StackOpsService() *stackops.Service {
 		ReadStackSharedParams:  deployapi.StackOpsSharedParams,
 		GetTemplateStackOpsTx:  depstack.GetTemplateStackOpsTx,
 		SaveTemplateStackOpsTx: depstack.SaveTemplateStackOpsTx,
-		RecordExternalChange:   s.Sites.RecordExternalChangeIfTracked,
+		RecordCommandTx: func(ctx context.Context, tx *sql.Tx, b *depstack.OpsBinding, jobID, cmd, actor string) error {
+			changes := make([]site.ExternalChange, 0, len(b.Members))
+			for _, m := range b.Members {
+				changes = append(changes, site.ExternalChange{TargetKey: m.HostName, Summary: "堆栈命令 " + cmd})
+			}
+			return s.Sites.RecordExternalChangesIfTrackedTx(ctx, tx, b.Env, site.ExternalSource{Kind: "stack_ops", RunID: jobID, Actor: actor, StackID: b.ID, ServiceName: b.ServiceName}, changes)
+		},
 	}
 }
 
@@ -100,7 +106,9 @@ func (s *Server) ReleaseService() *release.Service {
 			}
 			return enroll.ProvisionInFlight(ctx, tx, nodeID)
 		},
-		RecordInventoryChangeTx: s.Sites.RecordExternalChangeIfTrackedTx,
+		RecordInventoryChangeTx: func(ctx context.Context, tx *sql.Tx, env, target, app, id, summary, actor string) error {
+			return s.Sites.RecordExternalChangesIfTrackedTx(ctx, tx, env, site.ExternalSource{Kind: "release", RunID: id, Actor: actor, Application: app}, []site.ExternalChange{{TargetKey: target, Summary: summary}})
+		},
 	}
 }
 
@@ -155,9 +163,9 @@ func (s *Server) targetsFinishedTx(ctx context.Context, tx *sql.Tx, run executio
 	}
 	// B09: one external event per changed, tracked host target.
 	// Releases record theirs when the node reports.
-	sourceKind := "ops_job"
+	source := site.ExternalSource{Kind: "ops_job", RunID: run.ID, Actor: run.Actor}
 	if run.Kind == execution.KindTemplate {
-		sourceKind = "deploy_stack"
+		source.Kind, source.ServiceName = "deploy_stack", run.ServiceName
 	}
 	name := strings.TrimSpace(run.Name)
 	changes := make([]site.ExternalChange, 0, len(items))
@@ -172,7 +180,7 @@ func (s *Server) targetsFinishedTx(ctx context.Context, tx *sql.Tx, run executio
 		}
 		changes = append(changes, site.ExternalChange{TargetKey: target.TargetKey, Summary: summary})
 	}
-	return s.Sites.RecordExternalChangesIfTrackedTx(ctx, tx, run.EnvID, sourceKind, run.ID, run.Actor, changes)
+	return s.Sites.RecordExternalChangesIfTrackedTx(ctx, tx, run.EnvID, source, changes)
 }
 
 func (s *Server) newVersionService() *version.Service {

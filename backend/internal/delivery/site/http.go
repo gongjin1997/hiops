@@ -33,6 +33,13 @@ func init() {
 				openapi.StringParameter("query", "product", "产品标识", false),
 				openapi.StringParameter("query", "serviceName", "服务名称", false),
 			}},
+			"GET /environments/{environment}/site/inventory/changes": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "serviceName", "台账服务名", true),
+				openapi.StringParameter("query", "targetKey", "主机或工作负载", true),
+				openapi.StringParameter("query", "state", "pending 待核对（默认），reviewed 已核对", false),
+				openapi.StringParameter("query", "page", "页码，默认 1", false),
+				openapi.StringParameter("query", "pageSize", "每页条数，默认 20，最多 200", false),
+			}},
 			"GET /environments/{environment}/site/inventory/running-specs": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "product", "产品标识，按该产品内的服务汇总", true),
 			}},
@@ -105,12 +112,17 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 			return s.GetRunningSpecs(ctx, env, product)
 		}, "product")
 
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: "/site/inventory/changes", Response: InventoryEventPage{},
+		Permission: perm.PermDeliveryProjectRead, Summary: "查询指定实例及共享主机的台账外变更",
+	}, s.handleInventoryChanges)
+
 	siteWrite(s, m, 64<<10, httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: "/site/inventory/acknowledge", Response: struct {
 			Acknowledged int `json:"acknowledged"`
 		}{},
 		Permission: perm.PermDeliveryProjectExecute,
-		Summary:    "确认已核对主机的台账外操作记录（B09）",
+		Summary:    "仅确认本次已核对的实例或主机级变更",
 	}, s.handleAcknowledgeExternalEvents)
 }
 
@@ -250,17 +262,4 @@ func siteList[T any](s *Service, m *http.ServeMux, suffix, permission, summary s
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "total": len(items)})
 	})
-}
-
-func (s *Service) handleAcknowledgeExternalEvents(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req AcknowledgeExternalEventsRequest) {
-	if strings.TrimSpace(req.TargetKey) == "" {
-		httpx.FailField(w, "targetKey", "目标主机不能为空")
-		return
-	}
-	n, err := s.AcknowledgeExternalEvents(r.Context(), r.PathValue("environment"), req.TargetKey, actor.ID, actor.Name, actorSubj(r))
-	if err != nil {
-		httpx.InternalError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"acknowledged": n})
 }

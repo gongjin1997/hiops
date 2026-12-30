@@ -62,6 +62,18 @@ const hostRow = {
   artifactDigest: 'art-sha-1234567890abcdef',
   paramSnapshotDigest: 'param-sha-abcdef1234567890',
   lastExecutionId: 'run-host-123',
+  externalChanges: 2,
+  project: { id: 'prj', name: '冬季交付', status: 'accepted', acceptedAt: '2026-12-18T01:00:00Z' },
+  installation: {
+    releaseId: 'patch',
+    application: 'order',
+    artifactName: '订单软件',
+    artifactVersion: '2.1',
+    artifactSha256: 'a'.repeat(64),
+    configVersionId: 'pinned-17',
+    configSha256: 'b'.repeat(64),
+    installedAt: '2026-12-19T01:00:00Z',
+  },
   lastCheckStatus: 'passed',
   lastCheckAt: '2026-12-20T07:05:00Z',
   runningSpec: undefined,
@@ -86,17 +98,30 @@ type Reply = () => Response
 let reads: string[] = []
 const inventories: string[] = []
 
-function mount(opts: { cluster?: boolean; reply?: Reply } = {}) {
+function mount(
+  opts: {
+    cluster?: boolean
+    reply?: Reply
+    canReview?: boolean
+    review?: (body: unknown) => void
+  } = {},
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  const perms = ['delivery.project:read', 'env.settings:read']
+  const perms = [
+    'delivery.project:read',
+    'env.settings:read',
+    'ops.record:read',
+    'deploy.record:read',
+  ]
+  if (opts.canReview) perms.push('delivery.project:execute')
   client.setQueryData(authKeys.navigation('lab'), {
     environmentId: 'lab',
     permissions: perms,
     envPermissions: perms,
   })
-  vi.stubGlobal('fetch', async (input: string) => {
+  vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
     const url = new URL(input, 'http://localhost')
     const path = url.pathname.replace('/api/v1', '')
     if (path === '/environments/lab/integrations/k8s_cluster')
@@ -125,6 +150,36 @@ function mount(opts: { cluster?: boolean; reply?: Reply } = {}) {
     if (path === '/environments/lab/site/inventory') {
       inventories.push(url.search)
       return Response.json({ items: [ledger, hostRow] })
+    }
+    if (path.endsWith('/inventory/changes')) {
+      if (
+        url.searchParams.get('serviceName') !== 'order' ||
+        url.searchParams.get('targetKey') !== 'host-1'
+      )
+        return Response.json({}, { status: 400 })
+      const events = [
+        {
+          id: 'r1',
+          serviceName: 'order',
+          sourceKind: 'release',
+          runId: 'patch',
+          summary: '紧急修复',
+          at: '2026-12-19T01:00:00Z',
+        },
+        {
+          id: 's2',
+          sourceKind: 'deploy_stack',
+          runId: 'run',
+          stackId: 'stack',
+          summary: '主机配置变更',
+          at: '2026-12-18T01:00:00Z',
+        },
+      ]
+      return Response.json({ items: events, total: 2, page: 1, pageSize: 20 })
+    }
+    if (path.endsWith('/inventory/acknowledge')) {
+      opts.review?.(JSON.parse(String(init?.body)))
+      return Response.json({ acknowledged: 1 })
     }
     if (path.endsWith('/live-spec')) {
       reads.push(path.replace('/environments/lab', '') + url.search)
@@ -255,4 +310,51 @@ it('主机实例和没有登记集群的环境都没有这个操作', async () =
   const row = (await screen.findByText('container:gateway')).closest('tr')!
   expect(within(row).queryByRole('button', { name: '读集群规格' })).toBeNull()
   expect(within(row).queryByRole('link', { name: '执行记录' })).toBeNull()
+})
+
+async function openHost() {
+  fireEvent.click(await screen.findByRole('tab', { name: /现网实例/ }))
+  await screen.findByText('container:gateway')
+  fireEvent.click(screen.getAllByText('order')[0])
+  fireEvent.click(await screen.findByRole('button', { name: 'host-1' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await dialog.findByText('紧急修复')
+  return dialog
+}
+
+it('实例详情分开展示验收工程、安装制品和配置修订，读者可以追到来源但不能核对', async () => {
+  mount()
+  const dialog = await openHost()
+  expect(dialog.getByRole('link', { name: '冬季交付' }).getAttribute('href')).toBe(
+    '/console/env/lab/delivery/projects/prj/accept',
+  )
+  expect(dialog.getByText('pinned-17')).toBeTruthy()
+  expect(dialog.getByRole('link', { name: '软件发布' }).getAttribute('href')).toBe(
+    '/console/env/lab/apps/records/releases/patch',
+  )
+  expect(dialog.getByRole('link', { name: '部署堆栈' }).getAttribute('href')).toBe(
+    '/console/env/lab/apps/records/stacks/stack',
+  )
+  expect(dialog.getByText('整台主机')).toBeTruthy()
+  expect(dialog.queryByRole('checkbox')).toBeNull()
+  expect(dialog.queryByRole('button', { name: '确认已核对' })).toBeNull()
+})
+
+it('只提交选中的变更，主机级记录在确认前说明共享范围', async () => {
+  const review = vi.fn()
+  mount({ canReview: true, review })
+  const dialog = await openHost()
+  const row = dialog.getByText('主机配置变更').closest('tr')!
+  fireEvent.click(within(row).getByRole('checkbox'))
+  fireEvent.click(await dialog.findByRole('button', { name: '确认已核对' }))
+  await screen.findByText(/其中 1 条为主机级操作/)
+  expect(review).not.toHaveBeenCalled()
+  fireEvent.click(screen.getAllByRole('button', { name: '确认已核对' }).at(-1)!)
+  await waitFor(() =>
+    expect(review).toHaveBeenCalledWith({
+      targetKey: 'host-1',
+      serviceName: 'order',
+      eventIds: ['s2'],
+    }),
+  )
 })

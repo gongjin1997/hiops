@@ -111,6 +111,8 @@ export interface AccountResult {
 }
 
 export interface AcknowledgeExternalEventsRequest {
+  eventIds: string[];
+  serviceName: string;
   targetKey: string;
 }
 
@@ -2162,13 +2164,43 @@ export interface IntegrationView {
   updatedBy?: string;
 }
 
+export interface InventoryEventPage {
+  items: InventoryExternalEvent[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
 export interface InventoryExternalEvent {
+  acknowledgedAt?: string;
+  acknowledgedBy?: string;
   actor?: string;
   at: string;
   id: string;
   runId?: string;
-  sourceKind: string;
+  serviceName?: string;
+  sourceKind: "release" | "deploy_stack" | "ops_job" | "stack_ops" | "delivery_remove" | "k8s_drift";
+  stackId?: string;
   summary?: string;
+}
+
+export interface InventoryInstallation {
+  application: string;
+  artifactName: string;
+  artifactSha256: string;
+  artifactVersion: string;
+  configSha256: string;
+  configVersionId: string;
+  installedAt: string;
+  releaseId: string;
+}
+
+export interface InventoryProject {
+  acceptedAt?: string;
+  id: string;
+  name: string;
+  signedAt?: string;
+  status: string;
 }
 
 export interface K8sDriftCheckRequest {
@@ -2238,6 +2270,7 @@ export interface LiveInventoryEntry {
   artifactDigest?: string;
   envId: string;
   externalChanges: number;
+  installation?: InventoryInstallation;
   lastCheckAt?: string;
   lastCheckStatus?: string;
   lastExecutionId?: string;
@@ -2245,7 +2278,7 @@ export interface LiveInventoryEntry {
   previousVersion?: string;
   previousVersionId?: string;
   product: string;
-  recentExternalEvents?: InventoryExternalEvent[];
+  project?: InventoryProject;
   runningReplicas: number;
   runningSpec?: Record<string, string>;
   serviceName: string;
@@ -5411,6 +5444,9 @@ export interface APIPaths {
   };
   "/environments/{environment}/site/inventory/acknowledge": {
     post: { operationId: "postEnvironmentsEnvironmentSiteInventoryAcknowledge"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/site/inventory/changes": {
+    get: { operationId: "getEnvironmentsEnvironmentSiteInventoryChanges"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/site/inventory/products": {
     get: { operationId: "getEnvironmentsEnvironmentSiteInventoryProducts"; scope: "environment"; error: ErrorEnvelope };

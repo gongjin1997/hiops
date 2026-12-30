@@ -12,7 +12,6 @@ import { formatTime } from '@/lib/format'
 import { useAction } from '@/lib/query/action'
 import { enc } from '@/lib/request/client'
 import {
-  acknowledgeInventoryExternalEvents,
   deliveryKeys,
   runK8sDriftCheck,
   useEnvVersions,
@@ -22,6 +21,7 @@ import {
   type LiveInventoryEntry,
   type ServiceSpec,
 } from '../api'
+import { InventoryDrawer } from '../sections/InventoryDrawer'
 import { LiveSpecModal } from '../sections/LiveSpecModal'
 import { labelOf } from '@/lib/status'
 import { tierOrder } from '../util'
@@ -49,7 +49,6 @@ import {
   TIME_WIDTH,
   toast,
   Tooltip,
-  useConfirm,
 } from '@/kit'
 
 const C = msg.delivery.catalog
@@ -60,7 +59,6 @@ export function ServiceCatalogPage() {
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const canExec = perms.has('delivery.project:execute')
-  const confirm = useConfirm()
 
   const cluster = useManifestCluster(env)
   const versions = useEnvVersions(env)
@@ -74,6 +72,7 @@ export function ServiceCatalogPage() {
   const [selectedService, setSelectedService] = useState('')
   const [detailTab, setDetailTab] = useState('basic')
   const [liveEntry, setLiveEntry] = useState<LiveInventoryEntry>()
+  const [detail, setDetail] = useState<LiveInventoryEntry>()
 
   const services = useMemo(() => {
     const kw = q.trim().toLowerCase()
@@ -108,13 +107,15 @@ export function ServiceCatalogPage() {
     [inventory.data, activeSpec],
   )
 
-  const ackExternal = useAction(
-    (targetKey: string) => acknowledgeInventoryExternalEvents(env, targetKey),
-    {
-      invalidate: [deliveryKeys.inventory(env, product)],
-      success: C.acknowledgedExternal,
-    },
-  )
+  const selected =
+    detail &&
+    svcInstances.find(
+      (it) =>
+        it.envId === detail.envId &&
+        it.product === detail.product &&
+        it.serviceName === detail.serviceName &&
+        it.targetKey === detail.targetKey,
+    )
   const k8sDrift = useAction((serviceName: string) => runK8sDriftCheck(env, serviceName), {
     invalidate: [deliveryKeys.inventory(env, product)],
     onSuccess: (res) => void toast.info(C.k8sDriftResult(res.checkedObjects, res.driftedCount)),
@@ -157,16 +158,16 @@ export function ServiceCatalogPage() {
     },
   ]
 
-  // 1280 宽下服务目录右栏约 722px：默认列放得下（DESIGN.md「表格」），形态、上一版本、制品摘要、参数快照和检查时间可在列设置里打开
+  // 交付记录与节点回执分列，较窄窗口在实例详情中查看验收状态。
   const instCols: Column<LiveInventoryEntry>[] = [
     {
       key: 'tgt',
       title: C.instanceCols.target,
       ellipsis: true,
       render: (_, r) => (
-        <span title={r.targetKey}>
+        <NameLink pressed={selected === r} onClick={() => setDetail(r)}>
           <Mono>{r.targetKey}</Mono>
-        </span>
+        </NameLink>
       ),
     },
     {
@@ -207,6 +208,29 @@ export function ServiceCatalogPage() {
       render: (_, r) => (r.previousVersion ? <Mono>{r.previousVersion}</Mono> : msg.common.empty),
     },
     {
+      key: 'installed',
+      title: C.instanceCols.installation,
+      width: 98,
+      ellipsis: true,
+      defaultHidden: showContainer,
+      render: (_, r) =>
+        r.installation ? (
+          <NameLink onClick={() => setDetail(r)}>
+            <Mono>{r.installation.artifactVersion}</Mono>
+          </NameLink>
+        ) : (
+          msg.common.empty
+        ),
+    },
+    {
+      key: 'acceptance',
+      title: C.instanceCols.acceptance,
+      width: 100,
+      showFrom: 870,
+      render: (_, r) =>
+        r.project ? <Status domain="project" value={r.project.status} /> : msg.common.empty,
+    },
+    {
       key: 'tpl',
       title: C.instanceCols.template,
       width: 100,
@@ -245,7 +269,7 @@ export function ServiceCatalogPage() {
       title: C.instanceCols.lastExecution,
       width: 80,
       render: (_, r) =>
-        r.lastExecutionId ? (
+        r.lastExecutionId && perms.has('ops.record:read') ? (
           <span title={r.lastExecutionId}>
             <NameLink to={envHref(env, `ops/runs/${enc(r.lastExecutionId)}`)}>
               {C.viewExecution}
@@ -280,59 +304,35 @@ export function ServiceCatalogPage() {
     {
       key: 'external',
       title: C.instanceCols.external,
-      width: 116,
-      render: (_, r) =>
-        (r.externalChanges ?? 0) > 0 ? (
-          <Tooltip
-            content={
-              <div className="flex flex-col gap-1">
-                {(r.recentExternalEvents ?? []).map((ev) => (
-                  <span key={ev.id}>
-                    {C.externalEventLine(
-                      labelOf(C.externalSource, ev.sourceKind, 'delivery.externalSource'),
-                      formatTime(ev.at),
-                      ev.actor || msg.common.empty,
-                    )}
-                  </span>
-                ))}
-              </div>
-            }
-          >
-            <span>
-              <StatusTag tone="warning">{C.externalChangesBadge}</StatusTag>
-            </span>
-          </Tooltip>
-        ) : (
-          msg.common.empty
-        ),
-    },
-    {
-      key: 'ops',
-      title: C.instanceCols.actions,
-      width: 92,
+      width: 104,
       render: (_, r) => (
-        <RowActions
-          max={1}
-          actions={[
-            showContainer && (r.targetKind === 'container' || r.targetKind === 'k8s')
-              ? { key: 'live', label: C.live.action, onClick: () => setLiveEntry(r) }
-              : false,
-            canExec && (r.externalChanges ?? 0) > 0
-              ? {
-                  key: 'ackExternal',
-                  label: C.acknowledgeExternal,
-                  onClick: () =>
-                    void confirm({
-                      title: C.acknowledgeExternalTitle(r.targetKey),
-                      okText: C.acknowledgeExternal,
-                      onOk: () => ackExternal.mutateAsync(r.targetKey),
-                    }),
-                }
-              : false,
-          ]}
-        />
+        <NameLink onClick={() => setDetail(r)}>
+          {r.externalChanges > 0 ? (
+            <StatusTag tone="warning">{C.externalChangesBadge(r.externalChanges)}</StatusTag>
+          ) : (
+            C.openChanges
+          )}
+        </NameLink>
       ),
     },
+    ...(showContainer
+      ? [
+          {
+            key: 'ops',
+            title: C.instanceCols.actions,
+            width: 100,
+            render: (_unknown: unknown, r: LiveInventoryEntry) =>
+              r.targetKind === 'container' ? (
+                <RowActions
+                  max={1}
+                  actions={[{ key: 'live', label: C.live.action, onClick: () => setLiveEntry(r) }]}
+                />
+              ) : (
+                msg.common.empty
+              ),
+          },
+        ]
+      : []),
   ]
 
   // 还没有产品版本：整张卡片一个空态，不分栏（左右各写一遍“没有版本”没有意义）
@@ -474,6 +474,20 @@ export function ServiceCatalogPage() {
               rowKey={(r) => `${r.serviceName}:${r.targetKey}`}
               query={inventory}
               empty={{ title: C.instancesEmpty }}
+            />
+          )}
+          {selected && (
+            <InventoryDrawer
+              key={JSON.stringify([
+                env,
+                selected.product,
+                selected.serviceName,
+                selected.targetKey,
+              ])}
+              env={env}
+              entry={selected}
+              canExec={canExec}
+              close={() => setDetail(undefined)}
             />
           )}
           {liveEntry && showContainer && liveEntry.serviceName === activeSpec.name && (

@@ -38,7 +38,7 @@ type Service struct {
 	// RecordInventoryChangeTx records a finished release task against a host
 	// tracked in the delivery inventory, through the delivery inventory's
 	// single entry point.
-	RecordInventoryChangeTx func(ctx context.Context, tx *sql.Tx, envID, targetKey, sourceKind, runID, summary, actor string) error
+	RecordInventoryChangeTx func(ctx context.Context, tx *sql.Tx, envID, targetKey, application, runID, summary, actor string) error
 
 	downloads downloadConcurrencyTracker
 }
