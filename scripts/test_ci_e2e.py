@@ -188,7 +188,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
         version = "2.4.6.8"
         ver_id = "ver-sample-001"
         manifest_sha = hashlib.sha256(b"manifest-v2-sample").hexdigest()
-        storage_loc = f"/host-software/versions/{product}/{version}/sample-sample.txt"
+        storage_loc = f"/host-software/versions/{product}/{version}/artifact-0"
 
         ver_row = {
             "id": ver_id,
@@ -218,7 +218,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             pkg = sw / env_hash / pkg_name
             pkg.write_bytes(pkg_bytes)
             pkg.chmod(0o400)
-            art_path = sw / "versions" / product / version / "sample-sample.txt"
+            art_path = sw / "versions" / product / version / "artifact-0"
             art_path.parent.mkdir(parents=True, exist_ok=True)
             art_path.write_bytes(art_bytes)
             art_path.chmod(0o400)
@@ -325,7 +325,6 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
                                 "path": a["relPath"],
                                 "checksum_sha256": a["sha256"],
                                 "size": a["size"],
-                                "storageLocation": a["storageLocation"],
                                 "transferred": a["transferred"],
                             }
                             for a in art_rows
@@ -497,7 +496,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             fx = self._build_fixture_tree(Path(td))
             src_sw = fx["src"] / "software-packages"
             rest_sw = fx["restored"] / "software-packages"
-            art_file = rest_sw / "versions" / fx["product"] / fx["version"] / "sample-sample.txt"
+            art_file = rest_sw / "versions" / fx["product"] / fx["version"] / "artifact-0"
 
             # 1-byte tamper -> SHA-256 mismatch
             art_file.chmod(0o600)
@@ -507,7 +506,7 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
 
             # Hardlink to source -> inode isolation failure
             art_file.unlink()
-            os.link(src_sw / "versions" / fx["product"] / fx["version"] / "sample-sample.txt", art_file)
+            os.link(src_sw / "versions" / fx["product"] / fx["version"] / "artifact-0", art_file)
             with self.assertRaises(AssertionError):
                 vrv.verify_product_version_artifacts_on_disk(src_sw, rest_sw, fx["art_rows"])
 
@@ -542,19 +541,20 @@ class VerifyRestoreVersionsTest(unittest.TestCase):
             with self.assertRaises(AssertionError):
                 vrv.verify_restored_version_api("http://example.com:17880", "pw-test-123", ver, arts)
 
-            # Tampered checksum_sha256 raises AND still logs out in finally
-            server, thread, origin, state = self._start_mock_api(
-                ver, arts, mutate_detail=lambda d: d["artifacts"][0].update({"checksum_sha256": "f" * 64})
-            )
-            try:
-                with self.assertRaises(AssertionError):
-                    vrv.verify_restored_version_api(origin, "pw-test-123", ver, arts)
-            finally:
-                server.shutdown()
-                server.server_close()
-                thread.join(timeout=3)
-            self.assertTrue(state["logout_called"], "logout must still run on API mismatch")
-            self.assertFalse(state["logged_in"])
+            # The API must return the digest but never expose an internal storage path.
+            for patch in ({"checksum_sha256": "f" * 64}, {"storageLocation": arts[0]["storageLocation"]}):
+                server, thread, origin, state = self._start_mock_api(
+                    ver, arts, mutate_detail=lambda d: d["artifacts"][0].update(patch)
+                )
+                try:
+                    with self.assertRaises(AssertionError):
+                        vrv.verify_restored_version_api(origin, "pw-test-123", ver, arts)
+                finally:
+                    server.shutdown()
+                    server.server_close()
+                    thread.join(timeout=3)
+                self.assertTrue(state["logout_called"], "logout must still run on API mismatch")
+                self.assertFalse(state["logged_in"])
 
             # Session still active after logout -> rejected
             server2, thread2, origin2, _ = self._start_mock_api(ver, arts, keep_session_after_logout=True)

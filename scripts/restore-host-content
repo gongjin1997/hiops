@@ -183,12 +183,10 @@ def _parse_version_artifacts(rows, max_version_bytes=MAX_VERSION_ARTIFACT_BYTES)
     if max_version_bytes <= 0:
         raise ValueError("版本制品大小限额无效")
     expected = {}
-    ready_pairs = set()
+    counts = {}
     for row in rows:
         product = row.get('product')
         version = row.get('version')
-        artifact_id = row.get('artifactId')
-        rel_path = row.get('relPath')
         sha256 = row.get('sha256')
         size_bytes = row.get('sizeBytes')
         storage_location = row.get('storageLocation')
@@ -196,25 +194,6 @@ def _parse_version_artifacts(rows, max_version_bytes=MAX_VERSION_ARTIFACT_BYTES)
             raise ValueError("版本产品标识无效")
         if not isinstance(version, str) or not VERSION_SEG_RE.fullmatch(version):
             raise ValueError("版本编号无效")
-        if not isinstance(artifact_id, str):
-            raise ValueError("版本制品编号无效")
-        artifact_id = artifact_id.strip()
-        if not artifact_id or any(ch in artifact_id for ch in ('/', '\\', '\x00')):
-            raise ValueError("版本制品编号无效")
-        if not isinstance(rel_path, str):
-            raise ValueError("版本制品相对路径无效")
-        rel_path = rel_path.strip()
-        if not rel_path or '\\' in rel_path or '\x00' in rel_path:
-            raise ValueError("版本制品相对路径无效")
-        rel_posix = PurePosixPath(rel_path)
-        if '..' in rel_posix.parts:
-            raise ValueError("版本制品相对路径无效")
-        base = rel_posix.name
-        if not base or base in ('.', '..') or any(ch in base for ch in ('/', '\\', '\x00')):
-            raise ValueError("版本制品文件名无效")
-        filename = f"{artifact_id}-{base}"
-        if filename in ('.', '..') or filename.startswith('.hiops_import_') or any(ch in filename for ch in ('/', '\\', '\x00')):
-            raise ValueError("版本制品目标文件名无效")
         if not isinstance(sha256, str) or not SHA256_RE.fullmatch(sha256.strip().lower()):
             raise ValueError("版本制品 SHA-256 无效")
         if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 0 or size_bytes > max_version_bytes:
@@ -222,19 +201,22 @@ def _parse_version_artifacts(rows, max_version_bytes=MAX_VERSION_ARTIFACT_BYTES)
         if not isinstance(storage_location, str) or not storage_location.startswith('/') or '\\' in storage_location or '\x00' in storage_location:
             raise ValueError("版本制品存储路径无效")
         loc_path = PurePosixPath(storage_location)
-        if '..' in loc_path.parts or len(loc_path.parts) < 6 or loc_path.parts[-4:] != ('versions', product, version, filename):
+        if (loc_path.root != '/' or str(loc_path) != storage_location or '..' in loc_path.parts
+                or len(loc_path.parts) < 6 or loc_path.parts[-4:-1] != ('versions', product, version)):
             raise ValueError("版本制品存储路径与版本记录不一致")
-        key = PurePosixPath('versions', product, version, filename)
+        key = PurePosixPath(*loc_path.parts[-4:])
         if key in expected:
             raise ValueError("版本制品路径重复")
-        expected[key] = {
-            'product': product,
-            'version': version,
-            'sha256': sha256.strip().lower(),
-            'size_bytes': size_bytes,
-        }
-        ready_pairs.add((product, version))
-    return expected, ready_pairs
+        expected[key] = {'sha256': sha256.strip().lower(), 'size_bytes': size_bytes}
+        pair = (product, version)
+        counts[pair] = counts.get(pair, 0) + 1
+
+    # version.artifactFile 按清单顺序从零编号，数据库查询顺序和制品名称都不能用来推算文件名。
+    for (product, version), count in counts.items():
+        folder = PurePosixPath('versions', product, version)
+        if any(folder / f'artifact-{i}' not in expected for i in range(count)):
+            raise ValueError("版本制品存储路径不是从零连续编号的文件")
+    return expected, set(counts)
 
 
 def _parse_importing_versions(rows):
