@@ -27,6 +27,8 @@ const (
 	ScriptRegistryKeyPath  = OperationPrefix + "scripts/key"
 	ScriptSigningKeyBytes  = 32
 	MaxSignedScripts       = 512
+	MaxScriptParams        = 64
+	MaxScriptValueBytes    = 2048
 	MaxRevokedDigests      = 2048
 )
 
@@ -100,9 +102,33 @@ func CanonicalScriptType(scriptType string) string {
 	}
 }
 
-// ValidScriptParamName checks parameter identifier safety.
-func ValidScriptParamName(name string) bool {
+// IsScriptIdentifier checks the spelling without accepting a reserved name for use.
+func IsScriptIdentifier(name string) bool {
 	return scriptParamNamePattern.MatchString(name)
+}
+
+// ValidScriptParamName applies the node's environment rules at registration too.
+func ValidScriptParamName(key string) bool {
+	switch key {
+	case "PATH", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "CDPATH", "GCONV_PATH", "LC_ALL", "LANG", "LOCPATH", "NLSPATH", "TMPDIR":
+		return false
+	}
+	return IsScriptIdentifier(key) && !strings.HasPrefix(key, "LD_") && !strings.HasPrefix(key, "PYTHON")
+}
+
+func CompileScriptParamRule(key, expr string) (*regexp.Regexp, error) {
+	if !ValidScriptParamName(key) || len(expr) == 0 || len(expr) > 256 {
+		return nil, errors.New("脚本参数名或正则规则无效")
+	}
+	rule, err := regexp.Compile("^(?:" + expr + ")$")
+	if err != nil {
+		return nil, errors.New("脚本参数正则表达式无效")
+	}
+	return rule, nil
+}
+
+func ValidScriptParamValue(value string) bool {
+	return len(value) <= MaxScriptValueBytes && !strings.ContainsRune(value, 0)
 }
 
 // SignScriptKeyRotation authenticates a rotated key (keyVersion > 1) using the
@@ -340,15 +366,12 @@ func normalizeRevokedDigests(in []string) ([]string, error) {
 }
 
 func validateSignedEntryParams(params map[string]string) error {
-	if len(params) > 64 {
+	if len(params) > MaxScriptParams {
 		return errors.New("脚本参数规则数量超出上限")
 	}
 	for k, expr := range params {
-		if !ValidScriptParamName(k) || len(expr) == 0 || len(expr) > 256 {
-			return errors.New("脚本参数名或正则规则无效")
-		}
-		if _, err := regexp.Compile("^(?:" + expr + ")$"); err != nil {
-			return errors.New("脚本参数正则表达式无效")
+		if _, err := CompileScriptParamRule(k, expr); err != nil {
+			return err
 		}
 	}
 	return nil

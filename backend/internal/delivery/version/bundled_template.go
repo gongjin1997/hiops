@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/deploy/configupdate"
 	"hiops/internal/deploy/contract"
@@ -145,7 +146,7 @@ func prepareBundle(raw []byte, m *ManifestV2, svc *ServiceSpec) (json.RawMessage
 			}
 			for _, k := range keys {
 				p := visible[k]
-				if p.IsSensitive() || !ValidScriptParamKey(k) || !ScriptReferencesParam(typ, in.Content, k) {
+				if p.IsSensitive() || !agentproto.ValidScriptParamName(k) || !ScriptReferencesParam(typ, in.Content, k) {
 					continue
 				}
 				add(contract.TemplateParam{Key: k, Type: bundledTemplateParamType(p.Type), Required: p.Required, DefaultValue: p.DefaultValue, Description: p.Description})

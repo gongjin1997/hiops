@@ -60,7 +60,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 	var rules map[string]string
 	params := make(map[string]string, len(given))
 	maps.Copy(params, given)
-	if json.Unmarshal(raw, &rules) != nil || rules == nil || len(rules) > 64 || len(params) > 64 {
+	if json.Unmarshal(raw, &rules) != nil || rules == nil || len(rules) > agentproto.MaxScriptParams || len(params) > agentproto.MaxScriptParams {
 		httpx.FailField(w, "params", "请核对脚本声明和参数数量")
 		return nil, false
 	}
@@ -73,12 +73,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 	}
 	var fe httpx.FieldErrors
 	for _, k := range slices.Sorted(maps.Keys(rules)) {
-		expr := rules[k]
-		if !version.ValidScriptParamKey(k) || len(expr) == 0 || len(expr) > 256 {
-			httpx.FailField(w, "params", "脚本参数声明不可用")
-			return nil, false
-		}
-		rule, err := regexp.Compile("^(?:" + expr + ")$")
+		rule, err := agentproto.CompileScriptParamRule(k, rules[k])
 		if err != nil {
 			httpx.FailField(w, "params", "脚本参数声明不可用")
 			return nil, false
@@ -94,7 +89,7 @@ func checkScriptParams(w http.ResponseWriter, raw []byte, given map[string]strin
 		switch {
 		case !ok:
 			fe.Add("params."+k, "请提供该声明的参数")
-		case len(value) > 2048 || strings.ContainsRune(value, 0):
+		case !agentproto.ValidScriptParamValue(value):
 			fe.Add("params."+k, "参数不能包含空字符或超过 2048 字节")
 		case credentialParam.MatchString(strings.ReplaceAll(k, "_", "")) || credentialText.MatchString(value) ||
 			recordformat.Protected(value) || httpx.RedactSensitiveText(value) != value:

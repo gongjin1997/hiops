@@ -2,14 +2,15 @@ package operation
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -37,8 +38,6 @@ func readLocalOperationFile(name string, limit int64) ([]byte, error) {
 	}
 	return data, nil
 }
-
-var operationParam = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
 
 // Keep registered script output small while always draining both process streams.
 type basicOutput struct{ data bytes.Buffer }
@@ -74,54 +73,11 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 			}
 		}
 	}
-	execUser := signed.ExecuteUser
-	if execUser == "" {
-		execUser = w.User
+	cmd, message, runErr := a.runScript(ctx, signed, source, w.User, w.Parameters)
+	if cmd == nil {
+		return "", nil, runErr
 	}
-	paramRules := signed.Parameters
-	workDirFile := filepath.Join(a.Opts.Root, "script")
-	var interpreter string
-	var arguments []string
-	switch signed.ScriptType {
-	case "shell", "sh":
-		interpreter, arguments = "/bin/sh", []string{"-s"}
-	case "python", "python3":
-		interpreter, arguments = "/usr/bin/python3", []string{"-I", "-"}
-	default:
-		return "", nil, basicFileError("节点未登记该脚本类型")
-	}
-	if len(w.Parameters) != len(paramRules) {
-		return "", nil, basicFileError("运维脚本参数与节点登记不符")
-	}
-	var keys []string
-	for key := range paramRules {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
-	for _, key := range keys {
-		value, ok := w.Parameters[key]
-		expression := paramRules[key]
-		if !ok || len(expression) == 0 || len(expression) > 256 || !operationParam.MatchString(key) || len(value) > 2048 || reservedEnvKey(key) {
-			return "", nil, basicFileError("运维脚本参数与节点登记不符")
-		}
-		valid, e := regexp.Compile("^(?:" + expression + ")$")
-		if e != nil || !valid.MatchString(value) {
-			return "", nil, basicFileError("参数值不符合已登记格式")
-		}
-		env = append(env, key+"="+value)
-	}
-	cmd, waitDone := registeredOperationCommandWithGrace(ctx, workDirFile, source, env, interpreter, arguments...)
-	if err := setScriptIdentity(cmd, execUser); err != nil {
-		return "", nil, err
-	}
-	var output basicOutput
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	runErr := cmd.Run()
-	close(waitDone)
 	if runErr != nil {
-		message := strings.TrimSpace(strings.ToValidUTF8(output.data.String(), ""))
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", nil, basicFileError(fmt.Sprintf("脚本执行超时（%d 秒）", w.Timeout))
 		}
@@ -141,7 +97,7 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 		if message != "" {
 			return "", exitCode, basicFileError("节点运维脚本失败 " + message)
 		}
-		if interpreter == "/usr/bin/python3" && errors.Is(runErr, os.ErrNotExist) {
+		if cmd.Path == "/usr/bin/python3" && errors.Is(runErr, os.ErrNotExist) {
 			return "", nil, basicFileError("节点受限环境缺少 /usr/bin/python3 解释器")
 		}
 		return "", exitCode, basicFileError("节点运维脚本未成功退出")
@@ -150,26 +106,49 @@ func (a *Runner) runRegisteredOperation(ctx context.Context, w *agentproto.Opera
 		return "", nil, basicFileError("未收到脚本正常退出的结果")
 	}
 	code := cmd.ProcessState.ExitCode()
-	return strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), &code, nil
+	return message, &code, nil
 }
 
-func registeredOperationCommand(ctx context.Context, file string, source []byte, env []string, interpreter string, arguments ...string) *exec.Cmd {
-	cmd, _ := registeredOperationCommandWithGrace(ctx, file, source, env, interpreter, arguments...)
-	return cmd
-}
-
-// registeredOperationCommandWithGrace launches the script in its own process group and,
-// on context cancellation/timeout, sends SIGTERM to the entire process group first and
-// escalates to SIGKILL after 10 seconds if any process in the group survives (B20).
-func registeredOperationCommandWithGrace(ctx context.Context, file string, source []byte, env []string, interpreter string, arguments ...string) (*exec.Cmd, chan struct{}) {
+// Both operations and service checks run a registered script. A nil command
+// means the inputs were rejected before execution. Callers interpret exit codes.
+func (a *Runner) runScript(ctx context.Context, signed *agentproto.SignedScriptEntry, source []byte, user string, values map[string]string) (*exec.Cmd, string, error) {
+	var interpreter string
+	var arguments []string
+	switch signed.ScriptType {
+	case "shell", "sh":
+		interpreter, arguments = "/bin/sh", []string{"-s"}
+	case "python", "python3":
+		interpreter, arguments = "/usr/bin/python3", []string{"-I", "-"}
+	default:
+		return nil, "", basicFileError("节点未登记该脚本类型")
+	}
+	if len(values) != len(signed.Parameters) {
+		return nil, "", basicFileError("脚本参数与节点登记不符")
+	}
+	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
+	for _, key := range slices.Sorted(maps.Keys(signed.Parameters)) {
+		value, ok := values[key]
+		rule, err := agentproto.CompileScriptParamRule(key, signed.Parameters[key])
+		if !ok || err != nil || !agentproto.ValidScriptParamValue(value) {
+			return nil, "", basicFileError("脚本参数与节点登记不符")
+		}
+		if !rule.MatchString(value) {
+			return nil, "", basicFileError("脚本参数值不符合已登记格式")
+		}
+		env = append(env, key+"="+value)
+	}
 	done := make(chan struct{})
 	cmd := exec.CommandContext(ctx, interpreter, arguments...)
 	// Only the verified local file is interpreted. Request values are separate
 	// environment entries and are never appended to the script or its command line.
 	cmd.Stdin = bytes.NewReader(source)
 	cmd.Env = env
-	cmd.Dir = filepath.Dir(file)
+	cmd.Dir = filepath.Clean(a.Opts.Root)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	if err := setScriptIdentity(cmd, cmp.Or(signed.ExecuteUser, user)); err != nil {
+		return nil, "", err
+	}
+	// Give the process group ten seconds to exit. Stop the timer when Run returns.
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return os.ErrProcessDone
@@ -191,7 +170,11 @@ func registeredOperationCommandWithGrace(ctx context.Context, file string, sourc
 		return e
 	}
 	cmd.WaitDelay = 12 * time.Second
-	return cmd, done
+	var output basicOutput
+	cmd.Stdout, cmd.Stderr = &output, &output
+	err := cmd.Run()
+	close(done)
+	return cmd, strings.TrimSpace(strings.ToValidUTF8(output.data.String(), "")), err
 }
 
 func paramKeysMatch(got map[string]string, rules map[string]string) bool {
@@ -204,12 +187,4 @@ func paramKeysMatch(got map[string]string, rules map[string]string) bool {
 		}
 	}
 	return true
-}
-
-func reservedEnvKey(key string) bool {
-	switch key {
-	case "PATH", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "CDPATH", "GCONV_PATH", "LC_ALL", "LANG", "LOCPATH", "NLSPATH", "TMPDIR":
-		return true
-	}
-	return strings.HasPrefix(key, "LD_") || strings.HasPrefix(key, "PYTHON")
 }

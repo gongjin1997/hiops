@@ -15,6 +15,7 @@ import (
 
 	"github.com/lib/pq"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/deploy/contract"
 	"hiops/internal/httpx"
 	"hiops/internal/observe"
@@ -284,13 +285,13 @@ func ScriptParamProblems(rules, values map[string]string, references bool) []htt
 	add := func(key, message string) { out = append(out, httpx.FieldError{Field: key, Message: message}) }
 	for _, key := range slices.Sorted(maps.Keys(rules)) {
 		value, given := values[key]
-		re, err := regexp.Compile("^(?:" + rules[key] + ")$")
+		re, err := agentproto.CompileScriptParamRule(key, rules[key])
 		switch {
-		case !validCheckKey(key) || err != nil:
+		case err != nil:
 			add(key, "脚本登记的参数 "+key+" 无效，请先修改脚本登记")
 		case !given:
 			add(key, "请填写脚本登记的参数 "+key)
-		case len(value) > 2048 || strings.ContainsRune(value, 0):
+		case !agentproto.ValidScriptParamValue(value):
 			add(key, "参数值最多 2048 字节，不能包含空字符")
 		case !(references && strings.Contains(value, "${")) && !re.MatchString(value):
 			add(key, "参数值不符合脚本登记的格式")

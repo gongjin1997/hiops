@@ -131,7 +131,7 @@ func isPlatformScriptEnvKey(key string) bool {
 // unchanged; sensitive or nested refs are rejected.
 func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) {
 	if !strings.Contains(raw, "${") {
-		if len(raw) > 2048 || strings.ContainsAny(raw, "\r\n\x00") {
+		if len(raw) > agentproto.MaxScriptValueBytes || strings.ContainsAny(raw, "\r\n\x00") {
 			return "", true, "参数值不能换行，最多 2048 字节"
 		}
 		return raw, true, ""
@@ -200,7 +200,7 @@ func (c stepContext) resolveScriptParamValue(raw string) (string, bool, string) 
 	if !c.run {
 		return raw, false, ""
 	}
-	if len(resolved) > 2048 || strings.ContainsAny(resolved, "\r\n\x00") {
+	if len(resolved) > agentproto.MaxScriptValueBytes || strings.ContainsAny(resolved, "\r\n\x00") {
 		return "", false, "参数值不能换行，最多 2048 字节"
 	}
 	return resolved, true, ""
@@ -294,7 +294,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 	if raw != nil && params == nil {
 		e.config("params", "脚本参数须为键值对象")
 	}
-	if len(params) > 64 {
+	if len(params) > agentproto.MaxScriptParams {
 		e.config("params", "脚本参数不能超过 64 个")
 	}
 	in.Params = map[string]string{}
@@ -306,7 +306,7 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 			continue
 		}
 		if !agentproto.ValidScriptParamName(k) {
-			e.config("params."+k, "参数名只能用字母、数字和下划线，不能以数字开头")
+			e.config("params."+k, "参数名只能用字母、数字和下划线，不能以数字开头或使用节点保留名")
 			continue
 		}
 		val, known, msg := c.resolveScriptParamValue(text)
@@ -367,8 +367,8 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 				e.config("params."+k, "脚本没有登记这个参数，请移除")
 				continue
 			}
-			re := paramRule(expr)
-			if re == nil {
+			re, err := agentproto.CompileScriptParamRule(k, expr)
+			if err != nil {
 				e.config("params."+k, "登记的参数规则无效")
 			} else if concrete[k] && !re.MatchString(in.Params[k]) {
 				e.config("params."+k, "不符合登记的格式")
@@ -379,8 +379,8 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 				if _, given := params[k]; given || isPlatformScriptEnvKey(k) {
 					continue
 				}
-				re := paramRule(allowed[k])
-				if re == nil {
+				re, err := agentproto.CompileScriptParamRule(k, allowed[k])
+				if err != nil {
 					e.config("params."+k, "登记的参数规则无效")
 				} else if !re.MatchString("") {
 					e.config("params."+k, "请填写这个参数")
@@ -393,18 +393,6 @@ func (c stepContext) script(e stepErrors) (map[string]any, error) {
 		}
 	}
 	return map[string]any{"hosts": hosts, "scriptName": in.Name, "scriptType": typ, "scriptDigest": digest, "executeUser": in.User, "params": in.Params, "timeout": e.st.Policy.TimeoutSeconds}, nil
-}
-
-// paramRule compiles the registered pattern of one script parameter.
-func paramRule(expr string) *regexp.Regexp {
-	if expr == "" || len(expr) > 256 {
-		return nil
-	}
-	re, err := regexp.Compile("^(?:" + expr + ")$")
-	if err != nil {
-		return nil
-	}
-	return re
 }
 
 func (c stepContext) file(e stepErrors) (map[string]any, error) {

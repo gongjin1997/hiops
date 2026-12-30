@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -133,7 +132,7 @@ func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
 	if in.Grade != "ordinary" && in.Grade != "danger" && in.Grade != "update" {
 		fe.Add("grade", "脚本等级无效")
 	}
-	if len(in.ParamRules) > 64 {
+	if len(in.ParamRules) > agentproto.MaxScriptParams {
 		fe.Add("paramRules", "脚本参数规则数量超出上限")
 		return &fe
 	}
@@ -144,12 +143,8 @@ func (in *OpsScriptMutationRequest) normalize() *httpx.FieldErrors {
 			fe.Add("paramRules", "脚本参数名称重复")
 			break
 		}
-		if !agentproto.ValidScriptParamName(k) || len(expr) == 0 || len(expr) > 256 {
-			fe.Add("paramRules", "脚本参数名或正则规则无效")
-			break
-		}
-		if _, err := regexp.Compile("^(?:" + expr + ")$"); err != nil {
-			fe.Add("paramRules", "脚本参数正则表达式无效")
+		if _, err := agentproto.CompileScriptParamRule(k, expr); err != nil {
+			fe.Add("paramRules", err.Error())
 			break
 		}
 		rules[k] = expr

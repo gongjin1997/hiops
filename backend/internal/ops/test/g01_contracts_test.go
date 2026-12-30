@@ -78,6 +78,7 @@ func TestOpsScriptMutationFormValidationG05Synthetic(t *testing.T) {
 		{http.MethodPost, base, `{"unknown":"field"}`, 400},
 		{http.MethodPut, base + "/script-1", `{} true`, 400},
 		{http.MethodPost, base + "/precheck", `{} {}`, 400},
+		{http.MethodPost, base, `{"scriptName":"demo","type":"shell","content":"echo ok","paramRules":{"LANG":".*"}}`, 422},
 		{http.MethodPost, base, `{"scriptName":"demo","type":"shell","content":"echo ok","paramRules":{"arg":"a"," arg ":"b"}}`, 422},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

@@ -29,7 +29,6 @@ var (
 	sha256HexPattern  = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	versionStrPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	templateVarRegex  = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
-	envParamKeyRegex  = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
 )
 
 // PlatformScriptEnvKeys lists the 6 fixed platform environment variables passed to every
@@ -41,21 +40,6 @@ var PlatformScriptEnvKeys = []string{
 	"HIOPS_FROM_VERSION",
 	"HIOPS_HOST",
 	"HIOPS_ARTIFACT_DIR",
-}
-
-// IsReservedEnvKey mirrors internal/agent/operation.reservedEnvKey so manifest import rejects
-// parameter keys that the Agent would refuse at execution time (B01).
-func IsReservedEnvKey(key string) bool {
-	switch key {
-	case "PATH", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "CDPATH", "GCONV_PATH", "LC_ALL", "LANG", "LOCPATH", "NLSPATH", "TMPDIR":
-		return true
-	}
-	return strings.HasPrefix(key, "LD_") || strings.HasPrefix(key, "PYTHON")
-}
-
-// ValidScriptParamKey reports whether key can safely be passed as a shell/python environment variable to Agent.
-func ValidScriptParamKey(key string) bool {
-	return envParamKeyRegex.MatchString(key) && !IsReservedEnvKey(key)
 }
 
 // 导入默认值、现场保存和脚本登记共用同一组格式。节点按完整字符串匹配。
@@ -167,7 +151,7 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 	if len(sc.Params) > 0 {
 		for _, k := range sc.Params {
 			k = strings.TrimSpace(k)
-			if k == "" || !ValidScriptParamKey(k) {
+			if k == "" || !agentproto.ValidScriptParamName(k) {
 				continue
 			}
 			if def, ok := visible[k]; ok {
@@ -180,7 +164,7 @@ func ComputeScriptParamRules(sc ScriptEntry, params []ParamDefinition) map[strin
 	}
 
 	for k, def := range visible {
-		if !ValidScriptParamKey(k) {
+		if !agentproto.ValidScriptParamName(k) {
 			continue
 		}
 		required := def.Required && ScriptReferencesParam(sc.Type, sc.Content, k)
@@ -403,7 +387,7 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 	seenBadKey := map[string]bool{}
 	recordBadKey := func(k string) {
 		// Only echo an environment identifier, never arbitrary manifest text.
-		if !envParamKeyRegex.MatchString(k) {
+		if !agentproto.IsScriptIdentifier(k) {
 			k = "格式无效的参数键"
 		}
 		if !seenBadKey[k] {
@@ -417,7 +401,7 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 	for i := range m.Parameters {
 		p := &m.Parameters[i]
 		p.Key = strings.TrimSpace(p.Key)
-		if !ValidScriptParamKey(p.Key) {
+		if !agentproto.ValidScriptParamName(p.Key) {
 			recordBadKey(p.Key)
 			continue
 		}
@@ -448,7 +432,7 @@ func (m *ManifestV2) validateParameters(services map[string]*ServiceSpec) error 
 	for i := range m.Scripts {
 		for j := range m.Scripts[i].Params {
 			m.Scripts[i].Params[j] = strings.TrimSpace(m.Scripts[i].Params[j])
-			if !ValidScriptParamKey(m.Scripts[i].Params[j]) {
+			if !agentproto.ValidScriptParamName(m.Scripts[i].Params[j]) {
 				recordBadKey(m.Scripts[i].Params[j])
 			}
 		}

@@ -14,7 +14,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -310,60 +309,12 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 		res.Message = policyErr.Error()
 		return
 	}
-	if signed.ExecuteUser != "" {
-		wantUser = signed.ExecuteUser
-	}
-	paramRules := signed.Parameters
-	workDirFile := filepath.Join(a.Opts.Root, "script")
-	var interpreter string
-	var arguments []string
-	switch signed.ScriptType {
-	case "shell", "sh":
-		interpreter, arguments = "/bin/sh", []string{"-s"}
-	case "python", "python3":
-		interpreter, arguments = "/usr/bin/python3", []string{"-I", "-"}
-	default:
+	cmd, outText, runErr := a.runScript(ctx, signed, source, wantUser, spec.ScriptArgs)
+	if cmd == nil {
 		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = "节点未登记该脚本类型"
+		res.Message = runErr.Error()
 		return
 	}
-	if len(spec.ScriptArgs) != len(paramRules) {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = "检查脚本参数与节点登记不符"
-		return
-	}
-	var keys []string
-	for key := range paramRules {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	env := []string{"PATH=/usr/bin:/bin", "LC_ALL=C"}
-	for _, key := range keys {
-		value, ok := spec.ScriptArgs[key]
-		expression := paramRules[key]
-		if !ok || len(expression) == 0 || len(expression) > 256 || !operationParam.MatchString(key) || len(value) > 2048 || reservedEnvKey(key) {
-			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = "检查脚本参数与节点登记不符"
-			return
-		}
-		valid, compErr := regexp.Compile("^(?:" + expression + ")$")
-		if compErr != nil || !valid.MatchString(value) {
-			res.Verdict = agentproto.CheckVerdictFailed
-			res.Message = "检查脚本参数值不符合已登记格式"
-			return
-		}
-		env = append(env, key+"="+value)
-	}
-	cmd := registeredOperationCommand(ctx, workDirFile, source, env, interpreter, arguments...)
-	if err := setScriptIdentity(cmd, wantUser); err != nil {
-		res.Verdict = agentproto.CheckVerdictFailed
-		res.Message = err.Error()
-		return
-	}
-	var output basicOutput
-	cmd.Stdout = &output
-	cmd.Stderr = &output
-	runErr := cmd.Run()
 	exitCode := 0
 	if runErr != nil {
 		if isTimeoutError(ctx, runErr) {
@@ -383,7 +334,6 @@ func (a *Runner) runNodeScriptCheck(ctx context.Context, w *agentproto.Operation
 	if spec.ExpectExitCode != nil {
 		wantExit = *spec.ExpectExitCode
 	}
-	outText := strings.TrimSpace(strings.ToValidUTF8(output.data.String(), ""))
 	if exitCode == wantExit {
 		res.Verdict = agentproto.CheckVerdictPassed
 		if outText != "" {

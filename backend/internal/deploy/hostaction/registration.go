@@ -86,10 +86,10 @@ func registration(ctx context.Context, tx *sql.Tx, p *hoststep.Plan, initial boo
 		return nil, nil
 	}
 	expr := params[passwordParam]
-	if len(params) != 1 || expr == "" || len(expr) > 256 || p.CredentialOwner == "" {
+	if len(params) != 1 || p.CredentialOwner == "" {
 		return nil, errRegistry
 	}
-	re, err := regexp.Compile("^(?:" + expr + ")$")
+	re, err := agentproto.CompileScriptParamRule(passwordParam, expr)
 	if err != nil {
 		return nil, errRegistry
 	}

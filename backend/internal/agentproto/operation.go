@@ -127,7 +127,7 @@ func (w ServiceCheckWork) Valid() bool {
 		if w.ExpectExitCode != nil && (*w.ExpectExitCode < 0 || *w.ExpectExitCode > 255) {
 			return false
 		}
-		return len(w.ScriptArgs) <= 64
+		return len(w.ScriptArgs) <= MaxScriptParams
 	case "file":
 		digest, err := hex.DecodeString(w.FileSHA256)
 		return ValidOperationPath(w.FilePath) && err == nil && len(digest) == sha256.Size && strings.ToLower(w.FileSHA256) == w.FileSHA256

@@ -259,13 +259,3 @@ func (b *OpsBinding) Definition(c contract.StackOpsCheck) observe.CheckDefinitio
 	d.ScopeID, d.EnvID, d.ID = b.ID, b.Env, b.RuntimeID(c.ID)
 	return d
 }
-
-// Mirror operation.reservedEnvKey. Node checks do not inject script-job
-// defaults, so every non-reserved declaration needs an explicit value.
-func validCheckKey(k string) bool {
-	switch k {
-	case "PATH", "IFS", "ENV", "BASH_ENV", "SHELLOPTS", "BASHOPTS", "CDPATH", "GCONV_PATH", "LC_ALL", "LANG", "LOCPATH", "NLSPATH", "TMPDIR":
-		return false
-	}
-	return agentproto.ValidScriptParamName(k) && !strings.HasPrefix(k, "LD_") && !strings.HasPrefix(k, "PYTHON")
-}

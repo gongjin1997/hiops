@@ -78,7 +78,7 @@ var ParamReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_.-]{0,127})\}
 func CheckScriptParams(cfg map[string]any, issue func(string, string)) {
 	if value, ok := cfg["params"]; ok {
 		params, valid := value.(map[string]any)
-		if !valid || len(params) > 64 {
+		if !valid || len(params) > agentproto.MaxScriptParams {
 			issue("params", "脚本参数须为不超过 64 项的键值对象")
 			return
 		}

@@ -233,3 +233,24 @@ func TestScriptRegistryVerifyWordingUsesRegistration(t *testing.T) {
 		t.Fatalf("expected registration digest mismatch wording without 批准, got err=%v", err)
 	}
 }
+
+func TestScriptParamContract(t *testing.T) {
+	for _, key := range []string{"LANG", "LD_LIBRARY_PATH", "PYTHONPATH", "1name", "two words", strings.Repeat("k", 65)} {
+		if _, err := agentproto.CompileScriptParamRule(key, ".*"); err == nil {
+			t.Errorf("invalid key %q", key)
+		}
+	}
+	for _, expr := range []string{"", "(", strings.Repeat("x", 257)} {
+		if _, err := agentproto.CompileScriptParamRule("ARG", expr); err == nil {
+			t.Error("invalid expression")
+		}
+	}
+	rule, err := agentproto.CompileScriptParamRule(strings.Repeat("n", 64), "on|off")
+	if err != nil || !rule.MatchString("off") || rule.MatchString("onward") || rule.MatchString("noff") {
+		t.Fatal("script rule must match the complete value")
+	}
+	full := strings.Repeat("中", 682) + "ab"
+	if !agentproto.ValidScriptParamValue(full) || agentproto.ValidScriptParamValue(full+"c") || agentproto.ValidScriptParamValue("a\x00b") {
+		t.Fatal("expected 2048 bytes without NUL")
+	}
+}
