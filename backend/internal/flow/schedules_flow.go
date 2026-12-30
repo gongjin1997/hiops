@@ -25,15 +25,14 @@ func insertFlowRun(ctx context.Context, tx *sql.Tx, p, owner, template string, r
 	if len(executionSpec) > 0 {
 		override = string(executionSpec)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,execution_spec)
-VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8)`, p, id, template, revision, owner, key, fingerprint, override); err != nil {
+	if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO flow_runs(environment_id,id,template,revision,owner_id,state,intent_key,fingerprint,execution_spec)
+VALUES($1,$2,$3,$4,$5,'running',$6,$7,$8)`, p, id, template, revision, owner, key, fingerprint, override)); err != nil {
 		return "", err
 	}
-	for _, n := range spec.Steps {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO flow_steps(environment_id,run_id,key,kind,state)
-VALUES($1,$2,$3,$4,'pending')`, p, id, n.Key, n.Kind); err != nil {
-			return "", err
-		}
+	if err := store.CopyRows(ctx, tx, "flow_steps", []string{"environment_id", "run_id", "key", "kind", "state"}, spec.Steps, func(_ int, n FlowStepSpec) []any {
+		return []any{p, id, n.Key, n.Kind, "pending"}
+	}); err != nil {
+		return "", err
 	}
 	if err := flowEvent(ctx, tx, p, id, "", "submit", owner, reason); err != nil {
 		return "", err

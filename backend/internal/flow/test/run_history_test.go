@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"hiops/internal/flow"
+	"hiops/internal/testkit"
 )
 
 func TestWorkflowTemplateHistoryPostgres(t *testing.T) {
@@ -127,4 +128,61 @@ func TestWorkflowRunSnapshotPostgres(t *testing.T) {
 	if rel == nil || len(rel.NodeIDs) != 1 || rel.NodeIDs[0] != "bound-host" {
 		t.Fatal("missing execution override")
 	}
+}
+
+func TestFlowRunWritesPostgres(t *testing.T) {
+	a := newWeeklyAPI(t)
+	db := a.server.DB
+	spec := flow.FlowTemplateSpec{Name: "批量编排"}
+	for i := range 100 {
+		step := flow.FlowStepSpec{Key: fmt.Sprintf("gate-%d", i), Kind: "checkpoint"}
+		if i > 0 {
+			step.After = []string{spec.Steps[i-1].Key}
+		}
+		spec.Steps = append(spec.Steps, step)
+	}
+	var tpl flow.WorkflowTemplateSummary
+	save := func(status int) {
+		a.request(t, "POST", "/workflows/templates", "operator", "", flow.FlowTemplateSaveRequest{Spec: spec}, status, &tpl)
+	}
+	resume := testkit.SkipWrite(t, db, "INSERT", "flow_versions")
+	save(500)
+	resume()
+	save(201)
+	req := flow.FlowRunStartRequest{Template: tpl.ID, Revision: 1}
+	var run flow.WorkflowRunID
+	for _, table := range []string{"flow_runs", "flow_steps", "flow_events"} {
+		resume = testkit.SkipWrite(t, db, "INSERT", table)
+		a.request(t, "POST", "/workflows/runs", "operator", "submit", req, 500, nil)
+		resume()
+	}
+	a.request(t, "POST", "/workflows/runs", "operator", "submit", req, 201, &run)
+	a.request(t, "POST", "/workflows/runs", "operator", "submit", req, 200, nil)
+	resume = testkit.SkipWrite(t, db, "UPDATE", "flow_steps")
+	advance := func() error { return a.server.FlowService().AdvanceFlow(t.Context(), "main", run.ID) }
+	if err := advance(); err == nil {
+		t.Fatal("skipped step update reported progress")
+	}
+	resume()
+	check := func(pending, events int) {
+		t.Helper()
+		var p, e int
+		err := db.QueryRowContext(t.Context(), `SELECT
+ (SELECT count(*) FROM flow_steps WHERE run_id=$1 AND state='pending'),
+ (SELECT count(*) FROM flow_events WHERE run_id=$1)`, run.ID).Scan(&p, &e)
+		if err != nil || p != pending || e != events {
+			t.Fatalf("pending=%d events=%d: %v", p, e, err)
+		}
+	}
+	check(100, 1)
+	if err := advance(); err != nil {
+		t.Fatal(err)
+	}
+	check(99, 2)
+	resume = testkit.SkipWrite(t, db, "UPDATE", "flow_runs")
+	cancel := "/workflows/runs/" + run.ID + "/actions/cancel"
+	a.request(t, "POST", cancel, "operator", "", flow.FlowRunActionRequest{}, 500, nil)
+	resume()
+	check(99, 2)
+	a.request(t, "POST", cancel, "operator", "", flow.FlowRunActionRequest{}, 200, nil)
 }
