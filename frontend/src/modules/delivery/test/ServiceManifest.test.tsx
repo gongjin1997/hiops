@@ -42,7 +42,7 @@ const other = {
 const mount = (items: unknown[], perms = permission, frozen = false) =>
   mountEnv({
     page: () => <ServiceManifest env="lab" version="v2" service="orders" readOnly={frozen} />,
-    at: 'delivery/projects/one/prepare',
+    at: 'delivery/projects/one/precheck',
     perms,
     routes: {
       [cluster]: {

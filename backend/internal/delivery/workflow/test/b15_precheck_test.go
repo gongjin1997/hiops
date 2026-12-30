@@ -413,7 +413,7 @@ func TestD26ProductNamedConnectionsPostgres(t *testing.T) {
 }
 
 // TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres verifies that terminal read-only
-// projects (accepted / abandoned) NEVER regress historical prepare/precheck steps back to active
+// projects (accepted / abandoned) NEVER regress historical planning/precheck steps back to active
 // or blocked when a precheck expires (>24h) or site params change later, while active pre-execution
 // plans on the same version remain strictly blocked by precheck expiry.
 func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) {
@@ -516,22 +516,13 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		}
 	}
 
-	// Active pre-execution project STILL shows blocked precheck ("超过有效期") and active prepare!
+	// A stale precheck blocks the second stage. The stored scope and targets remain valid.
 	var gotActive workflow.Project
 	h.API(http.MethodGet, base+"/delivery/projects/"+activeProj.ID, nil, http.StatusOK, &gotActive)
-	var activePrepare, activePrecheck *workflow.StepNode
-	walkNodes(gotActive.StepTree, func(n workflow.StepNode) {
-		cp := n
-		if n.Key == "prepare" {
-			activePrepare = &cp
-		}
-		if n.Key == "precheck" {
-			activePrecheck = &cp
-		}
-	})
-	if activePrepare == nil || activePrecheck == nil || activePrepare.GateSatisfied ||
-		activePrecheck.Status != workflow.StepStatusBlocked || !strings.Contains(activePrecheck.GateReason, "超过有效期") {
-		t.Fatalf("active project must remain blocked with expiry reason after 25h: prepare=%+v precheck=%+v", activePrepare, activePrecheck)
+	activePrecheck := projectStep(t, gotActive.StepTree, "precheck")
+	planning := projectStep(t, gotActive.StepTree, "site_plan_params")
+	if !planning.GateSatisfied || activePrecheck.GateSatisfied || activePrecheck.Status != workflow.StepStatusBlocked || !strings.Contains(activePrecheck.GateReason, "超过有效期") {
+		t.Fatalf("unexpected expiry: planning=%+v precheck=%+v", planning, activePrecheck)
 	}
 
 	// Also mutate site plan (changing binding & deleting parameter) to verify later drift never regresses terminal projects either.
@@ -555,14 +546,14 @@ func TestTerminalProjectStepTreeFrozenAfterPrecheckExpiryPostgres(t *testing.T) 
 		}
 	})
 
-	// Abandoned frozen project: prepare/precheck stay done, ZERO active steps, ZERO precheck-expired regression!
+	// Abandoned frozen project: planning/precheck stay done, ZERO active steps, ZERO precheck-expired regression!
 	var gotAbandoned workflow.Project
 	h.API(http.MethodGet, base+"/delivery/projects/"+abandonedProj.ID, nil, http.StatusOK, &gotAbandoned)
 	walkNodes(gotAbandoned.StepTree, func(n workflow.StepNode) {
 		if n.Status == workflow.StepStatusActive || strings.Contains(n.GateReason, "超过有效期") {
 			t.Fatalf("abandoned project step %q must not be active or precheck-expired: %+v", n.Key, n)
 		}
-		if (n.Key == "prepare" || n.Key == "precheck" || n.Key == "site_plan_params") && n.Status != workflow.StepStatusDone {
+		if (n.Key == "precheck" || n.Key == "site_plan_params") && n.Status != workflow.StepStatusDone {
 			t.Fatalf("abandoned frozen project historical step %q expected done, got %+v", n.Key, n)
 		}
 	})

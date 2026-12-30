@@ -101,6 +101,9 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	product := v.Product
 	var project workflow.Project
 	h.API(http.MethodPost, env+"/delivery/projects", map[string]any{"product": product, "name": "模板交付", "scenario": workflow.ScenarioDeploy, "targetVersionId": v.ID}, 201, &project)
+	if project.CurrentStep != "site_plan_params" || project.StageNumber != 1 || projectStep(t, project.StepTree, "precheck").GateSatisfied {
+		t.Fatalf("start the project with one planning step: %s stage %d", project.CurrentStep, project.StageNumber)
+	}
 	var view site.SitePlanView
 	h.API("GET", env+"/site/plan?product="+product+"&versionId="+v.ID+"&projectId="+project.ID, nil, 200, &view)
 	if len(view.Suggestions) != 1 || view.Suggestions[0].Key != "DB_HOST" || view.Suggestions[0].Value != "db.demo" {
@@ -126,6 +129,11 @@ func TestProductTemplatePreparationRetryPostgres(t *testing.T) {
 	url := env + "/delivery/projects/" + project.ID
 	var plan workflow.DeliveryPlan
 	h.API(http.MethodPost, url+"/plan", map[string]any{}, 200, &plan)
+	var planned workflow.Project
+	h.API("GET", url, nil, 200, &planned)
+	if planned.CurrentStep != "precheck" || planned.StageNumber != 2 || !projectStep(t, planned.StepTree, "precheck").GateSatisfied {
+		t.Fatalf("expected precheck stage, got %s stage %d", planned.CurrentStep, planned.StageNumber)
+	}
 	if len(plan.Items) != 1 || plan.Items[0].TargetKind != "host" || plan.Items[0].TemplateVersion != "2.1" || len(plan.RolloutPolicies) != 1 ||
 		!slices.Equal(plan.RolloutPolicies[0].Steps, detail.Templates["api"].Steps) {
 		t.Fatalf("preview: %+v", plan.RolloutPolicies)

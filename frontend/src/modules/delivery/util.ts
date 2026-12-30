@@ -9,7 +9,15 @@ import type { AcceptanceReport, DeliveryProject, PlanItem } from './api'
 // 一次遍历同时得到导航项、步骤状态和可前后切换的叶子顺序。
 export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) {
   const items: StepTreeItem[] = []
-  const byKey = new Map<string, StepNode>()
+  const destinations = new Map<string, StepNode>()
+  // 阶段本身没有额外表单。点击阶段进入第一个待处理的子步骤，已结束时从头复核。
+  function destination(node: StepNode): StepNode {
+    const { children } = node
+    if (!children?.length) return node
+    return destination(
+      children.find((it) => !['done', 'skipped'].includes(it.status)) ?? children[0],
+    )
+  }
   const leaves: string[] = []
   const states: Record<string, StepState> = {
     done: 'done',
@@ -20,7 +28,8 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
   function visit(list: StepNode[], level: 1 | 2 | 3) {
     for (const node of list) {
       const { key, label, status, gateReason, children = [] } = node
-      byKey.set(key, node)
+      const entry = destination(node)
+      destinations.set(key, entry)
       const done = children.filter(
         (child) => child.status === 'done' || child.status === 'skipped',
       ).length
@@ -36,7 +45,7 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
         level,
         state: states[status] ?? 'todo',
         meta,
-        to: toFor(key),
+        to: toFor(entry.key),
         reason: gateReason || undefined,
       })
       if (children.length) visit(children, level === 1 ? 2 : 3)
@@ -46,7 +55,7 @@ export function projectSteps(nodes: StepNode[], toFor: (key: string) => string) 
   visit(nodes, 1)
   return {
     items,
-    byKey,
+    destinations,
     leaves,
     neighbors(key: string) {
       const index = leaves.indexOf(key)

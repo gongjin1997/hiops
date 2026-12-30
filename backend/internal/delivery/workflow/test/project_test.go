@@ -759,7 +759,7 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
  VALUES ('readiness','sample','1.0.0','fixture'), ('another','other','1.0','fixture')`)
 	planExec(t, h.DB, `INSERT INTO delivery_version_params(id,version_id,param_key,param_type,required,default_value)
  VALUES ('count','readiness','COUNT','int',true,'2'),('optional','readiness','REGION','string',false,'')`)
-	planExec(t, h.DB, `UPDATE delivery_v2_projects SET scenario='deploy',status='planned',current_step='prepare',
+	planExec(t, h.DB, `UPDATE delivery_v2_projects SET scenario='deploy',status='planned',current_step='precheck',
  target_version_id='readiness', target_version='1.0.0' WHERE id=$1`, id)
 	opens := 0
 	siteSvc.OpenEnvDB = func(context.Context, string) (*sql.DB, error) {
@@ -1126,7 +1126,7 @@ func TestProjectUpgradeSourcePostgres(t *testing.T) {
 func TestProjectStoredScopePostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_projects(id,environment_id,name,product,scenario,status,current_step)
- VALUES('scope',$1,'scope','sample','deploy','draft','scene_confirm')`, h.EnvID)
+ VALUES('scope',$1,'scope','sample','deploy','draft','site_plan_params')`, h.EnvID)
 	planExec(t, h.DB, `INSERT INTO delivery_v2_plan_items(id,project_id,environment_id,service_name,target_key,action)
  VALUES('item','scope',$1,'api','node','install')`, h.EnvID)
 	for _, field := range []string{"selected_services", "force_reinstall_services", "depends_on", "diff_categories"} {

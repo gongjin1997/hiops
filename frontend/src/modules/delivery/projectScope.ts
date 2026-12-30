@@ -140,8 +140,8 @@ export function useProjectScope(env: string, id: string, updatedAt?: string, ite
             ? L.saveFirst
             : L.emptySelection),
     error: stale || !!issue || draft?.selectedServices.length === 0,
-    plan: () => {
-      if (!blocked) generate.mutate()
+    plan: (onSuccess: () => void) => {
+      if (!blocked) generate.mutate(undefined, { onSuccess })
     },
   }
 }

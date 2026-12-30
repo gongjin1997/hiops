@@ -70,8 +70,7 @@ export const delivery = {
     versionRequired: '请选择目标版本',
     versionPlaceholder: '搜索版本号',
     versionFromLedger: '使用现网台账里的版本',
-    versionRollback:
-      '回滚不选目标版本：回到哪个版本在场景确认里按服务决定，默认是现网台账里的上一个版本。',
+    versionRollback: '回滚默认使用现网台账中的上一版本，可在回滚范围中核对。',
     signed: '已签名',
     unsigned: '未签名',
     importedAt: (t: string) => `引入于 ${t}`,
@@ -234,7 +233,7 @@ export const delivery = {
       '只豁免本次调测中该实例的检查失败。重新调测后需要按新结果处理。理由记入审计和验收报告。',
   },
   scene: {
-    intro: '确认后按所选服务生成后面的步骤；之后回来修改，已加载的制品和参数需要重新确认。',
+    intro: '缩小范围时请保留前置服务。保存后需要重新核对部署目标和参数。',
     selectAll: '全选',
     selected: (n: number, total: number) => `已选 ${n} / ${total} 个`,
     search: '搜索服务名称',
@@ -415,7 +414,7 @@ export const delivery = {
     log: '日志',
     legend: { ok: '成功', fail: '失败', run: '执行中', pending: '未开始' },
     empty: '还没有执行计划',
-    emptyDesc: '先在部署前检查里生成计划。',
+    emptyDesc: '请先核对范围并生成计划。',
     viewChecks: '查看检查项',
   },
   verify: {
@@ -600,7 +599,7 @@ export const delivery = {
   },
   params: {
     tabs: {
-      plan: '部署规划',
+      plan: '部署目标',
       environment: '环境参数',
       service: '服务参数',
       history: '参数历史',

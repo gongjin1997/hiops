@@ -91,7 +91,7 @@ function project(planItems: PlanItem[], overrides: Partial<DeliveryProject> = {}
     planDigest: 'sample-digest',
     planItems,
     allowedActions: ['stop'],
-    stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify'].map((key) => ({
+    stepTree: ['scene_confirm', 'precheck', 'deploy_run', 'verify'].map((key) => ({
       key,
       label: key,
       description: '',
@@ -504,7 +504,7 @@ describe('交付工程计划项', () => {
         ],
       },
     )
-    renderProject(single, 'prepare')
+    renderProject(single, 'precheck')
     fireEvent.click(within(row(/node-order/)).getByRole('button', { name: /展开计划明细/ }))
     expect(screen.getByText(/检查依赖.*启动服务/)).toBeTruthy()
   })
@@ -534,7 +534,7 @@ describe('交付工程计划项', () => {
       }),
     )
     items.push(item('h3', { ...skip, seq: 4, serviceName: 'web', toVersionId: 'v1' }))
-    renderProject(project(items, { scenario: 'rollback', rolloutPolicies }), 'prepare')
+    renderProject(project(items, { scenario: 'rollback', rolloutPolicies }), 'precheck')
     for (let i = 0; i < items.length; i++) {
       fireEvent.click(
         within(row(new RegExp('node-h' + i))).getByRole('button', { name: /展开计划明细/ }),
@@ -595,7 +595,7 @@ describe('交付工程计划项', () => {
           skippedRollbackDatabases: ['db-current', 'db-middle', 'db-current'],
         },
       ),
-      'prepare',
+      'precheck',
     )
 
     expect(screen.getByRole('alert').textContent).toBe(
@@ -642,7 +642,7 @@ describe('交付工程计划项', () => {
         ],
         { warnings: [missing, missing] },
       ),
-      'prepare',
+      'precheck',
     )
     const checkSources = () => {
       expect(row(/node-a/).textContent).toMatch(/1\.0\.0.*clean-blue/)
@@ -782,7 +782,7 @@ describe('交付工程计划项', () => {
     fireEvent.click(screen.getByText('蜂窝'))
     fireEvent.mouseEnter(screen.getByRole('gridcell', { name: /web（node-manual），成功/ }))
     expect(screen.getByRole('grid').textContent).not.toContain(prompt)
-    fireEvent.click(screen.getByRole('link', { name: /prepare/ }))
+    fireEvent.click(screen.getByRole('link', { name: /precheck/ }))
     await screen.findByText('计划预览')
     expect(row(/node-manual/).textContent).not.toMatch(/确认已下线|需手工下线|待人工确认/)
     fireEvent.click(screen.getByRole('link', { name: /verify/ }))
@@ -1082,13 +1082,11 @@ describe('交付工程调测豁免', () => {
     expect(screen.getByRole('button', { name: '停止执行' })).toBeTruthy()
   })
 
-  it('可启动又可调测的部署工程只突出工程级主操作', () => {
+  it('调测页只突出当前操作，不在多个阶段重复开始执行', () => {
     renderProject(project([item('demo', {})], { allowedActions: ['start', 'verify'] }), 'verify')
-    expect(screen.getByRole('button', { name: '开始执行' }).classList.contains('bg-primary')).toBe(
-      true,
-    )
+    expect(screen.queryByRole('button', { name: '开始执行' })).toBeNull()
     expect(screen.getByRole('button', { name: '执行调测' }).classList.contains('bg-primary')).toBe(
-      false,
+      true,
     )
   })
 
@@ -1228,7 +1226,7 @@ describe('交付工程调测豁免', () => {
   })
 
   it.each([
-    { currentStep: 'prepare' },
+    { currentStep: 'precheck' },
     { verifyRunId: 'verify-2' },
     { executionRunId: 'exe-2' },
     { planItems: [{ ...failed, attemptCount: 3 }] },
@@ -1348,7 +1346,7 @@ describe('验收步骤报告同版本关联回读', () => {
       readOnly: true,
       currentStep: 'accept',
       acceptanceReportId: 'rep-1',
-      stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
+      stepTree: ['scene_confirm', 'precheck', 'deploy_run', 'verify', 'accept'].map((key) => ({
         key,
         label: key,
         description: '',

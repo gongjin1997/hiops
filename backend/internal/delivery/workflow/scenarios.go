@@ -93,11 +93,8 @@ var scenarioRegistry = []ScenarioDefinition{
 		Label:           "全量部署",
 		Description:     "基于产品版本与部署规划，按向导完成新站点的全量部署与验收",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "选择本次部署的服务，生成可预览的部署计划"),
-			scenarioStep("prepare", "部署前准备", "确认服务目标和参数，核对计划并执行部署前检查",
-				scenarioStep("site_plan_params", "现场规划与参数确认", "核对服务到主机映射、实例规格与必填参数取值"),
-				scenarioStep("precheck", "部署前检查", "逐主机检查接入和在线、端口冲突、数据库连通性与证书有效期"),
-			),
+			scenarioStep("site_plan_params", "部署规划", "确认服务范围、部署目标和参数，生成部署计划"),
+			scenarioStep("precheck", "计划与预检", "核对服务顺序与目标，检查节点、端口、数据库连接与证书"),
 			scenarioStep("execute", "部署与调测", "在统一执行内核上按依赖图或 M1→M2→M3 顺序执行部署，并运行服务检查",
 				scenarioStep("deploy_run", "分层服务部署", "按版本依赖或 M1/M2 串行失败即停、M3 并行策略执行部署"),
 				scenarioStep("verify", "服务全量调测", "执行版本与环境定义的服务健康检查项"),
@@ -111,11 +108,8 @@ var scenarioRegistry = []ScenarioDefinition{
 		Label:           "补丁升级",
 		Description:     "基于现网台账与目标版本差异，仅升级发生变化的服务（可选强制重装）",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "对比现网台账与目标版本差异，生成最小变更升级计划"),
-			scenarioStep("prepare", "升级前准备", "核对变更服务和规格，补齐新增参数并执行升级前检查",
-				scenarioStep("site_plan_params", "新增参数确认", "补齐目标版本新增必填参数并核对运行中规格"),
-				scenarioStep("precheck", "升级前检查", "核验升级目标主机在线、连通性与版本差异"),
-			),
+			scenarioStep("site_plan_params", "升级规划", "选择升级范围，核对目标、规格与新增参数，生成升级计划"),
+			scenarioStep("precheck", "计划与预检", "核对现网与目标版本的差异，检查升级目标和连接"),
 			scenarioStep("execute", "升级与调测", "仅对发生变化的服务执行升级部署并验证服务健康",
 				scenarioStep("deploy_run", "服务升级部署", "按依赖顺序执行变更服务的升级"),
 				scenarioStep("verify", "服务调测", "验证已升级服务的运行状态"),
@@ -128,11 +122,8 @@ var scenarioRegistry = []ScenarioDefinition{
 		Label:       "规格扩容",
 		Description: "依据部署规划与现网台账差异，仅在新增主机或变更容器副本规格上执行扩容",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "识别部署规划中新增的主机或调整后的容器副本规格"),
-			scenarioStep("prepare", "扩容前准备", "核对现网台账运行中规格、确认扩容模板与新节点预检",
-				scenarioStep("site_plan_params", "规格与新增主机确认", "对比现网台账运行中规格与目标规划"),
-				scenarioStep("precheck", "扩容前检查", "检查新增主机的接入、在线和连通性"),
-			),
+			scenarioStep("site_plan_params", "扩容规划", "核对需要增加的主机或副本和服务参数，生成扩容计划"),
+			scenarioStep("precheck", "计划与预检", "核对新增主机或副本的变化，检查节点和连接"),
 			scenarioStep("execute", "执行与调测", "仅在新增节点/变更容器副本上执行扩容并运行服务调测",
 				scenarioStep("deploy_run", "服务扩容部署", "在新增主机或容器集群上执行扩容"),
 				scenarioStep("verify", "服务调测", "检查扩容后服务实例健康状态"),
@@ -145,7 +136,7 @@ var scenarioRegistry = []ScenarioDefinition{
 		Label:       "服务调测",
 		Description: "不执行安装或升级，快速校验现网各服务实例的健康检查项",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "选择需要调测的服务并生成仅检查计划"),
+			scenarioStep("scene_confirm", "调测范围", "选择需要调测的服务并生成仅检查计划"),
 			scenarioStep("execute", "服务调测", "批量执行所有选定服务的健康检查项"),
 			scenarioStep("accept", "验收", "汇总调测通过率与豁免项，生成调测验收报告"),
 		},
@@ -155,8 +146,8 @@ var scenarioRegistry = []ScenarioDefinition{
 		Label:       "回滚",
 		Description: "把服务实例回退到现网台账中记录的上一个已运行版本并重新验证",
 		Steps: []StepTemplate{
-			scenarioStep("scene_confirm", "场景确认", "从现网台账读取每个服务实例当前版本与上一版本，生成回滚计划"),
-			scenarioStep("prepare", "回滚前检查", "验证上一版本脚本登记与目标节点在线可用性"),
+			scenarioStep("scene_confirm", "回滚范围", "从现网台账读取每个服务实例当前版本与上一版本，生成回滚计划"),
+			scenarioStep("precheck", "回滚前检查", "验证上一版本脚本登记与目标节点在线可用性"),
 			scenarioStep("execute", "回滚与调测", "按依赖逆序/版本策略回退服务版本，随后运行服务调测",
 				scenarioStep("deploy_run", "服务回滚部署", "按上一版本模板与制品执行回滚"),
 				scenarioStep("verify", "服务调测", "验证回滚后的服务健康状态"),
@@ -445,7 +436,7 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
 			}
 			return
-		case "site_plan_params", "precheck", "prepare":
+		case "site_plan_params", "precheck":
 			if ec.Project.PlanFrozen {
 				node.Status, node.GateSatisfied = StepStatusDone, true
 			} else {
@@ -459,55 +450,31 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 	}
 
 	switch node.Key {
-	case "scene_confirm":
-		if hasPlan {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else {
-			node.Status = StepStatusActive
-			node.GateSatisfied = false
-			node.GateReason = "请先生成并预览交付计划"
-		}
-	case "site_plan_params":
-		if ec.ParamsValid {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else {
-			node.Status = StepStatusBlocked
-			node.GateSatisfied = false
-			node.GateReason = "存在必填参数缺失或类型校验不通过"
+	case "scene_confirm", "site_plan_params":
+		switch {
+		case ec.Project.NeedsReplan:
+			node.Status, node.GateReason = StepStatusActive, "规划已变化，请重新生成计划"
+		case node.Key == "site_plan_params" && !ec.ParamsValid:
+			node.Status, node.GateReason = StepStatusBlocked, "存在必填参数缺失或类型校验不通过"
+		case !hasPlan:
+			node.Status, node.GateReason = StepStatusActive, "确认范围后生成计划"
+		default:
+			node.Status, node.GateSatisfied = StepStatusDone, true
 		}
 	case "precheck":
-		if precheckOK {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else if ec.PrecheckReason != "" {
-			node.Status = StepStatusBlocked
-			node.GateReason = ec.PrecheckReason
-		} else {
-			node.Status = StepStatusPending
-			node.GateSatisfied = false
-			node.GateReason = "尚未执行部署前预检"
-		}
-	case "prepare":
-		if hasPlan && ec.ParamsValid && precheckOK {
-			node.Status = StepStatusDone
-			node.GateSatisfied = true
-		} else if !hasPlan {
-			node.Status = StepStatusPending
-			node.GateSatisfied = false
-			node.GateReason = "需先完成场景确认与计划生成"
-		} else {
-			node.Status = StepStatusActive
-			node.GateSatisfied = false
-			switch {
-			case ec.PrecheckReason != "":
-				node.GateReason = ec.PrecheckReason
-			case !ec.ParamsValid:
-				node.GateReason = "现场参数校验未通过"
-			default:
-				node.GateReason = "部署前预检尚未通过"
-			}
+		switch {
+		case !hasPlan:
+			node.Status, node.GateReason = StepStatusPending, "生成计划后核对变更并执行预检"
+		case ec.Project.NeedsReplan:
+			node.Status, node.GateReason = StepStatusBlocked, "规划已变化，请重新生成计划"
+		case precheckOK && ec.ParamsValid:
+			node.Status, node.GateSatisfied = StepStatusDone, true
+		case ec.PrecheckReason != "":
+			node.Status, node.GateReason = StepStatusBlocked, ec.PrecheckReason
+		case !ec.ParamsValid:
+			node.Status, node.GateReason = StepStatusBlocked, "现场参数校验未通过"
+		default:
+			node.Status, node.GateReason = StepStatusPending, "尚未执行部署前预检"
 		}
 	case "deploy_run":
 		switch {

@@ -1,3 +1,4 @@
+import { ServiceScope, type ScopeProps } from './ServiceScope'
 import { ServiceManifest } from './ServiceManifest'
 // 工程参数。部署目标与资源规格在同一条绑定中共同保存。
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -55,35 +56,50 @@ export function PlanningTabs({
   tab,
   onChange,
   history = false,
+  scopeLabel,
+  locked,
 }: {
   tab: string
   onChange: (value: string) => void
   history?: boolean
+  scopeLabel?: string
+  locked?: boolean
 }) {
   return (
     <Segmented
       value={tab}
+      disabled={locked}
       onChange={onChange}
       options={[
         { value: 'plan', label: P.tabs.plan },
         { value: 'environment', label: P.tabs.environment },
         { value: 'service', label: P.tabs.service },
+        ...(scopeLabel ? [{ value: 'scope', label: scopeLabel }] : []),
         ...(history ? [{ value: 'history', label: P.tabs.history }] : []),
       ]}
     />
   )
 }
 
-export function ProjectPlanning({ env, project }: { env: string; project: DeliveryProject }) {
-  const [tab, setTab] = useState('plan')
+export function ProjectPlanning(props: ScopeProps) {
+  const { env, project, scope } = props
+  const [tab, setTab] = useState(scope.draft ? 'scope' : 'plan')
   const perms = usePermissions(env)
   if (!project.targetVersionId) return <Notice>{D.noVersion}</Notice>
   if (perms.loading) return <Notice>{msg.common.loading}</Notice>
-  if (perms.error || !perms.has('delivery.param:read')) return <Notice>{D.noRead}</Notice>
+  const canRead = !perms.error && perms.has('delivery.param:read')
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <PlanningTabs tab={tab} onChange={setTab} />
-      <PlanWorkspace env={env} tab={tab} project={project} />
+      {canRead ? (
+        <PlanningTabs tab={tab} onChange={setTab} scopeLabel={R.scope} locked={scope.blocked} />
+      ) : (
+        <Notice>{D.noRead}</Notice>
+      )}
+      {!canRead || tab === 'scope' ? (
+        <ServiceScope {...props} />
+      ) : (
+        <PlanWorkspace env={env} tab={tab} project={project} />
+      )}
     </div>
   )
 }

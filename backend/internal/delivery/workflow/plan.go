@@ -159,10 +159,11 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		return DeliveryPlan{}, err
 	}
 	p.PlanDigest = ComputePlanDigest(p.Product, p.Scenario, p.TargetVersionID, items)
-	p.CurrentStep = "prepare"
-	if p.Scenario == ScenarioDialingTest {
-		p.CurrentStep = "execute"
+	def, ok := GetScenarioDefinition(p.Scenario)
+	if !ok {
+		return DeliveryPlan{}, planWriteError()
 	}
+	p.CurrentStep = def.Steps[1].Key
 	p.PlanFrozen = false
 	// Keep the parameters of retained successes, never those of a discarded run.
 	if len(kept) == 0 {
@@ -209,15 +210,15 @@ func (s *Service) changePlan(ctx context.Context, envID, projectID, command stri
 		return DeliveryPlan{}, planWriteError()
 	}
 	execCount, skipCount := countPlanActions(items)
-	event, step, action := "plan.generated", "scene_confirm", "delivery.plan.generate"
+	event, action := "plan.generated", "delivery.plan.generate"
 	message := fmt.Sprintf("已生成交付计划（待执行 %d 项，跳过 %d 项，摘要 %s）", execCount, skipCount, shortDigest(p.PlanDigest))
 	detail := map[string]any{"planDigest": p.PlanDigest, "executable": execCount, "skipped": skipCount}
 	if command == "replan" {
-		event, step, action = "plan.replanned", p.CurrentStep, "delivery.plan.replan"
+		event, action = "plan.replanned", "delivery.plan.replan"
 		message = fmt.Sprintf("已重新规划交付计划（保留已完成 %d 项，当前待执行 %d 项，摘要 %s）", len(kept), execCount, shortDigest(p.PlanDigest))
 		detail["keptSucceeded"] = len(kept)
 	}
-	if err := s.appendEventTx(ctx, tx, projectID, envID, event, step, StatusPlanned, message, actorID, detail); err != nil {
+	if err := s.appendEventTx(ctx, tx, projectID, envID, event, p.CurrentStep, StatusPlanned, message, actorID, detail); err != nil {
 		return DeliveryPlan{}, planWriteError()
 	}
 	if command == "plan" {

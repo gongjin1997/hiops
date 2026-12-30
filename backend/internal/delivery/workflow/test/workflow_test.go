@@ -62,14 +62,21 @@ func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, project
 
 // 场景和工程详情共用步骤标签。进度条需要的阶段数只在工程里返回。
 func TestDeliveryStepContract(t *testing.T) {
-	for _, name := range []string{workflow.ScenarioDeploy, workflow.ScenarioUpgrade} {
-		def, ok := workflow.GetScenarioDefinition(name)
-		if !ok || len(def.Steps) != 4 {
-			t.Fatalf("unexpected stages for %s: %+v", name, def.Steps)
+	for _, def := range workflow.ListScenarios() {
+		start, next := "site_plan_params", "precheck"
+		if def.Code == workflow.ScenarioRollback || def.Code == workflow.ScenarioDialingTest {
+			start = "scene_confirm"
 		}
-		steps := def.Steps[1].Children
-		if len(steps) != 2 || steps[0].Key != "site_plan_params" || steps[1].Key != "precheck" {
-			t.Fatalf("unexpected preparation for %s: %+v", name, steps)
+		expected := []string{start, next, "execute", "accept"}
+		if def.Code == workflow.ScenarioDialingTest {
+			expected = []string{start, "execute", "accept"}
+		}
+		var keys []string
+		for _, step := range def.Steps {
+			keys = append(keys, step.Key)
+		}
+		if !slices.Equal(keys, expected) || len(def.Steps[0].Children) != 0 || len(def.Steps[1].Children) != 0 {
+			t.Fatalf("unexpected stages for %s: %v", def.Code, keys)
 		}
 	}
 	schemas := app.CollectOpenAPIDocument().Components.Schemas
@@ -617,8 +624,8 @@ func TestDeliveryScenariosAndReportsPostgres(t *testing.T) {
 	}
 	var accepted5 workflow.Project
 	h.API(http.MethodGet, rbPath, nil, http.StatusOK, &accepted5)
-	if step := projectStep(t, accepted5.StepTree, "prepare"); !step.GateSatisfied || step.Status != workflow.StepStatusDone {
-		t.Errorf("accepted rollback prepare regressed to %s: %s", step.Status, step.GateReason)
+	if step := projectStep(t, accepted5.StepTree, "precheck"); !step.GateSatisfied || step.Status != workflow.StepStatusDone {
+		t.Errorf("accepted rollback precheck regressed to %s: %s", step.Status, step.GateReason)
 	}
 	if accepted5.Summary.SucceededItems != 3 || accepted5.Summary.SkippedItems != 4 {
 		t.Fatalf("expected three successful rollbacks and four skips including the extra scale-out host: %+v", accepted5.Summary)
@@ -1196,11 +1203,12 @@ func TestProjectStageSummaryPostgres(t *testing.T) {
 		scenario, step, status, label string
 		number, total                 int
 	}{
-		{"deploy", "site_plan_params", "planned", "部署前准备", 2, 4},
+		{"deploy", "site_plan_params", "draft", "部署规划", 1, 4},
+		{"deploy", "precheck", "planned", "计划与预检", 2, 4},
 		{"upgrade", "verify", "verify_failed", "升级与调测", 3, 4},
 		{"scaleOut", "deploy_run", "stopped", "执行与调测", 3, 4},
 		{"dialingTest", "execute", "running", "服务调测", 2, 3},
-		{"rollback", "prepare", "abandoned", "回滚前检查", 2, 4},
+		{"rollback", "precheck", "abandoned", "回滚前检查", 2, 4},
 		{"deploy", "scene_confirm", "accepted", "验收", 4, 4},
 		{"upgrade", "not-in-scenario", "failed", "", 0, 4},
 	}

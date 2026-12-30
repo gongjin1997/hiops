@@ -183,7 +183,7 @@ async function pre() {
     check(
       req?.postDataJSON().versionId === cfg.ids['1.0.0'] &&
         page.url() === current &&
-        current.includes('/' + project + '/prepare') &&
+        current.includes('/' + project + '/precheck') &&
         !!p.gateSatisfied,
       'same rollback page POST for 1.0.0',
     )
@@ -363,7 +363,7 @@ async function audit(stage) {
   }
   if (stage === 'after-check') {
     check(
-      t.prepare === 'done' && latest.allowedActions?.includes('start') && (await n('开始执行')) === 1,
+      t.precheck === 'done' && latest.allowedActions?.includes('start') && (await n('开始执行')) === 1,
       'own rollback check satisfied, start allowed',
     )
   }
@@ -387,7 +387,7 @@ async function audit(stage) {
       state === 'accepted' &&
         latest.readOnly &&
         Object.values(t).every((v) => v === 'done') &&
-        t.prepare === 'done' &&
+        t.precheck === 'done' &&
         t.accept === 'done' &&
         t.deploy_run === 'done' &&
         t.verify === 'done' &&
@@ -712,7 +712,7 @@ async function launch(scenario, version, title) {
   await plan()
   if (scenario === '回滚') {
     await save('05-scene')
-    await step('prepare')
+    await step('precheck')
     await audit('before-check')
     await save('05-precheck-before')
     await pre()

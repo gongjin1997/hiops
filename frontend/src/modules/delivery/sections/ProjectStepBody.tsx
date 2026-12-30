@@ -1,6 +1,6 @@
 import { ServiceManifest } from './ServiceManifest'
 import { projectReadOnly } from '@/lib/overview/projectStage'
-// 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染场景确认、脚本核对、现场规划、部署前检查、分层部署、服务调测和验收报告。
+// 交付工程步骤工作台右侧内容（页面设计「工程详情」）：按当前步骤键渲染服务范围、现场规划、部署前检查、分层部署、服务调测和验收报告。
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
@@ -15,7 +15,8 @@ import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
 import { envHref } from '@/lib/env'
-import { outsideDependencies, type ProjectScope } from '../projectScope'
+import { ServiceScope } from './ServiceScope'
+import { type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
 import { usePlanItemActions } from './PlanItemActions'
 import { useProjectAction } from '../projectActions'
@@ -58,17 +59,14 @@ import { planDuration } from '../planDuration'
 import s from '../delivery.module.css'
 import {
   Button,
-  Checkbox,
   type Column,
   CopyText,
   DataTable,
   DescriptionList,
   Duration,
-  EmptyState,
   ErrorState,
   errorContent,
   FailureNotice,
-  Field,
   Form,
   FormDrawer,
   FormModal,
@@ -80,11 +78,9 @@ import {
   Person,
   type RowActionDef,
   RowActions,
-  SearchInput,
   SectionTitle,
   SegmentBar,
   Segmented,
-  Select,
   Status,
   StatusDot,
   Tag,
@@ -120,20 +116,25 @@ export function ProjectStepBody({
   canExec,
   primaryFree: main = true,
 }: StepBodyProps) {
-  if (stepKey === 'scene_confirm') {
+  if (stepKey === 'site_plan_params') {
     return (
-      <SceneConfirmStep
-        scope={scope}
+      <ProjectPlanning
+        key={project.id}
         env={env}
         project={project}
-        canWrite={canWrite && projectAllows(project, 'plan')}
+        scope={scope}
+        canWrite={canWrite}
       />
     )
   }
-  if (stepKey === 'site_plan_params') {
-    return scope.blocked ? null : <ProjectPlanning key={project.id} env={env} project={project} />
+  if (stepKey === 'scene_confirm') {
+    return project.scenario === 'rollback' ? (
+      <RollbackScope env={env} project={project} />
+    ) : (
+      <ServiceScope env={env} project={project} scope={scope} canWrite={canWrite} />
+    )
   }
-  if (stepKey === 'precheck' || stepKey === 'prepare') {
+  if (stepKey === 'precheck') {
     return (
       <PrecheckStep
         prechecks={prechecks}
@@ -155,67 +156,12 @@ export function ProjectStepBody({
   )
 }
 
-// ───────────── 场景确认 ─────────────
-
-function SceneConfirmStep({
-  env,
-  project,
-  canWrite,
-  scope,
-}: Pick<StepBodyProps, 'env' | 'project' | 'canWrite' | 'scope'>) {
-  const rollback = project.scenario === 'rollback'
+function RollbackScope({ env, project }: Pick<StepBodyProps, 'env' | 'project'>) {
   const version = useProductVersion(
-    rollback && project.targetVersion ? undefined : project.targetVersionId || undefined,
+    project.targetVersion ? undefined : project.targetVersionId || undefined,
   )
-  const inventory = useLiveInventory(env, project.product, rollback && !projectReadOnly(project))
-  const [search, setSearch] = useState('')
-  const groupId = useId()
-  const allNames = useMemo(
-    () => (version.data?.services ?? []).map((sv) => sv.name),
-    [version.data],
-  )
-  const saved = project.selectedServices
-  const selected = scope.draft?.selectedServices ?? (saved?.length ? saved : allNames)
-  const selectedSet = useMemo(() => new Set(selected), [selected])
-  const forced =
-    project.scenario === 'upgrade'
-      ? (scope.draft?.forceReinstallServices ?? project.forceReinstallServices ?? [])
-      : undefined
-  const editable = canWrite && !project.readOnly && !project.planFrozen
-  const hasAll = allNames.length > 0 && allNames.every((name) => selectedSet.has(name))
-  const selectServices = (next: Set<string>) => {
-    scope.select({
-      selectedServices: [...next],
-      forceReinstallServices: forced?.filter((name) => next.has(name)),
-    })
-  }
-  const missing = outsideDependencies(
-    (version.data?.services ?? [])
-      .filter((sv) => selectedSet.has(sv.name))
-      .map((sv) => ({ serviceName: sv.name, dependsOn: sv.dependsOn })),
-  )
-
-  const grouped = useMemo(() => {
-    const kw = search.trim().toLowerCase()
-    const map = new Map<string, string[]>()
-    for (const sv of version.data?.services ?? []) {
-      if (kw && !sv.name.toLowerCase().includes(kw)) continue
-      const tier = sv.tier || 'M2'
-      const arr = map.get(tier) ?? []
-      arr.push(sv.name)
-      map.set(tier, arr)
-    }
-    return [...map.entries()].sort((a, b) => tierOrder(a[0]) - tierOrder(b[0]))
-  }, [version.data, search])
-
-  const toggle = (name: string) => {
-    const set = new Set(selected)
-    if (set.has(name)) set.delete(name)
-    else set.add(name)
-    selectServices(set)
-  }
-
-  if (rollback && projectReadOnly(project)) {
+  const inventory = useLiveInventory(env, project.product, !projectReadOnly(project))
+  if (projectReadOnly(project)) {
     return (
       <DataTable
         variant="inset"
@@ -243,178 +189,54 @@ function SceneConfirmStep({
       />
     )
   }
-  if (rollback) {
-    // 工程可指定跨版本回滚。默认回滚已生成计划时按服务和目标匹配，避免混版主机相互借用版本。
-    const instanceKey = (it: Pick<PlanItem, 'serviceName' | 'targetKey'>) =>
-      JSON.stringify([it.serviceName, it.targetKey])
-    const planned = new Map(
-      planRows(project)
-        .filter((it) => it.action === 'rollback' && it.toVersion)
-        .map((it) => [instanceKey(it), it.toVersion]),
-    )
-    const explicit = project.targetVersion || (project.targetVersionId && version.data?.version)
-    const rows = (inventory.data ?? [])
-      .map((it) => ({
-        ...it,
-        rollbackTo:
-          explicit ||
-          planned.get(instanceKey(it)) ||
-          (project.targetVersionId ? msg.common.empty : it.previousVersion),
-      }))
-      .filter((it) => it.rollbackTo)
-    return (
-      <div className="flex flex-col gap-4">
-        <Hint>{D.scene.rollbackIntro}</Hint>
-        <DataTable
-          variant="inset"
-          columns={[
-            { key: 'svc', title: D.scene.rollbackCols.service, dataIndex: 'serviceName' },
-            {
-              key: 'tgt',
-              title: D.run.cols.target,
-              render: (_, r) => <OneLine mono value={r.targetKey} />,
-            },
-            {
-              key: 'cur',
-              title: D.scene.rollbackCols.current,
-              width: 104,
-              render: (_, r) => <Mono>{r.version}</Mono>,
-            },
-            {
-              key: 'to',
-              title: D.scene.rollbackCols.target,
-              width: 104,
-              render: (_, r) => <Mono>{r.rollbackTo}</Mono>,
-            },
-          ]}
-          data={rows}
-          rowKey={instanceKey}
-          query={inventory}
-          empty={{ title: D.scene.rollbackNone }}
-        />
-      </div>
-    )
-  }
-
+  // 工程可指定跨版本回滚。默认回滚已生成计划时按服务和目标匹配，避免混版主机相互借用版本。
+  const instanceKey = (it: Pick<PlanItem, 'serviceName' | 'targetKey'>) =>
+    JSON.stringify([it.serviceName, it.targetKey])
+  const planned = new Map(
+    planRows(project)
+      .filter((it) => it.action === 'rollback' && it.toVersion)
+      .map((it) => [instanceKey(it), it.toVersion]),
+  )
+  const explicit = project.targetVersion || (project.targetVersionId && version.data?.version)
+  const rows = (inventory.data ?? [])
+    .map((it) => ({
+      ...it,
+      rollbackTo:
+        explicit ||
+        planned.get(instanceKey(it)) ||
+        (project.targetVersionId ? msg.common.empty : it.previousVersion),
+    }))
+    .filter((it) => it.rollbackTo)
   return (
     <div className="flex flex-col gap-4">
-      {(editable || (!saved?.length && scope.draft === null)) && (
-        <Hint>
-          {editable && D.scene.intro}
-          {!saved?.length && scope.draft === null && L.defaultScope}
-          {editable && selected.length > 0 && D.scene.consequence(selected.length)}
-        </Hint>
-      )}
-      {scope.notice && (
-        <Notice
-          type={scope.error ? 'error' : 'info'}
-          action={
-            scope.draft !== null &&
-            !scope.busy && (
-              <Button variant="outline" size="sm" onClick={() => scope.select(null)}>
-                {scope.stale ? L.reloadScope : L.restore}
-              </Button>
-            )
-          }
-        >
-          {scope.notice}
-        </Notice>
-      )}
-      {missing.length > 0 && !projectReadOnly(project) && (
-        <Notice type="warning" title={L.missingDraft}>
-          {missing.map(({ name, deps }) => (
-            <div key={name}>
-              {name} {L.requires} {deps.join(msg.common.listSep)}
-            </div>
-          ))}
-        </Notice>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <SearchInput value={search} onChange={setSearch} placeholder={D.scene.search} />
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-13 text-muted-foreground">
-            {D.scene.selected(selected.length, allNames.length)}
-          </span>
-          {editable && allNames.length > 0 && (
-            <Button
-              variant="outline"
-              disabled={scope.busy || scope.stale}
-              onClick={() => selectServices(new Set(hasAll ? [] : allNames))}
-            >
-              {hasAll ? L.clearAll : D.scene.selectAll}
-            </Button>
-          )}
-        </div>
-      </div>
-
-      {/* 层级是分组，不在卡片里再套一层框（D39）：组名和说明一行，下面是勾选项 */}
-      {grouped.length === 0 ? (
-        <EmptyState title={D.scene.noServices} />
-      ) : (
-        grouped.map(([tier, names]) => (
-          <div
-            key={tier}
-            role="group"
-            aria-labelledby={`${groupId}-${tier}`}
-            className="flex flex-col gap-2"
-          >
-            <div id={`${groupId}-${tier}`}>
-              <span className="font-medium">{tier}</span>{' '}
-              <Hint>{D.scene.tierDesc[tier] ?? ''}</Hint>
-            </div>
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] gap-2">
-              {names.map((name) => (
-                <Checkbox
-                  key={name}
-                  disabled={!editable || scope.busy || scope.stale}
-                  checked={selectedSet.has(name)}
-                  onChange={() => toggle(name)}
-                >
-                  {name}
-                </Checkbox>
-              ))}
-            </div>
-          </div>
-        ))
-      )}
-
-      {forced && (editable || forced.length > 0) && (
-        <Field label={L.reinstall} help={L.reinstallHelp}>
-          <Select<string>
-            aria-label={L.reinstall}
-            multiple
-            searchable
-            clearable
-            maxTags={3}
-            placeholder={L.reinstallPlaceholder}
-            disabled={
-              !editable || scope.busy || scope.stale || !selected.length || !allNames.length
-            }
-            options={allNames
-              .filter((name) => selectedSet.has(name))
-              .map((name) => ({ value: name, label: name }))}
-            value={forced}
-            onChange={(names) =>
-              scope.select({ selectedServices: selected, forceReinstallServices: names })
-            }
-          />
-        </Field>
-      )}
-
-      {editable && allNames.length > 0 && (
-        <StepActions>
-          <Button
-            variant="outline"
-            loading={scope.saving}
-            disabled={!selected.length || scope.busy || scope.stale}
-            onClick={() =>
-              scope.persist({ selectedServices: selected, forceReinstallServices: forced })
-            }
-          >
-            {D.scene.save}
-          </Button>
-        </StepActions>
-      )}
+      <Hint>{D.scene.rollbackIntro}</Hint>
+      <DataTable
+        variant="inset"
+        columns={[
+          { key: 'svc', title: D.scene.rollbackCols.service, dataIndex: 'serviceName' },
+          {
+            key: 'tgt',
+            title: D.run.cols.target,
+            render: (_, r) => <OneLine mono value={r.targetKey} />,
+          },
+          {
+            key: 'cur',
+            title: D.scene.rollbackCols.current,
+            width: 104,
+            render: (_, r) => <Mono>{r.version}</Mono>,
+          },
+          {
+            key: 'to',
+            title: D.scene.rollbackCols.target,
+            width: 104,
+            render: (_, r) => <Mono>{r.rollbackTo}</Mono>,
+          },
+        ]}
+        data={rows}
+        rowKey={instanceKey}
+        query={inventory}
+        empty={{ title: D.scene.rollbackNone }}
+      />
     </div>
   )
 }
@@ -538,6 +360,8 @@ function PrecheckStep({
   // 现场检查与单项豁免属于 site 接口，工程尚未具备 start 时也需要能做检查。
   const canCheck =
     !scope.blocked &&
+    !project.needsReplan &&
+    !!project.planItems?.length &&
     canExec &&
     ['plan', 'replan', 'start', 'retry'].some((action) => projectAllows(project, action))
   const rows = useMemo(() => planRows(project), [project])

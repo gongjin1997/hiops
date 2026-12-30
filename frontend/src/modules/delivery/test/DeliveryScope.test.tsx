@@ -50,6 +50,7 @@ function mount(
   mismatch = false,
   reject?: Promise<Response>,
   attention = false,
+  inventory: unknown[] = [],
 ) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
@@ -63,18 +64,18 @@ function mount(
     scenarioLabel: '全量',
     stageCount: 2,
     stageNumber: 1,
-    stageLabel: '场景确认',
+    stageLabel: '部署规划',
     targetVersionId: 'v',
     targetVersion: '1',
     status: 'draft',
-    currentStep: 'scene_confirm',
+    currentStep: 'site_plan_params',
     planFrozen: false,
     readOnly: false,
     createdBy: 'test',
     createdAt: '',
     updatedAt: '',
     allowedActions: ['plan', 'replan', 'start', 'retry'],
-    stepTree: ['scene_confirm', 'prepare'].map((key) => ({
+    stepTree: ['site_plan_params', 'precheck'].map((key) => ({
       key,
       label: key,
       description: '',
@@ -90,6 +91,7 @@ function mount(
   }
   client.setQueryData(authKeys.navigation('lab'), access)
   client.setQueryData(deliveryKeys.project('lab', 'test'), project)
+  client.setQueryData(deliveryKeys.inventory('lab', 'qa'), inventory)
   client.setQueryData(deliveryKeys.version('v'), { id: 'v', services })
   let saved = project
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
@@ -117,7 +119,7 @@ function mount(
         >
           <Routes>
             <Route
-              path="/console/env/:env/delivery/projects/:id/:step"
+              path="/console/env/:env/delivery/projects/:id/:step?"
               element={<ProjectDetailPage />}
             />
           </Routes>
@@ -363,7 +365,7 @@ it('依赖按完整计划去重，异环境同名项不能补齐，后端无警�
   const a = item('a-view', 'z-core')
   expect(outsideDependencies([a, a])).toEqual([{ name: 'a-view', deps: ['z-core'] }])
   mount({
-    currentStep: 'prepare',
+    currentStep: 'precheck',
     planItems: [a, item('z-core', undefined, 'outside')],
     warnings: [],
   })
@@ -378,7 +380,7 @@ it('依赖按完整计划去重，异环境同名项不能补齐，后端无警�
 
 it('完整前置与跨层顺序不误报，计划数据原样保留', () => {
   const items = [item('a-view', 'z-core'), item('z-core', 'root'), item('root')]
-  mount({ currentStep: 'prepare', planItems: items })
+  mount({ currentStep: 'precheck', planItems: items })
   expect(screen.queryByText(L.missingTitle)).toBeNull()
   expect(btn('开始执行')).toBeTruthy()
   expect(selectionMatches(['a', 'b'], ['b', 'a'])).toBe(true)
@@ -387,7 +389,7 @@ it('完整前置与跨层顺序不误报，计划数据原样保留', () => {
 })
 
 it('只读计划保留警示，不开放编辑或执行', () => {
-  mount({ currentStep: 'prepare', readOnly: true, planItems: [item('a-view', 'z-core')] })
+  mount({ currentStep: 'precheck', readOnly: true, planItems: [item('a-view', 'z-core')] })
   expect(screen.getByText(L.missingTitle)).toBeTruthy()
   expect(screen.queryByRole('button', { name: '生成计划' })).toBeNull()
   expect(writes).toHaveLength(0)
@@ -429,7 +431,7 @@ it.each([
   { saved: ['root', 'z-core'], planned: ['root'] },
 ])('刷新后所选服务和预览不一致时提示并保留重新生成入口 %j', ({ saved, planned }) => {
   mount({
-    currentStep: 'prepare',
+    currentStep: 'precheck',
     selectedServices: saved,
     planDigest: 'old',
     planItems: planned.map((name) => item(name)),
@@ -441,7 +443,7 @@ it.each([
 
 it('目录外服务提示行不充当前置，也不改变选中范围', () => {
   mount({
-    currentStep: 'prepare',
+    currentStep: 'precheck',
     planDigest: 'new',
     selectedServices: ['a-view'],
     planItems: [
@@ -457,4 +459,47 @@ it('目录外服务提示行不充当前置，也不改变选中范围', () => {
   })
   expect(screen.getByText(L.missingTitle)).toBeTruthy()
   expect(screen.queryByText(L.planChanged)).toBeNull()
+})
+
+it('独立调测只从当前环境现网台账选服务，同名多实例只选择一次', async () => {
+  const data = { envId: 'lab', product: 'qa', serviceName: 'orders' }
+  mount(
+    {
+      scenario: 'dialingTest',
+      targetVersionId: undefined,
+      targetVersion: undefined,
+      currentStep: 'scene_confirm',
+      stepTree: ['scene_confirm', 'execute', 'accept'].map((key) => ({
+        key,
+        label: key,
+        description: '',
+        status: 'pending',
+        gateSatisfied: false,
+      })),
+    },
+    false,
+    undefined,
+    false,
+    [
+      { ...data, targetKey: 'app-1' },
+      { ...data, targetKey: 'app-2' },
+      { ...data, serviceName: 'stock' },
+      { ...data, serviceName: 'other', envId: 'outside' },
+      { ...data, serviceName: 'hidden', product: 'other' },
+    ],
+  )
+  expect(screen.getAllByRole('checkbox')).toHaveLength(2)
+  expect(check('orders').checked).toBe(true)
+  expect(screen.queryByRole('button', { name: '保存选择' })).toBeNull()
+  fireEvent.click(check('stock'))
+  click('保存选择')
+  await waitFor(() =>
+    expect(writes).toEqual([{ method: 'PATCH', body: { selectedServices: ['orders'] } }]),
+  )
+  await waitFor(() => expect(btn('生成计划').disabled).toBe(false))
+})
+it('计划未变化时，预检页只提示开始执行，不重复要求生成计划', () => {
+  mount({ currentStep: 'precheck', planItems: [item('root')], planDigest: 'reviewed' })
+  expect(btn('开始执行')).toBeTruthy()
+  expect(screen.queryByRole('button', { name: '生成计划' })).toBeNull()
 })

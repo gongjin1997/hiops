@@ -551,7 +551,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 		t.Fatalf("direct UpdateProjectConfig error = %v, want FieldErrors[selectedServices]", err)
 	}
 	selDB, descDB, statusDB, stepDB, itemsCnt := queryProjectSelectionRow(t, h.DB, h.EnvID, omittedProj.ID)
-	if len(selDB) != 0 || descDB != "initial-desc" || statusDB != workflow.StatusDraft || stepDB != "scene_confirm" || itemsCnt != 0 {
+	if len(selDB) != 0 || descDB != "initial-desc" || statusDB != workflow.StatusDraft || stepDB != "site_plan_params" || itemsCnt != 0 {
 		t.Fatalf("omitted project mutated after 422 PATCHes: sel=%v desc=%q status=%s step=%s items=%d", selDB, descDB, statusDB, stepDB, itemsCnt)
 	}
 	if gotAudit := countProjectAudit(t, h.DB, h.EnvID, "delivery.project.update"); gotAudit != updAuditBefore {
@@ -580,7 +580,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	if !slices.Equal(patchedProj.SelectedServices, []string{svcA, svcB}) {
 		t.Fatalf("normalized partial selection = %v, want [%s %s]", patchedProj.SelectedServices, svcA, svcB)
 	}
-	if patchedProj.Status != workflow.StatusDraft || patchedProj.PlanDigest != "" || len(patchedProj.PlanItems) != 0 || patchedProj.CurrentStep != "scene_confirm" {
+	if patchedProj.Status != workflow.StatusDraft || patchedProj.PlanDigest != "" || len(patchedProj.PlanItems) != 0 || patchedProj.CurrentStep != "site_plan_params" {
 		t.Error("saving a subset must remove the previous full plan before it can be started")
 	}
 	rawClearPartial := doWFRequest(t, op, http.MethodPatch, base+"/"+omittedProj.ID, map[string]any{
@@ -640,14 +640,14 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	if _, err := h.DB.ExecContext(ctx, `INSERT INTO delivery_v2_projects(
  id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by
-) VALUES($1,$2,'blank-only',$3,'deploy',$4,$5,'draft','scene_confirm',ARRAY['','   '],'{}','corrupted','seed')`,
+) VALUES($1,$2,'blank-only',$3,'deploy',$4,$5,'draft','site_plan_params',ARRAY['','   '],'{}','corrupted','seed')`,
 		corruptID, h.EnvID, sampleproduct.ProductCode, pv.ID, pv.Version); err != nil {
 		t.Fatalf("seed blank-only row: %v", err)
 	}
 	rawCorrupt := doWFRequest(t, op, http.MethodPost, base+"/"+corruptID+"/plan", map[string]any{}, http.StatusUnprocessableEntity)
 	assertWFFieldErrors(t, rawCorrupt, "", "selectedServices")
 	_, _, cStatus, cStep, cItems := queryProjectSelectionRow(t, h.DB, h.EnvID, corruptID)
-	if cStatus != workflow.StatusDraft || cStep != "scene_confirm" || cItems != 0 {
+	if cStatus != workflow.StatusDraft || cStep != "site_plan_params" || cItems != 0 {
 		t.Fatalf("blank-only plan rejection mutated DB: status=%s step=%s items=%d", cStatus, cStep, cItems)
 	}
 
@@ -662,7 +662,7 @@ func TestDeliveryProjectSelectionEmptyPartialOmittedAndPreviewPostgres(t *testin
 	rawUnmatched := doWFRequest(t, op, http.MethodPost, base+"/"+unmatchedProj.ID+"/plan", map[string]any{}, http.StatusUnprocessableEntity)
 	assertWFFieldErrors(t, rawUnmatched, "", "selectedServices")
 	_, _, uStatus, uStep, uItems := queryProjectSelectionRow(t, h.DB, h.EnvID, unmatchedProj.ID)
-	if uStatus != workflow.StatusDraft || uStep != "scene_confirm" || uItems != 0 {
+	if uStatus != workflow.StatusDraft || uStep != "site_plan_params" || uItems != 0 {
 		t.Fatalf("unmatched selection plan rejection mutated DB: status=%s step=%s items=%d", uStatus, uStep, uItems)
 	}
 

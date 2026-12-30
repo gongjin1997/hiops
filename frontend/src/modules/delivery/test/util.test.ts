@@ -15,29 +15,36 @@ import { projectStageProgress } from '@/lib/overview/projectStage'
 
 const SAMPLE_TREE: StepNode[] = [
   {
-    key: 'scene_confirm',
-    label: '场景确认',
+    key: 'site_plan_params',
+    label: '部署规划',
     description: '',
     status: 'done',
     gateSatisfied: true,
   },
   {
-    key: 'prepare',
-    label: '准备',
+    key: 'precheck',
+    label: '计划与预检',
+    description: '',
+    status: 'done',
+    gateSatisfied: true,
+  },
+  {
+    key: 'execute',
+    label: '部署与调测',
     description: '',
     status: 'active',
     gateSatisfied: false,
     children: [
       {
-        key: 'site_plan_params',
-        label: '现场规划',
+        key: 'deploy_run',
+        label: '分层服务部署',
         description: '',
         status: 'done',
         gateSatisfied: true,
       },
       {
-        key: 'precheck',
-        label: '预检',
+        key: 'verify',
+        label: '服务调测',
         description: '',
         status: 'active',
         gateSatisfied: false,
@@ -58,23 +65,25 @@ describe('delivery/util', () => {
   it('flattens step tree with progress meta and computes leaf neighbors', () => {
     const tree = projectSteps(SAMPLE_TREE, (k) => `/step/${k}`)
     expect(tree.items.map((x) => [x.key, x.level, x.meta])).toEqual([
-      ['scene_confirm', 1, undefined],
-      ['prepare', 1, '1 / 2'],
-      ['site_plan_params', 2, undefined],
-      ['precheck', 2, undefined],
+      ['site_plan_params', 1, undefined],
+      ['precheck', 1, undefined],
+      ['execute', 1, '1 / 2'],
+      ['deploy_run', 2, undefined],
+      ['verify', 2, undefined],
       ['accept', 1, undefined],
     ])
-    expect(tree.leaves).toEqual(['scene_confirm', 'site_plan_params', 'precheck', 'accept'])
-    expect(tree.byKey.get('precheck')?.status).toBe('active')
-    expect(tree.neighbors('prepare')).toEqual({})
+    expect(tree.leaves).toEqual(['site_plan_params', 'precheck', 'deploy_run', 'verify', 'accept'])
+    expect(tree.destinations.get('verify')?.status).toBe('active')
+    expect(tree.destinations.get('execute')?.key).toBe('verify')
+    expect(tree.items.find((item) => item.key === 'execute')?.to).toBe('/step/verify')
     expect(tree.neighbors('absent')).toEqual({})
-    expect(tree.neighbors('precheck')).toEqual({
-      prev: 'site_plan_params',
+    expect(tree.neighbors('verify')).toEqual({
+      prev: 'deploy_run',
       next: 'accept',
     })
-    expect(tree.neighbors('scene_confirm')).toEqual({
+    expect(tree.neighbors('site_plan_params')).toEqual({
       prev: undefined,
-      next: 'site_plan_params',
+      next: 'precheck',
     })
   })
 

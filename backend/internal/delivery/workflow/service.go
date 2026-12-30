@@ -178,8 +178,8 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 	if err := writePlanRows(ctx, tx, 1, `INSERT INTO delivery_v2_projects(
  id, environment_id, name, product, scenario, target_version_id, target_version, status, current_step,
  selected_services, force_reinstall_services, description, created_by, created_at, updated_at
-) VALUES($1,$2,$3,$4,$5,$6,$7,$8,'scene_confirm',$9,$10,$11,$12,$13,$13)`,
-		id, envID, name, product, req.Scenario, targetVerID, targetVer, StatusDraft,
+) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14)`,
+		id, envID, name, product, req.Scenario, targetVerID, targetVer, StatusDraft, scenario.Steps[0].Key,
 		store.TextList(normSel), store.TextList(force), strings.TrimSpace(req.Description), actorID, now,
 	); err != nil {
 		if isUniqueViolation(err) {
@@ -187,7 +187,7 @@ func (s *Service) CreateProject(ctx context.Context, envID string, req CreatePro
 		}
 		return Project{}, planWriteError()
 	}
-	if err := s.appendEventTx(ctx, tx, id, envID, "project.created", "scene_confirm", StatusDraft,
+	if err := s.appendEventTx(ctx, tx, id, envID, "project.created", scenario.Steps[0].Key, StatusDraft,
 		fmt.Sprintf("已创建 %s 交付工程 %s", scenarioLabel(req.Scenario), name), actorID, nil); err != nil {
 		return Project{}, planWriteError()
 	}
@@ -255,10 +255,15 @@ func (s *Service) UpdateProjectConfig(ctx context.Context, envID, projectID stri
 	}
 	invalidate := scopeChanged && (proj.Status == StatusPlanned || proj.PlanDigest != "")
 	if invalidate {
+		def, ok := GetScenarioDefinition(proj.Scenario)
+		if !ok {
+			return Project{}, planWriteError()
+		}
+		proj.CurrentStep = def.Steps[0].Key
 		if err := s.invalidatePlanTx(ctx, tx, proj, actorID); err != nil {
 			return Project{}, err
 		}
-		proj.Status, proj.CurrentStep, proj.PlanDigest, proj.planningDigest = StatusDraft, "scene_confirm", "", ""
+		proj.Status, proj.PlanDigest, proj.planningDigest = StatusDraft, "", ""
 	}
 	if err := writePlanRows(ctx, tx, 1, `UPDATE delivery_v2_projects
  SET description=$3, selected_services=$4, force_reinstall_services=$5,

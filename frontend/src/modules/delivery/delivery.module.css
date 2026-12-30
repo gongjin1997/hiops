@@ -16,7 +16,6 @@
   min-height: 0;
   overflow: auto;
 }
-/* 场景确认里的服务层级：组名一行，下面是勾选项；不画边框（D39） */
 
 .locatedItem > td {
   background: hsl(var(--selected));

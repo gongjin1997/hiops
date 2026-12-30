@@ -200,7 +200,7 @@ func (s *Service) invalidatePlanTx(ctx context.Context, tx *sql.Tx, p Project, a
 	if err := writePlanRows(ctx, tx, total, `DELETE FROM delivery_v2_plan_items WHERE environment_id=$1 AND project_id=$2`, p.EnvID, p.ID); err != nil {
 		return planWriteError()
 	}
-	return s.appendEventTx(ctx, tx, p.ID, p.EnvID, "plan.invalidated", "scene_confirm", StatusDraft,
+	return s.appendEventTx(ctx, tx, p.ID, p.EnvID, "plan.invalidated", p.CurrentStep, StatusDraft,
 		"服务范围或强制重装选择已更改，请重新生成计划", actorID,
 		map[string]any{"previousPlanDigest": p.PlanDigest, "itemCount": total})
 }

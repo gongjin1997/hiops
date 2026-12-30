@@ -394,8 +394,8 @@ async function checkDelivery(page, projects, versions, env) {
   await assertPage(page, { ...projects, href, menuHref: projects.href, section: projName, role: "navigation", marker: "工程步骤" }, env);
   await main.getByText(projName, { exact: true }).waitFor();
   const tree = named(main, "navigation", "工程步骤");
-  assert.equal(project.currentStep, "scene_confirm");
-  assert.deepEqual(project.stepTree.map((s) => s.key), ["scene_confirm", "prepare", "execute", "accept"]);
+  assert.equal(project.currentStep, "site_plan_params");
+  assert.deepEqual(project.stepTree.map((s) => s.key), ["site_plan_params", "precheck", "execute", "accept"]);
   const rows = tree.getByRole("listitem");
   const flatten = (steps) => steps.flatMap((step) => [step, ...flatten(step.children ?? [])]);
   const steps = flatten(project.stepTree);
@@ -404,10 +404,20 @@ async function checkDelivery(page, projects, versions, env) {
     await rows.nth(i).getByText(step.label, { exact: true }).waitFor();
   }
   const current = tree.locator('a[aria-current="step"]');
-  await current.getByText("场景确认", { exact: true }).waitFor();
+  await current.getByText("部署规划", { exact: true }).waitFor();
   assert.equal(await current.getAttribute("href"), `${href}/${project.currentStep}`);
-  await cardTitle(main, "场景确认").waitFor();
+  await cardTitle(main, "部署规划").waitFor();
+  assert.ok(await named(main, "radio", "部署目标").isChecked());
   await maybeShot(page, "18-delivery-project-detail.png");
+  await named(main,"radio","服务范围").click();
+  assert.ok(await named(main,"checkbox","sample").isChecked());
+  assert.equal(await named(main,"button","保存选择").count(),0);
+  const plan = await submit(page,named(main,"button","生成计划"),`${api}/${project.id}/plan`,200);
+  const preview = await plan.json();
+  assert.deepEqual(preview.items.map((item)=>item.serviceName), ["sample"]);
+  await cardTitle(main,"计划与预检").waitFor();
+  assert.equal(await current.getAttribute("href"),`${href}/precheck`);
+  assert.equal(await named(main,"button","生成计划").count(),0);
   await page.goto(base + projects.href);
   await named(main, "link", projName).waitFor();
   assert.equal(await named(main, "link", projName).getAttribute("href"), href);
@@ -713,7 +723,7 @@ async function main() {
         tab, role: "columnheader", marker, shot: undefined };
     };
     const extras = [
-      { ...tabPage("delivery.projects", "planning", "现场规划", "部署规划"), role: "radio" },
+      { ...tabPage("delivery.projects", "planning", "现场规划", "部署目标"), role: "radio" },
       tabPage("delivery.projects", "ledger", "交付台账", "验收时间"),
       tabPage("deploy.templates", "groups", "组合模板", "组合模板名称"),
       tabPage("deploy.templates", "components", "步骤组件", "组件名称"),

@@ -1483,7 +1483,7 @@ func checkStartGate(t *testing.T, h *sampleproduct.ClusterHarness, id string, wa
 	t.Helper()
 	var detail workflow.Project
 	h.API(http.MethodGet, "/api/v1/environments/"+h.EnvID+"/delivery/projects/"+id, nil, http.StatusOK, &detail)
-	prepare := projectStep(t, detail.StepTree, "prepare")
+	prepare := projectStep(t, detail.StepTree, "precheck")
 	if prepare.GateSatisfied != want || slices.Contains(detail.AllowedActions, "start") != want {
 		t.Errorf("expected prepare and start=%t, got gate=%t reason=%q actions=%v", want, prepare.GateSatisfied, prepare.GateReason, detail.AllowedActions)
 	}
@@ -1826,7 +1826,7 @@ func TestB12RollbackPrecheckTargetsPostgres(t *testing.T) {
 	}
 	var history workflow.Project
 	h.API(http.MethodGet, projectPath, nil, http.StatusOK, &history)
-	for _, key := range []string{"scene_confirm", "prepare", "execute", "deploy_run", "verify", "accept"} {
+	for _, key := range []string{"scene_confirm", "precheck", "execute", "deploy_run", "verify", "accept"} {
 		step := projectStep(t, history.StepTree, key)
 		if step.Status != workflow.StepStatusDone || !step.GateSatisfied || step.GateReason != "" {
 			t.Errorf("accepted history regressed at %s", key)

@@ -102,6 +102,10 @@ function ProjectWorkspace({
   const perms = usePermissions(env)
   const confirm = useConfirm()
 
+  // 明确浏览某一步时保留链接。生成计划或执行后重新跟随服务端的当前步骤。
+  function followProject() {
+    if (step) navigate(envHref(env, `delivery/projects/${enc(id)}`), { replace: true })
+  }
   const canWrite = perms.has('delivery.project:write')
   const canExec = perms.has('delivery.project:execute')
 
@@ -178,11 +182,10 @@ function ProjectWorkspace({
   const requested = step === 'precheck' && search.has('precheckId')
   const version = requested ? search.get('versionId') : undefined
   const activeNode =
-    tree.byKey.get(step ?? '') ??
-    (requested ? tree.byKey.get('prepare') : undefined) ??
-    tree.byKey.get(project?.currentStep ?? '') ??
-    tree.byKey.get(tree.leaves[0] ?? '')
-  const activeKey = activeNode?.key ?? 'scene_confirm'
+    tree.destinations.get(step ?? '') ??
+    tree.destinations.get(project?.currentStep ?? '') ??
+    tree.destinations.get(tree.leaves[0] ?? '')
+  const activeKey = activeNode?.key ?? ''
   const neighbors = tree.neighbors(activeKey)
   const checks = useMemo(() => (project ? projectPrechecks(project) : null), [project])
   // 服务目录已移除的提示行不是前置服务。多个目标只算同一服务一次。
@@ -205,7 +208,10 @@ function ProjectWorkspace({
     !!project &&
     !checks?.missing.length &&
     !executionPlan(project).manualOnly
-  const canStart = canRun && projectAllows(project, 'start')
+  const canStart =
+    canRun &&
+    projectAllows(project, 'start') &&
+    ['precheck', 'execute', 'deploy_run'].includes(activeKey)
   const canRetry = canRun && projectAllows(project, 'retry')
   const requestedExecution = choice === 'expired' ? null : choice
   const changed =
@@ -253,10 +259,13 @@ function ProjectWorkspace({
       ? errorText(act.error)
       : undefined
   const planEditable = canWrite && projectAllows(project, 'plan') && !project.planFrozen
+  const planning = activeKey === 'site_plan_params' || activeKey === 'scene_confirm'
   const showPlan =
     planEditable &&
-    (project.needsReplan ||
-      ['scene_confirm', 'site_plan_params', 'prepare', 'precheck'].includes(activeKey))
+    (planning ||
+      project.needsReplan ||
+      outsideSelection ||
+      (activeKey === 'precheck' && !rows.length))
   const primaryActions = (
     <div className="flex flex-wrap items-center gap-2">
       {canExec && projectAllows(project, 'stop') && (
@@ -288,10 +297,13 @@ function ProjectWorkspace({
               okText: DT.actions.replan,
               warning: true,
               onOk: () =>
-                act.mutateAsync({
-                  action: 'replan',
-                  expectedProjectUpdatedAt: project.updatedAt || undefined,
-                }),
+                act.mutateAsync(
+                  {
+                    action: 'replan',
+                    expectedProjectUpdatedAt: project.updatedAt || undefined,
+                  },
+                  { onSuccess: followProject },
+                ),
             })
           }
         >
@@ -302,10 +314,10 @@ function ProjectWorkspace({
       <span ref={setSlot} className="contents" />
       {showPlan && (
         <Button
-          variant={canStart || canRetry ? 'outline' : 'default'}
+          variant={scope.draft || canStart || canRetry ? 'outline' : 'default'}
           loading={scope.generating}
           disabled={scope.blocked}
-          onClick={scope.plan}
+          onClick={() => scope.plan(followProject)}
         >
           {DT.actions.plan}
         </Button>
@@ -425,14 +437,14 @@ function ProjectWorkspace({
             )}
             {requested &&
               (projectReadOnly(project) ||
-                !['precheck', 'prepare'].includes(activeKey) ||
+                activeKey !== 'precheck' ||
                 !checks?.targets.some((target) => target.versionId === version)) && (
                 <Notice type="warning">{D.precheck.wrongRun}</Notice>
               )}
             {item !== undefined && activeKey !== 'deploy_run' && (
               <Notice type="warning">{D.run.itemGone}</Notice>
             )}
-            {activeKey !== 'scene_confirm' && scope.draft !== null && (
+            {!planning && scope.draft !== null && (
               <Notice type={scope.error ? 'error' : 'warning'}>
                 {scope.saving ? L.checking : L.returnToScene}
               </Notice>
@@ -474,7 +486,11 @@ function ProjectWorkspace({
             prod={prod}
             error={formError}
             submitting={act.isPending}
-            onExecute={(payload) => (prod.isProd ? act.mutateAsync(payload) : act.mutate(payload))}
+            onExecute={(payload) =>
+              prod.isProd
+                ? act.mutateAsync(payload, { onSuccess: followProject })
+                : act.mutate(payload, { onSuccess: followProject })
+            }
             onClose={() => {
               setChoice(null)
               act.reset()

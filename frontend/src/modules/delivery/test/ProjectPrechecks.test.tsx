@@ -87,7 +87,7 @@ function project(options: Partial<DeliveryProject> = {}): DeliveryProject {
     status: 'planned',
     targetVersion: '',
     targetVersionId: '',
-    currentStep: 'prepare',
+    currentStep: 'precheck',
     createdBy: 'tester',
     createdAt: '',
     updatedAt: '',
@@ -97,7 +97,7 @@ function project(options: Partial<DeliveryProject> = {}): DeliveryProject {
     summary,
     planItems: items,
     allowedActions: ['plan', 'replan'],
-    stepTree: ['scene_confirm', 'prepare', 'deploy_run', 'verify', 'accept'].map((key) => ({
+    stepTree: ['scene_confirm', 'precheck', 'deploy_run', 'verify', 'accept'].map((key) => ({
       key,
       label: key,
       description: '',
@@ -140,7 +140,7 @@ function failure(category: string, options: Partial<PrecheckItem> = {}): Prechec
   }
 }
 
-function mount(data: DeliveryProject, step = 'prepare', perms = permissions, prod = false) {
+function mount(data: DeliveryProject, step = 'precheck', perms = permissions, prod = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { staleTime: Infinity, retry: false } },
   })
@@ -155,8 +155,8 @@ function mount(data: DeliveryProject, step = 'prepare', perms = permissions, pro
     <TestShell>
       <QueryClientProvider client={client}>
         <MemoryRouter initialEntries={['/console/env/lab/delivery/projects/p1/' + step]}>
-          <Link to="/console/env/lab/delivery/projects/p2/prepare">切工程</Link>
-          <Link to="/console/env/second/delivery/projects/p2/prepare">切环境</Link>
+          <Link to="/console/env/lab/delivery/projects/p2/precheck">切工程</Link>
+          <Link to="/console/env/second/delivery/projects/p2/precheck">切环境</Link>
           <Routes>
             <Route
               path="/console/env/:env/delivery/projects/:id/:step"
@@ -449,7 +449,7 @@ describe('预检的独立状态和豁免', () => {
       Response.json(run(versionB, [failure('port_check')])),
     )
     const data = project({ planItems: [items[2]] })
-    const client = mount(data, 'prepare', ['delivery.project:read'])
+    const client = mount(data, 'precheck', ['delivery.project:read'])
     await screen.findByText('异常port_check')
     expect(
       screen.queryByRole('button', { name: /豁免|执行检查|重新检查|生成计划|重新规划/ }),
@@ -855,7 +855,7 @@ describe('已验收回滚和封存报告', () => {
   })
   const reportURL = detail + '/acceptance-report'
   const checkClosed = () => {
-    expect(screen.getByRole('link', { name: /prepare.*已完成/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /precheck.*已完成/ })).toBeTruthy()
     expect(
       screen.queryByRole('button', {
         name: /执行检查|重新检查|重试|重新规划|生成计划|开始执行|^验收$/,
@@ -883,7 +883,7 @@ describe('已验收回滚和封存报告', () => {
     expect(calls('POST')).toEqual([detail + '/actions/accept'])
     expect(calls('GET')).toEqual([detail, reportURL])
     cleanup()
-    const reloaded = mount(sealed, 'prepare')
+    const reloaded = mount(sealed, 'precheck')
     reloaded.setQueryData(deliveryKeys.inventory('lab', 'demo'), [{ version: '9.9.9' }])
     checkClosed()
     fireEvent.click(screen.getByRole('link', { name: /accept/ }))
@@ -919,11 +919,11 @@ describe('已验收回滚和封存报告', () => {
 
   it('验收后被服务端标为跳过的步骤保留跳过语义', () => {
     const stepTree = sealed.stepTree!.map((step) =>
-      step.key === 'prepare' ? { ...step, status: 'skipped' } : step,
+      step.key === 'precheck' ? { ...step, status: 'skipped' } : step,
     )
     mount({ ...sealed, stepTree })
-    expect(screen.getByRole('link', { name: /prepare.*已跳过/ })).toBeTruthy()
-    expect(screen.queryByRole('link', { name: /prepare.*已完成/ })).toBeNull()
+    expect(screen.getByRole('link', { name: /precheck.*已跳过/ })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: /precheck.*已完成/ })).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
   })
 
@@ -947,7 +947,7 @@ describe('已验收回滚和封存报告', () => {
     })
     data.stepTree![1].gateReason = '预检尚未通过'
     mount(data)
-    expect(screen.getByRole('link', { name: /prepare.*进行中/ })).toBeTruthy()
+    expect(screen.getByRole('link', { name: /precheck.*进行中/ })).toBeTruthy()
     expect(document.body.textContent).not.toMatch(
       /执行检查|重新检查|重试|预检尚未通过|先按部署规划/,
     )
