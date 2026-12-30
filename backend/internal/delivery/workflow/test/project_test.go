@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
 	"hiops/internal/delivery/workflow"
 	"hiops/internal/testkit"
@@ -965,7 +966,7 @@ func TestDeliveryProjectParameterReadinessPostgres(t *testing.T) {
 		t.Errorf("project gate queried form suggestions %d times", opens)
 	}
 	// The actual planning form still asks for suggestions.
-	if _, err := siteSvc.GetSitePlan(ctx, h.EnvID, "sample", "readiness"); err != nil {
+	if _, err := siteSvc.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: "sample", VersionID: "readiness"}); err != nil {
 		t.Fatal(err)
 	}
 	if opens != 1 {

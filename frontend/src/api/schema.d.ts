@@ -2846,6 +2846,18 @@ export interface PlanItemAttempt {
   status: string;
 }
 
+export interface PlanningService {
+  connection?: string;
+  containerManifest?: string;
+  defaultReplicas: number;
+  defaultSpec?: Record<string, string>;
+  name: string;
+  selectable: boolean;
+  sqlFile?: string;
+  targetKind: "host" | "container" | "database" | "external";
+  tier: string;
+}
+
 export interface PlatformUpgradeDetail {
   info: PlatformUpgradeHistoryItem;
   logs: PlatformUpgradeEvent[];
@@ -3534,6 +3546,7 @@ export interface SavePlanRequest {
   bindings?: ServiceBinding[];
   parameters?: ParamValueInput[];
   product?: string;
+  projectId?: string;
   versionId?: string;
 }
 
@@ -3889,9 +3902,12 @@ export interface SignoffRequest {
 
 export interface SitePlanView {
   bindings?: ServiceBinding[];
+  definitions?: ParamDefinition[];
   envId: string;
   parameters?: ParamValueView[];
   product: string;
+  projectId?: string;
+  services?: PlanningService[];
   suggestions?: ParamSuggestion[];
   validationErrors?: string[];
   versionId?: string;

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"hiops/internal/delivery/version"
 )
 
 const (
@@ -71,12 +73,15 @@ type ParamValueView struct {
 
 // SitePlanView 只返回所选产品的服务规划和参数。
 type SitePlanView struct {
-	EnvID            string           `json:"envId"`
-	Product          string           `json:"product"`
-	VersionID        string           `json:"versionId,omitempty"`
-	Bindings         []ServiceBinding `json:"bindings"`
-	Parameters       []ParamValueView `json:"parameters"`
-	ValidationErrors []string         `json:"validationErrors,omitempty"`
+	ProjectID        string                    `json:"projectId,omitempty" label:"限定服务范围的工程"`
+	Services         []version.PlanningService `json:"services,omitempty" label:"部署规划服务"`
+	Definitions      []version.ParamDefinition `json:"definitions,omitempty" label:"生效的参数定义"`
+	EnvID            string                    `json:"envId"`
+	Product          string                    `json:"product"`
+	VersionID        string                    `json:"versionId,omitempty"`
+	Bindings         []ServiceBinding          `json:"bindings"`
+	Parameters       []ParamValueView          `json:"parameters"`
+	ValidationErrors []string                  `json:"validationErrors,omitempty"`
 	// 配置中心只为未绑定的参数提供预填建议。
 	Suggestions []ParamSuggestion `json:"suggestions,omitempty"`
 }
@@ -91,6 +96,7 @@ type ParamSuggestion struct {
 
 // SavePlanRequest updates service bindings and/or parameter values against a ProductVersion.
 type SavePlanRequest struct {
+	ProjectID  string            `json:"projectId,omitempty" label:"限定服务范围的工程" maxLength:"128"`
 	Product    string            `json:"product" label:"产品名称" maxLength:"128"`
 	VersionID  string            `json:"versionId,omitempty" label:"产品版本编号"`
 	Bindings   []ServiceBinding  `json:"bindings,omitempty" label:"服务部署绑定"`

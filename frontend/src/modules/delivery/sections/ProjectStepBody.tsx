@@ -5,7 +5,6 @@ import { useQueryClient } from '@tanstack/react-query'
 import type { SignoffRequest } from '@/api/schema'
 import { hueOf } from '@/lib/kind'
 import { useAction } from '@/lib/query/action'
-import { useDynamicGroups } from '@/lib/query/hosts'
 import { isApiError } from '@/lib/request/errors'
 import { Link, useNavigate, useSearchParams } from '@/lib/router'
 
@@ -25,7 +24,7 @@ import {
   AcceptanceReportSnapshot,
   StepName,
 } from './AcceptanceReportSnapshot'
-import { BindingHosts } from './BindingHosts'
+import { ProjectPlanning } from './PlanWorkspace'
 import { VersionScripts } from './VersionScripts'
 import { planItemExpansion } from './PlanItemDetails'
 import { ServiceTarget } from './ServiceTarget'
@@ -41,7 +40,6 @@ import {
   useLiveInventory,
   useRemovalEligibility,
   useProductVersion,
-  useSitePlan,
   type DeliveryProject,
   type PlanItem,
 } from '../api'
@@ -149,7 +147,7 @@ export function ProjectStepBody({
     )
   }
   if (stepKey === 'site_plan_params') {
-    return <SitePlanVerifyStep env={env} project={project} />
+    return scope.blocked ? null : <ProjectPlanning key={project.id} env={env} project={project} />
   }
   if (stepKey === 'precheck' || stepKey === 'prepare') {
     return (
@@ -511,76 +509,6 @@ function VersionScriptsStep({
         )
       }
     />
-  )
-}
-
-// ───────────── 3. 现场规划与参数核对 ─────────────
-
-function SitePlanVerifyStep({ env, project }: { env: string; project: DeliveryProject }) {
-  const plan = useSitePlan(env, project.product, project.targetVersionId)
-  const bindings = plan.data?.bindings
-  const perms = usePermissions(env)
-  const groups = useDynamicGroups(
-    env,
-    !perms.error &&
-      perms.has('cmdb.asset:read') &&
-      !!bindings?.some((b) => !!b.dynamicGroupId && !b.groupMissing),
-  )
-  const errors = plan.data?.validationErrors ?? []
-  const note = !bindings?.length
-    ? D.sitePlan.emptyPlan
-    : !plan.data?.versionId
-      ? D.sitePlan.noVersion
-      : undefined
-
-  return (
-    <div className="flex flex-col gap-4">
-      {plan.data && !plan.error && !plan.isFetching && (
-        <Notice
-          type={errors.length ? 'warning' : note ? 'info' : 'success'}
-          title={errors.length ? D.sitePlan.errors : undefined}
-          action={<Link to={envHref(env, 'delivery/params')}>{D.sitePlan.openParams}</Link>}
-        >
-          {errors.length
-            ? errors.map((e, i) => <div key={i}>{e}</div>)
-            : (note ?? D.sitePlan.allGood)}
-        </Notice>
-      )}
-      <DataTable
-        variant="inset"
-        columns={[
-          { key: 'svc', title: D.sitePlan.cols.service, dataIndex: 'serviceName' },
-          {
-            key: 'hosts',
-            title: D.sitePlan.cols.hosts,
-            render: (_, r) => (
-              <BindingHosts
-                binding={r}
-                groupName={(id) => groups.data?.find((g) => g.id === id)?.name}
-              />
-            ),
-          },
-          {
-            key: 'rep',
-            title: D.params.replicas,
-            width: 96,
-            align: 'right',
-            dataIndex: 'replicas',
-          },
-          {
-            key: 'port',
-            title: D.params.port,
-            width: 96,
-            align: 'right',
-            render: (_, r) => (r.port ? <Mono>{String(r.port)}</Mono> : msg.common.empty),
-          },
-        ]}
-        data={bindings}
-        rowKey={(r) => r.id || r.serviceName}
-        query={plan}
-        empty={{ title: D.sitePlan.noBinding }}
-      />
-    </div>
   )
 }
 

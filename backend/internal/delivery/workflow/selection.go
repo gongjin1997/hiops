@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"hiops/internal/delivery/site"
 	"hiops/internal/httpx"
 )
 
@@ -163,6 +164,22 @@ func (p Project) checkUpdatedAt(expected *time.Time) error {
 func (p Project) editablePlan() bool {
 	return commandAllowedStatuses["plan"][p.Status] && !p.PlanFrozen &&
 		p.ExecutionRunID == "" && p.VerifyRunID == "" && p.ParamSnapshotID == ""
+}
+
+// PlanningServicesTx keeps the selected services and editability stable during a shared planning write.
+func PlanningServicesTx(ctx context.Context, tx *sql.Tx, env string, selection site.PlanSelection, write bool) ([]string, error) {
+	query := selectProject
+	if write {
+		query += " FOR SHARE"
+	}
+	p, err := scanProjectRow(tx.QueryRowContext(ctx, query, env, selection.ProjectID))
+	if err != nil {
+		return nil, err
+	}
+	if p.Product != selection.Product || p.TargetVersionID != selection.VersionID || write && !p.editablePlan() {
+		return nil, sql.ErrNoRows
+	}
+	return p.SelectedServices, nil
 }
 
 // Caller holds the project lock. Examine only the evidence columns, without

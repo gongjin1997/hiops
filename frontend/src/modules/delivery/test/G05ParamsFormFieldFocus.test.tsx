@@ -42,14 +42,8 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
       items: [{ id: 'pv-1', product: 'demo-prod', version: '1.0.0' }],
       total: 1,
     })
-    qc.setQueryData(deliveryKeys.version('pv-1'), {
-      id: 'pv-1',
-      product: 'demo-prod',
-      version: '1.0.0',
-      services: [{ name: 'svc-api', deployMode: 'host', defaultReplicas: 1 }],
-      parameters: [],
-    })
     qc.setQueryData(deliveryKeys.sitePlan(env, 'demo-prod', 'pv-1'), {
+      services: [{ name: 'svc-api', targetKind: 'host', defaultReplicas: 1 }],
       bindings: [
         {
           serviceName: 'svc-api',

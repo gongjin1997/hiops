@@ -20,6 +20,7 @@ func init() {
 			"GET /environments/{environment}/site/plan": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "product", "产品标识。与版本编号至少填一项", false),
 				openapi.StringParameter("query", "versionId", "就绪版本编号。填写产品标识时须属于该产品", false),
+				openapi.StringParameter("query", "projectId", "限制在该工程的版本和所选服务内", false),
 			}},
 			"GET /environments/{environment}/site/plan/history": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "q", "键名或描述的关键字", false),
@@ -151,11 +152,11 @@ func (s *Service) handleGetSitePlan(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.ProjectAuth(w, r, perm.LevelRead); !ok {
 		return
 	}
-	q, ok := httpx.ReadSingleQuery(w, r, "product", "versionId")
+	q, ok := httpx.ReadSingleQuery(w, r, "product", "versionId", "projectId")
 	if !ok {
 		return
 	}
-	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), q.Get("product"), q.Get("versionId"))
+	view, err := s.GetSitePlan(r.Context(), r.PathValue("environment"), PlanSelection{Product: q.Get("product"), VersionID: q.Get("versionId"), ProjectID: q.Get("projectId")})
 	if errors.Is(err, errPlanScope) {
 		httpx.Fail(w, http.StatusBadRequest, errPlanScope.Error())
 		return

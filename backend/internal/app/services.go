@@ -206,13 +206,14 @@ func (s *Server) newVersionService() *version.Service {
 
 func (s *Server) newSiteService() *site.Service {
 	sites := site.NewService(site.Options{
-		DB:             s.DB,
-		CredentialKey:  s.options.Delivery.CredentialKey,
-		VersionService: s.Versions,
-		PrecheckMaxAge: s.options.Delivery.PrecheckMaxAge,
-		Routes:         s.Routes,
-		ProjectAuth:    s.IAM.Project,
-		OpenEnvDB:      s.Envs.Open,
+		ProjectServices: workflow.PlanningServicesTx,
+		DB:              s.DB,
+		CredentialKey:   s.options.Delivery.CredentialKey,
+		VersionService:  s.Versions,
+		PrecheckMaxAge:  s.options.Delivery.PrecheckMaxAge,
+		Routes:          s.Routes,
+		ProjectAuth:     s.IAM.Project,
+		OpenEnvDB:       s.Envs.Open,
 		GroupHosts: func(ctx context.Context, tx *sql.Tx, envID string, ids []string, protect bool) (map[string][]string, error) {
 			var hosts map[string][]string
 			err := store.InEnvironment(ctx, tx, envID, func() error {

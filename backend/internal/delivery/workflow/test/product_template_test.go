@@ -162,7 +162,7 @@ func TestProductTemplateTargetSwitchPostgres(t *testing.T) {
 	h.API(http.MethodPut, env+"/site/plan", params, 422, nil)
 	check := func(kind string) {
 		t.Helper()
-		view, err := h.Server.Sites.GetSitePlan(ctx, h.EnvID, v.Product, v.ID)
+		view, err := h.Server.Sites.GetSitePlan(ctx, h.EnvID, site.PlanSelection{Product: v.Product, VersionID: v.ID})
 		if err != nil || len(view.ValidationErrors) != 0 || (len(view.Parameters) == 1) != (kind == "host") {
 			t.Fatalf("%s view: %d params %v err=%v", kind, len(view.Parameters), view.ValidationErrors, err)
 		}

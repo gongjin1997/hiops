@@ -269,12 +269,11 @@ export const delivery = {
           : `新增 ${total - reused} 个软件包，复用 ${reused} 项`,
   },
   sitePlan: {
-    openParams: '去工程参数修改',
-    errors: '下列问题需要先处理',
-    cols: {
-      service: '服务',
-      hosts: '部署目标',
-    },
+    missingTargets: (names: string) => `尚未分配目标主机：${names}`,
+    unavailable: '选择的产品版本已不可用',
+    reselect: '重新选择版本',
+    noRead: '查看部署规划需要工程参数读取权限。',
+    shared: '保存会更新当前环境的产品规划。已开始的交付继续使用原快照。',
     noBinding: '未规划',
     bindingHosts: {
       more: (n: number) => ` 等 ${n} 台`,
@@ -286,8 +285,8 @@ export const delivery = {
         `现在命中 ${n} 台：${names}。和上面选的主机合在一起，每次部署前按条件重新算`,
     },
     allGood: '当前版本的参数校验通过，部署条件请查看预检结果',
-    noVersion: '当前只展示部署规划，尚未指定版本校验参数',
-    emptyPlan: '当前产品还没有部署规划，可在工程参数中添加服务和目标主机',
+    noVersion: '当前工程尚未指定产品版本，无法核对部署参数。',
+    emptyPlan: '当前工程没有可规划的服务',
   },
   precheck: {
     intro:
@@ -629,7 +628,6 @@ export const delivery = {
       updatedAt: '更新时间',
       actions: '操作',
     },
-    generated: '来自部署规划',
     versionDefault: '版本默认',
     suggested: '配置中心预填，未保存',
     sensitive: '已设置',

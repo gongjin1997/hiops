@@ -115,8 +115,8 @@ export const deliveryKeys = {
   versionScripts: (env: string, id: string) => [env, 'delivery', 'version-scripts', id] as const,
   versionDiff: (fromId: string, toId: string) =>
     ['platform', 'delivery', 'version-diff', fromId, toId] as const,
-  sitePlan: (env: string, product: string, versionId: string) =>
-    [env, 'delivery', 'site-plan', product, versionId] as const,
+  sitePlan: (env: string, product: string, versionId: string, projectId?: string) =>
+    [env, 'delivery', 'site-plan', product, versionId, projectId ?? ''] as const,
   paramHistory: (env: string, filters: HistoryFilters) =>
     [env, 'delivery', 'param-history', filters] as const,
   prechecks: (env: string, projectId: string) => [env, 'delivery', 'precheck', projectId] as const,
@@ -459,13 +459,35 @@ export const useVersionDiff = (fromId: string | undefined, toId: string | undefi
 
 // ───────────── 现场部署规划、工程参数、预检、现网台账 ─────────────
 
-export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
+export const useSitePlan = (
+  env: string,
+  product: string,
+  versionId: string,
+  project?: DeliveryProject,
+) =>
   useQuery({
-    queryKey: deliveryKeys.sitePlan(env, product, versionId),
+    queryKey: [
+      ...deliveryKeys.sitePlan(env, product, versionId, project?.id),
+      ...(project ? [project.selectedServices ?? []] : []),
+    ],
     queryFn: ({ signal }) =>
-      api.get<SitePlanView>(envApi(env, '/site/plan'), { query: { product, versionId }, signal }),
-    enabled: enabled && !!env && (!!product || !!versionId),
+      api.get<SitePlanView>(envApi(env, '/site/plan'), {
+        query: { product, versionId, projectId: project?.id },
+        signal,
+      }),
+    enabled: !!env && !!versionId,
   })
+
+// 两个入口修改同一份规划，核对结果和工程可执行动作也要同步刷新。
+export function planInvalidations(env: string, product: string, projectId?: string) {
+  return [
+    [env, 'delivery', 'site-plan', product],
+    [env, 'delivery', 'param-history'],
+    ...(projectId
+      ? [deliveryKeys.project(env, projectId), deliveryKeys.prechecks(env, projectId)]
+      : []),
+  ] as const
+}
 
 export const saveSitePlan = (env: string, body: SavePlanRequest) =>
   api.put<SitePlanView>(envApi(env, '/site/plan'), body, { idempotent: true })

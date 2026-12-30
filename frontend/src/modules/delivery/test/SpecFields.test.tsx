@@ -72,7 +72,7 @@ it('规格修订只带入本环境、本产品和本服务的公开资源记录'
 
 const cols = ['cpu', 'cpuLimit', 'memory', 'memoryLimit']
 const draft = {
-  mode: 'host' as const,
+  targetKind: 'host' as const,
   env: 'lab',
   product: 'qa',
   serviceName: 'a-view',

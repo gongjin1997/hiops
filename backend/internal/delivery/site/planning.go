@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,11 +25,12 @@ type groupResolver func(ctx context.Context, tx *sql.Tx, envID string, ids []str
 
 // Options configures the Site Planning, Precheck, and Live Inventory service (P5-17).
 type Options struct {
-	DB             *sql.DB
-	CredentialKey  string
-	VersionService *version.Service
-	PrecheckMaxAge time.Duration
-	Routes         *httpx.RouteRegistry
+	ProjectServices func(context.Context, *sql.Tx, string, PlanSelection, bool) ([]string, error)
+	DB              *sql.DB
+	CredentialKey   string
+	VersionService  *version.Service
+	PrecheckMaxAge  time.Duration
+	Routes          *httpx.RouteRegistry
 
 	ProjectAuth httpx.ProjectAuth
 	OpenEnvDB   func(ctx context.Context, envID string) (*sql.DB, error)
@@ -160,6 +162,10 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	}
 	defer tx.Rollback()
 
+	selection := PlanSelection{Product: req.Product, VersionID: req.VersionID, ProjectID: strings.TrimSpace(req.ProjectID)}
+	if err := s.loadPlanScope(ctx, tx, envID, &selection, true); err != nil {
+		return SitePlanView{}, err
+	}
 	var fe httpx.FieldErrors
 	var pv *version.SitePlanVersion
 	if req.VersionID != "" {
@@ -183,6 +189,10 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		fe.Add("product", errPlanScope.Error())
 	}
 	submitted := normalizePlanInputs(envID, &req, pv, &fe)
+	selection.Product = req.Product
+	if !fe.Any() {
+		selection.checkWrite(req, pv, &fe)
+	}
 	if fe.Any() {
 		return SitePlanView{}, fe.Err()
 	}
@@ -190,7 +200,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 	if err := s.writePlanInputsTx(ctx, tx, envID, req, pv, actorID, actorName); err != nil {
 		return SitePlanView{}, err
 	}
-	view, err := s.readSitePlanTx(ctx, tx, envID, req.Product, req.VersionID, pv, submitted)
+	view, err := s.readSitePlanTx(ctx, tx, envID, selection, pv, submitted)
 	if err != nil {
 		return SitePlanView{}, err
 	}
@@ -209,7 +219,7 @@ func (s *Service) SaveSitePlan(ctx context.Context, envID string, req SavePlanRe
 		s.OnSitePlanSaved(ctx, envID, req.Product, req.VersionID, req.Bindings, actorID)
 	}
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, selectParameters(pv.Parameters, view.Bindings, nil).definitions, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)
 	}
 	return view, nil
 }
@@ -342,8 +352,8 @@ func (s *Service) loadSiteBindingsTx(ctx context.Context, tx *sql.Tx, envID, pro
 }
 
 // 产品和版本必须指向同一份现场规划，避免混用其他产品的同名服务及参数。
-func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID string) (SitePlanView, error) {
-	product, versionID = strings.TrimSpace(product), strings.TrimSpace(versionID)
+func (s *Service) GetSitePlan(ctx context.Context, envID string, selection PlanSelection) (SitePlanView, error) {
+	product, versionID := strings.TrimSpace(selection.Product), strings.TrimSpace(selection.VersionID)
 	if product == "" && versionID == "" {
 		return SitePlanView{}, errPlanScope
 	}
@@ -363,8 +373,12 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 			}
 			pv, product = &selected, selected.Product
 		}
+		selection.Product, selection.VersionID = product, versionID
+		if err := s.loadPlanScope(ctx, tx, envID, &selection, false); err != nil {
+			return err
+		}
 		var err error
-		view, err = s.readSitePlanTx(ctx, tx, envID, product, versionID, pv, submittedPlan{})
+		view, err = s.readSitePlanTx(ctx, tx, envID, selection, pv, submittedPlan{})
 		return err
 	})
 	if err != nil {
@@ -373,23 +387,27 @@ func (s *Service) GetSitePlan(ctx context.Context, envID, product, versionID str
 	// Optional suggestions use the environment pool. Release the control
 	// connection first, including when both pools are the same.
 	if pv != nil {
-		view.Suggestions = s.environmentParamSuggestions(ctx, envID, selectParameters(pv.Parameters, view.Bindings, nil).definitions, view.Parameters)
+		view.Suggestions = s.environmentParamSuggestions(ctx, envID, view.Definitions, view.Parameters)
 	}
 	return view, nil
 }
 
-func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product, versionID string, pv *version.SitePlanVersion, submitted submittedPlan) (SitePlanView, error) {
+func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID string, selection PlanSelection, pv *version.SitePlanVersion, submitted submittedPlan) (SitePlanView, error) {
+	product, versionID := selection.Product, selection.VersionID
 	bindings, err := s.loadSiteBindingsTx(ctx, tx, envID, product, submitted.bindings)
 	if err != nil {
 		return SitePlanView{}, err
 	}
-	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, Bindings: bindings}
+	bindings = slices.DeleteFunc(bindings, func(b ServiceBinding) bool { return !selection.includes(b.ServiceName) })
+	view := SitePlanView{EnvID: envID, Product: product, VersionID: versionID, ProjectID: selection.ProjectID, Bindings: bindings}
 
 	plainForVal := map[string]string{}
 	sensitiveByKey := sensitiveSiteKeys(pv)
 	var active planParameters
 	if pv != nil {
-		active = selectParameters(pv.Parameters, bindings, nil)
+		view.Services = selection.servicesFor(pv, bindings)
+		active = selectParameters(pv.Parameters, bindings, selection.names)
+		view.Definitions = version.PublicParameters(active.definitions)
 		for key, idx := range submitted.parameters {
 			if active.inactive[key] {
 				var fields httpx.FieldErrors
@@ -401,7 +419,7 @@ func (s *Service) readSitePlanTx(ctx context.Context, tx *sql.Tx, envID, product
 	var decryptErrs []string
 	view.Parameters = []ParamValueView{}
 	err = s.readParametersTx(ctx, tx, envID, product, func(p ParamValueView, key, value string, problem error) error {
-		if active.inactive[key] {
+		if !selection.includes(p.Service) || active.inactive[key] {
 			return nil
 		}
 		p.Sensitive = p.Sensitive || sensitiveByKey[key]

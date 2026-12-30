@@ -108,7 +108,9 @@ function renderProject(data: DeliveryProject, step = 'deploy_run', canExec = tru
   })
   client.setQueryData(envKeys.list, [])
   client.setQueryData(authKeys.navigation('lab'), {
-    permissions: canExec ? ['delivery.project:execute'] : ['delivery.project:read'],
+    permissions: canExec
+      ? ['delivery.project:execute', 'delivery.param:read']
+      : ['delivery.project:read', 'delivery.param:read'],
   })
   client.setQueryData(deliveryKeys.project('lab', 'p1'), data)
   client.setQueryData(deliveryKeys.version('target'), { id: 'target', version: data.targetVersion })
@@ -181,6 +183,66 @@ describe('交付工程现场规划', () => {
     return renderProject(p, key)
   }
 
+  it('直接在工程里填写本版本的参数，按工程保存并重新核对', async () => {
+    const p = project([], { currentStep: key, allowedActions: ['plan'] })
+    p.stepTree = p.stepTree!.map((s) =>
+      s.key === 'deploy_run' ? { ...s, key, label: '现场规划' } : s,
+    )
+    const writes: unknown[] = []
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes('/site/plan')) {
+        if (init?.method === 'PUT') writes.push(JSON.parse(String(init.body)))
+        return Response.json({
+          envId: 'lab',
+          versionId: 'target',
+          product: 'sample',
+          projectId: 'p1',
+          services: [
+            {
+              name: 'gateway',
+              targetKind: 'container',
+              containerManifest: 'gateway.yaml',
+              tier: 'M2',
+            },
+          ],
+          definitions: [
+            { key: 'CLUSTER_NAME', scope: 'environment', type: 'string', required: true },
+          ],
+          parameters: writes.length
+            ? [{ key: 'CLUSTER_NAME', scope: 'environment', value: 'test-ring' }]
+            : [],
+        })
+      }
+      return Response.json(String(input).endsWith('/projects/p1') ? p : { items: [] })
+    })
+    const client = renderProject(p, key)
+    act(() => {
+      client.setQueryData(authKeys.navigation('lab'), {
+        permissions: ['delivery.project:read', 'delivery.param:read', 'delivery.param:write'],
+      })
+    })
+    await screen.findByText('gateway.yaml')
+    expect(screen.queryByText(label.noBinding)).toBeNull()
+    const P = msg.delivery.params
+    fireEvent.click(screen.getByText(P.tabs.environment))
+    const row = (await screen.findByText('CLUSTER_NAME')).closest('tr')!
+    fireEvent.click(within(row).getByRole('button', { name: P.edit }))
+    const dialog = within(await screen.findByRole('dialog'))
+    fireEvent.change(dialog.getByRole('textbox'), { target: { value: 'test-ring' } })
+    fireEvent.click(dialog.getByRole('button', { name: msg.common.save }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toMatchObject({
+      product: 'sample',
+      projectId: 'p1',
+      versionId: 'target',
+      parameters: [{ key: 'CLUSTER_NAME', value: 'test-ring' }],
+    })
+    expect(await screen.findByText('test-ring')).toBeTruthy()
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/product-versions')),
+    ).toBe(false)
+  })
+
   it('读取中或失败时不显示就绪，重试成功后再显示结果', async () => {
     let finish!: (r: Response) => void
     const pending = new Promise<Response>((resolve) => {
@@ -194,6 +256,8 @@ describe('交付工程现场规划', () => {
           envId: 'lab',
           product: 'sample',
           versionId: 'target',
+          projectId: 'p1',
+          services: [{ name: 'orders', targetKind: 'host', tier: 'M1' }],
           bindings: [{ serviceName: 'orders', hosts: ['app-01'] }],
         }),
       )
@@ -216,6 +280,12 @@ describe('交付工程现场规划', () => {
     fireEvent.click(retry)
     expect(await screen.findByText('app-01')).toBeTruthy()
     expect(screen.getByText(label.allGood)).toBeTruthy()
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => /site\/plan\?.*projectId=p1/.test(String(url))),
+    ).toBe(true)
+    expect(
+      vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes('/product-versions')),
+    ).toBe(false)
   })
 
   it.each([
@@ -235,7 +305,7 @@ describe('交付工程现场规划', () => {
         }),
       )
       show(version)
-      expect(await screen.findByText(expected)).toBeTruthy()
+      expect(await screen.findByText(new RegExp(expected))).toBeTruthy()
       expect(screen.queryByText(label.allGood)).toBeNull()
     },
   )

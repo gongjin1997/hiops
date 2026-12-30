@@ -107,6 +107,7 @@ const environmentFilters: Record<string, readonly string[]> = {
   'assets/hosts': ['tree', 'node', 'treeEnv', 'region'],
   'assets/topology': ['node', 'treeEnv', 'region'],
   'config/items': ['label'],
+  'delivery/params': ['versionId'],
   'monitor/alerts': ['checkId'],
   'monitor/checks': ['check'],
   'monitor/metrics': ['route'],

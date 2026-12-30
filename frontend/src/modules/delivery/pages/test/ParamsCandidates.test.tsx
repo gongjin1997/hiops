@@ -32,6 +32,7 @@ function mount(
   const env = 'lab'
   const perms = options.grants ?? [
     'delivery.param:read',
+    'delivery.project:read',
     'delivery.param:write',
     'cmdb.asset:read',
     'env.settings:read',
@@ -52,6 +53,10 @@ function mount(
       versionId: 'pv-1',
       bindings: [],
       parameters: [],
+      services: [
+        { name: 'order-api', tier: 'M2', targetKind: 'host', defaultReplicas: 2 },
+        { name: 'auth-svc', tier: 'M1', targetKind: 'host', defaultReplicas: 1 },
+      ],
       validationErrors: options.validationErrors,
     })
     qc.setQueryData(groupListKey(e), [])
@@ -61,17 +66,6 @@ function mount(
     { id: 'lab', name: '测试环境' },
     { id: 'prod', name: '生产环境' },
   ])
-  qc.setQueryData(deliveryKeys.version('pv-1'), {
-    id: 'pv-1',
-    product: 'erp',
-    version: '1.0.0',
-    services: [
-      { name: 'order-api', tier: 'M2', deployMode: 'host', defaultReplicas: 2 },
-      { name: 'auth-svc', tier: 'M1', deployMode: 'host', defaultReplicas: 1 },
-    ],
-    parameters: [],
-  })
-
   const reads: string[] = []
   const writes: WriteReq[] = []
 
@@ -156,22 +150,21 @@ describe('工程参数的部署规划与服务候选', () => {
         !!qc.getQueryCache().find({ queryKey, exact: true })?.isActive()
       const showPlan = tab !== 'history'
       const plans = () =>
-        [
-          deliveryKeys.envVersions('lab'),
-          deliveryKeys.version('pv-1'),
-          deliveryKeys.sitePlan('lab', 'erp', 'pv-1'),
-        ].map(active)
-      expect(plans()).toEqual(Array(3).fill(showPlan))
+        [deliveryKeys.envVersions('lab'), deliveryKeys.sitePlan('lab', 'erp', 'pv-1')].map(active)
+      expect(plans()).toEqual(Array(2).fill(showPlan))
+      expect(active(deliveryKeys.version('pv-1'))).toBe(false)
       expect(active(groupListKey('lab'))).toBe(tab === 'plan')
     },
   )
 
-  it.each(['version', 'plan'])(
+  it.each(['versions', 'plan'])(
     '规划依赖读取失败时隐藏修改入口，重试成功后恢复 %s',
     async (kind) => {
       const { qc } = mount({ tab: 'plan' })
       const key =
-        kind === 'plan' ? deliveryKeys.sitePlan('lab', 'erp', 'pv-1') : deliveryKeys.version('pv-1')
+        kind === 'plan'
+          ? deliveryKeys.sitePlan('lab', 'erp', 'pv-1')
+          : deliveryKeys.envVersions('lab')
       const data = qc.getQueryData(key)
       expect(
         (await screen.findAllByRole('button', { name: P.editBinding })).length,
@@ -205,12 +198,17 @@ describe('工程参数的部署规划与服务候选', () => {
     const { qc, writes } = mount({ tab })
     const field = { key: 'BATCH_SIZE', scope: 'environment', type: 'int', required: false }
     const details = {
-      services: [{ name: 'order-api', tier: 'M2', deployMode: 'host', defaultReplicas: 2 }],
-      parameters: [field],
+      services: [{ name: 'order-api', tier: 'M2', targetKind: 'host', defaultReplicas: 2 }],
+      definitions: [field],
     }
     const version = { id: 'pv-1', product: 'erp', version: '1.0.0' }
     act(() => {
-      qc.setQueryData(deliveryKeys.version(version.id), { ...version, ...details })
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', version.id), {
+        envId: 'lab',
+        versionId: version.id,
+        product: 'erp',
+        ...details,
+      })
     })
     const param = tab === 'environment'
     const row = (await screen.findByText(param ? field.key : 'order-api')).closest('tr')!
@@ -224,8 +222,8 @@ describe('工程参数的部署规划与服务候选', () => {
       const other = change === '换产品'
       const next = other ? { id: 'pv-2', product: 'crm', version: '2.0.0' } : version
       const updatedAt = '2026-01-01T12:00:00Z'
-      qc.setQueryData(deliveryKeys.version(next.id), { ...next, ...details })
       qc.setQueryData(deliveryKeys.sitePlan('lab', next.product, next.id), {
+        ...details,
         envId: 'lab',
         product: next.product,
         versionId: next.id,
@@ -295,21 +293,19 @@ describe('工程参数的部署规划与服务候选', () => {
     const { qc, writes } = mount()
     const version = { id: 'pv-1', product: 'erp', version: '1.0.0' }
     act(() => {
-      qc.setQueryData(deliveryKeys.version(version.id), {
-        ...version,
+      qc.setQueryData(deliveryKeys.sitePlan('lab', version.product, version.id), {
         services: [
           {
             name: 'api',
             tier: 'M2',
-            deployMode: 'dual',
+            targetKind: 'host',
+            selectable: true,
             defaultReplicas: 1,
-            manifestFile: 'api.yaml',
+            containerManifest: 'api.yaml',
           },
-          { name: 'schema', tier: 'M1', deployMode: 'database', sqlFile: 'init.sql' },
-          { name: 'docs', tier: 'M1', deployMode: 'none' },
+          { name: 'schema', tier: 'M1', targetKind: 'database', sqlFile: 'init.sql' },
+          { name: 'docs', tier: 'M1', targetKind: 'external' },
         ],
-      })
-      qc.setQueryData(deliveryKeys.sitePlan('lab', version.product, version.id), {
         product: version.product,
         envId: 'lab',
         versionId: version.id,
@@ -358,24 +354,21 @@ describe('工程参数的部署规划与服务候选', () => {
   it.each(['host', 'container'] as const)('%s 只展示对应部署方式和共享的服务参数', async (kind) => {
     const { qc } = mount({ tab: 'service' })
     act(() => {
-      qc.setQueryData(deliveryKeys.version('pv-1'), {
-        id: 'pv-1',
-        product: 'erp',
-        version: '1.0.0',
-        services: [{ name: 'api', deployMode: 'dual' }],
-        parameters: [
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        services: [{ name: 'api', targetKind: kind, selectable: true }],
+        definitions: [
           ['JAVA_HOME', 'host'],
           ['POD_REGION', 'container'],
           ['DB_HOST', ''],
-        ].map(([key, targetKind]) => ({
-          key,
-          scope: 'service',
-          service: 'api',
-          targetKind,
-          type: 'string',
-        })),
-      })
-      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        ]
+          .filter(([, targetKind]) => !targetKind || targetKind === kind)
+          .map(([key, targetKind]) => ({
+            key,
+            scope: 'service',
+            service: 'api',
+            targetKind,
+            type: 'string',
+          })),
         envId: 'lab',
         product: 'erp',
         versionId: 'pv-1',
@@ -434,15 +427,12 @@ describe('工程参数的部署规划与服务候选', () => {
       expect(await screen.findByText(P.noVersionTitle)).toBeTruthy()
     },
   )
-  it('服务参数按当前版本的规划展示去重主机和端口，普通同名参数仍可改', async () => {
+  it('主机和端口留在部署规划，服务参数只显示版本声明的字段', async () => {
     const { qc } = mount({ tab: 'service' })
     await act(async () => {
-      qc.setQueryData(deliveryKeys.version('pv-1'), {
-        id: 'pv-1',
-        product: 'erp',
-        version: '1.0.0',
-        services: [{ name: 'auth-svc', deployMode: 'host' }],
-        parameters: [
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        services: [{ name: 'auth-svc', targetKind: 'host' }],
+        definitions: [
           {
             scope: 'service',
             service: 'auth-svc',
@@ -451,8 +441,6 @@ describe('工程参数的部署规划与服务候选', () => {
             defaultValue: '5000',
           },
         ],
-      })
-      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
         envId: 'lab',
         product: 'erp',
         versionId: 'pv-1',
@@ -470,13 +458,8 @@ describe('工程参数的部署规划与服务候选', () => {
         ],
       })
     })
-    const rows = await screen.findAllByText(P.generated)
-    expect(rows).toHaveLength(2)
-    for (const tag of rows)
-      expect(within(tag.closest('tr')!).queryByRole('button', { name: P.edit })).toBeNull()
-    expect(screen.getByText('node-a、node-b、node-c')).toBeTruthy()
-    expect(screen.getByText('8080')).toBeTruthy()
-    expect(screen.queryByText(/hidden-node|7070/)).toBeNull()
+    await screen.findByText('PORT')
+    expect(screen.queryByText(/node-a|node-b|node-c|hidden-node|7070|8080/)).toBeNull()
     const port = within(screen.getByText('PORT').closest('tr')!)
     expect(port.getByText('5000')).toBeTruthy()
     expect(port.getByRole('button', { name: P.edit })).toBeTruthy()
@@ -486,16 +469,11 @@ describe('工程参数的部署规划与服务候选', () => {
     const { qc, writes } = mount({ tab: 'environment' })
     const row = { key: 'PRIVATE_VALUE', scope: 'environment' }
     await act(async () => {
-      qc.setQueryData(deliveryKeys.version('pv-1'), {
-        id: 'pv-1',
-        product: 'erp',
-        version: '1.0.0',
-        parameters: [
+      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        definitions: [
           { ...row, type: 'secret', defaultValue: 'old-value' },
           { ...row, key: 'PRIVATE_DEFAULT', type: 'string', sensitive: true, hasDefault: true },
         ],
-      })
-      qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
         envId: 'lab',
         product: 'erp',
         versionId: 'pv-1',
@@ -526,14 +504,9 @@ describe('工程参数的部署规划与服务候选', () => {
   it('未绑定的版本参数从配置中心预填，标出未保存，修改框带上预填值', async () => {
     const { qc } = mount({ tab: 'environment' })
     await act(async () => {
-      qc.setQueryData(deliveryKeys.version('pv-1'), {
-        id: 'pv-1',
-        product: 'erp',
-        version: '1.0.0',
-        services: [{ name: 'order-api', tier: 'M2', deployMode: 'host', defaultReplicas: 2 }],
-        parameters: [{ key: 'SITE_TAG', scope: 'environment', type: 'string', required: true }],
-      })
       qc.setQueryData(deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), {
+        services: [{ name: 'order-api', tier: 'M2', targetKind: 'host', defaultReplicas: 2 }],
+        definitions: [{ key: 'SITE_TAG', scope: 'environment', type: 'string', required: true }],
         envId: 'lab',
         product: 'erp',
         versionId: 'pv-1',

@@ -4,11 +4,15 @@ import { msg } from '@/i18n'
 import { HostPicker } from '@/domain/HostPicker/HostPicker'
 import { useGroupMembers } from '@/lib/query/hosts'
 import { groupHint } from './BindingHosts'
-import { deploymentTarget } from '../deploymentTarget'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { formatTime } from '@/lib/format'
-import { saveSitePlan, useDeliveryParamHistory, type ServiceBinding } from '../api'
+import {
+  planInvalidations,
+  saveSitePlan,
+  useDeliveryParamHistory,
+  type ServiceBinding,
+} from '../api'
 import {
   quantities,
   readSpec,
@@ -43,7 +47,9 @@ const memory = [
 ]
 
 export interface SpecDraft {
-  mode: 'host' | 'container' | 'dual'
+  targetKind: 'host' | 'container'
+  selectable?: boolean
+  projectId?: string
   env: string
   product: string
   versionId: string
@@ -70,7 +76,7 @@ export function ServicePlanEditor({
   const original = (useDefaults ? defaults : current?.spec) ?? {}
   const initial = readSpec(original)
   const count = current?.replicas || draft.defaultReplicas || 1
-  const initialMode = deploymentTarget({ deployMode: draft.mode }, current)
+  const initialMode = draft.targetKind
   const [choice, setChoice] = useState(initialMode)
   const host = choice === 'host'
   const [bindingHosts, setBindingHosts] = useState<string[]>(current?.hosts ?? [])
@@ -98,12 +104,10 @@ export function ServicePlanEditor({
   const [error, setError] = useState('')
   const locked = useRef(false)
   const save = useAction(
-    (binding: ServiceBinding) => saveSitePlan(env, { product, versionId, bindings: [binding] }),
+    (binding: ServiceBinding) =>
+      saveSitePlan(env, { product, versionId, projectId: draft.projectId, bindings: [binding] }),
     {
-      invalidate: [
-        [env, 'delivery', 'site-plan', product],
-        [env, 'delivery', 'param-history'],
-      ],
+      invalidate: planInvalidations(env, product, draft.projectId),
       success: P.saved,
       errorToast: false,
       form,
@@ -211,7 +215,7 @@ export function ServicePlanEditor({
         }}
       >
         <div className="flex flex-col gap-3">
-          {draft.mode === 'dual' && (
+          {draft.selectable && (
             <Form.Item label={P.targetKind}>
               <RadioGroup
                 aria-label={P.targetKind}

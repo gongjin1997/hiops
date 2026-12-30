@@ -18,8 +18,6 @@ export function BindingHosts({
   /** 分组名称还没读到时显示编号 */
   groupName: (id: string) => string | undefined
 }) {
-  if (binding?.targetKind === 'container')
-    return <Mono>{msg.delivery.versions.mode.container}</Mono>
   const hosts = binding?.hosts ?? []
   const group = binding?.dynamicGroupId
   if (!hosts.length && !group) return <Hint>{msg.delivery.sitePlan.noBinding}</Hint>

@@ -19,6 +19,7 @@ it.each([
 
 it.each([
   ['assets/nodes/inspection', 'assets/nodes'],
+  ['delivery/params/service', 'delivery/params'],
   ['assets/topology/region', 'assets/topology'],
   ['config/manifests', 'config/manifests'],
 ])('切换环境保留分区 %s 和重复筛选', (path, list) => {
@@ -33,6 +34,7 @@ it.each([
   ['assets/hosts', 'treeEnv=a&node'],
   ['assets/topology', 'treeEnv=a&node'],
   ['config/items', 'label'],
+  ['delivery/params', 'versionId'],
   ['monitor/alerts', 'checkId'],
   ['monitor/checks', 'check'],
   ['monitor/metrics', 'route'],

@@ -191,16 +191,22 @@ func (s *Service) handleListPlatformVersions(w http.ResponseWriter, r *http.Requ
 // Keep internal defaults for validation and comparison. Import receipts and
 // detail pages only need to know whether a protected default exists.
 func publicVersion(pv ProductVersion) ProductVersion {
-	pv.Parameters = slices.Clone(pv.Parameters)
-	for i := range pv.Parameters {
-		p := &pv.Parameters[i]
+	pv.Parameters = PublicParameters(pv.Parameters)
+	return pv
+}
+
+// PublicParameters is the shared public projection for import, version and planning responses.
+func PublicParameters(parameters []ParamDefinition) []ParamDefinition {
+	out := slices.Clone(parameters)
+	for i := range out {
+		p := &out[i]
 		p.Sensitive = p.IsSensitive()
 		p.HasDefault = p.Sensitive && strings.TrimSpace(p.DefaultValue) != ""
 		if p.Sensitive {
 			p.DefaultValue = ""
 		}
 	}
-	return pv
+	return out
 }
 
 func (s *Service) handleImportPlatformVersion(w http.ResponseWriter, r *http.Request) {

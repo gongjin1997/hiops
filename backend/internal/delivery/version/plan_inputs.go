@@ -14,9 +14,24 @@ import (
 const serviceModesSQL = `coalesce((SELECT jsonb_object_agg(s.service_name,s.deploy_mode)
  FROM delivery_version_services s WHERE s.version_id=v.id),'{}'::jsonb)`
 
+// PlanningService is the part of a version needed by the deployment editor.
+// TargetKind is resolved against this environment only when building the public plan.
+type PlanningService struct {
+	Name              string            `json:"name" label:"服务名"`
+	Tier              string            `json:"tier" label:"层级"`
+	TargetKind        string            `json:"targetKind" enum:"host,container,database,external" label:"当前部署目标"`
+	Selectable        bool              `json:"selectable" label:"可切换主机或 Kubernetes"`
+	DefaultReplicas   int               `json:"defaultReplicas" label:"版本默认实例数"`
+	DefaultSpec       map[string]string `json:"defaultSpec,omitempty" label:"默认规格"`
+	Connection        string            `json:"connection,omitempty" label:"数据库连接名"`
+	SQLFile           string            `json:"sqlFile,omitempty" label:"SQL 文件"`
+	ContainerManifest string            `json:"containerManifest,omitempty" label:"容器清单文件"`
+}
+
 // SitePlanVersion contains the inputs required to validate planned values.
 // Reading a plan never requires materializing scripts, files or artifacts.
 type SitePlanVersion struct {
+	Services   []PlanningService
 	Modes      map[string]string
 	Product    string
 	Parameters []ParamDefinition
@@ -28,14 +43,28 @@ func SitePlanVersionTx(ctx context.Context, tx *sql.Tx, id string, forSave bool)
 	if !validVersionID(id) {
 		return SitePlanVersion{}, sql.ErrNoRows
 	}
-	query := "SELECT product," + serviceModesSQL + " FROM delivery_product_versions v WHERE id=$1 AND " + readyVersion
+	query := "SELECT product FROM delivery_product_versions WHERE id=$1 AND " + readyVersion
 	if forSave {
 		query += " FOR SHARE"
 	}
-	var plan SitePlanVersion
-	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product, jsonField{&plan.Modes}); err != nil {
+	plan := SitePlanVersion{Modes: map[string]string{}}
+	if err := tx.QueryRowContext(ctx, query, id).Scan(&plan.Product); err != nil {
 		return SitePlanVersion{}, err
 	}
+	services, err := store.Rows(ctx, tx, func(row *sql.Rows, s *PlanningService) error {
+		var mode string
+		if err := row.Scan(&s.Name, &s.Tier, &mode, &s.DefaultReplicas, jsonField{&s.DefaultSpec}, &s.Connection, &s.SQLFile, &s.ContainerManifest); err != nil {
+			return err
+		}
+		plan.Modes[s.Name] = mode
+		s.Selectable = mode == "dual"
+		return nil
+	}, `SELECT service_name,tier,deploy_mode,default_replicas,default_spec,connection_name,sql_file,container_manifest
+ FROM delivery_version_services WHERE version_id=$1 ORDER BY position,service_name`, id)
+	if err != nil {
+		return SitePlanVersion{}, err
+	}
+	plan.Services = services
 	var pv ProductVersion
 	if err := singleVersion(id, &pv).parameters(ctx, tx); err != nil {
 		return SitePlanVersion{}, err

@@ -1,0 +1,76 @@
+package site
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+
+	"hiops/internal/delivery/version"
+	"hiops/internal/httpx"
+)
+
+// 未指定工程时，用户可在交付之前按产品和版本准备。工程内的范围以已保存的服务选择为准。
+type PlanSelection struct {
+	Product, VersionID, ProjectID string
+	names                         []string
+}
+
+func (s *Service) loadPlanScope(ctx context.Context, tx *sql.Tx, env string, p *PlanSelection, write bool) error {
+	if p.ProjectID == "" {
+		return nil
+	}
+	if s.ProjectServices == nil || p.VersionID == "" || p.Product == "" {
+		return errPlanVersionMissing
+	}
+	names, err := s.ProjectServices(ctx, tx, env, *p, write)
+	if errors.Is(err, sql.ErrNoRows) {
+		if write {
+			return errBindingChanged
+		}
+		return errPlanVersionMissing
+	}
+	p.names = names
+	return err
+}
+
+func (p PlanSelection) includes(name string) bool {
+	return name == "" || len(p.names) == 0 || slices.Contains(p.names, name)
+}
+
+func (p PlanSelection) servicesFor(pv *version.SitePlanVersion, bindings []ServiceBinding) []version.PlanningService {
+	choices := map[string]string{}
+	for _, b := range bindings {
+		choices[b.ServiceName] = b.TargetKind
+	}
+	out := make([]version.PlanningService, 0, len(pv.Services))
+	for _, svc := range pv.Services {
+		if !p.includes(svc.Name) {
+			continue
+		}
+		svc.TargetKind = (version.ServiceSpec{DeployMode: pv.Modes[svc.Name]}).TargetKind(choices[svc.Name])
+		out = append(out, svc)
+	}
+	return out
+}
+
+func (p PlanSelection) checkWrite(req SavePlanRequest, pv *version.SitePlanVersion, fe *httpx.FieldErrors) {
+	if p.ProjectID == "" {
+		return
+	}
+	for i, b := range req.Bindings {
+		if !p.includes(b.ServiceName) || pv.Modes[b.ServiceName] == "" {
+			fe.Add(fmt.Sprintf("bindings[%d].serviceName", i), "该服务不在工程范围内，请刷新后再试")
+		}
+	}
+	declared := map[string]bool{}
+	for _, d := range pv.Parameters {
+		declared[paramLookupKey(d.Scope, d.Service, d.Key)] = true
+	}
+	for i, v := range req.Parameters {
+		if !p.includes(v.Service) || !declared[paramLookupKey(v.Scope, v.Service, v.Key)] {
+			fe.Add(fmt.Sprintf("parameters[%d].key", i), "该参数不在工程范围内，请刷新后再试")
+		}
+	}
+}
