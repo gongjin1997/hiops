@@ -67,41 +67,28 @@ module.exports = function measure() {
   const items = main
     ? [main, ...main.querySelectorAll('*')].filter((e) => e instanceof HTMLElement && defined(e))
     : []
-  const isClass = (e, keys) => [...e.classList].some((x) => keys.includes(x.replace(/^_([^_]+)_.+$/, '$1')))
-  const isLegacyCard = (e) => isClass(e, ['card']) && (e.localName === 'section' || isClass(e, ['split', 'fill']))
-  const isPanel = (e) => e.dataset.panel === 'card'
-  const isPanelRow = (e) => e.dataset.panelRow === 'fill'
-  const isPanelBody = (e) => e.hasAttribute('data-panel-body')
-  const isSplitPane = (e) => e.hasAttribute('data-split-pane')
-  const card = (e) => isLegacyCard(e) || isPanel(e)
-  const cards = items.filter(
-    (e) => card(e) || isSplitPane(e) || isClass(e, ['pane', 'rowFill', 'paneSide', 'paneFill', 'paneWide']),
-  )
+  const isPane = (e) => e.hasAttribute('data-split-pane')
+  const isCard = (e) => e.dataset.panel === 'card' || isPane(e)
+  const cards = items.filter(isCard)
   const nodes = cards.map((e) => ({
     element: label(e),
     ...size(e),
-    kind:
-      isSplitPane(e) || isClass(e, ['pane', 'paneFill', 'paneSide', 'paneWide'])
-      ? 'pane'
-      : isClass(e, ['split'])
-        ? 'split'
-        : isClass(e, ['fill', 'rowFill'])
-          ? 'fill'
-          : 'card',
+    kind: isPane(e) ? 'pane' : 'card',
   }))
   // Only outer cards contribute to the 16px bottom gap. Nested cards have their own internal padding.
   const outer = cards.filter((e) => !cards.some((c) => c !== e && c.contains(e)))
-  // For a stack of reports, the enclosing CardScroll owns the bottom edge,
-  // not the last report that is currently outside the viewport.
+  // A scrolling report stack ends at its viewport, not at the last offscreen panel.
+  const scrollable = (v) => ['auto', 'scroll', 'overlay'].includes(v)
+  const scrollsY = (e) => scrollable(style(e).overflowY) && e.scrollHeight > e.clientHeight + 1
   function boundary(e) {
     for (let p = e.parentElement; p && p !== main; p = p.parentElement) {
-      if (isClass(p, ['scroll']) && ['auto', 'scroll'].includes(style(p).overflowY)) return p
+      if (scrollsY(p)) return p
     }
     return e
   }
   const bottoms = [...new Set(outer.filter(visible).map(boundary))].map((e) => size(e).bottomGap)
   const unaligned = []
-  for (const group of items.filter((e) => isClass(e, ['rowFill']) || isPanelRow(e))) {
+  for (const group of items.filter((e) => e.dataset.panelRow === 'fill')) {
     const ends = [...group.children].filter(visible).map((c) => {
       const children = outer.filter((s) => (s === c || c.contains(s)) && visible(s))
       return size((children.length ? children[children.length - 1] : null) || c).bottomGap
@@ -109,13 +96,10 @@ module.exports = function measure() {
     if (ends.length > 1 && Math.max(...ends) - Math.min(...ends) > 1) unaligned.push(ends)
   }
   const scrolling = items.filter((e) => visible(e) && e.clientHeight && e.clientWidth)
-  const scrollable = (v) => ['auto', 'scroll', 'overlay'].includes(v)
   const horizontal = scrolling.filter(
     (e) => scrollable(style(e).overflowX) && e.scrollWidth > e.clientWidth + 1,
   )
-  const vertical = scrolling.filter(
-    (e) => scrollable(style(e).overflowY) && e.scrollHeight > e.clientHeight + 1,
-  )
+  const vertical = scrolling.filter(scrollsY)
   const nested = []
   for (const child of vertical)
     for (const parent of vertical)
@@ -130,14 +114,7 @@ module.exports = function measure() {
       if (style(n).overflowX !== 'visible') return false
     return true
   })
-  const clipTargets = items.filter(
-    (e) =>
-      isPanel(e) ||
-      isSplitPane(e) ||
-      (card(e) && isClass(e, ['split', 'fill', 'fit'])) ||
-      isClass(e, ['split', 'pane', 'paneSide', 'paneFill', 'paneWide']) ||
-      isPanelBody(e),
-  )
+  const clipTargets = items.filter((e) => isCard(e) || e.hasAttribute('data-panel-body'))
   const clipped = clipTargets.filter(
     (e) =>
       e.clientHeight > 0 &&

@@ -100,7 +100,7 @@ async function main() {
     await p.route('**/*', (route) => route.abort())
     const probeRaw = async (markup, css = '') => {
       await p.setContent(
-        '<html lang="zh-CN"><style>*{box-sizing:border-box}body{margin:0}header{height:56px}nav{position:fixed;width:240px}main{position:fixed;inset:56px 0 0 240px;padding:16px;display:flex;overflow:auto}.card{flex:1;display:flex;min-height:0;overflow:hidden}.pane{overflow:auto;flex:1;min-width:0}' +
+        '<html lang="zh-CN"><style>*{box-sizing:border-box}body{margin:0}header{height:56px}nav{position:fixed;width:240px}main{position:fixed;inset:56px 0 0 240px;padding:16px;display:flex;overflow:auto}section[data-panel="card"]{flex:1;display:flex;min-height:0;overflow:hidden}section>[data-split-pane]{overflow:auto;flex:1;min-width:0}' +
           css +
           '</style><header>标题</header><nav aria-label="主导航">分组</nav><main>' +
           markup +
@@ -114,17 +114,17 @@ async function main() {
     expect(
       (
         await probe(
-          '<section class="card split"><div class="pane"><div style="height:920px">左侧滚动</div></div><div class="pane"><div style="height:960px">右侧滚动</div></div></section>',
+          '<section data-panel="card"><div data-split-pane="side"><div style="height:920px">左侧滚动</div></div><div data-split-pane="main"><div style="height:960px">右侧滚动</div></div></section>',
         )
       ).length === 0,
       'parallel scroll regions allowed',
     )
     expect(
-      (await probe('<section class="card fill"><p>尚无配置文件</p></section>')).length === 0,
+      (await probe('<section data-panel="card"><p>尚无配置文件</p></section>')).length === 0,
       'real empty state',
     )
     expect(
-      (await probe('<section class="card fill"><p>折叠后文字</p></section>', '.card{height:0}')).includes(
+      (await probe('<section data-panel="card"><p>折叠后文字</p></section>', 'section[data-panel="card"]{height:0}')).includes(
         'collapsed',
       ),
       'zero card with text',
@@ -132,14 +132,14 @@ async function main() {
     expect(
       (
         await probe(
-          '<section class="card split"><div class="pane">左</div><div class="pane" style="height:0">有字</div></section>',
+          '<section data-panel="card"><div data-split-pane="side">左</div><div data-split-pane="main" style="height:0">有字</div></section>',
         )
       ).includes('collapsed'),
       'zero pane next to visible pane',
     )
-    expect((await probe('<section class="card fill"></section>')).includes('blank'), 'blank')
+    expect((await probe('<section data-panel="card"></section>')).includes('blank'), 'blank')
     expect(
-      (await probe('<section class="card fill"><span style="opacity:0">隐身内容</span></section>')).includes(
+      (await probe('<section data-panel="card"><span style="opacity:0">隐身内容</span></section>')).includes(
         'blank',
       ),
       'hidden content',
@@ -147,7 +147,7 @@ async function main() {
     expect(
       (
         await probe(
-          '<section class="card fill"><div class="pane"><div style="width:2400px">长表格</div></div></section>',
+          '<section data-panel="card"><div data-split-pane="main"><div style="width:2400px">长表格</div></div></section>',
         )
       ).includes('horizontal'),
       'horizontal',
@@ -155,13 +155,13 @@ async function main() {
     expect(
       (
         await probe(
-          '<section class="card fill"><div class="pane"><div style="height:1000px"><div style="height:200px;overflow:auto"><div style="height:600px">套叠</div></div></div></div></section>',
+          '<section data-panel="card"><div data-split-pane="main"><div style="height:1000px"><div style="height:200px;overflow:auto"><div style="height:600px">套叠</div></div></div></div></section>',
         )
       ).includes('doubleScroll'),
       'nested vertical',
     )
     expect(
-      (await probe('<section class="card fill">主卡片</section>', '.card{height:370px}')).includes(
+      (await probe('<section data-panel="card">主卡片</section>', 'section[data-panel="card"]{height:370px}')).includes(
         'cardBottom',
       ),
       'bottom gap',
@@ -169,15 +169,19 @@ async function main() {
     expect(
       (
         await probe(
-          '<section class="card split"><div class="pane">侧栏</div><div style="height:1200px"><p style="height:900px">表单</p><button>保存</button></div></section>',
+          '<section data-panel="card"><div data-split-pane="side">侧栏</div><div style="height:1200px"><p style="height:900px">表单</p><button>保存</button></div></section>',
         )
       ).includes('clipped'),
       'clipped form action',
     )
+    expect(
+      (await probe('<section class="card fill">仅有样式类</section>')).includes('cardMissing'),
+      'unmarked content cannot mask a missing Panel',
+    )
     // The main area has 632px below the header and both paddings at 1280×720.
     // Let flex stretch the scroll container, and keep the overflowing report inside it.
     const report =
-      '<div class="scroll" style="overflow:auto;flex:1"><section class="card" style="height:1200px">报告</section></div>'
+      '<div data-report="" style="overflow:auto;flex:1"><section data-panel="card" style="height:1200px">报告</section></div>'
     const reportLayout = await probeRaw(report)
     expect(
       reportLayout.outerBottoms.length === 1 &&
@@ -186,11 +190,11 @@ async function main() {
       'report scroll container owns bottom',
     )
     expect(
-      !(await probe(report, '.scroll{height:632px}')).includes('cardBottom'),
+      !(await probe(report, '[data-report]{height:632px}')).includes('cardBottom'),
       'report scroll container fits available height',
     )
     expect(
-      (await probe(report, '.scroll{height:640px}')).includes('cardBottom'),
+      (await probe(report, '[data-report]{height:640px}')).includes('cardBottom'),
       'oversized report scroll container fails cardBottom',
     )
     // Foundation Panel positive & negative layout checks
@@ -341,7 +345,7 @@ async function main() {
     expect(
       !(
         await probeWording(
-          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th><th>分组</th></tr></thead><tbody><tr><td>主机</td><td>m_host</td><td>主机管理</td></tr><tr><td>安全域</td><td>m_security_area</td><td>组织架构</td></tr></tbody></table></section>',
+          '<section data-panel="card"><table><thead><tr><th>模型名称</th><th>编码</th><th>分组</th></tr></thead><tbody><tr><td>主机</td><td>m_host</td><td>主机管理</td></tr><tr><td>安全域</td><td>m_security_area</td><td>组织架构</td></tr></tbody></table></section>',
           'assets.models',
         )
       ).hits.length,
@@ -350,7 +354,7 @@ async function main() {
     expect(
       !(
         await probeWording(
-          '<section class="card fill"><div data-table-frame="panel"><div data-table-scroll="" style="overflow:auto"><table><colgroup><col><col></colgroup><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>主机</td><td>m_host</td></tr></tbody></table></div></div></section>',
+          '<section data-panel="card"><div data-table-frame="panel"><div data-table-scroll="" style="overflow:auto"><table><colgroup><col><col></colgroup><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>主机</td><td>m_host</td></tr></tbody></table></div></div></section>',
           'assets.models',
         )
       ).hits.length,
@@ -359,7 +363,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>m_host</td><td>m_region</td></tr></tbody></table></section>',
+          '<section data-panel="card"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>m_host</td><td>m_region</td></tr></tbody></table></section>',
           'assets.models',
         )
       ).hits.some((x) => x.type === 'internalCode' && x.token === 'm_host'),
@@ -368,7 +372,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>m_host</td><td>m_host</td></tr></tbody></table></section>',
+          '<section data-panel="card"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>m_host</td><td>m_host</td></tr></tbody></table></section>',
           'assets.models',
         )
       ).hits.some((x) => x.type === 'internalCode' && x.token === 'm_host'),
@@ -377,7 +381,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>主机</td><td>m_host error</td></tr></tbody></table></section>',
+          '<section data-panel="card"><table><thead><tr><th>模型名称</th><th>编码</th></tr></thead><tbody><tr><td>主机</td><td>m_host error</td></tr></tbody></table></section>',
           'assets.models',
         )
       ).hits.some((x) => x.type === 'englishMessage'),
@@ -391,7 +395,7 @@ async function main() {
     expect(
       !(
         await probeWording(
-          '<section class="card fill"><ul><li><button type="button"><span><span data-side-label="" style="display:block">文件权限编码</span><span data-side-hint="" style="display:block">filePermission</span></span></button></li><li><button type="button"><span><span data-side-label="" style="display:block">任务</span><span data-side-hint="" style="display:block">task</span></span></button></li></ul></section>',
+          '<section data-panel="card"><ul><li><button type="button"><span><span data-side-label="" style="display:block">文件权限编码</span><span data-side-hint="" style="display:block">filePermission</span></span></button></li><li><button type="button"><span><span data-side-label="" style="display:block">任务</span><span data-side-hint="" style="display:block">task</span></span></button></li></ul></section>',
           'config.dictionaries',
         )
       ).hits.length,
@@ -400,7 +404,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><ul><li><button type="button"><span><span data-side-label="" style="display:block">File Permission</span><span data-side-hint="" style="display:block">filePermission</span></span></button></li></ul></section>',
+          '<section data-panel="card"><ul><li><button type="button"><span><span data-side-label="" style="display:block">File Permission</span><span data-side-hint="" style="display:block">filePermission</span></span></button></li></ul></section>',
           'config.dictionaries',
         )
       ).hits.some((x) => x.type === 'internalCode' && x.token === 'filePermission'),
@@ -409,7 +413,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><table><thead><tr><th>编码</th><th>内容</th></tr></thead><tbody><tr><td>filePermission</td><td>只读</td></tr></tbody></table></section>',
+          '<section data-panel="card"><table><thead><tr><th>编码</th><th>内容</th></tr></thead><tbody><tr><td>filePermission</td><td>只读</td></tr></tbody></table></section>',
           'config.dictionaries',
         )
       ).hits.some((x) => x.type === 'internalCode' && x.token === 'filePermission'),
@@ -418,7 +422,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><ul><li><button type="button"><span><span data-side-label="" style="display:block">文件权限编码</span><span data-side-hint="" style="display:block">filePermission failed</span></span></button></li></ul></section>',
+          '<section data-panel="card"><ul><li><button type="button"><span><span data-side-label="" style="display:block">文件权限编码</span><span data-side-hint="" style="display:block">filePermission failed</span></span></button></li></ul></section>',
           'config.dictionaries',
         )
       ).hits.some((x) => x.token === 'failed'),
@@ -463,7 +467,7 @@ async function main() {
     // 5. system.oplogs & audit shortened 8-hex IDs: letter-prefixed AND digit-prefixed in the SAME dataset.
     // Calibrated ONLY for formatted 对象 cells; 主体 column with raw/shortened hex MUST FAIL for BOTH prefixes.
     const auditPositiveMarkup =
-      '<section class="card fill"><table><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th><th>结果</th></tr></thead><tbody>' +
+      '<section data-panel="card"><table><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th><th>结果</th></tr></thead><tbody>' +
       '<tr><td>2026-12-18 09:01:29</td><td>巡检只读成员</td><td>登录平台</td><td>账号会话 · af4f708e…</td><td>成功</td></tr>' +
       '<tr><td>2026-12-18 09:01:29</td><td>平台管理员</td><td>修改密码</td><td>登录凭据 · 289f03cb…</td><td>成功</td></tr>' +
       '<tr><td>2026-12-18 09:01:28</td><td>平台管理员</td><td>节点 Salt 巡检</td><td>Salt 节点 · c0ffee12…</td><td>成功</td></tr>' +
@@ -477,7 +481,7 @@ async function main() {
       'audit object column allows both letter-prefixed and digit-prefixed 8-hex IDs',
     )
     const actorShortHexRes = await probeWording(
-      '<section class="card fill"><table><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
+      '<section data-panel="card"><table><thead><tr><th>时间</th><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
         '<tr><td>2026-12-18 09:01:29</td><td>af4f708e…</td><td>修改密码</td><td>登录凭据 · af4f708e…</td></tr>' +
         '<tr><td>2026-12-18 09:01:28</td><td>289f03cb…</td><td>修改密码</td><td>登录凭据 · 289f03cb…</td></tr>' +
         '</tbody></table></section>',
@@ -489,7 +493,7 @@ async function main() {
       'system.oplogs actor column rejects both letter-prefixed and digit-prefixed 8-hex IDs',
     )
     const auditFull32Res = await probeWording(
-      '<section class="card fill"><table><thead><tr><th>主体</th><th>对象</th></tr></thead><tbody>' +
+      '<section data-panel="card"><table><thead><tr><th>主体</th><th>对象</th></tr></thead><tbody>' +
         '<tr><td>巡检只读成员</td><td>用户 · af4f708e1234567890abcdef12345678</td></tr>' +
         '<tr><td>平台管理员</td><td>用户 · 289f03cb1234567890abcdef12345678</td></tr>' +
         '</tbody></table></section>',
@@ -501,7 +505,7 @@ async function main() {
       'system.oplogs full 32-hex ID in object column still fails id32',
     )
     const auditWrongColRes = await probeWording(
-      '<section class="card fill"><table><thead><tr><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
+      '<section data-panel="card"><table><thead><tr><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
         '<tr><td>巡检只读成员</td><td>登录凭据 · af4f708e…</td><td>用户 · af4f708e…</td></tr>' +
         '<tr><td>平台管理员</td><td>登录凭据 · 289f03cb…</td><td>用户 · 289f03cb…</td></tr>' +
         '</tbody></table></section>',
@@ -513,7 +517,7 @@ async function main() {
       'system.oplogs shortened 8-hex ID in non-object column fails for both prefixes',
     )
     const auditExtraEnglishRes = await probeWording(
-      '<section class="card fill"><table><thead><tr><th>主体</th><th>对象</th></tr></thead><tbody>' +
+      '<section data-panel="card"><table><thead><tr><th>主体</th><th>对象</th></tr></thead><tbody>' +
         '<tr><td>巡检只读成员</td><td>用户 · af4f708e… error</td></tr>' +
         '<tr><td>平台管理员</td><td>用户 · 289f03cb… failed</td></tr>' +
         '<tr><td>平台管理员</td><td>credential · af4f708e…</td></tr>' +
@@ -529,7 +533,7 @@ async function main() {
     expect(
       (
         await probeWording(
-          '<section class="card fill"><table><thead><tr><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
+          '<section data-panel="card"><table><thead><tr><th>主体</th><th>动作</th><th>对象</th></tr></thead><tbody>' +
             '<tr><td>巡检只读成员</td><td>用户 · af4f708e…</td><td>用户 · af4f708e…</td></tr>' +
             '</tbody></table></section>',
           'system.oplogs',
