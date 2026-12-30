@@ -73,8 +73,7 @@ func (s *Service) ReleaseAgentTransaction(ctx context.Context, r *http.Request) 
 }
 
 func TouchReleaseAgent(ctx context.Context, tx *sql.Tx, a ReleaseAgentIdentity) error {
-	_, err := tx.ExecContext(ctx, `UPDATE node_agents SET last_seen=clock_timestamp() WHERE id=$1 AND environment_id=$2`, a.ID, a.Project)
-	return err
+	return store.RequireOne(tx.ExecContext(ctx, `UPDATE node_agents SET last_seen=clock_timestamp() WHERE id=$1 AND environment_id=$2`, a.ID, a.Project))
 }
 
 func RandomReleaseLease() (string, error) {
@@ -221,15 +220,13 @@ func (s *Service) TakeReleaseTask(ctx context.Context, tx *sql.Tx, agent Release
 	// releases. Tasks of one application still go in queue order, and a node
 	// still runs one release task at a time.
 	var work agentproto.ReleaseWork
-	var status, installedTask, expectedTask, previous string
-	var available, uncertain bool
-	var maxConcInstalls int
-	var err error
-	err = tx.QueryRowContext(ctx, `
+	var installedTask, expectedTask, previous string
+	var uncertain bool
+	err := tx.QueryRowContext(ctx, `
 SELECT r.id,t.id,t.attempt,r.application,r.artifact_id,r.artifact_filename,r.artifact_sha256,r.artifact_size,r.config_content,r.config_sha256,
-r.cancel_requested,t.status,t.available_at<=clock_timestamp(),t.result_uncertain,
+r.cancel_requested,t.result_uncertain,
 COALESCE(i.task_id,''),COALESCE(t.expected_task_id,''),COALESCE(i.release_id,''),
-t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $3),r.package_format,r.max_concurrent_installs
+t.result_uncertain AND (r.cancel_requested OR t.expires_at<=clock_timestamp() OR t.attempt >= $3),r.package_format
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
 LEFT JOIN release_installations i ON i.node_id=t.node_id AND i.application=r.application
 WHERE t.node_id=$1 AND r.environment_id=$2 AND t.status='queued' AND t.available_at<=clock_timestamp()
@@ -243,29 +240,19 @@ AND NOT EXISTS (SELECT 1 FROM release_tasks b JOIN release_records br ON br.id=b
  WHERE b.node_id=t.node_id AND br.environment_id=r.environment_id AND b.status='running')
 ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, maxReleaseAttempts, softwareInstall).
 		Scan(&work.ReleaseID, &work.TaskID, &work.Attempt, &work.Application, &work.ArtifactID, &work.Filename, &work.SHA256, &work.Size,
-			&work.Config, &work.ConfigSHA256, &work.Cancel, &status, &available, &uncertain, &installedTask, &expectedTask, &previous, &work.Reconcile, &work.PackageFormat, &maxConcInstalls)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && (status != "queued" || !available || work.PackageFormat != "" && !softwareInstall) {
+			&work.Config, &work.ConfigSHA256, &work.Cancel, &uncertain, &installedTask, &expectedTask, &previous, &work.Reconcile, &work.PackageFormat)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
-	}
-	// Enforce per-release concurrent install cap (问题 28b / P5-05).
-	if maxConcInstalls > 0 && !work.Cancel {
-		var runningNodes int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM release_tasks WHERE release_id=$1 AND status='running'`, work.ReleaseID).Scan(&runningNodes); err != nil {
-			return nil, err
-		}
-		if runningNodes >= maxConcInstalls {
-			return nil, nil
-		}
 	}
 	if !uncertain && (work.Cancel || expectedTask != "" && expectedTask != installedTask) {
 		status, message := "cancelled", "尚未安装，已取消"
 		if !work.Cancel {
 			status, message = "failed", "当前安装已改变，回滚已停止"
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,updated_at=clock_timestamp() WHERE id=$1`, work.TaskID, status, message); err != nil {
+		if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,updated_at=clock_timestamp() WHERE id=$1`, work.TaskID, status, message)); err != nil {
 			return nil, err
 		}
 		if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task."+status, status, 0, message); err != nil {
@@ -279,18 +266,21 @@ ORDER BY t.queue_seq LIMIT 1`, agent.ID, agent.Project, maxReleaseAttempts, soft
 	}
 	work.LeaseToken, work.LeaseSeconds, work.InstallKey = lease, releaseLeaseSeconds, work.TaskID
 	work.Attempt++
-	_, err = tx.ExecContext(ctx, `
+	err = store.RequireOne(tx.ExecContext(ctx, `
 UPDATE release_tasks SET status='running',attempt=$2,progress=0,message='节点已领取',
 lease_hash=$3,lease_until=clock_timestamp()+interval '75 seconds',attempt_deadline=clock_timestamp()+CASE WHEN $5 THEN interval '30 minutes' ELSE interval '8 minutes' END,
 previous_release_id=CASE WHEN attempt=0 THEN NULLIF($4,'') ELSE previous_release_id END,updated_at=clock_timestamp()
-WHERE id=$1`, work.TaskID, work.Attempt, ReleaseHash([]byte(lease)), previous, work.PackageFormat != "")
+WHERE id=$1`, work.TaskID, work.Attempt, ReleaseHash([]byte(lease)), previous, work.PackageFormat != ""))
 	if err != nil {
 		return nil, err
 	}
 	if err := addReleaseEvent(ctx, tx, work.ReleaseID, work.TaskID, agent.ID, "task.claimed", "running", 0, "节点已领取任务"); err != nil {
 		return nil, err
 	}
-	return &work, refreshRelease(ctx, tx, work.ReleaseID)
+	if err := refreshRelease(ctx, tx, work.ReleaseID); err != nil {
+		return nil, err
+	}
+	return &work, nil
 }
 
 // releaseQueueWait is how long a queued task may wait for a node that has stopped polling.
@@ -445,32 +435,35 @@ func (s *Service) reportReleaseTask(w http.ResponseWriter, r *http.Request) {
 // UpdateReleaseReport applies a node report and its inventory effects in one transaction.
 func (s *Service) UpdateReleaseReport(ctx context.Context, tx *sql.Tx, agent ReleaseAgentIdentity, task string, report agentproto.ReleaseTaskReport) (agentproto.ReleaseReportReply, error) {
 	var result agentproto.ReleaseReportReply
-	var release, current, application, currentMessage string
+	var release, current, application, currentMessage, hostName, releaseActor string
 	var attempt, progress int
 	var queue int64
 	var active, uncertain bool
 	err := tx.QueryRowContext(ctx, `
-SELECT r.id,r.application,t.status,t.attempt,t.progress,t.message,t.queue_seq,
+SELECT r.id,r.application,t.status,t.attempt,t.progress,t.message,t.queue_seq,n.name,r.requested_by,
 COALESCE(t.lease_until>clock_timestamp(),false),r.cancel_requested,t.result_uncertain
 FROM release_tasks t JOIN release_records r ON r.id=t.release_id
+JOIN node_agents n ON n.id=t.node_id AND n.environment_id=r.environment_id
 WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.lease_hash=$4`, task, agent.ID, agent.Project, ReleaseHash([]byte(report.LeaseToken))).
-		Scan(&release, &application, &current, &attempt, &progress, &currentMessage, &queue, &active, &result.CancelRequested, &uncertain)
+		Scan(&release, &application, &current, &attempt, &progress, &currentMessage, &queue, &hostName, &releaseActor, &active, &result.CancelRequested, &uncertain)
 	if err != nil {
 		return result, ReleaseConflictIfMissing(err, "任务不可用或租约已失效")
 	}
-	payload, err := json.Marshal(report)
-	if err != nil {
-		return result, err
-	}
-	fingerprint := ReleaseHash(payload)
-	var duplicate bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_receipts WHERE task_id=$1 AND attempt=$2 AND receipt_hash=$3)`, task, attempt, fingerprint).Scan(&duplicate); err != nil {
-		return result, err
+	// Progress never creates a receipt. Only a finished task can be a replay.
+	var fingerprint string
+	if report.Status != "running" {
+		payload, err := json.Marshal(report)
+		if err != nil {
+			return result, err
+		}
+		fingerprint = ReleaseHash(payload)
 	}
 	if current != "running" {
-		if duplicate && report.Status != "running" {
-			result.Accepted = true
-			return result, nil
+		if fingerprint != "" {
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM release_receipts WHERE task_id=$1 AND attempt=$2 AND receipt_hash=$3)`, task, attempt, fingerprint).Scan(&result.Accepted)
+			if err != nil || result.Accepted {
+				return result, err
+			}
 		}
 		return result, httpx.ReleaseConflict("任务已结束")
 	}
@@ -494,31 +487,33 @@ WHERE t.id=$1 AND t.node_id=$2 AND r.environment_id=$3 AND t.lease_hash=$4`, tas
 lease_until=LEAST(attempt_deadline,clock_timestamp()+interval '75 seconds'),updated_at=clock_timestamp() WHERE id=$1
 RETURNING GREATEST(0,FLOOR(EXTRACT(EPOCH FROM lease_until-clock_timestamp())))::integer`, task, report.Progress, report.Message, uncertain).Scan(&result.LeaseSeconds)
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,progress=$3,message=$4,lease_until=NULL,
-result_uncertain=false,updated_at=clock_timestamp() WHERE id=$1`, task, next, report.Progress, report.Message)
-		if err == nil && next == "succeeded" {
-			_, err = tx.ExecContext(ctx, `
-INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq) VALUES($1,$2,$3,$4,$5)
-ON CONFLICT (node_id,application) DO UPDATE SET release_id=EXCLUDED.release_id,task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
-WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, application, release, task, queue)
-		}
+		err = store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,progress=$3,message=$4,lease_until=NULL,
+result_uncertain=false,updated_at=clock_timestamp() WHERE id=$1`, task, next, report.Progress, report.Message))
 	}
 	if err != nil {
 		return result, err
 	}
-	if next != "running" {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO release_receipts(task_id,attempt,receipt_hash) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, task, attempt, fingerprint); err != nil {
+	if next == "succeeded" {
+		// A later installation is authoritative. In every other case the
+		// installation row must be present before accepting the report.
+		var recorded bool
+		err = tx.QueryRowContext(ctx, `WITH saved AS (
+INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq) VALUES($1,$2,$3,$4,$5)
+ON CONFLICT (node_id,application) DO UPDATE SET release_id=EXCLUDED.release_id,task_id=EXCLUDED.task_id,queue_seq=EXCLUDED.queue_seq
+WHERE release_installations.queue_seq <= EXCLUDED.queue_seq RETURNING 1)
+SELECT EXISTS(SELECT 1 FROM saved) OR EXISTS(SELECT 1 FROM release_installations WHERE node_id=$1 AND application=$2 AND queue_seq>$5)`, agent.ID, application, release, task, queue).Scan(&recorded)
+		if err != nil {
 			return result, err
 		}
-		// B09: record the change in the same transaction when the host is tracked in the delivery inventory.
+		if !recorded {
+			return result, store.ErrWriteCount
+		}
+	}
+	if next != "running" {
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_receipts(task_id,attempt,receipt_hash) VALUES($1,$2,$3)`, task, attempt, fingerprint)); err != nil {
+			return result, err
+		}
 		if next != "cancelled" && s.RecordInventoryChangeTx != nil {
-			var hostName, releaseActor string
-			if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(name,'') FROM node_agents WHERE id=$1`, agent.ID).Scan(&hostName); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
-				return result, qerr
-			}
-			if qerr := tx.QueryRowContext(ctx, `SELECT coalesce(requested_by,'') FROM release_records WHERE id=$1`, release).Scan(&releaseActor); qerr != nil && !errors.Is(qerr, sql.ErrNoRows) {
-				return result, qerr
-			}
 			if err := s.RecordInventoryChangeTx(ctx, tx, agent.Project, hostName, "release", release, "发布 "+application+" ("+next+")", releaseActor); err != nil {
 				return result, err
 			}
@@ -529,8 +524,11 @@ WHERE release_installations.queue_seq <= EXCLUDED.queue_seq`, agent.ID, applicat
 			return result, err
 		}
 	}
+	if err := refreshRelease(ctx, tx, release); err != nil {
+		return result, err
+	}
 	result.Accepted = true
-	return result, refreshRelease(ctx, tx, release)
+	return result, nil
 }
 
 func RecoverReleaseTasks(ctx context.Context, tx *sql.Tx, project, node string) error {
@@ -585,8 +583,8 @@ ORDER BY t.queue_seq LIMIT 200`, project, node)
 				message = "节点回报超时，安装结果尚待核对"
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,lease_hash=NULL,lease_until=NULL,attempt_deadline=NULL,
-available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp() WHERE id=$1`, t.id, state, message); err != nil {
+		if err := store.RequireOne(tx.ExecContext(ctx, `UPDATE release_tasks SET status=$2,message=$3,lease_hash=NULL,lease_until=NULL,attempt_deadline=NULL,
+available_at=clock_timestamp()+interval '3 seconds',updated_at=clock_timestamp() WHERE id=$1`, t.id, state, message)); err != nil {
 			return err
 		}
 		if err := addReleaseEvent(ctx, tx, t.release, t.id, t.node, "task."+state, state, t.progress, message); err != nil {

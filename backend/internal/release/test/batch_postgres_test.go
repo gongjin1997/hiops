@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"hiops/internal/agentproto"
 	"hiops/internal/app"
 	"hiops/internal/exec"
 	"hiops/internal/release"
@@ -141,6 +142,108 @@ func TestReleaseCancelAtomicPostgres(t *testing.T) {
     FROM release_records WHERE id=$1`, id).Scan(&ok)
 	if err != nil || !ok {
 		t.Fatalf("cancel or duplicate changed history: %v", err)
+	}
+}
+
+func TestReleaseTaskAtomicPostgres(t *testing.T) {
+	b := newHostBatch(t)
+	id := b.enqueuePair(t)
+	ctx := t.Context()
+	node := release.ReleaseAgentIdentity{ID: b.ids[0], Project: "main"}
+	t.Run("claim", func(t *testing.T) {
+		defer testkit.SkipWrite(t, b.db, "UPDATE", "release_tasks", "NEW.status='running'")()
+		tx, err := b.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
+			t.Fatal(err)
+		}
+		work, err := b.svc.TakeReleaseTask(ctx, tx, node, false)
+		if !errors.Is(err, store.ErrWriteCount) || work != nil {
+			t.Fatalf("claim returned work=%t error=%v", work != nil, err)
+		}
+	})
+	var work *agentproto.ReleaseWork
+	testkit.InTx(t, b.db, func(tx *sql.Tx) error {
+		if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
+			return err
+		}
+		var err error
+		work, err = b.svc.TakeReleaseTask(ctx, tx, node, false)
+		return err
+	})
+	if work == nil || work.ReleaseID != id {
+		t.Fatal("missing release work")
+	}
+	report := agentproto.ReleaseTaskReport{LeaseToken: work.LeaseToken, Status: "succeeded", Progress: 100}
+	for _, tc := range []struct{ name, event, table string }{
+		{"finish", "UPDATE", "release_tasks"},
+		{"install", "INSERT", "release_installations"},
+		{"receipt", "INSERT", "release_receipts"},
+		{"event", "INSERT", "release_events"},
+		{"refresh", "UPDATE", "release_records"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			defer testkit.SkipWrite(t, b.db, tc.event, tc.table)()
+			tx, err := b.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
+				t.Fatal(err)
+			}
+			reply, err := b.svc.UpdateReleaseReport(ctx, tx, node, work.TaskID, report)
+			if !errors.Is(err, store.ErrWriteCount) || reply.Accepted {
+				t.Fatalf("partial response accepted=%t err=%v", reply.Accepted, err)
+			}
+		})
+	}
+	t.Run("newer-install", func(t *testing.T) {
+		newer := b.enqueuePair(t)
+		tx, err := b.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RequireOne(tx.ExecContext(ctx, `INSERT INTO release_installations(node_id,application,release_id,task_id,queue_seq)
+        SELECT node_id,'test',release_id,id,queue_seq FROM release_tasks WHERE release_id=$1 AND node_id=$2`, newer, node.ID)); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := b.svc.UpdateReleaseReport(ctx, tx, node, work.TaskID, report)
+		if err != nil || !reply.Accepted {
+			t.Fatal("late receipt was rejected", err)
+		}
+		var got string
+		if err := tx.QueryRowContext(ctx, `SELECT release_id FROM release_installations WHERE node_id=$1 AND application='test'`, node.ID).Scan(&got); err != nil || got != newer {
+			t.Fatal("late report overwrote newer installation", err)
+		}
+	})
+	for range 2 {
+		testkit.InTx(t, b.db, func(tx *sql.Tx) error {
+			if err := store.LockReleaseProject(ctx, tx, node.Project); err != nil {
+				return err
+			}
+			reply, err := b.svc.UpdateReleaseReport(ctx, tx, node, work.TaskID, report)
+			if err == nil && !reply.Accepted {
+				t.Fatal("replay was not accepted")
+			}
+			return err
+		})
+	}
+	var ok bool
+	err := b.db.QueryRowContext(ctx, `SELECT status='succeeded' AND attempt=1
+      AND (SELECT count(*) FROM release_installations WHERE task_id=$1)=1
+      AND (SELECT count(*) FROM release_receipts WHERE task_id=$1)=1
+      AND (SELECT count(*) FROM release_events WHERE task_id=$1 AND kind='task.succeeded')=1
+      FROM release_tasks WHERE id=$1`, work.TaskID).Scan(&ok)
+	if err != nil || !ok {
+		t.Fatalf("receipt history after retry: %v", err)
 	}
 }
 
