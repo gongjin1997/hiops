@@ -21,6 +21,7 @@ import (
 	"hiops/internal/delivery/version"
 	"hiops/internal/httpx"
 	"hiops/internal/ops"
+	"hiops/internal/store"
 	"hiops/internal/testkit"
 	"hiops/internal/testkit/sampleproduct"
 )
@@ -495,13 +496,9 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: rel}, 201, &pv)
 	assertNoRegistration(t, h, pv)
 	before := registrationSnapshot(t, h)
-	for _, suffix := range []string{"/scripts/register", "/register-artifacts"} {
-		t.Run(strings.TrimPrefix(suffix, "/"), func(t *testing.T) {
-			registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+suffix, nil, 500, nil)
-			if registrationSnapshot(t, h) != before {
-				t.Fatal("late failure left partial rows or success audit")
-			}
-		})
+	registrationAPI(t, h, "POST", n06Scripts(h.EnvID, pv.ID)+"/register", nil, 500, nil)
+	if registrationSnapshot(t, h) != before {
+		t.Fatal("late failure left partial rows or success audit")
 	}
 	registrationExec(t, h.DB, `DROP TRIGGER fail_late ON delivery_version_script_links`)
 	t.Run("skippedScriptLink", func(t *testing.T) {
@@ -511,7 +508,7 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 			t.Fatal("skipped script link left partial writes")
 		}
 	})
-	t.Run("artifactFailureAfterRegistration", func(t *testing.T) {
+	t.Run("artifactFailure", func(t *testing.T) {
 		registrationExec(t, h.EnvDB(), `CREATE FUNCTION fail_artifact() RETURNS trigger LANGUAGE plpgsql AS $$
  BEGIN RAISE EXCEPTION 'private-marker'; END $$;
  CREATE TRIGGER fail_artifact BEFORE INSERT ON software_artifacts FOR EACH ROW EXECUTE FUNCTION fail_artifact()`)
@@ -528,8 +525,10 @@ func TestVersionRegistrationAtomicPostgres(t *testing.T) {
 			t.Fatal("missing write left registration or success audit")
 		}
 	})
+	registrationExec(t, h.EnvDB(), `ALTER TABLE ops_scripts RENAME TO temporarily_unavailable`)
 	registrationAPI(t, h, "POST", n06List(h.EnvID)+"/"+pv.ID+"/register-artifacts", nil, 200, nil)
-	assertRegistration(t, h, pv, "")
+	registrationExec(t, h.EnvDB(), `ALTER TABLE temporarily_unavailable RENAME TO ops_scripts`)
+	assertNoRegistration(t, h, pv)
 	registrationAPI(t, h, "POST", n06Scripts(other.EnvID, pv.ID)+"/register", map[string]string{"executeUser": "sample-runner"}, 200, nil)
 	assertRegistration(t, &other, pv, "sample-runner")
 }
@@ -636,6 +635,52 @@ func TestVersionRegistrationB01Postgres(t *testing.T) {
 	if registrationSnapshot(t, h) != before {
 		t.Fatal("B01 replay changed state")
 	}
+}
+
+func TestArtifactRegistrationIndependentPostgres(t *testing.T) {
+	h := sampleproduct.NewClusterHarness(t, 0)
+	var pv version.ProductVersion
+	registrationAPI(t, h, "POST", n06System+"/import", version.ImportRequest{ManifestRelPath: scriptKit(t, h, "1.0.0", nil)}, 201, &pv)
+	path := n06List(h.EnvID) + "/" + pv.ID + "/register-artifacts"
+	viewer, _ := n06Account(t, h, "software-reader", h.EnvID, "read")
+	writer, _ := n06Account(t, h, "software-writer", h.EnvID, "operate")
+	registrationAPI(t, viewer.h, "POST", path, nil, 403, nil)
+
+	// Hold the script library writer lock for the entire operation. Software
+	// registration must still make progress and concurrent requests must converge.
+	hold, err := h.EnvDB().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback()
+	if err := store.LockScripts(t.Context(), hold, false); err != nil {
+		t.Fatal(err)
+	}
+	const n = 6
+	done := make(chan int, n)
+	for range n {
+		go func() {
+			resp := writer.h.DoRaw("POST", path, nil, nil)
+			resp.Body.Close()
+			done <- resp.StatusCode
+		}()
+	}
+	deadline := time.After(10 * time.Second)
+	for range n {
+		select {
+		case status := <-done:
+			if status != 200 {
+				t.Errorf("register-artifacts returned %d", status)
+			}
+		case <-deadline:
+			t.Fatal("software registration waited for a script writer")
+		}
+	}
+	var total, unique int
+	if err := h.EnvDB().QueryRow(`SELECT count(*),count(DISTINCT (name,version,digest)) FROM software_artifacts`).Scan(&total, &unique); err != nil || total == 0 || total != unique {
+		t.Fatalf("concurrent registration count %d distinct %d err %v", total, unique, err)
+	}
+	assertNoRegistration(t, h, pv)
 }
 
 func TestVersionRegistrationConcurrentPostgres(t *testing.T) {

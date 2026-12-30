@@ -39,6 +39,7 @@ function mount(
   options: {
     detail?: boolean
     parameters?: ParamDefinition[]
+    artifact?: { type: string; transferred: boolean }
     emptyScripts?: boolean
     permissions?: string[]
     stale?: boolean
@@ -68,6 +69,19 @@ function mount(
     version: '1',
     scripts: options.emptyScripts ? [] : [script],
     parameters: options.parameters,
+    artifacts: options.artifact
+      ? [
+          {
+            id: 'dist',
+            service_name: 'svc',
+            name: 'qa.jar',
+            version: '1',
+            checksum_sha256: 'd'.repeat(64),
+            size: 128,
+            ...options.artifact,
+          },
+        ]
+      : [],
   })
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const u = new URL(path, 'http://localhost')
@@ -89,7 +103,14 @@ function mount(
     ],
     {
       initialEntries: [
-        root + (options.parameters ? '/v/params' : options.detail ? '/v/scripts' : ''),
+        root +
+          (options.artifact
+            ? '/v/artifacts'
+            : options.parameters
+              ? '/v/params'
+              : options.detail
+                ? '/v/scripts'
+                : ''),
       ],
     },
   )
@@ -127,6 +148,33 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
 })
+
+it.each([
+  { type: 'package', transferred: true, write: true, show: true },
+  { type: 'release', transferred: true, write: true, show: true },
+  { type: 'package', transferred: true, write: false, show: false },
+  { type: 'package', transferred: false, write: true, show: false },
+  { type: 'image', transferred: true, write: true, show: false },
+])(
+  '登记软件按制品和权限显示，$type $transferred $write',
+  async ({ type, transferred, write, show }) => {
+    mount({
+      artifact: { type, transferred },
+      permissions: write ? ['ops.software:write'] : ['ops.script:write'],
+      write: () => Response.json({ items: [{ reused: false }], total: 1 }),
+    })
+    expect(screen.getByText('qa.jar')).toBeTruthy()
+    const button = screen.queryByRole('button', { name: msg.delivery.artifacts.registerArtifacts })
+    expect(!!button).toBe(show)
+    if (button) {
+      fireEvent.click(button)
+      await waitFor(() =>
+        expect(posts).toEqual([{ path: env + '/product-versions/v/register-artifacts', body: {} }]),
+      )
+    }
+    expect(calls.some((u) => u.pathname.includes('/scripts'))).toBe(false)
+  },
+)
 
 it('版本只展示清单支持的参数类型', () => {
   const types = ['string', 'int', 'bool', 'port', 'host_list', 'secret', 'jdbc'] as const

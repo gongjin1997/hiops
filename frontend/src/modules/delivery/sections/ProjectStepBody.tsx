@@ -13,9 +13,7 @@ import { serviceHref } from '@/lib/env/product'
 import { planServices } from '../planLinks'
 import { msg } from '@/i18n'
 import { statusOf } from '@/lib/status'
-import { softwareCatalog } from '@/domain/RepositoryFiles/catalog'
 import { HexGrid, HexLegend, hexSizeFor, hexStates, type HexGroup } from '@/domain/Hex/HexGrid'
-import { usePermissions } from '@/lib/auth'
 import { envHref } from '@/lib/env'
 import { outsideDependencies, type ProjectScope } from '../projectScope'
 import L from '../planMessages.json'
@@ -28,7 +26,6 @@ import {
   StepName,
 } from './AcceptanceReportSnapshot'
 import { ProjectPlanning } from './PlanWorkspace'
-import { VersionScripts } from './VersionScripts'
 import { planItemExpansion } from './PlanItemDetails'
 import { ServiceTarget } from './ServiceTarget'
 import { StepActions } from './StepActions'
@@ -37,7 +34,6 @@ import { enc } from '@/lib/request/client'
 import {
   deliveryKeys,
   executeProjectAction,
-  registerVersionArtifacts,
   signoffAcceptanceReport,
   useAcceptanceReport,
   useLiveInventory,
@@ -109,7 +105,6 @@ interface StepBodyProps {
   requestedItem?: string
   canWrite: boolean
   canExec: boolean
-  canRegisterScript: boolean
   /** 卡片头没有工程级主按钮（重试失败项、开始执行）时，步骤自己的提交动作用主按钮；一个视图只有一个主按钮 */
   primaryFree?: boolean
 }
@@ -123,10 +118,8 @@ export function ProjectStepBody({
   requestedItem,
   canWrite,
   canExec,
-  canRegisterScript,
   primaryFree: main = true,
 }: StepBodyProps) {
-  const writable = !projectReadOnly(project)
   if (stepKey === 'scene_confirm') {
     return (
       <SceneConfirmStep
@@ -134,17 +127,6 @@ export function ProjectStepBody({
         env={env}
         project={project}
         canWrite={canWrite && projectAllows(project, 'plan')}
-      />
-    )
-  }
-  if (stepKey === 'version_scripts') {
-    return (
-      <VersionScriptsStep
-        env={env}
-        project={project}
-        canRegister={canRegisterScript && writable}
-        canWrite={canWrite && writable}
-        main={main}
       />
     )
   }
@@ -173,7 +155,7 @@ export function ProjectStepBody({
   )
 }
 
-// ───────────── 1. 场景确认 ─────────────
+// ───────────── 场景确认 ─────────────
 
 function SceneConfirmStep({
   env,
@@ -437,60 +419,7 @@ function SceneConfirmStep({
   )
 }
 
-// ───────────── 2. 版本脚本与制品核对 ─────────────
-
-function VersionScriptsStep({
-  env,
-  project,
-  canRegister,
-  canWrite,
-  main,
-}: {
-  env: string
-  project: DeliveryProject
-  main: boolean
-  canRegister: boolean
-  canWrite: boolean
-}) {
-  const perms = usePermissions(env)
-  const versionId = project.targetVersionId
-  const regArtifacts = useProjectAction(
-    env,
-    project.id,
-    () => registerVersionArtifacts(env, versionId),
-    {
-      invalidate: [deliveryKeys.versionScripts(env, versionId), softwareCatalog(env)],
-      success: ({ items, total }) =>
-        D.scripts.registeredArtifacts(total, items.filter((item) => item.reused).length),
-    },
-  )
-
-  return (
-    <VersionScripts
-      env={env}
-      versionId={versionId}
-      projectId={project.id}
-      canRegister={canRegister}
-      primary={main}
-      artifacts={
-        canWrite &&
-        canRegister &&
-        !!versionId &&
-        perms.has('ops.software:write') && (
-          <Button
-            variant="outline"
-            loading={regArtifacts.isPending}
-            onClick={() => regArtifacts.mutate()}
-          >
-            {D.scripts.registerArtifacts}
-          </Button>
-        )
-      }
-    />
-  )
-}
-
-// ───────────── 4. 部署前检查与计划预览 ─────────────
+// ───────────── 部署前检查与计划预览 ─────────────
 
 // 同类的提示合成一条（DESIGN.md「提示与反馈」）：几条警告列在同一个警告提示条里，不一条叠一条
 function PlanWarnings({ project }: { project: DeliveryProject }) {
@@ -775,7 +704,7 @@ function PrecheckStep({
   )
 }
 
-// ───────────── 5. 分层服务部署 ─────────────
+// ───────────── 分层服务部署 ─────────────
 
 // 分层只筛选明细。调测总数和通过率始终来自整个工程。
 function usePlanTier(items: PlanRow[]) {
@@ -1144,7 +1073,7 @@ function DeployRunStep({
   )
 }
 
-// ───────────── 6. 服务调测 ─────────────
+// ───────────── 服务调测 ─────────────
 
 const checkLabels = {
   ok: D.precheck.status.passed,
@@ -1494,7 +1423,7 @@ function VerifyStep({
   )
 }
 
-// ───────────── 7. 验收报告与签收 ─────────────
+// ───────────── 验收报告与签收 ─────────────
 
 function AcceptStep({
   env,

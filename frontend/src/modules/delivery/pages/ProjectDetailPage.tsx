@@ -104,7 +104,6 @@ function ProjectWorkspace({
 
   const canWrite = perms.has('delivery.project:write')
   const canExec = perms.has('delivery.project:execute')
-  const canRegisterScript = perms.has('ops.script:write')
 
   const query = useProject(env, id, item)
   const project = query.data
@@ -461,7 +460,6 @@ function ProjectWorkspace({
                 requestedItem={activeKey === 'deploy_run' ? item : undefined}
                 canWrite={canWrite}
                 canExec={canExec}
-                canRegisterScript={canRegisterScript}
                 primaryFree={!canRetry && !canStart && !showPlan}
               />
             </StepActionSlot>

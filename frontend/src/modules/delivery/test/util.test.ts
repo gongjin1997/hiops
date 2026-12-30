@@ -29,8 +29,8 @@ const SAMPLE_TREE: StepNode[] = [
     gateSatisfied: false,
     children: [
       {
-        key: 'version_scripts',
-        label: '脚本',
+        key: 'site_plan_params',
+        label: '现场规划',
         description: '',
         status: 'done',
         gateSatisfied: true,
@@ -60,21 +60,21 @@ describe('delivery/util', () => {
     expect(tree.items.map((x) => [x.key, x.level, x.meta])).toEqual([
       ['scene_confirm', 1, undefined],
       ['prepare', 1, '1 / 2'],
-      ['version_scripts', 2, undefined],
+      ['site_plan_params', 2, undefined],
       ['precheck', 2, undefined],
       ['accept', 1, undefined],
     ])
-    expect(tree.leaves).toEqual(['scene_confirm', 'version_scripts', 'precheck', 'accept'])
+    expect(tree.leaves).toEqual(['scene_confirm', 'site_plan_params', 'precheck', 'accept'])
     expect(tree.byKey.get('precheck')?.status).toBe('active')
     expect(tree.neighbors('prepare')).toEqual({})
     expect(tree.neighbors('absent')).toEqual({})
     expect(tree.neighbors('precheck')).toEqual({
-      prev: 'version_scripts',
+      prev: 'site_plan_params',
       next: 'accept',
     })
     expect(tree.neighbors('scene_confirm')).toEqual({
       prev: undefined,
-      next: 'version_scripts',
+      next: 'site_plan_params',
     })
   })
 

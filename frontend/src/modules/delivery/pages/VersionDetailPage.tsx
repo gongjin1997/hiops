@@ -2,6 +2,8 @@
 import { useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { VersionField } from '../sections/VersionField'
+import { softwareCatalog } from '@/domain/RepositoryFiles/catalog'
+import { useAction } from '@/lib/query/action'
 import { usePermissions } from '@/lib/auth'
 import { planHref, projectCreateHref, serviceHref } from '@/lib/env/product'
 import { VersionServices } from '../sections/VersionServices'
@@ -13,6 +15,7 @@ import { envHref, useRequiredEnvId } from '@/lib/env'
 import { enc } from '@/lib/request/client'
 import { isApiError } from '@/lib/request/errors'
 import {
+  registerVersionArtifacts,
   useVersionPage,
   useProductVersion,
   useVersionDiff,
@@ -53,6 +56,22 @@ import {
 
 const D = msg.delivery
 const V = D.versions
+
+function RegisterArtifacts({ env, versionId }: { env: string; versionId: string }) {
+  const action = useAction(() => registerVersionArtifacts(env, versionId), {
+    invalidate: [softwareCatalog(env)],
+    success: ({ items, total }) =>
+      D.artifacts.registeredArtifacts(total, items.filter((item) => item.reused).length),
+  })
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="min-w-0 flex-1 text-muted-foreground">{D.artifacts.help}</span>
+      <Button variant="outline" loading={action.isPending} onClick={() => action.mutate()}>
+        {D.artifacts.registerArtifacts}
+      </Button>
+    </div>
+  )
+}
 
 export function VersionDetailPage() {
   const env = useRequiredEnvId()
@@ -328,6 +347,13 @@ export function VersionDetailPage() {
         )}
         {tab === 'artifacts' && (
           <div className="flex flex-col gap-4">
+            {!perms.error &&
+              perms.has('ops.software:write') &&
+              pv.artifacts?.some(
+                (a) => a.transferred && (a.type === 'package' || a.type === 'release'),
+              ) && (
+                <RegisterArtifacts key={JSON.stringify([env, pv.id])} env={env} versionId={pv.id} />
+              )}
             <DataTable<ArtifactEntry>
               variant="inset"
               columns={artifactCols}

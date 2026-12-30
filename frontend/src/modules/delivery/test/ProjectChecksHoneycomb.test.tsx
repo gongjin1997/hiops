@@ -77,7 +77,6 @@ function mount(n: number, stepKey = 'verify', changes: Partial<PlanItem>[] = [])
         project={project}
         stepKey={stepKey}
         canExec={false}
-        canRegisterScript={false}
         canWrite={false}
       />
     )

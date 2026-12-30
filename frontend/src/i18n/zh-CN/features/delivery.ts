@@ -265,7 +265,10 @@ export const delivery = {
     changed: '有变化',
     registerAll: '一键登记全部脚本',
     registeredAll: '脚本已批量登记',
-    registerArtifacts: '登记制品到软件仓库',
+  },
+  artifacts: {
+    help: '交付工程会直接使用版本制品。如需单独发布或分发，可将已搬运的软件包登记到当前环境的软件仓库。',
+    registerArtifacts: '登记到软件仓库',
     registeredArtifacts: (total: number, reused: number) =>
       total === 0
         ? '这个版本没有可登记的软件包'

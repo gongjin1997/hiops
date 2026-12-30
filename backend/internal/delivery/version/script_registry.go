@@ -173,13 +173,6 @@ func (t registrationTarget) create(ctx context.Context, tx *sql.Tx, pv ProductVe
 	return row, nil
 }
 
-func (t registrationTarget) register(ctx context.Context, tx *sql.Tx, pv ProductVersion, actor registrationActor) error {
-	if err := t.lock(ctx, tx, actor); err != nil {
-		return err
-	}
-	return t.registerLocked(ctx, tx, []ProductVersion{pv}, actor, nil)
-}
-
 func (t registrationTarget) registerLocked(ctx context.Context, tx *sql.Tx, versions []ProductVersion, actor registrationActor, identities map[string]string) error {
 	links, scripts, err := t.snapshot(ctx, tx, versions, true)
 	if err != nil || links == nil {
@@ -273,24 +266,9 @@ func (s *Service) GetVersionScriptsForEnv(ctx context.Context, envID, versionID 
 		return VersionScriptsView{}, err
 	}
 	defer tx.Rollback()
-	if !validVersionID(versionID) {
-		return VersionScriptsView{}, sql.ErrNoRows
-	}
-	var pv ProductVersion
-	// Registration needs the complete scripts for content and parameter checks,
-	// but never expands service templates, file metadata or artifact lists.
-	if err := tx.QueryRowContext(ctx, `SELECT id,product,version,upgrade_from
- FROM delivery_product_versions WHERE id=$1 AND `+readyVersion, versionID).Scan(&pv.ID, &pv.Product, &pv.Version, pq.Array(&pv.UpgradeFrom)); err != nil {
+	pv, err := readRegistrationScripts(ctx, tx, versionID, false)
+	if err != nil {
 		return VersionScriptsView{}, err
-	}
-	batch := singleVersion(versionID, &pv)
-	if err := batch.scripts(ctx, tx); err != nil {
-		return VersionScriptsView{}, err
-	}
-	if len(pv.Scripts) > 0 {
-		if err := batch.parameters(ctx, tx); err != nil {
-			return VersionScriptsView{}, err
-		}
 	}
 	return registrationTarget{env: envID}.view(ctx, tx, pv)
 }

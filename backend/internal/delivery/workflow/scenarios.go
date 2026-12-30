@@ -94,8 +94,7 @@ var scenarioRegistry = []ScenarioDefinition{
 		Description:     "基于产品版本与部署规划，按向导完成新站点的全量部署与验收",
 		Steps: []StepTemplate{
 			scenarioStep("scene_confirm", "场景确认", "选择本次部署的服务，生成可预览的部署计划"),
-			scenarioStep("prepare", "部署前准备", "核对版本制品与自动登记脚本、工程参数取值与现场预检结果",
-				scenarioStep("version_scripts", "脚本登记与制品核对", "版本脚本在引入与规划时自动登记并同步至节点，核对制品摘要与脚本清单"),
+			scenarioStep("prepare", "部署前准备", "确认服务目标和参数，核对计划并执行部署前检查",
 				scenarioStep("site_plan_params", "现场规划与参数确认", "核对服务到主机映射、实例规格与必填参数取值"),
 				scenarioStep("precheck", "部署前检查", "逐主机检查接入和在线、端口冲突、数据库连通性与证书有效期"),
 			),
@@ -113,8 +112,7 @@ var scenarioRegistry = []ScenarioDefinition{
 		Description:     "基于现网台账与目标版本差异，仅升级发生变化的服务（可选强制重装）",
 		Steps: []StepTemplate{
 			scenarioStep("scene_confirm", "场景确认", "对比现网台账与目标版本差异，生成最小变更升级计划"),
-			scenarioStep("prepare", "升级前准备", "核对版本新增/变更脚本自动登记结果，补齐新增参数并执行升级前预检",
-				scenarioStep("version_scripts", "增量脚本登记", "摘要不变的脚本自动沿用，新增或变更脚本随版本自动登记"),
+			scenarioStep("prepare", "升级前准备", "核对变更服务和规格，补齐新增参数并执行升级前检查",
 				scenarioStep("site_plan_params", "新增参数确认", "补齐目标版本新增必填参数并核对运行中规格"),
 				scenarioStep("precheck", "升级前检查", "核验升级目标主机在线、连通性与版本差异"),
 			),
@@ -471,13 +469,6 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
 			}
 			return
-		case "version_scripts":
-			if hasPlan {
-				node.Status, node.GateSatisfied = StepStatusDone, true
-			} else {
-				node.Status, node.GateSatisfied, node.GateReason = StepStatusSkipped, false, "工程已放弃"
-			}
-			return
 		case "site_plan_params", "precheck", "prepare":
 			if ec.Project.PlanFrozen {
 				node.Status, node.GateSatisfied = StepStatusDone, true
@@ -501,9 +492,6 @@ func applyStepEvaluation(node *StepNode, ec EvalContext) {
 			node.GateSatisfied = false
 			node.GateReason = "请先生成并预览交付计划"
 		}
-	case "version_scripts":
-		node.Status = StepStatusDone
-		node.GateSatisfied = true
 	case "site_plan_params":
 		if ec.ParamsValid {
 			node.Status = StepStatusDone

@@ -11,6 +11,8 @@ import (
 	"hiops/internal/iam"
 	"hiops/internal/iam/perm"
 	"hiops/internal/store"
+
+	"github.com/lib/pq"
 )
 
 var (
@@ -71,14 +73,36 @@ func (s *Service) registrationTarget(ctx context.Context, env string, actor regi
 	return registrationTarget{env: env, request: req}, nil
 }
 
-func (t registrationTarget) visibleVersion(ctx context.Context, tx *sql.Tx, id string) (ProductVersion, error) {
+// The two registration actions need only the identity of a ready version.
+// Load script content and parameters only when working with the script library.
+func readRegistrationVersion(ctx context.Context, tx *sql.Tx, id string, lock bool) (ProductVersion, error) {
 	if !validVersionID(id) {
 		return ProductVersion{}, sql.ErrNoRows
 	}
-	if err := checkReady(ctx, tx, []string{id}, true); err != nil {
+	query := `SELECT id,product,version,upgrade_from FROM delivery_product_versions WHERE id=$1 AND ` + readyVersion
+	if lock {
+		query += " FOR SHARE"
+	}
+	var pv ProductVersion
+	err := tx.QueryRowContext(ctx, query, id).Scan(&pv.ID, &pv.Product, &pv.Version, pq.Array(&pv.UpgradeFrom))
+	return pv, err
+}
+
+func readRegistrationScripts(ctx context.Context, tx *sql.Tx, id string, lock bool) (ProductVersion, error) {
+	pv, err := readRegistrationVersion(ctx, tx, id, lock)
+	if err != nil {
 		return ProductVersion{}, err
 	}
-	return loadVersion(ctx, tx, id)
+	batch := singleVersion(id, &pv)
+	if err := batch.scripts(ctx, tx); err != nil {
+		return ProductVersion{}, err
+	}
+	if len(pv.Scripts) > 0 {
+		if err := batch.parameters(ctx, tx); err != nil {
+			return ProductVersion{}, err
+		}
+	}
+	return pv, nil
 }
 
 // Take the same lock as native script writers before rechecking current IAM.
@@ -126,11 +150,14 @@ func (s *Service) RegisterVersionScriptsForEnv(ctx context.Context, envID, versi
 		return VersionScriptsView{}, err
 	}
 	defer tx.Rollback()
-	pv, err := target.visibleVersion(ctx, tx, versionID)
+	if err := target.lock(ctx, tx, actor); err != nil {
+		return VersionScriptsView{}, err
+	}
+	pv, err := readRegistrationScripts(ctx, tx, versionID, true)
 	if err != nil {
 		return VersionScriptsView{}, err
 	}
-	if err := target.register(ctx, tx, pv, actor); err != nil {
+	if err := target.registerLocked(ctx, tx, []ProductVersion{pv}, actor, nil); err != nil {
 		return VersionScriptsView{}, err
 	}
 	view, err := target.view(ctx, tx, pv)

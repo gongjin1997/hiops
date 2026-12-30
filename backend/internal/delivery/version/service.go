@@ -610,23 +610,19 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 	if err != nil {
 		return nil, err
 	}
-	target, err := s.registrationTarget(ctx, envID, actor, RegisterVersionScriptsRequest{})
-	if err != nil {
-		return nil, err
-	}
 	tx, err := s.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	pv, err := target.visibleVersion(ctx, tx, versionID)
+	if err := store.LockReleaseProject(ctx, tx, envID); err != nil {
+		return nil, err
+	}
+	if err := actor.lock(ctx, tx, envID, perm.PermOpsSoftwareWrite); err != nil {
+		return nil, err
+	}
+	pv, err := readRegistrationVersion(ctx, tx, versionID, true)
 	if err != nil {
-		return nil, err
-	}
-	if err := target.register(ctx, tx, pv, actor); err != nil {
-		return nil, err
-	}
-	if err := actor.allow(ctx, tx, envID, perm.PermOpsSoftwareWrite); err != nil {
 		return nil, err
 	}
 
@@ -651,7 +647,7 @@ func (s *Service) registerArtifacts(ctx context.Context, envID, versionID string
 	return registered, nil
 }
 
-// Script registration holds the environment writer lock. Select one source
+// Use the same environment lock as software uploads. Select one source
 // per package, reuse existing IDs, and return a receipt for every source.
 // A missing RETURNING row leaves a NULL id and aborts the transaction.
 func registerArtifactsTx(ctx context.Context, tx *sql.Tx, pv ProductVersion, envID, actorID string) ([]RegisteredArtifact, error) {

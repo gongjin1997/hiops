@@ -62,6 +62,16 @@ func verifyAndWaitSettled(t *testing.T, h *sampleproduct.ClusterHarness, project
 
 // 场景和工程详情共用步骤标签。进度条需要的阶段数只在工程里返回。
 func TestDeliveryStepContract(t *testing.T) {
+	for _, name := range []string{workflow.ScenarioDeploy, workflow.ScenarioUpgrade} {
+		def, ok := workflow.GetScenarioDefinition(name)
+		if !ok || len(def.Steps) != 4 {
+			t.Fatalf("unexpected stages for %s: %+v", name, def.Steps)
+		}
+		steps := def.Steps[1].Children
+		if len(steps) != 2 || steps[0].Key != "site_plan_params" || steps[1].Key != "precheck" {
+			t.Fatalf("unexpected preparation for %s: %+v", name, steps)
+		}
+	}
 	schemas := app.CollectOpenAPIDocument().Components.Schemas
 	for name, fields := range map[string][]string{
 		"ScenarioDefinition": {"code", "requiresVersion", "label", "description", "steps"},
@@ -1186,7 +1196,7 @@ func TestProjectStageSummaryPostgres(t *testing.T) {
 		scenario, step, status, label string
 		number, total                 int
 	}{
-		{"deploy", "version_scripts", "planned", "部署前准备", 2, 4},
+		{"deploy", "site_plan_params", "planned", "部署前准备", 2, 4},
 		{"upgrade", "verify", "verify_failed", "升级与调测", 3, 4},
 		{"scaleOut", "deploy_run", "stopped", "执行与调测", 3, 4},
 		{"dialingTest", "execute", "running", "服务调测", 2, 3},
