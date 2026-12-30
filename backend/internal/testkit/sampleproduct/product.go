@@ -343,6 +343,9 @@ spec:
       containers:
         - name: gateway
           image: sample-erp/gateway-k8s:%s
+          env:
+            - name: DB_JDBC_URL
+              value: "${DB_JDBC_URL}"
           resources:
             requests:
               cpu: "500m"

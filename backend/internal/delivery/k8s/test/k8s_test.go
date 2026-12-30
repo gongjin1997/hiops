@@ -16,7 +16,11 @@ import (
 	"time"
 
 	"hiops/internal/delivery/k8s"
+	"hiops/internal/delivery/site"
 	"hiops/internal/delivery/version"
+	"hiops/internal/delivery/workflow"
+	deploy "hiops/internal/deploy/api"
+	"hiops/internal/execution"
 	"hiops/internal/testkit/sampleproduct"
 
 	_ "github.com/lib/pq"
@@ -371,6 +375,67 @@ func advanceUntilProjectSettled(t *testing.T, h *sampleproduct.ClusterHarness, e
 	return nil
 }
 
+// 仅登记临时数据库的非敏感连接地址。用户名和口令仍由现场单独填写。
+func preparedDatabase(t *testing.T, h *sampleproduct.ClusterHarness, verID, endpoint string) site.ParamValueInput {
+	t.Helper()
+	path := "/api/v1/environments/" + h.EnvID
+	type obj = map[string]any
+	var tmpl deploy.TemplateRecord
+	h.API("POST", path+"/deploy/templates", obj{
+		"name":       "数据库连接登记",
+		"parameters": []obj{{"key": "DB_JDBC_URL", "type": "string", "required": true}},
+		"steps":      []obj{{"key": "publish", "name": "登记数据库地址", "type": "updateConfig", "config": obj{"configs": []obj{{"parameter": "DB_JDBC_URL"}}}}},
+	}, 201, &tmpl)
+	var stack deploy.StackRecord
+	h.API("POST", path+"/deploy/stacks", obj{"templateId": tmpl.ID, "parameters": obj{"DB_JDBC_URL": endpoint}}, 202, &stack)
+	if run := h.WaitJob(stack.ExecutionRunID); run.Status != execution.StatusSucceeded || run.ConfigChanges() == nil || run.ConfigChanges().Changed != 1 {
+		t.Fatalf("register connection: %s", run.Status)
+	}
+	var view site.SitePlanView
+	h.API("GET", path+"/site/plan?product=sample-erp&versionId="+verID, nil, 200, &view)
+	for _, v := range view.Suggestions {
+		if v.Scope == "environment" && v.Key == "DB_JDBC_URL" && v.Value == endpoint {
+			return site.ParamValueInput{Key: v.Key, Scope: v.Scope, ConfigSource: &v.ConfigSource}
+		}
+	}
+	t.Fatal("no matching database endpoint from environment preparation")
+	return site.ParamValueInput{}
+}
+
+// 依次替换执行器输入、实际生效的清单和集群回退标记。未能确认交付结果时不能封存报告。
+func checkContainerRollbackEvidence(t *testing.T, h *sampleproduct.ClusterHarness, projectID, acceptPath string) {
+	t.Helper()
+	var step, target, input, output string
+	if err := h.DB.QueryRow(`SELECT s.id,t.id,s.input_json,t.output_json
+ FROM delivery_v2_plan_items i JOIN exec_steps s ON s.id=i.execution_step_id
+ JOIN exec_targets t ON t.step_id=s.id AND t.target_key=i.target_key
+ WHERE i.project_id=$1 AND i.target_kind='container'`, projectID).Scan(&step, &target, &input, &output); err != nil {
+		t.Fatal(err)
+	}
+	update := func(q, id, original, patch string) {
+		t.Helper()
+		if _, err := h.DB.Exec(q, id, original, patch); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(q, id, original string, patches ...string) {
+		t.Helper()
+		for _, patch := range patches {
+			update(q, id, original, patch)
+			h.API("POST", acceptPath, map[string]any{}, http.StatusUnprocessableEntity, nil)
+		}
+		update(q, id, original, "{}")
+	}
+	check(`UPDATE exec_steps SET input_json=$2::jsonb || $3::jsonb WHERE id=$1`, step, input,
+		`{"managedByWorkflow":false}`, `{"product":"other-product"}`, `{"manifestRevisionId":"other"}`, `{"expectedRenderDigest":"other"}`)
+	check(`UPDATE exec_targets SET output_json=$2::jsonb || $3::jsonb WHERE id=$1`, target, output,
+		`{"revisionId":"other"}`, `{"renderDigest":"other"}`, `{"rolledBack":true}`)
+	var reports int
+	if err := h.DB.QueryRow(`SELECT count(*) FROM delivery_acceptance_reports WHERE project_id=$1`, projectID).Scan(&reports); err != nil || reports != 0 {
+		t.Fatalf("inconsistent rollback generated %d reports: %v", reports, err)
+	}
+}
+
 func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	fakeK8s := newFakeK8sServer("k8s-super-secret-token-2026")
 	defer fakeK8s.close()
@@ -379,6 +444,17 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 	h := sampleproduct.NewClusterHarness(t, 0)
 	envID := h.EnvID
 	jdbcURL, dbUser, dbPass, _ := h.PGTargetSchema()
+	// 合成健康端点只在实际下发给模拟集群的清单中带有现场连接地址时返回成功。
+	encodedAddress, _ := json.Marshal(jdbcURL)
+	probe := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, err := json.Marshal(fakeK8s.currentDeployment("sample-erp", "gateway-k8s"))
+		if err != nil || !bytes.Contains(raw, encodedAddress) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		_, _ = w.Write([]byte("gateway-ready"))
+	}))
+	t.Cleanup(probe.Close)
 
 	for _, name := range []string{"1.0.0", "1.1.0"} {
 		built, err := sampleproduct.BuildVersion(h.KitRoot, name, sampleproduct.BuildOptions{IncludeContainer: true})
@@ -404,6 +480,7 @@ func TestK8sClusterIntegrationAndContainerDeliveryE2EPostgres(t *testing.T) {
 		for i := range m.Services {
 			if m.Services[i].Name == "gateway-k8s" {
 				m.Services[i].DeployMode = "dual"
+				m.Services[i].Checks = []version.CheckSpec{{Name: "核对网关", Kind: "http", Execution: "platform", Target: probe.URL, ExpectedCode: 200, ExpectedContent: "gateway-ready", TimeoutSeconds: 5}}
 			}
 		}
 		raw, err := json.MarshalIndent(built.ManifestV2, "", "  ")
@@ -527,11 +604,10 @@ users:
 	resp, body = doJSON(t, h, http.MethodPut, fmt.Sprintf("/api/v1/environments/%s/site/plan", envID), map[string]any{
 		"product":   "sample-erp",
 		"versionId": v100ID,
-		"parameters": []map[string]any{
-			{"scope": "environment", "key": "DB_JDBC_URL", "value": jdbcURL},
-			{"scope": "environment", "key": "DB_USERNAME", "value": dbUser},
-			{"scope": "environment", "key": "DB_PASSWORD", "value": dbPass, "sensitive": true},
-			{"scope": "service", "service": "order-api", "key": "ORDER_RATE_LIMIT", "value": "200"},
+		"parameters": []site.ParamValueInput{
+			preparedDatabase(t, h, v100ID, jdbcURL),
+			{Scope: "environment", Key: "DB_USERNAME", Value: dbUser},
+			{Scope: "environment", Key: "DB_PASSWORD", Value: dbPass, Sensitive: true},
 		},
 		"bindings": []map[string]any{
 			{
@@ -618,8 +694,22 @@ users:
 			t.Fatalf("start %s failed (%d): %s", name, r.StatusCode, b)
 		}
 		out := advanceUntilProjectSettled(t, h, envID, proj.ID, 15*time.Second)
-		if out["status"] != "pending_verification" {
+		if out["status"] != workflow.StatusPendingVerification || out["currentStep"] != "verify" {
 			t.Fatalf("expected project %s status=pending_verification after async K8s deploy, got %v", name, out["status"])
+		}
+		actions := "/api/v1/environments/" + envID + "/delivery/projects/" + proj.ID + "/actions/"
+		h.API("POST", actions+"verify", map[string]any{}, http.StatusAccepted, nil)
+		checked := advanceUntilProjectSettled(t, h, envID, proj.ID, 15*time.Second)
+		if checked["status"] != workflow.StatusPendingAcceptance || checked["currentStep"] != "accept" {
+			t.Fatalf("verification of %s: %v/%v", name, checked["status"], checked["currentStep"])
+		}
+		if scenario == "rollback" {
+			checkContainerRollbackEvidence(t, h, proj.ID, actions+"accept")
+		}
+		var report workflow.AcceptanceReport
+		h.API("POST", actions+"accept", map[string]any{}, http.StatusOK, &report)
+		if report.PlanDigest != out["planDigest"] || report.ReportDigest == "" {
+			t.Fatalf("acceptance of %s did not match the deployed plan", name)
 		}
 		return out
 	}
