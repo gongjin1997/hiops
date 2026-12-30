@@ -3,150 +3,39 @@ package node_test
 import (
 	"reflect"
 	"slices"
-	"strings"
 	"testing"
-	"unicode"
 
 	"hiops/internal/app"
-	"hiops/internal/httpx"
 	"hiops/internal/node"
 	"hiops/internal/node/enroll"
-	"hiops/internal/openapi"
+	"hiops/internal/testkit/contracttest"
 )
 
-func hasHan(s string) bool {
-	for _, r := range s {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-	}
-	return false
-}
-
-func jsonStringSlice(raw any) []string {
-	switch v := raw.(type) {
-	case []string:
-		return v
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 func TestNodeDomainG01ContractsAndTitlesOffline(t *testing.T) {
-	doc, specs := app.CollectOpenAPIWithSpecs()
-	if typos := openapi.CheckISS24Typos(doc); len(typos) != 0 {
-		t.Fatalf("unexpected ISS-24 typos: %v", typos)
-	}
-
-	// All JSON write routes owned by internal/node and its subpackages.
-	wantSchemas := map[string]struct {
-		schema   string
-		required []string
-		optional bool
-	}{
-		"POST /environments/{environment}/host-services/{node}/operations": {
-			schema:   "NodeInstalledServiceOperationRequest",
-			required: []string{"application", "releaseId", "taskId", "action"},
-		},
-		"POST /environments/{environment}/node-lifecycle": {
-			schema:   "NodeLifecycleOperationRequest",
-			required: []string{"nodeId", "action"},
-		},
-		"POST /environments/{environment}/node-enrollments": {
-			schema:   "NodeEnrollmentRequest",
-			required: []string{"name", "address"},
-		},
-		"POST /environments/{environment}/nodes/{node}/provision": {
-			schema:   "NodeProvisionRequest",
-			required: []string{"action"},
-		},
-		"POST /environments/{environment}/nodes/{source}/peer-probes": {
-			schema:   "PeerProbePermitRequest",
-			required: []string{"targetNode", "port"},
-		},
-	}
-
-	matchWrite := func(spec httpx.RouteSpec) bool {
-		key := strings.ToUpper(spec.Method) + " " + spec.Pattern
-		_, ok := wantSchemas[key]
-		return ok
-	}
-	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchWrite); len(problems) != 0 {
-		t.Fatalf("ValidateDomainWriteContracts failed for node domain: %v", problems)
-	}
-
-	// Verify all routes in node domain (GET/DELETE/POST/PUT) carry Chinese summaries.
-	nodeRoutes := []struct {
-		method, path string
-	}{
-		{"GET", "/environments/{environment}/host-services"},
-		{"GET", "/environments/{environment}/host-services/{node}/operations"},
-		{"POST", "/environments/{environment}/host-services/{node}/operations"},
-		{"POST", "/environments/{environment}/node-lifecycle"},
-		{"GET", "/environments/{environment}/node-lifecycle/{id}"},
-		{"GET", "/environments/{environment}/nodes/{node}/lifecycle"},
-		{"GET", "/environments/{environment}/nodes/{node}/managed-files"},
-		{"POST", "/environments/{environment}/node-enrollments"},
-		{"GET", "/environments/{environment}/node-enrollments"},
-		{"GET", "/environments/{environment}/node-enrollments/{id}"},
-		{"POST", "/environments/{environment}/node-enrollments/{id}/revoke"},
-		{"GET", "/environments/{environment}/node-enrollments/agent"},
-		{"GET", "/environments/{environment}/node-enrollments/agent/builds"},
-		{"POST", "/environments/{environment}/nodes/{node}/provision"},
-		{"GET", "/environments/{environment}/nodes/{node}/provision"},
-		{"GET", "/environments/{environment}/nodes/{node}/provision/{id}"},
-		{"GET", "/environments/{environment}/peer-probes/{id}"},
-		{"GET", "/environments/{environment}/nodes/{source}/peer-permits"},
-		{"POST", "/environments/{environment}/nodes/{source}/peer-probes"},
-		{"PUT", "/environments/{environment}/nodes/{source}/peer-permits"},
-		{"DELETE", "/environments/{environment}/nodes/{source}/peer-permits"},
-		{"POST", "/environments/{environment}/nodes/inspect"},
-	}
-
-	for _, rt := range nodeRoutes {
-		methods, ok := doc.Paths[rt.path]
-		if !ok {
-			t.Fatalf("missing path %s in OpenAPI", rt.path)
-		}
-		op, ok := methods[strings.ToLower(rt.method)].(map[string]any)
-		if !ok {
-			t.Fatalf("missing operation %s %s in OpenAPI", rt.method, rt.path)
-		}
-		summary, _ := op["summary"].(string)
-		if !hasHan(summary) || summary == rt.method+" "+rt.path {
-			t.Fatalf("%s %s missing Chinese summary: %q", rt.method, rt.path, summary)
-		}
-		if want, isWrite := wantSchemas[rt.method+" "+rt.path]; isWrite {
-			rb, _ := op["requestBody"].(map[string]any)
-			if gotReq, _ := rb["required"].(bool); gotReq != !want.optional {
-				t.Fatalf("%s %s requestBody.required = %v, want %v", rt.method, rt.path, gotReq, !want.optional)
-			}
-			content, _ := rb["content"].(map[string]any)
-			appJSON, _ := content["application/json"].(map[string]any)
-			schemaRef, _ := appJSON["schema"].(map[string]any)
-			if got := schemaRef["$ref"]; got != "#/components/schemas/"+want.schema {
-				t.Fatalf("%s %s schema $ref = %v, want %s", rt.method, rt.path, got, want.schema)
-			}
-			def, ok := doc.Components.Schemas[want.schema].(map[string]any)
-			if !ok {
-				t.Fatalf("missing component schema %s", want.schema)
-			}
-			gotRequired := jsonStringSlice(def["required"])
-			for _, reqField := range want.required {
-				if !slices.Contains(gotRequired, reqField) {
-					t.Fatalf("schema %s missing required field %q (got %v)", want.schema, reqField, gotRequired)
-				}
-			}
-		}
-	}
+	raw, specs := app.CollectOpenAPIWithSpecs()
+	doc := contracttest.New(t, raw, specs)
+	doc.Operation("GET /environments/{environment}/host-services")
+	doc.Operation("GET /environments/{environment}/host-services/{node}/operations")
+	doc.Request("POST /environments/{environment}/host-services/{node}/operations", "NodeInstalledServiceOperationRequest", true, "application", "releaseId", "taskId", "action")
+	doc.Request("POST /environments/{environment}/node-lifecycle", "NodeLifecycleOperationRequest", true, "nodeId", "action")
+	doc.Operation("GET /environments/{environment}/node-lifecycle/{id}")
+	doc.Operation("GET /environments/{environment}/nodes/{node}/lifecycle")
+	doc.Operation("GET /environments/{environment}/nodes/{node}/managed-files")
+	doc.Request("POST /environments/{environment}/node-enrollments", "NodeEnrollmentRequest", true, "name", "address")
+	doc.Operation("GET /environments/{environment}/node-enrollments")
+	doc.Operation("GET /environments/{environment}/node-enrollments/{id}")
+	doc.Operation("POST /environments/{environment}/node-enrollments/{id}/revoke")
+	doc.Operation("GET /environments/{environment}/node-enrollments/agent")
+	doc.Operation("GET /environments/{environment}/node-enrollments/agent/builds")
+	doc.Request("POST /environments/{environment}/nodes/{node}/provision", "NodeProvisionRequest", true, "action")
+	doc.Operation("GET /environments/{environment}/nodes/{node}/provision")
+	doc.Operation("GET /environments/{environment}/nodes/{node}/provision/{id}")
+	doc.Operation("GET /environments/{environment}/peer-probes/{id}")
+	doc.Operation("GET /environments/{environment}/nodes/{source}/peer-permits")
+	doc.Request("POST /environments/{environment}/nodes/{source}/peer-probes", "PeerProbePermitRequest", true, "targetNode", "port")
+	doc.Operation("PUT /environments/{environment}/nodes/{source}/peer-permits")
+	doc.Operation("DELETE /environments/{environment}/nodes/{source}/peer-permits")
+	doc.Operation("POST /environments/{environment}/nodes/inspect")
 
 	// Verify genuinely bodyless route does NOT attach a fabricated schema $ref.
 	revokeOp := doc.Paths["/environments/{environment}/node-enrollments/{id}/revoke"]["post"].(map[string]any)

@@ -83,11 +83,37 @@ func (a *API) CheckRoutes(local []httpx.RouteSpec, other map[string]string, titl
 
 func (a *API) JSON(key string) any {
 	a.t.Helper()
+	return a.jsonRef(key, true)
+}
+
+// Request 核对业务关心的必填项，其余字段仍由 ValidateDomainWriteContracts 逐个检查。
+func (a *API) Request(key, name string, bodyRequired bool, required ...string) map[string]any {
+	a.t.Helper()
+	ref := a.jsonRef(key, bodyRequired)
+	if ref != "#/components/schemas/"+name {
+		a.t.Fatalf("%s schema ref = %v, want %s", key, ref, name)
+	}
+	schema, ok := a.Components.Schemas[name].(map[string]any)
+	if !ok {
+		a.t.Fatalf("%s missing schema %s", key, name)
+	}
+	actual, _ := schema["required"].([]string)
+	for _, field := range required {
+		if !slices.Contains(actual, field) {
+			a.t.Fatalf("%s missing required field %q (got %v)", name, field, actual)
+		}
+	}
+	props, _ := schema["properties"].(map[string]any)
+	return props
+}
+
+func (a *API) jsonRef(key string, bodyRequired bool) any {
+	a.t.Helper()
 	op := a.Operation(key)
 	a.Validate(key)
 	body, _ := op["requestBody"].(map[string]any)
-	if body["required"] != true {
-		a.t.Fatalf("%s must require a request body", key)
+	if required, _ := body["required"].(bool); required != bodyRequired {
+		a.t.Fatalf("%s requestBody.required = %v, want %v", key, required, bodyRequired)
 	}
 	content, _ := body["content"].(map[string]any)
 	media, _ := content["application/json"].(map[string]any)

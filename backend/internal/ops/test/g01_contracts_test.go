@@ -11,132 +11,34 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode"
 
 	"hiops/internal/app"
 	"hiops/internal/httpx"
-	"hiops/internal/openapi"
 	"hiops/internal/ops"
+	"hiops/internal/testkit/contracttest"
 )
 
-func hasHanOps(s string) bool {
-	for _, r := range s {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-	}
-	return false
-}
-
-func opsRequiredStrings(raw any) []string {
-	switch v := raw.(type) {
-	case []string:
-		return v
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 func TestOpsDomainG01ContractsAndTitlesOffline(t *testing.T) {
-	doc, specs := app.CollectOpenAPIWithSpecs()
-	if typos := openapi.CheckISS24Typos(doc); len(typos) != 0 {
-		t.Fatalf("unexpected ISS-24 typos: %v", typos)
-	}
-
-	wantSchemas := map[string]struct {
-		schema   string
-		required []string
-		optional bool
-	}{
-		"POST /environments/{environment}/ops/scripts": {
-			schema:   "OpsScriptMutationRequest",
-			required: []string{"scriptName", "type", "content"},
-		},
-		"PUT /environments/{environment}/ops/scripts/{scriptId}": {
-			schema:   "OpsScriptMutationRequest",
-			required: []string{"scriptName", "type", "content"},
-		},
-		"POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke": {
-			schema:   "OpsScriptRevokeRequest",
-			optional: true,
-		},
-		"POST /environments/{environment}/ops/scripts/precheck": {
-			schema:   "OpsScriptPrecheckRequest",
-			required: []string{"scriptId", "targetHosts"},
-		},
-	}
-
-	matchWrite := func(spec httpx.RouteSpec) bool {
-		_, ok := wantSchemas[strings.ToUpper(spec.Method)+" "+spec.Pattern]
-		return ok
-	}
-	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchWrite); len(problems) != 0 {
-		t.Fatalf("ValidateDomainWriteContracts failed for ops domain: %v", problems)
-	}
-
-	// Ensure no duplicate package-prefixed schema was emitted for shared POST/PUT struct.
+	raw, specs := app.CollectOpenAPIWithSpecs()
+	doc := contracttest.New(t, raw, specs)
 	if _, dup := doc.Components.Schemas["OpsOpsScriptMutationRequest"]; dup {
 		t.Fatal("unexpected duplicate OpsOpsScriptMutationRequest schema")
 	}
 
-	// Verify all routes in ops scripts and unified executions carry Chinese summaries.
-	opsRoutes := []struct {
-		method, path string
-	}{
-		{"GET", "/environments/{environment}/executions"},
-		{"GET", "/environments/{environment}/executions/{type}/{id}"},
-		{"GET", "/environments/{environment}/ops/scripts"},
-		{"GET", "/environments/{environment}/ops/scripts/candidates"},
-		{"POST", "/environments/{environment}/ops/scripts"},
-		{"GET", "/environments/{environment}/ops/scripts/{scriptId}"},
-		{"GET", "/environments/{environment}/ops/scripts/{scriptId}/node-status"},
-		{"PUT", "/environments/{environment}/ops/scripts/{scriptId}"},
-		{"POST", "/environments/{environment}/ops/scripts/{scriptId}/actions/revoke"},
-		{"POST", "/environments/{environment}/ops/scripts/precheck"},
-		{"POST", "/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key"},
+	doc.Operation("GET /environments/{environment}/executions")
+	doc.Operation("GET /environments/{environment}/executions/{type}/{id}")
+	doc.Operation("GET /environments/{environment}/ops/scripts")
+	doc.Operation("GET /environments/{environment}/ops/scripts/candidates")
+	doc.Request("POST /environments/{environment}/ops/scripts", "OpsScriptMutationRequest", true, "scriptName", "type", "content")
+	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}")
+	doc.Operation("GET /environments/{environment}/ops/scripts/{scriptId}/node-status")
+	doc.Request("PUT /environments/{environment}/ops/scripts/{scriptId}", "OpsScriptMutationRequest", true, "scriptName", "type", "content")
+	doc.Request("POST /environments/{environment}/ops/scripts/{scriptId}/actions/revoke", "OpsScriptRevokeRequest", false)
+	props := doc.Request("POST /environments/{environment}/ops/scripts/precheck", "OpsScriptPrecheckRequest", true, "scriptId", "targetHosts")
+	if len(props) != 2 || props["scriptId"] == nil || props["targetHosts"] == nil {
+		t.Fatalf("unexpected script precheck fields: %+v", props)
 	}
-
-	for _, rt := range opsRoutes {
-		op, ok := doc.Paths[rt.path][strings.ToLower(rt.method)].(map[string]any)
-		if !ok {
-			t.Fatalf("missing operation %s %s in OpenAPI", rt.method, rt.path)
-		}
-		summary, _ := op["summary"].(string)
-		if !hasHanOps(summary) || summary == rt.method+" "+rt.path {
-			t.Fatalf("%s %s missing Chinese summary: %q", rt.method, rt.path, summary)
-		}
-		if want, isWrite := wantSchemas[rt.method+" "+rt.path]; isWrite {
-			rb := op["requestBody"].(map[string]any)
-			if gotReq, _ := rb["required"].(bool); gotReq != !want.optional {
-				t.Fatalf("%s %s requestBody.required = %v, want %v", rt.method, rt.path, gotReq, !want.optional)
-			}
-			ref := rb["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]
-			if ref != "#/components/schemas/"+want.schema {
-				t.Fatalf("%s %s schema $ref = %v, want %s", rt.method, rt.path, ref, want.schema)
-			}
-			def := doc.Components.Schemas[want.schema].(map[string]any)
-			if want.schema == "OpsScriptPrecheckRequest" {
-				props := def["properties"].(map[string]any)
-				if len(props) != 2 || props["scriptId"] == nil || props["targetHosts"] == nil {
-					t.Fatalf("unexpected script precheck fields: %+v", props)
-				}
-			}
-			gotReq := opsRequiredStrings(def["required"])
-			for _, field := range want.required {
-				if !slices.Contains(gotReq, field) {
-					t.Fatalf("schema %s missing required field %q (got %v)", want.schema, field, gotReq)
-				}
-			}
-		}
-	}
+	doc.Operation("POST /environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key")
 
 	// Verify genuinely bodyless rotate-key route has no fabricated schema $ref.
 	rotateOp := doc.Paths["/environments/{environment}/ops/scripts/nodes/{nodeId}/rotate-key"]["post"].(map[string]any)

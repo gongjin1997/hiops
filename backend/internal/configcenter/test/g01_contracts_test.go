@@ -12,106 +12,23 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"unicode"
 
 	"hiops/internal/app"
 	"hiops/internal/configcenter"
 	"hiops/internal/httpx"
-	"hiops/internal/openapi"
+	"hiops/internal/testkit/contracttest"
 )
 
-func hasHanConfig(s string) bool {
-	for _, r := range s {
-		if unicode.Is(unicode.Han, r) {
-			return true
-		}
-	}
-	return false
-}
-
-func configRequiredStrings(raw any) []string {
-	switch v := raw.(type) {
-	case []string:
-		return v
-	case []any:
-		out := make([]string, 0, len(v))
-		for _, item := range v {
-			if s, ok := item.(string); ok {
-				out = append(out, s)
-			}
-		}
-		return out
-	default:
-		return nil
-	}
-}
-
 func TestConfigCenterDomainG01ContractsAndTitlesOffline(t *testing.T) {
-	doc, specs := app.CollectOpenAPIWithSpecs()
-	if typos := openapi.CheckISS24Typos(doc); len(typos) != 0 {
-		t.Fatalf("unexpected ISS-24 typos: %v", typos)
-	}
-
-	wantSchemas := map[string]struct {
-		schema   string
-		required []string
-	}{
-		"POST /environments/{environment}/dictionaries": {
-			schema:   "ConfigDictionaryCreateRequest",
-			required: []string{"namespace", "code"},
-		},
-		"PUT /environments/{environment}/dictionaries/{id}": {
-			schema: "ConfigDictionaryUpdateRequest",
-		},
-	}
-
-	matchWrite := func(spec httpx.RouteSpec) bool {
-		_, ok := wantSchemas[strings.ToUpper(spec.Method)+" "+spec.Pattern]
-		return ok
-	}
-	if problems := openapi.ValidateDomainWriteContracts(specs, doc, matchWrite); len(problems) != 0 {
-		t.Fatalf("ValidateDomainWriteContracts failed for configcenter dictionaries: %v", problems)
-	}
-
-	routes := []struct {
-		method, path string
-	}{
-		{"POST", "/environments/{environment}/config-center/items/{id}/reveal"},
-		{"GET", "/environments/{environment}/dictionaries"},
-		{"GET", "/environments/{environment}/dictionaries/export"},
-		{"POST", "/environments/{environment}/dictionaries/import"},
-		{"POST", "/environments/{environment}/dictionaries"},
-		{"PUT", "/environments/{environment}/dictionaries/{id}"},
-		{"DELETE", "/environments/{environment}/dictionaries/{id}"},
-	}
-
-	for _, rt := range routes {
-		op, ok := doc.Paths[rt.path][strings.ToLower(rt.method)].(map[string]any)
-		if !ok {
-			t.Fatalf("missing operation %s %s in OpenAPI", rt.method, rt.path)
-		}
-		summary, _ := op["summary"].(string)
-		if !hasHanConfig(summary) || summary == rt.method+" "+rt.path {
-			t.Fatalf("%s %s missing Chinese summary: %q", rt.method, rt.path, summary)
-		}
-		if want, isWrite := wantSchemas[rt.method+" "+rt.path]; isWrite {
-			rb := op["requestBody"].(map[string]any)
-			if req, _ := rb["required"].(bool); !req {
-				t.Fatalf("%s %s requestBody.required = false, want true", rt.method, rt.path)
-			}
-			ref := rb["content"].(map[string]any)["application/json"].(map[string]any)["schema"].(map[string]any)["$ref"]
-			if ref != "#/components/schemas/"+want.schema {
-				t.Fatalf("%s %s schema $ref = %v, want %s", rt.method, rt.path, ref, want.schema)
-			}
-			def := doc.Components.Schemas[want.schema].(map[string]any)
-			gotReq := configRequiredStrings(def["required"])
-			for _, field := range want.required {
-				if !slices.Contains(gotReq, field) {
-					t.Fatalf("schema %s missing required field %q (got %v)", want.schema, field, gotReq)
-				}
-			}
-		}
-	}
+	raw, specs := app.CollectOpenAPIWithSpecs()
+	doc := contracttest.New(t, raw, specs)
+	doc.Operation("POST /environments/{environment}/config-center/items/{id}/reveal")
+	doc.Operation("GET /environments/{environment}/dictionaries")
+	doc.Operation("GET /environments/{environment}/dictionaries/export")
+	doc.Operation("POST /environments/{environment}/dictionaries/import")
+	doc.Request("POST /environments/{environment}/dictionaries", "ConfigDictionaryCreateRequest", true, "namespace", "code")
+	doc.Request("PUT /environments/{environment}/dictionaries/{id}", "ConfigDictionaryUpdateRequest", true)
+	doc.Operation("DELETE /environments/{environment}/dictionaries/{id}")
 
 	// Verify bodyless reveal and multipart binary import routes do NOT declare fabricated JSON schemas.
 	for _, p := range []string{
