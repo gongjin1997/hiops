@@ -8,9 +8,33 @@ import (
 	"testing"
 	"time"
 
+	"hiops/internal/iam/perm"
 	"hiops/internal/store"
 	"hiops/internal/testkit"
 )
+
+func TestAuthorizeChangeActiveEnvironmentPostgres(t *testing.T) {
+	db := testkit.Environment(t)
+	testkit.AddAdmin(t, db, "admin")
+	testkit.AddUser(t, db, "operator", "main", perm.LevelOperate)
+	check := func(want error) {
+		t.Helper()
+		testkit.InTx(t, db, func(tx *sql.Tx) error {
+			for _, actor := range []string{"admin", "operator"} {
+				err := store.AuthorizeChange(t.Context(), tx, "main", actor, perm.LevelOperate, errors.New("denied"))
+				if !errors.Is(err, want) {
+					t.Errorf("actor %s: got %v, want %v", actor, err, want)
+				}
+			}
+			return nil
+		})
+	}
+	check(nil)
+	if _, err := db.Exec("UPDATE env_environments SET deleted_at=now() WHERE id='main'"); err != nil {
+		t.Fatal(err)
+	}
+	check(sql.ErrNoRows)
+}
 
 type querier interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row

@@ -122,17 +122,17 @@ func AuthorizeChange(ctx context.Context, tx *sql.Tx, project, id string, minimu
 	if err := LockReleaseProject(ctx, tx, project); err != nil {
 		return err
 	}
-	var scope string
-	if err := tx.QueryRowContext(ctx, "SELECT id FROM env_environments WHERE id=$1 FOR KEY SHARE", project).Scan(&scope); err != nil {
-		return err
-	}
+	// 删除环境也会取得上面的事务锁。等锁结束后再读取有效环境和成员，
+	// 不能用软删除保留的成员行批准新的写入。
 	var raw string
 	var isAdmin bool
 	err := tx.QueryRowContext(ctx, `
 SELECT u.is_admin, coalesce(m.level,'')
-FROM iam_users u
-LEFT JOIN iam_memberships m ON m.environment_id=$1 AND m.user_id=u.id
-WHERE u.id=$2 AND u.account_status='active' AND (u.is_admin OR m.user_id IS NOT NULL)`, project, id).Scan(&isAdmin, &raw)
+FROM env_environments e
+JOIN iam_users u ON u.id=$2 AND u.account_status='active'
+LEFT JOIN iam_memberships m ON m.environment_id=e.id AND m.user_id=u.id
+WHERE e.id=$1 AND e.deleted_at IS NULL AND (u.is_admin OR m.user_id IS NOT NULL)
+FOR KEY SHARE OF e`, project, id).Scan(&isAdmin, &raw)
 	if err != nil {
 		return err
 	}
