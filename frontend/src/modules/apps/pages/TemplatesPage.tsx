@@ -1,5 +1,5 @@
 // 部署模板（页面设计「部署模板」，列表模式）：模板导入导出、产品版本只读另存为、一键部署。组合模板是“组合模板”菜单（D51）。
-import { useDeploymentPanel } from '../sections'
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useIntent } from '../intent'
 import type { DeployTemplateListItem } from '@/api/schema'
 import { useState } from 'react'
@@ -49,7 +49,7 @@ export function TemplatesPage() {
 }
 
 function Templates({ env }: { env: string }) {
-  const panelHeader = useDeploymentPanel(env, 'templates', 'templates')
+  const panelHeader = useSectionPanel(env, 'apps.templates', 'templates')
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const copyIntent = useIntent()

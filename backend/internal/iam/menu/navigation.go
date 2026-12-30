@@ -67,7 +67,7 @@ type SystemMenuSettingView struct {
 	ShowOrder   int    `json:"showOrder"`
 }
 
-// CanonicalNavigationDefs returns the 10 top-level and 40 second-level menus from DESIGN.md「导航」.
+// CanonicalNavigationDefs returns the 10 top-level and 38 second-level menus from DESIGN.md「导航」.
 func CanonicalNavigationDefs() []NavigationItemDef {
 	return []NavigationItemDef{
 		// 10 top-level menus (all 4 Chinese chars, paths per DESIGN.md「地址」)
@@ -83,10 +83,8 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "system", DefaultName: "系统管理", Scope: perm.ScopePlatform, Path: "/console/admin", DefaultOrder: 120},
 
 		// 交付管理 (5)
-		{Key: "delivery.projects", ParentKey: "delivery", DefaultName: "交付工程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/projects", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 10},
-		{Key: "delivery.ledger", ParentKey: "delivery", DefaultName: "交付台账", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/ledger", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 12},
-		{Key: "delivery.versions", ParentKey: "delivery", DefaultName: "产品版本", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/versions", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 15},
-		{Key: "delivery.params", ParentKey: "delivery", DefaultName: "工程参数", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/params", RequiredAnyOf: []string{perm.PermDeliveryParamRead}, DefaultOrder: 20},
+		{Key: "delivery.versions", ParentKey: "delivery", DefaultName: "产品版本", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/versions", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 10},
+		{Key: "delivery.projects", ParentKey: "delivery", DefaultName: "交付工程", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/delivery/projects", RequiredAnyOf: []string{perm.PermDeliveryProjectRead}, DefaultOrder: 20},
 
 		// 应用部署 (6)
 		{Key: "deploy.templates", ParentKey: "deploy", DefaultName: "模板管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps/templates", RequiredAnyOf: []string{perm.PermDeployTemplateRead}, DefaultOrder: 10},

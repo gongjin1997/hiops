@@ -1,3 +1,4 @@
+import { planningPath } from './sections'
 import { envHref } from '@/lib/env'
 import { enc } from '@/lib/request/client'
 
@@ -15,4 +16,9 @@ export function serviceHref(
   if (service && view !== 'services') query.set('service', service)
   const suffix = versionId ? `/${enc(versionId)}${view === 'services' ? '' : `/${view}`}` : ''
   return envHref(env, `delivery/versions${suffix}${query.toString() ? `?${query}` : ''}`)
+}
+
+export function planHref(env: string, versionId?: string, tab = 'plan') {
+  const path = tab === 'plan' ? planningPath : planningPath + '/' + tab
+  return envHref(env, path + (versionId ? '?' + new URLSearchParams({ versionId }) : ''))
 }

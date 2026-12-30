@@ -24,6 +24,7 @@ function mount(
     grants?: string[]
     validationErrors?: string[]
     withVersion?: boolean
+    multiple?: boolean
   } = {},
 ) {
   const qc = new QueryClient({
@@ -46,6 +47,7 @@ function mount(
     })
     const versions =
       options.withVersion === false ? [] : [{ id: 'pv-1', product: 'erp', version: '1.0.0' }]
+    if (options.multiple) versions.push({ id: 'pv-2', product: 'erp', version: '2.0.0' })
     qc.setQueryData(deliveryKeys.envVersions(e), { items: versions, total: versions.length })
     qc.setQueryData(deliveryKeys.sitePlan(e, 'erp', 'pv-1'), {
       envId: e,
@@ -108,7 +110,7 @@ function mount(
     [{ path: '/console/env/:env/delivery/*', element: <Component /> }],
     {
       initialEntries: [
-        `/console/env/${env}/delivery/params${options.tab && options.tab !== 'plan' ? '/' + options.tab : ''}`,
+        `/console/env/${env}/delivery/projects/planning${options.tab && options.tab !== 'plan' ? '/' + options.tab : ''}`,
       ],
     },
   )
@@ -145,7 +147,7 @@ describe('工程参数的部署规划与服务候选', () => {
     '%s 只订阅本页需要的版本、规划和分组',
     async (tab) => {
       const { qc } = mount({ tab })
-      await screen.findByRole('tab', { name: new RegExp(P.tabs[tab]) })
+      await screen.findByRole('radio', { name: new RegExp(P.tabs[tab]) })
       const active = (queryKey: readonly string[]) =>
         !!qc.getQueryCache().find({ queryKey, exact: true })?.isActive()
       const showPlan = tab !== 'history'
@@ -241,7 +243,7 @@ describe('工程参数的部署规划与服务候选', () => {
 
   it('没有资产读取权限的会话不查询动态组', async () => {
     const { qc } = mount({ tab: 'plan', grants: ['delivery.param:read'] })
-    await screen.findByRole('tab', { name: new RegExp(P.tabs.plan) })
+    await screen.findByRole('radio', { name: new RegExp(P.tabs.plan) })
     expect(
       qc
         .getQueryCache()
@@ -419,7 +421,7 @@ describe('工程参数的部署规划与服务候选', () => {
     '有版本时 %s 只保留一张表，没有版本时引导引入版本',
     async (tab) => {
       const page = mount({ tab })
-      await screen.findByRole('tab', { name: new RegExp(P.tabs[tab]) })
+      await screen.findByRole('radio', { name: new RegExp(P.tabs[tab]) })
       expect(document.querySelectorAll('[data-table-frame=bare]')).toHaveLength(1)
       expect(page.reads.some((p) => p.includes('/delivery/params/'))).toBe(false)
       cleanup()
@@ -590,4 +592,32 @@ describe('工程参数的部署规划与服务候选', () => {
       ],
     })
   })
+})
+
+it('多版本先选择，切换规划分区保留明确的版本，不再读取列表第一版的现场数据', async () => {
+  const { qc, router } = mount({ multiple: true })
+  expect(await screen.findByText(P.selectVersion)).toBeTruthy()
+  const firstActive = () =>
+    qc
+      .getQueryCache()
+      .find({ queryKey: deliveryKeys.sitePlan('lab', 'erp', 'pv-1'), exact: true })
+      ?.isActive()
+  expect(firstActive()).toBe(false)
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: P.version }))
+  fireEvent.click(await screen.findByText('erp · 2.0.0'))
+  await waitFor(() => expect(router.state.location.search).toBe('?versionId=pv-2'))
+  fireEvent.click(screen.getByRole('radio', { name: P.tabs.environment }))
+  await waitFor(() =>
+    expect(router.state.location.pathname).toBe(
+      '/console/env/lab/delivery/projects/planning/environment',
+    ),
+  )
+  expect(router.state.location.search).toBe('?versionId=pv-2')
+  expect(firstActive()).toBe(false)
+})
+it('仅参数读取权限不显示工程列表或交付台账', async () => {
+  mount({ grants: ['delivery.param:read'] })
+  expect(await screen.findByRole('tab', { name: '现场规划' })).toBeTruthy()
+  expect(screen.queryByRole('tab', { name: '工程列表' })).toBeNull()
+  expect(screen.queryByRole('tab', { name: '交付台账' })).toBeNull()
 })

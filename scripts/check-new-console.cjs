@@ -46,10 +46,8 @@ function expectedMenus(env) {
   return [
     direct("overview", "运维总览", "home", "panel", "节点健康", "02-overview.png"),
     group("delivery", "交付管理", "delivery", [
-      leaf("projects", "交付工程", "columnheader", "工程名称", { shot: "03-delivery-projects.png" }),
-      leaf("ledger", "交付台账", "columnheader", "验收时间"),
       leaf("versions", "产品版本", "columnheader", "版本号", { shot: "04-delivery-versions.png" }),
-      leaf("params", "工程参数", "tab", "部署规划"),
+      leaf("projects", "交付工程", "columnheader", "工程名称", { shot: "03-delivery-projects.png" }),
     ]),
     group("deploy", "应用部署", "apps", [
       leaf("templates", "模板管理", "columnheader", "模板名称", { shot: "06-apps-templates.png", tab: "部署模板" }),
@@ -125,7 +123,7 @@ async function assertMenus(page, envId, menus) {
   const { items, environmentId } = await getJSON(page, `/me/navigation?environment=${encodeURIComponent(envId)}`);
   assert.equal(environmentId, envId);
   assert.equal(items.length, 10, "一级菜单数量");
-  assert.equal(items.flatMap((g) => g.children ?? []).length, 40, "二级菜单数量");
+  assert.equal(items.flatMap((g) => g.children ?? []).length, 38, "二级菜单数量");
   const tree = (nodes) => nodes.map(({ key, name, scope, path, children }) => {
     assert.match(name, /^\p{Script=Han}{4}$/u, `${key} must be four Chinese characters`);
     assert.doesNotMatch(name, retired);
@@ -709,7 +707,7 @@ async function main() {
     await sidebar(page).getByRole("button", { name: "交付管理", expanded: false }).waitFor();
     await assertOverview(page, home, env);
     await checkSearch(page, byKey["assets.hosts"], env);
-    console.log("PASS login, overview, 10+40 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
+    console.log("PASS login, overview, 10+38 API and sidebar menus, collapse/expand, Ctrl+K and Esc");
 
     const tabPage = (key, part, tab, marker) => {
       const parent = byKey[key];
@@ -717,6 +715,8 @@ async function main() {
         tab, role: "columnheader", marker, shot: undefined };
     };
     const extras = [
+      { ...tabPage("delivery.projects", "planning", "现场规划", "部署规划"), role: "radio" },
+      tabPage("delivery.projects", "ledger", "交付台账", "验收时间"),
       tabPage("deploy.templates", "groups", "组合模板", "组合模板名称"),
       tabPage("deploy.templates", "components", "步骤组件", "组件名称"),
       tabPage("deploy.workflows", "schedules", "定时任务", "执行规则"),
@@ -744,7 +744,7 @@ async function main() {
     await page.setViewportSize(desktop);
     for (const pathname of [
       `${root}/approvals`, "/console/admin/roles", `${root}/nonexistent-route`,
-      `${root}/delivery/service-catalog`, `${root}/apps/run-groups`, `${root}/apps/schedules`, `${root}/apps/components`,
+      `${root}/delivery/ledger`, `${root}/delivery/params`, `${root}/delivery/service-catalog`, `${root}/apps/run-groups`, `${root}/apps/schedules`, `${root}/apps/components`,
       `${root}/apps/stacks`, `${root}/release/releases`, `${root}/release/workflows`, `${root}/release/schedules`,
     ]) {
       await checkNotFound(page, pathname);
@@ -763,7 +763,7 @@ async function main() {
     assert.deepEqual(pageErrors, [], "unexpected page errors");
     assert.deepEqual(badRequests, [], "unexpected 5xx responses");
     assert.deepEqual(nonV1ApiCalls, [], "new SPA must ONLY call /api/v1/*");
-    console.log("PASS P6 new console SPA E2E (10+40 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
+    console.log("PASS P6 new console SPA E2E (10+38 menus, temporary password first login, zero default access, logout, zero page errors/5xx/legacy APIs)");
   } finally {
     await browser.close();
   }

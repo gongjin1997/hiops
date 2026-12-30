@@ -12,7 +12,7 @@ import { useQuery } from '@tanstack/react-query'
 import { CodeViewer } from '@/domain/Code/Code'
 import { versionLabel } from '@/domain/VersionChoice/VersionChoice'
 import { msg } from '@/i18n'
-import { envHref } from '@/lib/env'
+import { planHref } from '@/lib/env/product'
 import { errorText, useAction } from '@/lib/query/action'
 import { isApiError } from '@/lib/request/errors'
 import { Link } from '@/lib/router'
@@ -169,7 +169,7 @@ export function ManifestPreview({
             {errorText(first.error)}
           </Notice>
         ) : render.error ? (
-          <Failure env={env} error={render.error} />
+          <Failure env={env} error={render.error} versionId={version?.id} />
         ) : render.data ? (
           <Objects data={render.data} />
         ) : (
@@ -183,13 +183,13 @@ export function ManifestPreview({
 
 type Missing = { name: string; line: number; column: number }
 
-function Failure({ env, error }: { env: string; error: unknown }) {
+function Failure({ env, error, versionId }: { env: string; error: unknown; versionId?: string }) {
   const missing = (isApiError(error) ? error.details.missingParameters : undefined) as
     Missing[] | undefined
   return (
     <Notice
       type="error"
-      action={missing && <Link to={envHref(env, 'delivery/params')}>{L.editParams}</Link>}
+      action={missing && <Link to={planHref(env, versionId)}>{L.editParams}</Link>}
     >
       {errorText(error)}
       {missing?.map(({ name, line, column }, i) => (

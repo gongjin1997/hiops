@@ -86,7 +86,7 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
   const delivery = {
     ...node('delivery', [
       { ...node('delivery.projects'), name: '交付工程', showOrder: 10 },
-      { ...node('delivery.ledger'), name: '交付台账', showOrder: 20 },
+      { ...node('delivery.versions'), name: '产品版本', showOrder: 20 },
     ]),
     name: '交付管理',
     showOrder: 20,
@@ -133,15 +133,15 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
   fireEvent.focus(deliveryBtn)
   expect(deliveryBtn.getAttribute('aria-expanded')).toBe('true')
   const projectsLink = await screen.findByRole('link', { name: '交付工程' })
-  const ledgerLink = screen.getByRole('link', { name: '交付台账' })
+  const versionLink = screen.getByRole('link', { name: '产品版本' })
 
   fireEvent.keyDown(deliveryBtn, { key: 'Tab' })
   expect(document.activeElement).toBe(projectsLink)
 
   // 2. 浮层内方向键移动
   fireEvent.keyDown(projectsLink, { key: 'ArrowDown' })
-  expect(document.activeElement).toBe(ledgerLink)
-  fireEvent.keyDown(ledgerLink, { key: 'ArrowUp' })
+  expect(document.activeElement).toBe(versionLink)
+  fireEvent.keyDown(versionLink, { key: 'ArrowUp' })
   expect(document.activeElement).toBe(projectsLink)
 
   // 3. 按 Esc 收起浮层并回焦到“交付管理”触发器，且不立即重新弹出
@@ -166,9 +166,9 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
 
   // 6. 从末项按 Tab 正常离开当前浮层并切往下一个侧栏项“运维作业”
   fireEvent.keyDown(deliveryBtn, { key: 'Enter' })
-  const ledgerAgain = await screen.findByRole('link', { name: '交付台账' })
-  ledgerAgain.focus()
-  fireEvent.keyDown(ledgerAgain, { key: 'Tab' })
+  const versionAgain = await screen.findByRole('link', { name: '产品版本' })
+  versionAgain.focus()
+  fireEvent.keyDown(versionAgain, { key: 'Tab' })
   expect(document.activeElement).toBe(opsBtn)
 
   // 7. “运维作业”只列出有权的“执行记录”（不含无权的“命令执行”），末项按 Tab 离开侧栏进入主区按钮
@@ -182,10 +182,10 @@ it('折叠侧栏支持纯键盘进入浮层子链、方向键选择、Esc 回焦
 
   // 8. 点击浮层子链正常导航并收起浮层
   fireEvent.focus(deliveryBtn)
-  const target = await screen.findByRole('link', { name: '交付台账' })
+  const target = await screen.findByRole('link', { name: '产品版本' })
   fireEvent.click(target)
   await waitFor(() =>
-    expect(router.state.location.pathname).toBe('/console/env/main/delivery/ledger'),
+    expect(router.state.location.pathname).toBe('/console/env/main/delivery/versions'),
   )
   expect(deliveryBtn.getAttribute('aria-expanded')).toBe('false')
 })

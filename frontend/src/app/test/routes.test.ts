@@ -8,10 +8,10 @@ import { allPages, NAV, shortcuts } from '../nav'
 const routerSource = readFileSync(fileURLToPath(new URL('../router.tsx', import.meta.url)), 'utf8')
 
 describe('导航清单', () => {
-  it('10 个一级菜单、40 个二级菜单，名称都是四个字', () => {
+  it('10 个一级菜单、38 个二级菜单，名称都是四个字', () => {
     expect(NAV).toHaveLength(10)
     const leaves = NAV.flatMap((g) => g.children ?? [])
-    expect(leaves).toHaveLength(40)
+    expect(leaves).toHaveLength(38)
     for (const g of NAV) expect([...g.label], g.label).toHaveLength(4)
     for (const l of leaves) expect([...l.label], l.label).toHaveLength(4)
   })
@@ -20,7 +20,7 @@ describe('导航清单', () => {
     for (const [term, key] of Object.entries({
       环境参数: 'config.items',
       服务参数: 'config.items',
-      部署规划: 'delivery.params',
+      部署规划: 'delivery.projects',
       证书: 'config.certificates',
       回滚: 'apps.records',
     })) {

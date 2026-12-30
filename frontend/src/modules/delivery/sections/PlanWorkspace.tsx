@@ -37,6 +37,7 @@ import {
   Mono,
   Notice,
   Segmented,
+  Select,
   PasswordInput,
   RowActions,
   StatusDot,
@@ -53,6 +54,29 @@ type PlanEdit =
   | (Pick<SpecDraft, 'product' | 'versionId'> & { tab: ParameterRow['scope']; row: ParameterRow })
 
 const D = msg.delivery.sitePlan
+export function PlanningTabs({
+  tab,
+  onChange,
+  history = false,
+}: {
+  tab: string
+  onChange: (value: string) => void
+  history?: boolean
+}) {
+  return (
+    <Segmented
+      value={tab}
+      onChange={onChange}
+      options={[
+        { value: 'plan', label: P.tabs.plan },
+        { value: 'environment', label: P.tabs.environment },
+        { value: 'service', label: P.tabs.service },
+        ...(history ? [{ value: 'history', label: P.tabs.history }] : []),
+      ]}
+    />
+  )
+}
+
 export function ProjectPlanning({ env, project }: { env: string; project: DeliveryProject }) {
   const [tab, setTab] = useState('plan')
   const perms = usePermissions(env)
@@ -61,15 +85,7 @@ export function ProjectPlanning({ env, project }: { env: string; project: Delive
   if (perms.error || !perms.has('delivery.param:read')) return <Notice>{D.noRead}</Notice>
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <Segmented
-        value={tab}
-        onChange={(v) => setTab(String(v))}
-        options={[
-          { value: 'plan', label: P.tabs.plan },
-          { value: 'environment', label: P.tabs.environment },
-          { value: 'service', label: P.tabs.service },
-        ]}
-      />
+      <PlanningTabs tab={tab} onChange={setTab} />
       <PlanWorkspace env={env} tab={tab} project={project} />
     </div>
   )
@@ -97,7 +113,9 @@ export function PlanWorkspace({
   const versions = useEnvVersions(env, !project)
   const selected = selectedVersionId
     ? versions.data?.find((v) => v.id === selectedVersionId)
-    : versions.data?.[0]
+    : versions.data?.length === 1
+      ? versions.data[0]
+      : undefined
   const activeVersionId = project?.targetVersionId ?? selected?.id ?? ''
   const product = project?.product ?? selected?.product ?? ''
   const projectId = project?.id
@@ -178,6 +196,10 @@ export function PlanWorkspace({
           draft.current?.updatedAt !== bindingBySvc.get(draft.serviceName)?.updatedAt))
 
   // 产品版本决定整页的服务清单：放在工具栏最左端，不可清空（页面设计「工程参数」）
+  const versionOptions = (versions.data ?? []).map((v) => ({
+    value: v.id,
+    label: `${v.product} · ${v.version}`,
+  }))
   const versionFilter: FilterDef[] =
     !project && activeVersionId
       ? [
@@ -190,10 +212,8 @@ export function PlanWorkspace({
             onChange: (v) => {
               if (v) setSelectedVersionId?.(v)
             },
-            options: (versions.data ?? []).map((v) => ({
-              value: v.id,
-              label: `${v.product} · ${v.version}`,
-            })),
+            searchable: true,
+            options: versionOptions,
           },
         ]
       : []
@@ -363,6 +383,20 @@ export function PlanWorkspace({
         <EmptyState
           title={D.unavailable}
           action={<Button onClick={() => setSelectedVersionId?.('')}>{D.reselect}</Button>}
+        />
+      ) : !showPlanned && versionOptions.length ? (
+        <EmptyState
+          title={P.selectVersion}
+          action={
+            <Select
+              searchable
+              className="min-w-[16rem]"
+              aria-label={P.version}
+              placeholder={P.version}
+              options={versionOptions}
+              onChange={(v) => setSelectedVersionId?.(v)}
+            />
+          }
         />
       ) : !showPlanned ? (
         <EmptyState

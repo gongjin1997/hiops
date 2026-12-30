@@ -1,5 +1,5 @@
 // 步骤组件（页面设计「步骤组件」）。维护组件与将它展开到模板是两项独立权限。
-import { useDeploymentPanel } from '../sections'
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useState } from 'react'
 
 import { Plus } from 'lucide-react'
@@ -44,7 +44,7 @@ export function ComponentsPage() {
 }
 
 function Components({ env }: { env: string }) {
-  const panelHeader = useDeploymentPanel(env, 'templates', 'components')
+  const panelHeader = useSectionPanel(env, 'apps.templates', 'components')
   const perms = usePermissions(env)
   const canWrite = !perms.error && perms.has('deploy.component:write')
   const confirm = useConfirm()

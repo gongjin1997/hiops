@@ -12,7 +12,7 @@ import { api } from '@/lib/request/client'
 import { ApiError } from '@/lib/request/errors'
 import { groupListKey } from '@/lib/query/hosts'
 import { deliveryKeys } from '../api'
-import { ParamsPage } from '../pages/ParamsPage'
+import { PlanningPage } from '../pages/PlanningPage'
 import { ConfirmProvider } from '@/kit'
 
 afterEach(() => {
@@ -64,8 +64,8 @@ describe('P5-24 G05 工程参数部署规划与参数抽屉 422 字段定位', (
     )
 
     const router = createMemoryRouter(
-      [{ path: '/console/env/:env/delivery/params', element: <ParamsPage /> }],
-      { initialEntries: ['/console/env/main/delivery/params'] },
+      [{ path: '/console/env/:env/delivery/projects/planning', element: <PlanningPage /> }],
+      { initialEntries: ['/console/env/main/delivery/projects/planning'] },
     )
     render(
       <TestShell>

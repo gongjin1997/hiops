@@ -138,7 +138,7 @@ class CiE2EScriptTest(unittest.TestCase):
         self.assertIn('tabPage("deploy.templates", "components", "步骤组件"', src)
         self.assertIn('tabPage("deploy.workflows", "schedules", "定时任务"', src)
         self.assertIn('leaf("upstreams", "上游服务"', src)
-        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 40, "二级菜单数量")', src)
+        self.assertIn('assert.equal(items.flatMap((g) => g.children ?? []).length, 38, "二级菜单数量")', src)
 
     def test_console_paths_follow_current_routes_without_changing_menu_keys(self):
         # No running server or Playwright needed. Read the independent browser expectations.
@@ -155,7 +155,7 @@ class CiE2EScriptTest(unittest.TestCase):
         }
         children = {c["key"]: c for m in menus for c in m.get("children", [])}
         self.assertEqual(len(menus), 10)
-        self.assertEqual(len(children), 40)
+        self.assertEqual(len(children), 38)
         self.assertEqual([k for k in children if k.startswith("deploy.")],
                          ["deploy.templates", "deploy.workflows", "deploy.records"])
         for key, segment in expected.items():
@@ -163,6 +163,8 @@ class CiE2EScriptTest(unittest.TestCase):
             self.assertEqual(children[key]["path"], root + segment, key)
             self.assertEqual(children[key]["href"], root + segment, key)
         self.assertNotIn("delivery.catalog", children)
+        self.assertEqual([k for k in children if k.startswith("delivery.")],
+                         ["delivery.versions", "delivery.projects"])
         self.assertNotIn("release.changes", children)
 
     def test_verify_wires_restore_versions_and_transient_fixtures_before_backup(self):

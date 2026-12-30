@@ -2,6 +2,7 @@
 import type { ParamDefinition, ServiceSpec, PendingPrerequisite } from '@/api/schema'
 
 export const delivery = {
+  sections: { projects: '工程列表', planning: '现场规划', ledger: '交付台账' },
   scenario: {
     deploy: '全量部署',
     upgrade: '补丁升级',
@@ -597,6 +598,7 @@ export const delivery = {
       history: '参数历史',
     },
     version: '产品版本',
+    selectVersion: '先选择要规划的产品版本',
     noVersionTitle: '这个环境还没有可用的产品版本',
     noVersionDesc:
       '部署规划、环境参数和服务参数都按产品版本的服务清单展开。先在“产品版本”里引入一个版本，这里就会列出它的服务。',

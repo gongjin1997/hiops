@@ -101,10 +101,11 @@ const save = async (name) => {
   screens.push(name + '.png')
   log('shot', name)
 }
-const go = async (suffix) => {
-  if (!/^(?:params|projects|ledger|versions)(?:\/[a-z0-9_-]+)*$/.test(suffix))
+const go = async (suffix, versionId) => {
+  if (!/^(?:projects|versions)(?:\/[a-z0-9_-]+)*$/.test(suffix))
     throw Error('invalid page')
-  await page.goto(ui + suffix, { waitUntil: 'domcontentloaded' })
+  const params=versionId?'?'+new URLSearchParams({versionId}):''
+  await page.goto(ui + suffix + params, { waitUntil: 'domcontentloaded' })
   await delay(520)
 }
 async function pageAct(verb, regex, action) {
@@ -221,8 +222,8 @@ async function settle() {
   await delay(380)
   log('settled', latest.status, 'sse', sse, JSON.stringify(latest.summary))
 }
-async function param() {
-  await go('params/service')
+async function param(versionId) {
+  await go('projects/planning/service', versionId)
   await button('修改', row('ORDER_RATE_LIMIT')).click()
   await dlg().getByRole('textbox').last().fill('250')
   await pageAct('PUT', /\/site\/plan$/, () => button('保存', dlg()).click())
@@ -231,8 +232,8 @@ async function param() {
     'saved parameter displayed on service parameter page',
   )
 }
-async function hosts(add) {
-  await go('params')
+async function hosts(add, versionId) {
+  await go('projects/planning', versionId)
   await button('编辑规划', row('order-api')).click()
   await dlg()
     .locator('[data-form-field="replicas"] input')
@@ -738,10 +739,10 @@ async function normal(n, before) {
   const extra = {}
   if (n <= 5) {
     if (n === 2) {
-      await param()
+      await param(cfg.ids[specs[n][1]])
       await save('02-parameter')
     }
-    if (n === 3 || n === 4) await hosts(n === 3)
+    if (n === 3 || n === 4) await hosts(n === 3, cfg.ids[specs[n][1]])
     await launch(...specs[n])
     if (n === 2) await save('02-rolling')
     await settle()
@@ -789,7 +790,7 @@ async function normal(n, before) {
     await checkReport()
     await exportJSON()
     await save('07-reloaded')
-    await go('ledger')
+    await go('projects/ledger')
     await row('A-05-回滚').waitFor()
     check((await row('A-05-回滚').innerText()).includes('1.0.0'), 'UI delivery ledger version')
     await save('07-ledger')

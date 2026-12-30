@@ -2,14 +2,16 @@
 import { msg } from '@/i18n'
 import { hueOf } from '@/lib/kind'
 import { useCursorPager, useListState } from '@/lib/list'
-import { envHref, useRequiredEnvId } from '@/lib/env'
-import { useSearchParams } from '@/lib/router'
+import { planHref } from '@/lib/env/product'
+import { useRequiredEnvId } from '@/lib/env'
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
+import { useNavigate, useSearchParams } from '@/lib/router'
 import { labelOf } from '@/lib/status'
 import { type Column, DataTable, Mono, Panel, Tag, Time, TIME_WIDTH } from '@/kit'
 import { useDeliveryParamHistory, type ParamHistoryEntry } from '../api'
 import { revisionLabel } from '../specFields'
 import R from '../planMessages.json'
-import { PlanWorkspace } from '../sections/PlanWorkspace'
+import { PlanWorkspace, PlanningTabs } from '../sections/PlanWorkspace'
 
 const P = msg.delivery.params
 const encryptedValue = <Tag>{P.sensitive}</Tag>
@@ -130,27 +132,17 @@ function ParamHistory({ env }: { env: string }) {
   )
 }
 
-export function ParamsPage({ tab = 'plan' }: { tab?: string }) {
+export function PlanningPage({ tab = 'plan' }: { tab?: string }) {
   const env = useRequiredEnvId()
   const [query, setQuery] = useSearchParams()
   const id = query.get('versionId') ?? ''
-  const base = envHref(env, 'delivery/params')
-  const link = (part: string) =>
-    base + part + (id ? '?' + new URLSearchParams({ versionId: id }).toString() : '')
+  const panel = useSectionPanel(env, 'delivery.projects', 'planning')
+  const navigate = useNavigate()
   return (
-    <Panel
-      key={env}
-      padding="none"
-      tabs={{
-        active: tab,
-        items: [
-          { key: 'plan', label: P.tabs.plan, to: link('') },
-          { key: 'environment', label: P.tabs.environment, to: link('/environment') },
-          { key: 'service', label: P.tabs.service, to: link('/service') },
-          { key: 'history', label: P.tabs.history, to: link('/history') },
-        ],
-      }}
-    >
+    <Panel key={env} padding="none" {...panel}>
+      <div className="px-4 pt-3">
+        <PlanningTabs tab={tab} history onChange={(next) => navigate(planHref(env, id, next))} />
+      </div>
       {tab === 'history' ? (
         <ParamHistory env={env} />
       ) : (

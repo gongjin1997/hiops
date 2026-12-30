@@ -1,5 +1,6 @@
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import type { DeliveryProjectItem } from '@/api/schema'
-// 交付工程（页面设计「交付工程」，列表模式）：一张填满的列表卡片。已验收的交付在“交付台账”菜单里。
+// 交付工程（页面设计「交付工程」，列表模式）：一张填满的列表卡片。验收报告在交付台账中汇总。
 import { useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { hueOf } from '@/lib/kind'
@@ -44,6 +45,7 @@ const L = D.list
 
 export function ProjectsPage() {
   const env = useRequiredEnvId()
+  const panel = useSectionPanel(env, 'delivery.projects', 'projects')
   const navigate = useNavigate()
   const perms = usePermissions(env)
   const canWrite = perms.has('delivery.project:write')
@@ -190,7 +192,7 @@ export function ProjectsPage() {
   ]
 
   return (
-    <Panel padding="none">
+    <Panel padding="none" {...panel}>
       <DataTable<DeliveryProjectItem>
         id="delivery.projects"
         toolbar={{

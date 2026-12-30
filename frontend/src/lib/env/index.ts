@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useParams } from '@/lib/router'
 import { api, enc } from '@/lib/request/client'
 import { msg } from '@/i18n'
-import { deploymentSections } from './sections'
+import { sectionGroups, planningPath, planningTabs } from './sections'
 import type { Tone } from '@/lib/status'
 
 export type EnvClass = 'production' | 'staging' | 'development' | 'custom'
@@ -103,7 +103,8 @@ export function sortEnvironments(list: Environment[]): Environment[] {
 // 只有页签和分区在切换环境时仍有意义。对象标识可能是任意短名称，不能根据长度或数字判断。
 const sharedSections = new Set([
   'assets/nodes/inspection',
-  ...Object.values(deploymentSections)
+  ...planningTabs.map((t) => planningPath + '/' + t),
+  ...Object.values(sectionGroups)
     .flat()
     .map((s) => s.path),
 ])
@@ -113,7 +114,8 @@ const environmentFilters: Record<string, readonly string[]> = {
   'assets/hosts': ['tree', 'node', 'treeEnv', 'region'],
   'assets/topology': ['node', 'treeEnv', 'region'],
   'config/items': ['label'],
-  'delivery/params': ['versionId'],
+  [planningPath]: ['versionId'],
+  'delivery/versions': ['service', 'view'],
   'monitor/alerts': ['checkId'],
   'monitor/checks': ['check'],
   'monitor/metrics': ['route'],
@@ -135,7 +137,7 @@ export function switchEnvPath(
   if (match[1] === enc(toEnv)) return pathname + search
   const rest = match[2]?.replace(/\/+$/, '') || 'home'
   if (listPath && rest.startsWith(listPath + '/')) {
-    const tab = listPath === 'delivery/params' || listPath === 'assets/topology'
+    const tab = listPath === 'assets/topology'
     if (!tab && !sharedSections.has(rest)) {
       const section = Array.from(sharedSections).find(
         (s) => s.startsWith(listPath + '/') && rest.startsWith(s + '/'),
@@ -145,11 +147,10 @@ export function switchEnvPath(
   }
   if (search && listPath && rest !== 'home') {
     const query = new URLSearchParams(search)
-    const keys = [
-      'page',
-      'before',
-      ...(environmentFilters[rest] ?? environmentFilters[listPath] ?? []),
-    ]
+    const keys = ['page', 'before']
+    for (const [path, fields] of Object.entries(environmentFilters)) {
+      if (rest === path || rest.startsWith(path + '/')) keys.push(...fields)
+    }
     if (keys.some((key) => query.has(key))) {
       for (const key of keys) query.delete(key)
       const qs = query.toString()

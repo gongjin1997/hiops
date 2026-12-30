@@ -1517,7 +1517,7 @@ describe('验收步骤报告同版本关联回读', () => {
 
     expect(await screen.findByText('升级验收通过')).toBeTruthy()
     expect(screen.getByRole('link', { name: '查看交付台账' }).getAttribute('href')).toBe(
-      '/console/env/lab/delivery/ledger',
+      '/console/env/lab/delivery/projects/ledger',
     )
     expect(screen.getByRole('link', { name: '查看现网实例' }).getAttribute('href')).toBe(
       '/console/env/lab/delivery/versions/target/instances?service=web',

@@ -1,3 +1,4 @@
+import { useSectionPanel } from '@/lib/env/useSectionPanel'
 import { useMemo, useState } from 'react'
 import { hueOf } from '@/lib/kind'
 import { Link } from '@/lib/router'
@@ -53,8 +54,9 @@ const denied = (error: unknown) =>
 /** 交付台账（页面设计「交付台账」）：交付管理下单独的菜单项，一张填满的列表卡片。 */
 export function LedgerPage() {
   const env = useRequiredEnvId()
+  const panel = useSectionPanel(env, 'delivery.projects', 'ledger')
   return (
-    <Panel padding="none">
+    <Panel padding="none" {...panel}>
       <Ledger env={env} />
     </Panel>
   )
