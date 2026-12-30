@@ -161,7 +161,7 @@ func (s *Service) handleCreateStack(w http.ResponseWriter, r *http.Request) {
 	}
 	builder := stepContext{ctx: ctx, db: scope.db, actor: scope.actor.ID, confirm: in.ConfirmEnvironment, sealedParams: map[string]bool{},
 		definitions: indexParams(tpl.Parameters, nil), values: contract.ResolveStackParameters(&fields, tpl.Parameters, in.Parameters)}
-	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", nil)
+	steps, err := s.deploymentSpecs(r, builder, &fields, availability, tpl, 0, "", contract.NewStepGraph(nil))
 	if err != nil {
 		repositoryStepError(w, err)
 		return

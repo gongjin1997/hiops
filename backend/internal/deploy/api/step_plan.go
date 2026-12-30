@@ -11,7 +11,6 @@ import (
 	"hiops/internal/agentproto"
 	"maps"
 	"net/http"
-	"slices"
 	"strings"
 
 	"hiops/internal/deploy/api/sqlfiles"
@@ -273,38 +272,13 @@ func fillStepKeys(steps []TemplateStep) {
 	}
 }
 
-// OpenEnds lists the steps no other step in specs depends on, in order: what a
-// later group member has to wait for.
-func OpenEnds(specs []execution.StepSpec) []string {
-	used := map[string]bool{}
-	for _, sp := range specs {
-		for _, d := range sp.DependsOn {
-			used[d] = true
-		}
-	}
-	var out []string
-	for _, sp := range specs {
-		if !used[sp.Key] {
-			out = append(out, sp.Key)
-		}
-	}
-	return out
-}
-
-// specs projects both stack and group members into the same execution input.
-// Disabled steps stay in the template. Explicit dependents inherit their
-// predecessors; a step without explicit dependencies waits for every open end
-// so far, so after parallel branches it waits for all of them (P-05), and in a
-// plain chain that is simply the previous enabled step.
-func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
+// specs 将普通模板和组合中的每个模板转换成执行步骤。
+func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, graph *contract.StepGraph) ([]execution.StepSpec, error) {
 	// Templates that came with a product version are not checked when they are saved.
 	seenKeys := make(map[string]bool, len(tpl.Steps))
 	c.env = a.envID
 	c.sourceVersionID = tpl.SourceVersionID
 	var out []execution.StepSpec
-	depsByKey := map[string][]string{}
-	// tails holds the steps no later step depends on yet, in template order.
-	tails := append([]string(nil), base...)
 	for i := range tpl.Steps {
 		st := &tpl.Steps[i]
 		e := atStep(fields, st, member, i)
@@ -316,21 +290,9 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 			continue
 		}
 		e.common()
-		deps := append([]string(nil), tails...)
-		if len(st.DependsOn) > 0 {
-			deps = nil
-			seen := map[string]bool{}
-			for _, ref := range st.DependsOn {
-				for _, k := range depsByKey[ref] {
-					if !seen[k] {
-						deps = append(deps, k)
-						seen[k] = true
-					}
-				}
-			}
-		}
+		sk := prefix + st.Key
+		deps := graph.Add(st.Key, sk, st.DependsOn, st.Disable)
 		if st.Disable {
-			depsByKey[st.Key] = deps
 			continue
 		}
 		if st.Type == "sendFile" && c.sourceVersionID != "" {
@@ -399,11 +361,8 @@ func (c stepContext) specs(fields *httpx.FieldErrors, a *stepAvailability, tpl T
 		if member > 0 {
 			name = tpl.Name + "/" + name
 		}
-		sk := prefix + st.Key
 		out = append(out, execution.StepSpec{Key: sk, Name: name, ExecutorType: typ, PreparedHostAction: hoststep.Fields(typ) != nil && raw != nil, DependsOn: deps, Input: raw, Policy: st.Policy})
-		tails = slices.DeleteFunc(tails, func(k string) bool { return slices.Contains(deps, k) })
-		tails = append(tails, sk)
-		depsByKey[st.Key] = []string{sk}
+
 	}
 	if len(out) == 0 && !fields.Any() {
 		key := "steps"

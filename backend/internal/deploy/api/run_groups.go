@@ -447,14 +447,15 @@ func (s *Service) handleExecuteRunGroup(w http.ResponseWriter, r *http.Request) 
 			}
 			before = append(before, steps...)
 		}
-		part, err := s.deploymentSpecs(r, builder, &fields, availability, templates[i], i+1, m.Key+":", before)
+		graph := contract.NewStepGraph(before)
+		part, err := s.deploymentSpecs(r, builder, &fields, availability, templates[i], i+1, m.Key+":", graph)
 		if err != nil {
 			repositoryStepError(w, err)
 			return
 		}
 		if len(part) > 0 {
 			// P-05: a dependent member waits for every open end of this one.
-			ends[m.Key] = OpenEnds(part)
+			ends[m.Key] = graph.Ends()
 		}
 		plan.steps = append(plan.steps, part...)
 	}

@@ -100,7 +100,7 @@ func (s *Service) configWriteFields(r *http.Request, steps []TemplateStep, c ste
 
 // Plan single and grouped stacks with the same row identity and value checks.
 // Freeze the execution input after the kernel step keys have been assigned.
-func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, base []string) ([]execution.StepSpec, error) {
+func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *httpx.FieldErrors, a *stepAvailability, tpl TemplateRecord, member int, prefix string, graph *contract.StepGraph) ([]execution.StepSpec, error) {
 	builder.run = true
 	builder.definitions = indexParams(tpl.Parameters, builder.definitions)
 	builder.key = s.CredentialKey
@@ -118,7 +118,7 @@ func (s *Service) deploymentSpecs(r *http.Request, builder stepContext, fields *
 			break
 		}
 	}
-	specs, err := builder.specs(fields, a, tpl, member, prefix, base)
+	specs, err := builder.specs(fields, a, tpl, member, prefix, graph)
 	if err != nil {
 		return nil, err
 	}
