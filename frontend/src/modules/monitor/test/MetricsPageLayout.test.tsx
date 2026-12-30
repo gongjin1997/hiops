@@ -27,6 +27,25 @@ describe('DEF-FE-06：运行指标路由摘要与 1280 列宽收口', () => {
     )
   })
 
+  it.each([
+    ['GET /api/v1/environments/{environment}/delivery/project-overview', '查询 · 交付工程概览'],
+    ['GET /api/v1/environments/{environment}/notification-options', '查询 · 可用通知渠道'],
+    [
+      'GET /api/v1/environments/{environment}/ops/file-collect/directories/candidates',
+      '查询 · 可选收集目录',
+    ],
+    [
+      'GET /api/v1/environments/{environment}/ops/file-collect/directories/{id}',
+      '查询 · 收集目录详情',
+    ],
+    ['PUT /api/v1/system/environments/{environment}/members/{user}', '更新 · 环境成员'],
+    ['GET /api/v1/system/auth/settings', '查询 · 身份认证设置'],
+    ['GET /api/v1/environments/{environment}/workflows/runs', '查询 · 编排运行'],
+    ['GET /api/v1/other/members', '查询 · 平台接口 · other/members'],
+  ])('按完整路径识别资源，保留未知子路径 %s', (route, label) => {
+    expect(formatMetricRoute(route)).toBe(label)
+  })
+
   it('同一个对象的列表、单条和子资源名称不重复', () => {
     const base = 'GET /api/v1/environments/{project}/delivery/ledger'
     const names = [base, `${base}/{id}`, `${base}/{id}/report`].map(formatMetricRoute)

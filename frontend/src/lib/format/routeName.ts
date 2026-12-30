@@ -1,6 +1,9 @@
 import { msg } from '@/i18n'
 
 const K = msg.monitor.metrics
+const maxResourceDepth = Math.max(
+  ...Object.keys(K.routeResources).map((key) => key.split('/').length),
+)
 
 function own(map: Record<string, string>, key: string): string | undefined {
   return Object.hasOwn(map, key) ? map[key] : undefined
@@ -24,24 +27,12 @@ export function formatMetricRoute(route: string): string {
     .filter(Boolean)
   const cleaned = segments.filter((seg) => !isParam(seg))
   let resource: string | undefined
-  /** 名称用掉了前几段 */
-  let used = 0
-  for (let len = Math.min(2, cleaned.length); len >= 1; len--) {
-    const candidate = cleaned.slice(0, len).join('/')
-    resource = own(K.routeResources, candidate)
-    if (resource) {
-      used = len
-      break
-    }
-  }
-  if (!resource) {
-    for (let i = cleaned.length - 1; i >= 0; i--) {
-      resource = own(K.routeResources, cleaned[i])
-      if (resource) {
-        used = i + 1
-        break
-      }
-    }
+  // 只按完整的资源前缀匹配，优先取最具体的名称。未知路径保留原文。
+  let used = Math.min(maxResourceDepth, cleaned.length)
+  while (used > 0) {
+    resource = own(K.routeResources, cleaned.slice(0, used).join('/'))
+    if (resource) break
+    used--
   }
   const rest = cleaned.slice(used).join('/')
   const single = method === 'GET' && !rest && isParam(segments[segments.length - 1] ?? '')
