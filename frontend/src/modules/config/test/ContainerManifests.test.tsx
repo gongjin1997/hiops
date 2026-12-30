@@ -1,4 +1,4 @@
-// 配置文件 › 容器清单的右栏结构（DESIGN.md「内容区与卡片」、页面设计「容器清单」）：没选服务时打开第一个；页签在右栏顶部，
+// 容器清单的右栏结构（DESIGN.md「内容区与卡片」、页面设计「容器清单」）：没选服务时打开第一个；页签在右栏顶部，
 // 内容直接铺满右栏（PaneFill），不再套一层卡片；修订历史是一张表，待确认的提议可以采用或忽略。
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -9,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { msg } from '@/i18n'
 import { authKeys } from '@/lib/auth'
 import { envKeys } from '@/lib/env'
-import { ConfigFilesPage } from '../pages/ConfigFilesPage'
+import { ContainerManifestsPage } from '../pages/ContainerManifestsPage'
 
 vi.mock('@/domain/Code/Code', () => ({
   CodeEditor: ({
@@ -71,10 +71,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function mount(
-  initial = '/console/env/main/config/files/manifests',
-  history = [pending, active, old],
-) {
+function mount(initial = '/console/env/main/config/manifests', history = [pending, active, old]) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
@@ -110,12 +107,12 @@ function mount(
   const router = createMemoryRouter(
     [
       {
-        path: '/console/env/:env/config/files/manifests',
-        element: <ConfigFilesPage section="manifests" />,
+        path: '/console/env/:env/config/manifests',
+        element: <ContainerManifestsPage />,
       },
       {
-        path: '/console/env/:env/config/files/manifests/:service',
-        element: <ConfigFilesPage section="manifests" />,
+        path: '/console/env/:env/config/manifests/:service',
+        element: <ContainerManifestsPage />,
       },
     ],
     { initialEntries: [initial] },
@@ -133,7 +130,7 @@ function mount(
 it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满右栏，不套第二层卡片', async () => {
   const { router } = mount()
   await waitFor(() =>
-    expect(router.state.location.pathname).toBe('/console/env/main/config/files/manifests/billing'),
+    expect(router.state.location.pathname).toBe('/console/env/main/config/manifests/billing'),
   )
   const content = await screen.findByLabelText('billing', { selector: 'pre' })
   expect(content.textContent).toBe('kind: Deployment\n')
@@ -152,7 +149,7 @@ it('没选服务时打开左栏第一个；页签在右栏顶部，内容铺满�
 })
 
 it('修订历史是一张表：生效修订没有操作，待确认的提议可以查看、对比、采用、忽略', async () => {
-  mount('/console/env/main/config/files/manifests/billing')
+  mount('/console/env/main/config/manifests/billing')
   fireEvent.click(await screen.findByRole('tab', { name: new RegExp(F.revisions) }))
   const rows = await revisionRows()
   expect(rows.map((r) => within(r).getAllByRole('cell')[0].textContent)).toEqual(['R3', 'R2', 'R1'])
@@ -168,7 +165,7 @@ it('修订历史是一张表：生效修订没有操作，待确认的提议可�
 })
 
 it('从修订历史查看旧修订：回到内容页签，提示正在看的修订，可以回到当前', async () => {
-  const { router } = mount('/console/env/main/config/files/manifests/billing')
+  const { router } = mount('/console/env/main/config/manifests/billing')
   fireEvent.click(await screen.findByRole('tab', { name: new RegExp(F.revisions) }))
   const last = (await revisionRows()).at(-1)!
   fireEvent.click(within(last).getByRole('button', { name: F.viewRevision }))

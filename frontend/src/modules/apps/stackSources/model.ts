@@ -2,7 +2,7 @@ import type { StackParameterItem, StackParameterPreview } from '@/api/schema'
 import type { stackValues } from '../parameters'
 import M from './messages.json'
 
-export type Mode = 'template' | 'global' | 'labels'
+export type Mode = 'template' | 'config' | 'labels'
 export type Preview = { revision: string; items: Map<string, StackParameterItem> }
 
 export function readPreview(raw: StackParameterPreview, templateRevision: string): Preview {

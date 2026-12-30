@@ -104,7 +104,7 @@ func bindFlowTemplate(raw []byte, bindings map[string]FlowScheduleBinding) (Flow
 		}
 		sort.Strings(keys)
 		for _, k := range keys {
-			if release.ApplicationSlug.MatchString(k) {
+			if httpx.ValidSlug(k) {
 				fe.Add("bindings."+k, "参数只能绑定到模板声明的部署步骤")
 			} else {
 				fe.Add("bindings", "参数只能绑定到模板声明的部署步骤")

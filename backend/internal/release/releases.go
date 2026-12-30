@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -28,7 +27,7 @@ import (
 	"github.com/lib/pq"
 )
 
-// Service owns catalog (nodes, configs, artifacts), releases, changes, SSE events, and host software packages.
+// Service owns catalog (nodes, artifacts), releases, changes, SSE events, and host software packages.
 type Service struct {
 	DB                  *sql.DB
 	Routes              *httpx.RouteRegistry
@@ -48,11 +47,8 @@ type Service struct {
 const (
 	MaxReleaseNodes    = 1000
 	maxReleasePayload  = 10 << 30 // 10 GiB configurable ceiling for streamed unified artifacts (问题 28)
-	maxReleaseConfig   = 1 << 20
 	maxReleaseAttempts = 3
 )
-
-var ApplicationSlug = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`)
 
 type ReleaseInput struct {
 	PackageFormat          string   `json:"packageFormat,omitempty" label:"软件包格式" enum:"executable,elasticsearch-tar,generic-tar" desc:"留空按默认格式处理；支持 executable（Linux 可执行文件）、elasticsearch-tar 或 generic-tar"`
@@ -235,7 +231,7 @@ func (s *Service) listReleases(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	application := q.Get("application")
-	if application != "" && !ApplicationSlug.MatchString(application) {
+	if application != "" && !httpx.ValidSlug(application) {
 		httpx.Fail(w, 400, "发布应用筛选无效")
 		return
 	}
@@ -297,7 +293,7 @@ func NormalizeReleaseInput(input *ReleaseInput) error {
 	if input.Name != "" && !ValidReleaseText(input.Name, 160) {
 		fe.Add("name", "发布名称不超过 160 字节，也不能含控制字符")
 	}
-	if !ApplicationSlug.MatchString(input.Application) {
+	if !httpx.ValidSlug(input.Application) {
 		fe.Add("application", "应用标识须以字母或数字开头，只含字母、数字、下划线和短横线，最长 64 个字符")
 	}
 	if !ValidReleaseText(input.ArtifactID, 128) {
@@ -411,27 +407,17 @@ func ReadReleasePayloadWithKey(ctx context.Context, tx *sql.Tx, project string, 
 			return x, err
 		}
 	} else {
-		var fileID, encoding string
-		var rawConfig []byte
-		err = store.InEnvironment(ctx, tx, project, func() error {
-			return tx.QueryRowContext(ctx, `SELECT f.id, r.contents, r.content_encoding
- FROM config_file_revisions r
- JOIN config_files f ON f.id = r.file_id
-WHERE r.version_id=$1 AND (f.application='' OR f.application=$2)`, input.ConfigVersionID, input.Application).Scan(&fileID, &rawConfig, &encoding)
-		})
+		x.Config, err = configcenter.ReadFileRevision(ctx, tx, project, input.Application, input.ConfigVersionID, credentialKey)
 		if errors.Is(err, sql.ErrNoRows) {
 			fe.Add("configVersionId", "当前环境里没有这个配置版本")
+		} else if fields, ok := httpx.AsFieldErrors(err); ok {
+			for _, field := range fields.List() {
+				fe.Add(field.Field, field.Message)
+			}
 		} else if err != nil {
 			return x, err
 		} else {
-			x.Config, err = configcenter.DecodeConfigRevisionContent(fileID, encoding, rawConfig, credentialKey)
-			if err != nil {
-				fe.Add("configVersionId", "无法解密所选配置文件版本")
-			} else if len(x.Config) > maxReleaseConfig {
-				fe.Add("configVersionId", "配置版本超过 1 MiB")
-			} else {
-				x.ConfigSHA256 = ReleaseHash([]byte(x.Config))
-			}
+			x.ConfigSHA256 = ReleaseHash([]byte(x.Config))
 		}
 	}
 	return x, fe.ReleaseError()

@@ -47,7 +47,6 @@ export interface SystemEnvironmentInput {
   name?: string
   class?: string
   description?: string
-  localDeploymentParameters?: boolean
   maintenanceReadOnly?: boolean
   revision?: number
 }
@@ -612,8 +611,7 @@ export const adminApi = {
     api.put<RuntimeSettingsView>('/system/settings/runtime', body),
   saveRetentionPolicy: (body: PolicyPatch) =>
     api.put<RetentionPolicy>('/system/settings/retention', body),
-  saveAuthPolicy: (body: AuthSettings) =>
-    api.put<AuthSettings>('/system/auth/settings', body),
+  saveAuthPolicy: (body: AuthSettings) => api.put<AuthSettings>('/system/auth/settings', body),
   saveSSOProvider: (
     kind: 'oidc' | 'ldap',
     body: {

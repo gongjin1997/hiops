@@ -221,7 +221,7 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 		{"p606-cfg-v1", "VERSION=1\n", &cfgV1},
 		{"p606-cfg-v2", "VERSION=2\n", &cfgV2},
 	} {
-		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 			"name":    tc.name,
 			"content": tc.content,
 		}, nil)
@@ -550,7 +550,7 @@ func TestReleaseLifecycleRetryCancelRollbackAndGuardsPostgres(t *testing.T) {
 	var pCfg struct {
 		VersionID string `json:"versionId"`
 	}
-	pCfgResp, pCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/configs", map[string]any{
+	pCfgResp, pCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/"+prodEnv.ID+"/config-center/files", map[string]any{
 		"name":    "p606-prod-cfg",
 		"content": "ENV=prod\n",
 	}, nil)
@@ -618,7 +618,7 @@ func TestReleaseEventsCursorResumeSSEAndIsolationPostgres(t *testing.T) {
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
-	cfgResp, cfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+	cfgResp, cfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name":    "evt-cfg",
 		"content": "A=1\n",
 	}, nil)

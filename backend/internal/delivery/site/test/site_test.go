@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"hiops/internal/configcenter"
 	"net/http"
 	"slices"
 	"testing"
@@ -96,8 +97,8 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 	}
 
 	// 4. Certificates expiry countdown & status.
-	certs := "/api/v1/environments/" + h.EnvID + "/site/certificates"
-	var expSoon site.SiteCertificate
+	certs := "/api/v1/environments/" + h.EnvID + "/config-center/certificates"
+	var expSoon configcenter.Certificate
 	h.API(http.MethodPost, certs, map[string]any{
 		"name":        "api-tls",
 		"serviceName": "order-api",
@@ -108,11 +109,10 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 		t.Fatalf("expected expiring_soon for 10d cert, got %+v", expSoon)
 	}
 	var list struct {
-		Items []site.SiteCertificate
-		Total int
+		Items []configcenter.Certificate
 	}
 	h.API(http.MethodGet, certs, nil, http.StatusOK, &list)
-	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].ID != expSoon.ID {
+	if len(list.Items) != 1 || list.Items[0].ID != expSoon.ID {
 		t.Fatalf("证书清单未包含刚登记的证书 %+v", list)
 	}
 	h.API(http.MethodGet, certs+"?versionId=unrelated", nil, http.StatusBadRequest, nil)
@@ -121,7 +121,7 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 	edit["id"] = expSoon.ID
 	h.API(http.MethodPost, certs, edit, http.StatusUnprocessableEntity, nil)
 	edit["updatedAt"] = expSoon.UpdatedAt
-	var current site.SiteCertificate
+	var current configcenter.Certificate
 	h.API(http.MethodPost, certs, edit, http.StatusCreated, &current)
 	if current.ID != expSoon.ID || !current.UpdatedAt.After(expSoon.UpdatedAt) {
 		t.Fatalf("证书编号或更新时间有误 %+v", current)
@@ -134,7 +134,7 @@ func TestSitePlanningValidationTargetsAndCertificatesPostgres(t *testing.T) {
 	edit["id"], edit["name"] = current.ID, "other"
 	h.API(http.MethodPost, certs, edit, http.StatusConflict, nil)
 	h.API(http.MethodGet, certs, nil, http.StatusOK, &list)
-	if list.Total != 1 || len(list.Items) != 1 || list.Items[0].Subject != "最新登记" {
+	if len(list.Items) != 1 || list.Items[0].Subject != "最新登记" {
 		t.Fatalf("冲突覆盖了其他窗口的修改 %+v", list)
 	}
 }

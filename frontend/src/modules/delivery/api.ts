@@ -1,11 +1,7 @@
 // 交付管理接口与 React Query 封装（全部直连后端 /api/v1，不编造路径）。
 import type {
   CreateProjectRequest,
-  GlobalParamInput,
-  ServiceParamInput,
-  UpsertCertificateRequest,
   SavePlanRequest,
-  RevealParamResponse,
   AcceptanceReport,
   AccountCandidateListResponse,
   ActionRequest,
@@ -13,8 +9,6 @@ import type {
   CheckSpec,
   DeliveryPlan,
   DeliveryLedgerPage,
-  DeliveryParamView,
-  DeliveryParamPage,
   ImportRequest,
   K8sDriftReport,
   LedgerEntry,
@@ -40,7 +34,6 @@ import type {
   ServiceBinding,
   ServiceSpec,
   SignoffRequest,
-  SiteCertificate,
   SitePlanView,
   StepWaiver,
   UpdateProjectConfigRequest,
@@ -66,7 +59,6 @@ import { isApiError } from '@/lib/request/errors'
 import { readAllPages } from '@/lib/request/pages'
 import { envApi } from '@/lib/env'
 import R from './registrationMessages.json'
-import type { ParamKind } from './paramImport/validate'
 
 export type {
   AcceptanceReport,
@@ -74,7 +66,6 @@ export type {
   CheckSpec,
   DeliveryPlan,
   DeliveryProject,
-  DeliveryParamView,
   K8sDriftReport,
   LedgerEntry,
   LiveInventoryEntry,
@@ -91,7 +82,6 @@ export type {
   ScriptEntry,
   ServiceBinding,
   ServiceSpec,
-  SiteCertificate,
   SitePlanView,
   StepWaiver,
   VersionDiff,
@@ -123,9 +113,6 @@ export const deliveryKeys = {
     ['platform', 'delivery', 'version-diff', fromId, toId] as const,
   sitePlan: (env: string, product: string, versionId: string) =>
     [env, 'delivery', 'site-plan', product, versionId] as const,
-  certs: (env: string) => [env, 'delivery', 'certs'] as const,
-  globalParams: (env: string) => [env, 'delivery', 'global-params'] as const,
-  serviceParams: (env: string) => [env, 'delivery', 'service-params'] as const,
   paramHistory: (env: string, filters: HistoryFilters) =>
     [env, 'delivery', 'param-history', filters] as const,
   prechecks: (env: string, projectId: string) => [env, 'delivery', 'precheck', projectId] as const,
@@ -466,7 +453,7 @@ export const useVersionDiff = (fromId: string | undefined, toId: string | undefi
     enabled: !!fromId && !!toId && fromId !== toId,
   })
 
-// ───────────── 现场部署规划、工程参数、证书、预检、现网台账 ─────────────
+// ───────────── 现场部署规划、工程参数、预检、现网台账 ─────────────
 
 export const useSitePlan = (env: string, product: string, versionId: string, enabled = true) =>
   useQuery({
@@ -479,63 +466,11 @@ export const useSitePlan = (env: string, product: string, versionId: string, ena
 export const saveSitePlan = (env: string, body: SavePlanRequest) =>
   api.put<SitePlanView>(envApi(env, '/site/plan'), body, { idempotent: true })
 
-export const useSiteCerts = (env: string, enabled = true) =>
-  useQuery({
-    queryKey: deliveryKeys.certs(env),
-    queryFn: ({ signal }) =>
-      getItems<SiteCertificate>(envApi(env, '/site/certificates'), { signal }),
-    enabled,
-  })
-
-export const upsertSiteCert = (env: string, body: UpsertCertificateRequest) =>
-  api.post<SiteCertificate>(envApi(env, '/site/certificates'), body, { idempotent: true })
-
-// ───────────── 工程参数新接口与参数历史（G04 / K02） ─────────────
-
-const parameterKey = (env: string, kind: ParamKind) =>
-  kind === 'global' ? deliveryKeys.globalParams(env) : deliveryKeys.serviceParams(env)
-
-export function parameterPath(env: string, kind: ParamKind) {
-  return envApi(env, kind === 'global' ? '/delivery/params/global' : '/delivery/params/services')
-}
-
-// D-02 的未保存预填来自自定义参数，任一版本的现场规划都可能引用同名项。
-export const parameterChangeKeys = (env: string, kind: ParamKind) =>
-  [
-    parameterKey(env, kind),
-    [env, 'delivery', 'param-history'],
-    [env, 'delivery', 'site-plan'],
-  ] as const
-
-export const useDeliveryParams = (env: string, kind: ParamKind, enabled: boolean) =>
-  useQuery({
-    queryKey: parameterKey(env, kind),
-    queryFn: ({ signal }) => api.get<DeliveryParamPage>(parameterPath(env, kind), { signal }),
-    enabled: enabled && !!env,
-  })
-
-type ParamWrite = { id?: string } & (
-  { kind: 'global'; body: GlobalParamInput } | { kind: 'service'; body: ServiceParamInput }
-)
-
-export function saveDeliveryParam(env: string, { kind, id, body }: ParamWrite) {
-  const path = parameterPath(env, kind)
-  return id
-    ? api.put<DeliveryParamView>(`${path}/${enc(id)}`, body)
-    : api.post<DeliveryParamView>(path, body, { idempotent: true })
-}
-
-export const deleteDeliveryParam = (env: string, kind: ParamKind, id: string) =>
-  api.delete<unknown>(`${parameterPath(env, kind)}/${enc(id)}`)
-
-export const revealDeliveryParam = (env: string, kind: ParamKind, id: string) =>
-  api.post<RevealParamResponse>(`${parameterPath(env, kind)}/${enc(id)}/reveal`, { reason: '' })
-
 export const useDeliveryParamHistory = (env: string, filters: HistoryFilters, enabled = true) =>
   useQuery({
     queryKey: deliveryKeys.paramHistory(env, filters),
     queryFn: ({ signal }) =>
-      api.get<ParamHistoryPage>(envApi(env, '/delivery/params/history'), {
+      api.get<ParamHistoryPage>(envApi(env, '/site/plan/history'), {
         query: { ...filters, limit: filters.serviceName ? 100 : 20 },
         signal,
       }),

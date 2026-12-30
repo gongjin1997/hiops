@@ -9,7 +9,13 @@ import { envHref } from '@/lib/env'
 import { formatActorName } from '@/lib/format'
 import { useLastPage, useListState } from '@/lib/list'
 import { useAction } from '@/lib/query/action'
-import { configCenterKey, configLabelsQuery, readConfigItems } from '@/lib/query/config'
+import {
+  configCenterKey,
+  configChangeKeys,
+  configScopeName,
+  configLabelsQuery,
+  readConfigItems,
+} from '@/lib/query/config'
 import { useLocation } from '@/lib/router'
 import { configApi } from '../api'
 import { BatchPaste } from '../sections/BatchPaste'
@@ -37,7 +43,8 @@ import {
 
 const T = msg.config
 const ALL = 'all'
-const DEFAULT = 'default'
+const ENV = 'environment'
+const SERVICE = 'service'
 
 export function ConfigCenterPage() {
   const { env, can } = useEnvAccess()
@@ -50,7 +57,9 @@ export function ConfigCenterPage() {
   const labels = useQuery(configLabelsQuery(env))
   const query = {
     q: list.q,
-    labelId: list.filters.label,
+    ...(selected === ENV || selected === SERVICE
+      ? { scope: selected }
+      : { labelId: list.filters.label }),
     page: list.page,
     pageSize: list.pageSize,
   }
@@ -60,17 +69,19 @@ export function ConfigCenterPage() {
   })
   useLastPage(list, items.data?.total)
   const [label, setLabel] = useState<{ edit?: ConfigLabel }>()
-  const [pasting, setPasting] = useState(false)
+  const [pasting, setPasting] = useState<string>()
   const target = labels.data?.items.find((l) => l.id === selected)
+  const validScope = selected === ALL || selected === ENV || selected === SERVICE || !!target
+  const scopeKey = `${env}:${selected}`
 
   const removeItem = useAction((id: string) => configApi.deleteItem(env, id), {
     success: T.items.deleted,
-    invalidate: [configCenterKey(env)],
+    invalidate: configChangeKeys(env),
     errorToast: false,
   })
   const removeLabel = useAction((id: string) => configApi.deleteLabel(env, id), {
     success: T.groups.deleted,
-    invalidate: [configCenterKey(env)],
+    invalidate: configChangeKeys(env),
     errorToast: false,
     onSuccess: (_, id) => {
       if (selected === id) list.setFilter('label', undefined)
@@ -94,13 +105,12 @@ export function ConfigCenterPage() {
         </NameLink>
       ),
     },
-    selected === ALL && {
+    (selected === ALL || selected === SERVICE) && {
       key: 'group',
-      title: T.items.cols.group,
-      width: 112,
-      showFrom: 1040,
+      title: selected === SERVICE ? T.itemForm.service : T.items.cols.group,
+      width: 184,
       ellipsis: true,
-      render: (_, r) => r.labelName,
+      render: (_, r) => (selected === SERVICE ? r.serviceName : configScopeName(r)),
     },
     {
       // 值列不定宽，吃掉剩下的宽度；放不下的省略，悬停看全文（DESIGN.md「表格」）
@@ -180,8 +190,12 @@ export function ConfigCenterPage() {
         }),
     },
   ]
-  const inDefault = labels.data?.defaultItemCount
-  const inAll = labels.data?.items.reduce((n, l) => n + l.itemCount, inDefault ?? 0)
+  const inEnv = labels.data?.environmentCount
+  const inServices = labels.data?.serviceCount
+  const inAll = labels.data?.items.reduce(
+    (n, l) => n + l.itemCount,
+    (inEnv ?? 0) + (inServices ?? 0),
+  )
 
   return (
     <>
@@ -194,7 +208,8 @@ export function ConfigCenterPage() {
                 label: T.items.group,
                 items: [
                   { key: ALL, label: T.items.allGroups, count: inAll },
-                  { key: DEFAULT, label: T.items.defaultGroup, count: inDefault },
+                  { key: ENV, label: T.items.environment, count: inEnv },
+                  { key: SERVICE, label: T.items.service, count: inServices },
                   ...(labels.data?.items ?? []).map((l) => ({
                     key: l.id,
                     label: l.name,
@@ -225,7 +240,11 @@ export function ConfigCenterPage() {
           empty={{
             title: T.items.emptyTitle,
             description: T.items.emptyDesc,
-            action: canWrite ? <Button onClick={createItem}>{T.items.create}</Button> : undefined,
+            action: canWrite ? (
+              <Button disabled={!validScope} onClick={createItem}>
+                {T.items.create}
+              </Button>
+            ) : undefined,
           }}
           noMatch={list.filtered && { title: T.items.noMatch, onClear: list.reset }}
           ariaLabel={msg.shell.nav['config.items']}
@@ -241,11 +260,15 @@ export function ConfigCenterPage() {
             refreshing: items.isFetching,
             actions: canWrite && (
               <div className="flex items-center gap-2">
-                <Button variant="outline" onClick={() => setPasting(true)}>
+                <Button
+                  variant="outline"
+                  disabled={!validScope}
+                  onClick={() => setPasting(scopeKey)}
+                >
                   <ClipboardPaste aria-hidden />
                   {T.paste.action}
                 </Button>
-                <Button onClick={createItem}>
+                <Button disabled={!validScope} onClick={createItem}>
                   <Plus aria-hidden />
                   {T.items.create}
                 </Button>
@@ -255,7 +278,14 @@ export function ConfigCenterPage() {
         />
       </SplitPanel>
       {label && <LabelEditor env={env} label={label.edit} onClose={() => setLabel(undefined)} />}
-      {pasting && <BatchPaste env={env} label={target} onClose={() => setPasting(false)} />}
+      {pasting === scopeKey && validScope && canWrite && (
+        <BatchPaste
+          env={env}
+          label={target}
+          service={selected === SERVICE}
+          onClose={() => setPasting(undefined)}
+        />
+      )}
     </>
   )
 }

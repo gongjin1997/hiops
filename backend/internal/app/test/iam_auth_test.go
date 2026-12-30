@@ -902,7 +902,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 		t.Fatalf("expected OIDC login 200, got %d %s", resp2.StatusCode, b)
 	}
 	// Verify JIT auto-provisioned user has default read level in main (groups of the identity provider grant nothing).
-	readResp, err := browser.Get(appSrv.URL + "/api/v1/environments/main/configs")
+	readResp, err := browser.Get(appSrv.URL + "/api/v1/environments/main/config-center/files")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -910,7 +910,7 @@ func TestAuthOIDCSSOWithLocalMockIdP(t *testing.T) {
 	if readResp.StatusCode != 200 {
 		t.Fatalf("expected OIDC auto-provisioned user to read configs (200), got %d", readResp.StatusCode)
 	}
-	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/configs", strings.NewReader(`{"name":"sso-cfg","content":"ok"}`))
+	cfgReq, _ := http.NewRequest("POST", appSrv.URL+"/api/v1/environments/main/config-center/files", strings.NewReader(`{"name":"sso-cfg","content":"ok"}`))
 	cfgReq.Header.Set("Content-Type", "application/json")
 	attachTestCSRF(browser, cfgReq)
 	cfgResp, err := browser.Do(cfgReq)
@@ -1353,7 +1353,7 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 		return result
 	}
 	a, b := client(), client()
-	do(a, "GET", "/environments/main/configs", nil, 401)
+	do(a, "GET", "/environments/main/config-center/files", nil, 401)
 	do(a, "POST", "/login", map[string]string{"username": "admin", "password": "test-admin-129837465"}, 200)
 	newP := do(a, "POST", "/system/environments", map[string]string{"name": "environment2", "class": "staging"}, 201)["id"].(string)
 	readerID := provisionEnvironmentMember(t, func(method, path, raw string, status int) map[string]any {
@@ -1365,27 +1365,27 @@ func TestProjectMembershipAndSessions(t *testing.T) {
 	}, "main", "reader", "Reader", "reader-test-1298374", "read")
 	readerLevelPath := "/system/environments/main/members/" + readerID
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
-	do(b, "GET", "/environments/main/configs", nil, 200)
-	do(b, "POST", "/environments/main/configs", map[string]string{}, 403)
-	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 404)
+	do(b, "GET", "/environments/main/config-center/files", nil, 200)
+	do(b, "POST", "/environments/main/config-center/files", map[string]string{}, 403)
+	do(b, "GET", fmt.Sprintf("/environments/%s/config-center/files", newP), nil, 404)
 	do(a, "PATCH", "/accounts/"+readerID, map[string]bool{"isAdmin": true}, 200)
 	do(b, "GET", "/accounts", nil, 200)
 	// Z3: platform admin has access to all environments without needing an iam_memberships row.
-	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 200)
+	do(b, "GET", fmt.Sprintf("/environments/%s/config-center/files", newP), nil, 200)
 	do(a, "PATCH", "/accounts/"+readerID, map[string]bool{"isAdmin": false}, 200)
 	do(b, "GET", "/accounts", nil, 403)
-	do(b, "GET", fmt.Sprintf("/environments/%s/configs", newP), nil, 404)
+	do(b, "GET", fmt.Sprintf("/environments/%s/config-center/files", newP), nil, 404)
 	do(a, "PUT", readerLevelPath, map[string]string{"level": "operate"}, 200)
-	do(b, "POST", "/environments/main/configs", map[string]string{"name": "feature", "content": "{}"}, 201)
+	do(b, "POST", "/environments/main/config-center/files", map[string]string{"name": "feature", "content": "{}"}, 201)
 	c := client()
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "POST", "/logout", nil, 200)
-	do(b, "GET", "/environments/main/configs", nil, 401)
-	do(c, "GET", "/environments/main/configs", nil, 200)
+	do(b, "GET", "/environments/main/config-center/files", nil, 401)
+	do(c, "GET", "/environments/main/config-center/files", nil, 200)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(c, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 200)
 	do(b, "POST", "/me/password", map[string]string{"current": "reader-test-1298374", "new": "Reader-Next-Pass-01"}, 200)
-	do(c, "GET", "/environments/main/configs", nil, 401)
+	do(c, "GET", "/environments/main/config-center/files", nil, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "reader-test-1298374"}, 401)
 	do(b, "POST", "/login", map[string]string{"username": "reader", "password": "Reader-Next-Pass-01"}, 200)
 	do(a, "PUT", readerLevelPath, map[string]string{"level": "manage"}, 200)
@@ -1668,7 +1668,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 	callBearer("GET", "/api/v1/environments/"+env2.ID+"/releases", nil, pat.Token, "10.1.2.3", 200, nil)
 	callBearer("GET", "/api/v1/accounts", nil, pat.Token, "10.1.2.3", 403, nil)
 	// Write with Bearer works even with StrictCSRF: true!
-	callBearer("POST", "/api/v1/environments/main/configs", map[string]any{
+	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "pat-cfg", "content": "ok",
 	}, pat.Token, "10.1.2.4", 201, nil)
 
@@ -1683,7 +1683,7 @@ func TestPersonalAccessTokenLifecycleAndCapping(t *testing.T) {
 
 	// 4. Live owner level sync: downgrading pat-op to read immediately revokes PAT's config.file:write!
 	callCookie("PUT", "/api/v1/system/environments/main/members/"+opUser.Account.ID, map[string]string{"level": "read"}, adminSess, adminCSRF, 200, nil)
-	callBearer("POST", "/api/v1/environments/main/configs", map[string]any{
+	callBearer("POST", "/api/v1/environments/main/config-center/files", map[string]any{
 		"name": "pat-cfg-denied", "content": "no",
 	}, pat.Token, "10.1.2.4", 403, nil)
 	// Read still works because read member holds release.release:read.
@@ -1778,7 +1778,7 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 			Content string `json:"content"`
 		} `json:"items"`
 	}
-	doBearer("GET", "/api/v1/environments/main/config-files/fetch?group=order-svc", pat.Token, 200, &fetched)
+	doBearer("GET", "/api/v1/environments/main/config-center/files/fetch?group=order-svc", pat.Token, 200, &fetched)
 	if len(fetched.Items) != 1 || fetched.Items[0].Name != "app.properties" || !strings.Contains(fetched.Items[0].Content, "db.host=10.0.0.10") {
 		t.Fatalf("unexpected fetched config files: %+v", fetched)
 	}
@@ -1794,9 +1794,9 @@ func TestPersonalTokenReadsConfigFiles(t *testing.T) {
 	var created struct {
 		ID string `json:"id"`
 	}
-	doAdmin("POST", "/api/v1/environments/main/configs", map[string]any{"name": "orders.yaml", "application": "order-svc", "content": "limit: 4"}, 201, &created)
-	doAdmin("PUT", "/api/v1/environments/main/configs/"+created.ID, map[string]any{"expectedVersion": 1, "content": "limit: 8"}, 200, nil)
-	const files = "/api/v1/environments/main/config-files/fetch?group="
+	doAdmin("POST", "/api/v1/environments/main/config-center/files", map[string]any{"name": "orders.yaml", "application": "order-svc", "content": "limit: 4"}, 201, &created)
+	doAdmin("PUT", "/api/v1/environments/main/config-center/files/"+created.ID, map[string]any{"expectedVersion": 1, "content": "limit: 8"}, 200, nil)
+	const files = "/api/v1/environments/main/config-center/files/fetch?group="
 	doBearer("GET", files+"order-svc&file=orders.yaml", pat.Token, 200, &fetched)
 	if fetched.Environment != "main" || fetched.Group != "order-svc" || len(fetched.Items) != 1 || fetched.Items[0].Content != "limit: 8" {
 		t.Fatalf("wrong current revision: %+v", fetched)
@@ -2928,7 +2928,7 @@ func TestWritesByMembersAndTokensPostgres(t *testing.T) {
 	}
 
 	// 4. Write operation via personal_token on /api/v1 must record signed audit with exact subject, object, action.
-	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/configs", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","content":"KEY=pat"}`)))
+	patCfgReq := httptest.NewRequest("POST", "/api/v1/environments/main/config-center/files", bytes.NewReader([]byte(`{"name":"pat-audit-cfg","content":"KEY=pat"}`)))
 	patCfgReq.Header.Set("Content-Type", "application/json")
 	patCfgReq.Header.Set("Authorization", "Bearer "+patWrite.Token)
 	patCfgRec := httptest.NewRecorder()

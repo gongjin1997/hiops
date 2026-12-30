@@ -95,7 +95,7 @@ func TestStackSourcesValidationPostgres(t *testing.T) {
 			t.Fatal("wrong error location", field)
 		}
 	}
-	for _, labels := range [][]string{nil, {""}, {"one", "one"}, {"global"}, {"one", "global"}} {
+	for _, labels := range [][]string{nil, {""}, {"one", "one"}, {" "}, {"one", " bad"}} {
 		in.ConfigLabelIDs = labels
 		check(endpoint(h), in, "configLabelIds")
 	}
@@ -137,14 +137,13 @@ func TestStackSourcesChangePostgres(t *testing.T) {
 	label(t, h, "other", "label two")
 	item(t, h, "value", "old", "region", "east")
 	item(t, h, "same", "other", "region", "east")
-	global(t, h, "region", "global", false)
-	local(t, h, false)
+	envValue(t, h, "region", "global", false)
 	before := count(t, h)
 	p := read(t, h, in)
-	local(t, h, true)
+	in.ServiceName = "orders"
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	p = read(t, h, in)
-	global(t, h, "region", "changed", false)
+	envValue(t, h, "region", "changed", false)
 	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 	in.ConfigLabelIDs = []string{"old"}
 	p = read(t, h, in)

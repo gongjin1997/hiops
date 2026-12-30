@@ -25,7 +25,6 @@ func TestZ1PermissionLevelsCompletenessAndTable(t *testing.T) {
 		perm.LevelManage: {
 			perm.PermEnvSettingsWrite,
 			perm.PermEnvMemberWrite,
-			perm.PermDeliveryParamReveal,
 			perm.PermConfigItemReveal,
 			perm.PermOpsAccountWrite,
 			perm.PermNodeAgentWrite,

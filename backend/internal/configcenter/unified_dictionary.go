@@ -33,7 +33,6 @@ func init() {
 	openapi.RegisterFragment(openapi.Fragment{
 		Name: "config_dictionaries_v1",
 		Operations: map[string]openapi.OperationOverride{
-			"GET /environments/{environment}/config-files/fetch": {QueryParameters: []map[string]any{openapi.StringParameter("query", "group", "绑定配置的应用标识", true), openapi.StringParameter("query", "file", "文件名", false)}},
 			"GET " + base:              {Tag: "config", QueryParameters: filters},
 			"GET " + base + "/export":  {Tag: "config", QueryParameters: workbook, SuccessMediaTypes: []string{"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}},
 			"POST " + base + "/import": {Tag: "config", QueryParameters: workbook, SuccessStatus: "201"},

@@ -68,17 +68,24 @@ function mount(
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const path = new URL(url, 'http://fixture.invalid').pathname
     if (init.method === 'GET') {
-      if (path === root + '/configs') {
+      if (path === root + '/config-center/files') {
         const { id, name, application, version, versionId } = versions[0]
         return Response.json({ items: [{ id, name, application, version, versionId }] })
       }
       if (path === root + '/settings') return Response.json(settings)
-      if (path.startsWith(root + '/configs/')) return Response.json({ items: versions })
+      if (path.startsWith(root + '/config-center/files/')) {
+        const rev = new URL(url, 'http://fixture.invalid').searchParams.get('rev')
+        return Response.json({
+          items: versions.map((v, i) =>
+            i === 0 || String(v.version) === rev ? v : { ...v, content: undefined },
+          ),
+        })
+      }
       return Response.json({}, { status: 404 })
     }
     if (
-      (init.method === 'POST' && path === root + '/configs') ||
-      (init.method === 'PUT' && path === root + '/configs/f1')
+      (init.method === 'POST' && path === root + '/config-center/files') ||
+      (init.method === 'PUT' && path === root + '/config-center/files/f1')
     ) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
       posts.push(body)
@@ -198,7 +205,7 @@ it('标题行的修订下拉切换旧修订：只读提示、对比当前、选�
   expect(screen.queryByRole('button', { name: F.edit })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: F.backCurrent }))
   await waitFor(() => expect(router.state.location.search).toBe(''))
-  expect(screen.getByRole('button', { name: F.edit })).toBeTruthy()
+  expect(await screen.findByRole('button', { name: F.edit })).toBeTruthy()
 })
 
 const fileUrl = '/console/env/main/config/files/f1'

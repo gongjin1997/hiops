@@ -515,8 +515,8 @@ VALUES($1,'preprov-sso','预开通单点用户','preprov-sso@p603.local','sso-ma
 			t.Fatalf("stage=%s status=%d want=%d", stage, resp.StatusCode, want)
 		}
 	}
-	checkPre("preprov-env2-read", "/api/v1/environments/"+env2.ID+"/configs", http.StatusOK)
-	checkPre("preprov-main-isolated", "/api/v1/environments/main/configs", http.StatusNotFound)
+	checkPre("preprov-env2-read", "/api/v1/environments/"+env2.ID+"/config-center/files", http.StatusOK)
+	checkPre("preprov-main-isolated", "/api/v1/environments/main/config-center/files", http.StatusNotFound)
 
 	// Explicit external-only pending account activates cleanly to active/sso-managed on first OIDC sign-in.
 	extOnlyID := "u-ext-only-pending-1"

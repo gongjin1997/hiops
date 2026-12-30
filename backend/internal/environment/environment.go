@@ -240,7 +240,7 @@ func (s *Service) saveApplicationHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, p, slug := r.Context(), r.PathValue("environment"), r.PathValue("slug")
 	in.Name = strings.TrimSpace(in.Name)
 	var fe httpx.FieldErrors
-	if !release.ApplicationSlug.MatchString(slug) {
+	if !httpx.ValidSlug(slug) {
 		fe.Add("slug", "标识无效")
 	}
 	if !httpx.ValidLabel(in.Name) {

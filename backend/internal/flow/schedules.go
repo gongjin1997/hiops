@@ -225,7 +225,7 @@ func normalizeBindings(fe *httpx.FieldErrors, bindings map[string]FlowScheduleBi
 		}
 		sort.Strings(keys)
 		for _, key := range keys {
-			if !release.ApplicationSlug.MatchString(key) {
+			if !httpx.ValidSlug(key) {
 				fe.Add("bindings", "绑定需要有效的部署步骤标识")
 				continue
 			}

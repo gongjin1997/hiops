@@ -283,7 +283,7 @@ func validateNativeRuleFields(body *httpx.JSONObject, in *NativeRuleInput, pathI
 			if body.Bad(fmt.Sprintf("queryKeys[%d]", i)) {
 				continue
 			}
-			if !gatewaySlug.MatchString(k) {
+			if !httpx.ValidSlug(k) {
 				fe.Add(fmt.Sprintf("queryKeys[%d]", i), "查询参数名称须以字母或数字开头，仅支持字母、数字、下划线和连字符")
 				continue
 			}

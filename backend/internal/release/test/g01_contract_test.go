@@ -1,6 +1,10 @@
 package release_test
 
 import (
+	"context"
+	"database/sql"
+	"hiops/internal/configcenter"
+	"hiops/internal/envapi"
 	"hiops/internal/iam/perm"
 	"net/http"
 	"net/http/httptest"
@@ -36,9 +40,9 @@ func isReleaseRoute(spec httpx.RouteSpec) bool {
 		"/environments/{environment}/nodes",
 		"/environments/{environment}/nodes/{node}/offline",
 		"/environments/{environment}/nodes/{node}/rotate",
-		"/environments/{environment}/configs",
-		"/environments/{environment}/configs/{config}",
-		"/environments/{environment}/configs/{config}/versions",
+		"/environments/{environment}/config-center/files",
+		"/environments/{environment}/config-center/files/{config}",
+		"/environments/{environment}/config-center/files/{config}/versions",
 		"/environments/{environment}/artifacts",
 		"/environments/{environment}/artifacts/{artifact}/download":
 		return true
@@ -75,8 +79,8 @@ func TestReleaseG01OpenAPIContractsAndTitles(t *testing.T) {
 		"POST /environments/{environment}/releases/{release}/retry":    {schema: "ReleaseActionConfirmRequest", required: true},
 		"POST /environments/{environment}/releases/{release}/rollback": {schema: "ReleaseActionConfirmRequest", required: true},
 		"POST /environments/{environment}/nodes":                       {schema: "ReleaseNodeCreateRequest", required: true},
-		"POST /environments/{environment}/configs":                     {schema: "ReleaseConfigCreateRequest", required: true},
-		"PUT /environments/{environment}/configs/{config}":             {schema: "ReleaseConfigUpdateRequest", required: true},
+		"POST /environments/{environment}/config-center/files":         {schema: "ConfigFileCreateRequest", required: true},
+		"PUT /environments/{environment}/config-center/files/{config}": {schema: "ConfigFileUpdateRequest", required: true},
 	}
 
 	// Genuine no-body POST and non-JSON upload routes must NOT fabricate Request structs.
@@ -158,6 +162,7 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 	}
 	svc.RegisterRoutes(mux)
 	svc.RegisterCatalog(mux)
+	configcenter.API{API: envapi.API{ProjectAuth: svc.ProjectAuth, OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return nil, nil }}}.Register(mux)
 
 	cases := []struct {
 		name       string
@@ -183,21 +188,21 @@ func TestReleaseG01RequestDecodeSemanticsOffline(t *testing.T) {
 		{
 			name:       "createConfigMissingContentRejected",
 			method:     http.MethodPost,
-			path:       "/api/v1/environments/main/configs",
+			path:       "/api/v1/environments/main/config-center/files",
 			body:       `{"name":"app.conf"}`,
 			wantStatus: http.StatusUnprocessableEntity,
 		},
 		{
 			name:       "updateConfigUnknownFieldRejected",
 			method:     http.MethodPut,
-			path:       "/api/v1/environments/main/configs/cfg-1",
+			path:       "/api/v1/environments/main/config-center/files/cfg-1",
 			body:       `{"expectedVersion":1,"content":"K=V","application":"app-a"}`,
 			wantStatus: http.StatusBadRequest,
 		},
 		{
 			name:       "updateConfigInvalidVersionRejected",
 			method:     http.MethodPut,
-			path:       "/api/v1/environments/main/configs/cfg-1",
+			path:       "/api/v1/environments/main/config-center/files/cfg-1",
 			body:       `{"expectedVersion":0,"content":"K=V"}`,
 			wantStatus: http.StatusUnprocessableEntity,
 		},

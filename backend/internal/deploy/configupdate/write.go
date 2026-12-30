@@ -104,7 +104,7 @@ func Apply(ctx context.Context, tx *sql.Tx, key string, b Binding, input json.Ra
 			}
 		}
 		for _, row := range batch.Rows {
-			if _, err = tx.ExecContext(ctx, `UPDATE config_items SET value=$2,revision=revision+1,updated_by=$3,updated_at=now() WHERE id=$1`, row.ItemID, row.Value, b.Actor); err != nil {
+			if err = configcenter.UpdateValue(ctx, tx, row.ItemID, row.Value, b.Actor); err != nil {
 				return err
 			}
 		}

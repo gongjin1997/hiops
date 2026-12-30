@@ -161,7 +161,13 @@ function StackRequest({
   const connections = useMemo(() => connectionParams(template?.steps ?? []), [template])
   const { rows: localRows, inputs } = stackValues(template?.parameters ?? [], overrides)
   const ordinary = template && !product(template) ? template : undefined
-  const sources = useStackSources(env, blocked ? undefined : ordinary, permissions, inputs)
+  const sources = useStackSources(
+    env,
+    blocked ? undefined : ordinary,
+    permissions,
+    inputs,
+    serviceName.trim(),
+  )
   const rows = sources.enabled ? displayRows(localRows, sources.preview) : localRows
   const missing = rows.filter((row) => row.missing)
   const missingRequired = missing.filter((row) => row.param.required)

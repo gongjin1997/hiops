@@ -5,6 +5,8 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"hiops/internal/configcenter"
+	"hiops/internal/envapi"
 	"hiops/internal/iam/perm"
 	"mime/multipart"
 	"net/http"
@@ -56,6 +58,7 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 	}
 	svc.RegisterRoutes(mux)
 	svc.RegisterCatalog(mux)
+	configcenter.API{API: envapi.API{ProjectAuth: svc.ProjectAuth, OpenEnvDB: func(context.Context, string) (*sql.DB, error) { return nil, nil }}}.Register(mux)
 
 	cases := []struct {
 		name       string
@@ -74,14 +77,14 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 		{
 			name:       "createConfigMissingFieldsAndBadAppParallel",
 			method:     http.MethodPost,
-			path:       "/api/v1/environments/main/configs",
+			path:       "/api/v1/environments/main/config-center/files",
 			body:       `{"name":"","application":"-bad"}`,
 			wantFields: []string{"name", "application", "content"},
 		},
 		{
 			name:       "updateConfigInvalidVersionAndMissingContentParallel",
 			method:     http.MethodPut,
-			path:       "/api/v1/environments/main/configs/cfg-1",
+			path:       "/api/v1/environments/main/config-center/files/cfg-1",
 			body:       `{"expectedVersion":0}`,
 			wantFields: []string{"expectedVersion", "content"},
 		},
@@ -169,10 +172,10 @@ func TestReleaseG05FieldErrorsContractOffline(t *testing.T) {
 	}{
 		{"malformedJSONNode", http.MethodPost, "/api/v1/environments/main/nodes", `{bad`},
 		{"unknownFieldNode", http.MethodPost, "/api/v1/environments/main/nodes", `{"name":"n1","address":"192.0.2.10","extra":1}`},
-		{"wrongTypeConfigVersion", http.MethodPut, "/api/v1/environments/main/configs/c1", `{"expectedVersion":"one","content":"a"}`},
+		{"wrongTypeConfigVersion", http.MethodPut, "/api/v1/environments/main/config-center/files/c1", `{"expectedVersion":"one","content":"a"}`},
 		{"unknownFieldRelease", http.MethodPost, "/api/v1/environments/main/releases", `{"name":"r1","application":"demo","artifactId":"a1","configVersionId":"c1","nodeIds":["n1"],"extra":1}`},
 		{"badQueryNodes", http.MethodGet, "/api/v1/environments/main/nodes?application=-bad", ``},
-		{"badQueryConfigs", http.MethodGet, "/api/v1/environments/main/configs?application=-bad", ``},
+		{"badQueryConfigs", http.MethodGet, "/api/v1/environments/main/config-center/files?application=-bad", ``},
 		{"badQueryReleasesStatus", http.MethodGet, "/api/v1/environments/main/releases?status=bogus", ``},
 	}
 	for _, tc := range bad400Cases {
@@ -243,15 +246,15 @@ func TestReleaseG05DatabaseFieldValidationPostgres(t *testing.T) {
 		t.Fatal("missing admin cookie")
 	}
 
-	// 1. POST /configs with an unknown application -> 422 application
-	rec := doReq(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+	// 1. POST /config-center/files with an unknown application -> 422 application
+	rec := doReq(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name":        "app.conf",
 		"application": "missing-app",
 		"content":     "k=v",
 	}, admin)
 	code, fields := decodeG05Envelope(t, rec, http.StatusUnprocessableEntity)
 	if code != httpx.ErrCodeValidationFailed || fields["application"] == "" {
-		t.Fatalf("POST /configs unknown application: code=%q fields=%v", code, fields)
+		t.Fatalf("POST /config-center/files unknown application: code=%q fields=%v", code, fields)
 	}
 
 	// 2. POST /releases with missing artifactId, configVersionId, and nodeIds -> 422 collecting ALL THREE!

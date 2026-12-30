@@ -25,7 +25,7 @@ func TestNodeDownloadsItsArtifactPostgres(t *testing.T) {
 	var node struct{ ID, Token string }
 	h.API("POST", base+"/nodes", map[string]any{"name": "node", "address": "192.0.2.10"}, 201, &node)
 	var cfg struct{ VersionID string }
-	h.API("POST", base+"/configs", map[string]any{"name": "settings", "content": "PORT=8080\n"}, 201, &cfg)
+	h.API("POST", base+"/config-center/files", map[string]any{"name": "settings", "content": "PORT=8080\n"}, 201, &cfg)
 
 	agent := func(method, path, token, lease string, report ...string) (int, string, http.Header) {
 		t.Helper()

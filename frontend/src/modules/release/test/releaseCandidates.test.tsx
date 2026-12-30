@@ -148,7 +148,7 @@ it('没有配置修订时仍可选择制品和节点，沿用已发布配置', a
   const original = fetch
   vi.stubGlobal('fetch', async (path: string, init: RequestInit) => {
     const u = new URL(path, 'http://test')
-    if (u.pathname.endsWith('/configs')) return Response.json({ items: [] })
+    if (u.pathname.endsWith('/config-center/files')) return Response.json({ items: [] })
     return original(path, init)
   })
   mount()

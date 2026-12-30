@@ -164,28 +164,15 @@ CREATE TABLE delivery_site_param_values (
 );
 CREATE INDEX ON delivery_site_param_values (environment_id, product);
 
--- 现场证书的到期时间。
-CREATE TABLE delivery_site_certificates (
- id text PRIMARY KEY,
- environment_id text NOT NULL,
- name text NOT NULL,
- service_name text NOT NULL DEFAULT '',
- subject text NOT NULL DEFAULT '',
- expires_at timestamptz NOT NULL,
- updated_by text NOT NULL DEFAULT '',
- updated_at timestamptz NOT NULL DEFAULT now(),
- UNIQUE (environment_id, name)
-);
-
 -- 参数的修改经过。
 CREATE TABLE delivery_param_history (
  id text PRIMARY KEY,
  environment_id text NOT NULL,
- category text NOT NULL CHECK (category IN ('global','service','spec','site_plan')),
+ category text NOT NULL CHECK (category IN ('spec','site_plan')),
  scope text NOT NULL DEFAULT '',
  service_name text NOT NULL DEFAULT '',
  param_key text NOT NULL,
- action text NOT NULL CHECK (action IN ('create','update','delete','import')),
+ action text NOT NULL CHECK (action IN ('create','update')),
  old_value text NOT NULL DEFAULT '',
  new_value text NOT NULL DEFAULT '',
  sensitive boolean NOT NULL DEFAULT false,

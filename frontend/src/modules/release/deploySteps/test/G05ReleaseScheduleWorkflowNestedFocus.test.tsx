@@ -144,7 +144,7 @@ function mountRoutes(initialPath: string, onPost: (pathname: string, body: unkno
       if (url.pathname.endsWith('/applications'))
         return Response.json({ items: [{ id: 'app-demo', name: '示例应用' }], nextCursor: '' })
       if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })
-      if (url.pathname.endsWith('/configs')) return Response.json({ items: [CFG] })
+      if (url.pathname.endsWith('/config-center/files')) return Response.json({ items: [CFG] })
       if (url.pathname.endsWith('/nodes')) return Response.json({ items: [NODE] })
       if (url.pathname.endsWith('/deploy/step-types')) {
         return Response.json({
@@ -428,7 +428,7 @@ describe('P5-24 G05 新版应用部署与发布管理页面嵌套 422 定位、�
         if (url.pathname.endsWith('/applications'))
           return Response.json({ items: [{ id: 'app-demo', name: '示例应用' }], nextCursor: '' })
         if (url.pathname.endsWith('/artifacts')) return Response.json({ items: [ART] })
-        if (url.pathname.endsWith('/configs')) return Response.json({ items: [CFG] })
+        if (url.pathname.endsWith('/config-center/files')) return Response.json({ items: [CFG] })
         if (url.pathname.endsWith('/nodes')) return Response.json({ items: manyNodes })
         throw new Error(`unexpected fetch: ${url.pathname}`)
       }),

@@ -77,7 +77,7 @@ func TestFlowP506BranchIsolationRetryAndDeliveryPlanPostgres(t *testing.T) {
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
 		"name": "flow-cfg", "content": "MODE=ok\n",
 	}, http.StatusCreated, &cfg)
 

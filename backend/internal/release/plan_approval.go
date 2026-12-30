@@ -44,14 +44,6 @@ func init() {
 				openapi.StringParameter("query", "application", "附带该应用的安装状态，与节点筛选互斥", false),
 			}},
 			"POST /environments/{environment}/nodes": {SuccessStatus: "201"},
-			"GET /environments/{environment}/configs": {QueryParameters: []map[string]any{
-				openapi.StringParameter("query", "application", "只返回绑定指定应用的配置文件", false),
-				openapi.StringParameter("query", "revisions", "留空只列当前修订，all 列全部修订，均不含正文", false),
-			}},
-			"GET /environments/{environment}/configs/{config}/versions": {QueryParameters: []map[string]any{
-				openapi.StringParameter("query", "application", "只查看绑定指定应用的文件", false),
-			}},
-			"POST /environments/{environment}/configs": {SuccessStatus: "201"},
 		},
 	})
 }

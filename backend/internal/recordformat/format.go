@@ -90,16 +90,10 @@ func Decode(data []byte) (Descriptor, bool) {
 	return x, true
 }
 
-const ParameterPrefix = "hiops:v1:"
-
-// The pattern is shared by filters in Go and PostgreSQL. Unknown
-// versions must never become plain stack defaults or visible parameters.
+// 受保护的保留前缀不能作为普通配置值自动填入。
 var protectedPattern = "^((hiops|" + regexp.QuoteMeta(immutable.Receipt.Provider) + "):[vV][0-9]+:|[A-Za-z0-9_.-]+:[vV][0-9]+:[A-Za-z0-9+/=_-]{36,})"
 
 var versioned = regexp.MustCompile(protectedPattern)
-
-// ProtectedPattern returns the same anchored expression used by Protected.
-func ProtectedPattern() string { return protectedPattern }
 
 func Protected(value string) bool { return value != "" && versioned.MatchString(value) }
 

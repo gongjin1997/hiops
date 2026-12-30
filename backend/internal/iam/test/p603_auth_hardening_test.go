@@ -238,7 +238,7 @@ func TestP603AuthHardeningPostgres(t *testing.T) {
 	_ = json.Unmarshal(recPat.Body.Bytes(), &pat)
 
 	// Bound env read works with PAT.
-	doReq("pat-bound-env-read", "198.51.100.23", "GET", "/api/v1/environments/main/configs", nil, nil, pat.Token, http.StatusOK)
+	doReq("pat-bound-env-read", "198.51.100.23", "GET", "/api/v1/environments/main/config-center/files", nil, nil, pat.Token, http.StatusOK)
 
 	// Credential/session mutation routes MUST reject PAT with 403.
 	doReq("pat-deny-create-pat", "198.51.100.23", "POST", "/api/v1/me/tokens", map[string]any{"name": "mint-by-pat", "expiresInDays": 365}, nil, pat.Token, http.StatusForbidden)

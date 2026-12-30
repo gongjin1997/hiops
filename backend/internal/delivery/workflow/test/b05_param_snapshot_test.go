@@ -201,7 +201,7 @@ func TestB05ParamSnapshotFreezeNoPlaintextAndRetryLatestPostgres(t *testing.T) {
 	// Break the two reads in the same planning view independently, in this test's private schema.
 	for _, tc := range []struct{ table, code string }{
 		{"delivery_site_param_values", "params_unavailable"},
-		{"delivery_site_certificates", "PRECHECK_DIGEST_ERROR"},
+		{"config_certificates", "PRECHECK_DIGEST_ERROR"},
 	} {
 		t.Run(tc.table, func(t *testing.T) {
 			if _, err := h.DB.Exec("ALTER TABLE " + tc.table + " RENAME TO b05_unavailable"); err != nil {

@@ -228,7 +228,7 @@ func TestVersionArtifactDirectReleaseOnRealAgentPostgres(t *testing.T) {
 	var cfgResp struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
 		"name":    "report-worker-cfg",
 		"content": "WORKER_THREADS=4\n",
 	}, http.StatusCreated, &cfgResp)

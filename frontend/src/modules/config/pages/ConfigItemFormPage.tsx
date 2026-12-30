@@ -1,11 +1,11 @@
-// 配置项表单（页面设计「配置中心」）：5 个字段，用对话框。地址 config/items/new、config/items/{id}/edit 盖在打开它的页面上；
+// 配置项表单（页面设计「配置中心」）：用对话框。地址 config/items/new、config/items/{id}/edit 盖在打开它的页面上；
 // 直接打开地址时，新建下面是列表，编辑下面是详情。敏感放在值前面，因为它决定值用哪种输入框。
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ConfigItem } from '@/api/schema'
 import { msg } from '@/i18n'
 import { envHref, useRequiredEnvId } from '@/lib/env'
-import { configCenterKey, configLabelsQuery } from '@/lib/query/config'
+import { configChangeKeys, configLabelsQuery } from '@/lib/query/config'
 import { useLocation, useParams, useSearchParams } from '@/lib/router'
 import { configApi, useConfigItem } from '../api'
 import {
@@ -26,7 +26,8 @@ const F = T.itemForm
 
 interface Values {
   key: string
-  labelId?: string
+  labelId: string
+  serviceName?: string
   sensitive: boolean
   value?: string
   description?: string
@@ -70,16 +71,30 @@ function ItemEditor({
   onClose: () => void
 }) {
   const [params] = useSearchParams()
-  // 从某个标签下新建时带上这个标签；“全部”和“默认标签”不带
-  const preset = params.get('label')
+  const preset = item
+    ? item.serviceName
+      ? 'service'
+      : item.labelId || 'environment'
+    : params.get('label') || 'environment'
   const labels = useQuery(configLabelsQuery(env))
   const [form] = Form.useForm<Values>()
+  const scope = Form.useWatch('labelId', form) ?? preset
   const sensitive = Form.useWatch('sensitive', form) ?? item?.sensitive ?? false
   // 已经加密的值这里看不到，不填就是不改；普通和敏感之间切换时必须重新填
-  const keep = sensitive && !!item?.sensitive
-  const needed = sensitive !== (item?.sensitive ?? false)
-  const save = ({ value, ...rest }: Values) => {
-    const body = { ...rest, value: keep ? value || undefined : (value ?? '') }
+  const serviceName = Form.useWatch('serviceName', form)
+  const moved =
+    !!item &&
+    (scope !== preset ||
+      (scope === 'service' && (serviceName ?? item.serviceName)?.trim() !== item.serviceName))
+  const keep = sensitive && !!item?.sensitive && !moved
+  const needed = sensitive !== (item?.sensitive ?? false) || (sensitive && moved)
+  const save = ({ value, labelId, serviceName, ...rest }: Values) => {
+    const body = {
+      ...rest,
+      labelId: labelId === 'environment' || labelId === 'service' ? undefined : labelId,
+      serviceName: labelId === 'service' ? serviceName?.trim() : undefined,
+      value: keep ? value || undefined : (value ?? ''),
+    }
     return item
       ? configApi.updateItem(env, item.id, { ...body, revision: item.revision })
       : configApi.createItem(env, body)
@@ -94,16 +109,17 @@ function ItemEditor({
         item
           ? {
               key: item.key,
-              labelId: item.labelId || undefined,
+              labelId: preset,
+              serviceName: item.serviceName,
               sensitive: item.sensitive,
               value: item.value,
               description: item.description,
             }
-          : { sensitive: false, labelId: preset && preset !== 'default' ? preset : undefined }
+          : { sensitive: false, labelId: preset }
       }
       save={save}
       saved={T.items.saved}
-      invalidate={[configCenterKey(env)]}
+      invalidate={configChangeKeys(env)}
       onClose={onClose}
     >
       <Form.Item
@@ -115,13 +131,25 @@ function ItemEditor({
       </Form.Item>
       <Form.Item name="labelId" label={F.group}>
         <Select
-          clearable
           searchable
           loading={labels.isLoading}
-          options={labels.data?.items.map((l) => ({ value: l.id, label: l.name }))}
-          placeholder={T.items.defaultGroup}
+          options={[
+            { value: 'environment', label: T.items.environment },
+            { value: 'service', label: T.items.service },
+            ...(labels.data?.items ?? []).map((l) => ({ value: l.id, label: l.name })),
+          ]}
         />
       </Form.Item>
+      {scope === 'service' && (
+        <Form.Item
+          name="serviceName"
+          label={F.service}
+          extra={F.serviceHint}
+          rules={[{ required: true, whitespace: true, message: F.serviceRequired }]}
+        >
+          <Input maxLength={128} spellCheck={false} />
+        </Form.Item>
+      )}
       <Form.Item
         name="sensitive"
         label={F.sensitive}

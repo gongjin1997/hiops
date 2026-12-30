@@ -21,6 +21,14 @@ func init() {
 				openapi.StringParameter("query", "product", "产品标识。与版本编号至少填一项", false),
 				openapi.StringParameter("query", "versionId", "就绪版本编号。填写产品标识时须属于该产品", false),
 			}},
+			"GET /environments/{environment}/site/plan/history": {QueryParameters: []map[string]any{
+				openapi.StringParameter("query", "q", "键名或描述的关键字", false),
+				openapi.StringParameter("query", "category", "类别，site_plan 或 spec", false),
+				openapi.StringParameter("query", "serviceName", "服务名称", false),
+				openapi.StringParameter("query", "key", "参数名", false),
+				openapi.StringParameter("query", "limit", "每页条数，默认 50，最多 200", false),
+				openapi.StringParameter("query", "before", "上一页返回的 nextCursor", false),
+			}},
 			"GET /environments/{environment}/site/inventory": {QueryParameters: []map[string]any{
 				openapi.StringParameter("query", "product", "产品标识", false),
 				openapi.StringParameter("query", "serviceName", "服务名称", false),
@@ -32,14 +40,13 @@ func init() {
 				openapi.StringParameter("query", "versionId", "产品版本编号。按工程查询时必填", false),
 				openapi.StringParameter("query", "projectId", "交付工程编号", false),
 			}},
-			"POST /environments/{environment}/site/certificates": {SuccessStatus: "201"},
-			"POST /environments/{environment}/site/prechecks":    {SuccessStatus: "201"},
+			"POST /environments/{environment}/site/prechecks": {SuccessStatus: "201"},
 		},
 		Name: "delivery_site",
 	})
 }
 
-// RegisterRoutes mounts environment-scoped Site Planning, Precheck, Certificate, and Live Inventory routes.
+// RegisterRoutes mounts environment-scoped Site Planning, Precheck and Live Inventory routes.
 func (s *Service) RegisterRoutes(m *http.ServeMux) {
 	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
 		Method: http.MethodGet, Pattern: "/site/plan",
@@ -54,17 +61,10 @@ func (s *Service) RegisterRoutes(m *http.ServeMux) {
 		Response:   SitePlanView{},
 	}, s.handleSaveSitePlan)
 
-	siteList(s, m, "/certificates", perm.PermDeliveryParamRead, "查询现场证书与到期提醒列表",
-		func(ctx context.Context, env string, _ url.Values) ([]SiteCertificate, error) {
-			return listCertificates(ctx, s.DB, env)
-		})
-
-	siteWrite(s, m, 128<<10, httpx.RouteSpec{
-		Method: http.MethodPost, Pattern: "/site/certificates",
-		Permission: perm.PermDeliveryParamWrite,
-		Summary:    "登记或更新现场证书到期信息",
-		Response:   SiteCertificate{},
-	}, s.handleUpsertCertificate)
+	httpx.RegisterEnvAPI(m, s.Routes, httpx.RouteSpec{
+		Method: http.MethodGet, Pattern: "/site/plan/history", Response: ParamHistoryPage{},
+		Permission: perm.PermDeliveryParamRead, OperationID: "listDeliveryParamHistory", Summary: "查询版本参数与规格变更历史",
+	}, s.handleListHistory)
 
 	siteWrite(s, m, 64<<10, httpx.RouteSpec{
 		Method: http.MethodPost, Pattern: "/site/prechecks",
@@ -174,15 +174,6 @@ func (s *Service) handleSaveSitePlan(w http.ResponseWriter, r *http.Request, act
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, view)
-}
-
-func (s *Service) handleUpsertCertificate(w http.ResponseWriter, r *http.Request, actor httpx.Actor, in UpsertCertificateRequest) {
-	cert, err := s.UpsertCertificate(r.Context(), r.PathValue("environment"), in, actor.ID, actor.Name, actorSubj(r))
-	if err != nil {
-		httpx.RespondReleaseError(w, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusCreated, cert)
 }
 
 func (s *Service) handleRunPrecheck(w http.ResponseWriter, r *http.Request, actor httpx.Actor, req RunPrecheckRequest) {

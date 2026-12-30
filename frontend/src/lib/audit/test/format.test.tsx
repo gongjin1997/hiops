@@ -237,7 +237,7 @@ describe('后端按类别拼出来的动作', () => {
     ['schedule.manual', ['started', 'skipped', 'blocked']],
     ['schedule.scheduled', ['started', 'skipped', 'blocked']],
     ['delivery.item', ['skip', 'waive', 'reconcile', 'confirm_succeeded', 'confirm_removed']],
-    ['delivery.param.global', ['create', 'update', 'delete', 'import']],
+    ['config.item', ['create', 'update', 'delete', 'batch', 'reveal']],
     ['deploy.stack', ['cancel', 'retry', 'reconcile', 'confirm-succeeded', 'abandon']],
     ['deploy.rungroup', ['create', 'update', 'delete', 'version', 'execute']],
     ['deploy.component', ['create', 'update']],

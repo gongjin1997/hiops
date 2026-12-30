@@ -1,4 +1,4 @@
-// 配置管理分组纯函数：批量粘贴 键=值 解析、代码语言推导、条件数组过滤（零 UI 依赖，便于单测）。
+// 配置中心分组纯函数：批量粘贴 键=值 解析、代码语言推导、条件数组过滤（零 UI 依赖，便于单测）。
 import type { CodeLanguage } from '@/domain/Code/Code'
 
 interface ParsedKV {

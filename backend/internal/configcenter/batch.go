@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"strings"
 
 	"github.com/lib/pq"
 
@@ -21,9 +20,10 @@ const (
 )
 
 type ConfigItemBatchRequest struct {
-	LabelID   string               `json:"labelId" label:"标签编号" desc:"空的放进默认标签。"`
-	Items     []ConfigItemBatchRow `json:"items" label:"配置项" required:"true" minItems:"1" maxItems:"500"`
-	PreviewID string               `json:"previewId" label:"预览凭据" desc:"不带时只预览，数据不变；带上预览返回的凭据和同样的内容才保存。"`
+	LabelID     string               `json:"labelId" label:"标签编号" `
+	ServiceName string               `json:"serviceName" label:"所属服务" maxLength:"128"`
+	Items       []ConfigItemBatchRow `json:"items" label:"配置项" required:"true" minItems:"1" maxItems:"500"`
+	PreviewID   string               `json:"previewId" label:"预览凭据" desc:"不带时只预览，数据不变；带上预览返回的凭据和同样的内容才保存。"`
 }
 
 type ConfigItemBatchRow struct {
@@ -50,7 +50,7 @@ type existing struct {
 	Revision       int
 }
 
-// saveBatch 把一批键值写进一个标签：没有的新建，有的更新。整批一个事务，有一行不对就都不写。
+// saveBatch 把一批键值写进同一范围：没有的新建，有的更新。整批一个事务，有一行不对就都不写。
 func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 	scope, ok := a.Edit(w, r)
 	if !ok {
@@ -71,7 +71,10 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 				return err
 			}
 		}
-		label := defaultLabelName
+		label := environmentName
+		if in.ServiceName != "" {
+			label = serviceGroupName
+		}
 		if in.LabelID != "" {
 			if err := tx.QueryRowContext(ctx, `SELECT name FROM config_labels WHERE id=$1 FOR SHARE`, in.LabelID).Scan(&label); err != nil {
 				return err
@@ -84,7 +87,7 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 		rows, err := store.Rows(ctx, tx, func(row *sql.Rows, e *existing) error {
 			return row.Scan(&e.ID, &e.Key, &e.Value, &e.Sensitive, &e.Revision)
 		}, `SELECT id,key,value,sensitive,revision FROM config_items
- WHERE label_id IS NOT DISTINCT FROM nullif($1,'') AND key=ANY($2) ORDER BY id`, in.LabelID, pq.Array(keys))
+ WHERE label_id IS NOT DISTINCT FROM nullif($1,'') AND key=ANY($2) AND service_name=$3 ORDER BY id`, in.LabelID, pq.Array(keys), in.ServiceName)
 		if err != nil {
 			return err
 		}
@@ -109,10 +112,10 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 			case "create":
 				old.ID = store.UID()
 				created++
-				_, err = tx.ExecContext(ctx, `INSERT INTO config_items(id,label_id,key,value,updated_by) VALUES($1,nullif($2,''),$3,$4,$5)`,
-					old.ID, in.LabelID, row.Key, row.Value, scope.Actor.ID)
+				_, err = tx.ExecContext(ctx, `INSERT INTO config_items(id,label_id,key,value,updated_by,service_name) VALUES($1,nullif($2,''),$3,$4,$5,$6)`,
+					old.ID, in.LabelID, row.Key, row.Value, scope.Actor.ID, in.ServiceName)
 			case "update":
-				_, err = tx.ExecContext(ctx, `UPDATE config_items SET value=$2,revision=revision+1,updated_by=$3,updated_at=now() WHERE id=$1`, old.ID, row.Value, scope.Actor.ID)
+				err = UpdateValue(ctx, tx, old.ID, row.Value, scope.Actor.ID)
 			case "replaceSecret":
 				var sealed []byte
 				if sealed, err = a.seal(scope.Env, old.ID, row.Value); err == nil {
@@ -130,7 +133,7 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 		if err = KeepRevision(ctx, tx, changed...); err != nil {
 			return err
 		}
-		return scope.Audit(ctx, tx, "config.item.batch", in.LabelID, map[string]any{"label": label, "created": created, "updated": len(changed) - created, "keys": changedKeys})
+		return scope.Audit(ctx, tx, "config.item.batch", in.LabelID, map[string]any{"label": label, "serviceName": in.ServiceName, "created": created, "updated": len(changed) - created, "keys": changedKeys})
 	}) {
 		return
 	}
@@ -139,7 +142,7 @@ func (a API) saveBatch(w http.ResponseWriter, r *http.Request) {
 
 func (in *ConfigItemBatchRequest) check() error {
 	var fields httpx.FieldErrors
-	in.LabelID = strings.TrimSpace(in.LabelID)
+	checkScope(&fields, &in.LabelID, &in.ServiceName)
 	if len(in.Items) == 0 || len(in.Items) > maxBatchItems {
 		return httpx.OneField("items", fmt.Sprintf("一次提交 1 至 %d 个配置项", maxBatchItems))
 	}
@@ -173,6 +176,6 @@ func (row ConfigItemBatchRow) action(old existing) string {
 // digest 是这份内容和库里现状的指纹，两样都没变才能照着预览保存。
 func (in ConfigItemBatchRequest) digest(label string, rows []existing) string {
 	h := sha256.New()
-	_ = json.NewEncoder(h).Encode([]any{in.LabelID, label, in.Items, rows})
+	_ = json.NewEncoder(h).Encode([]any{in.LabelID, in.ServiceName, label, in.Items, rows})
 	return hex.EncodeToString(h.Sum(nil))
 }

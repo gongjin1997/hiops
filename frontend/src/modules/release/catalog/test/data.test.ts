@@ -61,7 +61,7 @@ it('does not expose configuration content in options', async () => {
   expect(JSON.stringify(result)).not.toContain('content')
   expect(get).toHaveBeenCalledTimes(1)
   expect(get).toHaveBeenCalledWith(
-    '/environments/e/configs',
+    '/environments/e/config-center/files',
     expect.objectContaining({ query: { revisions: 'all' } }),
   )
 })
@@ -83,7 +83,7 @@ it.each([{ id: 'other' }, { name: 'changed' }, { application: 'another' }])(
     vi.spyOn(api, 'get').mockImplementation(async (path) => ({
       items: path.endsWith('/nodes')
         ? [node]
-        : path.endsWith('/configs')
+        : path.endsWith('/config-center/files')
           ? [{ ...file, ...change }]
           : [artifact],
     }))
@@ -94,7 +94,7 @@ it('does not send a file id as a revision id', async () => {
   vi.spyOn(api, 'get').mockImplementation(async (path) => ({
     items: path.endsWith('/nodes')
       ? [node]
-      : path.endsWith('/configs')
+      : path.endsWith('/config-center/files')
         ? [newer, file]
         : [artifact],
   }))

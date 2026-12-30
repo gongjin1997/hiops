@@ -122,7 +122,7 @@ async function main() {
       );
       artifacts[ver] = await req(P + "/artifacts", "POST", form);
     }
-    const baseCfg = await req(P + "/configs", "POST", {
+    const baseCfg = await req(P + "/config-center/files", "POST", {
       name: "staging-base-" + stamp,
       content: JSON.stringify({ environment: "staging", logLevel: "info" }),
     });
@@ -170,16 +170,16 @@ async function main() {
       "PASS heartbeat, idempotency, publish, verified files and rollback",
     );
 
-    const config = await req(P + "/configs", "POST", {
+    const config = await req(P + "/config-center/files", "POST", {
       name: "check-" + stamp,
       content: "REV=1",
     });
-    const revision = await req(P + "/configs/" + config.id, "PUT", {
+    const revision = await req(P + "/config-center/files/" + config.id, "PUT", {
       expectedVersion: 1,
       content: "REV=2",
     });
     assert.equal(revision.version, 2);
-    const history = await req(P + "/configs/" + config.id + "/versions");
+    const history = await req(P + "/config-center/files/" + config.id + "/versions?rev=1");
     assert.deepEqual(
       all(history).map((row) => row.content),
       ["REV=2", "REV=1"],

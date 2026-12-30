@@ -434,31 +434,6 @@ export interface CatalogArtifactList {
   items: CatalogArtifact[];
 }
 
-export interface CatalogConfig {
-  application?: string;
-  content: string;
-  id: string;
-  name: string;
-  version: number;
-  versionId: string;
-}
-
-export interface CatalogConfigHistory {
-  items: CatalogConfig[];
-}
-
-export interface CatalogConfigList {
-  items: CatalogConfigRevision[];
-}
-
-export interface CatalogConfigRevision {
-  application?: string;
-  id: string;
-  name: string;
-  version: number;
-  versionId: string;
-}
-
 export interface CatalogNode {
   address: string;
   agentVersion?: string;
@@ -494,6 +469,23 @@ export interface CatalogNodeCredential {
 
 export interface CatalogNodeList {
   items: CatalogNode[];
+}
+
+export interface Certificate {
+  daysRemaining: number;
+  envId: string;
+  expiresAt: string;
+  expiryStatus: string;
+  id: string;
+  name: string;
+  serviceName?: string;
+  subject?: string;
+  updatedAt: string;
+  updatedBy?: string;
+}
+
+export interface CertificateList {
+  items: Certificate[];
 }
 
 export interface Channel {
@@ -802,6 +794,51 @@ export interface ConfigDictionaryUpdateRequest {
   value?: string;
 }
 
+export interface ConfigFile {
+  application?: string;
+  content: string;
+  id: string;
+  name: string;
+  version: number;
+  versionId: string;
+}
+
+export interface ConfigFileCreateRequest {
+  application?: string;
+  content: string;
+  name: string;
+}
+
+export interface ConfigFileEntry {
+  application?: string;
+  content?: string;
+  id: string;
+  name: string;
+  version: number;
+  versionId: string;
+}
+
+export interface ConfigFileHistory {
+  items: ConfigFileEntry[];
+}
+
+export interface ConfigFileList {
+  items: ConfigFileRevision[];
+}
+
+export interface ConfigFileRevision {
+  application?: string;
+  id: string;
+  name: string;
+  version: number;
+  versionId: string;
+}
+
+export interface ConfigFileUpdateRequest {
+  content: string;
+  expectedVersion: number;
+}
+
 export interface ConfigItem {
   description: string;
   id: string;
@@ -810,6 +847,7 @@ export interface ConfigItem {
   labelName: string;
   revision: number;
   sensitive: boolean;
+  serviceName: string;
   updatedAt: string;
   updatedBy: string;
   value: string;
@@ -825,6 +863,7 @@ export interface ConfigItemBatchRequest {
   items: ConfigItemBatchRow[];
   labelId?: string;
   previewId?: string;
+  serviceName?: string;
 }
 
 export interface ConfigItemBatchResult {
@@ -843,6 +882,7 @@ export interface ConfigItemInput {
   key: string;
   labelId?: string;
   sensitive?: boolean;
+  serviceName?: string;
   value?: string;
 }
 
@@ -857,6 +897,7 @@ export interface ConfigItemRevision {
   labelName: string;
   revision: number;
   sensitive: boolean;
+  serviceName: string;
   updatedAt: string;
   updatedBy: string;
   value: string;
@@ -878,6 +919,7 @@ export interface ConfigItemUpdateRequest {
   labelId?: string;
   revision: number;
   sensitive?: boolean;
+  serviceName?: string;
   value?: string;
 }
 
@@ -896,8 +938,9 @@ export interface ConfigLabelInput {
 }
 
 export interface ConfigLabelList {
-  defaultItemCount: number;
+  environmentCount: number;
   items: ConfigLabel[];
+  serviceCount: number;
 }
 
 export interface ConnectionSpec {
@@ -1045,25 +1088,6 @@ export interface DeliveryFilePage {
 export interface DeliveryLedgerPage {
   items: LedgerEntry[];
   nextCursor?: string;
-}
-
-export interface DeliveryParamPage {
-  items: DeliveryParamView[];
-  total: number;
-  truncated: boolean;
-}
-
-export interface DeliveryParamView {
-  appid: string;
-  description?: string;
-  hasValue: boolean;
-  id: string;
-  key: string;
-  mapping?: string;
-  sensitive: boolean;
-  updatedAt: string;
-  updatedBy?: string;
-  value?: string;
 }
 
 export interface DeliveryPlan {
@@ -1397,7 +1421,6 @@ export interface EnvSessionSelectRequest {
 export interface EnvSystemCreateRequest {
   class?: "development" | "staging" | "production" | "custom";
   description?: string;
-  localDeploymentParameters?: boolean;
   maintenanceReadOnly?: boolean;
   name: string;
   revision?: number;
@@ -1407,7 +1430,6 @@ export interface EnvSystemCreateRequest {
 export interface EnvSystemUpdateRequest {
   class?: "development" | "staging" | "production" | "custom";
   description?: string;
-  localDeploymentParameters?: boolean;
   maintenanceReadOnly?: boolean;
   name?: string;
   revision?: number;
@@ -1766,18 +1788,6 @@ export interface GatewayRuleList {
 export interface GatewayUpstreamList {
   items?: Upstream[];
   total: number;
-}
-
-export interface GlobalParamImportRequest {
-  items: GlobalParamInput[];
-}
-
-export interface GlobalParamInput {
-  appid?: string;
-  description?: string;
-  key: string;
-  sensitive?: boolean;
-  value?: string;
 }
 
 export interface HistoryChange {
@@ -3140,17 +3150,6 @@ export interface ReleaseArtifactUpload {
   version: string;
 }
 
-export interface ReleaseConfigCreateRequest {
-  application?: string;
-  content: string;
-  name: string;
-}
-
-export interface ReleaseConfigUpdateRequest {
-  content: string;
-  expectedVersion: number;
-}
-
 export interface ReleaseCreateRequest {
   application: string;
   artifactId: string;
@@ -3270,16 +3269,6 @@ export interface ResolutionInput {
 
 export interface ReturnHostUseRequest {
   note?: string;
-}
-
-export interface RevealParamRequest {
-  reason?: string;
-}
-
-export interface RevealParamResponse {
-  id: string;
-  key: string;
-  value: string;
 }
 
 export interface RevocationResult {
@@ -3747,19 +3736,6 @@ export interface ServiceFieldDiff {
   toDigest?: string;
 }
 
-export interface ServiceParamImportRequest {
-  items: ServiceParamInput[];
-}
-
-export interface ServiceParamInput {
-  appid?: string;
-  description?: string;
-  key: string;
-  mapping: string;
-  sensitive?: boolean;
-  value?: string;
-}
-
 export interface ServiceRolloutSummary {
   action: string;
   batchSize: number;
@@ -3862,19 +3838,6 @@ export interface SheetImportResult {
 export interface SignoffRequest {
   signedBy: string;
   signoffNote?: string;
-}
-
-export interface SiteCertificate {
-  daysRemaining: number;
-  envId: string;
-  expiresAt: string;
-  expiryStatus: string;
-  id: string;
-  name: string;
-  serviceName?: string;
-  subject?: string;
-  updatedAt: string;
-  updatedBy?: string;
 }
 
 export interface SitePlanView {
@@ -4054,7 +4017,7 @@ export interface StackParameterItem {
   labelId?: string;
   labelName?: string;
   missing: boolean;
-  source: "manual" | "label" | "global" | "default" | "missing" | "conflict";
+  source: "manual" | "label" | "service" | "environment" | "default" | "missing" | "conflict";
   type: "string" | "host" | "bool";
   value?: string;
 }
@@ -4068,6 +4031,7 @@ export interface StackParameterPreview {
 export interface StackParameterPreviewRequest {
   configLabelIds: string[];
   manualKeys: string[];
+  serviceName?: string;
   templateId: string;
   templateRevision: string;
   templateVersion: string;
@@ -4184,7 +4148,6 @@ export interface SystemEnvironmentView {
   description: string;
   id: string;
   level?: "manage" | "operate" | "read";
-  localDeploymentParameters: boolean;
   maintenanceReadOnly: boolean;
   name: string;
   revision: number;
@@ -4868,6 +4831,23 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsEnvironmentCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentCmdbTopologyId"; scope: "environment"; error: ErrorEnvelope };
   };
+  "/environments/{environment}/config-center/certificates": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterCertificates"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentConfigCenterCertificates"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/config-center/files": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterFiles"; scope: "environment"; error: ErrorEnvelope };
+    post: { operationId: "postEnvironmentsEnvironmentConfigCenterFiles"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/config-center/files/fetch": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterFilesFetch"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/config-center/files/{config}": {
+    put: { operationId: "putEnvironmentsEnvironmentConfigCenterFilesConfig"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/config-center/files/{config}/versions": {
+    get: { operationId: "getEnvironmentsEnvironmentConfigCenterFilesConfigVersions"; scope: "environment"; error: ErrorEnvelope };
+  };
   "/environments/{environment}/config-center/items": {
     get: { operationId: "getEnvironmentsEnvironmentConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "postEnvironmentsEnvironmentConfigCenterItems"; scope: "environment"; error: ErrorEnvelope };
@@ -4894,19 +4874,6 @@ export interface APIPaths {
     delete: { operationId: "deleteEnvironmentsEnvironmentConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentConfigCenterLabelsId"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/config-files/fetch": {
-    get: { operationId: "getEnvironmentsEnvironmentConfigFilesFetch"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/configs": {
-    get: { operationId: "getEnvironmentsEnvironmentConfigs"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsEnvironmentConfigs"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/configs/{config}": {
-    put: { operationId: "putEnvironmentsEnvironmentConfigsConfig"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/configs/{config}/versions": {
-    get: { operationId: "getEnvironmentsEnvironmentConfigsConfigVersions"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{environment}/database-connections": {
     get: { operationId: "listDatabaseConnections"; scope: "environment"; error: ErrorEnvelope };
     post: { operationId: "createDatabaseConnection"; scope: "environment"; error: ErrorEnvelope };
@@ -4923,37 +4890,6 @@ export interface APIPaths {
   };
   "/environments/{environment}/delivery/ledger": {
     get: { operationId: "listEnvDeliveryLedger"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/global": {
-    get: { operationId: "listDeliveryGlobalParams"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "createDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/global/import": {
-    post: { operationId: "importDeliveryGlobalParams"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/global/{id}": {
-    delete: { operationId: "deleteDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "updateDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/global/{id}/reveal": {
-    post: { operationId: "revealDeliveryGlobalParam"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/history": {
-    get: { operationId: "listDeliveryParamHistory"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/services": {
-    get: { operationId: "listDeliveryServiceParams"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "createDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/services/import": {
-    post: { operationId: "importDeliveryServiceParams"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/services/{id}": {
-    delete: { operationId: "deleteDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
-    put: { operationId: "updateDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
-  };
-  "/environments/{environment}/delivery/params/services/{id}/reveal": {
-    post: { operationId: "revealDeliveryServiceParam"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/delivery/project-overview": {
     get: { operationId: "getDeliveryProjectOverview"; scope: "environment"; error: ErrorEnvelope };
@@ -5485,10 +5421,6 @@ export interface APIPaths {
   "/environments/{environment}/settings": {
     get: { operationId: "getEnvironmentsEnvironmentSettings"; scope: "environment"; error: ErrorEnvelope };
   };
-  "/environments/{environment}/site/certificates": {
-    get: { operationId: "getEnvironmentsEnvironmentSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
-    post: { operationId: "postEnvironmentsEnvironmentSiteCertificates"; scope: "environment"; error: ErrorEnvelope };
-  };
   "/environments/{environment}/site/inventory": {
     get: { operationId: "getEnvironmentsEnvironmentSiteInventory"; scope: "environment"; error: ErrorEnvelope };
   };
@@ -5504,6 +5436,9 @@ export interface APIPaths {
   "/environments/{environment}/site/plan": {
     get: { operationId: "getEnvironmentsEnvironmentSitePlan"; scope: "environment"; error: ErrorEnvelope };
     put: { operationId: "putEnvironmentsEnvironmentSitePlan"; scope: "environment"; error: ErrorEnvelope };
+  };
+  "/environments/{environment}/site/plan/history": {
+    get: { operationId: "listDeliveryParamHistory"; scope: "environment"; error: ErrorEnvelope };
   };
   "/environments/{environment}/site/prechecks": {
     post: { operationId: "postEnvironmentsEnvironmentSitePrechecks"; scope: "environment"; error: ErrorEnvelope };

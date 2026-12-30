@@ -389,7 +389,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	artV3 := uploadTestArtifact(t, ts, client, "main", "orders-pkg", "3.0.0", "orders-3.0.0.tar.gz", payloadV3)
 
 	// Create config bound to orders (rev 1 & rev 2) and unbound shared config for orders-rb / billing.
-	cfgCreateResp, cfgCreateRaw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+	cfgCreateResp, cfgCreateRaw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name":        "orders.conf",
 		"application": "orders",
 		"content":     "PORT=8080\nVER=1\n",
@@ -403,7 +403,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	}
 	_ = json.Unmarshal(cfgCreateRaw, &cfgRev1)
 
-	cfgUpdResp, cfgUpdRaw := doJSON(http.MethodPut, "/api/v1/environments/main/configs/"+cfgRev1.ID, map[string]any{
+	cfgUpdResp, cfgUpdRaw := doJSON(http.MethodPut, "/api/v1/environments/main/config-center/files/"+cfgRev1.ID, map[string]any{
 		"expectedVersion": 1,
 		"content":         "PORT=8081\nVER=2\n",
 	}, nil)
@@ -416,12 +416,12 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 	_ = json.Unmarshal(cfgUpdRaw, &cfgRev2)
 
 	// Verify config version history returns both revisions.
-	histResp, histRaw := doJSON(http.MethodGet, "/api/v1/environments/main/configs/"+cfgRev1.ID+"/versions", nil, nil)
+	histResp, histRaw := doJSON(http.MethodGet, "/api/v1/environments/main/config-center/files/"+cfgRev1.ID+"/versions", nil, nil)
 	if histResp.StatusCode != http.StatusOK || !strings.Contains(string(histRaw), cfgRev1.VersionID) || !strings.Contains(string(histRaw), cfgRev2.VersionID) {
 		t.Fatalf("config history check failed: %d %s", histResp.StatusCode, string(histRaw))
 	}
 
-	sharedCfgResp, sharedCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+	sharedCfgResp, sharedCfgRaw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 		"name":    "shared.conf",
 		"content": "MODE=v1\n",
 	}, nil)
@@ -433,7 +433,7 @@ func TestP606RealAgentLifecycleRetryCancelEventsRollbackPostgres(t *testing.T) {
 		VersionID string `json:"versionId"`
 	}
 	_ = json.Unmarshal(sharedCfgRaw, &sharedCfgV1)
-	sharedCfgV2Resp, sharedCfgV2Raw := doJSON(http.MethodPut, "/api/v1/environments/main/configs/"+sharedCfgV1.ID, map[string]any{
+	sharedCfgV2Resp, sharedCfgV2Raw := doJSON(http.MethodPut, "/api/v1/environments/main/config-center/files/"+sharedCfgV1.ID, map[string]any{
 		"expectedVersion": 1,
 		"content":         "MODE=v2\n",
 	}, nil)

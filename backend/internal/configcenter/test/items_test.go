@@ -79,7 +79,7 @@ func (c center) audits(action string) (n int) {
 
 func TestItemsPagePastTwoHundredPostgres(t *testing.T) {
 	c := newCenter(t)
-	for _, q := range []string{"labelId=default&labelId=other", "sensitive=true&sensitive=false", "q=%zz", "limit=9", "filter[labelId]=default"} {
+	for _, q := range []string{"scope=environment&labelId=other", "sensitive=true&sensitive=false", "q=%zz", "limit=9", "filter[labelId]=default"} {
 		c.status(http.MethodGet, "/items?"+q, nil, http.StatusBadRequest)
 	}
 	label := c.label("支付")
@@ -101,7 +101,7 @@ func TestItemsPagePastTwoHundredPostgres(t *testing.T) {
 		t.Fatalf("翻完三页只看到 %d 个", len(seen))
 	}
 	for query, want := range map[string]int{
-		"labelId=" + label.ID: 225, "labelId=default": 226, "sensitive=true": 1, "sensitive=false": 450,
+		"labelId=" + label.ID: 225, "scope=environment": 226, "sensitive=true": 1, "sensitive=false": 450,
 		"q=key_0450": 1, "q=" + "v450": 1, "q=%E6%94%AF%E4%BB%98%E7%BD%91%E5%85%B3": 1, "q=s3cret": 0, "q=%25": 0,
 		"labelId=" + label.ID + "&q=KEY_000": 4,
 	} {
@@ -111,7 +111,7 @@ func TestItemsPagePastTwoHundredPostgres(t *testing.T) {
 	}
 	var labels configcenter.ConfigLabelList
 	c.h.API(http.MethodGet, c.base+"/labels", nil, http.StatusOK, &labels)
-	if len(labels.Items) != 1 || labels.Items[0].ItemCount != 225 || labels.DefaultItemCount != 226 {
+	if len(labels.Items) != 1 || labels.Items[0].ItemCount != 225 || labels.EnvironmentCount != 226 {
 		t.Fatalf("标签计数不对：%+v", labels)
 	}
 	c.refused(http.MethodGet, "/items?sensitive=maybe", nil, "sensitive")
@@ -121,7 +121,7 @@ func TestItemEditsKeepSecretsAndHistoryPostgres(t *testing.T) {
 	c := newCenter(t)
 	const canary = "plain-canary-2026"
 	item := c.create(map[string]any{"key": " DB_PASS ", "value": canary, "description": "数据库"})
-	if item.Key != "DB_PASS" || item.Value != canary || item.Revision != 1 || item.LabelName != "默认标签" || item.UpdatedBy == "" {
+	if item.Key != "DB_PASS" || item.Value != canary || item.Revision != 1 || item.LabelName != "环境参数" || item.UpdatedBy == "" {
 		t.Fatalf("新建结果不对：%+v", item)
 	}
 	put := func(body map[string]any) (out configcenter.ConfigItem) {
@@ -138,6 +138,7 @@ func TestItemEditsKeepSecretsAndHistoryPostgres(t *testing.T) {
 	if !secret.Sensitive || secret.Value != "" || secret.Revision != 2 {
 		t.Fatalf("敏感项不对：%+v", secret)
 	}
+	c.refused(http.MethodPut, at, map[string]any{"revision": 2, "key": "DB_PASS", "serviceName": "orders", "sensitive": true}, "value")
 	kept := put(map[string]any{"revision": 2, "key": "DB_PASSWORD", "sensitive": true, "description": "改名"})
 	if kept.Revision != 3 || kept.Key != "DB_PASSWORD" {
 		t.Fatalf("改名后不对：%+v", kept)
@@ -225,7 +226,7 @@ func TestLabelsPostgres(t *testing.T) {
 	c := newCenter(t)
 	label := c.label("订单")
 	c.refused(http.MethodPost, "/labels", map[string]any{"name": "订单"}, "name")
-	c.refused(http.MethodPost, "/labels", map[string]any{"name": "默认标签"}, "name")
+	c.refused(http.MethodPost, "/labels", map[string]any{"name": "环境参数"}, "name")
 	c.refused(http.MethodPost, "/labels", map[string]any{"name": ""}, "name")
 	var renamed configcenter.ConfigLabel
 	c.h.API(http.MethodPut, c.base+"/labels/"+label.ID, map[string]any{"name": "订单中心", "description": "说明"}, http.StatusOK, &renamed)
@@ -236,19 +237,23 @@ func TestLabelsPostgres(t *testing.T) {
 
 	inLabel := c.create(map[string]any{"key": "HOST", "value": "a", "labelId": label.ID})
 	other := c.create(map[string]any{"key": "HOST", "value": "b"})
-	if body := c.status(http.MethodDelete, "/labels/"+label.ID, nil, http.StatusConflict); !strings.Contains(body, "HOST") {
-		t.Fatalf("没有说明哪个键重复：%s", body)
-	}
+	c.status(http.MethodDelete, "/labels/"+label.ID, nil, http.StatusConflict)
 	c.status(http.MethodDelete, "/items/"+other.ID, nil, http.StatusOK)
+	// 即使没有同名环境参数，删除仍不得改变部署默认值。
+	c.status(http.MethodDelete, "/labels/"+label.ID, nil, http.StatusConflict)
+	if got := c.list("scope=environment"); got.Total != 0 {
+		t.Fatal("nonempty label moved")
+	}
+	c.status(http.MethodPut, "/items/"+inLabel.ID, map[string]any{"revision": 1, "key": "HOST", "value": "a"}, http.StatusOK)
 	c.status(http.MethodDelete, "/labels/"+label.ID, nil, http.StatusOK)
 	c.status(http.MethodDelete, "/labels/"+label.ID, nil, http.StatusNotFound)
-	if got := c.list("labelId=default"); got.Total != 1 || got.Items[0].ID != inLabel.ID {
-		t.Fatalf("删标签后配置项应移到默认标签：%+v", got)
+	if got := c.list("scope=environment"); got.Total != 1 || got.Items[0].ID != inLabel.ID {
+		t.Fatalf("显式移动到环境参数失败：%+v", got)
 	}
 	var history configcenter.ConfigItemRevisionPage
 	at := "/items/" + inLabel.ID
 	c.h.API(http.MethodGet, c.base+at+"/history", nil, http.StatusOK, &history)
-	if history.Total != 2 || len(history.Items) != 2 || history.Items[0].Revision != 2 || history.Items[0].LabelName != "默认标签" || history.Items[1].LabelName != "订单中心" {
+	if history.Total != 2 || len(history.Items) != 2 || history.Items[0].Revision != 2 || history.Items[0].LabelName != "环境参数" || history.Items[1].LabelName != "订单中心" {
 		t.Fatalf("移动后标签历史不对 %+v", history)
 	}
 	c.status(http.MethodPut, at, map[string]any{"revision": 1, "key": "HOST", "value": "stale"}, http.StatusConflict)
@@ -380,5 +385,54 @@ func TestConfigListSnapshotPostgres(t *testing.T) {
 	}
 	if after := c.list(""); after.Total != 2 || len(after.Items) != 2 {
 		t.Fatal("刷新后没有新配置项")
+	}
+}
+
+func TestScopedConfigItemsAndBatchPostgres(t *testing.T) {
+	c := newCenter(t)
+	tag := c.label("实验")
+	for _, scope := range []map[string]any{{}, {"labelId": tag.ID}, {"serviceName": "orders"}, {"serviceName": "billing"}} {
+		scope["key"] = "PORT"
+		scope["value"] = "8080"
+		c.create(scope)
+	}
+	c.refused(http.MethodPost, "/items", map[string]any{"key": "PORT", "serviceName": "orders", "value": "42"}, "key")
+	c.refused(http.MethodPost, "/items", map[string]any{"key": "PORT", "serviceName": "orders", "labelId": tag.ID, "value": "20"}, "serviceName")
+	c.refused(http.MethodPost, "/items", map[string]any{"key": "PORT", "serviceName": "   ", "value": "20"}, "serviceName")
+	for q, n := range map[string]int{"scope=environment": 1, "scope=service": 2, "scope=label": 1, "q=orders": 1, "serviceName=orders": 1, "q=PORT": 4} {
+		if got := c.list(q); got.Total != n {
+			t.Fatalf("scope %s: %d", q, got.Total)
+		}
+	}
+	var labels configcenter.ConfigLabelList
+	c.h.API(http.MethodGet, c.base+"/labels", nil, http.StatusOK, &labels)
+	if labels.ServiceCount != 2 || labels.EnvironmentCount != 1 || labels.Items[0].ItemCount != 1 {
+		t.Fatal(labels)
+	}
+	c.refused(http.MethodGet, "/items?scope=environment&serviceName=orders", nil, "scope")
+	rows := []map[string]string{{"key": "PORT", "value": "9000"}}
+	body := map[string]any{"serviceName": "orders", "items": rows}
+	var preview configcenter.ConfigItemBatchResult
+	c.h.API(http.MethodPost, c.base+"/items/batch", body, http.StatusOK, &preview)
+	body["previewId"] = preview.PreviewID
+	body["serviceName"] = "billing"
+	c.status(http.MethodPost, "/items/batch", body, http.StatusConflict)
+	body["serviceName"] = "orders"
+	c.status(http.MethodPost, "/items/batch", body, http.StatusOK)
+	for _, row := range c.list("").Items {
+		if row.ServiceName != "orders" {
+			if row.Value != "8080" || row.Revision != 1 {
+				t.Fatal("其他范围被覆盖")
+			}
+			continue
+		}
+		if row.Value != "9000" || row.Revision != 2 {
+			t.Fatal(row)
+		}
+		var hist configcenter.ConfigItemRevisionPage
+		c.h.API(http.MethodGet, c.base+"/items/"+row.ID+"/history", nil, http.StatusOK, &hist)
+		if len(hist.Items) != 2 || hist.Items[0].ServiceName != "orders" || hist.Items[1].Value != "8080" {
+			t.Fatal(hist)
+		}
 	}
 }

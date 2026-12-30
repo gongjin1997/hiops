@@ -393,10 +393,6 @@ function EnvBasicSection({ env }: { env: SystemEnvironment }) {
         columns={2}
         items={[
           {
-            label: E.basic.paramMode,
-            value: env.localDeploymentParameters ? E.paramLocal : E.paramTemplate,
-          },
-          {
             label: E.maintenance.label,
             value: env.maintenanceReadOnly ? E.maintenance.on : E.maintenance.off,
           },

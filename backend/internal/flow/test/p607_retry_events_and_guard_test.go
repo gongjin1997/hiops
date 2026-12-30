@@ -50,7 +50,7 @@ func TestFlowP607RetryEventOrderBranchIsolationAndSkippedGuardPostgres(t *testin
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
 		"name": "p607-retry-cfg", "content": "K=1\n",
 	}, http.StatusCreated, &cfg)
 
@@ -506,7 +506,7 @@ func TestFlowSupersededRetryConflictAtomicityAndPreDispatchRecoveryPostgres(t *t
 	var cfg struct {
 		VersionID string `json:"versionId"`
 	}
-	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/configs", map[string]any{
+	h.API(http.MethodPost, "/api/v1/environments/"+h.EnvID+"/config-center/files", map[string]any{
 		"name": "sup-cfg", "content": "S=1\n",
 	}, http.StatusCreated, &cfg)
 

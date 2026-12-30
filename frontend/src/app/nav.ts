@@ -134,6 +134,10 @@ export const NAV: NavGroup[] = [
     children: [
       leaf('config.items', 'config.items', 'config/items', ['config.item:read']),
       leaf('config.files', 'config.files', 'config/files', ['config.file:read']),
+      leaf('config.manifests', 'config.manifests', 'config/manifests', ['config.file:read']),
+      leaf('config.certificates', 'config.certificates', 'config/certificates', [
+        'config.item:read',
+      ]),
       leaf('config.masterdata', 'config.masterdata', 'config/master-data', ['config.item:read']),
       leaf('config.dictionary', 'config.dictionaries', 'config/dictionary', ['config.item:read']),
     ],

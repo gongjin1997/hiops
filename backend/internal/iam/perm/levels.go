@@ -82,7 +82,6 @@ var permissionLevels = map[string]Level{
 	// 管理（任务书 2.3 指定 12 项）
 	PermEnvSettingsWrite:     LevelManage,
 	PermEnvMemberWrite:       LevelManage,
-	PermDeliveryParamReveal:  LevelManage,
 	PermConfigItemReveal:     LevelManage,
 	PermOpsAccountWrite:      LevelManage,
 	PermNodeAgentWrite:       LevelManage,

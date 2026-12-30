@@ -76,7 +76,7 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "release", DefaultName: "发布管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/release", DefaultOrder: 40},
 		{Key: "deploy", DefaultName: "应用部署", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/apps", DefaultOrder: 50},
 		{Key: "assets", DefaultName: "资产管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/assets", DefaultOrder: 60},
-		{Key: "config", DefaultName: "配置管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config", DefaultOrder: 70},
+		{Key: "config", DefaultName: "配置中心", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config", DefaultOrder: 70},
 		{Key: "ops", DefaultName: "运维作业", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/ops", DefaultOrder: 80},
 		{Key: "gateway", DefaultName: "接口管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/api", DefaultOrder: 90},
 		{Key: "observe", DefaultName: "监控告警", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/monitor", DefaultOrder: 100},
@@ -109,9 +109,11 @@ func CanonicalNavigationDefs() []NavigationItemDef {
 		{Key: "assets.groups", ParentKey: "assets", DefaultName: "动态分组", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/assets/groups", RequiredAnyOf: []string{perm.PermCMDBAssetRead}, DefaultOrder: 50},
 		{Key: "assets.models", ParentKey: "assets", DefaultName: "资产模型", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/assets/models", RequiredAnyOf: []string{perm.PermCMDBAssetRead}, DefaultOrder: 60},
 
-		// 配置管理 (4)
-		{Key: "config.items", ParentKey: "config", DefaultName: "配置中心", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/items", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 10},
+		// 配置中心 (5)
+		{Key: "config.items", ParentKey: "config", DefaultName: "参数配置", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/items", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 10},
 		{Key: "config.files", ParentKey: "config", DefaultName: "配置文件", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/files", RequiredAnyOf: []string{perm.PermConfigFileRead}, DefaultOrder: 20},
+		{Key: "config.manifests", ParentKey: "config", DefaultName: "容器清单", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/manifests", RequiredAnyOf: []string{perm.PermConfigFileRead}, DefaultOrder: 22},
+		{Key: "config.certificates", ParentKey: "config", DefaultName: "证书管理", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/certificates", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 25},
 		{Key: "config.masterdata", ParentKey: "config", DefaultName: "基础数据", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/master-data", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 30},
 		{Key: "config.dictionaries", ParentKey: "config", DefaultName: "数据字典", Scope: perm.ScopeEnvironment, Path: "/console/env/{env}/config/dictionary", RequiredAnyOf: []string{perm.PermConfigItemRead}, DefaultOrder: 40},
 

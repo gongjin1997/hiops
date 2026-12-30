@@ -297,6 +297,10 @@ func FailGate(w http.ResponseWriter, status int, message string, violations []Ga
 // RequestIDHeader is the correlation key shared with the audit middleware.
 const RequestIDHeader = "X-Request-Id"
 
+// ValidSlug 校验应用、编排步骤和网关别名使用的短标识。
+func ValidSlug(s string) bool { return len(s) <= 64 && slugPattern.MatchString(s) }
+
+var slugPattern = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]*$`)
 var requestIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 var generatedRequestID = regexp.MustCompile(`^req_[0-9a-f]{24}$`)
 

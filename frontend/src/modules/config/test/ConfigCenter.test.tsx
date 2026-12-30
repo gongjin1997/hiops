@@ -9,7 +9,8 @@ import { Component } from '../routes'
 
 const T = msg.config
 const labels = {
-  defaultItemCount: 2,
+  serviceCount: 0,
+  environmentCount: 2,
   items: [{ id: 'l1', name: '数据库', description: '库地址', itemCount: 30 }],
 }
 const row = (id: string, more: Partial<ConfigItem> = {}): ConfigItem => ({
@@ -19,6 +20,7 @@ const row = (id: string, more: Partial<ConfigItem> = {}): ConfigItem => ({
   sensitive: false,
   description: '',
   labelId: 'l1',
+  serviceName: '',
   labelName: '数据库',
   revision: 3,
   updatedBy: 'user:ops',
@@ -180,4 +182,26 @@ it('粘贴的内容和现在一样时没有保存按钮', async () => {
   await paste('a=1')
   await screen.findByText(T.paste.same)
   expect(screen.queryByRole('button', { name: /保存/ })).toBeNull()
+})
+
+it('按参数范围查询，服务批量预览和确认必须使用同一服务', async () => {
+  const page = open('config/items?label=service')
+  await screen.findByText('key.a')
+  expect(page.lastQuery('/config-center/items')).toMatchObject({ scope: 'service' })
+  page.answer('POST /config-center/items/batch', ({ body }: Call) => ({
+    previewId: 'svc',
+    saved: !!body.previewId,
+    items: [{ key: 'PORT', action: 'create', before: '' }],
+  }))
+  await press(T.paste.action)
+  await paste('PORT=9000')
+  await screen.findByText(T.itemForm.serviceRequired)
+  expect(page.writes()).toEqual([])
+  fireEvent.change(screen.getByLabelText(new RegExp(T.itemForm.service)), {
+    target: { value: 'orders' },
+  })
+  await press(T.paste.preview)
+  await press(T.paste.save(1))
+  await waitFor(() => expect(page.writes()).toHaveLength(2))
+  expect(page.writes().map((w) => w.body.serviceName)).toEqual(['orders', 'orders'])
 })

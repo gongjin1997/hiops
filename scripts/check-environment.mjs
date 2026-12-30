@@ -39,7 +39,7 @@ f.set("name", "release-check");
 f.set("version", "1.0");
 const art = await owner(p + "/artifacts", "POST", f, null, 201);
 const cfg = await owner(
-  p + "/configs",
+  p + "/config-center/files",
   "POST",
   { name: "env", content: "MODE=prod" },
   null,
@@ -299,13 +299,13 @@ await saveApp(manager, "orders", { name: "重复登记" }, 409);
 assert.equal((await saveApp(manager, "orders", { name: "订单服务", revision: 1 })).revision, 2);
 await saveApp(manager, "orders", { name: "拿旧修订保存", revision: 1 }, 409);
 // 配置文件：同名只有一份，改一次多一个修订，拿旧修订保存要报冲突。
-const service = await owner(p + "/configs", "POST", { name: "service", content: "port=9090\n" }, randomUUID(), 201);
-await owner(p + "/configs", "POST", { name: "service", content: "port=1\n" }, randomUUID(), 409);
-const revised = await owner(p + "/configs/" + service.id, "PUT", { expectedVersion: 1, content: "port=9091\n" });
-await owner(p + "/configs/" + service.id, "PUT", { expectedVersion: 1, content: "port=4\n" }, randomUUID(), 409);
-const history = (await reader(p + "/configs/" + service.id + "/versions")).items;
+const service = await owner(p + "/config-center/files", "POST", { name: "service", content: "port=9090\n" }, randomUUID(), 201);
+await owner(p + "/config-center/files", "POST", { name: "service", content: "port=1\n" }, randomUUID(), 409);
+const revised = await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, content: "port=9091\n" });
+await owner(p + "/config-center/files/" + service.id, "PUT", { expectedVersion: 1, content: "port=4\n" }, randomUUID(), 409);
+const history = (await reader(p + "/config-center/files/" + service.id + "/versions")).items;
 assert.deepEqual(history.map((v) => v.version).sort(), [1, 2]);
-const configs = (await reader(p + "/configs")).items;
+const configs = (await reader(p + "/config-center/files")).items;
 assert.equal(history.find((v) => v.versionId === revised.versionId).content, "port=9091\n");
 assert.equal(configs.find((v) => v.versionId === revised.versionId).id, service.id);
 assert.ok(configs.every((v) => !Object.hasOwn(v, "content")));
@@ -335,7 +335,7 @@ for (const [method, path, body] of [
   ["POST", wf + "/runs", arg],
   ["POST", p + "/nodes", { name: "node-d", address: "192.0.2.14" }],
   ["PUT", p + "/applications/orders", { name: "维护中改名", revision: 2 }],
-  ["PUT", p + "/configs/" + service.id, { expectedVersion: 2, content: "port=2\n" }],
+  ["PUT", p + "/config-center/files/" + service.id, { expectedVersion: 2, content: "port=2\n" }],
 ]) {
   const refused = await manager(path, method, body, randomUUID(), 409);
   assert.equal(refused.error.code, "environment_maintenance", path);
@@ -344,10 +344,10 @@ assert.equal((await reader(releases)).items.length, 3);
 await maintain(false);
 await saveApp(manager, "orders", { name: "订单", revision: 2 });
 console.log("PASS maintenance: reads stay open, release, workflow, node, application and configuration writes 409 until it ends");
-await reader(p + "/configs");
+await reader(p + "/config-center/files");
 const metrics = await reader(p + "/telemetry?hours=1");
 assert.ok(
-  metrics.routes.some((r) => r.route.includes("/configs") && r.calls > 0),
+  metrics.routes.some((r) => r.route.includes("/config-center/files") && r.calls > 0),
 );
 assert.ok(
   metrics.routes.every(

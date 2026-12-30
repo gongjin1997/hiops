@@ -128,7 +128,7 @@ func (s *Service) listInstalledServiceOperations(w http.ResponseWriter, r *http.
 		return
 	}
 	node, app := r.PathValue("node"), q.Get("application")
-	if !release.ValidReleaseText(node, 128) || !release.ApplicationSlug.MatchString(app) {
+	if !release.ValidReleaseText(node, 128) || !httpx.ValidSlug(app) {
 		httpx.Fail(w, http.StatusBadRequest, "请提供有效的登记节点和应用")
 		return
 	}
@@ -156,7 +156,7 @@ func (s *Service) submitInstalledServiceOperation(w http.ResponseWriter, r *http
 	}
 	var input NodeInstalledServiceOperationRequest
 	if httpx.StrictJSON(http.MaxBytesReader(w, r.Body, 4<<10), &input) != nil || !release.ValidReleaseText(node, 128) ||
-		!release.ApplicationSlug.MatchString(input.Application) || !release.ValidReleaseText(input.ReleaseID, 128) ||
+		!httpx.ValidSlug(input.Application) || !release.ValidReleaseText(input.ReleaseID, 128) ||
 		!release.ValidReleaseText(input.TaskID, 128) || !agentproto.ValidInstalledServiceAction(input.Action) {
 		httpx.Fail(w, http.StatusBadRequest, "已安装软件的服务动作无效")
 		return

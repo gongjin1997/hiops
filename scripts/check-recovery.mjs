@@ -142,7 +142,7 @@ try {
   form.set("version", "1.1.0");
   form.set("file", new Blob([payloadText], { type: "text/plain" }), "pkg.txt");
   const art = await req(p + "/artifacts", "POST", form);
-  const cfg = await req(p + "/configs", "POST", {
+  const cfg = await req(p + "/config-center/files", "POST", {
     name: "recover-cfg-" + tag,
     content: JSON.stringify({ environment: "staging", logLevel: "info" }),
   });

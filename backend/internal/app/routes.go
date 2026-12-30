@@ -11,7 +11,6 @@ import (
 	"hiops/internal/cmdb/topology"
 	"hiops/internal/configcenter"
 	"hiops/internal/delivery/k8s"
-	"hiops/internal/delivery/parameter"
 	deployapi "hiops/internal/deploy/api"
 	"hiops/internal/deploy/apicall"
 	"hiops/internal/envapi"
@@ -141,13 +140,6 @@ func (s *Server) buildHandler() http.Handler {
 	s.Versions.RegisterRoutes(m)
 	siteSvc := s.Sites
 	siteSvc.RegisterRoutes(m)
-	parameter.API{
-		ControlDB:     s.DB,
-		CredentialKey: s.options.Delivery.CredentialKey,
-		Routes:        s.Routes,
-		EnvDB:         s.Envs.Open,
-		ProjectAuth:   iamSvc.Project,
-	}.RegisterRoutes(m)
 	k8s.API{
 		DB:            s.DB,
 		CredentialKey: s.options.Delivery.CredentialKey,

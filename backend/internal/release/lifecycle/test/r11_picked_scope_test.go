@@ -106,7 +106,7 @@ func TestReleaseR11PickedScopeRetryAndRollbackPostgres(t *testing.T) {
 		{"r11-cfg-v1", "VER=1\n", &cfgV1},
 		{"r11-cfg-v2", "VER=2\n", &cfgV2},
 	} {
-		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/configs", map[string]any{
+		resp, raw := doJSON(http.MethodPost, "/api/v1/environments/main/config-center/files", map[string]any{
 			"name":    tc.name,
 			"content": tc.content,
 		}, nil)

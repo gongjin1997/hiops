@@ -19,7 +19,8 @@ type StackParameterPreviewRequest struct {
 	TemplateID       string   `json:"templateId" required:"true" label:"模板编号"`
 	TemplateVersion  string   `json:"templateVersion" required:"true" label:"模板版本"`
 	TemplateRevision string   `json:"templateRevision" required:"true" label:"当前选用的模板修订"`
-	ConfigLabelIDs   []string `json:"configLabelIds" required:"true" label:"标签编号，空数组选用环境全局参数"`
+	ServiceName      string   `json:"serviceName,omitempty" label:"关联服务" maxLength:"128"`
+	ConfigLabelIDs   []string `json:"configLabelIds" required:"true" label:"配置标签，未命中时依次读取服务与环境参数"`
 	ManualKeys       []string `json:"manualKeys" required:"true" label:"本次手填的参数键，不传值"`
 }
 
@@ -32,7 +33,7 @@ type StackParameterPreview struct {
 type StackParameterItem struct {
 	Key       string `json:"key" required:"true" label:"参数键"`
 	Type      string `json:"type" required:"true" label:"模板参数类型" enum:"string,host,bool"`
-	Source    string `json:"source" required:"true" label:"来源" enum:"manual,label,global,default,missing,conflict"`
+	Source    string `json:"source" required:"true" label:"来源" enum:"manual,label,service,environment,default,missing,conflict"`
 	Missing   bool   `json:"missing" required:"true" label:"未配置"`
 	LabelID   string `json:"labelId,omitempty" label:"命中标签"`
 	LabelName string `json:"labelName,omitempty" label:"命中标签名称"`
@@ -62,17 +63,17 @@ func (in CreateInput) Selection() StackParameterPreviewRequest {
 	for k := range in.Parameters {
 		keys = append(keys, k)
 	}
-	return StackParameterPreviewRequest{TemplateID: in.TemplateID, TemplateVersion: in.TemplateVersion, TemplateRevision: in.TemplateRevision, ConfigLabelIDs: in.ConfigLabelIDs, ManualKeys: keys}
+	return StackParameterPreviewRequest{TemplateID: in.TemplateID, TemplateVersion: in.TemplateVersion, TemplateRevision: in.TemplateRevision, ServiceName: strings.TrimSpace(in.ServiceName), ConfigLabelIDs: in.ConfigLabelIDs, ManualKeys: keys}
 }
 
-func validList(values []string, labels bool) bool {
+func validList(values []string) bool {
 	if values == nil {
 		return false
 	}
 	slices.Sort(values)
 	for i, v := range values {
 		if v == "" || !utf8.ValidString(v) || strings.TrimSpace(v) != v || strings.IndexFunc(v, unicode.IsControl) >= 0 || utf8.RuneCountInString(v) > 128 ||
-			(i > 0 && v == values[i-1]) || labels && strings.EqualFold(v, "global") {
+			(i > 0 && v == values[i-1]) {
 			return false
 		}
 	}
@@ -87,9 +88,11 @@ func (in StackParameterPreviewRequest) Validate(w http.ResponseWriter) bool {
 		httpx.FailField(w, "templateVersion", "请选择模板版本")
 	case strings.TrimSpace(in.TemplateRevision) == "":
 		httpx.FailField(w, "templateRevision", "请重新读取模板修订")
-	case !validList(in.ConfigLabelIDs, true):
-		httpx.FailField(w, "configLabelIds", "标签编号须唯一有效，全局配置请传空数组")
-	case !validList(in.ManualKeys, false):
+	case strings.TrimSpace(in.ServiceName) != in.ServiceName || utf8.RuneCountInString(in.ServiceName) > 128 || strings.IndexFunc(in.ServiceName, unicode.IsControl) >= 0:
+		httpx.FailField(w, "serviceName", "请填写有效的关联服务名称")
+	case !validList(in.ConfigLabelIDs):
+		httpx.FailField(w, "configLabelIds", "标签编号须唯一有效，没有标签时请传空数组")
+	case !validList(in.ManualKeys):
 		httpx.FailField(w, "manualKeys", "请传入唯一有效的手填参数键数组")
 	default:
 		return true
@@ -102,7 +105,7 @@ func (in StackParameterPreviewRequest) Validate(w http.ResponseWriter) bool {
 func CreateSchema() map[string]any {
 	fields := map[string]any{
 		"parameters":     map[string]any{"type": "object", "title": "部署参数值", "additionalProperties": true, "description": "参数来源启用时只传手填值"},
-		"configLabelIds": map[string]any{"type": "array", "title": "配置标签编号列表", "items": map[string]any{"type": "string"}, "description": "空数组选全局，与模板版本、模板修订、来源修订一起传入"},
+		"configLabelIds": map[string]any{"type": "array", "title": "配置标签编号列表", "items": map[string]any{"type": "string"}, "description": "空数组只使用服务和环境参数，与模板版本、模板修订、来源修订一起传入"},
 	}
 	titles := map[string]string{
 		"templateId":              "模板编号",

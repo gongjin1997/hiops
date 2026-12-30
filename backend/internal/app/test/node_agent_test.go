@@ -1399,8 +1399,8 @@ func TestCatalogRouteRegistration(t *testing.T) {
 	for _, route := range []struct{ method, suffix string }{
 		{"GET", "/nodes"}, {"POST", "/nodes"},
 		{"POST", "/nodes/n/offline"}, {"POST", "/nodes/n/rotate"},
-		{"GET", "/configs"}, {"POST", "/configs"},
-		{"PUT", "/configs/c"}, {"GET", "/configs/c/versions"},
+		{"GET", "/config-center/files"}, {"POST", "/config-center/files"},
+		{"PUT", "/config-center/files/c"}, {"GET", "/config-center/files/c/versions"},
 		{"GET", "/artifacts"}, {"POST", "/artifacts"},
 		{"GET", "/artifacts/a/download"},
 	} {

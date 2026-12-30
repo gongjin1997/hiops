@@ -44,7 +44,7 @@ func call(t *testing.T, h *sampleproduct.ClusterHarness, method, path string, in
 		t.Fatal("cacheable preview")
 	}
 	if !strings.HasSuffix(path, "templates") {
-		for _, bad := range []string{"private-marker", "secretEncB64", "config_items", "delivery_parameters", "secretValue", "encryptedValue", "password_hash", "credentialKey"} {
+		for _, bad := range []string{"private-marker", "secretEncB64", "config_items", "secretValue", "encryptedValue", "password_hash", "credentialKey"} {
 			if bytes.Contains(data, []byte(bad)) {
 				t.Fatal("sensitive data in response")
 			}
@@ -81,13 +81,11 @@ func item(t *testing.T, h *sampleproduct.ClusterHarness, id, l, key, value strin
 	exec(t, h.EnvDB(), `INSERT INTO config_items(id,label_id,key,value) VALUES($1,$2,$3,$4)
  ON CONFLICT(id) DO UPDATE SET value=excluded.value,sensitive=false,secret=NULL`, id, l, key, value)
 }
-func global(t *testing.T, h *sampleproduct.ClusterHarness, key, value string, sensitive bool) {
+func envValue(t *testing.T, h *sampleproduct.ClusterHarness, key, value string, sensitive bool) {
 	t.Helper()
-	exec(t, h.EnvDB(), `INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid,sensitive)
- VALUES($1,$1,$2,'global',$3,$4) ON CONFLICT(id) DO UPDATE SET key_value=excluded.key_value,sensitive=excluded.sensitive`, key, value, h.EnvID, sensitive)
-}
-func local(t *testing.T, h *sampleproduct.ClusterHarness, on bool) {
-	exec(t, h.DB, `UPDATE env_environments SET local_deployment_parameters=$1 WHERE id=$2`, on, h.EnvID)
+	exec(t, h.EnvDB(), `INSERT INTO config_items(id,key,value,sensitive,secret)
+ VALUES($1,$1,CASE WHEN $3 THEN '' ELSE $2 END,$3,CASE WHEN $3 THEN 'x'::bytea END)
+ ON CONFLICT(id) DO UPDATE SET value=excluded.value,secret=excluded.secret,sensitive=excluded.sensitive,revision=config_items.revision+1`, key, value, sensitive)
 }
 func read(t *testing.T, h *sampleproduct.ClusterHarness, in selection) preview {
 	t.Helper()
@@ -102,7 +100,7 @@ func read(t *testing.T, h *sampleproduct.ClusterHarness, in selection) preview {
 }
 func submit(in selection, p preview, values obj) obj {
 	return obj{"templateId": in.TemplateID, "templateVersion": in.TemplateVersion, "templateRevision": in.TemplateRevision,
-		"parameterSourceRevision": p.ParameterSourceRevision, "configLabelIds": in.ConfigLabelIDs, "name": "example", "parameters": values}
+		"serviceName": in.ServiceName, "parameterSourceRevision": p.ParameterSourceRevision, "configLabelIds": in.ConfigLabelIDs, "name": "example", "parameters": values}
 }
 func count(t *testing.T, h *sampleproduct.ClusterHarness) string {
 	t.Helper()
@@ -141,32 +139,32 @@ func TestStackSourcesPrecedencePostgres(t *testing.T) {
 	item(t, h, "r2", "L2", "region", "west")
 	item(t, h, "node", "L1", "nodes", "node1;node2")
 	item(t, h, "skip", "L1", "unrelated", "private-marker")
-	global(t, h, "region", "global", false)
-	global(t, h, "enabled", "false", false)
-	global(t, h, "nodes", "a;b c", false)
-	global(t, h, "local.cfg", "dot", false)
-	global(t, h, "local-cfg", "dash", false)
-	local(t, h, false)
+	envValue(t, h, "region", "global", false)
+	envValue(t, h, "enabled", "false", false)
+	envValue(t, h, "nodes", "a;b c", false)
+	envValue(t, h, "local.cfg", "dot", false)
+	envValue(t, h, "local-cfg", "dash", false)
 	before := count(t, h)
-	p := read(t, h, in)
-	expect(t, p, "enabled", "default", "true")
-	expect(t, p, "region", "default", "default")
-	expect(t, p, "nodes", "missing", "")
-	local(t, h, true)
 	g := read(t, h, in)
-	expect(t, g, "enabled", "global", "false")
-	expect(t, g, "region", "global", "global")
-	expect(t, g, "nodes", "global", "a,b,c")
-	expect(t, g, "local_cfg", "global", "dash")
-	if p.ParameterSourceRevision == g.ParameterSourceRevision {
-		t.Fatal("same token across modes")
+	expect(t, g, "enabled", "environment", "false")
+	expect(t, g, "region", "environment", "global")
+	expect(t, g, "nodes", "environment", "a,b,c")
+	expect(t, g, "local_cfg", "missing", "")
+	exec(t, h.EnvDB(), `INSERT INTO config_items(id,service_name,key,value) VALUES('s-region','orders','region','near'), ('s-port','orders','port','8010'),('t-port','other','port','9090')`)
+	in.ServiceName = "orders"
+	svc := read(t, h, in)
+	expect(t, svc, "port", "service", "8010")
+	expect(t, svc, "region", "service", "near")
+	expect(t, svc, "enabled", "environment", "false")
+	if g.ParameterSourceRevision == svc.ParameterSourceRevision {
+		t.Fatal("service was not bound")
 	}
 	in.ConfigLabelIDs = []string{"L1"}
 	in.ManualKeys = []string{"enabled"}
 	a := read(t, h, in)
 	expect(t, a, "enabled", "manual", "")
 	expect(t, a, "region", "label", "east")
-	expect(t, a, "port", "default", "80")
+	expect(t, a, "port", "service", "8010")
 	expect(t, a, "nodes", "label", "node1,node2")
 	expect(t, a, "local_cfg", "missing", "")
 	if len(a.Items) != 5 || a.Items[1].LabelID != "L1" || a.Items[1].LabelName != "一组" {
@@ -185,7 +183,7 @@ func TestStackSourcesPrecedencePostgres(t *testing.T) {
 	if before != count(t, h) {
 		t.Fatal("preview wrote data")
 	}
-	t.Log("evidence manual keys without values, two-label conflict in either order, scoped host list, global switch and normalized spelling, no global fallback under a label")
+	t.Log("evidence manual keys without values, two-label conflict in either order, scoped host list, exact spelling and service fallback under a label")
 }
 
 func TestStackSourcesProtectedPostgres(t *testing.T) {
@@ -204,14 +202,13 @@ func TestStackSourcesProtectedPostgres(t *testing.T) {
 		expect(t, read(t, h, in), "region", "conflict", "")
 	}
 	in.ConfigLabelIDs = []string{}
-	local(t, h, true)
-	global(t, h, "region", "private-marker", true)
-	global(t, h, "enabled", "not-bool", false)
+	envValue(t, h, "region", "private-marker", true)
+	envValue(t, h, "enabled", "not-bool", false)
 	p := read(t, h, in)
 	expect(t, p, "region", "conflict", "")
 	expect(t, p, "enabled", "conflict", "")
-	for _, prefix := range []string{recordformat.ParameterPrefix, recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
-		global(t, h, "region", prefix+"private-marker", false)
+	for _, prefix := range []string{"hiops:v1:", recordformat.V1().Envelope.Parameter, "hiops:v27:"} {
+		envValue(t, h, "region", prefix+"private-marker", false)
 		expect(t, read(t, h, in), "region", "conflict", "")
 	}
 	if before != count(t, h) {
@@ -250,13 +247,13 @@ func TestStackSourcesSnapshotPostgres(t *testing.T) {
 	if err = tx.Rollback(); err != nil {
 		t.Fatal(err)
 	}
-	exec(t, h.EnvDB(), `ALTER TABLE delivery_parameters RENAME TO unavailable_parameters`)
-	local(t, h, false)
-	in.ConfigLabelIDs = []string{}
-	expect(t, read(t, h, in), "region", "default", "default")
-	local(t, h, true)
-	call(t, h, "POST", endpoint(h), in, 500, nil, nil)
-	in.ConfigLabelIDs = []string{"one"}
-	expect(t, read(t, h, in), "region", "default", "default")
-	t.Log("evidence concurrent source table write causes admission conflict without waiting, disabled globals and specific labels skip global storage")
+	// 切换到同值的服务，或同值更新后仍须重新确认。
+	in.ServiceName = "orders"
+	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
+	in.ServiceName = ""
+	envValue(t, h, "region", "east", false)
+	p = read(t, h, in)
+	expect(t, p, "region", "environment", "east")
+	envValue(t, h, "region", "east", false)
+	call(t, h, "POST", stacks(h), submit(in, p, obj{}), 409, nil, nil)
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hiops/internal/configcenter"
 	"maps"
 	"slices"
 	"sort"
@@ -43,7 +44,7 @@ func (s *Service) PrecheckInputDigestForTest(ctx context.Context, envID, version
 type precheckPlan struct {
 	bindings     []ServiceBinding
 	params       map[string]string
-	certificates []SiteCertificate
+	certificates []configcenter.Certificate
 	containers   []string
 	databases    map[string]dbconn.Connection
 }
@@ -99,7 +100,7 @@ func (s *Service) readPrecheckInputs(ctx context.Context, envID, projectID strin
 		in.services = slices.DeleteFunc(slices.Clone(pv.Services), func(sv version.ServiceSpec) bool {
 			return !slices.Contains(in.scope, sv.Name)
 		})
-		in.plan.certificates = slices.DeleteFunc(in.plan.certificates, func(c SiteCertificate) bool {
+		in.plan.certificates = slices.DeleteFunc(in.plan.certificates, func(c configcenter.Certificate) bool {
 			return c.ServiceName != "" && !slices.Contains(in.scope, c.ServiceName)
 		})
 	}
@@ -141,7 +142,7 @@ func (s *Service) readPrecheckPlanTx(ctx context.Context, tx *sql.Tx, envID, pro
 			return precheckPlan{}, err
 		}
 	}
-	certs, err := listCertificates(ctx, tx, envID)
+	certs, err := configcenter.ListCertificates(ctx, tx, envID)
 	if err != nil {
 		return precheckPlan{}, err
 	}

@@ -1,7 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type {
   CatalogArtifact as Artifact,
-  CatalogConfigRevision as Revision,
+  ConfigFileRevision as Revision,
   CatalogNode,
 } from '@/api/schema'
 import { releasePackages } from '@/domain/RepositoryFiles/catalog'
@@ -136,7 +136,7 @@ export function revision(c: Revision): Revision {
 }
 // 元数据按文件名和修订号降序排列，配置正文仅由配置编辑页读取。
 export async function configs(s: Scope, signal: AbortSignal) {
-  const rows = await list<Revision>(s, '/configs', signal, { revisions: 'all' })
+  const rows = await list<Revision>(s, '/config-center/files', signal, { revisions: 'all' })
   const files = new Map<string, Config>()
   for (const row of unique(rows.map(revision), (r) => r.versionId)) {
     const file = files.get(row.id)

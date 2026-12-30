@@ -15,7 +15,6 @@
   "name": "请填写有效的环境名称",
   "class": "环境类型无效",
   "description": "环境说明无效或过长",
-  "localDeploymentParameters": "请检查新部署的参数设置",
   "nameConflict": "环境名称已存在",
   "invalid": "环境设置未通过校验，请核对输入。",
   "conflict": "环境已更新，已保留当前输入。请核对最新记录后再编辑。",

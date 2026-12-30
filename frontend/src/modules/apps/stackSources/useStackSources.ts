@@ -28,29 +28,29 @@ export function useStackSources(
   template: DeployTemplate | undefined,
   permissions: string[],
   inputs: Record<string, string>,
+  serviceName: string,
 ) {
   const config = permissions.includes('config.item:read')
-  const global = permissions.includes('delivery.param:read')
-  const [mode, setMode] = useState<Mode>(global ? 'global' : 'template')
+  const [mode, setMode] = useState<Mode>(config ? 'config' : 'template')
   const [labels, setLabels] = useState<string[]>([])
   const [attempt, refresh] = useState(0)
   const [locked, setLocked] = useState<string>()
   const [reply, setReply] = useState<Reply>()
   const enabled = mode !== 'template' && !!template?.parameters.length
-  const permitted = mode === 'labels' ? config : global
   const empty = mode === 'labels' && !labels.length
   // 键集不变时不因每个输入字符重新预览，手填值只留在表单中。
   const keys = JSON.stringify(Object.keys(inputs).sort())
   const request = useMemo<StackParameterPreviewRequest | undefined>(() => {
-    if (!template || !enabled || !permitted || empty || locked) return undefined
+    if (!template || !enabled || !config || empty || locked) return undefined
     return {
       templateId: template.id,
       templateVersion: template.version,
       templateRevision: template.revision,
-      configLabelIds: mode === 'global' ? [] : labels,
+      serviceName: serviceName || undefined,
+      configLabelIds: labels,
       manualKeys: JSON.parse(keys),
     }
-  }, [template, enabled, permitted, empty, locked, mode, labels, keys])
+  }, [template, enabled, config, serviceName, empty, locked, labels, keys])
 
   // 不让预览进入查询缓存。身份、权限、模板、来源或键集变化后旧响应不可见。
   useEffect(() => {
@@ -75,7 +75,7 @@ export function useStackSources(
   const latest =
     request && reply?.request === request && reply.attempt === attempt ? reply : undefined
   const preview = latest?.preview
-  const problem = !permitted ? M.denied : locked || latest?.failure?.message
+  const problem = !config ? M.denied : locked || latest?.failure?.message
   const loading = !!request && !latest
   const blocked =
     (!!template && locked === M.changed) ||
@@ -92,9 +92,7 @@ export function useStackSources(
     mode,
     labels,
     enabled,
-    permitted,
     config,
-    global,
     loading,
     empty,
     blocked,

@@ -92,11 +92,11 @@ try {
     assert.equal(art.sha256, createHash("sha256").update(raw).digest("hex"));
     cfg =
       rev === 1
-        ? await op(p + "/configs", "POST", {
+        ? await op(p + "/config-center/files", "POST", {
             name: "orders",
             content: JSON.stringify({ revision: rev }),
           }, null, 201)
-        : await op(p + "/configs/" + cfg.id, "PUT", {
+        : await op(p + "/config-center/files/" + cfg.id, "PUT", {
             expectedVersion: cfg.version,
             content: JSON.stringify({ revision: rev }),
           });

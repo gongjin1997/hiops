@@ -299,7 +299,7 @@ func (h *eventsAuthHarness) seedRelease(envID, appName, idemKey string, addProgr
 	}
 	_ = json.Unmarshal(artRaw, &art)
 
-	cfgResp, cfgRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/configs", map[string]any{
+	cfgResp, cfgRaw := h.doClient(h.adminCli, http.MethodPost, "/api/v1/environments/"+envID+"/config-center/files", map[string]any{
 		"name":    "cfg-" + idemKey,
 		"content": "KEY=" + idemKey + "\n",
 	}, nil)

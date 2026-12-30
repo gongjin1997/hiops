@@ -69,20 +69,6 @@ type ParamValueView struct {
 	UpdatedAt time.Time `json:"updatedAt,omitempty"`
 }
 
-// SiteCertificate tracks TLS/service certificates and expiry alerts in an environment.
-type SiteCertificate struct {
-	ID            string    `json:"id"`
-	EnvID         string    `json:"envId"`
-	Name          string    `json:"name"`
-	ServiceName   string    `json:"serviceName,omitempty"`
-	Subject       string    `json:"subject,omitempty"`
-	ExpiresAt     time.Time `json:"expiresAt"`
-	DaysRemaining int       `json:"daysRemaining"`
-	ExpiryStatus  string    `json:"expiryStatus"` // "ok", "expiring_soon", "expired"
-	UpdatedBy     string    `json:"updatedBy,omitempty"`
-	UpdatedAt     time.Time `json:"updatedAt"`
-}
-
 // SitePlanView 只返回所选产品的服务规划和参数。
 type SitePlanView struct {
 	EnvID            string           `json:"envId"`
@@ -91,9 +77,7 @@ type SitePlanView struct {
 	Bindings         []ServiceBinding `json:"bindings"`
 	Parameters       []ParamValueView `json:"parameters"`
 	ValidationErrors []string         `json:"validationErrors,omitempty"`
-	// Suggestions are values from the parameter page's environment and
-	// service tabs for planned parameters with no saved value (D-02). They
-	// only prefill the form.
+	// 配置中心只为未绑定的参数提供预填建议。
 	Suggestions []ParamSuggestion `json:"suggestions,omitempty"`
 }
 
@@ -111,16 +95,6 @@ type SavePlanRequest struct {
 	VersionID  string            `json:"versionId,omitempty" label:"产品版本编号"`
 	Bindings   []ServiceBinding  `json:"bindings,omitempty" label:"服务部署绑定"`
 	Parameters []ParamValueInput `json:"parameters,omitempty" label:"参数取值列表"`
-}
-
-// UpsertCertificateRequest registers or updates one TLS/service certificate expiration record.
-type UpsertCertificateRequest struct {
-	ID          string    `json:"id,omitempty" label:"证书编号" desc:"新建不填，编辑时与原更新时间一并提交"`
-	UpdatedAt   time.Time `json:"updatedAt,omitempty" label:"原更新时间" desc:"编辑时原样提交列表中的更新时间"`
-	Name        string    `json:"name" label:"证书名称" required:"true" minLength:"1" maxLength:"128"`
-	ServiceName string    `json:"serviceName,omitempty" label:"关联服务" maxLength:"128"`
-	Subject     string    `json:"subject,omitempty" label:"证书主题" maxLength:"256"`
-	ExpiresAt   time.Time `json:"expiresAt" label:"过期时间" required:"true"`
 }
 
 // RunPrecheckRequest initiates a pre-deployment site precheck against a product version.

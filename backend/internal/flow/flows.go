@@ -183,7 +183,7 @@ func (f *FlowTemplateSpec) Normalize() error {
 	for i := range f.Steps {
 		n := &f.Steps[i]
 		stepPrefix := fmt.Sprintf("spec.steps[%d]", i)
-		if !release.ApplicationSlug.MatchString(n.Key) {
+		if !httpx.ValidSlug(n.Key) {
 			fe.Add(stepPrefix+".key", "步骤标识格式无效")
 			graphInvalid = true
 		} else if nodes[n.Key] {

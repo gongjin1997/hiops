@@ -84,7 +84,7 @@ it.each([
   if (ok) {
     const reads = get.mock.calls.map(([path]) => path.split('/').pop())
     expect(reads.sort()).toEqual(['applications', 'artifacts', 'configs', 'nodes'])
-    const req = get.mock.calls.find(([path]) => path.endsWith('/configs'))
+    const req = get.mock.calls.find(([path]) => path.endsWith('/config-center/files'))
     expect(req?.[1]?.query).toEqual({ revisions: 'all' })
   }
 })

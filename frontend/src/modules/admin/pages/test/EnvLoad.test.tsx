@@ -28,7 +28,6 @@ const envs = [
     description: '',
     level: 'manage',
     selected: true,
-    localDeploymentParameters: false,
   },
   {
     id: 'prod',
@@ -37,7 +36,6 @@ const envs = [
     description: '',
     level: 'manage',
     selected: false,
-    localDeploymentParameters: false,
   },
   {
     id: 'test',
@@ -46,7 +44,6 @@ const envs = [
     description: '',
     level: 'manage',
     selected: false,
-    localDeploymentParameters: false,
   },
 ]
 
@@ -114,7 +111,6 @@ describe('环境列表的运行情况（P6-15）', () => {
     expect(await screen.findByText('生产环境')).toBeTruthy()
     expect(screen.getByRole('columnheader', { name: E.cols.load })).toBeTruthy()
     // 1280 宽放不下：参数来源默认隐藏
-    expect(screen.queryByRole('columnheader', { name: E.cols.paramMode })).toBeNull()
 
     const prod = rowOf('生产环境')
     expect(await within(prod).findByText(E.load.queue(2, 1))).toBeTruthy()

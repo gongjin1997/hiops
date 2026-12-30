@@ -523,7 +523,7 @@ func TestSimultaneousReleaseAndConfigWriters(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			code, _ := send("PUT", "/environments/main/configs/cfg", map[string]any{"expectedVersion": 1, "content": string(rune('a' + i))})
+			code, _ := send("PUT", "/environments/main/config-center/files/cfg", map[string]any{"expectedVersion": 1, "content": string(rune('a' + i))})
 			codes <- code
 		}(i)
 	}

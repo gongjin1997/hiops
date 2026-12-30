@@ -42,7 +42,7 @@ function Labels({ env, state, clearError, labelError }: Props) {
 
 export function SourceFields(props: Props) {
   const { state, clearError } = props
-  if (!state.config && !state.global && !state.enabled) return null
+  if (!state.config && !state.enabled) return null
   return (
     <div className="flex flex-col gap-2">
       <Field label={M.heading}>
@@ -55,12 +55,12 @@ export function SourceFields(props: Props) {
           }}
         >
           <Radio value="template">{M.template}</Radio>
-          {state.global && <Radio value="global">{M.global}</Radio>}
+          {state.config && <Radio value="config">{M.config}</Radio>}
           {state.config && <Radio value="labels">{M.labels}</Radio>}
         </RadioGroup>
       </Field>
-      {state.mode === 'global' && state.permitted && <Hint>{M.globalHint}</Hint>}
-      {state.mode === 'labels' && state.permitted && <Labels {...props} />}
+      {state.mode === 'config' && state.config && <Hint>{M.configHint}</Hint>}
+      {state.mode === 'labels' && state.config && <Labels {...props} />}
       {state.loading && (
         <span className="text-13 text-muted-foreground" role="status">
           {M.loading}

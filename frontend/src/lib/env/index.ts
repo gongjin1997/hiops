@@ -100,7 +100,7 @@ export function sortEnvironments(list: Environment[]): Environment[] {
 }
 
 // 只有页签和分区在切换环境时仍有意义。对象标识可能是任意短名称，不能根据长度或数字判断。
-const sharedSections = new Set(['assets/nodes/inspection', 'config/files/manifests'])
+const sharedSections = new Set(['assets/nodes/inspection'])
 const environmentFilters: Record<string, readonly string[]> = {
   'api/apis': ['appId'],
   'api/calls': ['ruleId'],
@@ -128,7 +128,6 @@ export function switchEnvPath(
   if (match[1] === enc(toEnv)) return pathname + search
   const rest = match[2]?.replace(/\/+$/, '') || 'home'
   if (listPath && rest.startsWith(listPath + '/')) {
-    if (rest.startsWith('config/files/manifests/')) return root + '/config/files/manifests'
     const tab = listPath === 'delivery/params' || listPath === 'assets/topology'
     if (!tab && !sharedSections.has(rest)) return root + '/' + listPath
   }

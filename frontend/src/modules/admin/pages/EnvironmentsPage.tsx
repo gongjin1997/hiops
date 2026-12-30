@@ -171,14 +171,6 @@ export function EnvironmentsPage() {
           msg.common.empty
         ),
     },
-    {
-      key: 'params',
-      title: E.cols.paramMode,
-      width: 148,
-      // 加了“运行情况”后 1280 宽放不下（按列宽合计 1152 > 1028），参数来源在详情的基本信息里也有，默认隐藏、列设置里可打开
-      showFrom: 1240,
-      render: (_, r) => (r.localDeploymentParameters ? E.paramLocal : E.paramTemplate),
-    },
     ...(canReadLoad
       ? [
           {

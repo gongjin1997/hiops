@@ -417,7 +417,7 @@ func inferTag(pattern string) string {
 		return "flow"
 	case strings.Contains(p, "/region-rules"), strings.Contains(p, "/hosts"):
 		return "cmdb"
-	case strings.Contains(p, "/configs"), strings.Contains(p, "/dictionaries"), strings.Contains(p, "/config-files"):
+	case strings.Contains(p, "/config-center"), strings.Contains(p, "/dictionaries"):
 		return "config"
 	case strings.Contains(p, "/ops"), strings.Contains(p, "/executions"), strings.Contains(p, "/scripts"), strings.Contains(p, "/software"):
 		return "ops"

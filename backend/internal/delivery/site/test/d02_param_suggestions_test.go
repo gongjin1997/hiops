@@ -9,7 +9,7 @@ import (
 	"hiops/internal/testkit/sampleproduct"
 )
 
-// D-02: the planning form is prefilled from the parameter page's environment
+// D-02: the planning form is prefilled from the configuration center's environment
 // and service tabs for planned parameters without a saved value. Sensitive
 // definitions and protected values are never offered, and nothing is saved
 // until the plan itself is saved.
@@ -27,24 +27,18 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
  WHERE version_id=$1 AND param_key='DB_PASSWORD'`, pv.ID); err != nil {
 		t.Fatal(err)
 	}
-	app := h.EnvID
-	for _, row := range []struct {
-		id, key, value, kind, appid, mapping string
-		sensitive                            bool
-	}{
-		{"g-user", "DB_USERNAME", "env-user", "global", "ALL", "", false},
-		{"g-user-foreign", "DB_USERNAME", "other-user", "global", sampleproduct.ProductCode, "", false},
-		{"g-port-all", "SERVICE_PORT_BASE", "1", "global", "ALL", "", false},
-		{"g-port-app", "SERVICE_PORT_BASE", "19090", "global", app, "", false},
-		{"g-pass", "DB_PASSWORD", "not-offered", "global", app, "", false},
-		{"g-jdbc-all", "DB_JDBC_URL", "shadowed", "global", "ALL", "", false},
-		{"g-jdbc", "DB_JDBC_URL", "c2VjcmV0", "global", app, "", true},
-		{"s-rate", "ORDER_RATE_LIMIT", "350", "service", app, "order-api", false},
-	} {
-		if _, err := h.EnvDB().Exec(`INSERT INTO delivery_parameters(id,key_name,key_value,parameter_type,appid,mapping,sensitive)
- VALUES($1,$2,$3,$4,$5,$6,$7)`, row.id, row.key, row.value, row.kind, row.appid, row.mapping, row.sensitive); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := h.EnvDB().Exec(`INSERT INTO config_items(id,key,value,service_name) VALUES
+ ('env-user','DB_USERNAME','env-user',''),
+ ('other','DB_USERNAME','other-user','other'),
+ ('port','SERVICE_PORT_BASE','19090',''),
+ ('pass','DB_PASSWORD','not-offered',''),
+ ('s-rate','ORDER_RATE_LIMIT','350','order-api'),
+ ('other-rate','ORDER_RATE_LIMIT','400','other-api'),
+ ('e-rate','ORDER_RATE_LIMIT','1','');
+ INSERT INTO config_items(id,key,secret,sensitive) VALUES('jdbc','DB_JDBC_URL','x',true);
+ INSERT INTO config_labels(id,name) VALUES('extra','自选');
+ INSERT INTO config_items(id,key,value,label_id) VALUES('tag','DB_USERNAME','wrong','extra')`); err != nil {
+		t.Fatal(err)
 	}
 	path := "/api/v1/environments/" + h.EnvID + "/site/plan?product=" + sampleproduct.ProductCode + "&versionId=" + pv.ID
 	suggested := func() map[string]site.ParamSuggestion {
@@ -62,7 +56,7 @@ func TestSitePlanSuggestsEnvironmentParamsPostgres(t *testing.T) {
 		t.Fatalf("DB_USERNAME suggestion = %+v", s)
 	}
 	if s := got["environment||SERVICE_PORT_BASE"]; s.Value != "19090" {
-		t.Fatalf("the environment's own value should win over ALL: %+v", s)
+		t.Fatalf("unexpected environment suggestion: %+v", s)
 	}
 	if s := got["service|order-api|ORDER_RATE_LIMIT"]; s.Value != "350" {
 		t.Fatalf("service suggestion = %+v", s)

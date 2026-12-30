@@ -59,10 +59,7 @@ export function taskHref(env: string, item: AttentionItem) {
   }
   if (!segment(item.serviceName)) return
   if (item.type === 'manifest_revision' && item.revisionId) {
-    return envHref(
-      env,
-      `config/files/manifests/${enc(item.serviceName)}?rev=${enc(item.revisionId)}`,
-    )
+    return envHref(env, `config/manifests/${enc(item.serviceName)}?rev=${enc(item.revisionId)}`)
   }
   if (
     item.type === 'manual_removal' &&

@@ -1,0 +1,55 @@
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { expect, it } from 'vitest'
+import { fieldEl } from '@/testing/field'
+import { msg } from '@/i18n'
+import { authKeys } from '@/lib/auth'
+import { mountEnv } from '@/testing/env'
+import { Component } from '../routes'
+
+const P = msg.config.certificates
+
+it('现场时区显示并保存已有证书，只读用户没有登记或编辑按钮', async () => {
+  const cert = {
+    id: 'cert1',
+    name: 'test-ca',
+    subject: 'CN=example.invalid',
+    serviceName: 'order-api',
+    expiresAt: '2030-02-01T01:02:03Z',
+    daysRemaining: 90,
+    expiryStatus: 'ok',
+    updatedAt: '2026-09-10T01:02:03.123456Z',
+  }
+
+  const mount = (perms: string[]) =>
+    mountEnv({
+      page: Component,
+      at: 'config/certificates',
+      perms,
+      routes: {
+        '/config-center/certificates': { items: [cert] },
+        'POST /config-center/certificates': cert,
+      },
+    })
+  const page = mount(['config.item:read', 'config.item:write'])
+  page.client.setQueryData(authKeys.bootstrap, { site: { timezone: 'Asia/Shanghai' } })
+  fireEvent.click(await screen.findByRole('button', { name: msg.common.edit }))
+  const dialog = await screen.findByRole('dialog')
+  expect(within(dialog).getByText(P.editCert)).toBeTruthy()
+  expect((fieldEl('expiresAt', dialog) as HTMLInputElement).value).toBe('2030-02-01 09:02:03')
+  fireEvent.click(within(dialog).getByRole('button', { name: msg.common.save }))
+  await waitFor(() => expect(page.writes()).toHaveLength(1))
+  expect(page.writes()[0].body).toMatchObject({
+    id: cert.id,
+    updatedAt: cert.updatedAt,
+    name: cert.name,
+    expiresAt: '2030-02-01T01:02:03.000Z',
+  })
+  cleanup()
+
+  const viewer = mount(['config.item:read'])
+  await screen.findByText(cert.name)
+  expect(screen.queryByRole('button', { name: P.addCert })).toBeNull()
+  expect(screen.queryByRole('button', { name: msg.common.edit })).toBeNull()
+
+  expect(viewer.calls.map((c) => c.path)).toEqual(['/config-center/certificates'])
+})

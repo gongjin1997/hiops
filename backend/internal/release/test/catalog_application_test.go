@@ -60,12 +60,12 @@ func TestReleaseConfigApplicationPostgres(t *testing.T) {
 	}
 	testkit.SeedArtifact(t, env, testkit.Artifact{ID: "sample", Env: "main", Name: "fixture", Version: "1", Content: []byte("data")})
 	data := obj{"application": "app-a", "name": "settings", "content": "first"}
-	cfg := call("POST", "configs", data, 201)
+	cfg := call("POST", "config-center/files", data, 201)
 	data["application"] = "app-b"
-	call("POST", "configs", data, 409)
+	call("POST", "config-center/files", data, 409)
 	data["application"] = "unknown"
-	call("POST", "configs", data, 422)
-	path := "configs/" + cfg["id"].(string)
+	call("POST", "config-center/files", data, 422)
+	path := "config-center/files/" + cfg["id"].(string)
 	second := call("PUT", path, obj{"expectedVersion": 1, "content": "next"}, 200)
 	call("PUT", path, obj{"expectedVersion": 1, "content": "stale"}, 409)
 	call("PUT", path, obj{"expectedVersion": 2, "content": "other", "application": "app-b"}, 400)

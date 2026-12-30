@@ -83,12 +83,12 @@ func TestEnvironmentOpenAPIContractsAndTitlesG01(t *testing.T) {
 		case "POST /system/environments":
 			doc.Schema(ref, wantSchema,
 				[]string{"name"},
-				[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
+				[]string{"maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
 				nil)
 		case "PATCH /system/environments/{environment}":
 			doc.Schema(ref, wantSchema,
 				nil,
-				[]string{"localDeploymentParameters", "maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
+				[]string{"maintenanceReadOnly", "name", "class", "description", "stageRoot", "revision"},
 				nil)
 		case "PUT /system/environments/{environment}/members/{user}":
 			doc.Schema(ref, wantSchema,
